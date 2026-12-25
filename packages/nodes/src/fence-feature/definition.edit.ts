@@ -1,11 +1,12 @@
 import {
   type AnyNodeId,
-  canPlaceFenceFeature,
   type FenceFeatureNode,
   type FenceGateNode,
   type FenceOpeningNode,
   fenceFeatureData,
+  fenceFeaturePlacementIssue,
   fenceWithFeatures,
+  defaultI18n as i18n,
   type ParametricDescriptor,
   type PlacementDefinition,
 } from '@pascal-app/core'
@@ -16,6 +17,23 @@ import type { NodeEditContribution } from '../definition-contributions'
 import { fenceFeatureHandles } from './handles'
 import { FenceFeatureEditor } from './inspector'
 import { flipFenceGate, toggleFenceGate } from './interaction'
+import { fenceGateToolOptions, fenceOpeningToolOptions } from './tool-options'
+
+const issueMessage = (issue: NonNullable<ReturnType<typeof fenceFeaturePlacementIssue>>) =>
+  issue === 'overlap'
+    ? i18n._({
+        id: 'node.fenceFeature.placement.overlap',
+        message: 'That spot overlaps another gate or passage. Choose a clear section.',
+      })
+    : issue === 'end'
+      ? i18n._({
+          id: 'node.fenceFeature.placement.end',
+          message: 'Move farther from the fence end or reduce the opening width.',
+        })
+      : i18n._({
+          id: 'node.fenceFeature.placement.width',
+          message: 'Opening width must be at least 0.35 m.',
+        })
 
 const placeOnHost: NonNullable<PlacementDefinition<FenceFeatureNode>['placeOnHost']> = (
   node,
@@ -34,7 +52,10 @@ const placeOnHost: NonNullable<PlacementDefinition<FenceFeatureNode>['placeOnHos
     host,
     host.children.map((id) => nodes[id]),
   )
-  return { node: next, valid: free || canPlaceFenceFeature(fence, fenceFeatureData(next)) }
+  const issue = fenceFeaturePlacementIssue(fence, fenceFeatureData(next))
+  // Alt lets it overlap another, never run past its fence.
+  const refused = issue && !(free && issue === 'overlap') ? issueMessage(issue) : null
+  return { node: next, valid: !refused, blocked: refused }
 }
 
 const parametrics: ParametricDescriptor<FenceFeatureNode> = {
@@ -51,6 +72,7 @@ export const fenceGateEditContribution: NodeEditContribution<
 > = {
   floorplanDependencies: (node: FenceFeatureNode) =>
     node.parentId ? [node.parentId as AnyNodeId] : [],
+  floorplanDependsOnSiblings: true,
   handles: fenceFeatureHandles,
   snapProfile: 'item',
   placement: {
@@ -66,6 +88,7 @@ export const fenceGateEditContribution: NodeEditContribution<
     ],
   },
   parametrics,
+  toolOptions: fenceGateToolOptions,
   keyboardActions: {
     e: {
       appliesTo: (node) => node.type === 'fence-gate',
@@ -90,6 +113,7 @@ export const fenceOpeningEditContribution: NodeEditContribution<
 > = {
   floorplanDependencies: (node: FenceFeatureNode) =>
     node.parentId ? [node.parentId as AnyNodeId] : [],
+  floorplanDependsOnSiblings: true,
   handles: fenceFeatureHandles,
   snapProfile: 'item',
   placement: {
@@ -104,4 +128,5 @@ export const fenceOpeningEditContribution: NodeEditContribution<
     ],
   },
   parametrics,
+  toolOptions: fenceOpeningToolOptions,
 }

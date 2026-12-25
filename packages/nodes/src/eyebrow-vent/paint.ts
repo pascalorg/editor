@@ -13,7 +13,7 @@ export function resolveEyebrowVentMaterialRole(
 }
 
 export const eyebrowVentPaint = createSlotPaintCapability({
-  materialTarget: 'eyebrow-vent',
+  materialTarget: 'roof-vent',
   resolveRole: ({ materialIndex }) => resolveEyebrowVentMaterialRole(materialIndex),
   applyPreview: ({ role, material, materialPreset, root }) => {
     const preview = buildSlotPreviewMaterial(material, materialPreset)

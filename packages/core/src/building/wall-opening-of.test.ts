@@ -3,13 +3,15 @@ import { doorWallOpening } from '../lib/door-wall-opening'
 import { registerNode } from '../registry/registry'
 import type { WallOpeningContribution } from '../registry/wall-opening'
 import { type AnyNode, DoorNode, WallNode, WindowNode } from '../schema'
+import { ELEMENT_BASE_KINDS } from '../schema/element-base-kinds'
 import { wallOpeningOf } from './wall-opening-of'
 import { findWallChildCollision } from './wall-openings'
 
 const registerDoor = (wallOpening: WallOpeningContribution<DoorNode>) =>
   registerNode({
     kind: 'door',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: ELEMENT_BASE_KINDS.door!.version,
     schema: DoorNode,
     category: 'structure',
     defaults: () => ({}),
@@ -69,7 +71,8 @@ describe('a face band in the overlap check', () => {
     })
     registerNode({
       kind: 'window',
-      schemaVersion: 1,
+      elementBase: true,
+      schemaVersion: ELEMENT_BASE_KINDS.window!.version,
       schema: WindowNode,
       category: 'structure',
       defaults: () => ({}),

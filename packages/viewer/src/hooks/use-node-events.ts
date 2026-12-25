@@ -2,15 +2,19 @@ import {
   type AnyNode,
   type AnyNodeType,
   type EventSuffix,
+  elementBaseKind,
   emitter,
+  isGeneralElement,
   type NodeEvent,
+  nodeRegistry,
+  useScene,
 } from '@pascal-app/core'
 import type { ThreeEvent } from '@react-three/fiber'
 import { Matrix4, Object3D, type Vector3 } from 'three'
-import { CompilerStandIn } from '../engine/compiler/stand-in'
+import { refreshCompiledSource } from '../engine/compiler/stand-in'
 import { resolveHitSubId } from '../lib/pointer-events'
 import { selectionClickAllowed } from '../lib/pointer-gesture'
-import useViewer from '../store/use-viewer'
+import useViewer, { isPartOfScene } from '../store/use-viewer'
 
 // Derive `{ node, event }` per kind directly from the `AnyNode`
 // discriminated union — no hand-maintained kind→type map. Adding a new
@@ -26,11 +30,8 @@ const inverseWorld = new Matrix4()
  * would invoke the stand-in's materializing override and create every other part.
  */
 function localPoint(object: Object3D, point: Vector3): Vector3 {
-  if (object.userData.compilerProxy && object.parent instanceof CompilerStandIn) {
-    const compiler = object.parent.compiler
-    const slot = compiler.identity.slots.get(object.userData.compilerKey)
-    if (slot) compiler.proxy(slot)
-  } else Object3D.prototype.updateWorldMatrix.call(object, true, false)
+  if (object.userData.compilerProxy) refreshCompiledSource(object)
+  else Object3D.prototype.updateWorldMatrix.call(object, true, false)
   return point.clone().applyMatrix4(inverseWorld.copy(object.matrixWorld).invert())
 }
 
@@ -43,9 +44,22 @@ export function createNodeEventHandlers<K extends AnyNodeType>(node: NodeByKind<
     const local = localPoint(e.object, e.point)
     const hitSubId = resolveHitSubId(e)
     const subId = hitSubId?.split(/[/#]/)[0] === node.id ? hitSubId : undefined
+    // A second click on a selected node picks the part of it under the pointer, where it has any.
+    // A mesh can carry the node's own address, or a finish's: neither is one of those parts.
+    const { selectedIds } = useViewer.getState().selection
+    const { nodes } = useScene.getState()
+    const parts =
+      suffix === 'click' && selectedIds.length === 1 && selectedIds[0] === node.id
+        ? nodeRegistry.forNode(node)?.subTarget
+        : undefined
+    const part =
+      parts && !(subId && parts.valid(node as never, subId, nodes))
+        ? parts.at(node as never, [local.x, local.y, local.z], nodes)
+        : undefined
     const payload: NodeEvent<NodeByKind<K>> = {
       node,
       subId,
+      ...(part && { part }),
       position: [e.point.x, e.point.y, e.point.z],
       localPosition: [local.x, local.y, local.z],
       normal: e.face ? [e.face.normal.x, e.face.normal.y, e.face.normal.z] : undefined,
@@ -58,19 +72,21 @@ export function createNodeEventHandlers<K extends AnyNodeType>(node: NodeByKind<
     // `emitter.emit` is typed over a fixed union of `${kind}:${suffix}`
     // keys; the `as never` cast lets us emit a kind-specific payload
     // through that generic surface without enumerating every kind.
-    const previous = payload.subId ? useViewer.getState() : undefined
-    emitter.emit(eventKey, payload as never)
+    const picked =
+      part ?? (suffix === 'click' && subId && isPartOfScene(subId, nodes, node) ? subId : null)
+    const previous = picked ? useViewer.getState() : undefined
+    if (!(elementBaseKind(node.type) && isGeneralElement(node)))
+      emitter.emit(eventKey, payload as never)
     emitter.emit(`node:${suffix}`, payload)
     // Selection managers retain policy and node ownership. Add the physical target only
     // after they accept the event, including hosts that still consume node IDs alone.
+    if (picked) {
+      const state = useViewer.getState()
+      if (state.selection !== previous?.selection && state.selection.selectedIds.includes(node.id))
+        state.setSelectedSubId(picked)
+    }
     if (payload.subId) {
       const state = useViewer.getState()
-      if (
-        suffix === 'click' &&
-        state.selection !== previous?.selection &&
-        state.selection.selectedIds.includes(node.id)
-      )
-        state.setSelectedSubId(payload.subId)
       if (suffix === 'leave' && state.hoveredSubId === payload.subId && state.hoveredId !== node.id)
         state.setHoveredId(state.hoveredId)
       if ((suffix === 'enter' || suffix === 'move') && state.hoveredId === node.id)

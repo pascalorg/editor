@@ -1,7 +1,8 @@
 import { type AnyNodeId, sceneRegistry } from '@pascal-app/core'
-import { Box3, Matrix3, type Object3D, Raycaster, Vector3 } from 'three'
+import { Matrix3, type Object3D, Raycaster, Vector3 } from 'three'
 import useViewer from '../store/use-viewer'
 import { setSurfaceRaycastLayers } from './layers'
+import { worldBounds } from './world-bounds'
 
 type HeightSampler = (x: number, z: number) => number | null
 type CachedSampler = {
@@ -10,6 +11,12 @@ type CachedSampler = {
   levelMatrix: number[]
   sample: HeightSampler
 }
+const raycaster = new Raycaster()
+setSurfaceRaycastLayers(raycaster.layers)
+const origin = new Vector3()
+const direction = new Vector3(0, -1, 0)
+const normal = new Vector3()
+const normalMatrix = new Matrix3()
 const samplerCache = new WeakMap<Object3D, WeakMap<Object3D, CachedSampler>>()
 
 /** Samples one locked node's upward-facing mesh in level-local coordinates. */
@@ -33,30 +40,25 @@ export function createNodeTopSurfaceHeightSampler(
     return cached.sample
   }
   host.updateWorldMatrix(true, true)
-  const bounds = new Box3().setFromObject(host)
+  const bounds = worldBounds(host)
   if (bounds.isEmpty()) return null
 
-  const raycaster = new Raycaster()
-  setSurfaceRaycastLayers(raycaster.layers)
-  raycaster.far = Math.max(4, bounds.max.y - bounds.min.y + 4)
-  const origin = new Vector3()
-  const direction = new Vector3(0, -1, 0)
-  const normal = new Vector3()
-  const normalMatrix = new Matrix3()
-  const registeredRoots = new Set(sceneRegistry.nodes.values())
+  const top = bounds.max.y + 2
+  const far = Math.max(4, bounds.max.y - bounds.min.y + 4)
 
   const sample: HeightSampler = (x, z) => {
     origin.set(x, 0, z)
     level.localToWorld(origin)
-    origin.y = bounds.max.y + 2
+    origin.y = top
+    raycaster.far = far
     raycaster.set(origin, direction)
 
     for (const hit of raycaster.intersectObject(host, true)) {
       if (!hit.face) continue
-      let owner = hit.object.parent
+      let owner: Object3D | null = hit.object
       let nestedNode = false
       while (owner && owner !== host) {
-        if (registeredRoots.has(owner)) {
+        if (sceneRegistry.mountedId(owner) || owner.userData.compilerStandIn) {
           nestedNode = true
           break
         }

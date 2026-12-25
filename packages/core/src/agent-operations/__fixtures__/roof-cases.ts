@@ -384,6 +384,7 @@ function roofedOn(
     const nodes = { ...(scene().nodes as Record<string, AnyNode>) }
     const segment = RoofSegmentNode.parse({
       id: 'rseg_low',
+      containedIn: levelId,
       parentId: 'roof_low',
       width: 8,
       depth: 6,

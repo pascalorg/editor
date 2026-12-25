@@ -112,33 +112,33 @@ export const SiteNode = BaseNode.extend({
   frontEdge: z.number().int().nonnegative().optional(),
   /** Every edge that fronts a street per the parcel fabric (a corner lot has two or more); the front is one of them. */
   streetEdges: z.array(z.number().int().nonnegative()).optional(),
-  /** The corner sight (clear-vision) triangle's leg along each right-of-way line, FEET; absent = none drawn. */
-  sightTriangleFt: z.number().nonnegative().optional(),
+  /** The corner sight (clear-vision) triangle's leg along each right-of-way line, metres; absent = none drawn. */
+  sightTriangle: z.number().nonnegative().optional(),
   /** Rotation of true north relative to plan −z (up), RADIANS, clockwise. */
   northRotation: z.number().optional(),
   /** The Pascal Map dossier the lot was dropped in with — see SiteDossier. */
   dossier: SiteDossier.optional(),
   /**
-   * Contour interval for the site plan's terrain lines, INCHES (6, 12, 24…).
+   * Contour interval for the site plan's terrain lines, in metres.
    * Absent = 12 in; 0 = no contours. The generate panel's terrain setting.
    */
-  contourIntervalIn: z.number().nonnegative().optional(),
+  contourInterval: z.number().nonnegative().optional(),
   /** Draw the contour lines on the 3D ground too (thin, translucent black). Default off. */
   contours3d: z.boolean().optional(),
   /**
    * Surveyed contour lines in the site frame (metres, x east, z south) —
-   * the Pascal Map dossier's USGS 3DEP bare-earth 1-ft lines, NAVD88 feet.
+   * the Pascal Map dossier's USGS 3DEP bare-earth 1-ft lines, converted to metres.
    * The site plan draws these when present (at the chosen interval) instead
    * of contouring the heightfield.
    */
   terrainContours: z
     .object({
       datum: z.string(),
-      intervalFt: z.number().positive(),
+      interval: z.number().positive(),
       source: z.string().optional(),
       lines: z.array(
         z.object({
-          elevationFt: z.number(),
+          elevation: z.number(),
           points: z.array(z.tuple([z.number(), z.number()])),
         }),
       ),

@@ -1,4 +1,6 @@
 import {
+  type AnyNode,
+  type AnyNodeId,
   defaultI18n,
   FLAT_GROUND_Y,
   planRock,
@@ -33,8 +35,11 @@ export const rockEditContribution: NodeEditContribution<typeof RockNode> = {
     create: (node, nodes) => {
       const plan = planRock(node)
       if (plan.problem || !plan.withinBudget) return { node }
+      const site = nodes[node.parentId as AnyNodeId]
+      // Only the rock is wanted. Asked of the bare Site, the operation does not work out which walls
+      // and floors it goes through, which each move of the pointer would wait for.
       const result = addRock(
-        nodes,
+        site ? { [site.id]: { ...site, children: [] } as AnyNode } : {},
         {
           siteId: node.parentId!,
           outline: node.polygon,
@@ -54,10 +59,12 @@ export const rockEditContribution: NodeEditContribution<typeof RockNode> = {
     validate: (node) => {
       const plan = planRock(node)
       return plan.problem || !plan.withinBudget
-        ? defaultI18n._({
-            id: 'node.rock.placement.invalid',
-            message: 'Choose a simple rock outline within the size limit.',
-          })
+        ? defaultI18n._(
+            /* i18n */ {
+              id: 'node.rock.placement.invalid',
+              message: 'Choose a simple rock outline within the size limit.',
+            },
+          )
         : null
     },
   },

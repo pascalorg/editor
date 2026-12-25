@@ -2,6 +2,7 @@ import { area, containsPoint, difference, intersection } from '../../lib/polygon
 import { polygonInteriorPoint } from '../../lib/polygon-label'
 import { extractRooms } from '../../lib/room-graph'
 import type { AnyNode, WallNode, ZoneNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { at, boundaries, type Point, project } from './shared'
 import { collinearOverlap, wallStation } from './zone-wall-merge'
 
@@ -12,11 +13,11 @@ export function snapDroppedWalls(
 ) {
   for (const id of moving) {
     const wall = nodes[id]
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     const destination = Object.values(nodes)
       .filter(
         (node): node is WallNode =>
-          node.type === 'wall' &&
+          isNativeWall(node) &&
           node.parentId === levelId &&
           !moving.has(node.id) &&
           collinearOverlap(wall, node),
@@ -34,7 +35,7 @@ export function snapDroppedWalls(
     }
     for (const movingId of moving) {
       const node = nodes[movingId]!
-      if (node.type === 'wall' || node.type === 'separator')
+      if (isNativeWall(node) || node.type === 'separator')
         nodes[movingId] = { ...node, start: snap(node.start), end: snap(node.end) }
     }
   }

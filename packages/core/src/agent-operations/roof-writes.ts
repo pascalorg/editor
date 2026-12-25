@@ -83,7 +83,7 @@ export function seatWrittenRoofs(ops: NodeWrite[], scene: SceneNodes): string[] 
     const parsed = parseNode(write.node)
     return { ...write, node: parsed.success ? parsed.data : write.node }
   })
-  const after = applySceneWrites(scene, writes)
+  const after = applySceneWrites(scene, writes, 'roof-preview')
 
   writes.forEach((write, index) => {
     const placed =
@@ -188,7 +188,7 @@ export function seatWrittenRoofs(ops: NodeWrite[], scene: SceneNodes): string[] 
     }
   }
 
-  const seat = planRoofSeats(scene, applySceneWrites(after, appended))
+  const seat = planRoofSeats(scene, applySceneWrites(after, appended, 'roof-preview'))
   if (seat) {
     const moved = new Map(seat.changes.update.map(({ id, data }) => [id, data.parentId]))
     // A parent the write creates listing a roof the seat moves would list it twice.

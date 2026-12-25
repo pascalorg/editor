@@ -5,19 +5,18 @@ import {
   type AnyNodeId,
   CabinetModuleNode,
   CabinetNode,
-  collectAlignmentAnchors,
   createSceneApi,
   emitter,
   type GridEvent,
-  getFloorPlacedFootprints,
   getWallLocalFaceZ,
   isCurvedWall,
-  movingAlignmentAnchors,
+  isNativeWall,
+  isToolKey,
+  keyTurn,
   type NodeEvent,
-  nodeRegistry,
-  resolveAlignment,
+  type PlacementDefinition,
   resolveSupportSlabPatch,
-  runAsSingleSceneHistoryStep,
+  sceneRegistry,
   spatialGridManager,
   useLocale,
   useScene,
@@ -26,29 +25,27 @@ import {
 } from '@pascal-app/core'
 import {
   clearPlacementSurface,
+  createPlacementFamilyGesture,
   EDITOR_LAYER,
-  formatLinearMeasurement,
   getFloorStackPreviewPosition,
   getSideFromNormal,
-  isAlignmentGuideActive,
   isGridSnapActive,
   isMagneticSnapActive,
   isTypingTarget,
   isValidWallSideFace,
-  LocalizedHtml,
   markToolCancelConsumed,
   movementSfxStepKey,
   PLACEMENT_TYPING_DISTANCE_OFFSET,
   PlacementBox,
-  PlacementCoordinateInput,
   PlacementDimensionGuides,
+  type PlacementInput,
+  PlacementTypingEntry,
   type PlacementTypingField,
   type PlacementTypingState,
-  parseMeasurement,
-  placementTypingLengthOptions,
   publishPlacementSurface,
   routePlacementTypingKey,
   triggerSFX,
+  typedPlacementValues,
   useAlignmentGuides,
   useEditor,
   useFacingPose,
@@ -59,9 +56,8 @@ import { prepareTranslucentPreview, usePreviewObject3D, useViewer } from '@pasca
 import { Html } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { type Group, Quaternion, Vector3 } from 'three'
+import { type Group, Matrix4, Quaternion, Ray, Vector3 } from 'three'
 import {
-  FLOOR_PLACEMENT_ALIGNMENT_THRESHOLD_M,
   type FloorPlacementClickTriggerEvent,
   getLevelLocalSnappedPosition,
   stopPlacementCommitPropagation,
@@ -83,16 +79,22 @@ import {
   type StretchAnchor,
   type StretchContinuation,
 } from './continuous-placement'
-import {
-  bumpCabinetRunsNear,
-  cabinetDefinition,
-  cabinetModuleDefinition,
-  cabinetRunFootprint,
-} from './definition'
+import { bumpCabinetRunsNear, cabinetDefinition, cabinetRunFootprint } from './definition'
 import { parseCabinetDimensionInput } from './dimension-input'
 import { buildCabinetGeometry } from './geometry'
-import { applyCabinetModuleInsertion, cabinetModuleForRunInsertion } from './insertion'
-import { resolveCabinetNeighborPlacement } from './neighbor-placement'
+import { cabinetModuleForRunInsertion } from './insertion'
+import {
+  type CabinetItem,
+  type CabinetLanding,
+  type CabinetPin,
+  type CabinetSight,
+  cabinetFootprint,
+  cabinetInHand,
+  cabinetPlacementRefusal,
+  cabinetRunDraft,
+  createCabinetPlacement,
+  ISLAND_SEATING_OVERHANG,
+} from './placement'
 import {
   buildCabinetPlacementSizeDimensions,
   getCabinetPlacementCoordinates,
@@ -100,179 +102,25 @@ import {
   resolveCabinetPlacementDimensions,
   resolveCabinetTypedPlacementPosition,
 } from './placement-dimensions'
-import {
-  resolveCabinetGridPosition,
-  resolveCabinetGridPositionInFrame,
-  resolveCabinetLevelPlanFrame,
-} from './placement-snap'
 import useCabinetPlacementStatus from './placement-status'
 import useCabinetPlacementType from './placement-type'
-import { cabinetPresetById, WALL_CABINET_ELEVATION } from './presets'
-import {
-  moduleMaxX,
-  planRunModuleInsertion,
-  planToRunLocal,
-  runLocalToPlan,
-  runWallConstraints,
-  sortRunModules,
-} from './run-layout'
-import {
-  addCabinetModuleSide,
-  addCornerRun,
-  cabinetModulesForRun,
-  cornerPinnedEndsForRun,
-  previewCornerAdditionLayout,
-  syncCornerRunsFromRunSources,
-} from './run-ops'
-import {
-  type CabinetWallSnapPlacement,
-  findClosestCabinetWallInPlan,
-  resolveCabinetWallSnapPlacementInScene,
-} from './wall-snap'
+import { runLocalToPlan } from './run-layout'
+import { addCabinetModuleSide, addCornerRun, previewCornerAdditionLayout } from './run-ops'
+import { findClosestCabinetWallInPlan } from './wall-snap'
 
 const PREVIEW_OPACITY = 0.55
-const ROTATE_STEP_RAD = Math.PI / 4
-const DEFAULT_PLACEMENT_PRESET = cabinetPresetById('base-door')
-const ISLAND_SEATING_OVERHANG = 0.3
 
-type CabinetPlacement = {
-  position: [number, number, number]
-  yaw: number
-  snappedToWall: boolean
+/** What the tool draws: where the item in hand rests, or the leg of a run it is stretched into. */
+type CabinetPlacement = CabinetLanding & {
   valid: boolean
-  conflictIds: string[]
-  wallId?: AnyNodeId
-  wallLocalX?: number
-  guide?: CabinetWallSnapPlacement['guide']
-  snapReason?: CabinetWallSnapPlacement['snapReason']
-  wallSurfaceNormal?: [number, number, number]
   // Rubber-band state: anchor is `position`/`yaw`; modules are run-local
   // center offsets filling the anchor→cursor span.
   stretch?: CabinetStretchPreview
   stretchAnchor?: StretchAnchor
-  insertionPreview?: CabinetInsertionPreview
-  insertionFailure?: CabinetInsertionFailure
-  neighborJoin?: { depth: number; side: 'left' | 'right'; name: string }
+  reason?: string
 }
 
-type CabinetInsertionPreview = {
-  runId: AnyNodeId
-  runPosition: [number, number, number]
-  runYaw: number
-  modules: Array<{
-    id: AnyNodeId
-    position: [number, number, number]
-    width: number
-  }>
-  inserted: {
-    position: [number, number, number]
-    width: number
-  }
-}
-
-type CabinetInsertionFailure = {
-  runId: AnyNodeId
-  reason: 'no-space'
-}
-
-function angleDelta(a: number, b: number): number {
-  return Math.atan2(Math.sin(a - b), Math.cos(a - b))
-}
-
-function resolveCabinetRunInsertion({
-  hit,
-  insertionId,
-  nodes,
-  placement,
-  parentLevelId,
-  width,
-}: {
-  hit: WallHit
-  insertionId: CabinetModuleNode['id']
-  nodes: Record<AnyNodeId, AnyNode>
-  placement: CabinetWallSnapPlacement
-  parentLevelId: AnyNodeId
-  width: number
-}):
-  | { kind: 'preview'; runId: AnyNodeId; plan: CabinetInsertionPreview }
-  | { kind: 'blocked'; runId: AnyNodeId; reason: 'no-space' }
-  | null {
-  if (isCurvedWall(hit.wall)) return null
-
-  const candidates = Object.values(nodes).filter(
-    (node): node is CabinetNode =>
-      node?.type === 'cabinet' && node.parentId === parentLevelId && node.rotation != null,
-  )
-  let best:
-    | {
-        distance: number
-        run: CabinetNode
-        modules: ReturnType<typeof cabinetModulesForRun>
-        localX: number
-      }
-    | undefined
-
-  for (const run of candidates) {
-    if (Math.abs(angleDelta(run.rotation, placement.yaw)) > 0.08) continue
-    const modules = cabinetModulesForRun(run, nodes)
-    if (modules.length < 2) continue
-    const local = planToRunLocal(run, placement.position[0], 0, placement.position[2])
-    const sorted = sortRunModules(modules)
-    const insertionIndex = sorted.findIndex((module) => moduleMaxX(module) > local[0] + 1e-4)
-    if (insertionIndex <= 0 || insertionIndex >= sorted.length) continue
-    const left = sorted[insertionIndex - 1]!
-    const right = sorted[insertionIndex]!
-    if (
-      local[0] < moduleMaxX(left) - 0.15 ||
-      local[0] > right.position[0] - right.width / 2 + 0.15
-    ) {
-      continue
-    }
-    const distance = Math.abs(local[2] - (left.position[2] + right.position[2]) / 2)
-    if (!best || distance < best.distance) best = { distance, run, modules, localX: local[0] }
-  }
-
-  if (!best) return null
-  const { run, modules, localX } = best
-  const sorted = sortRunModules(modules)
-  const insertionModule = sorted.find((module) => moduleMaxX(module) > localX + 1e-4)
-  const insertionY = insertionModule?.position[1] ?? sorted[0]!.position[1]
-  const insertionZ = insertionModule?.position[2] ?? sorted[0]!.position[2]
-  const preserveEnds = cornerPinnedEndsForRun(modules)
-  const result = planRunModuleInsertion({
-    modules,
-    insertion: {
-      id: insertionId,
-      position: [localX, insertionY, insertionZ],
-      width,
-    },
-    wallConstraints: runWallConstraints(run, modules, nodes),
-    fillerIds: new Set(
-      modules.filter((module) => module.moduleKind === 'corner-filler').map((module) => module.id),
-    ),
-    preserveEnds,
-    anchorInsertionSide: preserveEnds.right ? 'right' : 'left',
-  })
-  if (!result.ok) return { kind: 'blocked', reason: 'no-space', runId: run.id as AnyNodeId }
-  return {
-    kind: 'preview',
-    runId: run.id as AnyNodeId,
-    plan: {
-      runId: run.id as AnyNodeId,
-      runPosition: [...run.position] as [number, number, number],
-      runYaw: run.rotation,
-      modules: result.modules.map((module) => ({
-        id: module.id as AnyNodeId,
-        position: [...module.position] as [number, number, number],
-        width: module.width,
-      })),
-      inserted: {
-        position: [...result.inserted.position] as [number, number, number],
-        width: result.inserted.width,
-      },
-    },
-  }
-}
+const faceNormal = (yaw: number): [number, number, number] => [Math.sin(yaw), 0, Math.cos(yaw)]
 
 type DraftSegment = {
   anchor: StretchAnchor
@@ -311,10 +159,6 @@ function stretchWithAdjustedConnectedWidth(
   }
 }
 
-function runModuleBaseY(plinthHeight: number, showPlinth: boolean) {
-  return showPlinth ? plinthHeight : 0
-}
-
 function buildCabinetPlacementPreviewNode({
   island,
   position,
@@ -345,19 +189,12 @@ function buildCabinetPlacementPreviewNode({
   })
 }
 
-// Cabinet wall attachment is a placement affordance, separate from floor-grid
-// quantization. Keep the long-standing behavior in grid and magnetic modes;
-// Off remains the explicit way to place without wall attachment.
-function isWallSnapEligible(): boolean {
-  return isGridSnapActive() || isMagneticSnapActive()
-}
-
 function WallSnapGuide({
   blocked,
   guide,
 }: {
   blocked: boolean
-  guide: NonNullable<CabinetPlacement['guide']>
+  guide: NonNullable<CabinetLanding['guide']>
 }) {
   const dx = guide.end[0] - guide.start[0]
   const dz = guide.end[2] - guide.start[2]
@@ -399,25 +236,56 @@ function bumpCabinetRunsNearNewRun(runId: AnyNodeId) {
   )
 }
 
-function wallHitFromWallEvent(event: WallEvent): WallHit | null {
-  if (!(event.normal && isValidWallSideFace(event.normal)) || isCurvedWall(event.node)) return null
-  const wall = event.node as WallNode
-  const dx = wall.end[0] - wall.start[0]
-  const dy = wall.end[1] - wall.start[1]
-  const wallLength = Math.hypot(dx, dy)
-  if (wallLength <= 1e-6) return null
-  const side = getSideFromNormal(event.normal)
+/** The one cabinet in hand: where it lands, and the shared gesture that previews and writes it. */
+type Held = {
+  placing: ReturnType<typeof createCabinetPlacement>
+  controller: ReturnType<typeof createPlacementFamilyGesture>
+  running: ReturnType<ReturnType<typeof createPlacementFamilyGesture>['start']>
+}
 
+const joinLabel = ({ join }: CabinetPlacement) =>
+  join?.end
+    ? `Join ${join.run.name || 'Kitchen run'} · ${join.end.side} side · Depth matched`
+    : null
+
+/** The pointed side of a wall, as the shared gesture takes it; null off a wall's face. */
+function wallFacePoint(
+  event: FloorPlacementClickTriggerEvent,
+): Pick<PlacementInput, 'host' | 'feature' | 'point'> | null {
+  if (!('node' in event) || !isNativeWall(event.node)) return null
+  if (!(event.normal && isValidWallSideFace(event.normal)) || isCurvedWall(event.node)) return null
+  const feature = getSideFromNormal(event.normal) === 'front' ? 'a' : 'b'
   return {
-    wall,
-    localX: event.localPosition[0],
-    perpDistance: getWallLocalFaceZ(wall, side === 'front' ? 'a' : 'b'),
-    side,
-    dirX: dx / wallLength,
-    dirY: dy / wallLength,
-    wallLength,
-    itemRotation: side === 'front' ? 0 : Math.PI,
+    host: event.node,
+    feature,
+    point: [event.localPosition[0], event.localPosition[1], getWallLocalFaceZ(event.node, feature)],
   }
+}
+
+/** Where the pointer looks along, in the plan of the level; straight down where a plan is pointed at. */
+function pointerRay(levelId: string, event: FloorPlacementClickTriggerEvent): CabinetSight | null {
+  const world = 'node' in event ? event.nativeEvent?.ray : undefined
+  if ('node' in event && !world) return null
+  const level = sceneRegistry.nodes.get(levelId)
+  if (level) level.updateWorldMatrix(true, false)
+  const toLevel = level ? new Matrix4().copy(level.matrixWorld).invert() : new Matrix4()
+  if (world)
+    return {
+      ray: world.clone().applyMatrix4(toLevel),
+      reach: isNativeWall((event as NodeEvent).node) ? event.nativeEvent.distance : Infinity,
+    }
+  const { localRay, localFrameId } = event as GridEvent
+  if (localRay) {
+    const frame = localFrameId ? sceneRegistry.nodes.get(localFrameId) : null
+    const ray = new Ray(new Vector3(...localRay.origin), new Vector3(...localRay.direction))
+    if (frame) {
+      frame.updateWorldMatrix(true, false)
+      ray.applyMatrix4(frame.matrixWorld)
+    }
+    return { ray: ray.applyMatrix4(toLevel), reach: Infinity }
+  }
+  const [x, , z] = getLevelLocalSnappedPosition(levelId, event, 0, true)
+  return { ray: new Ray(new Vector3(x, 1e3, z), new Vector3(0, -1, 0)), reach: Infinity }
 }
 
 const CabinetPlacementTool = () => {
@@ -431,12 +299,9 @@ const CabinetPlacementTool = () => {
   const typingProjectedPosition = usePlacementTyping((s) => s.projectedPosition)
   const [placement, setPlacement] = useState<CabinetPlacement | null>(null)
   const [draftSegments, setDraftSegments] = useState<DraftSegment[]>([])
-  const [yaw, setYaw] = useState(0)
   const toolDefaults = useEditor((state) => state.toolDefaults.cabinet)
-  const wallCabinet = toolDefaults?.kitchenPreset === 'wall-cabinet'
   const placementType = useCabinetPlacementType((s) => s.type)
   const islandMode = placementType === 'island'
-  const yawRef = useRef(0)
   const islandModeRef = useRef(useCabinetPlacementType.getState().type === 'island')
   const placementRef = useRef<CabinetPlacement | null>(null)
   const draftSegmentsRef = useRef<DraftSegment[]>([])
@@ -448,9 +313,7 @@ const CabinetPlacementTool = () => {
   const previousWasWallSnapRef = useRef(false)
   const previousTickFrameRef = useRef(-1)
   const draftAnchorRef = useRef<DraftAnchorState | null>(null)
-  const lastRawPositionRef = useRef<[number, number, number] | null>(null)
   const typedWallHitRef = useRef<WallHit | null>(null)
-  const typedCoordinateDefaultsRef = useRef<[number, number] | null>(null)
   // Set while a code path intentionally ends the session *and* owns the
   // placement afterwards (canvas-click commit, island toggle) so the
   // restore-on-cancel logic stays out of the way.
@@ -463,64 +326,20 @@ const CabinetPlacementTool = () => {
   const surfaceForwardRef = useRef(new Vector3(0, 0, 1))
   const facingPointRef = useRef(new Vector3())
 
-  const previewNodeTemplate = useMemo(() => {
-    const runDefaults = cabinetDefinition.defaults()
-    return CabinetModuleNode.parse({
-      ...cabinetModuleDefinition.defaults(),
-      ...DEFAULT_PLACEMENT_PRESET.createPatch(),
-      ...toolDefaults,
-      showPlinth: !wallCabinet && runDefaults.showPlinth,
-      plinthHeight: runDefaults.plinthHeight,
-      toeKickDepth: runDefaults.toeKickDepth,
-      withCountertop:
-        toolDefaults?.cabinetType !== 'tall' && !wallCabinet && runDefaults.withCountertop,
-      countertopThickness: runDefaults.countertopThickness,
-      countertopOverhang: runDefaults.countertopOverhang,
-      countertopBackOverhang: runDefaults.countertopBackOverhang,
-    })
-  }, [toolDefaults, wallCabinet])
-  const [previewSize, setPreviewSize] = useState(() => ({
-    depth: previewNodeTemplate.depth,
-    height: previewNodeTemplate.carcassHeight,
-    width: previewNodeTemplate.width,
-  }))
+  const [size, setSize] = useState<CabinetItem['size']>()
+  const sizeRef = useRef(size)
   const previewNode = useMemo(
-    () =>
-      CabinetModuleNode.parse({
-        ...previewNodeTemplate,
-        carcassHeight: previewSize.height,
-        depth: previewSize.depth,
-        width: previewSize.width,
-      }),
-    [previewNodeTemplate, previewSize],
+    () => cabinetInHand({ defaults: toolDefaults, size, island: false }),
+    [toolDefaults, size],
   )
   const previewNodeRef = useRef(previewNode)
   previewNodeRef.current = previewNode
-  const placementDimensions = useMemo(() => {
-    return [
-      previewNode.width,
-      (previewNode.showPlinth ? previewNode.plinthHeight : 0) +
-        previewNode.carcassHeight +
-        (previewNode.withCountertop ? previewNode.countertopThickness : 0),
-      previewNode.depth + (islandMode ? ISLAND_SEATING_OVERHANG : 0),
-    ] as [number, number, number]
-  }, [previewNode, islandMode])
-  const placementDimensionsRef = useRef(placementDimensions)
-  placementDimensionsRef.current = placementDimensions
-  const placementSnapFootprint = useMemo(() => {
-    const sideAndFrontOverhang = previewNode.withCountertop ? previewNode.countertopOverhang : 0
-    const backOverhang = islandMode ? ISLAND_SEATING_OVERHANG : 0
-    return {
-      dimensions: [
-        previewNode.width + sideAndFrontOverhang * 2,
-        placementDimensions[1],
-        previewNode.depth + sideAndFrontOverhang + backOverhang,
-      ] as [number, number, number],
-      offset: [0, (sideAndFrontOverhang - backOverhang) / 2] as [number, number],
-    }
-  }, [islandMode, placementDimensions, previewNode])
-  const placementSnapFootprintRef = useRef(placementSnapFootprint)
-  placementSnapFootprintRef.current = placementSnapFootprint
+  const footprint = useMemo(
+    () => cabinetFootprint(previewNode, islandMode),
+    [islandMode, previewNode],
+  )
+  const footprintRef = useRef(footprint)
+  footprintRef.current = footprint
   const ghost = usePreviewObject3D(() => {
     const group = buildCabinetGeometry(previewNode)
     prepareTranslucentPreview(group, { opacity: PREVIEW_OPACITY })
@@ -558,24 +377,6 @@ const CabinetPlacementTool = () => {
     },
     [ghost],
   )
-  const insertionGhostPoolRef = useRef<{ source: Group | null; clones: Group[] }>({
-    source: null,
-    clones: [],
-  })
-  const insertionGhostForIndex = useCallback(
-    (index: number): Group => {
-      if (!insertionGhost) throw new Error('Cabinet insertion preview ghost is not ready')
-      if (index === 0) return insertionGhost
-      if (insertionGhostPoolRef.current.source !== insertionGhost) {
-        insertionGhostPoolRef.current = { source: insertionGhost, clones: [] }
-      }
-      const pool = insertionGhostPoolRef.current.clones
-      while (pool.length < index) pool.push(insertionGhost.clone())
-      return pool[index - 1] as Group
-    },
-    [insertionGhost],
-  )
-
   const publishFloorplanPreview = useCallback(
     (next: CabinetPlacement, island = islandModeRef.current) => {
       const stretch = next.stretch
@@ -586,8 +387,8 @@ const CabinetPlacementTool = () => {
             0,
           ])
         : next.position
-      const livePreviewNode = next.neighborJoin
-        ? { ...previewNodeRef.current, depth: next.neighborJoin.depth }
+      const livePreviewNode = next.join?.end
+        ? { ...previewNodeRef.current, depth: next.join.end.depth }
         : previewNodeRef.current
       const node = buildCabinetPlacementPreviewNode({
         island,
@@ -612,34 +413,25 @@ const CabinetPlacementTool = () => {
         ...(stretch ? { width: stretch.length } : {}),
       }
       let floorplanContextNodes: AnyNode[] = previewModules
-      if (next.insertionPreview) {
-        const liveRun = useScene.getState().nodes[next.insertionPreview.runId]
-        if (liveRun?.type === 'cabinet') {
-          const insertedId = livePreviewNode.id as AnyNodeId
-          const previewModules = [
-            ...next.insertionPreview.modules.map((planned) => {
-              const liveModule = useScene.getState().nodes[planned.id]
-              return liveModule?.type === 'cabinet-module'
-                ? ({
-                    ...liveModule,
-                    position: planned.position,
-                    width: planned.width,
-                  } as CabinetModuleNode)
-                : null
-            }),
-            CabinetModuleNode.parse({
-              ...cabinetModuleForRunInsertion(livePreviewNode, liveRun),
-              id: insertedId,
-              position: next.insertionPreview.inserted.position,
-              width: next.insertionPreview.inserted.width,
-            }),
-          ].filter((previewModule): previewModule is CabinetModuleNode => previewModule != null)
-          floorplanNode = CabinetNode.parse({
-            ...liveRun,
-            children: previewModules.map((previewModule) => previewModule.id as AnyNodeId),
-          })
-          floorplanContextNodes = previewModules as AnyNode[]
-        }
+      const { join } = next
+      if (join) {
+        const { nodes } = useScene.getState()
+        const modules = [
+          ...join.modules.flatMap(({ id, position, width }) => {
+            const module = nodes[id]
+            return module?.type === 'cabinet-module' ? [{ ...module, position, width }] : []
+          }),
+          CabinetModuleNode.parse({
+            ...cabinetModuleForRunInsertion(livePreviewNode, join.run),
+            position: join.inserted.position,
+            width: join.inserted.width,
+          }),
+        ]
+        floorplanNode = CabinetNode.parse({
+          ...join.run,
+          children: modules.map((module) => module.id as AnyNodeId),
+        })
+        floorplanContextNodes = modules
       }
       const placementDimensions =
         activeLevelId && !island
@@ -667,15 +459,33 @@ const CabinetPlacementTool = () => {
               rotation: next.yaw,
               width: livePreviewNode.width,
             })
+      const refusalReason = next.valid ? null : (next.reason ?? cabinetPlacementRefusal(next))
+      const reasonAt: [number, number, number] | null = next.valid ? null : previewPosition
+      const previewStore = usePlacementPreview.getState()
+      const sameReasonAt =
+        previewStore.reasonAt === reasonAt ||
+        (previewStore.reasonAt != null &&
+          reasonAt != null &&
+          previewStore.reasonAt[0] === reasonAt[0] &&
+          previewStore.reasonAt[1] === reasonAt[1] &&
+          previewStore.reasonAt[2] === reasonAt[2])
+      if (
+        previewStore.valid !== next.valid ||
+        previewStore.reason !== refusalReason ||
+        !sameReasonAt
+      ) {
+        previewStore.setValidity(next.valid, refusalReason, reasonAt)
+      }
       // A stretched span can exceed the schema's width cap — override post-parse.
-      usePlacementPreview
-        .getState()
-        .set(
-          floorplanNode,
-          null,
-          [...placementDimensions, ...sizeDimensions],
-          floorplanContextNodes,
-        )
+      previewStore.set(
+        floorplanNode,
+        null,
+        [...placementDimensions, ...sizeDimensions].map((dimension) => ({
+          ...dimension,
+          typeable: true,
+        })),
+        floorplanContextNodes,
+      )
     },
     [activeLevelId],
   )
@@ -699,9 +509,7 @@ const CabinetPlacementTool = () => {
       forward.y = 0
       if (forward.lengthSq() > 1e-6) {
         surfaceNormalRef.current.copy(forward.normalize())
-      } else if (current.wallSurfaceNormal) {
-        surfaceNormalRef.current.set(...current.wallSurfaceNormal)
-      }
+      } else surfaceNormalRef.current.set(...faceNormal(current.yaw))
       surfacePointRef.current.addScaledVector(surfaceNormalRef.current, -previewNode.depth / 2)
     } else {
       surfaceNormalRef.current.set(0, 1, 0)
@@ -709,11 +517,8 @@ const CabinetPlacementTool = () => {
     publishPlacementSurface(surfacePointRef.current, surfaceNormalRef.current)
     useFacingPose.getState().set({
       position: [facingPoint.x, facingPoint.y, facingPoint.z],
-      rotationY:
-        current.snappedToWall || current.stretch || current.neighborJoin
-          ? current.yaw
-          : yawRef.current,
-      depth: current.stretch ? placementDimensions[2] : previewNode.depth,
+      rotationY: current.yaw,
+      depth: current.stretch ? footprint.body[2] : previewNode.depth,
     })
   })
 
@@ -731,14 +536,100 @@ const CabinetPlacementTool = () => {
     previousTickFrameRef.current = -1
     draftAnchorRef.current = null
     typedWallHitRef.current = null
-    typedCoordinateDefaultsRef.current = null
     lastPlacementEventRef.current = null
     usePlacementTyping.getState().clear()
-    let alignmentCandidates = collectAlignmentAnchors(
-      useScene.getState().nodes,
-      previewNodeRef.current.id,
-      activeLevelId,
-    )
+    let turn = 0
+    let held: Held | null = null
+    let lastInput: PlacementInput | null = null
+    let pointed: CabinetSight | null = null
+
+    const itemInHand = (): CabinetItem => ({
+      defaults: toolDefaults,
+      size: sizeRef.current,
+      island: islandModeRef.current,
+    })
+    /** The item in hand on the shared place-on-surface gesture; stretching a run lets go of it. */
+    const hold = (): Held => {
+      const placing = createCabinetPlacement(itemInHand(), {
+        levelId: activeLevelId,
+        joins: () => useEditor.getState().getContinuation('cabinet') === 'single',
+        pointed: () => pointed,
+      })
+      const controller = createPlacementFamilyGesture({
+        node: placing.node,
+        definition: placing.definition as PlacementDefinition,
+        // Undo, a peer or another mode ended it: nothing is in hand until the pointer moves again.
+        onPreview: (proposal) => {
+          if (!proposal && !draftAnchorRef.current) forgetPlacement()
+        },
+      })
+      return { placing, controller, running: controller.start() }
+    }
+    const letGo = () => {
+      const { running } = held ?? {}
+      held = null
+      running?.cancel()
+    }
+    const propose = (input: PlacementInput): CabinetPlacement => {
+      if (!held?.running.active) {
+        letGo()
+        held = hold()
+      }
+      lastInput = input
+      held.running.preview({
+        ...input,
+        gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+        alignment: { candidates: [], magnetic: isMagneticSnapActive() },
+        turn,
+      })
+      const proposal = held.controller.proposal()
+      return {
+        ...held.placing.landing()!,
+        valid: !!proposal?.valid,
+        ...(proposal?.reason && { reason: proposal.reason }),
+      }
+    }
+    /** Holds it at a typed place; the pointer takes it again when it moves. */
+    const proposeAt = (pin: CabinetPin): CabinetPlacement => {
+      if (!held?.running.active) {
+        letGo()
+        held = hold()
+      }
+      held.placing.pin(pin)
+      return propose({ ...lastInput!, alt: false })
+    }
+    const inputOf = (event: FloorPlacementClickTriggerEvent): PlacementInput => {
+      const alt = isForcePlacementEvent(event)
+      pointed = alt ? null : pointerRay(activeLevelId, event)
+      const input = { parentId: activeLevelId, gridStep: 0, alt, view: '3d' as const }
+      const face =
+        !alt && !islandModeRef.current && (isGridSnapActive() || isMagneticSnapActive())
+          ? wallFacePoint(event)
+          : null
+      return face
+        ? { ...input, ...face }
+        : { ...input, point: getLevelLocalSnappedPosition(activeLevelId, event, 0, true) }
+    }
+    const commitHeld = (): AnyNodeId | null => {
+      if (!(held?.running.active && held.controller.proposal()?.valid)) return null
+      const holding = held
+      const { running, controller } = holding
+      held = null
+      running.commit()
+      // The scene changed under it and refuses it now: still in hand.
+      if (running.active) {
+        held = holding
+        return null
+      }
+      const [id] = controller.selection()
+      return id && useScene.getState().nodes[id as AnyNodeId] ? (id as AnyNodeId) : null
+    }
+    const forgetPlacement = () => {
+      placementRef.current = null
+      setPlacement(null)
+      usePlacementPreview.getState().clear()
+      useAlignmentGuides.getState().clear()
+    }
     let lastWallEventTime = -1
     let wallOwnedPointerAt = Number.NEGATIVE_INFINITY
     const WALL_OWNS_POINTER_MS = 64
@@ -755,14 +646,11 @@ const CabinetPlacementTool = () => {
       chainCornerSideRef.current = null
       setDraftSegments([])
       draftAnchorRef.current = null
-      placementRef.current = null
-      setPlacement(null)
-      usePlacementPreview.getState().clear()
+      forgetPlacement()
       previousSnapRef.current = null
       previousTickFrameRef.current = -1
       clearPlacementSurface()
       useFacingPose.getState().clear()
-      useAlignmentGuides.getState().clear()
       useCabinetPlacementStatus.getState().setBlocked(false)
     }
 
@@ -781,16 +669,12 @@ const CabinetPlacementTool = () => {
         suppressTypedRestoreRef.current = true
         usePlacementTyping.getState().clear()
         typedWallHitRef.current = null
-        typedCoordinateDefaultsRef.current = null
       }
-      if (hasContinuousDraft) return
-      // Drop a stale wall-snapped preview so the next move re-resolves free.
-      if (nextIslandMode && currentPlacement?.snappedToWall) {
-        placementRef.current = null
-        setPlacement(null)
-        usePlacementPreview.getState().clear()
-      } else if (currentPlacement) {
-        publishFloorplanPreview(currentPlacement, nextIslandMode)
+      letGo()
+      if (!hasContinuousDraft && currentPlacement && lastInput) {
+        // An island stands away from walls: what was pointed at is only a place on the floor.
+        const { host: _host, feature: _feature, point, ...input } = lastInput
+        publishPlacement(propose({ ...input, point: _host ? currentPlacement.position : point }))
       }
     }
 
@@ -808,293 +692,6 @@ const CabinetPlacementTool = () => {
     const resolveRawPosition = (event: FloorPlacementClickTriggerEvent): [number, number, number] =>
       getLevelLocalSnappedPosition(activeLevelId, event, 0, true)
 
-    const resolveGridPosition = (
-      raw: [number, number, number],
-      bypassGrid = false,
-    ): [number, number, number] => {
-      const step = !bypassGrid && isGridSnapActive() ? useEditor.getState().gridSnapStep : 0
-      if (step > 0) {
-        const frame = resolveCabinetLevelPlanFrame(activeLevelId, useScene.getState().nodes)
-        return resolveCabinetGridPositionInFrame({
-          raw,
-          dimensions: placementSnapFootprintRef.current.dimensions,
-          footprintOffset: placementSnapFootprintRef.current.offset,
-          yaw: yawRef.current,
-          step,
-          frame,
-        })
-      }
-      return resolveCabinetGridPosition({
-        raw,
-        dimensions: placementSnapFootprintRef.current.dimensions,
-        footprintOffset: placementSnapFootprintRef.current.offset,
-        yaw: yawRef.current,
-        step,
-      })
-    }
-
-    const resolveAlignedCabinetPosition = ({
-      applyAlignmentSnap,
-      position,
-      width,
-      yaw,
-    }: {
-      applyAlignmentSnap: boolean
-      position: [number, number, number]
-      width?: number
-      yaw: number
-    }): [number, number, number] => {
-      if (!isAlignmentGuideActive()) {
-        useAlignmentGuides.getState().clear()
-        return position
-      }
-
-      const alignmentNode = buildCabinetPlacementPreviewNode({
-        island: islandModeRef.current,
-        position,
-        previewModule: previewNodeRef.current,
-        yaw,
-      })
-      const moving = movingAlignmentAnchors(
-        {
-          ...alignmentNode,
-          ...(width == null ? null : { width }),
-        } as AnyNode,
-        useScene.getState().nodes,
-        position[0],
-        position[2],
-        yaw,
-      )
-      if (moving.length === 0 || alignmentCandidates.length === 0) {
-        useAlignmentGuides.getState().clear()
-        return position
-      }
-
-      const result = resolveAlignment({
-        moving,
-        candidates: alignmentCandidates,
-        threshold: FLOOR_PLACEMENT_ALIGNMENT_THRESHOLD_M,
-      })
-      useAlignmentGuides.getState().set(result.guides)
-
-      if (!(applyAlignmentSnap && result.snap)) return position
-      return [position[0] + result.snap.dx, position[1], position[2] + result.snap.dz]
-    }
-
-    const withPlacementValidity = (
-      next: Omit<CabinetPlacement, 'conflictIds' | 'valid'>,
-      bypassCollision: boolean,
-    ): CabinetPlacement => {
-      if (wallCabinet && !next.insertionPreview)
-        next = { ...next, position: [next.position[0], WALL_CABINET_ELEVATION, next.position[2]] }
-      if (bypassCollision) {
-        return { ...next, conflictIds: [], valid: !next.insertionFailure }
-      }
-      const livePreviewNode = next.neighborJoin
-        ? { ...previewNodeRef.current, depth: next.neighborJoin.depth }
-        : previewNodeRef.current
-      const livePlacementDimensions = placementDimensionsRef.current
-      const floorPlaced = nodeRegistry.get(livePreviewNode.type)?.capabilities?.floorPlaced
-      const effectiveNode = {
-        ...livePreviewNode,
-        position: next.position,
-        rotation: next.yaw,
-      }
-      const ignoreIds = next.insertionPreview ? [next.insertionPreview.runId] : undefined
-      const footprints = floorPlaced
-        ? getFloorPlacedFootprints(floorPlaced, effectiveNode, {
-            nodes: useScene.getState().nodes,
-          }).filter(
-            (
-              footprint,
-            ): footprint is {
-              position: [number, number, number]
-              dimensions: [number, number, number]
-              rotation: [number, number, number]
-            } => footprint.position != null,
-          )
-        : []
-      const result =
-        footprints.length > 0
-          ? spatialGridManager.canPlaceOnFloorFootprints(activeLevelId, footprints, ignoreIds)
-          : spatialGridManager.canPlaceOnFloor(
-              activeLevelId,
-              next.position,
-              livePlacementDimensions,
-              [0, next.yaw, 0],
-              ignoreIds,
-            )
-      const wall = next.wallId ? useScene.getState().nodes[next.wallId] : undefined
-      const openingConflictIds =
-        wall?.type === 'wall' && next.wallLocalX != null
-          ? findWallOpeningConflicts({
-              bottom: next.position[1],
-              height: livePlacementDimensions[1],
-              localX: next.wallLocalX,
-              nodes: useScene.getState().nodes,
-              wall,
-              width: livePreviewNode.width,
-            })
-          : []
-      const conflictIds = [...new Set([...result.conflictIds, ...openingConflictIds])]
-      return {
-        ...next,
-        conflictIds,
-        valid: !next.insertionFailure && result.valid && openingConflictIds.length === 0,
-      }
-    }
-
-    const resolveWallHitPlacement = (hit: WallHit): CabinetPlacement | null => {
-      if (!isWallSnapEligible()) return null
-      const nodes = useScene.getState().nodes
-      const wallPlacement = resolveCabinetWallSnapPlacementInScene({
-        depth: previewNodeRef.current.depth,
-        gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
-        hit,
-        nodes,
-        parentLevelId: activeLevelId as AnyNodeId,
-        width: previewNodeRef.current.width,
-      })
-      if (!wallPlacement) return null
-      const wallSurfaceNormal = [Math.sin(wallPlacement.yaw), 0, Math.cos(wallPlacement.yaw)] as [
-        number,
-        number,
-        number,
-      ]
-
-      const insertion = wallCabinet
-        ? null
-        : resolveCabinetRunInsertion({
-            hit,
-            insertionId: previewNodeRef.current.id,
-            nodes,
-            placement: wallPlacement,
-            parentLevelId: activeLevelId as AnyNodeId,
-            width: previewNodeRef.current.width,
-          })
-      const insertionPreview = insertion?.kind === 'preview' ? insertion.plan : undefined
-      const insertionFailure =
-        insertion?.kind === 'blocked'
-          ? { runId: insertion.runId, reason: insertion.reason }
-          : undefined
-      const insertionPosition = insertionPreview
-        ? runLocalToPlan(
-            { position: insertionPreview.runPosition, rotation: insertionPreview.runYaw },
-            insertionPreview.inserted.position,
-          )
-        : wallPlacement.position
-
-      return {
-        conflictIds: [],
-        guide: wallPlacement.guide,
-        ...(insertionFailure ? { insertionFailure } : {}),
-        ...(insertionPreview ? { insertionPreview } : {}),
-        position: insertionPosition,
-        snapReason: wallPlacement.snapReason,
-        valid: true,
-        wallId: hit.wall.id as AnyNodeId,
-        wallLocalX: wallPlacement.localX,
-        wallSurfaceNormal,
-        yaw: wallPlacement.yaw,
-        snappedToWall: true,
-      }
-    }
-
-    const resolveWallPlacement = (raw: [number, number, number]): CabinetPlacement | null => {
-      if (!isWallSnapEligible()) return null
-      const nodes = useScene.getState().nodes
-      const hit = findClosestCabinetWallInPlan({
-        excludeIds: [],
-        nodes,
-        parentLevelId: activeLevelId as AnyNodeId,
-        planPoint: [raw[0], raw[2]],
-      })
-      if (!hit) return null
-      return resolveWallHitPlacement(hit)
-    }
-
-    const resolvePlacement = (event: FloorPlacementClickTriggerEvent): CabinetPlacement => {
-      const raw = resolveRawPosition(event)
-      lastRawPositionRef.current = raw
-      const forcePlacement = isForcePlacementEvent(event)
-      // Alt forces past every snap, a run's magnetic join included (E-004).
-      const neighbor =
-        !forcePlacement &&
-        !islandModeRef.current &&
-        isMagneticSnapActive() &&
-        useEditor.getState().getContinuation('cabinet') === 'single'
-          ? resolveCabinetNeighborPlacement({
-              nodes: useScene.getState().nodes,
-              levelId: activeLevelId,
-              position: raw,
-              module: previewNodeRef.current,
-              wallTier: wallCabinet,
-            })
-          : null
-      if (neighbor) {
-        const { run, result, depth, side } = neighbor
-        if (result.ok) {
-          useAlignmentGuides.getState().clear()
-          const position = runLocalToPlan(run, result.inserted.position)
-          const wallPose = resolveWallPlacement(position)
-          return withPlacementValidity(
-            {
-              position,
-              ...(wallPose && Math.abs(angleDelta(wallPose.yaw, run.rotation)) < 0.08
-                ? { wallId: wallPose.wallId, wallLocalX: wallPose.wallLocalX }
-                : {}),
-              yaw: run.rotation,
-              snappedToWall: false,
-              neighborJoin: { depth, side, name: run.name || 'Kitchen run' },
-              insertionPreview: {
-                runId: run.id,
-                runPosition: run.position,
-                runYaw: run.rotation,
-                modules: result.modules,
-                inserted: result.inserted,
-              },
-            },
-            forcePlacement,
-          )
-        }
-        return {
-          position: raw,
-          yaw: run.rotation,
-          snappedToWall: false,
-          valid: false,
-          conflictIds: [],
-          insertionFailure: { runId: run.id, reason: 'no-space' },
-        }
-      }
-      const wallPlacement = islandModeRef.current ? null : resolveWallPlacement(raw)
-      if (wallPlacement) {
-        return withPlacementValidity(
-          {
-            ...wallPlacement,
-            position: resolveAlignedCabinetPosition({
-              applyAlignmentSnap: false,
-              position: wallPlacement.position,
-              yaw: wallPlacement.yaw,
-            }),
-          },
-          forcePlacement,
-        )
-      }
-      const position = resolveAlignedCabinetPosition({
-        applyAlignmentSnap: isMagneticSnapActive(),
-        position: resolveGridPosition(raw),
-        yaw: yawRef.current,
-      })
-      return withPlacementValidity(
-        {
-          position,
-          yaw: yawRef.current,
-          snappedToWall: false,
-        },
-        forcePlacement,
-      )
-    }
-
     const resolveStretchedValidity = (
       anchor: StretchAnchor,
       stretch: CabinetStretchPreview,
@@ -1108,19 +705,19 @@ const CabinetPlacementTool = () => {
       const ignoreIds = chainRootRunRef.current
         ? [chainRootRunRef.current.id as AnyNodeId]
         : undefined
-      return resolveCabinetContinuousValidity(
+      const collision: { conflictIds: string[]; valid: boolean; refusal?: 'floor' | 'opening' } =
         (() => {
           const floorResult = spatialGridManager.canPlaceOnFloor(
             activeLevelId,
             spanCenter,
-            [stretch.length, placementDimensionsRef.current[1], placementDimensionsRef.current[2]],
+            [stretch.length, footprintRef.current.body[1], footprintRef.current.body[2]],
             [0, anchor.yaw, 0],
             ignoreIds,
           )
           const nodes = useScene.getState().nodes
           const wall = anchor.wallId ? nodes[anchor.wallId] : undefined
           const wallHit =
-            wall?.type === 'wall' && anchor.wallLocalX != null
+            isNativeWall(wall) && anchor.wallLocalX != null
               ? { wall, localX: anchor.wallLocalX + stretch.centerLocalX }
               : findClosestCabinetWallInPlan({
                   excludeIds: [],
@@ -1133,20 +730,24 @@ const CabinetPlacementTool = () => {
             wallHit && (wallHit.localX ?? null) != null
               ? findWallOpeningConflicts({
                   bottom: 0,
-                  height: placementDimensionsRef.current[1],
+                  height: footprintRef.current.body[1],
                   localX: wallHit.localX!,
                   nodes,
                   wall: wallHit.wall,
                   width: stretch.length,
                 })
               : []
+          const valid = floorResult.valid && openingConflictIds.length === 0
           return {
             conflictIds: [...new Set([...floorResult.conflictIds, ...openingConflictIds])],
-            valid: floorResult.valid && openingConflictIds.length === 0,
+            valid,
+            ...(valid
+              ? {}
+              : { refusal: floorResult.valid ? ('opening' as const) : ('floor' as const) }),
           }
-        })(),
-        forcePlace,
-      )
+        })()
+      const result = resolveCabinetContinuousValidity(collision, forcePlace)
+      return { ...result, refusal: result.valid ? undefined : collision.refusal }
     }
 
     // While stretching, the run is pinned at the anchored first module and
@@ -1185,9 +786,8 @@ const CabinetPlacementTool = () => {
             snappedToWall: anchor.snappedToWall,
             wallId: anchor.wallId,
             wallLocalX: anchor.wallLocalX,
-            wallSurfaceNormal: anchor.wallSurfaceNormal,
             valid: false,
-            conflictIds: [],
+            refusal: 'corner',
             stretch,
             stretchAnchor: anchor,
           }
@@ -1201,9 +801,8 @@ const CabinetPlacementTool = () => {
         snappedToWall: anchor.snappedToWall,
         wallId: anchor.wallId,
         wallLocalX: anchor.wallLocalX,
-        wallSurfaceNormal: anchor.wallSurfaceNormal,
         valid: result.valid,
-        conflictIds: result.conflictIds,
+        refusal: result.refusal,
         stretch,
         stretchAnchor: anchor,
       }
@@ -1222,23 +821,19 @@ const CabinetPlacementTool = () => {
       return resolveStretchedPlacement(anchor, event)
     }
 
+    const proposeAtPointer = (event: FloorPlacementClickTriggerEvent) => {
+      held?.placing.pin(null)
+      return propose(inputOf(event))
+    }
+
     const publishPlacement = (next: CabinetPlacement, frame = -1) => {
       placementRef.current = next
       setPlacement(next)
       useCabinetPlacementStatus.getState().setBlocked(!next.valid)
       useCabinetPlacementStatus
         .getState()
-        .setTarget(
-          !next.valid
-            ? next.insertionFailure
-              ? 'No space in this kitchen run'
-              : 'Placement blocked: overlaps an item or wall opening'
-            : next.neighborJoin
-              ? `${next.valid ? 'Join' : 'Blocked beside'} ${next.neighborJoin.name} · ${next.neighborJoin.side} side · Depth matched`
-              : next.insertionFailure
-                ? 'No space in this kitchen run'
-                : null,
-        )
+        .setTarget(next.valid ? joinLabel(next) : (next.reason ?? cabinetPlacementRefusal(next)))
+      if (!next.stretch) useAlignmentGuides.getState().set(next.guides ?? [])
       publishFloorplanPreview(next)
       const nextSnapKey = movementSfxStepKey({
         coords:
@@ -1272,7 +867,7 @@ const CabinetPlacementTool = () => {
         publishPlacement(resolveActiveStretchPlacement(anchor, event), ts)
         return
       }
-      publishPlacement(resolvePlacement(event), ts)
+      publishPlacement(proposeAtPointer(event), ts)
     }
 
     const onWallMove = (event: WallEvent) => {
@@ -1290,73 +885,11 @@ const CabinetPlacementTool = () => {
         event.stopPropagation()
         return
       }
-      if (useEditor.getState().getContinuation('cabinet') === 'single') {
-        const adjacent = resolvePlacement(event)
-        if (adjacent.neighborJoin || adjacent.insertionFailure) {
-          markWallOwnedPointer()
-          publishPlacement(adjacent, lastWallEventTime)
-          event.stopPropagation()
-          return
-        }
-      }
-      const hit = islandModeRef.current ? null : wallHitFromWallEvent(event)
-      const next = hit ? resolveWallHitPlacement(hit) : null
-      if (next) {
-        markWallOwnedPointer()
-        publishPlacement(
-          withPlacementValidity(next, isForcePlacementEvent(event)),
-          lastWallEventTime,
-        )
-        event.stopPropagation()
-        return
-      }
-      publishPlacement(resolvePlacement(event), lastWallEventTime)
-    }
-
-    const buildRunNodes = (position: [number, number, number], yaw: number) => {
-      const patch = { ...DEFAULT_PLACEMENT_PRESET.createPatch(), ...toolDefaults }
-      const island = islandModeRef.current
-      const cabinet = CabinetNode.parse({
-        ...cabinetDefinition.defaults(),
-        ...(toolDefaults?.kitchenPreset ? {} : toolDefaults),
-        name: island ? 'Kitchen Island' : wallCabinet ? 'Wall cabinets' : 'Kitchen run',
-        runTier: wallCabinet ? 'wall' : 'base',
-        showPlinth: previewNode.showPlinth,
-        withCountertop: !wallCabinet,
-        position,
-        rotation: yaw,
-        parentId: activeLevelId,
-        width: previewNode.width,
-        depth: previewNode.depth,
-        carcassHeight:
-          previewNode.cabinetType === 'tall'
-            ? cabinetDefinition.defaults().carcassHeight
-            : previewNode.carcassHeight,
-        ...(island && {
-          countertopBackOverhang: ISLAND_SEATING_OVERHANG,
-          withFinishedBack: true,
-        }),
-      })
-      const buildModule = (localX: number, width: number, index: number) =>
-        CabinetModuleNode.parse({
-          ...cabinetModuleDefinition.defaults(),
-          ...patch,
-          ...toolDefaults,
-          name:
-            index === 0
-              ? (patch.name ?? 'Base Cabinet')
-              : `${patch.name ?? 'Base Cabinet'} ${index + 1}`,
-          parentId: cabinet.id,
-          position: [localX, runModuleBaseY(cabinet.plinthHeight, cabinet.showPlinth), 0],
-          width,
-          depth: cabinet.depth,
-          carcassHeight: previewNode.carcassHeight,
-          plinthHeight: cabinet.plinthHeight,
-          toeKickDepth: cabinet.toeKickDepth,
-          countertopThickness: cabinet.countertopThickness,
-          countertopOverhang: cabinet.countertopOverhang,
-        })
-      return { cabinet, buildModule }
+      const next = proposeAtPointer(event)
+      publishPlacement(next, lastWallEventTime)
+      if (!(next.snappedToWall || next.join || next.full)) return
+      markWallOwnedPointer()
+      event.stopPropagation()
     }
 
     const commitDraftSegment = (
@@ -1366,92 +899,93 @@ const CabinetPlacementTool = () => {
       run: CabinetNode
     } | null => {
       const sceneApi = createSceneApi(useScene)
-      sceneApi.pauseHistory()
       try {
-        if (!(chainRunRef.current && chainEndModuleRef.current && chainCornerSideRef.current)) {
-          const { cabinet, buildModule } = buildRunNodes(
-            segment.anchor.position,
-            segment.anchor.yaw,
-          )
-          sceneApi.upsert(cabinet, activeLevelId)
-          const modules = segment.stretch.modules.map((m, index) =>
-            buildModule(m.x, m.width, index),
-          )
-          for (const module of modules) sceneApi.upsert(module, cabinet.id as AnyNodeId)
-          const liveRun = sceneApi.get<CabinetNode>(cabinet.id as AnyNodeId) ?? cabinet
-          sceneApi.update(
-            liveRun.id as AnyNodeId,
-            resolveSupportSlabPatch(liveRun, sceneApi.nodes()),
-          )
-          bumpCabinetRunsNearNewRun(cabinet.id as AnyNodeId)
-          sceneApi.resumeHistory()
-          return {
-            endModule: modules[modules.length - 1]!,
-            run: sceneApi.get<CabinetNode>(cabinet.id as AnyNodeId) ?? liveRun,
+        return useScene.transaction(() => {
+          if (!(chainRunRef.current && chainEndModuleRef.current && chainCornerSideRef.current)) {
+            const { run: cabinet, moduleAt } = cabinetRunDraft(
+              itemInHand(),
+              previewNodeRef.current,
+              {
+                levelId: activeLevelId,
+                position: segment.anchor.position,
+                yaw: segment.anchor.yaw,
+              },
+            )
+            sceneApi.upsert(cabinet, activeLevelId)
+            const modules = segment.stretch.modules.map((m, index) => moduleAt(m.x, m.width, index))
+            for (const module of modules) sceneApi.upsert(module, cabinet.id as AnyNodeId)
+            const liveRun = sceneApi.get<CabinetNode>(cabinet.id as AnyNodeId) ?? cabinet
+            sceneApi.update(
+              liveRun.id as AnyNodeId,
+              resolveSupportSlabPatch(liveRun, sceneApi.nodes()),
+            )
+            bumpCabinetRunsNearNewRun(cabinet.id as AnyNodeId)
+            return {
+              endModule: modules[modules.length - 1]!,
+              run: sceneApi.get<CabinetNode>(cabinet.id as AnyNodeId) ?? liveRun,
+            }
           }
-        }
 
-        const connectedId = addCornerRun({
-          module: chainEndModuleRef.current,
-          run: chainRunRef.current,
-          sceneApi,
-          side: chainCornerSideRef.current,
-        })
-        if (!connectedId) throw new Error('Unable to create cabinet corner')
-        const connectedModule =
-          sceneApi.get<ReturnType<typeof CabinetModuleNode.parse>>(connectedId)
-        const nextRun = connectedModule?.parentId
-          ? sceneApi.get<CabinetNode>(connectedModule.parentId as AnyNodeId)
-          : null
-        if (!(connectedModule && nextRun)) throw new Error('Unable to resolve connected corner run')
-
-        const plannedConnectedWidths = segment.stretch.modules
-          .slice(1)
-          .map((module) => module.width)
-        let anchorModule = connectedModule
-        for (const expectedWidth of plannedConnectedWidths.slice(1)) {
-          const addedId = addCabinetModuleSide({
-            anchorModule,
-            run: nextRun,
+          const connectedId = addCornerRun({
+            module: chainEndModuleRef.current,
+            run: chainRunRef.current,
             sceneApi,
-            side: 'right',
+            side: chainCornerSideRef.current,
           })
-          if (!addedId) break
-          let added = sceneApi.get<ReturnType<typeof CabinetModuleNode.parse>>(addedId)
-          if (!added) break
-          if (expectedWidth < added.width - 1e-4) {
-            const leftEdge = added.position[0] - added.width / 2
-            sceneApi.update(added.id as AnyNodeId, {
-              width: expectedWidth,
-              position: [leftEdge + expectedWidth / 2, added.position[1], added.position[2]],
-            })
-            added = sceneApi.get<ReturnType<typeof CabinetModuleNode.parse>>(addedId) ?? added
-          }
-          anchorModule = added
-        }
+          if (!connectedId) throw new Error('Unable to create cabinet corner')
+          const connectedModule =
+            sceneApi.get<ReturnType<typeof CabinetModuleNode.parse>>(connectedId)
+          const nextRun = connectedModule?.parentId
+            ? sceneApi.get<CabinetNode>(connectedModule.parentId as AnyNodeId)
+            : null
+          if (!(connectedModule && nextRun))
+            throw new Error('Unable to resolve connected corner run')
 
-        bumpCabinetRunsNearNewRun(nextRun.id as AnyNodeId)
-        const liveNextRun = sceneApi.get<CabinetNode>(nextRun.id as AnyNodeId) ?? nextRun
-        sceneApi.update(
-          liveNextRun.id as AnyNodeId,
-          resolveSupportSlabPatch(liveNextRun, sceneApi.nodes()),
-        )
-        const rootRun = chainRootRunRef.current
-        if (rootRun) {
-          const liveRoot = sceneApi.get<CabinetNode>(rootRun.id as AnyNodeId) ?? rootRun
+          const plannedConnectedWidths = segment.stretch.modules
+            .slice(1)
+            .map((module) => module.width)
+          let anchorModule = connectedModule
+          for (const expectedWidth of plannedConnectedWidths.slice(1)) {
+            const addedId = addCabinetModuleSide({
+              anchorModule,
+              run: nextRun,
+              sceneApi,
+              side: 'right',
+            })
+            if (!addedId) break
+            let added = sceneApi.get<ReturnType<typeof CabinetModuleNode.parse>>(addedId)
+            if (!added) break
+            if (expectedWidth < added.width - 1e-4) {
+              const leftEdge = added.position[0] - added.width / 2
+              sceneApi.update(added.id as AnyNodeId, {
+                width: expectedWidth,
+                position: [leftEdge + expectedWidth / 2, added.position[1], added.position[2]],
+              })
+              added = sceneApi.get<ReturnType<typeof CabinetModuleNode.parse>>(addedId) ?? added
+            }
+            anchorModule = added
+          }
+
+          bumpCabinetRunsNearNewRun(nextRun.id as AnyNodeId)
+          const liveNextRun = sceneApi.get<CabinetNode>(nextRun.id as AnyNodeId) ?? nextRun
           sceneApi.update(
-            liveRoot.id as AnyNodeId,
-            resolveSupportSlabPatch(liveRoot, sceneApi.nodes()),
+            liveNextRun.id as AnyNodeId,
+            resolveSupportSlabPatch(liveNextRun, sceneApi.nodes()),
           )
-        }
-        sceneApi.resumeHistory()
-        return {
-          endModule: anchorModule,
-          run: sceneApi.get<CabinetNode>(nextRun.id as AnyNodeId) ?? nextRun,
-        }
+          const rootRun = chainRootRunRef.current
+          if (rootRun) {
+            const liveRoot = sceneApi.get<CabinetNode>(rootRun.id as AnyNodeId) ?? rootRun
+            sceneApi.update(
+              liveRoot.id as AnyNodeId,
+              resolveSupportSlabPatch(liveRoot, sceneApi.nodes()),
+            )
+          }
+          return {
+            endModule: anchorModule,
+            run: sceneApi.get<CabinetNode>(nextRun.id as AnyNodeId) ?? nextRun,
+          }
+        })
       } catch {
-        sceneApi.restoreAll()
-        sceneApi.resumeHistory()
         return null
       }
     }
@@ -1470,101 +1004,14 @@ const CabinetPlacementTool = () => {
       return { anchor: currentPlacement.stretchAnchor, stretch: currentPlacement.stretch }
     }
 
-    const commitInsertion = (next: CabinetPlacement): AnyNodeId | null => {
-      const insertionPreview = next.insertionPreview
-      if (!insertionPreview) return null
-      const sceneApi = createSceneApi(useScene)
-      const run = sceneApi.get<CabinetNode>(insertionPreview.runId)
-      if (!run) return null
-      const module = cabinetModuleForRunInsertion(
-        CabinetModuleNode.parse({
-          ...previewNodeRef.current,
-          ...(next.neighborJoin ? { depth: next.neighborJoin.depth } : {}),
-          position: insertionPreview.inserted.position,
-          width: insertionPreview.inserted.width,
-        }),
-        run,
-      )
-
-      const history = useScene.temporal.getState()
-      const recorded = new Set(history.pastStates)
-      try {
-        return runAsSingleSceneHistoryStep(useScene, () => {
-          const id = applyCabinetModuleInsertion({
-            module,
-            plan: insertionPreview,
-            run,
-            sceneApi,
-          })
-          if (!id) throw new Error('Unable to apply cabinet insertion')
-          const liveRun = sceneApi.get<CabinetNode>(run.id as AnyNodeId)
-          if (!liveRun) throw new Error('Unable to resolve inserted cabinet run')
-          sceneApi.update(
-            liveRun.id as AnyNodeId,
-            resolveSupportSlabPatch(liveRun, sceneApi.nodes()),
-          )
-          syncCornerRunsFromRunSources({
-            run: sceneApi.get<CabinetNode>(liveRun.id as AnyNodeId) ?? liveRun,
-            sceneApi,
-          })
-          const updatedRun = sceneApi.get<CabinetNode>(liveRun.id as AnyNodeId) ?? liveRun
-          bumpCabinetRunsNear(
-            sceneApi,
-            [cabinetRunFootprint(updatedRun, sceneApi.nodes())],
-            new Set([updatedRun.id as AnyNodeId]),
-          )
-          return id
-        })
-      } catch {
-        // A failure part-way leaves nothing behind: undo the writes it recorded, then forget them.
-        const added = useScene.temporal
-          .getState()
-          .pastStates.filter((state) => !recorded.has(state)).length
-        if (added > 0) {
-          useScene.temporal.getState().undo(added)
-          useScene.temporal.setState({ futureStates: history.futureStates })
-        }
-        return null
-      }
-    }
-
-    const updatePreviewSize = (field: 'width' | 'depth' | 'height', value: number) => {
-      const nextPreviewNode = CabinetModuleNode.parse({
-        ...previewNodeRef.current,
-        carcassHeight: field === 'height' ? value : previewNodeRef.current.carcassHeight,
-        depth: field === 'depth' ? value : previewNodeRef.current.depth,
-        width: field === 'width' ? value : previewNodeRef.current.width,
-      })
-      previewNodeRef.current = nextPreviewNode
-      setPreviewSize({
-        depth: nextPreviewNode.depth,
-        height: nextPreviewNode.carcassHeight,
-        width: nextPreviewNode.width,
-      })
-      const nextPlacementDimensions = [
-        nextPreviewNode.width,
-        (nextPreviewNode.showPlinth ? nextPreviewNode.plinthHeight : 0) +
-          nextPreviewNode.carcassHeight +
-          (nextPreviewNode.withCountertop ? nextPreviewNode.countertopThickness : 0),
-        nextPreviewNode.depth + (islandModeRef.current ? ISLAND_SEATING_OVERHANG : 0),
-      ] as [number, number, number]
-      placementDimensionsRef.current = nextPlacementDimensions
-      const sideAndFrontOverhang = nextPreviewNode.withCountertop
-        ? nextPreviewNode.countertopOverhang
-        : 0
-      placementSnapFootprintRef.current = {
-        dimensions: [
-          nextPreviewNode.width + sideAndFrontOverhang * 2,
-          nextPlacementDimensions[1],
-          nextPreviewNode.depth +
-            sideAndFrontOverhang +
-            (islandModeRef.current ? ISLAND_SEATING_OVERHANG : 0),
-        ],
-        offset: [
-          0,
-          (sideAndFrontOverhang - (islandModeRef.current ? ISLAND_SEATING_OVERHANG : 0)) / 2,
-        ],
-      }
+    const resize = (field: 'width' | 'depth' | 'carcassHeight', value: number) => {
+      const { width, depth, carcassHeight } = previewNodeRef.current
+      const next = { width, depth, carcassHeight, [field]: value }
+      sizeRef.current = next
+      setSize(next)
+      previewNodeRef.current = cabinetInHand(itemInHand())
+      footprintRef.current = cabinetFootprint(previewNodeRef.current, islandModeRef.current)
+      letGo()
     }
 
     const onDoubleClick = (event: FloorPlacementClickTriggerEvent) => {
@@ -1628,28 +1075,13 @@ const CabinetPlacementTool = () => {
         stopPlacementCommitPropagation(event)
         return true
       }
-      const next = isForcePlacementEvent(event)
-        ? resolvePlacement(event)
-        : (placementRef.current ?? resolvePlacement(event))
+      const next =
+        isForcePlacementEvent(event) || !placementRef.current || !held?.running.active
+          ? proposeAtPointer(event)
+          : placementRef.current
       if (!next.valid) {
         stopPlacementCommitPropagation(event)
         return false
-      }
-      if (next.insertionPreview) {
-        const insertedId = commitInsertion(next)
-        if (!insertedId) {
-          stopPlacementCommitPropagation(event)
-          return false
-        }
-        useViewer.getState().setSelection({ selectedIds: [insertedId] })
-        useEditor.getState().setMode('select')
-        triggerSFX('sfx:item-place')
-        useAlignmentGuides.getState().clear()
-        usePlacementPreview.getState().clear()
-        clearPlacementSurface()
-        useFacingPose.getState().clear()
-        stopPlacementCommitPropagation(event)
-        return true
       }
       if (useEditor.getState().getContinuation('cabinet') === 'continuous') {
         draftSegmentsRef.current = []
@@ -1664,8 +1096,9 @@ const CabinetPlacementTool = () => {
           snappedToWall: next.snappedToWall,
           wallId: next.wallId,
           wallLocalX: next.wallLocalX,
-          wallSurfaceNormal: next.wallSurfaceNormal,
+          ...(next.snappedToWall && { wallSurfaceNormal: faceNormal(next.yaw) }),
         }
+        letGo()
         // Typed entry commits at the typed pose: seed the stretch preview
         // there (zero-length) instead of growing toward the stale cursor
         // position carried by the reused pointer event.
@@ -1678,26 +1111,20 @@ const CabinetPlacementTool = () => {
         stopPlacementCommitPropagation(event)
         return true
       }
-      const { cabinet, buildModule } = buildRunNodes(next.position, next.yaw)
-      const module = buildModule(0, previewNodeRef.current.width, 0)
-      const nodes = { ...useScene.getState().nodes, [cabinet.id]: cabinet, [module.id]: module }
-      const committedCabinet = CabinetNode.parse({
-        ...cabinet,
-        ...resolveSupportSlabPatch(cabinet, nodes),
-      })
-      useScene.getState().createNodes([
-        { node: committedCabinet, parentId: activeLevelId },
-        { node: module, parentId: committedCabinet.id },
-      ])
-      bumpCabinetRunsNearNewRun(committedCabinet.id as AnyNodeId)
-      useViewer.getState().setSelection({ selectedIds: [module.id] })
+      const placed = commitHeld()
+      if (!placed) {
+        // The scene moved on since it was shown: show where it stands with it now.
+        if (lastInput) publishPlacement(propose(lastInput))
+        stopPlacementCommitPropagation(event)
+        return false
+      }
+      useViewer.getState().setSelection({ selectedIds: [placed] })
       useEditor.getState().setMode('select')
       triggerSFX('sfx:item-place')
       useAlignmentGuides.getState().clear()
       usePlacementPreview.getState().clear()
       usePlacementTyping.getState().clear()
       typedWallHitRef.current = null
-      typedCoordinateDefaultsRef.current = null
       clearPlacementSurface()
       useFacingPose.getState().clear()
       stopPlacementCommitPropagation(event)
@@ -1719,7 +1146,6 @@ const CabinetPlacementTool = () => {
         suppressTypedRestoreRef.current = true
         usePlacementTyping.getState().clear()
         typedWallHitRef.current = null
-        typedCoordinateDefaultsRef.current = null
       }
       return committed
     }
@@ -1728,16 +1154,11 @@ const CabinetPlacementTool = () => {
       const typing = usePlacementTyping.getState()
       const current = placementRef.current
       const hit = typedWallHitRef.current
-      const defaults = typedCoordinateDefaultsRef.current
-      if (!typing.isActive || !current || !hit || !defaults || current.stretch) return false
+      if (!typing.isActive || !current || !hit || current.stretch) return false
 
-      const lengthOptions = placementTypingLengthOptions(unit, metricNotation)
-      const parseTypedValue = (raw: string, fallback: number) =>
-        raw.trim()
-          ? parseMeasurement(raw, { kind: 'length', unitId: 'm' }, lengthOptions)
-          : fallback
-      const distance = parseTypedValue(typing.fields[0], defaults[0])
-      const offset = parseTypedValue(typing.fields[1], defaults[1])
+      const [distance, offset] = typedPlacementValues().map((typed, field) =>
+        typed === null ? typing.fieldDefaults[field] : typed,
+      )
       if (distance == null || offset == null) return false
 
       const resolved = resolveCabinetTypedPlacementPosition({
@@ -1752,28 +1173,16 @@ const CabinetPlacementTool = () => {
       })
       if (!resolved) return false
 
-      // Typed entry targets an exact wall position. Drop any run-insertion
-      // preview captured by the pointer path — otherwise Enter re-enters the
-      // `onClick` insertion branch and commits the original run slot instead
-      // of the typed coordinates.
-      const {
-        conflictIds: _conflictIds,
-        insertionFailure: _insertionFailure,
-        insertionPreview: _insertionPreview,
-        valid: _valid,
-        ...placementBase
-      } = current
-      const next = withPlacementValidity(
-        {
-          ...placementBase,
-          position: resolved.position,
-          wallLocalX: resolved.wallLocalX,
-          yaw: resolved.yaw,
-          wallSurfaceNormal: [Math.sin(resolved.yaw), 0, Math.cos(resolved.yaw)],
-          snappedToWall: true,
-        },
-        false,
-      )
+      // A typed place is the wall's: it joins no run it was hovering.
+      const next = proposeAt({
+        position: resolved.position,
+        yaw: resolved.yaw,
+        snappedToWall: true,
+        wallId: current.wallId,
+        wallLocalX: resolved.wallLocalX,
+        guide: current.guide,
+        snapReason: current.snapReason,
+      })
       placementRef.current = next
       setPlacement(next)
       usePlacementTyping.getState().setProjectedPosition(next.position)
@@ -1786,7 +1195,7 @@ const CabinetPlacementTool = () => {
       if (!current || current.stretch || !current.snappedToWall || !current.wallId) return false
       const nodes = useScene.getState().nodes
       const excludedWallIds = Object.values(nodes as Record<AnyNodeId, AnyNode>)
-        .filter((node): node is WallNode => node.type === 'wall' && node.id !== current.wallId)
+        .filter((node): node is WallNode => isNativeWall(node) && node.id !== current.wallId)
         .map((node) => node.id as AnyNodeId)
       const hit = findClosestCabinetWallInPlan({
         excludeIds: excludedWallIds,
@@ -1810,14 +1219,10 @@ const CabinetPlacementTool = () => {
         width: previewNodeRef.current.width,
       })
       typedWallHitRef.current = hit
-      typedCoordinateDefaultsRef.current = [coordinates.distance, coordinates.offset]
       suppressTypedRestoreRef.current = false
       usePlacementTyping.getState().begin({
         labels: PLACEMENT_TYPING_DISTANCE_OFFSET,
-        fieldDefaults: [
-          formatLinearMeasurement(coordinates.distance, unit, metricNotation),
-          formatLinearMeasurement(coordinates.offset, unit, metricNotation),
-        ],
+        fieldDefaults: [coordinates.distance, coordinates.offset],
         activeField,
       })
       return true
@@ -1848,13 +1253,12 @@ const CabinetPlacementTool = () => {
         // stay stuck at the cancelled typed pose.
         if (becameInactive) {
           typedWallHitRef.current = null
-          typedCoordinateDefaultsRef.current = null
           if (!suppressTypedRestoreRef.current && lastPlacementEventRef.current) {
             const event = lastPlacementEventRef.current
             const anchor = resolveDraftAnchor()
             const next = anchor
               ? resolveActiveStretchPlacement(anchor, event)
-              : resolvePlacement(event)
+              : proposeAtPointer(event)
             publishPlacement(next)
           }
           suppressTypedRestoreRef.current = false
@@ -1896,7 +1300,6 @@ const CabinetPlacementTool = () => {
           return
         }
         typedWallHitRef.current = null
-        typedCoordinateDefaultsRef.current = null
         usePlacementTyping.getState().clear()
       },
     )
@@ -1909,8 +1312,8 @@ const CabinetPlacementTool = () => {
       }
       const value = parseCabinetDimensionInput(editor.dimensionInput, {
         locale,
-        metricNotation,
-        unit,
+        metricNotation: useViewer.getState().metricNotation,
+        unit: useViewer.getState().unit,
       })
       if (value === null) return false
       if (!current.stretch) {
@@ -1920,7 +1323,7 @@ const CabinetPlacementTool = () => {
             : editor.activeDimensionId === 'cabinet-depth'
               ? 'depth'
               : editor.activeDimensionId === 'cabinet-height'
-                ? 'height'
+                ? 'carcassHeight'
                 : null
         if (sizeField) {
           const limits =
@@ -1930,35 +1333,23 @@ const CabinetPlacementTool = () => {
                 ? { max: 1.2, min: 0.3 }
                 : { max: 1.4, min: 0.4 }
           const nextValue = Math.min(limits.max, Math.max(limits.min, value))
-          updatePreviewSize(sizeField, nextValue)
-          let position = current.position
-          let wallLocalX = current.wallLocalX
-          if (current.snappedToWall && current.wallId) {
-            const resolvedWallPosition = resolveCabinetPlacementDimensionPosition({
+          const pin = held?.placing.pinned()
+          resize(sizeField, nextValue)
+          // At a typed place it keeps its back to the wall; elsewhere the pointer still holds it.
+          const seated =
+            pin?.wallId &&
+            resolveCabinetPlacementDimensionPosition({
               depth: previewNodeRef.current.depth,
               dimensionId: 'wall-clearance',
               levelId: activeLevelId,
               nodes: useScene.getState().nodes,
-              position: current.position,
-              rotation: current.yaw,
-              wallId: current.wallId,
+              position: pin.position,
+              rotation: pin.yaw,
+              wallId: pin.wallId,
               value: 0,
               width: previewNodeRef.current.width,
             })
-            if (resolvedWallPosition) {
-              position = resolvedWallPosition.position
-              wallLocalX = resolvedWallPosition.wallLocalX
-            }
-          }
-          const { conflictIds: _conflictIds, valid: _valid, ...placementBase } = current
-          const next = withPlacementValidity(
-            {
-              ...placementBase,
-              position,
-              ...(wallLocalX == null ? {} : { wallLocalX }),
-            },
-            false,
-          )
+          const next = pin ? proposeAt({ ...pin, ...seated }) : propose(lastInput!)
           placementRef.current = next
           setPlacement(next)
           publishFloorplanPreview(next)
@@ -1998,7 +1389,6 @@ const CabinetPlacementTool = () => {
         const validity = resolveStretchedValidity(nextAnchor, current.stretch, false)
         const next = {
           ...current,
-          conflictIds: validity.conflictIds,
           position: anchorPosition,
           stretchAnchor: nextAnchor,
           valid: validity.valid,
@@ -2024,15 +1414,15 @@ const CabinetPlacementTool = () => {
         width: previewNodeRef.current.width,
       })
       if (!resolved) return false
-      const { conflictIds: _conflictIds, valid: _valid, ...placementBase } = current
-      const next = withPlacementValidity(
-        {
-          ...placementBase,
-          position: resolved.position,
-          wallLocalX: resolved.wallLocalX,
-        },
-        false,
-      )
+      const next = proposeAt({
+        position: resolved.position,
+        yaw: current.yaw,
+        snappedToWall: current.snappedToWall,
+        wallId: current.wallId,
+        wallLocalX: resolved.wallLocalX,
+        guide: current.guide,
+        snapReason: current.snapReason,
+      })
       placementRef.current = next
       setPlacement(next)
       publishFloorplanPreview(next)
@@ -2046,16 +1436,8 @@ const CabinetPlacementTool = () => {
       const typingOutcome = routePlacementTypingKey(event, {
         begin: (field) => !dimensionEditor.activeDimensionId && beginTypedPlacement(field),
       })
-      if (typingOutcome) {
-        if (typingOutcome === 'commit') usePlacementTyping.getState().requestCommit()
-        if (typingOutcome === 'clear') {
-          typedWallHitRef.current = null
-          typedCoordinateDefaultsRef.current = null
-        }
-        event.preventDefault()
-        event.stopPropagation()
-        return
-      }
+      if (typingOutcome === 'commit') usePlacementTyping.getState().requestCommit()
+      if (typingOutcome) return
       if (event.key === 'Tab' && dimensionEditor.dimensions.length > 0) {
         const currentIndex = dimensionEditor.dimensions.findIndex(
           (dimension) => dimension.id === dimensionEditor.activeDimensionId,
@@ -2108,40 +1490,21 @@ const CabinetPlacementTool = () => {
           return
         }
       }
-      if (event.key === 'i' || event.key === 'I') {
+      if (isToolKey(event.key, 'island')) {
         event.preventDefault()
         event.stopPropagation()
         useCabinetPlacementType.getState().cycleType()
         triggerSFX('sfx:item-rotate')
         return
       }
-      if (event.key !== 'r' && event.key !== 'R' && event.key !== 't' && event.key !== 'T') return
+      const turned = keyTurn(event.key)
+      if (!turned) return
       event.preventDefault()
       event.stopPropagation()
-      const steps = event.key === 't' || event.key === 'T' ? -1 : 1
-      yawRef.current += steps * ROTATE_STEP_RAD
-      setYaw(yawRef.current)
-      if (
-        placementRef.current &&
-        !placementRef.current.snappedToWall &&
-        !placementRef.current.stretch
-      ) {
-        const current = placementRef.current
-        const { conflictIds: _conflictIds, valid: _valid, ...placementBase } = current
-        const raw = lastRawPositionRef.current ?? current.position
-        const position = resolveAlignedCabinetPosition({
-          applyAlignmentSnap: isMagneticSnapActive(),
-          position: resolveGridPosition(raw),
-          yaw: yawRef.current,
-        })
-        const next = withPlacementValidity(
-          { ...placementBase, position, yaw: yawRef.current },
-          false,
-        )
-        placementRef.current = next
-        setPlacement(next)
-        publishFloorplanPreview(next)
-      }
+      turn += turned
+      const current = placementRef.current
+      if (current && !current.snappedToWall && !current.stretch && lastInput)
+        publishPlacement(propose(lastInput))
       triggerSFX('sfx:item-rotate')
     }
 
@@ -2150,7 +1513,6 @@ const CabinetPlacementTool = () => {
         markToolCancelConsumed()
         usePlacementTyping.getState().clear()
         typedWallHitRef.current = null
-        typedCoordinateDefaultsRef.current = null
         return
       }
       if (!draftAnchorRef.current) return
@@ -2158,6 +1520,16 @@ const CabinetPlacementTool = () => {
       clearDraft()
     }
 
+    // The pointer is gone: the neighbours that made room go back. A run being stretched stays put,
+    // and so does what is being typed.
+    const onLeave = () => {
+      const { activeDimensionId } = usePlacementPreview.getState()
+      if (usePlacementTyping.getState().isActive || activeDimensionId) return
+      if (placementRef.current?.join) letGo()
+    }
+
+    emitter.on('grid:leave', onLeave)
+    window.addEventListener('blur', onLeave)
     emitter.on('grid:move', onGridMove)
     emitter.on('wall:move', onWallMove)
     emitter.on('tool:cancel', onCancel)
@@ -2167,7 +1539,16 @@ const CabinetPlacementTool = () => {
     const unsubscribePlacementClicks = subscribeFloorPlacementClicks(onClick)
     const unsubscribePlacementDoubleClicks = subscribeFloorPlacementDoubleClicks(onDoubleClick)
     window.addEventListener('keydown', onKeyDown, true)
+    // A size half typed would be read in the other units.
+    const unsubscribeUnits = useViewer.subscribe((now, before) => {
+      if (now.unit !== before.unit || now.metricNotation !== before.metricNotation)
+        usePlacementPreview.getState().clearDimensionEditor()
+    })
     return () => {
+      unsubscribeUnits()
+      letGo()
+      emitter.off('grid:leave', onLeave)
+      window.removeEventListener('blur', onLeave)
       emitter.off('grid:move', onGridMove)
       emitter.off('wall:move', onWallMove)
       emitter.off('tool:cancel', onCancel)
@@ -2180,21 +1561,12 @@ const CabinetPlacementTool = () => {
       usePlacementPreview.getState().clear()
       usePlacementTyping.getState().clear()
       typedWallHitRef.current = null
-      typedCoordinateDefaultsRef.current = null
       clearPlacementSurface()
       useFacingPose.getState().clear()
       useAlignmentGuides.getState().clear()
       useCabinetPlacementStatus.getState().setBlocked(false)
     }
-  }, [
-    activeLevelId,
-    metricNotation,
-    previewNode,
-    publishFloorplanPreview,
-    toolDefaults,
-    unit,
-    wallCabinet,
-  ])
+  }, [activeLevelId, locale, publishFloorplanPreview, toolDefaults])
 
   if (!(activeLevelId && placement && ghost && insertionGhost)) return null
   const stretch = placement.stretch
@@ -2207,23 +1579,19 @@ const CabinetPlacementTool = () => {
     (sum, segment) => sum + segment.stretch.modules.length,
     0,
   )
-  const placementLabel = placement.insertionFailure
-    ? 'No space in this run to insert this cabinet'
-    : placement.neighborJoin
-      ? `${placement.valid ? 'Join' : 'Blocked beside'} ${placement.neighborJoin.name} · ${placement.neighborJoin.side} side · Depth matched`
+  const placementLabel = !placement.valid
+    ? null
+    : placement.join?.end
+      ? joinLabel(placement)
       : stretch
-        ? placement.valid
-          ? `${draftSegments.length + 1} leg${draftSegments.length + 1 === 1 ? '' : 's'} · ${stretch.modules.length} module${stretch.modules.length === 1 ? '' : 's'} · Click to continue · Double-click/Esc to finish`
-          : null
-        : placement.valid
-          ? placement.snappedToWall
-            ? placement.snapReason === 'cabinet-edge'
-              ? 'Edge snap'
-              : placement.snapReason === 'corner'
-                ? 'Corner snap'
-                : 'Wall snap'
-            : `Place ${previewNode.name ?? 'cabinet'}`
-          : null
+        ? `${draftSegments.length + 1} leg${draftSegments.length + 1 === 1 ? '' : 's'} · ${stretch.modules.length} module${stretch.modules.length === 1 ? '' : 's'} · Click to continue · Double-click/Esc to finish`
+        : placement.snappedToWall
+          ? placement.snapReason === 'cabinet-edge'
+            ? 'Edge snap'
+            : placement.snapReason === 'corner'
+              ? 'Corner snap'
+              : 'Wall snap'
+          : `Place ${previewNode.name ?? 'cabinet'}`
   const labelPosition = stretch
     ? runLocalToPlan({ position: placement.position, rotation: placement.yaw }, [
         stretch.centerLocalX,
@@ -2242,18 +1610,16 @@ const CabinetPlacementTool = () => {
     rotation: placement.yaw,
     levelId: activeLevelId,
   })
-  const placementRotationY =
-    placement.snappedToWall || stretch || placement.neighborJoin ? placement.yaw : yaw
   const placementBoxDimensions: [number, number, number] = [
     stretch
       ? stretch.length + (previewNode.withCountertop ? previewNode.countertopOverhang * 2 : 0)
-      : placementSnapFootprint.dimensions[0],
-    placementSnapFootprint.dimensions[1],
-    placement.neighborJoin?.depth ?? placementSnapFootprint.dimensions[2],
+      : footprint.dimensions[0],
+    footprint.dimensions[1],
+    placement.join?.end?.depth ?? footprint.dimensions[2],
   ]
   const placementBoxPlanPosition = runLocalToPlan(
     { position: placement.position, rotation: placement.yaw },
-    [stretch?.centerLocalX ?? 0, 0, placementSnapFootprint.offset[1]],
+    [stretch?.centerLocalX ?? 0, 0, footprint.offset[1]],
   )
   const placementBoxPosition: [number, number, number] = [
     placementBoxPlanPosition[0],
@@ -2275,14 +1641,14 @@ const CabinetPlacementTool = () => {
             : [
                 previewNode.width,
                 previewNode.carcassHeight,
-                placement.neighborJoin?.depth ?? previewNode.depth,
+                placement.join?.end?.depth ?? previewNode.depth,
               ]
         }
         onDimensionSelect={
           stretch ? undefined : (id) => usePlacementPreview.getState().selectDimension(id)
         }
         position={placementBoxPosition}
-        rotationY={placementRotationY}
+        rotationY={placement.yaw}
         valid={placement.valid}
       />
       <PlacementDimensionGuides />
@@ -2303,10 +1669,10 @@ const CabinetPlacementTool = () => {
           ))}
         </group>
       ))}
-      <group position={visualPosition} ref={activeGhostRef} rotation={[0, placementRotationY, 0]}>
-        {placement.insertionPreview ? (
+      <group position={visualPosition} ref={activeGhostRef} rotation={[0, placement.yaw, 0]}>
+        {placement.join ? (
           <group
-            scale={[1, 1, (placement.neighborJoin?.depth ?? previewNode.depth) / previewNode.depth]}
+            scale={[1, 1, (placement.join?.end?.depth ?? previewNode.depth) / previewNode.depth]}
           >
             <primitive object={insertionGhost as Group} />
           </group>
@@ -2324,35 +1690,14 @@ const CabinetPlacementTool = () => {
           <primitive object={ghost as Group} />
         )}
       </group>
-      {placement.insertionPreview && !placement.neighborJoin ? (
-        <group
-          position={placement.insertionPreview.runPosition}
-          rotation={[0, placement.insertionPreview.runYaw, 0]}
-        >
-          {placement.insertionPreview.modules.map((module, index) => (
-            <group
-              key={module.id}
-              position={module.position}
-              scale={[module.width / previewNode.width, 1, 1]}
-            >
-              <primitive object={insertionGhostForIndex(index + 1)} />
-            </group>
-          ))}
-        </group>
-      ) : null}
       {typingActive && !stretch && placement.snappedToWall ? (
-        <LocalizedHtml
-          center
+        <PlacementTypingEntry
           position={[
             typingProjectedPosition?.[0] ?? placement.position[0],
             visualPosition[1] + previewNode.carcassHeight + 0.45,
             typingProjectedPosition?.[2] ?? placement.position[2],
           ]}
-          style={{ pointerEvents: 'auto', userSelect: 'none' }}
-          zIndexRange={[200, 0]}
-        >
-          <PlacementCoordinateInput />
-        </LocalizedHtml>
+        />
       ) : null}
       {placementLabel ? (
         <Html
@@ -2365,13 +1710,7 @@ const CabinetPlacementTool = () => {
           style={{ pointerEvents: 'none', userSelect: 'none' }}
           zIndexRange={[100, 0]}
         >
-          <div
-            className={`flex items-center gap-2 whitespace-nowrap rounded-full border px-4 py-1.5 text-xs shadow-sm backdrop-blur ${
-              placement.valid
-                ? 'border-border/60 bg-background/90'
-                : 'border-red-400/60 bg-red-950/85'
-            }`}
-          >
+          <div className="flex items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-background/90 px-4 py-1.5 text-xs shadow-sm backdrop-blur">
             <span className="font-medium text-foreground">{placementLabel}</span>
           </div>
         </Html>

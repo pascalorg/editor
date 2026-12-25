@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { normalizeScene } from '../ingress/normalize-scene'
+import { upgradeServiceProfile } from '../ingress/service-units'
 import { AnyNode } from '../schema/types'
 import { analyzePortConnectivity } from './port-connectivity'
 import { linksOf, type PortLinkUpdate } from './port-links'
-import { corePorts, isPortNode } from './ports'
+import { corePorts, PORT_NODE_KINDS } from './ports'
 
 // Enumerate every checked-in JSON fixture, including corpora outside core.
 const root = new URL('../../../', import.meta.url).pathname
@@ -22,8 +23,14 @@ for (const file of fixtures) {
   const scene = raw.sceneGraph ?? raw
   const values = Array.isArray(scene) ? scene : Object.values(scene.nodes ?? {})
   const nodes = values
-    .filter((n: AnyNode) => n && isPortNode(n))
-    .map((n: unknown) => AnyNode.parse(n))
+    .filter((n: AnyNode) => n && PORT_NODE_KINDS.some((kind) => kind === n.type))
+    .map((n: any) =>
+      AnyNode.parse({
+        ...upgradeServiceProfile(n.type, n),
+        containedIn: n.parentId ?? null,
+        shapeSource: { kind: 'native', recipeId: n.type },
+      }),
+    )
   if (!nodes.length) continue
   mepFixtures++
   test(`spatial derivation equals the pre-link coincidence graph: ${file}`, () => {
@@ -45,7 +52,11 @@ for (const file of fixtures) {
       }
     const input = Array.isArray(scene)
       ? {
-          nodes: Object.fromEntries(nodes.map((n: AnyNode) => [n.id, { ...n, parentId: null }])),
+          nodes: Object.fromEntries(
+            values
+              .filter((n: AnyNode) => n && PORT_NODE_KINDS.some((kind) => kind === n.type))
+              .map((n: AnyNode) => [n.id, { ...n, parentId: null }]),
+          ),
           rootNodeIds: nodes.map((n: AnyNode) => n.id),
         }
       : scene

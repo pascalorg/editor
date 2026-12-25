@@ -1,23 +1,24 @@
-import {
-  relativeSurfaceFrame,
-  roofSurfaceMembers,
-  surfaceCoordinates,
-  surfaceFeatures,
-} from '../intent/surfaces'
-import { openingHostCoordinates, openingHostFeatures } from '../lib/opening-placement'
-import { frame, IDENTITY_FRAME } from '../procedural-items/spatial'
-import { worldPoses } from '../procedural-items/world-pose'
+import { roofSurfaceMembers } from '../intent/surfaces'
 import type { SurfaceHost } from '../registry/surface-host'
 import type { AnyNode } from '../schema/types'
 
 export const roofSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof' }>> = {
-  hit: (hit, point, nodes, opening) => {
-    const poses = worldPoses(nodes, { explicitParents: true, builtinOnly: true })
+  hit: (
+    hit,
+    {
+      nodes,
+      opening,
+      localPoint,
+      surfaceFeatures,
+      surfaceCoordinates,
+      openingHostFeatures,
+      openingHostCoordinates,
+    },
+  ) => {
     let best: AnyNode | undefined
     let distance = Infinity
     for (const candidate of roofSurfaceMembers(hit, (id) => nodes[id])) {
-      const id = candidate.id
-      const at = relativeSurfaceFrame(frame(point), poses.pose(id) ?? IDENTITY_FRAME).position
+      const at = localPoint(candidate.id)
       const margin = candidate.wallThickness + candidate.overhang + 0.1
       if (
         Math.abs(at[0]) > candidate.width / 2 + margin ||

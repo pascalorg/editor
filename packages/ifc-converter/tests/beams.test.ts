@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { AnyNode, type BlockNode, BlockTopology } from '@pascal-app/core'
+import {
+  AnyNode,
+  BlockTopology,
+  beamPlan,
+  blockUndirectedEdgeKey,
+  isGeneralElement,
+  isNativeBeam,
+} from '@pascal-app/core'
 import * as WebIFC from 'web-ifc'
 import { convertIfcToPascal, type PascalSceneGraph } from '../src'
 
@@ -15,14 +22,73 @@ const originalGetLineIDsWithType = WebIFC.IfcAPI.prototype.GetLineIDsWithType
 
 function beams(graph: PascalSceneGraph) {
   return Object.values(graph.nodes).filter(
-    (node): node is BlockNode =>
-      node.type === 'block' && String(node.metadata.ifcType).startsWith('IFCBEAM'),
+    (node) => node.type === 'beam' && String(node.metadata.ifcType).startsWith('IFCBEAM'),
   )
 }
 
-function bounds(node: BlockNode) {
-  const points = node.topology.vertices.map((vertex) =>
-    vertex.position.map((value, axis) => value + node.position[axis]!),
+type Member = ReturnType<typeof beams>[number]
+// Independently reconstruct the solid of a native prism or decode a fallback's
+// indexed triangles. The same topology, volume and bounds checks apply to both.
+function geometry(node: Member) {
+  const topology: BlockTopology = { vertices: [], edges: [], faces: [] }
+  const edges = new Set<string>()
+  const point = (p: number[]) =>
+    topology.vertices.push({
+      id: 'v' + topology.vertices.length,
+      position: p as [number, number, number],
+    })
+  const face = (ids: number[]) => {
+    const vertexIds = ids.map((id) => 'v' + id)
+    topology.faces.push({ id: 'f' + topology.faces.length, vertexIds, materialSlot: 'body' })
+    for (let i = 0; i < 3; i++) {
+      const a = vertexIds[i]!,
+        b = vertexIds[(i + 1) % 3]!,
+        key = blockUndirectedEdgeKey(a, b)
+      if (!edges.has(key))
+        topology.edges.push({ id: 'e' + topology.edges.length, vertexIds: [a, b] })
+      edges.add(key)
+    }
+  }
+  if (isNativeBeam(node)) {
+    const [dx, dz] = beamPlan(node).direction
+    for (const y of [node.topElevation! - node.depth, node.topElevation!]) {
+      for (const [end, side] of [
+        [node.start, -1],
+        [node.end, -1],
+        [node.end, 1],
+        [node.start, 1],
+      ] as const)
+        point([end[0] - (side * dz * node.width) / 2, y, end[1] + (side * dx * node.width) / 2])
+    }
+    for (const [a, b, c, d] of [
+      [0, 1, 2, 3],
+      [4, 7, 6, 5],
+      [0, 4, 5, 1],
+      [1, 5, 6, 2],
+      [2, 6, 7, 3],
+      [3, 7, 4, 0],
+    ] as const) {
+      face([a, b, c])
+      face([a, c, d])
+    }
+    return { topology, position: [0, 0, 0] }
+  }
+  if (!isGeneralElement(node) || node.shapeSource?.kind !== 'mesh')
+    throw Error('Missing beam solid')
+  for (const part of node.shapeSource.plainGeometry.parts) {
+    const base = topology.vertices.length
+    for (let i = 0; i < part.positions.length; i += 3) point(part.positions.slice(i, i + 3))
+    const indices = part.indices!
+    for (let i = 0; i < indices.length; i += 3)
+      face(indices.slice(i, i + 3).map((index) => index + base))
+  }
+  return { topology, position: node.position }
+}
+
+function bounds(node: Member) {
+  const { topology, position } = geometry(node)
+  const points = topology.vertices.map((vertex) =>
+    vertex.position.map((value, axis) => value + position[axis]!),
   )
   return [
     [0, 1, 2].map((axis) => Math.min(...points.map((point) => point[axis]!))),
@@ -30,9 +96,10 @@ function bounds(node: BlockNode) {
   ]
 }
 
-function signedVolume(node: BlockNode) {
-  const vertices = new Map(node.topology.vertices.map((vertex) => [vertex.id, vertex.position]))
-  return node.topology.faces.reduce((volume, face) => {
+function signedVolume(node: Member) {
+  const { topology } = geometry(node)
+  const vertices = new Map(topology.vertices.map((vertex) => [vertex.id, vertex.position]))
+  return topology.faces.reduce((volume, face) => {
     const [a, b, c] = face.vertexIds.map((id) => vertices.get(id)!)
     return (
       volume +
@@ -44,7 +111,7 @@ function signedVolume(node: BlockNode) {
   }, 0)
 }
 
-function expectBounds(node: BlockNode, expected: number[][]) {
+function expectBounds(node: Member, expected: number[][]) {
   const actual = bounds(node)
   for (let side = 0; side < 2; side++) {
     for (let axis = 0; axis < 3; axis++) {
@@ -53,16 +120,17 @@ function expectBounds(node: BlockNode, expected: number[][]) {
   }
 }
 
-function assertAttached(graph: PascalSceneGraph, node: BlockNode) {
+function assertAttached(graph: PascalSceneGraph, node: Member) {
   const parent = node.parentId ? graph.nodes[node.parentId] : undefined
   expect(parent?.type).toBe('level')
   expect(node.metadata.levelId).toBe(parent?.id)
   if (parent && 'children' in parent) {
     expect(parent.children.filter((id) => id === node.id)).toHaveLength(1)
   }
-  expect(BlockTopology.safeParse(node.topology).success).toBe(true)
+  expect(BlockTopology.safeParse(geometry(node).topology).success).toBe(true)
   expect(AnyNode.parse(JSON.parse(JSON.stringify(node)))).toEqual(node)
-  expect(node.supportSlabId).toBe('ground')
+  expect(node.supportedBy?.nodeId).toBe('ground')
+  if (isNativeBeam(node)) expect(node.supportSlabId).toBe('ground')
 }
 
 describe('IFC beam import', () => {
@@ -94,7 +162,7 @@ describe('IFC beam import', () => {
       ])
       for (const node of imported) {
         assertAttached(graph, node)
-        expect(node.topology.faces.length).toBeGreaterThan(12)
+        expect(geometry(node).topology.faces.length).toBeGreaterThan(12)
         expect(signedVolume(node)).toBeGreaterThan(0)
       }
       const first = imported.find((node) => node.metadata.expressID === 28785)!
@@ -116,6 +184,8 @@ describe('IFC beam import', () => {
       expect(imported).toHaveLength(2)
       const horizontal = imported.find((node) => node.metadata.expressID === 100)!
       const sloped = imported.find((node) => node.metadata.expressID === 130)!
+      expect(isNativeBeam(horizontal)).toBe(swapYZ)
+      expect(sloped.shapeSource?.kind).toBe('mesh')
       // Expected bounds in IFC axes [X, Y (north), Z (up)], relative to the site.
       // The default preset maps them to Pascal [x, y, z] = [X, Z, -Y].
       const toPascal = (bounds: number[][]) =>
@@ -132,6 +202,23 @@ describe('IFC beam import', () => {
           [8.2, 25, 2.65],
         ]),
       )
+      // A mesh without normals is refused by whatever draws or exports it.
+      if (!isGeneralElement(sloped) || sloped.shapeSource?.kind !== 'mesh') throw Error('No mesh')
+      for (const { positions, normals } of sloped.shapeSource.plainGeometry.parts) {
+        expect(normals).toHaveLength(positions.length)
+        const middle = [0, 1, 2].map(
+          (axis) =>
+            positions.filter((_, i) => i % 3 === axis).reduce((sum, value) => sum + value) /
+            (positions.length / 3),
+        )
+        for (let i = 0; i < positions.length; i += 3)
+          expect(
+            [0, 1, 2].reduce(
+              (sum, axis) => sum + (positions[i + axis]! - middle[axis]!) * normals[i + axis]!,
+              0,
+            ),
+          ).toBeGreaterThan(0)
+      }
       const halfDepth = 0.15 / Math.SQRT2
       const rise = 4 / Math.SQRT2
       expectBounds(
@@ -197,7 +284,7 @@ END-ISO`,
     const graph = await convertIfcToPascal(new TextEncoder().encode(mapped))
     const node = beams(graph).find((candidate) => candidate.metadata.expressID === 100)!
     assertAttached(graph, node)
-    expect(node.topology.faces).toHaveLength(24)
+    expect(geometry(node).topology.faces).toHaveLength(24)
     expectBounds(node, [
       [7.8, 2.35, -31],
       [8.2, 2.65, -22],

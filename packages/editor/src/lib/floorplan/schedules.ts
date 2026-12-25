@@ -3,6 +3,7 @@ import {
   deriveZoneQuantityReport,
   doorOperator,
   type FloorplanSchedule,
+  isNativeWall,
   resolveHostedOpeningFrameDepth,
   resolveMarkDetail,
 } from '@pascal-app/core'
@@ -134,7 +135,7 @@ function openingRow(
   const wall = opening.wallId ? (nodes[opening.wallId] as WallNode | undefined) : undefined
   if (
     wall &&
-    wall.type === 'wall' &&
+    isNativeWall(wall) &&
     (wall.frontSide === 'exterior' || wall.backSide === 'exterior')
   ) {
     remarks.push('Exterior')

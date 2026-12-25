@@ -22,6 +22,7 @@ export const zoneRenderDefinition: NodeRenderDefinition<typeof ZoneNode> & { kin
     selectable: { hitVolume: 'bbox' },
     exterior: false,
     revealLayout: { room: (node) => (node.type === 'zone' ? node.polygon : null) },
+    paintedRegions: (node, side) => (node as ZoneNode)[side]?.regions ?? [],
     duplicable: true,
     deletable: true,
     // Zones describe regions of a site — they don't translate as

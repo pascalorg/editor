@@ -1,4 +1,5 @@
 import type { AnyNode, WallNode, ZoneNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { DEFAULT_BEAM_SIZE_PRESET_ID } from '../schema/nodes/beam'
 import { beamSizePreset } from './beam'
 import { DEFAULT_FRAMING_POST_SIZE, FRAMING_POST_SIZES, type FramingPostSize } from './framing-post'
@@ -118,7 +119,7 @@ export function planPorchFraming(
   const beam = beamSizePreset(settings.beamSize)!
   const spacing = Math.max(0.6, settings.postSpacing)
   const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === zone.parentId,
+    (node): node is WallNode => isNativeWall(node) && node.parentId === zone.parentId,
   )
   const polygon = zone.polygon as P[]
   const n = polygon.length

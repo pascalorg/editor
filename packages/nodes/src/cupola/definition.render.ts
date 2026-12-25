@@ -14,6 +14,7 @@ export const cupolaRenderDefinition: NodeRenderDefinition<typeof CupolaNode> & {
   {
     kind: 'cupola',
     extensions: { 'pascal:viewer': { family: 'roofs' } },
+    elementBase: true,
     schemaVersion: FAMILY_VERSIONS['cupola'],
     schema: CupolaNode,
     frame: slopeSeatedFrame,

@@ -1,11 +1,11 @@
 import {
-  DEFAULT_ANGLE_STEP,
   emitter,
   type GridEvent,
   type LevelNode,
   newZone,
   runAsSingleSceneHistoryStep,
   snapPointAlongAngleRay,
+  TUNING,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
@@ -119,7 +119,7 @@ export const ZoneTool: React.FC = () => {
       const gridStep = isGridSnapActive() ? useEditor.getState().gridSnapStep : 0
       const orthoPoint: [number, number] =
         isAngleSnapActive() && lastPoint
-          ? [...snapPointAlongAngleRay(lastPoint, rawPoint, DEFAULT_ANGLE_STEP, gridStep)]
+          ? [...snapPointAlongAngleRay(lastPoint, rawPoint, TUNING.turn.step, gridStep)]
           : gridPoint
       return resolveSurfacePlanPointSnap({
         rawPoint,

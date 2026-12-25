@@ -4,10 +4,17 @@ import {
   type AnyNodeId,
   type BatchableConfig,
   BlockNode,
+  ColumnNode,
+  DoorNode,
+  elementBaseKind,
   initSpatialGridSync,
   itemClipRegistry,
   LevelNode,
   nodeRegistry,
+  PipeFittingNode,
+  SlabNode,
+  StairNode,
+  StairSegmentNode,
   sceneRegistry,
   spatialGridManager,
   useInteractive,
@@ -15,6 +22,7 @@ import {
   useLiveTransforms,
   useScene,
   WallNode,
+  WindowNode,
   ZoneNode,
 } from '@pascal-app/core'
 import * as viewerExports from '@pascal-app/viewer'
@@ -36,7 +44,6 @@ import {
 } from '../../../../editor/src/lib/paint-preview-owner'
 import { commitPaintScopeFanout } from '../../../../editor/src/lib/paint-scope'
 import { applyShadowOnly, clearShadowOnly } from '../../../../viewer/src/lib/shadow-only'
-import { isWallInitialBuildActive } from '../../../../viewer/src/systems/wall/wall-system'
 import { blockDefinition } from '../../block/definition'
 import { buildBlockGeometry } from '../../block/geometry'
 import { getCeilingMaterials } from '../../ceiling/materials'
@@ -91,7 +98,12 @@ let restoreRegistry: (() => void) | null = null
 function registerBatchable(kinds: Record<string, BatchableConfig>) {
   restoreRegistry ??= nodeRegistry._snapshot()
   for (const [kind, batchable] of Object.entries(kinds)) {
-    nodeRegistry._register({ kind, schemaVersion: 1, capabilities: { batchable } } as never)
+    nodeRegistry._register({
+      kind,
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
+      elementBase: Boolean(elementBaseKind(kind)),
+      capabilities: { batchable },
+    } as never)
   }
 }
 
@@ -162,6 +174,23 @@ function setup(kind = 'ceiling', count = 4) {
       ...Object.fromEntries(
         meshes.map((_, index) => {
           const id = `${kind}_${index}`
+          if (kind === 'stair') return [id, StairNode.parse({ id, parentId: 'level_test' })]
+          if (kind === 'door' || kind === 'window')
+            return [
+              id,
+              (kind === 'door' ? DoorNode : WindowNode).parse({
+                id,
+                parentId: 'level_test',
+                position: [index + 1, 1, 0],
+              }),
+            ]
+          if (kind === 'wall')
+            return [id, WallNode.parse({ id, parentId: 'level_test', start: [0, 0], end: [8, 0] })]
+          if (kind === 'slab')
+            return [id, SlabNode.parse({ id, parentId: 'level_test', polygon: [] })]
+          if (kind === 'column') return [id, ColumnNode.parse({ id, parentId: 'level_test' })]
+          if (kind === 'pipe-fitting')
+            return [id, PipeFittingNode.parse({ id, parentId: 'level_test' })]
           return [id, { id, type: kind, parentId: 'level_test', visible: true, children: [] }]
         }),
       ),
@@ -493,6 +522,12 @@ test.each(['item', 'door', 'window', 'ceiling', 'slab', 'column'])(
           wall_host: {
             id: 'wall_host',
             type: 'wall',
+            containedIn: 'level_test',
+            shapeSource: { kind: 'native', recipeId: 'wall' },
+            start: [0, 0],
+            end: [8, 0],
+            links: [],
+            params: {},
             parentId: 'level_test',
             visible: true,
             children: ids,
@@ -502,6 +537,9 @@ test.each(['item', 'door', 'window', 'ceiling', 'slab', 'column'])(
           ),
         },
       } as never)
+      // Rehosting projects the wall attachment and dirties the rebuilt
+      // openings. The fixture supplies the finished meshes itself.
+      for (const id of [...ids, 'wall_host']) useScene.getState().clearDirty(id as AnyNodeId)
     }
     settle()
     expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
@@ -573,6 +611,12 @@ test.each(['door', 'window'])(
         wall_host: {
           id: 'wall_host',
           type: 'wall',
+          containedIn: 'level_test',
+          shapeSource: { kind: 'native', recipeId: 'wall' },
+          start: [0, 0],
+          end: [8, 0],
+          links: [],
+          params: {},
           parentId: 'level_test',
           visible: true,
           children: [`${kind}_0`],
@@ -710,6 +754,26 @@ test('N releases in a frame delete once per instance and publish stats once', ()
   flush.mockRestore()
 })
 
+test('the storey measures its batch as it stands after a node is deleted', () => {
+  const { root, meshes } = setup('column')
+  ;[0, 2, 4, 100].forEach((x, index) => {
+    meshes[index]!.position.x = x
+  })
+  root.updateMatrixWorld(true)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join(
+    meshes.map((_, i) => candidate(`column_${i}`)),
+    1,
+  )
+  expect(viewerExports.worldBounds(root).max.x).toBe(100.5)
+  store.release('column_3')
+  store.flushReleases()
+  root.remove(meshes[3]!)
+  sceneRegistry.nodes.delete('column_3')
+  expect(viewerExports.worldBounds(root).max.x).toBe(4.5)
+})
+
 test('empty container survives until quiet, is reused by a rejoin, and expires if unused', () => {
   const { root } = setup('slab', 1)
   const store = new NodeBatchStore(() => root)
@@ -755,7 +819,18 @@ test('level surfaces join as soon as the committed wall queue drains', () => {
   sceneRegistry.byType.level.add('level_second')
   const nodes = {
     ...useScene.getState().nodes,
-    wall_drag: { id: 'wall_drag', type: 'wall', parentId: 'level_test', children: [] },
+    wall_drag: {
+      id: 'wall_drag',
+      type: 'wall',
+      containedIn: 'level_test',
+      shapeSource: { kind: 'native', recipeId: 'wall' },
+      start: [0, 0],
+      end: [8, 0],
+      links: [],
+      params: {},
+      parentId: 'level_test',
+      children: [],
+    },
     level_second: { id: 'level_second', type: 'level', children: [] },
   } as Record<string, any>
   for (let i = 3; i < 6; i++) {
@@ -965,37 +1040,61 @@ test('a throwing preview listener rolls back its hold before preview creation', 
 
 test.each([true, false])(
   'dirty hosts keep streaming joins coalesced until quiet (initial build = %s)',
-  (initial) => {
+  async (initial) => {
     const { root } = setup('item')
     useScene.setState({
       nodes: {
         ...useScene.getState().nodes,
-        wall_host: {
+        wall_host: WallNode.parse({
           id: 'wall_host',
-          type: 'wall',
           parentId: 'level_test',
+          start: [0, 0],
+          end: [4, 0],
           children: ['door_hosted'],
-        },
-        door_hosted: { id: 'door_hosted', type: 'door', parentId: 'wall_host', children: [] },
+        }),
+        door_hosted: DoorNode.parse({
+          id: 'door_hosted',
+          parentId: 'wall_host',
+          wallId: 'wall_host',
+          position: [2, 1, 0],
+        }),
       },
     } as never)
-    useScene.setState({ hydrationToken: initial ? {} : null })
-    expect(isWallInitialBuildActive()).toBe(initial)
-    frame()
-    for (const time of [100, 200, 300]) {
-      now = time
-      useScene.getState().dirtyNodes.add('wall_host' as never)
-      captureChangedNodes()
-      useScene.getState().dirtyNodes.clear()
+    // Keep the fixture's batchable child registered while its real host compiles.
+    const { mountCompiler } = await import('../../__tests__/compiled-scene')
+    const { wallRenderDefinition } = await import('../../wall/definition.render')
+    const { createElement } = await import('react')
+    nodeRegistry._register(wallRenderDefinition)
+    const view = await mountCompiler(createElement('group'))
+    const cancel = globalThis.cancelAnimationFrame
+    globalThis.cancelAnimationFrame ??= () => {}
+    try {
+      if (!initial) await view.settle()
+      expect(viewerExports.getPendingWallRebuildCount() > 0).toBe(initial)
+      frame()
+      for (const time of [100, 200, 300]) {
+        now = time
+        useScene.getState().dirtyNodes.add('wall_host' as never)
+        captureChangedNodes()
+        useScene.getState().dirtyNodes.clear()
+        frame()
+        expect(batches(root)).toHaveLength(0)
+      }
+      now = 316
       frame()
       expect(batches(root)).toHaveLength(0)
+      now = 481
+      frame()
+      expect(batches(root)).toHaveLength(1)
+      await view.settle()
+      expect(viewerExports.getPendingWallRebuildCount()).toBe(0)
+    } finally {
+      try {
+        await view.renderer.unmount()
+      } finally {
+        if (!cancel) Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
+      }
     }
-    now = 316
-    frame()
-    expect(batches(root)).toHaveLength(0)
-    now = 481
-    frame()
-    expect(batches(root)).toHaveLength(1)
   },
 )
 
@@ -1111,6 +1210,7 @@ test('two families in one material batch retain only the selected family without
   nodeRegistry._register({
     ...definition,
     kind: 'item',
+    elementBase: false,
     extensions: { 'pascal:viewer': { family: 'items' } },
   })
   const nodes = useScene.getState().nodes
@@ -1284,7 +1384,16 @@ test('a one-wall edit releases and merges only the openings it moved and the sla
       sceneRegistry.nodes.set(id as AnyNodeId, group)
       sceneRegistry.byType.wall.add(id)
       const children = ['door', 'window'].map((kind, k) => {
-        add(`${kind}_${w}`, kind, group, { parentId: id } as never).position.x = 1 + k
+        add(
+          `${kind}_${w}`,
+          kind,
+          group,
+          (kind === 'door' ? DoorNode : WindowNode).parse({
+            id: `${kind}_${w}`,
+            parentId: id,
+            position: [1 + k, 1, 0],
+          }),
+        ).position.x = 1 + k
         return `${kind}_${w}`
       })
       const start = corner(w)
@@ -1293,7 +1402,14 @@ test('a one-wall edit releases and merges only the openings it moved and the sla
     })
     const slabs = [0, 10].map((x, i) => {
       const polygon = [0, 1, 1, 0].map((u, k) => [x + u * 4, k > 1 ? 4 : 0])
-      const slab = { parentId: levelId, elevation: 0.05, thickness: 0.05, polygon, holes: [] }
+      const slab = SlabNode.parse({
+        id: `slab_house_${i}`,
+        parentId: levelId,
+        elevation: 0.05,
+        thickness: 0.05,
+        polygon,
+        holes: [],
+      })
       return add(`slab_house_${i}`, 'slab', levelRoot, slab as never)
     })
     const polygon = [0, 1, 1, 0].map((u, k) => [0.06 + u * 3.88, k > 1 ? 3.94 : 0.06])
@@ -1557,16 +1673,14 @@ test('a stuck descendant dirty mark cannot repeatedly release its composite pare
   useScene.setState({
     nodes: {
       ...nodes,
-      stair_0: { ...nodes.stair_0, children: ['stair-segment_test'] },
-      'stair-segment_test': {
-        id: 'stair-segment_test',
-        type: 'stair-segment',
-        parentId: 'stair_0',
-      },
+      stair_0: { ...nodes.stair_0, children: ['sseg_test'] },
+      sseg_test: StairSegmentNode.parse({ id: 'sseg_test', parentId: 'stair_0' }),
     },
   } as never)
+  useScene.getState().clearDirty('stair_0' as AnyNodeId)
+  useScene.getState().clearDirty('sseg_test' as AnyNodeId)
   settle()
-  useScene.getState().dirtyNodes.add('stair-segment_test' as AnyNodeId)
+  useScene.getState().dirtyNodes.add('sseg_test' as AnyNodeId)
   captureChangedNodes()
   frame()
   for (let i = 0; i < 30; i++) {
@@ -1577,7 +1691,7 @@ test('a stuck descendant dirty mark cannot repeatedly release its composite pare
   }
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
   expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
-  useScene.getState().clearDirty('stair-segment_test' as AnyNodeId)
+  useScene.getState().clearDirty('sseg_test' as AnyNodeId)
   viewerExports.notifyNodeGeometryRebuilt('stair_0')
   settle()
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
@@ -1588,7 +1702,18 @@ test('empty batches retained during a stationary wall override wait for its even
   useScene.setState({
     nodes: {
       ...useScene.getState().nodes,
-      wall_drag: { id: 'wall_drag', type: 'wall', parentId: 'level_test', children: [] },
+      wall_drag: {
+        id: 'wall_drag',
+        type: 'wall',
+        containedIn: 'level_test',
+        shapeSource: { kind: 'native', recipeId: 'wall' },
+        start: [0, 0],
+        end: [8, 0],
+        links: [],
+        params: {},
+        parentId: 'level_test',
+        children: [],
+      },
     },
   } as never)
   settle()

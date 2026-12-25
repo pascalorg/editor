@@ -14,7 +14,7 @@ afterEach(() => {
 function register(id: string, type: string, object?: THREE.Object3D) {
   const nodes = useScene.getState().nodes
   const previous = sceneRegistry.nodes.get(id)
-  useScene.setState({ nodes: { ...nodes, [id]: { id, type } as AnyNode } })
+  useScene.setState({ nodes: { ...nodes, [id]: { id, type, containedIn: null } as AnyNode } })
   if (object) sceneRegistry.nodes.set(id, object)
   restores.push(() => {
     useScene.setState({ nodes })

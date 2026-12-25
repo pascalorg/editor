@@ -1,4 +1,6 @@
 import { resolveLevelId } from '../../lib/node-ancestry'
+import { area, intersection } from '../../lib/polygon-boolean'
+import { polygonContainsPolygon } from '../../lib/polygon-relations'
 import { queryNodes } from '../../runtime/node-queries'
 import type {
   AnyNode,
@@ -8,12 +10,16 @@ import type {
   SlabNode,
   SurfaceHoleMetadata,
 } from '../../schema'
+import { hasNativeTrait } from '../../schema/element-base-kinds'
 import { resolveElevatorServiceLevels } from './elevator-service'
 
 type Point2D = [number, number]
 
 const ELEVATOR_OPENING_PADDING = 0.08
 const DEFAULT_ELEVATOR_SHAFT_WALL_THICKNESS = 0.09
+const DEFAULT_ELEVATOR_SIZE = 1.84
+/** A corner of the shaft that only grazes a surface leaves it whole. */
+const MIN_CUT_AREA = 0.01
 
 function pointsEqual(a: Point2D, b: Point2D, tolerance = 1e-5) {
   const dx = a[0] - b[0]
@@ -57,34 +63,12 @@ function rotateXZ(x: number, z: number, angle: number): [number, number] {
   return [x * cos + z * sin, -x * sin + z * cos]
 }
 
-function pointOnSegment(point: Point2D, a: Point2D, b: Point2D, tolerance = 1e-6) {
-  const cross = (point[1] - a[1]) * (b[0] - a[0]) - (point[0] - a[0]) * (b[1] - a[1])
-  if (Math.abs(cross) > tolerance) return false
-  const dot = (point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1])
-  if (dot < -tolerance) return false
-  const lenSq = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
-  return dot <= lenSq + tolerance
-}
-
-function pointInPolygon(point: Point2D, polygon: Point2D[]) {
-  if (polygon.length < 3) return false
-  let inside = false
-  const [x, z] = point
-
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const a = polygon[i]!
-    const b = polygon[j]!
-    if (pointOnSegment(point, a, b)) return true
-    const intersects =
-      a[1] > z !== b[1] > z && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]
-    if (intersects) inside = !inside
-  }
-
-  return inside
-}
-
-function polygonContainsPolygon(outer: Point2D[], inner: Point2D[]) {
-  return inner.every((point) => pointInPolygon(point, outer))
+/** The parts of a surface a lift's shaft goes through: at an edge, the shaft notches the surface. */
+export function shaftCuts(surface: Point2D[], shaft: Point2D[]): Point2D[][] {
+  if (polygonContainsPolygon(surface, shaft)) return [shaft]
+  return intersection(surface, shaft)
+    .filter((part) => area([part]) > MIN_CUT_AREA)
+    .map((part) => part.outer)
 }
 
 function isCoveredByExistingHole(existingHoles: Point2D[][], autoHole: Point2D[]) {
@@ -116,8 +100,10 @@ function getElevatorOpeningPolygon(elevator: ElevatorNode): Point2D[] {
     elevator.shaftWallThickness ?? DEFAULT_ELEVATOR_SHAFT_WALL_THICKNESS,
     0.04,
   )
-  const shaftWidth = Math.max(elevator.shaftWidth ?? elevator.width, elevator.width, 0.8)
-  const shaftDepth = Math.max(elevator.shaftDepth ?? elevator.depth, elevator.depth, 0.8)
+  // A load works on nodes as they were stored, which may leave out a size that is the default.
+  const { width = DEFAULT_ELEVATOR_SIZE, depth = DEFAULT_ELEVATOR_SIZE } = elevator
+  const shaftWidth = Math.max(elevator.shaftWidth ?? width, width, 0.8)
+  const shaftDepth = Math.max(elevator.shaftDepth ?? depth, depth, 0.8)
   const halfWidth = shaftWidth / 2 + wallThickness + ELEVATOR_OPENING_PADDING
   const halfDepth = shaftDepth / 2 + wallThickness + ELEVATOR_OPENING_PADDING
   const corners: Point2D[] = [
@@ -133,13 +119,17 @@ function getElevatorOpeningPolygon(elevator: ElevatorNode): Point2D[] {
   })
 }
 
-export function syncAutoElevatorOpenings(nodes: Record<string, AnyNode>) {
+/** A load migration supplies its historical resolver; live edits cut whatever the shaft passes. */
+export function syncAutoElevatorOpenings(
+  nodes: Record<string, AnyNode>,
+  cutsFor: typeof shaftCuts = shaftCuts,
+) {
   const elevators = queryNodes(nodes, { type: 'elevator' }).filter(
     (node): node is ElevatorNode => node.type === 'elevator' && node.visible !== false,
   )
-  const slabs = queryNodes(nodes, { type: 'slab' }).filter(
-    (node): node is SlabNode => node.type === 'slab',
-  )
+  const slabs = queryNodes(nodes, { type: 'slab' })
+    .filter((node) => hasNativeTrait(node, 'polygon'))
+    .filter((node): node is SlabNode => hasNativeTrait(node, 'polygon'))
   const ceilings = queryNodes(nodes, { type: 'ceiling' }).filter(
     (node): node is CeilingNode => node.type === 'ceiling',
   )
@@ -158,14 +148,15 @@ export function syncAutoElevatorOpenings(nodes: Record<string, AnyNode>) {
 
     const elevatorHoles = elevators
       .filter((elevator) => shouldApplyElevatorToSlab(elevator, slabLevelId, nodes))
-      .map((elevator) => ({
-        polygon: getElevatorOpeningPolygon(elevator),
-        metadata: {
-          elevatorId: elevator.id,
-          source: 'elevator' as const,
-        },
-      }))
-      .filter((hole) => polygonContainsPolygon(slab.polygon, hole.polygon))
+      .flatMap((elevator) =>
+        cutsFor(slab.polygon, getElevatorOpeningPolygon(elevator)).map((polygon) => ({
+          polygon,
+          metadata: {
+            elevatorId: elevator.id,
+            source: 'elevator' as const,
+          },
+        })),
+      )
       .filter((hole) => !isCoveredByExistingHole(preservedHolePolygons, hole.polygon))
 
     const nextHoles = [
@@ -205,14 +196,15 @@ export function syncAutoElevatorOpenings(nodes: Record<string, AnyNode>) {
 
     const elevatorHoles = elevators
       .filter((elevator) => shouldApplyElevatorToCeiling(elevator, ceilingLevelId, nodes))
-      .map((elevator) => ({
-        polygon: getElevatorOpeningPolygon(elevator),
-        metadata: {
-          elevatorId: elevator.id,
-          source: 'elevator' as const,
-        },
-      }))
-      .filter((hole) => polygonContainsPolygon(ceiling.polygon, hole.polygon))
+      .flatMap((elevator) =>
+        cutsFor(ceiling.polygon, getElevatorOpeningPolygon(elevator)).map((polygon) => ({
+          polygon,
+          metadata: {
+            elevatorId: elevator.id,
+            source: 'elevator' as const,
+          },
+        })),
+      )
       .filter((hole) => !isCoveredByExistingHole(preservedHolePolygons, hole.polygon))
 
     const nextHoles = [

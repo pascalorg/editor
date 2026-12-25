@@ -5,16 +5,20 @@ import {
   collectAlignmentAnchors,
   type DragAction,
   type FenceNode,
+  isNativeWall,
   resolveAlignment,
   resolveFenceSupportSlabPatch,
+  TUNING,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
 import {
+  carriedEdit,
   isAlignmentGuideActive,
   isAngleSnapActive,
   isMagneticSnapActive,
   isSegmentLongEnough,
+  showRefusal,
   useAlignmentGuides,
 } from '@pascal-app/editor'
 import { type FencePlanPoint, snapFenceDraftPoint } from '../drafting'
@@ -25,10 +29,6 @@ import { type FencePlanPoint, snapFenceDraftPoint } from '../drafting'
  */
 
 const LINKED_FENCE_ENDPOINT_EPSILON = 0.025
-
-/** Figma-style alignment-snap threshold (meters), matching the wall / item
- *  tools. */
-const ALIGNMENT_THRESHOLD_M = 0.08
 
 function samePoint(a: FencePlanPoint, b: FencePlanPoint): boolean {
   return (
@@ -120,6 +120,19 @@ function linkedCascade(
   }))
 }
 
+/** The fences it reshapes, with what stands on them. */
+const reshaped = (draft: MoveFenceEndpointDraft, ctx: MoveFenceEndpointCtx) =>
+  carriedEdit(
+    [
+      { id: ctx.fenceId, data: { start: draft.start, end: draft.end } },
+      ...draft.linkedUpdates.map(({ id, start, end }) => ({
+        id: id as AnyNodeId,
+        data: { start, end },
+      })),
+    ],
+    useScene.getState().nodes,
+  )
+
 export const moveFenceEndpointDragAction: DragAction<MoveFenceEndpointCtx, MoveFenceEndpointDraft> =
   {
     begin: (input) => {
@@ -138,7 +151,7 @@ export const moveFenceEndpointDragAction: DragAction<MoveFenceEndpointCtx, MoveF
       for (const node of Object.values(nodes)) {
         if (!node) continue
         if ((node.parentId ?? null) !== parentId) continue
-        if (node.type === 'wall') levelWalls.push(node)
+        if (isNativeWall(node)) levelWalls.push(node)
         else if (node.type === 'fence') levelFences.push(node)
       }
 
@@ -189,7 +202,7 @@ export const moveFenceEndpointDragAction: DragAction<MoveFenceEndpointCtx, MoveF
         const ar = resolveAlignment({
           moving: [{ nodeId: ctx.fenceId as string, kind: 'corner', x: snapped[0], z: snapped[1] }],
           candidates: ctx.alignCandidates,
-          threshold: ALIGNMENT_THRESHOLD_M,
+          threshold: TUNING.line.align,
         })
         if (ar.snap && isMagneticSnapActive()) {
           aligned = [snapped[0] + ar.snap.dx, snapped[1] + ar.snap.dz]
@@ -215,18 +228,10 @@ export const moveFenceEndpointDragAction: DragAction<MoveFenceEndpointCtx, MoveF
     },
 
     apply: (draft, ctx, scene) => {
-      scene.update(ctx.fenceId, { start: draft.start, end: draft.end } as Partial<AnyNode>)
-      const dirty: AnyNodeId[] = [ctx.fenceId]
-      for (const linked of draft.linkedUpdates) {
-        scene.update(
-          linked.id as AnyNodeId,
-          {
-            start: linked.start,
-            end: linked.end,
-          } as Partial<AnyNode>,
-        )
-        dirty.push(linked.id as AnyNodeId)
-      }
+      const { update, refusal } = reshaped(draft, ctx)
+      showRefusal(refusal, [draft.movingPoint[0], 0, draft.movingPoint[1]])
+      for (const { id, data } of update) scene.update(id, data)
+      const dirty = update.map(({ id }) => id)
       // Re-elect the lift host live: a fence dragged onto / off an elevated
       // deck rises or drops with the pointer instead of waiting for commit
       // (fences run no per-frame election — `supportSlabId` IS the lift).
@@ -242,30 +247,23 @@ export const moveFenceEndpointDragAction: DragAction<MoveFenceEndpointCtx, MoveF
       // fence/actions/curve.ts for the rationale (no-op drag must still
       // push a pastState entry to avoid Ctrl-Z cancelling the fence
       // creation that preceded the activation).
-      if (!isSegmentLongEnough(draft.start, draft.end)) return false
+      const { update, refusal } = reshaped(draft, ctx)
+      if (refusal || !isSegmentLongEnough(draft.start, draft.end)) return false
 
-      scene.update(ctx.fenceId, { start: draft.start, end: draft.end } as Partial<AnyNode>)
-      const patched: AnyNodeId[] = [ctx.fenceId]
-      if (!draft.detached) {
-        for (const linked of draft.linkedUpdates) {
-          scene.update(
-            linked.id as AnyNodeId,
-            {
-              start: linked.start,
-              end: linked.end,
-            } as Partial<AnyNode>,
-          )
-          patched.push(linked.id as AnyNodeId)
-        }
-      }
+      showRefusal(null)
+      for (const { id, data } of update) scene.update(id, data)
       // Re-run the election against the final endpoints so the committed fence stands
       // on (or leaves) its deck. Uncapped: an endpoint drag has no commit
       // pointer ray worth trusting, matching the wall move commits.
-      applyFenceSupportPatches(patched, scene)
+      applyFenceSupportPatches(
+        update.map(({ id }) => id),
+        scene,
+      )
       return true
     },
 
     cancel: (_ctx, _scene) => {
+      showRefusal(null)
       useAlignmentGuides.getState().clear()
       // The adapter discards the staged patches.
     },

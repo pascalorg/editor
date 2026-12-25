@@ -72,6 +72,12 @@ import {
   WindowNode,
   ZoneNode,
 } from '../schema'
+import {
+  isNativeDoor,
+  isNativeSlab,
+  isNativeStair,
+  isNativeWall,
+} from '../schema/element-base-kinds'
 import { DoorType, WindowType } from '../schema/nodes/opening-types'
 import { MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { DEFAULT_LEVEL_HEIGHT, resolveCeilingHeight } from '../services/level-height'
@@ -79,6 +85,7 @@ import { planRoofLevel } from '../services/roof-level'
 import { CEILING_DRAW_OFFSET } from '../services/storey'
 import { resolveRoofElevation } from '../systems/roof/roof-elevation'
 import { stairArrivalOpening } from '../systems/stair/stair-footprint'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import {
   getMaxWallCurveOffset,
   getWallCenterlineSegments,
@@ -89,7 +96,7 @@ import {
 } from '../systems/wall/wall-curve'
 import { getWallPlanFootprint, getWallThickness } from '../systems/wall/wall-footprint'
 import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
-import { calculateLevelMiters } from '../systems/wall/wall-mitering'
+import { calculateWallMiters } from '../systems/wall/wall-joins'
 import { roomFaceCover } from '../systems/wall/wall-room-sides'
 import { migrateRoomZones } from '../utils/room-zone-migration'
 import { addObject } from './add-object'
@@ -100,7 +107,7 @@ import { paint } from './paint'
 import { pointInPolygon, projectWorldPointToWallLocalX, type Vec2 } from './plan-geometry'
 import { slabFloorOverlaps } from './room-findings'
 import { type ColorSurface, exactColorMaterial, exactScriptSlots, MATTE } from './scene-materials'
-import { queryNodes } from './scene-queries'
+import { queryBoundaries, queryNodes } from './scene-queries'
 import type { AgentContext, AgentOperationOutcome, SceneChanges, SceneNodes } from './types'
 import { setWallSkirting } from './wall-skirting'
 
@@ -580,7 +587,7 @@ function resolveFaceScripts(
   payload.levels.forEach((level, index) => {
     const walls = (level.walls ?? []).flatMap((spec) => {
       const nodeId = ids[spec.id]
-      return nodeId && nodes[nodeId]?.type === 'wall' ? [{ spec, nodeId }] : []
+      return nodeId && isNativeWall(nodes[nodeId]) ? [{ spec, nodeId }] : []
     })
     const owned = new Set<string>()
     for (const { spec, nodeId } of walls) {
@@ -639,10 +646,7 @@ function resolveFaceScripts(
       const roomId = `room/${index}/${i}`
       const zone = nodes[ids[roomId] ?? '']
       if (!room.wallCode || zone?.type !== 'zone') continue
-      const boundaries = queryNodes<BoundaryNode>(nodes, {
-        type: ['wall', 'separator'],
-        parentId: zone.parentId ?? null,
-      })
+      const boundaries = queryBoundaries(nodes, zone.parentId ?? null)
       const zoneWalls = [...zone.boundaryWallIds].sort().join()
       const derived = floorRoomFaces(boundaries).find(
         (r) =>
@@ -1521,7 +1525,7 @@ export function authorScene(
   for (const levelNode of levelNodes) {
     const boundaries = Object.values(draft).filter(
       (n): n is BoundaryNode =>
-        n.parentId === levelNode.id && (n.type === 'wall' || n.type === 'separator'),
+        n.parentId === levelNode.id && (isNativeWall(n) || n.type === 'separator'),
     )
     for (const { wallId, ...sides } of detectSpacesForLevel(levelNode.id, boundaries).wallUpdates)
       draft[wallId] = { ...draft[wallId], ...sides } as AnyNode
@@ -1652,16 +1656,22 @@ export function authorScene(
 
   // ---------- floors and ceilings, as the editor derives them on load ----------
   const levelIds = levelNodes.map((l) => l.id as `level_${string}`)
+  initializeWallLayout(queryNodes(draft, {}))
   let written: Record<string, AnyNode> = {
     ...reconcileSceneStructure({ nodes: draft, levelIds, mintId: (kind) => mint(kind) }).nodes,
   }
   for (const opening of Object.values(written)) {
     const wall = written[opening.parentId ?? '']
-    if (opening.type !== 'door' || wall?.type !== 'wall' || scaffoldIds.has(opening.id)) continue
+    if (!isNativeDoor(opening) || !isNativeWall(wall) || scaffoldIds.has(opening.id)) continue
     const facing = doorFacing(wall)
     written[opening.id] = {
       ...opening,
       ...facing,
+      hostedBy: {
+        hostId: wall.id,
+        surfaceId: facing.side === 'back' ? 'b' : 'a',
+        cutMode: 'through',
+      },
       position: doorPositionForFacing(opening, facing.rotation),
     }
   }
@@ -1672,7 +1682,7 @@ export function authorScene(
     const zones =
       node.type === 'ceiling' && node.zoneId
         ? [node.zoneId]
-        : node.type === 'slab' && node.plateRole === 'base'
+        : isNativeSlab(node) && node.plateRole === 'base'
           ? [...(node.zoneIds ?? [])].sort()
           : []
     if (zones.length && !scaffoldIds.has(node.id))
@@ -1689,7 +1699,7 @@ export function authorScene(
     const plates = (levelId: string) =>
       Object.values(written).filter(
         (node): node is SlabNode =>
-          node.type === 'slab' && node.parentId === levelId && node.plateRole === 'base',
+          isNativeSlab(node) && node.parentId === levelId && node.plateRole === 'base',
       )
     // The carrying walls stand on the floor below; their tops, in this level's frame, are its underside.
     const lower = plates(levelNodes[index - 1]!.id)
@@ -1848,11 +1858,11 @@ export function authorScene(
   /** The plan footprints of a level's walls as written, each grown by `grow` on both faces. */
   const wallFootprints = (levelId: string, grow = 0) => {
     const walls = Object.values(written).flatMap((node) =>
-      node.type === 'wall' && node.parentId === levelId
+      isNativeWall(node) && node.parentId === levelId
         ? [grow ? { ...node, thickness: getWallThickness(node) + 2 * grow } : node]
         : [],
     )
-    const miters = calculateLevelMiters(walls)
+    const miters = calculateWallMiters(walls)
     return walls.map((wall) => getWallPlanFootprint(wall, miters).map(({ x, y }): Vec2 => [x, y]))
   }
 
@@ -1881,7 +1891,7 @@ export function authorScene(
       // and at the floor's own edge (a void drawn past a curved outside wall).
       const floor = union(
         Object.values(written).flatMap((node) =>
-          node.type === 'slab' && node.parentId === levelNode.id && node.plateRole === 'base'
+          isNativeSlab(node) && node.parentId === levelNode.id && node.plateRole === 'base'
             ? [node.polygon]
             : [],
         ),
@@ -1968,7 +1978,7 @@ export function authorScene(
     if (!railing) continue
     // A run stops at a wall standing on the edge and where a stair arrives.
     const arrivals = Object.values(written).flatMap((node) =>
-      node.type === 'stair' && node.toLevelId === levelNode.id
+      isNativeStair(node) && node.toLevelId === levelNode.id
         ? [stairArrivalOpening(node as StairNode, written)]
         : [],
     )
@@ -1982,7 +1992,7 @@ export function authorScene(
     const plate = Object.values(written)
       .filter(
         (node): node is SlabNode =>
-          node.type === 'slab' && node.parentId === levelNode.id && node.plateRole === 'base',
+          isNativeSlab(node) && node.parentId === levelNode.id && node.plateRole === 'base',
       )
       .map((node) => ({ node, shared: area(intersection(cut, node.polygon)) }))
       .sort((a, b) => b.shared - a.shared)[0]?.node
@@ -2504,11 +2514,12 @@ export function authorScene(
         create: [
           { node, parentId: levelId },
           ...segments.map((segment) => ({
-            node: {
+            node: RoofSegmentNode.parse({
               ...segment,
               parentId: node.id,
+              containedIn: levelId,
               position: [segment.position[0] - cx, 0, segment.position[2] - cz],
-            } as AnyNode,
+            }),
             parentId: node.id,
           })),
         ],

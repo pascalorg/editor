@@ -1,0 +1,546 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`spawn: placed, moved and duplicated 1`] = `
+"
+ground (3d plain): ok +spawn{parentId:level,position:[-6,0,-6]}
+ground (3d Alt lines, 2d Alt lines): ok +spawn{position:[-6.13,0,-6.21]}
+ground (3d R, 2d R): ok +spawn{rotation:0.785}
+ground (2d plain): ok +spawn
+slab (3d plain, 2d plain): ok +spawn{position:[22,0.4,2],surfaceBinding:{target:slab,feature:top,u:22,v:2,offset:0,pose:vertical}}
+slab (3d Alt, 2d Alt): ok +spawn{position:[22.13,0.4,2.21],surfaceBinding:{target:slab,feature:top,u:22.13,v:2.21,offset:0,pose:vertical}}
+slab (3d lines, 2d lines): ok +spawn{position:[22.13,0.4,2.2],surfaceBinding:{target:slab,feature:top,u:22.13,v:2.2,offset:0,pose:vertical}}
+slab (3d R, 2d R): ok +spawn{position:[22,0.4,2],rotation:0.785,surfaceBinding:{target:slab,feature:top,u:22,v:2,offset:0,pose:vertical},surfaceRotation:0.785}
+slab edge (3d plain, 2d plain): ok +spawn{position:[26,0.4,2],surfaceBinding:{target:slab,feature:top,u:26,v:2,offset:0,pose:vertical}}
+slab edge (3d Alt, 2d Alt): ok +spawn{position:[25.95,0.4,2.21],surfaceBinding:{target:slab,feature:top,u:25.95,v:2.21,offset:0,pose:vertical}}
+slab edge (3d lines, 2d lines): ok +spawn{position:[25.95,0.4,2.2],surfaceBinding:{target:slab,feature:top,u:25.95,v:2.2,offset:0,pose:vertical}}
+slab edge (3d R, 2d R): ok +spawn{position:[26,0.4,2],rotation:0.785,surfaceBinding:{target:slab,feature:top,u:26,v:2,offset:0,pose:vertical},surfaceRotation:0.785}
+by the wall (3d plain, 2d plain): ok +spawn{position:[3,0,10]}
+by the wall (3d Alt, 2d Alt): ok +spawn{position:[3.13,0,10.24]}
+by the wall (3d lines, 2d lines): ok +spawn{position:[3.13,0,10.3]}
+by the wall (3d R, 2d R): ok +spawn{position:[3,0,10],rotation:0.785}
+wall front (3d plain lines): ok +spawn{position:[3.13,1.31,10]}
+wall front (3d Alt): ok +spawn{position:[3.13,1.31,10.05]}
+wall front (3d R): ok +spawn{position:[3.13,1.31,10],rotation:0.785}
+wall front (2d plain lines): ok +spawn{position:[3.13,0,10]}
+wall front (2d Alt): ok +spawn{position:[3.13,0,10.05]}
+wall front (2d R): ok +spawn{position:[3.13,0,10],rotation:0.785}
+wall back (3d plain lines): ok +spawn{position:[3.13,1.31,10]}
+wall back (3d Alt): ok +spawn{position:[3.13,1.31,9.95]}
+wall back (3d R): ok +spawn{position:[3.13,1.31,10],rotation:0.785}
+wall back (2d plain lines): ok +spawn{position:[3.13,0,10]}
+wall back (2d Alt): ok +spawn{position:[3.13,0,9.95]}
+wall back (2d R): ok +spawn{position:[3.13,0,10],rotation:0.785}
+wall end (3d plain lines): ok +spawn{position:[5.93,1.31,10]}
+wall end (3d Alt): ok +spawn{position:[5.93,1.31,10.05]}
+wall end (3d R): ok +spawn{position:[5.93,1.31,10],rotation:0.785}
+wall end (2d plain lines): ok +spawn{position:[5.93,0,10]}
+wall end (2d Alt): ok +spawn{position:[5.93,0,10.05]}
+wall end (2d R): ok +spawn{position:[5.93,0,10],rotation:0.785}
+wall top (3d plain Alt lines): ok +spawn{position:[3.13,2.7,10]}
+wall top (3d R): ok +spawn{position:[3.13,2.7,10],rotation:0.785}
+wall top (2d plain Alt lines): ok +spawn{position:[3.13,0,10]}
+wall top (2d R): ok +spawn{position:[3.13,0,10],rotation:0.785}
+curved wall (3d plain): ok +spawn{position:[3,1.31,19]}
+curved wall (3d Alt lines): ok +spawn{position:[3,1.31,19.05]}
+curved wall (3d R): ok +spawn{position:[3,1.31,19],rotation:0.785}
+curved wall (2d plain): ok +spawn{position:[3,0,19]}
+curved wall (2d Alt lines): ok +spawn{position:[3,0,19.05]}
+curved wall (2d R): ok +spawn{position:[3,0,19],rotation:0.785}
+ceiling (3d plain): ok +spawn{position:[42,2.49,2]}
+ceiling (3d Alt): ok +spawn{position:[42.13,2.49,2.21]}
+ceiling (3d lines): ok +spawn{position:[42.13,2.49,2.2]}
+ceiling (3d R): ok +spawn{position:[42,2.49,2],rotation:0.785}
+ceiling (2d plain): ok +spawn{position:[42,0,2]}
+ceiling (2d Alt): ok +spawn{position:[42.13,0,2.21]}
+ceiling (2d lines): ok +spawn{position:[42.13,0,2.2]}
+ceiling (2d R): ok +spawn{position:[42,0,2],rotation:0.785}
+roof slope (3d plain): ok +spawn{position:[65,4.033,5]}
+roof slope (3d Alt): ok +spawn{position:[65.13,4.033,5.21]}
+roof slope (3d lines): ok +spawn{position:[65.13,4.033,5.25]}
+roof slope (3d R): ok +spawn{position:[65,4.033,5],rotation:0.785}
+roof slope (2d plain): ok +spawn{position:[65,0,5]}
+roof slope (2d Alt): ok +spawn{position:[65.13,0,5.21]}
+roof slope (2d lines): ok +spawn{position:[65.13,0,5.25]}
+roof slope (2d R): ok +spawn{position:[65,0,5],rotation:0.785}
+roof eave (3d plain): ok +spawn{position:[65,3.058,7]}
+roof eave (3d Alt lines): ok +spawn{position:[65.13,3.058,6.9]}
+roof eave (3d R): ok +spawn{position:[65,3.058,7],rotation:0.785}
+roof eave (2d plain): ok +spawn{position:[65,0,7]}
+roof eave (2d Alt lines): ok +spawn{position:[65.13,0,6.9]}
+roof eave (2d R): ok +spawn{position:[65,0,7],rotation:0.785}
+gutter (3d plain, 2d plain): ok +spawn{position:[64.5,0,7.5]}
+gutter (3d Alt, 2d Alt): ok +spawn{position:[64.63,0,7.35]}
+gutter (3d lines, 2d lines): ok +spawn{position:[64.63,0,7.3]}
+gutter (3d R, 2d R): ok +spawn{position:[64.5,0,7.5],rotation:0.785}
+fence (3d plain, 2d plain): ok +spawn{position:[3,0,30]}
+fence (3d Alt lines, 2d Alt lines): ok +spawn{position:[3.13,0,30.05]}
+fence (3d R, 2d R): ok +spawn{position:[3,0,30],rotation:0.785}
+fence end (3d plain, 2d plain): ok +spawn{position:[8,0,30]}
+fence end (3d Alt lines, 2d Alt lines): ok +spawn{position:[7.95,0,30.05]}
+fence end (3d R, 2d R): ok +spawn{position:[8,0,30],rotation:0.785}
+block top (3d plain, 2d plain): ok +spawn{position:[20,0,20]}
+block top (3d Alt, 2d Alt): ok +spawn{position:[20.13,0,20.11]}
+block top (3d lines, 2d lines): ok +spawn{position:[20.13,0,20.1]}
+block top (3d R, 2d R): ok +spawn{position:[20,0,20],rotation:0.785}
+item top (3d plain, 2d plain): ok +spawn{position:[30,0,20]}
+item top (3d Alt, 2d Alt): ok +spawn{position:[30.13,0,20.11]}
+item top (3d lines, 2d lines): ok +spawn{position:[30.13,0,20.1]}
+item top (3d R, 2d R): ok +spawn{position:[30,0,20],rotation:0.785}
+item side (3d plain, 2d plain): ok +spawn{position:[30,0,20.5]}
+item side (3d Alt, 2d Alt): ok +spawn{position:[30.13,0,20.4]}
+item side (3d lines, 2d lines): ok +spawn{position:[30.13,0,20.35]}
+item side (3d R, 2d R): ok +spawn{position:[30,0,20.5],rotation:0.785}
+curtain wall (3d plain lines): ok +spawn{position:[103.13,1.31,40]}
+curtain wall (3d Alt): ok +spawn{position:[103.13,1.31,40.05]}
+curtain wall (3d R): ok +spawn{position:[103.13,1.31,40],rotation:0.785}
+curtain wall (2d plain lines): ok +spawn{position:[103.13,0,40]}
+curtain wall (2d Alt): ok +spawn{position:[103.13,0,40.05]}
+curtain wall (2d R): ok +spawn{position:[103.13,0,40],rotation:0.785}
+railing (3d plain lines): ok +spawn{position:[103.13,0.61,44]}
+railing (3d Alt): ok +spawn{position:[103.13,0.61,44.05]}
+railing (3d R): ok +spawn{position:[103.13,0.61,44],rotation:0.785}
+railing (2d plain lines): ok +spawn{position:[103.13,0,44]}
+railing (2d Alt): ok +spawn{position:[103.13,0,44.05]}
+railing (2d R): ok +spawn{position:[103.13,0,44],rotation:0.785}
+under a sloped wall top (3d plain lines): ok +spawn{position:[105.13,3.31,48]}
+under a sloped wall top (3d Alt): ok +spawn{position:[105.13,3.31,48.05]}
+under a sloped wall top (3d R): ok +spawn{position:[105.13,3.31,48],rotation:0.785}
+under a sloped wall top (2d plain lines): ok +spawn{position:[105.13,0,48]}
+under a sloped wall top (2d Alt): ok +spawn{position:[105.13,0,48.05]}
+under a sloped wall top (2d R): ok +spawn{position:[105.13,0,48],rotation:0.785}
+curved fence outside (3d plain, 2d plain): ok +spawn{position:[104,0,51]}
+curved fence outside (3d Alt lines, 2d Alt lines): ok +spawn{position:[104.13,0,50.96]}
+curved fence outside (3d R, 2d R): ok +spawn{position:[104,0,51],rotation:0.785}
+curved fence inside (3d plain, 2d plain): ok +spawn{position:[104,0,51]}
+curved fence inside (3d Alt lines, 2d Alt lines): ok +spawn{position:[104.13,0,51.04]}
+curved fence inside (3d R, 2d R): ok +spawn{position:[104,0,51],rotation:0.785}
+beside a window (3d plain lines): ok +spawn{position:[103.03,1.31,56]}
+beside a window (3d Alt): ok +spawn{position:[103.03,1.31,56.05]}
+beside a window (3d R): ok +spawn{position:[103.03,1.31,56],rotation:0.785}
+beside a window (2d plain lines): ok +spawn{position:[103.03,0,56]}
+beside a window (2d Alt): ok +spawn{position:[103.03,0,56.05]}
+beside a window (2d R): ok +spawn{position:[103.03,0,56],rotation:0.785}
+beside a gate (3d plain, 2d plain): ok +spawn{position:[105,0,60]}
+beside a gate (3d Alt lines, 2d Alt lines): ok +spawn{position:[104.93,0,60.05]}
+beside a gate (3d R, 2d R): ok +spawn{position:[105,0,60],rotation:0.785}
+shelf board (3d plain, 2d plain): ok +spawn{position:[130,0,26]}
+shelf board (3d Alt lines, 2d Alt lines): ok +spawn{position:[130.13,0,26.04]}
+shelf board (3d R, 2d R): ok +spawn{position:[130,0,26],rotation:0.785}
+shelf front (3d plain, 2d plain): ok +spawn{position:[130,0,26]}
+shelf front (3d Alt lines, 2d Alt lines): ok +spawn{position:[130.13,0,26.15]}
+shelf front (3d R, 2d R): ok +spawn{position:[130,0,26],rotation:0.785}
+countertop (3d plain, 2d plain): ok +spawn{position:[136,0,20]}
+countertop (3d Alt, 2d Alt): ok +spawn{position:[136.13,0,20.11]}
+countertop (3d lines, 2d lines): ok +spawn{position:[136.05,0,20.1]}
+countertop (3d R, 2d R): ok +spawn{position:[136,0,20],rotation:0.785}
+gable (3d plain): ok +spawn{position:[68,3.61,4]}
+gable (3d Alt lines): ok +spawn{position:[68,3.61,4.13]}
+gable (3d R): ok +spawn{position:[68,3.61,4],rotation:0.785}
+gable (2d plain): ok +spawn{position:[68,0,4]}
+gable (2d Alt lines): ok +spawn{position:[68,0,4.13]}
+gable (2d R): ok +spawn{position:[68,0,4],rotation:0.785}
+dormer front (3d plain, 2d plain): ok +spawn{position:[61.5,0,6.5]}
+dormer front (3d Alt, 2d Alt): ok +spawn{position:[61.63,0,6.275]}
+dormer front (3d lines, 2d lines): ok +spawn{position:[61.63,0,6.3]}
+dormer front (3d R, 2d R): ok +spawn{position:[61.5,0,6.5],rotation:0.785}
+moved to ground (3d plain, 2d plain): ok
+moved to ground (3d Alt, 2d Alt): ok placed{position:[-6.13,0,-6.21]}
+moved to slab (3d plain, 2d plain): ok placed{position:[22,0.4,2],surfaceBinding:{target:slab,feature:top,u:22,v:2,offset:0,pose:vertical},surfaceRotation:0}
+moved to slab (3d Alt, 2d Alt): ok placed{position:[22.13,0.4,2.21],surfaceBinding:{target:slab,feature:top,u:22.13,v:2.21,offset:0,pose:vertical},surfaceRotation:0}
+moved to slab edge (3d plain, 2d plain): ok placed{position:[26,0.4,2],surfaceBinding:{target:slab,feature:top,u:26,v:2,offset:0,pose:vertical},surfaceRotation:0}
+moved to slab edge (3d Alt, 2d Alt): ok placed{position:[25.95,0.4,2.21],surfaceBinding:{target:slab,feature:top,u:25.95,v:2.21,offset:0,pose:vertical},surfaceRotation:0}
+moved to by the wall (3d plain, 2d plain): ok placed{position:[3,0,10]}
+moved to by the wall (3d Alt, 2d Alt): ok placed{position:[3.13,0,10.24]}
+moved to wall front (3d plain): ok placed{position:[3.13,1.31,10]}
+moved to wall front (3d Alt): ok placed{position:[3.13,1.31,10.05]}
+moved to wall front (2d plain): ok placed{position:[3.13,0,10]}
+moved to wall front (2d Alt): ok placed{position:[3.13,0,10.05]}
+moved to wall back (3d plain): ok placed{position:[3.13,1.31,10]}
+moved to wall back (3d Alt): ok placed{position:[3.13,1.31,9.95]}
+moved to wall back (2d plain): ok placed{position:[3.13,0,10]}
+moved to wall back (2d Alt): ok placed{position:[3.13,0,9.95]}
+moved to wall end (3d plain): ok placed{position:[5.93,1.31,10]}
+moved to wall end (3d Alt): ok placed{position:[5.93,1.31,10.05]}
+moved to wall end (2d plain): ok placed{position:[5.93,0,10]}
+moved to wall end (2d Alt): ok placed{position:[5.93,0,10.05]}
+moved to wall top (3d plain Alt): ok placed{position:[3.13,2.7,10]}
+moved to wall top (2d plain Alt): ok placed{position:[3.13,0,10]}
+moved to curved wall (3d plain): ok placed{position:[3,1.31,19]}
+moved to curved wall (3d Alt): ok placed{position:[3,1.31,19.05]}
+moved to curved wall (2d plain): ok placed{position:[3,0,19]}
+moved to curved wall (2d Alt): ok placed{position:[3,0,19.05]}
+moved to ceiling (3d plain): ok placed{position:[42,2.49,2]}
+moved to ceiling (3d Alt): ok placed{position:[42.13,2.49,2.21]}
+moved to ceiling (2d plain): ok placed{position:[42,0,2]}
+moved to ceiling (2d Alt): ok placed{position:[42.13,0,2.21]}
+moved to roof slope (3d plain): ok placed{position:[65,4.033,5]}
+moved to roof slope (3d Alt): ok placed{position:[65.13,4.033,5.21]}
+moved to roof slope (2d plain): ok placed{position:[65,0,5]}
+moved to roof slope (2d Alt): ok placed{position:[65.13,0,5.21]}
+moved to roof eave (3d plain): ok placed{position:[65,3.058,7]}
+moved to roof eave (3d Alt): ok placed{position:[65.13,3.058,6.9]}
+moved to roof eave (2d plain): ok placed{position:[65,0,7]}
+moved to roof eave (2d Alt): ok placed{position:[65.13,0,6.9]}
+moved to gutter (3d plain, 2d plain): ok placed{position:[64.5,0,7.5]}
+moved to gutter (3d Alt, 2d Alt): ok placed{position:[64.63,0,7.35]}
+moved to fence (3d plain, 2d plain): ok placed{position:[3,0,30]}
+moved to fence (3d Alt, 2d Alt): ok placed{position:[3.13,0,30.05]}
+moved to fence end (3d plain, 2d plain): ok placed{position:[8,0,30]}
+moved to fence end (3d Alt, 2d Alt): ok placed{position:[7.95,0,30.05]}
+moved to block top (3d plain, 2d plain): ok placed{position:[20,0,20]}
+moved to block top (3d Alt, 2d Alt): ok placed{position:[20.13,0,20.11]}
+moved to item top (3d plain, 2d plain): ok placed{position:[30,0,20]}
+moved to item top (3d Alt, 2d Alt): ok placed{position:[30.13,0,20.11]}
+moved to item side (3d plain, 2d plain): ok placed{position:[30,0,20.5]}
+moved to item side (3d Alt, 2d Alt): ok placed{position:[30.13,0,20.4]}
+moved to curtain wall (3d plain): ok placed{position:[103.13,1.31,40]}
+moved to curtain wall (3d Alt): ok placed{position:[103.13,1.31,40.05]}
+moved to curtain wall (2d plain): ok placed{position:[103.13,0,40]}
+moved to curtain wall (2d Alt): ok placed{position:[103.13,0,40.05]}
+moved to railing (3d plain): ok placed{position:[103.13,0.61,44]}
+moved to railing (3d Alt): ok placed{position:[103.13,0.61,44.05]}
+moved to railing (2d plain): ok placed{position:[103.13,0,44]}
+moved to railing (2d Alt): ok placed{position:[103.13,0,44.05]}
+moved to under a sloped wall top (3d plain): ok placed{position:[105.13,3.31,48]}
+moved to under a sloped wall top (3d Alt): ok placed{position:[105.13,3.31,48.05]}
+moved to under a sloped wall top (2d plain): ok placed{position:[105.13,0,48]}
+moved to under a sloped wall top (2d Alt): ok placed{position:[105.13,0,48.05]}
+moved to curved fence outside (3d plain, 2d plain): ok placed{position:[104,0,51]}
+moved to curved fence outside (3d Alt, 2d Alt): ok placed{position:[104.13,0,50.96]}
+moved to curved fence inside (3d plain, 2d plain): ok placed{position:[104,0,51]}
+moved to curved fence inside (3d Alt, 2d Alt): ok placed{position:[104.13,0,51.04]}
+moved to beside a window (3d plain): ok placed{position:[103.03,1.31,56]}
+moved to beside a window (3d Alt): ok placed{position:[103.03,1.31,56.05]}
+moved to beside a window (2d plain): ok placed{position:[103.03,0,56]}
+moved to beside a window (2d Alt): ok placed{position:[103.03,0,56.05]}
+moved to beside a gate (3d plain, 2d plain): ok placed{position:[105,0,60]}
+moved to beside a gate (3d Alt, 2d Alt): ok placed{position:[104.93,0,60.05]}
+moved to shelf board (3d plain, 2d plain): ok placed{position:[130,0,26]}
+moved to shelf board (3d Alt, 2d Alt): ok placed{position:[130.13,0,26.04]}
+moved to shelf front (3d plain, 2d plain): ok placed{position:[130,0,26]}
+moved to shelf front (3d Alt, 2d Alt): ok placed{position:[130.13,0,26.15]}
+moved to countertop (3d plain, 2d plain): ok placed{position:[136,0,20]}
+moved to countertop (3d Alt, 2d Alt): ok placed{position:[136.13,0,20.11]}
+moved to gable (3d plain): ok placed{position:[68,3.61,4]}
+moved to gable (3d Alt): ok placed{position:[68,3.61,4.13]}
+moved to gable (2d plain): ok placed{position:[68,0,4]}
+moved to gable (2d Alt): ok placed{position:[68,0,4.13]}
+moved to dormer front (3d plain, 2d plain): ok placed{position:[61.5,0,6.5]}
+moved to dormer front (3d Alt, 2d Alt): ok placed{position:[61.63,0,6.275]}
+"
+`;
+
+exports[`rock: placed, moved and duplicated 1`] = `
+"
+ground (3d plain): ok +rock{name:Rock,parentId:site,polygon:[[-2.5,4.979],[-3.151,5.827],[-4,6.529],[-4.919,5.898],[-5.5,4.979],[-4.813,4.165],[-4,3.529],[-3.116,4.095]]}
+ground (3d Alt lines, 2d Alt lines): ok +rock{polygon:[[-2.71,5.109],[-3.361,5.957],[-4.21,6.659],[-5.129,6.028],[-5.71,5.109],[-5.023,4.295],[-4.21,3.659],[-3.326,4.225]]}
+ground (3d R, 2d plain R): ok +rock
+slab (3d plain R, 2d plain R): ok +rock{polygon:[[5.5,-23.021],[4.849,-22.173],[4,-21.471],[3.081,-22.102],[2.5,-23.021],[3.187,-23.835],[4,-24.471],[4.884,-23.905]]}
+slab (3d Alt lines, 2d Alt lines): ok +rock{polygon:[[5.71,-23.151],[5.059,-22.303],[4.21,-21.601],[3.291,-22.232],[2.71,-23.151],[3.397,-23.965],[4.21,-24.601],[5.094,-24.035]]}
+slab edge (3d plain R, 2d plain R): ok +rock{polygon:[[5.5,-27.021],[4.849,-26.173],[4,-25.471],[3.081,-26.102],[2.5,-27.021],[3.187,-27.835],[4,-28.471],[4.884,-27.905]]}
+slab edge (3d Alt lines, 2d Alt lines): ok +rock{polygon:[[5.71,-26.971],[5.059,-26.123],[4.21,-25.421],[3.291,-26.052],[2.71,-26.971],[3.397,-27.785],[4.21,-28.421],[5.094,-27.855]]}
+by the wall (3d plain R, 2d plain R): ok +rock{polygon:[[13.5,-4.021],[12.849,-3.173],[12,-2.471],[11.081,-3.102],[10.5,-4.021],[11.187,-4.835],[12,-5.471],[12.884,-4.905]]}
+by the wall (3d Alt lines, 2d Alt lines): ok +rock{polygon:[[13.74,-4.151],[13.089,-3.303],[12.24,-2.601],[11.321,-3.232],[10.74,-4.151],[11.427,-4.965],[12.24,-5.601],[13.124,-5.035]]}
+wall front (3d plain Alt): no: This can’t be placed on this surface.
+wall front (2d plain R): ok +rock{polygon:[[13.5,-4.021],[12.849,-3.173],[12,-2.471],[11.081,-3.102],[10.5,-4.021],[11.187,-4.835],[12,-5.471],[12.884,-4.905]]}
+wall front (2d Alt lines): ok +rock{polygon:[[13.55,-4.151],[12.899,-3.303],[12.05,-2.601],[11.131,-3.232],[10.55,-4.151],[11.237,-4.965],[12.05,-5.601],[12.934,-5.035]]}
+wall back (3d plain Alt): no: This can’t be placed on this surface.
+wall back (2d plain R): ok +rock{polygon:[[13.5,-4.021],[12.849,-3.173],[12,-2.471],[11.081,-3.102],[10.5,-4.021],[11.187,-4.835],[12,-5.471],[12.884,-4.905]]}
+wall back (2d Alt lines): ok +rock{polygon:[[13.45,-4.151],[12.799,-3.303],[11.95,-2.601],[11.031,-3.232],[10.45,-4.151],[11.137,-4.965],[11.95,-5.601],[12.834,-5.035]]}
+wall end (3d plain Alt): no: This can’t be placed on this surface.
+wall end (2d plain R): ok +rock{polygon:[[13.5,-7.021],[12.849,-6.173],[12,-5.471],[11.081,-6.102],[10.5,-7.021],[11.187,-7.835],[12,-8.471],[12.884,-7.905]]}
+wall end (2d Alt lines): ok +rock{polygon:[[13.55,-6.951],[12.899,-6.103],[12.05,-5.401],[11.131,-6.032],[10.55,-6.951],[11.237,-7.765],[12.05,-8.401],[12.934,-7.835]]}
+wall top (3d plain Alt): no: This can’t be placed on this surface.
+wall top (2d plain R): ok +rock{polygon:[[13.5,-4.021],[12.849,-3.173],[12,-2.471],[11.081,-3.102],[10.5,-4.021],[11.187,-4.835],[12,-5.471],[12.884,-4.905]]}
+wall top (2d Alt lines): ok +rock{polygon:[[13.5,-4.151],[12.849,-3.303],[12,-2.601],[11.081,-3.232],[10.5,-4.151],[11.187,-4.965],[12,-5.601],[12.884,-5.035]]}
+curved wall (3d plain Alt): no: This can’t be placed on this surface.
+curved wall (2d plain R): ok +rock{polygon:[[22.5,-4.021],[21.849,-3.173],[21,-2.471],[20.081,-3.102],[19.5,-4.021],[20.187,-4.835],[21,-5.471],[21.884,-4.905]]}
+curved wall (2d Alt lines): ok +rock{polygon:[[22.55,-4.021],[21.899,-3.173],[21.05,-2.471],[20.131,-3.102],[19.55,-4.021],[20.237,-4.835],[21.05,-5.471],[21.934,-4.905]]}
+ceiling (3d plain Alt): no: This can’t be placed on this surface.
+ceiling (2d plain R): ok +rock{polygon:[[5.5,-43.021],[4.849,-42.173],[4,-41.471],[3.081,-42.102],[2.5,-43.021],[3.187,-43.835],[4,-44.471],[4.884,-43.905]]}
+ceiling (2d Alt lines): ok +rock{polygon:[[5.71,-43.151],[5.059,-42.303],[4.21,-41.601],[3.291,-42.232],[2.71,-43.151],[3.397,-43.965],[4.21,-44.601],[5.094,-44.035]]}
+roof slope (3d plain Alt): no: This can’t be placed on this surface.
+roof slope (2d plain R): ok +rock{polygon:[[8.5,-66.021],[7.849,-65.173],[7,-64.471],[6.081,-65.102],[5.5,-66.021],[6.187,-66.835],[7,-67.471],[7.884,-66.905]]}
+roof slope (2d Alt lines): ok +rock{polygon:[[8.71,-66.151],[8.059,-65.303],[7.21,-64.601],[6.291,-65.232],[5.71,-66.151],[6.397,-66.965],[7.21,-67.601],[8.094,-67.035]]}
+roof eave (3d plain Alt): no: This can’t be placed on this surface.
+roof eave (2d plain R): ok +rock{polygon:[[10.5,-66.021],[9.849,-65.173],[9,-64.471],[8.081,-65.102],[7.5,-66.021],[8.187,-66.835],[9,-67.471],[9.884,-66.905]]}
+roof eave (2d Alt lines): ok +rock{polygon:[[10.4,-66.151],[9.749,-65.303],[8.9,-64.601],[7.981,-65.232],[7.4,-66.151],[8.087,-66.965],[8.9,-67.601],[9.784,-67.035]]}
+gutter (3d plain Alt): no: This can’t be placed on this surface.
+gutter (2d plain R): ok +rock{polygon:[[11,-65.521],[10.349,-64.673],[9.5,-63.971],[8.581,-64.602],[8,-65.521],[8.687,-66.335],[9.5,-66.971],[10.384,-66.405]]}
+gutter (2d Alt lines): ok +rock{polygon:[[10.85,-65.651],[10.199,-64.803],[9.35,-64.101],[8.431,-64.732],[7.85,-65.651],[8.537,-66.465],[9.35,-67.101],[10.234,-66.535]]}
+fence (3d plain Alt): no: This can’t be placed on this surface.
+fence (2d plain R): ok +rock{polygon:[[33.5,-4.021],[32.849,-3.173],[32,-2.471],[31.081,-3.102],[30.5,-4.021],[31.187,-4.835],[32,-5.471],[32.884,-4.905]]}
+fence (2d Alt lines): ok +rock{polygon:[[33.55,-4.151],[32.899,-3.303],[32.05,-2.601],[31.131,-3.232],[30.55,-4.151],[31.237,-4.965],[32.05,-5.601],[32.934,-5.035]]}
+fence end (3d plain Alt): no: This can’t be placed on this surface.
+fence end (2d plain R): ok +rock{polygon:[[33.5,-9.021],[32.849,-8.173],[32,-7.471],[31.081,-8.102],[30.5,-9.021],[31.187,-9.835],[32,-10.471],[32.884,-9.905]]}
+fence end (2d Alt lines): ok +rock{polygon:[[33.55,-8.971],[32.899,-8.123],[32.05,-7.421],[31.131,-8.052],[30.55,-8.971],[31.237,-9.785],[32.05,-10.421],[32.934,-9.855]]}
+block top (3d plain Alt): no: This can’t be placed on this surface.
+block top (2d plain R): ok +rock{polygon:[[23.5,-21.021],[22.849,-20.173],[22,-19.471],[21.081,-20.102],[20.5,-21.021],[21.187,-21.835],[22,-22.471],[22.884,-21.905]]}
+block top (2d Alt lines): ok +rock{polygon:[[23.61,-21.151],[22.959,-20.303],[22.11,-19.601],[21.191,-20.232],[20.61,-21.151],[21.297,-21.965],[22.11,-22.601],[22.994,-22.035]]}
+item top (3d plain Alt): no: This can’t be placed on this surface.
+item top (2d plain R): ok +rock{polygon:[[23.5,-31.021],[22.849,-30.173],[22,-29.471],[21.081,-30.102],[20.5,-31.021],[21.187,-31.835],[22,-32.471],[22.884,-31.905]]}
+item top (2d Alt lines): ok +rock{polygon:[[23.61,-31.151],[22.959,-30.303],[22.11,-29.601],[21.191,-30.232],[20.61,-31.151],[21.297,-31.965],[22.11,-32.601],[22.994,-32.035]]}
+item side (3d plain Alt): no: This can’t be placed on this surface.
+item side (2d plain R): ok +rock{polygon:[[24,-31.021],[23.349,-30.173],[22.5,-29.471],[21.581,-30.102],[21,-31.021],[21.687,-31.835],[22.5,-32.471],[23.384,-31.905]]}
+item side (2d Alt lines): ok +rock{polygon:[[23.9,-31.151],[23.249,-30.303],[22.4,-29.601],[21.481,-30.232],[20.9,-31.151],[21.587,-31.965],[22.4,-32.601],[23.284,-32.035]]}
+curtain wall (3d plain Alt): no: This can’t be placed on this surface.
+curtain wall (2d plain R): ok +rock{polygon:[[43.5,-104.021],[42.849,-103.173],[42,-102.471],[41.081,-103.102],[40.5,-104.021],[41.187,-104.835],[42,-105.471],[42.884,-104.905]]}
+curtain wall (2d Alt lines): ok +rock{polygon:[[43.55,-104.151],[42.899,-103.303],[42.05,-102.601],[41.131,-103.232],[40.55,-104.151],[41.237,-104.965],[42.05,-105.601],[42.934,-105.035]]}
+railing (3d plain Alt): no: This can’t be placed on this surface.
+railing (2d plain R): ok +rock{polygon:[[47.5,-104.021],[46.849,-103.173],[46,-102.471],[45.081,-103.102],[44.5,-104.021],[45.187,-104.835],[46,-105.471],[46.884,-104.905]]}
+railing (2d Alt lines): ok +rock{polygon:[[47.55,-104.151],[46.899,-103.303],[46.05,-102.601],[45.131,-103.232],[44.55,-104.151],[45.237,-104.965],[46.05,-105.601],[46.934,-105.035]]}
+under a sloped wall top (3d plain Alt): no: This can’t be placed on this surface.
+under a sloped wall top (2d plain R): ok +rock{polygon:[[51.5,-106.021],[50.849,-105.173],[50,-104.471],[49.081,-105.102],[48.5,-106.021],[49.187,-106.835],[50,-107.471],[50.884,-106.905]]}
+under a sloped wall top (2d Alt lines): ok +rock{polygon:[[51.55,-106.151],[50.899,-105.303],[50.05,-104.601],[49.131,-105.232],[48.55,-106.151],[49.237,-106.965],[50.05,-107.601],[50.934,-107.035]]}
+curved fence outside (3d plain Alt): no: This can’t be placed on this surface.
+curved fence outside (2d plain R): ok +rock{polygon:[[54.5,-105.021],[53.849,-104.173],[53,-103.471],[52.081,-104.102],[51.5,-105.021],[52.187,-105.835],[53,-106.471],[53.884,-105.905]]}
+curved fence outside (2d Alt lines): ok +rock{polygon:[[54.46,-105.151],[53.809,-104.303],[52.96,-103.601],[52.041,-104.232],[51.46,-105.151],[52.147,-105.965],[52.96,-106.601],[53.844,-106.035]]}
+curved fence inside (3d plain Alt): no: This can’t be placed on this surface.
+curved fence inside (2d plain R): ok +rock{polygon:[[54.5,-105.021],[53.849,-104.173],[53,-103.471],[52.081,-104.102],[51.5,-105.021],[52.187,-105.835],[53,-106.471],[53.884,-105.905]]}
+curved fence inside (2d Alt lines): ok +rock{polygon:[[54.54,-105.151],[53.889,-104.303],[53.04,-103.601],[52.121,-104.232],[51.54,-105.151],[52.227,-105.965],[53.04,-106.601],[53.924,-106.035]]}
+beside a window (3d plain Alt): no: This can’t be placed on this surface.
+beside a window (2d plain R): ok +rock{polygon:[[59.5,-104.021],[58.849,-103.173],[58,-102.471],[57.081,-103.102],[56.5,-104.021],[57.187,-104.835],[58,-105.471],[58.884,-104.905]]}
+beside a window (2d Alt lines): ok +rock{polygon:[[59.55,-104.051],[58.899,-103.203],[58.05,-102.501],[57.131,-103.132],[56.55,-104.051],[57.237,-104.865],[58.05,-105.501],[58.934,-104.935]]}
+beside a gate (3d plain Alt): no: This can’t be placed on this surface.
+beside a gate (2d plain R): ok +rock{polygon:[[63.5,-106.021],[62.849,-105.173],[62,-104.471],[61.081,-105.102],[60.5,-106.021],[61.187,-106.835],[62,-107.471],[62.884,-106.905]]}
+beside a gate (2d Alt lines): ok +rock{polygon:[[63.55,-105.951],[62.899,-105.103],[62.05,-104.401],[61.131,-105.032],[60.55,-105.951],[61.237,-106.765],[62.05,-107.401],[62.934,-106.835]]}
+shelf board (3d plain Alt): no: This can’t be placed on this surface.
+shelf board (2d plain R): ok +rock{polygon:[[29.5,-131.021],[28.849,-130.173],[28,-129.471],[27.081,-130.102],[26.5,-131.021],[27.187,-131.835],[28,-132.471],[28.884,-131.905]]}
+shelf board (2d Alt lines): ok +rock{polygon:[[29.54,-131.151],[28.889,-130.303],[28.04,-129.601],[27.121,-130.232],[26.54,-131.151],[27.227,-131.965],[28.04,-132.601],[28.924,-132.035]]}
+shelf front (3d plain Alt): no: This can’t be placed on this surface.
+shelf front (2d plain R): ok +rock{polygon:[[29.5,-131.021],[28.849,-130.173],[28,-129.471],[27.081,-130.102],[26.5,-131.021],[27.187,-131.835],[28,-132.471],[28.884,-131.905]]}
+shelf front (2d Alt lines): ok +rock{polygon:[[29.65,-131.151],[28.999,-130.303],[28.15,-129.601],[27.231,-130.232],[26.65,-131.151],[27.337,-131.965],[28.15,-132.601],[29.034,-132.035]]}
+countertop (3d plain Alt): no: This can’t be placed on this surface.
+countertop (2d plain R): ok +rock{polygon:[[23.5,-137.021],[22.849,-136.173],[22,-135.471],[21.081,-136.102],[20.5,-137.021],[21.187,-137.835],[22,-138.471],[22.884,-137.905]]}
+countertop (2d Alt lines): ok +rock{polygon:[[23.61,-137.151],[22.959,-136.303],[22.11,-135.601],[21.191,-136.232],[20.61,-137.151],[21.297,-137.965],[22.11,-138.601],[22.994,-138.035]]}
+gable (3d plain Alt): no: This can’t be placed on this surface.
+gable (2d plain R): ok +rock{polygon:[[7.5,-69.021],[6.849,-68.173],[6,-67.471],[5.081,-68.102],[4.5,-69.021],[5.187,-69.835],[6,-70.471],[6.884,-69.905]]}
+gable (2d Alt lines): ok +rock{polygon:[[7.63,-69.021],[6.979,-68.173],[6.13,-67.471],[5.211,-68.102],[4.63,-69.021],[5.317,-69.835],[6.13,-70.471],[7.014,-69.905]]}
+dormer front (3d plain Alt): no: This can’t be placed on this surface.
+dormer front (2d plain R): ok +rock{polygon:[[10,-62.521],[9.349,-61.673],[8.5,-60.971],[7.581,-61.602],[7,-62.521],[7.687,-63.335],[8.5,-63.971],[9.384,-63.405]]}
+dormer front (2d Alt lines): ok +rock{polygon:[[9.775,-62.651],[9.124,-61.803],[8.275,-61.101],[7.356,-61.732],[6.775,-62.651],[7.462,-63.465],[8.275,-64.101],[9.159,-63.535]]}
+moved to ground (3d plain, 2d plain): ok
+moved to ground (3d Alt, 2d Alt): ok placed{polygon:[[-2.71,5.109],[-3.361,5.957],[-4.21,6.659],[-5.129,6.028],[-5.71,5.109],[-5.023,4.295],[-4.21,3.659],[-3.326,4.225]]}
+moved to slab (3d plain, 2d plain): ok placed{polygon:[[5.5,-23.021],[4.849,-22.173],[4,-21.471],[3.081,-22.102],[2.5,-23.021],[3.187,-23.835],[4,-24.471],[4.884,-23.905]]}
+moved to slab (3d Alt, 2d Alt): ok placed{polygon:[[5.71,-23.151],[5.059,-22.303],[4.21,-21.601],[3.291,-22.232],[2.71,-23.151],[3.397,-23.965],[4.21,-24.601],[5.094,-24.035]]}
+moved to slab edge (3d plain, 2d plain): ok placed{polygon:[[5.5,-27.021],[4.849,-26.173],[4,-25.471],[3.081,-26.102],[2.5,-27.021],[3.187,-27.835],[4,-28.471],[4.884,-27.905]]}
+moved to slab edge (3d Alt, 2d Alt): ok placed{polygon:[[5.71,-26.971],[5.059,-26.123],[4.21,-25.421],[3.291,-26.052],[2.71,-26.971],[3.397,-27.785],[4.21,-28.421],[5.094,-27.855]]}
+moved to by the wall (3d plain, 2d plain): ok placed{polygon:[[13.5,-4.021],[12.849,-3.173],[12,-2.471],[11.081,-3.102],[10.5,-4.021],[11.187,-4.835],[12,-5.471],[12.884,-4.905]]}
+moved to by the wall (3d Alt, 2d Alt): ok placed{polygon:[[13.74,-4.151],[13.089,-3.303],[12.24,-2.601],[11.321,-3.232],[10.74,-4.151],[11.427,-4.965],[12.24,-5.601],[13.124,-5.035]]}
+moved to wall front (3d plain Alt): no: This can’t be placed on this surface.
+moved to wall front (2d plain): ok placed{polygon:[[13.5,-4.021],[12.849,-3.173],[12,-2.471],[11.081,-3.102],[10.5,-4.021],[11.187,-4.835],[12,-5.471],[12.884,-4.905]]}
+moved to wall front (2d Alt): ok placed{polygon:[[13.55,-4.151],[12.899,-3.303],[12.05,-2.601],[11.131,-3.232],[10.55,-4.151],[11.237,-4.965],[12.05,-5.601],[12.934,-5.035]]}
+moved to wall back (3d plain Alt): no: This can’t be placed on this surface.
+moved to wall back (2d plain): ok placed{polygon:[[13.5,-4.021],[12.849,-3.173],[12,-2.471],[11.081,-3.102],[10.5,-4.021],[11.187,-4.835],[12,-5.471],[12.884,-4.905]]}
+moved to wall back (2d Alt): ok placed{polygon:[[13.45,-4.151],[12.799,-3.303],[11.95,-2.601],[11.031,-3.232],[10.45,-4.151],[11.137,-4.965],[11.95,-5.601],[12.834,-5.035]]}
+moved to wall end (3d plain Alt): no: This can’t be placed on this surface.
+moved to wall end (2d plain): ok placed{polygon:[[13.5,-7.021],[12.849,-6.173],[12,-5.471],[11.081,-6.102],[10.5,-7.021],[11.187,-7.835],[12,-8.471],[12.884,-7.905]]}
+moved to wall end (2d Alt): ok placed{polygon:[[13.55,-6.951],[12.899,-6.103],[12.05,-5.401],[11.131,-6.032],[10.55,-6.951],[11.237,-7.765],[12.05,-8.401],[12.934,-7.835]]}
+moved to wall top (3d plain Alt): no: This can’t be placed on this surface.
+moved to wall top (2d plain): ok placed{polygon:[[13.5,-4.021],[12.849,-3.173],[12,-2.471],[11.081,-3.102],[10.5,-4.021],[11.187,-4.835],[12,-5.471],[12.884,-4.905]]}
+moved to wall top (2d Alt): ok placed{polygon:[[13.5,-4.151],[12.849,-3.303],[12,-2.601],[11.081,-3.232],[10.5,-4.151],[11.187,-4.965],[12,-5.601],[12.884,-5.035]]}
+moved to curved wall (3d plain Alt): no: This can’t be placed on this surface.
+moved to curved wall (2d plain): ok placed{polygon:[[22.5,-4.021],[21.849,-3.173],[21,-2.471],[20.081,-3.102],[19.5,-4.021],[20.187,-4.835],[21,-5.471],[21.884,-4.905]]}
+moved to curved wall (2d Alt): ok placed{polygon:[[22.55,-4.021],[21.899,-3.173],[21.05,-2.471],[20.131,-3.102],[19.55,-4.021],[20.237,-4.835],[21.05,-5.471],[21.934,-4.905]]}
+moved to ceiling (3d plain Alt): no: This can’t be placed on this surface.
+moved to ceiling (2d plain): ok placed{polygon:[[5.5,-43.021],[4.849,-42.173],[4,-41.471],[3.081,-42.102],[2.5,-43.021],[3.187,-43.835],[4,-44.471],[4.884,-43.905]]}
+moved to ceiling (2d Alt): ok placed{polygon:[[5.71,-43.151],[5.059,-42.303],[4.21,-41.601],[3.291,-42.232],[2.71,-43.151],[3.397,-43.965],[4.21,-44.601],[5.094,-44.035]]}
+moved to roof slope (3d plain Alt): no: This can’t be placed on this surface.
+moved to roof slope (2d plain): ok placed{polygon:[[8.5,-66.021],[7.849,-65.173],[7,-64.471],[6.081,-65.102],[5.5,-66.021],[6.187,-66.835],[7,-67.471],[7.884,-66.905]]}
+moved to roof slope (2d Alt): ok placed{polygon:[[8.71,-66.151],[8.059,-65.303],[7.21,-64.601],[6.291,-65.232],[5.71,-66.151],[6.397,-66.965],[7.21,-67.601],[8.094,-67.035]]}
+moved to roof eave (3d plain Alt): no: This can’t be placed on this surface.
+moved to roof eave (2d plain): ok placed{polygon:[[10.5,-66.021],[9.849,-65.173],[9,-64.471],[8.081,-65.102],[7.5,-66.021],[8.187,-66.835],[9,-67.471],[9.884,-66.905]]}
+moved to roof eave (2d Alt): ok placed{polygon:[[10.4,-66.151],[9.749,-65.303],[8.9,-64.601],[7.981,-65.232],[7.4,-66.151],[8.087,-66.965],[8.9,-67.601],[9.784,-67.035]]}
+moved to gutter (3d plain Alt): no: This can’t be placed on this surface.
+moved to gutter (2d plain): ok placed{polygon:[[11,-65.521],[10.349,-64.673],[9.5,-63.971],[8.581,-64.602],[8,-65.521],[8.687,-66.335],[9.5,-66.971],[10.384,-66.405]]}
+moved to gutter (2d Alt): ok placed{polygon:[[10.85,-65.651],[10.199,-64.803],[9.35,-64.101],[8.431,-64.732],[7.85,-65.651],[8.537,-66.465],[9.35,-67.101],[10.234,-66.535]]}
+moved to fence (3d plain Alt): no: This can’t be placed on this surface.
+moved to fence (2d plain): ok placed{polygon:[[33.5,-4.021],[32.849,-3.173],[32,-2.471],[31.081,-3.102],[30.5,-4.021],[31.187,-4.835],[32,-5.471],[32.884,-4.905]]}
+moved to fence (2d Alt): ok placed{polygon:[[33.55,-4.151],[32.899,-3.303],[32.05,-2.601],[31.131,-3.232],[30.55,-4.151],[31.237,-4.965],[32.05,-5.601],[32.934,-5.035]]}
+moved to fence end (3d plain Alt): no: This can’t be placed on this surface.
+moved to fence end (2d plain): ok placed{polygon:[[33.5,-9.021],[32.849,-8.173],[32,-7.471],[31.081,-8.102],[30.5,-9.021],[31.187,-9.835],[32,-10.471],[32.884,-9.905]]}
+moved to fence end (2d Alt): ok placed{polygon:[[33.55,-8.971],[32.899,-8.123],[32.05,-7.421],[31.131,-8.052],[30.55,-8.971],[31.237,-9.785],[32.05,-10.421],[32.934,-9.855]]}
+moved to block top (3d plain Alt): no: This can’t be placed on this surface.
+moved to block top (2d plain): ok placed{polygon:[[23.5,-21.021],[22.849,-20.173],[22,-19.471],[21.081,-20.102],[20.5,-21.021],[21.187,-21.835],[22,-22.471],[22.884,-21.905]]}
+moved to block top (2d Alt): ok placed{polygon:[[23.61,-21.151],[22.959,-20.303],[22.11,-19.601],[21.191,-20.232],[20.61,-21.151],[21.297,-21.965],[22.11,-22.601],[22.994,-22.035]]}
+moved to item top (3d plain Alt): no: This can’t be placed on this surface.
+moved to item top (2d plain): ok placed{polygon:[[23.5,-31.021],[22.849,-30.173],[22,-29.471],[21.081,-30.102],[20.5,-31.021],[21.187,-31.835],[22,-32.471],[22.884,-31.905]]}
+moved to item top (2d Alt): ok placed{polygon:[[23.61,-31.151],[22.959,-30.303],[22.11,-29.601],[21.191,-30.232],[20.61,-31.151],[21.297,-31.965],[22.11,-32.601],[22.994,-32.035]]}
+moved to item side (3d plain Alt): no: This can’t be placed on this surface.
+moved to item side (2d plain): ok placed{polygon:[[24,-31.021],[23.349,-30.173],[22.5,-29.471],[21.581,-30.102],[21,-31.021],[21.687,-31.835],[22.5,-32.471],[23.384,-31.905]]}
+moved to item side (2d Alt): ok placed{polygon:[[23.9,-31.151],[23.249,-30.303],[22.4,-29.601],[21.481,-30.232],[20.9,-31.151],[21.587,-31.965],[22.4,-32.601],[23.284,-32.035]]}
+moved to curtain wall (3d plain Alt): no: This can’t be placed on this surface.
+moved to curtain wall (2d plain): ok placed{polygon:[[43.5,-104.021],[42.849,-103.173],[42,-102.471],[41.081,-103.102],[40.5,-104.021],[41.187,-104.835],[42,-105.471],[42.884,-104.905]]}
+moved to curtain wall (2d Alt): ok placed{polygon:[[43.55,-104.151],[42.899,-103.303],[42.05,-102.601],[41.131,-103.232],[40.55,-104.151],[41.237,-104.965],[42.05,-105.601],[42.934,-105.035]]}
+moved to railing (3d plain Alt): no: This can’t be placed on this surface.
+moved to railing (2d plain): ok placed{polygon:[[47.5,-104.021],[46.849,-103.173],[46,-102.471],[45.081,-103.102],[44.5,-104.021],[45.187,-104.835],[46,-105.471],[46.884,-104.905]]}
+moved to railing (2d Alt): ok placed{polygon:[[47.55,-104.151],[46.899,-103.303],[46.05,-102.601],[45.131,-103.232],[44.55,-104.151],[45.237,-104.965],[46.05,-105.601],[46.934,-105.035]]}
+moved to under a sloped wall top (3d plain Alt): no: This can’t be placed on this surface.
+moved to under a sloped wall top (2d plain): ok placed{polygon:[[51.5,-106.021],[50.849,-105.173],[50,-104.471],[49.081,-105.102],[48.5,-106.021],[49.187,-106.835],[50,-107.471],[50.884,-106.905]]}
+moved to under a sloped wall top (2d Alt): ok placed{polygon:[[51.55,-106.151],[50.899,-105.303],[50.05,-104.601],[49.131,-105.232],[48.55,-106.151],[49.237,-106.965],[50.05,-107.601],[50.934,-107.035]]}
+moved to curved fence outside (3d plain Alt): no: This can’t be placed on this surface.
+moved to curved fence outside (2d plain): ok placed{polygon:[[54.5,-105.021],[53.849,-104.173],[53,-103.471],[52.081,-104.102],[51.5,-105.021],[52.187,-105.835],[53,-106.471],[53.884,-105.905]]}
+moved to curved fence outside (2d Alt): ok placed{polygon:[[54.46,-105.151],[53.809,-104.303],[52.96,-103.601],[52.041,-104.232],[51.46,-105.151],[52.147,-105.965],[52.96,-106.601],[53.844,-106.035]]}
+moved to curved fence inside (3d plain Alt): no: This can’t be placed on this surface.
+moved to curved fence inside (2d plain): ok placed{polygon:[[54.5,-105.021],[53.849,-104.173],[53,-103.471],[52.081,-104.102],[51.5,-105.021],[52.187,-105.835],[53,-106.471],[53.884,-105.905]]}
+moved to curved fence inside (2d Alt): ok placed{polygon:[[54.54,-105.151],[53.889,-104.303],[53.04,-103.601],[52.121,-104.232],[51.54,-105.151],[52.227,-105.965],[53.04,-106.601],[53.924,-106.035]]}
+moved to beside a window (3d plain Alt): no: This can’t be placed on this surface.
+moved to beside a window (2d plain): ok placed{polygon:[[59.5,-104.021],[58.849,-103.173],[58,-102.471],[57.081,-103.102],[56.5,-104.021],[57.187,-104.835],[58,-105.471],[58.884,-104.905]]}
+moved to beside a window (2d Alt): ok placed{polygon:[[59.55,-104.051],[58.899,-103.203],[58.05,-102.501],[57.131,-103.132],[56.55,-104.051],[57.237,-104.865],[58.05,-105.501],[58.934,-104.935]]}
+moved to beside a gate (3d plain Alt): no: This can’t be placed on this surface.
+moved to beside a gate (2d plain): ok placed{polygon:[[63.5,-106.021],[62.849,-105.173],[62,-104.471],[61.081,-105.102],[60.5,-106.021],[61.187,-106.835],[62,-107.471],[62.884,-106.905]]}
+moved to beside a gate (2d Alt): ok placed{polygon:[[63.55,-105.951],[62.899,-105.103],[62.05,-104.401],[61.131,-105.032],[60.55,-105.951],[61.237,-106.765],[62.05,-107.401],[62.934,-106.835]]}
+moved to shelf board (3d plain Alt): no: This can’t be placed on this surface.
+moved to shelf board (2d plain): ok placed{polygon:[[29.5,-131.021],[28.849,-130.173],[28,-129.471],[27.081,-130.102],[26.5,-131.021],[27.187,-131.835],[28,-132.471],[28.884,-131.905]]}
+moved to shelf board (2d Alt): ok placed{polygon:[[29.54,-131.151],[28.889,-130.303],[28.04,-129.601],[27.121,-130.232],[26.54,-131.151],[27.227,-131.965],[28.04,-132.601],[28.924,-132.035]]}
+moved to shelf front (3d plain Alt): no: This can’t be placed on this surface.
+moved to shelf front (2d plain): ok placed{polygon:[[29.5,-131.021],[28.849,-130.173],[28,-129.471],[27.081,-130.102],[26.5,-131.021],[27.187,-131.835],[28,-132.471],[28.884,-131.905]]}
+moved to shelf front (2d Alt): ok placed{polygon:[[29.65,-131.151],[28.999,-130.303],[28.15,-129.601],[27.231,-130.232],[26.65,-131.151],[27.337,-131.965],[28.15,-132.601],[29.034,-132.035]]}
+moved to countertop (3d plain Alt): no: This can’t be placed on this surface.
+moved to countertop (2d plain): ok placed{polygon:[[23.5,-137.021],[22.849,-136.173],[22,-135.471],[21.081,-136.102],[20.5,-137.021],[21.187,-137.835],[22,-138.471],[22.884,-137.905]]}
+moved to countertop (2d Alt): ok placed{polygon:[[23.61,-137.151],[22.959,-136.303],[22.11,-135.601],[21.191,-136.232],[20.61,-137.151],[21.297,-137.965],[22.11,-138.601],[22.994,-138.035]]}
+moved to gable (3d plain Alt): no: This can’t be placed on this surface.
+moved to gable (2d plain): ok placed{polygon:[[7.5,-69.021],[6.849,-68.173],[6,-67.471],[5.081,-68.102],[4.5,-69.021],[5.187,-69.835],[6,-70.471],[6.884,-69.905]]}
+moved to gable (2d Alt): ok placed{polygon:[[7.63,-69.021],[6.979,-68.173],[6.13,-67.471],[5.211,-68.102],[4.63,-69.021],[5.317,-69.835],[6.13,-70.471],[7.014,-69.905]]}
+moved to dormer front (3d plain Alt): no: This can’t be placed on this surface.
+moved to dormer front (2d plain): ok placed{polygon:[[10,-62.521],[9.349,-61.673],[8.5,-60.971],[7.581,-61.602],[7,-62.521],[7.687,-63.335],[8.5,-63.971],[9.384,-63.405]]}
+moved to dormer front (2d Alt): ok placed{polygon:[[9.775,-62.651],[9.124,-61.803],[8.275,-61.101],[7.356,-61.732],[6.775,-62.651],[7.462,-63.465],[8.275,-64.101],[9.159,-63.535]]}
+"
+`;
+
+exports[`tree: placed, moved and duplicated 1`] = `
+"
+ground (3d plain): ok +tree{name:Tree,parentId:site,position:[-4,0,5],spreadM:6.4}
+ground (3d Alt lines, 2d Alt lines): ok +tree{position:[-4.21,0,5.13]}
+ground (3d R, 2d plain R): ok +tree
+slab (3d plain Alt, 2d plain Alt): no: Plant the trunk outside the building footprint.
+slab edge (3d plain Alt, 2d plain Alt): no: Plant the trunk outside the building footprint.
+by the wall (3d plain R, 2d plain R): no: Plant the trunk outside the building footprint.
+by the wall (3d Alt lines, 2d Alt lines): ok +tree{position:[12.24,0,-4.13]}
+wall front (3d plain Alt): no: This can’t be placed on this surface.
+wall front (2d plain Alt): no: Plant the trunk outside the building footprint.
+wall back (3d plain Alt): no: This can’t be placed on this surface.
+wall back (2d plain Alt): no: Plant the trunk outside the building footprint.
+wall end (3d plain Alt): no: This can’t be placed on this surface.
+wall end (2d plain Alt): no: Plant the trunk outside the building footprint.
+wall top (3d plain Alt): no: This can’t be placed on this surface.
+wall top (2d plain Alt): no: Plant the trunk outside the building footprint.
+curved wall (3d plain Alt): no: This can’t be placed on this surface.
+curved wall (2d plain Alt): no: Plant the trunk outside the building footprint.
+ceiling (3d plain Alt): no: This can’t be placed on this surface.
+ceiling (2d plain R): ok +tree{position:[4,0,-43]}
+ceiling (2d Alt lines): ok +tree{position:[4.21,0,-43.13]}
+roof slope (3d plain Alt): no: This can’t be placed on this surface.
+roof slope (2d plain R): ok +tree{position:[7,0,-66]}
+roof slope (2d Alt lines): ok +tree{position:[7.21,0,-66.13]}
+roof eave (3d plain Alt): no: This can’t be placed on this surface.
+roof eave (2d plain R): ok +tree{position:[9,0,-66]}
+roof eave (2d Alt lines): ok +tree{position:[8.9,0,-66.13]}
+gutter (3d plain Alt): no: This can’t be placed on this surface.
+gutter (2d plain R): ok +tree{position:[9.5,0,-65.5]}
+gutter (2d Alt lines): ok +tree{position:[9.35,0,-65.63]}
+fence (3d plain Alt): no: This can’t be placed on this surface.
+fence (2d plain R): ok +tree{position:[32,0,-4]}
+fence (2d Alt lines): ok +tree{position:[32.05,0,-4.13]}
+fence end (3d plain Alt): no: This can’t be placed on this surface.
+fence end (2d plain R): ok +tree{position:[32,0,-9]}
+fence end (2d Alt lines): ok +tree{position:[32.05,0,-8.95]}
+block top (3d plain Alt): no: This can’t be placed on this surface.
+block top (2d plain R): ok +tree{position:[22,0,-21]}
+block top (2d Alt lines): ok +tree{position:[22.11,0,-21.13]}
+item top (3d plain Alt): no: This can’t be placed on this surface.
+item top (2d plain R): ok +tree{position:[22,0,-31]}
+item top (2d Alt lines): ok +tree{position:[22.11,0,-31.13]}
+item side (3d plain Alt): no: This can’t be placed on this surface.
+item side (2d plain R): ok +tree{position:[22.5,0,-31]}
+item side (2d Alt lines): ok +tree{position:[22.4,0,-31.13]}
+curtain wall (3d plain Alt): no: This can’t be placed on this surface.
+curtain wall (2d plain Alt): no: Plant the trunk outside the building footprint.
+railing (3d plain Alt): no: This can’t be placed on this surface.
+railing (2d plain Alt): no: Plant the trunk outside the building footprint.
+under a sloped wall top (3d plain Alt): no: This can’t be placed on this surface.
+under a sloped wall top (2d plain Alt): no: Plant the trunk outside the building footprint.
+curved fence outside (3d plain Alt): no: This can’t be placed on this surface.
+curved fence outside (2d plain R): ok +tree{position:[53,0,-105]}
+curved fence outside (2d Alt lines): ok +tree{position:[52.96,0,-105.13]}
+curved fence inside (3d plain Alt): no: This can’t be placed on this surface.
+curved fence inside (2d plain R): ok +tree{position:[53,0,-105]}
+curved fence inside (2d Alt lines): ok +tree{position:[53.04,0,-105.13]}
+beside a window (3d plain Alt): no: This can’t be placed on this surface.
+beside a window (2d plain Alt): no: Plant the trunk outside the building footprint.
+beside a gate (3d plain Alt): no: This can’t be placed on this surface.
+beside a gate (2d plain R): ok +tree{position:[62,0,-106]}
+beside a gate (2d Alt lines): ok +tree{position:[62.05,0,-105.93]}
+shelf board (3d plain Alt): no: This can’t be placed on this surface.
+shelf board (2d plain R): ok +tree{position:[28,0,-131]}
+shelf board (2d Alt lines): ok +tree{position:[28.04,0,-131.13]}
+shelf front (3d plain Alt): no: This can’t be placed on this surface.
+shelf front (2d plain R): ok +tree{position:[28,0,-131]}
+shelf front (2d Alt lines): ok +tree{position:[28.15,0,-131.13]}
+countertop (3d plain Alt): no: This can’t be placed on this surface.
+countertop (2d plain R): ok +tree{position:[22,0,-137]}
+countertop (2d Alt lines): ok +tree{position:[22.11,0,-137.13]}
+gable (3d plain Alt): no: This can’t be placed on this surface.
+gable (2d plain R): ok +tree{position:[6,0,-69]}
+gable (2d Alt lines): ok +tree{position:[6.13,0,-69]}
+dormer front (3d plain Alt): no: This can’t be placed on this surface.
+dormer front (2d plain R): ok +tree{position:[8.5,0,-62.5]}
+dormer front (2d Alt lines): ok +tree{position:[8.275,0,-62.63]}
+moved to ground (3d plain, 2d plain): ok
+moved to ground (3d Alt, 2d Alt): ok placed{position:[-4.21,0,5.13]}
+moved to by the wall (3d plain, 2d plain): no: Plant the trunk outside the building footprint.
+moved to by the wall (3d Alt, 2d Alt): ok placed{position:[12.24,0,-4.13]}
+moved to ceiling (3d plain Alt): no: This can’t be placed on this surface.
+moved to ceiling (2d plain): ok placed{position:[4,0,-43]}
+moved to ceiling (2d Alt): ok placed{position:[4.21,0,-43.13]}
+moved to roof slope (3d plain Alt): no: This can’t be placed on this surface.
+moved to roof slope (2d plain): ok placed{position:[7,0,-66]}
+moved to roof slope (2d Alt): ok placed{position:[7.21,0,-66.13]}
+moved to roof eave (3d plain Alt): no: This can’t be placed on this surface.
+moved to roof eave (2d plain): ok placed{position:[9,0,-66]}
+moved to roof eave (2d Alt): ok placed{position:[8.9,0,-66.13]}
+moved to gutter (3d plain Alt): no: This can’t be placed on this surface.
+moved to gutter (2d plain): ok placed{position:[9.5,0,-65.5]}
+moved to gutter (2d Alt): ok placed{position:[9.35,0,-65.63]}
+moved to fence (3d plain Alt): no: This can’t be placed on this surface.
+moved to fence (2d plain): ok placed{position:[32,0,-4]}
+moved to fence (2d Alt): ok placed{position:[32.05,0,-4.13]}
+moved to fence end (3d plain Alt): no: This can’t be placed on this surface.
+moved to fence end (2d plain): ok placed{position:[32,0,-9]}
+moved to fence end (2d Alt): ok placed{position:[32.05,0,-8.95]}
+moved to block top (3d plain Alt): no: This can’t be placed on this surface.
+moved to block top (2d plain): ok placed{position:[22,0,-21]}
+moved to block top (2d Alt): ok placed{position:[22.11,0,-21.13]}
+moved to item top (3d plain Alt): no: This can’t be placed on this surface.
+moved to item top (2d plain): ok placed{position:[22,0,-31]}
+moved to item top (2d Alt): ok placed{position:[22.11,0,-31.13]}
+moved to item side (3d plain Alt): no: This can’t be placed on this surface.
+moved to item side (2d plain): ok placed{position:[22.5,0,-31]}
+moved to item side (2d Alt): ok placed{position:[22.4,0,-31.13]}
+moved to curved fence outside (3d plain Alt): no: This can’t be placed on this surface.
+moved to curved fence outside (2d plain): ok placed{position:[53,0,-105]}
+moved to curved fence outside (2d Alt): ok placed{position:[52.96,0,-105.13]}
+moved to curved fence inside (3d plain Alt): no: This can’t be placed on this surface.
+moved to curved fence inside (2d plain): ok placed{position:[53,0,-105]}
+moved to curved fence inside (2d Alt): ok placed{position:[53.04,0,-105.13]}
+moved to beside a gate (3d plain Alt): no: This can’t be placed on this surface.
+moved to beside a gate (2d plain): ok placed{position:[62,0,-106]}
+moved to beside a gate (2d Alt): ok placed{position:[62.05,0,-105.93]}
+moved to shelf board (3d plain Alt): no: This can’t be placed on this surface.
+moved to shelf board (2d plain): ok placed{position:[28,0,-131]}
+moved to shelf board (2d Alt): ok placed{position:[28.04,0,-131.13]}
+moved to shelf front (3d plain Alt): no: This can’t be placed on this surface.
+moved to shelf front (2d plain): ok placed{position:[28,0,-131]}
+moved to shelf front (2d Alt): ok placed{position:[28.15,0,-131.13]}
+moved to countertop (3d plain Alt): no: This can’t be placed on this surface.
+moved to countertop (2d plain): ok placed{position:[22,0,-137]}
+moved to countertop (2d Alt): ok placed{position:[22.11,0,-137.13]}
+moved to gable (3d plain Alt): no: This can’t be placed on this surface.
+moved to gable (2d plain): ok placed{position:[6,0,-69]}
+moved to gable (2d Alt): ok placed{position:[6.13,0,-69]}
+moved to dormer front (3d plain Alt): no: This can’t be placed on this surface.
+moved to dormer front (2d plain): ok placed{position:[8.5,0,-62.5]}
+moved to dormer front (2d Alt): ok placed{position:[8.275,0,-62.63]}
+moved to slab (3d plain Alt, 2d plain Alt): no: Plant the trunk outside the building footprint.
+"
+`;

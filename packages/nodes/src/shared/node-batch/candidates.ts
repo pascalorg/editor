@@ -168,8 +168,9 @@ export function hostsBusy(
   nodes: Record<string, AnyNode | undefined>,
   busy: (hostId: string) => boolean,
 ): boolean {
-  const self = nodes[nodeId] as (AnyNode & { gutterId?: string }) | undefined
-  if (self?.gutterId && busy(self.gutterId)) return true
+  const self = nodes[nodeId]
+  if (self && 'links' in self && self.links?.some((l) => l.port === 'top' && busy(l.target)))
+    return true
   for (let id = self?.parentId; id; id = nodes[id]?.parentId) {
     const host = nodes[id]
     if (!host || host.type === 'level') return false
@@ -526,14 +527,26 @@ export function collectTintedNodes(nodeIds: ReadonlySet<string>): Set<string> {
   return tinted
 }
 
-export function getBatchableNodeIds(): ReadonlySet<string> {
-  const out = new Set<string>()
-  for (const kind of batchableKinds().keys()) {
-    const ids = sceneRegistry.byType[kind]
-    if (!ids) continue
-    // A compiled node is drawn by compiler pages; its stand-in has nothing to batch, and
-    // offering it cost every wave a candidate scan per compiled node.
-    for (const id of ids) if (!sceneRegistry.nodes.get(id)?.userData.compilerStandIn) out.add(id)
+const mountedBatches = new WeakMap<
+  object,
+  {
+    revision: number
+    kinds: ReadonlyMap<string, BatchableConfig>
+    ids: ReadonlySet<string>
   }
+>()
+
+export function getBatchableNodeIds(): ReadonlySet<string> {
+  const nodes = useScene.document.retainedView().nodes
+  const kinds = batchableKinds()
+  const revision = sceneRegistry.revision
+  const previous = mountedBatches.get(nodes)
+  if (previous?.revision === revision && previous.kinds === kinds) return previous.ids
+  const out = new Set<string>()
+  for (const id of sceneRegistry.mounted.keys()) {
+    const node = nodes[id as AnyNodeId]
+    if (node && kinds.has(node.type)) out.add(id)
+  }
+  mountedBatches.set(nodes, { revision, kinds, ids: out })
   return out
 }

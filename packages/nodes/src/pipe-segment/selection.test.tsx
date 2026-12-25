@@ -32,7 +32,7 @@ type Renderer = Awaited<ReturnType<typeof mount>>
 const site = SiteNode.parse({})
 const building = BuildingNode.parse({ parentId: site.id })
 const level = LevelNode.parse({ parentId: building.id })
-const RECT = { left: 0, top: 0, width: 1000, height: 1000 }
+const RECT = { left: 0, top: 0, width: 1000 * 0.0254, height: 1000 * 0.0254 }
 const PATH: Point[] = [
   [0, 1, 0],
   [2, 1, 0],

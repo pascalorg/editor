@@ -1,14 +1,13 @@
 'use client'
 
 import type { AnyNodeId, LevelNode, MessageDescriptor } from '@pascal-app/core'
-import { usePascalI18n, useScene } from '@pascal-app/core'
-import { markPerfAction, useViewer } from '@pascal-app/viewer'
+import { useNodesOfKind, usePascalI18n, useScene } from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
 import { Command, defaultFilter, useCommandState } from 'cmdk'
 import { ChevronRight, Search } from 'lucide-react'
 import type { ReactNode, RefObject } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
-import { useShallow } from 'zustand/shallow'
 import { Dialog, DialogContent, DialogTitle } from './../../../components/ui/primitives/dialog'
 import { getLevelDisplayName } from '@pascal-app/core'
 import { navigateToLevel } from '../../../lib/level-selection'
@@ -243,13 +242,8 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
   const wallMode = useViewer((s) => s.wallMode)
   const setWallMode = useViewer((s) => s.setWallMode)
 
-  const allLevels = useScene(
-    useShallow((s) =>
-      (Object.values(s.nodes).filter((n) => n.type === 'level') as LevelNode[]).sort(
-        (a, b) => a.level - b.level,
-      ),
-    ),
-  )
+  const levels = useNodesOfKind('level') as readonly LevelNode[]
+  const allLevels = useMemo(() => [...levels].sort((a, b) => a.level - b.level), [levels])
 
   // Platform detection
   useEffect(() => {

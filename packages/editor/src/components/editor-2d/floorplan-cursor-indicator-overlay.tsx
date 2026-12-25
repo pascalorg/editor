@@ -5,6 +5,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { registryToolCursorIcon, wallCursorIcon } from '../../lib/tool-cursor-icon'
 import useEditor, { type FloorplanSelectionTool } from '../../store/use-editor'
 import { useFloorplanDraftPreview } from '../../store/use-floorplan-draft-preview'
+import { usePlacementTyping } from '../../store/use-placement-typing'
 import { furnishTools } from '../ui/action-menu/furnish-tools'
 import { tools as structureTools } from '../ui/action-menu/structure-tools'
 import {
@@ -44,6 +45,8 @@ export const FloorplanCursorIndicatorOverlay = memo(function FloorplanCursorIndi
   indicatorBadgeOffsetX = 14,
   indicatorBadgeOffsetY = 14,
 }: FloorplanCursorIndicatorOverlayProps) {
+  // The typed-length box stands where the badge does, over the same point.
+  const typing = usePlacementTyping((state) => state.isActive)
   const mode = useEditor((state) => state.mode)
   const tool = useEditor((state) => state.tool)
   const catalogCategory = useEditor((state) => state.catalogCategory)
@@ -124,7 +127,7 @@ export const FloorplanCursorIndicatorOverlay = memo(function FloorplanCursorIndi
 
   const position = resolveFloorplanCursorIndicatorPosition(cursorPosition, projectedCursorPosition)
 
-  if (!(indicator && position) || isPanning) {
+  if (!(indicator && position) || isPanning || typing) {
     return null
   }
 

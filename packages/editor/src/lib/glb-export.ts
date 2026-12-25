@@ -8,6 +8,8 @@ import {
   type GeometryContext,
   getLevelDisplayName,
   hidesDescendants,
+  isNativeDoor,
+  isNativeWindow,
   isNodeKindEnabled,
   isOpenAirRoom,
   isOperationDoorType,
@@ -46,6 +48,7 @@ import {
   type GLTFExporterPlugin,
   type GLTFWriter,
 } from 'three/examples/jsm/exporters/GLTFExporter.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { createExportTextureUtils, type ExportTextureUtils } from './export-texture-utils'
 import { cloneExportUserData } from './export-user-data'
 import { isIfcRolePart } from './ifc-parts'
@@ -213,7 +216,7 @@ export function nodesAwaitingExportGeometry(
   for (const [id, object] of sceneRegistry.nodes) {
     const node = nodes[id]
     if (!node) continue
-    const definition = nodeRegistry.get(node.type)
+    const definition = nodeRegistry.forNode(node)
     if (definition?.bake !== 'replace' || definition.bakeGeometry || definition.bakeGeometryAsync) {
       continue
     }
@@ -508,7 +511,7 @@ function startSceneExportPreparation(
       excludedObjects.add(original)
       continue
     }
-    const definition = nodeRegistry.get(node.type)
+    const definition = nodeRegistry.forNode(node)
     builders.set(id, {
       sync: definition?.bakeGeometry as
         | ((node: AnyNode, ctx: GeometryContext) => THREE.Object3D)
@@ -517,7 +520,7 @@ function startSceneExportPreparation(
         | ((node: AnyNode, ctx: GeometryContext) => Promise<THREE.Object3D>)
         | undefined,
     })
-    if (bakePolicyOf(node.type) === 'strip' || excludedNodeTypes.has(node.type)) {
+    if (bakePolicyOf(node) === 'strip' || excludedNodeTypes.has(node.type)) {
       excludedObjects.add(original)
     }
   }
@@ -618,6 +621,34 @@ async function completeSceneExportPreparation(
   }
 }
 
+/** Finish seams and jambs can meet across compiler slots. Repair the cloned body as one
+ * grouped mesh, keeping trim and scripted surfaces separate and preserving the wall UV frame. */
+function joinCompiledWallBody(wall: THREE.Object3D) {
+  const parts = wall.children.filter(
+    (child): child is THREE.Mesh<THREE.BufferGeometry, THREE.Material> =>
+      child instanceof THREE.Mesh && child.geometry.userData.wallTJunctions === 'deferred',
+  )
+  if (!parts.length) return
+  const geometry = mergeGeometries(
+    parts.map((part) => part.geometry),
+    true,
+  )
+  if (!geometry) throw new Error('Cannot join wall finishes for export')
+  geometry.userData.wallTJunctions = 'deferred'
+  const mesh = new THREE.Mesh(
+    geometry,
+    parts.map((part) => part.material),
+  )
+  mesh.position.copy(wall.position)
+  mesh.quaternion.copy(wall.quaternion)
+  mesh.scale.copy(wall.scale)
+  repairDeferredWallTJunctions(mesh)
+  const [body, ...rest]: THREE.Mesh[] = parts
+  body!.geometry = mesh.geometry
+  body!.material = mesh.material
+  wall.remove(...rest)
+}
+
 function repairDeferredWallMeshesInScene(scene: THREE.Object3D): void {
   const deferredWallMeshes: THREE.Mesh[] = []
   const geometryRefCounts = new Map<THREE.BufferGeometry, number>()
@@ -629,7 +660,14 @@ function repairDeferredWallMeshesInScene(scene: THREE.Object3D): void {
       deferredWallMeshes.push(mesh)
     }
   })
+  const compiled = new Set(
+    deferredWallMeshes.flatMap((mesh) =>
+      mesh.parent?.userData.compilerStandIn ? [mesh.parent] : [],
+    ),
+  )
+  for (const wall of compiled) joinCompiledWallBody(wall)
   for (const mesh of deferredWallMeshes) {
+    if (!mesh.parent || compiled.has(mesh.parent)) continue
     const sharedCount = geometryRefCounts.get(mesh.geometry) ?? 1
     if (sharedCount > 1) {
       geometryRefCounts.set(mesh.geometry, sharedCount - 1)
@@ -975,6 +1013,7 @@ function cloneSceneForExport(
     let geometry = cache.geometries.get(renderable.geometry)
     if (!geometry) {
       geometry = renderable.geometry.clone()
+      geometry.userData = { ...renderable.geometry.userData }
       // Export owns its clones even when the live geometry belongs to a shared cache.
       delete geometry.userData.shared
       cache.geometries.set(renderable.geometry, geometry)
@@ -1570,14 +1609,14 @@ function bakeAnimationClips(
     if (!node || !target) continue
 
     // A window or door built from a script carries its clips like an authored item.
-    const scripted = (node.type === 'door' || node.type === 'window') && node.source
+    const scripted = (isNativeDoor(node) || isNativeWindow(node)) && node.source
     const clip =
       bakeRegistryAnimationClips(node, target) ??
       (scripted
         ? bakeItemClip(id, target)
-        : node.type === 'door'
+        : isNativeDoor(node)
           ? bakeDoorClip(id, node, target)
-          : node.type === 'window'
+          : isNativeWindow(node)
             ? bakeWindowClip(id, node as WindowNode, target)
             : node.type === 'item'
               ? bakeItemClip(id, target)
@@ -1600,7 +1639,7 @@ function bakeRegistryAnimationClips(
   node: AnyNode,
   object: THREE.Object3D,
 ): THREE.AnimationClip | THREE.AnimationClip[] | null | undefined {
-  return nodeRegistry.get(node.type)?.exportAnimation?.({ node, object })
+  return nodeRegistry.forNode(node)?.exportAnimation?.({ node, object })
 }
 
 /**
@@ -1659,7 +1698,7 @@ function bakeDoorClip(
   node: AnyNode,
   doorObject: THREE.Object3D,
 ): THREE.AnimationClip | null {
-  if (node.type === 'door' && isOperationDoorType((node as DoorNode).doorType)) {
+  if (isNativeDoor(node) && isOperationDoorType((node as DoorNode).doorType)) {
     return bakeOperationDoorClip(id, node as DoorNode, doorObject)
   }
   return bakeSwingDoorClip(id, node, doorObject)
@@ -2032,7 +2071,7 @@ function stampIdentity(
     const clipNames = clipNamesByNode.get(id)
     if (clipNames?.length) {
       if (clipNames.some((name) => name.endsWith(': open'))) extras.openable = true
-      if (node.type === 'window' && clipNames.includes(`${id}: shutters`)) {
+      if (isNativeWindow(node) && clipNames.includes(`${id}: shutters`)) {
         extras.shutters = true
         extras.shuttersOpen =
           node.shutters && node.shutters !== 'none'

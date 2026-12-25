@@ -41,6 +41,7 @@ import {
   buildIntentTopHandleDescriptor,
   commitIntentTopDrag,
   createPlacementFamilyGesture,
+  DrawingFamilyTool,
   FloatingLevelSelector,
   FloorplanAlignmentGuideLayer,
   FloorplanRenderProvider,
@@ -65,7 +66,12 @@ import {
   useInspectorExpanded,
   withIntentTopPreviewPatch,
 } from '@pascal-app/editor'
-import { attachLegacyIntentFollowerPreview, SCENE_LAYER, useViewer } from '@pascal-app/viewer'
+import {
+  attachLegacyIntentFollowerPreview,
+  isLegacyIntentFollowerPreviewActive,
+  SCENE_LAYER,
+  useViewer,
+} from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { act as r3fAct, create as r3fCreate } from '@react-three/test-renderer'
@@ -81,10 +87,6 @@ import {
   runBatchFrame,
   subscribeBatchInteractions,
 } from '../shared/node-batch/system'
-import WallFloorplanTool from '../wall/floorplan-tool'
-import WallPanel from '../wall/panel'
-import WallTool from '../wall/tool'
-import { collectTintedWalls } from '../wall/wall-batch-system'
 
 let dom: Window
 let root: Root
@@ -153,8 +155,6 @@ beforeEach(() => {
   useInspectorExpanded.setState({ expanded: true, activeExtensionId: null })
   useAlignmentGuides.getState().clear()
   useElevationGuides.setState({ guide: null })
-  useFloorplanDraftPreview.getState().setWallDraftStart(null)
-  useFloorplanDraftPreview.getState().setWallRectangleDraftStart(null)
   useFloorplanDraftPreview.getState().setCursorPoint(null)
   container = document.createElement('div')
   document.body.append(container)
@@ -169,8 +169,6 @@ beforeEach(() => {
     useLiveTransforms.getState().clearAll()
     useAlignmentGuides.getState().clear()
     useElevationGuides.setState({ guide: null })
-    useFloorplanDraftPreview.getState().setWallDraftStart(null)
-    useFloorplanDraftPreview.getState().setWallRectangleDraftStart(null)
     useFloorplanDraftPreview.getState().setCursorPoint(null)
     restoreRegistry()
     useScene.setState(scene)
@@ -326,7 +324,7 @@ function measureInspectorStructure(rootEl: HTMLElement): {
     const body = sectionEl.querySelector('[data-panel-section-body]')
     const count = body ? body.children.length : 0
     totalRows += count
-    if (sectionEl.getAttribute('data-panel-section') === 'dimensions') {
+    if (sectionEl.getAttribute('data-panel-section')?.toLowerCase() === 'dimensions') {
       dimensionsRows = count
     }
   }
@@ -544,7 +542,7 @@ describe('S6A-10 UX on intent primitives', () => {
       await act(async () =>
         root.render(
           <InspectedNodesContext.Provider value={[wall.id]}>
-            <WallPanel />
+            <ParametricInspector />
           </InspectedNodesContext.Provider>,
         ),
       )
@@ -593,12 +591,12 @@ describe('S6A-10 UX on intent primitives', () => {
     await act(async () => {
       root.render(
         <InspectedNodesContext.Provider value={[f.wall.id]}>
-          <WallPanel />
+          <ParametricInspector />
         </InspectedNodesContext.Provider>,
       )
     })
 
-    // Bound wall shows ONE Height row (auto-generated from def.intent.top, not mounted in WallPanel)
+    // Bound wall shows ONE Height row (auto-generated from def.intent.top, not written in the wall's own rows)
     // with chip "Level 3 top + 0.20 m" (rounded-full button).
     const chip = container.querySelector('[data-intent-chip="top"]') as HTMLButtonElement | null
     expect(chip).not.toBeNull()
@@ -771,7 +769,7 @@ describe('S6A-10 UX on intent primitives', () => {
         expect(sources[i]!.mesh.material).not.toBe(sharedMat)
         expect(getBatch()?.getVisibleAt(i)).toBe(false)
       }
-      // Wall batching tint query also detects active legacy wall followers.
+      // The legacy follower path tints the registered mesh until the preview ends.
       const boundWall = WallNode.parse({
         id: 'wall_batch_follower',
         parentId: f.level1.id,
@@ -787,8 +785,11 @@ describe('S6A-10 UX on intent primitives', () => {
       useScene.document.transient.publish('level-drag', {
         overrides: { [f.level1.id]: { height: 3.5 } },
       })
-      expect(collectTintedWalls(new Set([boundWall.id])).has(boundWall.id)).toBe(true)
+      expect(isLegacyIntentFollowerPreviewActive(boundWall.id)).toBe(true)
+      expect(wallMesh.material[0]).not.toBe(sharedMat)
       useScene.document.transient.clear('level-drag')
+      expect(isLegacyIntentFollowerPreviewActive(boundWall.id)).toBe(false)
+      expect(wallMesh.material[0]).toBe(sharedMat)
       sceneRegistry.nodes.delete(boundWall.id)
 
       // Mid-drag settle frames must NOT re-batch while transient drag is active.
@@ -972,7 +973,7 @@ describe('S6A-10 UX on intent primitives', () => {
       5,
     )
 
-    // Unbound railing keeps its RailingWallPanel controls with no extra Dimensions Height row.
+    // Unbound railing keeps its Railing rows with no extra Dimensions Height row.
     useViewer.getState().setSelection({
       buildingId: f.building.id,
       levelId: f.level1.id,
@@ -981,7 +982,7 @@ describe('S6A-10 UX on intent primitives', () => {
     await act(async () => {
       root.render(
         <InspectedNodesContext.Provider value={[railing.id]}>
-          <WallPanel />
+          <ParametricInspector />
         </InspectedNodesContext.Provider>,
       )
     })
@@ -1045,7 +1046,7 @@ describe('S6A-10 UX on intent primitives', () => {
     ).toBeCloseTo(previewHeight, 5)
   })
 
-  test('Finding 7: top handle and binding rows generate from definition intent metadata for any kind without WallPanel manual mount', async () => {
+  test('Finding 7: top handle and binding rows generate from definition intent metadata for any kind without a manual mount', async () => {
     const f = seedBuildingScene()
 
     // 1. Register a generic non-wall kind declaring ONLY `intent: { top: true, base: true, plan: true }`
@@ -1223,9 +1224,9 @@ describe('S6A-10 UX on intent primitives', () => {
       root.render(<></>)
     })
 
-    // 3. Structural E-002 invariants: no manual IntentHeightRow in WallPanel; no wall branches in intent-top-handle.ts.
-    const wallPanelSrc = readFileSync(resolve(import.meta.dir, '../wall/panel.tsx'), 'utf8')
-    expect(wallPanelSrc).not.toContain('IntentHeightRow')
+    // 3. Structural E-002 invariants: no manual IntentHeightRow in the wall's rows; no wall branches in intent-top-handle.ts.
+    const wallInspectorSrc = readFileSync(resolve(import.meta.dir, '../wall/inspector.ts'), 'utf8')
+    expect(wallInspectorSrc).not.toContain('IntentHeightRow')
     const topHandleSrc = readFileSync(
       resolve(import.meta.dir, '../../../editor/src/lib/intent-top-handle.ts'),
       'utf8',
@@ -1236,7 +1237,7 @@ describe('S6A-10 UX on intent primitives', () => {
 
   test('Check 2 (Finding 8): real gesture step counts and total inspector rows for "place wall, change height" and "move level" vs HEAD c994ed938 in 2D and 3D', async () => {
     // Verified against HEAD c994ed938:
-    // - Place wall gesture: 2 clicks (start + end in 3D WallTool; corner 1 + corner 2 in 2D WallFloorplanTool).
+    // - Place wall gesture: 2 clicks (start + end, or two opposite corners, in either view).
     // - Change wall height on HEAD: 2 inspector actions (click "Custom height" segment + edit Height slider) => 4 total steps.
     // - HEAD WallPanel structure for a default standard wall (8 sections: Wall type, Assembly, Dimensions,
     //   Skirting, Crown molding, Chair rail, Actions, Collections):
@@ -1257,7 +1258,7 @@ describe('S6A-10 UX on intent primitives', () => {
       moveLevelPopoverControls: 4,
     } as const
 
-    // ─── 3D: real WallTool gesture -> select wall -> measure WallPanel -> change height ───
+    // ─── 3D: real wall drawing -> select wall -> measure WallPanel -> change height ───
     {
       const f = seedBuildingScene()
       useEditor.getState().setViewLayout(sceneLayout('3d'))
@@ -1293,7 +1294,7 @@ describe('S6A-10 UX on intent primitives', () => {
           }}
         >
           <CanvasProbe />
-          <WallTool />
+          <DrawingFamilyTool />
         </RegistryToolProvider>,
       )
 
@@ -1331,14 +1332,16 @@ describe('S6A-10 UX on intent primitives', () => {
       await act(async () => {
         root.render(
           <InspectedNodesContext.Provider value={[placedWall3d!.id]}>
-            <WallPanel />
+            <ParametricInspector />
           </InspectedNodesContext.Provider>,
         )
       })
 
       const beforeEdit3d = measureInspectorStructure(container)
       expect(beforeEdit3d.sections).toBe(HEAD_BASELINE.wallPanelSections)
-      expect(beforeEdit3d.dimensionsRows).toBeGreaterThanOrEqual(8)
+      // Length, Height, End height offset, Bottom, Thickness, Reference and Curve, each one row
+      // (Bottom and Reference used to be a caption and a control).
+      expect(beforeEdit3d.dimensionsRows).toBeGreaterThanOrEqual(7)
       expect(beforeEdit3d.dimensionsRows).toBeLessThanOrEqual(HEAD_BASELINE.wallPanelDimensionsRows)
       expect(beforeEdit3d.totalRows).toBeGreaterThanOrEqual(15)
       expect(beforeEdit3d.totalRows).toBeLessThanOrEqual(HEAD_BASELINE.wallPanelTotalRows)
@@ -1360,7 +1363,7 @@ describe('S6A-10 UX on intent primitives', () => {
       })
     }
 
-    // ─── 2D: real WallFloorplanTool gesture -> select wall -> measure WallPanel -> change height ───
+    // ─── 2D: real plan gesture -> select wall -> measure WallPanel -> change height ───
     {
       const f = seedBuildingScene()
       useEditor.getState().setViewLayout(sceneLayout('2d'))
@@ -1371,42 +1374,31 @@ describe('S6A-10 UX on intent primitives', () => {
         root.render(
           <svg>
             <FloorplanRenderProvider sceneRotationDeg={0} unitsPerPixel={0.01}>
-              <WallFloorplanTool activeLevelId={f.level1.id} />
+              <DrawingFamilyTool headless />
             </FloorplanRenderProvider>
           </svg>,
         )
       })
-      const svg = container.querySelector('svg') as SVGSVGElement
-      expect(svg).not.toBeNull()
-
       const wallsBefore = new Set(
         Object.values(useScene.getState().nodes)
           .filter((n) => n.type === 'wall')
           .map((n) => n.id),
       )
       let steps2d = 0
-      // Gesture step 1: click first corner in 2D SVG.
-      await act(async () => {
-        useFloorplanDraftPreview.getState().setCursorPoint([1, 2])
-        svg.dispatchEvent(
-          new dom.PointerEvent('pointerdown', { button: 0, clientX: 10, clientY: 20 }) as never,
-        )
-        svg.dispatchEvent(
-          new dom.MouseEvent('click', { button: 0, clientX: 10, clientY: 20 }) as never,
-        )
-      })
-      steps2d++
-      // Gesture step 2: click opposite corner in 2D SVG -> creates walls.
-      await act(async () => {
-        useFloorplanDraftPreview.getState().setCursorPoint([5, 6])
-        svg.dispatchEvent(
-          new dom.PointerEvent('pointerdown', { button: 0, clientX: 50, clientY: 60 }) as never,
-        )
-        svg.dispatchEvent(
-          new dom.MouseEvent('click', { button: 0, clientX: 50, clientY: 60 }) as never,
-        )
-      })
-      steps2d++
+      const planCorner = async (x: number, z: number) => {
+        const at = {
+          position: [x, 0, z],
+          localPosition: [x, 0, z],
+          nativeEvent: { button: 0, detail: 1 },
+        } as never
+        await act(async () => {
+          emitter.emit('grid:move', at)
+          emitter.emit('grid:click', at)
+        })
+        steps2d++
+      }
+      await planCorner(1, 2)
+      await planCorner(5, 6)
 
       const placedWall2d = Object.values(useScene.getState().nodes).find(
         (n): n is WallNode => n.type === 'wall' && !wallsBefore.has(n.id),
@@ -1423,14 +1415,14 @@ describe('S6A-10 UX on intent primitives', () => {
       await act(async () => {
         root.render(
           <InspectedNodesContext.Provider value={[placedWall2d!.id]}>
-            <WallPanel />
+            <ParametricInspector />
           </InspectedNodesContext.Provider>,
         )
       })
 
       const beforeEdit2d = measureInspectorStructure(container)
       expect(beforeEdit2d.sections).toBe(HEAD_BASELINE.wallPanelSections)
-      expect(beforeEdit2d.dimensionsRows).toBeGreaterThanOrEqual(8)
+      expect(beforeEdit2d.dimensionsRows).toBeGreaterThanOrEqual(7)
       expect(beforeEdit2d.dimensionsRows).toBeLessThanOrEqual(HEAD_BASELINE.wallPanelDimensionsRows)
       expect(beforeEdit2d.totalRows).toBeGreaterThanOrEqual(15)
       expect(beforeEdit2d.totalRows).toBeLessThanOrEqual(HEAD_BASELINE.wallPanelTotalRows)
@@ -1497,5 +1489,19 @@ describe('S6A-10 UX on intent primitives', () => {
         root.render(<></>)
       })
     }
+  })
+
+  test('the level menu closes when an entry is pressed, so the next undo reaches the scene', async () => {
+    seedBuildingScene()
+    await act(async () => root.render(<FloatingLevelSelector />))
+    const levels = useScene.document.byKind('level').length
+    const button = (name: string) =>
+      [...document.querySelectorAll('button')].find(
+        (b) => b.getAttribute('aria-label')?.endsWith(name) || b.textContent?.trim() === name,
+      )
+    await act(async () => button('options')!.click())
+    await act(async () => button('Duplicate level')!.click())
+    expect(useScene.document.byKind('level')).toHaveLength(levels + 1)
+    expect(button('Duplicate level')).toBeUndefined()
   })
 })

@@ -1,5 +1,6 @@
 import { boundaries, roomFace } from '../commands/structure/shared'
 import type { AnyNode, SlabNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { floorFootprintName } from './floor-footprint-name'
 import { floorRoomFaces } from './floor-room-faces'
 import { area, intersection, union } from './polygon-boolean'
@@ -40,7 +41,7 @@ export function roomFloorChoices(
   }
   const footprint = { outer: zone.polygon, holes: zone.holes }
   const plates = Object.values(nodes).filter((node): node is SlabNode => {
-    if (node.type !== 'slab' || node.parentId !== zone.parentId) return false
+    if (!isNativeSlab(node) || node.parentId !== zone.parentId) return false
     if (node.id === drawn?.slabId) return true
     if (node.support === 'open') return !!node.zoneIds?.includes(zoneId)
     if (node.plateRole !== 'base') return false

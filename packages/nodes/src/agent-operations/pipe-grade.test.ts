@@ -17,6 +17,7 @@ import {
   openDetachedScene,
   type SceneSnapshot,
 } from '@pascal-app/core/runtime'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { useFloorplanMode } from '@pascal-app/editor'
 import { pipeFittingDefinition, pipeSegmentDefinition } from '@pascal-app/nodes'
 import { builtinAgentOperations } from '@pascal-app/nodes/agent-operations'
@@ -46,7 +47,7 @@ const makePipe = (
     [0, 2, 0],
     [4, 1.92, 0],
   ],
-) => PipeSegmentNode.parse({ parentId: level.id, path, diameter: 2, system: 'waste' })
+) => PipeSegmentNode.parse({ parentId: level.id, path, diameter: 2 * 0.0254, system: 'waste' })
 const scene = (...nodes: AnyNode[]) =>
   linkedPortFixture(Object.fromEntries([level, ...nodes].map((node) => [node.id, node])))
 const edit = builtinAgentOperations.pipe_grade
@@ -160,7 +161,7 @@ test('turning a connected collar is refused instead of silently breaking it', ()
     parentId: level.id,
     fittingType: 'elbow',
     position: [4.14, 1.92, 0],
-    diameter: 2,
+    diameter: 2 * 0.0254,
   })
   const ports = pipeFittingDefinition.ports!(fitting)
   const inlet = ports[0]!
@@ -256,6 +257,7 @@ describe('plan-view endpoint drag on a run whose far end sits on an elbow', () =
   let previous: ReturnType<typeof useScene.getState>['nodes']
   beforeEach(() => {
     previous = useScene.getState().nodes
+    useFloorplanMode.getState().dismissNotice()
   })
   afterEach(() => {
     useLiveNodeOverrides.getState().clearAll()
@@ -298,20 +300,21 @@ describe('plan-view endpoint drag on a run whose far end sits on an elbow', () =
     expect(useFloorplanMode.getState().notice).toBeNull()
   })
 
-  test('a turn the elbow cannot make holds the last valid frame and says why until placed', () => {
+  test('a turn the elbow cannot make says why and keeps nothing, not even an earlier frame', () => {
     const pipe = run()
     const fitting = elbow()
     const session = drag(pipe, fitting)
+    const before = useScene.getState().nodes[pipe.id]
     session.apply({ planPoint: [0.07, -1], modifiers })
-    const held = useLiveNodeOverrides.getState().overrides.get(pipe.id)
-    expect(held).toBeDefined()
+    expect(session.canCommit()).toBe(true)
 
     session.apply({ planPoint: [0.07, 1], modifiers })
-    expect(useLiveNodeOverrides.getState().overrides.get(pipe.id)).toEqual(held)
+    expect(useLiveNodeOverrides.getState().overrides.has(fitting.id)).toBe(false)
     expect(useFloorplanMode.getState().notice?.message).toBe(pipeGradeBlockedNotice.message)
-    expect(session.canCommit()).toBe(true)
-    session.commit!()
-    expect((useScene.getState().nodes[pipe.id] as PipeSegmentNode).path[0]).toEqual([0.07, 1, -1])
+    expect(session.canCommit()).toBe(false)
+    session.cancel!()
+    expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+    expect(useScene.getState().nodes[pipe.id]).toEqual(before)
     expect(useFloorplanMode.getState().notice).toBeNull()
   })
 })
@@ -325,7 +328,7 @@ test('grade edits carry end caps and keep both collars coincident', () => {
     parentId: level.id,
     fittingType: 'end-cap',
     position: [4.025, 2, 0],
-    diameter: 2,
+    diameter: 2 * 0.0254,
   })
   cap.position[0] += 4 - pipeFittingDefinition.ports!(cap)[0]!.position[0]
   const result = edit(
@@ -456,7 +459,7 @@ test('grade tool works through MCP and undoes as one edit', async () => {
   const { builtinAgentTools } = await import('@pascal-app/nodes/agent-tools')
   const pipe = makePipe()
   const bridge = new SceneBridge()
-  bridge.setScene(scene({ ...level, children: [pipe.id] }, pipe), [level.id])
+  bridge.setScene(scene({ ...level, children: [pipe.id] }, pipe), [level.id], familyVersionFields())
   bridge.clearHistory()
   const server = new McpServer({ name: 'pipe-grade-test', version: '0.0.0' })
   registerOperationTool(server, createSceneOperations({ bridge }), {

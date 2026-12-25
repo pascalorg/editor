@@ -1,69 +1,77 @@
 import z from 'zod'
 import { ProceduralItemNode } from '../procedural-items/node'
-import { BeamNode } from './nodes/beam'
+import { type ConstructionPipe, isConstructionPipe } from './construction'
+import {
+  isNativeDuctSegment,
+  isNativePipeSegment,
+  isNativeRoof,
+  isNativeRoofSegment,
+  isNativeSlab,
+  isNativeWall,
+} from './element-base-kinds'
+import { BeamConstruction } from './nodes/beam'
 import { BlockNode } from './nodes/block'
-import { BoxVentNode } from './nodes/box-vent'
 import { BuildingNode } from './nodes/building'
 import { CabinetModuleNode, CabinetNode } from './nodes/cabinet'
 import { CeilingNode } from './nodes/ceiling'
-import { ChimneyNode } from './nodes/chimney'
-import { ColumnNode } from './nodes/column'
+import { ChimneyConstruction } from './nodes/chimney'
+import { ColumnConstruction } from './nodes/column'
 import { ConstructionDimensionNode } from './nodes/construction-dimension'
-import { CupolaNode } from './nodes/cupola'
-import { DoorNode } from './nodes/door'
+import { CupolaConstruction } from './nodes/cupola'
+import { DoorConstruction } from './nodes/door'
 import { DormerNode } from './nodes/dormer'
-import { DownspoutNode } from './nodes/downspout'
-import { DuctFittingNode } from './nodes/duct-fitting'
-import { DuctSegmentNode } from './nodes/duct-segment'
-import { DuctTerminalNode } from './nodes/duct-terminal'
+import { DownspoutConstruction } from './nodes/downspout'
+import { DuctFittingConstruction } from './nodes/duct-fitting'
+import { DuctSegmentConstruction } from './nodes/duct-segment'
+import { DuctTerminalConstruction } from './nodes/duct-terminal'
 import { ClassElementNode, ElementNode, ElementTypeNode } from './nodes/element'
-import { ElevatorNode } from './nodes/elevator'
-import { EyebrowVentNode } from './nodes/eyebrow-vent'
+import { ElevatorNodeConstruction } from './nodes/elevator'
 import { FenceNode } from './nodes/fence'
 import { FenceGateNode, FenceOpeningNode } from './nodes/fence-feature'
 import { FloorOpeningNode } from './nodes/floor-opening'
 import { GuideNode } from './nodes/guide'
-import { GutterNode } from './nodes/gutter'
+import { GutterConstruction } from './nodes/gutter'
 import { HedgeNode } from './nodes/hedge'
-import { HvacEquipmentNode } from './nodes/hvac-equipment'
+import { HvacEquipmentConstruction } from './nodes/hvac-equipment'
 import { ImportedMeshNode } from './nodes/imported-mesh'
 import { ItemNode } from './nodes/item'
 import { LawnNode } from './nodes/lawn'
 import { LeanToExtensionNode } from './nodes/lean-to-extension'
 import { LevelNode } from './nodes/level'
-import { LinesetNode } from './nodes/lineset'
-import { LiquidLineNode } from './nodes/liquid-line'
+import { LinesetConstruction } from './nodes/lineset'
+import { LiquidLineConstruction } from './nodes/liquid-line'
 import { MeasurementNode } from './nodes/measurement'
-import { PipeFittingNode } from './nodes/pipe-fitting'
-import { PipeSegmentNode } from './nodes/pipe-segment'
-import { PipeTrapNode } from './nodes/pipe-trap'
+import { PipeFittingConstruction } from './nodes/pipe-fitting'
+import { PipeSegmentConstruction } from './nodes/pipe-segment'
+import { PipeTrapConstruction } from './nodes/pipe-trap'
 import { PlantingNode } from './nodes/planting'
-import { RidgeVentNode } from './nodes/ridge-vent'
 import { RobotNode } from './nodes/robot'
 import { RockNode } from './nodes/rock'
-import { RoofNode } from './nodes/roof'
-import { RoofSegmentNode } from './nodes/roof-segment'
+import { RoofConstruction } from './nodes/roof'
+import { RoofSegmentConstruction } from './nodes/roof-segment'
+import { RoofVentNode } from './nodes/roof-vent'
 import { ScanNode } from './nodes/scan'
 import { SeparatorNode } from './nodes/separator'
 import { ShelfNode } from './nodes/shelf'
 import { SiteNode } from './nodes/site'
-import { SkylightNode } from './nodes/skylight'
-import { SlabNode } from './nodes/slab'
-import { SolarPanelNode } from './nodes/solar-panel'
+import { SkylightConstruction } from './nodes/skylight'
+import { SlabConstruction } from './nodes/slab'
+import { SolarPanelConstruction } from './nodes/solar-panel'
 import { SpawnNode } from './nodes/spawn'
-import { StairNode } from './nodes/stair'
-import { StairSegmentNode } from './nodes/stair-segment'
+import { StairNodeConstruction } from './nodes/stair'
+import { StairSegmentNodeConstruction } from './nodes/stair-segment'
 import { StructuralGridNode } from './nodes/structural-grid'
 import { TreeNode } from './nodes/tree'
-import { TurbineVentNode } from './nodes/turbine-vent'
 import { UnitNode } from './nodes/unit'
-import { WallNode } from './nodes/wall'
-import { WindowNode } from './nodes/window'
+import { WallConstruction } from './nodes/wall'
+import { WindowConstruction } from './nodes/window'
 import { ZoneNode } from './nodes/zone'
 
 /** Authored nodes default a literal; class elements name one value of a shared enum. */
 type NodeMember = z.ZodObject<
-  { type: z.ZodDefault<z.ZodLiteral<string>> | z.ZodEnum } & z.core.$ZodLooseShape
+  {
+    type: z.ZodDefault<z.ZodLiteral<string>> | z.ZodLiteral<string> | z.ZodEnum
+  } & z.core.$ZodLooseShape
 >
 
 /** The same schema with the discriminator narrowed back to its bare literal. */
@@ -89,30 +97,100 @@ type BareDiscriminator<T extends NodeMember> = z.ZodObject<
  * procedural recipe/parameter validation. Metadata lives in zod's global registry keyed by
  * instance, so `.describe()` text has to be carried over to the clone by hand.
  */
-export const nodeUnion = <const T extends readonly [NodeMember, ...NodeMember[]]>(members: T) =>
+export const nodeUnion = <
+  const T extends readonly [NodeMember | ConstructionPipe, ...(NodeMember | ConstructionPipe)[]],
+>(
+  members: T,
+) =>
   z.discriminatedUnion(
     'type',
     members.map((member) => {
-      if (!(member.shape.type instanceof z.ZodDefault)) return member
+      if (isConstructionPipe(member) || !(member.shape.type instanceof z.ZodDefault)) return member
       const projected = member.safeExtend({ type: member.shape.type.unwrap() })
       const meta = z.globalRegistry.get(member)
       return meta ? projected.meta(meta) : projected
-    }) as { [K in keyof T]: BareDiscriminator<T[K]> },
+    }) as { [K in keyof T]: T[K] extends NodeMember ? BareDiscriminator<T[K]> : T[K] },
   )
 
-export const AnyNode = nodeUnion([
+// Name the schema types so declaration emit references them instead of
+// serializing the entire Zod graph for every member.
+type Members = readonly [
+  typeof SiteNode,
+  typeof BuildingNode,
+  typeof ElevatorNodeConstruction,
+  typeof UnitNode,
+  typeof LevelNode,
+  typeof LeanToExtensionNode,
+  typeof ColumnConstruction,
+  typeof BeamConstruction,
+  typeof ConstructionDimensionNode,
+  typeof BlockNode,
+  typeof StructuralGridNode,
+  typeof WallConstruction,
+  typeof SeparatorNode,
+  typeof FloorOpeningNode,
+  typeof FenceNode,
+  typeof FenceGateNode,
+  typeof FenceOpeningNode,
+  typeof CabinetNode,
+  typeof CabinetModuleNode,
+  typeof ItemNode,
+  typeof ProceduralItemNode,
+  typeof ImportedMeshNode,
+  typeof ZoneNode,
+  typeof SlabConstruction,
+  typeof HedgeNode,
+  typeof LawnNode,
+  typeof PlantingNode,
+  typeof TreeNode,
+  typeof RockNode,
+  typeof CeilingNode,
+  typeof RoofConstruction,
+  typeof RoofSegmentConstruction,
+  typeof ShelfNode,
+  typeof StairNodeConstruction,
+  typeof StairSegmentNodeConstruction,
+  typeof ScanNode,
+  typeof GuideNode,
+  typeof MeasurementNode,
+  typeof SpawnNode,
+  typeof WindowConstruction,
+  typeof DoorConstruction,
+  typeof RoofVentNode,
+  typeof CupolaConstruction,
+  typeof GutterConstruction,
+  typeof ChimneyConstruction,
+  typeof SolarPanelConstruction,
+  typeof SkylightConstruction,
+  typeof DormerNode,
+  typeof DownspoutConstruction,
+  typeof DuctSegmentConstruction,
+  typeof DuctFittingConstruction,
+  typeof DuctTerminalConstruction,
+  typeof HvacEquipmentConstruction,
+  typeof LinesetConstruction,
+  typeof LiquidLineConstruction,
+  typeof PipeSegmentConstruction,
+  typeof PipeFittingConstruction,
+  typeof PipeTrapConstruction,
+  typeof RobotNode,
+  typeof ElementNode,
+  typeof ClassElementNode,
+  typeof ElementTypeNode,
+]
+const members: Members = [
   SiteNode,
   BuildingNode,
-  ElevatorNode,
+  ElevatorNodeConstruction,
   UnitNode,
   LevelNode,
   LeanToExtensionNode,
-  ColumnNode,
-  BeamNode,
+  ColumnConstruction,
+  BeamConstruction,
   ConstructionDimensionNode,
   BlockNode,
   StructuralGridNode,
-  WallNode,
+  WallConstruction,
   SeparatorNode,
   FloorOpeningNode,
   FenceNode,
@@ -124,49 +202,47 @@ export const AnyNode = nodeUnion([
   ProceduralItemNode,
   ImportedMeshNode,
   ZoneNode,
-  SlabNode,
+  SlabConstruction,
   HedgeNode,
   LawnNode,
   PlantingNode,
   TreeNode,
   RockNode,
   CeilingNode,
-  RoofNode,
-  RoofSegmentNode,
+  RoofConstruction,
+  RoofSegmentConstruction,
   ShelfNode,
-  StairNode,
-  StairSegmentNode,
+  StairNodeConstruction,
+  StairSegmentNodeConstruction,
   ScanNode,
   GuideNode,
   MeasurementNode,
   SpawnNode,
-  WindowNode,
-  DoorNode,
-  BoxVentNode,
-  RidgeVentNode,
-  TurbineVentNode,
-  CupolaNode,
-  EyebrowVentNode,
-  GutterNode,
-  ChimneyNode,
-  SolarPanelNode,
-  SkylightNode,
+  WindowConstruction,
+  DoorConstruction,
+  RoofVentNode,
+  CupolaConstruction,
+  GutterConstruction,
+  ChimneyConstruction,
+  SolarPanelConstruction,
+  SkylightConstruction,
   DormerNode,
-  DownspoutNode,
-  DuctSegmentNode,
-  DuctFittingNode,
-  DuctTerminalNode,
-  HvacEquipmentNode,
-  LinesetNode,
-  LiquidLineNode,
-  PipeSegmentNode,
-  PipeFittingNode,
-  PipeTrapNode,
+  DownspoutConstruction,
+  DuctSegmentConstruction,
+  DuctFittingConstruction,
+  DuctTerminalConstruction,
+  HvacEquipmentConstruction,
+  LinesetConstruction,
+  LiquidLineConstruction,
+  PipeSegmentConstruction,
+  PipeFittingConstruction,
+  PipeTrapConstruction,
   RobotNode,
   ElementNode,
   ClassElementNode,
   ElementTypeNode,
-])
+]
+export const AnyNode: ReturnType<typeof nodeUnion<typeof members>> = nodeUnion(members)
 
 export type AnyNode = z.infer<typeof AnyNode>
 export type AnyNodeType = AnyNode['type']
@@ -176,34 +252,44 @@ export type AnyNodeId = AnyNode['id']
 export type AnyNodeOption = (typeof AnyNode)['options'][number]
 
 /** All kinds accepted by one member; class elements share an enum discriminator. */
-export const nodeKindsOf = (option: AnyNodeOption): readonly AnyNodeType[] =>
-  option.shape.type instanceof z.ZodEnum ? option.shape.type.options : [option.shape.type.value]
+export function nodeKindsOf<O extends AnyNodeOption | ConstructionPipe>(
+  option: O,
+): readonly O['shape']['type']['_output'][] {
+  return option.shape.type instanceof z.ZodEnum
+    ? option.shape.type.options
+    : [option.shape.type.value]
+}
 
 export const ANY_NODE_KINDS: ReadonlySet<string> = new Set(AnyNode.options.flatMap(nodeKindsOf))
 
 /** Role guards for already parsed documents and their lightweight index rows.
  * Use the schema discriminator for both forms. Never parse nodes again on a
- * selection or a frame, and never treat a catalog category as a native node. */
-function role<K extends AnyNodeType>(schema: { shape: { type: { unwrap(): { value: K } } } }) {
-  const tag = schema.shape.type.unwrap().value
+ * selection or a frame, and never treat a catalog category as a native node.
+ * A kind on the element base also needs its native construction: a general
+ * occurrence of the same class shares the discriminator, not the fields. */
+function role<K extends AnyNodeType, N extends { type: string } = Extract<AnyNode, { type: K }>>(
+  kind: K | { shape: { type: { unwrap(): { value: K } } } },
+  native?: (node: { type?: unknown } | null | undefined) => node is N,
+) {
+  const tag = typeof kind === 'string' ? kind : kind.shape.type.unwrap().value
   return {
-    node: <T extends { type: string }>(n: T | null | undefined): n is T & { type: K } =>
-      n?.type === tag,
+    node: (n: { type?: unknown } | null | undefined): n is N =>
+      native ? native(n) : n?.type === tag,
     entry: (row: { kind: string } | null | undefined) => row?.kind === tag,
   }
 }
 export const sceneRoles = {
   building: role(BuildingNode),
   site: role(SiteNode),
-  wall: role(WallNode),
+  wall: role('wall', isNativeWall),
   item: role(ItemNode),
   elementType: role(ElementTypeNode),
   level: role(LevelNode),
-  roof: role(RoofNode),
-  roofSegment: role(RoofSegmentNode),
-  slab: role(SlabNode),
-  pipeRun: role(PipeSegmentNode),
-  ductRun: role(DuctSegmentNode),
+  roof: role('roof', isNativeRoof),
+  roofSegment: role('roof-segment', isNativeRoofSegment),
+  slab: role('slab', isNativeSlab),
+  pipeRun: role('pipe-segment', isNativePipeSegment),
+  ductRun: role('duct-segment', isNativeDuctSegment),
   zone: role(ZoneNode),
 }
 

@@ -10,6 +10,7 @@ import {
   nodeRegistry,
   registerNode,
 } from '@pascal-app/core'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { SceneBridge } from '@pascal-app/mcp/bridge'
 import { createSceneOperations } from '@pascal-app/mcp/operations'
 import { registerOperationTool } from '@pascal-app/mcp/tools/shared-tools'
@@ -31,7 +32,7 @@ const run = (extra = {}) =>
   DuctSegmentNode.parse({
     parentId: level.id,
     shape: 'round',
-    diameter: 6,
+    diameter: 6 * 0.0254,
     path: [
       [0, 0, 0],
       [6, 0, 0],
@@ -50,17 +51,14 @@ test('duct operation is offered with dimensions and edit scopes', () => {
 })
 
 test('face resize preserves the top of an unconnected rectangular run', () => {
-  const duct = run({ shape: 'rect', width: 14, height: 8 })
+  const duct = run({ shape: 'rect', width: 14 * 0.0254, height: 8 * 0.0254 })
   const result = edit(
     scene(duct),
     { nodeId: duct.id, action: 'resize', height: 12, alignment: 'top' },
     context,
   )
   const resized = { ...duct, ...result.changes!.update![0]!.data } as typeof duct
-  expect(resized.path[0]![1] + (resized.height * 0.0254) / 2).toBeCloseTo(
-    (duct.height * 0.0254) / 2,
-    8,
-  )
+  expect(resized.path[0]![1] + resized.height / 2).toBeCloseTo(duct.height / 2, 8)
   expect(duct.path[0]![1]).toBe(0)
 })
 
@@ -69,7 +67,7 @@ test('branch resize follows an elbow and keeps the two collars joined', () => {
     parentId: level.id,
     fittingType: 'elbow',
     shape: 'round',
-    diameter: 6,
+    diameter: 6 * 0.0254,
     position: [3, 0, 0],
     rotation: [0, 0, 0],
   })
@@ -94,7 +92,7 @@ test('branch resize follows an elbow and keeps the two collars joined', () => {
   for (const update of result.changes!.update!)
     after[update.id] = { ...after[update.id], ...update.data } as AnyNode
   expect(result.changes!.update).toHaveLength(3)
-  expect((after[b.id] as typeof b).diameter).toBe(10)
+  expect((after[b.id] as typeof b).diameter).toBe(10 * 0.0254)
   const ports = ductFittingDefinition.ports!(after[elbow.id] as typeof elbow)
   expect((after[a.id] as typeof a).path[1]).toEqual([...ports[0]!.position])
   expect((after[b.id] as typeof b).path[0]).toEqual([...ports[1]!.position])
@@ -129,7 +127,7 @@ test('branch resize stops at a tee without resizing its other branches', () => {
     parentId: level.id,
     fittingType: 'tee',
     shape: 'round',
-    diameter: 6,
+    diameter: 6 * 0.0254,
     position: [0, 0, 0],
   })
   const duct = run({
@@ -248,7 +246,7 @@ test('duct offset works through MCP and undoes in one step', async () => {
   const duct = run()
   const root = { ...level, children: [duct.id] }
   const bridge = new SceneBridge()
-  bridge.setScene(scene(root, duct), [level.id])
+  bridge.setScene(scene(root, duct), [level.id], familyVersionFields())
   bridge.clearHistory()
   const server = new McpServer({ name: 'duct-test', version: '0.0.0' })
   const contract = builtinAgentTools.tools.find((tool) => tool.name === 'duct_edit')!
@@ -281,13 +279,13 @@ test('duct offset works through MCP and undoes in one step', async () => {
 })
 
 test('face alignment moves automatic caps with the resized run', () => {
-  const duct = run({ shape: 'rect', width: 14, height: 8 })
+  const duct = run({ shape: 'rect', width: 14 * 0.0254, height: 8 * 0.0254 })
   const cap = DuctFittingNode.parse({
     parentId: level.id,
     fittingType: 'end-cap',
     shape: 'rect',
-    width: 14,
-    height: 8,
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
     position: [6.025, 0, 0],
   })
   const result = edit(
@@ -299,7 +297,7 @@ test('face alignment moves automatic caps with the resized run', () => {
   const resized = result.changes!.update!.find((entry) => entry.id === duct.id)!.data as typeof duct
   const resizedCap = result.changes!.update!.find((entry) => entry.id === cap.id)!
     .data as typeof cap
-  expect(resizedCap.height).toBe(12)
+  expect(resizedCap.height).toBe(12 * 0.0254)
   expect(resized.path[1]![1]).toBeCloseTo(-0.0508, 6)
   expect(resizedCap.position[1]).toBeCloseTo(-0.0508, 6)
 })
@@ -311,7 +309,7 @@ test('an obstacle offset transfers the far automatic cap to the tail section', (
     fittingType: 'end-cap',
     position: [6.025, 0, 0],
     shape: 'round',
-    diameter: 6,
+    diameter: 6 * 0.0254,
     metadata: { automaticRunEndCapOwnerId: duct.id, automaticRunEndCapEndpoint: 'end' },
   })
   const before = scene(duct, cap)

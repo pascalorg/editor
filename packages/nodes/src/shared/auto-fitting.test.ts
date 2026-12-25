@@ -11,12 +11,17 @@ function port(position: Point, direction: Point): ScenePort {
     nodeId: 'duct-segment_test' as ScenePort['nodeId'],
     position,
     direction,
-    diameter: 6,
+    diameter: 6 * 0.0254,
     system: 'supply',
   }
 }
 
-const ROUND_6: DuctProfile = { shape: 'round', diameter: 6, width: 14, height: 8 }
+const ROUND_6: DuctProfile = {
+  shape: 'round',
+  diameter: 6 * 0.0254,
+  width: 14 * 0.0254,
+  height: 8 * 0.0254,
+}
 
 function dist(a: readonly number[], b: readonly number[]): number {
   return Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!)
@@ -88,25 +93,35 @@ describe('planElbowAtPort', () => {
   })
 
   test('rect profile: elbow carries the trunk W×H and equivalent diameter', () => {
-    const rect: DuctProfile = { shape: 'rect', diameter: 6, width: 14, height: 8 }
+    const rect: DuctProfile = {
+      shape: 'rect',
+      diameter: 6 * 0.0254,
+      width: 14 * 0.0254,
+      height: 8 * 0.0254,
+    }
     const plan = planElbowAtPort(port([3, 2.4, 0], [1, 0, 0]), [0, 0, 1], rect)
     expect(plan).not.toBeNull()
     expect(plan!.fitting.shape).toBe('rect')
-    expect(plan!.fitting.width).toBe(14)
-    expect(plan!.fitting.height).toBe(8)
-    expect(plan!.fitting.diameter).toBeCloseTo(2 * Math.sqrt((14 * 8) / Math.PI), 6)
+    expect(plan!.fitting.width).toBe(14 * 0.0254)
+    expect(plan!.fitting.height).toBe(8 * 0.0254)
+    expect(plan!.fitting.diameter).toBeCloseTo(0.0254 * 2 * Math.sqrt((14 * 8) / Math.PI), 6)
   })
 
   test('oval profile: elbow carries the trunk W×H and oval equivalent diameter', () => {
-    const oval: DuctProfile = { shape: 'oval', diameter: 6, width: 14, height: 8 }
+    const oval: DuctProfile = {
+      shape: 'oval',
+      diameter: 6 * 0.0254,
+      width: 14 * 0.0254,
+      height: 8 * 0.0254,
+    }
     const plan = planElbowAtPort(port([3, 2.4, 0], [1, 0, 0]), [0, 0, 1], oval)
     expect(plan).not.toBeNull()
     expect(plan!.fitting.shape).toBe('oval')
-    expect(plan!.fitting.width).toBe(14)
-    expect(plan!.fitting.height).toBe(8)
+    expect(plan!.fitting.width).toBe(14 * 0.0254)
+    expect(plan!.fitting.height).toBe(8 * 0.0254)
     // Flat-oval area: (14 − 8) × 8 + π(8/2)²
     const area = (14 - 8) * 8 + Math.PI * 16
-    expect(plan!.fitting.diameter).toBeCloseTo(2 * Math.sqrt(area / Math.PI), 6)
+    expect(plan!.fitting.diameter).toBeCloseTo(0.0254 * 2 * Math.sqrt(area / Math.PI), 6)
   })
 
   test('junction on the corner; trim and collar one leg out on each side', () => {
@@ -137,7 +152,7 @@ function trunk(path: Point[]): DuctSegmentNode {
     metadata: {},
     name: 'Trunk',
     path,
-    diameter: 8,
+    diameter: 8 * 0.0254,
     ductMaterial: 'sheet-metal',
     insulationR: 0,
     system: 'supply',
@@ -175,8 +190,8 @@ describe('planTeeAtRunBody', () => {
     expect(dist(plan!.branchCollar, branch.position)).toBeLessThan(1e-6)
     expect(dot(branch.direction, [0, 0, 1])).toBeCloseTo(1, 6)
     // Tee carries trunk diameter on the run, branch diameter on the collar.
-    expect(plan!.fitting.diameter).toBe(8)
-    expect(plan!.fitting.diameter2).toBe(6)
+    expect(plan!.fitting.diameter).toBe(8 * 0.0254)
+    expect(plan!.fitting.diameter2).toBe(6 * 0.0254)
   })
 
   test('45° drawn branch builds a 45° lateral that follows the drawn run', () => {
@@ -236,9 +251,9 @@ describe('planTeeAtRunBody', () => {
         [6, 2.4, 0],
       ],
       shape: 'rect',
-      diameter: 6,
-      width: 14,
-      height: 8,
+      diameter: 6 * 0.0254,
+      width: 14 * 0.0254,
+      height: 8 * 0.0254,
       ductMaterial: 'sheet-metal',
       insulationR: 0,
       system: 'supply',
@@ -246,12 +261,12 @@ describe('planTeeAtRunBody', () => {
     const plan = planTeeAtRunBody(rect, bodyHit(rect, 0, [3, 2.4, 0]), [0, 0, 1], ROUND_6)
     expect(plan).not.toBeNull()
     // Tee run legs carry the area-equivalent round size of 14×8.
-    expect(plan!.fitting.diameter).toBeCloseTo(2 * Math.sqrt((14 * 8) / Math.PI), 6)
-    expect(plan!.fitting.diameter2).toBe(6)
+    expect(plan!.fitting.diameter).toBeCloseTo(0.0254 * 2 * Math.sqrt((14 * 8) / Math.PI), 6)
+    expect(plan!.fitting.diameter2).toBe(6 * 0.0254)
     // The downstream half keeps the trunk's rect profile.
     expect(plan!.trunkTail.shape).toBe('rect')
-    expect(plan!.trunkTail.width).toBe(14)
-    expect(plan!.trunkTail.height).toBe(8)
+    expect(plan!.trunkTail.width).toBe(14 * 0.0254)
+    expect(plan!.trunkTail.height).toBe(8 * 0.0254)
   })
 
   test('rect branch: tee carries the branch W×H profile and equivalent diameter', () => {
@@ -259,13 +274,18 @@ describe('planTeeAtRunBody', () => {
       [0, 2.4, 0],
       [6, 2.4, 0],
     ])
-    const rectBranch: DuctProfile = { shape: 'rect', diameter: 6, width: 12, height: 6 }
+    const rectBranch: DuctProfile = {
+      shape: 'rect',
+      diameter: 6 * 0.0254,
+      width: 12 * 0.0254,
+      height: 6 * 0.0254,
+    }
     const plan = planTeeAtRunBody(run, bodyHit(run, 0, [3, 2.4, 0]), [0, 0, 1], rectBranch)
     expect(plan).not.toBeNull()
     expect(plan!.fitting.shape2).toBe('rect')
-    expect(plan!.fitting.width2).toBe(12)
-    expect(plan!.fitting.height2).toBe(6)
-    expect(plan!.fitting.diameter2).toBeCloseTo(2 * Math.sqrt((12 * 6) / Math.PI), 6)
+    expect(plan!.fitting.width2).toBe(12 * 0.0254)
+    expect(plan!.fitting.height2).toBe(6 * 0.0254)
+    expect(plan!.fitting.diameter2).toBeCloseTo(0.0254 * 2 * Math.sqrt((12 * 6) / Math.PI), 6)
   })
 
   test('oval branch: tee carries the branch W×H profile and oval equivalent diameter', () => {
@@ -273,14 +293,19 @@ describe('planTeeAtRunBody', () => {
       [0, 2.4, 0],
       [6, 2.4, 0],
     ])
-    const ovalBranch: DuctProfile = { shape: 'oval', diameter: 6, width: 12, height: 6 }
+    const ovalBranch: DuctProfile = {
+      shape: 'oval',
+      diameter: 6 * 0.0254,
+      width: 12 * 0.0254,
+      height: 6 * 0.0254,
+    }
     const plan = planTeeAtRunBody(run, bodyHit(run, 0, [3, 2.4, 0]), [0, 0, 1], ovalBranch)
     expect(plan).not.toBeNull()
     expect(plan!.fitting.shape2).toBe('oval')
-    expect(plan!.fitting.width2).toBe(12)
-    expect(plan!.fitting.height2).toBe(6)
+    expect(plan!.fitting.width2).toBe(12 * 0.0254)
+    expect(plan!.fitting.height2).toBe(6 * 0.0254)
     const area = (12 - 6) * 6 + Math.PI * 9
-    expect(plan!.fitting.diameter2).toBeCloseTo(2 * Math.sqrt(area / Math.PI), 6)
+    expect(plan!.fitting.diameter2).toBeCloseTo(0.0254 * 2 * Math.sqrt(area / Math.PI), 6)
   })
 
   test('polyline trunk: split lands in the hit segment, other points preserved', () => {
@@ -329,8 +354,8 @@ describe('planCrossAtRunBody', () => {
     expect(dist(plan!.branchCollarFar, branch.position)).toBeLessThan(1e-6)
     expect(dist(plan!.branchCollarNear, branch2.position)).toBeLessThan(1e-6)
     // Cross carries trunk diameter on the run, branch diameter on the collars.
-    expect(plan!.fitting.diameter).toBe(8)
-    expect(plan!.fitting.diameter2).toBe(6)
+    expect(plan!.fitting.diameter).toBe(8 * 0.0254)
+    expect(plan!.fitting.diameter2).toBe(6 * 0.0254)
   })
 
   test('near / far collars sit on opposite sides of the trunk', () => {
@@ -374,9 +399,9 @@ describe('planCrossAtRunBody', () => {
         [6, 2.4, 0],
       ],
       shape: 'rect',
-      diameter: 6,
-      width: 14,
-      height: 8,
+      diameter: 6 * 0.0254,
+      width: 14 * 0.0254,
+      height: 8 * 0.0254,
       ductMaterial: 'sheet-metal',
       insulationR: 0,
       system: 'supply',
@@ -384,9 +409,9 @@ describe('planCrossAtRunBody', () => {
     const plan = planCrossAtRunBody(rect, bodyHit(rect, 0, [3, 2.4, 0]), [0, 0, 1], ROUND_6)
     expect(plan).not.toBeNull()
     expect(plan!.fitting.shape).toBe('rect')
-    expect(plan!.fitting.diameter).toBeCloseTo(2 * Math.sqrt((14 * 8) / Math.PI), 6)
+    expect(plan!.fitting.diameter).toBeCloseTo(0.0254 * 2 * Math.sqrt((14 * 8) / Math.PI), 6)
     expect(plan!.trunkTail.shape).toBe('rect')
-    expect(plan!.trunkTail.width).toBe(14)
+    expect(plan!.trunkTail.width).toBe(14 * 0.0254)
   })
 })
 
@@ -399,8 +424,8 @@ describe('cross ports', () => {
       metadata: {},
       name: 'Cross',
       fittingType: 'cross',
-      diameter: 8,
-      diameter2: 6,
+      diameter: 8 * 0.0254,
+      diameter2: 6 * 0.0254,
       system: 'supply',
     })
   }
@@ -416,9 +441,9 @@ describe('cross ports', () => {
     expect(dot(outlet.direction, [1, 0, 0])).toBeCloseTo(1, 6)
     expect(dot(branch.direction, [0, 0, 1])).toBeCloseTo(1, 6)
     expect(dot(branch2.direction, [0, 0, -1])).toBeCloseTo(1, 6)
-    expect(inlet.diameter).toBe(8)
-    expect(branch.diameter).toBe(6)
-    expect(branch2.diameter).toBe(6)
+    expect(inlet.diameter).toBe(8 * 0.0254)
+    expect(branch.diameter).toBe(6 * 0.0254)
+    expect(branch2.diameter).toBe(6 * 0.0254)
   })
 })
 
@@ -431,8 +456,8 @@ describe('tee branchAngle (lateral)', () => {
       metadata: {},
       name: 'Tee',
       fittingType: 'tee',
-      diameter: 8,
-      diameter2: 6,
+      diameter: 8 * 0.0254,
+      diameter2: 6 * 0.0254,
       branchAngle,
       system: 'supply',
     })
@@ -552,7 +577,7 @@ function pipeRun(path: Point[]): PipeSegmentNode {
     metadata: {},
     name: 'Drain',
     path,
-    diameter: 2,
+    diameter: 2 * 0.0254,
     system: 'waste',
   })
 }
@@ -567,7 +592,7 @@ describe('planPipeBranchTap', () => {
       [0, 0, 0],
       [6, 0, 0],
     ])
-    const plan = planPipeBranchTap(run, pipeBodyHit(run, 0, [3, 0, 0]), [0, 0, 1], 2)
+    const plan = planPipeBranchTap(run, pipeBodyHit(run, 0, [3, 0, 0]), [0, 0, 1], 2 * 0.0254)
     expect(plan).not.toBeNull()
     expect(plan!.fitting.fittingType).toBe('sanitary-tee')
     const branch = getPipeFittingPorts(plan!.fitting).find((p) => p.id === 'branch')!
@@ -581,7 +606,7 @@ describe('planPipeBranchTap', () => {
       [6, 0, 0],
     ])
     const d = Math.SQRT1_2
-    const plan = planPipeBranchTap(run, pipeBodyHit(run, 0, [3, 0, 0]), [d, 0, d], 2)
+    const plan = planPipeBranchTap(run, pipeBodyHit(run, 0, [3, 0, 0]), [d, 0, d], 2 * 0.0254)
     expect(plan).not.toBeNull()
     const branch = getPipeFittingPorts(plan!.fitting).find((p) => p.id === 'branch')!
     expect(dot(branch.direction, [0, 0, 1])).toBeCloseTo(1, 6)
@@ -592,7 +617,7 @@ describe('planPipeBranchTap', () => {
       [0, 0, 0],
       [6, 0, 0],
     ])
-    const plan = planPipeBranchTap(run, pipeBodyHit(run, 0, [3, 0, 0]), [0, 0, 1], 2)
+    const plan = planPipeBranchTap(run, pipeBodyHit(run, 0, [3, 0, 0]), [0, 0, 1], 2 * 0.0254)
     expect(plan).not.toBeNull()
     const ports = getPipeFittingPorts(plan!.fitting)
     const inlet = ports.find((p) => p.id === 'inlet')!
@@ -610,7 +635,9 @@ describe('planPipeBranchTap', () => {
       [0, 0, 0],
       [6, 0, 0],
     ])
-    expect(planPipeBranchTap(run, pipeBodyHit(run, 0, [0.02, 0, 0]), [0, 0, 1], 2)).toBeNull()
+    expect(
+      planPipeBranchTap(run, pipeBodyHit(run, 0, [0.02, 0, 0]), [0, 0, 1], 2 * 0.0254),
+    ).toBeNull()
   })
 })
 
@@ -620,7 +647,7 @@ describe('planPipeCrossAtRunBody', () => {
       [0, 0, 0],
       [6, 0, 0],
     ])
-    const plan = planPipeCrossAtRunBody(run, pipeBodyHit(run, 0, [3, 0, 0]), [0, 0, 1], 2)
+    const plan = planPipeCrossAtRunBody(run, pipeBodyHit(run, 0, [3, 0, 0]), [0, 0, 1], 2 * 0.0254)
     expect(plan).not.toBeNull()
     expect(plan!.fitting.fittingType).toBe('cross')
     const ports = getPipeFittingPorts(plan!.fitting)
@@ -645,7 +672,9 @@ describe('planPipeCrossAtRunBody', () => {
       [0, 0, 0],
       [6, 0, 0],
     ])
-    expect(planPipeCrossAtRunBody(run, pipeBodyHit(run, 0, [0.02, 0, 0]), [0, 0, 1], 2)).toBeNull()
+    expect(
+      planPipeCrossAtRunBody(run, pipeBodyHit(run, 0, [0.02, 0, 0]), [0, 0, 1], 2 * 0.0254),
+    ).toBeNull()
   })
 
   test('drawn run parallel to the run → null', () => {
@@ -653,7 +682,9 @@ describe('planPipeCrossAtRunBody', () => {
       [0, 0, 0],
       [6, 0, 0],
     ])
-    expect(planPipeCrossAtRunBody(run, pipeBodyHit(run, 0, [3, 0, 0]), [1, 0, 0], 2)).toBeNull()
+    expect(
+      planPipeCrossAtRunBody(run, pipeBodyHit(run, 0, [3, 0, 0]), [1, 0, 0], 2 * 0.0254),
+    ).toBeNull()
   })
 })
 
@@ -666,8 +697,8 @@ describe('cross pipe ports', () => {
       metadata: {},
       name: 'Cross',
       fittingType: 'cross',
-      diameter: 3,
-      diameter2: 2,
+      diameter: 3 * 0.0254,
+      diameter2: 2 * 0.0254,
       system: 'waste',
     })
     const ports = getPipeFittingPorts(cross)
@@ -676,7 +707,7 @@ describe('cross pipe ports', () => {
     const branch2 = ports.find((p) => p.id === 'branch2')!
     expect(dot(branch.direction, [0, 0, 1])).toBeCloseTo(1, 6)
     expect(dot(branch2.direction, [0, 0, -1])).toBeCloseTo(1, 6)
-    expect(branch.diameter).toBe(2)
-    expect(branch2.diameter).toBe(2)
+    expect(branch.diameter).toBe(2 * 0.0254)
+    expect(branch2.diameter).toBe(2 * 0.0254)
   })
 })

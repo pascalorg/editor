@@ -1,4 +1,5 @@
 import { untracked } from '../runtime/reader'
+import { isNativeWall } from '../schema/element-base-kinds'
 import {
   type ExtractedRoom,
   extractRooms,
@@ -36,7 +37,7 @@ function boundaryGeometrySignature(ordered: readonly BoundaryNode[]): string {
   for (let i = 0; i < ordered.length; i += 1) {
     const boundary = ordered[i]!
     if (boundary.metadata?.roomBoundary === false) continue
-    if (boundary.type === 'wall') {
+    if (isNativeWall(boundary)) {
       signature += `${boundary.id},w,${boundary.start?.[0]},${boundary.start?.[1]},${boundary.end?.[0]},${boundary.end?.[1]},${boundary.curveOffset ?? 0},${boundary.thickness ?? ''},${boundary.justification ?? ''};`
     } else {
       signature += `${boundary.id},s,${boundary.start?.[0]},${boundary.start?.[1]},${boundary.end?.[0]},${boundary.end?.[1]};`

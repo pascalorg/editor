@@ -9,7 +9,6 @@ import {
   TubeGeometry,
   Vector3,
 } from 'three'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { createPipeMaterial } from '../pipe-segment/recipe'
 import { addPlug, addProfile } from '../shared/accessory-geometry'
 import {
@@ -31,8 +30,8 @@ type SocketResult = {
   bodyRadius: number
 }
 
-function pipeRadius(diameterInches: number): number {
-  return (diameterInches * INCHES_TO_METERS) / 2
+function pipeRadius(diameterM: number): number {
+  return diameterM / 2
 }
 
 function addSocket(

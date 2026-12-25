@@ -2,6 +2,8 @@ import {
   type AnyNode,
   type AnyNodeId,
   findLevelAncestorId,
+  getRegistryVersion,
+  isGeneralElement,
   type NodePort,
   nodeRegistry,
   useScene,
@@ -26,6 +28,24 @@ export type PortFilter = {
   systems?: readonly string[]
 }
 
+// All pointer queries share the immutable scene snapshot. Rebuild only when
+// the scene or registered providers change, including late plugin loading.
+type Candidates = { revision: number; owners: AnyNode[]; runs: AnyNode[] }
+const snapshots = new WeakMap<Readonly<Record<AnyNodeId, AnyNode>>, Candidates>()
+function candidates(nodes: Readonly<Record<AnyNodeId, AnyNode>>): Candidates {
+  const revision = getRegistryVersion()
+  const existing = snapshots.get(nodes)
+  if (existing?.revision === revision) return existing
+  const result: Candidates = { revision, owners: [], runs: [] }
+  for (const node of Object.values(nodes)) {
+    if (!node || isGeneralElement(node)) continue
+    if (nodeRegistry.forNode(node)?.ports) result.owners.push(node)
+    if ('path' in node) result.runs.push(node)
+  }
+  snapshots.set(nodes, result)
+  return result
+}
+
 /**
  * Gather every typed port in the scene by asking each node's registered
  * `def.ports`. Positions are level-local meters (the kind applies its own
@@ -38,7 +58,7 @@ export function collectScenePorts(
   const { excludeNodeId, systems, levelId } = filter
   const nodes = sceneNodes ?? useScene.getState().nodes
   const result: ScenePort[] = []
-  for (const node of Object.values(nodes)) {
+  for (const node of candidates(nodes).owners) {
     if (
       !node ||
       node.visible === false ||
@@ -46,7 +66,7 @@ export function collectScenePorts(
       (levelId && findLevelAncestorId(node.id, nodes) !== levelId)
     )
       continue
-    const ports = nodeRegistry.get(node.type)?.ports?.(node)
+    const ports = nodeRegistry.forNode(node)?.ports?.(node)
     if (!ports) continue
     for (const port of ports) {
       if (systems && port.system !== undefined && !systems.includes(port.system)) continue
@@ -139,7 +159,7 @@ export function findNearestRunBodyXZ(
   const nodes = sceneNodes ?? useScene.getState().nodes
   let best: RunBodyHit | null = null
   let bestDistSq = radius * radius
-  for (const node of Object.values(nodes)) {
+  for (const node of candidates(nodes).runs) {
     if (!node || !kinds.includes(node.type) || node.id === filter.excludeNodeId) continue
     if (filter.levelId && findLevelAncestorId(node.id, nodes) !== filter.levelId) continue
     const path = (node as { path?: Array<readonly [number, number, number]> }).path
@@ -185,7 +205,7 @@ export function findNearestRunBody3D(
   const nodes = sceneNodes ?? useScene.getState().nodes
   let best: RunBodyHit | null = null
   let bestDistSq = radius * radius
-  for (const node of Object.values(nodes)) {
+  for (const node of candidates(nodes).runs) {
     if (!node || !kinds.includes(node.type) || node.id === filter.excludeNodeId) continue
     if (filter.levelId && findLevelAncestorId(node.id, nodes) !== filter.levelId) continue
     if (node.visible === false) continue
@@ -261,7 +281,7 @@ export function findRunBodyCrossingXZ(
   const drawnPad = Math.min(0.45, endMargin / drawnLen)
   let best: RunBodyHit | null = null
   let bestScore = Number.POSITIVE_INFINITY
-  for (const node of Object.values(nodes)) {
+  for (const node of candidates(nodes).runs) {
     if (!node || !kinds.includes(node.type) || node.id === filter.excludeNodeId) continue
     const path = (node as { path?: Array<readonly [number, number, number]> }).path
     if (!path) continue
@@ -337,7 +357,7 @@ export function findRunBodyCrossingSurface(
   const { nodes } = useScene.getState()
   let best: RunBodyHit | null = null
   let bestScore = Number.POSITIVE_INFINITY
-  for (const node of Object.values(nodes)) {
+  for (const node of candidates(nodes).runs) {
     if (
       !node ||
       node.visible === false ||

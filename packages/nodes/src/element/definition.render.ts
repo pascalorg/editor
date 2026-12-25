@@ -5,7 +5,7 @@ import {
   ElementNode,
   ElementTypeNode,
   FREE_ELEMENT_CLASSES,
-  isElementNode,
+  isGeneralElement,
 } from '@pascal-app/core'
 import { elementFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
@@ -64,7 +64,7 @@ export const elementRenderDefinition: NodeRenderDefinition<
       // The generic mover writes level-plan coordinates. Only an element whose parent is its
       // level stores them; hosted ([u, v, offset]) and assembly-relative poses stay put.
       override: ({ node }) =>
-        isElementNode(node) && node.parentId !== levelParentOf(node) ? { axes: [] } : null,
+        isGeneralElement(node) && node.parentId !== levelParentOf(node) ? { axes: [] } : null,
     },
   },
   floorplan: buildElementFloorplan,

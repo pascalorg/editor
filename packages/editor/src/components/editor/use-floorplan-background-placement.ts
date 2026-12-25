@@ -1,32 +1,18 @@
 'use client'
 
-import { type FenceNode, getPlanPointDistance, nodeRegistry, type WallNode } from '@pascal-app/core'
-import {
-  type MouseEvent as ReactMouseEvent,
-  useCallback,
-  useEffect,
-  useSyncExternalStore,
-} from 'react'
+import { type FenceNode, getPlanPointDistance, type WallNode } from '@pascal-app/core'
+import { type MouseEvent as ReactMouseEvent, useCallback } from 'react'
 import { alignFloorplanDraftPoint } from '../../lib/floorplan'
 import { resolveGenericFloorplanGridEventPoint } from '../../lib/floorplan-grid-event-point'
 import { snapRegisteredDraftPoint } from '../../lib/registered-draft-snap'
 import { resolveSlabPlanPointSnap } from '../../lib/slab-plan-snap'
-import { commitWallPolygonDraft, wallPolygonDraftWalls } from '../../lib/wall-polygon-draft'
-import { wallDraftIsRun } from '../../lib/wall-pull'
-import { isWallRunFree, snapWallRunDraftPoint } from '../../lib/wall-run-snap'
-import useAlignmentGuides from '../../store/use-alignment-guides'
 import useEditor, { isAngleSnapActive, isMagneticSnapActive } from '../../store/use-editor'
 import useSegmentDraftChain from '../../store/use-segment-draft-chain'
 import { getSegmentGridStep, type WallPlanPoint } from '../tools/wall/wall-drafting'
 
-const NOOP_SUBSCRIBE = () => () => {}
-const DEFAULT_ROOF_FOOTPRINT_CHOICE = () => 'draw'
-
 type UseFloorplanBackgroundPlacementArgs = {
   activePolygonDraftPoints: WallPlanPoint[]
   clearFencePlacementDraft: () => void
-  clearRoofPlacementDraft: () => void
-  clearWallPlacementDraft: () => void
   emitFloorplanGridEvent: (
     type: 'click' | 'double-click' | 'move',
     planPoint: WallPlanPoint,
@@ -34,34 +20,19 @@ type UseFloorplanBackgroundPlacementArgs = {
   ) => void
   fenceDraftStart: WallPlanPoint | null
   fences: FenceNode[]
-  /** An open wall run's start and the direction of its last wall (null before one). */
-  getWallRunContext: () => { runStart: WallPlanPoint | null; reference: WallPlanPoint | null }
   getSnappedFloorplanPoint: (point: WallPlanPoint) => WallPlanPoint
-  handleWallPlacementPoint: (point: WallPlanPoint) => void
   handleZonePlacementPoint: (point: WallPlanPoint) => void
 
   isFenceBuildActive: boolean
   isFloorplanGridInteractionActive: boolean
 
   isPolygonBuildActive: boolean
-  isRoofBuildActive: boolean
-  isWallBuildActive: boolean
   isZoneBuildActive: boolean
   levelId: string | null
   registryToolOwnsSnapping: boolean
   setCursorPoint: React.Dispatch<React.SetStateAction<WallPlanPoint | null>>
   setFenceDraftEnd: React.Dispatch<React.SetStateAction<WallPlanPoint | null>>
   setFenceDraftStart: React.Dispatch<React.SetStateAction<WallPlanPoint | null>>
-  snapWallDraftPoint: (args: {
-    point: WallPlanPoint
-    walls: WallNode[]
-    start?: WallPlanPoint
-    angleSnap?: boolean
-    bypassSnap?: boolean
-    step?: number
-    gridSnap?: (point: WallPlanPoint) => WallPlanPoint
-    captureWallBodies?: boolean
-  }) => WallPlanPoint
   snapPolygonDraftPoint: (args: {
     point: WallPlanPoint
     start?: WallPlanPoint
@@ -72,7 +43,7 @@ type UseFloorplanBackgroundPlacementArgs = {
   /**
    * Snap a building-local plan point onto the building's grid lattice at
    * `step` (the lattice the plan draws, which turns with the building).
-   * Injected — used by wall / fence branches that snap at variable step.
+   * Injected — used by the fence branch, which snaps at variable step.
    */
   worldGridSnap: (point: WallPlanPoint, step: number) => WallPlanPoint
 }
@@ -80,82 +51,32 @@ type UseFloorplanBackgroundPlacementArgs = {
 export function useFloorplanBackgroundPlacement({
   activePolygonDraftPoints,
   clearFencePlacementDraft,
-  clearRoofPlacementDraft,
-  clearWallPlacementDraft,
   emitFloorplanGridEvent,
   fenceDraftStart,
   fences,
 
   getSnappedFloorplanPoint,
-  getWallRunContext,
 
-  handleWallPlacementPoint,
   handleZonePlacementPoint,
 
   isFenceBuildActive,
   isFloorplanGridInteractionActive,
 
   isPolygonBuildActive,
-  isRoofBuildActive,
-  isWallBuildActive,
   isZoneBuildActive,
   levelId,
   registryToolOwnsSnapping,
   setCursorPoint,
   setFenceDraftEnd,
   setFenceDraftStart,
-  snapWallDraftPoint,
   snapPolygonDraftPoint,
   toPoint2D,
   walls,
   worldGridSnap,
 }: UseFloorplanBackgroundPlacementArgs) {
-  // Read the roof's footprint-source option through the registry, not
-  // `@pascal-app/nodes`: this file lands in the nodes package's program via
-  // its editor imports, so a direct nodes import would cycle onto nodes' own
-  // dist output.
-  const roofFootprintOption = nodeRegistry
-    .get('roof')
-    ?.toolOptions?.find((option) => option.id === 'footprintSource')
-  const roofFootprintChoice = useSyncExternalStore(
-    roofFootprintOption?.subscribe ?? NOOP_SUBSCRIBE,
-    roofFootprintOption?.value ?? DEFAULT_ROOF_FOOTPRINT_CHOICE,
-    roofFootprintOption?.value ?? DEFAULT_ROOF_FOOTPRINT_CHOICE,
-  )
-  // Conical always builds from a curved wall pick, regardless of the choice.
-  const roofIsConical = useEditor((state) => state.toolDefaults.roof?.roofType === 'conical')
-  const roofFootprintSource = roofIsConical ? 'walls' : roofFootprintChoice
-
-  useEffect(() => {
-    if (isRoofBuildActive && roofFootprintSource !== 'draw') clearRoofPlacementDraft()
-  }, [clearRoofPlacementDraft, isRoofBuildActive, roofFootprintSource])
-
   const handleBackgroundPlacementClick = useCallback(
-    (
-      planPoint: WallPlanPoint,
-      event: ReactMouseEvent<SVGSVGElement>,
-      draftStart: WallPlanPoint | null,
-    ) => {
-      if (isRoofBuildActive) {
-        // Footprint placement (polygon context: grid / lines / off, no angle),
-        // mode-driven to match the chip. Alt is force/free at commit time;
-        // alignment display/pull follows the active magnetic mode. The roof
-        // tool snaps the corner it commits and writes the draft rectangle from
-        // it, so the plan shows exactly the roof the click makes.
-        const snappedPoint = alignFloorplanDraftPoint(getSnappedFloorplanPoint(planPoint), {
-          applySnap: isMagneticSnapActive(),
-        })
-        emitFloorplanGridEvent('click', snappedPoint, event)
-        setCursorPoint(snappedPoint)
-        return true
-      }
-
+    (planPoint: WallPlanPoint, event: ReactMouseEvent<SVGSVGElement>) => {
       const fenceMode = useEditor.getState().getContinuation('fence')
-      if (isFenceBuildActive && useEditor.getState().toolDefaults.fence?.featurePlacement) {
-        clearFencePlacementDraft()
-        emitFloorplanGridEvent('click', planPoint, event)
-        return true
-      }
       if (isFenceBuildActive && (fenceMode === 'curved' || fenceMode === 'freehand')) {
         clearFencePlacementDraft()
         if (fenceMode === 'curved') emitFloorplanGridEvent('click', planPoint, event)
@@ -256,75 +177,6 @@ export function useFloorplanBackgroundPlacement({
         return true
       }
 
-      // Wall placement — local draft state + grid emit. Same reasoning
-      // as slab above: wall is registry-driven, so without this branch
-      // the catch-all would swallow the click and the local draftStart
-      // / draftEnd state in the floor plan would never update, leaving
-      // the dashed-line draft preview invisible.
-      if (isWallBuildActive) {
-        // Wall draft, matching the move-preview branch: mode-driven (matches
-        // the chip). `grid` snaps to the building's grid lattice (`gridSnap`),
-        // `angles` locks a Walls segment to 15° rays from its start, `lines`
-        // pulls the point onto existing wall corners / edges + alignment, `off`
-        // is free, and in every mode but `lines` an end aimed into a wall's body
-        // joins that wall. A run's segment (a Polygon side, a pulled run) lands
-        // where the move showed it (`snapWallRunDraftPoint`).
-        let snappedPoint: WallPlanPoint
-        if (draftStart && wallDraftIsRun()) {
-          const run = getWallRunContext()
-          snappedPoint = snapWallRunDraftPoint({
-            point: planPoint,
-            start: draftStart,
-            runStart: run.runStart ?? draftStart,
-            reference: run.reference,
-            walls: [...walls, ...wallPolygonDraftWalls()],
-            free: isWallRunFree(event),
-          }).point
-        } else {
-          const wallStep = getSegmentGridStep()
-          const wallAngleSnap = draftStart !== null && isAngleSnapActive()
-          const wallSnapped = snapWallDraftPoint({
-            point: planPoint,
-            walls: [...walls, ...wallPolygonDraftWalls()],
-            start: draftStart ?? undefined,
-            angleSnap: wallAngleSnap,
-            gridSnap: (p) => worldGridSnap(p, wallStep),
-            captureWallBodies: true,
-          })
-          const wallGridBase = worldGridSnap(planPoint, wallStep)
-          const wallLocked =
-            wallSnapped[0] !== wallGridBase[0] || wallSnapped[1] !== wallGridBase[1]
-          snappedPoint = wallSnapped
-          if (wallLocked) {
-            useAlignmentGuides.getState().clear()
-          } else {
-            // Alignment lines are shown in every mode; the pull applies only when
-            // magnetic ('lines') and the segment isn't angle-locked.
-            snappedPoint = alignFloorplanDraftPoint(wallSnapped, {
-              applySnap: isMagneticSnapActive() && !wallAngleSnap,
-            })
-          }
-        }
-
-        emitFloorplanGridEvent('click', snappedPoint, event)
-
-        // Double-click finishes the chain. The emit above already made the
-        // 3D wall tool stopDrafting (its detail >= 2 guard), so close the
-        // 2D draft too — otherwise it stays open against a closed 3D tool
-        // and the next previewed segment is silently never created.
-        if (draftStart && event.detail >= 2) {
-          // …and keeps an open Polygon room (2D-only owns it; in split view the
-          // 3D tool already committed it on the same click).
-          commitWallPolygonDraft()
-          clearWallPlacementDraft()
-          setCursorPoint(snappedPoint)
-          return true
-        }
-
-        handleWallPlacementPoint(snappedPoint)
-        return true
-      }
-
       // Generic catch-all — registry-driven tool whose kind has no
       // local floor-plan draft handler (column / spawn / shelf / etc.).
       // The tool's `grid:click` subscriber owns the placement.
@@ -344,12 +196,9 @@ export function useFloorplanBackgroundPlacement({
     [
       activePolygonDraftPoints,
       clearFencePlacementDraft,
-      clearWallPlacementDraft,
       emitFloorplanGridEvent,
       fenceDraftStart,
       fences,
-
-      getWallRunContext,
 
       getSnappedFloorplanPoint,
 
@@ -359,18 +208,14 @@ export function useFloorplanBackgroundPlacement({
       isFloorplanGridInteractionActive,
 
       isPolygonBuildActive,
-      isRoofBuildActive,
-      isWallBuildActive,
       levelId,
       registryToolOwnsSnapping,
       setCursorPoint,
       setFenceDraftEnd,
       setFenceDraftStart,
-      snapWallDraftPoint,
       snapPolygonDraftPoint,
       toPoint2D,
       walls,
-      handleWallPlacementPoint,
       worldGridSnap,
     ],
   )

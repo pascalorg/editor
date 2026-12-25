@@ -3,7 +3,9 @@ import {
   getActiveRoofHeight,
   getPitchFromActiveRoofHeight,
   getRoofSegmentResizePatch,
+  getRoofSegmentVisibleTopBounds,
   type CanonicalHandleDescriptor as HandleDescriptor,
+  isNativeRoof,
   MAX_ROOF_PITCH,
   MIN_ROOF_SEGMENT_DIMENSION,
   type RoofNode,
@@ -19,22 +21,20 @@ import {
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { roofFloorplanAffectedIds } from '../roof/floorplan-overrides'
+import { roofMoveHandle } from '../roof/move'
+import { commitSeatedRoofEdit } from '../roof/roof-level-target'
 import {
   bearingWallThickness,
   catchRoofSideOnWalls,
   roofCatchWalls,
   segmentWallLine,
 } from '../roof/wall-catch'
-import {
-  roofSegmentMoveTarget,
-  roofSegmentResizeAffordance,
-  roofSegmentRotateAffordance,
-} from './floorplan-affordances'
 import { roofSegmentPaint } from './paint'
 import { roofSegmentPanelModel } from './panel-model'
 import { roofSegmentParametrics } from './parametrics'
 import { roofResizeMinimum } from './resize-limits'
 import type { RoofSegmentNode } from './schema'
+import { roofSegmentTrimHandles } from './trim-handles'
 
 const SIDE_HANDLE_OFFSET = 0.3
 
@@ -78,7 +78,7 @@ function getSideResizeHandleY(n: RoofSegmentNodeType, localZ: number): number {
 
 function roofOf(n: RoofSegmentNodeType, sceneApi: SceneApi | undefined): RoofNode | undefined {
   const roof = n.parentId ? sceneApi?.get<RoofNode>(n.parentId as AnyNodeId) : undefined
-  return roof?.type === 'roof' ? roof : undefined
+  return isNativeRoof(roof) ? roof : undefined
 }
 
 // A dragged side lands on a wall under it in grid and lines, ahead of the grid, as a move does.
@@ -119,6 +119,13 @@ function onBearingWalls(
   return { ...patch, wallThickness: thickness ?? n.wallThickness }
 }
 
+/** Where the arrows stand: past the eaves and rakes, so they sit clear of the roof in both views. */
+function eaveEdge(n: RoofSegmentNodeType, axis: 'x' | 'z', side: 1 | -1): number {
+  const eave = getRoofSegmentVisibleTopBounds(n)
+  if (axis === 'x') return side === 1 ? eave.maxX : eave.minX
+  return side === 1 ? eave.maxZ : eave.minZ
+}
+
 // Width arrow on the +X (right) or -X (left) side. Asymmetric resize:
 // dragging one arrow grows the segment outward from its own edge while
 // the opposite edge stays world-fixed — the same pattern doors use
@@ -145,7 +152,11 @@ function roofSegmentWidthHandle(side: 'left' | 'right'): HandleDescriptor<RoofSe
     apply: (initial, newWidth, sceneApi) =>
       onBearingWalls(initial, getRoofSegmentResizePatch(initial, 'x', sign, newWidth), sceneApi),
     placement: {
-      position: (n) => [sign * (n.width / 2 + SIDE_HANDLE_OFFSET), getSideResizeHandleY(n, 0), 0],
+      position: (n) => [
+        eaveEdge(n, 'x', sign) + sign * SIDE_HANDLE_OFFSET,
+        getSideResizeHandleY(n, 0),
+        0,
+      ],
       // Flip the left chevron so it points outward toward -X. The
       // generic LinearArrow only auto-orients for axis 'z' (rotates the
       // chevron 90° to face +Z); +X / -X facing is up to the descriptor.
@@ -178,7 +189,7 @@ function roofSegmentDepthHandle(side: 'front' | 'back'): HandleDescriptor<RoofSe
       position: (n) => [
         0,
         getSideResizeHandleY(n, sign * (n.depth / 2)),
-        sign * (n.depth / 2 + SIDE_HANDLE_OFFSET),
+        eaveEdge(n, 'z', sign) + sign * SIDE_HANDLE_OFFSET,
       ],
       // For axis 'z', `LinearArrow` adds -π/2 around Y so the chevron
       // points +Z by default. Flip the back arrow by π so it points -Z.
@@ -292,10 +303,8 @@ function roofSegmentRotateHandle(): HandleDescriptor<RoofSegmentNodeType> {
     apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
     placement: {
       position: (n) => {
-        const halfX = n.width / 2
-        const halfZ = n.depth / 2
         const yMid = Math.max(n.wallHeight, MIN_WALL_DISPLAY) / 2
-        return [halfX, yMid, halfZ + ROTATE_CORNER_OFFSET]
+        return [eaveEdge(n, 'x', 1), yMid, eaveEdge(n, 'z', 1) + ROTATE_CORNER_OFFSET]
       },
       rotationY: () => -Math.PI / 4,
     },
@@ -307,7 +316,29 @@ function roofSegmentRotateHandle(): HandleDescriptor<RoofSegmentNodeType> {
   }
 }
 
+/** Sized, turned or trimmed onto the walls that carry it, its roof goes to the level above them. */
+function seated(
+  handle: HandleDescriptor<RoofSegmentNodeType>,
+): HandleDescriptor<RoofSegmentNodeType> {
+  if (handle.kind !== 'extent' && handle.kind !== 'angle') return handle
+  return {
+    ...handle,
+    commit: (node, patch) => {
+      const id = node.id as AnyNodeId
+      commitSeatedRoofEdit([{ id, data: patch }], id)
+    },
+  }
+}
+
+/** In front of the plane's middle, clear of its arrows. */
+const MOVE_GRIP_OFFSET = 0.65
+
+const roofSegmentMoveHandle = roofMoveHandle<RoofSegmentNodeType>({
+  position: () => [0, 0.02, MOVE_GRIP_OFFSET],
+})
+
 const roofSegmentHandles: HandleDescriptor<RoofSegmentNodeType>[] = [
+  roofSegmentMoveHandle,
   roofSegmentWidthHandle('right'),
   roofSegmentWidthHandle('left'),
   roofSegmentDepthHandle('front'),
@@ -315,13 +346,15 @@ const roofSegmentHandles: HandleDescriptor<RoofSegmentNodeType>[] = [
   roofSegmentWallHeightHandle(),
   roofSegmentPitchHandle(),
   roofSegmentRotateHandle(),
-]
+  ...roofSegmentTrimHandles,
+].map(seated)
 
 const conicalRoofSegmentHandles: HandleDescriptor<RoofSegmentNodeType>[] = [
+  roofSegmentMoveHandle,
   conicalRoofSegmentRadiusHandle(),
   roofSegmentWallHeightHandle(),
   roofSegmentPitchHandle(),
-]
+].map(seated)
 
 function resolveRoofSegmentHandles(
   node: RoofSegmentNodeType,
@@ -342,25 +375,9 @@ export const roofSegmentEditContribution: NodeEditContribution<typeof RoofSegmen
   capabilities: {
     paint: roofSegmentPaint,
   },
-  // Bespoke move shared with roof / stair / stair-segment via
-  // `shared/move-roof-tool` — routed through `MoveTool`'s registry-
-  // affordance lookup rather than a hardcoded dispatcher arm.
-  affordanceTools: {
-    move: () => import('../shared/move-roof-tool'),
-  },
+  preview: () => import('./placement-preview'),
   parametrics: roofSegmentParametrics,
   handles: resolveRoofSegmentHandles,
   // Its roof draws the outline and creases from it: a live edit rebuilds that roof's plan.
   floorplanAffectedIds: roofFloorplanAffectedIds,
-  // Body-move target. The generic Path 2 fallback writes plan coords
-  // directly to `position`, which is wrong here because the segment's
-  // position is roof-local. `roofSegmentMoveTarget` inverts the parent
-  // roof's transform so the segment lands at the world-plan cursor.
-  floorplanMoveTarget: roofSegmentMoveTarget,
-  // 2D drag affordances for the side resize arrows + corner rotate
-  // arrow emitted by `buildRoofSegmentFloorplan`.
-  floorplanAffordances: {
-    'roof-segment-resize': roofSegmentResizeAffordance,
-    'roof-segment-rotate': roofSegmentRotateAffordance,
-  },
 }

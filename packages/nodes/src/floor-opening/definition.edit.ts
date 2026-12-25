@@ -1,17 +1,9 @@
 import type { FloorOpeningNode } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import {
-  floorOpeningAddVertexAffordance,
-  floorOpeningDeleteVertexAffordance,
-  floorOpeningMoveEdgeAffordance,
-  floorOpeningMoveVertexAffordance,
-} from './floorplan-affordances'
+import { openingFollowsOwner } from './owner-preview'
+import { floorOpeningHandles } from './shape'
 
 export const floorOpeningEditContribution: NodeEditContribution<typeof FloorOpeningNode> = {
-  floorplanAffordances: {
-    'move-vertex': floorOpeningMoveVertexAffordance,
-    'add-vertex': floorOpeningAddVertexAffordance,
-    'move-edge': floorOpeningMoveEdgeAffordance,
-    'delete-vertex': floorOpeningDeleteVertexAffordance,
-  },
+  floorplanSiblingOverrides: openingFollowsOwner,
+  handles: (node, scene) => floorOpeningHandles(node, scene),
 }

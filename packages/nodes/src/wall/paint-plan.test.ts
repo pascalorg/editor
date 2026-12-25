@@ -24,6 +24,10 @@ const wall: WallNode = {
   object: 'node',
   id: WALL_ID,
   type: 'wall',
+  shapeSource: { kind: 'native', recipeId: 'wall' },
+  params: {},
+  links: [],
+  containedIn: 'level_plan',
   parentId: 'level_plan',
   visible: true,
   metadata: {},
@@ -202,3 +206,66 @@ describe('wall paint plan', () => {
     restore?.()
   })
 })
+
+import { mountWalls } from '../__tests__/compiled-scene'
+import { wallRegionRole } from './paint'
+
+test.each([
+  ['room paint', wallRoomFinishRole(room.id), 'library:preset-tomato'],
+  ['room erase', wallRoomFinishRole(room.id), undefined],
+  ['region erase', wallRegionRole('stripe_a'), undefined],
+  ['foundation', 'foundation', 'library:preset-tomato'],
+] as const)(
+  'compiled %s previews the affected groups without changing the document',
+  async (_, role, materialPreset) => {
+    const target = { ...wall, underpinning: { rim: 0.3, stem: 0.6 } }
+    useScene.setState({ nodes: { ...nodes(), [WALL_ID]: target } })
+    const view = await mountWalls([WALL_ID])
+    try {
+      await view.settle()
+      const compiler = view.engine.compiler
+      const root = compiler.standIns.get(WALL_ID)!
+      const revision = useScene.document.revision()
+      const draws = () =>
+        [...compiler.identity.nodes.get(WALL_ID)!].flatMap((key) => {
+          const primitive = compiler.identity.slots.get(key)!.primitive
+          const mesh = compiler.previewMeshes.get(key)?.mesh
+          return mesh ? [{ mesh, primitive }] : []
+        })
+      const before = draws()
+      const restore = wallPaint.applyPreview({
+        node: target,
+        role,
+        materialPreset,
+        material: undefined,
+        root,
+      })
+      try {
+        const previews = draws().filter((d) => !before.some((b) => b.mesh === d.mesh))
+        expect(previews.length).toBeGreaterThan(0)
+        for (const { mesh, primitive } of previews) {
+          if (role === 'foundation') {
+            expect(primitive.part.bounds[4]).toBeLessThanOrEqual(-0.299)
+            expect(mesh.material).not.toBe(primitive.material)
+          } else {
+            expect(primitive.part.bounds[5]).toBeGreaterThan(0)
+            expect(
+              mesh.geometry.groups.some(
+                (group) => group.materialIndex !== primitive.part.metadata?.paletteIndex,
+              ),
+            ).toBe(true)
+            for (const group of mesh.geometry.groups)
+              expect(mesh.material[group.materialIndex!]).toBeDefined()
+          }
+        }
+        expect(root.children).toHaveLength(0)
+        expect(useScene.document.revision()).toBe(revision)
+      } finally {
+        restore?.()
+      }
+      expect(draws().length).toBe(before.length)
+    } finally {
+      await view.dispose()
+    }
+  },
+)

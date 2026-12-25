@@ -5,6 +5,7 @@ import {
   type AnyNodeId,
   getWallBaseElevationForNodes,
   getWallEffectiveHeightForNodes,
+  isNativeWall,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -118,7 +119,7 @@ export function WallRegionHandles() {
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : null
   const wall = useScene((state) => {
     const node = selectedId ? state.nodes[selectedId as AnyNodeId] : null
-    return node?.type === 'wall' && node.faceRegions?.length ? node : null
+    return isNativeWall(node) && node.faceRegions?.length ? node : null
   })
 
   useEffect(() => syncWallRegionSelection(selectedIds), [selectedIds])
@@ -417,7 +418,7 @@ function RegionEdgeHandle({
       onDraggingChange(next ? edge : null)
     },
     onStart: ({ event, getPointerRay, initialNode, nodeId, rideObject }) => {
-      if (initialNode.type !== 'wall') return null
+      if (!isNativeWall(initialNode)) return null
       const regions = initialNode.faceRegions ?? []
       const region = regions.find((entry) => entry.id === regionId)
       if (!region) return null

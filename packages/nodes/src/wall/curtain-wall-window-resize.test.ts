@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import {
+  getEffectiveNode,
+  initializeWallLayout,
   LevelNode,
   sceneRegistry,
   useLiveNodeOverrides,
@@ -7,8 +9,9 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
+import { plainToGroupedGeometry } from '@pascal-app/viewer/geometry'
 import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
-import { buildCurtainWall } from './__tests__/build-curtain-wall'
+import { buildPlainWallGeometry, buildWallPlainInput } from './plain-geometry'
 
 const initial = useScene.getState()
 afterEach(() => {
@@ -34,22 +37,42 @@ test('curtain window width previews rebuild a clear opening and cancel without d
   })
   wall.children = [window.id]
   level.children = [wall.id]
+  initializeWallLayout([wall, window])
   useScene.setState({
     nodes: { [level.id]: level, [wall.id]: wall, [window.id]: window },
     dirtyNodes: new Set([wall.id]),
   })
   const material = new MeshBasicMaterial({ side: DoubleSide })
   const mesh = new Mesh(undefined, [material, material, material])
+  const rebuild = () => {
+    const nodes = useScene.getState().nodes
+    const input = buildWallPlainInput(
+      wall,
+      Object.fromEntries(
+        [level, wall, ...wall.children.map((id) => getEffectiveNode(nodes[id]!))].map((child) => [
+          child.id,
+          child,
+        ]),
+      ),
+    )
+    const result = buildPlainWallGeometry(input)
+    const body = plainToGroupedGeometry({
+      ...result,
+      parts: result.parts.filter((p) => !p.metadata?.shadowOnly),
+    })
+    mesh.geometry.dispose()
+    mesh.geometry = body
+  }
   sceneRegistry.nodes.set(wall.id, mesh)
   sceneRegistry.byType.wall!.add(wall.id)
   const hit = (x: number, y: number) =>
     new Raycaster(new Vector3(x, y, 2), new Vector3(0, 0, -1)).intersectObject(mesh, false)
   try {
-    buildCurtainWall(wall.id)
+    rebuild()
     expect(hit(0.85, 1.4).length).toBeGreaterThan(0)
     useLiveNodeOverrides.getState().set(window.id, { width: 1.6 })
     useScene.getState().markDirty(wall.id)
-    buildCurtainWall(wall.id)
+    rebuild()
     expect(hit(0.85, 1.4)).toHaveLength(0)
     expect(hit(0.675, 1.4)[0]?.face?.materialIndex).toBe(0)
     expect(hit(1.5, 0.975)[0]?.face?.materialIndex).toBe(0)
@@ -61,14 +84,14 @@ test('curtain window width previews rebuild a clear opening and cancel without d
         .getState()
         .set(window.id, { openingShape, cornerRadius: 0.25, archHeight: 0.4 })
       useScene.getState().markDirty(wall.id)
-      buildCurtainWall(wall.id)
+      rebuild()
       expect(hit(1.5, 1.5)).toHaveLength(0)
       expect(hit(1.5, 2.025)[0]?.face?.materialIndex).toBe(0)
       expect(useScene.getState().nodes[window.id]).toEqual(window)
     }
     useLiveNodeOverrides.getState().clear(window.id)
     useScene.getState().markDirty(wall.id)
-    buildCurtainWall(wall.id)
+    rebuild()
     expect(hit(0.85, 1.4).length).toBeGreaterThan(0)
     expect(useScene.getState().nodes[window.id]).toEqual(window)
   } finally {

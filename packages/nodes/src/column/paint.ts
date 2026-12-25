@@ -13,6 +13,7 @@ export const columnPaint = createSlotPaintCapability({
     return typeof slotId === 'string' ? slotId : null
   },
   applyPreview: (args) => {
+    if (args.root.userData.compilerStandIn) return previewSlotByUserData(args)
     // Hosted children can have identical slot names; preview only our own body.
     const body = (args.root as Object3D).children.find((child) => child.name === 'column-body')
     return body ? previewSlotByUserData({ ...args, root: body }) : null

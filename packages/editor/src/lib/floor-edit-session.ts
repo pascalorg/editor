@@ -17,8 +17,8 @@ import { cancelOpeningDraft } from './floor-opening-draft'
 import { completeElementAction } from './room-zone-routing'
 
 // "Edit floor": the room's floor openings, outlined in 3D and on the plan,
-// each a click away, with "Cut opening" to draw another. Like "Edit ceiling"
-// it is a standing mode rather than an interaction scope, so the scene stays
+// each a click away, with "Cut opening" to draw another. It
+// is a standing mode rather than an interaction scope, so the scene stays
 // clickable; it ends with Done or Escape (back to the room), when the room is
 // deselected, or when another room is picked.
 
@@ -85,7 +85,9 @@ function watch(zoneId: string) {
   const stopScene = useScene.subscribe((state) => {
     if (state.nodes[zoneId as keyof typeof state.nodes]?.type !== 'zone') endFloorEdit()
   })
-  const onToolCancel = () => {
+  const onToolCancel = (cancel?: { history?: boolean }) => {
+    // Nothing is in flight between openings: undo and redo go to the scene, only Escape ends it.
+    if (cancel?.history) return
     if (useViewer.getState().selection.selectedIds.length) return
     if (finishFloorEdit()) markToolCancelConsumed()
   }

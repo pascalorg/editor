@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId } from '../schema'
+import { isGeneralElement } from '../schema/element-classes'
 import { buildPortComponents } from './system-graph'
 
 /**
@@ -32,26 +33,26 @@ export type DwvFinding = {
 /** IPC 704.1 minimum drainage slope (rise/run, dimensionless) by
  *  nominal pipe size: ¼"/ft (1:48) under 3", ⅛"/ft (1:96) for 3–6",
  *  1/16"/ft (1:192) at 8"+. */
-function minSlopeFor(diameterIn: number): number {
-  if (diameterIn < 3) return 1 / 48
-  if (diameterIn < 8) return 1 / 96
+function minSlopeFor(diameterM: number): number {
+  if (diameterM < 3 * 0.0254) return 1 / 48
+  if (diameterM < 8 * 0.0254) return 1 / 96
   return 1 / 192
 }
 
 /** IPC Table 909.1 maximum trap-arm developed length (meters) by trap
  *  size: 30" @ 1¼", 42" @ 1½", 60" @ 2", 72" @ 3", 120" @ 4". */
 const TRAP_ARM_MAX_M: ReadonlyArray<readonly [number, number]> = [
-  [1.25, 30 * 0.0254],
-  [1.5, 42 * 0.0254],
-  [2, 60 * 0.0254],
-  [3, 72 * 0.0254],
-  [4, 120 * 0.0254],
+  [1.25 * 0.0254, 30 * 0.0254],
+  [1.5 * 0.0254, 42 * 0.0254],
+  [2 * 0.0254, 60 * 0.0254],
+  [3 * 0.0254, 72 * 0.0254],
+  [4 * 0.0254, 120 * 0.0254],
 ]
 
-function trapArmMaxFor(diameterIn: number): number {
+function trapArmMaxFor(diameterM: number): number {
   let max = Infinity
   for (const [size, lengthM] of TRAP_ARM_MAX_M) {
-    if (diameterIn <= size) return lengthM
+    if (diameterM <= size) return lengthM
     max = lengthM
   }
   return max
@@ -73,7 +74,7 @@ function legSlope(a: Vec3, b: Vec3): { horizontalM: number; slope: number } {
 }
 
 function inchLabel(value: number): string {
-  return `${value}"`
+  return `${Number((value / 0.0254).toPrecision(12))}"`
 }
 
 /** Per-foot slope as a readable fraction, e.g. 0.0208 → '¼"/ft'. */
@@ -91,10 +92,10 @@ export function validateDwv(nodes: Readonly<Record<AnyNodeId, AnyNode>>): DwvFin
 
   // ── Per-segment slope (waste only) ──────────────────────────────
   for (const node of Object.values(nodes)) {
-    if (node?.type !== 'pipe-segment' || node.system !== 'waste') continue
+    if (node?.type !== 'pipe-segment' || isGeneralElement(node) || node.system !== 'waste') continue
     const path = node.path as Vec3[]
     const minSlope = minSlopeFor(node.diameter)
-    const maxSlope = node.diameter / 12 // 1 pipe-diameter per foot → siphoning
+    const maxSlope = node.diameter / 0.3048 // 1 pipe-diameter per foot → siphoning
     let flaggedFlat = false
     let flaggedSteep = false
     for (let i = 0; i < path.length - 1; i++) {

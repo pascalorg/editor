@@ -7,11 +7,12 @@ import { buildEyebrowVentFloorplan } from './floorplan'
 import { EyebrowVentNode } from './schema'
 
 export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVentNode> & {
-  kind: 'eyebrow-vent'
+  kind: 'roof-vent'
 } = {
-  kind: 'eyebrow-vent',
+  kind: 'roof-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: FAMILY_VERSIONS['eyebrow-vent'],
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['roof-vent'],
   schema: EyebrowVentNode,
   frame: slopeSeatedFrame,
   category: 'structure',
@@ -19,7 +20,7 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
   defaults: () => {
     const stub = EyebrowVentNodeSchema.parse({
       id: 'eyebrow-vent_default' as never,
-      type: 'eyebrow-vent',
+      type: 'roof-vent',
     })
     const { id: _id, type: _type, ...rest } = stub
     return rest

@@ -8,6 +8,7 @@ import {
   getStoredLevelHeight,
   type LevelNode,
   type MultiPolygon,
+  outlineCrosses,
   type StructurePlan,
   useScene,
 } from '@pascal-app/core'
@@ -15,12 +16,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { create } from 'zustand'
 import { getRoomSelectionIndex } from '../hooks/use-selected-room'
 import useEditor from '../store/use-editor'
-import {
-  CROSSING_MESSAGE,
-  clipFloorRegion,
-  floorRegionAxisAngle,
-  floorRegionSelfIntersects,
-} from './floor-region-geometry'
+import { CROSSING_MESSAGE, clipFloorRegion, floorRegionAxisAngle } from './floor-region-geometry'
 import {
   cancelFloorRegion,
   type FloorDraftCommit,
@@ -128,7 +124,7 @@ export function planMezzanine(
     })
   } catch {
     return {
-      message: floorRegionSelfIntersects(outline)
+      message: outlineCrosses(outline)
         ? CROSSING_MESSAGE
         : area([{ outer: outline, holes: [] }]) < 1
           ? MEZZANINE_TOO_SMALL_MESSAGE

@@ -2,6 +2,11 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { Assembly } from '../assembly'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import type { MaterialSchema as MaterialSchemaType } from '../material'
 import { MaterialSchema } from '../material'
 import { RoofSegmentNode } from './roof-segment'
@@ -27,7 +32,7 @@ export const RoofSupport = z
 
 export type RoofSupport = z.infer<typeof RoofSupport>
 
-export const RoofNode = BaseNode.extend({
+export const LegacyRoofNode = BaseNode.extend({
   id: objectId('roof'),
   type: nodeType('roof'),
   material: MaterialSchema.optional(),
@@ -67,6 +72,13 @@ export const RoofNode = BaseNode.extend({
   `,
 )
 
+export const RoofNode = BaseNode.extend({
+  ...structuralFields('roof'),
+  ...LegacyRoofNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyRoofNode.description!)
+export const RoofConstruction = structuralConstruction('roof', RoofNode)
 export type RoofNode = z.infer<typeof RoofNode>
 
 function getLegacyRoofSurfaceMaterial(node: RoofNode): RoofSurfaceMaterialSpec {

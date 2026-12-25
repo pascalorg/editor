@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import type { MaterialSchema as MaterialSchemaType } from '../material'
 import { MaterialSchema } from '../material'
 import { StairDesignTargets } from './stair-design-targets'
@@ -32,7 +37,7 @@ const StairHandrailEnd = z.object({
   returnLength: z.number().finite().nonnegative().default(0.1),
 })
 
-export const StairNode = BaseNode.extend({
+export const LegacyStairNode = BaseNode.extend({
   id: objectId('stair'),
   type: nodeType('stair'),
   material: MaterialSchema.optional(),
@@ -140,6 +145,13 @@ export const StairNode = BaseNode.extend({
   `,
 )
 
+export const StairNode = BaseNode.extend({
+  ...structuralFields('stair'),
+  ...LegacyStairNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyStairNode.description!)
+export const StairNodeConstruction = structuralConstruction('stair', StairNode)
 export type StairNode = z.infer<typeof StairNode>
 
 function getLegacyStairSurfaceMaterial(node: StairNode): StairSurfaceMaterialSpec {

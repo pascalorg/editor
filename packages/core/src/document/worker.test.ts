@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from 'bun:test'
 import { familyVersionFields } from '../ingress/family-versions'
+import { SlabNode, WallNode, WindowNode, ZoneNode } from '../schema'
 import { BuildingNode } from '../schema/nodes/building'
 import { ElementNode } from '../schema/nodes/element'
 import { LevelNode } from '../schema/nodes/level'
@@ -320,7 +321,7 @@ test('a host write during the active-level preview cannot strand a partial docum
         )
       },
     }),
-  ).rejects.toThrow('superseded')
+  ).rejects.toThrow('Scene is still loading')
   expect(document.get('element_first')).toBeDefined()
   expect(document.snapshot()).toEqual(before)
 })
@@ -569,6 +570,321 @@ test('snapshot streaming yields on elapsed work before sending the remaining nod
   }
 })
 
+test('staged loads keep the save replica current without reseeding or saving partial graphs', async () => {
+  const document = new SceneDocument()
+  const worker = controlledWorker()
+  const serializer = new SceneSerializer(document, () => worker.port)
+  try {
+    await serializer.checkpoint()
+    const seeds = worker.posted.filter((message) => message.kind === 'begin').length
+    let partial = 0
+    const input = scene()
+    // The record is reachable but lacks its required type, a stored relation defect.
+    Object.assign(input.nodes.element_first!, { typeId: 'element-type_absent' })
+    await loadSceneProgressively(document, input, {
+      activeLevel: 'level_active',
+      createWorker: () => new Worker(new URL('./load.worker.ts', import.meta.url)),
+      onStage: async (final) => {
+        if (final) return
+        partial++
+        await expect(serializer.checkpoint()).rejects.toThrow('still loading')
+        expect(() =>
+          document.transact({ origin: 'local', history: 'record' }, (tx) =>
+            tx.updateNode('element_active', { name: 'edited' }),
+          ),
+        ).toThrow()
+      },
+    })
+    const result = await serializer.checkpoint()
+    expect(partial).toBe(1)
+    expect(JSON.parse(result.json)).toEqual(JSON.parse(JSON.stringify(document.snapshot())))
+    expect(worker.posted.filter((message) => message.kind === 'begin')).toHaveLength(seeds + 1)
+    expect(document.history.canUndo()).toBe(false)
+  } finally {
+    serializer.dispose()
+  }
+})
+
+test('superseding a load after first publication cannot resume or roll back its replacement', async () => {
+  const document = new SceneDocument()
+  let publications = 0
+  await expect(
+    loadSceneProgressively(document, scene(), {
+      createWorker: () => {
+        throw new Error('disabled')
+      },
+      yieldTask: async () => {},
+      onStage: async (final) => {
+        publications++
+        if (!final)
+          await loadSceneProgressively(document, { ...scene(), nodes: {}, rootNodeIds: [] })
+      },
+    }),
+  ).rejects.toThrow('superseded')
+  expect(publications).toBe(1)
+  expect(document.nodeCount).toBe(0)
+  expect(document.isPartialLoad).toBe(false)
+})
+
+test('failed late preparation discards the partial graph and restores the prior document', async () => {
+  const document = new SceneDocument(scene())
+  const original = document.snapshot()
+  await expect(
+    loadSceneProgressively(document, scene(), {
+      activeLevel: 'level_active',
+      createWorker: () => {
+        throw new Error('disabled')
+      },
+      yieldTask: async () => {},
+      prepareNodes(nodes) {
+        if (nodes.element_first) throw new Error('late failure')
+        return nodes
+      },
+    }),
+  ).rejects.toThrow('late failure')
+  expect(document.snapshot()).toEqual(original)
+  expect(document.isPartialLoad).toBe(false)
+})
+
+test('the visible level brings remote supports and hosted openings before unrelated groups', async () => {
+  const source = scene()
+  const active = source.nodes.level_active as LevelNode
+  const other = source.nodes.level_first as LevelNode
+  const support = SlabNode.parse({
+    id: 'slab_remote',
+    parentId: other.id,
+    plateRole: 'platform',
+    polygon: [
+      [0, 0],
+      [2, 0],
+      [2, 2],
+      [0, 2],
+    ],
+  })
+  const wall = WallNode.parse({
+    id: 'wall_remote',
+    parentId: other.id,
+    start: [0, 0],
+    end: [4, 0],
+    children: ['window_remote'],
+  })
+  const window = WindowNode.parse({
+    id: 'window_remote',
+    parentId: wall.id,
+    wallId: wall.id,
+    containedIn: other.id,
+    position: [2, 1, 0],
+  })
+  const visible = WallNode.parse({
+    id: 'wall_active',
+    parentId: active.id,
+    start: [0, 0],
+    end: [1, 0],
+    supportSlabId: support.id,
+  })
+  const room = ZoneNode.parse({
+    id: 'zone_active',
+    name: 'Room',
+    parentId: active.id,
+    polygon: support.polygon,
+    boundaryWallIds: [wall.id],
+  })
+  other.children.push(support.id, wall.id)
+  active.children.push(visible.id, room.id)
+  Object.assign(source.nodes, {
+    [support.id]: support,
+    [wall.id]: wall,
+    [window.id]: window,
+    [visible.id]: visible,
+    [room.id]: room,
+  })
+  const document = new SceneDocument()
+  let initial: ReturnType<typeof document.retainedView> | undefined
+  await loadSceneProgressively(document, source, {
+    activeLevel: active.id,
+    createWorker: () => {
+      throw new Error('disabled')
+    },
+    yieldTask: async () => {},
+    onStage: (final) => {
+      if (!final) initial = document.retainedView()
+    },
+  })
+  expect(initial?.nodes[support.id]).toBeDefined()
+  expect(initial?.nodes[wall.id]).toBeDefined()
+  expect(initial?.nodes[window.id]).toBeDefined()
+  expect(initial?.nodes.element_first).toBeUndefined()
+  expect((initial!.nodes[other.id] as LevelNode).children).toEqual([support.id, wall.id])
+  expect(document.children(other.id)).toEqual(other.children)
+  expect(Object.keys(document.retainedView().nodes)).toEqual(Object.keys(source.nodes))
+})
+
+test('first publication includes crossing walls and explicit plan references on an intermediate level', async () => {
+  const source = scene()
+  const active = source.nodes.level_active as LevelNode
+  const other = source.nodes.level_first as LevelNode
+  const building = source.nodes.building_worker as BuildingNode
+  const upper = LevelNode.parse({ id: 'level_above', level: 2, parentId: building.id })
+  const wall = WallNode.parse({
+    id: 'wall_crossing',
+    parentId: other.id,
+    start: [0, 0],
+    end: [4, 0],
+    top: { target: upper.id, feature: 'top', offset: 0 },
+    children: ['window_crossing'],
+  })
+  const opening = WindowNode.parse({
+    id: 'window_crossing',
+    parentId: wall.id,
+    wallId: wall.id,
+    containedIn: other.id,
+    position: [2, 4, 0],
+  })
+  const shown = WallNode.parse({
+    id: 'wall_shown',
+    parentId: other.id,
+    start: [0, 1],
+    end: [4, 1],
+    showOnLevels: [active.id],
+  })
+  building.children.push(upper.id)
+  other.children.push(wall.id, shown.id)
+  Object.assign(source.nodes, {
+    [upper.id]: upper,
+    [wall.id]: wall,
+    [opening.id]: opening,
+    [shown.id]: shown,
+  })
+  const document = new SceneDocument()
+  let checked = false
+  await loadSceneProgressively(document, source, {
+    activeLevel: active.id,
+    smallLoadChars: 0,
+    createWorker: () => {
+      throw new Error('disabled')
+    },
+    onStage: (final) => {
+      if (final) return
+      expect(document.get(wall.id)).toBeDefined()
+      expect(document.get(opening.id)).toBeDefined()
+      expect(document.get(shown.id)).toBeDefined()
+      expect(document.get('element_first')).toBeUndefined()
+      checked = true
+    },
+  })
+  expect(checked).toBe(true)
+})
+
+test('legacy replay enables each packet before dirty consumers run and keeps earlier installs', async () => {
+  const document = new SceneDocument()
+  document.registerSettler(
+    (commit, tx) => {
+      if (commit.changedIds.has('element_active'))
+        tx.setInstalledPlugins(['opt-in'], { explicit: false })
+    },
+    { replay: true },
+  )
+  const observed: string[][] = []
+  const installs: string[][] = []
+  document.subscribe(({ patch }) => {
+    if (patch.pluginInstallState) installs.push([...patch.pluginInstallState.installedPlugins])
+  })
+  await loadSceneProgressively(document, scene(), {
+    activeLevel: 'level_active',
+    createWorker: () => {
+      throw new Error('disabled')
+    },
+    onStage: () => {
+      observed.push([...document.installedPlugins()])
+    },
+  })
+  expect(observed).toEqual([['opt-in'], ['opt-in']])
+  expect(installs).toEqual([[], ['opt-in']])
+})
+
+test('a worker crash after a packet puts back the document that was open', async () => {
+  const document = new SceneDocument(scene())
+  const before = document.snapshot()
+  const worker = new Worker(new URL('./load.worker.ts', import.meta.url))
+  const stages: boolean[] = []
+  await expect(
+    loadSceneProgressively(document, scene(), {
+      createWorker: () => worker,
+      onStage: (final) => {
+        stages.push(final)
+        worker.dispatchEvent(new Event('error'))
+      },
+    }),
+  ).rejects.toThrow('worker failed')
+  expect(stages).toEqual([false])
+  expect(document.snapshot()).toEqual(before)
+  expect(document.isPartialLoad).toBe(false)
+})
+
+test('a final stage the host refuses after a worker crash is not shown twice', async () => {
+  const document = new SceneDocument()
+  const worker = new Worker(new URL('./load.worker.ts', import.meta.url))
+  const stages: boolean[] = []
+  await expect(
+    loadSceneProgressively(document, scene(), {
+      createWorker: () => worker,
+      onStage: (final) => {
+        stages.push(final)
+        if (!final) return
+        worker.dispatchEvent(new Event('error'))
+        throw new Error('host refused')
+      },
+    }),
+  ).rejects.toThrow('host refused')
+  expect(stages.filter(Boolean)).toHaveLength(1)
+})
+
+test('aborting a real worker between packets prevents further publication', async () => {
+  const document = new SceneDocument()
+  const abort = new AbortController()
+  let packets = 0
+  await expect(
+    loadSceneProgressively(document, scene(), {
+      createWorker: () => new Worker(new URL('./load.worker.ts', import.meta.url)),
+      signal: abort.signal,
+      onStage: () => {
+        packets++
+        abort.abort(new Error('cancel worker'))
+      },
+    }),
+  ).rejects.toThrow('cancel worker')
+  expect(packets).toBe(1)
+  expect(document.nodeCount).toBe(0)
+  expect(document.isPartialLoad).toBe(false)
+})
+
+test('a failing save worker cannot fall back to a partial graph', async () => {
+  const document = new SceneDocument()
+  const serializer = new SceneSerializer(document, () => controlledWorker().port)
+  let reject!: (error: Error) => void
+  const run = spyOn(serializer.pool, 'run').mockImplementation(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail
+      }),
+  )
+  try {
+    const saving = serializer.checkpoint()
+    await loadSceneProgressively(document, scene(), {
+      createWorker: () => {
+        throw new Error('disabled')
+      },
+      onStage: async (final) => {
+        if (final) return
+        reject(new Error('save failed'))
+        await expect(saving).rejects.toThrow('still loading')
+      },
+    })
+  } finally {
+    run.mockRestore()
+    serializer.dispose()
+  }
+})
 test('load streams several small batches per task and stops at cancellation', async () => {
   const controller = new AbortController()
   const worker = controlledWorker()

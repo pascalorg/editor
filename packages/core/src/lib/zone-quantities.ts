@@ -1,4 +1,5 @@
 import type { AnyNode, CeilingNode, SlabNode, WallNode, ZoneNode } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import type { AnyNodeId } from '../schema/types'
 import { resolveCeilingHeight } from '../services/level-height'
 import { getWallTop } from '../services/storey'
@@ -317,8 +318,8 @@ export function deriveZoneQuantityReport(
   const levelNodes = levelId
     ? Object.values(sceneNodes).filter((node) => node.parentId === levelId)
     : []
-  const walls = levelNodes.filter((node): node is WallNode => node.type === 'wall')
-  const slabs = levelNodes.filter((node): node is SlabNode => node.type === 'slab')
+  const walls = levelNodes.filter((node): node is WallNode => isNativeWall(node))
+  const slabs = levelNodes.filter((node): node is SlabNode => isNativeSlab(node))
   const wallEffectiveHeight = (wall: WallNode) => {
     const support = computeWallSlabSupport(
       wall,

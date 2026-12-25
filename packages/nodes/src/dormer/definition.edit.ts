@@ -3,8 +3,10 @@ import type {
   CanonicalHandleDescriptor as HandleDescriptor,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import { dormerPaint } from './paint'
 import { dormerParametrics } from './parametrics'
+import { landDormer, planPlacedDormer } from './placement'
 import type { DormerNode } from './schema'
 
 const SIDE_HANDLE_OFFSET = 0.25
@@ -205,6 +207,14 @@ const dormerHandles: HandleDescriptor<DormerNodeType>[] = [
 ]
 
 export const dormerEditContribution: NodeEditContribution<typeof DormerNode> = {
+  snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'place-on-surface',
+    options: { surfaces: ['roof'], pose: 'vertical', parent: 'host' },
+    create: planPlacedDormer,
+    placeOnHost: landDormer,
+  },
   capabilities: {
     // Paint dispatch for the wall / side / top surface split. The
     // editor's selection-manager routes paint hover / click /
@@ -212,20 +222,7 @@ export const dormerEditContribution: NodeEditContribution<typeof DormerNode> = {
     // arm.
     paint: dormerPaint,
   },
-  affordanceTools: {
-    // Drag-to-place tool for duplicate + move. Reuses the placement
-    // ghost preview but seeds it from the moving (cloned) node so the
-    // duplicate keeps the source's dimensions, materials, and window
-    // options.
-    move: () => import('./move-tool'),
-  },
   parametrics: dormerParametrics,
   handles: dormerHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  toolHints: [
-    { key: 'Left click', label: 'Place dormer on roof' },
-    { key: 'R / Shift+R', label: 'Rotate ghost ±15°' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

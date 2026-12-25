@@ -7,6 +7,7 @@ import {
   usePascalI18n,
 } from '@pascal-app/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { previewByHand } from '../../../lib/edit-consent'
 import { lingoUnitSpec, measurementHint, parseMeasurement } from '../../../lib/measurement-parser'
 import { type RunningGesture, runGesture } from '../../../lib/run-gesture'
 import { useLinearDisplay } from '../../../lib/use-linear-display'
@@ -20,6 +21,11 @@ export interface SliderControlProps {
   onChange: (value: number) => void
   onDragStart?: () => void
   onCommit?: (value: number) => void
+  /**
+   * The preview is over and its commit is next, not yet begun. For a caller that previews by
+   * writing: it takes those writes back here, so the commit's one step starts from before them.
+   */
+  onRelease?: () => void
   onCancel?: () => void
   previewWhileTyping?: boolean
   min?: number
@@ -52,6 +58,10 @@ function stepPrecision(s: number): number {
   return Math.max(0, Math.ceil(-Math.log10(s)))
 }
 
+/** What takes the arrow keys itself while it has the focus. */
+const TAKES_KEYS =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="combobox"], [role="textbox"]'
+
 function getStepMultiplier(modifiers: {
   shiftKey?: boolean
   metaKey?: boolean
@@ -82,6 +92,7 @@ export function SliderControl({
   onChange,
   onDragStart,
   onCommit,
+  onRelease,
   onCancel,
   previewWhileTyping = false,
   min = Number.NEGATIVE_INFINITY,
@@ -128,6 +139,8 @@ export function SliderControl({
     originValue: number
     latestValue: number
     changed: boolean
+    /** Where the pointer is, when that would take a room away: the value stays short of it. */
+    beyond: number | null
     // Anchor pointer position and value — updated whenever modifier keys
     // change so the delta calculation continues smoothly from the current
     // position at the new step size.
@@ -142,6 +155,8 @@ export function SliderControl({
   onDragStartRef.current = onDragStart
   const onCommitRef = useRef(onCommit)
   onCommitRef.current = onCommit
+  const releaseRef = useRef(onRelease)
+  releaseRef.current = onRelease
   const cancelRef = useRef(onCancel)
   cancelRef.current = onCancel
   const editingRef = useRef(false)
@@ -185,7 +200,7 @@ export function SliderControl({
         begin: () => {},
         preview: (val) => {
           if (!options?.previewed && onCommitRef.current) {
-            onChangeRef.current(val)
+            previewByHand(() => onChangeRef.current(val))
           }
           return {}
         },
@@ -203,6 +218,7 @@ export function SliderControl({
       { kind: 'slider', keepSelection: true },
     )
     gesture.preview(nextValue)
+    releaseRef.current?.()
     gesture.commit()
   }, [])
 
@@ -234,7 +250,7 @@ export function SliderControl({
   useEffect(() => {
     if (!isHovered || isEditing || isDragging) return
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (dragRef.current) return
+      if (dragRef.current || document.activeElement?.closest(TAKES_KEYS)) return
       let direction = 0
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') direction = 1
       else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') direction = -1
@@ -260,6 +276,7 @@ export function SliderControl({
         originValue,
         latestValue: originValue,
         changed: false,
+        beyond: null as number | null,
         anchorX: e.clientX,
         anchorValue: originValue,
         stepMultiplier: getStepMultiplier(e),
@@ -271,16 +288,21 @@ export function SliderControl({
             onDragStartRef.current?.()
           },
           preview: (nextValue) => {
+            // Only forward live moves when the caller separates preview from commit
+            // (or explicitly opts out of commit-only mode for local UI state). Legacy
+            // single-callback callers keep zero document writes until commit.
+            if (
+              (onCommitRef.current || !restoreOnCommit) &&
+              !previewByHand(() => onChangeRef.current(nextValue), { ask: true })
+            ) {
+              dragState.beyond = nextValue
+              return {}
+            }
+            dragState.beyond = null
             dragState.latestValue = nextValue
             dragState.changed = true
             valueRef.current = nextValue
             setDragDisplay(nextValue)
-            // Only forward live moves when the caller separates preview from commit
-            // (or explicitly opts out of commit-only mode for local UI state). Legacy
-            // single-callback callers keep zero document writes until commit.
-            if (onCommitRef.current || !restoreOnCommit) {
-              onChangeRef.current(nextValue)
-            }
             return {}
           },
           commit: () => {
@@ -330,7 +352,8 @@ export function SliderControl({
       const s = step * multiplier
       // 4 px per step at default sensitivity
       const newValue = applyDisplayDelta(anchorValue, (dx / 4) * s, s)
-      if (newValue !== valueRef.current) {
+      // Back at the value it shows from one that was asked about, there is nothing to ask any more.
+      if (newValue !== (dragRef.current.beyond ?? valueRef.current)) {
         dragRef.current.gesture.preview(newValue)
       }
     },
@@ -343,9 +366,15 @@ export function SliderControl({
     dragRef.current = null
     setIsDragging(false)
     drag.gesture.releasePointer(e.pointerId)
-    drag.gesture.commit()
+    releaseRef.current?.()
+    // A press that never moved the value is not an edit. One let go on a question writes nothing
+    // before the answer: what was shown short of it is taken back.
+    if (drag.changed && drag.beyond === null) drag.gesture.commit()
+    else drag.gesture.cancel()
     setDragDisplay(null)
-  }, [])
+    // Asked about now that it can be answered.
+    if (drag.beyond !== null) commitSingleStep(drag.beyond)
+  }, [commitSingleStep])
 
   const cancelEdit = useCallback(() => {
     const drag = dragRef.current
@@ -476,7 +505,7 @@ export function SliderControl({
     (next: number) => {
       if (!(onCommitRef.current || !restoreOnCommit)) return
       typingPreviewedRef.current = true
-      onChangeRef.current(next)
+      previewByHand(() => onChangeRef.current(next))
     },
     [restoreOnCommit],
   )

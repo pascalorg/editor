@@ -1,5 +1,5 @@
-import { sceneRegistry, useScene } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { sceneRegistry, TUNING, useScene } from '@pascal-app/core'
+import { useViewer, visitGeometry } from '@pascal-app/viewer'
 import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef } from 'react'
 import {
@@ -33,7 +33,6 @@ import {
   hideScreenRectangleSelectionElement,
   intersectScreenRects,
   normalizeScreenRect,
-  SCREEN_RECTANGLE_SELECTION_DRAG_THRESHOLD_PX,
   type ScreenRect,
   screenRectFromDomRect,
   updateScreenRectangleSelectionElement,
@@ -92,18 +91,12 @@ function projectWorldPointToScreen(
 function computeLocalBox(object: Object3D): Box3 | null {
   tempBox.makeEmpty()
   tempInvWorld.copy(object.matrixWorld).invert()
-  object.traverse((child) => {
-    const mesh = child as {
-      isMesh?: boolean
-      geometry?: { boundingBox: Box3 | null; computeBoundingBox: () => void }
-      matrixWorld: import('three').Matrix4
-    }
-    if (!mesh.isMesh || !mesh.geometry) return
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
-    const bounds = mesh.geometry.boundingBox
+  visitGeometry(object, (geometry, world) => {
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    const bounds = geometry.boundingBox
     if (!bounds || bounds.isEmpty()) return
     tempChildBox.copy(bounds)
-    tempRelMatrix.multiplyMatrices(tempInvWorld, mesh.matrixWorld)
+    tempRelMatrix.multiplyMatrices(tempInvWorld, world)
     tempChildBox.applyMatrix4(tempRelMatrix)
     tempBox.union(tempChildBox)
   })
@@ -213,7 +206,7 @@ function collectNodeIdsInScreenRect(
   // placement lives in mesh transforms (items, columns, …) intersect the
   // marquee with their oriented bbox projected to a screen hull instead.
   const quad = marqueeGroundQuad(rect, camera, canvasRect)
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
 
   for (const id of collectSelectableCandidateIds()) {
     const object = sceneRegistry.nodes.get(id)
@@ -405,7 +398,7 @@ const ScreenRectangleSelectTool: React.FC = () => {
         currentClientYRef.current - startClientYRef.current,
       )
 
-      if (!isDraggingRef.current && dragDistance >= SCREEN_RECTANGLE_SELECTION_DRAG_THRESHOLD_PX) {
+      if (!isDraggingRef.current && dragDistance >= TUNING.press.dragPx) {
         isDraggingRef.current = true
         ownsInputDraggingRef.current = true
         useViewer.getState().setInputDragging(true)

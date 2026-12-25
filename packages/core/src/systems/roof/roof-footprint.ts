@@ -1,7 +1,8 @@
+import { type Space, spacesWithin } from '../../lib/detected-spaces'
 import { isOutdoorRoomType } from '../../lib/outdoor-room'
 import { pointInPolygon as pointInPolygon2D } from '../../lib/polygon-relations'
-import { detectSpacesForLevel } from '../../lib/space-detection'
 import type { AnyNode, LevelNode, SeparatorNode, WallNode, ZoneNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { isRailingWall } from '../../schema/nodes/railing-wall'
 import { getLevelBelow } from '../../services/storey'
 import { isCurvedWall } from '../wall/wall-curve'
@@ -228,7 +229,7 @@ export function resolveRoomRoofFootprint(
   levelId: LevelNode['id'],
   nodes: Readonly<Record<string, AnyNode>>,
   point: [number, number],
-  options: { rectangularOnly?: boolean } = {},
+  options: { rectangularOnly?: boolean; ownLevelOnly?: boolean } = {},
 ): RoofFootprintTarget | null {
   const onLevel = (id: LevelNode['id']): RoofFootprintTarget | null => {
     const target =
@@ -238,7 +239,7 @@ export function resolveRoomRoofFootprint(
   }
   const activeTarget = onLevel(levelId)
   if (activeTarget && (!options.rectangularOnly || activeTarget.rectangular)) return activeTarget
-  if (activeTarget) return null
+  if (activeTarget || options.ownLevelOnly) return null
   const levelBelow = getLevelBelow(levelId, nodes as Record<string, AnyNode>)
   const levelBelowTarget = levelBelow ? onLevel(levelBelow.id) : null
   return levelBelowTarget && (!options.rectangularOnly || levelBelowTarget.rectangular)
@@ -271,7 +272,7 @@ export function resolveOutdoorRoomRoofFootprintOnLevel(
     )
     .sort((left, right) => polygonArea(left.polygon) - polygonArea(right.polygon))[0]
   if (!zone) return null
-  const walls = children.filter((node): node is WallNode => node?.type === 'wall')
+  const walls = children.filter((node): node is WallNode => isNativeWall(node))
   const separators = children.filter((node): node is SeparatorNode => node?.type === 'separator')
   const { polygon, edges } = outdoorRoomRoofOutline(zone, walls, separators)
   const ids = (kinds: ReadonlyArray<NonNullable<RoofOutlineEdge>['kind']>) => [
@@ -279,6 +280,19 @@ export function resolveOutdoorRoomRoofFootprintOnLevel(
   ]
   const target = fitRoofFootprint(zone.id, polygon, ids(['wall']) as WallNode['id'][])
   return target && { ...target, edgeIds: ids(['railing', 'separator']) }
+}
+
+type DetectedSpaces = Space[]
+const spacesMemo = new WeakMap<LevelNode, { walls: WallNode[]; spaces: DetectedSpaces }>()
+
+/** A level's enclosed spaces, detected again only when its walls change: a hovered pick asks every move. */
+function levelSpaces(level: LevelNode, walls: WallNode[]): DetectedSpaces {
+  const cached = spacesMemo.get(level)
+  if (cached?.walls.length === walls.length && cached.walls.every((wall, i) => wall === walls[i]))
+    return cached.spaces
+  const spaces = spacesWithin(level.id, walls)
+  spacesMemo.set(level, { walls, spaces })
+  return spaces
 }
 
 export function resolveRoomRoofFootprintOnLevel(
@@ -290,9 +304,9 @@ export function resolveRoomRoofFootprintOnLevel(
   if (level?.type !== 'level') return null
   const walls = level.children
     .map((id) => nodes[id])
-    .filter((node): node is WallNode => node?.type === 'wall')
-  const spaces = detectSpacesForLevel(levelId, walls)
-    .spaces.filter((space) => !space.isExterior && pointInPolygon2D(point, space.polygon))
+    .filter((node): node is WallNode => isNativeWall(node))
+  const spaces = levelSpaces(level, walls)
+    .filter((space) => !space.isExterior && pointInPolygon2D(point, space.polygon))
     .sort((left, right) => polygonArea(left.polygon) - polygonArea(right.polygon))
   const space = spaces[0]
   return space ? fitRoofFootprint(space.id, space.polygon, space.wallIds) : null

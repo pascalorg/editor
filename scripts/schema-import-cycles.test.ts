@@ -1,12 +1,52 @@
 import { expect, test } from 'bun:test'
+import { execFile } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { cyclicComponents, runtimeSpecifiers, schemaImportCycles } from './schema-import-cycles'
+import { join, relative, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { exports as coreExports } from '../packages/core/package.json'
+import {
+  coreImportGraph,
+  cyclicComponents,
+  declarationImportCycles,
+  runtimeSpecifiers,
+} from './schema-import-cycles'
 
-test('core schema import closures have no runtime cycles', () => {
-  expect(schemaImportCycles(resolve(import.meta.dir, '../packages/core/src'))).toEqual([])
+const core = resolve(import.meta.dir, '../packages/core')
+const coreSource = join(core, 'src')
+const graph = coreImportGraph(coreSource)
+
+function moduleEntry(path: string) {
+  return `./dist/${path.replaceAll('\\', '/').replace(/\.tsx?$/, '.js')}`
+}
+
+test('cyclic module imports use portable relative specifiers', () => {
+  expect(moduleEntry('lib\\example.ts')).toBe('./dist/lib/example.js')
 })
+
+test('core schema and node behavior import closures have no runtime cycles', () => {
+  expect(declarationImportCycles(coreSource, graph)).toEqual([])
+})
+
+// A server bundle can enter a cycle at a different module than the public barrel.
+// Cold ESM evaluation catches early reads even when other entry orders succeed.
+test('core exports and every cyclic module initialize independently in Node', async () => {
+  const entries = new Set(Object.values(coreExports).map((entry) => entry.import))
+  for (const file of cyclicComponents(graph).flat()) {
+    entries.add(moduleEntry(relative(coreSource, file)))
+  }
+  const run = promisify(execFile)
+  const paths = [...entries]
+  for (let i = 0; i < paths.length; i += 4) {
+    await Promise.all(
+      paths.slice(i, i + 4).map((path) =>
+        run('node', ['--input-type=module', '-e', 'await import(process.argv[1])', path], {
+          cwd: core,
+        }),
+      ),
+    )
+  }
+}, 240_000)
 
 test('runtime edges include barrels, side effects and deferred imports, but exclude type-only edges', () => {
   expect(
@@ -83,11 +123,11 @@ test('schema gate follows aliases and ESM extensions through runtime barrels', (
     writeFileSync(join(root, 'schema/node.ts'), "import '@runtime'\nexport const node = 1\n")
     writeFileSync(join(root, 'runtime.ts'), "export * from './barrel.js'\n")
     writeFileSync(join(root, 'barrel.ts'), "export { node } from './schema/node.js'\n")
-    expect(schemaImportCycles(root)).toEqual([['barrel.ts', 'runtime.ts', 'schema/node.ts']])
+    expect(declarationImportCycles(root)).toEqual([['barrel.ts', 'runtime.ts', 'schema/node.ts']])
     writeFileSync(join(root, 'barrel.ts'), "export type { node } from './schema/node.js'\n")
-    expect(schemaImportCycles(root)).toEqual([])
+    expect(declarationImportCycles(root)).toEqual([])
     writeFileSync(join(root, 'barrel.ts'), "export * from './missing.js'\n")
-    expect(() => schemaImportCycles(root)).toThrow('Unresolved import')
+    expect(() => declarationImportCycles(root)).toThrow('Unresolved import')
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
@@ -126,13 +166,17 @@ test('schema closure includes cycles outside schema and rejects hidden edges any
     writeFileSync(join(root, 'procedural-items/query.ts'), "import '../runtime'\n")
     writeFileSync(join(root, 'runtime.ts'), "export {} from './procedural-items/query'\n")
     writeFileSync(join(root, 'unreachable.ts'), "import './unreachable'\n")
-    expect(schemaImportCycles(root)).toEqual([['procedural-items/query.ts', 'runtime.ts']])
+    expect(declarationImportCycles(root)).toEqual([['procedural-items/query.ts', 'runtime.ts']])
     writeFileSync(join(root, 'procedural-items/node.ts'), "import './node'\n")
-    expect(schemaImportCycles(root)).toEqual([['procedural-items/node.ts']])
+    expect(declarationImportCycles(root)).toEqual([['procedural-items/node.ts']])
     writeFileSync(join(root, 'procedural-items/node.ts'), "import type {} from './query'\n")
-    expect(schemaImportCycles(root)).toEqual([])
+    expect(declarationImportCycles(root)).toEqual([])
+    // A runtime declaration can reach the same cycle without any import from schema.
+    mkdirSync(join(root, 'node-behaviors'))
+    writeFileSync(join(root, 'node-behaviors/host.ts'), "import '../runtime'\n")
+    expect(declarationImportCycles(root)).toEqual([['procedural-items/query.ts', 'runtime.ts']])
     writeFileSync(join(root, 'unreachable.ts'), 'const path = "./runtime"; import(path)\n')
-    expect(() => schemaImportCycles(root)).toThrow('Non-literal module specifier')
+    expect(() => declarationImportCycles(root)).toThrow('Non-literal module specifier')
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

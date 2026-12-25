@@ -3,13 +3,14 @@ import {
   getDormerDefaultWindowFace,
   getDormerExposedFaces,
   getRoofSegmentSurfaceY,
-  type RoofSegmentNode,
+  RoofSegmentNode,
   type RoofType,
   WindowNode,
 } from '@pascal-app/core'
 import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { buildDormerRoofCut, generateDormerGeometry } from '../csg-geometry'
 import { buildDormerGhostGeometry } from '../geometry'
+import { planPlacedDormer } from '../placement'
 import { DormerNode } from '../schema'
 
 describe('buildDormerGhostGeometry (placement preview)', () => {
@@ -287,5 +288,50 @@ describe('getDormerExposedFaces', () => {
   test('prefers the front face when both or neither face clears the host', () => {
     const seg = hostSegment({ pitch: 10 })
     expect(getDormerDefaultWindowFace(dormerAt(seg, 0, 1.5), seg)).toBe('front')
+  })
+})
+
+describe('a new dormer', () => {
+  const place = (pitch: number, z: number, own: Partial<DormerNode> = {}) => {
+    const host = RoofSegmentNode.parse({ width: 8, depth: 6, pitch })
+    const placed = DormerNode.parse({
+      parentId: host.id,
+      position: [1, getRoofSegmentSurfaceY(host, 1, z), z],
+      rotation: z < 0 ? Math.PI : 0,
+      ...own,
+    })
+    const plan = planPlacedDormer(placed, { [host.id]: host })
+    return { host, placed, node: plan.node, window: plan.creates![0]!.node as WindowNode }
+  }
+  const degrees = (rise: number) => (Math.atan(rise / 12) * 180) / Math.PI
+
+  test.each([4, 6, 8, 12])('in a %i/12 roof shows its whole window, under its eave', (rise) => {
+    for (const z of [-1.6, 1.2, 2.4]) {
+      const { host, node, window } = place(degrees(rise), z)
+      const front = z + (Math.sign(z) * node.depth) / 2
+      const roof = getRoofSegmentSurfaceY(host, 1, front) - node.position[1]
+      expect(window.position[1] - window.height / 2 - roof).toBeGreaterThan(0.1)
+      expect(window.position[1] + window.height / 2).toBeLessThan(node.height)
+    }
+  })
+
+  test('runs back until its ridge is in the slope, where the slope has room', () => {
+    const { host, node } = place(degrees(6), 1.5)
+    const back = getRoofSegmentSurfaceY(host, 1, 1.5 - node.depth / 2) - node.position[1]
+    expect(node.height + node.roofHeight).toBeLessThanOrEqual(back)
+    expect(1.5 + node.depth / 2).toBeLessThanOrEqual(3)
+  })
+
+  test('with a size of its own keeps it, and its window clears the roof', () => {
+    const { host, node, window } = place(degrees(6), 1.5, { depth: 1.55, height: 0.82 })
+    expect([node.depth, node.height]).toEqual([1.55, 0.82])
+    const roof = getRoofSegmentSurfaceY(host, 1, 1.5 + 0.775) - node.position[1]
+    expect(window.position[1] - window.height / 2 - roof).toBeGreaterThan(0.1)
+    expect(window.position[1] + window.height / 2).toBeLessThan(node.height)
+  })
+
+  test('with its window set by hand stays as it is', () => {
+    const { node, placed } = place(degrees(6), 1.5, { windowOffsetY: 1.2 })
+    expect(node).toEqual(placed)
   })
 })

@@ -1,4 +1,5 @@
 import type { AnyNode, RoofNode } from '../schema'
+import { isNativeRoof, isNativeRoofSegment } from '../schema/element-base-kinds'
 import { nodeRegistry } from './registry'
 import type { RoofsCapability } from './types'
 
@@ -11,7 +12,7 @@ type Pt = [number, number]
  * registered.
  */
 export function roofFaceOf(node: AnyNode | undefined): RoofsCapability | undefined {
-  return node ? nodeRegistry.get(node.type)?.capabilities.roofs : undefined
+  return node ? nodeRegistry.forNode(node)?.capabilities.roofs : undefined
 }
 
 /** A face of a roof in the frame of what holds the roof: its level's metres. */
@@ -64,13 +65,13 @@ export function roofFaceShapes(roof: RoofNode, nodes: Nodes): RoofFaceShape[] {
  * (a plugin loaded elsewhere).
  */
 export function validateRoofRelations(roof: AnyNode, nodes: Nodes, before?: Nodes): void {
-  if (roof.type !== 'roof') return
+  if (!isNativeRoof(roof)) return
   const prior = before?.[roof.id]
-  const held = new Set<string>(prior?.type === 'roof' ? (prior.children ?? []) : [])
+  const held = new Set<string>(isNativeRoof(prior) ? (prior.children ?? []) : [])
   for (const id of roof.children ?? []) {
     const child = nodes[id]
-    if (!child || held.has(id) || child.type === 'roof-segment') continue
-    const definition = nodeRegistry.get(child.type)
+    if (!child || held.has(id) || isNativeRoofSegment(child)) continue
+    const definition = nodeRegistry.forNode(child)
     if (!definition || definition.capabilities.roofs) continue
     throw new Error(
       `roof ${roof.id} holds its segments and faces of kinds that roof (capabilities.roofs): ${child.type} ${id} is neither.`,

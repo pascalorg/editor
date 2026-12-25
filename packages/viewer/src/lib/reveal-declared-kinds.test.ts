@@ -4,6 +4,7 @@ import {
   type AnyNodeDefinition,
   type AnyNodeId,
   type Capabilities,
+  elementBaseKind,
   LevelNode,
   loadPlugin,
   nodeRegistry,
@@ -27,7 +28,8 @@ import {
 const kind = (type: string, schema: unknown, category: string, capabilities: Capabilities = {}) =>
   ({
     kind: type,
-    schemaVersion: 1,
+    schemaVersion: elementBaseKind(type)?.version ?? 1,
+    elementBase: Boolean(elementBaseKind(type)),
     schema,
     category,
     defaults: () => ({}),

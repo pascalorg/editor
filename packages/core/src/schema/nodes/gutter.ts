@@ -1,8 +1,14 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
+import { PortLinks } from '../port-link'
 import {
   getRoofSegmentEndReach,
   normalizeRoofSegmentTrim,
@@ -36,7 +42,7 @@ type Interval = readonly [number, number]
 
 // A single drop outlet drilled in the gutter floor. A gutter can carry
 // several so a long run can split between multiple downspouts (each
-// downspout links to one outlet via its `outletId`).
+// downspout links to one outlet through its top port).
 export const GutterOutlet = z.object({
   // Stable id the downspout references. Generated with `generateId('outlet')`.
   id: z.string(),
@@ -51,7 +57,7 @@ export const GutterOutlet = z.object({
 })
 export type GutterOutlet = z.infer<typeof GutterOutlet>
 
-export const GutterNode = BaseNode.extend({
+export const LegacyGutterNode = BaseNode.extend({
   id: objectId('gutter'),
   type: nodeType('gutter'),
 
@@ -133,6 +139,14 @@ export const GutterNode = BaseNode.extend({
   `,
 )
 
+export const GutterNode = BaseNode.extend({
+  ...structuralFields('gutter'),
+  ...LegacyGutterNode.shape,
+  links: PortLinks,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyGutterNode.description!)
+export const GutterConstruction = structuralConstruction('gutter', GutterNode).branches.native
 export type GutterNode = z.infer<typeof GutterNode>
 
 function metadataRecord(metadata: unknown): Record<string, unknown> {

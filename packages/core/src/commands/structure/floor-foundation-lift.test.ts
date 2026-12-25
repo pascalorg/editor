@@ -86,7 +86,13 @@ function scene(shared = false) {
     position: [2, 0, 2],
     children: ['rseg_lift'],
   })
-  const segment = RoofSegmentNode.parse({ id: 'rseg_lift', parentId: roof.id, width: 4, depth: 4 })
+  const segment = RoofSegmentNode.parse({
+    id: 'rseg_lift',
+    parentId: roof.id,
+    containedIn: roof.containedIn,
+    width: 4,
+    depth: 4,
+  })
   nodes[roof.id] = roof
   nodes[segment.id] = segment
   nodes.roof_custom = RoofNode.parse({

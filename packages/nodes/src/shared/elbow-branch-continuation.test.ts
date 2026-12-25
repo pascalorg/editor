@@ -26,9 +26,9 @@ function ductElbow(angle = 90): DuctFittingNode {
     name: 'Elbow',
     fittingType: 'elbow',
     shape: 'rect',
-    width: 14,
-    height: 8,
-    diameter: 12,
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
+    diameter: 12 * 0.0254,
     angle,
     system: 'supply',
     position: [4, 2.4, 3],
@@ -44,7 +44,7 @@ function pipeElbow(angle: number): PipeFittingNode {
     metadata: {},
     name: 'Elbow',
     fittingType: 'elbow',
-    diameter: 2,
+    diameter: 2 * 0.0254,
     angle,
     system: 'waste',
     position: [1, 1, 2],
@@ -120,7 +120,7 @@ describe('elbow branch continuation', () => {
       ...ductElbow(),
       fittingType: 'tee',
       branchAngle: 90,
-      diameter2: 12,
+      diameter2: 12 * 0.0254,
     })
     const oldPorts = getDuctFittingPorts(tee)
     const plan = planDuctTeeCrossPromotion(tee)
@@ -141,7 +141,7 @@ describe('elbow branch continuation', () => {
     const tee = PipeFittingNode.parse({
       ...pipeElbow(90),
       fittingType: 'sanitary-tee',
-      diameter2: 2,
+      diameter2: 2 * 0.0254,
     })
     const oldPorts = getPipeFittingPorts(tee)
     const plan = planPipeTeeCrossPromotion(tee)

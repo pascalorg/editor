@@ -38,7 +38,6 @@ import {
 } from '@/components/toolbar-tooltip'
 import {
   activateBuildTool,
-  activateFenceFeaturePlacement,
   activatePostTool,
   activateRoofFeatureTool,
   activateRoofType,
@@ -86,9 +85,8 @@ export function BuildTab() {
   const mode = useEditor((s) => s.mode)
   const isTerraceActive = useTerraceDraft((s) => !!s.host)
   const roofDefaults = useEditor((s) => s.toolDefaults.roof)
-  const fenceDefaults = useEditor((s) => s.toolDefaults.fence)
   const placingFenceFeature =
-    mode === 'build' && activeTool === 'fence' ? fenceDefaults?.featurePlacement : undefined
+    mode === 'build' && (activeTool === 'fence-gate' || activeTool === 'fence-opening')
   const floorplanMode = useFloorplanMode((s) => s.mode)
   const wallVariant = useWallDrawVariant()
   useRegistryVersion()
@@ -104,7 +102,8 @@ export function BuildTab() {
   const pipeContext =
     mode === 'build' &&
     (activeTool === 'pipe-segment' || activeTool === 'pipe-fitting' || activeTool === 'pipe-trap')
-  const fenceContext = !!selectedFence || (mode === 'build' && activeTool === 'fence')
+  const fenceContext =
+    !!selectedFence || (mode === 'build' && activeTool === 'fence') || placingFenceFeature
 
   const isMepItemActive = (item: MepItem) => mode === 'build' && activeTool === item.kind
 
@@ -413,7 +412,7 @@ export function BuildTab() {
               <BuildToolGrid columns={4}>
                 {(['gate', 'opening'] as const).map((kind) => (
                   <BuildToolTile
-                    active={placingFenceFeature === kind}
+                    active={placingFenceFeature && activeTool === `fence-${kind}`}
                     iconSrc={kind === 'gate' ? '/icons/gate.webp' : '/icons/open-passage.webp'}
                     key={kind}
                     label={
@@ -423,7 +422,7 @@ export function BuildTab() {
                     }
                     onClick={() => {
                       triggerSFX('sfx:menu-click')
-                      activateFenceFeaturePlacement(kind)
+                      activateBuildTool(`fence-${kind}`)
                     }}
                     onMouseEnter={() => triggerSFX('sfx:menu-hover')}
                     title={
@@ -452,118 +451,7 @@ export function BuildTab() {
                   />
                 </label>
               )}
-              {!!placingFenceFeature && (
-                <div className="space-y-2 text-xs">
-                  <p>
-                    {i18n._({
-                      id: 'app.buildTab.hoverAFenceToPreviewClick',
-                      message:
-                        'Hover a fence to preview. Click to place. Esc cancels. Leave room between openings.',
-                    })}
-                  </p>
-                  {typeof fenceDefaults?.featurePlacementFeedback === 'string' && (
-                    <p role="status" className="text-amber-400">
-                      {fenceDefaults.featurePlacementFeedback}
-                    </p>
-                  )}
-                  <label className="flex items-center justify-between">
-                    {i18n._({ id: 'app.buildTab.matchFenceStyle', message: 'Match fence style' })}
-                    <input
-                      type="checkbox"
-                      checked={fenceDefaults?.featureMatchStyle !== false}
-                      onChange={(event) =>
-                        useEditor.getState().setToolDefaults('fence', {
-                          ...fenceDefaults,
-                          featureMatchStyle: event.currentTarget.checked,
-                        })
-                      }
-                    />
-                  </label>
-                  {fenceDefaults?.featureMatchStyle === false && placingFenceFeature === 'gate' && (
-                    <label className="flex items-center justify-between">
-                      {i18n._({ id: 'app.buildTab.gateStyle', message: 'Gate style' })}
-                      <select
-                        className="rounded border bg-background p-1"
-                        value={
-                          typeof fenceDefaults?.featureStyle === 'string'
-                            ? fenceDefaults.featureStyle
-                            : 'picket'
-                        }
-                        onChange={(event) =>
-                          useEditor.getState().setToolDefaults('fence', {
-                            ...fenceDefaults,
-                            featureStyle: event.currentTarget.value,
-                          })
-                        }
-                      >
-                        <option value="picket">
-                          {i18n._({ id: 'app.buildTab.picket', message: 'Picket' })}
-                        </option>
-                        <option value="slat">
-                          {i18n._({ id: 'app.buildTab.verticalSlats', message: 'Vertical slats' })}
-                        </option>
-                        <option value="horizontal">
-                          {i18n._({
-                            id: 'app.buildTab.horizontalBoards',
-                            message: 'Horizontal boards',
-                          })}
-                        </option>
-                        <option value="privacy">
-                          {i18n._({ id: 'app.buildTab.solidPrivacy', message: 'Solid privacy' })}
-                        </option>
-                        <option value="rail">
-                          {i18n._({ id: 'app.buildTab.openRails', message: 'Open rails' })}
-                        </option>
-                      </select>
-                    </label>
-                  )}
-                  <label className="flex items-center justify-between">
-                    {i18n._({ id: 'app.buildTab.openingWidthM', message: 'Opening width (m)' })}
-                    <input
-                      className="w-20 rounded border bg-background p-1"
-                      type="number"
-                      min={0.35}
-                      max={12}
-                      step={0.05}
-                      value={
-                        typeof fenceDefaults?.featureWidth === 'number'
-                          ? fenceDefaults.featureWidth
-                          : 1.1
-                      }
-                      onChange={(event) => {
-                        const width = event.currentTarget.valueAsNumber
-                        if (Number.isFinite(width) && width >= 0.35)
-                          useEditor.getState().setToolDefaults('fence', {
-                            ...fenceDefaults,
-                            featureWidth: Math.min(12, width),
-                          })
-                      }}
-                    />
-                  </label>
-                  {placingFenceFeature === 'gate' && (
-                    <label className="flex items-center justify-between">
-                      {i18n._({ id: 'app.buildTab.leaves', message: 'Leaves' })}
-                      <select
-                        className="rounded border bg-background p-1"
-                        value={fenceDefaults?.featureLeafType === 'double' ? 'double' : 'single'}
-                        onChange={(event) =>
-                          useEditor.getState().setToolDefaults('fence', {
-                            ...fenceDefaults,
-                            featureLeafType: event.target.value,
-                          })
-                        }
-                      >
-                        <option value="single">
-                          {i18n._({ id: 'app.buildTab.singleGate', message: 'Single gate' })}
-                        </option>
-                        <option value="double">
-                          {i18n._({ id: 'app.buildTab.doubleGate', message: 'Double gate' })}
-                        </option>
-                      </select>
-                    </label>
-                  )}
-                </div>
-              )}
+              {placingFenceFeature && <ToolOptionsPanel kind={activeTool} />}
               <p className="px-0.5 text-[11px] text-muted-foreground">
                 {i18n._({
                   id: 'app.buildTab.chooseGateOrOpenPassageThen',

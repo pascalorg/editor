@@ -3,6 +3,8 @@ import { useViewer } from '@pascal-app/viewer'
 import { useEffect } from 'react'
 import useEditor, { isBrushMode } from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
+import { isViewVisible } from '../store/view-layout'
+import { dropDraggedQuestion } from './edit-consent'
 import { markGestureCancelled } from './input-marks'
 import type { ActiveInteractionScope, InteractionScope } from './interaction/scope'
 import { usePaintRegionMode } from './paint-region-mode'
@@ -18,6 +20,8 @@ import { usePaintRegionMode } from './paint-region-mode'
 
 export type GestureCancelReason =
   | 'mode'
+  | 'view'
+  | 'blur'
   | 'level'
   | 'selection'
   | 'scope'
@@ -53,6 +57,15 @@ export type GestureSpec = {
   keepSelection?: boolean
   /** The paint region sub-mode is part of the gesture's context (paint gestures only). */
   paintSubMode?: boolean
+  /** The view the gesture's pointer is in: hiding it cancels. */
+  view?: string
+  /**
+   * Nothing is started yet, the gesture only shows what a click would do: undo and redo clear it
+   * and still jump.
+   */
+  hovering?: () => boolean
+  /** It only follows the pointer of another gesture, and is not listed beside that. */
+  drives?: boolean
 }
 
 export type GestureHandle = {
@@ -84,6 +97,7 @@ type Context = {
   paintMode: string
   levelId: string | null
   selection: string
+  viewVisible: boolean
 }
 
 type Entry = {
@@ -96,7 +110,7 @@ type Entry = {
 const live: Entry[] = []
 let stopWatching: (() => void) | null = null
 
-function readContext(): Context {
+function readContext(view?: string): Context {
   const editor = useEditor.getState()
   const selection = useViewer.getState().selection
   return {
@@ -106,6 +120,7 @@ function readContext(): Context {
     paintMode: usePaintRegionMode.getState().mode,
     levelId: selection.levelId ?? null,
     selection: selection.selectedIds.join('|'),
+    viewVisible: !view || isViewVisible(editor, view),
   }
 }
 
@@ -121,7 +136,7 @@ export function scopeMatcher(claimed: ActiveInteractionScope) {
 
 /** Why `entry` must end now, or null while its context holds. */
 function cancelReason(entry: Entry): GestureCancelReason | null {
-  const now = readContext()
+  const now = readContext(entry.spec.view)
   const was = entry.context
   if (
     now.phase !== was.phase ||
@@ -130,6 +145,7 @@ function cancelReason(entry: Entry): GestureCancelReason | null {
     (entry.spec.paintSubMode && now.paintMode !== was.paintMode)
   )
     return 'mode'
+  if (was.viewVisible && !now.viewVisible) return 'view'
   if (now.levelId !== was.levelId) return 'level'
   if (!entry.spec.keepSelection && now.selection !== was.selection) return 'selection'
   if (entry.ownsScope && !entry.ownsScope(useInteractionScope.getState().scope)) return 'scope'
@@ -260,6 +276,7 @@ export function beginGesture(spec: GestureSpec): GestureHandle {
       leave()
       // Telemetry must not time the release of a reverted gesture as an edit.
       markGestureCancelled()
+      dropDraggedQuestion()
       try {
         spec.onCancel(reason)
       } finally {
@@ -267,17 +284,20 @@ export function beginGesture(spec: GestureSpec): GestureHandle {
       }
     },
   }
-  const entry: Entry = { spec, handle, context: readContext(), ownsScope }
+  const entry: Entry = { spec, handle, context: readContext(spec.view), ownsScope }
   live.push(entry)
   watch()
   return handle
 }
 
-/** Cancels every live gesture. Returns whether any was live. */
+/** Cancels every live gesture. Returns whether any had started more than a hover. */
 export function cancelGestures(reason: GestureCancelReason): boolean {
-  if (!live.length) return false
-  for (const entry of [...live]) entry.handle.cancel(reason)
-  return true
+  let held = false
+  for (const entry of [...live]) {
+    held ||= !entry.spec.hovering?.()
+    entry.handle.cancel(reason)
+  }
+  return held
 }
 
 export function hasLiveGestures(): boolean {
@@ -286,7 +306,7 @@ export function hasLiveGestures(): boolean {
 
 /** The kinds of the live gestures, oldest first (tests, diagnostics). */
 export function liveGestureKinds(): string[] {
-  return live.map((entry) => entry.spec.kind)
+  return live.flatMap(({ spec }) => (spec.drives ? [] : [spec.kind]))
 }
 
 /** Mounted once by the editor: its unmount cancels whatever is still live. */

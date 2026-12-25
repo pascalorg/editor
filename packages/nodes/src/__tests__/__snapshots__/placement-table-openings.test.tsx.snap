@@ -1,0 +1,395 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`fence-gate: placed, moved and duplicated 1`] = `
+"
+ground (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+slab (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+slab edge (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+by the wall (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+wall front (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+wall back (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+wall end (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+wall top (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+curved wall (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+ceiling (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+roof slope (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+roof eave (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+gutter (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+fence (3d plain): ok +fence-gate{center:3,parentId:fence,swing:inward}
+fence (3d Alt lines, 2d Alt lines): ok +fence-gate{center:3.13}
+fence (3d R, 2d R): ok +fence-gate{swing:outward}
+fence (2d plain): ok +fence-gate
+fence end (3d plain Alt, 2d plain Alt): no: Move farther from the fence end or reduce the opening width.
+block top (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+item top (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+item side (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+curtain wall (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+railing (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+under a sloped wall top (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+curved fence outside (3d plain, 2d plain): ok +fence-gate{center:4.5,parentId:fence_arc,swing:outward}
+curved fence outside (3d Alt lines, 2d Alt lines): ok +fence-gate{center:4.294,parentId:fence_arc,swing:outward}
+curved fence outside (3d R, 2d R): ok +fence-gate{center:4.5,parentId:fence_arc}
+curved fence inside (3d plain, 2d plain): ok +fence-gate{center:4.5,parentId:fence_arc}
+curved fence inside (3d Alt lines, 2d Alt lines): ok +fence-gate{center:4.295,parentId:fence_arc}
+curved fence inside (3d R, 2d R): ok +fence-gate{center:4.5,parentId:fence_arc,swing:outward}
+beside a window (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+beside a gate (3d plain lines R, 2d plain lines R): no: That spot overlaps another gate or passage. Choose a clear section.
+beside a gate (3d Alt, 2d Alt): ok +fence-gate{center:4.93,parentId:fence_busy}
+shelf board (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+shelf front (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+countertop (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+gable (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+dormer front (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+moved to fence (3d plain, 2d plain): ok
+moved to fence (3d Alt, 2d Alt): ok placed{center:3.13}
+duplicated to fence (3d plain, 2d plain): no: That spot overlaps another gate or passage. Choose a clear section.
+moved to curved fence outside (3d plain, 2d plain): ok placed{center:4.5,parentId:fence_arc,swing:outward}
+moved to curved fence outside (3d Alt, 2d Alt): ok placed{center:4.294,parentId:fence_arc,swing:outward}
+duplicated to curved fence outside (3d plain, 2d plain): ok +fence-gate{center:4.5,parentId:fence_arc,swing:outward}
+moved to curved fence inside (3d plain, 2d plain): ok placed{center:4.5,parentId:fence_arc}
+moved to curved fence inside (3d Alt, 2d Alt): ok placed{center:4.295,parentId:fence_arc}
+duplicated to curved fence inside (3d plain, 2d plain): ok +fence-gate{center:4.5,parentId:fence_arc}
+moved to beside a gate (3d plain, 2d plain): no: That spot overlaps another gate or passage. Choose a clear section.
+moved to beside a gate (3d Alt, 2d Alt): ok placed{center:4.93,parentId:fence_busy}
+duplicated to beside a gate (3d plain, 2d plain): no: That spot overlaps another gate or passage. Choose a clear section.
+moved to ground (3d plain Alt): no: This can’t be placed on this surface.
+moved to ground (2d plain Alt): no: Move farther from the fence end or reduce the opening width.
+duplicated to ground (3d plain): no: This can’t be placed on this surface.
+duplicated to ground (2d plain): no: Move farther from the fence end or reduce the opening width.
+"
+`;
+
+exports[`fence-opening: placed, moved and duplicated 1`] = `
+"
+ground (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+slab (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+slab edge (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+by the wall (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+wall front (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+wall back (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+wall end (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+wall top (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+curved wall (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+ceiling (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+roof slope (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+roof eave (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+gutter (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+fence (3d plain): ok +fence-opening{center:3,parentId:fence}
+fence (3d Alt lines, 2d Alt lines): ok +fence-opening{center:3.13}
+fence (3d R, 2d plain R): ok +fence-opening
+fence end (3d plain Alt, 2d plain Alt): no: Move farther from the fence end or reduce the opening width.
+block top (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+item top (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+item side (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+curtain wall (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+railing (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+under a sloped wall top (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+curved fence outside (3d plain R, 2d plain R): ok +fence-opening{center:4.5,parentId:fence_arc}
+curved fence outside (3d Alt lines, 2d Alt lines): ok +fence-opening{center:4.294,parentId:fence_arc}
+curved fence inside (3d plain R, 2d plain R): ok +fence-opening{center:4.5,parentId:fence_arc}
+curved fence inside (3d Alt lines, 2d Alt lines): ok +fence-opening{center:4.295,parentId:fence_arc}
+beside a window (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+beside a gate (3d plain lines R, 2d plain lines R): no: That spot overlaps another gate or passage. Choose a clear section.
+beside a gate (3d Alt, 2d Alt): ok +fence-opening{center:4.93,parentId:fence_busy}
+shelf board (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+shelf front (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+countertop (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+gable (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+dormer front (3d plain Alt, 2d plain Alt): no: This can’t be placed on this surface.
+moved to fence (3d plain, 2d plain): ok
+moved to fence (3d Alt, 2d Alt): ok placed{center:3.13}
+duplicated to fence (3d plain, 2d plain): no: That spot overlaps another gate or passage. Choose a clear section.
+moved to curved fence outside (3d plain, 2d plain): ok placed{center:4.5,parentId:fence_arc}
+moved to curved fence outside (3d Alt, 2d Alt): ok placed{center:4.294,parentId:fence_arc}
+duplicated to curved fence outside (3d plain, 2d plain): ok +fence-opening{center:4.5,parentId:fence_arc}
+moved to curved fence inside (3d plain, 2d plain): ok placed{center:4.5,parentId:fence_arc}
+moved to curved fence inside (3d Alt, 2d Alt): ok placed{center:4.295,parentId:fence_arc}
+duplicated to curved fence inside (3d plain, 2d plain): ok +fence-opening{center:4.5,parentId:fence_arc}
+moved to beside a gate (3d plain, 2d plain): no: That spot overlaps another gate or passage. Choose a clear section.
+moved to beside a gate (3d Alt, 2d Alt): ok placed{center:4.93,parentId:fence_busy}
+duplicated to beside a gate (3d plain, 2d plain): no: That spot overlaps another gate or passage. Choose a clear section.
+moved to ground (3d plain Alt): no: This can’t be placed on this surface.
+moved to ground (2d plain Alt): no: Move farther from the fence end or reduce the opening width.
+duplicated to ground (3d plain): no: This can’t be placed on this surface.
+duplicated to ground (2d plain): no: Move farther from the fence end or reduce the opening width.
+"
+`;
+
+exports[`door: placed, moved and duplicated 1`] = `
+"
+ground (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+slab (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+slab edge (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+by the wall (3d plain): ok +door{containedIn:level,hostedBy:{hostId:wall,surfaceId:a,cutMode:through},parentId:wall,position:[3,1.05,0],side:front,wallId:wall}
+by the wall (3d Alt lines, 2d Alt lines): ok +door{position:[3.13,1.05,0]}
+by the wall (3d R, 2d R): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},rotation:[0,3.142,0],side:back,swingDirection:outward}
+by the wall (2d plain): ok +door
+wall front (3d plain, 2d plain): ok +door
+wall front (3d Alt lines, 2d Alt lines): ok +door{position:[3.13,1.05,0]}
+wall front (3d R, 2d R): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},rotation:[0,3.142,0],side:back,swingDirection:outward}
+wall back (3d plain, 2d plain): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},rotation:[0,3.142,0],side:back}
+wall back (3d Alt lines, 2d Alt lines): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,1.05,0],rotation:[0,3.142,0],side:back}
+wall back (3d R, 2d R): ok +door{swingDirection:outward}
+wall end (3d plain lines, 2d plain lines): ok +door{position:[5.55,1.05,0]}
+wall end (3d Alt, 2d Alt): no: There isn’t room for this here.
+wall end (3d R, 2d R): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.55,1.05,0],rotation:[0,3.142,0],side:back,swingDirection:outward}
+wall top (3d plain Alt): no: Point at a wall to place this.
+wall top (2d plain): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},rotation:[0,3.142,0],side:back}
+wall top (2d Alt lines): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,1.05,0],rotation:[0,3.142,0],side:back}
+wall top (2d R): ok +door{swingDirection:outward}
+curved wall (3d plain Alt, 2d plain Alt): no: Curved walls take no doors or windows. Point at a straight wall.
+ceiling (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+roof slope (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+roof eave (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+gutter (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+fence (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+fence end (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+block top (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+item top (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+item side (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+curtain wall (3d plain, 2d plain): ok +door{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,wallId:wall_glass}
+curtain wall (3d Alt lines, 2d Alt lines): ok +door{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3.13,1.05,0],wallId:wall_glass}
+curtain wall (3d R, 2d R): ok +door{hostedBy:{hostId:wall_glass,surfaceId:b,cutMode:through},parentId:wall_glass,rotation:[0,3.142,0],side:back,swingDirection:outward,wallId:wall_glass}
+railing (3d plain, 2d plain): ok +door{casingFaceA:false,casingFaceB:false,height:1.1,hostedBy:{hostId:wall_guard,surfaceId:a,cutMode:through},openingKind:opening,parentId:wall_guard,position:[3,0.55,0],threshold:false,wallId:wall_guard}
+railing (3d Alt lines, 2d Alt lines): ok +door{casingFaceA:false,casingFaceB:false,height:1.1,hostedBy:{hostId:wall_guard,surfaceId:a,cutMode:through},openingKind:opening,parentId:wall_guard,position:[3.13,0.55,0],threshold:false,wallId:wall_guard}
+railing (3d R, 2d R): ok +door{casingFaceA:false,casingFaceB:false,height:1.1,hostedBy:{hostId:wall_guard,surfaceId:b,cutMode:through},openingKind:opening,parentId:wall_guard,position:[3,0.55,0],rotation:[0,3.142,0],side:back,swingDirection:outward,threshold:false,wallId:wall_guard}
+under a sloped wall top (3d plain, 2d plain): ok +door{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5,1.05,0],wallId:wall_sloped}
+under a sloped wall top (3d Alt lines, 2d Alt lines): ok +door{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5.13,1.05,0],wallId:wall_sloped}
+under a sloped wall top (3d R, 2d R): ok +door{hostedBy:{hostId:wall_sloped,surfaceId:b,cutMode:through},parentId:wall_sloped,position:[5,1.05,0],rotation:[0,3.142,0],side:back,swingDirection:outward,wallId:wall_sloped}
+curved fence outside (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+curved fence inside (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+beside a window (3d plain lines R, 2d plain lines R): no: There isn’t room for this here.
+beside a window (3d Alt, 2d Alt): ok +door{hostedBy:{hostId:wall_busy,surfaceId:a,cutMode:through},parentId:wall_busy,position:[3.03,1.05,0],wallId:wall_busy}
+beside a gate (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+shelf board (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+shelf front (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+countertop (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+gable (3d plain): ok +door{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,roofFace:right,roofSegmentId:rseg,wallId:unset}
+gable (3d Alt lines): ok +door{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[2.92,1.05,0],roofFace:right,roofSegmentId:rseg,wallId:unset}
+gable (3d R): ok +door{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,roofFace:right,roofSegmentId:rseg,rotation:[0,3.142,0],side:back,swingDirection:outward,wallId:unset}
+gable (2d plain Alt lines R): no: Point at a wall to place this.
+dormer front (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+moved to by the wall (3d plain, 2d plain): ok
+moved to by the wall (3d Alt, 2d Alt): ok placed{position:[3.13,1.05,0]}
+duplicated to by the wall (3d plain, 2d plain): no: There isn’t room for this here.
+moved to wall front (3d plain, 2d plain): ok
+moved to wall front (3d Alt, 2d Alt): ok placed{position:[3.13,1.05,0]}
+duplicated to wall front (3d plain, 2d plain): no: There isn’t room for this here.
+moved to wall back (3d plain, 2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},rotation:[0,3.142,0],side:back}
+moved to wall back (3d Alt, 2d Alt): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,1.05,0],rotation:[0,3.142,0],side:back}
+duplicated to wall back (3d plain, 2d plain): no: There isn’t room for this here.
+moved to wall end (3d plain, 2d plain): ok placed{position:[5.55,1.05,0]}
+moved to wall end (3d Alt, 2d Alt): no: There isn’t room for this here.
+duplicated to wall end (3d plain, 2d plain): ok +door{position:[5.55,1.05,0]}
+moved to wall top (3d plain Alt): no: Point at a wall to place this.
+moved to wall top (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},rotation:[0,3.142,0],side:back}
+moved to wall top (2d Alt): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,1.05,0],rotation:[0,3.142,0],side:back}
+duplicated to wall top (3d plain): no: Point at a wall to place this.
+duplicated to wall top (2d plain): no: There isn’t room for this here.
+moved to curtain wall (3d plain, 2d plain): ok placed{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,wallId:wall_glass}
+moved to curtain wall (3d Alt, 2d Alt): ok placed{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3.13,1.05,0],wallId:wall_glass}
+duplicated to curtain wall (3d plain, 2d plain): ok +door{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,wallId:wall_glass}
+moved to railing (3d plain, 2d plain): ok placed{casingFaceA:false,casingFaceB:false,height:1.1,hostedBy:{hostId:wall_guard,surfaceId:a,cutMode:through},openingKind:opening,parentId:wall_guard,position:[3,0.55,0],threshold:false,wallId:wall_guard}
+moved to railing (3d Alt, 2d Alt): ok placed{casingFaceA:false,casingFaceB:false,height:1.1,hostedBy:{hostId:wall_guard,surfaceId:a,cutMode:through},openingKind:opening,parentId:wall_guard,position:[3.13,0.55,0],threshold:false,wallId:wall_guard}
+duplicated to railing (3d plain, 2d plain): ok +door{casingFaceA:false,casingFaceB:false,height:1.1,hostedBy:{hostId:wall_guard,surfaceId:a,cutMode:through},openingKind:opening,parentId:wall_guard,position:[3,0.55,0],threshold:false,wallId:wall_guard}
+moved to under a sloped wall top (3d plain, 2d plain): ok placed{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5,1.05,0],wallId:wall_sloped}
+moved to under a sloped wall top (3d Alt, 2d Alt): ok placed{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5.13,1.05,0],wallId:wall_sloped}
+duplicated to under a sloped wall top (3d plain, 2d plain): ok +door{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5,1.05,0],wallId:wall_sloped}
+moved to beside a window (3d plain, 2d plain): no: There isn’t room for this here.
+moved to beside a window (3d Alt, 2d Alt): ok placed{hostedBy:{hostId:wall_busy,surfaceId:a,cutMode:through},parentId:wall_busy,position:[3.03,1.05,0],wallId:wall_busy}
+duplicated to beside a window (3d plain, 2d plain): no: There isn’t room for this here.
+moved to gable (3d plain): ok placed{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,roofFace:right,roofSegmentId:rseg,wallId:unset}
+moved to gable (3d Alt): ok placed{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[2.92,1.05,0],roofFace:right,roofSegmentId:rseg,wallId:unset}
+moved to gable (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.55,1.05,0],rotation:[0,3.142,0],side:back}
+moved to gable (2d Alt): no: There isn’t room for this here.
+duplicated to gable (3d plain): ok +door{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,roofFace:right,roofSegmentId:rseg,wallId:unset}
+duplicated to gable (2d plain): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.55,1.05,0],rotation:[0,3.142,0],side:back}
+moved to ground (3d plain Alt): no: Point at a wall to place this.
+moved to ground (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[0.45,1.05,0],rotation:[0,3.142,0],side:back}
+moved to ground (2d Alt): no: There isn’t room for this here.
+duplicated to ground (3d plain): no: Point at a wall to place this.
+duplicated to ground (2d plain): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[0.45,1.05,0],rotation:[0,3.142,0],side:back}
+"
+`;
+
+exports[`window: placed, moved and duplicated 1`] = `
+"
+ground (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+slab (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+slab edge (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+by the wall (3d plain): ok +window{containedIn:level,hostedBy:{hostId:wall,surfaceId:a,cutMode:through},parentId:wall,position:[3,0.75,0],side:front,wallId:wall}
+by the wall (3d Alt): ok +window{position:[3.13,0,0]}
+by the wall (3d lines): ok +window{position:[3.13,0.75,0]}
+by the wall (3d R): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},rotation:[0,3.142,0],side:back}
+by the wall (2d plain): ok +window{position:[3,1.25,0]}
+by the wall (2d Alt lines): ok +window{position:[3.13,1.25,0]}
+by the wall (2d R): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3,1.25,0],rotation:[0,3.142,0],side:back}
+wall front (3d plain, 2d plain): ok +window{position:[3,1.25,0]}
+wall front (3d Alt lines): ok +window{position:[3.13,1.31,0]}
+wall front (3d R, 2d R): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3,1.25,0],rotation:[0,3.142,0],side:back}
+wall front (2d Alt lines): ok +window{position:[3.13,1.25,0]}
+wall back (3d plain, 2d plain): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3,1.25,0],rotation:[0,3.142,0],side:back}
+wall back (3d Alt lines): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,1.31,0],rotation:[0,3.142,0],side:back}
+wall back (3d R, 2d R): ok +window{position:[3,1.25,0]}
+wall back (2d Alt lines): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,1.25,0],rotation:[0,3.142,0],side:back}
+wall end (3d plain, 2d plain lines): ok +window{position:[5.25,1.25,0]}
+wall end (3d Alt, 2d Alt): no: There isn’t room for this here.
+wall end (3d lines): ok +window{position:[5.25,1.31,0]}
+wall end (3d R, 2d R): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.25,1.25,0],rotation:[0,3.142,0],side:back}
+wall top (3d plain Alt): no: Point at a wall to place this.
+wall top (2d plain): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3,1.25,0],rotation:[0,3.142,0],side:back}
+wall top (2d Alt lines): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,1.25,0],rotation:[0,3.142,0],side:back}
+wall top (2d R): ok +window{position:[3,1.25,0]}
+curved wall (3d plain Alt, 2d plain Alt): no: Curved walls take no doors or windows. Point at a straight wall.
+ceiling (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+roof slope (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+roof eave (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+gutter (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+fence (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+fence end (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+block top (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+item top (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+item side (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+curtain wall (3d plain, 2d plain): ok +window{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3,1.25,0],wallId:wall_glass}
+curtain wall (3d Alt lines): ok +window{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3.13,1.31,0],wallId:wall_glass}
+curtain wall (3d R, 2d R): ok +window{hostedBy:{hostId:wall_glass,surfaceId:b,cutMode:through},parentId:wall_glass,position:[3,1.25,0],rotation:[0,3.142,0],side:back,wallId:wall_glass}
+curtain wall (2d Alt lines): ok +window{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3.13,1.25,0],wallId:wall_glass}
+railing (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+under a sloped wall top (3d plain): ok +window{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5,2.658,0],wallId:wall_sloped}
+under a sloped wall top (3d Alt): ok +window{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5.13,3.31,0],wallId:wall_sloped}
+under a sloped wall top (3d lines): ok +window{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5.13,2.68,0],wallId:wall_sloped}
+under a sloped wall top (3d R): ok +window{hostedBy:{hostId:wall_sloped,surfaceId:b,cutMode:through},parentId:wall_sloped,position:[5,2.658,0],rotation:[0,3.142,0],side:back,wallId:wall_sloped}
+under a sloped wall top (2d plain): ok +window{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5,1.25,0],wallId:wall_sloped}
+under a sloped wall top (2d Alt lines): ok +window{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5.13,1.25,0],wallId:wall_sloped}
+under a sloped wall top (2d R): ok +window{hostedBy:{hostId:wall_sloped,surfaceId:b,cutMode:through},parentId:wall_sloped,position:[5,1.25,0],rotation:[0,3.142,0],side:back,wallId:wall_sloped}
+curved fence outside (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+curved fence inside (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+beside a window (3d plain lines R, 2d plain lines R): no: There isn’t room for this here.
+beside a window (3d Alt): ok +window{hostedBy:{hostId:wall_busy,surfaceId:a,cutMode:through},parentId:wall_busy,position:[3.03,1.31,0],wallId:wall_busy}
+beside a window (2d Alt): ok +window{hostedBy:{hostId:wall_busy,surfaceId:a,cutMode:through},parentId:wall_busy,position:[3.03,1.25,0],wallId:wall_busy}
+beside a gate (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+shelf board (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+shelf front (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+countertop (3d plain Alt, 2d plain Alt): no: Point at a wall to place this.
+gable (3d plain): ok +window{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[3.075,3.535,0],roofFace:right,roofSegmentId:rseg,wallId:unset}
+gable (3d Alt): ok +window{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[2.92,3.61,0],roofFace:right,roofSegmentId:rseg,wallId:unset}
+gable (3d lines): ok +window{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[2.96,3.497,0],roofFace:right,roofSegmentId:rseg,wallId:unset}
+gable (3d R): ok +window{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[3.075,3.535,0],roofFace:right,roofSegmentId:rseg,rotation:[0,3.142,0],side:back,wallId:unset}
+gable (2d plain Alt lines R): no: Point at a wall to place this.
+dormer front (3d plain lines R): no: There isn’t room for this here.
+dormer front (3d Alt): ok +window{dormerFace:front,dormerId:dormer,hostedBy:{hostId:dormer,surfaceId:front,cutMode:through},parentId:dormer,position:[0.13,0.444,0],wallId:unset}
+dormer front (2d plain Alt lines R): no: Point at a wall to place this.
+moved to by the wall (3d plain, 2d plain): ok
+moved to by the wall (3d Alt): ok placed{position:[3.13,0,0]}
+moved to by the wall (2d Alt): ok placed{position:[3.13,0.75,0]}
+duplicated to by the wall (3d plain, 2d plain): no: There isn’t room for this here.
+moved to wall front (3d plain): ok placed{position:[3,1.25,0]}
+moved to wall front (3d Alt): ok placed{position:[3.13,1.31,0]}
+moved to wall front (2d plain): ok
+moved to wall front (2d Alt): ok placed{position:[3.13,0.75,0]}
+duplicated to wall front (3d plain, 2d plain): no: There isn’t room for this here.
+moved to wall back (3d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3,1.25,0],rotation:[0,3.142,0],side:back}
+moved to wall back (3d Alt): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,1.31,0],rotation:[0,3.142,0],side:back}
+moved to wall back (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},rotation:[0,3.142,0],side:back}
+moved to wall back (2d Alt): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,0.75,0],rotation:[0,3.142,0],side:back}
+duplicated to wall back (3d plain, 2d plain): no: There isn’t room for this here.
+moved to wall end (3d plain): ok placed{position:[5.25,1.25,0]}
+moved to wall end (3d Alt, 2d Alt): no: There isn’t room for this here.
+moved to wall end (2d plain): ok placed{position:[5.25,0.75,0]}
+duplicated to wall end (3d plain): ok +window{position:[5.25,1.25,0]}
+duplicated to wall end (2d plain): ok +window{position:[5.25,0.75,0]}
+moved to wall top (3d plain Alt): no: Point at a wall to place this.
+moved to wall top (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},rotation:[0,3.142,0],side:back}
+moved to wall top (2d Alt): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[3.13,0.75,0],rotation:[0,3.142,0],side:back}
+duplicated to wall top (3d plain): no: Point at a wall to place this.
+duplicated to wall top (2d plain): no: There isn’t room for this here.
+moved to curtain wall (3d plain): ok placed{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3,1.25,0],wallId:wall_glass}
+moved to curtain wall (3d Alt): ok placed{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3.13,1.31,0],wallId:wall_glass}
+moved to curtain wall (2d plain): ok placed{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3,0.8,0],wallId:wall_glass}
+moved to curtain wall (2d Alt): ok placed{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3.13,0.75,0],wallId:wall_glass}
+duplicated to curtain wall (3d plain): ok +window{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3,1.25,0],wallId:wall_glass}
+duplicated to curtain wall (2d plain): ok +window{hostedBy:{hostId:wall_glass,surfaceId:a,cutMode:through},parentId:wall_glass,position:[3,0.8,0],wallId:wall_glass}
+moved to under a sloped wall top (3d plain): ok placed{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5,2.658,0],wallId:wall_sloped}
+moved to under a sloped wall top (3d Alt): ok placed{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5.13,3.31,0],wallId:wall_sloped}
+moved to under a sloped wall top (2d plain): ok placed{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5,0.75,0],wallId:wall_sloped}
+moved to under a sloped wall top (2d Alt): ok placed{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5.13,0.75,0],wallId:wall_sloped}
+duplicated to under a sloped wall top (3d plain): ok +window{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5,2.658,0],wallId:wall_sloped}
+duplicated to under a sloped wall top (2d plain): ok +window{hostedBy:{hostId:wall_sloped,surfaceId:a,cutMode:through},parentId:wall_sloped,position:[5,0.75,0],wallId:wall_sloped}
+moved to beside a window (3d plain, 2d plain): no: There isn’t room for this here.
+moved to beside a window (3d Alt): ok placed{hostedBy:{hostId:wall_busy,surfaceId:a,cutMode:through},parentId:wall_busy,position:[3.03,1.31,0],wallId:wall_busy}
+moved to beside a window (2d Alt): ok placed{hostedBy:{hostId:wall_busy,surfaceId:a,cutMode:through},parentId:wall_busy,position:[3.03,0.75,0],wallId:wall_busy}
+duplicated to beside a window (3d plain, 2d plain): no: There isn’t room for this here.
+moved to gable (3d plain): ok placed{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[3.075,3.535,0],roofFace:right,roofSegmentId:rseg,wallId:unset}
+moved to gable (3d Alt): ok placed{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[2.92,3.61,0],roofFace:right,roofSegmentId:rseg,wallId:unset}
+moved to gable (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.25,0.75,0],rotation:[0,3.142,0],side:back}
+moved to gable (2d Alt): no: There isn’t room for this here.
+duplicated to gable (3d plain): ok +window{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[3.075,3.535,0],roofFace:right,roofSegmentId:rseg,wallId:unset}
+duplicated to gable (2d plain): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.25,0.75,0],rotation:[0,3.142,0],side:back}
+moved to dormer front (3d plain Alt, 2d Alt): no: There isn’t room for this here.
+moved to dormer front (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.25,0.75,0],rotation:[0,3.142,0],side:back}
+duplicated to dormer front (3d plain): no: There isn’t room for this here.
+duplicated to dormer front (2d plain): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.25,0.75,0],rotation:[0,3.142,0],side:back}
+moved to ground (3d plain Alt): no: Point at a wall to place this.
+moved to ground (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[0.75,0.75,0],rotation:[0,3.142,0],side:back}
+moved to ground (2d Alt): no: There isn’t room for this here.
+duplicated to ground (3d plain): no: Point at a wall to place this.
+duplicated to ground (2d plain): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[0.75,0.75,0],rotation:[0,3.142,0],side:back}
+"
+`;
+
+exports[`skylight: placed, moved and duplicated 1`] = `
+"
+ground (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+slab (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+slab edge (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+by the wall (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+wall front (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+wall back (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+wall end (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+wall top (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+curved wall (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+ceiling (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+roof slope (3d plain): ok +skylight{containedIn:level,hostedBy:{hostId:rseg,surfaceId:slope:front,cutMode:through},parentId:rseg,position:[1,3.982,1.299],roofSegmentId:rseg,surfaceBinding:{target:rseg,feature:slope:front,u:1,v:1.299,offset:0,pose:normal}}
+roof slope (3d Alt lines, 2d Alt lines): ok +skylight{position:[1.13,4.033,1.21],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:1.21,offset:0,pose:normal}}
+roof slope (3d R, 2d plain R): ok +skylight
+roof eave (3d plain R, 2d plain R): ok +skylight{position:[1,2.982,3.031],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0,pose:normal}}
+roof eave (3d Alt lines, 2d Alt lines): ok +skylight{position:[1.13,3.058,2.9],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:2.9,offset:0,pose:normal}}
+gutter (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+fence (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+fence end (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+block top (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+item top (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+item side (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+curtain wall (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+railing (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+under a sloped wall top (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+curved fence outside (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+curved fence inside (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+beside a window (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+beside a gate (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+shelf board (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+shelf front (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+countertop (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+gable (3d plain R, 2d plain R): ok +skylight{position:[4,4.732,0],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0,pose:normal}}
+gable (3d Alt lines, 2d Alt lines): ok +skylight{position:[4,4.657,0.13],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0.13,offset:0,pose:normal}}
+dormer front (3d plain Alt): no: Point at a roof slope to place this.
+dormer front (2d plain R): ok +skylight{position:[-2.5,3.482,2.165],surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0,pose:normal}}
+dormer front (2d Alt lines): ok +skylight{position:[-2.37,3.419,2.275],surfaceBinding:{target:rseg,feature:slope:front,u:-2.37,v:2.275,offset:0,pose:normal}}
+moved to roof slope (3d plain, 2d plain): ok
+moved to roof slope (3d Alt, 2d Alt): ok placed{position:[1.13,4.033,1.21],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:1.21,offset:0,pose:normal}}
+duplicated to roof slope (3d plain, 2d plain): ok +skylight{position:[1,4.415,1.549],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:1.299,offset:0.5,pose:normal}}
+moved to roof eave (3d plain, 2d plain): ok placed{position:[1,2.982,3.031],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0,pose:normal}}
+moved to roof eave (3d Alt, 2d Alt): ok placed{position:[1.13,3.058,2.9],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:2.9,offset:0,pose:normal}}
+duplicated to roof eave (3d plain, 2d plain): ok +skylight{position:[1,3.415,3.281],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0.5,pose:normal}}
+moved to gable (3d plain, 2d plain): ok placed{position:[4,4.732,0],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0,pose:normal}}
+moved to gable (3d Alt, 2d Alt): ok placed{position:[4,4.657,0.13],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0.13,offset:0,pose:normal}}
+duplicated to gable (3d plain, 2d plain): ok +skylight{position:[4,5.165,0.25],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0.5,pose:normal}}
+moved to dormer front (3d plain Alt): no: Point at a roof slope to place this.
+moved to dormer front (2d plain): ok placed{position:[-2.5,3.482,2.165],surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0,pose:normal}}
+moved to dormer front (2d Alt): ok placed{position:[-2.37,3.419,2.275],surfaceBinding:{target:rseg,feature:slope:front,u:-2.37,v:2.275,offset:0,pose:normal}}
+duplicated to dormer front (3d plain): no: Point at a roof slope to place this.
+duplicated to dormer front (2d plain): ok +skylight{position:[-2.5,3.915,2.415],surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0.5,pose:normal}}
+moved to ground (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
+duplicated to ground (3d plain, 2d plain): no: Point at a roof slope to place this.
+"
+`;

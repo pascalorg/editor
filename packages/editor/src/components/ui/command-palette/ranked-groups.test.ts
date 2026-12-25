@@ -1,5 +1,9 @@
-import { describe, expect, test } from 'bun:test'
-import { rankedGroups } from '.'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { useScene } from '@pascal-app/core'
+import { createElement, Fragment } from 'react'
+import { renderToString } from 'react-dom/server'
+import { CommandPalette, rankedGroups } from '.'
+import { EditorCommands } from './editor-commands'
 
 const action = (group: string, label: string, keywords?: string[]) => ({
   id: label,
@@ -28,4 +32,22 @@ describe('command palette groups', () => {
   test('with no search the groups keep the order they were registered in', () => {
     expect(order('')).toEqual(['Generate', 'Viewer Controls', 'View', 'Export & Share'])
   })
+})
+
+test('the closed command palette lists levels and units without scanning the scene', () => {
+  const scene = useScene.getInitialState().nodes
+  const values = spyOn(Object, 'values')
+  try {
+    renderToString(
+      createElement(
+        Fragment,
+        null,
+        createElement(CommandPalette, {}),
+        createElement(EditorCommands),
+      ),
+    )
+    expect(values.mock.calls.filter(([record]) => record === scene)).toHaveLength(0)
+  } finally {
+    values.mockRestore()
+  }
 })

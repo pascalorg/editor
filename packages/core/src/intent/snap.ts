@@ -1,11 +1,12 @@
 import { resolveParamBounds, resolveParamHost } from '../registry/param-bounds'
 import { nodeRegistry } from '../registry/registry'
 import type { IntentTopConfig } from '../registry/types'
-import { isElementNode } from '../schema/element-classes'
+import { isElementNode, isGeneralElement } from '../schema/element-classes'
 import type { Binding, PlanBinding } from '../schema/intent'
 import type { StructuralGridNode } from '../schema/nodes/structural-grid'
 import type { AnyNode } from '../schema/types'
 import { getLevelElevations, getStoredLevelHeight } from '../services/storey'
+import { TUNING } from '../tuning'
 import {
   type AxisDatum,
   axisAlong,
@@ -19,8 +20,6 @@ import { heightParameter, type IntentGet } from './derived'
 import { elementParamSchema } from './parameters'
 import { ancestorOfKind, wouldCycle } from './resolver'
 
-export const INTENT_PLAN_SNAP_DISTANCE_M = 0.25
-export const INTENT_TOP_SNAP_DISTANCE_M = 0.12
 export const DEFAULT_INTENT_HEIGHT_MIN_M = 0.1
 export const DEFAULT_INTENT_HEIGHT_MAX_M = 1000
 
@@ -299,7 +298,7 @@ export function resolvePlanBindingSnap({
   nodes,
   point,
   levelId,
-  threshold = INTENT_PLAN_SNAP_DISTANCE_M,
+  threshold = TUNING.line.intentAxis,
 }: {
   node: AnyNode
   nodes: Readonly<Record<string, AnyNode | undefined>>
@@ -448,7 +447,7 @@ export function resolvePlanBindingSnap({
 
 /** Returns the normalized `intent.top` config for a registered node kind, or null if unsupported. */
 export function getIntentTopConfig(node: AnyNode): IntentTopConfig<AnyNode> | null {
-  const top = nodeRegistry.get(node.type)?.intent?.top
+  const top = nodeRegistry.forNode(node)?.intent?.top
   if (!top) return null
   return top === true ? {} : (top as IntentTopConfig<AnyNode>)
 }
@@ -496,7 +495,7 @@ export function getNodeIntentHeightFieldKey(
 ): string | undefined {
   const topConfig = getIntentTopConfig(node)
   if (topConfig?.heightFieldKey) return topConfig.heightFieldKey
-  if (isElementNode(node)) return heightParameter(node, readerFromRecord(nodes))
+  if (isGeneralElement(node)) return heightParameter(node, readerFromRecord(nodes))
   return 'height'
 }
 
@@ -507,7 +506,7 @@ export function getNodeIntentCurrentHeight(
 ): number {
   const topConfig = getIntentTopConfig(node)
   if (topConfig?.currentHeight) return topConfig.currentHeight(node, nodes)
-  if (isElementNode(node)) {
+  if (isGeneralElement(node)) {
     const get = readerFromRecord(nodes)
     const key = heightParameter(node, get)
     if (key) {
@@ -543,7 +542,7 @@ export function getNodeIntentHeightRange(
   if (topConfig?.heightRange) {
     return topConfig.heightRange(node, nodes)
   }
-  if (isElementNode(node)) {
+  if (isGeneralElement(node)) {
     const get = readerFromRecord(nodes)
     const type = node.typeId ? get(node.typeId) : undefined
     const definition = type?.type === 'element-type' ? type : undefined
@@ -555,7 +554,7 @@ export function getNodeIntentHeightRange(
       max: spec?.max ?? DEFAULT_INTENT_HEIGHT_MAX_M,
     }
   }
-  const def = nodeRegistry.get(node.type)
+  const def = nodeRegistry.forNode(node)
   const fieldKey = topConfig?.heightFieldKey ?? 'height'
   const field = def?.parametrics?.groups
     .flatMap((group) => group.fields)
@@ -579,7 +578,7 @@ export function resolveTopBindingSnap({
   nodes,
   proposedHeight,
   baseElevation = 0,
-  threshold = INTENT_TOP_SNAP_DISTANCE_M,
+  threshold = TUNING.line.intentTop,
   minHeight,
 }: {
   node: AnyNode
@@ -640,7 +639,7 @@ export function buildNodeIntentHeightPatch(
 ): Partial<AnyNode> {
   const topConfig = getIntentTopConfig(node)
   if (topConfig?.patchHeight) return topConfig.patchHeight(node, height, nodes)
-  if (isElementNode(node)) {
+  if (isGeneralElement(node)) {
     const key = heightParameter(node, readerFromRecord(nodes))
     if (key) {
       return {

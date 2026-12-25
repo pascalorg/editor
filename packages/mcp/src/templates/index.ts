@@ -1,4 +1,5 @@
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
+import { normalizeStoredFragment } from '@pascal-app/core/scene-migrations'
 import * as emptyStudio from './empty-studio'
 import * as gardenHouse from './garden-house'
 import * as twoBedroom from './two-bedroom'
@@ -19,11 +20,20 @@ export type TemplateEntry = {
 }
 
 function makeEntry(template: SceneGraph, metadata: TemplateMetadata): TemplateEntry {
+  const fragment = normalizeStoredFragment(
+    Object.values(template.nodes),
+    template.rootNodeIds,
+    template.familyVersions,
+  )
   return {
     id: metadata.id,
     name: metadata.name,
     description: metadata.description,
-    template,
+    template: {
+      ...template,
+      familyVersions: fragment.familyVersions,
+      nodes: Object.fromEntries(fragment.nodes.map((node) => [node.id, node])),
+    },
   }
 }
 

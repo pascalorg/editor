@@ -8,6 +8,7 @@ import {
   createZone,
   generateId,
   initSpaceDetectionSync,
+  isNativeSlab,
   LevelNode,
   type Point,
   useScene,
@@ -242,6 +243,8 @@ describe('pushing a mezzanine edge', () => {
     )!
     let at = 0
     runMezzanineEdgeDrag({
+      press: {},
+      view: '3d',
       handle: east,
       zoneId: mezzanineId,
       levelId: LEVEL,
@@ -275,6 +278,8 @@ describe('pushing a mezzanine edge', () => {
     )!
     let at = 0
     runMezzanineEdgeDrag({
+      press: {},
+      view: '3d',
       handle: east,
       zoneId: mezzanineId,
       levelId: LEVEL,
@@ -300,7 +305,7 @@ describe('adding stairs', () => {
     expect(history()).toBe(1)
     // The railing opens where the flight arrives, in the same step.
     const deck = Object.values(nodes()).find(
-      (node) => node.type === 'slab' && node.support === 'open',
+      (node) => isNativeSlab(node) && node.support === 'open',
     ) as { railing?: unknown[] }
     expect(deck.railing).toHaveLength(5)
     // Core emits the same numeric values that shared history records through JSON.

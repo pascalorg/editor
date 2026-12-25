@@ -1,7 +1,8 @@
 import { resolveLevelId } from '../lib/node-ancestry'
 import { containsPoint, difference, intersection, union } from '../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../lib/polygon-label'
-import type { AnyNode, StairSegmentNode } from '../schema'
+import type { AnyNode, StairNode, StairSegmentNode } from '../schema'
+import { isNativeDoor, isNativeStair, isNativeWall } from '../schema/element-base-kinds'
 import { getLevelAbove } from '../services/storey'
 import { stairBaseElevation } from '../systems/stair/stair-base-elevation'
 import { resolveStairArcDimensions } from '../systems/stair/stair-layout'
@@ -287,7 +288,7 @@ function raisedEntrance(
   graph: CirculationGraph,
   writer: Writer,
   floor: Floor,
-  door: Extract<AnyNode, { type: 'door' }>,
+  door: import('../schema/nodes/door').DoorNode,
   sides: readonly [Space, Space],
   probes: readonly [Pt, Pt],
   point: Pt,
@@ -332,9 +333,9 @@ function doorEdges(
 ) {
   const floorById = new Map<string, Floor>(graph.floors.map((floor) => [floor.id, floor]))
   for (const door of Object.values(scene)) {
-    if (door.type !== 'door') continue
+    if (!isNativeDoor(door)) continue
     const wall = scene[door.wallId ?? door.parentId ?? '']
-    if (wall?.type !== 'wall') {
+    if (!isNativeWall(wall)) {
       graph.unsupportedIds.push(door.id)
       continue
     }
@@ -500,11 +501,11 @@ type StairEnd = {
   head: boolean
   width: number
 }
-function stairBaseY(scene: SceneNodes, floor: Floor, stair: Extract<AnyNode, { type: 'stair' }>) {
+function stairBaseY(scene: SceneNodes, floor: Floor, stair: StairNode) {
   return floor.groundElevation + stairBaseElevation(stair, scene, floor.id)
 }
 function stairEndPoints(
-  stair: Extract<AnyNode, { type: 'stair' }>,
+  stair: StairNode,
   endpoint: number[],
   adjacent: number[],
   probe = LANDING_PROBE,
@@ -528,7 +529,7 @@ function stairLanding(
   scene: SceneNodes,
   graph: CirculationGraph,
   writer: Writer,
-  stair: Extract<AnyNode, { type: 'stair' }>,
+  stair: StairNode,
   end: StairEnd,
 ) {
   const { floor, endpoint, adjacent, head, width } = end
@@ -571,7 +572,7 @@ function stairLanding(
   ])
   return id
 }
-function stairWalk(scene: SceneNodes, stair: Extract<AnyNode, { type: 'stair' }>) {
+function stairWalk(scene: SceneNodes, stair: StairNode) {
   const segments = stair.children
     .map((id) => scene[id])
     .filter((node): node is StairSegmentNode => node?.type === 'stair-segment')
@@ -611,7 +612,7 @@ function stairWalk(scene: SceneNodes, stair: Extract<AnyNode, { type: 'stair' }>
 }
 
 function stairPath(
-  stair: Extract<AnyNode, { type: 'stair' }>,
+  stair: StairNode,
   walk: NonNullable<ReturnType<typeof stairWalk>>,
   baseY: number,
 ): [number, number, number][] {
@@ -670,14 +671,14 @@ function doorAtTopOfFlight(
   const found = graph.unmeasuredEntrances.find((entrance) => {
     if (entrance.levelId !== floor.id || entrance.spaceId !== keyOf(top)) return false
     const door = scene[entrance.doorId]
-    const wall = door?.type === 'door' ? scene[door.wallId ?? door.parentId ?? ''] : undefined
-    if (wall?.type !== 'wall' || door?.type !== 'door') return false
+    const wall = isNativeDoor(door) ? scene[door.wallId ?? door.parentId ?? ''] : undefined
+    if (!isNativeWall(wall) || !isNativeDoor(door)) return false
     const frame = doorFrame(wall, door.position[0])
     return distanceToPath([frame.point.x, frame.point.y], path) <= width / 2 + LANDING_REACH
   })
   const door = found ? scene[found.doorId] : undefined
-  const wall = door?.type === 'door' ? scene[door.wallId ?? door.parentId ?? ''] : undefined
-  if (!found || wall?.type !== 'wall' || door?.type !== 'door') return false
+  const wall = isNativeDoor(door) ? scene[door.wallId ?? door.parentId ?? ''] : undefined
+  if (!found || !isNativeWall(wall) || !isNativeDoor(door)) return false
   const frame = doorFrame(wall, door.position[0])
   const point: Pt = [frame.point.x, frame.point.y]
   writer.link(
@@ -704,7 +705,7 @@ function entranceSteps(
   graph: CirculationGraph,
   floor: Floor,
   writer: Writer,
-  stair: Extract<AnyNode, { type: 'stair' }>,
+  stair: StairNode,
   flight: NonNullable<ReturnType<typeof stairWalk>>,
   groundAt: GroundAt,
 ) {
@@ -811,7 +812,7 @@ function stairEdges(
 ) {
   const floors = new Map<string, Floor>(graph.floors.map((floor) => [floor.id, floor]))
   for (const stair of Object.values(scene)) {
-    if (stair.type !== 'stair') continue
+    if (!isNativeStair(stair)) continue
     const foot = floors.get(stair.fromLevelId ?? resolveLevelId(stair, scene) ?? '')
     const head = floors.get(
       stair.toLevelId ?? (foot ? getLevelAbove(foot.id, scene)?.id : undefined) ?? '',

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { ElementNode, LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { Group } from 'three'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
-import { pendingSceneBuildCount } from './index'
+import { pendingFrameWork, pendingSceneBuildCount } from './index'
 
 test('scene readiness scans a shared large child list once and follows replaced membership', () => {
   const original = useScene.getState()
@@ -71,6 +71,39 @@ test('scene build counts follow each compiler publication without waiting for di
   } finally {
     stop()
     read.mockRestore()
+  }
+})
+
+test('frame demand probes only to the first build and still ignores dangling marks', () => {
+  const wall = 'wall_ready'
+  const ids = Array.from({ length: 3000 }, (_, i) => `wall_orphan${i}` as const)
+  let probes = 0
+  const nodes = new Proxy(
+    { [wall]: { id: wall, type: 'wall', parentId: null } },
+    {
+      get(target, key, receiver) {
+        probes++
+        return Reflect.get(target, key, receiver)
+      },
+    },
+  )
+  const dirtyNodes = new Set<`wall_${string}`>([wall, ...ids])
+  const read = spyOn(useScene, 'getState').mockReturnValue({
+    ...useScene.getState(),
+    nodes: nodes as unknown as ReturnType<typeof useScene.getState>['nodes'],
+    rootNodeIds: [wall],
+    dirtyNodes,
+  })
+  sceneRegistry.nodes.set(wall, new Group())
+  try {
+    expect(pendingFrameWork()).toBeGreaterThan(0)
+    expect(probes).toBe(1)
+    expect(pendingSceneBuildCount()).toBe(1)
+    dirtyNodes.delete(wall)
+    expect(pendingFrameWork()).toBe(0)
+  } finally {
+    read.mockRestore()
+    sceneRegistry.nodes.delete(wall)
   }
 })
 

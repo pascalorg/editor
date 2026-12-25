@@ -2,6 +2,7 @@ import { getOpeningWallCut, wallSupportForNodes } from '../../lib/opening-floor-
 import { difference, intersection, type MultiPolygon, union } from '../../lib/polygon-boolean'
 import { wallFaceBaseOffset } from '../../lib/wall-face-script'
 import type { AnyNode, DoorNode, WallNode, WindowNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import {
   getWallTrimFaces,
   WALL_TRIM_DEFAULTS,
@@ -11,7 +12,7 @@ import {
 } from '../../schema/nodes/wall'
 import { getWallTop } from '../../services/storey'
 import { isCurvedWall } from '../../systems/wall/wall-curve'
-import { calculateLevelMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
+import { calculateWallMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
 import { getWallFaceLine } from '../../systems/wall/wall-frame'
 import { TRIM_PROFILES } from '../../systems/wall/wall-trim-profiles'
 import type { Prism, Ring } from './types'
@@ -30,7 +31,7 @@ export function levelWalls(nodes: Nodes, levelId: string): WallNode[] {
   return Object.values(nodes)
     .filter(
       (node): node is WallNode =>
-        node.type === 'wall' && node.parentId === levelId && node.visible !== false,
+        isNativeWall(node) && node.parentId === levelId && node.visible !== false,
     )
     .sort((a, b) => a.id.localeCompare(b.id))
 }
@@ -85,7 +86,7 @@ export function wallBodies(
   walls = levelWalls(nodes, levelId),
 ): Prism[] {
   const out: Prism[] = []
-  const miters = calculateLevelMiters(walls)
+  const miters = calculateWallMiters(walls)
   for (const wall of walls) {
     const footprint = toRing(getWallPlanFootprint(wall, miters))
     if (footprint.length < 3) continue

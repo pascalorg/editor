@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { AssetUrl } from '../schema/asset-url'
+import { isConstructionPipe } from '../schema/construction'
 import { SurfaceBinding } from '../schema/intent'
 
 /**
@@ -86,6 +87,11 @@ function walk(
   }
   switch (def.type) {
     case 'pipe':
+      if (isConstructionPipe(schema)) {
+        for (const branch of Object.values(schema.branches))
+          walk(branch, path, field, found, seen, excludeField, excludeSchema)
+        return
+      }
       walk(def.in!, path, field, found, seen, excludeField, excludeSchema)
       return
     case 'lazy':

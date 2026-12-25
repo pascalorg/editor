@@ -179,10 +179,10 @@ function RiserDiagramContent() {
 /** Core's marker labels are English ("2\" P-trap"); the panel words them in the UI language. */
 function markerLabel(marker: RiserMarker, nodes: Record<string, AnyNode>, i18n: PascalI18n) {
   const node = nodes[marker.nodeId]
-  if (marker.kind === 'fitting' && node?.type === 'pipe-fitting')
+  if (marker.kind === 'fitting' && node?.type === 'pipe-fitting' && 'fittingType' in node)
     return i18n._(inspectorOptionDescriptor(node.fittingType))
   if (!(node && 'diameter' in node && typeof node.diameter === 'number')) return marker.label
-  const values = { diameter: String(node.diameter) }
+  const values = { diameter: String(Number((node.diameter / 0.0254).toPrecision(12))) }
   return marker.kind === 'trap'
     ? i18n._({ id: 'editor.riserDiagramPanel.trap', message: '{diameter}" P-trap', values })
     : i18n._({

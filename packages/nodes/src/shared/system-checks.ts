@@ -8,11 +8,14 @@ import {
   getWallCurveFrameAt,
   getWallEffectiveHeightForNodes,
   getWallFaceOffsets,
+  isNativeWall,
+  linkedPortLinks,
   nodeRegistry,
   validateDwv,
 } from '@pascal-app/core'
 import { connectionCompatibility } from '@pascal-app/editor/distribution'
 import { Box3, Ray, Vector3 } from 'three'
+import { isPortKind } from './linked-port'
 import { planRunHangerSlots } from './run-hangers'
 
 export type SystemFinding = {
@@ -29,15 +32,21 @@ export function checkDistributionSystems(nodes: Record<AnyNodeId, AnyNode>): Sys
   const connectedPairs = new Set<string>()
   for (let i = 0; i < ports.length; i++) {
     const a = ports[i]!
+    const owner = nodes[a.nodeId]
+    if (owner) {
+      for (const link of linkedPortLinks(owner, (id) => nodes[id as AnyNodeId])) {
+        if (link.port !== a.port.id) continue
+        joined.add(i)
+        connectedPairs.add([a.nodeId, link.target].sort().join('|'))
+      }
+    }
+    // A clash between incompatible collars is also worth reporting when both are free.
     for (let j = i + 1; j < ports.length; j++) {
       const b = ports[j]!
       if (a.nodeId === b.nodeId || Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 0.05) continue
-      joined.add(i)
-      joined.add(j)
-      connectedPairs.add([a.nodeId, b.nodeId].sort().join('|'))
       const profile = (entry: typeof a) => {
         const node = nodes[entry.nodeId]
-        return node?.type === 'duct-segment'
+        return isPortKind(node, 'duct-segment')
           ? { ...entry.port, shape: node.shape, width: node.width, height: node.height }
           : entry.port
       }
@@ -63,7 +72,7 @@ export function checkDistributionSystems(nodes: Record<AnyNodeId, AnyNode>): Sys
   const components = buildPortComponents(nodes)
   for (const component of components) {
     const hasEquipment = component.some(
-      (id) => nodeRegistry.get(nodes[id]!.type)?.distributionRole === 'equipment',
+      (id) => nodeRegistry.forNode(nodes[id]!)?.distributionRole === 'equipment',
     )
     const systems = new Set(
       ports.filter((port) => component.includes(port.nodeId)).map((port) => port.system),
@@ -83,17 +92,15 @@ export function checkDistributionSystems(nodes: Record<AnyNodeId, AnyNode>): Sys
       })
   }
   const runs = Object.values(nodes).filter(
-    (node) => node.type === 'duct-segment' || node.type === 'pipe-segment',
+    (node) => isPortKind(node, 'duct-segment') || isPortKind(node, 'pipe-segment'),
   )
   const world = (node: AnyNode, point: readonly [number, number, number]) =>
     new Vector3(...distributionPointToWorld(node, point, nodes))
   const segments = runs.flatMap((run) => {
     const radius =
-      ((run.type === 'duct-segment' && run.shape !== 'round'
+      (isPortKind(run, 'duct-segment') && run.shape !== 'round'
         ? Math.hypot(run.width, run.height)
-        : run.diameter) *
-        0.0254) /
-      2
+        : run.diameter) / 2
     return run.path.slice(1).map((point, index) => ({
       run,
       a: world(run, run.path[index]!),
@@ -120,7 +127,7 @@ export function checkDistributionSystems(nodes: Record<AnyNodeId, AnyNode>): Sys
     }
   }
   for (const wall of Object.values(nodes)) {
-    if (wall.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     const base = getWallBaseElevationForNodes(wall, nodes)
     const top =
       base +

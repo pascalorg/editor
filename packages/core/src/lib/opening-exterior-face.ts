@@ -1,4 +1,5 @@
 import type { AnyNode, WallFace, WindowNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { roomSideFaces } from '../systems/wall/wall-room-sides'
 
 type Opening = Pick<
@@ -13,7 +14,7 @@ export function openingExteriorFace(
 ): WallFace {
   if (opening.roofSegmentId || opening.dormerId) return 'a'
   const wallId = opening.wallId ?? opening.parentId
-  if (wallId && nodes[wallId]?.type === 'wall') {
+  if (wallId && isNativeWall(nodes[wallId])) {
     const outside = roomSideFaces(nodes, wallId).outside
     if (outside) return outside
   }

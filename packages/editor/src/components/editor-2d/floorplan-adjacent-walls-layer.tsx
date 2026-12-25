@@ -3,10 +3,11 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  calculateLevelMiters,
+  calculateWallMiters,
   getLevelAbove,
   getLevelBelow,
   getWallPlanFootprint,
+  isNativeWall,
   type LevelNode,
   type Point2D,
   servesAsRoofLevel,
@@ -34,10 +35,10 @@ export function adjacentWallOutlines(
   if (!levelId) return []
   const walls = Object.values(nodes).filter(
     (node): node is WallNode =>
-      node.type === 'wall' && node.parentId === levelId && node.visible !== false,
+      isNativeWall(node) && node.parentId === levelId && node.visible !== false,
   )
   if (!walls.length) return []
-  const miters = calculateLevelMiters(walls)
+  const miters = calculateWallMiters(walls)
   return walls.flatMap((wall) => {
     const polygon: Point2D[] = getWallPlanFootprint(wall, miters)
     return polygon.length >= 3
@@ -115,7 +116,7 @@ function useLevelWalls(levelId: string | null) {
       if (level?.type !== 'level') return [] as WallNode[]
       return level.children.flatMap((id) => {
         const node = state.nodes[id as AnyNodeId]
-        return node?.type === 'wall' ? [node] : []
+        return isNativeWall(node) ? [node] : []
       })
     }),
   )

@@ -184,6 +184,7 @@ function LevelRow({
   isGround: boolean
 }) {
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const updateNode = useScene((s) => s.updateNode)
   const i18n = usePascalI18n()
@@ -322,7 +323,7 @@ function LevelRow({
           </Popover>
 
           {/* Vertical three-dot menu — inside the pill */}
-          <Popover>
+          <Popover onOpenChange={setMenuOpen} open={menuOpen}>
             <PopoverTrigger asChild>
               <button
                 aria-label={i18n._({
@@ -342,6 +343,7 @@ function LevelRow({
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:bg-black/6 dark:hover:bg-white/10 hover:text-foreground"
                 onClick={(e) => {
                   e.stopPropagation()
+                  setMenuOpen(false)
                   onDuplicate()
                 }}
                 type="button"
@@ -353,6 +355,7 @@ function LevelRow({
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:bg-black/6 dark:hover:bg-white/10 hover:text-foreground"
                 onClick={(e) => {
                   e.stopPropagation()
+                  setMenuOpen(false)
                   setDuplicateDialogOpen(true)
                 }}
                 type="button"
@@ -365,6 +368,7 @@ function LevelRow({
                 disabled={isGround}
                 onClick={(e) => {
                   e.stopPropagation()
+                  setMenuOpen(false)
                   onSetGround()
                 }}
                 title={
@@ -382,6 +386,7 @@ function LevelRow({
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:bg-black/6 dark:hover:bg-white/10 hover:text-foreground"
                   onClick={(e) => {
                     e.stopPropagation()
+                    setMenuOpen(false)
                     onPaste()
                   }}
                   type="button"
@@ -395,6 +400,7 @@ function LevelRow({
                 disabled={!canDeleteLevel}
                 onClick={(e) => {
                   e.stopPropagation()
+                  setMenuOpen(false)
                   onRequestDelete()
                 }}
                 title={canDeleteLevel ? i18n._({ id: 'editor.floatingLevelSelector.deleteLevel', message: 'Delete level' }) : i18n._({ id: 'editor.floatingLevelSelector.theGroundLevelCannotBeDeleted', message: 'The ground level cannot be deleted' })}

@@ -6,6 +6,9 @@ import {
   type DoorNode,
   getGarageVisibleOpeningRatio,
   getLevelElevations,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWindow,
   isOperationDoorType,
   nodeMechanism,
   nodeRegistry,
@@ -17,7 +20,7 @@ import {
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'
-import { compiledSceneGeometry } from '../../../engine/compiler/scene-geometry'
+import type { CompilerStandIn } from '../../../engine/compiler/stand-in'
 import { cutGroundCollider } from './ground-holes'
 import { createTerrainColliderGeometry } from './terrain-collider'
 
@@ -80,7 +83,7 @@ function isColliderMaterialVisible(material: THREE.Material | THREE.Material[]) 
 function isGenericColliderNode(node: AnyNode) {
   if (node.visible === false) return false
   if (DEDICATED_COLLIDER_NODE_TYPES.has(node.type)) return false
-  const def = nodeRegistry.get(node.type)
+  const def = nodeRegistry.forNode(node)
   // Ceilings are a transparent mount surface for fixtures (lights, fans), not a
   // walkable or blocking structure — the walkthrough player must pass through
   // them rather than be held up as if standing on a floor slab.
@@ -107,7 +110,7 @@ function createLevelFallbackFloorGeometry(level: LevelNode, nodes: SceneNodes) {
   if (level.visible === false) return null
 
   const children = getVisibleLevelChildren(level, nodes)
-  if (children.some((child) => child.type === 'slab')) return null
+  if (children.some((child) => isNativeSlab(child))) return null
 
   const levelObject = sceneRegistry.nodes.get(level.id)
   if (!levelObject?.visible) return null
@@ -244,7 +247,7 @@ function toFloat32Attribute(source: THREE.BufferAttribute | THREE.InterleavedBuf
   return new THREE.BufferAttribute(array, itemSize)
 }
 
-function cloneWorldGeometry(mesh: THREE.Mesh) {
+function cloneWorldGeometry(mesh: Pick<THREE.Mesh, 'geometry' | 'matrixWorld'>) {
   const sourceGeometry = mesh.geometry
   const position = sourceGeometry.getAttribute('position')
   if (!position || position.count < 3) return null
@@ -278,11 +281,11 @@ function cloneWorldGeometry(mesh: THREE.Mesh) {
 }
 
 function shouldSkipColliderNode(node: AnyNode) {
-  if (node.type === 'window') {
+  if (isNativeWindow(node)) {
     return node.openingKind === 'opening'
   }
 
-  if (node.type !== 'door') return false
+  if (!isNativeDoor(node)) return false
 
   if (!node.segments.length) return true
 
@@ -408,7 +411,6 @@ function collectColliderGeometriesFromNode(
 }
 
 export function buildFirstPersonColliderWorldFromRegistry(): FirstPersonColliderWorld | null {
-  compiledSceneGeometry()
   const nodes = useScene.getState().nodes
   const geometries: THREE.BufferGeometry[] = []
   const visitedMeshes = new WeakSet<THREE.Object3D>()
@@ -431,7 +433,7 @@ export function buildFirstPersonColliderWorldFromRegistry(): FirstPersonCollider
     // object, so the ancestor chain must be checked here.
     if (!isEffectivelyVisible(root)) continue
 
-    if (node.type === 'door') {
+    if (isNativeDoor(node)) {
       const doorGeometry = createDoorLeafColliderGeometry(root, node)
       if (doorGeometry) {
         geometries.push(doorGeometry)
@@ -439,6 +441,20 @@ export function buildFirstPersonColliderWorldFromRegistry(): FirstPersonCollider
       continue
     }
 
+    if (root.userData.compilerStandIn) {
+      const frame = root as CompilerStandIn
+      frame.compiler.forEachGeometry(nodeId, (geometry, matrixWorld, part, material) => {
+        if (
+          !material.visible ||
+          SKIPPED_MESH_NAMES.has(part.name ?? '') ||
+          part.metadata?.proceduralMotion
+        )
+          return
+        const clone = cloneWorldGeometry({ geometry, matrixWorld })
+        if (clone) geometries.push(clone)
+      })
+      continue
+    }
     root.updateMatrixWorld(true)
     geometries.push(
       ...collectColliderGeometriesFromNode(

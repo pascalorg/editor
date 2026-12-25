@@ -1,3 +1,4 @@
+import { queryWalls } from '../runtime/node-queries'
 import type {
   AnyNode,
   CompiledGeometryScript,
@@ -6,18 +7,15 @@ import type {
   WallNode,
   WindowNode,
 } from '../schema'
+import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
 import type { WallFace } from '../schema/nodes/wall'
 import { getWallTopOver } from '../services/storey'
 import type { WallSlabSupport } from '../systems/slab/slab-support'
 import { getWallCurveLength, isCurvedWall } from '../systems/wall/wall-curve'
 import { parseWallPaintRole } from '../systems/wall/wall-finish'
-import { getWallThickness } from '../systems/wall/wall-footprint'
+import { calculateWallMiters, getWallThickness } from '../systems/wall/wall-footprint'
 import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
-import {
-  calculateLevelMiters,
-  getWallMiterBoundaryPoints,
-  type WallMiterData,
-} from '../systems/wall/wall-mitering'
+import { getWallMiterBoundaryPoints, type WallMiterData } from '../systems/wall/wall-mitering'
 import { isFloorAnchoredOpening } from './floor-opening-footprints'
 import { scriptSource } from './geometry-script-node'
 import { getOpeningFloorDatum, wallSupportForNodes } from './opening-floor-datum'
@@ -69,10 +67,8 @@ function levelMiters(nodes: SceneNodes, levelId: string): WallMiterData {
   }
   let miters = levels.get(levelId)
   if (!miters) {
-    const walls = Object.values(nodes)
-      .filter((node): node is WallNode => node.type === 'wall' && node.parentId === levelId)
-      .sort((a, b) => a.id.localeCompare(b.id))
-    miters = calculateLevelMiters(walls)
+    const walls = queryWalls(nodes, levelId).sort((a, b) => a.id.localeCompare(b.id))
+    miters = calculateWallMiters(walls)
     levels.set(levelId, miters)
   }
   return miters
@@ -97,7 +93,7 @@ type FaceFrame = {
  */
 function scriptableWall(nodes: SceneNodes, wallId: string): WallNode | null {
   const wall = nodes[wallId]
-  if (wall?.type !== 'wall' || !wall.parentId) return null
+  if (!isNativeWall(wall) || !wall.parentId) return null
   if (wall.wallType === 'curtain' || wall.wallType === 'railing' || isCurvedWall(wall)) return null
   return Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]) < EPS ? null : wall
 }
@@ -224,7 +220,7 @@ export function wallFaceScriptInputs(
   const base = faceBase(frame, face)
   const holes = (wall.children ?? []).flatMap((childId) => {
     const opening = nodes[childId]
-    if (opening?.type !== 'door' && opening?.type !== 'window') return []
+    if (!isNativeDoor(opening) && !isNativeWindow(opening)) return []
     const { position, width, height } = opening as DoorNode | WindowNode
     const centre =
       getOpeningFloorDatum(wall, opening, nodes, support) - support.elevation - offset + position[1]
@@ -334,7 +330,7 @@ export function wallFaceScriptPaintRefusal(
   wall: AnyNode | undefined,
   role: string,
 ): WallFacePaintRefusal | undefined {
-  if (wall?.type !== 'wall') return
+  if (!isNativeWall(wall)) return
   const parsed = parseWallPaintRole(role, (slotId) => slotId === 'a' || slotId === 'b')
   const face =
     parsed?.kind === 'slot'

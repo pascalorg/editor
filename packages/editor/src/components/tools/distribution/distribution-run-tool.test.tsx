@@ -1,15 +1,21 @@
 import { expect, test } from 'bun:test'
 import {
-  type AnyNode,
   type AnyNodeId,
   emitter,
   type GridEvent,
+  LevelNode,
   nodeRegistry,
+  PipeSegmentNode,
   registerNode,
   useScene,
   WallNode,
 } from '@pascal-app/core'
-import { type EditorGridEvent, useEditor, useInteractionScope } from '@pascal-app/editor'
+import {
+  type EditorGridEvent,
+  useEditor,
+  useFloorplanDraftPreview,
+  useInteractionScope,
+} from '@pascal-app/editor'
 import { useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { type RunConnection, type RunPoint, useDistributionRunTool } from './distribution-run-tool'
@@ -21,6 +27,14 @@ test.each(['duct-segment', 'pipe-segment'] as const)(
     const previousScene = useScene.getState()
     const previousEditor = useEditor.getState()
     const previousScope = useInteractionScope.getState()
+    const restoreRegistry = nodeRegistry._snapshot()
+    registerNode({
+      kind: 'test:run',
+      schemaVersion: 1,
+      category: 'structure',
+      defaults: () => ({}),
+      snapProfile: 'structural',
+    } as never)
     const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
     const previousActEnvironment = Object.getOwnPropertyDescriptor(
       globalThis,
@@ -40,6 +54,7 @@ test.each(['duct-segment', 'pipe-segment'] as const)(
     let tool: ReturnType<typeof useDistributionRunTool> | undefined
     const commits: Array<[number, number, number]> = []
     let acceptCommit = true
+    let continues: ScenePort | null = null
     function Host() {
       const { gl } = useThree()
       gl.domElement.getBoundingClientRect = () =>
@@ -54,7 +69,7 @@ test.each(['duct-segment', 'pipe-segment'] as const)(
         commit: ({ end }) => {
           if (!acceptCommit) return null
           commits.push(end)
-          return { nextStart: end, nextConnection: { port: null, body: null } }
+          return { nextStart: end, nextConnection: { port: continues, body: null } }
         },
       })
       return null
@@ -74,7 +89,12 @@ test.each(['duct-segment', 'pipe-segment'] as const)(
       nativeEvent: {} as GridEvent['nativeEvent'],
     })
     try {
-      useScene.setState({ nodes: { [wall.id]: wall } })
+      useScene.setState({
+        nodes: {
+          level_test: LevelNode.parse({ id: 'level_test', children: [wall.id] }),
+          [wall.id]: wall,
+        },
+      })
       useEditor.setState({ snappingModeByContext: { wall: 'off', polygon: 'off', item: 'off' } })
       renderer = await create(<Host />)
       await act(async () => {
@@ -93,6 +113,27 @@ test.each(['duct-segment', 'pipe-segment'] as const)(
         })
       })
       expect(tool?.cursor?.[2]).toBeCloseTo(0.1)
+      // Past the wall's foot the pointer is on the floor, and above its top it is on nothing: the
+      // run leaves the wall level, and never follows the wall's plane out of the wall.
+      for (const direction of [
+        [0, -1, -0.9],
+        [0, 0.6, -1],
+      ] as [number, number, number][]) {
+        await act(async () => {
+          emitter.emit('grid:move', {
+            position: [3, 0, 1],
+            localPosition: [3, 0, 1],
+            localRay: { origin: [3, direction[1] < 0 ? 3 : 0.5, 4], direction },
+            surfaceNormal: [0, 1, 0],
+            ...(direction[1] < 0 && {
+              surfaceHit: { kind: 'floor', hostId: 'slab_test', levelId: 'level_test' },
+            }),
+            nativeEvent: {} as GridEvent['nativeEvent'],
+          } as unknown as GridEvent)
+        })
+        expect(tool?.cursor?.[1]).toBeCloseTo(1)
+        expect(tool?.cursor?.[2]).toBeGreaterThan(0.5)
+      }
       await act(async () => {
         tool?.onDirectionSelect([0, 0, 1])
       })
@@ -108,6 +149,12 @@ test.each(['duct-segment', 'pipe-segment'] as const)(
       })
       expect(commits).toHaveLength(1)
       acceptCommit = true
+      continues = {
+        id: 'end',
+        nodeId: 'run_test' as AnyNodeId,
+        position: [2, 1, 2.1],
+        direction: [0, 0, 1],
+      } as unknown as ScenePort
       await act(async () => {
         emitter.emit('grid:click', outward)
       })
@@ -120,8 +167,21 @@ test.each(['duct-segment', 'pipe-segment'] as const)(
       })
       expect(tool?.cursor).toEqual([4, 1, 2.1])
       expect(tool?.surfaceTarget).toBeNull()
+      // This ray passes through the direction that climbs from the last leg, on its way to the
+      // floor behind it. The floor is what is pointed at, so the next leg stays level.
+      useInteractionScope.setState({ scope: { kind: 'drafting', tool: 'test:run' } })
+      useEditor.setState({ snappingModeByContext: { wall: 'angles', polygon: 'off', item: 'off' } })
+      await act(async () => {
+        emitter.emit('grid:move', {
+          position: [0, 0, 1.1],
+          localPosition: [0, 0, 1.1],
+          localRay: { origin: [6, 6, 5.1], direction: [-1, -1, -0.5] },
+        } as unknown as GridEvent)
+      })
+      expect(tool?.cursor?.[1]).toBeCloseTo(1)
     } finally {
       await renderer?.unmount()
+      restoreRegistry()
       useScene.setState(previousScene, true)
       useEditor.setState(previousEditor, true)
       useInteractionScope.setState(previousScope, true)
@@ -190,6 +250,14 @@ test.each(['duct-segment', 'pipe-segment'] as const)(
       })
       expect(tool?.start).toEqual([1, 2, 0])
       await act(async () => {
+        emitter.emit('grid:move', event(2))
+      })
+      // The plan draws the open leg from this.
+      expect(useFloorplanDraftPreview.getState().runDraft).toEqual([
+        [1, 0],
+        [2, 0],
+      ])
+      await act(async () => {
         emitter.emit('grid:click', event(3))
       })
       expect(commits).toEqual([[3, 2, 0]])
@@ -213,6 +281,30 @@ test.each(['duct-segment', 'pipe-segment'] as const)(
         emitter.emit('grid:click', event(7))
       })
       expect(commits.at(-1)).toEqual([3, 5, 0])
+      routingMode = 'horizontal'
+      targetElevation = 6
+      await renderer.update(<Host />)
+      const press = (key: string) =>
+        window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }))
+      await act(async () => {
+        press('v')
+      })
+      expect(tool?.verticalActive).toBe(true)
+      await act(async () => {
+        emitter.emit('grid:click', event(8))
+      })
+      expect(commits.at(-1)).toEqual([3, 6, 0])
+      expect(tool?.verticalActive).toBe(false)
+      await act(async () => {
+        emitter.emit('grid:click', event(9))
+      })
+      expect(commits.at(-1)).toEqual([9, 6, 0])
+      await act(async () => {
+        expect(press('Escape')).toBe(false)
+      })
+      expect(tool?.start).toBeNull()
+      expect(useFloorplanDraftPreview.getState().runDraft).toBeNull()
+      expect(press('Escape')).toBe(true) // unconsumed, so the global cancel leaves the tool
     } finally {
       await renderer?.unmount()
       useEditor.setState(previousEditor)
@@ -404,19 +496,20 @@ test('a sloped horizontal route connects at the height its fall reaches', async 
     id: 'outlet',
     position,
     direction: [-1, 0, 0],
-    diameter: 2,
+    diameter: 2 * 0.0254,
   })
   const run = (id: string, x: number, y: number) =>
-    ({
+    PipeSegmentNode.parse({
       object: 'node',
       id,
       type: 'pipe-segment',
+      containedIn: 'level_test',
       parentId: 'level_test',
       path: [
         [x, y, -2],
         [x, y, 2],
       ],
-    }) as unknown as AnyNode
+    })
   // A 2% fall from [0, 2, 0] reaches 1.9 m at x = 5 and 1.84 m at x = 8.
   const ports = [collar('item_start_height', [5, 2, 0.05]), collar('item_graded', [5, 1.9, 0])]
   let tool: ReturnType<typeof useDistributionRunTool> | undefined
@@ -453,13 +546,11 @@ test('a sloped horizontal route connects at the height its fall reaches', async 
     nativeEvent: {} as GridEvent['nativeEvent'],
   })
   try {
+    const runs = [run('pipe-segment_start_height', 8.05, 1.9), run('pipe-segment_graded', 8, 1.84)]
+    const level = LevelNode.parse({ id: 'level_test', children: runs.map((node) => node.id) })
     useScene.setState({
-      nodes: Object.fromEntries(
-        [run('pipe_start_height', 8.05, 1.9), run('pipe_graded', 8, 1.84)].map((node) => [
-          node.id,
-          node,
-        ]),
-      ),
+      rootNodeIds: [level.id],
+      nodes: Object.fromEntries([level, ...runs].map((node) => [node.id, node])),
     })
     useEditor.setState({
       snappingModeByContext: { ...previousEditor.snappingModeByContext, wall: 'lines' },
@@ -477,7 +568,7 @@ test('a sloped horizontal route connects at the height its fall reaches', async 
     await act(async () => {
       emitter.emit('grid:click', planEvent(8, 0.04))
     })
-    expect(commits[1]?.endConnection.body?.nodeId).toBe('pipe_graded' as AnyNodeId)
+    expect(commits[1]?.endConnection.body?.nodeId).toBe('pipe-segment_graded' as AnyNodeId)
     expect(commits[1]?.end[1]).toBeCloseTo(1.84, 6)
   } finally {
     await renderer?.unmount()

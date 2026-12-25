@@ -1,0 +1,12 @@
+diff --git a/src/ground-areas/rendering/footprint.ts b/src/ground-areas/rendering/footprint.ts
+--- a/src/ground-areas/rendering/footprint.ts
++++ b/src/ground-areas/rendering/footprint.ts
+@@ -1,2 +1,2 @@
+-import type { AnyNode, AnyNodeId, GeometryContext } from '@pascal-app/core'
++import { type AnyNode, type AnyNodeId, type GeometryContext, isNativeSlab } from '@pascal-app/core'
+ import polygonClipping, { type MultiPolygon, type Polygon } from 'polygon-clipping'
+@@ -32,3 +32,3 @@ function blockerFootprint(node: SurfaceNode, area: GroundAreaNode): MultiPolygon
+     footprint = [[other.outline]]
+-  } else if (node.type === 'slab') {
++  } else if (isNativeSlab(node)) {
+     if (node.elevation + localHeight < area.elevation + 0.015 ||

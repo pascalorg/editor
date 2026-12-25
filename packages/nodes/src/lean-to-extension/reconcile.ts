@@ -9,6 +9,7 @@ import type {
   RoofSegmentNode,
   WallNode,
 } from '@pascal-app/core'
+import { isNativeColumn, isNativeRoof, isNativeWall, outletLink } from '@pascal-app/core'
 import { isLeanToPostOmitted } from '../shared/lean-to-post-omissions'
 import { bendLocalPoint } from './arc'
 import {
@@ -162,10 +163,9 @@ function downspoutNeedsLayoutUpdate(
   const expected = leanToDownspoutLayoutPatch(segment, gutter, leanTo, downspout)
   return (
     downspout.diameter !== expected.diameter ||
-    downspout.gutterId !== expected.gutterId ||
+    JSON.stringify(downspout.links) !== JSON.stringify(expected.links) ||
     downspout.lengthMode !== expected.lengthMode ||
-    downspout.visible !== expected.visible ||
-    downspout.outletId !== expected.outletId
+    downspout.visible !== expected.visible
   )
 }
 
@@ -176,7 +176,7 @@ function leanToGroundSignature(
 ): number[] {
   const compute = () => {
     const parent = leanTo.parentId ? nodes[leanTo.parentId as AnyNodeId] : undefined
-    const wall = parent?.type === 'wall' ? (parent as WallNode) : undefined
+    const wall = isNativeWall(parent) ? (parent as WallNode) : undefined
     const cornerJoints = resolveLeanToCornerJoints(leanTo, wall, nodes)
     const canopyJoints = resolveFreestandingCanopyJoints(leanTo, nodes)
     const sides: LeanToPostSide[] =
@@ -306,7 +306,7 @@ export function leanToExtensionSignature(
     leanTo.children,
     leanTo.children.map((childId) => {
       const child = nodes[childId as AnyNodeId]
-      return child?.type === 'column' ? child : null
+      return isNativeColumn(child) ? child : null
     }),
   ])
 }
@@ -359,7 +359,7 @@ export function resolveEffectiveLeanTo(
   if (leanTo.hostKind === 'slab-edge') {
     return reconcileLeanToSlabEdgePlacement(leanTo, nodes)
   }
-  if (parent?.type !== 'wall') {
+  if (!isNativeWall(parent)) {
     const detached = leanTo.connectionMode === 'manual' ? leanTo : clearLeanToRoofAttachment(leanTo)
     if (leanTo.hostKind !== 'freestanding') return { ...detached, canopyForm: 'mono' }
     const freestanding = {
@@ -491,11 +491,11 @@ function planLeanToManagedChangesWithActiveGrid(
   for (const childId of leanTo.children) {
     const child = nodes[childId as AnyNodeId]
     if (!child) continue
-    if (child.type === 'roof' && isManagedLeanToNode(child, leanTo.id, 'roof')) {
+    if (isNativeRoof(child) && isManagedLeanToNode(child, leanTo.id, 'roof')) {
       roof ??= child
       continue
     }
-    if (child.type !== 'column' || !isManagedLeanToPost(child, leanTo.id)) continue
+    if (!isNativeColumn(child) || !isManagedLeanToPost(child, leanTo.id)) continue
     const index = managedLeanToPostIndex(child)
     const side = managedLeanToPostSide(child)
     const key = `${side}:${index}`
@@ -749,12 +749,17 @@ function planLeanToManagedChangesWithActiveGrid(
           (child): child is DownspoutNode =>
             child?.type === 'downspout' &&
             isManagedLeanToNode(child, leanTo.id, 'downspout') &&
-            child.gutterId === gutter.id,
+            managedLeanToDrainageSide(child) === 'primary',
         )
         if (
           downspout &&
           downspoutNeedsLayoutUpdate(downspout, expectedGutter, expectedSegment, effectiveLeanTo)
         ) {
+          const outlet = expectedGutter.outlets[0]
+          update.push({
+            id: gutter.id,
+            data: { links: outlet ? [outletLink(downspout.id, outlet.id)] : [] },
+          })
           update.push({
             id: downspout.id as AnyNodeId,
             data: leanToDownspoutLayoutPatch(
@@ -786,7 +791,7 @@ function planLeanToManagedChangesWithActiveGrid(
 
   const cornerJoints = resolveLeanToCornerJoints(
     effectiveLeanTo,
-    parent?.type === 'wall' ? parent : undefined,
+    isNativeWall(parent) ? parent : undefined,
     nodes,
   )
   const canopyJoints = resolveFreestandingCanopyJoints(effectiveLeanTo, nodes)
@@ -804,7 +809,7 @@ function planLeanToManagedChangesWithActiveGrid(
       desiredPostKeys.add(key)
       const postBaseY = resolveLeanToPostBaseY(
         effectiveLeanTo,
-        parent?.type === 'wall' ? parent : undefined,
+        isNativeWall(parent) ? parent : undefined,
         nodes,
         index,
         side,
@@ -853,7 +858,7 @@ function planLeanToManagedChangesWithActiveGrid(
     )
     const postBaseY = resolveLeanToPostBaseYAtLocalPosition(
       effectiveLeanTo,
-      parent?.type === 'wall' ? parent : undefined,
+      isNativeWall(parent) ? parent : undefined,
       nodes,
       [bentCornerPost.x, joint.sharedPostPosition[1], bentCornerPost.y],
       headless,
@@ -894,7 +899,7 @@ function planLeanToManagedChangesWithActiveGrid(
       )
       const postBaseY = resolveLeanToPostBaseYAtLocalPosition(
         effectiveLeanTo,
-        parent?.type === 'wall' ? parent : undefined,
+        isNativeWall(parent) ? parent : undefined,
         nodes,
         ungroundedPatch.position,
         headless,
@@ -967,11 +972,11 @@ export function synthesizeMissingLeanToChildren(
 
   for (const entry of plan.create) {
     const child = entry.node
-    if (child.type === 'roof') roof = child
+    if (isNativeRoof(child)) roof = child
     else if (child.type === 'roof-segment') segments.push(child)
     else if (child.type === 'gutter') gutters.push(child)
     else if (child.type === 'downspout') downspouts.push(child)
-    else if (child.type === 'column') posts.push(child)
+    else if (isNativeColumn(child)) posts.push(child)
   }
 
   const needsPersistedRoofContext =

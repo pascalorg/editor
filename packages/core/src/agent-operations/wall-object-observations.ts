@@ -15,6 +15,7 @@ import {
   transformPoint,
 } from '../procedural-items/spatial'
 import type { AnyNode, ItemNode, WallNode } from '../schema'
+import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
 import { getLevelElevations, getWallTop } from '../services/storey'
 import { getWallBodyCenterOffset, getWallLocalFaceZ } from '../systems/wall/wall-frame'
 import { queryNodes } from './scene-queries'
@@ -138,11 +139,11 @@ function wallSolid(
   for (const child of queryNodes(nodes, { parentId: wall.id })) {
     // Wall cutters have no persisted XY outline: their bounds cannot prove solid contact.
     if (
-      (child.type === 'item' || child.type === 'door' || child.type === 'window') &&
+      (child.type === 'item' || isNativeDoor(child) || isNativeWindow(child)) &&
       child.source?.manifest.cutout
     )
       return
-    if (child.type !== 'door' && child.type !== 'window') continue
+    if (!isNativeDoor(child) && !isNativeWindow(child)) continue
     const cut = getOpeningWallCut(wall, child, nodes)
     // For shaped openings the enclosing rectangle conservatively withholds evidence.
     holes.push(
@@ -202,7 +203,7 @@ export function wallObjectObservations(
     const wall = item.parentId ? nodes[item.parentId] : undefined
     const level = wall?.parentId ? nodes[wall.parentId] : undefined
     if (
-      wall?.type !== 'wall' ||
+      !isNativeWall(wall) ||
       !wall.visible ||
       wall.curveOffset ||
       level?.type !== 'level' ||

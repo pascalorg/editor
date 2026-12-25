@@ -7,6 +7,8 @@ export type GeometryWorkerRequest = {
   rows?: readonly number[]
   /** Only transient previews need an override; committed inputs come from the replica. */
   override?: AnyNode
+  /** Small host-resolved inputs such as plugin cutters that the replica cannot elect. */
+  dependencies?: import('../geometry/types').JsonValue
 }
 export type GeometryWorkerOutput = {
   result: PlainGeometryResult

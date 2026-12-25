@@ -112,7 +112,11 @@ test('on a wall-mounted item R only flips it, T does nothing, and no rotate hand
 })
 
 test('R flips a window and a fence gate', () => {
-  const window = windowDefinition.schema.parse({ parentId: wall.id, side: 'front' }) as AnyNode
+  const window = windowDefinition.schema.parse({
+    parentId: wall.id,
+    side: 'front',
+    position: [2, 1.5, 0],
+  }) as AnyNode
   const gate = FenceGateNode.parse({ swing: 'inward' })
   seed(window, gate)
   expect(press(window, 'r')).toBe('action')

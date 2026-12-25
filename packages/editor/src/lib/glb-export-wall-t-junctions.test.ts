@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { resolve } from 'node:path'
 import {
   type AnyNode,
   BuildingNode,
@@ -9,10 +10,10 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { runWallBuildFrame } from '@pascal-app/viewer'
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { prepareSceneForExport } from './glb-export'
 
 function triangles(geometry: THREE.BufferGeometry): THREE.Vector3[][] {
@@ -139,51 +140,57 @@ describe('deferred wall T-junction repair on export (#1273)', () => {
     }
 
     const root = new THREE.Group()
-    const wallMaterial = [
-      new THREE.MeshStandardMaterial({ color: '#cccccc', name: 'base' }),
-      new THREE.MeshStandardMaterial({ color: '#dddddd', name: 'front' }),
-      new THREE.MeshStandardMaterial({ color: '#eeeeee', name: 'back' }),
-    ]
-    const mainMesh = new THREE.Mesh(new THREE.BufferGeometry(), wallMaterial)
-    mainMesh.name = mainWall.id
-    const crossMesh = new THREE.Mesh(new THREE.BufferGeometry(), wallMaterial)
-    crossMesh.name = crossWall.id
-    root.add(mainMesh, crossMesh)
-    sceneRegistry.nodes.set(mainWall.id, mainMesh)
-    sceneRegistry.nodes.set(crossWall.id, crossMesh)
-
+    const { mountWalls } = await import(
+      resolve(import.meta.dir, '../../../nodes/src/__tests__/compiled-scene.tsx')
+    )
     useScene.setState({
       nodes: nodes as never,
       dirtyNodes: new Set([mainWall.id, crossWall.id] as never),
     })
 
     let prepared: ReturnType<typeof prepareSceneForExport> | null = null
+    const view = await mountWalls([mainWall.id, crossWall.id])
     try {
-      runWallBuildFrame()
-
-      // Live wall mesh defers T-junction repair.
-      expect(mainMesh.geometry.userData.wallTJunctions).toBe('deferred')
-      const liveTJunctions = countTJunctions(mainMesh.geometry)
-      expect(liveTJunctions).toBeGreaterThan(0)
-      const liveArea = area(mainMesh.geometry)
-
-      // Export preparation repairs the cloned wall meshes without mutating the live mesh.
-      prepared = prepareSceneForExport(root, nodes, { onlyVisible: false })
-      expect(mainMesh.geometry.userData.wallTJunctions).toBe('deferred')
-      expect(countTJunctions(mainMesh.geometry)).toBe(liveTJunctions)
-
-      const exportedMain = prepared.scene.getObjectByName(mainWall.id) as THREE.Mesh
+      await view.settle()
+      view.engine.compiledRoot.parent.add(root)
+      const live = sceneRegistry.nodes.get(mainWall.id)!
+      // Include seams between different materials in the T-junction census.
+      const body = (wall: THREE.Object3D, deferred: boolean) => {
+        const parts: THREE.BufferGeometry[] = []
+        wall.traverse((object) => {
+          if (!(object instanceof THREE.Mesh)) return
+          const geometry = object.geometry
+          expect(geometry.userData.wallTJunctions).toBe(deferred ? 'deferred' : undefined)
+          for (const name of ['normal', 'uv', 'uv2'])
+            expect(geometry.getAttribute(name)).toBeDefined()
+          parts.push(geometry)
+        })
+        expect(parts.length).toBeGreaterThan(0)
+        const merged = mergeGeometries(parts)
+        try {
+          return { count: countTJunctions(merged), area: area(merged) }
+        } finally {
+          merged.dispose()
+        }
+      }
+      const before = body(live, true)
+      expect(before.count).toBeGreaterThan(0)
+      // Export the same two wall bodies as the fixture. The window supplies the cut.
+      prepared = prepareSceneForExport(root, nodes, {
+        onlyVisible: false,
+        excludedNodeTypes: ['window'],
+      })
+      expect(body(live, true)).toEqual(before)
+      const exportedMain = prepared.scene.getObjectByName(mainWall.id)!
       expect(exportedMain).toBeDefined()
-      expect(exportedMain.geometry.userData.wallTJunctions).toBeUndefined()
-      expect(countTJunctions(exportedMain.geometry)).toBe(0)
-      expect(area(exportedMain.geometry)).toBeCloseTo(liveArea, 5)
-      expect(exportedMain.geometry.getAttribute('normal')).toBeDefined()
-      expect(exportedMain.geometry.getAttribute('uv')).toBeDefined()
-      expect(exportedMain.geometry.getAttribute('uv2')).toBeDefined()
+      const repaired = body(exportedMain, false)
+      expect(repaired.count).toBe(0)
+      expect(repaired.area).toBeCloseTo(before.area, 5)
 
       // Round-trip through GLTFExporter and GLTFLoader: exported GLB has 0 T-junctions.
       const glb = await exportGlb(prepared.scene)
       const loaded = await parseGlb(glb)
+      for (const id of [mainWall.id, crossWall.id]) expect(loaded.getObjectByName(id)).toBeDefined()
       let loadedMeshCount = 0
       loaded.traverse((obj) => {
         if (obj instanceof THREE.Mesh && obj.geometry) {
@@ -194,9 +201,8 @@ describe('deferred wall T-junction repair on export (#1273)', () => {
       expect(loadedMeshCount).toBeGreaterThanOrEqual(2)
     } finally {
       prepared?.dispose()
-      mainMesh.geometry.dispose()
-      crossMesh.geometry.dispose()
-      for (const m of wallMaterial) m.dispose()
+      root.removeFromParent()
+      await view.dispose()
       useScene.setState(previousScene)
     }
   })

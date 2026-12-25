@@ -1,13 +1,10 @@
 'use client'
-
 import {
   type AnyNode,
   type AnyNodeDefinition,
   type AnyNodeId,
   buildFloorplanContext,
   createFloorplanContextExtensions,
-  createSceneApi,
-  emitter,
   type FloorplanAffordanceSession,
   type FloorplanAnnotationRole,
   type FloorplanGeometry,
@@ -22,6 +19,7 @@ import {
   type GeometryContext,
   hidesDescendants,
   isFloorplanAnnotationObstacleGeometry,
+  isNativeSlab,
   isNodeKindEnabled,
   isRegistryMovable,
   kindsWithFloorplanScope,
@@ -35,14 +33,14 @@ import {
   resolveSelectionProxyId,
   resumeSceneHistory,
   type SlabNode,
+  TUNING,
   useInteractive,
   useLiveNodeOverrides,
   useLiveTransforms,
   useRegistryVersion,
   useScene,
-  WALL_PULL_AFFORDANCE,
+  useSceneNodeSelector,
   WALL_PUSH_AFFORDANCE,
-  type WallPullGripPayload,
   withFloorplanGeometryMetadata,
   withHostLocalTransform,
 } from '@pascal-app/core'
@@ -75,15 +73,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import { useShallow } from 'zustand/react/shallow'
-import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
+
 import {
   hoverRoomFromHit,
   resolvePlanRoomHit,
   roomPickingEnabled,
   useRoomRecords,
 } from '../../../hooks/use-selected-room'
-import { useCeilingEditSession } from '../../../lib/ceiling-edit-session'
 import {
   AXIS_MOVE_DRAG_LABEL,
   PATH_POINT_DRAG_LABEL,
@@ -93,12 +89,12 @@ import {
   canDirectMoveNode,
   canDirectRotateNode,
   resolveDirectManipulationNode,
-  resolveDirectRotationDragDelta,
-  resolveDirectRotationPatch,
   resolveMoveActionNode,
   shouldStartDirectMoveDrag,
   snapDirectRotationDelta,
 } from '../../../lib/direct-manipulation'
+import { startDirectMove } from '../../../lib/direct-move'
+import { startDirectRotate } from '../../../lib/direct-rotate'
 import { translateDrawing } from '../../../lib/drawing-translation'
 import { createEditorApi } from '../../../lib/editor-api'
 import { isRoomOwnedPlate, roomOwnedPlateDrillTarget } from '../../../lib/floor-footprints'
@@ -114,6 +110,7 @@ import {
 } from '../../../lib/floorplan/floorplan-mode'
 import { clientToPlan } from '../../../lib/floorplan/plan-coords'
 import { type FloorplanGestureSession, startFloorplanGesture } from '../../../lib/floorplan-gesture'
+import { type HeldPress, holdPress } from '../../../lib/held-press'
 import {
   type ActiveInteractionScope,
   boundaryReshapeScope,
@@ -125,6 +122,7 @@ import {
   tangentReshapeScope,
 } from '../../../lib/interaction/scope'
 import { registryMoveDisabled } from '../../../lib/node-action-movement'
+import { type PressEvent, pressOf } from '../../../lib/press'
 import { runFloorplanWallPush } from '../../../lib/room-handle-drag'
 import { selectRoom, selectRoomFromHit } from '../../../lib/room-selection-commands'
 import { clickZoneArea, hoverZoneArea } from '../../../lib/room-zone-routing'
@@ -136,8 +134,9 @@ import {
 import { createSessionWrites, type SessionWrites } from '../../../lib/session-writes'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { clearSurfacePlanSnapFeedback } from '../../../lib/surface-plan-snap'
+import { swallowNextClick } from '../../../lib/swallow-click'
 import { paintZoneMembership } from '../../../lib/units'
-import { startWallPull } from '../../../lib/wall-pull'
+import { wholeOf } from '../../../lib/whole-node'
 import useDirectManipulationFeedback from '../../../store/use-direct-manipulation-feedback'
 import useDrawingView from '../../../store/use-drawing-view'
 import useEditor, { isAngleSnapActive, type Mode } from '../../../store/use-editor'
@@ -227,20 +226,7 @@ const ENDPOINT_HIT_STROKE_WIDTH_PX = 18
 const ENDPOINT_HOVER_GLOW_STROKE_WIDTH_PX = 16
 const ENDPOINT_HOVER_RING_STROKE_WIDTH_PX = 7
 const HOVER_TRANSITION = 'opacity 180ms cubic-bezier(0.2, 0, 0, 1)'
-const DIRECT_DRAG_THRESHOLD_PX = 4
-const DIRECT_ROTATE_EPSILON = 1e-6
-const DIRECT_ROTATE_RADIANS_PER_PIXEL = Math.PI / 180
 const MAX_HANDLE_UNITS_PER_PIXEL = 0.015
-// A wall end's pull grip, in screen pixels out from the end along the wall:
-// clear of the end's move grip (its hit ring reaches ~17 px), a short dashed
-// leader, then a round button with an outward arrow.
-const PULL_GRIP_LEADER_START_PX = 9
-const PULL_GRIP_CENTER_PX = 30
-const PULL_GRIP_RADIUS_PX = 10
-const PULL_GRIP_HIT_RADIUS_PX = 13
-const PULL_GRIP_FILL = '#10b981' // emerald-500
-const PULL_GRIP_HOVER_FILL = '#059669' // emerald-600
-
 export function resolveFloorplanHandleUnitsPerPixel(unitsPerPixel: number): number {
   return Math.min(unitsPerPixel, MAX_HANDLE_UNITS_PER_PIXEL)
 }
@@ -253,10 +239,6 @@ const ScaleAwareFloorplanGroupSelectionBox = memo(function ScaleAwareFloorplanGr
 })
 
 type ActiveDrag = {
-  pointerId: number
-  captureTarget: Element
-  /** Key for the visual `active` flag — e.g. `${nodeId}:${endpoint}`. */
-  handleId: string
   session: FloorplanGestureSession<FloorplanAffordanceSession>
   /**
    * What the session itself wrote to the scene during `apply()` (legacy
@@ -267,73 +249,178 @@ type ActiveDrag = {
   writes: SessionWrites
   historyPaused: boolean
   /**
-   * Last plan point handed to `session.apply` (the grab point until the first
-   * move). Lets the modifier-key listeners re-run the session immediately on
-   * an Alt/Shift flip instead of waiting for the next pointer move.
-   */
-  lastPlanPoint: FloorplanPoint
-  /**
    * Set only for rotate-arrow drags (handles that carry a `pivot`). Drives
    * the live angle wedge + degree readout — the 2D twin of the 3D rotate
    * gizmo's readout. The bearing sweep is measured the same way every
    * rotate affordance measures it: `atan2(pointer − pivot)`.
    */
   rotation?: { pivot: FloorplanPoint; initialAngle: number; radius: number }
-  /**
-   * Node id of the reshaping scope this drag began (boundary / curve / endpoint
-   * edits), so the matching `endIf` on release/cancel tears down exactly this
-   * scope. Unset for affordances that drive no snapping scope (resize / rotate).
-   */
-  reshapeScopeNodeId?: string
 }
 
-type FloorplanAffordanceCancelEffects = {
-  resumeHistory: () => void
-  clearPreview: (id: AnyNodeId) => void
-  clearSnapFeedback: () => void
-  endReshapeScope: (drag: ActiveDrag) => void
-  clearDragFeedback?: () => void
+type FloorplanAffordanceDragUi = {
+  setActiveDragId: (id: string | null) => void
+  setRotationOverlay: (overlay: RotationOverlayState | null) => void
 }
 
-export function cancelFloorplanAffordanceDrag(
-  dragRef: { current: ActiveDrag | null },
-  effects: FloorplanAffordanceCancelEffects,
-  pointerId?: number,
-): boolean {
-  const drag = dragRef.current
-  if (!drag || (pointerId !== undefined && pointerId !== drag.pointerId)) return false
+/** Holds the press an affordance is dragged with: its session hears moves and one ending. */
+export function holdAffordanceDrag(
+  drag: ActiveDrag,
+  press: PressEvent,
+  scope: ActiveInteractionScope | null,
+  ui: FloorplanAffordanceDragUi,
+): HeldPress {
+  const { setActiveDragId, setRotationOverlay } = ui
+  let last: Parameters<FloorplanAffordanceSession['apply']>[0] | null = null
 
-  // Clear ownership before cleanup so a queued pointer-up cannot commit the
-  // session while cancellation side effects are still running.
-  dragRef.current = null
-
-  if (drag.captureTarget.hasPointerCapture?.(drag.pointerId)) {
-    drag.captureTarget.releasePointerCapture?.(drag.pointerId)
+  // One tick of the session. History pauses around it, and stays paused only
+  // once the session (a legacy global-store one) has written the scene.
+  const applyDrag = (apply: () => void) => {
+    if (drag.historyPaused) {
+      drag.writes.record(apply)
+      return
+    }
+    pauseSceneHistory(useScene)
+    drag.writes.record(apply)
+    if (drag.writes.size > 0) drag.historyPaused = true
+    else resumeSceneHistory(useScene)
   }
 
-  drag.writes.revert()
-  if (drag.historyPaused) {
-    effects.resumeHistory()
-    drag.historyPaused = false
-  }
-  effects.clearSnapFeedback()
-  drag.session.cancel?.()
-  for (const id of drag.session.affectedIds) effects.clearPreview(id)
-  effects.endReshapeScope(drag)
-  effects.clearDragFeedback?.()
-  cancelPerfAction()
-  return true
-}
+  const apply = () => applyDrag(() => drag.session.apply(last!))
 
-export function subscribeFloorplanAffordanceToolCancel(
-  cancelActiveDrag: () => boolean,
-  consumeToolCancel: () => void,
-): () => void {
-  const onToolCancel = () => {
-    if (cancelActiveDrag()) consumeToolCancel()
+  const onMove = ({ clientX, clientY, shiftKey, altKey, ctrlKey, metaKey }: PointerEvent) => {
+    const planPoint = clientToPlan(clientX, clientY)
+    if (!planPoint) return
+
+    const modifiers = { shiftKey, altKey, ctrlKey, metaKey }
+    last = { planPoint, modifiers }
+    apply()
+
+    // Live rotation readout. Sweep from the bearing at grab to the
+    // current pointer bearing around the pivot — the same measurement
+    // every rotate affordance applies — and surface it as a wedge +
+    // degree chip. Suppressed below ~0.5° so a fresh grab doesn't flash
+    // a zero-width sliver.
+    const rot = drag.rotation
+    if (rot) {
+      const current = Math.atan2(planPoint[1] - rot.pivot[1], planPoint[0] - rot.pivot[0])
+      let delta = current - rot.initialAngle
+      while (delta > Math.PI) delta -= 2 * Math.PI
+      while (delta < -Math.PI) delta += 2 * Math.PI
+      delta = snapDirectRotationDelta(delta, !isAngleSnapActive())
+      if (Math.abs(delta) < 0.0087) {
+        setRotationOverlay(null)
+      } else {
+        setRotationOverlay({
+          pivot: rot.pivot,
+          startAngle: rot.initialAngle,
+          endAngle: rot.initialAngle + delta,
+          radius: rot.radius,
+          sweep: Math.abs(delta),
+        })
+      }
+    }
   }
-  emitter.on('tool:cancel', onToolCancel)
-  return () => emitter.off('tool:cancel', onToolCancel)
+
+  const onRelease = () => {
+    const commitValid = !!last && drag.session.canCommit()
+
+    // Sessions with a `commit` hook own their atomic write (e.g.
+    // affordances that publish to `useLiveNodeOverrides` during
+    // `apply()` and never touch scene mid-drag). Mirrors the move
+    // overlay's `session.commit` path — take back what the session wrote
+    // (nothing, for those), resume history, then let the session do the
+    // tracked write.
+    if (commitValid && drag.session.commit) {
+      drag.writes.revert()
+      if (drag.historyPaused) {
+        resumeSceneHistory(useScene)
+        drag.historyPaused = false
+      }
+      drag.session.commit()
+      commitPerfAction()
+      sfxEmitter.emit('sfx:structure-build')
+      clearSurfacePlanSnapFeedback()
+      setActiveDragId(null)
+      setRotationOverlay(null)
+      return
+    }
+
+    // Legacy compatibility for sessions that still wrote preview state into
+    // `useScene` during `apply()`: the fields they wrote are re-applied as
+    // one tracked change after the untracked revert. New sessions should
+    // provide a `commit()` hook and preview through live overrides/transforms.
+    const changes = drag.writes.changes()
+    const changed = changes.create.length + changes.update.length + changes.delete.length > 0
+
+    if (commitValid && changed) {
+      // Legacy single-undo dance (mirrors the old 3D move-endpoint-tool):
+      //   1. Take back the session's writes while history is still paused.
+      //   2. Resume history.
+      //   3. Re-apply them — recorded as one tracked change.
+      drag.writes.revert()
+      if (drag.historyPaused) {
+        resumeSceneHistory(useScene)
+        drag.historyPaused = false
+      }
+      useScene.getState().applyNodeChanges(changes)
+      // Committed outside the runner: close it so the cancel below is a no-op.
+      drag.session.end()
+      commitPerfAction()
+      sfxEmitter.emit('sfx:structure-build')
+    } else {
+      // Either no net change or canCommit() rejected — revert and
+      // resume without committing. Also clear any live overrides
+      // the session published (no-op when the session writes to
+      // scene directly).
+      drag.writes.revert()
+      if (drag.historyPaused) {
+        resumeSceneHistory(useScene)
+        drag.historyPaused = false
+      }
+      const overrides = useLiveNodeOverrides.getState()
+      for (const id of drag.session.affectedIds) overrides.clear(id)
+      cancelPerfAction()
+    }
+
+    drag.session.cancel?.()
+    clearSurfacePlanSnapFeedback()
+    setActiveDragId(null)
+    setRotationOverlay(null)
+  }
+
+  const onCancel = () => {
+    drag.writes.revert()
+    if (drag.historyPaused) {
+      resumeSceneHistory(useScene)
+      drag.historyPaused = false
+    }
+    clearSurfacePlanSnapFeedback()
+    drag.session.cancel?.()
+    for (const id of drag.session.affectedIds) {
+      useLiveNodeOverrides.getState().clear(id)
+      useLiveTransforms.getState().clear(id)
+    }
+    setActiveDragId(null)
+    setRotationOverlay(null)
+    cancelPerfAction()
+  }
+
+  const held = holdPress({
+    press,
+    ...(scope ? { kind: scope.kind, scope, keepSelection: true } : {}),
+    onStart: () => true,
+    onMove,
+    onClick: onRelease,
+    onRelease,
+    onCancel,
+    // Alt detaches and attaches again at once, without waiting for the next move.
+    onModifiers: () => {
+      if (!last) return
+      last.modifiers = { ...last.modifiers, altKey: held.alt, shiftKey: held.shift }
+      apply()
+    },
+  })
+  return held
 }
 
 // Map a floor-plan affordance to the reshaping scope it represents, so the
@@ -553,16 +640,14 @@ export function floorplanEntryYieldsToTool(state: {
 
 /**
  * Whether an entry draws its node without edit handles or dimension chrome: a member of a
- * multi-selection, a ceiling outside its edit session, or anything while a build tool is armed (a
- * selected roof keeps its selection for a new plane to join it, but a press near its eave must
- * draw, not resize it).
+ * multi-selection, or anything while a build tool is armed (a selected roof keeps its selection for
+ * a new plane to join it, but a press near its eave must draw, not resize it).
  */
 export function floorplanEntryStripsHandles(state: {
   mode: Mode
   multiSelected: boolean
-  ceilingWithoutSession: boolean
 }): boolean {
-  return state.multiSelected || state.ceilingWithoutSession || state.mode === 'build'
+  return state.multiSelected || state.mode === 'build'
 }
 
 function floorplanEntryYieldsToToolNow(): boolean {
@@ -575,7 +660,7 @@ function floorplanEntryYieldsToToolNow(): boolean {
       tool,
       movingNodeHasWallOpeningPlacement:
         movingNode != null &&
-        !!nodeRegistry.get(movingNode.type)?.capabilities?.wallOpeningPlacement,
+        !!nodeRegistry.forNode(movingNode)?.capabilities?.wallOpeningPlacement,
     }),
   })
 }
@@ -600,12 +685,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const nodes = useFloorplanTopology()
   const registryVersion = useRegistryVersion()
   const focusedUnitId = useViewer((s) => s.focusedUnitId)
-  const focusedUnitMemberIds = useScene(
-    useShallow((s) => {
-      const focusedUnit = focusedUnitId ? s.nodes[focusedUnitId] : undefined
-      return focusedUnit?.type === 'unit' ? focusedUnit.members : NO_MEMBER_IDS
-    }),
-  )
+  const focusedUnitMemberIds = useSceneNodeSelector((nodes) => {
+    const focusedUnit = focusedUnitId ? nodes[focusedUnitId] : undefined
+    return focusedUnit?.type === 'unit' ? focusedUnit.members : NO_MEMBER_IDS
+  })
   const unitFocus = useMemo<FloorplanUnitFocus | undefined>(
     () => (focusedUnitId ? { focusedUnitId, focusedUnitMemberIds } : undefined),
     [focusedUnitId, focusedUnitMemberIds],
@@ -617,7 +700,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   // mid-drag building id so the dimmed floor keeps rendering
   // throughout the gesture.
   const movingBuildingId =
-    movingNode && nodeRegistry.get(movingNode.type)?.capabilities?.floorplanLevelContainer
+    movingNode && nodeRegistry.forNode(movingNode)?.capabilities?.floorplanLevelContainer
       ? movingNode.id
       : null
   const ambientBuildingSourceId = selectedBuildingId ?? movingBuildingId
@@ -698,7 +781,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
 
   // Interactive state lives in refs; only the visible feedback bits go
   // into React state to keep re-renders cheap during drag.
-  const dragRef = useRef<ActiveDrag | null>(null)
+  const dragRef = useRef<HeldPress | null>(null)
   const [hoveredHandleId, setHoveredHandleId] = useState<string | null>(null)
   const [activeDragId, setActiveDragId] = useState<string | null>(null)
   const [rotationOverlay, setRotationOverlay] = useState<RotationOverlayState | null>(null)
@@ -725,7 +808,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
 
     for (const [id] of liveTransforms) {
       const node = sceneNodes[id as AnyNodeId]
-      const def = node ? nodeRegistry.get(node.type) : null
+      const def = node ? nodeRegistry.forNode(node) : null
       if (
         node &&
         (def?.floorplanDependsOnSiblings ||
@@ -737,7 +820,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     }
     for (const [id] of liveOverrides) {
       const node = sceneNodes[id as AnyNodeId]
-      const def = node ? nodeRegistry.get(node.type) : null
+      const def = node ? nodeRegistry.forNode(node) : null
       if (
         node &&
         (def?.floorplanDependsOnSiblings ||
@@ -826,6 +909,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const applyEntrySelection = useCallback(
     (
       id: AnyNodeId,
+      event: PressEvent | undefined,
       options: {
         shouldToggle: boolean
         isolateMember: boolean
@@ -833,10 +917,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       },
     ) => {
       const focusedUnitId = useViewer.getState().focusedUnitId
-      const clickedNode = useScene.getState().nodes[id]
+      const clickedNode = useScene.document.retainedView().nodes[id]
       if (focusedUnitId && clickedNode?.type === 'zone') {
         paintZoneMembership(focusedUnitId, clickedNode.id)
-        swallowNextClick(200)
+        swallowNextClick(event ?? null)
         return
       }
       // A zone's fill or label takes the same rule as its pill (`clickZoneArea`).
@@ -847,7 +931,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
           shift: options.shouldToggle,
           alt: options.isolateMember,
         })
-        swallowNextClick(200)
+        swallowNextClick(event ?? null)
         return
       }
       const currentSelectedIds = useViewer.getState().selection.selectedIds
@@ -863,10 +947,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
           // A room's slab and ceiling overlap in the plan and only the slab
           // takes the click, so removing one removes the other too (a marquee
           // picks both). 3D keeps single toggles: each is clickable there.
-          const nodes = useScene.getState().nodes
+          const nodes = useScene.document.retainedView().nodes
           const node = nodes[id as AnyNodeId]
           const counterparts = node
-            ? (getFloorplanNodeExtension(nodeRegistry.get(node.type))?.selectionCounterparts?.({
+            ? (getFloorplanNodeExtension(nodeRegistry.forNode(node))?.selectionCounterparts?.({
                 node,
                 nodes,
               }) ?? [])
@@ -888,7 +972,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         ...(single && options.subId ? { selectedSubId: options.subId } : {}),
       })
       if (single) {
-        const node = useScene.getState().nodes[id]
+        const node = useScene.document.retainedView().nodes[id]
         if (node) emitCanvasNodeSelection(node)
       }
       // Setting selection re-renders the entry — the overlay pass mounts
@@ -899,7 +983,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       // selection we just set. Swallow the next click globally to break
       // that race; the listener removes itself after firing (or after a
       // safety timeout if no click follows).
-      swallowNextClick(200)
+      swallowNextClick(event ?? null)
     },
     [setSelection],
   )
@@ -908,7 +992,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     (id: AnyNodeId, event: React.PointerEvent<SVGGElement>) => {
       if (event.button !== 0) return
       event.stopPropagation()
-      applyEntrySelection(id, {
+      applyEntrySelection(id, event, {
         shouldToggle: event.metaKey || event.ctrlKey || event.shiftKey,
         isolateMember: event.altKey && !(event.metaKey || event.ctrlKey || event.shiftKey),
         subId: floorplanSubIdFromEvent(event),
@@ -932,7 +1016,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         floorplanSubIdFromEvent(event) !== gesture.subId ||
         event.detail !== 1 ||
         Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) >
-          DIRECT_DRAG_THRESHOLD_PX ||
+          TUNING.press.dragPx ||
         event.metaKey ||
         event.ctrlKey ||
         event.shiftKey ||
@@ -944,6 +1028,8 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       const active = document.activeElement as HTMLElement | null
       if (isTypingTarget(active)) active?.blur()
       sfxEmitter.emit('sfx:item-pick')
+      // It starts from where it stands, as when it is dragged.
+      useEditor.getState().setPlacementDragMode(false, pressOf(event))
       setMovingNode(moveTarget)
       setMovingNodeOrigin('2d')
       setSelection({ selectedIds: [] })
@@ -955,10 +1041,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     (id: AnyNodeId, event: ReactPointerEvent<SVGGElement>): boolean => {
       if (event.button !== 0 || event.altKey) return false
 
-      const node = useScene.getState().nodes[id]
-      if (!node || !isRegistryMovable(node.type)) return false
+      const node = useScene.document.retainedView().nodes[id]
+      if (!node || !isRegistryMovable(node)) return false
       const currentSelectedIds = useViewer.getState().selection.selectedIds
-      const definition = nodeRegistry.get(node.type)
+      const definition = nodeRegistry.forNode(node)
       const allowPlainDrag =
         getFloorplanNodeExtension(definition)?.directDrag === true ||
         definition?.capabilities?.movable?.directDrag === true
@@ -978,71 +1064,17 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       event.preventDefault()
       event.stopPropagation()
 
-      const startX = event.clientX
-      const startY = event.clientY
-      const pointerId = event.pointerId
       const shouldToggle = commandModifier || event.shiftKey
       const subId = floorplanSubIdFromEvent(event)
       if (!shouldToggle)
-        applyEntrySelection(id, { shouldToggle: false, isolateMember: false, subId })
-      let engaged = false
-
-      const cleanup = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onEnd)
-        window.removeEventListener('pointercancel', onEnd)
-        emitter.off('tool:cancel', onCancel)
-        if (engaged) {
-          useViewer.getState().setInputDragging(false)
-        }
-      }
-
-      const onCancel = () => {
-        if (!engaged) markToolCancelConsumed()
-        cleanup()
-      }
-
-      const onMove = (moveEvent: PointerEvent) => {
-        if (moveEvent.pointerId !== pointerId) return
-        if (engaged) return
-        const distance = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY)
-        if (distance < DIRECT_DRAG_THRESHOLD_PX) return
-
-        engaged = true
-        useViewer.getState().setInputDragging(true)
-        swallowNextClick(300)
-        createEditorApi().engageMoveDrag(node)
-
-        requestAnimationFrame(() => {
-          window.dispatchEvent(
-            new PointerEvent('pointermove', {
-              altKey: moveEvent.altKey,
-              bubbles: true,
-              buttons: moveEvent.buttons,
-              clientX: moveEvent.clientX,
-              clientY: moveEvent.clientY,
-              ctrlKey: moveEvent.ctrlKey,
-              metaKey: moveEvent.metaKey,
-              pointerId,
-              pointerType: moveEvent.pointerType,
-              shiftKey: moveEvent.shiftKey,
-            }),
-          )
-        })
-      }
-
-      const onEnd = (endEvent: PointerEvent) => {
-        if (endEvent.pointerId !== pointerId) return
-        cleanup()
-        if (!engaged && shouldToggle && endEvent.type === 'pointerup') {
-          applyEntrySelection(id, { shouldToggle, isolateMember: false, subId })
-        }
-      }
-
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onEnd)
-      window.addEventListener('pointercancel', onEnd)
-      emitter.on('tool:cancel', onCancel)
+        applyEntrySelection(id, event, { shouldToggle: false, isolateMember: false, subId })
+      startDirectMove(node, event, {
+        onClick: (release) => {
+          if (shouldToggle)
+            applyEntrySelection(id, release, { shouldToggle, isolateMember: false, subId })
+        },
+        followFrom: () => window,
+      })
       return true
     },
     [applyEntrySelection],
@@ -1052,7 +1084,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     (id: AnyNodeId, event: ReactPointerEvent<SVGGElement>): boolean => {
       if (event.button !== 2 || !(event.metaKey || event.ctrlKey)) return false
 
-      const sceneNodes = useScene.getState().nodes
+      const sceneNodes = useScene.document.retainedView().nodes
       const selectedNode = sceneNodes[id]
       const node = selectedNode ? resolveDirectManipulationNode(selectedNode, sceneNodes) : null
       if (!node || !canDirectRotateNode(node)) return false
@@ -1062,87 +1094,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       event.preventDefault()
       event.stopPropagation()
 
-      const nodeId = node.id as AnyNodeId
-      const pointerId = event.pointerId
-      const startX = event.clientX
-      const sceneApi = createSceneApi(useScene)
-      let lastPatch: Partial<AnyNode> | null = null
-
-      const applyDelta = (pointerEvent: PointerEvent | ReactPointerEvent<SVGGElement>) => {
-        const delta = resolveDirectRotationDragDelta(
-          startX,
-          pointerEvent.clientX,
-          DIRECT_ROTATE_RADIANS_PER_PIXEL,
-          !isAngleSnapActive(),
-        )
-        if (Math.abs(delta) < DIRECT_ROTATE_EPSILON) {
-          lastPatch = null
-          useLiveNodeOverrides.getState().clear(nodeId)
-          useScene.getState().markDirty(nodeId)
-          return
-        }
-        const patch = resolveDirectRotationPatch(node, delta, sceneApi)
-        if (!patch) return
-        lastPatch = patch
-        useLiveNodeOverrides.getState().set(nodeId, patch as Record<string, unknown>)
-        useScene.getState().markDirty(nodeId)
-      }
-
-      const cleanup = () => {
-        window.removeEventListener('pointermove', onMove, true)
-        window.removeEventListener('pointerup', onUp, true)
-        window.removeEventListener('pointercancel', onCancel, true)
-        window.removeEventListener('contextmenu', preventContextMenu, true)
-        useLiveNodeOverrides.getState().clear(nodeId)
-        useScene.getState().markDirty(nodeId)
-        resumeSceneHistory(useScene)
-        useDirectManipulationFeedback.getState().clearActiveRotateNodeId(nodeId)
-        useViewer.getState().setInputDragging(false)
-        if (document.body.style.cursor === 'ew-resize') {
-          document.body.style.cursor = ''
-        }
-      }
-
-      const onMove = (moveEvent: PointerEvent) => {
-        if (moveEvent.pointerId !== pointerId) return
-        moveEvent.preventDefault()
-        moveEvent.stopPropagation()
-        applyDelta(moveEvent)
-      }
-
-      const onUp = (upEvent: PointerEvent) => {
-        if (upEvent.pointerId !== pointerId) return
-        upEvent.preventDefault()
-        upEvent.stopPropagation()
-        swallowNextClick(300)
-        if (lastPatch) {
-          sceneApi.update(nodeId, lastPatch)
-          sfxEmitter.emit('sfx:item-place')
-        }
-        cleanup()
-      }
-
-      const onCancel = (cancelEvent: PointerEvent) => {
-        if (cancelEvent.pointerId !== pointerId) return
-        cleanup()
-      }
-
-      const preventContextMenu = (contextEvent: Event) => {
-        contextEvent.preventDefault()
-        contextEvent.stopPropagation()
-      }
-
-      pauseSceneHistory(useScene)
-      useViewer.getState().setInputDragging(true)
-      useDirectManipulationFeedback.getState().setActiveRotateNodeId(nodeId)
-      document.body.style.cursor = 'ew-resize'
-      sfxEmitter.emit('sfx:item-pick')
-      applyDelta(event)
-
-      window.addEventListener('pointermove', onMove, true)
-      window.addEventListener('pointerup', onUp, true)
-      window.addEventListener('pointercancel', onCancel, true)
-      window.addEventListener('contextmenu', preventContextMenu, true)
+      startDirectRotate(node, event, () => !isAngleSnapActive())
       return true
     },
     [],
@@ -1169,7 +1121,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       }
       const started = startFloorplanGroupMove(id, event, {
         immediate,
-        onClickFallthrough: immediate ? undefined : () => startGroupPickUp(),
+        onClickFallthrough: immediate ? undefined : () => startGroupPickUp({ grabbed: true }),
       })
       if (!started) return false
       event.preventDefault()
@@ -1193,7 +1145,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const handleGroupBoxPointerDown = useCallback(
     (event: ReactPointerEvent<SVGGElement>) => {
       const { selectedIds: currentIds, levelId: currentLevelId } = useViewer.getState().selection
-      const sceneNodes = useScene.getState().nodes
+      const sceneNodes = useScene.document.retainedView().nodes
       const anchor = currentIds.find(
         (id) =>
           classifyParticipant(sceneNodes[id as AnyNodeId], currentLevelId, sceneNodes) !== null,
@@ -1226,7 +1178,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       if (floorplanEntryYieldsToToolNow() || !isIdle(useInteractionScope.getState().scope)) return
       if (event.button === 0 && enterBuildingFromPlanHit(id)) {
         event.stopPropagation()
-        swallowNextClick(200)
+        swallowNextClick(event)
         return
       }
       const point = clientToPlan(event.clientX, event.clientY)
@@ -1237,13 +1189,16 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         selectRoomFromHit(resolvePlanRoomHit(id, point), selectionModifiersFromEvent(event), id)
       ) {
         event.stopPropagation()
-        swallowNextClick(200)
+        swallowNextClick(event)
         return
       }
       // A room-owned plate past its room: the same routing as the 3D click.
-      const plate = useScene.getState().nodes[id]
+      const plate = useScene.document.retainedView().nodes[id]
       if (event.button === 0 && point && roomPickingEnabled() && isRoomOwnedPlate(plate)) {
-        const footprint = roomOwnedPlateDrillTarget(useScene.getState().nodes, plate as SlabNode)
+        const footprint = roomOwnedPlateDrillTarget(
+          useScene.document.retainedView().nodes,
+          plate as SlabNode,
+        )
         if (footprint) handleSelect(footprint.id as AnyNodeId, event)
         else {
           const hit = resolvePlanRoomHit(id, point)
@@ -1293,7 +1248,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       const node = nodes[id]
       if (!node) return
       if (!isNodeKindEnabled(node.type, installedPlugins)) return
-      const def = nodeRegistry.get(node.type)
+      const def = nodeRegistry.forNode(node)
       if (def?.computeFloorplanLevelData) {
         const ids = levelNodeIdsByType.get(node.type)
         if (ids) ids.push(id)
@@ -1313,7 +1268,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       if (!isNodeKindEnabled(node.type, installedPlugins)) return
       const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
       if (!drawingNode) return
-      const def = nodeRegistry.get(drawingNode.type)
+      const def = nodeRegistry.forNode(drawingNode)
       if (!def?.floorplan) return
       const dependsOnSiblingInputs = !!(
         def.floorplanDependsOnSiblings ||
@@ -1455,12 +1410,12 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       payload: unknown,
       event: ReactMouseEvent<SVGElement>,
     ) => {
-      if (event.button !== 0 || movingNode || dragRef.current) return
+      if (event.button !== 0 || movingNode || dragRef.current?.active) return
 
-      const sceneNodes = useScene.getState().nodes
+      const sceneNodes = useScene.document.retainedView().nodes
       const node = sceneNodes[nodeId]
       if (!node) return
-      const handler = nodeRegistry.get(node.type)?.floorplanAffordances?.[affordance]
+      const handler = nodeRegistry.forNode(node)?.floorplanAffordances?.[affordance]
       if (!handler) return
       const initialPlanPoint = clientToPlan(event.clientX, event.clientY)
       if (!initialPlanPoint) return
@@ -1507,25 +1462,14 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         event.preventDefault()
         event.stopPropagation()
         suppressBoxSelectForPointer(event)
-        runFloorplanWallPush(payload, event.clientX, event.clientY)
+        runFloorplanWallPush(payload, event)
         return
       }
-      // A wall end's pull grip opens the Walls run at that end; the plan's
-      // wall draft then follows the pointer and the release places the wall.
-      if (affordance === WALL_PULL_AFFORDANCE) {
-        event.preventDefault()
-        event.stopPropagation()
-        suppressBoxSelectForPointer(event)
-        const grip = payload as WallPullGripPayload
-        startWallPull({ wallId: grip.wallId, endpoint: grip.endpoint, origin: '2d' })
-        return
-      }
-
-      const sceneNodes = useScene.getState().nodes
+      const sceneNodes = useScene.document.retainedView().nodes
       const node = sceneNodes[nodeId]
       if (!node) return
 
-      const def = nodeRegistry.get(node.type)
+      const def = nodeRegistry.forNode(node)
       const handler = def?.floorplanAffordances?.[affordance]
       if (!handler) return
 
@@ -1576,252 +1520,19 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       // polygon / wall mode-set the affordance's snap math reads. Torn down on
       // release / cancel below. `null` for resize / rotate (no snapping chip).
       const reshapeScope = floorplanAffordanceReshapeScope(affordance, nodeId, payload)
-      if (reshapeScope) {
-        useInteractionScope.getState().begin(reshapeScope)
-      }
-
-      const captureTarget = event.currentTarget as Element
-      dragRef.current = {
-        pointerId: event.pointerId,
-        captureTarget,
-        handleId,
-        session,
-        writes,
-        historyPaused: false,
-        lastPlanPoint: initialPlanPoint,
-        rotation,
-        reshapeScopeNodeId: reshapeScope ? nodeId : undefined,
-      }
       setActiveDragId(handleId)
       setSelection({ selectedIds: [nodeId] })
-      captureTarget.setPointerCapture?.(event.pointerId)
+      dragRef.current = holdAffordanceDrag(
+        { session, writes, historyPaused: false, rotation },
+        event,
+        reshapeScope,
+        { setActiveDragId, setRotationOverlay },
+      )
     },
     [movingNode, setSelection],
   )
 
-  useEffect(() => {
-    // Tear down the scope this drag opened (if any) — a reshaping scope for an
-    // edit affordance, or a handle-drag scope for a rotate-arrow — matched by
-    // node id so a concurrent scope from another path is never ended by mistake.
-    const endReshapeScope = (drag: ActiveDrag) => {
-      if (drag.reshapeScopeNodeId) {
-        useInteractionScope
-          .getState()
-          .endIf(
-            (s) =>
-              (s.kind === 'reshaping' || s.kind === 'handle-drag') &&
-              s.nodeId === drag.reshapeScopeNodeId,
-          )
-      }
-    }
-
-    // One tick of the session. History pauses around it, and stays paused only
-    // once the session (a legacy global-store one) has written the scene.
-    const applyDrag = (drag: ActiveDrag, apply: () => void) => {
-      if (drag.historyPaused) {
-        drag.writes.record(apply)
-        return
-      }
-      pauseSceneHistory(useScene)
-      drag.writes.record(apply)
-      if (drag.writes.size > 0) drag.historyPaused = true
-      else resumeSceneHistory(useScene)
-    }
-
-    const cancelActiveDrag = (pointerId?: number, clearDragFeedback = true) =>
-      cancelFloorplanAffordanceDrag(
-        dragRef,
-        {
-          resumeHistory: () => resumeSceneHistory(useScene),
-          clearPreview: (id) => {
-            useLiveNodeOverrides.getState().clear(id)
-            useLiveTransforms.getState().clear(id)
-          },
-          clearSnapFeedback: clearSurfacePlanSnapFeedback,
-          endReshapeScope,
-          clearDragFeedback: clearDragFeedback
-            ? () => {
-                setActiveDragId(null)
-                setRotationOverlay(null)
-              }
-            : undefined,
-        },
-        pointerId,
-      )
-
-    const onPointerMove = (event: PointerEvent) => {
-      const drag = dragRef.current
-      if (!drag || event.pointerId !== drag.pointerId) return
-
-      const planPoint = clientToPlan(event.clientX, event.clientY)
-      if (!planPoint) return
-
-      drag.lastPlanPoint = planPoint
-      applyDrag(drag, () =>
-        drag.session.apply({
-          planPoint,
-          modifiers: {
-            shiftKey: event.shiftKey,
-            altKey: event.altKey,
-            ctrlKey: event.ctrlKey,
-            metaKey: event.metaKey,
-          },
-        }),
-      )
-
-      // Live rotation readout. Sweep from the bearing at grab to the
-      // current pointer bearing around the pivot — the same measurement
-      // every rotate affordance applies — and surface it as a wedge +
-      // degree chip. Suppressed below ~0.5° so a fresh grab doesn't flash
-      // a zero-width sliver.
-      const rot = drag.rotation
-      if (rot) {
-        const current = Math.atan2(planPoint[1] - rot.pivot[1], planPoint[0] - rot.pivot[0])
-        let delta = current - rot.initialAngle
-        while (delta > Math.PI) delta -= 2 * Math.PI
-        while (delta < -Math.PI) delta += 2 * Math.PI
-        delta = snapDirectRotationDelta(delta, !isAngleSnapActive())
-        if (Math.abs(delta) < 0.0087) {
-          setRotationOverlay(null)
-        } else {
-          setRotationOverlay({
-            pivot: rot.pivot,
-            startAngle: rot.initialAngle,
-            endAngle: rot.initialAngle + delta,
-            radius: rot.radius,
-            sweep: Math.abs(delta),
-          })
-        }
-      }
-    }
-
-    const onPointerUp = (event: PointerEvent) => {
-      const drag = dragRef.current
-      if (!drag || event.pointerId !== drag.pointerId) return
-
-      const commitValid = drag.session.canCommit()
-
-      // Sessions with a `commit` hook own their atomic write (e.g.
-      // affordances that publish to `useLiveNodeOverrides` during
-      // `apply()` and never touch scene mid-drag). Mirrors the move
-      // overlay's `session.commit` path — take back what the session wrote
-      // (nothing, for those), resume history, then let the session do the
-      // tracked write.
-      if (commitValid && drag.session.commit) {
-        drag.writes.revert()
-        if (drag.historyPaused) {
-          resumeSceneHistory(useScene)
-          drag.historyPaused = false
-        }
-        drag.session.commit()
-        commitPerfAction()
-        sfxEmitter.emit('sfx:structure-build')
-        clearSurfacePlanSnapFeedback()
-        endReshapeScope(drag)
-        dragRef.current = null
-        setActiveDragId(null)
-        setRotationOverlay(null)
-        return
-      }
-
-      // Legacy compatibility for sessions that still wrote preview state into
-      // `useScene` during `apply()`: the fields they wrote are re-applied as
-      // one tracked change after the untracked revert. New sessions should
-      // provide a `commit()` hook and preview through live overrides/transforms.
-      const changes = drag.writes.changes()
-      const changed = changes.create.length + changes.update.length + changes.delete.length > 0
-
-      if (commitValid && changed) {
-        // Legacy single-undo dance (mirrors the old 3D move-endpoint-tool):
-        //   1. Take back the session's writes while history is still paused.
-        //   2. Resume history.
-        //   3. Re-apply them — recorded as one tracked change.
-        drag.writes.revert()
-        if (drag.historyPaused) {
-          resumeSceneHistory(useScene)
-          drag.historyPaused = false
-        }
-        useScene.getState().applyNodeChanges(changes)
-        // Committed outside the runner: close it so the cancel below is a no-op.
-        drag.session.end()
-        commitPerfAction()
-        sfxEmitter.emit('sfx:structure-build')
-      } else {
-        // Either no net change or canCommit() rejected — revert and
-        // resume without committing. Also clear any live overrides
-        // the session published (no-op when the session writes to
-        // scene directly).
-        drag.writes.revert()
-        if (drag.historyPaused) {
-          resumeSceneHistory(useScene)
-          drag.historyPaused = false
-        }
-        const overrides = useLiveNodeOverrides.getState()
-        for (const id of drag.session.affectedIds) overrides.clear(id)
-        cancelPerfAction()
-      }
-
-      drag.session.cancel?.()
-      clearSurfacePlanSnapFeedback()
-      endReshapeScope(drag)
-      dragRef.current = null
-      setActiveDragId(null)
-      setRotationOverlay(null)
-    }
-
-    const onPointerCancel = (event: PointerEvent) => {
-      cancelActiveDrag(event.pointerId)
-    }
-
-    // Re-run the active session the moment a modifier key flips so behaviors
-    // like the wall endpoint's Alt-detach / re-attach take effect immediately
-    // instead of waiting for the next pointer move. `event.altKey` & co
-    // already reflect the post-transition state on both keydown and keyup.
-    const onModifierKeyChange = (event: KeyboardEvent) => {
-      const drag = dragRef.current
-      if (!drag || event.repeat) return
-      if (
-        event.key !== 'Alt' &&
-        event.key !== 'Shift' &&
-        event.key !== 'Control' &&
-        event.key !== 'Meta'
-      ) {
-        return
-      }
-      applyDrag(drag, () =>
-        drag.session.apply({
-          planPoint: drag.lastPlanPoint,
-          modifiers: {
-            shiftKey: event.shiftKey,
-            altKey: event.altKey,
-            ctrlKey: event.ctrlKey,
-            metaKey: event.metaKey,
-          },
-        }),
-      )
-    }
-
-    window.addEventListener('pointermove', onPointerMove)
-    window.addEventListener('pointerup', onPointerUp)
-    window.addEventListener('pointercancel', onPointerCancel)
-    window.addEventListener('keydown', onModifierKeyChange)
-    window.addEventListener('keyup', onModifierKeyChange)
-    const unsubscribeToolCancel = subscribeFloorplanAffordanceToolCancel(
-      () => cancelActiveDrag(),
-      markToolCancelConsumed,
-    )
-    return () => {
-      window.removeEventListener('pointermove', onPointerMove)
-      window.removeEventListener('pointerup', onPointerUp)
-      window.removeEventListener('pointercancel', onPointerCancel)
-      window.removeEventListener('keydown', onModifierKeyChange)
-      window.removeEventListener('keyup', onModifierKeyChange)
-      unsubscribeToolCancel()
-      if (!cancelActiveDrag(undefined, false)) {
-        clearSurfacePlanSnapFeedback()
-      }
-    }
-  }, [])
+  useEffect(() => () => dragRef.current?.cancel('unmount'), [])
 
   const entries = floorplanData.entries
   if (entries.length === 0) return null
@@ -1992,7 +1703,7 @@ function FloorplanAnnotationLayoutResolver({ active }: { active: boolean }) {
         setSettledLayoutEpoch((epoch) => epoch + 1)
       })
     }
-    const unsubscribeScene = useScene.subscribe((state, previousState) => {
+    const unsubscribeScene = useScene.subscribeChanges((state, previousState) => {
       if (
         state.nodes !== previousState.nodes ||
         state.installedPlugins !== previousState.installedPlugins
@@ -2071,8 +1782,7 @@ function FloorplanAnnotationLayoutResolver({ active }: { active: boolean }) {
     if (!layoutEnabled) return
     const registryLayer = markerRef.current?.parentElement
     if (!registryLayer) return
-    let cleanupPointerDrag: (() => void) | null = null
-    let cancelActivePointerDrag: (() => void) | null = null
+    let held: HeldPress | null = null
 
     const findLabel = (target: EventTarget | null): SVGGElement | null => {
       if (!(target instanceof Element)) return null
@@ -2092,8 +1802,6 @@ function FloorplanAnnotationLayoutResolver({ active }: { active: boolean }) {
       if (!matrix) return
       event.preventDefault()
       event.stopPropagation()
-      cancelActivePointerDrag?.()
-      label.style.cursor = 'grabbing'
       const id = labelId(label)
       const start = { x: event.clientX, y: event.clientY }
       const existing = useDrawingView.getState().annotationLayoutOverrides[id] ?? {
@@ -2102,11 +1810,8 @@ function FloorplanAnnotationLayoutResolver({ active }: { active: boolean }) {
       }
       const wasPinned = useDrawingView.getState().annotationLayoutOverrides[id]?.pinned === true
       let latest = existing
-      let moved = false
 
       const onPointerMove = (moveEvent: PointerEvent) => {
-        if (moveEvent.pointerId !== event.pointerId) return
-        moved = true
         const local = screenVectorToFloorplanAnnotationLocal(
           matrix,
           moveEvent.clientX - start.x,
@@ -2124,20 +1829,7 @@ function FloorplanAnnotationLayoutResolver({ active }: { active: boolean }) {
         )
       }
 
-      const finishPointerDrag = (endEvent: PointerEvent) => {
-        if (endEvent.pointerId !== event.pointerId) return
-        cleanupPointerDrag?.()
-        label.style.cursor = moved || wasPinned ? 'grab' : 'move'
-        if (moved) setAnnotationLayoutOverride(id, latest)
-      }
-
-      const cancelPointerDrag = (cancelEvent: PointerEvent) => {
-        if (cancelEvent.pointerId !== event.pointerId) return
-        cancelActivePointerDrag?.()
-      }
-
-      cancelActivePointerDrag = () => {
-        cleanupPointerDrag?.()
+      const cancel = () => {
         label.style.cursor = wasPinned ? 'grab' : 'move'
         const defaultTransform = label.dataset.floorplanAnnotationDefaultTransform ?? ''
         label.setAttribute(
@@ -2145,17 +1837,20 @@ function FloorplanAnnotationLayoutResolver({ active }: { active: boolean }) {
           `${defaultTransform} translate(${existing.dx} ${existing.dy})`.trim(),
         )
       }
-
-      cleanupPointerDrag = () => {
-        window.removeEventListener('pointermove', onPointerMove)
-        window.removeEventListener('pointerup', finishPointerDrag)
-        window.removeEventListener('pointercancel', cancelPointerDrag)
-        cleanupPointerDrag = null
-        cancelActivePointerDrag = null
-      }
-      window.addEventListener('pointermove', onPointerMove)
-      window.addEventListener('pointerup', finishPointerDrag)
-      window.addEventListener('pointercancel', cancelPointerDrag)
+      held = holdPress({
+        press: event,
+        // A click on it types its value.
+        onStart: () => {
+          label.style.cursor = 'grabbing'
+          return true
+        },
+        onMove: onPointerMove,
+        onRelease: () => {
+          label.style.cursor = 'grab'
+          setAnnotationLayoutOverride(id, latest)
+        },
+        onCancel: cancel,
+      })
     }
 
     const onDoubleClick = (event: MouseEvent) => {
@@ -2170,7 +1865,7 @@ function FloorplanAnnotationLayoutResolver({ active }: { active: boolean }) {
     registryLayer.addEventListener('pointerdown', onPointerDown)
     registryLayer.addEventListener('dblclick', onDoubleClick)
     return () => {
-      cancelActivePointerDrag?.()
+      held?.cancel('unmount')
       registryLayer.removeEventListener('pointerdown', onPointerDown)
       registryLayer.removeEventListener('dblclick', onDoubleClick)
       for (const label of registryLabelElementsRef.current) {
@@ -2297,7 +1992,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
     showDimensions ||
       (annotationVisibility.structuralGrids &&
         !!nodeRegistry
-          .get(initialNode.type)
+          .forNode(initialNode)
           ?.floorplanLevelDataAnnotations?.includes('structural-grid')),
     planLevelId,
   )
@@ -2324,21 +2019,21 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   const revealActive = useRevealPlanActive(nodeId)
   const entryRef = useRef<SVGGElement>(null)
   const selected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
-  const selectedSubId = useViewer((state) => (selected ? state.selectedSubId : null))
+  // A selected part (a flight) is lit in the drawing its whole makes of it.
+  const selectedSubId = useViewer((state) => {
+    if (selected) return state.selectedSubId
+    const [id] = state.selection.selectedIds
+    return id && state.selection.selectedIds.length === 1 && wholeOf(id) === nodeId ? id : null
+  })
   const highlighted = useViewer((state) => state.previewSelectedIds.includes(nodeId))
   const multiSelected = useViewer(
     (state) =>
       state.selection.selectedIds.length > 1 && state.selection.selectedIds.includes(nodeId),
   )
-  // A ceiling's vertex / edge handles belong to its Edit ceiling session.
-  const ceilingWithoutSession = useCeilingEditSession(
-    (state) => node.type === 'ceiling' && state.session?.ceilingId !== nodeId,
-  )
   const mode = useEditor((state) => state.mode)
   const suppressHandles = floorplanEntryStripsHandles({
     mode,
     multiSelected,
-    ceilingWithoutSession,
   })
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const selectionProxyId = resolveSelectionProxyId(
@@ -2393,9 +2088,12 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   const handlePointerEnter = useCallback(
     (event: ReactPointerEvent<SVGGElement>) => {
       if (floorplanEntryYieldsToToolNow() || !isIdle(useInteractionScope.getState().scope)) return
-      const currentNode = useScene.getState().nodes[nodeId]
+      const currentNode = useScene.document.retainedView().nodes[nodeId]
       if (currentNode && useEditor.getState().phase === 'site') {
-        const buildingId = resolveCanvasBuildingId(currentNode, useScene.getState().nodes)
+        const buildingId = resolveCanvasBuildingId(
+          currentNode,
+          useScene.document.retainedView().nodes,
+        )
         if (buildingId) {
           setHoveredId(buildingId)
           return
@@ -2420,7 +2118,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
         currentNode
           ? resolveSelectionProxyId(
               currentNode,
-              useScene.getState().nodes as Record<string, AnyNode | undefined>,
+              useScene.document.retainedView().nodes as Record<string, AnyNode | undefined>,
             )
           : nodeId,
       )
@@ -2430,14 +2128,14 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
 
   const handlePointerLeave = useCallback(() => {
     useEditor.getState().setHoveredRoom(null)
-    const node = useScene.getState().nodes[nodeId]
+    const node = useScene.document.retainedView().nodes[nodeId]
     const targetId = node
       ? useEditor.getState().phase === 'site'
-        ? (resolveCanvasBuildingId(node, useScene.getState().nodes) ??
-          resolveSelectionProxyId(node, useScene.getState().nodes))
+        ? (resolveCanvasBuildingId(node, useScene.document.retainedView().nodes) ??
+          resolveSelectionProxyId(node, useScene.document.retainedView().nodes))
         : resolveSelectionProxyId(
             node,
-            useScene.getState().nodes as Record<string, AnyNode | undefined>,
+            useScene.document.retainedView().nodes as Record<string, AnyNode | undefined>,
           )
       : nodeId
     if (useViewer.getState().hoveredId === targetId) setHoveredId(null)
@@ -2472,7 +2170,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   const handleMoveHandlePointerDown = useCallback(
     (event: ReactPointerEvent<SVGGElement>) => {
       if (event.button !== 0) return
-      const currentNode = useScene.getState().nodes[nodeId]
+      const currentNode = useScene.document.retainedView().nodes[nodeId]
       if (!currentNode) return
       event.preventDefault()
       event.stopPropagation()
@@ -2531,6 +2229,14 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   if (revealWaiting || !geometry) return null
 
   const entryClick = isMarqueeSelectionActive ? undefined : onClickStop
+  // One click takes the whole; the double-click dives into the part under it, as in 3D.
+  const selectPart = (event: ReactMouseEvent<SVGGElement>) => {
+    const part = (event.target as Element).closest('[data-part-id]')?.getAttribute('data-part-id')
+    if (!part || floorplanEntryYieldsToToolNow() || getMovingNode()) return
+    event.stopPropagation()
+    if (useScene.getState().nodes[part as AnyNodeId])
+      useViewer.getState().setSelection({ selectedIds: [part] })
+  }
   const entryPointerDown = isMarqueeSelectionActive ? undefined : handlePointerDown
 
   return (
@@ -2539,6 +2245,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
       data-node-id={nodeId}
       ref={entryRef}
       onClick={entryClick}
+      onDoubleClick={selectPart}
       onPointerDown={entryPointerDown}
       onPointerEnter={handlePointerEnter}
       onPointerMove={handlePointerEnter}
@@ -2620,7 +2327,7 @@ function floorplanEntryReferencedAnnotationRole(
   selectedIds: ReadonlySet<string>,
 ): FloorplanAnnotationRole | undefined {
   if (selectedIds.size === 0) return undefined
-  const definition = nodeRegistry.get(node.type)
+  const definition = nodeRegistry.forNode(node)
   const role = getFloorplanNodeExtension(definition)?.referencedSelectionAnnotationRole
   if (!role) return undefined
   const dependencyIds = definition?.floorplanDependencies?.(node, nodes) ?? []
@@ -2654,7 +2361,7 @@ export function buildFloorplanEntryGeometry({
   wallDimensionFaces,
   visibilityRootId,
 }: BuildFloorplanEntryGeometryArgs): CacheEntry | null {
-  const def = nodeRegistry.get(node.type)
+  const def = nodeRegistry.forNode(node)
   const builder = def?.floorplan
   if (!builder) return null
 
@@ -2705,8 +2412,8 @@ export function buildFloorplanEntryGeometry({
   const applyLiveTransform = (sourceNode: AnyNode): AnyNode => {
     if (!live) return sourceNode
     const hasPosition = Array.isArray((sourceNode as { position?: unknown }).position)
-    const parentFrameProjection = nodeRegistry.get(sourceNode.type)?.capabilities?.movable
-      ?.parentFrame?.floorplanLiveTransform
+    const parentFrameProjection =
+      nodeRegistry.forNode(sourceNode)?.capabilities?.movable?.parentFrame?.floorplanLiveTransform
     if (parentFrameProjection) {
       return parentFrameProjection({ node: sourceNode, live })
     }
@@ -2737,7 +2444,7 @@ export function buildFloorplanEntryGeometry({
         ...translateDrawing(sourceNode, live.position[0], live.position[2]),
       } as AnyNode
     }
-    if (sourceNode.type === 'slab' || sourceNode.type === 'ceiling' || sourceNode.type === 'zone') {
+    if (isNativeSlab(sourceNode) || sourceNode.type === 'ceiling' || sourceNode.type === 'zone') {
       const dx = live.position[0]
       const dz = live.position[2]
       if (dx === 0 && dz === 0) return sourceNode
@@ -2967,87 +2674,6 @@ export const InteractiveGeometry = memo(function InteractiveGeometry({
 
   return renderInteractive(geometry, 0)
 
-  /**
-   * A wall end's "pull to continue" grip: screen-sized, just past the end
-   * along the wall, emerald so it reads apart from the end's move grip.
-   */
-  function renderPullGrip(
-    g: Extract<FloorplanGeometry, { kind: 'move-arrow' }>,
-    keyHint: number,
-  ): React.ReactElement {
-    const handleId = `${makeHandleId(nodeId, g.payload)}:pull`
-    const isHovered = hoveredHandleId === handleId
-    const k = handleUnitsPerPixel
-    const c = PULL_GRIP_CENTER_PX * k
-    const r = PULL_GRIP_RADIUS_PX * (isHovered ? 1.12 : 1) * k
-    // Outward arrow inside the button: shaft then head, tip along +x.
-    const arrowD = [
-      `M ${c - 5.5 * k},${-1.4 * k}`,
-      `L ${c + 0.5 * k},${-1.4 * k}`,
-      `L ${c + 0.5 * k},${-4.6 * k}`,
-      `L ${c + 6 * k},0`,
-      `L ${c + 0.5 * k},${4.6 * k}`,
-      `L ${c + 0.5 * k},${1.4 * k}`,
-      `L ${c - 5.5 * k},${1.4 * k}`,
-      'Z',
-    ].join(' ')
-    const affordance = g.affordance
-    const payload = g.payload
-    return (
-      <g
-        data-wall-pull-grip={
-          typeof payload === 'object' && payload && 'endpoint' in payload
-            ? String((payload as { endpoint: unknown }).endpoint)
-            : ''
-        }
-        key={keyHint}
-        onClick={(e) => e.stopPropagation()}
-        transform={`translate(${g.point[0]} ${g.point[1]}) rotate(${(g.angle * 180) / Math.PI})`}
-      >
-        <line
-          pointerEvents="none"
-          stroke={PULL_GRIP_FILL}
-          strokeDasharray={`${3 * k} ${2.5 * k}`}
-          strokeLinecap="round"
-          strokeWidth={1.5 * k}
-          x1={PULL_GRIP_LEADER_START_PX * k}
-          x2={c - r}
-          y1={0}
-          y2={0}
-        />
-        <circle
-          cx={c}
-          cy={0}
-          fill={isHovered ? PULL_GRIP_HOVER_FILL : PULL_GRIP_FILL}
-          pointerEvents="none"
-          r={r}
-          stroke="#ffffff"
-          strokeWidth={1.5 * k}
-        />
-        <path d={arrowD} fill="#ffffff" pointerEvents="none" />
-        <circle
-          cx={c}
-          cy={0}
-          fill="transparent"
-          onPointerDown={(e) => {
-            if (affordance) {
-              onHandlePointerDown(affordance, payload, e as ReactPointerEvent<SVGGElement>)
-            }
-          }}
-          onPointerEnter={() => onHandleHoverChange(handleId)}
-          onPointerLeave={() => onHandleHoverChange(null)}
-          // Fill only: the default stroke is a plan metre wide, and would take
-          // the press meant for the end's move grip.
-          pointerEvents="fill"
-          r={PULL_GRIP_HIT_RADIUS_PX * k}
-          style={{ cursor: 'grab' }}
-        >
-          {g.title ? <title>{g.title}</title> : null}
-        </circle>
-      </g>
-    )
-  }
-
   function renderInteractive(g: FloorplanGeometry, keyHint: number): React.ReactElement {
     switch (g.kind) {
       case 'group': {
@@ -3058,6 +2684,7 @@ export const InteractiveGeometry = memo(function InteractiveGeometry({
               floorplanAnnotationObstacleMode(g) ??
               (isFloorplanAnnotationObstacleGeometry(g) ? '' : undefined)
             }
+            data-part-id={g.partId}
             data-sub-id={g.subId}
             key={keyHint}
             transform={transform}
@@ -3364,7 +2991,6 @@ export const InteractiveGeometry = memo(function InteractiveGeometry({
       }
       case 'move-arrow': {
         if (!palette) return <></>
-        if (g.variant === 'pull') return renderPullGrip(g, keyHint)
         // Affordance-routed arrows (door width-resize) get a per-payload
         // handle id so each side can hover independently; default
         // (move-flow) arrows share the node's :move id like the dot.
@@ -3859,7 +3485,7 @@ export function collectFloorplanLinkedLevelNodes(
     .filter(([, definition]) => definition.floorplan && definition.floorplanLinkedLevelIds)
     .map(([kind]) => kind)
   for (const node of queryNodes(nodes, { type: kinds })) {
-    const definition = nodeRegistry.get(node.type)
+    const definition = nodeRegistry.forNode(node)
     const linkedLevelIds = definition?.floorplanLinkedLevelIds
     if (!definition?.floorplan || !linkedLevelIds) continue
     const id = node.id
@@ -4205,7 +3831,8 @@ function formatGroupTransform(t?: {
 }
 
 function resolveEntryPickupTarget(id: AnyNodeId, subId?: string | null): AnyNode | null {
-  const { nodes, readOnly } = useScene.getState()
+  const { readOnly } = useScene.getState()
+  const { nodes } = useScene.document.retainedView()
   const { selection, selectedSubId } = useViewer.getState()
   const node = nodes[id]
   if (
@@ -4221,22 +3848,10 @@ function resolveEntryPickupTarget(id: AnyNodeId, subId?: string | null): AnyNode
     registryMoveDisabled(node)
   )
     return null
-  const definition = nodeRegistry.get(node.type)
+  const definition = nodeRegistry.forNode(node)
   // A bespoke 3D mover needs a plan adapter for its local pose.
   if (definition?.affordanceTools?.move && !definition.floorplanMoveTarget && !definition.placement)
     return null
   const target = resolveMoveActionNode(node, nodes)
   return target && !registryMoveDisabled(target) ? target : null
-}
-
-function swallowNextClick(timeoutMs = 0) {
-  const swallowClick = (event: MouseEvent) => {
-    event.stopPropagation()
-    event.preventDefault()
-    window.removeEventListener('click', swallowClick, true)
-  }
-  window.addEventListener('click', swallowClick, true)
-  setTimeout(() => {
-    window.removeEventListener('click', swallowClick, true)
-  }, timeoutMs)
 }

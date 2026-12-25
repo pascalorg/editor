@@ -8,6 +8,7 @@ import {
   mountsFlush,
 } from '../lib/geometry-surfaces'
 import { type AnyNode, type AssetInput, ItemNode, type WallNode, type ZoneNode } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
 import { type CatalogAsset, catalogItemFields } from './catalog-asset'
 import { collectDoorKeepouts, type DoorKeepout } from './door-clearance'
@@ -239,9 +240,9 @@ export const placeItems: AgentOperation<PlaceItemsInput> = (nodes, input, contex
     if (targetNodeId && !host)
       return refused(assetId, 'host_not_found', `Host not found: ${targetNodeId}.`)
 
-    if (host?.type === 'wall' || host?.type === 'ceiling' || host?.type === 'item') {
+    if (isNativeWall(host) || host?.type === 'ceiling' || host?.type === 'item') {
       let pose: Pose | Placed
-      if (host.type === 'wall') pose = onWall(host, entry, asset)
+      if (isNativeWall(host)) pose = onWall(host, entry, asset)
       else if (host.type === 'ceiling')
         // Under its underside, its top flush with it.
         pose = {
@@ -270,7 +271,7 @@ export const placeItems: AgentOperation<PlaceItemsInput> = (nodes, input, contex
         hostId: host.id,
         ...(pose.side ? { side: pose.side } : {}),
         ...(pose.restingOn ? { restingOn: pose.restingOn } : {}),
-        ...(host.type === 'wall' && entry.rotation !== undefined
+        ...(isNativeWall(host) && entry.rotation !== undefined
           ? {
               info: {
                 code: 'rotation_ignored' as const,
@@ -287,7 +288,7 @@ export const placeItems: AgentOperation<PlaceItemsInput> = (nodes, input, contex
       ? level.id
       : host.type === 'level'
         ? host.id
-        : host.type === 'zone' || host.type === 'slab'
+        : host.type === 'zone' || isNativeSlab(host)
           ? (host.parentId ?? '')
           : null
     if (!floorId || nodes[floorId]?.type !== 'level')

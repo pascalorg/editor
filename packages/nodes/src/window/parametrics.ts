@@ -1,14 +1,9 @@
 import type { AnyNode, AnyNodeId, ParametricDescriptor } from '@pascal-app/core'
 import { unwrapCorner } from '@pascal-app/core/building'
+import { windowInspector } from './inspector'
 import type { WindowNode } from './schema'
 
-/**
- * Minimal inspector descriptor for window. Like door, the legacy
- * `<WindowPanel>` has 15+ SliderControls covering sashes, dividers,
- * sill, frame, opening shape — too elaborate for the auto-inspector
- * at Stage A. Legacy panel keeps rendering via panel-manager's
- * `case 'window':`.
- */
+/** `groups` are the fields several windows share; one window shows the `target` rows. */
 export const windowParametrics: ParametricDescriptor<WindowNode> = {
   // One side of a corner window deleted: the other is a plain window again, framed at the corner.
   onDelete: (node, nodes) =>
@@ -25,8 +20,5 @@ export const windowParametrics: ParametricDescriptor<WindowNode> = {
       ],
     },
   ],
-  // Stage E — kind-owned panel mounted by <ParametricInspector>. Window
-  // has 15+ controls (sashes, dividers, sill, frame, opening shape)
-  // that don't fit the generic auto-inspector.
-  customPanel: () => import('./panel'),
+  target: windowInspector,
 }

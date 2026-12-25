@@ -8,6 +8,7 @@ import {
   roomDrawnFloor,
   roomFloorElevation,
   sceneRegistry,
+  TUNING,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
@@ -53,6 +54,7 @@ import {
 } from '../../lib/room-handle-drag'
 import type { RoomDimension } from '../../lib/room-push-dimensions'
 import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../store/use-editor'
+import { VIEW_3D } from '../../store/view-layout'
 import {
   commitDimensionValue,
   useDimensionEditAllowed,
@@ -166,6 +168,8 @@ function ElevationHandle({
       })
     publish(value)
     runRoomHandleDrag({
+      press: event,
+      view: VIEW_3D,
       label: ROOM_ELEVATION_DRAG_LABEL,
       nodeId: room.zoneId,
       zoneId: room.zoneId,
@@ -179,7 +183,7 @@ function ElevationHandle({
           rawValue: elevation + pointerY - startY,
           gridSnapEnabled: true,
           gridSnapActive: isGridSnapActive(),
-          gridSnapStep: Math.min(useEditor.getState().gridSnapStep, 0.05),
+          gridSnapStep: Math.min(useEditor.getState().gridSnapStep, TUNING.grid.roomHeight),
           magneticSnapActive: isMagneticSnapActive(),
           magneticSnap: (next) => resolveStructuralElevationSnap(source, next, nodes),
         })
@@ -563,6 +567,7 @@ function DimensionValueInput({
       },
       nextLength,
       unit,
+      answered: onClose,
     })
     if (outcome.ok) onClose()
     else setError(outcome.reason)
@@ -675,7 +680,7 @@ function MezzanineEdgeArrow({
     }
     const from = along(event.nativeEvent.clientX, event.nativeEvent.clientY)
     if (from === null) return
-    runMezzanineEdgeDrag({ handle, zoneId, levelId, from, along })
+    runMezzanineEdgeDrag({ press: event, view: VIEW_3D, handle, zoneId, levelId, from, along })
   }
   return (
     <HandleArrow
@@ -801,45 +806,7 @@ export function RoomHandleDragPreview3D() {
       </group>
     )
   }
-  const ghosts = drag.ghosts.map((ghost, index) => {
-    const length = Math.hypot(ghost.end[0] - ghost.start[0], ghost.end[1] - ghost.start[1])
-    if (length < 1e-3) return null
-    return (
-      <mesh
-        key={index}
-        layers={EDITOR_LAYER}
-        material={materials.fill}
-        position={[
-          (ghost.start[0] + ghost.end[0]) / 2,
-          drag.base + ghost.height / 2,
-          (ghost.start[1] + ghost.end[1]) / 2,
-        ]}
-        raycast={noRaycast}
-        renderOrder={99}
-        rotation={[0, -Math.atan2(ghost.end[1] - ghost.start[1], ghost.end[0] - ghost.start[0]), 0]}
-      >
-        <boxGeometry args={[length, ghost.height, ghost.thickness]} />
-      </mesh>
-    )
-  })
-  if (drag.kind === 'wall-group-push')
-    return (
-      <group>
-        <RoomDimensionLines3D dimensions={drag.dimensions} />
-        {ghosts}
-        {drag.message && (
-          <Html
-            center
-            position={[drag.anchor[0], drag.height + 0.45, drag.anchor[1]]}
-            zIndexRange={[25, 0]}
-          >
-            <div className={PILL}>
-              <span className="font-medium text-red-500">{drag.message}</span>
-            </div>
-          </Html>
-        )}
-      </group>
-    )
+  if (drag.kind === 'wall-group-push') return <RoomDimensionLines3D dimensions={drag.dimensions} />
   const at: Point = [
     drag.anchor[0] + drag.outward[0] * drag.distance,
     drag.anchor[1] + drag.outward[1] * drag.distance,
@@ -849,11 +816,14 @@ export function RoomHandleDragPreview3D() {
   return (
     <group>
       <RoomDimensionLines3D dimensions={drag.dimensions} />
-      {ghosts}
       <Html center position={[at[0], drag.height + 0.45, at[1]]} zIndexRange={[25, 0]}>
         <div className={PILL}>
           {drag.message ? (
-            <span className="font-medium text-red-500">{drag.message}</span>
+            <span
+              className={`whitespace-pre-line font-medium ${drag.refused ? 'text-red-500' : 'text-foreground'}`}
+            >
+              {drag.message}
+            </span>
           ) : (
             <span className="font-medium text-foreground">{signed}</span>
           )}

@@ -3,19 +3,19 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  cloneNodesInto,
   collectionIdsOf,
-  generateId,
+  collectSubtree,
+  hasNativeTrait,
   nodeRegistry,
   type RoofNode,
-  RoofNode as RoofNodeSchema,
   type RoofSegmentNode,
-  RoofSegmentNode as RoofSegmentNodeSchema,
-  roofFaceOf,
-  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
+import { parseStoredNode } from '@pascal-app/core/scene-migrations'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor from '../store/use-editor'
+import { putAway } from './in-hand'
 
 type DuplicateRoofMode = 'select' | 'move'
 
@@ -29,8 +29,6 @@ type DuplicateRoofResult = {
   roof: RoofNode
   segmentIds: RoofSegmentNode['id'][]
 }
-
-const MOVE_REGISTRY_RETRY_LIMIT = 12
 
 function stripDuplicateFlags(metadata: unknown) {
   if (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata)) {
@@ -55,36 +53,17 @@ function buildDuplicateMetadata(metadata: unknown) {
   }
 }
 
-function moveRoofWhenRegistered(roofId: RoofNode['id'], attempt = 0) {
-  const latestRoof = useScene.getState().nodes[roofId as AnyNodeId]
-  if (latestRoof?.type !== 'roof') {
-    return
-  }
-
-  if (sceneRegistry.nodes.has(roofId)) {
-    useEditor.getState().setMovingNode(latestRoof)
-    useViewer.getState().setSelection({ selectedIds: [] })
-    return
-  }
-
-  if (attempt >= MOVE_REGISTRY_RETRY_LIMIT) {
-    console.warn(`Duplicated roof "${roofId}" did not register before move mode started`)
-    return
-  }
-
-  requestAnimationFrame(() => moveRoofWhenRegistered(roofId, attempt + 1))
-}
-
 export function duplicateRoofSubtree(
   sourceRoofId: AnyNodeId,
   options: DuplicateRoofOptions = {},
 ): DuplicateRoofResult {
+  putAway()
   const { mode = 'move', offset = [1, 0, 1], parentId: explicitParentId } = options
 
   const scene = useScene.getState()
   const sourceRoof = scene.nodes[sourceRoofId]
 
-  if (sourceRoof?.type !== 'roof') {
+  if (!hasNativeTrait(sourceRoof, 'canopy')) {
     throw new Error(`Node "${sourceRoofId}" is not a roof`)
   }
 
@@ -93,72 +72,44 @@ export function duplicateRoofSubtree(
     throw new Error(`Roof "${sourceRoofId}" is missing a parent level`)
   }
 
-  const roofClone = RoofNodeSchema.parse({
-    ...structuredClone(sourceRoof),
-    id: generateId('roof'),
-    parentId,
-    children: [],
-    position: [
-      sourceRoof.position[0] + offset[0],
-      sourceRoof.position[1] + offset[1],
-      sourceRoof.position[2] + offset[2],
-    ] as RoofNode['position'],
-    metadata: buildDuplicateMetadata(sourceRoof.metadata),
-  })
-
-  const segmentClones: RoofSegmentNode[] = []
-  const segmentSourceIds: AnyNodeId[] = []
-  for (const childId of sourceRoof.children ?? []) {
-    const childNode = scene.nodes[childId as AnyNodeId]
-    if (childNode?.type !== 'roof-segment') {
-      continue
-    }
-
-    const childClone = RoofSegmentNodeSchema.parse({
-      ...structuredClone(childNode),
-      id: generateId('rseg'),
-      parentId: roofClone.id,
-      metadata: buildDuplicateMetadata(childNode.metadata),
-    })
-    segmentClones.push(childClone)
-    segmentSourceIds.push(childNode.id)
-  }
-
-  // Its faces of other kinds (`capabilities.roofs`) are copied by their own schema, in the copy's
-  // frame as in the source's; a face that does not parse fails the copy, as a segment does.
-  const faceClones: { node: AnyNode; sourceId: AnyNodeId }[] = []
-  for (const childId of sourceRoof.children ?? []) {
-    const childNode = scene.nodes[childId as AnyNodeId]
-    const schema =
-      childNode && roofFaceOf(childNode) ? nodeRegistry.get(childNode.type)?.schema : undefined
-    if (!(childNode && schema)) continue
-    const { id: _id, ...fields } = structuredClone(childNode)
-    const node = schema.parse({
-      ...fields,
-      parentId: roofClone.id,
-      metadata: buildDuplicateMetadata(childNode.metadata),
-    }) as AnyNode
-    faceClones.push({ node, sourceId: childNode.id })
-  }
-
-  // Each copy is in the collections its source is in.
-  scene.createNodes([
-    { node: roofClone, parentId, collectionIds: collectionIdsOf(scene.collections, sourceRoofId) },
-    ...segmentClones.map((segment, index) => ({
-      node: segment,
-      parentId: roofClone.id as AnyNodeId,
-      collectionIds: collectionIdsOf(scene.collections, segmentSourceIds[index]!),
-    })),
-    ...faceClones.map(({ node, sourceId }) => ({
-      node,
-      parentId: roofClone.id as AnyNodeId,
-      collectionIds: collectionIdsOf(scene.collections, sourceId),
-    })),
-  ])
+  const subtree = collectSubtree(scene.nodes, sourceRoof.id)!
+  const clones = cloneNodesInto(
+    [subtree.root, ...subtree.descendants],
+    {
+      rootId: sourceRoof.id,
+      parentId,
+      position: [
+        sourceRoof.position[0] + offset[0],
+        sourceRoof.position[1] + offset[1],
+        sourceRoof.position[2] + offset[2],
+      ],
+    },
+    (id) => scene.nodes[id],
+  )
+  const sources = new Map([...clones.idMap].map(([source, copy]) => [copy, source]))
+  const byId = new Map(clones.nodes.map((copy) => [copy.id, copy]))
+  const get = (id: string) => byId.get(id) ?? scene.nodes[id]
+  const roofClone = parseStoredNode(clones.nodes[0]!, get) as RoofNode
+  const segmentIds: RoofSegmentNode['id'][] = []
+  scene.createNodes(
+    clones.nodes.map((copy) => {
+      const node = (parseStoredNode(copy, get) ??
+        nodeRegistry.forNode(copy)?.schema.parse(copy) ??
+        copy) as AnyNode
+      if (node.type === 'roof-segment' && node.parentId === roofClone.id) segmentIds.push(node.id)
+      if (node.id === roofClone.id || node.parentId === roofClone.id)
+        node.metadata = buildDuplicateMetadata(node.metadata)
+      return {
+        node,
+        parentId: node.parentId as AnyNodeId,
+        collectionIds: collectionIdsOf(scene.collections, sources.get(node.id)!),
+      }
+    }),
+  )
 
   const nextScene = useScene.getState()
   const createdRoof = nextScene.nodes[roofClone.id as AnyNodeId]
-  if (createdRoof?.type !== 'roof') {
+  if (!hasNativeTrait(createdRoof, 'canopy')) {
     throw new Error(`Duplicated roof "${roofClone.id}" was not created`)
   }
 
@@ -171,9 +122,8 @@ export function duplicateRoofSubtree(
     throw new Error(`Duplicated roof "${createdRoof.id}" was not linked to parent "${parentId}"`)
   }
 
-  const segmentIds = segmentClones.map((segment) => segment.id)
   const createdChildIds = (createdRoof.children ?? []) as AnyNodeId[]
-  const missingChildId = [...segmentIds, ...faceClones.map(({ node }) => node.id)].find(
+  const missingChildId = roofClone.children.find(
     (childId) => !createdChildIds.includes(childId as AnyNodeId),
   )
   if (missingChildId) {
@@ -196,8 +146,8 @@ export function duplicateRoofSubtree(
   if (mode === 'select') {
     setSelection({ selectedIds: [createdRoof.id] })
   } else {
-    setSelection({ selectedIds: [createdRoof.id] })
-    requestAnimationFrame(() => moveRoofWhenRegistered(createdRoof.id))
+    useEditor.getState().setMovingNode(createdRoof)
+    setSelection({ selectedIds: [] })
   }
 
   return {
@@ -212,7 +162,7 @@ export function clearRoofDuplicateMetadata(
 ) {
   const scene = useScene.getState()
   const roofNode = scene.nodes[roofId]
-  if (roofNode?.type !== 'roof') {
+  if (!hasNativeTrait(roofNode, 'canopy')) {
     return
   }
 

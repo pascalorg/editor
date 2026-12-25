@@ -5,14 +5,17 @@ import {
   type ColumnNode as ColumnNodeType,
   DownspoutNode,
   type DownspoutNode as DownspoutNodeType,
+  downspoutLink,
   GutterNode,
   type GutterNode as GutterNodeType,
   generateId,
   getLevelElevations,
   getWallBaseElevationForNodes,
   heightAt,
+  isNativeWall,
   type LeanToExtensionNode,
   levelBaseElevationAt,
+  outletLink,
   persistedTerrainFieldOf,
   RoofNode,
   type RoofNode as RoofNodeType,
@@ -564,7 +567,7 @@ export function leanToRoofSegmentLayoutPatch(
 ): LeanToRoofSegmentLayoutPatch {
   const layout = resolveLeanToLayout(leanTo)
   const wall =
-    leanTo.parentId && nodes?.[leanTo.parentId]?.type === 'wall'
+    leanTo.parentId && isNativeWall(nodes?.[leanTo.parentId])
       ? (nodes[leanTo.parentId] as WallNode)
       : undefined
   const shingleThickness = leanTo.shingleThickness ?? 0.025
@@ -777,7 +780,7 @@ export function leanToGutterLayoutPatch(
   const existingOutlet = gutter?.outlets[0]
   const outletId = existingOutlet?.id ?? generateId('outlet')
   const wall =
-    leanTo.parentId && nodes?.[leanTo.parentId]?.type === 'wall'
+    leanTo.parentId && isNativeWall(nodes?.[leanTo.parentId])
       ? (nodes[leanTo.parentId] as WallNode)
       : undefined
   const planeSide = drainageSide === 'primary' ? 'positive' : 'negative'
@@ -810,7 +813,7 @@ export function leanToGutterLayoutPatch(
       const neighbor = joint ? nodes[joint.neighborId] : undefined
       if (neighbor?.type !== 'lean-to-extension' || !neighbor.gutterEnabled) continue
       const neighborWall = neighbor.parentId ? nodes[neighbor.parentId] : undefined
-      if (neighborWall?.type !== 'wall') continue
+      if (!isNativeWall(neighborWall)) continue
       const neighborSegment = leanToRoofSegmentLayoutPatch(neighbor, nodes)
       const neighborSnap = resolveEaveSnap(
         neighborSegment as RoofSegmentNodeType,
@@ -925,14 +928,13 @@ export function leanToDownspoutLayoutPatch(
   gutter: GutterNodeType,
   leanTo: LeanToExtensionNode,
   downspout?: DownspoutNodeType,
-): Pick<DownspoutNodeType, 'diameter' | 'gutterId' | 'lengthMode' | 'visible' | 'outletId'> {
+): Pick<DownspoutNodeType, 'diameter' | 'links' | 'lengthMode' | 'visible'> {
   const outlet = gutter.outlets[0]
   return {
     diameter: outlet?.diameter ?? 0.07,
-    gutterId: gutter.id,
+    links: outlet ? [downspoutLink(gutter.id, outlet.id)] : [],
     lengthMode: downspout?.lengthMode === 'manual' ? 'manual' : 'to-ground',
     visible: leanTo.gutterEnabled && leanTo.downspoutEnabled,
-    outletId: outlet?.id,
   }
 }
 
@@ -1003,6 +1005,8 @@ export function createManagedLeanToDrainagePair(
       [DRAINAGE_SIDE_KEY]: drainageSide,
     }),
   })
+  const outlet = gutter.outlets[0]
+  if (outlet) gutter.links = [outletLink(downspout.id, outlet.id)]
   return { gutter, downspout }
 }
 
@@ -1067,7 +1071,7 @@ export function createLeanToAssembly(
 } {
   const roofAssembly = createManagedLeanToRoofAssembly(leanTo, hostRoof, nodes)
   const wall =
-    leanTo.parentId && nodes?.[leanTo.parentId]?.type === 'wall'
+    leanTo.parentId && isNativeWall(nodes?.[leanTo.parentId])
       ? (nodes[leanTo.parentId] as WallNode)
       : undefined
   const cornerJoints = resolveLeanToCornerJoints(leanTo, wall, nodes)

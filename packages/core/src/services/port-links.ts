@@ -1,21 +1,24 @@
 import { nodeRegistry } from '../registry/registry'
 import { queryNodes } from '../runtime/node-queries'
+import { isGeneralElement } from '../schema/element-classes'
 import type { PortLink } from '../schema/port-link'
 import { PortLinks } from '../schema/port-link'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { isDrain, validateDrainage } from '../systems/roof/relationships'
 import { corePorts, isPortNode, PORT_NODE_KINDS } from './ports'
 
 /** Built-ins evaluate without registration; plugins keep their declared pure evaluator. */
 export function linkPorts(node: AnyNode) {
-  return nodeRegistry.get(node.type)?.ports?.(node) ?? corePorts(node)
+  if (isGeneralElement(node)) return undefined
+  return nodeRegistry.forNode(node)?.ports?.(node) ?? corePorts(node)
 }
 export function supportsPortLinks(node: AnyNode): boolean {
-  return isPortNode(node) || Boolean(nodeRegistry.get(node.type)?.ports)
+  return !isGeneralElement(node) && (isPortNode(node) || Boolean(nodeRegistry.forNode(node)?.ports))
 }
 
 export type PortLinkUpdate = { id: AnyNodeId; data: { links: PortLink[] } }
 export function linksOf(node: AnyNode | undefined): readonly PortLink[] {
-  return node && 'links' in node ? (node.links ?? []) : []
+  return node && 'links' in node && supportsPortLinks(node) ? (node.links ?? []) : []
 }
 
 /** Both halves are authored together, including when switching an end to free. */
@@ -29,7 +32,8 @@ export function setPortLink(
 ): PortLinkUpdate[] {
   const a = get(id),
     b = get(target)
-  if (!a || !b || a.id === b.id) throw new Error('Invalid port link endpoints')
+  if (!a || !b || a.id === b.id || !supportsPortLinks(a) || !supportsPortLinks(b))
+    throw new Error('Invalid port link endpoints')
   return [
     {
       id: a.id,
@@ -60,16 +64,24 @@ export function setPortLink(
 export function validatePortLinkChanges(
   changed: Iterable<string>,
   get: (id: string) => AnyNode | undefined,
-  _previous: (id: string) => AnyNode | undefined,
+  previous: (id: string) => AnyNode | undefined,
 ): void {
   for (const id of changed) {
     const node = get(id)
+    const old = previous(id)
+    if (isDrain(old))
+      for (const link of old.links ?? []) {
+        const peer = get(link.target)
+        if (isDrain(peer)) validateDrainage(peer, get)
+      }
+    if (isDrain(node)) validateDrainage(node, get)
     if (!node || !supportsPortLinks(node)) continue
     const links = PortLinks.parse('links' in node ? node.links : undefined)
     if (!links.length) continue
     const ports = new Set((linkPorts(node) ?? []).map((port) => port.id))
     for (const link of links) {
-      if (!ports.has(link.port) || id === link.target) throw new Error('Invalid port link')
+      if (isDrain(get(link.target)) || !ports.has(link.port) || id === link.target)
+        throw new Error('Invalid port link')
     }
   }
 }
@@ -138,7 +150,7 @@ export function pruneChangedPortLinks(
     for (const link of linksOf(old)) {
       if (!invalid.has(link.port)) continue
       const target = nodes[link.target]
-      if (target) {
+      if (target && supportsPortLinks(target)) {
         nodes[target.id] = {
           ...target,
           links: linksOf(target).filter((l) => !(l.target === id && l.targetPort === link.port)),
@@ -181,10 +193,11 @@ export function remapPortLinks<T extends AnyNode>(
   ids: ReadonlyMap<string, string>,
   stripExternal = true,
 ): T {
-  if (!supportsPortLinks(node)) return node
+  const links = isDrain(node) ? node.links : supportsPortLinks(node) ? linksOf(node) : undefined
+  if (!links) return node
   return {
     ...node,
-    links: linksOf(node).flatMap((l) =>
+    links: links.flatMap((l) =>
       ids.has(l.target) ? [{ ...l, target: ids.get(l.target)! }] : stripExternal ? [] : [l],
     ),
   }
@@ -224,6 +237,7 @@ export function* derivePortLinksSteps(
         for (let dy = -1; dy <= 1; dy++)
           for (let dz = -1; dz <= 1; dz++) {
             for (const entry of cells.get(`${x + dx},${y + dy},${z + dz}`) ?? []) {
+              yield
               if (entry.node === node.id || !portsCoincide(port, entry.port, tolerance)) continue
               links.get(node.id)!.push({
                 port: port.id,
@@ -282,7 +296,9 @@ function authorPortChanges<
     touched.add(update.id)
   }
   for (const { node, parentId } of changes.create ?? []) {
-    const placed = parentId ? ({ ...node, parentId } as AnyNode) : node
+    const placed = parentId
+      ? ({ ...node, parentId, ...(isPortNode(node) ? { containedIn: parentId } : {}) } as AnyNode)
+      : node
     // Split planners copy the source run; its endpoint links belong to that source id.
     nodes[node.id] = supportsPortLinks(placed) ? ({ ...placed, links: [] } as AnyNode) : placed
     touched.add(node.id)

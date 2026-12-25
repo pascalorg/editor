@@ -4,8 +4,9 @@ import { BoxVentNode } from '../schema'
 describe('BoxVentNode schema', () => {
   test('parses with sensible defaults', () => {
     const parsed = BoxVentNode.parse({})
-    expect(parsed.type).toBe('box-vent')
-    expect(parsed.id).toMatch(/^bvent_/)
+    expect(parsed.type).toBe('roof-vent')
+    expect(parsed.shapeSource).toEqual({ kind: 'native', recipeId: 'box-vent' })
+    expect(parsed.id).toMatch(/^roof-vent_/)
     expect(parsed.width).toBe(0.4)
     expect(parsed.depth).toBe(0.4)
     expect(parsed.height).toBe(0.15)

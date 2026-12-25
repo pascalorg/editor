@@ -27,6 +27,7 @@ import {
   setGpuFrameFlush,
 } from '../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
+import { releaseHeldShaderBuilds } from '../lib/held-shader-builds'
 import { holdLiveFrame, isLiveFrameHeld } from '../lib/live-frame-hold'
 import { observePerfFrameSubmission, refreshPerfPendingWork } from '../lib/perf-pending-work'
 import { recordPerfSample, timeSpan } from '../lib/perf-tracks'
@@ -223,7 +224,9 @@ export class ViewerEngine implements ViewerEngineContract {
     this.scene = options.scene ?? new Scene()
     this.compiledRoot = new Group()
     this.compiledRoot.name = 'compiled-root'
-    this.compiler = new RenderCompiler(this.compiledRoot)
+    this.compiler = new RenderCompiler(this.compiledRoot, () =>
+      releaseHeldShaderBuilds(this.managedRenderer?.renderer),
+    )
     this.islandRoot = new Group()
     this.islandRoot.name = 'island-root'
     this.scene.add(this.compiledRoot, this.islandRoot)

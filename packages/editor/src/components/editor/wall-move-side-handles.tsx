@@ -12,6 +12,7 @@ import {
   getWallLocalFaceZ,
   getWallThickness,
   isCurvedWall,
+  isNativeWall,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -19,19 +20,17 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
-import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal, type ThreeEvent, useThree } from '@react-three/fiber'
+import { useEffect, useMemo, useState } from 'react'
 import {
   BufferGeometry,
   Color,
   CylinderGeometry,
   DoubleSide,
   ExtrudeGeometry,
-  type Group,
   type Object3D,
   OrthographicCamera,
   Plane,
-  Quaternion,
   Ray,
   Shape,
   Vector2,
@@ -45,7 +44,6 @@ import {
   publishStructuralElevationGuide,
   resolveStructuralElevationSnap,
 } from '../../lib/elevation-guides'
-import { endpointReshapeScope } from '../../lib/interaction/scope'
 import { useRoomHandleDrag, wallPushHandles } from '../../lib/room-handle-drag'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../store/use-editor'
@@ -59,6 +57,8 @@ import { resolveResizeSnapValue } from './handles/resize-snap'
 import { type HandleDragControls, useHandleDrag } from './handles/use-handle-drag'
 import { MeasurementPill } from './measurement-pill'
 import {
+  ARROW_COLOR,
+  ARROW_HOVER_COLOR,
   createArrowHitAreaGeometry,
   createEndpointHitAreaGeometry,
   HandleArrow,
@@ -66,15 +66,12 @@ import {
   NO_RAYCAST,
   useInvisibleHitAreaMaterial,
 } from './node-arrow-handles'
-import { WallPullGrip } from './wall-pull-grip'
 import { WallPushArrow } from './wall-push-arrow'
 
 const HANDLE_OFFSET = 0.27
 const HANDLE_MIN_OFFSET = 0.33
 const HANDLE_MIN_HEIGHT = 0.4
 const HANDLE_TOP_INSET = 0.08
-const ARROW_COLOR = '#8381ed'
-const ARROW_HOVER_COLOR = '#a5b4fc'
 // Match the door arrows: scale the rendered chevron down to ~two-thirds
 // so the in-world handles read as a single UI family.
 const ARROW_SCALE = 0.65
@@ -90,20 +87,6 @@ type WallMoveHandle = {
   key: string
   position: [number, number, number]
   rotationY: number
-}
-
-// Pre-empt the synthetic `click` the browser fires immediately after a
-// drag's pointerup. Without this, PointerMissedHandler treats the click
-// as "missed" and deselects the wall when the height arrow drag commits.
-function swallowNextClick() {
-  const swallow = (clickEvent: Event) => {
-    clickEvent.stopPropagation()
-    clickEvent.preventDefault()
-  }
-  window.addEventListener('click', swallow, { capture: true, once: true })
-  setTimeout(() => {
-    window.removeEventListener('click', swallow, { capture: true })
-  }, 300)
 }
 
 function createArrowHandleGeometry() {
@@ -150,11 +133,11 @@ export function WallMoveSideHandles() {
   const isPushing = useRoomHandleDrag((state) => state.drag?.kind === 'push')
 
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : null
-  // Walls still use this legacy handle renderer. Fences retain their registry
-  // handles and mount only the matching thickness dots from this component.
+  // A wall's base height, push and pull grips; a fence's thickness dots. The rest of a wall's
+  // handles are its registry handles.
   const selectedNode = useScene((state) => {
     const node = selectedId ? state.nodes[selectedId as AnyNodeId] : null
-    return node?.type === 'wall' || node?.type === 'fence' ? node : null
+    return isNativeWall(node) || node?.type === 'fence' ? node : null
   })
 
   const shouldRender =
@@ -168,7 +151,7 @@ export function WallMoveSideHandles() {
 
   if (!(shouldRender && selectedNode)) return null
 
-  return selectedNode.type === 'wall' ? (
+  return isNativeWall(selectedNode) ? (
     <WallMoveSideHandlesForWall wall={selectedNode} />
   ) : (
     <FenceThicknessHandles fence={selectedNode} />
@@ -231,25 +214,6 @@ function WallMoveSideHandlesForWall({ wall }: { wall: WallNode }) {
       {handles.map((handle) => (
         <WallPushArrow handle={handle} key={handle.key} levelId={levelId} />
       ))}
-      <group position={[0, baseElevation, 0]}>
-        <StructureThicknessHandle
-          baseElevation={baseElevation}
-          levelObject={levelObject}
-          node={effectiveWall}
-          side={1}
-        />
-        <StructureThicknessHandle
-          baseElevation={baseElevation}
-          levelObject={levelObject}
-          node={effectiveWall}
-          side={-1}
-        />
-        <WallCornerLeaderHandle endpoint="start" wall={effectiveWall} />
-        <WallCornerLeaderHandle endpoint="end" wall={effectiveWall} />
-        {/* Past each end, the grip that pulls the next wall out of it. */}
-        <WallPullGrip endpoint="start" wall={effectiveWall} />
-        <WallPullGrip endpoint="end" wall={effectiveWall} />
-      </group>
       <WallBaseElevationHandle
         baseElevation={baseElevation}
         levelObject={levelObject}
@@ -358,7 +322,7 @@ function StructureThicknessHandle({
     rideObject: levelObject,
     setIsDragging,
     onStart: ({ event, getPointerRay, initialNode, nodeId, rideObject }) => {
-      if (initialNode.type !== 'wall' && initialNode.type !== 'fence') return null
+      if (!isNativeWall(initialNode) && initialNode.type !== 'fence') return null
 
       rideObject.updateWorldMatrix(true, false)
       const initialFrame =
@@ -560,160 +524,6 @@ function buildDashedVerticalGeometry(height: number) {
   return merged
 }
 
-function WallCornerLeaderHandle({ wall, endpoint }: { wall: WallNode; endpoint: 'start' | 'end' }) {
-  const [isHovered, setIsHovered] = useState(false)
-  const { camera } = useThree()
-  const billboardRef = useRef<Group>(null)
-  const parentWorldQuaternionRef = useRef(new Quaternion())
-  const zoom = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
-  const baseScale = zoom
-  const visualScale = isHovered ? 1.25 : 1
-
-  const corner = endpoint === 'start' ? wall.start : wall.end
-  const x = corner[0]
-  const z = corner[1]
-  const wallHeight = getWallEffectiveHeightForNodes(
-    wall,
-    useScene.getState().nodes,
-    endpoint === 'start' ? 0 : 1,
-  )
-
-  const dashedGeometry = useMemo(() => buildDashedVerticalGeometry(wallHeight), [wallHeight])
-  const hitGeometry = useMemo(() => createEndpointHitAreaGeometry(CORNER_HEX_RADIUS), [])
-  const hitMaterial = useInvisibleHitAreaMaterial()
-  useEffect(() => () => dashedGeometry.dispose(), [dashedGeometry])
-  useEffect(() => () => hitGeometry.dispose(), [hitGeometry])
-
-  // Node materials matched to the rest of the file — mixing plain
-  // `meshBasicMaterial` with WebGPU node materials trips
-  // "Color target has no corresponding fragment stage output".
-  const dashMaterial = useMemo(
-    () =>
-      new MeshBasicNodeMaterial({
-        color: new Color(ARROW_COLOR),
-        transparent: true,
-        opacity: 0.85,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    [],
-  )
-  const hexMaterial = useMemo(
-    () =>
-      new MeshBasicNodeMaterial({
-        color: new Color(ARROW_COLOR),
-        side: DoubleSide,
-        transparent: true,
-        opacity: 0.95,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    [],
-  )
-  const ringMaterial = useMemo(
-    () =>
-      new MeshBasicNodeMaterial({
-        color: new Color(ARROW_COLOR),
-        side: DoubleSide,
-        transparent: true,
-        opacity: 1,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    [],
-  )
-
-  useEffect(() => {
-    const next = isHovered ? ARROW_HOVER_COLOR : ARROW_COLOR
-    dashMaterial.color.set(next)
-    hexMaterial.color.set(next)
-    ringMaterial.color.set(next)
-  }, [dashMaterial, hexMaterial, ringMaterial, isHovered])
-
-  useEffect(() => () => dashMaterial.dispose(), [dashMaterial])
-  useEffect(() => () => hexMaterial.dispose(), [hexMaterial])
-  useEffect(() => () => ringMaterial.dispose(), [ringMaterial])
-
-  // Billboard the hex disc to the camera so the picker is always
-  // recognisable regardless of viewing angle.
-  //
-  // Why parent-aware: the disc lives under a `createPortal` into the
-  // level object, which itself sits under a building. Both can have
-  // non-identity world rotations. `quaternion.copy(camera.quaternion)`
-  // alone sets the LOCAL quaternion, so any ancestor rotation rotates
-  // the disc away from the camera. We instead solve for a local
-  // quaternion whose composition with the parent world quaternion
-  // equals the camera's: `local = parentWorld⁻¹ · cameraWorld`.
-  useFrame(() => {
-    const billboard = billboardRef.current
-    if (!billboard) return
-    billboard.quaternion.copy(camera.quaternion)
-    const parent = billboard.parent
-    if (parent) {
-      parent.getWorldQuaternion(parentWorldQuaternionRef.current)
-      billboard.quaternion.premultiply(parentWorldQuaternionRef.current.invert())
-    }
-  })
-
-  useEffect(
-    () => () => {
-      if (document.body.style.cursor === 'grab' || document.body.style.cursor === 'grabbing') {
-        document.body.style.cursor = ''
-      }
-    },
-    [],
-  )
-
-  const activateEndpointMove = (event: ThreeEvent<PointerEvent>) => {
-    if (event.button !== 0) return
-    event.stopPropagation()
-    suppressBoxSelectForPointer(event)
-    sfxEmitter.emit('sfx:item-pick')
-    document.body.style.cursor = 'grabbing'
-    useInteractionScope.getState().begin(endpointReshapeScope(wall.id, endpoint))
-  }
-
-  return (
-    <>
-      <mesh
-        frustumCulled={false}
-        geometry={dashedGeometry}
-        material={dashMaterial}
-        position={[x, 0, z]}
-        renderOrder={1001}
-      />
-      <group position={[x, CORNER_FLOOR_OFFSET, z]} ref={billboardRef} scale={baseScale}>
-        <InvisibleHandleHitArea
-          geometry={hitGeometry}
-          material={hitMaterial}
-          onPointerDown={activateEndpointMove}
-          onPointerEnter={(event) => {
-            event.stopPropagation()
-            setIsHovered(true)
-            document.body.style.cursor = 'grab'
-          }}
-          onPointerLeave={(event) => {
-            event.stopPropagation()
-            setIsHovered(false)
-            if (document.body.style.cursor === 'grab') {
-              document.body.style.cursor = ''
-            }
-          }}
-          scale={1}
-        />
-        <group scale={visualScale}>
-          <mesh material={hexMaterial} raycast={NO_RAYCAST} renderOrder={1003}>
-            <circleGeometry args={[CORNER_HEX_RADIUS, 6]} />
-          </mesh>
-          <mesh material={ringMaterial} raycast={NO_RAYCAST} renderOrder={1002}>
-            <ringGeometry args={[CORNER_HEX_RADIUS, CORNER_HEX_RADIUS * 1.18, 6]} />
-          </mesh>
-        </group>
-      </group>
-    </>
-  )
-}
-
 function WallBaseElevationHandle({
   wall,
   baseElevation,
@@ -777,7 +587,7 @@ function WallBaseElevationHandle({
     rideObject: levelObject,
     setIsDragging,
     onStart: ({ event, initialNode, intersectPlane, nodeId, sceneApi }) => {
-      if (initialNode.type !== 'wall') return null
+      if (!isNativeWall(initialNode)) return null
 
       levelObject.updateWorldMatrix(true, false)
       const initialBase = getWallBaseElevationForNodes(initialNode, sceneApi.nodes())

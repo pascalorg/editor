@@ -1,7 +1,9 @@
+import { type ConstructionProfile, constructionProfile } from '../ingress/construction'
 import {
   BASELINE_FAMILY_VERSIONS,
   familyVersionFields,
   familyVersionsCurrent,
+  type SceneVersionFields,
 } from '../ingress/normalize-scene'
 import { targetKey } from '../intent/bindings'
 import { datumFeatures } from '../intent/datums'
@@ -13,15 +15,18 @@ import {
   type IntentReader,
   listIntentFollowers,
   previewIntentFollowers,
+  previewIntentOverrides,
   validateBindings,
 } from '../intent/resolver'
 import { settleIntent } from '../intent/settlement'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
+import { editRules } from '../registry/edit-rules'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
 import type { NodePredicate } from '../runtime/dependencies'
 import type { Collection, CollectionId } from '../schema/collections'
-import { isElementNode } from '../schema/element-classes'
+import type { ElementBaseKinds } from '../schema/element-base-kinds'
+import { isElementIn } from '../schema/element-classes'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { validatePortLinkChanges } from '../services/port-links'
@@ -35,6 +40,7 @@ import type { SceneNodePatch } from '../store/use-scene'
 import { DocumentHistory } from './history'
 import { HistoryView, materializeNodes } from './history-view'
 import { add, DocumentIndexes, remove } from './indexes'
+import { settleSceneEdit } from './operation-graph'
 import { NodeOrder, type OrderPosition, type OrderRoot, orderArray } from './order'
 import { DocumentTransient } from './transient'
 import type {
@@ -53,6 +59,7 @@ import {
   freeze,
   nodeFields,
   own,
+  ownFields,
   readonlySet,
   shareEqual,
   updateFields,
@@ -67,6 +74,7 @@ type NodeWrite = {
 type ValueWrite<T> = { before?: T; after?: T }
 type PluginState = { installedPlugins: string[]; explicit: boolean }
 type Transaction = {
+  staged?: HistoryView
   nodes: Map<AnyNodeId, NodeWrite>
   collections: Map<CollectionId, ValueWrite<Collection>>
   materials: Map<SceneMaterialId, ValueWrite<SceneMaterial>>
@@ -74,6 +82,9 @@ type Transaction = {
     AnyNodeId | null,
     Map<AnyNodeId, { before: OrderPosition | null; after: OrderPosition | null }>
   >
+  originalOrders?: Map<AnyNodeId | null, OrderRoot>
+  rebuiltOrders?: Set<AnyNodeId | null>
+  versions?: { before: SceneVersionFields; after: SceneVersionFields }
   plugins?: { before: PluginState; after: PluginState }
   topology: Set<AnyNodeId>
   undo: (() => void)[]
@@ -87,7 +98,12 @@ type Transaction = {
     revision: Revision
     kind: CommitKind
   }
+  authored?: Map<string, Set<string>>
+  settling?: boolean
+  rollback?: Set<() => void>
   flushing?: boolean
+  finish?: () => void
+  restoring?: () => SceneSnapshot
 }
 const emptyPatch = (): DocumentPatch => ({
   nodeCreates: [],
@@ -123,27 +139,27 @@ export class SceneDocument implements DocumentReader {
   private viewedState?: Transaction
   private viewedWrites = -1
   private viewedRevision?: Revision
-  private historyView = HistoryView.fromSnapshot(
-    {
-      ...familyVersionFields(),
-      nodes: {},
-      rootNodeIds: [],
-      collections: {},
-      materials: {},
-      installedPlugins: [],
-    },
-    () => this.diagnostics.nodeEnumerations++,
-  )
+  private historyView: HistoryView
+  private readonly construction: ConstructionProfile
   private active?: Transaction
   private disposed = false
   private notifying = false
-  private indexes = new DocumentIndexes(this.nodes, (id) => this.children(id))
+  private partialLoad = false
+  private publishingBatch = false
+  get isPublishingBatch() {
+    return this.publishingBatch
+  }
+  get isPartialLoad() {
+    return this.partialLoad
+  }
+
+  private indexes: DocumentIndexes
   private readonly listeners = new Set<(commit: DocumentCommit) => void>()
   private readonly nodeListeners = new Map<AnyNodeId, Set<(node: AnyNode | undefined) => void>>()
   private readonly kindListeners = new Map<string, Set<(commit: DocumentCommit) => void>>()
   private readonly replaySettlers = new Set<(commit: DocumentCommit, tx: DocumentTx) => void>()
   private readonly settlers = new Set<(commit: DocumentCommit, tx: DocumentTx) => void>()
-  private stopIntentSettler?: () => void
+  private refreshView?: (repaired?: Iterable<string>) => void
   readonly history: DocumentHistory
   readonly transient: DocumentTransient
   /** Whole-record reads and explicit snapshots are counted separately from indexed work. */
@@ -160,14 +176,32 @@ export class SceneDocument implements DocumentReader {
 
   constructor(
     snapshot?: SceneSnapshot,
-    private readonly options: { replica?: boolean } = {},
+    private readonly options: { replica?: boolean; elementBase?: ElementBaseKinds } = {},
   ) {
+    this.construction = constructionProfile(options.elementBase)
+    this.indexes = new DocumentIndexes(
+      this.nodes,
+      (id) => this.children(id),
+      this.construction.kinds,
+    )
+    this.historyView = HistoryView.fromSnapshot(
+      {
+        ...familyVersionFields(this.construction.versions),
+        nodes: {},
+        rootNodeIds: [],
+        collections: {},
+        materials: {},
+        installedPlugins: [],
+      },
+      () => this.diagnostics.nodeEnumerations++,
+    )
     this.history = new DocumentHistory(
-      (patches, kind, returning) => {
+      (patches, kind, returning, destination) => {
         const captured: DocumentPatch[] = []
         this.run(
           { origin: 'local', history: 'ignore' },
           () => {
+            this.active!.restoring = destination
             for (const [index, patch] of patches.entries()) {
               captured.push(this.capturePatchAnnotations(returning[index]!))
               this.writePatch(patch, true, returning[index])
@@ -190,7 +224,7 @@ export class SceneDocument implements DocumentReader {
       },
     )
     this.transient = new DocumentTransient(() => this.assertAlive())
-    this.registerIntentSettler()
+
     if (snapshot) this.load(snapshot)
   }
   private assertAlive(): void {
@@ -209,15 +243,22 @@ export class SceneDocument implements DocumentReader {
     if (!raw) return raw
     if ('children' in raw && !Array.isArray(raw.children)) return raw
     const root = this.orders.get(id)?.root
-    if (!Object.hasOwn(raw, 'children') && !root) return raw
+    // Empty orders already have the frozen empty list on the owned record.
+    if (!root && (!('children' in raw) || raw.children?.length === 0)) return raw
     const cached = this.views.get(raw)
     if (cached && cached.root === root) return cached.node
-    const node = Object.freeze({
-      ...raw,
-      get children() {
-        return orderArray(root)
-      },
-    }) as AnyNode
+    // Most edited objects have just one or two children. Use the cached
+    // immutable list directly there. Large storey orders stay lazy.
+    const node = Object.freeze(
+      root && root.size <= 16
+        ? { ...raw, children: orderArray(root) }
+        : {
+            ...raw,
+            get children() {
+              return orderArray(root)
+            },
+          },
+    ) as AnyNode
     this.views.set(raw, { root, node })
     return node
   }
@@ -276,6 +317,12 @@ export class SceneDocument implements DocumentReader {
     return listIntentFollowers(this.intentReader(), changedIds)
   }
   /** Read-only follower lookup + rigid translation deltas for transient datum overrides. */
+  previewIntentOverrides(
+    overrides: NonNullable<import('./types').Preview['overrides']>,
+    baseFor?: Parameters<typeof previewIntentOverrides>[2],
+  ) {
+    return previewIntentOverrides(this.intentReader(), overrides, baseFor)
+  }
   previewIntentFollowers(
     changedIds: Iterable<string>,
     overrides: ReadonlyMap<string, Record<string, unknown>>,
@@ -339,11 +386,16 @@ export class SceneDocument implements DocumentReader {
         const root = this.orders.get(null)?.root
         view = view.set('scene:rootNodeIds', () => orderArray(root))
       }
+      if (state.versions)
+        view = view
+          .set('scene:familyVersions', state.versions.after.familyVersions)
+          .set('scene:quarantine', state.versions.after.quarantine)
       if (state.plugins) {
         view = view.set('scene:installedPlugins', this.plugins.installedPlugins)
         view = view.set('scene:hasExplicitPluginInstallState', this.plugins.explicit)
       }
     }
+    if (state) state.staged = view
     const next = view.view()
     const previous = this.cachedView
     if (previous && state) {
@@ -358,10 +410,14 @@ export class SceneDocument implements DocumentReader {
       if (![...state.materials].some(([id, write]) => previous.materials[id] !== write.after))
         next.materials = previous.materials
       if (!state.orders.has(null))
-        Object.defineProperty(next, 'rootNodeIds', {
-          get: () => previous.rootNodeIds,
-          enumerable: true,
-        })
+        // Reuse the lazy reader itself. Wrapping the previous view in a
+        // getter here retained every intervening transaction and made a
+        // root read proportional to the length of the editing session.
+        Object.defineProperty(
+          next,
+          'rootNodeIds',
+          Object.getOwnPropertyDescriptor(previous, 'rootNodeIds')!,
+        )
       if (!state.plugins) next.installedPlugins = previous.installedPlugins
     }
     this.cachedView = next
@@ -394,6 +450,7 @@ export class SceneDocument implements DocumentReader {
     meta: CommitMeta,
     run: (tx: DocumentTx) => T,
   ): { result: T; commit: DocumentCommit | null } {
+    if (this.partialLoad) throw new Error('Scene is still loading')
     return this.run(meta, run, true)
   }
   private run<T>(
@@ -425,6 +482,7 @@ export class SceneDocument implements DocumentReader {
       writes: 0,
       tx: undefined!,
     }
+    if (kind === 'edit' && meta.origin === 'local') state.authored = new Map()
     state.tx = this.makeTx(state)
     this.active = state
     const base = this.currentRevision
@@ -434,10 +492,57 @@ export class SceneDocument implements DocumentReader {
     let result: T
     let commit: DocumentCommit | null = null
     try {
+      let finished = -1
+      const finish = () => {
+        if (this.options.replica || state.writes === finished) return
+        if (meta.origin === 'load' || !this.construction.active) {
+          if (this.settleBindings(state.tx)) this.refreshView?.()
+          return
+        }
+        const writes = state.writes
+        if (!state.nodes.size && !state.topology.size) return
+        const changed = state.topology.size
+          ? [...state.nodes.keys(), ...state.topology]
+          : state.nodes.keys()
+        const settled = settleSceneEdit(previousView.nodes, previousView.nodes, changed, {
+          get: (id) => this.get(id),
+          write: (id, fields) => state.tx.updateNode(id, fields as Partial<AnyNode>),
+          byType: (id) => this.indexes.byType.get(id) ?? [],
+          supported: (id) => this.indexes.bySupport.get(id) ?? [],
+          intent: (ids) => {
+            this.settleBindings(state.tx, ids, previousView.nodes)
+            return state.nodes.keys()
+          },
+          validate: () => this.validateElements(state),
+          replay: kind !== 'edit',
+          restoring: state.restoring,
+          received: meta.origin === 'host',
+        })
+        if (writes !== state.writes) this.refreshView?.(settled.repaired)
+        finished = state.writes
+      }
+      state.finish = () => this.settling(finish)
       result = run(state.tx)
+      state.settling = true
       this.assertSynchronous(result)
       this.throwIfFailed(state)
+      // The store facade publishes the first settlement round. Include
+      // projected relations and all their changed ids in that notification.
+      // During replay, draft restoration must precede validation.
+      if (settle && this.refreshView) finish()
       const settlers = settle ? this.settlers : this.replaySettlers
+      // What this edit brings along is written once everything else about it has settled.
+      let rulesDue =
+        settle &&
+        kind === 'edit' &&
+        !this.options.replica &&
+        meta.origin !== 'load' &&
+        meta.origin !== 'host'
+      const bringAlong = () => {
+        if (!rulesDue) return
+        rulesDue = false
+        this.applyEditRules(state, previousView.nodes)
+      }
       if (settlers.size) {
         let delta = state
         for (let round = 0; ; round++) {
@@ -455,13 +560,20 @@ export class SceneDocument implements DocumentReader {
             this.assertSynchronous(settler(pending, state.tx))
             this.throwIfFailed(state)
           }
+          finish()
+          if (state.writes === writes) bringAlong()
           if (state.writes === writes) break
           if (round >= 31) throw new Error('Document settlers did not converge')
           delta = this.roundDelta(state, checkpoint)
         }
+      } else {
+        finish()
+        bringAlong()
+        finish()
       }
       commit = this.commitOf(state, meta, id, base, revision, kind)
-      this.validate(state)
+      // Replica load packets carry stored data under the same contract as the initial seed.
+      if (!this.options.replica || meta.origin !== 'load') this.validate(state)
       this.indexes.flushLevels()
       if (!commit) {
         for (const undo of [...state.undo].reverse()) undo()
@@ -480,6 +592,14 @@ export class SceneDocument implements DocumentReader {
         this.viewedState = undefined
         this.viewedWrites = -1
         this.viewedRevision = base
+        this.refreshView?.()
+        for (const rollback of state.rollback ?? []) {
+          try {
+            rollback()
+          } catch (error) {
+            console.error('Failed to restore a staged scene index', error)
+          }
+        }
       }
       for (const id of state.topology) if (!this.orders.get(id)?.size) this.orders.delete(id)
     }
@@ -494,34 +614,82 @@ export class SceneDocument implements DocumentReader {
       this.viewedRevision = revision
       this.cachedSnapshot = undefined
       const before = this.lazyHistorySnapshot(this.historyView)
-      for (const id of commit.changedIds)
-        this.historyView = this.historyView.set(`nodes:${id}`, this.get(id))
-      for (const [id, write] of state.collections)
-        this.historyView = this.historyView.set(`collections:${id}`, write.after)
-      for (const [id, write] of state.materials)
-        this.historyView = this.historyView.set(`materials:${id}`, write.after)
-      if (state.orders.has(null)) {
-        const root = this.orders.get(null)?.root
-        this.historyView = this.historyView.set('scene:rootNodeIds', () => orderArray(root))
-      }
-      if (state.plugins) {
-        this.historyView = this.historyView.set(
-          'scene:installedPlugins',
-          this.plugins.installedPlugins,
-        )
-        this.historyView = this.historyView.set(
-          'scene:hasExplicitPluginInstallState',
-          this.plugins.explicit,
-        )
+      // For a field edit the final staged history is exactly the commit.
+      // Topology changes can include unchanged ancestors in the staged view.
+      if (state.staged && !state.topology.size && state.nodes.size === commit.changedIds.size)
+        this.historyView = state.staged
+      else {
+        for (const id of commit.changedIds)
+          this.historyView = this.historyView.set(`nodes:${id}`, this.get(id))
+        for (const [id, write] of state.collections)
+          this.historyView = this.historyView.set(`collections:${id}`, write.after)
+        for (const [id, write] of state.materials)
+          this.historyView = this.historyView.set(`materials:${id}`, write.after)
+        if (state.orders.has(null)) {
+          const root = this.orders.get(null)?.root
+          this.historyView = this.historyView.set('scene:rootNodeIds', () => orderArray(root))
+        }
+        if (state.versions)
+          this.historyView = this.historyView
+            .set('scene:familyVersions', state.versions.after.familyVersions)
+            .set('scene:quarantine', state.versions.after.quarantine)
+        if (state.plugins) {
+          this.historyView = this.historyView.set(
+            'scene:installedPlugins',
+            this.plugins.installedPlugins,
+          )
+          this.historyView = this.historyView.set(
+            'scene:hasExplicitPluginInstallState',
+            this.plugins.explicit,
+          )
+        }
       }
       this.history.record(
         this.authoredHistory(commit, state),
         before,
         this.lazyHistorySnapshot(this.historyView),
       )
+      this.transient.invalidate((id) => {
+        if (!commit.changedIds.has(id as AnyNodeId)) return undefined
+        const write = state.nodes.get(id as AnyNodeId)
+        if (write?.after && !write.before) return 'create'
+        if (write?.before && !write.after) return 'delete'
+        return 'update'
+      })
       this.emit(commit, state)
     }
     return { result, commit }
+  }
+  private applyEditRules(state: Transaction, before: Record<string, AnyNode>): void {
+    const rules = editRules()
+    if (!rules.length || !(state.nodes.size || state.topology.size)) return
+    const { tx } = state
+    const written = new Set<string>()
+    for (const rule of rules) {
+      const changes = rule.settle({
+        before,
+        after: this.retainedView().nodes,
+        changed: new Set([...state.nodes.keys(), ...state.topology]),
+      })
+      if (!changes) continue
+      for (const { id } of changes.update ?? []) written.add(id)
+      for (const { node, parentId } of changes.create ?? []) written.add(node.id).add(parentId)
+      for (const { id, data } of changes.update ?? [])
+        if (this.get(id as AnyNodeId))
+          tx.updateNode(
+            id as AnyNodeId,
+            data as Partial<AnyNode>,
+            Object.keys(data).filter((key) => data[key] === undefined),
+          )
+      tx.createNodes(
+        (changes.create ?? []).map(({ node, parentId }) => ({
+          node,
+          parentId: parentId as AnyNodeId,
+        })),
+      )
+      tx.deleteNodes((changes.remove ?? []) as AnyNodeId[])
+    }
+    if (written.size) this.refreshView?.(written)
   }
   private lazyHistorySnapshot(view: HistoryView): () => SceneSnapshot {
     let snapshot: SceneSnapshot | undefined
@@ -533,12 +701,40 @@ export class SceneDocument implements DocumentReader {
       return snapshot
     }
   }
+  /** A staged subscriber can repair its private index if the transaction aborts. */
+  onRollback(rollback: () => void): void {
+    if (!this.active) return
+    this.active.rollback ??= new Set()
+    this.active.rollback.add(rollback)
+  }
+  /** Nested synchronous writers participate in the edit without claiming user input. */
+  settling<T>(run: () => T): T {
+    const state = this.active
+    if (!state || state.settling) return run()
+    state.settling = true
+    try {
+      return run()
+    } finally {
+      state.settling = false
+    }
+  }
+  /** Reconciliation must read the projected relationships of the current edit. */
+  flushRelations(): void {
+    if (!this.active?.flushing) this.active?.finish?.()
+  }
+  /** A staged notification precedes binding resolution. End-of-edit
+   * subscribers must wait for the final document notification. */
+  get isFlushingSettlers(): boolean {
+    return this.active?.flushing === true
+  }
+
   /** Settle staged writes when a following operation in the same transaction needs derived reads. */
   flushSettlers(): void {
     const state = this.active
     if (!state?.settlement || state.flushing) return
     const { meta, id, base, revision, kind } = state.settlement
     const settlers = kind === 'edit' ? this.settlers : this.replaySettlers
+    if (!settlers.size) return
     state.flushing = true
     try {
       for (let round = 0; ; round++) {
@@ -559,11 +755,14 @@ export class SceneDocument implements DocumentReader {
   private roundDelta(state: Transaction, checkpoint: Transaction): Transaction {
     const delta = {
       ...state,
+      originalOrders: undefined,
+      rebuiltOrders: undefined,
       nodes: new Map(),
       collections: new Map(),
       materials: new Map(),
       orders: new Map(),
       plugins: undefined,
+      versions: undefined,
     } as Transaction
     for (const [id, write] of state.nodes)
       if (write !== checkpoint.nodes.get(id))
@@ -595,6 +794,11 @@ export class SceneDocument implements DocumentReader {
           delta.orders.set(parent, changes)
         }
         changes.set(id, { before: old ? old.after : write.before, after: write.after })
+      }
+    if (state.versions && state.versions !== checkpoint.versions)
+      delta.versions = {
+        before: checkpoint.versions?.after ?? state.versions.before,
+        after: state.versions.after,
       }
     if (state.plugins !== checkpoint.plugins && state.plugins)
       delta.plugins = {
@@ -637,6 +841,9 @@ export class SceneDocument implements DocumentReader {
       signal?: AbortSignal
       epoch?: string
       expectedEpoch?: string
+      /** @internal Already resolved by the progressive loader, with stable source order. */
+      batch?: { append: boolean; final: boolean; rank: Record<string, number> }
+      check?: () => void
     } = {},
   ): Promise<DocumentCommit> {
     const budget = options.budgetMs ?? 8
@@ -644,11 +851,12 @@ export class SceneDocument implements DocumentReader {
     const base = this.currentRevision
     if (options.expectedEpoch !== undefined && base.epoch !== options.expectedEpoch)
       throw new RevisionConflictError({ epoch: options.expectedEpoch, sequence: 0 }, base)
-    const work = this.stageLoad(snapshot, options.epoch)
+    const work = this.stageLoad(snapshot, options.epoch, options.batch)
     const yieldTask =
       options.yieldTask ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
     for (;;) {
       options.signal?.throwIfAborted()
+      options.check?.()
       if (base !== this.currentRevision) throw new RevisionConflictError(base, this.currentRevision)
       const start = performance.now()
       let step = work.next()
@@ -658,6 +866,7 @@ export class SceneDocument implements DocumentReader {
         options.signal?.throwIfAborted()
         if (base !== this.currentRevision)
           throw new RevisionConflictError(base, this.currentRevision)
+        options.check?.()
         const commit = step.value()
         options.onChunk?.(performance.now() - start)
         return commit
@@ -668,9 +877,18 @@ export class SceneDocument implements DocumentReader {
   private *stageLoad(
     snapshot: SceneSnapshot,
     epoch?: string,
+    batch?: { append: boolean; final: boolean; rank: Record<string, number> },
   ): Generator<void, () => DocumentCommit> {
+    const append = batch?.append
+    if (append && (!this.partialLoad || epoch !== this.currentRevision.epoch))
+      throw new Error('Scene load superseded')
     this.assertIdle()
-    if (!familyVersionsCurrent(snapshot.familyVersions ?? BASELINE_FAMILY_VERSIONS))
+    if (
+      !familyVersionsCurrent(
+        snapshot.familyVersions ?? BASELINE_FAMILY_VERSIONS,
+        this.construction.versions,
+      )
+    )
       throw new Error('SceneDocument requires current family versions; normalize at ingress')
     for (const section of ['nodes', 'collections', 'materials'] as const)
       if (
@@ -682,14 +900,19 @@ export class SceneDocument implements DocumentReader {
     if (!Array.isArray(snapshot.rootNodeIds) || !Array.isArray(snapshot.installedPlugins))
       throw new Error('Invalid snapshot order or plugins')
     let intentDrift = 0
-    const migrated = this.options.replica
-      ? snapshot
-      : { ...snapshot, nodes: yield* resolveAllSteps(snapshot.nodes, () => intentDrift++) }
+    const migrated =
+      batch || this.options.replica
+        ? snapshot
+        : { ...snapshot, nodes: yield* resolveAllSteps(snapshot.nodes, () => intentDrift++) }
     const nodes = new Map<AnyNodeId, AnyNode>()
     const collections = new Map<CollectionId, Collection>()
     const materials = new Map<SceneMaterialId, SceneMaterial>()
     const orders = new Map<AnyNodeId | null, NodeOrder>()
-    const indexes = new DocumentIndexes(nodes, (id) => orderArray(orders.get(id)?.root))
+    const indexes = new DocumentIndexes(
+      nodes,
+      (id) => orderArray(orders.get(id)?.root),
+      this.construction.kinds,
+    )
     const canonical: SceneSnapshot = {
       ...(migrated.familyVersions ? { familyVersions: { ...migrated.familyVersions } } : {}),
       ...(migrated.quarantine ? { quarantine: yield* copyLoadValue(migrated.quarantine) } : {}),
@@ -713,7 +936,7 @@ export class SceneDocument implements DocumentReader {
       const copied = yield* copyLoadValue(migrated.nodes[id as AnyNodeId]!)
       const previous = this.get(copied.id)
       const node = previous && equal(previous, copied) ? previous : copied
-      if (isElementNode(node) && node.placements) {
+      if (isElementIn(node, this.construction.kinds) && node.placements) {
         try {
           yield* preparePlacementTable(node.placements)
         } catch {
@@ -722,13 +945,13 @@ export class SceneDocument implements DocumentReader {
       }
       yield* buildOrder(node.id, childrenOf(node))
       const raw =
-        'children' in node && Array.isArray(node.children)
+        'children' in node && Array.isArray(node.children) && node.children.length
           ? (Object.freeze({ ...node, children: Object.freeze([]) }) as unknown as AnyNode)
           : node
       nodes.set(node.id, raw)
       this.views.set(raw, { root: orders.get(node.id)?.root, node })
       canonical.nodes[node.id] = node
-      indexes.node(undefined, node)
+      if (!append) indexes.node(undefined, node)
       if (node !== previous) {
         changed.add(node.id)
         kinds.add(node.type)
@@ -743,14 +966,16 @@ export class SceneDocument implements DocumentReader {
       }
       yield
     }
-    for (const node of this.nodes.values()) {
-      if (nodes.has(node.id)) continue
-      changed.add(node.id)
-      kinds.add(node.type)
-      patch.nodeDeletes.push({ node: this.get(node.id)!, position: -1 })
-      inverse.nodeCreates.push({ node: this.get(node.id)!, position: -1 })
-      yield
-    }
+    if (!append)
+      for (const node of this.nodes.values()) {
+        yield
+        if (nodes.has(node.id)) continue
+        changed.add(node.id)
+        kinds.add(node.type)
+        patch.nodeDeletes.push({ node: this.get(node.id)!, position: -1 })
+        inverse.nodeCreates.push({ node: this.get(node.id)!, position: -1 })
+        yield
+      }
     for (const id in migrated.collections) {
       const collection = yield* copyLoadValue(migrated.collections[id as CollectionId]!)
       collections.set(collection.id, collection)
@@ -766,7 +991,7 @@ export class SceneDocument implements DocumentReader {
     }
     canonical.rootNodeIds = yield* copyLoadValue(migrated.rootNodeIds)
     yield* buildOrder(null, canonical.rootNodeIds)
-    yield* indexes.hydrateLevels()
+    if (!append) yield* indexes.hydrateLevels()
     // Load patches are replacement inputs; edits continue to emit anchored deltas.
     patch.rootNodeIds = canonical.rootNodeIds
     inverse.rootNodeIds = this.roots()
@@ -774,7 +999,7 @@ export class SceneDocument implements DocumentReader {
     for (const [id, collection] of this.collections) {
       inverse.collectionChanges ??= []
       inverse.collectionChanges.push({ id, collection })
-      if (!collections.has(id)) patch.collectionChanges.push({ id, collection: null })
+      if (!append && !collections.has(id)) patch.collectionChanges.push({ id, collection: null })
     }
     for (const id of collections.keys())
       if (!this.collections.has(id)) {
@@ -782,18 +1007,25 @@ export class SceneDocument implements DocumentReader {
         inverse.collectionChanges.push({ id, collection: null })
       }
     patch.materialChanges = [...materials].map(([id, material]) => ({ id, material }))
-    for (const [id, material] of this.materials) {
-      inverse.materialChanges.push({ id, material })
-      if (!materials.has(id)) patch.materialChanges.push({ id, material: null })
-    }
+    if (!append)
+      for (const [id, material] of this.materials) {
+        inverse.materialChanges.push({ id, material })
+        if (!materials.has(id)) patch.materialChanges.push({ id, material: null })
+      }
     for (const id of materials.keys())
       if (!this.materials.has(id)) inverse.materialChanges.push({ id, material: null })
-    const plugins = freeze({
-      installedPlugins: canonical.installedPlugins,
-      explicit: canonical.hasExplicitPluginInstallState!,
-    })
-    patch.pluginInstallState = plugins
-    inverse.pluginInstallState = this.plugins
+    const plugins = append
+      ? this.plugins
+      : freeze({
+          installedPlugins: canonical.installedPlugins,
+          explicit: canonical.hasExplicitPluginInstallState!,
+        })
+    // An append retains the settled installs. Re-announcing them invalidates every
+    // earlier build, including those on storeys untouched by this packet.
+    if (!append) {
+      patch.pluginInstallState = plugins
+      inverse.pluginInstallState = this.plugins
+    }
     // Freeze the envelopes incrementally; node values are already owned and frozen.
     for (const list of [
       patch.nodeCreates,
@@ -833,17 +1065,51 @@ export class SceneDocument implements DocumentReader {
       inverse,
       changedIds,
     })
-    const historyView = HistoryView.fromSnapshot(
-      canonical,
-      () => this.diagnostics.nodeEnumerations++,
-    )
+    let historyView: HistoryView
+    if (append) {
+      historyView = this.historyView
+      for (const id of changed) {
+        historyView = historyView.set(`nodes:${id}`, canonical.nodes[id], batch.rank[id])
+        yield
+      }
+      for (const [id, collection] of collections)
+        historyView = historyView.set(`collections:${id}`, collection)
+      historyView = historyView.set('scene:rootNodeIds', canonical.rootNodeIds)
+    } else
+      historyView = yield* HistoryView.loadSteps(
+        canonical,
+        () => this.diagnostics.nodeEnumerations++,
+        batch?.rank,
+      )
     return () => {
       this.assertIdle()
-      this.nodes = nodes
-      this.collections = collections
-      this.materials = materials
-      this.orders = orders
-      this.indexes = indexes
+      if (append) {
+        // All cloning, order building and persistent query writes finished off the live path.
+        // Only the bounded packet's memberships are installed during publication.
+        for (const [id, raw] of nodes) {
+          const previous = this.nodes.get(id)
+          this.nodes.set(id, raw)
+          const order = orders.get(id)
+          if (order) this.orders.set(id, order)
+          else this.orders.delete(id)
+          this.indexes.node(previous, canonical.nodes[id])
+        }
+        const roots = orders.get(null)
+        if (roots) this.orders.set(null, roots)
+        else this.orders.delete(null)
+        for (const [id, collection] of collections) {
+          this.indexes.collectionChange(this.collections.get(id), collection)
+          this.collections.set(id, collection)
+        }
+        this.indexes.flushLevels()
+      } else {
+        this.nodes = nodes
+        this.collections = collections
+        this.materials = materials
+        this.orders = orders
+        this.indexes = indexes
+      }
+      this.partialLoad = batch?.final === false
       this.diagnostics.intentDrift += intentDrift
       if (intentDrift) console.info('[scene load] Recomputed intent caches', { count: intentDrift })
       this.plugins = plugins
@@ -852,7 +1118,8 @@ export class SceneDocument implements DocumentReader {
       this.cachedSnapshot = undefined
       this.cachedView = undefined
       this.viewedRevision = undefined
-      this.history.clear()
+      if (!append) this.history.clear()
+      this.publishingBatch = !!batch
       this.notifying = true
       const notify = (run: () => void) => {
         try {
@@ -862,7 +1129,7 @@ export class SceneDocument implements DocumentReader {
         }
       }
       try {
-        this.transient.clearAll()
+        if (!append) this.transient.clearAll()
         for (const listener of [...this.listeners]) notify(() => listener(commit))
         for (const [id, listeners] of [...this.nodeListeners])
           if (changed.has(id))
@@ -871,9 +1138,11 @@ export class SceneDocument implements DocumentReader {
           if (kinds.has(kind)) for (const listener of [...listeners]) notify(() => listener(commit))
       } finally {
         this.notifying = false
+        this.publishingBatch = false
       }
       // Replay settlers derive state from loaded content (e.g. a legacy install list); they
       // settle the published load in a follow-up commit that records no history.
+      // Let each closed packet enable its plugins before the loader marks that packet dirty.
       if (this.replaySettlers.size)
         this.run(
           { origin: 'load', history: 'ignore' },
@@ -956,17 +1225,101 @@ export class SceneDocument implements DocumentReader {
     this.disposed = true
   }
 
-  private writeNode(id: AnyNodeId, next: AnyNode | undefined): void {
+  /** Independent fields on an existing record already describe both sides of
+   * the history patch. Keep untouched owned subtrees, even for a large host. */
+  private updateOwnedFields(
+    node: AnyNode,
+    data: Record<string, unknown>,
+    removed: readonly string[],
+  ) {
+    const id = node.id
+    if (removed.length) return false
+    const prior = this.active!.nodes.get(id)
+    // A settler may add an independent relationship after an authored
+    // edit. Compose disjoint writes without mutating a published patch.
+    if (
+      prior &&
+      (!prior.before || !prior.forward || !prior.inverse || prior.forward.removeFields.length)
+    )
+      return false
+    const record = node as Record<string, unknown>
+    const forward: Record<string, unknown> = {},
+      inverse: Record<string, unknown> = {}
+    const added: string[] = []
+    let changed = false
+    for (const key of Object.keys(data)) {
+      if (
+        (prior && Object.hasOwn(prior.forward!.data, key)) ||
+        data[key] === undefined ||
+        key === 'id' ||
+        key === 'children' ||
+        key === 'parentId' ||
+        key === 'placements' ||
+        key === 'source' ||
+        key.includes('.') ||
+        key === '__proto__'
+      )
+        return false
+      const present = Object.hasOwn(record, key)
+      const value = present ? shareEqual(record[key], data[key]) : data[key]
+      if (present && Object.is(value, record[key])) continue
+      changed = true
+      forward[key] = freeze(value)
+      if (present) inverse[key] = record[key]
+      else added.push(key)
+    }
+    if (!changed) return true
+    const next = Object.freeze({ ...node, ...forward }) as AnyNode
+    this.writeNode(id, next, {
+      before: prior?.before ?? node,
+      after: next,
+      forward: {
+        id,
+        data: (prior ? { ...prior.forward!.data, ...forward } : forward) as Partial<AnyNode>,
+        removeFields: [],
+      },
+      inverse: {
+        id,
+        data: (prior ? { ...prior.inverse!.data, ...inverse } : inverse) as Partial<AnyNode>,
+        removeFields: prior ? [...prior.inverse!.removeFields, ...added] : added,
+      },
+    })
+    return true
+  }
+  private noteAuthored(id: string, field: string) {
+    const state = this.active!
+    if (!state.authored || state.settling || state.flushing) return
+    let fields = state.authored.get(id)
+    if (!fields) {
+      fields = new Set()
+      state.authored.set(id, fields)
+    }
+    fields.add(field)
+  }
+  private writeNode(id: AnyNodeId, next: AnyNode | undefined, fields?: NodeWrite): void {
     const state = this.active!
     const previous = this.nodes.get(id)
     if (next && 'children' in next && Array.isArray(next.children)) {
       const children = childrenOf(next)
-      if (children.length) this.replaceOrder(id, children)
-      next = Object.freeze({ ...next, children: Object.freeze([]) }) as unknown as AnyNode
+      if (children.length) {
+        this.replaceOrder(id, children)
+        next = Object.freeze({ ...next, children: Object.freeze([]) }) as unknown as AnyNode
+      }
     }
     if (!next && previous) this.replaceOrder(id, [])
-    next = freeze(shareEqual(previous, next))
-    if (equal(previous, next)) return
+    if (!fields) {
+      next = freeze(shareEqual(previous, next))
+      if (equal(previous, next)) return
+    }
+    if (state.authored && !state.settling && !state.flushing) {
+      if (!previous || !next) this.noteAuthored(id, '$node')
+      else {
+        const delta =
+          fields?.forward && !state.nodes.has(id) ? fields.forward : nodeFields(previous, next)
+        for (const key of Object.keys(delta.data)) this.noteAuthored(id, key)
+        for (const key of delta.removeFields) this.noteAuthored(id, key)
+      }
+    }
     const set = (value: AnyNode | undefined) => {
       const before = this.nodes.get(id)
       if (value) this.nodes.set(id, value)
@@ -978,7 +1331,7 @@ export class SceneDocument implements DocumentReader {
     state.writes++
     this.diagnostics.nodeWrites++
     const before = state.nodes.has(id) ? state.nodes.get(id)!.before : previous
-    const write: NodeWrite = { before, after: next }
+    const write: NodeWrite = fields ?? { before, after: next }
     state.nodes.set(id, write)
     if (!previous || !next || previous.parentId !== next.parentId) {
       state.topology.add(id)
@@ -1036,6 +1389,13 @@ export class SceneDocument implements DocumentReader {
       before = order.position(id)
     if (equal(before, position)) return
     const state = this.active!
+    if (!state.orders.has(parentId)) {
+      state.originalOrders ??= new Map()
+      state.originalOrders.set(parentId, order.root)
+    } else if (state.orders.get(parentId)?.has(id)) {
+      state.rebuiltOrders ??= new Set()
+      state.rebuiltOrders.add(parentId)
+    }
     state.undo.push(position ? order.insert(id, position) : order.remove(id))
     let writes = state.orders.get(parentId)
     if (!writes) {
@@ -1073,6 +1433,14 @@ export class SceneDocument implements DocumentReader {
   private writeRoots(ids: readonly AnyNodeId[]): void {
     this.replaceOrder(null, ids)
   }
+  private writeVersions(fields: SceneVersionFields) {
+    const state = this.active!
+    const { familyVersions, quarantine } = this.retainedView()
+    const current = { familyVersions, quarantine }
+    if (equal(current, fields)) return
+    state.versions = { before: state.versions?.before ?? current, after: own(fields) }
+    state.writes++
+  }
   private writePlugins(next: PluginState): void {
     if (equal(this.plugins, next)) return
     const state = this.active!
@@ -1097,7 +1465,7 @@ export class SceneDocument implements DocumentReader {
     const changedIds = new Set<AnyNodeId>()
     for (const [nodeId, write] of state.nodes) {
       const { before, after } = write
-      if (equal(before, after)) continue
+      if (!write.forward && equal(before, after)) continue
       changedIds.add(nodeId)
       if (!before && after) {
         patch.nodeCreates.push({ node: after, position: -1 })
@@ -1126,16 +1494,51 @@ export class SceneDocument implements DocumentReader {
     }
     const changes: NonNullable<DocumentPatch['orderChanges']>[number][] = [],
       reverse: typeof changes = []
-    for (const [parentId, writes] of state.orders)
+    for (const [parentId, writes] of state.orders) {
+      // A rebuild can detach several children and insert the same ids in a
+      // different order. Intermediate neighbours are no longer valid anchors.
+      // Emit only touched slots, in destination order in each direction.
+      if (
+        writes.size > 1 &&
+        state.rebuiltOrders?.has(parentId) &&
+        state.originalOrders?.has(parentId)
+      ) {
+        const start = orderArray(state.originalOrders.get(parentId))
+        const end = orderArray(this.orders.get(parentId)?.root)
+        if (equal(start, end)) continue
+        const moves = (ids: readonly AnyNodeId[]) => {
+          const result: typeof changes = []
+          const remaining = new Set(writes.keys())
+          for (const [i, id] of ids.entries()) {
+            if (!remaining.delete(id)) continue
+            result.push({
+              parentId,
+              id,
+              position: { previous: ids[i - 1] ?? null, next: i ? (ids[i + 1] ?? null) : null },
+            })
+          }
+          for (const id of remaining) result.push({ parentId, id, position: null })
+          return result
+        }
+        changes.push(...moves(end))
+        reverse.push(...moves(start).reverse())
+        if (parentId) changedIds.add(parentId)
+        continue
+      }
       for (const [nodeId, { before, after }] of writes) {
         if (equal(before, after)) continue
         changes.push({ parentId, id: nodeId, position: after })
         reverse.push({ parentId, id: nodeId, position: before })
         if (parentId) changedIds.add(parentId)
       }
+    }
     if (changes.length) {
       patch.orderChanges = changes
       inverse.orderChanges = reverse.reverse()
+    }
+    if (state.versions && !equal(state.versions.before, state.versions.after)) {
+      patch.versions = state.versions.after
+      inverse.versions = state.versions.before
     }
     if (state.plugins && !equal(state.plugins.before, state.plugins.after)) {
       patch.pluginInstallState = state.plugins.after
@@ -1146,9 +1549,11 @@ export class SceneDocument implements DocumentReader {
       !patch.collectionChanges?.length &&
       !patch.materialChanges.length &&
       !patch.orderChanges?.length &&
+      !patch.versions &&
       !patch.pluginInstallState
     )
       return null
+    if (state.authored) patch.authored = state.authored
     return freeze({
       ...meta,
       kind,
@@ -1205,7 +1610,7 @@ export class SceneDocument implements DocumentReader {
     for (const { id, data, removeFields, derived } of patch.nodeUpdates) {
       if (tolerant && !this.nodes.has(id)) continue
       const node = this.nodes.get(id) ?? this.requireNode(id)
-      let ownedData = own(data) as Record<string, unknown>
+      let ownedData = ownFields(data)
       let removed = removeFields
       if (tolerant) {
         ownedData = { ...ownedData }
@@ -1224,7 +1629,7 @@ export class SceneDocument implements DocumentReader {
         tolerant &&
         [...Object.keys(data), ...removeFields].some((field) => field.startsWith('placements.'))
       ) {
-        const table = isElementNode(node) ? node.placements : undefined
+        const table = isElementIn(node, this.construction.kinds) ? node.placements : undefined
         const previous = expected?.nodeUpdates.find((update) => update.id === id)?.data as
           | Record<string, unknown>
           | undefined
@@ -1249,6 +1654,7 @@ export class SceneDocument implements DocumentReader {
           removed = removeFields.filter((field) => !field.startsWith('placements.'))
         }
       }
+      if (this.updateOwnedFields(node, ownedData, removed)) continue
       if (Object.hasOwn(ownedData, 'children'))
         this.replaceOrder(id, ownedData.children as AnyNodeId[])
       const next = updateFields(node, ownedData, removed)
@@ -1256,15 +1662,26 @@ export class SceneDocument implements DocumentReader {
       this.writeNode(id, freeze(tolerant ? withSceneNodeBuildImages(next, node) : next))
     }
     for (const { parentId, id, position } of patch.orderChanges ?? []) {
-      if (tolerant && position && (!this.nodes.has(id) || (parentId && !this.nodes.has(parentId))))
-        continue
+      // A peer or a later unrecorded settlement can reparent a sibling.
+      // A historical position cannot transfer ownership back to this list.
+      if (tolerant && Boolean(position) !== (this.nodes.get(id)?.parentId === parentId)) continue
       this.writeOrder(parentId, id, position)
     }
-    for (const { id, children } of patch.childOrders ?? []) {
-      this.requireNode(id)
-      this.replaceOrder(id, children)
+    // A projected draft patch carries full sibling lists. Children added
+    // afterwards (including generated floor cuts) are outside that snapshot.
+    const restoreOrder = (parentId: AnyNodeId | null, ids: readonly AnyNodeId[]) => {
+      if (!tolerant) return this.replaceOrder(parentId, ids)
+      const belongs = (id: AnyNodeId) => this.nodes.get(id)?.parentId === parentId
+      const wanted = new Set(ids.filter(belongs))
+      for (const id of orderArray(this.order(parentId).root)) if (belongs(id)) wanted.add(id)
+      this.replaceOrder(parentId, [...wanted])
     }
-    if (patch.rootNodeIds) this.writeRoots(patch.rootNodeIds)
+    for (const { id, children } of patch.childOrders ?? []) {
+      if (tolerant && !this.nodes.has(id)) continue
+      this.requireNode(id)
+      restoreOrder(id, children)
+    }
+    if (patch.rootNodeIds) restoreOrder(null, patch.rootNodeIds)
     for (const { id, collection } of patch.collectionChanges ?? []) {
       if (collection && collection.id !== id) throw new Error('Collection id mismatch')
       this.writeCollection(id, collection ? own(collection) : undefined)
@@ -1273,6 +1690,7 @@ export class SceneDocument implements DocumentReader {
       if (material && material.id !== id) throw new Error('Material id mismatch')
       this.writeMaterial(id, material ? own(material) : undefined)
     }
+    if (patch.versions) this.writeVersions(patch.versions)
     if (patch.pluginInstallState) this.writePlugins(patch.pluginInstallState)
     else if (patch.pluginChanges?.length) {
       const installed = new Set(this.plugins.installedPlugins)
@@ -1292,7 +1710,7 @@ export class SceneDocument implements DocumentReader {
     if (!(this.indexes.elementCount || this.indexes.kind.get('element-type')?.size)) {
       let hadElements = false
       for (const { before } of state.nodes.values()) {
-        if (isElementNode(before) || before?.type === 'element-type') {
+        if (isElementIn(before, this.construction.kinds) || before?.type === 'element-type') {
           hadElements = true
           break
         }
@@ -1314,15 +1732,12 @@ export class SceneDocument implements DocumentReader {
       const id = descendants[i]!
       if (visited.has(id)) continue
       visited.add(id)
-      if (isElementNode(this.nodes.get(id))) affected.add(id)
+      if (isElementIn(this.nodes.get(id), this.construction.kinds)) affected.add(id)
       descendants.push(...(this.indexes.parent.get(id) ?? []))
     }
     validateAffectedElementRelations(
       affected,
-      (id) => {
-        const node = this.nodes.get(id)
-        return isElementNode(node) || node?.type === 'element-type' ? this.get(id) : node
-      },
+      (id) => this.get(id),
       (id) => {
         const node = this.nodes.get(id)
         const write = state.nodes.get(id)
@@ -1345,6 +1760,9 @@ export class SceneDocument implements DocumentReader {
           for (const dependent of index.get(id) ?? []) dependents.add(dependent)
         return dependents
       },
+      this.construction,
+      (id) => (state.nodes.has(id) ? state.nodes.get(id)!.before : this.get(id)),
+      (id) => state.nodes.get(id)?.forward,
     )
   }
   private intentReader(state?: Transaction): IntentReader {
@@ -1361,23 +1779,30 @@ export class SceneDocument implements DocumentReader {
         : {}),
     }
   }
-  private settleBindings(tx: DocumentTx): boolean {
-    if (!this.active?.nodes.size || !this.indexes.intent.bound.size) return false
+  private settleBindings(
+    tx: DocumentTx,
+    changed?: Set<string>,
+    previous?: SceneSnapshot['nodes'],
+  ): boolean {
+    if (
+      !this.active ||
+      !(changed?.size ?? this.active.nodes.size) ||
+      !this.indexes.intent.bound.size
+    )
+      return false
     this.diagnostics.intentSettlements++
-    const patches = settleIntent(this.intentReader(this.active), this.active.nodes.keys())
+    const reader = this.intentReader(this.active)
+    // Order is stored separately. A reordered flight still changes its
+    // assembly's vertical extent, even without an ordinary field write.
+    const patches = settleIntent(
+      previous ? { ...reader, previous: (id) => previous[id] } : reader,
+      changed ?? this.active.nodes.keys(),
+    )
     for (const patch of patches) tx.updateNode(patch.id, patch.data, patch.removeFields)
     return patches.length > 0
   }
-  /** Attach after a facade's writer so subsequent rounds dispatch resolved follower ids. */
-  registerIntentSettler(refreshView?: () => void): void {
-    this.stopIntentSettler?.()
-    if (!this.options.replica)
-      this.stopIntentSettler = this.registerSettler(
-        (_commit, tx) => {
-          if (this.settleBindings(tx)) refreshView?.()
-        },
-        { replay: true },
-      )
+  setViewRefresher(refreshView: (repaired?: Iterable<string>) => void): void {
+    this.refreshView = refreshView
   }
   private validate(state: Transaction): void {
     validatePortLinkChanges(
@@ -1393,7 +1818,12 @@ export class SceneDocument implements DocumentReader {
           if (this.indexes.followers.get(targetKey(id, feature))?.size)
             throw new Error('Deleted binding target still has followers')
     }
-    this.validateElements(state)
+    if (
+      this.options.replica ||
+      state.settlement?.meta.origin === 'load' ||
+      !this.construction.active
+    )
+      this.validateElements(state)
     for (const [id, { before, after }] of state.nodes) {
       if (
         after &&
@@ -1510,6 +1940,7 @@ export class SceneDocument implements DocumentReader {
         }
       }
     const tx: DocumentTx = {
+      elementBaseActive: this.construction.active,
       get: guard((id) => this.get(id)),
       query: guard((where) => this.query(where)),
       byKind: guard((type) => this.byKind(type)),
@@ -1547,7 +1978,8 @@ export class SceneDocument implements DocumentReader {
       }),
       updateNode: guard((id, data, removeFields = []) => {
         const before = this.nodes.get(id) ?? this.requireNode(id)
-        const ownedData = own(data) as Record<string, unknown>
+        const ownedData = ownFields(data)
+        if (this.updateOwnedFields(before, ownedData, removeFields)) return
         if (Object.hasOwn(ownedData, 'children'))
           this.replaceOrder(id, ownedData.children as AnyNodeId[])
         let next = updateFields(before, ownedData, removeFields)
@@ -1651,6 +2083,7 @@ export class SceneDocument implements DocumentReader {
         this.writeMaterial(id, own({ ...material, ...data, id }))
       }),
       removeSceneMaterial: guard((id) => this.writeMaterial(id, undefined)),
+      setVersionFields: guard((fields) => this.writeVersions(fields)),
       setInstalledPlugins: guard((ids, options) =>
         this.writePlugins({
           installedPlugins: [...new Set(ids)],

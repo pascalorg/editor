@@ -10,6 +10,7 @@ import {
   generateId,
   ItemNode,
   initSpaceDetectionSync,
+  isNativeWall,
   LevelNode,
   SHARED_WALLS_DELETE_MESSAGE,
   structureChangeBatch,
@@ -185,7 +186,7 @@ describe('room structure controls', () => {
   })
   test('a pointer resolved on a wall surface cuts to that wall, past the free-pointer cap', () => {
     const nodes = useScene.getState().nodes
-    const walls = Object.values(nodes).filter((node) => node.type === 'wall')
+    const walls = Object.values(nodes).filter((node) => isNativeWall(node))
     const near = walls.find((wall) => wall.start[1] === 0 && wall.end[1] === 0)!
     const far = walls.find((wall) => wall.start[1] === 4 && wall.end[1] === 4)!
     startRoomDivide(zoneId, 'level_room_controls')
@@ -383,7 +384,7 @@ describe('room structure controls', () => {
     expect(useScene.temporal.getState().pastStates).toHaveLength(0)
   })
   test('delete confirmation previews IDs and waits before applying', () => {
-    const wall = Object.values(useScene.getState().nodes).find((n) => n.type === 'wall')!
+    const wall = Object.values(useScene.getState().nodes).find((n) => isNativeWall(n))!
     const door = DoorNode.parse({
       id: 'door_confirmation',
       parentId: wall.id,
@@ -565,7 +566,7 @@ describe('room structure controls', () => {
     }
     await withSelectionHarness(async ({ render }) => {
       await render(createElement(Lifetime))
-      const wall = Object.values(useScene.getState().nodes).find((n) => n.type === 'wall')!
+      const wall = Object.values(useScene.getState().nodes).find((n) => isNativeWall(n))!
       startRoomDivide(zoneId, 'level_room_controls')
       previewRoomDivide([2, 0.2])
       clickRoomDivide()
@@ -601,7 +602,7 @@ describe('room structure controls', () => {
         points: [[2, 0]],
       })
       const wall = Object.values(useScene.getState().nodes).find(
-        (n): n is WallNode => n.type === 'wall' && n.start[1] === 0 && n.end[1] === 0,
+        (n): n is WallNode => isNativeWall(n) && n.start[1] === 0 && n.end[1] === 0,
       )!
       useScene.getState().updateNode(
         wall.id as AnyNodeId,
@@ -692,7 +693,7 @@ describe('room structure controls', () => {
     useScene.temporal.getState().undo()
     startRoomDivide(zoneId, 'level_room_controls')
     const wallsRemoved = Object.fromEntries(
-      Object.entries(useScene.getState().nodes).filter(([, n]) => n.type !== 'wall'),
+      Object.entries(useScene.getState().nodes).filter(([, n]) => !isNativeWall(n)),
     )
     useScene.setState({ nodes: wallsRemoved })
     expect(useInteractionScope.getState().scope.kind).toBe('idle')
@@ -707,12 +708,14 @@ describe('room structure controls', () => {
     expect(roomDivideContext(nodes, zoneId)).toBe(first)
     renameRoom(zoneId, 'New name')
     expect(roomDivideContext(useScene.getState().nodes, zoneId)).toBe(first)
-    const wall = Object.values(nodes).find((n) => n.type === 'wall')!
+    const wall = Object.values(nodes).find((n) => isNativeWall(n))!
     const changed = { ...nodes, [wall.id]: { ...wall, end: [7, 0] as [number, number] } }
     expect(roomDivideContext(changed, zoneId)).not.toBe(first)
   })
   test('2D screen conversion and 3D plan pointers produce the same preview and one-step commit', async () => {
     const originalDocument = globalThis.document
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() })
     const before = useScene.getState().nodes
     let expected: ReturnType<typeof useInteractionScope.getState>['scope'] | undefined
     try {
@@ -744,7 +747,7 @@ describe('room structure controls', () => {
           keyboard,
         )
         const send = (type: string, x: number, y: number) =>
-          (type === 'pointerup' ? keyboard : surface).dispatchEvent(
+          (type === 'pointerup' ? window : surface).dispatchEvent(
             Object.assign(new Event(type), {
               button: 0,
               pointerId: 1,
@@ -777,6 +780,8 @@ describe('room structure controls', () => {
       await new Promise((resolve) => setTimeout(resolve, 1))
     } finally {
       globalThis.document = originalDocument
+      if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+      else Reflect.deleteProperty(globalThis, 'window')
     }
   })
   test('confirmation describes counts and names, including opened neighbours, without raw IDs', () => {
@@ -847,7 +852,7 @@ describe('room structure controls', () => {
     )
     const zones = () => Object.values(useScene.getState().nodes).filter((n) => n.type === 'zone')
     const other = zones().find((n) => n.id !== zoneId)!
-    const walls = Object.values(useScene.getState().nodes).filter((n) => n.type === 'wall')
+    const walls = Object.values(useScene.getState().nodes).filter((n) => isNativeWall(n))
     useEditor.getState().selectRoom({ levelId: 'level_room_controls', zoneId: other.id })
     // As the mounted room hooks do: a selected room that is gone clears the selection.
     const stop = useScene.subscribe((state) => {
@@ -864,7 +869,7 @@ describe('room structure controls', () => {
     expect(Object.values(useScene.getState().nodes).filter((n) => n.type === 'separator')).toEqual(
       [],
     )
-    expect(Object.values(useScene.getState().nodes).filter((n) => n.type === 'wall')).toEqual(walls)
+    expect(Object.values(useScene.getState().nodes).filter((n) => isNativeWall(n))).toEqual(walls)
     expect(useEditor.getState().room).toEqual({ levelId: 'level_room_controls', zoneId })
     expect(useScene.temporal.getState().pastStates).toHaveLength(2)
   })

@@ -2,6 +2,7 @@ import { afterEach, expect, jest, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
+  createDefaultGuttersForSegment,
   createSceneApi,
   createTerrainField,
   emitter,
@@ -44,7 +45,7 @@ import {
   useKeyboard,
   usePlacementPreview,
 } from '@pascal-app/editor'
-import { getLevelPresentationY, NodeRenderer, useViewer } from '@pascal-app/viewer'
+import { getLevelPresentationY, NodeChildren, NodeRenderer, useViewer } from '@pascal-app/viewer'
 import { _roots, createRoot, type RootState, useThree } from '@react-three/fiber'
 import { act } from '@react-three/test-renderer'
 import { Window } from 'happy-dom'
@@ -67,14 +68,11 @@ import {
 import FenceTool from '../fence/tool'
 import { builtinPlugin } from '../index'
 import { useLawnAuthoring } from '../lawn/brush'
-import { useLawnDraft } from '../lawn/draft'
 import FloorplanLawnTool from '../lawn/floorplan-tool'
-import LawnTool from '../lawn/tool'
 import PipeFittingMoveTool from '../pipe-fitting/move-tool'
 import { buildTerrainMesh } from '../site/terrain-geometry'
 import TreeGroundSystem from '../tree/system'
-import WallTool from '../wall/tool'
-import { installMountedScene, mount, SceneSystems, settle } from './harness'
+import { installMountedScene, mount, mountCompiled, SceneSystems, settle } from './harness'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -190,7 +188,6 @@ async function canvasTool(
   const drawing = family === 'draw-area' || family === 'draw-along-path'
   if (kind === 'lawn') {
     useLawnAuthoring.setState({ mode: 'area' })
-    useLawnDraft.setState({ points: [], hover: null, error: null })
   }
   await act(async () =>
     root.render(
@@ -207,7 +204,7 @@ async function canvasTool(
               unit: 'metric',
             }}
           >
-            {kind === 'wall' ? <WallTool /> : kind === 'fence' ? <FenceTool /> : <LawnTool />}
+            {kind === 'fence' ? <FenceTool /> : <DrawingFamilyTool />}
           </RegistryToolProvider>
         ) : kind === 'pipe-fitting' && moved ? (
           <PipeFittingMoveTool node={moved} />
@@ -266,6 +263,20 @@ async function canvasTool(
     ghost: () => state.scene.getObjectByName('placement-preview'),
     drawingFrame: () =>
       state.scene.children.find((object) => object instanceof Group && !object.matrixAutoUpdate),
+    /** Where the shell of what is being drawn stands. */
+    drawingGhost: () => {
+      let at: Vector3 | null = null
+      state.scene.updateMatrixWorld()
+      state.scene.traverse((object) => {
+        if (
+          object instanceof Mesh &&
+          object.geometry.type === 'BufferGeometry' &&
+          object.renderOrder
+        )
+          at ??= object.getWorldPosition(new Vector3())
+      })
+      return at as Vector3 | null
+    },
     count: () => useScene.document.byKind(kind === 'post' ? 'column' : kind).length,
   }
 }
@@ -289,8 +300,7 @@ for (const kind of ['tree', 'rock', 'hedge', 'planting', 'lawn']) {
       expect(point.y).toBeCloseTo(4.8, 4)
       expect(point.z).toBeCloseTo(-1, 4)
       await c.click([16, 4.8, -1])
-      if (kind === 'lawn') expect(useLawnDraft.getState().points[0]![0]).toBeCloseTo(16, 4)
-      else if (kind === 'hedge' || kind === 'planting')
+      if (kind === 'hedge' || kind === 'planting' || kind === 'lawn')
         expect(useDrawingFamilyPreview.getState().preview!.points[0]![0]).toBeCloseTo(16, 4)
       else expect(c.count()).toBe(1)
     })
@@ -320,8 +330,7 @@ for (const kind of ['tree', 'rock', 'hedge', 'planting', 'lawn']) {
       await c.frame()
       expect(getPlacementSurface()).toBeNull()
       expect(c.grid().visible).toBe(false)
-      if (kind === 'lawn') expect(useLawnDraft.getState().hover).toBeNull()
-      else if (kind === 'hedge' || kind === 'planting')
+      if (kind === 'hedge' || kind === 'planting' || kind === 'lawn')
         expect(useDrawingFamilyPreview.getState().preview?.cursor ?? null).toBeNull()
       else expect(usePlacementPreview.getState().node).toBeNull()
     })
@@ -347,7 +356,6 @@ for (const kind of ['tree', 'rock', 'hedge', 'planting', 'lawn']) {
       })
       expect(c.count()).toBe(0)
       expect(useDrawingFamilyPreview.getState().preview?.points.length ?? 0).toBe(0)
-      expect(useLawnDraft.getState().points.length).toBe(0)
       expect(event.defaultPrevented).toBe(true)
     })
   test(`native ${kind}: distant Site lattice follows whole cells on Site axes`, async () => {
@@ -363,12 +371,14 @@ for (const kind of ['tree', 'rock', 'hedge', 'planting', 'lawn']) {
     expect(grid.position.z).toBeCloseTo(Math.round(grid.position.z), 6)
   })
 }
-for (const kind of [
-  ...builtinPlugin.nodes
-    .filter((d) => d.placement?.family === 'draw-area' || d.placement?.family === 'draw-along-path')
-    .map((d) => d.kind),
-  'lawn',
-])
+// Drawn corner by corner. A roof takes a rectangle, a room or a curved wall instead
+// (`roof/roof-drawing.test.ts`); its landing in the canvas is tested below.
+const drawnByPoints = builtinPlugin.nodes.filter(
+  (d) =>
+    (d.placement?.family === 'draw-area' || d.placement?.family === 'draw-along-path') &&
+    d.kind !== 'roof',
+)
+for (const { kind } of drawnByPoints)
   test(`native ${kind}: drifting double-click finishes without a fourth corner`, async () => {
     const c = await canvasTool(kind)
     const y = ['hedge', 'planting', 'lawn'].includes(kind) ? -0.05 : c.levelObject.position.y
@@ -378,9 +388,7 @@ for (const kind of [
       [8, 5],
     ])
       await c.click([x!, y, z!])
-    const before =
-      useDrawingFamilyPreview.getState().preview?.points.map((p) => [...p]) ??
-      useLawnDraft.getState().points
+    const before = useDrawingFamilyPreview.getState().preview?.points.map((p) => [...p]) ?? []
     const count = c.count()
     await c.click([8.06, y, 5], { detail: 2 })
     await c.send('dblclick', [8.06, y, 5], { detail: 2 })
@@ -397,6 +405,41 @@ for (const kind of [
     expect(before.length).toBeGreaterThan(0)
     expect(useDrawingFamilyPreview.getState().preview?.points.length ?? 0).toBe(0)
   })
+for (const { kind } of drawnByPoints.filter((d) => d.placement?.family === 'draw-area'))
+  test(`native ${kind}: an outline closes on its first corner, shown closed before the click`, async () => {
+    const c = await canvasTool(kind)
+    const y = ['planting', 'lawn'].includes(kind) ? -0.05 : c.levelObject.position.y
+    const corners: Point[] = [
+      [4, y, 1],
+      [8, y, 1],
+      [8, y, 5],
+      [4, y, 5],
+    ]
+    for (const corner of corners) await c.click(corner)
+    await c.send('pointermove', [4.5, y, 1.5])
+    await c.send('pointermove', corners[0]!)
+    const outline = (node: AnyNode) =>
+      (node as { outline?: number[][] }).outline ?? (node as { polygon?: number[][] }).polygon
+    expect(useDrawingFamilyPreview.getState().preview).toMatchObject({ valid: true })
+    expect(outline(useDrawingFamilyPreview.getState().preview!.nodes[0]!)).toHaveLength(4)
+    await c.click(corners[0]!)
+    expect(outline(useScene.document.byKind(kind).at(-1)!)).toHaveLength(4)
+    expect(useDrawingFamilyPreview.getState().preview?.points.length ?? 0).toBe(0)
+  })
+
+test('native lawn: an outline that crosses itself is refused and the scene keeps drawing', async () => {
+  const c = await canvasTool('lawn')
+  for (const [x, z] of [
+    [4, 1],
+    [8, 5],
+    [8, 1],
+  ])
+    await c.click([x!, -0.05, z!])
+  await c.send('pointermove', [4, -0.05, 4])
+  expect(useDrawingFamilyPreview.getState().preview).toMatchObject({ valid: false })
+  await c.send('pointermove', [6, -0.05, 0])
+  expect(useDrawingFamilyPreview.getState().preview).toMatchObject({ valid: true })
+})
 for (const kind of [
   'column',
   'post',
@@ -463,8 +506,19 @@ for (const kind of [
       await committed.unmount()
     })
 
-test('native lawn plan: drifting second click finishes the same three corners', async () => {
+test('native lawn plan: a press-and-drag brush stroke commits once, and a second finger abandons it', async () => {
   const c = await canvasTool('lawn')
+  const lawn = LawnNode.parse({
+    parentId: c.site.id,
+    outline: [
+      [0, 0],
+      [20, 0],
+      [20, 10],
+      [0, 10],
+    ],
+  })
+  useScene.getState().createNodes([{ node: lawn, parentId: c.site.id }])
+  useLawnAuthoring.setState({ mode: 'brush' })
   await act(async () => useEditor.getState().setViewMode('2d'))
   jest.useRealTimers()
   const dom = new Window()
@@ -520,30 +574,34 @@ test('native lawn plan: drifting second click finishes the same three corners', 
       ),
     )
     const svg = container.querySelector('svg')!
-    for (const [x, y, detail] of [
-      [4, 1, 1],
-      [8, 1, 1],
-      [8, 5, 1],
-      [8.06, 5, 2],
-    ])
-      await act(async () => {
-        svg.dispatchEvent(
-          new dom.MouseEvent('click', {
-            bubbles: true,
-            cancelable: true,
+    const pointer = (target: EventTarget, type: string, x: number, pointerId = 1) =>
+      act(async () => {
+        target.dispatchEvent(
+          Object.assign(new dom.Event(type, { bubbles: true, cancelable: true }), {
             clientX: x,
-            clientY: y,
-            detail,
-            altKey: true,
-          }) as unknown as MouseEvent,
+            clientY: 2,
+            pointerId,
+            button: 0,
+            buttons: 1,
+          }) as unknown as Event,
         )
       })
-    expect(useScene.document.byKind('lawn')).toHaveLength(1)
-    expect(useScene.document.byKind('lawn')[0]!.outline).toEqual([
-      [4, 1],
-      [8, 1],
-      [8, 5],
+    const strokes = () => (useScene.document.get(lawn.id) as LawnNode).strokes
+    await pointer(svg, 'pointerdown', 4)
+    await pointer(svg, 'pointermove', 6)
+    await pointer(svg, 'pointermove', 8)
+    expect(strokes()).toHaveLength(0)
+    await pointer(dom, 'pointerup', 8)
+    expect(strokes()).toHaveLength(1)
+    expect(strokes()[0]!.points).toEqual([
+      [4, 2],
+      [8, 2],
     ])
+    await pointer(svg, 'pointerdown', 4)
+    await pointer(svg, 'pointermove', 6)
+    await pointer(svg, 'pointerdown', 9, 2)
+    await pointer(dom, 'pointerup', 6)
+    expect(strokes()).toHaveLength(1)
   } finally {
     await act(async () => root.unmount())
     globals.forEach((key, index) => {
@@ -586,6 +644,16 @@ for (const kind of builtinPlugin.nodes
           .getState()
           .createNodes([roof, segment].map((node) => ({ node, parentId: node.parentId! }))),
       )
+      if (kind === 'downspout') {
+        await act(async () =>
+          useScene.getState().createNodes(
+            createDefaultGuttersForSegment(segment).map((node) => ({
+              node,
+              parentId: segment.id,
+            })),
+          ),
+        )
+      }
       const local: Point = [1, getRoofSegmentSurfaceY(segment, 1, 1), 1]
       const normal = evaluateSurface(segment, roofSurfaceFeatureAt(segment, local)!, 1, 1).axes[1]
       const surface = new Mesh(
@@ -675,14 +743,15 @@ for (const kind of ['door', 'window', 'fence-gate', 'fence-opening'])
       await c.click(at)
       const node = useScene.document.byKind(kind).at(-1)!
       expect(node).toBeDefined()
-      const committed = await mount(
+      const committed = await mountCompiled(
         <>
           <group position={[0, y, 0]}>
-            <NodeRenderer nodeId={node.id} />
+            <NodeChildren ids={[node.id]} />
           </group>
           <SceneSystems />
         </>,
       )
+      await settle(committed)
       expect(sceneRegistry.nodes.get(node.id)!.getWorldPosition(new Vector3()).y).toBeCloseTo(
         ghostY,
         4,
@@ -694,9 +763,34 @@ for (const kind of ['door', 'window', 'fence-gate', 'fence-opening'])
       surface.material.dispose()
     })
 
-for (const definition of builtinPlugin.nodes.filter(
-  (d) => d.placement?.family === 'draw-area' || d.placement?.family === 'draw-along-path',
-))
+for (const mode of ['stacked', 'exploded'] as const)
+  test(`native roof: ${mode} rectangle lands where its ghost stood`, async () => {
+    const c = await canvasTool('roof')
+    await act(async () => useViewer.setState({ levelMode: mode }))
+    const y = getLevelPresentationY(c.level.id, useScene.getState().nodes, mode)
+    c.levelObject.position.y = y
+    c.levelObject.updateMatrixWorld()
+    await c.click([4, y, 1])
+    await c.send('pointermove', [8, y, 5])
+    await act(async () => {
+      await import('../roof-segment/placement-preview')
+    })
+    await c.frame()
+    const preview = useDrawingFamilyPreview.getState().preview!
+    expect(preview.valid).toBe(true)
+    const ghost = c.drawingGhost()!
+    expect(ghost.x).toBeCloseTo(6, 4)
+    expect(ghost.y).toBeCloseTo(y, 4)
+    expect(ghost.z).toBeCloseTo(3, 4)
+    await c.click([8, y, 5])
+    const [roof] = useScene.document.byKind('roof') as RoofNode[]
+    expect(roof!.position[0]).toBeCloseTo(6, 4)
+    expect(roof!.position[1]).toBeCloseTo(0, 4)
+    expect(roof!.position[2]).toBeCloseTo(3, 4)
+    expect(roof!.parentId).toBe(c.level.id)
+  })
+
+for (const definition of drawnByPoints)
   for (const mode of ['stacked', 'exploded'] as const)
     test(`native ${definition.kind}: ${mode} drawing uses authored points and committed renderer`, async () => {
       const c = await canvasTool(definition.kind)
@@ -734,14 +828,17 @@ for (const definition of builtinPlugin.nodes.filter(
       const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
       for (const node of nodes) {
         const levelChild = node.parentId === c.level.id
-        const committed = await mount(
+        // A kind with no renderer or builder of its own is drawn by the compiler.
+        const compiled = !definition.renderer && !definition.geometry
+        const committed = await (compiled ? mountCompiled : mount)(
           <>
             <group position={[0, levelChild ? y : 0, 0]}>
-              <NodeRenderer nodeId={node.id} />
+              {compiled ? <NodeChildren ids={[node.id]} /> : <NodeRenderer nodeId={node.id} />}
             </group>
             <SceneSystems />
           </>,
         )
+        if (compiled) await settle(committed)
         if (definition.extensions?.['pascal:viewer']?.family === null) {
           // Plan-only definitions deliberately have no committed 3D object.
           expect(sceneRegistry.nodes.get(node.id)).toBeUndefined()
@@ -789,8 +886,11 @@ for (const kind of ['wall', 'fence'])
       expect(events.at(-1)!.position[0]).toBeCloseTo(end[0])
       expect(events.at(-1)!.position[1]).toBeCloseTo(end[1])
       expect(events.at(-1)!.position[2]).toBeCloseTo(end[2])
-      const preview = useFloorplanDraftPreview.getState()
-      const point = kind === 'wall' ? preview.wallDraftEnd : preview.fenceDraftEnd
+      const cursor = useDrawingFamilyPreview.getState().preview?.cursor
+      const point =
+        kind === 'wall'
+          ? [cursor![0], cursor![2]]
+          : useFloorplanDraftPreview.getState().fenceDraftEnd
       expect(point![0]).toBeCloseTo(end[0])
       expect(point![1]).toBeCloseTo(end[2])
       await c.click(end)
@@ -887,7 +987,7 @@ for (const kind of ['slab', 'beam'])
 
 for (const hidden of ['authored', 'root', 'ancestor', 'cut-away'])
   test(`native box-vent: first hover filters ${hidden} surfaces`, async () => {
-    const c = await canvasTool('box-vent')
+    const c = await canvasTool('roof-vent')
     const roof = RoofNode.parse({ parentId: c.level.id, visible: hidden !== 'authored' })
     await act(async () => useScene.getState().createNodes([{ node: roof, parentId: c.level.id }]))
     const mesh = new Mesh(
@@ -992,7 +1092,7 @@ for (const kind of ['tree', 'hedge', 'lawn'])
     const reads = spyOn(c.canvas, 'getBoundingClientRect')
     emitter.on('grid:leave', leave)
     let writes = 0
-    const stops = [usePlacementPreview, useDrawingFamilyPreview, useLawnDraft].map((store) =>
+    const stops = [usePlacementPreview, useDrawingFamilyPreview].map((store) =>
       store.subscribe(() => writes++),
     )
     try {
@@ -1046,10 +1146,8 @@ for (const kind of ['tree', 'hedge', 'lawn'])
     await c.send('pointermove', at)
     const click = await c.click(at)
     if (kind === 'tree') expect(c.count()).toBe(1)
-    else if (kind === 'hedge')
-      expect(useDrawingFamilyPreview.getState().preview!.points).toHaveLength(1)
-    else expect(useLawnDraft.getState().points).toHaveLength(1)
-    if (kind !== 'lawn') expect(click.defaultPrevented).toBe(false)
+    else expect(useDrawingFamilyPreview.getState().preview!.points).toHaveLength(1)
+    expect(click.defaultPrevented).toBe(false)
   })
 
 for (const shape of ['mound', 'slope'] as const)

@@ -7,6 +7,7 @@ import {
   type GridEvent,
   getLevelElevations,
   getWallBaseElevationForNodes,
+  isNativeWall,
   type LeanToExtensionNode,
   type SceneApi,
   sceneRegistry,
@@ -14,7 +15,7 @@ import {
   type WallEvent,
   type WallNode,
 } from '@pascal-app/core'
-import { isGridSnapActive, triggerSFX, useEditor } from '@pascal-app/editor'
+import { isGridSnapActive, rebasePatch, triggerSFX, useEditor } from '@pascal-app/editor'
 import { useLayoutEffect, useState } from 'react'
 import { leanToExtensionGeometryKey } from './geometry'
 import {
@@ -43,7 +44,7 @@ const MoveLeanToExtensionTool = ({ node, sceneApi }: MoveLeanToExtensionProps) =
 
   useLayoutEffect(() => {
     const parent = node.parentId ? sceneApi.get(node.parentId as AnyNodeId) : undefined
-    const wall = parent?.type === 'wall' ? (parent as WallNode) : null
+    const wall = isNativeWall(parent) ? (parent as WallNode) : null
     const levelHosted =
       parent?.type === 'level' &&
       (node.hostKind === 'freestanding' || node.hostKind === 'slab-edge')
@@ -106,7 +107,12 @@ const MoveLeanToExtensionTool = ({ node, sceneApi }: MoveLeanToExtensionProps) =
 
     const commit = () => {
       if (!lastPatch) return
-      sceneApi.update(node.id as AnyNodeId, lastPatch as Partial<AnyNode>)
+      const current = sceneApi.get(node.id as AnyNodeId)
+      if (!current) return
+      sceneApi.update(
+        node.id as AnyNodeId,
+        rebasePatch(node as AnyNode, lastPatch as Partial<AnyNode>, current),
+      )
       triggerSFX('sfx:structure-build')
       useEditor.getState().setMovingNode(null)
     }

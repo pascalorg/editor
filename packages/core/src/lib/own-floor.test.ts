@@ -250,7 +250,7 @@ test('split and merge carry the own flag and height; duplicated room carries its
     (node): node is ZoneNode => node.type === 'zone' && !!node.floor?.footprint,
   )!
   expect(survivor.floor?.footprint).toBe(zone(nodes, id).floor?.footprint)
-  expect(merged[id]).toBeUndefined()
+  expect(survivor.id).toBe(id)
   merged[survivor.id] = { ...survivor, name: 'Merged room' }
   expect(
     floorFootprintName(

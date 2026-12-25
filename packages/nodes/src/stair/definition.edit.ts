@@ -10,17 +10,17 @@ import {
   useScene,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import {
-  curvedStairInnerRadiusAffordance,
-  curvedStairSweepAffordance,
-  curvedStairWidthAffordance,
-  segmentLengthAffordance,
-  segmentWidthAffordance,
-  stairRotateAffordance,
-} from './floorplan-affordances'
-import { stairFloorplanMoveTarget } from './floorplan-move'
+import { ownedOpeningAffectedIds } from '../floor-opening/owner-preview'
 import { stairPaint } from './paint'
 import { stairParametrics } from './parametrics'
+import {
+  landStair,
+  newStairFields,
+  planPlacedStair,
+  stairArrival,
+  stairPlacementNotice,
+  stairPlacementProblem,
+} from './placement'
 import type { StairNode } from './schema'
 
 const MIN_CURVED_RISE = 0.001
@@ -382,49 +382,29 @@ function stairHandles(node: StairNodeType): HandleDescriptor<StairNodeType>[] {
 }
 
 export const stairEditContribution: NodeEditContribution<typeof StairNode> = {
+  floorplanAffectedIds: ownedOpeningAffectedIds,
   snapProfile: 'structural',
   // A footprint with a clear front: you approach a stair from the low end,
   // which sits on the -Z side of the run (the run ascends along +Z). Show the
   // floor facing triangle there, pointing out of the entry, while placing/moving.
   facingIndicator: { reversed: true },
-  // Placed as a footprint (R/T rotates), not a directional draw → no angle-lock
-  // mode. The toolHints presence routes it through the contextual HUD so the
-  // snapping chip shows during placement.
+  // Placed as a footprint (R/T rotates), not a directional draw → no angle-lock mode.
   snapDraftDirectional: false,
-  toolHints: [
-    { key: 'Left click', label: 'Place stairs' },
-    { key: 'R / T', label: 'Rotate' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
   capabilities: {
     paint: stairPaint,
   },
-  // Bespoke move shared with roof / roof-segment / stair-segment via
-  // `shared/move-roof-tool` — routed through `MoveTool`'s registry-
-  // affordance lookup rather than a hardcoded dispatcher arm.
-  affordanceTools: {
-    move: () => import('../shared/move-roof-tool'),
+  placement: {
+    family: 'place-on-surface',
+    options: { surfaces: ['floor', 'item'], pose: 'vertical', parent: 'level' },
+    create: planPlacedStair,
+    arrive: stairArrival,
+    placeOnHost: landStair,
+    validate: stairPlacementProblem,
+    // Only what a new stair starts as: put down, it keeps its own fields.
+    placedFields: (node, context) => (context ? {} : newStairFields(node)),
   },
-  tool: () => import('./tool'),
+  placementNotice: stairPlacementNotice,
+  preview: () => import('./preview'),
   parametrics: stairParametrics,
   handles: stairHandles,
-  floorplanMoveTarget: stairFloorplanMoveTarget,
-  // 2D drag affordances mirror the 3D in-world arrows on selected stairs:
-  //   - `segment-width` / `segment-length` drive per-segment side & length
-  //     arrows on straight stairs (sister to `StairSegmentSideArrow` /
-  //     `StairSegmentLengthArrow` in stair-segment-handles.tsx).
-  //   - `curved-width` / `curved-inner-radius` / `curved-sweep` drive the
-  //     parent-stair arrows for curved & spiral kinds (sister to
-  //     `CurvedStairWidthArrow` / `CurvedStairInnerRadiusArrow` /
-  //     `CurvedStairSweepArrow`).
-  // Height / rise arrows from the 3D set don't translate — no vertical axis
-  // in the plan view.
-  floorplanAffordances: {
-    'segment-width': segmentWidthAffordance,
-    'segment-length': segmentLengthAffordance,
-    'curved-width': curvedStairWidthAffordance,
-    'curved-inner-radius': curvedStairInnerRadiusAffordance,
-    'curved-sweep': curvedStairSweepAffordance,
-    'stair-rotate': stairRotateAffordance,
-  },
 }

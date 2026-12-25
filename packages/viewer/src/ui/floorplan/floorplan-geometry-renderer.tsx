@@ -71,6 +71,8 @@ export const FloorplanGeometryRenderer = memo(function FloorplanGeometryRenderer
   )
 })
 
+const CLOSED = new Set<FloorplanGeometry['kind']>(['polygon', 'rect', 'circle'])
+
 function styleAttrs(
   g: FloorplanGeometry & { kind: Exclude<FloorplanGeometry['kind'], 'group'> },
   pointerEventsOverride?: string,
@@ -107,21 +109,25 @@ function styleAttrs(
     resolvedStrokeWidth !== undefined
       ? Math.min(PDF_ANNOTATION_STROKE_WIDTH_PT, resolvedStrokeWidth)
       : resolvedStrokeWidth
+  const stroke = documentStyle.stroke ?? s.stroke
+  const pointerEvents = pointerEventsOverride ?? s.pointerEvents
+  // `all` hears a stroke that is not drawn too, by default one unit: a metre round a clear area.
+  const isClearArea = pointerEvents === 'all' && !stroke && CLOSED.has(g.kind)
   return {
     'data-floorplan-annotation-obstacle': floorplanAnnotationObstacleMode(g),
     'data-floorplan-annotation-role': annotationMetadata.annotationRole,
     fill: documentStyle.fill ?? s.fill ?? 'none',
     fillRule: s.fillRule,
     fillOpacity: s.fillOpacity,
-    stroke: documentStyle.stroke ?? s.stroke,
-    strokeWidth,
+    stroke,
+    strokeWidth: strokeWidth ?? (isClearArea ? 0 : undefined),
     strokeDasharray: s.strokeDasharray,
     strokeLinecap: s.strokeLinecap,
     strokeLinejoin: s.strokeLinejoin,
     strokeOpacity: s.strokeOpacity,
     opacity: s.opacity,
     vectorEffect,
-    pointerEvents: pointerEventsOverride ?? s.pointerEvents,
+    pointerEvents,
     style: s.cursor ? { cursor: s.cursor } : undefined,
   }
 }

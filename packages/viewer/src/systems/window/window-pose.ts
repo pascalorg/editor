@@ -18,6 +18,15 @@ export const HOPPER_WINDOW_SASH_NAME = 'hopper-window-sash'
 
 export const TILT_TURN_WINDOW_SASH_NAME = 'tilt-turn-window-sash'
 
+export const SWUNG_SASH_NAMES = [
+  CASEMENT_WINDOW_SASH_NAME,
+  FRENCH_CASEMENT_LEFT_SASH_NAME,
+  FRENCH_CASEMENT_RIGHT_SASH_NAME,
+  AWNING_WINDOW_SASH_NAME,
+  HOPPER_WINDOW_SASH_NAME,
+  TILT_TURN_WINDOW_SASH_NAME,
+] as const
+
 /** Cached in the built subtree so detached export clones keep the host's exterior direction. */
 export function windowExteriorSign(node: WindowNode, mesh?: Object3D): number {
   if (typeof mesh?.userData.windowExteriorSign === 'number') return mesh.userData.windowExteriorSign

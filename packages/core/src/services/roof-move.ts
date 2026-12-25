@@ -12,7 +12,9 @@ import {
   type RoofNode,
   type RoofSegmentNode,
 } from '../schema'
-import { resolveRoofElevation, roofWallTop } from '../systems/roof/roof-elevation'
+import { hasNativeTrait } from '../schema/element-base-kinds'
+import { resolveRoofElevation } from '../systems/roof/roof-elevation'
+import { roofWallTop } from '../systems/roof/roof-plate'
 import { segmentBearing } from './roof-bearing'
 import { coveredStoreyId, planRoofLevel, type RoofLevelPlan, servesAsRoofLevel } from './roof-level'
 import { getLevelBelow, getLevelElevations, type LevelElevation } from './storey'
@@ -66,9 +68,9 @@ function bearsOn(nodes: Nodes, roof: RoofNode, levelId: string): boolean {
  */
 export function isRoofOnStoreyWalls(nodes: Nodes, roofId: string): boolean {
   const roof = nodes[roofId]
-  const level = roof?.type === 'roof' ? nodes[roof.parentId ?? ''] : undefined
+  const level = hasNativeTrait(roof, 'canopy') ? nodes[roof.parentId ?? ''] : undefined
   if (
-    roof?.type !== 'roof' ||
+    !hasNativeTrait(roof, 'canopy') ||
     level?.type !== 'level' ||
     servesAsRoofLevel(nodes, level) ||
     roof.support?.kind === 'roof'
@@ -115,7 +117,11 @@ function planRoofMove(nodes: Nodes, storeyId: string, roofs: RoofNode[]): RoofMo
   const ids = roofs.map((roof) => roof.id)
   const move = (roof: RoofNode, y: number, support?: RoofNode['support']) => {
     const [x, , z] = roof.position
-    const data: Partial<RoofNode> = { parentId: planned.levelId, position: [x, y, z] }
+    const data: Partial<RoofNode> = {
+      parentId: planned.levelId,
+      containedIn: planned.levelId as RoofNode['containedIn'],
+      position: [x, y, z],
+    }
     if (support) data.support = support
     return { id: roof.id, data: data as Partial<AnyNode> }
   }
@@ -169,7 +175,8 @@ export function planRoofsOffStorey(nodes: Nodes, storeyId: string): RoofMove | n
   const roofs = storey.children
     .map((id) => nodes[id])
     .filter(
-      (child): child is RoofNode => child?.type === 'roof' && isRoofOnStoreyWalls(nodes, child.id),
+      (child): child is RoofNode =>
+        hasNativeTrait(child, 'canopy') && isRoofOnStoreyWalls(nodes, child.id),
     )
   return roofs.length ? planRoofMove(nodes, storeyId, roofs) : null
 }
@@ -230,7 +237,7 @@ export function roofsKeptOverStorey(
     if (roof.support?.kind !== 'level' || !roof.parentId) continue
     const prior = before[roof.id]
     if (
-      prior?.type !== 'roof' ||
+      !hasNativeTrait(prior, 'canopy') ||
       prior.parentId !== roof.parentId ||
       prior.position[1] !== roof.position[1]
     )
@@ -275,7 +282,7 @@ const PLACEMENT = ['parentId', 'position', 'rotation', 'support', 'children'] as
 /** Whether a write made a roof, or moved, turned or reshaped it: its placement or a segment differs. */
 function touched(before: Nodes, after: Nodes, roof: RoofNode): boolean {
   const prior = before[roof.id]
-  if (prior?.type !== 'roof') return true
+  if (!hasNativeTrait(prior, 'canopy')) return true
   return (
     PLACEMENT.some((key) => !same(prior[key], roof[key])) ||
     roof.children.some((id) => !same(before[id], after[id]))
@@ -300,11 +307,11 @@ export type RoofSeat = {
 export function planRoofSeats(before: Nodes, after: Nodes): RoofSeat | null {
   const byStorey = new Map<string, RoofNode[]>()
   for (const node of queryNodes<RoofNode>(after as SceneNodes, { type: 'roof' })) {
-    if (!node.parentId) continue
+    if (!hasNativeTrait(node, 'canopy') || !node.parentId) continue
     if (!(touched(before, after, node) && isRoofOnStoreyWalls(after, node.id))) continue
     const prior = before[node.id]
     if (
-      prior?.type === 'roof' &&
+      hasNativeTrait(prior, 'canopy') &&
       prior.parentId === node.parentId &&
       isRoofOnStoreyWalls(before, node.id)
     )
@@ -375,11 +382,15 @@ export function seatRoofs<C extends NodeChanges>(
   })
   const seat = planRoofSeats(
     nodes,
-    applySceneChanges(nodes, {
-      create: parsed,
-      update: [...(changes.update ?? [])],
-      delete: [...(changes.delete ?? [])],
-    }),
+    applySceneChanges(
+      nodes,
+      {
+        create: parsed,
+        update: [...(changes.update ?? [])],
+        delete: [...(changes.delete ?? [])],
+      },
+      'roof-preview',
+    ),
   )
   if (!seat) return { changes, notes: [] }
   const written = new Map<string, Record<string, unknown>>(
@@ -392,6 +403,10 @@ export function seatRoofs<C extends NodeChanges>(
   const create: CreateEntry[] = (changes.create ?? []).map((entry) => {
     const data = written.get(entry.node.id)
     const node: Record<string, unknown> = { ...(entry.node as Record<string, unknown>), ...data }
+    if (node.type === 'roof-segment' && typeof node.parentId === 'string') {
+      const moved = written.get(node.parentId)
+      if (moved?.parentId) node.containedIn = moved.parentId
+    }
     const children = Array.isArray(node.children) ? (node.children as unknown[]) : null
     const kept = children?.filter((id) => !leaving(id, entry.node.id))
     return {

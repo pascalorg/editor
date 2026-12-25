@@ -15,6 +15,9 @@ export type ResolvedFenceFeature = FenceFeatureData & {
   centerT: number
 }
 
+/** A gate that just fits does: the last digits of a length do not take it away. */
+const EPSILON = 1e-6
+
 export function fenceFeaturePlacementIssue(
   fence: FenceWithFeatures,
   feature: FenceFeatureData,
@@ -25,13 +28,13 @@ export function fenceFeaturePlacementIssue(
   const end = feature.center + feature.width / 2
   const gap = Math.max(fence.postSize, 0.05)
   if (feature.width < 0.35 || !Number.isFinite(start) || !Number.isFinite(end)) return 'width'
-  if (start < margin || end > length - margin) return 'end'
+  if (start < margin - EPSILON || end > length - margin + EPSILON) return 'end'
   if (
     (fence.features ?? []).some(
       (other) =>
         other.id !== feature.id &&
-        start < other.center + other.width / 2 + gap &&
-        end > other.center - other.width / 2 - gap,
+        start < other.center + other.width / 2 + gap - EPSILON &&
+        end > other.center - other.width / 2 - gap + EPSILON,
     )
   )
     return 'overlap'
@@ -45,15 +48,18 @@ export function canPlaceFenceFeature(fence: FenceWithFeatures, feature: FenceFea
 export function resolveFenceFeatures(fence: FenceWithFeatures): ResolvedFenceFeature[] {
   const length = getFenceCenterlineLength(fence)
   if (length < 0.35) return []
-  return [...(fence.features ?? [])]
-    .sort((a, b) => a.center - b.center)
-    .filter((feature) => canPlaceFenceFeature(fence, feature))
-    .map((feature) => ({
-      ...feature,
-      startT: (feature.center - feature.width / 2) / length,
-      endT: (feature.center + feature.width / 2) / length,
-      centerT: feature.center / length,
-    }))
+  return (
+    [...(fence.features ?? [])]
+      .sort((a, b) => a.center - a.width / 2 - (b.center - b.width / 2))
+      // Two that overlap both stand: Alt lets a person place them so.
+      .filter((feature) => ['overlap', null].includes(fenceFeaturePlacementIssue(fence, feature)))
+      .map((feature) => ({
+        ...feature,
+        startT: (feature.center - feature.width / 2) / length,
+        endT: (feature.center + feature.width / 2) / length,
+        centerT: feature.center / length,
+      }))
+  )
 }
 
 export function projectPointToFence(fence: FenceNode, point: readonly [number, number]) {

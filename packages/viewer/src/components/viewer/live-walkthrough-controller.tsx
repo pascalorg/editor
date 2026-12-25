@@ -1,5 +1,4 @@
 'use client'
-
 import {
   type AnyNode,
   type AnyNodeId,
@@ -25,6 +24,9 @@ import {
   getLevelElevations,
   getResolvedElevatorDoorStyle,
   type InteractionSound,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWindow,
   isOperableWindowType,
   isOperationDoorType,
   itemPrompt,
@@ -92,6 +94,7 @@ import {
   WALKTHROUGH_SEE_DISTANCE,
   type WalkthroughSpeeds,
 } from '../../lib/walkthrough-settings'
+import { worldBounds } from '../../lib/world-bounds'
 import { useFirstPersonHud, type WalkthroughInteract } from '../../store/use-first-person-hud'
 import useViewer from '../../store/use-viewer'
 import { openingSettled, proceduralSettled } from '../../systems/interactive/opening-settled'
@@ -305,8 +308,8 @@ function pointIsInLevelFootprint(
 ) {
   const children = getLevelChildren(level, nodes)
   const slabs = children.filter(
-    (node): node is Extract<AnyNode, { type: 'slab' }> =>
-      node.type === 'slab' && node.polygon.length >= 3,
+    (node): node is import('@pascal-app/core').SlabNode =>
+      isNativeSlab(node) && node.polygon.length >= 3,
   )
   const zones = children.filter(
     (node): node is Extract<AnyNode, { type: 'zone' }> =>
@@ -327,7 +330,7 @@ function pointIsInLevelFootprint(
 
   const levelObject = sceneRegistry.nodes.get(level.id)
   if (!levelObject) return false
-  hudLevelBounds.setFromObject(levelObject)
+  worldBounds(levelObject, hudLevelBounds)
   return (
     !hudLevelBounds.isEmpty() &&
     worldPoint.x >= hudLevelBounds.min.x &&
@@ -427,13 +430,13 @@ function resolveHudInteract(target: FirstPersonInteractableTarget | null): Walkt
       verb: kind === 'spin' ? (isOn ? 'turn off' : 'turn on') : isOn ? 'close' : 'open',
     }
   }
-  if (target.type === 'window') {
-    if (node?.type !== 'window') return null
+  if (isNativeWindow(target)) {
+    if (!isNativeWindow(node)) return null
     const isOpen = getDisplayedWindowValue(target.id, node.operationState) > 0
     return { label: node.name || 'window', verb: isOpen ? 'close' : 'open' }
   }
 
-  if (node?.type !== 'door') return null
+  if (!isNativeDoor(node)) return null
   const isOpen = isOperationDoorType(node.doorType)
     ? getDisplayedDoorValue(target.id, 'operationState', node.operationState) > 0
     : getDisplayedDoorValue(target.id, 'swingAngle', node.swingAngle) > 0
@@ -461,13 +464,13 @@ export function playTargetSound(target: FirstPersonInteractableTarget) {
   let sound: InteractionSound
   if (verb !== 'open' && verb !== 'close')
     sound = verb === 'turn on' || verb === 'play' ? 'switch-on' : 'switch-off'
-  else if (node?.type === 'door' && node.doorType?.startsWith('garage-')) sound = 'garage'
-  else if (node?.type === 'window') sound = verb === 'open' ? 'window-open' : 'window-close'
+  else if (isNativeDoor(node) && node.doorType?.startsWith('garage-')) sound = 'garage'
+  else if (isNativeWindow(node)) sound = verb === 'open' ? 'window-open' : 'window-close'
   else sound = verb === 'open' ? 'door-open' : 'door-close'
   // A built-in leaf or sash swings shut, then latches on the frame it lands.
   if (
     (sound === 'door-close' || sound === 'window-close') &&
-    (target.type === 'door' || target.type === 'window') &&
+    (isNativeDoor(target) || isNativeWindow(target)) &&
     node
   ) {
     emitter.emit('interaction:sound', sound === 'door-close' ? 'door-swing' : 'window-swing')
@@ -991,7 +994,7 @@ function LiveWalkthroughSession({
 
       for (const doorId of sceneRegistry.byType.door!) {
         const node = nodes[doorId as AnyNodeId]
-        if (node?.type !== 'door') continue
+        if (!isNativeDoor(node)) continue
         if (node.openingKind === 'opening') continue
         if (!hasNativeLeaf(node)) continue
         if (node.segments.every((segment) => segment.type === 'empty')) continue
@@ -1090,7 +1093,7 @@ function LiveWalkthroughSession({
 
       for (const windowId of sceneRegistry.byType.window!) {
         const node = nodes[windowId as AnyNodeId]
-        if (node?.type !== 'window') continue
+        if (!isNativeWindow(node)) continue
         if (node.openingKind === 'opening') continue
         if (!hasNativeLeaf(node)) continue
         if (!isOperableWindowType(node.windowType)) continue
@@ -1354,10 +1357,10 @@ function LiveWalkthroughSession({
       return
     }
 
-    if (target.type === 'window') {
+    if (isNativeWindow(target)) {
       const node = useScene.getState().nodes[target.id]
       if (
-        node?.type !== 'window' ||
+        !isNativeWindow(node) ||
         node.openingKind === 'opening' ||
         !isOperableWindowType(node.windowType)
       ) {
@@ -1371,7 +1374,7 @@ function LiveWalkthroughSession({
     const doorId = target.id
 
     const node = useScene.getState().nodes[doorId]
-    if (node?.type !== 'door' || node.openingKind === 'opening') return
+    if (!isNativeDoor(node) || node.openingKind === 'opening') return
 
     toggleDoorOpenState(doorId, { persist: false })
   }, [isDroneMode, resolveInteractableTarget])
@@ -1400,10 +1403,10 @@ function LiveWalkthroughSession({
 
     if (target.type === 'elevator') return
 
-    if (target.type === 'window') {
+    if (isNativeWindow(target)) {
       const node = useScene.getState().nodes[target.id]
       if (
-        node?.type !== 'window' ||
+        !isNativeWindow(node) ||
         node.openingKind === 'opening' ||
         !isOperableWindowType(node.windowType)
       ) {
@@ -1415,7 +1418,7 @@ function LiveWalkthroughSession({
     }
 
     const node = useScene.getState().nodes[target.id]
-    if (node?.type !== 'door' || node.openingKind === 'opening') return
+    if (!isNativeDoor(node) || node.openingKind === 'opening') return
 
     closeDoorOpenState(target.id, { persist: false })
   }, [isDroneMode, resolveInteractableTarget])

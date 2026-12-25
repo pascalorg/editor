@@ -1,4 +1,5 @@
 import type { AnyNode, DoorNode, WallFace, WindowNode } from '../schema'
+import { isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
 import { DEFAULT_OPENING_CASING_WIDTH, OPENING_CASING_PROUD } from '../schema/nodes/opening-types'
 import { DEFAULT_WALL_THICKNESS, getWallThickness } from '../systems/wall/wall-footprint'
 import { roomSideFaces } from '../systems/wall/wall-room-sides'
@@ -77,7 +78,7 @@ export function openingInteriorFace(
   opening: Pick<CasedOpening, 'parentId' | 'roofSegmentId'>,
   nodes: Readonly<Record<string, AnyNode>>,
 ): WallFace {
-  if (!opening.roofSegmentId && opening.parentId && nodes[opening.parentId]?.type === 'wall') {
+  if (!opening.roofSegmentId && opening.parentId && isNativeWall(nodes[opening.parentId])) {
     return roomSideFaces(nodes, opening.parentId).inside ?? 'b'
   }
   return 'b'
@@ -95,26 +96,24 @@ export function resolveOpeningCasingHost(
   host: AnyNode | undefined = nodes[opening.roofSegmentId ?? opening.parentId ?? ''],
 ): OpeningCasingHost | null {
   if (opening.source) return null
-  const exteriorFace = opening.type === 'window' ? openingExteriorFace(opening, nodes) : undefined
-  const interior =
-    opening.type === 'window'
-      ? {
-          exteriorFace,
-          ...(opening.sillInterior
-            ? {
-                interiorFace: exteriorFace === 'a' ? ('b' as const) : ('a' as const),
-              }
-            : {}),
-        }
-      : {}
+  const exteriorFace = isNativeWindow(opening) ? openingExteriorFace(opening, nodes) : undefined
+  const interior = isNativeWindow(opening)
+    ? {
+        exteriorFace,
+        ...(opening.sillInterior
+          ? {
+              interiorFace: exteriorFace === 'a' ? ('b' as const) : ('a' as const),
+            }
+          : {}),
+      }
+    : {}
   if (opening.roofSegmentId) {
     return host?.type === 'roof-segment'
       ? { thickness: host.wallThickness ?? DEFAULT_WALL_THICKNESS, ...interior }
       : null
   }
-  if (host?.type !== 'wall' || host.wallType === 'curtain' || host.wallType === 'railing')
-    return null
-  const pair = opening.type === 'window' ? cornerPair(nodes, opening) : null
+  if (!isNativeWall(host) || host.wallType === 'curtain' || host.wallType === 'railing') return null
+  const pair = isNativeWindow(opening) ? cornerPair(nodes, opening) : null
   return {
     thickness: getWallThickness(host),
     ...interior,
@@ -137,7 +136,7 @@ export function openingCasingFaces(
 
 /** The casing bottom clears whichever sill is on this host face. */
 function sillDrop(opening: CasedOpening, face: WallFace, host: OpeningCasingHost): number {
-  if (opening.type !== 'window' || opening.openingKind === 'opening') return 0
+  if (!isNativeWindow(opening) || opening.openingKind === 'opening') return 0
   const front: WallFace = host.exteriorFace ?? (openingHostFacing(opening) === 1 ? 'a' : 'b')
   return Math.max(
     opening.sill && face === front ? Math.max(opening.sillThickness ?? 0, 0) : 0,
@@ -180,7 +179,7 @@ export function openingCasingBoards(
       })
     board('head', [left, right], [halfHeight, halfHeight + width])
     for (const along of legs) board('leg', along, [-halfHeight, halfHeight])
-    if (opening.type !== 'window') continue
+    if (!isNativeWindow(opening)) continue
     const drop = sillDrop(opening, face, host)
     if (drop > 1e-6)
       for (const along of legs) board('foot', along, [-halfHeight - drop, -halfHeight])

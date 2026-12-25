@@ -4,6 +4,7 @@ import {
   getWallArcData,
   getWallCurveFrameAt,
   getWallCurveLength,
+  isNativeWall,
   planWallDivisions,
   type WallNode,
   type WallPlanPoint,
@@ -109,7 +110,7 @@ export function wallSplitAnchors(
   const own = (point: WallPlanPoint) =>
     [wall.start, wall.end].some((end) => end[0] === point[0] && end[1] === point[1])
   return Object.values(nodes).flatMap((node) =>
-    node.type === 'wall' && node.id !== wall.id && node.parentId === wall.parentId
+    isNativeWall(node) && node.id !== wall.id && node.parentId === wall.parentId
       ? [node.start, node.end].filter((point) => !own(point))
       : [],
   )
@@ -125,15 +126,23 @@ export function wallSplitPreview(
     getWallCurveFrameAt(wall, length > 0 ? distance / length : 0),
   )
   let message = ''
-  if (
-    [wall, ...Object.values(nodes).filter((n) => n.parentId === wall.id)].some(
-      (n) => n.metadata.arrayModifier || n.metadata.linkedArray,
-    )
-  ) {
+  // Only the wall and what it carries decide: a cut is checked on every pointer move.
+  const hosted = (wall.children ?? []).flatMap((id) => nodes[id as AnyNodeId] ?? [])
+  if ([wall, ...hosted].some((n) => n.metadata?.arrayModifier || n.metadata?.linkedArray)) {
     message = 'Make the linked array real before splitting this wall.'
   } else {
     try {
-      planWallDivisions(nodes, wall.id, distances)
+      const level = nodes[wall.parentId as AnyNodeId]
+      const own = [
+        ...(level ? [{ ...level, children: [wall.id] } as AnyNode] : []),
+        wall,
+        ...hosted,
+      ]
+      planWallDivisions(
+        Object.fromEntries(own.map((node) => [node.id, node])) as typeof nodes,
+        wall.id,
+        distances,
+      )
     } catch (error) {
       message = error instanceof Error ? error.message : 'This wall cannot be split here.'
     }

@@ -1,10 +1,19 @@
 import {
+  computeGutterEaveY,
+  downspoutMount,
   type GeometryContext,
   getFenceCenterlineFrameAt,
   getWallCurveFrameAt,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+  isRidgeVent,
   type MeasurementFeature,
   measurementCentroid,
   nodeRegistry,
+  outletPosition,
+  resolveGutterOutletById,
   type WorldPoses,
   worldPoses,
 } from '@pascal-app/core'
@@ -130,7 +139,7 @@ function resolveAnchor(anchor: unknown, scene: Scene): { point: Vec3; fallback: 
   if (!(feature?.reference && isVec3(feature.fallback))) return null
   const reference = feature.reference
   const referenced = scene.nodes[reference.nodeId]
-  const contribution = referenced ? nodeRegistry.get(referenced.type)?.measurement : undefined
+  const contribution = referenced ? nodeRegistry.forNode(referenced)?.measurement : undefined
   if (referenced && contribution) {
     const context = geometryContext(referenced, scene)
     const resolved =
@@ -199,7 +208,7 @@ function ownGeometryCentre(node: AnyNode, scene: Scene): Vec3 | null {
     }
     return boundsCentre(points)
   }
-  if (node.type === 'slab') return polygonCentre(node.polygon, node.elevation ?? 0)
+  if (isNativeSlab(node)) return polygonCentre(node.polygon, node.elevation ?? 0)
   if (node.type === 'site') return polygonCentre(node.polygon?.points, 0)
   if (Array.isArray(n.polygon)) return polygonCentre(n.polygon, 0)
   if (Array.isArray(n.start) && Array.isArray(n.end)) {
@@ -250,7 +259,7 @@ function unresolvedFloorLiftHost(node: AnyNode, { nodes }: Scene): AnyNode | und
     seen.add(current.id)
     const parent: AnyNode | undefined = current.parentId ? nodes[current.parentId] : undefined
     if (parent?.type === 'level') {
-      if (nodeRegistry.get(current.type)) return undefined
+      if (nodeRegistry.forNode(current)) return undefined
       const unresolved =
         UNRESOLVED_FLOOR_LIFT.has(current.type) ||
         (!CORE_KINDS.has(current.type) && 'position' in current)
@@ -276,10 +285,13 @@ function approximationReason(node: AnyNode, scene: Scene): string | undefined {
   const parent = node.parentId ? scene.nodes[node.parentId] : undefined
   switch (node.type) {
     case 'downspout':
-      return 'rendered at its gutter outlet below the eave; the point is its gutter or host placement'
+      if (drainPoint(node, scene)) return
+      return 'No mounted outlet, using the host placement'
     case 'gutter':
+      if (drainPoint(node, scene)) return
       return 'rendered at the roof segment eave height, not its stored height'
-    case 'ridge-vent':
+    case 'roof-vent':
+      if (!isRidgeVent(node)) return
       return 'rendered along its roof segment ridge; the point is its stored placement'
     case 'fence':
       return 'floor-lift-unresolved-headless: the fence renderer lifts it onto its host slab or the ground; the point is on the level plane'
@@ -290,12 +302,13 @@ function approximationReason(node: AnyNode, scene: Scene): string | undefined {
         : undefined
     case 'door':
     case 'window':
-      if (node.roofSegmentId || (node.type === 'window' && node.dormerId)) {
+      if (!(isNativeDoor(node) || isNativeWindow(node))) return
+      if (node.roofSegmentId || (isNativeWindow(node) && node.dormerId)) {
         return 'hosted on a roof-segment or dormer wall face; the point ignores the face frame'
       }
       return undefined
     case 'lean-to-extension':
-      return parent?.type === 'wall'
+      return isNativeWall(parent)
         ? 'placed along its host wall centreline; the point uses a straight wall frame'
         : undefined
     default:
@@ -323,7 +336,7 @@ function wallMidpoint(wall: WallNode): Vec3 {
  * `ownGeometryCentre`.
  */
 function ownReferencePoint(node: AnyNode, scene: Scene): Vec3 | null {
-  if (node.type === 'wall') return wallMidpoint(node)
+  if (isNativeWall(node)) return wallMidpoint(node)
   if (node.type === 'fence') {
     // Arc or spline midpoint on the level plane; its lift is flagged.
     const { point } = getFenceCenterlineFrameAt(node, 0.5)
@@ -361,8 +374,8 @@ function childIdsOf(id: string, nodes: Nodes): string[] {
  * - a level: the plan centre of its content on its base plane;
  * - another container (a unit, …): the centre of its descendants' points;
  *   with none, its origin, or its nearest posed ancestor's when it has no pose.
- * Kinds whose renderer derives the pose elsewhere (a downspout at its gutter
- * outlet, a gutter at the eave, …) are returned with an `approximate` reason.
+ * Gutter eaves and mounted outlets use the shared drainage geometry. Poses
+ * that cannot be resolved headlessly carry an `approximate` reason.
  */
 export type NodeWorldPoint = {
   point: Vec3
@@ -386,12 +399,30 @@ export function resolveNodeWorldPoint(
   return approximate ? { point, approximate } : { point }
 }
 
+function drainPoint(
+  node: Extract<AnyNode, { type: 'gutter' | 'downspout' }>,
+  { nodes, poses }: Scene,
+): Vec3 | null {
+  const segment = node.parentId ? nodes[node.parentId] : undefined
+  if (segment?.type !== 'roof-segment') return null
+  const pose = poses.pose(segment.id)
+  if (!pose) return null
+  if (node.type === 'gutter')
+    return transformPoint(pose, [node.position[0], computeGutterEaveY(segment), node.position[2]])
+  const { gutterId, outletId } = downspoutMount(node)
+  const gutter = gutterId ? nodes[gutterId] : undefined
+  if (gutter?.type !== 'gutter' || gutter.parentId !== segment.id) return null
+  const outlet = resolveGutterOutletById(gutter, outletId)
+  return outlet ? transformPoint(pose, outletPosition(gutter, segment, outlet)) : null
+}
+
 function worldPoint(id: string, scene: Scene, depth: number): Vec3 | null {
   const { nodes, poses } = scene
   const node = nodes[id]
   if (!node || depth > 32) return null
-  if (node.type === 'downspout' && node.gutterId && nodes[node.gutterId]?.type === 'gutter') {
-    return worldPoint(node.gutterId, scene, depth + 1)
+  if (node.type === 'downspout' || node.type === 'gutter') {
+    const point = drainPoint(node, scene)
+    if (point) return point
   }
   const pose = poses.pose(id)
   if (pose) {

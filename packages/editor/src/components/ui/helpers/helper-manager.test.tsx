@@ -22,6 +22,7 @@ import {
   mepHandleGestureHints,
   mezzanineHints,
   openingHints,
+  reshapingHints,
   ROOM_DIVIDE_HINTS,
   toolHintsOwnPlacing,
 } from './helper-manager'
@@ -199,6 +200,25 @@ describe('Cut opening HUD', () => {
     expect(english(openingHints('rectangle'))).toContain('Draw the opening')
     expect(english(openingHints('rectangle'))).not.toContain('Draw the mezzanine')
     expect(english(mezzanineHints('rectangle'))).toContain('Draw the mezzanine')
+  })
+
+  test('a hole being drawn says what a click does; a corner being dragged says so', () => {
+    const rows = (scope: Parameters<typeof reshapingHints>[0]) =>
+      reshapingHints(scope).map(({ keys, label }) => [
+        keys.join(),
+        typeof label === 'string' ? label : label.message,
+      ])
+    expect(rows({ reshape: 'hole', holeIndex: -1 })).toEqual([
+      ['Left click', 'Add point · click the first to close'],
+      ['Backspace', 'Remove last point'],
+      ['Enter', 'Finish'],
+      ['Esc', 'Cancel'],
+    ])
+    expect(rows({ reshape: 'hole', holeIndex: -1, outline: 'rectangle' })).toEqual([
+      ['Left click', 'Set one corner, then the opposite'],
+      ['Esc', 'Cancel'],
+    ])
+    expect(rows({ reshape: 'hole', holeIndex: 0 })[0]).toEqual(['Drag', 'Move corner'])
   })
 })
 

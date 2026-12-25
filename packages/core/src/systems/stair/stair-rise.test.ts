@@ -32,7 +32,8 @@ beforeEach(() => {
   spatialGridManager.clear()
   registerNode({
     kind: 'stair',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 3,
     schema: StairNode,
     category: 'structure',
     defaults: () => StairNode.parse({}),

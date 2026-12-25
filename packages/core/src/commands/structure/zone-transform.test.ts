@@ -108,7 +108,13 @@ const asset = {
   src: 'https://example.com/chair.glb',
 }
 function door(nodes: StructureNodes, wall: WallNode, id: string, station = 2) {
-  const node = DoorNode.parse({ id, parentId: wall.id, wallId: wall.id, position: [station, 0, 0] })
+  const node = DoorNode.parse({
+    id,
+    parentId: wall.id,
+    wallId: wall.id,
+    containedIn: wall.containedIn,
+    position: [station, 0, 0],
+  })
   return { ...nodes, [wall.id]: { ...wall, children: [...wall.children, node.id] }, [id]: node }
 }
 function rooms(nodes: StructureNodes) {

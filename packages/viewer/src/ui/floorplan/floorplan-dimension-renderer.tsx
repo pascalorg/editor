@@ -608,13 +608,14 @@ function DimensionLabel({
       ) : null}
       {renderMode === 'pdf' || !editable ? null : (
         // Invisible click target on the plate. `pointer-events` is inherited
-        // from the dimension group (`none`), so it is re-enabled here only.
+        // from the dimension group (`none`), so it is re-enabled here only, and
+        // on the fill only: `all` also hears a stroke of one unit, a metre here.
         <rect
           {...{ [FLOORPLAN_DIMENSION_HIT_ATTRIBUTE]: '' }}
           cursor="text"
           fill="transparent"
           height={plateHeight}
-          pointerEvents="all"
+          pointerEvents="visibleFill"
           width={plateWidth}
           x={-plateWidth / 2}
           y={plateY}

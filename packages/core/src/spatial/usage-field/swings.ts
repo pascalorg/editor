@@ -1,6 +1,7 @@
 import { isFloorUnderlay } from '../../agent-operations/furniture-kind'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import type { DoorNode, ItemNode, WallNode, ZoneNode } from '../../schema'
+import { isNativeDoor, isNativeWall } from '../../schema/element-base-kinds'
 import { getLevelElevations } from '../../services/storey'
 import { getWallLocalFaceZ } from '../../systems/wall/wall-frame'
 import { PASSAGE_M, type UsageIssue } from './findings'
@@ -68,13 +69,13 @@ export function hangingOf(hung: Hung): Pick<DoorNode, 'hingesSide' | 'swingDirec
 export function swingDoors(nodes: Nodes, levelId: string): DoorNode[] {
   return Object.values(nodes).filter(
     (node): node is DoorNode =>
-      node.type === 'door' &&
+      isNativeDoor(node) &&
       node.visible !== false &&
       node.doorType !== 'sliding' &&
       !String(node.doorType).startsWith('garage') &&
       node.doorType !== 'pocket' &&
       node.openingKind !== 'opening' &&
-      (nodes[node.parentId ?? ''] as WallNode | undefined)?.type === 'wall' &&
+      isNativeWall(nodes[node.parentId ?? '']) &&
       resolveLevelId(nodes[node.parentId!] as WallNode, nodes as never) === levelId,
   )
 }
@@ -187,7 +188,7 @@ export function swingReader(nodes: Nodes, shapes: UsageShapes, level: LevelShape
     const host = frameOf(door).wall
     return walls.filter((p) => {
       const other = nodes[p.nodeId] as WallNode | undefined
-      return p.nodeId !== host.id && !(other?.type === 'wall' && continues(host, other))
+      return p.nodeId !== host.id && !(isNativeWall(other) && continues(host, other))
     })
   }
 

@@ -6,6 +6,7 @@ import {
   type MeasurementAnchor,
   type MeasurementPoint,
   resolveLevelId,
+  TUNING,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
@@ -16,9 +17,6 @@ import {
   useEditor,
 } from '@pascal-app/editor'
 import { matchMeasurementFeatureForNode, resolveMeasurementAnchor } from '../measurement/resolve'
-
-const SEMANTIC_FEATURE_SNAP_DISTANCE = 0.2
-const SEMANTIC_FEATURE_BYPASS_DISTANCE = 0.012
 
 function semanticWitnessAnchor(
   point: MeasurementPoint,
@@ -105,7 +103,7 @@ export const moveConstructionDimensionWitnessAffordance: FloorplanAffordance<Con
             point,
             snapped.wallIds,
             nodes,
-            magnetic ? SEMANTIC_FEATURE_SNAP_DISTANCE : SEMANTIC_FEATURE_BYPASS_DISTANCE,
+            magnetic ? TUNING.measure.feature : TUNING.measure.featureFree,
           )
           const anchors = originalAnchors.map((anchor, index) =>
             index === witnessIndex ? nextAnchor : anchor,

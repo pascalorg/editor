@@ -64,7 +64,7 @@ export function PortEndChip({ node, port }: { node: AnyNode; port: string }) {
 export function PortLinkRows({ nodeId }: { nodeId: AnyNodeId | null }) {
   const i18n = usePascalI18n()
   const node = useScene((state) => (nodeId ? state.nodes[nodeId] : undefined))
-  if (!node || (portDistributionRole(node) ?? nodeRegistry.get(node.type)?.distributionRole) !== 'run') return null
+  if (!node || (portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole) !== 'run') return null
   return (
     <div className="space-y-2 border-t border-white/10 px-3 py-2">
       {(linkPorts(node) ?? []).map((port) => (

@@ -26,6 +26,7 @@ import {
   type WallNode,
   WindowNode,
 } from '../schema'
+import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
 import { getCurtainWallConfig } from '../schema/nodes/curtain-wall'
 import type { DoorType, WindowType } from '../schema/nodes/opening-types'
 import { isRailingWall, railingOpeningFields } from '../schema/nodes/railing-wall'
@@ -449,6 +450,31 @@ export function findWallChildOverlap(
   )
 }
 
+/**
+ * What a wall's child takes of it, as rectangles in the wall's own frame: its cutout or its body,
+ * then the band it carries over that on the face, if any. Null for what takes nothing.
+ */
+export function wallChildSpace(child: AnyNode): [WallRect, WallRect?] | null {
+  if (child.type === 'item') {
+    if (child.asset.attachTo !== 'wall' && child.asset.attachTo !== 'wall-side') return null
+    const [w, h] = getScaledDimensions(child)
+    const [x, bottom] = child.position
+    return [{ left: x - w / 2, right: x + w / 2, bottom, top: bottom + h }]
+  }
+  if (!isNativeWindow(child) && !isNativeDoor(child)) return null
+  const size = isNativeDoor(child) ? getDoorOpeningSize(child) : { ...child, leafOffsetX: 0 }
+  const centre = child.position[0] - size.leafOffsetX * openingHostFacing(child)
+  const bottom = child.position[1] - child.height / 2
+  const cutout = {
+    left: centre - size.width / 2,
+    right: centre + size.width / 2,
+    bottom,
+    top: bottom + size.height,
+  }
+  const band = wallOpeningFaceBand(child)
+  return band ? [cutout, band] : [cutout]
+}
+
 /** `findWallChildOverlap`, saying whether a face band (`faceBand`) is what collides, for a refusal. */
 export function findWallChildCollision(
   wallId: string,
@@ -476,37 +502,9 @@ export function findWallChildCollision(
     const child = nodes[childId]
     if (!child || child.metadata.isTransient) continue
 
-    let childLeft: number
-    let childRight: number
-    let childBottom: number
-    let childTop: number
-
-    if (child.type === 'item') {
-      const item = child as ItemNode
-      if (item.asset.attachTo !== 'wall' && item.asset.attachTo !== 'wall-side') continue
-      const [w, h] = getScaledDimensions(item)
-      childLeft = item.position[0] - w / 2
-      childRight = item.position[0] + w / 2
-      childBottom = item.position[1]
-      childTop = item.position[1] + h
-    } else if (child.type === 'window' || child.type === 'door') {
-      const size = child.type === 'door' ? getDoorOpeningSize(child) : { ...child, leafOffsetX: 0 }
-      const centerX = child.position[0] - size.leafOffsetX * openingHostFacing(child)
-      childLeft = centerX - size.width / 2
-      childRight = centerX + size.width / 2
-      childBottom = child.position[1] - child.height / 2
-      childTop = childBottom + size.height
-    } else {
-      continue
-    }
-
-    const taken: WallRect = {
-      left: childLeft,
-      right: childRight,
-      bottom: childBottom,
-      top: childTop,
-    }
-    const childBand = wallOpeningFaceBand(child)
+    const own = wallChildSpace(child)
+    if (!own) continue
+    const [taken, childBand] = own
     if (childBand && rects.some((rect) => rectsOverlap(rect, childBand)))
       return { node: child, operatorBox: { of: 'blocking', ...alongWall(childBand) } }
     if (rectsOverlap(cutout, taken)) return { node: child }
@@ -711,7 +709,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
     )
   const host = nodes[wallId]
   if (!host) refuse('wall_not_found', `Wall not found: ${wallId}.`, { wallId })
-  if (host.type !== 'wall')
+  if (!isNativeWall(host))
     refuse('not_a_wall', `Node ${wallId} is a ${host.type}, not a wall.`, {
       wallId,
       type: host.type,
@@ -1072,7 +1070,9 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
   }
 
   return {
-    node,
+    // A stored spatial owner can predate typed ids. Strictly parse the new
+    // opening and project the host's existing spatial reference afterwards.
+    node: { ...node, containedIn: (wall.containedIn ?? wall.parentId) as typeof node.containedIn },
     wallId,
     localX: node.position[0],
     t: along,

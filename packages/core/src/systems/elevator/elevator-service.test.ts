@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { type AnyNode, BuildingNode, ElevatorNode, LevelNode } from '../../schema'
 import { getLevelElevations } from '../../services/storey'
-import { resolveElevatorLevels } from './elevator-service'
+import useScene from '../../store/use-scene'
+import { resolveElevatorLevels, resolveElevatorServiceLevelIds } from './elevator-service'
 
 describe('resolveElevatorLevels', () => {
   test('matches offset-aware stacked level positions', () => {
@@ -98,5 +99,47 @@ test('the shaft cap clears a tall cab at every landing, including a thick shaft 
     expect(resolved.shaftTopY - elevator.shaftWallThickness).toBeGreaterThan(
       entry.baseY + elevator.cabHeight,
     )
+  }
+})
+
+test('a lift left open at the top goes up to the storey added over it, a chosen range stays', () => {
+  const scene = useScene.getState()
+  try {
+    const building = BuildingNode.parse({ id: 'building_open' })
+    const ground = LevelNode.parse({ id: 'level_open_0', parentId: building.id, level: 0 })
+    const lifts = [null, ground.id].map((toLevelId, index) =>
+      ElevatorNode.parse({
+        id: `elevator_open_${index}`,
+        parentId: building.id,
+        fromLevelId: ground.id,
+        toLevelId,
+      }),
+    )
+    useScene.setState({
+      nodes: Object.fromEntries(
+        [{ ...building, children: [ground.id] }, ground].map((node) => [node.id, node]),
+      ),
+      rootNodeIds: [building.id],
+      readOnly: false,
+    })
+    for (const lift of lifts) useScene.getState().createNode(lift, building.id)
+    const served = () =>
+      lifts.map(({ id }) => {
+        const { nodes } = useScene.getState()
+        const lift = nodes[id] as ElevatorNode
+        return [resolveElevatorServiceLevelIds(lift, nodes), lift.top?.target]
+      })
+    expect(served()).toEqual([
+      [[ground.id], ground.id],
+      [[ground.id], ground.id],
+    ])
+    const upper = LevelNode.parse({ id: 'level_open_1', level: 1 })
+    useScene.getState().createNode(upper, building.id)
+    expect(served()).toEqual([
+      [[ground.id, upper.id], upper.id],
+      [[ground.id], ground.id],
+    ])
+  } finally {
+    useScene.setState(scene)
   }
 })

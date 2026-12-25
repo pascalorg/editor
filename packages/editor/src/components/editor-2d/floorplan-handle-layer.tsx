@@ -13,7 +13,7 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { isTypingTarget, useViewer } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import { memo, type PointerEvent as ReactPointerEvent, useMemo, useState } from 'react'
 import { createEditorApi } from '../../lib/editor-api'
 import { clientToPlan } from '../../lib/floorplan/plan-coords'
@@ -25,12 +25,17 @@ import {
   startPlanHandleDrag,
 } from '../../lib/floorplan/plan-handle-drag'
 import { withGizmoHandles } from '../../lib/gizmo-handles'
-import { isHistoryShortcut } from '../../lib/history'
+import { gripPart, heldGrip, spaceGrips } from '../../lib/grip-spacing'
+import { doubleClickHandle } from '../../lib/handle-double-click'
+import { type HeldPress, holdPress, pressTravel } from '../../lib/held-press'
 import { movingNodeOf } from '../../lib/interaction/scope'
-import { deleteHandleListPoint } from '../../lib/polygon-point-handles'
+import { outlineOfHandles } from '../../lib/outline-refusal'
 import { runGesture } from '../../lib/run-gesture'
 import { sfxEmitter } from '../../lib/sfx-bus'
+import { swallowNextClick } from '../../lib/swallow-click'
 import useEditor from '../../store/use-editor'
+import { useHandleGroup } from '../../store/use-handle-group'
+import { useRefusedOutline } from '../../store/use-handle-readout'
 import useInteractionScope, {
   useEndpointReshape,
   useIsCurveReshape,
@@ -38,7 +43,7 @@ import useInteractionScope, {
 } from '../../store/use-interaction-scope'
 import { isViewVisible, VIEW_2D } from '../../store/view-layout'
 import { createAngleSweep, resolveAngleDelta } from '../editor/handles/descriptor-drag'
-import { swallowNextClick } from '../editor/handles/use-handle-drag'
+import { HandleReadoutPlan } from '../editor/handles/handle-readout'
 import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
 import { PortEndChip } from '../ui/panels/port-link-controls'
 import { useFloorplanRender } from './floorplan-render-context'
@@ -50,6 +55,7 @@ import {
   rotateArrowPaths,
 } from './renderers/floorplan-handle-glyphs'
 import { RotationAngleOverlay } from './renderers/floorplan-registry-layer'
+import { ADDED_DOT_RADIUS, PlanPoint, RefusedOutline } from './renderers/plan-point'
 
 type RotationOverlay = Parameters<typeof RotationAngleOverlay>[0]['overlay']
 
@@ -59,20 +65,22 @@ type RotationOverlay = Parameters<typeof RotationAngleOverlay>[0]['overlay']
  * descriptors here.
  */
 export function servesPlanHandles(node: AnyNode): boolean {
-  const affordances = nodeRegistry.get(node.type)?.floorplanAffordances
+  const affordances = nodeRegistry.forNode(node)?.floorplanAffordances
   return !affordances || Object.keys(affordances).length === 0
 }
 
 /**
- * The descriptors one selected node shows in plan, gizmo included. Latch
- * groups stay a 3D affordance; in a multi-selection the gizmo's move point
- * gives way to the group's body drag.
+ * The descriptors one selected node shows in plan, gizmo included. A group
+ * its inspector opened stands in for them, as in 3D; the groups a 3D cube
+ * opens stay there. In a multi-selection the gizmo's move point gives way to
+ * the group's body drag.
  */
 export function planHandleDescriptors(
   node: AnyNode,
   multiSelection: boolean,
+  openGroup: string | null = null,
 ): CanonicalHandleDescriptor[] {
-  const def = nodeRegistry.get(node.type)
+  const def = nodeRegistry.forNode(node)
   if (!def || !servesPlanHandles(node)) return []
   const scene = createSceneApi(useScene)
   const declared = def.handles
@@ -81,6 +89,7 @@ export function planHandleDescriptors(
       : (def.handles as CanonicalHandleDescriptor[])
     : []
   return withGizmoHandles(node, declared).filter((descriptor) => {
+    if (openGroup) return descriptor.kind === 'extent' && descriptor.latchGroup === openGroup
     if (descriptor.kind === 'action' && descriptor.group) return false
     if (descriptor.kind === 'extent' && descriptor.latchGroup) return false
     if (descriptor.kind === 'point' && descriptor.mover && multiSelection) return false
@@ -123,6 +132,16 @@ export const FloorplanHandleLayer = memo(function FloorplanHandleLayer() {
           onRotation={setRotation}
         />
       ))}
+      {render ? (
+        <HandleReadoutPlan
+          rotationDeg={render.sceneRotationDeg}
+          toPlan={(id, at) => {
+            const node = useScene.getState().nodes[id]
+            return node ? planPointOf(at, planHandleFrames(node, levelId).parent) : [at[0], at[2]]
+          }}
+          unitsPerPixel={render.unitsPerPixel}
+        />
+      ) : null}
       {rotation && render ? (
         <RotationAngleOverlay
           overlay={rotation}
@@ -133,6 +152,50 @@ export const FloorplanHandleLayer = memo(function FloorplanHandleLayer() {
     </g>
   )
 })
+
+type PlanGrip = {
+  descriptor: CanonicalHandleDescriptor
+  projection: ReturnType<typeof projectPlanHandle>
+}
+
+/** How far each grip gives way in the plan, so that every one can be taken by its middle. */
+export function spacePlanGrips(
+  handles: readonly PlanGrip[],
+  unitsPerPixel: number,
+): (readonly [number, number])[] {
+  const middle = [0, 1].map(
+    (axis) =>
+      handles.reduce((sum, { projection }) => sum + projection.position[axis]!, 0) / handles.length,
+  )
+  const order = handles
+    .map(({ descriptor, projection }, index) => {
+      const at = projection.position
+      const off = at.map((value, axis) => value - middle[axis]!)
+      const length = Math.hypot(off[0]!, off[1]!)
+      const { axis } = projection
+      const { role, rank } = gripPart(descriptor)
+      const way =
+        role === 'side'
+          ? axis
+          : axis
+            ? axis.map((value) => value * (axis[0]! * off[0]! + axis[1]! * off[1]! < 0 ? -1 : 1))
+            : length > 1e-6
+              ? off.map((value) => value / length)
+              : [0, 1]
+      const reach = role === 'add' ? ADDED_DOT_RADIUS : MOVE_DOT_RADIUS.base
+      return { index, at, rank, out: rank ? way : null, reach }
+    })
+    .sort((a, b) => a.rank - b.rank)
+  const shifts = spaceGrips(order, ([x, y]) => ({
+    x: x! / unitsPerPixel,
+    y: y! / unitsPerPixel,
+    scale: 1 / unitsPerPixel,
+  }))
+  const result: (readonly [number, number])[] = handles.map(() => [0, 0])
+  for (const [k, { index, out }] of order.entries())
+    if (out) result[index] = [out[0]! * shifts[k]!, out[1]! * shifts[k]!]
+  return result
+}
 
 function NodePlanHandles({
   nodeId,
@@ -151,28 +214,37 @@ function NodePlanHandles({
   const render = useFloorplanRender()
   const [hovered, setHovered] = useState<number | null>(null)
   const [active, setActive] = useState<number | null>(null)
+  const openGroup = useHandleGroup((s) => (s.active?.nodeId === nodeId ? s.active.group : null))
+  const refused = useRefusedOutline(nodeId)
   const node = useMemo(
-    () => (raw && override ? ({ ...raw, ...override } as AnyNode) : raw),
-    [raw, override],
+    () =>
+      raw && (override || refused) ? ({ ...raw, ...override, ...refused?.patch } as AnyNode) : raw,
+    [raw, override, refused],
   )
   // biome-ignore lint/correctness/useExhaustiveDependencies: a live transform moves the frames.
   const handles = useMemo(() => {
     if (!node) return []
     const scene = createSceneApi(useScene)
     const frames = planHandleFrames(node, levelId)
-    return planHandleDescriptors(node, multiSelection).flatMap((descriptor, index) => {
+    return planHandleDescriptors(node, multiSelection, openGroup).flatMap((descriptor, index) => {
       const projection = projectPlanHandle(descriptor, node, scene, frames.node)
       if (!projection.enabled) return []
       const pivot =
         descriptor.kind === 'angle' ? planAnglePivot(descriptor, node, scene, frames.node) : null
       return [{ descriptor, index, projection, pivot }]
     })
-  }, [node, levelId, multiSelection, transform])
+  }, [node, levelId, multiSelection, transform, openGroup])
+  const unitsPerPixel = render?.unitsPerPixel ?? 0
+  const [settled, setSettled] = useState<readonly (readonly [number, number])[]>([])
+  const spaced = useMemo(
+    () => (unitsPerPixel ? spacePlanGrips(handles, unitsPerPixel) : []),
+    [handles, unitsPerPixel],
+  )
   if (
     !node ||
     !render ||
     (handles.length === 0 &&
-      (portDistributionRole(node) ?? nodeRegistry.get(node.type)?.distributionRole) !== 'run')
+      (portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole) !== 'run')
   )
     return null
 
@@ -194,14 +266,11 @@ function NodePlanHandles({
       return
     }
     let done = false
+    let held: HeldPress | null = null
     const cleanup = () => {
       if (done) return
       done = true
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onCancel)
-      window.removeEventListener('keydown', onKey, true)
-      useViewer.getState().setInputDragging(false)
+      held?.end()
       setActive(null)
       onRotation(null)
     }
@@ -218,7 +287,10 @@ function NodePlanHandles({
       descriptor.kind === 'angle' && descriptor.shape === 'rotate' && pivot
         ? createAngleSweep(descriptor, Math.atan2(planPoint[1] - pivot[1], planPoint[0] - pivot[0]))
         : null
+    // A point that is added stays in the middle of its side until it is really pulled.
+    const pulled = gripPart(descriptor).role === 'add' ? pressTravel(event) : () => true
     const onMove = (moveEvent: PointerEvent) => {
+      if (!pulled(moveEvent)) return
       const point = clientToPlan(moveEvent.clientX, moveEvent.clientY)
       if (!point) return
       gesture.preview({ planPoint: point, modifiers: modifiersOf(moveEvent) })
@@ -246,31 +318,37 @@ function NodePlanHandles({
         )
       }
     }
-    const onUp = () => {
-      swallowNextClick()
-      sfxEmitter.emit('sfx:item-place')
-      gesture.commit()
-    }
-    const onCancel = () => gesture.cancel('cancel')
-    const onKey = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key !== 'Escape' && !isHistoryShortcut(keyEvent)) return
-      if (isTypingTarget(keyEvent.target)) return
-      keyEvent.preventDefault()
-      keyEvent.stopPropagation()
-      onCancel()
-    }
-    useViewer.getState().setInputDragging(true)
+    setSettled(spaced)
     setActive(index)
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onCancel)
-    window.addEventListener('keydown', onKey, true)
+    held = holdPress({
+      press: event,
+      view: VIEW_2D,
+      onMove,
+      onRelease: () => gesture.commit(),
+      onCancel: (reason) => gesture.cancel(reason),
+    })
   }
 
+  // In hand, the corners stay; what would only clutter the drag goes, as in 3D.
+  const held = active === null ? null : handles.findIndex(({ index }) => index === active)
+  const heldAt = heldGrip(
+    handles.map(({ descriptor }) => descriptor),
+    held,
+  )
   return (
     <g data-node-id={nodeId}>
+      {refused && (
+        <RefusedOutline
+          points={outlineOfHandles(
+            node,
+            handles.map(({ descriptor }) => descriptor),
+            createSceneApi(useScene),
+            refused.field,
+          ).map((point) => planPointOf(point, planHandleFrames(node, levelId).node))}
+        />
+      )}
       {!multiSelection &&
-        (portDistributionRole(node) ?? nodeRegistry.get(node.type)?.distributionRole) === 'run' &&
+        (portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole) === 'run' &&
         (linkPorts(node) ?? []).map((port) => {
           const [x, y] = planPointOf(port.position, planHandleFrames(node, levelId).parent)
           return (
@@ -284,22 +362,14 @@ function NodePlanHandles({
             </g>
           )
         })}
-      {handles.map(({ descriptor, index, projection, pivot }) => {
-        const highlight = hovered === index || active === index
+      {handles.map(({ descriptor, index, projection, pivot }, order) => {
+        const { role } = gripPart(descriptor)
+        const highlight = held === null ? hovered === index : heldAt === order
+        const adds = role === 'add'
+        const away = held !== null && !highlight && (adds || role === 'side')
         const common = {
           onDoubleClick: (event: { stopPropagation(): void }) => {
-            if (descriptor.kind !== 'point' || !descriptor.list) return
-            event.stopPropagation()
-            runGesture<void>(
-              {
-                begin() {},
-                preview: () => ({}),
-                cancel() {},
-                commit: () =>
-                  deleteHandleListPoint(node, descriptor.list!, createSceneApi(useScene)),
-              },
-              { kind: 'handle-delete-point' },
-            ).commit()
+            if (doubleClickHandle(node, descriptor)) event.stopPropagation()
           },
           onPointerDown: (event: ReactPointerEvent<SVGElement>) =>
             press(descriptor, index, pivot, event),
@@ -307,14 +377,20 @@ function NodePlanHandles({
           onPointerLeave: () => setHovered((current) => (current === index ? null : current)),
           onClick: (event: { stopPropagation(): void }) => event.stopPropagation(),
         }
-        const [x, y] = projection.position
-        if (descriptor.kind === 'extent' && projection.axis) {
+        const [dx, dy] = (active === null ? spaced : settled)[order] ?? [0, 0]
+        const x = projection.position[0] + dx
+        const y = projection.position[1] + dy
+        if (projection.axis && descriptor.kind !== 'angle') {
           const angle =
             Math.atan2(projection.axis[1], projection.axis[0]) +
-            (descriptor.direction === -1 ? Math.PI : 0)
+            (descriptor.kind === 'extent' && descriptor.direction === -1 ? Math.PI : 0)
           const d = moveArrowPath()
           return (
-            <g key={index} transform={`translate(${x} ${y}) rotate(${(angle * 180) / Math.PI})`}>
+            <g
+              key={index}
+              transform={`translate(${x} ${y}) rotate(${(angle * 180) / Math.PI})`}
+              visibility={away ? 'hidden' : undefined}
+            >
               <path
                 d={d}
                 fill={highlight ? PLAN_HANDLE_HOVER_FILL : PLAN_HANDLE_FILL}
@@ -324,7 +400,9 @@ function NodePlanHandles({
                 d={d}
                 fill="transparent"
                 pointerEvents="fill"
-                style={{ cursor: 'ew-resize' }}
+                style={{
+                  cursor: (descriptor.kind === 'action' && descriptor.cursor) || 'ew-resize',
+                }}
                 {...common}
               />
             </g>
@@ -389,26 +467,23 @@ function NodePlanHandles({
             </g>
           )
         }
-        // Points and actions: the plan move dot.
-        const palette = render.palette
-        const radius = highlight ? MOVE_DOT_RADIUS.hover : MOVE_DOT_RADIUS.base
+        // What moves freely over the plan: the dot.
         return (
-          <g key={index} {...common} style={{ cursor: 'move' }}>
-            <circle
-              cx={x}
-              cy={y}
-              fill={palette.endpointHandleFill}
-              fillOpacity={0.96}
-              r={radius}
-              stroke={highlight ? palette.endpointHandleHoverStroke : palette.endpointHandleStroke}
-              strokeWidth={highlight ? 0.03 : 0.005}
-            />
-            <circle
-              cx={x}
-              cy={y}
-              fill={palette.endpointHandleStroke}
-              pointerEvents="none"
-              r={MOVE_DOT_RADIUS.dot}
+          <g
+            key={index}
+            {...common}
+            style={{
+              cursor: descriptor.kind === 'point' && descriptor.axis ? 'ew-resize' : 'move',
+            }}
+            visibility={away ? 'hidden' : undefined}
+          >
+            <PlanPoint
+              adds={adds}
+              held={held !== null && heldAt === order}
+              highlight={highlight}
+              quiet={role === 'quiet'}
+              x={x}
+              y={y}
             />
           </g>
         )
@@ -427,7 +502,7 @@ function engage(
   node: AnyNode,
   event: ReactPointerEvent<SVGElement>,
 ) {
-  swallowNextClick()
+  swallowNextClick(event)
   if (descriptor.kind === 'action') {
     runGesture<void>(
       {
@@ -435,12 +510,12 @@ function engage(
         preview: () => ({}),
         cancel: () => {},
         commit: () =>
-          descriptor.onActivate?.(node as never, createSceneApi(useScene), createEditorApi()),
+          descriptor.onActivate?.(node as never, createSceneApi(useScene), createEditorApi(event)),
       },
       { kind: 'handle-action' },
     ).commit()
   } else {
-    createEditorApi().engageMoveDrag(node)
+    createEditorApi(event).engageMoveDrag(node)
   }
   if (!movingNodeOf(useInteractionScope.getState().scope)) return
   useEditor.getState().setMovingNodeOrigin('2d')

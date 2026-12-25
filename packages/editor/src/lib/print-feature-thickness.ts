@@ -2,6 +2,7 @@ import {
   type AnyNode,
   getRoofGlazing,
   getWallThickness,
+  hasNativeTrait,
   isGlazedRoofSegment,
 } from '@pascal-app/core'
 import {
@@ -31,9 +32,9 @@ const FEATURE_DIAGNOSTIC_CODES = new Set([
 function semanticThicknessMeters(node: AnyNode): number | null {
   switch (node.type) {
     case 'wall':
-      return getWallThickness(node)
+      return hasNativeTrait(node, 'joins') ? getWallThickness(node) : null
     case 'slab':
-      return node.thickness
+      return hasNativeTrait(node, 'polygon') ? node.thickness : null
     case 'roof-segment': {
       if (isGlazedRoofSegment(node)) {
         const glazing = getRoofGlazing(node)

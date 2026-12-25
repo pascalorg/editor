@@ -72,17 +72,17 @@ import { useKeyboard } from '../../hooks/use-keyboard'
 import { useSaveShortcut } from '../../hooks/use-save-shortcut'
 import { useSceneLoader } from '../../hooks/use-scene-loader'
 import { type HINT_KEY_NAMES, toolHintKey, toolHintKeyDescriptor } from '../../i18n/node-messages'
-import { useCeilingEditSessionOwner } from '../../lib/ceiling-edit-session'
 import { showsWholeBuilding, useEditorLevelDisplay } from '../../lib/editor-level-display'
 import { isSceneView } from '../../lib/editor-views'
 import { initFinishScriptRefresh } from '../../lib/geometry-script/finish-scripts'
-import { useGestureLifecycleOwner } from '../../lib/gesture-lifecycle'
+import { cancelGestures, useGestureLifecycleOwner } from '../../lib/gesture-lifecycle'
 import { shouldShowEditingControls } from '../../lib/interaction/overlay-policy'
 import {
   createLocalProjectPresentationPersistence,
   type LocalProjectPresentationPersistence,
 } from '../../lib/local-project-presentation-persistence'
 import { type ActivePaintMaterial, hasActivePaintMaterial } from '../../lib/material-paint'
+import { keepPageTextUnselected } from '../../lib/page-text-selection'
 import { usePaintIsolation } from '../../lib/paint-isolation'
 import { usePaintRegionHovering } from '../../lib/paint-region-hover'
 import { resetPaintMode, usePaintRegionMode } from '../../lib/paint-region-mode'
@@ -91,6 +91,7 @@ import {
   applySceneGraphToEditorChunked,
   loadSceneTextFromLocalStorage,
   type SceneGraph,
+  type SceneLoadOptions,
   writePersistedSelection,
 } from '../../lib/scene'
 import { disposeSFXBus, initSFXBus } from '../../lib/sfx-bus'
@@ -105,7 +106,6 @@ import useSessionGroups from '../../store/use-session-groups'
 import { paneOfView, VIEW_2D, VIEW_3D, type ViewPaneIndex } from '../../store/view-layout'
 import { FloorplanDimensionHitsGate } from '../editor-2d/renderers/floorplan-dimension-edit-overlay'
 import { PointAskLayer } from '../point-ask/point-ask-layer'
-import { CeilingSelectionAffordanceSystem } from '../systems/ceiling/ceiling-selection-affordance-system'
 import { CeilingSystem, CeilingTopsSync } from '../systems/ceiling/ceiling-system'
 import { RoofEditSystem } from '../systems/roof/roof-edit-system'
 import { SelectionAffordanceManager } from '../systems/selection-affordance-manager'
@@ -161,6 +161,7 @@ import { SelectionManager } from './selection-manager'
 import { SiteEdgeLabels } from './site-edge-labels'
 import { SlabHoleHighlights } from './slab-hole-highlights'
 import { SnapshotCaptureOverlay } from './snapshot-capture-overlay'
+import { SubTargetHighlight } from './sub-target-highlight'
 import { EditorThreeContextBridge } from './three-context-bridge'
 import { type SnapshotCameraData, ThumbnailGenerator } from './thumbnail-generator'
 import { VectorEdgeExtractor } from './vector-edge-extractor'
@@ -310,6 +311,7 @@ export interface EditorProps {
   // Persistence — defaults to localStorage when omitted
   guardAgainstSceneWipe?: boolean
   onLoad?: () => Promise<SceneGraph | string | null>
+  sceneLoadOptions?: SceneLoadOptions
   onSaveSerialized?: (
     scene: import('@pascal-app/core/document').SerializedScene,
     options?: { keepalive?: boolean },
@@ -707,7 +709,15 @@ function ViewerCanvasControlsHint({
   // A host teaching one gesture at a time narrows this to the one it is asking
   // for, and to nothing once it is done. Null — the default — is all of them.
   const focus = useCameraHintFocus((state) => state.actions)
-  const hints = focus === null ? all : all.filter((hint) => focus.includes(hint.action))
+  // What is selected has its action menu over it, which can stand right where the hint does.
+  const selected = useViewer((state) => state.selection.selectedIds.length > 0)
+  const room = useEditor((state) => state.room !== null)
+  const hints =
+    focus === null
+      ? selected || room
+        ? []
+        : all
+      : all.filter((hint) => focus.includes(hint.action))
 
   if (hints.length === 0) {
     return null
@@ -1025,6 +1035,7 @@ const ViewerSceneContent = memo(function ViewerSceneContent({
       {!noEditing && <GroupSelectionBox3D />}
       {!noEditing && <WallOpeningHighlights />}
       {!noEditing && <SlabHoleHighlights />}
+      {!noEditing && <SubTargetHighlight />}
       {!noEditing && <WallMoveSideHandles />}
       {!noEditing && <WallRegionHandles />}
       {!noEditing && <FenceTangentLines3D />}
@@ -1036,7 +1047,6 @@ const ViewerSceneContent = memo(function ViewerSceneContent({
       <ExportManager />
       {isFirstPersonMode ? <ViewerZoneSystem /> : <ZoneSystem />}
       <CeilingSystem />
-      <CeilingSelectionAffordanceSystem />
       {!noEditing && <SelectionAffordanceManager />}
       <RoofEditSystem />
       <StairEditSystem />
@@ -1316,6 +1326,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
 }) {
   const layout = useActiveViewLayout()
   const views = useEditorViews()
+  const editingUnit = useViewer((s) => !!s.focusedUnitId)
   const isPreviewMode = useEditor((s) => s.isPreviewMode)
   const isCaptureMode = useEditor((s) => s.isCaptureMode)
   const textures = useViewer((s) => s.textures)
@@ -1505,6 +1516,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 !paintIsolation && <BimLayers model={bimLayers} />}
               <SelectionPersistenceManager enabled={hasLoadedInitialScene && !showLoader} />
               <Viewer
+                zoneOverlays={!isCaptureMode && (isFirstPersonMode || editingUnit)}
                 defaultRender={EDITOR_DEFAULT_RENDER}
                 disablePostFx={disablePostFx}
                 hoverStyles={EDITOR_HOVER_STYLES}
@@ -1527,6 +1539,8 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 onTelemetry={onViewerTelemetry}
                 renderContext="editor"
                 renderMode={keepMotion ? 'continuous' : 'on-demand'}
+                // The build tools mount in this scene and place in plan too.
+                mountHidden
                 renderPaused={!show3d && !showLoader}
                 sceneReadyKey={sceneReadyKey}
                 immersive={immersive}
@@ -1713,6 +1727,7 @@ function EditorContent({
   floorplanSceneSlot,
   projectId,
   onLoad,
+  sceneLoadOptions: { storedGraph, onNode } = {},
   onSave,
   onSaveSerialized,
   onSaveShortcut,
@@ -1766,6 +1781,7 @@ function EditorContent({
   }, [presentationProjectId])
 
   useKeyboard({ isVersionPreviewMode, disabled: isFirstPersonMode || isStudioMode })
+  useEffect(() => keepPageTextUnselected(document), [])
   useGestureLifecycleOwner()
 
   useAutoFrame()
@@ -1822,7 +1838,6 @@ function EditorContent({
     const teardown = initializeEditorRuntime()
     return teardown
   }, [])
-  useCeilingEditSessionOwner()
 
   useEffect(() => {
     void useEditor.persist.rehydrate()
@@ -1881,6 +1896,7 @@ function EditorContent({
       setIsViewerSceneReady(false)
       setIsSceneLoading(true)
       setHasPublishedScene(false)
+      cancelGestures('cancel')
       useScene.getState().unloadScene()
       useViewer.getState().resetSelection()
       // Session groups are not scene-graph state — clear on every load/switch.
@@ -1890,8 +1906,11 @@ function EditorContent({
       try {
         const sceneGraph = onLoad ? await onLoad() : loadSceneTextFromLocalStorage()
         if (!cancelled && attempt === sceneLoadAttempt) {
-          await applySceneGraphToEditorChunked(sceneGraph, loadController.signal, () =>
-            setHasPublishedScene(true),
+          await applySceneGraphToEditorChunked(
+            sceneGraph,
+            loadController.signal,
+            () => setHasPublishedScene(true),
+            { storedGraph, onNode },
           )
           releaseLoadingLock()
           if (cancelled) return
@@ -1938,7 +1957,7 @@ function EditorContent({
       loadController.abort()
       releaseLoadingLock()
     }
-  }, [onLoad, beginSceneLoad, completeSceneLoad, sceneLoadAttempt])
+  }, [onLoad, storedGraph, onNode, beginSceneLoad, completeSceneLoad, sceneLoadAttempt])
 
   const retrySceneLoad = useCallback(() => {
     setSceneLoadAttempt((attempt) => attempt + 1)
@@ -1973,7 +1992,11 @@ function EditorContent({
   const isEditorSceneLoading =
     isSceneLoading || !hasLoadedInitialScene || loadedFrom === null || loadedFrom.onLoad !== onLoad
   const isSceneDataLoading = isLoading || isEditorSceneLoading
+  const canPresentScene =
+    hasPublishedScene || (isPreviewMode && previewStageMode === '2d' && !isSceneDataLoading)
   const { showLoader, sceneData } = useSceneLoader({
+    hasPublishedScene: canPresentScene,
+    onLoaderChange,
     isHostLoading: isLoading,
     isSceneDataLoading: isEditorSceneLoading,
     isViewerSceneReady,
@@ -1997,20 +2020,7 @@ function EditorContent({
     emitter.emit('camera-controls:fit-scene', bounds ? { bounds } : {})
   }, [showLoader, sceneReadyKey])
 
-  const visibleLoader =
-    showLoader &&
-    !hasPublishedScene &&
-    !(
-      isPreviewMode &&
-      previewStageMode === '2d' &&
-      !isLoading &&
-      !isSceneLoading &&
-      hasLoadedInitialScene
-    )
-
-  useEffect(() => {
-    onLoaderChange?.(visibleLoader)
-  }, [visibleLoader, onLoaderChange])
+  const visibleLoader = showLoader && !canPresentScene
 
   const firstPersonPreviousLevelRef = useRef(useViewer.getState().selection.levelId)
   const wasFirstPersonModeRef = useRef(isFirstPersonMode)
@@ -2061,6 +2071,7 @@ function EditorContent({
 
   const previewViewerContent = (
     <Viewer
+      zoneOverlays={false}
       defaultRender={EDITOR_DEFAULT_RENDER}
       disablePostFx={disablePostFx}
       hoverStyles={EDITOR_HOVER_STYLES}

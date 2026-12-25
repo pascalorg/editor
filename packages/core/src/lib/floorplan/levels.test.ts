@@ -1,7 +1,48 @@
 import { expect, test } from 'bun:test'
 import type { GeometryContext } from '../../registry/types'
-import { type AnyNode, LevelNode, WallNode } from '../../schema'
-import { prepareFloorplanLevel } from './levels'
+import { type AnyNode, BuildingNode, ElevatorNode, LevelNode, WallNode } from '../../schema'
+import { floorplanLevelNodes, prepareFloorplanLevel } from './levels'
+
+const building = BuildingNode.parse({ id: 'building_plan' })
+const levels = [0, 1, 2].map((level) =>
+  LevelNode.parse({ id: `level_plan_${level}`, parentId: building.id, level, height: 2.5 }),
+)
+const top = { target: 'level_plan_1', feature: 'top', offset: 0, value: 5 }
+
+test('the tree of a storey holds what crosses it from another storey, never what the building owns', () => {
+  const shaft = ElevatorNode.parse({
+    id: 'elevator_plan',
+    parentId: building.id,
+    fromLevelId: levels[0]!.id,
+    toLevelId: levels[1]!.id,
+    base: { target: levels[0]!.id, feature: 'elevation', offset: 0, value: 0 },
+    top,
+  })
+  const wall = WallNode.parse({
+    id: 'wall_plan',
+    parentId: levels[0]!.id,
+    start: [0, 0],
+    end: [4, 0],
+    height: 5,
+    top,
+  })
+  const nodes = Object.fromEntries(
+    [
+      { ...building, children: [...levels.map(({ id }) => id), shaft.id] },
+      { ...levels[0]!, children: [wall.id] },
+      levels[1]!,
+      levels[2]!,
+      shaft,
+      wall,
+    ].map((node) => [node.id, node]),
+  ) as Record<string, AnyNode>
+  const drawn = levels.map(({ id }) => floorplanLevelNodes(nodes, id).map((node) => node.id))
+  expect(drawn).toEqual([
+    [levels[0]!.id, wall.id],
+    [levels[1]!.id, wall.id],
+    [levels[2]!.id],
+  ] as never)
+})
 
 test('a detached floor plan does not enumerate the scene for each wall and refreshes between passes', () => {
   const walls = Array.from({ length: 40 }, (_, i) =>

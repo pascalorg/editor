@@ -20,6 +20,7 @@ import {
   openDetachedScene,
   type SceneSnapshot,
 } from '@pascal-app/core/runtime'
+import { normalizeScene } from '@pascal-app/core/scene-migrations'
 import {
   BaseNode,
   BlockNode,
@@ -64,9 +65,11 @@ const ASSET = {
   src: 'asset://test.glb',
 }
 
-const corpus = JSON.parse(
+const saved = JSON.parse(
   readFileSync(join(import.meta.dir, '__fixtures__/world-pose-corpus.json'), 'utf8'),
 ) as { rootNodeIds: string[]; nodes: Nodes }
+
+const corpus = normalizeScene(saved, { strict: true }).scene as typeof saved
 
 /** A record of `nodes`, each parent's `children` filled from the children's `parentId`. */
 function sceneOf(...nodes: AnyNode[]): Nodes {
@@ -197,6 +200,15 @@ describe('worldPose coverage', () => {
   })
 
   test('every corpus node has a finite, orthonormal, right-handed pose unless its kind has none', () => {
+    expect(Object.keys(corpus.nodes).sort()).toEqual(
+      [
+        ...Object.keys(saved.nodes),
+        'element-type_box-vent',
+        'element-type_ridge-vent',
+        'element-type_turbine-vent',
+        'element-type_eyebrow-vent',
+      ].sort(),
+    )
     const failures: string[] = []
     for (const node of Object.values(corpus.nodes)) {
       const pose = worldPose(node.id, corpus.nodes)
@@ -566,5 +578,30 @@ test('an element pose composes its host placement and surface chart, and a type 
     expect(worldPose(type.id, nodes)).toBeNull()
   } finally {
     runtime.dispose()
+  }
+})
+
+// The last bit of the trigonometry behind these differs between platforms: compare to the nanometre,
+// and leave out the hashes the geometry holds of its own unrounded numbers.
+const rounded = (key: string, value: unknown) => {
+  if (key === 'bufferHash' || key === 'geometryHash') return undefined
+  return typeof value === 'number' ? Math.round(value * 1e9) / 1e9 : value
+}
+
+test('vent geometry matches the four pre-activation meshes, materials and transforms', async () => {
+  const { createBuiltinGeometryBuilder } = await import('../geometry')
+  const geometry = createBuiltinGeometryBuilder(corpus.nodes)
+  for (const [id, expected] of Object.entries({
+    bvent_wp: '4620171538253118457',
+    'eyebrow-vent_wp': '16363025596379554048',
+    rvent_wp: '13993669336754744786',
+    tvent_wp: '3542690680094792577',
+  })) {
+    const node = corpus.nodes[id]!
+    expect(node).toMatchObject({
+      type: 'roof-vent',
+      shapeSource: { kind: 'native', recipeId: saved.nodes[id]!.type },
+    })
+    expect(Bun.hash(JSON.stringify(geometry(node), rounded)).toString(), id).toBe(expected)
   }
 })

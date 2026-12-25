@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { extractRooms } from '../../lib/room-graph'
 import { type AnyNode, DoorNode, LevelNode, WallNode } from '../../schema'
+import { initializeWallLayout } from '../../systems/wall/wall-authoring'
 import { planAttachedWallUpdates } from '../../systems/wall/wall-move'
-import { planAttachedWallChanges } from './attached-walls'
 import { setWallGeometry } from './set-wall-geometry'
 import { applyToScratch, structureChangeBatch } from './shared'
 
@@ -21,6 +21,7 @@ function house(): Record<string, AnyNode> {
     wall('left', [0, 6], [0, 0]),
     wall('part', [4, 0], [4, 6]),
   ]
+  initializeWallLayout(nodes)
   return Object.fromEntries(nodes.map((node) => [node.id, node]))
 }
 
@@ -75,17 +76,24 @@ describe('walls T-joined into a moving wall', () => {
     expect((after.door_part as DoorNode).position[0]).toBeCloseTo(2, 9)
   })
 
-  test('a wall whose door the stretch would leave off its end lets go', () => {
+  test('a wall whose door the stretch would leave off its end keeps the wall from moving', () => {
     const nodes = house()
     const door = DoorNode.parse({
       id: 'door_part',
       parentId: 'wall_part',
       wallId: 'wall_part',
-      position: [0.5, 1.05, 0],
+      position: [3, 1.05, 0],
     })
     nodes[door.id] = door
-    // Pushing the top wall down 1 m would put the door above the partition's start.
-    expect(planAttachedWallChanges(nodes, 'wall_top', [0, 0], [10, 0], [0, 1], [10, 1])).toEqual([])
+    nodes.wall_part = { ...nodes.wall_part, children: [door.id] } as AnyNode
+    // Pushing the top wall down 5.5 m would leave the partition shorter than its door.
+    const plan = setWallGeometry(nodes, {
+      wallId: 'wall_top',
+      start: [0, 5.5],
+      end: [10, 5.5],
+      mintId: (kind) => `${kind}_new`,
+    })
+    expect(plan.conflicts).toMatchObject([{ code: 'hosted-openings', nodeIds: [door.id] }])
   })
 })
 

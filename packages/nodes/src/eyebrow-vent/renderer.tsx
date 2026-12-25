@@ -27,8 +27,8 @@ import { buildPlainEyebrowVentGeometry, eyebrowVentMaterialSlots } from './plain
  */
 const EyebrowVentRenderer = ({ node: storeNode }: { node: EyebrowVentNode }) => {
   const ref = useRef<THREE.Group>(null!)
-  useRegistry(storeNode.id, 'eyebrow-vent', ref)
-  const handlers = useNodeEvents(storeNode, 'eyebrow-vent')
+  useRegistry(storeNode.id, 'roof-vent', ref)
+  const handlers = useNodeEvents(storeNode, 'roof-vent')
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)

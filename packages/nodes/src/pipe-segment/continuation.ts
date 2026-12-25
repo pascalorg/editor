@@ -14,6 +14,7 @@ import {
   planPipeElbowBranchPromotion,
   planPipeTeeCrossPromotion,
 } from '../shared/elbow-branch-continuation'
+import { isPortKind } from '../shared/linked-port'
 import { pipeCollar, pipeCollarOccupied } from './collar-connection'
 import { type PipeEndpoint, pipeEndpointPort } from './continuation-handle'
 import { PipeSegmentNode } from './schema'
@@ -62,7 +63,7 @@ export function resolvePipeContinuationSeed(
     const segmentIndex = continuation?.segmentIndex
     const point = continuation?.point
     if (
-      node?.type === 'pipe-segment' &&
+      isPortKind(node, 'pipe-segment') &&
       typeof segmentIndex === 'number' &&
       Array.isArray(point) &&
       point.length === 3
@@ -81,12 +82,12 @@ export function resolvePipeContinuationSeed(
   )
     return null
   const node = nodes[nodeId as AnyNodeId]
-  if (node?.type !== 'pipe-segment') return null
+  if (!isPortKind(node, 'pipe-segment')) return null
   const port = pipeEndpointPort(node, endpoint)
   if (!port) return null
   if (typeof continuation?.fittingId !== 'string') return { pipe: node, port, body: null }
   const fitting = nodes[continuation.fittingId as AnyNodeId]
-  if (fitting?.type !== 'pipe-fitting') return null
+  if (!isPortKind(fitting, 'pipe-fitting')) return null
   const fittingPort = findMatedScenePorts(port, nodes).find((mate) => mate.nodeId === fitting.id)
   if (!fittingPort) return null
   if (fitting.fittingType === 'end-cap') return { pipe: node, port, body: null }

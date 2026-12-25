@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 import { getRoofSegmentSurfaceY, type RoofSegmentNode, RoofType } from './roof-segment'
 import { WindowNode } from './window'
@@ -68,6 +69,8 @@ export const DormerNode = BaseNode.extend({
   roofSegmentId: z.string().optional(),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
 
   width: z.number().default(DORMER_DEFAULTS.WIDTH),
   depth: z.number().default(DORMER_DEFAULTS.DEPTH),

@@ -11,7 +11,7 @@ import useLiveTransforms from '../../store/use-live-transforms'
 import useScene from '../../store/use-scene'
 import { ensureSceneOpenings } from '../../utils/ensure-scene-openings'
 import { changedInputs, isStairOpeningInput } from '../document-reconcile'
-import { planOwnedFloorOpenings } from '../owned-floor-openings'
+import { planOwnedFloorOpenings, turnedOffOpening } from '../owned-floor-openings'
 import { reconcileOwnedFloorOpeningChanges } from '../reconcile-owned-floor-openings'
 import {
   createSurfaceOpeningPreviewController,
@@ -52,10 +52,16 @@ export function initializeStairOpeningSync() {
   const applyPreviewUpdates = (updates: ReturnType<typeof syncAutoStairOpenings>) =>
     writePreview(() => previewController.apply(updates))
 
-  const applyOpeningChanges = (skipExistingSurfaces = false, ownerIds?: ReadonlySet<string>) => {
+  const applyOpeningChanges = (
+    skipExistingSurfaces = false,
+    ownerIds?: ReadonlySet<string>,
+    previous?: Record<string, AnyNode>,
+  ) => {
     const changes = planOwnedFloorOpenings(useScene.document.retainedView().nodes, {
       skipExistingSurfaces,
       ownerIds,
+      previous,
+      source: 'stair',
     })
     if (!changes.length) return
     syncingAutoOpenings = true
@@ -95,6 +101,7 @@ export function initializeStairOpeningSync() {
     )
   }
 
+  const reshaped = new Set<string>()
   const runAutoSync = (preserveSlabs: boolean, before: Record<string, AnyNode>) => {
     if (preserveSlabs) {
       applyUpdates(ensureSceneOpenings(useScene.document.retainedView().nodes).updates)
@@ -106,10 +113,13 @@ export function initializeStairOpeningSync() {
     // reads those segment heights — so it must run against the post-rise
     // nodes.
     applyUpdates(syncStairRises(useScene.document.retainedView().nodes))
-    applyOpeningChanges(
-      false,
-      changedStairOpeningOwners(before, useScene.document.retainedView().nodes),
-    )
+    const owners = changedStairOpeningOwners(before, useScene.document.retainedView().nodes)
+    for (const id of reshaped) owners.add(id)
+    reshaped.clear()
+    applyOpeningChanges(false, owners, before)
+    // A formerly intermediate landing can become the destination. Re-read
+    // the cuts after the owner's old authored shapes have moved or healed.
+    if (owners.size) applyOpeningChanges(false, owners, before)
   }
 
   let disposed = false
@@ -121,17 +131,20 @@ export function initializeStairOpeningSync() {
   ) => {
     pendingBefore ??= before
     const generation = ++syncGeneration
-    // One microtask later so every other scene-store listener for the
-    // triggering transition (and, at mount, the editor's spatial-grid
-    // init) runs first — the spatial-grid sync in particular. The
-    // deck-attached rise elects the stair's floor-stack base elevation
-    // through the spatial grid; syncing before the grid listener would
-    // rescale flights against the pre-transition slab state.
-    queueSceneNormalization(() => {
+    // Edit-time work must see the updated spatial grid and join the original
+    // transaction. Only mount and hydration wait for the other systems to start.
+    const schedule = preserveSlabs ? queueSceneNormalization : useScene.afterEdit
+    schedule(() => {
       if (disposed || generation !== syncGeneration) return
       const previous = pendingBefore!
       pendingBefore = undefined
-      runAutoSync(preserveSlabs, previous)
+      if (preserveSlabs)
+        // What a loaded scene lacks is drawn, not saved: opening a scene is no edit.
+        useScene.transaction(() => useScene.document.settling(() => runAutoSync(true, previous)), {
+          origin: 'host',
+          history: 'ignore',
+        })
+      else runAutoSync(false, previous)
       refreshLivePreview()
     })
   }
@@ -149,9 +162,31 @@ export function initializeStairOpeningSync() {
       })
     )
       return
+    const disabled = new Set<string>()
+    for (const id of changedIds ?? []) {
+      const old = prevState.nodes[id],
+        next = state.nodes[id]
+      if (turnedOffOpening(old, next)) disabled.add(id)
+      if (
+        old &&
+        'surfaceId' in old &&
+        old.surfaceId &&
+        next &&
+        'ownerId' in next &&
+        next.ownerId &&
+        !('surfaceId' in next && next.surfaceId)
+      )
+        reshaped.add(next.ownerId)
+    }
+    // Disabling a cut deletes its authored outline. Join that deletion to
+    // the owner edit before history is captured, even on a same-tick undo.
+    if (disabled.size && state.hydrationId === prevState.hydrationId && !isHydrationNormalization())
+      applyOpeningChanges(false, disabled, prevState.nodes)
     scheduleAutoSync(
       isHydrationNormalization() || state.hydrationId !== prevState.hydrationId,
-      prevState.nodes,
+      // What the edit found, not what a derived write heard of first did: a deleted stair is only
+      // in the former, and its openings go by it.
+      useScene.nodesBeforeEdit(),
     )
   })
 

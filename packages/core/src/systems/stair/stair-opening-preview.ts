@@ -1,4 +1,6 @@
+import { editRecord } from '../../runtime/record-edits'
 import type { AnyNode, AnyNodeId, CeilingNode, SlabNode } from '../../schema'
+import { isNativeSlab, isNativeStair } from '../../schema/element-base-kinds'
 import useLiveNodeOverrides, { type LiveNodeOverrides } from '../../store/use-live-node-overrides'
 import type { LiveTransform } from '../../store/use-live-transforms'
 import useScene from '../../store/use-scene'
@@ -11,11 +13,11 @@ type SurfaceOpeningUpdate = {
 const SURFACE_OPENING_FIELDS = ['holes', 'holeMetadata'] as const
 
 function isSurface(node: AnyNode | undefined): node is SlabNode | CeilingNode {
-  return node?.type === 'slab' || node?.type === 'ceiling'
+  return isNativeSlab(node) || node?.type === 'ceiling'
 }
 
 function isStairOpeningInputNode(node: AnyNode | undefined) {
-  return node?.type === 'stair' || node?.type === 'stair-segment'
+  return isNativeStair(node) || node?.type === 'stair-segment'
 }
 
 function omitPreviewSurfaceFields(override: LiveNodeOverrides) {
@@ -33,7 +35,7 @@ export function hasLiveStairOpeningInputs(
   previewSurfaceIds: ReadonlySet<string>,
 ) {
   for (const nodeId of liveTransforms.keys()) {
-    if (nodes[nodeId]?.type === 'stair') return true
+    if (isNativeStair(nodes[nodeId])) return true
   }
 
   for (const [nodeId, override] of liveOverrides) {
@@ -50,7 +52,7 @@ export function getNodesWithLiveStairOpeningInputs(
   liveOverrides: ReadonlyMap<string, LiveNodeOverrides>,
   previewSurfaceIds: ReadonlySet<string>,
 ) {
-  const nextNodes: Record<string, AnyNode> = { ...nodes }
+  const nextNodes = editRecord(nodes)
 
   for (const [nodeId, override] of liveOverrides) {
     const node = nextNodes[nodeId]
@@ -63,7 +65,7 @@ export function getNodesWithLiveStairOpeningInputs(
 
   for (const [nodeId, transform] of liveTransforms) {
     const node = nextNodes[nodeId]
-    if (node?.type !== 'stair') continue
+    if (!isNativeStair(node)) continue
     nextNodes[nodeId] = {
       ...node,
       position: transform.position,

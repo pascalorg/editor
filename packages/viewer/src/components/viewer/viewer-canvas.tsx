@@ -38,6 +38,8 @@ import { VIEWER_WAKE_SOURCES, ViewerIsland } from './viewer-island'
 // The camera every viewer starts from; a constant, so R3F never rebuilds it on reconfigure.
 const DEFAULT_CAMERA = { position: [50, 50, 50] as [number, number, number], fov: 50 }
 const RESIZE_DEBOUNCE_MS = 100
+// How wide a canvas nobody has seen yet draws.
+const HIDDEN_WIDTH = 320
 
 type CanvasSize = { width: number; height: number; top: number; left: number }
 
@@ -55,6 +57,8 @@ export type ViewerCanvasProps = {
   renderMode: EngineRenderMode
   maxFps: number
   paused: boolean
+  /** Mount the scene even while the canvas is hidden from the start (`display: none`). */
+  mountHidden?: boolean
   /** An immersive session drives frames itself: the engine owns the renderer, not the loop. */
   externalLoop: boolean
   pendingWork: () => number
@@ -97,6 +101,12 @@ function measure(element: HTMLElement): CanvasSize {
 
 function sameSize(a: CanvasSize, b: CanvasSize) {
   return a.width === b.width && a.height === b.height && a.top === b.top && a.left === b.left
+}
+
+/** A small size in the window's shape, for a canvas mounted before it is ever shown. */
+function hiddenSize(): CanvasSize {
+  const height = Math.round((HIDDEN_WIDTH * window.innerHeight) / window.innerWidth)
+  return { width: HIDDEN_WIDTH, height: height || HIDDEN_WIDTH, top: 0, left: 0 }
 }
 
 /** The container's size and page offset, settled 100 ms after a resize or scroll. */
@@ -155,6 +165,7 @@ function ViewerCanvasHost({
   maxDpr: tierDpr,
   sharpen,
   maxFps,
+  mountHidden = false,
   onFrameError,
   onRendererFailed,
   onRendererReady,
@@ -171,8 +182,8 @@ function ViewerCanvasHost({
   const divRef = useRef<HTMLDivElement>(null)
   const canvasElement = useRef<HTMLCanvasElement | null>(null)
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
-  const size = useCanvasSize(container)
-  const maxDpr = sharpen ? inspectionDpr(tierDpr, size.width, size.height) : tierDpr
+  const measured = useCanvasSize(container)
+  const maxDpr = sharpen ? inspectionDpr(tierDpr, measured.width, measured.height) : tierDpr
 
   const engineRef = useRef<ViewerEngine | null>(null)
   const rootRef = useRef<ReconcilerRoot<HTMLCanvasElement> | null>(null)
@@ -266,7 +277,11 @@ function ViewerCanvasHost({
   useLayoutEffect(() => {
     const canvas = canvasElement.current
     const engine = readyEngine
-    if (!(engine && canvas && size.width > 0 && size.height > 0)) return
+    if (!(engine && canvas)) return
+    const shown = measured.width > 0 && measured.height > 0
+    if (!shown && !mountHidden) return
+    // Hidden, the scene keeps the size it was last seen at and still follows the host.
+    const size = shown ? measured : (lastSize.current ?? hiddenSize())
     if (!lastSize.current || !sameSize(lastSize.current, size)) {
       lastSize.current = size
       engine.resize(size.width, size.height, window.devicePixelRatio)

@@ -3,7 +3,7 @@ import type { AnyNode } from '../schema'
 import { isCeilingGeometry, isRoofGeometry, servesAsRoofLevel } from '../services/roof-level'
 import type { SceneNodes } from './types'
 
-export { orderedChildIds, queryNodes } from '../runtime/node-queries'
+export { orderedChildIds, queryBoundaries, queryNodes, queryWalls } from '../runtime/node-queries'
 
 export type LevelRole = 'occupied' | 'roof' | 'support'
 export type ContentCounts = {

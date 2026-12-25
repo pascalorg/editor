@@ -87,7 +87,19 @@ export type WallMaterialsResolver = (
   underpinning?: WallUnderpinningPalette,
 ) => WallMaterials
 
-const wallMaterialCache = new Map<string, WallMaterials>()
+// The alternate material is part of a compiled page's identity. A private cutaway
+// film per face would force a draw per face even with every wall fully opaque.
+type Film = {
+  key: string
+  invisible: Material
+  translucent: Material
+  deleteInvisible: Material
+  deleteTranslucent: Material
+  users: number
+}
+const films = new Map<string, Film>()
+type CachedPalette = WallMaterials & { films: Set<Film> }
+const wallMaterialCache = new Map<string, CachedPalette>()
 const structureMaterials = new Map<ExposedStructure, Material>()
 
 registerMaterialCacheCleanup(() => {
@@ -199,7 +211,10 @@ function resolveWallFaceMaterial(
   const assemblyRef = wallAssemblyFaceFinishRef(wallNode, face)
   const exposed = assemblyRef ? null : wallFaceExposedStructure(wallNode, face)
   if (exposed) return exposedStructureMaterial(exposed, shading)
-  return resolveWallSlotDefault(assemblyRef ?? finish.ref, shading)
+  return (
+    (assemblyRef ? resolveMaterialRef(assemblyRef, sceneMaterials, shading) : null) ??
+    resolveWallSlotDefault(finish.ref, shading)
+  )
 }
 
 // A region or room finish: its ref, else the face default (same dangling rule).
@@ -248,7 +263,7 @@ function wallFaceMaterialSignature(
     legacy: getWallSurfaceMaterialSignature(spec),
     preset: spec.materialPreset ? materialPresetRefSignature(spec.materialPreset) : null,
     // Changing the assembly's cladding must re-skin the face.
-    assemblyFinish: assemblyRef ? materialPresetRefSignature(assemblyRef) : null,
+    assemblyFinish: assemblyRef ? refMaterialSignature(assemblyRef, sceneMaterials) : null,
     // So must baring or covering its structure.
     structure: assemblyRef ? null : wallFaceExposedStructure(wallNode, face),
   })
@@ -280,7 +295,7 @@ function resolveWallFaceColor(
   const spec = getEffectiveWallFaceMaterial(wallNode, face)
   const assemblyRef = wallAssemblyFaceFinishRef(wallNode, face)
   if (assemblyRef && !(spec.materialPreset || spec.material)) {
-    return getMaterialPresetByRef(assemblyRef)?.mapProperties?.color ?? fallback
+    return resolveRefColor(assemblyRef, sceneMaterials, fallback)
   }
   const exposed = assemblyRef ? null : wallFaceExposedStructure(wallNode, face)
   if (exposed && !(spec.materialPreset || spec.material)) return STRUCTURE_COLORS[exposed]
@@ -439,6 +454,7 @@ function createTranslucentWallMaterial(color: string, shading: RenderShading): M
           depthWrite: false,
         })
 
+  material.userData.wallTranslucent = true
   return material
 }
 
@@ -449,24 +465,34 @@ function mapWallMaterialArray(
   return materials.map(iteratee) as WallMaterialArray
 }
 
-function disposeWallMaterials(entry: WallMaterials) {
-  const owned = new Set<Material>()
-  for (const group of [
-    entry.invisible,
-    entry.translucent,
-    entry.deleteVisible,
-    entry.deleteInvisible,
-    entry.deleteTranslucent,
-  ]) {
-    for (const material of group) {
-      owned.add(material)
+function wallFilm(color: string, shading: RenderShading): Film {
+  const key = `${shading}:${color}`
+  let film = films.get(key)
+  if (!film) {
+    const invisible = createInvisibleWallMaterial(color, shading)
+    const translucent = createTranslucentWallMaterial(color, shading)
+    film = {
+      key,
+      invisible,
+      translucent,
+      users: 0,
+      deleteInvisible: createHighlightedWallMaterial(invisible, 'delete'),
+      deleteTranslucent: createHighlightedWallMaterial(translucent, 'delete'),
     }
+    films.set(key, film)
   }
-  // Below-base underpinning reuses shared `visible` materials in `invisible`
-  // and `translucent`; never dispose a shared visible material on eviction.
-  const sharedVisible = new Set(entry.visible)
-  for (const material of owned) {
-    if (sharedVisible.has(material)) owned.delete(material)
+  return film
+}
+
+function disposeWallMaterials(entry: CachedPalette) {
+  const owned = new Set(entry.deleteVisible)
+  for (const film of entry.films) {
+    if (--film.users) continue
+    films.delete(film.key)
+    owned.add(film.invisible)
+    owned.add(film.translucent)
+    owned.add(film.deleteInvisible)
+    owned.add(film.deleteTranslucent)
   }
   for (const material of entry.ownedVisible ?? []) {
     owned.add(material)
@@ -631,15 +657,19 @@ export function getMaterialsForWall(
     ),
   ]
   const opaqueSet = new Set(underpinning?.opaqueIndices ?? [])
-  const baseInvisible: WallMaterialArray = paletteColors.map((color, index) =>
-    opaqueSet.has(index)
-      ? (baseVisible[index] ?? baseVisible[0]!)
-      : createInvisibleWallMaterial(color, variantShading),
+  const shared = new Set<Film>()
+  const variants = paletteColors.map((color, index) => {
+    if (opaqueSet.has(index)) return undefined
+    const film = wallFilm(color, variantShading)
+    shared.add(film)
+    return film
+  })
+  for (const film of shared) film.users++
+  const baseInvisible = variants.map(
+    (film, i) => film?.invisible ?? baseVisible[i] ?? baseVisible[0]!,
   )
-  const baseTranslucent: WallMaterialArray = paletteColors.map((color, index) =>
-    opaqueSet.has(index)
-      ? (baseVisible[index] ?? baseVisible[0]!)
-      : createTranslucentWallMaterial(color, variantShading),
+  const baseTranslucent = variants.map(
+    (film, i) => film?.translucent ?? baseVisible[i] ?? baseVisible[0]!,
   )
   const underpinningMaterials = underpinning
     ? underpinning.sources.map((src) => baseVisible[src] ?? baseVisible[0]!)
@@ -651,15 +681,11 @@ export function getMaterialsForWall(
   const baseDeleteVisible = mapWallMaterialArray(baseVisible, (material) =>
     createHighlightedWallMaterial(material, 'delete'),
   )
-  const baseDeleteInvisible = baseInvisible.map((material, index) =>
-    opaqueSet.has(index)
-      ? (baseDeleteVisible[index] ?? baseDeleteVisible[0]!)
-      : createHighlightedWallMaterial(material, 'delete'),
+  const baseDeleteInvisible = variants.map(
+    (film, i) => film?.deleteInvisible ?? baseDeleteVisible[i] ?? baseDeleteVisible[0]!,
   )
-  const baseDeleteTranslucent = baseTranslucent.map((material, index) =>
-    opaqueSet.has(index)
-      ? (baseDeleteVisible[index] ?? baseDeleteVisible[0]!)
-      : createHighlightedWallMaterial(material, 'delete'),
+  const baseDeleteTranslucent = variants.map(
+    (film, i) => film?.deleteTranslucent ?? baseDeleteVisible[i] ?? baseDeleteVisible[0]!,
   )
   const underpinningDeleteMaterials = underpinning
     ? underpinning.sources.map((src) => baseDeleteVisible[src] ?? baseDeleteVisible[0]!)
@@ -674,7 +700,8 @@ export function getMaterialsForWall(
     ...underpinningDeleteMaterials,
   ]
 
-  const result: WallMaterials = {
+  const result: CachedPalette = {
+    films: shared,
     visible,
     invisible,
     translucent,

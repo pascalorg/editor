@@ -5,6 +5,8 @@ import {
   nodeRegistry,
   planNodeDeletion,
   previewDefaultGutterRefresh,
+  settleRoofRelations,
+  settleStructuralRelations,
   validateNodeRelations,
   wouldCreateHierarchyCycle,
 } from '@pascal-app/core'
@@ -318,17 +320,19 @@ export function assertPatchKeepsIdentity(
       if (preset) throw new PatchRefusedError('invalid_update', index, patch.id, preset)
       const merged = { ...current, ...data } as AnyNode
       if (current.type === 'lawn') lawns.set(current.id, index)
-      const issuesAfter = schemaIssues(merged as Record<string, unknown>)
-      if (issuesAfter && issuesAfter.size > 0) {
-        const issuesBefore = schemaIssues(current as Record<string, unknown>) ?? new Set<string>()
-        const added = [...issuesAfter].filter((issue) => !issuesBefore.has(issue))
-        if (added.length > 0) {
-          throw new PatchRefusedError(
-            'invalid_update',
-            index,
-            patch.id,
-            `update of ${current.type} "${patch.id}" fails its schema: ${added.slice(0, 5).join('; ')}`,
-          )
+      const checkSchema = (candidate: AnyNode) => {
+        const issuesAfter = schemaIssues(candidate as Record<string, unknown>)
+        if (issuesAfter && issuesAfter.size > 0) {
+          const issuesBefore = schemaIssues(current as Record<string, unknown>) ?? new Set<string>()
+          const added = [...issuesAfter].filter((issue) => !issuesBefore.has(issue))
+          if (added.length > 0) {
+            throw new PatchRefusedError(
+              'invalid_update',
+              index,
+              patch.id,
+              `update of ${current.type} "${patch.id}" fails its schema: ${added.slice(0, 5).join('; ')}`,
+            )
+          }
         }
       }
       if ('parentId' in data && data.parentId !== current.parentId) {
@@ -357,8 +361,21 @@ export function assertPatchKeepsIdentity(
         put(merged)
         unsettleRoofRefresh(merged, index)
         try {
-          validateNodeRelations(before, scene().nodes, [patch.id as AnyNodeId])
+          const affected = new Set([patch.id as AnyNodeId])
+          for (const settle of [settleStructuralRelations, settleRoofRelations])
+            settle(
+              (id) => before[id],
+              at,
+              affected,
+              (id, fields) => {
+                put({ ...at(id), ...fields } as AnyNode)
+                affected.add(id as AnyNodeId)
+              },
+            )
+          validateNodeRelations(before, scene().nodes, affected)
+          checkSchema(at(patch.id)!)
         } catch (err) {
+          if (err instanceof PatchRefusedError) throw err
           throw new PatchRefusedError(
             'invalid_parent',
             index,
@@ -368,6 +385,7 @@ export function assertPatchKeepsIdentity(
         }
         return
       }
+      checkSchema(merged)
       put(merged)
       unsettleRoofRefresh(merged, index)
       return

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   calculateLevelMiters,
+  deriveWallLinks,
   getWallPlanFootprint,
   LevelNode,
   sceneRegistry,
@@ -11,7 +12,7 @@ import {
 } from '@pascal-app/core'
 import { planCornerWindow } from '@pascal-app/core/building'
 import * as THREE from 'three'
-import { generateExtrudedWall } from '../wall/wall-system'
+import { generateExtrudedWall } from '../wall/wall-geometry'
 import { cornerFrameStale, FUSED_CORNER_SIDE } from './corner-frame'
 import { buildWindowPreviewMesh } from './window-system'
 
@@ -50,6 +51,9 @@ function scene(degrees: number, post: 'none' | 'post', paired = true) {
   })
   // A wall's cutters are collected only once its mesh is registered, as the renderer has it.
   for (const wall of [a, b]) sceneRegistry.nodes.set(wall.id, new THREE.Mesh())
+  const links = deriveWallLinks([a, b])
+  a.links = links.get(a.id)!
+  b.links = links.get(b.id)!
   const level = LevelNode.parse({ id: LEVEL, children: [a.id, b.id] })
   const base: Record<string, AnyNode> = Object.fromEntries([level, a, b].map((n) => [n.id, n]))
   const { windows } = planCornerWindow(base, { corner: [0, 0], levelId: LEVEL, width: 1.2, post })
@@ -107,7 +111,19 @@ for (const degrees of [90, 135, 60])
         const { walls, windows } = scene(degrees, post)
         const miters = calculateLevelMiters(walls)
         for (const [i, wall] of walls.entries()) {
-          const geometry = generateExtrudedWall(wall, [windows[i]!], miters)
+          const geometry = generateExtrudedWall(
+            wall,
+            [windows[i]!],
+            miters,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            useScene.getState().nodes,
+          )
           const [x, , z] = cornerPoint(wall, walls)
           const midY = windows[i]!.position[1]
           expect(insideWall(wall, geometry, [x!, midY, z!])).toBe(false)

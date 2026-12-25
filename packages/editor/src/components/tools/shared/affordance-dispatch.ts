@@ -1,4 +1,4 @@
-import { nodeRegistry } from '@pascal-app/core'
+import { type AnyNode, nodeRegistry } from '@pascal-app/core'
 import { type ComponentType, lazy } from 'react'
 
 /**
@@ -29,10 +29,12 @@ export async function preloadRegistryAffordanceTools(kind: string): Promise<void
 }
 
 export function getRegistryAffordanceTool(
-  kind: string,
+  /** What is being drawn, or the node in hand: its own recipe decides its tools. */
+  kindOrNode: string | AnyNode,
   affordance: string,
 ): ComponentType<any> | null {
-  const def = nodeRegistry.get(kind)
+  const def =
+    typeof kindOrNode === 'string' ? nodeRegistry.get(kindOrNode) : nodeRegistry.forNode(kindOrNode)
   const loader = def?.affordanceTools?.[affordance]
   if (!loader) return null
   const cached = lazyToolCache.get(loader)

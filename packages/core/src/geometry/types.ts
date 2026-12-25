@@ -82,6 +82,7 @@ export interface PlainMeshPart {
   renderOrder?: number
   castShadow?: boolean
   receiveShadow?: boolean
+  pickable?: boolean
   occluder?: boolean
   side?: 'front' | 'back' | 'double'
 }

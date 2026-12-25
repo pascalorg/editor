@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import * as Core from '@pascal-app/core'
+import { downspoutLink } from '@pascal-app/core'
 import type { JsonValue, PlainGeometryResult } from '@pascal-app/core/geometry'
 import { ProceduralItemNode, shelfRecipe } from '@pascal-app/core/procedural-items'
 import { clearMaterialCache, getRoofSegmentBrushes } from '@pascal-app/viewer'
@@ -357,7 +358,7 @@ rows.push({
     }),
   same: [{ pipeMaterial: 'cast-iron', system: 'vent' }],
   differ: [
-    { diameter: 4 },
+    { diameter: 4 * 0.0254 },
     {
       path: [
         [0, 2, 0.5],
@@ -504,8 +505,7 @@ const gutter = Core.GutterNode.parse({
 const downspout = Core.DownspoutNode.parse({
   parentId: gutterSegment.id,
   roofSegmentId: gutterSegment.id,
-  gutterId: gutter.id,
-  outletId: 'out_1',
+  links: [downspoutLink(gutter.id, 'out_1')],
   length: 3.2,
 })
 gutterRoof.children = [gutterSegment.id]
@@ -1057,6 +1057,7 @@ const wallWindow = Core.WindowNode.parse({
   width: 1.2,
   height: 1.1,
 })
+Core.initializeWallLayout([wallA, wallB, wallDoor, wallWindow])
 wallA.children = [wallDoor.id, wallWindow.id]
 wallLevel.children = [wallA.id, wallB.id]
 const wallNodes = Object.fromEntries(
@@ -1135,10 +1136,19 @@ rows.push({
       node: { ...i.node, children: [cutout.id] },
       deps: { ...i.deps, [cutout.id]: cutout },
     }),
-    withDeps({
-      [soloLevel.id]: { ...soloLevel, children: [soloWall.id, neighbour.id] },
-      [neighbour.id]: neighbour,
-    }),
+    (i) => {
+      const host = { ...soloWall }
+      Core.initializeWallLayout([host, neighbour])
+      return {
+        ...i,
+        node: host,
+        deps: {
+          ...i.deps,
+          [soloLevel.id]: { ...soloLevel, children: [host.id, neighbour.id] },
+          [neighbour.id]: neighbour,
+        },
+      }
+    },
   ],
 })
 

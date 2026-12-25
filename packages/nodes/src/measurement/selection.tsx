@@ -5,7 +5,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   collectAlignmentAnchors,
-  emitter,
   MeasurementNode,
   type MeasurementPayload,
   type MeasurementPoint,
@@ -17,11 +16,12 @@ import {
 import {
   boundaryReshapeScope,
   EDITOR_LAYER,
+  type HeldPress,
+  holdPress,
   isAlignmentGuideActive,
   type MeasurementAxis,
   type MeasurementAxisGuide,
-  swallowNextClick,
-  useInteractionScope,
+  measurementVertexSnapAnchors,
 } from '@pascal-app/editor'
 import { MEASUREMENT_ACTIVE_COLOR, useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
@@ -46,11 +46,7 @@ import {
   replaceMeasurementAnchor,
 } from './edit'
 import { measurementDependencyIds, resolveMeasurementNode } from './resolve'
-import {
-  associateSurfaceHit,
-  createMeasurementSurfaceQuerySession,
-  measurementVertexSnapAnchors,
-} from './surface-query'
+import { associateSurfaceHit, createMeasurementSurfaceQuerySession } from './surface-query'
 
 const HANDLE_RADIUS_PX = 7
 const GUIDE_COLORS: Record<MeasurementAxis, string> = {
@@ -237,11 +233,11 @@ function MeasurementEditHandles({
   })
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
   const [axisGuide, setAxisGuide] = useState<MeasurementAxisGuide | null>(null)
-  const endDragRef = useRef<(commit: boolean) => void>(() => {})
+  const heldRef = useRef<HeldPress | null>(null)
 
   useEffect(
     () => () => {
-      endDragRef.current(false)
+      heldRef.current?.cancel('unmount')
       surfaceQuery.dispose()
       useLiveNodeOverrides.getState().clear(node.id)
       document.body.style.cursor = ''
@@ -270,14 +266,10 @@ function MeasurementEditHandles({
       const basePoints = measurementResolvedEditPoints(baseResolved.payload)
       if (!basePoints[index]) return
 
-      const previousInputDragging = useViewer.getState().inputDragging
       const previousCursor = document.body.style.cursor
       let latestPayload: MeasurementPayload | null = null
       let latestGuide: MeasurementAxisGuide | null = null
-      const pointerId = event.pointerId
       setActiveIndex(index)
-      useViewer.getState().setInputDragging(true)
-      useInteractionScope.getState().begin(boundaryReshapeScope(node.id))
       document.body.style.cursor = 'grabbing'
 
       const getProximityAnchors = () => {
@@ -292,9 +284,6 @@ function MeasurementEditHandles({
       }
 
       const onMove = (pointerEvent: PointerEvent) => {
-        if (pointerEvent.pointerId !== pointerId) return
-        pointerEvent.preventDefault()
-        pointerEvent.stopPropagation()
         const anchors = measurementVertexSnapAnchors(basePoints, index, polygon)
         // Measurement anchors always bind to real geometry — the construction
         // snapping-mode chip doesn't govern this analysis tool. Alt bypasses.
@@ -326,49 +315,24 @@ function MeasurementEditHandles({
       }
 
       const cleanup = (commit: boolean) => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-        window.removeEventListener('pointercancel', onCancel)
-        window.removeEventListener('blur', onBlur)
-        emitter.off('tool:cancel', onToolCancel)
         useLiveNodeOverrides.getState().clear(node.id)
-        useViewer.getState().setInputDragging(previousInputDragging)
-        useInteractionScope
-          .getState()
-          .endIf(
-            (scope) =>
-              scope.kind === 'reshaping' &&
-              scope.reshape === 'boundary' &&
-              scope.nodeId === node.id,
-          )
         document.body.style.cursor = previousCursor
         setActiveIndex(null)
         setAxisGuide(null)
         const payload = latestPayload
         latestPayload = null
         latestGuide = null
-        endDragRef.current = () => {}
         if (commit && payload) useScene.getState().updateNode(node.id, { measurement: payload })
       }
 
-      const onUp = (pointerEvent: PointerEvent) => {
-        if (pointerEvent.pointerId !== pointerId) return
-        pointerEvent.preventDefault()
-        swallowNextClick()
-        cleanup(true)
-      }
-      const onCancel = (pointerEvent: PointerEvent) => {
-        if (pointerEvent.pointerId === pointerId) cleanup(false)
-      }
-      const onBlur = () => cleanup(false)
-      const onToolCancel = () => cleanup(false)
-
-      endDragRef.current = cleanup
-      emitter.on('tool:cancel', onToolCancel)
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onCancel)
-      window.addEventListener('blur', onBlur)
+      heldRef.current = holdPress({
+        press: event,
+        kind: 'handle-drag',
+        scope: boundaryReshapeScope(node.id),
+        onMove,
+        onRelease: () => cleanup(true),
+        onCancel: () => cleanup(false),
+      })
     },
     [camera, gl.domElement, levelId, levelObject, node, polygon, surfaceQuery],
   )

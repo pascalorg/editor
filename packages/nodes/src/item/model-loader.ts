@@ -95,17 +95,45 @@ export class ItemGLTFLoader extends GLTFLoader {
   readonly retryDelaysMs: readonly number[]
   private resourceFailureVersion = 0
   private readonly resourceFailures = new Map<string, number>()
+  private readonly handlerFailures = new Map<string, number>()
 
   constructor(manager?: LoadingManager, retryDelaysMs = DEFAULT_RETRY_DELAYS_MS) {
     super(new LoadingManager())
     this.register(refuseDisallowedGltfUrls)
     this.register(preserveGltfUnlit)
+    // Only a handler that was made on this loader's own manager reports here, without its model.
     this.manager.onError = (url) => {
-      this.resourceFailures.set(url, ++this.resourceFailureVersion)
+      this.handlerFailures.set(url, ++this.resourceFailureVersion)
     }
     this.setMeshoptDecoder(MeshoptDecoder)
     this.hostManager = manager ?? DefaultLoadingManager
     this.retryDelaysMs = retryDelaysMs
+  }
+
+  /**
+   * This loader with a manager of its own, which knows the files that one attempt asked for.
+   * Everything else (decoders, plugins, three's caches) stays shared. Failures are kept together:
+   * three reports a file that two models wait for only to the first. A handler's failure counts
+   * for every load that is open at that moment.
+   */
+  private forAttempt() {
+    const asked = new Set<string>()
+    const since = this.resourceFailureVersion
+    const manager = new LoadingManager(undefined, undefined, (url) => {
+      this.resourceFailures.set(url, ++this.resourceFailureVersion)
+    })
+    manager.getHandler = this.manager.getHandler
+    manager.resolveURL = (url) => {
+      const resolved = this.manager.resolveURL(url)
+      asked.add(resolved)
+      return resolved
+    }
+    const loader: GLTFLoader = Object.create(this, { manager: { value: manager } })
+    const failures = () => [
+      ...[...asked].filter((url) => (this.resourceFailures.get(url) ?? 0) > since),
+      ...[...this.handlerFailures].flatMap(([url, version]) => (version > since ? [url] : [])),
+    ]
+    return { loader, failures }
   }
 
   override parse(
@@ -140,7 +168,6 @@ export class ItemGLTFLoader extends GLTFLoader {
     onError?: (error: unknown) => void,
   ): void {
     const generation = itemLoadGenerations.get(url) ?? 0
-    const resourceVersion = this.resourceFailureVersion
     let retryCount = 0
     let finished = false
 
@@ -159,7 +186,7 @@ export class ItemGLTFLoader extends GLTFLoader {
       end()
     }
 
-    const complete = (gltf: GLTF) => {
+    const complete = (gltf: GLTF, failures: string[] = []) => {
       if (finished) return
       if (wasCancelled()) {
         cancel()
@@ -168,11 +195,7 @@ export class ItemGLTFLoader extends GLTFLoader {
       finished = true
       try {
         // Keep the live model's existing fallback behavior; only make known
-        // missing resources observable to capture readiness. Concurrent loads
-        // on this manager are deliberately conservative.
-        const failures = [...this.resourceFailures]
-          .filter(([failedUrl, version]) => failedUrl !== url && version > resourceVersion)
-          .map(([failedUrl]) => failedUrl)
+        // missing resources observable to capture readiness.
         if (failures.length) gltf.userData[ITEM_RESOURCE_FAILURES_KEY] = failures
         onLoad(gltf)
       } finally {
@@ -205,7 +228,9 @@ export class ItemGLTFLoader extends GLTFLoader {
         return
       }
       try {
-        super.load(url, complete, onProgress, (error) => {
+        const { loader, failures } = this.forAttempt()
+        const loaded = (gltf: GLTF) => complete(gltf, failures())
+        super.load.call(loader, url, loaded, onProgress, (error) => {
           if (finished) return
           if (wasCancelled()) {
             cancel()

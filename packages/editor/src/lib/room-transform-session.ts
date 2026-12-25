@@ -6,21 +6,19 @@ import {
   type Point,
   rotateZone,
   type StructureNodes,
+  TUNING,
   transformZone,
   useScene,
   type ZoneTransformPlan,
 } from '@pascal-app/core'
-import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { Plane, Vector2, Vector3 } from 'three'
 import { create } from 'zustand'
 import { levelFrame } from '../components/editor/group-transform-shared'
-import { swallowNextClick } from '../components/editor/handles/use-handle-drag'
 import { getEditorThreeContext } from '../components/editor/three-context-bridge'
 import useEditor, { isGridSnapActive } from '../store/use-editor'
-import useInteractionScope from '../store/use-interaction-scope'
 import { clientToPlan } from './floorplan/plan-coords'
-import { beginGesture, type GestureHandle } from './gesture-lifecycle'
-import { isHistoryShortcut } from './history'
+import { type HeldPress, holdPress, turnKey } from './held-press'
+import { putAway } from './in-hand'
 import { mezzanineConflictMessage } from './mezzanine-messages'
 import { sfxEmitter } from './sfx-bus'
 
@@ -221,24 +219,17 @@ export function previewRoomTransform(translate: Point, angle: number, force?: bo
   })
 }
 
-let teardown: (() => void) | null = null
-let owner: GestureHandle | null = null
+let owner: HeldPress | null = null
 
-// Re-entrant safe: the session and its owner are gone before the listeners
-// and the scope are released, so nothing reacting to that release finds
-// anything to cancel.
+// Re-entrant safe: the session and its owner are gone before the scope is
+// released, so nothing reacting to that release finds anything to cancel.
 function end() {
-  const release = teardown
   const current = owner
-  teardown = null
   owner = null
   memo = null
   useRoomTransform.setState({ session: null })
-  try {
-    release?.()
-  } finally {
-    current?.end()
-  }
+  if (document.body.style.cursor === 'grabbing') document.body.style.cursor = ''
+  current?.end()
 }
 
 /** The pick-up in flight, for the gesture owner's lifecycle checks. */
@@ -286,18 +277,9 @@ export function commitRoomTransform(): boolean {
     return false
   }
   // Out of the lifecycle before the write, so its scene change cannot cancel it.
-  const current = owner
-  owner = null
-  const apply = () => {
-    try {
-      applyZoneTransformPlan(plan)
-      sfxEmitter.emit('sfx:item-place')
-    } finally {
-      end()
-    }
-  }
-  if (current) current.finish(apply)
-  else apply()
+  end()
+  applyZoneTransformPlan(plan)
+  sfxEmitter.emit('sfx:item-place')
   const zoneId = plan.zoneId
   if (useScene.getState().nodes[zoneId as AnyNodeId])
     useEditor.getState().selectRoom({ levelId: session.levelId, zoneId })
@@ -408,7 +390,7 @@ export function startRoomTransform(
   kind: RoomTransformKind,
   room: { zoneId: string; levelId: string; outline: Point[][]; walls: Point[][]; floorY: number },
 ): boolean {
-  if (useRoomTransform.getState().session) cancelRoomTransform()
+  putAway()
   if (!useScene.getState().nodes[room.zoneId as AnyNodeId] || !room.outline[0]?.length) return false
   const pivot = roomPivot(room.outline)
   useRoomTransform.setState({
@@ -427,29 +409,11 @@ export function startRoomTransform(
   })
   if (kind === 'duplicate') previewRoomTransform([0, 0], 0)
   sfxEmitter.emit('sfx:item-pick')
-  const handle = beginGesture({
-    kind: 'room-transform',
-    scope: {
-      kind: 'handle-drag',
-      nodeId: room.zoneId,
-      handle: ROOM_MOVE_DRAG_LABEL,
-    },
-    stale: () => !useScene.getState().nodes[room.zoneId as AnyNodeId],
-    onCancel: () => {
-      if (owner === handle) owner = null
-      end()
-    },
-  })
-  owner = handle
   document.body.style.cursor = 'grabbing'
 
   let anchor: Point | null = null
   let carriedAngle = 0
-  let frame = 0
-  let pending: PointerEvent | null = null
-  let pressed: number | null = null
-
-  const apply = (event: PointerEvent) => {
+  const onMove = (event: PointerEvent) => {
     const pointer = resolvePlanPoint(event, room.levelId, room.floorY)
     if (!pointer) return
     if (!anchor) {
@@ -458,112 +422,49 @@ export function startRoomTransform(
     }
     const next = roomTransformFromPointer(anchor, pointer, carriedAngle, {
       gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
-      free: event.altKey,
+      free: held.alt,
     })
     const current = useRoomTransform.getState().session
     if (
       current &&
-      current.force === event.altKey &&
+      current.force === held.alt &&
       current.angle === next.angle &&
       current.translate[0] === next.translate[0] &&
       current.translate[1] === next.translate[1]
     )
       return
     sfxEmitter.emit('sfx:grid-snap')
-    previewRoomTransform(next.translate, next.angle, event.altKey)
+    previewRoomTransform(next.translate, next.angle, held.alt)
   }
-  const flush = () => {
-    frame = 0
-    const event = pending
-    pending = null
-    if (event) apply(event)
-  }
-  const onMove = (event: PointerEvent) => {
-    pending = event
-    if (!frame) frame = requestAnimationFrame(flush) || 0
-  }
-  const onPointerDown = (event: PointerEvent) => {
-    if (event.button === 2) {
-      event.preventDefault()
-      event.stopPropagation()
-      cancelRoomTransform()
-      return
-    }
-    if (event.button !== 0 || !resolvePlanPoint(event, room.levelId, room.floorY)) return
-    event.preventDefault()
-    event.stopPropagation()
-    if (frame) cancelAnimationFrame(frame)
-    frame = 0
-    pending = null
-    apply(event)
-    pressed = event.pointerId
-  }
-  const onPointerUp = (event: PointerEvent) => {
-    if (pressed === null || event.pointerId !== pressed) return
-    pressed = null
-    event.preventDefault()
-    event.stopPropagation()
-    swallowNextClick()
-    useViewer.getState().setInputDragging(true)
-    setTimeout(() => useViewer.getState().setInputDragging(false), 0)
-    commitRoomTransform()
-  }
-  const label = ROOM_MOVE_DRAG_LABEL
-  const ownsScope = () => {
-    const scope = useInteractionScope.getState().scope
-    return scope.kind === 'handle-drag' && scope.handle === label && scope.nodeId === room.zoneId
-  }
-  // Alt re-asks the planner where the room stands: slide an opening or not.
-  const onAlt = (event: KeyboardEvent) => {
-    if (event.key !== 'Alt' || isTypingTarget(event.target) || !ownsScope()) return
-    const session = useRoomTransform.getState().session
-    const force = event.type === 'keydown'
-    if (session && session.force !== force)
-      previewRoomTransform(session.translate, session.angle, force)
-  }
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || isTypingTarget(event.target) || !ownsScope()) return
-    if (event.key === 'Alt') return onAlt(event)
-    const key = event.key.toLowerCase()
-    if (
-      (key === 'r' || key === 't') &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey
-    ) {
-      event.preventDefault()
-      event.stopPropagation()
-      carriedAngle += (key === 'r' ? 1 : -1) * (Math.PI / 4)
+  const held = holdPress({
+    kind: 'room-transform',
+    press: null,
+    scope: { kind: 'handle-drag', nodeId: room.zoneId, handle: ROOM_MOVE_DRAG_LABEL },
+    stale: () => !useScene.getState().nodes[room.zoneId as AnyNodeId],
+    everyFrame: true,
+    takes: (event) => !!resolvePlanPoint(event, room.levelId, room.floorY),
+    onMove,
+    onRelease: () => {
+      commitRoomTransform()
+      if (useRoomTransform.getState().session) return 'carry'
+    },
+    onCancel: end,
+    onKey: (event) => {
+      const turned = turnKey(event)
+      if (!turned) return false
+      carriedAngle += turned * TUNING.turn.key
       const session = useRoomTransform.getState().session
       if (session) previewRoomTransform(session.translate, carriedAngle)
       sfxEmitter.emit('sfx:item-rotate')
-      return
-    }
-    if (event.key !== 'Escape' && !isHistoryShortcut(event)) return
-    event.preventDefault()
-    event.stopPropagation()
-    cancelRoomTransform()
-  }
-  const onContextMenu = (event: Event) => {
-    event.preventDefault()
-    event.stopPropagation()
-  }
-  window.addEventListener('pointermove', onMove)
-  window.addEventListener('pointerdown', onPointerDown, true)
-  window.addEventListener('pointerup', onPointerUp, true)
-  window.addEventListener('keydown', onKeyDown, true)
-  window.addEventListener('keyup', onAlt, true)
-  window.addEventListener('contextmenu', onContextMenu, true)
-  teardown = () => {
-    if (frame) cancelAnimationFrame(frame)
-    window.removeEventListener('pointermove', onMove)
-    window.removeEventListener('pointerdown', onPointerDown, true)
-    window.removeEventListener('pointerup', onPointerUp, true)
-    window.removeEventListener('keydown', onKeyDown, true)
-    window.removeEventListener('keyup', onAlt, true)
-    window.removeEventListener('contextmenu', onContextMenu, true)
-    if (document.body.style.cursor === 'grabbing') document.body.style.cursor = ''
-  }
+      return true
+    },
+    // Alt re-asks the planner where the room stands: slide an opening or not.
+    onModifiers: () => {
+      const session = useRoomTransform.getState().session
+      if (session && session.force !== held.alt)
+        previewRoomTransform(session.translate, session.angle, held.alt)
+    },
+  })
+  owner = held
   return true
 }

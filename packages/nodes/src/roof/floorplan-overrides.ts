@@ -1,7 +1,8 @@
 import type { AnyNode, AnyNodeId, LiveTransformLike } from '@pascal-app/core'
+import { isNativeRoof } from '@pascal-app/core'
 
 const isRoofPart = (node: AnyNode | undefined) =>
-  node?.type === 'roof' || node?.type === 'roof-segment'
+  isNativeRoof(node) || node?.type === 'roof-segment'
 
 /**
  * A roof's plan is drawn by the roof node from its segments (`ctx.children`) and its level's
@@ -49,9 +50,9 @@ export function roofFloorplanAffectedIds(args: {
   const { node, nodes } = args
   const roof =
     node.type === 'roof-segment' && node.parentId ? nodes[node.parentId as AnyNodeId] : node
-  if (roof?.type !== 'roof') return []
+  if (!isNativeRoof(roof)) return []
   const level = roof.parentId ? nodes[roof.parentId as AnyNodeId] : undefined
   const onLevel = (level as { children?: AnyNodeId[] } | undefined)?.children ?? []
-  const roofs = onLevel.filter((id) => id !== roof.id && nodes[id]?.type === 'roof')
+  const roofs = onLevel.filter((id) => id !== roof.id && isNativeRoof(nodes[id]))
   return [roof.id as AnyNodeId, ...roofs]
 }

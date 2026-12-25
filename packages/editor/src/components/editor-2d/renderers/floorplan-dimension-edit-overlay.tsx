@@ -1,19 +1,22 @@
 'use client'
 
 import type { AnyNode, AnyNodeId } from '@pascal-app/core'
-import { useLocale, useScene } from '@pascal-app/core'
+import { TUNING, useLocale, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { FloorplanDimensionHitsProvider } from '@pascal-app/viewer/ui'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { editByHand } from '../../../lib/edit-consent'
 import {
   parseDimensionInput,
   planDimensionDrive,
   resolveDimensionDrive,
 } from '../../../lib/floorplan/dimension-drive'
 import { formatScheduleLength } from '../../../lib/floorplan/schedules'
+import { isIdle } from '../../../lib/interaction/scope'
 import { commitRoomPush } from '../../../lib/room-handle-drag'
 import useEditor from '../../../store/use-editor'
+import useInteractionScope from '../../../store/use-interaction-scope'
 
 /**
  * Click-to-type dimensions — WS3.
@@ -42,13 +45,16 @@ type EditGateEditorState = Pick<
 /**
  * Typing a dimension moves geometry, so it is only offered on an editable
  * scene in idle select mode — never in studio, sheets, preview, capture or
- * read-only (which is how version preview locks the graph).
+ * read-only (which is how version preview locks the graph). While something is drawn or moved,
+ * its own length lies under the pointer and must let the click through.
  */
 export function isDimensionEditAllowed(
   editor: EditGateEditorState,
   scene: { readOnly: boolean },
+  idle: boolean,
 ): boolean {
   return (
+    idle &&
     editor.workspaceMode === 'edit' &&
     editor.mode === 'select' &&
     !editor.isPreviewMode &&
@@ -60,7 +66,8 @@ export function isDimensionEditAllowed(
 
 export function useDimensionEditAllowed(): boolean {
   const readOnly = useScene((state) => state.readOnly)
-  return useEditor((state) => isDimensionEditAllowed(state, { readOnly }))
+  const idle = useInteractionScope((state) => isIdle(state.scope))
+  return useEditor((state) => isDimensionEditAllowed(state, { readOnly }, idle))
 }
 
 /** Plan dimension labels under the editor carry their typeable hit rects while typing is allowed. */
@@ -108,7 +115,6 @@ type EditTarget = {
 }
 
 const MIN_INPUT_WIDTH_PX = 76
-const CLICK_SLOP_PX = 4
 
 export function FloorplanDimensionEditOverlay(): React.ReactElement | null {
   const [target, setTarget] = useState<EditTarget | null>(null)
@@ -127,10 +133,20 @@ export function FloorplanDimensionEditOverlay(): React.ReactElement | null {
       if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
         return
       }
-      if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_SLOP_PX) {
+      if (
+        down &&
+        Math.hypot(event.clientX - down.x, event.clientY - down.y) > TUNING.press.dragPx
+      ) {
         return
       }
-      if (!isDimensionEditAllowed(useEditor.getState(), useScene.getState())) return
+      if (
+        !isDimensionEditAllowed(
+          useEditor.getState(),
+          useScene.getState(),
+          isIdle(useInteractionScope.getState().scope),
+        )
+      )
+        return
       const found = typeableDimensionAt(event.target, event.clientX, event.clientY)
       if (!found) return
       const { label, ownerNodeId } = found
@@ -194,13 +210,16 @@ export function FloorplanDimensionEditOverlay(): React.ReactElement | null {
       setError(`Cannot read "${draft.trim()}"`)
       return
     }
-    const outcome = commitDimensionValue({ target, nextLength, unit })
+    const close = () => {
+      setTarget(null)
+      setError(null)
+    }
+    const outcome = commitDimensionValue({ target, nextLength, unit, answered: close })
     if (!outcome.ok) {
       setError(outcome.reason)
       return
     }
-    setTarget(null)
-    setError(null)
+    close()
   }, [draft, locale, target, unit])
 
   if (!target) return null
@@ -258,6 +277,8 @@ export function commitDimensionValue(args: {
   target: Pick<EditTarget, 'ownerNodeId' | 'witnessStart' | 'witnessEnd' | 'value'>
   nextLength: number
   unit?: 'metric' | 'imperial'
+  /** A question about it was answered with its button: it is written. */
+  answered?: () => void
 }): CommitOutcome {
   const store = useScene.getState()
   const nodes = store.nodes as Readonly<Record<string, AnyNode>>
@@ -286,14 +307,13 @@ export function commitDimensionValue(args: {
     // walls follow through the junction planner, rooms and floors re-form —
     // one undo step, exactly as dragging its side arrow that far.
     const delta = args.nextLength - args.target.value
-    if (Math.abs(delta) < 1e-9) return { ok: true }
+    if (Math.abs(delta) < 1e-9) return editByHand([])
     return commitRoomPush(
       { wallId: resolution.target.wallId, t0: 0, t1: 1 },
       resolution.target.direction,
       delta,
+      args.answered,
     )
-      ? { ok: true }
-      : { ok: false, reason: "Can't move this wall there" }
   }
 
   const plan = planDimensionDrive({
@@ -303,16 +323,18 @@ export function commitDimensionValue(args: {
     nextLength: args.nextLength,
   })
   if (!plan) return { ok: false, reason: 'Value would collapse the geometry' }
-  if (plan.updates.length === 0) return { ok: true }
-
   const changes = plan.updates.map((update) => ({
     id: update.id,
     data: update.data as Partial<AnyNode>,
   }))
-  if (store.applyNodeChanges) store.applyNodeChanges({ update: changes })
-  else for (const change of changes) store.updateNode(change.id, change.data)
-  for (const change of changes) store.markDirty(change.id)
-  return { ok: true }
+  return editByHand(
+    changes,
+    () => {
+      store.updateNodes(changes)
+      for (const { id } of changes) store.markDirty(id)
+    },
+    args.answered,
+  )
 }
 
 function number(value: string | null): number | null {

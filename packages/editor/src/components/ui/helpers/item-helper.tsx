@@ -1,4 +1,4 @@
-import { usePascalI18n } from '@pascal-app/core'
+import { keyLabel, usePascalI18n } from '@pascal-app/core'
 import type { ContinuationContext } from '../../../lib/continuation'
 import type { HudTitle } from '../../../lib/hud-title'
 import type { SnapContext } from '../../../lib/snapping-mode'
@@ -35,7 +35,7 @@ export function ItemHelper({
       notice={notice}
       hints={[
         { keys: ['Left click'], label: i18n._({ id: 'editor.helpers.itemHelper.place', message: 'Place' }) },
-        { keys: ['R', 'T'], label: i18n._({ id: 'editor.helpers.itemHelper.rotate', message: 'Rotate' }) },
+        { keys: [keyLabel('turn'), keyLabel('turnBack')], label: i18n._({ id: 'editor.helpers.itemHelper.rotate', message: 'Rotate' }) },
         ...(showForce ? [{ keys: ['Alt'], label: i18n._({ id: 'editor.helpers.itemHelper.forcePlace', message: 'Force place' }) }] : []),
         { keys: [showEsc ? 'Esc' : 'Right click'], label: i18n._({ id: 'editor.helpers.itemHelper.cancel', message: 'Cancel' }) },
       ]}

@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   isCutterName,
+  isNativeWall,
   itemClipRegistry,
   sceneRegistry,
   useLiveNodeOverrides,
@@ -266,7 +267,7 @@ export function wallObjectRenderedObservations(
     )
       continue
     const host = item.parentId ? nodes[item.parentId] : undefined
-    if (host?.type !== 'wall' || host.visible === false || host.curveOffset) continue
+    if (!isNativeWall(host) || host.visible === false || host.curveOffset) continue
     if (
       overrides.get(item.id as AnyNodeId) ||
       overrides.get(host.id as AnyNodeId) ||

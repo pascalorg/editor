@@ -28,6 +28,9 @@ export interface SceneLoaderInput {
   hasLoadError: boolean
   /** Changes on every load start and completion, so each gets its own fallback. */
   loadKey: string | number
+  /** A progressive stage or a ready 2D preview can already be displayed. */
+  hasPublishedScene?: boolean
+  onLoaderChange?: (pending: boolean) => void
   viewerReadyTimeoutMs?: number
   dataLoadTimeoutMs?: number
 }
@@ -53,6 +56,8 @@ export function useSceneLoader({
   isViewerSceneReady,
   hasLoadError,
   loadKey,
+  hasPublishedScene,
+  onLoaderChange,
   viewerReadyTimeoutMs = SCENE_READY_FALLBACK_MS,
   dataLoadTimeoutMs = SCENE_DATA_FALLBACK_MS,
 }: SceneLoaderInput): SceneLoaderState {
@@ -100,5 +105,13 @@ export function useSceneLoader({
     [],
   )
 
-  return { showLoader: hasLoadError || (waiting && !timedOut), sceneData }
+  const showLoader = hasLoadError || (waiting && !timedOut)
+  // Hosts seed their save baseline and enable editing on completion. A visible
+  // first floor or a dismissed overlay can still be a partial document.
+  const pending = isDataLoading || hasLoadError || (showLoader && !hasPublishedScene)
+  useEffect(() => {
+    onLoaderChange?.(pending)
+  }, [pending, onLoaderChange])
+
+  return { showLoader, sceneData }
 }

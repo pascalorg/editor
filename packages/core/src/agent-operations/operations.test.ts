@@ -174,6 +174,8 @@ test('stair design targets stay informational in scene verification', () => {
   const flight = StairSegmentNode.parse({ height: 3, length: 3, stepCount: 10 })
   const stair = StairNode.parse({ parentId: level.id, totalRise: 3, children: [flight.id] })
   flight.parentId = stair.id
+  flight.containedIn = level.id
+  flight.partOf = { assemblyId: stair.id, partId: flight.id }
   level.children = [stair.id]
   const nodes = Object.fromEntries([level, stair, flight].map((node) => [node.id, node]))
   const verified = AGENT_OPERATIONS.verify_scene(nodes, {}, { activeLevelId: level.id }).result

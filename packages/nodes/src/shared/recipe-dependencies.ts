@@ -1,5 +1,5 @@
 import type { AnyNode, AnyNodeId, GeometryContext } from '@pascal-app/core'
-import { isElementNode } from '@pascal-app/core'
+import { isElementNode, isGeneralElement, isNativeWall } from '@pascal-app/core'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { hangerSceneNodes, planRunHangers } from './run-hanger-recipe'
 
@@ -20,7 +20,7 @@ export function resolveRecipeDependencies(
   node: AnyNode,
   ctx?: Partial<GeometryContext>,
 ): RecipeDependencies {
-  if (isElementNode(node)) {
+  if (isGeneralElement(node)) {
     const nodes: Record<string, JsonValue> = {}
     const addType = (id?: AnyNodeId) => {
       if (!id || nodes[id]) return
@@ -66,7 +66,7 @@ export function resolveRecipeDependencies(
     if (parent.type === 'level') {
       for (const id of parent.children) {
         const child = ctx?.resolve?.<AnyNode>(id as AnyNodeId)
-        if (child?.type === 'wall') add(child)
+        if (isNativeWall(child)) add(child)
       }
       break
     }

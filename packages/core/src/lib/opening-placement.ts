@@ -1,19 +1,10 @@
-import { evaluateSurface, surfaceFeatures } from '../intent/surfaces'
+import { evaluateSurface, openingHostCoordinates, surfaceFeatures } from '../intent/surface-charts'
 import type { Frame } from '../procedural-items/spatial'
 import { surfaceHostOf } from '../registry/surface-host'
 import type { AnyNode, DoorNode, WindowNode } from '../schema'
 
-/** Wall-like charts declared by the host kind. */
-export function openingHostFeatures(host: AnyNode): string[] {
-  return surfaceHostOf(host)?.opening?.features(host) ?? []
-}
-export function openingHostCoordinates(
-  host: AnyNode,
-  feature: string,
-  point: [number, number, number],
-): [number, number, number] {
-  return surfaceHostOf(host)?.opening?.coordinates?.(host, feature, point) ?? point
-}
+export { openingHostCoordinates, openingHostFeatures } from '../intent/surface-charts'
+
 /** Host-local surface frame (axes[1] = outward normal) for any opening host chart. */
 export function openingHostFrame(
   host: AnyNode,

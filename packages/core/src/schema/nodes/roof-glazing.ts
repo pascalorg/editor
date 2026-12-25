@@ -5,6 +5,7 @@ import {
   getActiveRoofHeight,
   getRoofSegmentVisibleTopBounds,
   getSegmentSlopeFrame,
+  hasSegmentMaterialOverride,
   normalizeRoofSegmentTrim,
   type RoofSegmentNode,
 } from './roof-segment'
@@ -34,6 +35,10 @@ export function isIndependentRoofSegment(
     (node.roofType === 'shed' && !!node.fittedSurface)
   )
 }
+
+/** Whether a segment draws as a mesh of its own, out of its roof's shell: painted, glazed or a barrel. */
+export const drawsApartFromRoof = (node: RoofSegmentNode): boolean =>
+  hasSegmentMaterialOverride(node) || isIndependentRoofSegment(node)
 
 export function getRoofGlazing(node: { glazing?: RoofGlazing }): RoofGlazing {
   return node.glazing ?? DEFAULT_ROOF_GLAZING

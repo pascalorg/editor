@@ -12,7 +12,11 @@ export type FloorplanModeNotice = {
   id: number
   kind: 'info' | 'switch-to-expert'
   message: string
+  answer?: NoticeAnswer
 }
+
+/** A button that says yes to a notice, which stays up for it. */
+export type NoticeAnswer = { label: string; run: () => void }
 
 type FloorplanModeState = {
   mode: FloorplanMode
@@ -20,11 +24,15 @@ type FloorplanModeState = {
   modesByProject: Record<string, FloorplanMode>
   hasShownDefaultReassurance: boolean
   notice: FloorplanModeNotice | null
+  /** The last notice that has been on screen. */
+  drawnNotice: number | null
   dismissNotice: () => void
   setMode: (mode: FloorplanMode) => void
   setProjectId: (projectId: string | null) => void
   showExpertModeNotice: (toolLabel: string) => void
-  showNotice: (message: string) => void
+  showNotice: (message: string, answer?: NoticeAnswer) => void
+  /** Keeps the notice up, for as long again unless it waits for an answer. */
+  renewNotice: (answer?: NoticeAnswer) => void
 }
 
 let nextNoticeId = 0
@@ -37,6 +45,7 @@ const useFloorplanMode = create<FloorplanModeState>()(
       modesByProject: {},
       hasShownDefaultReassurance: false,
       notice: null,
+      drawnNotice: null,
       dismissNotice: () => set({ notice: null }),
       setMode: (mode) =>
         set((state) => {
@@ -74,14 +83,16 @@ const useFloorplanMode = create<FloorplanModeState>()(
             message: `${toolLabel} is available in Expert mode.`,
           },
         }),
-      showNotice: (message) =>
+      showNotice: (message, answer) =>
         set({
           notice: {
             id: ++nextNoticeId,
             kind: 'info',
             message,
+            answer,
           },
         }),
+      renewNotice: (answer) => set(({ notice }) => ({ notice: notice && { ...notice, answer } })),
     }),
     {
       name: 'pascal-floorplan-mode-by-project',

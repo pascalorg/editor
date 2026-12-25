@@ -13,6 +13,7 @@ import {
   getSceneHistoryPauseDepth,
   getSurfaceProvider,
   isElementNode,
+  isGeneralElement,
   nodeRegistry,
   resolveSurfacePlacement,
   runSceneHistoryDraftWrite,
@@ -78,6 +79,9 @@ function peerReferenceUpdates(
     const data = Object.fromEntries(
       Object.entries(remapped).filter(
         ([key, value]) =>
+          // Who stands under whom is written with the copy itself: the storey it is contained in
+          // still lists the draft, which was a child of it until it was put on a wall.
+          key !== 'children' &&
           JSON.stringify(value) !== JSON.stringify((peer as Record<string, unknown>)[key]),
       ),
     )
@@ -100,7 +104,7 @@ export function copyCreateOps(cloned: CloneNodesIntoResult, parentId: AnyNodeId 
 }
 
 function duplicableConfigFor(node: AnyNode): DuplicableConfig | null {
-  const duplicable = nodeRegistry.get(node.type)?.capabilities?.duplicable
+  const duplicable = nodeRegistry.forNode(node)?.capabilities?.duplicable
   return duplicable && typeof duplicable === 'object' ? duplicable : null
 }
 
@@ -120,15 +124,18 @@ export function duplicatesAsFreshSubtree(node: AnyNode): boolean {
  * receive fresh descendant IDs; every other kind duplicates only its root.
  */
 export function prepareFreshPlacementRootDuplicate(node: AnyNode): AnyNode {
-  const duplicate = structuredClone(node) as unknown as Record<string, unknown> & {
+  const duplicate = cloneNodesInto(
+    [node],
+    { rootId: node.id },
+    (id) => useScene.getState().nodes[id],
+  ).nodes[0] as unknown as Record<string, unknown> & {
     id?: AnyNodeId
     children?: unknown
     metadata?: unknown
   }
-  delete duplicate.id
-  // A copy of one side of a corner window is a plain window: its partner stays with the original.
-  delete duplicate.corner
-  if (Array.isArray(duplicate.children)) duplicate.children = []
+  // Assembly part keys refer to the allocated identity. Other draft
+  // tools still allocate their final identity when placement starts.
+  if (!duplicate.partOf) delete duplicate.id
   duplicate.metadata = {
     ...getPlacementMetadataRecord(stripPlacementMetadataFlags(duplicate.metadata)),
     isNew: true,
@@ -177,7 +184,7 @@ export function createFreshPlacementSubtree(
       : parentIdOf(root)
   const cloned = cloneNodesInto(
     [
-      isElementNode(subtree.root) && isElementNode(root)
+      isGeneralElement(subtree.root) && isGeneralElement(root)
         ? { ...root, position: subtree.root.position }
         : root,
       ...descendants,
@@ -233,7 +240,7 @@ function namedSurfaceRejection(
     },
     false,
   )
-  const capabilities = nodeRegistry.get(root.type)?.capabilities
+  const capabilities = nodeRegistry.forNode(root)?.capabilities
   const evaluated = isProceduralItem(root) ? evaluateRecipe(root.recipe, root.parameters) : null
   const bounds =
     capabilities?.dragBounds?.(root, scene.nodes()) ??
@@ -308,7 +315,14 @@ export function commitFreshPlacementSubtree(
   const subtree = collectSubtree(scene.nodes, rootId)
   if (!subtree || scene.readOnly) return null
 
-  const root = cleanPlacementMetadata({ ...subtree.root, ...rootPatch } as AnyNode)
+  let root = cleanPlacementMetadata({ ...subtree.root, ...rootPatch } as AnyNode)
+  // Set down on another host, the copy is that one's: its kind reads the link from its new place.
+  if (
+    isElementNode(root) &&
+    root.parentId !== subtree.root.parentId &&
+    root.hostedBy?.hostId === subtree.root.parentId
+  )
+    root = nodeRegistry.forNode(root)!.schema.parse({ ...root, hostedBy: undefined }) as AnyNode
   const surfaceId =
     !('surfaceBinding' in root && root.surfaceBinding) && root.parentId === subtree.root.parentId
       ? surfaceAttachmentId(subtree.root)
@@ -324,13 +338,19 @@ export function commitFreshPlacementSubtree(
   const parentId = parentIdOf(root)
   const cloned = cloneNodesInto(
     [
-      isElementNode(subtree.root) && isElementNode(root)
+      isGeneralElement(subtree.root) && isGeneralElement(root)
         ? { ...root, position: subtree.root.position }
         : root,
       ...descendants,
     ],
-    { rootId, parentId, position: 'position' in root ? root.position : undefined },
-    (id) => scene.nodes[id],
+    {
+      rootId,
+      parentId,
+      replaceDraft: true,
+      position: 'position' in root ? root.position : undefined,
+    },
+    // With what the same step has already added, such as the storey it goes to.
+    (id) => (transaction ? transaction.get(id) : scene.nodes[id]),
   )
   cloned.nodes = cloned.nodes.map((node) =>
     remapNodeReferences(
@@ -342,6 +362,7 @@ export function commitFreshPlacementSubtree(
           } as AnyNode)
         : node,
       cloned.idMap,
+      false,
     ),
   )
   // The drafts' memberships, read before they are deleted.

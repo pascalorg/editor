@@ -3,6 +3,7 @@ import type { FinishScriptInputs } from '../lib/finish-script'
 import { floorScriptInputs, slabSurfaceScriptInputs } from '../lib/floor-script'
 import { type WallFaceScriptExtent, wallFaceScriptInputs } from '../lib/wall-face-script'
 import type { CompiledGeometryScript, WallNode, ZoneNode } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import type { WallFace } from '../schema/nodes/wall'
 import { applySceneChanges } from './apply-changes'
 import { roomWallFaces } from './room-faces'
@@ -113,7 +114,7 @@ export function planFinishScript(nodes: SceneNodes, input: SetFinishScriptInput)
     return roomWallsPlan(nodes, target as ZoneNode, input)
   }
 
-  if (target.type === 'wall') {
+  if (isNativeWall(target)) {
     if (!input.face)
       refuse('face_required', `${name} is a wall: say which face, a or b.`, { target: target.id })
     if (input.remove) return { kind: 'wall-face', name, builds: [], removals: [], skipped: [] }
@@ -136,7 +137,7 @@ export function planFinishScript(nodes: SceneNodes, input: SetFinishScriptInput)
     }
   }
 
-  if (target.type === 'slab') {
+  if (isNativeSlab(target)) {
     if (input.toHeight !== undefined)
       refuse('invalid_height', 'toHeight is for wall finishes: nothing was changed.')
     if (input.remove) return { kind: 'slab', name, builds: [], removals: [], skipped: [] }

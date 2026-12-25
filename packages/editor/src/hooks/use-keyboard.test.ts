@@ -13,6 +13,7 @@ import {
   registerNode,
   useInteractive,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
 import { useSidebarStore } from '../components/ui/primitives/sidebar'
 import { runRedo, runUndo } from '../lib/history'
@@ -246,6 +247,25 @@ describe('history shortcuts during block editing', () => {
   })
 })
 
+describe('history while a brush is armed', () => {
+  for (const mode of ['terrain-sculpt', 'material-paint'] as const)
+    test(`${mode}: the first undo after a stroke takes it back and keeps the brush`, () => {
+      const wall = WallNode.parse({ start: [0, 0], end: [3, 0] })
+      useScene.getState().setScene({ [wall.id]: wall }, [wall.id])
+      clearSceneHistory()
+      useScene.getState().updateNode(wall.id, { height: 3 })
+      useEditor.getState().setMode(mode)
+      expect(useInteractionScope.getState().scope.kind).not.toBe('idle')
+      try {
+        expect(runHistoryShortcut('undo')).toBe(true)
+        expect((useScene.getState().nodes[wall.id] as WallNode).height).toBe(wall.height)
+        expect(useEditor.getState().mode).toBe(mode)
+      } finally {
+        useEditor.getState().setMode('select')
+      }
+    })
+})
+
 describe('history while drawing distribution runs', () => {
   let restoreRegistry = () => {}
 
@@ -255,7 +275,8 @@ describe('history while drawing distribution runs', () => {
     for (const kind of ['duct-segment', 'pipe-segment']) {
       nodeRegistry._register({
         kind,
-        schemaVersion: 1,
+        schemaVersion: 4,
+        elementBase: true,
         drafting: { cancelOnHistoryJump: true },
       } as never)
     }

@@ -10,6 +10,7 @@ import {
   type StairSegmentNode,
   type StairSlotId,
 } from '@pascal-app/core'
+import { isNativeStair } from '@pascal-app/core/schema'
 import type { Mesh, Object3D } from 'three'
 import {
   buildSlotPreviewMaterial,
@@ -67,7 +68,7 @@ function previewStairSlot(args: PaintPreviewArgs): (() => void) | null {
       const segmentId = userData.segmentIds?.[index]
       const segment = segmentId ? nodes[segmentId as AnyNodeId] : undefined
       if (
-        args.node.type === 'stair' &&
+        isNativeStair(args.node) &&
         segment?.type === 'stair-segment' &&
         (slotLook(segment, role, args.materials ?? {}) ||
           segment.material !== undefined ||
@@ -103,7 +104,7 @@ function legacyEffective(node: AnyNode, role: string) {
       ? { material: node.material, materialPreset: node.materialPreset }
       : null
   }
-  if (node.type !== 'stair') return null
+  if (!isNativeStair(node)) return null
   const spec = getEffectiveStairSurfaceMaterial(
     node,
     role === 'treads' ? 'tread' : role === 'body' ? 'side' : 'railing',
@@ -122,7 +123,7 @@ function segmentFallbackLook(
   const own = legacyEffective(segment, role)
   if (own) return own
   const parent = segment.parentId ? nodes[segment.parentId as AnyNodeId] : undefined
-  return parent?.type === 'stair'
+  return isNativeStair(parent)
     ? (slotLook(parent, role, materials) ??
         legacyEffective(parent, role) ??
         declaredSlotLook(parent, role))

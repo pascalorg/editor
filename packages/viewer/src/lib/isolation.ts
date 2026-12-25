@@ -17,8 +17,22 @@ let isolatedIds: ReadonlyArray<AnyNodeId> | null = null
 let exactMembership = false
 let heldObjects = new Set<Object3D>()
 let liveScene: Object3D | undefined
-let observedRevision = -1,
-  registryRevision = -1
+let lastLayout = -1
+let lastRegistry = -1
+let lastDocument: object | undefined
+// Snapshot scenes may have no layer pass to report nested insertions.
+const watched = new Set<Object3D>()
+let lastObserved = false
+function invalidateLayout() {
+  lastLayout = -1
+}
+function stopWatching() {
+  for (const object of watched) {
+    object.removeEventListener('childadded', invalidateLayout)
+    object.removeEventListener('childremoved', invalidateLayout)
+  }
+  watched.clear()
+}
 let ghostIds: readonly AnyNodeId[] | undefined
 let ghosts = new Set<Object3D>()
 let ghostMaterial: MeshBasicMaterial | undefined
@@ -100,10 +114,11 @@ export function applyIsolation(
     clearIsolation()
     return
   }
-  observedRevision = -1
+  lastLayout = -1
   ghostIds = context
   exactMembership = exact
   isolatedIds = [...ids]
+  lastRegistry = -1
   refreshIsolation()
   requestViewerFrame('isolation')
 }
@@ -118,21 +133,25 @@ export function applyIsolation(
  */
 export function refreshIsolation(scene?: Object3D): () => void {
   if (!isolatedIds) return noop
-  if (scene && scene !== liveScene) {
-    liveScene = scene
-    observedRevision = -1
-  }
+  const changedScene = scene && scene !== liveScene
+  if (scene) liveScene = scene
+  const revision = useScene.document.revision()
   // A live layer index observes inserts, removals and mask writes. Registry changes
   // can also reassign ownership without an Object3D moving.
+  const observed = !!liveScene && isLayoutObserved(liveScene)
   if (
-    !liveScene ||
-    !isLayoutObserved(liveScene) ||
-    observedRevision !== getLayoutRevision() ||
-    registryRevision !== sceneRegistry.revision
+    changedScene ||
+    observed !== lastObserved ||
+    lastLayout !== getLayoutRevision() ||
+    lastRegistry !== sceneRegistry.revision ||
+    lastDocument !== revision
   ) {
+    stopWatching()
+    lastObserved = observed
     reconcile()
-    observedRevision = getLayoutRevision()
-    registryRevision = sceneRegistry.revision
+    lastLayout = getLayoutRevision()
+    lastRegistry = sceneRegistry.revision
+    lastDocument = revision
   }
   const atmosphere = scene as Scene | undefined
   if (!atmosphere?.isScene) return noop
@@ -198,6 +217,11 @@ function reconcile() {
       return
     if (visited.has(object)) return
     visited.add(object)
+    if (!lastObserved && liveScene && !object.userData.compilerStandIn) {
+      watched.add(object)
+      object.addEventListener('childadded', invalidateLayout)
+      object.addEventListener('childremoved', invalidateLayout)
+    }
     const flags = object as Object3D & { isLight?: boolean; isCamera?: boolean }
     if (
       (filterBatches && isIsolationBatch(object)) ||
@@ -222,17 +246,18 @@ function reconcile() {
 
 /** Restore even detached/unregistered meshes, without undoing solo or batching holds. */
 export function clearIsolation(): void {
+  stopWatching()
   const wasActive = isolatedIds !== null
   for (const object of heldObjects) showInScene(object, 'isolated')
   heldObjects.clear()
   isolatedIds = null
   liveScene = undefined
+  lastDocument = undefined
   for (const o of ghosts) {
     if (o instanceof CompilerStandIn) o.compiler.setInspectionMaterial(o.nodeId, null)
   }
   ghosts.clear()
   ghostIds = undefined
-  observedRevision = -1
   ghostMaterial?.dispose()
   ghostMaterial = undefined
   if (wasActive) {

@@ -8,10 +8,8 @@ import {
   registerNode,
   useScene,
 } from '@pascal-app/core'
-import { collectScenePorts } from '@pascal-app/editor/distribution'
 import { linkedPortFixture } from '../__tests__/linked-ports'
 import { pipeFittingDefinition } from '../pipe-fitting/definition'
-import { DWV_PORT_SYSTEMS } from '../shared/port-systems'
 import { pipeSegmentDefinition } from './definition'
 import { pipeUpdatesPreserveGrades } from './grade-operation'
 import { type PipeRunMoveKind, planPipeRunMoveFrame, startPipeRunMove } from './run-move'
@@ -62,7 +60,7 @@ function ventLoop(): Record<string, AnyNode> {
   const level = LevelNode.parse({
     id: LEVEL_ID,
     level: 0,
-    height: 3,
+    height: 3 * 0.0254,
     children: nodes.map((node) => node.id),
   })
   return linkedPortFixture(Object.fromEntries([level, ...nodes].map((node) => [node.id, node])))
@@ -78,7 +76,6 @@ function arrowMove(kind: PipeRunMoveKind) {
       pipe: south,
       kind,
       connectivity: analyzePortConnectivity(south as AnyNode, nodesById),
-      scenePorts: collectScenePorts({ excludeNodeId: SOUTH_ID, systems: DWV_PORT_SYSTEMS }),
       nodesById,
     },
   }
@@ -115,14 +112,16 @@ describe('arrow move of a selected pipe run', () => {
     expect(pipeUpdatesPreserveGrades(nodesById, frame.change.update)).toBe(true)
   })
 
-  test('release commits the frame on screen, not the refused cursor position', () => {
+  test('a release where it is refused commits nothing, whatever was shown before', () => {
     const { args } = arrowMove(ACROSS)
     const move = startPipeRunMove(args)
     const shown = move.update(-0.5)
     expect(shown.status).toBe('valid')
     expect(move.update(-0.1).status).toBe('blocked')
     expect(move.update(0.2).status).toBe('blocked')
-    expect(move.release()).toBe(shown.status === 'valid' ? shown.change : null)
+    expect(move.release()).toBeNull()
+    const again = move.update(-0.5)
+    expect(move.release()).toBe(again.status === 'valid' ? again.change : null)
   })
 
   test('a lift the offset cannot form shows red and commits nothing', () => {

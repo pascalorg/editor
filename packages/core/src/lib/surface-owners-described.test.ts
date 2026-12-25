@@ -1,0 +1,31 @@
+import { surfaceOwnerPlans } from './surface-owner-plans.test-support'
+
+/** Rooms written about and divided while they stand open. */
+surfaceOwnerPlans([
+  'paint',
+  'finish',
+  'paint',
+  'describe',
+  'paint',
+  'move off',
+  'describe',
+  'divide an open room',
+  'push into an open room',
+  'paint',
+  'erase',
+  'push into an open room',
+  'paint',
+  'erase',
+  'put back',
+  'delete',
+  'undo',
+  'move',
+  'erase',
+  'push into an open room',
+  'draw',
+  'push into an open room',
+  'move off',
+  'divide an open room',
+  'push into an open room',
+  'delete',
+])

@@ -70,8 +70,8 @@ function ridgeVentSegmentGeometryKey(segment: RoofSegmentNode | undefined): stri
  */
 const RidgeVentRenderer = ({ node: storeNode }: { node: RidgeVentNode }) => {
   const ref = useRef<THREE.Group>(null!)
-  useRegistry(storeNode.id, 'ridge-vent', ref)
-  const handlers = useNodeEvents(storeNode, 'ridge-vent')
+  useRegistry(storeNode.id, 'roof-vent', ref)
+  const handlers = useNodeEvents(storeNode, 'roof-vent')
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)

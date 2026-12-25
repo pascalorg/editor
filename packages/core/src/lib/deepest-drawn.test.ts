@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { queryNodes, registerNodeQueries } from '../runtime/node-queries'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -9,6 +10,7 @@ import {
   WallNode,
 } from '../schema'
 import { deepestDrawnY, lowestGroundY } from './deepest-drawn'
+import { groundLevelOf } from './ground-level'
 import { FLAT_GROUND_Y } from './site-ground-height'
 import { encodeTerrainField } from './terrain-codec'
 import { createTerrainField } from './terrain-field'
@@ -142,4 +144,20 @@ test('site flatwork is not a floor: a driveway laid deeper than the house’s sl
     { elevation: -0.3, thickness: 0.3, metadata: { flatwork: 'driveway' } },
   ])
   expect(deepestDrawnY(nodes)).toBeCloseTo(-3.63, 9)
+})
+
+test('ground and section reads use the site and level indexes without enumerating the scene', () => {
+  const source = house(-3)
+  let scans = 0
+  const nodes = new Proxy(source, {
+    ownKeys(target) {
+      scans++
+      return Reflect.ownKeys(target)
+    },
+  })
+  registerNodeQueries(nodes, (where) => queryNodes(source, where))
+  expect(lowestGroundY(nodes)).toBe(lowestGroundY(source))
+  expect(deepestDrawnY(nodes)).toBe(deepestDrawnY(source))
+  expect(groundLevelOf(nodes, 'building_a')).toEqual(groundLevelOf(source, 'building_a'))
+  expect(scans).toBe(0)
 })

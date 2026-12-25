@@ -11,7 +11,7 @@ import type {
   UnitNode,
   ZoneNode,
 } from '@pascal-app/core'
-import { type AnyNodeId, resolveElementTransform, useScene } from '@pascal-app/core'
+import { type AnyNodeId, nodeRegistry, resolveElementTransform, useScene } from '@pascal-app/core'
 import type { Object3D } from 'three'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
@@ -251,6 +251,7 @@ type ViewerState = {
    * rooms. Off, a camera above looks into the rooms, the ceiling showing only from below. The
    * editor drives it from its Ceilings display setting; not persisted.
    */
+  ceilingGrids?: ReadonlyMap<string, boolean>
   showCeilingTops: boolean
   setShowCeilingTops: (show: boolean) => void
   /**
@@ -1089,32 +1090,40 @@ useViewer.setState = ((partial: Parameters<typeof setViewerState>[0], replace?: 
   else setViewerState(normalized)
 }) as typeof setViewerState
 
+/** Whether an address names a part of its node that is there: a node's own names none of its kind's. */
+export function isPartOfScene(
+  subId: string,
+  nodes: Readonly<Record<string, AnyNode>>,
+  owner = nodes[subId.split(/[/#]/)[0]!],
+): boolean {
+  const [placed, partId] = subId.split('/')
+  const [nodeId, placementId] = placed!.split('#')
+  const parts = owner && nodeRegistry.forNode(owner)?.subTarget
+  if (parts) return parts.valid(owner as never, subId, nodes)
+  try {
+    resolveElementTransform(
+      {
+        get: (id) => nodes[id],
+        query: (where) => useScene.document.query(where),
+        view: () => ({ nodes }),
+      },
+      { nodeId: nodeId as `element_${string}`, placementId, partId },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
 // One subscription covers bare viewers as well as editors, including history restores.
 let hadElements = useScene.document.hasElements()
-useScene.subscribe((scene, previous) => {
+useScene.subscribeChanges((scene, previous) => {
   const state = useViewer.getState()
   const hasElements = useScene.document.hasElements()
   const needsValidation = hadElements || hasElements || state.selectedSubId || state.hoveredSubId
   hadElements = hasElements
   if (!needsValidation || scene.nodes === previous.nodes) return
-  const valid = (subId: string | null) => {
-    if (!subId) return true
-    const [owner, partId] = subId.split('/')
-    const [nodeId, placementId] = owner!.split('#')
-    try {
-      resolveElementTransform(
-        {
-          get: (id) => scene.nodes[id],
-          query: () => Object.values(scene.nodes),
-          view: () => ({ nodes: scene.nodes }),
-        },
-        { nodeId: nodeId as `element_${string}`, placementId, partId },
-      )
-      return true
-    } catch {
-      return false
-    }
-  }
+  const valid = (subId: string | null) => !subId || isPartOfScene(subId, scene.nodes)
   const selectedSubId = valid(state.selectedSubId) ? state.selectedSubId : null
   const hoveredSubId = valid(state.hoveredSubId) ? state.hoveredSubId : null
   const selectedIds = state.selection.selectedIds.filter((id) => scene.nodes[id as AnyNodeId])

@@ -1,58 +1,91 @@
-import { levelBoundaries, verticalLevelIndexes } from '../intent/graph'
+import { finishSteps } from '../ingress/steps'
+import { levelBoundaries } from '../intent/graph'
 import { queryNodes } from '../runtime/node-queries'
 import { hasImmutableNodeBase } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId, SeparatorNode, WallNode } from '../schema'
+import { isNativeSlab, isNativeStair, isNativeWall } from '../schema/element-base-kinds'
 import { CeilingNode } from '../schema/nodes/ceiling'
-import { SlabNode } from '../schema/nodes/slab'
+import type { SlabNode } from '../schema/nodes/slab'
 import type { SurfacePaintRegion } from '../schema/nodes/surface-paint-region'
 import type { ZoneNode } from '../schema/nodes/zone'
-import { CEILING_CLAMP_MARGIN, ceilingClampBounds, getStoredLevelHeight } from '../services/storey'
+import { resolveCeilingHeight } from '../services/level-height'
+import { getStoredLevelHeight, wallReachesStorey } from '../services/storey'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
-import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import {
+  calculateWallMiters,
+  getWallPlanFootprint,
+  type WallMiterData,
+} from '../systems/wall/wall-footprint'
 import { omitUndefined } from '../utils/omit-undefined'
 import { absorbWallSeparators } from './absorb-wall-separators'
-import { partitionCeilingChildren } from './ceiling-children'
+import {
+  automaticCeilingName,
+  isAuthoredRoom,
+  isAuthoredSurface,
+  leftOf,
+  outlineOf,
+  partOf,
+  surfaceSettings,
+  withOpenings,
+} from './authored-surface'
 import { resolvedFootprintPlane } from './floor-foundation-datum'
 import { type FloorOpeningIndex, openingsForSurface } from './floor-opening-intent'
 import { floorPlateId } from './floor-plate-id'
-import { buildFloorPlates, type FloorPlatePreviewCache, warnPlateFailure } from './floor-plates'
+import {
+  buildFloorPlates,
+  type FloorPlatePreviewCache,
+  parseLinkedPlate,
+  warnPlateFailure,
+} from './floor-plates'
 import { floorRoomFaces } from './floor-room-faces'
 import { type FloorStepOverride, remapFloorStepOverrideKeys } from './floor-step-finish'
+import { comparePlaces } from './level-footprints'
 import { newZone } from './new-zone'
 import { isOutdoorRoom, nextOutdoorRoomName, OUTDOOR_ROOM_DEFAULTS } from './outdoor-room'
-import { replacementPlateFor } from './plate-reference'
 import {
   area,
   containsPoint,
   difference,
   intersection,
   type Polygon,
+  parted,
   type Ring,
   union,
 } from './polygon-boolean'
 import { polygonInteriorPoint } from './polygon-label'
 import { reconcilePorchFraming } from './porch-framing-sync'
 import { railingFencedRoomIds, railingWallIds } from './railing-rooms'
-import { type ExtractedRoom, pointFromTuple } from './room-graph'
+import type { ExtractedRoom } from './room-graph'
 import { roomNameAllocator } from './room-name'
 import type { BoundarySpan } from './room-topology-index'
 import {
   adoptableFace,
   compareAdoptionFits,
   compareExistingRooms,
-  existingRoomFace,
   type ZoneFaceFit,
   zoneFaceFits,
 } from './room-zone-adoption'
+import {
+  ceilingsOfRooms,
+  facesOfRooms,
+  heirOf,
+  isWorkedOn,
+  objectsAfter,
+  objectsOnSurfaces,
+  placeLeftOpen,
+  type Standing,
+  withOutlineBefore,
+} from './surface-owners'
+import { asRecords, layered, without } from './surface-paint'
 
 export const ORPHAN_MERGE_COVERAGE_THRESHOLD = 0.6
 
 const parsedSlabCache = new WeakMap<SlabNode, SlabNode>()
 function parseSlabCached(slab: SlabNode, immutable: boolean): SlabNode {
-  if (!immutable || !Object.isFrozen(slab)) return SlabNode.parse(slab)
+  if (!immutable || !Object.isFrozen(slab)) return parseLinkedPlate(slab)
   const cached = parsedSlabCache.get(slab)
   if (cached) return cached
-  const parsed = SlabNode.parse(slab)
+  const parsed = parseLinkedPlate(slab)
   parsedSlabCache.set(slab, parsed)
   return parsed
 }
@@ -80,39 +113,6 @@ export type LevelStructureMetrics = {
   totalRooms: number
   retainedRooms: number
   recomputedRooms: number
-}
-
-// A preview owns this baseline for its lifetime. A document change creates a new preview.
-type StructurePreviewBaseline = {
-  topology: string
-  slabs: SlabNode[]
-  floors: FloorPlatePreviewCache
-  rooms: Map<string, { room: StructureRoom; walls: string }>
-}
-
-function topologyKey(rooms: readonly ExtractedRoom[]) {
-  return JSON.stringify(
-    rooms
-      .map((room) =>
-        [
-          ...new Set(room.spans.map((span) => `${span.kind}:${span.boundaryId}:${span.face}`)),
-        ].sort(),
-      )
-      .map((ids) => JSON.stringify(ids))
-      .sort(),
-  )
-}
-
-function roomWallsKey(
-  room: ExtractedRoom,
-  nodes: SceneNodes,
-  footprints: ReadonlyMap<string, Ring>,
-) {
-  return JSON.stringify(
-    [...new Set(room.spans.filter((span) => span.kind === 'wall').map((span) => span.boundaryId))]
-      .sort()
-      .map((id) => [id, footprints.get(id), (nodes[id] as WallNode | undefined)?.height]),
-  )
 }
 
 function compareIds(a: string, b: string) {
@@ -208,6 +208,15 @@ function isFrozenPolygonGeometry(outer: Ring, holes?: readonly Ring[]): boolean 
 
 const GEOMETRY_CACHE_LIMIT = 512
 const clearPolygonCache = new Map<string, Polygon>()
+
+function wallFootprintsOf(walls: readonly WallNode[], miters: WallMiterData): Map<string, Ring> {
+  return new Map(
+    walls.map((wall) => [
+      wall.id,
+      getWallPlanFootprint(wall, miters).map(({ x, y }): [number, number] => [x, y]),
+    ]),
+  )
+}
 const ceilingSurfaceCache = new Map<string, Polygon[]>()
 
 function cachedClearPolygon(
@@ -221,9 +230,9 @@ function cachedClearPolygon(
     const fp = wallFootprints.get(id)
     if (!fp) continue
     footprints.push(fp)
-    key += `#${ringKey(fp)}`
   }
   if (!footprints.length) return polygon
+  for (const fp of footprints.sort(comparePlaces)) key += `#${ringKey(fp)}`
   const hit = clearPolygonCache.get(key)
   if (hit) {
     clearPolygonCache.delete(key)
@@ -245,8 +254,8 @@ function cachedClearPolygon(
 const MIN_CEILING_PART_AREA = 0.01
 
 /**
- * A room's ceiling outline: its face minus the plane-bound boundary walls, which
- * rise to the storey plane above it. An explicit-height wall (half wall, parapet,
+ * A room's ceiling outline: its face minus the boundary walls that rise to the
+ * storey plane above it. An explicit-height wall (half wall, parapet,
  * a wall standing on a raised floor) may stop below the ceiling or start above it,
  * so the ceiling spans it to the reference line, as legacy ceilings did, instead of
  * leaving a slot; where such a wall does reach, it hides that strip. A legacy
@@ -258,6 +267,7 @@ const MIN_CEILING_PART_AREA = 0.01
 function ceilingSurface(
   face: { polygon: Polygon; boundaryWallIds: readonly string[] },
   aboveStorey: boolean,
+  levelId: string,
   nodes: SceneNodes,
   wallFootprints: ReadonlyMap<string, Ring>,
 ): Polygon[] {
@@ -265,12 +275,13 @@ function ceilingSurface(
   if (!aboveStorey) {
     for (const id of face.boundaryWallIds) {
       const wall = nodes[id]
-      if (wall?.type === 'wall' && wall.height == null && wallFootprints.has(id)) {
+      if (isNativeWall(wall) && wallFootprints.has(id) && wallReachesStorey(wall, levelId, nodes)) {
         reaching.push(wallFootprints.get(id)!)
       }
     }
   }
   if (!reaching.length) return [face.polygon]
+  reaching.sort(comparePlaces)
   let key = polygonKey(face.polygon)
   for (const fp of reaching) key += `#${ringKey(fp)}`
   const hit = ceilingSurfaceCache.get(key)
@@ -530,81 +541,28 @@ function classifyWallSidesFromBoundarySpans(
   }
 }
 
-function collectRetainedCommitRooms({
-  levelId,
-  level,
+/**
+ * Rooms an edit leaves as they are: their walls, their face and their zone are the ones the last
+ * pass settled, and no other zone lies over them. They keep their zone without being matched
+ * again. What the walls' joints cut off them is worked out again for every room.
+ */
+function untouchedRooms({
   nodes,
   previousNodes,
-  walls,
   zones,
-  allCeilings,
-  ceilings,
   extracted,
-  wallFootprints,
-  examinedWallIds,
-  ceilingOpenings,
-  ceilingOpeningBoxes,
-  commitRooms,
 }: {
-  levelId: string
-  level: Extract<AnyNode, { type: 'level' }>
   nodes: SceneNodes
   previousNodes: SceneNodes
-  walls: readonly WallNode[]
   zones: readonly ZoneNode[]
-  allCeilings: readonly CeilingNode[]
-  ceilings: readonly CeilingNode[]
   extracted: readonly ExtractedRoom[]
-  wallFootprints: ReadonlyMap<string, Ring>
-  examinedWallIds?: ReadonlySet<string>
-  ceilingOpenings: ReadonlyArray<{ id: string }>
-  ceilingOpeningBoxes: ReadonlyMap<string, BBox>
-  commitRooms?: FloorPlatePreviewCache['commitRooms']
-}): Map<string, StructureRoom> {
-  const retained = new Map<string, StructureRoom>()
-  if (extracted.length === 0 || zones.length === 0) return retained
-
-  // Determine whether we can prove every boundary wall of a room kept its exact mitered footprint.
-  let allWallsUnchanged = false
-  if (!examinedWallIds) {
-    const prevWalls = levelBoundaries(previousNodes, levelId).filter(
-      (node): node is WallNode => node.type === 'wall',
-    )
-    allWallsUnchanged =
-      prevWalls.length === walls.length && walls.every((wall) => previousNodes[wall.id] === wall)
-    if (!allWallsUnchanged) return retained
-  }
-
-  // A topology fallback examines the whole connected component. Its unchanged walls
-  // need not invalidate every room: compare their actual mitered footprints instead.
-  let previousFootprints: Map<string, Ring> | undefined
-  const footprintUnchanged = (wallId: string) => {
-    if (!previousFootprints) {
-      const previousWalls = levelBoundaries(previousNodes, levelId)
-        .filter((node): node is WallNode => node.type === 'wall')
-        .sort((a, b) => compareIds(a.id, b.id))
-      const previousMiters = calculateLevelMiters(previousWalls)
-      previousFootprints = new Map(
-        previousWalls.map((wall) => [
-          wall.id,
-          getWallPlanFootprint(wall, previousMiters).map(({ x, y }): [number, number] => [x, y]),
-        ]),
-      )
-    }
-    const before = previousFootprints.get(wallId)
-    const after = wallFootprints.get(wallId)
-    return !!before && !!after && ringsEqual(before, after)
-  }
-
-  const prevLevel = previousNodes[levelId]
-  const levelHeightChanged = prevLevel?.type === 'level' && prevLevel.height !== level.height
-
+}): Map<string, ZoneNode> {
+  const untouched = new Map<string, ZoneNode>()
+  if (extracted.length === 0 || zones.length === 0) return untouched
   const zoneBoxes = zones.map((zone) => ringBox(zone.polygon))
-  const zoneIndexById = new Map<string, number>()
   const zonesByOuterKey = new Map<string, number[]>()
   for (let i = 0; i < zones.length; i += 1) {
     const zone = zones[i]!
-    zoneIndexById.set(zone.id, i)
     if (!zone.autoFromWalls || zone.spaceRole !== 'room' || zone.enclosureStatus !== 'enclosed')
       continue
     const key = ringKey(zone.polygon)
@@ -612,47 +570,16 @@ function collectRetainedCommitRooms({
     if (list) list.push(i)
     else zonesByOuterKey.set(key, [i])
   }
-
-  const autoCeilingsByZoneId = new Map<string, CeilingNode[]>()
-  const hazardCeilingBoxes: BBox[] = []
-  for (const ceiling of allCeilings) {
-    if (ceiling.boundary !== 'auto') {
-      hazardCeilingBoxes.push(ringBox(ceiling.polygon))
-      continue
-    }
-    if (ceiling.zoneId && zoneIndexById.has(ceiling.zoneId)) {
-      const list = autoCeilingsByZoneId.get(ceiling.zoneId)
-      if (list) list.push(ceiling)
-      else autoCeilingsByZoneId.set(ceiling.zoneId, [ceiling])
-    } else {
-      hazardCeilingBoxes.push(ringBox(ceiling.polygon))
-    }
-  }
-
-  const storedHeight = getStoredLevelHeight(level)
   const immutableNodes = hasImmutableNodeBase(nodes)
-
   for (const face of extracted) {
     if (face.spans.some((span) => span.kind !== 'wall')) continue
     const boundaryWallIds = [
       ...new Set(face.spans.map((span) => span.boundaryId as WallNode['id'])),
     ].sort()
-    let wallsUntouched = true
-    for (let i = 0; i < boundaryWallIds.length; i += 1) {
-      const wId = boundaryWallIds[i]!
-      if (
-        previousNodes[wId] !== nodes[wId] ||
-        (examinedWallIds?.has(wId) && !footprintUnchanged(wId))
-      ) {
-        wallsUntouched = false
-        break
-      }
-    }
-    if (!wallsUntouched) continue
-
+    if (boundaryWallIds.some((id) => previousNodes[id] !== nodes[id])) continue
     const facePolygon: Polygon = { outer: face.referencePolygon, holes: face.holes }
     const candidates = zonesByOuterKey.get(ringKey(face.referencePolygon))
-    if (!candidates || candidates.length !== 1) continue
+    if (candidates?.length !== 1) continue
     const zIdx = candidates[0]!
     const zone = zones[zIdx]!
     if (
@@ -661,10 +588,8 @@ function collectRetainedCommitRooms({
       !sameStringArray(zone.boundaryWallIds, boundaryWallIds) ||
       (zone.boundarySeparatorIds?.length ?? 0) > 0 ||
       !(zone.seed && containsPoint([facePolygon], zone.seed))
-    ) {
+    )
       continue
-    }
-
     const faceBox = zoneBoxes[zIdx]!
     const overlapFace = {
       key: face.id,
@@ -672,113 +597,135 @@ function collectRetainedCommitRooms({
       box: faceBox,
       area: area([facePolygon]),
     }
-    let overlapsOtherZone = false
-    for (let i = 0; i < zones.length; i += 1) {
-      if (i === zIdx || !boxesOverlap(zoneBoxes[i]!, faceBox)) continue
-      const other = zones[i]!
-      const otherPolygon = footprint(other)
-      if (
+    const overlapped = zones.some((other, i) => {
+      if (i === zIdx || !boxesOverlap(zoneBoxes[i]!, faceBox)) return false
+      const polygon = footprint(other)
+      return (
         cachedZoneFaceIou(
           other,
-          otherPolygon,
+          polygon,
           overlapFace,
           zoneBoxes[i]!,
-          area([otherPolygon]),
+          area([polygon]),
           immutableNodes,
         ) > 0
-      ) {
-        overlapsOtherZone = true
-        break
-      }
-    }
-    if (overlapsOtherZone) continue
-
-    let overlapsOpening = false
-    for (let i = 0; i < ceilingOpenings.length; i += 1) {
-      if (boxesOverlap(ceilingOpeningBoxes.get(ceilingOpenings[i]!.id)!, faceBox)) {
-        overlapsOpening = true
-        break
-      }
-    }
-    if (zone.hasCeiling !== false && overlapsOpening) continue
-
-    let overlapsHazardCeiling = false
-    for (let i = 0; i < hazardCeilingBoxes.length; i += 1) {
-      if (boxesOverlap(hazardCeilingBoxes[i]!, faceBox)) {
-        overlapsHazardCeiling = true
-        break
-      }
-    }
-    if (zone.hasCeiling !== false && overlapsHazardCeiling) continue
-
-    const linkedCeilings = autoCeilingsByZoneId.get(zone.id) ?? []
-    const cachedEntry = commitRooms?.get(face.id)
-
-    if (zone.hasCeiling === false) {
-      if (linkedCeilings.length !== 0) continue
-    } else {
-      if (linkedCeilings.length !== 1) continue
-      const ceiling = linkedCeilings[0]!
-      if (
-        previousNodes[ceiling.id] !== nodes[ceiling.id] ||
-        (ceiling.openingIds?.length ?? 0) > 0 ||
-        (ceiling.holes.length > 0 &&
-          !ceiling.holes.every((_, i) => ceiling.holeMetadata[i]?.source === 'room')) ||
-        (levelHeightChanged && ceiling.height !== undefined) ||
-        !ceiling.children.every((childId) => previousNodes[childId] === nodes[childId])
-      ) {
-        continue
-      }
-      if (
-        !(
-          cachedEntry &&
-          cachedEntry.zoneId === zone.id &&
-          cachedEntry.ceilingId === ceiling.id &&
-          cachedEntry.ceilingRef === ceiling &&
-          ringsEqual(cachedEntry.facePolygon, face.referencePolygon) &&
-          holesEqual(cachedEntry.faceHoles, face.holes)
-        )
-      ) {
-        const surface = ceilingSurface(
-          { polygon: facePolygon, boundaryWallIds },
-          ceiling.height !== undefined && ceiling.height > storedHeight + 1e-6,
-          nodes,
-          wallFootprints,
-        )
-        if (surface.length !== 1 || !polygonsEqual(footprint(ceiling), surface[0]!)) continue
-        commitRooms?.set(face.id, {
-          zoneId: zone.id,
-          ceilingId: ceiling.id,
-          ceilingRef: ceiling,
-          facePolygon: face.referencePolygon,
-          faceHoles: face.holes,
-        })
-      }
-    }
-
-    retained.set(zone.id, {
-      zoneId: zone.id,
-      polygon: zone.polygon,
-      holes: zone.holes ?? [],
-      clear: cachedClearPolygon(facePolygon, boundaryWallIds, wallFootprints),
-      spans: face.spans,
+      )
     })
+    if (!overlapped) untouched.set(face.id, zone)
   }
-  return retained
+  return untouched
 }
 
+/** Whether a room that stays as it was already has the ceiling its walls leave it. */
+function keepsCeiling({
+  zone,
+  face,
+  nodes,
+  previousNodes,
+  aboveStorey,
+  linked,
+  obstacles,
+  wallFootprints,
+}: {
+  zone: ZoneNode
+  face: { polygon: Polygon; box: BBox; boundaryWallIds: readonly WallNode['id'][] }
+  nodes: SceneNodes
+  previousNodes: SceneNodes
+  aboveStorey: (ceiling: CeilingNode, polygon: Ring) => boolean
+  linked: readonly CeilingNode[]
+  obstacles: readonly BBox[]
+  wallFootprints: ReadonlyMap<string, Ring>
+}): boolean {
+  if (zone.hasCeiling === false) return linked.length === 0
+  if (linked.length !== 1 || obstacles.some((box) => boxesOverlap(box, face.box))) return false
+  const ceiling = linked[0]!
+  if (
+    previousNodes[ceiling.id] !== nodes[ceiling.id] ||
+    (ceiling.openingIds?.length ?? 0) > 0 ||
+    !ceiling.holes.every((_, i) => ceiling.holeMetadata[i]?.source === 'room') ||
+    !ceiling.children.every((childId) => previousNodes[childId] === nodes[childId])
+  )
+    return false
+  const surface = ceilingSurface(
+    face,
+    aboveStorey(ceiling, face.polygon.outer),
+    zone.parentId!,
+    nodes,
+    wallFootprints,
+  )
+  return surface.length === 1 && polygonsEqual(footprint(ceiling), surface[0]!)
+}
+
+/** The ceiling of a room that had none: as the walls make it, or as the one it is a piece of. */
+function newCeiling(
+  levelId: string,
+  id: string,
+  room: ZoneNode,
+  pieceOf: CeilingNode | undefined,
+  nodes: SceneNodes,
+): CeilingNode {
+  const settings = pieceOf ? surfaceSettings(pieceOf, nodes[pieceOf.zoneId ?? '']?.name) : {}
+  const automatic = settings.name ? undefined : automaticCeilingName(room.name)
+  return CeilingNode.parse({
+    ...settings,
+    ...automatic,
+    metadata: { ...(settings.metadata as object), ...automatic?.metadata },
+    id,
+    parentId: levelId,
+    polygon: [],
+  })
+}
+
+/** Where rooms stood, their walls included. */
+function openPlace(rooms: readonly ZoneNode[], nodes: SceneNodes): Polygon[] {
+  return union(
+    rooms.flatMap((room) => {
+      const thickness = room.boundaryWallIds.map((id) => {
+        const wall = nodes[id]
+        return isNativeWall(wall) ? (wall.thickness ?? 0) : 0
+      })
+      const half = Math.max(0.3, ...thickness) / 2
+      return [
+        footprint(room),
+        ...room.polygon.map((from, i): Ring => {
+          const to = room.polygon[(i + 1) % room.polygon.length]!
+          const length = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1
+          const x = ((to[0] - from[0]) / length) * half
+          const z = ((to[1] - from[1]) / length) * half
+          return [
+            [from[0] - x - z, from[1] - z + x],
+            [to[0] + x - z, to[1] + z + x],
+            [to[0] + x + z, to[1] + z - x],
+            [from[0] - x + z, from[1] - z - x],
+          ]
+        }),
+      ]
+    }),
+  )
+}
+
+type LevelResult = {
+  patches: NodePatch[]
+  snapshot: LevelStructureSnapshot
+  events: StructureEvent[]
+  metrics: LevelStructureMetrics
+}
 export function reconcileLevelStructure(
   input: Parameters<typeof planLevelStructure>[0],
-): ReturnType<typeof planLevelStructure> {
+): LevelResult {
+  return finishSteps(reconcileLevelStructureSteps(input))
+}
+export function* reconcileLevelStructureSteps(
+  input: Parameters<typeof planLevelStructure>[0],
+): Generator<void, LevelResult> {
   try {
     const absorbed = absorbWallSeparators(input.nodes, input.levelId, () =>
       input.mintId('separator'),
     )
-    const result = planLevelStructure({
+    const result = yield* planLevelStructure({
       ...input,
       nodes: absorbed.nodes,
       extractedRooms: absorbed.patches.length ? undefined : input.extractedRooms,
-      examinedWallIds: absorbed.patches.length ? undefined : input.examinedWallIds,
     })
     return { ...result, patches: [...absorbed.patches, ...result.patches] }
   } catch (error) {
@@ -796,15 +743,13 @@ export function reconcileLevelStructure(
   }
 }
 
-function planLevelStructure({
+function* planLevelStructure({
   levelId,
   nodes,
   previousNodes,
   mintId,
   openingIndex,
-  previewBaseline,
   extractedRooms,
-  examinedWallIds,
   floorPreviewCache,
 }: {
   levelId: string
@@ -812,16 +757,9 @@ function planLevelStructure({
   previousNodes?: SceneNodes
   mintId: (kind: 'zone' | 'ceiling' | 'slab' | 'separator' | 'column' | 'beam') => string
   openingIndex?: FloorOpeningIndex
-  previewBaseline?: StructurePreviewBaseline
   extractedRooms?: ExtractedRoom[]
-  examinedWallIds?: ReadonlySet<string>
   floorPreviewCache?: FloorPlatePreviewCache
-}): {
-  patches: NodePatch[]
-  snapshot: LevelStructureSnapshot
-  events: StructureEvent[]
-  metrics: LevelStructureMetrics
-} {
+}): Generator<void, LevelResult> {
   const snapshot: LevelStructureSnapshot = { levelId, rooms: [] }
   const events: StructureEvent[] = []
   const level = nodes[levelId]
@@ -839,7 +777,7 @@ function planLevelStructure({
       ? building.children.flatMap((id) => (nodes[id]?.type === 'unit' ? [nodes[id]!] : []))
       : []
   const children = levelBoundaries(nodes, levelId).sort((a, b) => compareIds(a.id, b.id))
-  const walls = children.filter((node): node is WallNode => node.type === 'wall')
+  const walls = children.filter((node): node is WallNode => isNativeWall(node))
   const separators = children.filter((node): node is SeparatorNode => node.type === 'separator')
   const allZones = children.filter((node): node is ZoneNode => node.type === 'zone')
   const stacked = allZones.filter(
@@ -848,13 +786,6 @@ function planLevelStructure({
   const zones = allZones.filter((zone) => !stacked.includes(zone))
   const allCeilings = children.filter((node): node is CeilingNode => node.type === 'ceiling')
   const ceilings = allCeilings.filter((node) => node.boundary === 'auto')
-  const miters = getCachedLevelMiters(levelId, walls)
-  const wallFootprints = new Map(
-    walls.map((wall) => [
-      wall.id,
-      getWallPlanFootprint(wall, miters).map(({ x, y }): [number, number] => [x, y]),
-    ]),
-  )
   const extracted =
     extractedRooms && separators.length === 0
       ? extractedRooms
@@ -864,65 +795,27 @@ function planLevelStructure({
     ceilingOpenings.map((opening) => [opening.id, ringBox(opening.polygon)]),
   )
   // Merges, splits, islands and mezzanines still use the full identity/partition rules.
-  let retained = new Map<string, StructureRoom>()
-  if (previewBaseline && previewBaseline.topology === topologyKey(extracted)) {
-    for (const face of extracted) {
-      const cached = previewBaseline.rooms.get(face.id)
-      if (
-        cached &&
-        equal(cached.room.polygon, face.referencePolygon) &&
-        equal(cached.room.holes, face.holes) &&
-        equal(cached.room.spans, face.spans) &&
-        cached.walls === roomWallsKey(face, nodes, wallFootprints)
-      )
-        retained.set(cached.room.zoneId, cached.room)
-    }
-  } else if (!previewBaseline && previousNodes && stacked.length === 0 && separators.length === 0) {
-    if (floorPreviewCache) floorPreviewCache.commitRooms ??= new Map()
-    const commitRooms = floorPreviewCache?.commitRooms
-    retained = collectRetainedCommitRooms({
-      levelId,
-      level,
-      nodes,
-      previousNodes,
-      walls,
-      zones,
-      allCeilings,
-      ceilings,
-      extracted,
-      wallFootprints,
-      examinedWallIds,
-      ceilingOpenings,
-      ceilingOpeningBoxes,
-      commitRooms,
-    })
-  }
-  const retainedByFace = new Map(
-    [...retained.values()].map((room) => [room.spans[0]?.roomId, room]),
-  )
+  const untouched =
+    previousNodes && stacked.length === 0 && separators.length === 0
+      ? untouchedRooms({ nodes, previousNodes, zones, extracted })
+      : new Map<string, ZoneNode>()
   const faces = [...extracted]
     .sort((a, b) => compareIds(a.id, b.id))
     .map((room) => {
       const polygon = { outer: room.referencePolygon, holes: room.holes }
-      const kept = retainedByFace.get(room.id)
-      const boundaryWallIds = [
-        ...new Set(
-          room.spans
-            .filter((span) => span.kind === 'wall')
-            .map((span) => span.boundaryId as WallNode['id']),
-        ),
-      ].sort()
-      const clear = kept?.clear ?? cachedClearPolygon(polygon, boundaryWallIds, wallFootprints)
       return {
         key: room.id,
         polygon,
         box: ringBox(polygon.outer),
-        area: kept ? 0 : area([polygon]),
-        clear,
-        clearBox: kept ? ([0, 0, 0, 0] as BBox) : ringBox(clear.outer),
-        clearArea: kept ? 0 : clear.outer.length >= 3 ? area([clear]) : 0,
+        area: area([polygon]),
         spans: room.spans,
-        boundaryWallIds,
+        boundaryWallIds: [
+          ...new Set(
+            room.spans
+              .filter((span) => span.kind === 'wall')
+              .map((span) => span.boundaryId as WallNode['id']),
+          ),
+        ].sort(),
         boundarySeparatorIds: [
           ...new Set(
             room.spans.filter((span) => span.kind === 'separator').map((span) => span.boundaryId),
@@ -930,7 +823,30 @@ function planLevelStructure({
         ].sort(),
       }
     })
-  const faceIndexByKey = new Map(faces.map((face, index) => [face.key, index]))
+  // A hand-drawn zone is judged against the clear floor before anyone knows which walls stand
+  // outside, so that the zone a face takes never hangs on what an earlier pass wrote on the walls.
+  let drawnFaces: Array<(typeof faces)[number] & { clear: Polygon }> | undefined
+  const facesForDrawnZones = () => {
+    if (!drawnFaces) {
+      const footprints = wallFootprintsOf(
+        walls,
+        calculateWallMiters(
+          walls.map((wall) => ({ ...wall, frontSide: 'unknown', backSide: 'unknown' })),
+        ),
+      )
+      drawnFaces = faces.map((face) => ({
+        ...face,
+        clear: cachedClearPolygon(face.polygon, face.boundaryWallIds, footprints),
+      }))
+    }
+    return drawnFaces
+  }
+  const faceIndexByZoneId = new Map<string, number>(
+    faces.flatMap((face, index) => {
+      const zone = untouched.get(face.key)
+      return zone ? [[zone.id, index] as const] : []
+    }),
+  )
   const next = new Map<string, AnyNode>()
   const deleted = new Set<AnyNodeId>()
   for (const child of children)
@@ -938,7 +854,7 @@ function planLevelStructure({
       child.type === 'floor-opening' &&
       child.source === 'stair' &&
       child.ownerId &&
-      nodes[child.ownerId]?.type !== 'stair'
+      !isNativeStair(nodes[child.ownerId])
     )
       deleted.add(child.id)
   const put = (node: AnyNode) => next.set(node.id, node)
@@ -946,32 +862,45 @@ function planLevelStructure({
   const adoptionFits = new Map<string, ZoneFaceFit>()
   const scores = new Map<string, number[]>()
   const immutableNodesForIou = hasImmutableNodeBase(nodes)
+  const overlapsOf = (zone: ZoneNode) => {
+    let overlaps = scores.get(zone.id)
+    if (!overlaps) {
+      const polygon = footprint(zone)
+      const box = ringBox(polygon.outer)
+      const zoneArea = area([polygon])
+      overlaps = faces.map((face) =>
+        // Nothing but its own zone lies over an untouched room.
+        untouched.has(face.key)
+          ? 0
+          : cachedZoneFaceIou(zone, polygon, face, box, zoneArea, immutableNodesForIou),
+      )
+      scores.set(zone.id, overlaps)
+    }
+    return overlaps
+  }
   for (const zone of zones) {
-    const kept = retained.get(zone.id)
-    if (kept) {
-      const keptIndex = faceIndexByKey.get(kept.spans[0]?.roomId ?? '')
-      if (keptIndex !== undefined) preferred.set(zone.id, keptIndex)
+    yield
+    const keptIndex = faceIndexByZoneId.get(zone.id)
+    if (keptIndex !== undefined) {
+      preferred.set(zone.id, keptIndex)
       continue
     }
-    const zonePoly = footprint(zone)
-    const zoneBox = ringBox(zonePoly.outer)
-    const zoneArea = area([zonePoly])
-    const overlaps = faces.map((face) => {
-      if (retainedByFace.has(face.key)) return 0
-      return cachedZoneFaceIou(zone, zonePoly, face, zoneBox, zoneArea, immutableNodesForIou)
-    })
-    scores.set(zone.id, overlaps)
-    if (!(zone.autoFromWalls && zone.spaceRole === 'room')) {
-      // Hand-drawn zones follow the load migration's adoption rule.
-      const fit = adoptableFace(zoneFaceFits(zone, faces, overlaps))
-      if (fit) {
-        preferred.set(zone.id, fit.face)
-        adoptionFits.set(zone.id, fit)
-      }
-      continue
+    if (zone.autoFromWalls && zone.spaceRole === 'room') continue
+    // Hand-drawn zones follow the load migration's adoption rule.
+    const fit = adoptableFace(zoneFaceFits(zone, facesForDrawnZones(), overlapsOf(zone)))
+    if (fit) {
+      preferred.set(zone.id, fit.face)
+      adoptionFits.set(zone.id, fit)
     }
-    const face = existingRoomFace(zone, faces, overlaps)
-    if (face !== undefined) preferred.set(zone.id, face)
+  }
+  for (const [id, face] of facesOfRooms(
+    zones.filter((zone) => zone.autoFromWalls && zone.spaceRole === 'room'),
+    faces,
+    { known: faceIndexByZoneId, overlapsOf: (room) => overlapsOf(room as ZoneNode) },
+  )) {
+    preferred.set(id, face)
+    // An open room whose place an untouched room has now goes into that one.
+    if (!faceIndexByZoneId.has(id)) untouched.delete(faces[face]!.key)
   }
   const sourceByFace = new Map<number, ZoneNode>()
   const zoneByFace = new Map<number, ZoneNode>()
@@ -997,14 +926,13 @@ function planLevelStructure({
     return outsideTypesCache
   }
   const roomNames = allZones.map((zone) => zone.name)
-  faces.forEach((face, index) => {
-    const kept = retainedByFace.get(face.key)
+  for (const [index, face] of faces.entries()) {
+    yield
+    const kept = untouched.get(face.key)
     if (kept) {
-      const zone = nodes[kept.zoneId] as ZoneNode
-      zoneByFace.set(index, zone)
-      sourceByFace.set(index, zone)
-      snapshot.rooms.push(kept)
-      return
+      zoneByFace.set(index, kept)
+      sourceByFace.set(index, kept)
+      continue
     }
     const rooms = zones
       .filter((zone) => preferred.get(zone.id) === index && !adoptionFits.has(zone.id))
@@ -1020,13 +948,13 @@ function planLevelStructure({
       survivor ??
       zones
         .filter(
-          (zone) =>
-            zone.autoFromWalls &&
-            zone.spaceRole === 'room' &&
-            (scores.get(zone.id)?.[index] ?? 0) > 0,
+          (zone) => zone.autoFromWalls && zone.spaceRole === 'room' && overlapsOf(zone)[index]! > 0,
         )
         .sort(
-          (a, b) => scores.get(b.id)![index]! - scores.get(a.id)![index]! || compareIds(a.id, b.id),
+          (a, b) =>
+            overlapsOf(b)[index]! - overlapsOf(a)[index]! ||
+            comparePlaces(a.polygon, b.polygon) ||
+            compareIds(a.id, b.id),
         )[0]
     if (source) sourceByFace.set(index, source)
     const outside =
@@ -1083,13 +1011,6 @@ function planLevelStructure({
     }
     put(updated)
     zoneByFace.set(index, updated)
-    snapshot.rooms.push({
-      zoneId: updated.id,
-      polygon: updated.polygon,
-      holes: updated.holes,
-      clear: face.clear,
-      spans: face.spans,
-    })
     if (!survivor) events.push({ type: 'created', zoneId: zone.id })
     else if (!survivor.autoFromWalls || survivor.spaceRole !== 'room')
       events.push({ type: 'adopted', zoneId: zone.id })
@@ -1099,48 +1020,178 @@ function planLevelStructure({
       retiredTo.set(retired.id, zone.id)
       events.push({ type: 'retired', zoneId: retired.id, survivorId: zone.id })
     }
-  })
+  }
   for (const zone of zones) {
+    yield
     if (preferred.has(zone.id) || !zone.autoFromWalls || zone.spaceRole !== 'room') continue
-    put({ ...zone, enclosureStatus: 'open' })
+    // Walls are of the rooms they close, or of none.
+    put({ ...zone, enclosureStatus: 'open', boundaryWallIds: [], boundarySeparatorIds: [] })
     if (zone.enclosureStatus !== 'open') events.push({ type: 'opened', zoneId: zone.id })
   }
+  const objects = [
+    ...children.filter((node) => !isNativeWall(node) && !isNativeSlab(node)),
+    ...allCeilings.flatMap(({ children: hung }) => hung.flatMap((id) => nodes[id] ?? [])),
+  ]
+  const opened = zones.filter(
+    (zone) =>
+      zone.autoFromWalls &&
+      zone.spaceRole === 'room' &&
+      (!preferred.has(zone.id) || zone.enclosureStatus === 'open'),
+  )
+  const standing: Standing = opened.length ? objectsOnSurfaces(objects, nodes, levelId) : new Map()
+  /** The point a room is known by stays as long as it is in it. */
+  const reshape = (id: string, { outer: polygon, holes }: Polygon) => {
+    const zone = next.get(id) as ZoneNode
+    const seed =
+      zone.seed && containsPoint([{ outer: polygon, holes }], zone.seed)
+        ? zone.seed
+        : polygonInteriorPoint({ polygon, holes })
+    put({ ...zone, polygon, holes, seed })
+  }
+  /** A part of a room that stands open by itself, with what of its paint lies in it. */
+  const openPart = (room: ZoneNode, part: Polygon) => {
+    const within = (regions: SurfacePaintRegion[] | undefined) =>
+      regions?.flatMap((region) =>
+        asRecords(region, intersection(region.polygon, part), new Set([region.id])),
+      )
+    const zone: ZoneNode = {
+      ...room,
+      id: mintId('zone') as ZoneNode['id'],
+      name: nextRoomName(),
+      roomNumber: '',
+      enclosureStatus: 'open',
+      polygon: part.outer,
+      holes: part.holes,
+      seed: polygonInteriorPoint({ polygon: part.outer, holes: part.holes }),
+      boundaryWallIds: [],
+      boundarySeparatorIds: [],
+      ...(room.floor?.regions && {
+        floor: { ...room.floor, regions: within(room.floor.regions) },
+      }),
+      ...(room.ceiling?.regions && {
+        ceiling: { ...room.ceiling, regions: within(room.ceiling.regions) },
+      }),
+      wallOverrides: undefined,
+    }
+    put(zone)
+    events.push({ type: 'opened', zoneId: zone.id })
+    return zone
+  }
+  /** Takes what is painted in a place from a room. */
+  const unpaint = (id: string, place: Polygon[]) => {
+    if (!place.length) return
+    for (const side of ['floor', 'ceiling'] as const) {
+      const zone = next.get(id) as ZoneNode
+      const { regions } = zone[side] ?? {}
+      if (regions?.length)
+        put({ ...zone, [side]: { ...zone[side], regions: without(regions, place) } } as ZoneNode)
+    }
+  }
+  /** What stays open of a room once walls close some of its place, each with the room it was part of. */
+  const leftOpen: { zone: ZoneNode; of: string }[] = []
+  /** The floors and ceilings a person did something to, by the open room that has or had them. */
+  const workedOf = new Map<string, readonly (SlabNode | CeilingNode)[]>()
+  for (const room of opened) {
+    const closedAgain = preferred.has(room.id)
+    const box = ringBox(room.polygon)
+    const surfaces = [
+      ...(room.hasFloor === false
+        ? []
+        : children.filter(
+            (node): node is SlabNode => isNativeSlab(node) && !!node.zoneIds?.includes(room.id),
+          )),
+      ...(room.hasCeiling === false ? [] : ceilings.filter(({ zoneId }) => zoneId === room.id)),
+    ].filter((surface) => isAuthoredSurface(surface, [room], standing.has(surface.id)))
+    workedOf.set(room.id, surfaces)
+    const { parts: left, authored } = placeLeftOpen(room, faces, surfaces, standing)
+    if (!closedAgain) {
+      const taken = faces.some(
+        (face) =>
+          boxesOverlap(face.box, box) && area(intersection(footprint(room), face.polygon)) > 1e-3,
+      )
+      if (!taken) continue
+      const own = isAuthoredRoom(room, surfaces) ? (authored[0] ?? left[0]) : undefined
+      if (!own) {
+        next.delete(room.id)
+        deleted.add(room.id)
+        continue
+      }
+      reshape(room.id, own)
+    }
+    for (const part of closedAgain ? authored : authored.slice(1)) {
+      const zone = openPart(room, part)
+      workedOf.set(zone.id, surfaces)
+      leftOpen.push({ zone, of: room.id })
+    }
+  }
+  /** What of the place of a room is another's now: that has what is painted there. */
+  const gave: { of: string; to: string; place: Polygon }[] = leftOpen.map(({ zone, of }) => ({
+    of,
+    to: zone.id,
+    place: footprint(zone),
+  }))
+  for (const [index, { id: to }] of zoneByFace) {
+    const { key, polygon: place } = faces[index]!
+    if (untouched.has(key)) continue
+    const source = sourceByFace.get(index)
+    for (const room of new Set([...(source ? [source] : []), ...opened])) {
+      if (room.id === to || retiredTo.get(room.id) === to) continue
+      if (room === source || area(intersection(footprint(room), place)) > 1e-3)
+        gave.push({ of: room.id, to, place })
+    }
+  }
+  const givenBy = (id: string) => gave.flatMap(({ of, place }) => (of === id ? [place] : []))
   // Partition spatial intent with the same faces used for identity, including holes.
   for (const [index, zone] of zoneByFace) {
-    if (retained.has(zone.id)) continue
+    yield
+    if (untouched.has(faces[index]!.key)) continue
     const source = sourceByFace.get(index)
     if (!source) continue
     const face = faces[index]!
-    const contributors = zones.filter(
-      (candidate) => candidate.id === source.id || retiredTo.get(candidate.id) === zone.id,
-    )
-    // Painted floor and ceiling parts follow the room: kept whole when it is
-    // unchanged, else each contributor's regions clipped to the new face.
+    // What the room itself has comes last, over that of those it took in.
+    const contributors = zones
+      .filter((candidate) => candidate.id === source.id || retiredTo.get(candidate.id) === zone.id)
+      .sort(
+        (a, b) =>
+          Number(a.id === source.id) - Number(b.id === source.id) ||
+          comparePlaces(a.polygon, b.polygon),
+      )
+    // What is painted on part of a floor or ceiling stays as it was painted: a room that only
+    // changes shape shows what lies within it, and shows the rest again when its walls go back.
+    // What lies in the place of another goes over to that, and the room itself keeps the rest.
+    const given = new Set(gave.flatMap(({ of, to }) => (to === zone.id ? [of] : [])))
+    const stood = zones.filter((room) => given.has(room.id) && !contributors.includes(room))
+    const sameRoom = contributors.length === 1 && source.id === zone.id && !givenBy(zone.id).length
     const partition = (pick: (zone: ZoneNode) => SurfacePaintRegion[] | undefined) =>
-      contributors.length === 1 && equal(footprint(source), face.polygon)
+      ![...stood, ...(sameRoom ? [] : contributors)].some((room) => pick(room)?.length)
         ? pick(source)
-        : contributors
-            .flatMap((candidate) => pick(candidate) ?? [])
-            .flatMap((region) =>
-              intersection(region.polygon, face.polygon).map((part) => ({
-                ...region,
-                polygon: part.outer,
-              })),
-            )
+        : layered(
+            [...stood, ...contributors]
+              .flatMap((candidate) =>
+                (pick(candidate) ?? []).map((region) => ({ region, of: candidate.id })),
+              )
+              .flatMap(({ region, of }, _, all) =>
+                asRecords(
+                  region,
+                  given.has(of)
+                    ? intersection(region.polygon, face.polygon)
+                    : difference(region.polygon, givenBy(of)),
+                  new Set(all.map(({ region: { id } }) => id)),
+                ),
+              ),
+          )
     const regions = partition((candidate) => candidate.floor?.regions)
     const ceilingRegions = partition((candidate) => candidate.ceiling?.regions)
-    const overrides = contributors
+    const overrides = [...stood, ...contributors]
       .flatMap((candidate) => candidate.wallOverrides ?? [])
       .filter((override) =>
         face.spans.some(
           (span) => span.boundaryId === override.wallId && span.face === override.face,
         ),
       )
-    if (contributors.some((candidate) => candidate.floor?.regions))
-      zone.floor = { ...zone.floor, regions }
-    if (contributors.some((candidate) => candidate.ceiling?.regions))
-      zone.ceiling = { ...zone.ceiling, regions: ceilingRegions }
-    if (contributors.some((candidate) => candidate.wallOverrides))
+    if (regions) zone.floor = { ...zone.floor, regions }
+    if (ceilingRegions) zone.ceiling = { ...zone.ceiling, regions: ceilingRegions }
+    if (overrides.length || contributors.some((candidate) => candidate.wallOverrides))
       zone.wallOverrides = [
         ...new Map(
           overrides.map((override) => [`${override.wallId}:${override.face}`, override]),
@@ -1148,11 +1199,10 @@ function planLevelStructure({
       ]
     // Doorway step paint follows its doors into the merged room; the room's own
     // paint wins a doorway both stored.
-    if (
-      contributors.some((candidate) => candidate.id !== zone.id && candidate.floorStepOverrides)
-    ) {
+    const merged = [...contributors, ...stood.filter(({ id }) => deleted.has(id))]
+    if (merged.some((candidate) => candidate.id !== zone.id && candidate.floorStepOverrides)) {
       const steps = new Map<string, FloorStepOverride>()
-      for (const candidate of [zone, ...contributors])
+      for (const candidate of [zone, ...merged])
         for (const entry of candidate.floorStepOverrides ?? []) {
           const id = `${entry.key}#${entry.step ?? ''}`
           if (!steps.has(id)) steps.set(id, entry)
@@ -1160,6 +1210,7 @@ function planLevelStructure({
       zone.floorStepOverrides = [...steps.values()]
     }
   }
+  for (const { id } of opened) if (!preferred.has(id) && !deleted.has(id)) unpaint(id, givenBy(id))
   // A step keyed by a room that merged into another now looks at the survivor.
   if (retiredTo.size)
     for (const candidate of allZones) {
@@ -1168,7 +1219,56 @@ function planLevelStructure({
       const remapped = remapFloorStepOverrideKeys(current, retiredTo)
       if (remapped) put(remapped)
     }
+  // Which side of a wall is outdoors decides how it joins its neighbours at a corner, so the walls
+  // learn their sides before the joints, and the floors and ceilings after them.
+  const spans = faces.flatMap((face) => face.spans)
+  const outdoor = outdoorRoomIds(
+    [...zoneByFace].map(([index, zone]) => ({
+      spans: faces[index]!.spans,
+      hasCeiling: zone.hasCeiling !== false,
+      outdoor: isOutdoorRoom(zone),
+    })),
+  )
+  // A room a railing fences off from the outside (a deck's guard) is outside too.
+  for (const id of railingFencedRoomIds(spans, railingWallIds(walls))) outdoor.add(id)
+  const spansByWallId = new Map<string, BoundarySpan[]>()
+  for (const span of spans) {
+    if (span.kind !== 'wall') continue
+    const list = spansByWallId.get(span.boundaryId)
+    if (list) list.push(span)
+    else spansByWallId.set(span.boundaryId, [span])
+  }
+  const sidedWalls: WallNode[] = []
+  for (const wall of walls) {
+    yield
+    const sides = classifyWallSidesFromBoundarySpans(wall, spansByWallId.get(wall.id), outdoor)
+    if (
+      wall.parentId !== levelId ||
+      (sides.frontSide === wall.frontSide && sides.backSide === wall.backSide)
+    ) {
+      sidedWalls.push(wall)
+      continue
+    }
+    const sided = { ...wall, ...sides } as WallNode
+    put(sided)
+    sidedWalls.push(sided)
+  }
+  const miters = getCachedLevelMiters(levelId, sidedWalls)
+  const wallFootprints = wallFootprintsOf(sidedWalls, miters)
+  const clears = faces.map((face) => {
+    const clear = cachedClearPolygon(face.polygon, face.boundaryWallIds, wallFootprints)
+    return { clear, box: ringBox(clear.outer), area: clear.outer.length >= 3 ? area([clear]) : 0 }
+  })
+  for (const [index, zone] of zoneByFace)
+    snapshot.rooms.push({
+      zoneId: zone.id,
+      polygon: zone.polygon,
+      holes: zone.holes ?? [],
+      clear: clears[index]!.clear,
+      spans: faces[index]!.spans,
+    })
   for (const zone of stacked) {
+    yield
     const clear = difference(footprint(zone), union([...wallFootprints.values()])).sort(
       (a, b) => area([b]) - area([a]),
     )[0]
@@ -1180,12 +1280,14 @@ function planLevelStructure({
       polygon: stackedPoly,
       box: ringBox(stackedPoly.outer),
       area: area([stackedPoly]),
-      clear,
-      clearBox: ringBox(clear.outer),
-      clearArea: clear.outer.length >= 3 ? area([clear]) : 0,
       spans: [],
       boundaryWallIds: [],
       boundarySeparatorIds: [],
+    })
+    clears.push({
+      clear,
+      box: ringBox(clear.outer),
+      area: clear.outer.length >= 3 ? area([clear]) : 0,
     })
     zoneByFace.set(index, zone)
     sourceByFace.set(index, zone)
@@ -1200,12 +1302,47 @@ function planLevelStructure({
   }
   const context = {
     revision: 0,
-    walls: new Map(walls.map((wall) => [wall.id, wall])),
+    walls: new Map(sidedWalls.map((wall) => [wall.id, wall])),
     wallFootprints,
     miters,
   }
+  // An open room where a person did anything keeps its floor and its ceiling as they are, until walls
+  // close it again. One nobody touched has neither.
+  const openRooms = new Map<string, ZoneNode>(
+    [
+      ...opened.flatMap(({ id }) =>
+        preferred.has(id) || deleted.has(id) ? [] : [next.get(id) as ZoneNode],
+      ),
+      ...leftOpen.map(({ zone }) => zone),
+    ].map((zone) => [zone.id, zone]),
+  )
+  const floorOpenings = openRooms.size
+    ? openingsForSurface(nodes, levelId, 'floor', openingIndex)
+    : []
+  const openFloors = openRooms.size
+    ? children.flatMap((node) => {
+        if (!isNativeSlab(node) || !(node.boundary === 'auto' || node.autoFromWalls)) return []
+        if (!node.plateRole || node.support === 'open') return []
+        const ids = [
+          ...new Set(
+            (node.zoneIds ?? []).flatMap((id) => [
+              retiredTo.get(id) ?? id,
+              ...leftOpen.flatMap(({ zone, of }) => (of === id ? [zone.id] : [])),
+            ]),
+          ),
+        ]
+        const open = ids.flatMap((id) => openRooms.get(id) ?? [])
+        const rooms = open.filter((zone) => zone.hasFloor !== false)
+        if (!rooms.length) return []
+        const closed = ids.filter((id) => !openRooms.has(id) && (next.has(id) || !!nodes[id]))
+        const plate = withOpenings(node, floorOpenings)
+        return [{ plate, rooms, closed, whole: rooms.length === ids.length }]
+      })
+    : []
+  const wholeFloors = openFloors.filter(({ whole }) => whole)
   const immutableNodes = hasImmutableNodeBase(nodes)
   const floorPlan = buildFloorPlates({
+    held: new Set(wholeFloors.map(({ plate }) => plate.id)),
     levelId,
     rooms: snapshot.rooms.map((room) => ({
       ...room,
@@ -1213,18 +1350,17 @@ function planLevelStructure({
       context,
       zone: (next.get(room.zoneId) ?? nodes[room.zoneId]) as ZoneNode,
     })),
-    slabs:
-      previewBaseline?.slabs ??
-      children
-        .filter((node): node is SlabNode => node.type === 'slab')
-        .map((slab) => parseSlabCached(slab, immutableNodes)),
-    previewCache: previewBaseline?.floors ?? floorPreviewCache,
+    slabs: children
+      .filter((node): node is SlabNode => isNativeSlab(node))
+      .map((slab) => parseSlabCached(slab, immutableNodes)),
+    previewCache: floorPreviewCache,
     mintId: (ids, component, role) => floorPlateId(levelId, role ?? 'base', ids, component),
     retiredZones: retiredTo,
     nodes,
     openingIndex,
   })
   for (const [index, room] of zoneByFace) {
+    yield
     if (!room.floor?.footprint || room.floor.elevation === undefined) continue
     const base = floorPlan.plates.find(
       (plate) => plate.plateRole === 'base' && plate.zoneIds?.includes(room.id),
@@ -1237,40 +1373,63 @@ function planLevelStructure({
   }
   for (const plate of floorPlan.plates) put(plate)
   for (const plate of floorPlan.retired) deleted.add(plate.id)
-  if (floorPlan.remap.size > 0)
-    for (const node of queryNodes(nodes, {})) {
-      if (deleted.has(node.id)) continue
-      const updated = { ...(next.get(node.id) ?? node) } as AnyNode & {
-        supportSlabId?: string
-        deckSlabId?: string
+  const heldFloors: SlabNode[] = []
+  if (openFloors.length) {
+    const laid = floorPlan.plates.map(outlineOf)
+    const ids = new Set<string>([
+      ...floorPlan.plates.map((plate) => plate.id),
+      ...floorPlan.retired.map((plate) => plate.id),
+    ])
+    const roomsUnder = (part: Polygon, rooms: readonly ZoneNode[]) =>
+      rooms.filter((room) => area(intersection(part, footprint(room))) > 0.01)
+    /**
+     * The parts of a floor that lie in an open room. The first of one that is held whole keeps its
+     * id. What lies under a wall alone goes.
+     */
+    const hold = (plate: SlabNode, parts: Polygon[], rooms: readonly ZoneNode[], own: boolean) => {
+      let keeps = own
+      for (const part of parts) {
+        const under = roomsUnder(part, rooms)
+        if (!under.length) continue
+        const zoneIds = under.map((room) => room.id).sort()
+        let id: SlabNode['id'] = plate.id
+        if (keeps) {
+          deleted.delete(id)
+          keeps = false
+        } else
+          for (let i = 0; ids.has(id) || id === plate.id; i += 1)
+            id = floorPlateId(levelId, 'held', zoneIds, i)
+        ids.add(id)
+        const held = partOf(plate, part)
+        const same = held === plate && equal(zoneIds, plate.zoneIds)
+        heldFloors.push(same ? plate : { ...held, id, zoneIds })
       }
-      let changed = false
-      for (const field of ['supportSlabId', 'deckSlabId'] as const) {
-        const host = updated[field]
-        if (!(host && floorPlan.remap.has(host))) continue
-        const replacement = replacementPlateFor(
-          updated,
-          field,
-          [
-            ...floorPlan.plates,
-            ...children.filter(
-              (node): node is SlabNode =>
-                node.type === 'slab' && node.boundary !== 'auto' && !node.autoFromWalls,
-            ),
-          ],
-          nodes,
-        )
-        if (replacement) updated[field] = replacement
-        else delete updated[field]
-        changed = true
-      }
-      if (changed) put(updated as AnyNode)
     }
-  const ceilingByFace = new Map<number, CeilingNode>()
-  const ceilingComponentsByFace = new Map<number, CeilingNode[]>()
+    for (const { plate, rooms } of wholeFloors) hold(plate, leftOf(plate, laid), rooms, true)
+    // Of a floor it shares with rooms that stay, an open room keeps its own part.
+    for (const { plate, rooms, closed, whole } of openFloors) {
+      if (whole) continue
+      const others = closed.flatMap((id) => {
+        // Of a room that has a new shape it leaves what that does not take.
+        const zone = leftOpen.some(({ of }) => (retiredTo.get(of) ?? of) === id)
+          ? next.get(id)
+          : nodes[id]
+        return zone?.type === 'zone' ? [footprint(zone)] : []
+      })
+      const own = rooms.map(footprint)
+      const place = openPlace(rooms, nodes)
+      const parts = leftOf(plate, [...laid, ...others])
+        .flatMap((part) => parted(part, place).inside)
+        .filter((part) => area(intersection(part, own)) > 0.01)
+      hold(plate, parts, rooms, false)
+    }
+    for (const plate of heldFloors) if (plate !== nodes[plate.id]) put(plate)
+  }
   const usedCeilings = new Set<string>()
+  const partsByFace = new Map<number, CeilingNode[]>()
   const ceilingsByZoneId = new Map<string, CeilingNode[]>()
   for (const ceiling of ceilings) {
+    yield
     if (!ceiling.zoneId) continue
     const list = ceilingsByZoneId.get(ceiling.zoneId)
     if (list) list.push(ceiling)
@@ -1286,9 +1445,40 @@ function planLevelStructure({
     return box
   }
   const immutableRecord = hasImmutableNodeBase(nodes)
-  const allZoneIds = new Set(allZones.map((zone) => zone.id))
+  const allZoneIds = new Set<string>(allZones.map((zone) => zone.id))
+  const obstacles = previousNodes
+    ? [
+        ...ceilingOpeningBoxes.values(),
+        ...allCeilings
+          .filter((ceiling) => ceiling.boundary !== 'auto' || !allZoneIds.has(ceiling.zoneId ?? ''))
+          .map((ceiling) => ringBox(ceiling.polygon)),
+      ]
+    : []
+  const kept = new Set<string>()
+  /** A ceiling that stands above its storey is not cut off by the walls that end below it. */
+  const aboveStorey = (ceiling: CeilingNode | undefined, polygon: Ring) =>
+    ceiling?.height !== undefined &&
+    ceiling.height > getStoredLevelHeight(level) + 1e-6 &&
+    resolveCeilingHeight({ ...ceiling, polygon }, nodes as Record<AnyNodeId, AnyNode>) >
+      getStoredLevelHeight(level) + 1e-6
+  const places: { index: number; room: ZoneNode; source?: ZoneNode; clear: Polygon }[] = []
   for (const [index, zone] of zoneByFace) {
-    if (retained.has(zone.id)) {
+    yield
+    if (
+      previousNodes &&
+      untouched.has(faces[index]!.key) &&
+      keepsCeiling({
+        zone,
+        face: faces[index]!,
+        nodes,
+        previousNodes,
+        aboveStorey,
+        linked: ceilingsByZoneId.get(zone.id) ?? [],
+        obstacles,
+        wallFootprints,
+      })
+    ) {
+      kept.add(zone.id)
       for (const ceiling of ceilingsByZoneId.get(zone.id) ?? []) usedCeilings.add(ceiling.id)
       continue
     }
@@ -1301,82 +1491,61 @@ function planLevelStructure({
             2))
     )
       continue
-    const face = faces[index]!
-    const clear = face.clear
-    const clearBox = face.clearBox
-    const clearArea = face.clearArea
-    const coversFace = (ceiling: CeilingNode) => {
-      if (!(clearArea > 0) || !boxesOverlap(ceilingBox(ceiling), clearBox)) return false
-      if (
-        immutableRecord &&
-        Object.isFrozen(ceiling) &&
-        isFrozenPolygonGeometry(ceiling.polygon, ceiling.holes)
-      ) {
-        let byClear = ceilingClearOverlapCache.get(ceiling)
-        let overlap = byClear?.get(clear)
-        if (overlap === undefined) {
-          overlap = area(intersection(footprint(ceiling), clear))
-          if (!byClear) {
-            byClear = new WeakMap()
-            ceilingClearOverlapCache.set(ceiling, byClear)
-          }
-          byClear.set(clear, overlap)
-        }
-        return overlap / clearArea >= ORPHAN_MERGE_COVERAGE_THRESHOLD
-      }
-      return (
-        area(intersection(footprint(ceiling), clear)) / clearArea >= ORPHAN_MERGE_COVERAGE_THRESHOLD
-      )
+    places.push({ index, room: zone, source: sourceByFace.get(index), clear: clears[index]!.clear })
+  }
+  const coverOf = (ceiling: CeilingNode, index: number) => {
+    const { clear, box: clearBox, area: clearArea } = clears[index]!
+    // An opening is cut in a ceiling that is there.
+    const place = {
+      outer: ceiling.polygon,
+      holes: ceiling.holes.filter((_, i) => !ceiling.holeMetadata[i]?.openingId),
     }
-    const source = sourceByFace.get(index)
-    const linked =
-      ceilings.find((ceiling) => ceiling.zoneId === zone.id && !usedCeilings.has(ceiling.id)) ??
-      ceilings.find(
-        (ceiling) =>
-          retiredTo.get(ceiling.zoneId ?? '') === zone.id && !usedCeilings.has(ceiling.id),
-      )
+    if (!(clearArea > 0) || !boxesOverlap(ceilingBox(ceiling), clearBox)) return 0
     if (
-      !linked &&
-      allCeilings.some((ceiling) => ceiling.boundary !== 'auto' && coversFace(ceiling))
+      immutableRecord &&
+      Object.isFrozen(ceiling) &&
+      isFrozenPolygonGeometry(ceiling.polygon, ceiling.holes)
+    ) {
+      let byClear = ceilingClearOverlapCache.get(ceiling)
+      let overlap = byClear?.get(clear)
+      if (overlap === undefined) {
+        overlap = area(intersection(place, clear))
+        if (!byClear) {
+          byClear = new WeakMap()
+          ceilingClearOverlapCache.set(ceiling, byClear)
+        }
+        byClear.set(clear, overlap)
+      }
+      return overlap / clearArea
+    }
+    return area(intersection(place, clear)) / clearArea
+  }
+  const ceilingOf = ceilingsOfRooms(places, ceilings, {
+    rooms: allZoneIds,
+    joined: retiredTo,
+    cover: (ceiling, { index }) => coverOf(ceiling, index),
+  })
+  for (const { index, room: zone } of places) {
+    yield
+    const face = faces[index]!
+    const { own, pieceOf } = ceilingOf.get(index)!
+    if (
+      !allZoneIds.has(own?.zoneId ?? '') &&
+      allCeilings.some(
+        (ceiling) =>
+          ceiling.boundary !== 'auto' && coverOf(ceiling, index) >= ORPHAN_MERGE_COVERAGE_THRESHOLD,
+      )
     )
       continue
-    const existing =
-      linked ??
-      ceilings.find(
-        (ceiling) =>
-          !(
-            (ceiling.zoneId && allZoneIds.has(ceiling.zoneId as ZoneNode['id'])) ||
-            usedCeilings.has(ceiling.id)
-          ) && coversFace(ceiling),
-      )
     const surface = ceilingSurface(
-      faces[index]!,
-      existing?.height !== undefined && existing.height > getStoredLevelHeight(level) + 1e-6,
+      face,
+      aboveStorey(own ?? pieceOf, face.polygon.outer),
+      levelId,
       nodes,
       wallFootprints,
     )
     if (surface[0]!.outer.length < 3) continue
-    const template = existing ?? ceilings.find((ceiling) => ceiling.zoneId === source?.id)
-    const ceiling =
-      existing ??
-      CeilingNode.parse({
-        id: mintId('ceiling'),
-        parentId: levelId,
-        name: `${zone.name || 'Room'} Ceiling`,
-        polygon: [],
-        material: template?.material,
-        materialPreset: template?.materialPreset,
-        slots: template?.slots,
-        buildUp: template?.buildUp,
-        visible: template?.visible,
-      })
-    const updated: CeilingNode = {
-      ...ceiling,
-      zoneId: zone.id,
-      boundary: 'auto' as const,
-      autoFromWalls: true,
-      children: [] as CeilingNode['children'],
-    }
+    const ceiling = own ?? newCeiling(levelId, mintId('ceiling'), zone, pieceOf, nodes)
     const cutouts =
       zone.floor?.support === 'open'
         ? []
@@ -1410,17 +1579,24 @@ function planLevelStructure({
       .sort((a, b) => area([b]) - area([a]))
     const components = parts.map((part, componentIndex) => {
       // Each part keeps the ceiling that already covers it, so a reload never swaps ids.
+      const over = [
+        ...new Set([ceiling, ...ceilings.filter((candidate) => candidate.zoneId === zone.id)]),
+      ]
+        .map((candidate) => ({ candidate, overlap: iou(outlineOf(candidate), part) }))
+        .filter(({ overlap }) => overlap > 0)
+        .sort((a, b) => b.overlap - a.overlap || a.candidate.id.localeCompare(b.candidate.id))
+        .map(({ candidate }) => candidate)
       const reused =
-        [...new Set([ceiling, ...ceilings.filter((candidate) => candidate.zoneId === zone.id)])]
-          .filter((candidate) => !usedCeilings.has(candidate.id))
-          .map((candidate) => ({ candidate, overlap: iou(footprint(candidate), part) }))
-          .filter(({ overlap }) => overlap > 0)
-          .sort((a, b) => b.overlap - a.overlap || a.candidate.id.localeCompare(b.candidate.id))[0]
-          ?.candidate ?? (componentIndex === 0 ? ceiling : undefined)
+        over.find((candidate) => !usedCeilings.has(candidate.id)) ??
+        (componentIndex === 0 ? ceiling : undefined)
       const component: CeilingNode = {
-        ...(reused ?? ceiling),
-        ...updated,
+        // Its own settings, or those of the one it is a new piece of.
+        ...(reused ?? over[0] ?? ceiling),
         id: (reused?.id ?? mintId('ceiling')) as CeilingNode['id'],
+        parentId: levelId,
+        zoneId: zone.id,
+        boundary: 'auto' as const,
+        autoFromWalls: true,
         polygon: part.outer,
         holes: part.holes,
         holeMetadata: part.holes.map((hole) => {
@@ -1437,6 +1613,7 @@ function planLevelStructure({
       for (const opening of ceilingOpenings) {
         for (const hole of opening.legacyCeilingCuts?.[component.id] ?? []) {
           if (component.holes.some((ring) => equal(ring, hole))) continue
+          if (!(area(intersection(hole, part.outer)) > 1e-3)) continue
           component.holes.push(hole)
           component.holeMetadata.push({ source: 'floor-opening', openingId: opening.id })
           component.openingIds = [...new Set([...(component.openingIds ?? []), opening.id])].sort()
@@ -1447,88 +1624,174 @@ function planLevelStructure({
       return component
     })
     if (components.length) {
-      ceilingByFace.set(index, components[0]!)
-      ceilingComponentsByFace.set(index, components)
+      partsByFace.set(index, components)
     }
   }
-  const detected = faces.map((face) => ({
-    poly: face.polygon.outer.map(pointFromTuple),
-    holes: face.polygon.holes,
-  }))
-  const faceIndicesByZoneId = new Map<string, number[]>()
-  const faceIndicesBySourceId = new Map<string, number[]>()
-  const faceIndexByCeilingId = new Map<string, number>()
-  const addIndex = (map: Map<string, number[]>, key: string | undefined, idx: number) => {
-    if (!key) return
-    const list = map.get(key)
-    if (list) list.push(idx)
-    else map.set(key, [idx])
-  }
-  for (const [index, ceiling] of ceilingByFace) {
-    faceIndexByCeilingId.set(ceiling.id, index)
-    addIndex(faceIndicesByZoneId, zoneByFace.get(index)?.id, index)
-    addIndex(faceIndicesBySourceId, sourceByFace.get(index)?.id, index)
-  }
-  const ceilingFaceIndices = [...ceilingByFace.keys()]
-  for (const ceiling of ceilings) {
-    if (ceiling.zoneId && retained.has(ceiling.zoneId)) continue
-    let related: number[]
-    if (ceiling.zoneId) {
-      const candidateSet = new Set<number>()
-      const byOwn = faceIndexByCeilingId.get(ceiling.id)
-      if (byOwn !== undefined) candidateSet.add(byOwn)
-      for (const idx of faceIndicesByZoneId.get(ceiling.zoneId) ?? []) candidateSet.add(idx)
-      for (const idx of faceIndicesBySourceId.get(ceiling.zoneId) ?? []) candidateSet.add(idx)
-      const retiredTarget = retiredTo.get(ceiling.zoneId)
-      if (retiredTarget) {
-        for (const idx of faceIndicesByZoneId.get(retiredTarget) ?? []) candidateSet.add(idx)
-      }
-      related = [...candidateSet].sort((a, b) => a - b)
-    } else {
-      const cBox = ceilingBox(ceiling)
-      related = ceilingFaceIndices.filter((index) => {
-        const source = sourceByFace.get(index)
-        return (
-          ceilingByFace.get(index)?.id === ceiling.id ||
-          ceiling.zoneId === zoneByFace.get(index)?.id ||
-          ceiling.zoneId === source?.id ||
-          (boxesOverlap(cBox, faces[index]!.box) &&
-            area(intersection(footprint(ceiling), faces[index]!.polygon)) > 0)
+  // What a person did to a ceiling stays where its room was, but for the place other rooms took.
+  if (openRooms.size) {
+    const hung = [...usedCeilings].map((id) =>
+      outlineOf((next.get(id) ?? nodes[id]) as CeilingNode),
+    )
+    for (const { zone, of } of leftOpen) {
+      if (zone.hasCeiling === false) continue
+      for (const ceiling of ceilings) {
+        if (ceiling.zoneId !== of) continue
+        const parts = intersection(leftOf(ceiling, hung), footprint(zone)).filter(
+          (part) => area([part]) > 0.01,
         )
-      })
+        for (const part of parts) {
+          const id = mintId('ceiling') as CeilingNode['id']
+          usedCeilings.add(id)
+          put({ ...partOf(ceiling, part), id, zoneId: zone.id, children: [] })
+          hung.push(part)
+        }
+      }
     }
-    const fallback =
-      related.find((index) => ceilingByFace.get(index)?.id === ceiling.id) ?? related[0]
-    const assignments = partitionCeilingChildren(ceiling, related, detected, fallback, (id) => {
-      const node = nodes[id]
-      return node && 'position' in node && Array.isArray(node.position)
-        ? [node.position[0], node.position[2]]
-        : undefined
+    for (const was of ceilings) {
+      const room = openRooms.get(was.zoneId ?? '')
+      if (!room || room.hasCeiling === false || usedCeilings.has(was.id)) continue
+      const ceiling = withOpenings(was, ceilingOpenings)
+      const parts = leftOf(ceiling, hung).filter(
+        (part) => area(intersection(part, footprint(room))) > 0.01,
+      )
+      if (parts[0]?.outer === ceiling.polygon) {
+        usedCeilings.add(ceiling.id)
+        if (ceiling !== was) put(ceiling)
+        continue
+      }
+      for (const [i, part] of parts.entries()) {
+        const id = i ? (mintId('ceiling') as CeilingNode['id']) : ceiling.id
+        usedCeilings.add(id)
+        put({ ...partOf(ceiling, part), id, ...(i && { children: [] }) })
+      }
+    }
+  }
+  // An open room is as large as the floor and ceiling it has.
+  for (const [id, zone] of openRooms) {
+    const floors = heldFloors.filter(({ zoneIds }) => (zoneIds as string[]).includes(id))
+    const hung = [...usedCeilings].flatMap((key) => {
+      const ceiling = (next.get(key) ?? nodes[key]) as CeilingNode
+      return ceiling.zoneId === id ? [ceiling] : []
     })
-    for (const [index, childIds] of assignments) {
-      const components = ceilingComponentsByFace.get(index) ?? [ceilingByFace.get(index)!]
-      const target = ceilingByFace.get(index)!
-      for (const id of childIds) {
-        const child = nodes[id]
-        if (!child || child.type === 'element-type') continue
-        const position =
-          'position' in child && Array.isArray(child.position)
-            ? ([child.position[0], child.position[2]] as [number, number])
-            : undefined
-        const host =
-          (position &&
-            components.find((component) => containsPoint([footprint(component)], position))) ||
-          target
-        host.children.push(id)
-        put({ ...child, parentId: host.id })
+    const covered = intersection(union([...floors, ...hung].map(outlineOf)), footprint(zone)).sort(
+      (a, b) => area([b]) - area([a]) || comparePlaces(a.outer, b.outer),
+    )
+    const surfaces = workedOf.get(id) ?? []
+    const isWorked = (part: Polygon) =>
+      [...floors, ...hung].some((surface) =>
+        intersection(outlineOf(surface), part).some(
+          (place) =>
+            area([place]) > 0.01 &&
+            isWorkedOn(
+              place,
+              zone,
+              surfaces.filter(({ type }) => type === surface.type),
+              standing,
+            ),
+        ),
+      )
+    const places = covered.filter((part, i) => i === 0 || area([part]) > 0.01)
+    // It stays where a person did something to it, or as its largest part for what they said of it.
+    const kept = places.filter(isWorked)
+    if (!kept.length && isAuthoredRoom(zone, [])) kept.push(...places.slice(0, 1))
+    const [outline, ...apart] = kept
+    for (const surface of [...floors, ...hung]) {
+      if (area(intersection(outlineOf(surface), kept)) > 0.01) continue
+      if (surface.type === 'ceiling') usedCeilings.delete(surface.id)
+      else {
+        const zoneIds = surface.zoneIds!.filter((of) => of !== id)
+        const at = heldFloors.indexOf(surface)
+        if (zoneIds.length) {
+          heldFloors[at] = { ...surface, zoneIds }
+          put(heldFloors[at])
+          continue
+        }
+        heldFloors.splice(at, 1)
       }
-      const unchangedFace =
-        target.id === ceiling.id &&
-        equal(target.polygon, ceiling.polygon) &&
-        equal(
-          target.holes.filter((_, i) => target.holeMetadata[i]?.source === 'room'),
-          ceiling.holes.filter((_, i) => ceiling.holeMetadata[i]?.source === 'room'),
-        )
+      next.delete(surface.id)
+      if (nodes[surface.id]) deleted.add(surface.id)
+    }
+    if (!outline) {
+      if (!leftOpen.some((part) => part.zone.id === id)) continue
+      next.delete(id)
+      events.splice(
+        events.findIndex(({ zoneId }) => zoneId === id),
+        1,
+      )
+      continue
+    }
+    if (area([footprint(zone)]) - area([outline]) < 1e-3) continue
+    reshape(id, outline)
+    if (!apart.length) continue
+    // Where they lie apart from each other each has a room of its own.
+    const parts = [{ id: zone.id, part: outline }]
+    for (const part of apart) {
+      const own = openPart(zone, part)
+      workedOf.set(own.id, surfaces)
+      unpaint(id, [part])
+      leftOpen.push({ zone: own, of: id })
+      openRooms.set(own.id, own)
+      parts.push({ id: own.id, part })
+    }
+    const on = (surface: SlabNode | CeilingNode) =>
+      parts
+        .map((one) => ({ ...one, share: area(intersection(outlineOf(surface), one.part)) }))
+        .filter(({ share }) => share > 0.01)
+        .sort((a, b) => b.share - a.share)
+        .map((one) => one.id)
+    for (const [i, floor] of heldFloors.entries()) {
+      if (!floors.includes(floor)) continue
+      const others = floor.zoneIds!.filter((of) => of !== id)
+      const under = on(floor)
+      const zoneIds = [...others, ...(under.length ? under : [zone.id])].sort()
+      heldFloors[i] = { ...floor, zoneIds }
+      put(heldFloors[i])
+    }
+    for (const ceiling of hung)
+      if (usedCeilings.has(ceiling.id)) put({ ...ceiling, zoneId: on(ceiling)[0] ?? zone.id })
+    // It comes again, after the new ones, with what is still its own.
+    openRooms.delete(id)
+    openRooms.set(id, next.get(id) as ZoneNode)
+  }
+  // What is painted and lies in more than one piece now has a record for each, all by ids of their own.
+  const records = { floor: new Set<string>(), ceiling: new Set<string>() }
+  const ownIds = (regions: SurfacePaintRegion[], ids: Set<string>) =>
+    regions.map((region) => {
+      let { id } = region
+      for (let count = 2; ids.has(id); count += 1) id = `${region.id}_${count}`
+      ids.add(id)
+      return id === region.id ? region : { ...region, id }
+    })
+  for (const { id } of new Map(
+    [...allZones, ...next.values()].flatMap((node) =>
+      node.type === 'zone' && !deleted.has(node.id) ? [[node.id, node]] : [],
+    ),
+  ).values()) {
+    const zone = (next.get(id) ?? nodes[id]) as ZoneNode
+    for (const side of ['floor', 'ceiling'] as const) {
+      const { regions } = zone[side] ?? {}
+      if (!regions?.length) continue
+      const own = ownIds(regions, records[side])
+      if (own.some((region, i) => region !== regions[i]))
+        put({ ...(next.get(id) ?? zone), [side]: { ...zone[side], regions: own } } as ZoneNode)
+    }
+  }
+  // An opening cut in a ceiling is one in whatever ceiling is there now.
+  for (const ceiling of ceilings) {
+    yield
+    if (ceiling.zoneId && kept.has(ceiling.zoneId)) continue
+    if (!ceiling.holes.length) continue
+    for (const [index, components] of partsByFace) {
+      const unchangedFace = components.find(
+        (target) =>
+          target.id === ceiling.id &&
+          equal(target.polygon, ceiling.polygon) &&
+          equal(
+            target.holes.filter((_, i) => target.holeMetadata[i]?.source === 'room'),
+            ceiling.holes.filter((_, i) => ceiling.holeMetadata[i]?.source === 'room'),
+          ),
+      )
+      if (!unchangedFace && !boxesOverlap(ceilingBox(ceiling), faces[index]!.box)) continue
       for (const [holeIndex, hole] of ceiling.holes.entries()) {
         const metadata = ceiling.holeMetadata[holeIndex] ?? { source: 'manual' as const }
         if (metadata.source === 'room' || metadata.source === 'floor-opening') continue
@@ -1543,40 +1806,82 @@ function planLevelStructure({
           continue
         for (const part of unchangedFace
           ? [{ outer: hole }]
-          : intersection(hole, faces[index]!.clear)) {
+          : intersection(
+              hole,
+              components.length > 1
+                ? components.map(({ polygon }) => ({ outer: polygon, holes: [] }))
+                : clears[index]!.clear,
+            )) {
           const host = unchangedFace
-            ? { component: target, overlap: 1 }
+            ? { component: unchangedFace, overlap: 1 }
             : components
                 .map((component) => ({
                   component,
                   overlap: area(intersection(part.outer, component.polygon)),
                 }))
                 .sort((a, b) => b.overlap - a.overlap)[0]
-          if (!host || host.overlap <= 1e-6) continue
-          if (
-            host.component.holes.some(
-              (ring, i) =>
-                equal(ring, part.outer) && equal(host.component.holeMetadata[i], metadata),
-            )
+          // The edge of a hole in the ceiling beside it is no hole in this one.
+          if (!host || host.overlap <= (host.component.id === ceiling.id ? 1e-6 : 1e-3)) continue
+          const { holes, holeMetadata } = host.component
+          const size = area([{ outer: part.outer, holes: [] }])
+          // Two ceilings may each have a copy of one hole; it is written as the one that stays has it.
+          const twin = holes.findIndex(
+            (ring, i) =>
+              equal(holeMetadata[i], metadata) &&
+              (equal(ring, part.outer) || area(intersection(ring, part.outer)) > size - 1e-3),
           )
+          if (twin >= 0) {
+            const same = Math.abs(area([{ outer: holes[twin]!, holes: [] }]) - size) < 1e-3
+            if (same && host.component.id === ceiling.id) holes[twin] = part.outer
             continue
+          }
           host.component.holes.push(part.outer)
           host.component.holeMetadata.push(metadata)
         }
       }
     }
-    if (!usedCeilings.has(ceiling.id)) {
-      deleted.add(ceiling.id)
-      // Removing the derived host must not silently destroy authored contents.
-      if (!related.length)
-        for (const id of ceiling.children) {
-          const child = nodes[id]
-          if (child && child.type !== 'element-type') put({ ...child, parentId: levelId })
-        }
-    }
   }
-  for (const components of ceilingComponentsByFace.values())
-    for (const ceiling of components) ceiling.children = [...new Set(ceiling.children)].sort()
+  for (const ceiling of ceilings) if (!usedCeilings.has(ceiling.id)) deleted.add(ceiling.id)
+  // Everything on a floor or under a ceiling goes to the one that is at its place now.
+  const surfaces = [...new Set([...children.map(({ id }) => id), ...next.keys()])].flatMap((id) => {
+    const node = next.get(id) ?? nodes[id]
+    return (node?.type === 'ceiling' || isNativeSlab(node)) && !deleted.has(node.id) ? [node] : []
+  })
+  const gone = new Map(floorPlan.remap)
+  for (const { id } of heldFloors) gone.delete(id)
+  for (const ceiling of ceilings) {
+    if (usedCeilings.has(ceiling.id)) continue
+    const room = retiredTo.get(ceiling.zoneId ?? '') ?? ceiling.zoneId
+    gone.set(
+      ceiling.id,
+      heirOf(ceiling, surfaces, (other) => other.type === 'ceiling' && other.zoneId === room),
+    )
+  }
+  const moved = objectsAfter({
+    objects: gone.size ? queryNodes(nodes, {}) : objects,
+    nodes,
+    surfaces,
+    gone,
+    levelId,
+  })
+  for (const [id, change] of moved)
+    if (!deleted.has(id as AnyNodeId))
+      put({ ...(next.get(id) ?? nodes[id]!), ...change } as AnyNode)
+  const parentOf = (id: string) => (next.get(id) ?? nodes[id])?.parentId
+  const arrived = new Map<string, string[]>()
+  for (const [id, { parentId }] of moved)
+    if (parentId) arrived.set(parentId, [...(arrived.get(parentId) ?? []), id])
+  for (const surface of surfaces) {
+    if (surface.type !== 'ceiling') continue
+    const before = nodes[surface.id]
+    const own = before?.type === 'ceiling' ? before.children : []
+    const stay = own.filter((id) => parentOf(id) === surface.id)
+    const come = arrived.get(surface.id) ?? []
+    if (!next.has(surface.id) && !come.length && stay.length === own.length) continue
+    // What hung there keeps its order: another person's edit counts on it.
+    const added = come.filter((id) => !(stay as string[]).includes(id)).sort()
+    put({ ...surface, children: [...stay, ...added] } as AnyNode)
+  }
   // A covered porch's posts and beam (`lib/porch-framing-sync`).
   const porchFraming = reconcilePorchFraming({
     levelId,
@@ -1597,56 +1902,8 @@ function planLevelStructure({
   })
   for (const node of porchFraming.put) put(node)
   for (const id of porchFraming.delete) deleted.add(id)
-  const spans = snapshot.rooms.flatMap((room) => room.spans)
-  const outdoor = outdoorRoomIds(
-    [...zoneByFace].map(([index, zone]) => {
-      const current = (next.get(zone.id) ?? zone) as ZoneNode
-      return {
-        spans: faces[index]!.spans,
-        hasCeiling: current.hasCeiling !== false,
-        outdoor: isOutdoorRoom(current),
-      }
-    }),
-  )
-  // A room a railing fences off from the outside (a deck's guard) is outside too.
-  for (const id of railingFencedRoomIds(spans, railingWallIds(walls))) outdoor.add(id)
-  const spansByWallId = new Map<string, BoundarySpan[]>()
-  for (const span of spans) {
-    if (span.kind !== 'wall') continue
-    const list = spansByWallId.get(span.boundaryId)
-    if (list) list.push(span)
-    else spansByWallId.set(span.boundaryId, [span])
-  }
-  for (const wall of walls) {
-    if (wall.parentId !== levelId) continue
-    const existing = next.get(wall.id)
-    const current = existing ? ({ ...wall, ...existing } as WallNode) : wall
-    const sides = classifyWallSidesFromBoundarySpans(wall, spansByWallId.get(wall.id), outdoor)
-    if (existing || sides.frontSide !== current.frontSide || sides.backSide !== current.backSide) {
-      put({ ...current, ...sides } as WallNode)
-    }
-  }
-  // `nodes` is fixed through the loop: settle the covering context lazily once if any ceiling has an explicit height.
-  let clampBound: ReturnType<typeof ceilingClampBounds> | undefined
-  for (const ceiling of allCeilings) {
-    if (deleted.has(ceiling.id)) continue
-    const updated = (next.get(ceiling.id) ?? ceiling) as CeilingNode
-    if (updated.height === undefined) continue
-    clampBound ??= ceilingClampBounds(levelId, nodes)
-    // A floor reassignment pins the ceiling's existing world height. Only a
-    // physical covering floor can subsequently clamp that authored height.
-    const height = Math.min(
-      updated.height,
-      clampBound(
-        updated.polygon,
-        updated.metadata.floorReassignmentHeight === true
-          ? updated.height + CEILING_CLAMP_MARGIN
-          : undefined,
-      ),
-    )
-    if (height !== updated.height) put({ ...updated, height })
-  }
   for (const node of units) {
+    yield
     if (
       node.type === 'unit' &&
       node.members.some((id) => deleted.has(id as AnyNodeId) || retiredTo.has(id))
@@ -1665,31 +1922,49 @@ function planLevelStructure({
   for (const [id, node] of next) if (!deleted.has(id as AnyNodeId)) all.set(id, node)
   const parentIds = new Set<string>([levelId])
   for (const [id, node] of next) {
+    yield
     if (node.parentId) parentIds.add(node.parentId)
     if (nodes[id]?.parentId) parentIds.add(nodes[id]!.parentId!)
   }
   const childrenByParent = new Map<string, string[]>()
   for (const node of all.values()) {
+    yield
     if (!node.parentId || !parentIds.has(node.parentId)) continue
     const list = childrenByParent.get(node.parentId)
     if (list) list.push(node.id)
     else childrenByParent.set(node.parentId, [node.id])
   }
   for (const parentId of parentIds) {
+    yield
     const parent = all.get(parentId) ?? nodes[parentId]
     if (!(parent && 'children' in parent && Array.isArray(parent.children))) continue
     const childIds = parent.children.filter(
       (id) => !deleted.has(id as AnyNodeId) && (all.get(id) ?? nodes[id])?.parentId === parentId,
     )
     const childIdSet = new Set<string>(childIds)
-    const added = (childrenByParent.get(parentId) ?? []).filter((id) => !childIdSet.has(id)).sort()
-    if (added.length || childIds.length !== parent.children.length)
-      put({ ...parent, children: [...childIds, ...added] } as AnyNode)
+    const added = (childrenByParent.get(parentId) ?? []).filter((id) => !childIdSet.has(id))
+    if (!added.length && childIds.length === parent.children.length) continue
+    // A replay may carry a freshly inferred room but leave its plates and
+    // ceiling to the kernel. Order the entire generated group together,
+    // keeping the prior sibling order and any authored insertions intact.
+    const kept =
+      added.length && previousNodes
+        ? childIds.filter((id) => {
+            const child = all.get(id)
+            if (!child || !('autoFromWalls' in child) || !child.autoFromWalls || previousNodes[id])
+              return true
+            added.push(id)
+            return false
+          })
+        : childIds
+    put({ ...parent, children: [...kept, ...added.sort()] } as AnyNode)
   }
   const patches: NodePatch[] = []
-  for (const [id, node] of [...next].sort(([a], [b]) => compareIds(a, b))) {
+  for (const [id, made] of [...next].sort(([a], [b]) => compareIds(a, b))) {
+    yield
     if (deleted.has(id as AnyNodeId)) continue
     const before = nodes[id]
+    const node = withOutlineBefore(made, before)
     if (before) {
       const data: Record<string, unknown> = {}
       for (const key of new Set([...Object.keys(before), ...Object.keys(node)])) {
@@ -1702,12 +1977,6 @@ function planLevelStructure({
     } else patches.push({ op: 'create', node: omitUndefined(node) })
   }
   for (const id of [...deleted].sort()) patches.push({ op: 'delete', id })
-  if (floorPreviewCache?.commitRooms) {
-    const activeFaceKeys = new Set(faces.map((face) => face.key))
-    for (const key of floorPreviewCache.commitRooms.keys()) {
-      if (!activeFaceKeys.has(key)) floorPreviewCache.commitRooms.delete(key)
-    }
-  }
   return {
     patches,
     snapshot,
@@ -1715,160 +1984,8 @@ function planLevelStructure({
     metrics: {
       levelId,
       totalRooms: extracted.length,
-      retainedRooms: retained.size,
-      recomputedRooms: Math.max(0, extracted.length - retained.size),
+      retainedRooms: kept.size,
+      recomputedRooms: Math.max(0, extracted.length - kept.size),
     },
-  }
-}
-
-export function createLevelStructurePreview(levelId: string, nodes: SceneNodes) {
-  const level = nodes[levelId]
-  const draft: Record<string, AnyNode> = {}
-  const sceneNodes = Object.values(nodes)
-  const boundingWalls = sceneNodes.some((node) => node.type === 'wall' && node.top)
-    ? verticalLevelIndexes(nodes).boundingLevels.get(levelId)
-    : undefined
-  const stackLevels = new Set(
-    sceneNodes
-      .filter((node) => node.type === 'level' && node.parentId === level?.parentId)
-      .map((node) => node.id),
-  )
-  const levelSlabs = new Set<string>(
-    sceneNodes
-      .filter((node) => node.type === 'slab' && node.parentId === levelId)
-      .map((node) => node.id),
-  )
-  // Everything the level's reconciliation reads, as the commit sees it: stack
-  // context for explicit-height clamps and floor planes, hosted children for
-  // partitioning, openings (doorway steps) and stairs landing on the level's
-  // plates. Only a copy of the level, so a large scene never slows a drag.
-  for (const node of sceneNodes) {
-    if (
-      boundingWalls?.has(node.id) ||
-      node.id === levelId ||
-      node.parentId === levelId ||
-      stackLevels.has(node.id) ||
-      node.id === level?.parentId ||
-      (node.type === 'slab' && node.parentId && stackLevels.has(node.parentId as AnyNodeId)) ||
-      (node.type === 'unit' && node.parentId === level?.parentId) ||
-      (node.type === 'stair' && node.deckSlabId && levelSlabs.has(node.deckSlabId))
-    )
-      draft[node.id] = node
-  }
-  for (const node of Object.values(draft)) {
-    if (node.type !== 'ceiling' && node.type !== 'wall' && node.type !== 'stair') continue
-    for (const id of node.children) if (nodes[id]) draft[id] = nodes[id]!
-  }
-  const baselineWalls = Object.values(draft).filter(
-    (node): node is WallNode => node.type === 'wall',
-  )
-  const baselineSeparators = Object.values(draft).filter(
-    (node): node is SeparatorNode => node.type === 'separator',
-  )
-  const baselineFaces = floorRoomFaces([...baselineWalls, ...baselineSeparators])
-  const baselineZones = Object.values(draft).filter(
-    (node): node is ZoneNode => node.type === 'zone',
-  )
-  const baselineMiters = getCachedLevelMiters(levelId, baselineWalls)
-  const baselineFootprints = new Map(
-    baselineWalls.map((wall) => [
-      wall.id,
-      getWallPlanFootprint(wall, baselineMiters).map(({ x, y }): [number, number] => [x, y]),
-    ]),
-  )
-  const previewBaseline: StructurePreviewBaseline = {
-    topology: topologyKey(baselineFaces),
-    rooms: new Map(),
-    slabs: Object.values(draft)
-      .filter((node): node is SlabNode => node.type === 'slab' && node.parentId === levelId)
-      .map((slab) => SlabNode.parse(slab)),
-    floors: { polygons: new Map() },
-  }
-  // Unadopted zones and stacked rooms need the ordinary adoption and ceiling-cut pass.
-  if (
-    baselineZones.every(
-      (zone) => zone.autoFromWalls && zone.spaceRole === 'room' && zone.floor?.support !== 'open',
-    )
-  ) {
-    for (const face of baselineFaces) {
-      const matches = baselineZones.filter(
-        (zone) => equal(zone.polygon, face.referencePolygon) && equal(zone.holes, face.holes),
-      )
-      if (matches.length !== 1) continue
-      const zone = matches[0]!
-      const clear = difference(
-        { outer: face.referencePolygon, holes: face.holes },
-        union(
-          [
-            ...new Set(
-              face.spans.filter((span) => span.kind === 'wall').map((span) => span.boundaryId),
-            ),
-          ].flatMap((id) =>
-            baselineFootprints.has(id as WallNode['id'])
-              ? [baselineFootprints.get(id as WallNode['id'])!]
-              : [],
-          ),
-        ),
-      ).sort((a, b) => area([b]) - area([a]))[0] ?? { outer: [], holes: [] }
-      previewBaseline.rooms.set(face.id, {
-        walls: roomWallsKey(face, draft, baselineFootprints),
-        room: {
-          zoneId: zone.id,
-          polygon: zone.polygon,
-          holes: zone.holes,
-          clear,
-          spans: face.spans,
-        },
-      })
-    }
-  }
-  let wallIds = new Set<WallNode['id']>(
-    Object.values(draft)
-      .filter((node): node is WallNode => node.type === 'wall' && node.parentId === levelId)
-      .map((node) => node.id),
-  )
-  let separatorIds = new Set<string>(
-    Object.values(draft)
-      .filter((node) => node.type === 'separator' && node.parentId === levelId)
-      .map((node) => node.id),
-  )
-  // `separators`, when given, are the level's invisible walls as the gesture
-  // leaves them (an invisible-wall push); left out, the stored ones stand.
-  return (walls: readonly WallNode[], separators?: readonly SeparatorNode[]) => {
-    const currentIds = new Set<WallNode['id']>()
-    for (const wall of walls) {
-      if (wall.parentId !== levelId && !boundingWalls?.has(wall.id)) continue
-      if (wall.parentId === levelId) currentIds.add(wall.id)
-      if (draft[wall.id] !== wall) draft[wall.id] = wall
-    }
-    // A level wall left out is one the gesture removes.
-    for (const id of wallIds) if (!currentIds.has(id)) delete draft[id]
-    wallIds = currentIds
-    if (separators) {
-      const current = new Set<string>()
-      for (const separator of separators) {
-        if (separator.parentId !== levelId) continue
-        current.add(separator.id)
-        if (draft[separator.id] !== separator) draft[separator.id] = separator
-      }
-      for (const id of separatorIds) if (!current.has(id)) delete draft[id]
-      separatorIds = current
-    }
-    let id = 0
-    // The stored surfaces are the committed reconciliation; only what the
-    // moved walls reshape differs from them.
-    return reconcileLevelStructure({
-      levelId,
-      nodes: draft,
-      previewBaseline,
-      mintId: (kind) => `${kind}_preview_${id++}`,
-    }).patches.flatMap((patch) =>
-      patch.op === 'update' &&
-      (nodes[patch.id]?.type === 'zone' ||
-        nodes[patch.id]?.type === 'ceiling' ||
-        nodes[patch.id]?.type === 'slab')
-        ? [patch]
-        : [],
-    )
   }
 }

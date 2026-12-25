@@ -64,6 +64,8 @@ export type RoofShapeInsets = {
   iL?: number
   iR?: number
   dutchI?: number
+  /** Mansard: how far in from this volume's edge its slope breaks; the shape's own share of the base else. */
+  mansardI?: number
 }
 
 export type RoofShapeRatios = {
@@ -491,7 +493,9 @@ export function getRoofModuleFaces(input: {
       [m3, m4, r1, r2],
     )
   } else if (input.type === 'mansard') {
-    const i = Math.min(input.baseW, input.baseD) * input.shapeRatios.mansardSteepWidthRatio
+    const i =
+      input.insets.mansardI ??
+      Math.min(input.baseW, input.baseD) * input.shapeRatios.mansardSteepWidthRatio
     const mh = input.wh + i * (input.tanTheta || 0)
 
     const m1 = v(-input.w / 2 + i, mh, input.d / 2 - i)

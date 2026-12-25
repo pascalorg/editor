@@ -10,6 +10,7 @@ import type {
   StairNode,
   SurfaceHoleMetadata,
 } from '../../schema'
+import { hasNativeTrait, isNativeStair } from '../../schema/element-base-kinds'
 import { resolveCeilingHeight } from '../../services/level-height'
 import { getLevelElevations } from '../../services/storey'
 import { stairClearanceOpening } from './stair-clearance'
@@ -192,6 +193,15 @@ export function changedStairOpeningOwners(
   after: Record<string, AnyNode>,
 ): Set<string> {
   const owners = new Set<string>()
+  for (const cut of queryNodes(after, { type: 'floor-opening' })) {
+    if (
+      'ownerId' in cut &&
+      cut.ownerId &&
+      !('surfaceId' in cut && cut.surfaceId) &&
+      before[cut.id] !== cut
+    )
+      owners.add(cut.ownerId)
+  }
   const beforeElevations = getLevelElevations(before)
   const afterElevations = getLevelElevations(after)
   const span = (
@@ -226,10 +236,10 @@ export function changedStairOpeningOwners(
   )) {
     const previous = before[id]
     const current = after[id]
-    if (previous?.type !== 'stair' && current?.type !== 'stair') continue
+    if (!isNativeStair(previous) && !isNativeStair(current)) continue
     if (
-      previous?.type !== 'stair' ||
-      current?.type !== 'stair' ||
+      !isNativeStair(previous) ||
+      !isNativeStair(current) ||
       previous !== current ||
       current.children.some((childId) => before[childId] !== after[childId]) ||
       span(previous, before, beforeElevations) !== span(current, after, afterElevations) ||
@@ -259,6 +269,8 @@ function getStairOpeningPolygons(
   const source = fromLevelId
     ? getLevelElevations(nodes as Record<AnyNodeId, AnyNode>).get(fromLevelId)
     : undefined
+  // The target is measured from the same placement datum here and below.
+  // stairClearanceOpening applies the slab support to the treads, never to the ceiling.
   const underside = (source?.baseY ?? 0) + stair.position[1] + targetElevation - thickness
   return stairClearanceOpening(stair, nodes, underside, openingOffset, underside + thickness)
 }
@@ -308,9 +320,7 @@ function getTargetSlabElevationForStair(
     return slab.elevation ?? 0.05
   }
 
-  return (
-    slabElevation.baseY - fromElevation.baseY + (slab.elevation ?? 0.05) - (stair.position[1] ?? 0)
-  )
+  return slabElevation.baseY - fromElevation.baseY + (slab.elevation ?? 0.05) - stair.position[1]
 }
 
 function getTargetCeilingElevationForStair(
@@ -333,7 +343,7 @@ function getTargetCeilingElevationForStair(
     return ceilingHeight
   }
 
-  return ceilingElevation.baseY - fromElevation.baseY + ceilingHeight - (stair.position[1] ?? 0)
+  return ceilingElevation.baseY - fromElevation.baseY + ceilingHeight - stair.position[1]
 }
 
 function shouldApplyStairToSlab(
@@ -386,17 +396,52 @@ function shouldApplyStairToCeiling(
   return ceilingLevel >= minLevel && ceilingLevel < maxLevel
 }
 
+/**
+ * Which end of the stair a surface of a level belongs to: the ceiling it leaves through, the floor
+ * it arrives on, or one of a storey it passes between them. Null for a surface it does not cut.
+ */
+export function stairSurfaceEnd(
+  stair: StairNode,
+  levelId: string,
+  surface: 'floor' | 'ceiling',
+  nodes: Record<string, AnyNode>,
+): 'source' | 'destination' | 'between' | null {
+  const { fromLevelId, toLevelId } = getResolvedStairLevelIds(stair, nodes)
+  if (surface === 'ceiling')
+    return !shouldApplyStairToCeiling(stair, levelId, nodes)
+      ? null
+      : levelId === fromLevelId
+        ? 'source'
+        : 'between'
+  return !shouldApplyStairToSlab(stair, levelId, nodes)
+    ? null
+    : levelId === toLevelId
+      ? 'destination'
+      : 'between'
+}
+
 /** A load migration supplies its historical resolver; live edits use clearance geometry. */
 export function syncAutoStairOpenings(
   nodes: Record<string, AnyNode>,
-  resolveOpening: OpeningResolver = getStairOpeningPolygons,
+  openingOf: OpeningResolver = getStairOpeningPolygons,
 ) {
+  // A storey's floors and ceilings mostly lie at one height: a stair opens them all alike.
+  const resolved = new Map<string, ReturnType<OpeningResolver>>()
+  const resolveOpening: OpeningResolver = (stair, record, elevation, offset, thickness) => {
+    const key = `${stair.id} ${elevation} ${offset} ${thickness}`
+    let polygons = resolved.get(key)
+    if (polygons === undefined) {
+      polygons = openingOf(stair, record, elevation, offset, thickness)
+      resolved.set(key, polygons)
+    }
+    return polygons
+  }
   const stairs = queryNodes(nodes, { type: 'stair' }).filter(
-    (node): node is StairNode => node.type === 'stair' && node.visible !== false,
+    (node): node is StairNode => isNativeStair(node) && node.visible !== false,
   )
-  const slabs = queryNodes(nodes, { type: 'slab' }).filter(
-    (node): node is SlabNode => node.type === 'slab',
-  )
+  const slabs = queryNodes(nodes, { type: 'slab' })
+    .filter((node) => hasNativeTrait(node, 'polygon'))
+    .filter((node): node is SlabNode => hasNativeTrait(node, 'polygon'))
   const ceilings = queryNodes(nodes, { type: 'ceiling' }).filter(
     (node): node is CeilingNode => node.type === 'ceiling',
   )

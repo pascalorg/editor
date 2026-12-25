@@ -129,7 +129,16 @@ export function parityScene(
   }
   scene.updateMatrixWorld(true)
   sceneRegistry.clear()
-  useScene.setState({ nodes: nodes as never, dirtyNodes: new Set() })
+  // Replay the reference snapshot verbatim, including historic openings
+  // whose spans a new edit would reject.
+  useScene.document.load({
+    ...useScene.document.snapshot(),
+    nodes: nodes as never,
+    rootNodeIds: Object.values(nodes)
+      .filter((node) => !node.parentId)
+      .map((node) => node.id),
+  })
+  useScene.setState({ dirtyNodes: new Set() })
   for (const [id, object] of objects) {
     sceneRegistry.nodes.set(id, object)
     sceneRegistry.byType[nodes[id]!.type]!.add(id)
@@ -218,6 +227,11 @@ export function parityScene(
       for (const [id, object] of oldObjects) sceneRegistry.nodes.set(id, object)
       for (const [key, ids] of Object.entries(oldTypes))
         for (const id of ids) sceneRegistry.byType[key]!.add(id)
+      useScene.document.load({
+        ...useScene.document.snapshot(),
+        nodes: previous.nodes,
+        rootNodeIds: previous.rootNodeIds,
+      })
       useScene.setState(previous)
       restoreRegistry()
     },

@@ -4,15 +4,23 @@ import { prepareTranslucentPreview, usePreviewObject3D } from '@pascal-app/viewe
 import { EDITOR_LAYER } from '../../../lib/constants'
 
 export function GeometryPreview({ node, invalid }: { node: AnyNode; invalid?: boolean }) {
-  const definition = nodeRegistry.get(node.type)
+  const definition = nodeRegistry.forNode(node)
   const object = usePreviewObject3D(() => {
     const document = useScene.document
-    const built = definition?.geometry?.(node, {
-      resolve: document.get.bind(document) as never,
-      children: [],
-      siblings: [],
-      parent: node.parentId ? (document.get(node.parentId) ?? null) : null,
-    })
+    const build = () =>
+      definition?.geometry?.(node, {
+        resolve: document.get.bind(document) as never,
+        children: [],
+        siblings: [],
+        parent: node.parentId ? (document.get(node.parentId) ?? null) : null,
+      })
+    let built: ReturnType<typeof build>
+    try {
+      built = build()
+    } catch (error) {
+      // A refused draft may be a shape its kind cannot build at all; its outline still shows.
+      if (!invalid) throw error
+    }
     if (built)
       prepareTranslucentPreview(built, {
         layer: EDITOR_LAYER,

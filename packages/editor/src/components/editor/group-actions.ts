@@ -1,75 +1,33 @@
-import {
-  type AnyNode,
-  type AnyNodeId,
-  bboxCornerAnchors,
-  collectAlignmentAnchors,
-  emitter,
-  pauseSceneHistory,
-  pauseSpaceDetection,
-  resolveAlignment,
-  resumeSceneHistory,
-  resumeSpaceDetection,
-  type SceneMaterialId,
-  useLiveNodeOverrides,
-  useLiveTransforms,
-  useScene,
-} from '@pascal-app/core'
-import {
-  commitViewportInput,
-  isTypingTarget,
-  markPerfAction,
-  timeSpan,
-  useViewer,
-} from '@pascal-app/viewer'
-import { Plane, Vector2, Vector3 } from 'three'
+import { type AnyNodeId, runSceneHistoryDraftWrite, useScene } from '@pascal-app/core'
+import { commitViewportInput, markPerfAction, timeSpan, useViewer } from '@pascal-app/viewer'
+import type { CarriedCopies } from '../../lib/carried-copies'
 import { GROUP_MOVE_DRAG_LABEL } from '../../lib/contextual-help'
+import { deleteByHand } from '../../lib/edit-consent'
 import { clientToPlan } from '../../lib/floorplan/plan-coords'
+import { holdPress, turnKey, viewOf } from '../../lib/held-press'
+import { putAway } from '../../lib/in-hand'
 import { beginInput } from '../../lib/input-marks'
 import { deleteSelectedSeparator, requestRoomDeletion } from '../../lib/room-structure-commands'
 import { captureElementActionOrigin, completeElementAction } from '../../lib/room-zone-routing'
 import {
+  clipboardSourceIds,
   copySelectedNodesToEditorClipboard,
   duplicateNodesToLevel,
-  getEditorClipboardSnapshot,
   type PasteRefusal,
   pasteSystemEditorClipboardToLevel,
 } from '../../lib/scene-clipboard'
 import { emitDeleteSFX, sfxEmitter } from '../../lib/sfx-bus'
-import useAlignmentGuides from '../../store/use-alignment-guides'
 import useDeleteConfirmation from '../../store/use-delete-confirmation'
-import useEditor, {
-  isAlignmentGuideActive,
-  isBrushMode,
-  isGridSnapActive,
-  isMagneticSnapActive,
-} from '../../store/use-editor'
+import useEditor, { isBrushMode } from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
 import useInteractionScope from '../../store/use-interaction-scope'
-import { useFloorplanGroupDrag } from '../editor-2d/floorplan-group-move'
-import {
-  beginGroupWallPush,
-  classifyParticipant,
-  collectParticipants,
-  computeGroupBox,
-  groupPlanBounds,
-  levelFrame,
-  planBoundsCenter,
-  rotateGroupSnapshots,
-  rotatePlanBounds,
-  translateGroupPatches,
-  type Vec2,
-} from './group-transform-shared'
-import { swallowNextClick } from './handles/use-handle-drag'
+import { beginGroupSession } from './group-session'
+import { carryPlane, groupParticipants, levelFrame, type Vec2 } from './group-transform-shared'
 import { getEditorThreeContext } from './three-context-bridge'
 
-// Whole-selection actions behind the group action menu (Move / Duplicate /
-// Delete), shared by the 2D and 3D menus. The Move flow is a "pick-up": the
-// selection rides the cursor (relative to where tracking starts, so nothing
-// teleports) across BOTH surfaces — floor plan via the scene CTM, 3D via a
-// ground-plane raycast through the bridged camera — until a click commits it
-// as one undo step. Escape / right-click cancels.
+// Whole-selection actions behind the group action menu (Move / Duplicate / Delete), shared by
+// the 2D and 3D menus.
 
-const ALIGNMENT_THRESHOLD_M = 0.08
 // Matches the keyboard Delete arm's accidental-bulk-delete guard.
 const BULK_DELETE_THRESHOLD = 10
 
@@ -77,11 +35,7 @@ const BULK_DELETE_THRESHOLD = 10
 // multi-selection; Duplicate can legitimately land on a single cloned root).
 function groupParticipantIds(): string[] {
   const { selectedIds, levelId } = useViewer.getState().selection
-  if (selectedIds.length === 0) return []
-  const nodes = useScene.getState().nodes
-  return selectedIds.filter(
-    (id) => classifyParticipant(nodes[id as AnyNodeId], levelId, nodes) !== null,
-  )
+  return groupParticipants(selectedIds, levelId, useScene.getState().nodes)
 }
 
 /** True when the current selection is a group the pick-up move can carry. */
@@ -90,353 +44,96 @@ export function canGroupPickUp(): boolean {
 }
 
 /**
- * Pick up the current multi-selection: it follows the cursor (delta-relative)
- * until a click commits, mirroring the single-node `movingNode` flow. Returns
- * false when the selection holds no transformable participants.
+ * Pick up the current selection: it follows the pointer over the plan and the 3D view until a click
+ * puts it down. `grabbed` by its own body, it goes from where it stands. Escape or a right click puts it back. Returns false when
+ * nothing in the selection can be carried.
  *
- * `scopeToSelection` drops the welded-neighbor endpoints, so connected walls
- * don't stretch along with the move. The
- * Duplicate flow needs this: its clones sit EXACTLY on the originals, so
- * junction coincidence would otherwise weld the originals into the pick-up
- * and drag them along with the copies.
+ * `copies` are put down with the click, or called off, taken away again.
  */
 export function startGroupPickUp(
-  opts: { onCancel?: () => void; positionAtCursor?: boolean; scopeToSelection?: boolean } = {},
+  opts: { grabbed?: boolean; copies?: CarriedCopies } = {},
 ): boolean {
-  const { selectedIds, levelId } = useViewer.getState().selection
-  const participantIds = groupParticipantIds()
-  if (participantIds.length === 0) return false
-  const nodes = useScene.getState().nodes
-  const collected = collectParticipants(participantIds, nodes, levelId)
-  // Mutable: mid-carry R/T rotates these snapshots in place.
-  let starts = collected.starts
-  let links = opts.scopeToSelection ? [] : collected.links
-  if (starts.length === 0) return false
-  const affectedIds: AnyNodeId[] = [...starts.map((s) => s.id), ...links.map((l) => l.id)]
+  const { levelId } = useViewer.getState().selection
+  const ids = groupParticipantIds()
+  if (!ids.length) return false
+  const { inverse } = levelFrame(levelId)
+  const carriedTo = carryPlane(ids)
 
-  const { inverse: frameInv } = levelFrame(levelId)
-  const restBox = computeGroupBox(participantIds)
-  const startBounds = groupPlanBounds(starts, frameInv)
-  if (!startBounds) return false
-  // Mutable: mid-carry R/T re-seeds the footprint around the same pivot.
-  let restBounds = startBounds
-  let carriedRotation = 0
-  // Rotation pivot for mid-carry R/T; stable across the whole pick-up.
-  const restCenter = planBoundsCenter(restBounds)
-  // Ground plane for the 3D surface: the meshes' base when available, floor
-  // level otherwise. Placements live in the level frame, so both surfaces
-  // resolve into it before measuring.
-  const plane = new Plane(new Vector3(0, 1, 0), -(restBox?.min.y ?? 0))
-
-  // Alignment candidates — everything outside the moving set; the group
-  // aligns as one rigid footprint via its bbox corners + center.
-  const movingIdSet = new Set<string>(affectedIds)
-  const staticNodes: Record<string, AnyNode> = {}
-  for (const [nid, n] of Object.entries(nodes)) {
-    if (n && !movingIdSet.has(nid)) staticNodes[nid] = n
-  }
-  const candidates = collectAlignmentAnchors(staticNodes, '', levelId)
-  let restAnchors = bboxCornerAnchors(
-    'group-move',
-    restBounds.minX,
-    restBounds.minZ,
-    restBounds.maxX,
-    restBounds.maxZ,
-  )
-
-  // Cursor → level-frame plan point, whichever surface the pointer is over.
-  const ndc = new Vector2()
-  const resolvePlanPoint = (e: PointerEvent): Vec2 | null => {
+  /** The pointer on the level's plan, whichever view it is over; null over anything else. */
+  const planPoint = (e: PointerEvent): Vec2 | null => {
+    // A panel may lie over the plan.
+    if (viewOf(e.target) === null) return null
     const three = getEditorThreeContext()
     if (three && e.target === three.domElement) {
-      const rect = three.domElement.getBoundingClientRect()
-      ndc.set(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1,
-      )
-      three.raycaster.setFromCamera(ndc, three.camera)
-      const hit = new Vector3()
-      if (!three.raycaster.ray.intersectPlane(plane, hit)) return null
-      const local = hit.applyMatrix4(frameInv)
-      return [local.x, local.z]
+      const hit = carriedTo(e.clientX, e.clientY)
+      if (!hit) return null
+      hit.applyMatrix4(inverse)
+      return [hit.x, hit.z]
     }
-    // Anywhere inside the floor-plan viewport counts (the scene `<g>` only
-    // covers painted elements, so bounds-test the owning SVG).
-    const sceneEl = document.querySelector('g[data-floorplan-scene]') as SVGGElement | null
-    const svg = sceneEl?.ownerSVGElement
-    if (!svg) return null
-    const rect = svg.getBoundingClientRect()
+    // Anywhere inside the plan counts (the scene `<g>` only covers what is painted).
+    const svg = (document.querySelector('g[data-floorplan-scene]') as SVGGElement | null)
+      ?.ownerSVGElement
+    const rect = svg?.getBoundingClientRect()
     if (
+      !rect ||
       e.clientX < rect.left ||
       e.clientX > rect.right ||
       e.clientY < rect.top ||
       e.clientY > rect.bottom
-    ) {
+    )
       return null
-    }
     const plan = clientToPlan(e.clientX, e.clientY)
     return plan ? [plan[0], plan[1]] : null
   }
 
-  let startPlan: Vec2 | null = null
-  let lastDelta: Vec2 | null = null
-
-  for (const id of affectedIds) {
-    useLiveTransforms.getState().clear(id)
-  }
-  sfxEmitter.emit('sfx:item-pick')
-  pauseSceneHistory(useScene)
-  useInteractionScope.getState().begin({
-    kind: 'handle-drag',
-    nodeId: (participantIds[0] ?? '') as AnyNodeId,
-    handle: GROUP_MOVE_DRAG_LABEL,
+  // From a button or the keyboard it comes centred under the pointer; grabbed by its own body it
+  // goes by how far that travels.
+  let from: Vec2 | null = null
+  const session = beginGroupSession({
+    ids,
+    levelId,
+    label: GROUP_MOVE_DRAG_LABEL,
+    copies: opts.copies,
+    onEnd: (cancelled) => {
+      held.end()
+      if (document.body.style.cursor === 'grabbing') document.body.style.cursor = ''
+      if (cancelled && opts.copies) useViewer.getState().setSelection({ selectedIds: [] })
+    },
   })
+  if (!session) return false
+  if (!opts.grabbed) from = session.pivot
   document.body.style.cursor = 'grabbing'
-  // Walls alone move as their push arrows do; copies (paste, duplicate) are
-  // carried rigidly, joined to nothing yet.
-  const push = opts.scopeToSelection ? null : beginGroupWallPush(starts, levelId)
-
-  const applyMove = (e: PointerEvent) => {
-    const plan = resolvePlanPoint(e)
-    if (!plan) return
-    // Ordinary moves are delta-relative so the group never teleports. A
-    // pasted selection instead arrives centered under the cursor.
-    if (!opts.positionAtCursor && !startPlan) {
-      startPlan = plan
-      return
-    }
-    const step = useEditor.getState().gridSnapStep
-    const snap = isGridSnapActive() && step > 0
-    const rawDx = opts.positionAtCursor ? plan[0] - restCenter[0] : plan[0] - startPlan![0]
-    const rawDz = opts.positionAtCursor ? plan[1] - restCenter[1] : plan[1] - startPlan![1]
-    let dx = snap ? Math.round(rawDx / step) * step : rawDx
-    let dz = snap ? Math.round(rawDz / step) * step : rawDz
-
-    // Pushed walls don't move as one footprint, so they have no box to align.
-    if (!push && isAlignmentGuideActive() && candidates.length > 0 && restAnchors.length > 0) {
-      const result = resolveAlignment({
-        moving: restAnchors.map((a) => ({ ...a, x: a.x + dx, z: a.z + dz })),
-        candidates,
-        threshold: ALIGNMENT_THRESHOLD_M,
-      })
-      if (result.snap && isMagneticSnapActive()) {
-        dx += result.snap.dx
-        dz += result.snap.dz
+  const held = holdPress({
+    press: null,
+    // On a panel or the toolbar it stays in hand.
+    takes: (event) => !!planPoint(event),
+    onMove: (event) => {
+      const to = planPoint(event)
+      if (!to) return
+      from ??= to
+      if (from !== to) session.carry([to[0] - from[0], to[1] - from[1]], to)
+    },
+    onRelease: () => {
+      session.drop()
+      if (session.active) return 'carry'
+    },
+    onCancel: (reason) => session.cancel(reason),
+    onKey: (event) => {
+      const key = event.key.toLowerCase()
+      if ((event.metaKey || event.ctrlKey) && (key === 'c' || key === 'v' || key === 'x')) {
+        // The clipboard takes over, and hears the same key next. Copied first: copies in hand are
+        // gone once they are called off.
+        if (key !== 'v') copySelectedNodesToEditorClipboard()
+        held.cancel()
+        return false
       }
-      useAlignmentGuides.getState().set(result.guides)
-    } else {
-      useAlignmentGuides.getState().clear()
-    }
-
-    applyDelta(dx, dz)
-  }
-
-  const applyDelta = (dx: number, dz: number) => {
-    if (!lastDelta || lastDelta[0] !== dx || lastDelta[1] !== dz) {
-      sfxEmitter.emit('sfx:grid-snap')
-      lastDelta = [dx, dz]
-    }
-    if (push) {
-      push.preview([dx, dz])
-      return
-    }
-
-    const entries = translateGroupPatches(starts, links, dx, dz)
-    const patchById = new Map(entries)
-    const liveTransforms = useLiveTransforms.getState()
-    for (const start of starts) {
-      if (start.kind === 'scalar') {
-        const patch = patchById.get(start.id)
-        if (patch) {
-          liveTransforms.set(start.id, {
-            position: patch.position as [number, number, number],
-            rotation: start.rotation,
-          })
-        }
-      }
-      useScene.getState().markDirty(start.id)
-    }
-    for (const l of links) {
-      useScene.getState().markDirty(l.id)
-    }
-    useLiveNodeOverrides.getState().setMany(entries)
-    useFloorplanGroupDrag.getState().set([dx, dz])
-  }
-
-  // Mid-carry R/T: rotate the SNAPSHOTS around the rest pivot and re-apply
-  // the current delta — the carried group turns exactly like the idle
-  // keyboard rotate, and the placement stays a single updateNodes.
-  const rotateCarried = (direction: 1 | -1) => {
-    // Pushed walls keep their bearing: there is nothing to turn.
-    if (push) return
-    const pivot = { x: restCenter[0], z: restCenter[1] }
-    const delta = -direction * (Math.PI / 4)
-    const rotated = rotateGroupSnapshots(starts, links, pivot, delta)
-    starts = rotated.starts
-    links = rotated.links
-    carriedRotation += delta
-    restBounds = rotatePlanBounds(startBounds, pivot, carriedRotation)
-    restAnchors = bboxCornerAnchors(
-      'group-move',
-      restBounds.minX,
-      restBounds.minZ,
-      restBounds.maxX,
-      restBounds.maxZ,
-    )
-    sfxEmitter.emit('sfx:item-rotate')
-    applyDelta(lastDelta?.[0] ?? 0, lastDelta?.[1] ?? 0)
-  }
-
-  const clearLivePreviews = () => {
-    push?.cancel()
-    const overrides = useLiveNodeOverrides.getState()
-    const liveTransforms = useLiveTransforms.getState()
-    for (const id of affectedIds) {
-      overrides.clear(id)
-      liveTransforms.clear(id)
-      useScene.getState().markDirty(id)
-    }
-  }
-
-  const removeListeners = () => {
-    window.removeEventListener('pointermove', onMove)
-    window.removeEventListener('pointerdown', onPointerDown, true)
-    window.removeEventListener('pointerup', onPointerUp, true)
-    window.removeEventListener('keydown', onKeyDown, true)
-    window.removeEventListener('contextmenu', onContextMenu, true)
-  }
-
-  // History resume pairs one-to-one with the pause above, on the commit and
-  // cancel paths only.
-  const teardown = () => {
-    removeListeners()
-    if (document.body.style.cursor === 'grabbing') document.body.style.cursor = ''
-    useAlignmentGuides.getState().clear()
-    useInteractionScope
-      .getState()
-      .endIf((sc) => sc.kind === 'handle-drag' && sc.handle === GROUP_MOVE_DRAG_LABEL)
-    useFloorplanGroupDrag.getState().set(null)
-  }
-
-  const commit = () => {
-    swallowNextClick()
-    sfxEmitter.emit('sfx:item-place')
-    if (push) {
-      resumeSceneHistory(useScene)
-      push.commit()
-      teardown()
-      return
-    }
-    const overrides = useLiveNodeOverrides.getState()
-    const updates: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
-    for (const id of affectedIds) {
-      const patch = overrides.get(id)
-      if (patch) updates.push({ id, data: patch as Partial<AnyNode> })
-    }
-    // Group transforms move existing structure rigidly — the wall-driven room
-    // auto-detection must not re-create floors/ceilings for the walls' new
-    // positions (that belongs to wall building/editing). Paused around the
-    // commit; the sync rolls its baseline forward for paused changes.
-    pauseSpaceDetection()
-    resumeSceneHistory(useScene)
-    if (updates.length > 0) useScene.getState().updateNodes(updates)
-    resumeSpaceDetection()
-    clearLivePreviews()
-    teardown()
-  }
-
-  const cancel = () => {
-    clearLivePreviews()
-    resumeSceneHistory(useScene)
-    teardown()
-    opts.onCancel?.()
-  }
-
-  const onMove = (e: PointerEvent) => {
-    applyMove(e)
-  }
-
-  // Capture phase: commit before the press reaches selection / tools, so the
-  // drop click can't also select whatever lands under the cursor.
-  // The placement gesture: the press over a tracked surface is claimed in
-  // capture phase and the commit runs on ITS pointerup, also claimed — the
-  // canvas never sees either, so `use-node-events` cannot synthesize a
-  // selection click from the release (which would re-select whatever sits
-  // under the cursor and break the multi-selection).
-  let commitPointerId: number | null = null
-
-  const onPointerDown = (e: PointerEvent) => {
-    if (e.button === 2) {
-      e.preventDefault()
-      e.stopPropagation()
-      cancel()
-      return
-    }
-    if (e.button !== 0) return
-    // Only a press over a tracked surface commits; a click on side panels or
-    // the toolbar keeps the pick-up alive.
-    if (!resolvePlanPoint(e)) return
-    if (opts.positionAtCursor && !lastDelta) applyMove(e)
-    e.preventDefault()
-    e.stopPropagation()
-    commitPointerId = e.pointerId
-  }
-
-  const onPointerUp = (e: PointerEvent) => {
-    if (commitPointerId === null || e.pointerId !== commitPointerId) return
-    commitPointerId = null
-    // Raise `inputDragging` through this event's dispatch so the canvas's
-    // use-node-events suppresses the selection click it synthesizes on every
-    // pointerup (stopPropagation would also break the window bubble
-    // listeners that clear the box-select pointer suppression).
-    useViewer.getState().setInputDragging(true)
-    setTimeout(() => useViewer.getState().setInputDragging(false), 0)
-    commit()
-  }
-
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (isTypingTarget(e.target)) return
-    const key = e.key.toLowerCase()
-    if ((e.metaKey || e.ctrlKey) && (key === 'c' || key === 'v' || key === 'x')) {
-      // A clipboard chord replaces the current carry. Let the global keyboard
-      // arm receive the same event after this cancellation. Capture C/X first:
-      // pasted or duplicated carries delete their transient selection while
-      // cancelling, so the global arm would otherwise see nothing.
-      if (key === 'c' || key === 'x') {
-        copySelectedNodesToEditorClipboard()
-      }
-      cancel()
-      return
-    }
-    if ((key === 'r' || key === 't') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-      e.preventDefault()
-      e.stopPropagation()
-      rotateCarried(key === 'r' ? 1 : -1)
-      return
-    }
-    if (e.key === 'Delete' || e.key === 'Backspace') {
-      // Deleting mid-carry: put the group down first (revert), then let the
-      // global Delete arm remove the selection — no dangling carry. The
-      // duplicate flow's onCancel already discards the clones instead.
-      cancel()
-      return
-    }
-    if (e.key !== 'Escape') return
-    e.preventDefault()
-    e.stopPropagation()
-    cancel()
-  }
-
-  const onContextMenu = (e: Event) => {
-    e.preventDefault()
-    e.stopPropagation()
-  }
-
-  window.addEventListener('pointermove', onMove)
-  window.addEventListener('pointerdown', onPointerDown, true)
-  window.addEventListener('pointerup', onPointerUp, true)
-  window.addEventListener('keydown', onKeyDown, true)
-  window.addEventListener('contextmenu', onContextMenu, true)
+      const turned = turnKey(event)
+      if (turned) session.turnStep(turned)
+      // Put back first; the key then deletes what is selected.
+      else if (event.key === 'Delete' || event.key === 'Backspace') held.cancel()
+      return !!turned
+    },
+  })
   return true
 }
 
@@ -452,38 +149,13 @@ export function duplicateSelectionAndPickUp(): boolean {
   const result = duplicateNodesToLevel(
     selectedIds as AnyNodeId[],
     (levelId ?? undefined) as AnyNodeId | undefined,
+    true,
   )
-  if (!result || result.pastedIds.length === 0) return false
+  if (!result?.carried || result.pastedIds.length === 0) return false
   sfxEmitter.emit('sfx:item-pick')
-  startGroupPickUp({
-    scopeToSelection: true,
-    onCancel: () => {
-      useScene.getState().deleteNodes(result.pastedIds)
-      useViewer.getState().setSelection({ selectedIds: [] })
-    },
-  })
+  // What no pointer can carry is put down where it is.
+  if (!startGroupPickUp({ copies: result.carried })) result.carried.place()
   return true
-}
-
-function sceneReferencesMaterial(materialId: string) {
-  const reference = `scene:${materialId}`
-  const containsReference = (value: unknown): boolean => {
-    if (value === reference) return true
-    if (Array.isArray(value)) return value.some(containsReference)
-    if (value && typeof value === 'object') {
-      return Object.values(value).some(containsReference)
-    }
-    return false
-  }
-  return Object.values(useScene.getState().nodes).some(containsReference)
-}
-
-function removeUnusedPasteMaterials(materialIds: SceneMaterialId[]) {
-  for (const materialId of materialIds) {
-    if (!sceneReferencesMaterial(materialId)) {
-      useScene.getState().removeSceneMaterial(materialId)
-    }
-  }
 }
 
 const REFUSED_PASTE_REASONS: Record<PasteRefusal, [one: string, many: string]> = {
@@ -519,10 +191,7 @@ let pastePending = false
  */
 export async function pasteSelectionAndPickUp(targetLevelId?: AnyNodeId): Promise<boolean> {
   if (pastePending) return false
-  const activeScope = useInteractionScope.getState().scope
-  if (activeScope.kind === 'placing' || activeScope.kind === 'moving') {
-    emitter.emit('tool:cancel')
-  }
+  putAway()
   // Paint and sculpt hold their scope for the whole *mode*, so a pick-up would
   // `begin({kind: 'handle-drag'})` over it — scopes are single-owner, so the brush
   // would stay armed and painting while the editor believed a group move was
@@ -536,7 +205,7 @@ export async function pasteSelectionAndPickUp(targetLevelId?: AnyNodeId): Promis
   pastePending = true
   let result: Awaited<ReturnType<typeof pasteSystemEditorClipboardToLevel>>
   try {
-    result = await pasteSystemEditorClipboardToLevel(targetLevelId)
+    result = await pasteSystemEditorClipboardToLevel(targetLevelId, true)
   } finally {
     pastePending = false
   }
@@ -545,13 +214,8 @@ export async function pasteSelectionAndPickUp(targetLevelId?: AnyNodeId): Promis
       .getState()
       .showNotice(refusedObjectsNotice(result.refusedIds.length, result.refusal))
   }
-  if (!result || result.pastedIds.length === 0) return false
+  if (!result?.carried || result.pastedIds.length === 0) return false
 
-  const discardPaste = () => {
-    useScene.getState().deleteNodes(result.pastedIds)
-    removeUnusedPasteMaterials(result.createdMaterialIds)
-    useViewer.getState().setSelection({ selectedIds: [] })
-  }
   if (result.pastedIds.length === 1) {
     const rootId = result.pastedIds[0]!
     const root = useScene.getState().nodes[rootId]
@@ -561,7 +225,9 @@ export async function pasteSelectionAndPickUp(targetLevelId?: AnyNodeId): Promis
           ? (root.metadata as Record<string, unknown>)
           : {}
       const draft = { ...root, metadata: { ...metadata, isNew: true } }
-      useScene.getState().updateNode(rootId, { metadata: draft.metadata })
+      runSceneHistoryDraftWrite(() =>
+        useScene.getState().updateNode(rootId, { metadata: draft.metadata }),
+      )
       useViewer.getState().setSelection({ selectedIds: [] })
       const unsubscribe = useInteractionScope.subscribe((state, previous) => {
         const previousOwnsDraft =
@@ -572,20 +238,26 @@ export async function pasteSelectionAndPickUp(targetLevelId?: AnyNodeId): Promis
           state.scope.nodeId === rootId
         if (!previousOwnsDraft || currentOwnsDraft) return
         unsubscribe()
-        removeUnusedPasteMaterials(result.createdMaterialIds)
+        const left = useScene.getState().nodes[rootId]?.metadata as { isNew?: boolean } | undefined
+        if (left?.isNew) result.carried?.discard()
+        else result.carried?.release()
       })
       useEditor.getState().setMovingNode(draft)
+      const { scope } = useInteractionScope.getState()
+      if (!('nodeId' in scope) || scope.nodeId !== rootId) {
+        unsubscribe()
+        result.carried.discard()
+        return false
+      }
       sfxEmitter.emit('sfx:item-pick')
       return true
     }
   }
 
-  const started = startGroupPickUp({
-    positionAtCursor: true,
-    scopeToSelection: true,
-    onCancel: discardPaste,
-  })
-  if (!started) sfxEmitter.emit('sfx:item-place')
+  if (!startGroupPickUp({ copies: result.carried })) {
+    result.carried.place()
+    sfxEmitter.emit('sfx:item-place')
+  }
   return true
 }
 
@@ -596,15 +268,15 @@ export async function pasteSelectionAndPickUp(targetLevelId?: AnyNodeId): Promis
  */
 export function cutSelectionToEditorClipboard(): boolean {
   if (!copySelectedNodesToEditorClipboard()) return false
-  const payload = getEditorClipboardSnapshot()
-  if (!payload || payload.rootIds.length === 0) return false
+  const sourceIds = clipboardSourceIds()
+  if (sourceIds.length === 0) return false
 
-  if (payload.rootIds.length === 1) {
-    emitDeleteSFX(useScene.getState().nodes[payload.rootIds[0]!]?.type)
+  if (sourceIds.length === 1) {
+    emitDeleteSFX(useScene.getState().nodes[sourceIds[0]!]?.type)
   } else {
     sfxEmitter.emit('sfx:structure-delete')
   }
-  useScene.getState().deleteNodes(payload.rootIds)
+  deleteByHand(sourceIds)
   useViewer.getState().setSelection({ selectedIds: [] })
   return true
 }
@@ -640,7 +312,7 @@ export function deleteSelection(eventTimeStamp?: number): boolean {
     } else {
       sfxEmitter.emit('sfx:structure-delete')
     }
-    timeSpan('store-commit', () => useScene.getState().deleteNodes(selectedIds))
+    timeSpan('store-commit', () => deleteByHand(selectedIds))
     commitViewportInput(input)
     useViewer.getState().setSelection({ selectedIds: [] })
     completeElementAction(origin)

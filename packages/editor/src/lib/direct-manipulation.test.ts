@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
-  DEFAULT_ANGLE_STEP,
   nodeRegistry,
   registerNode,
+  TUNING,
 } from '@pascal-app/core'
 import { z } from 'zod'
 import {
@@ -34,30 +34,26 @@ function registerTestDefinition(kind: string, overrides: Partial<AnyNodeDefiniti
 
 describe('snapDirectRotationDelta', () => {
   test('snaps rotation deltas to the default angle increment', () => {
-    expect(snapDirectRotationDelta(DEFAULT_ANGLE_STEP * 0.49, false)).toBe(0)
-    expect(snapDirectRotationDelta(DEFAULT_ANGLE_STEP * 0.51, false)).toBeCloseTo(
-      DEFAULT_ANGLE_STEP,
-    )
-    expect(snapDirectRotationDelta(DEFAULT_ANGLE_STEP * -1.49, false)).toBeCloseTo(
-      -DEFAULT_ANGLE_STEP,
-    )
+    expect(snapDirectRotationDelta(TUNING.turn.step * 0.49, false)).toBe(0)
+    expect(snapDirectRotationDelta(TUNING.turn.step * 0.51, false)).toBeCloseTo(TUNING.turn.step)
+    expect(snapDirectRotationDelta(TUNING.turn.step * -1.49, false)).toBeCloseTo(-TUNING.turn.step)
   })
 
   test('keeps the raw rotation delta while free-rotating', () => {
-    const rawDelta = DEFAULT_ANGLE_STEP * 0.42
+    const rawDelta = TUNING.turn.step * 0.42
     expect(snapDirectRotationDelta(rawDelta, true)).toBe(rawDelta)
   })
 })
 
 describe('resolveDirectRotationDragDelta', () => {
   test('maps horizontal pointer motion to the direct rotation delta direction', () => {
-    const radiansPerPixel = DEFAULT_ANGLE_STEP / 12
+    const radiansPerPixel = TUNING.turn.step / 12
 
     expect(resolveDirectRotationDragDelta(100, 112, radiansPerPixel, false)).toBeCloseTo(
-      -DEFAULT_ANGLE_STEP,
+      -TUNING.turn.step,
     )
     expect(resolveDirectRotationDragDelta(100, 88, radiansPerPixel, false)).toBeCloseTo(
-      DEFAULT_ANGLE_STEP,
+      TUNING.turn.step,
     )
   })
 

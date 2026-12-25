@@ -8,7 +8,7 @@ import {
   useEditor,
   useFloorplanMode,
 } from '@pascal-app/editor'
-import { armFramingPostTool, beginFenceFeaturePlacement } from '@pascal-app/nodes'
+import { armFramingPostTool } from '@pascal-app/nodes'
 import { useViewer } from '@pascal-app/viewer'
 import { getRoofFootprintSource, type RoofFootprintSource } from '@/lib/build-tab-state'
 
@@ -304,10 +304,6 @@ export function activateBuildTool(kind: string): void {
 export function activatePostTool(): void {
   activateBuildTool('column')
   if (useEditor.getState().tool === 'column') armFramingPostTool()
-}
-
-export function activateFenceFeaturePlacement(kind: 'gate' | 'opening'): void {
-  beginFenceFeaturePlacement(kind)
 }
 
 export function activateSelectMode(): void {

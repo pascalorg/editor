@@ -17,9 +17,9 @@ import {
   type ElbowJointPlan,
   planElbowAtPort,
   planElbowRealign,
-  profileDiameterIn,
+  profileDiameterM,
 } from './auto-fitting'
-import { linkedScenePorts } from './linked-port'
+import { isPortKind, linkedScenePorts } from './linked-port'
 
 /**
  * Center-cube vertical-move auto-routing for duct runs.
@@ -133,54 +133,6 @@ function endpointOutwardDir(path: ReadonlyArray<readonly number[]>, idx: number)
   return len < 1e-9 ? [1, 0, 0] : [d[0] / len, d[1] / len, d[2] / len]
 }
 
-function collectDuctPortsFromNodes(
-  nodes: Record<string, AnyNode>,
-  excludeNodeId: AnyNodeId,
-): ScenePort[] {
-  const ports: ScenePort[] = []
-  for (const node of Object.values(nodes)) {
-    if (!node || node.id === excludeNodeId) continue
-    if (node.type === 'duct-fitting') {
-      ports.push(
-        ...getDuctFittingPorts(node as DuctFittingNode).map((port) => ({
-          ...port,
-          nodeId: node.id as AnyNodeId,
-        })),
-      )
-    } else if (node.type === 'duct-segment') {
-      const duct = node as DuctSegmentNode
-      if (duct.path.length < 2) continue
-      ports.push(
-        {
-          id: 'start',
-          nodeId: duct.id as AnyNodeId,
-          position: duct.path[0]!,
-          direction: endpointOutwardDir(duct.path, 0),
-          diameter: 0,
-          system: duct.system,
-        },
-        {
-          id: 'end',
-          nodeId: duct.id as AnyNodeId,
-          position: duct.path[duct.path.length - 1]!,
-          direction: endpointOutwardDir(duct.path, duct.path.length - 1),
-          diameter: 0,
-          system: duct.system,
-        },
-      )
-    }
-  }
-  return ports
-}
-
-function collectDuctConnections(
-  duct: DuctSegmentNode,
-  nodes: Record<string, AnyNode>,
-  scenePorts: ScenePort[],
-): PortConnection[] {
-  return analyzePortConnectivity(duct, nodes).connections
-}
-
 function mergeUpdates(
   updates: { id: AnyNodeId; data: Partial<AnyNode> }[],
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
@@ -201,7 +153,6 @@ function uniqueNodeIds(ids: AnyNodeId[]): AnyNodeId[] {
 function resolveExplicitFollowUpdates(args: {
   duct: DuctSegmentNode
   followPath: Point[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
 }): { id: AnyNodeId; data: Partial<AnyNode> }[] {
   return (
@@ -293,7 +244,7 @@ function planElbowFromCollar(args: {
   profile: DuctProfile
 }): ElbowJointPlan | null {
   const { collarPoint, elbowPortOutDir, awayDir, duct, profile } = args
-  const leg = fittingLegLength(profileDiameterIn(profile))
+  const leg = fittingLegLength(profileDiameterM(profile))
   const junction: Point = [
     collarPoint[0] - elbowPortOutDir[0] * leg,
     collarPoint[1] - elbowPortOutDir[1] * leg,
@@ -304,7 +255,7 @@ function planElbowFromCollar(args: {
 }
 
 function elbowProfilePatch(profile: DuctProfile): Partial<DuctFittingNode> {
-  const diameter = profileDiameterIn(profile)
+  const diameter = profileDiameterM(profile)
   return {
     shape: profile.shape,
     width: profile.width,
@@ -350,7 +301,6 @@ function directRiserCollapseAction(args: {
   ductPortDir: Point
   profilePatch: Partial<DuctFittingNode>
   connections: PortConnection[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
   eps2: number
   allowEarlySnap: boolean
@@ -364,7 +314,6 @@ function directRiserCollapseAction(args: {
     ductPortDir,
     profilePatch,
     connections,
-    scenePorts,
     nodesById,
     eps2,
     allowEarlySnap,
@@ -379,7 +328,7 @@ function directRiserCollapseAction(args: {
     )
   if (!farPort) return null
   const lower = nodesById[farPort.nodeId]
-  if (lower?.type !== 'duct-fitting') return null
+  if (!isPortKind(lower, 'duct-fitting')) return null
   const lowerElbow = { ...(lower as DuctFittingNode), ...profilePatch } as DuctFittingNode
   if (lowerElbow.fittingType !== 'elbow') return null
 
@@ -423,7 +372,6 @@ function fittingRiserAction(args: {
   profilePatch: Partial<DuctFittingNode>
   dy: number
   connections: PortConnection[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
   eps2: number
   allowEarlySnap: boolean
@@ -437,7 +385,6 @@ function fittingRiserAction(args: {
     profilePatch,
     dy,
     connections,
-    scenePorts,
     nodesById,
     eps2,
     allowEarlySnap,
@@ -473,7 +420,7 @@ function fittingRiserAction(args: {
         continue
       }
       const lower = nodesById[farPort.nodeId]
-      if (lower?.type !== 'duct-fitting') {
+      if (!isPortKind(lower, 'duct-fitting')) {
         if (stretch === 'stretch') return { status: 'stretch' }
         continue
       }
@@ -534,8 +481,6 @@ export function planVerticalOffsets(args: {
   profile: DuctProfile
   /** The drag-start connectivity snapshot's connections. */
   connections: PortConnection[]
-  /** Scene ports (excluding the lifted run) for partner direction lookup. */
-  scenePorts: ScenePort[]
   /** Drag-start node snapshots keyed by id, so a connected elbow's ORIGINAL
    *  pose can be re-aimed each frame (the live store carries the last frame's
    *  re-aim). */
@@ -554,17 +499,16 @@ function planVerticalOffsetsAtDy(
     dy: number
     profile: DuctProfile
     connections: PortConnection[]
-    scenePorts: ScenePort[]
     nodesById: Record<string, AnyNode>
   },
   routeDy: number,
   options: TransitionOptions,
 ): VerticalOffsetResult {
-  const { duct, profile, connections, scenePorts, nodesById } = args
+  const { duct, profile, connections, nodesById } = args
   const dy = routeDy
   // No connected ends: nothing to weld, so the caller plain-translates the run.
   if (connections.length === 0) return null
-  const leg = fittingLegLength(profileDiameterIn(profile))
+  const leg = fittingLegLength(profileDiameterM(profile))
   // A connected end that must MINT an offset (two elbows + a real riser) needs
   // room for both legs plus a non-degenerate riser. Checked per-end below, not
   // globally — a partner that's already a vertical riser just STRETCHES and
@@ -612,7 +556,7 @@ function planVerticalOffsetsAtDy(
     // shows a red preview rather than dragging the network up to absorb it).
     if (conn.kind !== 'run') {
       const partner = nodesById[conn.nodeId]
-      if (partner?.type !== 'duct-fitting') return { status: 'invalid' }
+      if (!isPortKind(partner, 'duct-fitting')) return { status: 'invalid' }
       const elbow = partner as DuctFittingNode
       const profilePatch = elbowProfilePatch(profile)
       const profiledElbow = { ...elbow, ...profilePatch } as DuctFittingNode
@@ -623,7 +567,7 @@ function planVerticalOffsetsAtDy(
           partnerPort.direction[1],
           partnerPort.direction[2],
         ]
-        const leg = fittingLegLength(profileDiameterIn(profile))
+        const leg = fittingLegLength(profileDiameterM(profile))
         const ductCollar: Point = [
           liftedEnd[0] - ductPortDir[0] * leg * 2,
           liftedEnd[1] - ductPortDir[1] * leg * 2,
@@ -663,7 +607,6 @@ function planVerticalOffsetsAtDy(
         profilePatch,
         dy,
         connections,
-        scenePorts,
         nodesById,
         eps2,
         allowEarlySnap: options.allowEarlySnap,
@@ -738,11 +681,10 @@ function planVerticalOffsetsAtDy(
     // height (a stretch needs no elbow-leg room).
     const partner = nodesById[conn.nodeId]
     const partnerPath = (partner as unknown as { path?: Point[] } | undefined)?.path
-    const riserStretch =
-      partner?.type === 'duct-segment'
-        ? alignedVerticalRiserStretch(partnerPath, endPos, liftedEnd, eps2)
-        : null
-    if (riserStretch === 'invalid' && partner?.type === 'duct-segment' && partnerPath) {
+    const riserStretch = isPortKind(partner, 'duct-segment')
+      ? alignedVerticalRiserStretch(partnerPath, endPos, liftedEnd, eps2)
+      : null
+    if (riserStretch === 'invalid' && isPortKind(partner, 'duct-segment') && partnerPath) {
       const collapse = directRiserCollapseAction({
         riserId: conn.nodeId,
         riserPath: partnerPath,
@@ -752,7 +694,6 @@ function planVerticalOffsetsAtDy(
         ductPortDir,
         profilePatch,
         connections,
-        scenePorts,
         nodesById,
         eps2,
         allowEarlySnap: options.allowEarlySnap,
@@ -791,7 +732,7 @@ function planVerticalOffsetsAtDy(
 
     fittings.push(bottom.fitting, top.fitting)
     const partnerRoll =
-      partner?.type === 'duct-segment' && partner.shape !== 'round' ? partner.roll : 0
+      isPortKind(partner, 'duct-segment') && partner.shape !== 'round' ? partner.roll : 0
     risers.push(
       makeRiser(
         bottom.collarPoint,
@@ -831,7 +772,6 @@ function continueAfterTransitionSnap(
     dy: number
     profile: DuctProfile
     connections: PortConnection[]
-    scenePorts: ScenePort[]
     nodesById: Record<string, AnyNode>
   },
   requestedDy: number,
@@ -854,7 +794,6 @@ function continueAfterTransitionSnap(
   const followed = resolveExplicitFollowUpdates({
     duct: args.duct,
     followPath: snapped.plan.followPath,
-    scenePorts: args.scenePorts,
     nodesById: args.nodesById,
   })
   const changes = withPortTopologyLinks(args.nodesById, {
@@ -876,15 +815,13 @@ function continueAfterTransitionSnap(
     if (nodesById[update.id])
       nodesById[update.id] = { ...nodesById[update.id], ...update.data } as AnyNode
   const collapsedDuct = nodesById[args.duct.id] as DuctSegmentNode
-  const scenePorts = collectDuctPortsFromNodes(nodesById, collapsedDuct.id as AnyNodeId)
-  const connections = collectDuctConnections(collapsedDuct, nodesById, scenePorts)
+  const connections = analyzePortConnectivity(collapsedDuct, nodesById).connections
   const continued = planVerticalOffsetsAtDy(
     {
       ...args,
       duct: collapsedDuct,
       dy: remainingDy,
       connections,
-      scenePorts,
       nodesById,
     },
     remainingDy,

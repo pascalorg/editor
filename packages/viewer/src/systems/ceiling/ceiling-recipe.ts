@@ -8,9 +8,14 @@ import {
   ceilingCapLift,
   ceilingPaintRegions,
   computeCeilingSurfaceCells,
+  difference,
+  getEffectiveCutterNode,
   hostedCutterHoles,
+  isScriptedNode,
   type MaterialSchema,
   type MultiPolygon,
+  nodeRegistry,
+  union,
 } from '@pascal-app/core'
 import {
   geometryBounds,
@@ -23,7 +28,7 @@ import {
 } from '@pascal-app/core/geometry'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
+import { isStrictInteriorHole, mergeSurfaceHolePolygons } from '../surface-hole-geometry'
 
 /** Name of the meshes a ceiling draws its paint regions with, one per region. */
 export const CEILING_REGION_MESH = 'ceiling-region'
@@ -38,6 +43,8 @@ export interface CeilingGeometryDeps {
   extraHoles?: Array<Array<[number, number]>>
   paintRegions?: ReturnType<typeof ceilingPaintRegions>
   capLift?: number
+  grid?: boolean
+  capColor?: string
 }
 
 function ensureUv2Attribute(geometry: THREE.BufferGeometry) {
@@ -97,6 +104,11 @@ export function generateCeilingGeometry(
     return createDegenerateCeilingGeometry()
   }
 
+  const holes = [...mergeSurfaceHolePolygons(ceilingNode.holes || []), ...extraHoles]
+  // An opening that runs past the ceiling's edge (a stair up to a wall) cuts the outline itself.
+  if (holes.some((hole) => hole.length >= 3 && !isStrictInteriorHole(polygon, hole)))
+    return flatCeilingGeometry(difference([{ outer: polygon, holes: [] }], union(holes)))
+
   const shape = new THREE.Shape()
   const firstPt = polygon[0]!
   shape.moveTo(firstPt[0], -firstPt[1])
@@ -106,7 +118,6 @@ export function generateCeilingGeometry(
   }
   shape.closePath()
 
-  const holes = [...mergeSurfaceHolePolygons(ceilingNode.holes || []), ...extraHoles]
   for (const holePolygon of holes) {
     if (holePolygon.length < 3) continue
     const holePath = new THREE.Path()
@@ -126,6 +137,42 @@ export function generateCeilingGeometry(
   ensureUv2Attribute(geometry)
 
   return geometry
+}
+
+/**
+ * Collects ceiling-hole polygons from child nodes that declare the `ceilingCut`
+ * capability. Each child's `buildCeilingHole` returns a rotated-rectangle
+ * footprint in ceiling-local [x, z] space (or `null` to opt out), which is
+ * merged as an extra hole before triangulation.
+ *
+ * The viewer never branches on `child.type` — the dispatch goes through
+ * `nodeRegistry`, so any future kind (a heat lamp, a skylight panel, …) can
+ * participate just by declaring `capabilities.ceilingCut` on its definition.
+ */
+export function collectCeilingHoles(
+  ceiling: CeilingNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+): Array<Array<[number, number]>> {
+  // Only the ceiling's own children can bind to it.
+  const hosted: Record<string, AnyNode> = { [ceiling.id]: ceiling }
+  for (const childId of ceiling.children ?? []) {
+    const child = nodes[childId as AnyNodeId]
+    if (child) hosted[child.id] = getEffectiveCutterNode(child)
+  }
+  const holes = hostedCutterHoles(ceiling, hosted)
+
+  for (const childId of ceiling.children ?? []) {
+    const child = hosted[childId]
+    if (!child) continue
+    if (isScriptedNode(child) && child.source.manifest.cutters?.length) continue
+    const def = nodeRegistry.forNode(child)
+    const hole = def?.capabilities?.ceilingCut?.buildCeilingHole(child)
+    if (hole) holes.push(hole)
+  }
+  for (const [, def] of nodeRegistry.entries())
+    holes.push(...(def.capabilities?.ceilingCut?.holesFor?.(ceiling) ?? []))
+
+  return holes
 }
 
 export function resolveCeilingGeometryDependencies(
@@ -366,11 +413,69 @@ export function buildPlainCeilingGeometry(
     }
   }
 
+  if (deps.grid) {
+    const geometry = generateCeilingGeometry(node, extraHoles)
+    try {
+      const grid = geometryToPlainPart(geometry, {
+        partId: 'ceiling-grid',
+        name: 'ceiling-grid',
+        materialSlot: 'ceiling-grid',
+        userData: { pascalExport: 'strip' },
+      })
+      if (grid)
+        parts.push({ ...grid, side: 'front', pickable: false, castShadow: false, occluder: false })
+    } finally {
+      geometry.dispose()
+    }
+  }
+  if (deps.capColor && node.polygon.length >= 3) {
+    const geometry = generateCeilingGeometry(node, extraHoles)
+    try {
+      const cap = geometryToPlainPart(geometry, {
+        partId: CEILING_CAP_MESH,
+        name: CEILING_CAP_MESH,
+        materialSlot: CEILING_CAP_MESH,
+        userData: {},
+      })
+      if (cap) {
+        cap.pickable = false
+        cap.side = 'front'
+        cap.castShadow = false
+        cap.occluder = false
+        cap.localMatrix = new Float64Array(
+          new THREE.Matrix4().makeTranslation(0, deps.capLift ?? 0, 0).elements,
+        )
+        parts.push(cap)
+      }
+    } finally {
+      geometry.dispose()
+    }
+  }
   const usedSlots = new Set(parts.map((part) => part.materialSlot))
+  // A fully painted underside can still supply the grid and upper cap's colour.
+  if (usedSlots.has(CEILING_CAP_MESH) || usedSlots.has('ceiling-grid'))
+    usedSlots.add(CEILING_SURFACE_ROLE)
   const materialSlots = ceilingMaterialSlots(node, cells ?? undefined).filter((slot) =>
     usedSlots.has(slot.slotId),
   )
 
+  if (usedSlots.has('ceiling-grid')) materialSlots.push({ slotId: 'ceiling-grid' })
+  if (deps.capColor && usedSlots.has(CEILING_CAP_MESH))
+    materialSlots.push({
+      slotId: CEILING_CAP_MESH,
+      surfaceRole: 'ceiling',
+      material: {
+        preset: 'custom',
+        properties: {
+          color: deps.capColor,
+          roughness: 0.9,
+          metalness: 0,
+          opacity: 1,
+          transparent: false,
+          side: 'front',
+        },
+      },
+    })
   return {
     parts,
     materialSlots,

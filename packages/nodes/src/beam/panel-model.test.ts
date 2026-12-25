@@ -10,8 +10,8 @@ import {
   SlabNode,
   useScene,
 } from '@pascal-app/core'
-import { beamPliesPatch } from './panel'
 import { beamPanelModel, beamSizeOptions, beamSizeValue } from './panel-model'
+import { beamPliesPatch } from './parametrics'
 
 type RafFn = (cb: (time: number) => void) => number
 ;(globalThis as unknown as { requestAnimationFrame?: RafFn }).requestAnimationFrame ??= (cb) => {

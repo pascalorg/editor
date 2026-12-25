@@ -69,6 +69,7 @@ export class DocumentHistory {
       patches: readonly DocumentPatch[],
       kind: 'undo' | 'redo',
       returning: readonly DocumentPatch[],
+      destination?: () => SceneSnapshot,
     ) => readonly DocumentPatch[] | undefined,
     private readonly assertIdle: () => void,
     private readonly notify: (run: () => void) => void = (run) => run(),
@@ -156,7 +157,7 @@ export class DocumentHistory {
   }
   /** Materialize the exact boundary retained by a token, only on demand. */
   materialize(token: HistoryToken): SceneSnapshot {
-    this.assertIdle()
+    // Subscribers can read the immutable boundary of the newly published cursor.
     const past = this.past.find((entry) => entry.token === token)
     if (past?.before) return past.before()
     const future = this.future.find((entry) => entry.token === token)
@@ -249,6 +250,7 @@ export class DocumentHistory {
         pairs.map((pair) => pair[forward]),
         kind,
         pairs.map((pair) => pair[backward]),
+        kind === 'undo' ? entries.at(-1)?.before : entries.at(-1)?.after,
       )
       // Publish captured annotations only after the entire replay succeeds.
       if (returning)

@@ -5,6 +5,7 @@ import {
   BuildingNode,
   type Capabilities,
   DoorNode,
+  elementBaseKind,
   ItemNode,
   LevelNode,
   loadPlugin,
@@ -23,7 +24,8 @@ import { openingExterior, wallExterior } from './follow-pascal-exterior.test-fix
 const kind = (type: string, schema: unknown, exterior?: Capabilities['exterior']) =>
   ({
     kind: type,
-    schemaVersion: 1,
+    schemaVersion: elementBaseKind(type)?.version ?? 1,
+    elementBase: Boolean(elementBaseKind(type)),
     schema,
     category: 'structure',
     defaults: () => ({}),

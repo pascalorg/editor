@@ -3,8 +3,10 @@ import {
   linkPorts,
   nodeAlignmentAnchors,
   nodeRegistry,
+  TUNING,
   useScene,
   type WallNode,
+  wallDraftFields,
 } from '@pascal-app/core'
 import useEditor, {
   isAngleSnapActive,
@@ -24,6 +26,7 @@ export function drawingSnapTargets(parentId: string, excludeId?: string) {
   const segment = (node: AnyNode, start: Point, end: Point, suffix = '') =>
     walls.push({
       id: `${node.id}${suffix}`,
+      ...wallDraftFields(),
       type: 'wall',
       object: 'node',
       parentId,
@@ -43,7 +46,7 @@ export function drawingSnapTargets(parentId: string, excludeId?: string) {
       thickness?: number
       curveOffset?: number
     }
-    const target = nodeRegistry.get(node.type)?.drawingSnap
+    const target = nodeRegistry.forNode(node)?.drawingSnap
     if (target === 'segment' && shape.start?.length === 2 && shape.end?.length === 2) {
       segment(node, shape.start, shape.end)
       if (shape.thickness && !shape.curveOffset) {
@@ -74,16 +77,39 @@ export function drawingSnapTargets(parentId: string, excludeId?: string) {
     bands,
     candidates,
     nodes,
-    levelId: parentId,
+    levelId: parentId as string | null,
     ports: siblings.flatMap((node) => linkPorts(node) ?? []),
   }
+}
+/**
+ * A leg given a direction ends there, as long as it was: the length typed, else what it reaches, else
+ * the last leg's where the pointer has not left the corner. In radians from +x towards +z.
+ */
+export function turnLeg(
+  points: readonly Point[],
+  end: Point,
+  heading: number,
+  length?: number | null,
+): Point {
+  const start = points.at(-1)!
+  const before = points.at(-2) ?? start
+  const reach =
+    length ??
+    [end, before].map((p) => Math.hypot(p[0] - start[0], p[1] - start[1])).find((d) => d > 0.001) ??
+    0
+  return [start[0] + Math.cos(heading) * reach, start[1] + Math.sin(heading) * reach]
 }
 export function snapDrawingPoint(
   raw: Point,
   fallback: Point,
   targets: ReturnType<typeof drawingSnapTargets> | undefined,
   magnetic: boolean,
-  constraint: { start?: Point; angle?: boolean; ray?: number | null; length?: number | null } = {},
+  constraint: {
+    start?: Point
+    angle?: boolean
+    ray?: number | null
+    length?: number | null
+  } = {},
 ): Point {
   clearSurfacePlanSnapFeedback()
   const { start, angle, ray, length } = constraint
@@ -91,9 +117,9 @@ export function snapDrawingPoint(
     const bearing = Math.atan2(raw[1] - start[1], raw[0] - start[0])
     const direction =
       ray != null
-        ? (ray * Math.PI) / 12
+        ? ray * TUNING.turn.step
         : angle
-          ? (Math.round(bearing / (Math.PI / 12)) * Math.PI) / 12
+          ? Math.round(bearing / TUNING.turn.step) * TUNING.turn.step
           : bearing
     const distance = length ?? Math.hypot(raw[0] - start[0], raw[1] - start[1])
     fallback = [

@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   type FloorplanMoveTarget,
   isCurvedWall,
+  isNativeWall,
   type LeanToExtensionNode,
   sampleWallCenterline,
   useLiveNodeOverrides,
@@ -83,7 +84,11 @@ export const leanToFloorplanMoveTarget: FloorplanMoveTarget<LeanToExtensionNode>
       }
       if (node.hostKind === 'slab-edge') {
         const resolved = moveLeanToAlongSlabEdge(node, planPoint, sceneApi.nodes())
-        if (!resolved) return
+        if (!resolved) {
+          for (const id of [nodeId, ...previewIds]) useLiveNodeOverrides.getState().clear(id)
+          lastPatch = null
+          return
+        }
         const patch: Partial<LeanToExtensionNode> = {
           hostSlabEdgeT: resolved.hostSlabEdgeT,
           position: resolved.position,
@@ -104,7 +109,7 @@ export const leanToFloorplanMoveTarget: FloorplanMoveTarget<LeanToExtensionNode>
         lastPatch = patch
         return
       }
-      if (wall?.type !== 'wall') return
+      if (!isNativeWall(wall)) return
       const rawLocalX = isCurvedWall(wall)
         ? arcLengthUnderPoint(wall, planPoint)
         : (() => {

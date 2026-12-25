@@ -9,6 +9,7 @@ export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegm
 } = {
   kind: 'stair-segment',
   extensions: { 'pascal:viewer': { family: 'circulation' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['stair-segment'],
   schema: StairSegmentNode,
   frame: stairSegmentFrame,
@@ -16,7 +17,7 @@ export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegm
   surfaceRole: 'joinery',
   defaults: () => {
     const stub = StairSegmentNodeSchema.parse({
-      id: 'stair-segment_default' as never,
+      id: 'sseg_default' as never,
       type: 'stair-segment',
     })
     const { id: _id, type: _type, ...rest } = stub

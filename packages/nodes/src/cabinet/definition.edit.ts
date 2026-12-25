@@ -7,6 +7,7 @@ import type {
   CanonicalHandleDescriptor as HandleDescriptor,
   SceneApi,
 } from '@pascal-app/core'
+import { keyLabel, TUNING } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import {
   type CabinetEditableNode,
@@ -80,10 +81,6 @@ const ROTATE_RING_OFFSET = 0.04
 const MIN_CABINET_CARCASS_HEIGHT = 0.4
 
 const CABINET_ADJACENCY_EPSILON = 1e-4
-
-const CABINET_DEPTH_SNAP_THRESHOLD = 0.02
-
-const CABINET_WIDTH_SNAP_THRESHOLD = 0.08
 
 function cabinetModuleSideOpen(
   module: CabinetModuleNodeType,
@@ -658,7 +655,7 @@ function snapCabinetWidth(
   if (gap <= CABINET_ADJACENCY_EPSILON) return width
 
   const targetWidth = node.width + gap - (nested ? 0 : cabinetWallWidthGap(node, side, sceneApi))
-  return targetWidth > node.width && Math.abs(width - targetWidth) <= CABINET_WIDTH_SNAP_THRESHOLD
+  return targetWidth > node.width && Math.abs(width - targetWidth) <= TUNING.line.cabinetSide
     ? targetWidth
     : width
 }
@@ -1045,7 +1042,7 @@ function snapCabinetDepth(
     const connected = cabinetWidthConnectedNeighbor(node, side, sceneApi)
     if (!connected || isCabinetWidthFiller(connected)) continue
     const distance = Math.abs(requestedDepth - connected.depth)
-    if (distance <= CABINET_DEPTH_SNAP_THRESHOLD && distance < closestDistance) {
+    if (distance <= TUNING.line.cabinetDepth && distance < closestDistance) {
       snappedDepth = connected.depth
       closestDistance = distance
     }
@@ -1724,11 +1721,14 @@ export const cabinetEditContribution: NodeEditContribution<typeof CabinetNode> =
       run: (node: AnyNode) => toggleCabinetOperationState(node.id as AnyNodeId),
     },
   },
+  // Its own tool, for what the shared families do not have: a run stretched in legs with its turns,
+  // a typed place and typed sizes, cabinet or island. One cabinet put down goes through the shared
+  // place-on-surface gesture inside it (`./placement`).
   tool: () => import('./tool'),
   toolHints: [
     { key: 'Click', label: 'Place cabinet' },
     {
-      key: 'I',
+      key: keyLabel('island'),
       label: 'Placement type',
       chip: {
         subscribe: (onChange) => useCabinetPlacementType.subscribe(onChange),
@@ -1740,7 +1740,7 @@ export const cabinetEditContribution: NodeEditContribution<typeof CabinetNode> =
       },
     },
     { key: 'Alt', label: 'Force place' },
-    { key: 'R / T', label: 'Rotate' },
+    { key: keyLabel('turn', 'turnBack'), label: 'Rotate' },
     { key: 'Esc', label: 'Cancel run / exit' },
   ],
 }

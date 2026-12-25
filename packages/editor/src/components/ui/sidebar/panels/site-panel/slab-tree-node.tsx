@@ -1,3 +1,4 @@
+import { isNativeSlab } from '@pascal-app/core'
 import { type AnyNodeId, type SlabNode, usePascalI18n, useSceneNodeSelector } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
@@ -33,7 +34,7 @@ export const SlabTreeNode = memo(function SlabTreeNode({
   // footprint's name ("Shared floor", "Lanai floor"), opening that panel.
   const footprint = useSceneNodeSelector((nodes) => {
     const node = nodes[nodeId]
-    return node?.type === 'slab' && node.plateRole === 'base'
+    return isNativeSlab(node) && node.plateRole === 'base'
       ? localizedFloorFootprintName(nodes, node, i18n)
       : null
   })

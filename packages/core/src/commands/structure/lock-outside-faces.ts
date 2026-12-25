@@ -1,3 +1,4 @@
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { justificationForFaceOnLine, planWallJustification } from '../../systems/wall/wall-frame'
 import { roomSideFaces } from '../../systems/wall/wall-room-sides'
 import { requireZone, roomFace, type StructureNodes, type StructurePlan } from './shared'
@@ -21,7 +22,7 @@ export function lockOutsideFaces(
   const targets = new Set<string>(
     input.levelId
       ? Object.values(nodes)
-          .filter((node) => node.type === 'wall' && node.parentId === input.levelId)
+          .filter((node) => isNativeWall(node) && node.parentId === input.levelId)
           .map((node) => node.id)
       : [],
   )

@@ -3,12 +3,14 @@ import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import { type Group, MathUtils, type Mesh } from 'three'
 import type { MeshBasicNodeMaterial } from 'three/webgpu'
+import { useVisibleZones } from '../../components/viewer/zone-overlays'
 import useViewer from '../../store/use-viewer'
 
 const TRANSITION_DURATION = 400 // ms
 const EXIT_DEBOUNCE_MS = 50 // ignore rapid exit→re-enter within this window
 
 export const ZoneSystem = () => {
+  const zones = useVisibleZones()
   const focusedUnitId = useViewer((state) => state.focusedUnitId)
   const focusedUnitMembers = useScene((state) => {
     const unit = focusedUnitId ? state.nodes[focusedUnitId] : undefined
@@ -97,7 +99,7 @@ export const ZoneSystem = () => {
     // Lerp speed: complete transition in ~400ms
     const lerpSpeed = 10 * delta
 
-    sceneRegistry.byType.zone!.forEach((zoneId) => {
+    zones?.forEach((zoneId) => {
       const zone = sceneRegistry.nodes.get(zoneId)
       if (!zone) return
 

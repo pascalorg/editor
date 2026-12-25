@@ -1,3 +1,4 @@
+import { TUNING } from '@pascal-app/core'
 import type { ScenePort } from './ports'
 
 export type PortScreenPoint = { x: number; y: number; depth: number }
@@ -7,7 +8,7 @@ export function findScreenPort(
   pointer: readonly [number, number],
   project: (point: ScenePort['position']) => PortScreenPoint | null,
   source: Pick<ScenePort, 'nodeId' | 'id'> | null,
-  radius = 16,
+  radius = TUNING.run.connectionPx,
 ): { port: ScenePort; screen: PortScreenPoint } | null {
   let best: { port: ScenePort; screen: PortScreenPoint } | null = null
   let distance = radius

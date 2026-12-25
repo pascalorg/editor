@@ -10,7 +10,6 @@ import {
   TorusGeometry,
   Vector3,
 } from 'three'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import {
   buildOvalSection,
   buildRectSection,
@@ -231,10 +230,10 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
     })
     return accessory
   }
-  const radiusMain = (node.diameter * INCHES_TO_METERS) / 2
+  const radiusMain = node.diameter / 2
   const ports = localFittingPorts(node)
-  const widthM = node.width * INCHES_TO_METERS
-  const heightM = node.height * INCHES_TO_METERS
+  const widthM = node.width
+  const heightM = node.height
   // The elbow folds about its local Y. Width spans the XZ bend plane and
   // height rides the hinge ONLY when local Y is world-vertical (a floor
   // turn). For a riser the node is rotated so local Y lands horizontal —
@@ -250,7 +249,7 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
     adapterShape(node) === 'round' &&
     adapterShape(node, true) === 'round'
   ) {
-    const radiusOut = (node.diameter2 * INCHES_TO_METERS) / 2
+    const radiusOut = node.diameter2 / 2
     const inlet = ports[0]!
     const outlet = ports[1]!
     const taperHalf = Math.abs(inlet.position.x) / 3
@@ -283,10 +282,10 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
     const taperHalf = Math.abs(inlet.position.x) * 0.7
     const inletShape = adapterShape(node)
     const outletShape = adapterShape(node, true)
-    const w1 = inletShape === 'round' ? node.diameter * INCHES_TO_METERS : widthM
+    const w1 = inletShape === 'round' ? node.diameter : widthM
     const h1 = inletShape === 'round' ? w1 : heightM
-    const w2 = (outletShape === 'round' ? node.diameter2 : node.width2) * INCHES_TO_METERS
-    const h2 = outletShape === 'round' ? w2 : node.height2 * INCHES_TO_METERS
+    const w2 = outletShape === 'round' ? node.diameter2 : node.width2
+    const h2 = outletShape === 'round' ? w2 : node.height2
     const stub = (
       a: Vector3,
       b: Vector3,
@@ -349,8 +348,8 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
     const inlet = ports.find((p) => p.id === 'inlet')!
     const outlet = ports.find((p) => p.id === 'outlet')!
     const branch = ports.find((p) => p.id === 'branch')!
-    const width2M = node.width2 * INCHES_TO_METERS
-    const height2M = node.height2 * INCHES_TO_METERS
+    const width2M = node.width2
+    const height2M = node.height2
     const buildRunSection = node.shape === 'oval' ? buildOvalSection : buildRectSection
     const run = buildRunSection(
       inlet.position,
@@ -375,7 +374,7 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
         : buildSection(
             new Vector3(0, 0, 0),
             branch.position,
-            (branch.diameter * INCHES_TO_METERS) / 2,
+            branch.diameter / 2,
             material,
             'fitting-stub-branch',
           )
@@ -388,8 +387,8 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
     // rotated so its local Y lands horizontal.
     const inlet = ports.find((p) => p.id === 'inlet')!
     const outlet = ports.find((p) => p.id === 'outlet')!
-    const width2M = node.width2 * INCHES_TO_METERS
-    const height2M = node.height2 * INCHES_TO_METERS
+    const width2M = node.width2
+    const height2M = node.height2
     const buildRunSection = node.shape === 'oval' ? buildOvalSection : buildRectSection
     const run = buildRunSection(
       inlet.position,
@@ -416,7 +415,7 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
           : buildSection(
               new Vector3(0, 0, 0),
               branch.position,
-              (branch.diameter * INCHES_TO_METERS) / 2,
+              branch.diameter / 2,
               material,
               `fitting-stub-${id}`,
             )
@@ -427,7 +426,7 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
       const stub = buildSection(
         new Vector3(0, 0, 0),
         port.position,
-        (port.diameter * INCHES_TO_METERS) / 2,
+        port.diameter / 2,
         material,
         `fitting-stub-${port.id}`,
       )
@@ -450,12 +449,10 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
   // mitered solid above.
   const rectLegProfile = (portId: string): [number, number] => {
     if (node.fittingType === 'transition' || node.fittingType === 'reducer')
-      return portId === 'outlet'
-        ? [node.width2 * INCHES_TO_METERS, node.height2 * INCHES_TO_METERS]
-        : [widthM, heightM]
+      return portId === 'outlet' ? [node.width2, node.height2] : [widthM, heightM]
     if (portId === 'branch' || portId === 'branch2') {
-      const width2M = node.width2 * INCHES_TO_METERS
-      const height2M = node.height2 * INCHES_TO_METERS
+      const width2M = node.width2
+      const height2M = node.height2
       return hingeIsVertical ? [width2M, height2M] : [height2M, width2M]
     }
     if (!hingeIsVertical) return [heightM, widthM]
@@ -481,7 +478,7 @@ export function buildDuctFittingGeometry(node: DuctFittingNode, ctx?: GeometryCo
       if (flange) group.add(flange)
       continue
     }
-    const radius = (port.diameter * INCHES_TO_METERS) / 2
+    const radius = port.diameter / 2
     const collar = new Mesh(new TorusGeometry(radius, radius * 0.12, 8, RADIAL_SEGMENTS), material)
     collar.name = `fitting-collar-${port.id}`
     collar.position.copy(port.position)

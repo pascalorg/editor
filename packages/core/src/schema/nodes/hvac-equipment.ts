@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { SurfaceBinding } from '../intent'
 import { PortLinks } from '../port-link'
 
@@ -19,6 +24,7 @@ import { PortLinks } from '../port-link'
  * `rotation` is yaw radians (the editor's default R-rotate applies).
  */
 export const HvacEquipmentNode = BaseNode.extend({
+  ...structuralFields('hvac-equipment'),
   links: PortLinks,
   id: objectId('hvac-equipment'),
   surfaceBinding: SurfaceBinding.optional(),
@@ -41,27 +47,55 @@ export const HvacEquipmentNode = BaseNode.extend({
   // might mate with. Condensers carry no duct collars (ignored).
   supplyShape: z.enum(['round', 'rect', 'oval']).default('round'),
   returnShape: z.enum(['round', 'rect', 'oval']).default('round'),
-  // Round collar diameters in inches.
-  supplyDiameter: z.number().min(6).max(30).default(8),
-  returnDiameter: z.number().min(6).max(30).default(8),
-  // Rect / oval collar cross-section in inches: width is the horizontal
+  // Round collar diameters in metres.
+  supplyDiameter: z
+    .number()
+    .min(6 * 0.0254)
+    .max(30 * 0.0254)
+    .default(8 * 0.0254),
+  returnDiameter: z
+    .number()
+    .min(6 * 0.0254)
+    .max(30 * 0.0254)
+    .default(8 * 0.0254),
+  // Rect / oval collar cross-section in metres: width is the horizontal
   // face, height the vertical. For oval, height is also the end-cap
   // semicircle diameter (width ≥ height).
-  supplyWidth: z.number().min(6).max(30).default(12),
-  supplyHeight: z.number().min(6).max(30).default(8),
-  returnWidth: z.number().min(6).max(30).default(14),
-  returnHeight: z.number().min(6).max(30).default(8),
-}).describe(
-  dedent`
+  supplyWidth: z
+    .number()
+    .min(6 * 0.0254)
+    .max(30 * 0.0254)
+    .default(12 * 0.0254),
+  supplyHeight: z
+    .number()
+    .min(6 * 0.0254)
+    .max(30 * 0.0254)
+    .default(8 * 0.0254),
+  returnWidth: z
+    .number()
+    .min(6 * 0.0254)
+    .max(30 * 0.0254)
+    .default(14 * 0.0254),
+  returnHeight: z
+    .number()
+    .min(6 * 0.0254)
+    .max(30 * 0.0254)
+    .default(8 * 0.0254),
+})
+  .overwrite(projectStructuralParent)
+  .describe(
+    dedent`
   HVAC equipment cabinet - furnace, air handler, or outdoor condenser.
   - position: [x, y, z] level-local meters (y = base)
   - rotation: yaw radians
   - equipmentType: furnace | air-handler | condenser
   - width / depth / height: cabinet size in meters
   - supplyShape / returnShape: round | rect | oval duct collar cross-section (ignored by condenser)
-  - supplyDiameter / returnDiameter: round collar sizes in inches
-  - supplyWidth / supplyHeight / returnWidth / returnHeight: rect / oval collar cross-section in inches
+  - supplyDiameter / returnDiameter: round collar sizes in metres
+  - supplyWidth / supplyHeight / returnWidth / returnHeight: rect / oval collar cross-section in metres
   `,
-)
+  )
+export const HvacEquipmentConstruction = structuralConstruction('hvac-equipment', HvacEquipmentNode)
+  .branches.native
 export type HvacEquipmentNode = z.infer<typeof HvacEquipmentNode>
 export type HvacEquipmentNodeId = HvacEquipmentNode['id']

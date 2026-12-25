@@ -1,6 +1,6 @@
 'use client'
 
-import { createSceneApi, nodeRegistry, useScene } from '@pascal-app/core'
+import { type AnyNode, createSceneApi, nodeRegistry, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { type ComponentType, lazy, Suspense, useCallback, useMemo } from 'react'
 import { useRegisteredToolEnabled } from '../../hooks/use-registered-tool-enabled'
@@ -13,6 +13,7 @@ import {
   isFloorplanToolAvailableInMode,
 } from '../../lib/floorplan/floorplan-mode'
 import { useSitePlanAvailable } from '../../lib/floorplan/site-plan/drawing-type-switch'
+import { movesAsDrawing } from '../../lib/gizmo-handles'
 import { selectPlacedNode } from '../../lib/level-selection'
 import useDrawingView from '../../store/use-drawing-view'
 import useEditor from '../../store/use-editor'
@@ -22,7 +23,11 @@ import useInteractionScope, {
   useReshapingNode,
 } from '../../store/use-interaction-scope'
 import { DrawingFamilyMoveTool } from '../tools/families/drawing-family-move-tool'
-import { DrawingFamilyPlanPreview, DrawingFamilyTool } from '../tools/families/drawing-family-tool'
+import {
+  DrawingFamilyPlanPreview,
+  DrawingFamilyTool,
+  useDrawingFamilyReady,
+} from '../tools/families/drawing-family-tool'
 
 type Loader = () => Promise<{ default: ComponentType<FloorplanToolContext> }>
 const lazyToolCache = new WeakMap<Loader, ComponentType<FloorplanToolContext>>()
@@ -48,11 +53,11 @@ function registeredFloorplanTool(
 
 /** The plan sibling of `def.affordanceTools[reshape]`: a kind's layer for its own reshape. */
 function registeredReshapeLayer(
-  kind: string | null,
+  node: AnyNode | null,
   reshape: string | null,
 ): ComponentType<FloorplanToolContext> | null {
-  if (!(kind && reshape)) return null
-  return lazyTool(getFloorplanNodeExtension(nodeRegistry.get(kind))?.reshapeLayers?.[reshape])
+  if (!(node && reshape)) return null
+  return lazyTool(getFloorplanNodeExtension(nodeRegistry.forNode(node))?.reshapeLayers?.[reshape])
 }
 
 export function FloorplanRegisteredToolLayer() {
@@ -84,26 +89,22 @@ export function FloorplanRegisteredToolLayer() {
     useEditor.getState().setMode('select')
   }, [])
   const Active =
-    registeredReshapeLayer(reshapingNode?.type ?? null, reshape) ??
+    registeredReshapeLayer(reshapingNode, reshape) ??
     (mode === 'build' && registeredToolEnabled
       ? registeredFloorplanTool(tool, floorplanMode)
       : null)
   const moving = useMovingNode()
-  const movingDefinition = nodeRegistry.get(moving?.type ?? '')
-  const moveFamily = movingDefinition?.placement?.family
   const drawing = nodeRegistry.get(tool ?? '')?.placement?.family
+  // A kind that is not drawing its outline (a lawn set to paint) keeps its own plan tool.
+  const drawingReady = useDrawingFamilyReady(nodeRegistry.get(tool ?? ''))
   const newHole = useInteractionScope(
     (s) => s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1,
   )
+  if (moving && movesAsDrawing(moving)) return <DrawingFamilyMoveTool headless />
   if (
-    moving &&
-    (moveFamily === 'draw-area' ||
-      moveFamily === 'draw-along-path' ||
-      (movingDefinition?.capabilities?.movable &&
-        movingDefinition.capabilities.floorplanLevelContainer))
+    newHole ||
+    (mode === 'build' && drawingReady && (drawing === 'draw-area' || drawing === 'draw-along-path'))
   )
-    return <DrawingFamilyMoveTool headless />
-  if (newHole || (mode === 'build' && (drawing === 'draw-area' || drawing === 'draw-along-path')))
     return (
       <>
         <DrawingFamilyTool headless />

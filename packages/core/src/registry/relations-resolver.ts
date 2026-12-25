@@ -59,7 +59,7 @@ function walk(
   const node = ctx.scene.get(id)
   if (!node) return
 
-  const def = nodeRegistry.get(node.type)
+  const def = nodeRegistry.forNode(node)
   if (!def?.relations) return
 
   const { hosts, affectsSpatial } = def.relations

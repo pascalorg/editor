@@ -8,6 +8,7 @@ import {
   PerspectiveCamera,
   Scene,
 } from 'three'
+import { LayerPassIndex } from './layer-pass'
 import { renderWithSceneMatrices } from './scene-matrices'
 import { requestShadowUpdate } from './shadow-cache'
 
@@ -98,4 +99,59 @@ describe('cached shadow maps', () => {
     expect(frame()).toBe(true)
     expect(frame()).toBe(false)
   })
+})
+
+test('overlay layout changes cost no shadow passes and caster changes draw exactly once', () => {
+  const { scene, building, casters, frame } = fixture()
+  const layers = new LayerPassIndex(scene, [1])
+  try {
+    frame()
+    let passes = 0
+    for (let i = 0; i < 20; i++) {
+      const overlay = new Mesh()
+      building.add(overlay)
+      passes += Number(frame())
+      overlay.layers.set(1)
+      overlay.visible = false
+      passes += Number(frame())
+      building.remove(overlay)
+      passes += Number(frame())
+    }
+    expect(passes).toBe(0)
+    const a = casters[0]!
+    const b = casters[1]!
+    for (const change of [
+      () => a.layers.set(1),
+      () => building.remove(b),
+      () => building.remove(a).add(b),
+      () => {
+        building.visible = false
+      },
+      () => {
+        b.castShadow = false
+      },
+    ]) {
+      change()
+      expect(frame()).toBe(true)
+      expect(frame()).toBe(false)
+    }
+  } finally {
+    layers.dispose()
+  }
+})
+
+test('a custom subtree keeps animated shadows live and clears its last caster on removal', () => {
+  const { scene, frame } = fixture()
+  const group = new Group()
+  group.updateMatrixWorld = group.updateMatrixWorld.bind(group)
+  const caster = new Mesh()
+  caster.castShadow = true
+  scene.add(group)
+  expect(frame()).toBe(false)
+  group.add(caster)
+  expect(frame()).toBe(true)
+  expect(frame()).toBe(true)
+  scene.remove(group)
+  expect(frame()).toBe(true)
+  expect(frame()).toBe(false)
 })

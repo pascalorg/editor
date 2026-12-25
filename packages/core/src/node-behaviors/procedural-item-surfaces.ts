@@ -1,4 +1,3 @@
-import { evaluateSurface } from '../intent/surfaces'
 import { evaluateRecipe } from '../procedural-items/recipe'
 import { composeFrames, frame } from '../procedural-items/spatial'
 import type { SurfaceHost } from '../registry/surface-host'
@@ -15,7 +14,7 @@ export const proceduralItemSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'pr
       )!
       return composeFrames(frame(surface.position, surface.rotation), frame([u, 0, v]))
     },
-    boundary: (node, feature, get) => {
+    boundary: (node, feature, get, evaluateSurface) => {
       const surface = evaluateRecipe(node.recipe, node.parameters).surfaces.find(
         (s) => s.id === feature,
       )

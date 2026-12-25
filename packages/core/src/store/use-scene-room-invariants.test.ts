@@ -13,14 +13,18 @@ import {
   type AnyNodeId,
   BuildingNode,
   CeilingNode,
+  DoorNode,
   ItemNode,
   LevelNode,
   SeparatorNode,
   SlabNode,
   StairNode,
   WallNode,
+  WindowNode,
   type ZoneNode,
 } from '../schema'
+import { resolveCeilingHeight } from '../services/level-height'
+import { deriveWallLinks } from '../systems/wall/wall-joins'
 import { type SceneCommit, subscribeSceneCommits } from './history-control'
 import useScene, {
   applySceneOperationPatch,
@@ -437,7 +441,7 @@ test('I6: floorplan boundary commits demote both generated surfaces and preserve
     [0, 4],
   ]
   for (const surface of generated) {
-    // `commitRingPatch` in polygon-vertex-affordance.ts routes a boundary
+    // `writeSurfaceEdit` routes a boundary
     // reshape through `detachDerivedNode`.
     useScene.getState().detachDerivedNode(surface.id, { polygon: newPolygon })
     expect(useScene.getState().nodes[surface.id]).toMatchObject({
@@ -642,7 +646,7 @@ test('a pre-existing manual ceiling prevents automatic ceiling creation on close
   ).toEqual([manual.id])
 })
 
-test('a covering slab edit reclamps a manual ceiling in the same commit and undo step', () => {
+test('a covering slab edit builds a manual ceiling under it, in one commit and undo step', () => {
   closeRoom()
   const ceiling = surfaces().find((node) => node.type === 'ceiling')!
   useScene.getState().detachDerivedNode(ceiling.id, { height: 2.4 })
@@ -661,9 +665,11 @@ test('a covering slab edit reclamps a manual ceiling in the same commit and undo
   const commits: SceneCommit[] = []
   stopCommits = subscribeSceneCommits((commit) => commits.push(commit))
   useScene.getState().updateNode(slab.id, { thickness: 0.5 })
-  expect(useScene.getState().nodes[ceiling.id]).toMatchObject({ height: 1.99 })
+  // The height it was given stays; it is built under the slab.
+  const { nodes } = useScene.getState()
+  expect(nodes[ceiling.id]).toMatchObject({ height: 2.4 })
+  expect(resolveCeilingHeight(nodes[ceiling.id] as CeilingNode, nodes)).toBeCloseTo(1.99, 6)
   expect(commits).toHaveLength(1)
-  expect(commits[0]!.current.nodes[ceiling.id]).toMatchObject({ height: 1.99 })
   expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   useScene.temporal.getState().undo()
   expect(useScene.getState().nodes).toEqual(before)
@@ -734,12 +740,14 @@ const housePath = new URL(
 const paint = { preset: 'brick' }
 const edits: Record<string, (old: any) => object> = {
   material: () => ({ material: paint }),
-  slots: (old) => ({ slots: { ...old.slots, body: paint } }),
-  faceRegions: () => ({ faceRegions: { front: [{ id: 'paint', material: paint }] } }),
+  slots: (old) => ({ slots: { ...old.slots, body: 'library:brick' } }),
+  faceRegions: () => ({
+    faceRegions: [{ id: 'paint', face: 'a', u0: 0, u1: 1, finish: 'library:brick' }],
+  }),
   swingAngle: () => ({ swingAngle: 0.7 }),
   wallMaterial: () => ({ wallMaterial: 'brick' }),
   floor: (old) => ({ floor: { ...old.floor, finish: 'wood' } }),
-  foundation: (old) => ({ foundation: { ...old.foundation, material: 'brick' } }),
+  foundation: (old) => ({ foundation: { type: 'none', ...old.foundation, material: 'brick' } }),
 }
 test.each([
   ['slab', 'material'],
@@ -760,12 +768,19 @@ test.each([
     closeRoom()
     stopDetection()
     const wall = Object.values(useScene.getState().nodes).find((node) => node.type === 'wall')!
-    for (const type of ['door', 'window'])
-      useScene.getState().createNode({ id: `${type}_paint`, type, parentId: wall.id } as never)
+    const place = { parentId: wall.id, containedIn: wall.parentId }
+    for (const opening of [
+      DoorNode.parse({ id: 'door_paint', position: [1, 1.05, 0] }),
+      WindowNode.parse({ id: 'window_paint', position: [2.5, 1.5, 0] }),
+    ])
+      useScene.getState().createNode({ ...opening, ...place } as never)
     // A drawn slab: a room's generated plate takes its material from the room's floor finish.
     useScene.getState().createNode({
       id: 'slab_paint',
       type: 'slab',
+      shapeSource: { kind: 'native', recipeId: 'slab' },
+      params: {},
+      containedIn: wall.parentId,
       parentId: wall.parentId,
       polygon: [
         [20, 20],
@@ -793,4 +808,25 @@ test.each([
   expect(commits).toHaveLength(1)
   expect(structureLevelsForChange(before, after)).toEqual([])
   expect(changedStructureLevelIds(before, after)).toEqual([])
+})
+
+test('an edit that only joins two walls renews the floor under their corner, and undo takes it back', () => {
+  const walls = closeRoom()
+  const floor = () => structuredClone(surfaces().find((node) => node.type === 'slab')!.polygon)
+  const apart = floor()
+  const links = deriveWallLinks(
+    walls.map(({ id }) => useScene.getState().nodes[id as AnyNodeId] as WallNode),
+  )
+  clearSceneHistory()
+  useScene
+    .getState()
+    .updateNodes([...links].map(([id, row]) => ({ id: id as AnyNodeId, data: { links: row } })))
+  const joined = floor()
+  expect(joined).toHaveLength(4)
+  expect(apart).toHaveLength(12)
+  expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+  useScene.temporal.getState().undo()
+  expect(floor()).toEqual(apart)
+  useScene.temporal.getState().redo()
+  expect(floor()).toEqual(joined)
 })

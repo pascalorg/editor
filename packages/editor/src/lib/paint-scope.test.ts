@@ -4,9 +4,12 @@ import {
   type AnyNodeDefinition,
   type AnyNodeId,
   detectSpacesForLevel,
+  elementBaseKind,
   type ItemNode,
+  LevelNode,
   nodeRegistry,
   registerNode,
+  SceneDocument,
   type SlabNode,
   type Space,
   useScene,
@@ -94,7 +97,15 @@ function item(id: string, assetId: string): ItemNode {
   return { id, type: 'item', asset: { id: assetId } } as unknown as ItemNode
 }
 function slab(id: string, polygon: Array<[number, number]>, levelId = 'l1'): SlabNode {
-  return { id, type: 'slab', polygon, parentId: levelId } as unknown as SlabNode
+  return {
+    id,
+    type: 'slab',
+    shapeSource: { kind: 'native', recipeId: 'slab' },
+    containedIn: levelId,
+    params: {},
+    polygon,
+    parentId: levelId,
+  } as unknown as SlabNode
 }
 function wall(
   id: string,
@@ -160,6 +171,51 @@ function adjacentRooms(levelId = 'l1') {
 }
 
 describe('resolvePaintScopeTargets', () => {
+  it('resolves room floors, steps and matching finishes without enumerating the scene', () => {
+    const polygon: [number, number][] = [
+      [0, 0],
+      [3, 0],
+      [3, 3],
+      [0, 3],
+    ]
+    const floor = slab('slab_floor', polygon, 'level_room')
+    const other = slab('slab_upstairs', polygon, 'level_upper')
+    const plate = { ...slab('slab_plate', polygon, 'level_room'), boundary: 'auto' as const }
+    const sofa = { ...item('item_a', 'sofa'), parentId: 'level_room' }
+    const level = LevelNode.parse({ id: 'level_room', children: [floor.id, plate.id, sofa.id] })
+    const upper = LevelNode.parse({ id: 'level_upper', children: [other.id] })
+    const document = new SceneDocument()
+    document.transact({ origin: 'local', history: 'ignore' }, (tx) =>
+      tx.createNodes([level, upper, floor, plate, sofa, other].map((node) => ({ node }))),
+    )
+    const nodes = document.retainedView().nodes
+    const before = document.diagnostics.nodeEnumerations
+    const room: Space = {
+      id: 'room',
+      levelId: level.id,
+      polygon,
+      boundaryFaces: [],
+      wallIds: [],
+      isExterior: false,
+    }
+    const targets = (node: AnyNode, role: string, scope: PaintScope = 'room') =>
+      keys(
+        resolvePaintScopeTargets({
+          node,
+          role,
+          scope,
+          nodes,
+          spaces: { room },
+          slotRolesOf: noSlotRoles,
+        }),
+      )
+    expect(targets(floor, 'surface')).toEqual(['slab_floor:surface', 'slab_plate:surface'])
+    expect(targets(plate, 'room:zone_a')).toEqual(['slab_plate:room:zone_a/*'])
+    expect(targets(plate, 'step:zone_a')).toEqual(['slab_plate:step:zone_a'])
+    expect(targets(sofa, 'seat', 'matching')).toEqual(['item_a:seat'])
+    expect(document.diagnostics.nodeEnumerations).toBe(before)
+  })
+
   it('single always returns just the clicked surface', () => {
     const a = item('a', 'sofa')
     expect(
@@ -644,6 +700,9 @@ describe('wall and floor scopes', () => {
       ({
         id,
         type: 'slab',
+        shapeSource: { kind: 'native', recipeId: 'slab' },
+        containedIn: 'level_f',
+        params: {},
         parentId: 'level_f',
         boundary: 'auto',
         zoneIds: [],
@@ -674,7 +733,8 @@ describe('commitPaintScopeFanout routing', () => {
     if (!nodeRegistry.has(kind))
       registerNode({
         kind,
-        schemaVersion: 1,
+        elementBase: !!elementBaseKind(kind),
+        schemaVersion: elementBaseKind(kind)?.version ?? 1,
         schema: z.object({ type: z.literal(kind) }) as never,
         category: 'structure',
         defaults: () => ({}),
@@ -726,12 +786,22 @@ describe('generated floor plates: scopes per surface', () => {
     ({
       id: `plate_${plateRole}`,
       type: 'slab',
+      shapeSource: { kind: 'native', recipeId: 'slab' },
+      containedIn: 'level_p',
+      params: {},
       parentId: 'level_p',
       boundary: 'auto',
       plateRole,
       zoneIds: [],
     }) as unknown as AnyNode
-  const manual = { id: 'slab_hand', type: 'slab', parentId: 'level_p' } as unknown as AnyNode
+  const manual = {
+    id: 'slab_hand',
+    type: 'slab',
+    shapeSource: { kind: 'native', recipeId: 'slab' },
+    containedIn: 'level_p',
+    params: {},
+    parentId: 'level_p',
+  } as unknown as AnyNode
   const chip = (node: AnyNode, role: string) => {
     const info = paintHoverInfo(node, role, ['foundation', 'surface', 'side', 'edge'])
     return info.scopes.map((scope) => paintScopeLabel(scope, info))
@@ -797,7 +867,8 @@ describe('a surface that declares its own scopes', () => {
     if (!nodeRegistry.has(kind))
       registerNode({
         kind,
-        schemaVersion: 1,
+        elementBase: !!elementBaseKind(kind),
+        schemaVersion: elementBaseKind(kind)?.version ?? 1,
         schema: z.object({ type: z.literal(kind) }) as never,
         category: 'structure',
         defaults: () => ({}),

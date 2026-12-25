@@ -3,9 +3,8 @@ import type { NodeEditContribution } from '../definition-contributions'
 import { elementPaint } from './paint'
 import { elementHandles, elementParametrics } from './target'
 
-export const elementEditContribution: NodeEditContribution<
-  typeof ElementNode | typeof ClassElementNode
-> = {
+type ElementEdit = NodeEditContribution<typeof ElementNode | typeof ClassElementNode>
+export const elementEditContribution: ElementEdit = {
   capabilities: { paint: elementPaint },
   snapProfile: 'item',
   placement: {
@@ -17,8 +16,9 @@ export const elementEditContribution: NodeEditContribution<
     },
   },
   drafting: { surfaceQuery: true },
-  parametrics: elementParametrics,
-  handles: elementHandles,
+  // The same editors also accept general occurrences under activated class slugs.
+  parametrics: elementParametrics as ElementEdit['parametrics'],
+  handles: elementHandles as ElementEdit['handles'],
   // The plan footprint reads the type (and part types) for dimensions and the host for its frame.
   floorplanDependencies: (node, nodes) => {
     const type = node.typeId ? nodes[node.typeId] : undefined

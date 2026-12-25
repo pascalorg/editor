@@ -1,6 +1,8 @@
 import { levelBaseElevationAt, terrainSupportLift } from '../../lib/terrain-support'
 import { nodeRegistry } from '../../registry'
+import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, AnyNodeId, FenceNode, SlabNode, WallNode } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { DEFAULT_LEVEL_HEIGHT } from '../../services/level-height'
 import { getWallCurveFrameAt, isCurvedWall } from '../../systems/wall/wall-curve'
 import {
@@ -42,7 +44,7 @@ export function resolveSupportSlabPatch(
   nodes: Record<string, AnyNode>,
   options?: SupportSlabPatchOptions,
 ): SupportSlabPatch {
-  const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
+  const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
   if (!floorPlaced || (floorPlaced.applies && !floorPlaced.applies(node))) {
     return { supportSlabId: undefined }
   }
@@ -138,7 +140,7 @@ export function resolveFrozenFloorPlacementPatch(
     position: options.position,
     ...(options.rotation === undefined ? {} : { rotation: options.rotation }),
   } as AnyNode
-  const floorPlaced = nodeRegistry.get(effectiveNode.type)?.capabilities?.floorPlaced
+  const floorPlaced = nodeRegistry.forNode(effectiveNode)?.capabilities?.floorPlaced
   if (!floorPlaced || (floorPlaced.applies && !floorPlaced.applies(effectiveNode))) {
     return { supportSlabId: undefined, position: options.position }
   }
@@ -190,13 +192,12 @@ export function resolveWallSupportSlabPatch(
     undefined,
     wall.justification,
   )
-  if (support.electedSlabId === options?.preferredSlabId) {
+  if (support.electedSlabId != null && support.electedSlabId === options?.preferredSlabId) {
     return { supportSlabId: support.electedSlabId ?? undefined }
   }
   const candidateElevations = new Set<number>()
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'slab' || node.parentId !== parent.id) continue
-    const candidate = node as SlabNode
+  for (const candidate of queryNodes<SlabNode>(nodes, { type: 'slab', parentId: parent.id })) {
+    if (!isNativeSlab(candidate)) continue
     const preferred = activeSpatialGrid().getSlabSupportForWall(
       parent.id,
       wall.start,
@@ -385,7 +386,7 @@ export function resolveFenceConstructionSupport(
     : null
   if (
     requestedSurface?.parentId === levelId &&
-    nodeRegistry.get(requestedSurface.type)?.capabilities?.surfaces?.top
+    nodeRegistry.forNode(requestedSurface)?.capabilities?.surfaces?.top
   ) {
     return {
       ...fence,
@@ -394,10 +395,7 @@ export function resolveFenceConstructionSupport(
     }
   }
   const surface = fence.supportSurfaceNodeId ? nodes[fence.supportSurfaceNodeId] : null
-  if (
-    surface?.parentId === levelId &&
-    nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top
-  ) {
+  if (surface?.parentId === levelId && nodeRegistry.forNode(surface)?.capabilities?.surfaces?.top) {
     return { ...fence, supportSlabId: undefined }
   }
   const supportPatch = resolveFenceSupportSlabPatch({ ...fence, parentId: levelId }, nodes, {
@@ -406,10 +404,9 @@ export function resolveFenceConstructionSupport(
     pinSupport: options?.constructionElevation != null,
   })
   const host = supportPatch.supportSlabId ? nodes[supportPatch.supportSlabId] : null
-  const baseElevation =
-    host?.type === 'slab'
-      ? host.elevation
-      : levelBaseElevationAt(nodes, levelId, fence.start[0], fence.start[1])
+  const baseElevation = isNativeSlab(host)
+    ? host.elevation
+    : levelBaseElevationAt(nodes, levelId, fence.start[0], fence.start[1])
   const supportOffset =
     options?.constructionElevation == null
       ? fence.supportOffset
@@ -471,7 +468,7 @@ export function resolveWallConstruction(
   let sourceSupportUpdate: WallConstructionResolution['sourceSupportUpdate'] = null
   const constructionSourceNodeId = options?.constructionSourceNodeId
   const constructionSourceIsSlab = constructionSourceNodeId
-    ? nodes[constructionSourceNodeId]?.type === 'slab'
+    ? isNativeSlab(nodes[constructionSourceNodeId])
     : false
   if (constructionSourceNodeId) {
     const sourceNode = nodes[constructionSourceNodeId]
@@ -503,7 +500,7 @@ export function resolveWallConstruction(
       options?.preferredSupportSlabId === GROUND_SUPPORT_ID &&
       terrainBase == null &&
       !options.flatConstructionBase
-        ? undefined
+        ? { ...options, preferredSupportSlabId: undefined }
         : options
     const flatConstructionBase =
       wallOptions?.flatConstructionBase === true && !constructionSourceIsSlab

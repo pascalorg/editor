@@ -1,14 +1,14 @@
+import { parseStoredNode } from '../ingress/stored-node'
 import { exteriorWallLoops } from '../lib/exterior-wall-loops'
 import { levelHoldsFoundationWalls, withFoundationConstruction } from '../lib/foundation-wall'
-import { type AnyNode, type AnyNodeId, generateId, type LevelNode, WallNode } from '../schema'
+import type { AnyNode, AnyNodeId, LevelNode, WallNode } from '../schema'
+import { levelWalls as orderedWalls } from '../systems/wall/wall-authoring'
 import { wallFollowsStorey } from '../systems/wall/wall-top'
+import { copyNodeWithRelations, freshCopyId } from '../utils/clone-scene-graph'
 
 /** The visible walls of `levelId` on its outline: the walls a closed circuit's outside runs along. */
 export function levelExteriorWalls(nodes: Record<string, AnyNode>, levelId: string): WallNode[] {
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode =>
-      node.type === 'wall' && node.parentId === levelId && node.visible !== false,
-  )
+  const walls = orderedWalls(nodes, levelId).filter((w) => w.visible !== false)
   const outline = new Set(
     exteriorWallLoops(walls).flatMap((loop) => loop.map((face) => face.wallId)),
   )
@@ -30,7 +30,7 @@ export function buildExteriorWallCopy({
   nodes,
   fromLevelId,
   toLevelId,
-  mintId = () => generateId('wall'),
+  mintId,
 }: {
   nodes: Record<string, AnyNode>
   fromLevelId: string
@@ -45,9 +45,14 @@ export function buildExteriorWallCopy({
   const targetFoundation = levelHoldsFoundationWalls(graph, toLevelId)
   const reconstruct = sourceFoundation !== targetFoundation
   const storeyHeight = (from as LevelNode).height ?? null
-  const copies = levelExteriorWalls(nodes, fromLevelId).map((wall) => {
+  const exterior = levelExteriorWalls(nodes, fromLevelId)
+  const ids = new Map<string, string>([[fromLevelId, toLevelId]])
+  for (const wall of exterior) ids.set(wall.id, mintId?.() ?? freshCopyId(wall))
+  const copies = exterior.map((wall) => {
     const {
-      id: _id,
+      base: _base,
+      top: _top,
+      supportedBy: _supportRef,
       children: _children,
       parentId: _parentId,
       metadata: _metadata,
@@ -60,23 +65,21 @@ export function buildExteriorWallCopy({
       assembly,
       thickness,
       ...kept
-    } = wall
-    return WallNode.parse({
-      ...kept,
-      id: mintId(),
-      parentId: toLevelId,
-      children: [],
-      ...(height !== undefined && !wallFollowsStorey(wall, storeyHeight) ? { height } : {}),
-      ...(reconstruct ? {} : { assembly, thickness }),
-    })
+    } = copyNodeWithRelations(wall, ids) as WallNode
+    return parseStoredNode(
+      {
+        ...kept,
+        containedIn: toLevelId,
+        parentId: toLevelId,
+        children: [],
+        ...(height !== undefined && !wallFollowsStorey(wall, storeyHeight) ? { height } : {}),
+        ...(reconstruct ? {} : { assembly, thickness }),
+      },
+      (id) => nodes[id],
+    ) as WallNode
   })
   if (!copies.length) return []
-  const levelWalls = [
-    ...Object.values(nodes).filter(
-      (node): node is WallNode => node.type === 'wall' && node.parentId === toLevelId,
-    ),
-    ...copies,
-  ]
+  const levelWalls = [...orderedWalls(nodes, toLevelId), ...copies]
   const built = targetFoundation
     ? withFoundationConstruction(graph, toLevelId, levelWalls, copies, {})
     : copies

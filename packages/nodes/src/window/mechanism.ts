@@ -3,6 +3,7 @@ import {
   closeWindowOpenState,
   getDisplayedWindowShutterValue,
   getDisplayedWindowValue,
+  isNativeWindow,
   isOperableWindowType,
   openWindowOpenState,
   setWindowShuttersOpenState,
@@ -18,13 +19,13 @@ export const windowMechanism: MechanismCapability = {
       icon: 'shutters',
       verb: 'open',
       has: (node) =>
-        node.type === 'window' &&
+        isNativeWindow(node) &&
         !node.source &&
         ((Boolean(node.shutters) && node.shutters !== 'none') ||
           node.rollerShutter === 'box' ||
           node.rollerShutter === 'concealed'),
       isOn: (node, state) =>
-        node.type === 'window' &&
+        isNativeWindow(node) &&
         ((Boolean(node.shutters) &&
           node.shutters !== 'none' &&
           getDisplayedWindowShutterValue(node.id, 'shutterOpen', node.shutterOpen, state) > 0) ||
@@ -41,17 +42,17 @@ export const windowMechanism: MechanismCapability = {
   verb: 'open',
   icon: 'window',
   has: (node) =>
-    node.type === 'window' &&
+    isNativeWindow(node) &&
     (node.source
       ? scriptedOpening.has(node)
       : node.openingKind !== 'opening' && isOperableWindowType(node.windowType)),
   isOn: (node) =>
-    node.type === 'window' &&
+    isNativeWindow(node) &&
     (node.source
       ? scriptedOpening.isOn(node)
       : getDisplayedWindowValue(node.id, node.operationState) > 0),
   set: (node, on) => {
-    if (node.type === 'window' && node.source) return scriptedOpening.set(node, on)
+    if (isNativeWindow(node) && node.source) return scriptedOpening.set(node, on)
     return (on ? openWindowOpenState : closeWindowOpenState)(node.id, { persist: false })
   },
 }

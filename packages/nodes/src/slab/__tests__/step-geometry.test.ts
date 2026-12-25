@@ -12,6 +12,7 @@ import {
   type GeometryContext,
   getLevelElevations,
   getOpeningFloorDatum,
+  initializeWallLayout,
   LevelNode,
   plateLevelContext,
   pointInPolygon2D,
@@ -24,12 +25,12 @@ import {
   WindowNode,
   ZoneNode,
 } from '@pascal-app/core'
-import { generateSlabGeometry } from '@pascal-app/viewer'
+import { upgradeFamilies } from '@pascal-app/core/scene-migrations'
+import { generateExtrudedWall, generateSlabGeometry } from '@pascal-app/viewer'
 import { FrontSide, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { floorStepFixture as rawFloorStepFixture } from '../../../../core/src/systems/slab/__fixtures__/floor-step'
 import { reconcileStructureOnLoad } from '../../../../core/src/utils/reconcile-structure-on-load'
 import { reconcileStructureWithStableIds } from '../../../../core/src/utils/structure-id'
-import { generateExtrudedWall } from '../../../../viewer/src/systems/wall/wall-system'
 import { createSlabDependencyTracker } from '../dependency-tracker'
 import { buildSlabGeometry } from '../geometry'
 import { splitPlateFaces } from '../surface-split'
@@ -551,8 +552,12 @@ test('saved raised-room fixture preserves an already over-height door without in
   const raw = JSON.parse(
     readFileSync(new URL('../__fixtures__/raised-room-scene.json', import.meta.url), 'utf8'),
   )
+  const upgraded = upgradeFamilies({
+    ...raw,
+    rootNodeIds: raw.rootNodeIds ?? Object.keys(raw.nodes).filter((id) => !raw.nodes[id].parentId),
+  }).nodes
   const source = Object.fromEntries(
-    Object.entries(raw.nodes).map(([id, node]) => [id, AnyNode.parse(node)]),
+    Object.entries(upgraded).map(([id, node]) => [id, AnyNode.parse(node)]),
   )
   const { nodes, slabs, group } = derivedScene(source)
   const base = slabs.find((slab) => slab.plateRole === 'base')!
@@ -638,6 +643,7 @@ test('floor-level window gets the higher plate threshold and a single riser', ()
   source.nodes[zone.id] = { ...zone, floor: { elevation: 0.55 } }
   const window = WindowNode.parse({
     ...source.door,
+    shapeSource: undefined,
     type: 'window',
     openingKind: 'window',
     id: 'window_step',
@@ -839,6 +845,7 @@ test('a wall-anchored window exposes only its rectangular overlap with a raised 
   const source = floorStepFixture()
   const window = WindowNode.parse({
     ...source.door,
+    shapeSource: undefined,
     type: 'window',
     openingKind: 'window',
     id: 'window_sill',
@@ -872,6 +879,7 @@ test('a T-junction trims the shared aperture and retains one wall face at the re
   source.nodes[source.divider.id] = { ...source.divider, children: [source.door.id] }
   source.nodes[source.zones[0]!.id] = { ...source.zones[0]!, floor: { elevation: 0.55 } }
   source.nodes[source.zones[1]!.id] = { ...source.zones[1]!, floor: { elevation: 0.05 } }
+  initializeWallLayout(Object.values(source.nodes))
   source.level.children.push(stub.id)
   const { nodes, group } = derivedScene(source.nodes)
   const walls = Object.values(nodes).filter((node): node is WallNode => node.type === 'wall')

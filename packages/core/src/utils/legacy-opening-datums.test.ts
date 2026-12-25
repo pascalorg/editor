@@ -115,7 +115,13 @@ test('a higher-floor opening must fit in both migration and live placement, incl
   const source = fixture(true)
   for (const opening of [
     source.door,
-    WindowNode.parse({ ...source.door, id: 'window_fit', type: 'window', openingKind: 'window' }),
+    WindowNode.parse({
+      ...source.door,
+      shapeSource: undefined,
+      id: 'window_fit',
+      type: 'window',
+      openingKind: 'window',
+    }),
   ]) {
     for (const height of [undefined, 2.3, 2.299]) {
       const wall = { ...source.wall, height, children: [opening.id] }

@@ -11,6 +11,10 @@ import {
   getWallLocalFaceZ,
   getWallMidpointHandlePoint,
   isCurvedWall,
+  isNativeColumn,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
   queryNodes,
   type WallNode,
   type WindowNode,
@@ -116,7 +120,7 @@ export function buildLevelWallConstructionDimensionPlan(
   }
   const openingsByWallId = new Map<string, OpeningNode[]>()
   for (const node of candidates) {
-    if ((node.type !== 'door' && node.type !== 'window') || node.visible === false) continue
+    if ((!isNativeDoor(node) && !isNativeWindow(node)) || node.visible === false) continue
     const host = node.wallId ?? node.parentId
     if (!host) continue
     const openings = openingsByWallId.get(host) ?? []
@@ -141,7 +145,7 @@ export function buildLevelWallConstructionDimensionPlan(
     return [{ wall, normal, tangent: [cleanZero(normal[1]), cleanZero(-normal[0])] }]
   })
   const columns = candidates.filter(
-    (node): node is ColumnNode => node.type === 'column' && node.visible !== false,
+    (node): node is ColumnNode => isNativeColumn(node) && node.visible !== false,
   )
 
   const components = splitConnectedFacadeComponents(exteriorMembers)
@@ -578,7 +582,7 @@ export function buildWallConstructionDimensions(
   ]
 
   const openings = ctx.children
-    .filter((child): child is OpeningNode => child.type === 'door' || child.type === 'window')
+    .filter((child): child is OpeningNode => isNativeDoor(child) || isNativeWindow(child))
     .flatMap((opening) => {
       const halfWidth = Math.max(0, opening.width) / 2
       const start = clamp(opening.position[0] - halfWidth, 0, wallLength)
@@ -702,7 +706,7 @@ function resolveOutwardNormal(
 
   const walls = [
     wall,
-    ...ctx.siblings.filter((sibling): sibling is WallNode => sibling.type === 'wall'),
+    ...ctx.siblings.filter((sibling): sibling is WallNode => isNativeWall(sibling)),
   ]
   let sumX = 0
   let sumZ = 0

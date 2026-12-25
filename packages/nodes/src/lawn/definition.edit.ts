@@ -1,16 +1,20 @@
 import {
+  type AnyNode,
+  defaultI18n,
   LAWN_LIMITS,
-  type LawnNode,
+  LawnBuildError,
+  LawnNode,
   type MessageDescriptor,
+  planLawn,
   SITE_GROUND_DEPENDENCY_TYPES,
   type ToolOption,
 } from '@pascal-app/core'
-import type { FloorplanNodeExtension } from '@pascal-app/editor'
+import { type FloorplanNodeExtension, polygonPointHandles } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { siteFloorplanDependencies } from '../shared/site-ground-invalidation'
 import { LAWN_BRUSH_EFFECTS, useLawnAuthoring } from './brush'
-import { lawnFloorplanMoveTarget, lawnOutlineAffordance } from './floorplan-move'
 import { lawnParametrics } from './parametrics'
+import { lawnRefusalMessage } from './refusal'
 
 const LAWN_DEPENDENCY_TYPES = [...SITE_GROUND_DEPENDENCY_TYPES, 'planting'] as const
 const subscribe = (callback: () => void) => useLawnAuthoring.subscribe(callback)
@@ -57,6 +61,28 @@ function numericOption(
     },
   }
 }
+/**
+ * Whether the renderer can build this lawn, as the translated reason it cannot. Drawing, outline
+ * handles and moves all ask this before anything is saved.
+ */
+export function lawnRefusal(
+  node: LawnNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+): string | null {
+  const parsed = LawnNode.safeParse(node)
+  if (!parsed.success) return lawnRefusalMessage('outline', defaultI18n)
+  try {
+    planLawn(parsed.data, nodes)
+    return null
+  } catch (error) {
+    if (!(error instanceof LawnBuildError)) throw error
+    return lawnRefusalMessage(
+      error.code === 'lawn_empty' ? 'outline-empty' : 'outline-budget',
+      defaultI18n,
+    )
+  }
+}
+
 const toolOptions: ToolOption[] = [
   {
     id: 'mode',
@@ -164,21 +190,29 @@ const toolOptions: ToolOption[] = [
 export const lawnEditContribution: NodeEditContribution<typeof LawnNode> = {
   snapProfile: 'structural',
   snapDraftDirectional: false,
+  // The outline is the draw-area family on Site ground; while the tool paints, the family hands
+  // input to the brush views below (`ready` follows the tool's mode option).
+  placement: {
+    family: 'draw-area',
+    options: { holes: false, elevation: 'ground' },
+    ready: () => useLawnAuthoring.getState().mode === 'area',
+    placedFields: (node) => ({
+      outline: (node as unknown as { polygon: [number, number][] }).polygon,
+    }),
+    // Preparation only; `validate` refuses a lawn the renderer cannot build, for the outline being
+    // drawn, a handle edit and a move alike.
+    create: (node) => {
+      const named = { name: 'Lawn', ...node }
+      const parsed = LawnNode.safeParse(named)
+      return { node: parsed.success ? parsed.data : (named as LawnNode) }
+    },
+    validate: (node, nodes) => lawnRefusal(node, nodes),
+  },
   tool: () => import('./tool'),
   toolOptions,
-  affordanceTools: {
-    selection: () => import('./definition.edit-boundary'),
-    move: () => import('./move-tool'),
-  },
-  floorplanMoveTarget: lawnFloorplanMoveTarget,
   floorplanDependencies: (node, nodes) =>
     siteFloorplanDependencies(node, nodes, LAWN_DEPENDENCY_TYPES),
-  floorplanAffordances: {
-    'move-vertex': lawnOutlineAffordance('move-vertex'),
-    'add-vertex': lawnOutlineAffordance('add-vertex'),
-    'move-edge': lawnOutlineAffordance('move-edge'),
-    'delete-vertex': lawnOutlineAffordance('delete-vertex'),
-  },
+  handles: (node) => polygonPointHandles(node, 'outline', node.outline, 0),
   parametrics: lawnParametrics,
   extensions: {
     'pascal:editor/floorplan': {
@@ -187,26 +221,10 @@ export const lawnEditContribution: NodeEditContribution<typeof LawnNode> = {
   },
   toolHints: [
     {
-      key: 'Left click',
-      label: 'Add an outline point',
-      visible: { subscribe, value: () => !brushVisible.value() },
-    },
-    {
-      key: 'Enter',
-      label: 'Finish the lawn',
-      minDraftVertices: 3,
-      visible: { subscribe, value: () => !brushVisible.value() },
-    },
-    {
-      key: 'Backspace',
-      label: 'Take the last point back',
-      visible: { subscribe, value: () => !brushVisible.value() },
-    },
-    {
       key: 'Drag',
       label: 'Paint one stroke',
       visible: brushVisible,
     },
-    { key: 'Esc', label: 'Cancel' },
+    { key: 'Esc', label: 'Cancel the stroke, then leave', visible: brushVisible },
   ],
 }

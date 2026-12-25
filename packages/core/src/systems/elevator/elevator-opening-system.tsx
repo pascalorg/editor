@@ -2,9 +2,10 @@
 
 import { useEffect } from 'react'
 import { structureChangeBatch } from '../../commands/structure/shared'
+import type { AnyNode } from '../../schema'
 import { isSettlingDocument } from '../../store/document-settling'
 import { pauseSceneHistory, resumeSceneHistory } from '../../store/history-control'
-import { isHydrationNormalization } from '../../store/scene-hydration'
+import { isHydrationNormalization, queueSceneNormalization } from '../../store/scene-hydration'
 import useScene from '../../store/use-scene'
 import { changedInputs, isElevatorOpeningInput } from '../document-reconcile'
 import { planOwnedFloorOpenings } from '../owned-floor-openings'
@@ -13,9 +14,11 @@ import { reconcileOwnedFloorOpeningChanges } from '../reconcile-owned-floor-open
 export function initializeElevatorOpeningSync() {
   let syncingAutoOpenings = false
 
-  const applyChanges = (skipExistingSurfaces = false) => {
+  const applyChanges = (skipExistingSurfaces = false, previous?: Record<string, AnyNode>) => {
     const changes = planOwnedFloorOpenings(useScene.document.retainedView().nodes, {
+      source: 'elevator',
       skipExistingSurfaces,
+      previous,
     })
     if (changes.length === 0) return
     syncingAutoOpenings = true
@@ -30,9 +33,18 @@ export function initializeElevatorOpeningSync() {
     }
   }
 
-  applyChanges(true)
+  // What a loaded scene lacks is drawn, not saved: opening a scene is no edit.
+  let disposed = false
+  const applyLoaded = () => {
+    if (disposed) return
+    useScene.transaction(() => useScene.document.settling(() => applyChanges(true)), {
+      origin: 'host',
+      history: 'ignore',
+    })
+  }
+  applyLoaded()
 
-  return useScene.subscribeChanges((state, prevState, changedIds) => {
+  const unsubscribe = useScene.subscribeChanges((state, prevState, changedIds) => {
     if (syncingAutoOpenings || isSettlingDocument(useScene)) return
     // A level's child list is bookkeeping (furniture re-parenting under it): what joined or left
     // is an input of its own, as the document reconcile reads it.
@@ -43,8 +55,14 @@ export function initializeElevatorOpeningSync() {
       })
     )
       return
-    applyChanges(isHydrationNormalization() || state.hydrationId !== prevState.hydrationId)
+    if (isHydrationNormalization() || state.hydrationId !== prevState.hydrationId)
+      queueSceneNormalization(applyLoaded)
+    else applyChanges(false, prevState.nodes)
   })
+  return () => {
+    disposed = true
+    unsubscribe()
+  }
 }
 
 export const ElevatorOpeningSystem = () => {

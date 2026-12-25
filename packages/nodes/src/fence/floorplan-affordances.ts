@@ -7,6 +7,7 @@ import {
   getFenceCenterlineFrameAt,
   getMaxWallCurveOffset,
   getWallChordFrame,
+  isNativeWall,
   normalizeWallCurveOffset,
   resolveFenceSupportSlabPatch,
   useLiveNodeOverrides,
@@ -25,6 +26,7 @@ import {
   snapScalarToGrid,
   useAlignmentGuides,
 } from '@pascal-app/editor'
+import { createCarriedGesture } from '../shared/carried-gesture'
 import { type FencePlanPoint, snapFenceDraftPoint } from './drafting'
 
 /**
@@ -71,7 +73,7 @@ function collectLevel(
   for (const node of Object.values(nodes)) {
     if (!node) continue
     if ((node.parentId ?? null) !== parentId) continue
-    if (node.type === 'wall') walls.push(node as WallNode)
+    if (isNativeWall(node)) walls.push(node as WallNode)
     else if (node.type === 'fence') fences.push(node as FenceNode)
   }
   return { walls, fences }
@@ -111,7 +113,7 @@ export const fenceCurveAffordance: FloorplanAffordance<FenceNode> = {
     const chord = getWallChordFrame(node)
     const maxOffset = getMaxWallCurveOffset(node)
     const fenceId = node.id as AnyNodeId
-    let lastCurveOffset = node.curveOffset ?? 0
+    const edit = createCarriedGesture(useScene)
 
     return {
       affectedIds: [node.id],
@@ -130,18 +132,11 @@ export const fenceCurveAffordance: FloorplanAffordance<FenceNode> = {
           node,
           Math.max(-maxOffset, Math.min(maxOffset, snappedOffset)),
         )
-        lastCurveOffset = nextCurveOffset
-
-        useLiveNodeOverrides.getState().set(fenceId, { curveOffset: nextCurveOffset })
-        useScene.getState().markDirty(fenceId)
+        edit.show([{ id: fenceId, data: { curveOffset: nextCurveOffset } }], [x, y])
       },
-      canCommit() {
-        return true
-      },
-      commit() {
-        useScene.getState().updateNodes([{ id: fenceId, data: { curveOffset: lastCurveOffset } }])
-        useLiveNodeOverrides.getState().clear(fenceId)
-      },
+      canCommit: edit.canCommit,
+      commit: edit.commit,
+      cancel: edit.end,
     }
   },
 }
@@ -192,12 +187,11 @@ export const fenceControlPointAffordance: FloorplanAffordance<FenceNode> = {
     const { index } = payload as FenceControlPointPayload
     const fenceId = node.id as AnyNodeId
     const originalPath: FencePlanPoint[] = (node.path ?? []).map((p) => [p[0], p[1]])
-    let lastPath = originalPath
+    const edit = createCarriedGesture(useScene)
 
-    const buildPatch = (point: FencePlanPoint): Record<string, unknown> => {
+    const buildPatch = (point: FencePlanPoint): Partial<FenceNode> => {
       const nextPath = originalPath.map((p, i): FencePlanPoint => (i === index ? point : p))
-      lastPath = nextPath
-      const patch: Record<string, unknown> = { path: nextPath }
+      const patch: Partial<FenceNode> = { path: nextPath }
       if (index === 0) patch.start = point
       if (index === nextPath.length - 1) patch.end = point
       return patch
@@ -209,19 +203,11 @@ export const fenceControlPointAffordance: FloorplanAffordance<FenceNode> = {
         const snapStep = isGridSnapActive() ? getSegmentGridStep() : 0
         const x = snapStep > 0 ? snapScalarToGrid(planPoint[0], snapStep) : planPoint[0]
         const y = snapStep > 0 ? snapScalarToGrid(planPoint[1], snapStep) : planPoint[1]
-        useLiveNodeOverrides.getState().set(fenceId, buildPatch([x, y]))
-        useScene.getState().markDirty(fenceId)
+        edit.show([{ id: fenceId, data: buildPatch([x, y]) }], [x, y])
       },
-      canCommit() {
-        return lastPath.length >= 2
-      },
-      commit() {
-        const data: Partial<FenceNode> = { path: lastPath }
-        data.start = lastPath[0]
-        data.end = lastPath[lastPath.length - 1]
-        useScene.getState().updateNodes([{ id: fenceId, data }])
-        useLiveNodeOverrides.getState().clear(fenceId)
-      },
+      canCommit: () => originalPath.length >= 2 && edit.canCommit(),
+      commit: edit.commit,
+      cancel: edit.end,
     }
   },
 }
@@ -240,6 +226,7 @@ export const fenceTangentAffordance: FloorplanAffordance<FenceNode> = {
     const fenceId = node.id as AnyNodeId
     const path = node.path ?? []
     const anchor = path[index] ?? node.start
+    const edit = createCarriedGesture(useScene)
     let lastTangents: Array<[number, number] | null> = (node.tangents ?? []).map((t) =>
       t ? [t[0], t[1]] : null,
     )
@@ -272,18 +259,11 @@ export const fenceTangentAffordance: FloorplanAffordance<FenceNode> = {
           armX / TANGENT_HANDLE_ARM_SCALE,
           armY / TANGENT_HANDLE_ARM_SCALE,
         ]
-        useLiveNodeOverrides.getState().set(fenceId, { tangents: buildTangents(vec) })
-        useScene.getState().markDirty(fenceId)
+        edit.show([{ id: fenceId, data: { tangents: buildTangents(vec) } }], [px, py])
       },
-      canCommit() {
-        return true
-      },
-      commit() {
-        useScene
-          .getState()
-          .updateNodes([{ id: fenceId, data: { tangents: lastTangents } as Partial<FenceNode> }])
-        useLiveNodeOverrides.getState().clear(fenceId)
-      },
+      canCommit: edit.canCommit,
+      commit: edit.commit,
+      cancel: edit.end,
     }
   },
 }
@@ -301,7 +281,7 @@ export const fenceMoveEndpointAffordance: FloorplanAffordance<FenceNode> = {
     const linkedOriginals = collectLinkedFences(fences, node.id, originalMovingPoint)
 
     const affectedIds: AnyNodeId[] = [node.id, ...linkedOriginals.map((l) => l.id)]
-    let lastPatches = new Map<AnyNodeId, Partial<FenceNode>>()
+    const edit = createCarriedGesture(useScene)
     let lastStart = originalStart
     let lastEnd = originalEnd
 
@@ -381,36 +361,19 @@ export const fenceMoveEndpointAffordance: FloorplanAffordance<FenceNode> = {
           }
         }
 
-        const overrides = useLiveNodeOverrides.getState()
-        const scene = useScene.getState()
-        for (const linked of linkedOriginals) {
-          if (!nextPatches.has(linked.id)) {
-            overrides.clear(linked.id)
-            scene.markDirty(linked.id)
-          }
-        }
-        for (const [id, patch] of nextPatches) {
-          overrides.set(id, patch)
-          scene.markDirty(id)
-        }
-        lastPatches = nextPatches
+        edit.show(
+          Array.from(nextPatches, ([id, data]) => ({ id, data })),
+          aligned,
+        )
       },
       canCommit() {
         // Pointer-up always runs canCommit — drop the alignment guide here
         // so it doesn't linger after a commit / reject.
         useAlignmentGuides.getState().clear()
-        return isSegmentLongEnough(lastStart, lastEnd)
+        return isSegmentLongEnough(lastStart, lastEnd) && edit.canCommit()
       },
-      commit() {
-        useScene.getState().updateNodes(
-          Array.from(lastPatches, ([id, data]) => ({
-            id,
-            data,
-          })),
-        )
-        const overrides = useLiveNodeOverrides.getState()
-        for (const id of affectedIds) overrides.clear(id)
-      },
+      commit: edit.commit,
+      cancel: edit.end,
     }
   },
 }

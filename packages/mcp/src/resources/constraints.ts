@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { ResourceTemplate } from '@modelcontextprotocol/server'
+import { isNativeSlab, isNativeWall } from '@pascal-app/core'
 import type { AnyNode, SlabNode, WallNode } from '@pascal-app/core/schema'
 import { getWallPlanFootprint } from '@pascal-app/core/wall'
 import type { SceneOperations } from '../operations'
@@ -54,8 +55,8 @@ function buildPayload(
   const slabs: SlabNode[] = []
   const walls: WallNode[] = []
   for (const n of all as AnyNode[]) {
-    if (n.type === 'slab') slabs.push(n as SlabNode)
-    else if (n.type === 'wall') walls.push(n as WallNode)
+    if (isNativeSlab(n)) slabs.push(n as SlabNode)
+    else if (isNativeWall(n)) walls.push(n as WallNode)
   }
 
   const wallPolygons: WallFootprint[] = []

@@ -1,6 +1,14 @@
 'use client'
 
-import { type AnyNodeId, sceneRegistry, useLiveNodeOverrides, useScene } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
+  sceneRegistry,
+  useLiveNodeOverrides,
+  useScene,
+} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { createPortal, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
@@ -102,7 +110,7 @@ function OpeningOutlineProxy({ openingId }: { openingId: string }) {
   const node = useScene((state) => state.nodes[openingId as AnyNodeId])
   const geometryRevision = useViewer((state) => state.geometryRevision)
   const proxyRef = useRef<Mesh | null>(null)
-  const isFramelessOpening = node?.type === 'door' && node.openingKind === 'opening'
+  const isFramelessOpening = isNativeDoor(node) && node.openingKind === 'opening'
 
   useLayoutEffect(() => {
     void geometryRevision
@@ -131,7 +139,7 @@ function OpeningOutlineProxy({ openingId }: { openingId: string }) {
 function SelectionOpeningHighlights({ selectedId }: { selectedId: string }) {
   const node = useScene((state) => state.nodes[selectedId as AnyNodeId])
 
-  if (node?.type === 'wall') {
+  if (isNativeWall(node)) {
     const depth = node.thickness ?? 0.1
     return (
       <>
@@ -153,7 +161,7 @@ function OpeningHighlight({ openingId, depth }: { openingId: string; depth: numb
   const override = useLiveNodeOverrides((s) => s.overrides.get(openingId))
   const groupRef = useRef<Group>(null)
 
-  const isOpening = node?.type === 'door' || node?.type === 'window'
+  const isOpening = isNativeDoor(node) || isNativeWindow(node)
   const width = isOpening ? ((override?.width as number | undefined) ?? node.width) : 0
   const height = isOpening ? ((override?.height as number | undefined) ?? node.height) : 0
 

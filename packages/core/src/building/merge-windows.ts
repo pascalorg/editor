@@ -12,6 +12,7 @@ import {
   windowEndGap,
 } from '../lib/corner-pair'
 import type { AnyNode, AnyNodeId, WallNode, WindowNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { findWallChildOverlap, wallOpeningCeilingOver } from './wall-openings'
 
 /**
@@ -74,7 +75,7 @@ function windowOf(nodes: Nodes, id: string): { window: WindowNode; wall: WallNod
     })
   const window = node as WindowNode
   const wall = nodes[window.parentId ?? '']
-  if (wall?.type !== 'wall')
+  if (!isNativeWall(wall))
     refuse(
       'window_not_on_wall',
       `Window ${id} is not on a straight wall (a roof or dormer window), so it cannot join another.`,

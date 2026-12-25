@@ -1,5 +1,6 @@
 'use client'
 
+import { isNativeWall } from '@pascal-app/core'
 import {
   type AnyNodeId,
   useLiveNodeOverrides,
@@ -18,12 +19,11 @@ import {
   wallRegionRows,
 } from '../../../lib/wall-region-list'
 import { useWallRegionSelection } from '../../../store/use-wall-region-handles-selection'
-import { PanelSection } from '../controls/panel-section'
 
 const ROW_ACTION_CLASS =
   'flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10'
 
-/** The wall panel's "Paint regions" section: one row per region, select or delete. */
+/** A wall's paint regions: one row per region, select or delete. */
 export function WallPaintRegionList({ wallId }: { wallId: string }) {
   const i18n = usePascalI18n()
   const nodes = useScene((state) => state.nodes)
@@ -37,7 +37,7 @@ export function WallPaintRegionList({ wallId }: { wallId: string }) {
       state.overrides.get(wallId as AnyNodeId)?.faceRegions as WallFaceRegion[] | undefined,
   )
   const sceneWall = nodes[wallId as AnyNodeId]
-  const wall = sceneWall?.type === 'wall' ? sceneWall : null
+  const wall = isNativeWall(sceneWall) ? sceneWall : null
   const faceLabels = useMemo(() => wallRegionFaceLabels(nodes, wallId), [nodes, wallId])
 
   if (!wall) return null
@@ -49,61 +49,59 @@ export function WallPaintRegionList({ wallId }: { wallId: string }) {
   return (
     // Focus inside this list still lets Delete target the active region.
     <div className="contents" data-wall-region-list={wallId}>
-      <PanelSection title={i18n._({ id: 'editor.panels.wallRegionList.paintRegions', message: 'Paint regions' })}>
-        <div className="flex flex-col gap-1">
-          {rows.map((row) => {
-            const isActive = active?.wallId === wallId && active.regionId === row.id
-            return (
-              <div
-                className={cn(
-                  'flex h-9 items-center gap-2 rounded-md px-1 transition-colors',
-                  isActive ? 'bg-accent' : 'hover:bg-accent/50',
-                )}
-                data-wall-region-row={row.id}
-                key={row.id}
+      <div className="flex flex-col gap-1">
+        {rows.map((row) => {
+          const isActive = active?.wallId === wallId && active.regionId === row.id
+          return (
+            <div
+              className={cn(
+                'flex h-9 items-center gap-2 rounded-md px-1 transition-colors',
+                isActive ? 'bg-accent' : 'hover:bg-accent/50',
+              )}
+              data-wall-region-row={row.id}
+              key={row.id}
+            >
+              <button
+                aria-pressed={isActive}
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                onClick={() => setActive({ wallId, regionId: row.id })}
+                type="button"
               >
-                <button
-                  aria-pressed={isActive}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-                  onClick={() => setActive({ wallId, regionId: row.id })}
-                  type="button"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-4 w-4 shrink-0 rounded-sm border border-border/50 bg-center bg-cover"
-                    style={{
-                      backgroundColor: row.finish.color,
-                      backgroundImage: row.finish.imageUrl
-                        ? `url(${row.finish.imageUrl})`
-                        : undefined,
-                      backgroundBlendMode: row.finish.tinted ? 'multiply' : undefined,
-                    }}
-                  />
-                  <span className="flex min-w-0 flex-col leading-tight">
-                    <span className="truncate text-sm">{row.finish.name}</span>
-                    <span className="truncate text-[11px] text-muted-foreground">
-                      {row.faceLabel} · {row.boundsText}
-                    </span>
-                  </span>
-                </button>
-                <button
-                  aria-label={i18n._({ id: 'editor.panels.wallRegionList.deleteRegion', message: 'Delete region' })}
-                  className={ROW_ACTION_CLASS}
-                  onClick={() => {
-                    if (isActive) setActive(null)
-                    if (removeWallRegion(wallId, row.id)) sfxEmitter.emit('sfx:structure-delete')
+                <span
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 rounded-sm border border-border/50 bg-center bg-cover"
+                  style={{
+                    backgroundColor: row.finish.color,
+                    backgroundImage: row.finish.imageUrl
+                      ? `url(${row.finish.imageUrl})`
+                      : undefined,
+                    backgroundBlendMode: row.finish.tinted ? 'multiply' : undefined,
                   }}
-                  title={i18n._({ id: 'editor.panels.wallRegionList.deleteRegion', message: 'Delete region' })}
-                  type="button"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            )
-          })}
-          {capNotice && <div className="px-1 text-[11px] text-muted-foreground">{capNotice}</div>}
-        </div>
-      </PanelSection>
+                />
+                <span className="flex min-w-0 flex-col leading-tight">
+                  <span className="truncate text-sm">{row.finish.name}</span>
+                  <span className="truncate text-[11px] text-muted-foreground">
+                    {row.faceLabel} · {row.boundsText}
+                  </span>
+                </span>
+              </button>
+              <button
+                aria-label={i18n._({ id: 'editor.panels.wallRegionList.deleteRegion', message: 'Delete region' })}
+                className={ROW_ACTION_CLASS}
+                onClick={() => {
+                  if (isActive) setActive(null)
+                  if (removeWallRegion(wallId, row.id)) sfxEmitter.emit('sfx:structure-delete')
+                }}
+                title={i18n._({ id: 'editor.panels.wallRegionList.deleteRegion', message: 'Delete region' })}
+                type="button"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+          )
+        })}
+        {capNotice && <div className="px-1 text-[11px] text-muted-foreground">{capNotice}</div>}
+      </div>
     </div>
   )
 }

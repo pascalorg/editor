@@ -1,6 +1,12 @@
 'use client'
 
-import { type AnyNodeId, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  sceneRegistry,
+  useLiveNodeOverrides,
+  useScene,
+  type ZoneNode,
+} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import {
   describeZoneOutline,
@@ -37,9 +43,16 @@ function useZoneOutline(pointedId: string | undefined) {
     }
     return null
   })
+  // While a corner of it is dragged this outline is the shape in hand.
+  const live = useLiveNodeOverrides((state) =>
+    zone ? (state.overrides.get(zone.id)?.polygon as ZoneNode['polygon'] | undefined) : undefined,
+  )
   return useMemo(
-    () => (zone?.parentId && !unitFocused ? describeZoneOutline(zone.parentId, zone) : null),
-    [zone, unitFocused],
+    () =>
+      zone?.parentId && !unitFocused
+        ? describeZoneOutline(zone.parentId, live ? { ...zone, polygon: live } : zone)
+        : null,
+    [zone, live, unitFocused],
   )
 }
 
@@ -52,8 +65,12 @@ function useRoomHighlight() {
   const visible = useInteractionScope(
     (state) => resolveOverlayPolicy(state.scope).conflictingControls === 'shown',
   )
+  const inHand = useInteractionScope((state) =>
+    state.scope.kind === 'handle-drag' ? state.scope.nodeId : null,
+  )
   // No phase gate: site never hovers or keeps a room (`roomPickingEnabled`).
   const enabled = useEditor((state) => state.mode === 'select')
+  if (enabled && !visible && inHand && zoneOutline?.zoneId === inHand) return zoneOutline
   if (!(enabled && visible)) return null
   // A zone a chat points at shows over a kept room: it is what the person is reaching for.
   if (zoneOutline && zoneOutline.zoneId === pointedId && room?.zoneId !== pointedId)

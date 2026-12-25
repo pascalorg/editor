@@ -1,4 +1,5 @@
 import { type AnyNode, type AnyNodeId, useLiveNodeOverrides, useScene } from '@pascal-app/core'
+import { carriedEdit } from '@pascal-app/editor'
 import { useCallback, useEffect, useRef } from 'react'
 
 type NodeUpdate = { id: AnyNodeId; data: Partial<AnyNode> }
@@ -38,7 +39,8 @@ export function createLivePreview() {
 /**
  * Inspector slider preview through `useLiveNodeOverrides`: publishes only the
  * fields touched by the active drag, drops them on commit/cancel/unmount, and
- * never writes authored document nodes during pointer moves.
+ * never writes authored document nodes during pointer moves. What stands on the
+ * nodes shows where it is carried.
  */
 export function useNodesFieldPreview() {
   const fieldsRef = useRef(new Map<AnyNodeId, string[]>())
@@ -58,7 +60,7 @@ export function useNodesFieldPreview() {
     const overrides = useLiveNodeOverrides.getState()
     const nextMap = new Map<AnyNodeId, string[]>()
     const entries: Array<readonly [AnyNodeId, Record<string, unknown>]> = []
-    for (const { id, data } of updates) {
+    for (const { id, data } of carriedEdit(updates, scene.nodes).update) {
       if (!scene.nodes[id]) continue
       const keys = Object.keys(data)
       if (keys.length === 0) continue

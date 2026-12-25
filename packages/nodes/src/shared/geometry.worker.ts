@@ -1,4 +1,4 @@
-import { isElementNode } from '@pascal-app/core'
+import { isGeneralElement } from '@pascal-app/core'
 import '@pascal-app/core/worker-scope'
 import {
   createDocumentWorkerHandler,
@@ -10,24 +10,18 @@ import {
 } from '@pascal-app/core/document'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import { buildPlainElementGeometry } from '../element/plain-geometry'
-import { buildPlainSlabGeometry } from '../slab/plain-geometry'
 import { resolveRecipeDependencies } from './recipe-dependencies'
+import { buildStructuralGeometry } from './structural-geometry'
 
 const handle = createDocumentWorkerHandler<GeometryWorkerRequest, GeometryWorkerOutput>(
   (document, input) => {
     let node = input.override ?? document.get(input.nodeId)
     if (!node) throw new Error('Missing worker geometry node')
-    if (node.type === 'slab')
+    if (!isGeneralElement(node))
       return ownedGeometryOutput({
-        result: buildPlainSlabGeometry({
-          node,
-          deps: { nodes: document.view().nodes } as never,
-          detail: 'high',
-          depsVersion: 'live',
-        }),
+        result: buildStructuralGeometry(node, document.retainedView().nodes, input.dependencies),
         dependencies: [],
       })
-    if (!isElementNode(node)) throw new Error('Unsupported worker geometry')
     if (input.rows && node.placements) {
       const placements = node.placements
       node = {

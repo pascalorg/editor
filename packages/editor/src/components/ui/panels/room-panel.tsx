@@ -14,7 +14,7 @@ import { type SceneChanges, setRoomFloorScript } from '@pascal-app/core/agent-op
 import { useViewer } from '@pascal-app/viewer'
 import { Check, ChevronDown, Plus } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { startCeilingEdit } from '../../../lib/ceiling-edit-session'
+import { selectRoomCeiling } from '../../../lib/room-selection-commands'
 import { resolveOverlayPolicy } from '../../../lib/interaction/overlay-policy'
 import { finishScriptCode } from '../../../lib/geometry-script/finish-scripts'
 import { formatAreaLabel, formatLinearMeasurement } from '@pascal-app/core'
@@ -26,7 +26,7 @@ import {
   baseRoomName,
   type RoomNameSection,
   roomNameSections,
-  roomNameUseCount,
+  roomNameUseCounts,
 } from '../../../lib/room-name-catalog'
 import { requestRoomDeletion } from '../../../lib/room-structure-commands'
 import { addZoneToNewUnit, assignZoneToUnit, zoneUnits } from '../../../lib/units'
@@ -307,8 +307,14 @@ function RoomFloorScriptRow({ zoneId }: { zoneId: string }) {
 export function ScriptedFinishRow({
   sha,
   remove,
+  label,
   ...attributes
-}: { sha: string; remove: () => SceneChanges | undefined } & Record<`data-${string}`, string>) {
+}: {
+  sha: string
+  remove: () => SceneChanges | undefined
+  /** Which surface it is, where a node can have several ("Side A"). */
+  label?: string
+} & Record<`data-${string}`, string>) {
   const i18n = usePascalI18n()
   const [code, setCode] = useState<{ sha: string; text: string } | null>(null)
   const [open, setOpen] = useState(false)
@@ -334,7 +340,7 @@ export function ScriptedFinishRow({
   return (
     <div className="mt-3 flex flex-col gap-2" {...attributes}>
       <div className="flex min-h-8 items-center justify-between gap-3">
-        <span className="text-muted-foreground text-xs">{i18n._({ id: 'editor.panels.roomPanel.scriptedFinish', message: 'Scripted finish' })}</span>
+        <span className="text-muted-foreground text-xs">{label ?? i18n._({ id: 'editor.panels.roomPanel.scriptedFinish', message: 'Scripted finish' })}</span>
         <div className="flex items-center gap-1.5">
           <button
             className="rounded-full border border-border/50 px-2.5 py-0.5 text-xs transition-colors hover:bg-accent"
@@ -524,7 +530,7 @@ function MezzanineRows({ room }: { room: RoomSelectionRecord }) {
         >
           {hasCeiling ? (
             <PartField label={i18n._({ id: 'editor.panels.roomPanel.shape', message: 'Shape' })}>
-              <button className={pill} onClick={() => startCeilingEdit(zoneId)} type="button">
+              <button className={pill} onClick={() => selectRoomCeiling(zoneId)} type="button">
                 {i18n._({ id: 'editor.panels.roomPanel.editShape', message: 'Edit shape' })}
               </button>
             </PartField>
@@ -595,6 +601,10 @@ function RoomName({
   const listId = useId()
   const { typed: typedRow, groups, options } = roomNameOptions(value, sections, typing, name)
   const expanded = open && options.length > 0
+  const counts = useMemo(
+    () => (expanded ? roomNameUseCounts(nodes, zoneId) : undefined),
+    [expanded, nodes, zoneId],
+  )
   const activeId = expanded && options[active] ? `${listId}-${active}` : undefined
   const current = baseRoomName(name).toLowerCase()
 
@@ -690,7 +700,8 @@ function RoomName({
 
   const renderOption = (option: RoomNameOption, index: number) => {
     const isCurrent = option.kind === 'suggestion' && option.value.toLowerCase() === current
-    const used = option.kind === 'suggestion' ? roomNameUseCount(nodes, zoneId, option.value) : 0
+    const used =
+      option.kind === 'suggestion' ? (counts?.get(option.value.trim().toLowerCase()) ?? 0) : 0
     return (
       <div
         aria-selected={index === active}

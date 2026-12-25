@@ -21,6 +21,7 @@ import {
 import { encodeTerrainField } from '../../lib/terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from '../../lib/terrain-field'
 import { type AnyNode, type AnyNodeId, DoorNode, WallNode, ZoneNode } from '../../schema'
+import { initializeWallLayout } from './wall-authoring'
 import { getWallArcData, getWallCurveFrameAt } from './wall-curve'
 import { planWallInsertion, planWallSplitAtPoint, wallSegmentsCoverSegment } from './wall-topology'
 
@@ -583,6 +584,37 @@ describe('planJoinOpenWallEnd', () => {
     ])
   }
 
+  test('a wall with another one along it is not turned square: that one would come off', () => {
+    const all = [
+      wall('wall_right', [3.9, 7], [7.77, 9]),
+      { ...wall('wall_east', [7.77, 9], [8.0026, 0.0001]), thickness: 0.3 },
+      { ...wall('wall_back', [8, 0], [0, 0]), thickness: 0.3 },
+      wall('wall_west', [0, 0], [0, 6]),
+      wall('wall_left', [0, 6], [3.9, 7]),
+      wall('wall_inner', [4.1, 0], [3.9, 7]),
+    ]
+    initializeWallLayout(all)
+    // The two met, until a move left them a hair apart.
+    const [, east, back] = all
+    east!.links = east!.links.filter(({ port }) => port === 'start')
+    back!.links = back!.links.filter(({ port }) => port !== 'start')
+    const nodes = nodeMap(all)
+    const result = planJoinOpenWallEnd(
+      nodes,
+      {
+        wallId: 'wall_east',
+        end: 'end',
+        point: [8.0026, 0.0001],
+        reason: 'rejected',
+        candidate: { wallId: 'wall_back', point: [8, 0], kind: 'endpoint' },
+      },
+      true,
+    )
+    if (!result.ok) throw Error(result.reason)
+    const { start, end } = apply(nodes, result.plan.changes).wall_back as WallNode
+    expect([start[1], end[1]]).toEqual([0, 0])
+  })
+
   test.each([
     [88, 90, 3, false],
     [47, 45, 0.4, false],
@@ -1017,8 +1049,11 @@ describe('planJoinOpenWallEnd', () => {
     })
     const after = apply(nodes, changes)
     expect(after[source.id]).toMatchObject({ start: [2, 0], end: [2, 3] })
-    expect(changes.delete).toHaveLength(2)
-    expect(changes.create).toHaveLength(4)
+    // The walls it meets are divided there and stay the walls they were.
+    expect(changes.delete).toEqual([])
+    expect(changes.create).toHaveLength(2)
+    expect(after.wall_bottom).toMatchObject({ start: [0, 0], end: [2, 0] })
+    expect(after.wall_top).toMatchObject({ start: [4, 3], end: [2, 3] })
     const moved = { id: source.id, data: { start: [2, 0.04], end: [2, 2.96] } } as const
     const far = planWallEndRejoins(nodes, [source.id], 0.02, {
       create: [],
@@ -1026,6 +1061,46 @@ describe('planJoinOpenWallEnd', () => {
       update: [moved],
     })
     expect(far).toEqual({ create: [], delete: [], update: [moved] })
+  })
+
+  test('a drop does not turn a wall that others end along, nor pull a joined end off its wall', () => {
+    const settled = (...walls: WallNode[]) => {
+      initializeWallLayout(walls)
+      return nodeMap(walls)
+    }
+    const reach = (nodes: Record<string, AnyNode>, ...more: WallTopologyChanges['update']) =>
+      planWallEndRejoins(nodes, ['wall_moved'], 0.05, {
+        create: [],
+        delete: [],
+        update: [
+          {
+            id: 'wall_moved' as AnyNodeId,
+            data: { start: [0, 1], end: [6, 1] } as Partial<AnyNode>,
+          },
+          ...more,
+        ],
+      })
+    const met = settled(
+      wall('wall_moved', [0, 0.5], [6, 0.5]),
+      wall('wall_ends', [3, 0.5], [3, 4]),
+      wall('wall_near', [6.03, 1.03], [6.03, 4]),
+      wall('wall_corner', [6.03, 1.03], [9, 1.03]),
+    )
+    const kept = apply(
+      met,
+      reach(met, {
+        id: 'wall_ends' as AnyNodeId,
+        data: { start: [3, 1] } as Partial<AnyNode>,
+      }),
+    )
+    expect(kept.wall_moved).toMatchObject({ start: [0, 1], end: [6, 1] })
+    const held = settled(
+      wall('wall_moved', [0, 0.5], [6, 0.5]),
+      wall('wall_cap', [5.5, 0.55], [6.5, 1.4]),
+      wall('wall_near', [6, -3], [6, 0.975]),
+    )
+    const after = apply(held, reach(held))
+    expect((after.wall_near as WallNode).end).toEqual([6, 0.975])
   })
 
   test('drop leaves the far end of a linked wall where it was', () => {
@@ -1062,7 +1137,13 @@ describe('planJoinOpenWallEnd', () => {
     })
     expect(patch.create).toEqual([])
     expect(patch.delete).toEqual([])
-    expect(patch.update).toContainEqual({ id: left.id, data: { end: [0, 0] } })
+    expect(patch.update).toContainEqual({
+      id: left.id,
+      data: {
+        end: [0, 0],
+        links: [{ port: 'end', target: moving.id, targetPort: 'end', mode: 'linked' }],
+      },
+    })
     expect(patch.update.some((entry) => entry.id === right.id)).toBe(false)
     const after = apply(nodes, patch)
     expect((after[left.id] as WallNode).end).toEqual([0, 0])

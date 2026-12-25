@@ -1,12 +1,9 @@
 import {
-  type AnyNode,
   type AnyNodeId,
-  getActiveRoofHeight,
   getDutchRoofMetrics,
   getEffectiveNode,
   getRoofSegmentVisibleTopBounds,
   getSegmentSlopeFrame,
-  MIN_ROOF_SEGMENT_TRIM_SPAN,
   nodeRegistry,
   normalizeRoofSegmentTrim,
   ROOF_SHAPE_DEFAULTS,
@@ -22,21 +19,19 @@ import {
   csgEvaluator,
   generateRoofSegmentGeometry,
   INTERSECTION,
-  isTypingTarget,
-  markPureRaycast,
+  LIVE_ROOF_REBUILD_MS,
   prepareBrushForCSG,
   useViewer,
 } from '@pascal-app/viewer'
-import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
+import { createPortal, useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
 import { EDITOR_LAYER } from '../../../lib/constants'
-import { isHistoryShortcut } from '../../../lib/history'
 import { getHoveredRoofSegmentOutlineProxyName } from '../../../lib/roof-hover-outline-proxy'
-import useInteractionScope, { useMovingNode } from '../../../store/use-interaction-scope'
-import { swallowNextClick } from '../../editor/handles/use-handle-drag'
+import { useHandleGroup } from '../../../store/use-handle-group'
+import { useMovingNode } from '../../../store/use-interaction-scope'
 
 // Empty placeholder geometry used when we reveal segments-wrapper for
 // accessory editing. The roof's CSG-merged shell is the only thing
@@ -67,112 +62,6 @@ function makeEmptySegmentGeometry(): THREE.BufferGeometry {
   g.addGroup(0, 0, 3)
   return g
 }
-
-type RoofTrimSide =
-  | 'left'
-  | 'right'
-  | 'front'
-  | 'back'
-  | 'frontLeft'
-  | 'frontRight'
-  | 'backLeft'
-  | 'backRight'
-  | 'frontLeftX'
-  | 'frontLeftZ'
-  | 'frontRightX'
-  | 'frontRightZ'
-  | 'backLeftX'
-  | 'backLeftZ'
-  | 'backRightX'
-  | 'backRightZ'
-
-type DiagonalTrimSide = 'frontLeft' | 'frontRight' | 'backLeft' | 'backRight'
-type DiagonalTrimAxisSide = Exclude<
-  RoofTrimSide,
-  'left' | 'right' | 'front' | 'back' | DiagonalTrimSide
->
-type DiagonalTrimAxisKey = DiagonalTrimAxisSide
-
-const TRIM_PLANE_COLOR = '#93c5fd'
-const TRIM_PLANE_OPACITY = 0.18
-const TRIM_PLANE_HOVER_OPACITY = 0.32
-const TRIM_RAIL_COLOR = '#2563eb'
-const TRIM_RAIL_HOVER_COLOR = '#4f46e5'
-const TRIM_CAP_COLOR = TRIM_RAIL_COLOR
-const TRIM_CAP_HOVER_COLOR = TRIM_RAIL_HOVER_COLOR
-const TRIM_ADD_COLOR = TRIM_RAIL_COLOR
-const TRIM_ADD_HOVER_COLOR = TRIM_RAIL_HOVER_COLOR
-const TRIM_PLANE_RENDER_ORDER = 1001
-const TRIM_RAIL_RENDER_ORDER = 1003
-const TRIM_HANDLE_BASE_SCALE = 0.65
-const TRIM_RAIL_SURFACE_OFFSET = 0
-const TRIM_RAIL_HIT_HEIGHT = 0.18
-const TRIM_RAIL_HIT_DEPTH = 0.16
-const TRIM_CAP_HIT_SIZE = 0.22
-const TRIM_LIVE_REBUILD_INTERVAL_MS = 80
-
-const TRIM_UNIT_PLANE_GEOMETRY = new THREE.PlaneGeometry(1, 1)
-const TRIM_UNIT_RAIL_GEOMETRY = new THREE.BoxGeometry(1, 1, 1)
-const TRIM_UNIT_RAIL_CAP_GEOMETRY = new THREE.SphereGeometry(0.5, 16, 8)
-const TRIM_UNIT_ADD_GEOMETRY = new THREE.OctahedronGeometry(0.5, 0)
-
-const trimPlaneMaterial = new MeshBasicNodeMaterial({
-  color: TRIM_PLANE_COLOR,
-  depthTest: false,
-  depthWrite: false,
-  opacity: TRIM_PLANE_OPACITY,
-  side: THREE.DoubleSide,
-  transparent: true,
-})
-const trimPlaneHoverMaterial = new MeshBasicNodeMaterial({
-  color: TRIM_PLANE_COLOR,
-  depthTest: false,
-  depthWrite: false,
-  opacity: TRIM_PLANE_HOVER_OPACITY,
-  side: THREE.DoubleSide,
-  transparent: true,
-})
-const trimRailMaterial = new MeshBasicNodeMaterial({
-  color: TRIM_RAIL_COLOR,
-  depthTest: false,
-  depthWrite: false,
-})
-const trimRailHoverMaterial = new MeshBasicNodeMaterial({
-  color: TRIM_RAIL_HOVER_COLOR,
-  depthTest: false,
-  depthWrite: false,
-})
-const trimCapMaterial = new MeshBasicNodeMaterial({
-  color: TRIM_CAP_COLOR,
-  depthTest: false,
-  depthWrite: false,
-  opacity: 1,
-  transparent: false,
-})
-const trimCapHoverMaterial = new MeshBasicNodeMaterial({
-  color: TRIM_CAP_HOVER_COLOR,
-  depthTest: false,
-  depthWrite: false,
-  opacity: 1,
-  transparent: false,
-})
-const trimAddMaterial = new MeshBasicNodeMaterial({
-  color: TRIM_ADD_COLOR,
-  depthTest: false,
-  depthWrite: false,
-})
-const trimAddHoverMaterial = new MeshBasicNodeMaterial({
-  color: TRIM_ADD_HOVER_COLOR,
-  depthTest: false,
-  depthWrite: false,
-})
-const trimDiagonalPreviewRailMaterial = new MeshBasicNodeMaterial({
-  color: TRIM_RAIL_COLOR,
-  depthTest: false,
-  depthWrite: false,
-  opacity: 0.42,
-  transparent: true,
-})
 
 // ─── Section-cut (cutaway) feedback ──────────────────────────────────
 // The cross-section the trim removes: a thin slab at each cut line is
@@ -318,6 +207,21 @@ function buildSectionSlabBrush(plane: SectionPlaneSpec, vMin: number, vMax: numb
   return brush
 }
 
+/** The untrimmed roof shell the slabs are cut from. */
+function buildSectionShell(segment: RoofSegmentNode): Brush {
+  // Dutch rake boards are decorative overhang geometry; slicing them makes the red preview sprout
+  // tall phantom triangles, so the section fill uses the stable roof shell.
+  const shell = new Brush(
+    generateRoofSegmentGeometry({
+      ...segment,
+      trim: ZERO_TRIM,
+      ...(segment.roofType === 'dutch' && { dutchGabletRake: 0 }),
+    }),
+  )
+  prepareBrushForCSG(shell)
+  return shell
+}
+
 // Builds the combined fill + outline geometries (segment-local 3D) for all
 // active trim planes. The fill is the CSG intersection of the untrimmed roof
 // shell with a thin slab at each cut line (material only — attic stays hollow).
@@ -328,20 +232,10 @@ function buildSectionSlabBrush(plane: SectionPlaneSpec, vMin: number, vMax: numb
 function buildSectionGeometries(
   segment: RoofSegmentNode,
   planes: SectionPlaneSpec[],
-  accessoryGeometries: THREE.BufferGeometry[] = [],
+  shell: Brush,
+  accessories: readonly Brush[],
 ): { fill: THREE.BufferGeometry; outline: THREE.BufferGeometry } | null {
   if (planes.length === 0) return null
-
-  // Untrimmed shell — the source we intersect slabs against. Dutch rake boards
-  // are decorative overhang geometry; slicing them makes the red preview sprout
-  // tall phantom triangles, so the section fill uses the stable roof shell.
-  const sectionSourceSegment: RoofSegmentNode =
-    segment.roofType === 'dutch'
-      ? { ...segment, trim: ZERO_TRIM, dutchGabletRake: 0 }
-      : { ...segment, trim: ZERO_TRIM }
-  const shellGeometry = generateRoofSegmentGeometry(sectionSourceSegment)
-  const shell = new Brush(shellGeometry)
-  prepareBrushForCSG(shell)
 
   const slopeFrame = getSegmentSlopeFrame(segment)
   // Span the full material height — wall bands (base→eave) plus the deck/shingle
@@ -407,35 +301,14 @@ function buildSectionGeometries(
     }
   }
 
-  // Brushes built from accessory meshes; disposed after the slice pass.
-  const accessoryBrushes: Brush[] = []
   try {
     sliceSourceBySlabs(shell)
     // Accessories that fall in the trimmed region contribute their own
     // cross-section to the same red fill (chimney, vents, skylight, dormer, …).
-    // Each geometry arrives already in segment-local space.
-    for (const accGeo of accessoryGeometries) {
-      try {
-        // Weld coincident verts so the brush is a valid indexed solid. Most
-        // accessories are clean THREE primitives, but some (e.g. the ridge
-        // vent) are hand-wound non-indexed triangle soup; three-bvh-csg's
-        // INTERSECTION classifies inside/outside off a welded, indexed mesh and
-        // silently yields nothing for raw soup — the same `mergeVertices` step
-        // the viewer's own accessory CSG runs before any boolean op.
-        const welded = mergeVertices(accGeo, 1e-4)
-        const accBrush = new Brush(welded)
-        prepareBrushForCSG(accBrush)
-        accessoryBrushes.push(accBrush)
-        sliceSourceBySlabs(accBrush)
-      } catch (e) {
-        console.error('Roof section-cut accessory CSG failed:', e)
-      }
-    }
+    for (const accessory of accessories) sliceSourceBySlabs(accessory)
   } finally {
     csgEvaluator.useGroups = prevUseGroups
     csgEvaluator.attributes = prevAttributes
-    shellGeometry.dispose()
-    for (const b of accessoryBrushes) b.geometry.dispose()
   }
 
   if (fillPositions.length === 0) return null
@@ -498,97 +371,95 @@ function getTrimVisibleTopBounds(segment: RoofSegmentNode): TrimVisibleBounds {
   return next
 }
 
-// Shape fields that affect the segment's 3D volume. Trim is excluded — the cut
-// lines arrive via `planes`, whose endpoints already encode the trim — so the
-// memo recomputes when either the roof shape or any trim changes, and the shell
-// regeneration only reruns when the actual roof shape changes.
+/**
+ * What the untrimmed shell is built from: all of the segment but its trim, where it stands and what
+ * it holds. The shell is cut again on every step of a trim drag, and built once.
+ */
 function segmentShapeKey(segment: RoofSegmentNode): string {
-  return JSON.stringify([
-    segment.roofType,
-    segment.width,
-    segment.depth,
-    segment.wallHeight,
-    segment.pitch,
-    segment.wallThickness,
-    segment.deckThickness,
-    segment.overhang,
-    segment.gableOverhang,
-    segment.shingleThickness,
-    segment.gambrelLowerWidthRatio,
-    segment.gambrelLowerHeightRatio,
-    segment.mansardSteepWidthRatio,
-    segment.mansardSteepHeightRatio,
-    segment.dutchHipWidthRatio,
-    segment.dutchHipHeightRatio,
-    segment.dutchWaistLengthRatio,
-    segment.dutchGabletRake,
-    segment.dutchTopRakeThickness,
-  ])
+  const { trim, position, rotation, children, metadata, parentId, ...shape } = segment
+  return JSON.stringify(shape)
 }
 
-// Collect every roof-accessory mesh hosted on `segment` as a segment-local
-// geometry, so the section-cut pass can intersect each with the cut slabs and
-// show its cross-section in the red fill. Registry-driven — an accessory is any
-// child kind declaring the `roofAccessory` capability — so no kind is named
-// here. The meshes come straight from `sceneRegistry` (already live: each
-// renderer re-clips against the live trim), so the geometry reflects the
-// in-flight drag. Returned geometries are fresh clones the caller owns +
-// disposes.
 const _segWorldInverse = new THREE.Matrix4()
-const _accWorld = new THREE.Matrix4()
-function collectAccessorySectionGeometries(segment: RoofSegmentNode): THREE.BufferGeometry[] {
-  const childIds = segment.children
-  if (!childIds || childIds.length === 0) return []
 
+/** A mesh hosted on the segment, where it stands in the segment's frame. */
+type SectionAccessory = { key: string; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }
+
+// Every roof-accessory mesh hosted on `segment`, so the section shows what the cut passes through
+// besides the shell. Registry-driven: an accessory is any child kind declaring the `roofAccessory`
+// capability. The meshes come straight from `sceneRegistry` (each renderer re-clips against the
+// live trim, as a new geometry), so the key says when one has to be read again.
+function sectionAccessories(segment: RoofSegmentNode): SectionAccessory[] {
   const segSource = sceneRegistry.nodes.get(segment.id)
-  if (!segSource) return []
+  if (!segSource || !segment.children?.length) return []
   segSource.updateWorldMatrix(true, false)
   _segWorldInverse.copy(segSource.matrixWorld).invert()
-
   const nodes = useScene.getState().nodes
-  const out: THREE.BufferGeometry[] = []
-  for (const childId of childIds) {
+  const out: SectionAccessory[] = []
+  for (const childId of segment.children) {
     const childNode = nodes[childId as AnyNodeId]
-    if (!childNode) continue
-    if (!nodeRegistry.get(childNode.type)?.capabilities?.roofAccessory) continue
+    if (!childNode || !nodeRegistry.forNode(childNode)?.capabilities?.roofAccessory) continue
     const obj = sceneRegistry.nodes.get(childId)
     if (!obj) continue
     obj.updateWorldMatrix(true, true)
     obj.traverse((child) => {
-      const mesh = child as THREE.Mesh
-      if (!mesh.isMesh || !mesh.geometry) return
-      const posAttr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
-      if (!posAttr || posAttr.count === 0) return
+      const { isMesh, geometry, matrixWorld } = child as THREE.Mesh
+      const position = isMesh && geometry?.getAttribute('position')
+      if (!position || position.count === 0) return
       // mesh-world → segment-local: segmentWorld⁻¹ · meshWorld.
-      _accWorld.multiplyMatrices(_segWorldInverse, mesh.matrixWorld)
-      const geo = mesh.geometry.clone()
-      geo.applyMatrix4(_accWorld)
-      out.push(geo)
+      const matrix = new THREE.Matrix4().multiplyMatrices(_segWorldInverse, matrixWorld)
+      const version = 'version' in position ? position.version : 0
+      out.push({
+        key: `${geometry.uuid}:${version}:${matrix.elements.map((n) => n.toFixed(3)).join(',')}`,
+        geometry,
+        matrix,
+      })
     })
   }
   return out
 }
 
-// A change key over the hosted accessories' kinds + world transforms, so the
-// section-cut memo recomputes when an accessory moves, is added/removed, or its
-// host pose shifts (mirrors how `planes` keys the trim cut). Geometry-shape
-// changes are caught by the renderer re-clipping (new mesh world matrix on
-// resize is not guaranteed, but trim drag changes `planes` every tick, which
-// already forces the recompute during the gesture we care about).
-function accessorySectionKey(segment: RoofSegmentNode): string {
-  const childIds = segment.children
-  if (!childIds || childIds.length === 0) return 'none'
-  const nodes = useScene.getState().nodes
-  const parts: string[] = []
-  for (const childId of childIds) {
-    const childNode = nodes[childId as AnyNodeId]
-    if (!childNode) continue
-    if (!nodeRegistry.get(childNode.type)?.capabilities?.roofAccessory) continue
-    const obj = sceneRegistry.nodes.get(childId)
-    if (!obj) continue
-    parts.push(`${childId}:${obj.matrixWorld.elements.map((n) => n.toFixed(3)).join(',')}`)
+function accessoryBrush({ geometry, matrix }: SectionAccessory): Brush | null {
+  const local = geometry.clone().applyMatrix4(matrix)
+  try {
+    // Weld coincident verts so the brush is a valid indexed solid. Most
+    // accessories are clean THREE primitives, but some (e.g. the ridge
+    // vent) are hand-wound non-indexed triangle soup; three-bvh-csg's
+    // INTERSECTION classifies inside/outside off a welded, indexed mesh and
+    // silently yields nothing for raw soup.
+    const brush = new Brush(mergeVertices(local, 1e-4))
+    prepareBrushForCSG(brush)
+    return brush
+  } catch (e) {
+    console.error('Roof section-cut accessory CSG failed:', e)
+    return null
+  } finally {
+    local.dispose()
   }
-  return parts.join('|')
+}
+
+/** The hosted accessories as brushes; one that did not change keeps its brush. */
+function useSectionAccessories(segment: RoofSegmentNode): readonly Brush[] {
+  const kept = useRef(new Map<string, Brush | null>())
+  const found = sectionAccessories(segment)
+  const signature = found.map(({ key }) => key).join('|')
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` stands for `found`.
+  const brushes = useMemo(() => {
+    const next = new Map<string, Brush | null>()
+    for (const accessory of found)
+      next.set(accessory.key, kept.current.get(accessory.key) ?? accessoryBrush(accessory))
+    for (const [key, brush] of kept.current) if (!next.has(key)) brush?.geometry.dispose()
+    kept.current = next
+    return [...next.values()].filter((brush): brush is Brush => brush !== null)
+  }, [signature])
+  useEffect(
+    () => () => {
+      for (const brush of kept.current.values()) brush?.geometry.dispose()
+      kept.current = new Map()
+    },
+    [],
+  )
+  return brushes
 }
 
 // Renders the cutaway section cut (material fill + cut-edge outline) for the
@@ -599,18 +470,15 @@ function accessorySectionKey(segment: RoofSegmentNode): string {
 // the outline is the analytic surface edge.
 function SectionCut({ segment, planes }: { segment: RoofSegmentNode; planes: SectionPlaneSpec[] }) {
   const shapeKey = segmentShapeKey(segment)
-  const accessoryKey = accessorySectionKey(segment)
-
-  const geometries = useMemo(() => {
-    if (planes.length === 0) return null
-    const accessoryGeometries = collectAccessorySectionGeometries(segment)
-    const result = buildSectionGeometries(segment, planes, accessoryGeometries)
-    for (const g of accessoryGeometries) g.dispose()
-    return result
-    // Recompute when the roof shape (shapeKey), the cut lines (planes), or the
-    // hosted accessories (accessoryKey) change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [segment, planes.length, planes])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shapeKey` stands for the segment.
+  const shell = useMemo(() => buildSectionShell(segment), [shapeKey])
+  useEffect(() => () => shell.geometry.dispose(), [shell])
+  const accessories = useSectionAccessories(segment)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shapeKey` stands for the segment.
+  const geometries = useMemo(
+    () => buildSectionGeometries(segment, planes, shell, accessories),
+    [shapeKey, planes, shell, accessories],
+  )
 
   useEffect(() => {
     return () => {
@@ -693,396 +561,73 @@ function HoveredRoofSegmentOutlineProxy() {
   )
 }
 
-const _dragNdc = new THREE.Vector2()
-const _dragRaycaster = new THREE.Raycaster()
-const _dragPlaneHit = new THREE.Vector3()
-const _dragLocalPoint = new THREE.Vector3()
-const _dragInverseMatrix = new THREE.Matrix4()
-const _trimHitInverseMatrix = new THREE.Matrix4()
-const _trimHitRay = new THREE.Ray()
-const _trimHitBox = new THREE.Box3()
-const _trimHitPoint = new THREE.Vector3()
-
-function makeExpandedTrimRaycast(
-  visualScale: readonly [number, number, number],
-  hitScale: readonly [number, number, number],
-) {
-  const halfX = Math.max(0.5, hitScale[0] / Math.max(visualScale[0], 1e-6) / 2)
-  const halfY = Math.max(0.5, hitScale[1] / Math.max(visualScale[1], 1e-6) / 2)
-  const halfZ = Math.max(0.5, hitScale[2] / Math.max(visualScale[2], 1e-6) / 2)
-  return markPureRaycast(function expandedTrimRaycast(
-    this: THREE.Mesh,
-    raycaster: THREE.Raycaster,
-    intersects: THREE.Intersection[],
-  ) {
-    _trimHitInverseMatrix.copy(this.matrixWorld).invert()
-    _trimHitRay.copy(raycaster.ray).applyMatrix4(_trimHitInverseMatrix)
-    _trimHitBox.min.set(-halfX, -halfY, -halfZ)
-    _trimHitBox.max.set(halfX, halfY, halfZ)
-    const localHit = _trimHitRay.intersectBox(_trimHitBox, _trimHitPoint)
-    if (!localHit) return
-    const point = localHit.clone().applyMatrix4(this.matrixWorld)
-    const distance = raycaster.ray.origin.distanceTo(point)
-    if (distance < raycaster.near || distance > raycaster.far) return
-    intersects.push({ distance, point, object: this })
-  })
-}
-
-function trimEquals(a: RoofSegmentTrim, b: RoofSegmentTrim): boolean {
-  return (
-    a.left === b.left &&
-    a.right === b.right &&
-    a.front === b.front &&
-    a.back === b.back &&
-    a.frontLeft === b.frontLeft &&
-    a.frontRight === b.frontRight &&
-    a.backLeft === b.backLeft &&
-    a.backRight === b.backRight &&
-    a.frontLeftX === b.frontLeftX &&
-    a.frontLeftZ === b.frontLeftZ &&
-    a.frontRightX === b.frontRightX &&
-    a.frontRightZ === b.frontRightZ &&
-    a.backLeftX === b.backLeftX &&
-    a.backLeftZ === b.backLeftZ &&
-    a.backRightX === b.backRightX &&
-    a.backRightZ === b.backRightZ
-  )
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
-}
-
-function isDiagonalTrimSide(side: RoofTrimSide): side is DiagonalTrimSide {
-  return (
-    side === 'frontLeft' || side === 'frontRight' || side === 'backLeft' || side === 'backRight'
-  )
-}
-
-function getDiagonalAxisKeys(side: DiagonalTrimSide): [DiagonalTrimAxisKey, DiagonalTrimAxisKey] {
-  switch (side) {
-    case 'frontLeft':
-      return ['frontLeftX', 'frontLeftZ']
-    case 'frontRight':
-      return ['frontRightX', 'frontRightZ']
-    case 'backLeft':
-      return ['backLeftX', 'backLeftZ']
-    case 'backRight':
-      return ['backRightX', 'backRightZ']
-  }
-}
-
-function getDiagonalResetCorner(side: RoofTrimSide): DiagonalTrimSide | null {
-  if (isDiagonalTrimSide(side)) return side
-  if (side.endsWith('X') || side.endsWith('Z')) {
-    return getDiagonalAxisCorner(side as DiagonalTrimAxisSide)
-  }
-  return null
-}
-
-function getDiagonalAxisCorner(side: DiagonalTrimAxisSide): DiagonalTrimSide {
-  if (side === 'frontLeftX' || side === 'frontLeftZ') return 'frontLeft'
-  if (side === 'frontRightX' || side === 'frontRightZ') return 'frontRight'
-  if (side === 'backLeftX' || side === 'backLeftZ') return 'backLeft'
-  return 'backRight'
-}
-
-function getOppositeDiagonalAxis(side: DiagonalTrimAxisKey): DiagonalTrimAxisKey {
-  switch (side) {
-    case 'frontLeftX':
-      return 'frontRightX'
-    case 'frontRightX':
-      return 'frontLeftX'
-    case 'backLeftX':
-      return 'backRightX'
-    case 'backRightX':
-      return 'backLeftX'
-    case 'frontLeftZ':
-      return 'backLeftZ'
-    case 'backLeftZ':
-      return 'frontLeftZ'
-    case 'frontRightZ':
-      return 'backRightZ'
-    case 'backRightZ':
-      return 'frontRightZ'
-  }
-}
-
-function getMaxDiagonalAxisTrim(
-  segment: RoofSegmentNode,
-  trim: RoofSegmentTrim,
-  axis: DiagonalTrimAxisKey,
-): number {
-  const keptWidth = Math.max(0, segment.width - trim.left - trim.right)
-  const keptDepth = Math.max(0, segment.depth - trim.front - trim.back)
-  const opposite = trim[getOppositeDiagonalAxis(axis)]
-  const span = axis.endsWith('X') ? keptWidth : keptDepth
-  return Math.max(0, span - MIN_ROOF_SEGMENT_TRIM_SPAN - opposite)
-}
-
-function getStarterDiagonalTrim(segment: RoofSegmentNode, trim: RoofSegmentTrim): number {
-  const keptWidth = Math.max(0, segment.width - trim.left - trim.right)
-  const keptDepth = Math.max(0, segment.depth - trim.front - trim.back)
-  const maxDiagonalTrim = Math.max(0, Math.min(keptWidth, keptDepth) - MIN_ROOF_SEGMENT_TRIM_SPAN)
-  return Math.min(maxDiagonalTrim, Math.max(0.75, maxDiagonalTrim * 0.2))
-}
-
-function patchTrimSide(
-  segment: RoofSegmentNode,
-  baseTrim: RoofSegmentTrim,
-  side: RoofTrimSide,
-  rawValue: number,
-): RoofSegmentTrim {
-  const next = { ...baseTrim }
-  if (side === 'left' || side === 'right') {
-    const opposite = side === 'left' ? baseTrim.right : baseTrim.left
-    const max = Math.max(0, segment.width - MIN_ROOF_SEGMENT_TRIM_SPAN - opposite)
-    next[side] = clamp(rawValue, 0, max)
-  } else {
-    if (isDiagonalTrimSide(side)) {
-      const [xAxis, zAxis] = getDiagonalAxisKeys(side)
-      next[xAxis] = clamp(rawValue, 0, getMaxDiagonalAxisTrim(segment, baseTrim, xAxis))
-      next[zAxis] = clamp(rawValue, 0, getMaxDiagonalAxisTrim(segment, baseTrim, zAxis))
-      next[side] = Math.min(next[xAxis], next[zAxis])
-      return normalizeRoofSegmentTrim({ width: segment.width, depth: segment.depth, trim: next })
+/** `value`, at most every `LIVE_ROOF_REBUILD_MS` while `paced`; its last value always arrives. */
+function usePaced<T>(value: T, paced: boolean): T {
+  const [shown, setShown] = useState(value)
+  const at = useRef(Number.NEGATIVE_INFINITY)
+  useEffect(() => {
+    if (!paced) {
+      at.current = Number.NEGATIVE_INFINITY
+      return
     }
-
-    if (side.endsWith('X') || side.endsWith('Z')) {
-      const axis = side as DiagonalTrimAxisKey
-      const corner = getDiagonalAxisCorner(axis)
-      const [xAxis, zAxis] = getDiagonalAxisKeys(corner)
-      const otherAxis = axis === xAxis ? zAxis : xAxis
-      const starter = getStarterDiagonalTrim(segment, baseTrim)
-      next[axis] = clamp(rawValue, 0, getMaxDiagonalAxisTrim(segment, baseTrim, axis))
-      if (next[otherAxis] <= 0 && next[corner] <= 0) {
-        next[otherAxis] = Math.min(starter, getMaxDiagonalAxisTrim(segment, baseTrim, otherAxis))
-      }
-      next[corner] = Math.min(next[xAxis], next[zAxis])
-      return normalizeRoofSegmentTrim({ width: segment.width, depth: segment.depth, trim: next })
+    const show = () => {
+      at.current = performance.now()
+      setShown(value)
     }
-
-    const opposite = side === 'front' ? baseTrim.back : baseTrim.front
-    const max = Math.max(0, segment.depth - MIN_ROOF_SEGMENT_TRIM_SPAN - opposite)
-    next[side] = clamp(rawValue, 0, max)
-  }
-
-  return normalizeRoofSegmentTrim({ width: segment.width, depth: segment.depth, trim: next })
+    const wait = at.current + LIVE_ROOF_REBUILD_MS - performance.now()
+    if (wait <= 0) {
+      show()
+      return
+    }
+    const timer = setTimeout(show, wait)
+    return () => clearTimeout(timer)
+  }, [value, paced])
+  return paced ? shown : value
 }
 
-function patchTrimSideByDelta(
-  segment: RoofSegmentNode,
-  baseTrim: RoofSegmentTrim,
-  side: RoofTrimSide,
-  delta: number,
-): RoofSegmentTrim {
-  if (isDiagonalTrimSide(side)) {
-    const [xAxis, zAxis] = getDiagonalAxisKeys(side)
-    const next = { ...baseTrim }
-    next[xAxis] = clamp(
-      baseTrim[xAxis] + delta,
-      0,
-      getMaxDiagonalAxisTrim(segment, baseTrim, xAxis),
-    )
-    next[zAxis] = clamp(
-      baseTrim[zAxis] + delta,
-      0,
-      getMaxDiagonalAxisTrim(segment, baseTrim, zAxis),
-    )
-    next[side] = Math.min(next[xAxis], next[zAxis])
-    return normalizeRoofSegmentTrim({ width: segment.width, depth: segment.depth, trim: next })
-  }
+type DiagonalTrimSide = 'frontLeft' | 'frontRight' | 'backLeft' | 'backRight'
 
-  const baseValue = baseTrim[side]
-  return patchTrimSide(segment, baseTrim, side, baseValue + delta)
-}
+const TRIM_GROUP = 'trim'
 
-function getTrimValueFromLocalPoint(
-  segment: RoofSegmentNode,
-  baseTrim: RoofSegmentTrim,
-  side: RoofTrimSide,
-  localPoint: THREE.Vector3,
-): number {
-  const leftX = -segment.width / 2 + baseTrim.left
-  const rightX = segment.width / 2 - baseTrim.right
-  const frontZ = segment.depth / 2 - baseTrim.front
-  const backZ = -segment.depth / 2 + baseTrim.back
-
-  switch (side) {
-    case 'left':
-      return localPoint.x + segment.width / 2
-    case 'right':
-      return segment.width / 2 - localPoint.x
-    case 'front':
-      return segment.depth / 2 - localPoint.z
-    case 'back':
-      return localPoint.z + segment.depth / 2
-    case 'frontLeft':
-      return localPoint.x - leftX + (frontZ - localPoint.z)
-    case 'frontRight':
-      return rightX - localPoint.x + (frontZ - localPoint.z)
-    case 'backLeft':
-      return localPoint.x - leftX + (localPoint.z - backZ)
-    case 'backRight':
-      return rightX - localPoint.x + (localPoint.z - backZ)
-    case 'frontLeftX':
-      return localPoint.x - leftX
-    case 'frontLeftZ':
-      return frontZ - localPoint.z
-    case 'frontRightX':
-      return rightX - localPoint.x
-    case 'frontRightZ':
-      return frontZ - localPoint.z
-    case 'backLeftX':
-      return localPoint.x - leftX
-    case 'backLeftZ':
-      return localPoint.z - backZ
-    case 'backRightX':
-      return rightX - localPoint.x
-    case 'backRightZ':
-      return localPoint.z - backZ
-  }
-}
-
-function getTrimLabel(side: RoofTrimSide): string {
-  switch (side) {
-    case 'left':
-      return 'trim left'
-    case 'right':
-      return 'trim right'
-    case 'front':
-      return 'trim front'
-    case 'back':
-      return 'trim back'
-    case 'frontLeft':
-      return 'trim front left diagonal'
-    case 'frontRight':
-      return 'trim front right diagonal'
-    case 'backLeft':
-      return 'trim back left diagonal'
-    case 'backRight':
-      return 'trim back right diagonal'
-    case 'frontLeftX':
-      return 'trim front left diagonal width'
-    case 'frontLeftZ':
-      return 'trim front left diagonal depth'
-    case 'frontRightX':
-      return 'trim front right diagonal width'
-    case 'frontRightZ':
-      return 'trim front right diagonal depth'
-    case 'backLeftX':
-      return 'trim back left diagonal width'
-    case 'backLeftZ':
-      return 'trim back left diagonal depth'
-    case 'backRightX':
-      return 'trim back right diagonal width'
-    case 'backRightZ':
-      return 'trim back right diagonal depth'
-  }
-}
-
-function getTrimCursor(side: RoofTrimSide): string {
-  switch (side) {
-    case 'left':
-    case 'right':
-      return 'ew-resize'
-    case 'front':
-    case 'back':
-      return 'ns-resize'
-    case 'frontLeft':
-    case 'backRight':
-      return 'nwse-resize'
-    case 'frontRight':
-    case 'backLeft':
-      return 'nesw-resize'
-    case 'frontLeftX':
-    case 'frontRightX':
-    case 'backLeftX':
-    case 'backRightX':
-      return 'ew-resize'
-    case 'frontLeftZ':
-    case 'frontRightZ':
-    case 'backLeftZ':
-    case 'backRightZ':
-      return 'ns-resize'
-  }
-}
-
-function commitSegmentTrim(segment: RoofSegmentNode, trim: RoofSegmentTrim) {
-  const scene = useScene.getState()
-  scene.applyNodeChanges({
-    update: [{ id: segment.id as AnyNodeId, data: { trim } as Partial<AnyNode> }],
-  })
-}
-
-function RoofTrimHandles() {
-  const selectedIds = useViewer((s) => s.selection.selectedIds)
-  const selectedId = selectedIds.length === 1 ? (selectedIds[0] as AnyNodeId) : null
+/**
+ * What a trim takes off, in red, while a segment's trim handles are open: a section through the
+ * whole roof along each cut. The handles are the kind's own (`roof-segment/trim-handles`).
+ */
+function RoofTrimSection() {
+  const segmentId = useHandleGroup(({ active }) =>
+    active?.group === TRIM_GROUP ? (active.nodeId as AnyNodeId) : null,
+  )
   const segment = useScene((s) => {
-    if (!selectedId) return null
-    const node = s.nodes[selectedId]
-    return node?.type === 'roof-segment' ? (node as RoofSegmentNode) : null
+    const node = segmentId ? s.nodes[segmentId] : undefined
+    return node?.type === 'roof-segment' ? node : null
   })
-  const readOnly = useScene((s) => s.readOnly)
-  const showTrimPlanes = useInteractionScope(
-    (s) =>
-      s.scope.kind === 'reshaping' && s.scope.reshape === 'trim' && s.scope.nodeId === selectedId,
-  )
-  useEffect(() => {
-    const end = () =>
-      useInteractionScope
-        .getState()
-        .endIf(
-          (scope) =>
-            scope.kind === 'reshaping' && scope.reshape === 'trim' && scope.nodeId === selectedId,
-        )
-    const onKey = (event: KeyboardEvent) => {
-      if (isTypingTarget(event.target)) return
-      if (event.key === 'Escape') end()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      end()
-    }
-  }, [selectedId])
-  const liveOverrideKey = useLiveNodeOverrides((s) =>
-    segment ? JSON.stringify(s.overrides.get(segment.id) ?? null) : null,
-  )
-  const [hoveredSide, setHoveredSide] = useState<RoofTrimSide | null>(null)
-  const [draggingSide, setDraggingSide] = useState<RoofTrimSide | null>(null)
-  const groupRef = useRef<THREE.Group>(null)
-  const dragCleanupRef = useRef<(() => void) | null>(null)
-  const { camera, gl } = useThree()
-  const zoom = camera instanceof THREE.OrthographicCamera ? 1 / camera.zoom : 1
-  const handleBaseScale = zoom * TRIM_HANDLE_BASE_SCALE
-
-  useEffect(() => {
-    if (!selectedId || !showTrimPlanes || readOnly) dragCleanupRef.current?.()
-    return () => dragCleanupRef.current?.()
-  }, [selectedId, showTrimPlanes, readOnly])
-
+  const live = useLiveNodeOverrides((s) => (segment ? s.overrides.get(segment.id) : undefined))
   const liveSegment = useMemo(() => {
-    if (!segment) return null
-    void liveOverrideKey
-    return getEffectiveNode(segment)
-  }, [segment, liveOverrideKey])
-
+    void live
+    return segment ? getEffectiveNode(segment) : null
+  }, [segment, live])
+  // The heavy part of a drag: cut at a pace, the last step always, a release at once.
+  const cutSegment = usePaced(liveSegment, live !== undefined)
+  const planes = useMemo(() => (cutSegment ? trimSectionPlanes(cutSegment) : []), [cutSegment])
+  const groupRef = useRef<THREE.Group>(null)
   useFrame(() => {
-    if (!liveSegment || !groupRef.current) return
-    const source = sceneRegistry.nodes.get(liveSegment.id)
-    if (!source) return
+    const source = segment && sceneRegistry.nodes.get(segment.id)
+    if (!(source && groupRef.current)) return
     source.updateWorldMatrix(true, false)
     groupRef.current.matrix.copy(source.matrixWorld)
     groupRef.current.matrixAutoUpdate = false
   })
+  if (!(cutSegment && planes.length)) return null
+  return (
+    <group ref={groupRef}>
+      <SectionCut planes={planes} segment={cutSegment} />
+    </group>
+  )
+}
 
-  if (readOnly || !segment || !liveSegment || !showTrimPlanes) return null
-
+/** The section planes of a segment's active trims, in its own frame. */
+function trimSectionPlanes(liveSegment: RoofSegmentNode): SectionPlaneSpec[] {
   const trim = normalizeRoofSegmentTrim(liveSegment)
-  const activeRh = getActiveRoofHeight(liveSegment)
-  const handleY = Math.max(0.45, liveSegment.wallHeight + activeRh + 0.45)
-  const keptWidth = Math.max(0.01, liveSegment.width - trim.left - trim.right)
-  const keptDepth = Math.max(0.01, liveSegment.depth - trim.front - trim.back)
   const leftX = -liveSegment.width / 2 + trim.left
   const rightX = liveSegment.width / 2 - trim.right
   const frontZ = liveSegment.depth / 2 - trim.front
@@ -1105,15 +650,10 @@ function RoofTrimHandles() {
       backRightZ: 0,
     },
   })
-  const visibleCenterX = (visibleBounds.minX + visibleBounds.maxX) / 2
-  const visibleCenterZ = (visibleBounds.minZ + visibleBounds.maxZ) / 2
-  const visibleWidth = Math.max(0.01, visibleBounds.maxX - visibleBounds.minX)
-  const visibleDepth = Math.max(0.01, visibleBounds.maxZ - visibleBounds.minZ)
   const visualLeftX = trim.left > 0 ? leftX : visibleBounds.minX
   const visualRightX = trim.right > 0 ? rightX : visibleBounds.maxX
   const visualFrontZ = trim.front > 0 ? frontZ : visibleBounds.maxZ
   const visualBackZ = trim.back > 0 ? backZ : visibleBounds.minZ
-  const maxDiagonalTrim = Math.max(0, Math.min(keptWidth, keptDepth) - MIN_ROOF_SEGMENT_TRIM_SPAN)
 
   const pointOnTrimLineAtX = (
     start: readonly [number, number],
@@ -1199,7 +739,7 @@ function RoofTrimHandles() {
   // geometry in renderDiagonalTrimPlane (start/end before the visual-bounds
   // extension; only direction matters for slicing).
   const diagonalCutLine = (side: DiagonalTrimSide): [[number, number], [number, number]] | null => {
-    const [xKey, zKey] = getDiagonalAxisKeys(side)
+    const [xKey, zKey] = [`${side}X`, `${side}Z`] as const
     const dx = trim[xKey]
     const dz = trim[zKey]
     if (!(dx > 0 && dz > 0)) return null
@@ -1243,530 +783,7 @@ function RoofTrimHandles() {
     )
   }
 
-  const resetDiagonalTrim = (side: RoofTrimSide, event: ThreeEvent<MouseEvent>) => {
-    event.stopPropagation()
-    const corner = getDiagonalResetCorner(side)
-    if (!corner) return
-
-    const baseSegment = getEffectiveNode(segment)
-    const baseTrim = normalizeRoofSegmentTrim(baseSegment)
-    const next = { ...baseTrim }
-    const [xAxis, zAxis] = getDiagonalAxisKeys(corner)
-    next[corner] = 0
-    next[xAxis] = 0
-    next[zAxis] = 0
-    const normalized = normalizeRoofSegmentTrim({
-      width: baseSegment.width,
-      depth: baseSegment.depth,
-      trim: next,
-    })
-    useLiveNodeOverrides.getState().clear(segment.id as AnyNodeId)
-    if (!trimEquals(normalized, baseTrim)) {
-      commitSegmentTrim(baseSegment, normalized)
-    }
-    useScene.getState().markDirty(segment.id as AnyNodeId)
-  }
-
-  const startDrag = (side: RoofTrimSide, event: ThreeEvent<PointerEvent>) => {
-    if (event.button !== 0) return
-    event.stopPropagation()
-    const source = sceneRegistry.nodes.get(segment.id)
-    if (!source) return
-
-    source.updateWorldMatrix(true, false)
-    const startMatrix = source.matrixWorld.clone()
-    _dragInverseMatrix.copy(startMatrix).invert()
-    const dragPlanePoint = new THREE.Vector3(0, handleY, 0).applyMatrix4(startMatrix)
-    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -dragPlanePoint.y)
-    const baseSegment = getEffectiveNode(segment)
-    const baseTrim = normalizeRoofSegmentTrim(baseSegment)
-    const segmentId = segment.id as AnyNodeId
-    let pendingTrim = baseTrim
-    let lastDirtyMarkAt = 0
-    let pendingDirtyTimeout: number | null = null
-
-    const clearPendingDirtyTimeout = () => {
-      if (pendingDirtyTimeout === null) return
-      window.clearTimeout(pendingDirtyTimeout)
-      pendingDirtyTimeout = null
-    }
-
-    const flushDirtyMark = () => {
-      clearPendingDirtyTimeout()
-      lastDirtyMarkAt = performance.now()
-      useScene.getState().markDirty(segmentId)
-    }
-
-    const scheduleDirtyMark = () => {
-      const now = performance.now()
-      if (now - lastDirtyMarkAt >= TRIM_LIVE_REBUILD_INTERVAL_MS) {
-        flushDirtyMark()
-        return
-      }
-      if (pendingDirtyTimeout !== null) return
-      pendingDirtyTimeout = window.setTimeout(
-        () => {
-          flushDirtyMark()
-        },
-        Math.max(0, TRIM_LIVE_REBUILD_INTERVAL_MS - (now - lastDirtyMarkAt)),
-      )
-    }
-
-    const getPointerTrimValue = (clientX: number, clientY: number): number | null => {
-      const rect = gl.domElement.getBoundingClientRect()
-      _dragNdc.set(
-        ((clientX - rect.left) / rect.width) * 2 - 1,
-        -(((clientY - rect.top) / rect.height) * 2 - 1),
-      )
-      _dragRaycaster.setFromCamera(_dragNdc, camera)
-      if (!_dragRaycaster.ray.intersectPlane(dragPlane, _dragPlaneHit)) return null
-      _dragLocalPoint.copy(_dragPlaneHit).applyMatrix4(_dragInverseMatrix)
-      return getTrimValueFromLocalPoint(baseSegment, baseTrim, side, _dragLocalPoint)
-    }
-
-    const initialPointerValue = getPointerTrimValue(event.clientX, event.clientY)
-    if (initialPointerValue === null) return
-
-    document.body.style.cursor = getTrimCursor(side)
-    setDraggingSide(side)
-
-    useViewer.getState().setInputDragging(true)
-    useScene.temporal.getState().pause()
-
-    const updateFromPointer = (clientX: number, clientY: number) => {
-      const pointerValue = getPointerTrimValue(clientX, clientY)
-      if (pointerValue === null) return
-      pendingTrim = patchTrimSideByDelta(
-        baseSegment,
-        baseTrim,
-        side,
-        pointerValue - initialPointerValue,
-      )
-      useLiveNodeOverrides.getState().set(segmentId, { trim: pendingTrim })
-      // Coalesce live merged-shell rebuilds during trim drag. The override
-      // still updates every pointer move for local trim affordances, but the
-      // full roof CSG only refreshes at a capped cadence instead of at raw
-      // pointer-event frequency.
-      scheduleDirtyMark()
-    }
-
-    updateFromPointer(event.clientX, event.clientY)
-
-    const cleanup = () => {
-      clearPendingDirtyTimeout()
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onCancel)
-      window.removeEventListener('keydown', onKeyDown, true)
-      if (
-        document.body.style.cursor === 'ew-resize' ||
-        document.body.style.cursor === 'ns-resize' ||
-        document.body.style.cursor === 'nwse-resize' ||
-        document.body.style.cursor === 'nesw-resize' ||
-        document.body.style.cursor === 'move'
-      ) {
-        document.body.style.cursor = ''
-      }
-      useScene.temporal.getState().resume()
-
-      useViewer.getState().setInputDragging(false)
-      setDraggingSide(null)
-      dragCleanupRef.current = null
-    }
-
-    const onMove = (moveEvent: PointerEvent) => {
-      updateFromPointer(moveEvent.clientX, moveEvent.clientY)
-    }
-
-    const onUp = () => {
-      swallowNextClick()
-      if (!trimEquals(pendingTrim, baseTrim)) {
-        commitSegmentTrim(baseSegment, pendingTrim)
-      }
-      useLiveNodeOverrides.getState().clear(segmentId)
-      flushDirtyMark()
-      cleanup()
-    }
-
-    const onCancel = () => {
-      useLiveNodeOverrides.getState().clear(segmentId)
-      flushDirtyMark()
-      cleanup()
-    }
-
-    // Escape / ⌘Z abort the trim drag — capture phase so they win over the
-    // global use-keyboard arms (⌘Z must never history-jump mid-gesture).
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' && !isHistoryShortcut(e)) return
-      e.preventDefault()
-      e.stopPropagation()
-      swallowNextClick()
-      onCancel()
-    }
-
-    dragCleanupRef.current = onCancel
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onCancel)
-    window.addEventListener('keydown', onKeyDown, true)
-  }
-
-  const renderTrimPlane = (
-    side: RoofTrimSide,
-    position: [number, number, number],
-    args: [number, number],
-    rotation: [number, number, number] = [0, 0, 0],
-    handles: readonly { side: RoofTrimSide; offsetX: number }[] = [{ side, offsetX: 0 }],
-    showPlane = true,
-  ) => {
-    const [planeWidth, planeHeight] = args
-    const isHovered = handles.some((handle) => handle.side === hoveredSide)
-    const railY = planeHeight / 2
-    const railVisualHeight = Math.max(0.012, handleBaseScale * 0.022)
-    const railVisualDepth = Math.max(0.01, handleBaseScale * 0.018)
-    const railVisualLength = planeWidth + railVisualDepth * 2
-    const capSize = Math.max(0.045, handleBaseScale * 0.085)
-    const primaryHandle = handles[0] ?? { side, offsetX: 0 }
-    const endpointHandles = handles.slice(1)
-
-    const renderRailHitTarget = (
-      handle: { side: RoofTrimSide; offsetX: number },
-      scale: [number, number, number],
-      visual: 'rail' | 'cap',
-    ) => {
-      const hovered = hoveredSide === handle.side
-      const visualScale: [number, number, number] =
-        visual === 'rail' ? scale : [capSize, capSize, capSize]
-      const hitScale: [number, number, number] =
-        visual === 'rail'
-          ? [scale[0], TRIM_RAIL_HIT_HEIGHT, TRIM_RAIL_HIT_DEPTH]
-          : [TRIM_CAP_HIT_SIZE, TRIM_CAP_HIT_SIZE, TRIM_CAP_HIT_SIZE]
-      const resetCorner = getDiagonalResetCorner(handle.side)
-      return (
-        <group key={handle.side} position={[handle.offsetX, railY, TRIM_RAIL_SURFACE_OFFSET]}>
-          <mesh
-            geometry={visual === 'rail' ? TRIM_UNIT_RAIL_GEOMETRY : TRIM_UNIT_RAIL_CAP_GEOMETRY}
-            layers={EDITOR_LAYER}
-            material={
-              visual === 'rail'
-                ? hovered
-                  ? trimRailHoverMaterial
-                  : trimRailMaterial
-                : hovered
-                  ? trimCapHoverMaterial
-                  : trimCapMaterial
-            }
-            raycast={makeExpandedTrimRaycast(visualScale, hitScale)}
-            onDoubleClick={
-              resetCorner ? (event) => resetDiagonalTrim(handle.side, event) : undefined
-            }
-            onPointerDown={(event) => startDrag(handle.side, event)}
-            onPointerEnter={(event) => {
-              event.stopPropagation()
-              setHoveredSide(handle.side)
-              document.body.style.cursor = getTrimCursor(handle.side)
-            }}
-            onPointerLeave={(event) => {
-              event.stopPropagation()
-              if (!dragCleanupRef.current) {
-                setHoveredSide((current) => (current === handle.side ? null : current))
-                document.body.style.cursor = ''
-              }
-            }}
-            renderOrder={TRIM_RAIL_RENDER_ORDER}
-            scale={visualScale}
-          />
-        </group>
-      )
-    }
-
-    return (
-      <group
-        key={side}
-        layers={EDITOR_LAYER}
-        position={position}
-        rotation={rotation}
-        renderOrder={TRIM_RAIL_RENDER_ORDER}
-      >
-        {showPlane ? (
-          <mesh
-            geometry={TRIM_UNIT_PLANE_GEOMETRY}
-            layers={EDITOR_LAYER}
-            material={isHovered ? trimPlaneHoverMaterial : trimPlaneMaterial}
-            raycast={() => null}
-            renderOrder={TRIM_PLANE_RENDER_ORDER}
-            scale={[planeWidth, planeHeight, 1]}
-          />
-        ) : null}
-
-        {renderRailHitTarget(
-          primaryHandle,
-          [railVisualLength, railVisualHeight, railVisualDepth],
-          'rail',
-        )}
-        {endpointHandles.map((handle) =>
-          renderRailHitTarget(handle, [capSize, capSize, capSize], 'cap'),
-        )}
-      </group>
-    )
-  }
-
-  const renderDiagonalAddHandle = (side: DiagonalTrimSide) => {
-    if (maxDiagonalTrim <= 0) return null
-
-    let position: [number, number, number]
-    let xDir = 1
-    let zDir = 1
-    switch (side) {
-      case 'frontLeft':
-        position = [leftX, handleY, frontZ]
-        xDir = 1
-        zDir = -1
-        break
-      case 'frontRight':
-        position = [rightX, handleY, frontZ]
-        xDir = -1
-        zDir = -1
-        break
-      case 'backLeft':
-        position = [leftX, handleY, backZ]
-        xDir = 1
-        zDir = 1
-        break
-      case 'backRight':
-        position = [rightX, handleY, backZ]
-        xDir = -1
-        zDir = 1
-        break
-      default:
-        return null
-    }
-
-    const hovered = hoveredSide === side
-    const addSize = Math.max(0.055, handleBaseScale * 0.1)
-    const addVisualScale: [number, number, number] = [addSize, addSize, addSize]
-    const addHitScale: [number, number, number] = [
-      TRIM_CAP_HIT_SIZE,
-      TRIM_CAP_HIT_SIZE,
-      TRIM_CAP_HIT_SIZE,
-    ]
-    const bracketLength = Math.min(0.55, Math.max(0.28, maxDiagonalTrim * 0.22))
-    const bracketHeight = Math.max(0.012, handleBaseScale * 0.022)
-    const bracketDepth = Math.max(0.01, handleBaseScale * 0.018)
-    const bracketArmLength = bracketLength + bracketDepth
-    const bracketVisualScale: [number, number, number] = [
-      bracketArmLength,
-      bracketHeight,
-      bracketDepth,
-    ]
-    const bracketHitScale: [number, number, number] = [
-      bracketArmLength,
-      TRIM_RAIL_HIT_HEIGHT,
-      TRIM_RAIL_HIT_DEPTH,
-    ]
-    const previewAmount = getStarterDiagonalTrim(liveSegment, trim)
-
-    let previewStart: [number, number]
-    let previewEnd: [number, number]
-    switch (side) {
-      case 'frontLeft':
-        previewStart = [leftX + previewAmount, frontZ]
-        previewEnd = [leftX, frontZ - previewAmount]
-        break
-      case 'frontRight':
-        previewStart = [rightX, frontZ - previewAmount]
-        previewEnd = [rightX - previewAmount, frontZ]
-        break
-      case 'backLeft':
-        previewStart = [leftX, backZ + previewAmount]
-        previewEnd = [leftX + previewAmount, backZ]
-        break
-      case 'backRight':
-        previewStart = [rightX - previewAmount, backZ]
-        previewEnd = [rightX, backZ + previewAmount]
-        break
-    }
-
-    const [previewRailStart, previewRailEnd] = getDiagonalRailLine(side, previewStart, previewEnd)
-    const previewDx = previewRailEnd[0] - previewRailStart[0]
-    const previewDz = previewRailEnd[1] - previewRailStart[1]
-    const previewWidth = Math.hypot(previewDx, previewDz)
-    const previewYaw = Math.atan2(-previewDz, previewDx)
-    const handlePointerEnter = (event: ThreeEvent<PointerEvent>) => {
-      event.stopPropagation()
-      setHoveredSide(side)
-      document.body.style.cursor = getTrimCursor(side)
-    }
-    const handlePointerLeave = (event: ThreeEvent<PointerEvent>) => {
-      event.stopPropagation()
-      if (!dragCleanupRef.current) {
-        setHoveredSide((current) => (current === side ? null : current))
-        document.body.style.cursor = ''
-      }
-    }
-
-    return (
-      <group key={`${side}-add`} layers={EDITOR_LAYER}>
-        {hovered && previewWidth > 0 ? (
-          <group
-            position={[
-              (previewRailStart[0] + previewRailEnd[0]) / 2,
-              handleY / 2,
-              (previewRailStart[1] + previewRailEnd[1]) / 2,
-            ]}
-            rotation={[0, previewYaw, 0]}
-          >
-            <mesh
-              geometry={TRIM_UNIT_RAIL_GEOMETRY}
-              layers={EDITOR_LAYER}
-              material={trimDiagonalPreviewRailMaterial}
-              position={[0, handleY / 2, TRIM_RAIL_SURFACE_OFFSET]}
-              raycast={() => null}
-              renderOrder={TRIM_RAIL_RENDER_ORDER}
-              scale={[previewWidth + bracketDepth * 2, bracketHeight, bracketDepth]}
-            />
-          </group>
-        ) : null}
-
-        <mesh
-          geometry={TRIM_UNIT_RAIL_GEOMETRY}
-          layers={EDITOR_LAYER}
-          material={hovered ? trimRailHoverMaterial : trimRailMaterial}
-          onDoubleClick={(event) => resetDiagonalTrim(side, event)}
-          onPointerDown={(event) => startDrag(side, event)}
-          onPointerEnter={handlePointerEnter}
-          onPointerLeave={handlePointerLeave}
-          position={[position[0] + (xDir * bracketArmLength) / 2, position[1], position[2]]}
-          raycast={makeExpandedTrimRaycast(bracketVisualScale, bracketHitScale)}
-          renderOrder={TRIM_RAIL_RENDER_ORDER}
-          scale={bracketVisualScale}
-        />
-        <mesh
-          geometry={TRIM_UNIT_RAIL_GEOMETRY}
-          layers={EDITOR_LAYER}
-          material={hovered ? trimRailHoverMaterial : trimRailMaterial}
-          onDoubleClick={(event) => resetDiagonalTrim(side, event)}
-          onPointerDown={(event) => startDrag(side, event)}
-          onPointerEnter={handlePointerEnter}
-          onPointerLeave={handlePointerLeave}
-          position={[position[0], position[1], position[2] + (zDir * bracketArmLength) / 2]}
-          raycast={makeExpandedTrimRaycast(bracketVisualScale, bracketHitScale)}
-          renderOrder={TRIM_RAIL_RENDER_ORDER}
-          rotation={[0, zDir > 0 ? -Math.PI / 2 : Math.PI / 2, 0]}
-          scale={bracketVisualScale}
-        />
-        <mesh
-          geometry={TRIM_UNIT_ADD_GEOMETRY}
-          layers={EDITOR_LAYER}
-          material={hovered ? trimAddHoverMaterial : trimAddMaterial}
-          onDoubleClick={(event) => resetDiagonalTrim(side, event)}
-          onPointerDown={(event) => startDrag(side, event)}
-          onPointerEnter={handlePointerEnter}
-          onPointerLeave={handlePointerLeave}
-          position={position}
-          raycast={makeExpandedTrimRaycast(addVisualScale, addHitScale)}
-          renderOrder={TRIM_RAIL_RENDER_ORDER}
-          scale={addVisualScale}
-        />
-      </group>
-    )
-  }
-
-  const renderDiagonalTrimPlane = (side: DiagonalTrimSide, xAmount: number, zAmount: number) => {
-    if (maxDiagonalTrim <= 0) {
-      return null
-    }
-
-    if (!(xAmount > 0 && zAmount > 0)) {
-      return renderDiagonalAddHandle(side)
-    }
-
-    const displayX = xAmount
-    const displayZ = zAmount
-    if (!(displayX > 0 && displayZ > 0)) return null
-
-    let start: [number, number]
-    let end: [number, number]
-    let xOffset = 0
-    let zOffset = 0
-    const [xSide, zSide] = getDiagonalAxisKeys(side)
-    switch (side) {
-      case 'frontLeft':
-        start = [leftX + displayX, frontZ]
-        end = [leftX, frontZ - displayZ]
-        xOffset = -1
-        zOffset = 1
-        break
-      case 'frontRight':
-        start = [rightX, frontZ - displayZ]
-        end = [rightX - displayX, frontZ]
-        zOffset = -1
-        xOffset = 1
-        break
-      case 'backLeft':
-        start = [leftX, backZ + displayZ]
-        end = [leftX + displayX, backZ]
-        zOffset = -1
-        xOffset = 1
-        break
-      case 'backRight':
-        start = [rightX - displayX, backZ]
-        end = [rightX, backZ + displayZ]
-        xOffset = -1
-        zOffset = 1
-        break
-      default:
-        return null
-    }
-
-    const [railStart, railEnd] = getDiagonalRailLine(side, start, end)
-    const dx = railEnd[0] - railStart[0]
-    const dz = railEnd[1] - railStart[1]
-    const width = Math.hypot(dx, dz)
-    const yaw = Math.atan2(-dz, dx)
-    return renderTrimPlane(
-      side,
-      [(railStart[0] + railEnd[0]) / 2, handleY / 2, (railStart[1] + railEnd[1]) / 2],
-      [width, handleY],
-      [0, yaw, 0],
-      [
-        { side, offsetX: 0 },
-        { side: xSide, offsetX: (width / 2) * xOffset },
-        { side: zSide, offsetX: (width / 2) * zOffset },
-      ],
-      false,
-    )
-  }
-
-  return (
-    <group ref={groupRef}>
-      {sectionPlanes.length > 0 ? (
-        <SectionCut planes={sectionPlanes} segment={liveSegment} />
-      ) : null}
-      {renderTrimPlane(
-        'left',
-        [visualLeftX, handleY / 2, visibleCenterZ],
-        [visibleDepth, handleY],
-        [0, Math.PI / 2, 0],
-      )}
-      {renderTrimPlane(
-        'right',
-        [visualRightX, handleY / 2, visibleCenterZ],
-        [visibleDepth, handleY],
-        [0, Math.PI / 2, 0],
-      )}
-      {renderTrimPlane(
-        'front',
-        [visibleCenterX, handleY / 2, visualFrontZ],
-        [visibleWidth, handleY],
-      )}
-      {renderTrimPlane('back', [visibleCenterX, handleY / 2, visualBackZ], [visibleWidth, handleY])}
-      {renderDiagonalTrimPlane('frontLeft', trim.frontLeftX, trim.frontLeftZ)}
-      {renderDiagonalTrimPlane('frontRight', trim.frontRightX, trim.frontRightZ)}
-      {renderDiagonalTrimPlane('backLeft', trim.backLeftX, trim.backLeftZ)}
-      {renderDiagonalTrimPlane('backRight', trim.backRightX, trim.backRightZ)}
-    </group>
-  )
+  return sectionPlanes
 }
 
 /**
@@ -1777,7 +794,7 @@ function RoofTrimHandles() {
  *   - merged-roof mesh stays VISIBLE — it rebuilds live from each segment's
  *     trim override, so the edited cutaway matches the clean commit instead of
  *     exposing the per-segment meshes' abutting end-cap faces
- *   - segments-wrapper group stays hidden (handles render from RoofTrimHandles)
+ *   - segments-wrapper group stays hidden (handles render from the shared rig)
  *   - all children are marked dirty so RoofSystem rebuilds the merged shell
  *
  * Accessory-reveal mode (a dormer/chimney/etc. hosted on a segment is selected):
@@ -1896,7 +913,7 @@ export const RoofEditSystem = () => {
   return (
     <>
       <HoveredRoofSegmentOutlineProxy />
-      <RoofTrimHandles />
+      <RoofTrimSection />
     </>
   )
 }

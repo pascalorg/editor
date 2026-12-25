@@ -145,7 +145,6 @@
         "dedent": "^1.7.2",
         "idb-keyval": "^6.3.0",
         "mitt": "^3.0.1",
-        "polygon-clipping": "0.15.7",
         "zod": ">=4.6.7 <4.7",
         "zustand": "^5",
       },
@@ -156,6 +155,7 @@
         "@types/three": "^0.187",
         "@typescript/typescript6": "6.0.2",
         "fake-indexeddb": "^6.2.9",
+        "polygon-clipping": "0.15.7",
         "typescript": "7.1.2",
       },
       "peerDependencies": {
@@ -407,8 +407,14 @@
   },
   "patchedDependencies": {
     "three-bvh-csg@0.0.18": "patches/three-bvh-csg@0.0.18.patch",
+    "@pascal-app/plugin-landscape@github:sudhir9297/pascal-cluster#d60ee24": "patches/plugin-landscape@d60ee24.patch",
+    "@webxr/plugin@github:sudhir9297/webxr-pascal-plugin#9cd9045": "patches/plugin-webxr@9cd9045.patch",
     "three@0.187.0": "patches/three@0.187.0.patch",
+    "@pascal-app/plugin-pool@github:sudhir9297/pool-pascal-plugin#1da7fb0": "patches/plugin-pool@1da7fb0.patch",
+    "@pascal-app/plugin-streetscape@github:pascalorg/plugin-streetscape#bb563f3": "patches/plugin-streetscape@bb563f3.patch",
+    "@pascal-app/plugin-bath-space@github:sudhir9297/pascal-cluster#357338d": "patches/plugin-bath-space@357338d.patch",
     "iwer@2.3.0": "patches/iwer@2.3.0.patch",
+    "@pascal-app/plugin-environment@github:AxiomeCG/environment#1aa0bc3": "patches/plugin-environment@1aa0bc3.patch",
   },
   "overrides": {
     "@hono/node-server": "^2.1.13",

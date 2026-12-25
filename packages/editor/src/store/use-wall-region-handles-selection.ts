@@ -1,4 +1,4 @@
-import { type AnyNodeId, useScene } from '@pascal-app/core'
+import { type AnyNodeId, isNativeWall, useScene } from '@pascal-app/core'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { create } from 'zustand'
 import { hasLiveGestures } from '../lib/gesture-lifecycle'
@@ -43,8 +43,8 @@ function isSoleSelection(wallId: string, selectedIds: readonly string[]) {
 }
 
 function regionExists(wallId: string, regionId: string) {
-  const wall = useScene.getState().nodes[wallId as AnyNodeId]
-  if (wall?.type !== 'wall') return false
+  const wall = useScene.document.retainedView().nodes[wallId as AnyNodeId]
+  if (!isNativeWall(wall)) return false
   return wall.faceRegions?.some((region) => region.id === regionId) ?? false
 }
 
@@ -74,14 +74,16 @@ export function syncWallRegionWithScene() {
   const { active, setActive, setStale } = useWallRegionSelection.getState()
   if (!active || regionExists(active.wallId, active.regionId)) return
   setActive(null)
-  const wallStillThere = useScene.getState().nodes[active.wallId as AnyNodeId]?.type === 'wall'
+  const wallStillThere = isNativeWall(
+    useScene.document.retainedView().nodes[active.wallId as AnyNodeId],
+  )
   const selectedIds = useViewer.getState().selection.selectedIds
   if (wallStillThere && isSoleSelection(active.wallId, selectedIds)) setStale(active)
 }
 
 /** Keeps the active region in step with scene edits (undo, remote edits). Returns the unsubscribe. */
 export function installWallRegionSceneSync() {
-  return useScene.subscribe((state, previous) => {
+  return useScene.subscribeChanges((state, previous) => {
     if (state.nodes !== previous.nodes) syncWallRegionWithScene()
   })
 }

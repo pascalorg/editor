@@ -11,6 +11,7 @@ export const solarPanelRenderDefinition: NodeRenderDefinition<typeof SolarPanelN
 } = {
   kind: 'solar-panel',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['solar-panel'],
   schema: SolarPanelNode,
   frame: solarPanelFrame,

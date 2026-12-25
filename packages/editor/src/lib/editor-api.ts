@@ -7,6 +7,7 @@ import {
   endpointReshapeScope,
   tangentReshapeScope,
 } from './interaction/scope'
+import { type PressEvent, pressOf } from './press'
 
 /**
  * Concrete {@link EditorApi} backed by `useEditor` + the interaction scope.
@@ -17,8 +18,11 @@ import {
  * `setMovingNode` begins the `moving` scope, and the scope is single-owner, so
  * it atomically replaces any prior reshape — there is no separate flag to reset.
  */
-export function createEditorApi(): EditorApi {
+export function createEditorApi(press?: PressEvent): EditorApi {
+  // As it is now: the canvas goes on using the ray of its events.
+  const taken = press && pressOf(press)
   return {
+    press,
     engageMove(node: AnyNode) {
       const editor = useEditor.getState()
       editor.setPlacementDragMode(false)
@@ -33,7 +37,7 @@ export function createEditorApi(): EditorApi {
       const editor = useEditor.getState()
       // Flag drag mode BEFORE mounting the move tool so the coordinator reads
       // it at setup and wires its commit-on-release listener.
-      editor.setPlacementDragMode(true)
+      editor.setPlacementDragMode(true, taken)
       const target = resolveDirectManipulationNode(node, useScene.getState().nodes)
       editor.setMovingNode(target as Parameters<typeof editor.setMovingNode>[0])
     },

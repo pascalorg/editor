@@ -62,6 +62,39 @@ describe('syncAutoElevatorOpenings', () => {
     expect(updates.find((update) => update.id === sourceCeiling.id)).toBeUndefined()
   })
 
+  test('a lift at the edge of a floor notches it, and one that only grazes it leaves it whole', () => {
+    const building = BuildingNode.parse({ name: 'Building' })
+    const ground = LevelNode.parse({ level: 0, parentId: building.id })
+    const upper = LevelNode.parse({ level: 1, parentId: building.id })
+    const polygon: Array<[number, number]> = [
+      [0, 0],
+      [4, 0],
+      [4, 3],
+      [0, 3],
+    ]
+    const ceiling = CeilingNode.parse({ parentId: ground.id, polygon })
+    const slab = SlabNode.parse({ parentId: upper.id, polygon })
+    const cuts = (x: number) => {
+      const lift = ElevatorNode.parse({ parentId: building.id, position: [x, 0, 1.5] })
+      const home = { ...building, children: [ground.id, upper.id, lift.id] }
+      const nodes = Object.fromEntries(
+        [home, ground, upper, ceiling, slab, lift].map((node) => [node.id, node]),
+      ) as Record<string, AnyNode>
+      return [slab.id, ceiling.id].map(
+        (id) =>
+          syncAutoElevatorOpenings(nodes).find((update) => update.id === id)?.data.holes ?? [],
+      )
+    }
+    const half = Math.max(...cuts(2)[0]![0]!.map(([x]) => x)) - 2
+    for (const holes of cuts(0.3)) {
+      expect(holes).toHaveLength(1)
+      const xs = holes[0]!.map(([x]) => x)
+      expect(Math.min(...xs)).toBeCloseTo(0)
+      expect(Math.max(...xs)).toBeCloseTo(0.3 + half)
+    }
+    expect(cuts(-half + 0.001)).toEqual([[], []])
+  })
+
   test('adds elevator holes when an existing manual hole is too small', () => {
     const building = BuildingNode.parse({ name: 'Building' })
     const ground = LevelNode.parse({ name: 'Ground', level: 0, parentId: building.id })

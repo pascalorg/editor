@@ -1,4 +1,5 @@
 import { type AnyNodeId, type StairNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { isNativeStair } from '@pascal-app/core/schema'
 import { useViewer } from '@pascal-app/viewer'
 import { useCallback, useEffect, useRef } from 'react'
 
@@ -24,12 +25,12 @@ export const StairEditSystem = () => {
           .map((id) => {
             const node = state.nodes[id as AnyNodeId]
             if (!node) return null
-            if (node.type === 'stair') {
+            if (isNativeStair(node)) {
               return `${node.id}:${node.stairType}`
             }
             if (node.type === 'stair-segment' && node.parentId) {
               const parent = state.nodes[node.parentId as AnyNodeId] as StairNode | undefined
-              return parent?.type === 'stair' ? `${parent.id}:${parent.stairType}` : null
+              return isNativeStair(parent) ? `${parent.id}:${parent.stairType}` : null
             }
             return null
           })
@@ -48,7 +49,7 @@ export const StairEditSystem = () => {
     for (const id of selectedIds) {
       const node = nodes[id as AnyNodeId]
       if (!node) continue
-      if (node.type === 'stair') {
+      if (isNativeStair(node)) {
         activeStairIds.add(id)
       } else if (node.type === 'stair-segment' && node.parentId) {
         activeStairIds.add(node.parentId)

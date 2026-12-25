@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { enclosed } from '../commands/structure/__fixtures__/enclosed-room'
 import { setZoneIntent } from '../commands/structure/set-zone-intent'
 import { applyToScratch, structureChangeBatch } from '../commands/structure/shared'
-import { enclosed } from '../commands/structure/structure.test'
 import { type AnyNode, type SlabNode, WallNode, type ZoneNode } from '../schema'
 import { railingWallDefaults } from '../schema/nodes/railing-wall'
 import {

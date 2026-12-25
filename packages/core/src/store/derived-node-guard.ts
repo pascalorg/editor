@@ -11,6 +11,7 @@ import { surfaceIntentZoneIds } from '../lib/surface-intent'
 import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, CeilingNode, SlabNode, ZoneNode } from '../schema'
 import { FloorOpeningNode, generateId } from '../schema'
+import { hasNativeTrait, isNativeSlab } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import type { SurfaceHoleMetadata } from '../schema/nodes/surface-hole-metadata'
 
@@ -30,8 +31,6 @@ export const DERIVED_WRITER_TOKEN: unique symbol = Symbol('pascal.derived-writer
 export type DerivedWriteOptions = {
   /** Internal capability. Only core's reconciler paths can supply it. */
   derivedWriter?: typeof DERIVED_WRITER_TOKEN
-  /** For a single patch whose delete phase runs after its update phase. */
-  pendingFloorDeletions?: readonly AnyNodeId[]
 }
 
 export type DerivedSurfaceNode = SlabNode | CeilingNode
@@ -59,10 +58,12 @@ export class DerivedNodeWriteError extends Error {
  * have not been through the load migrations.
  */
 export function isDerivedNode(node: AnyNode | null | undefined): node is DerivedSurfaceNode {
-  if (!node) return false
-  if (node.type !== 'slab' && node.type !== 'ceiling') return false
-  return node.boundary === 'auto' || node.autoFromWalls === true
+  return isSurface(node) && (node.boundary === 'auto' || node.autoFromWalls === true)
 }
+
+/** A floor or ceiling, of a room or drawn by hand. */
+const isSurface = (node: AnyNode | null | undefined): node is DerivedSurfaceNode =>
+  !!node && (hasNativeTrait(node, 'polygon') || node.type === 'ceiling')
 
 /** Fields whose value the reconciler owns on a derived surface. */
 const PROTECTED_FIELDS: Record<'slab' | 'ceiling', readonly string[]> = {
@@ -122,7 +123,7 @@ export function derivedFieldViolations(
   const node = current as unknown as Record<string, unknown>
   const fixedUndersideEdit =
     nodes &&
-    current.type === 'slab' &&
+    hasNativeTrait(current, 'polygon') &&
     current.plateRole === 'base' &&
     floorPlateHoldsUnderside(nodes, current) &&
     typeof patch.elevation === 'number' &&
@@ -138,21 +139,21 @@ export function derivedFieldViolations(
       !equal(patch[field], node[field]) &&
       !(field === 'elevation' && fixedUndersideEdit),
   )
-  if (current.type === 'slab')
+  if (hasNativeTrait(current, 'polygon'))
     for (const field of current.plateRole === 'base'
       ? ['fillToTerrain']
       : ['floorHeight', 'foundation'])
       if (Object.hasOwn(patch, field) && !equal(patch[field], node[field])) violations.push(field)
-  if (current.type === 'slab' && current.support === 'open')
+  if (hasNativeTrait(current, 'polygon') && current.support === 'open')
     for (const field of ['elevation', 'thickness', 'recessed', 'fillToTerrain'])
       if (Object.hasOwn(patch, field) && !equal(patch[field], node[field])) violations.push(field)
   if (
-    current.type === 'slab' &&
+    hasNativeTrait(current, 'polygon') &&
     (current.plateRole === 'platform' || current.plateRole === 'sunken')
   )
     for (const field of ['thickness', 'recessed', 'fillToTerrain', 'slots'])
       if (Object.hasOwn(patch, field) && !equal(patch[field], node[field])) violations.push(field)
-  if (current.type === 'slab' && (current.plateRole || current.support === 'open')) {
+  if (hasNativeTrait(current, 'polygon') && (current.plateRole || current.support === 'open')) {
     for (const field of ['material', 'materialPreset', 'recessed'])
       if (Object.hasOwn(patch, field) && !equal(patch[field], node[field])) violations.push(field)
     if (
@@ -178,7 +179,7 @@ export function derivedFieldViolations(
     violations.push('holes')
   }
   if (
-    current.type === 'slab' &&
+    hasNativeTrait(current, 'polygon') &&
     (Object.hasOwn(patch, 'holes') || Object.hasOwn(patch, 'holeMetadata'))
   ) {
     const proposed = { ...current, ...data } as SlabNode
@@ -227,6 +228,34 @@ function managedPoolOpenings(metadata: unknown): Array<{ poolId: string; polygon
   })
 }
 
+/**
+ * What each written hole is. A hole that has an owner keeps it while its outline stays as it is: a
+ * writer that knows only some sources passes the others on as `manual`, and only another outline
+ * makes a hole somebody's own. A hand-made hole on the same outline stays hand-made.
+ */
+function writtenHoleMetadata(
+  surface: DerivedSurfaceNode,
+  holes: DerivedSurfaceNode['holes'],
+  proposed: readonly (SurfaceHoleMetadata | undefined)[],
+): SurfaceHoleMetadata[] {
+  const written = holes.map((_, index) => proposed[index] ?? { source: 'manual' as const })
+  const isManual = (entry: SurfaceHoleMetadata) => (entry.source ?? 'manual') === 'manual'
+  const owned = surface.holes.flatMap((hole, index) => {
+    const metadata = surface.holeMetadata?.[index]
+    return metadata && !isManual(metadata) ? [{ key: holeKey(hole), metadata }] : []
+  })
+  if (!owned.length || !written.some(isManual)) return written
+  const keys = holes.map(holeKey)
+  const take = (key: string, metadata?: SurfaceHoleMetadata) => {
+    const index = owned.findIndex(
+      (entry) => entry.key === key && (!metadata || equal(entry.metadata, metadata)),
+    )
+    return index < 0 ? undefined : owned.splice(index, 1)[0]!.metadata
+  }
+  for (const [index, entry] of written.entries()) if (!isManual(entry)) take(keys[index]!, entry)
+  return written.map((entry, index) => (isManual(entry) ? (take(keys[index]!) ?? entry) : entry))
+}
+
 export function convertDerivedPlateHoleWrites<T extends MutableDerivedChanges>(
   nodes: Readonly<Record<string, AnyNode>>,
   changes: T,
@@ -241,7 +270,7 @@ export function convertDerivedPlateHoleWrites<T extends MutableDerivedChanges>(
   const poolKey = (levelId: string, ownerId: string) => JSON.stringify([levelId, ownerId])
   for (const op of changes.update) {
     const slab = nodes[op.id]
-    if (slab?.type !== 'slab' || !slab.parentId) continue
+    if (!hasNativeTrait(slab, 'polygon') || !slab.parentId) continue
     const patch = op.data as Partial<SlabNode>
     for (const entry of managedPoolOpenings(slab.metadata))
       poolTouched.add(poolKey(slab.parentId, entry.poolId))
@@ -299,10 +328,20 @@ export function convertDerivedPlateHoleWrites<T extends MutableDerivedChanges>(
   }
   for (const [opIndex, op] of changes.update.entries()) {
     const slab = nodes[op.id]
-    if (!isDerivedNode(slab) || slab.type !== 'slab' || !slab.parentId) continue
+    if (!isSurface(slab)) continue
     const patch = op.data as Partial<SlabNode>
     if (!Object.hasOwn(patch, 'holes') && !Object.hasOwn(patch, 'holeMetadata')) continue
     const holes = patch.holes ?? slab.holes
+    const proposed = patch.holeMetadata ?? slab.holeMetadata ?? []
+    const metadata = writtenHoleMetadata(slab, holes, proposed)
+    if (!equal(metadata, proposed)) {
+      update[opIndex] = {
+        ...op,
+        data: { ...patch, holeMetadata: metadata } as Partial<AnyNode>,
+      }
+      converted = true
+    }
+    if (!isDerivedNode(slab) || !hasNativeTrait(slab, 'polygon') || !slab.parentId) continue
     const pluginWrite = Object.hasOwn(patch, 'metadata')
     const sameGeometry =
       holes.length === slab.holes.length &&
@@ -326,26 +365,6 @@ export function convertDerivedPlateHoleWrites<T extends MutableDerivedChanges>(
       update[opIndex] = { ...op, data: data as Partial<AnyNode> }
       converted = true
       continue
-    }
-    const ownedMetadataByHole = new Map(
-      slab.holes.flatMap((hole, index) => {
-        const entry = slab.holeMetadata[index]
-        return entry && entry.source !== 'manual' ? [[holeKey(hole), entry] as const] : []
-      }),
-    )
-    const proposedMetadata = patch.holeMetadata ?? slab.holeMetadata
-    const metadata = holes.map((hole, index) => {
-      const entry = proposedMetadata[index]
-      return (entry?.source ?? 'manual') === 'manual'
-        ? (ownedMetadataByHole.get(holeKey(hole)) ?? entry)
-        : entry
-    })
-    if (!equal(metadata, patch.holeMetadata)) {
-      update[opIndex] = {
-        ...op,
-        data: { ...patch, holeMetadata: metadata } as Partial<AnyNode>,
-      }
-      converted = true
     }
     const managed = managedPoolOpenings(patch.metadata ?? slab.metadata)
     const managedKeys = new Set(managed.map((entry) => holeKey(entry.polygon)))
@@ -562,7 +581,7 @@ function groundPlateRebases(nodes: Readonly<Record<string, AnyNode>>, changes: D
     changes.update?.flatMap(({ id, data }) => {
       const plate = nodes[id]
       if (
-        plate?.type !== 'slab' ||
+        !hasNativeTrait(plate, 'polygon') ||
         plate.plateRole !== 'base' ||
         !movedLevels.has(plate.parentId!) ||
         !floorPlateAtGroundContact(nodes, plate) ||
@@ -599,7 +618,7 @@ export function filterDerivedNodeWrites<T extends DerivedNodeChanges>(
           nodes,
           own.updates,
           changes.create?.map(({ node }) => node),
-          changes.delete ?? options?.pendingFloorDeletions,
+          changes.delete,
         )
     changes = { ...changes, update }
   }
@@ -682,7 +701,7 @@ export function assertDerivedNodeWrites(
     throw new DerivedNodeWriteError(
       'create',
       node.id,
-      node.type === 'slab' ? ['boundary', 'zoneIds'] : ['boundary', 'zoneId'],
+      hasNativeTrait(node, 'polygon') ? ['boundary', 'zoneIds'] : ['boundary', 'zoneId'],
       `Refusing to create the derived ${node.type} ${node.id}. Floor plates and auto ceilings are derived from rooms: create walls and a zone (spaceRole: "room") and the structure reconciler builds them.`,
     )
   }
@@ -697,7 +716,7 @@ export function assertDerivedNodeWrites(
       'update',
       id,
       fields,
-      current.type === 'slab' && current.plateRole === 'base'
+      hasNativeTrait(current, 'polygon') && current.plateRole === 'base'
         ? `Refusing to change ${fields.join(', ')} on the derived slab ${id} (base plate). Use set_floor_foundation to change its floor height.`
         : `Refusing to change ${fields.join(', ')} on the derived ${current.type} ${id}. The structure reconciler owns it: edit the room zone's intent instead, or convert the surface to manual with detachDerivedNode.`,
     )
@@ -707,7 +726,7 @@ export function assertDerivedNodeWrites(
 /** The patch that converts a derived surface into an ordinary authored one. */
 export function derivedDetachPatch(node: DerivedSurfaceNode): Partial<AnyNode> {
   return (
-    node.type === 'slab'
+    hasNativeTrait(node, 'polygon')
       ? { autoFromWalls: false, boundary: undefined, zoneIds: undefined, plateRole: undefined }
       : { autoFromWalls: false, boundary: undefined, zoneId: undefined }
   ) as Partial<AnyNode>
@@ -715,7 +734,11 @@ export function derivedDetachPatch(node: DerivedSurfaceNode): Partial<AnyNode> {
 
 /** The zone ids whose construction intent a derived surface stands for. */
 function linkedZoneIds(node: DerivedSurfaceNode): string[] {
-  const ids = node.type === 'slab' ? (node.zoneIds ?? []) : node.zoneId ? [node.zoneId] : []
+  const ids = hasNativeTrait(node, 'polygon')
+    ? (node.zoneIds ?? [])
+    : node.zoneId
+      ? [node.zoneId]
+      : []
   return [...new Set(ids)]
 }
 
@@ -738,9 +761,9 @@ export function derivedDeletionIntent(
   const deleted = new Set<AnyNodeId>(ids)
   const intent = new Map<AnyNodeId, Partial<ZoneNode>>()
   // The plates still standing after the delete: a room on one of its own keeps its floor.
-  const plates = queryNodes(nodes, { type: 'slab' }).filter(
-    (node) => !deleted.has(node.id as AnyNodeId),
-  )
+  const plates = queryNodes(nodes, { type: 'slab' })
+    .filter(isNativeSlab)
+    .filter((node) => !deleted.has(node.id as AnyNodeId))
   for (const id of ids) {
     const node = nodes[id]
     if (!isDerivedNode(node)) continue

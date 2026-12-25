@@ -6,6 +6,7 @@ import { extractRooms } from '../../lib/room-graph'
 import { isAllocatedRoomName } from '../../lib/room-name'
 import { adoptableFace, zoneFaceFits } from '../../lib/room-zone-adoption'
 import { type AnyNodeId, SeparatorNode, type WallNode, type ZoneNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { getWallCurveFrameAt } from '../../systems/wall/wall-curve'
 import { planWallInsertion, uncoveredWallSegments } from '../../systems/wall/wall-topology'
 import { setZoneIntent, type ZoneIntentPatch } from './set-zone-intent'
@@ -68,7 +69,7 @@ export function walledRoomAt(
   levelId: string,
   polygon: Point[],
 ): ZoneNode | undefined {
-  const walls = boundaries(nodes, levelId).filter((n): n is WallNode => n.type === 'wall')
+  const walls = boundaries(nodes, levelId).filter((n): n is WallNode => isNativeWall(n))
   const walled = polygon.every((start, i) => {
     const end = polygon[(i + 1) % polygon.length]!
     return (
@@ -138,7 +139,7 @@ export function createZone(
       }
       const wall = nodes[edge.wallId]
       if (
-        wall?.type !== 'wall' ||
+        !isNativeWall(wall) ||
         wall.parentId !== input.levelId ||
         !(edge.t0 >= 0 && edge.t1 <= 1 && edge.t0 < edge.t1)
       )
@@ -202,7 +203,7 @@ export function createZone(
   }
   for (const [start, end] of segments) {
     if (Math.hypot(end[0] - start[0], end[1] - start[1]) < 1e-8) continue
-    const walls = boundaries(scratch, input.levelId).filter((n): n is WallNode => n.type === 'wall')
+    const walls = boundaries(scratch, input.levelId).filter((n): n is WallNode => isNativeWall(n))
     for (const [a, b] of uncoveredWallSegments(start, end, walls)) {
       if (input.enclose) {
         const result = planWallInsertion(scratch, {

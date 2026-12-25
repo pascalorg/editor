@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { GutterNode } from '@pascal-app/core'
+import { GutterNode, resolveGutterOutletById } from '@pascal-app/core'
 import * as THREE from 'three'
 import { buildGutterGeometry } from './geometry'
-import { resolveGutterOutletById } from './outlet-lookup'
 
 // A managed lean-to gutter following a curved eave carries a concentric arc in
 // gutter-mesh-local coordinates. The bend rotates each vertex about the stored

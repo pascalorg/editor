@@ -105,6 +105,7 @@ test.each([false, true])(
     nodeRegistry._register({
       kind: 'site',
       schemaVersion: 1,
+      capabilities: {},
       extensions: { 'pascal:viewer': { family: 'site' } },
     } as never)
     setHouse(false)

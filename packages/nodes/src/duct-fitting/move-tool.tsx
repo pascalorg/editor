@@ -10,14 +10,16 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
-  consumePlacementDragRelease,
   copyCollectionIds,
   DragBoundingBox,
   EDITOR_LAYER,
   isAlignmentGuideActive,
   isGridSnapActive,
   isMagneticSnapActive,
+  jointsCannotFollow,
   markToolCancelConsumed,
+  onPlacementDragEnd,
+  showRefusal,
   stripPlacementMetadataFlags,
   triggerSFX,
   useAlignmentGuides,
@@ -224,9 +226,10 @@ export const MoveDuctFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
         triggerSFX('sfx:grid-snap')
       // Detached: keep the followers at their origin (drop any live overrides
       // from a prior non-detached frame). Otherwise preview the follow; joints
-      // that cannot follow hold the last shown frame.
+      // that cannot follow stay where they are, and nothing is written there.
       if (detached) connectivity?.clear()
-      else if (connectivity && !connectivity.preview({ position: next })) return
+      const refused = !detached && !!connectivity && !connectivity.preview({ position: next })
+      showRefusal(refused ? jointsCannotFollow() : null, next)
       lastPos = next
       lastDetached = detached
       hasMoved = true
@@ -313,39 +316,22 @@ export const MoveDuctFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       useEditor.getState().setMovingNode(null)
     }
 
-    // Press-drag-release: when the move was engaged by the drag gesture (the
-    // selection rig's move cross or a future floating drag), `placementDragMode`
-    // is set, so commit on pointer-up at the last previewed position instead of
-    // waiting for a second click — same contract as every other move tool.
-    const onPlacementDragPointerUp = (event: PointerEvent) => {
-      if (!consumePlacementDragRelease(event)) return
-      // A press-release that never moved isn't a placement — back out cleanly
-      // (drop the ghost, re-select the fitting) instead of leaving the tool
-      // armed waiting for a click.
-      if (!hasMoved) {
-        onCancel()
-        return
-      }
-      commit(
-        {
-          nativeEvent: event,
-          stopPropagation: () => event.stopPropagation(),
-        } as unknown as GridEvent,
-        true,
-      )
-    }
-
     emitter.on('grid:move', onMove)
     emitter.on('grid:click', commit)
     emitter.on('tool:cancel', onCancel)
-    window.addEventListener('pointerup', onPlacementDragPointerUp)
+    // Picked up by its press, it goes down on the release, or back when it never moved.
+    const stopDrag = onPlacementDragEnd((event) => {
+      if (hasMoved) commit({ nativeEvent: event } as unknown as GridEvent, true)
+      else onCancel()
+    }, onCancel)
 
     return () => {
       emitter.off('grid:move', onMove)
       emitter.off('grid:click', commit)
       emitter.off('tool:cancel', onCancel)
-      window.removeEventListener('pointerup', onPlacementDragPointerUp)
+      stopDrag()
       connectivity?.clear()
+      showRefusal(null)
       useAlignmentGuides.getState().clear()
       if (existedAtStart) setMeshHidden(false)
       useScene.temporal.getState().resume()

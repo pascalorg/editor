@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
+import { RenderCompiler } from '@pascal-app/viewer/engine'
 import {
   BackSide,
+  Group,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   Path,
@@ -61,4 +64,50 @@ describe('ceiling drawing surfaces', () => {
     ceiling.geometry.dispose()
     ceiling.material.dispose()
   })
+})
+
+test('drafts against an unmaterialized compiled underside through the registered object', () => {
+  const { geometry, material } = ceilingMesh()
+  const compiler = new RenderCompiler(new Group())
+  const revision = { epoch: 'ceiling', sequence: 1 }
+  const nodeId = 'ceiling_compiled'
+  compiler.expectRevision(revision)
+  compiler.apply({
+    revision,
+    upsert: [
+      {
+        nodeId,
+        address: nodeId,
+        key: nodeId,
+        storeyId: 'level_a',
+        material,
+        matrix: new Matrix4().makeTranslation(0, 3, 0),
+        geometryHash: 'ceiling',
+        part: {
+          partId: 'surface',
+          materialSlot: 'surface',
+          positions: geometry.attributes.position!.array as Float32Array,
+          normals: geometry.attributes.normal!.array as Float32Array,
+          indices: geometry.index!.array as Uint16Array,
+          bounds: [-2, 0, -2, 2, 0, 2],
+        },
+      },
+    ],
+  })
+  try {
+    const frame = compiler.standIns.get(nodeId)!
+    const hits = (x: number, y: number) =>
+      raycastCeilingUnderside(
+        new Raycaster(new Vector3(x, y, 0), new Vector3(0, y < 3 ? 1 : -1, 0)),
+        frame,
+      )
+    expect(hits(1, 0)[0]?.point.y).toBeCloseTo(3)
+    expect(hits(1, 6)).toHaveLength(0)
+    expect(hits(0, 0)).toHaveLength(0)
+    expect(frame.children).toHaveLength(0)
+  } finally {
+    compiler.clear()
+    geometry.dispose()
+    material.dispose()
+  }
 })

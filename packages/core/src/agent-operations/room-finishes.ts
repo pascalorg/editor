@@ -13,6 +13,7 @@ import type {
   WallNode,
   ZoneNode,
 } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { getWallZoneSpans, resolveWallFaceChain } from '../systems/wall/wall-finish'
 import { levelIdOf, nodesOnLevel } from './scene-queries'
 import type { SceneNodes } from './types'
@@ -141,7 +142,7 @@ function wallFaceFinishes(nodes: SceneNodes, zone: ZoneNode, materials: Material
   let faces = 0
   for (const wallId of zone.boundaryWallIds ?? []) {
     const wall = nodes[wallId]
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     const looking = new Set(getWallZoneSpans(wall as WallNode, [zone]).map((span) => span.face))
     for (const face of looking) {
       const fact = wallFaceFinish(zone, wall as WallNode, face, materials)
@@ -163,7 +164,7 @@ export function roomFinishes(
 ): RoomFinishes {
   const shown: RoomFinishes = {}
   if (zone.hasFloor !== false) {
-    const slabs = content.filter((node): node is SlabNode => node.type === 'slab')
+    const slabs = content.filter((node): node is SlabNode => isNativeSlab(node))
     shown.floor = {
       ...describeFinish(
         zone.floor?.finish ?? ownSurface(roomFloorPlate(slabs, zone.id)),
@@ -289,7 +290,7 @@ export function changedFinishes(
 /** The rooms that show a painted surface: those a wall's painted faces look into, a ceiling's room. */
 export function roomsShowing(nodes: SceneNodes, node: AnyNode, roles: readonly string[]): string[] {
   if (node.type === 'ceiling') return node.zoneId ? [node.zoneId] : []
-  if (node.type !== 'wall') return []
+  if (!isNativeWall(node)) return []
   const levelId = levelIdOf(nodes, node.id)
   if (!levelId) return []
   return rooms(nodesOnLevel(nodes, levelId))

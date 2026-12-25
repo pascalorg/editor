@@ -1,10 +1,11 @@
 import { describe, expect, spyOn, test } from 'bun:test'
-import clipping from 'polygon-clipping'
 import { LevelNode, SeparatorNode, SlabNode, WallNode } from '../schema'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import { getWallCurveFrameAt } from '../systems/wall/wall-curve'
 import { exposedIntervals, plateFootprint, roomClearPolygon } from './level-footprints'
 import { area, containsPoint, difference, intersection, type Ring, union } from './polygon-boolean'
+import * as engine from './polygon-overlay'
 import type { BoundaryNode, LevelTopology } from './room-topology-index'
 import { createRoomTopologyIndex, detectSpacesForLevel } from './space-detection'
 
@@ -36,6 +37,7 @@ function rectangle() {
   ])
 }
 function scene(boundaries: BoundaryNode[]) {
+  initializeWallLayout(boundaries)
   const level = LevelNode.parse({ id: levelId, children: boundaries.map((node) => node.id) })
   return Object.fromEntries([level, ...boundaries].map((node) => [node.id, node]))
 }
@@ -214,8 +216,9 @@ describe('level footprint agreement', () => {
     expect(bottom[1]!.t1).toBe(1)
     expect(exposedIntervals(plate, [])).toHaveLength(4)
     expect(exposedIntervals([], walls)).toEqual([])
-    const closed = topology(rectangle()).level
-    expect(exposedIntervals(plateFootprint(closed.rooms), rectangle())).toEqual([])
+    const perimeter = rectangle()
+    const closed = topology(perimeter).level
+    expect(exposedIntervals(plateFootprint(closed.rooms), perimeter)).toEqual([])
   })
 
   test('separator delta splits and merges the graph without wall classification or miter participation', () => {
@@ -527,7 +530,7 @@ describe('curved boundary junctions and exposure caching', () => {
     index.applyWallDelta(levelId, new Set([walls[0]!.id]), scene(walls), scene(changed))
     const next = index.getLevelTopology(levelId)!
     const nextPlate = plateFootprint(next.rooms)
-    const clip = spyOn(clipping, 'union')
+    const clip = spyOn(engine, 'overlay')
     try {
       expect(exposedIntervals(plate, walls)).toEqual([])
       const calls = clip.mock.calls.length

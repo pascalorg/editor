@@ -15,8 +15,8 @@ export type RunDirectionCandidate = {
 
 type RunVector = readonly [number, number, number]
 
-const WORLD_DIRECTIONS: RunPoint[] = Array.from({ length: 8 }, (_, index) => {
-  const angle = (index * Math.PI) / 4
+const WORLD_DIRECTIONS: RunPoint[] = Array.from({ length: 24 }, (_, index) => {
+  const angle = (index * Math.PI) / 12
   return [Math.cos(angle), 0, Math.sin(angle)]
 })
 
@@ -60,6 +60,15 @@ export function run3DDirectionCandidates(sourceDirection: RunVector): RunPoint[]
         source[2] + turn[2],
       ])
       if (diagonal) candidates.push(diagonal)
+      for (const increment of [1, 2, 4, 5]) {
+        const radians = (increment * Math.PI) / 12
+        const direction = normalizedDirection(
+          source.map(
+            (axis, i) => axis * Math.cos(radians) + turn[i]! * Math.sin(radians),
+          ) as RunPoint,
+        )
+        if (direction) candidates.push(direction)
+      }
     }
   }
   return candidates
@@ -70,11 +79,22 @@ export function runHorizontalDirectionCandidates(sourceDirection: RunVector | nu
   const source = horizontalDirection(sourceDirection)
   if (!source) return WORLD_DIRECTIONS
   const angle = Math.atan2(source[2], source[0])
-  return [-Math.PI / 2, -Math.PI / 4, 0, Math.PI / 4, Math.PI / 2].map((offset) => [
+  return Array.from({ length: 13 }, (_, i) => ((i - 6) * Math.PI) / 12).map((offset) => [
     Math.cos(angle + offset),
     0,
     Math.sin(angle + offset),
   ])
+}
+
+/**
+ * What a ray alone may choose away from a wall: level directions, and straight on from a collar or
+ * a riser that points up or down. A climbing direction crosses the floor on screen, so it takes a
+ * pointer that is on its guide (`onScreenGuide`).
+ */
+export function runPointedDirectionCandidates(sourceDirection: RunVector | null): RunPoint[] {
+  const source = sourceDirection && normalizedDirection(sourceDirection)
+  const level = runHorizontalDirectionCandidates(source)
+  return source && Math.abs(source[1]) > 0.95 ? [source, ...level] : level
 }
 
 export function resolveRunDirectionCandidates(

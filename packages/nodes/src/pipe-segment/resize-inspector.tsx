@@ -12,14 +12,14 @@ import { resizePipe } from './resize-operation'
 
 export default function PipeResizeInspector({ node }: { node: PipeSegmentNode }) {
   const i18n = usePascalI18n()
-  const [diameter, setDiameter] = useState(node.diameter)
+  const [diameter, setDiameter] = useState(node.diameter / 0.0254)
   const [scope, setScope] = useState<'segment' | 'branch'>('segment')
   const [message, setMessage] = useState('')
   const apply = (preview: boolean) => {
     try {
       const outcome = resizePipe(
         useScene.getState().nodes,
-        { nodeId: node.id, diameter, scope },
+        { nodeId: node.id, diameter: diameter * 0.0254, scope },
         { activeLevelId: node.parentId },
       )
       if (preview || !outcome.changes) {
@@ -64,7 +64,7 @@ export default function PipeResizeInspector({ node }: { node: PipeSegmentNode })
     }
   }
   return (
-    <section className="space-y-2 border-t pt-3 text-xs">
+    <section className="space-y-2 border-t px-3 py-3 text-xs">
       <h3 className="text-sm font-medium">
         {i18n._({ id: 'node.pipeSegment.resizeInspector.pipeSize', message: 'Pipe size' })}
       </h3>
@@ -72,7 +72,7 @@ export default function PipeResizeInspector({ node }: { node: PipeSegmentNode })
         {i18n._({
           id: 'node.pipeSegment.resizeInspector.currentDiameter',
           message: 'Current diameter: {diameter} in',
-          values: { diameter: formatNumber(node.diameter, { locale: i18n.getLocale() }) },
+          values: { diameter: formatNumber(node.diameter / 0.0254, { locale: i18n.getLocale() }) },
         })}
       </p>
       <SliderControl

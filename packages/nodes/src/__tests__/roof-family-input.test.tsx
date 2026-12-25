@@ -7,6 +7,7 @@ import {
   evaluateSurface,
   LevelNode,
   nodeRegistry,
+  nodeSlotDeclarations,
   RoofNode,
   RoofSegmentNode,
   registerNode,
@@ -41,6 +42,7 @@ import { elementRenderDefinition } from '../element/definition.render'
 import { eyebrowVentDefinition } from '../eyebrow-vent/definition'
 import { gutterDefinition } from '../gutter/definition'
 import { ridgeVentDefinition } from '../ridge-vent/definition'
+import { roofVentDefinition } from '../roof-vent'
 import { shelfDefinition } from '../shelf/definition'
 import { skylightDefinition } from '../skylight/definition'
 import { solarPanelDefinition } from '../solar-panel/definition'
@@ -97,7 +99,9 @@ beforeEach(() => {
   globalThis.document = { body: { style: {} }, querySelector: () => null } as unknown as Document
   restore = nodeRegistry._snapshot()
   nodeRegistry._reset()
-  for (const definition of definitions) registerNode(definition)
+  registerNode(roofVentDefinition)
+  for (const definition of definitions)
+    if (definition.kind !== 'roof-vent') registerNode(definition)
   registerNode(windowDefinition)
   registerNode(shelfDefinition)
   registerNode(composeNodeDefinition(elementRenderDefinition, elementEditContribution))
@@ -189,17 +193,30 @@ class PlanTarget {
 
 for (const definition of definitions)
   for (const plan of [false, true]) {
-    test(`${definition.kind} ${plan ? 'plan' : '3D'}: place, rehost, Escape, one undo, clean previews`, async () => {
+    test(`${definition.presentation.label} ${plan ? 'plan' : '3D'}: place, rehost, Escape, one undo, clean previews`, async () => {
       const oldElement = globalThis.Element
       globalThis.Element = PlanTarget as never
       const { a, b } = roofScene()
       useEditor.setState({
         mode: 'build',
         tool: definition.kind,
+        toolDefaults: {},
         gridSnapStep: 0.5,
         snappingModeByContext: { ...useEditor.getState().snappingModeByContext, item: 'grid' },
         continuationByContext: { ...useEditor.getState().continuationByContext, point: 'once' },
       })
+      if (definition.kind === 'roof-vent') {
+        const picker = nodeRegistry.get(definition.kind)!.toolOptions![0]!
+        const recipe = definition.defaults().shapeSource.recipeId
+        expect(picker.choices.map((choice) => choice.value)).toEqual([
+          'box-vent',
+          'eyebrow-vent',
+          'ridge-vent',
+          'turbine-vent',
+        ])
+        picker.set(recipe)
+        expect(picker.value()).toBe(recipe)
+      }
       const renderer = await create(
         <>
           <Keyboard />
@@ -223,6 +240,24 @@ for (const definition of definitions)
         stop()
         const placed = useScene.document.byKind(definition.kind)[0]!
         expect(placed).toMatchObject({ parentId: a.id, roofSegmentId: a.id })
+        if (definition.kind === 'roof-vent') {
+          const { shapeSource } = definition.defaults()
+          expect(placed).toMatchObject({ shapeSource })
+          expect(nodeRegistry.forNode(placed)?.capabilities.paint?.materialTarget).toBe('roof-vent')
+          const slots = {
+            'box-vent': ['base', 'top'],
+            'eyebrow-vent': ['hood', 'front'],
+            'ridge-vent': ['surface'],
+            'turbine-vent': ['base', 'head'],
+          }
+          expect(nodeSlotDeclarations(placed)?.map((slot) => slot.slotId) ?? []).toEqual(
+            slots[shapeSource.recipeId],
+          )
+          expect(useScene.document.get((placed as { typeId: string }).typeId)).toMatchObject({
+            type: 'element-type',
+            shapeSource,
+          })
+        }
         expect(useScene.temporal.getState().pastStates).toHaveLength(1)
         const standIn = new CompilerStandIn(new RenderCompiler(new Group()), placed.id, placed.type)
         sceneRegistry.nodes.set(placed.id, standIn)
@@ -321,7 +356,7 @@ test('roof family grid uses surface metres, Alt is raw, ridge runs stay on their
     gesture.preview(input)
     const snapped = controller.proposal()!.node as typeof node
     expect('surfaceBinding' in snapped && snapped.surfaceBinding).toBeDefined()
-    if (definition.kind === 'ridge-vent') {
+    if (definition === ridgeVentDefinition) {
       expect(snapped.position[2]).toBeCloseTo(0)
       expect(snapped.surfaceBinding!.u / 0.5).toBeCloseTo(
         Math.round(snapped.surfaceBinding!.u / 0.5),
@@ -340,7 +375,7 @@ test('roof family grid uses surface metres, Alt is raw, ridge runs stay on their
     expect(controller.proposal()!.node).toEqual(from3D)
     gesture.preview({ ...input, alt: true })
     const free = controller.proposal()!.node as typeof node
-    if (!['gutter', 'ridge-vent'].includes(definition.kind)) {
+    if (definition.kind !== 'gutter' && definition !== ridgeVentDefinition) {
       expect(free.position[0]).toBeCloseTo(1.12)
       expect(free.position[2]).toBeCloseTo(1.12)
     }
@@ -352,7 +387,11 @@ test('ridge placement refuses flat roofs and ordinary roof placements refuse pas
   const { a } = roofScene()
   useScene.getState().updateNode(a.id, { roofType: 'flat' })
   const flat = useScene.document.get(a.id)!
-  useEditor.setState({ mode: 'build', tool: 'ridge-vent' })
+  useEditor.setState({
+    mode: 'build',
+    tool: 'roof-vent',
+    toolDefaults: { 'roof-vent': ridgeVentDefinition.defaults() },
+  })
   const renderer = await create(
     <>
       <Keyboard />
@@ -361,10 +400,15 @@ test('ridge placement refuses flat roofs and ordinary roof placements refuse pas
   )
   try {
     await act(async () => emitter.emit('node:click', eventAt(flat, [0, 3, 0], false)))
-    expect(useScene.document.byKind('ridge-vent')).toHaveLength(0)
-    await act(async () => useEditor.setState({ tool: 'box-vent' }))
+    expect(useScene.document.byKind('roof-vent')).toHaveLength(0)
+    await act(async () =>
+      useEditor.setState({
+        tool: 'roof-vent',
+        toolDefaults: { 'roof-vent': boxVentDefinition.defaults() },
+      }),
+    )
     await act(async () => emitter.emit('node:click', eventAt(flat, [20, 3, 0], false)))
-    expect(useScene.document.byKind('box-vent')).toHaveLength(0)
+    expect(useScene.document.byKind('roof-vent')).toHaveLength(0)
   } finally {
     await renderer.unmount()
   }
@@ -382,7 +426,7 @@ test('surface placements publish face distances, sibling alignment and equal-spa
   }
   useEditor.setState({
     mode: 'build',
-    tool: 'box-vent',
+    tool: 'roof-vent',
     snappingModeByContext: { ...useEditor.getState().snappingModeByContext, item: 'off' },
   })
   const renderer = await create(
@@ -433,10 +477,13 @@ for (const plan of [false, true]) {
   })
 }
 
-for (const kind of ['ridge-vent', 'gutter'] as const) {
+for (const kind of ['roof-vent', 'gutter'] as const) {
   test(`${kind} ignores R and T through placement commit`, async () => {
     const { a } = roofScene()
-    useEditor.setState({ tool: kind })
+    useEditor.setState({
+      tool: kind,
+      toolDefaults: { 'roof-vent': ridgeVentDefinition.defaults() },
+    })
     const renderer = await create(
       <>
         <Keyboard />

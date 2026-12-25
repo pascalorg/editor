@@ -59,7 +59,12 @@ function furnished() {
     (n) => n.type === 'ceiling' && n.zoneId === f.zone.id,
   )!
   const light = { ...upper, id: 'item_light' as const, parentId: ceiling.id }
-  const segment = StairSegmentNode.parse({ id: 'sseg_upper', parentId: 'stair_upper', length: 0.5 })
+  const segment = StairSegmentNode.parse({
+    id: 'sseg_upper',
+    parentId: 'stair_upper',
+    containedIn: f.level.id,
+    length: 0.5,
+  })
   const stair = StairNode.parse({
     id: 'stair_upper',
     parentId: f.level.id,
@@ -156,6 +161,10 @@ test('duplicate searches fitting offsets and rehosts copied items, stairs, segme
     children: [plan.idMap[f.segment.id]![0]!],
   })
   expect(StairSegmentNode.safeParse(nodes[plan.idMap[f.segment.id]![0]!]).success).toBe(true)
+  expect(nodes[plan.idMap[f.segment.id]![0]!]).toMatchObject({
+    partOf: { assemblyId: stair.id, partId: plan.idMap[f.segment.id]![0]! },
+    containedIn: f.level.id,
+  })
   expect(plan.idMap[f.lower.id]).toBeUndefined()
   expect(nodes[f.zone.id]).toEqual(f.zone)
   expect(useScene.temporal.getState().pastStates).toHaveLength(1)

@@ -27,10 +27,13 @@ interface LineEquation {
 // Map of wallId -> { left?: Point2D, right?: Point2D } for each junction
 // `closingPath` (left to right) closes an end through several points where one
 // `closing` point can't.
-type WallIntersections = Map<
-  string,
-  { left?: Point2D; right?: Point2D; closing?: Point2D; closingPath?: Point2D[] }
->
+export type WallIntersection = {
+  left?: Point2D
+  right?: Point2D
+  closing?: Point2D
+  closingPath?: Point2D[]
+}
+export type WallIntersections = Map<string, WallIntersection>
 
 // Map of junctionKey -> WallIntersections
 type JunctionData = Map<string, WallIntersections>
@@ -67,7 +70,7 @@ function createLineFromPointAndVector(p: Point2D, v: Point2D): LineEquation {
 /**
  * Checks if a point lies on a wall segment (not at its endpoints)
  */
-function pointOnWallSegment(point: Point2D, wall: WallNode, tolerance = TOLERANCE): boolean {
+export function pointOnWallSegment(point: Point2D, wall: WallNode, tolerance = TOLERANCE): boolean {
   const sx = wall.start[0]
   const sy = wall.start[1]
   const ex = wall.end[0]
@@ -113,7 +116,7 @@ function pointOnWallSegment(point: Point2D, wall: WallNode, tolerance = TOLERANC
 // JUNCTION DETECTION (exactly like demo)
 // ============================================================================
 
-interface Junction {
+export interface Junction {
   connectedWalls: Array<{ wall: WallNode; endType: 'start' | 'end' | 'passthrough' }>
   meetingPoint: Point2D
 }
@@ -142,7 +145,7 @@ function cellKey(x: number, y: number): number {
   return packCellKey(Math.floor(x * JUNCTION_GRID_INV_CELL), Math.floor(y * JUNCTION_GRID_INV_CELL))
 }
 
-function buildJunctionGrid(walls: WallNode[]): {
+function buildJunctionGrid(walls: readonly WallNode[]): {
   grid: Map<number, WallNode[]>
   oversized: WallNode[]
 } {
@@ -185,7 +188,7 @@ function buildJunctionGrid(walls: WallNode[]): {
   return { grid, oversized }
 }
 
-function findJunctions(walls: WallNode[]): Map<string, Junction> {
+export function findJunctions(walls: readonly WallNode[]): Map<string, Junction> {
   const junctions = new Map<string, Junction>()
 
   // First pass: group walls by their endpoints
@@ -506,7 +509,7 @@ function outsideCornerIntersections(
   return corner
 }
 
-function calculateJunctionIntersections(
+export function calculateJunctionIntersections(
   junction: Junction,
   facePadding: number,
 ): WallIntersections {
@@ -663,6 +666,8 @@ function calculateJunctionIntersections(
 // ============================================================================
 
 export interface WallMiterData {
+  /** Stored junctions are addressed by incidence, even for coincident independent groups. */
+  endKeys?: Map<string, string>
   // Junction data keyed by junction position key
   junctionData: JunctionData
   // All junctions for quick lookup
@@ -684,9 +689,36 @@ export function calculateLevelMiters(walls: WallNode[], facePadding = 0): WallMi
   return { junctionData, junctions }
 }
 
+export interface WallEndMiters {
+  intersectionsAt(wallId: string, end: 'start' | 'end'): WallIntersection | undefined
+}
+
+export function wallEndKey(id: string, end: 'start' | 'end') {
+  return end + ':' + id
+}
+
+export function junctionAtEnd(data: WallMiterData, wall: WallNode, end: 'start' | 'end') {
+  const [x, y] = wall[end]
+  const key = data.endKeys ? data.endKeys.get(wallEndKey(wall.id, end)) : pointToKey({ x, y })
+  return key === undefined ? undefined : data.junctions.get(key)
+}
+
+export function miterAtEnd(
+  data: WallMiterData | WallEndMiters,
+  id: string,
+  end: 'start' | 'end',
+  point: Point2D,
+) {
+  return 'intersectionsAt' in data
+    ? data.intersectionsAt(id, end)
+    : data.junctionData
+        .get(data.endKeys ? (data.endKeys.get(wallEndKey(id, end)) ?? '') : pointToKey(point))
+        ?.get(id)
+}
+
 export function getWallMiterBoundaryPoints(
   wall: WallNode,
-  miterData: WallMiterData,
+  miterData: WallMiterData | WallEndMiters,
   facePadding = 0,
 ): WallMiterBoundaryPoints | null {
   const faces = getWallFaceOffsets(wall)
@@ -694,8 +726,8 @@ export function getWallMiterBoundaryPoints(
     facePadding === 0 ? faces : { a: faces.a + facePadding, b: faces.b - facePadding }
   const startFrame = getWallBoundaryFrame(wall, 'start')
   const endFrame = getWallBoundaryFrame(wall, 'end')
-  const startJunction = miterData.junctionData.get(pointToKey(startFrame.point))?.get(wall.id)
-  const endJunction = miterData.junctionData.get(pointToKey(endFrame.point))?.get(wall.id)
+  const startJunction = miterAtEnd(miterData, wall.id, 'start', startFrame.point)
+  const endJunction = miterAtEnd(miterData, wall.id, 'end', endFrame.point)
 
   return {
     startLeft: startJunction?.left ?? {

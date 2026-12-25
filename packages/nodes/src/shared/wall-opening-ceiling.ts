@@ -6,6 +6,7 @@ import {
   getWallChordFractionAt,
   getWallCurveLength,
   getWallStationAtChordFraction,
+  isNativeWall,
   type WallNode,
   wallSupportForNodes,
 } from '@pascal-app/core'
@@ -36,7 +37,7 @@ export function readHostWallCeiling(
 ): number {
   if (!wallId) return Number.POSITIVE_INFINITY
   const wall = scene.get(wallId as AnyNodeId) as WallNode | undefined
-  if (wall?.type !== 'wall') return Number.POSITIVE_INFINITY
+  if (!isNativeWall(wall)) return Number.POSITIVE_INFINITY
   const nodes = scene.nodes()
   if (!opening) return wallOpeningCeilingOver(wall, nodes, 0, getWallCurveLength(wall))
   const left = opening.position[0] - opening.width / 2
@@ -60,7 +61,7 @@ export function readHostWallCeilingMaxWidth(
 ): number {
   if (!wallId) return maxLength
   const wall = scene.get(wallId as AnyNodeId) as WallNode | undefined
-  if (wall?.type !== 'wall') return maxLength
+  if (!isNativeWall(wall)) return maxLength
   if (getWallCurveLength(wall) < 1e-4) return 0
 
   const nodes = scene.nodes()

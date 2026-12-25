@@ -1,0 +1,435 @@
+{
+  "@pascal-app/plugin-bath-space": {
+    "why": "It reads the ends and size of the wall a fixture hangs on. A fixture is only hung on a wall that has them; the types now also know walls without a shape.",
+    "errors": {
+      "src/attachments/wall-placement-ghost.tsx": [
+        "31,40 TS2739"
+      ],
+      "src/bath-shower/mounting.ts": [
+        "39,21 TS2339",
+        "39,44 TS2339",
+        "40,21 TS2339",
+        "40,44 TS2339"
+      ],
+      "src/body-jet/floorplan.ts": [
+        "16,40 TS2739",
+        "17,72 TS2739"
+      ],
+      "src/body-jet/inspector.tsx": [
+        "31,43 TS2739"
+      ],
+      "src/body-jet/system.tsx": [
+        "17,44 TS2739"
+      ],
+      "src/countertop-basin/attachment.ts": [
+        "65,48 TS2739",
+        "67,45 TS2739",
+        "73,38 TS2739",
+        "116,47 TS2739",
+        "117,78 TS2739",
+        "123,15 TS2739",
+        "132,55 TS2739"
+      ],
+      "src/countertop-basin/inspector.tsx": [
+        "122,11 TS2322",
+        "141,11 TS2322"
+      ],
+      "src/floor-standing-toilet/floorplan.ts": [
+        "32,5 TS2739",
+        "40,5 TS2739",
+        "109,11 TS2739"
+      ],
+      "src/floor-standing-toilet/inspector.tsx": [
+        "43,33 TS2739"
+      ],
+      "src/floor-standing-toilet/system.tsx": [
+        "23,41 TS2739",
+        "28,13 TS2739"
+      ],
+      "src/floor-standing-toilet/tool.tsx": [
+        "262,27 TS2739"
+      ],
+      "src/flush-control/attachment.ts": [
+        "98,43 TS2739",
+        "137,7 TS2739",
+        "156,11 TS2739",
+        "164,11 TS2739"
+      ],
+      "src/flush-control/floorplan.ts": [
+        "36,48 TS2739",
+        "74,11 TS2739"
+      ],
+      "src/flush-control/inspector.tsx": [
+        "34,37 TS2739",
+        "125,37 TS2339",
+        "125,51 TS2339",
+        "125,66 TS2339",
+        "125,80 TS2339"
+      ],
+      "src/flush-control/migration.ts": [
+        "48,15 TS2739"
+      ],
+      "src/flush-control/system.tsx": [
+        "35,13 TS2739"
+      ],
+      "src/flush-control/tool.tsx": [
+        "261,27 TS2739"
+      ],
+      "src/freestanding-vanity/inspector.tsx": [
+        "38,25 TS2339",
+        "38,39 TS2339",
+        "38,54 TS2339",
+        "38,68 TS2339",
+        "55,11 TS2739",
+        "129,11 TS2322",
+        "150,38 TS2322",
+        "151,12 TS2322",
+        "182,11 TS2322"
+      ],
+      "src/freestanding-vanity/wall-attachment.ts": [
+        "10,44 TS2739"
+      ],
+      "src/freestanding-vanity/wall-floorplan.ts": [
+        "13,48 TS2739",
+        "14,83 TS2739",
+        "33,129 TS2739"
+      ],
+      "src/freestanding-vanity/wall-mounted-definition.ts": [
+        "12,78 TS2339",
+        "12,92 TS2339",
+        "12,107 TS2339",
+        "12,121 TS2339",
+        "21,74 TS2739",
+        "74,53 TS2739"
+      ],
+      "src/freestanding-vanity/wall-tool.tsx": [
+        "246,27 TS2739"
+      ],
+      "src/full-pedestal-basin/definition.ts": [
+        "36,38 TS2739"
+      ],
+      "src/full-pedestal-basin/inspector.tsx": [
+        "25,36 TS2739"
+      ],
+      "src/half-pedestal-basin/definition.ts": [
+        "17,87 TS2739"
+      ],
+      "src/half-pedestal-basin/inspector.tsx": [
+        "25,36 TS2739"
+      ],
+      "src/hand-shower/floorplan.ts": [
+        "26,7 TS2739",
+        "33,72 TS2739"
+      ],
+      "src/mirror/floorplan.ts": [
+        "10,30 TS2739"
+      ],
+      "src/mirror/handles.ts": [
+        "8,64 TS2739"
+      ],
+      "src/mirror/inspector.tsx": [
+        "13,119 TS2739",
+        "14,55 TS2339",
+        "14,67 TS2339",
+        "14,81 TS2339",
+        "14,93 TS2339"
+      ],
+      "src/mirror/move-session.ts": [
+        "13,11 TS2739"
+      ],
+      "src/mirror/system.tsx": [
+        "104,5 TS2739"
+      ],
+      "src/mirror/tool.tsx": [
+        "263,27 TS2739"
+      ],
+      "src/shower-arm/floorplan.ts": [
+        "30,5 TS2739",
+        "38,5 TS2739",
+        "59,11 TS2739",
+        "89,41 TS2739"
+      ],
+      "src/shower-arm/inspector.tsx": [
+        "27,48 TS2739"
+      ],
+      "src/shower-arm/system.tsx": [
+        "38,9 TS2739"
+      ],
+      "src/shower-assembly/floorplan.ts": [
+        "20,42 TS2739",
+        "22,54 TS2739"
+      ],
+      "src/shower-assembly/inspector.tsx": [
+        "50,46 TS2739"
+      ],
+      "src/shower-assembly/placement.ts": [
+        "15,10 TS2339",
+        "17,38 TS2339",
+        "17,52 TS2339",
+        "17,67 TS2339",
+        "17,81 TS2339"
+      ],
+      "src/shower-assembly/system.tsx": [
+        "20,11 TS2739"
+      ],
+      "src/shower-common/wall-floorplan.ts": [
+        "31,91 TS2739",
+        "66,41 TS2739"
+      ],
+      "src/shower-common/wall-tool.tsx": [
+        "184,9 TS2739",
+        "271,27 TS2739"
+      ],
+      "src/shower-control/floorplan.ts": [
+        "28,47 TS2739",
+        "29,82 TS2739",
+        "70,91 TS2739",
+        "103,41 TS2739"
+      ],
+      "src/shower-control/inspector.tsx": [
+        "51,43 TS2739"
+      ],
+      "src/shower-control/system.tsx": [
+        "17,44 TS2739"
+      ],
+      "src/shower-flange/floorplan.ts": [
+        "23,5 TS2739",
+        "30,61 TS2739"
+      ],
+      "src/shower-head/floorplan.ts": [
+        "49,7 TS2739",
+        "56,68 TS2739"
+      ],
+      "src/shower-hose/connection.ts": [
+        "38,33 TS2739",
+        "45,50 TS2739"
+      ],
+      "src/shower-kit/bundle.ts": [
+        "68,34 TS2339",
+        "68,48 TS2339",
+        "68,63 TS2339",
+        "68,77 TS2339",
+        "70,10 TS2339",
+        "95,5 TS2739",
+        "105,7 TS2739"
+      ],
+      "src/shower-mount/floorplan.ts": [
+        "28,47 TS2739",
+        "29,82 TS2739",
+        "60,91 TS2739",
+        "93,41 TS2739"
+      ],
+      "src/shower-mount/inspector.tsx": [
+        "45,43 TS2739"
+      ],
+      "src/shower-mount/system.tsx": [
+        "17,44 TS2739"
+      ],
+      "src/shower-valve/attachment.ts": [
+        "40,74 TS2339",
+        "78,56 TS2339"
+      ],
+      "src/shower-valve/floorplan.ts": [
+        "23,5 TS2739",
+        "30,57 TS2739"
+      ],
+      "src/taps/attachment.ts": [
+        "21,57 TS2739"
+      ],
+      "src/taps/binding.ts": [
+        "36,48 TS2739",
+        "37,66 TS2739",
+        "54,76 TS2739",
+        "58,76 TS2739",
+        "67,59 TS2739",
+        "68,57 TS2739",
+        "151,46 TS2739",
+        "152,83 TS2739",
+        "161,46 TS2739",
+        "162,83 TS2739",
+        "166,5 TS2739",
+        "196,57 TS2739",
+        "197,55 TS2739"
+      ],
+      "src/taps/wall-tool.tsx": [
+        "258,27 TS2739"
+      ],
+      "src/toilet-paper-holder/floorplan.ts": [
+        "9,30 TS2739",
+        "23,11 TS2739"
+      ],
+      "src/toilet-paper-holder/inspector.tsx": [
+        "26,33 TS2739"
+      ],
+      "src/toilet-paper-holder/system.tsx": [
+        "14,35 TS2739"
+      ],
+      "src/toilet-paper-holder/tool.tsx": [
+        "261,27 TS2739"
+      ],
+      "src/towel-rail/floorplan.ts": [
+        "9,33 TS2739"
+      ],
+      "src/towel-rail/inspector.tsx": [
+        "15,75 TS2739",
+        "16,60 TS2339",
+        "16,72 TS2339",
+        "16,86 TS2339",
+        "16,98 TS2339",
+        "18,60 TS2345",
+        "22,66 TS2739"
+      ],
+      "src/towel-rail/move-session.ts": [
+        "13,11 TS2739"
+      ],
+      "src/towel-rail/system.tsx": [
+        "14,38 TS2739"
+      ],
+      "src/towel-rail/tool.tsx": [
+        "263,27 TS2739"
+      ],
+      "src/wall-hung-basin/definition.ts": [
+        "15,89 TS2339",
+        "15,103 TS2339",
+        "15,118 TS2339",
+        "15,132 TS2339",
+        "18,72 TS2739",
+        "64,47 TS2739"
+      ],
+      "src/wall-hung-basin/floorplan.ts": [
+        "17,47 TS2739",
+        "18,82 TS2739",
+        "33,128 TS2739"
+      ],
+      "src/wall-hung-basin/inspector.tsx": [
+        "30,46 TS2339",
+        "30,60 TS2339",
+        "30,75 TS2339",
+        "30,89 TS2339",
+        "36,36 TS2739"
+      ],
+      "src/wall-hung-basin/system.tsx": [
+        "42,9 TS2739",
+        "53,17 TS2739"
+      ],
+      "src/wall-hung-basin/tool.tsx": [
+        "265,27 TS2739"
+      ],
+      "src/wall-hung-toilet/floorplan.ts": [
+        "32,5 TS2739",
+        "40,5 TS2739",
+        "109,11 TS2739"
+      ],
+      "src/wall-hung-toilet/inspector.tsx": [
+        "34,33 TS2739"
+      ],
+      "src/wall-hung-toilet/system.tsx": [
+        "47,9 TS2739"
+      ],
+      "src/wall-hung-toilet/tool.tsx": [
+        "278,27 TS2739"
+      ],
+      "src/wall-light/floorplan.ts": [
+        "9,33 TS2739"
+      ],
+      "src/wall-light/inspector.tsx": [
+        "15,75 TS2739",
+        "16,60 TS2339",
+        "16,72 TS2339",
+        "16,86 TS2339",
+        "16,98 TS2339",
+        "18,60 TS2345",
+        "22,66 TS2739"
+      ],
+      "src/wall-light/move-session.ts": [
+        "13,11 TS2739"
+      ],
+      "src/wall-light/system.tsx": [
+        "44,33 TS2739"
+      ],
+      "src/wall-light/tool.tsx": [
+        "263,27 TS2739"
+      ],
+      "src/wall-spout/floorplan.ts": [
+        "29,47 TS2739",
+        "30,82 TS2739"
+      ],
+      "src/wall-spout/inspector.tsx": [
+        "39,43 TS2739"
+      ],
+      "src/wall-spout/system.tsx": [
+        "17,44 TS2739"
+      ]
+    }
+  },
+  "@pascal-app/plugin-landscape": {
+    "why": "It hands the pipe cursor a prop it no longer takes.",
+    "errors": {
+      "src/irrigation/pipe-tool.tsx": [
+        "68,122 TS2322",
+        "68,137 TS2339"
+      ]
+    }
+  },
+  "@webxr/plugin": {
+    "why": "Nodes without a shape leave these functions on their first line, which the types do not follow into the callbacks. Labels may now be translated messages; the ones it reads are text.",
+    "errors": {
+      "src/integrations/pascal-editor/input/editor-input-bridge.tsx": [
+        "446,83 TS2741"
+      ],
+      "src/integrations/pascal-editor/wand/models/linked-settings.ts": [
+        "18,55 TS2345"
+      ],
+      "src/integrations/pascal-editor/wand/models/nested-settings.ts": [
+        "57,49 TS2339",
+        "57,97 TS2339",
+        "57,111 TS7006",
+        "57,118 TS7006",
+        "64,52 TS2339",
+        "64,65 TS7006",
+        "65,40 TS2339",
+        "65,54 TS7006",
+        "65,61 TS7006",
+        "69,49 TS2339",
+        "69,105 TS2339",
+        "78,49 TS2339",
+        "78,101 TS2339",
+        "78,118 TS7006",
+        "78,121 TS7006",
+        "84,72 TS2339",
+        "92,69 TS7053",
+        "164,82 TS2339",
+        "164,124 TS2339",
+        "164,135 TS7006",
+        "164,142 TS7006",
+        "178,37 TS2339",
+        "178,51 TS7006",
+        "178,54 TS7006",
+        "178,96 TS2339",
+        "178,107 TS7006",
+        "178,110 TS7006",
+        "178,124 TS2551",
+        "178,173 TS7006",
+        "178,176 TS7006",
+        "187,81 TS2339",
+        "188,25 TS2339",
+        "188,41 TS7006",
+        "188,46 TS7006",
+        "188,85 TS2339",
+        "189,25 TS2339",
+        "189,41 TS7006",
+        "189,46 TS7006",
+        "189,85 TS2339",
+        "190,39 TS2339",
+        "190,155 TS2339",
+        "190,166 TS7006",
+        "190,169 TS7006",
+        "190,183 TS2551"
+      ],
+      "src/integrations/pascal-editor/wand/models/settings-descriptors.ts": [
+        "142,65 TS2322",
+        "152,9 TS2322"
+      ]
+    }
+  }
+}

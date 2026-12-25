@@ -36,7 +36,12 @@ afterEach(() => {
 })
 
 const wall = WallNode.parse({ start: [0, 0], end: [10, 0], height: 2.5, wallType: 'curtain' })
-const door = DoorNode.parse({ parentId: wall.id, position: [1.07, 1.05, 0] })
+const door = DoorNode.parse({
+  parentId: wall.id,
+  wallId: wall.id,
+  hostedBy: { hostId: wall.id, surfaceId: 'a', cutMode: 'through' },
+  position: [1.07, 1.05, 0],
+})
 const nodes = { [wall.id]: wall, [door.id]: door }
 
 test('door dimensions leave room for its surround and preserve its floor anchor', () => {
@@ -133,7 +138,8 @@ test('editing an opening inside the perimeter moves it back into a legal positio
     position: [0, 1.05, 0],
     width: 0.9,
   })
-  useScene.setState({ nodes: { ...nodes, [flushDoor.id]: flushDoor }, dirtyNodes: new Set() })
+  // This predates span validation. Editing must still bring it back inside.
+  useScene.getState().setScene({ ...nodes, [flushDoor.id]: flushDoor }, [wall.id])
   const preview = createOpeningPropertyPreview<DoorNode>(flushDoor.id, openingPropertyPreviewHost)
   preview.preview({ width: 1 })
   expect(getEffectiveNode(flushDoor)).toMatchObject({ position: [0.55, 1.05, 0], width: 1 })

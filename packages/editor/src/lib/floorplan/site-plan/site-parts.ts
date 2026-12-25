@@ -12,6 +12,8 @@ import {
   type BuildingNode,
   floorPlateRoom,
   getRoofSegmentDeckReach,
+  isNativeRoof,
+  isNativeSlab,
   isOutdoorRoomType,
   type LevelNode,
   migrateSiteMetadata,
@@ -91,7 +93,7 @@ export function roofOutlineRings(
   const roofs = new Map<string, { position?: number[]; rotation?: unknown }>()
   for (const childId of level.children ?? []) {
     const child = scene.nodes[childId as AnyNodeId] as AnyNode | undefined
-    if (child?.type === 'roof')
+    if (isNativeRoof(child))
       roofs.set(String(child.id), child as { position?: number[]; rotation?: unknown })
   }
   if (roofs.size === 0) return []
@@ -175,7 +177,7 @@ export function flatworkKindOf(node: {
   name?: unknown
   metadata?: unknown
 }): 'driveway' | 'walk' | null {
-  if (node.type !== 'slab') return null
+  if (!isNativeSlab(node)) return null
   const meta = (node.metadata ?? {}) as { flatwork?: unknown; floor?: unknown }
   if (meta.flatwork === 'driveway' || meta.flatwork === 'walk') return meta.flatwork
   const name = typeof node.name === 'string' ? node.name : ''
@@ -226,7 +228,7 @@ export function outdoorParts(
   const out: OutdoorPart[] = []
   for (const childId of level.children ?? []) {
     const child = scene.nodes[childId as AnyNodeId] as AnyNode | undefined
-    if (child?.type !== 'slab' || child.visible === false) continue
+    if (!isNativeSlab(child) || child.visible === false) continue
     const slab = child as unknown as {
       id: string
       polygon?: number[][]

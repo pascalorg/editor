@@ -148,7 +148,12 @@ describe('save_scene', () => {
       position: [4, 0, 3],
       support: { kind: 'walls' },
     })
-    const segment = RoofSegmentNode.parse({ parentId: roof.id, width: 8, depth: 6 })
+    const segment = RoofSegmentNode.parse({
+      parentId: roof.id,
+      containedIn: level.id,
+      width: 8,
+      depth: 6,
+    })
     const walls = corners.map((start, i) =>
       WallNode.parse({ parentId: level.id, start, end: corners[(i + 1) % 4], height: 2.5 }),
     )

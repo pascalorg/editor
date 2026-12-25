@@ -153,7 +153,7 @@ function drawnInEditor(nodeId: string, nodes: Record<string, AnyNode>): boolean 
   const node = nodes[nodeId]
   const live = sceneRegistry.nodes.get(nodeId)
   if (!node || !live) return false
-  if (bakePolicyOf(node.type) === 'replace') return true
+  if (bakePolicyOf(node) === 'replace') return true
   let drawn = false
   live.traverseVisible((object) => {
     const mesh = object as THREE.Mesh

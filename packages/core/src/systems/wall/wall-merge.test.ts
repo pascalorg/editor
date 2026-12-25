@@ -28,6 +28,26 @@ const wall = (start: [number, number], end: [number, number], extra: Partial<Wal
   WallNode.parse({ parentId: level.id, start, end, ...extra })
 
 describe('explicit wall merge', () => {
+  test('refuses a merge that removes headroom over a raised floor before changing the scene', () => {
+    const a = wall([0, 0], [3, 0], { height: 2.4, endHeightOffset: -1 })
+    const b = wall([3, 0], [6, 0], { height: 1.4, endHeightOffset: -1 })
+    const zone = ZoneNode.parse({
+      id: 'zone_raised',
+      name: 'Raised room',
+      parentId: level.id,
+      spaceRole: 'room',
+      floor: { elevation: 0.7 },
+      boundaryWallIds: [a.id],
+      polygon: [
+        [0, 0],
+        [3, 0],
+        [3, 2],
+        [0, 2],
+      ],
+    })
+    expect(() => planWallMerge(map([a, b, zone]), [a.id, b.id])).toThrow(/headroom/)
+  })
+
   test('undoes a split: one wall again, openings back where they were', () => {
     const original = wall([0, 0], [8, 0])
     const window = WindowNode.parse({

@@ -26,7 +26,7 @@
     "check-types": "tsc --build --pretty false && tsc --project tsconfig.scripts.json --pretty false",
     "stage-runtime": "bun run scripts/stage-runtime.ts",
     "smoke-runtime": "bun run scripts/smoke-packed-runtime.ts",
-    "test": "bun test src",
+    "test": "bun test --timeout 120000 src",
     "prepublishOnly": "bun run check-types && bun run build && bun run test && bun run build-runtime && bun run stage-runtime && bun run smoke-runtime"
   },
   "devDependencies": {

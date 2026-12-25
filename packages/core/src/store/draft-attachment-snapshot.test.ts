@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import type { ProceduralItemNode } from '../procedural-items'
 import { LevelNode } from '../schema/nodes/level'
 import type { AnyNode, AnyNodeId } from '../schema/types'
-import { subscribeSceneCommits } from './history-control'
+import { type SceneCommit, subscribeSceneCommits } from './history-control'
 import useScene from './use-scene'
 
 globalThis.requestAnimationFrame ??= (callback) => {
@@ -54,12 +54,11 @@ test('draft snapshots do not enumerate unaffected procedural attachment maps', (
   const savedCancelRaf = globalThis.cancelAnimationFrame
   globalThis.requestAnimationFrame = (() => 0) as typeof requestAnimationFrame
   globalThis.cancelAnimationFrame = (() => {}) as typeof cancelAnimationFrame
-  let ownedAttachments: unknown
+  // Observers isolate listener exceptions. Check every snapshot in the test
+  // body, after the paused setup has published its owned attachment map.
+  const snapshots: SceneCommit['current'][] = []
   const stop = subscribeSceneCommits((commit) => {
-    expect(commit.current.nodes[draft.id]).toBeUndefined()
-    expect((commit.current.nodes['procedural-item_0'] as ProceduralItemNode).attachments).toBe(
-      ownedAttachments,
-    )
+    snapshots.push(commit.current)
   })
   try {
     useScene.temporal.getState().pause()
@@ -71,12 +70,20 @@ test('draft snapshots do not enumerate unaffected procedural attachment maps', (
       installedPlugins: [],
     })
     useScene.temporal.getState().clear()
-    ownedAttachments = (useScene.getState().nodes['procedural-item_0'] as ProceduralItemNode)
+    const ownedAttachments = (useScene.getState().nodes['procedural-item_0'] as ProceduralItemNode)
       .attachments
     enumerations = 0
     reads = 0
     useScene.temporal.getState().resume()
+    const count = snapshots.length
     useScene.getState().updateNode(level.id, { name: 'Snapshot trigger' })
+    expect(snapshots.length).toBeGreaterThan(count)
+    for (const snapshot of snapshots) {
+      expect(snapshot.nodes[draft.id]).toBeUndefined()
+      expect((snapshot.nodes['procedural-item_0'] as ProceduralItemNode).attachments).toBe(
+        ownedAttachments,
+      )
+    }
     console.log(`100k attachment snapshot: enumerations=${enumerations}, entry reads=${reads}`)
     expect(enumerations).toBe(0)
     expect(reads).toBe(0)

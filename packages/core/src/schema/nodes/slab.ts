@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { MaterialSchema } from '../material'
 import { SurfaceHoleMetadata } from './surface-hole-metadata'
 import { ZoneFloorScript } from './zone'
@@ -14,7 +19,7 @@ export const MIN_SLAB_THICKNESS = 0.02
 export const MIN_GROUND_FLOOR_THICKNESS = 0.01
 export const DEFAULT_SLAB_ELEVATION = 0.05
 
-export const SlabNode = BaseNode.extend({
+export const LegacySlabNode = BaseNode.extend({
   id: objectId('slab'),
   type: nodeType('slab'),
   material: MaterialSchema.optional(),
@@ -86,4 +91,11 @@ export const SlabNode = BaseNode.extend({
   `,
 )
 
+export const SlabNode = BaseNode.extend({
+  ...structuralFields('slab'),
+  ...LegacySlabNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacySlabNode.description!)
+export const SlabConstruction = structuralConstruction('slab', SlabNode)
 export type SlabNode = z.infer<typeof SlabNode>

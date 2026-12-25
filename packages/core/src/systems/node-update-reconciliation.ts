@@ -13,7 +13,7 @@ export function registerNodeUpdateReconciliation(store: SceneStore): void {
     for (const { id } of commit.patch.nodeUpdates) {
       const node = tx.get(id)
       if (!node) continue
-      const reconcile = nodeRegistry.get(node.type)?.reconcileUpdate
+      const reconcile = nodeRegistry.forNode(node)?.reconcileUpdate
       if (!reconcile) continue
       for (const update of reconcile(node, document.retainedView().nodes)) {
         tx.updateNode(update.id, update.data)

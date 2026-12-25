@@ -17,11 +17,12 @@ import {
   type WallNode,
   type ZoneNode,
 } from '../schema'
+import { isNativeDoor, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { applySceneChanges } from './apply-changes'
 import { type LevelTargetInput, targetLevel } from './level-target'
 import { polygonArea, type Vec2 } from './plan-geometry'
 import { slabFloorOverlaps } from './room-findings'
-import { levelRole, queryNodes } from './scene-queries'
+import { levelRole, queryNodes, queryWalls } from './scene-queries'
 import type { AgentOperation, SceneNodes } from './types'
 
 type OpeningSpec = Pick<
@@ -107,8 +108,7 @@ export function edgeProjection(a: Vec2, b: Vec2, point: readonly number[]) {
   }
 }
 
-const wallsOn = (nodes: SceneNodes, levelId: string) =>
-  queryNodes<WallNode>(nodes, { type: 'wall', parentId: levelId })
+const wallsOn = (nodes: SceneNodes, levelId: string) => queryWalls(nodes, levelId)
 
 /** The walls of the level that run along the edge a → b, both ends on its line. */
 function wallsAlong(nodes: SceneNodes, levelId: string, a: Vec2, b: Vec2) {
@@ -140,7 +140,7 @@ function wallAt(nodes: SceneNodes, levelId: string, a: Vec2, b: Vec2, point: Vec
 function derivedSurfaces(nodes: SceneNodes, levelId: string, zoneId: string) {
   const children = queryNodes(nodes, { parentId: levelId })
   const slab = children.find(
-    (node) => node.type === 'slab' && node.boundary === 'auto' && node.zoneIds?.includes(zoneId),
+    (node) => isNativeSlab(node) && node.boundary === 'auto' && node.zoneIds?.includes(zoneId),
   )
   const ceiling = children.find(
     (node) => node.type === 'ceiling' && node.boundary === 'auto' && node.zoneId === zoneId,
@@ -277,7 +277,7 @@ export const createRoom: AgentOperation<CreateRoomInput> = (nodes, input, contex
   const reusedWalls = wallIds.filter((id) => id && nodes[id]).length
   // the room and the walls it raised, their mitred bands: what crosses the lot line
   const raised = new Set(
-    roomChanges.create.flatMap((entry) => (entry.node.type === 'wall' ? [entry.node.id] : [])),
+    roomChanges.create.flatMap((entry) => (isNativeWall(entry.node) ? [entry.node.id] : [])),
   )
   const holdsFoundation =
     raised.size > 0 &&
@@ -351,7 +351,7 @@ export const createRoom: AgentOperation<CreateRoomInput> = (nodes, input, contex
       const update = doorIds.flatMap((id) => {
         const door = derived[id]
         const wall = derived[door?.parentId ?? '']
-        if (door?.type !== 'door' || wall?.type !== 'wall') return []
+        if (!isNativeDoor(door) || !isNativeWall(wall)) return []
         const facing = doorFacing(wall)
         return facing.side && facing.side !== door.side
           ? [{ id, data: { ...facing, position: doorPositionForFacing(door, facing.rotation) } }]

@@ -1,7 +1,9 @@
 import {
   type AnyNode,
   isElementNode,
+  isNativeWall,
   levelPlaneWorldY,
+  servesAsRoofLevel,
   verticalLevelIndexes,
 } from '@pascal-app/core'
 import { clipPlainGeometryToBand, type PlainGeometryResult } from '@pascal-app/core/geometry'
@@ -16,16 +18,26 @@ export type SlicePresentation = Pick<
 >
 export type LevelSlice = { levelId: string; band: readonly [number, number] }
 
+/** Whether a level is the roof its storeys' walls rise into, which cuts none of them. */
+export function isRoofOverWalls(nodes: Record<string, AnyNode>, levelId: string): boolean {
+  const level = nodes[levelId]
+  return level?.type === 'level' && servesAsRoofLevel(nodes, level)
+}
+
 /** Bands use assembled world Y; presentation deltas belong to the compiler's storey groups. */
 export function compiledLevelSlices(
   node: AnyNode,
   nodes: Record<string, AnyNode>,
   state: SlicePresentation,
 ): LevelSlice[] {
-  if (!isElementNode(node)) return []
   const member = verticalLevelIndexes(nodes).members.get(node.id)
   if (!member?.crossed.length) return []
-  const levels = [member.baseLevel, ...member.crossed]
+  // A gable is the wall's own top: it stays with its storey while the roof is put away.
+  const crossed = isNativeWall(node)
+    ? member.crossed.filter((id) => !isRoofOverWalls(nodes, id))
+    : member.crossed
+  if (!crossed.length) return []
+  const levels = [member.baseLevel, ...crossed]
   const selected = state.selection.levelId ? nodes[state.selection.levelId] : undefined
   const assembled =
     state.levelMode !== 'exploded' &&
@@ -45,9 +57,11 @@ export function compiledLevelSlices(
       return visible && !shadowOnly
     })
   if (assembled) return []
-  const base = levelPlaneWorldY(nodes, member.baseLevel)!
-  const bottom = base + node.position[1],
-    top = base + node.top!.value!
+  const building = member.buildingId ? nodes[member.buildingId] : undefined
+  const origin = building?.type === 'building' ? building.position[1] : 0
+  // The extreme bands own the entire skirt and the miter beyond a sloped end.
+  const bottom = node.type === 'wall' ? -Number.MAX_VALUE : origin + member.baseY,
+    top = node.type === 'wall' ? Number.MAX_VALUE : origin + member.topY
   return levels.map((levelId, index) => ({
     levelId,
     band: [

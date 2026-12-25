@@ -59,10 +59,46 @@ export function shareEqual<T>(previous: T, next: T): T {
 
 export function freeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value) && !ArrayBuffer.isView(value)) {
+    // A proxy over terrain samples still inherits Int16Array, but lacks the
+    // internal slots checked by ArrayBuffer.isView. Its indices cannot freeze.
+    if (value instanceof Int16Array) return value
     Object.freeze(value)
     for (const child of Object.values(value)) freeze(child)
   }
   return value
+}
+/** Point tuples are common independent writes. Own them without serializing
+ * the enclosing patch. General graphs keep structured clone semantics. */
+export function ownFields(value: Partial<AnyNode>): Record<string, unknown> {
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+  if (keys.length && keys.length <= 4) {
+    const points: Record<string, unknown> = {}
+    for (const key of keys) {
+      const point = record[key]
+      if (key === '__proto__') return own(value) as Record<string, unknown>
+      if (
+        point == null ||
+        typeof point === 'number' ||
+        typeof point === 'string' ||
+        typeof point === 'boolean'
+      ) {
+        points[key] = point
+        continue
+      }
+      if (
+        !Array.isArray(point) ||
+        point.length !== 2 ||
+        typeof point[0] !== 'number' ||
+        typeof point[1] !== 'number' ||
+        Object.keys(point).length !== 2
+      )
+        return own(value) as Record<string, unknown>
+      points[key] = Object.freeze([point[0], point[1]])
+    }
+    return points
+  }
+  return own(value) as Record<string, unknown>
 }
 export function own<T>(value: T): T {
   try {
@@ -94,7 +130,10 @@ export function nodeFields(before: AnyNode, after: AnyNode): SceneNodePatch {
   const removeFields: string[] = []
   const a = before as Record<string, unknown>
   const b = after as Record<string, unknown>
-  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+  // Most edits retain all but a few owned fields by reference.
+  for (const key of Object.keys(a)) if (!Object.hasOwn(b, key)) removeFields.push(key)
+  for (const key of Object.keys(b)) {
+    if (Object.is(a[key], b[key]) && Object.hasOwn(a, key)) continue
     if (
       key === 'placements' &&
       Array.isArray((a[key] as PlacementTable | undefined)?.rows) &&
@@ -132,8 +171,7 @@ export function nodeFields(before: AnyNode, after: AnyNode): SceneNodePatch {
       }
       if (beforeTable.rows.length !== afterTable.rows.length)
         data['placements.rows.length'] = afterTable.rows.length
-    } else if (!Object.hasOwn(b, key)) removeFields.push(key)
-    else if (
+    } else if (
       !Object.hasOwn(a, key) ||
       !equal(readSceneNodeField(a, key), readSceneNodeField(b, key))
     )
@@ -153,6 +191,13 @@ export function updateFields(
   remove: readonly string[],
 ): AnyNode {
   const { 'source.images': images, ...fields } = data
+  for (const key in fields) {
+    if (fields[key] !== undefined) continue
+    delete fields[key]
+    remove = [...remove, key]
+  }
+  if (Object.hasOwn(data, 'source.images') && images === undefined)
+    remove = [...remove, 'source.images']
   let result = writeSceneNodeFields(
     node as Record<string, unknown>,
     fields,

@@ -20,7 +20,7 @@ test('sizes and counter-rotates the HUD from the props it is given', () => {
   )
 
   expect(markup).toContain('transform="translate(1 2) rotate(-30)"')
-  expect(markup).toMatch(/<foreignObject[^>]*width="4.72"/)
+  expect(markup).toMatch(/<foreignObject[^>]*width="7.2"/)
   expect(markup).toContain('scale(0.02)')
 })
 

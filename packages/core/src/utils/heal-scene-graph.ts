@@ -1,3 +1,4 @@
+import { copyRecord, finishSteps } from '../ingress/steps'
 // Repairs scene-graph corruption that pre-dates the source fixes, so existing
 // saved scenes still load. Known kinds of damage:
 //
@@ -22,13 +23,19 @@
 // All are also prevented at the source now; this is the load-time safety net
 // for already-saved scenes.
 
+import { constructionBranch, type NodeSchema } from '../schema/construction'
 import { AnyNode, nodeKindsOf } from '../schema/types'
-import { healScenePlanCoordinates } from './heal-plan-coordinates'
+import { healScenePlanCoordinatesSteps } from './heal-plan-coordinates'
 
 const ZERO_LENGTH_EPS = 1e-6
-const hostKinds = new Set<string>(
-  AnyNode.options.filter((schema) => 'children' in schema.shape).flatMap(nodeKindsOf),
+const schemas = new Map<string, NodeSchema>(
+  AnyNode.options.flatMap((schema) => nodeKindsOf(schema).map((kind) => [kind, schema] as const)),
 )
+function acceptsChildren(parent: { type?: string; children?: unknown }) {
+  if (Array.isArray(parent.children)) return true
+  const schema = schemas.get(parent.type ?? '')
+  return schema && 'children' in constructionBranch(schema, parent).shape
+}
 
 export interface HealSceneResult {
   /** Ids of zero-length walls that were dropped. */
@@ -69,14 +76,20 @@ function isWallLike(node: unknown): node is { start: [number, number]; end: [num
  * Nodes that need no repair are passed through by reference.
  */
 export function healSceneNodes(input: Record<string, unknown>): HealSceneResult {
+  return finishSteps(healSceneNodesSteps(input))
+}
+export function* healSceneNodesSteps(input: Record<string, unknown>) {
   const droppedWallIds: string[] = []
-  const repairedChildLinkNodeIds: string[] = []
   let repairedCoordinates = 0
 
   // Pass 1: drop childless zero-length walls. (Only childless ones — a wall
   // carrying a door/window must keep its hosts, degenerate or not.)
   const kept: Record<string, unknown> = {}
-  for (const [id, node] of Object.entries(healScenePlanCoordinates(input))) {
+  const coordinates = yield* healScenePlanCoordinatesSteps(input)
+  for (const id in coordinates) {
+    yield
+    if (!Object.hasOwn(coordinates, id)) continue
+    const node = coordinates[id]!
     if (node !== input[id]) repairedCoordinates += 1
     if (isWallLike(node)) {
       const children = (node as { children?: unknown }).children
@@ -101,11 +114,14 @@ export function healSceneNodes(input: Record<string, unknown>): HealSceneResult 
   // Legacy sites embedded full child objects; keep those for migrateNodes to
   // flatten after healing instead of disconnecting the entire building.
   const cleanedNodes: Record<string, unknown> = {}
-  for (const [id, node] of Object.entries(kept)) {
+  for (const id in kept) {
+    yield
+    if (!Object.hasOwn(kept, id)) continue
+    const node = kept[id]!
     const children = (node as { children?: unknown })?.children
     if (Array.isArray(children)) {
       const seen = new Set<string>()
-      const cleaned = children.filter((child) => {
+      const keep = (child: unknown) => {
         const embeddedSiteChildId =
           (node as { type?: unknown }).type === 'site' &&
           child &&
@@ -136,7 +152,12 @@ export function healSceneNodes(input: Record<string, unknown>): HealSceneResult 
           return false
         }
         return true
-      })
+      }
+      const cleaned = []
+      for (const child of children) {
+        yield
+        if (keep(child)) cleaned.push(child)
+      }
       if (cleaned.length !== children.length) {
         cleanedNodes[id] = { ...(node as Record<string, unknown>), children: cleaned }
         continue
@@ -146,10 +167,10 @@ export function healSceneNodes(input: Record<string, unknown>): HealSceneResult 
   }
 
   // Pass 3: repair null parent links (`repairClaimedParentLinks`), then the hosts' reverse links.
-  const { nodes: parented, repairedParentLinkNodeIds } = repairClaimedParentLinks(cleanedNodes)
-  const { nodes, repairedChildLinkNodeIds: relinked } = repairHostChildLinks(parented)
-  for (const id of relinked)
-    if (!repairedChildLinkNodeIds.includes(id)) repairedChildLinkNodeIds.push(id)
+  const { nodes: parented, repairedParentLinkNodeIds } =
+    yield* repairClaimedParentLinksSteps(cleanedNodes)
+  const { nodes, repairedChildLinkNodeIds: relinked } = yield* repairHostChildLinksSteps(parented)
+  const repairedChildLinkNodeIds = relinked
 
   return {
     nodes,
@@ -174,35 +195,48 @@ export function repairHostChildLinks(input: Record<string, unknown>): {
   nodes: Record<string, unknown>
   repairedChildLinkNodeIds: string[]
 } {
-  const nodes = { ...input }
-  const repairedChildLinkNodeIds: string[] = []
-  for (const [id, node] of Object.entries(nodes)) {
-    const level = node as { type?: unknown; children?: unknown } | null
-    if (level?.type !== 'level' || Array.isArray(level.children)) continue
-    nodes[id] = {
-      ...level,
-      children: Object.entries(nodes)
-        .filter(([, child]) => (child as { parentId?: unknown })?.parentId === id)
-        .map(([childId]) => childId),
+  return finishSteps(repairHostChildLinksSteps(input))
+}
+
+function* repairHostChildLinksSteps(input: Record<string, unknown>) {
+  const nodes = yield* copyRecord(input)
+  const missing = new Map<string, string[]>()
+  const listed = new Map<string, Set<string>>()
+  const repaired = new Set<string>()
+  for (const id in nodes) {
+    yield
+    const node = nodes[id] as { type?: string; children?: unknown } | null
+    if (node?.type === 'level' && !Array.isArray(node.children)) {
+      repaired.add(id)
+      missing.set(id, [])
+    } else if (Array.isArray(node?.children)) {
+      const ids = new Set<string>()
+      for (const child of node.children) {
+        yield
+        ids.add(typeof child === 'string' ? child : child?.id)
+      }
+      listed.set(id, ids)
     }
-    repairedChildLinkNodeIds.push(id)
   }
-  for (const [id, node] of Object.entries(nodes).sort(([a], [b]) => a.localeCompare(b))) {
-    const parentId = (node as { parentId?: unknown })?.parentId
-    if (typeof parentId !== 'string' || parentId === id) continue
+  for (const id in nodes) {
+    yield
+    const parentId = (nodes[id] as { parentId?: unknown })?.parentId
+    if (typeof parentId !== 'string' || parentId === id || listed.get(parentId)?.has(id)) continue
     const parent = nodes[parentId] as { type?: string; children?: unknown } | undefined
-    if (!parent || !(hostKinds.has(parent.type ?? '') || Array.isArray(parent.children))) continue
-    const children = Array.isArray(parent.children) ? parent.children : []
-    if (
-      children.some(
-        (child) => child === id || (child && typeof child === 'object' && child.id === id),
-      )
-    )
-      continue
-    nodes[parentId] = { ...parent, children: [...children, id] }
-    if (!repairedChildLinkNodeIds.includes(parentId)) repairedChildLinkNodeIds.push(parentId)
+    if (!parent || !acceptsChildren(parent)) continue
+    const ids = missing.get(parentId) ?? []
+    ids.push(id)
+    missing.set(parentId, ids)
   }
-  return { nodes, repairedChildLinkNodeIds }
+  for (const [id, ids] of missing) {
+    yield
+    const parent = nodes[id] as { children?: unknown[] }
+    // Levels saved without an order use scene order. Only otherwise missing links sort by id.
+    if (!repaired.has(id)) ids.sort((a, b) => a.localeCompare(b))
+    nodes[id] = { ...parent, children: (parent.children ?? []).concat(ids) }
+    repaired.add(id)
+  }
+  return { nodes, repairedChildLinkNodeIds: [...repaired] }
 }
 
 /**
@@ -217,12 +251,19 @@ export function repairClaimedParentLinks(input: Record<string, unknown>): {
   nodes: Record<string, unknown>
   repairedParentLinkNodeIds: string[]
 } {
-  const nodes = { ...input }
+  return finishSteps(repairClaimedParentLinksSteps(input))
+}
+export function* repairClaimedParentLinksSteps(input: Record<string, unknown>) {
+  const nodes = yield* copyRecord(input)
   const claimantsByChildId = new Map<string, string[]>()
-  for (const [id, node] of Object.entries(nodes)) {
+  for (const id in nodes) {
+    yield
+    if (!Object.hasOwn(nodes, id)) continue
+    const node = nodes[id]!
     const children = (node as { children?: unknown })?.children
     if (!Array.isArray(children)) continue
     for (const child of children) {
+      yield
       const childId =
         typeof child === 'string'
           ? child
@@ -237,7 +278,10 @@ export function repairClaimedParentLinks(input: Record<string, unknown>): {
   }
 
   const repairedParentLinkNodeIds: string[] = []
-  for (const [id, node] of Object.entries(nodes)) {
+  for (const id in nodes) {
+    yield
+    if (!Object.hasOwn(nodes, id)) continue
+    const node = nodes[id]!
     if (!node || typeof node !== 'object') continue
     if ((node as { parentId?: unknown }).parentId != null) continue
     const claimants = claimantsByChildId.get(id)

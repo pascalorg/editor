@@ -4,17 +4,11 @@ import {
   bboxCornerAnchors,
   collectAlignmentAnchors,
   resolveAlignment,
+  TUNING,
 } from '@pascal-app/core'
 
 /** XZ axis-aligned bounds (level-local meters). */
 export type Aabb2D = { minX: number; minZ: number; maxX: number; maxZ: number }
-
-/**
- * Figma-style alignment-snap threshold (meters), matching the generic
- * `MoveRegistryNodeTool` and the 2D overlay — 8 cm gives a magnetic pull
- * without fighting grid snap.
- */
-export const GHOST_ALIGNMENT_THRESHOLD_M = 0.08
 
 /**
  * Alignment anchors of every OTHER node on the level — gathered once at
@@ -43,7 +37,7 @@ export function resolveGhostAlignment(
   const result = resolveAlignment({
     moving,
     candidates,
-    threshold: GHOST_ALIGNMENT_THRESHOLD_M,
+    threshold: TUNING.line.align,
   })
   return { dx: result.snap?.dx ?? 0, dz: result.snap?.dz ?? 0, guides: result.guides }
 }

@@ -1,4 +1,5 @@
 import { parseMaterialRef, toSceneMaterialRef } from '../material-library'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { getEffectiveWallSurfaceMaterial, type WallSurfaceSide } from '../schema/nodes/wall'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import { loadMigration } from './load-migration'
@@ -140,7 +141,7 @@ function migrateStructuralMaterialSlotsOnView(sourceNodes: Record<string, unknow
     const next =
       node.type === 'wall'
         ? migrateWallSurfaceMaterials(node, materials)
-        : node.type === 'slab' || node.type === 'ceiling'
+        : isNativeSlab(node) || node.type === 'ceiling'
           ? migrateSingleMaterialSlots(node, ['surface'], materials)
           : node
     if (next === node) continue

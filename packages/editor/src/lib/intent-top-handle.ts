@@ -222,6 +222,17 @@ export function resolveIntentTopDragStep({
   }
 }
 
+/** The fields a top-handle drag stores: the height, and the datum it was let go on or left. */
+export function intentTopDragFields(
+  initialNode: AnyNode,
+  patch: Partial<AnyNode>,
+  snap: TopBindingSnapResult | null,
+): Partial<AnyNode> {
+  const { top: _previewTop, ...authored } = patch as Partial<AnyNode> & { top?: unknown }
+  if (!snap && getNodeTopBinding(initialNode) === undefined) return authored as Partial<AnyNode>
+  return { ...authored, top: snap?.top } as Partial<AnyNode>
+}
+
 /**
  * Commits a top-handle drag for any `intent.top` node with zero dialogs:
  * - Snapped to a vertical datum -> writes authored `top` (and height patch) in one step.
@@ -243,33 +254,14 @@ export function commitIntentTopDrag({
   sceneApi: SceneApi
   baseCommit?: (patch: Partial<AnyNode>) => void
 }): void {
-  const hadTop = getNodeTopBinding(initialNode) !== undefined
-  const { top: _previewTop, ...authoredPatch } = patch as Partial<AnyNode> & { top?: unknown }
-
-  if (snap) {
-    if (baseCommit) {
-      baseCommit(authoredPatch as Partial<AnyNode>)
-      sceneApi.update(overrideId, { top: snap.top } as Partial<AnyNode>)
-    } else {
-      sceneApi.update(overrideId, { ...authoredPatch, top: snap.top } as Partial<AnyNode>)
-    }
+  const data = intentTopDragFields(initialNode, patch, snap) as Partial<AnyNode> & { top?: unknown }
+  if (!baseCommit) {
+    sceneApi.update(overrideId, data)
     return
   }
-
-  if (hadTop) {
-    if (baseCommit) {
-      // Remove `top` first so the intent settler does not overwrite the new height parameter.
-      sceneApi.update(overrideId, { top: undefined } as Partial<AnyNode>)
-      baseCommit(authoredPatch as Partial<AnyNode>)
-    } else {
-      sceneApi.update(overrideId, { ...authoredPatch, top: undefined } as Partial<AnyNode>)
-    }
-    return
-  }
-
-  if (baseCommit) {
-    baseCommit(authoredPatch as Partial<AnyNode>)
-  } else {
-    sceneApi.update(overrideId, authoredPatch as Partial<AnyNode>)
-  }
+  const { top, ...height } = data
+  // Remove `top` first so the intent settler does not overwrite the new height parameter.
+  if ('top' in data && !snap) sceneApi.update(overrideId, { top } as Partial<AnyNode>)
+  baseCommit(height as Partial<AnyNode>)
+  if (snap) sceneApi.update(overrideId, { top } as Partial<AnyNode>)
 }

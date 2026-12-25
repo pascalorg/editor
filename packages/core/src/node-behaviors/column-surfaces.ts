@@ -1,8 +1,7 @@
 import { frame } from '../procedural-items/spatial'
 import type { SurfaceHost } from '../registry/surface-host'
-import type { AnyNode } from '../schema/types'
 
-export const columnSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'column' }>> = {
+export const columnSurfaceHost: SurfaceHost<import('../schema/nodes/column').ColumnNode> = {
   features: (node, get) => {
     return ['top']
   },

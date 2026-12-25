@@ -40,7 +40,9 @@ import { markToolCancelConsumed } from '../../hooks/use-keyboard'
 import { getRoomSelectionIndex } from '../../hooks/use-selected-room'
 import { EDITOR_LAYER } from '../../lib/constants'
 import { getFloatingMenuScale } from '../../lib/floating-menu-scale'
+import { roomPlateId } from '../../lib/floor-footprints'
 import { clientToPlan } from '../../lib/floorplan/plan-coords'
+import { type HeldPress, holdPress } from '../../lib/held-press'
 import { addMezzanineStairs } from '../../lib/mezzanine-stairs'
 import {
   cancelRoomDivide,
@@ -72,6 +74,7 @@ import {
 import { ActionMenuButton } from './action-menu-button'
 import { getMenuYOffset } from './floating-action-menu'
 import { NodeActionMenu } from './node-action-menu'
+import { QuickActionRow } from './quick-action-row'
 import { RoomFloorHighlight3D } from './room-floor-highlight'
 import { RoomHandleDragPreview3D, RoomHandles3D } from './room-handles'
 import { RoomFloorHeightStepper, useRoomControls } from './room-handles-2d'
@@ -148,6 +151,7 @@ export function RoomActionMenu({ room }: { room: RoomSelectionRecord }) {
   // A mezzanine moves, turns and copies inside its host (core refuses what
   // leaves it); it has no walls to divide, and it gets its own stairs.
   const mezzanine = !!room.mezzanine
+  const plateId = useScene((s) => roomPlateId(s.nodes, { levelId, zoneId }))
   const addStairs = (event: MouseEvent) => {
     event.stopPropagation()
     const result = addMezzanineStairs(zoneId)
@@ -193,6 +197,8 @@ export function RoomActionMenu({ room }: { room: RoomSelectionRecord }) {
           </ActionMenuButton>
         )}
       </NodeActionMenu>
+      {/* Its own floor is picked as the room: what cuts that floor is here. */}
+      <QuickActionRow nodeId={plateId} />
       {notice && (
         <div
           className="pointer-events-none whitespace-nowrap rounded-full border border-destructive/40 bg-background/95 px-3 py-1 text-destructive text-xs shadow-md backdrop-blur-md"
@@ -354,7 +360,7 @@ export function bindDividePointer(
   resolve: (event: PointerEvent) => DividePointerTarget | null,
   keyboard: EventTarget = window,
 ) {
-  let pressed: number | null = null
+  let held: HeldPress | null = null
   // Pointer moves are coalesced to one preview per animation frame; a press
   // drops the pending move and previews its own position at once.
   let frame = 0
@@ -385,29 +391,27 @@ export function bindDividePointer(
     event.preventDefault()
     event.stopPropagation()
     previewRoomDivide(target.point, target.boundaryId)
-    pressed = event.pointerId
-  }
-  const up = (event: PointerEvent) => {
-    if (pressed !== event.pointerId) return
-    pressed = null
-    dropPending()
-    event.preventDefault()
-    event.stopPropagation()
-    useViewer.getState().setInputDragging(true)
-    clickRoomDivide()
-    setTimeout(() => useViewer.getState().setInputDragging(false), 0)
+    held?.end()
+    // Each press puts one point; one that is lost puts none.
+    held = holdPress({
+      press: event,
+      onRelease: () => {
+        dropPending()
+        clickRoomDivide()
+      },
+      onCancel: dropPending,
+    })
   }
   const onMove = (event: Event) => move(event as PointerEvent)
   const onDown = (event: Event) => down(event as PointerEvent)
   surface.addEventListener('pointermove', onMove, true)
   surface.addEventListener('pointerdown', onDown, true)
-  keyboard.addEventListener('pointerup', up as EventListener, true)
   const releaseKeyboard = acquireDivideKeyboard(keyboard)
   return () => {
+    held?.cancel('unmount')
     dropPending()
     surface.removeEventListener('pointermove', onMove, true)
     surface.removeEventListener('pointerdown', onDown, true)
-    keyboard.removeEventListener('pointerup', up as EventListener, true)
     releaseKeyboard()
   }
 }

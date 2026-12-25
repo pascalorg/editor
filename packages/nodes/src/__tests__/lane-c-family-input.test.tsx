@@ -2,11 +2,15 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
   BuildingNode,
   emitter,
+  GutterNode,
   LevelNode,
   nodeRegistry,
+  RoofNode,
+  RoofSegmentNode,
   registerNode,
   SiteNode,
   sceneRegistry,
+  useLiveNodeOverrides,
   useScene,
   WallNode,
 } from '@pascal-app/core'
@@ -15,6 +19,7 @@ import {
   DrawingFamilyTool,
   PlacementFamilyTool,
   sceneLayout,
+  useDrawingFamilyPreview,
   useEditor,
   useInteractionScope,
   useKeyboard,
@@ -28,15 +33,21 @@ import { beamDefinition } from '../beam/definition'
 import { ceilingDefinition } from '../ceiling/definition'
 import { columnDefinition } from '../column/definition'
 import { doorDefinition } from '../door/definition'
+import { downspoutDefinition } from '../downspout/definition'
+import { beginFenceFeaturePlacement } from '../fence/features'
 import { fenceGateDefinition, fenceOpeningDefinition } from '../fence-feature/definition'
+import { gutterDefinition } from '../gutter/definition'
 import { hedgeDefinition } from '../hedge/definition'
 import { linesetDefinition } from '../lineset/definition'
 import { liquidLineDefinition } from '../liquid-line/definition'
 import { plantingDefinition } from '../planting/definition'
 import { proceduralItemDefinition } from '../procedural-item/definition'
+import { roofDefinition } from '../roof/definition'
+import { roofSegmentDefinition } from '../roof-segment/definition'
 import { slabDefinition } from '../slab/definition'
 import { structuralGridDefinition } from '../structural-grid/definition'
 import { wallDefinition } from '../wall/definition'
+import { stubHtml } from './harness'
 
 const site = SiteNode.parse({ id: 'site_lane' })
 const building = BuildingNode.parse({ id: 'building_draw', parentId: site.id })
@@ -50,6 +61,7 @@ const drawings = [
   liquidLineDefinition,
 ]
 let restore: () => void
+let html: ReturnType<typeof stubHtml>
 let globals: PropertyDescriptorMap
 let previous: {
   editor: ReturnType<typeof useEditor.getState>
@@ -80,6 +92,7 @@ beforeEach(() => {
   globalThis.document = { body: { style: {} } } as unknown as Document
   globalThis.requestAnimationFrame = () => 0
   globalThis.cancelAnimationFrame = () => {}
+  html = stubHtml()
   restore = nodeRegistry._snapshot()
   nodeRegistry._reset()
   for (const definition of drawings) registerNode(definition)
@@ -110,6 +123,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  html.mockRestore()
   restore()
   useEditor.setState(previous.editor)
   useViewer.setState(previous.viewer)
@@ -306,6 +320,91 @@ for (const view of ['2d', '3d'] as const) {
   }
 }
 
+for (const view of ['2d', '3d'] as const)
+  test(`${view} a gate armed from its fence takes the picked options and says why it does not fit`, async () => {
+    const { FenceNode } = await import('@pascal-app/core')
+    const host = FenceNode.parse({
+      id: 'fence_host',
+      parentId: level.id,
+      start: [0, 0],
+      end: [10, 0],
+    })
+    useScene.getState().createNode(host, level.id)
+    useEditor.setState({
+      gridSnapStep: 0,
+      isFloorplanHovered: view === '2d',
+      viewLayouts: { edit: sceneLayout(view) },
+      continuationByContext: { ...previous.editor.continuationByContext, point: 'once' },
+    })
+    const arm = (kind: 'gate' | 'opening') => act(async () => beginFenceFeaturePlacement(kind))
+    const pick = (id: string, value: string) =>
+      act(async () =>
+        nodeRegistry
+          .get('fence-gate')!
+          .toolOptions!.find((option) => option.id === id)!
+          .set(value),
+      )
+    await arm('gate')
+    const renderer = await create(
+      <>
+        <Keyboard />
+        <PlacementFamilyTool />
+      </>,
+    )
+    try {
+      await pick('width', '2')
+      await pick('leafType', 'double')
+      await pick('style', 'privacy')
+      await move(3, 0.1)
+      await click(3, 0.1)
+      const gate = useScene.document.byKind('fence-gate')[0]!
+      expect(gate).toMatchObject({
+        parentId: host.id,
+        width: 2,
+        leafType: 'double',
+        style: 'privacy',
+        matchFenceStyle: false,
+      })
+      expect(gate.center).toBeCloseTo(3)
+      // The next one starts from what was picked, and does not go over the first.
+      await arm('gate')
+      await move(4, 0.1)
+      expect(usePlacementPreview.getState()).toMatchObject({
+        valid: false,
+        reason: 'That spot overlaps another gate or passage. Choose a clear section.',
+        node: { width: 2 },
+      })
+      await click(4, 0.1)
+      await move(9.5, 0.1)
+      expect(usePlacementPreview.getState().reason).toBe(
+        'Move farther from the fence end or reduce the opening width.',
+      )
+      // Alt lets it over another one, as for a door, but not past the end of its fence.
+      const alt = { altKey: true }
+      await move(9.5, 0.1, alt)
+      expect(usePlacementPreview.getState()).toMatchObject({
+        valid: false,
+        reason: 'Move farther from the fence end or reduce the opening width.',
+      })
+      await click(9.5, 0.1, alt)
+      await move(4, 0.1, alt)
+      expect(usePlacementPreview.getState().valid).toBe(true)
+      expect(useScene.document.byKind('fence-gate')).toHaveLength(1)
+      await arm('opening')
+      await move(9.8, 0.1, alt)
+      expect(usePlacementPreview.getState().valid).toBe(false)
+      await move(7, 0.1)
+      await click(7, 0.1)
+      expect(useScene.document.byKind('fence-opening')[0]).toMatchObject({
+        parentId: host.id,
+        width: 1.1,
+      })
+    } finally {
+      await renderer.unmount()
+      useEditor.getState().setToolDefaults('fence-gate', null)
+    }
+  })
+
 for (const view of ['2d', '3d'] as const) {
   for (const mounting of ['wall-side', 'ceiling'] as const) {
     test(`${view} procedural ${mounting} rehosts through the family with no preview writes`, async () => {
@@ -461,7 +560,7 @@ for (const view of ['2d', '3d'] as const) {
       const renderer = await mount(view)
       try {
         await click(2.16, 0.02)
-        expect(usePlacementPreview.getState().node).toMatchObject({ path: [[2.13, 0, 0]] })
+        expect(useDrawingFamilyPreview.getState().preview?.points).toEqual([[2.13, 0, 0]])
         await key('v')
         await click(2.13, 0, { worldY: 2 })
         await key('Enter')
@@ -556,6 +655,25 @@ test('every migrated kind exposes a move grip and door Shift-radius edits just o
     radius.apply(node as never, 0.3, {} as never, { shiftKey: false, altKey: false }),
   ).toMatchObject({ openingRadiusMode: 'all', cornerRadius: 0.3 })
 })
+
+for (const definition of drawings) {
+  test(`3d ${definition.kind} marks where its first point goes, under the pointer`, async () => {
+    useEditor.setState({ tool: definition.kind })
+    const renderer = await mount('3d')
+    const marks = () =>
+      renderer.scene
+        .findAll((node) => node.type === 'Group')
+        .map((node) => node.instance.position)
+        .filter((at) => at.x === 2 && at.z === 1)
+    try {
+      expect(marks()).toHaveLength(0)
+      await move(2, 1)
+      expect(marks()).not.toHaveLength(0)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+}
 
 for (const view of ['2d', '3d'] as const) {
   for (const definition of drawings) {
@@ -753,8 +871,9 @@ test('ceiling Add hole starts an empty drawing gesture without a document write'
   const { act: domAct } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { CeilingNode } = await import('@pascal-app/core')
-  const { startCeilingEdit, endCeilingEdit } = await import('@pascal-app/editor')
-  const { CeilingPanel } = await import('../ceiling/panel')
+  const { ParametricInspector } = await import(
+    '../../../editor/src/components/ui/panels/parametric-inspector'
+  )
   const dom = new Window({ url: 'http://localhost:3002' })
   const replaced = {
     window: dom,
@@ -783,8 +902,8 @@ test('ceiling Add hole starts an empty drawing gesture without a document write'
       ],
     })
     useScene.getState().createNode(ceiling, level.id)
-    startCeilingEdit(ceiling.id)
-    await domAct(async () => root.render(<CeilingPanel />))
+    useViewer.getState().setSelection({ selectedIds: [ceiling.id] })
+    await domAct(async () => root.render(<ParametricInspector />))
     const expand = container.querySelector<HTMLElement>('[aria-label="Expand panel"]')
     if (expand) await domAct(async () => expand.click())
     const before = useScene.getState().nodes
@@ -802,8 +921,88 @@ test('ceiling Add hole starts an empty drawing gesture without a document write'
     expect(useScene.getState().nodes).toBe(before)
   } finally {
     await domAct(async () => root.unmount())
-    endCeilingEdit()
     Object.assign(globalThis, saved)
     await dom.happyDOM.close()
+  }
+})
+
+/** A roof with a gutter that runs a metre past its edge, and the downspout tool in hand. */
+async function drainage() {
+  registerNode(roofDefinition)
+  registerNode(roofSegmentDefinition)
+  registerNode(gutterDefinition)
+  registerNode(downspoutDefinition)
+  const roof = RoofNode.parse({ id: 'roof_drained', parentId: level.id })
+  const segment = RoofSegmentNode.parse({
+    id: 'rseg_drained',
+    parentId: roof.id,
+    width: 8,
+    depth: 6,
+    wallHeight: 3,
+  })
+  const gutter = GutterNode.parse({
+    id: 'gutter_drained',
+    parentId: segment.id,
+    position: [3, 3, 3.3],
+    length: 4,
+  })
+  useScene
+    .getState()
+    .createNodes([roof, segment, gutter].map((node) => ({ node, parentId: node.parentId! })))
+  useScene.temporal.getState().clear()
+  useEditor.setState({ tool: 'downspout' })
+  const renderer = await create(<PlacementFamilyTool />)
+  const hover = (kind: 'node:move' | 'node:click', x: number) =>
+    act(async () => {
+      emitter.emit(kind, {
+        node: gutter,
+        position: [x, 3, 3.35],
+        localPosition: [x, 3, 3.35],
+        nativeEvent: { nativeEvent: { altKey: true } },
+        stopPropagation() {},
+      } as never)
+    })
+  return { renderer, gutter, hover }
+}
+const outlets = () => (useScene.document.get('gutter_drained') as GutterNode).outlets
+const shownOutlets = () =>
+  (useLiveNodeOverrides.getState().get('gutter_drained') as Partial<GutterNode> | undefined)
+    ?.outlets
+
+for (const [how, leave] of [
+  ['the window', () => void window.dispatchEvent(new Event('blur'))],
+  ['the canvas', () => void emitter.emit('grid:leave', undefined as never)],
+] as const)
+  test(`a pointer that leaves ${how} takes the outlet it was showing with it`, async () => {
+    const { renderer, hover } = await drainage()
+    try {
+      await hover('node:move', 4.8)
+      expect(shownOutlets()).toMatchObject([{ offset: expect.closeTo(1.8) }])
+      await act(async () => leave())
+      expect(shownOutlets()).toBeUndefined()
+      expect(usePlacementPreview.getState().node).toBeNull()
+      // A key pressed meanwhile brings nothing back.
+      await key('Alt')
+      expect(shownOutlets()).toBeUndefined()
+      await hover('node:move', 2)
+      await hover('node:click', 2)
+      expect(outlets()).toMatchObject([{ offset: expect.closeTo(-1) }])
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+test('in plan a downspout goes on the gutter past the roof it hangs from', async () => {
+  const { renderer } = await drainage()
+  useEditor.setState({ isFloorplanHovered: true })
+  try {
+    // The roof ends at x 4; its gutter at x 5.
+    await move(4.8, 3.35, { altKey: true })
+    expect(usePlacementPreview.getState()).toMatchObject({ valid: true })
+    await click(4.8, 3.35, { altKey: true })
+    expect(outlets()).toMatchObject([{ offset: expect.closeTo(1.8) }])
+  } finally {
+    await renderer.unmount()
   }
 })

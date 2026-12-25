@@ -25,6 +25,22 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
       !node.roofSegmentId &&
       !node.blockFaceId &&
       !node.children.length,
+    // The revisioned source URL and corrective transform identify the authored model variant.
+    key: (node, ctx) =>
+      JSON.stringify([
+        node.asset.src,
+        node.asset.offset,
+        node.asset.rotation,
+        node.asset.scale,
+        Object.entries(node.slots ?? {})
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([slot, ref]) => [
+            slot,
+            ref,
+            ref.startsWith('scene:') ? ctx.materials?.[ref.slice(6) as never] : undefined,
+          ]),
+      ]),
+    scale: (node) => node.scale,
     load: async (node, ctx) => (await import('./renderer')).loadCompiledItem(node, ctx),
   },
   extensions: { 'pascal:viewer': { family: 'items' } },

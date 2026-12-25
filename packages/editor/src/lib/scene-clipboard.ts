@@ -1,7 +1,8 @@
 import {
-  AnyNode,
+  type AnyNode,
   type AnyNodeId,
-  ancestorOfKind,
+  assertDerivedNodeWrites,
+  cloneNodesInto,
   collectionIdsOf,
   type ElementTypeNode,
   generateId,
@@ -10,31 +11,43 @@ import {
   getDoorHeadroom,
   isDerivedNode,
   isElementNode,
+  isNativeConstruction,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
   isNodeDuplicable,
   isStoreyContent,
   type LevelNode,
   nodeRegistry,
   type ParsedBuildJson,
-  remapCopiedBindings,
   remapElementReferences,
-  remapMeasurementReferences,
-  remapPortLinks,
   runAsSingleSceneHistoryStep,
   SceneMaterial,
   type SceneMaterialId,
-  type StairNode,
   sceneRoles,
   scriptedSize,
   seatRoofs,
   storeyOf,
   useScene,
+  validateWallOpeningSpans,
   type WallNode,
 } from '@pascal-app/core'
 import { clampDoorToWall, clampWindowToWall } from '@pascal-app/core/building'
+import {
+  familyVersionFields,
+  normalizeStoredFragment,
+  parseStoredNode,
+  type SceneVersionFields,
+} from '@pascal-app/core/scene-migrations'
+import { ANY_NODE_KINDS } from '@pascal-app/core/schema'
 import { useViewer } from '@pascal-app/viewer'
+import useFloorplanMode from '../store/use-floorplan-mode'
+import { type CarriedCopies, carryCopies, writeCopies } from './carried-copies'
+import { putAway } from './in-hand'
 import { referencedSceneMaterialIds, remapSceneMaterialRefs } from './scene-material-refs'
 
-type ClipboardPayload = {
+type ClipboardPayload = SceneVersionFields & {
   copiedAt: number
   materials: SceneMaterial[]
   nodes: AnyNode[]
@@ -44,7 +57,11 @@ type ClipboardPayload = {
 }
 
 export type PasteResult = {
+  /** A geometric refusal cancels the whole paste before materials or nodes are added. */
+  blockedBy?: 'opening-span' | 'floor'
   createdMaterialIds: SceneMaterialId[]
+  /** The copies in hand, when they were asked for to be carried. */
+  carried?: CarriedCopies
   pastedIds: AnyNodeId[]
   /** Scripted nodes left out (with what they host): their artifacts could not come from the project they were copied from. */
   refusedIds: AnyNodeId[]
@@ -109,11 +126,6 @@ export function hasEditorClipboard() {
   return !!clipboardPayload && clipboardPayload.rootIds.length > 0
 }
 
-function extractIdPrefix(id: string) {
-  const underscoreIndex = id.indexOf('_')
-  return underscoreIndex === -1 ? 'node' : id.slice(0, underscoreIndex)
-}
-
 function collectSubtreeIds(
   nodes: Record<AnyNodeId, AnyNode>,
   rootId: AnyNodeId,
@@ -123,6 +135,9 @@ function collectSubtreeIds(
   const node = nodes[rootId]
   if (!node || isDerivedNode(node)) return
   ids.add(rootId)
+  if (isElementNode(node) && node.typeId) collectSubtreeIds(nodes, node.typeId, ids)
+  if ('parts' in node && Array.isArray(node.parts))
+    for (const part of node.parts) if (part.typeId) collectSubtreeIds(nodes, part.typeId, ids)
 
   if ('children' in node && Array.isArray(node.children)) {
     for (const childId of node.children as AnyNodeId[]) {
@@ -160,21 +175,23 @@ function isClipboardRoot(
   if (parent?.type === 'level') return true
   if (
     allowHostedOpening &&
-    (node.type === 'door' || node.type === 'window') &&
-    (parent?.type === 'wall' || parent?.type === 'roof-segment')
+    (isNativeDoor(node) || isNativeWindow(node)) &&
+    (isNativeWall(parent) || parent?.type === 'roof-segment')
   ) {
     return true
   }
-  return parent?.type === 'building' && nodeRegistry.get(node.type)?.floorplanScope === 'building'
+  return parent?.type === 'building' && nodeRegistry.forNode(node)?.floorplanScope === 'building'
 }
 
 function isCopyableRootType(node: AnyNode) {
   if (isDerivedNode(node) || !isNodeDuplicable(node)) return false
-  if (isElementNode(node) || COPYABLE_ROOT_TYPES.has(node.type)) return true
-  const definition = nodeRegistry.get(node.type)
+  if ((isElementNode(node) && !isNativeConstruction(node)) || COPYABLE_ROOT_TYPES.has(node.type))
+    return true
+  const definition = nodeRegistry.forNode(node)
   return !!definition && definition.capabilities?.duplicable !== false
 }
 
+/** A cabinet stands in a run, so cabinets picked out of one are copied as a run of just those. */
 function getPromotedCabinetRunId(
   nodes: Record<AnyNodeId, AnyNode>,
   node: AnyNode,
@@ -188,15 +205,14 @@ function getPromotedCabinetRunId(
   if (!parentId) return null
   if (selectedIds.has(parentId)) return parentId
 
-  const siblingIds = Array.isArray(parent.children) ? (parent.children as AnyNodeId[]) : []
-  const hasOnlySelectedModules =
-    siblingIds.length > 0 &&
-    siblingIds.every((childId) => {
-      const child = nodes[childId]
-      return child?.type === 'cabinet-module' && selectedIds.has(childId)
-    })
+  return parentId
+}
 
-  return hasOnlySelectedModules ? parentId : null
+/** The members copied with a run: all of it when it is selected, else the selected ones. */
+function withoutUnselectedModules(node: AnyNode, selectedIds: Set<AnyNodeId>): AnyNode {
+  if (node.type !== 'cabinet' || selectedIds.has(node.id as AnyNodeId)) return node
+  const children = (node.children as AnyNodeId[]).filter((id) => selectedIds.has(id))
+  return children.length > 0 ? ({ ...node, children } as AnyNode) : node
 }
 
 function getPasteTargetLevel(targetLevelId?: AnyNodeId) {
@@ -209,114 +225,8 @@ function getPasteTargetLevel(targetLevelId?: AnyNodeId) {
   return level?.type === 'level' ? level : null
 }
 
-function getNextLevelId(level: LevelNode, nodes: Record<AnyNodeId, AnyNode>) {
-  const parentId = level.parentId as AnyNodeId | null
-  if (!parentId) return null
-
-  const building = nodes[parentId]
-  if (building?.type !== 'building') return null
-
-  const siblingLevels = building.children
-    .map((childId) => nodes[childId as AnyNodeId])
-    .filter((node): node is LevelNode => node?.type === 'level')
-
-  return (
-    siblingLevels
-      .filter((candidate) => candidate.level > level.level)
-      .sort((a, b) => a.level - b.level)[0]?.id ?? null
-  )
-}
-
-function remapNodeReferences(
-  node: AnyNode,
-  oldId: AnyNodeId,
-  targetLevel: LevelNode,
-  idMap: Map<AnyNodeId, AnyNodeId>,
-  materialIdMap: Map<SceneMaterialId, SceneMaterialId>,
-  rootIds: Set<AnyNodeId>,
-  nodes: Record<AnyNodeId, AnyNode>,
-) {
-  const clone = remapSceneMaterialRefs(JSON.parse(JSON.stringify(node)) as AnyNode, materialIdMap)
-  ;(clone as Record<string, unknown>).id = idMap.get(oldId)
-
-  if (rootIds.has(oldId)) {
-    const buildingId = targetLevel.parentId as AnyNodeId | null
-    clone.parentId =
-      nodeRegistry.get(node.type)?.floorplanScope === 'building' &&
-      buildingId &&
-      nodes[buildingId]?.type === 'building'
-        ? buildingId
-        : targetLevel.id
-    if (clone.type === 'door' || clone.type === 'window') {
-      delete clone.roofSegmentId
-      delete clone.roofFace
-    }
-  } else if (clone.parentId && typeof clone.parentId === 'string') {
-    clone.parentId = idMap.get(clone.parentId as AnyNodeId) ?? clone.parentId
-  }
-
-  if (clone.type === 'zone' && node.parentId !== clone.parentId && clone.floor?.footprint) {
-    const { footprint: _footprint, ...floor } = clone.floor
-    clone.floor = floor
-  }
-
-  if ('children' in clone && Array.isArray(clone.children)) {
-    ;(clone as Record<string, unknown>).children = (clone.children as AnyNodeId[])
-      .map((childId) => idMap.get(childId))
-      .filter((childId): childId is AnyNodeId => !!childId)
-  }
-
-  // A hosted opening resolves its frame from the segment reference as well as its parent.
-  if ('roofSegmentId' in clone && typeof clone.roofSegmentId === 'string') {
-    const segment = idMap.get(clone.roofSegmentId as AnyNodeId)
-    if (segment) clone.roofSegmentId = segment
-  }
-  if (sceneRoles.roof.node(clone) && clone.support && 'roofSegmentId' in clone.support) {
-    const segment = idMap.get(clone.support.roofSegmentId)
-    if (segment) clone.support.roofSegmentId = segment as typeof clone.support.roofSegmentId
-  }
-
-  if ('wallId' in clone && typeof clone.wallId === 'string') {
-    const nextWallId = idMap.get(clone.wallId as AnyNodeId)
-    if (nextWallId) {
-      ;(clone as Record<string, unknown>).wallId = nextWallId
-    } else {
-      delete (clone as Record<string, unknown>).wallId
-    }
-  }
-
-  // A corner window pasted with its partner joins the partner's copy; pasted alone, it is plain.
-  if (clone.type === 'window' && clone.corner) {
-    const partnerId = idMap.get(clone.corner.partnerId as AnyNodeId)
-    if (partnerId) clone.corner = { ...clone.corner, partnerId }
-    else delete clone.corner
-  }
-
-  if (clone.type === 'stair') {
-    const nextLevelId = getNextLevelId(targetLevel, nodes)
-    ;(clone as StairNode).fromLevelId = targetLevel.id
-    ;(clone as StairNode).toLevelId = nextLevelId
-  }
-
-  if (clone.type === 'measurement') {
-    clone.measurement = remapMeasurementReferences(clone.measurement, idMap)
-  }
-
-  const metadata =
-    clone.metadata && typeof clone.metadata === 'object' && !Array.isArray(clone.metadata)
-      ? { ...(clone.metadata as Record<string, unknown>) }
-      : {}
-  delete metadata.isNew
-  delete metadata.isTransient
-  ;(clone as Record<string, unknown>).metadata = metadata
-
-  remapElementReferences(clone, idMap)
-  if (isElementNode(clone)) clone.containedIn = targetLevel.id
-  return AnyNode.parse(remapPortLinks(clone, idMap))
-}
-
-// Types are scene roots, not children of the selected objects. Walk the
-// definition graph once and include only definitions the selection reaches.
+// Types are scene roots, not children of the selected objects. Take only the
+// definitions the selection reaches, each one once.
 function requiredTypes(occurrences: AnyNode[], get: (id: AnyNodeId) => AnyNode | undefined) {
   const pending = new Set<AnyNodeId>()
   for (const n of occurrences) if (isElementNode(n) && n.typeId) pending.add(n.typeId)
@@ -352,20 +262,23 @@ function buildClipboardPayload(ids: AnyNodeId[]): ClipboardPayload | null {
     return null
   }
 
+  const roots = Object.fromEntries(
+    rootIds.map((id) => [id, withoutUnselectedModules(scene.nodes[id]!, selectedIdSet)]),
+  )
+  const source = { ...scene.nodes, ...roots }
   const subtreeIds = new Set<AnyNodeId>()
   for (const rootId of rootIds) {
-    collectSubtreeIds(scene.nodes, rootId, subtreeIds)
+    collectSubtreeIds(source, rootId, subtreeIds)
   }
 
   const copiedNodes = [...subtreeIds]
-    .map((id) => scene.nodes[id])
+    .map((id) => source[id])
     .filter((node): node is AnyNode => !!node)
     .map((node) => JSON.parse(JSON.stringify(node)) as AnyNode)
-  for (const type of requiredTypes(copiedNodes, (id) => scene.nodes[id]))
-    copiedNodes.push(structuredClone(type))
   const materialIds = referencedSceneMaterialIds(copiedNodes)
 
   return {
+    ...familyVersionFields(),
     copiedAt: Date.now(),
     materials: [...materialIds]
       .map((id) => scene.materials[id])
@@ -385,6 +298,9 @@ function serializeClipboardPayload(payload: ClipboardPayload) {
   })
 }
 
+/** Copying a plugin's object takes its plugin's help, so a paste leaves it out and lists it. */
+const isPluginNode = (node: AnyNode) => !ANY_NODE_KINDS.has(node.type)
+
 function parseClipboardPayload(text: string): ClipboardPayload | null {
   try {
     const envelope = JSON.parse(text) as {
@@ -401,7 +317,7 @@ function parseClipboardPayload(text: string): ClipboardPayload | null {
       return null
     }
 
-    const candidate = envelope.payload as {
+    const candidate = envelope.payload as SceneVersionFields & {
       copiedAt?: unknown
       materials?: unknown
       nodes?: unknown
@@ -417,21 +333,29 @@ function parseClipboardPayload(text: string): ClipboardPayload | null {
       return null
     }
 
-    const nodes = candidate.nodes.map((node) => AnyNode.safeParse(node))
-    if (nodes.some((result) => !result.success)) return null
     const materials = Array.isArray(candidate.materials)
-      ? candidate.materials.map((material) => SceneMaterial.safeParse(material))
+      ? candidate.materials.map((material) => SceneMaterial.parse(material))
       : []
-    if (materials.some((result) => !result.success)) return null
+    const fragment = normalizeStoredFragment(
+      candidate.nodes,
+      candidate.rootIds,
+      candidate.familyVersions,
+      Object.fromEntries(materials.map((material) => [material.id, material])),
+    )
+    // Resolve legacy keys in the source graph. The paste then validates every
+    // newly allocated identity before publishing the first create.
+    const byId = new Map(fragment.nodes.map((node) => [node.id, node]))
+    const parsedNodes = fragment.nodes.map(
+      (node) => (parseStoredNode(node, (id) => byId.get(id)) ?? node) as AnyNode,
+    )
 
-    const parsedNodes = nodes.filter((result) => result.success).map((result) => result.data)
-    const nodeIds = new Set<AnyNodeId>(parsedNodes.map((node) => node.id))
     const rootIds = candidate.rootIds as AnyNodeId[]
-    if (rootIds.length === 0 || rootIds.some((id) => !nodeIds.has(id))) return null
-
     return {
+      familyVersions: fragment.familyVersions,
       copiedAt: candidate.copiedAt,
-      materials: materials.filter((result) => result.success).map((result) => result.data),
+      materials: Object.values(fragment.materials ?? {}).map((material) =>
+        SceneMaterial.parse(material),
+      ),
       nodes: parsedNodes,
       projectId: typeof candidate.projectId === 'string' ? candidate.projectId : null,
       rootIds,
@@ -464,6 +388,27 @@ export function copySelectedNodesToEditorClipboard(selectedIds?: AnyNodeId[]) {
   writeSystemClipboard(payload)
 
   return true
+}
+
+/**
+ * What a cut takes out of the scene: the copied roots, or only the copied cabinets where the rest
+ * of their run stays. A root that is or holds a plugin's object stays too: no paste brings it back.
+ */
+export function clipboardSourceIds(): AnyNodeId[] {
+  const { nodes } = useScene.getState()
+  const copied = new Map(clipboardPayload?.nodes.map((node) => [node.id as AnyNodeId, node]))
+  const stays = new Set<AnyNodeId>()
+  for (const node of [...copied.values()].filter(isPluginNode)) {
+    let at: AnyNode | undefined = node
+    for (; at && !stays.has(at.id); at = copied.get(at.parentId as AnyNodeId)) stays.add(at.id)
+  }
+  return (clipboardPayload?.rootIds ?? []).flatMap((id) => {
+    if (stays.has(id)) return []
+    const [root, node] = [copied.get(id), nodes[id]]
+    if (!(root && node && 'children' in root && 'children' in node)) return [id]
+    const taken = root.children as AnyNodeId[]
+    return taken.length < node.children.length ? taken : [id]
+  })
 }
 
 export async function readEditorClipboardFromSystem() {
@@ -500,10 +445,11 @@ export async function readEditorClipboardFromSystem() {
 export function duplicateNodesToLevel(
   ids: AnyNodeId[],
   targetLevelId?: AnyNodeId,
+  carry = false,
 ): PasteResult | null {
   const payload = buildClipboardPayload(ids)
   if (!payload) return null
-  return applyClipboardPayloadToLevel(payload, targetLevelId)
+  return applyClipboardPayloadToLevel(payload, targetLevelId, NONE_REFUSED, carry)
 }
 
 export function pasteEditorClipboardToLevel(targetLevelId?: AnyNodeId): PasteResult | null {
@@ -513,6 +459,7 @@ export function pasteEditorClipboardToLevel(targetLevelId?: AnyNodeId): PasteRes
 
 export async function pasteSystemEditorClipboardToLevel(
   targetLevelId?: AnyNodeId,
+  carry = false,
 ): Promise<PasteResult | null> {
   const projectId = useViewer.getState().projectId
   const store = getArtifactStore()
@@ -527,7 +474,7 @@ export async function pasteSystemEditorClipboardToLevel(
       : await copyArtifactsHere(payload)
   // Navigation can replace the scene while the server copies its artifacts.
   if (projectId !== useViewer.getState().projectId || store !== getArtifactStore()) return null
-  return applyClipboardPayloadToLevel(payload, targetLevel.id, refused)
+  return applyClipboardPayloadToLevel(payload, targetLevel.id, refused, carry)
 }
 
 /**
@@ -538,9 +485,9 @@ function artifactHashes(node: AnyNode): string[] {
   const sources =
     node.type === 'zone'
       ? [node.floor?.script]
-      : node.type === 'slab'
+      : isNativeSlab(node)
         ? [node.surfaceScript]
-        : node.type === 'wall'
+        : isNativeWall(node)
           ? [node.finishScripts?.a, node.finishScripts?.b]
           : ['source' in node ? node.source : undefined]
   return sources.flatMap((source) =>
@@ -645,10 +592,14 @@ function applyClipboardPayloadToLevel(
   copied: ClipboardPayload,
   targetLevelId?: AnyNodeId,
   { ids: refused, reason: refusal }: Refused = NONE_REFUSED,
+  carry = false,
 ): PasteResult | null {
+  if (carry) putAway()
   const aimedLevel = getPasteTargetLevel(targetLevelId)
   if (!aimedLevel) return null
-  const payload = refused.size > 0 ? withoutRefusedSubtrees(copied, refused) : copied
+  const skippedIds = copied.nodes.filter(isPluginNode).map((node) => node.id as AnyNodeId)
+  const leftOut = new Set([...refused, ...skippedIds])
+  const payload = leftOut.size > 0 ? withoutRefusedSubtrees(copied, leftOut) : copied
 
   const scene = useScene.getState()
   // A paste lands on one level. On a roof level, one carrying anything a storey holds (walls,
@@ -661,14 +612,9 @@ function applyClipboardPayloadToLevel(
     ? ((scene.nodes[storeyOf(scene.nodes, aimedLevel.id) as AnyNodeId] as LevelNode | undefined) ??
       aimedLevel)
     : aimedLevel
-  const idMap = new Map<AnyNodeId, AnyNodeId>()
   const materialIdMap = new Map<SceneMaterialId, SceneMaterialId>()
   const materialsToCreate: SceneMaterial[] = []
 
-  for (const node of payload.nodes) {
-    if (sceneRoles.elementType.node(node) || isDerivedNode(node)) continue
-    idMap.set(node.id as AnyNodeId, generateId(extractIdPrefix(node.id)) as AnyNodeId)
-  }
   for (const material of payload.materials) {
     const oldId = material.id as SceneMaterialId
     const existing = scene.materials[oldId]
@@ -688,12 +634,13 @@ function applyClipboardPayloadToLevel(
   // A collision further down an assembly also changes its parent's definition.
   // Resolve those conflicts before remapping the references in the new roots.
   const imported = new Set<AnyNodeId>()
+  const typeIds = new Map<AnyNodeId, AnyNodeId>()
   for (const type of types) {
     const existing = scene.nodes[type.id]
     if (!existing) imported.add(type.id)
     else if (JSON.stringify(existing) !== JSON.stringify(type)) {
       imported.add(type.id)
-      idMap.set(type.id, generateId('element-type'))
+      typeIds.set(type.id, generateId('element-type'))
     }
   }
   for (let changed = true; changed; ) {
@@ -701,58 +648,40 @@ function applyClipboardPayloadToLevel(
     for (const type of types) {
       if (
         imported.has(type.id) ||
-        !type.parts?.some((part) => part.typeId && idMap.has(part.typeId))
+        !type.parts?.some((part) => part.typeId && typeIds.has(part.typeId))
       )
         continue
       imported.add(type.id)
-      idMap.set(type.id, generateId('element-type'))
+      typeIds.set(type.id, generateId('element-type'))
       changed = true
     }
   }
   const roots = types.filter((type) => imported.has(type.id))
   for (const type of roots) {
-    type.id = (idMap.get(type.id) ?? type.id) as ElementTypeNode['id']
-    remapElementReferences(type, idMap)
+    type.id = (typeIds.get(type.id) ?? type.id) as ElementTypeNode['id']
+    remapElementReferences(type, typeIds)
   }
-  const pastedNodes: AnyNode[] = []
-  const skippedIds: AnyNodeId[] = []
-
-  for (const node of payload.nodes) {
-    if (sceneRoles.elementType.node(node)) continue
-    if (isDerivedNode(node)) {
-      skippedIds.push(node.id as AnyNodeId)
-      continue
-    }
-    try {
-      pastedNodes.push(
-        remapNodeReferences(
-          node,
-          node.id as AnyNodeId,
-          targetLevel,
-          idMap,
-          materialIdMap,
-          rootIdSet,
-          scene.nodes,
-        ),
+  const members = payload.nodes.filter((node) => {
+    if (sceneRoles.elementType.node(node)) return false
+    if (!isDerivedNode(node)) return true
+    skippedIds.push(node.id)
+    return false
+  })
+  const parents = new Map<AnyNodeId, AnyNodeId>()
+  for (const node of members)
+    if (rootIdSet.has(node.id)) {
+      const buildingId = targetLevel.parentId
+      parents.set(
+        node.id,
+        nodeRegistry.forNode(node)?.floorplanScope === 'building' &&
+          buildingId &&
+          scene.nodes[buildingId]?.type === 'building'
+          ? buildingId
+          : targetLevel.id,
       )
-    } catch (error) {
-      console.error('Failed to paste copied node', node.id, error)
-      skippedIds.push(node.id as AnyNodeId)
     }
-  }
-
-  const copiedNodes = new Map(pastedNodes.map((node) => [node.id, node]))
-  const get = (id: string) => copiedNodes.get(id) ?? scene.nodes[id]
-  const destinationBuilding = ancestorOfKind(get, targetLevel, 'building') ?? null
-  for (const node of pastedNodes) remapCopiedBindings(node, idMap, destinationBuilding, get)
-  const unfit = fitOpeningsToPastedWalls(pastedNodes, scene.nodes)
-  if (unfit.size) {
-    for (const [source, copy] of idMap) if (unfit.has(copy)) skippedIds.push(source)
-    for (let index = pastedNodes.length - 1; index >= 0; index--)
-      if (unfit.has(pastedNodes[index]!.id as AnyNodeId)) pastedNodes.splice(index, 1)
-  }
-
-  if (pastedNodes.length === 0) {
+  const rootId = parents.keys().next().value
+  if (!rootId) {
     return {
       createdMaterialIds: [],
       pastedIds: [],
@@ -762,7 +691,48 @@ function applyClipboardPayloadToLevel(
     }
   }
 
+  const { nodes: copies, idMap } = cloneNodesInto(
+    members,
+    { rootId, parents, idMap: typeIds },
+    (id) => scene.nodes[id],
+  )
   const sourceIds = new Map([...idMap].map(([source, copy]) => [copy, source]))
+  const originals = new Map(members.map((node) => [node.id, node]))
+  const copiesById = new Map<string, AnyNode>([...roots, ...copies].map((node) => [node.id, node]))
+  const pastedNodes = copies.map((copy) => {
+    const clone = remapSceneMaterialRefs(copy, materialIdMap)
+    const original = originals.get(sourceIds.get(copy.id)!)!
+    if (clone.type === 'zone' && original.parentId !== clone.parentId && clone.floor?.footprint) {
+      const { footprint: _footprint, ...floor } = clone.floor
+      clone.floor = floor
+    }
+    // A roof standing on a roof that was not copied stays on it while it is there.
+    if (sceneRoles.roof.node(clone) && sceneRoles.roof.node(original)) {
+      const { support, supportedBy } = original
+      if (
+        support?.kind === 'roof' &&
+        !idMap.has(support.roofSegmentId) &&
+        scene.nodes[support.roofSegmentId]
+      )
+        Object.assign(clone, { support, supportedBy })
+    }
+    const metadata = { ...(clone.metadata as Record<string, unknown>) }
+    delete metadata.isNew
+    delete metadata.isTransient
+    const result = parseStoredNode(
+      { ...clone, metadata },
+      (id) => scene.nodes[id] ?? copiesById.get(id),
+    )
+    if (!result) throw new Error('Unknown clipboard node')
+    return result as AnyNode
+  })
+  const unfit = fitOpeningsToPastedWalls(pastedNodes, scene.nodes)
+  if (unfit.size) {
+    for (const id of unfit) skippedIds.push(sourceIds.get(id)!)
+    for (let index = pastedNodes.length - 1; index >= 0; index--)
+      if (unfit.has(pastedNodes[index]!.id as AnyNodeId)) pastedNodes.splice(index, 1)
+  }
+
   // A roof pasted onto the walls that carry it goes to the level above them, in the paste itself.
   const { changes } = seatRoofs(scene.nodes, {
     create: [...roots, ...pastedNodes].map((node) => ({
@@ -775,10 +745,44 @@ function applyClipboardPayloadToLevel(
         }),
     })),
   })
-  runAsSingleSceneHistoryStep(useScene, () => {
-    for (const material of materialsToCreate) scene.addSceneMaterial(material)
-    scene.applyNodeChanges(changes)
-  })
+  const blocked = (
+    blockedBy: NonNullable<PasteResult['blockedBy']>,
+    message: string,
+  ): PasteResult => {
+    useFloorplanMode.getState().showNotice(message)
+    return {
+      blockedBy,
+      createdMaterialIds: [],
+      pastedIds: [],
+      refusedIds: [...refused],
+      refusal,
+      skippedIds,
+    }
+  }
+  // Check the destination, including the copied hosts, before writing even
+  // the first material. The hosted patch writer checks the same floor intent.
+  const proposed = new Map(pastedNodes.map((node) => [node.id, node]))
+  try {
+    validateWallOpeningSpans(
+      (id) => proposed.get(id as AnyNodeId) ?? scene.nodes[id as AnyNodeId],
+      proposed.keys(),
+      () => [],
+    )
+    assertDerivedNodeWrites(scene.nodes, changes)
+  } catch (error) {
+    if (error instanceof Error) {
+      if ('code' in error && error.code === 'room_floor_conflict')
+        return blocked('floor', error.message)
+      if (/exceeds wall/.test(error.message))
+        return blocked(
+          'opening-span',
+          'An opening extends beyond the copied wall. Adjust the opening before copying it.',
+        )
+    }
+    throw error
+  }
+  const carried = carry ? carryCopies(changes, materialsToCreate) : undefined
+  if (!carry) runAsSingleSceneHistoryStep(useScene, () => writeCopies(changes, materialsToCreate))
 
   const nodes = useScene.getState().nodes
   const pastedNodeIds = new Set(pastedNodes.map((node) => node.id as AnyNodeId))
@@ -793,6 +797,7 @@ function applyClipboardPayloadToLevel(
   })
 
   return {
+    carried,
     createdMaterialIds: materialsToCreate.map((material) => material.id as SceneMaterialId),
     pastedIds: pastedRootIds,
     refusedIds: [...refused],
@@ -820,37 +825,35 @@ function fitOpeningsToPastedWalls(
   >
   let nodes: Record<AnyNodeId, AnyNode> | undefined
   pasted.forEach((node, index) => {
-    if (node.type !== 'door' && node.type !== 'window') return
+    if (!isNativeDoor(node) && !isNativeWindow(node)) return
     const wall = node.parentId ? byId[node.parentId as AnyNodeId] : undefined
-    if (wall?.type !== 'wall') return
+    if (!isNativeWall(wall)) return
     // A scripted opening is as tall as what its script built, as the wall cuts it.
     const [width, height] = node.source
       ? scriptedSize(node.source.manifest)
       : [node.width, node.height]
     nodes ??= { ...sceneNodes, ...byId }
     const [x, y, z] = node.position
-    if (node.type === 'door') {
-      // A door whose leaves carry parts over its cutout (an operator box, or on the wall face the
-      // leaves lapping the head and their rail) is clamped whole, as the tool does; any other door
-      // is stood on the floor, as before.
-      if (!node.source && getDoorHeadroom({ ...node, transomHeight: 0 }) > node.height) {
-        const fit = clampDoorToWall(wall, x, width, height, node, nodes)
-        if (!fit.fits) {
-          unfit.add(node.id as AnyNodeId)
-          hosts.add(wall.id)
-          return
-        }
-        const transomHeight = fit.transomHeight ?? node.transomHeight
-        if (fit.clampedX !== x || fit.clampedY !== y || transomHeight !== node.transomHeight)
-          pasted[index] = { ...node, position: [fit.clampedX, fit.clampedY, z], transomHeight }
+    if (isNativeDoor(node)) {
+      // The write refuses an opening past its wall's end, so every door slides along to fit. One
+      // whose leaves carry parts over its cutout (an operator box, or on the wall face the leaves
+      // lapping the head and their rail) also has its transom shrunk, or stays out; any other door
+      // keeps its transom, as before.
+      const fit = clampDoorToWall(wall, x, width, height, node, nodes)
+      const carries = !node.source && getDoorHeadroom({ ...node, transomHeight: 0 }) > node.height
+      if (carries && !fit.fits) {
+        unfit.add(node.id as AnyNodeId)
+        hosts.add(wall.id)
         return
       }
-      const { clampedY } = clampDoorToWall(wall, x, width, height)
-      if (clampedY !== y) pasted[index] = { ...node, position: [x, clampedY, z] }
+      const transomHeight = (carries ? fit.transomHeight : undefined) ?? node.transomHeight
+      if (fit.clampedX !== x || fit.clampedY !== y || transomHeight !== node.transomHeight)
+        pasted[index] = { ...node, position: [fit.clampedX, fit.clampedY, z], transomHeight }
       return
     }
-    const { clampedY } = clampWindowToWall(wall, x, y, width, height, nodes)
-    if (clampedY !== y) pasted[index] = { ...node, position: [x, clampedY, z] }
+    const { clampedX, clampedY } = clampWindowToWall(wall, x, y, width, height, nodes)
+    if (clampedX !== x || clampedY !== y)
+      pasted[index] = { ...node, position: [clampedX, clampedY, z] }
   })
   pasted.forEach((node, index) => {
     if (!hosts.has(node.id)) return

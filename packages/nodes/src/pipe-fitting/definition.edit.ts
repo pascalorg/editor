@@ -1,7 +1,8 @@
-import { useScene } from '@pascal-app/core'
+import { keyLabel, useScene } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import { getRotationAxis, rotateEulerWorld } from '../shared/fitting-rotation'
 import { pipeFittingToolOptions } from '../shared/fitting-tool-options'
+import { isPortKind } from '../shared/linked-port'
 import { pipeFittingQuickActions } from '../shared/mep-fitting-actions'
 import { pipeFittingParametrics } from './parametrics'
 import type { PipeFittingNode } from './schema'
@@ -16,14 +17,14 @@ export const pipeFittingEditContribution: NodeEditContribution<typeof PipeFittin
   // Y; DWV stacks need X/Z). Alt-cycling lives in `./selection.tsx`.
   keyboardActions: {
     r: {
-      appliesTo: (node) => node.type === 'pipe-fitting',
+      appliesTo: (node) => isPortKind(node, 'pipe-fitting'),
       run: (node) =>
         useScene.getState().updateNode(node.id, {
           rotation: rotateEulerWorld((node as PipeFittingNode).rotation, getRotationAxis(), 1),
         }),
     },
     t: {
-      appliesTo: (node) => node.type === 'pipe-fitting',
+      appliesTo: (node) => isPortKind(node, 'pipe-fitting'),
       run: (node) =>
         useScene.getState().updateNode(node.id, {
           rotation: rotateEulerWorld((node as PipeFittingNode).rotation, getRotationAxis(), -1),
@@ -43,7 +44,7 @@ export const pipeFittingEditContribution: NodeEditContribution<typeof PipeFittin
   toolHints: [
     { key: 'Click', label: 'Place fitting' },
     { key: 'Hover a pipe end', label: 'Snap onto the run' },
-    { key: 'R / T', label: 'Rotate ±45°' },
+    { key: keyLabel('turn', 'turnBack'), label: 'Rotate ±45°' },
     { key: 'Alt', label: 'Switch rotation axis (Y → X → Z)' },
     { key: 'Esc', label: 'Exit' },
   ],

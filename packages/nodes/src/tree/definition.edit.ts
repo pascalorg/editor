@@ -39,10 +39,12 @@ export const treeEditContribution: NodeEditContribution<typeof TreeNode> = {
     validate: (node, nodes) =>
       isTreePositionAllowed(node, node.position, nodes)
         ? null
-        : defaultI18n._({
-            id: 'node.tree.placement.insideBuilding',
-            message: 'Plant the trunk outside the building footprint.',
-          }),
+        : defaultI18n._(
+            /* i18n */ {
+              id: 'node.tree.placement.insideBuilding',
+              message: 'Plant the trunk outside the building footprint.',
+            },
+          ),
   },
   floorplanDependencies: (node, nodes) =>
     siteFloorplanDependencies(node, nodes, SITE_GROUND_DEPENDENCY_TYPES),

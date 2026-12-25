@@ -1,4 +1,5 @@
 import type { ToolHint } from '@pascal-app/core'
+import { keyLabel } from '@pascal-app/core'
 import { create } from 'zustand'
 
 export type RunHangerTool = 'duct-segment' | 'pipe-segment'
@@ -22,7 +23,7 @@ export const useRunHangerMode = create<RunHangerModeState>((set) => ({
 
 export function createRunHangerToolHint(tool: RunHangerTool): ToolHint {
   return {
-    key: 'H',
+    key: keyLabel('hangers'),
     label: 'Auto hangers',
     chip: {
       subscribe: (onChange) =>

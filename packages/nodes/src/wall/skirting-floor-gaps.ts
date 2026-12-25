@@ -5,6 +5,7 @@ import {
   getWallFaceOffsets,
   intersection,
   isCurvedWall,
+  queryNodes,
   type WallFace,
   type WallNode,
 } from '@pascal-app/core'
@@ -20,10 +21,9 @@ const REACH = 0.05
 export function skirtingFloorOpeningRanges(
   wall: WallNode,
   face: WallFace,
-  nodes: Readonly<Record<string, AnyNode>> | readonly AnyNode[],
+  nodes: Readonly<Record<string, AnyNode>>,
 ): [number, number][] {
-  const candidates: readonly AnyNode[] = Array.isArray(nodes) ? nodes : Object.values(nodes)
-  const openings = candidates.filter(
+  const openings = queryNodes(nodes, { type: 'floor-opening', parentId: wall.parentId }).filter(
     (node) =>
       node.type === 'floor-opening' &&
       node.parentId === wall.parentId &&

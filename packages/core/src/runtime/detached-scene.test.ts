@@ -30,6 +30,7 @@ import {
   ZoneNode,
 } from '../schema'
 import { SceneMaterial } from '../schema/scene-material'
+import { resolveCeilingHeight } from '../services/level-height'
 import { type SceneCommit, subscribeSceneCommits } from '../store/history-control'
 import useLiveTerrain from '../store/use-live-terrain'
 import useScene, {
@@ -682,16 +683,12 @@ describe('reconciliation', () => {
       applySceneOperationPatch(applied, { undoable: true })
       await settle()
       stop()
+      expect(getSceneDocument().nodes['roof_r' as AnyNodeId]).toEqual(
+        scene.store.getState().nodes['roof_r' as AnyNodeId],
+      )
       return commits.length
     }
     expect(await appliedCommits(patch)).toBe(1)
-    // Without the derived write, the editor's roof system adds its own commit after the patch.
-    expect(
-      await appliedCommits({
-        ...patch,
-        nodeUpdates: patch.nodeUpdates.filter(({ id }) => id !== 'roof_r'),
-      }),
-    ).toBe(2)
   })
 })
 
@@ -803,7 +800,13 @@ describe('what a detached scene hands out', () => {
 describe('what the store actions plan', () => {
   test('writes an action plans beyond the changes depend on their level', () => {
     const level = LevelNode.parse({ id: 'level_r', parentId: 'building_g', level: 0, height: 3 })
-    const segment = RoofSegmentNode.parse({ id: 'rseg_g', parentId: 'roof_g', width: 8, depth: 6 })
+    const segment = RoofSegmentNode.parse({
+      id: 'rseg_g',
+      parentId: 'roof_g',
+      containedIn: level.id,
+      width: 8,
+      depth: 6,
+    })
     const roof = RoofNode.parse({ id: 'roof_g', parentId: level.id, children: [segment.id] })
     level.children = [roof.id]
     const building = BuildingNode.parse({ id: 'building_g', children: [level.id] })
@@ -827,7 +830,13 @@ describe('what the store actions plan', () => {
 
   test("a rename runs no planner: a segment's name reads nothing of its level", () => {
     const level = LevelNode.parse({ id: 'level_r', parentId: 'building_g', level: 0, height: 3 })
-    const segment = RoofSegmentNode.parse({ id: 'rseg_g', parentId: 'roof_g', width: 8, depth: 6 })
+    const segment = RoofSegmentNode.parse({
+      id: 'rseg_g',
+      parentId: 'roof_g',
+      containedIn: level.id,
+      width: 8,
+      depth: 6,
+    })
     const roof = RoofNode.parse({ id: 'roof_g', parentId: level.id, children: [segment.id] })
     const wall = WallNode.parse({ id: 'wall_g', parentId: level.id, start: [9, 0], end: [12, 0] })
     level.children = [roof.id, wall.id]
@@ -844,7 +853,13 @@ describe('what the store actions plan', () => {
 
   test('a planner that decided to write nothing was still read: disabled gutters', () => {
     const level = LevelNode.parse({ id: 'level_r', parentId: 'building_g', level: 0, height: 3 })
-    const segment = RoofSegmentNode.parse({ id: 'rseg_g', parentId: 'roof_g', width: 8, depth: 6 })
+    const segment = RoofSegmentNode.parse({
+      id: 'rseg_g',
+      parentId: 'roof_g',
+      containedIn: level.id,
+      width: 8,
+      depth: 6,
+    })
     const roof = RoofNode.parse({ id: 'roof_g', parentId: level.id, children: [segment.id] })
     level.children = [roof.id]
     const building = BuildingNode.parse({ id: 'building_g', children: [level.id] })
@@ -1002,7 +1017,7 @@ describe('scoped reconciliation settles what complete reconciliation would', () 
     expect(applied.ok).toBe(true)
   })
 
-  test('an upper slab no longer recessed clamps the ceiling below', () => {
+  test('an upper slab no longer recessed lowers the ceiling below', () => {
     const level = LevelNode.parse({ id: 'level_0', parentId: 'building_c', level: 0, height: 2.5 })
     const upper = LevelNode.parse({ id: 'level_1', parentId: 'building_c', level: 1, height: 3 })
     const polygon: [number, number][] = [
@@ -1056,7 +1071,7 @@ describe('scoped reconciliation settles what complete reconciliation would', () 
     const ceilings = (nodes: Record<string, AnyNode>) =>
       Object.values(nodes)
         .filter((node) => node.type === 'ceiling')
-        .map((node) => JSON.stringify(node))
+        .map((node) => JSON.stringify([node, resolveCeilingHeight(node, nodes)]))
     expect(ceilings(complete)).not.toEqual(ceilings(base.nodes as Record<string, AnyNode>))
     expect(ceilings(scoped)).toEqual(ceilings(complete))
   })

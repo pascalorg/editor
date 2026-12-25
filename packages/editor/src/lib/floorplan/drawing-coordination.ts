@@ -6,7 +6,7 @@ export function resolveNodeForDrawingType(
   nodes: Record<string, AnyNode>,
   drawingType: ConstructionDrawingType,
 ): AnyNode | null {
-  const extension = getFloorplanNodeExtension(nodeRegistry.get(node.type))
+  const extension = getFloorplanNodeExtension(nodeRegistry.forNode(node))
   return extension?.resolveForDrawing
     ? extension.resolveForDrawing({ node, nodes, drawingType })
     : node

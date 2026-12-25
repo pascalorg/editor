@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { cloneNodesInto, withoutSourceIdentity } from '../registry/subtree'
+import { elementBaseKind } from '../schema/element-base-kinds'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -487,6 +488,12 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     type: kind,
     name: 'owner',
     parentId: level.id,
+    ...(['slab', 'column', 'beam'].includes(kind) &&
+    ['base.target', 'top.target'].includes(row.path)
+      ? { containedIn: level.id }
+      : elementBaseKind(kind)
+        ? { shapeSource: { kind: 'native', recipeId: kind } }
+        : {}),
     ...(kind === 'procedural-item' ? { attachments: {} } : {}),
   }
   const targetKind = row.targetKinds?.[0] ?? 'item'
@@ -494,6 +501,9 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     id: idFor(targetKind, 'target'),
     type: targetKind,
     name: 'target',
+    ...(elementBaseKind(targetKind)
+      ? { shapeSource: { kind: 'native', recipeId: targetKind } }
+      : {}),
     ...(targetKind === 'construction-dimension' ? { anchors: [] } : {}),
   }
   const ownerId = owner.id as string

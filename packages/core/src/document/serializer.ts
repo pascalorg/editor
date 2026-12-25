@@ -14,10 +14,12 @@ export class SceneSerializer {
     this.pool = new DocumentWorkerPool(document, createWorker, 1)
   }
   async checkpoint(snapshot?: SceneSnapshot): Promise<SerializedScene> {
+    if (this.document.isPartialLoad) throw new Error('Scene is still loading')
     try {
       return await this.pool.run({ snapshot })
     } catch (error) {
       if (error instanceof StaleWorkerResultError) throw error
+      if (this.document.isPartialLoad) throw new Error('Scene is still loading')
       const saved = snapshot ?? this.document.snapshot()
       return { json: JSON.stringify(saved), nodeCount: Object.keys(saved.nodes).length }
     }

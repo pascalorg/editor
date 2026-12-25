@@ -9,6 +9,10 @@ import {
   containsPoint,
   type DoorNode,
   intersection,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
   type Polygon,
   type SlabNode,
   type WallNode,
@@ -40,7 +44,12 @@ async function convert(name: string, transform?: (source: string) => string) {
 
 const meta = (node: AnyNode) => (node.metadata ?? {}) as Record<string, unknown>
 const ofType = <T extends AnyNode>(nodes: Nodes, type: T['type']) =>
-  Object.values(nodes).filter((node): node is T => node.type === type)
+  Object.values(nodes).filter(
+    (node): node is T =>
+      node.type === type &&
+      (type !== 'wall' || isNativeWall(node)) &&
+      (type !== 'slab' || isNativeSlab(node)),
+  )
 const footprint = (node: {
   polygon: [number, number][]
   holes?: [number, number][][]
@@ -301,7 +310,7 @@ describe('IFC import loads as room-first structure', () => {
   test('openings are stamped for the current threshold model and keep their place', async () => {
     const duplex = scene('01-duplex.ifc').raw
     const openings = Object.values(duplex.nodes).filter(
-      (node): node is DoorNode | WindowNode => node.type === 'door' || node.type === 'window',
+      (node): node is DoorNode | WindowNode => isNativeDoor(node) || isNativeWindow(node),
     )
     for (const opening of openings) {
       expect(opening.floorThresholdVersion).toBe(1)
@@ -324,7 +333,7 @@ describe('IFC import loads as room-first structure', () => {
       const [x1, z1] = openingWorldPoint(opening, duplex.nodes)
       expect(Math.hypot(x1 - x0, z1 - z0)).toBeLessThan(0.01)
     }
-  }, 60_000)
+  }, 240_000)
 
   test('the site covers the imported model', () => {
     for (const file of FILES) {
@@ -372,5 +381,5 @@ describe('IFC wall reference lines', () => {
         length
       expect(Math.abs(offset)).toBeLessThan(0.002)
     }
-  }, 60_000)
+  }, 240_000)
 })

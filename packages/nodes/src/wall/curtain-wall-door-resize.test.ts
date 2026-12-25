@@ -1,14 +1,14 @@
 import { afterEach, expect, test } from 'bun:test'
 import {
   DoorNode,
+  initializeWallLayout,
   LevelNode,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
   WallNode,
 } from '@pascal-app/core'
-import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
-import { buildCurtainWall } from './__tests__/build-curtain-wall'
+import { Raycaster, Vector3 } from 'three'
 
 const initial = useScene.getState()
 afterEach(() => {
@@ -17,7 +17,7 @@ afterEach(() => {
   useScene.setState(initial)
 })
 
-test('curtain door width previews rebuild a clear opening and cancel without document writes', () => {
+test('curtain door width previews rebuild a clear opening and cancel without document writes', async () => {
   const level = LevelNode.parse({ height: 3 })
   const wall = WallNode.parse({
     parentId: level.id,
@@ -33,36 +33,37 @@ test('curtain door width previews rebuild a clear opening and cancel without doc
   })
   wall.children = [door.id]
   level.children = [wall.id]
+  initializeWallLayout([wall, door])
   useScene.setState({
     nodes: { [level.id]: level, [wall.id]: wall, [door.id]: door },
     dirtyNodes: new Set([wall.id]),
   })
-  const material = new MeshBasicMaterial({ side: DoubleSide })
-  const mesh = new Mesh(undefined, [material, material, material])
-  sceneRegistry.nodes.set(wall.id, mesh)
-  sceneRegistry.byType.wall!.add(wall.id)
+  const view = await mountWalls([wall.id])
+  const body = () => view.parts(wall.id).filter((p) => !p.metadata?.shadowOnly)
+  const count = () => body().reduce((sum, p) => sum + p.positions.length / 3, 0)
   const hit = (x: number, y: number) =>
-    new Raycaster(new Vector3(x, y, 2), new Vector3(0, 0, -1)).intersectObject(mesh, false)
+    view.engine.compiler
+      .pick(new Raycaster(new Vector3(x, y, 2), new Vector3(0, 0, -1)))
+      .filter((h) => h.object.userData.nodeId === wall.id)
   try {
-    buildCurtainWall(wall.id)
-    const committedVertexCount = mesh.geometry.getAttribute('position').count
+    await view.settle()
+    const committedVertexCount = count()
     expect(hit(0.85, 1).length).toBeGreaterThan(0)
     useLiveNodeOverrides.getState().set(door.id, { width: 1.6 })
-    useScene.getState().markDirty(wall.id)
-    buildCurtainWall(wall.id)
-    expect(mesh.geometry.getAttribute('position').count).toBeGreaterThan(committedVertexCount)
+    await view.settle()
+    expect(count()).toBeGreaterThan(committedVertexCount)
     expect(hit(0.85, 1)).toHaveLength(0)
-    expect(hit(0.675, 1)[0]?.face?.materialIndex).toBe(0)
-    expect(hit(0.85, 2.4)[0]?.face?.materialIndex).toBe(1)
+    expect(hit(0.675, 1)[0]?.object.userData.paletteIndex).toBe(0)
+    expect(hit(0.85, 2.4)[0]?.object.userData.paletteIndex).toBe(1)
     expect(useScene.getState().nodes[door.id]).toEqual(door)
     useLiveNodeOverrides.getState().clear(door.id)
-    useScene.getState().markDirty(wall.id)
-    buildCurtainWall(wall.id)
-    expect(mesh.geometry.getAttribute('position').count).toBe(committedVertexCount)
+    await view.settle()
+    expect(count()).toBe(committedVertexCount)
     expect(hit(0.85, 1).length).toBeGreaterThan(0)
     expect(useScene.getState().nodes[door.id]).toEqual(door)
   } finally {
-    mesh.geometry.dispose()
-    material.dispose()
+    await view.dispose()
   }
 })
+
+import { mountWalls } from '../__tests__/compiled-scene'

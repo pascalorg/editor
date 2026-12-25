@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { ElementNode, SlabNode } from '@pascal-app/core'
+import { CeilingNode, ColumnNode, ElementNode, SlabNode } from '@pascal-app/core'
 import {
   DocumentWorkerPool,
   type GeometryWorkerOutput,
@@ -64,6 +64,58 @@ test('worker element and slab hashes match pure builders and transfers preserve 
     expect((await workers.run({ nodeId: slab.id })).result.geometryHash).toBe(
       slabExpected.geometryHash,
     )
+  } finally {
+    workers.dispose()
+  }
+})
+
+test('structural worker builds column and cut ceiling buffers and rejects scripted replacements', async () => {
+  const polygon = [
+    [0, 0],
+    [4, 0],
+    [4, 4],
+    [0, 4],
+  ]
+  const ceiling = CeilingNode.parse({ id: 'ceiling_worker', polygon })
+  const column = ColumnNode.parse({ id: 'column_worker', rotation: 0.5 })
+  const slab = SlabNode.parse({ id: 'slab_worker', polygon })
+  const document = new SceneDocument()
+  document.transact({ origin: 'local', history: 'ignore' }, (tx) =>
+    tx.createNodes([ceiling, column, slab].map((node) => ({ node }))),
+  )
+  const workers = new DocumentWorkerPool<GeometryWorkerRequest, GeometryWorkerOutput>(
+    document,
+    () => new Worker(new URL('../shared/geometry.worker.ts', import.meta.url)),
+    1,
+  )
+  try {
+    const output = await workers.run({ nodeId: column.id })
+    expect(output.result.parts.length).toBeGreaterThan(0)
+    const { result } = await workers.run({
+      nodeId: ceiling.id,
+      dependencies: {
+        extraHoles: [
+          [
+            [1, 1],
+            [2, 1],
+            [2, 2],
+            [1, 2],
+          ],
+        ],
+        capColor: '#eeeeee',
+        capLift: 0.2,
+      },
+    })
+    expect(result.parts.map((p) => p.partId)).toEqual(['surface', 'ceiling-cap'])
+    expect(result.parts[0]!.positions.length).toBe(24)
+    expect(result.parts[1]!.localMatrix![13]).toBeCloseTo(0.2)
+    for (const [node, key] of [
+      [column, 'source'],
+      [slab, 'surfaceScript'],
+    ] as const)
+      await expect(
+        workers.run({ nodeId: node.id, override: { ...node, [key]: { kind: 'script' } } }),
+      ).rejects.toThrow()
   } finally {
     workers.dispose()
   }

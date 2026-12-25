@@ -1,18 +1,17 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type {
   AnyNode,
   AnyNodeId,
-  FloorplanAffordanceSession,
   FloorplanGeometry,
   FloorplanPalette,
   LiveNodeOverrides,
 } from '@pascal-app/core'
 import {
   type AnyNodeDefinition,
-  emitter,
   floorplanGeometryMetadata,
   nodeRegistry,
   registerNode,
+  useLiveNodeOverrides,
 } from '@pascal-app/core'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -22,7 +21,6 @@ import type { SessionWrites } from '../../../lib/session-writes'
 import { snapContextOf } from '../../../lib/snapping-mode'
 import {
   buildFloorplanEntryGeometry,
-  cancelFloorplanAffordanceDrag,
   collectDirectFloorplanScopeNodes,
   collectFloorplanDependencyNodes,
   collectFloorplanLinkedLevelNodes,
@@ -31,6 +29,7 @@ import {
   floorplanEntryStripsHandles,
   floorplanEntryYieldsToTool,
   floorplanHandleDoubleClickAffordance,
+  holdAffordanceDrag,
   InteractiveGeometry,
   isFloorplanHierarchyVisible,
   isFloorplanOpeningPlacementState,
@@ -38,7 +37,6 @@ import {
   siteToFloorplanTransform,
   splitFloorplanHandles,
   splitFloorplanOverlay,
-  subscribeFloorplanAffordanceToolCancel,
 } from './floorplan-registry-layer'
 
 describe('site-scoped floorplan discovery', () => {
@@ -401,78 +399,61 @@ function registerCabinetFloorplanDefinition(kind: 'cabinet' | 'cabinet-module') 
   } as unknown as AnyNodeDefinition)
 }
 
-describe('floorplan affordance cancellation', () => {
-  test('tool:cancel reverts the drag and makes a later pointerup inert', () => {
-    const releasePointerCapture = mock(() => {})
-    const commit = mock(() => {})
-    const session: FloorplanAffordanceSession = {
-      affectedIds: ['wall_a', 'wall_b'],
-      apply: () => {},
-      canCommit: () => true,
-      commit,
-    }
-    const revert = mock(() => {})
-    const writes = {
-      record: (run: () => unknown) => run(),
-      revert,
-      changes: () => ({ create: [], update: [], delete: [] }),
-      size: 0,
-    } as unknown as SessionWrites
-    const drag = {
-      pointerId: 7,
-      captureTarget: {
-        hasPointerCapture: mock(() => true),
-        releasePointerCapture,
-      } as unknown as Element,
-      handleId: 'wall_a:endpoint',
-      session: { ...session, end: () => {} },
-      writes,
-      historyPaused: true,
-      lastPlanPoint: [0, 0] as [number, number],
-    }
-    const dragRef = { current: drag }
-    const resumeHistory = mock(() => {})
-    const clearPreview = mock(() => {})
-    const clearSnapFeedback = mock(() => {})
-    const endReshapeScope = mock(() => {})
-    const clearDragFeedback = mock(() => {})
-    const consumeToolCancel = mock(() => {})
+describe('floorplan affordance drags', () => {
+  const page = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() })
+  })
+  afterEach(() => {
+    if (page) Object.defineProperty(globalThis, 'window', page)
+    else Reflect.deleteProperty(globalThis, 'window')
+  })
 
-    const unsubscribe = subscribeFloorplanAffordanceToolCancel(
-      () =>
-        cancelFloorplanAffordanceDrag(dragRef, {
-          resumeHistory,
-          clearPreview,
-          clearSnapFeedback,
-          endReshapeScope,
-          clearDragFeedback,
-        }),
-      consumeToolCancel,
+  const hold = () => {
+    const calls: string[] = []
+    const call = (name: string) => () => void calls.push(name)
+    const press = holdAffordanceDrag(
+      {
+        session: {
+          affectedIds: ['wall_a', 'wall_b'],
+          apply: call('apply'),
+          canCommit: () => true,
+          commit: call('commit'),
+          cancel: call('cancel'),
+          end: () => {},
+        } as never,
+        writes: {
+          record: (run: () => unknown) => run(),
+          revert: call('revert'),
+          changes: () => ({ create: [], update: [], delete: [] }),
+          size: 0,
+        } as unknown as SessionWrites,
+        historyPaused: false,
+      },
+      { pointerId: 7, button: 0, clientX: 0, clientY: 0 },
+      null,
+      { setActiveDragId: () => {}, setRotationOverlay: () => {} },
     )
+    return { calls, press }
+  }
+  const send = (type: string, fields: object) =>
+    window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), fields))
 
-    try {
-      emitter.emit('tool:cancel')
-      emitter.emit('tool:cancel')
-    } finally {
-      unsubscribe()
-    }
+  test('Escape takes the drag back, and its release then does nothing', () => {
+    const { calls, press } = hold()
+    useLiveNodeOverrides.getState().set('wall_b' as AnyNodeId, { visible: false })
+    send('keydown', { key: 'Escape' })
+    expect(calls).toEqual(['revert', 'cancel'])
+    expect(useLiveNodeOverrides.getState().overrides.has('wall_b' as AnyNodeId)).toBe(false)
+    expect(press.active).toBe(false)
+    send('pointerup', { pointerId: 7, button: 0, clientX: 50, clientY: 0 })
+    expect(calls).not.toContain('commit')
+  })
 
-    expect(dragRef.current).toBeNull()
-    expect(releasePointerCapture).toHaveBeenCalledWith(7)
-    expect(revert).toHaveBeenCalledTimes(1)
-    expect(resumeHistory).toHaveBeenCalledTimes(1)
-    expect(clearPreview).toHaveBeenCalledTimes(2)
-    expect(clearPreview).toHaveBeenNthCalledWith(1, 'wall_a')
-    expect(clearPreview).toHaveBeenNthCalledWith(2, 'wall_b')
-    expect(clearSnapFeedback).toHaveBeenCalledTimes(1)
-    expect(endReshapeScope).toHaveBeenCalledWith(drag)
-    expect(clearDragFeedback).toHaveBeenCalledTimes(1)
-    expect(consumeToolCancel).toHaveBeenCalledTimes(1)
-    expect(drag.historyPaused).toBe(false)
-
-    const activeDrag = dragRef.current
-    if (activeDrag?.pointerId === 7) activeDrag.session.commit?.()
-    expect(commit).toHaveBeenCalledTimes(0)
+  test('a press that never travels commits nothing', () => {
+    const { calls } = hold()
+    send('pointerup', { pointerId: 7, button: 0, clientX: 1, clientY: 0 })
+    expect(calls).toEqual(['revert', 'cancel'])
   })
 })
 
@@ -817,7 +798,7 @@ describe('floorplan entry routing while a tool is active', () => {
   // A roof plane selected before arming the roof tool kept its live corner and edge handles: a
   // click near its eave resized it instead of drawing.
   test('a selected node shows no edit handles while a build tool is armed', () => {
-    const entry = { multiSelected: false, ceilingWithoutSession: false }
+    const entry = { multiSelected: false }
     expect(floorplanEntryStripsHandles({ ...entry, mode: 'select' })).toBe(false)
     expect(floorplanEntryStripsHandles({ ...entry, mode: 'build' })).toBe(true)
     expect(floorplanEntryStripsHandles({ ...entry, mode: 'select', multiSelected: true })).toBe(

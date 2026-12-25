@@ -24,6 +24,15 @@ import type {
   WallNode,
 } from '../schema'
 import { getActiveRoofHeight } from '../schema'
+import {
+  isNativeColumn,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeStair,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
+import { resolveCeilingHeight } from '../services/level-height'
 import { coveredStoreyId, isCeilingGeometry, isRoofGeometry } from '../services/roof-level'
 import { EXPLODED_GAP, getLevelElevations } from '../services/storey'
 import { stairFootprintAABB } from '../systems/stair/stair-footprint'
@@ -316,9 +325,9 @@ function framedBuilding(nodes: Readonly<Record<string, AnyNode>>, lookedAt: AnyN
 
 /** A door or a window and the wall it is in, when the target is one. */
 function openingOf(nodes: Readonly<Record<string, AnyNode>>, target: AnyNode | undefined) {
-  if (target?.type !== 'door' && target?.type !== 'window') return null
+  if (!isNativeDoor(target) && !isNativeWindow(target)) return null
   const wall = nodes[target.wallId ?? target.parentId ?? '']
-  return wall?.type === 'wall' && !target.roofSegmentId ? { opening: target, wall } : null
+  return isNativeWall(wall) && !target.roofSegmentId ? { opening: target, wall } : null
 }
 
 /**
@@ -372,7 +381,7 @@ function itemLevelPose(
   const [px, py, pz] = item.position
   const yaw = item.rotation?.[1] ?? 0
   if (parent?.type === 'level') return { x: px, y: py, z: pz, yaw, levelId: parent.id }
-  if (parent?.type === 'wall') {
+  if (isNativeWall(parent)) {
     const [dx, dz] = [parent.end[0] - parent.start[0], parent.end[1] - parent.start[1]]
     const length = Math.hypot(dx, dz) || 1
     const [ux, uz] = [dx / length, dz / length]
@@ -386,7 +395,9 @@ function itemLevelPose(
   }
   if (parent?.type === 'ceiling') {
     const levelId = parent.parentId ?? ''
-    return { x: px, y: (parent.height ?? storeyHeight(levelId)) + py, z: pz, yaw, levelId }
+    const y =
+      parent.height === undefined ? storeyHeight(levelId) : resolveCeilingHeight(parent, nodes)
+    return { x: px, y: y + py, z: pz, yaw, levelId }
   }
   if (parent?.type === 'item') {
     const host = itemLevelPose(nodes, parent, storeyHeight)
@@ -429,7 +440,7 @@ const tall = (box: SceneViewBox, least: number): SceneViewBox =>
  * round its foot as far as it could reach.
  */
 function siteBox(node: AnyNode, baseY: number): SceneViewBox | null {
-  if (node.type === 'column') {
+  if (isNativeColumn(node)) {
     const column = node as ColumnNode
     const half =
       column.crossSection === 'round' ? column.radius : Math.max(column.width, column.depth) / 2
@@ -453,7 +464,7 @@ function siteBox(node: AnyNode, baseY: number): SceneViewBox | null {
       ],
     }
   }
-  if (node.type === 'slab') {
+  if (isNativeSlab(node)) {
     const polygon = (node as SlabNode).polygon as [number, number][]
     const top = baseY + ((node as SlabNode).elevation ?? 0)
     return tall(
@@ -464,7 +475,7 @@ function siteBox(node: AnyNode, baseY: number): SceneViewBox | null {
       0.3,
     )
   }
-  if (node.type === 'stair') {
+  if (isNativeStair(node)) {
     const stair = node as StairNode
     const rise = stair.totalRise ?? 1
     const reach = Math.max(stair.width ?? 1, (rise / 0.17) * 0.28)
@@ -586,7 +597,7 @@ export function sceneViewFacing(
   if (opening)
     return outwardOf(opening.opening, opening.wall, standingOf(nodes, opening.wall.parentId).yaw)
   const wall = nodes[id]
-  if (wall?.type !== 'wall' || resolveWallExteriorSide(wall) === null) return null
+  if (!isNativeWall(wall) || resolveWallExteriorSide(wall) === null) return null
   return outwardOf(wall, wall, standingOf(nodes, wall.parentId).yaw)
 }
 
@@ -715,7 +726,7 @@ export function sceneViewBounds(
       (target.type === 'building' && level.parentId === target.id)
     if (!inTarget) continue
     const at = standingOf(nodes, level.id)
-    if (node.type === 'wall')
+    if (isNativeWall(node))
       outlines.push({
         points: [node.start, node.end].map((point) => onSite(point as Pt, at)),
         levelId: level.id,
@@ -1058,7 +1069,7 @@ function eyeObstacles(
   const m = EYE_ITEM_CLEARANCE
   return [...queryNodes(nodes, { type: 'stair', parentId: levelId }), ...items].flatMap((node) => {
     let box: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null
-    if (node.type === 'stair') box = stairFootprintAABB(node, nodes)
+    if (isNativeStair(node)) box = stairFootprintAABB(node, nodes)
     else if (node.type === 'item') {
       const seen = new Set<string>([node.id])
       let parent = byId.get(node.parentId ?? '')

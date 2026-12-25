@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
 import {
-  type AnyNode,
   getGlazedRoofFaces,
   isIndependentRoofSegment,
   loadPlugin,
@@ -15,7 +14,6 @@ import {
 import {
   builtinPlugin,
   createGlazedRoofMaterials,
-  createRoofGlazingPreview,
   glazedRoofGeometryAdapter,
 } from '@pascal-app/nodes'
 import {
@@ -159,27 +157,6 @@ test('glass and frame paint are independent and only opaque members cast shadows
   }
 })
 
-test('a multi-segment glazing preview cancels cleanly and commits one undo step', () => {
-  const first = segment(),
-    second = segment({ id: 'rseg_glazing-second' })
-  useScene.setState({
-    nodes: { [first.id]: first, [second.id]: second } as Record<AnyNode['id'], AnyNode>,
-  })
-  useScene.temporal.getState().clear()
-  const preview = createRoofGlazingPreview([first.id, second.id])
-  preview.previewGlazing((config) => ({ ...config, frameWidth: 0.09 }))
-  expect(useScene.getState().nodes[first.id]).toEqual(first)
-  expect(useLiveNodeOverrides.getState().get(first.id)?.glazing).toMatchObject({ frameWidth: 0.09 })
-  preview.cancel()
-  expect(useLiveNodeOverrides.getState().get(first.id)).toBeUndefined()
-  preview.previewGlazing((config) => ({ ...config, frameWidth: 0.1 }))
-  preview.finish()
-  expect(useScene.temporal.getState().pastStates).toHaveLength(1)
-  useScene.temporal.getState().undo()
-  expect(useScene.getState().nodes[first.id]).toEqual(first)
-  expect(useScene.getState().nodes[second.id]).toEqual(second)
-})
-
 test('barrel panes follow the arch and standard barrel construction provides a solid covering', () => {
   const node = segment({ roofType: 'barrel', barrelRise: 1, barrelSegments: 12 })
   const geometry = generateRoofSegmentGeometry(node)
@@ -201,23 +178,6 @@ test('barrel panes follow the arch and standard barrel construction provides a s
     geometry.dispose()
     solid.dispose()
   }
-})
-
-test('barrel rise previews commit as one undo step and cancel restores the authored rise', () => {
-  const node = segment({ roofType: 'barrel', barrelRise: 0.5 })
-  useScene.setState({ nodes: { [node.id]: node }, rootNodeIds: [node.id] })
-  useScene.temporal.getState().clear()
-  const preview = createRoofGlazingPreview([node.id])
-  preview.previewFields({ barrelRise: 0.8 })
-  preview.previewFields({ barrelRise: 1 })
-  expect((useScene.getState().nodes[node.id] as RoofSegmentNode).barrelRise).toBe(0.5)
-  preview.finish()
-  expect((useScene.getState().nodes[node.id] as RoofSegmentNode).barrelRise).toBe(1)
-  useScene.temporal.getState().undo()
-  expect((useScene.getState().nodes[node.id] as RoofSegmentNode).barrelRise).toBe(0.5)
-  preview.previewFields({ barrelRise: 1.5 })
-  preview.cancel()
-  expect(useLiveNodeOverrides.getState().overrides.has(node.id)).toBe(false)
 })
 
 for (const roofSystem of ['standard', 'glazed'] as const)

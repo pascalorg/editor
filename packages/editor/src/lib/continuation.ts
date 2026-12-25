@@ -1,4 +1,4 @@
-import { type MessageDescriptor, nodeRegistry } from '@pascal-app/core'
+import { type DrawnOutline, type MessageDescriptor, nodeRegistry } from '@pascal-app/core'
 export type ContinuationContext = 'wall' | 'fence' | 'point' | 'cabinet' | 'canopy'
 export type ContinuationMode = string
 
@@ -14,6 +14,8 @@ export const CONTINUATION_PROFILES: Record<
      * never cycled by C or a HUD chip mid-draw.
      */
     chosenInPanel?: boolean
+    /** The outline each mode draws, for a kind on the drawing family. */
+    outlines?: Readonly<Record<ContinuationMode, DrawnOutline['source']>>
   }
 > = {
   // The wall tool's drawing mode: a chain that closes into a room ('room', the
@@ -33,6 +35,7 @@ export const CONTINUATION_PROFILES: Record<
     },
     icons: { room: 'lucide:pentagon', single: 'lucide:minus', rectangle: 'lucide:square' },
     chosenInPanel: true,
+    outlines: { room: 'polygon', single: 'line', rectangle: 'rectangle' },
   },
   fence: {
     options: ['single', 'continuous', 'curved', 'freehand'],

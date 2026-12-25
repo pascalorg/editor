@@ -1,20 +1,21 @@
-import type { FloorplanNodeExtension } from '@pascal-app/editor'
+import { type FloorplanNodeExtension, polygonPointHandles } from '@pascal-app/editor'
+import { collectZoneContentIds } from '@pascal-app/viewer/ui'
 import type { NodeEditContribution } from '../definition-contributions'
 import { buildZoneContextualDimensions } from './contextual-dimensions'
-import {
-  zoneAddVertexAffordance,
-  zoneDeleteVertexAffordance,
-  zoneMoveEdgeAffordance,
-  zoneMoveVertexAffordance,
-} from './floorplan-affordances'
 import { zoneFloorplanMoveTarget } from './floorplan-move'
 import { zoneParametrics } from './parametrics'
 import { buildRoomFloorplanSchedule } from './room-documentation'
 import type { ZoneNode } from './schema'
 import { buildingUnitsForZone } from './unit-membership'
 
+/** Just clear of the ground a zone is drawn on, in metres. */
+const ZONE_HANDLE_HEIGHT = 0.03
+
 export const zoneEditContribution: NodeEditContribution<typeof ZoneNode> = {
   snapProfile: 'structural',
+  capabilities: {
+    deletable: { contents: (node, nodes) => collectZoneContentIds(nodes, node as ZoneNode) },
+  },
   extensions: {
     'pascal:editor/floorplan': {
       data: { role: 'space' },
@@ -34,13 +35,12 @@ export const zoneEditContribution: NodeEditContribution<typeof ZoneNode> = {
   // path, which committed a `position` field zone has no schema for, so the
   // polygon never actually moved on drop.
   floorplanMoveTarget: zoneFloorplanMoveTarget,
-  // Polygon editor when selected — same four operations slabs / ceilings
-  // expose. The shared factories key off `node.polygon`, optional
-  // `node.holes` (absent on zones). See `floorplan-affordances.ts`.
-  floorplanAffordances: {
-    'move-vertex': zoneMoveVertexAffordance,
-    'add-vertex': zoneAddVertexAffordance,
-    'move-edge': zoneMoveEdgeAffordance,
-    'delete-vertex': zoneDeleteVertexAffordance,
-  },
+  // Shaped by its points like every outline, in both views. By hand it no longer follows walls.
+  handles: (node) =>
+    polygonPointHandles(node, 'polygon', node.polygon, ZONE_HANDLE_HEIGHT, {
+      also: {
+        autoFromWalls: false,
+        boundaryWallIds: [],
+      },
+    }),
 }

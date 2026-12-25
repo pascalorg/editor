@@ -11,12 +11,18 @@ export const pipeSegmentRenderDefinition: NodeRenderDefinition<typeof PipeSegmen
 } = {
   kind: 'pipe-segment',
   extensions: { 'pascal:viewer': { family: 'plumbing' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['pipe-segment'],
   schema: PipeSegmentNode,
   frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'run',
   defaults: () => ({
+    shapeSource: { kind: 'native', recipeId: 'pipe-segment' },
+    containedIn: null,
+    params: {},
+    children: [],
+    slots: {},
     links: [],
     object: 'node',
     parentId: null,
@@ -30,12 +36,13 @@ export const pipeSegmentRenderDefinition: NodeRenderDefinition<typeof PipeSegmen
       [0, 0.0254, 0],
       [3, 0.0254, 0],
     ],
-    diameter: 2,
+    diameter: 2 * 0.0254,
     pipeMaterial: 'pvc',
     system: 'waste',
   }),
   capabilities: {
     batchable: staticBatchable,
+    movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
@@ -60,6 +67,6 @@ export const pipeSegmentRenderDefinition: NodeRenderDefinition<typeof PipeSegmen
   },
   mcp: {
     description:
-      'A DWV (drain-waste-vent) pipe run defined as a polyline. Waste runs slope downward (slope lives in the path Y coordinates); vents run level or vertical. Sized in nominal inches.',
+      'A DWV (drain-waste-vent) pipe run defined as a polyline. Waste runs slope downward (slope lives in the path Y coordinates); vents run level or vertical. Sized in metres.',
   },
 }

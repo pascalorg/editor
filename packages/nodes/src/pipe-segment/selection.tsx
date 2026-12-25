@@ -6,12 +6,14 @@ import {
   analyzePortConnectivity,
   type Cursor,
   findLevelAncestorId,
+  isNativeWall,
   type PipeSegmentNode,
   type PortConnectivity,
   pauseSceneHistory,
   resolveConnectivityUpdates,
   resumeSceneHistory,
   sceneRegistry,
+  TUNING,
   useLiveNodeOverrides,
   usePascalI18n,
   useScene,
@@ -23,7 +25,6 @@ import {
   DimensionPill,
   isGridSnapActive,
   PATH_POINT_DRAG_LABEL,
-  swallowNextClick,
   triggerSFX,
   useEditor,
 } from '@pascal-app/editor'
@@ -40,7 +41,7 @@ import {
   planFittingEndpointReaim,
 } from '../shared/fitting-endpoint-reaim'
 import { useHandleDragScope } from '../shared/handle-drag-scope'
-import { endpointLinkUpdates } from '../shared/linked-port'
+import { endpointLinkUpdates, isPortKind } from '../shared/linked-port'
 import { PipeFittingGhost, PipeSegmentGhost } from '../shared/mep-ghost'
 import { hideNodeForPreview } from '../shared/node-batch/release'
 import { DWV_PORT_SYSTEMS } from '../shared/port-systems'
@@ -53,11 +54,8 @@ import { pipeUpdatesPreserveGrades } from './grade-operation'
 import { type PipeRunMoveGhost, type PipeRunMoveKind, startPipeRunMove } from './run-move'
 import { pipeGradesMatch, preservePipeGrades } from './slope'
 
-/** Port-snap radius for dragged run endpoints (meters, XZ). */
-const PORT_SNAP_RADIUS_M = 0.4
 const CENTER_ARROW_GAP = 0.28
 const CENTER_ARROW_MIN_OFFSET = 0.4
-const INCHES_TO_METERS = 0.0254
 
 const UP = new Vector3(0, 1, 0)
 
@@ -81,7 +79,7 @@ type CornerArrow = {
 }
 
 function pipeRadiusM(pipe: PipeSegmentNode): number {
-  return (pipe.diameter * INCHES_TO_METERS) / 2
+  return pipe.diameter / 2
 }
 
 /**
@@ -116,7 +114,7 @@ const PipeSegmentSelectionAffordance = () => {
   const pipe = useScene((s) => {
     if (selectedIds.length !== 1) return null
     const node = s.nodes[selectedIds[0] as AnyNodeId]
-    return node?.type === 'pipe-segment' ? (node as PipeSegmentNode) : null
+    return isPortKind(node, 'pipe-segment') ? (node as PipeSegmentNode) : null
   })
 
   // Portal target: the pipe's registered group. Resolved with a rAF
@@ -159,7 +157,7 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
   })
   const unit = useViewer((s) => s.unit)
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null)
-  const claimHandleDrag = useHandleDragScope()
+  const holdHandle = useHandleDragScope()
   const [gradeNotice, setGradeNotice] = useState('')
   const [runMoving, setRunMoving] = useState(false)
   const [moveGhost, setMoveGhost] = useState<PipeRunMoveGhost | null>(null)
@@ -298,7 +296,7 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       ? useScene.getState().nodes[pipe.wallAttachment.wallId]
       : undefined
     const attachmentFor = (path: Point[]) =>
-      pipe.wallAttachment && wall?.type === 'wall'
+      pipe.wallAttachment && isNativeWall(wall)
         ? refreshWallRunAttachment(path, pipe.wallAttachment, wall)
         : pipe.wallAttachment
     const withEndCapFollow = (
@@ -411,12 +409,11 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
         if (scene.nodes[id]) scene.markDirty(id)
       }
     }
-    useViewer.getState().setInputDragging(true)
     document.body.style.cursor = kind.axis === 'y' ? 'ns-resize' : 'grabbing'
     setDraggingIndex(index)
-    const releaseScope = claimHandleDrag(pipe.id, PATH_POINT_DRAG_LABEL, () => {
-      swallowNextClick()
-      finish(false)
+    holdHandle(pipe.id, PATH_POINT_DRAG_LABEL, e, {
+      onMove: (event) => onMove(event),
+      finish: (commit) => finish(commit),
     })
 
     const isEndpoint = index === 0 || index === initialPath.length - 1
@@ -494,24 +491,31 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       if (!next) return
       drag.snapTarget = undefined
       if (isEndpoint && (detached || !drag.fittingEndpoint)) {
-        const port = findNearestPortXZ([next[0], next[1], next[2]], snapPorts, PORT_SNAP_RADIUS_M)
+        const port = findNearestPortXZ(
+          [next[0], next[1], next[2]],
+          snapPorts,
+          TUNING.run.connectionEnd,
+        )
         if (port) {
           next = [port.position[0], port.position[1], port.position[2]]
           drag.snapTarget = port
         }
       }
-      if (next[0] === drag.current[0] && next[1] === drag.current[1] && next[2] === drag.current[2])
-        return
-      const batch = buildDragBatch(drag, next, detached)
-      if (!batch) {
-        setGradeNotice(i18n._(pipeGradeBlockedNotice))
-        return
-      }
-      setGradeNotice('')
+      if (detached === drag.detached && next.every((v, axis) => v === drag.current[axis])) return
+      // Where it cannot go it is shown alone, and release writes nothing.
       drag.current = next
       drag.detached = detached
+      const batch = buildDragBatch(drag, next, detached)
+      setGradeNotice(batch ? '' : i18n._(pipeGradeBlockedNotice))
       if (step > 0) triggerSFX('sfx:grid-snap')
-      publishLivePreview(batch)
+      publishLivePreview(
+        batch ?? [
+          {
+            id: pipe.id as AnyNodeId,
+            data: { path: initialPath.map((p, i) => (i === index ? next : p)) },
+          },
+        ],
+      )
     }
 
     const finish = (commit: boolean) => {
@@ -546,19 +550,7 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       }
     }
 
-    const onUp = () => {
-      if (!dragRef.current) return
-      swallowNextClick()
-      finish(true)
-    }
-    const onCancel = () => finish(false)
-
     const cleanup = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onCancel)
-      releaseScope()
-      useViewer.getState().setInputDragging(false)
       document.body.style.cursor = ''
     }
 
@@ -569,15 +561,11 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       cleanup,
       connectivity,
       fittingEndpoint,
-      jointPartner:
-        partner?.type === 'pipe-segment'
-          ? { id: partner.id as AnyNodeId, startPath: partner.path.map((p) => [...p] as Point) }
-          : undefined,
+      jointPartner: isPortKind(partner, 'pipe-segment')
+        ? { id: partner.id as AnyNodeId, startPath: partner.path.map((p) => [...p] as Point) }
+        : undefined,
       detached: false,
     }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onCancel)
   }
 
   const onRunMoveDown = (kind: PipeRunMoveKind) => (e: ThreeEvent<PointerEvent>) => {
@@ -592,10 +580,6 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       pipe,
       kind,
       connectivity: analyzePortConnectivity(pipe as AnyNode, nodesById),
-      scenePorts: collectScenePorts({
-        excludeNodeId: pipe.id as AnyNodeId,
-        systems: DWV_PORT_SYSTEMS,
-      }),
       nodesById,
     })
     const previewHidden = new Map<AnyNodeId, () => void>()
@@ -667,12 +651,11 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       return local[0] * kind.dir[0] + local[2] * kind.dir[1]
     }
     const startSample = sample(e.nativeEvent.clientX, e.nativeEvent.clientY)
-    useViewer.getState().setInputDragging(true)
     document.body.style.cursor = kind.axis === 'y' ? 'ns-resize' : 'grabbing'
     setRunMoving(true)
-    const releaseScope = claimHandleDrag(pipe.id, AXIS_MOVE_DRAG_LABEL, () => {
-      swallowNextClick()
-      finish(false)
+    holdHandle(pipe.id, AXIS_MOVE_DRAG_LABEL, e, {
+      onMove: (event) => onMove(event),
+      finish: (commit) => finish(commit),
     })
     let delta = 0
 
@@ -686,13 +669,9 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       delta = next
       if (step > 0) triggerSFX('sfx:grid-snap')
       const frame = move.update(next)
-      if (frame.status === 'blocked') {
-        setGradeNotice(i18n._(pipeGradeBlockedNotice))
-        return
-      }
-      setGradeNotice('')
+      setGradeNotice(frame.status === 'blocked' ? i18n._(pipeGradeBlockedNotice) : '')
       setMoveGhost(frame.ghost)
-      if (frame.status === 'invalid') {
+      if (frame.status !== 'valid') {
         setPreviewHidden([])
         clearLivePreview()
         return
@@ -702,11 +681,6 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
     }
 
     const finish = (commit: boolean) => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onCancel)
-      releaseScope()
-      useViewer.getState().setInputDragging(false)
       clearPlacementSurface()
       document.body.style.cursor = ''
       setRunMoving(false)
@@ -734,16 +708,6 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
         ...change.update.map((update) => update.id),
       ])
     }
-
-    const onUp = () => {
-      swallowNextClick()
-      finish(true)
-    }
-    const onCancel = () => finish(false)
-
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onCancel)
   }
 
   const cornerArrows = useMemo(() => getCornerArrows(displayPipe), [displayPipe])

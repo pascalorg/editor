@@ -1,10 +1,12 @@
+import { ELEMENT_BASE_KINDS, type ElementBaseKinds } from '../schema/element-base-kinds'
 import type { FreeElementClass } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 
 export type BuiltInKind = Exclude<AnyNode['type'], FreeElementClass>
+type HistoricalKind = BuiltInKind | keyof typeof RETIRED_VENT_VERSIONS
 
 /** Frozen at the versioned-ingress baseline. Upgraders start above this table. */
-export const BASELINE_FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = Object.freeze({
+export const BASELINE_FAMILY_VERSIONS: Readonly<Record<HistoricalKind, number>> = Object.freeze({
   beam: 1,
   block: 5,
   'box-vent': 3,
@@ -52,6 +54,7 @@ export const BASELINE_FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = O
   rock: 1,
   roof: 4,
   'roof-segment': 7,
+  'roof-vent': 0,
   scan: 4,
   separator: 1,
   shelf: 2,
@@ -71,10 +74,10 @@ export const BASELINE_FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = O
   zone: 2,
 })
 
-export const FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = Object.freeze({
+const PRE_ACTIVATION_VERSIONS: Readonly<Record<HistoricalKind, number>> = Object.freeze({
   ...BASELINE_FAMILY_VERSIONS,
   'procedural-item': 2,
-  elevator: BASELINE_FAMILY_VERSIONS['elevator'] + 1,
+  elevator: 2,
   block: BASELINE_FAMILY_VERSIONS['block'] + 1,
   item: BASELINE_FAMILY_VERSIONS['item'] + 1,
   robot: BASELINE_FAMILY_VERSIONS['robot'] + 1,
@@ -86,6 +89,7 @@ export const FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = Object.fre
   cupola: BASELINE_FAMILY_VERSIONS['cupola'] + 1,
   'solar-panel': BASELINE_FAMILY_VERSIONS['solar-panel'] + 1,
   chimney: BASELINE_FAMILY_VERSIONS['chimney'] + 1,
+  dormer: BASELINE_FAMILY_VERSIONS['dormer'] + 1,
   gutter: BASELINE_FAMILY_VERSIONS['gutter'] + 1,
   skylight: BASELINE_FAMILY_VERSIONS['skylight'] + 1,
 
@@ -107,13 +111,51 @@ export const FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = Object.fre
   'element-type': 3,
 })
 
+// Spatial sites have their own SI boundary and never become element occurrences.
+export const SHARED_ACTIVATION_VERSIONS = Object.freeze({ element: 7, 'element-type': 4, site: 2 })
+export const RETIRED_VENT_VERSIONS = Object.freeze({
+  'box-vent': 4,
+  'eyebrow-vent': 4,
+  'ridge-vent': 2,
+  'turbine-vent': 4,
+})
+export function familyBaseline(kind: string): number | undefined {
+  return Object.hasOwn(BASELINE_FAMILY_VERSIONS, kind)
+    ? BASELINE_FAMILY_VERSIONS[kind as BuiltInKind]
+    : undefined
+}
+export function activationVersions(kinds: ElementBaseKinds): Readonly<Record<string, number>> {
+  if (!Object.keys(kinds).length) return PRE_ACTIVATION_VERSIONS
+  const current: Record<string, number> = {
+    ...PRE_ACTIVATION_VERSIONS,
+    site: SHARED_ACTIVATION_VERSIONS.site,
+    element: SHARED_ACTIVATION_VERSIONS.element,
+    'element-type': SHARED_ACTIVATION_VERSIONS['element-type'],
+  }
+  for (const [slug, entry] of Object.entries(kinds)) current[slug] = entry.version
+  if (kinds['roof-vent'])
+    for (const slug of Object.keys(RETIRED_VENT_VERSIONS)) delete current[slug]
+  return Object.freeze(current)
+}
+export const FAMILY_VERSIONS = activationVersions(ELEMENT_BASE_KINDS) as Readonly<
+  Record<BuiltInKind, number>
+>
+export function retiredVent(kind: string, current: Readonly<Record<string, number>>) {
+  return !!current['roof-vent'] && Object.hasOwn(RETIRED_VENT_VERSIONS, kind)
+}
+export function supportedVersion(kind: string, current: Readonly<Record<string, number>>) {
+  if (retiredVent(kind, current))
+    return RETIRED_VENT_VERSIONS[kind as keyof typeof RETIRED_VENT_VERSIONS]
+  return Object.hasOwn(current, kind) ? current[kind] : familyBaseline(kind)
+}
+
 /** Missing entries are the frozen baseline, on disk and on the wire. */
 export function sparseFamilyVersions(
   versions: Readonly<Record<string, number>> = FAMILY_VERSIONS,
 ): Record<string, number> {
   return Object.fromEntries(
     Object.entries(versions).filter(
-      ([kind, version]) => version > (BASELINE_FAMILY_VERSIONS[kind as BuiltInKind] ?? 0),
+      ([kind, version]) => !retiredVent(kind, versions) && version > (familyBaseline(kind) ?? 0),
     ),
   )
 }
@@ -131,6 +173,8 @@ export function newerFamily(
 ): string | undefined {
   return Object.keys(versions ?? {}).find(
     (kind) =>
-      versions![kind]! > (current[kind] ?? BASELINE_FAMILY_VERSIONS[kind as BuiltInKind] ?? 0),
+      !Number.isSafeInteger(versions![kind]) ||
+      versions![kind]! < 0 ||
+      versions![kind]! > (supportedVersion(kind, current) ?? -1),
   )
 }

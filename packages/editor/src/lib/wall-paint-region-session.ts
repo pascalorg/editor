@@ -1,4 +1,4 @@
-import { type AnyNodeId, useScene, type WallFace } from '@pascal-app/core'
+import { type AnyNodeId, isNativeWall, useScene, type WallFace } from '@pascal-app/core'
 import { create } from 'zustand'
 import useEditor from '../store/use-editor'
 import { beginGesture, type GestureHandle } from './gesture-lifecycle'
@@ -84,7 +84,7 @@ function faceHeightAt(hit: WallRegionHit, u: number) {
 function targetsFor(hit: WallRegionHit): WallRegionSnapTargets {
   const nodes = useScene.getState().nodes
   const wall = nodes[hit.wallId as AnyNodeId]
-  if (wall?.type !== 'wall') return { u: [0, hit.length], v: [0, DEFAULT_WAINSCOT_HEIGHT] }
+  if (!isNativeWall(wall)) return { u: [0, hit.length], v: [0, DEFAULT_WAINSCOT_HEIGHT] }
   const targets = wallRegionSnapTargets(wall, hit.face, nodes, hit.runs)
   return { ...targets, v: [...targets.v, faceHeightAt(hit, hit.u)] }
 }
@@ -169,7 +169,7 @@ export function pressWallRegion(
     return false
   }
   const wall = useScene.getState().nodes[hit.wallId as AnyNodeId]
-  if (wall?.type !== 'wall' || useScene.getState().readOnly) return false
+  if (!isNativeWall(wall) || useScene.getState().readOnly) return false
   if (!wallFaceHasRoom(wall, hit.face)) {
     regionMode.setNotice(WALL_REGION_CAP_MESSAGE)
     return false
@@ -182,7 +182,7 @@ export function pressWallRegion(
     paintSubMode: true,
     stale: () => {
       const state = useScene.getState()
-      return state.readOnly || state.nodes[hit.wallId as AnyNodeId]?.type !== 'wall'
+      return state.readOnly || !isNativeWall(state.nodes[hit.wallId as AnyNodeId])
     },
     onCancel: () => {
       if (gesture?.owner === owner) gesture = null

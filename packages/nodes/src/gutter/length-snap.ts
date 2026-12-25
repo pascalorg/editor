@@ -1,8 +1,9 @@
 import type { AnyNodeId, GutterNode, RoofSegmentNode, SceneApi } from '@pascal-app/core'
+import { TUNING } from '@pascal-app/core'
 
 /**
  * Length-handle snap. When the user drags a gutter's ±X length handle
- * and the proposed endpoint lands within `SNAP_RADIUS` of the geometric
+ * and the proposed endpoint lands within `TUNING.line.gutterEnd` of the geometric
  * CORNER it would form with another gutter — the intersection of their
  * two length-axis lines — the dragged gutter's length is pulled so its
  * end lands exactly on that corner. The corner-mitre detector's match
@@ -29,11 +30,7 @@ import type { AnyNodeId, GutterNode, RoofSegmentNode, SceneApi } from '@pascal-a
  * length for the caller to apply.
  */
 
-// 10 cm catch radius — wide enough that the user doesn't need pixel-
-// perfect dragging, narrow enough that unrelated gutters on the
-// opposite eave don't accidentally bind.
-const SNAP_RADIUS = 0.1
-const SNAP_RADIUS_SQ = SNAP_RADIUS * SNAP_RADIUS
+const SNAP_RADIUS_SQ = TUNING.line.gutterEnd ** 2
 
 // Cross product below this counts as parallel axes — no intersection,
 // fall back to snapping A onto B's current endpoint without modifying B.

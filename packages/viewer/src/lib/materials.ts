@@ -993,8 +993,12 @@ export function createSurfaceRoleMaterial(
           side: resolvedSide,
           transparent: true,
         })
-      : new MeshLambertNodeMaterial({
+      : // Standard, not Lambert: the daylight look's sky is an environment, which Lambert ignores,
+        // leaving every side the sun does not reach pure black.
+        new MeshStandardNodeMaterial({
           color: resolveSurfaceColor(role, preset, sceneThemeId),
+          roughness: 0.9,
+          metalness: 0,
           side: resolvedSide,
         })
 

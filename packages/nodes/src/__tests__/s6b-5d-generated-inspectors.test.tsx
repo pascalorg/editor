@@ -16,9 +16,14 @@ import {
   ChimneyNode,
   CupolaNode,
   clearSceneHistory,
+  DownspoutNode,
+  downspoutLink,
   EyebrowVentNode,
+  emitter,
+  GutterNode,
   LevelNode,
   nodeRegistry,
+  outletLink,
   RidgeVentNode,
   RoofNode,
   RoofSegmentNode,
@@ -29,18 +34,22 @@ import {
   SOLAR_PANEL_PRESETS,
   SolarPanelNode,
   SpawnNode,
+  StairNode,
+  StairSegmentNode,
   TurbineVentNode,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
 import {
+  cancelActiveTool,
   InspectedNodesContext,
   Inspector as ParametricInspector,
   useEditor,
+  useHandleGroup,
   useInspectorExpanded,
 } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { useGeometryStatus, useViewer } from '@pascal-app/viewer'
 import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -48,10 +57,7 @@ import { builtinPlugin } from '../index'
 import { computeUniformity } from './uniformity-counts'
 
 const MIGRATED_KINDS = [
-  'box-vent',
-  'eyebrow-vent',
-  'ridge-vent',
-  'turbine-vent',
+  'roof-vent',
   'cupola',
   'spawn',
   'solar-panel',
@@ -60,10 +66,7 @@ const MIGRATED_KINDS = [
 ] as const
 
 const EXPECTED_CUSTOM_ROWS: Record<(typeof MIGRATED_KINDS)[number], number> = {
-  'box-vent': 0,
-  'eyebrow-vent': 0,
-  'ridge-vent': 0,
-  'turbine-vent': 0,
+  'roof-vent': 0,
   cupola: 0,
   spawn: 0,
   'solar-panel': 0,
@@ -249,8 +252,11 @@ function findDragHandleForSlider(labelText: string): HTMLElement {
   return handle!
 }
 
-async function editSlider(labelText: string, typedValue: string) {
-  const button = findSliderButton(labelText)
+async function editSlider(
+  labelText: string,
+  typedValue: string,
+  button = findSliderButton(labelText),
+) {
   expect(button, `Expected slider button for "${labelText}"`).not.toBeNull()
   await act(async () => {
     button!.click()
@@ -709,5 +715,603 @@ describe('S6B-5D skylight generated inspector', () => {
     expect(findSliderButton('Track width')).not.toBeNull()
 
     await verifySliderDragOneUndoNoMidWrites(skylight.id, 'Width', 'width')
+  })
+})
+
+describe('roof segment generated inspector', () => {
+  const live = () => useScene.getState().nodes.rseg_s6b5d as RoofSegmentNode
+  const steps = () => useScene.temporal.getState().pastStates.length
+  const undo = () => act(async () => useScene.temporal.getState().undo())
+  const text = () => container.textContent ?? ''
+  const field = <T extends HTMLElement>(label: string, tag: 'select' | 'input') => {
+    const found = [...container.querySelectorAll(tag)].find(
+      (element) => element.getAttribute('aria-label') === label,
+    )
+    expect(found, `Expected ${tag} "${label}"`).toBeDefined()
+    return found as unknown as T
+  }
+  const choose = (label: string, value: string) =>
+    act(async () => {
+      const select = field<HTMLSelectElement>(label, 'select')
+      select.value = value
+      select.dispatchEvent(new dom.Event('change', { bubbles: true }) as never)
+    })
+  const setInput = (input: HTMLInputElement, value: string) => {
+    input.dispatchEvent(new dom.FocusEvent('focusin', { bubbles: true }) as never)
+    Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set?.call(
+      input,
+      value,
+    )
+    input.dispatchEvent(new dom.Event('input', { bubbles: true }) as never)
+    input.dispatchEvent(new dom.KeyboardEvent('keyup', { key: '0', bubbles: true }) as never)
+  }
+  const type = (label: string, value: string) =>
+    act(async () => {
+      const input = field<HTMLInputElement>(label, 'input')
+      setInput(input, value)
+      input.dispatchEvent(new dom.FocusEvent('focusout', { bubbles: true }) as never)
+    })
+  const openSection = (title: string) =>
+    act(async () => {
+      const header = [...container.querySelectorAll('button')].find(
+        (button) => button.textContent?.trim() === title,
+      )
+      expect(header, `Expected section "${title}"`).toBeDefined()
+      header!.click()
+    })
+  const pickPreset = (id: string) =>
+    act(async () => {
+      const card = container.querySelector(`[data-preset-id="${id}"]`) as HTMLButtonElement | null
+      expect(card, `Expected preset "${id}"`).not.toBeNull()
+      card!.click()
+    })
+  const setup = async (patch: Partial<RoofSegmentNode> = {}) => {
+    const seeded = seedBaseScene()
+    if (Object.keys(patch).length)
+      useScene.document.transact({ origin: 'local', history: 'ignore' }, (tx) => {
+        tx.updateNode(seeded.segment.id, patch as Partial<AnyNode>)
+      })
+    clearSceneHistory()
+    await mountInspector(seeded.segment.id)
+    return seeded
+  }
+
+  test('sizes preview on drag and commit once; the pitch presets write the pitch', async () => {
+    await setup()
+    await verifySliderDragOneUndoNoMidWrites('rseg_s6b5d' as AnyNodeId, 'Width', 'width')
+    await pickPreset('26.57')
+    expect(live().pitch).toBeCloseTo(26.57, 5)
+    expect(container.querySelector('[data-preset-id="26.57"]')?.getAttribute('aria-checked')).toBe(
+      'true',
+    )
+    await editSlider('Angle', '30')
+    expect(live().pitch).toBe(30)
+  })
+
+  test('the eave overhang is edited as it reads in plan', async () => {
+    await setup()
+    await editSlider('Eave overhang', '0.5')
+    expect(live().overhang).toBeCloseTo(0.5 / Math.cos(Math.PI / 6), 5)
+    expect(findSliderButton('Eave overhang')?.textContent).toStartWith('0.50')
+  })
+
+  test('a conical form is round, loses its trim and its own vents, in one step', async () => {
+    const { segment } = await setup({
+      trim: { ...RoofSegmentNode.parse({}).trim!, left: 1 } as RoofSegmentNode['trim'],
+    })
+    expect(text()).toContain('Trimmed')
+    await act(async () => {
+      const row = [...container.querySelectorAll('div')].find(
+        (element) =>
+          element.childElementCount === 0 && element.textContent?.trim() === 'Auto ridge vent',
+      )
+      row!.click()
+    })
+    const vents = () =>
+      useScene.document
+        .byKind('roof-vent')
+        .filter((node) => node.shapeSource.recipeId === 'ridge-vent')
+    expect(vents()).toHaveLength(1)
+    expect(steps()).toBe(1)
+
+    clearSceneHistory()
+    await pickPreset('conical')
+    expect(live()).toMatchObject({
+      roofType: 'conical',
+      width: 6,
+      depth: 6,
+      conicalFullCircle: true,
+      trim: { left: 0 },
+    })
+    expect(vents()).toHaveLength(0)
+    expect(steps()).toBe(1)
+    expect(findSliderButton('Diameter')).not.toBeNull()
+    expect(findSliderButton('Depth')).toBeNull()
+    await undo()
+    expect(live()).toMatchObject({ roofType: 'gable', depth: 4, trim: { left: 1 } })
+    expect(vents().map((vent) => vent.parentId)).toEqual([segment.id])
+  })
+
+  test('Auto ridge vent brings its vent and takes it away, a step each', async () => {
+    await setup()
+    const toggle = () =>
+      act(async () => {
+        const row = [...container.querySelectorAll('div')].find(
+          (element) =>
+            element.childElementCount === 0 && element.textContent?.trim() === 'Auto ridge vent',
+        )
+        row!.click()
+      })
+    await toggle()
+    expect(
+      useScene.document
+        .byKind('roof-vent')
+        .filter((node) => node.shapeSource.recipeId === 'ridge-vent'),
+    ).toHaveLength(1)
+    await toggle()
+    expect(
+      useScene.document
+        .byKind('roof-vent')
+        .filter((node) => node.shapeSource.recipeId === 'ridge-vent'),
+    ).toHaveLength(0)
+    expect(steps()).toBe(2)
+  })
+
+  test("a lean-to's plane keeps the form its lean-to chose", async () => {
+    await setup({ metadata: { managedByLeanTo: 'lean_a', leanToRole: 'roof-segment' } })
+    await pickPreset('hip')
+    expect(live().roofType).toBe('gable')
+    expect(steps()).toBe(0)
+  })
+
+  test('trimming opens from its row, says so there, and Done goes back to the roof', async () => {
+    const { roof, segment } = await setup({
+      trim: { ...RoofSegmentNode.parse({}).trim!, left: 1 } as RoofSegmentNode['trim'],
+    })
+    const row = () => container.querySelector(`[data-list-item="${segment.id}/trim"]`)!
+    await act(async () => (row().querySelector('[data-list-select]') as HTMLElement).click())
+    expect(useHandleGroup.getState().active).toEqual({ nodeId: segment.id, group: 'trim' })
+    expect(row().textContent).toContain('Footprint (Editing)')
+
+    // Reset is at hand while the arrows are, and leaves them up.
+    await act(async () => (row().querySelector('[data-list-remove]') as HTMLElement).click())
+    expect(live().trim?.left ?? 0).toBe(0)
+    expect(row().querySelector('[data-list-remove]')).toBeNull()
+    expect(steps()).toBe(1)
+    expect(useHandleGroup.getState().active).toEqual({ nodeId: segment.id, group: 'trim' })
+
+    await clickButtonByText('Done')
+    expect(useHandleGroup.getState().active).toBeNull()
+    expect(useViewer.getState().selection.selectedIds).toEqual([roof.id])
+  })
+
+  test('trimming closes on Escape before the segment is let go, and with the form that takes none', async () => {
+    const { segment } = await setup()
+    const open = () =>
+      act(async () =>
+        (
+          container.querySelector(
+            `[data-list-item="${segment.id}/trim"] [data-list-select]`,
+          ) as HTMLElement
+        ).click(),
+      )
+    await open()
+    await act(async () => void cancelActiveTool())
+    expect(useHandleGroup.getState().active).toBeNull()
+    expect(useViewer.getState().selection.selectedIds).toEqual([segment.id])
+
+    await open()
+    expect(useHandleGroup.getState().active).not.toBeNull()
+    await pickPreset('conical')
+    expect(useHandleGroup.getState().active).toBeNull()
+  })
+
+  test('undo is not spent on closing the trim arrows', async () => {
+    const { segment } = await setup()
+    await act(async () =>
+      (
+        container.querySelector(
+          `[data-list-item="${segment.id}/trim"] [data-list-select]`,
+        ) as HTMLElement
+      ).click(),
+    )
+    await act(async () => void emitter.emit('tool:cancel', { history: true }))
+    expect(useHandleGroup.getState().active).toEqual({ nodeId: segment.id, group: 'trim' })
+  })
+
+  test('deleting a plane goes back to its roof', async () => {
+    const { roof } = await setup()
+    addNode(RoofSegmentNode.parse({ id: 'rseg_other', parentId: roof.id }), roof.id as AnyNodeId)
+    const [remove] = [...container.querySelectorAll('button')].filter((button) =>
+      button.textContent?.trim().startsWith('Delete'),
+    )
+    await act(async () => remove!.click())
+    expect(useScene.getState().nodes['rseg_s6b5d' as AnyNodeId]).toBeUndefined()
+    expect(useViewer.getState().selection.selectedIds).toEqual([roof.id])
+  })
+
+  test('layers: a plain deck states them, Edit layers stores them, and each is edited in one step', async () => {
+    const { roof } = await setup()
+    const other = RoofSegmentNode.parse({ id: 'rseg_other', parentId: roof.id })
+    addNode(other, roof.id as AnyNodeId)
+    expect(text()).toContain('Architectural shingle')
+    expect(live().buildUp).toBeUndefined()
+
+    await clickButtonByText('Edit layers')
+    const preset = live().buildUp!
+    expect(preset.presetId).toBeDefined()
+
+    // A name is no change of material.
+    await type('Roofing name', 'GAF Timberline HDZ')
+    expect(live().buildUp).toMatchObject({
+      presetId: preset.presetId!,
+      roofing: { kind: preset.roofing.kind, name: 'GAF Timberline HDZ' },
+    })
+    await choose('Framing', 'rafters')
+    expect(live().buildUp).toMatchObject({
+      structure: { ...preset.structure, system: 'rafters' },
+      roofing: { name: 'GAF Timberline HDZ' },
+    })
+    expect(live().buildUp!.presetId).toBeUndefined()
+    const covering = live().shingleThickness
+    await choose('Roofing', 'concrete-tile')
+    expect(live().buildUp!.roofing.name).toBeUndefined()
+    expect(live().shingleThickness).not.toBe(covering)
+    expect(steps()).toBe(4)
+
+    await clickButtonByText('Apply to all planes of this roof')
+    expect((useScene.getState().nodes.rseg_other as RoofSegmentNode).buildUp).toEqual(
+      live().buildUp,
+    )
+    expect(steps()).toBe(5)
+  })
+
+  test('glazing: the grid, a colour and one panel', async () => {
+    await setup()
+    await clickButtonByText('Glazed')
+    expect(live().roofSystem).toBe('glazed')
+    expect(text()).not.toContain('Edit layers')
+
+    const across = () => live().glazing!.across
+    await act(async () => {
+      const [layout] = [...container.querySelectorAll('select')].filter(
+        (element) => element.getAttribute('aria-label') === 'Layout',
+      ) as unknown as HTMLSelectElement[]
+      layout!.value = 'count'
+      layout!.dispatchEvent(new dom.Event('change', { bubbles: true }) as never)
+    })
+    await editSlider('Panels', '5')
+    expect(across()).toMatchObject({ layout: 'count', count: 5 })
+    await editSlider('Frame width', '80')
+    expect(live().glazing!.frameWidth).toBeCloseTo(0.08, 6)
+    await editSlider('Opacity', '40')
+    expect(live().glazing!.glassOpacity).toBeCloseTo(0.4, 6)
+
+    // The picker previews as it moves and is one step when it closes.
+    clearSceneHistory()
+    const swatch = field<HTMLInputElement>('Glass tint', 'input')
+    await act(async () => setInput(swatch, '#112233'))
+    await act(async () => setInput(swatch, '#223344'))
+    expect(steps()).toBe(0)
+    expect(useLiveNodeOverrides.getState().get('rseg_s6b5d' as AnyNodeId)).toMatchObject({
+      glazing: { glassColor: '#223344' },
+    })
+    await act(async () => {
+      swatch.dispatchEvent(new dom.FocusEvent('focusout', { bubbles: true }) as never)
+    })
+    expect(live().glazing!.glassColor).toBe('#223344')
+    expect(steps()).toBe(1)
+
+    // Closing the picker is the edit, with the swatch still focused; leaving it adds nothing.
+    await act(async () => setInput(swatch, '#334455'))
+    await act(async () => {
+      swatch.dispatchEvent(new dom.Event('change', { bubbles: true }) as never)
+    })
+    expect(live().glazing!.glassColor).toBe('#334455')
+    await act(async () => {
+      swatch.dispatchEvent(new dom.FocusEvent('focusout', { bubbles: true }) as never)
+    })
+    expect(steps()).toBe(2)
+    // Escape takes the preview back.
+    const shown = () => useLiveNodeOverrides.getState().get('rseg_s6b5d' as AnyNodeId)
+    await act(async () => setInput(swatch, '#445566'))
+    expect(shown()).toBeDefined()
+    await act(async () => {
+      swatch.dispatchEvent(
+        new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as never,
+      )
+    })
+    expect(shown()).toBeUndefined()
+    expect(swatch.value).toBe('#334455')
+    await act(async () => {
+      swatch.dispatchEvent(new dom.FocusEvent('focusout', { bubbles: true }) as never)
+    })
+    expect(live().glazing!.glassColor).toBe('#334455')
+    expect(steps()).toBe(2)
+
+    // Turning the rows to another panel saves nothing; its infill does.
+    clearSceneHistory()
+    await openSection('Individual panels')
+    await choose('Roof face', 'back')
+    await editSlider('Column', '3')
+    expect(steps()).toBe(0)
+    const infill = [...container.querySelectorAll('[role="group"]')].find(
+      (group) => group.getAttribute('aria-label') === 'Panel infill',
+    )!
+    const pick = (label: string) =>
+      act(async () => {
+        const option = [...infill.querySelectorAll('button')].find(
+          (button) => button.textContent?.trim() === label,
+        )
+        option!.click()
+      })
+    await pick('Solid')
+    expect(live().glazing!.panels).toEqual([{ face: 'back', column: 2, row: 0, type: 'solid' }])
+    expect(steps()).toBe(1)
+    // The rows stay on that panel after the edit.
+    expect(findSliderButton('Column')?.textContent).toBe('3')
+    await editSlider('Column', '1')
+    await pick('Empty')
+    expect(live().glazing!.panels).toEqual([
+      { face: 'back', column: 2, row: 0, type: 'solid' },
+      { face: 'back', column: 0, row: 0, type: 'empty' },
+    ])
+    await pick('Default')
+    expect(live().glazing!.panels).toEqual([{ face: 'back', column: 2, row: 0, type: 'solid' }])
+
+    // A pick the inspector goes away under is dropped, preview and all.
+    const color = live().glazing!.glassColor
+    await act(async () => setInput(field<HTMLInputElement>('Glass tint', 'input'), '#556677'))
+    expect(shown()).toBeDefined()
+    await act(async () => root.render(null))
+    expect(shown()).toBeUndefined()
+    expect(live().glazing!.glassColor).toBe(color)
+  })
+
+  test('a form glazing does not fit says which ones it does', async () => {
+    await setup({ roofType: 'hip' })
+    expect(text()).toContain('Glazing is available for gable, straight shed, and barrel roofs.')
+    expect(
+      [...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Glazed'),
+    ).toBe(false)
+  })
+
+  test('says when the shape could not be rebuilt', async () => {
+    const { segment } = await setup()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    await act(async () =>
+      useGeometryStatus.setState({
+        failures: new Map([[segment.id as AnyNodeId, 'invalid-geometry' as never]]),
+      }),
+    )
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Retry roof geometry')
+    await act(async () => useGeometryStatus.setState({ failures: new Map() }))
+  })
+})
+
+describe('what a row shows besides its own node', () => {
+  const overrides = (id: string) =>
+    useLiveNodeOverrides.getState().get(id as AnyNodeId) as Record<string, unknown> | undefined
+  const scrub = async (label: string, from: number, to: number) => {
+    const send = (type: string, clientX: number) =>
+      act(async () => {
+        findDragHandleForSlider(label).dispatchEvent(
+          new dom.PointerEvent(type, { bubbles: true, clientX, pointerId: 1 }) as never,
+        )
+      })
+    await send('pointerdown', from)
+    await send('pointermove', to)
+    return () => send('pointercancel', to)
+  }
+
+  test('hardware that is off has no spacing row, on a gutter and on a downspout', async () => {
+    const { segment } = seedBaseScene()
+    const gutter = GutterNode.parse({ id: 'gutter_rows', parentId: segment.id })
+    const downspout = DownspoutNode.parse({ id: 'downspout_rows', parentId: segment.id })
+    addNode(gutter, segment.id as AnyNodeId)
+    addNode(downspout, segment.id as AnyNodeId)
+    for (const [node, label, off] of [
+      [gutter, 'Hanger spacing', { hangerStyle: 'none' }],
+      [downspout, 'Strap spacing', { strapStyle: 'none' }],
+    ] as const) {
+      await mountInspector(node.id as AnyNodeId)
+      expect(findSliderButton(label)).not.toBeNull()
+      await act(async () => useScene.getState().updateNode(node.id as AnyNodeId, off as never))
+      expect(findSliderButton(label)).toBeNull()
+    }
+    // A downspout's two lengths have names of their own.
+    expect(container.textContent).toContain('Length mode')
+    expect(container.textContent).toContain('To ground')
+    expect(container.textContent).toContain('Custom')
+  })
+
+  test('Offset slides the outlet on the gutter as it is dragged, and gives it back when dropped', async () => {
+    const { segment } = seedBaseScene()
+    const gutter = GutterNode.parse({
+      id: 'gutter_rows',
+      parentId: segment.id,
+      length: 4,
+      outlets: [{ id: 'outlet_rows', offset: 0.5 }],
+      links: [outletLink('downspout_rows', 'outlet_rows')],
+    })
+    const downspout = DownspoutNode.parse({
+      id: 'downspout_rows',
+      parentId: segment.id,
+      links: [downspoutLink('gutter_rows', 'outlet_rows')],
+    })
+    useScene.document.transact({ origin: 'local', history: 'ignore' }, (tx) => {
+      tx.applyNodeChanges({
+        create: [gutter, downspout].map((node) => ({ node, parentId: segment.id as AnyNodeId })),
+      })
+    })
+    clearSceneHistory()
+    await mountInspector(downspout.id as AnyNodeId)
+    const drop = await scrub('Offset', 0, 40)
+    expect(overrides(gutter.id)).toMatchObject({ outlets: [{ offset: expect.closeTo(1) }] })
+    expect((useScene.document.get(gutter.id) as GutterNode).outlets[0]!.offset).toBe(0.5)
+    await drop()
+    expect(overrides(gutter.id)).toBeUndefined()
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  })
+
+  test('a stair is climbed anew from the floor under it while the floor’s row is dragged', async () => {
+    const { level, slab, building } = seedBaseScene()
+    const upper = LevelNode.parse({ id: 'level_risen', parentId: building.id, level: 1 })
+    const stair = StairNode.parse({
+      id: 'stair_risen',
+      parentId: level.id,
+      fromLevelId: level.id,
+      toLevelId: upper.id,
+      uniformRisers: true,
+      position: [2, 0, 1],
+      children: ['sseg_risen'],
+    })
+    const flight = StairSegmentNode.parse({ id: 'sseg_risen', parentId: stair.id, height: 2.8 })
+    useScene.document.transact({ origin: 'local', history: 'ignore' }, (tx) => {
+      tx.applyNodeChanges({
+        create: [upper, stair, flight].map((node) => ({
+          node,
+          parentId: node.parentId as AnyNodeId,
+        })),
+      })
+    })
+    clearSceneHistory()
+    await mountInspector(slab.id as AnyNodeId)
+    const before = useScene.getState().nodes
+    const drop = await scrub('Surface', 0, 40)
+    const elevation = overrides(slab.id)!.elevation as number
+    expect(elevation).toBeGreaterThan(0.2)
+    // As the arrow on the slab shows it: the row and the arrow are one preview.
+    const handles = nodeRegistry.get('slab')!.handles as (node: SlabNode) => {
+      kind: string
+      axis?: string
+      shape?: string
+      apply: (n: SlabNode, value: number) => Record<string, unknown>
+    }[]
+    const arrow = handles(slab).find(
+      (handle) => handle.kind === 'extent' && handle.axis === 'y' && handle.shape !== 'tracker',
+    )!
+    const row = overrides(flight.id)
+    expect(row?.height).toBeCloseTo(3)
+    await drop()
+    useLiveNodeOverrides.getState().set(slab.id, arrow.apply(slab, elevation - 0.15))
+    expect(overrides(flight.id)).toEqual(row)
+    useLiveNodeOverrides.getState().clear(slab.id)
+    expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+    expect(useScene.getState().nodes).toBe(before)
+  })
+
+  test('several roofs selected read their turn in degrees', async () => {
+    const { roof } = seedBaseScene()
+    const { MultiParametricInspector } = await import(
+      '../../../editor/src/components/ui/panels/multi-parametric-inspector'
+    )
+    const second = RoofNode.parse({ id: 'roof_second', parentId: roof.parentId })
+    addNode(second, roof.parentId as AnyNodeId)
+    for (const { id } of [roof, second])
+      useScene.getState().updateNode(id as AnyNodeId, { rotation: Math.PI / 2 } as never)
+    useViewer.getState().setSelection({ selectedIds: [roof.id, second.id] as never })
+    await act(async () => root.render(<MultiParametricInspector />))
+    expect(findSliderButton('Rotation')?.textContent).toBe('90°')
+  })
+})
+
+describe('a fitting', () => {
+  test.each(['duct-fitting', 'pipe-fitting'] as const)(
+    'the turn of a %s is read and typed in degrees',
+    async (kind) => {
+      const { level } = seedBaseScene()
+      const { schema, defaults } = nodeRegistry.get(kind)!
+      const fitting = schema.parse({
+        ...defaults(),
+        parentId: level.id,
+        rotation: [0, Math.PI / 4, 0],
+      }) as AnyNode
+      addNode(fitting, level.id)
+      await mountInspector(fitting.id)
+      const turn = () =>
+        [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit Y"]')].at(-1)!
+      if (!turn()) await clickButtonByText('Placement')
+      expect(turn().textContent).toBe('45.0°')
+
+      await editSlider('Y', '90', turn())
+      const { rotation } = useScene.getState().nodes[fitting.id] as AnyNode & { rotation: number[] }
+      expect(rotation[1]).toBeCloseTo(Math.PI / 2, 6)
+    },
+  )
+})
+
+test('a drain in an imperial project reads in feet and inches, its material by its trade name', async () => {
+  const { level } = seedBaseScene()
+  const { schema, defaults } = nodeRegistry.get('pipe-segment')!
+  const pipe = schema.parse({
+    ...defaults(),
+    parentId: level.id,
+    path: [
+      [0, 0.3048, 0],
+      [3, 0.3048, 0],
+    ],
+  }) as AnyNode
+  addNode(pipe, level.id)
+  const { unit } = useViewer.getState()
+  useViewer.setState({ unit: 'imperial' })
+  try {
+    await mountInspector(pipe.id)
+    await act(async () => {
+      await import('../pipe-segment/grade-inspector')
+    })
+    const text = () => container.textContent ?? ''
+    expect(text()).toContain('start 1\'0" · end 1\'0"')
+    expect(text()).not.toContain('(m)')
+    expect(text()).toContain('PVC')
+    expect(text()).not.toContain('Pvc')
+  } finally {
+    useViewer.setState({ unit })
+  }
+})
+
+describe('several roof vents selected together', () => {
+  const selectVents = async (vents: AnyNode[]) => {
+    const { MultiParametricInspector } = await import(
+      '../../../editor/src/components/ui/panels/multi-parametric-inspector'
+    )
+    for (const vent of vents) addNode(vent, vent.parentId as AnyNodeId)
+    useViewer.getState().setSelection({ selectedIds: vents.map(({ id }) => id) as never })
+    await act(async () => root.render(<MultiParametricInspector />))
+  }
+  const turbine = (id: string, parentId: string) =>
+    TurbineVentNode.parse({ id, parentId, roofSegmentId: parentId }) as AnyNode
+  const fieldOf = (id: string, key: string) =>
+    (useScene.getState().nodes[id as AnyNodeId] as Record<string, unknown>)[key]
+
+  test('two turbines offer the turbine styles, and one press writes both', async () => {
+    const { segment } = seedBaseScene()
+    await selectVents([turbine('tvent_a', segment.id), turbine('tvent_b', segment.id)])
+    const labels = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim())
+    expect(labels).not.toContain('Dome')
+    expect(findSliderButton('Spin speed')).not.toBeNull()
+    await clickButtonByText('Cylinder')
+    for (const id of ['tvent_a', 'tvent_b']) expect(fieldOf(id, 'style')).toBe('cylinder')
+    await clickButtonByText('Globe')
+    expect(fieldOf('tvent_a', 'style')).toBe('globe')
+  })
+
+  test('a box vent and a turbine share only what both have, within what both take', async () => {
+    const { segment } = seedBaseScene()
+    await selectVents([
+      BoxVentNode.parse({
+        id: 'bvent_a',
+        parentId: segment.id,
+        roofSegmentId: segment.id,
+      }) as AnyNode,
+      turbine('tvent_a', segment.id),
+    ])
+    const labels = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim())
+    for (const own of ['Dome', 'Cap', 'Globe', 'Cylinder']) expect(labels).not.toContain(own)
+    expect(findSliderButton('Spin speed')).toBeNull()
+    expect(findSliderButton('Width')).toBeNull()
+    // A box may be lower than a turbine: one edit keeps to what both take.
+    await editSlider('Height', '0.1')
+    for (const id of ['bvent_a', 'tvent_a']) expect(fieldOf(id, 'height')).toBeCloseTo(0.2, 5)
   })
 })

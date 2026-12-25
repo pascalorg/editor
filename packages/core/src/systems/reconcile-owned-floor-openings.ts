@@ -2,7 +2,6 @@ import { createFloorOpeningIndex, floorOpeningTargets } from '../lib/floor-openi
 import { applyStructureReconciliation } from '../lib/structure-commit'
 import type { NodePatch, SceneNodes } from '../lib/structure-kernel'
 import type { AnyNode } from '../schema'
-import { generateId } from '../schema/base'
 import type { SceneStore } from '../store/use-scene'
 
 /** Re-derives the structure of every level an owned opening change cut into or out of. */
@@ -37,6 +36,5 @@ export function reconcileOwnedFloorOpeningChanges(
       for (const target of floorOpeningTargets(nodes, opening, index)) levels.add(target.levelId)
     }
   }
-  if (levels.size)
-    applyStructureReconciliation(readingStore, { levelIds: [...levels], mintId: generateId })
+  if (levels.size) applyStructureReconciliation(readingStore, { levelIds: [...levels] })
 }

@@ -8,7 +8,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import * as THREE from 'three'
-import { generateExtrudedWall, wallTopYAt } from './wall-system'
+import { generateExtrudedWall, wallTopYAt } from './wall-geometry'
 
 describe('sloped wall top', () => {
   test('follows the slope inside the wall and never drops below the minimum end height', () => {

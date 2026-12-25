@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { isElementNode, nodeRegistry, registerNode } from '@pascal-app/core'
+import { computeGutterEaveY, isElementNode, nodeRegistry, registerNode } from '@pascal-app/core'
 import { shelfRecipe } from '@pascal-app/core/procedural-items'
 import * as schema from '@pascal-app/core/schema'
 import {
@@ -150,17 +150,14 @@ const REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
 }
 
 const ROOF_ACCESSORIES = [
-  'box-vent',
+  'roof-vent',
   'chimney',
   'cupola',
   'dormer',
   'downspout',
-  'eyebrow-vent',
   'gutter',
-  'ridge-vent',
   'skylight',
   'solar-panel',
-  'turbine-vent',
 ]
 
 /** Floor-placed kinds whose lift core resolves from the node itself, registry or not. */
@@ -492,7 +489,8 @@ describe('measure in world space', () => {
     try {
       registerNode({
         kind: 'wall',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 13,
         schema: WallNode,
         capabilities: {},
         measurement: {
@@ -571,18 +569,27 @@ describe('measure in world space', () => {
         [-50, 50],
       ],
     })
-    const wall = WallNode.parse({ start: [0, 0], end: [8, 0] })
+    const wall = WallNode.parse({ start: [0, 0], end: [8, 0], height: 4 })
     const segment = RoofSegmentNode.parse({ position: [2, 0, 0], wallHeight: 3 })
     const roof = RoofNode.parse({ position: [0, 3, 10], children: [segment.id] })
     const cabinet = CabinetNode.parse({ position: [5, 0, 5] })
     const stair = StairNode.parse({ position: [-5, 0, -5] })
-    const hosts: Record<string, AnyNode> = { site, wall, 'roof-segment': segment, cabinet, stair }
+    const building = Object.values(bridge.getNodes()).find((node) => node.type === 'building')!
+    const hosts: Record<string, AnyNode> = {
+      site,
+      building,
+      wall,
+      'roof-segment': segment,
+      cabinet,
+      stair,
+    }
     const hostOf: Record<string, string> = {
       lawn: 'site',
       door: 'wall',
       window: 'wall',
       'cabinet-module': 'cabinet',
       'stair-segment': 'stair',
+      elevator: 'building',
     }
     for (const kind of ROOF_ACCESSORIES) hostOf[kind] = 'roof-segment'
 
@@ -595,6 +602,11 @@ describe('measure in world space', () => {
       { op: 'create', node: stair, parentId: level.id as AnyNodeId },
     ]
     const covered = new Set(['site', 'building', 'level', 'zone', 'slab', 'wall', 'roof'])
+    const vents = Object.values(schema.roofVentConstructors).map((ctor) =>
+      ctor.parse({ parentId: segment.id, roofSegmentId: segment.id, containedIn: level.id }),
+    )
+    for (const node of vents) patches.push({ op: 'create', node, parentId: segment.id })
+    covered.add('roof-vent')
     for (const node of minimalNodes()) {
       if (covered.has(node.type) || hosts[node.type]) continue
       covered.add(node.type)
@@ -603,9 +615,13 @@ describe('measure in world space', () => {
         continue
       }
       const host = hosts[hostOf[node.type] ?? ''] ?? level
-      if (isElementNode(node) && level.type === 'level') node.containedIn = level.id
+      if (isElementNode(node) && level.type === 'level')
+        node.containedIn = host.type === 'building' ? host.id : level.id
       const data = node as Record<string, unknown>
-      if (host.type === 'wall') data.wallId = host.id
+      if (host.type === 'wall') {
+        data.wallId = host.id
+        data.position = [2, 1, 0]
+      }
       if (host.type === 'roof-segment') data.roofSegmentId = host.id
       patches.push({ op: 'create', node, parentId: host.id as AnyNodeId })
     }
@@ -614,6 +630,11 @@ describe('measure in world space', () => {
     // Every kind of the node union is in the scene, none skipped.
     expect([...covered].sort()).toEqual(AnyNode.options.flatMap(nodeKindsOf).sort())
 
+    for (const vent of vents)
+      expect(bridge.getNodes()[vent.id]).toMatchObject({
+        shapeSource: vent.shapeSource,
+        hostedBy: { hostId: segment.id },
+      })
     const failures: string[] = []
     const approximate: string[] = []
     const coreLiftedBelowDeck: string[] = []
@@ -625,6 +646,14 @@ describe('measure in world space', () => {
         continue
       }
       if (payload?.approximate?.some((entry) => entry.id === node.id)) approximate.push(node.type)
+      if (node.type === 'gutter') {
+        expect(payload?.fromPoint).toEqual([
+          2 + node.position[0],
+          3 + computeGutterEaveY(segment),
+          10 + node.position[2],
+        ])
+        expect(await approximateOf(node.id)).toBeUndefined()
+      }
       if (CORE_LIFTED.has(node.type) && node.parentId === level.id) {
         if ((payload?.fromPoint?.[1] ?? 0) < 1 - 1e-6) coreLiftedBelowDeck.push(node.type)
       }
@@ -641,10 +670,9 @@ describe('measure in world space', () => {
       'downspout',
       'duct-terminal',
       'fence',
-      'gutter',
       'hvac-equipment',
-      'ridge-vent',
       'robot',
+      'roof-vent',
       'skylight',
       'solar-panel',
       'spawn',

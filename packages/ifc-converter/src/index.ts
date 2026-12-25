@@ -1,7 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  BlockNode,
+  BeamNode,
   BuildingNode,
   CeilingNode,
   type Collection,
@@ -11,24 +11,43 @@ import {
   DEFAULT_WALL_HEIGHT,
   DEFAULT_WALL_THICKNESS,
   DoorNode,
+  ELEMENT_BASE_KINDS,
+  type ElementBaseKinds,
+  ElementNode,
   GROUND_SUPPORT_ID,
+  getWallCurveLength,
   ImportedMeshNode,
   type ImportedMeshPrimitiveValue,
+  isGeneralElement,
+  isNativeColumn,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
   LevelNode,
   polygonInteriorPoint,
   RoofNode,
+  type SceneMaterial,
   SiteNode,
   SlabNode,
   WallNode,
   WindowNode,
+  wallAttachmentSpan,
   ZoneNode,
   zoneColorForSeed,
 } from '@pascal-app/core'
 import { doorStandsUnderWallTop, NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
+import { isNativeStair } from '@pascal-app/core/schema'
 import * as WebIFC from 'web-ifc'
-import { extractBeamGeometry } from './beam-geometry'
-import { type IfcConversionSimplificationOptions, simplifyConvertedSceneGraph } from './cleanup'
+import { extractBeamGeometry, rectangularBeam } from './beam-geometry'
+import { readCirculationProduct } from './circulation-products'
+import {
+  type IfcConversionSimplificationOptions,
+  isPascalAuthored,
+  simplifyConvertedSceneGraph,
+} from './cleanup'
 import { importCollections } from './collections'
+import { readDistributionLinks, readDistributionProduct, readSiteProperties } from './distribution'
 import {
   doorDriveStyle,
   doorGlazingStyle,
@@ -36,8 +55,15 @@ import {
   doorStyleFromIfcOperation,
 } from './door-semantics'
 import {
+  constructIfcElements,
+  indexIfcElements,
+  meshClassFor,
+  meshOccurrence,
+} from './element-import'
+import {
   importElementProperties,
   type ProjectUnits,
+  readPropertyValue,
   readQuantity,
   referencedIds,
   type StoredElementProperties,
@@ -49,10 +75,13 @@ import {
   keepValidTriangles,
 } from './geometry-validity'
 import { nextId, seedIds } from './ids'
+import { readRoofProduct } from './roof-products'
 import { applyRoomFirstStructure } from './room-first'
 import { selectStoreyForElevation } from './storey-semantics'
+import { isStructuralKind, readStructure } from './structural-products'
 import { getUnitFactor, nonSiUnitTypes } from './units'
 import { redundantWallIds } from './wall-joins'
+import { type PathConnection, restorePathConnections, wallRecipe } from './wall-products'
 
 export type {
   IfcConversionSimplificationOptions,
@@ -63,6 +92,8 @@ export { conversionReportHasIssues, type IfcConversionReport } from './geometry-
 export type PascalNode = AnyNode
 
 export interface PascalSceneGraph {
+  familyVersions?: Record<string, number>
+  materials?: Record<string, SceneMaterial>
   nodes: Record<AnyNodeId, AnyNode>
   rootNodeIds: AnyNodeId[]
   collections?: Record<string, Collection>
@@ -853,6 +884,7 @@ function getExtrusionPosition(ifcApi: WebIFC.IfcAPI, modelID: number, element: a
 // --- Main converter ---
 
 export interface ConversionOptions {
+  elementBase?: ElementBaseKinds
   swapYZ?: boolean
   extrusionDepthIsHeight?: boolean
   swapProfileDimensions?: boolean
@@ -960,6 +992,17 @@ export async function convertIfcToPascalWithReport(
     nonSiUnitTypes: nonSiUnitTypes(ifcApi, modelID),
   }
 
+  const kinds = options?.elementBase ?? ELEMENT_BASE_KINDS
+  const index = Object.keys(kinds).length
+    ? indexIfcElements(ifcApi, modelID, projectUnits)
+    : undefined
+  const relationIds = (code: number) => {
+    const ids = index?.ids.get(code)
+    return ids
+      ? { size: () => ids.length, get: (i: number) => ids[i] }
+      : ifcApi.GetLineIDsWithType(modelID, code)
+  }
+  const readRelation = (id: number) => (index ? index.read(id) : ifcApi.GetLine(modelID, id))
   // Compute scene origin offset to center georeferenced models near (0,0,0)
   let originOffset: number[] = [0, 0, 0]
   try {
@@ -1007,11 +1050,11 @@ export async function convertIfcToPascalWithReport(
   }
 
   // First pass: collect spatial hierarchy relationships
-  const relAggregates = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELAGGREGATES)
+  const relAggregates = relationIds(WebIFC.IFCRELAGGREGATES)
 
   for (let i = 0; i < relAggregates.size(); i++) {
     const relID = relAggregates.get(i)
-    const rel = ifcApi.GetLine(modelID, relID)
+    const rel = readRelation(relID)
 
     if (rel.RelatingObject && rel.RelatedObjects) {
       const parentExpressID = rel.RelatingObject.value
@@ -1029,11 +1072,11 @@ export async function convertIfcToPascalWithReport(
   }
 
   // Second pass: collect spatial containment
-  const relContained = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELCONTAINEDINSPATIALSTRUCTURE)
+  const relContained = relationIds(WebIFC.IFCRELCONTAINEDINSPATIALSTRUCTURE)
 
   for (let i = 0; i < relContained.size(); i++) {
     const relID = relContained.get(i)
-    const rel = ifcApi.GetLine(modelID, relID)
+    const rel = readRelation(relID)
 
     if (rel.RelatingStructure && rel.RelatedElements) {
       const parentExpressID = rel.RelatingStructure.value
@@ -1052,13 +1095,16 @@ export async function convertIfcToPascalWithReport(
 
   // Elements a Pascal export wrote carry their node identity in a `Pascal`
   // property set; storeys carry their height as the GrossHeight quantity.
-  const pascalIdentity = new Map<number, { id: string; type: string }>()
+  const pascalIdentity = new Map<
+    number,
+    { id: string; type: string; values: Record<string, unknown> }
+  >()
   const grossHeightByExpressId = new Map<number, number>()
   try {
-    const relDefines = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELDEFINESBYPROPERTIES)
+    const relDefines = relationIds(WebIFC.IFCRELDEFINESBYPROPERTIES)
     for (let i = 0; i < relDefines.size(); i++) {
       try {
-        const rel = ifcApi.GetLine(modelID, relDefines.get(i))
+        const rel = readRelation(relDefines.get(i))
         const objects = referencedIds(rel.RelatedObjects)
         for (const definitionId of referencedIds(rel.RelatingPropertyDefinition)) {
           const definition = ifcApi.GetLine(modelID, definitionId)
@@ -1066,11 +1112,12 @@ export async function convertIfcToPascalWithReport(
             const values: Record<string, unknown> = {}
             for (const ref of definition.HasProperties) {
               const property = ifcApi.GetLine(modelID, ref.value)
-              if (property.Name?.value) values[property.Name.value] = property.NominalValue?.value
+              const read = readPropertyValue(ifcApi, modelID, property, projectUnits)
+              if (property.Name?.value && read) values[property.Name.value] = read.value
             }
             if (typeof values.NodeId !== 'string' || typeof values.NodeType !== 'string') continue
             for (const object of objects)
-              pascalIdentity.set(object, { id: values.NodeId, type: values.NodeType })
+              pascalIdentity.set(object, { id: values.NodeId, type: values.NodeType, values })
           }
           for (const quantityId of referencedIds(definition.Quantities)) {
             const read = readQuantity(ifcApi, modelID, quantityId, projectUnits)
@@ -1454,14 +1501,104 @@ export async function convertIfcToPascalWithReport(
     }
   }
 
+  // Visit aggregates in their declared part order before processing the
+  // storey's slabs, windows or pipe segments as independent products.
+  if (index && kinds.stair) {
+    const readMember = (id: number, parentId: string | null) => {
+      const identity = pascalIdentity.get(id)
+      if (!identity || usedPascalIds.has(identity.id) || expressIdToNodeId.has(id)) return
+      const line = index.read(id)
+      const ifcType = ifcApi.GetNameFromTypeCode(line.type).toUpperCase()
+      const predefinedType = line.PredefinedType?.value
+      const member = readCirculationProduct(
+        identity.type,
+        ifcType,
+        predefinedType,
+        identity.values,
+        {
+          id: identity.id,
+          parentId,
+          name: line.Name?.value,
+          metadata: buildMetadata({
+            ifcType,
+            expressID: id,
+            globalId: line.GlobalId?.value,
+            predefinedType,
+          }),
+        },
+      )
+      if (!member) return
+      nodes[member.id] = member
+      usedPascalIds.add(member.id)
+      expressIdToNodeId.set(id, member.id)
+      attachNodeToGraph(member.id, parentId)
+      return member
+    }
+    for (const [id, identity] of pascalIdentity) {
+      if (identity.type === 'elevator') {
+        const parent = expressIdToNodeId.get(parentMap.get(id) ?? -1)
+        if (parent && nodes[parent]?.type === 'building') readMember(id, parent)
+      }
+      if (identity.type !== 'stair') continue
+      const stair = readMember(id, resolveElementParent(id))
+      if (!stair) continue
+      for (const part of childrenMap.get(id) ?? []) {
+        const child = pascalIdentity.get(part)
+        if (child?.type === 'stair-segment' && readMember(part, stair.id)) continue
+        // Guard, stringer and curved body meshes are generated by the assembly.
+        if (child?.values.CirculationRecipe) expressIdToNodeId.set(part, stair.id)
+      }
+    }
+  }
+  if (index && kinds.roof) {
+    const readProduct = (expressId: number, parentId: string | null) => {
+      const identity = pascalIdentity.get(expressId)
+      if (!identity || expressIdToNodeId.has(expressId) || usedPascalIds.has(identity.id)) return
+      const line = index.read(expressId)
+      const ifcType = ifcApi.GetNameFromTypeCode(line.type).toUpperCase()
+      const product = readRoofProduct(identity.type, ifcType, identity.values, {
+        id: identity.id,
+        name: line.Name?.value,
+        parentId,
+        metadata: buildMetadata({
+          ifcType,
+          expressID: expressId,
+          globalId: line.GlobalId?.value,
+          predefinedType: line.PredefinedType?.value,
+        }),
+      })
+      if (!product) return
+      usedPascalIds.add(product.id)
+      nodes[product.id] = product
+      expressIdToNodeId.set(expressId, product.id)
+      attachNodeToGraph(product.id, parentId)
+      return product
+    }
+    for (const [id, identity] of pascalIdentity) {
+      if (identity.type !== 'roof') continue
+      const roof = readProduct(id, resolveElementParent(id))
+      if (roof)
+        for (const child of childrenMap.get(id) ?? [])
+          if (pascalIdentity.get(child)?.type === 'roof-segment') readProduct(child, roof.id)
+    }
+    for (const [id, identity] of pascalIdentity)
+      if (identity.type === 'roof-segment' && !expressIdToNodeId.has(id))
+        readProduct(id, resolveElementParent(id))
+    for (const [id, identity] of pascalIdentity) {
+      const host = identity.values.RoofHost
+      if (typeof host === 'string' && nodes[host]?.type === 'roof-segment') readProduct(id, host)
+      else if (!host && identity.values.RoofRecipe) readProduct(id, resolveElementParent(id))
+    }
+  }
+
   progress('Processing walls...', 60)
 
   // Build void/fill relationship maps for doors, windows and slab holes
   // IFCRELVOIDSELEMENT: wall/slab (RelatingBuildingElement) → opening (RelatedOpeningElement)
   const hostToOpenings = new Map<number, number[]>()
-  const relVoids = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELVOIDSELEMENT)
+  const relVoids = relationIds(WebIFC.IFCRELVOIDSELEMENT)
   for (let i = 0; i < relVoids.size(); i++) {
-    const rel = ifcApi.GetLine(modelID, relVoids.get(i))
+    const rel = readRelation(relVoids.get(i))
     const hostId = rel.RelatingBuildingElement?.value
     const openingId = rel.RelatedOpeningElement?.value
     if (hostId && openingId) {
@@ -1472,9 +1609,9 @@ export async function convertIfcToPascalWithReport(
 
   // IFCRELFILLSELEMENT: opening (RelatingOpeningElement) → door/window (RelatedBuildingElement)
   const openingToFill = new Map<number, number>()
-  const relFills = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELFILLSELEMENT)
+  const relFills = relationIds(WebIFC.IFCRELFILLSELEMENT)
   for (let i = 0; i < relFills.size(); i++) {
-    const rel = ifcApi.GetLine(modelID, relFills.get(i))
+    const rel = readRelation(relFills.get(i))
     const openingId = rel.RelatingOpeningElement?.value
     const fillId = rel.RelatedBuildingElement?.value
     if (openingId && fillId) {
@@ -1498,10 +1635,10 @@ export async function convertIfcToPascalWithReport(
   // line: across [low, high] on the wall's local Y (model units).
   const layerUsageByElement = new Map<number, { low: number; high: number }>()
   try {
-    const relMaterials = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELASSOCIATESMATERIAL)
+    const relMaterials = relationIds(WebIFC.IFCRELASSOCIATESMATERIAL)
     for (let i = 0; i < relMaterials.size(); i++) {
       try {
-        const rel = ifcApi.GetLine(modelID, relMaterials.get(i))
+        const rel = readRelation(relMaterials.get(i))
         if (!rel.RelatingMaterial?.value || !rel.RelatedObjects) continue
         const usage = ifcApi.GetLine(modelID, rel.RelatingMaterial.value)
         if (usage.type !== WebIFC.IFCMATERIALLAYERSETUSAGE || !usage.ForLayerSet?.value) continue
@@ -1530,18 +1667,23 @@ export async function convertIfcToPascalWithReport(
 
   // IfcRelConnectsPathElements: walls joined at an end (ATSTART/ATEND).
   const wallConnections: [number, number][] = []
+  const authoredPaths = new Set<string>()
+  const pathConnections: PathConnection[] = []
   try {
-    const relPaths = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELCONNECTSPATHELEMENTS)
+    const relPaths = relationIds(WebIFC.IFCRELCONNECTSPATHELEMENTS)
     for (let i = 0; i < relPaths.size(); i++) {
       try {
-        const rel = ifcApi.GetLine(modelID, relPaths.get(i))
+        const rel = readRelation(relPaths.get(i))
         const ends = [rel.RelatingConnectionType?.value, rel.RelatedConnectionType?.value].map(
           (value) => String(value ?? '').toUpperCase(),
         )
         if (!ends.some((value) => value === 'ATSTART' || value === 'ATEND')) continue
         const a = rel.RelatingElement?.value
         const b = rel.RelatedElement?.value
-        if (a && b) wallConnections.push([a, b])
+        if (a && b) {
+          wallConnections.push([a, b])
+          pathConnections.push([a, ends[0]!, b, ends[1]!])
+        }
       } catch {
         /* skip rel */
       }
@@ -1551,7 +1693,12 @@ export async function convertIfcToPascalWithReport(
   }
 
   // Process walls (both IFCWALL and IFCWALLSTANDARDCASE)
-  const wallTypes = [WebIFC.IFCWALL, WebIFC.IFCWALLSTANDARDCASE]
+  const wallTypes = [
+    WebIFC.IFCWALL,
+    WebIFC.IFCWALLSTANDARDCASE,
+    WebIFC.IFCCURTAINWALL,
+    WebIFC.IFCRAILING,
+  ]
   for (const wallType of wallTypes) {
     const walls = ifcApi.GetLineIDsWithType(modelID, wallType)
     for (let i = 0; i < walls.size(); i++) {
@@ -1560,7 +1707,11 @@ export async function convertIfcToPascalWithReport(
 
       const wall = ifcApi.GetLine(modelID, wallExpressID)
 
+      const recipe = wallRecipe('wall', pascalIdentity.get(wallExpressID)?.values)
+      if ((wallType === WebIFC.IFCCURTAINWALL || wallType === WebIFC.IFCRAILING) && !recipe)
+        continue
       const nodeId = nodeIdFor(wallExpressID, 'wall')
+      if (recipe) authoredPaths.add(nodeId)
       expressIdToNodeId.set(wallExpressID, nodeId)
 
       const parentNodeId = resolveElementParent(wallExpressID)
@@ -1700,7 +1851,7 @@ export async function convertIfcToPascalWithReport(
       // centrelines; a face reference line is restored at the end as
       // `justification` (see applyWallReferenceLines).
       const layers = layerUsageByElement.get(wallExpressID)
-      if (layers && onReferenceLine && wall.ObjectPlacement?.value) {
+      if (!recipe && layers && onReferenceLine && wall.ObjectPlacement?.value) {
         const worldMat = resolveWorldTransform(ifcApi, modelID, wall.ObjectPlacement.value)
         const sideX = worldMat[1]!
         const sideY = planDepthSign * worldMat[5]!
@@ -1732,8 +1883,9 @@ export async function convertIfcToPascalWithReport(
         frontSide: 'unknown',
         backSide: 'unknown',
         children: [],
+        ...recipe,
         metadata: buildMetadata({
-          ifcType: wallType === WebIFC.IFCWALL ? 'IFCWALL' : 'IFCWALLSTANDARDCASE',
+          ifcType: ifcApi.GetNameFromTypeCode(wallType),
           expressID: wallExpressID,
           globalId: wall.GlobalId?.value,
         }),
@@ -1749,7 +1901,7 @@ export async function convertIfcToPascalWithReport(
   // pass. Ends that met a removed lining still reach its host wall's body.
   const wallLinings = new Map<number, number>()
   for (const [wallNodeId, host] of redundantWallIds(
-    Object.values(nodes).filter((node): node is WallNode => node.type === 'wall'),
+    Object.values(nodes).filter((node): node is WallNode => isNativeWall(node)),
   )) {
     const expressId = meta(nodes[wallNodeId]).expressID
     if (expressId === undefined || hostToOpenings.has(expressId) || pascalIdentity.has(expressId))
@@ -1772,7 +1924,7 @@ export async function convertIfcToPascalWithReport(
     const wallNodeId = expressIdToNodeId.get(wallExpressID)
     if (!wallNodeId) continue
     const wallNode = nodes[wallNodeId] as WallNode
-    if (wallNode?.type !== 'wall') continue
+    if (!isNativeWall(wallNode)) continue
 
     const wallDx = wallNode.end[0] - wallNode.start[0]
     const wallDy = wallNode.end[1] - wallNode.start[1]
@@ -1887,6 +2039,7 @@ export async function convertIfcToPascalWithReport(
               element.OperationType?.value,
               element.UserDefinedOperationType?.value,
             ),
+            ...wallRecipe('door', pascalIdentity.get(fillId)?.values),
             metadata: buildMetadata({
               ifcType: 'IFCDOOR',
               expressID: fillId,
@@ -1919,6 +2072,7 @@ export async function convertIfcToPascalWithReport(
             width: width ?? 1.0,
             height: height ?? 1.2,
             position: windowPosition,
+            ...wallRecipe('window', pascalIdentity.get(fillId)?.values),
             wallId: wallNodeId,
             floorThresholdVersion: 1,
             metadata: buildMetadata({
@@ -1962,7 +2116,7 @@ export async function convertIfcToPascalWithReport(
   const wallInfos: WallInfo[] = []
   for (const [wallExpressId, wallNodeId] of expressIdToNodeId) {
     const node = nodes[wallNodeId]
-    if (node?.type !== 'wall') continue
+    if (!isNativeWall(node)) continue
     const w = node as WallNode
     const length = Math.hypot(w.end[0] - w.start[0], w.end[1] - w.start[1])
     if (length < 1e-6) continue
@@ -2127,11 +2281,48 @@ export async function convertIfcToPascalWithReport(
     }
   }
 
+  const structuralTypes = new Map<number, Record<string, unknown>>()
+  if (index)
+    for (const [expressId, identity] of pascalIdentity) {
+      if (
+        !isStructuralKind(identity.type) ||
+        !kinds[identity.type] ||
+        usedPascalIds.has(identity.id) ||
+        expressIdToNodeId.has(expressId)
+      )
+        continue
+      const line = index.read(expressId)
+      const ifcType = ifcApi.GetNameFromTypeCode(line.type).toUpperCase()
+      const parentId = resolveElementParent(expressId)
+      const result = readStructure(identity.type, ifcType, identity.values, {
+        id: identity.id,
+        name: line.Name?.value,
+        parentId,
+        metadata: buildMetadata({
+          ifcType,
+          expressID: expressId,
+          globalId: line.GlobalId?.value,
+          predefinedType: line.PredefinedType?.value,
+        }),
+      })
+      if (!result) continue
+      const type = index.types.get(expressId)
+      if (result.definition) {
+        if (type === undefined) continue
+        structuralTypes.set(type, result.definition)
+      }
+      nodes[result.node.id] = result.node
+      usedPascalIds.add(result.node.id)
+      expressIdToNodeId.set(expressId, result.node.id)
+      attachNodeToGraph(result.node.id, parentId)
+    }
+
   // Process slabs
   const slabs = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCSLAB)
   console.log(`[IFC→Pascal] Found ${slabs.size()} slabs`)
   for (let i = 0; i < slabs.size(); i++) {
     const slabExpressID = slabs.get(i)
+    if (expressIdToNodeId.has(slabExpressID)) continue
     const slab = ifcApi.GetLine(modelID, slabExpressID)
 
     // SlabNode represents a horizontal plan polygon and participates in
@@ -2297,17 +2488,56 @@ export async function convertIfcToPascalWithReport(
     }
   }
 
+  // An independently authored aggregate has no native form recipe. Keep
+  // the exact slab bodies in their storey frame under an identity assembly.
+  const roofAssemblies = new Map<number, string>()
   // Process roofs
   const roofs = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCROOF)
   for (let i = 0; i < roofs.size(); i++) {
     const roofExpressID = roofs.get(i)
     if (expressIdToNodeId.has(roofExpressID)) continue
 
+    if (kinds.roof && importedMeshPrimitivesFor(roofExpressID).length) continue
     const roof = ifcApi.GetLine(modelID, roofExpressID)
+    const parentNodeId = resolveElementParent(roofExpressID)
+    const members =
+      index && kinds.roof && kinds.slab
+        ? [...(childrenMap.get(roofExpressID) ?? [])].filter((id) => {
+            const child = index.read(id)
+            return (
+              child?.type === WebIFC.IFCSLAB &&
+              child.PredefinedType?.value === 'ROOF' &&
+              !expressIdToNodeId.has(id) &&
+              resolveElementParent(id) === parentNodeId &&
+              importedMeshPrimitivesFor(id).length > 0
+            )
+          })
+        : []
+    if (members.length) {
+      const id = nodeIdFor(roofExpressID, 'element', 'roof')
+      nodes[id] = ElementNode.parse({
+        id,
+        type: 'element',
+        bimClass: 'roof',
+        name: roof.Name?.value,
+        parentId: parentNodeId,
+        containedIn: parentNodeId,
+        shapeSource: { kind: 'none' },
+        predefinedType: roof.PredefinedType?.value,
+        metadata: buildMetadata({
+          ifcType: 'IFCROOF',
+          expressID: roofExpressID,
+          globalId: roof.GlobalId?.value,
+          predefinedType: roof.PredefinedType?.value,
+        }),
+      })
+      expressIdToNodeId.set(roofExpressID, id)
+      attachNodeToGraph(id, parentNodeId)
+      for (const member of members) roofAssemblies.set(member, id)
+      continue
+    }
     const nodeId = nodeIdFor(roofExpressID, 'roof')
     expressIdToNodeId.set(roofExpressID, nodeId)
-
-    const parentNodeId = resolveElementParent(roofExpressID)
 
     let polygon: [number, number][] | undefined
     let elevation: number | undefined
@@ -2605,20 +2835,50 @@ export async function convertIfcToPascalWithReport(
         })
         if (!geometry) throw new Error('No renderable beam geometry')
 
-        const beamNode = tryParse(BlockNode, 'beam', {
-          id: nodeIdFor(beamExpressID, 'block'),
+        const section = opts.swapYZ ? rectangularBeam(geometry) : undefined
+        const base = {
           name: beam.Name?.value || `Beam ${i + 1}`,
           parentId: parentNodeId ?? null,
-          ...geometry,
-          // IFC already places the beam vertically; overlapping slabs must not lift it again.
-          supportSlabId: GROUND_SUPPORT_ID,
           metadata: buildMetadata({
             ifcType: beamType === WebIFC.IFCBEAM ? 'IFCBEAM' : 'IFCBEAMSTANDARDCASE',
             expressID: beamExpressID,
             globalId: beam.GlobalId?.value,
             predefinedType: beam.PredefinedType?.value,
           }),
-        })
+        }
+        let beamNode: AnyNode
+        if (section) {
+          beamNode = tryParse(BeamNode, 'beam', {
+            ...base,
+            id: nodeIdFor(beamExpressID, 'beam'),
+            ...section,
+            supportSlabId: GROUND_SUPPORT_ID,
+          })
+        } else {
+          // Preserve the full-precision indexed triangles and their winding.
+          // A sloping member cannot be expressed by horizontal endpoints.
+          const { topology, position } = geometry
+          const vertices = new Map(topology.vertices.map((v, i) => [v.id, i]))
+          const primitive = {
+            positions: topology.vertices.flatMap((v) => v.position),
+            indices: topology.faces.flatMap((face) =>
+              face.vertexIds.map((id) => vertices.get(id)!),
+            ),
+          }
+          const mesh = ImportedMeshNode.parse({
+            ...base,
+            id: nextId('imesh'),
+            position,
+            primitives: [primitive],
+          })
+          beamNode = kinds.beam
+            ? meshOccurrence(mesh, nodeIdFor(beamExpressID, 'element', 'beam'), 'beam')
+            : mesh
+          if (kinds.beam) {
+            report.meshFallbacks ??= []
+            report.meshFallbacks.push({ expressId: beamExpressID, bimClass: 'beam' })
+          }
+        }
         nodes[beamNode.id] = beamNode
         expressIdToNodeId.set(beamExpressID, beamNode.id)
         if (parent && 'children' in parent) {
@@ -2641,6 +2901,17 @@ export async function convertIfcToPascalWithReport(
   const addFallbackType = (value: unknown, label: string) => {
     if (typeof value === 'number' && value > 0) fallbackTypes.set(value, label)
   }
+  addFallbackType(WebIFC.IFCROOF, 'IFCROOF')
+  addFallbackType(WebIFC.IFCCHIMNEY, 'IFCCHIMNEY')
+  addFallbackType(WebIFC.IFCDISCRETEACCESSORY, 'IFCDISCRETEACCESSORY')
+  addFallbackType(WebIFC.IFCSOLARDEVICE, 'IFCSOLARDEVICE')
+  addFallbackType(WebIFC.IFCTRANSPORTELEMENT, 'IFCTRANSPORTELEMENT')
+  addFallbackType(WebIFC.IFCPIPESEGMENT, 'IFCPIPESEGMENT')
+  addFallbackType(WebIFC.IFCDUCTSEGMENT, 'IFCDUCTSEGMENT')
+  addFallbackType(WebIFC.IFCPIPEFITTING, 'IFCPIPEFITTING')
+  addFallbackType(WebIFC.IFCDUCTFITTING, 'IFCDUCTFITTING')
+  addFallbackType(WebIFC.IFCAIRTERMINAL, 'IFCAIRTERMINAL')
+  addFallbackType(WebIFC.IFCUNITARYEQUIPMENT, 'IFCUNITARYEQUIPMENT')
   addFallbackType(WebIFC.IFCBEAM, 'IFCBEAM')
   addFallbackType(WebIFC.IFCBEAMSTANDARDCASE, 'IFCBEAMSTANDARDCASE')
   addFallbackType(WebIFC.IFCFURNISHINGELEMENT, 'IFCFURNISHINGELEMENT')
@@ -2675,6 +2946,27 @@ export async function convertIfcToPascalWithReport(
       if (expressIdToNodeId.has(expressId)) continue
       const element = ifcApi.GetLine(modelID, expressId)
       const parentNodeId = resolveElementParent(expressId)
+      const identity = pascalIdentity.get(expressId)
+      if (identity && index && !usedPascalIds.has(identity.id)) {
+        const product = readDistributionProduct(identity.type, ifcTypeName, identity.values, {
+          id: identity.id,
+          name: element.Name?.value,
+          parentId: parentNodeId,
+          metadata: buildMetadata({
+            ifcType: ifcTypeName,
+            expressID: expressId,
+            globalId: element.GlobalId?.value,
+            predefinedType: element.PredefinedType?.value,
+          }),
+        })
+        if (product && kinds[product.type]) {
+          usedPascalIds.add(product.id)
+          expressIdToNodeId.set(expressId, product.id)
+          nodes[product.id] = product
+          attachNodeToGraph(product.id, parentNodeId)
+          continue
+        }
+      }
       const primitives = importedMeshPrimitivesFor(expressId)
       if (primitives.length === 0) continue
 
@@ -2697,9 +2989,28 @@ export async function convertIfcToPascalWithReport(
           objectType: element.ObjectType?.value,
         }),
       })
-      expressIdToNodeId.set(expressId, nodeId)
-      nodes[nodeId] = importedMesh
-      attachNodeToGraph(nodeId, parentNodeId)
+      const fallback = index && meshClassFor(ifcTypeName, kinds)
+      const occurrence = fallback
+        ? meshOccurrence(importedMesh, nodeIdFor(expressId, 'element', fallback), fallback)
+        : importedMesh
+      if (fallback) {
+        report.meshFallbacks ??= []
+        report.meshFallbacks.push({ expressId, bimClass: fallback })
+      }
+      expressIdToNodeId.set(expressId, occurrence.id)
+      const assemblyId = roofAssemblies.get(expressId)
+      if (assemblyId && fallback === 'slab') {
+        nodes[occurrence.id] = ElementNode.parse({
+          ...occurrence,
+          parentId: assemblyId,
+          partOf: { assemblyId, partId: occurrence.id },
+          predefinedType: 'ROOF',
+        })
+        attachNodeToGraph(occurrence.id, assemblyId)
+      } else {
+        nodes[occurrence.id] = occurrence
+        attachNodeToGraph(occurrence.id, parentNodeId)
+      }
       importedMeshCount++
     }
   }
@@ -2722,102 +3033,20 @@ export async function convertIfcToPascalWithReport(
   }
 
   // Post-process: extract property sets and materials
-  const elementExpressIds = new Set<number>()
   const expressIdToNode = new Map<number, PascalNode>()
   for (const node of Object.values(nodes)) {
     const m = meta(node)
     if (m.expressID != null) {
-      elementExpressIds.add(m.expressID)
       expressIdToNode.set(m.expressID, node)
     }
   }
 
-  // Property sets via IFCRELDEFINESBYPROPERTIES
-  try {
-    const relDefines = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELDEFINESBYPROPERTIES)
-    for (let i = 0; i < relDefines.size(); i++) {
-      try {
-        const rel = ifcApi.GetLine(modelID, relDefines.get(i))
-        if (!rel.RelatedObjects || !rel.RelatingPropertyDefinition?.value) continue
-        const psetId = rel.RelatingPropertyDefinition.value
-        const pset = ifcApi.GetLine(modelID, psetId)
-        const psetName = pset.Name?.value ?? 'Properties'
-
-        const props: Record<string, string | number | boolean> = {}
-        if (pset.HasProperties) {
-          for (const propRef of pset.HasProperties) {
-            try {
-              const prop = ifcApi.GetLine(modelID, propRef.value)
-              const name = prop.Name?.value
-              const val = prop.NominalValue?.value
-              if (name != null && val != null) props[name] = val
-            } catch {
-              /* skip */
-            }
-          }
-        }
-        if (pset.Quantities) {
-          for (const qRef of pset.Quantities) {
-            try {
-              const q = ifcApi.GetLine(modelID, qRef.value)
-              const name = q.Name?.value
-              const val =
-                q.LengthValue?.value ??
-                q.AreaValue?.value ??
-                q.VolumeValue?.value ??
-                q.WeightValue?.value ??
-                q.CountValue?.value
-              if (name != null && val != null) props[name] = val
-            } catch {
-              /* skip */
-            }
-          }
-        }
-        if (Object.keys(props).length === 0) continue
-
-        for (const objRef of rel.RelatedObjects) {
-          const node = expressIdToNode.get(objRef.value)
-          if (!node) continue
-          const m = meta(node)
-          if (!m.properties) m.properties = {}
-          m.properties[psetName] = props
-        }
-      } catch {
-        /* skip rel */
-      }
-    }
-  } catch {
-    /* no property rels */
-  }
-
-  // Read Pascal parking dimensions before checking operator clearance.
-  // OperationType is available on IfcDoor itself; glazing is conventionally
-  // carried by Pset_DoorCommon.GlazingAreaFraction.
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'door') continue
-    Object.assign(node, doorParkingStyle(node, meta(node).properties?.Pascal, unitFactor))
-    const common = meta(node).properties?.Pset_DoorCommon
-    Object.assign(node, doorGlazingStyle(node, common?.GlazingAreaFraction))
-    // Held to its wall's top as the door tools hold it.
-    const host = node.parentId ? nodes[node.parentId] : undefined
-    Object.assign(
-      node,
-      doorDriveStyle(
-        node,
-        common?.HasDrive,
-        (door) =>
-          host?.type !== 'wall' ||
-          doorStandsUnderWallTop(host, door, nodes as Parameters<typeof doorStandsUnderWallTop>[2]),
-      ),
-    )
-  }
-
   // Materials via IFCRELASSOCIATESMATERIAL
   try {
-    const relMat = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELASSOCIATESMATERIAL)
+    const relMat = relationIds(WebIFC.IFCRELASSOCIATESMATERIAL)
     for (let i = 0; i < relMat.size(); i++) {
       try {
-        const rel = ifcApi.GetLine(modelID, relMat.get(i))
+        const rel = readRelation(relMat.get(i))
         if (!rel.RelatedObjects || !rel.RelatingMaterial?.value) continue
         const mat = ifcApi.GetLine(modelID, rel.RelatingMaterial.value)
 
@@ -2874,10 +3103,10 @@ export async function convertIfcToPascalWithReport(
 
   // Type names via IFCRELDEFINESBYTYPE
   try {
-    const relDefType = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELDEFINESBYTYPE)
+    const relDefType = relationIds(WebIFC.IFCRELDEFINESBYTYPE)
     for (let i = 0; i < relDefType.size(); i++) {
       try {
-        const rel = ifcApi.GetLine(modelID, relDefType.get(i))
+        const rel = readRelation(relDefType.get(i))
         if (!rel.RelatedObjects || !rel.RelatingType?.value) continue
         const type = ifcApi.GetLine(modelID, rel.RelatingType.value)
         const typeName = type.Name?.value
@@ -2910,11 +3139,11 @@ export async function convertIfcToPascalWithReport(
     }
     const secondPlanAxis = opts.swapYZ ? 2 : 1
     for (const node of Object.values(nodes)) {
-      if (node.type === 'wall') {
+      if (isNativeWall(node)) {
         for (const point of [node.start, node.end]) include(point[0], point[1], node.thickness ?? 0)
-      } else if (node.type === 'slab' || node.type === 'zone' || node.type === 'ceiling') {
+      } else if (isNativeSlab(node) || node.type === 'zone' || node.type === 'ceiling') {
         for (const point of node.polygon) include(point[0], point[1])
-      } else if (node.type === 'column') {
+      } else if (isNativeColumn(node)) {
         include(node.position[0], node.position[2], Math.max(node.width ?? 0, node.depth ?? 0))
       } else if (node.type === 'imported-mesh') {
         for (const primitive of node.primitives)
@@ -2971,6 +3200,13 @@ export async function convertIfcToPascalWithReport(
   console.log('[IFC→Pascal] Room-first structure:', roomFirstStats)
 
   fitSitePolygons()
+  for (const node of Object.values(nodes)) {
+    if (node.type !== 'site') continue
+    const id = meta(node).expressID
+    const identity = id === undefined ? undefined : pascalIdentity.get(id)
+    if (identity?.type === 'site') nodes[node.id] = readSiteProperties(node, identity.values)
+  }
+  if (index) readDistributionLinks(index, nodes, expressIdToNodeId)
 
   const collections = importCollections(ifcApi, modelID, nodes, expressIdToNodeId)
   const propertyStats = importElementProperties(
@@ -3000,7 +3236,72 @@ export async function convertIfcToPascalWithReport(
     propertyStats.orphanedSets
   )
     report.properties = propertyStats
-  ifcApi.CloseModel(modelID)
+  let scene: PascalSceneGraph = { nodes, rootNodeIds: rootNodeIds as AnyNodeId[], collections }
+  try {
+    for (const node of Object.values(nodes)) {
+      if (!isNativeDoor(node)) continue
+      // Read Pascal parking dimensions before checking operator clearance. They are read in SI units.
+      const expressId = meta(node).expressID
+      const authored = expressId === undefined ? undefined : pascalIdentity.get(expressId)
+      Object.assign(node, doorParkingStyle(node, authored?.values, 1))
+      const psets = (node.metadata as StoredElementProperties).ifcPsets
+      const common = psets?.Pset_DoorCommon
+      Object.assign(node, doorGlazingStyle(node, common?.GlazingAreaFraction?.value))
+      // Held to its wall's top as the door tools hold it.
+      const host = node.parentId ? scene.nodes[node.parentId as AnyNodeId] : undefined
+      Object.assign(
+        node,
+        doorDriveStyle(
+          node,
+          common?.HasDrive?.value,
+          (door) => !isNativeWall(host) || doorStandsUnderWallTop(host, door, scene.nodes),
+        ),
+      )
+    }
+    // Inactive profiles use the historical object shapes at the same boundary.
+    for (const node of Object.values(scene.nodes))
+      if (isStructuralKind(node.type) && !kinds[node.type] && 'containedIn' in node) {
+        const { shapeSource, containedIn, params, supportedBy, partOf, ...legacy } = node
+        scene.nodes[node.id] = legacy as AnyNode
+      }
+    // Cleanup may have reversed or rehosted a fill. Let the versioned graph
+    // reader resolve that final chart before applying explicit path relations.
+    for (const node of Object.values(scene.nodes))
+      if (isNativeDoor(node) || isNativeWindow(node)) {
+        const wall = node.wallId ? scene.nodes[node.wallId] : undefined
+        if (!isPascalAuthored(node) && isNativeWall(wall)) {
+          // A centreline join or a crossing split can shorten the foreign
+          // host. Keep the opening's surveyed centre and the largest aperture
+          // that fits there. Keep the original dimensions in the import metadata.
+          const length = getWallCurveLength(wall)
+          const span = wallAttachmentSpan(node)!
+          if (span.min < -1e-8 || span.max > length + 1e-8) {
+            const half = Math.min(
+              length / 2,
+              Math.max(Math.min(span.center, length - span.center), 0.005),
+            )
+            const center = Math.max(half, Math.min(length - half, span.center))
+            node.metadata = {
+              ...node.metadata,
+              ifcOriginalOpening: { width: node.width, position: node.position },
+            }
+            node.width = Math.min(node.width, 2 * half)
+            node.position = [
+              node.position[0] + center - span.center,
+              node.position[1],
+              node.position[2],
+            ]
+          }
+        }
+        delete node.hostedBy
+        node.containedIn = null
+      }
+    if (index) scene = constructIfcElements(scene, index, kinds, structuralTypes)
+    if (kinds.wall)
+      restorePathConnections(scene.nodes, expressIdToNodeId, authoredPaths, pathConnections)
+  } finally {
+    ifcApi.CloseModel(modelID)
+  }
 
   progress('Building scene graph...', 95)
 
@@ -3010,14 +3311,16 @@ export async function convertIfcToPascalWithReport(
     sites: Object.values(nodes).filter((n) => n.type === 'site').length,
     buildings: Object.values(nodes).filter((n) => n.type === 'building').length,
     levels: Object.values(nodes).filter((n) => n.type === 'level').length,
-    walls: Object.values(nodes).filter((n) => n.type === 'wall').length,
+    walls: Object.values(nodes).filter((n) => isNativeWall(n)).length,
     slabs: Object.values(nodes).filter((n) => n.type === 'slab').length,
-    doors: Object.values(nodes).filter((n) => n.type === 'door').length,
-    windows: Object.values(nodes).filter((n) => n.type === 'window').length,
-    stairs: Object.values(nodes).filter((n) => n.type === 'stair').length,
+    doors: Object.values(nodes).filter((n) => isNativeDoor(n)).length,
+    windows: Object.values(nodes).filter((n) => isNativeWindow(n)).length,
+    stairs: Object.values(nodes).filter((n) => isNativeStair(n)).length,
     roofs: Object.values(nodes).filter((n) => n.type === 'roof').length,
     columns: Object.values(nodes).filter((n) => n.type === 'column').length,
-    beams: convertedBeamCount,
+    beams: Object.values(nodes).filter(
+      (n) => n.type === 'beam' || (isGeneralElement(n) && n.bimClass === 'beam'),
+    ).length,
     skippedBeams: skippedBeamCount,
     spaces: importedSpaceCount,
     importedMeshes: importedMeshCount,
@@ -3026,11 +3329,7 @@ export async function convertIfcToPascalWithReport(
   progress('Complete!', 100)
 
   return {
-    scene: {
-      nodes,
-      rootNodeIds: rootNodeIds as AnyNodeId[],
-      collections,
-    },
+    scene,
     report,
   }
 }

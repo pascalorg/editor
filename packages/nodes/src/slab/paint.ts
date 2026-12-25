@@ -11,6 +11,7 @@ import {
   floorStepOverrideFor,
   floorStepRoleCovers,
   intersection,
+  isNativeSlab,
   type MaterialSchema,
   type PaintCapability,
   type PaintPatchArgs,
@@ -18,6 +19,7 @@ import {
   parseFloorStepRole,
   parseMaterialRef,
   parseRoomFinishRole,
+  queryNodes,
   roomFinishRole,
   runAsSingleSceneHistoryStep,
   type SceneMaterial,
@@ -30,6 +32,7 @@ import {
   withFloorStepOverride,
   type ZoneNode,
 } from '@pascal-app/core'
+import type { CompilerStandIn } from '@pascal-app/viewer/engine'
 import type { Material, Mesh } from 'three'
 import {
   buildSlotPreviewMaterial,
@@ -84,11 +87,9 @@ function edgeBandBase(
         { outer: shape.polygon, holes: shape.holes ?? [] },
       ),
     )
-  return Object.values(nodes)
-    .filter(
-      (node): node is SlabNode =>
-        node?.type === 'slab' && node.plateRole === 'base' && node.parentId === shape.parentId,
-    )
+  return queryNodes(nodes, { type: 'slab', parentId: shape.parentId })
+    .filter(isNativeSlab)
+    .filter((node) => node.plateRole === 'base')
     .sort((a, b) => overlap(b) - overlap(a) || a.id.localeCompare(b.id))[0]
 }
 
@@ -103,9 +104,7 @@ function sideRole(role: string) {
 
 /** The rooms on `zone`'s level — where a doorway's step paint may be stored. */
 function levelZones(zone: ZoneNode, nodes: Nodes): ZoneNode[] {
-  return Object.values(nodes).filter(
-    (node): node is ZoneNode => node?.type === 'zone' && node.parentId === zone.parentId,
-  )
+  return queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: zone.parentId })
 }
 
 /** A doorway's own step paint, wherever it is stored. */
@@ -165,6 +164,13 @@ function swapPreviews(
   root: PaintPreviewArgs['root'],
   shown: (paintRole: string) => Material | null,
 ) {
+  if (root.userData.compilerStandIn) {
+    const frame = root as CompilerStandIn
+    return frame.compiler.previewMaterials(frame.nodeId, (part) => {
+      const role = part.metadata?.paintRole
+      return typeof role === 'string' ? shown(role) : null
+    })
+  }
   const restores: Array<() => void> = []
   root.traverse((object) => {
     const mesh = object as Mesh
@@ -312,13 +318,7 @@ function commitStepFinish(
     if (current.readOnly) return current
     const owner = current.nodes[zoneId as AnyNodeId]
     if (owner?.type !== 'zone') return current
-    const zones = new Map(
-      Object.values(current.nodes)
-        .filter(
-          (node): node is ZoneNode => node.type === 'zone' && node.parentId === owner.parentId,
-        )
-        .map((zone) => [zone.id as string, zone]),
-    )
+    const zones = new Map(levelZones(owner, current.nodes).map((zone) => [zone.id as string, zone]))
     const apply = (doorway: string, finish: string | undefined) => {
       for (const zone of withFloorStepOverride(
         zones.get(zoneId)!,
@@ -356,7 +356,7 @@ function commitStepFinish(
 }
 
 function baseSurfaceRoom(node: AnyNode, point?: readonly [number, number, number]): string | null {
-  if (node.type !== 'slab' || node.plateRole !== 'base') return null
+  if (!isNativeSlab(node) || node.plateRole !== 'base') return null
   const nodes = useScene.getState().nodes
   const zones = (node.zoneIds ?? [])
     .map((zoneId) => zoneOf(zoneId, nodes))
@@ -469,6 +469,12 @@ const base = createSlotPaintCapability({
       if (floor) return previewRoomFloor(args, floor, false)
       if (args.role === 'edge') return previewEdgeBand(args)
     }
+    if (args.root.userData.compilerStandIn) {
+      const preview = buildSlotPreviewMaterial(args.material, args.materialPreset)
+      return swapPreviews(args.root, (role) =>
+        role === args.role || floorStepRoleCovers(args.role, role) ? preview : null,
+      )
+    }
     return parseFloorStepRole(args.role)
       ? previewGeometrySlot(args, (meshRole) => floorStepRoleCovers(args.role, meshRole))
       : previewGeometrySlot(args)
@@ -511,9 +517,13 @@ export const slabPaint: PaintCapability & {
       ? {}
       : base.buildPatch(args),
   commit: (args: PaintPatchArgs) => {
-    const refusal = floorPlatePaintRefusal(useScene.getState().nodes, args.node, args.role)
+    const refusal = floorPlatePaintRefusal(
+      useScene.document.retainedView().nodes,
+      args.node,
+      args.role,
+    )
     if (refusal) return refusal
-    if (args.role === 'surface' && args.node.type === 'slab' && args.node.plateRole === 'base') {
+    if (args.role === 'surface' && isNativeSlab(args.node) && args.node.plateRole === 'base') {
       const role = baseSurfaceRoom(args.node)
       if (!role) return
       commitRoomFinish(role, args.material, args.materialPreset)
@@ -523,7 +533,7 @@ export const slabPaint: PaintCapability & {
     if (args.role === 'foundation') {
       const state = useScene.getState()
       const plate = state.nodes[args.node.id]
-      if (plate?.type !== 'slab' || plate.plateRole !== 'base' || state.readOnly) return
+      if (!isNativeSlab(plate) || plate.plateRole !== 'base' || state.readOnly) return
       const resolution = resolveSlotPaintMaterialRef(
         state.materials,
         args.material,

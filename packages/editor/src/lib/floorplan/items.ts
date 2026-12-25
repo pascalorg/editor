@@ -5,6 +5,7 @@ import {
   getWallBodyCenterOffset,
   getWallLocalFaceZ,
   type ItemNode,
+  isNativeWall,
   type LevelNode,
   rotatePlanVector,
   useLiveTransforms,
@@ -78,7 +79,7 @@ export function getItemFloorplanTransform(
   if (item.parentId) {
     const parentNode = nodeById.get(item.parentId as AnyNodeId)
 
-    if (parentNode?.type === 'wall') {
+    if (isNativeWall(parentNode)) {
       const wallRotation = -Math.atan2(
         parentNode.end[1] - parentNode.start[1],
         parentNode.end[0] - parentNode.start[0],

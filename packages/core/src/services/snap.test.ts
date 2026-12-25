@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { TUNING } from '../tuning'
 import {
-  DEFAULT_ANGLE_STEP,
-  DEFAULT_GRID_STEP,
   snapAngleToList,
   snapPointAlongAngleRay,
   snapPointToAngle,
@@ -28,7 +27,7 @@ describe('snapScalar', () => {
   test('default step is 0.25m', () => {
     expect(snapScalar(0.3)).toBe(0.25)
     expect(snapScalar(0.4)).toBe(0.5)
-    expect(DEFAULT_GRID_STEP).toBe(0.25)
+    expect(TUNING.grid.fallback).toBe(0.25)
   })
 })
 
@@ -68,7 +67,7 @@ describe('snapPointToAngle', () => {
   })
 
   test('default angle step is π/12 (15°)', () => {
-    expect(DEFAULT_ANGLE_STEP).toBeCloseTo(Math.PI / 12)
+    expect(TUNING.turn.step).toBeCloseTo(Math.PI / 12)
   })
 
   test('grid-snaps the projected point when gridStep is provided', () => {

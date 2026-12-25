@@ -125,6 +125,25 @@ test('group transforms preserve negative scale and non-XYZ rotations without cor
   disposeObject3DResources(built)
 })
 
+test('a slot nobody painted takes the light of the sky, as painted ones do', () => {
+  for (const [textures, surfaceRole] of [
+    [true, 'wall'],
+    [true, 'roof'],
+    [false, 'wall'],
+  ] as const) {
+    const material = materialForGeometrySlot(
+      { slotId: 'side', surfaceRole, shader: 'default' },
+      'front',
+      {
+        shading: 'rendered',
+        textures,
+      },
+    )
+    // The sky is an environment, which only standard materials read.
+    expect(material).toMatchObject({ isMeshStandardNodeMaterial: true, metalness: 0 })
+  }
+})
+
 test('a finish can win against its substrate without biasing a shared material or changing geometry', () => {
   const result = triangle()
   const base = plainGeometryToObject3D(result, 'base').children[0] as Mesh

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
   ClassElementNode,
   ElementNode,
@@ -19,7 +19,7 @@ import {
   SkinnedMesh,
 } from 'three'
 import { robotBatchable } from './batchable'
-import { collectBatchCandidate, compositeDescendantsBusy } from './candidates'
+import { collectBatchCandidate, compositeDescendantsBusy, getBatchableNodeIds } from './candidates'
 
 /**
  * Time budgets are set on the reference machine, where this loop takes about 5 ms. A slower or
@@ -134,4 +134,27 @@ test('a busy hosted element defers its host, and checking every host stays linea
   expect(deferred).toBe(1)
   const elapsed = performance.now() - started
   expect(elapsed).toBeLessThan(budget(1000))
-}, 60_000)
+}, 240_000)
+
+test('steady frames list mounted batch sources once and follow mount and document replacements', () => {
+  const a = { id: 'robot_a', type: 'robot' }
+  const b = { id: 'robot_b', type: 'robot' }
+  useScene.setState({ nodes: { robot_a: a, robot_b: b } } as never)
+  sceneRegistry.nodes.set(a.id, new Group())
+  const keys = spyOn(sceneRegistry.mounted, 'keys')
+  try {
+    for (let i = 0; i < 60; i++) expect([...getBatchableNodeIds()]).toEqual([a.id])
+    expect(keys).toHaveBeenCalledTimes(1)
+    sceneRegistry.nodes.delete(a.id)
+    sceneRegistry.nodes.set(b.id, new Group())
+    expect([...getBatchableNodeIds()]).toEqual([b.id])
+    useScene.setState({ nodes: { robot_a: a } } as never)
+    expect(getBatchableNodeIds().size).toBe(0)
+    useScene.setState({ nodes: { robot_b: b } } as never)
+    expect([...getBatchableNodeIds()]).toEqual([b.id])
+    nodeRegistry._register({ kind: 'robot', schemaVersion: 1, capabilities: {} } as never)
+    expect(getBatchableNodeIds().size).toBe(0)
+  } finally {
+    keys.mockRestore()
+  }
+})

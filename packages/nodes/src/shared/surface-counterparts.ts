@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId } from '@pascal-app/core'
+import { isNativeSlab } from '@pascal-app/core'
 
 const POINT_EPSILON = 1e-6
 
@@ -6,7 +7,7 @@ type SurfaceNode = AnyNode & { polygon: readonly (readonly [number, number])[] }
 
 function isSurface(node: AnyNode | undefined): node is SurfaceNode {
   return (
-    (node?.type === 'slab' || node?.type === 'ceiling') &&
+    (isNativeSlab(node) || node?.type === 'ceiling') &&
     Array.isArray((node as { polygon?: unknown }).polygon)
   )
 }
@@ -36,7 +37,7 @@ export function sameOutlineSurfaceCounterparts({
   nodes: Readonly<Record<string, AnyNode | undefined>>
 }): AnyNodeId[] {
   if (!isSurface(node)) return []
-  const other = node.type === 'slab' ? 'ceiling' : 'slab'
+  const other = isNativeSlab(node) ? 'ceiling' : 'slab'
   return Object.values(nodes)
     .filter(
       (candidate): candidate is SurfaceNode =>

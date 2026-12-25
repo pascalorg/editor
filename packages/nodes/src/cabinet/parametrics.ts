@@ -1,4 +1,10 @@
-import type { CabinetModuleNode, CabinetNode, ParametricDescriptor } from '@pascal-app/core'
+import type {
+  CabinetModuleNode,
+  CabinetNode,
+  ParametricDescriptor,
+  ParametricTarget,
+} from '@pascal-app/core'
+import { CABINET_TITLES, cabinetTarget } from './inspector'
 import { cabinetCornerUnlinkPatchesOnDelete, cabinetEmptyRunCascadeDeleteIds } from './run-ops'
 
 export const cabinetParametrics: ParametricDescriptor<CabinetNode> = {
@@ -23,7 +29,7 @@ export const cabinetParametrics: ParametricDescriptor<CabinetNode> = {
   // of a run deletes the now-empty run group too.
   onDeleteCascade: (node, nodes, pendingDeleteIds) =>
     cabinetEmptyRunCascadeDeleteIds(node, nodes, pendingDeleteIds),
-  customPanel: () => import('./panel'),
+  target: cabinetTarget as unknown as ParametricTarget<CabinetNode>,
 }
 
 export const cabinetModuleParametrics: ParametricDescriptor<CabinetModuleNode> = {
@@ -47,5 +53,6 @@ export const cabinetModuleParametrics: ParametricDescriptor<CabinetModuleNode> =
   // Deleting the run's last module deletes the now-empty run group too.
   onDeleteCascade: (node, nodes, pendingDeleteIds) =>
     cabinetEmptyRunCascadeDeleteIds(node, nodes, pendingDeleteIds),
-  customPanel: () => import('./panel'),
+  extractionGroups: CABINET_TITLES,
+  target: cabinetTarget as unknown as ParametricTarget<CabinetModuleNode>,
 }

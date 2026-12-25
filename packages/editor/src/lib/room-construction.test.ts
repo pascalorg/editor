@@ -13,6 +13,8 @@ import {
   generateId,
   ItemNode,
   initSpaceDetectionSync,
+  isNativeSlab,
+  isNativeWall,
   LevelNode,
   resolveCeilingHeight,
   type SlabNode,
@@ -99,7 +101,7 @@ function addWalls(id = zoneId) {
 
 const plateOf = (id: string) =>
   ofType('slab').find(
-    (n) => n.type === 'slab' && n.boundary === 'auto' && n.zoneIds?.includes(id),
+    (n) => isNativeSlab(n) && n.boundary === 'auto' && n.zoneIds?.includes(id),
   ) as SlabNode
 
 function manualCeiling(polygon: [number, number][], name = 'Loft ceiling') {
@@ -210,7 +212,7 @@ describe('room construction state', () => {
   })
 
   test('a plate covering part of the room reads Partial; stair holes still count as floor', () => {
-    const plate = ofType('slab').find((n) => n.type === 'slab' && n.boundary === 'auto') as SlabNode
+    const plate = ofType('slab').find((n) => isNativeSlab(n) && n.boundary === 'auto') as SlabNode
     expect(plate.zoneIds).toContain(zoneId)
     const halfHole: [number, number][] = [
       [0.5, 0.5],
@@ -349,7 +351,7 @@ describe('room construction state', () => {
     addWalls()
     const wall = ofType('wall').find(
       (n) =>
-        n.type === 'wall' &&
+        isNativeWall(n) &&
         n.start[1] === 4 &&
         n.end[1] === 4 &&
         Math.max(n.start[0], n.end[0]) <= 4,

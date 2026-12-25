@@ -1,6 +1,12 @@
-import { queryNodes } from '../runtime/node-queries'
+import { queryBoundaries } from '../runtime/node-queries'
 import type { AnyNode, SeparatorNode, WallNode } from '../schema'
-import { getWallArcData, getWallCurveFrameAt, isCurvedWall } from '../systems/wall/wall-curve'
+import { isNativeWall } from '../schema/element-base-kinds'
+import {
+  getWallArcData,
+  getWallCurveFrameAt,
+  isCurvedWall,
+  ofWallShape,
+} from '../systems/wall/wall-curve'
 import { getWallBodyCenterOffset, getWallFaceOffsets } from '../systems/wall/wall-frame'
 import { area, difference, intersection, type Ring, union } from './polygon-boolean'
 import type { BoundaryNode, BoundarySpan } from './room-topology-index'
@@ -180,7 +186,7 @@ export function sampleWallPointsForRoomDetection(
     return [...left.slice(0, -1), ...right]
   }
 
-  return subdivide(0, start, 1, end, 0)
+  return [...ofWallShape(wall, `room ${tolerance}`, () => subdivide(0, start, 1, end, 0))]
 }
 
 function segmentProjection(point: Point2D, start: Point2D, end: Point2D) {
@@ -301,7 +307,7 @@ function splitCurvedWallAtVertices(
 // when a reference moves beneath an unchanged wall body.
 function roomBodyPolygon(edges: Array<{ wall: BoundaryNode; points: Point2D[] }>): Point2D[] {
   const shifted = edges.map(({ wall, points }) => {
-    const offset = wall.type === 'wall' ? getWallBodyCenterOffset(wall) : 0
+    const offset = isNativeWall(wall) ? getWallBodyCenterOffset(wall) : 0
     const arc = getWallArcData(wall)
     const frame = getWallCurveFrameAt(wall, 0)
     return points.map((point) => {
@@ -354,7 +360,7 @@ function roomBodyPolygon(edges: Array<{ wall: BoundaryNode; points: Point2D[] }>
 }
 
 function boundaryBodyOffset(boundary: BoundaryNode) {
-  return boundary.type === 'wall' ? getWallBodyCenterOffset(boundary) : 0
+  return isNativeWall(boundary) ? getWallBodyCenterOffset(boundary) : 0
 }
 
 /** Largest visible gap between two wall bodies that still reads as a joint. */
@@ -367,7 +373,7 @@ export const TEE_REACH = 0.4
  * junction tolerance, or, for walls, as far as their drawn bodies can touch.
  */
 export function junctionReach(a: BoundaryNode, b: BoundaryNode) {
-  if (a.type !== 'wall' || b.type !== 'wall') return WALL_JUNCTION_TOLERANCE
+  if (!isNativeWall(a) || !isNativeWall(b)) return WALL_JUNCTION_TOLERANCE
   // Metre-thick "walls" are blocks or slabs drawn with the wall tool, not joints.
   if (Math.max(a.thickness ?? 0.1, b.thickness ?? 0.1) > 2 * TEE_REACH)
     return WALL_JUNCTION_TOLERANCE
@@ -527,8 +533,8 @@ function overshootCrossings(
   free: (end: Point2D) => boolean,
 ) {
   if (
-    left.boundary.type !== 'wall' ||
-    right.boundary.type !== 'wall' ||
+    !isNativeWall(left.boundary) ||
+    !isNativeWall(right.boundary) ||
     isCurvedWall(left.boundary) ||
     isCurvedWall(right.boundary) ||
     Math.max(left.boundary.thickness ?? 0.1, right.boundary.thickness ?? 0.1) > 0.8
@@ -555,7 +561,7 @@ export function boundariesCross(a: BoundaryNode, b: BoundaryNode) {
 function bodyOf(sampled: SampledBoundary) {
   if (sampled.body) return sampled.body
   const wall = sampled.boundary
-  const { a, b } = wall.type === 'wall' ? getWallFaceOffsets(wall) : { a: 0, b: 0 }
+  const { a, b } = isNativeWall(wall) ? getWallFaceOffsets(wall) : { a: 0, b: 0 }
   sampled.body = sampled.points.slice(0, -1).flatMap((p, i) => {
     const q = sampled.points[i + 1]!
     const length = Math.hypot(q.x - p.x, q.y - p.y)
@@ -605,7 +611,7 @@ function quadGap(left: Point2D[], right: Point2D[]) {
 
 /** What the user sees: the two drawn wall bodies touch, or nearly, at the joint. */
 function bodyGap(left: SampledBoundary, right: SampledBoundary, near: Point2D, minimumReach = 0) {
-  if (left.boundary.type !== 'wall' || right.boundary.type !== 'wall') return Infinity
+  if (!isNativeWall(left.boundary) || !isNativeWall(right.boundary)) return Infinity
   const reach = Math.max(
     minimumReach,
     WALL_JUNCTION_TOLERANCE +
@@ -631,7 +637,7 @@ function bodiesTouch(left: SampledBoundary, right: SampledBoundary, near: Point2
 }
 
 function halfBody(sampled: SampledBoundary) {
-  return sampled.boundary.type === 'wall' ? (sampled.boundary.thickness ?? 0.1) / 2 : 0
+  return isNativeWall(sampled.boundary) ? (sampled.boundary.thickness ?? 0.1) / 2 : 0
 }
 
 /** Unit direction a wall arrives at one of its ends. */
@@ -710,7 +716,7 @@ function bodyReach(
   sampled: SampledBoundary,
   reach = WALL_JUNCTION_TOLERANCE,
 ) {
-  if (sampled.boundary.type !== 'wall') return Number.POSITIVE_INFINITY
+  if (!isNativeWall(sampled.boundary)) return Number.POSITIVE_INFINITY
   const { points } = sampled
   const atStart = pointKey(points[0]!) === pointKey(corner.point)
   const [a, b] = atStart ? [points[0]!, points[1]!] : [points.at(-1)!, points.at(-2)!]
@@ -781,7 +787,7 @@ function prepareJunctionContext(
     if (group.boundaryIds.size !== 1) continue
     const only = group.boundaryIds.values().next().value!
     const wall = byId.get(only)!
-    if (wall.boundary.type !== 'wall') continue
+    if (!isNativeWall(wall.boundary)) continue
     let joined = false
     for (const other of near(pointBox(group.point), WALL_JUNCTION_TOLERANCE))
       if (other !== wall && joinsBoundaryInterior(group.point, other)) {
@@ -811,7 +817,7 @@ function computeEndDiagnostic(
     | undefined
   let crossingTarget: typeof best
   for (const other of nearby) {
-    if (other === wall || other.boundary.type !== 'wall') continue
+    if (other === wall || !isNativeWall(other.boundary)) continue
     const consider = (point: Point2D, kind: 'endpoint' | 'body', parallel: boolean) => {
       const distance = Math.hypot(point.x - groupPoint.x, point.y - groupPoint.y)
       if (distance > 0.35 || (best && distance >= best.distance)) return
@@ -991,7 +997,7 @@ function nearMissJunctions(
     const approach = endDirection(wall, group.point)
     let best: { point: Point2D; distance: number } | undefined
     for (const other of near(pointBox(group.point), TEE_REACH)) {
-      if (other === wall || other.boundary.type !== 'wall') continue
+      if (other === wall || !isNativeWall(other.boundary)) continue
       const foot = interiorFoot(group.point, other)
       if (!foot || foot.distance > junctionReach(wall.boundary, other.boundary)) continue
       // Walls running alongside each other are stacked, not joined.
@@ -1023,7 +1029,7 @@ function nearMissJunctions(
     for (const group of ordered) {
       for (const id of group.boundaryIds) {
         const wall = byId.get(id)!
-        if (wall.boundary.type !== 'wall') continue
+        if (!isNativeWall(wall.boundary)) continue
         diagnostics.push(
           computeEndDiagnostic(
             group.point,
@@ -1044,7 +1050,7 @@ function nearMissJunctions(
 }
 
 function boundaryApproxBox(boundary: BoundaryNode): Box {
-  const pad = boundary.type === 'wall' ? Math.abs(boundary.curveOffset ?? 0) : 0
+  const pad = isNativeWall(boundary) ? Math.abs(boundary.curveOffset ?? 0) : 0
   return {
     minX: Math.min(boundary.start[0], boundary.end[0]) - pad,
     minY: Math.min(boundary.start[1], boundary.end[1]) - pad,
@@ -1060,16 +1066,13 @@ export function wallEndJoinCandidate(
   end: 'start' | 'end',
 ): OpenWallEnd | undefined {
   const target = nodes[wallId]
-  if (target?.type !== 'wall' || target.parentId !== levelId) return undefined
+  if (!isNativeWall(target) || target.parentId !== levelId) return undefined
   const groupPoint = pointFromTuple(target[end])
   const groupKey = pointKey(groupPoint)
   // Zero-length wall: both ends share one key and nearMissJunctions emits only 'start'.
   if (end === 'end' && pointKey(pointFromTuple(target.start)) === groupKey) return undefined
 
-  const boundaries = queryNodes<BoundaryNode>(nodes, {
-    type: ['wall', 'separator'],
-    parentId: levelId,
-  })
+  const boundaries = queryBoundaries(nodes, levelId)
   const sampledCache = new Map<string, SampledBoundary>()
   const getSampled = (b: BoundaryNode) => {
     let s = sampledCache.get(b.id)
@@ -1091,7 +1094,7 @@ export function wallEndJoinCandidate(
   }> = []
   for (let i = 0; i < boundaries.length; i++) {
     const b = boundaries[i]!
-    if (b.id === target.id || b.type !== 'wall') continue
+    if (b.id === target.id || !isNativeWall(b)) continue
     if (!boxesOverlap(boundaryApproxBox(b), endBox, 0.35 + 1e-9)) continue
     const s = getSampled(b)
     if (!boxesOverlap(s.box, endBox, 0.35 + 1e-9)) continue
@@ -1133,7 +1136,7 @@ export function wallEndJoinCandidate(
         if (count > 1) break
       }
     }
-    if (count !== 1 || owner?.type !== 'wall') {
+    if (count !== 1 || !isNativeWall(owner)) {
       looseCache.set(key, false)
       return false
     }
@@ -1178,14 +1181,7 @@ export function wallEndJoinCandidate(
 
 export function wallEndJoinCandidates(nodes: Readonly<Record<string, AnyNode>>, levelId: string) {
   const ends: OpenWallEnd[] = []
-  nearMissJunctions(
-    queryNodes<BoundaryNode>(nodes, {
-      type: ['wall', 'separator'],
-      parentId: levelId,
-    }),
-    true,
-    ends,
-  )
+  nearMissJunctions(queryBoundaries(nodes, levelId), true, ends)
   return ends
 }
 
@@ -1194,10 +1190,7 @@ export function detectOpenWallEnds(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
 ): OpenWallEnd[] {
-  const boundaries = queryNodes<BoundaryNode>(nodes, {
-    type: ['wall', 'separator'],
-    parentId: levelId,
-  })
+  const boundaries = queryBoundaries(nodes, levelId)
   const ordered = [...boundaries].sort((a, b) => a.id.localeCompare(b.id))
   const sampled = ordered.map(sampleBoundary)
   const joined = extractRoomGraph(ordered, {}, true, true, sampled)
@@ -1262,7 +1255,7 @@ function componentGeometrySignature(
 ): string {
   let signature = includeHoles ? 'H:' : 'N:'
   for (const { boundary } of items) {
-    if (boundary.type === 'wall') {
+    if (isNativeWall(boundary)) {
       signature += `${boundary.id},w,${boundary.start[0]},${boundary.start[1]},${boundary.end[0]},${boundary.end[1]},${boundary.curveOffset ?? 0},${boundary.thickness ?? ''},${boundary.justification ?? ''};`
     } else {
       signature += `${boundary.id},s,${boundary.start[0]},${boundary.start[1]},${boundary.end[0]},${boundary.end[1]};`
@@ -1687,8 +1680,8 @@ export function isCleanLocalBoundarySet(boundaries: readonly BoundaryNode[]): bo
       const point = pointFromTuple(tuple)
       const key = pointKey(point)
       const existing = vertexByKey.get(key)
-      if (!existing) vertexByKey.set(key, { ...point, wallEndpoint: wall.type === 'wall' })
-      else if (wall.type === 'wall') existing.wallEndpoint = true
+      if (!existing) vertexByKey.set(key, { ...point, wallEndpoint: isNativeWall(wall) })
+      else if (isNativeWall(wall)) existing.wallEndpoint = true
     }
   }
   const nearVertices = spatialIndex([...vertexByKey.values()], pointBox)
@@ -1800,8 +1793,8 @@ function extractRoomGraph(
       const point = junction(tuple)
       const key = pointKey(point)
       const existing = vertexByKey.get(key)
-      if (!existing) vertexByKey.set(key, { ...point, wallEndpoint: wall.type === 'wall' })
-      else if (wall.type === 'wall') existing.wallEndpoint = true
+      if (!existing) vertexByKey.set(key, { ...point, wallEndpoint: isNativeWall(wall) })
+      else if (isNativeWall(wall)) existing.wallEndpoint = true
     }
   }
   const vertices = [...vertexByKey.values()]
@@ -2020,7 +2013,7 @@ function extractRoomGraph(
         return { wall: wallById.get(edge.wallId)!, points: edge.points }
       })
       const hasJustified = bodyEdges.some(
-        ({ wall }) => wall.type === 'wall' && wall.justification !== undefined,
+        ({ wall }) => isNativeWall(wall) && wall.justification !== undefined,
       )
       const rawRef: Point2D[] = []
       for (let i = 0; i < simpleCycleEdgeIds.length; i++) {
@@ -2097,7 +2090,7 @@ function extractRoomGraph(
         polygon,
         boundaryFaces: simpleCycleEdgeIds.flatMap((id) => {
           const edge = halfEdges.get(id)
-          if (!edge || wallById.get(edge.wallId)?.type !== 'wall') return []
+          if (!edge || !isNativeWall(wallById.get(edge.wallId))) return []
           return [
             {
               wallId: edge.wallId as WallNode['id'],
@@ -2178,7 +2171,7 @@ function extractRoomGraph(
       for (const id of group.boundaryIds) {
         if (wallIdFilter && !wallIdFilter.has(id)) continue
         const wall = prep.byId.get(id)!
-        if (wall.boundary.type !== 'wall') continue
+        if (!isNativeWall(wall.boundary)) continue
         result.push(
           computeEndDiagnostic(
             group.point,

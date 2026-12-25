@@ -7,11 +7,13 @@ import {
   type FloorOpeningNode,
   generateId,
   initSpaceDetectionSync,
+  isNativeSlab,
   LevelNode,
   structureChangeBatch,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { runHistoryShortcut } from '../hooks/use-keyboard'
 import useEditor from '../store/use-editor'
 import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
 import {
@@ -26,8 +28,8 @@ import {
   cancelOpeningDraft,
   describeOpeningHost,
   OPENING_OUTSIDE_MESSAGE,
-  OPENING_TOO_SMALL_MESSAGE,
   openingDraftActive,
+  openingRefusal,
   planFloorOpening,
   startOpeningDraft,
   useOpeningDraft,
@@ -46,7 +48,7 @@ const groundCeilingHoles = () =>
   )
 const upperPlateHoles = () =>
   Object.values(nodes()).flatMap((n) =>
-    n.type === 'slab' && n.parentId === UPPER ? (n.holes ?? []) : [],
+    isNativeSlab(n) && n.parentId === UPPER ? (n.holes ?? []) : [],
   )
 const openings = () =>
   Object.values(nodes()).filter((n): n is FloorOpeningNode => n.type === 'floor-opening')
@@ -115,7 +117,7 @@ describe('Cut opening (point 8)', () => {
       message: OPENING_OUTSIDE_MESSAGE,
     })
     expect(planFloorOpening(nodes(), host, 'floor', rect(1, 1, 1.1, 1.1))).toEqual({
-      message: OPENING_TOO_SMALL_MESSAGE,
+      message: openingRefusal('small'),
     })
   })
 
@@ -197,6 +199,19 @@ describe('Edit floor, Done and Delete return to the room', () => {
     expect(finishFloorEdit()).toBe(true)
     expect(useFloorEditSession.getState().session).toBeNull()
     expect(useEditor.getState().room).toEqual({ levelId: UPPER, zoneId: upperRoom })
+  })
+
+  test('undo then redo of a new opening while editing the floor: the shortcuts reach the scene', () => {
+    useEditor.getState().selectRoom({ levelId: UPPER, zoneId: upperRoom })
+    expect(startFloorEdit(upperRoom)).toBe(true)
+    useViewer.getState().setSelection({ selectedIds: [cutVoid() as never] })
+    expect(runHistoryShortcut('undo')).toBe(true)
+    // The opening went, and the selection with it.
+    useViewer.getState().setSelection({ selectedIds: [] })
+    expect(openings()).toHaveLength(0)
+    expect(runHistoryShortcut('redo')).toBe(true)
+    expect(openings()).toHaveLength(1)
+    expect(useFloorEditSession.getState().session).not.toBeNull()
   })
 
   test('Done in the opening panel and Delete both land on the room', () => {

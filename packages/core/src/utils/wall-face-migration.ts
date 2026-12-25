@@ -1,5 +1,6 @@
+import { copyRecord } from '../ingress/steps'
 import type { WallFace, WallFaceRegion } from '../schema/nodes/wall'
-import { loadMigration } from './load-migration'
+import { loadStepMigration } from './load-migration'
 
 // Load migrations M1 and M2 of the room-first structure plan. Both are pure,
 // idempotent and server-safe: they read and write plain node records only.
@@ -171,11 +172,13 @@ function migrateWallNode(node: RawNode): RawNode {
  * side finishes move to `legacyFaceMaterials`; single-sided trims name a face.
  * The resolved finish of every face is unchanged.
  */
-function migrateWallFaceKeysOnView(sourceNodes: Record<string, unknown>) {
+function* migrateWallFaceKeysOnView(sourceNodes: Record<string, unknown>) {
   let nodes: Record<string, unknown> | null = null
-  for (const [id, node] of Object.entries(sourceNodes)) {
+  for (const id in sourceNodes) {
+    yield
+    const node = sourceNodes[id]
     if (!isRecord(node) || node.type !== 'wall' || !needsFaceKeyMigration(node)) continue
-    nodes ??= { ...sourceNodes }
+    nodes ??= yield* copyRecord(sourceNodes)
     nodes[id] = migrateWallNode(node)
   }
   return { nodes: nodes ?? sourceNodes, changed: nodes !== null }
@@ -256,9 +259,11 @@ const BAND_SLOT_KEYS = new Set<string>(
  * the same heights and finishes; `faceBands` and the band slot keys are dropped.
  * Runs after M1 (it reads the geometric band keys M1 writes).
  */
-function migrateWallFaceBandsOnView(sourceNodes: Record<string, unknown>) {
+function* migrateWallFaceBandsOnView(sourceNodes: Record<string, unknown>) {
   let nodes: Record<string, unknown> | null = null
-  for (const [id, node] of Object.entries(sourceNodes)) {
+  for (const id in sourceNodes) {
+    yield
+    const node = sourceNodes[id]
     if (!isRecord(node) || node.type !== 'wall') continue
     const slots = slotRecord(node)
     const bandKeys = Object.keys(slots).filter((key) => BAND_SLOT_KEYS.has(key))
@@ -275,19 +280,19 @@ function migrateWallFaceBandsOnView(sourceNodes: Record<string, unknown>) {
       const existing = Array.isArray(node.faceRegions) ? node.faceRegions : []
       next.faceRegions = [...regions, ...existing]
     }
-    nodes ??= { ...sourceNodes }
+    nodes ??= yield* copyRecord(sourceNodes)
     nodes[id] = next
   }
   return { nodes: nodes ?? sourceNodes, changed: nodes !== null }
 }
 
-export const migrateWallFaceKeys = loadMigration(
+export const migrateWallFaceKeys = loadStepMigration(
   'wall face keys',
   migrateWallFaceKeysOnView,
   (nodes) => ({ nodes, changed: false }),
 )
 
-export const migrateWallFaceBands = loadMigration(
+export const migrateWallFaceBands = loadStepMigration(
   'wall face bands',
   migrateWallFaceBandsOnView,
   (nodes) => ({ nodes, changed: false }),

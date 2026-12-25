@@ -1,8 +1,10 @@
 import {
   type AnyNode,
   FLAT_GROUND_Y,
+  findLevelAncestorId,
   type GridEvent,
   groundHeightAt,
+  levelBaseElevationAt,
   type NodeEvent,
   raycastTerrain,
   relativeSurfaceFrame,
@@ -19,6 +21,64 @@ export function familyGroundPoint(
   point: readonly number[],
 ): [number, number, number] {
   return [point[0]!, groundHeightAt(parent, point[0]!, point[2]!), point[2]!]
+}
+
+/** The pointer's ray in the presented world; null for an event that carries none (the plan view). */
+export function worldRayOf(event: GridEvent | NodeEvent, nodes: Readonly<Record<string, AnyNode>>) {
+  const localRay = 'localRay' in event ? event.localRay : undefined
+  if (!localRay) {
+    const ray = event.nativeEvent?.ray
+    return ray ? { origin: ray.origin.toArray(), direction: ray.direction.toArray() } : null
+  }
+  const frameId = 'localFrameId' in event ? event.localFrameId : undefined
+  const pose = frameId ? worldPoses(nodes, { explicitParents: true }).pose(frameId) : null
+  if (!pose) return localRay
+  return {
+    origin: presentedPlacementPoint(transformPoint(pose, localRay.origin), frameId, nodes),
+    direction: [0, 1, 2].map((i) =>
+      pose.axes.reduce((sum, axis, j) => sum + axis[i]! * localRay.direction[j]!, 0),
+    ) as [number, number, number],
+  }
+}
+
+/**
+ * Where a pointer draws on a storey, in the storey's own frame. On a surface of that storey it is
+ * the point it hit. Anywhere else the height it reports is not the storey's (the plane it was read on
+ * can lie at another storey, and so can what it hit), so the point is where the pointer meets the
+ * storey's own base: its plane, or the sculpted ground it stands on.
+ */
+export function storeySurfacePoint(
+  event: GridEvent | NodeEvent,
+  levelId: string,
+  nodes: Readonly<Record<string, AnyNode>>,
+): { point: [number, number, number]; onSurface: boolean } {
+  const pose = worldPoses(nodes, { explicitParents: true }).pose(levelId) ?? frame([0, 0, 0])
+  const local = (point: [number, number, number]) =>
+    relativeSurfaceFrame(frame(point), pose).position
+  const point = local(familySurfacePoint(event, undefined, nodes))
+  const hostId = 'node' in event ? event.node.id : event.surfaceHit?.hostId
+  if (hostId && findLevelAncestorId(hostId, nodes) === levelId) return { point, onSurface: true }
+  const base = levelBaseElevationAt(nodes, levelId, point[0], point[2])
+  const ray = Math.abs(point[1] - base) > 1e-3 ? worldRayOf(event, nodes) : null
+  if (ray && Math.abs(ray.direction[1]) > 1e-8) {
+    const plane = presentedPlacementPoint(transformPoint(pose, [0, base, 0]), levelId, nodes)
+    const distance = (plane[1] - ray.origin[1]) / ray.direction[1]
+    if (distance >= 0) {
+      const [x, , z] = local(
+        authoredPlacementPoint(
+          ray.origin.map((value, i) => value + distance * ray.direction[i]!) as [
+            number,
+            number,
+            number,
+          ],
+          levelId,
+          nodes,
+        ),
+      )
+      return { point: [x, levelBaseElevationAt(nodes, levelId, x, z), z], onSurface: false }
+    }
+  }
+  return { point: [point[0], base, point[2]], onSurface: false }
 }
 
 /** Resolve empty-canvas ground from this event's ray, never the previous grid plane. */
@@ -39,26 +99,11 @@ export function familySurfacePoint(
   const parentFrame = poses.pose(parent.id) ?? frame([0, 0, 0])
   const localPoint = (point: [number, number, number]) =>
     relativeSurfaceFrame(frame(point), parentFrame).position
-  const localRay = 'localRay' in event ? event.localRay : undefined
-  const nativeRay = event.nativeEvent?.ray
-  let origin = nativeRay?.origin.toArray()
-  let direction = nativeRay?.direction.toArray()
-  if (localRay) {
-    const frameId = 'localFrameId' in event ? event.localFrameId : undefined
-    const rayFrame = frameId ? poses.pose(frameId) : null
-    origin = rayFrame
-      ? presentedPlacementPoint(transformPoint(rayFrame, localRay.origin), frameId, nodes)
-      : localRay.origin
-    direction = rayFrame
-      ? ([0, 1, 2].map((i) =>
-          rayFrame.axes.reduce((sum, axis, j) => sum + axis[i]! * localRay.direction[j]!, 0),
-        ) as [number, number, number])
-      : localRay.direction
-  }
-  if (origin && direction) {
-    origin = localPoint(origin)
-    direction = parentFrame.axes.map((axis) =>
-      axis.reduce((sum, value, i) => sum + value * direction![i]!, 0),
+  const ray = worldRayOf(event, nodes)
+  if (ray) {
+    const origin = localPoint(ray.origin)
+    const direction = parentFrame.axes.map((axis) =>
+      axis.reduce((sum, value, i) => sum + value * ray.direction[i]!, 0),
     ) as [number, number, number]
     const field = terrainFieldOf(parent)
     const hit = field ? raycastTerrain(field, origin, direction) : null

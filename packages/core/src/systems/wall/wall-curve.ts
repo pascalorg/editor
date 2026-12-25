@@ -22,6 +22,28 @@ type WallSurfaceMiterOverrides = {
   endRight?: Point2D
 }
 
+const shapes = new WeakMap<object, { of: readonly unknown[]; made: Map<string, unknown> }>()
+
+/**
+ * What is worked out from a wall's shape alone, kept with the wall while it has that shape: each
+ * step of a drag asks it of every wall on the storey. Callers leave it as it is.
+ */
+export function ofWallShape<T>(
+  wall: WallCurveLike & { thickness?: number; justification?: WallNode['justification'] },
+  key: string,
+  make: () => T,
+): T {
+  const { start, end, curveOffset, thickness, justification } = wall
+  const of = [start[0], start[1], end[0], end[1], curveOffset, thickness, justification]
+  let kept = shapes.get(wall)
+  if (!kept?.of.every((value, index) => value === of[index])) {
+    kept = { of, made: new Map() }
+    shapes.set(wall, kept)
+  }
+  if (!kept.made.has(key)) kept.made.set(key, make())
+  return kept.made.get(key) as T
+}
+
 function clamp01(value: number) {
   return Math.max(0, Math.min(1, value))
 }
@@ -296,6 +318,7 @@ export function constrainWallCurveOffsetToAvoidIntersections(
 }
 
 export function getWallCurveLength(wall: WallCurveLike, segments = DEFAULT_SAMPLE_SEGMENTS) {
+  if (!isCurvedWall(wall)) return getWallChordLength(wall)
   const points = sampleWallCenterline(wall, segments)
   let totalLength = 0
 
@@ -350,29 +373,22 @@ export function getWallSurfacePolygon(
   segments = DEFAULT_SAMPLE_SEGMENTS,
   miterOverrides?: WallSurfaceMiterOverrides,
 ) {
-  const { a, b } = getWallFaceOffsets(wall)
   const count = Math.max(1, segments)
-  const left: Point2D[] = []
-  const right: Point2D[] = []
-
-  for (let index = 0; index <= count; index += 1) {
-    const frame = getWallCurveFrameAt(wall, index / count)
-    left.push({
-      x: frame.point.x + frame.normal.x * a,
-      y: frame.point.y + frame.normal.y * a,
-    })
-    right.push({
-      x: frame.point.x - frame.normal.x * -b,
-      y: frame.point.y - frame.normal.y * -b,
-    })
-  }
-
-  if (left.length > 0 && right.length > 0) {
-    left[0] = miterOverrides?.startLeft ?? left[0]!
-    right[0] = miterOverrides?.startRight ?? right[0]!
-    left[left.length - 1] = miterOverrides?.endLeft ?? left[left.length - 1]!
-    right[right.length - 1] = miterOverrides?.endRight ?? right[right.length - 1]!
-  }
+  const faces = ofWallShape(wall, `faces ${count}`, () => {
+    const { a, b } = getWallFaceOffsets(wall)
+    const frames = Array.from({ length: count + 1 }, (_, i) => getWallCurveFrameAt(wall, i / count))
+    const beside = (by: number) =>
+      frames.map(({ point, normal }) => ({
+        x: point.x + normal.x * by,
+        y: point.y + normal.y * by,
+      }))
+    return { left: beside(a), right: beside(b) }
+  })
+  const [left, right] = [[...faces.left], [...faces.right]]
+  left[0] = miterOverrides?.startLeft ?? left[0]!
+  right[0] = miterOverrides?.startRight ?? right[0]!
+  left[count] = miterOverrides?.endLeft ?? left[count]!
+  right[count] = miterOverrides?.endRight ?? right[count]!
 
   return [...right, ...left.reverse()]
 }
@@ -390,8 +406,12 @@ export function getWallCurveStationAtPoint(
         chord.length,
     )
   }
-  let angle = Math.atan2(point[1] - arc.center.y, point[0] - arc.center.x) - arc.startAngle
-  if (arc.delta > 0 && angle < 0) angle += Math.PI * 2
-  if (arc.delta < 0 && angle > 0) angle -= Math.PI * 2
-  return clamp01(angle / arc.delta)
+  const turn = Math.PI * 2
+  const length = Math.abs(arc.delta)
+  let angle =
+    (Math.atan2(point[1] - arc.center.y, point[0] - arc.center.x) - arc.startAngle) * arc.direction
+  angle = ((angle % turn) + turn) % turn
+  // Off the wall the nearer end counts: rounding can put the start itself just before the start.
+  if (angle > (length + turn) / 2) angle -= turn
+  return clamp01(angle / length)
 }

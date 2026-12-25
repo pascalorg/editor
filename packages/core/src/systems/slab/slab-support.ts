@@ -385,6 +385,7 @@ function polylineInsideIntervals(
 }
 
 export type WallOverlapInput = {
+  base?: { value?: number }
   start: [number, number]
   end: [number, number]
   curveOffset?: number
@@ -1247,6 +1248,18 @@ export function computeWallSlabSupport(
   baseAt?: (x: number, z: number) => number,
   terrainRevision?: object,
 ): WallSlabSupport {
+  const elevation = wallLike.base?.value
+  if (elevation !== undefined) {
+    const runs = [{ start: 0, end: 1, elevation }]
+    return {
+      elevation,
+      electedSlabId: null,
+      baseElevation: elevation,
+      baseSegments: runs,
+      faceDatum: { a: runs, b: runs },
+      faceBottom: { a: runs, b: runs },
+    }
+  }
   let memo = supportMemo.get(levelWalls)
   if (!memo || memo.slabs !== slabs || memo.nodes !== nodes || memo.baseAt !== baseAt) {
     const hasBasePlate = slabs.some((slab) => slab.plateRole === 'base')

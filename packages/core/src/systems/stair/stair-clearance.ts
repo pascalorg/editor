@@ -1,6 +1,7 @@
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { area, intersection, type Polygon, type Ring, union } from '../../lib/polygon-boolean'
 import type { AnyNode, AnyNodeId, StairNode, StairSegmentNode } from '../../schema'
+import { isNativeSlab, isNativeStair } from '../../schema/element-base-kinds'
 import { StairDesignTargets } from '../../schema/nodes/stair'
 import { resolveCeilingHeight } from '../../services/level-height'
 import { getLevelElevations } from '../../services/storey'
@@ -79,23 +80,28 @@ function visible(node: AnyNode, nodes: Record<string, AnyNode>) {
   return true
 }
 
+/** A ring sector, `grow` wider on every side, its straight ends included. */
 function arcRegion(
   point: (x: number, z: number) => [number, number],
   inner: number,
   outer: number,
   start: number,
   end: number,
+  grow = 0,
 ): Polygon {
-  const full = Math.abs(end - start) >= TAU - 1e-8
-  const sweep = full ? Math.sign(end - start || 1) * TAU : end - start
+  const side = Math.sign(end - start || 1)
+  const widened = (radius: number) => (grow ? Math.asin(Math.min(1, grow / radius)) : 0)
+  const full = Math.abs(end - start) + 2 * widened(outer + grow) >= TAU - 1e-8
+  const sweep = full ? side * TAU : end - start
   const count = Math.max(2, Math.ceil(Math.abs(sweep) / (Math.PI / 60)))
   const rim = (radius: number): Ring =>
     Array.from({ length: count + (full ? 0 : 1) }, (_, i) => {
-      const angle = start + (sweep * i) / count
+      const more = full ? 0 : side * widened(radius)
+      const angle = start - more + ((sweep + 2 * more) * i) / count
       return point(Math.cos(angle) * radius, Math.sin(angle) * radius)
     })
-  const outerRing = rim(outer)
-  const innerRing = rim(inner)
+  const outerRing = rim(outer + grow)
+  const innerRing = rim(Math.max(inner - grow, 0.001))
   return full
     ? { outer: outerRing, holes: [innerRing] }
     : { outer: [...outerRing, ...innerRing.reverse()], holes: [] }
@@ -466,24 +472,24 @@ export function measureStairHeadroom(
     undersideFloor?: number | null
   }[] = []
   for (const node of Object.values(nodes)) {
-    if (!visible(node, nodes) || (node.type !== 'slab' && node.type !== 'ceiling')) continue
+    if (!visible(node, nodes) || (!isNativeSlab(node) && node.type !== 'ceiling')) continue
     const level = frame.levels.get(resolveLevelId(node, nodes))
     if (!level || level.buildingId !== frame.buildingId) continue
     const top =
       level.baseY +
-      (node.type === 'slab'
+      (isNativeSlab(node)
         ? node.elevation
         : resolveCeilingHeight(node, nodes as Record<AnyNodeId, AnyNode>))
     obstacles.push({
       nodeId: node.id,
       region: { outer: node.polygon, holes: node.holes },
       top,
-      underside: [0, 0, top - (node.type === 'slab' ? node.thickness : 0)],
+      underside: [0, 0, top - (isNativeSlab(node) ? node.thickness : 0)],
     })
   }
   let surfaceCount = walking.length
   for (const other of Object.values(nodes)) {
-    if (other.type !== 'stair' || other.id === stair.id || !visible(other, nodes)) continue
+    if (!isNativeStair(other) || other.id === stair.id || !visible(other, nodes)) continue
     if (stairSourceFrame(other, nodes).buildingId !== frame.buildingId) continue
     if (detailError(other, nodes)) return unresolved()
     surfaceCount += countSurfaces(other, nodes)
@@ -666,6 +672,45 @@ function belowPlane(
   return clipped.length >= 3 ? intersection(region, clipped) : []
 }
 
+/**
+ * A turning stair's opening: one clean sector over every step that needs it, from the first to the
+ * last, instead of the shape of each tread and stringer. A spiral opens its whole well; a curved
+ * stair leaves the floor inside its turn, unless that is narrower than the stair itself.
+ */
+function arcOpening(
+  stair: StairNode,
+  nodes: Record<string, AnyNode>,
+  cut: ReadonlySet<number>,
+  offset: number,
+): Ring[] {
+  const layout = resolveStairArcLayout(stair, resolveStairTotalRise(stair, nodes))
+  const steps = [...layout.steps, ...(layout.landing ? [layout.landing] : [])]
+  const point = (x: number, z: number): [number, number] => {
+    const [dx, dz] = rotateXZ(x, z, stair.rotation)
+    return [stair.position[0] + dx, stair.position[2] + dz]
+  }
+  const well = stair.stairType === 'spiral' || layout.innerRadius < stair.width
+  const runs: [number, number][] = []
+  for (const index of [...cut].sort((a, b) => a - b)) {
+    const run = runs.at(-1)
+    if (run?.[1] === index - 1) run[1] = index
+    else runs.push([index, index])
+  }
+  const regions = union(
+    runs.map(([first, last]) =>
+      arcRegion(
+        point,
+        well ? 0 : layout.innerRadius,
+        layout.outerRadius,
+        steps[first]!.startAngle - (first < layout.steps.length ? layout.nosingSweep : 0),
+        steps[last]!.endAngle,
+        offset,
+      ),
+    ),
+  )
+  return openingRings(well ? regions.map(({ outer }) => ({ outer, holes: [] })) : regions)
+}
+
 export function stairClearanceOpening(
   stair: StairNode,
   nodes: Record<string, AnyNode>,
@@ -676,10 +721,10 @@ export function stairClearanceOpening(
   if (detailError(stair, nodes) || countSurfaces(stair, nodes) > MAX_CLEARANCE_SURFACES) return null
   const required =
     stair.designTargets?.minimumHeadroom ?? StairDesignTargets.parse({}).minimumHeadroom
-  const regions = resolveStairWalkingSurfaces(stair, nodes).flatMap((surface) => {
+  const grow = Math.max(0, offset)
+  const cutOf = (surface: StairWalkingSurface): Polygon[] => {
     if (surface.top + required <= undersideElevation + 1e-6) return []
-    if (surface.approach <= surfaceTopElevation + 1e-6)
-      return expand(surface.region, Math.max(0, offset))
+    if (surface.approach <= surfaceTopElevation + 1e-6) return [surface.region]
     if (
       surface.top < undersideElevation - 1e-6 ||
       (!surface.bodies &&
@@ -691,10 +736,16 @@ export function stairClearanceOpening(
       if (body.top < undersideElevation - 1e-6) return []
       if (body.undersideFloor !== null && body.undersideFloor > surfaceTopElevation + 1e-6)
         return []
-      return belowPlane(body.region, body.underside, surfaceTopElevation).flatMap((region) =>
-        expand(region, Math.max(0, offset)),
-      )
+      return belowPlane(body.region, body.underside, surfaceTopElevation)
     })
-  })
+  }
+  const surfaces = resolveStairWalkingSurfaces(stair, nodes)
+  if (stair.stairType !== 'straight') {
+    const cut = surfaces.filter((surface) => cutOf(surface).length > 0)
+    return arcOpening(stair, nodes, new Set(cut.map((surface) => surface.index)), grow)
+  }
+  const regions = surfaces.flatMap((surface) =>
+    cutOf(surface).flatMap((region) => expand(region, grow)),
+  )
   return openingRings(union(regions))
 }

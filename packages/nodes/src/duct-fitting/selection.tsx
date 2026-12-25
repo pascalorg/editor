@@ -11,6 +11,7 @@ import {
   resolveConnectivityUpdates,
   resumeSceneHistory,
   sceneRegistry,
+  TUNING,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
@@ -22,7 +23,9 @@ import {
   isGridSnapActive,
   isMagneticSnapActive,
   isTypingTarget,
+  jointsCannotFollow,
   ROTATE_HANDLE_DRAG_LABEL,
+  showRefusal,
   swallowNextClick,
   triggerSFX,
   useEditor,
@@ -46,15 +49,10 @@ import {
   Vector3,
 } from 'three'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { autoOffsetInvalidationUpdates } from '../shared/auto-offset-tag'
-import {
-  AXIS_VECTORS,
-  cycleRotationAxis,
-  ROTATE_STEP_RAD,
-  type RotationAxis,
-} from '../shared/fitting-rotation'
+import { AXIS_VECTORS, cycleRotationAxis, type RotationAxis } from '../shared/fitting-rotation'
 import { useHandleDragScope } from '../shared/handle-drag-scope'
+import { isPortKind } from '../shared/linked-port'
 import { createLivePreview } from '../shared/live-preview'
 import { HandleCube, MoveChevron, RotateArc } from '../shared/selection-handles'
 import { fittingLegLength } from './ports'
@@ -124,7 +122,9 @@ function canResizeRunProfile(node: DuctFittingNode): boolean {
 }
 
 function dimensionBounds(dimension: FittingDimension): { min: number; max: number } {
-  return dimension === 'width' ? { min: 4, max: 60 } : { min: 3, max: 40 }
+  return dimension === 'width'
+    ? { min: 4 * 0.0254, max: 60 * 0.0254 }
+    : { min: 3 * 0.0254, max: 40 * 0.0254 }
 }
 
 function closestAxisParameterToRay(
@@ -241,7 +241,7 @@ function ResizeSphereHandle({
     event.stopPropagation()
     event.nativeEvent.stopPropagation()
     event.nativeEvent.stopImmediatePropagation()
-    swallowNextClick()
+    swallowNextClick(event)
     onPointerDown(event)
   }
 
@@ -296,7 +296,7 @@ const DuctFittingSelectionAffordance = () => {
   const fitting = useScene((s) => {
     if (selectedIds.length !== 1) return null
     const node = s.nodes[selectedIds[0] as AnyNodeId]
-    return node?.type === 'duct-fitting' ? (node as DuctFittingNode) : null
+    return isPortKind(node, 'duct-fitting') ? (node as DuctFittingNode) : null
   })
 
   // Alt cycles the active rotation axis for the R / T keyboard rotate while a
@@ -358,7 +358,7 @@ const FittingHandles = ({
   // pointer handlers own the gesture), exactly like the duct-segment rig.
   const [dragging, setDragging] = useState(false)
   const [sideSign, setSideSign] = useState(1)
-  const claimHandleDrag = useHandleDragScope()
+  const holdHandle = useHandleDragScope()
 
   const makeRay = (clientX: number, clientY: number) => {
     const rect = gl.domElement.getBoundingClientRect()
@@ -440,7 +440,7 @@ const FittingHandles = ({
       .filter((u) => nodes[u.id])
       .map((u) => {
         const node = nodes[u.id]
-        if (node?.type !== 'duct-fitting') return u
+        if (!isPortKind(node, 'duct-fitting')) return u
         return {
           id: u.id,
           data: preserveFittingParameters(
@@ -472,52 +472,46 @@ const FittingHandles = ({
       const livePreview = createLivePreview()
       const compute = makeCompute(e)
       pauseSceneHistory(useScene)
-      useViewer.getState().setInputDragging(true)
       setDragging(true)
       document.body.style.cursor = cursor
-      const releaseScope = claimHandleDrag(fitting.id, handle, () => {
-        swallowNextClick()
-        finish(false)
+      holdHandle(fitting.id, handle, e, {
+        onMove: (event) => onMove(event),
+        finish: (commit) => finish(commit),
       })
       let current: FittingTransform | null = null
 
+      const ownUpdate = (t: FittingTransform) => ({
+        id: fitting.id as AnyNodeId,
+        data: preserveFittingParameters(fitting, t as Partial<DuctFittingNode>),
+      })
       const buildBatch = (
         t: FittingTransform,
       ): { id: AnyNodeId; data: Partial<AnyNode> }[] | null => {
         const followers = connectivityUpdates(connectivity, t)
-        return (
-          followers && [
-            {
-              id: fitting.id as AnyNodeId,
-              data: preserveFittingParameters(fitting, t as Partial<DuctFittingNode>),
-            },
-            ...followers,
-          ]
-        )
+        return followers && [ownUpdate(t), ...followers]
       }
 
       const onMove = (event: PointerEvent) => {
         const next = compute(event)
         if (!next) return
-        // Joints that cannot follow hold the last frame, which release commits.
-        const batch = buildBatch(next)
-        if (!batch) return
+        // Where its joints cannot follow it is shown alone, and release writes nothing.
         current = next
-        livePreview.publish(batch)
+        const batch = buildBatch(next)
+        showRefusal(
+          batch ? null : jointsCannotFollow(),
+          (next.position ?? fitting.position) as Point,
+        )
+        livePreview.publish(batch ?? [ownUpdate(next)])
       }
 
       const cleanup = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-        window.removeEventListener('pointercancel', onCancel)
-        releaseScope()
-        useViewer.getState().setInputDragging(false)
         setDragging(false)
         if (document.body.style.cursor === cursor) document.body.style.cursor = ''
       }
 
       const finish = (commit: boolean) => {
         cleanup()
+        showRefusal(null)
         livePreview.clear()
         resumeSceneHistory(useScene)
         if (!commit) return
@@ -530,19 +524,6 @@ const FittingHandles = ({
           ])
         }
       }
-
-      const onUp = () => {
-        // Swallow the trailing synthetic click so it doesn't reach the
-        // background-click deselect handler (cleanup drops `inputDragging`
-        // synchronously here).
-        swallowNextClick()
-        finish(true)
-      }
-      const onCancel = () => finish(false)
-
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onCancel)
     }
 
   // Move: translate the fitting along one world axis, anchored to the cursor's
@@ -607,11 +588,11 @@ const FittingHandles = ({
         // Snap the turn to 45° steps while angle snapping is on; held Alt turns freely.
         const raw = b - startBearing
         const snapped = !event.altKey && isAngleSnapActive()
-        const delta = snapped ? Math.round(raw / ROTATE_STEP_RAD) * ROTATE_STEP_RAD : raw
+        const delta = snapped ? Math.round(raw / TUNING.turn.key) * TUNING.turn.key : raw
         // Tick the rotate SFX each time a fresh snap step is crossed (snapped
         // turns only — a free turn has no discrete steps to mark).
         if (snapped) {
-          const step = Math.round(raw / ROTATE_STEP_RAD)
+          const step = Math.round(raw / TUNING.turn.key)
           if (step !== lastStep) {
             lastStep = step
             triggerSFX('sfx:item-rotate')
@@ -639,12 +620,11 @@ const FittingHandles = ({
       )
       const { min, max } = dimensionBounds(dimension)
       pauseSceneHistory(useScene)
-      useViewer.getState().setInputDragging(true)
       setDragging(true)
       document.body.style.cursor = cursor
-      const releaseScope = claimHandleDrag(fitting.id, `resize-${dimension}`, () => {
-        swallowNextClick()
-        finish(false)
+      holdHandle(fitting.id, `resize-${dimension}`, e, {
+        onMove: (event) => onMove(event),
+        finish: (commit) => finish(commit),
       })
       let current: Partial<DuctFittingNode> | null = null
       let lastValue = Number.NaN
@@ -656,12 +636,16 @@ const FittingHandles = ({
       const onMove = (event: PointerEvent) => {
         const rawDeltaM =
           sampleAxisParameter(event.clientX, event.clientY, centerWorld, axisWorld) - start
-        const deltaIn = (rawDeltaM / INCHES_TO_METERS) * 2
-        const nextRaw = baseValue + deltaIn
+        const diameterChange = rawDeltaM * 2
+        const nextRaw = baseValue + diameterChange
         // A size has no alignment lines to pull to, so either snapping mode
         // steps it; held Alt sizes freely.
         const snapped = !event.altKey && (isGridSnapActive() || isMagneticSnapActive())
-        const nextValue = clamp(snapped ? snap(nextRaw, RESIZE_STEP_IN) : nextRaw, min, max)
+        const nextValue = clamp(
+          snapped ? snap(nextRaw, RESIZE_STEP_IN * 0.0254) : nextRaw,
+          min,
+          max,
+        )
         if (nextValue === lastValue) return
         lastValue = nextValue
         current = { [dimension]: nextValue } as Partial<DuctFittingNode>
@@ -670,11 +654,6 @@ const FittingHandles = ({
       }
 
       const cleanup = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-        window.removeEventListener('pointercancel', onCancel)
-        releaseScope()
-        useViewer.getState().setInputDragging(false)
         setDragging(false)
         if (document.body.style.cursor === cursor) document.body.style.cursor = ''
       }
@@ -685,16 +664,6 @@ const FittingHandles = ({
         resumeSceneHistory(useScene)
         if (commit && current) useScene.getState().updateNodes(update(current))
       }
-
-      const onUp = () => {
-        swallowNextClick()
-        finish(true)
-      }
-      const onCancel = () => finish(false)
-
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onCancel)
     }
 
   const extent = useMemo(() => fittingExtentM(fitting), [fitting])

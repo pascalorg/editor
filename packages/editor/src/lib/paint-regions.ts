@@ -1,10 +1,14 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  type CeilingNode,
   ceilingRegionsOwner,
   generateId,
   generateSceneMaterialId,
+  isNativeWall,
   type MaterialSchema,
+  nodeRegistry,
+  paintRegions,
   type SceneMaterial,
   type SceneMaterialId,
   toSceneMaterialRef,
@@ -69,7 +73,7 @@ export function addWallRegion(
 ): RegionWriteResult {
   const state = useScene.getState()
   const wall = state.nodes[wallId as AnyNodeId]
-  if (wall?.type !== 'wall') return { ok: false, message: 'Select a wall' }
+  if (!isNativeWall(wall)) return { ok: false, message: 'Select a wall' }
   if (!wallFaceHasRoom(wall, face)) return { ok: false, message: WALL_REGION_CAP_MESSAGE }
   const resolved = resolvePaintRegionFinish(state.materials, paint.material, paint.materialPreset)
   if (!resolved) return { ok: false, message: 'Pick a material first' }
@@ -91,7 +95,7 @@ export function addWallRegion(
 /** Replaces a region's bounds (absent = to the edge). */
 export function updateWallRegion(wallId: string, regionId: string, bounds: WallRegionBounds) {
   const wall = useScene.getState().nodes[wallId as AnyNodeId]
-  if (wall?.type !== 'wall') return false
+  if (!isNativeWall(wall)) return false
   const regions = wall.faceRegions ?? []
   if (!regions.some((region) => region.id === regionId)) return false
   writeNode(wall.id, {
@@ -109,7 +113,7 @@ export function updateWallRegion(wallId: string, regionId: string, bounds: WallR
 
 export function removeWallRegion(wallId: string, regionId: string) {
   const wall = useScene.getState().nodes[wallId as AnyNodeId]
-  if (wall?.type !== 'wall') return false
+  if (!isNativeWall(wall)) return false
   const regions = wall.faceRegions ?? []
   if (!regions.some((region) => region.id === regionId)) return false
   const next = regions.filter((region) => region.id !== regionId)
@@ -117,7 +121,10 @@ export function removeWallRegion(wallId: string, regionId: string) {
   return true
 }
 
-/** Adds a painted region to a room floor (a polygon in level XZ, later wins). */
+const paintedRegions = (node: AnyNode, side: 'floor' | 'ceiling') =>
+  nodeRegistry.forNode(node)?.capabilities.paintedRegions?.(node, side)
+
+/** Paints part of a room floor (a polygon in level XZ) over what is painted there. */
 export function addFloorRegion(
   zoneId: string,
   polygon: [number, number][],
@@ -125,20 +132,20 @@ export function addFloorRegion(
 ): RegionWriteResult {
   const state = useScene.getState()
   const zone = state.nodes[zoneId as AnyNodeId]
-  if (zone?.type !== 'zone') return { ok: false, message: 'Select a room' }
+  const painted = zone && paintedRegions(zone, 'floor')
+  if (!painted) return { ok: false, message: 'Select a room' }
   if (polygon.length < 3) return { ok: false, message: 'Draw at least three points' }
   const resolved = resolvePaintRegionFinish(state.materials, paint.material, paint.materialPreset)
   if (!resolved) return { ok: false, message: 'Pick a material first' }
   const id = generateId('region')
-  const floor = { ...zone.floor }
-  floor.regions = [...(floor.regions ?? []), { id, polygon, finish: resolved.ref }]
-  writeNode(zone.id, { floor }, resolved.newSceneMaterial)
+  const regions = [...painted, { id, polygon, finish: resolved.ref }]
+  writeNodes(paintRegions(state.nodes, zone.id, 'floor', regions), resolved.newSceneMaterial)
   return { ok: true, id }
 }
 
 /**
- * Adds a painted region to a ceiling's underside (a polygon in level XZ, later
- * wins). An automatic ceiling is rebuilt from its room, so its room keeps it.
+ * Paints part of a ceiling's underside (a polygon in level XZ) over what is
+ * painted there. An automatic ceiling is rebuilt from its room, so its room keeps it.
  */
 export function addCeilingRegion(
   ceilingId: string,
@@ -147,35 +154,41 @@ export function addCeilingRegion(
 ): RegionWriteResult {
   const state = useScene.getState()
   const ceiling = state.nodes[ceilingId as AnyNodeId]
-  if (ceiling?.type !== 'ceiling') return { ok: false, message: 'Select a ceiling' }
+  if (!ceiling || nodeRegistry.forNode(ceiling)?.surfaceRole !== 'ceiling')
+    return { ok: false, message: 'Select a ceiling' }
   if (polygon.length < 3) return { ok: false, message: 'Draw at least three points' }
   const resolved = resolvePaintRegionFinish(state.materials, paint.material, paint.materialPreset)
   if (!resolved) return { ok: false, message: 'Pick a material first' }
-  const owner = ceilingRegionsOwner(ceiling)
+  const owner = ceilingRegionsOwner(ceiling as CeilingNode)
   const node = state.nodes[owner.id as AnyNodeId]
   const id = generateId('region')
   const region = { id, polygon, finish: resolved.ref }
-  if (node?.type === 'zone')
-    writeNode(
-      node.id,
-      { ceiling: { ...node.ceiling, regions: [...(node.ceiling?.regions ?? []), region] } },
-      resolved.newSceneMaterial,
-    )
-  else if (node?.type === 'ceiling')
-    writeNode(node.id, { regions: [...(node.regions ?? []), region] }, resolved.newSceneMaterial)
-  else return { ok: false, message: 'Select a room' }
+  const painted = node && paintedRegions(node, 'ceiling')
+  if (!painted) return { ok: false, message: 'Select a room' }
+  writeNodes(
+    paintRegions(state.nodes, node.id, 'ceiling', [...painted, region]),
+    resolved.newSceneMaterial,
+  )
   useScene.getState().markDirty(ceiling.id as AnyNodeId)
   return { ok: true, id }
 }
 
 function writeNode(id: string, data: Partial<AnyNode>, newSceneMaterial?: SceneMaterial | null) {
+  writeNodes([{ id: id as AnyNodeId, data }], newSceneMaterial)
+}
+
+function writeNodes(
+  updates: readonly { id: AnyNodeId; data: Partial<AnyNode> }[],
+  newSceneMaterial?: SceneMaterial | null,
+) {
   useScene.setState((current) => {
-    if (current.readOnly) return current
-    const node = current.nodes[id as AnyNodeId]
-    if (!node) return current
-    const next = { ...node, ...data } as Record<string, unknown>
-    for (const [key, value] of Object.entries(data)) if (value === undefined) delete next[key]
-    const nodes = { ...current.nodes, [id]: next as AnyNode }
+    if (current.readOnly || !updates.every(({ id }) => current.nodes[id])) return current
+    const nodes = { ...current.nodes }
+    for (const { id, data } of updates) {
+      const next = { ...nodes[id], ...data } as Record<string, unknown>
+      for (const [key, value] of Object.entries(data)) if (value === undefined) delete next[key]
+      nodes[id] = next as AnyNode
+    }
     return {
       nodes,
       ...(newSceneMaterial
@@ -188,5 +201,5 @@ function writeNode(id: string, data: Partial<AnyNode>, newSceneMaterial?: SceneM
         : {}),
     }
   })
-  useScene.getState().markDirty(id as AnyNodeId)
+  for (const { id } of updates) useScene.getState().markDirty(id)
 }

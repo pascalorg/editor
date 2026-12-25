@@ -1,5 +1,6 @@
 import { containsPoint } from '../../lib/polygon-boolean'
 import { roomFloorPlate } from '../../lib/room-floor-plate'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { runAsSingleSceneHistoryStep } from '../../store/history-control'
 import useScene from '../../store/use-scene'
 import {
@@ -52,7 +53,7 @@ export function resolveZoneTransformHosts(
   })
   for (const { nodeId, zoneId, field } of plan.supportHosts ?? []) {
     const plate = roomFloorPlate(
-      Object.values(nodes).filter((node) => node.type === 'slab'),
+      Object.values(nodes).filter((node) => isNativeSlab(node)),
       zoneId,
     )
     if (plate && nodes[nodeId])

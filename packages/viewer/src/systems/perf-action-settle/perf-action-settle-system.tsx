@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { notifyPerfActionFrame } from '../../lib/perf-actions'
 import { registerPerfPendingReader } from '../../lib/perf-pending-work'
-import { getPendingWallRebuildCount } from '../wall/wall-system'
+import { getPendingWallRebuildCount } from '../wall/wall-inputs'
 
 // Observe all island geometry producers before the engine's render phase.
 // Presentation is acknowledged separately at the engine's actual GPU submission.

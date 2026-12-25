@@ -1,4 +1,3 @@
-import type { AnyNode } from '../schema'
 import { isCurvedWall } from '../systems/wall/wall-curve'
 import { getWallBodyLine } from '../systems/wall/wall-frame'
 
@@ -16,7 +15,7 @@ import { getWallBodyLine } from '../systems/wall/wall-frame'
  * straight walls only: a curved wall has no single axis and no single end cap.
  */
 
-type WallNode = AnyNode & { type: 'wall' }
+type WallNode = import('../schema/nodes/wall').WallNode
 type Pt = readonly [number, number]
 
 /** An end that stops this far short of a body or more is a gap; nearer is a joint. */

@@ -9,7 +9,7 @@ import {
 } from '@pascal-app/core'
 import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { raisedRoomFixture } from '../../../../core/src/systems/slab/__fixtures__/raised-room'
-import { generateExtrudedWall } from './wall-system'
+import { generateExtrudedWall } from './wall-geometry'
 
 for (const terrain of [false, true])
   test(`platform walls meet the outside ground and inside floor: terrain=${terrain}`, () => {

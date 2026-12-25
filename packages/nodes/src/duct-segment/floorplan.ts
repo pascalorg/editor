@@ -1,7 +1,6 @@
 import type { FloorplanGeometry, FloorplanPoint, GeometryContext } from '@pascal-app/core'
 import { runHangerFloorplan } from '../shared/run-hangers'
 import { ductContinuationHandlePlan, ductEndpointPort } from './continuation-handle'
-import { INCHES_TO_METERS } from './profile'
 import type { DuctSegmentNode } from './schema'
 
 const SUPPLY_CENTERLINE = '#d4825a'
@@ -40,7 +39,7 @@ export function buildDuctSegmentFloorplan(
   }
 
   // Plan width: rect / oval runs draw at their actual width; round at diameter.
-  const diameterM = (node.shape === 'round' ? node.diameter : node.width) * INCHES_TO_METERS
+  const diameterM = node.shape === 'round' ? node.diameter : node.width
   const view = ctx.viewState
   const palette = view?.palette
   const showSelectedChrome = (view?.selected || view?.highlighted) ?? false

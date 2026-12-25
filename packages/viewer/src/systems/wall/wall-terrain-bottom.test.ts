@@ -2,7 +2,7 @@
 // depend on @types/bun so the import type is unresolved at compile time.
 import { describe, expect, test } from 'bun:test'
 import { calculateLevelMiters, WallNode } from '@pascal-app/core'
-import { generateExtrudedWall } from './wall-system'
+import { generateExtrudedWall } from './wall-geometry'
 
 describe('wall terrain bottom', () => {
   test('samples both faces independently without changing the authored body height', () => {

@@ -42,8 +42,10 @@ import {
 } from '@pascal-app/editor'
 import {
   getSolarPanelDefaultMaterial,
+  NodeChildren,
   NodeRenderer,
   resolveCdnUrl,
+  syncCompiledFrames,
   useViewer,
 } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
@@ -60,7 +62,13 @@ import { GeometrySystem } from '../../../viewer/src/systems/geometry/geometry-sy
 import { ItemSystem } from '../../../viewer/src/systems/item/item-system'
 import { builtinPlugin } from '../index'
 import { ItemGLTFLoader } from '../item/model-loader'
+import { mountCompiler } from './compiled-scene'
 
+export {
+  combinePaintPreviews,
+  createPaintPreviewOwner,
+} from '../../../editor/src/lib/paint-preview-owner'
+export { paintSurfaceMeshes } from '../../../editor/src/lib/plate-paint-affected'
 export { default as systemViewer } from '../../../viewer/src/store/use-viewer'
 export { LevelSystem } from '../../../viewer/src/systems/level/level-system'
 export { FloorElevationSystem, GeometrySystem, ItemSystem }
@@ -148,7 +156,7 @@ function stubGlobals() {
     Object.defineProperty(globalThis, name, { configurable: true, value: class {} })
   globalThis.window = Object.assign(new EventTarget(), {
     matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
-  }) as Window & typeof globalThis
+  }) as unknown as Window & typeof globalThis
   // The solar-panel material paints a canvas once; afterwards nothing may create DOM elements.
   globalThis.document = {
     body: { style: { cursor: '' } },
@@ -174,6 +182,14 @@ function stubGlobals() {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor)
       else Reflect.deleteProperty(globalThis, name)
     })
+}
+
+/** drei `<Html>` renders nothing (or what `render` returns), so a test needs no real document. */
+export function stubHtml(render: MountedSceneOptions['html'] = () => null) {
+  return spyOn(
+    Html as unknown as { render: (props: { children?: ReactNode }) => ReactNode },
+    'render',
+  ).mockImplementation(render)
 }
 
 export function stubModels(size: () => (url: string) => Size) {
@@ -232,10 +248,7 @@ export function installMountedScene(options: MountedSceneOptions = {}): MountedS
     const stores = [useScene, useEditor, useViewer, useInteractionScope] as const
     const saved = stores.map((store) => store.getState())
     const restoreGlobals = stubGlobals()
-    const html = spyOn(
-      Html as unknown as { render: (props: { children?: ReactNode }) => ReactNode },
-      'render',
-    ).mockImplementation(options.html ?? (() => null))
+    const html = stubHtml(options.html)
     const portal = options.portal
       ? spyOn(ReactDOM, 'createPortal').mockImplementation((children) => {
           options.portal!(children)
@@ -278,13 +291,21 @@ export function installMountedScene(options: MountedSceneOptions = {}): MountedS
 }
 
 /** `create()` that the harness unmounts after the test if the test did not. */
-export async function mount(element: ReactElement) {
-  const renderer = await create(element)
+export async function mount(element: ReactNode, options?: Parameters<typeof create>[1]) {
+  const renderer = await create(element, options)
   mounted.add(renderer)
   const unmount = renderer.unmount.bind(renderer)
   renderer.unmount = async () => {
     if (mounted.delete(renderer)) await unmount()
   }
+  return renderer
+}
+
+/** Keep the same compiler (including through UI updates) until the scene unmounts. */
+const engines = new WeakMap<Renderer, Awaited<ReturnType<typeof mountCompiler>>['engine']>()
+export async function mountCompiled(element: ReactElement, options?: Parameters<typeof create>[1]) {
+  const { engine, renderer } = await mountCompiler(element, options, mount)
+  engines.set(renderer, engine)
   return renderer
 }
 
@@ -302,7 +323,14 @@ export async function advance(ms = FRAME_MS) {
 export async function settle(renderer: Renderer, count = 3) {
   for (let frame = 0; frame < count; frame++) {
     await advance()
-    await act(async () => renderer.advanceFrames(1, FRAME_MS / 1000))
+    await act(async () => {
+      const engine = engines.get(renderer)
+      if (engine) {
+        await engine.documentCompiler!.settle(() => Promise.resolve())
+        syncCompiledFrames()
+      }
+      await renderer.advanceFrames(1, FRAME_MS / 1000)
+    })
     await act(async () => {
       for (const callback of animationFrames.splice(0)) callback(0)
     })
@@ -338,9 +366,7 @@ export function LevelScene({
   useRegistry(building?.id ?? '', 'building', buildingRef)
   const levelGroup = (
     <group ref={levelRef}>
-      {levelChildren?.map((id) => (
-        <NodeRenderer key={id} nodeId={id} />
-      ))}
+      <NodeChildren ids={levelChildren ?? []} />
     </group>
   )
   if (!building) return levelGroup
@@ -465,3 +491,5 @@ export function surfaceMove(node: AnyNode, levelId: string, view: '2d' | '3d' = 
     cancel: () => running.cancel(),
   }
 }
+
+export { documentMatrix } from '../../../viewer/src/lib/element-group-transform'

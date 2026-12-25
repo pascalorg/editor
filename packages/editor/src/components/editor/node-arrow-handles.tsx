@@ -8,6 +8,7 @@ import {
   type Cursor,
   createSceneApi,
   type ExtentHandle,
+  emitter,
   formatAngleRadians,
   type CanonicalHandleDescriptor as HandleDescriptor,
   type HandlePortal,
@@ -43,26 +44,35 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
-import { useCeilingEditCeilingId } from '../../lib/ceiling-edit-session'
+import { markToolCancelConsumed } from '../../hooks/use-keyboard'
 import { EDITOR_LAYER } from '../../lib/constants'
-import { RESIZE_HANDLE_DRAG_LABEL, ROTATE_HANDLE_DRAG_LABEL } from '../../lib/contextual-help'
+import {
+  GROUP_MOVE_DRAG_LABEL,
+  RESIZE_HANDLE_DRAG_LABEL,
+  ROTATE_HANDLE_DRAG_LABEL,
+} from '../../lib/contextual-help'
 import { createEditorApi } from '../../lib/editor-api'
-import { isMoveHandle, withGizmoHandles } from '../../lib/gizmo-handles'
+import { isMoveHandle, isWholeMove, withGizmoHandles } from '../../lib/gizmo-handles'
+import { gripPart, heldGrip, isPoint } from '../../lib/grip-spacing'
+import { doubleClickHandle } from '../../lib/handle-double-click'
 import { documentFrameMatrix, handleFrameNodes } from '../../lib/handle-frame'
 import {
   buildIntentTopHandleDescriptor,
   commitIntentTopDrag,
+  intentTopDragFields,
   resolveIntentTopDragStep,
   withIntentTopPreviewPatch,
 } from '../../lib/intent-top-handle'
-import { deleteHandleListPoint } from '../../lib/polygon-point-handles'
-import { runGesture } from '../../lib/run-gesture'
+
+import { outlineOfHandles } from '../../lib/outline-refusal'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import useDirectManipulationFeedback from '../../store/use-direct-manipulation-feedback'
 import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../store/use-editor'
 import useElevationGuides from '../../store/use-elevation-guides'
 import { useHandleGroup } from '../../store/use-handle-group'
+import { useHandleReadout, useRefusedOutline } from '../../store/use-handle-readout'
 import useInteractionScope, {
+  useActiveHandleDrag,
   useEndpointReshape,
   useIsCurveReshape,
   useMovingNode,
@@ -76,12 +86,12 @@ import {
   createExtentDrag,
   createPointDrag,
   resolveHandleBound,
+  wallSizePlan,
 } from './handles/descriptor-drag'
 import {
   ARROW_COLOR,
   ARROW_HOVER_COLOR,
   ARROW_SCALE,
-  CORNER_HEX_RADIUS,
   HandleArrow,
   NO_RAYCAST,
 } from './handles/handle-arrow'
@@ -90,12 +100,15 @@ import {
   resolveLinearHandlePosition,
   resolveLinearHandleRotation,
 } from './handles/handle-placement'
+import { HandleReadout3D } from './handles/handle-readout'
+import { PointControl } from './handles/point-control'
 import {
   createAngleRayInput,
   createExtentRayInput,
   createPointRayInput,
   pointDragStart,
 } from './handles/ray-input'
+import { hoverPoint, revealRigGrips, spaceRigGrips } from './handles/rig-grips'
 import { type HandleDragControls, useHandleDrag } from './handles/use-handle-drag'
 
 // Pooled scratch for the handle rig's world-relative pose mapping.
@@ -123,6 +136,7 @@ function composeFrameRotation(
   return [_frameEuler.x, _frameEuler.y, _frameEuler.z]
 }
 
+export { swallowNextClick } from '../../lib/swallow-click'
 export {
   ARROW_COLOR,
   ARROW_HOVER_COLOR,
@@ -143,7 +157,7 @@ export {
   useArrowMaterial,
   useInvisibleHitAreaMaterial,
 } from './handles/handle-arrow'
-export { swallowNextClick } from './handles/use-handle-drag'
+export { spaceRigGrips } from './handles/rig-grips'
 
 // How far a DOWNWARD tracker's dashed leader pokes past its cube so the
 // dashes visibly thread through it (the cube sits ON the line, not at
@@ -214,6 +228,7 @@ export function NodeArrowHandles() {
   const mode = useEditor((state) => state.mode)
   const isFloorplanHovered = useEditor((state) => state.isFloorplanHovered)
   const movingNode = useMovingNode()
+  const activeHandleDrag = useActiveHandleDrag()
   // Endpoint / curve drags reshape the selected wall or fence; hide its
   // resize arrows for the duration so they don't clutter (or get blocked
   // by) the drag's own cursor + dimension overlays. Mirrors the same guard
@@ -224,7 +239,12 @@ export function NodeArrowHandles() {
     (s) => s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1,
   )
 
-  const selectedId = selectedIds.length === 1 ? selectedIds[0] : activeRotateNodeId
+  // A zone picked in the Scene list is the selection's own `zoneId`.
+  const zoneId = useViewer((state) => state.selection.zoneId)
+  const selectedId =
+    selectedIds.length === 1
+      ? selectedIds[0]
+      : (activeRotateNodeId ?? (selectedIds.length === 0 && mode === 'select' ? zoneId : null))
   // Handles follow the selected placement row or part when the kind has sub-targets.
   const selectedSubId = useViewer((state) =>
     selectedIds.length === 1 ? state.selectedSubId : null,
@@ -241,21 +261,23 @@ export function NodeArrowHandles() {
   const liveOverride = useLiveNodeOverrides((s) =>
     rawNode ? s.overrides.get(rawNode.id) : undefined,
   )
+  const refused = useRefusedOutline(rawNode?.id)
   const node = useMemo<AnyNode | null>(
-    () => (rawNode && liveOverride ? ({ ...rawNode, ...liveOverride } as AnyNode) : rawNode),
-    [rawNode, liveOverride],
+    () =>
+      rawNode && (liveOverride || refused)
+        ? ({ ...rawNode, ...liveOverride, ...refused?.patch } as AnyNode)
+        : rawNode,
+    [rawNode, liveOverride, refused],
   )
   const activeGroup = useHandleGroup((s) =>
     s.active && s.active.nodeId === node?.id ? s.active.group : null,
   )
-  // A ceiling's handles belong to its Edit ceiling session; a plain selection shows none.
-  const editCeilingId = useCeilingEditCeilingId()
-  const def =
-    node && (node.type !== 'ceiling' || node.id === editCeilingId)
-      ? nodeRegistry.get(node.type)
-      : null
+  const def = node ? nodeRegistry.forNode(node) : null
+  const curving = isCurveReshape && !!node
   const descriptorSceneApi = useMemo(() => createSceneApi(useScene), [])
-  const descriptors = useMemo(() => {
+  // Every handle of the open group (or, with none open, of the node), and which of them show. The
+  // list keeps its order while a drag changes what applies, so a handle stays the same handle.
+  const listed = useMemo(() => {
     if (!(node && def)) return null
     const declared = def.handles
       ? typeof def.handles === 'function'
@@ -271,22 +293,38 @@ export function NodeArrowHandles() {
         ? buildIntentTopHandleDescriptor(node, descriptorSceneApi)
         : null
     const all = withGizmoHandles(node, synthesizedTop ? [...declared, synthesizedTop] : declared)
-    if (all.length === 0) return null
-    return all.filter((descriptor) => {
-      if (activeGroup) return descriptor.kind === 'extent' && descriptor.latchGroup === activeGroup
-      const visible =
-        'visible' in descriptor
-          ? descriptor.visible?.(node as never, descriptorSceneApi)
-          : undefined
-      return visible !== false
-    })
-  }, [node, def, descriptorSceneApi, activeGroup, selectedSubId])
+    const descriptors = all.filter(
+      (descriptor) =>
+        !activeGroup || (descriptor.kind === 'extent' && descriptor.latchGroup === activeGroup),
+    )
+    const shown = new Set<number>()
+    for (const [index, descriptor] of descriptors.entries())
+      if (
+        // Asked to curve it, only the bend is in hand.
+        (!curving || (descriptor.kind === 'point' && descriptor.field === 'curveOffset')) &&
+        (!('visible' in descriptor) ||
+          descriptor.visible?.(node as never, descriptorSceneApi) !== false)
+      )
+        shown.add(index)
+    return shown.size ? { descriptors, shown } : null
+  }, [node, def, descriptorSceneApi, activeGroup, selectedSubId, curving])
+  useEffect(() => {
+    if (!curving) return
+    const cancel = () => {
+      markToolCancelConsumed()
+      useInteractionScope
+        .getState()
+        .endIf((scope) => scope.kind === 'reshaping' && scope.reshape === 'curve')
+    }
+    emitter.on('tool:cancel', cancel)
+    return () => emitter.off('tool:cancel', cancel)
+  }, [curving])
 
   const shouldRender =
     Boolean(
       node &&
-        (descriptors?.length ||
-          (portDistributionRole(node) ?? nodeRegistry.get(node.type)?.distributionRole) === 'run'),
+        (listed ||
+          (portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole) === 'run'),
     ) &&
     !isFloorplanHovered &&
     mode !== 'delete' &&
@@ -295,8 +333,10 @@ export function NodeArrowHandles() {
     // draw stray selection rays. The active handle-drag scope (resize/rotate)
     // sets `activeHandleDrag`, not `movingNode`, so those are unaffected.
     !movingNode &&
+    // One pasted object is carried as a selection, under the group's label.
+    activeHandleDrag?.label !== GROUP_MOVE_DRAG_LABEL &&
     !endpointReshape &&
-    !isCurveReshape &&
+    (!isCurveReshape || curving) &&
     !drawingHole
 
   if (!shouldRender || !node) return null
@@ -309,15 +349,17 @@ export function NodeArrowHandles() {
   // node, so the arrows land in the right place the instant it's selected.
   return (
     <>
-      {descriptors && (
+      <HandleReadout3D />
+      {listed && (
         <NodeArrowHandlesForNode
-          descriptors={descriptors}
+          descriptors={listed.descriptors}
+          shown={listed.shown}
           intentTopEnabled={Boolean(def?.intent?.top && selectedSubId === null)}
           key={`${node.id}${selectedSubId ?? ''}`}
           node={node}
         />
       )}
-      {(portDistributionRole(node) ?? nodeRegistry.get(node.type)?.distributionRole) === 'run' &&
+      {(portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole) === 'run' &&
         (linkPorts(node) ?? []).map((port) => {
           const position = new Vector3(...port.position).applyMatrix4(
             documentFrameMatrix(node.parentId),
@@ -335,6 +377,19 @@ export function NodeArrowHandles() {
         })}
     </>
   )
+}
+
+/**
+ * `id`, or the nearest thing it stands in that is on the canvas: a compiled node only has a stand-in,
+ * which is drawn nowhere, and handles mounted in one would not be either.
+ */
+function mountedFrame(id: string | null): { id: string; object: Object3D } | null {
+  const { nodes } = useScene.getState()
+  for (let at = id; at; at = nodes[at as AnyNodeId]?.parentId ?? null) {
+    const object = sceneRegistry.mounted.get(at)
+    if (object) return { id: at, object }
+  }
+  return null
 }
 
 // Resolves the portal target + ride mesh chain. Descriptor-level `portal`
@@ -355,23 +410,30 @@ export function NodeArrowHandles() {
 function NodeArrowHandlesForNode({
   node,
   descriptors,
+  shown,
   intentTopEnabled,
 }: {
   node: AnyNode
   descriptors: HandleDescriptor[]
+  /** Which of `descriptors` apply now; the one being dragged stays until it is let go. */
+  shown: ReadonlySet<number>
   intentTopEnabled: boolean
 }) {
-  const invalid = usePlacementPreview((s) => !s.valid && s.node?.id === node.id)
+  const misplaced = usePlacementPreview((s) => !s.valid && s.node?.id === node.id)
+  const refusedOutline = useRefusedOutline(node.id)
+  const refusedEdit = useHandleReadout((s) => s.nodeId === node.id && !!s.edit?.refused)
+  const invalid = refusedEdit || !!refusedOutline || misplaced
   const controlledGroup = useHandleGroup((s) =>
     s.active?.nodeId === node.id ? s.active.group : null,
   )
   const parentId = node.parentId ?? null
 
-  const portalMode: HandlePortal = descriptors.some((d) => d.portal === 'grandparent')
-    ? 'grandparent'
-    : 'parent'
+  const applicable = descriptors.filter((_, index) => shown.has(index))
+  const portalMode: HandlePortal =
+    (['host', 'grandparent'] as const).find((mode) => applicable.some((d) => d.portal === mode)) ??
+    'parent'
 
-  const portalTargetResolver = descriptors.find(
+  const portalTargetResolver = applicable.find(
     (descriptor) => descriptor.portalTarget !== undefined,
   )?.portalTarget
   const descriptorSceneApi = useMemo(() => createSceneApi(useScene), [])
@@ -382,19 +444,17 @@ function NodeArrowHandlesForNode({
       return portalTargetResolver(node as never, descriptorSceneApi) ?? null
     }
     const parentId = node.parentId ?? null
-    if (!parentId || portalMode === 'parent') return parentId
+    if (!parentId || portalMode !== 'grandparent') return parentId
     return state.nodes[parentId as AnyNodeId]?.parentId ?? null
   })
   // Outer wrapper mirrors this mesh's local pose. For 'parent' mode the
   // outer IS the node (so handles + drag math both live in node-local).
   // For 'grandparent' the outer rides the parent and an inner group adds
-  // the node's own pose.
-  const outerRideId = portalMode === 'grandparent' ? parentId : (node.id as AnyNodeId)
+  // the node's own pose. For 'host' there is no mesh: the outer rides the parent alone.
+  const outerRideId = portalMode === 'parent' ? (node.id as AnyNodeId) : parentId
   const innerRideId = portalMode === 'grandparent' ? (node.id as AnyNodeId) : null
 
-  const [portalObject, setPortalObject] = useState<Object3D | null>(() =>
-    portalTargetId ? (sceneRegistry.nodes.get(portalTargetId as AnyNodeId) ?? null) : null,
-  )
+  const [portal, setPortal] = useState(() => mountedFrame(portalTargetId))
   const [outerRide, setOuterRide] = useState<Object3D | null>(() =>
     outerRideId ? (sceneRegistry.nodes.get(outerRideId as AnyNodeId) ?? null) : null,
   )
@@ -405,16 +465,14 @@ function NodeArrowHandlesForNode({
   useEffect(() => {
     let frameId = 0
     const resolve = () => {
-      const nextPortal = portalTargetId
-        ? (sceneRegistry.nodes.get(portalTargetId as AnyNodeId) ?? null)
-        : null
+      const nextPortal = mountedFrame(portalTargetId)
       const nextOuter = outerRideId
         ? (sceneRegistry.nodes.get(outerRideId as AnyNodeId) ?? null)
         : null
       const nextInner = innerRideId
         ? (sceneRegistry.nodes.get(innerRideId as AnyNodeId) ?? null)
         : null
-      setPortalObject((cur) => (cur === nextPortal ? cur : nextPortal))
+      setPortal((cur) => (cur?.object === nextPortal?.object ? cur : nextPortal))
       setOuterRide((cur) => (cur === nextOuter ? cur : nextOuter))
       setInnerRide((cur) => (cur === nextInner ? cur : nextInner))
       // Inner ride is optional ('parent' mode skips it).
@@ -441,12 +499,14 @@ function NodeArrowHandlesForNode({
   // captures (which never have selection) don't need the layer-based
   // exclusion the wall arrow also goes without.
 
-  useFrame(() => {
+  // Grips that lie on one another give way; not while one is dragged.
+  const gripHeld = useRef(false)
+  useFrame(({ camera, size, pointer }) => {
     const rig = innerRef.current ?? outerRef.current
     if (!rig) return
     const nodes = handleFrameNodes()
     _rigRelative
-      .copy(documentFrameMatrix(portalTargetId, nodes))
+      .copy(documentFrameMatrix(portal?.id, nodes))
       .invert()
       .multiply(documentFrameMatrix(node.id, nodes))
     if (innerRef.current && outerRef.current) {
@@ -454,6 +514,8 @@ function NodeArrowHandlesForNode({
       outerRef.current.quaternion.identity()
     }
     _rigRelative.decompose(rig.position, rig.quaternion, _rigScratchScale)
+    if (!gripHeld.current) spaceRigGrips(rig, camera, size)
+    revealRigGrips(rig, camera, size, hoverPoint(pointer, size), gripHeld.current)
   })
 
   // Active-drag tracking. When a handle starts dragging, it claims its
@@ -465,7 +527,7 @@ function NodeArrowHandlesForNode({
   // pre-drag world positions for the duration of the drag.
   //
   // Hooks must sit ABOVE the early-return guard below — the registry-
-  // resolve `useEffect` flips `portalObject` from null → object after
+  // resolve `useEffect` flips `portal` from null → object after
   // the first frame, so a guard between two hooks would change the
   // hook count between renders and trip React's rules-of-hooks check.
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
@@ -488,10 +550,12 @@ function NodeArrowHandlesForNode({
   const dragControls = useMemo<HandleDragControls>(
     () => ({
       onStart: (index: number, snapshot: AnyNode) => {
+        gripHeld.current = true
         setActiveIndex(index)
         setPreDragNode(snapshot)
       },
       onEnd: () => {
+        gripHeld.current = false
         setActiveIndex(null)
         setPreDragNode(null)
       },
@@ -499,7 +563,7 @@ function NodeArrowHandlesForNode({
     [],
   )
 
-  if (!portalObject || !outerRide || (innerRideId !== null && !innerRide)) return null
+  if (!portal || !outerRide || (innerRideId !== null && !innerRide)) return null
 
   // `arrowFrame` is the Object3D used as the spatial reference for the
   // per-arrow drag math — its world matrix maps node-local coords to
@@ -520,7 +584,9 @@ function NodeArrowHandlesForNode({
   const activeIsRotate =
     !!activeDescriptor && 'shape' in activeDescriptor && activeDescriptor.shape === 'rotate'
 
+  const heldIndex = heldGrip(descriptors, activeIndex)
   const arrows = descriptors.map((descriptor, index) => {
+    if (!shown.has(index) && index !== activeIndex) return null
     if (activeIsRotate && isMoveHandle(descriptor)) return null
     // A `latch` cube toggles its group's visibility; render it always.
     if (descriptor.kind === 'action' && descriptor.group) {
@@ -539,29 +605,26 @@ function NodeArrowHandlesForNode({
     if (latchGroup && latchGroup !== controlledGroup && !openLatchGroups.has(latchGroup))
       return null
     return (
-      <ArrowHandle
-        activeIndex={activeIndex}
-        descriptor={descriptor}
-        dragControls={dragControls}
-        handleIndex={index}
-        intentTopEnabled={intentTopEnabled}
-        // Descriptors come from a per-node-kind static list, so index is a
-        // stable identity within this node's selection cycle.
-        key={index}
-        liveNode={node}
-        preDragNode={preDragNode}
-        rideObject={arrowFrame}
-        suppressFreeze={activeIsTranslate}
-      />
+      // The place in the node's whole list, whatever is hidden: stable through a drag.
+      <group key={index} userData={{ grip: gripPart(descriptor), gripHeld: index === heldIndex }}>
+        <ArrowHandle
+          activeIndex={activeIndex}
+          descriptor={descriptor}
+          held={index === heldIndex}
+          dragControls={dragControls}
+          handleIndex={index}
+          intentTopEnabled={intentTopEnabled}
+          liveNode={node}
+          preDragNode={preDragNode}
+          rideObject={arrowFrame}
+          suppressFreeze={activeIsTranslate}
+        />
+      </group>
     )
   })
 
   const outline = invalid
-    ? descriptors.flatMap((descriptor) =>
-        descriptor.kind === 'point' && descriptor.list
-          ? [descriptor.placement.position(node, descriptorSceneApi) as [number, number, number]]
-          : [],
-      )
+    ? outlineOfHandles(node, applicable, descriptorSceneApi, refusedOutline?.field)
     : []
   const invalidOutline =
     outline.length >= 3 ? (
@@ -582,7 +645,7 @@ function NodeArrowHandlesForNode({
         </>
       )}
     </group>,
-    portalObject,
+    portal.object,
   )
 }
 
@@ -592,6 +655,7 @@ function ArrowHandle({
   preDragNode,
   activeIndex,
   handleIndex,
+  held,
   dragControls,
   rideObject,
   suppressFreeze,
@@ -602,6 +666,8 @@ function ArrowHandle({
   preDragNode: AnyNode | null
   activeIndex: number | null
   handleIndex: number
+  /** It is in hand, or it is the corner that the grip in hand has added. */
+  held: boolean
   dragControls: HandleDragControls
   rideObject: Object3D
   /** When the active drag is a translate, non-active arrows ride the moving
@@ -668,6 +734,7 @@ function ArrowHandle({
         descriptor={descriptor}
         dragControls={dragControls}
         handleIndex={handleIndex}
+        held={held}
         node={liveNode}
         rideObject={rideObject}
       />
@@ -831,13 +898,6 @@ function LinearArrow({
   const baseScale = zoom * ARROW_SCALE
   const unit = useViewer((s) => s.unit)
 
-  // Suppress "declared but unused" for `liveNode` — LinearArrow's apply
-  // operates on `initialNode` (snapshot inside activate) and reads value
-  // updates back via `useLiveNodeOverrides`. The prop is required for
-  // uniformity with ArrowHandle's variant dispatch but isn't consumed in
-  // this variant's render path.
-  void liveNode
-
   const cursor = pickCursor(descriptor)
   // When a handle declares `measureLabel`, its readout is routed to the
   // floating dimension pill (via `activeHandleDrag`) and its own in-world
@@ -918,9 +978,11 @@ function LinearArrow({
       // tracks real size steps instead of every sub-pixel pointer jitter.
       let lastTickValue = initialValue
       let lastTopSnap: TopBindingSnapResult | null = null
+      const size = overrideId === nodeId ? wallSizePlan(initialNode, sceneApi) : null
       return {
         overrideId,
-        related: extent.related,
+        related: size?.related ?? extent.related,
+        plan: size?.plan,
         commit: intentTopEnabled
           ? (patch) =>
               commitIntentTopDrag({
@@ -990,6 +1052,10 @@ function LinearArrow({
             sfxEmitter.emit('sfx:resize')
           }
           let patch = extent.patch(next, modifiers)
+          size?.show(
+            intentTopEnabled ? intentTopDragFields(initialNode, patch, lastTopSnap) : patch,
+            next,
+          )
           if (intentTopEnabled) {
             patch = withIntentTopPreviewPatch({
               patch,
@@ -1019,6 +1085,11 @@ function LinearArrow({
   // `measureLabel` handles route their readout to the floating dimension
   // pill, so suppress the inline chip here to avoid showing it twice.
   const showLabel = (isHovered || isDragging) && !measureLabel
+  // A handle that edits another node (a downspout sliding its gutter's outlet) previews there.
+  useLiveNodeOverrides((s) => {
+    const target = showLabel ? descriptor.target?.(node, placementSceneApi) : undefined
+    return target && s.overrides.get(target)
+  })
   const labelText = showLabel ? formatDimension(descriptor.currentValue(node), unit) : ''
 
   // `tracker` shape on a linear-resize handle: render a dashed vertical
@@ -1087,6 +1158,13 @@ function LinearArrow({
         cursor={cursor}
         hover={isHovered}
         indicatorRotation={innerRotation}
+        onDoubleClick={
+          descriptor.reset === undefined
+            ? undefined
+            : (event) => {
+                if (doubleClickHandle(liveNode, descriptor)) event.stopPropagation()
+              }
+        }
         onHoverChange={setIsHovered}
         onPointerDown={activate}
         placement={{ position, rotation: arrowRotation, baseScale }}
@@ -1431,6 +1509,7 @@ function ArcArrow({
 
       return {
         overrideId: angle.overrideId,
+        commit: angle.commit,
         onEnd: () => {
           setRotationDelta(null)
           if (isRotateShape) {
@@ -1500,19 +1579,23 @@ function ArcArrow({
   )
 }
 
-// A point handle, drawn as the move cross. The gizmo's point (`mover`) hands
-// the node to its registry mover, press-drag-release; a kind's own point drags
-// its position across its plane through the shared handle runner.
+// A point handle: a dot where it is free on its plane (`gripPart`), arrows
+// where a direction matters: the move cross of a whole node, the bar of one
+// that runs along a line, the arrow of an outline's side. The gizmo's point
+// (`mover`) hands the node to its registry mover, press-drag-release; a kind's
+// own point drags its position across its plane through the shared runner.
 function PointGrip({
   descriptor,
   node,
   handleIndex,
+  held,
   dragControls,
   rideObject,
 }: {
   descriptor: PointHandle<AnyNode>
   node: AnyNode
   handleIndex: number
+  held: boolean
   dragControls: HandleDragControls
   rideObject: Object3D
 }) {
@@ -1523,12 +1606,13 @@ function PointGrip({
   const placementSceneApi = useMemo(() => createSceneApi(useScene), [])
   const position = descriptor.placement.position(node, placementSceneApi)
   const nodeNormal = descriptor.plane === 'node-normal'
+  const yaw = descriptor.placement.rotationY?.(node, placementSceneApi) ?? 0
 
   const engageMover = useHandleDrag({
     kind: 'tap',
-    onTap: () => {
+    onTap: (event) => {
       setIsHovered(false)
-      createEditorApi().engageMoveDrag(node)
+      createEditorApi(event).engageMoveDrag(node)
     },
   })
   const drag = useHandleDrag({
@@ -1566,12 +1650,18 @@ function PointGrip({
             nodeId,
             handle: RESIZE_HANDLE_DRAG_LABEL,
             directional: !!descriptor.endpoint,
+            whole: isWholeMove(descriptor as HandleDescriptor),
           }),
         onEnd: () =>
           useInteractionScope
             .getState()
             .endIf((scope) => scope.kind === 'handle-drag' && scope.nodeId === nodeId),
         overrideId: point.overrideId,
+        commit: point.commit,
+        related: point.related,
+        plan: point.plan,
+        outline: point.outline,
+        showsAtPress: descriptor.role === 'add',
         move: ({ event: moveEvent, modifiers, intersectPlane: intersectMovePlane }) => {
           if (!intersectMovePlane(moveEvent.clientX, moveEvent.clientY, input.plane, hit))
             return null
@@ -1581,32 +1671,43 @@ function PointGrip({
     },
   })
 
+  const onPointerDown = descriptor.mover ? engageMover : drag
+  const onDoubleClick = (event: ThreeEvent<MouseEvent>) => {
+    if (doubleClickHandle(node, descriptor)) event.stopPropagation()
+  }
+  const part = gripPart(descriptor)
+  if (isPoint(part))
+    return (
+      <PointControl
+        held={held}
+        hover={isHovered}
+        onDoubleClick={onDoubleClick}
+        onHoverChange={setIsHovered}
+        onPointerDown={onPointerDown}
+        position={position}
+        kind={descriptor.role}
+      />
+    )
   return (
     <HandleArrow
-      cursor="move"
-      hover={isHovered}
+      cursor={descriptor.axis ? 'ew-resize' : 'move'}
+      hover={isHovered || held}
       onHoverChange={setIsHovered}
-      onPointerDown={descriptor.mover ? engageMover : drag}
-      onDoubleClick={(event) => {
-        if (descriptor.list) {
-          event.stopPropagation()
-          runGesture<void>(
-            {
-              begin() {},
-              preview: () => ({}),
-              cancel() {},
-              commit: () => deleteHandleListPoint(node, descriptor.list!, createSceneApi(useScene)),
-            },
-            { kind: 'handle-delete-point' },
-          ).commit()
-        }
-      }}
+      onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
       placement={{
         position: [position[0], position[1], position[2]],
-        rotation: nodeNormal ? NODE_NORMAL_TILT : [0, 0, 0],
+        // Turned about the upright, then stood up into the node's face.
+        rotation: nodeNormal ? [NODE_NORMAL_TILT[0], 0, -yaw] : [0, yaw, 0],
         baseScale: zoom * ARROW_SCALE,
       }}
-      shape="move-cross"
+      shape={
+        !descriptor.axis
+          ? 'move-cross'
+          : descriptor.mover || isWholeMove(descriptor as HandleDescriptor)
+            ? 'bar'
+            : 'chevron'
+      }
       thin
     />
   )
@@ -1632,31 +1733,26 @@ function TapActionArrow({
   const rotationY = descriptor.placement.rotationY?.(node, placementSceneApi) ?? 0
   const shape = descriptor.shape ?? 'arrow'
   const cursor: Cursor = descriptor.cursor ?? (shape === 'corner-picker' ? 'move' : 'ew-resize')
-  const round = descriptor.round ?? false
 
   const onActivate = useHandleDrag({
     kind: 'tap',
-    onTap: () => {
+    onTap: (event) => {
       setIsHovered(false)
-      descriptor.onActivate?.(node as never, createSceneApi(useScene), createEditorApi())
+      descriptor.onActivate?.(node as never, createSceneApi(useScene), createEditorApi(event))
     },
   })
 
-  if (shape === 'corner-picker') {
-    const height = descriptor.nodeHeight?.(node) ?? 1
+  if (shape === 'corner-picker')
     return (
-      <CornerPickerShape
-        baseScale={zoom}
+      <PointControl
         cursor={cursor}
-        height={height}
         hover={isHovered}
         onHoverChange={setIsHovered}
         onPointerDown={onActivate}
         position={position}
-        round={round}
+        kind={descriptor.role}
       />
     )
-  }
 
   const baseScale = zoom * ARROW_SCALE
   // A `move-cross` with `plane: 'node-normal'` stands up into the node's facing
@@ -1726,14 +1822,10 @@ function LatchCube({
   )
 }
 
-// Wall corner-picker visual: dashed vertical leader from floor up to
-// `height` + billboarded hex disc (the click target) + outer ring. The
-// hex disc is the only mesh with a pointer-down handler; the dashes and
-// ring are decorative.
+// The dashed leader of a tracker.
 const CORNER_DASH_SIZE = 0.1
 const CORNER_GAP_SIZE = 0.07
 const CORNER_DASH_THICKNESS = 0.006
-const CORNER_FLOOR_OFFSET = 0.01
 
 function buildDashedVerticalGeometry(height: number) {
   const dashes: BufferGeometry[] = []
@@ -1750,115 +1842,6 @@ function buildDashedVerticalGeometry(height: number) {
   const merged = mergeGeometries(dashes, false) ?? dashes[0]
   for (const dash of dashes) dash.dispose()
   return merged
-}
-
-function CornerPickerShape({
-  position,
-  height,
-  baseScale,
-  cursor,
-  hover,
-  onHoverChange,
-  onPointerDown,
-  round = false,
-}: {
-  position: readonly [number, number, number]
-  height: number
-  baseScale: number
-  cursor: Cursor
-  hover: boolean
-  onHoverChange: (hovered: boolean) => void
-  onPointerDown: (event: ThreeEvent<PointerEvent>) => void
-  round?: boolean
-}) {
-  const dashedGeometry = useMemo(() => buildDashedVerticalGeometry(height), [height])
-  useEffect(() => () => dashedGeometry.dispose(), [dashedGeometry])
-
-  const dashMaterial = useMemo(
-    () =>
-      new MeshBasicNodeMaterial({
-        color: new Color(ARROW_COLOR),
-        transparent: true,
-        opacity: 0.85,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    [],
-  )
-  const ringMaterial = useMemo(
-    () =>
-      new MeshBasicNodeMaterial({
-        color: new Color(ARROW_COLOR),
-        side: DoubleSide,
-        transparent: true,
-        opacity: 1,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    [],
-  )
-  useEffect(() => {
-    const next = hover ? ARROW_HOVER_COLOR : ARROW_COLOR
-    dashMaterial.color.set(next)
-    ringMaterial.color.set(next)
-  }, [dashMaterial, ringMaterial, hover])
-  useEffect(() => () => dashMaterial.dispose(), [dashMaterial])
-  useEffect(() => () => ringMaterial.dispose(), [ringMaterial])
-
-  const billboardRef = useRef<Group>(null)
-  const { camera } = useThree()
-  // Billboard the disc to the camera so the picker remains readable at any
-  // viewing angle. The disc lives under the building-rotated tool group
-  // (and possibly a rotated level), so copying `camera.quaternion` onto
-  // the local quaternion no longer yields camera-aligned WORLD rotation
-  // when the parent has a rotation of its own — compute the local
-  // quaternion that, composed with the parent's world rotation, equals
-  // the camera's world rotation.
-  const parentWorldQuat = useMemo(() => new Quaternion(), [])
-  const invParentWorldQuat = useMemo(() => new Quaternion(), [])
-  useFrame(() => {
-    const group = billboardRef.current
-    if (!group) return
-    if (group.parent) {
-      group.parent.getWorldQuaternion(parentWorldQuat)
-      invParentWorldQuat.copy(parentWorldQuat).invert()
-      group.quaternion.copy(invParentWorldQuat).multiply(camera.quaternion)
-    } else {
-      group.quaternion.copy(camera.quaternion)
-    }
-  })
-
-  const scale = (hover ? 1.25 : 1) * baseScale
-
-  return (
-    <>
-      <mesh
-        frustumCulled={false}
-        geometry={dashedGeometry}
-        material={dashMaterial}
-        position={position}
-        renderOrder={1001}
-      />
-      <group
-        position={[position[0], position[1] + CORNER_FLOOR_OFFSET, position[2]]}
-        ref={billboardRef}
-      >
-        <HandleArrow
-          cursor={cursor}
-          hover={hover}
-          hoverScale={1.25}
-          onHoverChange={onHoverChange}
-          onPointerDown={onPointerDown}
-          placement={{ position: [0, 0, 0], baseScale }}
-          round={round}
-          shape="corner-picker"
-        />
-        <mesh material={ringMaterial} renderOrder={1002} scale={scale}>
-          <ringGeometry args={[CORNER_HEX_RADIUS, CORNER_HEX_RADIUS * 1.18, round ? 32 : 6]} />
-        </mesh>
-      </group>
-    </>
-  )
 }
 
 // Tracker visual for the `linear-resize` handle's `shape: 'tracker'` option.

@@ -4,16 +4,18 @@ import {
   type AnyNodeId,
   getEffectiveRoofSurfaceMaterial,
   type CanonicalHandleDescriptor as HandleDescriptor,
-  type RoofNode,
+  nodeRegistry,
+  RoofNode,
   type RoofSegmentNode,
   RoofSegmentNode as RoofSegmentSchema,
+  registerNode,
   useScene,
 } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import { roofDefinition } from './definition'
 
 function roof(overrides: Partial<RoofNode> = {}): RoofNode {
-  return {
+  return RoofNode.parse({
     object: 'node',
     id: 'roof_test',
     type: 'roof',
@@ -24,7 +26,7 @@ function roof(overrides: Partial<RoofNode> = {}): RoofNode {
     rotation: 0,
     children: [],
     ...overrides,
-  } as RoofNode
+  })
 }
 
 function handles(node: RoofNode = roof()): HandleDescriptor<RoofNode>[] {
@@ -38,22 +40,26 @@ describe('roof handles', () => {
   test('an explicit Y move detaches while XZ moves and epsilon drift retain following', () => {
     const node = roof({ support: { kind: 'walls' }, position: [2, 1, 1] })
     const handle = handles(node).find((entry) => entry.kind === 'point')!
+    const scene = { nodes: () => ({}) } as never
     if (handle.kind !== 'point') throw new Error('Missing roof translate handle')
-    expect(handle.apply(node, [8, 2, 3], undefined as never)).toEqual({
+    expect(handle.apply(node, [8, 2, 3], scene)).toMatchObject({
       position: [8, 2, 3],
       support: { kind: 'level' },
     })
-    expect(handle.apply(node, [8, 1, 3], undefined as never)).toEqual({ position: [8, 1, 3] })
-    expect(handle.apply(node, [8, 1.00001, 3], undefined as never)).toEqual({
+    expect(handle.apply(node, [8, 1, 3], scene)).toMatchObject({ position: [8, 1, 3] })
+    expect(handle.apply(node, [8, 1, 3], scene)).not.toHaveProperty('support')
+    expect(handle.apply(node, [8, 1.00001, 3], scene)).toMatchObject({
       position: [8, 1.00001, 3],
     })
-    expect(
-      handle.apply(roof({ support: { kind: 'level' } }), [0, 2, 0], undefined as never),
-    ).toEqual({ position: [0, 2, 0] })
+    expect(handle.apply(node, [8, 1.00001, 3], scene)).not.toHaveProperty('support')
+    expect(handle.apply(roof({ support: { kind: 'level' } }), [0, 2, 0], scene)).toMatchObject({
+      position: [0, 2, 0],
+    })
     const attached = roof({
       support: { kind: 'roof', roofSegmentId: 'rseg_host', localPosition: [0, 0], curbHeight: 0.5 },
     })
-    expect(handle.apply(attached, [0, 2, 0], undefined as never)).toEqual({ position: [0, 2, 0] })
+    expect(handle.apply(attached, [0, 2, 0], scene)).toMatchObject({ position: [0, 2, 0] })
+    expect(handle.apply(attached, [0, 2, 0], scene)).not.toHaveProperty('support')
   })
 
   test('hides direct move handle for managed lean-to roofs', () => {
@@ -71,33 +77,33 @@ describe('roof handles', () => {
   })
 })
 
-describe('roof tool registration', () => {
-  test('loads the registry placement component', async () => {
-    const module = await roofDefinition.tool?.()
-    expect(typeof module?.default).toBe('function')
-  })
-
-  test('owns placement and switches its contextual hints by roof kind', () => {
-    expect(roofDefinition.tool).toBeDefined()
-    const placementHint = roofDefinition.toolHints?.find((hint) => hint.key === 'P')
-    const rotationHint = roofDefinition.toolHints?.find((hint) => hint.key === 'R')
-
+describe('roof drawing', () => {
+  test('a cone follows a curved wall: no outline to choose and nothing for R to turn', () => {
+    const restore = nodeRegistry._snapshot()
+    nodeRegistry._reset()
+    registerNode(roofDefinition)
+    const [outline] = roofDefinition.toolOptions!
+    const ridge = roofDefinition.toolHints!.find((hint) => hint.key === 'R')!
     const previousDefaults = useEditor.getState().toolDefaults
     let changes = 0
-    const unsubscribe = placementHint?.visible?.subscribe(() => changes++)
+    const unsubscribe = ridge.visible!.subscribe(() => changes++)
     try {
       useEditor.getState().setToolDefaults('roof', { roofType: 'gable' })
-      expect(placementHint?.visible?.value()).toBe(false)
-      expect(rotationHint?.visible?.value()).toBe(true)
+      expect(ridge.visible!.value()).toBe(true)
+      expect(outline!.visible!.value()).toBe(true)
+      expect(outline!.value()).toBe('rectangle')
 
-      // Armed with a cone and no tool mounted yet, as in a 2D-only session.
+      changes = 0
       useEditor.getState().setToolDefaults('roof', { roofType: 'conical' })
-      expect(placementHint?.visible?.value()).toBe(true)
-      expect(rotationHint?.visible?.value()).toBe(false)
+      expect(ridge.visible!.value()).toBe(false)
+      expect(outline!.visible!.value()).toBe(false)
+      expect(outline!.value()).toBe('arc')
       expect(changes).toBe(1)
+      expect(roofDefinition.toolHints!.some((hint) => hint.key === 'P')).toBe(false)
     } finally {
-      unsubscribe?.()
+      unsubscribe()
       useEditor.setState({ toolDefaults: previousDefaults })
+      restore()
     }
   })
 })
@@ -105,7 +111,7 @@ describe('roof tool registration', () => {
 describe('roof assembly host', () => {
   test('stacks one contiguous layer run inward from the covering, summed', () => {
     const host = roofDefinition.capabilities?.assembly
-    expect(roofDefinition.schemaVersion).toBe(4)
+    expect(roofDefinition.schemaVersion).toBe(5)
     expect(host).toMatchObject({ reference: 'covering', measure: 'normal' })
     expect(host?.backing).toBeUndefined()
     expect(host?.body(roof())).toBeNull()

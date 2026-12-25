@@ -1,5 +1,4 @@
 'use client'
-
 import {
   type AnyNodeId,
   clampFencePicketRailProjection,
@@ -15,6 +14,7 @@ import {
   getWallArcData,
   getWallCurveFrameAt,
   getWallCurveLength,
+  isNativeSlab,
   maxFencePicketRailProjection,
   nodeRegistry,
   normalizeWallCurveOffset,
@@ -92,8 +92,7 @@ export function FenceSurfaceEditor({
     (candidate) =>
       candidate.id !== node.id &&
       candidate.visible !== false &&
-      (candidate.type === 'slab' ||
-        !!nodeRegistry.get(candidate.type)?.capabilities.surfaces?.top) &&
+      (isNativeSlab(candidate) || !!nodeRegistry.forNode(candidate)?.capabilities.surfaces?.top) &&
       findLevelAncestorId(candidate.id as AnyNodeId, nodes) === levelId,
   )
   const selectedId = node.supportSurfaceNodeId ?? node.supportSlabId ?? ''
@@ -111,8 +110,8 @@ export function FenceSurfaceEditor({
               const host = hosts[0]
               onUpdate({
                 surfaceMode: mode,
-                supportSlabId: host.type === 'slab' ? host.id : undefined,
-                supportSurfaceNodeId: host.type === 'slab' ? undefined : host.id,
+                supportSlabId: isNativeSlab(host) ? host.id : undefined,
+                supportSurfaceNodeId: isNativeSlab(host) ? undefined : host.id,
               })
             } else {
               onUpdate({ surfaceMode: mode })
@@ -148,8 +147,8 @@ export function FenceSurfaceEditor({
             onChange={(event) => {
               const host = nodes[event.target.value as AnyNodeId]
               onUpdate({
-                supportSlabId: host?.type === 'slab' ? host.id : undefined,
-                supportSurfaceNodeId: host && host.type !== 'slab' ? host.id : undefined,
+                supportSlabId: isNativeSlab(host) ? host.id : undefined,
+                supportSurfaceNodeId: host && !isNativeSlab(host) ? host.id : undefined,
               })
             }}
           >

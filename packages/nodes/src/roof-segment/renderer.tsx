@@ -150,8 +150,11 @@ export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNod
     if (glazed && ref.current) syncGlazedRoofShadow(ref.current, material)
   }, [glazed, material])
 
+  // The roof system swaps in the shell it builds; that goes with the mesh.
   useEffect(() => {
+    const mesh = ref.current
     return () => {
+      mesh.geometry.dispose()
       placeholderGeometry.dispose()
       shadowPlaceholder.dispose()
     }

@@ -1,3 +1,4 @@
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { getWallFaceOffsets, type WallJustification } from '../systems/wall/wall-frame'
 /**
  * Node → alignment-anchor adapters.
@@ -47,7 +48,7 @@ export function footprintAABBFrom(
 function floorFootprint(
   node: AnyNode,
 ): { dimensions: [number, number, number]; rotation: [number, number, number] } | null {
-  const capabilities = nodeRegistry.get(node.type)?.capabilities
+  const capabilities = nodeRegistry.forNode(node)?.capabilities
   const floorPlaced = capabilities?.floorPlaced
   // `footprint` is optional now that floor-placed kinds may instead declare
   // composite `footprints` (e.g. stairs); those have no single centred box
@@ -76,7 +77,7 @@ function alignmentAABB(
 ): FootprintAABB | null {
   const box = footprintAABB(node)
   if (box) return box
-  const alignment = nodeRegistry.get(node.type)?.capabilities?.alignmentFootprint?.(node, nodes)
+  const alignment = nodeRegistry.forNode(node)?.capabilities?.alignmentFootprint?.(node, nodes)
   if (alignment?.shape === 'aabb') {
     return {
       minX: alignment.minX,
@@ -258,7 +259,7 @@ export function nodeAlignmentAnchors(
   node: AnyNode,
   nodes?: Readonly<Record<string, AnyNode>>,
 ): AlignmentAnchor[] {
-  if (node.type === 'wall' || node.type === 'fence') {
+  if (isNativeWall(node) || node.type === 'fence') {
     const seg = node as {
       id: string
       start: [number, number]
@@ -272,10 +273,10 @@ export function nodeAlignmentAnchors(
       seg.start,
       seg.end,
       seg.thickness ?? DEFAULT_WALL_THICKNESS,
-      node.type === 'wall' ? node.justification : undefined,
+      isNativeWall(node) ? node.justification : undefined,
     )
   }
-  if (node.type === 'slab' || node.type === 'ceiling') {
+  if (isNativeSlab(node) || node.type === 'ceiling') {
     const poly = (node as { polygon?: [number, number][] }).polygon
     return poly ? polygonAnchors(node.id, poly) : []
   }
@@ -299,7 +300,7 @@ export function nodeAlignmentAnchors(
 
   // Typed ports (fittings, equipment, terminals, run ends): connection points
   // are natural alignment targets — line a new run up with an existing collar.
-  const ports = nodeRegistry.get(node.type)?.ports?.(node)
+  const ports = nodeRegistry.forNode(node)?.ports?.(node)
   if (ports) {
     for (const port of ports) {
       anchors.push({ nodeId: node.id, kind: 'corner', x: port.position[0], z: port.position[2] })

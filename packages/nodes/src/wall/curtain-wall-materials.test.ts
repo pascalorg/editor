@@ -15,13 +15,11 @@ import {
   getWallFinishData,
   hasMaterialsForGroups,
   resolveMaterialRef,
-  WallCutoutCache,
-  type WallCutoutViewerState,
+  resolveWallPalette,
   type WallMaterialsResolver,
 } from '@pascal-app/viewer'
-import { Mesh, PerspectiveCamera, Raycaster, Texture, Vector3 } from 'three'
+import { Mesh, Raycaster, Texture, Vector3 } from 'three'
 import type { MeshStandardNodeMaterial } from 'three/webgpu'
-import { createStore } from 'zustand/vanilla'
 import { getCurtainAwareWallMaterials } from './curtain-wall-materials'
 
 test('painted frames keep shared texture updates and do not dispose the paint material on edits', () => {
@@ -130,7 +128,7 @@ test('late library frame paint replaces the fallback without turning curtain gla
   }
 })
 
-test('getCurtainAwareWallMaterials forwards underpinning through WallCutoutCache so rim and stem stay opaque when hidden', () => {
+test('getCurtainAwareWallMaterials forwards underpinning so rim and stem stay opaque when hidden', () => {
   const previousNodes = useScene.getState().nodes
   sceneRegistry.clear()
   const wall = WallNode.parse({
@@ -148,27 +146,16 @@ test('getCurtainAwareWallMaterials forwards underpinning through WallCutoutCache
   sceneRegistry.nodes.set(wall.id, mesh)
   sceneRegistry.byType.wall!.add(wall.id)
   useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
-  const viewerStore = createStore<WallCutoutViewerState>(() => ({
-    wallMode: 'cutaway',
-    shading: 'rendered',
-    textures: true,
-    colorPreset: 'clay',
-    sceneTheme: 'studio',
-    selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
-    previewSelectedIds: [],
-    hoveredId: null,
-    hoverHighlightMode: 'default',
-  }))
-  const cache = new WallCutoutCache(viewerStore, getCurtainAwareWallMaterials)
-  const camera = new PerspectiveCamera()
-  camera.position.set(2, 2, 5)
-  camera.lookAt(2, 1, 0)
-  camera.updateMatrixWorld(true)
   try {
     expect(getWallFinishData(geometry)?.underpinning).toBeDefined()
     for (const [step, mode] of (['cutaway', 'down', 'translucent'] as const).entries()) {
-      viewerStore.setState({ wallMode: mode })
-      cache.update(camera, step + 1)
+      const palette = resolveWallPalette(
+        wall,
+        getWallFinishData(geometry),
+        undefined,
+        getCurtainAwareWallMaterials,
+      )
+      mesh.material = mode === 'translucent' ? palette.translucent : palette.invisible
       const mats = mesh.material as import('three').Material[]
       const position = geometry.getAttribute('position')
       for (const group of geometry.groups) {
@@ -207,17 +194,6 @@ test('7-argument getCurtainAwareWallMaterials host wrappers cover cold-mounted u
   sceneRegistry.nodes.set(wall.id, mesh)
   sceneRegistry.byType.wall!.add(wall.id)
   useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
-  const viewerStore = createStore<WallCutoutViewerState>(() => ({
-    wallMode: 'cutaway',
-    shading: 'rendered',
-    textures: true,
-    colorPreset: 'clay',
-    sceneTheme: 'studio',
-    selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
-    previewSelectedIds: [],
-    hoveredId: null,
-    hoverHighlightMode: 'default',
-  }))
   const legacySevenArgWrapper: WallMaterialsResolver = (
     w,
     shading,
@@ -236,13 +212,13 @@ test('7-argument getCurtainAwareWallMaterials host wrappers cover cold-mounted u
       materials,
       finishRefs,
     )
-  const cache = new WallCutoutCache(viewerStore, legacySevenArgWrapper)
-  const camera = new PerspectiveCamera()
-  camera.position.set(2, 2, 5)
-  camera.lookAt(2, 1, 0)
-  camera.updateMatrixWorld(true)
   try {
-    cache.update(camera, 1)
+    mesh.material = resolveWallPalette(
+      wall,
+      getWallFinishData(geometry),
+      undefined,
+      legacySevenArgWrapper,
+    ).invisible
     expect(hasMaterialsForGroups(mesh)).toBe(true)
     const bodyRay = new Raycaster(new Vector3(2, 1.2, 5), new Vector3(0, 0, -1))
     const skirtRay = new Raycaster(new Vector3(2, -0.5, 5), new Vector3(0, 0, -1))

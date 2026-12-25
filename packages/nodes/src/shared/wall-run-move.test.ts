@@ -26,34 +26,14 @@ describe('wall-attached run movement', () => {
       ],
       attachment,
       wall,
-      {
-        surfaceHit: { kind: 'wall', hostId: 'wall_1', face: 'side', side: 'front' },
-        surfaceLocalPosition: [2, 1.5, 0],
-      },
+      [2.5, 1.5, 0],
     )
     expect(result?.path).toEqual([
-      [1, 1.5, 0.1],
-      [3, 1.5, 0.1],
+      [1.5, 1.5, 0.1],
+      [3.5, 1.5, 0.1],
     ])
-    expect(result?.attachment.startUV).toEqual([1, 1.5])
-    expect(result?.attachment.endUV).toEqual([3, 1.5])
-  })
-
-  test('rejects a different wall or a non-side hit', () => {
-    expect(
-      translateWallRun(
-        [
-          [1, 1, 0.1],
-          [3, 1, 0.1],
-        ],
-        attachment,
-        wall,
-        {
-          surfaceHit: { kind: 'wall', hostId: 'wall_2', face: 'side' },
-          surfaceLocalPosition: [2, 1, 0],
-        },
-      ),
-    ).toBeNull()
+    expect(result?.attachment.startUV).toEqual([1.5, 1.5])
+    expect(result?.attachment.endUV).toEqual([3.5, 1.5])
   })
 
   test('refreshes UV coordinates after a point edit', () => {

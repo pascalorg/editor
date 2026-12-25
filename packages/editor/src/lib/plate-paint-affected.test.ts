@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   DoorNode,
+  isNativeSlab,
   LevelNode,
   reconcileSceneStructure,
   SlabNode,
@@ -157,7 +158,7 @@ function doorwayRow(): Record<string, AnyNode> {
 describe('doorway steps: hover, preview and commit are the same set', () => {
   const row = doorwayRow()
   const plates = Object.values(row).filter(
-    (node): node is SlabNode => node.type === 'slab' && node.boundary === 'auto',
+    (node): node is SlabNode => isNativeSlab(node) && node.boundary === 'auto',
   )
   const plate = plates.find((slab) => slab.plateRole === 'platform')!
   const onPlates = (...roles: string[]) =>
@@ -234,7 +235,7 @@ describe('doorway steps: hover, preview and commit are the same set', () => {
 describe('the whole room: what it paints, erases, and where it previews', () => {
   const row = doorwayRow()
   const plates = Object.values(row).filter(
-    (node): node is SlabNode => node.type === 'slab' && node.boundary === 'auto',
+    (node): node is SlabNode => isNativeSlab(node) && node.boundary === 'auto',
   )
   const plate = plates.find((slab) => slab.plateRole === 'platform')!
   const onPlates = (...roles: string[]) =>

@@ -29,6 +29,7 @@ import {
   WallNode,
   worldPoses,
 } from '@pascal-app/core'
+import { LegacySlabNode } from '@pascal-app/core/schema'
 import {
   createPlacementFamilyGesture,
   MoveTool,
@@ -420,8 +421,10 @@ test('rock point-list validation refuses a self-intersecting outline', () => {
     typeof rockDefinition.handles === 'function'
       ? rockDefinition.handles(rock, createSceneApi(useScene))
       : rockDefinition.handles!
-  expect(handles.filter((handle) => handle.kind === 'point')).toHaveLength(rock.polygon.length * 2)
-  expect(handles.filter((handle) => handle.kind === 'action')).toHaveLength(rock.polygon.length)
+  const inserts = handles.filter((handle) => handle.kind === 'point' && handle.role === 'add')
+  expect(inserts).toHaveLength(rock.polygon.length)
+  expect(handles).toHaveLength(rock.polygon.length * 3)
+  expect(handles.every((handle) => handle.kind === 'point')).toBe(true)
 })
 
 test('columns bind grid crossings and framing posts fit under member centerlines', () => {
@@ -842,7 +845,9 @@ test('floor binding keeps furniture in the level through reload and slab deletio
       position: [8, 0.4, 8],
       surfaceBinding: { target: slab.id, offset: 0 },
     })
-    expect(SlabNode.parse(useScene.document.get(slab.id))).not.toHaveProperty('children')
+    const parent = SlabNode.parse(useScene.document.get(slab.id))
+    expect(parent.children).toEqual([])
+    expect(LegacySlabNode.parse(parent)).not.toHaveProperty('children')
     const { normalizeScene, familyVersionFields } = await import(
       '@pascal-app/core/scene-migrations'
     )

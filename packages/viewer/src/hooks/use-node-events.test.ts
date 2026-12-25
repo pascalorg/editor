@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
-import { emitter, sceneRegistry } from '@pascal-app/core'
+import { emitter, nodeRegistry, registerNode, sceneRegistry } from '@pascal-app/core'
 import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import { BoxGeometry, Group, Matrix4, MeshStandardMaterial, Raycaster, Vector3 } from 'three'
 import { RenderCompiler } from '../engine/compiler/render-compiler'
+import useViewer from '../store/use-viewer'
 import { createNodeEventHandlers } from './use-node-events'
 
 const box = new BoxGeometry(1, 1, 1)
@@ -88,8 +89,8 @@ test('enter, move and leave on a picked placement refresh its frame without crea
     storey.matrix.makeTranslation(0, 3, 0)
     const standIn = compiler.standIns.get('element_hover')!
     const hit = compiler.pick(new Raycaster(new Vector3(4, 3, 5), new Vector3(0, 0, -1)))[0]!
-    expect(hit.object.parent).toBe(standIn)
-    expect(standIn.children).toHaveLength(1)
+    expect(hit.object.parent).toBeNull()
+    expect(standIn.children).toHaveLength(0)
     const handlers = createNodeEventHandlers(
       { id: 'element_hover', type: 'element' } as never,
       'element' as never,
@@ -109,7 +110,7 @@ test('enter, move and leave on a picked placement refresh its frame without crea
         subId: 'element_hover#2/body',
         object: hit.object,
       })
-      expect(standIn.children).toHaveLength(1)
+      expect(standIn.children).toHaveLength(0)
       expect([...compiler.identity.slots.values()].filter((slot) => slot.proxy)).toHaveLength(1)
     }
     expect(received).toHaveLength(3)
@@ -118,6 +119,70 @@ test('enter, move and leave on a picked placement refresh its frame without crea
       emitter.off(`element:${suffix}` as never, listen as never)
     compiler.clear()
     material.dispose()
+  }
+})
+
+test('a click on a selected node picks its part when the compiled mesh carries the node’s own address', () => {
+  const restore = nodeRegistry._snapshot()
+  registerNode({
+    kind: 'pane-wall',
+    schema: {},
+    schemaVersion: 1,
+    capabilities: {},
+    subTarget: {
+      at: (_node: unknown, [x]: number[]) => `pane_1#cell-${x! < 0 ? 0 : 1}`,
+      valid: (_node: unknown, subId: string) => subId.includes('#cell-'),
+    },
+  } as never)
+  const revision = { epoch: 'test', sequence: 1 }
+  const compiler = new RenderCompiler(new Group())
+  compiler.connectRegistry(sceneRegistry)
+  compiler.expectRevision(revision)
+  const material = new MeshStandardMaterial()
+  const parts: (string | undefined)[] = []
+  const listen = (event: { part?: string }) => {
+    parts.push(event.part)
+    useViewer.getState().setSelection({ selectedIds: ['pane_1'] })
+  }
+  emitter.on('pane-wall:click' as never, listen as never)
+  try {
+    compiler.apply({
+      revision,
+      upsert: [
+        {
+          key: 'pane_1/body',
+          address: 'pane_1',
+          nodeId: 'pane_1',
+          storeyId: 'level_pane',
+          part,
+          geometryHash: 'box',
+          material,
+          matrix: new Matrix4(),
+        },
+      ],
+    })
+    const handlers = createNodeEventHandlers(
+      { id: 'pane_1', type: 'pane-wall' } as never,
+      'pane-wall' as never,
+    )
+    useViewer.getState().setSelection({ selectedIds: [] })
+    const click = (x: number) => {
+      const hit = compiler.pick(new Raycaster(new Vector3(x, 0, 5), new Vector3(0, 0, -1)))[0]!
+      handlers.onPointerUp({ ...hit, button: 0, stopPropagation() {} } as never)
+    }
+    click(0.2)
+    // The pane itself: a part would open its fields and its handles instead.
+    expect(useViewer.getState().selectedSubId).toBeNull()
+    click(0.2)
+    click(-0.2)
+    expect(parts).toEqual([undefined, 'pane_1#cell-1', 'pane_1#cell-0'])
+    expect(useViewer.getState().selectedSubId).toBe('pane_1#cell-0')
+  } finally {
+    emitter.off('pane-wall:click' as never, listen as never)
+    useViewer.getState().setSelection({ selectedIds: [] })
+    compiler.clear()
+    material.dispose()
+    restore()
   }
 })
 

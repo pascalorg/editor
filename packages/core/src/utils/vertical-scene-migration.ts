@@ -1,10 +1,12 @@
 import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/support-host-id'
+import { copyRecord } from '../ingress/steps'
+import { isNativeSlab, isNativeStair } from '../schema/element-base-kinds'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { deriveLegacyLevelHeight } from '../services/level-height'
 import { getCeilingClampBound } from '../services/storey'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
 import { DEFAULT_WALL_HEIGHT } from '../systems/wall/wall-footprint'
-import { loadMigration } from './load-migration'
+import { loadStepMigration } from './load-migration'
 
 export type VerticalSceneMigration = {
   changed: boolean
@@ -39,10 +41,10 @@ const BURIED_PIN_EPSILON = 1e-3
  * hosted scene authority both call it so they compare and persist the same
  * canonical fields during collaboration.
  */
-function migrateVerticalSceneNodesOnView(
+function* migrateVerticalSceneNodesOnView(
   sourceNodes: Record<string, unknown>,
-): VerticalSceneMigration {
-  const nodes: Record<string, any> = { ...sourceNodes }
+): Generator<void, VerticalSceneMigration> {
+  const nodes: Record<string, any> = yield* copyRecord(sourceNodes)
   let changed = false
   const replaceNode = (id: string, node: Record<string, unknown>) => {
     nodes[id] = node
@@ -59,7 +61,9 @@ function migrateVerticalSceneNodesOnView(
   // Ordinals are semantic and compact independently within each building.
   const buildingNodes = Object.values(nodes).filter((node) => node?.type === 'building')
   const levelsByBuilding = new Map<string | null, Array<{ id: string; ordinal: number }>>()
-  for (const [id, node] of Object.entries(nodes)) {
+  for (const id in nodes) {
+    yield
+    const node = nodes[id]
     if (node?.type !== 'level') continue
     const buildingId =
       buildingNodes.find((building) => building.id === node.parentId)?.id ??
@@ -101,9 +105,10 @@ function migrateVerticalSceneNodesOnView(
     const children = getStringArray(level.children)
       .map((childId) => nodes[childId])
       .filter((child) => child !== undefined)
-    const slabs = children.filter((child) => child.type === 'slab')
+    const slabs = children.filter((child) => isNativeSlab(child))
     const walls = children.filter((child) => child.type === 'wall')
     for (const wall of walls) {
+      yield
       const electedBase = computeWallSlabSupport(
         {
           start: wall.start,
@@ -132,8 +137,10 @@ function migrateVerticalSceneNodesOnView(
   }
 
   if (isLegacyScene) {
-    for (const [id, node] of Object.entries(nodes)) {
-      if (node?.type !== 'stair' || node.totalRise !== 2.5) continue
+    for (const id in nodes) {
+      yield
+      const node = nodes[id]
+      if (!isNativeStair(node) || node.totalRise !== 2.5) continue
       const { totalRise: _totalRise, ...derivedRise } = node
       replaceNode(id, derivedRise)
     }
@@ -143,7 +150,9 @@ function migrateVerticalSceneNodesOnView(
   // renderer assumes for a slab without one is written too: later migrations do
   // arithmetic on it, and the loader's schema defaults would otherwise supply it
   // only after them, so a saved and reloaded scene would migrate differently.
-  for (const [id, node] of Object.entries(nodes)) {
+  for (const id in nodes) {
+    yield
+    const node = nodes[id]
     if (node?.type !== 'slab') continue
     const elevation = getFiniteNumber(node.elevation, 0.05)
     if ('thickness' in node) {
@@ -159,7 +168,9 @@ function migrateVerticalSceneNodesOnView(
   }
 
   if (isLegacyScene) {
-    for (const [id, node] of Object.entries(nodes)) {
+    for (const id in nodes) {
+      yield
+      const node = nodes[id]
       if (node?.type !== 'ceiling' || !('height' in node)) continue
       const dropHeight = () => {
         const { height: _height, ...follows } = node
@@ -195,7 +206,9 @@ function migrateVerticalSceneNodesOnView(
     (node) => node?.type === 'site' && node.terrain != null,
   )
   if (!hasSculptedTerrain) {
-    for (const [id, node] of Object.entries(nodes)) {
+    for (const id in nodes) {
+      yield
+      const node = nodes[id]
       if (node?.type !== 'wall' || node.supportSlabId !== GROUND_SUPPORT_ID) continue
       const levelId = typeof node.parentId === 'string' ? node.parentId : null
       if (!levelId || nodes[levelId]?.type !== 'level') continue
@@ -209,7 +222,7 @@ function migrateVerticalSceneNodesOnView(
           curveOffset: node.curveOffset,
           thickness: node.thickness,
         },
-        siblings.filter((sibling) => sibling.type === 'slab'),
+        siblings.filter((sibling) => isNativeSlab(sibling)),
         siblings.filter((sibling) => sibling.type === 'wall'),
         undefined,
         undefined,
@@ -233,7 +246,7 @@ function migrateVerticalSceneNodesOnView(
   return changed ? { changed, nodes } : { changed, nodes: sourceNodes }
 }
 
-export const migrateVerticalSceneNodes = loadMigration(
+export const migrateVerticalSceneNodes = loadStepMigration(
   'vertical migration',
   migrateVerticalSceneNodesOnView,
   (nodes) => ({ nodes, changed: false }),

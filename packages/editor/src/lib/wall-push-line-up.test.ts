@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { clearSceneHistory, nodeRegistry, useScene, WallNode } from '@pascal-app/core'
+import { clearSceneHistory, isNativeWall, nodeRegistry, useScene, WallNode } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import useAlignmentGuides from '../store/use-alignment-guides'
 import useEditor from '../store/use-editor'
@@ -22,7 +22,7 @@ let registry: { mockRestore: () => void } | null = null
 const nodes = () => useScene.getState().nodes
 const eastWall = () =>
   Object.values(nodes()).find(
-    (n): n is WallNode => n.type === 'wall' && n.start[0] === 6 && n.end[0] === 6,
+    (n): n is WallNode => isNativeWall(n) && n.start[0] === 6 && n.end[0] === 6,
   )!
 
 function pointer(type: 'pointermove' | 'pointerup', clientX: number, altKey = false) {
@@ -82,7 +82,14 @@ afterAll(async () => {
 
 function startPush() {
   const handle = wallPushHandles(eastWall(), nodes()).find((h) => h.outward[0] > 0.5)!
-  runWallPushDrag({ handle, levelId: LEVEL, from: 0, along: (clientX) => clientX })
+  runWallPushDrag({
+    press: {},
+    view: '3d',
+    handle,
+    levelId: LEVEL,
+    from: 0,
+    along: (clientX) => clientX,
+  })
   return eastWall().id
 }
 

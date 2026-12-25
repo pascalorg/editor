@@ -1,16 +1,14 @@
 'use client'
-
-import { isDeckSlab, useScene } from '@pascal-app/core'
+import { isDeckSlab, isNativeSlab, queryNodes, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect } from 'react'
 import { createSlabDependencyTracker } from './dependency-tracker'
 
 const SlabSystems = () => {
   useEffect(() => {
-    const changedSlabs = createSlabDependencyTracker(useScene.getState().nodes)
-    return useScene.subscribe((state, previous) => {
-      if (state.nodes === previous.nodes) return
-      for (const id of changedSlabs(state.nodes)) state.markDirty(id)
+    const changedSlabs = createSlabDependencyTracker(useScene.document.retainedView().nodes)
+    return useScene.subscribeChanges((state, _previous, ids) => {
+      for (const id of changedSlabs(state.nodes, ids)) state.markDirty(id)
     })
   }, [])
 
@@ -21,9 +19,9 @@ const SlabSystems = () => {
       useViewer.subscribe((state, previous) => {
         if (state.framingOnly === previous.framingOnly) return
         const scene = useScene.getState()
-        for (const node of Object.values(scene.nodes))
-          if (node.type === 'slab' && isDeckSlab(node, (id) => scene.nodes[id]))
-            scene.markDirty(node.id)
+        const nodes = useScene.document.retainedView().nodes
+        for (const node of queryNodes(nodes, { type: 'slab' }).filter(isNativeSlab))
+          if (isDeckSlab(node, (id) => nodes[id])) scene.markDirty(node.id)
       }),
     [],
   )

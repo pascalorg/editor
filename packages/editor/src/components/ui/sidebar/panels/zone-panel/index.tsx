@@ -7,6 +7,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { Camera, Hexagon, Save, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { deleteByHand } from './../../../../../lib/edit-consent'
 import { sfxEmitter } from './../../../../../lib/sfx-bus'
 import { collectZoneContentIds } from '@pascal-app/viewer/ui'
 import { ColorDot } from './../../../../../components/ui/primitives/color-dot'
@@ -171,7 +172,7 @@ export function ZonePanel() {
       ? [selectedZone.id as AnyNodeId, ...collectZoneContentIds(scene.nodes, selectedZone)]
       : [selectedZone.id as AnyNodeId]
     sfxEmitter.emit('sfx:structure-delete')
-    scene.deleteNodes(Array.from(new Set(ids)))
+    deleteByHand(Array.from(new Set(ids)))
     setSelection({ selectedIds: [], zoneId: null })
   }
 

@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   evaluateSurface,
   nodeRegistry,
+  type ParamAction,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -31,7 +32,7 @@ export function nodeYaw(node: AnyNode): number | null {
 
 /** R on this node is a verb that is not a turn (flip a door, open a skylight). */
 export function ownsRotationKey(node: AnyNode): boolean {
-  const r = nodeRegistry.get(node.type)?.keyboardActions?.r
+  const r = nodeRegistry.forNode(node)?.keyboardActions?.r
   return r?.verb !== undefined && r.appliesTo(node)
 }
 
@@ -53,7 +54,7 @@ export function isFreeRotatable(node: AnyNode): boolean {
     )
       return false
   }
-  const placement = nodeRegistry.get(node.type)?.placement
+  const placement = nodeRegistry.forNode(node)?.placement
   const constrained =
     placement?.family === 'hosted-opening' ||
     (placement?.family === 'place-on-surface' &&
@@ -70,7 +71,7 @@ export function rotationPivot(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): readonly [number, number] | null {
-  if (nodeRegistry.get(node.type)?.capabilities?.rotatable?.pivot !== 'bounds') return null
+  if (nodeRegistry.forNode(node)?.capabilities?.rotatable?.pivot !== 'bounds') return null
   const object = sceneRegistry.nodes.get(node.id as AnyNodeId)
   if (!object) return null
   const box = worldBounds(object)
@@ -110,6 +111,35 @@ export function yawPatch(
   } as Partial<AnyNode>
 }
 
+/** One turn of the node, however it is asked for: to the next 45° from where it stands. */
+export function turnPatch<N extends AnyNode>(
+  node: N,
+  direction: -1 | 1,
+  nodes: Readonly<Record<string, AnyNode>> = useScene.getState().nodes,
+): Partial<N> {
+  return yawPatch(
+    node,
+    steppedRotation(nodeYaw(node) ?? 0, direction),
+    rotationPivot(node, nodes),
+  ) as Partial<N>
+}
+
+/**
+ * The −45° and +45° buttons of an inspector: T and R by another name. `write` says what turns
+ * (a flight turns its stair) and how it is stored (a roof is seated again where it lands).
+ */
+export function turnActions<N extends AnyNode>(
+  write: (node: N, turned: <T extends AnyNode>(node: T) => Partial<T>) => void,
+): ParamAction<N>[] {
+  return ([-1, 1] as const).map((direction) => ({
+    label: direction < 0 ? '-45°' : '+45°',
+    onClick: (node) => {
+      playRotationKeySFX()
+      write(node, (subject) => turnPatch(subject, direction))
+    },
+  }))
+}
+
 export type RotationKeyCommand =
   | { kind: 'action'; run: () => void }
   | { kind: 'rotate'; patch: Partial<AnyNode> }
@@ -127,13 +157,9 @@ export function resolveRotationKey(
   key: 'r' | 't',
   nodes: Readonly<Record<string, AnyNode>>,
 ): RotationKeyCommand | null {
-  const action = nodeRegistry.get(node.type)?.keyboardActions?.[key]
+  const action = nodeRegistry.forNode(node)?.keyboardActions?.[key]
   if (action?.appliesTo(node)) return { kind: 'action', run: () => action.run(node) }
   if (!isFreeRotatable(node)) return { kind: 'none' }
-  const yaw = nodeYaw(node)
-  if (yaw === null) return null
-  return {
-    kind: 'rotate',
-    patch: yawPatch(node, steppedRotation(yaw, key === 'r' ? 1 : -1), rotationPivot(node, nodes)),
-  }
+  if (nodeYaw(node) === null) return null
+  return { kind: 'rotate', patch: turnPatch(node, key === 'r' ? 1 : -1, nodes) }
 }

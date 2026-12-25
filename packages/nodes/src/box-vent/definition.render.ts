@@ -7,17 +7,18 @@ import { buildBoxVentFloorplan } from './floorplan'
 import { BoxVentNode } from './schema'
 
 export const boxVentRenderDefinition: NodeRenderDefinition<typeof BoxVentNode> & {
-  kind: 'box-vent'
+  kind: 'roof-vent'
 } = {
-  kind: 'box-vent',
+  kind: 'roof-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: FAMILY_VERSIONS['box-vent'],
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['roof-vent'],
   schema: BoxVentNode,
   frame: slopeSeatedFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
-    const stub = BoxVentNodeSchema.parse({ id: 'bvent_default' as never, type: 'box-vent' })
+    const stub = BoxVentNodeSchema.parse({ id: 'bvent_default' as never, type: 'roof-vent' })
     const { id: _id, type: _type, ...rest } = stub
     return rest
   },

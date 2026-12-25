@@ -27,6 +27,7 @@ import {
   getScaledDimensions,
   type ItemNode,
 } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { resolveCeilingHeight } from '../services/level-height'
 import { CEILING_DRAW_OFFSET } from '../services/storey'
 import {
@@ -97,7 +98,7 @@ function hasUnchangedStoredParent(
 }
 
 const NON_CEILING_NODE_PREFIX_RE =
-  /^(?:site|building|elevator|unit|leanto|lean-to-extension|column|beam|construction-dimension|block|structural-grid|wall|separator|floor-opening|fence|fence-gate|fence-opening|cabinet|cabinet-module|item|procedural-item|imesh|imported-mesh|zone|slab|hedge|lawn|planting|tree|rock|roof|rseg|roof-segment|shelf|stair|sseg|stair-segment|scan|guide|measurement|spawn|window|door|bvent|box-vent|rvent|ridge-vent|tvent|turbine-vent|cupola|eyebrow-vent|gutter|chimney|solarpanel|solar-panel|skylight|dormer|downspout|duct-segment|duct-fitting|duct-terminal|hvac-equipment|lineset|liquid-line|pipe-segment|pipe-fitting|pipe-trap|robot|element|element-type)_/
+  /^(?:site|building|elevator|unit|leanto|lean-to-extension|column|beam|construction-dimension|block|structural-grid|wall|separator|floor-opening|fence|fence-gate|fence-opening|cabinet|cabinet-module|item|procedural-item|imesh|imported-mesh|zone|slab|hedge|lawn|planting|tree|rock|roof|rseg|roof-segment|shelf|stair|sseg|stair-segment|scan|guide|measurement|spawn|window|door|roof-vent|bvent|box-vent|rvent|ridge-vent|tvent|turbine-vent|cupola|eyebrow-vent|gutter|chimney|solarpanel|solar-panel|skylight|dormer|downspout|duct-segment|duct-fitting|duct-terminal|hvac-equipment|lineset|liquid-line|pipe-segment|pipe-fitting|pipe-trap|robot|element|element-type)_/
 
 const VALID_ROOF_WALL_FACES = new Set(['front', 'back', 'right', 'left'])
 
@@ -161,7 +162,7 @@ function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesReco
   while (parent && parent.type !== 'level') {
     if (seen.has(parent.id)) return true
     seen.add(parent.id)
-    if (parent.type === 'wall') return true
+    if (isNativeWall(parent)) return true
     if (parent.type === 'procedural-item') {
       if (parent.wallId) return true
       const attach = parent.recipe?.mounting?.attachTo
@@ -706,14 +707,14 @@ function isFiniteSceneContext(byId: Map<string, AnyNode>): boolean {
 }
 
 type LevelSlabSupportCacheEntry = {
-  slabs: Extract<AnyNode, { type: 'slab' }>[]
+  slabs: import('../schema/nodes/slab').SlabNode[]
   polygonsBySlabId: Map<string, ReturnType<typeof getRenderableSlabPolygon>>
 }
 
 type LevelSlabSupportSceneCache = {
   byLevel: Map<string, LevelSlabSupportCacheEntry>
-  slabsByLevel: Map<string, Extract<AnyNode, { type: 'slab' }>[]>
-  wallsByLevel: Map<string, Extract<AnyNode, { type: 'wall' }>[]>
+  slabsByLevel: Map<string, import('../schema/nodes/slab').SlabNode[]>
+  wallsByLevel: Map<string, import('../schema/nodes/wall').WallNode[]>
 }
 
 const levelSlabSupportCache = new WeakMap<NodesRecord, LevelSlabSupportSceneCache>()
@@ -724,14 +725,14 @@ function getLevelSlabSupportCacheEntry(
 ): LevelSlabSupportCacheEntry {
   let sceneCache = levelSlabSupportCache.get(nodes)
   if (!sceneCache) {
-    const slabsByLevel = new Map<string, Extract<AnyNode, { type: 'slab' }>[]>()
-    const wallsByLevel = new Map<string, Extract<AnyNode, { type: 'wall' }>[]>()
+    const slabsByLevel = new Map<string, import('../schema/nodes/slab').SlabNode[]>()
+    const wallsByLevel = new Map<string, import('../schema/nodes/wall').WallNode[]>()
     for (const item of queryNodes(nodes as Record<string, AnyNode>, { type: ['slab', 'wall'] })) {
-      if (item.type === 'slab' && item.parentId) {
+      if (isNativeSlab(item) && item.parentId) {
         const group = slabsByLevel.get(item.parentId) ?? []
         group.push(liftedManualSlab(nodes, item))
         slabsByLevel.set(item.parentId, group)
-      } else if (item.type === 'wall') {
+      } else if (isNativeWall(item)) {
         let parent = ownFromRecord(nodes, item.parentId)
         for (let depth = 0; parent && parent.type !== 'level' && depth < 16; depth++) {
           parent = ownFromRecord(nodes, parent.parentId)

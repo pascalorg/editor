@@ -74,7 +74,7 @@ export function subscribeSitePlanContributors(listener: () => void): () => void 
 function registeredSitePlanGeometry(scene: SceneSnapshot): FloorplanGeometry[] {
   const out: FloorplanGeometry[] = []
   for (const node of Object.values(scene.nodes)) {
-    const definition = nodeRegistry.get(node.type)
+    const definition = nodeRegistry.forNode(node)
     if (
       node.visible === false ||
       definition?.sitePlan !== true ||

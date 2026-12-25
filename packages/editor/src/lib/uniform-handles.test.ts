@@ -66,7 +66,7 @@ const fakeWindow = {
   cancelAnimationFrame: () => {},
 }
 function fire(type: string, event: object = {}) {
-  for (const listener of [...(listeners.get(type) ?? [])]) listener(event)
+  for (const listener of [...(listeners.get(type) ?? [])]) listener({ type, ...event })
 }
 const saved = {
   window: globalThis.window,
@@ -424,7 +424,8 @@ describe('gizmo', () => {
   beforeEach(() => {
     registerNode({
       kind: 'column',
-      schemaVersion: 1,
+      elementBase: true,
+      schemaVersion: 4,
       schema: ColumnNode,
       category: 'structure',
       defaults: () => ColumnNode.parse({}),
@@ -485,7 +486,8 @@ describe('gizmo', () => {
     restoreRegistry = nodeRegistry._snapshot()
     registerNode({
       kind: 'column',
-      schemaVersion: 1,
+      elementBase: true,
+      schemaVersion: 4,
       schema: ColumnNode,
       category: 'structure',
       defaults: () => ColumnNode.parse({}),
@@ -502,7 +504,8 @@ describe('fix round', () => {
   const columnKind = (extra: Record<string, unknown>) =>
     registerNode({
       kind: 'column',
-      schemaVersion: 1,
+      elementBase: true,
+      schemaVersion: 4,
       schema: ColumnNode,
       category: 'structure',
       defaults: () => ColumnNode.parse({}),
@@ -573,7 +576,8 @@ describe('R / T', () => {
   test('a kind declaring a bounds pivot turns about the centre of its bounds', () => {
     registerNode({
       kind: 'column',
-      schemaVersion: 1,
+      elementBase: true,
+      schemaVersion: 4,
       schema: ColumnNode,
       category: 'structure',
       defaults: () => ColumnNode.parse({}),

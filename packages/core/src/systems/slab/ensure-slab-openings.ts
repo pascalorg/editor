@@ -1,5 +1,6 @@
 import { area, difference, union } from '../../lib/polygon-boolean'
 import type { AnyNode, AnyNodeId, SlabNode, SurfaceHoleMetadata } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 
 function sameOwner(left: SurfaceHoleMetadata, right: SurfaceHoleMetadata) {
   return (
@@ -15,7 +16,7 @@ export function ensureMissingSlabOpenings(
 ): Array<{ id: AnyNodeId; data: Partial<AnyNode> }> {
   return updates.flatMap((update) => {
     const slab = nodes[update.id]
-    if (slab?.type !== 'slab') return [update]
+    if (!isNativeSlab(slab)) return [update]
     const data = update.data as Partial<SlabNode>
     const holes = slab.holes ?? []
     const metadata = holes.map((_, i) => slab.holeMetadata?.[i] ?? { source: 'manual' as const })

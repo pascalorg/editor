@@ -1,3 +1,4 @@
+import { finishSteps } from '../ingress/steps'
 import {
   area,
   containsPoint,
@@ -11,6 +12,7 @@ import {
 } from '../lib/polygon-boolean'
 import { getRenderableSlabPolygon, prepareSlabPolygonContext } from '../lib/slab-polygon'
 import type { AnyNode, SlabNode, WallNode, ZoneNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 
 /**
@@ -65,8 +67,9 @@ function depthOutside(part: Polygon, from: MultiPolygon) {
   return depth
 }
 
-function planLevel(children: AnyNode[]): { pieces: SlabNode[]; voids: Ring[] } | undefined {
-  const slabs = children.filter((node): node is SlabNode => node.type === 'slab')
+type LevelPlan = { pieces: SlabNode[]; voids: Ring[] }
+function* planLevel(children: AnyNode[]): Generator<void, LevelPlan | undefined> {
+  const slabs = children.filter((node): node is SlabNode => isNativeSlab(node))
   const walls = children.filter((node): node is WallNode => node.type === 'wall')
   const rooms = children.filter(
     (node): node is ZoneNode =>
@@ -105,6 +108,7 @@ function planLevel(children: AnyNode[]): { pieces: SlabNode[]; voids: Ring[] } |
   const weights = new Map<number, number>()
   const cover = new Map<string, number>()
   for (const slab of floorish) {
+    yield
     const inRooms = area(intersection(rendered.get(slab.id)!, roomArea))
     cover.set(slab.id, inRooms)
     if (inRooms <= 1e-3) continue
@@ -154,6 +158,7 @@ function planLevel(children: AnyNode[]): { pieces: SlabNode[]; voids: Ring[] } |
   const inside = union([roomArea, wallArea])
   const pieces: SlabNode[] = []
   for (const slab of floor) {
+    yield
     if (slab.autoFromWalls || slab.boundary === 'auto') continue
     if (slab.metadata?.plateMigration !== undefined || decks.has(slab.id)) return
     const surface = rendered.get(slab.id)!
@@ -201,28 +206,33 @@ export function planFloorPieceAdoption(
   nodes: Readonly<Record<string, AnyNode>>,
   skipLevels: ReadonlySet<string> = new Set(),
 ): FloorPieceAdoption {
+  return finishSteps(planFloorPieceAdoptionSteps(nodes, skipLevels))
+}
+export function* planFloorPieceAdoptionSteps(
+  nodes: Readonly<Record<string, AnyNode>>,
+  skipLevels: ReadonlySet<string>,
+) {
   const adoption: FloorPieceAdoption = { pieces: new Map(), levels: new Map() }
-  const all = Object.values(nodes)
-  if (all.some((node) => node.type === 'slab' && node.plateRole)) return adoption
+  const levels: Extract<AnyNode, { type: 'level' }>[] = []
   const byParent = new Map<string, AnyNode[]>()
-  for (const node of all) {
+  for (const id in nodes) {
+    yield
+    const node = nodes[id]!
+    if (isNativeSlab(node) && node.plateRole) return adoption
+    if (node.type === 'level') levels.push(node)
     if (!node.parentId) continue
     const list = byParent.get(node.parentId) ?? []
     list.push(node)
     byParent.set(node.parentId, list)
   }
-  for (const level of all) {
+  for (const level of levels) {
+    yield
     // Levels the floor migration already settled (a saved, migrated scene) never re-plan.
-    if (
-      level.type !== 'level' ||
-      skipLevels.has(level.id) ||
-      level.metadata?.floorOwnershipMigrated === true
-    )
-      continue
+    if (skipLevels.has(level.id) || level.metadata?.floorOwnershipMigrated === true) continue
     const children = byParent.get(level.id) ?? []
-    let planned: ReturnType<typeof planLevel>
+    let planned: LevelPlan | undefined
     try {
-      planned = planLevel(children)
+      planned = yield* planLevel(children)
     } catch {
       continue
     }

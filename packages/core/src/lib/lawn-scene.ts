@@ -1,5 +1,6 @@
-import { queryNodes } from '../runtime/node-queries'
+import { queryNodes, queryWalls } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import type { LawnNode } from '../schema/nodes/lawn'
 import { footprintOutline, levelFootprintLoops } from './building-footprint'
 import { groundLevelOf } from './ground-level'
@@ -30,15 +31,17 @@ function buildingObstacles(siteId: string, nodes: Nodes): Obstacle[] {
     if (building.type !== 'building') continue
     const ground = groundLevelOf(nodes as Record<AnyNodeId, AnyNode>, building.id)?.level
     if (!ground) continue
-    const walls = queryNodes(nodes, { type: 'wall', parentId: ground.id })
+    const walls = queryWalls(nodes, ground.id)
     const loops = levelFootprintLoops(
       nodes,
       { ...ground, children: walls.map((wall) => wall.id) as typeof ground.children },
       building,
     )
-    const slabs = queryNodes(nodes, { type: 'slab', parentId: ground.id })
+    const slabs = queryNodes(nodes, { type: 'slab', parentId: ground.id }).filter((node) =>
+      hasNativeTrait(node, 'polygon'),
+    )
     const courtyards = slabs.flatMap((slab) =>
-      slab.type === 'slab' && !slab.recessed && !isSiteFlatwork(slab)
+      hasNativeTrait(slab, 'polygon') && !slab.recessed && !isSiteFlatwork(slab)
         ? resolveGroundSlab(slab, nodes).holes.map((hole) =>
             hole.map(([x, z]) => levelLocalToWorldXZ(building, x, z)),
           )
@@ -58,7 +61,7 @@ function buildingObstacles(siteId: string, nodes: Nodes): Obstacle[] {
       polygons: union([...shells, ...bands]),
     })
     for (const slab of slabs) {
-      if (slab.type !== 'slab' || slab.polygon.length < 3) continue
+      if (!hasNativeTrait(slab, 'polygon') || slab.polygon.length < 3) continue
       const paving = ['walk', 'path', 'driveway', 'patio'].includes(String(slab.metadata?.flatwork))
       if (!paving && isSiteFlatwork(slab)) continue
       const surface = resolveGroundSlab(slab, nodes)
@@ -83,7 +86,11 @@ function siteObstacles(siteId: string, nodes: Nodes): Obstacle[] {
   for (const node of queryNodes(nodes, { parentId: siteId }).sort((a, b) =>
     a.id.localeCompare(b.id),
   )) {
-    if (node.type === 'slab' && node.polygon.length >= 3 && node.metadata?.flatwork !== 'lawn') {
+    if (
+      hasNativeTrait(node, 'polygon') &&
+      node.polygon.length >= 3 &&
+      node.metadata?.flatwork !== 'lawn'
+    ) {
       const slab = resolveGroundSlab(node, nodes)
       obstacles.push({
         id: node.id,

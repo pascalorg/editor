@@ -9,11 +9,13 @@ import {
   CupolaNode,
   DormerNode,
   DownspoutNode,
+  downspoutLink,
   FenceGateNode,
   FenceNode,
   GutterNode,
   LevelNode,
   nodeRegistry,
+  outletLink,
   type PaintCapability,
   RoofNode,
   RoofSegmentNode,
@@ -206,7 +208,8 @@ test('roof accessory paint previews release from the batch; hosted edits release
   const cupola = CupolaNode.parse(on)
   const outlets = [{ id: 'out_p', offset: 0, diameter: 0.08 }]
   const gutter = GutterNode.parse({ ...on, outlets })
-  const downspout = DownspoutNode.parse({ ...on, gutterId: gutter.id, outletId: 'out_p' })
+  const downspout = DownspoutNode.parse({ ...on, links: [downspoutLink(gutter.id, 'out_p')] })
+  gutter.links = [outletLink(downspout.id, 'out_p')]
   const accessories = [chimney, dormer, boxVent, cupola, gutter, downspout]
   segment.children = accessories.map((n) => n.id)
   const args = { detail: 'high', depsVersion: 't' } as const
@@ -235,7 +238,9 @@ test('roof accessory paint previews release from the batch; hosted edits release
     ],
     [cupola, buildPlainCupolaGeometry({ node: cupola, ...args }), 'surface', cupolaPaint, 'roof'],
   ] as never
-  const roots = cases.map(([node, plain, part]) => grouped(plain, `${node.type}-${part}`))
+  const roots = cases.map(([node, plain, part]) =>
+    grouped(plain, `${node === boxVent ? 'box-vent' : node.type}-${part}`),
+  )
   mount(
     [level, roof, segment, dormerWindow, ...accessories],
     Object.fromEntries(cases.map(([node], i) => [node.id, roots[i]!])),

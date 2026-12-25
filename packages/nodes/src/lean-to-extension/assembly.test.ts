@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
+  downspoutMount,
   getRoofSegmentVisibleTopBounds,
   getWallCurveLength,
   LeanToExtensionNode,
@@ -101,8 +102,8 @@ describe('lean-to assembly', () => {
 
     expect(assembly.downspout.type).toBe('downspout')
     expect(assembly.downspout.parentId).toBe(assembly.segment.id)
-    expect(assembly.downspout.gutterId).toBe(assembly.gutter.id)
-    expect(assembly.downspout.outletId).toBe(assembly.gutter.outlets[0]?.id)
+    expect(downspoutMount(assembly.downspout).gutterId).toBe(assembly.gutter.id)
+    expect(downspoutMount(assembly.downspout).outletId).toBe(assembly.gutter.outlets[0]?.id)
     expect(assembly.downspout.strapStyle).toBe('none')
     expect(assembly.downspout.terminal).toBe('straight')
     expect(assembly.downspout.lengthMode).toBe('to-ground')
@@ -731,7 +732,7 @@ describe('lean-to assembly', () => {
     expect(assembly.segment.rotation).toBe(0)
     expect(assembly.oppositeSegment?.rotation).toBeCloseTo(Math.PI)
     expect(assembly.oppositeGutter).toBeDefined()
-    expect(assembly.oppositeDownspout?.gutterId).toBe(assembly.oppositeGutter?.id)
+    expect(downspoutMount(assembly.oppositeDownspout!).gutterId).toBe(assembly.oppositeGutter?.id)
     expect(assembly.gutter.position[2]).toBeCloseTo(1.625)
     expect(assembly.oppositeGutter?.position[2]).toBeCloseTo(1.625)
     expect(assembly.oppositeGutter?.parentId).toBe(assembly.oppositeSegment?.id)

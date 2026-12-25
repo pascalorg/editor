@@ -1,15 +1,16 @@
 import {
   containsPoint,
   createZoneDivisionContext,
-  DEFAULT_ANGLE_STEP,
   divideZone,
   generateId,
+  isNativeWall,
   type Point,
   type StructureNodes,
   type StructurePlan,
   snapPointAlongAngleRay,
   snapPointToGrid,
   snapZoneBoundary,
+  TUNING,
   useScene,
   type ZoneDivisionContext,
 } from '@pascal-app/core'
@@ -43,14 +44,14 @@ function topologyRevision(
     zone.polygon,
     zone.holes,
     Object.values(nodes).flatMap((node) =>
-      node.parentId === zone.parentId && (node.type === 'wall' || node.type === 'separator')
+      node.parentId === zone.parentId && (isNativeWall(node) || node.type === 'separator')
         ? [
             [
               node.id,
               node.type,
               node.start,
               node.end,
-              node.type === 'wall' ? [node.curveOffset, node.thickness, node.justification] : null,
+              isNativeWall(node) ? [node.curveOffset, node.thickness, node.justification] : null,
             ],
           ]
         : [],
@@ -101,15 +102,6 @@ export function roomDivideMessage(code?: string) {
   return (code && DIVIDE_MESSAGES[code]) || "Can't divide here"
 }
 
-// A floor pointer this close to the boundary lands on it; a boundary surface
-// hit (a wall face in 3D) always does. Past it the point is free, so a path can
-// turn inside the room and an island can start there.
-const EDGE_CAPTURE = 0.5
-// A pointer this close to an island's first point closes the loop.
-const CLOSE_CAPTURE = 0.3
-// `lines` squares a segment to the edge / aligns a point with earlier points
-// within this much.
-const LINES_TOLERANCE = 0.15
 const MIN_SEGMENT = 0.05
 
 type DivideScope = Extract<
@@ -172,8 +164,8 @@ function segmentConflict(face: Face, points: Point[], from: Point, to: Point) {
 /** Aligns a free point with the x or z of an earlier point (`lines`). */
 function alignToPoints(point: Point, points: Point[]): Point {
   let [x, z] = point
-  let bestX = LINES_TOLERANCE,
-    bestZ = LINES_TOLERANCE
+  let bestX = TUNING.line.divider,
+    bestZ = TUNING.line.divider
   for (const other of points) {
     if (Math.abs(other[0] - point[0]) < bestX) {
       bestX = Math.abs(other[0] - point[0])
@@ -318,10 +310,10 @@ export function previewRoomDivide(point: Point, boundaryId?: string) {
       const conflict = previewConflict(nodes, scope.nodeId, { path: points, closed: true }, context)
       return update(scope, first!, 'close', undefined, conflict)
     }
-    if (island && distance(point, first!) <= CLOSE_CAPTURE) return close()
+    if (island && distance(point, first!) <= TUNING.close.island) return close()
 
     const destination = snapZoneBoundary(nodes, scope.nodeId, point, step, context, boundaryId)
-    if (destination && (boundaryId || destination.distance <= EDGE_CAPTURE)) {
+    if (destination && (boundaryId || destination.distance <= TUNING.close.roomEdge)) {
       if (!from) return update(scope, destination.point, 'start', destination.boundaryId)
       if (!startBoundaryId) return invalidPreview('close-loop', destination.point)
       const target = lockToEdge(nodes, scope, context, destination, from) ?? destination.point
@@ -337,7 +329,7 @@ export function previewRoomDivide(point: Point, boundaryId?: string) {
 
     let target = point
     if (from && isAngleSnapActive())
-      target = snapPointAlongAngleRay(from, point, DEFAULT_ANGLE_STEP) as Point
+      target = snapPointAlongAngleRay(from, point, TUNING.turn.step) as Point
     else if (step > 0) target = snapPointToGrid(point, step) as Point
     else if (isMagneticSnapActive()) target = alignToPoints(point, points)
     // The snapping mode can land the point on the island's start by itself.
@@ -418,14 +410,14 @@ function lockToEdge(
     if (!anchor) return null
     const tangent = anchor.direction
     const offset = (target[0] - from[0]) * tangent[0] + (target[1] - from[1]) * tangent[1]
-    if (Math.abs(offset) > LINES_TOLERANCE) return null
+    if (Math.abs(offset) > TUNING.line.divider) return null
     const normal: Point = [-tangent[1], tangent[0]]
     const side = (target[0] - from[0]) * normal[0] + (target[1] - from[1]) * normal[1] < 0 ? -1 : 1
     return lock([normal[0] * side, normal[1] * side])
   }
   if (isAngleSnapActive()) {
     const angle = Math.atan2(target[1] - from[1], target[0] - from[0])
-    const locked = Math.round(angle / DEFAULT_ANGLE_STEP) * DEFAULT_ANGLE_STEP
+    const locked = Math.round(angle / TUNING.turn.step) * TUNING.turn.step
     return lock([Math.cos(locked), Math.sin(locked)])
   }
   return null

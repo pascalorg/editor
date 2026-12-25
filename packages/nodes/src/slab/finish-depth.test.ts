@@ -54,3 +54,40 @@ test('gaps, holes and touching edges need no bias. Moving the substrate invalida
   const update = createSlabDependencyTracker(scene(inlay, patch))
   expect(update(scene(inlay, raised))).toContain(inlay.id)
 })
+/** The area of the top of `node` as built among `slabs`, in the order they were drawn. */
+const topArea = (node: SlabNode, slabs: SlabNode[]) => {
+  const part = buildPlainSlabGeometry({
+    node,
+    deps: { nodes: scene(...slabs) },
+    detail: 'high',
+    depsVersion: 'test',
+  }).parts.find((p) => p.partId.startsWith('surface:'))
+  if (!part) return 0
+  const at = (i: number) => {
+    const v = part.indices ? part.indices[i]! : i
+    return [part.positions[v * 3]!, part.positions[v * 3 + 2]!] as const
+  }
+  let twice = 0
+  for (let i = 0; i < (part.indices?.length ?? part.positions.length / 3); i += 3) {
+    const [a, b, c] = [at(i), at(i + 1), at(i + 2)]
+    twice += Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]))
+  }
+  return twice / 2
+}
+test('a painted inlay leaves the slab around it whole for isolation, whichever came first', () => {
+  for (const drawn of [
+    [patch, inlay],
+    [inlay, patch],
+  ]) {
+    expect(topArea(patch, drawn)).toBeCloseTo(16)
+    expect(topArea(inlay, drawn)).toBeCloseTo(4)
+  }
+})
+test('a later slab nothing draws in front still hides the top under it', () => {
+  // Without a finish of its own nothing lifts it over the earlier top.
+  expect(topArea(patch, [patch, { ...inlay, slots: {} }])).toBeCloseTo(12)
+  // Both are drawn in front of the largest, equally far, so only one may have a top there.
+  const largest = slab('largest', 6)
+  const drawn = [largest, patch, inlay]
+  expect(drawn.map((s) => topArea(s, drawn))).toEqual([36, 12, 4].map((n) => expect.closeTo(n)))
+})

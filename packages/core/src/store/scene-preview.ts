@@ -7,7 +7,7 @@ import {
   runAsRemoteSceneChange,
   type SceneSnapshot,
 } from './history-control'
-import { hasSceneHistoryDrafts } from './history-drafts'
+import { hasSceneInteraction } from './history-drafts'
 import useLiveNodeOverrides from './use-live-node-overrides'
 import useLiveTransforms from './use-live-transforms'
 import useScene, { acquireSceneReadOnlyLease } from './use-scene'
@@ -144,7 +144,7 @@ export function beginScenePreview(snapshot: SceneSnapshot): ScenePreview | null 
   if (
     !useScene.temporal.getState().isTracking ||
     getSceneHistoryPauseDepth() > 0 ||
-    hasSceneHistoryDrafts()
+    hasSceneInteraction()
   ) {
     return null
   }

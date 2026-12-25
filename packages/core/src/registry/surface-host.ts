@@ -1,4 +1,11 @@
 import type { RoofSurfaceLine } from '../intent/roof-lines'
+import type {
+  evaluateSurface,
+  openingHostCoordinates,
+  openingHostFeatures,
+  surfaceCoordinates,
+  surfaceFeatures,
+} from '../intent/surface-charts'
 import { blockSurfaceHost } from '../node-behaviors/block-surfaces'
 import { buildingSurfaceHost } from '../node-behaviors/building-surfaces'
 import { cabinetModuleSurfaceHost } from '../node-behaviors/cabinet-module-surfaces'
@@ -7,6 +14,7 @@ import { ceilingSurfaceHost } from '../node-behaviors/ceiling-surfaces'
 import { columnSurfaceHost } from '../node-behaviors/column-surfaces'
 import { dormerSurfaceHost } from '../node-behaviors/dormer-surfaces'
 import { fenceSurfaceHost } from '../node-behaviors/fence-surfaces'
+import { gutterSurfaceHost } from '../node-behaviors/gutter-surfaces'
 import { itemSurfaceHost } from '../node-behaviors/item-surfaces'
 import { levelSurfaceHost } from '../node-behaviors/level-surfaces'
 import { proceduralItemSurfaceHost } from '../node-behaviors/procedural-item-surfaces'
@@ -17,14 +25,31 @@ import { siteSurfaceHost } from '../node-behaviors/site-surfaces'
 import { slabSurfaceHost } from '../node-behaviors/slab-surfaces'
 import { wallSurfaceHost } from '../node-behaviors/wall-surfaces'
 import type { Vec3 } from '../procedural-items/recipe'
-import type { Frame } from '../procedural-items/spatial'
+import { type Frame, frame } from '../procedural-items/spatial'
 import type { DoorNode, WindowNode } from '../schema'
+import { isGeneralElement } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 import type { PlacementSurface } from './placement'
 
 type Get = (id: string) => AnyNode | undefined
+type SurfaceQueries = {
+  surfaceFeatures: typeof surfaceFeatures
+  surfaceCoordinates: typeof surfaceCoordinates
+}
+type SurfaceHit = { host: AnyNode; feature?: string }
+type SurfaceHitContext = SurfaceQueries & {
+  nodes: Readonly<Record<string, AnyNode>>
+  opening: boolean
+  localPoint: (id: string) => Vec3
+  openingHostFeatures: typeof openingHostFeatures
+  openingHostCoordinates: typeof openingHostCoordinates
+  parentHit: (parent: AnyNode) => SurfaceHit
+}
+
 /** Pure kind declarations available even before a UI plugin is loaded. */
 export type SurfaceHost<N = AnyNode> = {
+  /** Cuttable surface charts beyond the planar door/window placement charts. */
+  acceptsCut?: (node: N, feature: string) => boolean
   opening?: {
     features: (node: N) => string[]
     coordinates?: (node: N, feature: string, point: Vec3) => Vec3
@@ -43,15 +68,16 @@ export type SurfaceHost<N = AnyNode> = {
     feature: string,
     point: Vec3,
     get: Get,
+    evaluate: typeof evaluateSurface,
   ) => { u: number; v: number; offset: number }
-  boundary?: (node: N, feature: string, get: Get) => Vec3[] | undefined
-  hit?: (
+  boundary?: (
     node: N,
-    point: Vec3,
-    nodes: Readonly<Record<string, AnyNode>>,
-    opening: boolean,
-  ) => { host: AnyNode; feature?: string }
-  featureAt?: (node: N, point: Vec3) => string | undefined
+    feature: string,
+    get: Get,
+    evaluate: typeof evaluateSurface,
+  ) => Vec3[] | undefined
+  hit?: (node: N, context: SurfaceHitContext) => SurfaceHit
+  featureAt?: (node: N, point: Vec3, queries: SurfaceQueries) => string | undefined
   members?: (node: N, get: Get) => AnyNode[]
 }
 const declarations = {
@@ -63,6 +89,11 @@ const declarations = {
   slab: slabSurfaceHost,
   ceiling: ceilingSurfaceHost,
   'roof-segment': roofSegmentSurfaceHost,
+  gutter: gutterSurfaceHost,
+  'lean-to-extension': {
+    features: () => ['canopy'],
+    evaluate: () => frame([0, 0, 0], [0, 0, 0]),
+  },
   cabinet: cabinetSurfaceHost,
   shelf: shelfSurfaceHost,
   item: itemSurfaceHost,
@@ -74,6 +105,7 @@ const declarations = {
   building: buildingSurfaceHost,
 }
 export function surfaceHostOf(node: AnyNode): SurfaceHost | undefined {
+  if (isGeneralElement(node)) return undefined
   return Object.hasOwn(declarations, node.type)
     ? (declarations[node.type as keyof typeof declarations] as SurfaceHost)
     : undefined

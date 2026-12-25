@@ -5,7 +5,11 @@ import {
   emitter,
   formatFixed,
   type GridEvent,
+  getWallEffectiveHeightForNodes,
+  isNativeWall,
+  isToolKey,
   sceneRegistry,
+  TUNING,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
@@ -24,6 +28,7 @@ import {
   publishPlacementSurface,
   triggerSFX,
   useEditor,
+  useFloorplanDraftPreview,
   useInteractionScope,
 } from '@pascal-app/editor'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
@@ -35,15 +40,16 @@ import { messageWithSlot } from '../../../i18n/message-slot'
 import type { RunSurfaceBounds, RunSurfaceTarget } from './distribution-run-contract'
 import { clearDrawAlignment } from './draw-alignment'
 import type { RunBodyHit, ScenePort } from './ports'
-import { resolveRunCursorPlane } from './run-cursor'
+import { intersectRunPlane, resolveRunCursorPlane } from './run-cursor'
 import {
   RunDirectionFeedback,
   type RunDirectionMode,
   run3DDirectionCandidates,
   runHorizontalDirectionCandidates,
+  runPointedDirectionCandidates,
 } from './run-direction-feedback'
 import { findScreenPort, type PortScreenPoint } from './run-port-snap'
-import { chooseScreenDirection, screenDirectionScore } from './run-screen-direction'
+import { chooseScreenDirection, onScreenGuide, screenDirectionScore } from './run-screen-direction'
 
 export type { RunPoint, RunSurfaceFrame } from './distribution-run-contract'
 
@@ -213,7 +219,7 @@ export function projectRunToSurfaceAngleLock(
     sourceDirection && Math.hypot(sourceU, sourceV) > 1e-6
       ? Math.atan2(sourceV, sourceU)
       : Math.atan2(rawV, rawU)
-  const angle = Math.round(sourceAngle / ANGLE_STEP_RAD) * ANGLE_STEP_RAD
+  const angle = Math.round(sourceAngle / TUNING.turn.step) * TUNING.turn.step
   const distance = Math.max(0, rawU * Math.cos(angle) + rawV * Math.sin(angle))
   const u = dotRun(fromOffset, frame.tangent) + Math.cos(angle) * distance
   const v = dotRun(fromOffset, frame.bitangent) + Math.sin(angle) * distance
@@ -252,8 +258,6 @@ export type DistributionRunToolConfig = {
   onShortcut?: (event: KeyboardEvent, start: RunPoint | null) => void
 }
 
-const ANGLE_STEP_RAD = Math.PI / 4
-const ALT_PIXELS_PER_METER = 100
 export const RUN_PREVIEW_OPACITY = 0.55
 export const RUN_SNAP_CURSOR_COLOR = '#22c55e'
 
@@ -279,7 +283,7 @@ export function projectRunToAngleLock(
   const length = Math.hypot(dx, dz)
   if (length < 1e-4) return [...from]
   if (!sourceDirection) {
-    const angle = Math.round(Math.atan2(dz, dx) / ANGLE_STEP_RAD) * ANGLE_STEP_RAD
+    const angle = Math.round(Math.atan2(dz, dx) / TUNING.turn.step) * TUNING.turn.step
     const distance = Math.max(0, dx * Math.cos(angle) + dz * Math.sin(angle))
     return [from[0] + Math.cos(angle) * distance, from[1], from[2] + Math.sin(angle) * distance]
   }
@@ -389,7 +393,14 @@ export function projectRunToCameraDirection(
     if (screen) {
       const origin = screen.project(from)
       const tip = screen.project(from.map((value, i) => value + direction[i]!) as RunPoint)
-      scores.push(origin && tip ? screenDirectionScore(origin, tip, screen.pointer) : Infinity)
+      const followed = !!screen.previous && dotRunVector(direction, screen.previous) > 0.9999
+      const pointedAt =
+        !!origin &&
+        !!tip &&
+        (!!surfaceFrame ||
+          Math.abs(direction[1]) < 1e-6 ||
+          onScreenGuide(origin, tip, screen.pointer, followed))
+      scores.push(pointedAt ? screenDirectionScore(origin, tip, screen.pointer) : Infinity)
       projectedCandidates.push({ point, direction })
     }
     const aimDot = dotRunVector(rayDirection, aim)
@@ -399,6 +410,14 @@ export function projectRunToCameraDirection(
     }
   }
   if (screen) {
+    // Where a level guide runs under a climbing one, the floor is what is pointed at.
+    const level = Math.min(
+      Infinity,
+      ...scores.filter((_, i) => Math.abs(projectedCandidates[i]!.direction[1]) < 1e-6),
+    )
+    for (const [i, { direction }] of projectedCandidates.entries())
+      if (!surfaceFrame && Math.abs(direction[1]) >= 1e-6 && scores[i]! + 4 >= level)
+        scores[i] = Infinity
     const previous = projectedCandidates.findIndex(
       (candidate) => screen.previous && dotRunVector(candidate.direction, screen.previous) > 0.9999,
     )
@@ -419,17 +438,37 @@ export function stepNominalRunSize(
   return sizes[Math.min(sizes.length - 1, Math.max(0, nearest + direction))] ?? current
 }
 
-function wallSurfaceBounds(hostId: AnyNodeId): RunSurfaceBounds {
-  const wall = useScene.getState().nodes[hostId]
-  if (wall?.type !== 'wall') {
+/** The wall's face in its own frame: from its start along the face, and from the floor up. */
+function wallSurfaceBounds(hostId: AnyNodeId, frame: RunSurfaceFrame): RunSurfaceBounds {
+  const { nodes } = useScene.getState()
+  const wall = nodes[hostId]
+  if (!isNativeWall(wall)) {
     return { minU: 0, maxU: 0, minV: 0, maxV: 0 }
   }
+  const along =
+    (wall.end[0] - wall.start[0]) * frame.tangent[0] +
+    (wall.end[1] - wall.start[1]) * frame.tangent[2]
   return {
-    minU: 0,
-    maxU: Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]),
+    minU: Math.min(0, along),
+    maxU: Math.max(0, along),
     minV: 0,
-    maxV: Math.max(0, wall.height ?? 0),
+    maxV: getWallEffectiveHeightForNodes(wall, nodes),
   }
+}
+
+/** Whether the pointer is over the wall's face, through whatever stands in front of it. */
+function pointsAtWallFace({ frame, bounds }: RunWallSurfaceTarget, ray: RunCursorRay): boolean {
+  const point = intersectRunPlane(ray, frame)
+  if (!point) return false
+  const offset = point.map((value, i) => value - frame.origin[i]!)
+  const u = dotRunVector(offset, frame.tangent)
+  const v = dotRunVector(offset, frame.bitangent)
+  return (
+    u >= bounds.minU - TUNING.run.wallEdge &&
+    u <= bounds.maxU + TUNING.run.wallEdge &&
+    v >= bounds.minV - TUNING.run.wallEdge &&
+    v <= bounds.maxV + TUNING.run.wallEdge
+  )
 }
 
 function stableWallFrame(
@@ -438,7 +477,7 @@ function stableWallFrame(
   activeLevelId: AnyNodeId | null,
 ): RunSurfaceFrame {
   const wall = useScene.getState().nodes[hostId]
-  if (wall?.type !== 'wall') return frame
+  if (!isNativeWall(wall)) return frame
   const origin = new Vector3(wall.start[0], 0, wall.start[1])
   const ownerLevel = wall.parentId ? sceneRegistry.nodes.get(wall.parentId as AnyNodeId) : null
   const activeLevel = activeLevelId ? sceneRegistry.nodes.get(activeLevelId) : null
@@ -497,7 +536,7 @@ function surfacePointFromEvent(
   // The selected level can legitimately remain on the ground floor while the
   // cursor is over a wall on another storey. Resolve the wall's owning level
   // from the hit node so the wall target cannot be downgraded to a floor target.
-  const wallLevelId = wallNode?.type === 'wall' ? (wallNode.parentId as AnyNodeId) : undefined
+  const wallLevelId = isNativeWall(wallNode) ? (wallNode.parentId as AnyNodeId) : undefined
   const target =
     event.surfaceHit?.kind === 'wall' && event.surfaceHit.face === 'side' && wallLevelId
       ? {
@@ -506,7 +545,7 @@ function surfacePointFromEvent(
           hostId: event.surfaceHit.hostId,
           side: event.surfaceHit.side ?? 'front',
           frame: stableWallFrame(frame, event.surfaceHit.hostId, activeLevelId),
-          bounds: wallSurfaceBounds(event.surfaceHit.hostId),
+          bounds: wallSurfaceBounds(event.surfaceHit.hostId, frame),
         }
       : floorLevelId
         ? {
@@ -547,7 +586,7 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
     port: null,
     body: null,
   })
-  const [altActive, setAltActive] = useState(false)
+  const [verticalActive, setVerticalActive] = useState(false)
   const [directionMode, setDirectionMode] = useState<RunDirectionMode>('free')
   const [lengthInput, setLengthInput] = useState('')
   const [validationMessage, setValidationMessage] = useState<string | null>(null)
@@ -557,7 +596,7 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
   const startRef = useRef(start)
   startRef.current = start
   const startConnectionRef = useRef<RunConnection>(initialConnectionRef.current)
-  const altAnchorRef = useRef<{ clientY: number; baseY: number } | null>(null)
+  const verticalAnchorRef = useRef<{ clientY: number | null; baseY: number } | null>(null)
   const lastPointerRef = useRef<GridEvent | null>(null)
   const refreshCursorRef = useRef<() => void>(() => {})
   const lastClientYRef = useRef<number | null>(null)
@@ -649,9 +688,17 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       const currentStart = startRef.current
       const previous = lastResolvedRef.current
       const explicitRoute = adapter.routingMode && adapter.routingMode !== 'surface'
-      const lockedWallTarget = currentStart && !explicitRoute ? lockedWallTargetRef.current : null
-      const lockedWallHit =
-        lockedWallTarget && isSameRunWallSurface(lockedWallTarget, event.surfaceHit)
+      const startedOnWall = currentStart && !explicitRoute ? lockedWallTargetRef.current : null
+      const onStartWall = startedOnWall && isSameRunWallSurface(startedOnWall, event.surfaceHit)
+      // Pointing off the wall takes the run off it, level at the height it has reached. Held to the
+      // wall's plane there, it would climb past the top or sink under the floor.
+      const leavesWall =
+        !!startedOnWall &&
+        !onStartWall &&
+        !!event.localRay &&
+        !pointsAtWallFace(startedOnWall, event.localRay)
+      const lockedWallTarget = leavesWall ? null : startedOnWall
+      const lockedWallHit = !!lockedWallTarget && onStartWall
       const working = explicitRoute
         ? createRunSurfaceFrame([0, currentStart?.[1] ?? adapter.elevation ?? 0, 0])
         : lockedWallTarget
@@ -664,10 +711,12 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
                     (adapter.surfaceClearance?.(lockedWallTarget) ?? 0),
               ) as RunPoint,
             }
-          : !event.surfaceHit && previous?.surfaceTarget?.kind === 'wall' && currentStart
+          : currentStart &&
+              (leavesWall || (!event.surfaceHit && previous?.surfaceTarget?.kind === 'wall'))
             ? createRunSurfaceFrame(currentStart, UP)
             : (previous?.frame ?? (currentStart ? createRunSurfaceFrame(currentStart) : null))
-      const hasSurface = !explicitRoute && (!!event.surfaceHit || !working || !event.localRay)
+      const hasSurface =
+        !explicitRoute && !leavesWall && (!!event.surfaceHit || !working || !event.localRay)
       const target = lockedWallTarget ?? (hasSurface ? hit.target : null)
       const hitForCursor = lockedWallTarget
         ? lockedWallHit
@@ -753,7 +802,10 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       }
       const acceptsConnection = (candidate: RunPoint): boolean => {
         const screen = projectConnection(candidate)
-        return !!screen && Math.hypot(screen.x - pointer[0], screen.y - pointer[1]) <= 12
+        return (
+          !!screen &&
+          Math.hypot(screen.x - pointer[0], screen.y - pointer[1]) <= TUNING.run.joinedPx
+        )
       }
       // An explicit route may only connect at the height its free end reaches above that
       // plan point, which includes the adapter's fall.
@@ -812,11 +864,12 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       // Rank displayed directions before a surface projection discards height.
       if (currentStart && event.localRay && !bypass && (forcedDirection || angleLocked)) {
         const source = explicitRoute ? null : (startConnectionRef.current.port?.direction ?? null)
+        const onWall = target?.kind === 'wall'
         const candidates = forcedDirection
           ? [forcedDirection]
-          : source
+          : source && (onWall || event.nativeEvent)
             ? run3DDirectionCandidates(source)
-            : runHorizontalDirectionCandidates(null)
+            : runPointedDirectionCandidates(source)
         const directionHit = projectRunToCameraDirection(
           currentStart,
           event.localRay,
@@ -824,9 +877,7 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
           adapter.minimumSegmentLength ?? 0.05,
           gridStep,
           candidates,
-          (target?.kind === 'wall' || target?.kind === 'ceiling') && !forcedDirection
-            ? resolved.frame
-            : undefined,
+          (onWall || target?.kind === 'ceiling') && !forcedDirection ? resolved.frame : undefined,
           !forcedDirection && event.nativeEvent
             ? {
                 project: (candidate) => {
@@ -888,12 +939,14 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       }
     }
 
-    const resolveVerticalPoint = (clientY: number): RunPoint | null => {
-      const anchor = altAnchorRef.current
+    const resolveVerticalPoint = (clientY: number | null): RunPoint | null => {
+      const anchor = verticalAnchorRef.current
       const currentStart = startRef.current
       if (!anchor || !currentStart) return null
+      if (clientY === null || anchor.clientY === null || anchor.clientY === clientY)
+        return verticalTarget(currentStart).point
       const step = isGridSnapActive() ? useEditor.getState().gridSnapStep : 0
-      const delta = snapRunValue((anchor.clientY - clientY) / ALT_PIXELS_PER_METER, step)
+      const delta = snapRunValue((anchor.clientY - clientY) / TUNING.run.risePxPerMetre, step)
       const y = anchor.baseY + delta
       return [currentStart[0], y, currentStart[2]]
     }
@@ -1011,8 +1064,8 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       startConnectionRef.current = result.nextConnection
       forcedDirectionRef.current = null
       hoveredDirectionRef.current = null
-      altAnchorRef.current = null
-      setAltActive(false)
+      verticalAnchorRef.current = null
+      setVerticalActive(false)
     }
 
     const updateCursorScreen = (event: GridEvent) => {
@@ -1024,8 +1077,8 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       lastPointerRef.current = event
       const clientY = (event.nativeEvent as { clientY?: number } | undefined)?.clientY
       if (typeof clientY === 'number') lastClientYRef.current = clientY
-      if (altAnchorRef.current && typeof clientY === 'number') {
-        const point = resolveVerticalPoint(clientY)
+      if (verticalAnchorRef.current && !event.nativeEvent?.altKey) {
+        const point = resolveVerticalPoint(clientY ?? null)
         if (point) {
           clearDrawAlignment()
           updateCursor({
@@ -1045,15 +1098,15 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       updateCursorScreen(event)
       event.nativeEvent?.stopPropagation?.()
       const currentStart = startRef.current
-      if (altAnchorRef.current && currentStart) {
+      if (verticalAnchorRef.current && currentStart && !event.nativeEvent?.altKey) {
         const clientY =
           (event.nativeEvent as { clientY?: number } | undefined)?.clientY ?? lastClientYRef.current
-        if (typeof clientY === 'number') {
-          const point = resolveVerticalPoint(clientY)
-          if (point && Math.abs(point[1] - currentStart[1]) >= 1e-4) {
-            commit(point, { port: null, body: null })
-          }
-        }
+        const point = resolveVerticalPoint(clientY)
+        if (point)
+          commit(applyTypedLength({ ...verticalTarget(currentStart), point }).point, {
+            port: null,
+            body: null,
+          })
         return
       }
       const resolved = applyTypedLength(resolvePoint(event))
@@ -1071,6 +1124,7 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
         triggerSFX('sfx:grid-snap')
         startConnectionRef.current = connection
         configRef.current.inheritFromConnection?.(connection)
+        lastClientYRef.current = event.nativeEvent?.clientY ?? lastClientYRef.current
         startRef.current = resolved.point
         setStart(resolved.point)
         setCursor(resolved.point)
@@ -1092,24 +1146,28 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
 
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      const isLengthField = target ? target.closest('[data-run-length-input]') !== null : false
+      const isLengthField = !!target?.closest?.('[data-run-length-input]')
       if ((isTypingTarget(target) || target?.tagName === 'BUTTON') && !isLengthField) return
       if (event.key === 'Escape' && startRef.current) {
         event.preventDefault()
         event.stopImmediatePropagation()
         onCancel()
-        useEditor.getState().armToolMode({ mode: 'select' })
         return
       }
-      if (event.key === 'Alt') {
+      if (isToolKey(event.key, 'vertical') && !event.ctrlKey && !event.metaKey && !event.altKey) {
         const currentStart = startRef.current
-        if (!currentStart || lastClientYRef.current === null || altAnchorRef.current) return
+        if (!currentStart || event.repeat) return
         event.preventDefault()
-        altAnchorRef.current = {
-          clientY: lastClientYRef.current,
-          baseY: currentStart[1],
-        }
-        setAltActive(true)
+        event.stopImmediatePropagation()
+        verticalAnchorRef.current = verticalAnchorRef.current
+          ? null
+          : {
+              clientY: lastClientYRef.current,
+              baseY: currentStart[1],
+            }
+        setVerticalActive(Boolean(verticalAnchorRef.current))
+        if (verticalAnchorRef.current) updateCursor(verticalTarget(currentStart))
+        else refreshCursorRef.current()
         return
       }
       if (
@@ -1168,14 +1226,6 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       configRef.current.onShortcut?.(event, startRef.current)
     }
 
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key !== 'Alt' || !altAnchorRef.current) return
-      event.preventDefault()
-      altAnchorRef.current = null
-      setAltActive(false)
-      setDirectionMode('free')
-    }
-
     const onCancel = () => {
       lockedWallTargetRef.current = null
       clearDrawAlignment()
@@ -1196,8 +1246,8 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       lastPointerRef.current = null
       clearPlacementSurface()
       lastResolvedRef.current = null
-      altAnchorRef.current = null
-      setAltActive(false)
+      verticalAnchorRef.current = null
+      setVerticalActive(false)
     }
 
     refreshCursorRef.current = () => {
@@ -1221,15 +1271,13 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
     emitter.on('grid:move', onMove)
     emitter.on('tool:cancel', onCancel)
     window.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('keyup', onKeyUp)
     return () => {
       unsubscribeSnapping()
       emitter.off('grid:click', onClick)
       emitter.off('grid:move', onMove)
       emitter.off('tool:cancel', onCancel)
       window.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('keyup', onKeyUp)
-      altAnchorRef.current = null
+      verticalAnchorRef.current = null
       lastPointerRef.current = null
       lockedWallTargetRef.current = null
       refreshCursorRef.current = () => {}
@@ -1252,6 +1300,19 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
     refreshCursor,
   ])
 
+  // The plan draws the open leg itself; the 3D cursor beside it is not shown there.
+  useEffect(() => {
+    useFloorplanDraftPreview.getState().setRunDraft(
+      start && cursor
+        ? [
+            [start[0], start[2]],
+            [cursor[0], cursor[2]],
+          ]
+        : null,
+    )
+  }, [start, cursor])
+  useEffect(() => () => useFloorplanDraftPreview.getState().setRunDraft(null), [])
+
   return {
     refreshCursor,
     routingMode: config.routingMode,
@@ -1260,7 +1321,7 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
     snapTarget,
     snapScreen,
     cursorScreen: planVisible ? cursorScreen : null,
-    altActive,
+    verticalActive,
     directionMode,
     lengthInput,
     validationMessage,
@@ -1286,7 +1347,7 @@ export function DistributionRunCursor({
   start,
   snapTarget,
   snapScreen,
-  altActive,
+  verticalActive,
   unit,
   extraParts = [],
   cursorRef,
@@ -1302,7 +1363,7 @@ export function DistributionRunCursor({
   start: RunPoint | null
   snapTarget: RunPoint | null
   snapScreen?: PortScreenPoint | null
-  altActive: boolean
+  verticalActive: boolean
   unit: 'metric' | 'imperial'
   extraParts?: DimensionPillPart[]
   cursorRef?: RefObject<Group | null>
@@ -1351,7 +1412,7 @@ export function DistributionRunCursor({
     },
     ...extraParts,
   ]
-  const primary = start ? (altActive ? 'y' : 'length') : undefined
+  const primary = start ? (verticalActive ? 'y' : 'length') : undefined
   const elevated = cursor[1] > 0.001
   const ground: RunPoint = [cursor[0], 0, cursor[2]]
 

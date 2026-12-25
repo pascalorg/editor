@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   findLevelAncestorId,
   floorConstructionLift,
+  isNativeSlab,
   levelBaseElevationAt,
   liftedManualSlab,
   nodeRegistry,
@@ -42,7 +43,7 @@ export function resolveFenceLiftElevation(
   const offset = node.supportOffset ?? 0
   if (node.supportSurfaceNodeId) {
     const surface = resolve(node.supportSurfaceNodeId)
-    const top = surface && nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top
+    const top = surface && nodeRegistry.forNode(surface)?.capabilities?.surfaces?.top
     if (surface && top && surface.parentId === node.parentId) {
       const height =
         typeof top.height === 'function' ? top.height(surface, { nodes: surfaceNodes }) : top.height
@@ -52,7 +53,7 @@ export function resolveFenceLiftElevation(
   }
   if (!node.supportSlabId) return levelBase + offset
   const host = resolve(node.supportSlabId)
-  if (host?.type !== 'slab') return levelBase + offset
+  if (!isNativeSlab(host)) return levelBase + offset
   if ((host.parentId ?? null) !== (node.parentId ?? null)) return levelBase + offset
   const elevation = (host as SlabNode).elevation
   return (Number.isFinite(elevation) ? elevation : 0) + offset
@@ -83,7 +84,7 @@ export function resolveFenceLiftElevationForNodes(
     node,
     (id) => {
       const host = nodes[id]
-      return host?.type === 'slab' ? liftedManualSlab(nodes, host) : host
+      return isNativeSlab(host) ? liftedManualSlab(nodes, host) : host
     },
     levelBase + (nodes[node.id] ? floorConstructionLift(nodes, nodes[node.id]!) : 0),
     nodes,

@@ -51,6 +51,25 @@ function ofKind(nodes: SceneNodes, kind: AnyNode['type']) {
   return Object.values(nodes).filter((node) => node.type === kind)
 }
 
+test('reconciling many plain storeys indexes unrelated records once', () => {
+  const nodes: SceneNodes = {}
+  for (let i = 0; i < 16; i++) Object.assign(nodes, room(true, `level_stack_${i}`).nodes)
+  let reads = 0
+  const item = {
+    id: 'item_unrelated',
+    parentId: 'level_elsewhere',
+    get type() {
+      reads++
+      return 'item'
+    },
+  } as AnyNode
+  nodes[item.id] = item
+  const result = reconcileSceneStructure({ nodes, mintId: factory() })
+  expect(reads).toBeLessThan(16)
+  expect(ofKind(result.nodes, 'zone')).toHaveLength(16)
+  expect(result.nodes[item.id]).toBe(item)
+})
+
 test('plain load records clamp ceilings after lifted base slabs acquire their rooms', () => {
   const nodes: Record<string, AnyNode> = {
     ...room(true, 'level_lower').nodes,
@@ -234,7 +253,12 @@ test('edit reconciliation preserves unrelated wall sides even with a serialized 
     end: [wall.end[0] + 20, wall.end[1]] as [number, number],
   }))
   const previous: Record<string, AnyNode> = { ...left.nodes }
-  for (const wall of remoteWalls) previous[wall.id] = wall
+  // Which sides are inside was worked out for them when they were drawn.
+  const settled = reconcileSceneStructure({ nodes: right.nodes, mintId: factory() }).nodes
+  for (const wall of remoteWalls) {
+    const { frontSide, backSide } = settled[wall.id] as WallNode
+    previous[wall.id] = { ...wall, frontSide, backSide }
+  }
   previous[levelId] = {
     ...previous[levelId],
     children: [...left.walls, ...remoteWalls].map((wall) => wall.id),
@@ -273,7 +297,11 @@ test('partition removal preserves plate identity and slab host references in the
   }
   const smaller = ofKind(initial, 'slab')[0]!
   const wallId = room().walls[0]!.id
-  initial[wallId] = { ...initial[wallId], supportSlabId: smaller.id } as WallNode
+  initial[wallId] = {
+    ...initial[wallId],
+    supportSlabId: smaller.id,
+    supportedBy: { nodeId: smaller.id },
+  } as WallNode
   const current = { ...initial }
   delete current[divider.id]
   const level = current[levelId] as LevelNode

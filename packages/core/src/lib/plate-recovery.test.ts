@@ -1,9 +1,9 @@
 import { expect, spyOn, test } from 'bun:test'
-import clipping from 'polygon-clipping'
 import { WallNode } from '../schema'
 import { getWallFaceLine } from '../systems/wall/wall-frame'
 import { plateFootprint } from './level-footprints'
 import { area, containsPoint, difference, type Ring } from './polygon-boolean'
+import * as engine from './polygon-overlay'
 import type { TopologyRoom } from './room-topology-index'
 
 function fixture(justification?: 'a' | 'b') {
@@ -43,12 +43,11 @@ test.each([
   { name: 'b-justified raw rectangle', failures: [1, 3, 5], justification: 'b' as const },
 ])('$name preserves boundary coverage after clipping failures', ({ failures, justification }) => {
   const { room, wall, polygon } = fixture(justification)
-  const originalUnion = clipping.union
+  const { overlay } = engine
   let calls = 0
-  const clip = spyOn(clipping, 'union').mockImplementation((...inputs) => {
-    calls += 1
-    if (failures.includes(calls)) throw new Error('Clipping failure')
-    return originalUnion(...inputs)
+  const clip = spyOn(engine, 'overlay').mockImplementation((operation, ...rest) => {
+    if (operation === 'union' && failures.includes(++calls)) throw new engine.OverlayLimitError()
+    return overlay(operation, ...rest)
   })
   const warn = spyOn(console, 'warn').mockImplementation(() => {})
   try {

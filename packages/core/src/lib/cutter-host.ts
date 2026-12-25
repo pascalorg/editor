@@ -1,4 +1,6 @@
-import type { AnyNode, SlabNode } from '../schema'
+import { queryNodes } from '../runtime/node-queries'
+import type { AnyNode } from '../schema'
+import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
 import { getScaledDimensions } from '../schema/nodes/item'
 import { liftedManualSlab } from './floor-construction-lift'
 import { selectSlabSupportForItem } from './item-slab-support'
@@ -18,16 +20,13 @@ export function resolveCutterHost(
   const parentId = node.parentId ?? ('wallId' in node ? node.wallId : undefined)
   const parent = parentId ? nodes[parentId] : undefined
   let host: AnyNode | undefined
-  if (parent?.type === 'wall' || parent?.type === 'ceiling' || parent?.type === 'slab') {
+  if (isNativeWall(parent) || parent?.type === 'ceiling' || hasNativeTrait(parent, 'polygon')) {
     host = parent
   } else if (node.type === 'item' && !node.asset.attachTo && parent?.type === 'level') {
     if (node.supportSlabId === 'ground') return
     const context = slabPolygonContextForLevel(parent, (id) => nodes[id])
-    const slabs = Object.values(nodes)
-      .filter(
-        (candidate): candidate is SlabNode =>
-          candidate.type === 'slab' && candidate.parentId === parent.id,
-      )
+    const slabs = queryNodes(nodes, { type: 'slab', parentId: parent.id })
+      .filter((node) => hasNativeTrait(node, 'polygon'))
       .map((slab) => liftedManualSlab(nodes, slab))
     host = selectSlabSupportForItem(
       slabs,

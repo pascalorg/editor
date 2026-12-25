@@ -9,7 +9,7 @@ import {
   LevelNode,
   nodeRegistry,
   RoofNode,
-  type RoofSegmentNode,
+  RoofSegmentNode,
   registerNode,
   type SceneApi,
   useScene,
@@ -20,7 +20,7 @@ import { renderPlugin } from '@pascal-app/nodes/render'
 import { roofSegmentDefinition } from './definition'
 
 function segment(overrides: Partial<RoofSegmentNode> = {}): RoofSegmentNode {
-  return {
+  return RoofSegmentNode.parse({
     object: 'node',
     id: 'rseg_test',
     type: 'roof-segment',
@@ -47,7 +47,7 @@ function segment(overrides: Partial<RoofSegmentNode> = {}): RoofSegmentNode {
     dutchWaistLengthRatio: 1,
     children: [],
     ...overrides,
-  } as RoofSegmentNode
+  })
 }
 
 function handles(node: RoofSegmentNode = segment()): HandleDescriptor<RoofSegmentNode>[] {
@@ -77,7 +77,7 @@ function pitchHandle(): ExtentHandle<RoofSegmentNode> {
 
 describe('roof-segment resize handles', () => {
   test('versions the persisted roof segment schema', () => {
-    expect(roofSegmentDefinition.schemaVersion).toBe(7)
+    expect(roofSegmentDefinition.schemaVersion).toBe(8)
   })
 
   test('uses one center-anchored radius handle for a conical segment', () => {

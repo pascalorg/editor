@@ -1,6 +1,8 @@
 import type { WallNode } from '../../schema'
 
 const AXIS_EPSILON = 1e-6
+// Walls within about 1° of each other run the same way.
+const PARALLEL_SINE = Math.sin(Math.PI / 180)
 
 export type WallPlanPoint = [number, number]
 // Unit direction vector (x,z) to constrain move deltas along.
@@ -97,7 +99,8 @@ function getMoveWallRelation(
   if (wallLength < AXIS_EPSILON) return 'stationary'
 
   const normalizedCross = Math.abs(moveX * wallZ - moveZ * wallX) / (moveLength * wallLength)
-  if (normalizedCross > 1e-4) return 'off-axis'
+  // Drawn by hand, a wall is seldom exactly square to the next one.
+  if (normalizedCross > PARALLEL_SINE) return 'off-axis'
 
   const normalizedDot = (moveX * wallX + moveZ * wallZ) / (moveLength * wallLength)
   return normalizedDot >= 0 ? 'same-direction' : 'opposite-direction'
@@ -105,7 +108,7 @@ function getMoveWallRelation(
 
 /**
  * Apply a junction plan to a list of linked walls, producing the per-wall
- * endpoint updates. Mirrors the 3D `MoveWallTool`'s drag-preview behavior
+ * endpoint updates. Mirrors a whole-wall move's drag preview
  * so the 2D move handler can drive the same scene topology.
  *
  * `linkedWallTargetPlans` take precedence over `linkedWallsToMove` — when
@@ -262,48 +265,18 @@ export function planWallMoveJunctions<TWall extends WallMoveLine>(
       .sort((a, b) => a.distance - b.distance)[0]
 
     if (consumedSameDirectionWall) {
-      const pivotPoint = [
-        ...otherWallEndpoint(consumedSameDirectionWall.wall, point),
-      ] as WallPlanPoint
-      const bridgeSource = linkedAtEndpoint.find((entry) => entry.relation === 'opposite-direction')
-
-      wallsToDelete.set(consumedSameDirectionWall.wall.id, consumedSameDirectionWall.wall)
-      linkedWallTargetPlans.set(consumedSameDirectionWall.wall.id, {
-        wall: consumedSameDirectionWall.wall,
-        originalPoint: point,
-        targetPoint: pivotPoint,
-      })
-
-      if (bridgeSource) {
-        linkedWallTargetPlans.set(bridgeSource.wall.id, {
-          wall: bridgeSource.wall,
-          originalPoint: point,
-          targetPoint: pivotPoint,
-        })
-
-        bridgePlans.set(`${bridgeSource.wall.id}:${endpoint}:through`, {
-          wall: bridgeSource.wall,
-          originalPoint: pivotPoint,
-          movedEndpoint: endpoint,
-        })
-        return
-      }
-
-      const linkedAtPivot = linkedWalls
-        .filter(
-          (wall) =>
-            wall.id !== consumedSameDirectionWall.wall.id && wallTouchesPoint(wall, pivotPoint),
-        )
-        .map((wall) => ({
-          wall,
-          relation: getMoveWallRelation(wall, pivotPoint, nextPoint),
-        }))
-
+      const { wall: along } = consumedSameDirectionWall
+      const pivotPoint = [...otherWallEndpoint(along, point)] as WallPlanPoint
+      // Where another wall still ends here, the wall it slides along stays and it goes on from there.
+      const stays = linkedAtEndpoint.some(({ wall }) => wall.id !== along.id)
+      if (!stays) wallsToDelete.set(along.id, along)
       addStandardEndpointPlan(
         endpoint,
         pivotPoint,
         nextPoint,
-        linkedAtPivot,
+        linkedWalls
+          .filter((wall) => (stays || wall.id !== along.id) && wallTouchesPoint(wall, pivotPoint))
+          .map((wall) => ({ wall, relation: getMoveWallRelation(wall, pivotPoint, nextPoint) })),
         ':through-pivot',
         true,
       )
@@ -326,8 +299,6 @@ export function planWallMoveJunctions<TWall extends WallMoveLine>(
 
 // An end within this of a wall's reference line is T'd into it.
 const ATTACH_TOLERANCE = 1e-3
-// Walls within about 1° of each other run alongside, never T'd.
-const ATTACH_MIN_SINE = Math.sin(Math.PI / 180)
 const ATTACHED_MIN_LENGTH = 0.01
 
 /**
@@ -357,7 +328,6 @@ export function planAttachedWallUpdates<TWall extends WallMoveLine & Pick<WallNo
 
   const updates: Array<{ id: TWall['id']; start: WallPlanPoint; end: WallPlanPoint }> = []
   for (const wall of walls) {
-    if ((wall.curveOffset ?? 0) !== 0) continue
     if (wallTouchesPoint(wall, originalStart) || wallTouchesPoint(wall, originalEnd)) continue
     const next = { start: wall.start, end: wall.end }
     let moved = false
@@ -373,10 +343,19 @@ export function planAttachedWallUpdates<TWall extends WallMoveLine & Pick<WallNo
         continue
       }
       const other = end === 'start' ? wall.end : wall.start
+      // A curved wall has no line to slide along: its end goes where the wall under it went.
+      if ((wall.curveOffset ?? 0) !== 0) {
+        const t = along / length
+        const target: WallPlanPoint = [nextStart[0] + mx * t, nextStart[1] + mz * t]
+        if (Math.hypot(target[0] - other[0], target[1] - other[1]) < ATTACHED_MIN_LENGTH) continue
+        next[end] = target
+        moved = true
+        continue
+      }
       const wx = point[0] - other[0]
       const wz = point[1] - other[1]
       const denominator = wx * mz - wz * mx
-      if (Math.abs(denominator) <= ATTACH_MIN_SINE * Math.hypot(wx, wz) * movedLength) continue
+      if (Math.abs(denominator) <= PARALLEL_SINE * Math.hypot(wx, wz) * movedLength) continue
       // other + w·s meets nextStart + m·t.
       const ox = nextStart[0] - other[0]
       const oz = nextStart[1] - other[1]

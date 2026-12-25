@@ -51,8 +51,8 @@ export const RegistryTreeNode = memo(function RegistryTreeNode({
     editorHostTreeChildrenRegistry.getSnapshot,
   )
 
-  const presentation = node ? nodeRegistry.get(node.type)?.presentation : undefined
-  const tree = node ? nodeRegistry.get(node.type)?.tree : undefined
+  const presentation = node ? nodeRegistry.forNode(node)?.presentation : undefined
+  const tree = node ? nodeRegistry.forNode(node)?.tree : undefined
   const hostChildren = node
     ? editorHostTreeChildrenRegistry.childrenForKind(node.type)
     : undefined

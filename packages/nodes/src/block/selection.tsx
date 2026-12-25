@@ -7,11 +7,13 @@ import {
   type BlockTopology,
   emitter,
   sceneRegistry,
+  TUNING,
 } from '@pascal-app/core'
 import {
   cn,
   EDITOR_LAYER,
   getFloatingMenuScale,
+  holdPress,
   isAngleSnapActive,
   isGridSnapActive,
   isMagneticSnapActive,
@@ -101,7 +103,7 @@ import {
   repeatCommittedBlockOperation,
   replaceCommittedBlockOperation,
 } from './last-operation'
-import { resolveLoopCutPointerAction, resolveLoopCutSlideFactor } from './loop-cut-interaction'
+import { resolveLoopCutSlideFactor } from './loop-cut-interaction'
 import { unpaintedBlockMaterialSlotIds } from './material-slots'
 import {
   type BlockExtrudeAxis,
@@ -130,6 +132,7 @@ import {
   blockTransformDisplayValue,
   blockTransformNumericInputFromKey,
   blockTransformNumericValue,
+  isBlockNumberUnfinished,
 } from './modal-transform'
 import {
   lockedRotationAngleFromHits,
@@ -196,7 +199,6 @@ const COMPONENT_SELECTED_COLOR = '#ff6d00'
 const COMPONENT_HOVER_COLOR = '#ffb020'
 const COMPONENT_IDLE_COLOR = '#737982'
 const DEFAULT_BEVEL_SEGMENTS = 6
-const ROTATION_SNAP_ANGLE_DEGREES = 15
 const EMPTY_COMPONENT_IDS: string[] = []
 
 const FLOATING_PANEL_CLASS =
@@ -509,7 +511,7 @@ function EdgeHandle({
               ? (event) => {
                   event.stopPropagation()
                   event.nativeEvent.stopImmediatePropagation()
-                  swallowNextClick()
+                  swallowNextClick(event)
                   onPointerDown(id, event)
                 }
               : undefined
@@ -806,7 +808,7 @@ function AxisTransformHandle({
           if (disabled) return
           event.stopPropagation()
           event.nativeEvent.stopImmediatePropagation()
-          swallowNextClick()
+          swallowNextClick(event)
           onMovePointerDown(axis, event)
         }}
         onPointerEnter={(event) => {
@@ -838,7 +840,7 @@ function AxisTransformHandle({
           if (disabled) return
           event.stopPropagation()
           event.nativeEvent.stopImmediatePropagation()
-          swallowNextClick()
+          swallowNextClick(event)
           onScalePointerDown(axis, event)
         }}
         onPointerEnter={(event) => {
@@ -942,7 +944,7 @@ function PlaneMoveHandle({
           if (disabled) return
           event.stopPropagation()
           event.nativeEvent.stopImmediatePropagation()
-          swallowNextClick()
+          swallowNextClick(event)
           onPointerDown(plane, event)
         }}
         onPointerEnter={(event) => {
@@ -1046,7 +1048,7 @@ function RotationHandle({
           if (disabled) return
           event.stopPropagation()
           event.nativeEvent.stopImmediatePropagation()
-          swallowNextClick()
+          swallowNextClick(event)
           onPointerDown(axis, event)
         }}
         onPointerEnter={(event) => {
@@ -1124,7 +1126,7 @@ function LoopCutTarget({
         onPointerDown={(event) => {
           event.stopPropagation()
           event.nativeEvent.stopImmediatePropagation()
-          swallowNextClick()
+          swallowNextClick(event)
           onPointerDown(edgeId, event)
         }}
         onPointerEnter={(event) => {
@@ -1510,7 +1512,11 @@ function BlockEditor({
 }) {
   const { camera, gl } = useThree()
   const topologyPreview = useMemo(
-    () => createBlockTopologyPreview(node.id, sceneApi),
+    () =>
+      createBlockTopologyPreview(node.id, sceneApi, (topology, refusal) => {
+        setPreviewTopology(topology)
+        setError(refusal)
+      }),
     [node.id, sceneApi],
   )
   const outerRef = useRef<Group>(null)
@@ -1652,7 +1658,6 @@ function BlockEditor({
     cancelDragRef.current = null
     topologyPreview.clear()
     sceneApi.markDirty(node.id)
-    setPreviewTopology(null)
     setToolbarPanel(null)
     setLoopCutSegments(null)
     setLoopCutEdgeId(null)
@@ -2111,7 +2116,7 @@ function BlockEditor({
           if (numericValue !== null) angle = numericValue
           const snapping = numericValue === null && isAngleSnapActive() && !altKey
           if (snapping) {
-            const step = (ROTATION_SNAP_ANGLE_DEGREES * Math.PI) / 180
+            const step = TUNING.turn.step
             angle = Math.round(angle / step) * step
           }
           latestMagnitude = Math.abs(angle)
@@ -2135,25 +2140,13 @@ function BlockEditor({
 
         lastSnapValue = snapValue
         const result = applyBlockCommand(baseTopology, command)
-        if (!result.ok) {
-          setError(result.error)
-          return
-        }
-        if (!topologyPreview.set(result.topology)) {
-          setError(BLOCK_SUPPORT_REFUSAL)
-          return
-        }
-        latestTopology = result.topology
+        latestTopology = topologyPreview.apply(result)
         latestCommand = command
-        setPreviewTopology(result.topology)
-        sceneApi.markDirty(node.id)
-        setError(null)
       }
 
       const complete = (commit: boolean) => {
         topologyPreview.clear()
         sceneApi.markDirty(node.id)
-        setPreviewTopology(null)
         setActiveTransform(null)
         setTransformNumericInput('')
         setModalFeedbackMode('free')
@@ -2168,18 +2161,11 @@ function BlockEditor({
           playBlockSfx('cancel')
         }
         if (ownsEditSession()) useInteractionScope.getState().begin(meshEditScope(node.id))
-        swallowNextClick()
       }
 
       const onMove = (pointerEvent: PointerEvent) => {
         lastPointerClientRef.current = new Vector2(pointerEvent.clientX, pointerEvent.clientY)
         updatePreview(pointerEvent.clientX, pointerEvent.clientY, pointerEvent.altKey)
-      }
-      const onPointerDown = (pointerEvent: PointerEvent, finish: (commit: boolean) => void) => {
-        if (pointerEvent.button !== 0 && pointerEvent.button !== 2) return
-        pointerEvent.preventDefault()
-        pointerEvent.stopImmediatePropagation()
-        finish(pointerEvent.button === 0)
       }
       const onKeyDown = (keyboardEvent: KeyboardEvent, finish: (commit: boolean) => void) => {
         const element = keyboardEvent.target as HTMLElement | null
@@ -2256,13 +2242,12 @@ function BlockEditor({
       setModalFeedbackMode('free')
       setError(null)
       beginBlockModalSession({
-        canCommit: () => topologyPreview.valid,
+        canCommit: () => topologyPreview.valid && !isBlockNumberUnfinished(typedInput),
         beginInputDrag: interactionApi.beginInputDrag,
         cancelRef: cancelDragRef,
         cursor: operation === 'translate' ? 'move' : 'crosshair',
         onFinish: complete,
         onKeyDown,
-        onPointerDown,
         onPointerMove: onMove,
       })
       return true
@@ -2315,7 +2300,6 @@ function BlockEditor({
       let latestTopology: BlockTopology | null = null
       let latestDelta: Point = [0, 0, 0]
       let lastSnapDelta: string | null = null
-      let finished = false
 
       useInteractionScope.getState().begin(meshEditScope(node.id, 'operating', 'translate'))
       playBlockSfx('drag-start')
@@ -2388,35 +2372,13 @@ function BlockEditor({
           selection: baseSelection,
           delta,
         })
-        if (!result.ok) {
-          setError(result.error)
-          return
-        }
-        const wasSupportRefused = !topologyPreview.valid
-        if (!topologyPreview.set(result.topology)) {
-          setError(BLOCK_SUPPORT_REFUSAL)
-          return
-        }
-        if (wasSupportRefused) setError(null)
+        latestTopology = topologyPreview.apply(result)
         latestDelta = delta
-        latestTopology = result.topology
-        setPreviewTopology(result.topology)
-        sceneApi.markDirty(node.id)
       }
 
       const finish = (commit: boolean) => {
-        if (finished) return
-        finished = true
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onPointerUp)
-        window.removeEventListener('pointercancel', onPointerCancel)
-        window.removeEventListener('blur', onPointerCancel)
         cancelDragRef.current = null
-        if (!topologyPreview.valid) {
-          // Release keeps the last visible preview; an entirely refused drag cancels.
-          if (!latestTopology) commit = false
-          setError(null)
-        }
+        if (!topologyPreview.valid) commit = false
         topologyPreview.clear()
         sceneApi.markDirty(node.id)
         restoreInputDragging()
@@ -2438,15 +2400,14 @@ function BlockEditor({
         if (ownsEditSession()) {
           useInteractionScope.getState().begin(meshEditScope(node.id))
         }
-        swallowNextClick()
       }
-      const onPointerUp = () => finish(true)
-      const onPointerCancel = () => finish(false)
-      cancelDragRef.current = onPointerCancel
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onPointerUp, { once: true })
-      window.addEventListener('pointercancel', onPointerCancel, { once: true })
-      window.addEventListener('blur', onPointerCancel, { once: true })
+      const held = holdPress({
+        press: event,
+        onMove,
+        onRelease: () => finish(true),
+        onCancel: () => finish(false),
+      })
+      cancelDragRef.current = () => held.cancel()
     },
     [
       camera,
@@ -2495,7 +2456,6 @@ function BlockEditor({
       let latestAngle = 0
       let lastSnapAngle: number | null = null
       let latestTopology: BlockTopology | null = null
-      let finished = false
 
       useInteractionScope.getState().begin(meshEditScope(node.id, 'operating', 'rotate'))
       playBlockSfx('drag-start')
@@ -2519,7 +2479,7 @@ function BlockEditor({
         let angle = accumulatedAngle
         const snapping = !pointerEvent.altKey && isAngleSnapActive()
         if (snapping) {
-          const step = (ROTATION_SNAP_ANGLE_DEGREES * Math.PI) / 180
+          const step = TUNING.turn.step
           angle = Math.round(angle / step) * step
         }
         if (snapping && Math.abs(angle) > 1e-6 && angle !== lastSnapAngle) {
@@ -2537,34 +2497,13 @@ function BlockEditor({
           axis: AXIS_VECTORS[axis],
           angle,
         })
-        if (!result.ok) {
-          setError(result.error)
-          return
-        }
-        const wasSupportRefused = !topologyPreview.valid
-        if (!topologyPreview.set(result.topology)) {
-          setError(BLOCK_SUPPORT_REFUSAL)
-          return
-        }
-        if (wasSupportRefused) setError(null)
+        latestTopology = topologyPreview.apply(result)
         latestAngle = angle
-        latestTopology = result.topology
-        setPreviewTopology(result.topology)
-        sceneApi.markDirty(node.id)
       }
 
       const finish = (commit: boolean) => {
-        if (finished) return
-        finished = true
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onPointerUp)
-        window.removeEventListener('pointercancel', onPointerCancel)
-        window.removeEventListener('blur', onPointerCancel)
         cancelDragRef.current = null
-        if (!topologyPreview.valid) {
-          if (!latestTopology) commit = false
-          setError(null)
-        }
+        if (!topologyPreview.valid) commit = false
         topologyPreview.clear()
         sceneApi.markDirty(node.id)
         restoreInputDragging()
@@ -2592,15 +2531,14 @@ function BlockEditor({
         if (ownsEditSession()) {
           useInteractionScope.getState().begin(meshEditScope(node.id))
         }
-        swallowNextClick()
       }
-      const onPointerUp = () => finish(true)
-      const onPointerCancel = () => finish(false)
-      cancelDragRef.current = onPointerCancel
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onPointerUp, { once: true })
-      window.addEventListener('pointercancel', onPointerCancel, { once: true })
-      window.addEventListener('blur', onPointerCancel, { once: true })
+      const held = holdPress({
+        press: event,
+        onMove,
+        onRelease: () => finish(true),
+        onCancel: () => finish(false),
+      })
+      cancelDragRef.current = () => held.cancel()
     },
     [
       commitAdjustableOperation,
@@ -2639,7 +2577,6 @@ function BlockEditor({
       let latestFactor = 1
       let lastSnapFactor: number | null = null
       let latestTopology: BlockTopology | null = null
-      let finished = false
 
       useInteractionScope.getState().begin(meshEditScope(node.id, 'operating', 'scale'))
       playBlockSfx('drag-start')
@@ -2676,33 +2613,13 @@ function BlockEditor({
           pivot: origin,
           factors: blockScaleFactors(axis, factor),
         })
-        if (!result.ok) {
-          setError(result.error)
-          return
-        }
-        if (!topologyPreview.set(result.topology)) {
-          setError(BLOCK_SUPPORT_REFUSAL)
-          return
-        }
+        latestTopology = topologyPreview.apply(result)
         latestFactor = factor
-        latestTopology = result.topology
-        setPreviewTopology(result.topology)
-        sceneApi.markDirty(node.id)
-        setError(null)
       }
 
       const finish = (commit: boolean) => {
-        if (finished) return
-        finished = true
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onPointerUp)
-        window.removeEventListener('pointercancel', onPointerCancel)
-        window.removeEventListener('blur', onPointerCancel)
         cancelDragRef.current = null
-        if (!topologyPreview.valid) {
-          if (!latestTopology) commit = false
-          setError(null)
-        }
+        if (!topologyPreview.valid) commit = false
         topologyPreview.clear()
         sceneApi.markDirty(node.id)
         restoreInputDragging()
@@ -2729,15 +2646,14 @@ function BlockEditor({
         if (ownsEditSession()) {
           useInteractionScope.getState().begin(meshEditScope(node.id))
         }
-        swallowNextClick()
       }
-      const onPointerUp = () => finish(true)
-      const onPointerCancel = () => finish(false)
-      cancelDragRef.current = onPointerCancel
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onPointerUp, { once: true })
-      window.addEventListener('pointercancel', onPointerCancel, { once: true })
-      window.addEventListener('blur', onPointerCancel, { once: true })
+      const held = holdPress({
+        press: event,
+        onMove,
+        onRelease: () => finish(true),
+        onCancel: () => finish(false),
+      })
+      cancelDragRef.current = () => held.cancel()
     },
     [
       displayTopology,
@@ -2802,27 +2718,15 @@ function BlockEditor({
         pivot: origin,
         factors: blockScaleFactorsForConstraint(activeConstraint, factor),
       })
-      if (!result.ok) {
-        setError(result.error)
-        return
-      }
       setTransformNumericInput(typedInput || blockTransformDisplayValue('scale', factor))
       setModalFeedbackMode(typedInput ? 'exact' : snapStep > 0 ? 'grid' : 'free')
-      if (!topologyPreview.set(result.topology)) {
-        setError(BLOCK_SUPPORT_REFUSAL)
-        return
-      }
+      latestTopology = topologyPreview.apply(result)
       latestFactor = factor
-      latestTopology = result.topology
-      setPreviewTopology(result.topology)
-      sceneApi.markDirty(node.id)
-      setError(null)
     }
 
     const complete = (commit: boolean) => {
       topologyPreview.clear()
       sceneApi.markDirty(node.id)
-      setPreviewTopology(null)
       setActiveTransform(null)
       setTransformNumericInput('')
       setModalFeedbackMode('free')
@@ -2844,17 +2748,11 @@ function BlockEditor({
       if (ownsEditSession()) {
         useInteractionScope.getState().begin(meshEditScope(node.id))
       }
-      swallowNextClick()
     }
 
     const onMove = (pointerEvent: PointerEvent) => {
       lastPointerClientRef.current = new Vector2(pointerEvent.clientX, pointerEvent.clientY)
       updatePreview(pointerEvent.clientX, pointerEvent.clientY, pointerEvent.altKey)
-    }
-    const onPointerDown = (pointerEvent: PointerEvent, finish: (commit: boolean) => void) => {
-      pointerEvent.preventDefault()
-      pointerEvent.stopImmediatePropagation()
-      finish(pointerEvent.button !== 2)
     }
     const onKeyDown = (keyboardEvent: KeyboardEvent, finish: (commit: boolean) => void) => {
       const element = keyboardEvent.target as HTMLElement | null
@@ -2899,13 +2797,12 @@ function BlockEditor({
     setModalFeedbackMode('free')
     setError(null)
     beginBlockModalSession({
-      canCommit: () => topologyPreview.valid,
+      canCommit: () => topologyPreview.valid && !isBlockNumberUnfinished(typedInput),
       beginInputDrag: interactionApi.beginInputDrag,
       cancelRef: cancelDragRef,
       cursor: 'nwse-resize',
       onFinish: complete,
       onKeyDown,
-      onPointerDown,
       onPointerMove: onMove,
     })
     return true
@@ -2947,7 +2844,6 @@ function BlockEditor({
       let lastWidthStep = 0
       let latestTopology: BlockTopology | null = null
       let latestSelection: BlockSelection | null = null
-      let finished = false
 
       useBlockEditSession.getState().setSelection(node.id, {
         mode: 'edge',
@@ -2962,7 +2858,15 @@ function BlockEditor({
       document.body.style.cursor = 'ew-resize'
 
       const updatePreview = (width: number, segments = activeSegments) => {
-        if (width <= 1e-6) return false
+        activeSegments = segments
+        latestWidth = width
+        setBevelWidth(width)
+        if (width <= 1e-6) {
+          latestTopology = null
+          topologyPreview.clear()
+          sceneApi.markDirty(node.id)
+          return
+        }
         const result = applyBlockCommand(baseTopology, {
           type: 'bevel-edges',
           edgeIds,
@@ -2971,33 +2875,20 @@ function BlockEditor({
           profile: 0.5,
           clampOverlap: true,
         })
-        if (!result.ok) {
-          setError(result.error)
-          return false
-        }
-        setBevelWidth(width)
-        if (!topologyPreview.set(result.topology)) {
-          setError(BLOCK_SUPPORT_REFUSAL)
-          return false
-        }
-        activeSegments = segments
-        latestWidth = width
-        latestTopology = result.topology
-        latestSelection = result.selection
-        setPreviewTopology(result.topology)
-        sceneApi.markDirty(node.id)
-        setError(null)
-        return true
+        latestTopology = topologyPreview.apply(result)
+        latestSelection = result.ok ? result.selection : null
       }
 
       const onMove = (pointerEvent: PointerEvent) => {
         const deltaX = pointerEvent.clientX - startClientX
         const deltaY = pointerEvent.clientY - startClientY
-        if (Math.hypot(deltaX, deltaY) < 2) return
-        const width = blockBevelWidthFromDrag(deltaX, deltaY, {
-          topologyExtent: extent,
-          projectedExtentPixels,
-        })
+        const width =
+          Math.hypot(deltaX, deltaY) < 2
+            ? 0
+            : blockBevelWidthFromDrag(deltaX, deltaY, {
+                topologyExtent: extent,
+                projectedExtentPixels,
+              })
         const widthStep = Math.floor(width / Math.max(0.01, extent * 0.025))
         if (widthStep > 0 && widthStep !== lastWidthStep) {
           lastWidthStep = widthStep
@@ -3018,13 +2909,7 @@ function BlockEditor({
       }
 
       const finish = (commit: boolean) => {
-        if (finished) return
-        finished = true
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onPointerUp)
         window.removeEventListener('wheel', onWheel, BLOCK_WHEEL_OPTIONS)
-        window.removeEventListener('pointercancel', onPointerCancel)
-        window.removeEventListener('blur', onPointerCancel)
         cancelDragRef.current = null
         topologyPreview.clear()
         sceneApi.markDirty(node.id)
@@ -3051,16 +2936,15 @@ function BlockEditor({
         if (ownsEditSession()) {
           useInteractionScope.getState().begin(meshEditScope(node.id))
         }
-        swallowNextClick()
       }
-      const onPointerUp = () => finish(true)
-      const onPointerCancel = () => finish(false)
-      cancelDragRef.current = onPointerCancel
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onPointerUp, { once: true })
+      const held = holdPress({
+        press: event,
+        onMove,
+        onRelease: () => finish(true),
+        onCancel: () => finish(false),
+      })
+      cancelDragRef.current = () => held.cancel()
       window.addEventListener('wheel', onWheel, BLOCK_WHEEL_OPTIONS)
-      window.addEventListener('pointercancel', onPointerCancel, { once: true })
-      window.addEventListener('blur', onPointerCancel, { once: true })
     },
     [
       bevelSegments,
@@ -3117,7 +3001,7 @@ function BlockEditor({
       })
     }
     const onPointerDown = (event: PointerEvent) => {
-      if (resolveLoopCutPointerAction('choosing-ring', event.button) !== 'cancel') return
+      if (event.button !== 2) return
       event.preventDefault()
       event.stopImmediatePropagation()
       setTransformTool('transform')
@@ -3125,7 +3009,7 @@ function BlockEditor({
       setLoopCutSegments(null)
       setError(null)
       playBlockSfx('cancel')
-      swallowNextClick()
+      swallowNextClick(event)
     }
     window.addEventListener('wheel', onWheel, BLOCK_WHEEL_OPTIONS)
     window.addEventListener('pointerdown', onPointerDown, true)
@@ -3137,12 +3021,7 @@ function BlockEditor({
 
   const beginLoopCutSlide = useCallback(
     (edgeId: string, event: ThreeEvent<PointerEvent>) => {
-      if (
-        resolveLoopCutPointerAction('choosing-ring', event.nativeEvent.button) !== 'begin-slide' ||
-        !ownsEditSession() ||
-        cancelDragRef.current
-      )
-        return
+      if (event.nativeEvent.button !== 0 || !ownsEditSession() || cancelDragRef.current) return
       const edge = node.topology.edges.find((entry) => entry.id === edgeId)
       const vertices = topologyVertexMap(node.topology)
       const start = edge ? vertices.get(edge.vertexIds[0]) : null
@@ -3165,7 +3044,7 @@ function BlockEditor({
       const activeCuts = loopCutCount
       let lastSnapFactor: number | null = null
       let finished = false
-      let confirmationAttached = false
+      let sliding = false
 
       const updatePreview = (factor: number) => {
         const effectiveFactor = resolveLoopCutSlideFactor(activeCuts, factor)
@@ -3176,23 +3055,14 @@ function BlockEditor({
           cuts: activeCuts,
         })
         const segments = blockLoopCutSegments(baseTopology, edgeId, effectiveFactor, activeCuts)
-        if (!result.ok || !segments) {
-          setError(result.ok ? 'Could not preview loop cut' : result.error)
-          return false
-        }
-        if (!topologyPreview.set(result.topology)) {
-          setError(BLOCK_SUPPORT_REFUSAL)
-          return false
-        }
+        latestTopology = topologyPreview.apply(
+          segments || !result.ok ? result : { ok: false, error: 'Could not preview loop cut' },
+        )
+        latestSelection = result.ok ? result.selection : null
         latestFactor = effectiveFactor
-        latestTopology = result.topology
-        latestSelection = result.selection
-        setPreviewTopology(result.topology)
         setLoopCutSegments(segments)
         setLoopCutFactor(effectiveFactor)
-        sceneApi.markDirty(node.id)
-        setError(null)
-        return true
+        return !!latestTopology
       }
       if (!updatePreview(0.5)) return
 
@@ -3234,11 +3104,7 @@ function BlockEditor({
         if (finished) return
         if (outcome === 'commit-centered' && !updatePreview(0.5)) outcome = 'cancel'
         finished = true
-        window.removeEventListener('pointermove', onMove)
-        if (confirmationAttached) window.removeEventListener('pointerdown', onConfirm, true)
-        window.removeEventListener('contextmenu', onContextMenu, true)
-        window.removeEventListener('pointercancel', onPointerCancel)
-        window.removeEventListener('blur', onPointerCancel)
+        held.end()
         cancelDragRef.current = null
         topologyPreview.clear()
         sceneApi.markDirty(node.id)
@@ -3266,30 +3132,22 @@ function BlockEditor({
         if (ownsEditSession()) {
           useInteractionScope.getState().begin(meshEditScope(node.id))
         }
-        swallowNextClick()
       }
-      const onConfirm = (pointerEvent: PointerEvent) => {
-        const action = resolveLoopCutPointerAction('sliding', pointerEvent.button)
-        if (action !== 'commit-current' && action !== 'commit-centered') return
-        pointerEvent.preventDefault()
-        pointerEvent.stopImmediatePropagation()
-        finish(action)
-      }
-      const onContextMenu = (contextEvent: MouseEvent) => {
-        contextEvent.preventDefault()
-        contextEvent.stopImmediatePropagation()
-      }
-      const onPointerCancel = () => finish('cancel')
-      cancelDragRef.current = onPointerCancel
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('contextmenu', onContextMenu, true)
-      window.addEventListener('pointercancel', onPointerCancel, { once: true })
-      window.addEventListener('blur', onPointerCancel, { once: true })
-      queueMicrotask(() => {
-        if (finished) return
-        confirmationAttached = true
-        window.addEventListener('pointerdown', onConfirm, true)
+      // The press that chose the ring is let go first; the next click puts the cut down.
+      const held = holdPress({
+        press: event,
+        onMove,
+        onRelease: () => {
+          if (!sliding) {
+            sliding = true
+            return 'carry'
+          }
+          finish('commit-current')
+        },
+        onRightPress: () => finish('commit-centered'),
+        onCancel: () => finish('cancel'),
       })
+      cancelDragRef.current = () => finish('cancel')
     },
     [
       commitAdjustableOperation,

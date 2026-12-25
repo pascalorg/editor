@@ -2,8 +2,9 @@ import { area, containsPoint, difference, union } from '../../lib/polygon-boolea
 import { segmentsIntersect } from '../../lib/polygon-relations'
 import { extractRooms } from '../../lib/room-graph'
 import { SeparatorNode, type WallNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { getWallCurveFrameAt } from '../../systems/wall/wall-curve'
-import { calculateLevelMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
+import { calculateWallMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
 import {
   at,
   boundaries,
@@ -41,13 +42,13 @@ export function snapZoneBoundary(
   const named = boundaryId ? face.spans.filter((span) => span.boundaryId === boundaryId) : []
   const candidates = (named.length ? named : face.spans).flatMap((span) => {
     const node = nodes[span.boundaryId]
-    if (node?.type !== 'wall' && node?.type !== 'separator') return []
+    if (!isNativeWall(node) && node?.type !== 'separator') return []
     const pointAt = (t: number): Point => {
       if (node.type === 'separator') return at(node.start, node.end, t)
       const { point: p } = getWallCurveFrameAt(node, t)
       return [p.x, p.y]
     }
-    const samples = node.type === 'wall' && node.curveOffset ? 64 : 1
+    const samples = isNativeWall(node) && node.curveOffset ? 64 : 1
     return Array.from({ length: samples }, (_, i) => {
       const a = pointAt(span.t0 + ((span.t1 - span.t0) * i) / samples)
       const b = pointAt(span.t0 + ((span.t1 - span.t0) * (i + 1)) / samples)
@@ -141,7 +142,7 @@ export function divideZone(
     // Include the snapped station so its tiny chord deviation is not an exit.
     for (const snapped of [first, last]) {
       const boundary = nodes[snapped.boundaryId]
-      if (boundary?.type !== 'wall' || !boundary.curveOffset) continue
+      if (!isNativeWall(boundary) || !boundary.curveOffset) continue
       const closest = rings
         .flatMap((ring) =>
           ring.map((a, i) => ({
@@ -200,8 +201,8 @@ export function divideZone(
       return reject('outside-room', 'The entire path must stay inside the room, outside its holes.')
   }
   if (closed) {
-    const walls = context.boundaryNodes.filter((node): node is WallNode => node.type === 'wall')
-    const miters = calculateLevelMiters(walls)
+    const walls = context.boundaryNodes.filter((node): node is WallNode => isNativeWall(node))
+    const miters = calculateWallMiters(walls)
     const wallPolygons = walls.map((wall) =>
       getWallPlanFootprint(wall, miters).map(({ x, y }): Point => [x, y]),
     )

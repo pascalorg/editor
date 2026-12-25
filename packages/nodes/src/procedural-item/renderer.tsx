@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   emitter,
+  isNativeWall,
   useInteractive,
   useLiveNodeOverrides,
   useLiveTransforms,
@@ -75,7 +76,7 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
   // Only wall and ceiling hosts pose a design; a level host changes with every child it gains.
   const host = useScene((s) => {
     const parent = node.parentId ? s.nodes[node.parentId as AnyNodeId] : undefined
-    return parent?.type === 'wall' || parent?.type === 'ceiling' ? parent : undefined
+    return isNativeWall(parent) || parent?.type === 'ceiling' ? parent : undefined
   })
   const hostOverride = useLiveNodeOverrides((s) =>
     node.parentId ? s.overrides.get(node.parentId) : undefined,

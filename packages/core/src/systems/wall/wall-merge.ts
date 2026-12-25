@@ -1,7 +1,7 @@
 import { getWallEffectiveHeightForNodes } from '../../hooks/spatial-grid/spatial-grid-manager'
 import { wallSupportForNodes } from '../../lib/opening-floor-datum'
 import { queryNodes } from '../../runtime/node-queries'
-import { editRecord } from '../../runtime/record-edits'
+import { editRecord, recordEdits } from '../../runtime/record-edits'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -14,6 +14,9 @@ import {
   type WallNode,
   type ZoneNode,
 } from '../../schema'
+import { hasNativeTrait } from '../../schema/element-base-kinds'
+import { assertDerivedNodeWrites } from '../../store/derived-node-guard'
+import { levelWalls, mergeWallRows } from './wall-authoring'
 import { getWallZoneSpans, resolveWallFaceChain } from './wall-finish'
 import { reverseWallDirection } from './wall-frame'
 import type { WallTopologyChanges } from './wall-topology'
@@ -235,7 +238,7 @@ export function planMergedZoneReferences(
   const faceOf = (wall: WallNode, face: WallFace): WallFace =>
     readsBackwards(wall, mergedStart, mergedEnd) ? (face === 'a' ? 'b' : 'a') : face
   const updates: Array<{ id: AnyNodeId; data: Partial<ZoneNode> }> = []
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: 'zone' })) {
     if (node?.type !== 'zone') continue
     const touchesBoundary = node.boundaryWallIds?.includes(secondary.id as never) ?? false
     const entries = node.wallOverrides ?? []
@@ -368,12 +371,12 @@ export function resolveMergedWallEndpoints(
  * so they stay as stored. Door and window casing is kept per wall face, so it
  * swaps faces too and stays on the same side of the wall.
  */
-function reversedWallChildPatch(child: AnyNode): Partial<AnyNode> {
+export function reversedWallChildPatch(child: AnyNode): Partial<AnyNode> {
   const patch: Record<string, unknown> = {}
   if ('side' in child && (child.side === 'front' || child.side === 'back')) {
     patch.side = child.side === 'front' ? 'back' : 'front'
   }
-  if (child.type === 'door' || child.type === 'window') {
+  if (hasNativeTrait(child, 'wallCut')) {
     const [faceA, faceB] = [child.casingFaceA === true, child.casingFaceB === true]
     if (faceA !== faceB) Object.assign(patch, { casingFaceA: faceB, casingFaceB: faceA })
   }
@@ -441,6 +444,20 @@ export function buildMergedWallAttachmentUpdates(
       data: {
         ...rehost,
         ...mirrored,
+        ...('surfaceBinding' in child && child.surfaceBinding
+          ? {
+              surfaceBinding: {
+                ...child.surfaceBinding,
+                target: rehost.parentId ?? child.parentId,
+                u: nextLocalX,
+                feature: reversed
+                  ? child.surfaceBinding.feature === 'a'
+                    ? 'b'
+                    : 'a'
+                  : child.surfaceBinding.feature,
+              },
+            }
+          : {}),
         position: [
           nextLocalX,
           child.position[1],
@@ -510,7 +527,7 @@ export function planWallMerge(
 ): { changes: WallTopologyChanges; wallId: WallNode['id'] } {
   const walls = [...new Set(wallIds)]
     .map((id) => nodes[id])
-    .filter((node): node is WallNode => node?.type === 'wall')
+    .filter((node): node is WallNode => hasNativeTrait(node, 'joins'))
   if (walls.length < 2 || walls.length !== new Set(wallIds).size)
     throw Error('Select two or more walls to merge.')
   if (walls.some((wall) => (wall.curveOffset ?? 0) !== 0))
@@ -519,7 +536,7 @@ export function planWallMerge(
   if (walls.some((wall) => (wall.parentId ?? null) !== levelId))
     throw Error('Merge walls on the same floor.')
 
-  const virtual = { ...nodes }
+  const virtual = editRecord<AnyNode>(nodes)
   const [primary, ...rest] = [...walls].sort(
     (a, b) => (b.children?.length ?? 0) - (a.children?.length ?? 0) || a.id.localeCompare(b.id),
   )
@@ -534,6 +551,23 @@ export function planWallMerge(
         next = wall
         break
       }
+      // A tolerance join already identifies both ports. Close only this
+      // explicit seam in the scratch graph before the exact merge.
+      for (const link of merged.links ?? []) {
+        if (
+          link.target !== wall.id ||
+          !(link.port === 'start' || link.port === 'end') ||
+          !(link.targetPort === 'start' || link.targetPort === 'end')
+        )
+          continue
+        const point = merged[link.port]
+        if (!pointsEqual(point, wall[link.targetPort], 0.001)) continue
+        joint = point
+        next = { ...wall, [link.targetPort]: point }
+        virtual[wall.id] = next
+        break
+      }
+      if (next) break
     }
     if (!(next && joint)) throw Error('Merge walls that touch end to end.')
     if (!areWallsCollinearAcrossPoint(merged, next, joint))
@@ -549,9 +583,10 @@ export function planWallMerge(
       const length = Math.hypot(x, z) * Math.hypot(runX, runZ)
       return length < 1e-12 || Math.abs(x * runZ - z * runX) / length < 1e-4
     }
-    const atJoint = Object.values(virtual).filter(
+    const currentWalls = levelWalls(virtual, levelId)
+    const atJoint = currentWalls.filter(
       (node): node is WallNode =>
-        node?.type === 'wall' &&
+        hasNativeTrait(node, 'joins') &&
         node.id !== merged.id &&
         node.id !== next.id &&
         (node.parentId ?? null) === levelId &&
@@ -587,7 +622,7 @@ export function planWallMerge(
     )) {
       virtual[update.id] = { ...virtual[update.id]!, ...update.data } as AnyNode
     }
-    const { faceRegions: _regions, ...kept } = merged
+    const { faceRegions: _regions, connector: _connector, ...kept } = merged
     merged = {
       ...kept,
       ...top,
@@ -604,19 +639,26 @@ export function planWallMerge(
     } as WallNode
     virtual[merged.id] = merged
     delete virtual[next.id]
+    for (const [id, row] of mergeWallRows(currentWalls, merged, next.id)) {
+      const wall = virtual[id]
+      if (hasNativeTrait(wall, 'joins')) virtual[id] = { ...wall, links: [...row] }
+    }
+    merged = virtual[merged.id] as WallNode
     for (const update of zoneUpdates)
       virtual[update.id] = { ...virtual[update.id]!, ...update.data } as AnyNode
-    remaining = remaining.filter((wall) => wall !== next)
+    remaining = remaining.filter((wall) => wall.id !== next.id)
   }
 
-  return {
-    changes: {
-      create: [],
-      update: Object.values(virtual)
-        .filter((node) => nodes[node.id] && node !== nodes[node.id])
-        .map((node) => ({ id: node.id, data: node })),
-      delete: walls.filter((wall) => !virtual[wall.id]).map((wall) => wall.id),
-    },
-    wallId: merged.id,
+  const changes: WallTopologyChanges = {
+    create: [],
+    update: [...recordEdits(virtual)!.keys()]
+      .flatMap((id) => virtual[id] ?? [])
+      .filter((node) => nodes[node.id] && node !== nodes[node.id])
+      .map((node) => ({ id: node.id, data: node })),
+    delete: walls.filter((wall) => !virtual[wall.id]).map((wall) => wall.id),
   }
+  // The longer span can place a low end over an existing raised floor.
+  // Surface the same conflict in the merge preview as in the hosted writer.
+  assertDerivedNodeWrites(nodes, changes)
+  return { changes, wallId: merged.id }
 }

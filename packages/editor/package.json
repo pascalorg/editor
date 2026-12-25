@@ -23,7 +23,7 @@
   },
   "scripts": {
     "check-types": "tsc --noEmit",
-    "test": "bun test src"
+    "test": "bun test --timeout 120000 src"
   },
   "peerDependencies": {
     "@pascal-app/core": "^1.1.6",

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { CabinetModuleNode, CabinetNode, WallNode } from '@pascal-app/core/schema'
+import { upgradeFamilies } from '@pascal-app/core/scene-migrations'
+import { AnyNode, CabinetModuleNode, CabinetNode, WallNode } from '@pascal-app/core/schema'
 import { apiGraphSchema } from './graph-schema'
 
 function buildGraph(nodes: Record<string, unknown>, rootNodeIds: string[] = []) {
@@ -409,44 +410,15 @@ test('class-named elements and opaque version metadata survive the standalone sa
     quarantine: held,
   }
   const current = apiGraphSchema.parse(graph)
-  expect(current.nodes.element_pump).toEqual({
-    id: 'element_pump',
-    type: 'pump',
-    parentId: null,
-    containedIn: null,
-  })
-  expect(current.familyVersions).toEqual({
-    'duct-fitting': 4,
-    'duct-segment': 3,
-    'duct-terminal': 3,
-    'hvac-equipment': 3,
-    lineset: 2,
-    'liquid-line': 2,
-    'pipe-fitting': 3,
-    'pipe-segment': 3,
-    'pipe-trap': 3,
-    element: 6,
-    shelf: 3,
-    'procedural-item': 2,
-    spawn: 2,
-    robot: 2,
-    item: 3,
-    block: 6,
-    elevator: 2,
-    'box-vent': 4,
-    'eyebrow-vent': 4,
-    'turbine-vent': 4,
-    'ridge-vent': 2,
-    cupola: 5,
-    'solar-panel': 2,
-    chimney: 2,
-    gutter: 5,
-    skylight: 2,
-    'element-type': 3,
-    wall: 12,
-    column: 3,
-    'structural-grid': 2,
-  })
+  // The boundary stores the complete record, exactly as core reads it.
+  expect(current.nodes.element_pump).toEqual(
+    AnyNode.parse({ id: 'element_pump', type: 'pump', parentId: null, containedIn: null }),
+  )
+  expect(current.nodes.element_pump).not.toHaveProperty('bimClass')
+  // Core pins the numbers themselves; here every save must carry its current stamp.
+  const stamp = upgradeFamilies({ nodes: {}, rootNodeIds: [] }).familyVersions
+  expect(Object.keys(stamp ?? {}).length).toBeGreaterThan(0)
+  expect(current.familyVersions).toEqual(stamp)
   expect(current.quarantine).toEqual(held)
   expect(apiGraphSchema.parse(current)).toEqual(current)
 })

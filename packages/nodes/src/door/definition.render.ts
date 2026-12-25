@@ -1,20 +1,29 @@
 import type { DoorNode as DoorNodeType, RoofSegmentNode } from '@pascal-app/core'
-import { doorSlots, doorWallOpening } from '@pascal-app/core'
+import { doorSlots, doorWallOpening, useInteractive } from '@pascal-app/core'
 import { NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
+import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { WallCompilerHooks } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { doorBatchable } from '../shared/node-batch/batchable'
+import { createGeometryWorker } from '../shared/geometry-worker'
 import { computeDoorFloorplanLevelData } from '../shared/opening-documentation'
 import { buildRoofWallOpeningCut } from '../shared/roof-wall-opening-cut'
 import { openingSeenFromOutside } from '../wall/exterior'
+import { readScriptAsset } from '../wall/script-assets'
+import { type ScriptSurface, scriptGeometry } from '../wall/script-geometry'
 import { buildDoorFloorplan } from './floorplan'
 import { doorMechanism } from './mechanism'
+import { buildPlainDoorGeometry, resolveDoorGeometryDependenciesForNodes } from './plain-geometry'
 import { DoorNode } from './schema'
 
-export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & { kind: 'door' } = {
+export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
+  kind: 'door'
+  compiledGeometry: { wall: WallCompilerHooks }
+} = {
   kind: 'door',
   extensions: { 'pascal:viewer': { family: 'openings' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['door'],
   schema: DoorNode,
   frame: openingFrame,
@@ -52,7 +61,7 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & { kin
       'openingKind',
       'doorType',
     ],
-    batchable: doorBatchable,
+
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x'], gridSnap: true },
     duplicable: true,
@@ -80,16 +89,31 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & { kin
     mechanism: doorMechanism,
   },
   rendersChildren: false,
-  renderer: {
-    kind: 'parametric',
-    module: () => import('./renderer'),
+  compiledGeometry: {
+    wall: { readScriptAsset },
+    createWorker: createGeometryWorker,
+    dependencies: (node, ctx) => {
+      const params = resolveDoorGeometryDependenciesForNodes(node, ctx.sceneNodes ?? {})
+      const runtime = useInteractive.getState().doors[node.id]
+      return {
+        workerInputs: { ...params, ...runtime },
+        dependencyIds: [node.parentId].filter(Boolean),
+      } as unknown as JsonValue
+    },
+    build: (input) =>
+      (input.deps as unknown as { workerInputs: { scripts?: ScriptSurface[] } }).workerInputs
+        .scripts
+        ? scriptGeometry(
+            input,
+            (input.deps as unknown as { workerInputs: { scripts: ScriptSurface[] } }).workerInputs
+              .scripts,
+          )
+        : buildPlainDoorGeometry({
+            ...input,
+            deps: (input.deps as { workerInputs: JsonValue }).workerInputs,
+          }),
   },
-  system: {
-    module: () => import('./system'),
-    // Priority 3 mirrors the legacy DoorSystem (after animation at 2,
-    // before wall mitering at 4).
-    priority: 3,
-  },
+  system: { module: () => import('./system'), priority: 2 },
   // Stage C: floor-plan polygon. Needs ctx.parent (the wall) to compute
   // direction + perpendicular for the cutout footprint.
   floorplan: buildDoorFloorplan,

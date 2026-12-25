@@ -4,7 +4,6 @@ import {
   type FloorplanPoint,
   type GeometryContext,
 } from '@pascal-app/core'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { runHangerFloorplan } from '../shared/run-hangers'
 import { pipeContinuationHandlePlan, pipeEndpointPort } from './continuation-handle'
 import { formatPipeGradePercent } from './grade-label'
@@ -37,7 +36,7 @@ export function buildPipeSegmentFloorplan(
     indexMap.push(i)
   }
 
-  const diameterM = node.diameter * INCHES_TO_METERS
+  const diameterM = node.diameter
   const view = ctx.viewState
   const palette = view?.palette
   const showSelectedChrome = (view?.selected || view?.highlighted) ?? false

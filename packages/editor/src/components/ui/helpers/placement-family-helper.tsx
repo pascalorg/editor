@@ -1,15 +1,25 @@
-import {
+import { keyLabel,
   type AnyNode,
   type AnyNodeDefinition,
   placementChoiceIndex,
   type ToolHint,
   usePascalI18n,
 } from '@pascal-app/core'
+import { useSyncExternalStore } from 'react'
 import { toolHintDescriptor } from '../../../i18n/node-messages'
 import type { ContinuationContext } from '../../../lib/continuation'
 import type { HudTitle } from '../../../lib/hud-title'
+import {
+  DRAWING_OUTLINE_EXTENSION_KEY,
+  drawingOutlineTab,
+  drawingOutlineSource,
+  subscribeToDrawingOutline,
+} from '../../../lib/drawing-outline'
+import { turnsByEnds } from '../../../lib/drawing-translation'
+import { ownMoveHandle } from '../../../lib/gizmo-handles'
 import { isFreeRotatable, ownsRotationKey } from '../../../lib/node-rotation'
 import { type SnapContext, snapContextOf } from '../../../lib/snapping-mode'
+import { useMovingNode } from '../../../store/use-interaction-scope'
 import usePlacementPreview from '../../../store/use-placement-preview'
 import { RegisteredToolHelper } from './registered-tool-helper'
 
@@ -34,6 +44,13 @@ export function PlacementFamilyHelper({
   const i18n = usePascalI18n()
   const family = definition.placement!
   const drawing = !moving && (family.family === 'draw-area' || family.family === 'draw-along-path')
+  const outlined = drawing && !!definition.extensions?.[DRAWING_OUTLINE_EXTENSION_KEY]
+  const tab = outlined ? drawingOutlineTab(definition.kind) : 'ray'
+  const readSource = () => (outlined ? drawingOutlineSource(definition.kind) : 'polygon')
+  const source = useSyncExternalStore(subscribeToDrawingOutline, readSource, readSource)
+  const held = useMovingNode()
+  // Held by its ends, it turns about its middle and takes what is joined there along.
+  const byEnds = moving && !!held && turnsByEnds(held)
   const current = (): AnyNode =>
     (usePlacementPreview.getState().node ??
       definition.schema.parse({ ...definition.defaults(), type: definition.kind })) as AnyNode
@@ -51,27 +68,58 @@ export function PlacementFamilyHelper({
   const resolvedContinuationContext =
     continuationContext !== undefined ? continuationContext : moving ? null : 'point'
   const hints: ToolHint[] = [
-    { key: 'Alt', label: i18n._({ id: 'editor.toolHint.freePlace.1s1uusw', message: 'Free place' }) },
+    {
+      key: 'Alt',
+      label:
+        byEnds && ownMoveHandle(held)
+          ? i18n._({
+              id: 'editor.helpers.placementFamily.detach',
+              message: 'Detach and place freely',
+            })
+          : i18n._({ id: 'editor.toolHint.freePlace.1s1uusw', message: 'Free place' }),
+    },
     ...(drawing && family.family === 'draw-along-path' && family.options.vertical
-      ? [{ key: 'V', label: i18n._({ id: 'editor.toolHint.goVertical.1ws7osz', message: 'Go vertical' }) }]
+      ? [{ key: keyLabel('vertical'), label: i18n._({ id: 'editor.toolHint.goVertical.1ws7osz', message: 'Go vertical' }) }]
       : []),
+    // The kind's own hint for what R turns, and the like.
+    ...(outlined ? (definition.toolHints ?? []) : []),
     ...(drawing
       ? [
-          { key: 'Enter', label: i18n._({ id: 'editor.helpers.helperManager.finish', message: 'Finish' }) },
-          {
-            key: 'Backspace',
-            label: i18n._({
-              id: 'editor.helpers.helperManager.removeLastPoint',
-              message: 'Remove last point',
-            }),
-          },
-          {
-            key: 'Tab',
-            label: i18n._({
-              id: 'editor.helpers.placementFamily.nextRay',
-              message: 'Next 15° ray',
-            }),
-          },
+          ...(source === 'polygon'
+            ? [
+                {
+                  key: 'Enter',
+                  label: i18n._({ id: 'editor.helpers.helperManager.finish', message: 'Finish' }),
+                },
+              ]
+            : []),
+          ...(source === 'polygon' || source === 'rectangle'
+            ? [
+                {
+                  key: 'Backspace',
+                  label: i18n._({
+                    id: 'editor.helpers.helperManager.removeLastPoint',
+                    message: 'Remove last point',
+                  }),
+                },
+              ]
+            : []),
+          ...(source === 'polygon' || source === 'line'
+            ? [
+                {
+                  key: 'Tab',
+                  label: tab === 'angle'
+                    ? i18n._({
+                        id: 'editor.helpers.placementFamily.typeAngle',
+                        message: 'Type an angle',
+                      })
+                    : i18n._({
+                        id: 'editor.helpers.placementFamily.nextRay',
+                        message: 'Next 15° ray',
+                      }),
+                },
+              ]
+            : []),
           {
             key: 'Esc',
             label: i18n._({
@@ -82,14 +130,14 @@ export function PlacementFamilyHelper({
         ]
       : [
           {
-            key: 'R',
+            key: keyLabel('turn'),
             label: i18n._({ id: 'editor.toolHint.flipSide.172xku9', message: 'Flip side' }),
             visible: visible(
               () => ownsRotationKey(current()) && definition.keyboardActions?.r?.verb === 'flip',
             ),
           },
           {
-            key: 'R / T',
+            key: keyLabel('turn', 'turnBack'),
             label: i18n._({
               id: 'editor.helpers.placementFamily.openClose',
               message: 'Open / close',
@@ -102,9 +150,9 @@ export function PlacementFamilyHelper({
             ),
           },
           {
-            key: 'R / T',
+            key: keyLabel('turn', 'turnBack'),
             label: i18n._({ id: 'editor.helpers.itemHelper.rotate', message: 'Rotate' }),
-            visible: visible(() => isFreeRotatable(current())),
+            visible: visible(() => byEnds || isFreeRotatable(current())),
           },
           {
             key: 'Esc',

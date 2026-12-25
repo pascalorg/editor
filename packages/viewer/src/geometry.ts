@@ -18,6 +18,7 @@ export {
   CEILING_REGION_MESH,
   type CeilingGeometryDeps,
   ceilingMaterialSlots,
+  collectCeilingHoles,
   flatCeilingGeometry,
   generateCeilingGeometry,
   plainPartToOwnedGeometry,
@@ -68,8 +69,10 @@ export {
   applyWorldPlanarWallUVs,
   generateExtrudedWall,
   mergeWallCutoutBrushes,
+  type ResolvedWallCuts,
   WALL_UV_UNIT_SCALE,
   WALL_UV_Y_AXIS,
+  type WallCutter,
   type WallTerrainBottomSampler,
 } from './systems/wall/wall-geometry'
 export {

@@ -1,17 +1,15 @@
 import {
+  type AnyNode,
   type ParametricDescriptor,
   planStairFlightHeightEdit,
   type StairSegmentNode,
 } from '@pascal-app/core'
 
-import { StairSegmentConstructionField } from '../stair/construction-controls'
+import { segmentInspectorPatch, stairSegmentTarget } from './inspector'
 
 export const stairSegmentParametrics: ParametricDescriptor<StairSegmentNode> = {
+  partOfParent: true,
   groups: [
-    {
-      label: 'Construction',
-      fields: [{ key: 'construction', kind: 'custom', component: StairSegmentConstructionField }],
-    },
     {
       label: 'Type',
       fields: [
@@ -74,30 +72,23 @@ export const stairSegmentParametrics: ParametricDescriptor<StairSegmentNode> = {
         },
       ],
     },
-    {
-      label: 'Position',
-      fields: [
-        { key: 'position', kind: 'vec3' },
-        {
-          key: 'rotation',
-          kind: 'number',
-          label: 'Rotation (rad)',
-          min: -Math.PI,
-          max: Math.PI,
-          step: Math.PI / 36,
-        },
-      ],
-    },
   ],
-  derive: (_next, patch, previous) => {
-    if (!(patch.segmentType && patch.segmentType !== previous?.segmentType)) return {}
-    return patch.segmentType === 'landing'
-      ? { height: 0, length: 1, stepCount: 0, winder: undefined }
-      : { height: 2.5, length: 3, stepCount: 10 }
+  derive: (next, { segmentType }, previous, nodes) => {
+    if (!segmentType || segmentType === previous?.segmentType) return {}
+    const { segmentType: _given, ...rest } =
+      segmentInspectorPatch(next, { segmentType }, (nodes ?? {}) as Record<string, AnyNode>) ?? {}
+    return rest
   },
+  // A height given by hand is the rise its stair now makes; one made a flight takes its stair's.
   reconcile: (previous, next, nodes) =>
-    next.segmentType === 'stair' && next.height !== previous.height
-      ? planStairFlightHeightEdit(next, next.height, nodes).slice(1)
+    next.segmentType === 'stair' &&
+    previous.segmentType === 'stair' &&
+    next.height !== previous.height
+      ? planStairFlightHeightEdit(
+          next,
+          next.height,
+          nodes as Readonly<Record<string, AnyNode>>,
+        ).slice(1)
       : [],
-  customPanel: () => import('./panel'),
+  target: stairSegmentTarget,
 }

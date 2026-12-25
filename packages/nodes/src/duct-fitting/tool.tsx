@@ -4,6 +4,9 @@ import {
   DuctFittingNode,
   emitter,
   type GridEvent,
+  keyTurn,
+  placementEditChanges,
+  TUNING,
   usePascalI18n,
   useScene,
   withPortPlacementLinks,
@@ -40,12 +43,7 @@ import {
   subscribeAccessorySnapping,
 } from '../shared/accessory-snapping'
 import { ConnectionFeedback } from '../shared/connection-feedback'
-import {
-  AXIS_VECTORS,
-  cycleRotationAxis,
-  getRotationAxis,
-  ROTATE_STEP_RAD,
-} from '../shared/fitting-rotation'
+import { AXIS_VECTORS, cycleRotationAxis, getRotationAxis } from '../shared/fitting-rotation'
 import { createFittingSurfaceSupport } from '../shared/fitting-surface-support'
 import { LevelOffsetGroup } from '../shared/level-offset-group'
 import { DUCT_PORT_SYSTEMS } from '../shared/port-systems'
@@ -268,11 +266,14 @@ const DuctFittingTool = () => {
         position: resolved.position,
         rotation: resolved.rotation,
       })
-      useScene.getState().applyNodeChanges(
-        withPortPlacementLinks(useScene.getState().nodes, {
-          create: [{ node: fitting, parentId: activeLevelId }],
-        }),
-      )
+      useScene
+        .getState()
+        .applyNodeChanges(
+          withPortPlacementLinks(
+            useScene.getState().nodes,
+            placementEditChanges({ node: { ...fitting, parentId: activeLevelId } }),
+          ),
+        )
       useViewer.getState().setSelection({ selectedIds: [fitting.id] })
       triggerSFX('sfx:item-place')
     }
@@ -280,15 +281,15 @@ const DuctFittingTool = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return
       const key = e.key
-      if (key === 'r' || key === 'R' || key === 't' || key === 'T') {
+      if (keyTurn(key)) {
         // Capture-phase + stopPropagation so the editor's selection-rotate
         // R handler doesn't also fire while the placement tool owns R.
         e.preventDefault()
         e.stopPropagation()
-        const steps = key === 't' || key === 'T' || e.shiftKey ? -1 : 1
+        const steps = keyTurn(key) === -1 || e.shiftKey ? -1 : 1
         const turn = new Quaternion().setFromAxisAngle(
           AXIS_VECTORS[getRotationAxis()],
-          steps * ROTATE_STEP_RAD,
+          steps * TUNING.turn.key,
         )
         manualQuatRef.current = turn.multiply(manualQuatRef.current)
         triggerSFX('sfx:item-rotate')

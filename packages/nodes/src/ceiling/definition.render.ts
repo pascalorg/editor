@@ -1,14 +1,25 @@
 import {
+  CEILING_SLOT_DEFAULT_COLOR,
   type CeilingNode as CeilingNodeType,
   ceilingSlots,
   resolveCeilingHeight,
+  resolveMaterial,
 } from '@pascal-app/core'
+import type { JsonValue } from '@pascal-app/core/geometry'
 import { ceilingFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import { resolveSurfaceColor, type useViewer } from '@pascal-app/viewer'
+import {
+  collectCeilingHoles,
+  resolveCeilingGeometryDependencies,
+} from '@pascal-app/viewer/geometry'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { createGeometryWorker } from '../shared/geometry-worker'
 import { surfaceBatchable } from '../shared/node-batch/batchable'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
+import { ceilingGeometry } from '../shared/structural-geometry'
 import { buildCeilingFloorplan } from './floorplan'
+import { ceilingColorFromRef, getCeilingMaterials, resolveCeilingFinish } from './materials'
 import { CeilingNode } from './schema'
 
 export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> & {
@@ -19,6 +30,50 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
   schemaVersion: FAMILY_VERSIONS['ceiling'],
   schema: CeilingNode,
   frame: ceilingFrame,
+  compiledGeometry: {
+    ...ceilingGeometry,
+    createWorker: createGeometryWorker,
+    material: (node, slot, ctx) => {
+      const state = ctx.extensions?.['pascal:viewer'] as ReturnType<typeof useViewer.getState>
+      if (slot.slotId === 'ceiling-grid') {
+        const color = state.ceilingGrids?.get(node.id)
+          ? '#ffffff'
+          : state.textures
+            ? (ceilingColorFromRef(node.slots?.surface, ctx.materials) ??
+              ceilingColorFromRef(node.materialPreset, ctx.materials) ??
+              (node.material ? resolveMaterial(node.material).color : CEILING_SLOT_DEFAULT_COLOR))
+            : resolveSurfaceColor('ceiling', state.colorPreset, state.sceneTheme)
+        return getCeilingMaterials(color, state.shading).topMaterial
+      }
+      if (!state.textures || slot.slotId === 'ceiling-cap') return undefined
+      const finish = (value: Parameters<typeof resolveCeilingFinish>[0]) =>
+        resolveCeilingFinish(value, ctx.materials, state.shading)
+      return (
+        finish(slot.materialRef ?? slot.material ?? slot.presetRef) ??
+        finish(node.slots?.surface) ??
+        finish(node.materialPreset) ??
+        finish(node.material) ??
+        getCeilingMaterials(CEILING_SLOT_DEFAULT_COLOR, state.shading).bottomMaterial
+      )
+    },
+    dependencies: (node, ctx) => {
+      const nodes = ctx.sceneNodes ?? {}
+      const deps = resolveCeilingGeometryDependencies(node, nodes, collectCeilingHoles(node, nodes))
+      const state = ctx.extensions?.['pascal:viewer'] as
+        | ReturnType<typeof useViewer.getState>
+        | undefined
+      deps.grid = state?.ceilingGrids?.has(node.id)
+      if (state?.showCeilingTops)
+        deps.capColor =
+          ceilingColorFromRef(node.slots?.surface, ctx.materials) ??
+          ceilingColorFromRef(node.materialPreset, ctx.materials) ??
+          (node.material ? resolveMaterial(node.material).color : CEILING_SLOT_DEFAULT_COLOR)
+      return {
+        workerInputs: deps,
+        dependencyIds: [...node.children, ...(node.zoneId ? [node.zoneId] : [])],
+      } as unknown as JsonValue
+    },
+  },
   category: 'structure',
   surfaceRole: 'ceiling',
   // Height-less on purpose: a new ceiling follows the level top until the
@@ -46,6 +101,8 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
         height: (n, { nodes }) => resolveCeilingHeight(n as CeilingNodeType, nodes),
       },
     },
+    paintedRegions: (node, side) =>
+      side === 'ceiling' ? ((node as CeilingNodeType).regions ?? []) : null,
     duplicable: true,
     deletable: true,
     // Unified slot model: one paintable underside surface with a declared

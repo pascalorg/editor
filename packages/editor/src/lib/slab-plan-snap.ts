@@ -1,5 +1,10 @@
-import { type AnyNode, snapSlabEdgeToWallBand, useScene, type WallNode } from '@pascal-app/core'
-import { WALL_CONNECT_SNAP_RADIUS } from '../components/tools/wall/wall-drafting'
+import {
+  type AnyNode,
+  snapSlabEdgeToWallBand,
+  TUNING,
+  useScene,
+  type WallNode,
+} from '@pascal-app/core'
 import useAlignmentGuides from '../store/use-alignment-guides'
 import { isMagneticSnapActive } from '../store/use-editor'
 import useWallSnapIndicator from '../store/use-wall-snap-indicator'
@@ -7,14 +12,12 @@ import {
   clearSurfacePlanSnapFeedback,
   getLevelWalls,
   resolveSurfacePlanPointSnap,
-  SURFACE_ALIGNMENT_THRESHOLD_M,
   type SurfacePlanSnapInput,
   type SurfacePlanSnapResult,
 } from './surface-plan-snap'
 
 const SLAB_SNAP_MOVING_ID = '__slab_snap__'
 
-export const SLAB_ALIGNMENT_THRESHOLD_M = SURFACE_ALIGNMENT_THRESHOLD_M
 export type SlabPlanSnapInput = SurfacePlanSnapInput
 export type SlabPlanSnapResult = SurfacePlanSnapResult
 
@@ -73,7 +76,7 @@ export function resolveSlabEdgeBandSnap(
     input.edge[0],
     input.edge[1],
     walls,
-    magnetic ? undefined : { maxLateral: WALL_CONNECT_SNAP_RADIUS },
+    magnetic ? undefined : { maxLateral: TUNING.wall.touch },
   )
   if (!snap) {
     useWallSnapIndicator.getState().clear()

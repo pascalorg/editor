@@ -51,7 +51,7 @@ import { syncPlacementGridSurface } from '../../../editor/src/lib/placement-grid
 import {
   installMountedScene,
   LevelScene,
-  mount,
+  mountCompiled as mount,
   RegisteredSystems,
   SceneSystems,
   settle,

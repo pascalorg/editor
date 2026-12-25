@@ -315,9 +315,9 @@ export type ElevationData = {
 
 export type ContourLines = {
   datum: string
-  intervalFt: number
+  interval: number
   source?: string
-  lines: { elevationFt: number; points: [number, number][] }[]
+  lines: { elevation: number; points: [number, number][] }[]
 }
 
 /**
@@ -355,14 +355,15 @@ export function contourLinesFromDossier(dossier: Dossier, origin: LngLat): Conto
         if (last && Math.hypot(last[0] - p[0], last[1] - p[1]) < 0.3) continue
         pts.push([Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000])
       }
-      if (pts.length >= 2) lines.push({ elevationFt: ft, points: pts })
+      if (pts.length >= 2) lines.push({ elevation: ft * 0.3048, points: pts })
     }
   }
   if (lines.length === 0) return null
   const section = dossier.layers?.elevation
   return {
     datum: terrain.datum ?? 'NAVD88',
-    intervalFt: typeof terrain.contour_interval_ft === 'number' ? terrain.contour_interval_ft : 1,
+    interval:
+      (typeof terrain.contour_interval_ft === 'number' ? terrain.contour_interval_ft : 1) * 0.3048,
     source: `USGS 3DEP (~${terrain.source_resolution_m ?? 10} m) via Pascal Map${section?.source?.vintage ? ` (${section.source.vintage})` : ''}`,
     lines,
   }

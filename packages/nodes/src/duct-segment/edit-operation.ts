@@ -12,11 +12,11 @@ import { queryNodes } from '@pascal-app/core/runtime'
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Vector3 } from 'three'
 import { fittingLegLength, getDuctFittingPorts } from '../duct-fitting/ports'
-import { type DuctProfile, planElbowAtPort, profileDiameterIn } from '../shared/auto-fitting'
+import { type DuctProfile, planElbowAtPort, profileDiameterM } from '../shared/auto-fitting'
 import { autoOffsetInvalidationUpdates } from '../shared/auto-offset-tag'
 import { transferRunEndCapOwnership } from '../shared/automatic-run-end-cap'
 import { ductProfilesMatch, planDuctAdapter } from '../shared/duct-adapter'
-import { linkedScenePorts } from '../shared/linked-port'
+import { isPortKind, linkedScenePorts } from '../shared/linked-port'
 import { rectSectionAxes, rollToContinueAcrossElbow } from './profile'
 
 type Point = [number, number, number]
@@ -35,14 +35,14 @@ export type DuctEditInput = {
 }
 
 function portsOf(node: AnyNode): ScenePort[] {
-  const definition = nodeRegistry.get(node.type)
+  const definition = nodeRegistry.forNode(node)
   if (!definition?.ports) return []
   return definition.ports(node).map((port) => ({ ...port, nodeId: node.id }))
 }
 const distance = (a: readonly number[], b: readonly number[]) =>
   Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!)
 function profileOf(node: AnyNode, port: ScenePort): DuctProfile {
-  if (node.type === 'duct-segment') return node
+  if (isPortKind(node, 'duct-segment')) return node
   return {
     shape: port.shape ?? 'round',
     diameter: port.diameter,
@@ -53,7 +53,7 @@ function profileOf(node: AnyNode, port: ScenePort): DuctProfile {
 function validPaths(before: SceneNodes, changes: SceneChanges) {
   for (const entry of changes.update ?? []) {
     const old = before[entry.id]
-    if (old?.type !== 'duct-segment' || !('path' in entry.data) || !entry.data.path) continue
+    if (!isPortKind(old, 'duct-segment') || !('path' in entry.data) || !entry.data.path) continue
     const path = entry.data.path as Point[]
     for (let i = 1; i < path.length; i++) {
       const original = new Vector3(...old.path[i]!).sub(new Vector3(...old.path[i - 1]!))
@@ -69,10 +69,10 @@ function validPaths(before: SceneNodes, changes: SceneChanges) {
 
 /** One plan is used by the inspector and agent hosts; neither writes a partial network. */
 export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
-  const mates = (port: ScenePort, _ports: ScenePort[]) =>
+  const mates = (port: ScenePort) =>
     before[port.nodeId] ? linkedScenePorts(before[port.nodeId]!, port.id, before) : []
   const duct = before[input.nodeId]
-  if (duct?.type !== 'duct-segment') return refuse('duct_not_found', 'Select a duct run.')
+  if (!isPortKind(duct, 'duct-segment')) return refuse('duct_not_found', 'Select a duct run.')
   if (!nodeRegistry.get('duct-segment')?.ports)
     return refuse('node_capability_unavailable', 'Register duct node definitions before editing.')
   const changes: SceneChanges = { create: [], update: [] }
@@ -96,7 +96,7 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
     const end = new Vector3(...duct.path[1]!)
     const axis = end.clone().sub(start).normalize()
     const length = start.distanceTo(end)
-    const leg = fittingLegLength(profileDiameterIn(duct))
+    const leg = fittingLegLength(profileDiameterM(duct))
     if (
       from < leg + 0.08 ||
       to > length - leg - 0.08 ||
@@ -122,7 +122,7 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
           nodeId: duct.id,
           position: corner.toArray(),
           direction: incoming[i]!.toArray(),
-          diameter: profileDiameterIn(duct),
+          diameter: profileDiameterM(duct),
           system: duct.system,
         },
         outgoing[i]!.toArray(),
@@ -188,12 +188,12 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
     const target = targetResult.data
     if (ductProfilesMatch(duct, target))
       return { result: { message: 'The duct already has this profile.', affected: [] }, changes }
-    const ports = queryNodes(before, { parentId: duct.parentId }).flatMap(portsOf)
+    const ports = portsOf(duct)
     const selected = new Set<string>([duct.id])
-    for (const port of ports.filter((p) => p.nodeId === duct.id)) {
-      for (const mate of mates(port, ports)) {
+    for (const port of ports) {
+      for (const mate of mates(port)) {
         const owner = before[mate.nodeId]
-        if (owner?.type === 'duct-fitting' && owner.fittingType === 'end-cap')
+        if (isPortKind(owner, 'duct-fitting') && owner.fittingType === 'end-cap')
           selected.add(owner.id)
       }
     }
@@ -201,18 +201,16 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
     if (input.scope === 'branch') {
       while (queue.length) {
         const current = queue.shift()!
-        for (const port of ports.filter((p) => p.nodeId === current.id)) {
-          for (const mate of mates(port, ports)) {
+        for (const port of portsOf(current)) {
+          for (const mate of mates(port)) {
             const owner = before[mate.nodeId]!
             const traversable =
-              owner.type === 'duct-segment' ||
-              (owner.type === 'duct-fitting' &&
+              isPortKind(owner, 'duct-segment') ||
+              (isPortKind(owner, 'duct-fitting') &&
                 ['elbow', 'coupling', 'damper', 'end-cap'].includes(owner.fittingType) &&
-                ports
-                  .filter((p) => p.nodeId === owner.id)
-                  .every((p) =>
-                    mates(p, ports).every((m) => before[m.nodeId]?.type === 'duct-segment'),
-                  ))
+                portsOf(owner).every((p) =>
+                  mates(p).every((m) => isPortKind(before[m.nodeId], 'duct-segment')),
+                ))
             if (
               !selected.has(owner.id) &&
               traversable &&
@@ -227,15 +225,13 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
       }
     }
     const alignment = input.alignment ?? 'center'
-    const connected = ports.some(
-      (port) =>
-        port.nodeId === duct.id &&
-        mates(port, ports).some(
-          (mate) =>
-            !selected.has(mate.nodeId) ||
-            before[mate.nodeId]?.type !== 'duct-fitting' ||
-            (before[mate.nodeId] as DuctFittingNode).fittingType !== 'end-cap',
-        ),
+    const connected = ports.some((port) =>
+      mates(port).some(
+        (mate) =>
+          !selected.has(mate.nodeId) ||
+          !isPortKind(before[mate.nodeId], 'duct-fitting') ||
+          (before[mate.nodeId] as DuctFittingNode).fittingType !== 'end-cap',
+      ),
     )
     if (alignment !== 'center' && (connected || duct.path.length !== 2))
       return refuse(
@@ -245,7 +241,7 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
     const updated = new Map<string, AnyNode>()
     for (const id of selected) {
       const node = before[id]!
-      if (node.type === 'duct-segment') {
+      if (isPortKind(node, 'duct-segment')) {
         let path = node.path.map((p) => [...p] as Point)
         if (alignment !== 'center') {
           const axes = rectSectionAxes(
@@ -259,7 +255,7 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
           const sign = alignment === 'top' || alignment === 'right' ? 1 : -1
           const delta = (side ? axes.width : axes.height)
             .clone()
-            .multiplyScalar((sign * (dimension(node) - dimension(target)) * 0.0254) / 2)
+            .multiplyScalar((sign * (dimension(node) - dimension(target))) / 2)
           path = path.map((p) => new Vector3(...p).add(delta).toArray())
         }
         updated.set(id, {
@@ -274,14 +270,14 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
               ? 'sheet-metal'
               : node.ductMaterial,
         })
-      } else if (node.type === 'duct-fitting') {
+      } else if (isPortKind(node, 'duct-fitting')) {
         updated.set(
           id,
           DuctFittingNode.parse({
             ...node,
             shape: target.shape,
-            diameter: profileDiameterIn(target),
-            diameter2: profileDiameterIn(target),
+            diameter: profileDiameterM(target),
+            diameter2: profileDiameterM(target),
             width: target.width,
             height: target.height,
           }),
@@ -293,15 +289,15 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
       const delta = new Vector3(...resized.path[0]!).sub(new Vector3(...duct.path[0]!))
       for (const id of selected) {
         const cap = updated.get(id)
-        if (cap?.type === 'duct-fitting' && cap.fittingType === 'end-cap')
+        if (isPortKind(cap, 'duct-fitting') && cap.fittingType === 'end-cap')
           cap.position = new Vector3(...cap.position).add(delta).toArray()
       }
     }
     for (const id of selected) {
       const node = updated.get(id)!
-      if (node.type !== 'duct-segment') continue
-      for (const port of ports.filter((p) => p.nodeId === id)) {
-        const matches = mates(port, ports)
+      if (!isPortKind(node, 'duct-segment')) continue
+      for (const port of portsOf(before[id]!)) {
+        const matches = mates(port)
         if (matches.length > 1)
           return refuse(
             'duct_connection_ambiguous',
@@ -313,7 +309,7 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
         let point: Point = [...port.position]
         if (selected.has(owner.id)) {
           const changed = updated.get(owner.id)!
-          if (changed.type === 'duct-fitting')
+          if (isPortKind(changed, 'duct-fitting'))
             point = [...getDuctFittingPorts(changed).find((p) => p.id === mate.id)!.position]
         } else {
           const adapter = planDuctAdapter(mate, profileOf(owner, mate), target)

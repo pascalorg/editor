@@ -1,3 +1,4 @@
+import { isNativeDoor } from '../schema/element-base-kinds'
 import type { AnyNodeId } from '../schema/types'
 import { type DoorInteractiveState, useInteractive } from '../store/use-interactive'
 import useScene from '../store/use-scene'
@@ -46,7 +47,7 @@ function startDoorOpenAnimation(
 
 export function toggleDoorOpenState(doorId: AnyNodeId, options?: DoorOpenAnimationOptions) {
   const node = useScene.getState().nodes[doorId]
-  if (node?.type !== 'door' || node.openingKind === 'opening') return
+  if (!isNativeDoor(node) || node.openingKind === 'opening') return
 
   if (isOperationDoorType(node.doorType)) {
     const currentOpenAmount = getDisplayedDoorValue(doorId, 'operationState', node.operationState)
@@ -72,7 +73,7 @@ export function toggleDoorOpenState(doorId: AnyNodeId, options?: DoorOpenAnimati
 
 export function closeDoorOpenState(doorId: AnyNodeId, options?: DoorOpenAnimationOptions) {
   const node = useScene.getState().nodes[doorId]
-  if (node?.type !== 'door' || node.openingKind === 'opening') return
+  if (!isNativeDoor(node) || node.openingKind === 'opening') return
 
   if (isOperationDoorType(node.doorType)) {
     const currentOpenAmount = getDisplayedDoorValue(doorId, 'operationState', node.operationState)
@@ -86,7 +87,7 @@ export function closeDoorOpenState(doorId: AnyNodeId, options?: DoorOpenAnimatio
 
 export function openDoorOpenState(doorId: AnyNodeId, options?: DoorOpenAnimationOptions) {
   const node = useScene.getState().nodes[doorId]
-  if (node?.type !== 'door' || node.openingKind === 'opening') return
+  if (!isNativeDoor(node) || node.openingKind === 'opening') return
 
   if (isOperationDoorType(node.doorType)) {
     const currentOpenAmount = getDisplayedDoorValue(doorId, 'operationState', node.operationState)

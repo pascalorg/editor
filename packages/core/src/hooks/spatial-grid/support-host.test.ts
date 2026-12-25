@@ -5,7 +5,7 @@ import { applyHeightPatch, createTerrainField, flattenPatch } from '../../lib/te
 import { nodeRegistry, registerNode } from '../../registry'
 import type { AnyNodeDefinition } from '../../registry/types'
 import type { AnyNode, AnyNodeId, SlabNode } from '../../schema'
-import { WallNode } from '../../schema'
+import { StairNode, WallNode } from '../../schema'
 import useScene, { clearSceneHistory } from '../../store/use-scene'
 import { resolveWallEffectiveHeight, resolveWallTop } from '../../systems/wall/wall-top'
 import { GROUND_SUPPORT_ID, getFloorPlacedElevation } from './floor-placed-elevation'
@@ -98,6 +98,9 @@ function makeSlab(
   return {
     id,
     type: 'slab',
+    shapeSource: { kind: 'native', recipeId: 'slab' },
+    params: {},
+    containedIn: LEVEL_ID,
     object: 'node',
     parentId: LEVEL_ID,
     visible: true,
@@ -780,7 +783,7 @@ describe('deleteNodesAction strips supportSlabId references', () => {
   })
 
   test('deleting the destination deck strips deckSlabId from stairs; undo restores it', () => {
-    const stair = {
+    const stair = StairNode.parse({
       id: 'stair_test',
       type: 'stair',
       object: 'node',
@@ -791,7 +794,7 @@ describe('deleteNodesAction strips supportSlabId references', () => {
       position: [0, 0, 0],
       rotation: 0,
       deckSlabId: 'slab_low',
-    } as unknown as AnyNode
+    })
 
     useScene.setState({
       nodes: {
@@ -822,7 +825,7 @@ describe('deleteNodesAction strips supportSlabId references', () => {
   })
 
   test('deleting a slab that is not the destination deck leaves deckSlabId alone', () => {
-    const stair = {
+    const stair = StairNode.parse({
       id: 'stair_test',
       type: 'stair',
       object: 'node',
@@ -833,7 +836,7 @@ describe('deleteNodesAction strips supportSlabId references', () => {
       position: [0, 0, 0],
       rotation: 0,
       deckSlabId: 'slab_low',
-    } as unknown as AnyNode
+    })
 
     useScene.setState({
       nodes: { ...useScene.getState().nodes, stair_test: stair } as never,

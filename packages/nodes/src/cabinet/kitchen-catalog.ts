@@ -94,6 +94,25 @@ export function kitchenPresetForPlacedModule(
   return kitchenPresetForModule(node, parent?.type === 'cabinet' ? parent : undefined)
 }
 
+/** What a module is called: the kitchen item it is, or the filler it stands in for. */
+export const CABINET_CLASS_LABELS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    Object.entries(KITCHEN_ITEM_LABELS).map(([id, { message }]) => [id, message!]),
+  ),
+  'corner-filler': 'Corner filler',
+  'wall-filler': 'Wall filler',
+}
+
+export function cabinetClassOf(
+  node: CabinetModuleNode,
+  get: (id: AnyNodeId) => AnyNode | undefined,
+): string {
+  if (node.moduleKind !== 'standard') return node.moduleKind
+  const parent = node.parentId ? get(node.parentId as AnyNodeId) : undefined
+  if (parent?.type === 'cabinet-module') return 'wall-cabinet'
+  return kitchenPresetForModule(node, parent?.type === 'cabinet' ? parent : undefined)
+}
+
 /**
  * The kitchen's placed modules a query names; fillers are part of their run,
  * not items. `labelFor` gives the name the UI shows for a preset, when it is

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { nodeRegistry, registerNode } from '../registry/registry'
 import type { AnyNodeDefinition, Capabilities, SceneApi } from '../registry/types'
+import { elementBaseKind } from '../schema/element-base-kinds'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import {
   canAttach,
@@ -32,7 +33,8 @@ function makeDef(
 ): AnyNodeDefinition {
   return {
     kind,
-    schemaVersion: 1,
+    schemaVersion: elementBaseKind(kind)?.version ?? 1,
+    ...(elementBaseKind(kind) ? { elementBase: true as const } : {}),
     schema: z.object({ type: z.literal(kind) }) as any,
     category: 'utility',
     defaults: () => ({}) as any,

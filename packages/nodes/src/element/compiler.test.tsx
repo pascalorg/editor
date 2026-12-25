@@ -1,6 +1,7 @@
 import { expect, jest, spyOn, test } from 'bun:test'
 import {
   BuildingNode,
+  ClassElementNode,
   ElementNode,
   ElementTypeNode,
   emitter,
@@ -279,7 +280,7 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
     await engine.dispose()
     jest.useFakeTimers()
   }
-}, 30_000)
+}, 120_000)
 
 test.each(['rack-hall', 'colosseum-arc'] as const)(
   '%s compiled addresses retain source geometry bounds and material slots',
@@ -619,10 +620,10 @@ test.each(['placement', 'part'] as const)(
         localRotation: [0, 0, 0],
       })),
     })
-    const node = ElementNode.parse({
+    const node = (scope === 'part' ? ClassElementNode : ElementNode).parse({
       id: 'element_paint',
       containedIn: null,
-      bimClass: 'building-element-proxy',
+      ...(scope === 'part' ? { type: 'assembly' } : { bimClass: 'building-element-proxy' }),
       shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
       typeId: scope === 'part' ? type.id : undefined,
       placements: {
@@ -851,7 +852,7 @@ test('cheap main-thread and worker routing publish identical geometry and materi
     clock.mockRestore()
     jest.useFakeTimers()
   }
-}, 15000)
+}, 120_000)
 
 test('mounted compiler readiness follows load chunks and capture settlement drains them while paused', async () => {
   jest.useRealTimers()

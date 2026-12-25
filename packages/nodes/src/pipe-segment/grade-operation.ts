@@ -9,6 +9,7 @@ import {
 import type { AgentOperation } from '@pascal-app/core/agent-operations'
 import { refuse } from '@pascal-app/core/agent-tools'
 import { planRunEndCapFollowUpdates } from '../shared/automatic-run-end-cap'
+import { isPortKind } from '../shared/linked-port'
 import { applyPipeGrade, pipeGradesMatch, preservePipeGrades } from './slope'
 
 type Point = [number, number, number]
@@ -34,7 +35,7 @@ export function pipeUpdatesPreserveGrades(
     const node = nodes[update.id]
     return (
       update.id === exceptId ||
-      node?.type !== 'pipe-segment' ||
+      !isPortKind(node, 'pipe-segment') ||
       !('path' in update.data) ||
       !update.data.path ||
       pipeGradesMatch(node.path, update.data.path as Point[])
@@ -44,7 +45,7 @@ export function pipeUpdatesPreserveGrades(
 
 export const editPipeGrade: AgentOperation<PipeGradeInput> = (nodes, input) => {
   const pipe = nodes[input.nodeId]
-  if (pipe?.type !== 'pipe-segment') return refuse('pipe_not_found', 'Select a pipe run.')
+  if (!isPortKind(pipe, 'pipe-segment')) return refuse('pipe_not_found', 'Select a pipe run.')
   if (!nodeRegistry.get('pipe-segment')?.ports)
     return refuse('node_capability_unavailable', 'Register pipe node definitions before editing.')
   let path: Point[] = pipe.path.map((p) => [...p])
@@ -100,7 +101,7 @@ export const editPipeGrade: AgentOperation<PipeGradeInput> = (nodes, input) => {
     if (
       !mates.some((mate) => {
         const owner = nodes[mate.nodeId]
-        return owner?.type !== 'pipe-fitting' || owner.fittingType !== 'end-cap'
+        return !isPortKind(owner, 'pipe-fitting') || owner.fittingType !== 'end-cap'
       })
     )
       continue
@@ -146,8 +147,8 @@ export const editPipeGrade: AgentOperation<PipeGradeInput> = (nodes, input) => {
       return (
         owner &&
         owner.id !== pipe.id &&
-        owner.type !== 'pipe-segment' &&
-        owner.type !== 'pipe-fitting'
+        !isPortKind(owner, 'pipe-segment') &&
+        !isPortKind(owner, 'pipe-fitting')
       )
     })
   )

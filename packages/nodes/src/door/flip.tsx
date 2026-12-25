@@ -1,4 +1,11 @@
-import { type AnyNodeId, type DoorNode, doorPositionForFacing, useScene } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  type DoorNode,
+  doorPositionForFacing,
+  isNativeDoor,
+  isNativeWall,
+  useScene,
+} from '@pascal-app/core'
 import { doorStandsUnderWallTop } from '@pascal-app/core/building'
 
 /**
@@ -9,7 +16,7 @@ import { doorStandsUnderWallTop } from '@pascal-app/core/building'
 export function flipDoor(nodeId: AnyNodeId) {
   const scene = useScene.getState()
   const door = scene.nodes[nodeId]
-  if (door?.type !== 'door') return
+  if (!isNativeDoor(door)) return
   const rotation: [number, number, number] = [
     door.rotation[0],
     door.rotation[1] + Math.PI,
@@ -22,7 +29,7 @@ export function flipDoor(nodeId: AnyNodeId) {
   }
   const wall = door.parentId ? scene.nodes[door.parentId as AnyNodeId] : undefined
   if (
-    wall?.type === 'wall' &&
+    isNativeWall(wall) &&
     doorStandsUnderWallTop(wall, door, scene.nodes) &&
     !doorStandsUnderWallTop(wall, { ...door, ...patch } as DoorNode, scene.nodes)
   )

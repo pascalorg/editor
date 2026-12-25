@@ -1,7 +1,8 @@
 import type { BuiltInKind } from '../ingress/family-versions'
 import { nodeRegistry } from '../registry/registry'
 import type { FrameContext } from '../registry/types'
-import { isElementNode } from '../schema/element-classes'
+import { elementBaseKind } from '../schema/element-base-kinds'
+import { isGeneralElement } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 import {
   ceilingFrame,
@@ -40,7 +41,7 @@ const BUILTIN_FRAMES: {
   'construction-dimension': storedPlacementFrame,
   block: storedPlacementFrame,
   'structural-grid': storedPlacementFrame,
-  wall: wallFrame,
+  wall: (node, ctx) => (isGeneralElement(node) ? elementFrame(node, ctx) : wallFrame(node, ctx)),
   separator: storedPlacementFrame,
   'floor-opening': storedPlacementFrame,
   fence: storedPlacementFrame,
@@ -68,15 +69,14 @@ const BUILTIN_FRAMES: {
   guide: storedPlacementFrame,
   measurement: storedPlacementFrame,
   spawn: storedPlacementFrame,
-  window: openingFrame,
-  door: openingFrame,
-  'box-vent': storedPlacementFrame,
-  'ridge-vent': storedPlacementFrame,
-  'turbine-vent': storedPlacementFrame,
+  window: (node, ctx) =>
+    isGeneralElement(node) ? elementFrame(node, ctx) : openingFrame(node, ctx),
+  door: (node, ctx) => (isGeneralElement(node) ? elementFrame(node, ctx) : openingFrame(node, ctx)),
+  'roof-vent': storedPlacementFrame,
   cupola: storedPlacementFrame,
-  'eyebrow-vent': storedPlacementFrame,
   gutter: storedPlacementFrame,
-  chimney: chimneyFrame,
+  chimney: (node, ctx) =>
+    isGeneralElement(node) ? elementFrame(node, ctx) : chimneyFrame(node, ctx),
   'solar-panel': roofSurfaceFrame,
   skylight: roofSurfaceFrame,
   dormer: storedPlacementFrame,
@@ -106,16 +106,21 @@ function own(nodes: QueryNodes, id: string): AnyNode | undefined {
 }
 
 /** The registered definition's frame, else core's for its kind, else the stored placement. */
-function frameOf(node: AnyNode, ctx: FrameContext, builtinOnly = false): Frame | null {
+export function nodeParentFrame(
+  node: AnyNode,
+  ctx: FrameContext,
+  builtinOnly = ctx.builtinOnly,
+): Frame | null {
   if (builtinOnly) {
-    if (isElementNode(node)) return elementFrame(node, ctx)
+    if (isGeneralElement(node)) return elementFrame(node, ctx)
     return (
       (BUILTIN_FRAMES[node.type as BuiltInKind] as NodeFrame | undefined) ?? storedPlacementFrame
     )(node, ctx)
   }
-  if (isElementNode(node)) return (nodeRegistry.get(node.type)?.frame ?? elementFrame)(node, ctx)
+  if (isGeneralElement(node) && elementBaseKind(node.type)) return elementFrame(node, ctx)
+  if (isGeneralElement(node)) return (nodeRegistry.forNode(node)?.frame ?? elementFrame)(node, ctx)
   const frameFor =
-    nodeRegistry.get(node.type)?.frame ??
+    nodeRegistry.forNode(node)?.frame ??
     (Object.hasOwn(BUILTIN_FRAMES, node.type)
       ? (BUILTIN_FRAMES[node.type as BuiltInKind] as NodeFrame)
       : storedPlacementFrame)
@@ -152,7 +157,7 @@ function place(
   if (!node) throw new Error(`Missing node ${id}`)
   if (levelLocal && node.type === 'level') return { pose: IDENTITY_FRAME, host: IDENTITY_FRAME }
   seen.add(id)
-  const pose = frameOf(node, frameContext(node.parentId, nodes, builtinOnly), builtinOnly)
+  const pose = nodeParentFrame(node, frameContext(node.parentId, nodes, builtinOnly), builtinOnly)
   if (!node.parentId || (levelLocal && LEVEL_PLACED.has(node.type))) {
     return { pose, host: pose ?? IDENTITY_FRAME }
   }

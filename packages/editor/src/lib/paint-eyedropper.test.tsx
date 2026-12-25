@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import {
   type AnyNode,
+  elementBaseKind,
   nodeRegistry,
   registerNode,
   SlabNode,
@@ -46,7 +47,8 @@ for (const activation of ['icon', 'Alt'] as const) {
       for (const kind of ['wall', 'slab']) {
         registerNode({
           kind,
-          schemaVersion: 1,
+          elementBase: elementBaseKind(kind) ? true : undefined,
+          schemaVersion: elementBaseKind(kind)?.version ?? 1,
           schema: z.object({ type: z.literal(kind) }) as never,
           category: 'structure',
           defaults: () => ({}),

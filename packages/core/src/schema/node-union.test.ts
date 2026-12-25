@@ -77,7 +77,14 @@ describe('AnyNode', () => {
   })
 
   test('reports member issues at the member path', () => {
-    const result = AnyNode.safeParse({ id: 'wall_1', type: 'wall', start: 'nope', end: [4, 0] })
+    const result = AnyNode.safeParse({
+      id: 'wall_1',
+      type: 'wall',
+      shapeSource: { kind: 'native', recipeId: 'wall' },
+      containedIn: null,
+      start: 'nope',
+      end: [4, 0],
+    })
     expect(result.success).toBe(false)
     expect(result.error?.issues).toEqual([
       expect.objectContaining({ code: 'invalid_type', expected: 'tuple', path: ['start'] }),

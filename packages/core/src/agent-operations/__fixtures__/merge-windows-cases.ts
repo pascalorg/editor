@@ -1,3 +1,4 @@
+import {deriveWallLinks} from '../../systems/wall/wall-joins'
 import { BuildingNode, LevelNode, WallNode, WindowNode } from '../../schema'
 import type { AgentToolCase, SceneGraph } from './cases'
 
@@ -27,6 +28,7 @@ const window = ({ id, wall, x, width, sill, height, extra }: WindowSpec) =>
   WindowNode.parse({
     id,
     parentId: wall,
+    containedIn: "level_m",
     wallId: wall,
     position: [x, sill + height / 2, 0],
     width,
@@ -47,6 +49,8 @@ function scene(walls: WallSpec[], windows: WindowSpec[]): SceneGraph {
       children: windows.filter((w) => w.wall === spec.id).map((w) => w.id),
     }),
   )
+  const links=deriveWallLinks(nodeWalls)
+  for(const w of nodeWalls)w.links=links.get(w.id)!
   const level = LevelNode.parse({
     id: 'level_m',
     parentId: 'building_m',

@@ -1,4 +1,3 @@
-import { evaluateSurface } from '../intent/surfaces'
 import { frame } from '../procedural-items/spatial'
 import type { SurfaceHost } from '../registry/surface-host'
 import type { AnyNode } from '../schema/types'
@@ -10,7 +9,7 @@ export const itemSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'item' }>> = 
   evaluate: (node, feature, u, v, get) => {
     return frame([u, node.asset.surface!.height * node.scale[1], v])
   },
-  boundary: (node, feature, get) => {
+  boundary: (node, feature, get, evaluateSurface) => {
     if (!node.asset.surface) return []
     const [width, , depth] = node.asset.dimensions.map((n, i) => n * node.scale[i]!)
     return [

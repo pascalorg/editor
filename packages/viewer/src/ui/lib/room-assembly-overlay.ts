@@ -7,6 +7,8 @@ import {
   getWallCurveFrameAt,
   getWallFaceOffsets,
   getWallTop,
+  isNativeSlab,
+  isNativeWall,
   resolveCeilingHeight,
   roomDrawnFloor,
   type WallNode,
@@ -65,17 +67,17 @@ export function resolveRoomAssemblyHeights(
       level?.type === 'level'
         ? level.children
             .map((id) => nodes[id])
-            .find((node) => node?.type === 'slab' && node.zoneIds?.includes(room.zoneId))
+            .find((node) => isNativeSlab(node) && node.zoneIds?.includes(room.zoneId))
         : undefined
     const drawn = plate ? null : roomDrawnFloor(nodes, room.zoneId)
     const linked =
       plate ?? (drawn ? nodes[drawn.slabId] : room.slabId ? nodes[room.slabId] : undefined)
-    floorY = (linked?.type === 'slab' ? linked.elevation : zone.floor?.elevation) ?? 0
+    floorY = (isNativeSlab(linked) ? linked.elevation : zone.floor?.elevation) ?? 0
   }
   const wallTops = new Map<string, number>()
   for (const id of room.boundaryWallIds) {
     const wall = nodes[id]
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     const base = getWallBaseElevationForNodes(wall, sceneNodes)
     wallTops.set(id, getWallTop(wall, levelId, sceneNodes, base, 0.5))
   }

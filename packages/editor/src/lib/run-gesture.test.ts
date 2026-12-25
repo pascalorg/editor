@@ -119,3 +119,23 @@ test('an unrelated edit while previewing retains its own undo step', () => {
   useScene.temporal.getState().undo()
   expect(useScene.document.get(column.id)).toMatchObject({ height: 3, name: 'Concurrent edit' })
 })
+
+test('what comes back to where it was takes no undo step', () => {
+  const before = useScene.document.get(column.id)
+  const write = (data: Partial<ColumnNode>, removeFields?: string[]) =>
+    runGesture<void>(
+      {
+        begin: () => {},
+        preview: () => ({}),
+        commit: (tx) => tx.updateNode(column.id, data, removeFields),
+        cancel: () => {},
+      },
+      { kind: 'extent' },
+    ).commit()
+  write({ height: 0.1 + 2.9 + 1e-13, position: [1e-16, 0, 0] })
+  expect(useScene.document.get(column.id)).toBe(before)
+  expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  write({ height: 3, position: [0.001, 0, 0] })
+  expect(useScene.document.get(column.id)).toMatchObject({ height: 3, position: [0.001, 0, 0] })
+  expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+})

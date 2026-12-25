@@ -1,3 +1,4 @@
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import {
   type AnyNode,
   BuildingNode,
@@ -72,6 +73,7 @@ export function room(levelId: string, tag: string): AnyNode[] {
   )
   const door = DoorNode.parse({
     id: `door_${tag}`,
+    containedIn: levelId,
     parentId: wall!.id,
     wallId: wall!.id,
     position: [2, 1.05, 0],
@@ -106,7 +108,7 @@ const STAIR_HOLE: [number, number][] = [
 
 export const stairOn = (levelId: string, extra: Record<string, unknown> = {}) => {
   const flight = StairSegmentNode.parse({
-    id: `sseg_${levelId}`,
+    id: `sseg_${levelId}`,containedIn:levelId,
     parentId: `stair_${levelId}`,
     width: 1,
     length: 2,
@@ -500,6 +502,8 @@ export const VERIFY_SCENE_CASES: AgentToolCase[] = [
         WindowNode.parse({
           id: 'window_astray',
           parentId: 'wall_ground',
+          containedIn: 'level_0',
+          hostedBy: { hostId: 'wall_ground', surfaceId: 'a', cutMode: 'through' },
           wallId: 'wall_other',
           position: [4.8, 2.4, 0],
           width: 1,
@@ -642,7 +646,7 @@ export const VERIFY_SCENE_CASES: AgentToolCase[] = [
         level('level_0', 0),
         level('level_1', 1),
         ...room('level_0', 'ground'),
-        ...room('level_1', 'upper').filter((node) => node.type !== 'slab'),
+        ...room('level_1', 'upper').filter((node) => !isNativeSlab(node)),
         SlabNode.parse({
           id: 'slab_upper',
           parentId: 'level_1',

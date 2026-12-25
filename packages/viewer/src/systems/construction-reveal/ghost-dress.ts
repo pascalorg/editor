@@ -1,7 +1,7 @@
 import type { Mesh, Object3D } from 'three'
 import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import useViewer from '../../store/use-viewer'
-import { visibleMaterialsOf } from '../wall/wall-cutout-cache'
+import { visibleMaterialsOf } from '../wall/wall-presentation'
 
 /**
  * The picture a deleted node plays out is a copy of what stood there, and a copy wears the

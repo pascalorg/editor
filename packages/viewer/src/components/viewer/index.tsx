@@ -3,7 +3,6 @@
 import {
   type AnyNodeId,
   nodeRegistry,
-  RoofElevationSystem,
   type SitePresentation,
   StairOpeningSystem,
   sceneRegistry,
@@ -51,7 +50,6 @@ import { PerfActionSettleSystem } from '../../systems/perf-action-settle/perf-ac
 import { getPendingRoofMergeCount, hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getPendingStairMergeCount } from '../../systems/stair/stair-system'
 import { subscribeWallBuildInteractions } from '../../systems/wall/wall-build-lifecycle'
-import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
 import type { ViewportTelemetryHandler } from '../../telemetry'
 import { ImmersiveXRPresentationProvider } from '../../xr/presentation-context'
 import { SceneRenderer } from '../renderers/scene-renderer'
@@ -78,6 +76,7 @@ import {
   type ViewportTelemetry,
   ViewportTelemetryRenderer,
 } from './viewport-telemetry'
+import { ZoneOverlayProvider } from './zone-overlays'
 
 // Must be in place before any node material builds — a null texture pulled by
 // a shared override-material pass otherwise kills the render pass outright.
@@ -242,7 +241,7 @@ function isPendingSceneBuild(
     ? hasMember((parent as { children?: string[] }).children, id)
     : hasMember(rootNodeIds, id)
   if (!reachable) return false
-  const def = nodeRegistry.get(node.type)
+  const def = nodeRegistry.forNode(node)
   return Boolean(
     def?.geometry || def?.capabilities?.floorPlaced || DIRTY_BUILD_KINDS.has(node.type),
   )
@@ -257,10 +256,7 @@ function hasPendingSceneBuildWork() {
 }
 
 const hasQueuedSceneBuilds = () =>
-  getPendingWallRebuildCount() > 0 ||
-  hasPendingRoofMerges() ||
-  scenePendingWork.size > 0 ||
-  pendingCompiledFrameCount() > 0
+  hasPendingRoofMerges() || scenePendingWork.size > 0 || pendingCompiledFrameCount() > 0
 
 /** Inputs wait for changed node references, excluding unchanged, already-pending builds. */
 const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(
@@ -276,6 +272,10 @@ const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(
  * as a node no system will ever settle.
  */
 export function pendingSceneBuildCount(): number {
+  return countSceneBuilds(false)
+}
+
+function countSceneBuilds(forFrameDemand: boolean): number {
   const compiled = pendingCompiledFrameCount()
   if (!hasCommittedSceneRoot()) return 1 + compiled
   const state = useScene.getState()
@@ -284,15 +284,16 @@ export function pendingSceneBuildCount(): number {
   let count =
     getPendingRoofMergeCount() + getPendingStairMergeCount() + scenePendingWork.size + compiled
   for (const id of state.dirtyNodes) {
-    if (isPendingSceneBuild(id, state)) count++
+    if (!isPendingSceneBuild(id, state)) continue
+    // Demand tracks progress and zero, while captures need the exact reachable count.
+    if (forFrameDemand) return count + state.dirtyNodes.size
+    count++
   }
   return count
 }
 
 export const pendingFrameWork = () =>
-  pendingSceneBuildCount() +
-  getPendingWallRebuildCount() +
-  (PERF_OVERLAY_ENABLED && perfPendingWork.needsFrames ? 1 : 0)
+  countSceneBuilds(true) + (PERF_OVERLAY_ENABLED && perfPendingWork.needsFrames ? 1 : 0)
 
 export function hasCommittedSceneRoot() {
   const { nodes, rootNodeIds } = useScene.getState()
@@ -442,6 +443,7 @@ interface ViewerProps {
   selectionManager?: 'default' | 'custom'
   perf?: boolean
   useBvh?: boolean
+  zoneOverlays?: boolean
   renderContext?: RenderContext
   transparent?: boolean
   defaultRender?: {
@@ -535,6 +537,11 @@ interface ViewerProps {
   /** Keep the mounted renderer/context warm without advancing scene frames. */
   renderPaused?: boolean
   /**
+   * Mount the scene even if the viewer is hidden (`display: none`) from the start, for a host
+   * whose tools live in the scene but also serve another view.
+   */
+  mountHidden?: boolean
+  /**
    * `continuous` (the default) draws every frame, so ambient motion (wind,
    * fans, clouds) keeps playing. `on-demand` draws only while something
    * changes and rests otherwise; ambient motion pauses while nothing else moves.
@@ -566,6 +573,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     selectionManager = 'default',
     perf = false,
     useBvh = true,
+    zoneOverlays,
     renderContext = 'editor',
     deferInitialDraw,
     transparent,
@@ -585,6 +593,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     maxFps = 50,
     disablePostFx = false,
     renderPaused = false,
+    mountHidden = false,
     renderMode = 'continuous',
     inspectionQuality = false,
     inspectionResolution = inspectionQuality,
@@ -780,6 +789,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         sharpen={sharpen}
         maxDpr={maxDpr}
         maxFps={softwareRenderer ? Math.min(maxFps, SOFTWARE_MAX_FPS) : maxFps}
+        mountHidden={mountHidden}
         onFrameError={frameErrorHandler}
         onRendererFailed={(cause) => {
           console.error('[viewer] WebGPURenderer init failed', cause)
@@ -797,48 +807,50 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         }}
         telemetry={immersiveActive ? undefined : telemetry?.collector}
       >
-        <ImmersiveXRPresentationProvider enabled={immersiveActive}>
-          {ImmersiveSession ? (
-            <ImmersiveSession>
+        <ZoneOverlayProvider enabled={zoneOverlays}>
+          <ImmersiveXRPresentationProvider enabled={immersiveActive}>
+            {ImmersiveSession ? (
+              <ImmersiveSession>
+                <ViewerScene
+                  daylight={daylight}
+                  disablePostFx
+                  hoverStyles={hoverStyles}
+                  immersiveXR
+                  renderErrorHandlers={[immersive.onError, onRenderError]}
+                  maxFps={maxFps}
+                  onSceneReadyChange={onSceneReadyChange}
+                  perf={perf}
+                  sceneReadyKey={sceneReadyKey}
+                  sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
+                  selectionManager={selectionManager}
+                  useBvh={useBvh}
+                  SceneWrapper={immersive.Scene}
+                >
+                  {children}
+                </ViewerScene>
+              </ImmersiveSession>
+            ) : (
               <ViewerScene
                 daylight={daylight}
-                disablePostFx
+                deferInitialDraw={deferInitialDraw}
+                inspectionQuality={inspectionQuality}
+                disablePostFx={disablePostFx}
                 hoverStyles={hoverStyles}
-                immersiveXR
-                renderErrorHandlers={[immersive.onError, onRenderError]}
+                renderErrorHandlers={[onRenderError]}
                 maxFps={maxFps}
                 onSceneReadyChange={onSceneReadyChange}
                 perf={perf}
                 sceneReadyKey={sceneReadyKey}
                 sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
                 selectionManager={selectionManager}
+                telemetry={telemetry}
                 useBvh={useBvh}
-                SceneWrapper={immersive.Scene}
               >
                 {children}
               </ViewerScene>
-            </ImmersiveSession>
-          ) : (
-            <ViewerScene
-              daylight={daylight}
-              deferInitialDraw={deferInitialDraw}
-              inspectionQuality={inspectionQuality}
-              disablePostFx={disablePostFx}
-              hoverStyles={hoverStyles}
-              renderErrorHandlers={[onRenderError]}
-              maxFps={maxFps}
-              onSceneReadyChange={onSceneReadyChange}
-              perf={perf}
-              sceneReadyKey={sceneReadyKey}
-              sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
-              selectionManager={selectionManager}
-              telemetry={telemetry}
-              useBvh={useBvh}
-            >
-              {children}
-            </ViewerScene>
-          )}
-        </ImmersiveXRPresentationProvider>
+            )}
+          </ImmersiveXRPresentationProvider>
+        </ZoneOverlayProvider>
       </ViewerCanvas>
     </>
   )
@@ -898,7 +910,6 @@ function ViewerScene({
       <FloorElevationSystem />
       <GeometrySystem />
       <StairOpeningSystem />
-      <RoofElevationSystem />
       <RegisteredSystems />
       {BATCH_SPIKE_ENABLED && <BatchedMeshSpike />}
       {children}

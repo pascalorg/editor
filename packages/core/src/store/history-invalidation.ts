@@ -1,5 +1,6 @@
 import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { wallAdjacencyCandidates } from '../systems/wall/wall-adjacency-index'
 import { getAdjacentWallIds } from '../systems/wall/wall-mitering'
 
@@ -23,11 +24,11 @@ export function getHistoryDirtyNodeIds(
     add(previous?.parentId)
     add(next?.parentId)
 
-    if (previous?.type === 'wall' || next?.type === 'wall') {
+    if (isNativeWall(previous) || isNativeWall(next)) {
       changedWalls.add(id)
       if (
-        previous?.type !== 'wall' ||
-        next?.type !== 'wall' ||
+        !isNativeWall(previous) ||
+        !isNativeWall(next) ||
         previous.thickness !== next.thickness ||
         previous.justification !== next.justification ||
         previous.height !== next.height ||
@@ -54,7 +55,13 @@ export function getHistoryDirtyNodeIds(
     // Both retained boundaries are indexed, so former junctions are invalidated too.
     for (const id of changedWalls) {
       const wall = nodes[id]
-      if (wall?.type !== 'wall') continue
+      if (!isNativeWall(wall)) continue
+      // Each end carries the entire junction, including its through walls.
+      // Older, unlinked snapshots still need the chord index below.
+      if (wall.links?.length) {
+        for (const link of wall.links) add(link.target)
+        continue
+      }
       const candidates = wallAdjacencyCandidates(nodes, wall)
       for (const adjacent of getAdjacentWallIds(candidates, new Set([id]))) add(adjacent)
     }

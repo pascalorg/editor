@@ -25,6 +25,37 @@ describe('fence features', () => {
     expect(fenceFeaturePlacementIssue(node, { ...gate(4), width: 0.2 })).toBe('width')
     expect(fenceFeaturePlacementIssue(node, gate(4))).toBeNull()
   })
+
+  test('a gate that just fits stands, whatever the last digit of the length says', () => {
+    for (const [length, width] of [
+      [1.1, 1],
+      [3.1, 3],
+      [2.3, 2.2],
+    ] as const) {
+      const fence = FenceNode.parse({ start: [0, 0], end: [length, 0], postSize: 0.1 })
+      const fitted = { ...gate(length - 0.05 - width / 2), width }
+      expect(resolveFenceFeatures({ ...fence, features: [fitted] })).toHaveLength(1)
+      const short = { ...fence, end: [length - 0.001, 0] as [number, number] }
+      expect(resolveFenceFeatures({ ...short, features: [fitted] })).toHaveLength(0)
+    }
+  })
+  test('two gates that overlap both stand, from the one that starts first', () => {
+    const wide = { ...gate(4.2), id: 'wide', width: 4 }
+    const narrow = { ...gate(4), id: 'narrow', width: 1 }
+    const spans = (features: (typeof wide)[]) =>
+      resolveFenceFeatures({ ...fence(), features }).map(({ id, startT, endT }) => [
+        id,
+        Number(startT.toFixed(3)),
+        Number(endT.toFixed(3)),
+      ])
+    const both = [
+      ['wide', 0.22, 0.62],
+      ['narrow', 0.35, 0.45],
+    ]
+    expect(spans([wide, narrow])).toEqual(both)
+    expect(spans([narrow, wide])).toEqual(both)
+    expect(spans([narrow, { ...wide, center: 9 }])).toEqual([['narrow', 0.35, 0.45]])
+  })
   test('projects a cursor onto a mixed path by distance along the path', () => {
     const node = {
       ...fence(),

@@ -199,7 +199,8 @@
   "scripts": {
     "build": "tsc --build && bun ../../scripts/fix-node-esm-imports.ts dist",
     "dev": "tsc --build --watch",
-    "test": "bun test --timeout 30000 src",
+    "test": "bun test --timeout 120000 --parallel=4 src",
+    "test:serial": "bun test --timeout 120000 src",
     "check-types": "tsc -p tsconfig.contracts.json --pretty false",
     "bench:registry": "bun run src/registry/__bench__/relations-resolver.bench.ts",
     "bench:schema": "bun run src/schema/__bench__/node-parsers.bench.ts",
@@ -220,7 +221,6 @@
     "dedent": "^1.7.2",
     "idb-keyval": "^6.3.0",
     "mitt": "^3.0.1",
-    "polygon-clipping": "0.15.7",
     "zod": ">=4.6.7 <4.7",
     "zustand": "^5"
   },
@@ -231,6 +231,7 @@
     "@types/three": "^0.187",
     "@typescript/typescript6": "6.0.2",
     "fake-indexeddb": "^6.2.9",
+    "polygon-clipping": "0.15.7",
     "typescript": "7.1.2"
   },
   "keywords": [

@@ -3,6 +3,7 @@ import {
   type Point2D,
   polygonsOverlap,
 } from '../lib/polygon-relations'
+import { isNativeWall } from '../schema/element-base-kinds'
 import type { ItemNode } from '../schema/nodes/item'
 import type { AnyNode } from '../schema/types'
 import { getStoredLevelHeight } from '../services/storey'
@@ -131,7 +132,7 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
       throw new Error('The design’s ceiling cut must fit inside the ceiling, outside its holes')
   } else if (node.recipe.mounting?.attachTo === 'wall-side' && !awaitingHost) {
     const wall = node.wallId ? nodes[node.wallId] : undefined
-    if (wall?.type !== 'wall' || node.parentId !== wall.id)
+    if (!isNativeWall(wall) || node.parentId !== wall.id)
       throw new Error('This design needs a wall host')
     if (wall.curveOffset) throw new Error('Curved wall mounting is not supported yet')
     if (node.rotation.some((v) => Math.abs(v) > 1e-8))

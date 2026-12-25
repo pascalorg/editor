@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
-import { sceneRegistry, useScene } from '@pascal-app/core'
+import { SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { SceneDocument } from '@pascal-app/core/document'
 import { create } from '@react-three/test-renderer'
 import { createElement } from 'react'
@@ -238,7 +238,7 @@ describe('ViewerEngine frame loop', () => {
     sceneRegistry.nodes.set('slab_waiting', new Group())
     stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     useScene.setState({
-      nodes: { slab_waiting: { id: 'slab_waiting', type: 'slab' } },
+      nodes: { slab_waiting: SlabNode.parse({ id: 'slab_waiting', polygon: [] }) },
       dirtyNodes: new Set(['slab_waiting']),
     } as never)
     const demand = { bridgeGlobalDemand: true, renderMode: 'on-demand', maxFps: 50 }

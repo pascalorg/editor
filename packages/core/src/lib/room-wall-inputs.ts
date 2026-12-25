@@ -1,3 +1,4 @@
+import { finishSteps } from '../ingress/steps'
 import { levelBoundaries } from '../intent/graph'
 import { isImmutableNodeRecord, queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
@@ -10,6 +11,7 @@ import type {
   WallNode,
   WindowNode,
 } from '../schema'
+import { hasNativeTrait, isNativeDoor, isNativeWindow } from '../schema/element-base-kinds'
 import {
   getCoveringSlabContextToken,
   getLevelAbove,
@@ -29,6 +31,8 @@ import { resolveCutterHost } from './cutter-host'
 import { getDoorOpeningSize } from './door-opening'
 import { openingHostFacing } from './opening-casing'
 import { getOpeningWallCut, wallSupportForNodes } from './opening-floor-datum'
+import { PlanBoundsIndex, polygonBounds } from './plan-bounds-index'
+import { difference, type MultiPolygon, union } from './polygon-boolean'
 import { wallGeometryHeights } from './wall-geometry-heights'
 
 type Point = [number, number]
@@ -53,7 +57,7 @@ type CachedRoomWallEntry = {
   base: number
   levelHeight: number | undefined
   coveringContext: object | null
-  verticalRevision: string | undefined
+  verticalRevision: readonly (AnyNode | undefined)[] | undefined
   plan: Point[]
   topElevation: number
   supportElevation: number
@@ -72,22 +76,13 @@ type CachedRoomWallEntry = {
 const levelCache = new Map<
   string,
   {
-    revision: string
+    revision: string | readonly unknown[]
     inputs: RoomWallInput[]
     wallEntries?: Map<string, CachedRoomWallEntry>
   }
 >()
-const nodeRevisions = new WeakMap<object, number>()
-let nextNodeRevision = 0
-
-function dependencyRevision(node: AnyNode | undefined): number | undefined {
-  if (!node) return undefined
-  let revision = nodeRevisions.get(node)
-  if (revision === undefined) {
-    revision = ++nextNodeRevision
-    nodeRevisions.set(node, revision)
-  }
-  return revision
+function sameDependencies(a: readonly unknown[] | undefined, b: readonly unknown[] | undefined) {
+  return a === b || (!!a && !!b && a.length === b.length && a.every((node, i) => node === b[i]))
 }
 
 function sameSegments(
@@ -132,10 +127,10 @@ function documentOpening(node: DoorNode | WindowNode, nodes: Readonly<Record<str
   return (
     !node.source &&
     !node.roofSegmentId &&
-    !(node.type === 'window' && node.dormerId) &&
+    !(isNativeWindow(node) && node.dormerId) &&
     parent?.type !== 'dormer' &&
     parent?.type !== 'roof-segment' &&
-    !(node.type === 'door' && (node.doorCloser || node.doorType === 'garage-rollup')) &&
+    !(isNativeDoor(node) && (node.doorCloser || node.doorType === 'garage-rollup')) &&
     !!node.position &&
     !!node.width &&
     !!node.height
@@ -185,10 +180,10 @@ function wallQualifiesForDocumentGeometry(
       )
         return null
     }
-    if (child?.type !== 'door' && child?.type !== 'window') continue
+    if (!hasNativeTrait(child, 'wallCut')) continue
     if (
       !documentOpening(child, nodes) ||
-      (child.type === 'window' && child.corner) ||
+      (isNativeWindow(child) && child.corner) ||
       (child.openingShape && child.openingShape !== 'rectangle')
     )
       return null
@@ -219,9 +214,9 @@ export function usesDocumentRoomGeometry(
   itemCutsWall?: (item: ItemNode, wall: WallNode) => boolean,
 ): boolean {
   const parent = nodes[node.parentId ?? '']
-  const wall = node.type === 'wall' ? node : parent
+  const wall = hasNativeTrait(node, 'joins') ? node : parent
   // An opening without a host wall keeps the mesh path and its readiness wait.
-  if (wall?.type !== 'wall') return false
+  if (!hasNativeTrait(wall, 'joins')) return false
   const level = nodes[wall.parentId ?? '']
   if (level?.type !== 'level') return false
   const buildingId = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>).get(
@@ -253,8 +248,16 @@ export function roomWallInputs(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
 ): RoomWallInput[] {
+  return finishSteps(roomWallInputSteps(nodes, levelId))
+}
+
+/** A partially collected level never replaces the last complete cache entry. */
+export function* roomWallInputSteps(
+  nodes: Readonly<Record<string, AnyNode>>,
+  levelId: string,
+): Generator<void, RoomWallInput[]> {
   const walls = levelBoundaries(nodes, levelId).filter(
-    (wall): wall is WallNode => wall.type === 'wall' && !!wall.start && !!wall.end,
+    (wall): wall is WallNode => hasNativeTrait(wall, 'joins') && !!wall.start && !!wall.end,
   )
   const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
   const elevation = elevations.get(levelId)
@@ -305,12 +308,17 @@ export function roomWallInputs(
   ]
   // Immutable document identities are revision keys: do not serialize level child lists,
   // terrain grids or item manifests on an opening edit. Mutable headless records use values.
-  const revision = JSON.stringify([
-    base,
-    nodeRecordVersion(nodes) === undefined ? sources : sources.map(dependencyRevision),
-  ])
+  const revision =
+    nodeRecordVersion(nodes) === undefined ? JSON.stringify([base, sources]) : [base, ...sources]
   const cached = levelCache.get(levelId)
-  if (cached?.revision === revision) return cached.inputs
+  if (
+    cached &&
+    (cached.revision === revision ||
+      (typeof revision !== 'string' &&
+        typeof cached.revision !== 'string' &&
+        sameDependencies(cached.revision, revision)))
+  )
+    return cached.inputs
 
   const level = nodes[levelId]
   if (level?.type !== 'level') {
@@ -322,15 +330,14 @@ export function roomWallInputs(
     building?.type === 'building' && Boolean(building.rotation[0] || building.rotation[2])
   const miters = getCachedLevelMiters(levelId, walls)
   const immutable = isImmutableNodeRecord(nodes)
-  const verticalRevision = immutable
-    ? JSON.stringify(verticalSources.map(dependencyRevision))
-    : undefined
+  const verticalRevision = immutable ? verticalSources : undefined
   const prevWallEntries = immutable ? cached?.wallEntries : undefined
   const nextWallEntries = immutable ? new Map<string, CachedRoomWallEntry>() : undefined
 
   let coveringContext: object | null = null
   let wallBounds: WallBoundsEntry[] | null = null
-  let slabBounds: SlabBoundsEntry[] | null = null
+  const wallCells = new PlanBoundsIndex<WallBoundsEntry>()
+  const slabCells = new PlanBoundsIndex<SlabBoundsEntry>()
   const planByWallId = immutable ? new Map<string, Point[]>() : null
   const getPlan = (w: WallNode): Point[] => {
     if (planByWallId) {
@@ -346,23 +353,16 @@ export function roomWallInputs(
 
   if (immutable) {
     coveringContext = getCoveringSlabContextToken(levelId, nodes as Record<AnyNodeId, AnyNode>)
-    const levelSlabs = queryNodes<SlabNode>(nodes, { type: 'slab', parentId: levelId })
+    const levelSlabs = queryNodes(nodes, { type: 'slab', parentId: levelId }).filter((node) =>
+      hasNativeTrait(node, 'polygon'),
+    )
 
     wallBounds = new Array<WallBoundsEntry>(walls.length)
     for (let i = 0; i < walls.length; i++) {
+      yield
       const w = walls[i]!
       const pts = getPlan(w)
-      let minX = Infinity
-      let maxX = -Infinity
-      let minZ = Infinity
-      let maxZ = -Infinity
-      for (let j = 0; j < pts.length; j++) {
-        const pt = pts[j]!
-        if (pt[0] < minX) minX = pt[0]
-        if (pt[0] > maxX) maxX = pt[0]
-        if (pt[1] < minZ) minZ = pt[1]
-        if (pt[1] > maxZ) maxZ = pt[1]
-      }
+      const { minX, maxX, minZ, maxZ } = polygonBounds(pts)
       const pad = 1e-3
       wallBounds[i] = {
         wall: w,
@@ -371,29 +371,20 @@ export function roomWallInputs(
         minZ: minZ - pad,
         maxZ: maxZ + pad,
       }
+      wallCells.set(w.id, wallBounds[i]!, wallBounds[i]!)
     }
-
-    slabBounds = []
     for (let i = 0; i < levelSlabs.length; i++) {
+      yield
       const s = levelSlabs[i]!
       if (s.support === 'open' || s.polygon.length < 3) continue
-      let minX = Infinity
-      let maxX = -Infinity
-      let minZ = Infinity
-      let maxZ = -Infinity
-      for (let j = 0; j < s.polygon.length; j++) {
-        const pt = s.polygon[j]!
-        if (pt[0] < minX) minX = pt[0]
-        if (pt[0] > maxX) maxX = pt[0]
-        if (pt[1] < minZ) minZ = pt[1]
-        if (pt[1] > maxZ) maxZ = pt[1]
-      }
-      slabBounds.push({ slab: s, minX, maxX, minZ, maxZ })
+      const bounds = { slab: s, ...polygonBounds(s.polygon) }
+      slabCells.set(s.id, bounds, bounds)
     }
   }
 
   const inputs: RoomWallInput[] = []
   for (let wIndex = 0; wIndex < walls.length; wIndex++) {
+    yield
     const wall = walls[wIndex]!
     const wallLevel = nodes[wall.parentId ?? '']
     if (wallLevel?.type !== 'level') continue
@@ -408,7 +399,7 @@ export function roomWallInputs(
     let hasOpenings = false
     for (let i = 0; i < childIds.length; i++) {
       const child = immutable ? childNodes![i] : nodes[childIds[i]!]
-      if (child?.type === 'door' || child?.type === 'window') {
+      if (hasNativeTrait(child, 'wallCut')) {
         hasOpenings = true
         break
       }
@@ -417,35 +408,16 @@ export function roomWallInputs(
     let nearbyWallIds: string[] | undefined
     let nearbyWallPlans: Point[][] | undefined
     let nearbySlabs: SlabNode[] | undefined
-    if (immutable && hasOpenings && wallBounds && slabBounds) {
+    if (immutable && hasOpenings && wallBounds) {
       const selfBounds = wallBounds[wIndex]!
       nearbyWallIds = []
       nearbyWallPlans = []
-      for (let i = 0; i < wallBounds.length; i++) {
-        if (i === wIndex) continue
-        const other = wallBounds[i]!
-        if (
-          other.maxX < selfBounds.minX ||
-          other.minX > selfBounds.maxX ||
-          other.maxZ < selfBounds.minZ ||
-          other.minZ > selfBounds.maxZ
-        )
-          continue
+      for (const other of wallCells.query(selfBounds)) {
+        if (other.wall === wall) continue
         nearbyWallIds.push(other.wall.id)
         nearbyWallPlans.push(getPlan(other.wall))
       }
-      nearbySlabs = []
-      for (let i = 0; i < slabBounds.length; i++) {
-        const sb = slabBounds[i]!
-        if (
-          sb.maxX < selfBounds.minX ||
-          sb.minX > selfBounds.maxX ||
-          sb.maxZ < selfBounds.minZ ||
-          sb.minZ > selfBounds.maxZ
-        )
-          continue
-        nearbySlabs.push(sb.slab)
-      }
+      nearbySlabs = slabCells.query(selfBounds).map((entry) => entry.slab)
     }
 
     const prev = prevWallEntries?.get(wall.id)
@@ -458,7 +430,7 @@ export function roomWallInputs(
       prev.base === base &&
       prev.levelHeight === wallLevel.height &&
       prev.coveringContext === coveringContext &&
-      prev.verticalRevision === wallVerticalRevision &&
+      sameDependencies(prev.verticalRevision, wallVerticalRevision) &&
       prev.hasOpenings === hasOpenings &&
       prev.supportElevation === support.elevation &&
       prev.supportBaseElevation === support.baseElevation &&
@@ -506,14 +478,14 @@ export function roomWallInputs(
       prev.wall === wall &&
       prev.levelHeight === wallLevel.height &&
       prev.coveringContext === coveringContext &&
-      prev.verticalRevision === wallVerticalRevision &&
+      sameDependencies(prev.verticalRevision, wallVerticalRevision) &&
       prev.supportElevation === support.elevation
         ? prev.topElevation
         : getWallTop(wall, wallLevel.id, nodes as Record<AnyNodeId, AnyNode>, support.elevation, 0)
     const openingBands: Point[][] = []
     const openings = childIds.flatMap((id) => {
       const opening = nodes[id]
-      if (opening?.type !== 'door' && opening?.type !== 'window') return []
+      if (!hasNativeTrait(opening, 'wallCut')) return []
       const cut = getOpeningWallCut(wall, opening, nodes, support, miters)
       const size = getDoorOpeningSize(opening)
       const center = opening.position[0] - size.leafOffsetX * openingHostFacing(opening)
@@ -607,9 +579,10 @@ export function roomWallInputs(
     const localSectionAt = (height: number) => {
       const active = cuts.filter((cut) => cut.elevation > height)
       if (!active.length) return [localPlan]
-      return clipping
-        .difference([localPlan], ...active.map((cut) => [cut.ring]))
-        .map(([outer]) => outer!.slice(0, -1))
+      return difference(
+        localPlan,
+        active.map((cut) => ({ outer: cut.ring, holes: [] })),
+      ).map(({ outer }) => outer)
     }
     const worldRings = (rings: Point[][]) =>
       rings.map((ring) => ring.map(([x, z]) => localToWorld([Math.fround(x), Math.fround(z)])))
@@ -631,20 +604,22 @@ export function roomWallInputs(
       ]
         .filter((height) => height >= bottom && height <= Math.max(...top))
         .sort((a, b) => a - b)
-      const projections: clipping.Polygon[] = []
+      const projections: MultiPolygon = []
       for (const [index, height] of heights.entries()) {
         const next = heights[index + 1]
         if (next === undefined) continue
         const mid = (height + next) / 2
         const bands = openings.flatMap((opening, index) =>
-          opening.sill <= mid && opening.head >= mid ? [[openingBands[index]!]] : [],
+          opening.sill <= mid && opening.head >= mid
+            ? [{ outer: openingBands[index]!, holes: [] }]
+            : [],
         )
         for (const ring of localSectionAt(mid)) {
-          projections.push(...(bands.length ? clipping.difference([ring], ...bands) : [[ring]]))
+          projections.push(...difference(ring, bands))
         }
       }
       mapFootprints = projections.length
-        ? worldRings(clipping.union(projections).map(([outer]) => outer!.slice(0, -1)))
+        ? worldRings(union([projections]).map(({ outer }) => outer))
         : []
     }
     const frame: RoomWallInput['frame'] = [x!, z!, yaw]
@@ -713,5 +688,3 @@ export function roomWallStation(input: RoomWallInput, x: number, z: number): num
   // Miters can extend beyond an endpoint; a cut ending there does not remove that extension.
   return ((point[0] - start[0]) * dx + (point[1] - start[1]) * dz) / (dx * dx + dz * dz)
 }
-
-import clipping from 'polygon-clipping'

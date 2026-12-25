@@ -1,6 +1,7 @@
 import { ZodError } from 'zod'
 import {
   normalizeScene,
+  parseStoredNode,
   SceneUpgradeError,
   type SceneVersionFields,
   type StoredScene,
@@ -8,6 +9,7 @@ import {
 import { HIDDEN_SITE_NOTE } from '../lib/node-visibility'
 import { nodeRegistry } from '../registry'
 import type { Collection } from '../schema/collections'
+import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
 import { SceneMaterial } from '../schema/scene-material'
 import { ANY_NODE_KINDS, AnyNode, type AnyNodeType } from '../schema/types'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
@@ -382,7 +384,16 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
       const t = type as AnyNodeType
       if (t !== 'element-type') stats.byType[t] = (stats.byType[t] ?? 0) + 1
 
-      const parseResult = AnyNode.safeParse(withoutNonSchemaChildren(value))
+      const parseResult = (() => {
+        try {
+          const parsed = parseStoredNode(withoutNonSchemaChildren(value), (id) => nodes[id])
+          if (parsed) return { success: true as const, data: parsed as AnyNode }
+        } catch (error) {
+          if (error instanceof ZodError) return { success: false as const, error }
+          throw error
+        }
+        return AnyNode.safeParse(value)
+      })()
       if (parseResult.success) {
         parsedNodes.set(key, parseResult.data)
       } else {
@@ -449,10 +460,10 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
   // file by hand is the likeliest source of a door past the end of its
   // wall. Warning, not error: the scene still loads, it just looks wrong.
   for (const [key, opening] of parsedNodes) {
-    if (opening.type !== 'door' && opening.type !== 'window') continue
+    if (!isNativeDoor(opening) && !isNativeWindow(opening)) continue
     const hostId = opening.parentId ?? opening.wallId
     const wall = hostId ? parsedNodes.get(hostId) : undefined
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     const level = wall.parentId ? parsedNodes.get(wall.parentId) : undefined
     const storeyHeight =
       level?.type === 'level' ? getStoredLevelHeight(level) : DEFAULT_LEVEL_HEIGHT

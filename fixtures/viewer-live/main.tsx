@@ -65,6 +65,8 @@ useViewer.getState().setSelection({
   selectedIds: [],
 })
 
+let frames = 0
+
 // Inspect the real scene roots rather than counting the viewer's grid/backdrop.
 function GeometryProbe() {
   const gl = useThree((state) => state.gl) as unknown as WebGPURenderer
@@ -99,6 +101,7 @@ function GeometryProbe() {
     })
     Object.assign(window, {
       viewerFixture: {
+        frames: ++frames,
         geometry,
         camera: camera.position.toArray(),
         walking: useViewer.getState().walkthroughMode,

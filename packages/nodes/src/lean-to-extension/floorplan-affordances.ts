@@ -5,6 +5,7 @@ import {
   getWallCurveFrameAt,
   getWallCurveLength,
   isCurvedWall,
+  isNativeWall,
   type LeanToExtensionNode,
   snapScalar,
   useLiveNodeOverrides,
@@ -32,13 +33,13 @@ export const leanToResizeAffordance: FloorplanAffordance<LeanToExtensionNode> = 
     const outwardSign = Math.cos(node.rotation[1]) >= 0 ? 1 : -1
     let along: readonly [number, number]
     let outward: readonly [number, number]
-    if (wall?.type === 'wall' && isCurvedWall(wall)) {
+    if (isNativeWall(wall) && isCurvedWall(wall)) {
       const arcLength = Math.max(1e-6, getWallCurveLength(wall))
       const t = Math.max(0, Math.min(1, node.position[0] / arcLength))
       const frame = getWallCurveFrameAt(wall, t)
       along = [frame.tangent.x, frame.tangent.y]
       outward = [frame.normal.x * outwardSign, frame.normal.y * outwardSign]
-    } else if (wall?.type === 'wall') {
+    } else if (isNativeWall(wall)) {
       const dx = wall.end[0] - wall.start[0]
       const dz = wall.end[1] - wall.start[1]
       const length = Math.max(1e-6, Math.hypot(dx, dz))
@@ -67,7 +68,7 @@ export const leanToResizeAffordance: FloorplanAffordance<LeanToExtensionNode> = 
             projection: value,
             ...deriveLeanToResizePatch(node, { projection: value }),
           }
-        } else if (wall?.type === 'wall') {
+        } else if (isNativeWall(wall)) {
           const proposal = resolveLeanToSpanResizeProposal({
             node,
             wall,

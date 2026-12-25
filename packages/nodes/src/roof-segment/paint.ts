@@ -5,6 +5,7 @@ import {
   getRoofGlazing,
   getRoofWallBandMaterial,
   isGlazedRoofSegment,
+  isNativeRoof,
   type PaintCapability,
   type RoofSegmentNode,
   type RoofWallBand,
@@ -138,15 +139,13 @@ export const roofSegmentPaint: PaintCapability = {
       // Unpainted, a gable shows the edge role and the heel band the roof's (else the walls').
       const own =
         getRoofWallBandMaterial(node, role) ??
-        (role === 'heel' && parent?.type === 'roof'
-          ? getRoofWallBandMaterial(parent, 'heel')
-          : null)
+        (role === 'heel' && isNativeRoof(parent) ? getRoofWallBandMaterial(parent, 'heel') : null)
       if (own) return { material: own.material, materialPreset: own.materialPreset }
       if (role === 'heel') return null
       const edge = getEffectiveSegmentSurfaceMaterial(
         node,
         'edge',
-        parent?.type === 'roof' ? getEffectiveRoofSurfaceMaterial(parent, 'edge') : undefined,
+        isNativeRoof(parent) ? getEffectiveRoofSurfaceMaterial(parent, 'edge') : undefined,
       )
       return { material: edge.material, materialPreset: edge.materialPreset }
     }
@@ -154,7 +153,7 @@ export const roofSegmentPaint: PaintCapability = {
     const spec = getEffectiveSegmentSurfaceMaterial(
       node,
       role,
-      parent?.type === 'roof' ? getEffectiveRoofSurfaceMaterial(parent, role) : undefined,
+      isNativeRoof(parent) ? getEffectiveRoofSurfaceMaterial(parent, role) : undefined,
     )
     return { material: spec.material, materialPreset: spec.materialPreset }
   },

@@ -9,6 +9,7 @@ import {
   getGlazedRoofPlanLines,
   getRoofSegmentVisibleTopBounds,
   getSegmentSlopeFrame,
+  isNativeRoof,
   polygonInteriorPoint,
   type RoofNode,
   type RoofSegmentNode,
@@ -383,7 +384,7 @@ export function buildRoofFloorplan(node: RoofNode, ctx: GeometryContext): Floorp
     plan: buildSegPlan(node, segment, drafting),
   }))
   for (const sibling of ctx.siblings) {
-    if (sibling.type !== 'roof') continue
+    if (!isNativeRoof(sibling)) continue
     for (const childId of sibling.children ?? []) {
       const segment = ctx.resolve<RoofSegmentNode>(childId as AnyNodeId)
       if (segment?.type !== 'roof-segment') continue

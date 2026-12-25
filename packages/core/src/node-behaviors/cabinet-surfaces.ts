@@ -1,6 +1,5 @@
-import { countertopSurfaces, evaluateSurface, relativeSurfaceFrame } from '../intent/surfaces'
-import { frame, IDENTITY_FRAME } from '../procedural-items/spatial'
-import { worldPoses } from '../procedural-items/world-pose'
+import { countertopSurfaces } from '../intent/surfaces'
+import { frame } from '../procedural-items/spatial'
 import type { SurfaceHost } from '../registry/surface-host'
 import type { AnyNode } from '../schema/types'
 
@@ -11,7 +10,7 @@ export const cabinetSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'cabinet' 
   evaluate: (node, feature, u, v, get) => {
     return frame([u, countertopSurfaces(node, get).find((s) => s.feature === feature)!.height, v])
   },
-  boundary: (node, feature, get) => {
+  boundary: (node, feature, get, evaluateSurface) => {
     const surface = countertopSurfaces(node, get).find((s) => s.feature === feature)
     return surface
       ? [
@@ -22,9 +21,8 @@ export const cabinetSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'cabinet' 
         ].map(([u, v]) => evaluateSurface(node, feature, u!, v!, get).position)
       : []
   },
-  hit: (hit, point, nodes, opening) => {
-    const poses = worldPoses(nodes, { explicitParents: true, builtinOnly: true })
-    const local = relativeSurfaceFrame(frame(point), poses.pose(hit.id) ?? IDENTITY_FRAME).position
+  hit: (hit, { nodes, localPoint }) => {
+    const local = localPoint(hit.id)
     let feature: string | undefined
     let distance = Infinity
     let centerDistance = Infinity

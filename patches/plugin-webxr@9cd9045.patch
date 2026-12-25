@@ -1,0 +1,204 @@
+diff --git a/src/integrations/pascal-editor/input/editor-input-bridge.tsx b/src/integrations/pascal-editor/input/editor-input-bridge.tsx
+--- a/src/integrations/pascal-editor/input/editor-input-bridge.tsx
++++ b/src/integrations/pascal-editor/input/editor-input-bridge.tsx
+@@ -11,2 +11,3 @@ import {
+   type GridEvent,
++  isNativeWall,
+   minBrushRadius,
+@@ -446,2 +447,3 @@ export function XREditorInputBridge() {
+           else emitter.emit('gutter:move', { ...event, node: surface.node })
++          emitter.emit('node:move', event)
+           return true
+@@ -480,3 +482,3 @@ export function XREditorInputBridge() {
+       for (const node of Object.values(useScene.getState().nodes)) {
+-        if (node?.type !== 'wall') continue
++        if (!isNativeWall(node)) continue
+         const object = sceneRegistry.nodes.get(node.id)
+@@ -510,3 +512,6 @@ export function XREditorInputBridge() {
+         const previous = lastSyntheticWallEvent.current
+-        if (previous) emitter.emit('wall:leave', previous)
++        if (previous) {
++          emitter.emit('wall:leave', previous)
++          emitter.emit('node:leave', previous)
++        }
+         lastSyntheticWallEvent.current = null
+@@ -517,2 +522,3 @@ export function XREditorInputBridge() {
+       emitter.emit('wall:move', nearest.event)
++      emitter.emit('node:move', nearest.event)
+       return true
+@@ -705,2 +711,4 @@ export function XREditorInputBridge() {
+           else emitter.emit('wall:click', wallEvent)
++          // The tools of the host follow what is pointed at whatever its type.
++          emitter.emit(`node:${suffix}`, wallEvent)
+         })
+diff --git a/src/integrations/pascal-editor/input/editor-input-support.ts b/src/integrations/pascal-editor/input/editor-input-support.ts
+--- a/src/integrations/pascal-editor/input/editor-input-support.ts
++++ b/src/integrations/pascal-editor/input/editor-input-support.ts
+@@ -15,3 +15,3 @@ export function canDirectMoveNode(node: AnyNode): boolean {
+   if (BESPOKE_MOVE_KINDS.has(node.type) || !hasRegistry3DMoveTool(node.type)) return false
+-  if (nodeRegistry.get(node.type)?.affordanceTools?.move) return true
++  if (nodeRegistry.forNode(node)?.affordanceTools?.move) return true
+   return isMovable(node)
+diff --git a/src/integrations/pascal-editor/wand/models/linked-settings.test.ts b/src/integrations/pascal-editor/wand/models/linked-settings.test.ts
+--- a/src/integrations/pascal-editor/wand/models/linked-settings.test.ts
++++ b/src/integrations/pascal-editor/wand/models/linked-settings.test.ts
+@@ -2,3 +2,3 @@ import { test } from 'bun:test'
+ import assert from 'node:assert/strict'
+-import { BuildingNode, ElevatorNode, GutterNode, LevelNode, RoofSegmentNode, useScene } from '@pascal-app/core'
++import { BuildingNode, ElevatorNode, downspoutMount, GutterNode, LevelNode, RoofSegmentNode, useScene } from '@pascal-app/core'
+ import { linkedSettingsRows } from './linked-settings'
+@@ -49,6 +49,6 @@ test('adding a downspout creates the matching outlet and host reference', () =>
+     assert.ok(pipe?.type === 'downspout')
+-    assert.equal(pipe.gutterId, gutter.id)
++    assert.equal(downspoutMount(pipe).gutterId, gutter.id)
+     const updated = state.nodes[gutter.id]
+     assert.ok(updated?.type === 'gutter')
+-    assert.equal(updated.outlets[0]?.id, pipe.outletId)
++    assert.equal(updated.outlets[0]?.id, downspoutMount(pipe).outletId)
+   } finally { useScene.setState({ nodes: previous }) }
+diff --git a/src/integrations/pascal-editor/wand/models/linked-settings.ts b/src/integrations/pascal-editor/wand/models/linked-settings.ts
+--- a/src/integrations/pascal-editor/wand/models/linked-settings.ts
++++ b/src/integrations/pascal-editor/wand/models/linked-settings.ts
+@@ -2,4 +2,4 @@ import {
+   type AnyNode, type AnyNodeId, createSceneApi, nodeRegistry, computeGutterEaveY, createDefaultRidgeVentsForSegment,
+-  createDormerDefaultWindow, DownspoutNode, generateId, isAutoGutterEnabled,
+-  isAutoRidgeVentEnabled, isDefaultRidgeVentNode, normalizeRoofSegmentTrim,
++  createDormerDefaultWindow, downspoutLink, downspoutMount, DownspoutNode, generateId, isAutoGutterEnabled,
++  isAutoRidgeVentEnabled, isGeneralElement, isNativeWindow, isDefaultRidgeVentNode, normalizeRoofSegmentTrim, outletLink,
+   resolveElevatorServiceLevels, useScene, WindowNode,
+@@ -11,2 +11,4 @@ export function linkedSettingsRows(node: AnyNode, api: NestedSettingsAPI): XRWan
+   const rows: XRWandSettingRow[] = []
++  // One of these classes made without its own kind has none of the fields below.
++  if (isGeneralElement(node)) return rows
+   const action = (id: string, section: string, label: string, onSelect: () => void, disabled = false) => rows.push({ id: `linked-${id}`, kind: 'action', section, label, onSelect: () => { if (!disabled) onSelect() }, disabled })
+@@ -83,7 +85,7 @@ export function linkedSettingsRows(node: AnyNode, api: NestedSettingsAPI): XRWan
+       const outletId = generateId('outlet')
+-      const downspout = DownspoutNode.parse({ name: 'Downspout', gutterId: current.id, outletId, length: Math.max(0.1, computeGutterEaveY(segment) - current.size), diameter: 0.07 })
+-      scene.applyNodeChanges({ update: [{ id: current.id, data: { outlets: [...current.outlets, { id: outletId, offset: hi <= lo ? 0 : offset, diameter: 0.07 }] } }], create: [{ node: downspout, parentId: segment.id }] })
++      const downspout = DownspoutNode.parse({ name: 'Downspout', parentId: segment.id, hostedBy: current.hostedBy, links: [downspoutLink(current.id, outletId)], length: Math.max(0.1, computeGutterEaveY(segment) - current.size), diameter: 0.07 })
++      scene.applyNodeChanges({ update: [{ id: current.id, data: { outlets: [...current.outlets, { id: outletId, offset: hi <= lo ? 0 : offset, diameter: 0.07 }], links: [...(current.links ?? []), outletLink(downspout.id, outletId)] } }], create: [{ node: downspout, parentId: segment.id }] })
+       api.select(downspout.id)
+     }, !node.roofSegmentId || node.length < 0.1)
+-    for (const downspout of Object.values(api.nodes)) if (downspout?.type === 'downspout' && downspout.gutterId === node.id) {
++    for (const downspout of Object.values(api.nodes)) if (downspout?.type === 'downspout' && downspoutMount(downspout).gutterId === node.id) {
+       action(`downspout-${downspout.id}-remove`, 'Downspouts', `Remove ${downspout.name || 'downspout'}`, () => {
+@@ -91,3 +93,3 @@ export function linkedSettingsRows(node: AnyNode, api: NestedSettingsAPI): XRWan
+         if (current?.type !== 'gutter') return
+-        useScene.getState().applyNodeChanges({ update: [{ id: current.id, data: { outlets: current.outlets.filter(outlet => outlet.id !== downspout.outletId) } }], delete: [downspout.id] })
++        useScene.getState().applyNodeChanges({ delete: [downspout.id] })
+       })
+@@ -96,5 +98,5 @@ export function linkedSettingsRows(node: AnyNode, api: NestedSettingsAPI): XRWan
+   if (node.type === 'downspout') {
+-    const gutter = api.nodes[node.gutterId ?? '']
++    const mount = downspoutMount(node), gutter = api.nodes[mount.gutterId as AnyNodeId]
+     if (gutter?.type === 'gutter') {
+-      const outlet = gutter.outlets.find(entry => entry.id === node.outletId)
++      const outlet = gutter.outlets.find(entry => entry.id === mount.outletId)
+       if (outlet) rows.push({ id: 'linked-outlet-position', kind: 'stepper', section: 'Placement', label: 'Along gutter', value: outlet.offset, min: -gutter.length / 2 + 0.05, max: gutter.length / 2 - 0.05, step: 0.05, onChange: value => {
+@@ -106,3 +108,3 @@ export function linkedSettingsRows(node: AnyNode, api: NestedSettingsAPI): XRWan
+   if (node.type === 'dormer') {
+-    const windows = Object.values(api.nodes).filter((child): child is WindowNode => child?.type === 'window' && (child.dormerId === node.id || child.parentId === node.id) && (child.dormerFace ?? 'front') === 'front')
++    const windows = Object.values(api.nodes).filter((child): child is WindowNode => isNativeWindow(child) && (child.dormerId === node.id || child.parentId === node.id) && (child.dormerFace ?? 'front') === 'front')
+     action('window-add', 'Windows', 'Add window', () => {
+@@ -111,3 +113,3 @@ export function linkedSettingsRows(node: AnyNode, api: NestedSettingsAPI): XRWan
+       const scene = useScene.getState()
+-      const existing = Object.values(scene.nodes).filter((child): child is WindowNode => child?.type === 'window' && (child.dormerId === current.id || child.parentId === current.id) && (child.dormerFace ?? 'front') === 'front')
++      const existing = Object.values(scene.nodes).filter((child): child is WindowNode => isNativeWindow(child) && (child.dormerId === current.id || child.parentId === current.id) && (child.dormerFace ?? 'front') === 'front')
+       const count = existing.length + 1
+diff --git a/src/integrations/pascal-editor/wand/models/nested-settings.ts b/src/integrations/pascal-editor/wand/models/nested-settings.ts
+--- a/src/integrations/pascal-editor/wand/models/nested-settings.ts
++++ b/src/integrations/pascal-editor/wand/models/nested-settings.ts
+@@ -1,2 +1,2 @@
+-import type { AnyNode, CabinetNode } from '@pascal-app/core'
++import { type AnyNode, type CabinetNode, isGeneralElement } from '@pascal-app/core'
+ import type { XRWandSettingRow } from '../../../../xr/wand/adapter'
+@@ -30,2 +30,4 @@ export function nestedSettingsRows(node: AnyNode, api: NestedSettingsAPI): XRWan
+   const rows: XRWandSettingRow[] = []
++  // One of these classes made without its own kind has none of the fields below.
++  if (isGeneralElement(node)) return rows
+   let section = 'Details'
+diff --git a/src/integrations/pascal-editor/wand/models/selection-fields.ts b/src/integrations/pascal-editor/wand/models/selection-fields.ts
+--- a/src/integrations/pascal-editor/wand/models/selection-fields.ts
++++ b/src/integrations/pascal-editor/wand/models/selection-fields.ts
+@@ -2,3 +2,3 @@ import {
+   type AnyNode, type AnyNodeId, type ParametricDescriptor, GROUND_SUPPORT_ID,
+-  getCeilingClampBound, getWallEffectiveHeightForNodes, nodeRegistry,
++  getCeilingClampBound, getWallEffectiveHeightForNodes, isGeneralElement, isNativeWall, nodeRegistry,
+   resolveCeilingHeight, resolveSelectionProxyId, terrainSupportLift,
+@@ -29,3 +29,5 @@ export function resolveHomogeneousSelection(ids: readonly string[], nodes: Nodes
+   const type = nodes[resolved[0]!]?.type
+-  return type && resolved.every((id) => nodes[id]?.type === type) ? type : null
++  // Nodes of one class can still be made differently: they then have no fields in common.
++  return type && resolved.every((id) => nodes[id]?.type === type &&
++    isGeneralElement(nodes[id]) === isGeneralElement(nodes[resolved[0]!])) ? type : null
+ }
+@@ -96,3 +98,3 @@ export function commitParametricNodeFields(id: AnyNodeId, patch: Record<string,
+   if (!node) return
+-  const parametrics = nodeRegistry.get(node.type)?.parametrics as ParametricDescriptor<AnyNode> | undefined
++  const parametrics = nodeRegistry.forNode(node)?.parametrics as ParametricDescriptor<AnyNode> | undefined
+   commitMultiNodeFields([id], () => patch as Partial<AnyNode>, parametrics)
+@@ -107,3 +109,3 @@ export function applyMultiHeightMode(
+       if ((node as { height?: number }).height != null) return {}
+-      if (node.type === 'wall') return { height: Math.max(0.1, getWallEffectiveHeightForNodes(node, nodes)) }
++      if (isNativeWall(node)) return { height: Math.max(0.1, getWallEffectiveHeightForNodes(node, nodes)) }
+       if (node.type === 'ceiling') {
+@@ -119,3 +121,3 @@ export function applyMultiHeightMode(
+     if ((node as { height?: number }).height == null) return {}
+-    if (node.type === 'wall') {
++    if (isNativeWall(node)) {
+       const terrainSupported = node.parentId != null &&
+diff --git a/src/integrations/pascal-editor/wand/models/settings-descriptors.ts b/src/integrations/pascal-editor/wand/models/settings-descriptors.ts
+--- a/src/integrations/pascal-editor/wand/models/settings-descriptors.ts
++++ b/src/integrations/pascal-editor/wand/models/settings-descriptors.ts
+@@ -60,3 +60,3 @@ export function resolveXRSettingsContext({
+   if (selectedNode) {
+-    const definition = nodeRegistry.get(selectedNode.type)
++    const definition = nodeRegistry.forNode(selectedNode)
+     if (!definition) return null
+diff --git a/src/integrations/pascal-editor/wand/models/settings-hierarchy.test.ts b/src/integrations/pascal-editor/wand/models/settings-hierarchy.test.ts
+--- a/src/integrations/pascal-editor/wand/models/settings-hierarchy.test.ts
++++ b/src/integrations/pascal-editor/wand/models/settings-hierarchy.test.ts
+@@ -33,3 +33,3 @@ test('gutter and dormer relationships take precedence over structural parents',
+   const gutter = { id: 'gutter', type: 'gutter', roofSegmentId: 'segment' }
+-  const downspout = { id: 'pipe', type: 'downspout', gutterId: 'gutter', parentId: 'segment' }
++  const downspout = { id: 'pipe', type: 'downspout', links: [{ port: 'top', target: 'gutter', targetPort: 'outlet:a', mode: 'linked' }], parentId: 'segment' }
+   const dormer = { id: 'dormer', type: 'dormer', roofSegmentId: 'segment' }
+diff --git a/src/integrations/pascal-editor/wand/models/settings-hierarchy.ts b/src/integrations/pascal-editor/wand/models/settings-hierarchy.ts
+--- a/src/integrations/pascal-editor/wand/models/settings-hierarchy.ts
++++ b/src/integrations/pascal-editor/wand/models/settings-hierarchy.ts
+@@ -1 +1,3 @@
++import { downspoutMount } from '@pascal-app/core'
++
+ export type SettingsHierarchyNode = {
+@@ -5,3 +7,3 @@ export type SettingsHierarchyNode = {
+   children?: readonly string[]
+-  gutterId?: string | null
++  links?: unknown
+   dormerId?: string | null
+@@ -11,4 +13,7 @@ export type SettingsHierarchyNode = {
+ 
++const drainOf = (node: SettingsHierarchyNode) =>
++  node.type === 'downspout' ? downspoutMount(node as Parameters<typeof downspoutMount>[0]).gutterId : undefined
++
+ export function resolveSettingsHierarchy<T extends SettingsHierarchyNode>(node: SettingsHierarchyNode, nodes: Readonly<Record<string, T | undefined>>) {
+-  const parent = nodes[node.gutterId ?? node.dormerId ?? node.roofSegmentId ?? node.wallId ?? node.parentId ?? '']
++  const parent = nodes[drainOf(node) ?? node.dormerId ?? node.roofSegmentId ?? node.wallId ?? node.parentId ?? '']
+   const directIds = new Set(node.children ?? [])
+@@ -16,3 +21,3 @@ export function resolveSettingsHierarchy<T extends SettingsHierarchyNode>(node:
+     directIds.has(child.id) ||
+-    (child.gutterId ?? child.dormerId ?? child.roofSegmentId ?? child.wallId ?? child.parentId) === node.id
++    (drainOf(child) ?? child.dormerId ?? child.roofSegmentId ?? child.wallId ?? child.parentId) === node.id
+   ))
+diff --git a/src/integrations/pascal-editor/wand/models/settings-model.ts b/src/integrations/pascal-editor/wand/models/settings-model.ts
+--- a/src/integrations/pascal-editor/wand/models/settings-model.ts
++++ b/src/integrations/pascal-editor/wand/models/settings-model.ts
+@@ -325,9 +325,2 @@ export function usePascalXRWandSettingsModel(
+     setSelection({ selectedIds: [] })
+-    if (selectedNode.type === 'downspout') {
+-      const gutter = useScene.getState().nodes[selectedNode.gutterId as AnyNodeId]
+-      if (gutter?.type === 'gutter') {
+-        useScene.getState().applyNodeChanges({ update: [{ id: gutter.id, data: { outlets: gutter.outlets.filter(outlet => outlet.id !== selectedNode.outletId) } }], delete: [selectedNode.id] })
+-        return
+-      }
+-    }
+     deleteNode(selectedId as AnyNodeId)

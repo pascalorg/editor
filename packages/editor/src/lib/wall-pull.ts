@@ -1,70 +1,31 @@
 /**
- * "Pull to continue": a selected wall's end carries a grip that, dragged,
- * draws the next wall from that end.
- *
- * Pressing the grip arms the wall tool on Walls, as a run (each wall starts
- * where the last ended, `wallDraftIsRun`) already started at the pulled end,
- * with the pulled wall's type: its assembly, thickness, height and finishes.
- * The drag shows the next wall; letting go places it, and the run carries on
- * from its far end, click by click, until Esc, a double-click, closing the loop
- * or teeing into a wall. Then the editor is back in Select, with the Rooms
- * shape and wall tool settings the user had.
- *
- * Its walls snap as every line run does once started (`wall-run-snap.ts`):
- * square to the wall before — the pulled one, for the first — or the house's
- * axes, 15° steps past that, Alt free. The 3D wall tool and the floor plan each
- * seed their run from this store, the way they share the plain run: whichever
- * view owns the input places the walls.
+ * "Pull to continue": dragged, an arrow past a selected wall's end draws the next wall from
+ * there, with the wall's own type, and the run carries on click by click until Esc, a
+ * double-click, closing the loop or meeting a wall. Then the editor is back in Select, with the
+ * drawing shape and the tool settings it had. The drawing family draws the run (`drawing-pull`);
+ * this only says what a wall's run is drawn with.
  */
 
 import {
   type AnyNodeId,
+  findLevelAncestorId,
   getWallThickness,
+  isNativeWall,
+  type LevelNode,
+  queryWalls,
+  sameWallPoint,
   useScene,
   WALL_CONSTRUCTION_FIELDS,
   type WallNode,
-  type WallPlanPoint,
   wallFollowsStorey,
   wallPullSeed,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { create } from 'zustand'
 import useEditor from '../store/use-editor'
-import type { ContinuationMode } from './continuation'
-import { getWallDrawVariant, selectWallDrawVariant } from './wall-draw-variant'
-import { publishWallRunFeedback } from './wall-run-snap'
-
-export type WallPullRun = {
-  /** Bumped per pull, so each view seeds its draft from it once. */
-  seq: number
-  sourceWallId: AnyNodeId
-  levelId: AnyNodeId
-  /** The pulled end, where the run started: its walls can close square back to it. */
-  runStart: WallPlanPoint
-  /** Where the first wall starts: the pulled end. */
-  start: WallPlanPoint
-  /** Unit direction of the pulled wall, pointing out of the pulled end. */
-  reference: WallPlanPoint
-  /** The view the grip was pulled in; the floor plan drafts a 3D pull only beside it. */
-  origin: '2d' | '3d'
-  /** From the press on the grip until it is let go. */
-  dragging: boolean
-}
-
-type WallPullState = { run: WallPullRun | null }
-
-/** The open pull run, if any. */
-export const useWallPullRun = create<WallPullState>(() => ({ run: null }))
-
-/**
- * Whether the wall tool's open segment belongs to a run: a Polygon room's sides, or the walls
- * pulled from a wall end. A run's segment holds square to the one before it (`wall-run-snap.ts`)
- * and the next chains from its end. Otherwise it is a Walls segment: one wall, locked to 15° rays
- * from its start, and the tool stops once it is placed.
- */
-export function wallDraftIsRun(): boolean {
-  return getWallDrawVariant() !== 'walls' || useWallPullRun.getState().run !== null
-}
+import { pulledLeg, releaseDrawingPull, useDrawingPull } from './drawing-pull'
+import { holdPress, isSceneTaken } from './held-press'
+import type { PressEvent } from './press'
+import { selectWallDrawVariant } from './wall-draw-variant'
 
 /**
  * The wall tool defaults that draw walls of `wall`'s type (core
@@ -84,100 +45,120 @@ export function wallPullTypePatch(wall: WallNode, storeyHeight: number | null): 
   return patch as Partial<WallNode>
 }
 
-// What the pull changed for its run, put back when it ends.
-let restore: { shape: ContinuationMode; toolDefaults: Record<string, unknown> | null } | null = null
-let stopWatching: (() => void) | null = null
-let pullSeq = 0
+/** Start a run out of an end of wall `wallId`, with the press on its arrow. False when there is no such wall. */
+export function startWallPull(
+  wallId: string,
+  endpoint: 'start' | 'end',
+  press: PressEvent,
+): boolean {
+  const { nodes } = useScene.getState()
+  const wall = nodes[wallId as AnyNodeId]
+  if (!isNativeWall(wall)) return false
+  const levelId = findLevelAncestorId(wall.id, nodes)
+  if (!levelId || levelId !== wall.parentId) return false
+  const level = nodes[levelId as AnyNodeId] as LevelNode
+  const seed = wallPullSeed(wall, endpoint)
+  if (!seed || isSceneTaken(press)) return false
 
-/**
- * Start a pull from `endpoint` of wall `wallId`: arm the Walls run at that end
- * with the wall's type. `origin` is the view the grip was pressed in. False
- * when there is no such wall.
- */
-export function startWallPull(args: {
-  wallId: string
-  endpoint: 'start' | 'end'
-  origin: '2d' | '3d'
-}): boolean {
-  const nodes = useScene.getState().nodes
-  const wall = nodes[args.wallId as AnyNodeId]
-  if (wall?.type !== 'wall' || !wall.parentId) return false
-  const level = nodes[wall.parentId as AnyNodeId]
-  if (level?.type !== 'level') return false
-  const seed = wallPullSeed(wall, args.endpoint)
-  if (!seed) return false
-
-  endWallPullRun()
+  useDrawingPull.getState().pull?.end()
   const editor = useEditor.getState()
-  restore = {
-    shape: editor.getContinuation('wall'),
-    toolDefaults: (editor.toolDefaults.wall as Record<string, unknown> | undefined) ?? null,
-  }
-  // The grips belong to a selected wall; drawing goes on without one.
+  const shape = editor.getContinuation('wall')
+  const toolDefaults = (editor.toolDefaults.wall as Record<string, unknown> | undefined) ?? null
+  // Drawing goes on without a selection.
   useViewer.getState().setSelection({ selectedIds: [], levelId: level.id })
   selectWallDrawVariant('walls')
   editor.setToolDefaults('wall', wallPullTypePatch(wall, level.height ?? null))
-  editor.armToolMode({ mode: 'build', tool: 'wall' })
-  pullSeq += 1
-  useWallPullRun.setState({
-    run: {
-      seq: pullSeq,
-      sourceWallId: wall.id as AnyNodeId,
-      levelId: wall.parentId as AnyNodeId,
-      runStart: seed.start,
-      start: seed.start,
-      reference: seed.reference,
-      origin: args.origin,
+  const from = ({ start, reference }: NonNullable<ReturnType<typeof wallPullSeed>>) => ({
+    start: [start[0], start[1]] as [number, number],
+    reference: [reference[0], reference[1]] as [number, number],
+  })
+  let stopWatching = () => {}
+  let open = true
+  const end = () => {
+    if (!open) return
+    open = false
+    held.end()
+    pulledLeg.place = null
+    stopWatching()
+    useDrawingPull.setState({ pull: null })
+    const now = useEditor.getState()
+    if (now.mode === 'build' && now.tool === 'wall') now.armToolMode({ mode: 'select' })
+    const after = useEditor.getState()
+    if (after.getContinuation('wall') !== shape) after.setContinuation('wall', shape)
+    after.setToolDefaults('wall', toolDefaults)
+  }
+  /** What the next leg goes on from; null once the run has gone along a wall to another point. */
+  let source: WallNode | null = wall
+  let side = endpoint
+  const goOnFrom = (next: WallNode | undefined) => {
+    const { pull } = useDrawingPull.getState()
+    const seeded = next && wallPullSeed(next, side)
+    if (!pull) return
+    if (!next || !seeded) return end()
+    source = next
+    useDrawingPull.setState({
+      pull: { ...pull, sourceId: next.id as AnyNodeId, ...from(seeded) },
+    })
+  }
+  const startFrom = (start: [number, number], reference: [number, number]) => {
+    const { pull } = useDrawingPull.getState()
+    if (!pull) return
+    source = null
+    useDrawingPull.setState({ pull: { ...pull, start, reference } })
+  }
+  const goOn = (legId: AnyNodeId) => {
+    const leg = useScene.getState().nodes[legId]
+    side = 'end'
+    goOnFrom(isNativeWall(leg) ? leg : undefined)
+  }
+  useDrawingPull.setState({
+    pull: {
+      kind: wall.type,
+      sourceId: wall.id as AnyNodeId,
+      ...from(seed),
       dragging: true,
+      startFrom,
+      goOn,
+      end,
     },
   })
-  watchWallPullRun()
-  return true
-}
-
-function watchWallPullRun() {
-  stopWatching?.()
-  // Leaving the wall tool (another tool, Select) ends the run.
-  const stopEditor = useEditor.subscribe((state) => {
-    if (!(state.mode === 'build' && state.tool === 'wall')) endWallPullRun()
+  editor.armToolMode({ mode: 'build', tool: 'wall' })
+  // The tool draws where the views say the pointer is; what it does ends here.
+  const held = holdPress({
+    press,
+    overViews: true,
+    onRelease: releaseDrawingPull,
+    onCancel: end,
   })
-  // A release the view did not take as the placing click (off the plan, say)
-  // still ends the drag; the run waits for a click.
-  const onPointerUp = () => releaseWallPullDrag()
-  const target = typeof window === 'undefined' ? null : window
-  target?.addEventListener('pointerup', onPointerUp)
-  target?.addEventListener('pointercancel', onPointerUp)
+  // Leaving the wall tool (another tool, Select) ends the run.
+  const stopTool = useEditor.subscribe((state) => {
+    if (!(state.mode === 'build' && state.tool === 'wall')) end()
+  })
+  // Every leg goes on from the wall before it as that stands: someone else can stretch, rebuild or
+  // divide it, or take it away.
+  const stopSource = useScene.subscribe(({ nodes }, { nodes: before }) => {
+    const was = source
+    if (!was) return
+    const now = nodes[was.id]
+    if (now === was) return
+    const corner = was[side]
+    let next = isNativeWall(now) ? now : undefined
+    if (next && !sameWallPoint(next[side], corner))
+      next =
+        queryWalls(nodes, level.id).find(
+          (piece) => !before[piece.id] && sameWallPoint(piece[side], corner),
+        ) ?? next
+    if (next) {
+      const { height } = nodes[level.id] as typeof level
+      const drawn = wallPullTypePatch(next, height ?? null)
+      if (JSON.stringify(drawn) !== JSON.stringify(wallPullTypePatch(was, height ?? null)))
+        useEditor.getState().setToolDefaults('wall', drawn)
+    }
+    goOnFrom(next)
+  })
   stopWatching = () => {
-    stopEditor()
-    target?.removeEventListener('pointerup', onPointerUp)
-    target?.removeEventListener('pointercancel', onPointerUp)
+    stopTool()
+    stopSource()
   }
-}
-
-/** The grip was let go: the run goes on by clicks. */
-export function releaseWallPullDrag(): void {
-  const run = useWallPullRun.getState().run
-  if (run?.dragging) useWallPullRun.setState({ run: { ...run, dragging: false } })
-}
-
-/**
- * End the pull run, however its walls ended: back to Select from the wall tool,
- * with the Rooms shape and wall tool defaults the pull replaced. No-op when no
- * run is open.
- */
-export function endWallPullRun(): void {
-  const run = useWallPullRun.getState().run
-  if (!run) return
-  useWallPullRun.setState({ run: null })
-  stopWatching?.()
-  stopWatching = null
-  publishWallRunFeedback(null)
-  const editor = useEditor.getState()
-  if (editor.mode === 'build' && editor.tool === 'wall') editor.armToolMode({ mode: 'select' })
-  const saved = restore
-  restore = null
-  if (!saved) return
-  const after = useEditor.getState()
-  if (after.getContinuation('wall') !== saved.shape) after.setContinuation('wall', saved.shape)
-  after.setToolDefaults('wall', saved.toolDefaults)
+  return true
 }

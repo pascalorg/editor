@@ -14,11 +14,11 @@ test('deferred click cleanup removes the listener from its original window', () 
   }) as typeof setTimeout)
   try {
     Object.defineProperty(globalThis, 'window', { configurable: true, value: target })
-    swallowNextClick()
+    swallowNextClick(null)
     Reflect.deleteProperty(globalThis, 'window')
     expect(cleanup).toBeDefined()
     expect(() => cleanup?.()).not.toThrow()
-    expect(remove).toHaveBeenCalledTimes(1)
+    expect(remove.mock.calls.map(([type]) => type)).toContain('click')
   } finally {
     timer.mockRestore()
     remove.mockRestore()

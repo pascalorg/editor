@@ -1,5 +1,6 @@
-import { queryNodes } from '../runtime/node-queries'
-import type { AnyNode, AnyNodeId, BuildingNode, SlabNode, WallNode } from '../schema'
+import { queryNodes, queryWalls } from '../runtime/node-queries'
+import type { AnyNode, AnyNodeId, BuildingNode, SlabNode } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import { levelPlaneWorldY } from '../services/storey'
 import { pointInPolygon, pointOnPolygonBoundary } from '../systems/slab/slab-support'
 import { levelFrame } from './building-footprint'
@@ -51,10 +52,10 @@ export function resolveGroundSlab(node: SlabNode, nodes: Nodes): SlabNode {
   const slab = liftedManualSlab(nodes, withHostedCutterHoles(node, nodes))
   const parentId = node.parentId
   const polygon = getRenderableSlabPolygon(slab, {
-    walls: queryNodes<WallNode>(nodes, { type: 'wall', parentId }),
-    siblingSlabs: queryNodes<SlabNode>(nodes, { type: 'slab', parentId }).filter(
-      (sibling) => sibling.id !== node.id,
-    ),
+    walls: queryWalls(nodes, parentId),
+    siblingSlabs: queryNodes(nodes, { type: 'slab', parentId })
+      .filter((node) => hasNativeTrait(node, 'polygon'))
+      .filter((sibling) => sibling.id !== node.id),
   })
   return { ...slab, polygon }
 }
@@ -74,8 +75,10 @@ export function resolveSiteGround(siteId: string | null | undefined, nodes: Node
   const supports: Support[] = []
   const addSlabs = (parentId: string, building: BuildingNode | null, base: number) => {
     const toLocal = levelFrame(building)
-    for (const node of queryNodes(nodes, { type: 'slab', parentId })) {
-      if (node.type !== 'slab' || node.recessed || node.polygon.length < 3) continue
+    for (const node of queryNodes(nodes, { type: 'slab', parentId }).filter((node) =>
+      hasNativeTrait(node, 'polygon'),
+    )) {
+      if (node.recessed || node.polygon.length < 3) continue
       const slab = resolveGroundSlab(node, nodes)
       const top = base + slab.elevation
       if (Number.isFinite(top)) supports.push({ slab, top, toLocal })

@@ -29,6 +29,7 @@ import {
 } from '../procedural-items/spatial'
 import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { type AnyNode, getScaledDimensions, type ItemNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { resolveCeilingHeight } from '../services/level-height'
 import { CEILING_DRAW_OFFSET } from '../services/storey'
 import {
@@ -172,7 +173,7 @@ function hasNonFloorHost(node: AnyNode, byId: Map<string, AnyNode>): boolean {
     seen.add(current.id)
     if (
       current.type === 'ceiling' ||
-      current.type === 'wall' ||
+      isNativeWall(current) ||
       current.type === 'roof' ||
       current.type === 'roof-segment' ||
       current.type === 'block'
@@ -264,7 +265,7 @@ export function collectOccupiedFootprints(
       const levelId = resolveNodeLevelId(node.id, byId)
       if (options?.levelId && levelId !== options.levelId) continue
       if (effectiveParent?.type === 'level' && isFloorUnderlay(node)) continue
-      if (node.wallId || effectiveParent?.type === 'wall') continue
+      if (node.wallId || isNativeWall(effectiveParent)) continue
       const evaluated = cachedEvaluateProcedural(node, evalCache)
       if (!evaluated) continue
       const aabb = proceduralPlanAabbInLevel(node, byId, {
@@ -287,7 +288,7 @@ export function collectOccupiedFootprints(
     if (options?.levelId && levelId !== options.levelId) continue
     if (effectiveParent?.type === 'level' && isFloorUnderlay(node)) continue
     // A wall's children keep wall-local coordinates and are read by the wall observations.
-    if (effectiveParent?.type === 'wall') continue
+    if (isNativeWall(effectiveParent)) continue
     const aabb = itemPlanAabbInLevel(node, byId, { nodes: nodesRecord, frameCache })
     if (!aabb) continue
     const name = node.name ?? node.asset?.name
@@ -2042,7 +2043,7 @@ export type WallFace = { a: Vec2; b: Vec2; halfThickness: number }
 /**
  * The walls of a level (resolved through `byId`), as the mid-room check reads them: its wall nodes.
  */
-function toWallFace(node: Extract<AnyNode, { type: 'wall' }>): WallFace | null {
+function toWallFace(node: import('../schema/nodes/wall').WallNode): WallFace | null {
   if (
     !Array.isArray(node.start) ||
     node.start.length !== 2 ||
@@ -2079,7 +2080,7 @@ export function wallFacesOn(
   const walls: WallFace[] = []
   for (const node of list) {
     if (levelId !== undefined && resolveNodeLevelId(node.id, resolvedById) !== levelId) continue
-    if (node.type === 'wall') {
+    if (isNativeWall(node)) {
       const face = toWallFace(node)
       if (face) walls.push(face)
     }
@@ -2140,7 +2141,7 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
     const zones: Extract<AnyNode, { type: 'zone' }>[] = []
     for (const node of list) {
       if (resolveNodeLevelId(node.id, byId) !== targetLevel) continue
-      if (node.type === 'wall') {
+      if (isNativeWall(node)) {
         const face = toWallFace(node)
         if (face) walls.push(face)
       } else if (node.type === 'zone') {

@@ -10,6 +10,7 @@ import {
   generateId,
   ItemNode,
   initSpaceDetectionSync,
+  isNativeSlab,
   LevelNode,
   levelFootprints,
   type SceneCommit,
@@ -491,7 +492,7 @@ describe('floor footprints', () => {
     expect(setRoomRelativeFloorHeight(livingId, 0.3)).toMatchObject({ status: 'applied' })
     const platform = Object.values(nodes()).find(
       (node): node is SlabNode =>
-        node.type === 'slab' && node.plateRole === 'platform' && !!node.zoneIds?.includes(livingId),
+        isNativeSlab(node) && node.plateRole === 'platform' && !!node.zoneIds?.includes(livingId),
     )
     expect(platform).toBeDefined()
     expect(roomOwnedPlateDrillTarget(nodes(), platform!)?.id).toBe(house.id)

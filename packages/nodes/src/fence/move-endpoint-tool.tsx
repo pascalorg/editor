@@ -6,6 +6,7 @@ import {
   formatAngleRadians,
   type GridEvent,
   getWallCurveLength,
+  isNativeWall,
   usePascalI18n,
   useScene,
   type WallNode,
@@ -187,7 +188,7 @@ export const MoveFenceEndpointTool: React.FC<{ target: MovingFenceEndpoint }> = 
     for (const node of Object.values(nodes)) {
       if (!node) continue
       if ((node.parentId ?? null) !== parentId) continue
-      if (node.type === 'wall') walls.push(node)
+      if (isNativeWall(node)) walls.push(node)
       else if (node.type === 'fence' && node.id !== fenceId) fences.push(node)
     }
     return referenceSegments(walls, fences)

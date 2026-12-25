@@ -5,6 +5,7 @@ import {
   type ParametricDescriptor,
   useScene,
 } from '@pascal-app/core'
+import { editByHand } from './edit-consent'
 
 /** A field edit with what its kind's parametrics derive and reconcile from it, as updates. */
 export function parametricNodeUpdates(
@@ -15,7 +16,7 @@ export function parametricNodeUpdates(
   const node = nodes[nodeId]
   if (!node) return []
 
-  const parametrics = nodeRegistry.get(node.type)?.parametrics as
+  const parametrics = nodeRegistry.forNode(node)?.parametrics as
     | ParametricDescriptor<AnyNode>
     | undefined
   let patch = requestedPatch as Record<string, unknown>
@@ -42,5 +43,5 @@ export function commitParametricNodeFields(
   requestedPatch: Partial<AnyNode>,
 ): void {
   const updates = parametricNodeUpdates(nodeId, requestedPatch)
-  if (updates.length) useScene.getState().updateNodes(updates)
+  editByHand(updates)
 }

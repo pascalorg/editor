@@ -10,6 +10,7 @@ export const downspoutRenderDefinition: NodeRenderDefinition<typeof DownspoutNod
 } = {
   kind: 'downspout',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['downspout'],
   schema: DownspoutNode,
   frame: downspoutFrame,

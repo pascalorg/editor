@@ -1,6 +1,5 @@
 import type { GeometryContext } from '@pascal-app/core'
 import { Group, SphereGeometry, Vector3 } from 'three'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { buildSection } from '../duct-segment/recipe'
 import {
   GeometryMesh as Mesh,
@@ -50,7 +49,7 @@ export function buildPipeSegmentGeometry(node: PipeSegmentNode, ctx?: GeometryCo
   const group = new Group()
   if (node.path.length < 2) return group
 
-  const radius = (node.diameter * INCHES_TO_METERS) / 2
+  const radius = node.diameter / 2
   const material = createPipeMaterial(node)
   const points = node.path.map(([x, y, z]) => new Vector3(x, y, z))
 

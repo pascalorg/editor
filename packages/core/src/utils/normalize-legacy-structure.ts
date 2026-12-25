@@ -1,7 +1,14 @@
+import { copyRecord, finishSteps } from '../ingress/steps'
 export function normalizeLegacyStructure(source: Record<string, unknown>): Record<string, unknown> {
-  const nodes: Record<string, any> = { ...source }
+  return finishSteps(normalizeLegacyStructureSteps(source))
+}
+export function* normalizeLegacyStructureSteps(source: Record<string, unknown>) {
+  const nodes: Record<string, any> = yield* copyRecord(source)
   let changed = false
-  for (const [id, node] of Object.entries(nodes)) {
+  for (const id in nodes) {
+    yield
+    if (!Object.hasOwn(nodes, id)) continue
+    const node = nodes[id]!
     if (node?.type !== 'site' || !Array.isArray(node.children)) continue
     const children = node.children.map((child: any) => {
       if (!child || typeof child !== 'object' || typeof child.id !== 'string') return child
@@ -13,7 +20,10 @@ export function normalizeLegacyStructure(source: Record<string, unknown>): Recor
       nodes[id] = { ...node, children }
     }
   }
-  for (const [id, node] of Object.entries(nodes)) {
+  for (const id in nodes) {
+    yield
+    if (!Object.hasOwn(nodes, id)) continue
+    const node = nodes[id]!
     // Door/window normalization parses defaults before structural migration.
     // Retain absence here so old openings cannot look like newly created ones.
     if (

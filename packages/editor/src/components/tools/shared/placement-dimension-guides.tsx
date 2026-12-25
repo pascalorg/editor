@@ -100,7 +100,7 @@ function PlacementDimensionGuide({
           (start[1] + end[1]) / 2 + 0.015,
           (start[2] + end[2]) / 2,
         ]}
-        style={{ pointerEvents: 'auto', userSelect: 'none' }}
+        style={{ pointerEvents: 'none', userSelect: 'none' }}
         zIndexRange={[100, 0]}
       >
         <div
@@ -111,7 +111,7 @@ function PlacementDimensionGuide({
             event.stopPropagation()
             usePlacementPreview.getState().selectDimension(dimension.id)
           }}
-          style={{ cursor: 'text', pointerEvents: 'auto' }}
+          style={dimension.typeable ? { cursor: 'text', pointerEvents: 'auto' } : undefined}
         >
           {dimensionInput || formatMeasurement(dimension.value, unit, metricNotation)}
         </div>

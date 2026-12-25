@@ -1,5 +1,4 @@
 import type { FloorplanGeometry, GeometryContext } from '@pascal-app/core'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { accessoryFloorplan } from '../shared/accessory-floorplan'
 import { buildDuctFittingGeometry } from './geometry'
 import { getDuctFittingPorts } from './ports'
@@ -46,7 +45,7 @@ export function buildDuctFittingFloorplan(
       x2: px,
       y2: pz,
       stroke: bodyStroke,
-      strokeWidth: port.diameter * INCHES_TO_METERS,
+      strokeWidth: port.diameter,
       strokeLinecap: 'round',
       opacity: showSelectedChrome ? 0.95 : 0.8,
     })
@@ -56,7 +55,7 @@ export function buildDuctFittingFloorplan(
     kind: 'circle',
     cx,
     cy: cz,
-    r: (node.diameter * INCHES_TO_METERS) / 2 + 0.015,
+    r: node.diameter / 2 + 0.015,
     fill: bodyStroke,
     stroke: accent,
     strokeWidth: 1.5,

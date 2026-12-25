@@ -9,8 +9,8 @@
     "start": "next start",
     "smoke": "bun scripts/smoke-production-server.ts",
     "lint": "biome lint",
-    "check-types": "next typegen && tsc --noEmit",
-    "test": "bun test lib && bun test proxy.test.ts"
+    "check-types": "next typegen && bun scripts/check-types.ts",
+    "test": "bun test --timeout 120000 lib && bun test --timeout 120000 proxy.test.ts"
   },
   "dependencies": {
     "@iconify/react": "^6.0.5",

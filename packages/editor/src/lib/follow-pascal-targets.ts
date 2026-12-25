@@ -57,7 +57,7 @@ function clearanceAbove(nodes: Nodes, id: string): number | undefined {
   let highest: number | undefined
   for (const node of Object.values(nodes)) {
     if (node.type !== 'roof' || buildingOf(nodes, node.id) !== building) continue
-    const clears = nodeRegistry.get(node.type)?.capabilities?.reveal?.clears
+    const clears = nodeRegistry.forNode(node)?.capabilities?.reveal?.clears
     const box = boxOf(nodes, node.id)
     if (!(clears && box)) continue
     highest = Math.max(highest ?? Number.NEGATIVE_INFINITY, box.max[1] + clears.height)

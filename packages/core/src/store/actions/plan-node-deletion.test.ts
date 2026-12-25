@@ -5,6 +5,7 @@ import { RoofSegmentNode } from '../../schema/nodes/roof-segment'
 import { WallNode } from '../../schema/nodes/wall'
 import { WindowNode } from '../../schema/nodes/window'
 import type { AnyNode, AnyNodeId } from '../../schema/types'
+import { initializeWallLayout } from '../../systems/wall/wall-authoring'
 import useScene from '../use-scene'
 import { planNodeDeletion } from './node-actions'
 
@@ -27,6 +28,7 @@ function seed(nodes: AnyNode[]) {
   const level = LevelNode.parse({ children: nodes.filter((n) => !n.parentId).map((n) => n.id) })
   const record: Record<string, AnyNode> = { [level.id]: level }
   for (const node of nodes) record[node.id] = { ...node, parentId: node.parentId ?? level.id }
+  initializeWallLayout(Object.values(record))
   useScene.setState({ nodes: record as Record<AnyNodeId, AnyNode>, rootNodeIds: [level.id] })
 }
 

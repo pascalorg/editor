@@ -5,11 +5,18 @@ import { floorConstructionLift, liftedManualSlab } from '../lib/floor-constructi
 import { floorFinishTopAt } from '../lib/floor-script'
 import { selectSlabSupportForItem } from '../lib/item-slab-support'
 import { getOpeningWallPlacement, getOpeningWallPlanPlacement } from '../lib/opening-floor-datum'
-import { getRenderableSlabPolygon } from '../lib/slab-polygon'
+import { getRenderableSlabPolygon, prepareSlabPolygonContext } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import { nodeRegistry } from '../registry/registry'
 import type { FrameContext } from '../registry/types'
 import { queryNodes } from '../runtime/node-queries'
+import { nodeRecordVersion } from '../runtime/record-edits'
+import {
+  isNativeSlab,
+  isNativeStair,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
 import { getBlockFaceFrame } from '../schema/nodes/block'
 import type { CabinetModuleNode, CabinetNode } from '../schema/nodes/cabinet'
 import type { CeilingNode } from '../schema/nodes/ceiling'
@@ -94,7 +101,7 @@ export function proceduralLocalPose(node: ProceduralItemNode, nodes: QueryNodes)
   }
   if (!node.wallId) return { position, rotation }
   const wall = ownNode(nodes, node.wallId)
-  if (wall?.type !== 'wall') throw new Error('Missing wall host')
+  if (!isNativeWall(wall)) throw new Error('Missing wall host')
   const reference = evaluateRecipe(node.recipe, node.parameters).surfaces.find(
     (s) => s.id === node.recipe.mounting?.reference,
   )
@@ -117,13 +124,60 @@ export function proceduralFootprint(node: ProceduralItemNode) {
   return { position, rotation: node.rotation, dimensions: e.dimensions }
 }
 
-function levelSurfaces(nodes: FrameContext['nodes'], levelId: string) {
+type LevelSurfaces = {
+  slabs: SlabNode[]
+  walls: WallNode[]
+  /** The slabs at their construction height, and each one's outline as it is drawn. */
+  supports: () => { slabs: SlabNode[]; outline: (slab: SlabNode) => [number, number][] }
+}
+const surfacesMemo = new WeakMap<object, { version: number; byLevel: Map<string, LevelSurfaces> }>()
+
+function readLevelSurfaces(nodes: FrameContext['nodes'], levelId: string): LevelSurfaces {
   // An indexed read: frames resolve per pose, never by enumerating the scene.
   const siblings = queryNodes(nodes, { type: ['slab', 'wall'], parentId: levelId })
+  const slabs = siblings.filter((n): n is SlabNode => isNativeSlab(n) && Array.isArray(n.polygon))
+  const walls = siblings.filter((n): n is WallNode => isNativeWall(n) && Array.isArray(n.start))
+  let supports: ReturnType<LevelSurfaces['supports']> | undefined
   return {
-    slabs: siblings.filter((n): n is SlabNode => n.type === 'slab'),
-    walls: siblings.filter((n): n is WallNode => n.type === 'wall'),
+    slabs,
+    walls,
+    supports: () => {
+      if (supports) return supports
+      const lifted = slabs.map((slab) => liftedManualSlab(nodes, slab))
+      const outlines = new Map<SlabNode, [number, number][]>()
+      let prepared: ReturnType<typeof prepareSlabPolygonContext> | undefined
+      supports = {
+        slabs: lifted,
+        outline: (slab) => {
+          let outline = outlines.get(slab)
+          if (!outline) {
+            prepared ??= prepareSlabPolygonContext({ walls, siblingSlabs: lifted })
+            outline = getRenderableSlabPolygon(slab, prepared)
+            outlines.set(slab, outline)
+          }
+          return outline
+        },
+      }
+      return supports
+    },
   }
+}
+
+/** A level's floors and walls, read once for every pose asked of the same unchanged record. */
+function levelSurfaces(nodes: FrameContext['nodes'], levelId: string): LevelSurfaces {
+  const version = nodeRecordVersion(nodes)
+  if (version === undefined) return readLevelSurfaces(nodes, levelId)
+  let entry = surfacesMemo.get(nodes)
+  if (!entry || entry.version !== version) {
+    entry = { version, byLevel: new Map() }
+    surfacesMemo.set(nodes, entry)
+  }
+  let surfaces = entry.byLevel.get(levelId)
+  if (!surfaces) {
+    surfaces = readLevelSurfaces(nodes, levelId)
+    entry.byLevel.set(levelId, surfaces)
+  }
+  return surfaces
 }
 
 /** The height of the slab or ground under a node that stands directly on a level. */
@@ -136,39 +190,35 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes'], builtinOnly = fa
   const supportSlabId = (node as { supportSlabId?: string }).supportSlabId
   const capability = builtinOnly
     ? BUILT_IN_FLOOR_PLACED[node.type as keyof typeof BUILT_IN_FLOOR_PLACED]
-    : nodeRegistry.get(node.type)?.capabilities.floorPlaced
-  const { slabs, walls } = levelSurfaces(nodes, levelId)
+    : nodeRegistry.forNode(node)?.capabilities.floorPlaced
   const ground =
     levelBaseElevationAt(nodesRecord, levelId, position[0], position[2]) +
     floorConstructionLift(nodesRecord, node)
   if (supportSlabId === 'ground') return ground
-  const supportSlabs = slabs.map((slab) => liftedManualSlab(nodesRecord, slab))
+  const supports = levelSurfaces(nodes, levelId).supports()
   const supportFor = (footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 }) =>
-    selectSlabSupportForItem(
-      supportSlabs,
-      footprint,
-      (slab) => getRenderableSlabPolygon(slab, { walls, siblingSlabs: supportSlabs }),
-      { preferredSlabId: supportSlabId },
-    )
+    selectSlabSupportForItem(supports.slabs, footprint, supports.outline, {
+      preferredSlabId: supportSlabId,
+    })
   const onSlab = (slab: SlabNode, at: Vec3) =>
     floorFinishTopAt(nodesRecord, levelId, slab.id, at[0], at[2]) ?? slab.elevation ?? 0.05
   if (capability || node.type === 'cabinet' || node.type === 'cabinet-module') {
     const footprints = capability
       ? getFloorPlacedFootprints(capability, node, { nodes: nodesRecord })
       : []
-    const supports = footprints.map((footprint) => {
+    const elected = footprints.map((footprint) => {
       const at = footprint.position ?? position
       return { slab: supportFor({ ...footprint, position: at }), at }
     })
     const preferred = ownNode(nodes, supportSlabId)
-    const prefersBase = preferred?.type === 'slab' && preferred.plateRole === 'base'
-    const pinned = supports.find(
+    const prefersBase = isNativeSlab(preferred) && preferred.plateRole === 'base'
+    const pinned = elected.find(
       ({ slab }) =>
         slab && (slab.id === supportSlabId || (prefersBase && slab.plateRole === 'platform')),
     )
     if (pinned?.slab) return onSlab(pinned.slab, pinned.at)
-    return supports.length
-      ? Math.max(...supports.map(({ slab, at }) => (slab ? onSlab(slab, at) : ground)))
+    return elected.length
+      ? Math.max(...elected.map(({ slab, at }) => (slab ? onSlab(slab, at) : ground)))
       : ground
   }
   if (!(isProceduralItem(node) || node.type === 'item' || node.type === 'shelf')) return 0
@@ -238,12 +288,13 @@ export function storedPlacementFrame(node: AnyNode, ctx: FrameContext): Frame {
   const position = [...(transform.position ?? [0, 0, 0])] as Vec3
   const capability = ctx.builtinOnly
     ? BUILT_IN_FLOOR_PLACED[node.type as keyof typeof BUILT_IN_FLOOR_PLACED]
-    : nodeRegistry.get(node.type)?.capabilities.floorPlaced
+    : nodeRegistry.forNode(node)?.capabilities.floorPlaced
   if (
     !('surfaceBinding' in node && node.surfaceBinding) &&
     (!capability?.applies || capability.applies(node))
   ) {
-    if (!planOnlyWalk) position[1] += floorLift(node, ctx.nodes, ctx.builtinOnly)
+    if (!planOnlyWalk)
+      position[1] += ctx.floorLift?.(node) ?? floorLift(node, ctx.nodes, ctx.builtinOnly)
   }
   return onAttachmentSurface(node, ctx, frame(position, rotation ?? [0, 0, 0]))
 }
@@ -313,12 +364,12 @@ export function openingFrame(node: DoorNode | WindowNode, ctx: FrameContext): Fr
   const face =
     parent?.type === 'roof-segment' && node.roofFace
       ? getRoofWallFaceFrame(parent, node.roofFace)
-      : parent?.type === 'dormer' && node.type === 'window'
+      : parent?.type === 'dormer' && isNativeWindow(node)
         ? getDormerWallFaceFrame(parent, node.dormerFace ?? 'front')
         : null
   if (face)
     return composeFrames(frame(face.origin, [0, face.yaw, 0]), storedPlacementFrame(node, ctx))
-  if (parent?.type !== 'wall' || node.roofSegmentId) return storedPlacementFrame(node, ctx)
+  if (!isNativeWall(parent) || node.roofSegmentId) return storedPlacementFrame(node, ctx)
   const placement = planOnlyWalk
     ? getOpeningWallPlanPlacement(parent, node)
     : getOpeningWallPlacement(parent, node, ctx.nodes)
@@ -380,7 +431,7 @@ export function itemFrame(
     }
   }
   if (parent.type === 'level' && !planOnlyWalk)
-    pose.position[1] += floorLift(node, nodes, ctx.builtinOnly)
+    pose.position[1] += ctx.floorLift?.(node) ?? floorLift(node, nodes, ctx.builtinOnly)
   return onAttachmentSurface(node, ctx, frame(pose.position, pose.rotation))
 }
 
@@ -390,7 +441,7 @@ export function itemFrame(
  */
 export function stairSegmentFrame(node: StairSegmentNode, ctx: FrameContext): Frame {
   const { nodes, parent } = ctx
-  if (parent?.type === 'stair') {
+  if (isNativeStair(parent)) {
     const segments = (parent.children ?? [])
       .map((id) => nodes[id])
       .filter((n): n is StairSegmentNode => n?.type === 'stair-segment')

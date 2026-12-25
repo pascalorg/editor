@@ -1,7 +1,7 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
 import { describe, expect, test } from 'bun:test'
-import { getAdjacentWallIds, WallNode } from '@pascal-app/core'
+import { deriveWallLinks, getAdjacentWallIds, WallNode } from '@pascal-app/core'
 import {
   clearLevelMiterCache,
   getCachedLevelMiters,
@@ -80,6 +80,8 @@ test('cached junction neighbours match corner and both directions of T-junction 
     wall({ id: 'wall_c', start: [8, 0], end: [8, 4] }),
     wall({ id: 'wall_d', start: [20, 0], end: [20, 4] }),
   ]
+  const rows = deriveWallLinks(walls)
+  for (const w of walls) w.links = rows.get(w.id)!
   const data = getCachedLevelMiters('level_adjacency', walls)
   for (const dirty of [
     new Set([walls[0]!.id]),
@@ -96,6 +98,8 @@ test('progressive adjacency queries never rescan unrelated storey junctions', ()
   const walls = Array.from({ length: 6000 }, (_, i) =>
     wall({ id: `wall_scale${i}`, start: [i * 4, 0], end: [(i + 1) * 4, 0] }),
   )
+  const rows = deriveWallLinks(walls)
+  for (const w of walls) w.links = rows.get(w.id)!
   const data = getCachedLevelMiters('level_scale', walls)
   const dirty = new Set([walls[3000]!.id])
   const expected = [walls[2999]!.id, walls[3001]!.id].sort()

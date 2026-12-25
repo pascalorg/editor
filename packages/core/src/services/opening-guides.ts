@@ -1,3 +1,4 @@
+import { TUNING } from '../tuning'
 // Proximity / alignment guides for wall-hosted openings (doors, windows).
 //
 // Pure geometry over a single host wall's LOCAL frame — no Three.js, no scene
@@ -52,8 +53,7 @@ export type OpeningGuideTolerances = {
 }
 
 export const DEFAULT_OPENING_GUIDE_TOLERANCES: OpeningGuideTolerances = {
-  // Parity with the along-wall snap threshold (`ALONG_WALL_ALIGN_THRESHOLD_M`).
-  align: 0.08,
+  align: TUNING.line.align,
   equalSpacing: 0.03,
   minGap: 0.02,
 }

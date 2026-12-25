@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, nodeRegistry, type SceneGraph } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  elementBaseKind,
+  nodeRegistry,
+  type SceneGraph,
+} from '@pascal-app/core'
 import { familyForNode, sceneFamilies } from '../index'
 import { resolveFamilyVisibility } from './scene-families'
 
@@ -14,7 +20,8 @@ beforeEach(() => {
   ] as const) {
     nodeRegistry._register({
       kind,
-      schemaVersion: 1,
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
+      elementBase: Boolean(elementBaseKind(kind)),
       extensions: { 'pascal:viewer': { family } },
     } as never)
   }

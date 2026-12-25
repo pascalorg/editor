@@ -5,6 +5,7 @@ import {
   extendPluginDiscovery,
   loadPlugin,
   nodeRegistry,
+  registerBuiltinEditRules,
   registerNode,
 } from '@pascal-app/core'
 import { sdfChecksFromEnv, setSdfChecks } from '@pascal-app/core/usage-field'
@@ -65,6 +66,7 @@ function loadBuiltinsSync(): void {
     if (nodeRegistry.has((def as AnyNodeDefinition).kind)) continue
     registerNode(def as AnyNodeDefinition)
   }
+  registerBuiltinEditRules()
 
   if (isDev()) {
     const kinds = Array.from(nodeRegistry.entries(), ([k]) => k)

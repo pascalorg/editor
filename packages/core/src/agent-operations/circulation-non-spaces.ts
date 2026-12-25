@@ -1,4 +1,5 @@
 import { area, difference, intersection, union } from '../lib/polygon-boolean'
+import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
 import type { CirculationGraph, CirculationNonSpace } from './circulation-graph'
 import { doorSidePoints, keyOf, type Pt, spaceAt, spaceRegion } from './circulation-spaces'
 import type { SceneNodes } from './types'
@@ -46,10 +47,10 @@ function openedOnto(scene: SceneNodes, graph: CirculationGraph) {
   )
   const keys = new Set<string>()
   for (const node of Object.values(scene)) {
-    if (node.type !== 'door' && node.type !== 'window') continue
+    if (!isNativeDoor(node) && !isNativeWindow(node)) continue
     const wall = scene[node.wallId ?? node.parentId ?? '']
-    const floor = wall?.type === 'wall' ? floors.get(wall.parentId ?? '') : undefined
-    if (wall?.type !== 'wall' || !floor) continue
+    const floor = isNativeWall(wall) ? floors.get(wall.parentId ?? '') : undefined
+    if (!isNativeWall(wall) || !floor) continue
     for (const point of doorSidePoints(wall, node.position[0]))
       keys.add(keyOf(spaceAt(floor, point)))
   }

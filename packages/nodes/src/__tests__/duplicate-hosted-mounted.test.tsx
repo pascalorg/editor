@@ -27,7 +27,7 @@ import {
 import { nodeLevelFrame, ProceduralItemNode } from '@pascal-app/core/procedural-items'
 import { useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
-import { act, create } from '@react-three/test-renderer'
+import { act } from '@react-three/test-renderer'
 import { Component, type ReactNode, StrictMode } from 'react'
 import { Euler, Mesh, Vector3 } from 'three'
 import gridTableRecipe from '../../../core/src/procedural-items/__fixtures__/grid-table.json'
@@ -62,7 +62,14 @@ import {
   snapshot,
   world,
 } from './editor-scene'
-import { advance, boxAsset as asset, placementObject, boxRecipe as recipe, settle } from './harness'
+import {
+  advance,
+  boxAsset as asset,
+  mountCompiled as create,
+  placementObject,
+  boxRecipe as recipe,
+  settle,
+} from './harness'
 
 installEditorScene()
 

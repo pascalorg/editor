@@ -16,6 +16,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { CEILING_REGION_MESH, useViewer } from '@pascal-app/viewer'
+import type { CompilerStandIn } from '@pascal-app/viewer/engine'
 import type { Material, Mesh, Object3D } from 'three'
 import { createSlotPaintCapability, resolveSlotPaintMaterialRef } from '../shared/slot-paint'
 import { swapPreviewMaterial } from '../shared/swap-preview-material'
@@ -40,9 +41,7 @@ function regionMesh(root: Object3D, role: string): Mesh | null {
   return found
 }
 
-function applyCeilingPreview({ role, material, materialPreset, root }: PaintPreviewArgs) {
-  const mesh = root as Mesh
-  if (!mesh.isMesh) return null
+function applyCeilingPreview({ node, role, material, materialPreset, root }: PaintPreviewArgs) {
   const shading = useViewer.getState().shading
   const finish = resolveCeilingFinish(
     materialPreset ?? material,
@@ -50,6 +49,27 @@ function applyCeilingPreview({ role, material, materialPreset, root }: PaintPrev
     shading,
   )
   const erasing = material === undefined && materialPreset === undefined
+  if (root.userData.compilerStandIn) {
+    const frame = root as CompilerStandIn
+    const ceiling = node as CeilingNode
+    const resolve = (value: Parameters<typeof resolveCeilingFinish>[0]) =>
+      resolveCeilingFinish(value, useScene.getState().materials, shading)
+    const shown =
+      finish ??
+      (erasing
+        ? ((role === CEILING_SURFACE_ROLE
+            ? null
+            : (resolve(ceiling.slots?.surface) ??
+              resolve(ceiling.materialPreset) ??
+              resolve(ceiling.material))) ??
+          getCeilingMaterials(CEILING_SLOT_DEFAULT_COLOR, shading).bottomMaterial)
+        : null)
+    return frame.compiler.previewMaterials(frame.nodeId, (part) =>
+      part.metadata?.paintRole === role ? shown : null,
+    )
+  }
+  const mesh = root as Mesh
+  if (!mesh.isMesh) return null
   if (role === CEILING_SURFACE_ROLE) {
     // Erasing shows the default the ceiling returns to.
     const shown =

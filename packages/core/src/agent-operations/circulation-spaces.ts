@@ -14,6 +14,7 @@ import {
 import { polygonInteriorPoint } from '../lib/polygon-label'
 import { extractRooms } from '../lib/space-detection'
 import type { AnyNode, AnyNodeId, ElevatorNode, LevelNode, WallNode } from '../schema'
+import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
 import { getLevelElevations } from '../services/storey'
 import {
   getWallCurveFrameAt,
@@ -256,7 +257,7 @@ function outdoorZone(
   }
 }
 
-function walkingFloor(slabs: Extract<AnyNode, { type: 'slab' }>[], interior: MultiPolygon) {
+function walkingFloor(slabs: import('../schema/nodes/slab').SlabNode[], interior: MultiPolygon) {
   const authored = slabs.find((slab) => slab.plateRole === 'base')
   if (authored) return authored
   let best = slabs[0]
@@ -276,8 +277,8 @@ function walkingFloor(slabs: Extract<AnyNode, { type: 'slab' }>[], interior: Mul
 
 function floorOf(nodes: SceneNodes, level: LevelNode, context: FloorContext): Floor {
   const on = queryNodes(nodes, { parentId: level.id })
-  const slabs = on.filter((node) => node.type === 'slab')
-  const walls = on.filter((node): node is WallNode => node.type === 'wall')
+  const slabs = on.filter((node) => hasNativeTrait(node, 'polygon'))
+  const walls = on.filter((node): node is WallNode => isNativeWall(node))
   const { pockets, interior, enclosed } = enclosedFootprint(on, walls)
   const base = walkingFloor(slabs, interior)
   const ground = level.id === context.groundByBuilding.get(level.parentId)
@@ -355,7 +356,12 @@ export function floorsOf(nodes: SceneNodes) {
     const underLine = line !== null && level.level < line.level.level
     if (underLine) belowGround.add(level.id)
     if (groundByBuilding.has(level.parentId)) continue
-    if (queryNodes(nodes, { type: 'slab', parentId: level.id }).length === 0) continue
+    if (
+      queryNodes(nodes, { type: 'slab', parentId: level.id }).filter((node) =>
+        hasNativeTrait(node, 'polygon'),
+      ).length === 0
+    )
+      continue
     if (underLine) continue
     groundByBuilding.set(level.parentId, level.id)
   }
@@ -511,7 +517,7 @@ export function doorSides(floor: Floor, wall: WallNode, along: number): [Space, 
 
 export function spaceRegion(scene: SceneNodes, graph: CirculationGraph, node: CirculationNode) {
   const source = node.sourceId ? scene[node.sourceId] : undefined
-  if (source?.type === 'zone' || source?.type === 'slab')
+  if (source?.type === 'zone' || hasNativeTrait(source, 'polygon'))
     return { outer: source.polygon, holes: source.holes ?? [] }
   if (node.kind !== 'floor') return undefined
   const floor = graph.floors.find((floor) => floor.id === node.levelId)

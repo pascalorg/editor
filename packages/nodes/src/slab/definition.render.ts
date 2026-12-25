@@ -5,6 +5,7 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { surfaceBatchable } from '../shared/node-batch/batchable'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
+import { slabGeometry } from '../shared/structural-geometry'
 import { buildSlabFloorplan } from './floorplan'
 import { buildSlabGeometry } from './geometry'
 import { slabQuickMeasurement } from './quick-measurement'
@@ -14,13 +15,19 @@ import { slabSupportHeightAt } from './support-height'
 export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kind: 'slab' } = {
   kind: 'slab',
   extensions: { 'pascal:viewer': { family: 'floors' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['slab'],
   schema: SlabNode,
   frame: slabFrame,
+  compiledGeometry: { ...slabGeometry, createWorker: createGeometryWorker },
   category: 'structure',
   surfaceRole: 'floor',
   defaults: () => ({
     object: 'node',
+    shapeSource: { kind: 'native', recipeId: 'slab' },
+    containedIn: null,
+    params: {},
+    children: [],
     parentId: null,
     visible: true,
     metadata: {},
@@ -50,6 +57,7 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
     batchable: surfaceBatchable,
     selectable: { hitVolume: 'bbox' },
     surfaces: {
+      hosting: false,
       top: {
         height: (n) => (n as SlabNode).elevation,
         supportHeight: (node, x, z, context) =>
@@ -82,7 +90,6 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
   },
   // Stage B: pure geometry function.
   geometry: buildSlabGeometry,
-  geometryWorker: createGeometryWorker,
   // Dependency tracker only — dirties level slabs when walls / sibling
   // slabs change, since the renderable polygon derives from level context.
   system: {

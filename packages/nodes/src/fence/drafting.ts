@@ -1,7 +1,6 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  DEFAULT_ANGLE_STEP,
   type FenceConstructionOptions as FenceCommitOptions,
   FenceNode,
   floorConstructionLift,
@@ -12,6 +11,7 @@ import {
   type SceneApi,
   sampleFenceCenterline,
   snapPointAlongAngleRay,
+  TUNING,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
@@ -93,9 +93,6 @@ export function getFenceInheritedDefaults(
   return defaults as Partial<FenceNode>
 }
 
-const FENCE_CORNER_SNAP_RADIUS = 0.28
-const FENCE_SPAN_SNAP_RADIUS = 0.16
-
 export function getFenceDrawingSurface(
   nodes: Record<string, AnyNode> = useScene.getState().nodes,
   id = useEditor.getState().toolDefaults.fence?.supportSurfaceNodeId,
@@ -105,7 +102,7 @@ export function getFenceDrawingSurface(
   if (typeof id !== 'string') return null
   const node = nodes[id as AnyNodeId]
   if (!node?.parentId || node.parentId !== levelId || node.visible === false) return null
-  const top = nodeRegistry.get(node.type)?.capabilities?.surfaces?.top
+  const top = nodeRegistry.forNode(node)?.capabilities?.surfaces?.top
   if (!top?.boundary) return null
   const position = (node as unknown as { position: number[] }).position
   const height = typeof top.height === 'function' ? top.height(node, { nodes }) : top.height
@@ -122,8 +119,8 @@ function findSurfaceSnapTarget(point: FencePlanPoint): FencePlanPoint | null {
   if (!surface) return null
   let corner: FencePlanPoint | null = null
   let edge: FencePlanPoint | null = null
-  let cornerDistance = FENCE_CORNER_SNAP_RADIUS ** 2
-  let edgeDistance = FENCE_SPAN_SNAP_RADIUS ** 2
+  let cornerDistance = TUNING.fence.corner ** 2
+  let edgeDistance = TUNING.fence.side ** 2
   for (let index = 0; index < surface.boundary.length; index++) {
     const a = surface.boundary[index]!
     const b = surface.boundary[(index + 1) % surface.boundary.length]!
@@ -179,8 +176,8 @@ function findFenceSnapTarget(
   fences: FenceNode[],
   ignoreFenceIds: string[] = [],
 ): FencePlanPoint | null {
-  const cornerRadiusSquared = FENCE_CORNER_SNAP_RADIUS ** 2
-  const spanRadiusSquared = FENCE_SPAN_SNAP_RADIUS ** 2
+  const cornerRadiusSquared = TUNING.fence.corner ** 2
+  const spanRadiusSquared = TUNING.fence.side ** 2
   const ignoredFenceIds = new Set(ignoreFenceIds)
   let bestCornerTarget: FencePlanPoint | null = null
   let bestCornerDistanceSquared = Number.POSITIVE_INFINITY
@@ -249,7 +246,6 @@ export function snapFenceDraftPoint(args: {
    */
   gridSnap?: (point: FencePlanPoint) => FencePlanPoint
 }): FencePlanPoint {
-  if (useEditor.getState().toolDefaults.fence?.featurePlacement) return args.point
   const {
     point,
     walls,
@@ -283,7 +279,7 @@ export function snapFenceDraftPoint(args: {
   // `gridSnap` override only applies when the angle lock is off.
   const basePoint: FencePlanPoint =
     start && angleSnap
-      ? [...snapPointAlongAngleRay(start, point, DEFAULT_ANGLE_STEP, gridStep)]
+      ? [...snapPointAlongAngleRay(start, point, TUNING.turn.step, gridStep)]
       : gridSnap
         ? gridSnap(point)
         : snapPointToGrid(point, gridStep)

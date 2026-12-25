@@ -1,4 +1,5 @@
 import {
+  type AnyNodeId,
   createSceneApi,
   type FloorplanAffordanceSession,
   type FloorplanMoveTargetSession,
@@ -6,6 +7,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { createGestureScene } from './gesture-scene'
+import { isUnplaced } from './placement-metadata'
 import { runGesture } from './run-gesture'
 
 export type FloorplanGestureSession<S> = S &
@@ -20,6 +22,8 @@ export function startFloorplanGesture<
 >(start: (scene: SceneApi) => S, nodeId: string): FloorplanGestureSession<S> {
   const staged = createGestureScene(createSceneApi(useScene))
   const session = start(staged.api)
+  // A fresh draft is replaced by what its placement commits.
+  const stored = !isUnplaced(nodeId as AnyNodeId)
   const gesture = runGesture<Parameters<S['apply']>[0]>(
     {
       begin: () => {},
@@ -33,7 +37,13 @@ export function startFloorplanGesture<
       },
       cancel: () => session.cancel?.(),
     },
-    { kind: 'floorplan-session', gesture: nodeId, keepSelection: true, onEnd: staged.clear },
+    {
+      kind: 'floorplan-session',
+      gesture: nodeId,
+      keepSelection: true,
+      stale: stored ? () => !useScene.document.get(nodeId as AnyNodeId) : undefined,
+      onEnd: staged.clear,
+    },
   )
   let lastInput: Parameters<S['apply']>[0] | undefined
   const flipSide = (session as FloorplanMoveTargetSession).flipSide

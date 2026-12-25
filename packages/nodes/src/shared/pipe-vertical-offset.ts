@@ -129,54 +129,6 @@ function endpointOutwardDir(path: ReadonlyArray<readonly number[]>, idx: number)
   return len < 1e-9 ? [1, 0, 0] : [d[0] / len, d[1] / len, d[2] / len]
 }
 
-function collectPipePortsFromNodes(
-  nodes: Record<string, AnyNode>,
-  excludeNodeId: AnyNodeId,
-): ScenePort[] {
-  const ports: ScenePort[] = []
-  for (const node of Object.values(nodes)) {
-    if (!node || node.id === excludeNodeId) continue
-    if (node.type === 'pipe-fitting') {
-      ports.push(
-        ...getPipeFittingPorts(node as PipeFittingNode).map((port) => ({
-          ...port,
-          nodeId: node.id as AnyNodeId,
-        })),
-      )
-    } else if (node.type === 'pipe-segment') {
-      const pipe = node as PipeSegmentNode
-      if (pipe.path.length < 2) continue
-      ports.push(
-        {
-          id: 'start',
-          nodeId: pipe.id as AnyNodeId,
-          position: pipe.path[0]!,
-          direction: endpointOutwardDir(pipe.path, 0),
-          diameter: 0,
-          system: pipe.system,
-        },
-        {
-          id: 'end',
-          nodeId: pipe.id as AnyNodeId,
-          position: pipe.path[pipe.path.length - 1]!,
-          direction: endpointOutwardDir(pipe.path, pipe.path.length - 1),
-          diameter: 0,
-          system: pipe.system,
-        },
-      )
-    }
-  }
-  return ports
-}
-
-function collectPipeConnections(
-  pipe: PipeSegmentNode,
-  nodes: Record<string, AnyNode>,
-  scenePorts: ScenePort[],
-): PortConnection[] {
-  return analyzePortConnectivity(pipe, nodes).connections
-}
-
 function mergeUpdates(
   updates: { id: AnyNodeId; data: Partial<AnyNode> }[],
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
@@ -197,7 +149,6 @@ function uniqueNodeIds(ids: AnyNodeId[]): AnyNodeId[] {
 function resolveExplicitFollowUpdates(args: {
   pipe: PipeSegmentNode
   followPath: Point[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
 }): { id: AnyNodeId; data: Partial<AnyNode> }[] {
   return (
@@ -328,7 +279,6 @@ function directRiserCollapseAction(args: {
   pipePortDir: Point
   profilePatch: Partial<PipeFittingNode>
   connections: PortConnection[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
   eps2: number
   allowEarlySnap: boolean
@@ -342,7 +292,6 @@ function directRiserCollapseAction(args: {
     pipePortDir,
     profilePatch,
     connections,
-    scenePorts,
     nodesById,
     eps2,
     allowEarlySnap,
@@ -401,7 +350,6 @@ function fittingRiserAction(args: {
   profilePatch: Partial<PipeFittingNode>
   dy: number
   connections: PortConnection[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
   eps2: number
   allowEarlySnap: boolean
@@ -415,7 +363,6 @@ function fittingRiserAction(args: {
     profilePatch,
     dy,
     connections,
-    scenePorts,
     nodesById,
     eps2,
     allowEarlySnap,
@@ -512,8 +459,6 @@ export function planVerticalOffsets(args: {
   profile: PipeProfile
   /** The drag-start connectivity snapshot's connections. */
   connections: PortConnection[]
-  /** Scene ports (excluding the lifted run) for partner direction lookup. */
-  scenePorts: ScenePort[]
   /** Drag-start node snapshots keyed by id, so a connected elbow's ORIGINAL
    *  pose can be re-aimed each frame (the live store carries the last frame's
    *  re-aim). */
@@ -532,13 +477,12 @@ function planVerticalOffsetsAtDy(
     dy: number
     profile: PipeProfile
     connections: PortConnection[]
-    scenePorts: ScenePort[]
     nodesById: Record<string, AnyNode>
   },
   routeDy: number,
   options: TransitionOptions,
 ): VerticalOffsetResult {
-  const { pipe, profile, connections, scenePorts, nodesById } = args
+  const { pipe, profile, connections, nodesById } = args
   const dy = routeDy
   // No connected ends: nothing to weld, so the caller plain-translates the run.
   if (connections.length === 0) return null
@@ -639,7 +583,6 @@ function planVerticalOffsetsAtDy(
         profilePatch,
         dy,
         connections,
-        scenePorts,
         nodesById,
         eps2,
         allowEarlySnap: options.allowEarlySnap,
@@ -726,7 +669,6 @@ function planVerticalOffsetsAtDy(
         pipePortDir,
         profilePatch,
         connections,
-        scenePorts,
         nodesById,
         eps2,
         allowEarlySnap: options.allowEarlySnap,
@@ -806,7 +748,6 @@ function continueAfterTransitionSnap(
     dy: number
     profile: PipeProfile
     connections: PortConnection[]
-    scenePorts: ScenePort[]
     nodesById: Record<string, AnyNode>
   },
   requestedDy: number,
@@ -829,7 +770,6 @@ function continueAfterTransitionSnap(
   const followed = resolveExplicitFollowUpdates({
     pipe: args.pipe,
     followPath: snapped.plan.followPath,
-    scenePorts: args.scenePorts,
     nodesById: args.nodesById,
   })
   const changes = withPortTopologyLinks(args.nodesById, {
@@ -851,15 +791,13 @@ function continueAfterTransitionSnap(
     if (nodesById[update.id])
       nodesById[update.id] = { ...nodesById[update.id], ...update.data } as AnyNode
   const collapsedPipe = nodesById[args.pipe.id] as PipeSegmentNode
-  const scenePorts = collectPipePortsFromNodes(nodesById, collapsedPipe.id as AnyNodeId)
-  const connections = collectPipeConnections(collapsedPipe, nodesById, scenePorts)
+  const connections = analyzePortConnectivity(collapsedPipe, nodesById).connections
   const continued = planVerticalOffsetsAtDy(
     {
       ...args,
       pipe: collapsedPipe,
       dy: remainingDy,
       connections,
-      scenePorts,
       nodesById,
     },
     remainingDy,

@@ -6,12 +6,15 @@ import {
   getWallLevelZones,
   getWallLocalFaceZ,
   getWallZoneSpans,
+  hasNativeTrait,
   type ItemNode,
+  isNativeWall,
   type MaterialSchema,
   nodeRegistry,
   parseFloorStepRole,
   parseRoomFinishRole,
   pointInPolygon2D,
+  queryNodes,
   resolveLevelId,
   type SceneMaterial,
   type SceneMaterialId,
@@ -52,15 +55,16 @@ function nodeHasAsset(node: AnyNode): boolean {
 }
 
 function nodeOffersRoomScope(node: AnyNode): boolean {
-  return nodeRegistry.get(node.type)?.capabilities?.paint?.roomScope === true
+  return nodeRegistry.forNode(node)?.capabilities?.paint?.roomScope === true
 }
 
 /** The scopes the hovered surface declares for itself (`capabilities.paint.scopes`), if any. */
 function surfaceScopes(node: AnyNode, role: string) {
-  return nodeRegistry.get(node.type)?.capabilities?.paint?.scopes?.(node, role) ?? null
+  return nodeRegistry.forNode(node)?.capabilities?.paint?.scopes?.(node, role) ?? null
 }
 
-const isFloorPlate = (node: AnyNode): boolean => node.type === 'slab' && node.boundary === 'auto'
+const isFloorPlate = (node: AnyNode): boolean =>
+  hasNativeTrait(node, 'polygon') && node.boundary === 'auto'
 
 const FOOTPRINT_FACE_LABELS: Record<string, string> = {
   edge: 'Floor edge · all around this floor',
@@ -80,7 +84,7 @@ export function platePaintScopes(
   node: AnyNode,
   role: string,
 ): { scopes: PaintScope[]; labels: Partial<Record<PaintScope, string>> } | null {
-  if (node.type !== 'slab' || node.boundary !== 'auto') return null
+  if (!hasNativeTrait(node, 'polygon') || node.boundary !== 'auto') return null
   if (parseFloorStepRole(role))
     return {
       scopes: ['single', 'room'],
@@ -106,7 +110,7 @@ export function availablePaintScopes(args: {
 }): PaintScope[] {
   // A wall paints the face under the cursor, or its room's walls: "whole wall"
   // (both faces of one wall, across two rooms) is nobody's surface.
-  if (args.node.type === 'wall') return ['single', 'room']
+  if (isNativeWall(args.node)) return ['single', 'room']
   const plate = args.role === undefined ? null : platePaintScopes(args.node, args.role)
   if (plate) return plate.scopes
   const own = args.role === undefined ? null : surfaceScopes(args.node, args.role)
@@ -161,7 +165,7 @@ export function paintScopeLabel(scope: PaintScope, info: PaintHoverInfo): string
  * (items) rather than a declaration.
  */
 export function nodeSlotRoles(node: AnyNode, meshSlotRoles: (node: AnyNode) => string[]): string[] {
-  const declared = nodeRegistry.get(node.type)?.capabilities?.slots?.(node)
+  const declared = nodeRegistry.forNode(node)?.capabilities?.slots?.(node)
   if (declared && declared.length > 0) return declared.map((slot) => slot.slotId)
   return meshSlotRoles(node)
 }
@@ -171,13 +175,13 @@ export function nodeSlotRoles(node: AnyNode, meshSlotRoles: (node: AnyNode) => s
  * "Face" (the narrow scope), a trim its own name, anything else its slot.
  */
 export function paintSurfaceLabel(node: AnyNode, role: string): string {
-  if (node.type === 'wall' && !WALL_TRIM_ROLE.test(role)) return 'Face'
+  if (isNativeWall(node) && !WALL_TRIM_ROLE.test(role)) return 'Face'
   return slotDisplayLabel(node, role)
 }
 
 /** Display label for the hovered slot, with a capability override for contextual copy. */
 export function slotDisplayLabel(node: AnyNode, role: string): string {
-  const capabilities = nodeRegistry.get(node.type)?.capabilities
+  const capabilities = nodeRegistry.forNode(node)?.capabilities
   const roleLabel = capabilities?.paint?.roleLabel?.(node, role)
   if (roleLabel) return roleLabel
   const declared = capabilities?.slots?.(node)?.find((slot) => slot.slotId === role)
@@ -284,7 +288,7 @@ function wallRoomTargets(
     wall,
     ...zone.boundaryWallIds
       .map((id) => nodes[id])
-      .filter((node): node is WallNode => node?.type === 'wall' && node.id !== wall.id),
+      .filter((node): node is WallNode => isNativeWall(node) && node.id !== wall.id),
   ]
   const trim = WALL_TRIM_ROLE.exec(role)
   if (trim) {
@@ -439,7 +443,7 @@ function wallTargetsForBoundaries(args: {
   for (const boundary of boundaries) {
     const targetWall = nodes[boundary.wallId]
     if (
-      targetWall?.type !== 'wall' ||
+      !isNativeWall(targetWall) ||
       (targetWall.parentId ?? resolveLevelId(targetWall, nodes)) !== levelId
     ) {
       continue
@@ -472,7 +476,7 @@ function polygonCentroid(
  * Hover outline, preview and commit all start from this role.
  */
 export function paintScopeRole(node: AnyNode, role: string, scope: PaintScope): string {
-  if (node.type !== 'slab' || scope !== 'room') return role
+  if (!hasNativeTrait(node, 'polygon') || scope !== 'room') return role
   const step = parseFloorStepRole(role)
   if (step) return floorStepRole(step.zoneId)
   const floor = isFloorPlate(node) ? parseRoomFinishRole(role) : null
@@ -503,14 +507,12 @@ export function resolvePaintScopeTargets(args: {
   const plateScopes = platePaintScopes(node, role)?.scopes
   const scope = plateScopes ? effectivePaintScope(args.scope, plateScopes) : args.scope
   const single = [{ nodeId: node.id as AnyNodeId, role }]
-  if (node.type === 'slab' && parseFloorStepRole(role)) {
+  if (hasNativeTrait(node, 'polygon') && parseFloorStepRole(role)) {
     // A room's steps are drawn by whichever plates carry them.
     const stepRole = paintScopeRole(node, role, scope)
-    const targets = Object.values(nodes)
-      .filter(
-        (other) =>
-          other.type === 'slab' && other.parentId === node.parentId && other.boundary === 'auto',
-      )
+    const targets = queryNodes(nodes, { type: 'slab', parentId: node.parentId })
+      .filter((node) => hasNativeTrait(node, 'polygon'))
+      .filter(isFloorPlate)
       .map((other) => ({ nodeId: other.id, role: stepRole }))
     return targets.length ? targets : [{ nodeId: node.id as AnyNodeId, role: stepRole }]
   }
@@ -534,12 +536,12 @@ export function resolvePaintScopeTargets(args: {
   if (scope === 'matching') {
     const assetId = (node as ItemNode).asset?.id
     if (!assetId) return single
-    return Object.values(nodes)
-      .filter((other) => other.type === 'item' && (other as ItemNode).asset?.id === assetId)
+    return queryNodes<ItemNode>(nodes, { type: 'item' })
+      .filter((other) => other.asset?.id === assetId)
       .map((other) => ({ nodeId: other.id as AnyNodeId, role }))
   }
 
-  if (node.type === 'wall' && scope === 'room') {
+  if (isNativeWall(node) && scope === 'room') {
     const wall = node as WallNode
     if (!wallHit) return single
     const levelId = wall.parentId ?? resolveLevelId(wall, nodes)
@@ -559,17 +561,16 @@ export function resolvePaintScopeTargets(args: {
     return targets.length > 0 ? targets : single
   }
 
-  if (node.type === 'slab' && scope === 'room') {
+  if (hasNativeTrait(node, 'polygon') && scope === 'room') {
     // A room's floor in the room scope: every finish source of that room (its
     // floor, painted parts, steps and edge) on every plate of the level, as one
     // `room:<zoneId>/*` role the zone commits.
     const floor = parseRoomFinishRole(role)
     if (floor) {
       const roomWide = `room:${floor.zoneId}/*`
-      const plates = Object.values(nodes).filter(
-        (other) =>
-          other.type === 'slab' && other.parentId === node.parentId && other.boundary === 'auto',
-      )
+      const plates = queryNodes(nodes, { type: 'slab', parentId: node.parentId })
+        .filter((node) => hasNativeTrait(node, 'polygon'))
+        .filter(isFloorPlate)
       return (plates.length ? plates : [node]).map((plate) => ({
         nodeId: plate.id as AnyNodeId,
         role: roomWide,
@@ -589,11 +590,11 @@ export function resolvePaintScopeTargets(args: {
       (candidate) => candidate.levelId === levelId && pointInPolygon2D(centroid, candidate.polygon),
     )
     if (!space) return single
-    return Object.values(nodes)
+    return queryNodes(nodes, { type: 'slab', parentId: node.parentId ?? undefined })
+      .filter((node) => hasNativeTrait(node, 'polygon'))
       .filter((other) => {
-        if (other.type !== 'slab') return false
         if ((other.parentId ?? resolveLevelId(other, nodes)) !== levelId) return false
-        const otherCentroid = polygonCentroid((other as SlabNode).polygon)
+        const otherCentroid = polygonCentroid(other.polygon)
         return otherCentroid != null && pointInPolygon2D(otherCentroid, space.polygon)
       })
       .map((other) => ({ nodeId: other.id as AnyNodeId, role }))
@@ -639,7 +640,7 @@ function partitionFanout(targets: ReadonlyArray<{ nodeId: AnyNodeId; role: strin
   for (const target of targets) {
     const node = nodes[target.nodeId]
     if (!node) continue
-    const capabilities = nodeRegistry.get(node.type)?.capabilities
+    const capabilities = nodeRegistry.forNode(node)?.capabilities
     const declared = capabilities?.slots?.(node)
     const isSlot = declared?.length
       ? declared.some((slot) => slot.slotId === target.role)
@@ -666,7 +667,7 @@ export function commitPaintScopeFanout(
   const { routed, slots: targets } = partitionFanout(fanout)
   for (const { nodeId, role } of routed) {
     const node = useScene.getState().nodes[nodeId]
-    const paint = node ? nodeRegistry.get(node.type)?.capabilities?.paint : undefined
+    const paint = node ? nodeRegistry.forNode(node)?.capabilities?.paint : undefined
     if (node && paint?.commit) paint.commit({ node, role, material, materialPreset })
   }
   if (targets.length === 0) return

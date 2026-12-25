@@ -18,17 +18,17 @@ import {
   getWallSurfacePolygon,
   getWallThickness,
   isCurvedWall,
+  isNativeDoor,
+  isNativeWindow,
+  junctionAtEnd,
   MIN_WALL_END_HEIGHT,
+  miterAtEnd,
   openingHostFacing,
   type Point2D,
-  pointToKey,
-  resolveCutterHost,
   resolveLevelId,
   resolveWallFaceBottom,
   resolveWallFinish,
   resolveWallTop,
-  sceneRegistry,
-  useScene,
   WALL_SURFACE_SLOT_DEFAULTS,
   type WallFinishLayout,
   type WallMiterData,
@@ -223,8 +223,8 @@ function insetCurvedWallBoundaryPointsFor3D(
   }
 
   const next = { ...boundaryPoints }
-  const startJunction = miterData.junctions.get(pointToKey({ x: wall.start[0], y: wall.start[1] }))
-  const endJunction = miterData.junctions.get(pointToKey({ x: wall.end[0], y: wall.end[1] }))
+  const startJunction = junctionAtEnd(miterData, wall, 'start')
+  const endJunction = junctionAtEnd(miterData, wall, 'end')
 
   if (startJunction && startJunction.connectedWalls.length > 1) {
     const frame = getWallCurveFrameAt(wall, 0)
@@ -302,7 +302,7 @@ function buildTaggedWallBoundaryEdges(
   // The footprint ends with the start junction's closing points: one, or several where a
   // T-junction closes around the joint. Count them, or the front tag lands on the start cap.
   const wallStart = { x: wall.start[0], y: wall.start[1] }
-  const startJunction = miterData.junctionData.get(pointToKey(wallStart))?.get(wall.id)
+  const startJunction = miterAtEnd(miterData, wall.id, 'start', wallStart)
   const startClosing = startJunction ? getWallJunctionClosing(startJunction, wallStart).length : 0
   const startLeftIndex = localPoints.length - 1 - startClosing
   const endLeftIndex = startLeftIndex - 1
@@ -1072,23 +1072,26 @@ export function generateExtrudedWall(
   terrainBottomAt?: WallTerrainBottomSampler,
   faceBase?: { a: readonly WallSlabSupportSegment[]; b: readonly WallSlabSupportSegment[] },
   finishLayout: WallFinishLayout = buildWallFinishLayout(wallNode, []),
-  sceneNodes: Readonly<Record<string, AnyNode>> = useScene.document.view().nodes,
+  sceneNodes: Readonly<Record<string, AnyNode>> = {},
   tJunctions: WallTJunctionMode = 'repaired',
   coveringTop?: number,
+  resolved?: ResolvedWallCuts,
 ): THREE.BufferGeometry {
   const wallStart: Point2D = { x: wallNode.start[0], y: wallNode.start[1] }
   const wallEnd: Point2D = { x: wallNode.end[0], y: wallNode.end[1] }
   const levelId = resolveLevelId(wallNode, sceneNodes as Record<string, AnyNode>)
   const level = sceneNodes[levelId]
   const authoredStoreyHeight = level?.type === 'level' ? (level.height ?? null) : null
-  const topElevation = resolveWallTop(
-    wallNode,
-    storeyHeight,
-    slabElevation,
-    authoredStoreyHeight,
-    0,
-    coveringTop ?? (wallNode.top ? getWallPlaneTop(wallNode, levelId, sceneNodes) : undefined),
-  )
+  const topElevation =
+    resolved?.top ??
+    resolveWallTop(
+      wallNode,
+      storeyHeight,
+      slabElevation,
+      authoredStoreyHeight,
+      0,
+      coveringTop ?? (wallNode.top ? getWallPlaneTop(wallNode, levelId, sceneNodes) : undefined),
+    )
   const effectiveWallHeight = topElevation - slabElevation
   const faceDatum = faceBase
   if (faceBase)
@@ -1353,6 +1356,7 @@ export function generateExtrudedWall(
       sceneNodes,
       baseSegments,
       miterData,
+      resolved,
     ),
   ]
   if (cutoutBrushes.length === 0) {
@@ -1455,27 +1459,22 @@ function withWallFinishData(
   return geometry
 }
 
-/**
- * Collects opening and item cutout brushes for CSG subtraction. Door/window
- * cuts come directly from node geometry; item proxy meshes are transformed
- * into wall-local boxes that pass through the wall.
- */
-/**
- * A CSG brush from an authored object's `cutout` mesh: the mesh in wall-local
- * space, its depth stretched to twice the wall's thickness about the wall's
- * body centre so it overshoots both faces. Null when the mesh has no depth to
- * stretch (a flat cutter), so the caller falls back to its bounding box.
- */
+export type WallCutter = { positions: number[]; indices?: number[] }
+export type ResolvedWallCuts = {
+  top?: number
+  openings: Record<string, ReturnType<typeof getOpeningWallCut>>
+  corners: Record<string, 'start' | 'end'>
+  cutters: Record<string, WallCutter[]>
+}
+
 function authoredCutoutBrush(
-  cutoutMesh: THREE.Mesh,
-  wallMatrixInverse: THREE.Matrix4,
+  cutter: WallCutter,
   wallThickness: number,
   wallNode: WallNode,
 ): Brush | null {
-  const geometry = cutoutMesh.geometry.clone()
-  geometry.applyMatrix4(
-    new THREE.Matrix4().multiplyMatrices(wallMatrixInverse, cutoutMesh.matrixWorld),
-  )
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(cutter.positions, 3))
+  if (cutter.indices) geometry.setIndex(cutter.indices)
   geometry.computeBoundingBox()
   const box = geometry.boundingBox!
   const depth = box.max.z - box.min.z
@@ -1507,23 +1506,12 @@ function collectCutoutBrushes(
   wallTop: WallTopLine,
   faceBase?: { a: readonly WallSlabSupportSegment[]; b: readonly WallSlabSupportSegment[] },
   elevation = 0,
-  sceneNodes: Readonly<Record<string, AnyNode>> = useScene.document.view().nodes,
+  sceneNodes: Readonly<Record<string, AnyNode>> = {},
   baseSegments: readonly WallSlabSupportSegment[] = [{ start: 0, end: 1, elevation }],
   miterData?: WallMiterData,
+  resolved?: ResolvedWallCuts,
 ): Brush[] {
   const brushes: Brush[] = []
-  const wallMesh = sceneRegistry.nodes.get(wallNode.id) as THREE.Mesh | undefined
-  let cachedWallMatrixInverse: THREE.Matrix4 | null = null
-  const getWallMatrixInverse = (): THREE.Matrix4 | null => {
-    if (!wallMesh) return null
-    if (!cachedWallMatrixInverse) {
-      wallMesh.updateMatrixWorld()
-      cachedWallMatrixInverse = wallMesh.matrixWorld.clone().invert()
-    }
-    return cachedWallMatrixInverse
-  }
-  // A wall child can only bind to its parent, so the wall alone resolves every cutter.
-  const hostNodes = { [wallNode.id]: wallNode }
   // Reuse `sceneNodes` directly when wall and children match the snapshot; otherwise overlay
   // only the live-override entries via `editRecord` so indexed queries and cut-plan caches stay hot.
   let effectiveNodes: Readonly<Record<string, AnyNode>> | null = null
@@ -1574,30 +1562,16 @@ function collectCutoutBrushes(
   }
 
   for (const child of childrenNodes) {
-    if (child.type !== 'item' && child.type !== 'window' && child.type !== 'door') continue
+    if (child.type !== 'item' && !isNativeWindow(child) && !isNativeDoor(child)) continue
 
-    const cutterMeshes: THREE.Mesh[] = []
-    sceneRegistry.nodes.get(child.id)?.traverse((object) => {
-      const name = typeof object.userData.name === 'string' ? object.userData.name : object.name
-      if (
-        (object as THREE.Mesh).isMesh &&
-        resolveCutterHost(child, name, hostNodes)?.id === wallNode.id
-      ) {
-        cutterMeshes.push(object as THREE.Mesh)
-      }
-    })
-
+    const cutters = resolved?.cutters[child.id] ?? []
     // A window or door built from a script cuts its `cutout` mesh like an
     // authored item (below); without one, or until it loads, its outline.
-    const scriptedCutout = child.type !== 'item' && child.source && cutterMeshes.length > 0
-    if ((child.type === 'door' || child.type === 'window') && !scriptedCutout) {
-      const cut = getOpeningWallCut(
-        wallNode,
-        child,
-        getEffectiveNodes(),
-        getOpeningSupport(),
-        miterData,
-      )
+    const scriptedCutout = child.type !== 'item' && child.source && cutters.length > 0
+    if ((isNativeDoor(child) || isNativeWindow(child)) && !scriptedCutout) {
+      const cut =
+        resolved?.openings[child.id] ??
+        getOpeningWallCut(wallNode, child, getEffectiveNodes(), getOpeningSupport(), miterData)
       // The cutter must overshoot the faces it cuts through; `cut.aperture` is
       // clipped to the wall's own footprint (the doorway floor), so extruding it
       // would leave coplanar faces and CSG would drop the cut.
@@ -1615,7 +1589,11 @@ function collectCutoutBrushes(
             wallThickness,
             getWallBodyCenterOffset(wallNode),
             cut.bottom - elevation,
-            child.type === 'window' ? cornerPair(sceneNodes, child)?.end : undefined,
+            isNativeWindow(child)
+              ? resolved
+                ? resolved.corners[child.id]
+                : cornerPair(sceneNodes, child)?.end
+              : undefined,
             wallTop,
           ),
         )
@@ -1685,40 +1663,16 @@ function collectCutoutBrushes(
       continue
     }
 
-    if (cutterMeshes.length === 0) continue
-    const wallMatrixInverse = getWallMatrixInverse()
-    if (!wallMatrixInverse) continue
-
-    for (const cutoutMesh of cutterMeshes) {
-      // Get the cutout's bounding box in world space
-      cutoutMesh.updateMatrixWorld()
-      const positions = cutoutMesh.geometry?.attributes?.position
-      if (!positions) continue
-
-      // Calculate bounds in wall-local space
-      const v3 = new THREE.Vector3()
-      let minX = Number.POSITIVE_INFINITY,
-        maxX = Number.NEGATIVE_INFINITY
-      let minY = Number.POSITIVE_INFINITY,
-        maxY = Number.NEGATIVE_INFINITY
-
-      for (let i = 0; i < positions.count; i++) {
-        v3.fromBufferAttribute(positions, i)
-        v3.applyMatrix4(cutoutMesh.matrixWorld)
-        v3.applyMatrix4(wallMatrixInverse)
-
-        minX = Math.min(minX, v3.x)
-        maxX = Math.max(maxX, v3.x)
-        minY = Math.min(minY, v3.y)
-        maxY = Math.max(maxY, v3.y)
-      }
-
+    for (const cutter of cutters) {
+      const box = new THREE.Box3().setFromArray(cutter.positions)
+      const { x: minX, y: minY } = box.min,
+        { x: maxX, y: maxY } = box.max
       if (!Number.isFinite(minX)) continue
 
       // An authored object's cutout keeps its shape (an arch, a circle): its own
       // geometry in wall space, stretched across the wall so it cuts both faces.
       if (child.source) {
-        const shaped = authoredCutoutBrush(cutoutMesh, wallMatrixInverse, wallThickness, wallNode)
+        const shaped = authoredCutoutBrush(cutter, wallThickness, wallNode)
         if (shaped) {
           brushes.push(shaped)
           continue

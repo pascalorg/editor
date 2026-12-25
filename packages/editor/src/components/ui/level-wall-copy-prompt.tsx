@@ -1,13 +1,11 @@
 'use client'
 
-import {
-  type AnyNode,
+import { type AnyNode,
   type AnyNodeId,
   getLevelAbove,
   getLevelBelow,
   getLevelDisplayName,
-  useScene, usePascalI18n,
-} from '@pascal-app/core'
+  useScene, usePascalI18n, isNativeWall } from '@pascal-app/core'
 import { buildExteriorWallCopy, levelExteriorWalls } from '@pascal-app/core/building'
 import { useViewer } from '@pascal-app/viewer'
 import { create } from 'zustand'
@@ -88,7 +86,7 @@ export function LevelWallCopyPrompt() {
     const level = offer ? state.nodes[offer.levelId as AnyNodeId] : undefined
     return (
       level?.type === 'level' &&
-      level.children.some((id) => state.nodes[id as AnyNodeId]?.type === 'wall')
+      level.children.some((id) => isNativeWall(state.nodes[id as AnyNodeId]))
     )
   })
   if (!offer || !sourceName || activeLevelId !== offer.levelId || levelHasWalls) return null

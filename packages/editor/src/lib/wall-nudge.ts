@@ -4,19 +4,31 @@
  * up with comes first (`wall-parallel-snap`), so it stops flush. The arrow's
  * direction on screen picks the way; an arrow along the wall does nothing.
  * The nudge is the side arrows' push (`commitRoomPush`), so joined walls
- * follow, jogs and overlaps come out as when the wall is pushed, and each
- * press is one undo step.
+ * follow, jogs and overlaps come out as when the wall is pushed. A key held
+ * down is shown as it goes and is one undo step (`holdKey`).
  */
 
 import {
   type AnyNodeId,
   getPerpendicularWallMoveAxis,
+  isNativeWall,
+  nodeRegistry,
+  type SeparatorNode,
   useScene,
   type WallNode,
   type WallPlanPoint,
 } from '@pascal-app/core'
 import { notifyUserEditCommitted, useViewer } from '@pascal-app/viewer'
-import { commitRoomPush } from './room-handle-drag'
+import { commitOrSay } from './commit-or-say'
+import { holdKey } from './held-key'
+import {
+  commitRoomPush,
+  endRoomPushPreview,
+  endWallGroupDimensions,
+  previewRoomPush,
+  showWallGroupDimensions,
+  type WallPushSpan,
+} from './room-handle-drag'
 import { levelSeparatorLines, separatorWallLine } from './separator-lines'
 import { nudgeWallPosition, wallParallelTargets } from './wall-parallel-snap'
 
@@ -86,6 +98,22 @@ export function wallNudgeDistance(
   return { axis, distance: end - position }
 }
 
+type Nudge = { wallId: string; axis: WallPlanPoint; distance: number }
+let held: (Nudge & { key: string; hold: ReturnType<typeof holdKey> }) | null = null
+
+/** Where a held key has brought a wall, which the scene does not have yet. */
+const nudged = (wall: WallNode, { axis, distance }: Nudge): WallNode => {
+  const shift = ([x, z]: WallPlanPoint): WallPlanPoint => [
+    x + axis[0] * distance,
+    z + axis[1] * distance,
+  ]
+  return { ...wall, start: shift(wall.start), end: shift(wall.end) }
+}
+
+const push = (span: WallPushSpan, { axis, distance }: Nudge) => {
+  if (commitRoomPush(span, axis, distance, notifyUserEditCommitted).ok) notifyUserEditCommitted()
+}
+
 /**
  * Nudge the one selected wall for an arrow key while the floor plan is shown.
  * An invisible wall nudges the same way, as a line: it stops flush with the
@@ -95,38 +123,73 @@ export function wallNudgeDistance(
 export function nudgeSelectedWall(key: string): boolean {
   const { selectedIds } = useViewer.getState().selection
   if (selectedIds.length !== 1) return false
+  if (held && (held.key !== key || held.wallId !== selectedIds[0])) held.hold.release()
   const nodes = useScene.getState().nodes
   const selected = nodes[selectedIds[0] as AnyNodeId]
-  if (selected?.type !== 'wall' && selected?.type !== 'separator') return false
+  if (!selected) return false
+  const drawn = nodeRegistry.forNode(selected)?.capabilities.boundsRooms === 'line'
+  const line = drawn
+    ? separatorWallLine(selected as SeparatorNode)
+    : isNativeWall(selected)
+      ? selected
+      : null
+  if (!line) return false
   const direction = floorplanArrowDirection(key)
   if (!direction) return false
 
-  const walls = Object.values(nodes).filter(
-    (entry): entry is WallNode => entry?.type === 'wall' && entry.parentId === selected.parentId,
-  )
+  const walls = useScene.document
+    .byParent(selected.parentId)
+    .filter((entry): entry is WallNode => isNativeWall(entry))
   const step = useViewer.getState().unit === 'imperial' ? WALL_NUDGE_IMPERIAL : WALL_NUDGE_METRIC
-  const nudge =
-    selected.type === 'wall'
-      ? wallNudgeDistance(selected, direction, walls, step)
-      : wallNudgeDistance(
-          separatorWallLine(selected),
-          direction,
-          [...walls, ...levelSeparatorLines(nodes, selected.parentId, new Set([selected.id]))],
-          step,
-        )
-  if (!nudge) return false
-  commitRoomPush(
-    selected.type === 'wall'
-      ? { wallId: selected.id, t0: 0, t1: 1 }
-      : {
-          wallId: selected.id,
-          t0: 0,
-          t1: 1,
-          separators: [{ separatorId: selected.id, t0: 0, t1: 1 }],
-        },
-    nudge.axis,
-    nudge.distance,
+  const next = wallNudgeDistance(
+    held ? nudged(line, held) : line,
+    direction,
+    drawn
+      ? [...walls, ...levelSeparatorLines(nodes, selected.parentId, new Set([selected.id]))]
+      : walls,
+    step,
   )
-  notifyUserEditCommitted()
+  if (!next) return false
+  const span: WallPushSpan = {
+    wallId: selected.id,
+    t0: 0,
+    t1: 1,
+    ...(drawn && { separators: [{ separatorId: selected.id, t0: 0, t1: 1 }] }),
+  }
+  const distance = (held?.distance ?? 0) + next.distance
+  const { refused, asks } = previewRoomPush(span, next.axis, distance)
+  if (refused || asks) {
+    // Not past this unseen: what the key did so far is written, and this one more asks for itself.
+    held?.hold.release()
+    endRoomPushPreview()
+    push(span, { wallId: selected.id, ...next })
+    return true
+  }
+  if (selected.parentId)
+    showWallGroupDimensions([selected.id], selected.parentId, [
+      next.axis[0] * distance,
+      next.axis[1] * distance,
+    ])
+  if (held) held.distance = distance
+  else {
+    const nudge = { wallId: selected.id, axis: next.axis, distance, key }
+    const drop = () => {
+      held = null
+      endRoomPushPreview()
+      endWallGroupDimensions()
+    }
+    const hold = holdKey({
+      kind: 'wall-nudge',
+      key,
+      // Its way is square to the wall as it was: one changed meanwhile goes no further.
+      stale: () => useScene.getState().nodes[selected.id] !== selected,
+      onRelease: () => {
+        drop()
+        commitOrSay(() => push(span, nudge))
+      },
+      onCancel: drop,
+    })
+    held = Object.assign(nudge, { hold })
+  }
   return true
 }

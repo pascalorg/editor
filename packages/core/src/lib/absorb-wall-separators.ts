@@ -1,6 +1,5 @@
-import { hasNodeQueries, queryNodes } from '../runtime/node-queries'
+import { hasNodeQueries, queryNodes, queryWalls } from '../runtime/node-queries'
 import { editRecord } from '../runtime/record-edits'
-import type { WallNode } from '../schema'
 import { SeparatorNode } from '../schema/nodes/separator'
 import { omitUndefined } from '../utils/omit-undefined'
 import { sampleWallPointsForRoomDetection } from './room-graph'
@@ -11,9 +10,7 @@ export function absorbWallSeparators(nodes: SceneNodes, levelId: string, mintId:
     (node) => node.type === 'separator' && node.parentId === levelId,
   )
   if (!separators.length) return { nodes, patches: [] }
-  const walls = queryNodes(nodes, { type: 'wall', parentId: levelId }).filter(
-    (n): n is WallNode => n.type === 'wall' && n.parentId === levelId,
-  )
+  const walls = queryWalls(nodes, levelId).filter((n) => n.parentId === levelId)
   const lines = walls.flatMap((wall) => {
     const points = sampleWallPointsForRoomDetection(wall)
     return points.slice(1).map((end, i) => [points[i]!, end] as const)

@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   roomFloorChoices as coreRoomFloorChoices,
+  isNativeSlab,
   levelFootprints,
   type PascalI18n,
   roomDrawnFloor,
@@ -71,7 +72,7 @@ export function roomSharedFootprint(nodes: Nodes, zoneId: string): SlabNode | nu
   if (!zone.floor?.footprint) return listingPlate(nodes, zone)
   const shared = roomFloorChoices(nodes, zoneId).find((choice) => choice.key === null)
   const plate = shared ? nodes[shared.plateId] : undefined
-  return plate?.type === 'slab' ? plate : null
+  return isNativeSlab(plate) ? plate : null
 }
 
 export type RoomBuiltOnModel = {

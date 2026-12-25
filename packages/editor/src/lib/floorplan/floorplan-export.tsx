@@ -790,7 +790,7 @@ export function collectFloorplanGeometry(
     // Same install gate as the live layer: an uninstalled plugin's kinds draw
     // nothing, while their hosted children keep their own gate.
     const enabled = isNodeKindEnabled(node.type, installedPlugins)
-    const def = nodeRegistry.get(node.type)
+    const def = nodeRegistry.forNode(node)
     if (enabled && def?.computeFloorplanLevelData) {
       const ids = levelNodeIdsByType.get(node.type)
       if (ids) ids.push(id)
@@ -812,7 +812,7 @@ export function collectFloorplanGeometry(
   const collectedIds = new Set(entries.map((entry) => entry.id))
   if (activeLevelNode) {
     for (const linked of collectFloorplanLinkedLevelNodes(nodes, levelId, collectedIds)) {
-      const definition = nodeRegistry.get(linked.node.type)
+      const definition = nodeRegistry.forNode(linked.node)
       if (
         isNodeKindEnabled(linked.node.type, installedPlugins) &&
         isFloorplanNodeVisible(linked.node) &&
@@ -834,7 +834,7 @@ export function collectFloorplanGeometry(
       if (collectedIds.has(node.id) || !isNodeKindEnabled(node.type, installedPlugins)) continue
       const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
       if (!drawingNode) continue
-      const definition = nodeRegistry.get(drawingNode.type)
+      const definition = nodeRegistry.forNode(drawingNode)
       if (
         !definition?.floorplan ||
         !isFloorplanNodeInExportScope(definition, scope) ||
@@ -859,7 +859,7 @@ export function collectFloorplanGeometry(
       if (collectedIds.has(node.id) || !isNodeKindEnabled(node.type, installedPlugins)) continue
       const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
       if (!drawingNode) continue
-      const definition = nodeRegistry.get(drawingNode.type)
+      const definition = nodeRegistry.forNode(drawingNode)
       if (
         !definition?.floorplan ||
         !isFloorplanNodeInExportScope(definition, scope) ||
@@ -897,7 +897,7 @@ export function collectFloorplanGeometry(
   const levelDataCache = new Map()
   const out: ExportGeometry[] = []
   for (const { id, node, parentOverride, context } of entries) {
-    const builder = nodeRegistry.get(node.type)?.floorplan
+    const builder = nodeRegistry.forNode(node)?.floorplan
     if (!builder) continue
     const levelData = getFloorplanLevelData(
       node.type,

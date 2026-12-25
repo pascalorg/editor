@@ -4,7 +4,7 @@ import {
   type BoundaryNode,
   type BoundarySpan,
   type CeilingNode,
-  calculateLevelMiters,
+  calculateWallMiters,
   containsPoint,
   difference,
   type ExtractedRoom,
@@ -12,6 +12,8 @@ import {
   getWallPlanFootprint,
   intersection,
   isDerivedNode,
+  isNativeSlab,
+  isNativeWall,
   type Polygon,
   roomDrawnFloor,
   type SlabNode,
@@ -105,7 +107,7 @@ const facesByLevel = new Map<string, { boundaries: BoundaryNode[]; faces: Extrac
 function levelFaces(nodes: StructureNodes, levelId: string) {
   const boundaries = Object.values(nodes).filter(
     (node): node is BoundaryNode =>
-      node.parentId === levelId && (node.type === 'wall' || node.type === 'separator'),
+      node.parentId === levelId && (isNativeWall(node) || node.type === 'separator'),
   )
   const cached = facesByLevel.get(levelId)
   if (
@@ -150,9 +152,9 @@ export function roomClearPolygon(nodes: StructureNodes, zoneId: string): Polygon
   const wallIds = new Set(face.spans.filter((s) => s.kind === 'wall').map((s) => s.boundaryId))
   if (!wallIds.size) return polygon
   const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === zone.parentId,
+    (node): node is WallNode => isNativeWall(node) && node.parentId === zone.parentId,
   )
-  const miters = calculateLevelMiters(walls)
+  const miters = calculateWallMiters(walls)
   const footprints = walls
     .filter((wall) => wallIds.has(wall.id))
     .map((wall) => getWallPlanFootprint(wall, miters).map(({ x, y }): [number, number] => [x, y]))
@@ -212,7 +214,7 @@ function wallsState(nodes: StructureNodes, zone: ZoneNode): RoomConstructionStat
 function roomPlates(nodes: StructureNodes, zone: ZoneNode) {
   return Object.values(nodes).filter(
     (node): node is SlabNode =>
-      node.type === 'slab' &&
+      isNativeSlab(node) &&
       node.parentId === zone.parentId &&
       isDerivedNode(node) &&
       !!node.zoneIds?.includes(zone.id),
@@ -233,7 +235,7 @@ function floorState(nodes: StructureNodes, zone: ZoneNode): RoomConstructionStat
   // separate floor meets its neighbour's floor under the wall they share.
   const listed = roomPlates(nodes, zone).length > 0
   const covers = Object.values(nodes).flatMap((node) => {
-    if (node.type !== 'slab' || node.parentId !== zone.parentId) return []
+    if (!isNativeSlab(node) || node.parentId !== zone.parentId) return []
     if (
       isDerivedNode(node) &&
       !node.zoneIds?.includes(zone.id) &&

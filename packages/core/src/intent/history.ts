@@ -32,6 +32,15 @@ export function restoreAuthoredDraft(
   return equal(current, restored) ? current! : (restored as AnyNode)
 }
 
+// A fully derived angle has no authored value. Keep its scalar shape on
+// recreation so the surface solver cannot mistake it for an Euler tuple.
+function historyNode(node: AnyNode, get: IntentGet) {
+  const projected = authoredProjection(node, get)
+  if ('rotation' in node && typeof node.rotation === 'number' && !('rotation' in projected))
+    projected.rotation = 0
+  return projected as AnyNode
+}
+
 /** Retain masks with projected values: a later unbind cannot turn placeholders into authored data. */
 export function authoredHistoryPatch(
   patch: DocumentPatch,
@@ -42,18 +51,18 @@ export function authoredHistoryPatch(
     ...patch,
     nodeCreates: patch.nodeCreates.map((change) => ({
       ...change,
-      node: authoredProjection(change.node, afterGet) as AnyNode,
+      node: historyNode(change.node, afterGet),
     })),
     nodeDeletes: patch.nodeDeletes.map((change) => ({
       ...change,
-      node: authoredProjection(change.node, beforeGet) as AnyNode,
+      node: historyNode(change.node, beforeGet),
     })),
     nodeUpdates: patch.nodeUpdates.flatMap((update) => {
       const a = beforeGet(update.id),
         b = afterGet(update.id)
       if (!a || !b) return [update]
-      const before = authoredProjection(a, beforeGet),
-        after = authoredProjection(b, afterGet)
+      const before = historyNode(a, beforeGet),
+        after = historyNode(b, afterGet)
       const from = derivedParts(a, beforeGet),
         to = derivedParts(b, afterGet)
       if (!Object.keys(from).length && !Object.keys(to).length) return [update]

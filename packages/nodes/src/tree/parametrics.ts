@@ -50,7 +50,7 @@ export const treeParametrics: ParametricDescriptor<TreeNode> = {
         },
         { key: 'spreadM', kind: 'custom', component: TreeSpreadControl },
         { key: 'foliage', kind: 'color' },
-        { key: 'density', kind: 'number', min: 0, max: 1, step: 0.05 },
+        { key: 'density', label: 'Leaf density', kind: 'number', min: 0, max: 1, step: 0.05 },
         { key: 'branchDensity', kind: 'number', min: 0, max: 1, step: 0.05 },
         {
           key: 'leafScale',
@@ -66,7 +66,7 @@ export const treeParametrics: ParametricDescriptor<TreeNode> = {
           max: TREE_TRUNK_THICKNESS.max,
           step: 0.05,
         },
-        { key: 'bark', kind: 'enum', options: TREE_BARKS },
+        { key: 'bark', label: 'Trunk', kind: 'enum', options: TREE_BARKS },
       ],
     },
     {

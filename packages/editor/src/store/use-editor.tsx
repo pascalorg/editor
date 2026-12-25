@@ -17,6 +17,7 @@ import {
   type Space,
   type StairSurfaceMaterialRole,
   type TerrainVerb,
+  TUNING,
   toLibraryMaterialRef,
   useScene,
   type WallSurfaceSide,
@@ -68,6 +69,12 @@ import {
   type PaintHoverInfo,
   type PaintScope,
 } from '../lib/paint-scope'
+import {
+  isFreshPlacementMetadata,
+  isUnplaced,
+  stripPlacementMetadataFlags,
+} from '../lib/placement-metadata'
+import type { Press } from '../lib/press'
 import {
   cycleSnappingModeIn,
   defaultSnappingModeFor,
@@ -200,11 +207,8 @@ type BuiltInStructureTool =
   | 'window'
   | 'door'
   | 'shelf'
-  | 'box-vent'
-  | 'ridge-vent'
-  | 'turbine-vent'
+  | 'roof-vent'
   | 'cupola'
-  | 'eyebrow-vent'
   | 'chimney'
   | 'solar-panel'
   | 'skylight'
@@ -303,6 +307,8 @@ type EditorState = {
   setHoveredRoom: (room: RoomKey | null) => void
   phase: Phase
   setPhase: (phase: Phase) => void
+  /** Where a tool that works in the site phase was armed from; leaving it goes back there. */
+  borrowedFrom: BorrowedContext | null
   toolMode: ToolMode
   armToolMode: (next: ToolMode) => void
   /**
@@ -335,7 +341,9 @@ type EditorState = {
    * this to commit on pointer-release instead of waiting for a click.
    */
   placementDragMode: boolean
-  setPlacementDragMode: (dragMode: boolean) => void
+  /** The pointer whose press the drag follows; null when nothing pressed armed it. */
+  placementDragPointer: Press | null
+  setPlacementDragMode: (dragMode: boolean, press?: Press) => void
   roofHostDragArmedId: AnyNodeId | null
   setRoofHostDragArmedId: (nodeId: AnyNodeId | null) => void
   setMovingNode: (node: AnyNode | null) => void
@@ -499,7 +507,7 @@ type EditorState = {
   setFloorplanSelectionTool: (tool: FloorplanSelectionTool) => void
   gridSnapStep: GridSnapStep
   setGridSnapStep: (step: GridSnapStep) => void
-  // Cycles the grid step through GRID_SNAP_STEPS (0.5 → 0.25 → 0.1 → 0.05 →
+  // Cycles the grid step through TUNING.grid.steps (0.5 → 0.25 → 0.1 → 0.05 →
   // 0.5) and returns the new value. Bound to the measurement-step shortcut.
   cycleGridSnapStep: () => GridSnapStep
   // Magnetic snapping while drafting — snaps wall endpoints onto existing
@@ -680,10 +688,24 @@ export const DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE: PersistedEditorLayoutState =
   keepMotion: false,
 }
 
-const GRID_SNAP_STEPS: GridSnapStep[] = [0.5, 0.25, 0.1, 0.05]
-
 type SelectDefaultBuildingAndLevelOptions = {
   forceGroundLevel?: boolean
+}
+
+/** The phase and floor a tool took the editor from, and the floor it showed instead. */
+type BorrowedContext = {
+  phase: Phase
+  buildingId: BuildingNode['id'] | null
+  levelId: LevelNode['id'] | null
+  shownLevelId: LevelNode['id'] | null
+}
+
+/** The property line and the terrain are the site's, so their tools work in its phase. */
+function worksOnSite(toolMode: ToolMode): boolean {
+  return (
+    toolMode.mode === 'terrain-sculpt' ||
+    (toolMode.mode === 'build' && toolMode.tool === 'property-line')
+  )
 }
 
 function defaultBuildTool(phase: Phase): StructureTool {
@@ -914,7 +936,7 @@ export function normalizePersistedEditorLayoutState(
     sidebarPanels: normalizeSidebarPanels(state?.sidebarPanels),
     pinnedViews: normalizePinnedViews(state?.pinnedViews),
     floorplanSelectionTool: state?.floorplanSelectionTool === 'marquee' ? 'marquee' : 'click',
-    gridSnapStep: GRID_SNAP_STEPS.includes(state?.gridSnapStep as GridSnapStep)
+    gridSnapStep: TUNING.grid.steps.includes(state?.gridSnapStep as GridSnapStep)
       ? (state?.gridSnapStep as GridSnapStep)
       : DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.gridSnapStep,
     // Default on: only an explicit persisted `false` disables it.
@@ -1042,6 +1064,23 @@ export function selectDefaultBuildingAndLevel(options: SelectDefaultBuildingAndL
   }
 }
 
+/** The floor a site tool was armed from, unless another was picked while it was in hand. */
+function selectLevelBefore(borrowed: BorrowedContext | null) {
+  const { selection, setSelection } = useViewer.getState()
+  const level = borrowed?.levelId
+    ? useScene.getState().nodes[borrowed.levelId as AnyNodeId]
+    : undefined
+  if (
+    borrowed &&
+    level?.type === 'level' &&
+    level.parentId === borrowed.buildingId &&
+    selection.levelId === borrowed.shownLevelId &&
+    selection.levelId !== level.id
+  )
+    setSelection({ buildingId: borrowed.buildingId, levelId: level.id })
+  selectDefaultBuildingAndLevel()
+}
+
 export function selectSiteFloorplanContext() {
   selectDefaultBuildingAndLevel({ forceGroundLevel: true })
   useViewer.getState().setSelection({
@@ -1156,11 +1195,16 @@ const useEditor = create<EditorState>()(
       },
       phase: DEFAULT_PERSISTED_EDITOR_UI_STATE.phase,
       setPhase: (phase) => {
-        const currentPhase = get().phase
-        if (currentPhase === phase) return
+        const { phase: currentPhase, borrowedFrom } = get()
+        if (currentPhase === phase) {
+          // Asked for by name, the phase is no longer a tool's loan.
+          if (borrowedFrom) set({ borrowedFrom: null })
+          return
+        }
         const wasBuilding = get().toolMode.mode === 'build'
         set({
           phase,
+          borrowedFrom: null,
           // Site has no rooms.
           ...(phase === 'site' ? { room: null } : {}),
           hoveredRoom: null,
@@ -1171,8 +1215,9 @@ const useEditor = create<EditorState>()(
         )
 
         if (phase === 'site') selectSiteFloorplanContext()
-        else selectDefaultBuildingAndLevel()
+        else selectLevelBefore(borrowedFrom)
       },
+      borrowedFrom: null,
       toolMode: DEFAULT_PERSISTED_EDITOR_UI_STATE.toolMode,
       armToolMode: (requested) => {
         const current = get()
@@ -1183,11 +1228,10 @@ const useEditor = create<EditorState>()(
           phase,
         )
 
-        if (next.mode === 'terrain-sculpt') {
-          phase = 'site'
-        } else if (next.mode === 'build' && next.tool === 'property-line') {
-          phase = 'site'
-        }
+        // The one place a tool takes the site phase and gives it back, whatever armed or left it.
+        const borrowedBefore = current.borrowedFrom
+        if (worksOnSite(next)) phase = 'site'
+        else if (borrowedBefore) phase = borrowedBefore.phase
 
         const phaseChanged = phase !== current.phase
         const nextTool = next.mode === 'build' ? next.tool : null
@@ -1198,6 +1242,7 @@ const useEditor = create<EditorState>()(
           toolMode: next,
           mode: next.mode,
           tool: nextTool,
+          borrowedFrom: worksOnSite(next) ? borrowedBefore : null,
           ...(endsSelection ? { room: null, hoveredRoom: null, selectedReferenceId: null } : {}),
           ...(phaseChanged ? { phase } : {}),
         })
@@ -1207,10 +1252,17 @@ const useEditor = create<EditorState>()(
         }
 
         if (phaseChanged) {
-          if (phase === 'site') selectSiteFloorplanContext()
-          else selectDefaultBuildingAndLevel()
+          if (phase === 'site') {
+            const { buildingId, levelId } = useViewer.getState().selection
+            selectSiteFloorplanContext()
+            const shownLevelId = useViewer.getState().selection.levelId
+            set({ borrowedFrom: { phase: current.phase, buildingId, levelId, shownLevelId } })
+          } else selectLevelBefore(borrowedBefore)
         }
         if (endsSelection) useViewer.getState().setSelection({ selectedIds: [], zoneId: null })
+        // A selected building leaves no level, and without one a tool takes no click.
+        if (next.mode === 'build' && !useViewer.getState().selection.levelId)
+          selectDefaultBuildingAndLevel()
         syncBrushModeScope(next.mode)
       },
       armMaterialPaint: (material, subMode) => {
@@ -1261,7 +1313,9 @@ const useEditor = create<EditorState>()(
       selectedItem: null,
       setSelectedItem: (item) => set({ selectedItem: item }),
       placementDragMode: false,
-      setPlacementDragMode: (dragMode) => set({ placementDragMode: dragMode }),
+      placementDragPointer: null,
+      setPlacementDragMode: (dragMode, press) =>
+        set({ placementDragMode: dragMode, placementDragPointer: press ?? null }),
       roofHostDragArmedId: null,
       setRoofHostDragArmedId: (nodeId) => set({ roofHostDragArmedId: nodeId }),
       // The node being placed/moved now lives inside the interaction scope
@@ -1277,15 +1331,20 @@ const useEditor = create<EditorState>()(
           // side's effect cleanup — which fires after `setMovingNode(null)`
           // propagates — can still read who finalised. The next non-null
           // `setMovingNode` resets it. Always clear the press-drag flag.
-          set({ placementDragMode: false })
+          set({ placementDragMode: false, placementDragPointer: null })
           return
         }
         if (isMoveLocked(node)) {
           set({ placementDragMode: false })
           return
         }
-        const targetNode = node
-        const isNew = Boolean((targetNode as { metadata?: { isNew?: boolean } }).metadata?.isNew)
+        // Old saves can keep the mark of a placement: what no draft made is moved, never placed.
+        const marked = isFreshPlacementMetadata(node.metadata)
+        const isNew = marked && isUnplaced(node.id as AnyNodeId)
+        const targetNode =
+          marked && !isNew
+            ? ({ ...node, metadata: stripPlacementMetadataFlags(node.metadata) } as typeof node)
+            : node
         if (isNew) {
           scope.begin({
             kind: 'placing',
@@ -1572,8 +1631,9 @@ const useEditor = create<EditorState>()(
       setGridSnapStep: (step) => set({ gridSnapStep: step }),
       cycleGridSnapStep: () => {
         const current = get().gridSnapStep
-        const index = GRID_SNAP_STEPS.indexOf(current)
-        const next = GRID_SNAP_STEPS[(index + 1) % GRID_SNAP_STEPS.length] ?? GRID_SNAP_STEPS[0]!
+        const index = TUNING.grid.steps.indexOf(current)
+        const next =
+          TUNING.grid.steps[(index + 1) % TUNING.grid.steps.length] ?? TUNING.grid.steps[0]!
         set({ gridSnapStep: next })
         return next
       },
@@ -1727,7 +1787,8 @@ const useEditor = create<EditorState>()(
       // a project always opens in select mode, so persisting it could only ever
       // arm a tool nobody asked for on the next load.
       partialize: (state) => ({
-        phase: state.phase,
+        // The armed tool is not kept, so neither is the phase it borrowed.
+        phase: state.borrowedFrom?.phase ?? state.phase,
         viewLayouts: state.viewLayouts,
         sidebarPanels: state.sidebarPanels,
         pinnedViews: state.pinnedViews,
@@ -1843,7 +1904,7 @@ export function getActiveSnapContext(): SnapContext | null {
     profileOf: (typeOrTool) => nodeRegistry.get(typeOrTool)?.snapProfile,
     profileOfNode: (nodeId) => {
       const node = useScene.getState().nodes[nodeId as AnyNodeId]
-      return node ? nodeRegistry.get(node.type)?.snapProfile : undefined
+      return node ? nodeRegistry.forNode(node)?.snapProfile : undefined
     },
     draftDirectionalOf: (typeOrTool) => nodeRegistry.get(typeOrTool)?.snapDraftDirectional ?? true,
     paintRegion: paintRegionModeActive(editor.mode),
@@ -1853,7 +1914,10 @@ export function getActiveSnapContext(): SnapContext | null {
 export function getActiveContinuationContext(): ContinuationContext | null {
   const scope = useInteractionScope.getState().scope
   if (scope.kind === 'drafting') return continuationContextOf(scope.tool)
-  if (scope.kind === 'placing') return continuationContextOf(scope.nodeType)
+  // A saved object in hand is placed once or repeated whatever its kind: the runs a kind's own
+  // tool draws are not what a click makes here.
+  if (scope.kind === 'placing')
+    return scope.driver === 'move-tool' ? 'point' : continuationContextOf(scope.nodeType)
   if (scope.kind !== 'idle') return null
 
   const editor = useEditor.getState()
@@ -1882,6 +1946,15 @@ export function getActiveSnappingMode(): SnappingMode {
 usePaintRegionMode.subscribe((state) => {
   const paintEraser = state.mode === 'erase'
   if (useEditor.getState().paintEraser !== paintEraser) useEditor.setState({ paintEraser })
+})
+
+// Whatever tool holds it, a stored node someone else deletes leaves the hand.
+useScene.subscribe((scene, previous) => {
+  const { scope } = useInteractionScope.getState()
+  // Reading `nodes` hydrates the scene: only while something is in hand.
+  if (scope.kind !== 'moving' || scene.nodes === previous.nodes) return
+  const id = scope.nodeId as AnyNodeId
+  if (previous.nodes[id] && !scene.nodes[id]) useEditor.getState().setMovingNode(null)
 })
 
 // Published plugins read the 2D/3D navigation pose from the editor store; the shared store owns it.

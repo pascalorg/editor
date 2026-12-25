@@ -11,6 +11,7 @@ import {
   cornerPair,
   floorplanGeometryMetadata,
   getWallBodyCenterOffset,
+  isNativeWall,
   openingExteriorFace,
   openingHostFacing,
   readFloorplanContext,
@@ -39,7 +40,7 @@ function cornerMitre(node: WindowNode, wall: WallNode, ctx: GeometryContext) {
   const partnerWall = partner?.parentId
     ? ctx.resolve<WallNode>(partner.parentId as AnyNodeId)
     : undefined
-  if (partner?.type !== 'window' || partnerWall?.type !== 'wall') return null
+  if (partner?.type !== 'window' || !isNativeWall(partnerWall)) return null
   const pair = cornerPair(
     { [node.id]: node, [wall.id]: wall, [partner.id]: partner, [partnerWall.id]: partnerWall },
     node,
@@ -106,7 +107,7 @@ export function buildWindowFloorplan(
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   const wall = ctx.parent as WallNode | null
-  if (wall?.type !== 'wall') return buildDetachedOpeningPlan(node, ctx, buildWindowFloorplan)
+  if (!isNativeWall(wall)) return buildDetachedOpeningPlan(node, ctx, buildWindowFloorplan)
 
   const [x1, z1] = wall.start
   const [x2, z2] = wall.end

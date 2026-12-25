@@ -1,4 +1,4 @@
-import { queryNodes } from '../runtime/node-queries'
+import { queryNodes, queryWalls } from '../runtime/node-queries'
 import type {
   AnyNode,
   AnyNodeId,
@@ -7,6 +7,7 @@ import type {
   RoofSegmentNode,
   TreeNode,
 } from '../schema'
+import { isNativeRoof, isNativeSlab } from '../schema/element-base-kinds'
 import {
   getConicalRoofCoverage,
   getRoofSegmentVisibleTopBounds,
@@ -40,13 +41,13 @@ function buildingFootprints(nodes: Nodes, building: BuildingNode): TreeBuildingF
   const ground = groundLevelOf(nodes as Record<AnyNodeId, AnyNode>, building.id)?.level
   if (!ground) return []
   const toSite = ([x, z]: PlantingPoint) => levelLocalToWorldXZ(building, x, z)
-  const floors = queryNodes(nodes, { type: 'slab', parentId: ground.id }).flatMap((slab) =>
-    slab.type === 'slab' && !slab.recessed && !isSiteFlatwork(slab)
-      ? [resolveGroundSlab(slab, nodes)]
-      : [],
-  )
+  const floors = queryNodes(nodes, { type: 'slab', parentId: ground.id })
+    .filter(isNativeSlab)
+    .flatMap((slab) =>
+      !slab.recessed && !isSiteFlatwork(slab) ? [resolveGroundSlab(slab, nodes)] : [],
+    )
   const courtyards = floors.flatMap((floor) => floor.holes.map((hole) => hole.map(toSite)))
-  const walls = queryNodes(nodes, { type: 'wall', parentId: ground.id })
+  const walls = queryWalls(nodes, ground.id)
   const loops = levelFootprintLoops(
     nodes,
     {
@@ -162,7 +163,7 @@ function roofSegmentLocalPlanPolygon(segment: RoofSegmentNode): PlantingPoint[] 
 
 function roofFootprints(nodes: Nodes, siteId: string | null | undefined): TreeSiteRead['roofs'] {
   return queryNodes(nodes, { type: 'roof' }).flatMap((roof) => {
-    if (roof.type !== 'roof') return []
+    if (!isNativeRoof(roof)) return []
     const level = roof.parentId ? nodes[roof.parentId] : undefined
     const building = level?.parentId ? nodes[level.parentId] : undefined
     if (level?.type !== 'level' || building?.type !== 'building' || building.parentId !== siteId)

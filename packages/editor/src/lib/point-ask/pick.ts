@@ -1,4 +1,11 @@
-import { type AnyNode, type NodeEvent, resolveLevelId, type ZoneNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  isNativeSlab,
+  isNativeWall,
+  type NodeEvent,
+  resolveLevelId,
+  type ZoneNode,
+} from '@pascal-app/core'
 
 // What a pointer event picks in point mode (the owner, 8 October), by the editor's own predicate
 // (selection-manager.tsx: "hover, press and click share this predicate"), so the hover shows exactly
@@ -73,8 +80,8 @@ export function resolvePointPick(input: PointPickInput): PointPick | null {
 
   const levelId = input.currentLevelId ?? resolveLevelId(node, nodes as Record<string, AnyNode>)
 
-  if (node.type === 'wall') return pickWall(input, node, levelId)
-  if (node.type === 'slab' || node.type === 'ceiling') return pickPlate(input, node)
+  if (isNativeWall(node)) return pickWall(input, node, levelId)
+  if (isNativeSlab(node) || node.type === 'ceiling') return pickPlate(input, node)
 
   return { nodeId: node.id, ambiguous: false }
 }

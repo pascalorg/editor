@@ -1,4 +1,5 @@
 import type { AnyNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import type { WallFace, WallFaceRegion, WallNode } from '../../schema/nodes/wall'
 import type { ZoneNode } from '../../schema/nodes/zone'
 import {
@@ -186,7 +187,7 @@ export function planWallPaint(
   const wallIds = new Set([wall.id, ...zone.boundaryWallIds])
   for (const id of wallIds) {
     const target = current<AnyNode>(id)
-    if (target?.type !== 'wall') continue
+    if (!isNativeWall(target)) continue
     const spans = roomSpans(target, zone)
     if (!spans.length) continue
     const cleared = clearFaces(target, spans)
@@ -199,7 +200,7 @@ export function planWallPaint(
 export function plannedWallIds(nodes: Nodes, plan: Record<string, AnyNode>): string[] {
   const ids = new Set<string>()
   for (const node of Object.values(plan)) {
-    if (node.type === 'wall') ids.add(node.id)
+    if (isNativeWall(node)) ids.add(node.id)
     if (node.type === 'zone') {
       for (const id of node.boundaryWallIds) ids.add(id)
       for (const entry of node.wallOverrides ?? []) ids.add(entry.wallId)

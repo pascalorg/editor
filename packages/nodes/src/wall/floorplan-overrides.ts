@@ -1,4 +1,10 @@
-import { type AnyNode, type AnyNodeId, editRecord, type LiveTransform } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  editRecord,
+  isNativeWall,
+  type LiveTransform,
+} from '@pascal-app/core'
 
 /** Overlay the small live edit set on the indexed scene without copying unrelated nodes. */
 export function wallFloorplanSiblingOverrides(args: {
@@ -16,7 +22,7 @@ export function wallFloorplanSiblingOverrides(args: {
     const existing =
       nodes[id as AnyNodeId] ??
       (override?.id === id && typeof override.type === 'string' ? (override as AnyNode) : undefined)
-    if (existing?.type !== 'wall' && existing?.type !== 'door' && existing?.type !== 'window') {
+    if (!isNativeWall(existing) && existing?.type !== 'door' && existing?.type !== 'window') {
       continue
     }
     const liveTransform = liveTransforms?.get(id)

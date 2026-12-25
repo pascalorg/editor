@@ -5,6 +5,7 @@ import {
   dormerPointToWallFace,
   getDormerWallFaceFrame,
   getDormerWallOpeningVerticalBounds,
+  isNativeWindow,
   type WindowEvent,
   type WindowNode,
 } from '@pascal-app/core'
@@ -26,7 +27,7 @@ export function dormerEventFromHostedWindow(
 ): DormerEvent {
   object.updateWorldMatrix(true, false)
   const localPoint = object.worldToLocal(new Vector3(...event.position))
-  const face = event.node.dormerFace ?? 'front'
+  const face = ('dormerFace' in event.node && event.node.dormerFace) || 'front'
   const normal: [number, number, number] =
     face === 'front'
       ? [0, 0, 1]
@@ -119,7 +120,7 @@ function hasWindowOverlap(
   return (dormer.children ?? []).some((childId) => {
     if (childId === ignoreId) return false
     const child = nodes[childId]
-    if (child?.type !== 'window' || child.dormerFace !== face) return false
+    if (!isNativeWindow(child) || child.dormerFace !== face) return false
     return (
       Math.abs(child.position[0] - position[0]) < (child.width + width) / 2 &&
       Math.abs(child.position[1] - position[1]) < (child.height + height) / 2 &&

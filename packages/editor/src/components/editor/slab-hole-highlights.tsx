@@ -1,35 +1,39 @@
 'use client'
 
 import {
+  type AnyNode,
   type AnyNodeId,
   type BuildingNode,
   type LevelNode,
   resolveBuildingForLevel,
   resolveLevelId,
-  type SlabNode,
-  type SurfaceHoleMetadata,
   sceneRegistry,
+  surfaceHoleOwner,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { createPortal, type ThreeEvent } from '@react-three/fiber'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createPortal, type ThreeEvent, useFrame } from '@react-three/fiber'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BufferGeometry,
   DoubleSide,
   Float32BufferAttribute,
+  type Group,
+  Matrix4,
   type Object3D,
   ShapeUtils,
   Vector2,
+  Vector3,
 } from 'three'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
 import { EDITOR_LAYER } from '../../lib/constants'
+import { documentFrameMatrix, handleFrameNodes } from '../../lib/handle-frame'
 import { holeEditScope } from '../../lib/interaction/scope'
+import { swallowNextClick } from '../../lib/swallow-click'
 import useEditor from '../../store/use-editor'
 import useInteractionScope, { useEditingHole } from '../../store/use-interaction-scope'
 import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
-import { swallowNextClick } from './handles/use-handle-drag'
 
 const ACCENT = 0x83_81_ed
 const SURFACE_OFFSET = 0.01
@@ -66,6 +70,14 @@ const hitMaterial = new MeshBasicNodeMaterial({
 })
 
 type HolePolygon = Array<[number, number]>
+
+/**
+ * A slab or a ceiling: a surface with holes. A slab's object stands on its level, so the holes sit
+ * at its `elevation`; a ceiling's stands at its height, so they sit in its own plane.
+ */
+type HoledSurface = Extract<AnyNode, { holeMetadata: unknown }>
+const elevationOf = (surface: HoledSurface) =>
+  'elevation' in surface ? (surface.elevation ?? 0.05) : 0
 
 function makeFillGeometry(hole: HolePolygon, y: number): BufferGeometry {
   const contour2d = hole.map(([x, z]) => new Vector2(x, z))
@@ -137,13 +149,13 @@ function makeHitGeometry(hole: HolePolygon, centerY: number, height: number): Bu
   return geometry
 }
 
-function getSurfaceY(slab: SlabNode): number {
-  const elevation = slab.elevation ?? 0.05
+function getSurfaceY(slab: HoledSurface): number {
+  const elevation = elevationOf(slab)
   return Math.max(elevation, 0) + SURFACE_OFFSET
 }
 
-function getHitCenterY(slab: SlabNode): number {
-  const elevation = slab.elevation ?? 0.05
+function getHitCenterY(slab: HoledSurface): number {
+  const elevation = elevationOf(slab)
   const surfaceTop = Math.max(elevation, 0)
   // Keep the hit box's TOP at the slab surface (never poke above it) so the
   // slab's centre thickness/height handle, which sits on top, always wins the
@@ -151,8 +163,8 @@ function getHitCenterY(slab: SlabNode): number {
   return surfaceTop - getHitHeight(slab) / 2
 }
 
-function getHitHeight(slab: SlabNode): number {
-  return Math.max(Math.abs(slab.elevation ?? 0.05), MIN_HIT_HEIGHT)
+function getHitHeight(slab: HoledSurface): number {
+  return Math.max(Math.abs(elevationOf(slab)), MIN_HIT_HEIGHT)
 }
 
 function clearHoveredHoleIfMatches(nodeId: string, holeIndex: number) {
@@ -162,7 +174,8 @@ function clearHoveredHoleIfMatches(nodeId: string, holeIndex: number) {
   }
 }
 
-function selectOwnedNode(ownerId: string, expectedType: 'stair' | 'elevator') {
+/** Selects the stair or lift a hole belongs to, on its own level or building. */
+export function selectOwnedNode(ownerId: string, expectedType: 'stair' | 'elevator') {
   const nodes = useScene.getState().nodes
   const owner = nodes[ownerId as AnyNodeId]
   if (owner?.type !== expectedType) return
@@ -207,11 +220,11 @@ function stopPointerPropagation(event: ThreeEvent<PointerEvent>) {
   event.nativeEvent.stopImmediatePropagation()
 }
 
-function suppressNodeClickUntilPointerUp() {
+function suppressNodeClickUntilPointerUp(event: ThreeEvent<PointerEvent>) {
   restoreNodeClickSuppression?.()
   const previousInputDragging = useViewer.getState().inputDragging
   useViewer.getState().setInputDragging(true)
-  swallowNextClick()
+  swallowNextClick(event)
 
   const restore = () => {
     if (restoreNodeClickSuppression !== restore) return
@@ -254,6 +267,21 @@ export function SlabHoleHighlights() {
   )
 }
 
+const frameObject = (id: string | null) =>
+  id ? (sceneRegistry.nodes.get(id as AnyNodeId) ?? null) : null
+
+const _pose = new Matrix4()
+const _scale = new Vector3()
+/** Stands `group` where the surface stands in its parent's frame, any drag of it included. */
+function poseInFrame(group: Group, nodeId: string, frameId: string | null) {
+  const nodes = handleFrameNodes()
+  _pose
+    .copy(documentFrameMatrix(frameId, nodes))
+    .invert()
+    .multiply(documentFrameMatrix(nodeId, nodes))
+    .decompose(group.position, group.quaternion, _scale)
+}
+
 function SelectedSlabHoleHighlights({ slabId }: { slabId: string }) {
   const node = useScene((state) => state.nodes[slabId as AnyNodeId])
   const override = useLiveNodeOverrides((state) => state.overrides.get(slabId))
@@ -261,33 +289,22 @@ function SelectedSlabHoleHighlights({ slabId }: { slabId: string }) {
   const editingHole = useEditingHole()
   const setHoveredHole = useEditor((state) => state.setHoveredHole)
 
-  const slab = node?.type === 'slab' ? (node as SlabNode) : null
-  const effectiveSlab = slab ? ({ ...slab, ...(override ?? {}) } as SlabNode) : null
+  const slab = node && 'holeMetadata' in node ? node : null
+  const effectiveSlab = slab ? ({ ...slab, ...(override ?? {}) } as HoledSurface) : null
   const holes = effectiveSlab?.holes ?? []
-  const holeMetadata = effectiveSlab?.holeMetadata ?? []
 
-  // Portal the highlights into the slab's OWN object — exactly how
-  // NodeArrowHandles portals into a node object. This is what makes R3F deliver
-  // pointer events to the hit meshes (portaling into the raw scene renders but
-  // never receives hover/click), and the children inherit the slab's world
-  // transform so the holes sit in slab-local space with no manual math.
-  const [slabObject, setSlabObject] = useState<Object3D | null>(
-    () => sceneRegistry.nodes.get(slabId as AnyNodeId) ?? null,
-  )
-  useEffect(() => {
-    let frameId = 0
-    const resolve = () => {
-      const next = sceneRegistry.nodes.get(slabId as AnyNodeId) ?? null
-      setSlabObject((cur) => (cur === next ? cur : next))
-      if (!next) {
-        frameId = window.requestAnimationFrame(resolve)
-      }
-    }
-    resolve()
-    return () => {
-      if (frameId) window.cancelAnimationFrame(frameId)
-    }
-  }, [slabId])
+  // Mounted in the frame the surface stands in, as its handles are: a compiled surface has no object
+  // of its own on the canvas. The frame is a React object, which is what makes R3F deliver pointer
+  // events to the hit meshes. It can be replaced under the same id, so it is read every frame.
+  const frameId = slab?.parentId ?? null
+  const [frame, setFrame] = useState<Object3D | null>(() => frameObject(frameId))
+  const rig = useRef<Group>(null)
+  useEffect(() => setFrame(frameObject(frameId)), [frameId])
+  useFrame(() => {
+    const next = frameObject(frameId)
+    if (next !== frame) setFrame(next)
+    if (rig.current) poseInFrame(rig.current, slabId, frameId)
+  })
 
   useEffect(() => {
     if (hoveredHole?.nodeId !== slabId) return
@@ -296,16 +313,20 @@ function SelectedSlabHoleHighlights({ slabId }: { slabId: string }) {
     }
   }, [effectiveSlab, holes.length, hoveredHole, slabId, setHoveredHole])
 
-  if (!effectiveSlab || holes.length === 0 || !slabObject) return null
+  if (!effectiveSlab || holes.length === 0 || !frame) return null
 
   const surfaceY = getSurfaceY(effectiveSlab)
   const hitCenterY = getHitCenterY(effectiveSlab)
   const hitHeight = getHitHeight(effectiveSlab)
 
   return createPortal(
-    <group>
+    <group
+      ref={(group) => {
+        rig.current = group
+        if (group) poseInFrame(group, slabId, frameId)
+      }}
+    >
       {holes.map((hole, holeIndex) => {
-        const metadata = holeMetadata[holeIndex]
         if (hole.length < 3) return null
 
         const isActive =
@@ -320,14 +341,13 @@ function SelectedSlabHoleHighlights({ slabId }: { slabId: string }) {
             hole={hole}
             holeIndex={holeIndex}
             key={`${slabId}:${holeIndex}`}
-            metadata={metadata}
             slabId={slabId}
             surfaceY={surfaceY}
           />
         )
       })}
     </group>,
-    slabObject,
+    frame,
   )
 }
 
@@ -337,7 +357,6 @@ function SlabHoleHighlight({
   hitHeight,
   hole,
   holeIndex,
-  metadata,
   slabId,
   surfaceY,
 }: {
@@ -346,7 +365,6 @@ function SlabHoleHighlight({
   hitHeight: number
   hole: HolePolygon
   holeIndex: number
-  metadata: SurfaceHoleMetadata | undefined
   slabId: string
   surfaceY: number
 }) {
@@ -386,35 +404,32 @@ function SlabHoleHighlight({
     (event: ThreeEvent<PointerEvent>) => {
       if (event.button !== 0) return
       stopPointerPropagation(event)
-      suppressNodeClickUntilPointerUp()
+      suppressNodeClickUntilPointerUp(event)
       useEditor.getState().setHoveredHole({ nodeId: slabId, holeIndex })
 
-      // Auto-managed cutouts (stair / elevator) jump to their owner so the
-      // user edits the source rather than the synced hole. Everything else —
-      // manual holes and holes that predate holeMetadata — opens the editor.
-      if (metadata?.source === 'stair' && metadata.stairId) {
+      // A cutout something else owns jumps to it, so the user edits the source rather than the
+      // synced hole: the stair or lift, or the opening drawn in a room. Everything else — manual
+      // holes and holes that predate holeMetadata — opens the editor.
+      const nodes = useScene.getState().nodes
+      const surface = nodes[slabId as AnyNodeId]
+      const owner =
+        surface && 'holeMetadata' in surface ? surfaceHoleOwner(nodes, surface, holeIndex) : null
+      if (owner?.ownerId || owner?.opening) {
         useInteractionScope
           .getState()
           .endIf((sc) => sc.kind === 'reshaping' && sc.reshape === 'hole')
         useEditor.getState().setHoveredHole(null)
         resetPointerCursor()
-        selectOwnedNode(metadata.stairId, 'stair')
-        return
-      }
-      if (metadata?.source === 'elevator' && metadata.elevatorId) {
-        useInteractionScope
-          .getState()
-          .endIf((sc) => sc.kind === 'reshaping' && sc.reshape === 'hole')
-        useEditor.getState().setHoveredHole(null)
-        resetPointerCursor()
-        selectOwnedNode(metadata.elevatorId, 'elevator')
+        if (owner.source && owner.ownerId) selectOwnedNode(owner.ownerId, owner.source)
+        else if (owner.opening)
+          useViewer.getState().setSelection({ selectedIds: [owner.opening.id] })
         return
       }
 
       useInteractionScope.getState().begin(holeEditScope({ nodeId: slabId, holeIndex }))
       useViewer.getState().setSelection({ selectedIds: [slabId as AnyNodeId] })
     },
-    [holeIndex, metadata, slabId],
+    [holeIndex, slabId],
   )
 
   // Only a release that ends a press on a hole is the hole's: any other

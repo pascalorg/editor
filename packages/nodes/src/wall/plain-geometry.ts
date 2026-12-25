@@ -2,32 +2,44 @@ import {
   type AnyNode,
   type AnyNodeId,
   buildWallFinishLayout,
-  calculateLevelMiters,
+  calculateWallMiters,
   containsPoint,
+  cornerPair,
   DEFAULT_LEVEL_HEIGHT,
+  getCachedLevelMiters,
   getCurtainWallConfig,
-  getLevelElevations,
   getOpeningWallCut,
   getRailingWallConfig,
+  getWallFaceAtLocalPoint,
   getWallFaceDefault,
   getWallLevelZones,
   getWallPlaneTop,
-  isFloorAnchoredOpening,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWindow,
   isRailingWall,
   type LevelNode,
   queryNodes,
+  queryWalls,
   railingWallSlotDefault,
   resolveLevelId,
   resolveWallFaceChain,
+  resolveWallFinish,
+  resolveWallTop,
   type SlabNode,
   terrainSupportLift,
   WALL_SLOT_DEFAULT,
+  WALL_SURFACE_SLOT_DEFAULTS,
   type WallFace,
+  type WallMiterData,
   type WallNode,
   type WallSlabSupport,
   wallAssemblyFaceFinish,
+  wallRegionRole,
+  wallRoomFaceRole,
   wallSupportForNodes,
   type ZoneNode,
+  zoneHasWallFinish,
 } from '@pascal-app/core'
 import type {
   JsonValue,
@@ -36,21 +48,35 @@ import type {
   PlainGeometryResult,
   PlainMeshPart,
 } from '@pascal-app/core/geometry'
+import { geometryBounds, geometryHash } from '@pascal-app/core/geometry'
 import {
   applyWorldPlanarWallUVs,
   generateExtrudedWall,
+  getWallFaceBaseAt,
   getWallFinishData,
   getWallFinishRefs,
   groupedGeometryToPlain,
+  type ResolvedWallCuts,
   WALL_UV_UNIT_SCALE,
   WALL_UV_Y_AXIS,
   type WallUnderpinningPalette,
 } from '@pascal-app/viewer/geometry'
 import { type BufferGeometry, Matrix4, Quaternion, Vector3 } from 'three'
+import { wallBand } from './band'
 import { buildCurtainWallGeometry } from './curtain-wall-geometry'
+import { buildCurtainWallShadowGeometry, CURTAIN_WALL_SHADOW_NAME } from './curtain-wall-shadow'
 import { buildRailingWallGeometry } from './railing-wall-geometry'
+import { type ScriptSurface, scriptGeometry } from './script-geometry'
+import {
+  readWallJoints,
+  treatmentProudKeys,
+  type WallJoints,
+  wallJoints,
+} from './treatment-level-data'
+import { hasWallTreatments, trimSolids, wallTreatmentProudOffsets } from './treatments'
 
 export interface WallGeometryDeps {
+  scripts?: ScriptSurface[]
   levelWalls?: WallNode[]
   children?: AnyNode[]
   level?: LevelNode
@@ -59,84 +85,114 @@ export interface WallGeometryDeps {
   planeTop?: number
   slabs?: SlabNode[]
   terrainNodes?: Record<string, AnyNode>
-  openingContext?: AnyNode[]
+  floors?: AnyNode[]
+  joints?: WallJoints[]
+  cuts?: ResolvedWallCuts
+  opaqueGlass?: boolean
+  live?: boolean
+  deferShadow?: boolean
+  deferTJunctions?: boolean
+}
+
+type LevelSolution = {
+  walls: WallNode[]
+  miters: Map<number, WallMiterData>
+  finishZones: Map<string, ZoneNode[]>
+}
+const solutions = new WeakMap<object, Map<string, LevelSolution>>()
+
+export function resolveLevelSolution(
+  wall: WallNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+  revision?: object,
+): LevelSolution {
+  const levelId = resolveLevelId(wall, nodes as Record<AnyNodeId, AnyNode>)
+  const owner = nodes[levelId]
+  const level = owner?.type === 'level' ? owner : undefined
+  let levels = revision && solutions.get(revision)
+  if (!levels && revision) {
+    levels = new Map()
+    solutions.set(revision, levels)
+  }
+  let solution = levels?.get(levelId)
+  if (!solution) {
+    const walls = queryWalls(nodes, levelId)
+    const order = new Map<string, number>(level?.children.map((id, i) => [id, i]))
+    walls.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
+    if (!walls.some((entry) => entry.id === wall.id)) walls.push(wall)
+    const finishZones = new Map<string, ZoneNode[]>()
+    for (const zone of getWallLevelZones(wall, nodes)) {
+      if (!zoneHasWallFinish(zone)) continue
+      for (const id of zone.boundaryWallIds ?? []) {
+        const list = finishZones.get(id)
+        if (list) list.push(zone)
+        else finishZones.set(id, [zone])
+      }
+    }
+    solution = { walls, finishZones, miters: new Map([[0, getCachedLevelMiters(levelId, walls)]]) }
+    levels?.set(levelId, solution)
+  }
+  return solution
 }
 
 export function resolveWallGeometryDependenciesForNodes(
   wall: WallNode,
   nodes: Readonly<Record<string, AnyNode>>,
+  revision?: object,
 ): WallGeometryDeps {
   const mutableNodes = nodes as Record<AnyNodeId, AnyNode>
   const levelId = resolveLevelId(wall, mutableNodes)
-  const levelNode = nodes[levelId]
-  const level = levelNode?.type === 'level' ? (levelNode as LevelNode) : undefined
-  const levelWalls = (
-    queryNodes(mutableNodes, { type: 'wall', parentId: levelId }) as WallNode[]
-  ).sort((a, b) => a.id.localeCompare(b.id))
-  if (!levelWalls.some((entry) => entry.id === wall.id)) levelWalls.push(wall)
-
-  const children = (wall.children ?? [])
-    .map((childId) => nodes[childId])
-    .filter((child): child is AnyNode => child !== undefined)
-  const zones = getWallLevelZones(wall, mutableNodes)
+  const owner = nodes[levelId]
+  const level = owner?.type === 'level' ? owner : undefined
+  const solution = resolveLevelSolution(wall, nodes, revision)
+  const { walls, miters } = solution
+  const joints = treatmentProudKeys(wallTreatmentProudOffsets(wall)).map((offset) => {
+    let data = miters.get(offset)
+    if (!data) {
+      data = calculateWallMiters(walls, offset)
+      miters.set(offset, data)
+    }
+    return wallJoints(wall, data, offset)
+  })
   const support = wallSupportForNodes(wall, nodes)
   const planeTop = getWallPlaneTop(wall, levelId, mutableNodes)
-
-  const deps: WallGeometryDeps = {
-    levelWalls,
-    children,
-    level,
-    zones,
-    support,
-    planeTop,
+  const children = (wall.children ?? []).flatMap((id) => (nodes[id] ? [nodes[id]!] : []))
+  const cuts: ResolvedWallCuts = {
+    top: resolveWallTop(wall, planeTop, support.elevation, level?.height ?? null, 0, planeTop),
+    openings: {},
+    corners: {},
+    cutters: {},
   }
-
-  if (
-    wall.top &&
-    children.some(
-      (child) =>
-        (child.type === 'door' || child.type === 'window') && isFloorAnchoredOpening(child),
-    )
-  ) {
-    const elevations = getLevelElevations(nodes)
-    const buildingId = elevations.get(levelId)?.buildingId
-    const stack = queryNodes<LevelNode>(nodes, { type: 'level' }).filter(
-      (level) => elevations.get(level.id)?.buildingId === buildingId,
-    )
-    deps.openingContext = [...stack]
-    if (buildingId && nodes[buildingId]) {
-      let ancestor: AnyNode | undefined = nodes[buildingId]
-      const seen = new Set<string>()
-      while (ancestor && !seen.has(ancestor.id)) {
-        seen.add(ancestor.id)
-        deps.openingContext.push(ancestor)
-        ancestor = nodes[ancestor.parentId ?? '']
-      }
-    }
-    for (const level of stack)
-      deps.openingContext.push(
-        ...queryNodes(nodes, {
-          parentId: level.id,
-          type: ['slab', 'wall', 'zone', 'ceiling', 'separator'],
-        }),
-      )
+  for (const child of children) {
+    if (!isNativeWindow(child) && !isNativeDoor(child)) continue
+    cuts.openings[child.id] = getOpeningWallCut(wall, child, nodes, support, miters.get(0))
+    const corner = isNativeWindow(child) && cornerPair(nodes, child)
+    if (corner) cuts.corners[child.id] = corner.end
+  }
+  const deps: WallGeometryDeps = {
+    levelWalls: isRailingWall(wall) ? walls : undefined,
+    children,
+    level: level ? { ...level, children: [] } : undefined,
+    // The support solver exposes both faces through non-enumerable getters.
+    support: { ...support, faceDatum: support.faceDatum, faceBottom: support.faceBottom },
+    planeTop,
+    cuts,
+    joints,
+    zones: solution.finishZones.get(wall.id) ?? [],
+    floors: wall.skirting?.enabled
+      ? queryNodes(nodes, { type: 'floor-opening', parentId: levelId })
+      : undefined,
   }
   if (wall.fillToTerrain) {
-    deps.slabs = queryNodes(mutableNodes, { type: 'slab', parentId: levelId }) as SlabNode[]
-    const terrainNodes: Record<string, AnyNode> = {}
-    for (const [id, entry] of Object.entries(nodes)) {
-      if (
-        entry.type === 'site' ||
-        entry.type === 'building' ||
-        entry.type === 'level' ||
-        entry.type === 'slab'
-      ) {
-        terrainNodes[id] = entry
-      }
+    deps.slabs = queryNodes(nodes, { type: 'slab', parentId: levelId }).filter(isNativeSlab)
+    const context: Record<string, AnyNode> = {}
+    let parent: AnyNode | undefined = level
+    while (parent && !context[parent.id]) {
+      context[parent.id] = parent
+      parent = nodes[parent.parentId ?? '']
     }
-    deps.terrainNodes = terrainNodes
+    deps.terrainNodes = context
   }
-
   return deps
 }
 
@@ -274,7 +330,7 @@ function buildLocalSceneNodes(wall: WallNode, deps: WallGeometryDeps): Record<st
   if (deps.terrainNodes) {
     Object.assign(localNodes, deps.terrainNodes)
   }
-  for (const node of deps.openingContext ?? []) localNodes[node.id] = node
+  for (const node of deps.floors ?? []) localNodes[node.id] = node
   if (deps.level) localNodes[deps.level.id] = deps.level
   for (const slab of deps.slabs ?? []) localNodes[slab.id] = slab
   for (const zone of deps.zones ?? []) localNodes[zone.id] = zone
@@ -284,11 +340,60 @@ function buildLocalSceneNodes(wall: WallNode, deps: WallGeometryDeps): Record<st
   return localNodes
 }
 
+/** Independent paint targets can share a finish ref. Split those draw ranges while
+ * the worker still has the layout, keeping triangle order and the palette unchanged. */
+function finishPaintRoles(
+  wall: WallNode,
+  geometry: BufferGeometry,
+  layout: ReturnType<typeof buildWallFinishLayout>,
+  finish: ReturnType<typeof getWallFinishData>,
+) {
+  if (layout.plain) return []
+  const position = geometry.getAttribute('position')
+  const point = new Vector3(),
+    vertex = new Vector3()
+  const roles: (string | undefined)[] = []
+  const groups: BufferGeometry['groups'] = []
+  for (const group of geometry.groups) {
+    if (!group.count) continue
+    const index = group.materialIndex ?? 0
+    if (index < 3 || index >= 3 + layout.refs.length) {
+      groups.push(group)
+      roles.push(undefined)
+      continue
+    }
+    for (let i = group.start; i < group.start + group.count; i += 3) {
+      point.set(0, 0, 0)
+      for (let k = i; k < i + 3; k++)
+        point.add(vertex.fromBufferAttribute(position, geometry.index?.getX(k) ?? k))
+      point.divideScalar(3)
+      const face = getWallFaceAtLocalPoint(wall, [point.x, point.y, point.z])
+      const hit =
+        face &&
+        resolveWallFinish(layout, face, point.x, point.y - getWallFaceBaseAt(finish, face, point.x))
+      const role =
+        !face || !hit || hit.source === 'slot'
+          ? undefined
+          : hit.source === 'region'
+            ? wallRegionRole(hit.regionId)
+            : wallRoomFaceRole(hit.zoneId, face)
+      const last = groups.at(-1)
+      if (i > group.start && last && roles.at(-1) === role) last.count += 3
+      else {
+        groups.push({ start: i, count: 3, materialIndex: index })
+        roles.push(role)
+      }
+    }
+  }
+  geometry.groups = groups
+  return roles
+}
+
 /**
  * Pure plain-buffer wall builder for standard walls (mitered + CSG openings +
  * curved + sloped + finish regions), curtain walls, and railing walls.
  */
-export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): PlainGeometryResult {
+function buildWallBody(input: PlainGeometryInput<WallNode>): PlainGeometryResult {
   const wall = input.node
   const deps = (input.deps ?? {}) as unknown as WallGeometryDeps
   const levelWalls = deps.levelWalls?.length ? deps.levelWalls : [wall]
@@ -304,7 +409,9 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
   }
   const planeTop = deps.planeTop ?? deps.level?.height ?? DEFAULT_LEVEL_HEIGHT
   const localNodes = buildLocalSceneNodes(wall, deps)
-  const miterData = calculateLevelMiters(levelWalls)
+  const miterData = deps.joints?.length
+    ? readWallJoints(wall, deps.joints[0]!)
+    : calculateWallMiters(levelWalls)
   const wallAngle = Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0])
   const wallWorldMatrix = new Matrix4().compose(
     new Vector3(wall.start[0], support.elevation, wall.start[1]),
@@ -312,28 +419,78 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
     WALL_UV_UNIT_SCALE,
   )
 
+  const finishLayout = buildWallFinishLayout(wall, deps.zones ?? [])
+  const emit = (
+    source: BufferGeometry,
+    request: typeof input,
+    slots: MaterialSlotDescriptor[],
+    identify: (index: number) => Partial<PlainMeshPart>,
+  ) => {
+    const sliced = request.band && !isRailingWall(wall) ? wallBand(source, request.band) : source
+    try {
+      const finish = getWallFinishData(source)
+      const roles =
+        wall.wallType === 'curtain' || isRailingWall(wall)
+          ? []
+          : finishPaintRoles(wall, sliced, finishLayout, finish)
+      let group = 0
+      const body = groupedGeometryToPlain(sliced, request, slots, (index) => {
+        const role = roles[group++]
+        return {
+          ...identify(index),
+          ...(sliced.userData.wallTJunctions === 'deferred'
+            ? { geometryMetadata: { wallTJunctions: 'deferred' } }
+            : {}),
+          metadata: {
+            paletteIndex: index,
+            ...(role ? { paintRole: role } : {}),
+            ...(finish ? { wallFinish: finish as unknown as JsonValue } : {}),
+          },
+        }
+      })
+      if (wall.wallType !== 'curtain' || deps.deferShadow) return body
+      const shadow = buildCurtainWallShadowGeometry(sliced, deps.opaqueGlass ?? false)
+      try {
+        const surface = groupedGeometryToPlain(
+          shadow,
+          request,
+          [{ slotId: CURTAIN_WALL_SHADOW_NAME }],
+          () => ({
+            partId: CURTAIN_WALL_SHADOW_NAME,
+            name: CURTAIN_WALL_SHADOW_NAME,
+            castShadow: true,
+            receiveShadow: false,
+            pickable: false,
+            occluder: false,
+            metadata: { shadowOnly: true, pascalExport: 'strip' },
+          }),
+        )
+        return combine(request, [body, surface])
+      } finally {
+        shadow.dispose()
+      }
+    } finally {
+      if (sliced !== source) sliced.dispose()
+    }
+  }
   let geometry: BufferGeometry | null = null
   let envelope: BufferGeometry | null = null
   try {
     if (isRailingWall(wall)) {
-      geometry = buildRailingWallGeometry(wall, children, levelWalls)
+      geometry = buildRailingWallGeometry(wall, children, levelWalls, input.band)
+      geometry = applyWorldPlanarWallUVs(geometry, wallWorldMatrix)
       const slots = wallMaterialSlots(wall)
       const glassInfill = getRailingWallConfig(wall).style === 'glass'
-      return groupedGeometryToPlain(
-        geometry,
-        input,
-        slots,
-        (materialIndex): Partial<PlainMeshPart> => {
-          const isGlass = materialIndex === 1 && glassInfill
-          return {
-            ifcRole: 'railing',
-            surfaceRole: isGlass ? 'glazing' : 'wall',
-            castShadow: !isGlass,
-            receiveShadow: true,
-            occluder: !isGlass,
-          }
-        },
-      )
+      return emit(geometry, input, slots, (materialIndex): Partial<PlainMeshPart> => {
+        const isGlass = materialIndex === 1 && glassInfill
+        return {
+          ifcRole: 'railing',
+          surfaceRole: isGlass ? 'glazing' : 'wall',
+          castShadow: !isGlass,
+          receiveShadow: true,
+          occluder: !isGlass,
+        }
+      })
     }
 
     const levelId = resolveLevelId(wall, localNodes as Record<AnyNodeId, AnyNode>)
@@ -343,8 +500,11 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
             slab.support !== 'open' ? [{ outer: slab.polygon, holes: slab.holes }] : [],
           ),
           ...children.flatMap((child) =>
-            child.type === 'door' || child.type === 'window'
-              ? getOpeningWallCut(wall, child, localNodes, support, miterData).aperture
+            isNativeDoor(child) || isNativeWindow(child)
+              ? (
+                  deps.cuts?.openings[child.id] ??
+                  getOpeningWallCut(wall, child, localNodes, support, miterData)
+                ).aperture
               : [],
           ),
         ]
@@ -358,9 +518,8 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
 
     const isCurtain = wall.wallType === 'curtain'
     const envelopeChildren = isCurtain
-      ? children.filter((child) => child.type !== 'door' && child.type !== 'window')
+      ? children.filter((child) => !isNativeDoor(child) && !isNativeWindow(child))
       : children
-    const finishLayout = buildWallFinishLayout(wall, deps.zones ?? [])
 
     envelope = generateExtrudedWall(
       wall,
@@ -374,30 +533,26 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
       support.faceDatum,
       finishLayout,
       localNodes,
-      'repaired',
+      deps.deferTJunctions && !input.band && !isCurtain ? 'deferred' : 'repaired',
       deps.planeTop,
+      deps.cuts,
     )
 
     if (isCurtain) {
-      const curtainGeo = buildCurtainWallGeometry(wall, envelope, children, false)
+      const curtainGeo = buildCurtainWallGeometry(wall, envelope, children, deps.live)
       envelope = null
       geometry = applyWorldPlanarWallUVs(curtainGeo, wallWorldMatrix)
       const slots = wallMaterialSlots(wall)
-      return groupedGeometryToPlain(
-        geometry,
-        input,
-        slots,
-        (materialIndex): Partial<PlainMeshPart> => {
-          const isGlass = materialIndex === 1
-          return {
-            ifcRole: 'curtain-wall',
-            surfaceRole: isGlass ? 'glazing' : 'wall',
-            castShadow: !isGlass,
-            receiveShadow: true,
-            occluder: !isGlass,
-          }
-        },
-      )
+      return emit(geometry, input, slots, (materialIndex): Partial<PlainMeshPart> => {
+        const isGlass = materialIndex === 1
+        return {
+          ifcRole: 'curtain-wall',
+          surfaceRole: isGlass ? 'glazing' : 'wall',
+          castShadow: false,
+          receiveShadow: true,
+          occluder: !isGlass,
+        }
+      })
     }
 
     const finishData = getWallFinishData(envelope)
@@ -405,7 +560,7 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
     geometry = applyWorldPlanarWallUVs(envelope, wallWorldMatrix)
     envelope = null
     const slots = wallMaterialSlots(wall, finishRefs, finishData?.underpinning)
-    return groupedGeometryToPlain(
+    return emit(
       geometry,
       input,
       slots,
@@ -420,6 +575,88 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
     if (envelope && envelope !== geometry) envelope.dispose()
     geometry?.dispose()
   }
+}
+
+function combine(
+  input: PlainGeometryInput<WallNode>,
+  results: PlainGeometryResult[],
+): PlainGeometryResult {
+  if (results.length === 1) return results[0]!
+  const parts = results.flatMap((result) => result.parts)
+  return {
+    ...results[0]!,
+    parts,
+    materialSlots: results.flatMap((result) => result.materialSlots),
+    bounds: geometryBounds(parts),
+    geometryHash: geometryHash({
+      builderId: 'wall',
+      builderVersion: 2,
+      detail: input.detail,
+      geometry: results.map((result) => result.geometryHash),
+    }),
+  }
+}
+
+export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): PlainGeometryResult {
+  const wall = input.node
+  const deps = (input.deps ?? {}) as unknown as WallGeometryDeps
+  const results = [buildWallBody(input)]
+  if (!isRailingWall(wall) && wall.wallType !== 'curtain' && hasWallTreatments(wall)) {
+    const data = {
+      walls: [wall],
+      supports: deps.support ? new Map([[wall.id, deps.support]]) : undefined,
+      miterDataByProud: new Map(
+        deps.joints?.map((joint) => [joint.offset, readWallJoints(wall, joint)]),
+      ),
+    }
+    const height =
+      deps.cuts?.top !== undefined
+        ? deps.cuts.top - (deps.support?.elevation ?? 0)
+        : (wall.height ?? DEFAULT_LEVEL_HEIGHT)
+    for (const { slotId, geometry } of trimSolids(
+      wall,
+      deps.children ?? [],
+      data,
+      buildLocalSceneNodes(wall, deps),
+      height,
+      input.band,
+    )) {
+      try {
+        results.push(
+          groupedGeometryToPlain(
+            geometry,
+            input,
+            [
+              {
+                slotId,
+                materialRef: wall.slots?.[slotId],
+                defaultRef: WALL_SURFACE_SLOT_DEFAULTS[slotId],
+                surfaceRole: 'wall',
+              },
+            ],
+            () => ({ partId: slotId, surfaceRole: 'wall', castShadow: true, receiveShadow: true }),
+          ),
+        )
+      } finally {
+        geometry.dispose()
+      }
+    }
+  }
+  if (deps.scripts?.length) results.push(scriptGeometry(input, deps.scripts))
+  const result = combine(input, results)
+  for (const part of result.parts)
+    if (part.pickable !== false)
+      part.pickRanges = [
+        {
+          start: 0,
+          count: part.indices?.length ?? part.positions.length / 3,
+          subId:
+            typeof part.metadata?.paintRole === 'string'
+              ? part.metadata.paintRole
+              : part.materialSlot,
+        },
+      ]
+  return result
 }
 
 export function buildWallPlainInput(

@@ -77,20 +77,21 @@ export type PointerSupportSurface = {
  * uncapped max election and the raw event hit).
  */
 export function resolvePointerSupportSurface(
-  camera: Camera,
+  camera: Camera | null,
   worldHit: readonly [number, number, number],
   options?: { includeNodeTopSurfaces?: boolean; pointerRay?: Ray },
 ): PointerSupportSurface | null {
   const levelId = useViewer.getState().selection.levelId
-  if (!levelId) return null
+  // A pointer ray says it all; without one the camera has to.
+  if (!levelId || !(options?.pointerRay || camera)) return null
 
   // The world ray, kept before the level conversion below: the terrain field is
   // world-space (site geometry, not level-local), so the march needs this frame.
   if (options?.pointerRay) worldRayOrigin.copy(options.pointerRay.origin)
-  else camera.getWorldPosition(worldRayOrigin)
+  else camera!.getWorldPosition(worldRayOrigin)
   const isOrthographic =
     !options?.pointerRay &&
-    (camera as Camera & { isOrthographicCamera?: boolean }).isOrthographicCamera === true
+    (camera as (Camera & { isOrthographicCamera?: boolean }) | null)?.isOrthographicCamera === true
   const cameraToHit = hitScratch.set(worldHit[0], worldHit[1], worldHit[2]).sub(worldRayOrigin)
   if (options?.pointerRay) {
     worldRayDirection.copy(options.pointerRay.direction).normalize()
@@ -99,7 +100,7 @@ export function resolvePointerSupportSurface(
     // hit point is offset from the camera along the view plane, so using
     // `camera.position -> hit` tilts the ray toward the screen centre and makes
     // support surfaces drift away from the cursor off-axis.
-    camera.getWorldDirection(worldRayDirection).normalize()
+    camera!.getWorldDirection(worldRayDirection).normalize()
     worldRayOrigin
       .set(worldHit[0], worldHit[1], worldHit[2])
       .addScaledVector(worldRayDirection, -cameraToHit.dot(worldRayDirection))

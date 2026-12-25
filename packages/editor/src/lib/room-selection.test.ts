@@ -17,6 +17,7 @@ import {
   SlabNode,
   SpawnNode,
   StairNode,
+  StairSegmentNode,
   sceneRegistry,
   useScene,
   WallNode,
@@ -519,11 +520,12 @@ describe('room drill-down state through the mounted selection manager', () => {
   test('a stair flight hovers the same whole stair its click selects', async () => {
     await withRooms(async ({ click }) => {
       const stair = StairNode.parse({ id: 'stair_hover', parentId: levelId, position: [6, 0, 2] })
-      const segment = {
-        id: 'stair-segment_hover',
-        type: 'stair-segment',
+      const segment = StairSegmentNode.parse({
+        id: 'sseg_hover',
         parentId: stair.id,
-      } as unknown as AnyNode
+        containedIn: levelId,
+      })
+      stair.children = [segment.id]
       await act(async () =>
         useScene.setState({
           nodes: { ...useScene.getState().nodes, [stair.id]: stair, [segment.id]: segment },
@@ -811,6 +813,8 @@ describe('room drill-down state through the mounted selection manager', () => {
         await act(async () =>
           withCursorDocument(() => {
             runRoomHandleDrag({
+              press: {},
+              view: '3d',
               label: 'wall-push',
               nodeId: 'wall_west',
               zoneId: left.zoneId,

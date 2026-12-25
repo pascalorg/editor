@@ -7,6 +7,7 @@ import {
   wallFaceScriptRecord,
 } from '../lib/wall-face-script'
 import { type CompiledGeometryScript, WallFaceScript, type WallNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import type { WallFace } from '../schema/nodes/wall'
 import type { AgentOperation } from './types'
 
@@ -33,7 +34,7 @@ const round = (value: number) => Math.round(value * 1000) / 1000
  */
 export const setWallFaceScript: AgentOperation<SetWallFaceScriptInput> = (nodes, input) => {
   const wall = nodes[input.wallId]
-  if (wall?.type !== 'wall')
+  if (!isNativeWall(wall))
     refuse('target_not_found', `${input.wallId} is not a wall in the scene: nothing was changed.`, {
       target: input.wallId,
     })

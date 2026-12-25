@@ -168,9 +168,9 @@ describe('ceiling regions follow their room', () => {
     expect(rooms).toHaveLength(2)
     const kept = rooms.find((room) => room.id === zoneId)!
     const other = rooms.find((room) => room.id !== zoneId)!
-    // The band spans both rooms; the corner stays in the seed room.
+    // The band spans both rooms, a record of its own in each; the corner stays in the seed room.
     expect(kept.ceiling?.regions?.map((region) => region.id)).toEqual(['band', 'corner'])
-    expect(other.ceiling?.regions?.map((region) => region.id)).toEqual(['band'])
+    expect(other.ceiling?.regions?.map((region) => region.id)).toEqual(['band_2'])
     expect(regionArea(kept) + regionArea(other)).toBeCloseTo(16 + 1)
     expect(run(divided)).toEqual(divided)
 
@@ -180,7 +180,7 @@ describe('ceiling regions follow their room', () => {
     expect(zones(rejoined)).toHaveLength(1)
     expect(regionArea(survivor)).toBeCloseTo(17)
     expect(new Set(survivor.ceiling?.regions?.map((region) => region.id))).toEqual(
-      new Set(['band', 'corner']),
+      new Set(['band', 'band_2', 'corner']),
     )
   })
 

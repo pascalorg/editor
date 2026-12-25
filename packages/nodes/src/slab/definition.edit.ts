@@ -1,20 +1,18 @@
 import {
-  type AnyNode,
-  type AnyNodeId,
   type CanonicalHandleDescriptor as HandleDescriptor,
   MIN_SLAB_THICKNESS,
-  markSlabChangeDependents,
   pointInPolygon2D,
-  resolveSlabPlacementElevation,
   type SceneApi,
   type SlabNode as SlabNodeType,
-  syncStairRises,
 } from '@pascal-app/core'
 
 import {
   clearStructuralElevationGuide,
   DRAFTING_SURFACE_EXTENSION_KEY,
+  DRAWING_OUTLINE_EXTENSION_KEY,
   type DraftingSurfaceExtension,
+  type DrawingOutlineExtension,
+  drawingOutlineOption,
   type FloorplanNodeExtension,
   polygonPointHandles,
   publishStructuralElevationGuide,
@@ -22,6 +20,7 @@ import {
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { sameOutlineSurfaceCounterparts } from '../shared/surface-counterparts'
+import { surfaceHoleActions, surfaceHoleHandles } from '../shared/surface-holes'
 import {
   applySlabBaseElevationChange,
   applySlabThicknessChange,
@@ -31,11 +30,13 @@ import {
 } from './elevation-limit'
 import { slabPaint } from './paint'
 import { slabParametrics } from './parametrics'
-import type { SlabNode } from './schema'
+import { SlabNode } from './schema'
 
 const HEIGHT_HANDLE_OFFSET = 0.22
 
 const MIN_SLAB_ELEVATION = -1
+/** The floor of a storey over its base: where a slab lies that says nothing else, as a room's does. */
+const STOREY_FLOOR_TOP = SlabNode.parse({ polygon: [] }).elevation
 
 function polygonVertexAverage(polygon: SlabNodeType['polygon']): [number, number] {
   if (polygon.length === 0) return [0, 0]
@@ -113,31 +114,6 @@ function slabElevationGuideSource(slab: SlabNodeType) {
   }
 }
 
-function slabChangePreviewOverrides(
-  slab: SlabNodeType,
-  patch: Partial<SlabNodeType>,
-  sceneApi: SceneApi,
-): ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]> {
-  const next = { ...slab, ...patch } as SlabNodeType
-  const nodes = { ...sceneApi.nodes(), [slab.id]: next } as Record<AnyNodeId, AnyNode>
-  const previews = new Map<AnyNodeId, Partial<AnyNode>>()
-
-  markSlabChangeDependents(slab, next, nodes, (id) => previews.set(id, {}))
-  for (const update of syncStairRises(nodes)) {
-    const segment = nodes[update.id]
-    if (
-      segment?.type !== 'stair-segment' ||
-      !segment.parentId ||
-      !previews.has(segment.parentId as AnyNodeId)
-    ) {
-      continue
-    }
-    previews.set(update.id, update.data)
-  }
-
-  return [...previews]
-}
-
 function slabRecessedDepthHandle(): HandleDescriptor<SlabNodeType> {
   return {
     kind: 'extent',
@@ -156,8 +132,6 @@ function slabRecessedDepthHandle(): HandleDescriptor<SlabNodeType> {
       ),
     onDragEnd: (n) => clearStructuralElevationGuide(n.id),
     apply: (n, newValue) => applySlabTopChange(n, newValue),
-    previewOverrides: (n, newValue, sceneApi) =>
-      slabChangePreviewOverrides(n, applySlabTopChange(n, newValue), sceneApi),
     placement: {
       position: (n) => {
         const [cx, cz] = slabHandleAnchor(n)
@@ -197,8 +171,6 @@ function slabThicknessHandle(): HandleDescriptor<SlabNodeType> {
       ),
     onDragEnd: (n) => clearStructuralElevationGuide(n.id),
     apply: (n, newThickness) => applySlabThicknessChange(n, newThickness),
-    previewOverrides: (n, newThickness, sceneApi) =>
-      slabChangePreviewOverrides(n, applySlabThicknessChange(n, newThickness), sceneApi),
     placement: {
       position: (n) => {
         const [cx, cz] = slabHandleAnchor(n)
@@ -228,8 +200,6 @@ function slabBaseElevationHandle(): HandleDescriptor<SlabNodeType> {
       ),
     onDragEnd: (n) => clearStructuralElevationGuide(n.id),
     apply: (n, newBase) => applySlabBaseElevationChange(n, newBase),
-    previewOverrides: (n, newBase, sceneApi) =>
-      slabChangePreviewOverrides(n, applySlabBaseElevationChange(n, newBase), sceneApi),
     placement: {
       position: (n) => {
         const [cx, cz] = slabHandleAnchor(n)
@@ -239,18 +209,15 @@ function slabBaseElevationHandle(): HandleDescriptor<SlabNodeType> {
   }
 }
 
-function slabHandles(node: SlabNodeType): HandleDescriptor<SlabNodeType>[] {
+function slabHandles(node: SlabNodeType, sceneApi?: SceneApi): HandleDescriptor<SlabNodeType>[] {
   // A footprint's floor (base plate) has one control, its height above the
   // ground, drawn by the editor's footprint height handle; room plates are
-  // reached through their room. Only user-drawn slabs keep these handles.
-  if (node.plateRole) return []
+  // reached through their room. Only user-drawn slabs keep an outline and a
+  // thickness of their own; a stair's or lift's hole is shaped in any of them.
+  if (node.plateRole) return surfaceHoleHandles(node, node.elevation, sceneApi)
   return [
     ...polygonPointHandles(node, 'polygon', node.polygon, node.elevation),
-    ...node.holes.flatMap((hole, index) =>
-      (node.holeMetadata?.[index]?.source ?? 'manual') === 'manual'
-        ? polygonPointHandles(node, `holes.${index}`, hole, node.elevation)
-        : [],
-    ),
+    ...surfaceHoleHandles(node, node.elevation, sceneApi),
     ...(node.recessed
       ? [slabRecessedDepthHandle()]
       : [slabThicknessHandle(), slabBaseElevationHandle()]),
@@ -263,6 +230,9 @@ export const slabEditContribution: NodeEditContribution<typeof SlabNode> = {
     [DRAFTING_SURFACE_EXTENSION_KEY]: {
       kind: 'slab',
     } satisfies DraftingSurfaceExtension,
+    [DRAWING_OUTLINE_EXTENSION_KEY]: {
+      outlines: [{ source: 'polygon' }, { source: 'rectangle' }, { source: 'room' }],
+    } satisfies DrawingOutlineExtension,
     'pascal:editor/floorplan': {
       selectionCounterparts: sameOutlineSurfaceCounterparts,
     } satisfies FloorplanNodeExtension,
@@ -272,15 +242,26 @@ export const slabEditContribution: NodeEditContribution<typeof SlabNode> = {
   },
   parametrics: slabParametrics,
   handles: slabHandles,
+  quickActions: ({ node }) => surfaceHoleActions(node),
+  quickActionNodeScope: 'self',
   placement: {
     family: 'draw-area',
     options: { holes: true, elevation: 'ground' },
-    placedFields: (node, context) => ({
-      elevation: resolveSlabPlacementElevation(
-        node,
-        node.recessed ? null : (context?.supportElevation ?? null),
-      ),
-    }),
+    // It is the floor of its storey: its top is level with the floor a room there gets, however thick
+    // it is. Begun on something raised over that floor, or in something sunk under it, it stands
+    // there. One saved with clear air under it is a platform, and stays that high over either. One
+    // saved under the storey keeps its depth.
+    placedFields: (node, context) => {
+      const { elevation, thickness } = node
+      const support = context?.supportElevation
+      if (node.recessed || elevation < 0 || support == null) return { elevation }
+      const rise = support - (context?.storeyElevation ?? support)
+      const onFloor = rise > -1e-6 && rise < STOREY_FLOOR_TOP + 1e-6
+      const floor = onFloor ? support - rise + STOREY_FLOOR_TOP : support
+      if (elevation > thickness + 1e-6) return { elevation: floor + elevation }
+      return { elevation: onFloor ? floor : floor + thickness }
+    },
   },
+  toolOptions: [drawingOutlineOption('slab', ['polygon', 'rectangle', 'room'])],
   floorplanDependsOnSiblings: true,
 }

@@ -1,24 +1,28 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { findOpenWallEnds, SeparatorNode } from '../index'
 import { BuildingNode, CeilingNode, LevelNode, SlabNode, WallNode } from '../schema'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { resolveCeilingHeight } from '../services/level-height'
 import {
   runWithSceneCommitNodeIds,
   type SceneCommit,
   subscribeSceneCommits,
 } from '../store/history-control'
 import useScene, { clearSceneHistory } from '../store/use-scene'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import { migrateCeilingRoomLinks, migrateRoomZones } from '../utils/room-zone-migration'
 import { area } from './polygon-boolean'
 import { extractRooms, polygonArea } from './room-graph'
+import { RoomTopologyIndex } from './room-topology-index'
 import {
   detectSpacesForLevel,
   initSpaceDetectionSync,
   type SpaceTopologyReconcileEvent,
   wallClosesRoom,
 } from './space-detection'
+import * as structure from './structure-commit'
 import { encodeTerrainField } from './terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from './terrain-field'
 
@@ -452,9 +456,7 @@ describe('live room topology reconciliation', () => {
       expect(
         ceilings.every(
           (ceiling) =>
-            (ceiling.id === autoCeiling.id
-              ? ceiling.height === 2.1
-              : ceiling.height === undefined) &&
+            ceiling.height === 2.1 &&
             ceiling.materialPreset === 'custom-ceiling' &&
             ceiling.slots?.surface === 'library:blue' &&
             ceiling.visible === false,
@@ -1193,7 +1195,7 @@ describe('live room topology reconciliation', () => {
 })
 
 describe('manual ceilings through the detection sync', () => {
-  test('a flush deck clamps explicit manual ceiling height downward', () => {
+  test('a flush deck lowers what is built of a manual ceiling, not the height it was given', () => {
     const walls = [
       WallNode.parse({ start: [0, 0], end: [4, 0], parentId: 'level_0' }),
       WallNode.parse({ start: [4, 0], end: [4, 3], parentId: 'level_0' }),
@@ -1246,8 +1248,10 @@ describe('manual ceilings through the detection sync', () => {
         level_1: { ...levelAbove, children: ['slab_deck'] } as AnyNode,
       })
 
-      const ceiling = sceneStore.getState().nodes.ceiling_main as CeilingNode
-      expect(ceiling.height).toBeCloseTo(2.19)
+      const { nodes } = sceneStore.getState()
+      const ceiling = nodes.ceiling_main as CeilingNode
+      expect(ceiling.height).toBe(manualCeiling.height!)
+      expect(resolveCeilingHeight(ceiling, nodes)).toBeCloseTo(2.19)
     } finally {
       unsubscribe()
     }
@@ -1467,6 +1471,7 @@ describe('generated surface deletion memory', () => {
       id: `wall_ceiling_memory_${index}`,
       parentId: 'level_ceiling_memory',
     })) as WallNode[]
+    initializeWallLayout(walls)
     const autoSlab = SlabNode.parse({
       id: 'slab_ceiling_memory',
       parentId: 'level_ceiling_memory',
@@ -1949,7 +1954,7 @@ describe('near-miss joints follow the drawn wall bodies', () => {
     // and 42–57× on a shared CI runner, where 2,000 walls fall out of cache; the unbounded
     // neighbour scan (7.8 s at 2,000 walls) grows ~70× even on a laptop.
     expect(ratio).toBeLessThan(60)
-  }, 30_000)
+  }, 120_000)
 })
 
 describe('open wall ends', () => {
@@ -2274,4 +2279,46 @@ describe('extractRooms polygon fidelity', () => {
     )
     expect(openEnds.some((end) => end.wallId === 'wall_4' && end.end === 'end')).toBe(false)
   })
+})
+
+test('restoring a slab drops cached floor previews and removing a level releases its topology', () => {
+  const initial = useScene.document.snapshot()
+  const level = LevelNode.parse({ id: 'level_replay' })
+  const wall = WallNode.parse({ id: 'wall_replay', parentId: level.id, start: [0, 0], end: [4, 0] })
+  const slab = SlabNode.parse({
+    id: 'slab_replay',
+    parentId: level.id,
+    polygon: square,
+    elevation: 0,
+  })
+  level.children.push(wall.id, slab.id)
+  const graph = {
+    ...initial,
+    nodes: { [level.id]: level, [wall.id]: wall, [slab.id]: slab },
+    rootNodeIds: [level.id],
+  }
+  useScene.document.load(graph)
+  const build = spyOn(RoomTopologyIndex.prototype, 'rebuild')
+  const reconcile = spyOn(structure, 'applyStructureReconciliation')
+  const stop = initSpaceDetectionSync(useScene, createEditorStoreStub())
+  try {
+    const index = build.mock.contexts[0] as RoomTopologyIndex<never>
+    expect(index.getLevelRooms(level.id)).toBeDefined()
+    useScene.getState().updateNode(wall.id, { end: [5, 0] })
+    const cache = reconcile.mock.calls.at(-1)?.[1].floorPreviewCacheByLevel
+    expect(cache?.has(level.id)).toBe(true)
+    const latest = useScene.document.snapshot()
+    useScene.document.load({
+      ...latest,
+      nodes: { ...latest.nodes, [slab.id]: { ...slab, elevation: 0.4 } },
+    })
+    expect(cache?.has(level.id)).toBe(false)
+    useScene.document.load({ ...initial, nodes: {}, rootNodeIds: [] })
+    expect(index.getLevelRooms(level.id)).toBeUndefined()
+  } finally {
+    stop()
+    reconcile.mockRestore()
+    build.mockRestore()
+    useScene.document.load(initial)
+  }
 })

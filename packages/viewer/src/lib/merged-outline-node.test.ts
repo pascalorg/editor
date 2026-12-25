@@ -8,6 +8,7 @@ import {
   Color,
   Group,
   InstancedMesh,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   Object3D,
@@ -28,7 +29,8 @@ import {
   NodeFrame,
   SpriteNodeMaterial,
 } from 'three/webgpu'
-import { mergedOutline } from './merged-outline-node'
+import { RenderCompiler } from '../engine/compiler/render-compiler'
+import { mergedOutline, sanitizeOutlineObjects } from './merged-outline-node'
 
 describe('merged outline rendering', () => {
   test('keeps selected outlines active during camera interaction', () => {
@@ -515,6 +517,74 @@ test('an instanced sprite cloud is masked where its own nodes place and size eac
   expect(mask.alphaTest).toBe(0.5)
   cloud.dispose()
   f.dispose()
+})
+
+test('selection and hover masks draw only live compiled parts through their own scene', () => {
+  const f = makeOutlineFixture()
+  const c = new RenderCompiler(f.root)
+  const revision = { epoch: 'outline', sequence: 1 }
+  const box = f.geometry
+  const nodeId = 'column_mask'
+  c.expectRevision(revision)
+  c.apply({
+    revision,
+    upsert: [
+      {
+        nodeId,
+        address: nodeId,
+        key: nodeId,
+        storeyId: 'level_a',
+        material: f.material,
+        matrix: new Matrix4().makeTranslation(3, 0, 0),
+        geometryHash: 'box',
+        part: {
+          partId: 'shaft',
+          materialSlot: 'shaft',
+          positions: box.attributes.position!.array as Float32Array,
+          normals: box.attributes.normal!.array as Float32Array,
+          indices: box.index!.array as Uint16Array,
+          bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+        },
+      },
+    ],
+  })
+  try {
+    const frame = c.standIns.get(nodeId)!
+    f.outline.primaryObjects.push(...c.outline(nodeId))
+    f.outline.secondaryObjects.splice(0, Infinity, frame)
+    sanitizeOutlineObjects(f.outline.primaryObjects)
+    sanitizeOutlineObjects(f.outline.secondaryObjects)
+    f.tick()
+    const masks = () =>
+      f.renderer.draws.filter(({ object }) => object.matrixWorld.elements[12] === 3)
+    expect(masks()).toHaveLength(2)
+    expect(frame.children).toHaveLength(0)
+    // An unsupported native mesh sends its group through the full-scene fallback.
+    f.mesh.onBeforeRender = () => {}
+    f.outline.primaryObjects.push(f.mesh)
+    f.renderer.draws.length = 0
+    f.tick()
+    expect(masks()).toHaveLength(2)
+    expect(f.renderer.draws.some(({ object }) => object === f.mesh)).toBe(true)
+    f.outline.secondaryObjects.length = 0
+    f.renderer.draws.length = 0
+    c.setVisibility('storey', 'level_a', { visible: false })
+    f.tick()
+    expect(masks()).toHaveLength(0)
+    c.setVisibility('storey', 'level_a', { visible: true, mask: 0 })
+    f.tick()
+    expect(masks()).toHaveLength(0)
+    c.setVisibility('storey', 'level_a', { mask: 1 })
+    f.tick()
+    expect(masks()).toHaveLength(1)
+    f.renderer.draws.length = 0
+    f.root.removeFromParent()
+    f.tick()
+    expect(masks()).toHaveLength(0)
+  } finally {
+    c.clear()
+    f.dispose()
+  }
 })
 
 test('outline restores renderer state and scene name when depth rendering throws', () => {

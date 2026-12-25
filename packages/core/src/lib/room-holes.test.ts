@@ -63,6 +63,24 @@ test('unit reports sum usable footprints including holes', () => {
   expect(buildUnitReport(unit, nodes)).toMatchObject({ grossAreaM2: 84, members: [{ areaM2: 84 }] })
 })
 
+test('the pole of a long hall needs a bounded number of edge reads', () => {
+  let reads = 0
+  const hall: Ring = [
+    [0, 0],
+    [200, 0],
+    [200, 3],
+    [0, 3],
+  ]
+  const outline = new Proxy(hall, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+      return Reflect.get(target, key, receiver)
+    },
+  })
+  expect(polygonInteriorPoint({ polygon: outline })).toEqual([100, 1.5])
+  expect(reads).toBeLessThan(128)
+})
+
 test('label pole is in the outer minus holes even when its centroid is in the hole', () => {
   const footprint = [{ outer: polygon, holes: [hole] }]
   const point = polygonInteriorPoint({ polygon, holes: [hole] })

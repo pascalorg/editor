@@ -56,7 +56,7 @@ function RunForm({
     'w-full rounded-lg border border-border bg-transparent px-2 py-1.5 text-xs tabular-nums'
   // Native reducers, collars and fittings must change together. Delegate size
   // edits to the registered pipe/duct inspector, never patch a diameter here.
-  const extension = native && nodeRegistry.get(native.type)?.parametrics?.trailingSection
+  const extension = native && nodeRegistry.forNode(native)?.parametrics?.trailingSection
   const choices =
     native && 'pipeMaterial' in native
       ? PipeSegmentNode.shape.pipeMaterial.unwrap().options

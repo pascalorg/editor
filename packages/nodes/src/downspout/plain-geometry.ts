@@ -1,4 +1,5 @@
 import type { AnyNode, DownspoutNode, GutterNode, RoofSegmentNode } from '@pascal-app/core'
+import { downspoutMount, outletPosition, resolveGutterOutletById } from '@pascal-app/core'
 import {
   geometryBounds,
   geometryBufferHash,
@@ -9,8 +10,6 @@ import {
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
 import { Matrix4, Quaternion, Vector3 } from 'three'
-import { computeEaveY } from '../gutter/eave-snap'
-import { resolveGutterOutletById } from '../gutter/outlet-lookup'
 import { copyPlainMeshPart } from '../shared/plain-geometry'
 import { roofAccessorySlotDescriptor } from '../shared/roof-accessory-plain'
 import { clipGeometryByHostSegmentTrim, segmentHasTrim } from '../shared/segment-trim-clip'
@@ -37,13 +36,14 @@ export function resolveDownspoutDependencies(
   node: DownspoutNode,
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): DownspoutGeometryDeps {
-  const gutter = node.gutterId ? (nodes[node.gutterId] as GutterNode | undefined) : undefined
+  const { gutterId, outletId } = downspoutMount(node)
+  const gutter = gutterId ? (nodes[gutterId] as GutterNode | undefined) : undefined
   const segment = gutter?.roofSegmentId
     ? (nodes[gutter.roofSegmentId] as RoofSegmentNode | undefined)
     : undefined
   if (!gutter || !segment) return { routing: null, outlet: null }
-  const outlet = resolveGutterOutletById(gutter, node.outletId)
-  const routing = computeDownspoutRouting(gutter, segment, node.outletId)
+  const outlet = resolveGutterOutletById(gutter, outletId)
+  const routing = computeDownspoutRouting(gutter, segment, outletId)
   return {
     routing: (routing ?? null) as unknown as JsonValue | null,
     segment: segment as unknown as JsonValue,
@@ -57,17 +57,8 @@ export function downspoutSegmentLocalPose(
   segment: RoofSegmentNode,
   outlet: DownspoutOutletPose,
 ) {
-  const liveEaveY = computeEaveY(segment)
-  const gutterRotY = gutter.rotation ?? 0
-  const gutterX = gutter.position[0] ?? 0
-  const gutterZ = gutter.position[2] ?? 0
-  const cos = Math.cos(gutterRotY)
-  const sin = Math.sin(gutterRotY)
-  const position: [number, number, number] = [
-    gutterX + (outlet.x * cos + outlet.z * sin),
-    liveEaveY + outlet.y,
-    gutterZ + (-outlet.x * sin + outlet.z * cos),
-  ]
+  const position = outletPosition(gutter, segment, outlet)
+  const gutterRotY = gutter.rotation
   const matrix = new Matrix4().compose(
     new Vector3(...position),
     new Quaternion().setFromAxisAngle(yAxis, gutterRotY),

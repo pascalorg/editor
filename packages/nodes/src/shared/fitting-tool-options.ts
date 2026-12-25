@@ -21,6 +21,7 @@ function option(
   numeric = false,
   types?: string[],
 ): ToolOption {
+  const factor = /^(diameter|width|height)2?$/.test(key) ? 0.0254 : 1
   return {
     id: key,
     label: title,
@@ -36,12 +37,17 @@ function option(
             }
           : {}),
     })),
-    value: () => String(useEditor.getState().toolDefaults[kind]?.[key] ?? fallback),
+    value: () => {
+      const stored = useEditor.getState().toolDefaults[kind]?.[key]
+      return typeof stored === 'number'
+        ? String(Number((stored / factor).toPrecision(12)))
+        : String(stored ?? fallback)
+    },
     subscribe: (callback) => useEditor.subscribe(callback),
     set: (value) => {
       const defaults = {
         ...useEditor.getState().toolDefaults[kind],
-        [key]: numeric ? Number(value) : value,
+        [key]: numeric ? Number(value) * factor : value,
       }
       if (
         kind === 'duct-fitting' &&
@@ -60,7 +66,7 @@ function option(
         }
       }
       if (defaults.fittingType === 'reducer') {
-        const inlet = Number(defaults.diameter ?? (kind === 'duct-fitting' ? 12 : 2))
+        const inlet = Number(defaults.diameter ?? (kind === 'duct-fitting' ? 12 : 2) * 0.0254)
         const outlet = Number(defaults.diameter2 ?? inlet)
         defaults.diameter2 = reducerOutletDiameter(kind, inlet, outlet)
       }

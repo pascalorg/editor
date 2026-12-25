@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server'
+import { isNativeSlab, isNativeWall } from '@pascal-app/core'
 import type { AnyNode, AnyNodeType } from '@pascal-app/core/schema'
 import type { SceneOperations } from '../operations'
 
@@ -45,14 +46,14 @@ function expandBBox(bbox: BBox, x: number, y: number, z: number): void {
 /** Fold a node's world-relevant points into the running bbox. */
 function foldNodeIntoBBox(node: AnyNode, bbox: BBox): void {
   // Walls / fences: 2D start/end. Treat missing y as 0.
-  if (node.type === 'wall' || node.type === 'fence') {
+  if (isNativeWall(node) || node.type === 'fence') {
     const anyNode = node as { start?: [number, number]; end?: [number, number] }
     if (anyNode.start) expandBBox(bbox, anyNode.start[0], 0, anyNode.start[1])
     if (anyNode.end) expandBBox(bbox, anyNode.end[0], 0, anyNode.end[1])
     return
   }
   // Zone / slab / ceiling: polygon + optional holes. Treat ground plane y=0.
-  if (node.type === 'zone' || node.type === 'slab' || node.type === 'ceiling') {
+  if (node.type === 'zone' || isNativeSlab(node) || node.type === 'ceiling') {
     const poly = (node as { polygon?: Array<[number, number]> }).polygon
     if (Array.isArray(poly)) {
       for (const p of poly) {

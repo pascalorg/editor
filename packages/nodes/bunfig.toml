@@ -1,4 +1,4 @@
 preload = ["../../scripts/bun-preload-three.ts"]
 
 [test]
-preload = ["../../scripts/bun-preload-three.ts", "./test-setup.ts"]
+preload = ["../../scripts/bun-preload-three.ts", "../../scripts/bun-test-no-icon-downloads.ts", "./test-setup.ts"]

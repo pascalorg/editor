@@ -1,3 +1,4 @@
+import { isNativeWall } from '@pascal-app/core'
 import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import * as React from 'react'
 
@@ -66,7 +67,7 @@ const BoundFixtureSchema = BaseNode.extend({
 })
 
 function wallSpan(host: AnyNode | null): number {
-  if (!host || host.type !== 'wall') return 10
+  if (!host || !isNativeWall(host)) return 10
   return Math.hypot(host.end[0] - host.start[0], host.end[1] - host.start[1])
 }
 
@@ -113,6 +114,28 @@ beforeEach(() => {
   const globals = Object.fromEntries(Object.keys(replaced).map((key) => [key, g[key]]))
   Object.assign(globalThis, replaced)
 
+  useInspectorExpanded.setState({ expanded: true, activeExtensionId: null })
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+
+  restore = async () => {
+    cancelGestures('unmount')
+    await act(async () => root.unmount())
+    jest.runOnlyPendingTimers()
+    jest.useRealTimers()
+    useScene.document.transient.clearAll()
+    useLiveNodeOverrides.getState().clearAll()
+    useLiveTransforms.getState().clearAll()
+    restoreRegistry()
+    useScene.setState(scene)
+    useViewer.setState(viewer, true)
+    useEditor.setState(editor)
+    useInspectorExpanded.setState(inspector, true)
+    Object.assign(globalThis, globals)
+    await dom.happyDOM.close()
+  }
+
   nodeRegistry._reset()
   registerNode({
     kind: 'building',
@@ -143,7 +166,7 @@ beforeEach(() => {
   } as never)
   registerNode({
     kind: 'wall',
-    schemaVersion: 1,
+    elementBase: true, schemaVersion: 13,
     schema: WallNode,
     category: 'structure',
     defaults: () => ({
@@ -161,7 +184,8 @@ beforeEach(() => {
   } as never)
   registerNode({
     kind: 'column',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 4,
     schema: ColumnNode,
     intent: { plan: true },
     category: 'structure',
@@ -319,28 +343,6 @@ beforeEach(() => {
       ],
     },
   } as never)
-
-  useInspectorExpanded.setState({ expanded: true, activeExtensionId: null })
-  container = document.createElement('div')
-  document.body.append(container)
-  root = createRoot(container)
-
-  restore = async () => {
-    cancelGestures('unmount')
-    await act(async () => root.unmount())
-    jest.runOnlyPendingTimers()
-    jest.useRealTimers()
-    useScene.document.transient.clearAll()
-    useLiveNodeOverrides.getState().clearAll()
-    useLiveTransforms.getState().clearAll()
-    restoreRegistry()
-    useScene.setState(scene)
-    useViewer.setState(viewer, true)
-    useEditor.setState(editor)
-    useInspectorExpanded.setState(inspector, true)
-    Object.assign(globalThis, globals)
-    await dom.happyDOM.close()
-  }
 })
 
 afterEach(async () => restore())
@@ -972,5 +974,36 @@ describe('S6B-2 generated inspector and live binding controls', () => {
       ).toEqual([0, 0, 0])
     }
     stop()
+  })
+
+  test('a kind that says what stands in it can be deleted with it or without; any other has one Delete', async () => {
+    const f = seedScene()
+    const findButton = (text: string) =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)
+    const show = async () => {
+      useViewer.getState().setSelection({ selectedIds: [f.panel.id as AnyNodeId], selectedSubId: null })
+      await act(async () => root.render(<ParametricInspector nodeId={f.panel.id as AnyNodeId} />))
+    }
+    await show()
+    expect(findButton('Delete hosted panel')).toBeDefined()
+    expect(findButton('Delete with contents')).toBeUndefined()
+
+    await act(async () => root.render(null))
+    const definition = nodeRegistry.get('hosted-panel')!
+    registerNode({
+      ...definition,
+      capabilities: { ...definition.capabilities, deletable: { contents: () => [f.level2.id] } },
+    } as never)
+    await show()
+    await act(async () => findButton('Delete with contents')!.click())
+    const { nodes } = useScene.getState()
+    expect(nodes[f.panel.id as AnyNodeId]).toBeUndefined()
+    expect(nodes[f.level2.id as AnyNodeId]).toBeUndefined()
+
+    await act(async () => useScene.temporal.getState().undo())
+    await show()
+    await act(async () => findButton('Delete hosted panel')!.click())
+    expect(useScene.getState().nodes[f.panel.id as AnyNodeId]).toBeUndefined()
+    expect(useScene.getState().nodes[f.level2.id as AnyNodeId]).toBeDefined()
   })
 })

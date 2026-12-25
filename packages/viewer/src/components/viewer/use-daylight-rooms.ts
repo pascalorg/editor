@@ -1,7 +1,10 @@
 'use client'
 
 import {
-  changedNodeKeys,
+  type AnyNode,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
   ROOM_TYPES,
   sceneRegistry,
   subscribeLibraryMaterials,
@@ -39,6 +42,7 @@ import {
   liveDoorOpenness,
   liveLevelObjects,
   liveRoomScene,
+  liveRoomSceneSteps,
   restRoomLevels,
   restRoomOpening,
   subscribeLampFeeds,
@@ -98,6 +102,7 @@ export function useDaylightRooms() {
     frameVersion: -1,
     producerFrame: false,
     navigating: false,
+    collection: null as ReturnType<typeof liveRoomSceneSteps> | null,
     job: null as (ReturnType<typeof daylightRooms.prepare> & { finished: boolean }) | null,
     heights: new WeakMap<Object3D, number>(),
     wheelUntil: 0,
@@ -117,6 +122,7 @@ export function useDaylightRooms() {
     emittersDirty: true,
     lampKey: lampGeometryKey(),
     documentWallIds: new Set<string>(),
+    doorInputs: null as { nodes: object; doors: object; portals: object; live: boolean } | null,
     moving: false,
     movingIds: new Set<string>(),
   })
@@ -127,6 +133,7 @@ export function useDaylightRooms() {
         s.version++
         s.producerFrame = false
       }
+      s.collection = null
       s.job?.cancel()
       s.job = null
       s.refresh = true
@@ -137,9 +144,13 @@ export function useDaylightRooms() {
     [pending],
   )
   const invalidate = useCallback(
-    (ids?: Iterable<string>, producerCompleted = false) => {
+    (
+      ids?: Iterable<string>,
+      producerCompleted = false,
+      previous?: Readonly<Record<string, AnyNode>>,
+    ) => {
       const s = state.current
-      const rooms = affectedRoomBounds(ids ? new Set(ids) : undefined)
+      const rooms = affectedRoomBounds(ids ? new Set(ids) : undefined, previous)
       s.rebuild = {
         rooms: s.rebuild ? widenRooms(s.rebuild.rooms, rooms) : rooms,
         startedAt: performance.now(),
@@ -151,6 +162,7 @@ export function useDaylightRooms() {
   const fail = useCallback(
     (error: unknown) => {
       const s = state.current
+      s.collection = null
       s.job?.cancel()
       s.job = null
       s.rebuild = null
@@ -166,8 +178,10 @@ export function useDaylightRooms() {
     let cancel: (() => void) | null = null
     let active = true
     let running = false
+    let retry = false
     const schedule = (delay = 0) => {
       if (!active || cancel) return
+      retry = delay > 0
       cancel = scheduleDaylightTask(() => {
         cancel = null
         running = true
@@ -177,7 +191,9 @@ export function useDaylightRooms() {
       }, delay)
     }
     wake.current = () => {
-      if (running) return
+      // The next task already sees all writes in this turn. Repeated producer
+      // notices must neither scan dirty geometry nor push that task back.
+      if (running || (cancel && !retry)) return
       // Preserve the retry while producers are busy. Only readiness can preempt it.
       const s = state.current
       if (
@@ -212,21 +228,23 @@ export function useDaylightRooms() {
       invalidate([])
     }
     const transientChanged = () => {
-      const nodes = useScene.getState().nodes
+      const nodes = useScene.document.retainedView().nodes
       const lampIds = lampNodeIds()
       const movingIds = new Set<string>()
       for (const [id, patch] of useLiveNodeOverrides.getState().overrides) {
         const node = nodes[id as keyof typeof nodes]
         if (node && nodeRoomChanged({ ...node, ...patch }, node, lampIds.has(id))) {
           movingIds.add(id)
-          if (node.parentId) movingIds.add(node.parentId)
+          if (node.parentId && (isNativeDoor(node) || isNativeWindow(node)))
+            movingIds.add(node.parentId)
         }
       }
       for (const id of useLiveTransforms.getState().transforms.keys()) {
         const node = nodes[id as keyof typeof nodes]
         if (node && nodeRoomChanged(undefined, node, lampIds.has(id))) {
           movingIds.add(id)
-          if (node.parentId) movingIds.add(node.parentId)
+          if (node.parentId && (isNativeDoor(node) || isNativeWindow(node)))
+            movingIds.add(node.parentId)
         }
       }
       if (movingIds.size || state.current.moving)
@@ -237,14 +255,14 @@ export function useDaylightRooms() {
     }
     const geometryRebuilt = (id: string, roomShape = true) => {
       const s = state.current
-      const { nodes } = useScene.getState()
+      const { nodes } = useScene.document.retainedView()
       const node = nodes[id as keyof typeof nodes]
       const documentGeometry =
-        (node?.type === 'wall' || node?.type === 'door' || node?.type === 'window') &&
+        (isNativeWall(node) || isNativeDoor(node) || isNativeWindow(node)) &&
         usesDocumentRoomGeometry(node, nodes)
       // A removed cutter can switch a previously sampled mesh wall back to document inputs.
       const wasDocumentGeometry = s.documentWallIds.has(
-        node?.type === 'wall' ? id : (node?.parentId ?? ''),
+        isNativeWall(node) ? id : (node?.parentId ?? ''),
       )
       if (
         !(documentGeometry && wasDocumentGeometry) &&
@@ -253,9 +271,8 @@ export function useDaylightRooms() {
         ROOM_TYPES.has(node.type)
       ) {
         const ids = [id]
-        if ((node.type === 'door' || node.type === 'window') && node.parentId)
-          ids.push(node.parentId)
-        if (!s.rebuild || s.job || performance.now() - s.rebuild.startedAt >= 2000)
+        if ((isNativeDoor(node) || isNativeWindow(node)) && node.parentId) ids.push(node.parentId)
+        if (!s.rebuild || s.job || s.collection || performance.now() - s.rebuild.startedAt >= 2000)
           invalidate(ids, true)
         else s.rebuild.rooms = widenRooms(s.rebuild.rooms, affectedRoomBounds(new Set(ids)))
       }
@@ -263,25 +280,25 @@ export function useDaylightRooms() {
       materialsChanged()
     }
     const stops = [
-      useScene.subscribe((next, previous) => {
+      useScene.subscribeChanges((next, previous, ids) => {
         if (state.current.rebuild && !state.current.job) wake.current()
         if (next.nodes !== previous.nodes || next.materials !== previous.materials)
           materialsChanged()
         if (next.nodes !== previous.nodes) {
           const lamps = lampNodeIds()
           const changed = new Set<string>()
-          for (const id of changedNodeKeys(previous.nodes, next.nodes)) {
+          for (const id of ids) {
             const node = next.nodes[id as keyof typeof next.nodes]
             const before = previous.nodes[id as keyof typeof previous.nodes]
             if (!nodeRoomChanged(node, before, lamps.has(id))) continue
             changed.add(id)
             // Opening edits also rebuild their host aperture.
-            if ((node?.type === 'window' || node?.type === 'door') && node.parentId)
+            if ((isNativeWindow(node) || isNativeDoor(node)) && node.parentId)
               changed.add(node.parentId)
-            if ((before?.type === 'window' || before?.type === 'door') && before.parentId)
+            if ((isNativeWindow(before) || isNativeDoor(before)) && before.parentId)
               changed.add(before.parentId)
           }
-          if (changed.size) invalidate(changed)
+          if (changed.size) invalidate(changed, false, previous.nodes)
         }
       }),
       useLiveNodeOverrides.subscribe(transientChanged),
@@ -296,7 +313,9 @@ export function useDaylightRooms() {
       subscribeWallRebuilds(geometryRebuilt),
       subscribeRoomGeometryInvalidations((id) => {
         const node =
-          useScene.getState().nodes[id as keyof ReturnType<typeof useScene.getState>['nodes']]
+          useScene.document.retainedView().nodes[
+            id as keyof ReturnType<typeof useScene.getState>['nodes']
+          ]
         if (node && ROOM_TYPES.has(node.type)) invalidate([id])
       }),
       useViewer.subscribe((next, previous) => {
@@ -459,10 +478,10 @@ export function useDaylightRooms() {
         }
         if (levelsMoved && s.rebuild) restartSnapshot()
       }
-      if (s.job && s.moving) restartSnapshot()
+      if ((s.job || s.collection) && s.moving) restartSnapshot()
       const busy = s.rebuild && roomGeometryBusy(s.rebuild.rooms)
       if (busy && performance.now() - s.rebuild!.startedAt < 2000) {
-        if (s.job) restartSnapshot(true)
+        if (s.job || s.collection) restartSnapshot(true)
         if (!frame) return 100
       }
       let nextTask: number | null = null
@@ -482,11 +501,24 @@ export function useDaylightRooms() {
           let budget = 8
           const preparing = !s.job
           if (!s.job) {
-            const input = s.live
-              ? liveRoomScene(lampDefault)
-              : s.bakedRoot
-                ? bakedRoomScene(s.bakedRoot, lampDefault)
-                : null
+            let input
+            if (s.live && (s.collection || useScene.document.nodeCount > 512)) {
+              s.collection ??= liveRoomSceneSteps(lampDefault)
+              let progress = s.collection.next()
+              while (
+                !progress.done &&
+                performance.now() - taskStartedAt + restoreBudget < (interacting ? 3 : 8)
+              )
+                progress = s.collection.next()
+              if (!progress.done) return 0
+              input = progress.value
+              s.collection = null
+            } else
+              input = s.live
+                ? liveRoomScene(lampDefault)
+                : s.bakedRoot
+                  ? bakedRoomScene(s.bakedRoot, lampDefault)
+                  : null
             s.documentWallIds = new Set(input?.documentWalls?.map((wall) => wall.id))
             budget = input && !interacting ? firstRoomBuildBudget(input) : 8
             s.building = { live: s.live, levelObjects: [...s.levelObjects] }
@@ -554,7 +586,22 @@ export function useDaylightRooms() {
       )
     )
       syncLampEmitters()
-    daylightRooms.updateDoors(s.committed.live ? liveDoorOpenness : null)
+    // liveDoorOpenness reads only the immutable authored nodes and transient door
+    // states. A new portal list also needs every gain, even at the same revision.
+    const nodes = useScene.document.retainedView().nodes
+    const doors = useInteractive.getState().doors
+    const { portals } = daylightRooms
+    const { live } = s.committed
+    const previous = s.doorInputs
+    if (
+      !previous ||
+      portals !== previous.portals ||
+      live !== previous.live ||
+      (live && (doors !== previous.doors || nodes !== previous.nodes))
+    ) {
+      daylightRooms.updateDoors(live ? liveDoorOpenness : null)
+      s.doorInputs = { nodes, doors, portals, live }
+    }
   }
 
   // Producers finish at priorities 3–5. Keep presentation and registry checks on frames too.
@@ -572,22 +619,16 @@ function widenRooms(a: Box3[] | undefined, b: Box3[] | undefined): Box3[] | unde
   return [...a, ...b.filter((room) => !a.some((existing) => existing.equals(room)))]
 }
 
-let lampRegistryRevision = -1
-let lampObjectIds = new WeakMap<Object3D, string>()
 function lampNodeIds(): Set<string> {
-  if (lampRegistryRevision !== sceneRegistry.revision) {
-    lampObjectIds = new WeakMap([...sceneRegistry.nodes].map(([id, object]) => [object, id]))
-    lampRegistryRevision = sceneRegistry.revision
-  }
   const ids = new Set<string>()
   for (const feed of lampFeeds)
     for (const light of feed.lights()) {
       if (light.nodeId) ids.add(light.nodeId)
-      const id = light.object ? lampObjectIds.get(light.object) : undefined
+      const id = light.object ? sceneRegistry.mountedId(light.object) : undefined
       if (id) ids.add(id)
     }
   // A lamp attached to another item follows that item's placement too.
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   for (const id of ids) {
     const parentId = nodes[id as keyof typeof nodes]?.parentId
     if (parentId && !ids.has(parentId) && nodes[parentId as keyof typeof nodes]?.type !== 'site')

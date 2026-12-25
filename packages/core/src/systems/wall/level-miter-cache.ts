@@ -1,5 +1,6 @@
 import type { WallNode } from '../../schema'
-import { calculateLevelMiters, type WallMiterData } from './wall-footprint'
+import type { WallMiterData } from './wall-footprint'
+import { calculateWallMiters } from './wall-joins'
 
 /** Every document field read by the miter solver, including its curve/frame helpers. */
 function miterInputs(wall: WallNode) {
@@ -12,6 +13,8 @@ function miterInputs(wall: WallNode) {
     wall.justification,
     wall.frontSide,
     wall.backSide,
+    wall.links?.length,
+    ...(wall.links ?? []).flatMap((l) => [l.port, l.target, l.targetPort]),
   ]
 }
 
@@ -26,14 +29,27 @@ export function sameMiterInputs(a: WallNode[], b: WallNode[]): boolean {
   })
 }
 
-const levels = new Map<string, { revision: string; data: WallMiterData }>()
+const levels = new Map<
+  string,
+  { revision: ReturnType<typeof miterInputs>[]; data: WallMiterData }
+>()
 
 /** Shared by document daylight and the live wall builder; headless records may be mutable. */
 export function getCachedLevelMiters(levelId: string, walls: WallNode[]): WallMiterData {
   const cached = levels.get(levelId)
-  const revision = JSON.stringify(walls.map(miterInputs))
-  if (cached?.revision === revision) return cached.data
-  const data = calculateLevelMiters(walls)
+  // Capture scalar values so an in-place headless edit still invalidates the solution.
+  const revision = walls.map(miterInputs)
+  if (
+    cached &&
+    cached.revision.length === revision.length &&
+    revision.every(
+      (values, i) =>
+        values.length === cached.revision[i]!.length &&
+        values.every((value, j) => cached.revision[i]![j] === value),
+    )
+  )
+    return cached.data
+  const data = calculateWallMiters(walls)
   levels.set(levelId, { revision, data })
   if (levels.size > 128) levels.delete(levels.keys().next().value!)
   return data

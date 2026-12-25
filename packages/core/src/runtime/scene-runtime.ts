@@ -12,7 +12,10 @@ import {
   supportIndexOf,
   withSpatialGrid,
 } from '../hooks/spatial-grid/spatial-grid-manager'
+import { sparseFamilyVersions } from '../ingress/family-versions'
 import { resolveLevelId } from '../lib/node-ancestry'
+import { structureLevelsForChange } from '../lib/space-detection'
+import { spatialOwner } from '../registry/element-host'
 import { getNodePluginId, nodeRegistry } from '../registry/registry'
 import type { AnyNode, AnyNodeId, Collection } from '../schema'
 import { type IdAllocator, withIdAllocator } from '../schema/base'
@@ -30,7 +33,14 @@ import useScene, {
   type SceneStore,
   sceneDocumentOf,
 } from '../store/use-scene'
-import { reconcileDocument } from '../systems/document-reconcile'
+import { ownsVerticalExtent } from '../systems/circulation'
+import {
+  changedInputs,
+  isElevatorOpeningInput,
+  isStairOpeningInput,
+  reconcileDocument,
+} from '../systems/document-reconcile'
+import { reconcileStructureWithStableIds } from '../utils/structure-id'
 import { type Dependency, levelOf } from './dependencies'
 import { diffSceneDocuments, sameValue } from './patch'
 import {
@@ -41,6 +51,7 @@ import {
   materialize,
   untracked,
 } from './reader'
+import { changedNodeKeys } from './record-edits'
 
 /** The saved scene a computation starts from: a draft revision, or an authority sequence. */
 export type SceneRevision =
@@ -122,15 +133,13 @@ export const liveSceneRuntime: SceneRuntime = {
 export function loadCanonicalSnapshot(store: SceneStore, snapshot: SceneSnapshot): void {
   pauseSceneHistory(store)
   try {
+    // A canonical snapshot has already crossed ingress. A load must preserve
+    // retained invalid records so validation tools can inspect them.
+    store.document.load({
+      ...snapshot,
+      familyVersions: sparseFamilyVersions(snapshot.familyVersions),
+    })
     store.setState({
-      nodes: snapshot.nodes,
-      rootNodeIds: snapshot.rootNodeIds,
-      collections: snapshot.collections,
-      materials: snapshot.materials,
-      installedPlugins: [...snapshot.installedPlugins],
-      hasExplicitPluginInstallState: snapshot.hasExplicitPluginInstallState ?? false,
-      familyVersions: snapshot.familyVersions,
-      quarantine: snapshot.quarantine,
       hydrationToken: null,
       hydrationId: null,
       readOnly: false,
@@ -139,6 +148,98 @@ export function loadCanonicalSnapshot(store: SceneStore, snapshot: SceneSnapshot
     resumeSceneHistory(store)
   }
   store.temporal.getState().clear()
+}
+
+/** Run the live document's derived passes on an already staged, detached graph.
+ * The ephemeral store has its own history and spatial index. Its node records
+ * are shared until a pass writes them, preserving the edit's actual scope. */
+export function reconcileSceneNodes(before: SceneNodes, nodes: SceneSnapshot['nodes']) {
+  // Rules run on the merged graph outside this pass. Avoid loading a private
+  // store for edits that cannot change room structure or circulation cuts.
+  const levels = structureLevelsForChange(before, nodes)
+  const circulation = changedInputs(
+    before,
+    nodes,
+    (node) => isStairOpeningInput(node) || isElevatorOpeningInput(node),
+    { ignoreChildLists: true },
+  )
+  if (!levels.length && !circulation) return nodes
+  // The pure planner needs the other storeys for vertical references, but
+  // only produces patches for the affected storeys. Do not clone a document
+  // or construct its history and indexes just to run this planner.
+  // A horizontal change cannot affect an unrelated flight. For a change
+  // to the vertical stack itself retain the full circulation dependency pass.
+  const storey = (id: string) => spatialOwner(nodes[id], 'storey')
+  const affected = levels.map(storey)
+  let hasCirculation = false
+  for (const id in nodes) {
+    const owner = nodes[id]
+    if (!ownsVerticalExtent(owner)) continue
+    const from = storey(owner.fromLevelId ?? owner.parentId ?? '')
+    const to = storey(owner.toLevelId ?? '')
+    if (
+      !circulation &&
+      from &&
+      to &&
+      from.parentId === to.parentId &&
+      affected.every(
+        (level) =>
+          level &&
+          (level.parentId !== from.parentId ||
+            level.level < Math.min(from.level, to.level) ||
+            level.level > Math.max(from.level, to.level)),
+      )
+    )
+      continue
+    hasCirculation = true
+    break
+  }
+  if (!hasCirculation && !changedInputs(before, nodes, ownsVerticalExtent)) {
+    if (!levels.length) return nodes
+    return withoutLivePreviews(
+      () =>
+        reconcileStructureWithStableIds({
+          previousNodes: before,
+          nodes,
+          levelIds: levels,
+        }).nodes as SceneSnapshot['nodes'],
+    )
+  }
+  const environment = createSceneEnvironment('document reconciliation')
+  try {
+    return environment.run(() => {
+      const store = createSceneStore(environment)
+      loadCanonicalSnapshot(store, {
+        nodes,
+        rootNodeIds: Object.keys(nodes).filter((id) => !nodes[id]?.parentId),
+        collections: {},
+        materials: {},
+        installedPlugins: [],
+      })
+      // Loading takes a private copy. Compare against that copy for records
+      // outside the edit, otherwise every owner appears to have moved.
+      const loaded = store.getState().nodes
+      const previous = { ...loaded }
+      for (const id of changedNodeKeys(before, nodes)) {
+        if (before[id]) previous[id] = before[id]!
+        else delete previous[id]
+      }
+      store.transaction(() => reconcileDocument(store, previous), {
+        origin: 'host',
+        history: 'ignore',
+      })
+      const settled = store.getState().nodes
+      if (settled === loaded) return nodes
+      const result = { ...nodes }
+      for (const id of changedNodeKeys(loaded, settled)) {
+        if (settled[id]) result[id] = settled[id]!
+        else delete result[id]
+      }
+      return result
+    })
+  } finally {
+    environment.dispose()
+  }
 }
 
 /** A scene detached from the editor: computed on, then turned into a patch. */
@@ -258,7 +359,7 @@ const PLANNED_KINDS = new Set([
   'lean-to-extension',
   'gutter',
   'downspout',
-  'ridge-vent',
+  'roof-vent',
 ])
 
 /**

@@ -10,6 +10,7 @@ export const gutterRenderDefinition: NodeRenderDefinition<typeof GutterNode> & {
   {
     kind: 'gutter',
     extensions: { 'pascal:viewer': { family: 'roof-services' } },
+    elementBase: true,
     schemaVersion: FAMILY_VERSIONS['gutter'],
     schema: GutterNode,
     frame: gutterFrame,

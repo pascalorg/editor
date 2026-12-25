@@ -15,6 +15,7 @@ import { StairNode } from './schema'
 export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { kind: 'stair' } = {
   kind: 'stair',
   extensions: { 'pascal:viewer': { family: 'circulation' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['stair'],
   schema: StairNode,
   frame: storedPlacementFrame,
@@ -26,6 +27,7 @@ export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { k
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     batchable: { scope: 'level' },
     reveal: { phase: 'circulation', style: 'drop', height: 2.5 },
     revealOnEdit: [

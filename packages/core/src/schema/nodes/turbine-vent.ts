@@ -1,13 +1,18 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const TurbineVentMaterialRole = z.enum(['base', 'head'])
 export type TurbineVentMaterialRole = z.infer<typeof TurbineVentMaterialRole>
 
-export const TurbineVentNode = BaseNode.extend({
+export const LegacyTurbineVentNode = BaseNode.extend({
   id: objectId('tvent'),
   type: nodeType('turbine-vent'),
 
@@ -54,4 +59,21 @@ export const TurbineVentNode = BaseNode.extend({
   `,
 )
 
+export const TurbineVentNode = BaseNode.extend({
+  ...structuralFields('turbine-vent'),
+  ...LegacyTurbineVentNode.shape,
+  type: nodeType('roof-vent'),
+  id: z.union([
+    objectId('roof-vent'),
+    LegacyTurbineVentNode.shape.id.unwrap(),
+    objectId('element').unwrap(),
+  ]),
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyTurbineVentNode.description!)
+export const TurbineVentConstruction = structuralConstruction(
+  'roof-vent',
+  TurbineVentNode,
+  'turbine-vent',
+).branches.native
 export type TurbineVentNode = z.infer<typeof TurbineVentNode>

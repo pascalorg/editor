@@ -2,6 +2,7 @@ import {
   type AnyNode,
   findLevelBelowId,
   getAuthoredLevelElevations,
+  isNativeWall,
   type RoofNode,
   type SceneMaterial,
   type SceneMaterialId,
@@ -50,7 +51,7 @@ export function useLevelWallRefs(levelId: string | null | undefined): LevelWallR
   if (!refs) {
     const groups = new Map<string | null, WallNode[]>()
     for (const node of walls) {
-      if (node.type !== 'wall') continue
+      if (!isNativeWall(node)) continue
       const group = groups.get(node.parentId) ?? []
       group.push(node)
       groups.set(node.parentId, group)

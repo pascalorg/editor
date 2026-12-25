@@ -1,10 +1,7 @@
-import { type AnyNode, useScene } from '@pascal-app/core'
+import { type AnyNode, TUNING, useScene } from '@pascal-app/core'
 import { triggerSFX, useEditor } from '@pascal-app/editor'
 import { Euler, Quaternion, Vector3 } from 'three'
 import type { DuctFittingNode } from '../duct-fitting/schema'
-
-/** R/T rotation step — 45°, matching the editor's default rotate. */
-export const ROTATE_STEP_RAD = Math.PI / 4
 
 export type RotationAxis = 'x' | 'y' | 'z'
 
@@ -33,7 +30,7 @@ export function rotateEulerWorld(
   steps: 1 | -1,
 ): [number, number, number] {
   const current = new Quaternion().setFromEuler(new Euler(rotation[0], rotation[1], rotation[2]))
-  const turn = new Quaternion().setFromAxisAngle(AXIS_VECTORS[axis], steps * ROTATE_STEP_RAD)
+  const turn = new Quaternion().setFromAxisAngle(AXIS_VECTORS[axis], steps * TUNING.turn.key)
   const euler = new Euler().setFromQuaternion(turn.multiply(current))
   return [euler.x, euler.y, euler.z]
 }

@@ -1,6 +1,7 @@
 import { adjacentLevelId } from '../lib/floor-opening-intent'
 import { area, intersection, type Ring, union } from '../lib/polygon-boolean'
 import type { AnyNode, CeilingNode, SlabNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { FloorOpeningNode } from '../schema/nodes/floor-opening'
 import { loadMigration } from './load-migration'
 
@@ -53,7 +54,7 @@ function migrateFloorOpeningNodesOnView(sourceNodes: Record<string, unknown>) {
   for (const value of Object.values(sourceNodes)) {
     const slab = value as SlabNode
     if (
-      slab.type !== 'slab' ||
+      !isNativeSlab(slab) ||
       !(slab.boundary === 'auto' || slab.autoFromWalls) ||
       (slab.recessed === true && slab.autoFromWalls && !slab.boundary) ||
       !slab.parentId ||

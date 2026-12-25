@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { type AnyNode, type AnyNodeId, LevelNode, WallNode, ZoneNode } from '../../schema'
 import useScene from '../../store/use-scene'
+import { initializeWallLayout } from './wall-authoring'
 import { mergeWallFaceRegions, planWallMerge, wallStyleMismatch } from './wall-merge'
 import type { WallTopologyChanges } from './wall-topology'
 
@@ -166,6 +167,7 @@ describe('delete heal', () => {
     })
     const nodes = map([a, b, stub, zone])
     ;(nodes[level.id] as LevelNode).children = [a.id, b.id, stub.id, zone.id] as never
+    initializeWallLayout(Object.values(nodes))
     useScene.setState({ nodes, rootNodeIds: [level.id], dirtyNodes: new Set() } as never)
     useScene.getState().deleteNode(stub.id as AnyNodeId)
     const state = useScene.getState().nodes
@@ -204,6 +206,7 @@ describe('delete heal', () => {
         height: 3,
         children: [first.id, second.id, stub.id],
       } as AnyNode
+      initializeWallLayout(Object.values(nodes))
       useScene.setState({ nodes, rootNodeIds: [level.id], dirtyNodes: new Set() } as never)
       useScene.getState().deleteNode(stub.id as AnyNodeId)
       return Object.values(useScene.getState().nodes).filter(

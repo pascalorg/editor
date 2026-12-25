@@ -1,5 +1,5 @@
 import type { AnyNode, AnyNodeId, BimClass, ElementLike } from '@pascal-app/core'
-import { bimClassOf, isElementNode } from '@pascal-app/core'
+import { bimClassOf, isGeneralElement } from '@pascal-app/core'
 
 /** Passive geometry still has BIM identity; it simply promises no host behaviour. */
 export function elementCapabilityReport(
@@ -17,7 +17,7 @@ export function elementCapabilityReport(
 }
 export function reportElementCapabilities(nodes: Readonly<Record<string, AnyNode>>) {
   return Object.values(nodes)
-    .filter((node): node is ElementLike => isElementNode(node))
+    .filter((node): node is ElementLike => isGeneralElement(node))
     .map((node) => elementCapabilityReport(node, nodes))
 }
 

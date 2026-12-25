@@ -27,6 +27,7 @@ import {
   Sphere,
   Vector3,
 } from 'three'
+import { worldBounds } from '../../lib/world-bounds'
 import useViewer from '../../store/use-viewer'
 import { useBelowGrade } from './below-grade'
 import { nodeDisplayLabel } from './node-display-label'
@@ -393,7 +394,7 @@ function viewerFrameEvent(id: string, source: ViewerSource): CameraControlFrameE
     }
   } else {
     const object = source.objectFor(id)
-    if (object) box.setFromObject(object)
+    if (object) worldBounds(object, box)
   }
   const bounds = box.isEmpty() ? null : { min: box.min.toArray(), max: box.max.toArray() }
   if (pose) return { bounds, pose }
@@ -596,7 +597,7 @@ export function roomOfObject(nodeId: string, levelId: string, source: ViewerSour
   const object = source.objectFor(nodeId)
   const level = source.objectFor(levelId)
   if (!(object && level)) return null
-  box.setFromObject(object)
+  worldBounds(object, box)
   if (box.isEmpty()) object.getWorldPosition(center)
   else box.getCenter(center)
   level.updateWorldMatrix(true, false)

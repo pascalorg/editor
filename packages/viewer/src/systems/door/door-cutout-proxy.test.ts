@@ -10,12 +10,13 @@ import {
   useScene,
   WallNode,
 } from '@pascal-app/core'
+import { useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import * as THREE from 'three'
 import { OPENING_CASING_MESH_NAME } from '../wall/opening-casing-geometry'
-import { generateExtrudedWall } from '../wall/wall-system'
-import { buildDoorPreviewMesh, DoorSystem } from './door-system'
+import { generateExtrudedWall } from '../wall/wall-geometry'
+import { buildDoorPreviewMesh, updateDoorMesh } from './door-system'
 
 const WALL_THICKNESS = 0.24
 
@@ -193,12 +194,17 @@ describe('offset door opening hit proxy', () => {
           sceneRegistry.nodes.set(node.id, door)
           sceneRegistry.nodes.set(wall.id, collision)
           useScene.setState({
-            nodes: { ...previous.nodes, [wall.id]: wall, [node.id]: node },
+            nodes: {
+              ...previous.nodes,
+              level_proxy_curve: LevelNode.parse({ id: 'level_proxy_curve', children: [wall.id] }),
+              [wall.id]: wall,
+              [node.id]: node,
+            },
             dirtyNodes: new Set([node.id]),
           })
           let renderer: Awaited<ReturnType<typeof create>> | undefined
           try {
-            renderer = await create(createElement(DoorSystem))
+            renderer = await create(createElement(DetachedDoor))
             const frame = getWallCurveFrameAt(wall, station)
             const bodyOffset = getWallBodyCenterOffset(wall)
             world.updateMatrixWorld(true)
@@ -281,7 +287,7 @@ describe('offset door opening hit proxy', () => {
       nodes: { ...previous.nodes, [f.wall.id]: f.wall, [f.node.id]: f.node },
       dirtyNodes: new Set([f.node.id]),
     })
-    const renderer = await create(createElement(DoorSystem))
+    const renderer = await create(createElement(DetachedDoor))
     try {
       for (const offset of [-0.36, 0.31, 0]) {
         const node = { ...f.node, position: [2.5, 1.4, offset] as [number, number, number] }
@@ -405,3 +411,202 @@ test('sidelights and transom share the full cutout and casing but stay outside t
     f.dispose()
   }
 })
+
+function DetachedDoor() {
+  useFrame(() => {
+    const state = useScene.getState()
+    for (const id of state.dirtyNodes) {
+      const node = state.nodes[id]
+      const mesh = sceneRegistry.nodes.get(id)
+      if (node?.type === 'door' && mesh instanceof THREE.Mesh) updateDoorMesh(node, mesh)
+    }
+  })
+  return null
+}
+
+import { LevelNode, WindowNode } from '@pascal-app/core'
+// biome-ignore lint/style/noRestrictedImports: Exercise the public render plugin.
+import { renderPlugin } from '@pascal-app/nodes/render'
+import { mountStructure } from '../../components/viewer/__tests__/compiled-walls'
+
+for (const kind of ['door', 'window', 'gate', 'flipped'] as const)
+  test(`compiled ${kind} hits the host chart through its empty aperture from either side`, async () => {
+    const level = LevelNode.parse({ children: ['wall_host'] })
+    const wall = WallNode.parse({
+      id: 'wall_host',
+      start: [0, 0],
+      end: [5, 0],
+      thickness: WALL_THICKNESS,
+      parentId: level.id,
+      wallType: kind === 'gate' ? 'railing' : 'standard',
+    })
+    const schema = kind === 'window' ? WindowNode : DoorNode
+    const opening = schema.parse({
+      parentId: wall.id,
+      wallId: wall.id,
+      openingKind: kind === 'gate' ? 'door' : kind === 'flipped' ? 'door' : 'opening',
+      position: [2, 1, kind === 'flipped' ? 0.36 : 0],
+      rotation: [0, kind === 'flipped' ? Math.PI : 0, 0],
+      width: 1,
+      height: 2,
+    })
+    wall.children = [opening.id]
+    const view = await mountStructure([level, wall, opening], renderPlugin.nodes!)
+    try {
+      await view.settle()
+      for (const side of [-1, 1]) {
+        const ray = new THREE.Raycaster(
+          new THREE.Vector3(2, 1, 3 * side),
+          new THREE.Vector3(0, 0, -side),
+        )
+        const hit = view.compiler.pick(ray).find((h) => h.object.name === 'cutout')
+        expect(hit?.object.userData).toMatchObject({
+          compilerProxy: true,
+          nodeId: opening.id,
+          parentId: wall.id,
+        })
+        expect(hit!.distance).toBeCloseTo(3 - (WALL_THICKNESS + 0.08) / 2, 5)
+        const host = view.compiler.standIns.get(wall.id)!
+        const wallHit = { object: host, distance: hit!.distance - 1 }
+        const suppress = renderPlugin.nodes!.find((def) => def.kind === 'wall')!.compiledGeometry!
+          .wall.suppress
+        expect(
+          suppress(wall.id, { ...wallHit, intersections: [wallHit, hit] }, host, 'default'),
+        ).toBe(true)
+        expect(suppress(wall.id, { ...wallHit, intersections: [wallHit] }, host, 'default')).toBe(
+          false,
+        )
+        expect(
+          ray
+            .intersectObject(view.compiler.standIns.get(opening.id)!)
+            .some((h) => h.object === hit!.object),
+        ).toBe(true)
+        expect(view.compiler.standIns.get(opening.id)!.children).toHaveLength(0)
+      }
+    } finally {
+      await view.close()
+    }
+  })
+
+import { spyOn } from 'bun:test'
+import { useLiveNodeOverrides } from '@pascal-app/core'
+
+test('the compiled hit chart follows curved offsets, releases replaced geometry and honours rectangular door types', async () => {
+  const level = LevelNode.parse({ children: ['wall_curve'] })
+  const wall = WallNode.parse({
+    id: 'wall_curve',
+    parentId: level.id,
+    start: [3, -2],
+    end: [9, 1],
+    height: 3.5,
+    curveOffset: -0.9,
+    justification: 'b',
+    thickness: WALL_THICKNESS,
+    children: ['door_curve'],
+  })
+  const station = 0.23
+  const door = DoorNode.parse({
+    id: 'door_curve',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [getWallCurveLength(wall) * station, 1.4, 0],
+    rotation: [0, Math.PI, 0],
+    openingShape: 'arch',
+    doorType: 'sliding',
+    width: 1,
+    height: 2,
+  })
+  const f = getWallCurveFrameAt(wall, station)
+  const normal = new THREE.Vector3(f.normal.x, 0, f.normal.y)
+  const tangent = new THREE.Vector3(f.tangent.x, 0, f.tangent.y)
+  const centre = new THREE.Vector3(f.point.x, 1.4, f.point.y).addScaledVector(
+    normal,
+    getWallBodyCenterOffset(wall),
+  )
+  const view = await mountStructure([level, wall, door], renderPlugin.nodes!)
+  const hit = (side: number) =>
+    view.compiler
+      .pick(
+        new THREE.Raycaster(
+          centre
+            .clone()
+            .addScaledVector(normal, 3 * side)
+            .addScaledVector(tangent, 0.45)
+            .add(new THREE.Vector3(0, 0.94, 0)),
+          normal.clone().multiplyScalar(-side),
+        ),
+      )
+      .find((h) => h.object.name === 'cutout')
+  try {
+    await view.settle()
+    const geometry = (hit(1)!.object as THREE.Mesh).geometry
+    const dispose = spyOn(geometry, 'dispose')
+    for (const offset of [0.31, -0.36]) {
+      useScene.getState().updateNode(door.id, { position: [door.position[0], 1.4, offset] })
+      await view.settle()
+      for (const side of [-1, 1])
+        expect(hit(side)!.distance).toBeCloseTo(3 - (WALL_THICKNESS + 0.08) / 2, 5)
+    }
+    expect(dispose).toHaveBeenCalledTimes(1)
+    dispose.mockRestore()
+    useLiveNodeOverrides.getState().set(door.id, { position: [door.position[0], 1.4, 0.1] })
+    await view.settle()
+    expect(hit(1)!.distance).toBeCloseTo(3 - (WALL_THICKNESS + 0.08) / 2, 5)
+  } finally {
+    useLiveNodeOverrides.getState().clear(door.id)
+    await view.close()
+  }
+})
+
+for (const kind of ['door', 'window'] as const)
+  test(`an open compiled ${kind} stays visible but its swung parts let rays reach the floor`, async () => {
+    const level = LevelNode.parse({ children: ['wall_swing'] })
+    const wall = WallNode.parse({
+      id: 'wall_swing',
+      parentId: level.id,
+      start: [0, 0],
+      end: [4, 0],
+    })
+    const host = {
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [2, 1.4, 0],
+      width: 1.2,
+      height: 1.6,
+    }
+    const opening =
+      kind === 'door'
+        ? DoorNode.parse({ ...host, swingAngle: Math.PI / 2 })
+        : WindowNode.parse({ ...host, windowType: 'casement', operationState: 1 })
+    wall.children = [opening.id]
+    const view = await mountStructure([level, wall, opening], renderPlugin.nodes!)
+    try {
+      await view.settle()
+      const root = view.compiler.standIns.get(opening.id)!
+      // Cast down through actual triangles projecting beyond the wall, so an
+      // absent or closed leaf cannot make this check pass.
+      let crossed = 0
+      view.compiler.forEachGeometry(opening.id, (geometry, world) => {
+        const mesh = new THREE.Mesh(
+          geometry,
+          new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+        )
+        mesh.matrixWorld.copy(world)
+        const box = new THREE.Box3()
+          .setFromBufferAttribute(geometry.getAttribute('position'))
+          .applyMatrix4(world)
+        const center = box.getCenter(new THREE.Vector3())
+        if (Math.abs(center.z) > 0.25) {
+          const ray = new THREE.Raycaster(center.setY(4), new THREE.Vector3(0, -1, 0))
+          if (ray.intersectObject(mesh).length) {
+            crossed++
+            expect(ray.intersectObject(root)).toHaveLength(0)
+          }
+        }
+        mesh.material.dispose()
+      })
+      expect(crossed).toBeGreaterThan(0)
+    } finally {
+      await view.close()
+    }
+  })

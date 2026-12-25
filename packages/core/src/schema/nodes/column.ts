@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { GeometryScriptSource } from '../geometry-source'
 import { PlanBinding, SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
@@ -90,7 +95,7 @@ export type ColumnCarvingPlacement = z.infer<typeof ColumnCarvingPlacement>
 export type ColumnSupportStyle = z.infer<typeof ColumnSupportStyle>
 export type ColumnPostBase = z.infer<typeof ColumnPostBase>
 
-export const ColumnNode = BaseNode.extend({
+export const LegacyColumnNode = BaseNode.extend({
   id: objectId('column'),
   surfaceBinding: SurfaceBinding.optional(),
   surfaceRotation: z.number().finite().optional(),
@@ -1017,4 +1022,11 @@ export const COLUMN_PRESETS = {
 
 export type ColumnPresetId = keyof typeof COLUMN_PRESETS
 
+export const ColumnNode = BaseNode.extend({
+  ...structuralFields('column'),
+  ...LegacyColumnNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyColumnNode.description!)
+export const ColumnConstruction = structuralConstruction('column', ColumnNode)
 export type ColumnNode = z.infer<typeof ColumnNode>

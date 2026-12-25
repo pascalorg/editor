@@ -1,26 +1,8 @@
 import { type ParametricDescriptor, planStairRiseEdit, type StairNode } from '@pascal-app/core'
-import { StairConstructionField } from './construction-controls'
-import { StairRailingField } from './railing-controls'
-import { StairStructureField } from './structure-controls'
+import { stairTarget } from './inspector'
 
 export const stairParametrics: ParametricDescriptor<StairNode> = {
   groups: [
-    {
-      label: 'Construction',
-      fields: [
-        {
-          key: 'structure',
-          kind: 'custom',
-          component: StairStructureField,
-          visibleIf: (node) => node.stairType === 'straight',
-        },
-        {
-          key: 'construction',
-          kind: 'custom',
-          component: StairConstructionField,
-        },
-      ],
-    },
     {
       label: 'Type',
       fields: [
@@ -99,7 +81,8 @@ export const stairParametrics: ParametricDescriptor<StairNode> = {
         {
           key: 'sweepAngle',
           kind: 'number',
-          label: 'Sweep (rad)',
+          label: 'Sweep',
+          unit: 'rad',
           step: Math.PI / 180,
           visibleIf: (node) => node.stairType !== 'straight',
         },
@@ -141,7 +124,8 @@ export const stairParametrics: ParametricDescriptor<StairNode> = {
         {
           key: 'rotation',
           kind: 'number',
-          label: 'Rotation (rad)',
+          label: 'Rotation',
+          unit: 'rad',
           min: -Math.PI,
           max: Math.PI,
           step: Math.PI / 36,
@@ -155,12 +139,6 @@ export const stairParametrics: ParametricDescriptor<StairNode> = {
           key: 'railingStyle',
           kind: 'enum',
           options: ['balusters', 'post-and-rail', 'cable', 'boards', 'glass', 'metal'],
-        },
-        {
-          key: 'railingPath',
-          kind: 'custom',
-          label: 'Rail layout and handrail',
-          component: StairRailingField,
         },
         {
           key: 'railingMode',
@@ -190,5 +168,5 @@ export const stairParametrics: ParametricDescriptor<StairNode> = {
     next.totalRise !== previous.totalRise && next.totalRise !== undefined
       ? planStairRiseEdit(next, next.totalRise, nodes).slice(1)
       : [],
-  customPanel: () => import('./panel'),
+  target: stairTarget,
 }

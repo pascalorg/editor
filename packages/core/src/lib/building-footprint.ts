@@ -3,9 +3,11 @@
  * coordinates into site metres, and its walls' bands, unioned, are the footprint the site plan
  * draws and the setbacks are measured to. Pure: no store.
  */
+
 import type { AnyNode, BuildingNode, LevelNode, WallNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { getWallPlanFootprint } from '../systems/wall/wall-footprint'
-import { calculateLevelMiters } from '../systems/wall/wall-mitering'
+import { calculateWallMiters } from '../systems/wall/wall-joins'
 import { unionPolygons } from './polygon-union'
 
 type Pt = readonly [number, number]
@@ -65,11 +67,11 @@ export function levelFootprintLoops(
   const walls: WallNode[] = []
   for (const childId of level.children ?? []) {
     const child = nodes[childId]
-    if (child?.type === 'wall') walls.push(child)
+    if (isNativeWall(child)) walls.push(child)
   }
   if (walls.length === 0) return []
 
-  const miters = calculateLevelMiters(walls)
+  const miters = calculateWallMiters(walls)
   const toSite = siteFrame(building)
   const loops: Pt[][] = []
   for (const wall of walls) {

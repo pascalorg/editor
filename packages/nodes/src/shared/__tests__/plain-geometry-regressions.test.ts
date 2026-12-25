@@ -900,7 +900,14 @@ test('rect and oval duct elbows and transitions are front-sided and wound outwar
   }
   for (const shape of ['rect', 'oval'] as const) {
     const elbow = Nodes.buildPlainDuctFittingGeometry(
-      input(Core.DuctFittingNode.parse({ fittingType: 'elbow', shape, width: 12, height: 8 })),
+      input(
+        Core.DuctFittingNode.parse({
+          fittingType: 'elbow',
+          shape,
+          width: 12 * 0.0254,
+          height: 8 * 0.0254,
+        }),
+      ),
     )
     const part = elbow.parts.find((p) => p.name === `fitting-elbow-${shape}`)!
     expect(part.side).toBe('front')
@@ -912,9 +919,9 @@ test('rect and oval duct elbows and transitions are front-sided and wound outwar
         fittingType: 'transition',
         inletShape: 'rect',
         outletShape: 'round',
-        width: 12,
-        height: 8,
-        diameter2: 8,
+        width: 12 * 0.0254,
+        height: 8 * 0.0254,
+        diameter2: 8 * 0.0254,
       }),
     ),
   )

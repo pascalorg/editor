@@ -1514,7 +1514,7 @@ const SiteElementsSection = memo(function SiteElementsSection() {
         const node = nodes[childId]
         return (
           node && node.type !== 'building' &&
-          !nodeRegistry.get(node.type)?.tree?.hidden?.(node, nodes)
+          !nodeRegistry.forNode(node)?.tree?.hidden?.(node, nodes)
         )
       })
     }),

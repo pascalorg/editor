@@ -119,7 +119,8 @@ beforeAll(async () => {
     nodes: [
       {
         kind: 'roof',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 5,
         schema: RoofNode,
         category: 'structure',
         defaults: () => ({}),
@@ -136,7 +137,8 @@ beforeAll(async () => {
       } as unknown as AnyNodeDefinition,
       {
         kind: 'wall',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 13,
         schema: WallNode,
         category: 'structure',
         defaults: () => ({}),
@@ -149,7 +151,8 @@ beforeAll(async () => {
       } as unknown as AnyNodeDefinition,
       {
         kind: 'door',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 3,
         schema: DoorNode,
         category: 'structure',
         defaults: () => ({}),

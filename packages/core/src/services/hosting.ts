@@ -97,7 +97,7 @@ function checkDepth(hostId: AnyNodeId, scene: SceneApi): AttachResult {
  * surfaces (or no def is registered).
  */
 export function getSurface(host: AnyNode): SurfacesConfig | null {
-  const def = nodeRegistry.get(host.type)
+  const def = nodeRegistry.forNode(host)
   return def?.capabilities.surfaces ?? null
 }
 
@@ -140,7 +140,7 @@ export function pickHost(args: {
   hitTest?: (host: AnyNode, point: Vec3) => boolean
 }): AnyNode | null {
   for (const host of args.candidates) {
-    const def = nodeRegistry.get(host.type)
+    const def = nodeRegistry.forNode(host)
     const hostable = def?.capabilities.hostable
     if (!hostable) continue
     if (!canHostOnTop(host)) continue
@@ -166,7 +166,7 @@ export function clampYToHostTop(
 export function clearFaceHostItemFields(host: AnyNode | undefined): Partial<ItemNode> {
   const patch: Partial<ItemNode> = {}
   for (const field of (host &&
-    nodeRegistry.get(host.type)?.capabilities.faceHost?.clearItemFields) ??
+    nodeRegistry.forNode(host)?.capabilities.faceHost?.clearItemFields) ??
     []) {
     ;(patch as Record<string, unknown>)[field] = undefined
   }

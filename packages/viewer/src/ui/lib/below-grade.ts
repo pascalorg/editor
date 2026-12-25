@@ -11,6 +11,33 @@ import {
 import { useEffect } from 'react'
 import useViewer from '../../store/use-viewer'
 
+// Both grade and ground bounds depend on the stack, terrain, room floors and walk-out doors.
+// A furniture or element edit need not measure the building again.
+const groundInputs = new Set([
+  'site',
+  'building',
+  'level',
+  'wall',
+  'door',
+  'slab',
+  'zone',
+  'separator',
+  'floor-opening',
+])
+function followGroundInputs(update: () => void) {
+  return useScene.subscribeChanges((state, previous, ids) => {
+    for (const id of ids) {
+      const before = previous.nodes[id],
+        after = state.nodes[id]
+      if (before === after) continue
+      if ((before && groundInputs.has(before.type)) || (after && groundInputs.has(after.type))) {
+        update()
+        return
+      }
+    }
+  })
+}
+
 type LevelDisplay = {
   hideLevelsAboveSelection: boolean
   selection: { levelId: string | null; buildingId?: string | null }
@@ -42,7 +69,10 @@ export function belowGradeShown(viewer: LevelDisplay, nodes: Record<AnyNodeId, A
  */
 export function followBelowGrade(): () => void {
   const update = () => {
-    const gradeStanding = gradeStandingShown(useViewer.getState(), useScene.getState().nodes)
+    const gradeStanding = gradeStandingShown(
+      useViewer.getState(),
+      useScene.document.retainedView().nodes,
+    )
     const viewer = useViewer.getState()
     if (
       viewer.gradeStanding !== gradeStanding ||
@@ -61,9 +91,7 @@ export function followBelowGrade(): () => void {
     )
       update()
   })
-  const stopScene = useScene.subscribe((state, previous) => {
-    if (state.nodes !== previous.nodes) update()
-  })
+  const stopScene = followGroundInputs(update)
   return () => {
     stopViewer()
     stopScene()
@@ -103,7 +131,7 @@ function sameBox(a: GroundBox | null, b: GroundBox | null): boolean {
  */
 export function followGroundWindowBox(): () => void {
   const update = () => {
-    const box = groundWindowBoxShown(useViewer.getState(), useScene.getState().nodes)
+    const box = groundWindowBoxShown(useViewer.getState(), useScene.document.retainedView().nodes)
     if (!sameBox(useViewer.getState().groundWindowBox, box))
       useViewer.setState({ groundWindowBox: box })
   }
@@ -117,9 +145,7 @@ export function followGroundWindowBox(): () => void {
     )
       update()
   })
-  const stopScene = useScene.subscribe((state, previous) => {
-    if (state.nodes !== previous.nodes) update()
-  })
+  const stopScene = followGroundInputs(update)
   return () => {
     stopViewer()
     stopScene()

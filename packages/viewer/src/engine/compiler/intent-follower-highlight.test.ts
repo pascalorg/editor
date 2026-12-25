@@ -3,7 +3,7 @@ import {
   BuildingNode,
   ColumnNode,
   ElementNode,
-  isElementNode,
+  isGeneralElement,
   LevelNode,
   StructuralGridNode,
 } from '@pascal-app/core'
@@ -107,12 +107,12 @@ function setupAxisDragScene() {
 
   let builds = 0
   const documentCompiler = new DocumentCompiler(compiler, doc, {
-    owns: (node) => isElementNode(node) && !compiler.islandNodes.has(node.id),
+    owns: (node) => isGeneralElement(node) && !compiler.islandNodes.has(node.id),
     preview: () => null,
     changed: () => {},
     build: (node) => {
       builds++
-      if (!isElementNode(node)) throw new Error('expected element')
+      if (!isGeneralElement(node)) throw new Error('expected element')
       return {
         dependencies: [],
         primitives: [

@@ -7,14 +7,12 @@ import { applyPatchWithDependencies } from '../runtime/apply'
 import { SlabNode, WallNode } from '../schema'
 import { isElementNode } from '../schema/element-classes'
 import { BuildingNode } from '../schema/nodes/building'
+import { ColumnConstruction } from '../schema/nodes/column'
 import type { ElementLike } from '../schema/nodes/element'
-import {
-  ClassElementNode,
-  ElementNode,
-  ElementTypeNode,
-  PlacementTable,
-} from '../schema/nodes/element'
+import { ClassElementNode, ElementTypeNode, PlacementTable } from '../schema/nodes/element'
 import { LevelNode } from '../schema/nodes/level'
+import { SlabConstruction } from '../schema/nodes/slab'
+import { WindowConstruction } from '../schema/nodes/window'
 import { AnyNode } from '../schema/types'
 import { getLevelElevations } from '../services/storey'
 import { createSceneEnvironment } from '../store/scene-environment'
@@ -66,8 +64,13 @@ function fixture() {
   const contained = { parentId: level.id, containedIn: level.id, rotation: yaw }
   const hostInput = { id: hostId, type: 'assembly', typeId: type.id, position: [2, 0, 0] }
   const host = ClassElementNode.parse({ ...contained, ...hostInput, placements })
-  const childInput = { id: 'element_child', bimClass: 'window', hostedBy, position: [1, 2, 0.5] }
-  const child = ElementNode.parse({ ...contained, ...childInput, parentId: host.id })
+  const childInput = { id: 'element_child', type: 'window', hostedBy, position: [1, 2, 0.5] }
+  const child = WindowConstruction.parse({
+    ...contained,
+    ...childInput,
+    type: 'window',
+    parentId: host.id,
+  })
   doc.transact(local, (tx) =>
     tx.createNodes([building, level, partType, type, host, child].map((node) => ({ node }))),
   )
@@ -143,6 +146,7 @@ describe('element schemas', () => {
       node.shape = node.shapeSource
       delete node.shapeSource
     }
+    saved.familyVersions = { ...saved.familyVersions, element: 2, 'element-type': 2 }
     const legacyJson = JSON.stringify(saved)
     const loaded = new SceneDocument(normalizeScene(saved).scene)
     expect(loaded.snapshot().nodes).toEqual(current.nodes)
@@ -181,8 +185,13 @@ describe('transaction boundary', () => {
     rejects(doc, (tx) => tx.reparentNode(child.id, level.id))
     rejects(doc, (tx) => tx.updateNode(host.id, { containedIn: building.id, parentId: level.id }))
     const inside = (id: string) =>
-      ElementNode.parse({ bimClass: 'column', containedIn: id, parentId: id })
-    const root = ElementNode.parse({ bimClass: 'column', containedIn: null })
+      ColumnConstruction.parse({
+        id: `element_${id}`,
+        type: 'column',
+        containedIn: id,
+        parentId: id,
+      })
+    const root = ColumnConstruction.parse({ type: 'column', containedIn: null })
     doc.transact(local, (tx) => tx.createNodes([{ node: root }, { node: inside(building.id) }]))
     expect(doc.byLevel(null).map((n) => n.id)).toContain(root.id)
     expect(validateBuildJson(doc.snapshot()).ok).toBe(true)
@@ -209,7 +218,7 @@ describe('transaction boundary', () => {
     rejects(doc, (tx) => tx.updateNode(host.id, emptyRows))
     const cyclicParts = { parts: [{ ...type.parts![0]!, typeId: type.id }] }
     for (const id of [type.id, partType.id]) rejects(doc, (tx) => tx.updateNode(id, cyclicParts))
-    const sibling = ElementNode.parse({ ...child, id: 'element_sibling' })
+    const sibling = WindowConstruction.parse({ ...child, id: 'element_sibling' })
     doc.transact(local, (tx) => tx.createNode(sibling))
     for (const link of [
       (id: string) => ({ partOf: { assemblyId: id, partId: 'p' } }),
@@ -220,8 +229,8 @@ describe('transaction boundary', () => {
         tx.updateNode(sibling.id, link(child.id))
       })
     // A support/assembly outside the parent chain still guards its delete and re-containment.
-    const support = ElementNode.parse({
-      bimClass: 'slab',
+    const support = SlabConstruction.parse({
+      type: 'slab',
       containedIn: level.id,
       parentId: level.id,
     })
@@ -343,7 +352,7 @@ describe('effective rigid transforms', () => {
     const slab = SlabNode.parse({ parentId: level.id, polygon: square, plateRole: 'base' })
     slab.foundation = foundation as typeof slab.foundation
     const inUpper = { parentId: upper.id, containedIn: upper.id }
-    const element = ElementNode.parse({ ...inUpper, bimClass: 'slab' })
+    const element = SlabConstruction.parse({ ...inUpper, type: 'slab' })
     doc.transact(local, (tx) => tx.createNodes([upper, slab, element].map((node) => ({ node }))))
     const y = () => resolveElementTransform(doc, { nodeId: element.id })[13]!
     const expected = getLevelElevations(doc.snapshot().nodes).get(upper.id)!.baseY

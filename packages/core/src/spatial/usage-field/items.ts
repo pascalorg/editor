@@ -2,6 +2,7 @@ import { itemLevelPose } from '../../agent-operations/item-space'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { wallSupportForNodes } from '../../lib/opening-floor-datum'
 import type { AnyNode, GeometryShape, ItemNode, WallNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { getScaledDimensions } from '../../schema/nodes/item'
 import { getLevelElevations } from '../../services/storey'
 import {
@@ -232,7 +233,7 @@ export function itemShapesOf(
     const parent = item.parentId ? nodes[item.parentId] : undefined
     const local = localShape(item)
     let place: Placement
-    if (parent?.type === 'wall') {
+    if (isNativeWall(parent)) {
       if (item.asset.attachTo !== 'wall' && item.asset.attachTo !== 'wall-side')
         return { unshaped: 'item on a wall that is not wall-mounted' }
       const wall = parent

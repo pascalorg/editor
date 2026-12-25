@@ -11,6 +11,7 @@ import type {
   WindowNode,
   ZoneNode,
 } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import { coveredStoreyId } from '../services/roof-level'
 import {
@@ -56,10 +57,11 @@ function copiedOpening(
   opening: DoorNode | WindowNode,
 ) {
   const wall = draft[opening.parentId!]
-  if (wall?.type !== 'wall') return undefined
+  if (!hasNativeTrait(wall, 'joins')) return undefined
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   return Object.values(nodes).find((node) => {
     if (
+      !hasNativeTrait(node, 'wallCut') ||
       node.type !== opening.type ||
       node.width !== opening.width ||
       node.height !== opening.height ||
@@ -68,7 +70,7 @@ function copiedOpening(
       return false
     const host = nodes[node.parentId!]
     return (
-      host?.type === 'wall' &&
+      hasNativeTrait(host, 'joins') &&
       same(host.start, wall.start) &&
       same(host.end, wall.end) &&
       same(host.curveOffset, wall.curveOffset)
@@ -83,7 +85,7 @@ function normalizeBasePlateIntent(
   return updates.map((update) => {
     const plate = nodes[update.id]
     const patch = update.data as Partial<SlabNode>
-    if (plate?.type !== 'slab' || plate.plateRole !== 'base') return update
+    if (!hasNativeTrait(plate, 'polygon') || plate.plateRole !== 'base') return update
     // A reference rebase can need an explicit current top even when that top
     // equals the old resting height; normalizing it away would move the floor.
     if (Object.hasOwn(patch, 'referenceFloorElevation')) return update
@@ -153,7 +155,7 @@ function normalizeBasePlateIntent(
 function basePlateMove(nodes: Readonly<Record<string, AnyNode>>, { id, data }: Update) {
   const plate = nodes[id]
   if (
-    plate?.type !== 'slab' ||
+    !hasNativeTrait(plate, 'polygon') ||
     plate.plateRole !== 'base' ||
     (!Object.hasOwn(data, 'floorHeight') && !Object.hasOwn(data, 'elevation'))
   )
@@ -179,22 +181,27 @@ function floorConstructionPlan(
   const intent = normalizeBasePlateIntent(nodes, updates)
   let supports = nodes
   if (intent.some((update) => basePlateMove(nodes, update)?.delta)) {
-    supports = applySceneChanges(nodes, {
-      update: intent.map((update) => {
-        const move = basePlateMove(nodes, update)
-        if (!move) return update
-        return {
-          id: update.id,
-          data: {
-            ...update.data,
-            floorHeight: move.plate.floorHeight,
-            elevation: move.plate.elevation,
-          },
-        }
-      }),
-      create: created.map((node) => ({ node })),
-      delete: [...deleted],
-    })
+    // Unsettled: a check runs before the write clears what still points at a deleted node.
+    supports = applySceneChanges(
+      nodes,
+      {
+        update: intent.map((update) => {
+          const move = basePlateMove(nodes, update)
+          if (!move) return update
+          return {
+            id: update.id,
+            data: {
+              ...update.data,
+              floorHeight: move.plate.floorHeight,
+              elevation: move.plate.elevation,
+            },
+          }
+        }),
+        create: created.map((node) => ({ node })),
+        delete: [...deleted],
+      },
+      'roof-preview',
+    )
   }
   const stack = footprintStackChanges(supports, intent)
   const constructionUpdates = [...intent, ...stack.updates]
@@ -229,7 +236,7 @@ function movedRoofAndCeilingPlans(
   const shift = (id: string) => (next.get(id)?.baseY ?? 0) - (before.get(id)?.baseY ?? 0)
   const plates = new Map<string, SlabNode[]>()
   for (const plate of queryNodes<SlabNode>(after, { type: 'slab' })) {
-    if (plate.plateRole !== 'base' || !plate.parentId) continue
+    if (!hasNativeTrait(plate, 'polygon') || plate.plateRole !== 'base' || !plate.parentId) continue
     const group = plates.get(plate.parentId) ?? []
     group.push(plate)
     plates.set(plate.parentId, group)
@@ -241,6 +248,7 @@ function movedRoofAndCeilingPlans(
   ].sort(byId)) {
     if (!node.parentId) continue
     const isRoof = node.type === 'roof'
+    if (isRoof && !hasNativeTrait(node, 'canopy')) continue
     if (isRoof ? node.support && node.support.kind !== 'level' : node.height === undefined) continue
     const owner = isRoof ? coveredStoreyId(after, node) : node.parentId
     if (!owner) continue
@@ -348,7 +356,7 @@ export function floorIntentConflicts(
   if (sharedPlans.conflicts.length) return sharedPlans.conflicts
   const groundOnly: RoomFloorConflict[] = updates.flatMap(({ id, data }) => {
     const plate = nodes[id]
-    if (plate?.type !== 'slab' || plate.plateRole !== 'base') return []
+    if (!hasNativeTrait(plate, 'polygon') || plate.plateRole !== 'base') return []
     const patch = data as Partial<SlabNode>
     if (floorPlateAtGroundContact(nodes, plate)) return []
     if (patch.foundation?.type === 'solid')
@@ -373,7 +381,7 @@ export function floorIntentConflicts(
     if (!node) return update
     const plate = { ...node, ...data } as AnyNode
     if (
-      plate.type === 'slab' &&
+      hasNativeTrait(plate, 'polygon') &&
       plate.plateRole === 'base' &&
       Object.hasOwn(data, 'floorHeight') &&
       !Object.hasOwn(data, 'elevation')
@@ -388,12 +396,17 @@ export function floorIntentConflicts(
   for (const node of created) overlay.set(node.id, node)
   for (const id of deleted) overlay.set(id, undefined)
   let whole: Record<string, AnyNode> | undefined
+  // Unsettled, as above.
   const draft = () =>
-    (whole ??= applySceneChanges(nodes, {
-      update: normalized,
-      create: created.map((node) => ({ node })),
-      delete: [...deleted],
-    }))
+    (whole ??= applySceneChanges(
+      nodes,
+      {
+        update: normalized,
+        create: created.map((node) => ({ node })),
+        delete: [...deleted],
+      },
+      'roof-preview',
+    ))
   const sharedConflicts: RoomFloorConflict[] = []
   for (const { node, plateIds, deltas } of sharedPlans.roofs.values()) {
     if (Math.max(...deltas) - Math.min(...deltas) > 1e-6) {
@@ -420,13 +433,13 @@ export function floorIntentConflicts(
   if (sharedConflicts.length) return sharedConflicts
   // Only slabs displace a level's construction.
   const changedDisplacements = [...overlay].some(
-    ([id, node]) => node?.type === 'slab' || nodes[id]?.type === 'slab',
+    ([id, node]) => hasNativeTrait(node, 'polygon') || hasNativeTrait(nodes[id], 'polygon'),
   )
     ? changedLevelConstructionDisplacements(nodes, draft())
     : new Set<string>()
   const baseHeightChanges = updates.filter(
     ({ id, data }) =>
-      nodes[id]?.type === 'slab' &&
+      hasNativeTrait(nodes[id], 'polygon') &&
       nodes[id].plateRole === 'base' &&
       (Object.hasOwn(data, 'floorHeight') || Object.hasOwn(data, 'elevation')),
   )
@@ -463,7 +476,7 @@ export function floorIntentConflicts(
   }
   const verticalBases = updates.flatMap(({ id, data }) => {
     const plate = nodes[id]
-    return plate?.type === 'slab' &&
+    return hasNativeTrait(plate, 'polygon') &&
       plate.plateRole === 'base' &&
       ['floorHeight', 'thickness', 'polygon', 'holes'].some((key) => Object.hasOwn(data, key))
       ? [{ plate, data: data as Partial<SlabNode> }]
@@ -486,7 +499,7 @@ export function floorIntentConflicts(
     verticalBases.length > 0 &&
     updates.every(({ id, data }) => {
       const node = nodes[id]
-      if (node?.type === 'slab' && node.plateRole === 'base')
+      if (hasNativeTrait(node, 'polygon') && node.plateRole === 'base')
         return Object.keys(data).every((key) =>
           [
             'floorHeight',
@@ -513,7 +526,7 @@ export function floorIntentConflicts(
           typeof (data as Partial<CeilingNode>).height === 'number' &&
           matchesBaseDelta((data as Partial<CeilingNode>).height! - (node.height ?? 0))
         )
-      if (node?.type === 'roof') {
+      if (hasNativeTrait(node, 'canopy')) {
         const position = (data as Partial<RoofNode>).position
         return (
           Object.keys(data).every((key) => key === 'position') &&
@@ -582,7 +595,7 @@ export function floorIntentConflicts(
     updates.some(({ id, data }) => {
       const plate = nodes[id] ?? at(id)
       return (
-        plate?.type === 'slab' &&
+        hasNativeTrait(plate, 'polygon') &&
         plate.plateRole === 'base' &&
         ['thickness', 'floorHeight', 'polygon', 'holes'].some((field) => Object.hasOwn(data, field))
       )
@@ -593,7 +606,7 @@ export function floorIntentConflicts(
       for (const { id, data } of updates) {
         const plate = graph[id]
         if (
-          plate?.type !== 'slab' ||
+          !hasNativeTrait(plate, 'polygon') ||
           plate.plateRole !== 'base' ||
           !['thickness', 'floorHeight', 'polygon', 'holes'].some((field) =>
             Object.hasOwn(data, field),
@@ -662,10 +675,10 @@ export function floorIntentConflicts(
     )
   })
   for (const node of Object.values(drafted)) {
-    if (node.type !== 'door' && node.type !== 'window') continue
+    if (!hasNativeTrait(node, 'wallCut')) continue
     const wall = drafted[node.parentId!]
     if (
-      wall?.type !== 'wall' ||
+      !hasNativeTrait(wall, 'joins') ||
       !levels.has(wall.parentId!) ||
       (baseOnly &&
         !verticalBases.some(({ plate }) => footprintSupportsNode(plate, wall, drafted))) ||
@@ -674,7 +687,7 @@ export function floorIntentConflicts(
       continue
     const excess = (graph: Readonly<Record<string, AnyNode>>, opening: typeof node) => {
       const host = graph[opening.parentId!]
-      if (host?.type !== 'wall') return -Infinity
+      if (!hasNativeTrait(host, 'joins')) return -Infinity
       return (
         getOpeningFloorTarget(host, opening, graph) +
         opening.position[1] +
@@ -691,8 +704,7 @@ export function floorIntentConflicts(
     }
     const after = excess(drafted, node)
     const previous = nodes[node.id] ?? copiedOpening(nodes, drafted, node)
-    const before =
-      previous?.type === 'door' || previous?.type === 'window' ? excess(nodes, previous) : -Infinity
+    const before = hasNativeTrait(previous, 'wallCut') ? excess(nodes, previous) : -Infinity
     if (
       after > 1e-6 &&
       after > before + 1e-6 &&
@@ -708,7 +720,7 @@ export function floorIntentConflicts(
   }
   for (const node of Object.values(drafted)) {
     if (
-      node.type !== 'wall' ||
+      !hasNativeTrait(node, 'joins') ||
       node.height === undefined ||
       !levels.has(node.parentId!) ||
       !loweringPlates.some(({ plate }) => footprintSupportsNode(plate, node, drafted))
@@ -725,7 +737,7 @@ export function floorIntentConflicts(
     }
     const after = excess(drafted, node)
     const previous = nodes[node.id]
-    const before = previous?.type === 'wall' ? excess(nodes, previous) : -Infinity
+    const before = hasNativeTrait(previous, 'joins') ? excess(nodes, previous) : -Infinity
     if (after > 1e-6 && after > before + 1e-6)
       conflicts.push({
         code: 'floor-wall-fit',

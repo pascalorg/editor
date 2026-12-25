@@ -1,9 +1,15 @@
 import type { z } from 'zod'
+import { copyRecord, finishSteps } from '../ingress/steps'
+import { constructionBranch, type NodeSchema } from '../schema/construction'
+import { LegacyBeamNode } from '../schema/nodes/beam'
+import { LegacyColumnNode } from '../schema/nodes/column'
+import { LegacySlabNode } from '../schema/nodes/slab'
 import { AnyNode, nodeKindsOf } from '../schema/types'
 
 type DefaultField = { key: string; schema: z.ZodType }
 
-let defaultsByKind: Map<string, DefaultField[]> | undefined
+const defaultsByBranch = new WeakMap<z.ZodObject, DefaultField[]>()
+let schemasByKind: Map<string, NodeSchema> | undefined
 
 /**
  * Kinds whose load migrations all live in the shared server-safe pipeline, so a
@@ -34,17 +40,41 @@ function fieldsWithDefaults(shape: Record<string, z.ZodType>): DefaultField[] {
   return fields
 }
 
-function defaultFields(kind: string): DefaultField[] | undefined {
-  defaultsByKind ??= new Map(
-    AnyNode.options.flatMap((option) => {
-      const fields = fieldsWithDefaults(option.shape as Record<string, z.ZodType>)
-      return nodeKindsOf(option).map((kind) => [kind, fields] as const)
-    }),
+const legacyMembers: ReadonlyMap<string, NodeSchema> = new Map<string, NodeSchema>([
+  ['slab', LegacySlabNode],
+  ['column', LegacyColumnNode],
+  ['beam', LegacyBeamNode],
+])
+
+function defaultFields(
+  kind: string,
+  candidate?: unknown,
+  schemas?: ReadonlyMap<string, NodeSchema>,
+): DefaultField[] | undefined {
+  schemasByKind ??= new Map(
+    AnyNode.options.flatMap((option) => nodeKindsOf(option).map((kind) => [kind, option] as const)),
   )
-  return defaultsByKind.get(kind)
+  const historical =
+    candidate &&
+    typeof candidate === 'object' &&
+    !('shapeSource' in candidate) &&
+    !('containedIn' in candidate) &&
+    !('typeId' in candidate)
+  const schema =
+    schemas?.get(kind) ??
+    (historical ? legacyMembers.get(kind) : undefined) ??
+    schemasByKind.get(kind)
+  if (!schema) return
+  const branch = constructionBranch(schema, candidate)
+  let fields = defaultsByBranch.get(branch)
+  if (!fields) {
+    fields = fieldsWithDefaults(branch.shape)
+    defaultsByBranch.set(branch, fields)
+  }
+  return fields
 }
 
-let containerDefaultsByKind: Map<string, ContainerDefault[]> | undefined
+const containerDefaultsByKind = new WeakMap<DefaultField[], ContainerDefault[]>()
 
 type ContainerDefault = { key: string; value: unknown; json: string }
 
@@ -55,18 +85,22 @@ type ContainerDefault = { key: string; value: unknown; json: string }
  * exactly its default: the reload after {@link materializeNodeDefaults} reads
  * it filled and must migrate the same.
  */
-export function containerDefaultFields(kind: string): readonly ContainerDefault[] {
-  containerDefaultsByKind ??= new Map()
-  let fields = containerDefaultsByKind.get(kind)
+export function containerDefaultFields(
+  kind: string,
+  candidate?: unknown,
+): readonly ContainerDefault[] {
+  const defaults = defaultFields(kind, candidate)
+  if (!defaults) return []
+  let fields = containerDefaultsByKind.get(defaults)
   if (!fields) {
-    fields = (defaultFields(kind) ?? []).flatMap(({ key, schema }) => {
+    fields = defaults.flatMap(({ key, schema }) => {
       const value = schema.parse(undefined)
       const container =
         Array.isArray(value) ||
         (value !== null && typeof value === 'object' && Object.keys(value).length === 0)
       return container ? [{ key, value, json: JSON.stringify(value) }] : []
     })
-    containerDefaultsByKind.set(kind, fields)
+    containerDefaultsByKind.set(defaults, fields)
   }
   return fields
 }
@@ -86,13 +120,23 @@ export function materializeNodeDefaults<T extends Record<string, unknown>>(
   nodes: T,
   kinds?: ReadonlySet<string>,
 ): { nodes: T; changed: boolean } {
+  return finishSteps(materializeNodeDefaultsSteps(nodes, kinds))
+}
+export function* materializeNodeDefaultsSteps<T extends Record<string, unknown>>(
+  nodes: T,
+  kinds?: ReadonlySet<string>,
+  schemas?: ReadonlyMap<string, NodeSchema>,
+) {
   let out: Record<string, unknown> | null = null
-  for (const [id, value] of Object.entries(nodes)) {
+  for (const id in nodes) {
+    yield
+    if (!Object.hasOwn(nodes, id)) continue
+    const value = nodes[id]!
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue
     const node = value as Record<string, unknown>
     const fields =
       typeof node.type === 'string' && (!kinds || kinds.has(node.type))
-        ? defaultFields(node.type)
+        ? defaultFields(node.type, node, schemas)
         : undefined
     if (!fields) continue
     let next: Record<string, unknown> | null = null
@@ -102,7 +146,7 @@ export function materializeNodeDefaults<T extends Record<string, unknown>>(
       next[key] = schema.parse(undefined)
     }
     if (!next) continue
-    out ??= { ...nodes }
+    out ??= yield* copyRecord(nodes)
     out[id] = next
   }
   return out ? { nodes: out as T, changed: true } : { nodes, changed: false }

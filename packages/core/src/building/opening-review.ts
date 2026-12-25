@@ -2,16 +2,14 @@ import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/support-host-id'
 import { hidesDescendants } from '../lib/node-visibility'
 import { getOpeningFloorDatum, wallSupportForNodes } from '../lib/opening-floor-datum'
 import { resolveSelectionProxyId } from '../lib/selection-proxy'
-import { queryNodes } from '../runtime/node-queries'
+import { queryWalls } from '../runtime/node-queries'
+import type { AnyNode, AnyNodeId, DoorNode, WallNode, WindowNode } from '../schema'
 import {
-  type AnyNode,
-  type AnyNodeId,
-  DoorNode,
-  LevelNode,
-  SlabNode,
-  WallNode,
-  WindowNode,
-} from '../schema'
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
 import { isMoveLocked } from '../services/movement'
 import { getWallCurveLength, isCurvedWall } from '../systems/wall/wall-curve'
 import { clampWindowToWall, findWallChildOverlap, wallOpeningCeilingOver } from './wall-openings'
@@ -73,26 +71,17 @@ export type OpeningReview = {
 
 const EPSILON = 1e-9
 
-// The agent runtime can load schema-only scenes without registering editor components.
-// Narrow already parsed nodes by the canonical schema, without reparsing or applying defaults.
-function matches<K extends AnyNode['type']>(
-  node: AnyNode | undefined,
-  schema: { shape: { type: { unwrap(): { value: K } } } },
-): node is Extract<AnyNode, { type: K }> {
-  return node?.type === schema.shape.type.unwrap().value
-}
-
 export function isOpening(node: AnyNode | undefined): node is Opening {
-  return matches(node, WindowNode) || matches(node, DoorNode)
+  return isNativeWindow(node) || isNativeDoor(node)
 }
 
 function wallHost(node: Opening, nodes: Nodes) {
   const wall = nodes[node.parentId ?? '']
   if (
-    !matches(wall, WallNode) ||
+    !isNativeWall(wall) ||
     (node.wallId !== undefined && node.wallId !== wall.id) ||
     node.roofSegmentId ||
-    (matches(node, WindowNode) && node.dormerId)
+    (isNativeWindow(node) && node.dormerId)
   )
     return null
   return wall
@@ -101,7 +90,7 @@ function wallHost(node: Opening, nodes: Nodes) {
 /** An inconsistent parent or two different walls claiming one child has no direct host. */
 export function directOpeningHosts(nodes: Nodes) {
   const owners = new Map<string, WallNode | null>()
-  for (const wall of queryNodes<WallNode>(nodes, { type: 'wall' })) {
+  for (const wall of queryWalls(nodes)) {
     if (!Array.isArray(wall.children)) continue
     for (const id of wall.children) {
       const opening = nodes[id]
@@ -160,7 +149,7 @@ function propose(nodes: Nodes, edit: OpeningEdit, wall: WallNode | null | undefi
   if (
     !wall ||
     resolveSelectionProxyId(before, nodes) !== id ||
-    !matches(level, LevelNode) ||
+    level?.type !== 'level' ||
     !wall.start ||
     !wall.end ||
     isCurvedWall(wall) ||
@@ -168,12 +157,12 @@ function propose(nodes: Nodes, edit: OpeningEdit, wall: WallNode | null | undefi
     (wall.top && (wall.top.value === undefined || !nodes[wall.top.target])) ||
     (wall.supportSlabId &&
       wall.supportSlabId !== GROUND_SUPPORT_ID &&
-      !matches(nodes[wall.supportSlabId], SlabNode)) ||
+      !isNativeSlab(nodes[wall.supportSlabId])) ||
     before.source ||
     (before.openingShape && before.openingShape !== 'rectangle') ||
     before.metadata?.curvedWindowMaster ||
-    (matches(before, WindowNode) && before.corner) ||
-    (matches(before, DoorNode) &&
+    (isNativeWindow(before) && before.corner) ||
+    (isNativeDoor(before) &&
       (edit.sill !== undefined ||
         before.sidelightLeft ||
         before.sidelightRight ||
@@ -202,12 +191,7 @@ function propose(nodes: Nodes, edit: OpeningEdit, wall: WallNode | null | undefi
   const [x, y, z] = before.position
   const center = y + (height - before.height) / 2 + (targetSill - sill)
   const after: Opening = { ...before, width, height, position: [x, center, z] }
-  if (
-    !limits.sill &&
-    matches(before, DoorNode) &&
-    matches(after, DoorNode) &&
-    height !== before.height
-  ) {
+  if (!limits.sill && isNativeDoor(before) && isNativeDoor(after) && height !== before.height) {
     after.handleHeight = limits.scaleHandleHeight(before.handleHeight, before.height, height)
     if (!Number.isFinite(after.handleHeight)) return blocked('invalid')
   }
@@ -301,7 +285,7 @@ export function prepareOpeningEdits(nodes: Nodes, edits: readonly OpeningEdit[])
           width,
           height,
           position,
-          ...(matches(after, DoorNode) && row.before?.height !== height
+          ...(isNativeDoor(after) && row.before?.height !== height
             ? { handleHeight: after.handleHeight }
             : {}),
         },
