@@ -2,6 +2,7 @@ import {
   type AnyNode,
   isElementNode,
   levelPlaneWorldY,
+  servesAsRoofLevel,
   verticalLevelIndexes,
 } from '@pascal-app/core'
 import { clipPlainGeometryToBand, type PlainGeometryResult } from '@pascal-app/core/geometry'
@@ -24,7 +25,13 @@ export function compiledLevelSlices(
 ): LevelSlice[] {
   const member = verticalLevelIndexes(nodes).members.get(node.id)
   if (!member?.crossed.length) return []
-  const levels = [member.baseLevel, ...member.crossed]
+  // What rises past the last storey stays with it: the roof put away does not cut a gable.
+  const crossed = member.crossed.filter((id) => {
+    const level = nodes[id]
+    return level?.type !== 'level' || !servesAsRoofLevel(nodes, level)
+  })
+  if (!crossed.length) return []
+  const levels = [member.baseLevel, ...crossed]
   const selected = state.selection.levelId ? nodes[state.selection.levelId] : undefined
   const assembled =
     state.levelMode !== 'exploded' &&
