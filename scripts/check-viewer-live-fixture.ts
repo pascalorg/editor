@@ -267,7 +267,7 @@ try {
                 { timeout: 120_000 },
               )
               const { distance } = (await walked.jsonValue()) as { distance: number }
-              if (distance <= 0.3)
+              if (!(distance > 0.3))
                 throw new Error(`Holding W for 45 frames moved the walker only ${distance} m`)
             } finally {
               await page.keyboard.up('w')

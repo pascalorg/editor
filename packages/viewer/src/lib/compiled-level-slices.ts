@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   isElementNode,
+  isNativeWall,
   levelPlaneWorldY,
   servesAsRoofLevel,
   verticalLevelIndexes,
@@ -17,6 +18,12 @@ export type SlicePresentation = Pick<
 >
 export type LevelSlice = { levelId: string; band: readonly [number, number] }
 
+/** Whether a level is the roof its storeys' walls rise into, which cuts none of them. */
+export function isRoofOverWalls(nodes: Record<string, AnyNode>, levelId: string): boolean {
+  const level = nodes[levelId]
+  return level?.type === 'level' && servesAsRoofLevel(nodes, level)
+}
+
 /** Bands use assembled world Y; presentation deltas belong to the compiler's storey groups. */
 export function compiledLevelSlices(
   node: AnyNode,
@@ -25,11 +32,10 @@ export function compiledLevelSlices(
 ): LevelSlice[] {
   const member = verticalLevelIndexes(nodes).members.get(node.id)
   if (!member?.crossed.length) return []
-  // What rises past the last storey stays with it: the roof put away does not cut a gable.
-  const crossed = member.crossed.filter((id) => {
-    const level = nodes[id]
-    return level?.type !== 'level' || !servesAsRoofLevel(nodes, level)
-  })
+  // A gable is the wall's own top: it stays with its storey while the roof is put away.
+  const crossed = isNativeWall(node)
+    ? member.crossed.filter((id) => !isRoofOverWalls(nodes, id))
+    : member.crossed
   if (!crossed.length) return []
   const levels = [member.baseLevel, ...crossed]
   const selected = state.selection.levelId ? nodes[state.selection.levelId] : undefined

@@ -41,6 +41,7 @@ import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
 import {
   compiledLevelSlices,
   hostedSliceStorey,
+  isRoofOverWalls,
   sliceCompiledPrimitives,
 } from '../../lib/compiled-level-slices'
 import { provideCompilerCensus } from '../../lib/compiler-census'
@@ -229,6 +230,9 @@ export function CompilerBridge({
       )
       return 'pending'
     })
+    // For each level a compiled wall rises into, whether it was the roof: what that level or
+    // another one holds can change the answer without touching the wall.
+    const roofLevels = new Map<string, boolean>()
     const wallRevisions = new WeakMap<object, object>()
     const jointRevision = (nodes: ReturnType<typeof liveFrameNodes>) => {
       const stored = document.retainedView().nodes
@@ -265,6 +269,7 @@ export function CompilerBridge({
         neighbours.clear()
         roomInputs.clear()
         jointChanges.clear()
+        roofLevels.clear()
         cutterModels.clear()
         assets.clear()
         support.reset()
@@ -362,11 +367,11 @@ export function CompilerBridge({
           opening?.parentId && ctx.parent?.type !== 'level'
             ? documentMatrix(opening.parentId as AnyNodeId, true, false, false, support)
             : undefined
-        const slices = compiledLevelSlices(
-          node,
-          document.retainedView().nodes,
-          useViewer.getState(),
-        )
+        const storedNodes = document.retainedView().nodes
+        const slices = compiledLevelSlices(node, storedNodes, useViewer.getState())
+        if (isNativeWall(node))
+          for (const id of verticalLevelIndexes(storedNodes).members.get(node.id)?.crossed ?? [])
+            roofLevels.set(id, isRoofOverWalls(storedNodes, id))
         const nativeBands =
           definition.supportsBand &&
           slices.length > 0 &&
@@ -952,6 +957,20 @@ export function CompilerBridge({
       if (asset && canCompileNode(node, engine)) return assetTemplateKey(node, asset, context(node))
       return undefined
     }
+    /** A level's role is read from the levels, and from which of their roofs and items are roofs. */
+    const recutUnderRoof = (changedIds: ReadonlySet<AnyNodeId>) => {
+      if (!roofLevels.size) return
+      const nodes = document.retainedView().nodes
+      const types = ['level', 'roof', 'item']
+      if (![...changedIds].some((id) => types.includes(nodes[id]?.type ?? 'level'))) return
+      for (const [levelId, was] of roofLevels) {
+        const is = isRoofOverWalls(nodes, levelId)
+        if (is === was) continue
+        roofLevels.set(levelId, is)
+        for (const id of verticalLevelIndexes(nodes).crossedLevels.get(levelId) ?? [])
+          if (isNativeWall(nodes[id])) engine.documentCompiler?.invalidateNode(id as AnyNodeId)
+      }
+    }
     const eligibility = document.subscribe((commit) => {
       if (commit.patch.materialChanges.length) assets.cancelPending()
       if (commit.base.epoch === commit.revision.epoch) {
@@ -967,6 +986,7 @@ export function CompilerBridge({
       if (commit.base.epoch === commit.revision.epoch) {
         for (const id of support.update(commit.changedIds))
           engine.documentCompiler?.invalidateNode(id)
+        recutUnderRoof(commit.changedIds)
       }
     })
     return () => {

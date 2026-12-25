@@ -1,14 +1,18 @@
 import { expect, spyOn, test } from 'bun:test'
 import {
+  type AnyNode,
+  BuildingNode,
   DoorNode,
   initializeWallLayout,
   LevelNode,
+  RoofNode,
   registerNode,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
   WallNode,
   WindowNode,
+  ZoneNode,
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { Raycaster, Vector3 } from 'three'
@@ -222,6 +226,93 @@ test('exploded bands keep the base identity and assign a straddling door by cent
     await view.unmount()
     await engine.dispose()
     doc.dispose()
+    systemViewer.setState({
+      levelMode: original.levelMode,
+      hideLevelsAboveSelection: original.hideLevelsAboveSelection,
+      wallMode: original.wallMode,
+    })
+  }
+})
+
+test('a wall is cut at the level over it once that level stops being the roof, and only then', async () => {
+  registerNode(wallRenderDefinition)
+  const level = (n: number, children: string[]) =>
+    LevelNode.parse({ id: `level_${n}`, parentId: 'building_role', level: n, height: 3, children })
+  const wall = WallNode.parse({
+    id: 'wall_role',
+    parentId: 'level_0',
+    start: [0, 0],
+    end: [4, 0],
+    height: 5,
+  })
+  initializeWallLayout([wall])
+  const nodes: AnyNode[] = [
+    BuildingNode.parse({ id: 'building_role', children: ['level_0', 'level_1'] }),
+    level(0, [wall.id]),
+    level(1, ['roof_role']),
+    wall,
+    RoofNode.parse({ id: 'roof_role', parentId: 'level_1' }),
+  ]
+  const original = systemViewer.getState()
+  systemViewer.setState({ levelMode: 'exploded', hideLevelsAboveSelection: false, wallMode: 'up' })
+  useScene.setState({
+    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+    rootNodeIds: ['building_role' as AnyNode['id']],
+  })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const view = await create(
+    <ViewerIsland engine={engine} drivesFrames={false} paused>
+      <CompiledNodeChildren ids={[wall.id]} />
+    </ViewerIsland>,
+  )
+  const settle = () =>
+    act(async () => {
+      await engine.documentCompiler!.settle(() => Promise.resolve())
+    })
+  const storeys = () =>
+    [...engine.compiler.identity.nodes.get(wall.id)!].map(
+      (key) => engine.compiler.identity.slots.get(key)!.primitive.storeyId,
+    )
+  const room = (id: string) =>
+    ZoneNode.parse({
+      id,
+      parentId: 'level_1',
+      name: id,
+      polygon: [
+        [0, 0],
+        [2, 0],
+        [2, 2],
+      ],
+    })
+  try {
+    await settle()
+    expect(new Set(storeys())).toEqual(new Set(['level_0']))
+    const built = spyOn(wallRenderDefinition.compiledGeometry!, 'dependencies')
+    const { createNode, deleteNode, updateNode } = useScene.getState()
+    // Nothing a storey holds: the level is still the roof.
+    createNode(RoofNode.parse({ id: 'roof_second', parentId: 'level_1' }), 'level_1')
+    await settle()
+    expect(built).not.toHaveBeenCalled()
+
+    createNode(room('zone_first'), 'level_1')
+    await settle()
+    expect(new Set(storeys())).toEqual(new Set(['level_0', 'level_1']))
+
+    built.mockClear()
+    createNode(room('zone_second'), 'level_1')
+    updateNode('zone_first', { name: 'Attic' })
+    updateNode('level_1', { name: 'Attic' })
+    await settle()
+    expect(built).not.toHaveBeenCalled()
+
+    deleteNode('zone_first')
+    deleteNode('zone_second')
+    await settle()
+    expect(new Set(storeys())).toEqual(new Set(['level_0']))
+    built.mockRestore()
+  } finally {
+    await view.unmount()
+    await engine.dispose()
     systemViewer.setState({
       levelMode: original.levelMode,
       hideLevelsAboveSelection: original.hideLevelsAboveSelection,
