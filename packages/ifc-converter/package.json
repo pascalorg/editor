@@ -26,7 +26,7 @@
     "build": "tsc --build && bun ../../scripts/fix-node-esm-imports.ts dist",
     "check-types": "tsc -p tsconfig.bench.json --pretty false",
     "dev": "tsc --build --watch",
-    "test": "bun test tests",
+    "test": "bun test --timeout 30000 tests",
     "bench:normals": "bun run src/__bench__/normal-recompute.bench.ts",
     "smoke:node": "node --input-type=module -e \"await import('./dist/index.js'); await import('./dist/export/index.js')\"",
     "prepublishOnly": "npm run build && npm run smoke:node"

@@ -28,8 +28,12 @@ export function orderedLevels(nodes: Record<string, AnyNode>) {
     })
 }
 
+// Math.atan2 and its kin differ in the last bit between platforms: compare to the nanometre.
+const rounded = (_key: string, value: unknown) =>
+  typeof value === 'number' ? Math.round(value * 1e9) / 1e9 : value
+
 export function digest(value: unknown) {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  return createHash('sha256').update(JSON.stringify(value, rounded)).digest('hex')
 }
 
 export function collect(walls: WallNode[]) {
