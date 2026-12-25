@@ -10,6 +10,7 @@ import {
   emitter,
   GutterNode,
   nodeRegistry,
+  onRegistryChange,
   PipeSegmentNode,
   RoofSegmentNode,
   SlabNode,
@@ -87,7 +88,21 @@ function unmoved<T>(make: (nodes: Nodes) => T, more?: Added) {
   expect(make(open(more))).toEqual(alone)
   return alone
 }
-const plugins = () => discoverPlugins()
+/** The shipped plugins, once the app's own start has registered them: it does so after finding them. */
+async function plugins() {
+  const shipped = await discoverPlugins()
+  const kinds = shipped.flatMap((plugin) => (plugin.nodes ?? []) as { kind: string }[])
+  await new Promise<void>((resolve) => {
+    const check = () => {
+      if (!kinds.every(({ kind }) => nodeRegistry.has(kind))) return
+      stop()
+      resolve()
+    }
+    const stop = onRegistryChange(check)
+    check()
+  })
+  return shipped
+}
 
 afterEach(() => useScene.getState().unloadScene?.())
 
