@@ -1,7 +1,7 @@
 import { createWriteStream } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import type { Socket } from 'node:net'
+import { isIP, type Socket } from 'node:net'
 import tls from 'node:tls'
 import { CliError } from './errors.js'
 import { version } from './version.js'
@@ -245,18 +245,19 @@ async function openProxyTunnel(proxy: URL, target: URL, timeoutMs: number): Prom
 
 class TunnelAgent extends https.Agent {
   private readonly tunnel: Socket
-  private readonly servername: string
+  private readonly targetHost: string
 
-  constructor(tunnel: Socket, servername: string) {
+  constructor(tunnel: Socket, targetHost: string) {
     super({ keepAlive: false, maxSockets: 1 })
     this.tunnel = tunnel
-    this.servername = servername
+    this.targetHost = targetHost
   }
 
   override createConnection(): tls.TLSSocket {
     return tls.connect({
       socket: this.tunnel,
-      servername: this.servername,
+      host: this.targetHost,
+      ...(isIP(this.targetHost) ? {} : { servername: this.targetHost }),
       ALPNProtocols: ['http/1.1'],
     })
   }

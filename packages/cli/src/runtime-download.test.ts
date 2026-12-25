@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { copyFile, mkdir, mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises'
+import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -315,6 +316,39 @@ describe('proxy configuration', () => {
       expect(connected).toBe(true)
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  test('tunnels HTTPS to an IPv6 host via an IPv6 proxy without an IP TLS servername', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'pascal-ipv6-proxy-'))
+    roots.push(root)
+    let connectTarget: string | undefined
+    let tlsAttempted = false
+    const proxy = http.createServer()
+    proxy.on('connect', (req, clientSocket) => {
+      connectTarget = req.url
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      clientSocket.once('data', () => {
+        tlsAttempted = true
+        clientSocket.destroy()
+      })
+    })
+    await new Promise<void>((resolve) => proxy.listen(0, '::1', resolve))
+    try {
+      const address = proxy.address()
+      if (!address || typeof address === 'string') throw new Error('expected IPv6 proxy port')
+      await expect(
+        downloadToFile('https://[::1]:8443/runtime.tar.gz', path.join(root, 'runtime.tar.gz'), {
+          environment: {
+            HTTPS_PROXY: `http://[::1]:${address.port}`,
+          },
+          timeoutMs: 2000,
+        }),
+      ).rejects.toMatchObject({ code: 'download_failed' })
+      expect(connectTarget).toBe('[::1]:8443')
+      expect(tlsAttempted).toBe(true)
+    } finally {
+      await new Promise<void>((resolve) => proxy.close(() => resolve()))
     }
   })
 })
