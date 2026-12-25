@@ -53,6 +53,8 @@ const PAGE_TASK_MS = 6
 const scratch = new Vector3()
 const local = new Matrix4()
 const rayBounds = new Box3()
+const partBounds = new Box3()
+const turned = new Matrix4()
 function copyBounds(out: Box3, part: PlainMeshPart, matrix: Matrix4) {
   const [x, y, z, x1, y1, z1] = part.bounds
   out.min.set(x, y, z)
@@ -80,7 +82,10 @@ type Page = {
   entries: Map<string, CompilerPrimitive>
   mesh: BatchedMesh | Mesh
   bounds: Box3
+  drawn?: DrawnBounds
 }
+/** Boxes in the world's axes, before the storey's own position: every part, and those that show. */
+type DrawnBounds = { all: Box3; shown: Box3 }
 
 function bounds(part: PlainMeshPart, matrix: Matrix4): Box3 {
   return new Box3(
@@ -145,6 +150,7 @@ export class RenderCompiler {
 
   private readonly storeyPages = new Map<string, Set<Page>>()
   private readonly storeyBounds = new Map<string, Box3>()
+  private readonly storeyDrawn = new Map<string, DrawnBounds & { turn: Matrix4; fresh: boolean }>()
   private readonly glassKeys = new Set<string>()
   private readonly storeyNodes = new Map<string, Set<string>>()
   private readonly nodeStoreys = new Map<string, Set<string>>()
@@ -189,6 +195,7 @@ export class RenderCompiler {
     sortedParts: 0,
     visibilityPages: 0,
     boundsPages: 0,
+    boundsParts: 0,
     ownershipChanges: 0,
   }
   /**
@@ -714,7 +721,7 @@ export class RenderCompiler {
       const pages = this.storeyPages.get(storeyId)!
       pages.delete(old)
       if (!pages.size) this.storeyPages.delete(storeyId)
-      this.storeyBounds.delete(storeyId)
+      this.staleBounds(storeyId)
       old.alternate?.removeFromParent()
       old.alternate?.dispose()
       old.mesh.removeFromParent()
@@ -756,7 +763,7 @@ export class RenderCompiler {
         this.storeyPages.set(storeyId, pages)
       }
       pages.add(page)
-      this.storeyBounds.delete(storeyId)
+      this.staleBounds(storeyId)
       this.pages.set(id, page)
       page.cell.pages.add(id)
       page.cell.group.add(page.mesh)
@@ -871,7 +878,7 @@ export class RenderCompiler {
     else this.presentation.delete(nodeId)
     for (const key of keys) {
       const slot = this.identity.slots.get(key)!
-      this.storeyBounds.delete(slot.primitive.storeyId)
+      this.staleBounds(slot.primitive.storeyId)
       this.refreshPose(slot, !local)
     }
     this.onShadowsChanged?.()
@@ -907,7 +914,7 @@ export class RenderCompiler {
         const local = part.localMatrix ? new Matrix4().fromArray(part.localMatrix) : new Matrix4()
         this.partMotions.set(key, local.clone().invert().multiply(delta).multiply(local))
       } else this.partMotions.delete(key)
-      this.storeyBounds.delete(storeyId)
+      this.staleBounds(storeyId)
       if (part.castShadow) this.onShadowsChanged?.()
       this.refreshPose(slot, !delta)
     }
@@ -936,7 +943,7 @@ export class RenderCompiler {
       for (const key of keys) {
         this.refreshSlot(key, true, true)
         const slot = this.identity.slots.get(key)!
-        this.storeyBounds.delete(slot.primitive.storeyId)
+        this.staleBounds(slot.primitive.storeyId)
         pages.add(this.pages.get(slot.pageId)!)
       }
     }
@@ -959,7 +966,7 @@ export class RenderCompiler {
   preview(key: string, matrix: Matrix4 | null): void {
     const slot = this.identity.slots.get(key)
     if (!slot) return
-    this.storeyBounds.delete(slot.primitive.storeyId)
+    this.staleBounds(slot.primitive.storeyId)
     const previous = this.previews.get(key) ?? slot.primitive.matrix
     const next = matrix ?? slot.primitive.matrix
     const material = this.overrides.get(key) ?? slot.primitive.material
@@ -1207,6 +1214,8 @@ export class RenderCompiler {
     if (!slot) return
     const { primitive: entry } = slot
     const page = this.pages.get(slot.pageId)!
+    page.drawn = undefined
+    this.staleDrawn(entry.storeyId)
     const pose = this.pose(entry)
     const material =
       this.inspectionMaterials.get(entry.nodeId) ?? this.resolveSlotMaterial(key, entry.material)
@@ -1448,6 +1457,93 @@ export class RenderCompiler {
     }
   }
 
+  private staleBounds(storeyId: string) {
+    this.storeyBounds.delete(storeyId)
+    this.staleDrawn(storeyId)
+  }
+
+  private staleDrawn(storeyId: string) {
+    const drawn = this.storeyDrawn.get(storeyId)
+    if (drawn) drawn.fresh = false
+  }
+
+  /** Union the box of one part, as `frame` puts it, with every part or with what shows of them. */
+  private expandPart(entry: CompilerPrimitive, frame: Matrix4, all?: Box3, shown?: Box3) {
+    this.stats.boundsParts++
+    copyBounds(partBounds, entry.part, local.multiplyMatrices(frame, this.pose(entry)))
+    all?.union(partBounds)
+    const node = this.nodeVisibility.get(entry.nodeId)
+    if (
+      shown &&
+      entry.part.visible !== false &&
+      !entry.pickOnly &&
+      !entry.part.metadata?.shadowOnly &&
+      node?.visible !== false &&
+      ((node?.mask ?? 1 << SCENE_LAYER) & ~(1 << SHADOW_ONLY_LAYER)) !== 0
+    )
+      shown.union(partBounds)
+  }
+
+  private storeyShows(id: string) {
+    const mask = this.storeyVisibility.get(id)?.mask ?? 1 << SCENE_LAYER
+    return !!this.storeys.get(id)?.visible && (mask & ~(1 << SHADOW_ONLY_LAYER)) !== 0
+  }
+
+  /**
+   * What is drawn on a storey, in the world. Kept until geometry, a pose or a visibility on it
+   * changes, and then only the pages that changed are read again. Moving a storey costs nothing.
+   */
+  expandStoreyBounds(id: string, target: Box3, shownOnly = false): void {
+    const pages = this.storeyPages.get(id)
+    const storey = this.storeys.get(id)
+    if (!(pages && storey) || (shownOnly && !this.storeyShows(id))) return
+    this.root.updateWorldMatrix(true, false, true)
+    storey.updateWorldMatrix(false, false, true)
+    turned.copy(storey.matrixWorld).setPosition(0, 0, 0)
+    let drawn = this.storeyDrawn.get(id)
+    if (!drawn?.turn.equals(turned)) {
+      drawn = { all: new Box3(), shown: new Box3(), turn: turned.clone(), fresh: false }
+      this.storeyDrawn.set(id, drawn)
+      for (const page of pages) page.drawn = undefined
+    }
+    if (!drawn.fresh) {
+      drawn.all.makeEmpty()
+      drawn.shown.makeEmpty()
+      for (const page of pages) {
+        if (!page.drawn) {
+          page.drawn = { all: new Box3(), shown: new Box3() }
+          for (const entry of page.entries.values())
+            this.expandPart(entry, drawn.turn, page.drawn.all, page.drawn.shown)
+        }
+        drawn.all.union(page.drawn.all)
+        drawn.shown.union(page.drawn.shown)
+      }
+      drawn.fresh = true
+    }
+    const box = shownOnly ? drawn.shown : drawn.all
+    if (!box.isEmpty())
+      target.union(
+        partBounds.copy(box).translate(scratch.setFromMatrixPosition(storey.matrixWorld)),
+      )
+  }
+
+  /** The parts of one node, in the world. */
+  expandNodeBounds(nodeId: string, target: Box3, shownOnly = false): void {
+    this.root.updateWorldMatrix(true, false, true)
+    for (const key of this.identity.nodes.get(nodeId) ?? []) {
+      const entry = this.identity.slots.get(key)!.primitive
+      if (shownOnly && !this.storeyShows(entry.storeyId)) continue
+      const storey = this.storeys.get(entry.storeyId)!
+      storey.updateWorldMatrix(false, false, true)
+      this.expandPart(
+        entry,
+        storey.matrixWorld,
+        shownOnly ? undefined : target,
+        shownOnly ? target : undefined,
+      )
+    }
+  }
+
   forEachGlassMaterial(callback: (material: Material) => void) {
     for (const key of this.glassKeys)
       callback(this.overrides.get(key) ?? this.identity.slots.get(key)!.primitive.material)
@@ -1607,6 +1703,7 @@ export class RenderCompiler {
       if (!storey.children.length) {
         storey.removeFromParent()
         this.storeys.delete(key)
+        this.storeyDrawn.delete(key)
       }
     this.dirtyCells.clear()
   }
@@ -1731,6 +1828,7 @@ export class RenderCompiler {
     this.standIns.clear()
     this.storeyPages.clear()
     this.storeyBounds.clear()
+    this.storeyDrawn.clear()
     this.glassKeys.clear()
     this.storeyNodes.clear()
     this.nodeStoreys.clear()

@@ -95,11 +95,16 @@ export class ItemGLTFLoader extends GLTFLoader {
   readonly retryDelaysMs: readonly number[]
   private resourceFailureVersion = 0
   private readonly resourceFailures = new Map<string, number>()
+  private readonly handlerFailures = new Map<string, number>()
 
   constructor(manager?: LoadingManager, retryDelaysMs = DEFAULT_RETRY_DELAYS_MS) {
     super(new LoadingManager())
     this.register(refuseDisallowedGltfUrls)
     this.register(preserveGltfUnlit)
+    // Only a handler that was made on this loader's own manager reports here, without its model.
+    this.manager.onError = (url) => {
+      this.handlerFailures.set(url, ++this.resourceFailureVersion)
+    }
     this.setMeshoptDecoder(MeshoptDecoder)
     this.hostManager = manager ?? DefaultLoadingManager
     this.retryDelaysMs = retryDelaysMs
@@ -108,7 +113,8 @@ export class ItemGLTFLoader extends GLTFLoader {
   /**
    * This loader with a manager of its own, which knows the files that one attempt asked for.
    * Everything else (decoders, plugins, three's caches) stays shared. Failures are kept together:
-   * three reports a file that two models wait for only to the first.
+   * three reports a file that two models wait for only to the first. A handler's failure counts
+   * for every load that is open at that moment.
    */
   private forAttempt() {
     const asked = new Set<string>()
@@ -123,7 +129,10 @@ export class ItemGLTFLoader extends GLTFLoader {
       return resolved
     }
     const loader: GLTFLoader = Object.create(this, { manager: { value: manager } })
-    const failures = () => [...asked].filter((url) => (this.resourceFailures.get(url) ?? 0) > since)
+    const failures = () => [
+      ...[...asked].filter((url) => (this.resourceFailures.get(url) ?? 0) > since),
+      ...[...this.handlerFailures].flatMap(([url, version]) => (version > since ? [url] : [])),
+    ]
     return { loader, failures }
   }
 

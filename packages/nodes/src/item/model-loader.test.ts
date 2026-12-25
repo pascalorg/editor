@@ -1,5 +1,12 @@
 import { afterAll, afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
-import { Cache, DefaultLoadingManager, LoadingManager, type Mesh, MeshBasicMaterial } from 'three'
+import {
+  Cache,
+  DefaultLoadingManager,
+  ImageBitmapLoader,
+  LoadingManager,
+  type Mesh,
+  MeshBasicMaterial,
+} from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   cancelItemModelLoad,
@@ -62,6 +69,34 @@ describe('classifyItemModelLoadFailure', () => {
     expect(classifyItemModelLoadFailure(new Error('Malformed glTF'))).toBe('unexpected')
   })
 })
+
+const texturedGltf = (texture: string) =>
+  JSON.stringify({
+    ...JSON.parse(validGltf),
+    images: [{ uri: texture }],
+    textures: [{ source: 0 }],
+    materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+    buffers: [
+      {
+        byteLength: 36,
+        uri: `data:application/octet-stream;base64,${Buffer.alloc(36).toString('base64')}`,
+      },
+    ],
+    bufferViews: [{ buffer: 0, byteLength: 36 }],
+    accessors: [
+      {
+        bufferView: 0,
+        componentType: 5126,
+        count: 3,
+        type: 'VEC3',
+        min: [0, 0, 0],
+        max: [0, 0, 0],
+      },
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+    nodes: [{ mesh: 0 }],
+    scenes: [{ nodes: [0] }],
+  })
 
 describe('ItemGLTFLoader', () => {
   test('preserves imported unlit lighting without changing native basic materials', async () => {
@@ -213,33 +248,6 @@ describe('ItemGLTFLoader', () => {
 
   describe('models that load at the same time', () => {
     const site = 'https://example.test/'
-    const textured = (texture: string) =>
-      JSON.stringify({
-        ...JSON.parse(validGltf),
-        images: [{ uri: texture }],
-        textures: [{ source: 0 }],
-        materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
-        buffers: [
-          {
-            byteLength: 36,
-            uri: `data:application/octet-stream;base64,${Buffer.alloc(36).toString('base64')}`,
-          },
-        ],
-        bufferViews: [{ buffer: 0, byteLength: 36 }],
-        accessors: [
-          {
-            bufferView: 0,
-            componentType: 5126,
-            count: 3,
-            type: 'VEC3',
-            min: [0, 0, 0],
-            max: [0, 0, 0],
-          },
-        ],
-        meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
-        nodes: [{ mesh: 0 }],
-        scenes: [{ nodes: [0] }],
-      })
     /** Serves `files`, 404 for the rest, and names the failures each model is told about. */
     const failuresOf = async (files: Record<string, string>, models: string[]) => {
       const scope = globalThis as Record<string, unknown>
@@ -296,9 +304,9 @@ describe('ItemGLTFLoader', () => {
       try {
         const { told, asked } = await failuresOf(
           {
-            'a.gltf': textured('lost.png'),
-            'b.gltf': textured('good.png'),
-            'c.gltf': textured('lost.png'),
+            'a.gltf': texturedGltf('lost.png'),
+            'b.gltf': texturedGltf('good.png'),
+            'c.gltf': texturedGltf('lost.png'),
             'good.png': 'png',
           },
           ['a.gltf', 'b.gltf', 'c.gltf'],
@@ -310,6 +318,41 @@ describe('ItemGLTFLoader', () => {
         Cache.clear()
       }
     })
+  })
+
+  test('a texture handler made on the loader’s own manager still reports a missing file', async () => {
+    const scope = globalThis as Record<string, unknown>
+    const before = { bitmap: scope.createImageBitmap, self: scope.self }
+    scope.createImageBitmap = async () => {
+      throw new Error('not a picture')
+    }
+    scope.self = globalThis
+    const quiet = spyOn(console, 'error').mockImplementation(() => {})
+    globalThis.fetch = mock(async (request: Request | string) => {
+      const url = typeof request === 'string' ? request : request.url
+      if (url.startsWith('data:')) return originalFetch(url)
+      return url.endsWith('.gltf')
+        ? new Response(texturedGltf('lost.png'), { status: 200 })
+        : new Response(null, { status: 404 })
+    }) as unknown as typeof fetch
+    try {
+      const loader = new ItemGLTFLoader(undefined, [])
+      loader.manager.addHandler(/\.png$/, new ImageBitmapLoader(loader.manager))
+      const failures = () =>
+        new Promise<readonly string[]>((resolve, reject) =>
+          loader.load(
+            'https://example.test/a.gltf',
+            (gltf) => resolve(getItemResourceFailures(gltf)),
+            undefined,
+            reject,
+          ),
+        )
+      expect(await failures()).toEqual(['https://example.test/lost.png'])
+    } finally {
+      quiet.mockRestore()
+      scope.createImageBitmap = before.bitmap
+      scope.self = before.self
+    }
   })
 
   test('counts concurrent transactions separately from shared URLs and other host loads', async () => {

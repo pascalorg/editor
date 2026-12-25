@@ -4,6 +4,16 @@ import { BoxGeometry, Group, Matrix4, MeshBasicMaterial } from 'three'
 
 /** Real compiler pages and semantic stand-in, without a GPU renderer. */
 export function compiledNode(id: string, nodeType: string, storeyId: string) {
+  return compiledNodes(
+    Array.from({ length: 32 }, () => id),
+    nodeType,
+    storeyId,
+  )
+}
+
+/** One unit box per id, `spacing` metres apart along x from the origin, in one compiler. */
+export function compiledNodes(ids: string[], nodeType: string, storeyId: string, spacing = 1) {
+  const id = ids[0]!
   const geometry = new BoxGeometry(1, 1, 1)
   const material = new MeshBasicMaterial()
   const compiler = new RenderCompiler(new Group())
@@ -12,15 +22,15 @@ export function compiledNode(id: string, nodeType: string, storeyId: string) {
   compiler.expectRevision(revision)
   compiler.apply({
     revision,
-    upsert: Array.from({ length: 32 }, (_, index) => ({
-      key: `${id}/part-${index}`,
-      address: `${id}/part-${index}`,
-      nodeId: id,
+    upsert: ids.map((nodeId, index) => ({
+      key: `${nodeId}/part-${index}`,
+      address: `${nodeId}/part-${index}`,
+      nodeId,
       nodeType,
       storeyId,
       geometryHash: 'gesture-box',
       material,
-      matrix: new Matrix4().makeTranslation(index, 0, 0),
+      matrix: new Matrix4().makeTranslation(index * spacing, 0, 0),
       part: {
         partId: `part-${index}`,
         materialSlot: 'body',
@@ -39,6 +49,7 @@ export function compiledNode(id: string, nodeType: string, storeyId: string) {
     materialize()
   }
   return {
+    compiler,
     object,
     materializations: () => materializations,
     dispose: () => {

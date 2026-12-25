@@ -1,8 +1,8 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { ColumnNode, LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { BATCHED_LAYER, OVERLAY_LAYER, SHADOW_ONLY_LAYER, useViewer } from '@pascal-app/viewer'
 import { BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
-import { compiledNode } from '../test-utils/compiled-node'
+import { compiledNode, compiledNodes } from '../test-utils/compiled-node'
 import {
   type Box,
   clearFrame,
@@ -290,6 +290,7 @@ describe('keeping the followed target in sight', () => {
     const before = useScene.getState()
     // 32 unit boxes in a row along x, between the eye and the target.
     const drawn = compiledNode(row.id, 'column', level.id)
+    scene.add(drawn.compiler.root)
     const sight = new FollowSight(scene)
     const clear = (nodeIds: string[]) => {
       sight.refresh({ ...want('furnish', box([9, 0, -6], [11, 1, -4])), nodeIds })
@@ -303,6 +304,47 @@ describe('keeping the followed target in sight', () => {
       drawn.object.visible = false
       expect(clear(['item_elsewhere'])).toBe(true)
     } finally {
+      drawn.dispose()
+      useScene.setState(before)
+    }
+  })
+
+  test('compiled objects away from the ray are not asked, and parents in a circle end the search', () => {
+    const scene = new Group()
+    const drawing = new Group()
+    drawing.name = 'scene-renderer'
+    const building = { ...LevelNode.parse({ id: 'level_circle_a', level: 0 }) }
+    const level = LevelNode.parse({ id: 'level_circle_b', parentId: building.id, level: 1 })
+    building.parentId = level.id
+    const rows = Array.from({ length: 200 }, (_, i) =>
+      ColumnNode.parse({ id: `column_far_${i}`, parentId: level.id }),
+    )
+    // Twenty metres apart: they fill 32 of the compiler's cells.
+    const drawn = compiledNodes(
+      rows.map((row) => row.id),
+      'column',
+      level.id,
+      20,
+    )
+    scene.add(drawing, drawn.compiler.root)
+    const asked = spyOn(
+      drawn.compiler as unknown as { raycastPart: (...args: unknown[]) => void },
+      'raycastPart',
+    )
+    const before = useScene.getState()
+    const sight = new FollowSight(scene)
+    try {
+      // Only a load keeps such nodes: an edit refuses them.
+      useScene
+        .getState()
+        .setScene(Object.fromEntries([building, level, ...rows].map((node) => [node.id, node])), [])
+      sight.refresh({ ...want('furnish', box([-1, 0, -6], [1, 1, -4])), nodeIds: ['item_away'] })
+      expect(
+        sight.clear({ position: [0, 0, 5], target: [0, 0, -5], projection: 'perspective' }),
+      ).toBe(false)
+      expect(asked.mock.calls.length).toBeLessThan(20)
+    } finally {
+      asked.mockRestore()
       drawn.dispose()
       useScene.setState(before)
     }
