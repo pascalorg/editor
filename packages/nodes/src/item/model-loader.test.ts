@@ -1,10 +1,11 @@
 import { afterAll, afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
-import { DefaultLoadingManager, LoadingManager, type Mesh, MeshBasicMaterial } from 'three'
+import { Cache, DefaultLoadingManager, LoadingManager, type Mesh, MeshBasicMaterial } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   cancelItemModelLoad,
   classifyItemModelLoadFailure,
   createUnavailableItemGltf,
+  getItemResourceFailures,
   getPendingItemModelLoadCount,
   getUnavailableItemAsset,
   ItemGLTFLoader,
@@ -208,6 +209,107 @@ describe('ItemGLTFLoader', () => {
     expect(request).toHaveBeenCalledTimes(1)
     expect(hostLoads).toBe(1)
     expect(getPendingItemModelLoadCount(manager)).toBe(0)
+  })
+
+  describe('models that load at the same time', () => {
+    const site = 'https://example.test/'
+    const textured = (texture: string) =>
+      JSON.stringify({
+        ...JSON.parse(validGltf),
+        images: [{ uri: texture }],
+        textures: [{ source: 0 }],
+        materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+        buffers: [
+          {
+            byteLength: 36,
+            uri: `data:application/octet-stream;base64,${Buffer.alloc(36).toString('base64')}`,
+          },
+        ],
+        bufferViews: [{ buffer: 0, byteLength: 36 }],
+        accessors: [
+          {
+            bufferView: 0,
+            componentType: 5126,
+            count: 3,
+            type: 'VEC3',
+            min: [0, 0, 0],
+            max: [0, 0, 0],
+          },
+        ],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+        nodes: [{ mesh: 0 }],
+        scenes: [{ nodes: [0] }],
+      })
+    /** Serves `files`, 404 for the rest, and names the failures each model is told about. */
+    const failuresOf = async (files: Record<string, string>, models: string[]) => {
+      const scope = globalThis as Record<string, unknown>
+      const before = { bitmap: scope.createImageBitmap, self: scope.self }
+      scope.createImageBitmap = async (blob: Blob) => {
+        if (!blob.size) throw new Error('not a picture')
+        return { width: 1, height: 1, close: () => {} }
+      }
+      scope.self = globalThis
+      const consoleError = spyOn(console, 'error').mockImplementation(() => {})
+      const asked: string[] = []
+      globalThis.fetch = mock(async (request: Request | string) => {
+        const url = typeof request === 'string' ? request : request.url
+        if (url.startsWith('data:')) return originalFetch(url)
+        asked.push(url)
+        const file = files[url.slice(site.length)]
+        return new Response(file ?? null, { status: file === undefined ? 404 : 200 })
+      }) as unknown as typeof fetch
+      try {
+        const loader = new ItemGLTFLoader(undefined, [])
+        const told = await Promise.all(
+          models.map(
+            (model) =>
+              new Promise<string[]>((resolve, reject) =>
+                loader.load(
+                  site + model,
+                  (gltf) =>
+                    resolve(getItemResourceFailures(gltf).map((url) => url.slice(site.length))),
+                  undefined,
+                  reject,
+                ),
+              ),
+          ),
+        )
+        return { told, asked: asked.map((url) => url.slice(site.length)) }
+      } finally {
+        consoleError.mockRestore()
+        scope.createImageBitmap = before.bitmap
+        scope.self = before.self
+      }
+    }
+
+    test('a missing model does not mark the good ones beside it', async () => {
+      const { told } = await failuresOf({ 'a.gltf': validGltf, 'c.gltf': validGltf }, [
+        'a.gltf',
+        'missing.gltf',
+        'c.gltf',
+      ])
+      expect(told).toEqual([[], [], []])
+    })
+
+    test('a missing texture marks every model that uses it, fetched once, and no other', async () => {
+      Cache.enabled = true
+      try {
+        const { told, asked } = await failuresOf(
+          {
+            'a.gltf': textured('lost.png'),
+            'b.gltf': textured('good.png'),
+            'c.gltf': textured('lost.png'),
+            'good.png': 'png',
+          },
+          ['a.gltf', 'b.gltf', 'c.gltf'],
+        )
+        expect(told).toEqual([['lost.png'], [], ['lost.png']])
+        expect(asked.filter((url) => url === 'lost.png')).toHaveLength(1)
+      } finally {
+        Cache.enabled = false
+        Cache.clear()
+      }
+    })
   })
 
   test('counts concurrent transactions separately from shared URLs and other host loads', async () => {
