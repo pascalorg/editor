@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { type AnyNode, type AnyNodeId, LevelNode, WallNode, ZoneNode } from '../../schema'
 import useScene from '../../store/use-scene'
 import { initializeWallLayout } from './wall-authoring'
-import { mergeWallFaceRegions, planWallMerge, wallStyleMismatch } from './wall-merge'
+import {
+  areWallStylesCompatible,
+  mergeWallFaceRegions,
+  planWallMerge,
+  wallStyleMismatch,
+} from './wall-merge'
 import type { WallTopologyChanges } from './wall-topology'
 
 const level = LevelNode.parse({ id: 'level_mf', children: [] })
@@ -54,6 +59,19 @@ describe('merge compares what each face shows, in the merged direction', () => {
     expect(wallStyleMismatch(a, mirrored, { sides: false })).toBeNull()
     expect(wallStyleMismatch(a, opposite, { sides: false })).toBe('trim')
     expect(wallStyleMismatch(a, recoloured, { sides: false })).toBe('trim')
+  })
+
+  test('room sides are compared after reading the other wall backwards', () => {
+    const a = wall([0, 0], [2, 0], { frontSide: 'interior', backSide: 'exterior' })
+    // Opposite direction with matching physical interior/exterior sides.
+    const alignedOpposite = wall([4, 0], [2, 0], { frontSide: 'exterior', backSide: 'interior' })
+    // Opposite direction with inverted physical interior/exterior sides.
+    const flippedOpposite = wall([4, 0], [2, 0], { frontSide: 'interior', backSide: 'exterior' })
+
+    expect(wallStyleMismatch(a, alignedOpposite, { sides: true })).toBeNull()
+    expect(areWallStylesCompatible(a, alignedOpposite)).toBe(true)
+    expect(wallStyleMismatch(a, flippedOpposite, { sides: true })).toBe('room sides')
+    expect(areWallStylesCompatible(a, flippedOpposite)).toBe(false)
   })
 })
 
