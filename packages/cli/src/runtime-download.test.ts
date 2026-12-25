@@ -264,6 +264,27 @@ describe('proxy configuration', () => {
     expect(isProxyBypassed('github.com', '')).toBe(false)
     expect(isProxyBypassed('github.com', undefined)).toBe(false)
   })
+
+  test('matches bracketed and unbracketed IPv6 NO_PROXY entries', () => {
+    expect(isProxyBypassed('[::1]', '::1')).toBe(true)
+    expect(isProxyBypassed('[::1]', '[::1]')).toBe(true)
+    expect(isProxyBypassed('[::1]', '[::1]:443')).toBe(true)
+    expect(isProxyBypassed('[2001:db8::1]', '2001:db8::1')).toBe(true)
+    expect(isProxyBypassed('[2001:db8::1]', '[2001:db8::1]:8443')).toBe(true)
+    expect(isProxyBypassed('[::1]', '[::1]:invalid')).toBe(false)
+    expect(
+      resolveProxyUrl(new URL('https://[::1]/runtime.tar.gz'), {
+        HTTPS_PROXY: 'http://proxy:3128',
+        NO_PROXY: '::1',
+      }),
+    ).toBeNull()
+    expect(
+      resolveProxyUrl(new URL('https://[::1]/runtime.tar.gz'), {
+        HTTPS_PROXY: 'http://proxy:3128',
+        NO_PROXY: '[::1]:443',
+      }),
+    ).toBeNull()
+  })
 })
 
 interface Fixture {

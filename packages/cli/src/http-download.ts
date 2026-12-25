@@ -70,7 +70,16 @@ export function isProxyBypassed(hostname: string, noProxy: string | undefined): 
     const entry = raw.trim().toLowerCase()
     if (!entry) continue
     if (entry === '*') return true
-    const pattern = entry.replace(/^\*/, '').replace(/^\./, '').replace(/:\d+$/, '')
+    let pattern: string
+    if (entry.startsWith('[')) {
+      const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(entry)
+      if (!bracketed) continue
+      pattern = bracketed[1]!
+    } else if (entry.includes(':') && entry.indexOf(':') !== entry.lastIndexOf(':')) {
+      pattern = entry
+    } else {
+      pattern = entry.replace(/^\*/, '').replace(/^\./, '').replace(/:\d+$/, '')
+    }
     if (!pattern) continue
     if (host === pattern || host.endsWith(`.${pattern}`)) return true
   }
