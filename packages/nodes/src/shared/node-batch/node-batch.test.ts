@@ -754,6 +754,26 @@ test('N releases in a frame delete once per instance and publish stats once', ()
   flush.mockRestore()
 })
 
+test('the storey measures its batch as it stands after a node is deleted', () => {
+  const { root, meshes } = setup('column')
+  ;[0, 2, 4, 100].forEach((x, index) => {
+    meshes[index]!.position.x = x
+  })
+  root.updateMatrixWorld(true)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join(
+    meshes.map((_, i) => candidate(`column_${i}`)),
+    1,
+  )
+  expect(viewerExports.worldBounds(root).max.x).toBe(100.5)
+  store.release('column_3')
+  store.flushReleases()
+  root.remove(meshes[3]!)
+  sceneRegistry.nodes.delete('column_3')
+  expect(viewerExports.worldBounds(root).max.x).toBe(4.5)
+})
+
 test('empty container survives until quiet, is reused by a rejoin, and expires if unused', () => {
   const { root } = setup('slab', 1)
   const store = new NodeBatchStore(() => root)

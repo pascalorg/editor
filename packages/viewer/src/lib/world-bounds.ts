@@ -1,10 +1,8 @@
 import { type AnyNodeId, findLevelAncestorId, sceneRegistry, useScene } from '@pascal-app/core'
-import { Box3, type Object3D } from 'three'
+import { Box3, type Mesh, type Object3D } from 'three'
 import { sceneCompilers } from '../engine/compiler/scene-geometry'
 import { CompilerStandIn } from '../engine/compiler/stand-in'
-
-type Bounded = { boundingBox: Box3 | null; computeBoundingBox(): void }
-const _box = new Box3()
+import { expandByMesh } from './instance-bounds'
 
 /** As `Box3.expandByObject`, but it can leave out what is hidden. */
 function expandMounted(object: Object3D, target: Box3, shownOnly: boolean) {
@@ -14,15 +12,7 @@ function expandMounted(object: Object3D, target: Box3, shownOnly: boolean) {
     return
   }
   object.updateWorldMatrix(false, false)
-  const { geometry } = object as Object3D & { geometry?: Bounded }
-  if (geometry) {
-    // Instanced, batched and skinned meshes have a box of their own: the shape alone is not it.
-    const own = object as Object3D & Partial<Bounded>
-    const shape = own.boundingBox === undefined ? geometry : (own as Bounded)
-    if (!shape.boundingBox) shape.computeBoundingBox()
-    if (shape.boundingBox)
-      target.union(_box.copy(shape.boundingBox).applyMatrix4(object.matrixWorld))
-  }
+  if ((object as Mesh).geometry) expandByMesh(object as Mesh, target)
   for (const child of object.children) expandMounted(child, target, shownOnly)
 }
 
