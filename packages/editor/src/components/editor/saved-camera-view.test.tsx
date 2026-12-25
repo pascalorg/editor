@@ -22,7 +22,7 @@ import useInteractionScope from '../../store/use-interaction-scope'
 import useSessionGroups from '../../store/use-session-groups'
 import { sceneLayout } from '../../store/view-layout'
 import { compiledNode } from '../../test-utils/compiled-node'
-import { CustomCameraControls } from './custom-camera-controls'
+import { CustomCameraControls, openingBounds } from './custom-camera-controls'
 import {
   applySavedCameraView,
   captureSavedCameraView,
@@ -937,6 +937,44 @@ test('the camera frames an object the compiler draws, for its preset picture and
       expect(drawn.materializations()).toBe(0)
     } finally {
       drawn.dispose()
+    }
+  })
+})
+
+test('a project opens on all it draws, the compiled objects on its levels included', async () => {
+  await withCameraStage(async ({ render, getControls }) => {
+    const nodes = makeProjectNodes()
+    const level = Object.values(nodes).find((node) => node.type === 'level')!
+    const building = Object.values(nodes).find((node) => node.type === 'building')!
+    const row = ColumnNode.parse({ parentId: level.id })
+    // The house is one unit box at the origin; 32 compiled ones stand in a row from it along x.
+    const house = new THREE.Group()
+    house.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)))
+    const storey = new THREE.Group()
+    house.add(storey)
+    const drawn = compiledNode(row.id, 'column', level.id)
+    try {
+      sceneRegistry.nodes.set(building.id, house)
+      sceneRegistry.nodes.set(level.id, storey)
+      useScene.setState({ nodes: { ...nodes, [row.id]: row }, readOnly: false })
+      expect(openingBounds(Object.values(useScene.getState().nodes))).toEqual(
+        new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(31.5, 0.5, 0.5)),
+      )
+      await render(
+        <>
+          <StageCamera />
+          <CustomCameraControls sceneReady />
+        </>,
+      )
+      expect(getControls().getTarget(new THREE.Vector3(), true).x).toBeCloseTo(15.5)
+      // A row on a hidden level does not widen the view.
+      storey.visible = false
+      expect(openingBounds(Object.values(useScene.getState().nodes))?.max.x).toBe(0.5)
+      expect(drawn.materializations()).toBe(0)
+    } finally {
+      drawn.dispose()
+      sceneRegistry.nodes.delete(building.id)
+      sceneRegistry.nodes.delete(level.id)
     }
   })
 })

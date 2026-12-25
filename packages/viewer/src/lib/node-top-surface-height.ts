@@ -1,7 +1,8 @@
 import { type AnyNodeId, sceneRegistry } from '@pascal-app/core'
-import { Box3, Matrix3, type Object3D, Raycaster, Vector3 } from 'three'
+import { Matrix3, type Object3D, Raycaster, Vector3 } from 'three'
 import useViewer from '../store/use-viewer'
 import { setSurfaceRaycastLayers } from './layers'
+import { worldBounds } from './world-bounds'
 
 type HeightSampler = (x: number, z: number) => number | null
 type CachedSampler = {
@@ -33,7 +34,7 @@ export function createNodeTopSurfaceHeightSampler(
     return cached.sample
   }
   host.updateWorldMatrix(true, true)
-  const bounds = new Box3().setFromObject(host)
+  const bounds = worldBounds(host)
   if (bounds.isEmpty()) return null
 
   const raycaster = new Raycaster()

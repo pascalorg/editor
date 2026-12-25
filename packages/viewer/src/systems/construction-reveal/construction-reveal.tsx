@@ -78,6 +78,7 @@ import {
   type PlayedStyle,
   setRevealWipe,
 } from '../../lib/reveal-wipe'
+import { worldBounds } from '../../lib/world-bounds'
 import useViewer from '../../store/use-viewer'
 import { invalidateRoomGeometry } from '../geometry/geometry-rebuild-notifications'
 import { releaseLevel, setHeldLevelY } from '../level/level-hold'
@@ -143,7 +144,7 @@ const coverBox = new Box3()
 /** The sweep over what is drawn under `root`, and the time it takes in `range`. */
 function planCover(root: Object3D, range: CoverRange): Cover {
   root.updateWorldMatrix(true, true)
-  const sweep = coverSweepOf(coverBox.setFromObject(root))
+  const sweep = coverSweepOf(worldBounds(root, coverBox))
   return { sweep, durationMs: coverDurationMs(sweep, range) }
 }
 

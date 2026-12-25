@@ -19,7 +19,7 @@ import {
   useState,
 } from 'react'
 import { Box3, type Camera, type Object3D, Vector3 } from 'three'
-import { worldBounds } from '../../engine/compiler/stand-in'
+import { worldBounds } from '../../lib/world-bounds'
 
 export type CalloutIcon = 'door' | 'window' | 'shutters' | 'light' | 'fan' | 'power'
 

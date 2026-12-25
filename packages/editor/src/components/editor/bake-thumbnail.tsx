@@ -23,6 +23,7 @@ import {
   temporarilyWithoutAmbiance,
   useSceneAtmosphere,
   useViewer,
+  worldBounds,
 } from '@pascal-app/viewer'
 import { useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
@@ -114,20 +115,22 @@ function wallContactShade(yaw: number, groundY: number): Mesh | null {
   const point = new Vector3()
   // A wall mesh sits at its start, rotated along the run: `start`/`end` are
   // in its parent's (the level's) frame.
-  const toUv = (x: number, z: number, object: Object3D): [number, number] => {
+  const toUv = (x: number, z: number, level?: Object3D): [number, number] => {
     point.set(x, 0, z)
-    if (object.parent) point.applyMatrix4(object.parent.matrixWorld)
+    if (level) point.applyMatrix4(level.matrixWorld)
     return [point.dot(u), point.dot(v)]
   }
   for (const wallId of sceneRegistry.byType.wall ?? []) {
     const object = sceneRegistry.nodes.get(wallId)
     const node = useScene.getState().nodes[wallId as AnyNodeId]
     if (!(object && isNativeWall(node) && node.visible !== false)) continue
-    const bounds = new Box3().setFromObject(object)
+    const bounds = worldBounds(object)
     if (bounds.isEmpty() || bounds.min.y > groundY + 0.5) continue
+    // A compiled wall has no parent object: its level is read from the document.
+    const level = object.parent ?? sceneRegistry.nodes.get(node.parentId ?? '')
     segments.push({
-      a: toUv(node.start[0], node.start[1], object),
-      b: toUv(node.end[0], node.end[1], object),
+      a: toUv(node.start[0], node.start[1], level),
+      b: toUv(node.end[0], node.end[1], level),
       thickness: node.thickness ?? 0.2,
     })
   }

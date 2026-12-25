@@ -1,6 +1,6 @@
 import { isNativeWall, sceneRegistry, useScene } from '@pascal-app/core'
 import { Box3, type Object3D, Vector3 } from 'three'
-import { worldBounds } from '../engine/compiler/stand-in'
+import { worldBounds } from './world-bounds'
 
 export const DEFAULT_FRAMING_EXCLUDED_TYPES = ['site', 'scan', 'guide', 'spawn'] as const
 

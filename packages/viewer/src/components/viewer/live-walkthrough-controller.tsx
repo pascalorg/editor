@@ -94,6 +94,7 @@ import {
   WALKTHROUGH_SEE_DISTANCE,
   type WalkthroughSpeeds,
 } from '../../lib/walkthrough-settings'
+import { worldBounds } from '../../lib/world-bounds'
 import { useFirstPersonHud, type WalkthroughInteract } from '../../store/use-first-person-hud'
 import useViewer from '../../store/use-viewer'
 import { openingSettled, proceduralSettled } from '../../systems/interactive/opening-settled'
@@ -329,7 +330,7 @@ function pointIsInLevelFootprint(
 
   const levelObject = sceneRegistry.nodes.get(level.id)
   if (!levelObject) return false
-  hudLevelBounds.setFromObject(levelObject)
+  worldBounds(levelObject, hudLevelBounds)
   return (
     !hudLevelBounds.isEmpty() &&
     worldPoint.x >= hudLevelBounds.min.x &&

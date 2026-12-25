@@ -27,7 +27,7 @@ import {
   Sphere,
   Vector3,
 } from 'three'
-import { worldBounds } from '../../engine/compiler/stand-in'
+import { worldBounds } from '../../lib/world-bounds'
 import useViewer from '../../store/use-viewer'
 import { useBelowGrade } from './below-grade'
 import { nodeDisplayLabel } from './node-display-label'

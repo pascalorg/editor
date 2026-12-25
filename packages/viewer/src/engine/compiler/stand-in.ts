@@ -1,8 +1,6 @@
 import {
-  Box3,
   type BufferGeometry,
   Group,
-  type InstancedMesh,
   type Intersection,
   Matrix4,
   type Object3D,
@@ -43,39 +41,6 @@ export function visitGeometry(
         visit(geometry, world, frame.visible),
       ),
   )
-}
-
-const _geometryBounds = new Box3()
-
-/**
- * `Box3.setFromObject` for scene-wide measurements: every stand-in in the subtree (the root or a
- * descendant, as under a building's group) is measured through its compiled parts (the same boxes
- * its proxies would give) instead of materializing a proxy per part.
- */
-export function worldBounds(object: Object3D, target = new Box3()): Box3 {
-  target.makeEmpty()
-  traverseCompiled(
-    object,
-    (visited) => {
-      // As `Box3.expandByObject`: each object's world matrix from its parent's, never recursing.
-      visited.updateWorldMatrix(false, false)
-      const geometry = (visited as Object3D & { geometry?: BufferGeometry }).geometry
-      if (!geometry) return
-      // An instanced mesh spans its instances, not the one shape they share.
-      const instanced = visited as InstancedMesh
-      if (instanced.isInstancedMesh) {
-        if (!instanced.boundingBox) instanced.computeBoundingBox()
-        target.union(_geometryBounds.copy(instanced.boundingBox!).applyMatrix4(visited.matrixWorld))
-        return
-      }
-      if (!geometry.boundingBox) geometry.computeBoundingBox()
-      if (!geometry.boundingBox) return
-      target.union(_geometryBounds.copy(geometry.boundingBox).applyMatrix4(visited.matrixWorld))
-    },
-    (standIn) =>
-      standIn.compiler.forEachSource(standIn.nodeId, (source) => target.union(source.bounds)),
-  )
-  return target
 }
 
 // Interaction meshes stay detached. Only explicit subtree consumers (e.g. export)
@@ -188,6 +153,11 @@ export class CompilerStandIn extends Group {
   override traverse(callback: (object: Object3D) => void): void {
     this.materialize()
     super.traverse(callback)
+  }
+
+  override traverseVisible(callback: (object: Object3D) => void): void {
+    this.materialize()
+    super.traverseVisible(callback)
   }
 
   override updateWorldMatrix(parents: boolean, children: boolean, force = false): void {

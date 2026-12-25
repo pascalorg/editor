@@ -758,7 +758,7 @@ function editRoomFixture() {
   return { root, objects, levels: [], lamps: [], feed }
 }
 
-import { worldBounds } from '../../engine/compiler/stand-in'
+import { worldBounds } from '../../lib/world-bounds'
 import { mountStructure } from './__tests__/compiled-walls'
 
 // Hold promises at the compiler boundary. Dependencies, adjacency, publication,

@@ -23,11 +23,11 @@ import { LayerPassIndex } from '../../lib/layer-pass'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { renderWithSceneMatrices } from '../../lib/scene-matrices'
 import { requestShadowUpdate } from '../../lib/shadow-cache'
+import { worldBounds } from '../../lib/world-bounds'
 import { buildPlainDoorGeometry } from '../../systems/door/door-recipe'
 import { buildPlainWindowGeometry } from '../../systems/window/window-recipe'
 import { buildPageWorkerResult, type PageWorkerOutput, type PageWorkerRequest } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
-import { worldBounds } from './stand-in'
 import type { CompilerPrimitive } from './types'
 
 const revision = { epoch: 'test', sequence: 1 }

@@ -12,6 +12,7 @@ import { DEFAULT_FRAMING_EXCLUDED_TYPES } from './hero-pose'
 import { BATCHED_LAYER, SCENE_LAYER, SHADOW_ONLY_LAYER } from './layers'
 import { hasRevealPose } from './reveal-pose'
 import { modelLayerMask } from './scene-visibility'
+import { worldBounds } from './world-bounds'
 
 const excluded = new Set<string>(DEFAULT_FRAMING_EXCLUDED_TYPES)
 type Source = Object3D | ReadonlyMap<string, Object3D>
@@ -136,6 +137,10 @@ export function sectionBounds(source: Source = sceneRegistry.nodes): Box3 | null
       return
     const kind = owners.get(object) ?? object.userData.kind
     const skip = typeof kind === 'string' ? excluded.has(kind) : ownerExcluded
+    if (object.userData.compilerStandIn) {
+      if (!skip) boxes.push(worldBounds(object))
+      return
+    }
     const mesh = object as Mesh
     if (
       !skip &&

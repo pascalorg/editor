@@ -17,7 +17,7 @@ export class FollowSight {
   private readonly eye = new Vector3()
   private readonly direction = new Vector3()
   private readonly hits: Intersection[] = []
-  private meshes: Mesh[] = []
+  private meshes: Object3D[] = []
 
   constructor(private scene: Object3D) {
     setSurfaceRaycastLayers(this.ray.layers)
@@ -64,6 +64,14 @@ export class FollowSight {
       }
       this.meshes.push(mesh)
     })
+    // Compiled nodes are not in the walk above; each answers the ray itself, hidden ones never.
+    for (const [id, object] of sceneRegistry.nodes) {
+      if (!object.userData.compilerStandIn) continue
+      let above: string | null | undefined = id
+      while (above && !want.nodeIds?.includes(above as AnyNodeId))
+        above = nodes[above as AnyNodeId]?.parentId
+      if (!above) this.meshes.push(object)
+    }
   }
 
   clear(pose: CameraPose): boolean {

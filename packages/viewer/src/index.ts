@@ -109,7 +109,11 @@ export {
   useZoneOverlay,
   ZoneOverlayProvider,
 } from './components/viewer/zone-overlays'
-export { traverseCompiled, visitGeometry, worldBounds } from './engine/compiler/stand-in'
+export {
+  type CompilerStandIn,
+  traverseCompiled,
+  visitGeometry,
+} from './engine/compiler/stand-in'
 export { useAssetUrl } from './hooks/use-asset-url'
 export { useGLTFKTX2 } from './hooks/use-gltf-ktx2'
 export { useLibraryMaterialsVersion } from './hooks/use-library-materials-version'
@@ -482,6 +486,7 @@ export {
   WALKTHROUGH_SEE_DISTANCE,
   type WalkthroughSpeeds,
 } from './lib/walkthrough-settings'
+export { worldBounds } from './lib/world-bounds'
 export { filterXrayHits, xrayActive } from './lib/xray'
 export { createZoneShape, createZoneWallGeometry } from './lib/zone-geometry'
 export {

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { ColumnNode, LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { BATCHED_LAYER, OVERLAY_LAYER, SHADOW_ONLY_LAYER, useViewer } from '@pascal-app/viewer'
 import { BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+import { compiledNode } from '../test-utils/compiled-node'
 import {
   type Box,
   clearFrame,
@@ -276,6 +277,34 @@ describe('keeping the followed target in sight', () => {
         mesh.geometry.dispose()
         ;(mesh.material as MeshBasicMaterial).dispose()
       }
+    }
+  })
+
+  test('a compiled object blocks the view, unless it is what the camera looks at', () => {
+    const scene = new Group()
+    const drawing = new Group()
+    drawing.name = 'scene-renderer'
+    scene.add(drawing)
+    const level = LevelNode.parse({ id: 'level_sight_compiled', level: 0 })
+    const row = ColumnNode.parse({ id: 'column_sight', parentId: level.id })
+    const before = useScene.getState()
+    // 32 unit boxes in a row along x, between the eye and the target.
+    const drawn = compiledNode(row.id, 'column', level.id)
+    const sight = new FollowSight(scene)
+    const clear = (nodeIds: string[]) => {
+      sight.refresh({ ...want('furnish', box([9, 0, -6], [11, 1, -4])), nodeIds })
+      return sight.clear({ position: [10, 0, 5], target: [10, 0, -5], projection: 'perspective' })
+    }
+    try {
+      useScene.setState({ nodes: { [level.id]: level, [row.id]: row } })
+      expect(clear(['item_elsewhere'])).toBe(false)
+      expect(clear([row.id])).toBe(true)
+      expect(clear([level.id])).toBe(true)
+      drawn.object.visible = false
+      expect(clear(['item_elsewhere'])).toBe(true)
+    } finally {
+      drawn.dispose()
+      useScene.setState(before)
     }
   })
 

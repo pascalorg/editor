@@ -542,10 +542,11 @@ test('hysteresis holds both sides near zero and switches beyond the band', () =>
   expect(wallFacingNegative(2 * e, true)).toBe(false)
 })
 
-import { visitGeometry, worldBounds } from '../../engine/compiler/stand-in'
+import { visitGeometry } from '../../engine/compiler/stand-in'
 import { clearGhost, setGhost } from '../../lib/reveal-ghost'
 import { clearRiseTextureScale, setRiseTextureScale } from '../../lib/reveal-texture-scale'
 import { clearRevealWipe, setRevealWipe } from '../../lib/reveal-wipe'
+import { worldBounds } from '../../lib/world-bounds'
 
 test('measuring, fading, wiping and rising a compiled wall leave interaction meshes detached', () => {
   update({ wallMode: 'up' })
