@@ -40,6 +40,7 @@ import {
   parseStoredNode,
   type SceneVersionFields,
 } from '@pascal-app/core/scene-migrations'
+import { ANY_NODE_KINDS } from '@pascal-app/core/schema'
 import { useViewer } from '@pascal-app/viewer'
 import useFloorplanMode from '../store/use-floorplan-mode'
 import { type CarriedCopies, carryCopies, writeCopies } from './carried-copies'
@@ -297,6 +298,17 @@ function serializeClipboardPayload(payload: ClipboardPayload) {
   })
 }
 
+/**
+ * A copied node, checked by core's schema or by the plugin's own. Undefined when its plugin is not
+ * here. `parseStoredNode` itself keeps leaving plugin kinds alone: loading and undo hand them on as
+ * they are saved, whichever plugins are installed.
+ */
+function parseCopiedNode(node: AnyNode, get: (id: string) => unknown): AnyNode | undefined {
+  return (parseStoredNode(node, get) ?? nodeRegistry.forNode(node)?.schema.safeParse(node).data) as
+    | AnyNode
+    | undefined
+}
+
 function parseClipboardPayload(text: string): ClipboardPayload | null {
   try {
     const envelope = JSON.parse(text) as {
@@ -341,11 +353,10 @@ function parseClipboardPayload(text: string): ClipboardPayload | null {
     // Resolve legacy keys in the source graph. The paste then validates every
     // newly allocated identity before publishing the first create.
     const byId = new Map(fragment.nodes.map((node) => [node.id, node]))
-    const parsedNodes = fragment.nodes.map((node) => {
-      const parsed = parseStoredNode(node, (id) => byId.get(id))
-      if (!parsed) throw new Error('Unknown clipboard node')
-      return parsed as AnyNode
-    })
+    // One whose plugin is not here stays as it is, for the paste to leave out and list.
+    const parsedNodes = fragment.nodes.map(
+      (node) => parseCopiedNode(node, (id) => byId.get(id)) ?? node,
+    )
 
     const rootIds = candidate.rootIds as AnyNodeId[]
     return {
@@ -589,7 +600,15 @@ function applyClipboardPayloadToLevel(
   if (carry) putAway()
   const aimedLevel = getPasteTargetLevel(targetLevelId)
   if (!aimedLevel) return null
-  const payload = refused.size > 0 ? withoutRefusedSubtrees(copied, refused) : copied
+  // A plugin that is not here, or refuses the node, loses only that node and what it hosts.
+  const unknown = copied.nodes.filter(
+    (node) =>
+      !refused.has(node.id as AnyNodeId) &&
+      !ANY_NODE_KINDS.has(node.type) &&
+      !nodeRegistry.forNode(node)?.schema.safeParse(node).success,
+  )
+  const leftOut = new Set([...refused, ...unknown.map((node) => node.id as AnyNodeId)])
+  const payload = leftOut.size > 0 ? withoutRefusedSubtrees(copied, leftOut) : copied
 
   const scene = useScene.getState()
   // A paste lands on one level. On a roof level, one carrying anything a storey holds (walls,
@@ -651,7 +670,7 @@ function applyClipboardPayloadToLevel(
     type.id = (typeIds.get(type.id) ?? type.id) as ElementTypeNode['id']
     remapElementReferences(type, typeIds)
   }
-  const skippedIds: AnyNodeId[] = []
+  const skippedIds = unknown.map((node) => node.id as AnyNodeId)
   const members = payload.nodes.filter((node) => {
     if (sceneRoles.elementType.node(node)) return false
     if (!isDerivedNode(node)) return true
@@ -710,12 +729,12 @@ function applyClipboardPayloadToLevel(
     const metadata = { ...(clone.metadata as Record<string, unknown>) }
     delete metadata.isNew
     delete metadata.isTransient
-    const result = parseStoredNode(
-      { ...clone, metadata },
+    const result = parseCopiedNode(
+      { ...clone, metadata } as AnyNode,
       (id) => scene.nodes[id] ?? copiesById.get(id),
     )
     if (!result) throw new Error('Unknown clipboard node')
-    return result as AnyNode
+    return result
   })
   const unfit = fitOpeningsToPastedWalls(pastedNodes, scene.nodes)
   if (unfit.size) {

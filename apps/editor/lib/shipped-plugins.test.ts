@@ -118,6 +118,25 @@ test('each shipped plugin loads and registers its kinds', async () => {
       expect(nodeRegistry.get((kind as { kind: string }).kind)).toBeDefined()
 })
 
+test('trees: a tree is copied with the wall beside it', async () => {
+  await plugins()
+  const { TreeNode } = await source('@pascal-app/plugin-trees', 'schema.ts')
+  const clipboard = await source('@pascal-app/editor', 'lib/scene-clipboard.ts')
+  const tree = TreeNode.parse({ id: 'tree_a', parentId: level, position: [3, 0, 3], height: 5 })
+  open([tree])
+  expect(clipboard.copySelectedNodesToEditorClipboard([wall.id, tree.id])).toBe(true)
+  for (const copies of [
+    clipboard.pasteEditorClipboardToLevel(level),
+    clipboard.duplicateNodesToLevel([wall.id, tree.id], level),
+  ]) {
+    expect(copies.skippedIds).toEqual([])
+    expect(copies.pastedIds.map((id: AnyNodeId) => useScene.getState().nodes[id])).toMatchObject([
+      { type: 'wall' },
+      { type: 'trees:tree', height: 5, parentId: level },
+    ])
+  }
+})
+
 test('environment: grass keeps clear of what stands in it', async () => {
   const { collectGrassObstacleShapes, changedGrassObstacleSiteIds } = await source(
     '@pascal-app/plugin-environment',
