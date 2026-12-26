@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import {
   type AnyNode,
   ColumnNode,
+  ELEMENT_BASE_KINDS,
+  ElementTypeNode,
   type ImportedMeshNode,
   LevelNode,
   resolveStairWinder,
@@ -388,4 +390,26 @@ test('explicit path relations survive two IFC passes with a coincident free wall
     for (const w of [a, b, c, d]) expect(nodes[w.id]).toMatchObject({ links: w.links })
     nodes[c.id] = { ...nodes[c.id]!, height: 2.7 } as WallNode
   }
+})
+
+test('scene text that is not an enumeration token cannot add STEP entities', () => {
+  const level = LevelNode.parse({ id: 'level_enum', children: ['wall_a', 'wall_b'] })
+  const type = ElementTypeNode.parse({
+    id: 'element-type_enum',
+    name: 'Wall type',
+    bimClass: 'wall',
+    predefinedType: "NOTDEFINED.);\n#900000=IFCPERSON($,'INJECTED',$,$,$,$,$,$);\n#900001=X(.A",
+    shapeSource: { kind: 'native', recipeId: ELEMENT_BASE_KINDS.wall.recipes[0]! },
+  })
+  const wall = (id: string, start: number[], end: number[]) =>
+    WallSchema.parse({ id, parentId: level.id, start, end, typeId: type.id })
+  const a = wall('wall_a', [0, 0], [4, 0])
+  const b = wall('wall_b', [4, 0], [4, 3])
+  a.links = [{ port: 'constructor', target: b.id, targetPort: 'start', mode: 'linked' }]
+  const nodes = Object.fromEntries([level, type, a, b].map((node) => [node.id, node]))
+  const { ifc } = buildIfcExport({ nodes, timestamp: EPOCH })
+  expectWellFormedStep(ifc)
+  expect(ifc).not.toContain('INJECTED')
+  expect(ifc).toMatch(/IFCWALLTYPE\(.*,\.NOTDEFINED\.\);/)
+  expect(ifc).toMatch(/IFCRELCONNECTSPATHELEMENTS\(.*,\.ATSTART\.,\.NOTDEFINED\.\);/)
 })
