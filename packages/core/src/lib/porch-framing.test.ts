@@ -71,6 +71,26 @@ describe('planPorchFraming', () => {
     expect(closed).toEqual({ posts: [], beams: [] })
   })
 
+  test('a porch past the post limit spreads its posts out over every side', () => {
+    const [w, d] = [5000, 3]
+    const { posts } = planPorchFraming(
+      {
+        ...corner,
+        polygon: [
+          [0, 0],
+          [w, 0],
+          [w, d],
+          [0, d],
+        ],
+      },
+      {},
+    )
+    expect(posts.length).toBeLessThanOrEqual(504)
+    const north = posts.filter((post) => post.key.startsWith('side:2:')).map((p) => p.position[0])
+    expect(Math.max(...north)).toBeGreaterThan(w - 25)
+    expect(Math.min(...north)).toBeLessThan(25)
+  })
+
   test('a railing side still carries posts and the beam', () => {
     const railing = {
       ...wall('rail', [3, 0], [3, 2.5]),
