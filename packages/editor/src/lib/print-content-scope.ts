@@ -17,7 +17,12 @@ function identityId(object: THREE.Object3D): string | null {
 function structureIds(nodes: Record<string, AnyNode>): Set<string> {
   return new Set(
     Object.values(nodes)
-      .filter((node) => nodeRegistry.forNode(node)?.category === 'structure')
+      .filter((node) => {
+        const def = nodeRegistry.forNode(node)
+        return (
+          def?.category === 'structure' && def.surfaceRole !== 'ceiling' && node.type !== 'ceiling'
+        )
+      })
       .map((node) => node.id),
   )
 }
