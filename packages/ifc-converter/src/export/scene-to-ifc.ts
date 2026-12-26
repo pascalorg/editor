@@ -2588,6 +2588,13 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         ? measureStair(stair, nodes)
         : null
     const refs: StepRef[] = []
+    // Flight solids, expressed in this stair's own frame. The IfcStair carries them
+    // as one Body. A flight that also carried a body would put the same solid in the
+    // file twice; and a body-less IfcStair whose parts are body-less too cannot be
+    // shaped by ifcopenshell at all ("No suitable IfcRepresentation found"), which is
+    // how a rotated flight used to arrive looking empty. Single-entity is also what
+    // the reference D6 model does: body on the IfcStair, Pset on the flights.
+    const flightSets: TriangleSet[] = []
     for (const member of [stair, ...children]) {
       handled.add(member.id)
       if (isExcluded(member)) continue
@@ -2654,7 +2661,21 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           member !== stair && (role === 'flight' || role === 'landing')
             ? member.id
             : `${member.id}:${role}`
-        const ref = emitMeshElement(cls, member, parts, placement, seed)
+        const ref =
+          role === 'flight'
+            ? (() => {
+                flightSets.push(...parts)
+                const frame = parts.length > 0 ? recentre(parts).frame : null
+                return emitElement(
+                  cls,
+                  seed,
+                  member,
+                  nodeName(member, cls.entity),
+                  frame ? model.localPlacement(placement, frame) : placement,
+                  null,
+                )
+              })()
+            : emitMeshElement(cls, member, parts, placement, seed)
         if (!ref) continue
         refs.push(ref)
         if (role !== 'flight') continue
@@ -2717,7 +2738,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       stair,
       nodeName(stair, 'IFCSTAIR'),
       placement,
-      null,
+      tessellatedShape(flightSets),
     )
     model.rel('IFCRELAGGREGATES', `${stair.id}:parts`, ref, refs)
     context.contained.push(ref)
