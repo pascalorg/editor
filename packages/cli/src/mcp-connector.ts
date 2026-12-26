@@ -19,15 +19,38 @@ export async function connectManagedMcp(paths: PascalPaths): Promise<void> {
   })
   const stdio = new StdioServerTransport()
   let initializeRequestId: string | number | null = null
+  const unanswered = new Set<string | number>()
 
   stdio.onmessage = (message) => {
-    if ('method' in message && message.method === 'initialize' && 'id' in message) {
-      initializeRequestId = message.id
+    if (!('method' in message && 'id' in message)) {
+      remote.send(message).catch(reportConnectorError)
+      return
     }
-    remote.send(message).catch(reportConnectorError)
+    const { id } = message
+    if (message.method === 'initialize') initializeRequestId = id
+    unanswered.add(id)
+    // Answered rather than resent: a rate limit can last a minute, past many clients' timeout, and
+    // a late resend would run after the requests that followed it.
+    const fail = (error: Error) => {
+      reportConnectorError(error)
+      if (!unanswered.delete(id)) return
+      stdio
+        .send({ jsonrpc: '2.0', id, error: { code: -32603, message: error.message } })
+        .catch(reportConnectorError)
+    }
+    remote
+      .send(message, {
+        onRequestStreamEnd: () => {
+          if (unanswered.has(id)) {
+            fail(new Error('The Pascal MCP service closed the connection before answering.'))
+          }
+        },
+      })
+      .catch(fail)
   }
   stdio.onerror = reportConnectorError
   remote.onmessage = (message) => {
+    if (!('method' in message) && message.id !== undefined) unanswered.delete(message.id)
     applyProtocolVersion(remote, message, initializeRequestId)
     stdio.send(message).catch(reportConnectorError)
   }
