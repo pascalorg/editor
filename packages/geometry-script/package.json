@@ -45,6 +45,16 @@
       "types": "./dist/blender-local.d.ts",
       "import": "./dist/blender-local.js",
       "default": "./dist/blender-local.js"
+    },
+    "./forma": {
+      "types": "./dist/forma.d.ts",
+      "import": "./dist/forma.js",
+      "default": "./dist/forma.js"
+    },
+    "./forma-local": {
+      "types": "./dist/forma-local.d.ts",
+      "import": "./dist/forma-local.js",
+      "default": "./dist/forma-local.js"
     }
   },
   "files": [

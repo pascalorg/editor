@@ -4,13 +4,16 @@ import type { CompiledGeometryScript } from '@pascal-app/core'
 import { sdfChecksOn } from '@pascal-app/core/usage-field'
 import { compileBlenderBuild } from '@pascal-app/geometry-script/blender'
 import { runBlenderLocally } from '@pascal-app/geometry-script/blender-local'
+import { compileFormaBuild } from '@pascal-app/geometry-script/forma'
+import { runFormaLocally } from '@pascal-app/geometry-script/forma-local'
 import { DiskArtifactStore } from '../storage/disk-artifact-store'
 import type { GeometryScriptHost } from './add-object'
 
 /**
  * Local compile is opt-in: a separate process is not an untrusted-code sandbox.
  * three.js modules need PASCAL_SERVER_SCRIPT_COMPILE=1; bpy modules run in the
- * Blender binary PASCAL_BLENDER names.
+ * Blender binary PASCAL_BLENDER names; forma modules run in the Forma binary
+ * PASCAL_FORMA names (`--no-fs`).
  */
 export function localGeometryScripts(projectPath: string): GeometryScriptHost {
   const artifacts = new DiskArtifactStore(projectPath)
@@ -26,6 +29,21 @@ export function localGeometryScripts(projectPath: string): GeometryScriptHost {
           geometry: _geometry,
           ...compiled
         } = await compileBlenderBuild({
+          ...input,
+          run,
+          ...(sdfChecksOn() ? { usageShape: true } : {}),
+        })
+        return { ...compiled, glb: new Uint8Array(glb) }
+      }
+      if (input.language === 'forma') {
+        const forma = process.env.PASCAL_FORMA
+        if (!forma) throw new Error('forma scripts need PASCAL_FORMA, the path to a Forma binary')
+        const run = await runFormaLocally({ forma, code: input.code, params: input.params })
+        const {
+          glb,
+          geometry: _geometry,
+          ...compiled
+        } = await compileFormaBuild({
           ...input,
           run,
           ...(sdfChecksOn() ? { usageShape: true } : {}),

@@ -731,6 +731,8 @@ export {
   type BlenderScriptBuilder,
   compileAndStoreGeometryScript,
   configureBlenderScriptBuilder,
+  configureFormaScriptBuilder,
+  type FormaScriptBuilder,
   rebuildAuthoredObject,
   storedScript,
 } from './lib/geometry-script/author'
