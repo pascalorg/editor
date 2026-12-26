@@ -28,7 +28,7 @@ export const FENCE_PIECE_LIMITS = {
   /** Segments of one run along the fence. */
   segments: 5000,
   /** Segments of every row together. */
-  rowSegments: 20_000,
+  rowSegments: 100_000,
 } as const
 
 /** A box standing on the fence's base: its centre, the turn about the vertical axis, its size along its own axes. */
