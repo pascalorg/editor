@@ -12,6 +12,21 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
+import { nodeWith } from '../../../lib/node-with'
+import { useHandleReadout } from '../../../store/use-handle-readout'
+
+/**
+ * The ends of a run that show whether they are joined. None while one of its handles is dragged:
+ * the drag says there what it does to the joint.
+ */
+export function usePortChips(node: AnyNode | undefined | null) {
+  const dragged = useHandleReadout((state) => !!node && state.nodeId === node.id)
+  if (!node || dragged || !isRun(node)) return []
+  return linkPorts(node) ?? []
+}
+
+const isRun = (node: AnyNode) =>
+  (portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole) === 'run'
 
 export function PortEndChip({ node, port }: { node: AnyNode; port: string }) {
   const i18n = usePascalI18n()
@@ -36,7 +51,7 @@ export function PortEndChip({ node, port }: { node: AnyNode; port: string }) {
         link.targetPort,
         linked ? 'free' : 'linked',
       )) {
-        nodes[update.id] = { ...nodes[update.id], ...update.data } as AnyNode
+        nodes[update.id] = nodeWith(nodes[update.id], update.data)
         updates.set(update.id, update)
       }
     }
@@ -64,7 +79,7 @@ export function PortEndChip({ node, port }: { node: AnyNode; port: string }) {
 export function PortLinkRows({ nodeId }: { nodeId: AnyNodeId | null }) {
   const i18n = usePascalI18n()
   const node = useScene((state) => (nodeId ? state.nodes[nodeId] : undefined))
-  if (!node || (portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole) !== 'run') return null
+  if (!node || !isRun(node)) return null
   return (
     <div className="space-y-2 border-t border-white/10 px-3 py-2">
       {(linkPorts(node) ?? []).map((port) => (

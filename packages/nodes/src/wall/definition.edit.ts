@@ -1,5 +1,6 @@
 import type { WallNode as WallNodeType } from '@pascal-app/core'
-import { isNativeWall } from '@pascal-app/core'
+import { isNativeWall, TUNING } from '@pascal-app/core'
+import { wallOpeningRoom } from '@pascal-app/core/building'
 
 import {
   DRAFTING_SURFACE_EXTENSION_KEY,
@@ -59,6 +60,14 @@ const whenWallVariant = (variant: WallDrawVariant) => ({
 
 export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
   drawingSnap: 'segment',
+  pointSnap: {
+    own: {
+      endpoint: TUNING.wall.corner,
+      midpoint: TUNING.wall.middle,
+      intersection: TUNING.wall.crossing,
+      wall: TUNING.wall.join,
+    },
+  },
   snapProfile: 'structural',
   extensions: {
     [PANEL_MODEL_EXTENSION]: {
@@ -116,6 +125,7 @@ export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
     // preview through this entry rather than carrying a kind-name
     // arm.
     paint: wallPaint,
+    openingRoom: wallOpeningRoom,
   },
   parametrics: wallParametrics,
   subTarget: curtainCellTarget,

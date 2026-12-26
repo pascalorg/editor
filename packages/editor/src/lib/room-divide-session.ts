@@ -4,6 +4,7 @@ import {
   divideZone,
   generateId,
   isNativeWall,
+  nodeAt,
   type Point,
   type StructureNodes,
   type StructurePlan,
@@ -61,8 +62,8 @@ function topologyRevision(
 
 export function roomDivideContext(nodes: StructureNodes, zoneId: string) {
   if (cached?.nodes === nodes && cached.zoneId === zoneId) return cached.context
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone') throw Error('The selected room no longer exists.')
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone) throw Error('The selected room no longer exists.')
   const revision = topologyRevision(nodes, zone)
   const context =
     cached?.zoneId === zoneId && cached.revision === revision
@@ -80,8 +81,8 @@ let sessionRevision: string | null = null
 export function roomDivideTopologyChanged(nodes: StructureNodes) {
   const scope = useInteractionScope.getState().scope
   if (scope.kind !== 'room-divide') return false
-  const zone = nodes[scope.nodeId]
-  return zone?.type !== 'zone' || topologyRevision(nodes, zone) !== sessionRevision
+  const zone = nodeAt(nodes, scope.nodeId, 'zone')
+  return !zone || topologyRevision(nodes, zone) !== sessionRevision
 }
 
 // Short cursor-side wording, the way the wall tool labels a draft it cannot
@@ -247,8 +248,8 @@ export function startRoomDivide(zoneId: string, levelId: string) {
   owner?.cancel()
   resetSession()
   const nodes: StructureNodes = useScene.getState().nodes
-  const zone = nodes[zoneId]
-  sessionRevision = zone?.type === 'zone' ? topologyRevision(nodes, zone) : null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  sessionRevision = zone ? topologyRevision(nodes, zone) : null
   const handle = beginGesture({
     kind: 'room-divide',
     scope: { kind: 'room-divide', nodeId: zoneId, levelId, points: [], end: null, valid: false },

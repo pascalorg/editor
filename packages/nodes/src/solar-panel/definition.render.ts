@@ -56,7 +56,7 @@ export const solarPanelRenderDefinition: NodeRenderDefinition<typeof SolarPanelN
   },
   floorplan: buildSolarPanelFloorplan,
   presentation: {
-    label: 'Solar Panel',
+    label: 'Solar panel',
     description: 'Grid of photovoltaic panels mounted on a roof segment.',
     icon: { kind: 'url', src: '/icons/solar-panel.webp' },
     paletteSection: 'structure',

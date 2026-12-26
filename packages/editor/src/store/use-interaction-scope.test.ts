@@ -5,6 +5,7 @@ import {
   curveReshapeScope,
   editingHoleInfo,
   handleDragInfo,
+  holeEditScope,
   isActive,
   isIdle,
   isToolDrivenReshape,
@@ -12,7 +13,7 @@ import {
   scopeNodeId,
   selectionEnabled,
 } from '../lib/interaction/scope'
-import useInteractionScope from './use-interaction-scope'
+import useInteractionScope, { leaveHoleEdit } from './use-interaction-scope'
 
 // A placing/moving scope carries the node inline. Tests only assert on id/type,
 // so a structural stand-in is enough.
@@ -225,4 +226,15 @@ describe('derived flag views are leak-free (no parallel flags)', () => {
     }
     s.end()
   })
+})
+
+test('a press beside a hole leaves its edit, and is a point of one being drawn', () => {
+  const { begin } = useInteractionScope.getState()
+  begin(holeEditScope({ nodeId: 'slab_1', holeIndex: 0 }))
+  leaveHoleEdit()
+  expect(isIdle(useInteractionScope.getState().scope)).toBe(true)
+  const drawing = holeEditScope({ nodeId: 'slab_1', holeIndex: -1 })
+  begin(drawing)
+  leaveHoleEdit()
+  expect(useInteractionScope.getState().scope).toEqual(drawing)
 })

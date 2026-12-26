@@ -104,7 +104,7 @@ function cabinetModuleConnectedNeighbor(
 ): CabinetModuleNodeType | undefined {
   const parent = module.parentId ? sceneApi.get(module.parentId as AnyNodeId) : undefined
   if (!isCabinetRun(parent)) return undefined
-  const modules = sortRunModules(cabinetModulesForRun(parent, sceneApi.nodes()))
+  const modules = cabinetModulesForRun(parent, sceneApi.nodes())
   const index = modules.findIndex((entry) => entry.id === module.id)
   if (index < 0 || cabinetModuleSideOpen(module, side, sceneApi)) return undefined
   return side === 'left' ? modules[index - 1] : modules[index + 1]

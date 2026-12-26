@@ -1,6 +1,8 @@
 import { keyLabel } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import { ductBodyPaint } from '../shared/duct-body-paint'
+import { ductFittingHandles } from '../shared/fitting-handles'
+import { ductFittingPlacement } from '../shared/fitting-placement'
 import { rotateFittingNode } from '../shared/fitting-rotation'
 import { ductFittingToolOptions } from '../shared/fitting-tool-options'
 import { isPortKind } from '../shared/linked-port'
@@ -13,10 +15,8 @@ export const ductFittingEditContribution: NodeEditContribution<typeof DuctFittin
     paint: ductBodyPaint,
   },
   parametrics: ductFittingParametrics,
-  // R/T rotate a selected fitting ±45° around the shared active axis.
-  // The default editor rotate only knows Y; fittings need X/Z for
-  // risers, so this overrides it. Alt-cycling of the axis + the axis
-  // badge live in `./selection.tsx`.
+  placement: ductFittingPlacement,
+  handles: ductFittingHandles,
   keyboardActions: {
     r: {
       appliesTo: (node) => isPortKind(node, 'duct-fitting'),
@@ -28,20 +28,7 @@ export const ductFittingEditContribution: NodeEditContribution<typeof DuctFittin
     },
     axisCycling: true,
   },
-  // Alt-cycles the active rotation axis while a fitting is selected.
-  // Editor-only (drives `useEditor.rotationAxis`), so it mounts via the
-  // editor's SelectionAffordanceManager rather than `def.system`.
-  affordanceTools: {
-    selection: () => import('./selection'),
-    // Ghost-preview duplicate / move. Duplicate is pure drag-to-place: a
-    // translucent copy of the fitting (built from its real geometry, at its
-    // own rotation, so an elbow / riser stays properly aligned) follows the
-    // cursor and only lands on the commit click. Takes priority over
-    // `capabilities.movable` in the MoveTool dispatcher.
-    move: () => import('./move-tool'),
-  },
   toolOptions: ductFittingToolOptions,
-  tool: () => import('./tool'),
   toolHints: [
     { key: 'Click', label: 'Place fitting' },
     { key: 'Hover a duct end', label: 'Snap onto the run' },

@@ -26,6 +26,7 @@ import { windowParametrics } from '../window/parametrics'
 import { type DrawnView, openView, storey } from './drawn-views'
 import { installEditorScene, level } from './editor-scene'
 import { inspectorRows, row } from './inspector-rows'
+import { pressDown } from './press-click'
 
 // A wall too short for a door or window says so under the pointer, and a click there does nothing.
 
@@ -96,6 +97,7 @@ const inHand = () =>
 /** The pointer over a wall: what the canvas tells the tool of its face, or the plan of its line. */
 const over = (mode: '2d' | '3d', wall: string, [x, z]: At, altKey: boolean) => ({
   async send(type: 'move' | 'click') {
+    if (type === 'click') pressDown()
     const nativeEvent = Object.assign(new Event(type), { altKey })
     if (mode === '2d') Object.defineProperty(nativeEvent, 'target', { value: new Plan() })
     await act(async () =>

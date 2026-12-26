@@ -1,4 +1,4 @@
-import { type BuildingNode, useSceneNodeSelector, usePascalI18n } from '@pascal-app/core'
+import { type BuildingNode, useSceneNodeSelector, usePascalI18n, nodeAt } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Building2, Plus } from 'lucide-react'
 import { memo, useState } from 'react'
@@ -32,8 +32,8 @@ export const BuildingTreeNode = memo(function BuildingTreeNode({
     useShallow((nodes) => {
       const ids = (nodes[nodeId] as BuildingNode | undefined)?.children ?? []
       return [
-        ...ids.filter((id) => nodes[id]?.type !== 'unit'),
-        ...ids.filter((id) => nodes[id]?.type === 'unit'),
+        ...ids.filter((id) => !nodeAt(nodes, id, 'unit')),
+        ...ids.filter((id) => nodeAt(nodes, id, 'unit')),
       ]
     }),
   )

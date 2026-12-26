@@ -67,6 +67,7 @@ import {
   SceneSystems,
   settle,
 } from './harness'
+import { pressDown } from './press-click'
 
 export { RegistryActionContributions } from '../../../editor/src/components/editor/registry-action-contributions'
 export { FloorplanRegisteredToolLayer } from '../../../editor/src/components/editor-2d/floorplan-registered-tool-layer'
@@ -117,9 +118,16 @@ export function installEditorScene() {
       createElementNS: () => ({ setAttribute() {}, remove() {} }),
       querySelector: () => ({
         appendChild() {},
+        querySelectorAll: () => [],
         ownerSVGElement: svg,
         getScreenCTM: () => ({ inverse: () => ({}) }),
-        querySelector: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 10 }) }),
+        querySelector: () => ({
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 10 }),
+          getBBox: () => ({ x: 0, y: 0, width: 1, height: 1 }),
+          setAttribute() {},
+          removeAttribute() {},
+          style: {},
+        }),
       }),
     })
   })
@@ -262,6 +270,7 @@ export function pointerDispatcher(side = false) {
     return { ndc, cast }
   }
   const dispatch = (point: Vector3, order: string, click = false) => {
+    if (click) pressDown()
     const { ndc } = ray(point)
     const type = click ? 'pointerup' : 'pointermove'
     const native = Object.assign(new Event(type), {

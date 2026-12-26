@@ -169,7 +169,7 @@ describe('space detection scene commit boundary', () => {
 // scene store (getState/subscribe/temporal) whose write methods mutate the
 // nodes record and re-notify, and an editor store carrying `spaces`.
 function createSceneStoreStub(initialNodes: Record<string, AnyNode>) {
-  const listeners = new Set<(state: unknown) => void>()
+  const listeners = new Set<(state: unknown, previous: unknown) => void>()
   const state: Record<string, unknown> & { nodes: Record<string, AnyNode> } = {
     nodes: migrateCeilingRoomLinks(migrateRoomZones(initialNodes).nodes).nodes as Record<
       string,
@@ -190,8 +190,11 @@ function createSceneStoreStub(initialNodes: Record<string, AnyNode>) {
         .map((zone) => zone.id),
     }
   }
+  let told = state.nodes
   const notify = () => {
-    for (const listener of [...listeners]) listener(state)
+    const previous = { nodes: told }
+    told = state.nodes
+    for (const listener of [...listeners]) listener(state, previous)
   }
   state.updateNodes = (updates: Array<{ id: string; data: Record<string, unknown> }>) => {
     const next: Record<string, AnyNode> = { ...state.nodes }
@@ -226,7 +229,7 @@ function createSceneStoreStub(initialNodes: Record<string, AnyNode>) {
   }
   return {
     getState: () => state,
-    subscribe: (listener: (state: unknown) => void) => {
+    subscribe: (listener: (state: unknown, previous: unknown) => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },

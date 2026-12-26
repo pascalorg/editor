@@ -21,7 +21,7 @@ import {
   createRunWallAttachment,
   DistributionRunCursor,
   runDistanceSquared as dist2,
-  findNearestRunBody3D,
+  findNearestRunBody,
   findRunBodyCrossingSurface,
   type RunBodyHit,
   type RunSurfaceTarget,
@@ -622,7 +622,7 @@ const DuctSegmentTool = () => {
       : null,
     getPorts: () => getConnectionPorts(activeLevelId, sceneApi.nodes()),
     findBody: (point) =>
-      findNearestRunBody3D(point, TUNING.run.ductSide, {
+      findNearestRunBody(point, TUNING.run.ductSide, {
         kinds: ['duct-segment'],
         levelId: activeLevelId ?? undefined,
       }),
@@ -856,7 +856,6 @@ const DuctSegmentTool = () => {
         error={
           run.cursorScreen ? (previewPlan?.validationMessage ?? run.validationMessage) : undefined
         }
-        levelId={activeLevelId}
         profile={{
           ...profile,
           system: String(hangerDefaults?.system ?? ductSegmentDefinition.defaults().system),

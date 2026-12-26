@@ -74,6 +74,7 @@ import {
   SceneSystems,
   settle,
 } from './harness'
+import { pressDown } from './press-click'
 
 const site = SiteNode.parse({})
 const building = BuildingNode.parse({ parentId: site.id })
@@ -248,6 +249,7 @@ function pointerDispatcher(side = false) {
       const grid = () => state.gl.domElement.dispatchEvent(native)
       const host = () => manager.handlers![click ? 'onPointerUp' : 'onPointerMove'](native as never)
       await act(async () => {
+        if (click) pressDown()
         if (order === 'grid first') {
           grid()
           host()
@@ -1041,7 +1043,7 @@ for (const kind of ['column', 'box', 'L notch'] as const)
           })
           const neighbour = ItemNode.parse({
             parentId: host.id,
-            position: [center[0], center[1], center[2] + 0.2],
+            position: [center[0], center[1], center[2] + 0.3],
             asset,
           })
           seed([host, child, ...(mode === 'centred with neighbour' ? [neighbour] : [])])

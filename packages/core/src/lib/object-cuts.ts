@@ -1,11 +1,14 @@
-import type { GeometryContext } from '../registry/types'
+import { nodeRegistry } from '../registry/registry'
+import type { CutsContext, GeometryContext } from '../registry/types'
 import { nodeQueryOrder, queryNodes } from '../runtime/node-queries'
-import type { AnyNode, CeilingNode, ItemNode, LevelNode, RockNode, SlabNode } from '../schema'
-import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
+import type { AnyNode, CeilingNode, CutIntent, LevelNode, RockNode, SlabNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
+import { getScaledDimensions } from '../schema/nodes/item'
 import { getEffectiveNode } from '../store/use-live-node-overrides'
 import useLiveTransforms from '../store/use-live-transforms'
 import { resolveCutterHost } from './cutter-host'
-import { rockSlabHoles } from './rock-cuts'
+import { cutRing, cutsOnHost, throughCut } from './host-cuts'
+import { rockHolesIn, rockSiteChain, rocksOf } from './rock-cuts'
 import { effectiveBuilding, effectiveRock } from './rock-live'
 
 type Surface = CeilingNode | SlabNode
@@ -13,7 +16,7 @@ type Surface = CeilingNode | SlabNode
 export function getEffectiveCutterNode(node: AnyNode): AnyNode {
   const effective = getEffectiveNode(node)
   const live = useLiveTransforms.getState().get(node.id)
-  if (effective.type !== 'item' || !live) return effective
+  if (!live || effective.type !== 'item') return effective
   // Ceiling drags publish building-local Y; the mounting depth stays host-relative.
   return {
     ...effective,
@@ -35,33 +38,23 @@ function rockNeighbourhood(surface: Surface, context: GeometryContext): Record<s
     context.sceneNodes
       ? context.sceneNodes[id as AnyNode['id']]
       : context.resolve(id as AnyNode['id'])
-  const level = context.parent
-  const building = level?.parentId ? resolve(level.parentId) : undefined
-  const site = building?.parentId ? resolve(building.parentId) : undefined
-  if (building?.type !== 'building' || site?.type !== 'site') return {}
-  const rocks = site.children
-    .map(resolve)
-    .filter((node): node is RockNode => node?.type === 'rock')
+  const chain = rockSiteChain(context.parent ?? undefined, resolve)
+  if (!chain) return {}
+  const { site, building } = chain
+  const children = (ids: readonly string[]) =>
+    ids.map(resolve).filter((node): node is AnyNode => !!node)
+  const rocks = children(site.children)
+    .filter((node): node is RockNode => node.type === 'rock')
     .map((rock) => (context.sceneNodes ? rock : effectiveRock(rock)))
   if (!rocks.length) return {}
-  const levels = building.children
-    .map(resolve)
-    .filter((node): node is LevelNode => node?.type === 'level')
-  // Upper storeys inherit lower footprint lifts. Their base slabs, room zones and
-  // boundaries must be present, not just the level records or this slab's siblings.
-  const construction = levels
-    .flatMap((storey) => storey.children.map(resolve))
-    .filter(
-      (node): node is AnyNode =>
-        isNativeSlab(node) ||
-        node?.type === 'zone' ||
-        isNativeWall(node) ||
-        node?.type === 'separator' ||
-        node?.type === 'ceiling',
-    )
-  const zones = construction
-    .flatMap((node) => (isNativeSlab(node) ? (node.zoneIds ?? []).map(resolve) : []))
-    .filter((node): node is AnyNode => node?.type === 'zone')
+  const levels = children(building.children).filter(
+    (node): node is LevelNode => node.type === 'level',
+  )
+  // Upper storeys inherit the construction lifts of the storeys below.
+  const construction = levels.flatMap((storey) => children(storey.children))
+  const zones = construction.flatMap((node) =>
+    isNativeSlab(node) ? children(node.zoneIds ?? []) : [],
+  )
   return Object.fromEntries(
     [
       context.sceneNodes ? building : effectiveBuilding(building),
@@ -97,44 +90,90 @@ export function cutterContextNodes(
   return nodes
 }
 
-/** Through-holes are derived, so moving/deleting/undoing the owner cannot leave stale openings. */
+export function itemCuts(node: AnyNode, { nodes, host }: CutsContext): CutIntent[] {
+  if (node.type !== 'item') return []
+  const cutters = node.source?.manifest.cutters ?? []
+  const recessed = node.asset?.recessed && node.asset.attachTo === 'ceiling'
+  if (!cutters.length && !recessed) return []
+  const cos = Math.cos(node.rotation[1]),
+    sin = Math.sin(node.rotation[1])
+  const point = (x: number, z: number): [number, number] => [
+    node.position[0] + x * cos + z * sin,
+    node.position[2] - x * sin + z * cos,
+  ]
+  if (!cutters.length && node.parentId) {
+    // Leave a lip under the trim.
+    const [width, , depth] = getScaledDimensions(node)
+    const x = (width / 2) * 0.82,
+      z = (depth / 2) * 0.82
+    return [
+      throughCut(node.parentId, 'underside', [
+        point(-x, -z),
+        point(x, -z),
+        point(x, z),
+        point(-x, z),
+      ]),
+    ]
+  }
+  return cutters.flatMap((cutter) => {
+    const name = cutter.host === 'mounted' ? 'cutout' : `cut:${cutter.host}`
+    const surface = resolveCutterHost(node, name, nodes)
+    if (!surface || (host && host.id !== surface.id)) return []
+    const floor = isNativeSlab(surface)
+    if (!floor && surface.type !== 'ceiling') return []
+    const minY =
+      node.position[1] + Math.min(cutter.minY * node.scale[1], cutter.maxY * node.scale[1])
+    const maxY =
+      node.position[1] + Math.max(cutter.minY * node.scale[1], cutter.maxY * node.scale[1])
+    if (minY > 1e-5 || maxY < (floor ? -surface.thickness : 0) - 1e-5) return []
+    return [
+      throughCut(
+        surface.id,
+        floor ? 'top' : 'underside',
+        cutter.polygon.map(([x, z]) => point(x! * node.scale[0], z! * node.scale[2])),
+      ),
+    ]
+  })
+}
+
+export function rockCuts(node: AnyNode, { nodes, host }: CutsContext): CutIntent[] {
+  if (!isNativeSlab(host) || node.visible === false) return []
+  return rockHolesIn(host, node as RockNode, nodes).map((ring) => throughCut(host.id, 'top', ring))
+}
+
 export function hostedCutterHoles(
   surface: Surface,
   nodes: Readonly<Record<string, AnyNode>>,
 ): [number, number][][] {
-  const holes: [number, number][][] = []
-  const candidates = queryNodes<ItemNode>(nodes, { type: 'item', parentId: surface.id })
-  if (isNativeSlab(surface) && surface.parentId) {
-    candidates.push(...queryNodes<ItemNode>(nodes, { type: 'item', parentId: surface.parentId }))
+  const floor = isNativeSlab(surface)
+  const candidates = queryNodes(nodes, { parentId: surface.id })
+  if (floor && surface.parentId) {
+    candidates.push(...queryNodes(nodes, { parentId: surface.parentId, type: 'item' }))
     candidates.sort(
       (a, b) => (nodeQueryOrder(nodes, a.id) ?? 0) - (nodeQueryOrder(nodes, b.id) ?? 0),
     )
   }
-  for (const node of candidates) {
-    if (!node.source?.manifest.cutters?.length) continue
-    for (const cutter of node.source.manifest.cutters) {
-      const name = cutter.host === 'mounted' ? 'cutout' : `cut:${cutter.host}`
-      if (resolveCutterHost(node, name, nodes)?.id !== surface.id) continue
-      // Item Y is relative to its support: floor elevation is added by the viewer,
-      // while a ceiling child already lives in the ceiling's local frame.
-      const minY =
-        node.position[1] + Math.min(cutter.minY * node.scale[1], cutter.maxY * node.scale[1])
-      const maxY =
-        node.position[1] + Math.max(cutter.minY * node.scale[1], cutter.maxY * node.scale[1])
-      const bottom = isNativeSlab(surface) ? -surface.thickness : 0
-      if (minY > 1e-5 || maxY < bottom - 1e-5) continue
-      const cos = Math.cos(node.rotation[1]),
-        sin = Math.sin(node.rotation[1])
-      holes.push(
-        cutter.polygon.map(([x, z]): [number, number] => [
-          node.position[0] + x! * node.scale[0] * cos + z! * node.scale[2] * sin,
-          node.position[2] - x! * node.scale[0] * sin + z! * node.scale[2] * cos,
-        ]),
-      )
-    }
+  const cuts = candidates.flatMap((child) =>
+    cutsOnHost(surface, child, nodes, (node, ctx) => {
+      if (node.type === 'item') return itemCuts(node, ctx)
+      // API v1 plugins can still supply a projected outline.
+      const ring =
+        !floor && nodeRegistry.forNode(node)?.capabilities.ceilingCut?.buildCeilingHole(node)
+      return ring ? [throughCut(surface.id, 'underside', ring)] : []
+    }),
+  )
+  if (floor) {
+    const level = nodes[surface.parentId ?? '']
+    const siteId = nodes[level?.parentId ?? '']?.parentId
+    if (siteId)
+      for (const rock of rocksOf(siteId, nodes))
+        cuts.push(...cutsOnHost(surface, rock, nodes, rockCuts))
   }
-  if (isNativeSlab(surface)) holes.push(...rockSlabHoles(surface, nodes))
-  return holes
+  return cuts
+    .filter(
+      (cut) => cut.host.surfaceId === (floor ? 'top' : 'underside') && cut.depth === 'through',
+    )
+    .map((cut) => cutRing(cut.shape))
 }
 
 export function withHostedCutterHoles<T extends Surface>(

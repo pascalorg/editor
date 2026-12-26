@@ -1,9 +1,4 @@
-import {
-  type AnyNode,
-  getScaledDimensions,
-  type ItemNode as ItemNodeType,
-  itemSurfacePose,
-} from '@pascal-app/core'
+import { coreDefinitions, type ItemNode as ItemNodeType, itemCuts } from '@pascal-app/core'
 import { itemFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -48,7 +43,6 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
   schema: ItemNode,
   frame: itemFrame,
 
-  surfacePose: itemSurfacePose,
   category: 'furnish',
   surfaceRole: 'furnishing',
   // Defaults shape is cast: the schema requires a fully-typed `asset`
@@ -76,6 +70,7 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
       },
     }) as unknown as Omit<ItemNodeType, 'id' | 'type'>,
   capabilities: {
+    ...coreDefinitions['item'],
     reveal: { phase: 'furnishing', style: 'drop', height: 0.3 },
     revealOnEdit: ['scale'],
     batchable: itemBatchable,
@@ -92,68 +87,10 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
         },
       },
     },
-    duplicable: { subtree: 'with-children' },
     deletable: true,
     mechanism: itemMechanism,
     lighting: itemLighting,
-    // Items participate in compositions — e.g. "table-with-plants",
-    // "shelf-with-books-on-top" — so they're presettable in their own
-    // right (and as descendants of presettable parents). The GLB-kind
-    // catalog still exists alongside; preset-flavoured items become
-    // siblings of GLB items inside the unified `items` table.
-    //
-    // Items can be hosted on walls (assets with `attachTo: 'wall'`)
-    // via `wallId` + `wallT`, or on a roof-segment wall face via
-    // `roofSegmentId`. When a composition that includes a wall-hosted
-    // item is saved as a preset (a sconce, a hanging shelf, etc.), the
-    // host app strips these via `getHostRefFields(def)` so the
-    // descendant re-attaches against the new host geometry at
-    // placement time.
-    hostRefFields: ['wallId', 'wallT', 'roofSegmentId', 'roofFace', 'blockFaceId'],
-    // Floor items get lifted by slabs underneath via the generic
-    // `<FloorElevationSystem>`. Wall- / ceiling-attached items live in
-    // their parent's local frame and skip the lift via `applies`.
-    floorPlaced: {
-      footprint: (node) => {
-        const item = node as ItemNodeType
-        return { dimensions: getScaledDimensions(item), rotation: item.rotation }
-      },
-      applies: (node) => !(node as ItemNodeType).asset.attachTo,
-      collides: true,
-    },
-    // Recessed ceiling fixtures cut a hole in their host ceiling. The viewer's
-    // CeilingSystem queries this capability on each child of a ceiling so it
-    // never needs to branch on `node.type`.
-    ceilingCut: {
-      buildCeilingHole(rawNode: AnyNode): Array<[number, number]> | null {
-        const node = rawNode as ItemNodeType
-        if (!node.asset.recessed || node.asset.attachTo !== 'ceiling') return null
-
-        // Inset slightly so the fixture's trim (widest part, sitting in the
-        // ceiling plane) overlaps the solid ceiling around the opening and hides
-        // the cut edge. Same constant the old ceiling-system used.
-        const INSET = 0.82
-        const [width, , depth] = getScaledDimensions(node)
-        const halfW = (width / 2) * INSET
-        const halfD = (depth / 2) * INSET
-        const cx = node.position[0]
-        const cz = node.position[2]
-        const yaw = node.rotation?.[1] ?? 0
-        const cos = Math.cos(yaw)
-        const sin = Math.sin(yaw)
-
-        // Rotate the (inset) footprint corners about Y and translate to the
-        // item's plan position. Y-rotation of (dx, dz): (dx·cos + dz·sin, −dx·sin + dz·cos).
-        return (
-          [
-            [-halfW, -halfD],
-            [halfW, -halfD],
-            [halfW, halfD],
-            [-halfW, halfD],
-          ] as Array<[number, number]>
-        ).map(([dx, dz]) => [cx + dx * cos + dz * sin, cz - dx * sin + dz * cos])
-      },
-    },
+    cuts: itemCuts,
   },
   renderer: {
     kind: 'parametric',
@@ -171,6 +108,11 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
     label: 'Item',
     description: 'A catalog-backed item (furniture, fixtures, decorations).',
     icon: { kind: 'url', src: '/icons/item.webp' },
+    ask: {
+      noun: 'item',
+      first: ['Swap for something similar', 'Put it against the wall', 'Remove it'],
+      next: ['Turn it 90°', 'Make it bigger', 'Change its colour', 'Add another one'],
+    },
     paletteSection: 'furnish',
     paletteOrder: 10,
   },

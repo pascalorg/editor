@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   ceilingBuildUpThickness,
+  ceilingRoomTop,
   formatAreaLabel,
   formatLinearMeasurement,
   type ParametricDescriptor,
@@ -88,6 +89,20 @@ function heightFields(
   const unit = display?.unit ?? 'metric'
   const { min, max } = ceilingHeightRange(ceiling, nodes, CEILING_PANEL_MIN_HEIGHT)
   const length = (value: number) => formatLinearMeasurement(value, unit, display?.metricNotation)
+  const given = ceilingRoomTop(ceiling, nodes)
+  if (given !== undefined)
+    return [
+      {
+        key: 'roomTop',
+        kind: 'text',
+        readOnly: true,
+        label: /* i18n */ { id: 'node.ceiling.panel.height', message: 'Height' },
+        hint: /* i18n */ {
+          id: 'node.ceiling.panel.setByRoom',
+          message: 'Set by the height of the room below it',
+        },
+      },
+    ]
   const follows = ceiling.height == null
   return [
     {
@@ -222,9 +237,15 @@ export const ceilingParametrics: ParametricDescriptor<CeilingNode> = {
   ],
   target: {
     groups: ceilingGroups,
-    value: (ceiling, key, { display }) => {
+    value: (ceiling, key, { sceneApi, display }) => {
       const unit = display?.unit ?? 'metric'
       switch (key) {
+        case 'roomTop':
+          return formatLinearMeasurement(
+            resolveCeilingHeight(ceiling, sceneApi.nodes() as Nodes),
+            unit,
+            display?.metricNotation,
+          )
         case 'top':
           return ceiling.height == null ? 'level' : 'custom'
         case 'heightPreset': {

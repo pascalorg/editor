@@ -1,7 +1,8 @@
 import { adjacentLevelId } from '../lib/floor-opening-intent'
 import { area, intersection, type Ring, union } from '../lib/polygon-boolean'
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, CeilingNode, SlabNode } from '../schema'
-import { isNativeSlab } from '../schema/element-base-kinds'
+import { nativeRecord } from '../schema/element-base-kinds'
 import { FloorOpeningNode } from '../schema/nodes/floor-opening'
 import { loadMigration } from './load-migration'
 
@@ -22,11 +23,11 @@ function matchingCeilingHole(nodes: Record<string, unknown>, levelId: string, po
   if (!below) return false
   const size = area([{ outer: polygon, holes: [] }])
   if (size < 1e-4) return false
-  return Object.values(nodes).some((value) => {
-    const ceiling = value as CeilingNode
+  return queryNodes<CeilingNode>(nodes as Record<string, AnyNode>, {
+    type: 'ceiling',
+    parentId: below,
+  }).some((ceiling) => {
     return (
-      ceiling.type === 'ceiling' &&
-      ceiling.parentId === below &&
       (ceiling.boundary === 'auto' || ceiling.autoFromWalls) &&
       ceiling.holes?.some(
         (hole) =>
@@ -51,10 +52,10 @@ function migrateFloorOpeningNodesOnView(sourceNodes: Record<string, unknown>) {
   let adoptedHoles = 0
   let dedupes = 0
   let unions = 0
-  for (const value of Object.values(sourceNodes)) {
-    const slab = value as SlabNode
+  for (const slab of queryNodes<SlabNode>(sourceNodes as Record<string, AnyNode>, {
+    type: 'slab',
+  }).filter(nativeRecord)) {
     if (
-      !isNativeSlab(slab) ||
       !(slab.boundary === 'auto' || slab.autoFromWalls) ||
       (slab.recessed === true && slab.autoFromWalls && !slab.boundary) ||
       !slab.parentId ||

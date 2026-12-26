@@ -6,6 +6,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { editByHand } from './edit-consent'
+import { nodeWith } from './node-with'
 
 /** A field edit with what its kind's parametrics derive and reconcile from it, as updates. */
 export function parametricNodeUpdates(
@@ -21,7 +22,7 @@ export function parametricNodeUpdates(
     | undefined
   let patch = requestedPatch as Record<string, unknown>
   if (parametrics?.derive) {
-    const next = { ...node, ...patch } as AnyNode
+    const next = nodeWith(node, patch)
     patch = {
       ...patch,
       ...parametrics.derive(next, patch as Partial<AnyNode>, node, nodes),
@@ -32,7 +33,7 @@ export function parametricNodeUpdates(
     { id: nodeId, data: patch as Partial<AnyNode> },
   ]
   if (parametrics?.reconcile) {
-    const next = { ...node, ...patch } as AnyNode
+    const next = nodeWith(node, patch)
     updates.push(...parametrics.reconcile(node, next, { ...nodes, [nodeId]: next }))
   }
   return updates

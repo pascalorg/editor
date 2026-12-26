@@ -2,6 +2,9 @@
 
 import {
   type AnyNodeId,
+  floorToOpen,
+  isStackInput,
+  nodeAt,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -10,6 +13,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import {
   describeZoneOutline,
+  OpenedFloorMesh,
   RoomAssemblyMesh,
   type RoomSelectionRecord,
   resolveRoomAssemblyHeights,
@@ -38,8 +42,8 @@ function useZoneOutline(pointedId: string | undefined) {
   const unitFocused = useViewer((state) => !!state.focusedUnitId)
   const zone = useScene((state) => {
     for (const id of [hoveredId, pointedId, selectedId]) {
-      const node = id ? state.nodes[id as AnyNodeId] : undefined
-      if (node?.type === 'zone') return node
+      const node = nodeAt(state.nodes, id, 'zone')
+      if (node) return node
     }
     return null
   })
@@ -71,6 +75,8 @@ function useRoomHighlight() {
   // No phase gate: site never hovers or keeps a room (`roomPickingEnabled`).
   const enabled = useEditor((state) => state.mode === 'select')
   if (enabled && !visible && inHand && zoneOutline?.zoneId === inHand) return zoneOutline
+  // The box of a room follows its top while that is held.
+  if (enabled && !visible && inHand && room?.zoneId === inHand) return room
   if (!(enabled && visible)) return null
   // A zone a chat points at shows over a kept room: it is what the person is reaching for.
   if (zoneOutline && zoneOutline.zoneId === pointedId && room?.zoneId !== pointedId)
@@ -80,25 +86,39 @@ function useRoomHighlight() {
 
 function RoomMesh({ room }: { room: RoomSelectionRecord }) {
   const { levelId } = room.key
-  // Zone, plate and ceiling edits already produce a new record; wall and
-  // storey heights live on these nodes.
-  const heightSources = useScene(
-    useShallow((state) => [
-      state.nodes[levelId as keyof typeof state.nodes],
-      ...room.boundaryWallIds.map((id) => state.nodes[id as keyof typeof state.nodes]),
-    ]),
+  const nodes = useScene((state) => state.nodes)
+  // A dragged furnishing cannot change the storey stack or any room section.
+  const overrides = useLiveNodeOverrides(
+    useShallow(
+      (state) =>
+        new Map([...state.overrides].filter(([id]) => isStackInput(nodes[id as AnyNodeId]))),
+    ),
   )
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `heightSources` re-resolves heights from the current node map.
   const heights = useMemo(
-    () => resolveRoomAssemblyHeights(room, useScene.getState().nodes),
-    [room, heightSources],
+    () => resolveRoomAssemblyHeights(room, nodes, overrides),
+    [room, nodes, overrides],
+  )
+  // Only a top in hand opens floor that is still there.
+  const held = overrides.has(room.zoneId)
+  const opened = useMemo(
+    () => (held && heights ? floorToOpen(nodes, heights) : []),
+    [held, heights, nodes],
   )
   return (
-    <RoomAssemblyMesh
-      heights={heights}
-      levelObject={() => sceneRegistry.nodes.get(levelId)}
-      room={room}
-    />
+    <>
+      <RoomAssemblyMesh
+        heights={heights}
+        levelObject={() => sceneRegistry.nodes.get(levelId)}
+        room={room}
+      />
+      {opened.map((floor) => (
+        <OpenedFloorMesh
+          key={floor.levelId}
+          levelObject={() => sceneRegistry.nodes.get(floor.levelId)}
+          opened={floor}
+        />
+      ))}
+    </>
   )
 }
 

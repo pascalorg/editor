@@ -1,8 +1,15 @@
-import { useScene } from '@pascal-app/core'
+import {
+  type AnyNodeDefinition,
+  elementBaseKind,
+  nodeRegistry,
+  registerNode,
+  useScene,
+} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { _roots, act, createRoot, extend } from '@react-three/fiber'
 import type { ReactNode } from 'react'
 import * as THREE from 'three'
+import { z } from 'zod'
 import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
 import useSessionGroups from '../store/use-session-groups'
@@ -18,12 +25,48 @@ extend({
   LineBasicMaterial: THREE.LineBasicMaterial,
 })
 
+/** Kinds a click can select, as their definitions say; a test that registers its own keeps it. */
+const SELECTABLE_KINDS = {
+  wall: 'structure',
+  fence: 'structure',
+  column: 'structure',
+  slab: 'structure',
+  ceiling: 'structure',
+  door: 'structure',
+  window: 'structure',
+  roof: 'structure',
+  'roof-segment': 'structure',
+  stair: 'structure',
+  'stair-segment': 'structure',
+  item: 'furnish',
+  spawn: 'site',
+  zone: 'site',
+} as const
+
+function registerSelectableKinds() {
+  for (const [kind, category] of Object.entries(SELECTABLE_KINDS)) {
+    if (nodeRegistry.has(kind)) continue
+    registerNode({
+      kind,
+      elementBase: elementBaseKind(kind) ? true : undefined,
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
+      schema: z.object({ type: z.literal(kind) }) as never,
+      category,
+      defaults: () => ({}),
+      capabilities: { selectable: {} },
+      parametrics: kind.endsWith('-segment') ? { groups: [], partOfParent: true } : undefined,
+    } as unknown as AnyNodeDefinition)
+  }
+}
+
 export async function withSelectionHarness(
   run: (harness: {
     render: (node: ReactNode) => Promise<void>
     canvas: HTMLCanvasElement
   }) => Promise<void>,
 ) {
+  const restoreRegistry = nodeRegistry._snapshot()
+  registerSelectableKinds()
   const scene = useScene.getState()
   const viewer = useViewer.getState()
   const editor = useEditor.getState()
@@ -70,6 +113,7 @@ export async function withSelectionHarness(
   } finally {
     await act(async () => root.render(null))
     _roots.delete(canvas)
+    restoreRegistry()
     useScene.setState(scene)
     useViewer.setState(viewer)
     useEditor.setState(editor)

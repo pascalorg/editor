@@ -9,21 +9,26 @@ import { text } from './export/ifc-model'
 import type { StepValue } from './export/step'
 
 type Fields = Record<string, unknown>
-export function isStructuralKind(kind: string): kind is 'beam' | 'column' | 'slab' {
-  return kind === 'beam' || kind === 'column' || kind === 'slab'
+export function hasStructuralRecipe(kind: string): kind is keyof typeof sectionFields {
+  return Object.hasOwn(sectionFields, kind)
+}
+export function isStructuralKind(
+  kind: string,
+): kind is keyof typeof sectionFields | 'member' | 'plate' {
+  return hasStructuralRecipe(kind) || kind === 'member' || kind === 'plate'
 }
 
 // Only declarative construction values travel in the product property set.
 // Spatial ownership, typing and IFC identity come from IFC relationships.
 const sectionFields = {
-  beam: 'start end width depth size plies material placement topElevation',
-  slab: 'polygon holes holeMetadata elevation floorHeight referenceFloorElevation foundation thickness recessed recessedRimElevation fillToTerrain boundary support plateRole railing autoFromWalls material materialPreset',
+  beam: 'section start end width depth size plies material placement topElevation',
+  slab: 'assembly polygon holes holeMetadata elevation floorHeight referenceFloorElevation foundation thickness recessed recessedRimElevation fillToTerrain boundary support plateRole railing autoFromWalls material materialPreset',
   column:
-    'position rotation style crossSection height radius width depth edgeSoftness baseHeight capitalHeight shaftProfile shaftTaper shaftBulge shaftStartScale shaftEndScale shaftSegmentCount shaftTwistStep shaftCornerRadius shaftDetail baseStyle baseWidthScale baseDepthScale baseTierCount baseStepSpread basePlinthHeightRatio baseRoundBandScale baseNeckScale baseRoundBandCount baseRibCount baseCarvingLevel basePanelInset capitalStyle capitalWidthScale capitalDepthScale capitalTierCount capitalStepSpread capitalBandCount voluteSize voluteCount leafCount leafRows bracketDepth bracketTierCount pendantCount capitalCarvingLevel ringCount ringPlacement ringThickness ringSpread fluteCount fluteDepth fluteWidth spiralTwist spiralRibCount panelCount panelInsetDepth panelShape latheRingCount latheRingSpacing carvingLevel carvingPlacement lowerBandEnabled lowerBandHeight lowerBandCarvingLevel dentilCount beadCount supportStyle braceWidth braceDepth braceBottomSpread braceTopSpread bracePlateEnabled role postBase material materialPreset',
+    'section position rotation style crossSection height radius width depth edgeSoftness baseHeight capitalHeight shaftProfile shaftTaper shaftBulge shaftStartScale shaftEndScale shaftSegmentCount shaftTwistStep shaftCornerRadius shaftDetail baseStyle baseWidthScale baseDepthScale baseTierCount baseStepSpread basePlinthHeightRatio baseRoundBandScale baseNeckScale baseRoundBandCount baseRibCount baseCarvingLevel basePanelInset capitalStyle capitalWidthScale capitalDepthScale capitalTierCount capitalStepSpread capitalBandCount voluteSize voluteCount leafCount leafRows bracketDepth bracketTierCount pendantCount capitalCarvingLevel ringCount ringPlacement ringThickness ringSpread fluteCount fluteDepth fluteWidth spiralTwist spiralRibCount panelCount panelInsetDepth panelShape latheRingCount latheRingSpacing carvingLevel carvingPlacement lowerBandEnabled lowerBandHeight lowerBandCarvingLevel dentilCount beadCount supportStyle braceWidth braceDepth braceBottomSpread braceTopSpread bracePlateEnabled role postBase material materialPreset',
 }
-const common = 'slots predefinedType params'
+const common = 'slots predefinedType params layerSet profileSet untypedBody'
 const generalFields = 'position rotation shapeSource contracts ' + common
-const typeFields = 'shapeSource paramSchema contracts ' + common
+const typeFields = 'shapeSource paramSchema contracts slots predefinedType params'
 function pick(fields: Fields, keys: string) {
   return Object.fromEntries(
     keys
@@ -65,7 +70,7 @@ export function structureProperties(node: Node, type?: Node): Array<[string, Ste
 export function readStructure(type: string, entity: string, values: Fields, base: Fields) {
   if (!isStructuralKind(type) || entity !== 'IFC' + type.toUpperCase()) return
   try {
-    if (typeof values.NativeConstruction === 'string') {
+    if (hasStructuralRecipe(type) && typeof values.NativeConstruction === 'string') {
       const fields = pick(JSON.parse(values.NativeConstruction), sectionFields[type] + ' ' + common)
       if (
         (type === 'slab' && !Array.isArray(fields.polygon)) ||

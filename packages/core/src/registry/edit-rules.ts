@@ -18,6 +18,11 @@ export type SettledEdit = {
    * behind here may come in the next part. Nothing can be created or removed.
    */
   partial?: boolean
+  /**
+   * The edit is an undo or a redo: it gives back what a step took as it was. A rule may still fit to
+   * the scene of now what it works out, and leaves alone what a person chose.
+   */
+  restores?: boolean
 }
 
 /**

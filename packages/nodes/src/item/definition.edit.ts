@@ -1,17 +1,16 @@
 import {
   type AnyNodeId,
   defaultI18n,
-  evaluateSurface,
   getEffectiveCutterNode,
   getScaledDimensions,
   type ItemNode as ItemNodeType,
-  placementSurface,
   resolveCutterHost,
   toggleMechanism,
 } from '@pascal-app/core'
 
 import { type FloorplanNodeExtension, useEditor } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
+import { attachmentNeeds } from '../shared/attachment-needs'
 import { itemHasLights, itemMechanism, toggleItemLights } from '../shared/item-interactions'
 import { restingFloorplanAffectedIds } from '../shared/resting-surface-plan'
 import { buildItemContextualDimensions } from './floorplan'
@@ -32,58 +31,40 @@ function isWallMountedItem(node: ItemNodeType): boolean {
 }
 
 export const itemEditContribution: NodeEditContribution<typeof ItemNode> = {
+  toolReady: () => !!useEditor.getState().selectedItem,
   placement: {
-    family: 'place-on-surface',
-    options: {
-      surfaces: ['floor', 'wall', 'ceiling', 'item', 'roof'],
-      pose: 'normal',
-      parent: 'host',
-      snapTo: ['axis'],
-      hungIn3d: 'wall',
-    },
-    ready: () => !!useEditor.getState().selectedItem,
-    feature: (node) => (node.blockFaceId ? `face:${node.blockFaceId}` : undefined),
-    surface: (node) =>
-      node.asset.attachTo === 'wall' || node.asset.attachTo === 'wall-side'
-        ? 'wall'
-        : node.asset.attachTo === 'ceiling'
-          ? 'ceiling'
-          : undefined,
-    validate: (node, nodes) =>
-      itemPlacementNotice(node, { nodes })
-        ? defaultI18n._(
-            /* i18n */ {
-              id: 'node.item.placement.blocked',
-              message: 'This item blocks a doorway or does not fit its room.',
+    goesOn: (node) => attachmentNeeds(node.asset.attachTo),
+    snapTo: ['axis', 'back'],
+    seed: (node) => ({
+      asset: ItemNode.parse({
+        ...node,
+        asset: { ...node.asset, ...useEditor.getState().selectedItem },
+      }).asset,
+    }),
+    fit: (node, { host, surface }) =>
+      node.surfaceBinding && surface
+        ? {
+            node: {
+              ...node,
+              side: surface.id === 'b' ? 'back' : 'front',
+              wallId: surface.facing === 'side' ? host.id : undefined,
             },
-          )
-        : null,
-    placedFields: (node, context) => {
-      if (!context)
-        return {
-          asset: ItemNode.parse({
-            ...node,
-            asset: { ...node.asset, ...useEditor.getState().selectedItem },
-          }).asset,
-        }
-      const binding = node.surfaceBinding
-      if (!binding) return {}
-      const host = context.nodes[binding.target]
-      if (!host) return {}
-      const normalY = evaluateSurface(
-        host,
-        binding.feature,
-        binding.u,
-        binding.v,
-        (id) => context.nodes[id],
-      ).axes[1][1]
-      const surface =
-        Math.abs(normalY) < 0.1 ? 'wall' : normalY < -0.9 ? 'ceiling' : placementSurface(host)
-      return {
-        side: binding.feature === 'b' ? 'back' : 'front',
-        wallId: surface === 'wall' ? host.id : undefined,
-      }
-    },
+          }
+        : { node },
+    plan: (node, nodes) => ({
+      node,
+      refused: itemPlacementNotice(node, { nodes })
+        ? {
+            alt: true,
+            reason: defaultI18n._(
+              /* i18n */ {
+                id: 'node.item.placement.blocked',
+                message: 'This item blocks a doorway or does not fit its room.',
+              },
+            ),
+          }
+        : undefined,
+    }),
   },
   snapProfile: 'item',
   facingIndicator: true,

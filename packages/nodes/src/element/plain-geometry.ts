@@ -1,4 +1,4 @@
-import type { AnyNode, AnyNodeId, ElementLike } from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, ELEMENT_RECIPES, type ElementLike } from '@pascal-app/core'
 import { createElementTransformResolver } from '@pascal-app/core/element-transform'
 import {
   geometryBounds,
@@ -92,7 +92,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, Elemen
       if (part && row?.detachedParts?.includes(part.partId)) continue
       const partType = typeOf(part?.typeId)
       const override = part ? row?.partOverrides?.[part.partId] : undefined
-      const params = part ? partParams(baseParams, part, partType, row) : baseParams
+      const values = part ? partParams(baseParams, part, partType, row) : baseParams
       const appearance = part
         ? {
             ...(partType ? partType.slots : type?.slots),
@@ -105,20 +105,31 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, Elemen
         ? (part.shape ?? partType?.shapeSource)
         : (node.shapeSource ?? type?.shapeSource)
       if (!shape || shape.kind === 'none') {
-        if (cuts.some((c) => c.placementId === row?.placementId))
+        if (cuts.some((c) => c.host.placementId === row?.placementId))
           throw new Error('Cut host has no geometry')
         continue
       }
       if (shape.kind === 'native')
         throw new Error('Native geometry requires its registered builder')
-      const ownCuts = cuts.filter((c) => c.placementId === row?.placementId)
-      if (
-        ownCuts.length &&
-        (shape.kind !== 'recipe' ||
-          !['pascal:extruded-slab', 'pascal:extruded-plate'].includes(shape.recipeId))
-      )
-        throw new Error('Shape source does not accept analytic cuts')
-      const shapeContracts = part ? partType?.contracts : contracts
+      const layers = part
+        ? partType?.layerSet
+        : node.layerSet === undefined
+          ? type?.layerSet
+          : node.layerSet
+      const planar = shape.kind === 'recipe' && ELEMENT_RECIPES[shape.recipeId]?.layers
+      const ownCuts = cuts.filter((c) => c.host.placementId === row?.placementId)
+      if (ownCuts.length && !planar) throw new Error('Shape source does not accept analytic cuts')
+      let shapeContracts = part ? partType?.contracts : contracts
+      let params = values
+      if (layers && planar) {
+        const thickness = layers.layers.reduce((sum, layer) => sum + layer.thickness, 0)
+        params = { ...values, thickness }
+        if (shapeContracts?.hostsOpening?.length)
+          shapeContracts = {
+            ...shapeContracts,
+            hostsOpening: shapeContracts.hostsOpening.map((surface) => ({ ...surface, thickness })),
+          }
+      }
       const holes =
         ownCuts.length && shape.kind === 'recipe'
           ? cutHoles(
@@ -127,7 +138,8 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, Elemen
               row?.placementId,
             )
           : []
-      const recipeKey = `${shapeKey(shape)}:${json(params)}:${detail}:${shapeContracts ? shapeKey(shapeContracts) : ''}:${json(holes)}`
+      const section = part ? partType?.profileSet : (node.profileSet ?? type?.profileSet)
+      const recipeKey = `${section ? shapeKey(section) : ''}:${shapeKey(shape)}:${json(params)}:${detail}:${shapeContracts ? shapeKey(shapeContracts) : ''}:${json(holes)}`
       let built = shapes.get(recipeKey)
       if (!built) {
         built =
@@ -139,6 +151,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, Elemen
                 detail,
                 shapeContracts,
                 holes,
+                section,
               )
             : shape.kind === 'template'
               ? buildElementTemplate(shape, params, detail)

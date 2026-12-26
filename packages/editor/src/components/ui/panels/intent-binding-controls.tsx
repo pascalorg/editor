@@ -12,6 +12,7 @@ import {
   buildUnbindTopPatch,
   collectAxisDatums,
   collectVerticalDatums,
+  derivedParts,
   formatLinearMeasurement,
   formatNumber,
   getIntentTopConfig,
@@ -26,6 +27,7 @@ import {
   type PlanBinding,
   resolveIntent,
   type SnapDatum,
+  topFollowOf,
   useLiveNodeOverrides,
   useLocale,
   usePascalI18n,
@@ -37,6 +39,7 @@ import { Check, ChevronDown, RotateCcw, Unlink } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { editByHand } from '../../../lib/edit-consent'
 import { formatVerticalDatumLabel } from '../../../lib/intent-top-handle'
+import { nodeWith, patchWith } from '../../../lib/node-with'
 import { cn } from '../../../lib/utils'
 import { PanelSection } from '../controls/panel-section'
 import { SliderControl } from '../controls/slider-control'
@@ -110,19 +113,27 @@ export type IntentDatumOption = {
   active: boolean
 }
 
+const PLAIN_CHIP =
+  'inline-flex max-w-full items-center gap-1 rounded-full bg-black/5 px-2.5 py-0.5 font-medium text-[11px] text-muted-foreground transition-colors hover:bg-black/10 hover:text-foreground dark:bg-white/8 dark:hover:bg-white/15'
+const BOUND_CHIP =
+  'inline-flex max-w-full items-center gap-1 rounded-full bg-indigo-500/12 px-2.5 py-0.5 font-medium text-[11px] text-indigo-700 transition-colors hover:bg-indigo-500/20 dark:bg-indigo-400/15 dark:text-indigo-200 dark:hover:bg-indigo-400/25'
+
 export function IntentDatumChip({
   slot,
   label,
   options,
   onSelect,
   onUnbind,
+  unbindLabel,
   reset,
 }: {
   slot: string
   label: string
   options: readonly IntentDatumOption[]
   onSelect: (datum: SnapDatum) => void
-  onUnbind: () => void
+  /** Absent while nothing is attached: the chip then offers what there is to attach to. */
+  onUnbind?: () => void
+  unbindLabel?: string
   reset?: { label: string; onSelect: () => void }
 }) {
   const i18n = usePascalI18n()
@@ -132,8 +143,9 @@ export function IntentDatumChip({
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
         <button
-          className="inline-flex max-w-full items-center gap-1 rounded-full bg-indigo-500/12 px-2.5 py-0.5 font-medium text-[11px] text-indigo-700 transition-colors hover:bg-indigo-500/20 dark:bg-indigo-400/15 dark:text-indigo-200 dark:hover:bg-indigo-400/25"
-          data-intent-chip={slot}
+          className={onUnbind ? BOUND_CHIP : PLAIN_CHIP}
+          data-intent-attach={onUnbind ? undefined : slot}
+          data-intent-chip={onUnbind ? slot : undefined}
           type="button"
         >
           <span className="truncate">{label}</span>
@@ -163,7 +175,7 @@ export function IntentDatumChip({
               {option.active ? <Check className="h-3 w-3 shrink-0" /> : null}
             </button>
           ))}
-          <div className="my-1 h-px bg-border/60" />
+          {onUnbind ? <div className="my-1 h-px bg-border/60" /> : null}
           {reset ? (
             <button
               className="flex w-full items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:bg-black/6 hover:text-foreground dark:hover:bg-white/10"
@@ -179,19 +191,21 @@ export function IntentDatumChip({
               <span>{reset.label}</span>
             </button>
           ) : null}
-          <button
-            className="flex w-full items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:bg-black/6 hover:text-foreground dark:hover:bg-white/10"
-            data-intent-unbind={slot}
-            onClick={() => {
-              onUnbind()
-              setOpen(false)
-            }}
-            role="menuitem"
-            type="button"
-          >
-            <Unlink className="h-3 w-3 shrink-0" />
-            <span>{i18n._({ id: 'editor.intent.unbind', message: 'Unbind' })}</span>
-          </button>
+          {onUnbind ? (
+            <button
+              className="flex w-full items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:bg-black/6 hover:text-foreground dark:hover:bg-white/10"
+              data-intent-unbind={slot}
+              onClick={() => {
+                onUnbind()
+                setOpen(false)
+              }}
+              role="menuitem"
+              type="button"
+            >
+              <Unlink className="h-3 w-3 shrink-0" />
+              <span>{unbindLabel ?? i18n._({ id: 'editor.intent.unbind', message: 'Unbind' })}</span>
+            </button>
+          ) : null}
         </div>
       </PopoverContent>
     </Popover>
@@ -199,16 +213,14 @@ export function IntentDatumChip({
 }
 
 function previewPatchWithTopValue(
+  node: AnyNode,
   patch: Partial<AnyNode>,
   baseElevation: number,
   heightValue: number,
 ): Partial<AnyNode> {
   const top = (patch as { top?: Binding }).top
-  if (!top) return patch
-  return {
-    ...patch,
-    top: { ...top, value: round6(baseElevation + heightValue) },
-  } as Partial<AnyNode>
+  if (!top || !derivedParts(node).top) return patch
+  return patchWith(patch, { top: { ...top, value: round6(baseElevation + heightValue) } })
 }
 
 export interface IntentHeightRowProps {
@@ -258,7 +270,7 @@ export function IntentHeightRow({
   const node = useMemo<AnyNode | undefined>(() => {
     if (!sceneNode) return undefined
     if (!liveOverride || Object.keys(liveOverride).length === 0) return sceneNode
-    return { ...sceneNode, ...liveOverride } as AnyNode
+    return nodeWith(sceneNode, liveOverride)
   }, [sceneNode, liveOverride])
 
   const [clampLimit, setClampLimit] = useState<'min' | 'max' | null>(null)
@@ -309,6 +321,12 @@ export function IntentHeightRow({
     [node, nodes],
   )
 
+  const heightText = node
+    ? getIntentTopConfig(node)?.heightText?.(node, nodes, (meters) =>
+        formatLinearMeasurement(meters, unit, metricNotation),
+      )
+    : null
+
   const top = sceneNode ? getNodeTopBinding(sceneNode) : undefined
   const resetAction = useMemo(() => {
     if (!sceneNode) return null
@@ -316,7 +334,7 @@ export function IntentHeightRow({
   }, [sceneNode, nodes])
 
   const datumOptions = useMemo<IntentDatumOption[]>(() => {
-    if (!(sceneNode && top)) return []
+    if (!sceneNode) return []
     const datums = collectVerticalDatums(nodes, sceneNode.id, { forField: 'top' })
     return datums
       .filter((datum) => datum.localElevation - effectiveBase >= range.min - 1e-6)
@@ -324,7 +342,9 @@ export function IntentHeightRow({
         target: datum.target,
         feature: datum.feature,
         label: formatVerticalDatumLabel(datum.targetNode, datum.feature, i18n, locale),
-        active: datum.target === top.target && datum.feature === (top.feature ?? 'top'),
+        active: Boolean(
+          top && datum.target === top.target && datum.feature === (top.feature ?? 'top'),
+        ),
       }))
   }, [sceneNode, top, nodes, effectiveBase, range.min, i18n, locale])
 
@@ -355,7 +375,7 @@ export function IntentHeightRow({
         baseElevation: liveBase,
       })
       if (edit.clamped) setClampLimit(edit.clampedLimit)
-      publishPreview(previewPatchWithTopValue(edit.patch, liveBase, edit.value))
+      publishPreview(previewPatchWithTopValue(liveNode,edit.patch,liveBase,edit.value))
     },
     [nodeId, baseElevation, onUnboundPreview, publishPreview],
   )
@@ -445,11 +465,28 @@ export function IntentHeightRow({
           })
         : null
 
+  const topFeature = top?.feature ?? 'top'
+  const reset = resetAction && {
+    label: i18n._(resetAction.label),
+    onSelect: () => {
+      setClampLimit(null)
+      applyCommit(resetAction.patch)
+    },
+  }
+  const offers = top
+    ? []
+    : datumOptions.filter(({ target, feature }) => {
+        const candidate = nodes[target as AnyNodeId]
+        return (
+          candidate &&
+          topFollowOf(sceneNode)?.datum(sceneNode, candidate, feature) === 'offer'
+        )
+      })
   const chip = top ? (
     <IntentDatumChip
       label={formatIntentDatumChip({
         targetNode: nodes[top.target as AnyNodeId],
-        feature: top.feature ?? 'top',
+        feature: topFeature,
         offset: top.offset,
         unit,
         metricNotation,
@@ -459,28 +496,36 @@ export function IntentHeightRow({
       onSelect={handleSelectDatum}
       onUnbind={handleUnbind}
       options={datumOptions}
-      reset={resetAction ? {
-        label: i18n._(resetAction.label),
-        onSelect: () => {
-          setClampLimit(null)
-          applyCommit(resetAction.patch)
-        },
-      } : undefined}
+      reset={reset || undefined}
       slot="top"
+      unbindLabel={
+        topFeature === 'underside'
+          ? i18n._({ id: 'editor.intent.detach', message: 'Detach' })
+          : undefined
+      }
     />
-  ) : resetAction ? (
-    <button
-      className="inline-flex max-w-full items-center gap-1 rounded-full bg-black/5 px-2.5 py-0.5 font-medium text-[11px] text-muted-foreground transition-colors hover:bg-black/10 hover:text-foreground dark:bg-white/8 dark:hover:bg-white/15"
-      data-intent-reset="top"
-      onClick={() => {
-        setClampLimit(null)
-        applyCommit(resetAction.patch)
-      }}
-      type="button"
-    >
-      <RotateCcw className="h-3 w-3 shrink-0 opacity-70" />
-      <span className="truncate">{i18n._(resetAction.label)}</span>
-    </button>
+  ) : offers.length || reset ? (
+    <span className="inline-flex max-w-full items-center gap-1">
+      {offers.length ? (
+        <IntentDatumChip
+          label={i18n._({ id: 'editor.intent.followRoof', message: 'Follow a roof…' })}
+          onSelect={handleSelectDatum}
+          options={offers}
+          slot="top"
+        />
+      ) : null}
+      {reset ? (
+        <button
+          className={PLAIN_CHIP}
+          data-intent-reset="top"
+          onClick={reset.onSelect}
+          type="button"
+        >
+          <RotateCcw className="h-3 w-3 shrink-0 opacity-70" />
+          <span className="truncate">{reset.label}</span>
+        </button>
+      ) : null}
+    </span>
   ) : undefined
 
   return (
@@ -501,6 +546,7 @@ export function IntentHeightRow({
       step={0.1}
       unit="m"
       value={effectiveHeight}
+      valueText={heightText ? i18n._(heightText) : undefined}
     />
   )
 }
@@ -540,7 +586,7 @@ function publishIntentBindingPreview(
   const doc = useScene.document
   const current = doc.get(nodeId)
   if (!current) return false
-  const candidate = { ...current, ...patch } as AnyNode
+  const candidate = nodeWith(current, patch)
   let resolvedPatch: Record<string, unknown> = { ...(patch as Record<string, unknown>) }
   try {
     const patches = resolveIntent(

@@ -6,6 +6,10 @@ import { resolveGutterOutletById } from '../systems/roof/outlet-lookup'
 /** A gutter run sits on its host's eave: a hit on it lands on that host's surface. */
 export const gutterSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'gutter' }>> = {
   category: 'roof',
+  offers: (_gutter, feature) =>
+    feature === 'run'
+      ? { dim: 'curve', facing: 'slope', takes: ['runoff'], carries: true }
+      : { dim: 'curve', takes: [], carries: true },
   features: (gutter) => ['run', ...gutter.outlets.map((o) => `outlet:${o.id}`)],
   evaluate: (gutter, feature, u) => {
     const outlet = feature.startsWith('outlet:')

@@ -1,4 +1,3 @@
-import { isFloorUnderlay } from '../../agent-operations/furniture-kind'
 import {
   CODE_PROFILES,
   type CodeProfile,
@@ -6,12 +5,13 @@ import {
   type Threshold,
   type ThresholdId,
 } from '../../building/code-profile'
+import { queryNodes } from '../../runtime/node-queries'
 import type { ItemNode } from '../../schema'
 import { catalogueKey } from './catalogue'
 import type { UsageIssue } from './findings'
 import { m, nameOf, quote, unique } from './labels'
 import { type Obstacle, obstaclesInBand, rayHit } from './obstacles'
-import { roomAt } from './pieces'
+import { roomAt, underlayAt } from './pieces'
 import type { Prism, UsageShapes } from './types'
 import type { Nodes } from './walls'
 
@@ -62,13 +62,9 @@ export function fixtureClearanceIssues(nodes: Nodes, shapes: UsageShapes): Usage
   const out: UsageIssue[] = []
 
   for (const level of shapes.levels) {
-    const prisms = level.prisms.filter(
-      (prism) =>
-        !(nodes[prism.nodeId]?.type === 'item' && isFloorUnderlay(nodes[prism.nodeId] as ItemNode)),
-    )
-    for (const item of Object.values(nodes)) {
-      if (item.type !== 'item' || item.visible === false || item.parentId !== level.levelId)
-        continue
+    const prisms = level.prisms.filter((prism) => !underlayAt(nodes, prism))
+    for (const item of queryNodes<ItemNode>(nodes, { type: 'item', parentId: level.levelId })) {
+      if (item.visible === false) continue
       const kind = kindOf(item)
       if (!kind) continue
       const own = prisms.filter((p) => p.nodeId === item.id)

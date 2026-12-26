@@ -270,15 +270,6 @@ describe('floorplan selection handle sizing', () => {
 })
 
 describe('floorplan affordance ownership', () => {
-  test('keeps the wall center curve drag owned by the floorplan dispatcher', () => {
-    expect(floorplanAffordanceReshapeScope('wall-curve', 'wall_1', undefined)).toEqual({
-      kind: 'reshaping',
-      nodeId: 'wall_1',
-      reshape: 'curve',
-      driver: 'floorplan',
-    })
-  })
-
   // With no scope, Select mode reads every snap mode as off, so these drags
   // never snapped to the grid on the plan.
   test('gives the MEP run point and segment drags a handle-drag scope in the run snap context', () => {
@@ -297,6 +288,20 @@ describe('floorplan affordance ownership', () => {
         }),
       ).toBe('polygon')
     }
+  })
+
+  test("a plugin's control point drag is a reshape: it snaps, and it blocks what a reshape blocks", () => {
+    const scope = floorplanAffordanceReshapeScope('path-control-point', 'path_1', { index: 2 })
+    expect(scope).toEqual({
+      kind: 'reshaping',
+      nodeId: 'path_1',
+      reshape: 'control-point',
+      index: 2,
+      driver: 'floorplan',
+    })
+    expect(
+      snapContextOf({ scope: scope!, mode: 'select', tool: null, profileOf: () => undefined }),
+    ).toBe('polygon')
   })
 })
 

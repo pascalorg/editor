@@ -36,6 +36,10 @@ export const wallReason = (reason: WallReason): string =>
             values: { name: calledOf(reason.there) },
           })
 
+/** What to say of an edit the scene refused for a door or window it cuts; null for another error. */
+export const refusalOf = (error: unknown): string | null =>
+  error instanceof Error && 'needs' in error ? wallReason({ needs: error.needs as AnyNode }) : null
+
 /** The settings a floor or ceiling loses are told of alike before and after. */
 const settingsGo = (room: string, surface: AnyNode) =>
   nodeRegistry.forNode(surface)?.surfaceRole === 'ceiling'

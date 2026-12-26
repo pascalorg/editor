@@ -567,6 +567,7 @@ export function withDraftsRestored(
         restoreElementBindings(restored as AnyNode, result, jumped),
         resolved[id],
         (id) => result![id as AnyNodeId],
+        before,
       )
       const parentId = live.parentId as AnyNodeId | undefined
       if (held.includes('parentId') && parentId && result[parentId]) {
@@ -606,6 +607,7 @@ export function withDraftsRestored(
         restoreElementBindings(result[nodeId]!, result),
         resolved[nodeId],
         (id) => result![id as AnyNodeId],
+        before,
       )
     parentId = result[id]!.parentId as AnyNodeId | undefined
     const previousParentId = after[id]?.parentId as AnyNodeId | undefined

@@ -138,7 +138,7 @@ describe('level footprint agreement', () => {
     const walls = boundaries.filter((node): node is WallNode => node.type === 'wall')
     const boundaryIds = new Set(
       level.rooms.flatMap((room) =>
-        room.spans.filter((span) => span.kind === 'wall').map((span) => span.boundaryId),
+        room.spans.filter((span) => span.mode === 'body').map((span) => span.boundaryId),
       ),
     )
     for (const id of boundaryIds) {
@@ -154,7 +154,7 @@ describe('level footprint agreement', () => {
     for (const room of level.rooms) {
       const footprints = union(
         room.spans
-          .filter((span) => span.kind === 'wall')
+          .filter((span) => span.mode === 'body')
           .map((span) => room.context.wallFootprints.get(span.boundaryId)!),
       )
       const face = { outer: room.polygon, holes: room.holes }
@@ -268,9 +268,33 @@ describe('level footprint agreement', () => {
     const { index, level } = topology(boundaries)
     expect(index.spansForWall(levelId, 'wall_long')).toMatchObject([{ face: 'a', t0: 0, t1: 0.5 }])
     expect(level.exteriorSpans.filter((span) => span.boundaryId === 'wall_long')).toEqual([
-      { roomId: null, boundaryId: 'wall_long', kind: 'wall', face: 'a', t0: 0.5, t1: 1 },
-      { roomId: null, boundaryId: 'wall_long', kind: 'wall', face: 'b', t0: 0, t1: 0.5 },
-      { roomId: null, boundaryId: 'wall_long', kind: 'wall', face: 'b', t0: 0.5, t1: 1 },
+      {
+        roomId: null,
+        boundaryId: 'wall_long',
+        kind: 'wall',
+        mode: 'body',
+        face: 'a',
+        t0: 0.5,
+        t1: 1,
+      },
+      {
+        roomId: null,
+        boundaryId: 'wall_long',
+        kind: 'wall',
+        mode: 'body',
+        face: 'b',
+        t0: 0,
+        t1: 0.5,
+      },
+      {
+        roomId: null,
+        boundaryId: 'wall_long',
+        kind: 'wall',
+        mode: 'body',
+        face: 'b',
+        t0: 0.5,
+        t1: 1,
+      },
     ])
     expect(index.roomForWallHit(levelId, 'wall_long', 'a', 0.25)).toBe(level.rooms[0]!)
     expect(index.roomForWallHit(levelId, 'wall_long', 'a', 0.5)).toBeNull()

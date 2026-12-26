@@ -6,6 +6,7 @@ import {
   nodeRegistry,
   outlineSidesInHand,
   type PointHandle,
+  placementRefusal,
   type SceneApi,
   sideMiddle,
   TUNING,
@@ -13,6 +14,7 @@ import {
 } from '@pascal-app/core'
 import useEditor, { isGridSnapActive } from '../store/use-editor'
 import { drawingPointSnapper, drawingSnapTargets } from './drawing-snap'
+import { nodeWith } from './node-with'
 import { outlineIn, outlineRefusal, sameOutline } from './outline-refusal'
 import { resolveSlabEdgeBandSnap } from './slab-plan-snap'
 import { writeSurfaceEdit } from './surface-edit'
@@ -185,23 +187,28 @@ export function polygonPointHandles<N extends AnyNode>(
   })
 }
 
+/** Takes a point out of its list. What it says is why the point stays. */
 export function deleteHandleListPoint(
   node: AnyNode,
-  { list, plan }: PointHandle<AnyNode>,
+  { list, outline, plan }: PointHandle<AnyNode>,
   scene: SceneApi,
-) {
+): string | null | undefined {
   if (!list) return
   const ring = (list.points as Point[] | undefined) ?? ringOf(node, list.field)
   const gone = list.along ?? [list.index]
   const left = ring.filter((_, i) => !gone.includes(i))
   if (left.length < list.minLength) return
-  if (outlineRefusal(left, ring)) return
+  const crossed = outline && outlineRefusal(left, ring)
+  if (crossed) return crossed
   const patch = withAlso(ringPatch(node, list.field, left), list.also)
   if (plan) {
     const edit = plan(node, patch, scene)
-    if (edit && !edit.refused) scene.applyChanges?.(edit.changes)
+    if (edit?.refused) return edit.reason
+    if (edit) scene.applyChanges?.(edit.changes)
     return
   }
-  if (!nodeRegistry.forNode(node)?.placement?.validate?.({ ...node, ...patch }, scene.nodes()))
-    writeSurfaceEdit(node.id, patch, (data) => scene.update(node.id, data))
+  const placement = nodeRegistry.forNode(node)?.placement
+  const refused = placementRefusal(placement, nodeWith(node, patch), scene.nodes())
+  if (!refused) writeSurfaceEdit(node.id, patch, (data) => scene.update(node.id, data))
+  return refused
 }

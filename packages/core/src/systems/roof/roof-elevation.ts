@@ -1,8 +1,14 @@
 import { findLevelAncestorId, resolveLevelId } from '../../lib/node-ancestry'
+import { isSpatialContainer } from '../../registry/element-host'
 import { roofFaceOf } from '../../registry/roofs'
-import { queryNodes } from '../../runtime/node-queries'
+import { levelById, queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, AnyNodeId, RoofNode } from '../../schema'
-import { isNativeRoof, isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
+import {
+  isNativeRoof,
+  isNativeRoofSegment,
+  isNativeSlab,
+  isNativeWall,
+} from '../../schema/element-base-kinds'
 import { coveredStoreyId, servesAsRoofLevel, storeyCarryingRoof } from '../../services/roof-level'
 import { findLevelBelowId, getLevelElevations, isStackInput } from '../../services/storey'
 import { roofPlateOf } from './roof-plate'
@@ -19,8 +25,8 @@ export function resolveRoofElevation(
 ): number {
   if (roof.support?.kind !== 'walls') return roof.position[1]
   const levelId = resolveLevelId(roof, nodes)
-  const level = nodes[levelId]
-  if (level?.type !== 'level') return roof.position[1]
+  const level = levelById(nodes, levelId)
+  if (!level) return roof.position[1]
   const belowId = storeyCarryingRoof(nodes, level)
   const below = belowId ? [belowId] : []
   // A roof level's own walls, where it has some, carry the roof too. Between two storeys it stands
@@ -96,12 +102,11 @@ export function roofsAffectedBy(
     for (const nodes of [before, after] as const) {
       const node = nodes[id]
       if (!node) continue
-      if (node.type === 'level' || node.type === 'building' || node.type === 'site') return null
+      if (isSpatialContainer(node)) return null
       if (isNativeRoof(node)) roofs.add(id)
       else if (
         node.parentId &&
-        (node.type === 'roof-segment' ||
-          (roofFaceOf(node) && nodes[node.parentId]?.type === 'roof'))
+        (isNativeRoofSegment(node) || (roofFaceOf(node) && isNativeRoof(nodes[node.parentId])))
       )
         roofs.add(node.parentId)
       else if (isRoofElevationInput(node)) {
@@ -129,8 +134,8 @@ export function roofsAffectedBy(
   if (levels.size)
     for (const roof of queryNodes<RoofNode>(after as Record<string, AnyNode>, { type: 'roof' })) {
       const levelId = findLevelAncestorId(roof.id, after as Record<string, AnyNode>)
-      const level = levelId ? after[levelId] : undefined
-      if (level?.type !== 'level') continue
+      const level = levelById(after, levelId)
+      if (!level) continue
       const below = levels.has(level.id) ? null : storeyCarryingRoof(after, level)
       if (levels.has(level.id) || (below && levels.has(below))) roofs.add(roof.id)
     }

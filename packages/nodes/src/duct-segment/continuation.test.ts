@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, DuctFittingNode, nodeRegistry, registerNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  createSceneApi,
+  DuctFittingNode,
+  nodeRegistry,
+  registerNode,
+  useScene,
+} from '@pascal-app/core'
 import { ductFittingDefinition } from '../duct-fitting/definition'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { createDuctRunEndCap } from '../shared/automatic-run-end-cap'
@@ -10,7 +17,6 @@ import {
   ductEndpointPort,
 } from './continuation-handle'
 import { ductSegmentDefinition } from './definition'
-import { buildDuctSegmentFloorplan } from './floorplan'
 import { DuctSegmentNode } from './schema'
 
 function makeDuct() {
@@ -209,23 +215,21 @@ describe('duct continuation', () => {
     }
   })
 
-  test('shows click-only continuation handles beyond selected plan endpoints', () => {
-    const geometry = buildDuctSegmentFloorplan(makeDuct(), {
-      viewState: { selected: true },
-    } as never)
-    const handles =
-      geometry?.kind === 'group'
-        ? geometry.children.filter(
-            (child) => child.kind === 'midpoint-handle' && child.activation === 'action',
-          )
-        : []
+  test('shows click-only continuation handles beyond selected endpoints', () => {
+    const duct = makeDuct()
+    const sceneApi = createSceneApi(useScene)
+    const descriptors =
+      typeof ductSegmentDefinition.handles === 'function'
+        ? ductSegmentDefinition.handles(duct, sceneApi)
+        : (ductSegmentDefinition.handles ?? [])
+    const handles = descriptors.filter((child) => child.kind === 'action')
 
     expect(handles).toHaveLength(3)
-    const points = handles.map((handle) => handle.kind === 'midpoint-handle' && handle.point)
+    const points = handles.map((handle) => handle.placement.position(duct, sceneApi))
     expect(points[0]?.[0]).toBeCloseTo(0.5914)
-    expect(points[0]?.[1]).toBeCloseTo(2)
+    expect(points[0]?.[2]).toBeCloseTo(2)
     expect(points[1]?.[0]).toBeCloseTo(4.4086)
-    expect(points[1]?.[1]).toBeCloseTo(2)
+    expect(points[1]?.[2]).toBeCloseTo(2)
   })
 })
 

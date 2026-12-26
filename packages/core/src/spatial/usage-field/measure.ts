@@ -3,11 +3,10 @@ import {
   exteriorEntranceEdges,
 } from '../../agent-operations/circulation-graph'
 import { floorsOf } from '../../agent-operations/circulation-spaces'
-import { isFloorUnderlay } from '../../agent-operations/furniture-kind'
 import { area, difference, union } from '../../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../../lib/polygon-label'
 import { inOneGo, type Steps } from '../../lib/steps'
-import type { AnyNode, DoorNode, ItemNode, WallNode } from '../../schema'
+import type { AnyNode, DoorNode, WallNode } from '../../schema'
 import { isNativeDoor, isNativeStair, isNativeWall } from '../../schema/element-base-kinds'
 import { resolveStairWalkingSurfaces } from '../../systems/stair/stair-clearance'
 import { cellX, cellZ, type Grid } from './field'
@@ -30,6 +29,7 @@ import {
 } from './obstacles'
 import { doorwayRing } from './openings'
 import { pathTo, refinePassage, travel, type WindowCache, widestPath } from './path'
+import { underlayAt } from './pieces'
 import type { Prism, Ring, UsageShapes } from './types'
 import type { Nodes } from './walls'
 
@@ -358,8 +358,7 @@ export function* measureUsageSteps(
   const exterior = exteriorDoors(nodes)
   const entrance = chosenEntrance(nodes, exterior, options.entranceDoorId)
   const underlay = (prism: Prism) => {
-    const node = nodes[prism.nodeId]
-    return node?.type === 'item' && isFloorUnderlay(node as ItemNode)
+    return underlayAt(nodes, prism)
   }
   const groups: GroupMeasure[] = []
   const allGroups = floorGroups(shapes)

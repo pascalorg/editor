@@ -10,35 +10,22 @@ import { levelGradeStanding } from '../lib/grade-standing'
 import { buildingGroundBox, levelGroundBox, terrainBetweenEyeAndBox } from '../lib/ground-window'
 import { distanceToSegment } from '../lib/room-topology-index'
 import { buildingStreet } from '../lib/site-placement'
-import { roofFaceOf, roofFaceShapes } from '../registry/roofs'
-import type {
-  AnyNode,
-  AnyNodeId,
-  ColumnNode,
-  FenceNode,
-  ItemNode,
-  LevelNode,
-  RoofNode,
-  SlabNode,
-  StairNode,
-  WallNode,
-} from '../schema'
-import { getActiveRoofHeight } from '../schema'
+import { levelById, roomById } from '../runtime/node-queries'
+import type { AnyNode, AnyNodeId, LevelNode, WallNode } from '../schema'
+import { isNativeStair, isNativeWall } from '../schema/element-base-kinds'
+import { itemLevelHeightRange, itemPlanAabbInLevel } from '../services/item-space'
+import { pointInPolygon } from '../services/plan-geometry'
+import { isCeilingGeometry, isRoofGeometry } from '../services/roof-level'
 import {
-  isNativeColumn,
-  isNativeDoor,
-  isNativeSlab,
-  isNativeStair,
-  isNativeWall,
-  isNativeWindow,
-} from '../schema/element-base-kinds'
-import { resolveCeilingHeight } from '../services/level-height'
-import { coveredStoreyId, isCeilingGeometry, isRoofGeometry } from '../services/roof-level'
-import { EXPLODED_GAP, getLevelElevations } from '../services/storey'
+  onSite,
+  openingOf,
+  type SceneViewBox,
+  sceneBounds,
+  standingOf,
+} from '../services/scene-bounds'
+import { getLevelElevations } from '../services/storey'
 import { stairFootprintAABB } from '../systems/stair/stair-footprint'
 import { resolveWallExteriorSide } from '../systems/wall/wall-assembly'
-import { itemLevelHeightRange, itemPlanAabbInLevel } from './item-space'
-import { pointInPolygon } from './plan-geometry'
 import { queryNodes } from './scene-queries'
 
 /**
@@ -46,7 +33,7 @@ import { queryNodes } from './scene-queries'
  * editor renders it, the MCP asks an editor tab open on the project.
  */
 
-export type SceneViewBox = { min: [number, number, number]; max: [number, number, number] }
+export type { SceneViewBox } from '../services/scene-bounds'
 export type SceneViewSide = (typeof VIEW_SIDES)[number]
 type CompassSide = (typeof COMPASS_SIDES)[number]
 type StreetSide = (typeof STREET_SIDES)[number]
@@ -103,12 +90,12 @@ export function sceneViewPresentationLevel(
   presentation: SceneViewPresentation | undefined,
 ): LevelNode | undefined {
   if (presentation?.mode !== 'solo') return undefined
-  const level = nodes[presentation.levelId]
-  if (level?.type !== 'level')
+  const level = levelById(nodes, presentation.levelId)
+  if (!level)
     refuse('presentation_level_invalid', 'Solo needs an existing level id.', {
       levelId: presentation.levelId,
     })
-  if (ancestry(nodes, level).some((node) => node.visible === false && node.type !== 'site'))
+  if (ancestry(nodes, level).some((node) => node.visible === false && node?.type !== 'site'))
     refuse('presentation_level_hidden', 'Show the level before inspecting it in Solo.', {
       levelId: level.id,
     })
@@ -156,19 +143,20 @@ export function sceneViewInterior(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
 ): { bounds: SceneViewBox; cutHeight: number; hiddenIds: string[] } {
-  const level = nodes[levelId]
-  if (level?.type !== 'level')
+  const level = levelById(nodes, levelId)
+  if (!level)
     refuse('interior_level_invalid', `An interior view needs a level id: ${levelId} is none.`, {
       levelId,
     })
   for (const node of ancestry(nodes, level)) {
     // A hidden site drops only its own ground and lot line: what stands on it still shows.
-    if (node.visible === false && node.type !== 'site')
+    if (node.visible === false && node?.type !== 'site')
       refuse('interior_hidden', `${node.type} ${node.id} is hidden: show it to look inside.`, {
         target: node.id,
       })
     // The cut is level: a building tipped off the vertical has no floor to cut across.
-    if (node.type === 'building' && (node.rotation[0] !== 0 || node.rotation[2] !== 0))
+    const building = node?.type === 'building' ? node : undefined
+    if (building && (building.rotation[0] !== 0 || building.rotation[2] !== 0))
       refuse('interior_transform_unsupported', 'An interior view needs an upright building.', {
         target: node.id,
       })
@@ -176,7 +164,7 @@ export function sceneViewInterior(
   // biome-ignore lint/plugin: a view hides every level but its own, and what covers it
   const hiddenIds = Object.values(nodes)
     .filter((node) =>
-      node.type === 'level'
+      node?.type === 'level'
         ? node.id !== levelId
         : (isRoofGeometry(node) || isCeilingGeometry(node)) &&
           ancestry(nodes, node).some((at) => at.id === levelId),
@@ -311,7 +299,7 @@ function streetDirection(
  * needs the building as target.
  */
 function framedBuilding(nodes: Readonly<Record<string, AnyNode>>, lookedAt: AnyNode | undefined) {
-  if (lookedAt) return ancestry(nodes, lookedAt).find((node) => node.type === 'building') ?? null
+  if (lookedAt) return ancestry(nodes, lookedAt).find((node) => node?.type === 'building') ?? null
   const buildings = queryNodes(nodes, { type: 'building' })
   const sites = new Set(buildings.map((building) => building.parentId ?? null))
   if (sites.size > 1)
@@ -321,235 +309,6 @@ function framedBuilding(nodes: Readonly<Record<string, AnyNode>>, lookedAt: AnyN
       { buildings: buildings.map((building) => building.id) },
     )
   return buildings[0] ?? null
-}
-
-/** A door or a window and the wall it is in, when the target is one. */
-function openingOf(nodes: Readonly<Record<string, AnyNode>>, target: AnyNode | undefined) {
-  if (!isNativeDoor(target) && !isNativeWindow(target)) return null
-  const wall = nodes[target.wallId ?? target.parentId ?? '']
-  return isNativeWall(wall) && !target.roofSegmentId ? { opening: target, wall } : null
-}
-
-/**
- * An opening's box, at detail scale: along its wall, centred at its height on the storey,
- * as deep as the wall.
- */
-function openingBox(
-  {
-    opening,
-    wall,
-  }: { opening: AnyNode & { position: number[]; width: number; height: number }; wall: WallNode },
-  baseY: number,
-): SceneViewBox {
-  const [dx, dz] = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]]
-  const length = Math.hypot(dx, dz) || 1
-  const [ux, uz] = [dx / length, dz / length]
-  const [nx, nz] = [-uz, ux]
-  const along = opening.position[0]!
-  const [cx, cz] = [wall.start[0] + ux * along, wall.start[1] + uz * along]
-  const [half, depth] = [opening.width / 2, (wall.thickness ?? 0.2) / 2]
-  const xs = [-1, 1].flatMap((a) => [-1, 1].map((n) => cx + ux * half * a + nx * depth * n))
-  const zs = [-1, 1].flatMap((a) => [-1, 1].map((n) => cz + uz * half * a + nz * depth * n))
-  const y = baseY + opening.position[1]!
-  return {
-    min: [Math.min(...xs), y - opening.height / 2, Math.min(...zs)],
-    max: [Math.max(...xs), y + opening.height / 2, Math.max(...zs)],
-  }
-}
-
-/** An item standing on a floor, by its asset's dimensions and its turn. */
-function itemBox(item: ItemNode, baseY: number): SceneViewBox {
-  const [w, h, d] = item.asset.dimensions
-  const turn = item.rotation?.[1] ?? 0
-  const [c, s] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))]
-  const [hx, hz] = [(w * c + d * s) / 2, (w * s + d * c) / 2]
-  const [x, y, z] = item.position
-  return { min: [x - hx, baseY + y, z - hz], max: [x + hx, baseY + y + h, z + hz] }
-}
-
-/**
- * Where an item stands in its level's frame, through the host place_items gave it: on a level as
- * placed; on a wall along it and off its face (the wall's local +z is its left); under a ceiling at
- * the ceiling's height (its x and z are the level's); on another item in that item's turned frame.
- */
-function itemLevelPose(
-  nodes: Readonly<Record<string, AnyNode>>,
-  item: ItemNode,
-  storeyHeight: (levelId: string) => number,
-): { x: number; y: number; z: number; yaw: number; levelId: string } | null {
-  const parent = nodes[item.parentId ?? '']
-  const [px, py, pz] = item.position
-  const yaw = item.rotation?.[1] ?? 0
-  if (parent?.type === 'level') return { x: px, y: py, z: pz, yaw, levelId: parent.id }
-  if (isNativeWall(parent)) {
-    const [dx, dz] = [parent.end[0] - parent.start[0], parent.end[1] - parent.start[1]]
-    const length = Math.hypot(dx, dz) || 1
-    const [ux, uz] = [dx / length, dz / length]
-    return {
-      x: parent.start[0] + ux * px - uz * pz,
-      y: py,
-      z: parent.start[1] + uz * px + ux * pz,
-      yaw,
-      levelId: parent.parentId ?? '',
-    }
-  }
-  if (parent?.type === 'ceiling') {
-    const levelId = parent.parentId ?? ''
-    const y =
-      parent.height === undefined ? storeyHeight(levelId) : resolveCeilingHeight(parent, nodes)
-    return { x: px, y: y + py, z: pz, yaw, levelId }
-  }
-  if (parent?.type === 'item') {
-    const host = itemLevelPose(nodes, parent, storeyHeight)
-    if (!host) return null
-    const [c, s] = [Math.cos(host.yaw), Math.sin(host.yaw)]
-    return {
-      x: host.x + c * px + s * pz,
-      y: host.y + py,
-      z: host.z - s * px + c * pz,
-      yaw: host.yaw + yaw,
-      levelId: host.levelId,
-    }
-  }
-  return null
-}
-
-/** A hosted item's box: its footprint squared (any turn), its height from where it rests. */
-function hostedItemBox(
-  item: ItemNode,
-  pose: { x: number; y: number; z: number },
-  baseY: number,
-): SceneViewBox {
-  const [w, h, d] = item.asset.dimensions
-  const half = Math.max(w, d) / 2
-  return {
-    min: [pose.x - half, baseY + pose.y, pose.z - half],
-    max: [pose.x + half, baseY + pose.y + h, pose.z + half],
-  }
-}
-
-/** A box of at least `least` metres tall, so a flat element still frames. */
-const tall = (box: SceneViewBox, least: number): SceneViewBox =>
-  box.max[1] - box.min[1] >= least
-    ? box
-    : { min: box.min, max: [box.max[0], box.min[1] + least, box.max[2]] }
-
-/**
- * A site element's box, at detail scale (view_scene once could not look at the steps an agent
- * built): a column round its position, a fence along its run, a slab over its outline, a stair
- * round its foot as far as it could reach.
- */
-function siteBox(node: AnyNode, baseY: number): SceneViewBox | null {
-  if (isNativeColumn(node)) {
-    const column = node as ColumnNode
-    const half =
-      column.crossSection === 'round' ? column.radius : Math.max(column.width, column.depth) / 2
-    const [x, , z] = column.position
-    return { min: [x - half, baseY, z - half], max: [x + half, baseY + column.height, z + half] }
-  }
-  if (node.type === 'fence') {
-    const fence = node as FenceNode
-    const points = [fence.start, fence.end, ...(fence.path ?? [])]
-    const half = fence.thickness / 2
-    return {
-      min: [
-        Math.min(...points.map((p) => p[0])) - half,
-        baseY,
-        Math.min(...points.map((p) => p[1])) - half,
-      ],
-      max: [
-        Math.max(...points.map((p) => p[0])) + half,
-        baseY + fence.height,
-        Math.max(...points.map((p) => p[1])) + half,
-      ],
-    }
-  }
-  if (isNativeSlab(node)) {
-    const polygon = (node as SlabNode).polygon as [number, number][]
-    const top = baseY + ((node as SlabNode).elevation ?? 0)
-    return tall(
-      {
-        min: [Math.min(...polygon.map((p) => p[0])), top, Math.min(...polygon.map((p) => p[1]))],
-        max: [Math.max(...polygon.map((p) => p[0])), top, Math.max(...polygon.map((p) => p[1]))],
-      },
-      0.3,
-    )
-  }
-  if (isNativeStair(node)) {
-    const stair = node as StairNode
-    const rise = stair.totalRise ?? 1
-    const reach = Math.max(stair.width ?? 1, (rise / 0.17) * 0.28)
-    const [x, , z] = stair.position
-    return {
-      min: [x - reach, baseY, z - reach],
-      max: [x + reach, baseY + Math.max(rise, 0.3), z + reach],
-    }
-  }
-  return null
-}
-
-/**
- * A roof's box: its segments' footprints and its faces' outlines (`capabilities.roofs`) in the
- * plan, from the roof's seat (its faces' lowest eave, theirs being their own heights) to the
- * highest peak. A roof holds no wall, so a roof, or the roof level it stands on, framed nothing.
- */
-function roofBox(
-  nodes: Readonly<Record<string, AnyNode>>,
-  roof: RoofNode,
-  baseY: number,
-): SceneViewBox | null {
-  const seat = baseY + roof.position[1]
-  const turn = ([x, z]: Pt, angle: number): Pt => [
-    x * Math.cos(angle) - z * Math.sin(angle),
-    x * Math.sin(angle) + z * Math.cos(angle),
-  ]
-  const points: Pt[] = []
-  let floor = Number.POSITIVE_INFINITY
-  let peak = Number.NEGATIVE_INFINITY
-  for (const face of roofFaceShapes(roof, nodes)) {
-    points.push(...face.outline)
-    floor = Math.min(floor, baseY + face.low)
-    peak = Math.max(peak, baseY + face.high)
-  }
-  for (const id of roof.children ?? []) {
-    const segment = nodes[id]
-    if (segment?.type !== 'roof-segment') continue
-    floor = Math.min(floor, seat)
-    for (const [sx, sz] of [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ] as const) {
-      // The segment's corner in the roof, then the roof's in the plan: the inverse of the turns
-      // the roof's geometry reads a plan point with.
-      const [cx, cz] = turn([(sx * segment.width) / 2, (sz * segment.depth) / 2], -segment.rotation)
-      const [px, pz] = turn([cx + segment.position[0], cz + segment.position[2]], -roof.rotation)
-      points.push([px + roof.position[0], pz + roof.position[2]])
-    }
-    peak = Math.max(
-      peak,
-      seat,
-      seat + segment.position[1] + segment.wallHeight + getActiveRoofHeight(segment),
-    )
-  }
-  if (!points.length) return null
-  return tall(
-    {
-      min: [Math.min(...points.map((p) => p[0])), floor, Math.min(...points.map((p) => p[1]))],
-      max: [Math.max(...points.map((p) => p[0])), peak, Math.max(...points.map((p) => p[1]))],
-    },
-    0.3,
-  )
-}
-
-/** What frames a node standing on a level: a site element, or a roof. */
-function levelChildBox(
-  nodes: Readonly<Record<string, AnyNode>>,
-  node: AnyNode,
-  baseY: number,
-): SceneViewBox | null {
-  return node.type === 'roof' ? roofBox(nodes, node as RoofNode, baseY) : siteBox(node, baseY)
 }
 
 /**
@@ -601,58 +360,6 @@ export function sceneViewFacing(
   return outwardOf(wall, wall, standingOf(nodes, wall.parentId).yaw)
 }
 
-/**
- * Where a building stands on its site. What is under a building (levels, walls, openings, roofs)
- * is drawn in the building's own frame, which the editor puts at the building's position and yaw:
- * a view planned in that frame alone looks at the site's origin, not at the building.
- */
-type Standing = { x: number; y: number; z: number; yaw: number }
-const AT_ORIGIN: Standing = { x: 0, y: 0, z: 0, yaw: 0 }
-
-function standingOf(nodes: Readonly<Record<string, AnyNode>>, levelId?: string | null): Standing {
-  const level = levelId ? nodes[levelId] : undefined
-  const building = level?.type === 'level' ? nodes[level.parentId ?? ''] : undefined
-  if (building?.type !== 'building') return AT_ORIGIN
-  const [x, y, z] = building.position
-  return { x, y, z, yaw: building.rotation[1] ?? 0 }
-}
-
-/** A plan point of the building's frame, on the site: turned about the building's origin, then moved. */
-const onSite = ([px, pz]: Pt, at: Standing): Pt => [
-  at.x + px * Math.cos(at.yaw) + pz * Math.sin(at.yaw),
-  at.z - px * Math.sin(at.yaw) + pz * Math.cos(at.yaw),
-]
-
-/** A box of the building's frame, on the site: the box of its turned corners. */
-function placedBox(box: SceneViewBox, at: Standing): SceneViewBox {
-  if (at === AT_ORIGIN) return box
-  const corners = (
-    [
-      [box.min[0], box.min[2]],
-      [box.max[0], box.min[2]],
-      [box.max[0], box.max[2]],
-      [box.min[0], box.max[2]],
-    ] as Pt[]
-  ).map((corner) => onSite(corner, at))
-  return {
-    min: [
-      Math.min(...corners.map((c) => c[0])),
-      box.min[1] + at.y,
-      Math.min(...corners.map((c) => c[1])),
-    ],
-    max: [
-      Math.max(...corners.map((c) => c[0])),
-      box.max[1] + at.y,
-      Math.max(...corners.map((c) => c[1])),
-    ],
-  }
-}
-
-/**
- * What a view frames: the walls of the target (a building, a level, a wall) or a zone's outline,
- * each at its storey's height, and the roofs over them up to their peaks; every storey by default.
- * Plan guides never count: an imported plan is drawn much larger than its building.
- */
 export function sceneViewBounds(
   nodes: Readonly<Record<string, AnyNode>>,
   targetId?: string,
@@ -663,93 +370,8 @@ export function sceneViewBounds(
     refuse('target_not_found', `Nothing to look at: ${targetId} is not in the scene.`, {
       target: targetId,
     })
-  const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
-  const baseOf = (levelId: string | null | undefined) => {
-    const level = levelId ? elevations.get(levelId) : undefined
-    return (
-      (level?.baseY ?? 0) +
-      (presentation?.mode === 'exploded' ? (level?.ordinal ?? 0) * EXPLODED_GAP : 0)
-    )
-  }
-  const placed = (box: SceneViewBox, levelId: string | null | undefined) =>
-    placedBox(box, standingOf(nodes, levelId))
-  const opening = openingOf(nodes, target)
-  if (opening)
-    return placed(
-      openingBox(opening as never, baseOf(opening.wall.parentId)),
-      opening.wall.parentId,
-    )
-  if (target?.type === 'item' && nodes[target.parentId ?? '']?.type === 'level')
-    return placed(itemBox(target, baseOf(target.parentId)), target.parentId)
-  if (target?.type === 'item') {
-    const pose = itemLevelPose(nodes, target, (id) => elevations.get(id)?.height ?? 2.5)
-    if (pose) return placed(hostedItemBox(target, pose, baseOf(pose.levelId)), pose.levelId)
-  }
-  const unreadFace = (id: string) => {
-    const child = nodes[id]
-    return !!child?.type.includes(':') && !roofFaceOf(child)
-  }
-  // A roof holding faces this runtime cannot read (their plugin not registered here) frames the
-  // storey it covers as well, up to its own level's top.
-  const coveredByTarget =
-    target?.type === 'roof' && ((target as RoofNode).children ?? []).some(unreadFace)
-      ? coveredStoreyId(nodes, target as RoofNode)
-      : null
-  const site =
-    target && nodes[target.parentId ?? '']?.type === 'level'
-      ? levelChildBox(nodes, target, baseOf(target.parentId))
-      : null
-  if (site && !coveredByTarget) return placed(site, target!.parentId)
-  const levelOf = (node: AnyNode) => (node.parentId ? nodes[node.parentId] : undefined)
-  const outlines: { points: Pt[]; levelId: string }[] = []
-  // With no walls yet, what the level holds frames it: furniture placed from a plan before the
-  // walls are built, a site with its paving and fences. The roofs frame with the walls, and so does
-  // a plugin's node (a roof plane), whose shape core cannot read: up to its storey's top. A roof's
-  // faces are read through their kind (`capabilities.roofs`); a plugin's this runtime has not
-  // registered frames as one on the level would.
-  const held: SceneViewBox[] = []
-  const roofs: SceneViewBox[] = []
-  let pluginTop = Number.NEGATIVE_INFINITY
-  const upToStoreyTop = (levelId: string, at: { y: number }) => {
-    const storey = elevations.get(levelId)
-    if (storey) pluginTop = Math.max(pluginTop, baseOf(levelId) + storey.height + at.y)
-  }
-  // biome-ignore lint/plugin: a view frames whatever the level holds
-  for (const node of Object.values(nodes)) {
-    const level = levelOf(node)
-    if (level?.type !== 'level') continue
-    const inTarget =
-      !target ||
-      target.id === node.id ||
-      target.id === level.id ||
-      level.id === coveredByTarget ||
-      (target.type === 'building' && level.parentId === target.id)
-    if (!inTarget) continue
-    const at = standingOf(nodes, level.id)
-    if (isNativeWall(node))
-      outlines.push({
-        points: [node.start, node.end].map((point) => onSite(point as Pt, at)),
-        levelId: level.id,
-      })
-    else if (node.type === 'zone' && target?.id === node.id)
-      outlines.push({
-        points: (node.polygon as Pt[]).map((point) => onSite(point, at)),
-        levelId: level.id,
-      })
-    else if (node.type === 'item')
-      (isRoofGeometry(node) ? roofs : held).push(placedBox(itemBox(node, baseOf(level.id)), at))
-    else if (node.type.includes(':')) upToStoreyTop(level.id, at)
-    else {
-      const box = levelChildBox(nodes, node, baseOf(level.id))
-      if (box) (node.type === 'roof' ? roofs : held).push(placedBox(box, at))
-      if (node.type === 'roof' && ((node as RoofNode).children ?? []).some(unreadFace))
-        upToStoreyTop(level.id, at)
-    }
-  }
-  const upTo = (box: SceneViewBox): SceneViewBox =>
-    pluginTop > box.max[1] ? { min: box.min, max: [box.max[0], pluginTop, box.max[2]] } : box
-  if (!outlines.length && (held.length || roofs.length)) return upTo(union([...held, ...roofs]))
-  if (!outlines.length)
+  const box = sceneBounds(nodes, target, presentation?.mode === 'exploded')
+  if (!box)
     refuse(
       'nothing_to_view',
       target
@@ -757,29 +379,7 @@ export function sceneViewBounds(
         : 'The scene has nothing built yet.',
       targetId ? { target: targetId } : {},
     )
-  const min: V3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
-  const max: V3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
-  for (const { points, levelId } of outlines) {
-    const storey = elevations.get(levelId) ?? { baseY: 0, height: 3 }
-    const lift = standingOf(nodes, levelId).y
-    min[1] = Math.min(min[1], baseOf(levelId) + lift)
-    max[1] = Math.max(max[1], baseOf(levelId) + storey.height + lift)
-    for (const [x, z] of points) {
-      min[0] = Math.min(min[0], x)
-      max[0] = Math.max(max[0], x)
-      min[2] = Math.min(min[2], z)
-      max[2] = Math.max(max[2], z)
-    }
-  }
-  return upTo(union([{ min, max }, ...roofs]))
-}
-
-/** The box around boxes. */
-function union(boxes: SceneViewBox[]): SceneViewBox {
-  return {
-    min: [0, 1, 2].map((axis) => Math.min(...boxes.map((box) => box.min[axis]!))) as V3,
-    max: [0, 1, 2].map((axis) => Math.max(...boxes.map((box) => box.max[axis]!))) as V3,
-  }
+  return box
 }
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -907,8 +507,8 @@ export function sceneViewNote(
     if (box && terrainBetweenEyeAndBox(asNodes, pose.position, box))
       notes.push(GROUND_IN_THE_WAY_NOTE)
   }
-  const room = interior?.roomId ? nodes?.[interior.roomId] : undefined
-  if (nodes && pose && room?.type === 'zone') {
+  const room = roomById(nodes, interior?.roomId)
+  if (nodes && pose && room) {
     const { bounds } = sceneViewInterior(nodes, interior!.levelId)
     const { outline, holes } = roomOnSite(nodes, room, bounds.min[1])
     const eye: Pt = [pose.position[0], pose.position[2]]
@@ -978,15 +578,15 @@ function interiorRequest(
       'interior takes a levelId (look into a floor) or a zoneId (stand inside a room), one of them.',
     )
   if (levelId) return { interior: { levelId } }
-  const zone = nodes[zoneId!]
-  if (zone?.type !== 'zone')
+  const zone = roomById(nodes, zoneId!)
+  if (!zone)
     refuse(
       'interior_room_invalid',
       `An interior view of a room needs a zone id (get_zones lists them): ${zoneId} is none.`,
       { zoneId },
     )
-  const level = nodes[zone.parentId ?? '']
-  if (level?.type !== 'level' || zone.polygon.length < 3)
+  const level = levelById(nodes, zone.parentId)
+  if (!level || zone.polygon.length < 3)
     refuse(
       'interior_room_invalid',
       `${zoneId} has no outline on a floor to stand in: give another room, or a levelId.`,

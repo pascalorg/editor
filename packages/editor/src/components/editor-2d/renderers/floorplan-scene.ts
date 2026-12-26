@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   floorplanNodeLevelIds,
+  nodeAt,
   nodeRegistry,
   useScene,
   useSceneNodeSelector,
@@ -48,7 +49,10 @@ function changesTopology(before: AnyNode | undefined, after: AnyNode | undefined
   )
     return true
   const linked = definition?.floorplanLinkedLevelIds
-  return !!linked && !sameIds(linked(before), linked(after))
+  return (
+    !!linked &&
+    !sameIds(linked(before, previous), linked(after, useScene.document.retainedView().nodes))
+  )
 }
 
 function attach() {
@@ -81,9 +85,8 @@ function attach() {
           const building = changed.parentId ? snapshot[changed.parentId] : undefined
           if (building && 'children' in building)
             for (const childId of building.children) {
-              const child = snapshot[childId]
-              if (child?.type === 'level' && (!levels || levels.includes(child.id)))
-                changedParents.add(child.id)
+              const child = nodeAt(snapshot, childId, 'level')
+              if (child && (!levels || levels.includes(child.id))) changedParents.add(child.id)
             }
         }
         if (changed)

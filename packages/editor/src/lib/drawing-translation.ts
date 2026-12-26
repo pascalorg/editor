@@ -13,7 +13,8 @@ export function drawnPoints(node: AnyNode): number[][] | null {
     end?: number[]
   }
   const list = source.polygon ?? source.path ?? source.outline
-  if (list) return list
+  // A site keeps its outline in a record of its own.
+  if (Array.isArray(list)) return list
   if (Array.isArray(source.center)) return [source.center]
   return source.start && source.end ? [source.start, source.end] : null
 }

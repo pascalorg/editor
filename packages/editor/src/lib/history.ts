@@ -20,6 +20,8 @@ import useInteractionScope from '../store/use-interaction-scope'
 import { putAway } from './in-hand'
 import { beginInput } from './input-marks'
 import { registeredDraftingConfig } from './interaction/registered-drafting'
+import { nodeWith } from './node-with'
+import { refusalOf } from './wall-edit'
 
 export type HistoryCommandState = {
   canRedo: boolean
@@ -83,15 +85,16 @@ function notifyHistoryCommandListeners() {
 }
 
 function replayStep(kind: 'undo' | 'redo') {
-  const applied = timeSpan('store-commit', () => useScene.temporal.getState().replayStep(kind))
-  if (!applied)
-    useFloorplanMode.getState().showNotice(
-      i18n._({
+  return timeSpan('store-commit', () =>
+    useScene.temporal.getState().replayStep(kind, (error) => {
+      const skipped = i18n._({
         id: 'editor.history.skipped',
         message: 'This history step could not be applied and was skipped. Your scene is unchanged.',
-      }),
-    )
-  return applied
+      })
+      const reason = refusalOf(error)
+      useFloorplanMode.getState().showNotice(reason ? `${reason} ${skipped}` : skipped)
+    }),
+  )
 }
 
 function capturePreviewLayout() {
@@ -100,7 +103,7 @@ function capturePreviewLayout() {
   const nodes = { ...useScene.getState().nodes }
   for (const [id, values] of overrides) {
     const node = nodes[id as AnyNodeId]
-    if (node) nodes[node.id] = { ...node, ...values } as AnyNode
+    if (node) nodes[node.id] = nodeWith(node, values)
   }
   return nodes
 }

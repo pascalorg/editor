@@ -217,10 +217,11 @@ function slabHandles(node: SlabNodeType, sceneApi?: SceneApi): HandleDescriptor<
   if (node.plateRole) return surfaceHoleHandles(node, node.elevation, sceneApi)
   return [
     ...polygonPointHandles(node, 'polygon', node.polygon, node.elevation),
-    ...surfaceHoleHandles(node, node.elevation, sceneApi),
     ...(node.recessed
       ? [slabRecessedDepthHandle()]
       : [slabThicknessHandle(), slabBaseElevationHandle()]),
+    // Last: the hole of a stair or lift can come and go while another handle is in hand.
+    ...surfaceHoleHandles(node, node.elevation, sceneApi),
   ]
 }
 

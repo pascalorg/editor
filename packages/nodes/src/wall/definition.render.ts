@@ -1,13 +1,15 @@
 import {
+  continuousWallCuts,
+  coreDefinitions,
   DEFAULT_WALL_THICKNESS,
   getWallBaseElevationForNodes,
-  getWallEffectiveHeightForNodes,
+  getWallTopLineForNodes,
   hiddenWallPointerEventsHeld,
+  highestWallTop,
   isNativeWall,
   isRailingWall,
   type WallNode as WallNodeType,
   wallDraftFields,
-  wallSlots,
 } from '@pascal-app/core'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { wallFrame } from '@pascal-app/core/procedural-items'
@@ -65,9 +67,10 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
     backSide: 'unknown',
   }),
   capabilities: {
+    ...coreDefinitions['wall'],
+    cuts: continuousWallCuts,
     reveal: { phase: 'structure', style: 'rise' },
     exterior: wallSeenFromOutside,
-    boundsRooms: 'body',
     revealLayout: { line: (node) => (isNativeWall(node) ? [node.start, node.end] : null) },
     revealOnEdit: [
       'start',
@@ -90,10 +93,7 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
           const wall = node as WallNodeType
           return (
             getWallBaseElevationForNodes(wall, nodes) +
-            Math.max(
-              getWallEffectiveHeightForNodes(wall, nodes, 0),
-              getWallEffectiveHeightForNodes(wall, nodes, 1),
-            )
+            highestWallTop(getWallTopLineForNodes(wall, nodes))
           )
         },
       },
@@ -105,7 +105,6 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
     // `{ slotId, label, default }` contract every other paintable kind exposes.
     // Paint still writes the legacy inline fields for base faces via
     // `wallPaint`; migrating those fully into `node.slots` is a later step.
-    slots: (node) => wallSlots(node as WallNodeType),
     // F2 layers stack from the front face (or the exterior with
     // `face: 'exterior'`); `thickness` holds their sum.
     assembly: {
@@ -174,6 +173,11 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
     description:
       'A straight or curved wall segment. Hosts doors, windows, lean-to extensions, and wall-mounted items.',
     icon: { kind: 'url', src: '/icons/wall.webp' },
+    ask: {
+      noun: 'wall',
+      first: ['Add a window here', 'Change the finish on this side', 'Move it 50 cm'],
+      next: ['Add a door here', 'Paint this wall', 'Hang something on it', 'Make it thicker'],
+    },
     paletteSection: 'structure',
     paletteOrder: 10,
   },

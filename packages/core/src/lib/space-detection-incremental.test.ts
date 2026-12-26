@@ -1,8 +1,6 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { BUILT_IN_FLOOR_PLACED } from '../hooks/spatial-grid/built-in-floor-placed'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { spatialGridManager } from '../hooks/spatial-grid/spatial-grid-manager'
 import { initSpatialGridSync } from '../hooks/spatial-grid/spatial-grid-sync'
-import { nodeRegistry, registerNode } from '../registry'
 import { changedNodeKeys } from '../runtime/record-edits'
 import {
   type AnyNode,
@@ -15,7 +13,6 @@ import {
   SlabNode,
   WallNode,
 } from '../schema'
-import { elementBaseKind } from '../schema/element-base-kinds'
 import useScene, { clearSceneHistory } from '../store/use-scene'
 import { type ExtractedRoom, extractRooms, pointToTuple, polygonSignature } from './room-graph'
 import {
@@ -47,22 +44,6 @@ globalThis.requestAnimationFrame ??= ((cb: FrameRequestCallback) => {
 }) as typeof requestAnimationFrame
 globalThis.cancelAnimationFrame ??= () => {}
 
-let restoreRegistry: (() => void) | undefined
-beforeAll(() => {
-  restoreRegistry = nodeRegistry._snapshot()
-  for (const [kind, floorPlaced] of Object.entries(BUILT_IN_FLOOR_PLACED)) {
-    if (!nodeRegistry.get(kind)) {
-      registerNode({
-        kind,
-        schemaVersion: elementBaseKind(kind)?.version ?? 1,
-        elementBase: !!elementBaseKind(kind),
-        schema: {},
-        capabilities: { floorPlaced },
-      } as never)
-    }
-  }
-})
-afterAll(() => restoreRegistry?.())
 afterEach(() => {
   for (const stop of cleanup.splice(0).reverse()) stop()
   spatialGridManager.clear()

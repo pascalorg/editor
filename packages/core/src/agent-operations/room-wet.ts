@@ -1,7 +1,7 @@
 import { foldRoomName } from '../building/room-use'
 import type { AnyNode, SceneMaterial, WallNode, ZoneNode } from '../schema'
+import { itemPlanAabbInLevel } from '../services/item-space'
 import { standsAgainst } from './dress-targets'
-import { itemPlanAabbInLevel } from './item-space'
 import { wallResolvedHeight } from './level-reads'
 import { type RoomWallFace, roomWallFaces } from './room-faces'
 import { describeFinish, wallFaceFinish } from './room-finishes'

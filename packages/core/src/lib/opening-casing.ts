@@ -1,5 +1,5 @@
 import type { AnyNode, DoorNode, WallFace, WindowNode } from '../schema'
-import { isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
+import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
 import { DEFAULT_OPENING_CASING_WIDTH, OPENING_CASING_PROUD } from '../schema/nodes/opening-types'
 import { DEFAULT_WALL_THICKNESS, getWallThickness } from '../systems/wall/wall-footprint'
 import { roomSideFaces } from '../systems/wall/wall-room-sides'
@@ -186,4 +186,12 @@ export function openingCasingBoards(
     board('bottom', [left, right], [-halfHeight - drop - width, -halfHeight - drop])
   }
   return boards
+}
+
+/** A passage and the wall that gives its aperture a frame, for clearance and circulation. */
+export function wallPassage(door: AnyNode | undefined, get: (id: string) => AnyNode | undefined) {
+  if (!isNativeDoor(door)) return
+  const id = door.wallId ?? door.parentId
+  const wall = id ? get(id) : undefined
+  if (isNativeWall(wall)) return { door, wall }
 }

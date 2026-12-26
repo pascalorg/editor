@@ -330,7 +330,7 @@ describe('label namespaces are never validated as node references', () => {
     expect(dangling('wall', merged, {})).toEqual([])
     expect(
       EXISTING_REFERENCES.find((r) => r.path === 'provenance.lineage.fromIds[]'),
-    ).toMatchObject({ kind: '*', namespace: 'label', onDelete: 'freeze', onPreset: 'strip' })
+    ).toMatchObject({ kind: '*', namespace: 'label', onDelete: 'keep', onPreset: 'strip' })
   })
 })
 
@@ -381,7 +381,7 @@ describe('source-namespace provenance (R9)', () => {
       kind: '*',
       namespace: 'source',
       role: 'content',
-      onDelete: 'freeze',
+      onDelete: 'keep',
       onPreset: 'strip',
     })
   })
@@ -522,7 +522,8 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     const seed = SEEDS[`${row.kind}:${row.path}`]
     if (seed) Object.assign(owner, seed(targetId))
     else setAt(owner, row.path, targetId)
-    if (row.path === 'base.target') {
+    // A storey link has to name the room's own level to survive placement.
+    if (row.path === 'base.target' || (row.path === 'top.target' && targetKind === 'level')) {
       owner.parentId = owner.containedIn = targetId
       target.children = [ownerId]
       level.children = [targetId]

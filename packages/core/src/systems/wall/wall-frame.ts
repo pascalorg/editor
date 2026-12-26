@@ -5,8 +5,8 @@ import type { WallNode } from '../../schema/nodes/wall'
 import type { AnyNode } from '../../schema/types'
 import { getWallArcData } from './wall-curve'
 import type { Point2D } from './wall-mitering'
-
 import { getWallBodyCenterOffset, getWallFaceOffsets, type WallJustification } from './wall-offsets'
+import { reverseWallTop } from './wall-top'
 
 export {
   getWallBodyCenterOffset,
@@ -177,6 +177,7 @@ export function reverseWallDirection(wall: WallNode): Partial<WallNode> {
           ...(wall.height === undefined ? {} : { height: wall.height + wall.endHeightOffset }),
         }
       : {}),
+    ...(wall.topProfile ? { topProfile: reverseWallTop(wall.topProfile) } : {}),
     ...(wall.slots === undefined
       ? {}
       : {

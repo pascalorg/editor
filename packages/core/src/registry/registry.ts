@@ -7,11 +7,13 @@ import {
   isNativeConstruction,
 } from '../schema/element-base-kinds'
 import { FREE_ELEMENT_CLASSES, isGeneralElement } from '../schema/element-classes'
+import { coreDefinition } from './core-definitions'
 import { registerEditRule } from './edit-rules'
 import { normalizeHandleList } from './normalize-handles'
 import type {
   AnyNodeDefinition,
   BakePolicy,
+  Capabilities,
   FloorPlacedConfig,
   FloorplanScope,
   InspectorExtension,
@@ -108,6 +110,29 @@ function duplicateKindError(kind: string): Error {
   return new Error(`[registry] duplicate node kind: "${kind}" already registered`)
 }
 
+/**
+ * A kind as it is read: one that says where it goes, and stores it, can be moved unless it says
+ * otherwise.
+ */
+function registered(def: AnyNodeDefinition): RegisteredNodeDefinition {
+  const { handles, placement, capabilities, schema } = def
+  const moves =
+    placement &&
+    !capabilities.movable &&
+    (!!placement.family || 'position' in schema.shape || 'polygon' in schema.shape)
+  if (!handles && !moves) return def as RegisteredNodeDefinition
+  return {
+    ...def,
+    ...(moves && {
+      capabilities: {
+        ...capabilities,
+        movable: { axes: ['x', 'z'], gridSnap: true, byBody: true },
+      },
+    }),
+    ...(handles && { handles: normalizeHandleList(handles) }),
+  } as RegisteredNodeDefinition
+}
+
 class NodeRegistryImpl implements NodeRegistry {
   private readonly defs = new Map<string, RegisteredNodeDefinition>()
 
@@ -131,9 +156,7 @@ class NodeRegistryImpl implements NodeRegistry {
       return definition
     let view = this.recipeViews.get(recipe)
     if (!view) {
-      view = recipe.handles
-        ? { ...recipe, handles: normalizeHandleList(recipe.handles) }
-        : (recipe as RegisteredNodeDefinition)
+      view = registered(recipe)
       this.recipeViews.set(recipe, view)
     }
     return view
@@ -199,12 +222,7 @@ class NodeRegistryImpl implements NodeRegistry {
       }
     }
     this.invalidateClassViews(def)
-    this.defs.set(
-      def.kind,
-      def.handles
-        ? { ...def, handles: normalizeHandleList(def.handles) }
-        : (def as RegisteredNodeDefinition),
-    )
+    this.defs.set(def.kind, registered(def))
     notifyRegistryChanged()
   }
 
@@ -216,12 +234,7 @@ class NodeRegistryImpl implements NodeRegistry {
         console.warn(`[registry] re-registering node kind "${def.kind}" (HMR)`)
       }
       this.invalidateClassViews(def)
-      this.defs.set(
-        def.kind,
-        def.handles
-          ? { ...def, handles: normalizeHandleList(def.handles) }
-          : (def as RegisteredNodeDefinition),
-      )
+      this.defs.set(def.kind, registered(def))
     }
   }
 
@@ -415,10 +428,22 @@ export function kindsWithBakePolicy(policy: BakePolicy): string[] {
 export function isRegistryMovable(kind: string | { type: string }): boolean {
   const def = definitionOf(kind)
   if (!def) return false
-  if (def.capabilities.movable !== undefined) return true
+  if (def.capabilities.movable?.axes.length) return true
   if (def.floorplanMoveTarget !== undefined) return true
   if (def.affordanceTools?.move !== undefined) return true
   return false
+}
+
+/** A partial host contributes only the capabilities it implements. */
+export function capabilityOf<K extends keyof Capabilities>(
+  node: { type: string },
+  key: K,
+): Capabilities[K] {
+  const registered = nodeRegistry.forNode(node)?.capabilities
+  // Floor placement is opt-in. Restoring a missing placement on a registered
+  // kind would move it vertically when terrain or a support changes.
+  if (registered && key === 'floorPlaced') return registered[key]
+  return registered?.[key] ?? coreDefinition(node)[key]
 }
 
 /**
@@ -426,7 +451,7 @@ export function isRegistryMovable(kind: string | { type: string }): boolean {
  * `duplicable: false` and its `duplicable.allow` (if any) accepts it.
  */
 export function isNodeDuplicable(node: AnyNode): boolean {
-  const duplicable = nodeRegistry.forNode(node)?.capabilities.duplicable
+  const duplicable = capabilityOf(node, 'duplicable')
   if (duplicable === false) return false
   return typeof duplicable === 'object' && duplicable.allow ? duplicable.allow({ node }) : true
 }

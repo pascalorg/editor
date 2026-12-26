@@ -154,7 +154,7 @@ function mergeTarget(
   faces: ExtractedRoom[],
 ): MergeTarget | null {
   const face = roomFace(nodes, zone, faces)
-  const separatorSpans = face?.spans.filter((span) => span.kind === 'separator') ?? []
+  const separatorSpans = face?.spans.filter((span) => span.mode === 'line') ?? []
   if (!(face && separatorSpans.length)) return null
   const insideHole = (point: [number, number]) =>
     face.holes.some((hole) => containsPoint([{ outer: hole, holes: [] }], point))
@@ -302,19 +302,19 @@ export function planZoneRemoval(sourceNodes: StructureNodes, input: ZoneInput): 
     stackedItems.push(...plan.payload.itemIds)
   }
   const spans = roomFace(nodes, zone)?.spans ?? []
-  const wallIds = [...new Set(spans.filter((s) => s.kind === 'wall').map((s) => s.boundaryId))]
+  const wallIds = [...new Set(spans.filter((s) => s.mode === 'body').map((s) => s.boundaryId))]
   const shared = spans.filter((span) => sharedSpan(nodes, zone, span))
   const keptSharedWallIds = [
-    ...new Set(shared.filter((s) => s.kind === 'wall').map((s) => s.boundaryId)),
+    ...new Set(shared.filter((s) => s.mode === 'body').map((s) => s.boundaryId)),
   ]
   const keptSharedSeparatorIds = [
-    ...new Set(shared.filter((s) => s.kind === 'separator').map((s) => s.boundaryId)),
+    ...new Set(shared.filter((s) => s.mode === 'line').map((s) => s.boundaryId)),
   ]
   const removedWalls = wallIds.filter((id) => !keptSharedWallIds.includes(id))
   const separatorIds = [
     ...new Set(
       spans
-        .filter((s) => s.kind === 'separator' && !keptSharedSeparatorIds.includes(s.boundaryId))
+        .filter((s) => s.mode === 'line' && !keptSharedSeparatorIds.includes(s.boundaryId))
         .map((s) => s.boundaryId),
     ),
   ]

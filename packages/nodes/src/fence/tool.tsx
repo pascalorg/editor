@@ -3,7 +3,6 @@
 import {
   type AnyNodeId,
   calculateLevelMiters,
-  collectAlignmentAnchors,
   emitter,
   FenceNode,
   formatAngleRadians,
@@ -11,11 +10,8 @@ import {
   GROUND_SUPPORT_ID,
   type GridEvent,
   getWallMiterBoundaryPoints,
-  isNativeWall,
-  type LevelNode,
   levelBaseElevationAt,
   type Point2D,
-  resolveAlignment,
   sampleFenceSpline,
   sceneRegistry,
   spatialGridManager,
@@ -28,22 +24,22 @@ import {
 import {
   CursorSphere,
   clearPlacementSurface,
+  clearSurfacePlanSnapFeedback,
   DraftMeasurementLabel,
+  drawingSnapTargets,
+  drawingSurface,
   EDITOR_LAYER,
   getAngleArcToSegmentReference,
   getAngleToSegmentReference,
   getSegmentAngleReferenceAtPoint,
-  isAlignmentGuideActive,
-  isAngleSnapActive,
-  isMagneticSnapActive,
   isTypingTarget,
   markToolCancelConsumed,
   type PointerSupportSurface,
   publishPlacementSurface,
   resolvePointerSupportSurface,
   type SegmentAngleReference,
+  snapDrawnPoint,
   triggerSFX,
-  useAlignmentGuides,
   useEditor,
   useFenceCurveDraft,
   useFloorplanDraftPreview,
@@ -82,9 +78,7 @@ import {
   createFenceOnCurrentLevel,
   createSplineFenceOnCurrentLevel,
   type FencePlanPoint,
-  getFenceDrawingSurface,
   getFenceInheritedDefaults,
-  snapFenceDraftPoint,
 } from './drafting'
 import { createFenceRailHeightSampler, generateFenceGeometry } from './geometry-parts'
 
@@ -97,10 +91,10 @@ function FenceSurfaceSnapPoints() {
   const levelMode = useViewer((state) => state.levelMode)
   useScene((state) => (typeof hostId === 'string' ? state.nodes[hostId as AnyNodeId] : undefined))
   useScene((state) => {
-    const surface = getFenceDrawingSurface(state.nodes, hostId, levelId, levelMode)
+    const surface = drawingSurface(state.nodes, hostId, levelId, levelMode)
     return surface ? surface.levelElevation + surface.elevation : null
   })
-  const surface = getFenceDrawingSurface()
+  const surface = drawingSurface()
   if (!surface) return null
   return (
     <group>
@@ -124,7 +118,7 @@ const SURFACE_UP = new Vector3(0, 1, 0)
 const surfacePointScratch = new Vector3()
 
 function pointedSurfaceFor(camera: Camera, event: GridEvent): PointerSupportSurface | null {
-  const surface = getFenceDrawingSurface()
+  const surface = drawingSurface()
   if (surface) {
     const buildingId = useViewer.getState().selection.buildingId
     const buildingMesh = buildingId ? sceneRegistry.nodes.get(buildingId as AnyNodeId) : null
@@ -211,6 +205,7 @@ type SegmentLike = {
   end: FencePlanPoint
   curveOffset?: number
   thickness?: number
+  points?: readonly FencePlanPoint[]
 }
 
 type FaceAngleCandidate = {
@@ -298,6 +293,7 @@ function getFenceFaceAngleCandidates(
   segment: SegmentLike,
   miterData: WallMiterData,
 ): FaceAngleCandidate[] {
+  if (segment.points) return []
   const endpoint = getSegmentEndpointKind(point, segment)
   const reference = getSegmentAngleReferenceAtPoint(point, segment)
   if (!(endpoint && reference)) return []
@@ -503,25 +499,6 @@ function getDraftMeasurementState(
   }
 }
 
-function getReferenceSegments(walls: WallNode[], fences: FenceNode[]): SegmentLike[] {
-  return [
-    ...walls.map((wall) => ({
-      id: wall.id,
-      start: wall.start,
-      end: wall.end,
-      curveOffset: wall.curveOffset,
-      thickness: wall.thickness,
-    })),
-    ...fences.map((fence) => ({
-      id: fence.id,
-      start: fence.start,
-      end: fence.end,
-      curveOffset: fence.curveOffset,
-      thickness: fence.thickness,
-    })),
-  ]
-}
-
 function updateFencePreview(
   mesh: Mesh,
   start: Vector3,
@@ -542,19 +519,6 @@ function updateFencePreview(
   mesh.position.set((start.x + end.x) / 2, start.y + previewHeight / 2, (start.z + end.z) / 2)
   mesh.rotation.y = -angle
   mesh.scale.set(length, previewHeight, previewThickness)
-}
-
-function getCurrentLevelElements(): { walls: WallNode[]; fences: FenceNode[] } {
-  const currentLevelId = useViewer.getState().selection.levelId
-  const { nodes } = useScene.getState()
-  if (!currentLevelId) return { walls: [], fences: [] }
-  const levelNode = nodes[currentLevelId]
-  if (levelNode?.type !== 'level') return { walls: [], fences: [] }
-  const children = (levelNode as LevelNode).children.map((childId) => nodes[childId])
-  return {
-    walls: children.filter((n): n is WallNode => isNativeWall(n)),
-    fences: children.filter((n): n is FenceNode => n?.type === 'fence'),
-  }
 }
 
 function dropFenceSurfaceHost() {
@@ -653,41 +617,6 @@ const StraightFenceTool: React.FC = () => {
   useEffect(() => {
     let previousFenceEnd: FencePlanPoint | null = null
 
-    // Alignment candidates — anchors of every alignable object. Refreshed
-    // after each segment commits (the new fence becomes a candidate too).
-    let alignmentCandidates = collectAlignmentAnchors(useScene.getState().nodes, '')
-    const refreshAlignmentCandidates = () => {
-      alignmentCandidates = collectAlignmentAnchors(useScene.getState().nodes, '')
-    }
-
-    // Align the drafted point onto another object's nearest real anchor and
-    // publish the guide. Returns the possibly snapped point.
-    const alignPoint = (
-      point: FencePlanPoint,
-      options?: { applySnap?: boolean },
-    ): FencePlanPoint => {
-      if (getFenceDrawingSurface()) {
-        useAlignmentGuides.getState().clear()
-        return point
-      }
-      // Figma alignment lines onto existing corners / edges are DISPLAYED in
-      // every mode except Off (isAlignmentGuideActive); the magnetic pull onto
-      // them is applied only in 'lines' mode (isMagneticSnapActive).
-      if (!isAlignmentGuideActive() || alignmentCandidates.length === 0) {
-        useAlignmentGuides.getState().clear()
-        return point
-      }
-      const ar = resolveAlignment({
-        moving: [{ nodeId: '__fence-draft__', kind: 'corner', x: point[0], z: point[1] }],
-        candidates: alignmentCandidates,
-        threshold: TUNING.line.align,
-      })
-      useAlignmentGuides.getState().set(ar.guides)
-      return ar.snap && options?.applySnap !== false && isMagneticSnapActive()
-        ? [point[0] + ar.snap.dx, point[1] + ar.snap.dz]
-        : point
-    }
-
     const stopDrafting = () => {
       buildingState.current = 0
       constructionSurface.current = null
@@ -698,7 +627,7 @@ const StraightFenceTool: React.FC = () => {
       draftPreview.setFenceDraftStart(null)
       draftPreview.setFenceDraftEnd(null)
       useSegmentDraftChain.getState().clear('fence')
-      useAlignmentGuides.getState().clear()
+      clearSurfacePlanSnapFeedback()
     }
 
     const onGridMove = (event: GridEvent) => {
@@ -717,7 +646,6 @@ const StraightFenceTool: React.FC = () => {
         )
       }
       const activeY = activeSurface?.localPoint?.[1] ?? event.localPosition[1]
-      const { walls, fences } = getCurrentLevelElements()
       const pointedLocal = buildingState.current === 0 ? pointed?.localPoint : null
       const localPoint: FencePlanPoint = [
         pointedLocal?.[0] ?? event.localPosition[0],
@@ -729,18 +657,10 @@ const StraightFenceTool: React.FC = () => {
       // mode, not Alt (continuation is cycled through the HUD / C).
 
       if (buildingState.current === 1) {
-        const angleLocked = isAngleSnapActive()
-        const snappedLocal = alignPoint(
-          snapFenceDraftPoint({
-            point: localPoint,
-            walls,
-            fences,
-            start: angleLocked ? [startingPoint.current.x, startingPoint.current.z] : undefined,
-            angleSnap: angleLocked,
-            magnetic: isMagneticSnapActive(),
-          }),
-          { applySnap: !angleLocked },
-        )
+        const snappedLocal = snapDrawnPoint(localPoint, [
+          startingPoint.current.x,
+          startingPoint.current.z,
+        ])
         endingPoint.current.set(snappedLocal[0], activeY, snappedLocal[1])
         const draftPreview = useFloorplanDraftPreview.getState()
         draftPreview.setFenceDraftStart([startingPoint.current.x, startingPoint.current.z])
@@ -775,7 +695,7 @@ const StraightFenceTool: React.FC = () => {
           getDraftMeasurementState(
             [startingPoint.current.x, startingPoint.current.z],
             snappedLocal,
-            getReferenceSegments(walls, fences),
+            draftContext.levelId ? drawingSnapTargets(draftContext.levelId).lines : [],
             unit,
             metricNotation,
             startingPoint.current.y,
@@ -784,14 +704,7 @@ const StraightFenceTool: React.FC = () => {
           ),
         )
       } else {
-        const snappedPoint = alignPoint(
-          snapFenceDraftPoint({
-            point: localPoint,
-            walls,
-            fences,
-            magnetic: isMagneticSnapActive(),
-          }),
-        )
+        const snappedPoint = snapDrawnPoint(localPoint)
         cursorRef.current.position.set(snappedPoint[0], activeY, snappedPoint[1])
         setDraftMeasurement(null)
         setAxisGuide(null)
@@ -805,7 +718,6 @@ const StraightFenceTool: React.FC = () => {
         return
       }
 
-      const { walls, fences } = getCurrentLevelElements()
       const pointed = pointedSurfaceFor(cameraRef.current, event)
       const localClick: FencePlanPoint = [
         pointed?.localPoint?.[0] ?? event.localPosition[0],
@@ -813,14 +725,7 @@ const StraightFenceTool: React.FC = () => {
       ]
 
       if (buildingState.current === 0) {
-        const snappedStart = alignPoint(
-          snapFenceDraftPoint({
-            point: localClick,
-            walls,
-            fences,
-            magnetic: isMagneticSnapActive(),
-          }),
-        )
+        const snappedStart = snapDrawnPoint(localClick)
         startingPoint.current.set(
           snappedStart[0],
           pointed?.localPoint?.[1] ?? event.localPosition[1],
@@ -842,18 +747,10 @@ const StraightFenceTool: React.FC = () => {
           angleLabel: null,
         })
       } else {
-        const angleLocked = isAngleSnapActive()
-        const snappedEnd = alignPoint(
-          snapFenceDraftPoint({
-            point: localClick,
-            walls,
-            fences,
-            start: angleLocked ? [startingPoint.current.x, startingPoint.current.z] : undefined,
-            angleSnap: angleLocked,
-            magnetic: isMagneticSnapActive(),
-          }),
-          { applySnap: !angleLocked },
-        )
+        const snappedEnd = snapDrawnPoint(localClick, [
+          startingPoint.current.x,
+          startingPoint.current.z,
+        ])
         const dx = snappedEnd[0] - startingPoint.current.x
         const dz = snappedEnd[1] - startingPoint.current.z
         if (dx * dx + dz * dz < 0.01 * 0.01) return
@@ -870,10 +767,7 @@ const StraightFenceTool: React.FC = () => {
         )
         if (!createdFence) return
 
-        // The new segment is now a real node — make it an alignment target
-        // for the next segment, and drop the just-shown guide.
-        refreshAlignmentCandidates()
-        useAlignmentGuides.getState().clear()
+        clearSurfacePlanSnapFeedback()
 
         // Single mode commits one segment per click: stop drafting so the next
         // click starts a fresh segment instead of chaining off this endpoint.
@@ -927,7 +821,7 @@ const StraightFenceTool: React.FC = () => {
       emitter.off('tool:cancel', onCancel)
       clearPlacementSurface()
       useSegmentDraftChain.getState().clear('fence')
-      useAlignmentGuides.getState().clear()
+      clearSurfacePlanSnapFeedback()
       const draftPreview = useFloorplanDraftPreview.getState()
       draftPreview.setFenceDraftStart(null)
       draftPreview.setFenceDraftEnd(null)
@@ -1080,16 +974,7 @@ const SplineFenceDraft: React.FC<{ freehand?: boolean }> = ({ freehand = false }
   useEffect(() => () => useEditor.getState().setToolDefaults('fence', null), [])
 
   useEffect(() => {
-    const snapPoint = (local: FencePlanPoint): FencePlanPoint => {
-      if (freehand) return local
-      const { walls, fences } = getCurrentLevelElements()
-      return snapFenceDraftPoint({
-        point: local,
-        walls,
-        fences,
-        magnetic: isMagneticSnapActive(),
-      })
-    }
+    const snapPoint = freehand ? (local: FencePlanPoint) => local : snapDrawnPoint
 
     const commit = (points = draftRef.current) => {
       if (points.length >= 2) {
@@ -1108,6 +993,7 @@ const SplineFenceDraft: React.FC<{ freehand?: boolean }> = ({ freehand = false }
       isSketchingRef.current = false
       setDraftPoints([])
       setCursor(null)
+      clearSurfacePlanSnapFeedback()
     }
 
     const trackPointedSurface = (event: GridEvent) => {
@@ -1201,6 +1087,7 @@ const SplineFenceDraft: React.FC<{ freehand?: boolean }> = ({ freehand = false }
     const onCancel = () => {
       if (draftRef.current.length === 0) return
       markToolCancelConsumed()
+      clearSurfacePlanSnapFeedback()
       isSketchingRef.current = false
       if (freehand) {
         draftRef.current = []
@@ -1226,6 +1113,7 @@ const SplineFenceDraft: React.FC<{ freehand?: boolean }> = ({ freehand = false }
       emitter.off('grid:pointerup', onPointerUp)
       emitter.off('tool:cancel', onCancel)
       clearPlacementSurface()
+      clearSurfacePlanSnapFeedback()
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [freehand, draftContext])

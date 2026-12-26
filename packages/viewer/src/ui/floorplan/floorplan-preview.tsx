@@ -13,12 +13,14 @@ import {
   isNodeKindEnabled,
   nodeRegistry,
   prepareFloorplanLevel,
+  readOnlyNodeRecord,
   useLocale,
   usePascalI18n,
   useRegistryVersion,
   useScene,
   worldToFloorplanLocalPoint,
 } from '@pascal-app/core'
+
 import { AnyNode as AnyNodeSchema } from '@pascal-app/core/schema'
 import { Maximize2, Minus, Plus } from 'lucide-react'
 import {
@@ -171,7 +173,7 @@ export function normalizeFloorplanPreviewNodes(
       console.warn(`[floorplan-preview] Skipping invalid node ${id}`, builtin.error.issues)
     }
   }
-  return normalized
+  return readOnlyNodeRecord(normalized)
 }
 
 function buildFloorplanGeometries(
@@ -202,12 +204,13 @@ function buildFloorplanGeometries(
       }
     }
   }
+  const linked: AnyNode[] = []
   for (const candidate of Object.values(nodes)) {
     const definition = nodeRegistry.forNode(candidate)
     const linkedLevelIds = definition?.floorplanLinkedLevelIds
     if (
       definition?.floorplan &&
-      linkedLevelIds?.(candidate).includes(level.id) &&
+      linkedLevelIds?.(candidate, nodes).includes(level.id) &&
       !entryIds.has(candidate.id)
     ) {
       const childIds = (candidate as { children?: AnyNodeId[] }).children
@@ -218,6 +221,7 @@ function buildFloorplanGeometries(
         node: candidate,
         contextOverrides: { children, siblings: [], parent: level },
       })
+      linked.push(candidate)
       entryIds.add(candidate.id)
     }
   }
@@ -228,7 +232,7 @@ function buildFloorplanGeometries(
     .filter((entry) => nodeRegistry.forNode(entry.node)?.floorplan)
     .sort((a, b) => floorplanLayerRank(a.node.type) - floorplanLayerRank(b.node.type))
   const byType = new Map<string, AnyNode[]>()
-  for (const node of levelTree) {
+  for (const node of [...levelTree, ...linked]) {
     if (!isNodeKindEnabled(node.type, installedPlugins)) continue
     if (!nodeRegistry.forNode(node)?.computeFloorplanLevelData) continue
     const siblings = byType.get(node.type) ?? []

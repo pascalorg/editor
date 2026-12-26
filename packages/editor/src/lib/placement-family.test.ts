@@ -1,15 +1,13 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import {
-  type AnyNode,
   BuildingNode,
   ClassElementNode,
   clearSceneHistory,
   ItemNode,
   initializeWallLayout,
-  isNativeWall,
   LevelNode,
   nodeRegistry,
-  type PlacementDefinition,
+  type PlacedDefinition,
   RoofNode,
   RoofSegmentNode,
   registerNode,
@@ -22,37 +20,23 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { clampWindowToWall } from '@pascal-app/core/building'
+import { wallOpeningRoom } from '@pascal-app/core/building'
 import { frame } from '@pascal-app/core/procedural-items'
 import { CompilerStandIn, RenderCompiler } from '@pascal-app/viewer/engine'
 import { Group } from 'three'
 import { cancelGestures } from './gesture-lifecycle'
 import { nodePatchesPreview } from './node-patch-preview'
 import { yawPatch } from './node-rotation'
-import {
-  createPlacementFamilyGesture,
-  placeHostedOpening,
-  placeOnSurface,
-} from './placement-family'
+import { createPlacementFamilyGesture } from './placement-family'
+import { placeNode } from './placement-land'
 
-const opening: PlacementDefinition = {
-  family: 'hosted-opening',
-  options: { hosts: ['wall'], vertical: 'free' },
-  clamp(node, host, position, nodes) {
-    if (
-      !isNativeWall(host) ||
-      !('width' in node) ||
-      !('height' in node) ||
-      node.height === undefined
-    )
-      return { position, valid: false }
-    const result = clampWindowToWall(host, position[0], position[1], node.width, node.height, nodes)
-    return { position: [result.clampedX, result.clampedY, 0], valid: result.fits }
-  },
-}
-const surface: PlacementDefinition = {
-  family: 'place-on-surface',
-  options: { surfaces: ['floor', 'roof'], pose: 'normal', parent: 'level' },
+const opening: PlacedDefinition = { goesOn: [{ facing: 'side', takes: 'light' }] }
+const surface: PlacedDefinition = {
+  goesOn: [
+    { facing: 'up', takes: 'load', carries: false },
+    { facing: 'slope', takes: 'fixing' },
+  ],
+  parent: 'level',
 }
 function seed() {
   const building = BuildingNode.parse({ id: 'building_family' })
@@ -109,9 +93,8 @@ test('wall items stay upright on either face in every wall direction when placed
       attachTo: 'wall',
     },
   })
-  const definition: PlacementDefinition = {
-    family: 'place-on-surface',
-    options: { surfaces: ['wall'], pose: 'normal', parent: 'host' },
+  const definition: PlacedDefinition = {
+    goesOn: [{ facing: 'side', takes: 'fixing' }],
   }
   for (const end of [
     [6, 0],
@@ -124,7 +107,7 @@ test('wall items stay upright on either face in every wall direction when placed
       for (const moving of [false, true]) {
         const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end })
         const nodes = { ...useScene.getState().nodes, [wall.id]: wall }
-        const proposal = placeOnSurface(
+        const proposal = placeNode(
           item,
           definition,
           {
@@ -156,7 +139,14 @@ for (const view of ['2d', '3d'] as const)
     })
     const gesture = controller.start()
     for (const host of [a, b])
-      gesture.preview({ point: [3, 1.25, 0], parentId: level.id, host, gridStep: 0.5, view })
+      gesture.preview({
+        point: [3, 1.25, 0],
+        parentId: level.id,
+        host,
+        feature: 'a',
+        gridStep: 0.5,
+        view,
+      })
     expect(writes).toBe(0)
     expect(useScene.document.get(window.id)).toEqual(window)
     gesture.commit()
@@ -221,22 +211,36 @@ test('free-class placement and move bind a slab then a roof, with no authored pr
 })
 
 test('Alt bypasses snapping and a blocked opening; cancel keeps the authored scene', () => {
+  const restore = nodeRegistry._snapshot()
+  registerNode({
+    kind: 'wall',
+    elementBase: true,
+    schema: WallNode,
+    schemaVersion: 100,
+    category: 'structure',
+    defaults: () => ({}),
+    capabilities: { openingRoom: wallOpeningRoom },
+    geometry: () => new Group(),
+  } as never)
   const { window, a, level } = seed()
-  const blocked = {
-    ...opening,
-    clamp: (_node: AnyNode, _host: AnyNode, position: [number, number, number]) => ({
-      position,
-      valid: false,
-    }),
-  }
+  const neighbour = WindowNode.parse({
+    parentId: a.id,
+    wallId: a.id,
+    position: [2.5, 1.25, 0],
+    width: 1,
+    height: 1,
+  })
+  useScene.getState().createNode(neighbour, a.id)
+  clearSceneHistory()
   const controller = createPlacementFamilyGesture({
     node: window,
-    definition: blocked,
+    definition: opening,
     moving: true,
   })
   const gesture = controller.start()
   const input = {
     host: a,
+    feature: 'a',
     point: [2.123, 1.25, 0] as [number, number, number],
     parentId: level.id,
     view: '3d' as const,
@@ -249,6 +253,7 @@ test('Alt bypasses snapping and a blocked opening; cancel keeps the authored sce
   gesture.cancel()
   expect(useScene.document.get(window.id)).toEqual(window)
   expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  restore()
 })
 
 test('undeclared item hits keep arbitrary hit height and never invent a binding', () => {
@@ -274,15 +279,16 @@ test('undeclared item hits keep arbitrary hit height and never invent a binding'
     },
     parentId: level.id,
   })
-  const definition: PlacementDefinition = {
-    family: 'place-on-surface',
-    options: { surfaces: ['item'], pose: 'vertical', parent: 'level' },
+  const definition: PlacedDefinition = {
+    goesOn: [{ facing: 'up', takes: 'load', carries: true }],
+    pose: 'vertical',
+    parent: 'level',
   }
   for (const point of [
     [0.25, 0.37, 0.45],
     [0.4, 0.95, 0.4],
   ] as [number, number, number][]) {
-    const result = placeOnSurface(
+    const result = placeNode(
       element,
       definition,
       { host: sofa, point, parentId: level.id, view: '3d', gridStep: 0 },
@@ -296,7 +302,7 @@ test('undeclared item hits keep arbitrary hit height and never invent a binding'
 
 test('the generic angle handle previews a surface turn without storing derived rotation', () => {
   const { element, slope, level } = seed()
-  const placed = placeOnSurface(
+  const placed = placeNode(
     element,
     surface,
     {
@@ -347,9 +353,24 @@ test('surface parenting resolves level, building, site and host coordinates', ()
   const shelf = ShelfNode.parse({ parentId: level.id })
   const nodes = Object.fromEntries([site, building, level, slab].map((node) => [node.id, node]))
   for (const parent of ['level', 'building', 'site', 'host'] as const) {
-    const placed = placeOnSurface(
+    const restore = nodeRegistry._snapshot()
+    registerNode({
+      kind: 'shelf',
+      schema: ShelfNode,
+      schemaVersion: 1,
+      category: 'furnish',
+      defaults: () => ({}),
+      capabilities: {},
+      geometry: () => new Group(),
+      ...(parent !== 'host' && { floorplanScope: parent }),
+    } as never)
+    const placed = placeNode(
       shelf,
-      { family: 'place-on-surface', options: { surfaces: ['floor'], pose: 'vertical', parent } },
+      {
+        goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+        pose: 'vertical',
+        ...(parent === 'level' && { parent }),
+      },
       {
         point: [1, 0.5, 2],
         parentId: level.id,
@@ -365,6 +386,7 @@ test('surface parenting resolves level, building, site and host coordinates', ()
       parent === 'host' ? level.id : { level, building, site }[parent].id,
     )
     expect((placed.node as ShelfNode).position).toEqual([parent === 'site' ? 11 : 1, 0.5, 2])
+    restore()
   }
 })
 
@@ -384,9 +406,10 @@ test.each(['2d', '3d'] as const)(
     })
     const shelf = ShelfNode.parse({ parentId: level.id })
     const nodes = { ...useScene.getState().nodes, [slab.id]: slab }
-    const definition: PlacementDefinition = {
-      family: 'place-on-surface',
-      options: { surfaces: ['floor'], pose: 'vertical', parent: 'level' },
+    const definition: PlacedDefinition = {
+      goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+      pose: 'vertical',
+      parent: 'level',
     }
     const input = {
       point: [2.023, 0.5, 2] as [number, number, number],
@@ -400,11 +423,11 @@ test.each(['2d', '3d'] as const)(
         magnetic: true,
       },
     }
-    const snapped = placeOnSurface(shelf, definition, input, nodes)
+    const snapped = placeNode(shelf, definition, input, nodes)
     expect((snapped.node as ShelfNode).position[0]).toBeCloseTo(2.04)
     expect((snapped.node as ShelfNode).surfaceBinding?.u).toBeCloseTo(2.04)
     expect(snapped.guides?.length).toBeGreaterThan(0)
-    const free = placeOnSurface(shelf, definition, { ...input, alt: true }, nodes)
+    const free = placeNode(shelf, definition, { ...input, alt: true }, nodes)
     expect((free.node as ShelfNode).position[0]).toBeCloseTo(2.023)
     expect(free.guides).toEqual([])
   },
@@ -433,8 +456,9 @@ test('surface move frames do not notify geometry override subscribers while bind
   const controller = createPlacementFamilyGesture({
     node: shelf,
     definition: {
-      family: 'place-on-surface',
-      options: { surfaces: ['floor'], pose: 'vertical', parent: 'level' },
+      goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+      pose: 'vertical',
+      parent: 'level',
     },
     moving: true,
   })
@@ -461,15 +485,13 @@ test('surface move frames do not notify geometry override subscribers while bind
 
 test('a declared mounting surface rejects incompatible placement even if family supports it', () => {
   const { element, level, slab, a } = seed()
-  for (const required of ['wall', 'ceiling'] as const) {
-    const definition: PlacementDefinition = {
-      family: 'place-on-surface',
-      options: { surfaces: ['floor', 'wall', 'ceiling', 'item'], pose: 'normal', parent: 'host' },
-      surface: () => required,
+  for (const required of ['side', 'down'] as const) {
+    const definition: PlacedDefinition = {
+      goesOn: () => [{ facing: required, takes: 'fixing' }],
     }
-    for (const host of [undefined, slab, ...(required === 'ceiling' ? [a] : [])])
+    for (const host of [undefined, slab, ...(required === 'down' ? [a] : [])])
       expect(
-        placeOnSurface(
+        placeNode(
           element,
           definition,
           { host, parentId: level.id, point: [2, 0, 2], gridStep: 0, view: '3d' },
@@ -490,13 +512,14 @@ for (const view of ['2d', '3d'] as const)
       } as typeof window
       const host = { ...a, children: [sibling.id] }
       const nodes = { ...useScene.getState().nodes, [host.id]: host, [sibling.id]: sibling }
-      const proposal = placeHostedOpening(
+      const proposal = placeNode(
         window,
         opening,
         {
           point: [2.51, 1.25, 0.12],
           parentId: level.id,
           host,
+          feature: 'a',
           view,
           gridStep: magnetic ? 0 : 0.5,
           alignment: { candidates: [], magnetic },
@@ -511,9 +534,9 @@ for (const view of ['2d', '3d'] as const)
 for (const view of ['2d', '3d'] as const)
   test(`a bottom-anchored opening uses its half-height for a refused cursor preview (${view})`, () => {
     const node = WindowNode.parse({ height: 2.4, position: [0, 3.7, 0] })
-    const proposal = placeHostedOpening(
+    const proposal = placeNode(
       node,
-      { ...opening, options: { hosts: ['wall'], vertical: 'bottom' } },
+      { goesOn: [{ facing: 'side', takes: 'passage' }] },
       {
         point: [2, 0.6, 4],
         parentId: null,

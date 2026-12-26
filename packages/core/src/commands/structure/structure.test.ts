@@ -87,7 +87,7 @@ describe('structure primitives', () => {
     const next = apply(nodes, result)
     const current = next[zoneId]!
     if (current.type !== 'zone') throw Error()
-    const separator = roomFace(next, current)!.spans.find((s) => s.kind === 'separator')!
+    const separator = roomFace(next, current)!.spans.find((s) => s.mode === 'line')!
     const restored = apply(
       next,
       setZoneEdges(next, {
@@ -310,7 +310,7 @@ describe('structure primitives', () => {
     )
     const zone = divided[zoneId]!
     if (zone.type !== 'zone') throw Error()
-    const separator = roomFace(divided, zone)!.spans.find((s) => s.kind === 'separator')!
+    const separator = roomFace(divided, zone)!.spans.find((s) => s.mode === 'line')!
     let nextId = 0
     const walled = apply(
       divided,

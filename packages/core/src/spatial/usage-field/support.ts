@@ -68,6 +68,6 @@ export function isHidden(node: AnyNode, nodes: Nodes): boolean {
     current;
     current = current.parentId ? nodes[current.parentId] : undefined
   )
-    if (current.visible === false && current.type !== 'site') return true
+    if (current.visible === false && current?.type !== 'site') return true
   return false
 }

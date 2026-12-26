@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { type AnyNode, ItemNode, LevelNode, WallNode, ZoneNode } from '../schema'
-import { layoutIssuesFromScene } from './layout-clearance'
+import { layoutIssuesFromScene } from '../services/layout-clearance'
 
 /** A 4 × 3 m room (zone and four walls) on one level, with the named pieces standing at the given centres. */
 function room(

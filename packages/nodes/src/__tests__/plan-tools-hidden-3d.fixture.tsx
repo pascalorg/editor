@@ -7,10 +7,12 @@ import {
   FenceNode,
   GutterNode,
   LevelNode,
+  placementNeeds,
   RoofNode,
   RoofSegmentNode,
   SiteNode,
   SlabNode,
+  standsOnGround,
   useScene,
   WallNode,
 } from '@pascal-app/core'
@@ -110,16 +112,15 @@ const ON_GUTTER: [number, number, number] = [20.5, 0, 3.4]
 const OUTSIDE: [number, number, number] = [-6, 0, -6]
 const cases = builtinPlugin.nodes!.flatMap((definition) => {
   const placement = definition.placement
-  if (placement?.family !== 'hosted-opening' && placement?.family !== 'place-on-surface') return []
-  const surfaces: readonly string[] =
-    placement.family === 'hosted-opening' ? placement.options.hosts : placement.options.surfaces
-  const at = surfaces.includes('floor')
-    ? placement.family === 'place-on-surface' && placement.options.parent === 'site'
+  if (!placement || placement.family) return []
+  const needs = placementNeeds(placement, definition.defaults() as AnyNode)
+  const at = standsOnGround(needs)
+    ? definition.floorplanScope === 'site'
       ? OUTSIDE
       : ON_SLAB
-    : surfaces.includes('wall')
+    : needs.some(({ facing }) => facing === 'side')
       ? ON_WALL
-      : surfaces.includes('fence')
+      : needs.some(({ dim, facing }) => dim === 'curve' && !facing)
         ? ON_FENCE
         : definition.kind === 'downspout'
           ? ON_GUTTER

@@ -54,8 +54,7 @@ moved to beside a gate (3d Alt, 2d Alt): ok placed{center:4.93,parentId:fence_bu
 duplicated to beside a gate (3d plain, 2d plain): no: That spot overlaps another gate or passage. Choose a clear section.
 moved to ground (3d plain Alt): no: This can’t be placed on this surface.
 moved to ground (2d plain Alt): no: Move farther from the fence end or reduce the opening width.
-duplicated to ground (3d plain): no: This can’t be placed on this surface.
-duplicated to ground (2d plain): no: Move farther from the fence end or reduce the opening width.
+duplicated to ground (3d plain, 2d plain): no: This can’t be placed on this surface.
 "
 `;
 
@@ -110,8 +109,7 @@ moved to beside a gate (3d Alt, 2d Alt): ok placed{center:4.93,parentId:fence_bu
 duplicated to beside a gate (3d plain, 2d plain): no: That spot overlaps another gate or passage. Choose a clear section.
 moved to ground (3d plain Alt): no: This can’t be placed on this surface.
 moved to ground (2d plain Alt): no: Move farther from the fence end or reduce the opening width.
-duplicated to ground (3d plain): no: This can’t be placed on this surface.
-duplicated to ground (2d plain): no: Move farther from the fence end or reduce the opening width.
+duplicated to ground (3d plain, 2d plain): no: This can’t be placed on this surface.
 "
 `;
 
@@ -203,12 +201,11 @@ moved to gable (3d Alt): ok placed{hostedBy:{hostId:rseg,surfaceId:right,cutMode
 moved to gable (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.55,1.05,0],rotation:[0,3.142,0],side:back}
 moved to gable (2d Alt): no: There isn’t room for this here.
 duplicated to gable (3d plain): ok +door{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,roofFace:right,roofSegmentId:rseg,wallId:unset}
-duplicated to gable (2d plain): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.55,1.05,0],rotation:[0,3.142,0],side:back}
+duplicated to gable (2d plain): no: Point at a wall to place this.
 moved to ground (3d plain Alt): no: Point at a wall to place this.
 moved to ground (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[0.45,1.05,0],rotation:[0,3.142,0],side:back}
 moved to ground (2d Alt): no: There isn’t room for this here.
-duplicated to ground (3d plain): no: Point at a wall to place this.
-duplicated to ground (2d plain): ok +door{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[0.45,1.05,0],rotation:[0,3.142,0],side:back}
+duplicated to ground (3d plain, 2d plain): no: Point at a wall to place this.
 "
 `;
 
@@ -324,16 +321,15 @@ moved to gable (3d Alt): ok placed{hostedBy:{hostId:rseg,surfaceId:right,cutMode
 moved to gable (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.25,0.75,0],rotation:[0,3.142,0],side:back}
 moved to gable (2d Alt): no: There isn’t room for this here.
 duplicated to gable (3d plain): ok +window{hostedBy:{hostId:rseg,surfaceId:right,cutMode:through},parentId:rseg,position:[3.075,3.535,0],roofFace:right,roofSegmentId:rseg,wallId:unset}
-duplicated to gable (2d plain): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.25,0.75,0],rotation:[0,3.142,0],side:back}
+duplicated to gable (2d plain): no: Point at a wall to place this.
 moved to dormer front (3d plain Alt, 2d Alt): no: There isn’t room for this here.
 moved to dormer front (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.25,0.75,0],rotation:[0,3.142,0],side:back}
 duplicated to dormer front (3d plain): no: There isn’t room for this here.
-duplicated to dormer front (2d plain): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[5.25,0.75,0],rotation:[0,3.142,0],side:back}
+duplicated to dormer front (2d plain): no: Point at a wall to place this.
 moved to ground (3d plain Alt): no: Point at a wall to place this.
 moved to ground (2d plain): ok placed{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[0.75,0.75,0],rotation:[0,3.142,0],side:back}
 moved to ground (2d Alt): no: There isn’t room for this here.
-duplicated to ground (3d plain): no: Point at a wall to place this.
-duplicated to ground (2d plain): ok +window{hostedBy:{hostId:wall,surfaceId:b,cutMode:through},position:[0.75,0.75,0],rotation:[0,3.142,0],side:back}
+duplicated to ground (3d plain, 2d plain): no: Point at a wall to place this.
 "
 `;
 
@@ -377,18 +373,18 @@ dormer front (2d plain R): ok +skylight{position:[-2.5,3.482,2.165],surfaceBindi
 dormer front (2d Alt lines): ok +skylight{position:[-2.37,3.419,2.275],surfaceBinding:{target:rseg,feature:slope:front,u:-2.37,v:2.275,offset:0,pose:normal}}
 moved to roof slope (3d plain, 2d plain): ok
 moved to roof slope (3d Alt, 2d Alt): ok placed{position:[1.13,4.033,1.21],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:1.21,offset:0,pose:normal}}
-duplicated to roof slope (3d plain, 2d plain): ok +skylight{position:[1,4.415,1.549],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:1.299,offset:0.5,pose:normal}}
+duplicated to roof slope (3d plain, 2d plain): ok +skylight
 moved to roof eave (3d plain, 2d plain): ok placed{position:[1,2.982,3.031],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0,pose:normal}}
 moved to roof eave (3d Alt, 2d Alt): ok placed{position:[1.13,3.058,2.9],surfaceBinding:{target:rseg,feature:slope:front,u:1.13,v:2.9,offset:0,pose:normal}}
-duplicated to roof eave (3d plain, 2d plain): ok +skylight{position:[1,3.415,3.281],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0.5,pose:normal}}
+duplicated to roof eave (3d plain, 2d plain): ok +skylight{position:[1,2.982,3.031],surfaceBinding:{target:rseg,feature:slope:front,u:1,v:3.031,offset:0,pose:normal}}
 moved to gable (3d plain, 2d plain): ok placed{position:[4,4.732,0],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0,pose:normal}}
 moved to gable (3d Alt, 2d Alt): ok placed{position:[4,4.657,0.13],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0.13,offset:0,pose:normal}}
-duplicated to gable (3d plain, 2d plain): ok +skylight{position:[4,5.165,0.25],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0.5,pose:normal}}
+duplicated to gable (3d plain, 2d plain): ok +skylight{position:[4,4.732,0],surfaceBinding:{target:rseg,feature:slope:front,u:4,v:0,offset:0,pose:normal}}
 moved to dormer front (3d plain Alt): no: Point at a roof slope to place this.
 moved to dormer front (2d plain): ok placed{position:[-2.5,3.482,2.165],surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0,pose:normal}}
 moved to dormer front (2d Alt): ok placed{position:[-2.37,3.419,2.275],surfaceBinding:{target:rseg,feature:slope:front,u:-2.37,v:2.275,offset:0,pose:normal}}
 duplicated to dormer front (3d plain): no: Point at a roof slope to place this.
-duplicated to dormer front (2d plain): ok +skylight{position:[-2.5,3.915,2.415],surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0.5,pose:normal}}
+duplicated to dormer front (2d plain): ok +skylight{position:[-2.5,3.482,2.165],surfaceBinding:{target:rseg,feature:slope:front,u:-2.5,v:2.165,offset:0,pose:normal}}
 moved to ground (3d plain Alt, 2d plain Alt): no: Point at a roof slope to place this.
 duplicated to ground (3d plain, 2d plain): no: Point at a roof slope to place this.
 "

@@ -1,7 +1,7 @@
-import { queryNodes } from '../runtime/node-queries'
+import { queryNodes, roomById } from '../runtime/node-queries'
 import { changedNodeKeys, nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId, SlabNode } from '../schema'
-import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
+import { isNativeRoof, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { getAuthoredLevelElevations } from '../services/storey'
 import { floorFootprintName } from './floor-footprint-name'
 import {
@@ -21,7 +21,7 @@ export function isMeaningfulFloorFootprint(
 ): boolean {
   return (
     area([{ outer: plate.polygon, holes: plate.holes }]) >= 1.5 &&
-    !!plate.zoneIds?.some((id) => nodes[id]?.type === 'zone' && nodes[id].spaceRole === 'room')
+    !!plate.zoneIds?.some((id) => roomById(nodes, id)?.spaceRole === 'room')
   )
 }
 
@@ -62,7 +62,7 @@ export function upperStoreyFootprints(
   for (const node of values)
     if (
       node.parentId &&
-      (isNativeSlab(node) || node.type === 'zone' || node.type === 'ceiling' || isNativeWall(node))
+      (isNativeSlab(node) || node?.type === 'zone' || node.type === 'ceiling' || isNativeWall(node))
     ) {
       const group = contentsByLevel.get(node.parentId) ?? []
       group.push(node)
@@ -131,8 +131,11 @@ export function changedLevelConstructionDisplacements(
   for (const id of ids) {
     const old = before[id],
       next = after[id]
-    if (old === next || (!isNativeSlab(old) && !isNativeSlab(next))) continue
-    if (!isNativeSlab(old) || !isNativeSlab(next)) {
+    if (old === next) continue
+    const wasPlate = isNativeSlab(old),
+      isPlate = isNativeSlab(next)
+    if (!wasPlate && !isPlate) continue
+    if (!wasPlate || !isPlate) {
       geometryChanged = true
       anyChanged = true
       continue
@@ -223,9 +226,8 @@ export function footprintStackChanges(
     }
     if (!moved) continue
     const delta = deltas.get(moved.id)!
-    if (nodes[id]?.type !== 'level') continue
     const contents = queryNodes(nodes, { parentId: id })
-      .filter((node) => node.type !== 'roof')
+      .filter((node) => !isNativeRoof(node))
       .sort((a, b) => Number(isNativeWall(a)) - Number(isNativeWall(b)))
     for (const plate of values) {
       if (
@@ -259,7 +261,7 @@ export function footprintStackChanges(
     footprintLift(nodes, base) +
     (deltas.get(base.id) ?? 0)
   for (const node of values) {
-    if (node.type !== 'roof' && node.type !== 'ceiling') continue
+    if (!isNativeRoof(node) && node.type !== 'ceiling') continue
     const candidates = bases.filter((base) => base.parentId === node.parentId)
     if (!candidates.some((base) => affected(base) && footprintSupportsNode(base, node, nodes)))
       continue

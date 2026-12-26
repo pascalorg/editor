@@ -1,11 +1,16 @@
 import { cross, dot, subtract, unit } from '../intent/surfaces'
 import type { Vec3 } from '../procedural-items/recipe'
 import { frame } from '../procedural-items/spatial'
-import type { SurfaceHost } from '../registry/surface-host'
+import type { SurfaceHost, UndersideFace } from '../registry/surface-host'
+import { isNativeRoof } from '../schema/element-base-kinds'
+import { isIndependentRoofSegment } from '../schema/nodes/roof-glazing'
 import {
+  getRoofSegmentDeckReach,
   getRoofSegmentSurfaceY,
   getRoofSegmentVisibleTopBounds,
+  getRoofSegmentVolume,
   getSegmentSlopeFrame,
+  normalizeRoofSegmentTrim,
   type RoofSegmentNode,
 } from '../schema/nodes/roof-segment'
 import { getRoofModuleFaces, getRoofShapeRatios } from '../schema/nodes/roof-segment-shape'
@@ -18,37 +23,87 @@ import {
 import type { AnyNode } from '../schema/types'
 import { roofLineCoordinates, roofSegmentLines } from './roof-segment-lines'
 
-type Plane = { feature: string; origin: Vec3; normal: Vec3; elevation: number; points: Vec3[] }
-const roofPlanesCache = new WeakMap<RoofSegmentNode, Plane[]>()
-function roofPlanes(node: RoofSegmentNode): Plane[] {
+type Get = (id: string) => AnyNode | undefined
+
+type RoofPlane = {
+  feature: string
+  origin: Vec3
+  normal: Vec3
+  elevation: number
+  points: Vec3[]
+}
+/** The body whose upward faces are read: its size, its eaves' height, its rise, its breaks. */
+type RoofBody = Pick<
+  Parameters<typeof getRoofModuleFaces>[0],
+  'w' | 'd' | 'wh' | 'rh' | 'insets' | 'dutchTopRakeThickness'
+>
+const roofPlanesCache = new WeakMap<RoofSegmentNode, RoofPlane[]>()
+const roofUndersideCache = new WeakMap<RoofSegmentNode, RoofPlane[]>()
+
+/** The faces of the roof's shape over its footprint. */
+function roofPlanes(node: RoofSegmentNode): RoofPlane[] {
   const cached = roofPlanesCache.get(node)
   if (cached) return cached
-  const slope = getSegmentSlopeFrame(node)
-  if (slope.activeRh === 0 && node.roofType !== 'flat') {
-    const result = roofPlanes({ ...node, pitch: 1 }).map((plane) => ({
-      ...plane,
-      origin: [0, node.wallHeight, 0] as Vec3,
-      normal: [0, 1, 0] as Vec3,
-    }))
-    roofPlanesCache.set(node, result)
-    return result
-  }
+  const { activeRh } = getSegmentSlopeFrame(node)
+  const result =
+    activeRh === 0 && node.roofType !== 'flat'
+      ? roofPlanes({ ...node, pitch: 1 }).map((plane) => ({
+          ...plane,
+          origin: [0, node.wallHeight, 0] as Vec3,
+          normal: [0, 1, 0] as Vec3,
+        }))
+      : upwardPlanes(node, {
+          w: node.width,
+          d: node.depth,
+          wh: node.wallHeight,
+          rh: activeRh,
+          insets: {},
+        })
+  roofPlanesCache.set(node, result)
+  return result
+}
+
+/**
+ * The faces a roof's deck shows from below, out to its eaves and rakes: the body the viewer carves
+ * the deck's underside with. None for a part that is round, built of its own pieces or trimmed: no
+ * wall follows one.
+ */
+function roofUnderside(node: RoofSegmentNode): RoofPlane[] {
+  const cached = roofUndersideCache.get(node)
+  if (cached) return cached
+  const trimmed = Object.values(normalizeRoofSegmentTrim(node)).some((cut) => cut > 0)
+  const plain = !(trimmed || node.roofType === 'conical' || isIndependentRoofSegment(node))
+  const result = plain ? deckPlanes(node) : []
+  roofUndersideCache.set(node, result)
+  return result
+}
+
+function deckPlanes(node: RoofSegmentNode): RoofPlane[] {
+  const reach = getRoofSegmentDeckReach(node)
+  const { mansardI, ...body } = getRoofSegmentVolume(node, reach.x, reach.z)
+  const { dutchHipWidthRatio } = getRoofShapeRatios(node)
+  const dutchI = Math.min(node.width, node.depth) * dutchHipWidthRatio + node.deckThickness
+  return upwardPlanes(node, {
+    ...body,
+    insets: { dutchI, mansardI },
+    dutchTopRakeThickness: node.dutchTopRakeThickness,
+  })
+}
+
+/** The faces of a roof body that look up, each named by the side it falls to. */
+function upwardPlanes(node: RoofSegmentNode, body: RoofBody): RoofPlane[] {
   const faces = getRoofModuleFaces({
+    ...body,
     type: node.roofType,
-    w: node.width,
-    d: node.depth,
-    wh: node.wallHeight,
-    rh: slope.activeRh,
-    baseY: node.wallHeight - 1,
+    baseY: body.wh - 1,
     baseW: node.width,
     baseD: node.depth,
-    tanTheta: slope.tanTheta,
-    insets: {},
+    tanTheta: getSegmentSlopeFrame(node).tanTheta,
     shapeRatios: getRoofShapeRatios(node),
   })
-  const candidates: Plane[] = []
+  const candidates: RoofPlane[] = []
   for (const face of faces) {
-    if (face.length < 3 || face.some((p) => p.y < node.wallHeight - 1e-8)) continue
+    if (face.length < 3 || face.some((p) => p.y < body.wh - 1e-8)) continue
     const points = face.map((p) => [p.x, p.y, p.z] as Vec3)
     let normal = cross(subtract(points[1]!, points[0]!), subtract(points[2]!, points[0]!))
     if (Math.abs(normal[1]) < 1e-9) continue
@@ -70,21 +125,75 @@ function roofPlanes(node: RoofSegmentNode): Plane[] {
       elevation: Math.min(...points.map((p) => p[1])),
     })
   }
-  const groups = new Map<string, Plane[]>()
+  const groups = new Map<string, RoofPlane[]>()
   for (const plane of candidates) {
     const group = groups.get(plane.feature) ?? []
     group.push(plane)
     groups.set(plane.feature, group)
   }
-  const result = [...groups.values()].flatMap((group) => {
+  return [...groups.values()].flatMap((group) => {
     if (group.length === 1) return group
     return group
       .sort((a, b) => a.elevation - b.elevation)
       .map((plane, i) => ({ ...plane, feature: `${plane.feature}:${i === 0 ? 'lower' : 'upper'}` }))
   })
-  roofPlanesCache.set(node, result)
-  return result
 }
+export const turned = (x: number, z: number, yaw: number): [number, number] => [
+  x * Math.cos(yaw) + z * Math.sin(yaw),
+  -x * Math.sin(yaw) + z * Math.cos(yaw),
+]
+
+/** Where a roof segment stands in the plan of the level holding its roof. */
+export function roofSegmentPlace(segment: RoofSegmentNode, get: Get) {
+  const parent = get(segment.parentId ?? '')
+  const [x, y, z] = segment.position
+  if (!isNativeRoof(parent)) return { x, y, z, yaw: segment.rotation }
+  const [dx, dz] = turned(x, z, parent.rotation)
+  return {
+    x: parent.position[0] + dx,
+    y: parent.position[1] + y,
+    z: parent.position[2] + dz,
+    yaw: parent.rotation + segment.rotation,
+  }
+}
+
+/** How far (m) a roof's section is followed past its end: further than any house is made longer. */
+const PAST = 1000
+
+export function segmentUnderside(segment: RoofSegmentNode, get: Get): UndersideFace[] {
+  const place = roofSegmentPlace(segment, get)
+  const planes = roofUnderside(segment)
+  const reach = [0, 2].map((i) =>
+    Math.max(...planes.flatMap(({ points }) => points.map((p) => p[i]!))),
+  )
+  return planes.flatMap(({ origin, normal, points }): UndersideFace[] => {
+    const [ox, oz] = turned(origin[0], origin[2], place.yaw)
+    const [nx, nz] = turned(normal[0], normal[2], place.yaw)
+    const inPlan = ([x, , z]: Vec3): [number, number] => {
+      const [px, pz] = turned(x, z, place.yaw)
+      return [place.x + px, place.z + pz]
+    }
+    const at = (x: number, z: number) =>
+      place.y + origin[1] - (nx * (x - place.x - ox) + nz * (z - place.z - oz)) / normal[1]
+    // It goes on past an end it runs out to without falling to it: a gable's, never a hip's.
+    const ends = ([0, 2] as const).flatMap((axis) =>
+      [-1, 1].flatMap((side): UndersideFace[] => {
+        const end = side * reach[axis / 2]!
+        const edge = points.filter((p) => Math.abs(p[axis] - end) < 1e-6)
+        if (edge.length < 2 || Math.abs(normal[axis]) > 1e-6) return []
+        const [a, b] = [inPlan(edge[0]!), inPlan(edge.at(-1)!)]
+        const along = turned(axis ? 0 : side, axis ? side : 0, place.yaw)
+        const on = ([x, z]: [number, number]): [number, number] => [
+          x + along[0] * PAST,
+          z + along[1] * PAST,
+        ]
+        return [{ outline: [a, b, on(b), on(a)], at, past: { from: a, along } }]
+      }),
+    )
+    return [{ outline: points.map(inPlan), at }, ...ends]
+  })
+}
+
 export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-segment' }>> = {
   features: (node, get) => {
     if (node.roofType === 'barrel' || node.roofType === 'conical')
@@ -196,6 +305,23 @@ export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-
   },
   lines: roofSegmentLines,
   category: 'roof',
+  offers: (node, feature) => {
+    if (feature.startsWith('slope:'))
+      return {
+        dim: 'surface',
+        facing: 'slope',
+        takes: node.roofSystem === 'glazed' ? [] : ['fixing', 'light'],
+        carries: true,
+      }
+    if (feature.startsWith('eave:'))
+      return { dim: 'curve', facing: 'slope', takes: ['fixing'], carries: true }
+    if (feature.startsWith('ridge:'))
+      return { dim: 'curve', facing: 'slope', takes: ['exhaust'], carries: true }
+    if (feature.startsWith('edge:')) return { dim: 'curve', takes: [], carries: true }
+    return getRoofSegmentWallFaces(node).some((face) => face.id === feature)
+      ? { dim: 'surface', facing: 'side', takes: ['light', 'passage'], carries: true }
+      : undefined
+  },
   acceptsCut: (node, feature) => node.roofSystem !== 'glazed' && feature.startsWith('slope:'),
   opening: {
     features: (node) => getRoofSegmentWallFaces(node).map((face) => face.id),
@@ -214,7 +340,9 @@ export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-
     },
     fields: (node, feature) => ({
       roofSegmentId: node.id,
-      ...(feature?.startsWith('slope:') ? {} : { roofFace: feature as RoofWallFaceId }),
+      ...(/^(slope|eave|ridge):/.test(feature ?? '')
+        ? {}
+        : { roofFace: feature as RoofWallFaceId }),
     }),
     outside: () => 1,
   },

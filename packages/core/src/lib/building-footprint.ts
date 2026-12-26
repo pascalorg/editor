@@ -1,3 +1,4 @@
+import { isNativeWall } from '../schema/element-base-kinds'
 /**
  * Where a building stands on its site: the building node's pose turns its levels' plan
  * coordinates into site metres, and its walls' bands, unioned, are the footprint the site plan
@@ -5,7 +6,6 @@
  */
 
 import type { AnyNode, BuildingNode, LevelNode, WallNode } from '../schema'
-import { isNativeWall } from '../schema/element-base-kinds'
 import { getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { calculateWallMiters } from '../systems/wall/wall-joins'
 import { unionPolygons } from './polygon-union'

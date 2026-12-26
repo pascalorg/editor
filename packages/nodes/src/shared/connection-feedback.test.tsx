@@ -115,7 +115,6 @@ describe('ConnectionFeedback route preview compactness and cursor offset', () =>
     const renderer3d = await create(
       <ConnectionFeedback
         detail="2.08% · 1:48.0 · start → end (down) · 1.61 → 2.31 m"
-        levelId={level.id}
         point={[1, 2.31, 3]}
         profile={{ diameter: 2 * 0.0254, system: 'waste' }}
         target={null}
@@ -141,7 +140,6 @@ describe('ConnectionFeedback route preview compactness and cursor offset', () =>
     const renderer2d = await create(
       <ConnectionFeedback
         detail="2.08% · 1:48.0 · start → end (down) · 1.61 → 2.31 m"
-        levelId={level.id}
         point={[1, 2.31, 3]}
         profile={{ diameter: 2 * 0.0254, system: 'waste' }}
         screen={{ x: 240, y: 180, depth: 0 }}
@@ -163,7 +161,6 @@ describe('ConnectionFeedback route preview compactness and cursor offset', () =>
     const renderer = await create(
       <ConnectionFeedback
         detail="Level · no gravity fall · 0.50 → 0.50 m"
-        levelId={level.id}
         point={[1, 0.5, 1]}
         profile={{ diameter: 2 * 0.0254, system: 'waste' }}
         target={{

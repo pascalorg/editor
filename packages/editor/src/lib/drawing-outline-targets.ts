@@ -128,6 +128,7 @@ export function outlineSnapTargets(levelId: string): ReturnType<typeof drawingSn
     .byParent(levelId)
     .filter((node) => node.visible !== false && !askew.has(node.id))
   return {
+    lines: [],
     walls: [
       ...walls.filter((wall) => !askew.has(wall.id) && !edges.faced.has(wall.id)),
       ...edges.references.filter(isAxisAlignedWall),

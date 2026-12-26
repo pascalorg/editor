@@ -59,3 +59,39 @@ test('a hand-drawn slab keeps its outline and hole handles; a floor plate only t
   expect(handles(buildSlabFloorplan(base, context))).toBe(0)
   expect(handles(buildSlabFloorplan(platform, context))).toBe(0)
 })
+
+test('the plan leaves every hole of a slab open, whichever way it was drawn and where two overlap', () => {
+  const other: [number, number][] = hole.map(([x, z]) => [x + 0.5, z])
+  for (const holes of [
+    [hole],
+    [[...hole].reverse()],
+    [hole, other],
+    [hole, [...other].reverse()],
+  ]) {
+    const geometry = buildSlabFloorplan(SlabNode.parse({ polygon: square, holes }), context)
+    const body = geometry?.kind === 'group' ? geometry.children[0] : null
+    if (body?.kind !== 'path') throw Error('No body')
+    const rings = body.d
+      .split('Z')
+      .filter((part) => part.trim())
+      .map((part) => [...part.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [+m[1]!, +m[2]!]))
+    /** The rings around a point, signed by the way each goes. */
+    const around = (x: number, z: number) =>
+      rings.flatMap((ring) => {
+        let turns = 0
+        ring.forEach(([ax, az], i) => {
+          const [bx, bz] = ring[(i + 1) % ring.length]!
+          if (az! > z !== bz! > z && x < ((bx! - ax!) * (z - az!)) / (bz! - az!) + ax!)
+            turns += bz! > az! ? 1 : -1
+        })
+        return turns ? [turns] : []
+      })
+    const filled = (x: number, z: number) =>
+      body.fillRule === 'evenodd'
+        ? around(x, z).length % 2 === 1
+        : around(x, z).reduce((sum, turn) => sum + turn, 0) !== 0
+    expect(filled(1, 1.5)).toBe(true)
+    for (const x of holes.length > 1 ? [2.2, 2.7, 3.2] : [2.2, 2.7])
+      expect(filled(x, 1.5)).toBe(false)
+  }
+})

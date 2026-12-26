@@ -17,6 +17,7 @@ import {
   floorplanLevelContext,
   floorplanLevelNodes,
   type GeometryContext,
+  hasNativeTrait,
   hidesDescendants,
   isFloorplanAnnotationObstacleGeometry,
   isNativeSlab,
@@ -25,10 +26,12 @@ import {
   kindsWithFloorplanScope,
   type LiveNodeOverrides,
   type LiveTransform,
+  nodeAt,
   nodeRegistry,
   pauseSceneHistory,
   queryNodes,
   readFloorplanGeometryMetadata,
+  readOnlyNodeRecord,
   resolveBuildingForLevel,
   resolveSelectionProxyId,
   resumeSceneHistory,
@@ -73,7 +76,6 @@ import {
   useRef,
   useState,
 } from 'react'
-
 import {
   hoverRoomFromHit,
   resolvePlanRoomHit,
@@ -114,14 +116,12 @@ import { type HeldPress, holdPress } from '../../../lib/held-press'
 import {
   type ActiveInteractionScope,
   boundaryReshapeScope,
-  controlPointReshapeScope,
-  curveReshapeScope,
   endpointReshapeScope,
   holeEditScope,
   isIdle,
-  tangentReshapeScope,
 } from '../../../lib/interaction/scope'
 import { registryMoveDisabled } from '../../../lib/node-action-movement'
+import { nodeWith } from '../../../lib/node-with'
 import { type PressEvent, pressOf } from '../../../lib/press'
 import { runFloorplanWallPush } from '../../../lib/room-handle-drag'
 import { selectRoom, selectRoomFromHit } from '../../../lib/room-selection-commands'
@@ -429,7 +429,7 @@ export function holdAffordanceDrag(
 // edits that set a direction/shape map to a scope; resize / rotate / body-move
 // affordances return `null` (no polygon/wall snapping chip). Keyed off the
 // affordance name the kinds register (`move-vertex` / `move-edge` / `add-vertex`
-// / `curve` / `move-endpoint` / `move-path-point` / `move-segment`).
+// / `move-endpoint` / `*control-point` / `move-path-point` / `move-segment`).
 export function floorplanAffordanceReshapeScope(
   affordance: string,
   nodeId: string,
@@ -441,20 +441,14 @@ export function floorplanAffordanceReshapeScope(
       ? holeEditScope({ nodeId, holeIndex, driver: 'floorplan' })
       : boundaryReshapeScope(nodeId, 'floorplan')
   }
-  if (affordance.includes('curve')) {
-    return curveReshapeScope(nodeId, 'floorplan')
-  }
-  if (affordance.includes('control-point')) {
-    const index = (payload as { index?: number } | undefined)?.index ?? 0
-    return controlPointReshapeScope(nodeId, index, 'floorplan')
-  }
-  if (affordance.includes('tangent')) {
-    const target = payload as { index?: number; side?: 'in' | 'out' } | undefined
-    return tangentReshapeScope(nodeId, target?.index ?? 0, target?.side ?? 'out', 'floorplan')
-  }
   if (affordance.includes('endpoint')) {
     const endpoint = (payload as { endpoint?: 'start' | 'end' } | undefined)?.endpoint ?? 'end'
     return endpointReshapeScope(nodeId, endpoint, 'floorplan')
+  }
+  // Plugin kinds name their shape-point drags this way; the drag snaps and shows its help.
+  if (affordance.includes('control-point')) {
+    const index = (payload as { index?: number } | undefined)?.index
+    return { kind: 'reshaping', nodeId, reshape: 'control-point', index, driver: 'floorplan' }
   }
   // Roof-segment width/depth resize — a no-angle dimension edit, so the
   // no-angle 'polygon' snap set (grid / lines / off) via a boundary scope.
@@ -686,8 +680,8 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const registryVersion = useRegistryVersion()
   const focusedUnitId = useViewer((s) => s.focusedUnitId)
   const focusedUnitMemberIds = useSceneNodeSelector((nodes) => {
-    const focusedUnit = focusedUnitId ? nodes[focusedUnitId] : undefined
-    return focusedUnit?.type === 'unit' ? focusedUnit.members : NO_MEMBER_IDS
+    const focusedUnit = nodeAt(nodes, focusedUnitId, 'unit')
+    return focusedUnit ? focusedUnit.members : NO_MEMBER_IDS
   })
   const unitFocus = useMemo<FloorplanUnitFocus | undefined>(
     () => (focusedUnitId ? { focusedUnitId, focusedUnitMemberIds } : undefined),
@@ -711,15 +705,15 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   // disappearing entirely.
   const ambientLevelId = useMemo<AnyNodeId | null>(() => {
     if (selectedLevelId || !ambientBuildingSourceId) return null
-    const building = nodes[ambientBuildingSourceId]
-    if (building?.type !== 'building') return null
+    const building = nodeAt(nodes, ambientBuildingSourceId, 'building')
+    if (!building) return null
     let zero: AnyNodeId | null = null
     let lowestId: AnyNodeId | null = null
     let lowestIdx = Number.POSITIVE_INFINITY
     const childIds = (building as unknown as { children?: AnyNodeId[] }).children ?? []
     for (const childId of childIds) {
-      const child = nodes[childId]
-      if (child?.type !== 'level') continue
+      const child = nodeAt(nodes, childId, 'level')
+      if (!child) continue
       if (child.level === 0) {
         zero = child.id
         break
@@ -1298,6 +1292,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         levelId as AnyNodeId,
         collectedIds,
       )) {
+        collectLevelDataKind(linked.id)
         pushEntry(linked.id, linked.node, {
           children: linked.children,
           siblings: [],
@@ -1331,9 +1326,9 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     // outside both the active-level DFS and the building sibling scan.
     // Their builders stay site-local; wrap their output in the inverse active
     // building transform so it aligns with this building-local plan.
-    const activeBuildingNode = activeBuildingId ? nodes[activeBuildingId] : undefined
+    const activeBuildingNode = nodeAt(nodes, activeBuildingId, 'building')
     const activeSiteNode =
-      activeBuildingNode?.type === 'building' && activeBuildingNode.parentId
+      activeBuildingNode && activeBuildingNode.parentId
         ? nodes[activeBuildingNode.parentId as AnyNodeId]
         : undefined
     if (activeSiteNode?.type === 'site' && activeBuildingNode?.type === 'building') {
@@ -2169,7 +2164,8 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
 
   const handleMoveHandlePointerDown = useCallback(
     (event: ReactPointerEvent<SVGGElement>) => {
-      if (event.button !== 0) return
+      // What is in hand already is put down by this press, not picked up again.
+      if (event.button !== 0 || !isIdle(useInteractionScope.getState().scope)) return
       const currentNode = useScene.document.retainedView().nodes[nodeId]
       if (!currentNode) return
       event.preventDefault()
@@ -2178,11 +2174,20 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
       // In a multi-selection the move dot drives the group session, matching
       // the body-drag gesture — the whole selection slides, not one member.
       if (onGroupMovePointerDown(nodeId, event)) return
-      sfxEmitter.emit('sfx:item-pick')
-      createEditorApi().engageMove(currentNode)
-      // Claim 2D ownership of this move at the source. `setMovingNode`
-      // resets the origin to null, so this must follow it.
-      setMovingNodeOrigin('2d')
+      const press = pressOf(event)
+      startDirectMove(currentNode, press, {
+        onEngage: () => sfxEmitter.emit('sfx:item-pick'),
+        onClick: () => {
+          sfxEmitter.emit('sfx:item-pick')
+          createEditorApi().engageMove(currentNode)
+          // It starts from where it stands, as when it is dragged.
+          useEditor.getState().setPlacementDragMode(false, press)
+          // Claim 2D ownership of this move at the source. `setMovingNode`
+          // resets the origin to null, so this must follow it.
+          setMovingNodeOrigin('2d')
+        },
+        followFrom: () => window,
+      })
     },
     [nodeId, onGroupMovePointerDown, setMovingNodeOrigin],
   )
@@ -2311,12 +2316,12 @@ export function collectFloorplanDependencyNodes(
     if (!dependency) return []
     const dependencyOverride = liveOverrides?.get(dependency.id)
     const effectiveDependency = dependencyOverride
-      ? ({ ...dependency, ...dependencyOverride } as AnyNode)
+      ? nodeWith(dependency, dependencyOverride)
       : dependency
     const parent = dependency.parentId ? nodes[dependency.parentId] : undefined
     if (!parent) return [effectiveDependency]
     const parentOverride = liveOverrides?.get(parent.id)
-    const effectiveParent = parentOverride ? ({ ...parent, ...parentOverride } as AnyNode) : parent
+    const effectiveParent = parentOverride ? nodeWith(parent, parentOverride) : parent
     return [effectiveDependency, effectiveParent]
   })
 }
@@ -2417,15 +2422,14 @@ export function buildFloorplanEntryGeometry({
     if (parentFrameProjection) {
       return parentFrameProjection({ node: sourceNode, live })
     }
-    if (sourceNode.type === 'door' || sourceNode.type === 'window') {
+    if (hasNativeTrait(sourceNode, 'wallCut')) {
       const r = (sourceNode as { rotation?: unknown }).rotation
-      return {
-        ...sourceNode,
+      return nodeWith(sourceNode, {
         position: live.position,
         rotation: Array.isArray(r)
           ? [(r[0] as number) ?? 0, live.rotation, (r[2] as number) ?? 0]
           : r,
-      } as AnyNode
+      })
     }
     // A host-local transform (a handle's rigid preview) is in the node's own
     // frame: apply it in place and keep its host, whatever the kind.
@@ -2439,10 +2443,7 @@ export function buildFloorplanEntryGeometry({
       return applyPositionLiveTransform(sourceNode, live)
     }
     if (def.placement?.family === 'draw-area' || def.placement?.family === 'draw-along-path') {
-      return {
-        ...sourceNode,
-        ...translateDrawing(sourceNode, live.position[0], live.position[2]),
-      } as AnyNode
+      return nodeWith(sourceNode, translateDrawing(sourceNode, live.position[0], live.position[2]))
     }
     if (isNativeSlab(sourceNode) || sourceNode.type === 'ceiling' || sourceNode.type === 'zone') {
       const dx = live.position[0]
@@ -2452,13 +2453,12 @@ export function buildFloorplanEntryGeometry({
         polygon: Array<[number, number]>
         holes?: Array<Array<[number, number]>>
       }
-      return {
-        ...sourceNode,
+      return nodeWith(sourceNode, {
         polygon: surface.polygon.map(([x, z]) => [x + dx, z + dz] as [number, number]),
         holes: (surface.holes ?? []).map((h) =>
           h.map(([x, z]) => [x + dx, z + dz] as [number, number]),
         ),
-      } as AnyNode
+      })
     }
     return sourceNode
   }
@@ -2472,7 +2472,7 @@ export function buildFloorplanEntryGeometry({
       })
     : nodes
   const sourceNode = contextNodes !== nodes ? (contextNodes[nodeId] ?? node) : node
-  const overrideNode = liveOverride ? ({ ...sourceNode, ...liveOverride } as AnyNode) : sourceNode
+  const overrideNode = liveOverride ? nodeWith(sourceNode, liveOverride) : sourceNode
   const effectiveNode = applyLiveTransform(overrideNode)
   const levelData = getFloorplanLevelData(
     node.type,
@@ -3425,12 +3425,9 @@ function applyPositionLiveTransform(
       ? live.rotation
       : currentRotation
 
-  return {
-    ...node,
-    position: live.position,
-    ...(rotation !== undefined ? { rotation } : {}),
+  return nodeWith(node, { position: live.position }, rotation !== undefined ? { rotation } : {}, {
     parentId: null,
-  } as AnyNode
+  })
 }
 
 export function isFloorplanNodeVisible(node: AnyNode, liveOverride?: LiveNodeOverrides): boolean {
@@ -3484,13 +3481,15 @@ export function collectFloorplanLinkedLevelNodes(
   const kinds = [...nodeRegistry.kindEntries()]
     .filter(([, definition]) => definition.floorplan && definition.floorplanLinkedLevelIds)
     .map(([kind]) => kind)
-  for (const node of queryNodes(nodes, { type: kinds })) {
+  // Read once: which storeys a node reaches can depend on the order of them all.
+  const scene = readOnlyNodeRecord(nodes)
+  for (const node of queryNodes(scene, { type: kinds })) {
     const definition = nodeRegistry.forNode(node)
     const linkedLevelIds = definition?.floorplanLinkedLevelIds
     if (!definition?.floorplan || !linkedLevelIds) continue
     const id = node.id
     if (excludedIds.has(id)) continue
-    if (!linkedLevelIds(node).includes(levelId)) continue
+    if (!linkedLevelIds(node, scene).includes(levelId)) continue
     const childIds = (node as { children?: AnyNodeId[] }).children
     const children = Array.isArray(childIds)
       ? childIds.map((childId) => nodes[childId]).filter((child): child is AnyNode => !!child)

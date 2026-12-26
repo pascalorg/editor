@@ -1,4 +1,4 @@
-import { storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildSpawnFloorplan } from './floorplan'
@@ -20,22 +20,18 @@ export const spawnRenderDefinition: NodeRenderDefinition<typeof SpawnNode> & { k
     rotation: 0,
   }),
   capabilities: {
+    ...coreDefinitions['spawn'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     rotatable: {
       axes: ['y'],
       snapAngles: [0, Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4, Math.PI],
     },
-    duplicable: false,
+
     // singleton per level
     deletable: true,
     selectable: { hitVolume: 'bbox' },
     // Spawn is a singleton anchor — no meaning as a reusable preset.
     presettable: false,
-    // Slab elevation lift via the generic `<FloorElevationSystem>`. The
-    // spawn marker is a 1.8m-tall figure with a ~0.6m ring footprint.
-    floorPlaced: {
-      footprint: () => ({ dimensions: [0.6, 1.8, 0.6], rotation: [0, 0, 0] }),
-    },
   },
   rendersChildren: false,
   renderer: {
@@ -44,7 +40,7 @@ export const spawnRenderDefinition: NodeRenderDefinition<typeof SpawnNode> & { k
   },
   floorplan: buildSpawnFloorplan,
   presentation: {
-    label: 'Spawn Point',
+    label: 'Spawn point',
     description: 'Player or camera origin within a level. One per level.',
     icon: { kind: 'url', src: '/icons/spawn-point.webp' },
     paletteSection: 'structure',

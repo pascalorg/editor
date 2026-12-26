@@ -2,10 +2,10 @@ import {
   type AnyNode,
   type DoorNode,
   getWallThickness,
-  isNativeDoor,
-  isNativeWindow,
+  hasNativeTrait,
   type WallNode,
   type WindowNode,
+  wallTopIsLevel,
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -152,7 +152,7 @@ function collectOpenings(
       continue
     }
     if (options.includedNodeIds && !options.includedNodeIds.has(child.id)) continue
-    if (!isNativeDoor(child) && !isNativeWindow(child)) continue
+    if (!hasNativeTrait(child, 'wallCut')) continue
 
     const result = openingInterval(wall, child, length, options.effectiveHeight)
     if (result.diagnostic) diagnostics.push(result.diagnostic)
@@ -261,7 +261,7 @@ export function buildPrintableWallSolids(
       nodeIds: [node.id],
     })
   }
-  if (Math.abs(node.endHeightOffset ?? 0) > DIMENSION_EPSILON) {
+  if (!wallTopIsLevel(node)) {
     diagnostics.push({
       severity: 'error',
       code: 'unsupported_wall_print_slope',

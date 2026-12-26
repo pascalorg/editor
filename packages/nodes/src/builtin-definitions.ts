@@ -1,4 +1,4 @@
-import type { AnyNodeDefinition } from '@pascal-app/core'
+import { type AnyNodeDefinition, coreDefinitions } from '@pascal-app/core'
 import { beamRenderDefinition } from './beam/definition.render'
 import { blockRenderDefinition } from './block/definition.render'
 import { buildingRenderDefinition } from './building/definition.render'
@@ -194,5 +194,9 @@ export type BuiltinEditContributions = {
     Extract<(typeof builtinRenderDefinitions)[number], { kind: K }>['schema']
   >
 }
-export const renderDefinitions: AnyNodeDefinition[] =
+export const renderDefinitions: AnyNodeDefinition[] = (
   builtinRenderDefinitions as unknown as AnyNodeDefinition[]
+).map((def) => ({
+  ...def,
+  capabilities: { ...coreDefinitions[def.kind], ...def.capabilities },
+}))

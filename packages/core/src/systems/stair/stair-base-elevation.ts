@@ -3,9 +3,9 @@ import { slabSupportsItemFootprint } from '../../lib/item-slab-support'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
-import { queryNodes } from '../../runtime/node-queries'
-import type { AnyNode, SlabNode, StairNode, WallNode } from '../../schema'
-import { isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
+import { levelById, queryNodes, queryWalls } from '../../runtime/node-queries'
+import type { AnyNode, SlabNode, StairNode } from '../../schema'
+import { nativeRecord } from '../../schema/element-base-kinds'
 import { getStairFloorPlacedFootprints } from './stair-floor-footprints'
 
 export function stairBaseElevation(
@@ -13,20 +13,15 @@ export function stairBaseElevation(
   nodes: Record<string, AnyNode>,
   levelId: string | null,
 ) {
-  const parent = stair.parentId ? nodes[stair.parentId] : undefined
-  if ((stair.parentId && !parent) || (parent && parent.type !== 'level')) return stair.position[1]
-  const level = parent?.type === 'level' ? parent.id : levelId
+  const parent = levelById(nodes, stair.parentId)
+  if (stair.parentId && !parent) return stair.position[1]
+  const level = parent?.id ?? levelId
   if (!level) return stair.position[1]
   const ground = levelBaseElevationAt(nodes, level, stair.position[0], stair.position[2])
   if (stair.supportSlabId === GROUND_SUPPORT_ID) return stair.position[1] + ground
-  const slabs: SlabNode[] = []
-  const walls: WallNode[] = []
-  for (const node of queryNodes(nodes, { type: ['slab', 'wall'] })) {
-    if ((!isNativeSlab(node) && !isNativeWall(node)) || resolveLevelId(node, nodes) !== level)
-      continue
-    if (isNativeSlab(node)) slabs.push(node)
-    else walls.push(node)
-  }
+  const onLevel = (node: AnyNode) => nativeRecord(node) && resolveLevelId(node, nodes) === level
+  const slabs = queryNodes<SlabNode>(nodes, { type: 'slab' }).filter(onLevel)
+  const walls = queryWalls(nodes).filter(onLevel)
   const polygons = new Map(
     slabs.map((slab) => [
       slab.id,

@@ -1,11 +1,13 @@
 import {
   type AnyNode,
+  isNativeRoof,
   isNativeSlab,
   isNativeWall,
   type NodeEvent,
   resolveLevelId,
   type ZoneNode,
 } from '@pascal-app/core'
+import { isBuildingWide } from '../selection-routing'
 
 // What a pointer event picks in point mode (the owner, 8 October), by the editor's own predicate
 // (selection-manager.tsx: "hover, press and click share this predicate"), so the hover shows exactly
@@ -53,18 +55,10 @@ const FACE_PROBE_M = 0.15
 
 const zoneIdOf = (room: RoomRef) => ('zoneId' in room ? room.zoneId : room.id)
 
-/** A ceiling's own grid belongs to the ceiling tool, not to a pick. */
-const isCeilingGridHit = (event: NodeEvent) =>
-  !event.viaHandle &&
-  event.node.type === 'ceiling' &&
-  (event.object as { name?: string } | undefined)?.name === 'ceiling-grid'
-
 export function resolvePointPick(input: PointPickInput): PointPick | null {
   const { event, nodes } = input
-  if (isCeilingGridHit(event)) return null
-
   let node = input.resolveNode?.(event.node) ?? event.node
-  if (node.type === 'roof') node = input.resolveRoofSegment?.(event) ?? node
+  if (isNativeRoof(node)) node = input.resolveRoofSegment?.(event) ?? node
 
   // The building and the site are not pointed at from inside a building (the select hover
   // ignores them there too): ground and sky are an area, not a target.
@@ -73,8 +67,8 @@ export function resolvePointPick(input: PointPickInput): PointPick | null {
     return { nodeId: node.id, ambiguous: false }
   }
   if (node.type === 'zone' && !input.zonesPickable) return null
-  // Elevators are building-scoped and stay pickable across level filters.
-  if (input.currentLevelId && node.type !== 'elevator') {
+  // What the whole building has (an elevator) stays pickable across level filters.
+  if (input.currentLevelId && !isBuildingWide(node)) {
     if (resolveLevelId(node, nodes as Record<string, AnyNode>) !== input.currentLevelId) return null
   }
 

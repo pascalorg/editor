@@ -6,6 +6,7 @@ import {
   formatAreaLabel,
   formatLinearMeasurement,
   formatVolumeLabel,
+  type MultiPolygon,
   type UnitNode,
   useLiveNodeOverrides,
   usePascalI18n,
@@ -25,15 +26,17 @@ type Point2D = readonly [number, number]
 function ZonePlanSketch({
   edgeLengths,
   metricNotation,
-  polygon,
+  footprint,
   unit,
 }: {
   edgeLengths: readonly number[]
   metricNotation: 'meters' | 'millimeters'
-  polygon: readonly Point2D[]
+  footprint: MultiPolygon
   unit: 'metric' | 'imperial'
 }) {
   const i18n = usePascalI18n()
+  const rings = footprint.flatMap(({ outer, holes }) => [outer, ...holes])
+  const polygon = rings.flat()
   if (polygon.length < 3) {
     return (
       <div className="flex h-28 items-center justify-center rounded-md border border-border/50 text-muted-foreground text-xs">
@@ -59,13 +62,15 @@ function ZonePlanSketch({
   const scale = Math.min((viewWidth - padding * 2) / width, (viewHeight - padding * 2) / height)
   const offsetX = (viewWidth - width * scale) / 2
   const offsetY = (viewHeight - height * scale) / 2
-  const projected = polygon.map(
-    ([x, y]) => [offsetX + (x - minX) * scale, offsetY + (maxY - y) * scale] as Point2D,
+  const projected = rings.map((ring) =>
+    ring.map(([x, y]) => [offsetX + (x - minX) * scale, offsetY + (maxY - y) * scale] as Point2D),
   )
-  const center = projected.reduce(
-    (sum, point) => [sum[0] + point[0] / projected.length, sum[1] + point[1] / projected.length],
-    [0, 0] as [number, number],
-  )
+  const center = projected
+    .flat()
+    .reduce(
+      (sum, point) => [sum[0] + point[0] / polygon.length, sum[1] + point[1] / polygon.length],
+      [0, 0] as [number, number],
+    )
 
   return (
     <svg
@@ -83,54 +88,55 @@ function ZonePlanSketch({
         </pattern>
       </defs>
       <rect fill="url(#zone-quantity-grid)" height={viewHeight} width={viewWidth} />
-      <polygon
+      <path
+        fillRule="evenodd"
         fill="#67e8f9"
         fillOpacity="0.12"
-        points={projected.map((point) => point.join(',')).join(' ')}
+        d={projected.map((ring) => 'M' + ring.join('L') + 'Z').join(' ')}
         stroke="#0e7490"
         strokeLinejoin="round"
         strokeWidth="1.5"
       />
-      {projected.map((start, index) => {
-        const end = projected[(index + 1) % projected.length]
-        if (!end) return null
-        const midpoint: Point2D = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
-        const fromCenter = [midpoint[0] - center[0], midpoint[1] - center[1]] as const
-        const directionLength = Math.hypot(fromCenter[0], fromCenter[1]) || 1
-        const labelPoint: Point2D = [
-          midpoint[0] + (fromCenter[0] / directionLength) * 15,
-          midpoint[1] + (fromCenter[1] / directionLength) * 15,
-        ]
-        const label = formatLinearMeasurement(edgeLengths[index] ?? 0, unit, metricNotation)
-        const labelWidth = Math.max(24, label.length * 5.5 + 8)
+      {projected
+        .flatMap((ring) => ring.map((start, i) => [start, ring[(i + 1) % ring.length]!] as const))
+        .map(([start, end], index) => {
+          const midpoint: Point2D = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
+          const fromCenter = [midpoint[0] - center[0], midpoint[1] - center[1]] as const
+          const directionLength = Math.hypot(fromCenter[0], fromCenter[1]) || 1
+          const labelPoint: Point2D = [
+            midpoint[0] + (fromCenter[0] / directionLength) * 15,
+            midpoint[1] + (fromCenter[1] / directionLength) * 15,
+          ]
+          const label = formatLinearMeasurement(edgeLengths[index] ?? 0, unit, metricNotation)
+          const labelWidth = Math.max(24, label.length * 5.5 + 8)
 
-        return (
-          <g key={`${start[0]}-${start[1]}-${index}`}>
-            <circle cx={start[0]} cy={start[1]} fill="#f8faf7" r="2.5" stroke="#0e7490" />
-            <rect
-              fill="#f8faf7"
-              height="13"
-              rx="2"
-              stroke="#0e7490"
-              strokeOpacity="0.25"
-              width={labelWidth}
-              x={labelPoint[0] - labelWidth / 2}
-              y={labelPoint[1] - 7}
-            />
-            <text
-              dominantBaseline="middle"
-              fill="#164e63"
-              fontFamily="ui-monospace, SFMono-Regular, monospace"
-              fontSize="7.5"
-              textAnchor="middle"
-              x={labelPoint[0]}
-              y={labelPoint[1]}
-            >
-              {label}
-            </text>
-          </g>
-        )
-      })}
+          return (
+            <g key={`${start[0]}-${start[1]}-${index}`}>
+              <circle cx={start[0]} cy={start[1]} fill="#f8faf7" r="2.5" stroke="#0e7490" />
+              <rect
+                fill="#f8faf7"
+                height="13"
+                rx="2"
+                stroke="#0e7490"
+                strokeOpacity="0.25"
+                width={labelWidth}
+                x={labelPoint[0] - labelWidth / 2}
+                y={labelPoint[1] - 7}
+              />
+              <text
+                dominantBaseline="middle"
+                fill="#164e63"
+                fontFamily="ui-monospace, SFMono-Regular, monospace"
+                fontSize="7.5"
+                textAnchor="middle"
+                x={labelPoint[0]}
+                y={labelPoint[1]}
+              >
+                {label}
+              </text>
+            </g>
+          )
+        })}
     </svg>
   )
 }
@@ -275,7 +281,7 @@ export default function ZoneQuantitiesPanel() {
         <ZonePlanSketch
           edgeLengths={report.edgeLengths}
           metricNotation={metricNotation}
-          polygon={effectiveZone.polygon}
+          footprint={report.footprint}
           unit={unit}
         />
 

@@ -90,6 +90,7 @@ export function ViewerRooms({ source }: { source: ViewerSource }) {
       rooms.filter((room) => nodes[room.zoneId]?.visible !== false),
       zones,
       previousEntries.current,
+      nodes,
     )
     return previousEntries.current
   }, [levelId, nodes, rooms])
@@ -103,19 +104,10 @@ export function ViewerRooms({ source }: { source: ViewerSource }) {
           const heights = room
             ? resolveRoomAssemblyHeights(room, nodes as Record<string, AnyNode>)
             : null
-          const level = levelId ? nodes[levelId] : undefined
-          return [
-            entry.zoneId,
-            heights?.ceiling?.y ??
-              (heights?.wallTops.size
-                ? Math.max(...heights.wallTops.values())
-                : level?.type === 'level'
-                  ? level.height
-                  : undefined),
-          ]
+          return [entry.zoneId, heights?.maxTopY]
         }),
       ),
-    [entries, rooms, nodes, levelId, section],
+    [entries, rooms, nodes, section],
   )
 
   const highlighted = useMemo(() => {

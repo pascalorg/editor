@@ -7,12 +7,7 @@ import type {
   WindowNode,
   ZoneNode,
 } from '../schema'
-import {
-  isNativeDoor,
-  isNativeSlab,
-  isNativeWall,
-  isNativeWindow,
-} from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import {
   getWallCurveFrameAt,
@@ -138,15 +133,14 @@ function terrainContextSignature(
 ): string {
   if (!walls.some((wall) => wall.fillToTerrain) || !nodes) return ''
   return JSON.stringify(
-    Object.values(nodes)
-      .filter((node) => node.type === 'site' || node.type === 'building' || node.type === 'level')
-      .map((node) =>
-        node.type === 'site'
-          ? [node.id, node.terrain]
-          : node.type === 'building'
-            ? [node.id, node.position, node.rotation]
-            : [node.id, node.level, node.height, node.baseElevation],
-      ),
+    Object.values(nodes).flatMap((node): unknown[] => {
+      const site = node?.type === 'site' ? node : undefined
+      if (site) return [[site.id, site.terrain]]
+      const building = node?.type === 'building' ? node : undefined
+      if (building) return [[building.id, building.position, building.rotation]]
+      const level = node?.type === 'level' ? node : undefined
+      return level ? [[level.id, level.level, level.height, level.baseElevation]] : []
+    }),
   )
 }
 
@@ -220,14 +214,15 @@ export function plateLevelContext(
   if (!Array.isArray(childIds)) return { walls, zones, slabs }
   for (const id of childIds) {
     const child = resolve(id)
+    const space = child?.type === 'zone' ? child : undefined
     if (isNativeWall(child)) walls.push(child)
-    else if (child?.type === 'zone') zones.push(child)
+    else if (space) zones.push(space)
     else if (isNativeSlab(child)) slabs.push(child)
   }
   const openings = walls.flatMap((wall) =>
     wall.children.flatMap((id) => {
       const child = resolve(id)
-      return isNativeDoor(child) || isNativeWindow(child) ? [child] : []
+      return hasNativeTrait(child, 'wallCut') ? [child] : []
     }),
   )
   const nodes = Object.fromEntries(
@@ -239,7 +234,7 @@ export function plateLevelContext(
   while (ancestor && !nodes[ancestor.id]) {
     nodes[ancestor.id] = ancestor
     if (
-      ancestor.type === 'building' &&
+      ancestor?.type === 'building' &&
       Array.isArray((ancestor as { children?: AnyNodeId[] }).children)
     ) {
       for (const siblingId of (ancestor as { children: AnyNodeId[] }).children) {

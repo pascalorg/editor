@@ -1,4 +1,5 @@
 import { ZodError } from 'zod'
+import { projectBuildUp } from '../document/type-build-up'
 import { spatialOwner } from '../registry/element-host'
 import { circulationExtent, ownsVerticalExtent, upgradeCirculation } from '../systems/circulation'
 import { parseStoredNode } from './stored-node'
@@ -784,10 +785,16 @@ function* upgradeFamilySteps<T extends StoredScene>(
     } else if (scene.quarantine?.rootNodeIds.includes(id) && !roots.includes(id))
       roots.splice(Math.max(0, link.index), 0, id)
   }
+  const records = nodes as Record<string, AnyNode>
+  const read = (key: string) => records[key]
+  const cache = (key: string, fields: Record<string, unknown>) => {
+    records[key] = { ...records[key], ...fields } as AnyNode
+  }
   // Structural upgrades move ownership; commit both sides only after quarantine is known.
   for (const id in nodes) {
     yield
     const node = nodes[id]
+    if (isNativeConstruction(node)) projectBuildUp(records[id]!, read, cache)
     const before = parentId(original[id]),
       after = parentId(node)
     if (before === after) continue

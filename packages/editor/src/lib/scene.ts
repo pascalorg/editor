@@ -3,10 +3,12 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  childrenAt,
   clearSceneHistory,
   getSceneDocument,
   hasSceneHistoryDrafts,
   materializeRegisteredNodeDefaults,
+  nodeAt,
   nodeRegistry,
   resolveLevelId,
   sceneRegistry,
@@ -93,19 +95,14 @@ function getDefaultLevelIdForBuilding(
     return null
   }
 
-  const buildingNode = sceneNodes[buildingId]
-  if (buildingNode?.type !== 'building' || !Array.isArray(buildingNode.children)) {
+  const buildingNode = nodeAt(sceneNodes, buildingId, 'building')
+  if (!buildingNode || !Array.isArray(buildingNode.children)) {
     return null
   }
 
   let firstLevelId: string | null = null
 
-  for (const childId of buildingNode.children) {
-    const levelNode = sceneNodes[childId]
-    if (levelNode?.type !== 'level') {
-      continue
-    }
-
+  for (const levelNode of childrenAt(sceneNodes, buildingNode, 'level')) {
     firstLevelId ??= levelNode.id
 
     if (levelNode.level === 0) {
@@ -218,32 +215,20 @@ function getValidatedSelectionForScene(
   sceneNodes: Record<string, any>,
   selection: PersistedSelectionPath,
 ): PersistedSelectionPath | null {
-  const levelNode = selection.levelId ? sceneNodes[selection.levelId] : null
-  const hasValidLevel = levelNode?.type === 'level'
-  const buildingNodeFromLevel =
-    hasValidLevel && levelNode.parentId ? sceneNodes[levelNode.parentId] : null
-  const explicitBuildingNode = selection.buildingId ? sceneNodes[selection.buildingId] : null
+  const levelNode = nodeAt(sceneNodes, selection.levelId, 'level')
   const buildingId =
-    buildingNodeFromLevel?.type === 'building'
-      ? buildingNodeFromLevel.id
-      : explicitBuildingNode?.type === 'building'
-        ? explicitBuildingNode.id
-        : null
+    nodeAt(sceneNodes, levelNode?.parentId, 'building')?.id ??
+    nodeAt(sceneNodes, selection.buildingId, 'building')?.id
 
   if (!buildingId) {
     return null
   }
 
-  const levelId = hasValidLevel
-    ? levelNode.id
-    : getDefaultLevelIdForBuilding(sceneNodes, buildingId)
+  const levelId = levelNode ? levelNode.id : getDefaultLevelIdForBuilding(sceneNodes, buildingId)
 
   if (levelId) {
-    const zoneNode = selection.zoneId ? sceneNodes[selection.zoneId] : null
-    const zoneId =
-      zoneNode?.type === 'zone' && resolveLevelId(zoneNode, sceneNodes) === levelId
-        ? zoneNode.id
-        : null
+    const zoneNode = nodeAt(sceneNodes, selection.zoneId, 'zone')
+    const zoneId = zoneNode && resolveLevelId(zoneNode, sceneNodes) === levelId ? zoneNode.id : null
 
     const selectedIds = selection.selectedIds.filter((id) => {
       const node = sceneNodes[id]
@@ -285,7 +270,7 @@ export function syncEditorSelectionFromCurrentScene() {
   const resolve = (child: any) => (typeof child === 'string' ? sceneNodes[child] : child)
   const rootNodes = sceneRootIds.map((id) => sceneNodes[id]).filter(Boolean)
   const firstBuilding =
-    rootNodes.find((node) => node.type === 'building') ??
+    rootNodes.find((node) => node?.type === 'building') ??
     rootNodes
       .flatMap((node) => (Array.isArray(node.children) ? node.children.map(resolve) : []))
       .find((node) => node?.type === 'building')

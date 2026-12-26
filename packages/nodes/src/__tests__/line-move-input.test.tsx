@@ -9,6 +9,7 @@ import {
   FenceNode,
   fenceWithFeatures,
   getPipeTrapPorts,
+  HedgeNode,
   LevelNode,
   LinesetNode,
   LiquidLineNode,
@@ -40,11 +41,11 @@ import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { Group } from 'three'
 import { FloorplanRegisteredToolLayer } from '../../../editor/src/components/editor-2d/floorplan-registered-tool-layer'
+import { duplicateNodesToLevel } from '../../../editor/src/lib/scene-clipboard'
 import { builtinPlugin } from '../index'
-import { MovePipeFittingTool } from '../pipe-fitting/move-tool'
 import { pipeGrade } from '../pipe-segment/slope'
-import { createSegmentMoveAffordance } from '../shared/path-segment-affordance'
 import { linkedPortFixture } from './linked-ports'
+import { click as clickOn } from './press-click'
 
 // Ducts, pipes and fences picked up with Move, in both views: one mover, their own grip's.
 
@@ -160,7 +161,7 @@ const event = (x: number, z: number, extra = {}, ray?: { origin: Point; directio
 const move = (x: number, z: number, extra = {}, ray?: { origin: Point; direction: Point }) =>
   act(async () => emitter.emit('grid:move', event(x, z, extra, ray)))
 const click = (x: number, z: number, extra = {}, ray?: { origin: Point; direction: Point }) =>
-  act(async () => emitter.emit('grid:click', event(x, z, extra, ray)))
+  act(async () => clickOn('grid:click', event(x, z, extra, ray)))
 
 async function mount(view: (typeof VIEWS)[number]) {
   useEditor.setState({
@@ -492,43 +493,20 @@ test('a fitting moved without Alt where its joints cannot follow says so and wri
     ]),
     elbow('ne', [4, 1, 4], Math.PI),
   ])
-  await act(async () => {
-    mounted = await create(<MovePipeFittingTool node={now('pipe-fitting_ne')} />)
-  })
-  await new Promise((resolve) => setTimeout(resolve, 160))
+  await pickUp('pipe-fitting_ne', '3d', [4, 4])
   const before = all()
   await move(5, 4, { altKey: true })
   expect(usePlacementPreview.getState().valid).toBe(true)
   await move(5.5, 4)
-  expect(usePlacementPreview.getState()).toMatchObject({ valid: false, reasonAt: [5.5, 1, 4] })
-  expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+  expect(usePlacementPreview.getState().valid).toBe(false)
+  expect(useLiveNodeOverrides.getState().overrides.has('pipe-segment_branch')).toBe(false)
+  expect(useLiveNodeOverrides.getState().overrides.has('pipe-fitting_se')).toBe(false)
   await click(5.5, 4)
   expect(all()).toEqual(before)
   await move(5.5, 4, { altKey: true })
   await click(5.5, 4, { altKey: true })
   near(now<PipeFittingNode>('pipe-fitting_ne').position, [5.5, 1, 4])
   expect(steps()).toBe(1)
-})
-
-test('a pipe slid by its side in the plan is not kept where its joints cannot follow', () => {
-  scene(trapped())
-  const node = now<PipeSegmentNode>('pipe-segment_branch')
-  const elbowBefore = now('pipe-fitting_se')
-  const session = createSegmentMoveAffordance<PipeSegmentNode>('pipe-segment').start({
-    node,
-    nodes: all() as never,
-    payload: { segmentIndex: 0, normal: [1, 0] },
-    initialPlanPoint: [4, 2],
-    gridSnapStep: 0,
-  })
-  const modifiers = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false }
-  session.apply({ planPoint: [5, 2], modifiers })
-  expect(session.canCommit()).toBe(false)
-  expect(usePlacementPreview.getState().reason).toBeTruthy()
-  expect(now('pipe-fitting_se')).toEqual(elbowBefore)
-  session.apply({ planPoint: [4, 2], modifiers })
-  expect(session.canCommit()).toBe(true)
-  expect(usePlacementPreview.getState().reason).toBeNull()
 })
 
 describe.each(VIEWS)('a pipe moved in %s', (view) => {
@@ -749,12 +727,20 @@ describe.each(VIEWS)('what a line moves by in %s', (view) => {
         }
         await click(9, 9)
         const added = Object.values(all()).filter((node) => !before[node.id])
-        const copy = added[0]! as FenceNode & DuctSegmentNode
+        const copy = added.find(({ type }) => type === now(id).type) as FenceNode & DuctSegmentNode
         const [a, b] = copy.path ?? [copy.start, copy.end]
         near([(a![0] + b![0]) / 2, (a!.at(-1)! + b!.at(-1)!) / 2], [9, 9])
         expect(copy.metadata).not.toHaveProperty('isNew')
         expect(copy.visible).toBe(true)
-        expect(added).toHaveLength(1)
+        // Its gate comes along, where it was on it.
+        const { children: held = [] } = now<FenceNode>(id)
+        expect(added).toHaveLength(1 + held.length)
+        for (const child of held) {
+          const { id: _id, parentId: _parent, ...same } = now<FenceGateNode>(child)
+          expect(copy.children.map((key) => now(key))).toContainEqual(
+            expect.objectContaining({ ...same, parentId: copy.id }),
+          )
+        }
         for (const [key, node] of Object.entries(before))
           if (key !== level.id) expect(now(key)).toEqual(node)
         expect(steps()).toBe(1)
@@ -783,6 +769,15 @@ describe.each(VIEWS)('what a line moves by in %s', (view) => {
     near(now<FenceNode>('fence_south').start, [0, 1])
     expect(steps()).toBe(1)
   })
+})
+
+test('a fence copied with others keeps its gate', () => {
+  scene(yard())
+  const [south] = duplicateNodesToLevel(['fence_south', 'fence_east'], level.id)!.pastedIds
+  const copy = now<FenceNode>(south!)
+  expect(copy.children.map((id) => now(id))).toMatchObject([
+    { type: 'fence-gate', center: 2, parentId: copy.id },
+  ])
 })
 
 describe.each(VIEWS)('a refrigerant line in %s', (view) => {
@@ -824,5 +819,21 @@ describe.each(VIEWS)('a refrigerant line in %s', (view) => {
     near(now<LinesetNode>(copy).path[0], [1, 1, 1.2])
     expect(steps()).toBe(1)
     clean()
+  })
+
+  test('a hedge moves whole and undoes in one step', async () => {
+    const hedge = HedgeNode.parse({
+      id: 'hedge_m',
+      parentId: level.id,
+      path: [
+        [0, 0],
+        [4, 0],
+      ],
+    })
+    scene([hedge])
+    await pickUp(hedge.id, view, [2, 0])
+    await putDown(hedge.id, 3, 2)
+    near(now<HedgeNode>(hedge.id).path[0], [1, 2])
+    near(now<HedgeNode>(hedge.id).path[1], [5, 2])
   })
 })

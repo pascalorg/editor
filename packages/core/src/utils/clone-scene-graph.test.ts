@@ -3,6 +3,7 @@ import { BuildingNode, LevelNode, UnitNode, ZoneNode } from '../schema'
 import type { CollectionId } from '../schema/collections'
 import type { SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { planNodeDeletion } from '../store/actions/node-actions'
 import {
   cloneLevelSubtree,
   cloneSceneGraph,
@@ -266,6 +267,30 @@ describe('supportSlabId remap', () => {
   })
 })
 
+test("a plugin's node, declaring nothing, goes with its wall and support when the storey is copied", () => {
+  const nodes = {
+    level_1: makeNode('level_1', 'level', { children: ['wall_1', 'slab_1', 'device_1'] }),
+    wall_1: makeNode('wall_1', 'wall', { parentId: 'level_1' }),
+    slab_1: makeNode('slab_1', 'slab', { parentId: 'level_1' }),
+    device_1: makeNode('device_1', 'some-plugin:device', {
+      parentId: 'level_1',
+      wallId: 'wall_1',
+      supportSlabId: 'slab_1',
+    }),
+  } as Record<AnyNodeId, AnyNode>
+  const { clonedNodes, idMap } = cloneLevelSubtree(nodes, 'level_1' as AnyNodeId)
+  const device = clonedNodes.find(({ id }) => id === idMap.get('device_1'))
+  expect(device).toMatchObject({
+    wallId: idMap.get('wall_1')!,
+    supportSlabId: idMap.get('slab_1')!,
+  })
+  const left = planNodeDeletion({ nodes, rootNodeIds: ['level_1'], collections: {} } as never, [
+    'slab_1' as AnyNodeId,
+  ]).nodes['device_1' as AnyNodeId]!
+  expect(left).toMatchObject({ wallId: 'wall_1' })
+  expect('supportSlabId' in left).toBe(false)
+})
+
 describe('lean-to roof attachment remap', () => {
   test('remaps both host roof references in whole-scene and level clones', () => {
     const level = makeNode('level_1', 'level', {
@@ -517,4 +542,37 @@ test('legacy null metadata survives node remapping', () => {
     id: 'site_2',
     metadata: null,
   })
+})
+
+test('a copy of an object of an unknown kind stays on its wall and on its roof', () => {
+  const own = { object: 'node', parentId: 'level_a', visible: true, metadata: {} }
+  const device = { wallId: 'wall_a', wallT: 0.25, side: 'b', position: [0, 0, 0] }
+  const nodes = [
+    LevelNode.parse({ id: 'level_a', children: ['wall_a', 'device_a', 'vent_a'] }),
+    { ...own, id: 'wall_a', type: 'test:wall' },
+    { ...own, ...device, id: 'device_a', type: 'test:device' },
+    { ...own, id: 'vent_a', type: 'test:vent', roofSegmentId: 'wall_a', roofFace: 'front' },
+    { ...own, ...device, id: 'left_a', type: 'test:left', wallId: 'wall_gone' },
+  ] as unknown as AnyNode[]
+  const graph = {
+    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+    rootNodeIds: ['level_a'],
+  } as unknown as SceneGraph
+  const [, wall, copy, vent, left] = Object.values(cloneSceneGraph(graph).nodes)
+  expect(copy).toMatchObject({ wallId: wall!.id, wallT: 0.25, side: 'b' } as object)
+  expect(vent).toMatchObject({ roofSegmentId: wall!.id, roofFace: 'front' } as object)
+  expect(left).not.toHaveProperty('wallId')
+})
+
+test('a pipe drawn on a wall is on the copy of that wall in a copied storey', () => {
+  const own = { object: 'node', parentId: 'level_a', visible: true, metadata: {} }
+  const nodes = {
+    level_a: LevelNode.parse({ id: 'level_a', children: ['wall_a', 'pipe_a'] }),
+    wall_a: { ...own, id: 'wall_a', type: 'wall', start: [0, 0], end: [4, 0] },
+    pipe_a: { ...own, id: 'pipe_a', type: 'pipe-segment', wallAttachment: { wallId: 'wall_a' } },
+  } as unknown as Record<AnyNodeId, AnyNode>
+  const { clonedNodes, idMap } = cloneLevelSubtree(nodes, 'level_a' as AnyNodeId)
+  expect(clonedNodes.at(-1)).toMatchObject({
+    wallAttachment: { wallId: idMap.get('wall_a') },
+  } as object)
 })

@@ -507,3 +507,167 @@ test('distribution cleanup and mixed placements leave wall junctions alone', () 
     expect(plan(nodes, { create: [{ node: a }], update: [update[0]!] }).create[0]!.node).toEqual(a)
   }
 })
+
+describe('links that were there before', () => {
+  /** A fitting and a pipe joined long ago, whose ends have drifted this far apart. */
+  const drifted = (gap: number) => {
+    const { fitting, pipe, nodes } = fixture()
+    const [start, end] = (nodes[pipe.id] as PipeSegmentNode).path
+    nodes[pipe.id] = {
+      ...nodes[pipe.id],
+      path: [[start![0] + gap, start![1], start![2]], end],
+    } as AnyNode
+    return { fitting, pipe, nodes }
+  }
+  const joined = (nodes: Record<string, AnyNode>, id: string) =>
+    links.matchingPortLinks(nodes[id]!, (key) => nodes[key]).length
+  const after = (
+    nodes: Record<string, AnyNode>,
+    update: { id: AnyNode['id']; data: Partial<AnyNode> }[],
+    author = links.withPortPlacementLinks,
+  ) => {
+    const next = { ...nodes }
+    for (const { id, data } of author(nodes, { update }).update)
+      next[id] = { ...next[id], ...data } as AnyNode
+    return next
+  }
+
+  test.each([1e-3, 0.05])(
+    'a joint drifted by %d m outlives any edit but pulling it apart',
+    (gap) => {
+      const { fitting, pipe, nodes } = drifted(gap)
+      const path = (nodes[pipe.id] as PipeSegmentNode).path
+      const named = [{ id: pipe.id, data: { name: 'Touched' } }]
+      expect(joined(after(nodes, named), pipe.id)).toBe(1)
+      expect(joined(after(nodes, named, links.withPortTopologyLinks), pipe.id)).toBe(1)
+      const lifted = [
+        { id: fitting.id, data: { position: [0, 1, 0] } },
+        { id: pipe.id, data: { path: path.map(([x, y, z]) => [x, y + 1, z]) } },
+      ] as { id: AnyNode['id']; data: Partial<AnyNode> }[]
+      expect(joined(after(nodes, lifted), pipe.id)).toBe(1)
+      const apart = after(nodes, [lifted[1]!])
+      expect(links.linksOf(apart[pipe.id])).toEqual([])
+      expect(links.linksOf(apart[fitting.id])).toEqual([])
+    },
+  )
+
+  test('two that lie on each other are not joined, by a copy or by a later edit', () => {
+    const { fitting } = fixture()
+    const old = { ...fitting, links: [] } as AnyNode
+    const twin = { ...old, id: 'pipe-fitting_b' } as PipeFittingNode
+    const made = links.withPortPlacementLinks({ [old.id]: old }, { create: [{ node: twin }] })
+    expect(links.linksOf(made.create[0]!.node)).toEqual([])
+    const both = { [old.id]: old, [twin.id]: twin }
+    const edited = after(both, [{ id: twin.id, data: { diameter: 1.5 * 0.0254 } }])
+    expect(links.linksOf(edited[twin.id])).toEqual([])
+    expect(links.linksOf(edited[old.id])).toEqual([])
+  })
+
+  test.each(['a hidden pipe', 'a pipe of another system'])(
+    'a joint whose ends still meet outlives a nudge: %s',
+    (how) => {
+      const { fitting, pipe, nodes } = fixture()
+      nodes[pipe.id] = {
+        ...nodes[pipe.id],
+        ...(how === 'a hidden pipe' ? { visible: false } : { system: 'vent' }),
+      } as AnyNode
+      const nudged = after(nodes, [{ id: fitting.id, data: { position: [5e-4, 0, 0] } }])
+      expect(joined(nudged, pipe.id)).toBe(1)
+    },
+  )
+})
+
+describe('one connection has one joint', () => {
+  const run = (id: string, path: [number, number, number][]) =>
+    PipeSegmentNode.parse({ id: `pipe-segment_${id}`, path })
+  const [one, other, third] = [
+    run('one', [
+      [0, 0, 0],
+      [1, 0, 0],
+    ]),
+    run('other', [
+      [1, 0, 0],
+      [2, 0, 0],
+    ]),
+    run('third', [
+      [1, 0, 0],
+      [1, 0, 2],
+    ]),
+  ]
+  const write = (nodes: Record<string, AnyNode>, updates: links.PortLinkUpdate[]) => {
+    for (const { id, data } of updates) nodes[id] = { ...nodes[id], ...data } as AnyNode
+    return nodes
+  }
+  const link = (nodes: Record<string, AnyNode>, from: string, to: string) =>
+    links.setPortLink((id) => nodes[id], from, 'end', to, 'start', 'linked')
+  const pair = () => {
+    const nodes: Record<string, AnyNode> = { [one.id]: one, [other.id]: other, [third.id]: third }
+    return write(nodes, link(nodes, one.id, other.id))
+  }
+  const targets = (node: AnyNode | undefined) => links.linksOf(node).map(({ target }) => target)
+
+  test('a third part does not take it, whichever end asks', () => {
+    const nodes = pair()
+    expect(link(nodes, one.id, third.id)).toEqual([])
+    const turned = links.setPortLink(
+      (id) => nodes[id],
+      third.id,
+      'start',
+      other.id,
+      'start',
+      'linked',
+    )
+    expect(turned).toEqual([])
+  })
+
+  test.each([links.withPortPlacementLinks, links.withPortTopologyLinks])(
+    'a lone half on an end that has its joint is retired by the next edit',
+    (author) => {
+      const nodes = pair()
+      const half = { port: 'start', target: one.id, targetPort: 'end', mode: 'linked' as const }
+      nodes[third.id] = { ...third, links: [half] }
+      const update = [{ id: third.id, data: { name: 'Touched' } }]
+      const made = author(nodes, { update }).update as links.PortLinkUpdate[]
+      write(nodes, made)
+      expect(targets(nodes[one.id])).toEqual([other.id])
+      expect(targets(nodes[other.id])).toEqual([one.id])
+      expect(targets(nodes[third.id])).toEqual([])
+    },
+  )
+
+  test('runs on the same line are not joined, however it was drawn', () => {
+    const same: [number, number, number][][] = [
+      [...one.path],
+      [...one.path].reverse(),
+      [
+        [1, 0, 0],
+        [0.4, 0, 0],
+        [0, 0, 0],
+      ],
+    ]
+    for (const path of same) {
+      const twin = run('twin', path)
+      const nodes = { [one.id]: one as AnyNode }
+      const made = links.withPortPlacementLinks(nodes, { create: [{ node: twin as AnyNode }] })
+      expect(targets(made.create[0]!.node)).toEqual([])
+      for (const targetPort of ['start', 'end'])
+        expect(
+          links.setPortLink(
+            (id) => (id === twin.id ? twin : nodes[id]),
+            one.id,
+            'end',
+            twin.id,
+            targetPort,
+            'linked',
+          ),
+        ).toEqual([])
+    }
+    const bow = run('bow', [
+      [1, 0, 0],
+      [0.5, 0, 0.5],
+      [0, 0, 0],
+    ])
+    const made = links.withPortPlacementLinks({ [one.id]: one }, { create: [{ node: bow }] })
+    expect(targets(made.create[0]!.node)).toEqual([one.id, one.id])
+  })
+})

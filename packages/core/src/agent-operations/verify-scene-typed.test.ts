@@ -4,14 +4,17 @@ import {
   type AnyNode,
   BuildingNode,
   DoorNode,
+  FloorOpeningNode,
   ItemNode,
   LevelNode,
   SlabNode,
+  StairNode,
   WallNode,
   ZoneNode,
 } from '../schema'
 import { setSdfChecks } from '../spatial/usage-field/flag'
 import './index'
+import { z } from 'zod'
 import type { SceneNodes } from './types'
 import { verifyScene, verifySceneSteps } from './verify-scene'
 
@@ -200,4 +203,67 @@ describe('foundation levels in the storey report', () => {
     expect(types.includes('empty_levels')).toBe(occupied)
     expect(types.includes('missing_stair')).toBe(occupied)
   })
+})
+
+test('the openings of a stair are looked for on the storey it reaches, not in the whole building', () => {
+  // How often the check asks whose an opening is, on a storey no stair reaches.
+  const reads = (stairs: number) => {
+    const ids = Array.from({ length: stairs }, (_, n) => `stair_${n}`)
+    let count = 0
+    const far = FloorOpeningNode.parse({
+      id: 'floor-opening_far',
+      parentId: 'level_3',
+      polygon: [
+        [1, 1],
+        [2, 1],
+        [2, 2],
+      ],
+    })
+    Object.defineProperty(far, 'ownerId', {
+      enumerable: true,
+      get: () => {
+        count++
+        return null
+      },
+    })
+    const storey = (level: number, children: string[]) =>
+      LevelNode.parse({ id: `level_${level}`, parentId: 'building_1', level: level - 1, children })
+    const scene = [
+      BuildingNode.parse({ id: 'building_1', children: ['level_1', 'level_2', 'level_3'] }),
+      storey(1, ids),
+      storey(2, ['slab_2']),
+      storey(3, [far.id]),
+      SlabNode.parse({
+        id: 'slab_2',
+        parentId: 'level_2',
+        polygon: [
+          [-5, -5],
+          [5, -5],
+          [5, 5],
+        ],
+      }),
+      far,
+      ...ids.map((id) =>
+        StairNode.parse({
+          id,
+          parentId: 'level_1',
+          fromLevelId: 'level_1',
+          toLevelId: 'level_2',
+          slabOpeningMode: 'destination',
+          stairType: 'spiral',
+        }),
+      ),
+    ]
+    verifyScene(
+      Object.fromEntries(scene.map((node) => [node.id, node])),
+      {},
+      {
+        ...context,
+        // Read as it stands, not as a copy with its defaults filled in.
+        nodeSchema: (kind) => (kind === far.type ? z.any() : undefined),
+      },
+    )
+    return count
+  }
+  expect(reads(6)).toBe(reads(1))
 })

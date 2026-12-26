@@ -5,6 +5,7 @@ import {
   getClampedWallCurveOffset,
   getMaxWallCurveOffset,
   getWallCurveLength,
+  hasOwnShape,
   type MessageDescriptor,
   normalizeWallCurveOffset,
   type ParametricTarget,
@@ -35,7 +36,7 @@ import { hasWallCurveBlockingChildren } from './curve-eligibility'
 import { readWallLevel } from './edit-plan'
 import { planWallEndMove } from './end-move'
 import { WallFaceScriptRows, WallPaintRegionRows, WallTypesRow } from './inspector-rows'
-import { wallBaseRepairPatch } from './intent'
+import { wallBaseRepairPatch, wallTopIntent } from './intent'
 import { buildWallLengthPatch } from './length-patch'
 import { type WallReferenceValue, wallReferenceModel } from './panel-model'
 import { railingFieldPatch, railingFieldValue, railingGroups } from './railing-fields'
@@ -193,7 +194,9 @@ function dimensionFields(
       min: 0.1,
       max: 1000,
       step: 0.05,
-      label: /* i18n */ { id: 'node.wall.panel.height', message: 'Height' },
+      label: hasOwnShape(wall)
+        ? /* i18n */ { id: 'node.wall.panel.highestPoint', message: 'Highest point' }
+        : /* i18n */ { id: 'node.wall.panel.height', message: 'Height' },
       ...(wall.top == null && wall.height == null
         ? {
             hint: /* i18n */ {
@@ -203,15 +206,16 @@ function dimensionFields(
           }
         : {}),
     },
-    !railing && {
-      ...metres,
-      key: 'endHeightOffset',
-      min: -(height - 0.01),
-      step: 0.1,
-      precision: 2,
-      default: 0,
-      label: /* i18n */ { id: 'node.wall.panel.endHeightOffset', message: 'End height offset' },
-    },
+    !railing &&
+      !wall.topProfile && {
+        ...metres,
+        key: 'endHeightOffset',
+        min: -(height - 0.01),
+        step: 0.1,
+        precision: 2,
+        default: 0,
+        label: /* i18n */ { id: 'node.wall.panel.endHeightOffset', message: 'End height offset' },
+      },
     !railing && {
       key: 'bottom',
       kind: 'enum',
@@ -413,7 +417,7 @@ export const wallInspector: ParametricTarget<WallNode> = {
       case 'height':
         return wall.wallType === 'railing'
           ? railingFieldValue(wall, key)
-          : resolveWallOpeningCeiling(wall, nodes, 0)
+          : wallTopIntent.currentHeight(wall, nodes)
       case 'bottom':
         return wall.fillToTerrain ? 'terrain' : 'auto'
       case 'thickness':

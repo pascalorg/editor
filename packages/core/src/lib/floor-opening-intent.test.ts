@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test'
 import { duplicateZone } from '../commands/structure/duplicate-zone'
 import { cutFloorOpening, removeFloorOpening } from '../commands/structure/floor-opening'
 import { applyToScratch, structureChangeBatch } from '../commands/structure/shared'
+import { queryNodes, readOnlyNodeRecord, registerNodeQueries } from '../runtime/node-queries'
 import {
   type AnyNode,
   BuildingNode,
+  FloorOpeningNode,
   LevelNode,
   SeparatorNode,
   SlabNode,
@@ -15,6 +17,7 @@ import {
 import { cloneLevelSubtree } from '../utils/clone-scene-graph'
 import { migrateFloorOpeningNodes } from '../utils/floor-opening-migration'
 import { reconcileStructureOnLoad } from '../utils/reconcile-structure-on-load'
+import { floorOpeningTargets, openingOwner } from './floor-opening-intent'
 import { area, union } from './polygon-boolean'
 import { reconcileSceneStructure } from './structure-reconcile'
 
@@ -494,4 +497,58 @@ test('legacy pool ownership migrates onto its opening node', () => {
   ) as Extract<AnyNode, { type: 'floor-opening' }>
   expect(opening).toMatchObject({ source: 'plugin:pool', ownerId: 'pool_legacy' })
   expect(migrateFloorOpeningNodes(migrated.nodes).changed).toBe(false)
+})
+
+test('an opening follows an owner that climbs, of the kind its source says', () => {
+  const stair = StairNode.parse({ id: 'stair_owner' })
+  const wall = WallNode.parse({ id: 'wall_owner', start: [0, 0], end: [1, 0] })
+  const owned = (source: string, ownerId: string) =>
+    openingOwner(
+      { ...FloorOpeningNode.parse({ polygon: aperture }), source, ownerId } as FloorOpeningNode,
+      (id) => ({ [stair.id]: stair, [wall.id]: wall })[id],
+    )
+  expect(owned('stair', stair.id)).toBe(stair)
+  expect(owned('elevator', stair.id)).toBeUndefined()
+  expect(owned('stair', 'stair_gone')).toBeUndefined()
+  expect(owned('wall', wall.id)).toBeUndefined()
+})
+
+test('the storeys every opening reaches are read from one pass over a tall building', () => {
+  const storeys = Array.from({ length: 40 }, (_, level) =>
+    LevelNode.parse({ id: `level_${level}`, parentId: 'building_tall', level }),
+  )
+  const openings = storeys.flatMap(({ id }) =>
+    [0, 1, 2].map((n) =>
+      FloorOpeningNode.parse({
+        id: `floor-opening_${id}_${n}`,
+        parentId: id,
+        drawnOn: 'ceiling',
+        cutsAdjacent: true,
+        polygon: aperture,
+      }),
+    ),
+  )
+  const building = BuildingNode.parse({
+    id: 'building_tall',
+    children: storeys.map(({ id }) => id),
+  })
+  const indexed = readOnlyNodeRecord(
+    Object.fromEntries([building, ...storeys, ...openings].map((node) => [node.id, node])),
+  )
+  const nodes = { ...indexed }
+  let passes = 0
+  registerNodeQueries(
+    nodes,
+    (where) => {
+      passes++
+      return queryNodes(indexed, where)
+    },
+    undefined,
+    { immutable: true },
+  )
+  for (const [index, opening] of openings.entries())
+    expect(floorOpeningTargets(nodes, opening).map((target) => target.levelId)).toEqual(
+      [opening.parentId!, `level_${Math.floor(index / 3) + 1}`].slice(0, index < 117 ? 2 : 1),
+    )
+  expect(passes).toBeLessThan(10)
 })

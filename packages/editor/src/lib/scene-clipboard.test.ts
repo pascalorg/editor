@@ -102,6 +102,24 @@ function seedCabinetRun() {
     withCountertop: false,
   })
 
+  // A cabinet stands in its run, as its kind declares.
+  registerNode({
+    kind: 'cabinet-module',
+    schemaVersion: 1,
+    category: 'furnish',
+    schema: CabinetModuleNode,
+    capabilities: {
+      duplicable: { subtree: true },
+      movable: {
+        parentFrame: {
+          resolveParent: (node: AnyNode, nodes: Record<string, AnyNode>) =>
+            nodes[node.parentId ?? ''] ?? null,
+        },
+      },
+    },
+    defaults: () => ({}),
+  } as never)
+
   useScene.setState({
     nodes: {
       [sourceLevel.id]: sourceLevel,
@@ -162,10 +180,13 @@ function copyScriptedWindow(projectId: string | null = 'project_clipboard-source
 }
 
 describe('scene clipboard', () => {
+  let restoreRegistry: () => void
   beforeEach(() => {
+    restoreRegistry = nodeRegistry._snapshot()
     seedCabinetRun()
     useScene.temporal.getState().clear()
   })
+  afterEach(() => restoreRegistry())
 
   test('portable copies of typed furniture share their shape even when a destination ID is taken', () => {
     const definition = ElementTypeNode.parse({
@@ -439,6 +460,46 @@ describe('scene clipboard', () => {
       expect(pastedWindow.wallId).toBeUndefined()
       expect(pastedWindow.roofSegmentId).toBeUndefined()
     }
+  })
+
+  test('an opening copied alone is as high as it was over the floor worked on', () => {
+    const wall = WallNode.parse({
+      id: 'wall_clipboard-tall',
+      parentId: sourceLevelId,
+      start: [0, 0],
+      end: [3, 0],
+      top: { target: targetLevelId, feature: 'top', offset: 0 },
+    })
+    const window = WindowNode.parse({
+      id: 'window_clipboard-upstairs',
+      parentId: wall.id,
+      wallId: wall.id,
+      height: 1,
+      position: [1.5, 4.4, 0],
+    })
+    const building = BuildingNode.parse({
+      id: 'building_clipboard',
+      children: [sourceLevelId, targetLevelId],
+    })
+    const storey = { parentId: building.id, height: 3 }
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [building.id]: building,
+        [sourceLevelId]: { ...makeLevel(sourceLevelId, [wall.id]), ...storey } as AnyNode,
+        [targetLevelId]: { ...makeLevel(targetLevelId), ...storey, level: 1 } as AnyNode,
+        [wall.id]: { ...wall, children: [window.id] },
+        [window.id]: window,
+      },
+    }))
+    const copiedOn = (levelId: LevelNode['id']) => {
+      useViewer.getState().setSelection({ buildingId: building.id, levelId })
+      copySelectedNodesToEditorClipboard([window.id])
+      const { pastedIds } = pasteEditorClipboardToLevel(targetLevelId)!
+      return (useScene.getState().nodes[pastedIds[0]!] as WindowNode).position[1]
+    }
+    expect(copiedOn(targetLevelId)).toBeCloseTo(1.4, 6)
+    expect(copiedOn(sourceLevelId)).toBeCloseTo(4.4, 6)
   })
 
   test('a cut taller than the copied wall explains the refusal before adding anything', () => {

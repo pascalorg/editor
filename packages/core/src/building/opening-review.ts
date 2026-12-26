@@ -12,7 +12,11 @@ import {
 } from '../schema/element-base-kinds'
 import { isMoveLocked } from '../services/movement'
 import { getWallCurveLength, isCurvedWall } from '../systems/wall/wall-curve'
-import { clampWindowToWall, findWallChildOverlap, wallOpeningCeilingOver } from './wall-openings'
+import {
+  clampWindowToWall,
+  findWallChildOverlap,
+  wallOpeningCeilingOver,
+} from './wall-opening-room'
 
 /**
  * Keep the door handle at the same relative height when the door is resized:

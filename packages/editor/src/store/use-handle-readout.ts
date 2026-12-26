@@ -16,7 +16,14 @@ export const useHandleReadout = create<{
   stop: { reason: string; notice: boolean; at: [number, number, number] } | null
   /** The outline in hand when it is not taken: drawn red by the handles, and by nothing else. */
   refused: { field: string; patch: Partial<AnyNode> } | null
-}>(() => ({ nodeId: null, items: [], drafts: [], edit: null, stop: null, refused: null }))
+}>(() => ({
+  nodeId: null,
+  items: [],
+  drafts: [],
+  edit: null,
+  stop: null,
+  refused: null,
+}))
 
 export const clearHandleReadout = () =>
   useHandleReadout.setState({

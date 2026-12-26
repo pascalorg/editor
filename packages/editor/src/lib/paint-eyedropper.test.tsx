@@ -53,6 +53,7 @@ for (const activation of ['icon', 'Alt'] as const) {
           category: 'structure',
           defaults: () => ({}),
           capabilities: {
+            selectable: {},
             slots: () => [{ slotId: 'default', label: 'Surface' }],
             paint: {
               resolveRole: () => 'default',

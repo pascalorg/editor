@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { createSceneApi, useScene } from '@pascal-app/core'
 import { pipeSegmentDefinition } from './definition'
-import { buildPipeSegmentFloorplan } from './floorplan'
 import { PipeSegmentNode } from './schema'
 
 describe('pipe segment defaults', () => {
@@ -19,7 +19,7 @@ describe('pipe segment defaults', () => {
     expect(pipe.path[1]?.[1]).toBeCloseTo(radius)
   })
 
-  test('shows click-only continuation plus handles beyond selected plan endpoints', () => {
+  test('shows click-only continuation action handles beyond selected endpoints', () => {
     const pipe = PipeSegmentNode.parse({
       ...pipeSegmentDefinition.defaults(),
       path: [
@@ -27,24 +27,18 @@ describe('pipe segment defaults', () => {
         [2, 0.0254, 0],
       ],
     })
-    const geometry = buildPipeSegmentFloorplan(pipe, {
-      viewState: { selected: true },
-    } as never)
-    const handles =
-      geometry?.kind === 'group'
-        ? geometry.children.filter(
-            (child) =>
-              child.kind === 'midpoint-handle' &&
-              child.activation === 'action' &&
-              child.affordance === 'continue-run',
-          )
-        : []
+    const sceneApi = createSceneApi(useScene)
+    const descriptors =
+      typeof pipeSegmentDefinition.handles === 'function'
+        ? pipeSegmentDefinition.handles(pipe, sceneApi)
+        : (pipeSegmentDefinition.handles ?? [])
+    const actions = descriptors.filter((d) => d.kind === 'action')
 
-    expect(handles).toHaveLength(2)
-    const points = handles.map((handle) => handle.kind === 'midpoint-handle' && handle.point)
+    expect(actions).toHaveLength(3)
+    const points = actions.map((h) => h.placement.position(pipe, sceneApi))
     expect(points[0]?.[0]).toBeCloseTo(-0.28)
-    expect(points[0]?.[1]).toBeCloseTo(0)
+    expect(points[0]?.[2]).toBeCloseTo(0)
     expect(points[1]?.[0]).toBeCloseTo(2.28)
-    expect(points[1]?.[1]).toBeCloseTo(0)
+    expect(points[1]?.[2]).toBeCloseTo(0)
   })
 })

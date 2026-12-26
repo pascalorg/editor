@@ -245,6 +245,7 @@ function planRun(nodes: Nodes, levelId: AnyNodeId, drawn: Drawn, corners: WallPl
       joinRadius: drawn.run.joinRadius,
       wallDefaults: drawnFields(),
       keepDivided: true,
+      byHand: true,
     })
     if (!result.ok) return
     const before = [...own].map((id) => scratch[id as AnyNodeId] as WallNode)

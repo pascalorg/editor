@@ -18,9 +18,9 @@ import {
   type ZoneNode,
 } from '../schema'
 import { isNativeDoor, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
+import { polygonArea, type Vec2 } from '../services/plan-geometry'
 import { applySceneChanges } from './apply-changes'
 import { type LevelTargetInput, targetLevel } from './level-target'
-import { polygonArea, type Vec2 } from './plan-geometry'
 import { slabFloorOverlaps } from './room-findings'
 import { levelRole, queryNodes, queryWalls } from './scene-queries'
 import type { AgentOperation, SceneNodes } from './types'

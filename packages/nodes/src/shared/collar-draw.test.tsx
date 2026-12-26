@@ -166,6 +166,7 @@ beforeEach(() => {
   })
   useEditor.setState({
     mode: 'build',
+    toolDefaults: {},
     magneticSnap: true,
     snappingModeByContext: { ...useEditor.getState().snappingModeByContext, wall: 'lines' },
   })
@@ -276,6 +277,26 @@ test('a riser drawn from a vertical duct collar continues on the horizontal rout
     expect(ducts()).toHaveLength(3)
     expectPoint(ducts()[2]?.path.at(-1), [x + 1.5, y + 2, z])
     expect(runDefaults('duct-segment').routingMode).toBe('vertical')
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+test('with snapping off a run still starts on the collar pointed at, and only on that', async () => {
+  const [x, y, z] = trapPort('outlet').position
+  useEditor.setState({
+    tool: 'pipe-segment',
+    snappingModeByContext: { ...useEditor.getState().snappingModeByContext, wall: 'off' },
+  })
+  const renderer = await mountTool(<PipeSegmentTool />)
+  try {
+    await click(x + 0.03, z)
+    await click(x + 1, z)
+    expectPoint(pipes()[0]?.path[0], [x, y, z])
+    await act(async () => emitter.emit('tool:cancel'))
+    await click(x + 0.08, z + 0.5)
+    await click(x + 1, z + 0.5)
+    expect(pipes().at(-1)?.path[0]?.[0]).toBeCloseTo(x + 0.08)
   } finally {
     await renderer.unmount()
   }

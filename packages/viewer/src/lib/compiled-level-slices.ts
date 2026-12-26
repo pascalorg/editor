@@ -57,16 +57,13 @@ export function compiledLevelSlices(
       return visible && !shadowOnly
     })
   if (assembled) return []
-  const building = member.buildingId ? nodes[member.buildingId] : undefined
-  const origin = building?.type === 'building' ? building.position[1] : 0
-  // The extreme bands own the entire skirt and the miter beyond a sloped end.
-  const bottom = node.type === 'wall' ? -Number.MAX_VALUE : origin + member.baseY,
-    top = node.type === 'wall' ? Number.MAX_VALUE : origin + member.topY
+  // The extreme bands own what lies beyond the member's own span: a skirt, the miter of a sloped
+  // end, a placement put higher or lower than its storey.
   return levels.map((levelId, index) => ({
     levelId,
     band: [
-      index ? levelPlaneWorldY(nodes, levelId)! : bottom,
-      index + 1 < levels.length ? levelPlaneWorldY(nodes, levels[index + 1]!)! : top,
+      index ? levelPlaneWorldY(nodes, levelId)! : -Number.MAX_VALUE,
+      index + 1 < levels.length ? levelPlaneWorldY(nodes, levels[index + 1]!)! : Number.MAX_VALUE,
     ],
   }))
 }

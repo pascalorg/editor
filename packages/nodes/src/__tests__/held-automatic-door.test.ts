@@ -6,16 +6,12 @@ import {
   LevelNode,
   nodeRegistry,
   openingHostFacing,
+  type PlacedDefinition,
   registerNode,
   WallNode,
 } from '@pascal-app/core'
-import { placeHostedOpening } from '@pascal-app/editor'
-import {
-  followFace,
-  heldPlace,
-  type PlacePointer,
-  readFace,
-} from '../../../editor/src/lib/held-place'
+import { gripOn } from '../../../editor/src/lib/placement-grip'
+import { placeNode } from '../../../editor/src/lib/placement-land'
 import { builtinPlugin } from '../index'
 
 for (const definition of builtinPlugin.nodes ?? [])
@@ -55,35 +51,31 @@ function drag(node: DoorNode, from: number, to: number) {
     string,
     AnyNode
   >
-  const placement = nodeRegistry.get('door')!.placement!
-  const at = (x: number): PlacePointer => ({ at: [x, 0, 0] })
-  const place = heldPlace(node, placement, nodes)!
-  const grab = readFace(place, at(from), nodes)!
-  const went = followFace(place, grab, at(to), node, placement, nodes)!
-  const proposal = placeHostedOpening(
+  const { placement } = nodeRegistry.get('door')!
+  const at = (x: number) => ({ world: [x, 0, 0] as [number, number, number], plan: true })
+  const nothing = () => {
+    throw new Error('The door left its wall')
+  }
+  const went = gripOn(node, placement as PlacedDefinition, at(from), nodes, nothing).move(
+    at(to),
+    nodes,
+    level,
+    () => null,
+  )!
+  const proposal = placeNode(
     node,
-    placement,
-    {
-      host: wall,
-      feature: place.feature,
-      point: went.point,
-      from: went.from,
-      side: went.side,
-      parentId: level.id,
-      gridStep: 0,
-      view: '2d',
-      moving: true,
-    } as never,
+    placement as PlacedDefinition,
+    { ...went, parentId: level.id, gridStep: 0, view: '2d', moving: true },
     nodes,
   )
-  return { stays: went.stays, valid: proposal.valid, door: proposal.node as DoorNode }
+  return { valid: proposal.valid, door: proposal.node as DoorNode }
 }
 
 for (const side of ['front', 'back'] as const)
   test(`an automatic door on the ${side} goes as far as the pointer, taken by its side panel`, () => {
     const node = door(side)
-    const { stays, valid, door: moved } = drag(node, 3.2, 4.2)
-    expect({ stays, valid }).toEqual({ stays: true, valid: true })
+    const { valid, door: moved } = drag(node, 3.2, 4.2)
+    expect(valid).toBe(true)
     expect(moved.position).toEqual([expect.closeTo(5), expect.closeTo(1.05), 0])
     expect(moved).toMatchObject({ side, width: 1, sidelightLeft: 1.06, transomHeight: 0.3 })
 

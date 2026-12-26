@@ -6,6 +6,7 @@ import {
   countCustomRows,
   countInspectorCards,
   countKindSwitches,
+  countSwitchesBySource,
   GATED_LISTS,
   GATED_MAPS,
   readBaseline,
@@ -111,7 +112,7 @@ test('countKindSwitches follows imported guards and callbacks across framework f
   ).toBe(3)
   expect(
     count(
-      "isElementNode(n); isNativeConstruction(n); hasNativeTrait(n,'joins'); provides(n, 'wall')",
+      "isElementNode(n); isNativeConstruction(n); hasNativeTrait(n,'wallCut'); provides(n, 'custom')",
     ),
   ).toBe(0)
 })
@@ -174,3 +175,60 @@ test('an inspector card is counted wherever it is drawn and whatever it is calle
     1,
   )
 }, 120_000)
+
+test('switch diagnostics partition production and historical uses without losing aliases or editor totals', () => {
+  const report = countSwitchesBySource(
+    [
+      [
+        'core/src/guards.ts',
+        "export function storey(n: AnyNode): n is LevelNode { return n.type === 'level' }",
+      ],
+      [
+        'editor/src/view.ts',
+        "import {storey as owner} from './guards'; nodes.filter(owner); isNativeWall(n)",
+      ],
+      ['core/src/utils/old-migration.ts', "n.type === 'wall'"],
+      ['editor/src/lib/example.test-fixture.ts', "n.type === 'level'"],
+      ['core/src/lib/__fixtures__/scene.ts', 'isNativeWall(n)'],
+    ],
+    new Set(['level', 'wall']),
+  )
+  expect(report).toMatchObject({
+    elementKindSwitches: 1,
+    spatialContainerSwitches: 2,
+    legacyAndFixtureSwitches: 3,
+    editorSwitches: 3,
+  })
+  expect(Object.values(report.kindSwitches).reduce((sum, n) => sum + n, 0)).toBe(6)
+})
+
+test('a single-kind question counts even through a trait, shape, helper or lookup', () => {
+  const kinds = new Set(builtinPlugin.nodes!.map((def) => def.kind))
+  for (const [snippet, total] of [
+    ["hasNativeTrait(n,'joins'); def.traits.includes('roofSurface')", 2],
+    ["def.surfaceRole === 'ceiling'; 'level-polygon' === def.frame", 2],
+    ["spatialOwner(n, 'space'); matches(n, 'wall'); matches('slab', n)", 3],
+    ["'topology' in n; 'asset' in n; 'recipe' in n; Object.hasOwn(n,'topology')", 4],
+    ["new Set(['wall','zone']); new Map([['slab', fn]])", 3],
+    ["const table = {wall: f, 'roof-segment': g, [`item`]: h}; table[n.type]", 3],
+    ["({wall: 1, default: 0})[kind]; ['wall','level'].includes(n.type)", 3],
+    ['const fns={wall: f, unknown: g}; fns[n.type](n)', 1],
+    ['({wall:f,unknown:g})[n.kind](n)', 1],
+    ["const trait=hasNativeTrait; trait(n,'joins')", 1],
+    ['roomById(nodes,id); levelById(nodes,id); roomsOf(nodes,id)', 3],
+    ["hasNativeTrait(n,'path'); 'position' in n; def.surfaceRole === 'joinery'", 0],
+    ["nodeAt(nodes, id, 'wall'); ancestorAt(nodes, n, 'level'); childrenAt(nodes, p, 'zone')", 3],
+    [
+      "queryNodes(nodes, {type:'wall', parentId: id}); queryNodes(nodes, {type:['wall','slab']})",
+      3,
+    ],
+    ["queryNodes(nodes, {parentId: 'wall'})", 0],
+    ["const node = {type:'wall', name:'item'}; log('wall')", 0],
+  ] as const)
+    expect(countKindSwitches(snippet, 'example.ts', kinds), snippet).toBe(total)
+  const report = countSwitchesBySource(
+    [['core/src/x.ts', "spatialOwner(n,'storey'); spatialOwner(n,'space')"]],
+    kinds,
+  )
+  expect(report.spatialContainerSwitches).toBe(2)
+})

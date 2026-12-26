@@ -32,13 +32,13 @@ export function replacementPlateFor(
         arrival.reduce((s, p) => s + p[0], 0) / arrival.length,
         arrival.reduce((s, p) => s + p[1], 0) / arrival.length,
       ]
-  } else if (node.type === 'item') {
+  } else if (node?.type === 'item') {
     footprint = planFootprintCorners(
       node.position,
       node.asset.dimensions.map((v, i) => v * node.scale[i]!) as [number, number, number],
       node.rotation[1],
     )
-  } else if (node.type === 'procedural-item') {
+  } else if (node?.type === 'procedural-item') {
     const box = proceduralFootprint(node)
     footprint = planFootprintCorners(box.position, box.dimensions, box.rotation[1])
   } else if (isNativeStair(node)) {

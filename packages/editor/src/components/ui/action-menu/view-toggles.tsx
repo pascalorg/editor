@@ -1,16 +1,6 @@
 'use client'
 
-import {
-  type AnyNode,
-  type AnyNodeId,
-  type BuildingNode,
-  type GuideNode,
-  type LevelNode,
-  type ScanNode,
-  type MessageDescriptor,
-  useScene,
-  usePascalI18n,
-} from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, type BuildingNode, type GuideNode, type LevelNode, type ScanNode, type MessageDescriptor, useScene, usePascalI18n, nodeAt } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import {
   Check,
@@ -590,6 +580,7 @@ function ReferenceListSection({
   const selectedReferenceId = useEditor((state) => state.selectedReferenceId)
   const setSelectedReferenceId = useEditor((state) => state.setSelectedReferenceId)
   const hasItems = nodes.length > 0
+  const isScan = kind === 'scan'
 
   const handleSelect = useCallback(
     (id: AnyNodeId) => {
@@ -610,7 +601,7 @@ function ReferenceListSection({
           <p className="font-medium text-foreground text-sm">{title}</p>
           {hasItems && (
             <p className="text-muted-foreground text-xs">
-              {kind === 'scan'
+              {isScan
                 ? i18n._({ id: 'editor.actionMenu.viewToggles.scanCount', message: '{count, plural, one {# scan on this level} other {# scans on this level}}', values: { count: nodes.length } })
                 : i18n._({ id: 'editor.actionMenu.viewToggles.guideCount', message: '{count, plural, one {# guide image on this level} other {# guide images on this level}}', values: { count: nodes.length } })}
             </p>
@@ -618,7 +609,7 @@ function ReferenceListSection({
         </div>
         <button
           aria-label={
-            kind === 'scan'
+            isScan
               ? show
                 ? i18n._({ id: 'editor.actionMenu.viewToggles.hideScans', message: 'Hide scans' })
                 : i18n._({ id: 'editor.actionMenu.viewToggles.showScans', message: 'Show scans' })
@@ -660,7 +651,7 @@ function ReferenceListSection({
                   />
                   <p className="truncate font-medium text-foreground text-sm">
                     {node.name ||
-                      (kind === 'scan'
+                      (isScan
                         ? i18n._({ id: 'editor.actionMenu.viewToggles.scanNumber', message: 'Scan {number}', values: { number: index + 1 } })
                         : i18n._({ id: 'editor.actionMenu.viewToggles.guideImageNumber', message: 'Guide image {number}', values: { number: index + 1 } }))}
                   </p>
@@ -670,7 +661,7 @@ function ReferenceListSection({
                 </button>
                 <button
                   aria-label={
-                    kind === 'scan'
+                    isScan
                       ? i18n._({ id: 'editor.actionMenu.viewToggles.deleteScan', message: 'Delete scan' })
                       : i18n._({ id: 'editor.actionMenu.viewToggles.deleteGuideImage', message: 'Delete guide image' })
                   }
@@ -981,8 +972,8 @@ function useAdjacentLevelNames() {
       const nodes = state.nodes as Record<string, AnyNode>
       const ids = adjacentLevelIds(nodes, levelId)
       const name = (id: string | null) => {
-        const level = id ? nodes[id] : undefined
-        return level?.type === 'level' ? localizedLevelName(level, i18n, i18n.getLocale()) : null
+        const level = nodeAt(nodes, id, 'level')
+        return level ? localizedLevelName(level, i18n, i18n.getLocale()) : null
       }
       return { below: name(ids.below), above: name(ids.above) }
     }),

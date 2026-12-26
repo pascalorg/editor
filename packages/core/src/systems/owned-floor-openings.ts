@@ -6,8 +6,11 @@ import {
   type FloorOpeningSurface,
   floorOpeningTargets,
   isDrawnOwnedOpening,
+  isRoomCut,
+  openingsOwnedBy,
 } from '../lib/floor-opening-intent'
 import { openingShape } from '../lib/opening-outline'
+import type { Ring } from '../lib/polygon-boolean'
 import type { NodePatch } from '../lib/structure-kernel'
 import { queryNodes } from '../runtime/node-queries'
 import { editRecord } from '../runtime/record-edits'
@@ -17,19 +20,26 @@ import type {
   CeilingNode,
   ElevatorNode,
   FloorOpeningNode,
+  LevelNode,
   SlabNode,
   StairNode,
   SurfaceHoleMetadata,
+  ZoneNode,
 } from '../schema'
-import { isNativeSlab, isNativeStair } from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeSlab } from '../schema/element-base-kinds'
 import { FloorOpeningNode as FloorOpeningSchema } from '../schema/nodes/floor-opening'
 import { resolveCeilingHeight } from '../services/level-height'
 import { getLevelElevations } from '../services/storey'
+import { openingSurfaces, sideOf } from './automatic-openings'
 import { syncAutoElevatorOpenings } from './elevator/elevator-opening-sync'
 import { resolveElevatorServiceLevels } from './elevator/elevator-service'
 import { stairBaseElevation } from './stair/stair-base-elevation'
-import { type StairFootprintAABB, stairFootprintAABB } from './stair/stair-footprint'
-import { stairSurfaceEnd, syncAutoStairOpenings } from './stair/stair-opening-sync'
+import { type StairFootprintAABB, stairFootprintAABB, stairSegments } from './stair/stair-footprint'
+import {
+  changedStairOpeningOwners,
+  stairSurfaceEnd,
+  syncAutoStairOpenings,
+} from './stair/stair-opening-sync'
 import { resolveStairTotalRise } from './stair/stair-rise-query'
 
 type Source = 'stair' | 'elevator'
@@ -97,16 +107,15 @@ function ownerFor(metadata: SurfaceHoleMetadata) {
 
 function withoutOwnedCuts(nodes: Record<string, AnyNode>) {
   const stripped = editRecord(nodes)
-  for (const node of queryNodes(nodes, { type: ['slab', 'ceiling'] })) {
-    if (!isNativeSlab(node) && node.type !== 'ceiling') continue
+  for (const node of openingSurfaces(nodes)) {
     const kept = (node.holes ?? []).flatMap((hole, index) => {
       const metadata = node.holeMetadata?.[index]
       if (metadata?.source === 'stair' || metadata?.source === 'elevator') return []
       if (metadata?.source === 'floor-opening' && metadata.openingId) {
         const opening = nodes[metadata.openingId]
         if (
-          !opening ||
-          (opening.type === 'floor-opening' &&
+          (!opening && !isRoomCut(metadata.openingId)) ||
+          (opening?.type === 'floor-opening' &&
             (opening.source === 'stair' || opening.source === 'elevator'))
         )
           return []
@@ -123,10 +132,16 @@ function withoutOwnedCuts(nodes: Record<string, AnyNode>) {
   return stripped
 }
 
-function desiredCuts(nodes: Record<string, AnyNode>) {
+function desiredCuts(nodes: Record<string, AnyNode>, source?: Source) {
+  const has = (type: Source) => queryNodes(nodes, { type }).length > 0
+  if (source && !has(source)) return []
   let draft = withoutOwnedCuts(nodes)
-  for (const derive of [syncAutoElevatorOpenings, syncAutoStairOpenings]) {
-    const updates = derive(draft)
+  // Lifts first: a stair under a shaft finds its floor open.
+  for (const [type, derive] of [
+    ['elevator', syncAutoElevatorOpenings],
+    ['stair', syncAutoStairOpenings],
+  ] as const) {
+    const updates = has(type) ? derive(draft) : []
     if (!updates.length) continue
     draft = editRecord(draft)
     for (const { id, data } of updates) draft[id] = { ...draft[id], ...data } as AnyNode
@@ -136,21 +151,18 @@ function desiredCuts(nodes: Record<string, AnyNode>) {
 
 function cutsFromSurfaces(surfaces: Record<string, AnyNode>, owners: Record<string, AnyNode>) {
   const cuts: DesiredCut[] = []
-  for (const surface of queryNodes(surfaces, { type: ['slab', 'ceiling'] })) {
-    if (!isNativeSlab(surface) && surface.type !== 'ceiling') continue
+  for (const surface of openingSurfaces(surfaces)) {
     for (const [index, polygon] of (surface.holes ?? []).entries()) {
       const metadata = surface.holeMetadata?.[index]
       if (metadata?.source !== 'stair' && metadata?.source !== 'elevator') continue
       const ownerId = ownerFor(metadata)
-      if (ownerId && owners[ownerId]?.type === metadata.source)
+      const owner = ownerId && owners[ownerId]
+      if (owner && owner.type === metadata.source)
         cuts.push({ source: metadata.source, ownerId, surface, polygon })
     }
   }
   return cuts
 }
-
-const sideOf = (surface: { type?: string }): FloorOpeningSurface =>
-  isNativeSlab(surface as AnyNode) ? 'floor' : 'ceiling'
 
 /** The pose a hand-drawn opening follows: its stair's, or its lift's by the shaft it runs in. */
 function currentOwnerPose(
@@ -169,9 +181,7 @@ function currentOwnerPose(
     }
   }
   const stair = node as StairNode
-  const segment = stair.children
-    .map((id) => nodes[id])
-    .find((child) => child?.type === 'stair-segment')
+  const segment = stairSegments(stair, nodes)[0]
   // With its segments hidden or missing, the stair keeps the footprint it last had. A pose cut
   // before footprints were recorded stays without one.
   const box =
@@ -183,7 +193,7 @@ function currentOwnerPose(
     position: stair.position,
     rotation: stair.rotation,
     width: stair.width,
-    runLength: segment?.type === 'stair-segment' ? segment.length : (previous?.runLength ?? 1),
+    runLength: segment?.length ?? previous?.runLength ?? 1,
     ...(isBox(box) ? { footprint: box } : {}),
   }
 }
@@ -255,9 +265,7 @@ function ownedOpeningCuts(
   const owner = nodes[opening.ownerId]
   if (owner?.type !== source) return []
   const pose = currentOwnerPose(nodes, source, owner)
-  const owned = (queryNodes(nodes, { type: 'floor-opening' }) as FloorOpeningNode[]).filter(
-    (node) => node.source === source && node.ownerId === owner.id,
-  )
+  const owned = openingsOwnedBy(nodes, owner.id)
   const drawn = (
     node: FloorOpeningNode,
     drawnOn: FloorOpeningSurface,
@@ -391,17 +399,111 @@ export function openingStands(
 export function turnedOffOpening(previous: AnyNode | undefined, next: AnyNode | undefined) {
   return (
     previous &&
-    'slabOpeningMode' in previous &&
-    previous.slabOpeningMode === 'destination' &&
     next &&
     'slabOpeningMode' in next &&
-    next.slabOpeningMode === 'none'
+    next.slabOpeningMode === 'none' &&
+    !('slabOpeningMode' in previous && previous.slabOpeningMode === 'none')
   )
 }
 
+/** The stair and lift openings of a scene. */
+const ownedOpenings = (nodes: Record<string, AnyNode>) =>
+  queryNodes<FloorOpeningNode>(nodes, { type: 'floor-opening' }).filter(
+    (o) => o.ownerId && (o.source === 'stair' || o.source === 'elevator'),
+  )
+
+/** Whether a scene has a stair or lift, or an opening of one. */
+export const cutsFloors = (nodes: Record<string, AnyNode>) =>
+  queryNodes(nodes, { type: ['stair', 'elevator'] }).some((n) =>
+    hasNativeTrait(n, 'verticalTravel'),
+  ) || ownedOpenings(nodes).length > 0
+
+/** The same of the scene before an edit, which every pass over that edit asks for. */
+const cutsBefore = new WeakMap<object, Map<Source | undefined, DesiredCut[]>>()
+function desiredCutsBefore(nodes: Record<string, AnyNode>, source?: Source) {
+  const known = cutsBefore.get(nodes) ?? new Map<Source | undefined, DesiredCut[]>()
+  cutsBefore.set(nodes, known)
+  const cuts = known.get(source) ?? desiredCuts(nodes, source)
+  known.set(source, cuts)
+  return cuts
+}
+
+/** Whose cuts a room with a height of its own changes, as it gets one, loses it or takes another shape. */
+function besideRaisedRooms(before: Record<string, AnyNode>, nodes: Record<string, AnyNode>) {
+  const raised = (scene: Record<string, AnyNode>) =>
+    queryNodes<ZoneNode>(scene, { type: 'zone' }).some((room) => room.top)
+  if (!raised(before) && !raised(nodes)) return []
+  // Whether the stair climbs that far is asked apart: the outline can be the same where it does not.
+  const reached = (scene: Record<string, AnyNode>, cuts: DesiredCut[]) => {
+    const reaches = reachOf(scene)
+    return cuts.filter((cut) => reaches(scene[cut.ownerId] as StairNode, cut.surface))
+  }
+  const was = reached(before, desiredCutsBefore(before, 'stair'))
+  const now = reached(nodes, desiredCuts(nodes, 'stair'))
+  const said = (cuts: DesiredCut[], id: string) =>
+    cuts
+      .filter((cut) => cut.ownerId === id)
+      .map(({ surface, polygon }) => `${surface.parentId} ${sideOf(surface)} ${polygon}`)
+      .join()
+  return [...was, ...now].flatMap(({ ownerId: id }) =>
+    said(was, id) !== said(now, id) ? [id] : [],
+  )
+}
+
+/** Whether a stair climbs as far as a floor or ceiling. */
+function reachOf(nodes: Record<string, AnyNode>) {
+  const elevations = getLevelElevations(nodes)
+  // Read once for a stair, however many floors and ceilings it is asked about.
+  const climbs = new Map<StairNode, { rise: number; base: number }>()
+  const climbOf = (stair: StairNode) => {
+    const climb = climbs.get(stair) ?? {
+      rise: resolveStairTotalRise(stair, nodes),
+      base: stairBaseElevation(stair, nodes, stair.parentId),
+    }
+    climbs.set(stair, climb)
+    return climb
+  }
+  return (stair: StairNode, surface: Surface) => {
+    const from = elevations.get(stair.fromLevelId ?? stair.parentId ?? '')
+    const target = elevations.get(surface.parentId ?? '')
+    if (!from || !target || from.buildingId !== target.buildingId) return true
+    const { rise, base } = climbOf(stair)
+    const height = isNativeSlab(surface)
+      ? (surface.elevation ?? 0.05)
+      : resolveCeilingHeight(surface, nodes)
+    const needed = target.baseY - from.baseY + height - base
+    return rise + Math.max(0.35, (rise / Math.max(stair.stepCount, 1)) * 2) >= needed
+  }
+}
+
+/** A shape as it lies once its owner stands at another pose or has another size. */
+function follow(ring: Ring, from: OwnerPose, to: OwnerPose): Ring {
+  const [was, box] = [from.footprint, to.footprint]
+  const [cosOld, sinOld] = [Math.cos(from.rotation), Math.sin(from.rotation)]
+  const [cos, sin] = [Math.cos(to.rotation), Math.sin(to.rotation)]
+  return ring.map(([x, z]): [number, number] => {
+    const dx = x - from.position[0]
+    const dz = z - from.position[2]
+    const oldX = dx * cosOld - dz * sinOld
+    const oldZ = dx * sinOld + dz * cosOld
+    const [localX, localZ] =
+      was && box
+        ? [
+            rescale(oldX, [was.minX, was.maxX], [box.minX, box.maxX]),
+            rescale(oldZ, [was.minZ, was.maxZ], [box.minZ, box.maxZ]),
+          ]
+        : [oldX * (to.width / from.width), oldZ * (to.runLength / from.runLength)]
+    return [
+      to.position[0] + localX * cos + localZ * sin,
+      to.position[2] - localX * sin + localZ * cos,
+    ]
+  })
+}
+
 /**
- * The stair and lift openings a scene owes. With `ownerIds`, the cuts of every other owner stay as
- * they are, save one thing: a floor or ceiling that comes to lie over it since `previous` is opened.
+ * The stair and lift openings a scene owes. Since `previous`, the cuts of a stair that did not change
+ * stay as they are, save one thing: a floor or ceiling that comes to lie over it is opened.
+ * `ownerIds` names who changed instead; `placing` who is still being placed and cuts nothing yet.
  */
 export function planOwnedFloorOpenings(
   nodes: Record<string, AnyNode>,
@@ -409,58 +511,39 @@ export function planOwnedFloorOpenings(
     previous?: Readonly<Record<string, AnyNode>>
     source?: Source
     ownerIds?: ReadonlySet<string>
+    placing?: Iterable<string>
     skipExistingSurfaces?: boolean
     enforceReach?: boolean
     materializedNodes?: Record<string, AnyNode>
   } = {},
 ): NodePatch[] {
   // Owners and their openings first: a scene with none has nothing to plan.
-  const owned = queryNodes(nodes, { type: ['stair', 'elevator', 'floor-opening'] })
-  if (
-    !owned.some(
-      (node) =>
-        isNativeStair(node) ||
-        node.type === 'elevator' ||
-        (node.type === 'floor-opening' && (node.source === 'stair' || node.source === 'elevator')),
-    )
-  )
-    return []
-  const values = queryNodes(nodes, {
-    type: ['floor-opening', 'slab', 'ceiling', 'stair', 'elevator'],
-  })
-  const existing = values.filter(
-    (node): node is FloorOpeningNode =>
-      node.type === 'floor-opening' &&
-      (node.source === 'stair' || node.source === 'elevator') &&
-      !!node.ownerId &&
-      !isDrawnOwnedOpening(node),
-  )
-  const authored = values.filter(
-    (node): node is FloorOpeningNode =>
-      node.type === 'floor-opening' &&
-      (node.source === 'stair' || node.source === 'elevator') &&
-      !!node.ownerId &&
-      isDrawnOwnedOpening(node),
-  )
-  const ofSource = (ownerId: string) =>
-    !options.source ||
-    (nodes[ownerId]?.type ??
-      existing.find((o) => o.ownerId === ownerId)?.source ??
-      authored.find((o) => o.ownerId === ownerId)?.source) === options.source
-  const eligible = (ownerId: string) =>
-    (!options.ownerIds || options.ownerIds.has(ownerId)) && ofSource(ownerId)
-  // What a person's shape already cuts, by owner. A stair's is one void of its storeys'; a lift's
-  // stands for its whole shaft.
+  if (!cutsFloors(nodes)) return []
+  const openings = ownedOpenings(nodes)
+  const existing = openings.filter((o) => !isDrawnOwnedOpening(o))
+  const authored = openings.filter(isDrawnOwnedOpening)
+  const placing = new Set(options.placing)
+  const previous = options.previous as Record<string, AnyNode> | undefined
+  const owners =
+    options.ownerIds ??
+    (previous && options.source !== 'elevator' && !options.skipExistingSurfaces
+      ? new Set([
+          ...changedStairOpeningOwners(previous, nodes),
+          // Drawn anew, or without the surface that it was cut in.
+          ...openings.flatMap((o) => (o.surfaceId || previous[o.id] === o ? [] : [o.ownerId!])),
+          ...besideRaisedRooms(previous, nodes),
+        ])
+      : undefined)
+  const ofSource = (source: string) => !options.source || source === options.source
+  const eligible = ({ ownerId, source }: { ownerId?: string; source: string }) =>
+    ofSource(source) &&
+    (!owners || owners.has(ownerId!) || (!options.ownerIds && source === 'elevator'))
+  // What a person's shape already cuts, by owner.
   const drawnFor = new Set<string>()
   if (authored.length) {
     const index = createFloorOpeningIndex(nodes)
     for (const opening of authored)
-      for (const { levelId, surface } of opening.source === 'elevator'
-        ? (['floor', 'ceiling'] as const).map((side) => ({
-            levelId: opening.parentId,
-            surface: side,
-          }))
-        : floorOpeningTargets(nodes, opening, index))
+      for (const { levelId, surface } of floorOpeningTargets(nodes, opening, index))
         drawnFor.add(JSON.stringify([opening.source, opening.ownerId, levelId, surface]))
   }
   /** Whether an opening that still follows its owner cuts that side of the level. */
@@ -475,13 +558,12 @@ export function planOwnedFloorOpenings(
         opening.source === source &&
         opening.ownerId === ownerId &&
         opening.parentId === levelId &&
-        (source === 'elevator' || derivedSides(opening).includes(side)),
+        derivedSides(opening).includes(side),
     )
-  let cutsBefore: DesiredCut[] | undefined
-  const before = ({ ownerId, source }: DesiredCut) => {
-    cutsBefore ??= desiredCuts(options.previous as Record<string, AnyNode>)
-    return cutsBefore.filter((cut) => cut.source === source && cut.ownerId === ownerId)
-  }
+  const before = ({ ownerId, source }: DesiredCut) =>
+    desiredCutsBefore(previous!, options.source).filter(
+      (cut) => cut.source === source && cut.ownerId === ownerId,
+    )
   /** Whether the owner passed that storey's floor or ceiling without an opening: somebody took it away. */
   const takenAway = (cut: DesiredCut) => {
     const { parentId } = cut.surface
@@ -493,8 +575,8 @@ export function planOwnedFloorOpenings(
   }
   /** Whether a cut of an unchanged owner is on a surface that was not over it before. */
   const newlyOver = (cut: DesiredCut) => {
-    const { ownerId, surface } = cut
-    if (!options.previous || options.skipExistingSurfaces || !ofSource(ownerId)) return false
+    const { ownerId, source, surface } = cut
+    if (!previous || options.skipExistingSurfaces || !ofSource(source)) return false
     const { id } = surface
     if (
       existing.some(
@@ -505,43 +587,26 @@ export function planOwnedFloorOpenings(
     return !before(cut).some((was) => was.surface.id === id) && !takenAway(cut)
   }
   const byLevel = new Map<string, DesiredCut[]>()
-  const elevations = options.enforceReach === false ? undefined : getLevelElevations(nodes)
+  const reaches = options.enforceReach === false ? undefined : reachOf(nodes)
   for (const cut of options.materializedNodes
     ? cutsFromSurfaces(options.materializedNodes, nodes)
-    : desiredCuts(nodes)) {
+    : desiredCuts(nodes, options.source)) {
+    if (placing.has(cut.ownerId)) continue
     const owner = nodes[cut.ownerId]
-    if (!eligible(cut.ownerId) && !newlyOver(cut)) continue
+    if (!eligible(cut) && !newlyOver(cut)) continue
     const level = cut.surface.parentId ? nodes[cut.surface.parentId] : undefined
     if (
       options.skipExistingSurfaces &&
-      level?.type === 'level' &&
-      level.metadata?.legacyAutoOpeningsMigrated === true &&
+      level?.metadata?.legacyAutoOpeningsMigrated === true &&
       !existing.some(
         (opening) => opening.ownerId === cut.ownerId && opening.source === cut.source,
       ) &&
-      !(isNativeSlab(nodes[cut.surface.id]) || nodes[cut.surface.id]?.type === 'ceiling'
-        ? (nodes[cut.surface.id] as Surface).holeMetadata?.some(
-            (metadata) => metadata.source === cut.source && ownerFor(metadata) === cut.ownerId,
-          )
-        : false)
+      !(nodes[cut.surface.id] as Surface | undefined)?.holeMetadata?.some(
+        (metadata) => metadata.source === cut.source && ownerFor(metadata) === cut.ownerId,
+      )
     )
       continue
-    if (isNativeStair(owner) && elevations) {
-      const from = elevations.get(owner.fromLevelId ?? owner.parentId ?? '')
-      const target = elevations.get(cut.surface.parentId ?? '')
-      if (from && target && from.buildingId === target.buildingId) {
-        const rise = resolveStairTotalRise(owner, nodes)
-        const surfaceHeight = isNativeSlab(cut.surface)
-          ? (cut.surface.elevation ?? 0.05)
-          : resolveCeilingHeight(cut.surface, nodes)
-        const targetRise =
-          target.baseY -
-          from.baseY +
-          surfaceHeight -
-          stairBaseElevation(owner, nodes, owner.parentId)
-        if (rise + Math.max(0.35, (rise / Math.max(owner.stepCount, 1)) * 2) < targetRise) continue
-      }
-    }
+    if (cut.source === 'stair' && reaches && !reaches(owner as StairNode, cut.surface)) continue
     if (
       options.skipExistingSurfaces &&
       existing.some((opening) => opening.ownerId === cut.ownerId && opening.source === cut.source)
@@ -556,30 +621,47 @@ export function planOwnedFloorOpenings(
     // A lift is planned whole on every edit, so that its notches follow the floors they are in.
     if (
       cut.source === 'elevator' &&
-      options.previous &&
-      options.previous[cut.ownerId] === owner &&
+      previous &&
+      previous[cut.ownerId] === owner &&
       !options.skipExistingSurfaces &&
       takenAway(cut)
     )
       continue
-    if (isNativeStair(owner) && (owner.slabOpeningMode ?? 'none') !== 'destination') continue
     if (!cut.surface.parentId) continue
     const key = JSON.stringify([cut.source, cut.ownerId, cut.surface.parentId])
-    byLevel.set(key, [...(byLevel.get(key) ?? []), cut])
+    // A floor or ceiling that took the place of another takes over what the stair cut in it.
+    const gone = eligible(cut)
+      ? undefined
+      : before(cut).find(
+          ({ surface, polygon }) =>
+            !nodes[surface.id] &&
+            surface.parentId === cut.surface.parentId &&
+            sideOf(surface) === side &&
+            String(polygon) === String(cut.polygon),
+        )?.surface.id
+    const saved = existing.flatMap((o) =>
+      gone && o.ownerId === cut.ownerId
+        ? (o.legacyPlateCuts?.[gone] ?? o.legacyCeilingCuts?.[gone] ?? [])
+        : [],
+    )
+    const rings = saved.length ? saved : [cut.polygon]
+    byLevel.set(key, [
+      ...(byLevel.get(key) ?? []),
+      ...rings.map((polygon) => ({ ...cut, polygon })),
+    ])
   }
   const patches: NodePatch[] = []
   const retained = new Set<string>()
-  const addedByLevel = new Map<string, string[]>()
-  const deletedByLevel = new Map<string, Set<string>>()
+  const [addedByLevel, deletedByLevel] = [new Map<string, string[]>(), new Map<string, string[]>()]
+  const note = (list: Map<string, string[]>, levelId: string | null | undefined, id: string) => {
+    if (levelId) list.set(levelId, [...(list.get(levelId) ?? []), id])
+  }
   const remove = (opening: FloorOpeningNode) => {
     patches.push({ op: 'delete', id: opening.id })
-    if (!opening.parentId) return
-    const removed = deletedByLevel.get(opening.parentId) ?? new Set<string>()
-    removed.add(opening.id)
-    deletedByLevel.set(opening.parentId, removed)
+    note(deletedByLevel, opening.parentId, opening.id)
   }
   for (const opening of authored) {
-    if (!eligible(opening.ownerId!)) continue
+    if (!eligible(opening)) continue
     const owner = nodes[opening.ownerId!]
     if (
       !owner ||
@@ -595,23 +677,17 @@ export function planOwnedFloorOpenings(
     const oldPose = ownerPose(opening.metadata.ownerPose)
     if (source === 'elevator') {
       if (!oldPose && options.skipExistingSurfaces) continue
-      if (
-        !resolveElevatorServiceLevels(owner as ElevatorNode, nodes).some(
-          (level) => level.id === opening.parentId,
-        )
-      ) {
+      // It goes through a floor above its first stop and a ceiling under its last.
+      const stops = resolveElevatorServiceLevels(owner as ElevatorNode, nodes)
+      const through = opening.drawnOn === 'floor' ? stops.slice(1) : stops.slice(0, -1)
+      if (!through.some((level) => level.id === opening.parentId)) {
         remove(opening)
         continue
       }
       if (!oldPose) continue
     }
-    const pose = currentOwnerPose(
-      nodes,
-      source,
-      owner,
-      oldPose ?? { position: [0, 0, 0], rotation: 0, width: 1, runLength: 1 },
-    )
-    const box = pose.footprint
+    const start = oldPose ?? { position: [0, 0, 0], rotation: 0, width: 1, runLength: 1 }
+    const pose = currentOwnerPose(nodes, source, owner, start)
     const between = source === 'stair' && opening.metadata.ownerOpeningTarget === 'between'
     // Drawn on a storey the stair passed, and no longer passes: that storey heals.
     if (
@@ -628,45 +704,18 @@ export function planOwnedFloorOpenings(
         : opening.metadata.ownerOpeningTarget === 'source' || opening.drawnOn === 'ceiling'
           ? (owner as StairNode).fromLevelId
           : (owner as StairNode).toLevelId
-    const parentId = target && nodes[target]?.type === 'level' ? target : opening.parentId
+    const parentId = target && nodes[target] ? target : opening.parentId
     const poseChanged = oldPose && JSON.stringify(oldPose) !== JSON.stringify(pose)
     const polygon = poseChanged
-      ? canonicalOpeningRing(
-          opening.polygon.map(([x, z]): [number, number] => {
-            const dx = x - oldPose.position[0]
-            const dz = z - oldPose.position[2]
-            const cosOld = Math.cos(oldPose.rotation)
-            const sinOld = Math.sin(oldPose.rotation)
-            const oldX = dx * cosOld - dz * sinOld
-            const oldZ = dx * sinOld + dz * cosOld
-            const was = oldPose.footprint
-            const [localX, localZ] =
-              was && box
-                ? [
-                    rescale(oldX, [was.minX, was.maxX], [box.minX, box.maxX]),
-                    rescale(oldZ, [was.minZ, was.maxZ], [box.minZ, box.maxZ]),
-                  ]
-                : [oldX * (pose.width / oldPose.width), oldZ * (pose.runLength / oldPose.runLength)]
-            const cos = Math.cos(pose.rotation)
-            const sin = Math.sin(pose.rotation)
-            return [
-              pose.position[0] + localX * cos + localZ * sin,
-              pose.position[2] - localX * sin + localZ * cos,
-            ]
-          }),
-        )
+      ? canonicalOpeningRing(follow(opening.polygon, oldPose, pose))
       : opening.polygon
     const metadata = { ...opening.metadata, ownerPose: pose }
     const data: Partial<FloorOpeningNode> = {}
     if (JSON.stringify(polygon) !== JSON.stringify(opening.polygon)) data.polygon = polygon
     if (parentId !== opening.parentId) {
       data.parentId = parentId
-      if (opening.parentId) {
-        const removed = deletedByLevel.get(opening.parentId) ?? new Set<string>()
-        removed.add(opening.id)
-        deletedByLevel.set(opening.parentId, removed)
-      }
-      if (parentId) addedByLevel.set(parentId, [...(addedByLevel.get(parentId) ?? []), opening.id])
+      note(deletedByLevel, opening.parentId, opening.id)
+      note(addedByLevel, parentId, opening.id)
     }
     if (JSON.stringify(metadata) !== JSON.stringify(opening.metadata)) data.metadata = metadata
     if (Object.keys(data).length) patches.push({ op: 'update', id: opening.id, data })
@@ -687,11 +736,11 @@ export function planOwnedFloorOpenings(
       .sort((a, b) => a.id.localeCompare(b.id))
     cuts.sort(
       (a, b) =>
-        Number(isNativeSlab(b.surface)) - Number(isNativeSlab(a.surface)) ||
+        sideOf(b.surface).localeCompare(sideOf(a.surface)) ||
         a.surface.id.localeCompare(b.surface.id) ||
         JSON.stringify(a.polygon).localeCompare(JSON.stringify(b.polygon)),
     )
-    const added = !eligible(ownerId)
+    const added = !eligible({ ownerId, source })
     const old =
       siblings[0] ??
       (added
@@ -700,7 +749,7 @@ export function planOwnedFloorOpenings(
             (node) =>
               node.source === source &&
               node.ownerId === ownerId &&
-              node.drawnOn === (cuts[0]!.surface.type === 'slab' ? 'floor' : 'ceiling') &&
+              node.drawnOn === sideOf(cuts[0]!.surface) &&
               !retained.has(node.id) &&
               !byLevel.has(JSON.stringify([source, ownerId, node.parentId])),
           ))
@@ -718,7 +767,7 @@ export function planOwnedFloorOpenings(
     const legacyCeilingCuts = held(old?.legacyCeilingCuts)
     const heldPrimary = added && old && nodes[old.surfaceId!] ? old : undefined
     for (const cut of cuts) {
-      const map = isNativeSlab(cut.surface) ? legacyPlateCuts : legacyCeilingCuts
+      const map = sideOf(cut.surface) === 'floor' ? legacyPlateCuts : legacyCeilingCuts
       const rings = map[cut.surface.id] ?? []
       if (!rings.some((ring) => JSON.stringify(ring) === JSON.stringify(cut.polygon)))
         map[cut.surface.id] = [...rings, cut.polygon]
@@ -733,7 +782,7 @@ export function planOwnedFloorOpenings(
       source,
       ownerId,
       surfaceId: heldPrimary?.surfaceId ?? primary.surface.id,
-      drawnOn: heldPrimary?.drawnOn ?? (isNativeSlab(primary.surface) ? 'floor' : 'ceiling'),
+      drawnOn: heldPrimary?.drawnOn ?? sideOf(primary.surface),
       cutsPrimary: true,
       cutsAdjacent: false,
       legacyPlateCuts: Object.keys(legacyPlateCuts).length ? legacyPlateCuts : undefined,
@@ -758,33 +807,23 @@ export function planOwnedFloorOpenings(
       if (Object.keys(data).length)
         patches.push({ op: 'update', id: old.id, data: data as Partial<AnyNode> })
       if (old.parentId !== candidate.parentId) {
-        if (old.parentId) {
-          const removed = deletedByLevel.get(old.parentId) ?? new Set<string>()
-          removed.add(old.id)
-          deletedByLevel.set(old.parentId, removed)
-        }
-        if (candidate.parentId)
-          addedByLevel.set(candidate.parentId, [
-            ...(addedByLevel.get(candidate.parentId) ?? []),
-            old.id,
-          ])
+        note(deletedByLevel, old.parentId, old.id)
+        note(addedByLevel, candidate.parentId, old.id)
       }
     } else {
       patches.push({ op: 'create', node: candidate })
-      if (candidate.parentId)
-        addedByLevel.set(candidate.parentId, [...(addedByLevel.get(candidate.parentId) ?? []), id])
+      note(addedByLevel, candidate.parentId, id)
     }
   }
   for (const opening of existing) {
-    if (!eligible(opening.ownerId!) || retained.has(opening.id) || options.skipExistingSurfaces)
-      continue
+    if (!eligible(opening) || retained.has(opening.id) || options.skipExistingSurfaces) continue
     remove(opening)
   }
   for (const levelId of new Set([...addedByLevel.keys(), ...deletedByLevel.keys()])) {
-    const level = nodes[levelId]
-    if (level?.type !== 'level') continue
+    const level = nodes[levelId] as LevelNode | undefined
+    if (!level) continue
     const children = [
-      ...level.children.filter((id) => !deletedByLevel.get(levelId)?.has(id)),
+      ...level.children.filter((id) => !deletedByLevel.get(levelId)?.includes(id)),
       ...(addedByLevel.get(levelId) ?? []),
     ] as AnyNodeId[]
     if (JSON.stringify(children) !== JSON.stringify(level.children))

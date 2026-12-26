@@ -10,6 +10,7 @@ import {
   getWallMiterBoundaryPoints,
   getWallPlanFootprint,
   getWallSurfacePolygon,
+  getWallTopLineForNodes,
   type ItemNode,
   isCurvedWall,
   isNativeWall,
@@ -351,10 +352,11 @@ function buildMeasurementGuide(
 
           return [localPoint[0], h + GUIDE_Y_OFFSET, localPoint[2]]
         })
-      : [
-          [startLocal[0], heightStart + GUIDE_Y_OFFSET, startLocal[2]],
-          [endLocal[0], heightEnd + GUIDE_Y_OFFSET, endLocal[2]],
-        ]
+      : getWallTopLineForNodes(wall, nodes).map(({ t, height }) => [
+          startLocal[0] + (endLocal[0] - startLocal[0]) * t,
+          height + GUIDE_Y_OFFSET,
+          startLocal[2] + (endLocal[2] - startLocal[2]) * t,
+        ])
 
   if (guidePath.length < 2) return null
 

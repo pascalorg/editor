@@ -1,4 +1,5 @@
 import {
+  assemblyThickness,
   bimClassOf,
   CommonProperties,
   ELEMENT_CLASSES,
@@ -10,12 +11,14 @@ import {
   isGeneralElement,
   isNativeConstruction,
   type SerializedPlainGeometry,
+  takesLayers,
 } from '@pascal-app/core'
 import { activationVersions, upgradeFamilies } from '@pascal-app/core/scene-migrations'
 import * as IFC from 'web-ifc'
 import { type ProjectUnits, referencedIds } from './element-properties'
-import { vertexNormals } from './geometry-validity'
+import { type IfcConversionReport, vertexNormals } from './geometry-validity'
 import type { PascalSceneGraph } from './index'
+import { readMaterialSets, typeConstruction } from './material-sets'
 import { isStructuralKind } from './structural-products'
 
 /** Read identities and relationships before any product is constructed. References
@@ -69,7 +72,16 @@ export function indexIfcElements(api: IFC.IfcAPI, model: number, units: ProjectU
         }
     }
   }
-  return { units, ids, read, products, types, classifications }
+  const materials = readMaterialSets(
+    read,
+    ids.get(IFC.IFCRELASSOCIATESMATERIAL) ?? [],
+    units.length,
+  )
+  for (const id of new Set(types.values())) {
+    const construction = typeConstruction(read, id)
+    if (construction) materials.set(id, { ...materials.get(id), ...construction })
+  }
+  return { units, ids, read, products, types, classifications, materials }
 }
 type Index = ReturnType<typeof indexIfcElements>
 function classificationOf(index: Index, id: number) {
@@ -146,6 +158,7 @@ export function constructIfcElements(
   index: Index,
   kinds: ElementBaseKinds,
   structuralTypes: ReadonlyMap<number, Record<string, unknown>> = new Map(),
+  report?: IfcConversionReport,
 ) {
   const nodes: Record<string, unknown> = { ...scene.nodes }
   const roots = [...scene.rootNodeIds]
@@ -154,10 +167,17 @@ export function constructIfcElements(
     const general = isGeneralElement(node)
     const entry = elementBaseKind(general ? (node.bimClass ?? node.type) : node.type, kinds)
     const id = node.metadata?.expressID
-    if (!entry || typeof id !== 'number') continue
+    if ((!entry && !(general && isStructuralKind(node.type))) || typeof id !== 'number') continue
     const product = index.products.get(id)
     const type = index.types.get(id)
     const classification = classificationOf(index, id)
+    const own = index.materials.get(id)
+    const inherited = type === undefined ? undefined : index.materials.get(type)
+    // Held triangles have no editable extrusion. Keep their material data
+    // descriptive, including on a shared definition with no recipe.
+    const editable = general
+      ? node.shapeSource?.kind === 'recipe' || (type !== undefined && structuralTypes.has(type))
+      : entry?.traits.includes('layered')
     const fields: Partial<CommonProperties> & { typeId?: string } = {}
     if (classification) fields.classification = classification
     if (product?.tag && product.tag !== node.id) fields.mark = product.tag
@@ -167,8 +187,8 @@ export function constructIfcElements(
         ? undefined
         : isNativeConstruction(node)
           ? node.shapeSource.recipeId
-          : entry.recipes[0]!
-      const bimClass = general ? entry.bimClass : bimClassOf(node, kinds)
+          : entry!.recipes[0]!
+      const bimClass = bimClassOf(node, kinds)
       const key = `${type}:${bimClass}:${recipeId}`
       if (!typeIds.has(key)) {
         const tag = source.Tag?.value
@@ -188,18 +208,69 @@ export function constructIfcElements(
           ...(general
             ? structuralTypes.get(type)
             : { predefinedType: source.PredefinedType?.value }),
+          ...(editable && inherited?.layerSet ? { layerSet: inherited.layerSet } : {}),
+          ...(inherited?.profileSet ? { profileSet: inherited.profileSet } : {}),
           metadata: { globalId: source.GlobalId?.value },
         }
         roots.push(typeId)
       }
       fields.typeId = typeIds.get(key)
     }
+    const override = { ...own }
+    // An authored construction carries more than the material usage, including
+    // backing, spacing and the distinction between a local stack and a type.
+    if (('assembly' in node && node.assembly) || 'layerSet' in node) delete override.layerSet
+    if ('profileSet' in node || ('section' in node && node.section)) delete override.profileSet
+    // Wall usage is ordered along the wall axis, which may reverse the type's layer order.
+    if (own?.layerSet && inherited?.layerSet) {
+      const layers = own.layerSet.layers
+      const same = (list: typeof layers) =>
+        JSON.stringify(list) === JSON.stringify(inherited.layerSet?.layers)
+      if (same(layers) || same([...layers].reverse())) delete override.layerSet
+    }
+    // Usage quantities can be nominal, or refer only to the plate below
+    // a separate floor finish. Never resize a measured body to fit them.
+    const stack = 'layerSet' in node ? node.layerSet : (override.layerSet ?? inherited?.layerSet)
+    const body = 'thickness' in node ? node.thickness : undefined
+    const mismatch =
+      stack && typeof body === 'number' && Math.abs(assemblyThickness(stack) - body) > 1e-6
+    const informationOnly = stack && (mismatch || !editable || (!general && !takesLayers(node)))
+    // Foreign geometric readers supply a solid shaft, a rectangular beam
+    // or triangles. A nominal hollow/rolled profile cannot prove that body.
+    const profile = override.profileSet ?? inherited?.profileSet
+    const unverified =
+      profile &&
+      !('profileSet' in node) &&
+      !('section' in node && node.section) &&
+      !(general && editable)
+    if (unverified) delete override.profileSet
+    if (mismatch && report) {
+      report.materialMismatches ??= []
+      report.materialMismatches.push({
+        expressId: id,
+        body,
+        layers: assemblyThickness(stack),
+      })
+    }
     // The graph below is upgraded from the pre-activation epoch. Stage a
     // general structural occurrence in the same envelope as a held mesh.
     nodes[node.id] = {
       ...node,
       ...fields,
-      ...(general && (isStructuralKind(node.type) || node.type === 'stair')
+      ...override,
+      ...(informationOnly || unverified
+        ? {
+            metadata: {
+              ...node.metadata,
+              ...(informationOnly ? { ifcLayerSet: stack } : {}),
+              ...(unverified ? { ifcProfileSet: profile } : {}),
+            },
+          }
+        : {}),
+      // A shared definition may still be valid for the other occurrences.
+      ...(informationOnly ? { layerSet: editable && inherited?.layerSet ? null : undefined } : {}),
+      ...(unverified && inherited?.profileSet ? { profileSet: null } : {}),
+      ...(general && entry && (isStructuralKind(node.type) || node.type === 'stair')
         ? { type: 'element', bimClass: node.type }
         : {}),
     }

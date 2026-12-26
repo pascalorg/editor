@@ -8,12 +8,8 @@ export const elementEditContribution: ElementEdit = {
   capabilities: { paint: elementPaint },
   snapProfile: 'item',
   placement: {
-    family: 'place-on-surface',
-    options: {
-      surfaces: ['floor', 'roof', 'wall', 'ceiling', 'item'],
-      pose: 'normal',
-      parent: 'level',
-    },
+    goesOn: [{ takes: 'load' }, { takes: 'fixing' }],
+    parent: 'level',
   },
   drafting: { surfaceQuery: true },
   // The same editors also accept general occurrences under activated class slugs.

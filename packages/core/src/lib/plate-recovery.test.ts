@@ -30,7 +30,15 @@ function fixture(justification?: 'a' | 'b') {
     holes: [],
     context: { revision: 1, walls: new Map([[wall.id, wall]]), wallFootprints: footprints },
     spans: [
-      { roomId: 'room_recovery', boundaryId: wall.id, kind: 'wall', face: 'a', t0: 0, t1: 1 },
+      {
+        roomId: 'room_recovery',
+        boundaryId: wall.id,
+        kind: 'wall',
+        mode: 'body',
+        face: 'a',
+        t0: 0,
+        t1: 1,
+      },
     ],
   }
   return { room, wall, footprints, polygon }

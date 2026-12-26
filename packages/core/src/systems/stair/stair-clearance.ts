@@ -1,10 +1,12 @@
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { area, intersection, type Polygon, type Ring, union } from '../../lib/polygon-boolean'
-import type { AnyNode, AnyNodeId, StairNode, StairSegmentNode } from '../../schema'
+import { queryNodes } from '../../runtime/node-queries'
+import type { AnyNode, AnyNodeId, LevelNode, StairNode, StairSegmentNode } from '../../schema'
 import { isNativeSlab, isNativeStair } from '../../schema/element-base-kinds'
 import { StairDesignTargets } from '../../schema/nodes/stair'
 import { resolveCeilingHeight } from '../../services/level-height'
 import { getLevelElevations } from '../../services/storey'
+import { openingSurfaces } from '../automatic-openings'
 import { stairBaseElevation } from './stair-base-elevation'
 import {
   resolveArcStairConstruction,
@@ -14,7 +16,7 @@ import {
   stairArcSliceCount,
 } from './stair-construction'
 import { measureStairDetail, STAIR_DETAIL_SURFACE_BUDGET } from './stair-detail-budget'
-import { computeSegmentTransforms, rotateXZ } from './stair-footprint'
+import { computeSegmentTransforms, rotateXZ, stairSegments } from './stair-footprint'
 import { resolveStairArcLayout } from './stair-layout'
 import { resolveStairTotalRise } from './stair-rise-query'
 import { resolveStairWinder, resolveWinderStairConstruction } from './stair-winder'
@@ -43,23 +45,17 @@ const TAU = 2 * Math.PI
 const MAX_CLEARANCE_SURFACES = STAIR_DETAIL_SURFACE_BUDGET
 
 function detailError(stair: StairNode, nodes: Record<string, AnyNode>) {
-  return measureStairDetail(
-    stair,
-    stair.children
-      .map((id) => nodes[id])
-      .filter((node): node is StairSegmentNode => node?.type === 'stair-segment'),
-  ).error
+  return measureStairDetail(stair, stairSegments(stair, nodes)).error
 }
 
 /** The level a stair starts from, with its absolute base elevation (building Y of the stair's origin). */
 export function stairSourceFrame(stair: StairNode, nodes: Record<string, AnyNode>) {
   const levels = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
-  const sourceId =
-    nodes[stair.fromLevelId ?? '']?.type === 'level'
-      ? stair.fromLevelId
-      : (Object.values(nodes).find(
-          (node) => node.type === 'level' && node.children.includes(stair.id),
-        )?.id ?? resolveLevelId(stair, nodes))
+  const sourceId = levels.has(stair.fromLevelId ?? '')
+    ? stair.fromLevelId
+    : (queryNodes<LevelNode>(nodes, { type: 'level' }).find((node) =>
+        node.children.includes(stair.id),
+      )?.id ?? resolveLevelId(stair, nodes))
   const source = sourceId ? levels.get(sourceId) : undefined
   return {
     levels,
@@ -73,7 +69,7 @@ function visible(node: AnyNode, nodes: Record<string, AnyNode>) {
   const visited = new Set<string>()
   let current: AnyNode | undefined = node
   while (current && !visited.has(current.id)) {
-    if (current.visible === false && current.type !== 'site') return false
+    if (current.visible === false && current?.type !== 'site') return false
     visited.add(current.id)
     current = nodes[current.parentId ?? '']
   }
@@ -223,9 +219,7 @@ export function resolveStairWalkingSurfaces(
       }
     })
   }
-  const children = stair.children
-    .map((id) => nodes[id])
-    .filter((node): node is StairSegmentNode => node?.type === 'stair-segment')
+  const children = stairSegments(stair, nodes)
   const segments: (Pick<
     StairSegmentNode,
     | 'width'
@@ -417,9 +411,7 @@ function effectiveCount(count: number, minimum: number) {
 function countSurfaces(stair: StairNode, nodes: Record<string, AnyNode>) {
   if (stair.stairType !== 'straight')
     return effectiveCount(stair.stepCount, 2) + (stair.topLandingMode === 'integrated' ? 1 : 0)
-  const children = stair.children
-    .map((id) => nodes[id])
-    .filter((node): node is StairSegmentNode => node?.type === 'stair-segment')
+  const children = stairSegments(stair, nodes)
   return children.length
     ? children.reduce(
         (count, child) =>
@@ -471,8 +463,8 @@ export function measureStairHeadroom(
     walking?: StairWalkingSurface
     undersideFloor?: number | null
   }[] = []
-  for (const node of Object.values(nodes)) {
-    if (!visible(node, nodes) || (!isNativeSlab(node) && node.type !== 'ceiling')) continue
+  for (const node of openingSurfaces(nodes)) {
+    if (!visible(node, nodes)) continue
     const level = frame.levels.get(resolveLevelId(node, nodes))
     if (!level || level.buildingId !== frame.buildingId) continue
     const top =
@@ -488,7 +480,7 @@ export function measureStairHeadroom(
     })
   }
   let surfaceCount = walking.length
-  for (const other of Object.values(nodes)) {
+  for (const other of queryNodes(nodes, { type: 'stair' })) {
     if (!isNativeStair(other) || other.id === stair.id || !visible(other, nodes)) continue
     if (stairSourceFrame(other, nodes).buildingId !== frame.buildingId) continue
     if (detailError(other, nodes)) return unresolved()

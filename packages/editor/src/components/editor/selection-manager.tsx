@@ -9,26 +9,21 @@ import {
   getRoofSegmentDeckReach,
   getRoofSegmentSurfaceY,
   getSelectableKinds,
+  hasNativeTrait,
   type ItemNode,
   inspectionInfo,
-  isNativeColumn,
-  isNativeDoor,
-  isNativeSlab,
+  isNativeRoof,
+  isNativeRoofSegment,
   isNativeWall,
-  isNativeWindow,
   isRegistrySelectable,
   isSelectionHighlightEnabled,
   type NodeEvent,
+  nodeAt,
   nodeCrossesLevel,
   nodeRegistry,
-  type RoofEvent,
-  type RoofSegmentEvent,
   type RoofSegmentNode,
   resolveLevelId,
   type SlabNode,
-  type StairEvent,
-  type StairSegmentEvent,
-  type StairSurfaceMaterialRole,
   sceneRegistry,
   sceneRoles,
   useRegistryVersion,
@@ -39,7 +34,6 @@ import {
 import {
   commitViewportInput,
   markHighlight,
-  ROOF_HEEL_MATERIAL_INDEX,
   registerMaterialCacheCleanup,
   timeSpan,
   tintEmissive,
@@ -84,7 +78,7 @@ import {
   endPaintMark,
   endSelectionMark,
 } from '../../lib/input-marks'
-import { selectionEnabled } from '../../lib/interaction/scope'
+import { editingHoleInfo, selectionEnabled } from '../../lib/interaction/scope'
 import { levelInstead } from '../../lib/level-selection'
 import {
   type ActivePaintMaterial,
@@ -142,12 +136,13 @@ import {
   usePaintOutline,
 } from '../../lib/plate-paint-affected'
 import { type PressEvent, pressOf } from '../../lib/press'
-import { getHoveredRoofSegmentOutlineProxy } from '../../lib/roof-hover-outline-proxy'
+import { hoverOutlineProxies } from '../../lib/roof-hover-outline-proxy'
 import { selectRoom, shouldInterceptRoom } from '../../lib/room-selection-commands'
 import { roomKeyForZone } from '../../lib/room-zone-routing'
 import {
   emitCanvasNodeSelection,
   enterBuildingFromCanvas,
+  isBuildingWide,
   isSelectableSiteNode,
   resolveCanvasBuildingId,
   resolveCanvasSelectionNode,
@@ -163,6 +158,7 @@ import {
   zoneAtWorldPoint,
 } from '../../lib/units'
 import { isWallRegionGestureActive } from '../../lib/wall-paint-region-session'
+import { wholeOf } from '../../lib/whole-node'
 import useEditor, { type MaterialTargetRole, type Phase } from './../../store/use-editor'
 import useInteractionScope, {
   getEditingHole,
@@ -178,9 +174,23 @@ import { armGroupMove3d } from './group-move-3d'
 import { classifyParticipant } from './group-transform-shared'
 import { RoomHighlight3D } from './room-highlight'
 
+/** Listens to the pointer on every node of these kinds, until the function it returns is called. */
+function onNodeEvents(
+  kinds: readonly string[],
+  handlers: Record<string, (event: NodeEvent) => void>,
+): () => void {
+  const entries = kinds.flatMap((kind) =>
+    Object.entries(handlers).map(([name, handler]) => [`${kind}:${name}`, handler] as const),
+  )
+  for (const [name, handler] of entries) emitter.on(name as any, handler as any)
+  return () => {
+    for (const [name, handler] of entries) emitter.off(name as any, handler as any)
+  }
+}
+
 const isNodeInCurrentLevel = (node: AnyNode): boolean => {
-  // Elevators are building-scoped, so they stay selectable across level filters.
-  if (node.type === 'elevator') return true
+  // What the whole building has (an elevator) stays selectable across level filters.
+  if (isBuildingWide(node)) return true
   const currentLevelId = useViewer.getState().selection.levelId
   if (!currentLevelId) return true // No level selected, allow all
   const nodes = useScene.document.retainedView().nodes
@@ -228,79 +238,14 @@ function pointerDistancePx(event: PointerEvent, startX: number, startY: number):
   return Math.hypot(event.clientX - startX, event.clientY - startY)
 }
 
-export const resolveBuildingId = (
-  levelId: string,
-  nodes: Record<string, AnyNode>,
-): string | null => {
-  const level = nodes[levelId]
-  if (!level) return null
-  if (level.parentId && nodes[level.parentId]?.type === 'building') {
-    return level.parentId
-  }
-  return null
-}
-
 /**
  * Furnishings: picking one leaves the room context (a sofa is not part of the
  * room's shell). Door and window catalog items are openings, not furnishings.
  */
 function isFurnishingNode(node: AnyNode): boolean {
-  if (node.type === 'item') {
-    const category = (node as ItemNode).asset.category
-    return category !== 'door' && category !== 'window'
-  }
-  return nodeRegistry.forNode(node)?.category === 'furnish'
-}
-
-function resolveStairMaterialTarget(
-  event: StairEvent | StairSegmentEvent,
-): StairSurfaceMaterialRole | null {
-  const hitObjectName = event.nativeEvent.object?.name ?? ''
-  const materialIndex = getIntersectionMaterialIndex(getEventObject(event), event.faceIndex)
-
-  if (hitObjectName.startsWith('stair-railing')) {
-    return 'railing'
-  }
-
-  if (hitObjectName.startsWith('stair-side')) {
-    return 'side'
-  }
-
-  if (materialIndex === 0) {
-    return 'tread'
-  }
-
-  if (materialIndex === 1) {
-    return 'side'
-  }
-
-  const normalY = event.normal?.[1]
-  if (normalY !== undefined && normalY > 0.75) {
-    return 'tread'
-  }
-
-  if (normalY !== undefined && Math.abs(normalY) <= 0.75) {
-    return 'side'
-  }
-
-  return null
-}
-
-function resolveRoofMaterialTarget(
-  event: RoofEvent | RoofSegmentEvent,
-): 'top' | 'edge' | 'wall' | 'heel' | null {
-  const materialIndex = getIntersectionMaterialIndex(getEventObject(event), event.faceIndex)
-  if (materialIndex === 3) return 'top'
-  if (materialIndex === ROOF_HEEL_MATERIAL_INDEX) return 'heel'
-  if (materialIndex === 0) return 'edge'
-  if (materialIndex === 1 || materialIndex === 2) return 'wall'
-
-  const normalY = event.normal?.[1]
-  if (normalY !== undefined && normalY > 0.35) return 'top'
-  if (normalY !== undefined && Math.abs(normalY) <= 0.35) return 'edge'
-  if (normalY !== undefined && normalY < -0.35) return 'wall'
-
-  return null
+  if (nodeRegistry.forNode(node)?.category !== 'furnish') return false
+  const { category } = (node as { asset?: ItemNode['asset'] }).asset ?? {}
+  return category !== 'door' && category !== 'window'
 }
 
 // Detail geometry can cover several hosts. Opt in per node so other
@@ -319,14 +264,6 @@ function passesThroughForSelection(event: NodeEvent): boolean {
       event.nativeEvent.ray,
       event.nativeEvent.distance,
     )
-  )
-}
-
-function isCeilingGridHit(event: NodeEvent): boolean {
-  return (
-    !event.viaHandle &&
-    event.node.type === 'ceiling' &&
-    getEventObject(event)?.name === 'ceiling-grid'
   )
 }
 
@@ -431,14 +368,12 @@ export function roomForEvent(event: NodeEvent) {
     (event.node.metadata as { selection3d?: string } | null)?.selection3d === 'element'
   )
     return null
-  if (!isNativeWall(event.node) && !isNativeSlab(event.node) && event.node.type !== 'ceiling')
-    return null
   // The floor edge band and the foundation belong to the footprint, not the
   // room above: the plate takes the pick and opens Floor & foundation.
   if (isFootprintConstructionHit(event.node, event.object)) return null
   const levelId = resolveLevelId(event.node, useScene.document.retainedView().nodes)
   if (!levelId) return null
-  if (event.viaHandle && event.node.type === 'ceiling') {
+  if (event.viaHandle) {
     roomHitXZ[0] = event.position[0]
     roomHitXZ[1] = event.position[2]
     return resolveEditorRoomHit(event.node, levelId, roomHitXZ, '3d')
@@ -477,7 +412,7 @@ function resolveWallPaintHit(event: NodeEvent): WallPaintHit | undefined {
 
 export function resolveRoofSegmentSelectionTarget(event: NodeEvent): RoofSegmentNode | null {
   const roof = event.node
-  if (roof.type !== 'roof') return null
+  if (!isNativeRoof(roof)) return null
 
   roofSelectionWorldPoint.set(...event.position)
   const nodes = useScene.document.retainedView().nodes
@@ -485,8 +420,8 @@ export function resolveRoofSegmentSelectionTarget(event: NodeEvent): RoofSegment
   let bestSegment: { node: RoofSegmentNode; score: number } | null = null
 
   for (const childId of roof.children ?? []) {
-    const segment = nodes[childId as AnyNodeId] as RoofSegmentNode | undefined
-    if (segment?.type !== 'roof-segment') continue
+    const segment = nodes[childId as AnyNodeId]
+    if (!isNativeRoofSegment(segment)) continue
 
     const object = getRegisteredNodeObject(segment.id)
     if (!object) continue
@@ -513,24 +448,19 @@ export function resolveRoofSegmentSelectionTarget(event: NodeEvent): RoofSegment
 }
 
 function resolveSelectModeNodeTarget(event: NodeEvent, drill = false): AnyNode {
-  if (!drill && event.node.type === 'stair-segment' && event.node.parentId) {
-    const parent = useScene.document.retainedView().nodes[event.node.parentId as AnyNodeId]
-    if (parent?.type === 'stair') return parent
-  }
-  if (event.node.type === 'roof') {
-    if (
-      shouldPreserveSelectedRoofHostTarget({
-        node: event.node,
-        selectedIds: useViewer.getState().selection.selectedIds,
-        armedRoofId: useEditor.getState().roofHostDragArmedId,
-      })
-    ) {
-      return event.node
-    }
-    return resolveRoofSegmentSelectionTarget(event) ?? event.node
-  }
-
-  return event.node
+  // A part's own body (a stair flight) stands for the whole; a double-click goes into the part.
+  const wholeId = drill ? null : wholeOf(event.node.id)
+  if (wholeId && !isNativeRoofSegment(event.node))
+    return useScene.document.retainedView().nodes[wholeId]!
+  if (
+    shouldPreserveSelectedRoofHostTarget({
+      node: event.node,
+      selectedIds: useViewer.getState().selection.selectedIds,
+      armedRoofId: useEditor.getState().roofHostDragArmedId,
+    })
+  )
+    return event.node
+  return resolveRoofSegmentSelectionTarget(event) ?? event.node
 }
 
 function previewCursor(cursor: string): PaintPreviewCleanup {
@@ -545,21 +475,6 @@ function previewCursor(cursor: string): PaintPreviewCleanup {
 // `capabilities.paint` (see packages/nodes/src/{chimney,dormer}/
 // paint.ts). The generic registry-driven arm in this file consults
 // those entries — no per-kind helpers needed here.
-
-function setSelectedMaterialTargetForNode(node: AnyNode, role: MaterialTargetRole | null) {
-  if (!role) {
-    const currentTarget = useEditor.getState().selectedMaterialTarget
-    if (currentTarget?.nodeId !== node.id) {
-      useEditor.getState().setSelectedMaterialTarget(null)
-    }
-    return
-  }
-
-  useEditor.getState().setSelectedMaterialTarget({
-    nodeId: node.id as AnyNodeId,
-    role,
-  })
-}
 
 const HIGHLIGHT_PROFILES = {
   delete: {
@@ -699,20 +614,16 @@ const SELECTION_STRATEGIES: Record<Phase, SelectionStrategy> = {
     handleSelect: (node, nativeEvent, modifierKeys, baseSelectedIds) => {
       const { selection, setSelection } = useViewer.getState()
       const nodes = useScene.document.retainedView().nodes
-      const nodeLevelId =
-        node.type === 'elevator'
-          ? null
-          : selection.levelId && nodeCrossesLevel(node, selection.levelId, nodes)
-            ? selection.levelId
-            : resolveLevelId(node, nodes)
-      const buildingId =
-        node.type === 'elevator' &&
-        node.parentId &&
-        nodes[node.parentId as AnyNodeId]?.type === 'building'
-          ? node.parentId
-          : nodeLevelId
-            ? resolveBuildingId(nodeLevelId, nodes)
-            : null
+      const nodeLevelId = isBuildingWide(node)
+        ? null
+        : selection.levelId && nodeCrossesLevel(node, selection.levelId, nodes)
+          ? selection.levelId
+          : resolveLevelId(node, nodes)
+      const buildingId = nodeAt(
+        nodes,
+        nodeLevelId ? nodes[nodeLevelId]?.parentId : node.parentId,
+        'building',
+      )?.id
 
       const updates: any = {}
       if (nodeLevelId && nodeLevelId !== 'default' && nodeLevelId !== selection.levelId) {
@@ -722,15 +633,16 @@ const SELECTION_STRATEGIES: Record<Phase, SelectionStrategy> = {
         updates.buildingId = buildingId
       }
 
-      if (node.type === 'zone' && !useViewer.getState().focusedUnitId) {
-        const room = roomKeyForZone(node.id)
+      const space = node.type === 'zone' ? node : undefined
+      if (space && !useViewer.getState().focusedUnitId) {
+        const room = roomKeyForZone(space.id)
         if (room) {
           if (!sameRoom(useEditor.getState().room, room)) selectRoom(room)
           return
         }
       }
-      if (node.type === 'zone') {
-        updates.zoneId = node.id
+      if (space) {
+        updates.zoneId = space.id
         setSelection(updates)
       } else {
         updates.selectedIds = computeNextIds(
@@ -752,23 +664,7 @@ const SELECTION_STRATEGIES: Record<Phase, SelectionStrategy> = {
         const root = useScene.getState().rootNodeIds[0]
         if (!root || !inspectionInfo(useScene.document.get(root))) return false
       }
-      return (
-        isNativeWall(node) ||
-        node.type === 'fence' ||
-        isNativeColumn(node) ||
-        node.type === 'elevator' ||
-        isNativeSlab(node) ||
-        node.type === 'ceiling' ||
-        node.type === 'roof' ||
-        node.type === 'roof-segment' ||
-        node.type === 'stair' ||
-        node.type === 'stair-segment' ||
-        node.type === 'spawn' ||
-        isNativeWindow(node) ||
-        isNativeDoor(node) ||
-        node.type === 'item' ||
-        isRegistrySelectable(node)
-      )
+      return isRegistrySelectable(node)
     },
   },
 }
@@ -908,7 +804,7 @@ export const SelectionManager = () => {
     // an empty door or window, or a wall's collision hit in one of its holes.
     const hitPassesThrough = (node: AnyNode, role: string | null, event: NodeEvent) =>
       paintPassesThrough(node, role) ||
-      ((isNativeDoor(node) || isNativeWindow(node)) &&
+      (hasNativeTrait(node, 'wallCut') &&
         openingPartHidden(
           getRegisteredNodeObject(node.id),
           event.nativeEvent.ray,
@@ -1176,7 +1072,6 @@ export const SelectionManager = () => {
       previewOwner.wrap(resolvePaintInteraction(event))
 
     const onEnter = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
       // A host-driven drag (handle resize/rotate) sets `inputDragging`.
       // useNodeEvents now emits hover events during such a drag so surface
       // move tools keep tracking the cursor — but paint preview must not fire
@@ -1211,7 +1106,6 @@ export const SelectionManager = () => {
     }
 
     const onLeave = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
       // Only the hovered node leaving ends the hover; a surface behind it (under
       // an opening that never stops the pointer) leaving says nothing about it.
       // This goes by the node, not by resolving the hit again: a leave event's
@@ -1232,7 +1126,6 @@ export const SelectionManager = () => {
     }
 
     const onClick = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
       if (boxSelectHandled) return
       if (claimedByNearer(event)) return
 
@@ -1259,39 +1152,18 @@ export const SelectionManager = () => {
       setHoverHighlightMode(interaction.hoverMode)
     }
 
-    const allTypes = [
-      'wall',
-      'fence',
-      'item',
-      'column',
-      'slab',
-      'ceiling',
-      'roof',
-      'roof-segment',
-      'stair',
-      'stair-segment',
-      'window',
-      'door',
-      'zone',
-    ] as const
+    const kinds = getSelectableKinds()
 
-    // Registry-driven kinds get the same subscriptions as the hardcoded list,
-    // so future built-in nodes don't need to edit allTypes per migration.
-    const registryKinds = getSelectableKinds().filter(
-      (k) => !(allTypes as readonly string[]).includes(k),
-    )
-    const subscribedKinds = [...(allTypes as readonly string[]), ...registryKinds]
-
-    for (const type of subscribedKinds) {
-      emitter.on(`${type}:enter` as any, onEnter as any)
-      // Re-evaluate on move so the hover preview tracks the cursor across a
-      // kind's sub-parts (door/window panel↔frame↔glass↔hardware, wall
-      // interior↔exterior) — not just on the initial enter. onEnter is
-      // idempotent (no-ops when the resolved part is unchanged).
-      emitter.on(`${type}:move` as any, onEnter as any)
-      emitter.on(`${type}:leave` as any, onLeave as any)
-      emitter.on(`${type}:click` as any, onClick as any)
-    }
+    // Re-evaluate on move so the hover preview tracks the cursor across a
+    // kind's sub-parts (door/window panel↔frame↔glass↔hardware, wall
+    // interior↔exterior) — not just on the initial enter. onEnter is
+    // idempotent (no-ops when the resolved part is unchanged).
+    const unsubscribeNodes = onNodeEvents(kinds, {
+      enter: onEnter,
+      move: onEnter,
+      leave: onLeave,
+      click: onClick,
+    })
 
     // Cycling the application scope (Shift) fires no pointer event, so replay
     // the last hover to re-resolve the spread and re-apply the preview at once.
@@ -1329,12 +1201,7 @@ export const SelectionManager = () => {
       unsubscribePaintIsolation()
       releasePickHold()
       releaseIsolationEscape()
-      for (const type of subscribedKinds) {
-        emitter.off(`${type}:enter` as any, onEnter as any)
-        emitter.off(`${type}:move` as any, onEnter as any)
-        emitter.off(`${type}:leave` as any, onLeave as any)
-        emitter.off(`${type}:click` as any, onClick as any)
-      }
+      unsubscribeNodes()
       clearActivePreview()
       useViewer.setState({ hoveredId: null })
       usePaintOutline.setState({ surfaces: null })
@@ -1383,7 +1250,7 @@ export const SelectionManager = () => {
     if (movingNode || isCurveReshape) return
 
     const onPointerDown = (event: NodeEvent) => {
-      if (isCeilingGridHit(event) || passesThroughForSelection(event)) return
+      if (passesThroughForSelection(event)) return
       if (!selectionEnabled(useInteractionScope.getState().scope)) return
       if (useEditor.getState().phase === 'site') return
       const pointer = pointerEventFromNodeEvent(event)
@@ -1449,39 +1316,8 @@ export const SelectionManager = () => {
       })
     }
 
-    const allTypes = [
-      'wall',
-      'fence',
-      'item',
-      'column',
-      'slab',
-      'ceiling',
-      'roof',
-      'roof-segment',
-      'stair',
-      'stair-segment',
-      'window',
-      'door',
-      'zone',
-      'shelf',
-      'spawn',
-      'elevator',
-      'building',
-    ] as const
-    const registryKinds = getSelectableKinds().filter(
-      (kind) => !(allTypes as readonly string[]).includes(kind),
-    )
-    const subscribedKinds = [...(allTypes as readonly string[]), ...registryKinds]
-
-    for (const type of subscribedKinds) {
-      emitter.on(`${type}:pointerdown` as any, onPointerDown as any)
-    }
-
-    return () => {
-      for (const type of subscribedKinds) {
-        emitter.off(`${type}:pointerdown` as any, onPointerDown as any)
-      }
-    }
+    const kinds = [...getSelectableKinds(), 'building']
+    return onNodeEvents(kinds, { pointerdown: onPointerDown })
   }, [isCurveReshape, mode, movingNode, camera, raycaster, glDomElement, registryVersion])
 
   // Move cursor over the selected movable node: the visual cue that clicking it
@@ -1574,7 +1410,7 @@ export const SelectionManager = () => {
     if (movingNode || isCurveReshape) return
 
     const onClick = (event: NodeEvent) => {
-      if (isCeilingGridHit(event) || passesThroughForSelection(event)) return
+      if (passesThroughForSelection(event)) return
       // Skip if box-select just completed (drag ended over a node)
       if (boxSelectHandled) return
 
@@ -1617,9 +1453,8 @@ export const SelectionManager = () => {
       const focusedUnitId = useViewer.getState().focusedUnitId
       if (focusedUnitId) {
         const zone =
-          node.type === 'zone'
-            ? node
-            : zoneAtWorldPoint(event.position[0], event.position[2], event.position[1])
+          (node.type === 'zone' ? node : undefined) ??
+          zoneAtWorldPoint(event.position[0], event.position[2], event.position[1])
         if (zone) {
           event.stopPropagation()
           clickHandledRef.current = true
@@ -1723,9 +1558,7 @@ export const SelectionManager = () => {
         // click reaching here means the user clicked outside the hole.
         const leavingHole = getEditingHole()
         if (leavingHole) {
-          useInteractionScope
-            .getState()
-            .endIf((sc) => sc.kind === 'reshaping' && sc.reshape === 'hole')
+          useInteractionScope.getState().endIf((sc) => !!editingHoleInfo(sc))
           // The click that leaves the hole does not also pick up what the hole is in.
           if (leavingHole.nodeId === nodeToSelect.id) return
         }
@@ -1775,22 +1608,16 @@ export const SelectionManager = () => {
         endSelectionMark(selectionMark)
         emitCanvasNodeSelection(nodeToSelect)
 
-        let nextMaterialTargetHandled = false
-
-        // Registry-driven paint-target resolve on click. Kinds with
-        // `capabilities.paint` route through this entry — wall,
-        // chimney, dormer use it today. The legacy stair / roof /
-        // single-surface arms below stay until they migrate too.
-        if (!footprint && nodeToSelect.type === node.type) {
-          const paintCap = nodeRegistry.forNode(node)?.capabilities?.paint
-          if (paintCap) {
-            const materialIndex = getIntersectionMaterialIndex(
-              getEventObject(event),
-              event.faceIndex,
-            )
-            const role = paintCap.resolveRole({
-              node,
-              materialIndex: materialIndex ?? null,
+        // Which of its surfaces was clicked, as the kind selected reads it.
+        const paint = footprint
+          ? undefined
+          : nodeRegistry.forNode(nodeToSelect)?.capabilities?.paint
+        const own = nodeToSelect.id === node.id || wholeOf(node.id) === nodeToSelect.id
+        const role = own
+          ? paint?.resolveRole({
+              node: nodeToSelect,
+              materialIndex:
+                getIntersectionMaterialIndex(getEventObject(event), event.faceIndex) ?? null,
               normal: event.normal,
               localPosition: event.localPosition as readonly [number, number, number] | undefined,
               hitObjectName: event.nativeEvent.object?.name,
@@ -1798,83 +1625,20 @@ export const SelectionManager = () => {
               instanceId: event.nativeEvent.instanceId,
               ray: event.nativeEvent.ray,
             })
-            if (role) {
-              setSelectedMaterialTargetForNode(nodeToSelect, role as MaterialTargetRole)
-              nextMaterialTargetHandled = true
-            }
-          }
-        }
-
-        if (
-          !nextMaterialTargetHandled &&
-          (node.type === 'stair' || node.type === 'stair-segment') &&
-          nodeToSelect.type === 'stair'
-        ) {
-          setSelectedMaterialTargetForNode(
-            nodeToSelect,
-            resolveStairMaterialTarget(event as StairEvent | StairSegmentEvent),
+          : null
+        useEditor
+          .getState()
+          .setSelectedMaterialTarget(
+            role
+              ? { nodeId: nodeToSelect.id as AnyNodeId, role: role as MaterialTargetRole }
+              : null,
           )
-          nextMaterialTargetHandled = true
-        }
-
-        if (
-          !nextMaterialTargetHandled &&
-          (node.type === 'roof' || node.type === 'roof-segment') &&
-          nodeToSelect.type === 'roof'
-        ) {
-          setSelectedMaterialTargetForNode(
-            nodeToSelect,
-            resolveRoofMaterialTarget(event as RoofEvent | RoofSegmentEvent),
-          )
-          nextMaterialTargetHandled = true
-        }
-
-        if (
-          !nextMaterialTargetHandled &&
-          (node.type === 'fence' ||
-            isNativeSlab(node) ||
-            node.type === 'ceiling' ||
-            node.type === 'shelf') &&
-          nodeToSelect.type === node.type
-        ) {
-          setSelectedMaterialTargetForNode(nodeToSelect, 'surface')
-          nextMaterialTargetHandled = true
-        }
-
-        if (!nextMaterialTargetHandled && useEditor.getState().selectedMaterialTarget) {
-          useEditor.getState().setSelectedMaterialTarget(null)
-        }
       }
     }
 
-    const allTypes = [
-      'wall',
-      'fence',
-      'item',
-      'column',
-      'building',
-      'elevator',
-      'zone',
-      'slab',
-      'ceiling',
-      'roof',
-      'roof-segment',
-      'stair',
-      'stair-segment',
-      'spawn',
-      'window',
-      'door',
-    ]
-    // Registry-driven kinds get the same subscriptions as the hardcoded list,
-    // so future built-in nodes don't need to edit allTypes per migration.
-    const registryKinds = getSelectableKinds().filter(
-      (k) => !(allTypes as readonly string[]).includes(k),
-    )
-    const subscribedKinds = [...(allTypes as readonly string[]), ...registryKinds]
+    const kinds = [...getSelectableKinds(), 'building']
 
-    subscribedKinds.forEach((type) => {
-      emitter.on(`${type}:click` as any, onClick as any)
-    })
+    const unsubscribeNodes = onNodeEvents(kinds, { click: onClick })
 
     const onGridClick = (event: GridEvent) => {
       if (clickHandledRef.current) return
@@ -1909,9 +1673,7 @@ export const SelectionManager = () => {
     emitter.on('grid:click', onGridClick)
 
     return () => {
-      subscribedKinds.forEach((type) => {
-        emitter.off(`${type}:click` as any, onClick as any)
-      })
+      unsubscribeNodes()
       emitter.off('grid:click', onGridClick)
     }
   }, [isCurveReshape, mode, movingNode, registryVersion])
@@ -1924,7 +1686,7 @@ export const SelectionManager = () => {
     if (movingNode || isCurveReshape) return
 
     const onEnter = (event: NodeEvent) => {
-      if (isCeilingGridHit(event) || passesThroughForSelection(event)) return
+      if (passesThroughForSelection(event)) return
       if (!selectionEnabled(useInteractionScope.getState().scope)) return
       // A host-driven drag (handle resize/rotate, box-select) sets
       // `inputDragging`. useNodeEvents still emits hover events during it so
@@ -1993,12 +1755,11 @@ export const SelectionManager = () => {
     }
 
     const onLeave = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
       clearSelectHover(event)
     }
 
     const onDoubleClick = (event: NodeEvent) => {
-      if (isCeilingGridHit(event) || passesThroughForSelection(event)) return
+      if (passesThroughForSelection(event)) return
       if (useInteractionScope.getState().scope.kind === 'mesh-editing') return
       const node = resolveCanvasSelectionNode({
         node: resolveSelectModeNodeTarget(event, true),
@@ -2011,9 +1772,8 @@ export const SelectionManager = () => {
       // zone (focus stays); the two clicks before it cancel each other's paint.
       if (useViewer.getState().focusedUnitId) {
         const zone =
-          node.type === 'zone'
-            ? node
-            : zoneAtWorldPoint(event.position[0], event.position[2], event.position[1])
+          (node.type === 'zone' ? node : undefined) ??
+          zoneAtWorldPoint(event.position[0], event.position[2], event.position[1])
         if (zone) {
           event.stopPropagation()
           cancelPendingZonePaint(zone.id)
@@ -2031,7 +1791,7 @@ export const SelectionManager = () => {
 
       // A single click selects the whole roof or stair; the double-click dives
       // into the segment under the cursor.
-      if (node.type === 'roof-segment' || node.type === 'stair-segment') {
+      if (wholeOf(node.id)) {
         event.stopPropagation()
         const selectionMark = beginSelectionMark(node.id, event.nativeEvent?.timeStamp)
         SELECTION_STRATEGIES.building.handleSelect(
@@ -2044,45 +1804,13 @@ export const SelectionManager = () => {
       }
     }
 
-    const allTypes = [
-      'wall',
-      'fence',
-      'item',
-      'column',
-      'building',
-      'elevator',
-      'slab',
-      'ceiling',
-      'roof',
-      'roof-segment',
-      'stair',
-      'stair-segment',
-      'spawn',
-      'window',
-      'door',
-      'zone',
-      'site',
-    ]
-    const registryKinds = getSelectableKinds().filter(
-      (k) => !(allTypes as readonly string[]).includes(k),
-    )
-    const subscribedKinds = [...(allTypes as readonly string[]), ...registryKinds]
-
-    subscribedKinds.forEach((type) => {
-      emitter.on(`${type}:enter` as any, onEnter as any)
-      emitter.on(`${type}:move` as any, onEnter as any)
-      emitter.on(`${type}:leave` as any, onLeave as any)
-      emitter.on(`${type}:double-click` as any, onDoubleClick as any)
+    const kinds = [...getSelectableKinds(), 'building', 'site']
+    return onNodeEvents(kinds, {
+      enter: onEnter,
+      move: onEnter,
+      leave: onLeave,
+      'double-click': onDoubleClick,
     })
-
-    return () => {
-      subscribedKinds.forEach((type) => {
-        emitter.off(`${type}:enter` as any, onEnter as any)
-        emitter.off(`${type}:move` as any, onEnter as any)
-        emitter.off(`${type}:leave` as any, onLeave as any)
-        emitter.off(`${type}:double-click` as any, onDoubleClick as any)
-      })
-    }
   }, [isCurveReshape, mode, movingNode, registryVersion])
 
   // Delete mode: click-to-delete (sledgehammer tool)
@@ -2092,7 +1820,6 @@ export const SelectionManager = () => {
     if (mode !== 'delete') return
 
     const onClick = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
       const node = event.node
       if (!isNodeInCurrentLevel(node)) return
 
@@ -2113,7 +1840,6 @@ export const SelectionManager = () => {
     }
 
     const onEnter = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
       const node = event.node
       if (!isNodeInCurrentLevel(node)) return
       if (node.type === 'building' || node.type === 'site') return
@@ -2122,48 +1848,21 @@ export const SelectionManager = () => {
     }
 
     const onLeave = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
       const nodeId = event?.node?.id
       if (nodeId && useViewer.getState().hoveredId === nodeId) {
         useViewer.setState({ hoveredId: null })
       }
     }
 
-    const allTypes = [
-      'wall',
-      'fence',
-      'item',
-      'column',
-      'elevator',
-      'slab',
-      'ceiling',
-      'roof',
-      'roof-segment',
-      'stair',
-      'stair-segment',
-      'spawn',
-      'window',
-      'door',
-      'zone',
-    ] as const
-
-    const registryKinds = getSelectableKinds().filter(
-      (k) => !(allTypes as readonly string[]).includes(k),
-    )
-    const subscribedKinds = [...(allTypes as readonly string[]), ...registryKinds]
-
-    for (const type of subscribedKinds) {
-      emitter.on(`${type}:click` as any, onClick as any)
-      emitter.on(`${type}:enter` as any, onEnter as any)
-      emitter.on(`${type}:leave` as any, onLeave as any)
-    }
+    const kinds = getSelectableKinds()
+    const unsubscribeNodes = onNodeEvents(kinds, {
+      click: onClick,
+      enter: onEnter,
+      leave: onLeave,
+    })
 
     return () => {
-      for (const type of subscribedKinds) {
-        emitter.off(`${type}:click` as any, onClick as any)
-        emitter.off(`${type}:enter` as any, onEnter as any)
-        emitter.off(`${type}:leave` as any, onLeave as any)
-      }
+      unsubscribeNodes()
       useViewer.setState({ hoveredId: null })
     }
   }, [mode, registryVersion])
@@ -2235,16 +1934,7 @@ const SelectionStateSync = () => {
     }
 
     const selectedNode = useScene.document.retainedView().nodes[singleSelectedId as AnyNodeId]
-    if (
-      !selectedNode ||
-      (!nodeRegistry.forNode(selectedNode)?.capabilities?.paint &&
-        !isNativeWall(selectedNode) &&
-        selectedNode.type !== 'fence' &&
-        !isNativeSlab(selectedNode) &&
-        selectedNode.type !== 'ceiling' &&
-        selectedNode.type !== 'stair' &&
-        selectedNode.type !== 'roof')
-    ) {
+    if (!selectedNode || !nodeRegistry.forNode(selectedNode)?.capabilities?.paint) {
       setSelectedMaterialTarget(null)
       return
     }
@@ -2512,13 +2202,12 @@ const EditorOutlinerSync = () => {
       } else {
         const hoveredNode = nodes[hoveredId as AnyNodeId]
         if (hoveredNode && isSelectionHighlightEnabled(hoveredNode)) {
-          const obj =
-            hoveredNode.type === 'roof-segment'
-              ? (getHoveredRoofSegmentOutlineProxy(hoveredId) ?? sceneRegistry.nodes.get(hoveredId))
-              : sceneRegistry.nodes.get(hoveredId)
           const compiled = engine?.compiler.outline(hoveredSubId ?? hoveredId) ?? []
           if (compiled.length) outliner.hoveredObjects.push(...compiled)
-          else if (obj?.parent) outliner.hoveredObjects.push(obj)
+          else {
+            const obj = hoverOutlineProxies.get(hoveredId) ?? sceneRegistry.nodes.get(hoveredId)
+            if (obj?.parent) outliner.hoveredObjects.push(obj)
+          }
         }
       }
     }

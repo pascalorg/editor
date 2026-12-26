@@ -6,25 +6,26 @@ import {
   getPerpendicularWallMoveAxis,
   type HandleEditPlan,
   isCurvedWall,
-  isNativeWall,
   isSplineFence,
   type PointHandle,
-  resolveFenceSupportSlabPatch,
   sameWallPoint,
-  type WallNode,
 } from '@pascal-app/core'
 import {
   carriedEdit,
+  clearSurfacePlanSnapFeedback,
   getSegmentGridStep,
   isFreshPlacementMetadata,
   isGridSnapActive,
   isMagneticSnapActive,
   isUnplaced,
+  lineFollowing,
+  linePointSnapper,
+  linesMeeting,
   middleOf,
+  sameCorner,
   snapPointToGrid,
 } from '@pascal-app/editor'
-import { handleEdit } from '../shared/handle-edit'
-import { snapFenceDraftPoint } from './drafting'
+import { handleEdit, type NodeUpdates, nowhere } from '../shared/handle-edit'
 
 type Point = [number, number]
 type Nodes = Readonly<Record<string, AnyNode>>
@@ -32,37 +33,19 @@ type Level = {
   nodes: Nodes
   fence: FenceNode
   inHand: boolean
-  walls: WallNode[]
-  fences: FenceNode[]
   /** The fences that end where it ends. */
   joined: FenceNode[]
+  /** What the move takes along: no end lands on it. */
+  moving: ReadonlySet<string>
 }
 
 function readLevel(id: AnyNodeId, nodes: Nodes): Level | null {
   const fence = nodes[id] as FenceNode | undefined
   if (fence?.type !== 'fence') return null
-  const parent = nodes[fence.parentId!] as { children?: string[] } | undefined
-  const siblings = (parent?.children ?? []).map((child) => nodes[child])
-  const fences = siblings.filter(
-    (node): node is FenceNode => node?.type === 'fence' && node.id !== id,
-  )
   const inHand = isFreshPlacementMetadata(fence.metadata) && isUnplaced(id)
-  const meets = (end: Point) => sameWallPoint(end, fence.start) || sameWallPoint(end, fence.end)
-  return {
-    nodes,
-    fence,
-    inHand,
-    walls: siblings.filter((node): node is WallNode => isNativeWall(node)),
-    fences,
-    joined: inHand ? [] : fences.filter(({ start, end }) => meets(start) || meets(end)),
-  }
+  const joined = inHand ? [] : linesMeeting(fence, [fence.start, fence.end], nodes)
+  return { nodes, fence, inHand, joined, moving: new Set([id, ...joined.map(({ id }) => id)]) }
 }
-
-/** The deck or slab a fence stands on is stored on it, so it goes with where it stands. */
-const standing = (fence: FenceNode, line: Partial<FenceNode>, nodes: Nodes) => ({
-  ...line,
-  ...resolveFenceSupportSlabPatch({ ...fence, ...line }, nodes as Record<string, AnyNode>),
-})
 
 /**
  * The grip a whole fence moves by, in both views and from Move. A straight one slides square to
@@ -77,6 +60,7 @@ export function fenceMoveHandle(own: FenceNode): PointHandle<FenceNode> {
     if (level?.nodes !== nodes) level = readLevel(id, nodes)
     return level
   }
+  const snap = linePointSnapper(own, () => level!.moving)
   let planned: { level: Level; key: string; edit: HandleEditPlan } | null = null
   return {
     kind: 'point',
@@ -106,29 +90,20 @@ export function fenceMoveHandle(own: FenceNode): PointHandle<FenceNode> {
           let nearest = Number.POSITIVE_INFINITY
           for (const point of [start, end]) {
             const at: Point = [point[0] + free[0], point[1] + free[1]]
-            const caught = snapFenceDraftPoint({
-              point: at,
-              walls: level.walls,
-              fences: level.fences,
-              ignoreFenceIds: level.joined.map(({ id }) => id),
-              step: 0,
-            })
+            const caught = snap(at, false, { align: false }).point
             const away = Math.hypot(caught[0] - at[0], caught[1] - at[1])
             if (away < 1e-6 || away >= nearest) continue
             nearest = away
             by = along([caught[0] - point[0], caught[1] - point[1]])
           }
+          clearSurfacePlanSnapFeedback()
         }
       }
       const carried = (point: readonly [number, number]): Point => [
         point[0] + by[0],
         point[1] + by[1],
       ]
-      return standing(
-        initial,
-        { start: carried(start), end: carried(end), path: path?.map(carried) },
-        level.nodes,
-      )
+      return { start: carried(start), end: carried(end), path: path?.map(carried) }
     },
     plan: (_initial, patch, scene, modifiers) => {
       const level = read(scene.nodes())
@@ -139,30 +114,17 @@ export function fenceMoveHandle(own: FenceNode): PointHandle<FenceNode> {
       const key = `${start},${end},${alone}`
       if (planned?.level === level && planned.key === key) return planned.edit
       const follow = (point: Point) =>
-        sameWallPoint(point, fence.start) ? start : sameWallPoint(point, fence.end) ? end : point
+        sameCorner(point, fence.start) ? start : sameCorner(point, fence.end) ? end : point
       const joined = alone ? [] : level.joined
       const still = sameWallPoint(start, fence.start) && sameWallPoint(end, fence.end)
-      const { update, refusal } = carriedEdit(
-        still
-          ? []
-          : [
-              { id, data: patch },
-              ...joined.map((other) => {
-                const line = { start: follow(other.start), end: follow(other.end) }
-                const { path } = other
-                return {
-                  id: other.id as AnyNodeId,
-                  data: standing(
-                    other,
-                    path ? { ...line, path: [line.start, ...path.slice(1, -1), line.end] } : line,
-                    nodes,
-                  ),
-                }
-              }),
-            ],
-        nodes,
-      )
-      const edit = handleEdit(update, [], refusal)
+      const followers = still
+        ? []
+        : joined.map((other) => [other, lineFollowing(other, follow)] as const)
+      const moved: NodeUpdates = still ? [] : [{ id, data: patch }]
+      for (const [other, data] of followers)
+        if (data) moved.push({ id: other.id as AnyNodeId, data })
+      const { update, refusal } = carriedEdit(moved, nodes)
+      const edit = followers.every(([, data]) => data) ? handleEdit(update, [], refusal) : nowhere
       planned = { level, key, edit }
       return edit
     },

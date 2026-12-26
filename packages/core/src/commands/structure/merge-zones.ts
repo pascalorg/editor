@@ -1,8 +1,8 @@
 import { extractRooms } from '../../lib/room-graph'
 import {
-  boundaries,
   conflict,
   requireZone,
+  roomBoundaries,
   roomFace,
   type StructureNodes,
   type StructurePlan,
@@ -19,8 +19,10 @@ export function mergeZones(
       input.zoneIds,
       'Select two different rooms on the same level.',
     )
-  const left = roomFace(nodes, a!)?.spans ?? []
-  const right = roomFace(nodes, b!)?.spans ?? []
+  const before = roomBoundaries(nodes, a!.parentId!)
+  const faces = extractRooms(before)
+  const left = roomFace(nodes, a!, faces)?.spans ?? []
+  const right = roomFace(nodes, b!, faces)?.spans ?? []
   const common = left.filter((s) =>
     right.some(
       (r) =>
@@ -29,7 +31,7 @@ export function mergeZones(
         Math.min(r.t1, s.t1) - Math.max(r.t0, s.t0) > 1e-6,
     ),
   )
-  const separators = new Set(common.filter((s) => s.kind === 'separator').map((s) => s.boundaryId))
+  const separators = new Set(common.filter((s) => s.mode === 'line').map((s) => s.boundaryId))
   if (!separators.size)
     return conflict(
       'wall-boundary',
@@ -38,9 +40,8 @@ export function mergeZones(
         ? 'These rooms are separated by walls. Merge never removes walls.'
         : 'These rooms do not share a separator.',
     )
-  const before = boundaries(nodes, a!.parentId!)
   const after = before.filter((n) => !separators.has(n.id))
-  if (extractRooms(after).length !== extractRooms(before).length - 1)
+  if (extractRooms(after).length !== faces.length - 1)
     return conflict(
       'shared-separator',
       [...separators],

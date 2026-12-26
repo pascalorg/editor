@@ -3,10 +3,10 @@ import { withHostedCutterHoles } from '../lib/object-cuts'
 import { area, difference, intersection, type Ring } from '../lib/polygon-boolean'
 import { getRenderableSlabPolygon, slabPolygonContextForLevel } from '../lib/slab-polygon'
 import type { AnyNode, ItemNode } from '../schema'
-import { hasNativeTrait } from '../schema/element-base-kinds'
+import { isNativeSlab } from '../schema/element-base-kinds'
+import { scriptItemBoundsInLevel } from '../services/layout-clearance'
 import { resolveCeilingHeight } from '../services/level-height'
 import { CEILING_DRAW_OFFSET, getLevelElevations } from '../services/storey'
-import { scriptItemBoundsInLevel } from './layout-clearance'
 import { queryNodes } from './scene-queries'
 
 type BoundsEvidence = {
@@ -93,7 +93,7 @@ export function ceilingObjectObservations(
       })
     const footprint = projectedHull(resolved.corners)
     for (const original of queryNodes(nodes, { type: 'slab' }).filter((node) =>
-      hasNativeTrait(node, 'polygon'),
+      isNativeSlab(node),
     )) {
       if (original.recessed || !original.parentId) continue
       const slabLevel = elevations.get(original.parentId)

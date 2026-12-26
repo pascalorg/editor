@@ -2,7 +2,9 @@ import {
   type AnyNodeId,
   getRoofSegmentWallFaces,
   getScaledDimensions,
+  hasNativeTrait,
   type ItemNode,
+  isNativeRoofSegment,
   type RoofNode,
   type RoofSegmentNode,
   type RoofSegmentWallFace,
@@ -68,7 +70,7 @@ export function resolveRoofWallHit(
 
   for (const childId of roof.children ?? []) {
     const segment = state.nodes[childId as AnyNodeId] as RoofSegmentNode | undefined
-    if (segment?.type !== 'roof-segment') continue
+    if (!isNativeRoofSegment(segment)) continue
     const segObj = sceneRegistry.nodes.get(segment.id)
     if (!segObj) continue
     segObj.updateWorldMatrix(true, false)
@@ -112,6 +114,8 @@ export function resolveRoofWallHit(
  * FACE-LOCAL coords + an explicit `roofFace`, so siblings compare
  * directly: doors/windows are center-anchored in v, wall items
  * bottom-anchored.
+ *
+ * @deprecated The placement gesture refuses an occupied place itself.
  */
 export function hasRoofFaceChildOverlap(
   segment: RoofSegmentNode,
@@ -139,7 +143,7 @@ export function hasRoofFaceChildOverlap(
     let childW: number
     let childBottom: number
     let childTop: number
-    if (child.type === 'door' || child.type === 'window') {
+    if (hasNativeTrait(child, 'wallCut')) {
       const opening = child as { width: number; height: number }
       childW = opening.width
       childBottom = position[1] - opening.height / 2

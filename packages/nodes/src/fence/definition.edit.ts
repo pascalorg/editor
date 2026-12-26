@@ -1,30 +1,33 @@
 import {
   type AnyNodeId,
   type FenceNode as FenceNodeType,
+  getFenceCenterlineFrameAt,
   getFenceControlHandle,
   getFenceSpanMode,
   type CanonicalHandleDescriptor as HandleDescriptor,
   isSplineFence,
   type SceneApi,
+  TUNING,
 } from '@pascal-app/core'
 import {
+  carriedEdit,
   clearStructuralElevationGuide,
+  getSegmentGridStep,
+  lineFollowing,
+  linesMeeting,
   PANEL_MODEL_EXTENSION,
+  type PathPointHandlesOptions,
+  pathPointHandles,
   publishStructuralElevationGuide,
-  REGISTERED_DRAFT_SNAP_EXTENSION,
   resolveStructuralElevationSnap,
+  sameCorner,
+  snapScalarToGrid,
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
+import { handleEdit, type NodeUpdates, nowhere } from '../shared/handle-edit'
+import { bendHandle, type LineBody, thicknessHandles } from '../shared/line-handles'
 import { carryFenceFeatures } from './carry'
 import { fenceBaseElevation } from './definition.render'
-import { snapFenceDraftPoint } from './drafting'
-import {
-  fenceControlPointAffordance,
-  fenceCurveAffordance,
-  fenceMoveEndpointAffordance,
-  fenceTangentAffordance,
-  fenceThicknessAffordance,
-} from './floorplan-affordances'
 import { fenceMoveHandle } from './move'
 import { fencePaint } from './paint'
 import { fencePanelModel } from './panel-model'
@@ -42,6 +45,10 @@ const SIDE_HANDLE_MIN_HEIGHT = 0.4
 const HEIGHT_HANDLE_OFFSET = 0.45
 
 const MIN_FENCE_HEIGHT = 0.3
+
+const MIN_FENCE_THICKNESS = 0.03
+
+const TANGENT_HANDLE_ARM_SCALE = 3
 
 function fenceMidpointFrame(n: FenceNodeType): {
   midX: number
@@ -69,14 +76,13 @@ function fenceElevationGuideSource(n: FenceNodeType) {
   }
 }
 
-// Side-move arrows: click to hand the fence to its move tool. Same shape
-// as wall — front + back faces, positioned past the fence thickness near
-// the top so they don't compete with endpoint pickers in the floating
-// menu (which is where fence endpoint move lives today).
+// Side-move arrows in 3D: click hands the fence to its move tool. On the plan,
+// `buildFenceFloorplan` draws the perpendicular `move-arrow` chevrons directly.
 function fenceSideMoveHandle(side: 'front' | 'back'): HandleDescriptor<FenceNodeType> {
   const sign = side === 'front' ? 1 : -1
   return {
     kind: 'action',
+    planProjection: 'omit',
     onActivate: (node, _scene, editor) => editor.engageMove(node),
     placement: {
       position: (n, sceneApi) => {
@@ -96,25 +102,16 @@ function fenceSideMoveHandle(side: 'front' | 'back'): HandleDescriptor<FenceNode
         return Math.atan2(-sign * normalZ, sign * normalX)
       },
     },
-    // It slides square to itself: a one-direction chevron, not the four-way cross.
     cursor: 'ew-resize',
   }
 }
 
-// Height arrow — anchored at the floor (Y=0), grows upward. Sits over
-// the fence midpoint at the top edge with enough clearance to clear the
-// side-move arrows that hug the rail. `rotationY` orients the chevron's
-// broad face along the fence's perpendicular (same direction the front
-// side-move arrow points), so the chevron reads frontally when viewing
-// the fence from either side rather than going edge-on.
 function fenceHeightHandle(): HandleDescriptor<FenceNodeType> {
   return {
     kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_FENCE_HEIGHT,
-    // Drives the floating dimension pill (H · L · T) and suppresses the
-    // arrow's own inline chip, matching the wall height handle.
     measureLabel: 'height',
     currentValue: (n) => n.height ?? 1.8,
     apply: (_n, newHeight) => ({ height: newHeight }),
@@ -153,10 +150,6 @@ function fenceElevationHandle(currentBase: number): HandleDescriptor<FenceNodeTy
       ),
     onDragEnd: (n) => clearStructuralElevationGuide(n.id),
     apply: (initial, newBase, sceneApi) => {
-      // The offset is measured from the support WITHOUT the current offset —
-      // including the ground, so dragging a fence's base to an absolute height
-      // on a hillside stores the delta from that hillside and the fence keeps
-      // following it.
       const { midX, midZ } = fenceMidpointFrame(initial)
       const supportBase = fenceBaseElevation({ ...initial, supportOffset: undefined }, sceneApi, [
         midX,
@@ -176,61 +169,78 @@ function fenceElevationHandle(currentBase: number): HandleDescriptor<FenceNodeTy
   }
 }
 
-// A fence's end: a point that the endpoint move takes up.
-function fenceCornerPicker(endpoint: 'start' | 'end'): HandleDescriptor<FenceNodeType> {
-  return {
-    kind: 'action',
-    shape: 'corner-picker',
-    cursor: 'move',
-    onActivate: (node, _scene, editor) => editor.engageEndpointMove(node, endpoint),
-    placement: {
-      position: (n, sceneApi) => {
-        const corner = endpoint === 'start' ? n.start : n.end
-        return [corner[0], fenceBaseElevation(n, sceneApi, corner), corner[1]]
-      },
-    },
-  }
+/** Halfway up: its foot and its top have handles of their own. */
+const body: LineBody<FenceNodeType> = {
+  place: (n, [x, z], scene) => [x, fenceBaseElevation(n, scene, [x, z]), z],
+  middle: (n) => (n.height ?? 1.8) / 2,
 }
 
-const TANGENT_HANDLE_ARM_SCALE = 3
-
-function fenceControlPointPicker(index: number): HandleDescriptor<FenceNodeType> {
-  return {
-    kind: 'action',
-    shape: 'corner-picker',
-    cursor: 'move',
-    onActivate: (node, _scene, editor) => editor.engageControlPointMove(node, index),
-    placement: {
-      position: (n, sceneApi) => {
-        const point = n.path?.[index] ?? n.start
-        return [point[0], fenceBaseElevation(n, sceneApi, point), point[1]]
-      },
-    },
-  }
+const planFence = (n: FenceNodeType, data: Partial<FenceNodeType>, scene: SceneApi) => {
+  const { update, refusal } = carriedEdit([{ id: n.id as AnyNodeId, data }], scene.nodes())
+  return handleEdit(update, [], refusal)
 }
 
-function fenceTangentPicker(index: number, side: 'in' | 'out'): HandleDescriptor<FenceNodeType> {
-  const sign = side === 'out' ? 1 : -1
-  return {
-    kind: 'action',
-    shape: 'corner-picker',
-    role: 'quiet',
-    cursor: 'move',
-    onActivate: (node, _scene, editor) => editor.engageTangentMove(node, index, side),
-    placement: {
-      position: (n, sceneApi) => {
-        const point = n.path?.[index] ?? n.start
-        const baseElevation = fenceBaseElevation(n, sceneApi, point)
-        if (!n.path) return [point[0], baseElevation, point[1]]
-        const handle = getFenceControlHandle(n.path, n.tangents, index)
-        return [
-          point[0] + sign * handle.x * TANGENT_HANDLE_ARM_SCALE,
-          baseElevation,
-          point[1] + sign * handle.y * TANGENT_HANDLE_ARM_SCALE,
-        ]
-      },
-    },
-  }
+/** A fence's points: what ends where one of its ends does comes along, with its gates and passages. */
+const fencePoints: PathPointHandlesOptions<FenceNodeType> = {
+  place: body.place,
+  measureAt: (n, scene) => fenceBaseElevation(n, scene, n.start) + (n.height ?? 1.8) + 0.3,
+  joined: (n, end, nodes) => linesMeeting(n, [n[end]], nodes),
+  plan: (n, patch, scene, { end, detached }) => {
+    const nodes = scene.nodes()
+    const { path } = patch
+    const data = path ? { ...patch, start: path[0]!, end: path.at(-1)! } : patch
+    const to = end && data[end]
+    const joined = to && !detached ? linesMeeting(n, [n[end]], nodes) : []
+    const moved: NodeUpdates = [{ id: n.id as AnyNodeId, data }]
+    for (const other of joined) {
+      const line = lineFollowing(other, (at) => (sameCorner(at, n[end!]) ? to! : at))
+      if (!line) return nowhere
+      moved.push({ id: other.id as AnyNodeId, data: line })
+    }
+    const { update, refusal } = carriedEdit(moved, nodes)
+    return handleEdit(update, [], refusal)
+  },
+}
+
+/** The curve through a point, by the arms on both its sides. */
+function fenceTangentHandles(fence: FenceNodeType): HandleDescriptor<FenceNodeType>[] {
+  return fence.path!.flatMap((_, index) =>
+    ([1, -1] as const).flatMap((side): HandleDescriptor<FenceNodeType>[] => {
+      const span = side > 0 ? index : index - 1
+      if (span < 0 || span > fence.path!.length - 2) return []
+      if (getFenceSpanMode(fence.path!, fence.tangents, fence.spanModes, span) !== 'curve')
+        return []
+      return [
+        {
+          kind: 'point',
+          role: 'quiet',
+          field: `tangents.${index}.${side > 0 ? 'out' : 'in'}`,
+          placement: {
+            position: (n, scene) => {
+              const at = n.path![index]!
+              const arm = getFenceControlHandle(n.path!, n.tangents, index)
+              const reach = side * TANGENT_HANDLE_ARM_SCALE
+              const foot = body.place(n, at, scene)
+              return [foot[0] + arm.x * reach, foot[1], foot[2] + arm.y * reach]
+            },
+          },
+          apply: (n, [x, , z], _scene, modifiers) => {
+            const at = n.path![index]!
+            const step = modifiers?.altKey ? 0 : getSegmentGridStep()
+            const reach = side * TANGENT_HANDLE_ARM_SCALE
+            const arm: [number, number] = [
+              (snapScalarToGrid(x, step) - at[0]) / reach,
+              (snapScalarToGrid(z, step) - at[1]) / reach,
+            ]
+            return {
+              tangents: n.path!.map((_, i) => (i === index ? arm : (n.tangents?.[i] ?? null))),
+            }
+          },
+          plan: planFence,
+        },
+      ]
+    }),
+  )
 }
 
 const fenceHandles = (
@@ -238,45 +248,46 @@ const fenceHandles = (
   sceneApi?: SceneApi,
 ): HandleDescriptor<FenceNodeType>[] => {
   const { midX, midZ } = fenceMidpointFrame(node)
-  const elevationHandle = fenceElevationHandle(fenceBaseElevation(node, sceneApi, [midX, midZ]))
-  if (isSplineFence(node) && node.path) {
-    return [
-      fenceMoveHandle(node),
-      elevationHandle,
-      fenceHeightHandle(),
-      ...node.path.flatMap((_, index) => {
-        const path = node.path!
-        return [
-          fenceControlPointPicker(index),
-          ...(index < path.length - 1 &&
-          getFenceSpanMode(path, node.tangents, node.spanModes, index) === 'curve'
-            ? [fenceTangentPicker(index, 'out')]
-            : []),
-          ...(index > 0 &&
-          getFenceSpanMode(path, node.tangents, node.spanModes, index - 1) === 'curve'
-            ? [fenceTangentPicker(index, 'in')]
-            : []),
-        ]
-      }),
-    ]
-  }
-
   return [
     fenceMoveHandle(node),
-    fenceSideMoveHandle('front'),
-    fenceSideMoveHandle('back'),
-    elevationHandle,
+    fenceElevationHandle(fenceBaseElevation(node, sceneApi, [midX, midZ])),
     fenceHeightHandle(),
-    fenceCornerPicker('start'),
-    fenceCornerPicker('end'),
+    ...thicknessHandles({
+      ...body,
+      frameAt: getFenceCenterlineFrameAt,
+      face: (n) => (n.thickness ?? 0.08) / 2,
+      thickness: (n) => n.thickness ?? 0.08,
+      min: MIN_FENCE_THICKNESS,
+    }),
+    ...(isSplineFence(node)
+      ? [
+          // The arms first: a point lies on top of the arm that reaches it.
+          ...fenceTangentHandles(node),
+          // Its arms and spans are counted by its points: none are added or taken away here.
+          ...pathPointHandles(node, 'path', fencePoints).map(({ list, ...handle }) => handle),
+        ]
+      : [
+          fenceSideMoveHandle('front'),
+          fenceSideMoveHandle('back'),
+          bendHandle(node, { ...body, plan: planFence }),
+          ...pathPointHandles(node, ['start', 'end'], fencePoints),
+        ]),
   ]
 }
 
 export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
   snapProfile: 'structural',
+  pointSnap: {
+    own: {
+      endpoint: TUNING.fence.corner,
+      midpoint: 0,
+      intersection: 0,
+      wall: TUNING.fence.side,
+    },
+    others: { endpoint: TUNING.wall.join, midpoint: 0, intersection: 0, wall: TUNING.wall.join },
+  },
   extensions: {
     [PANEL_MODEL_EXTENSION]: fencePanelModel,
-    [REGISTERED_DRAFT_SNAP_EXTENSION]: snapFenceDraftPoint,
   },
   capabilities: {
     paint: fencePaint,
@@ -284,40 +295,10 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
   parametrics: fenceParametrics,
   carry: carryFenceFeatures,
   handles: fenceHandles,
-  // Stage D: kind-owned placement tool. Two-click flow (start → end)
-  // with live preview, length / angle HUD, snap to walls / fences /
-  // grid. Mounted by ToolManager when `useEditor.tool === 'fence'`
-  // via the registry's getRegistryTool() — falls back to the legacy
-  // tools[phase][tool] map when missing.
   tool: () => import('./tool'),
   floorplanDependencies: (node) => (node.children ?? []) as AnyNodeId[],
   // Its gates and openings are drawn along it.
   floorplanAffectedIds: ({ node }) => (node as FenceNodeType).children as AnyNodeId[],
-  // 2D drag affordances — sister to `actions/move-endpoint.ts`. The 3D
-  // DragAction drives R3F grid events through `createDragSession`; these
-  // drive SVG pointer events through the floor-plan registry
-  // dispatcher's snapshot + single-undo dance. `move-endpoint` keeps the
-  // legacy fence endpoint semantics; `curve` mirrors the wall sagitta
-  // drag (publishes `curveOffset` overrides per tick, commits on
-  // pointer-up).
-  floorplanAffordances: {
-    'move-endpoint': fenceMoveEndpointAffordance,
-    'move-control-point': fenceControlPointAffordance,
-    'move-tangent': fenceTangentAffordance,
-    curve: fenceCurveAffordance,
-    thickness: fenceThicknessAffordance,
-  },
-  // Stage D — the fence drag-affordances live in this folder.
-  // curve / move-endpoint are 1:1 ports of the legacy tools
-  // (same snap pipeline, same history dance, same cursor render),
-  // relocated under `@pascal-app/nodes` and dispatched via
-  // `def.affordanceTools`. Placement lives in `def.tool` (see below).
-  affordanceTools: {
-    curve: () => import('./curve-tool'),
-    'move-endpoint': () => import('./move-endpoint-tool'),
-    'move-control-point': () => import('./move-control-point-tool'),
-    'move-tangent': () => import('./move-tangent-tool'),
-  },
   toolHints: [
     { key: 'Left click', label: 'Set fence start / end' },
     { key: 'Esc', label: 'Cancel' },

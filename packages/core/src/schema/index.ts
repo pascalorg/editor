@@ -2,6 +2,7 @@ export type {
   AutoDownspoutPlacement,
   AutomaticDownspoutInput,
 } from '../systems/roof/automatic-downspout'
+export { ProfileSet, profileRings, profileSize } from './profile'
 // Base
 
 export { ProceduralItemNode } from '../procedural-items/node'
@@ -441,6 +442,7 @@ export {
   getRoofSegmentEndReach,
   getRoofSegmentSurfaceY,
   getRoofSegmentVisibleTopBounds,
+  getRoofSegmentVolume,
   getRoofWallBandMaterial,
   getSegmentFasciaMaterial,
   getSegmentSlopeFrame,
@@ -595,6 +597,7 @@ export {
   WallFaceRegion,
   WallFaceScript,
   WallNode,
+  WallTopProfilePoint,
   WallTreatmentSide,
   WallTrimProfile,
   wallDraftFields,

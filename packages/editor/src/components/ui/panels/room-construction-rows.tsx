@@ -1,5 +1,5 @@
 'use client'
-import { isNativeSlab } from '@pascal-app/core'
+import { isNativeSlab, nodeAt } from '@pascal-app/core'
 
 import {
   type AnyNode,
@@ -15,6 +15,7 @@ import {
   type PorchFramingSettings,
   porchFramingSettings,
   roomDrawnFloor,
+  roomFollowsSurface,
   setZoneIntent,
   type PascalI18n,
   useLocale,
@@ -215,6 +216,10 @@ export function PartField({ label, children }: { label: string; children: ReactN
   )
 }
 
+/** Why a room has no ceiling of its own to switch on. */
+export const followsRoofText = (i18n: PascalI18n) =>
+  i18n._({ id: 'editor.panels.roomConstructionRows.followsRoof', message: 'Follows the roof' })
+
 /**
  * The room floor's height above the floor it stands on (its footprint's floor;
  * for a mezzanine, the room below): typing 0.15 on a raised house lifts the
@@ -223,8 +228,11 @@ export function PartField({ label, children }: { label: string; children: ReactN
 export function FloorHeightField({
   zoneId,
   bounds,
+  label,
 }: {
   zoneId: string
+  /** What the height is of, where it is not the floor's of a plain room. */
+  label?: string
   /** Allowed heights, in the same relative terms. */
   bounds?: { min: number; max: number } | null
 }) {
@@ -239,7 +247,7 @@ export function FloorHeightField({
     <div className="flex flex-col gap-1">
       <SliderControl
         className="h-8 text-xs"
-        label={i18n._({ id: 'editor.panels.roomConstructionRows.height', message: 'Height' })}
+        label={label ?? i18n._({ id: 'editor.panels.roomConstructionRows.height', message: 'Height' })}
         max={bounds?.max}
         min={bounds?.min ?? -3}
         onChange={setDraft}
@@ -377,21 +385,8 @@ export function BuiltOnField({ zoneId }: { zoneId: string }) {
   )
 }
 
-/**
- * How tall the room is inside: floor to its ceiling, or to its walls' tops
- * without one. Null when neither exists.
- */
-export function roomInsideHeight(
-  room: RoomSelectionRecord,
-  nodes: Record<string, import('@pascal-app/core').AnyNode>,
-): { floor: number; ceiling: number | null; height: number | null } {
-  const { floorY, wallTops, ceiling } = resolveRoomAssemblyHeights(room, nodes)
-  const top = ceiling?.y ?? (wallTops.size ? Math.max(...wallTops.values()) : null)
-  return {
-    floor: floorY,
-    ceiling: ceiling ? ceiling.y - floorY : null,
-    height: top === null ? null : top - floorY,
-  }
+export function roomInsideHeight(room: RoomSelectionRecord, nodes: Record<string, AnyNode>) {
+  return resolveRoomAssemblyHeights(room, nodes)?.meanClearHeight ?? null
 }
 
 /**
@@ -518,8 +513,8 @@ const ROOM_TYPE_HINTS: Record<'room' | OutdoorRoomType, MessageDescriptor> = {
 export function RoomTypeChoice({ zoneId }: { zoneId: string }) {
   const i18n = usePascalI18n()
   const value = useScene((scene) => {
-    const zone = scene.nodes[zoneId as AnyNodeId]
-    return zone?.type === 'zone' ? (zone.roomType ?? 'room') : null
+    const zone = nodeAt(scene.nodes, zoneId, 'zone')
+    return zone ? (zone.roomType ?? 'room') : null
   })
   if (!value) return null
   return (
@@ -569,8 +564,8 @@ export function PorchFramingFields({ zoneId }: { zoneId: string }) {
   const i18n = usePascalI18n()
   const porch = useScene(
     useShallow((scene) => {
-      const zone = scene.nodes[zoneId as AnyNodeId]
-      if (zone?.type !== 'zone') return null
+      const zone = nodeAt(scene.nodes, zoneId, 'zone')
+      if (!zone) return null
       const optional = zone.roomType === 'deck' || zone.roomType === 'patio'
       if (!(optional || (zone.roomType === 'porch' && zone.hasCeiling !== false))) return null
       const { posts, beams } = roomPorchFramingCounts(scene.nodes, zone)
@@ -992,9 +987,13 @@ export function RoomConstructionRows({ room }: { room: RoomSelectionRecord }) {
         })
   const locked = roomOutsideFacesLocked(nodes, wallIds)
 
-  const ceilingHeight = state.ceiling.ceilingId ? roomInsideHeight(room, nodes).ceiling : null
-  const ceilingMeta =
-    state.ceiling.state === 'partial'
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  const followsRoof =
+    state.ceiling.state === 'absent' && !!zone && roomFollowsSurface(zone, nodes)
+  const ceilingHeight = state.ceiling.ceilingId ? roomInsideHeight(room, nodes) : null
+  const ceilingMeta = followsRoof
+    ? followsRoofText(i18n)
+    : state.ceiling.state === 'partial'
       ? i18n._({ id: 'editor.panels.roomConstructionRows.handDrawnCeiling', message: 'Hand-drawn ceiling' })
       : ceilingHeight !== null
         ? i18n._({
@@ -1106,52 +1105,49 @@ export function RoomConstructionRows({ room }: { room: RoomSelectionRecord }) {
           )}
         </ConstructionPart>
         <ConstructionPart
-          control={partSwitch('ceiling')}
+          control={followsRoof ? undefined : partSwitch('ceiling')}
           expanded={expanded === 'ceiling'}
           icon="/icons/ceiling.webp"
           label={i18n._({ id: 'editor.panels.roomConstructionRows.ceiling', message: 'Ceiling' })}
           meta={ceilingMeta}
-          on={state.ceiling.state !== 'absent'}
+          on={followsRoof || state.ceiling.state !== 'absent'}
           onToggleExpanded={toggle('ceiling')}
           part="ceiling"
         >
-          {ceilingHeight !== null && (
-            <PartField label={i18n._({ id: 'editor.panels.roomConstructionRows.height', message: 'Height' })}>
-              <span className="font-mono text-foreground tabular-nums">
-                {length(ceilingHeight)}
-              </span>
-            </PartField>
-          )}
-          {state.ceiling.ceilingId && (
-            <PartField label={i18n._({ id: 'editor.panels.roomConstructionRows.shape', message: 'Shape' })}>
-              <button className={pill} onClick={() => selectRoomCeiling(zoneId)} type="button">
-                {i18n._({ id: 'editor.panels.roomConstructionRows.editShape', message: 'Edit shape' })}
-              </button>
-            </PartField>
-          )}
-          {state.ceiling.ceilingId && <RoomOpeningsField surface="ceiling" zoneId={zoneId} />}
-          {(state.ceiling.actions.useExisting || state.ceiling.actions.replace) && (
-            <div className="flex items-center gap-2" data-construction-manual-ceiling>
-              <span className="flex-1">{i18n._({ id: 'editor.panels.roomConstructionRows.handDrawnCeiling', message: 'Hand-drawn ceiling' })}</span>
-              {state.ceiling.actions.useExisting && (
-                <button
-                  className={pill}
-                  onClick={() => report(adoptExistingCeiling(zoneId))}
-                  type="button"
-                >
-                  {i18n._({ id: 'editor.panels.roomConstructionRows.useExisting', message: 'Use existing' })}
-                </button>
+          {followsRoof ? undefined : (
+            <>
+              {state.ceiling.ceilingId && (
+                <PartField label={i18n._({ id: 'editor.panels.roomConstructionRows.shape', message: 'Shape' })}>
+                  <button className={pill} onClick={() => selectRoomCeiling(zoneId)} type="button">
+                    {i18n._({ id: 'editor.panels.roomConstructionRows.editShape', message: 'Edit shape' })}
+                  </button>
+                </PartField>
               )}
-              {state.ceiling.actions.replace && (
-                <button
-                  className={pill}
-                  onClick={() => report(replaceRoomCeiling(zoneId))}
-                  type="button"
-                >
-                  {i18n._({ id: 'editor.panels.roomConstructionRows.replace', message: 'Replace' })}
-                </button>
+              {state.ceiling.ceilingId && <RoomOpeningsField surface="ceiling" zoneId={zoneId} />}
+              {(state.ceiling.actions.useExisting || state.ceiling.actions.replace) && (
+                <div className="flex items-center gap-2" data-construction-manual-ceiling>
+                  <span className="flex-1">{i18n._({ id: 'editor.panels.roomConstructionRows.handDrawnCeiling', message: 'Hand-drawn ceiling' })}</span>
+                  {state.ceiling.actions.useExisting && (
+                    <button
+                      className={pill}
+                      onClick={() => report(adoptExistingCeiling(zoneId))}
+                      type="button"
+                    >
+                      {i18n._({ id: 'editor.panels.roomConstructionRows.useExisting', message: 'Use existing' })}
+                    </button>
+                  )}
+                  {state.ceiling.actions.replace && (
+                    <button
+                      className={pill}
+                      onClick={() => report(replaceRoomCeiling(zoneId))}
+                      type="button"
+                    >
+                      {i18n._({ id: 'editor.panels.roomConstructionRows.replace', message: 'Replace' })}
+                    </button>
+                  )}
+                </div>
               )}
-            </div>
+            </>
           )}
         </ConstructionPart>
       </div>

@@ -14,6 +14,7 @@ import {
 import { frame, transformPoint } from '@pascal-app/core/procedural-items'
 import { useViewer } from '@pascal-app/viewer'
 import { authoredPlacementPoint, presentedPlacementPoint } from './placement-presentation'
+import { type PlacePointer, pointerIn } from './placement-scene'
 
 /** Ground samples and authored drawing points use the parent's local frame. */
 export function familyGroundPoint(
@@ -41,6 +42,43 @@ export function worldRayOf(event: GridEvent | NodeEvent, nodes: Readonly<Record<
   }
 }
 
+/** The pointer in a storey's own frame: along its ray in 3D, at its point in plan. */
+export function storeyPointer(
+  event: GridEvent | NodeEvent,
+  levelId: string,
+  nodes: Readonly<Record<string, AnyNode>>,
+  plan = false,
+): PlacePointer {
+  const ray = plan ? null : worldRayOf(event, nodes)
+  const pose = worldPoses(nodes, { explicitParents: true }).pose(levelId) ?? frame([0, 0, 0])
+  return pointerIn(
+    ray
+      ? {
+          origin: authoredPlacementPoint([...ray.origin], levelId, nodes),
+          direction: [...ray.direction],
+        }
+      : { at: familySurfacePoint(event, undefined, nodes) },
+    pose,
+  )
+}
+
+/** Where the pointer meets a height of a storey, in the world; null for one that carries no ray. */
+export function pointerAtHeight(
+  event: GridEvent | NodeEvent,
+  levelId: string,
+  height: number,
+  nodes: Readonly<Record<string, AnyNode>>,
+): [number, number, number] | null {
+  const ray = worldRayOf(event, nodes)
+  if (!ray || Math.abs(ray.direction[1]) <= 1e-8) return null
+  const pose = worldPoses(nodes, { explicitParents: true }).pose(levelId) ?? frame([0, 0, 0])
+  const plane = presentedPlacementPoint(transformPoint(pose, [0, height, 0]), levelId, nodes)
+  const distance = (plane[1] - ray.origin[1]) / ray.direction[1]
+  if (distance < 0) return null
+  const at = ray.origin.map((value, i) => value + distance * ray.direction[i]!)
+  return authoredPlacementPoint(at as [number, number, number], levelId, nodes)
+}
+
 /**
  * Where a pointer draws on a storey, in the storey's own frame. On a surface of that storey it is
  * the point it hit. Anywhere else the height it reports is not the storey's (the plane it was read on
@@ -59,23 +97,14 @@ export function storeySurfacePoint(
   const hostId = 'node' in event ? event.node.id : event.surfaceHit?.hostId
   if (hostId && findLevelAncestorId(hostId, nodes) === levelId) return { point, onSurface: true }
   const base = levelBaseElevationAt(nodes, levelId, point[0], point[2])
-  const ray = Math.abs(point[1] - base) > 1e-3 ? worldRayOf(event, nodes) : null
-  if (ray && Math.abs(ray.direction[1]) > 1e-8) {
-    const plane = presentedPlacementPoint(transformPoint(pose, [0, base, 0]), levelId, nodes)
-    const distance = (plane[1] - ray.origin[1]) / ray.direction[1]
-    if (distance >= 0) {
-      const [x, , z] = local(
-        authoredPlacementPoint(
-          ray.origin.map((value, i) => value + distance * ray.direction[i]!) as [
-            number,
-            number,
-            number,
-          ],
-          levelId,
-          nodes,
-        ),
-      )
-      return { point: [x, levelBaseElevationAt(nodes, levelId, x, z), z], onSurface: false }
+  if (Math.abs(point[1] - base) > 1e-3) {
+    const met = pointerAtHeight(event, levelId, base, nodes)
+    if (met) {
+      const at = local(met)
+      return {
+        point: [at[0], levelBaseElevationAt(nodes, levelId, at[0], at[2]), at[2]],
+        onSurface: false,
+      }
     }
   }
   return { point: [point[0], base, point[2]], onSurface: false }

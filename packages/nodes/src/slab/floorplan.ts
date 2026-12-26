@@ -9,6 +9,7 @@ import {
   readFloorplanContext,
   type SlabNode,
   slabPolygonContextFromGeometry,
+  union,
 } from '@pascal-app/core'
 
 /**
@@ -60,12 +61,10 @@ export function buildSlabFloorplan(node: SlabNode, ctx: GeometryContext): Floorp
   }
   const segments: string[] = [ring(outer)]
 
-  const holes = node.holes ?? []
-  for (const hole of [...holes, ...hostedCutterHoles(node, cutterContextNodes(node, ctx))]) {
-    if (hole.length < 3) continue
-    const holePts: FloorplanPoint[] = hole.map(([x, z]) => [x, z] as FloorplanPoint)
-    segments.push(ring(holePts))
-  }
+  const holes = [...(node.holes ?? []), ...hostedCutterHoles(node, cutterContextNodes(node, ctx))]
+  // As one void, whichever way each was drawn and wherever they overlap.
+  for (const part of union(holes.filter((hole) => hole.length >= 3)))
+    for (const hole of [part.outer, ...part.holes]) segments.push(ring(hole))
 
   const stroke = showSelectedChrome && palette ? palette.selectedStroke : '#475569'
   // On a sheet the slab is its edge: printed, the wash tinted every room the
@@ -85,6 +84,7 @@ export function buildSlabFloorplan(node: SlabNode, ctx: GeometryContext): Floorp
     {
       kind: 'path',
       d: segments.join(' '),
+      fillRule: 'evenodd',
       fill,
       fillOpacity: showSelectedChrome ? 0.45 : 0.6,
       stroke,

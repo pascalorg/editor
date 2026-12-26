@@ -64,8 +64,7 @@ let writing = false
 /**
  * A split session: the wall's `reshaping` scope (so the snapping chip and the
  * kind's HUD hints resolve), one centred cut, and the watchers that end it —
- * Esc, the wall or its edit rights going away, another interaction, leaving
- * select mode. Each click cuts and the session stays for the next one. Both
+ * Esc, the wall or its edit rights going away, its scope ending. Each click cuts and the session stays for the next one. Both
  * views render the same draft; either can commit.
  */
 export function openWallSplit(wall: WallNode) {
@@ -103,22 +102,12 @@ export function openWallSplit(wall: WallNode) {
   const stopScope = useInteractionScope.subscribe(({ scope }) => {
     if (!(scope.kind === 'reshaping' && scope.reshape === 'split')) closeWallSplit()
   })
-  const stopEditor = useEditor.subscribe((state) => {
-    if (
-      state.mode !== 'select' ||
-      state.isCaptureMode ||
-      state.isPreviewMode ||
-      state.isFirstPersonMode
-    )
-      closeWallSplit()
-  })
   const hasWindow = typeof window !== 'undefined'
   if (hasWindow) window.addEventListener('keydown', onKey, true)
   teardown = () => {
     if (hasWindow) window.removeEventListener('keydown', onKey, true)
     stopScene()
     stopScope()
-    stopEditor()
   }
 }
 

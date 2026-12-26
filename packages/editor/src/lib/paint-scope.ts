@@ -10,6 +10,7 @@ import {
   type ItemNode,
   isNativeWall,
   type MaterialSchema,
+  nodeAt,
   nodeRegistry,
   parseFloorStepRole,
   parseRoomFinishRole,
@@ -26,6 +27,7 @@ import {
   type WallNode,
   wallRoomFinishRole,
 } from '@pascal-app/core'
+import { nodeWith } from './node-with'
 
 /**
  * Painter application scope — how far one paint click spreads. The scope set is
@@ -282,8 +284,8 @@ function wallRoomTargets(
   zoneId: string,
   nodes: Record<string, AnyNode>,
 ): Array<{ nodeId: AnyNodeId; role: string }> {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone') return []
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone) return []
   const walls = [
     wall,
     ...zone.boundaryWallIds
@@ -708,7 +710,7 @@ export function commitPaintScopeFanout(
       const nextSlots = { ...(node.slots ?? {}) }
       if (ref) nextSlots[role] = ref
       else delete nextSlots[role]
-      nextNodes[nodeId] = { ...node, slots: nextSlots } as AnyNode
+      nextNodes[nodeId] = nodeWith(node, { slots: nextSlots })
       changed = true
     }
     if (!changed) return current

@@ -2,9 +2,18 @@ import { canonicalOpeningRing } from '../lib/canonical-opening-ring'
 import { derivedSides, isDrawnOwnedOpening } from '../lib/floor-opening-intent'
 import { area, type Ring, union } from '../lib/polygon-boolean'
 import { polygonContainsPolygon } from '../lib/polygon-relations'
-import type { AnyNode, CeilingNode, SlabNode, StairNode, StairSegmentNode } from '../schema'
+import { queryNodes } from '../runtime/node-queries'
+import type {
+  AnyNode,
+  CeilingNode,
+  LevelNode,
+  SlabNode,
+  StairNode,
+  StairSegmentNode,
+} from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 import { FloorOpeningNode } from '../schema/nodes/floor-opening'
+import { isOpeningSurface, openingSurfaces } from '../systems/automatic-openings'
 import { syncAutoElevatorOpenings } from '../systems/elevator/elevator-opening-sync'
 import { ensureMissingSlabOpenings } from '../systems/slab/ensure-slab-openings'
 import { computeSegmentTransforms, rotateXZ } from '../systems/stair/stair-footprint'
@@ -143,8 +152,7 @@ function materializeLegacyAutoOpeningsOnView(
   refreshExisting = false,
 ) {
   let nodes = sourceNodes as Record<string, AnyNode>
-  for (const surface of Object.values(nodes)) {
-    if (!isNativeSlab(surface) && surface.type !== 'ceiling') continue
+  for (const surface of openingSurfaces(nodes)) {
     const kept = (surface.holes ?? []).flatMap((hole, index) => {
       const metadata = surface.holeMetadata?.[index]
       if (metadata?.source !== 'stair' && metadata?.source !== 'elevator')
@@ -160,28 +168,15 @@ function materializeLegacyAutoOpeningsOnView(
       holeMetadata: kept.map((entry) => entry.metadata),
     }
   }
-  if (
-    !Object.values(nodes).some(
-      (node) => (node as AnyNode).type === 'stair' || (node as AnyNode).type === 'elevator',
-    )
-  )
-    return nodes
+  if (!queryNodes(nodes, { type: ['stair', 'elevator'] }).length) return nodes
   if (
     refreshExisting &&
-    !Object.values(nodes).some(
-      (node) =>
-        (node as SlabNode).type === 'slab' &&
-        (node as SlabNode).autoFromWalls &&
-        !(node as SlabNode).plateRole,
-    )
+    !queryNodes<SlabNode>(nodes, { type: 'slab' }).some((n) => n.autoFromWalls && !n.plateRole)
   )
     return nodes
   if (
-    Object.values(nodes).some(
-      (node) =>
-        (node as AnyNode).type === 'floor-opening' &&
-        ((node as FloorOpeningNode).source === 'stair' ||
-          (node as FloorOpeningNode).source === 'elevator'),
+    queryNodes<FloorOpeningNode>(nodes, { type: 'floor-opening' }).some(
+      (o) => o.source === 'stair' || o.source === 'elevator',
     )
   )
     return nodes
@@ -202,7 +197,7 @@ function materializeLegacyAutoOpeningsOnView(
       if (refreshExisting && derive !== syncStairRises)
         for (const update of updates) {
           const current = nodes[update.id]
-          if (!isNativeSlab(current) && current?.type !== 'ceiling') continue
+          if (!isOpeningSurface(current)) continue
           const data = update.data as Partial<SlabNode | CeilingNode>
           if (!data.holes || !data.holeMetadata) continue
           const ownerKey = (entry: (typeof current.holeMetadata)[number]) =>
@@ -254,7 +249,6 @@ function openingId(surfaceId: string, ownerId: string | undefined, polygon: Ring
 
 /** An opening whose stair or lift is still in the scene. */
 const isOwnedOpening = (opening: FloorOpeningNode, nodes: Record<string, unknown>) =>
-  opening.type === 'floor-opening' &&
   (opening.source === 'stair' || opening.source === 'elevator') &&
   !!opening.ownerId &&
   (nodes[opening.ownerId] as AnyNode | undefined)?.type === opening.source
@@ -266,8 +260,9 @@ const isOwnedOpening = (opening: FloorOpeningNode, nodes: Record<string, unknown
  */
 function sameOwnedOpenings(nodes: Record<string, unknown>) {
   const storeys = new Map<string, FloorOpeningNode[]>()
-  for (const value of Object.values(nodes)) {
-    const opening = value as FloorOpeningNode
+  for (const opening of queryNodes<FloorOpeningNode>(nodes as Record<string, AnyNode>, {
+    type: 'floor-opening',
+  })) {
     if (!isOwnedOpening(opening, nodes) || !opening.parentId) continue
     const key = JSON.stringify([opening.source, opening.ownerId, opening.parentId])
     storeys.set(key, [...(storeys.get(key) ?? []), opening])
@@ -342,14 +337,12 @@ function collapseOwnedOpenings(sourceNodes: Record<string, unknown>) {
     }
   }
   if (!remap.size) return nodes
-  for (const value of Object.values(nodes)) {
-    const node = value as AnyNode
-    if (node.type === 'level') {
-      const children = node.children.filter((id) => !remap.has(id))
-      if (children.length !== node.children.length) nodes[node.id] = { ...node, children }
-      continue
-    }
-    if (!isNativeSlab(node) && node.type !== 'ceiling') continue
+  const view = nodes as Record<string, AnyNode>
+  for (const node of queryNodes<LevelNode>(view, { type: 'level' })) {
+    const children = node.children.filter((id) => !remap.has(id))
+    if (children.length !== node.children.length) nodes[node.id] = { ...node, children }
+  }
+  for (const node of openingSurfaces(view)) {
     const retained: Array<{ hole: Ring; metadata: (typeof node.holeMetadata)[number] }> = []
     const seen = new Set<string>()
     for (const [index, hole] of (node.holes ?? []).entries()) {
@@ -392,8 +385,9 @@ function reclaimOwnedHoles(sourceNodes: Record<string, unknown>): {
   changed: boolean
 } {
   const owners = new Map<string, Map<string, string>>()
-  for (const value of Object.values(sourceNodes)) {
-    const opening = value as FloorOpeningNode
+  for (const opening of queryNodes<FloorOpeningNode>(sourceNodes as Record<string, AnyNode>, {
+    type: 'floor-opening',
+  })) {
     if (!isOwnedOpening(opening, sourceNodes)) continue
     for (const cuts of [opening.legacyPlateCuts, opening.legacyCeilingCuts])
       for (const [surfaceId, rings] of Object.entries(cuts ?? {})) {
@@ -433,14 +427,8 @@ function reclaimOwnedHoles(sourceNodes: Record<string, unknown>): {
 
 function migrateOwnedFloorOpeningsOnView(sourceNodes: Record<string, unknown>) {
   let nodes = sourceNodes
-  for (const value of Object.values(sourceNodes)) {
-    const surface = value as SlabNode | CeilingNode
-    if (
-      (!isNativeSlab(surface) && surface.type !== 'ceiling') ||
-      !surface.parentId ||
-      !Array.isArray(surface.holes)
-    )
-      continue
+  for (const surface of openingSurfaces(sourceNodes as Record<string, AnyNode>)) {
+    if (!surface.parentId || !Array.isArray(surface.holes)) continue
     const kept: Array<{ hole: Ring; metadata: (typeof surface.holeMetadata)[number] }> = []
     let removed = false
     for (const [index, hole] of surface.holes.entries()) {
@@ -474,7 +462,7 @@ function migrateOwnedFloorOpeningsOnView(sourceNodes: Record<string, unknown>) {
               source: ownerId ? metadata.source : 'manual',
               ...(ownerId ? { ownerId } : {}),
               surfaceId: surface.id,
-              drawnOn: isNativeSlab(surface) ? 'floor' : 'ceiling',
+              drawnOn: field === 'legacyPlateCuts' ? 'floor' : 'ceiling',
               cutsPrimary: true,
               cutsAdjacent: false,
               [field]: cuts,
@@ -483,11 +471,7 @@ function migrateOwnedFloorOpeningsOnView(sourceNodes: Record<string, unknown>) {
       if (level?.type === 'level' && !level.children.includes(id as never))
         nodes[level.id] = { ...level, children: [...level.children, id as never] }
       removed = true
-      if (
-        surface.type === 'ceiling'
-          ? surface.boundary !== 'auto'
-          : surface.boundary !== 'auto' && !surface.autoFromWalls
-      )
+      if (surface.boundary !== 'auto' && (field === 'legacyCeilingCuts' || !surface.autoFromWalls))
         kept.push({ hole, metadata: { source: 'floor-opening', openingId: id } })
     }
     if (removed) {
@@ -500,13 +484,10 @@ function migrateOwnedFloorOpeningsOnView(sourceNodes: Record<string, unknown>) {
     }
   }
   nodes = collapseOwnedOpenings(nodes)
-  for (const value of Object.values(nodes)) {
-    const opening = value as FloorOpeningNode
-    if (
-      opening.type !== 'floor-opening' ||
-      (opening.source !== 'stair' && opening.source !== 'elevator')
-    )
-      continue
+  for (const opening of queryNodes<FloorOpeningNode>(nodes as Record<string, AnyNode>, {
+    type: 'floor-opening',
+  })) {
+    if (opening.source !== 'stair' && opening.source !== 'elevator') continue
     const polygon = canonicalOpeningRing(opening.polygon)
     if (JSON.stringify(polygon) === JSON.stringify(opening.polygon)) continue
     if (nodes === sourceNodes) nodes = { ...sourceNodes }

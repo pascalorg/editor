@@ -1,3 +1,7 @@
+import { resolveRoofCuts } from './roof-cuts'
+
+export { resolveRoofCuts } from './roof-cuts'
+
 import {
   type AnyNode,
   type AnyNodeId,
@@ -14,8 +18,11 @@ import {
   type RoofNode,
   type RoofPlanBounds,
   type RoofSegmentNode,
+  readSceneSnapshot,
   roofPlanBoundsOverlap,
   sceneRegistry,
+  subscribeSceneCommits,
+  underRoof,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
@@ -37,8 +44,6 @@ import {
   generateRoofSegmentGeometry as buildRoofSegmentRecipe,
   createDegenerateRoofPlaceholder,
   generateMergedRoofGeometry,
-  type RoofCut,
-  type RoofCuts,
 } from './roof-recipe'
 
 export {
@@ -92,8 +97,10 @@ const mergedFrom = new Map<AnyNodeId, Map<string, AnyNode>>()
 
 /** Whether a node opens the roof it stands on and leaves the cutting to this system. */
 function cutsRoof(node: AnyNode): boolean {
-  const accessory = nodeRegistry.forNode(node)?.capabilities?.roofAccessory
-  return !!accessory?.buildCut && !accessory.dirtyHandledByOwnSystem
+  const { cuts, roofAccessory } = nodeRegistry.forNode(node)?.capabilities ?? {}
+  return (
+    !!roofAccessory && !roofAccessory.dirtyHandledByOwnSystem && !!(cuts || roofAccessory.buildCut)
+  )
 }
 
 /**
@@ -281,6 +288,21 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
     }
   }, [])
 
+  // A wall attached to a roof stands in for the roof's own wall there: the roof is cut again with it.
+  useEffect(
+    () =>
+      subscribeSceneCommits(({ before, current, changedNodeIds }) => {
+        const [was, is] = [readSceneSnapshot(before).nodes, readSceneSnapshot(current).nodes]
+        for (const id of (changedNodeIds ?? []) as Iterable<AnyNodeId>)
+          for (const wall of [was[id], is[id]]) {
+            const roof = underRoof(wall) ? is[wall.top.target as AnyNodeId] : undefined
+            if (isNativeRoof(roof))
+              for (const part of roof.children) useScene.getState().markDirty(part)
+          }
+      }),
+    [],
+  )
+
   // "Framing" opens the decks' structure band (`roofFramingDepth`): every segment, and so every
   // roof shell, rebuilds when it flips.
   useEffect(
@@ -343,7 +365,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
       // their dirty marks belong to that system, not to this loop.
       const roofAccessory = def?.capabilities?.roofAccessory
       if (roofAccessory && !roofAccessory.dirtyHandledByOwnSystem) {
-        if (roofAccessory.buildCut) {
+        if (cutsRoof(node)) {
           const apart = queueCutHost(node, nodes)
           if (apart) pending.add(apart)
         }
@@ -533,70 +555,6 @@ function updateRoofSegmentGeometry(
 function placeSegmentMesh(mesh: THREE.Mesh, { position, rotation }: RoofSegmentNode) {
   mesh.position.set(position[0], position[1], position[2])
   mesh.rotation.y = rotation
-}
-
-/**
- * Subtract every hosted accessory cut (`capabilities.roofAccessory.
- * buildCut`) from a segment's brushes, in SEGMENT-LOCAL space. Shared by
- * the merged-shell path AND the per-segment path (full edit mode /
- * painted segments) — without the latter, selecting a segment used to
- * swap the merged shell for uncut per-segment meshes and every door /
- * window / skylight hole vanished until deselect. Children are read
- * live-effective so an in-flight handle drag carves the live hole.
- * Registry-driven so the viewer never names a kind.
- */
-
-export function resolveRoofCuts(
-  nodes: Record<string, AnyNode>,
-  host: RoofNode | RoofSegmentNode,
-): RoofCuts {
-  const cuts: RoofCuts = {}
-  const segments = host.type === 'roof-segment' ? [host] : host.children.map((id) => nodes[id])
-  for (const node of segments) {
-    if (node?.type !== 'roof-segment') continue
-    for (const id of node.children ?? []) {
-      const child = nodes[id]
-      if (!child || child.metadata?.isTransient) continue
-      const cut = cutOf(child, node)
-      if (!cut) continue
-      cuts[node.id] ??= []
-      cuts[node.id]!.push(cut)
-    }
-  }
-  return cuts
-}
-
-/** A gesture previews a segment as a new object at each step: only what shapes it is compared. */
-const isSameShape = (a: RoofSegmentNode, b: RoofSegmentNode) =>
-  a === b ||
-  [...new Set([...Object.keys(a), ...Object.keys(b)] as (keyof RoofSegmentNode)[])].every(
-    (key) => key === 'children' || a[key] === b[key],
-  )
-
-/**
- * What an opening cuts. Through a gesture it is worked out once for as long as it and its segment
- * stay as they are; a build at rest always asks the kind again.
- */
-const cutsOf = new WeakMap<AnyNode, { segment: RoofSegmentNode; cut: RoofCut | null }>()
-
-function cutOf(opening: AnyNode, segment: RoofSegmentNode): RoofCut | null {
-  const known = cutsOf.get(opening)
-  if (known && gesturing() && isSameShape(known.segment, segment)) return known.cut
-  const capability = nodeRegistry.forNode(opening)?.capabilities.roofAccessory
-  const geometry = capability?.buildCut?.(opening, segment)
-  const position = geometry?.getAttribute('position')
-  const cut: RoofCut | null = position
-    ? {
-        positions: Array.from({ length: position.count * 3 }, (_, i) =>
-          position.getComponent(Math.floor(i / 3), i % 3),
-        ),
-        indices: geometry!.index ? Array.from(geometry!.index.array) : undefined,
-        scope: capability?.cutScope ?? 'all',
-      }
-    : null
-  geometry?.dispose()
-  cutsOf.set(opening, { segment, cut })
-  return cut
 }
 
 export function generateRoofSegmentGeometry(

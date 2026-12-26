@@ -6,24 +6,30 @@ import {
   MIN_WALL_END_HEIGHT,
   sceneRegistry,
   WallNode,
+  wallTopAt,
 } from '@pascal-app/core'
 import * as THREE from 'three'
-import { generateExtrudedWall, wallTopYAt } from './wall-geometry'
+import { generateExtrudedWall } from './wall-geometry'
 
 describe('sloped wall top', () => {
   test('follows the slope inside the wall and never drops below the minimum end height', () => {
-    const falling = { height: 2.5, slope: -(2.5 - MIN_WALL_END_HEIGHT) / 2 }
-    expect(wallTopYAt(falling, 0)).toBeCloseTo(2.5, 9)
-    expect(wallTopYAt(falling, 1)).toBeCloseTo(1.255, 9)
-    expect(wallTopYAt(falling, 2)).toBeCloseTo(MIN_WALL_END_HEIGHT, 9)
-    expect(wallTopYAt(falling, 2.4)).toBe(MIN_WALL_END_HEIGHT)
-
-    const rising = { height: 0.2, slope: 3 }
-    expect(wallTopYAt(rising, -0.5)).toBe(MIN_WALL_END_HEIGHT)
-    expect(wallTopYAt(rising, 1)).toBeCloseTo(3.2, 9)
-
-    expect(wallTopYAt({ height: 0.005, slope: -1 }, 1)).toBe(0.005)
-    expect(wallTopYAt({ height: 2, slope: 0 }, -10)).toBe(2)
+    // A 2 m wall, read at `x` metres along it.
+    const at = (start: number, end: number, x: number) =>
+      wallTopAt(
+        [
+          { t: 0, height: start },
+          { t: 1, height: end },
+        ],
+        x / 2,
+        true,
+      )
+    expect(at(2.5, MIN_WALL_END_HEIGHT, 0)).toBeCloseTo(2.5, 9)
+    expect(at(2.5, MIN_WALL_END_HEIGHT, 1)).toBeCloseTo(1.255, 9)
+    expect(at(2.5, MIN_WALL_END_HEIGHT, 2)).toBeCloseTo(MIN_WALL_END_HEIGHT, 9)
+    expect(at(2.5, MIN_WALL_END_HEIGHT, 2.4)).toBe(MIN_WALL_END_HEIGHT)
+    expect(at(0.2, 6.2, -0.5)).toBe(MIN_WALL_END_HEIGHT)
+    expect(at(0.2, 6.2, 1)).toBeCloseTo(3.2, 9)
+    expect(at(2, 2, -10)).toBe(2)
   })
 
   test('keeps a mitered corner extended past the low end above the wall base', () => {

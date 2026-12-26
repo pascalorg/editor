@@ -1,5 +1,6 @@
 import {
   type CeilingNode as CeilingNodeType,
+  ceilingRoomTop,
   type CanonicalHandleDescriptor as HandleDescriptor,
   resolveCeilingHeight,
   type SceneApi,
@@ -106,7 +107,8 @@ function ceilingHandles(
   sceneApi?: SceneApi,
 ): HandleDescriptor<CeilingNodeType>[] {
   return [
-    ceilingHeightHandle(),
+    // Under a room given its own height the ceiling has none of its own to drag.
+    ...(ceilingRoomTop(node, sceneApi?.nodes() ?? {}) === undefined ? [ceilingHeightHandle()] : []),
     ...polygonPointHandles(node, 'polygon', node.polygon, CEILING_PLANE),
     ...surfaceHoleHandles(node, CEILING_PLANE, sceneApi),
   ]

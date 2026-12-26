@@ -671,7 +671,7 @@ export {
   repairDeferredWallTJunctions,
   type WallTJunctionMode,
 } from './systems/wall/wall-geometry'
-export { draftOpeningFace, getPendingWallRebuildCount } from './systems/wall/wall-inputs'
+export { getPendingWallRebuildCount } from './systems/wall/wall-inputs'
 export {
   getMaterialsForWall,
   getVisibleWallMaterials,

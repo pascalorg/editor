@@ -23,7 +23,8 @@ import {
 import { generateId } from '../../schema/base'
 import { hasNativeTrait, isNativeDoor, isNativeWindow } from '../../schema/element-base-kinds'
 import { sceneRoles } from '../../schema/types'
-import { getWallTop } from '../../services/storey'
+import { mayJoin } from '../../services/joins'
+import { getWallTop, getWallTopLine } from '../../services/storey'
 import { areSemanticValuesEqual } from '../../utils/semantic-equal'
 import { levelWalls, planDrawnJoins, survivingJoins } from './wall-authoring'
 import {
@@ -36,6 +37,7 @@ import {
 import { getWallFaceOffsets } from './wall-frame'
 import { WallJoinError } from './wall-joins'
 import type { WallPlanPoint } from './wall-move'
+import { type WallTopFields, wallTopPiece, wallTopShape } from './wall-top'
 
 export const WALL_MIN_LENGTH = 0.01
 const WALL_SPLIT_ENDPOINT_EPSILON = 0.02
@@ -325,6 +327,10 @@ function nearestWallProjection(
   return best
 }
 
+/** The walls a wall put there by hand may join. */
+const joinableWalls = (walls: WallNode[], nodes: Record<AnyNodeId, AnyNode>) =>
+  walls.filter((part) => mayJoin({}, { part }, { nodes }))
+
 export function planWallSplitAtPoint(
   nodes: Record<AnyNodeId, AnyNode>,
   args: {
@@ -335,13 +341,15 @@ export function planWallSplitAtPoint(
     mintId?: () => string
     /** The divided wall stays as its own first piece. */
     keepDivided?: boolean
+    /** Joined by hand: only to what can be seen. */
+    byHand?: boolean
   },
 ): WallPointSplitResult {
   if (!args.levelId) return { ok: false, reason: 'no-host' }
   const walls = levelWalls(nodes, args.levelId)
   const projection = nearestWallProjection(
     args.point,
-    walls,
+    args.byHand ? joinableWalls(walls, nodes) : walls,
     args.radius,
     new Set(args.ignoreWallIds ?? []),
   )
@@ -648,18 +656,24 @@ function remapAttachment(
 /**
  * The height and end offset of the piece of a sloped wall between curve parameters `startT` and
  * `endT`, so the pieces' tops continue the original line. The first piece keeps the wall's own
- * height (a storey-bound start stays storey-bound); later ones start at the top where they begin.
+ * height (a storey-bound start stays storey-bound); later ones start at the top where they begin. The
+ * pieces of a shaped top keep their part of the shape.
  */
-function slopedPieceTop(
+function pieceTop(
   wall: WallNode,
   nodes: Record<AnyNodeId, AnyNode>,
   startT: number,
   endT: number,
-): Pick<WallNode, 'height' | 'endHeightOffset'> {
+): WallTopFields {
+  if (!(wall.endHeightOffset || wall.topProfile)) return {}
   const base = wallSupportForNodes(wall, nodes).elevation
   const length = getWallCurveLength(wall)
-  const topAt = (t: number) =>
-    getWallTop(wall, wall.parentId ?? '', nodes, base, getWallChordFractionAt(wall, t * length))
+  const chordAt = (t: number) => getWallChordFractionAt(wall, t * length)
+  if (wall.topProfile) {
+    const line = getWallTopLine(wall, wall.parentId ?? '', nodes, base)
+    return wallTopShape(wallTopPiece(line, chordAt(startT), chordAt(endT)))
+  }
+  const topAt = (t: number) => getWallTop(wall, wall.parentId ?? '', nodes, base, chordAt(t))
   const startTop = topAt(startT)
   return {
     height: startT === 0 ? wall.height : startTop - base,
@@ -691,7 +705,7 @@ export function splitWall(
       start: startT === 0 ? wall.start : wallPointAt(wall, startT),
       end: endT === 1 ? wall.end : wallPointAt(wall, endT),
       curveOffset: segmentCurveOffset(wall, startT, endT),
-      ...(wall.endHeightOffset ? slopedPieceTop(wall, nodes, startT, endT) : {}),
+      ...pieceTop(wall, nodes, startT, endT),
       children: [] as AnyNodeId[],
     }
   })
@@ -774,13 +788,16 @@ export function planWallInsertion(
     /** A divided wall stays as its own first piece. */
     keepDivided?: boolean
     rejoin?: { wall: WallNode; end: 'start' | 'end' }
+    /** Joined by hand: only to what can be seen. */
+    byHand?: boolean
   },
 ): WallInsertionResult {
   const walls = levelWalls(nodes, args.levelId)
+  const joinable = args.byHand ? joinableWalls(walls, nodes) : walls
   const endProjection =
-    args.rejoin?.end === 'start' ? null : nearestWallProjection(args.end, walls, args.joinRadius)
+    args.rejoin?.end === 'start' ? null : nearestWallProjection(args.end, joinable, args.joinRadius)
   const startProjection =
-    args.rejoin?.end === 'end' ? null : nearestWallProjection(args.start, walls, args.joinRadius)
+    args.rejoin?.end === 'end' ? null : nearestWallProjection(args.start, joinable, args.joinRadius)
   const resolvedStart = startProjection?.point ?? args.start
   const resolvedEnd = endProjection?.point ?? args.end
   if (wallSegmentsCoverSegment(resolvedStart, resolvedEnd, walls)) {
@@ -791,8 +808,7 @@ export function planWallInsertion(
   const segMinZ = Math.min(resolvedStart[1], resolvedEnd[1]) - WALL_INTERSECTION_EPSILON
   const segMaxZ = Math.max(resolvedStart[1], resolvedEnd[1]) + WALL_INTERSECTION_EPSILON
   const rawCrossings: WallSegmentIntersection[] = []
-  for (let i = 0; i < walls.length; i++) {
-    const wall = walls[i]!
+  for (const wall of joinable) {
     const pad = Math.abs(wall.curveOffset ?? 0)
     if (
       Math.max(wall.start[0], wall.end[0]) + pad < segMinX ||
@@ -810,7 +826,7 @@ export function planWallInsertion(
     }
   }
   const crossings = rawCrossings
-    .map((crossing) => joinCrossingAtNearbyWallEndpoint(crossing, walls))
+    .map((crossing) => joinCrossingAtNearbyWallEndpoint(crossing, joinable))
     .filter(
       ({ draftT }) => draftT > WALL_INTERSECTION_EPSILON && draftT < 1 - WALL_INTERSECTION_EPSILON,
     )
@@ -882,7 +898,16 @@ export function planWallInsertion(
     const split = wall ? splitWall(wall, parameters, nodes, mintId) : null
     return split ? [[wallId, split] as const] : []
   })
-  const joinUpdates = planDrawnJoins(walls, args.levelId, splitPlans, insertedWalls, args.rejoin)
+  const joinUpdates = planDrawnJoins(
+    walls,
+    args.levelId,
+    splitPlans,
+    insertedWalls,
+    args.rejoin,
+    args.byHand
+      ? new Set(walls.filter((wall) => !joinable.includes(wall)).map(({ id }) => id))
+      : undefined,
+  )
   const replacementWalls = splitPlans.flatMap(([, split]) => split.create)
   // Rooms name the walls that enclose them; a split wall's replacements take
   // its place, as they do for an explicit division or a merge.

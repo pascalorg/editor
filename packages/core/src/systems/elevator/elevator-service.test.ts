@@ -139,6 +139,12 @@ test('a lift left open at the top goes up to the storey added over it, a chosen 
       [[ground.id, upper.id], upper.id],
       [[ground.id], ground.id],
     ])
+    const top = LevelNode.parse({ id: 'level_open_2', level: 2 })
+    useScene.getState().createNode(top, building.id)
+    expect(served()).toEqual([
+      [[ground.id, upper.id, top.id], top.id],
+      [[ground.id], ground.id],
+    ])
   } finally {
     useScene.setState(scene)
   }

@@ -49,7 +49,6 @@ import { CABINET_DIMENSION_PROFILES, cabinetDimensionProfileId } from './profile
 import { CABINET_REVEAL_GAPS, cabinetRevealGapId } from './reveals'
 import { type CabinetEditableNode, planCabinetRunEdit } from './run-edit'
 import { cabinetWallFillerPlan } from './run-finishing'
-import { sortRunModules } from './run-layout'
 import {
   addCabinetModuleSide,
   addWallChildAbove,
@@ -901,7 +900,7 @@ function runGroups(
 // ─── Values and writes ───────────────────────────────────────────────
 
 const modulesOf = (node: CabinetEditableNode, nodes: Nodes) =>
-  node.type === 'cabinet' ? sortRunModules(cabinetModulesForRun(node, nodes)) : []
+  node.type === 'cabinet' ? cabinetModulesForRun(node, nodes) : []
 
 function cabinetGroups(node: CabinetEditableNode, context: Context) {
   const nodes = context.sceneApi.nodes()

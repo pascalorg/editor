@@ -17,6 +17,7 @@ import {
   type WallFace,
   type WallFaceRegion,
 } from '@pascal-app/core'
+import { nodeWith } from './node-with'
 
 // Data writes for the paint tool's region sub-modes: a wall face region
 // (`wall.faceRegions`), a room floor region (`zone.floor.regions`) or a ceiling
@@ -185,7 +186,7 @@ function writeNodes(
     if (current.readOnly || !updates.every(({ id }) => current.nodes[id])) return current
     const nodes = { ...current.nodes }
     for (const { id, data } of updates) {
-      const next = { ...nodes[id], ...data } as Record<string, unknown>
+      const next = nodeWith(nodes[id], data) as Record<string, unknown>
       for (const [key, value] of Object.entries(data)) if (value === undefined) delete next[key]
       nodes[id] = next as AnyNode
     }

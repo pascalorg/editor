@@ -1,12 +1,4 @@
-import {
-  type AnyNodeId,
-  type RoofNode,
-  type RoofSegmentNode,
-  roofFaceOf,
-  useRegistryVersion,
-  useScene, useSceneNodeSelector,
-  usePascalI18n,
-} from '@pascal-app/core'
+import { type AnyNodeId, type RoofNode, type RoofSegmentNode, roofFaceOf, useRegistryVersion, useScene, useSceneNodeSelector, usePascalI18n, isNativeRoofSegment } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { AnimatePresence } from 'motion/react'
 import Image from 'next/image'
@@ -48,7 +40,7 @@ export const RoofTreeNode = memo(function RoofTreeNode({
       if (!n) return [] as RoofSegmentNode[]
       return (n.children ?? [])
         .map((childId) => nodes[childId as AnyNodeId] as RoofSegmentNode | undefined)
-        .filter((n): n is RoofSegmentNode => n?.type === 'roof-segment')
+        .filter((n): n is RoofSegmentNode => isNativeRoofSegment(n))
     }),
   )
   // Its faces of other kinds (`capabilities.roofs`: a plugin's roof planes), listed after its

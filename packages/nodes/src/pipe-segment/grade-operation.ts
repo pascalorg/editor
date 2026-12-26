@@ -13,6 +13,14 @@ import { isPortKind } from '../shared/linked-port'
 import { applyPipeGrade, pipeGradesMatch, preservePipeGrades } from './slope'
 
 type Point = [number, number, number]
+
+/** Shown where an endpoint drag (2D or 3D) may not go because it would regrade or turn a collar. */
+export const pipeGradeBlockedNotice = /* i18n */ {
+  id: 'node.pipeSegment.gradeNotice.blocked',
+  message:
+    'This edit cannot preserve the pipe grade and connected collars. Adjust the fitting or use Grade and flow.',
+}
+
 export type PipeGradeInput = {
   nodeId: string
   action: 'grade' | 'endpoint' | 'elevation'

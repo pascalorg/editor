@@ -4,6 +4,7 @@ import {
   analyzePortConnectivity,
   linkPorts,
   nodeRegistry,
+  placementRefusal,
   resolveConnectivityUpdates,
   useScene,
   withPortPlacementLinks,
@@ -11,6 +12,7 @@ import {
 import { commitOrSay } from '../../../lib/commit-or-say'
 import { rebasePatch } from '../../../lib/gesture-changes'
 import { nodePatchesPreview } from '../../../lib/node-patch-preview'
+import { nodeWith } from '../../../lib/node-with'
 import { outlineIn, outlineRefusal, sameOutline, withOutline } from '../../../lib/outline-refusal'
 import { pointOnLevel } from '../../../lib/point-on-level'
 import { type RunningGesture, runGesture } from '../../../lib/run-gesture'
@@ -34,6 +36,8 @@ export type HandleGestureSession<I> = {
   plan?: () => ShownPlan | null
   /** The closed outline the drag shapes. One that is not taken is shown by the handles alone. */
   outline?: DraggedOutline
+  /** Whether someone else changed what is in hand since the press: the drag ends, and writes nothing. */
+  changed?: () => boolean
   onCancel?: () => void
 }
 
@@ -75,7 +79,7 @@ export function runHandleGesture<I>(
     if (linked && node && seen !== nodes) connectivity = analyzePortConnectivity(node, nodes)
     seen = nodes
     if (!connectivity || !node || !lastPatch) return true
-    const updates = resolveConnectivityUpdates(connectivity, { ...node, ...lastPatch } as AnyNode)
+    const updates = resolveConnectivityUpdates(connectivity, nodeWith(node, lastPatch))
     connected = updates ?? []
     return updates !== null
   }
@@ -83,11 +87,11 @@ export function runHandleGesture<I>(
   const refusal = (): string | null => {
     const node = useScene.document.get(session.overrideId)
     if (!node) return null
-    const next = { ...node, ...lastPatch } as AnyNode
+    const next = nodeWith(node, lastPatch)
     const field = session.outline?.field
     return (
       (field && outlineRefusal(outlineIn(next, field), initial && outlineIn(initial, field))) ||
-      nodeRegistry.forNode(node)?.placement?.validate?.(next, useScene.getState().nodes) ||
+      placementRefusal(nodeRegistry.forNode(node)?.placement, next, useScene.getState().nodes) ||
       null
     )
   }
@@ -119,9 +123,7 @@ export function runHandleGesture<I>(
         }
         if (wasRefused) useHandleReadout.setState({ refused: null })
         valid = !reason
-        usePlacementPreview
-          .getState()
-          .set(valid || !node ? null : ({ ...node, ...lastPatch } as AnyNode))
+        usePlacementPreview.getState().set(valid || !node ? null : nodeWith(node, lastPatch))
         usePlacementPreview
           .getState()
           .setValidity(
@@ -172,14 +174,18 @@ export function runHandleGesture<I>(
     {
       kind: 'handle-drag',
       gesture: options.nodeId,
-      onEnd: () => {
+      onEnd: (cancelled) => {
         clearSurfacePlanSnapFeedback()
         usePlacementPreview.getState().clear()
         clearHandleReadout()
         options.onEnd()
+        if (cancelled === 'stale' && useScene.document.get(session.overrideId)) sayChanged()
       },
       ownsScope: options.ownsScope,
-      stale: () => !!options.stale?.() || (!!initial && !useScene.document.get(session.overrideId)),
+      stale: () =>
+        !!options.stale?.() ||
+        !!session.changed?.() ||
+        (!!initial && !useScene.document.get(session.overrideId)),
       view: options.view,
     },
   )

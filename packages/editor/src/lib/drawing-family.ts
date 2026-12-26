@@ -1,5 +1,6 @@
 import {
   type AnyNode,
+  bestJoin,
   type DrawingPlan,
   type DrawnOutline,
   type EditGesture,
@@ -18,8 +19,11 @@ import {
   useScene,
   withPortPlacementLinks,
 } from '@pascal-app/core'
+import { portReach } from './dragged-port'
 import { type OutlineSource, pickDrawingOutline, rectangleRing } from './drawing-outline'
 import { type drawingSnapTargets, snapDrawingPoint, turnLeg } from './drawing-snap'
+import { nodeWith } from './node-with'
+import type { PlacePointer } from './placement-scene'
 import { type RunningGesture, runGesture } from './run-gesture'
 import { triggerSFX } from './sfx-bus'
 import { clearSurfacePlanSnapFeedback } from './surface-plan-snap'
@@ -42,6 +46,8 @@ export type DrawingInput = {
   /** What the storey itself stands on there: `supportElevation` where nothing is built on it. */
   storeyElevation?: number | null
   magnetic?: boolean
+  /** The pointer itself, in the parent's frame: what it is on, at any height. */
+  pointer?: PlacePointer
   targets?: ReturnType<typeof drawingSnapTargets>
   /** The surface the pointer points at, for what may stand no higher; level-local. */
   cap?: number | null
@@ -162,13 +168,12 @@ export function createDrawingFamilyController(args: {
     const context = { nodes: useScene.getState().nodes, supportElevation, storeyElevation }
     const make = (patch: Record<string, unknown>, index = 0) => {
       identities[index] ??= generateId(seed.type)
-      const node = { ...seed, ...patch, id: identities[index] } as AnyNode
-      return { ...node, ...definition.placedFields?.(node, context) } as AnyNode
+      const node = nodeWith(seed, patch, { id: identities[index] })
+      return nodeWith(node, definition.placedFields?.(node, context))
     }
     if (isArea) {
       const polygon = vertices.map(plan)
-      if (args.hole)
-        return [{ ...seed, holes: [...(seed.holes as number[][][]), polygon] } as AnyNode]
+      if (args.hole) return [nodeWith(seed, { holes: [...(seed.holes as number[][][]), polygon] })]
       return [
         make({
           polygon,
@@ -254,22 +259,18 @@ export function createDrawingFamilyController(args: {
       definition.family === 'draw-along-path' &&
       definition.options.ends === 'ports'
     ) {
-      const system = linkPorts(seed)?.[0]?.system
-      const ports = next.targets?.ports.filter((port) => port.system === system) ?? []
-      let closest: DrawingPoint | undefined,
-        distance = 0.25
-      for (const port of ports) {
-        const d = Math.hypot(
-          port.position[0] - raw[0],
-          port.position[2] - raw[2],
-          raw[1] - port.position[1],
-        )
-        if (d < distance) {
-          closest = [...port.position]
-          distance = d
-        }
-      }
-      if (closest) return closest
+      const { nodes } = useScene.getState()
+      const end = { position: raw, system: linkPorts(seed)?.[0]?.system }
+      const offers = (next.targets?.ports ?? []).flatMap((port) => {
+        const part = nodes[port.nodeId]
+        return part ? [{ a: { end }, b: { part, end: port } }] : []
+      })
+      const caught = bestJoin(offers, {
+        nodes,
+        within: portReach(TUNING.host.connection),
+        pointer: next.pointer,
+      })
+      if (caught) return [...caught.b.end.position]
     }
     let result: DrawingPoint = [q(raw[0]), y, q(raw[2])]
     const caught = snapDrawingPoint(
@@ -282,6 +283,7 @@ export function createDrawingFamilyController(args: {
         angle: !next.alt && next.angleSnap,
         ray: next.alt ? null : ray,
         length: next.length,
+        kind: seed.type,
       },
     )
     if (start && next.heading != null) {

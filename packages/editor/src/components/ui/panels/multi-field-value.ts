@@ -7,6 +7,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { acceptPreview, editByHand } from '../../../lib/edit-consent'
+import { nodeWith, patchWith } from '../../../lib/node-with'
 
 export type ReducedFieldValue<T = unknown> =
   | { kind: 'same'; value: T }
@@ -142,14 +143,14 @@ export function buildMultiNodePatches(
     let patch = patchFor(node)
     if (Object.keys(patch).length === 0) continue
     if (parametrics?.derive) {
-      const next = { ...node, ...patch } as AnyNode
-      patch = { ...patch, ...parametrics.derive(next, patch, node, nodes) } as Partial<AnyNode>
+      const next = nodeWith(node, patch)
+      patch = patchWith(patch, parametrics.derive(next, patch, node, nodes))
     }
     updates.push({ id, data: patch })
   }
   if (parametrics?.reconcile) {
     const proposed = { ...nodes }
-    for (const { id, data } of updates) proposed[id] = { ...nodes[id], ...data } as AnyNode
+    for (const { id, data } of updates) proposed[id] = nodeWith(nodes[id], data)
     for (const { id } of updates) {
       followUps.push(...parametrics.reconcile(nodes[id]!, proposed[id]!, proposed))
     }

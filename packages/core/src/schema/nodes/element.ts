@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { type Recipe, RecipeSchema } from '../../procedural-items/recipe'
+import { Assembly } from '../assembly'
 import { BaseNode, nodeType, objectId } from '../base'
 import { CommonProperties, NativeShapeSource } from '../construction-properties'
 import { CutShape } from '../cut'
@@ -13,6 +14,7 @@ import { BimClass, FREE_ELEMENT_CLASSES, HeldOrProxyClass } from '../element-cla
 import { GeometryScriptSource } from '../geometry-source'
 import { Binding, PlanBinding, ShowOnLevels, SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
+import { ProfileSet } from '../profile'
 
 export const Vec3 = z.tuple([z.number(), z.number(), z.number()])
 export type Vec3 = z.infer<typeof Vec3>
@@ -248,6 +250,14 @@ export const ElementAddress = z.object({
 })
 export type ElementAddress = z.infer<typeof ElementAddress>
 
+const BuildUpFields = {
+  layerSet: Assembly.refine(
+    (set) => set.layers.some((layer) => layer.thickness > 0),
+    'A layer set needs a positive body thickness',
+  ).optional(),
+  profileSet: ProfileSet.optional(),
+}
+
 const TypeFields = BaseNode.extend({
   id: objectId('element-type'),
   type: nodeType('element-type'),
@@ -255,6 +265,7 @@ const TypeFields = BaseNode.extend({
   bimClass: BimClass,
   predefinedType: z.string().optional(),
   ...CommonProperties.shape,
+  ...BuildUpFields,
   shapeSource: z.union([ElementShapeSource, NativeShapeSource]),
   paramSchema: z.array(ParamSpec).default([]),
   params: params.default({}),
@@ -283,6 +294,22 @@ export type ElementTypeNode = z.infer<typeof ElementTypeNode>
 export type ElementTypeId = ElementTypeNode['id']
 export const ElementBaseShape = {
   ...CommonProperties.shape,
+  // Missing inherits. Null explicitly uses the native dimensions without a set.
+  layerSet: BuildUpFields.layerSet.nullable(),
+  profileSet: BuildUpFields.profileSet.nullable(),
+  // When a previously empty type first supplies a body, its inverse is
+  // just the empty type. The former dimensions belong to this occurrence.
+  untypedBody: z
+    .strictObject({
+      assembly: Assembly.optional(),
+      section: ProfileSet.optional(),
+      width: z.number().finite().optional(),
+      depth: z.number().finite().optional(),
+      thickness: z.number().finite().optional(),
+      deckThickness: z.number().finite().optional(),
+      shingleThickness: z.number().finite().optional(),
+    })
+    .optional(),
   surfaceBinding: SurfaceBinding.optional(),
   /** Authored turn about the normal; the binding derives the remaining pose. */
   surfaceRotation: z.number().finite().optional(),

@@ -1,14 +1,13 @@
 'use client'
 
-import { type FenceNode, getPlanPointDistance, type WallNode } from '@pascal-app/core'
+import { getPlanPointDistance } from '@pascal-app/core'
 import { type MouseEvent as ReactMouseEvent, useCallback } from 'react'
-import { alignFloorplanDraftPoint } from '../../lib/floorplan'
+import { snapDrawnPoint } from '../../lib/drawing-snap'
 import { resolveGenericFloorplanGridEventPoint } from '../../lib/floorplan-grid-event-point'
-import { snapRegisteredDraftPoint } from '../../lib/registered-draft-snap'
 import { resolveSlabPlanPointSnap } from '../../lib/slab-plan-snap'
-import useEditor, { isAngleSnapActive, isMagneticSnapActive } from '../../store/use-editor'
+import useEditor, { isAngleSnapActive } from '../../store/use-editor'
 import useSegmentDraftChain from '../../store/use-segment-draft-chain'
-import { getSegmentGridStep, type WallPlanPoint } from '../tools/wall/wall-drafting'
+import type { WallPlanPoint } from '../tools/wall/wall-drafting'
 
 type UseFloorplanBackgroundPlacementArgs = {
   activePolygonDraftPoints: WallPlanPoint[]
@@ -19,7 +18,6 @@ type UseFloorplanBackgroundPlacementArgs = {
     event: ReactMouseEvent<SVGSVGElement>,
   ) => void
   fenceDraftStart: WallPlanPoint | null
-  fences: FenceNode[]
   getSnappedFloorplanPoint: (point: WallPlanPoint) => WallPlanPoint
   handleZonePlacementPoint: (point: WallPlanPoint) => void
 
@@ -39,13 +37,6 @@ type UseFloorplanBackgroundPlacementArgs = {
     angleSnap: boolean
   }) => WallPlanPoint
   toPoint2D: (point: WallPlanPoint) => { x: number; y: number }
-  walls: WallNode[]
-  /**
-   * Snap a building-local plan point onto the building's grid lattice at
-   * `step` (the lattice the plan draws, which turns with the building).
-   * Injected — used by the fence branch, which snaps at variable step.
-   */
-  worldGridSnap: (point: WallPlanPoint, step: number) => WallPlanPoint
 }
 
 export function useFloorplanBackgroundPlacement({
@@ -53,7 +44,6 @@ export function useFloorplanBackgroundPlacement({
   clearFencePlacementDraft,
   emitFloorplanGridEvent,
   fenceDraftStart,
-  fences,
 
   getSnappedFloorplanPoint,
 
@@ -71,8 +61,6 @@ export function useFloorplanBackgroundPlacement({
   setFenceDraftStart,
   snapPolygonDraftPoint,
   toPoint2D,
-  walls,
-  worldGridSnap,
 }: UseFloorplanBackgroundPlacementArgs) {
   const handleBackgroundPlacementClick = useCallback(
     (planPoint: WallPlanPoint, event: ReactMouseEvent<SVGSVGElement>) => {
@@ -84,35 +72,7 @@ export function useFloorplanBackgroundPlacement({
       }
 
       if (isFenceBuildActive) {
-        // Fence draft: mode-driven (matches the chip), same as the move
-        // preview. `grid` snaps to the building's grid lattice (the `gridSnap`
-        // callback), `angles` locks 15° rays from the start, `lines`
-        // pulls onto walls / fences / alignment, `off` is free.
-        const fenceStep = getSegmentGridStep()
-        const fenceAngleSnap = fenceDraftStart !== null && isAngleSnapActive()
-        const fenceSnapped = snapRegisteredDraftPoint(
-          'fence',
-          {
-            point: planPoint,
-            walls,
-            fences,
-            start: fenceDraftStart ?? undefined,
-            angleSnap: fenceAngleSnap,
-            magnetic: isMagneticSnapActive(),
-            gridSnap: (p: [number, number]) => worldGridSnap(p, fenceStep),
-          },
-          planPoint,
-        )
-        const fenceGridBase = worldGridSnap(planPoint, fenceStep)
-        const fenceLocked =
-          event.altKey ||
-          fenceSnapped[0] !== fenceGridBase[0] ||
-          fenceSnapped[1] !== fenceGridBase[1]
-        const snappedPoint = fenceLocked
-          ? fenceSnapped
-          : alignFloorplanDraftPoint(fenceSnapped, {
-              applySnap: isMagneticSnapActive() && !fenceAngleSnap,
-            })
+        const snappedPoint = snapDrawnPoint(planPoint, fenceDraftStart ?? undefined)
 
         emitFloorplanGridEvent('click', snappedPoint, event)
         setCursorPoint(snappedPoint)
@@ -198,7 +158,6 @@ export function useFloorplanBackgroundPlacement({
       clearFencePlacementDraft,
       emitFloorplanGridEvent,
       fenceDraftStart,
-      fences,
 
       getSnappedFloorplanPoint,
 
@@ -215,8 +174,6 @@ export function useFloorplanBackgroundPlacement({
       setFenceDraftStart,
       snapPolygonDraftPoint,
       toPoint2D,
-      walls,
-      worldGridSnap,
     ],
   )
 

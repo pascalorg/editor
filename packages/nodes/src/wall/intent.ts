@@ -4,9 +4,12 @@ import {
   getWallBaseElevationForNodes,
   getWallCurveFrameAt,
   getWallEffectiveHeightForNodes,
+  getWallTopLineForNodes,
+  highestWallTop,
   type IntentTopConfig,
   isCurvedWall,
   MIN_WALL_HEIGHT,
+  releaseTop,
   terrainSupportLift,
   type WallNode,
 } from '@pascal-app/core'
@@ -45,14 +48,17 @@ export function wallFollowsLevelPatch(
   wall: WallNode,
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): Partial<WallNode> {
-  return { top: undefined, height: undefined, ...wallBaseRepairPatch(wall, nodes) }
+  return { ...releaseTop(wall, 'storey'), ...wallBaseRepairPatch(wall, nodes) }
 }
 
-export const wallTopIntent: IntentTopConfig<WallNode> = {
+export const wallTopIntent: IntentTopConfig<WallNode> &
+  Required<Pick<IntentTopConfig<WallNode>, 'currentHeight'>> = {
   baseElevation: (wall, nodes) =>
     getWallBaseElevationForNodes(wall, nodes as Record<string, AnyNode>),
   currentHeight: (wall, nodes) =>
-    getWallEffectiveHeightForNodes(wall, nodes as Record<string, AnyNode>, 0),
+    wall.topProfile
+      ? highestWallTop(getWallTopLineForNodes(wall, nodes as Record<string, AnyNode>))
+      : getWallEffectiveHeightForNodes(wall, nodes as Record<string, AnyNode>, 0),
   heightRange: () => ({ min: WALL_INSPECTOR_MIN_HEIGHT, max: WALL_MAX_HEIGHT }),
   handleHeightRange: () => ({ min: MIN_WALL_HEIGHT, max: WALL_MAX_HEIGHT }),
   patchHeight: (_wall, height) => ({ height }),

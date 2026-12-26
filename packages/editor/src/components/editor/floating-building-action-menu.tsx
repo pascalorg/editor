@@ -1,6 +1,6 @@
 'use client'
 
-import { type BuildingNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { type BuildingNode, nodeAt, sceneRegistry, useScene } from '@pascal-app/core'
 import { useViewer, worldBounds } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { useFrame } from '@react-three/fiber'
@@ -37,8 +37,8 @@ export function FloatingBuildingActionMenu() {
       if (!buildingId) return
       // Read lazily at click time — no need to subscribe to nodes for a
       // one-shot action.
-      const node = useScene.getState().nodes[buildingId]
-      if (node?.type !== 'building') return
+      const node = nodeAt(useScene.getState().nodes, buildingId, 'building')
+      if (!node) return
       sfxEmitter.emit('sfx:item-pick')
       setMovingNode(node as BuildingNode)
       setSelection({ buildingId: null })

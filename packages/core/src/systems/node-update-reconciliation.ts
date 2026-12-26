@@ -14,7 +14,7 @@ export function registerNodeUpdateReconciliation(store: SceneStore): void {
       const node = tx.get(id)
       if (!node) continue
       const reconcile = nodeRegistry.forNode(node)?.reconcileUpdate
-      if (!reconcile) continue
+      if (typeof reconcile !== 'function') continue
       for (const update of reconcile(node, document.retainedView().nodes)) {
         tx.updateNode(update.id, update.data)
         store.getState().markDirty(update.id)

@@ -1,7 +1,9 @@
 import {
   type AnyNode,
+  areSemanticValuesEqual,
   buildNodeIntentHeightPatch,
   defaultI18n,
+  derivedParts,
   type ExtentHandle,
   findLevelAncestorId,
   getIntentTopConfig,
@@ -11,14 +13,20 @@ import {
   getNodeIntentHeightRange,
   getNodeIntentPlanAnchor,
   getNodeTopBinding,
+  type IntentGet,
+  isNativeWall,
   type LevelNode,
   type PascalI18n,
   resolveTopBindingSnap,
   type SceneApi,
   type TopBindingSnapResult,
+  topFact,
+  topFollowOf,
+  wallUnderRoof,
 } from '@pascal-app/core'
 import { localizedLevelName } from '@pascal-app/viewer/ui'
 import type { ElevationGuide3D } from '../store/use-elevation-guides'
+import { nodeWith, patchWith } from './node-with'
 
 const DEFAULT_TOP_HANDLE_OFFSET = 0.15
 
@@ -44,6 +52,13 @@ export function formatVerticalDatumLabel(
       values: { target: targetName },
     })
   }
+  if (feature === 'underside') {
+    return i18n._({
+      id: 'editor.intent.datumUnderside',
+      message: '{target} underside',
+      values: { target: targetName },
+    })
+  }
   if (feature === 'elevation') {
     return i18n._({
       id: 'editor.intent.datumElevation',
@@ -59,27 +74,6 @@ export function getIntentNodeBaseElevation(
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): number {
   return getNodeIntentBaseElevation(node, nodes)
-}
-
-/**
- * Merges the transient effective `top` into a top-handle drag preview patch so bound nodes
- * preview the live height/top smoothly without jumping on release. Never written to authored state.
- */
-export function withIntentTopPreviewPatch({
-  patch,
-  snap,
-}: {
-  patch: Partial<AnyNode>
-  snap: TopBindingSnapResult | null
-}): Partial<AnyNode> {
-  if (snap) {
-    return {
-      ...patch,
-      top: { ...snap.top, value: round6(snap.elevation) },
-    } as Partial<AnyNode>
-  }
-  // Overrides merge across drag ticks: also clear a snap acquired during this gesture.
-  return { ...patch, top: undefined } as Partial<AnyNode>
 }
 
 /**
@@ -120,12 +114,11 @@ export function buildIntentTopHandleDescriptor(
       const clamped = round6(Math.min(max, Math.max(min, value)))
       const heightPatch = buildNodeIntentHeightPatch(n, nodes, clamped)
       const existingTop = getNodeTopBinding(n)
-      if (existingTop) {
+      if (existingTop && !Object.hasOwn(heightPatch, 'top')) {
         const baseElevation = getNodeIntentBaseElevation(n, nodes)
-        return {
-          ...heightPatch,
+        return patchWith(heightPatch, {
           top: { ...existingTop, value: round6(baseElevation + clamped) },
-        } as Partial<AnyNode>
+        })
       }
       return heightPatch
     },
@@ -227,11 +220,63 @@ export function intentTopDragFields(
   initialNode: AnyNode,
   patch: Partial<AnyNode>,
   snap: TopBindingSnapResult | null,
+  nodes: Readonly<Record<string, AnyNode>>,
 ): Partial<AnyNode> {
-  const { top: _previewTop, ...authored } = patch as Partial<AnyNode> & { top?: unknown }
-  if (!snap && getNodeTopBinding(initialNode) === undefined) return authored as Partial<AnyNode>
-  return { ...authored, top: snap?.top } as Partial<AnyNode>
+  if (
+    !snap &&
+    (getNodeTopBinding(initialNode) === undefined ||
+      (Object.hasOwn(patch, 'top') && !getNodeTopBinding(patch as AnyNode)))
+  )
+    return patch
+  if (snap) return patchWith(patch, { top: snap.top })
+  // A preview can still carry the old binding alongside the new height.
+  const { top: _, ...height } = patch as Partial<AnyNode> & { top?: unknown }
+  return patchWith(
+    { top: undefined },
+    topFollowOf(initialNode)?.release(initialNode, nodes),
+    height,
+  )
 }
+
+/**
+ * What the scene shows of those fields once they settle, for the preview. Overrides merge across
+ * drag ticks: every field a datum caught on the way may have set is given.
+ */
+export function withIntentTopPreviewPatch({
+  patch,
+  snap,
+  initialNode,
+  nodes,
+}: {
+  patch: Partial<AnyNode>
+  snap: TopBindingSnapResult | null
+  initialNode: AnyNode
+  nodes: Readonly<Record<string, AnyNode>>
+}): Partial<AnyNode> {
+  const fields = { top: undefined, ...intentTopDragFields(initialNode, patch, snap, nodes) }
+  if (!isNativeWall(initialNode)) {
+    return (
+      snap && derivedParts(nodeWith(initialNode, fields)).top
+        ? { ...fields, top: { ...snap.top, value: round6(snap.elevation) } }
+        : fields
+    ) as Partial<AnyNode>
+  }
+  const { topProfile, endHeightOffset } = initialNode
+  if (!snap) return patchWith({ topProfile, endHeightOffset }, fields)
+  const under = wallUnderRoof(nodeWith(initialNode, { top: snap.top }), nodes)
+  return patchWith(
+    fields,
+    under ?? {
+      top: { ...snap.top, value: round6(snap.elevation) },
+      topProfile: undefined,
+      endHeightOffset,
+    },
+  )
+}
+
+/** Whether a top was changed since it was taken hold of: a drag of it no longer says what it shows. */
+export const topChangedSince = (held: AnyNode, now: AnyNode | undefined, get: IntentGet): boolean =>
+  !now || !areSemanticValuesEqual(topFact(held, get), topFact(now, get))
 
 /**
  * Commits a top-handle drag for any `intent.top` node with zero dialogs:
@@ -249,12 +294,18 @@ export function commitIntentTopDrag({
 }: {
   initialNode: AnyNode
   overrideId: AnyNode['id']
+  /** What the last tick was given, before it was dressed for the preview. */
   patch: Partial<AnyNode>
   snap: TopBindingSnapResult | null
   sceneApi: SceneApi
   baseCommit?: (patch: Partial<AnyNode>) => void
 }): void {
-  const data = intentTopDragFields(initialNode, patch, snap) as Partial<AnyNode> & { top?: unknown }
+  const data = intentTopDragFields(
+    initialNode,
+    patch,
+    snap,
+    sceneApi.nodes(),
+  ) as Partial<AnyNode> & { top?: unknown }
   if (!baseCommit) {
     sceneApi.update(overrideId, data)
     return

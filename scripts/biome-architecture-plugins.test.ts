@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url'
 // must still violate its rule, so the list only shrinks as legacy code is migrated.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const GLOBAL_SCENE_READ = './scripts/biome/global-scene-read.grit'
+const NODE_SPREAD = './scripts/biome/node-spread.grit'
 const PLUGINS = [
+  NODE_SPREAD,
   './scripts/biome/kind-switch.grit',
   './scripts/biome/move-handler-scene-write.grit',
   './scripts/biome/shift-snap-bypass.grit',
@@ -94,6 +96,28 @@ describe('review-architecture Biome plugins', () => {
         LINT_TIMEOUT_MS,
       )
   }
+})
+
+test('node-spread refuses a written out spread of a node of any kind, and only that', () => {
+  const head = `import type { AnyNode } from '@pascal-app/core'
+declare const node: AnyNode
+declare const patch: Partial<AnyNode>
+export const made =`
+  const errorsOf = (value: string) => {
+    const file = join(scratch, 'node-spread.ts')
+    writeFileSync(file, `${head} ${value}\n`)
+    return pluginErrorsByFile(NODE_SPREAD, [file]).get(relative(root, file)) ?? 0
+  }
+  for (const refused of [
+    '{ ...node, ...patch } as AnyNode',
+    '({ ...node, ...patch }) as AnyNode',
+    '{ ...patch, name: null } as Partial<AnyNode>',
+    "{ id: 'x', ...node } as AnyNode & { id: string }",
+    '{\n  ...node,\n  children: [],\n} as AnyNode',
+  ])
+    expect(errorsOf(refused)).toBe(1)
+  for (const allowed of ["{ id: 'x', list: [...[1]] } as unknown as AnyNode", 'node as AnyNode'])
+    expect(errorsOf(allowed)).toBe(0)
 })
 
 // Non-UI code in the built-in kinds computes on the scene it is handed — a detached scene, a

@@ -270,6 +270,27 @@ describe('intent resolver', () => {
     expect(element(doc).top?.value).toBe(4)
     expect(element(doc).params.h).toBe(3)
   })
+  test('undo gives an element its whole top or leaves the one somebody else gave it', () => {
+    const another = { origin: 'host', history: 'ignore' } as const
+    const lost = fixture()
+    const { doc, b, node } = lost
+    doc.transact(local, (tx) => tx.updateNode(node.id, { top: undefined, params: { h: 5 } }))
+    doc.transact(another, (tx) => tx.deleteNode(b.id))
+    doc.history.undo()
+    expect(element(doc).top).toBeUndefined()
+    expect(element(doc).params.h).toBe(2)
+
+    const other = fixture()
+    const bind = { top: { target: other.a.id, offset: 0, feature: 'top' }, name: 'Post' } as const
+    other.doc.transact(local, (tx) => tx.updateNode(node.id, bind))
+    other.doc.transact(another, (tx) =>
+      tx.updateNode(node.id, { top: undefined, params: { h: 8 } }),
+    )
+    other.doc.history.undo()
+    expect(element(other.doc)).toMatchObject({ params: { h: 8 } })
+    expect(element(other.doc).top).toBeUndefined()
+    expect(element(other.doc).name).not.toBe('Post')
+  })
   test('load overwrites drift even on current-version scenes', () => {
     const { doc } = fixture()
     const snapshot = structuredClone(doc.snapshot())

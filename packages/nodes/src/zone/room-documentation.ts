@@ -1,5 +1,6 @@
 import {
   type AnyNode,
+  computeRoomVolume,
   deriveZoneQuantityReport,
   type FloorplanSchedule,
   type ZoneNode,
@@ -51,7 +52,7 @@ export function buildRoomFloorplanSchedule(args: {
         wallFinish: valueOrDash(zone.wallFinish),
         ceilingFinish: valueOrDash(zone.ceilingFinish),
         ceilingHeight: formatConstructionLength(
-          zone.ceilingHeight,
+          computeRoomVolume(zone, args.nodes)?.meanClearHeight ?? zone.ceilingHeight,
           args.unit,
           args.profile ?? 'document',
         ),

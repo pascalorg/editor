@@ -1,6 +1,7 @@
 import {
   junctionAtEnd,
   miterAtEnd,
+  type PolygonInput,
   type WallIntersection,
   type WallMiterData,
   type WallNode,
@@ -22,6 +23,8 @@ export type WallTreatmentLevelData = {
   walls: readonly WallNode[]
   supports?: ReadonlyMap<string, WallSlabSupport>
   miterDataByProud: ReadonlyMap<number, WallMiterData>
+  /** The outlines of the floor's openings. */
+  voids?: readonly PolygonInput[]
 }
 
 export type WallJoints = {

@@ -4,7 +4,6 @@ import {
   type AnyNodeId,
   BuildingNode,
   clearSceneHistory,
-  createSceneApi,
   FLAT_GROUND,
   type GeometryContext,
   LevelNode,
@@ -27,7 +26,6 @@ import { buildPlantingFloorplan } from './floorplan'
 
 import { buildPlantingGeometry } from './geometry'
 import { plantingParametrics } from './parametrics'
-import { placePlanting } from './placement'
 import { editPlantingPlants } from './plants-panel'
 
 const plantingsOnChangedScene = (
@@ -260,37 +258,6 @@ describe('planting atomic scene edits', () => {
     globalThis.requestAnimationFrame = frame
     globalThis.cancelAnimationFrame = cancel
     clearSceneHistory()
-  })
-  test('drawing commits one compact Site child and selects it; refused geometry writes nothing', () => {
-    const selected: AnyNodeId[] = [],
-      api = createSceneApi(useScene)
-    const id = placePlanting(api, outline, (id) => selected.push(id))
-    expect(selected).toEqual([id as AnyNodeId])
-    expect(
-      Object.values(useScene.getState().nodes).filter((n) => n.type === 'planting'),
-    ).toHaveLength(1)
-    expect(useScene.getState().nodes[id!]).toMatchObject({ parentId: site.id, outline, gen: 1 })
-    expect((useScene.getState().nodes[site.id] as SiteNode).children).toContain(id as AnyNodeId)
-    const before = useScene.getState().nodes,
-      errors: string[] = []
-    expect(
-      placePlanting(
-        api,
-        [
-          [0, 0],
-          [2, 2],
-          [0, 2],
-          [2, 0],
-        ],
-        () => {
-          throw new Error('Refusal selected a bed')
-        },
-        site.id,
-        (error) => errors.push(error),
-      ),
-    ).toBeNull()
-    expect(errors.length).toBe(1)
-    expect(useScene.getState().nodes).toBe(before)
   })
   test('species edits validate before one write, do not mutate the supplied list and reject empty/oversize lists', () => {
     const node = bed()

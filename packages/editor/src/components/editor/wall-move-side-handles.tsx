@@ -2,15 +2,9 @@
 
 import {
   type AnyNodeId,
-  type FenceNode,
-  getFenceCenterlineFrameAt,
-  getFenceCenterlineLength,
   getWallBaseElevationForNodes,
   getWallCurveFrameAt,
-  getWallCurveLength,
   getWallEffectiveHeightForNodes,
-  getWallLocalFaceZ,
-  getWallThickness,
   isCurvedWall,
   isNativeWall,
   sceneRegistry,
@@ -19,125 +13,52 @@ import {
   type WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
-import { createPortal, type ThreeEvent, useThree } from '@react-three/fiber'
+import { createPortal, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useState } from 'react'
 import {
   BufferGeometry,
   Color,
   CylinderGeometry,
-  DoubleSide,
-  ExtrudeGeometry,
   type Object3D,
   OrthographicCamera,
   Plane,
-  Ray,
-  Shape,
-  Vector2,
   Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import {
   clearStructuralElevationGuide,
-  getFenceBaseElevationForNodes,
   publishStructuralElevationGuide,
   resolveStructuralElevationSnap,
 } from '../../lib/elevation-guides'
 import { useRoomHandleDrag, wallPushHandles } from '../../lib/room-handle-drag'
-import { sfxEmitter } from '../../lib/sfx-bus'
 import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../store/use-editor'
 import useInteractionScope, {
-  useEndpointReshape,
   useIsCurveReshape,
   useMovingNode,
 } from '../../store/use-interaction-scope'
-import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
 import { resolveResizeSnapValue } from './handles/resize-snap'
 import { type HandleDragControls, useHandleDrag } from './handles/use-handle-drag'
-import { MeasurementPill } from './measurement-pill'
-import {
-  ARROW_COLOR,
-  ARROW_HOVER_COLOR,
-  createArrowHitAreaGeometry,
-  createEndpointHitAreaGeometry,
-  HandleArrow,
-  InvisibleHandleHitArea,
-  NO_RAYCAST,
-  useInvisibleHitAreaMaterial,
-} from './node-arrow-handles'
+import { ARROW_COLOR, ARROW_HOVER_COLOR, HandleArrow } from './node-arrow-handles'
 import { WallPushArrow } from './wall-push-arrow'
 
-const HANDLE_OFFSET = 0.27
-const HANDLE_MIN_OFFSET = 0.33
-const HANDLE_MIN_HEIGHT = 0.4
-const HANDLE_TOP_INSET = 0.08
-// Match the door arrows: scale the rendered chevron down to ~two-thirds
-// so the in-world handles read as a single UI family.
-const ARROW_SCALE = 0.65
-const CORNER_HEX_RADIUS = 0.11
 const CORNER_DASH_SIZE = 0.1
 const CORNER_GAP_SIZE = 0.07
 const CORNER_DASH_THICKNESS = 0.006
-const CORNER_FLOOR_OFFSET = 0.01
-const THICKNESS_HANDLE_RADIUS = 0.075
-const MIN_WALL_THICKNESS = 0.05
-
-type WallMoveHandle = {
-  key: string
-  position: [number, number, number]
-  rotationY: number
-}
-
-function createArrowHandleGeometry() {
-  // Classic arrow silhouette — chevron head + rectangular shaft — extruded
-  // slightly so the handle reads as a 3D plate but stays visually light.
-  const shape = new Shape()
-  shape.moveTo(0.22, 0)
-  shape.lineTo(-0.04, 0.12)
-  shape.lineTo(-0.04, 0.035)
-  shape.lineTo(-0.2, 0.035)
-  shape.lineTo(-0.2, -0.035)
-  shape.lineTo(-0.04, -0.035)
-  shape.lineTo(-0.04, -0.12)
-  shape.lineTo(0.22, 0)
-
-  const geometry = new ExtrudeGeometry(shape, {
-    depth: 0.045,
-    bevelEnabled: true,
-    bevelThickness: 0.018,
-    bevelSize: 0.02,
-    bevelOffset: 0,
-    bevelSegments: 8,
-    curveSegments: 16,
-    steps: 1,
-  })
-
-  // Centre the extruded plate around y=0 and re-orient it so the depth
-  // axis points up: the chevron lies flat in the XZ plane, tip along +X,
-  // wings spread across ±Z.
-  geometry.translate(0, 0, -0.0225)
-  geometry.rotateX(-Math.PI / 2)
-  geometry.computeVertexNormals()
-  geometry.computeBoundingSphere()
-  return geometry
-}
 
 export function WallMoveSideHandles() {
   const selectedIds = useViewer((state) => state.selection.selectedIds)
   const mode = useEditor((state) => state.mode)
   const isFloorplanHovered = useEditor((state) => state.isFloorplanHovered)
   const movingNode = useMovingNode()
-  const endpointReshape = useEndpointReshape()
   const isCurveReshape = useIsCurveReshape()
   const isPushing = useRoomHandleDrag((state) => state.drag?.kind === 'push')
 
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : null
-  // A wall's base height, push and pull grips; a fence's thickness dots. The rest of a wall's
-  // handles are its registry handles.
+  // A wall's base height, push and pull grips. The rest of its handles are its registry handles.
   const selectedNode = useScene((state) => {
     const node = selectedId ? state.nodes[selectedId as AnyNodeId] : null
-    return isNativeWall(node) || node?.type === 'fence' ? node : null
+    return isNativeWall(node) ? node : null
   })
 
   const shouldRender =
@@ -145,17 +66,12 @@ export function WallMoveSideHandles() {
     !isFloorplanHovered &&
     mode !== 'delete' &&
     !movingNode &&
-    !endpointReshape &&
     !isCurveReshape &&
     !isPushing
 
   if (!(shouldRender && selectedNode)) return null
 
-  return isNativeWall(selectedNode) ? (
-    <WallMoveSideHandlesForWall wall={selectedNode} />
-  ) : (
-    <FenceThicknessHandles fence={selectedNode} />
-  )
+  return <WallMoveSideHandlesForWall wall={selectedNode} />
 }
 
 function WallMoveSideHandlesForWall({ wall }: { wall: WallNode }) {
@@ -220,283 +136,6 @@ function WallMoveSideHandlesForWall({ wall }: { wall: WallNode }) {
         wall={effectiveWall}
       />
     </>,
-    levelObject,
-  )
-}
-
-function closestAxisParameterToRay(axisOrigin: Vector3, axisDirection: Vector3, ray: Ray) {
-  const originToRay = new Vector3().subVectors(axisOrigin, ray.origin)
-  const directionDot = axisDirection.dot(ray.direction)
-  const axisDot = axisDirection.dot(originToRay)
-  const rayDot = ray.direction.dot(originToRay)
-  const denominator = 1 - directionDot * directionDot
-  if (Math.abs(denominator) < 1e-6) return -axisDot
-
-  const axisParameter = (directionDot * rayDot - axisDot) / denominator
-  const rayParameter = rayDot + directionDot * axisParameter
-  return rayParameter < 0 ? -axisDot : axisParameter
-}
-
-function StructureThicknessHandle({
-  node,
-  side,
-  baseElevation,
-  levelObject,
-}: {
-  node: WallNode | FenceNode
-  side: 1 | -1
-  baseElevation: number
-  levelObject: Object3D
-}) {
-  const [isHovered, setIsHovered] = useState(false)
-  const [isDragging, setIsDragging] = useState(false)
-  const { camera } = useThree()
-  const unit = useViewer((state) => state.unit)
-  const zoom = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
-  const frame =
-    node.type === 'fence' ? getFenceCenterlineFrameAt(node, 0.5) : getWallCurveFrameAt(node, 0.5)
-  const thickness = node.type === 'fence' ? (node.thickness ?? 0.08) : getWallThickness(node)
-  const structureHeight =
-    node.type === 'fence'
-      ? (node.height ?? 1.8)
-      : getWallEffectiveHeightForNodes(node, useScene.getState().nodes, 0.5)
-  const outward = new Vector2(frame.normal.x * side, frame.normal.y * side)
-  const faceOffset = getWallLocalFaceZ({ ...node, thickness }, side > 0 ? 'a' : 'b') * side + 0.006
-  const position: [number, number, number] = [
-    frame.point.x + outward.x * faceOffset,
-    structureHeight / 2,
-    frame.point.y + outward.y * faceOffset,
-  ]
-  const rotationY = Math.atan2(outward.x, outward.y)
-  const isActive = isHovered || isDragging
-  const scale = zoom * (isActive ? 1.18 : 1)
-  const hitGeometry = useMemo(() => createEndpointHitAreaGeometry(0.13), [])
-  const hitMaterial = useInvisibleHitAreaMaterial()
-  const dotMaterial = useMemo(
-    () =>
-      new MeshBasicNodeMaterial({
-        color: new Color(ARROW_COLOR),
-        side: DoubleSide,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    [],
-  )
-  const ringMaterial = useMemo(
-    () =>
-      new MeshBasicNodeMaterial({
-        color: new Color(ARROW_HOVER_COLOR),
-        side: DoubleSide,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    [],
-  )
-  const dragControls = useMemo<HandleDragControls>(
-    () => ({
-      onStart: () => {},
-      onEnd: () => {},
-    }),
-    [],
-  )
-
-  useEffect(() => {
-    dotMaterial.color.set(isActive ? ARROW_HOVER_COLOR : ARROW_COLOR)
-  }, [dotMaterial, isActive])
-  useEffect(() => () => hitGeometry.dispose(), [hitGeometry])
-  useEffect(() => () => dotMaterial.dispose(), [dotMaterial])
-  useEffect(() => () => ringMaterial.dispose(), [ringMaterial])
-  useEffect(
-    () => () => {
-      if (document.body.style.cursor === 'ew-resize') document.body.style.cursor = ''
-    },
-    [],
-  )
-
-  const activateThicknessResize = useHandleDrag({
-    kind: 'drag',
-    cursor: 'ew-resize',
-    dragControls,
-    handleIndex: side > 0 ? 0 : 1,
-    node,
-    rideObject: levelObject,
-    setIsDragging,
-    onStart: ({ event, getPointerRay, initialNode, nodeId, rideObject }) => {
-      if (!isNativeWall(initialNode) && initialNode.type !== 'fence') return null
-
-      rideObject.updateWorldMatrix(true, false)
-      const initialFrame =
-        initialNode.type === 'fence'
-          ? getFenceCenterlineFrameAt(initialNode, 0.5)
-          : getWallCurveFrameAt(initialNode, 0.5)
-      const localAxis = new Vector3(initialFrame.normal.x * side, 0, initialFrame.normal.y * side)
-      const initialStructureHeight =
-        initialNode.type === 'fence'
-          ? (initialNode.height ?? 1.8)
-          : getWallEffectiveHeightForNodes(initialNode, useScene.getState().nodes, 0.5)
-      const initialStructureThickness =
-        initialNode.type === 'fence'
-          ? (initialNode.thickness ?? 0.08)
-          : getWallThickness(initialNode)
-      const initialFaceOffset =
-        getWallLocalFaceZ(
-          { ...initialNode, thickness: initialStructureThickness },
-          side > 0 ? 'a' : 'b',
-        ) *
-          side +
-        0.006
-      const minimumThickness = initialNode.type === 'fence' ? 0.03 : MIN_WALL_THICKNESS
-      const localOrigin = new Vector3(
-        initialFrame.point.x + localAxis.x * initialFaceOffset,
-        baseElevation + initialStructureHeight / 2,
-        initialFrame.point.y + localAxis.z * initialFaceOffset,
-      )
-      const worldOrigin = localOrigin.clone().applyMatrix4(rideObject.matrixWorld)
-      const worldAxisEnd = localOrigin.clone().add(localAxis).applyMatrix4(rideObject.matrixWorld)
-      const worldAxis = worldAxisEnd.sub(worldOrigin)
-      const axisScale = worldAxis.length()
-      if (axisScale < 1e-6) return null
-      worldAxis.normalize()
-
-      const pointerRay = new Ray()
-      const initialPointer =
-        closestAxisParameterToRay(
-          worldOrigin,
-          worldAxis,
-          getPointerRay(event.nativeEvent.clientX, event.nativeEvent.clientY, pointerRay),
-        ) / axisScale
-      let lastThickness = initialStructureThickness
-
-      return {
-        onBegin: () => {
-          useInteractionScope.getState().begin({
-            kind: 'handle-drag',
-            nodeId,
-            handle: 'thickness',
-          })
-        },
-        onEnd: () => {
-          useInteractionScope.getState().endIf((scope) => scope.kind === 'handle-drag')
-        },
-        move: ({ event: moveEvent, getPointerRay: getMovePointerRay }) => {
-          const currentPointer =
-            closestAxisParameterToRay(
-              worldOrigin,
-              worldAxis,
-              getMovePointerRay(moveEvent.clientX, moveEvent.clientY, pointerRay),
-            ) / axisScale
-          const rawThickness = initialStructureThickness + (currentPointer - initialPointer) * 2
-          const nextThickness = Math.max(
-            minimumThickness,
-            resolveResizeSnapValue({
-              rawValue: rawThickness,
-              fallbackValue: lastThickness,
-              gridSnapEnabled: true,
-              gridSnapActive: isGridSnapActive(),
-              gridSnapStep: useEditor.getState().gridSnapStep,
-              magneticSnapActive: false,
-            }),
-          )
-          if (nextThickness !== lastThickness) sfxEmitter.emit('sfx:resize')
-          lastThickness = nextThickness
-          return { thickness: nextThickness }
-        },
-      }
-    },
-  })
-
-  return (
-    <>
-      <group position={position} rotation={[0, rotationY, 0]} scale={scale}>
-        <InvisibleHandleHitArea
-          geometry={hitGeometry}
-          material={hitMaterial}
-          onPointerDown={activateThicknessResize}
-          onPointerEnter={(event) => {
-            event.stopPropagation()
-            setIsHovered(true)
-            document.body.style.cursor = 'ew-resize'
-          }}
-          onPointerLeave={(event) => {
-            event.stopPropagation()
-            setIsHovered(false)
-            if (!isDragging && document.body.style.cursor === 'ew-resize') {
-              document.body.style.cursor = ''
-            }
-          }}
-          scale={1}
-        />
-        <mesh material={dotMaterial} raycast={NO_RAYCAST} renderOrder={1003}>
-          <circleGeometry args={[THICKNESS_HANDLE_RADIUS, 32]} />
-        </mesh>
-        <mesh material={ringMaterial} raycast={NO_RAYCAST} renderOrder={1002}>
-          <ringGeometry args={[THICKNESS_HANDLE_RADIUS, THICKNESS_HANDLE_RADIUS * 1.18, 32]} />
-        </mesh>
-      </group>
-      {isDragging ? (
-        <Html
-          center
-          position={[position[0], position[1] + 0.22, position[2]]}
-          style={{ pointerEvents: 'none', userSelect: 'none' }}
-          zIndexRange={[25, 0]}
-        >
-          <MeasurementPill
-            height={structureHeight}
-            length={
-              node.type === 'fence' ? getFenceCenterlineLength(node) : getWallCurveLength(node)
-            }
-            primary="thickness"
-            thickness={thickness}
-            unit={unit}
-          />
-        </Html>
-      ) : null}
-    </>
-  )
-}
-
-function FenceThicknessHandles({ fence }: { fence: FenceNode }) {
-  const nodes = useScene((state) => state.nodes)
-  const liveOverride = useLiveNodeOverrides((state) => state.overrides.get(fence.id))
-  const effectiveFence = useMemo(
-    () => (liveOverride ? ({ ...fence, ...liveOverride } as FenceNode) : fence),
-    [fence, liveOverride],
-  )
-  const [levelObject, setLevelObject] = useState<Object3D | null>(() =>
-    fence.parentId ? (sceneRegistry.nodes.get(fence.parentId) ?? null) : null,
-  )
-
-  useEffect(() => {
-    let frameId = 0
-    const resolveLevelObject = () => {
-      const next = fence.parentId ? (sceneRegistry.nodes.get(fence.parentId) ?? null) : null
-      setLevelObject(next)
-      if (!next) frameId = window.requestAnimationFrame(resolveLevelObject)
-    }
-    resolveLevelObject()
-    return () => {
-      if (frameId) window.cancelAnimationFrame(frameId)
-    }
-  }, [fence.parentId])
-
-  if (!levelObject) return null
-
-  const baseElevation = getFenceBaseElevationForNodes(effectiveFence, nodes)
-  return createPortal(
-    <group position={[0, baseElevation, 0]}>
-      <StructureThicknessHandle
-        baseElevation={baseElevation}
-        levelObject={levelObject}
-        node={effectiveFence}
-        side={1}
-      />
-      <StructureThicknessHandle
-        baseElevation={baseElevation}
-        levelObject={levelObject}
-        node={effectiveFence}
-        side={-1}
-      />
-    </group>,
     levelObject,
   )
 }
@@ -673,176 +312,4 @@ function WallBaseElevationHandle({
       />
     </>
   )
-}
-
-function FenceMoveArrowHandle({ fence, handle }: { fence: FenceNode; handle: WallMoveHandle }) {
-  const [isHovered, setIsHovered] = useState(false)
-  const arrowGeometry = useMemo(() => createArrowHandleGeometry(), [])
-  const hitGeometry = useMemo(() => createArrowHitAreaGeometry(), [])
-  const hitMaterial = useInvisibleHitAreaMaterial()
-  const arrowMaterial = useMemo(
-    () =>
-      new MeshBasicNodeMaterial({
-        color: new Color(ARROW_COLOR),
-        side: DoubleSide,
-        depthTest: false,
-        depthWrite: false,
-        transparent: true,
-        opacity: 1,
-      }),
-    [],
-  )
-  const { camera } = useThree()
-
-  const zoom = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
-  const baseScale = zoom * ARROW_SCALE
-  const scale = (isHovered ? 1.12 : 1) * baseScale
-
-  useEffect(() => {
-    arrowMaterial.color.set(isHovered ? ARROW_HOVER_COLOR : ARROW_COLOR)
-  }, [arrowMaterial, isHovered])
-
-  useEffect(
-    () => () => {
-      if (document.body.style.cursor === 'grab' || document.body.style.cursor === 'grabbing') {
-        document.body.style.cursor = ''
-      }
-    },
-    [],
-  )
-
-  useEffect(() => () => arrowGeometry.dispose(), [arrowGeometry])
-  useEffect(() => () => hitGeometry.dispose(), [hitGeometry])
-  useEffect(() => () => arrowMaterial.dispose(), [arrowMaterial])
-
-  const activateFenceMove = (event: ThreeEvent<PointerEvent>) => {
-    if (event.button !== 0) return
-    event.stopPropagation()
-    suppressBoxSelectForPointer(event)
-    document.body.style.cursor = 'grabbing'
-
-    sfxEmitter.emit('sfx:item-pick')
-    useEditor.getState().setMovingNode(fence)
-    useInteractionScope.getState().endIf((s) => s.kind === 'reshaping' && s.reshape === 'endpoint')
-    useInteractionScope.getState().endIf((s) => s.kind === 'reshaping' && s.reshape === 'curve')
-    // Keep the fence selected so it stays active once the move commits.
-  }
-
-  return (
-    <group position={handle.position} rotation={[0, handle.rotationY, 0]}>
-      <InvisibleHandleHitArea
-        geometry={hitGeometry}
-        material={hitMaterial}
-        onPointerDown={activateFenceMove}
-        onPointerEnter={(event) => {
-          event.stopPropagation()
-          setIsHovered(true)
-          document.body.style.cursor = 'grab'
-        }}
-        onPointerLeave={(event) => {
-          event.stopPropagation()
-          setIsHovered(false)
-          if (document.body.style.cursor === 'grab') {
-            document.body.style.cursor = ''
-          }
-        }}
-        scale={baseScale}
-      />
-      <mesh
-        // Pass geometry as a prop — see WallHeightArrowHandle for the
-        // WebGPU "Vertex buffer slot 0 ... was not set" rationale.
-        frustumCulled={false}
-        geometry={arrowGeometry}
-        material={arrowMaterial}
-        raycast={NO_RAYCAST}
-        renderOrder={1002}
-        scale={scale}
-      />
-    </group>
-  )
-}
-
-function WallMoveSideHandlesForFence({ fence }: { fence: FenceNode }) {
-  const [levelObject, setLevelObject] = useState<Object3D | null>(() =>
-    fence.parentId ? (sceneRegistry.nodes.get(fence.parentId) ?? null) : null,
-  )
-
-  useEffect(() => {
-    let frameId = 0
-
-    const resolveLevelObject = () => {
-      const nextLevelObject = fence.parentId
-        ? (sceneRegistry.nodes.get(fence.parentId) ?? null)
-        : null
-      setLevelObject((currentLevelObject) => {
-        if (currentLevelObject === nextLevelObject) {
-          return currentLevelObject
-        }
-        return nextLevelObject
-      })
-
-      if (!nextLevelObject) {
-        frameId = window.requestAnimationFrame(resolveLevelObject)
-      }
-    }
-
-    resolveLevelObject()
-
-    return () => {
-      if (frameId) {
-        window.cancelAnimationFrame(frameId)
-      }
-    }
-  }, [fence.parentId])
-
-  const handles = useMemo(() => getFenceMoveHandles(fence), [fence])
-
-  if (!levelObject || handles.length === 0) return null
-
-  return createPortal(
-    <group>
-      {handles.map((handle) => (
-        <FenceMoveArrowHandle fence={fence} handle={handle} key={handle.key} />
-      ))}
-    </group>,
-    levelObject,
-  )
-}
-
-function getFenceMoveHandles(fence: FenceNode): WallMoveHandle[] {
-  const dx = fence.end[0] - fence.start[0]
-  const dz = fence.end[1] - fence.start[1]
-  const length = Math.hypot(dx, dz)
-
-  if (length < 1e-6) {
-    return []
-  }
-
-  const midpoint: [number, number] = [
-    (fence.start[0] + fence.end[0]) / 2,
-    (fence.start[1] + fence.end[1]) / 2,
-  ]
-  const normal: [number, number] = [-dz / length, dx / length]
-  const fenceHeight = fence.height ?? 1.8
-  const handleHeight = Math.max(fenceHeight - HANDLE_TOP_INSET, HANDLE_MIN_HEIGHT)
-  const offset = Math.max((fence.thickness ?? 0.1) / 2 + HANDLE_OFFSET, HANDLE_MIN_OFFSET)
-
-  return [
-    buildWallMoveHandle('front', midpoint, normal, offset, handleHeight),
-    buildWallMoveHandle('back', midpoint, [-normal[0], -normal[1]], offset, handleHeight),
-  ]
-}
-
-function buildWallMoveHandle(
-  key: string,
-  midpoint: [number, number],
-  direction: [number, number],
-  offset: number,
-  height: number,
-): WallMoveHandle {
-  return {
-    key,
-    position: [midpoint[0] + direction[0] * offset, height, midpoint[1] + direction[1] * offset],
-    rotationY: Math.atan2(-direction[1], direction[0]),
-  }
 }

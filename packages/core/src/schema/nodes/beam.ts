@@ -6,6 +6,7 @@ import {
   structuralConstruction,
   structuralFields,
 } from '../element-construction'
+import { ProfileSet } from '../profile'
 
 const INCH = 0.0254
 const PlanPoint = z.tuple([z.number(), z.number()])
@@ -179,6 +180,7 @@ export const LegacyBeamNode = BaseNode.extend({
 
 export const BeamNode = BaseNode.extend({
   ...structuralFields('beam'),
+  section: ProfileSet.optional(),
   ...LegacyBeamNode.shape,
 })
   .overwrite(projectStructuralParent)

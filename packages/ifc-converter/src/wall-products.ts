@@ -13,7 +13,7 @@ import type { StepValue } from './export/step'
 // Path membership is an IFC relationship. Keep only editable recipe parameters
 // here. Never let a product property override identity or containment.
 const fields = {
-  wall: 'justification thickness height endHeightOffset curveOffset frontSide backSide assembly wallType curtainWall railing supportOffset supportSlabId underpinning faceRegions skirting crown chairRail slots',
+  wall: 'justification thickness height endHeightOffset topProfile curveOffset frontSide backSide assembly layerSet untypedBody wallType curtainWall railing supportOffset supportSlabId underpinning faceRegions skirting crown chairRail slots',
   door: 'position rotation side width height doorCategory doorType leafCount openingShape frameThickness frameDepth sidelightLeft sidelightRight transomHeight hingesSide swingDirection swingAngle threshold thresholdHeight casingFaceA casingFaceB casingWidth slots',
   window:
     'position rotation side width height windowType openingShape frameThickness frameDepth rowRatios columnRatios corner sill sillDepth sillThickness sillWidth sillProjection sillExtension casingFaceA casingFaceB casingWidth slots',

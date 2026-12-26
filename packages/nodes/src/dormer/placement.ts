@@ -2,26 +2,25 @@ import {
   type AnyNode,
   createDormerDefaultWindow,
   DormerNode,
-  evaluateSurface,
   getDormerDefaultWindowFace,
   getRoofSegmentSurfaceY,
   isNativeRoofSegment,
-  type PlacementDefinition,
+  type PlacedDefinition,
   type PlacementEditPlan,
   type RoofSegmentNode,
 } from '@pascal-app/core'
 
 /** A new dormer looks down the slope under it, and R turns it from there. */
-export const landDormer: NonNullable<PlacementDefinition<DormerNode>['placeOnHost']> = (
+export const landDormer: NonNullable<PlacedDefinition<DormerNode>['fit']> = (
   node,
-  { host, nodes, turned },
+  { surface, nodes, turned },
 ) => {
   const at = node.surfaceBinding
-  if (!at || nodes[node.id]) return null
-  const [x, , z] = evaluateSurface(host, at.feature, at.u, at.v).axes[1]
-  if (Math.hypot(x, z) < 1e-6) return null
+  if (!at || !surface || nodes[node.id]) return { node }
+  const [x, , z] = surface.frame(at.u, at.v).axes[1]
+  if (Math.hypot(x, z) < 1e-6) return { node }
   const yaw = Math.atan2(x, z)
-  return { node: { ...node, rotation: turned?.(yaw) ?? yaw }, valid: true }
+  return { node: { ...node, rotation: turned(yaw) } }
 }
 
 const STANDARD = DormerNode.parse({})

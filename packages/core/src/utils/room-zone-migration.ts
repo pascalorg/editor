@@ -74,14 +74,14 @@ function* facesByLevel(nodes: SceneNodes) {
           boundaryWallIds: [
             ...new Set(
               room.spans
-                .filter((span) => span.kind === 'wall')
+                .filter((span) => span.mode === 'body')
                 .map((span) => span.boundaryId as WallNode['id']),
             ),
           ].sort(),
           boundarySeparatorIds: [
             ...new Set(
               room.spans
-                .filter((span) => span.kind === 'separator')
+                .filter((span) => span.mode === 'line')
                 .map((span) => span.boundaryId as SeparatorNode['id']),
             ),
           ].sort(),

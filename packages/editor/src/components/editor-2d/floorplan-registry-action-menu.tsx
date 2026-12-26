@@ -1,9 +1,7 @@
 'use client'
 
 import {
-  type AnyNode,
   type AnyNodeId,
-  collectionIdsOf,
   getWallMidpointHandlePoint,
   isNodeDuplicable,
   nodeRegistry,
@@ -19,19 +17,14 @@ import { useReducedMotion } from '../../hooks/use-reduced-motion'
 import { resolveMoveActionNode } from '../../lib/direct-manipulation'
 import { deleteByHand } from '../../lib/edit-consent'
 import { getFloorplanNodeExtension } from '../../lib/floorplan/floorplan-extension'
-import {
-  createFreshPlacementSubtree,
-  duplicatesAsFreshSubtree,
-  prepareFreshPlacementRootDuplicate,
-} from '../../lib/fresh-planar-placement'
-import { putAway } from '../../lib/in-hand'
 import { resolveOverlayPolicy } from '../../lib/interaction/overlay-policy'
 import { curveReshapeScope } from '../../lib/interaction/scope'
-import { duplicateWithoutMove, registryMoveDisabled } from '../../lib/node-action-movement'
+import { registryMoveDisabled } from '../../lib/node-action-movement'
 import { subjectInSentence, useNodeSubject } from '../../lib/node-subject'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import useEditor from '../../store/use-editor'
 import useInteractionScope from '../../store/use-interaction-scope'
+import { duplicateNodeAndPickUp } from '../editor/duplicate-node'
 import { NodeActionMenu } from '../editor/node-action-menu'
 import { QuickActionRow } from '../editor/quick-action-row'
 import { startZoneRoomTransform } from '../editor/room-controls'
@@ -59,8 +52,7 @@ const HANDLE_CLEARANCE = 14
  *  - Curve (wall only): enters curve reshape mode. The selected wall's
  *    midpoint curve handle remains visible so it can be dragged in plan.
  *  - Hole and cut actions of a slab or ceiling come from its `quickActions`, as in 3D.
- *  - Duplicate: creates a fresh subtree when the kind opts in, otherwise a
- *    root-only copy, then hands that real draft to the placement cursor.
+ *  - Duplicate: `duplicateNodeAndPickUp`, as everywhere.
  *  - Delete: calls `deleteNode(id)`. Cascade is handled by the registry's
  *    `relations.cascadeDelete` if declared on the def.
  *
@@ -230,53 +222,6 @@ export function FloorplanRegistryActionMenu() {
     useInteractionScope.getState().begin(curveReshapeScope(node.id))
   }
 
-  const handleDuplicate = () => {
-    if (!node.parentId) return
-    putAway()
-    if (startZoneRoomTransform(node, 'duplicate')) return
-    sfxEmitter.emit('sfx:item-pick')
-    if (registryMoveDisabled(node)) {
-      try {
-        const id = duplicateWithoutMove(node)
-        if (id) useViewer.getState().setSelection({ selectedIds: [id] })
-      } catch (error) {
-        console.error('Failed to duplicate node', error)
-      }
-      return
-    }
-    useScene.temporal.getState().pause()
-    let draftId: AnyNodeId | null = null
-    try {
-      if (duplicatesAsFreshSubtree(node as AnyNode)) {
-        draftId = createFreshPlacementSubtree(node.id as AnyNodeId)
-        const draft = draftId ? useScene.getState().nodes[draftId] : null
-        if (!draft) return
-        setMovingNode(draft as never)
-      } else {
-        const cloned = prepareFreshPlacementRootDuplicate(node as AnyNode)
-        const parsed = def.schema.parse(cloned) as AnyNode
-        draftId = parsed.id as AnyNodeId
-        useScene.getState().createNodes([
-          {
-            node: parsed,
-            parentId: node.parentId as AnyNodeId,
-            collectionIds: collectionIdsOf(useScene.getState().collections, node.id),
-          },
-        ])
-        setMovingNode(parsed as never)
-      }
-      setMovingNodeOrigin('2d')
-      useViewer.getState().setSelection({ selectedIds: [] })
-    } catch (error) {
-      if (draftId && useScene.getState().nodes[draftId]) {
-        useScene.getState().deleteNode(draftId)
-      }
-      console.error('Failed to duplicate node', error)
-    } finally {
-      useScene.temporal.getState().resume()
-    }
-  }
-
   const handleDelete = () => {
     sfxEmitter.emit('sfx:item-delete')
     deleteByHand([selectedId])
@@ -296,7 +241,7 @@ export function FloorplanRegistryActionMenu() {
       <NodeActionMenu
         onCurve={canCurve ? handleCurve : undefined}
         onDelete={canDelete ? handleDelete : undefined}
-        onDuplicate={canDuplicate ? handleDuplicate : undefined}
+        onDuplicate={canDuplicate ? () => duplicateNodeAndPickUp(node) : undefined}
         onMove={canMove ? handleMove : undefined}
         onPointerDown={(event) => event.stopPropagation()}
         onPointerUp={(event) => event.stopPropagation()}

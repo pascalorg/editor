@@ -1,6 +1,10 @@
 import type { AnyNode, CeilingNode, SlabNode } from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 
+/** Older scenes mark generated boundaries with autoFromWalls. */
+export const automaticBoundary = (node: SlabNode | CeilingNode) =>
+  node.boundary === 'auto' || node.autoFromWalls === true
+
 /**
  * The rooms whose construction a derived surface IS, among `plates` (the level's floor plates as
  * they stand after the edit): a ceiling's room, and the rooms a plate is the floor of. A shared base

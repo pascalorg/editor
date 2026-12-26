@@ -365,10 +365,8 @@ const WRITES = /\b(updateNodes?|deleteNodes?)\(|applyNodeChanges\??\.?\(|sceneAp
 const SHAPES = /\b(curveOffset|roomBoundary)\b/
 /** Files that write to the scene and know both walls and what shapes them, and do not ask. */
 const NOT_ASKED: Record<string, string> = {
-  'editor/src/components/tools/wall/wall-drafting.ts': 'draws and divides, which joins no rooms',
   'editor/src/components/editor/floorplan-panel.tsx': 'writes units, guides and the site',
   'nodes/src/wall/curtain-fields.ts': 'writes the grid of a glass wall',
-  'nodes/src/fence/floorplan-affordances.ts': 'writes fences',
 }
 
 test('whatever shapes a wall by hand asks first', () => {

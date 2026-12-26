@@ -13,8 +13,18 @@ import {
 } from '../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../lib/polygon-label'
 import { extractRooms } from '../lib/space-detection'
-import type { AnyNode, AnyNodeId, ElevatorNode, LevelNode, WallNode } from '../schema'
-import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
+import { levelById, roomById } from '../runtime/node-queries'
+import type {
+  AnyNode,
+  AnyNodeId,
+  ElevatorNode,
+  LevelNode,
+  UnitNode,
+  WallNode,
+  ZoneNode,
+} from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
+import { pointInPolygon } from '../services/plan-geometry'
 import { getLevelElevations } from '../services/storey'
 import {
   getWallCurveFrameAt,
@@ -24,7 +34,6 @@ import {
 } from '../systems/wall/wall-curve'
 import { getWallFaceOffsets } from '../systems/wall/wall-frame'
 import type { CirculationGraph, CirculationNode } from './circulation-graph'
-import { pointInPolygon } from './plan-geometry'
 import { queryNodes } from './scene-queries'
 import type { SceneNodes } from './types'
 
@@ -128,10 +137,10 @@ function shaftOf(lift: ElevatorNode): Pt[] {
 }
 function liftService(nodes: SceneNodes) {
   return (lift: ElevatorNode, levelId: string) => {
-    const level = nodes[levelId],
-      from = nodes[lift.fromLevelId ?? ''],
-      to = nodes[lift.toLevelId ?? '']
-    if (level?.type !== 'level' || from?.type !== 'level' || to?.type !== 'level') return false
+    const level = levelById(nodes, levelId),
+      from = levelById(nodes, lift.fromLevelId),
+      to = levelById(nodes, lift.toLevelId)
+    if (!level || !from || !to) return false
     if (level.parentId !== from.parentId || level.parentId !== to.parentId) return false
     return (
       level.level >= Math.min(from.level, to.level) &&
@@ -140,11 +149,10 @@ function liftService(nodes: SceneNodes) {
     )
   }
 }
-function zonesOf(on: AnyNode[], apartmentOfZone: Map<string, string>) {
+function zonesOf(on: ZoneNode[], apartmentOfZone: Map<string, string>) {
   const zones = on
-    .filter((node) => node.type === 'zone' && node.polygon.length >= 3)
+    .filter((node) => node.polygon.length >= 3)
     .flatMap((zone) => {
-      if (zone.type !== 'zone') return []
       return [
         {
           id: zone.id as string,
@@ -201,36 +209,22 @@ type FloorContext = {
   belowGround: Set<string>
   elevations: ReturnType<typeof getLevelElevations>
 }
-function enclosedFootprint(on: AnyNode[], walls: WallNode[]) {
+function enclosedFootprint(on: ZoneNode[], walls: WallNode[]) {
   const pockets = extractRooms(walls).map((room) => ({
     polygon: room.referencePolygon as Pt[],
     area: area(room.referencePolygon as Pt[]),
   }))
-  const courts = on.filter(
-    (node) => node.type === 'zone' && node.hasFloor === false && node.hasCeiling === false,
-  )
-  const declared = on.flatMap((node) =>
-    node.type === 'zone' &&
-    node.hasFloor !== false &&
-    (node.enclosureStatus === 'enclosed' || (node.boundarySeparatorIds?.length ?? 0) > 0)
-      ? [{ outer: node.polygon, holes: node.holes ?? [] }]
-      : [],
+  const outline = (zone: ZoneNode) => ({ outer: zone.polygon, holes: zone.holes ?? [] })
+  const court = (zone: ZoneNode) => zone.hasFloor === false && zone.hasCeiling === false
+  const declared = on.filter(
+    (zone) =>
+      zone.hasFloor !== false &&
+      (zone.enclosureStatus === 'enclosed' || (zone.boundarySeparatorIds?.length ?? 0) > 0),
   )
   const enclosed = pockets.length
-    ? union([...pockets.map((pocket) => pocket.polygon), ...declared])
-    : union(
-        on.flatMap((node) =>
-          node.type === 'zone' && (node.hasFloor !== false || node.hasCeiling !== false)
-            ? [{ outer: node.polygon, holes: node.holes ?? [] }]
-            : [],
-        ),
-      )
-  const interior = difference(
-    enclosed,
-    courts.flatMap((node) =>
-      node.type === 'zone' ? [{ outer: node.polygon, holes: node.holes ?? [] }] : [],
-    ),
-  )
+    ? union([...pockets.map((pocket) => pocket.polygon), ...declared.map(outline)])
+    : union(on.filter((zone) => !court(zone)).map(outline))
+  const interior = difference(enclosed, on.filter(court).map(outline))
   return { pockets, interior, enclosed }
 }
 
@@ -242,9 +236,8 @@ function outdoorZone(
   groundElevation: number,
   elevation: number,
 ) {
-  const source = nodes[zone.id]
-  const outdoor =
-    outside || (source?.type === 'zone' && source.hasFloor === false && source.hasCeiling === false)
+  const source = roomById(nodes, zone.id)
+  const outdoor = outside || (source?.hasFloor === false && source.hasCeiling === false)
   const surfaceElevation = outdoorElevation(
     slabs,
     polygonInteriorPoint(zone, true),
@@ -277,9 +270,12 @@ function walkingFloor(slabs: import('../schema/nodes/slab').SlabNode[], interior
 
 function floorOf(nodes: SceneNodes, level: LevelNode, context: FloorContext): Floor {
   const on = queryNodes(nodes, { parentId: level.id })
-  const slabs = on.filter((node) => hasNativeTrait(node, 'polygon'))
-  const walls = on.filter((node): node is WallNode => isNativeWall(node))
-  const { pockets, interior, enclosed } = enclosedFootprint(on, walls)
+  const slabs = on.filter((node) => isNativeSlab(node))
+  const walls = on.filter((node) => isNativeWall(node))
+  const rooms = on
+    .map((node) => (node?.type === 'zone' ? node : undefined))
+    .filter((zone) => zone !== undefined)
+  const { pockets, interior, enclosed } = enclosedFootprint(rooms, walls)
   const base = walkingFloor(slabs, interior)
   const ground = level.id === context.groundByBuilding.get(level.parentId)
   const groundElevation = context.elevations.get(level.id)?.baseY ?? 0
@@ -298,7 +294,7 @@ function floorOf(nodes: SceneNodes, level: LevelNode, context: FloorContext): Fl
     elevation: groundElevation + slab.elevation,
     outdoor: outdoor(slab.polygon, slab.holes ?? [], slab.support === 'open'),
   }))
-  const zones = zonesOf(on, context.apartmentOfZone).map((zone) =>
+  const zones = zonesOf(rooms, context.apartmentOfZone).map((zone) =>
     ground
       ? outdoorZone(
           nodes,
@@ -332,15 +328,11 @@ export function floorsOf(nodes: SceneNodes) {
   const levels = queryNodes<LevelNode>(nodes, { type: 'level' }).sort(
     (left, right) => left.level - right.level,
   )
-  const apartments = queryNodes(nodes, { type: 'unit' }).filter(
-    (node) => node.type === 'unit' && (node.kind ?? 'apartment') === 'apartment',
+  const apartments = queryNodes<UnitNode>(nodes, { type: 'unit' }).filter(
+    (node) => (node.kind ?? 'apartment') === 'apartment',
   )
-  const apartmentOfZone = new Map(
-    apartments.flatMap((unit) =>
-      unit.type === 'unit'
-        ? unit.members.map((member) => [member as string, unit.id as string] as const)
-        : [],
-    ),
+  const apartmentOfZone = new Map<string, string>(
+    apartments.flatMap((unit) => unit.members.map((member) => [member, unit.id] as const)),
   )
   const elevators = queryNodes<ElevatorNode>(nodes, { type: 'elevator' })
   const serves = liftService(nodes)
@@ -357,9 +349,8 @@ export function floorsOf(nodes: SceneNodes) {
     if (underLine) belowGround.add(level.id)
     if (groundByBuilding.has(level.parentId)) continue
     if (
-      queryNodes(nodes, { type: 'slab', parentId: level.id }).filter((node) =>
-        hasNativeTrait(node, 'polygon'),
-      ).length === 0
+      queryNodes(nodes, { type: 'slab', parentId: level.id }).filter((node) => isNativeSlab(node))
+        .length === 0
     )
       continue
     if (underLine) continue
@@ -517,8 +508,8 @@ export function doorSides(floor: Floor, wall: WallNode, along: number): [Space, 
 
 export function spaceRegion(scene: SceneNodes, graph: CirculationGraph, node: CirculationNode) {
   const source = node.sourceId ? scene[node.sourceId] : undefined
-  if (source?.type === 'zone' || hasNativeTrait(source, 'polygon'))
-    return { outer: source.polygon, holes: source.holes ?? [] }
+  const surface = isNativeSlab(source) ? source : source?.type === 'zone' ? source : undefined
+  if (surface) return { outer: surface.polygon, holes: surface.holes ?? [] }
   if (node.kind !== 'floor') return undefined
   const floor = graph.floors.find((floor) => floor.id === node.levelId)
   const pocket = floor?.pockets.find((_, index) => node.id === `floor:${floor.id}:${index}`)

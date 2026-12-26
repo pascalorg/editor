@@ -15,6 +15,7 @@ export type {
 } from './agent-operations/point-context'
 export * from './commands/structure'
 export {
+  type BuildUpPatch,
   type CutOpeningInput,
   canDetachPart,
   cutOpening,
@@ -24,11 +25,15 @@ export {
   type DetachPartResult,
   defineElementType,
   detachPart,
+  duplicateElementType,
   type ElementOpResult,
   type ExplicitPlacementInput,
+  elementBuildUp,
   formatNamePattern,
   type HostedPolicy,
+  linkElementType,
   type OverridePlacementResult,
+  overrideElementBuildUp,
   overridePlacement,
   type PlaceElementInput,
   type PlaceElementSetInput,
@@ -39,6 +44,7 @@ export {
   type SetRepetitionResult,
   setRepetition,
   type UpdateElementTypePatch,
+  unlinkElementType,
   updateElementType,
   varsFromSlotKey,
 } from './document/element-ops'
@@ -53,6 +59,7 @@ export {
   wallJoinsFor,
 } from './document/operation-graph'
 export { RevisionConflictError, SceneDocument } from './document/scene-document'
+export { typeBuildUpEffects } from './document/type-build-up'
 export type {
   CommitMeta,
   DocumentCommit,
@@ -132,6 +139,14 @@ export {
   soundEmitterRegistry,
 } from './hooks/scene-registry/sound-emitter-registry'
 export {
+  blockBounds,
+  cabinetDuplicateWorldPose,
+  cabinetFloorPlacedFootprints,
+  composeCabinetDuplicatePose,
+  isCabinetDuplicableNode,
+  sanitizeShelfDimensions,
+} from './hooks/spatial-grid/built-in-floor-placed'
+export {
   type FloorPlacedElevationArgs,
   GROUND_SUPPORT_ID,
   getFloorPlacedElevation,
@@ -142,6 +157,7 @@ export {
   activeSpatialGrid,
   getWallBaseElevationForNodes,
   getWallEffectiveHeightForNodes,
+  getWallTopLineForNodes,
   type PointedSupportSurface,
   pointInPolygon,
   SpatialGridManager,
@@ -177,6 +193,7 @@ export {
 export { useSpatialQuery } from './hooks/spatial-grid/use-spatial-query'
 export * from './i18n'
 export * from './intent'
+export { isShaft } from './intent/vertical-levels'
 export { createAngleAccumulator } from './lib/angle-accumulator'
 export {
   ARTIFACT_URL_PREFIX,
@@ -412,7 +429,9 @@ export {
 export {
   adjacentLevelId,
   floorOpeningTargets,
+  openingOwner,
   openingsForSurface,
+  openingsOwnedBy,
 } from './lib/floor-opening-intent'
 export {
   type FloorPlatePaintRefusal,
@@ -554,6 +573,7 @@ export {
   hedgeNormal,
 } from './lib/hedge-line'
 export { hierarchyCycleErrors, wouldCreateHierarchyCycle } from './lib/hierarchy'
+export { type CutPublisher, cutRing, cutsOnHost, throughCut } from './lib/host-cuts'
 export { ITEM_FALLBACK_ICON, itemFloorPlanUrl, itemThumbnailUrl } from './lib/item-images'
 export {
   buildLawn,
@@ -610,13 +630,22 @@ export {
   roomFields,
   sameGeometryValue,
 } from './lib/node-geometry-change'
+export { ancestorAt, childrenAt, nodeAt, nodesOfKind } from './lib/node-lookup'
 export { HIDDEN_SITE_NOTE, hidesDescendants } from './lib/node-visibility'
 export {
   cutterContextNodes,
   getEffectiveCutterNode,
   hostedCutterHoles,
+  itemCuts,
+  rockCuts,
   withHostedCutterHoles,
 } from './lib/object-cuts'
+export {
+  floorToOpen,
+  type OpenedFloor,
+  openedFloor,
+  openToRoomsBelow,
+} from './lib/opened-floor'
 export {
   DEFAULT_OPENING_CASING_WIDTH,
   OPENING_CASING_PROUD,
@@ -883,6 +912,15 @@ export {
   type TopologyRoom,
 } from './lib/room-topology-index'
 export {
+  computeRoomVolume,
+  type RoomVolumeResult,
+  resolveDefaultRoomBaseElevation,
+  resolveDefaultRoomTopElevation,
+  roomCeilingSuppressed,
+  roomFloorCuts,
+  roomFollowsSurface,
+} from './lib/room-volume'
+export {
   type RoomWallInput,
   roomWallInputSteps,
   roomWallInputs,
@@ -1104,7 +1142,7 @@ export {
   wallFaceScriptSkirtingGap,
 } from './lib/wall-face-script'
 export { wallGeometryHeights } from './lib/wall-geometry-heights'
-export { wallThroughCuts } from './lib/wall-through-cuts'
+export { continuousWallCuts, wallThroughCuts } from './lib/wall-through-cuts'
 export * from './lib/window-interaction'
 export { ZONE_COLOR_PALETTE, zoneColorForSeed } from './lib/zone-colors'
 export {
@@ -1163,24 +1201,34 @@ export type {
 } from './registry'
 export * from './registry'
 export { builtinEditRules, registerBuiltinEditRules } from './registry/builtin-edit-rules'
+export { coreDefinition, coreDefinitions, isManagedColumn } from './registry/core-definitions'
+export { capabilityOf } from './registry/registry'
 // Exported here rather than from the registry barrel: that barrel is
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
 export { useRegistryVersion } from './registry/use-registry-version'
 export {
   hasNodeQueries,
+  indexedNodeRecord,
   nodeQueryOrder,
   queryNodes,
   queryWalls,
   readOnlyNodeRecord,
 } from './runtime/node-queries'
-export { changedNodeKeys, editRecord } from './runtime/record-edits'
+export {
+  changedNodeKeys,
+  editRecord,
+  nodeRecordVersion,
+  recordBase,
+} from './runtime/record-edits'
 export * from './schema'
 export { Distribution } from './schema/base'
 export { Binding, PlanBinding, Reference } from './schema/intent'
 export * from './schema/nodes/stair-defaults'
 export { PortLink, PortLinks } from './schema/port-link'
 export * from './services'
+export * from './services/column-profile'
+export * from './services/joins'
 export {
   isMovable,
   isMoveLocked,
@@ -1200,7 +1248,6 @@ export {
   type NodeDeletionScene,
   planNodeDeletion,
   planSceneNodeChanges,
-  previewDefaultGutterRefresh,
 } from './store/actions/node-actions'
 export {
   assertDerivedNodeWrites,
@@ -1321,6 +1368,7 @@ export {
   useNodesOfKind,
   useSceneNodeSelector,
 } from './store/use-scene-nodes'
+export { openingWithin, storeyOutline } from './systems/automatic-openings'
 export { resolveElevatorDispatchTarget } from './systems/elevator/elevator-dispatch'
 export {
   ELEVATOR_MIN_CAB_DIMENSION,
@@ -1430,6 +1478,12 @@ export {
   roofPlateOver,
 } from './systems/roof/roof-plate'
 export {
+  canopyReconciliation,
+  previewDefaultGutterRefresh,
+  segmentReconciliation,
+} from './systems/roof/roof-reconciliation'
+export { floorOpeningCuts } from './systems/shaft-openings'
+export {
   clampSlabElevationForWalls,
   computeWallSlabSupport,
   getSlabElevationUpperBound,
@@ -1482,7 +1536,6 @@ export {
   resolveStairArcLayout,
   type StairArcStep,
 } from './systems/stair/stair-layout'
-export { createSurfaceOpeningPreviewController } from './systems/stair/stair-opening-preview'
 export {
   changedStairOpeningOwners,
   syncAutoStairOpenings,
@@ -1751,11 +1804,21 @@ export { roomSideFaces } from './systems/wall/wall-room-sides'
 export { wallDoorStepRuns } from './systems/wall/wall-step-openings'
 export {
   clampWallEndHeightOffset,
+  hasOwnShape,
+  highestWallTop,
+  lowestWallTop,
   MIN_WALL_END_HEIGHT,
   MIN_WALL_HEIGHT,
+  releaseTop,
   resolveWallEffectiveHeight,
   resolveWallTop,
+  resolveWallTopLine,
+  type WallTopLine,
   wallFollowsStorey,
+  wallOpeningCentres,
+  wallTopAt,
+  wallTopIsLevel,
+  wallTopPiece,
 } from './systems/wall/wall-top'
 export {
   findOpenWallEnds,

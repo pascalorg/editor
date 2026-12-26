@@ -6,22 +6,21 @@ export const ductTerminalEditContribution: NodeEditContribution<typeof DuctTermi
   snapProfile: 'item',
   parametrics: ductTerminalParametrics,
   placement: {
-    family: 'place-on-surface',
-    placedFields: (node) => ({
-      mount:
-        node.surfaceBinding?.feature === 'underside'
-          ? 'ceiling'
-          : node.surfaceBinding?.feature === 'a' || node.surfaceBinding?.feature === 'b'
-            ? 'wall'
-            : node.surfaceBinding
-              ? 'floor'
-              : node.mount,
-    }),
-    options: {
-      surfaces: ['floor', 'wall', 'ceiling'],
-      pose: 'normal',
-      parent: 'level',
-      snapTo: ['axis', 'port'],
-    },
+    fit: (node, { facing }) =>
+      facing
+        ? {
+            node: {
+              ...node,
+              mount: facing === 'down' ? 'ceiling' : facing === 'side' ? 'wall' : 'floor',
+            },
+          }
+        : { node },
+    goesOn: [
+      { facing: 'up', takes: 'load', carries: false },
+      { takes: 'fixing', facing: 'side' },
+      { takes: 'fixing', facing: 'down' },
+    ],
+    parent: 'level',
+    snapTo: ['axis', 'port'],
   },
 }

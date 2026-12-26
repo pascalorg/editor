@@ -1,5 +1,6 @@
 import { resolveLevelId } from '../lib/node-ancestry'
 import { area, containsPoint, intersection } from '../lib/polygon-boolean'
+import { roomById } from '../runtime/node-queries'
 import { isNativeSlab, isNativeStair } from '../schema/element-base-kinds'
 import { buildCirculationGraph, type CirculationGraph } from './circulation-graph'
 import { spaceRegion } from './circulation-spaces'
@@ -30,8 +31,8 @@ function floorReasons(scene: SceneNodes, graph: CirculationGraph, add: AddReason
         add('split_interior_floors', slab.id)
     }
     for (const zone of floor.zones) {
-      const source = scene[zone.id]
-      if (source?.type !== 'zone') continue
+      const source = roomById(scene, zone.id)
+      if (!source) continue
       if (zone.outdoor) {
         const regions = floor.pockets.flatMap((pocket) =>
           intersection({ outer: zone.polygon, holes: zone.holes }, pocket.polygon),
@@ -58,7 +59,9 @@ function geometryGroups(scene: SceneNodes, graph: CirculationGraph) {
     for (const id of ids) group.add(id)
     groups.set(code, group)
   }
-  const buildings = Object.values(scene).filter((node) => node.type === 'building')
+  const buildings = Object.values(scene)
+    .map((node) => (node?.type === 'building' ? node : undefined))
+    .filter((node) => node !== undefined)
   if (buildings.length > 1) add('multiple_buildings', ...buildings.map((node) => node.id))
   for (const node of buildings)
     if (Math.abs(node.rotation[0]) > 1e-8 || Math.abs(node.rotation[2]) > 1e-8)
@@ -162,7 +165,8 @@ export function measuredCirculationGraph(
   const unsupported = new Set(reasons.flatMap((reason) => reason.nodeIds))
   const surfaces = [...unsupported].flatMap((id) => {
     const node = scene[id]
-    return isNativeSlab(node) || node?.type === 'zone' ? [node] : []
+    const surface = isNativeSlab(node) ? node : node?.type === 'zone' ? node : undefined
+    return surface ? [surface] : []
   })
   const nodes = new Map(
     [...graph.nodes].filter(([, node]) => {

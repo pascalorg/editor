@@ -8,7 +8,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { declareRoomKinds } from '../../lib/__fixtures__/declared-room-kinds'
-import { placeOnSurface } from '../../lib/placement-family'
+import { placeNode } from '../../lib/placement-land'
 import { wallPushHandles } from '../../lib/room-handle-drag'
 import { duplicateNodesToLevel } from '../../lib/scene-clipboard'
 import { groupPlanner } from './group-edit'
@@ -90,11 +90,10 @@ for (const feature of ['a', 'b'] as const)
         dimensions: [0.5, 0.5, 0.2],
       },
     })
-    const result = placeOnSurface(
+    const result = placeNode(
       item,
       {
-        family: 'place-on-surface',
-        options: { surfaces: ['wall'], pose: 'normal', parent: 'host' },
+        goesOn: [{ facing: 'side', takes: 'fixing' }],
       },
       { host: w, feature, point: [1, 1, 0], parentId: null, gridStep: 0, view: '3d' },
       { [w.id]: w },

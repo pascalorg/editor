@@ -1,4 +1,6 @@
 import { evaluateSurface, surfaceCoordinates } from '../intent/surface-charts'
+import { elementDependents, queryNodes } from '../runtime/node-queries'
+import { editRecord, recordBase, recordEdits } from '../runtime/record-edits'
 import type {
   AnyNode,
   AnyNodeId,
@@ -291,7 +293,12 @@ const standingAt = (node: PositionedIntent, [x, z]: [number, number]): Positione
   Object.assign({}, node, { position: [x, node.position[1], z] })
 
 type Tie = NonNullable<Extract<AnyNode, { type: 'item' }>['surfaceBinding']>
-type Ties = { surfaceBinding?: Tie; supportSlabId?: string; deckSlabId?: string }
+type Ties = {
+  surfaceBinding?: Tie
+  supportSlabId?: string
+  supportedBy?: { nodeId: string }
+  deckSlabId?: string
+}
 
 function placeOf(node: AnyNode, nodes: Nodes): [number, number] | undefined {
   const point = boundPoint(node, nodes)
@@ -309,7 +316,24 @@ function boundPoint(node: AnyNode, nodes: Nodes) {
 }
 
 /** What changes of an object that is on another surface now. */
-export type Moved = { parentId?: string; surfaceId?: string } & Ties
+export type Moved = {
+  parentId?: string
+  surfaceId?: string
+  position?: [number, number, number]
+} & Ties
+
+export function surfaceUsers(nodes: Nodes, local: AnyNode[], targets: Iterable<string>) {
+  const ids = new Set(local.map((n) => n.id as string))
+  let base = nodes
+  while (recordBase(base)) {
+    for (const id of recordEdits(base)!.keys()) ids.add(id)
+    base = recordBase(base)!
+  }
+  // A detached graph may not have a document's reverse index.
+  if (!elementDependents(base, '')) return queryNodes(nodes, {})
+  for (const target of targets) for (const id of elementDependents(base, target)!) ids.add(id)
+  return [...ids].flatMap((id) => nodes[id] ?? [])
+}
 
 /**
  * The surface every object is on: the one it was on where that still lies there, or else the one that
@@ -342,7 +366,7 @@ export function objectsAfter({
     const at = placeOf(node, nodes)
     let other: Surface | null | undefined
     if (at && nodes[id]?.type === 'ceiling') {
-      after ??= { ...nodes, ...Object.fromEntries(now) }
+      after ??= Object.assign(editRecord(nodes), Object.fromEntries(now))
       other = lowestCeiling(ceilings, after as Record<AnyNodeId, AnyNode>, ...at)
     } else if (at && isFloorPlacedIntent(node))
       other = support.under({ ...standingAt(node, at), supportSlabId: undefined })[0]
@@ -368,7 +392,7 @@ export function objectsAfter({
       if (id !== own) moved.set(node.id, { surfaceId: id })
       continue
     }
-    const { surfaceBinding: binding, supportSlabId, deckSlabId } = node as Ties
+    const { surfaceBinding: binding, supportSlabId, supportedBy, deckSlabId } = node as Ties
     const parent = nodes[node.parentId ?? '']
     const hung = parent?.type === 'ceiling' && parent.parentId === levelId
     const ours = (id: string | undefined): id is string => !!id && (now.has(id) || gone.has(id))
@@ -381,6 +405,9 @@ export function objectsAfter({
           host && point
             ? { ...binding, target: host.id, ...chart(host, binding.feature, point) }
             : undefined
+        // On its own it is placed over the floor under it: there is none now, or there is again.
+        if (!host && point && isFloorPlacedIntent(node))
+          change.position = [node.position[0], node.position[1] - point[1], node.position[2]]
       }
       if (hung && host?.id !== parent.id)
         change.parentId = host?.type === 'ceiling' ? host.id : levelId
@@ -390,6 +417,9 @@ export function objectsAfter({
       if (host !== supportSlabId) change.supportSlabId = host
     } else if (supportSlabId && gone.has(supportSlabId))
       change.supportSlabId = replacementPlateFor(node, 'supportSlabId', floors, nodes)
+    // The two say one thing: what it stands on.
+    if (supportedBy && supportedBy.nodeId === supportSlabId && 'supportSlabId' in change)
+      change.supportedBy = change.supportSlabId ? { nodeId: change.supportSlabId } : undefined
     if (deckSlabId && gone.has(deckSlabId))
       change.deckSlabId = replacementPlateFor(node, 'deckSlabId', floors, nodes)
     if (Object.keys(change).length) moved.set(node.id, change)

@@ -1,4 +1,4 @@
-import { ductTerminalSurfacePose, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -17,7 +17,6 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
   schema: DuctTerminalNode,
   frame: storedPlacementFrame,
 
-  surfacePose: ductTerminalSurfacePose,
   category: 'utility',
   distributionRole: 'terminal',
   defaults: () => ({
@@ -43,9 +42,10 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
     collarHeight: 6 * 0.0254,
   }),
   capabilities: {
+    ...coreDefinitions['duct-terminal'],
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
-    movable: { axes: ['x', 'z'], gridSnap: true, portSnap: { systems: ['supply', 'return'] } },
+    movable: { axes: ['x', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
     duplicable: true,
     deletable: true,
@@ -53,13 +53,6 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
     // generic FloorElevationSystem lifts its mesh Y by the slab's elevation
     // so the face sits on the slab surface instead of sinking into it.
     // Ceiling / wall mounts derive their Y elsewhere, so `applies` skips them.
-    floorPlaced: {
-      footprint: (node) => {
-        const t = node as DuctTerminalNode
-        return { dimensions: [t.width, 0, t.depth], rotation: [0, t.rotation, 0] }
-      },
-      applies: (node) => (node as DuctTerminalNode).mount === 'floor',
-    },
   },
   geometry: buildDuctTerminalGeometry,
   geometryKey: (n) =>

@@ -2,7 +2,7 @@ import type { SceneNodes } from '../agent-operations/types'
 import { getDefaultLevelName, getLevelDisplayName } from '../lib/level-name'
 import { nodeRegistry } from '../registry/registry'
 import { roofFaceShapes } from '../registry/roofs'
-import { queryNodes } from '../runtime/node-queries'
+import { levelById, queryNodes } from '../runtime/node-queries'
 import { type AnyNode, LevelNode, type RoofNode } from '../schema'
 import { isNativeRoof, isNativeRoofSegment } from '../schema/element-base-kinds'
 import { roofPlateOf } from '../systems/roof/roof-plate'
@@ -50,7 +50,7 @@ export const isCeilingGeometry = (node: AnyNode | undefined): boolean =>
 
 /** A level declared for its building's roofs (`metadata.role: 'roof'`). */
 export function isRoofLevel(node: AnyNode | undefined): boolean {
-  return node?.type === 'level' && node.metadata?.role === 'roof'
+  return (node?.type === 'level' ? node : undefined)?.metadata?.role === 'roof'
 }
 
 /** A level declared to carry structure, not rooms (`metadata.role: 'support'`). */
@@ -72,7 +72,9 @@ const holdsOnlyRoofs = (nodes: Nodes, level: LevelNode) => {
 /** A building's levels: those it lists, and those naming it as their parent. */
 function levelsOf(nodes: Nodes, buildingId: string | null | undefined): LevelNode[] {
   const building = buildingId ? nodes[buildingId] : undefined
-  const listed = new Set<string>(building?.type === 'building' ? building.children : [])
+  const listed = new Set<string>(
+    (building?.type === 'building' ? building : undefined)?.children ?? [],
+  )
   return queryNodes<LevelNode>(nodes as SceneNodes, { type: 'level' }).filter(
     (node) => node.parentId === (buildingId ?? null) || listed.has(node.id),
   )
@@ -200,8 +202,8 @@ export function roofLevelAbove(
  * roof.
  */
 export function planRoofLevel(nodes: Nodes, storeyId: string, roofHeight: number): RoofLevelPlan {
-  const storey = nodes[storeyId]
-  if (storey?.type !== 'level') throw Error(`${storeyId} is not a level`)
+  const storey = levelById(nodes, storeyId)
+  if (!storey) throw Error(`${storeyId} is not a level`)
   const target = roofLevelAbove(nodes, storeyId)
   if (target.kind === 'storey')
     return {
@@ -262,8 +264,8 @@ export function storeyCarryingRoof(nodes: Nodes, level: LevelNode): string | nul
  * (`storeyBelowRoof`); else the level itself. Where storey content aimed at a roof level goes.
  */
 export function storeyOf(nodes: Nodes, levelId: string): string {
-  const level = nodes[levelId]
-  return level?.type === 'level' && servesAsRoofLevel(nodes, level)
+  const level = levelById(nodes, levelId)
+  return level && servesAsRoofLevel(nodes, level)
     ? (storeyBelowRoof(nodes, level) ?? levelId)
     : levelId
 }
@@ -308,8 +310,8 @@ function standsOnBelow(nodes: Nodes, roof: RoofNode, level: LevelNode, belowId: 
  * own walls' level, before roof levels). Null off a level.
  */
 export function coveredStoreyId(nodes: Nodes, roof: RoofNode): string | null {
-  const level = roof.parentId ? nodes[roof.parentId] : undefined
-  if (level?.type !== 'level') return null
+  const level = levelById(nodes, roof.parentId)
+  if (!level) return null
   const belowId = storeyBelowRoof(nodes, level)
   return belowId && (servesAsRoofLevel(nodes, level) || standsOnBelow(nodes, roof, level, belowId))
     ? belowId

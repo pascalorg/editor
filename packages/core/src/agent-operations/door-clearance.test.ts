@@ -10,7 +10,7 @@ import {
   itemPlanAabb,
   keepoutCoversPlanned,
   keepoutForPolygonEdge,
-} from './door-clearance'
+} from '../services/door-clearance'
 
 function wall(id: string, start: [number, number], end: [number, number]) {
   return {

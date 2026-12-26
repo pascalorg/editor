@@ -5,7 +5,10 @@ import {
   createSceneApi,
   isMoveLocked,
   nodeRegistry,
+  opensHost,
   type PointHandle,
+  placementNeeds,
+  standsInHost,
   useScene,
 } from '@pascal-app/core'
 import { canDirectMoveNode } from './direct-manipulation'
@@ -90,20 +93,16 @@ function footprint(node: AnyNode) {
  * ridge, an eave).
  */
 function moverTravel(node: AnyNode): Pick<PointHandle<AnyNode>, 'plane' | 'axis'> {
-  const placement = nodeRegistry.forNode(node)?.placement
-  if (placement?.family === 'hosted-opening') {
-    const { hosts, vertical } = placement.options
+  const needs = placementNeeds(nodeRegistry.forNode(node)?.placement, node)
+  if (opensHost(needs))
     return {
       // An opening in a wall or a fence stands; one that only a roof takes lies in the slope.
-      plane: hosts.some((host) => host !== 'roof') ? 'node-normal' : 'horizontal',
-      ...(vertical === 'bottom' && { axis: 'x' as const }),
+      plane: needs.some(({ facing }) => facing !== 'slope') ? 'node-normal' : 'horizontal',
+      ...(standsInHost(needs) && { axis: 'x' as const }),
     }
-  }
-  if (placement?.family !== 'place-on-surface') return {}
-  const { snapTo } = placement.options
-  if (snapTo?.length && snapTo.every((line) => line === 'ridge' || line === 'eave'))
-    return { axis: 'x' }
-  return placement.surface?.(node as never) === 'wall' ? { plane: 'node-normal' } : {}
+  if (!needs.length) return {}
+  if (needs.every(({ dim }) => dim === 'curve')) return { axis: 'x' }
+  return needs.every(({ facing }) => facing === 'side') ? { plane: 'node-normal' } : {}
 }
 
 /** The gizmo's move point: a press hands the node to its registry mover, in either view. */
@@ -202,16 +201,14 @@ export function withGizmoHandles(
       descriptor.kind === 'point' && descriptor.mover ? { ...travel, ...descriptor } : descriptor,
     )
   const free = isFreeRotatable(node)
-  const family = nodeRegistry.forNode(node)?.placement?.family
-  const drawing =
-    family === 'draw-area' ||
-    family === 'draw-along-path' ||
-    (family === 'place-on-surface' && !!nodeRegistry.forNode(node)?.placement?.position)
+  const placement = nodeRegistry.forNode(node)?.placement
+  const drawing = !!placement && (!!placement.family || !('position' in node))
   // How a kind is drawn does not say what it stores: a drawn roof keeps a place, like any
   // positioned kind.
   const points = drawing ? drawnPoints(node) : null
   if (points && canDirectMoveNode(node) && !isMoveLocked(node)) {
-    if (handles.some(isWholeMove)) return handles
+    if (nodeRegistry.forNode(node)?.capabilities.movable?.byBody || handles.some(isWholeMove))
+      return handles
     const center = points.reduce(
       (p, q) => [p[0]! + q[0]! / points.length, p[1]! + q[q.length - 1]! / points.length],
       [0, 0],

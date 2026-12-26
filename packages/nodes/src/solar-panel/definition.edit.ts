@@ -3,7 +3,6 @@ import type {
   SolarPanelNode as SolarPanelNodeType,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { roofBindingFields } from '../shared/roof-binding-fields'
 import { solarPanelParametrics } from './parametrics'
 import type { SolarPanelNode } from './schema'
 
@@ -194,9 +193,7 @@ const solarPanelHandles: HandleDescriptor<SolarPanelNodeType>[] = [
 export const solarPanelEditContribution: NodeEditContribution<typeof SolarPanelNode> = {
   snapProfile: 'item',
   placement: {
-    placedFields: roofBindingFields,
-    family: 'place-on-surface',
-    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+    goesOn: [{ facing: 'slope', takes: 'fixing' }],
   },
 
   parametrics: solarPanelParametrics,

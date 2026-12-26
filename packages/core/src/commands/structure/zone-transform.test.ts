@@ -1540,3 +1540,13 @@ describe('Sims audit regressions', () => {
     }
   })
 })
+
+test('copying a room keeps its own storey offset or free height without pending ceiling assignments', () => {
+  const { nodes, zoneId, mintId } = fixture()
+  const zone = nodes[zoneId] as ZoneNode
+  for (const top of [{ target: levelId, feature: 'top', offset: 0.12 }, { value: 4.2 }]) {
+    const graph = { ...nodes, [zoneId]: { ...zone, top } }
+    const plan = duplicateZone(graph, { zoneId, translate: [6, 0], mintId })
+    expect((reconcile(graph, plan)[plan.zoneId] as ZoneNode).top).toEqual(top)
+  }
+})

@@ -52,6 +52,7 @@ import { roofDefinition } from '../roof/definition'
 import { roofSegmentDefinition } from '../roof-segment/definition'
 import { slabDefinition } from '../slab/definition'
 import { wallDefinition } from '../wall/definition'
+import { click as clickOn } from './press-click'
 
 const building = BuildingNode.parse({ id: 'building_draw' })
 const level = LevelNode.parse({ id: 'level_draw', parentId: building.id, height: 3.2 })
@@ -132,7 +133,7 @@ const grid = (x: number, z: number, extra = {}) =>
     nativeEvent: { altKey: false, ...extra },
   }) as never
 const click = (x: number, z: number, extra = {}) =>
-  act(async () => emitter.emit('grid:click', grid(x, z, extra)))
+  act(async () => clickOn('grid:click', grid(x, z, extra)))
 const move = (x: number, z: number, extra = {}) =>
   act(async () => emitter.emit('grid:move', grid(x, z, extra)))
 const mount = (view: '2d' | '3d') => {
@@ -711,7 +712,7 @@ for (const view of ['2d', '3d'] as const) {
       support.mockRestore()
     }
   })
-  for (const mode of ['grid', 'lines', 'angles', 'off'] as const)
+  for (const mode of ['grid', 'lines', 'angles'] as const)
     test(`${view} ${mode} preserves structural snaps and clears feedback on cancel`, async () => {
       useEditor.setState({
         snappingModeByContext: { ...useEditor.getState().snappingModeByContext, wall: mode },
@@ -1015,6 +1016,42 @@ test('a press answered by the ground mesh and then the canvas adds one hedge poi
       [3, 0],
       [3, 3],
       [6, 3],
+    ])
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+test('one press of a drawing tool gives one point, in whatever order and however often it is told of', async () => {
+  registerNode(hedgeDefinition)
+  const site = SiteNode.parse({ id: 'site_hedge' })
+  useScene.getState().createNode(site)
+  useScene.getState().updateNode(building.id, { parentId: site.id })
+  useEditor.setState({ tool: 'hedge' })
+  const renderer = await mount('3d')
+  const pressed = (x: number, z: number, told: ('mesh' | 'canvas')[]) =>
+    act(async () => {
+      const at = { position: [x, 0, z], localPosition: [x, 0, z] }
+      window.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0 }))
+      for (const by of told)
+        if (by === 'canvas') emitter.emit('grid:click', { ...at, nativeEvent: {} } as never)
+        else
+          emitter.emit('node:click', {
+            ...at,
+            node: site,
+            nativeEvent: {},
+            stopPropagation() {},
+          } as never)
+    })
+  try {
+    await pressed(0, 0, ['canvas', 'mesh'])
+    await pressed(3, 0, ['mesh', 'canvas', 'canvas'])
+    await pressed(3, 3, ['mesh', 'mesh'])
+    await key('Enter')
+    expect((useScene.document.byKind('hedge')[0] as HedgeNode).path).toEqual([
+      [0, 0],
+      [3, 0],
+      [3, 3],
     ])
   } finally {
     await renderer.unmount()

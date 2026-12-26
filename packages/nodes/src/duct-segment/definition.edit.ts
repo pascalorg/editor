@@ -2,34 +2,12 @@ import { type AnyNode, keyLabel, TUNING, useScene } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import { ductBodyPaint } from '../shared/duct-body-paint'
 import { isPortKind } from '../shared/linked-port'
-import { createPathPointMoveAffordance } from '../shared/path-point-affordance'
-import { createSegmentMoveAffordance } from '../shared/path-segment-affordance'
+import { ductHandles } from '../shared/run-handles'
 import { createRunHangerToolHint } from '../shared/run-hanger-mode'
 import { ductRunToolOptions } from '../shared/run-tool-options'
-import { ductBranchAffordance, ductContinuationAffordance } from './continuation'
 import { ductMoveHandle } from './move'
 import { ductSegmentParametrics } from './parametrics'
 import type { DuctSegmentNode } from './schema'
-
-/**
- * Phase 1 of the HVAC node system — round duct segment as a polyline.
- *
- * Composition: `def.geometry` only. No custom renderer, no per-frame
- * system. The framework's `<ParametricNodeRenderer>` mounts an empty
- * group; `<GeometrySystem>` calls `buildDuctSegmentGeometry` whenever
- * the node is dirty and swaps in the cylinder+sphere meshes.
- *
- * Deferred to later slices:
- *   - Placement tool (polyline draw UX).
- *   - Fittings (elbow / tee / reducer) — needs typed ports first.
- *   - Terminals (registers / diffusers) — needs surface-snapping.
- *   - Equipment (furnace / air-handler / condenser).
- *   - Floor-plan rendering.
- *   - Move / endpoint handles.
- *
- * The node can be created programmatically today via
- * `DuctSegmentNode.parse({ path: [...] })` + `useScene.createNode(...)`.
- */
 
 /**
  * R / T roll a selected rect / oval run's cross-section ±45° around its
@@ -66,26 +44,8 @@ export const ductSegmentEditContribution: NodeEditContribution<typeof DuctSegmen
       run: (node) => rollDuctSegment(node, -1),
     },
   },
-  handles: (duct) => [ductMoveHandle(duct)],
+  handles: (duct, sceneApi) => [ductMoveHandle(duct), ...ductHandles(duct, sceneApi)],
   floorplanDependsOnSiblings: true,
-  // 2D selection-time path-point handles — the floor-plan twin of the 3D
-  // `affordanceTools.selection` handles. The builder emits an
-  // `endpoint-handle` per path vertex; this drags the matching point.
-  floorplanAffordances: {
-    'move-path-point': createPathPointMoveAffordance('duct-segment'),
-    // 2D twin of the 3D side-move arrows: slide a segment perpendicular to
-    // itself. (Length editing stays on the per-vertex hex handles.)
-    'move-segment': createSegmentMoveAffordance('duct-segment'),
-    'continue-run': ductContinuationAffordance,
-    'branch-run': ductBranchAffordance,
-  },
-  // Selection-time path-point handles (drag to edit a committed run).
-  // Editor-only UI (reads gridSnapStep, renders DimensionPill), so it
-  // mounts via the editor's SelectionAffordanceManager — not `def.system`,
-  // which the viewer package mounts for the read-only route.
-  affordanceTools: {
-    selection: () => import('./selection'),
-  },
   tool: () => import('./tool'),
   toolOptions: ductRunToolOptions,
   toolHints: [

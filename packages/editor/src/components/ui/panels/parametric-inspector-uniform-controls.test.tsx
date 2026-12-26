@@ -28,12 +28,15 @@ import {
   useLiveTransforms,
   useScene,
   WallNode,
+  ZoneNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { describeZoneOutline } from '@pascal-app/viewer/ui'
 import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { z } from 'zod'
+import { endFloorEdit } from '../../../lib/floor-edit-session'
 import { cancelGestures, hasLiveGestures } from '../../../lib/gesture-lifecycle'
 import { useInspectorExpanded } from '../../../lib/inspector-expanded'
 import useEditor from '../../../store/use-editor'
@@ -41,6 +44,8 @@ import useInteractionScope from '../../../store/use-interaction-scope'
 import { IntentActiveBindingsSection } from './intent-binding-controls'
 import { InspectedNodesContext } from './panel-wrapper'
 import { ParametricInspector } from './parametric-inspector'
+import { RoomOpeningsField } from './room-openings-field'
+import { OpenRoomPanel, RoomPanel } from './room-panel'
 
 let dom: Window
 let root: Root
@@ -1007,3 +1012,119 @@ describe('S6B-2 generated inspector and live binding controls', () => {
     expect(useScene.getState().nodes[f.level2.id as AnyNodeId]).toBeDefined()
   })
 })
+
+describe('room extent and openings', () => {
+  const polygon = [[0, 0], [4, 0], [4, 3], [0, 3]]
+
+  test.each(['open', 'mezzanine'])('the %s panel has one height for the room, and offers a roof only where there is one', async (kind) => {
+    registerNode({
+      kind: 'zone',
+      schemaVersion: 1,
+      schema: ZoneNode,
+      capabilities: { selectable: true },
+      intent: { top: true },
+      category: 'structure',
+      defaults: () => ({}),
+      presentation: { label: 'Room' },
+      parametrics: { groups: [] },
+    } as never)
+    const { level1 } = seedScene()
+    const zone = ZoneNode.parse({
+      id: 'zone_loft', name: 'Loft', parentId: level1.id, polygon, spaceRole: 'room',
+      floor: kind === 'mezzanine' ? { support: 'open' } : undefined,
+    })
+    useScene.getState().createNode(zone, level1.id)
+    await act(async () => root.render(
+      kind === 'open' ? <OpenRoomPanel zoneId={zone.id} onClose={() => {}} />
+      : <RoomPanel room={{ ...describeZoneOutline(level1.id, zone), mezzanine: { hostZoneId: '' } }} />
+    ))
+    expect(container.querySelector('[data-intent-attach="base"]')).toBeNull()
+    const labels = [...container.querySelectorAll('*')].filter((e) => !e.children.length)
+    expect(labels.filter((e) => e.textContent === 'Height')).toHaveLength(1)
+    expect(container.querySelector('[data-intent-attach="top"]')).toBeNull()
+  })
+
+  test('an open room counts only the floor a high room below leaves it', async () => {
+    const { level1, level2 } = seedScene()
+    const below = ZoneNode.parse({
+      id: 'zone_loft', parentId: level1.id, name: 'Loft', spaceRole: 'room', top: { value: 6 },
+      polygon: [[0, 0], [2, 0], [2, 3], [0, 3]],
+    })
+    const open = ZoneNode.parse({ id: 'zone_open', name: 'Landing', parentId: level2.id, polygon, spaceRole: 'room' })
+    useScene.getState().createNode(open, level2.id)
+    const shown = async () => {
+      await act(async () => root.render(<OpenRoomPanel zoneId={open.id} onClose={() => {}} />))
+      return container.querySelector('[data-open-room-panel] p')!.textContent
+    }
+    expect(await shown()).toStartWith('12')
+    await act(async () => useScene.getState().createNode(below, level1.id))
+    expect(await shown()).toStartWith('6')
+  })
+
+  test('Edit floor groups generated cuts into a link to the room below', async () => {
+    const { level1, level2 } = seedScene()
+    const loft = ZoneNode.parse({
+      id: 'zone_loft', parentId: level1.id, polygon, name: 'Loft', spaceRole: 'room',
+      top: { value: 6 },
+    })
+    const upper = ZoneNode.parse({ id: 'zone_upper', name: 'Library', parentId: level2.id, polygon, spaceRole: 'room' })
+    useScene.getState().createNode(upper, level2.id)
+    useScene.getState().createNode(loft, level1.id)
+    try {
+      await act(async () => root.render(<RoomOpeningsField zoneId={upper.id} surface="floor" />))
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-edit-floor]')!.click())
+      const rows = container.querySelectorAll<HTMLButtonElement>('[data-floor-opening-row]')
+      expect(rows).toHaveLength(1)
+      expect(rows[0]?.textContent).toContain('Opening made by Loft')
+      await act(async () => rows[0]!.click())
+      expect(useEditor.getState().room?.zoneId).toBe(loft.id)
+      expect(useViewer.getState().selection.selectedIds).toEqual([])
+    } finally {
+      await act(async () => endFloorEdit())
+    }
+  })
+})
+
+test.each([7, 5])(
+  'Edit floor measures only the contributors inside a bedroom starting at %i',
+  async (start) => {
+    const { level1, level2 } = seedScene()
+    const add = (id: string, name: string, x: number, end: number, upper = false) => {
+      const parentId = upper ? level2.id : level1.id
+      const room = ZoneNode.parse({
+        id,
+        name,
+        parentId,
+        spaceRole: 'room',
+        top: upper ? undefined : { value: 5 },
+        polygon: [
+          [x, 0],
+          [end, 0],
+          [end, 4],
+          [x, 4],
+        ],
+      })
+      useScene.getState().createNode(room, parentId)
+      return room
+    }
+    add('zone_living', 'Living', 0, 6)
+    const hall = add('zone_hall', 'Hall', 6, 8)
+    const bedroom = add('zone_bedroom', 'Bedroom', start, 10, true)
+    try {
+      await act(async () => root.render(<RoomOpeningsField zoneId={bedroom.id} surface="floor" />))
+      await act(async () =>
+        container.querySelector<HTMLButtonElement>('[data-edit-floor]')!.click(),
+      )
+      const rows = container.querySelectorAll<HTMLButtonElement>('[data-floor-opening-row]')
+      expect(rows).toHaveLength(start === 7 ? 1 : 2)
+      const row = (name: string) =>
+        Array.from(rows).find((r) => r.textContent?.includes('Opening made by ' + name))
+      expect(row('Hall')?.textContent).toContain(start === 7 ? '4.00' : '8.00')
+      if (start === 5) expect(row('Living')?.textContent).toContain('4.00')
+      await act(async () => row('Hall')!.click())
+      expect(useEditor.getState().room?.zoneId).toBe(hall.id)
+    } finally {
+      await act(async () => endFloorEdit())
+    }
+  },
+)

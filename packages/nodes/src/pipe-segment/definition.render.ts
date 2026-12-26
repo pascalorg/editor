@@ -58,7 +58,7 @@ export const pipeSegmentRenderDefinition: NodeRenderDefinition<typeof PipeSegmen
   ports: getRunPorts,
   floorplan: buildPipeSegmentFloorplan,
   presentation: {
-    label: 'DWV Pipe',
+    label: 'DWV pipe',
     description:
       'Drain / waste / vent pipe run — draw level or choose grade and downhill direction.',
     icon: { kind: 'url', src: '/icons/dwv-pipes.webp' },

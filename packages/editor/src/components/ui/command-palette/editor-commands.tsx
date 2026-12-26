@@ -1,13 +1,6 @@
 'use client'
 
-import {
-  type AnyNodeId,
-  type LevelNode,
-  type UnitNode,
-  useNodesOfKind,
-  usePascalI18n,
-  useScene,
-} from '@pascal-app/core'
+import { type AnyNodeId, type LevelNode, type UnitNode, useNodesOfKind, usePascalI18n, useScene, nodesOfKind } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import {
   AppWindow,
@@ -202,9 +195,10 @@ export function EditorCommands() {
         execute: () =>
           run(() => {
             const { nodes } = useScene.getState()
-            const building = Object.values(nodes).find((n) => n.type === 'building')
+            const building = nodesOfKind(nodes, 'building')[0]
             if (!building) return
             const newLevel = addStoreyOnTop(building.id)
+            if (!newLevel) return
             useViewer.getState().setSelection({ levelId: newLevel.id })
             offerExteriorWallCopy(newLevel.id)
           }),
@@ -234,7 +228,7 @@ export function EditorCommands() {
         when: () => {
           const levelId = useViewer.getState().selection.levelId
           if (!levelId) return false
-          const node = useScene.getState().nodes[levelId as AnyNodeId] as LevelNode
+          const node = useScene.getState().nodes[levelId as AnyNodeId]
           return node?.type === 'level' && node.level !== 0
         },
         execute: () =>
@@ -259,7 +253,7 @@ export function EditorCommands() {
             const selectedBuildingId = useViewer.getState().selection.buildingId
             const building =
               (selectedBuildingId ? nodes[selectedBuildingId] : undefined) ??
-              Object.values(nodes).find((n) => n.type === 'building')
+              nodesOfKind(nodes, 'building')[0]
             if (building?.type !== 'building') return
             createUnitInBuilding(building.id)
           }),

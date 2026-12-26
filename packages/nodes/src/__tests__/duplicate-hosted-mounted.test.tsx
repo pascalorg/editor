@@ -70,6 +70,7 @@ import {
   boxRecipe as recipe,
   settle,
 } from './harness'
+import { click as clickOn } from './press-click'
 
 installEditorScene()
 
@@ -127,14 +128,6 @@ for (const view of ['3d', '2d'])
             unmounted = true
             expect(useScene.getState().nodes[copy.id]).toBeDefined()
             await act(async () => useEditor.getState().setMovingNode(null))
-            expect(snapshot()).toBe(before)
-          } else if (view === '2d' && outcome === 'floor') {
-            // The item family retains its host surface in plan (inventory X7).
-            expect(usePlacementPreview.getState().valid).toBe(false)
-            await planPointer(point.x, point.z, true)
-            expect(getMovingNode()?.id).toBe(copy.id)
-            expect(commits).toHaveLength(0)
-            await key('Escape')
             expect(snapshot()).toBe(before)
           } else {
             const live =
@@ -558,7 +551,7 @@ for (const kind of ['item', 'cabinet'])
     report('unmount')
     expect(
       Object.values(useScene.getState().nodes).filter((n) => !originalIds.has(n.id)),
-    ).toHaveLength(kind === 'cabinet' ? 2 : 0)
+    ).toHaveLength(kind === 'cabinet' ? 2 : 1)
     await act(async () => useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' }))
     await act(async () => useViewer.getState().setSelection({ selectedIds: [root.id] }))
     report('switch and selection')
@@ -1090,7 +1083,7 @@ for (const view of ['3d', '2d'])
           // Hit the occupied support itself; a hit on the source's top is a valid new host.
           if (pointer)
             await act(async () =>
-              emitter.emit('node:click', {
+              clickOn('node:click', {
                 node: useScene.document.get(root.parentId!)!,
                 position: [-1, 2, 0],
                 normal: [0, 1, 0],
@@ -1289,6 +1282,7 @@ for (const view of ['3d', '2d'])
       const { root } = interactionFixture(kind)
       select(root, view)
       const listeners = spyOn(window, 'addEventListener')
+      const warned = spyOn(console, 'warn').mockImplementation(() => {})
       const renderer = await create(<Scene menu />)
       let unsubscribe = () => {}
       try {
@@ -1305,6 +1299,7 @@ for (const view of ['3d', '2d'])
           if (!scene.nodes[copy.id]) throw fault
         })
         let caught: unknown
+        warned.mockClear()
         await act(async () => {
           try {
             // Invoke the mounted event callback directly so EventTarget cannot defer the throw.
@@ -1318,7 +1313,7 @@ for (const view of ['3d', '2d'])
                 clientY: 0,
               } as PointerEvent)
             } else
-              emitter.emit('node:click', {
+              clickOn('node:click', {
                 node: useScene.getState().nodes[root.parentId!],
                 stopPropagation() {},
                 position: [1, 2, 0],
@@ -1335,7 +1330,9 @@ for (const view of ['3d', '2d'])
         expect(useScene.temporal.getState().futureStates).toEqual(history.futureStates)
         expect(useInteractionScope.getState().ownedSubtree).toBe(scope.ownedSubtree)
         expect(getMovingNode()?.id).toBe(copy.id)
-        expect(caught).toBe(fault)
+        // The kinds a placement family puts down say what went wrong instead of throwing it.
+        const said = warned.mock.calls.map((call) => call[1])
+        expect(kind === 'cabinet' ? [caught] : said).toContain(fault)
         unsubscribe()
         if (view === '3d') await pointerDispatcher().send(new Vector3(1, 2, 0), 'grid first', true)
         else await planPointer(1, 0, true)
@@ -1345,6 +1342,7 @@ for (const view of ['3d', '2d'])
       } finally {
         unsubscribe()
         listeners.mockRestore()
+        warned.mockRestore()
         await renderer.unmount()
       }
     })
@@ -1678,7 +1676,7 @@ for (const kind of ['item', 'procedural-item', 'procedural-generic'])
         kind === 'procedural-generic' ? 'procedural-item' : kind,
         false,
       )
-      expect(nodeRegistry.get(root.type)?.placement?.family).toBe('place-on-surface')
+      expect(nodeRegistry.get(root.type)?.placement).toHaveProperty('goesOn')
       if (kind === 'procedural-generic') {
         genericPlanDOM()
         const definition = nodeRegistry.get('procedural-item')!

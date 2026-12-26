@@ -49,6 +49,7 @@ function inputs(node: AnyNode | undefined) {
         node.supportOffset,
         node.height,
         node.endHeightOffset,
+        node.topProfile,
         node.top,
         node.visible,
         node.wallType,

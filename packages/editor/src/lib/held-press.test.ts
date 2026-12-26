@@ -4,6 +4,7 @@ import { useViewer } from '@pascal-app/viewer'
 import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
 import { cancelGestures, hasLiveGestures } from './gesture-lifecycle'
+import { holdKey } from './held-key'
 import { holdPress, type PressSpec } from './held-press'
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -58,6 +59,20 @@ test.each([
   expect(useInteractionScope.getState().scope.kind).toBe('idle')
   // Nothing of it is left to take the next Escape.
   expect(send('keydown', fields).defaultPrevented).toBe(false)
+})
+
+test('a press or key whose release throws gives the scene back', () => {
+  const refuse = () => {
+    throw new Error('refused')
+  }
+  holdPress({ press: { pointerId: 7 }, onRelease: refuse, onCancel: () => {} })
+  expect(useScene.hasPendingDrafts()).toBe(true)
+  expect(() => send('pointerup', { pointerId: 7 })).toThrow('refused')
+  expect(useScene.hasPendingDrafts()).toBe(false)
+  holdKey({ kind: 'nudge', key: 'a', onRelease: refuse, onCancel: () => {} })
+  expect(useScene.hasPendingDrafts()).toBe(true)
+  expect(() => send('keyup', { key: 'a' })).toThrow('refused')
+  expect(useScene.hasPendingDrafts()).toBe(false)
 })
 
 test('a lost pointer, a lost window and another mode call it off', () => {

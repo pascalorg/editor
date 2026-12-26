@@ -7,10 +7,10 @@ import { getWallCurveFrameAt } from '../../systems/wall/wall-curve'
 import { calculateWallMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
 import {
   at,
-  boundaries,
   type Point,
   project,
   requireZone,
+  roomBoundaries,
   roomFace,
   type StructureMintId,
   type StructureNodes,
@@ -19,7 +19,7 @@ import {
 
 export function createZoneDivisionContext(nodes: StructureNodes, zoneId: string) {
   const zone = requireZone(nodes, zoneId)
-  const boundaryNodes = boundaries(nodes, zone.parentId!)
+  const boundaryNodes = roomBoundaries(nodes, zone.parentId!)
   const faces = extractRooms(boundaryNodes)
   return { zoneId, boundaryNodes, face: roomFace(nodes, zone, faces), roomCount: faces.length }
 }

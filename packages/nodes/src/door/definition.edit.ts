@@ -5,25 +5,22 @@ import type {
   CanonicalHandleDescriptor as HandleDescriptor,
 } from '@pascal-app/core'
 import {
-  clampRectToRoofWallFace,
   doorPositionForFacing,
   getDoorHeadroom,
   getDoorOpeningSize,
-  getRoofSegmentWallFace,
   isNativeDoor,
   isNativeWall,
   keyLabel,
+  movedOpeningCasingFaces,
   railingOpeningFields,
 } from '@pascal-app/core'
 import {
-  clampDoorToWall,
   DOOR_STYLE_LABELS,
   DOOR_STYLES,
   DOOR_TYPE_SIZES,
   doorStandsUnderWallTop,
   doorStyleLook,
   doorTypeFields,
-  findWallChildOverlap,
   openingRules,
   placedDoorFace,
   scaleHandleHeight,
@@ -271,81 +268,52 @@ export const doorEditContribution: NodeEditContribution<typeof DoorNode> = {
   // walls' live drag overrides so the symbol tracks a wall / group drag in
   // realtime instead of jumping on commit.
   floorplanSiblingOverrides: wallFloorplanSiblingOverrides,
-  placement: {
-    family: 'hosted-opening',
-    options: { hosts: ['wall', 'roof'], vertical: 'bottom' },
-    choices: [
-      {
-        key: keyLabel('type'),
-        field: 'doorType',
-        labels: doorTypeOptions.map((option) => option.label),
-        patches: doorTypeOptions.map(({ value }) => ({
-          ...doorTypeFields(value),
-          ...DOOR_TYPE_SIZES[value],
-        })),
-      },
-      {
-        key: keyLabel('look'),
-        labels: DOOR_STYLES.map((style) => DOOR_STYLE_LABELS[style]),
-        patches: DOOR_STYLES.map(doorStyleLook),
-      },
-    ],
-    placedFields: (node, context) => {
-      const host = context?.host
-      if (!host) return {}
-      const requested = context?.side ?? 'front'
-      const hovered = context?.flipped ? (requested === 'front' ? 'back' : 'front') : requested
-      const facing = isNativeWall(host) ? placedDoorFace(host, hovered) : hovered
-      const side = context?.moving
-        ? requested
-        : context?.flipped
-          ? facing === 'front'
-            ? 'back'
-            : 'front'
-          : facing
-      return {
-        ...(isNativeWall(host) && host.wallType === 'railing' ? railingOpeningFields(host) : {}),
-        side,
-        rotation: [0, side === 'front' ? 0 : Math.PI, 0],
-        position: doorPositionForFacing({ ...node, position: context?.point ?? node.position }, [
-          0,
-          side === 'front' ? 0 : Math.PI,
-          0,
-        ]),
-        swingDirection: context?.moving
-          ? node.swingDirection
-          : placementSwing(node, side === 'front' ? 0 : Math.PI, hovered),
-      }
+  toolChoices: [
+    {
+      key: keyLabel('type'),
+      field: 'doorType',
+      labels: doorTypeOptions.map((option) => option.label),
+      patches: doorTypeOptions.map(({ value }) => ({
+        ...doorTypeFields(value),
+        ...DOOR_TYPE_SIZES[value],
+      })),
     },
-    clamp: (node, host, position, nodes, feature) => {
-      if (host.type === 'roof-segment' && feature) {
-        const result = clampRectToRoofWallFace(
-          getRoofSegmentWallFace(host, feature as NonNullable<DoorNodeType['roofFace']>),
-          position[0],
-          position[1],
-          node.width,
-          node.height,
-        )
-        return { position: result ? [result.u, result.v, 0] : position, valid: !!result }
+    {
+      key: keyLabel('look'),
+      labels: DOOR_STYLES.map((style) => DOOR_STYLE_LABELS[style]),
+      patches: DOOR_STYLES.map(doorStyleLook),
+    },
+  ],
+  placement: {
+    goesOn: [{ facing: 'side', takes: 'passage' }],
+    // A new door swings into the side it is put from and faces outside; one hung already keeps
+    // its swing. The gap it needs stays where it is, whichever way a sidelit leaf turns.
+    fit: (door, { host, from, side: hovered = 'front', turned, nodes }) => {
+      const wall = isNativeWall(host) ? host : null
+      const node = {
+        ...door,
+        ...(wall?.wallType === 'railing' ? railingOpeningFields(wall) : {}),
       }
-      if (!isNativeWall(host)) return null
-      const result = clampDoorToWall(host, position[0], node.width, node.height, node, nodes)
-      const size = getDoorOpeningSize(node)
+      const hung = !!(from.wallId ?? from.roofSegmentId)
+      const yaw =
+        wall && !hung
+          ? turned(placedDoorFace(wall, hovered) === 'front' ? 0 : Math.PI)
+          : node.rotation[1]
+      const rotation: DoorNodeType['rotation'] = [0, yaw, 0]
       return {
-        position: [result.clampedX, result.clampedY, 0],
-        patch: result.transomHeight === undefined ? {} : { transomHeight: result.transomHeight },
-        valid:
-          result.fits &&
-          !findWallChildOverlap(
+        node: {
+          ...node,
+          ...movedOpeningCasingFaces(
+            { ...node, parentId: from.parentId, rotation: from.rotation },
             host.id,
+            rotation,
             nodes,
-            result.clampedX - size.leafOffsetX * Math.cos(node.rotation[1]),
-            result.clampedY,
-            size.width,
-            size.height,
-            node.id,
-            { ...node, position: [result.clampedX, result.clampedY, 0] },
           ),
+          side: yaw === 0 ? 'front' : 'back',
+          rotation,
+          position: doorPositionForFacing({ ...node, rotation: from.rotation }, rotation),
+          swingDirection: hung ? node.swingDirection : placementSwing(node, yaw, hovered),
+        },
       }
     },
   },

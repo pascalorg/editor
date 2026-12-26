@@ -80,6 +80,8 @@ export function ReferencePanel() {
       ? (s.nodes[selectedReferenceId as AnyNode['id']] as ReferenceNode | undefined)
       : undefined,
   )
+  const guide = node?.type === 'guide' ? node : null
+  const scan = node?.type === 'scan' ? node : null
   const isScaleFlowActive = useEditor(
     (s) => s.referenceScaleActiveGuideId !== null && s.referenceScaleActiveGuideId === node?.id,
   )
@@ -98,7 +100,7 @@ export function ReferencePanel() {
 
   const handleReplaceFile = useCallback(
     async (file: File) => {
-      if (!(selectedReferenceId && node?.type === 'guide')) {
+      if (!(selectedReferenceId && guide)) {
         return
       }
 
@@ -130,11 +132,11 @@ export function ReferencePanel() {
         setIsReplacing(false)
       }
     },
-    [node?.type, selectedReferenceId, setGuideScaleReferenceVisible, updateNode],
+    [guide, selectedReferenceId, setGuideScaleReferenceVisible, updateNode],
   )
 
   const handleDeleteGuide = useCallback(() => {
-    if (!(selectedReferenceId && node?.type === 'guide')) {
+    if (!(selectedReferenceId && guide)) {
       return
     }
 
@@ -142,10 +144,10 @@ export function ReferencePanel() {
     guideEmitter.emit('guide:deleted', { guideId: selectedReferenceId as GuideNode['id'] })
     clearGuideUi(selectedReferenceId)
     setSelectedReferenceId(null)
-  }, [clearGuideUi, deleteNode, node?.type, selectedReferenceId, setSelectedReferenceId])
+  }, [clearGuideUi, deleteNode, guide, selectedReferenceId, setSelectedReferenceId])
 
   const handleStartScale = useCallback(() => {
-    if (node?.type !== 'guide') {
+    if (!guide) {
       return
     }
 
@@ -154,27 +156,27 @@ export function ReferencePanel() {
     const editor = useEditor.getState()
     if (!isViewVisible(editor, VIEW_2D)) editor.showView(VIEW_2D)
 
-    guideEmitter.emit('guide:set-reference-scale', { guideId: node.id })
-  }, [node])
+    guideEmitter.emit('guide:set-reference-scale', { guideId: guide.id })
+  }, [guide])
 
   const handleCancelScale = useCallback(() => {
     guideEmitter.emit('guide:cancel-reference-scale')
   }, [])
 
   const handleMoveScan = useCallback(() => {
-    if (node?.type !== 'scan') return
-    useEditor.getState().setMovingNode(node as never)
+    if (!scan) return
+    useEditor.getState().setMovingNode(scan as never)
     setSelectedReferenceId(null)
-  }, [node, setSelectedReferenceId])
+  }, [scan, setSelectedReferenceId])
 
   useEffect(() => {
-    if (node?.type !== 'guide' || !node.url.startsWith('asset://')) {
+    if (!guide?.url.startsWith('asset://')) {
       setIsAssetMissing(false)
       return
     }
 
     let cancelled = false
-    loadAssetUrl(node.url).then((resolvedUrl) => {
+    loadAssetUrl(guide.url).then((resolvedUrl) => {
       if (!cancelled) {
         setIsAssetMissing(!resolvedUrl)
       }
@@ -183,22 +185,21 @@ export function ReferencePanel() {
     return () => {
       cancelled = true
     }
-  }, [node])
+  }, [guide])
 
-  if (!node || (node.type !== 'scan' && node.type !== 'guide')) return null
+  if (!node || !(guide || scan)) return null
 
-  const isScan = node.type === 'scan'
-  const guideLocked = !isScan && guideUi?.locked === true
-  const scaleReferenceVisible = !isScan && guideUi?.scaleReferenceVisible !== false
-  const scaleStatus = isScan ? null : getScaleStatus(node, scaleReferenceVisible, locale, i18n)
+  const guideLocked = !!guide && guideUi?.locked === true
+  const scaleReferenceVisible = !!guide && guideUi?.scaleReferenceVisible !== false
+  const scaleStatus = guide && getScaleStatus(guide, scaleReferenceVisible, locale, i18n)
 
   return (
     <PanelWrapper
       onClose={handleClose}
-      title={node.name || (isScan ? i18n._({ id: 'editor.panels.referencePanel.capture', message: 'Capture' }) : i18n._({ id: 'editor.panels.referencePanel.guideImage', message: 'Guide Image' }))}
+      title={node.name || (guide ? i18n._({ id: 'editor.panels.referencePanel.guideImage', message: 'Guide Image' }) : i18n._({ id: 'editor.panels.referencePanel.capture', message: 'Capture' }))}
       width={300}
     >
-      {!isScan && (
+      {!!guide && (
         <>
           <PanelSection title={i18n._({ id: 'editor.panels.referencePanel.image', message: 'Image' })}>
             <input
@@ -273,13 +274,13 @@ export function ReferencePanel() {
               <Ruler
                 className={cn(
                   'h-4 w-4 shrink-0',
-                  node.scaleReference ? 'text-primary' : 'text-amber-600 dark:text-amber-400',
+                  guide.scaleReference ? 'text-primary' : 'text-amber-600 dark:text-amber-400',
                 )}
               />
               <span className="truncate text-muted-foreground">{scaleStatus}</span>
             </div>
 
-            {!node.scaleReference && (
+            {!guide.scaleReference && (
               <p className="px-0.5 text-muted-foreground text-xs leading-snug">
                 {isScaleFlowActive
                   ? i18n._({ id: 'editor.panels.referencePanel.clickBothEndsOfAKnown', message: 'Click both ends of a known distance on the plan, then type its real length.' })
@@ -290,18 +291,18 @@ export function ReferencePanel() {
             <ActionGroup>
               <ActionButton
                 className={cn(
-                  !node.scaleReference &&
+                  !guide.scaleReference &&
                     !isScaleFlowActive &&
                     'border-primary/50 bg-primary/15 text-primary hover:bg-primary/25 active:bg-primary/25',
                 )}
                 label={
-                  isScaleFlowActive ? i18n._({ id: 'editor.panels.referencePanel.cancel', message: 'Cancel' }) : node.scaleReference ? i18n._({ id: 'editor.panels.referencePanel.editScale', message: 'Edit Scale' }) : i18n._({ id: 'editor.panels.referencePanel.setScale', message: 'Set Scale' })
+                  isScaleFlowActive ? i18n._({ id: 'editor.panels.referencePanel.cancel', message: 'Cancel' }) : guide.scaleReference ? i18n._({ id: 'editor.panels.referencePanel.editScale', message: 'Edit Scale' }) : i18n._({ id: 'editor.panels.referencePanel.setScale', message: 'Set Scale' })
                 }
                 onClick={isScaleFlowActive ? handleCancelScale : handleStartScale}
               />
             </ActionGroup>
 
-            {node.scaleReference && (
+            {guide.scaleReference && (
               <ActionGroup>
                 <ActionButton
                   label={scaleReferenceVisible ? i18n._({ id: 'editor.panels.referencePanel.hideScale', message: 'Hide Scale' }) : i18n._({ id: 'editor.panels.referencePanel.showScale', message: 'Show Scale' })}
@@ -352,7 +353,7 @@ export function ReferencePanel() {
         </>
       )}
 
-      {isScan && (
+      {scan && (
         <PanelSection title={i18n._({ id: 'editor.panels.referencePanel.capture', message: 'Capture' })}>
           <ActionGroup>
             <ActionButton

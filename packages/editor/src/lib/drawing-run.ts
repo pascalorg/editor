@@ -12,10 +12,12 @@ import {
   TUNING,
   useScene,
 } from '@pascal-app/core'
+import { isSnappingOff } from '../store/use-editor'
 import { clearHandleReadout, useHandleReadout } from '../store/use-handle-readout'
 import type { DrawingInput, DrawingPoint, DrawingPreview } from './drawing-family'
 import { rectangleRing } from './drawing-outline'
 import { clearJoinedEndFeedback, joinedEndRadius } from './joined-end-snap'
+import { nodeWith } from './node-with'
 import { type RunningGesture, runGesture } from './run-gesture'
 import { triggerSFX } from './sfx-bus'
 import { editKey } from './shown-edit'
@@ -47,6 +49,8 @@ const lookOf = (
   const unnamed = create.map(({ node, ...op }) => ({ ...op, node: { ...node, name: '' } }))
   return editKey({ changes: { ...changes, create: unnamed }, rooms: plan.rooms }, nodes)
 }
+/** How near its first point an outline closes. */
+const closeBy = (alt: boolean) => (alt || isSnappingOff() ? TUNING.wall.touch : TUNING.wall.join)
 const apart = (a: PlanPoint, b: PlanPoint) => Math.hypot(a[0] - b[0], a[1] - b[1])
 
 /**
@@ -121,7 +125,7 @@ export function createRunController<Base extends DrawnRunBase>(args: {
       const start = vertices[index]!
       if (apart(start, end) < MIN_LEG) return []
       identities[index] ??= generateId(seed.type)
-      return [{ ...seed, ...args.look?.(seed), id: identities[index], start, end } as AnyNode]
+      return [nodeWith(seed, args.look?.(seed), { id: identities[index], start, end })]
     })
   const publish = () => {
     const ring =
@@ -338,7 +342,7 @@ export function createRunController<Base extends DrawnRunBase>(args: {
       }
       const leg = plan!.node as AnyNode & { start: PlanPoint; end: PlanPoint }
       placed = [...placed, ...ids]
-      if (!pull || plan!.complete || apart(leg.end, origin()) <= TUNING.wall.join) return over(ids)
+      if (!pull || plan!.complete || apart(leg.end, origin()) <= closeBy(false)) return over(ids)
       first ??=
         ids.find((id) => {
           const side = useScene.getState().nodes[id as AnyNodeId]
@@ -350,9 +354,7 @@ export function createRunController<Base extends DrawnRunBase>(args: {
       if (running?.active !== true) move(input)
       return ids
     }
-    const closes =
-      points.length >= 3 &&
-      apart(point, points[0]!) <= (next.alt ? TUNING.wall.touch : TUNING.wall.join)
+    const closes = points.length >= 3 && apart(point, points[0]!) <= closeBy(!!next.alt)
     // Only asking: a refusal is no reason to stop a run that still goes on.
     const plan = closes ? tell(planOf(points, false)) : planOf([...points, point], true).plan
     if (closes || plan?.complete) {

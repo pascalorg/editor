@@ -10,6 +10,7 @@ import {
   ItemNode,
   LevelNode,
   nodeRegistry,
+  type PlacedDefinition,
   RoofNode,
   RoofSegmentNode,
   roofSurfaceFeatureAt,
@@ -27,8 +28,7 @@ import {
   clearPlacementSurface,
   getPlacementSurface,
   PlacementFamilyTool,
-  placeHostedOpening,
-  placeOnSurface,
+  placeNode,
   useEditor,
   useInteractionScope,
   usePlacementPreview,
@@ -599,9 +599,9 @@ test('deleting the wall leaves a wall-snapped floor cabinet pose unchanged on an
     [elevatedSlab.id]: elevatedSlab,
     [xWall.id]: xWall,
   }
-  const proposal = placeOnSurface(
+  const proposal = placeNode(
     draft,
-    nodeRegistry.get('item')!.placement!,
+    nodeRegistry.get('item')!.placement! as PlacedDefinition,
     {
       host: xWall,
       feature: 'a',
@@ -667,9 +667,9 @@ test('R and T on a wall-snapped floor cabinet rotate 45° in place instead of fl
     [xWall.id]: xWall,
     [slab.id]: slab,
   }
-  const snapped = placeOnSurface(
+  const snapped = placeNode(
     baseCabinet,
-    nodeRegistry.get('item')!.placement!,
+    nodeRegistry.get('item')!.placement! as PlacedDefinition,
     {
       host: xWall,
       feature: 'a',
@@ -826,9 +826,9 @@ test('yawed hip roof grid lines coincide with quantized skylight placement point
       ['slope:back', [-0.9, 3.2, -2.1]],
     ]
     for (const [feature, samplePoint] of slopeSamples) {
-      const proposal = placeHostedOpening(
+      const proposal = placeNode(
         draftSkylight,
-        skylightDef.placement!,
+        skylightDef.placement! as PlacedDefinition,
         {
           host: hipSegment,
           feature,
@@ -897,9 +897,9 @@ test('yawed hip roof grid lines coincide with quantized skylight placement point
   useViewer.setState({
     selection: { buildingId: building.id, levelId: level.id, zoneId: null, selectedIds: [] },
   })
-  const shallowProposal = placeHostedOpening(
+  const shallowProposal = placeNode(
     draftSkylight,
-    skylightDef.placement!,
+    skylightDef.placement! as PlacedDefinition,
     {
       host: shallowSegment,
       feature: 'slope:front',
@@ -1327,9 +1327,9 @@ test('flat roof grid aligns with translated and yawed roof chart tangents and an
     const segmentPose = poses.pose(flatSegment.id)!
     const feature = roofSurfaceFeatureAt(flatSegment, [1, 3, 1])!
     expect(feature).toBeDefined()
-    const proposal = placeHostedOpening(
+    const proposal = placeNode(
       draftSkylight,
-      skylightDef.placement!,
+      skylightDef.placement! as PlacedDefinition,
       {
         host: flatSegment,
         feature,
@@ -1591,7 +1591,7 @@ test('unsupported-surface ghosts show each gesture turn and recover the exact or
     [-1, -Math.PI / 4],
     [0, 0.2],
   ]) {
-    const proposal = placeOnSurface(
+    const proposal = placeNode(
       cabinet,
       definition,
       {

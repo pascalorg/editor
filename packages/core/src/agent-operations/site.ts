@@ -9,8 +9,8 @@ import {
   type YardKey,
 } from '../lib/site-placement'
 import { isNativeSlab } from '../schema/element-base-kinds'
+import { pointInPolygon, type Vec2 } from '../services/plan-geometry'
 import { targetBuilding } from './add-level'
-import { pointInPolygon, type Vec2 } from './plan-geometry'
 import { queryNodes } from './scene-queries'
 import type { AgentOperation, SceneNodes } from './types'
 

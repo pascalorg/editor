@@ -1,13 +1,20 @@
-import { storedPlacementFrame, ZoneNode as ZoneNodeSchema } from '@pascal-app/core'
+import {
+  computeRoomVolume,
+  coreDefinitions,
+  storedPlacementFrame,
+  ZoneNode as ZoneNodeSchema,
+} from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { buildZoneFloorplan } from './floorplan'
+import { zoneTopIntent } from './intent'
 import { zoneQuickMeasurement } from './quick-measurement'
 import { ZoneNode } from './schema'
 
 export const zoneRenderDefinition: NodeRenderDefinition<typeof ZoneNode> & { kind: 'zone' } = {
   kind: 'zone',
+  intent: { top: zoneTopIntent },
   extensions: { 'pascal:viewer': { family: null } },
   schemaVersion: FAMILY_VERSIONS['zone'],
   schema: ZoneNode,
@@ -19,6 +26,7 @@ export const zoneRenderDefinition: NodeRenderDefinition<typeof ZoneNode> & { kin
     return rest
   },
   capabilities: {
+    ...coreDefinitions['zone'],
     selectable: { hitVolume: 'bbox' },
     exterior: false,
     revealLayout: { room: (node) => (node.type === 'zone' ? node.polygon : null) },
@@ -50,11 +58,26 @@ export const zoneRenderDefinition: NodeRenderDefinition<typeof ZoneNode> & { kin
     module: () => import('./system'),
     priority: 4,
   },
+  computeFloorplanLevelData: ({ siblings, nodes }) =>
+    new Map(
+      siblings
+        .filter((room) => room.spaceRole === 'room')
+        .map((room) => [room.id, computeRoomVolume(room, nodes)]),
+    ),
   floorplan: buildZoneFloorplan,
   presentation: {
     label: 'Zone',
     description: 'A polygonal site zone (lawn, water, paving) with a TSL gradient material.',
     icon: { kind: 'url', src: '/icons/zone.webp' },
+    ask: {
+      first: ['Rearrange the furniture', 'Make it 1 m longer', 'Change the floor finish'],
+      next: [
+        'Add a rug',
+        'Change the wall colour',
+        'Hang something on the walls',
+        'Add more light',
+      ],
+    },
     paletteSection: 'site',
     paletteOrder: 20,
   },

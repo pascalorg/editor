@@ -22,7 +22,7 @@ import {
   collectScenePorts,
   createRunWallAttachment,
   DistributionRunCursor,
-  findNearestRunBody3D,
+  findNearestRunBody,
   findRunBodyCrossingSurface,
   RUN_PREVIEW_OPACITY,
   type RunConnection,
@@ -484,7 +484,7 @@ const PipeSegmentTool = () => {
       : null,
     getPorts: () => getConnectionPorts(activeLevelId, sceneApi.nodes()),
     findBody: (point) =>
-      findNearestRunBody3D(point, TUNING.run.pipeSide, {
+      findNearestRunBody(point, TUNING.run.pipeSide, {
         kinds: ['pipe-segment'],
         levelId: activeLevelId ?? undefined,
       }),
@@ -618,7 +618,6 @@ const PipeSegmentTool = () => {
         error={
           run.cursorScreen ? (previewPlan?.validationMessage ?? run.validationMessage) : undefined
         }
-        levelId={activeLevelId}
         profile={{ diameter, system }}
       />
       <DistributionRunCursor

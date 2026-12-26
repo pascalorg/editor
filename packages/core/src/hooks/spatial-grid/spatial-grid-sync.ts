@@ -16,23 +16,16 @@ import {
   isLevelBaseConsumer,
   levelBaseElevationAt,
 } from '../../lib/terrain-support'
-import { nodeRegistry } from '../../registry'
+import { capabilityOf, nodeRegistry } from '../../registry/registry'
 import { queryNodes, queryWalls } from '../../runtime/node-queries'
-import type {
-  AnyNode,
-  AnyNodeId,
-  LevelNode,
-  SiteNode,
-  SlabNode,
-  WallNode,
-  ZoneNode,
-} from '../../schema'
+import type { AnyNode, AnyNodeId, LevelNode, SlabNode, WallNode, ZoneNode } from '../../schema'
 import { isNativeSlab, isNativeStair, isNativeWall } from '../../schema/element-base-kinds'
 import { getLevelBelow, getLevelElevations } from '../../services/storey'
 import useLiveTerrain from '../../store/use-live-terrain'
 import useScene from '../../store/use-scene'
 import { DEFAULT_WALL_THICKNESS } from '../../systems/wall/wall-footprint'
 import { getFloorPlacedFootprints } from './floor-placed-elevation'
+import { gridChanged, gridInputs, gridOf } from './grid-inputs'
 import {
   itemOverlapsPolygon,
   spatialGridManager,
@@ -84,7 +77,7 @@ export function initSpatialGridSync(): () => void {
   syncBatch(
     state.nodes,
     {},
-    queryNodes(state.nodes, { type: ['slab', 'wall', 'ceiling', 'item'] }).map((node) => node.id),
+    queryNodes(state.nodes, { type: gridInputs().indexed }).map((node) => node.id),
   )
 
   // 2. Then subscribe to future changes
@@ -100,7 +93,7 @@ export function initSpatialGridSync(): () => void {
     syncBatch(
       nodes,
       {},
-      queryNodes(nodes, { type: ['slab', 'wall', 'ceiling', 'item'] }).map((node) => node.id),
+      queryNodes(nodes, { type: gridInputs().indexed }).map((node) => node.id),
     )
   }
 
@@ -163,78 +156,42 @@ export function initSpatialGridSync(): () => void {
       const previous = prevState.nodes[id as AnyNodeId]
       const next = state.nodes[id as AnyNodeId]
       if (previous === next) return
-      const wallChanged =
-        (isNativeWall(previous) || isNativeWall(next)) &&
-        (!isNativeWall(previous) ||
-          !isNativeWall(next) ||
-          previous.parentId !== next.parentId ||
-          previous.start !== next.start ||
-          previous.end !== next.end ||
-          previous.thickness !== next.thickness ||
-          previous.justification !== next.justification ||
-          previous.curveOffset !== next.curveOffset)
-      const slabChanged =
-        (isNativeSlab(previous) || isNativeSlab(next)) &&
-        (!isNativeSlab(previous) ||
-          !isNativeSlab(next) ||
-          previous.parentId !== next.parentId ||
-          previous.polygon !== next.polygon ||
-          previous.elevation !== next.elevation)
+      const boundaryChanged = gridChanged(previous, next, 'outline')
+      const beforeRoom = previous?.type === 'zone' ? previous : undefined
+      const afterRoom = next?.type === 'zone' ? next : undefined
       const roomChanged =
-        (previous?.type === 'zone' || next?.type === 'zone') &&
-        (previous?.type !== 'zone' ||
-          next?.type !== 'zone' ||
-          previous.parentId !== next.parentId ||
-          previous.polygon !== next.polygon ||
-          previous.holes !== next.holes ||
-          previous.boundarySeparatorIds !== next.boundarySeparatorIds ||
-          previous.boundaryWallIds !== next.boundaryWallIds ||
-          previous.spaceRole !== next.spaceRole ||
-          previous.floor?.elevation !== next.floor?.elevation ||
-          previous.hasFloor !== next.hasFloor)
-      const separatorChanged =
-        (previous?.type === 'separator' || next?.type === 'separator') &&
-        (previous?.type !== 'separator' ||
-          next?.type !== 'separator' ||
-          previous.parentId !== next.parentId ||
-          previous.start !== next.start ||
-          previous.end !== next.end)
-      if (separatorChanged) {
+        gridChanged(previous, next, 'room') ||
+        beforeRoom?.floor?.elevation !== afterRoom?.floor?.elevation
+      if (roomChanged && (previous?.type === 'separator' || next?.type === 'separator')) {
         if (previous) changedRoomSupportLevels.add(resolveLevelId(previous, prevState.nodes))
         if (next) changedRoomSupportLevels.add(resolveLevelId(next, state.nodes))
       } else if (
-        roomChanged &&
-        previous?.type === 'zone' &&
-        next?.type === 'zone' &&
-        previous.parentId === next.parentId &&
-        previous.polygon === next.polygon &&
-        previous.holes === next.holes &&
-        previous.boundarySeparatorIds === next.boundarySeparatorIds &&
-        previous.spaceRole === next.spaceRole &&
-        previous.floor?.elevation === next.floor?.elevation &&
-        previous.hasFloor === next.hasFloor
+        !roomChanged &&
+        beforeRoom &&
+        afterRoom &&
+        beforeRoom.boundaryWallIds !== afterRoom.boundaryWallIds
       ) {
         // Only the boundary list changed (room detection re-lists a room's walls when one of
         // them moves): a wall that stays on it bounds the same room as before, so only walls
         // joining or leaving it are dirty. Re-dirtying the whole list and every wall the
         // unchanged polygon touches rebuilt most of a house's walls after a one-wall move.
-        const before = new Set(previous.boundaryWallIds ?? [])
-        const after = new Set(next.boundaryWallIds ?? [])
+        const before = new Set(beforeRoom.boundaryWallIds ?? [])
+        const after = new Set(afterRoom.boundaryWallIds ?? [])
         for (const id of before) if (!after.has(id)) changedRoomBoundaryWallIds.add(id as AnyNodeId)
         for (const id of after) if (!before.has(id)) changedRoomBoundaryWallIds.add(id as AnyNodeId)
       } else if (roomChanged) {
-        if (previous?.type === 'zone') recordRoomZone(previous, prevState.nodes)
+        if (beforeRoom) recordRoomZone(beforeRoom, prevState.nodes)
         if (
-          next?.type === 'zone' &&
-          (previous?.type !== 'zone' ||
-            next.polygon !== previous.polygon ||
-            next.parentId !== previous.parentId ||
-            next.boundaryWallIds !== previous.boundaryWallIds)
+          afterRoom &&
+          (!beforeRoom ||
+            afterRoom.polygon !== beforeRoom.polygon ||
+            afterRoom.parentId !== beforeRoom.parentId ||
+            afterRoom.boundaryWallIds !== beforeRoom.boundaryWallIds)
         ) {
-          recordRoomZone(next, state.nodes)
+          recordRoomZone(afterRoom, state.nodes)
         }
       }
-      if (!(wallChanged || slabChanged)) return
+      if (!boundaryChanged) return
       if (previous) changedSlabContextLevels.add(resolveLevelId(previous, prevState.nodes))
       if (next) changedSlabContextLevels.add(resolveLevelId(next, state.nodes))
     }
@@ -308,54 +265,24 @@ export function initSpatialGridSync(): () => void {
       }
     }
 
-    // Detect added nodes
-    for (const id of changedIds) {
-      const node = state.nodes[id]
-      if (!node) continue
-      if (!prevState.nodes[id as AnyNode['id']]) {
-        const levelId = resolveLevelId(node, state.nodes)
-        spatialGridManager.handleNodeCreated(node, levelId)
-
-        // When a slab is added, mark overlapping items/walls dirty
-        if (isNativeSlab(node) && !bulkSlabs) {
-          markNodesOverlappingSlab(node as SlabNode, state.nodes, markDirty)
+    // Install before removing, as in a batch that replaces a host and its contents.
+    for (const adding of [true, false]) {
+      const source = adding ? state.nodes : prevState.nodes
+      const other = adding ? prevState.nodes : state.nodes
+      for (const id of changedIds) {
+        const node = source[id]
+        if (!node || other[id]) continue
+        const levelId = resolveLevelId(node, source)
+        if (adding) spatialGridManager.handleNodeCreated(node, levelId)
+        else spatialGridManager.handleNodeDeleted(id, node.type, levelId)
+        if (!bulkSlabs && isNativeSlab(node)) {
+          markNodesOverlappingSlab(node, state.nodes, markDirty, source)
           markCoveringDependentsBelow(levelId, state.nodes, markDirty)
         }
-
         if (node.type === 'zone' && node.floor?.script)
           markNodesOverlappingPolygon(levelId, node.polygon, state.nodes, markDirty)
-
-        // A site arriving with terrain already on it (scene load, paste,
-        // imported elevation data) is the same event as a stroke: ground exists
-        // where flat ground was assumed.
-        if (node.type === 'site' && (node as SiteNode).terrain) {
+        if ((node?.type === 'site' ? node : undefined)?.terrain)
           markTerrainSupportDependents(state.nodes, markDirty)
-        }
-      }
-    }
-
-    // Detect removed nodes
-    for (const id of changedIds) {
-      const node = prevState.nodes[id]
-      if (!node) continue
-      if (!state.nodes[id as AnyNode['id']]) {
-        const levelId = resolveLevelId(node, prevState.nodes)
-        spatialGridManager.handleNodeDeleted(id, node.type, levelId)
-
-        // When a slab is removed, mark items/walls that were on it dirty (using current state)
-        if (isNativeSlab(node) && !bulkSlabs) {
-          markNodesOverlappingSlab(node as SlabNode, state.nodes, markDirty, prevState.nodes)
-          markCoveringDependentsBelow(levelId, state.nodes, markDirty)
-        }
-
-        if (node.type === 'zone' && node.floor?.script)
-          markNodesOverlappingPolygon(levelId, node.polygon, state.nodes, markDirty)
-
-        // Deleting a sculpted site drops the ground back to the datum, so its
-        // contents have to come down with it.
-        if (node.type === 'site' && (node as SiteNode).terrain) {
-          markTerrainSupportDependents(state.nodes, markDirty)
-        }
       }
     }
 
@@ -364,34 +291,14 @@ export function initSpatialGridSync(): () => void {
       const node = state.nodes[id]
       if (!node) continue
       const prev = prevState.nodes[id as AnyNode['id']]
-      if (!prev) continue
+      if (!prev || prev.type !== node.type) continue
 
-      if (node.type === 'item' && prev.type === 'item') {
-        if (
-          !(
-            arraysEqual(node.position, prev.position) &&
-            arraysEqual(node.rotation, prev.rotation) &&
-            arraysEqual(node.scale, prev.scale)
-          ) ||
-          node.parentId !== prev.parentId ||
-          node.side !== prev.side
-        ) {
-          const levelId = resolveLevelId(node, state.nodes)
-          spatialGridManager.handleNodeUpdated(node, levelId)
-          // Scale changes affect footprint size — mark dirty so slab elevation recalculates
-          if (!arraysEqual(node.scale, prev.scale)) {
-            markDirty(node.id)
-          }
-        }
-      } else if (isNativeSlab(node) && isNativeSlab(prev)) {
-        const supportChanged =
-          node.polygon !== prev.polygon ||
-          node.elevation !== prev.elevation ||
-          node.holes !== prev.holes
-        if (supportChanged) {
-          const levelId = resolveLevelId(node, state.nodes)
-          spatialGridManager.handleNodeUpdated(node, levelId)
-        }
+      if (gridChanged(prev, node, 'placement')) {
+        spatialGridManager.handleNodeUpdated(node, resolveLevelId(node, state.nodes))
+        if ('scale' in node && 'scale' in prev && !arraysEqual(node.scale, prev.scale))
+          markDirty(node.id)
+      }
+      if (isNativeSlab(node) && isNativeSlab(prev)) {
         if (!bulkSlabs) {
           markSlabChangeDependents(
             prev as SlabNode,
@@ -401,7 +308,7 @@ export function initSpatialGridSync(): () => void {
             prevState.nodes,
           )
         }
-      } else if (node.type === 'zone' && prev.type === 'zone') {
+      } else if (node.type === 'zone' && prev.type === node.type) {
         // A room's floor script is the surface what stands on the room rests on.
         if (
           (node.floor?.script || prev.floor?.script) &&
@@ -414,7 +321,7 @@ export function initSpatialGridSync(): () => void {
           if (node.polygon !== prev.polygon)
             markNodesOverlappingPolygon(levelId, node.polygon, state.nodes, markDirty)
         }
-      } else if (node.type === 'level' && prev.type === 'level') {
+      } else if (node.type === 'level' && prev.type === node.type) {
         if (
           node.height !== prev.height ||
           node.baseElevation !== prev.baseElevation ||
@@ -423,31 +330,13 @@ export function initSpatialGridSync(): () => void {
           markLevelHeightDependents(node as LevelNode, state.nodes, markDirty)
           markLevelHeightDependents(prev as LevelNode, prevState.nodes, markDirty)
         }
-      } else if (node.type === 'site' && prev.type === 'site') {
+      } else if (node.type === 'site' && prev.type === node.type) {
         // Object identity, not deep equality: the store is
         // immutable-by-convention, so a sculpt commit necessarily produces a new
         // `terrain` object and an unrelated site edit (polygon, name) keeps the
         // old one. The same reasoning `terrain-source`'s field cache is keyed on.
-        if ((node as SiteNode).terrain !== (prev as SiteNode).terrain) {
+        if (node.terrain !== prev.terrain) {
           markTerrainSupportDependents(state.nodes, markDirty)
-        }
-      } else if (isNativeWall(node) && isNativeWall(prev)) {
-        if (
-          node.start !== prev.start ||
-          node.end !== prev.end ||
-          node.curveOffset !== prev.curveOffset ||
-          node.thickness !== prev.thickness ||
-          node.justification !== prev.justification ||
-          node.height !== prev.height ||
-          node.top !== prev.top ||
-          node.endHeightOffset !== prev.endHeightOffset ||
-          node.supportSlabId !== prev.supportSlabId ||
-          node.supportOffset !== prev.supportOffset
-        ) {
-          // Rendered slab polygons adopt wall bands, and wall height/slope
-          // queries must see the latest node state — reach the manager to
-          // refresh its wall map and drop the level's rendered-polygon cache.
-          spatialGridManager.handleNodeUpdated(node, resolveLevelId(node, state.nodes))
         }
       }
     }
@@ -537,21 +426,10 @@ export function countBulkSlabChanges(
   let count = 0
   const ids = changedIds ?? new Set([...Object.keys(nodes), ...Object.keys(prevNodes)])
   for (const id of ids) {
-    const node = nodes[id]
-    if (isNativeSlab(prevNodes[id]) && !node) {
+    const before = prevNodes[id],
+      after = nodes[id]
+    if ((isNativeSlab(before) || isNativeSlab(after)) && gridChanged(before, after, 'placement'))
       count++
-      continue
-    }
-    if (!isNativeSlab(node)) continue
-    const prev = prevNodes[id]
-    if (
-      !isNativeSlab(prev) ||
-      (prev as SlabNode).polygon !== (node as SlabNode).polygon ||
-      (prev as SlabNode).elevation !== (node as SlabNode).elevation ||
-      (prev as SlabNode).holes !== (node as SlabNode).holes
-    ) {
-      count++
-    }
   }
   return count
 }
@@ -566,11 +444,12 @@ export function markAllSlabDependents(
   markDirty: (id: AnyNodeId) => void,
 ) {
   for (const node of supportCandidates(nodes)) {
-    if (isNativeWall(node) || node.type === 'ceiling' || isNativeStair(node)) {
+    const follows = gridOf(node)?.follows
+    if (follows?.includes('covering') || follows?.includes('floor')) {
       markDirty(node.id)
       continue
     }
-    const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
+    const floorPlaced = capabilityOf(node, 'floorPlaced')
     if (!floorPlaced) continue
     if (floorPlaced.applies && !floorPlaced.applies(node)) continue
     const parentId = node.parentId as AnyNodeId | null
@@ -606,12 +485,7 @@ export function markLevelHeightDependents(
   for (const childId of level.children) {
     const child = nodes[childId]
     if (!child) continue
-    if (
-      isNativeWall(child) ||
-      isNativeStair(child) ||
-      child.type === 'ceiling' ||
-      child.type === 'fence'
-    ) {
+    if (gridOf(child)?.follows?.includes('level')) {
       markDirty(child.id)
     }
   }
@@ -702,7 +576,7 @@ export function markTerrainSupportDependents(
   markDirty: (id: AnyNodeId) => void,
 ) {
   const plates = queryNodes(nodes, { type: 'slab' })
-    .filter(isNativeSlab)
+    .filter((node) => isNativeSlab(node))
     .filter(
       (node): node is SlabNode =>
         isFloorPlate(node) &&
@@ -758,7 +632,8 @@ export function markTerrainSupportDependents(
       if (
         node.plateRole === 'base' &&
         node.foundation?.type === 'solid' &&
-        (isGrade(resolveLevelId(node, nodes)) || (level?.type === 'level' && level.level === 0))
+        (isGrade(resolveLevelId(node, nodes)) ||
+          (level?.type === 'level' ? level : undefined)?.level === 0)
       ) {
         markDirty(node.id)
         continue
@@ -785,7 +660,7 @@ export function markTerrainSupportDependents(
       continue
     }
 
-    const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
+    const floorPlaced = capabilityOf(node, 'floorPlaced')
     if (!floorPlaced) {
       // A kind whose geometry builder resolved its own origin from the ground
       // (`ctx.levelBaseAt`) has that ground baked into its meshes, so it has to
@@ -827,7 +702,7 @@ export function markCoveringDependentsBelow(
   if (!below) return
   for (const childId of below.children) {
     const child = nodes[childId]
-    if (isNativeWall(child) || child?.type === 'ceiling') {
+    if (child && gridOf(child)?.follows?.includes('covering')) {
       markDirty(child.id)
     }
   }
@@ -926,8 +801,7 @@ function markNodesOverlappingPolygon(
     // re-elevates through `<FloorElevationSystem>` when a slab below
     // changes. We dirty-mark when the kind's footprint overlaps the
     // changed slab so the system picks it up next frame.
-    const def = nodeRegistry.forNode(node)
-    const floorPlaced = def?.capabilities?.floorPlaced
+    const floorPlaced = capabilityOf(node, 'floorPlaced')
     if (!floorPlaced) continue
     if (floorPlaced.applies && !floorPlaced.applies(node)) continue
     const parentId = node.parentId as AnyNodeId | null
@@ -1009,24 +883,16 @@ function cachedSlabPolygon(slab: SlabNode, context: SlabBoundaryContext) {
   return polygon
 }
 
-function supportConsumerKinds() {
-  const kinds = new Set(['wall'])
-  for (const [kind, def] of nodeRegistry.kindEntries())
-    if (def.capabilities?.floorPlaced) kinds.add(kind)
-  return [...kinds]
-}
-
 function levelSupportConsumers(nodes: Record<string, AnyNode>, levelId: string) {
-  const kinds = supportConsumerKinds()
-  if (nodes[levelId]?.type === 'level') {
-    return queryNodes(nodes, { type: kinds, parentId: levelId })
-  }
-  return queryNodes(nodes, { type: kinds })
+  return queryNodes(nodes, {
+    type: gridInputs().consumers,
+    parentId: nodes[levelId]?.type === 'level' ? levelId : undefined,
+  })
 }
 
 function supportCandidates(nodes: Record<string, AnyNode>) {
-  const kinds = new Set(['wall', 'slab', 'ceiling', 'stair'])
-  for (const [kind, def] of nodeRegistry.kindEntries())
-    if (def.capabilities?.floorPlaced || isLevelBaseConsumer(kind)) kinds.add(kind)
+  const kinds = new Set(gridInputs().support)
+  // Geometry may start sampling terrain long after plugin registration.
+  for (const [kind] of nodeRegistry.kindEntries()) if (isLevelBaseConsumer(kind)) kinds.add(kind)
   return queryNodes(nodes, { type: [...kinds] })
 }

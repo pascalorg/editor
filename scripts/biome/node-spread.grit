@@ -1,0 +1,13 @@
+// A spread of a node of any kind makes the compiler build a type for every kind there is. A few dozen
+// of them cost the type check of each package that reads these sources gigabytes.
+language js
+
+TsAsExpression(expression = $value, ty = $type) as $site where {
+  $value <: r"^[(\s]*\{(?:[^{}()\[\]]*,)?\s*\.\.\.[\s\S]*$",
+  $type <: r"^(?:AnyNode|Partial<AnyNode>)(?:\s*&[\s\S]*)?$",
+  register_diagnostic(
+    span = $site,
+    message = "Use nodeWith(node, patch), or patchWith for the patch alone, instead of a spread cast to AnyNode.",
+    severity = "error"
+  )
+}

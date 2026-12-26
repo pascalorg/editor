@@ -12,6 +12,7 @@ import {
   type DormerSurfaceMaterialRole,
   isMoveLocked,
   type LevelNode,
+  nodeAt,
   nodeRegistry,
   type RoofSurfaceMaterialRole,
   type Space,
@@ -43,6 +44,7 @@ import {
   nextContinuation,
 } from '../lib/continuation'
 import { hydrationGatedStorage } from '../lib/hydration-gated-storage'
+import { putAway } from '../lib/in-hand'
 import {
   type ActivePaintMaterial,
   hasActivePaintMaterial,
@@ -84,7 +86,7 @@ import {
   snapContextOf,
   snappingModesFor,
 } from '../lib/snapping-mode'
-import useInteractionScope from './use-interaction-scope'
+import useInteractionScope, { getMovingNode } from './use-interaction-scope'
 import { usePointAsk } from './use-point-ask'
 import {
   clampViewPaneRatio,
@@ -1043,9 +1045,8 @@ export function selectDefaultBuildingAndLevel(options: SelectDefaultBuildingAndL
     return
   }
 
-  const selectedLevel = viewer.selection.levelId ? scene.nodes[viewer.selection.levelId] : null
-  const selectedLevelBelongsToBuilding =
-    selectedLevel?.type === 'level' && selectedLevel.parentId === buildingNode.id
+  const selectedLevel = nodeAt(scene.nodes, viewer.selection.levelId, 'level')
+  const selectedLevelBelongsToBuilding = selectedLevel && selectedLevel.parentId === buildingNode.id
   const shouldSelectDefaultLevel = options.forceGroundLevel || !selectedLevelBelongsToBuilding
   const defaultLevelId = shouldSelectDefaultLevel
     ? getDefaultLevelId(buildingNode, scene.nodes as Record<string, AnyNode>)
@@ -1220,6 +1221,8 @@ const useEditor = create<EditorState>()(
       borrowedFrom: null,
       toolMode: DEFAULT_PERSISTED_EDITOR_UI_STATE.toolMode,
       armToolMode: (requested) => {
+        // Before the tool is taken, so that what is put away does not take it back.
+        if (getMovingNode()) putAway('mode')
         const current = get()
         let phase = current.phase
         const next = materializeToolMode(
@@ -1345,6 +1348,7 @@ const useEditor = create<EditorState>()(
           marked && !isNew
             ? ({ ...node, metadata: stripPlacementMetadataFlags(node.metadata) } as typeof node)
             : node
+        const storey = useViewer.getState().selection.levelId
         if (isNew) {
           scope.begin({
             kind: 'placing',
@@ -1354,6 +1358,7 @@ const useEditor = create<EditorState>()(
             view: '3d',
             pressDrag: get().placementDragMode,
             driver: 'move-tool',
+            storey,
           })
         } else {
           scope.begin({
@@ -1362,6 +1367,7 @@ const useEditor = create<EditorState>()(
             nodeId: targetNode.id,
             nodeType: targetNode.type,
             view: '3d',
+            storey,
           })
         }
         set({ movingNodeOrigin: null })
@@ -1501,6 +1507,7 @@ const useEditor = create<EditorState>()(
       setPreviewMode: (preview) => {
         if (preview === get().isPreviewMode) return
         if (preview) {
+          putAway('mode')
           const viewer = useViewer.getState()
           viewerBeforePreview = {
             selection: viewer.selection,
@@ -1566,6 +1573,7 @@ const useEditor = create<EditorState>()(
         const entering = resolved.mode !== 'idle'
         const wasCapturing = get().isCaptureMode
         if (entering && !wasCapturing) {
+          putAway('mode')
           levelBeforeCapture = useViewer.getState().selection.levelId
           set({ captureLevelId: null })
         }
@@ -1734,6 +1742,7 @@ const useEditor = create<EditorState>()(
         // space) enters the same way: drop the editing chrome. The view layout
         // needs no stash — each workspace keeps its own.
         if (mode !== 'edit') {
+          putAway('mode')
           set({ workspaceMode: mode, activeSidebarPanel, catalogCategory: null })
           get().armToolMode({ mode: 'select' })
           // Clear selection so no edit affordances bleed into the clean canvas.
@@ -1872,6 +1881,14 @@ export function isAngleSnapActive(): boolean {
  */
 export function isGridSnapActive(): boolean {
   return resolveSnapFlags(getActiveSnappingMode()).grid
+}
+
+/**
+ * True where the person has turned snapping off for what is under way. Then nothing pulls a point
+ * but another end within a hair (`TUNING.wall.touch`) and the start of the outline being drawn.
+ */
+export function isSnappingOff(): boolean {
+  return getActiveSnapContext() !== null && getActiveSnappingMode() === 'off'
 }
 
 /**

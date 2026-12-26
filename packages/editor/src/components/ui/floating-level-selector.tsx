@@ -18,17 +18,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import {
-  type AnyNode,
-  type AnyNodeId,
-  type BuildingNode,
-  DEFAULT_LEVEL_HEIGHT,
-  getStoredLevelHeight,
-  groundSeat,
-  LevelNode,
-  useLiveNodeOverrides,
-  useScene,
-} from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, type BuildingNode, DEFAULT_LEVEL_HEIGHT, getStoredLevelHeight, groundSeat, LevelNode, useLiveNodeOverrides, useScene, nodeAt, nodesOfKind } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import {
   ArrowDownToLine,
@@ -70,6 +60,7 @@ import {
 } from '@pascal-app/viewer/ui'
 import { messageWithSlot } from '../../i18n/message-slot'
 import { addStoreyBelow, addStoreyOnTop, setGroundFloor } from '../../lib/add-storey'
+import { commitOrSay } from '../../lib/commit-or-say'
 import { deleteLevelWithFallbackSelection, navigateToLevel } from '../../lib/level-selection'
 import { unitMemberLevels, leaveUnitFocus } from '../../lib/units'
 import { useLinearDisplay } from '../../lib/use-linear-display'
@@ -561,8 +552,8 @@ function UnitFocusChip() {
   const i18n = usePascalI18n()
   const focusedUnitId = useViewer((s) => s.focusedUnitId)
   const focusedUnit = useScene((s) => {
-    const unit = focusedUnitId ? s.nodes[focusedUnitId] : undefined
-    return unit?.type === 'unit' ? unit : null
+    const unit = nodeAt(s.nodes, focusedUnitId, 'unit')
+    return unit ? unit : null
   })
 
   if (!focusedUnit) return null
@@ -600,6 +591,7 @@ export function FloatingLevelSelector() {
   const locale = useLocale()
   // Desktop's view bar is a row above the stage; mobile's floats over it.
   const isMobile = useIsMobile()
+  const [opened, setOpened] = useState(false)
   const selectedBuildingId = useViewer((s) => s.selection.buildingId)
   const levelId = useViewer((s) => s.selection.levelId)
   const setSelection = useViewer((s) => s.setSelection)
@@ -611,13 +603,13 @@ export function FloatingLevelSelector() {
   const [draggingLevelId, setDraggingLevelId] = useState<string | null>(null)
   const focusedUnitId = useViewer((s) => s.focusedUnitId)
   const focusedUnitColor = useScene((s) => {
-    const unit = focusedUnitId ? s.nodes[focusedUnitId] : undefined
-    return unit?.type === 'unit' ? unit.color : null
+    const unit = nodeAt(s.nodes, focusedUnitId, 'unit')
+    return unit ? unit.color : null
   })
   const focusedUnitLevelIds = useScene(
     useShallow((s) => {
-      const unit = focusedUnitId ? s.nodes[focusedUnitId] : undefined
-      return unit?.type === 'unit' ? unitMemberLevels(unit, s.nodes).map((level) => level.id) : []
+      const unit = nodeAt(s.nodes, focusedUnitId, 'unit')
+      return unit ? unitMemberLevels(unit, s.nodes).map((level) => level.id) : []
     }),
   )
   const sensors = useSensors(
@@ -631,7 +623,7 @@ export function FloatingLevelSelector() {
 
   const resolvedBuildingId = useScene((state) => {
     if (selectedBuildingId) return selectedBuildingId
-    const first = Object.values(state.nodes).find((n) => n?.type === 'building') as
+    const first = nodesOfKind(state.nodes, 'building')[0] as
       | BuildingNode
       | undefined
     return first?.id ?? null
@@ -674,6 +666,7 @@ export function FloatingLevelSelector() {
   const handleAddAbove = useCallback(() => {
     if (!resolvedBuildingId) return
     const newLevel = addStoreyOnTop(resolvedBuildingId)
+    if (!newLevel) return
     setSelection({ buildingId: resolvedBuildingId, levelId: newLevel.id })
     offerExteriorWallCopy(newLevel.id)
   }, [resolvedBuildingId, setSelection])
@@ -726,7 +719,7 @@ export function FloatingLevelSelector() {
         preset,
       })
 
-      applyNodeChanges({ create: createOps, update: updateOps })
+      if (!commitOrSay(() => applyNodeChanges({ create: createOps, update: updateOps }))) return
 
       setSelection({
         buildingId: resolvedBuildingId ?? undefined,
@@ -790,6 +783,11 @@ export function FloatingLevelSelector() {
   if (levels.length === 0) return null
 
   const reversedLevels = [...levels].reverse()
+  // A phone has no room for the stack: the current storey stands for it until it is tapped.
+  const collapsed = isMobile && !opened
+  const shownLevels = collapsed
+    ? [levels.find(({ id }) => id === levelId) ?? levels.find(({ level }) => level === 0) ?? levels[0]!]
+    : reversedLevels
   const sortableLevelIds = reversedLevels.map((level) => level.id)
 
   const addButtonClass =
@@ -818,7 +816,7 @@ export function FloatingLevelSelector() {
           )}
 
           {/* Floating + at bottom edge */}
-          {!draggingLevelId && (
+          {!draggingLevelId && !collapsed && (
             <button
               className={cn(addButtonClass, 'bottom-0 translate-y-1/2')}
               onClick={handleAddBelow}
@@ -839,10 +837,10 @@ export function FloatingLevelSelector() {
           >
             <SortableContext items={sortableLevelIds} strategy={verticalListSortingStrategy}>
               <div className={cn('flex min-w-40 flex-col gap-0.5 rounded-[12px] p-1', FLOATING_SURFACE)}>
-                {reversedLevels.map((level, i) => {
+                {shownLevels.map((level, i) => {
                   const isSelected = level.id === levelId
                   const sortedIndex = levels.indexOf(level)
-                  const showGapBelow = i < reversedLevels.length - 1
+                  const showGapBelow = i < shownLevels.length - 1
 
                   return (
                     <Fragment key={level.id}>
@@ -852,7 +850,7 @@ export function FloatingLevelSelector() {
                       // the ground floor only — the one level a guide can name
                       // without knowing the building. Static, and read only
                       // from outside: nothing here depends on it.
-                      data-guide-target={level.level === 0 ? 'level-ground' : undefined}
+                      data-guide-target={collapsed || level.level === 0 ? 'level-ground' : undefined}
                     >
                       <SortableLevelRow
                         isSelected={isSelected}
@@ -867,7 +865,10 @@ export function FloatingLevelSelector() {
                         isGround={ground?.levelId === level.id && ground.seated}
                         onRequestDelete={() => setDeletingLevel(level)}
                         onSetGround={() => handleSetGround(level.id)}
-                        onSelect={() => navigateToLevel(level.id, { buildingId: resolvedBuildingId })}
+                        onSelect={() => {
+                          setOpened(collapsed)
+                          if (!collapsed) navigateToLevel(level.id, { buildingId: resolvedBuildingId })
+                        }}
                       />
 
                       {showGapBelow && !draggingLevelId && (
@@ -881,7 +882,7 @@ export function FloatingLevelSelector() {
                         </button>
                       )}
                     </div>
-                    {ground?.levelId === level.id && !draggingLevelId && (
+                    {ground?.levelId === level.id && !draggingLevelId && !collapsed && (
                       <GroundLine ground={ground} onSeat={() => handleSetGround(level.id)} />
                     )}
                     </Fragment>

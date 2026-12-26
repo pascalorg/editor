@@ -36,8 +36,12 @@ export const buildPlainBeamGeometry: PlainGeometryBuilder<BeamNode, BeamGeometry
       length,
       width: node.width,
       depth: node.depth,
-      plies: node.material === 'steel' ? 1 : node.plies,
-      profile: node.material === 'steel' ? 'steel' : 'timber',
+      ...(node.section
+        ? { section: { ...node.section, material: null } }
+        : {
+            plies: node.material === 'steel' ? 1 : node.plies,
+            profile: node.material === 'steel' ? 'steel' : 'timber',
+          }),
     },
   })
   const parts = []

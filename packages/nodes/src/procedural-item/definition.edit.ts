@@ -3,8 +3,8 @@ import type { CanonicalHandleDescriptor as HandleDescriptor } from '@pascal-app/
 import {
   type AnyNodeId,
   getEffectiveNode,
-  isNativeWall,
   resolveNodeSurfacePose,
+  surfaceLinks,
   toggleMechanism,
   useInteractive,
   useScene,
@@ -30,6 +30,7 @@ import { usePlacementPreview } from '@pascal-app/editor'
 import { decorateProceduralEmission } from '@pascal-app/viewer'
 import type { NodeEditContribution } from '../definition-contributions'
 import { itemPaint } from '../item/paint'
+import { attachmentNeeds } from '../shared/attachment-needs'
 import { proceduralMechanism, toggleItemLights } from '../shared/item-interactions'
 import { restingFloorplanAffectedIds } from '../shared/resting-surface-plan'
 
@@ -114,40 +115,27 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
   },
   parametrics: { groups: [], customPanel: () => import('@pascal-app/editor/procedural-items') },
   placement: {
-    family: 'place-on-surface',
-    options: {
-      surfaces: ['floor', 'item', 'wall', 'ceiling'],
-      pose: 'vertical',
-      parent: 'host',
-      hungIn3d: 'wall',
-    },
-    surface: (node) =>
-      node.recipe.mounting?.attachTo === 'wall-side'
-        ? 'wall'
-        : node.recipe.mounting?.attachTo === 'ceiling'
-          ? 'ceiling'
-          : undefined,
-    placedFields: (node, context) => {
-      const nodes = context?.nodes ?? useScene.getState().nodes
-      const binding = node.surfaceBinding
-      const host = binding ? nodes[binding.target] : undefined
-      const attach = node.recipe.mounting?.attachTo
+    goesOn: (node) => attachmentNeeds(node.recipe.mounting?.attachTo),
+    pose: 'vertical',
+    snapTo: ['back'],
+    fit: (node, { host, surface }) => {
+      const hung = node.recipe.mounting?.attachTo === 'wall-side' && node.surfaceBinding && surface
+      const { wallId } = hung ? surfaceLinks(host, surface.id) : {}
       return {
-        wallId: attach === 'wall-side' && isNativeWall(host) ? host.id : undefined,
-        side:
-          attach === 'wall-side' && isNativeWall(host)
-            ? binding?.feature === 'b'
-              ? 'back'
-              : 'front'
-            : undefined,
+        node: {
+          ...node,
+          wallId,
+          side: wallId ? (surface?.id === 'b' ? 'back' : 'front') : undefined,
+        },
       }
     },
-    validate: (node, nodes) => {
+    plan: (node, nodes) => {
       try {
         validateProceduralRelations(node, nodes)
-        return null
+        return { node }
       } catch (error) {
-        return error instanceof Error ? error.message : String(error)
+        const reason = error instanceof Error ? error.message : String(error)
+        return { node, refused: { reason, alt: true } }
       }
     },
   },

@@ -46,7 +46,7 @@ describe('addStoreyOnTop', () => {
   test('puts the new storey under the roof level, which moves up one', () => {
     const level = addStoreyOnTop(BUILDING)
     const nodes = useScene.getState().nodes
-    expect(nodes[level.id as AnyNodeId]).toMatchObject({ type: 'level', level: 1 })
+    expect(nodes[level!.id as AnyNodeId]).toMatchObject({ type: 'level', level: 1 })
     expect(nodes['level_roof' as AnyNodeId]).toMatchObject({ level: 2 })
   })
 
@@ -54,7 +54,7 @@ describe('addStoreyOnTop', () => {
     const level = addStoreyOnTop(BUILDING)
     useScene.temporal.getState().undo()
     const nodes = useScene.getState().nodes
-    expect(nodes[level.id as AnyNodeId]).toBeUndefined()
+    expect(nodes[level!.id as AnyNodeId]).toBeUndefined()
     expect(nodes['level_roof' as AnyNodeId]).toMatchObject({ level: 1 })
   })
 })

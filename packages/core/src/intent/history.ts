@@ -5,26 +5,36 @@ import { readSceneNodeField } from '../store/scene-annotations'
 import { bindingEntries } from './bindings'
 import { authoredProjection, derivedParts, type IntentGet, mergeAuthoredParts } from './derived'
 import { freezeBindings } from './resolver'
+import { sameTop, topFact } from './top-fact'
 
 /** A carried draft owns authored fields, not caches or references to deleted targets. */
 export function restoreAuthoredDraft(
   node: AnyNode,
   current: AnyNode | undefined,
   get: IntentGet,
+  previous?: Readonly<Record<string, AnyNode>>,
 ): AnyNode {
   const entries = bindingEntries(node)
   if (!entries.length) return node
   const restored = { ...node } as Record<string, unknown>
+  const lost = new Set(entries.map(({ binding }) => binding.target).filter((id) => !get(id)))
+  // A top whose target is gone has the shape the draft shows.
+  const link = topFact(node, get).top as { target: string } | undefined
+  const own = new Set(
+    link && lost.has(link.target)
+      ? Object.keys(topFact(node, get)).map((path) => path.split('.')[0])
+      : [],
+  )
   if (current)
     for (const [field, mask] of Object.entries(derivedParts(node, get)))
-      restored[field] = mergeAuthoredParts(
-        field,
-        (current as unknown as Record<string, unknown>)[field],
-        restored[field],
-        mask,
-      )
-  const lost = new Set(entries.map(({ binding }) => binding.target).filter((id) => !get(id)))
-  const freeze = freezeBindings(restored as AnyNode, lost, get)
+      if (!own.has(field))
+        restored[field] = mergeAuthoredParts(
+          field,
+          (current as unknown as Record<string, unknown>)[field],
+          restored[field],
+          mask,
+        )
+  const freeze = freezeBindings(restored as AnyNode, lost, get, previous)
   if (freeze) {
     Object.assign(restored, freeze.data)
     for (const field of freeze.removeFields ?? []) delete restored[field]
@@ -52,6 +62,7 @@ export function authoredHistoryPatch(
     nodeCreates: patch.nodeCreates.map((change) => ({
       ...change,
       node: historyNode(change.node, afterGet),
+      ...(bindingEntries(change.node).length && { top: topFact(change.node, afterGet) }),
     })),
     nodeDeletes: patch.nodeDeletes.map((change) => ({
       ...change,
@@ -65,7 +76,10 @@ export function authoredHistoryPatch(
         after = historyNode(b, afterGet)
       const from = derivedParts(a, beforeGet),
         to = derivedParts(b, afterGet)
-      if (!Object.keys(from).length && !Object.keys(to).length) return [update]
+      const now = topFact(b, afterGet)
+      const top = !sameTop(b, topFact(a, beforeGet), now, () => a) && { top: now }
+      if (!Object.keys(from).length && !Object.keys(to).length)
+        return [top ? { ...update, ...top } : update]
       const data: Record<string, unknown> = {},
         removeFields: string[] = []
       for (const field of new Set([
@@ -87,6 +101,7 @@ export function authoredHistoryPatch(
               data: data as Partial<AnyNode>,
               removeFields,
               ...(Object.keys(to).length ? { derived: to } : {}),
+              ...top,
             },
           ]
         : []

@@ -2,9 +2,9 @@
 
 import {
   type AnyNodeId,
+  hasNativeTrait,
   isNativeDoor,
   isNativeWall,
-  isNativeWindow,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -161,7 +161,7 @@ function OpeningHighlight({ openingId, depth }: { openingId: string; depth: numb
   const override = useLiveNodeOverrides((s) => s.overrides.get(openingId))
   const groupRef = useRef<Group>(null)
 
-  const isOpening = isNativeDoor(node) || isNativeWindow(node)
+  const isOpening = hasNativeTrait(node, 'wallCut')
   const width = isOpening ? ((override?.width as number | undefined) ?? node.width) : 0
   const height = isOpening ? ((override?.height as number | undefined) ?? node.height) : 0
 

@@ -8,9 +8,11 @@ export const spawnEditContribution: NodeEditContribution<typeof SpawnNode> = {
   snapProfile: 'item',
   parametrics: spawnParametrics,
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor'], pose: 'vertical', parent: 'level', snapTo: ['axis'] },
-    create: (node, nodes) => {
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical',
+    parent: 'level',
+    snapTo: ['axis'],
+    plan: (node, nodes) => {
       const outcome = addSpawn(nodes, node, { activeLevelId: node.parentId })
       return { node, removals: outcome.changes?.delete }
     },

@@ -294,20 +294,8 @@ test.each(['door', 'item'] as const)(
         .getState()
         .setSelection({ buildingId: building.id, levelId: level.id, selectedIds: [] })
       for (const [kind, schema, placement] of [
-        [
-          'door',
-          DoorNode,
-          { family: 'hosted-opening', options: { hosts: ['wall'], vertical: 'bottom' } },
-        ],
-        [
-          'item',
-          ItemNode,
-          {
-            family: 'place-on-surface',
-            options: { surfaces: ['ceiling'], pose: 'normal', parent: 'host' },
-            surface: () => 'ceiling',
-          },
-        ],
+        ['door', DoorNode, { goesOn: [{ facing: 'side', takes: 'passage' }] }],
+        ['item', ItemNode, { goesOn: [{ facing: 'down', takes: 'fixing' }] }],
       ] as const) {
         registerNode({
           kind,
@@ -407,6 +395,28 @@ test.each(['door', 'item'] as const)(
           surfaceBinding: { target: ceiling.id, feature: 'underside' },
         })
       }
+
+      // Paint has no surface on the plan, and a press there says so.
+      const { PAINT_ON_PLAN_MESSAGE, usePaintRegionMode } = await import(
+        '../../lib/paint-region-mode'
+      )
+      const press = () =>
+        act(async () => {
+          svg.dispatchEvent(
+            new dom.PointerEvent('pointerdown', { bubbles: true, clientX: 3, clientY: 3 }) as never,
+          )
+        })
+      usePaintRegionMode.getState().setMode('surface')
+      await act(async () => useEditor.getState().armToolMode({ mode: 'select' }))
+      await press()
+      expect(usePaintRegionMode.getState().notice).toBeNull()
+      await act(async () => useEditor.getState().armMaterialPaint())
+      await press()
+      expect(usePaintRegionMode.getState().notice).toBe(PAINT_ON_PLAN_MESSAGE)
+      // Drawing part of a floor does work here.
+      await act(async () => usePaintRegionMode.getState().setMode('rectangle'))
+      await press()
+      expect(usePaintRegionMode.getState().notice).toBeNull()
     } finally {
       await act(async () => root.unmount())
       restoreRegistry()

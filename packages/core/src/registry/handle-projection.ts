@@ -54,6 +54,9 @@ export function projectHandleToPlan<N>(
     enabled &&=
       arrow || (length > 1e-8 && !('shape' in descriptor && descriptor.shape === 'radius'))
     axis = length > 1e-8 ? [projected[0] / length, projected[2] / length] : null
+  } else if (descriptor.kind === 'angle' && descriptor.rotationAxis) {
+    const axis = direction(placementFrame, [...descriptor.rotationAxis(node, scene)])
+    enabled &&= Math.hypot(axis[0], axis[2]) < 1e-4 && Math.abs(axis[1]) > 1e-4
   } else if (
     (descriptor.kind === 'angle' && descriptor.rotationPlane === 'node-normal') ||
     ((descriptor.kind === 'point' || descriptor.kind === 'action') &&

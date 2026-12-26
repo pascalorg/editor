@@ -1,13 +1,12 @@
 import { getFloorPlacedFootprints } from '../hooks/spatial-grid/floor-placed-footprints'
 import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/support-host-id'
-import type { ProceduralItemNode } from '../procedural-items/node'
-import { proceduralFootprint } from '../procedural-items/node-frames'
-import { nodeRegistry } from '../registry/registry'
+import { elementParamSchema } from '../intent/parameters'
+import { capabilityOf } from '../registry/registry'
 import type { FloorPlacedFootprint } from '../registry/types'
 import { queryNodes, queryWalls } from '../runtime/node-queries'
-import { type AnyNode, getScaledDimensions, type SlabNode, type WallNode } from '../schema'
-import { isNativeSlab, isNativeStair } from '../schema/element-base-kinds'
-import { getStairFloorPlacedFootprints } from '../systems/stair/stair-floor-footprints'
+import type { AnyNode, SlabNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
+import { isGeneralElement } from '../schema/element-classes'
 import { selectSlabSupportForItem, slabSupportsItemFootprint } from './item-slab-support'
 import { comparePlaces } from './level-footprints'
 import { planFootprintCorners } from './plan-footprint'
@@ -24,26 +23,8 @@ export type PositionedIntent = AnyNode & {
 
 export function isFloorPlacedIntent(node: AnyNode): node is PositionedIntent {
   if (!('position' in node) || !Array.isArray(node.position)) return false
-  const definition = nodeRegistry.forNode(node)
-  if (definition) {
-    const capability = definition.capabilities?.floorPlaced
-    return !!capability && (!capability.applies || capability.applies(node))
-  }
-  // Headless authorities do not load renderer definitions.
-  if (node.type === 'item') return !node.asset.attachTo
-  if (node.type === 'procedural-item')
-    return !(node as unknown as ProceduralItemNode).recipe.mounting
-  if (node.type === 'duct-terminal') return node.mount === 'floor'
-  return [
-    'cabinet',
-    'cabinet-module',
-    'shelf',
-    'stair',
-    'column',
-    'block',
-    'spawn',
-    'hvac-equipment',
-  ].includes(node.type)
+  const placement = capabilityOf(node, 'floorPlaced')
+  return !!placement && (!placement.applies || placement.applies(node))
 }
 
 /**
@@ -57,8 +38,9 @@ export function floorSupport(
   floors?: readonly SlabNode[],
 ) {
   const slabs =
-    floors ?? queryNodes(nodes, { type: 'slab', parentId: levelId as never }).filter(isNativeSlab)
-  const walls = queryWalls(nodes, levelId as never) as WallNode[]
+    floors ??
+    queryNodes(nodes, { type: 'slab', parentId: levelId as never }).filter((n) => isNativeSlab(n))
+  const walls = queryWalls(nodes, levelId)
   const outlines = new Map<SlabNode, [number, number][]>()
   const outlineOf = (slab: SlabNode) => {
     let outline = outlines.get(slab)
@@ -69,35 +51,15 @@ export function floorSupport(
     }
     return outline
   }
-  const footprintsOf = (node: PositionedIntent) => {
-    const capability = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
-    const rotation: [number, number, number] = Array.isArray(node.rotation)
-      ? node.rotation
-      : [0, node.rotation, 0]
-    const dimensions: [number, number, number] =
-      node.type === 'item'
-        ? getScaledDimensions(node)
-        : [
-            'width' in node && typeof node.width === 'number' ? node.width : 0.6,
-            1,
-            'depth' in node && typeof node.depth === 'number' ? node.depth : 0.6,
-          ]
-    const footprints: FloorPlacedFootprint[] = capability
-      ? getFloorPlacedFootprints(capability, node, { nodes })
-      : isNativeStair(node)
-        ? getStairFloorPlacedFootprints(node, nodes)
-        : node.type === 'procedural-item'
-          ? [proceduralFootprint(node as unknown as ProceduralItemNode)]
-          : [{ dimensions, rotation }]
-    return footprints.map((box) => ({ ...box, position: box.position ?? node.position }))
-  }
   /** Whether this floor, or part of one, holds it. */
   const holds = (slab: SlabNode, node: PositionedIntent) =>
-    footprintsOf(node).some((box) => slabSupportsItemFootprint(slab, box, outlineOf(slab)))
+    standingFootprints(node, nodes).some((box) =>
+      slabSupportsItemFootprint(slab, box, outlineOf(slab)),
+    )
   /** The floor it stands on and any other as high it lies on: the one it names first, then most of it. */
   const under = (node: PositionedIntent): SlabNode[] => {
     if (node.supportSlabId === GROUND_SUPPORT_ID) return []
-    const boxes = footprintsOf(node)
+    const boxes = standingFootprints(node, nodes)
     const named = slabs.find(({ id }) => id === node.supportSlabId)
     const own =
       named && boxes.find((box) => slabSupportsItemFootprint(named, box, outlineOf(named)))
@@ -143,3 +105,32 @@ export function floorSupport(
 
 export const electedIntentPlate = (nodes: Nodes, node: PositionedIntent): SlabNode | undefined =>
   floorSupport(nodes, node.parentId).under(node)[0]
+
+export function standingFootprints(node: PositionedIntent, nodes: Nodes) {
+  const capability = capabilityOf(node, 'floorPlaced')
+  const footprints: FloorPlacedFootprint[] = capability
+    ? getFloorPlacedFootprints(capability, node, { nodes })
+    : [
+        {
+          dimensions: [
+            'width' in node && typeof node.width === 'number' ? node.width : 0.6,
+            1,
+            'depth' in node && typeof node.depth === 'number' ? node.depth : 0.6,
+          ],
+          rotation: Array.isArray(node.rotation) ? node.rotation : [0, node.rotation, 0],
+        },
+      ]
+  if (!capability && isGeneralElement(node)) {
+    const target = node.typeId ? nodes[node.typeId] : undefined
+    const definition = target?.type === 'element-type' ? target : undefined
+    for (const spec of elementParamSchema(
+      definition,
+      node.shapeSource ?? definition?.shapeSource,
+    )) {
+      const length = node.params[spec.id] ?? definition?.params[spec.id] ?? spec.default
+      if (typeof length === 'number' && (spec.axis === 'x' || spec.axis === 'z'))
+        footprints[0]!.dimensions[spec.axis === 'x' ? 0 : 2] = length
+    }
+  }
+  return footprints.map((box) => ({ ...box, position: box.position ?? node.position }))
+}

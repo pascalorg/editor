@@ -1,4 +1,4 @@
-import { type AnyNode, type AssetInput, type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
+import { type AnyNode, type AssetInput, type MessageDescriptor, usePascalI18n, hasNativeTrait } from '@pascal-app/core'
 import { isProceduralItem } from '@pascal-app/core/procedural-items'
 import type { ReactNode } from 'react'
 import { cn } from '../../lib/utils'
@@ -39,7 +39,7 @@ export function resolveNodeSnapTarget(node: AnyNode | null | undefined): SnapTar
   if (isProceduralItem(node)) return resolveAssetSnapTarget(node.recipe.mounting?.attachTo)
   if ('roofSegmentId' in node && typeof node.roofSegmentId === 'string') return 'roof'
   if (node.type === 'downspout') return 'roof'
-  if (node.type === 'door' || node.type === 'window') return 'wall'
+  if (hasNativeTrait(node, 'wallCut')) return 'wall'
   if (node.type === 'item') return resolveAssetSnapTarget(node.asset?.attachTo)
   return null
 }

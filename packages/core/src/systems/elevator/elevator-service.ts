@@ -1,4 +1,5 @@
-import type { AnyNode, AnyNodeId, ElevatorNode, LevelNode } from '../../schema'
+import { queryNodes } from '../../runtime/node-queries'
+import type { AnyNode, AnyNodeId, BuildingNode, ElevatorNode, LevelNode } from '../../schema'
 import { getLevelElevations } from '../../services/storey'
 import { resolveElevatorDimensions } from './elevator-geometry'
 
@@ -12,32 +13,28 @@ function getBuildingLevels(elevator: ElevatorNode, nodes: Record<string, AnyNode
   const parent = elevator.parentId ? nodes[elevator.parentId as AnyNodeId] : undefined
   // Older saves attach elevators to a level. Opening queries must agree before
   // and after client hydration reparents them to the owning building.
+  // Relation validation exposes direct reads only. Use the ordered children
+  // in that view too, reserving the reverse lookup for legacy orphans.
+  const level = parent?.type === 'level' ? parent : undefined
+  const candidate = level ? nodes[level.parentId ?? ''] : parent
   const building =
-    parent?.type === 'level'
-      ? parent.parentId && nodes[parent.parentId]?.type === 'building'
-        ? nodes[parent.parentId]
-        : Object.values(nodes).find(
-            (node) => node.type === 'building' && node.children.includes(parent.id),
+    candidate?.type === 'building'
+      ? candidate
+      : level
+        ? queryNodes<BuildingNode>(nodes, { type: 'building' }).find((b) =>
+            b.children.includes(level.id),
           )
-      : parent
-
-  if (building?.type !== 'building') return []
-
+        : undefined
+  if (!building) return []
   return building.children
-    .map((childId) => nodes[childId as AnyNodeId])
-    .filter((node): node is LevelNode => node?.type === 'level')
+    .map((id) => nodes[id])
+    .filter((n): n is LevelNode => n?.type === 'level')
     .sort((left, right) => left.level - right.level)
 }
 
 function findLevelIndex(levels: LevelNode[], levelId: string | null | undefined) {
   if (!levelId) return -1
   return levels.findIndex((level) => level.id === levelId)
-}
-
-function getDefaultToIndex(levels: LevelNode[], fromIndex: number) {
-  if (levels.length === 0) return -1
-  if (fromIndex < 0) return Math.min(1, levels.length - 1)
-  return Math.min(fromIndex + 1, levels.length - 1)
 }
 
 export function resolveElevatorBuildingLevels(
@@ -74,7 +71,12 @@ export function resolveElevatorServiceLevels(
   const defaultFromIndex = findLevelIndex(levels, elevator.defaultLevelId)
   const fromIndex = explicitFromIndex >= 0 ? explicitFromIndex : Math.max(defaultFromIndex, 0)
   const toIndex = findLevelIndex(levels, elevator.toLevelId ?? legacyToLevelId)
-  const resolvedToIndex = toIndex >= 0 ? toIndex : getDefaultToIndex(levels, fromIndex)
+  const resolvedToIndex =
+    toIndex >= 0
+      ? toIndex
+      : elevator.toLevelId
+        ? Math.min(fromIndex + 1, levels.length - 1)
+        : levels.length - 1
   const minIndex = Math.min(fromIndex, resolvedToIndex)
   const maxIndex = Math.max(fromIndex, resolvedToIndex)
 

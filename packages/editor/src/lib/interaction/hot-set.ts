@@ -1,3 +1,4 @@
+import { isNativeWall } from '@pascal-app/core'
 // The hot-set: which scene objects are raycast-eligible during an interaction.
 //
 // It is never hand-authored per interaction. It falls out of the node's
@@ -40,7 +41,7 @@ export type HotSetCandidate = {
 // For a node whose attach class is `placed`, is `candidate` a valid
 // host/surface to pick during placement or move?
 export function isPickableForAttach(placed: AttachClass, candidate: HotSetCandidate): boolean {
-  if (placed === 'wall') return candidate.type === 'wall' || candidate.exposesSides === true
+  if (placed === 'wall') return isNativeWall(candidate) || candidate.exposesSides === true
   if (placed === 'ceiling') return candidate.type === 'ceiling'
   // Surface-resting: the floor, or any host that exposes a top surface — but
   // never a ceiling-mounted host (a floor lamp must not land on a ceiling fan).

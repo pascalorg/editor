@@ -1,4 +1,4 @@
-import { useScene, useSceneNodeSelector, type ZoneNode, usePascalI18n} from '@pascal-app/core'
+import { useScene, useSceneNodeSelector, type ZoneNode, usePascalI18n, nodeAt } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { memo, useCallback, useState } from 'react'
 import { ColorDot } from './../../../../../components/ui/primitives/color-dot'
@@ -39,8 +39,8 @@ export const ZoneTreeNode = memo(function ZoneTreeNode({
   const unit = useViewer((state) => state.unit)
   const focusedUnitId = useViewer((state) => state.focusedUnitId)
   const focusedUnit = useSceneNodeSelector((nodes) => {
-    const focused = focusedUnitId ? nodes[focusedUnitId] : undefined
-    return focused?.type === 'unit' ? focused : null
+    const focused = nodeAt(nodes, focusedUnitId, 'unit')
+    return focused ? focused : null
   })
 
   const handleClick = useCallback(() => selectZoneOrRoom(nodeId), [nodeId])

@@ -159,7 +159,7 @@ export function PlacementFamilyHelper({
             label: i18n._({ id: 'editor.helpers.itemHelper.cancel', message: 'Cancel' }),
           },
         ]),
-    ...(family.choices ?? []).map((choice) => ({
+    ...(definition.toolChoices ?? []).map((choice) => ({
       key: choice.key,
       label:
         choice.key === 'O'

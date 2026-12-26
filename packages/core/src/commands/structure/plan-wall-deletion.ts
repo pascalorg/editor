@@ -101,7 +101,7 @@ export function planWallDeletion(
       return ranges
     }
     for (const { zone, spans } of rooms) {
-      const wallSpans = spans.filter((s) => s.kind === 'wall')
+      const wallSpans = spans.filter((s) => s.mode === 'body')
       // Removing the final wall individually leaves a valid separator-only terrace.
       if (
         deleted.has(zone.id) ||

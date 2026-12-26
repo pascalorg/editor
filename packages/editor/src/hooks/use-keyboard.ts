@@ -4,15 +4,18 @@ import {
   emitter,
   isToolKey,
   type LevelNode,
+  nodeAt,
   nodeRegistry,
   toggleNodeMechanism,
   useScene,
 } from '@pascal-app/core'
 import { cancelPerfAction, isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { useEffect } from 'react'
+import { duplicateNodeAndPickUp } from '../components/editor/duplicate-node'
 import {
   cutSelectionToEditorClipboard,
   deleteSelection,
+  duplicateSelectionAndPickUp,
   pasteSelectionAndPickUp,
 } from '../components/editor/group-actions'
 import { turnGroup } from '../components/editor/group-session'
@@ -27,7 +30,7 @@ import { guideEmitter } from '../lib/guide-events'
 import { isHistoryShortcut, runRedo, runUndo, shouldCancelDraftOnHistoryJump } from '../lib/history'
 import { putAway, takeSelectTool } from '../lib/in-hand'
 import { markGestureCancelled } from '../lib/input-marks'
-import { isActive } from '../lib/interaction/scope'
+import { editingHoleInfo, isActive, isCurveReshape } from '../lib/interaction/scope'
 import { navigateToLevel } from '../lib/level-selection'
 import { playRotationKeySFX, resolveRotationKey } from '../lib/node-rotation'
 import { paintRegionModeActive } from '../lib/paint-region-mode'
@@ -50,6 +53,8 @@ import useEditor, {
   isBrushMode,
 } from '../store/use-editor'
 import useInteractionScope, {
+  drawnHole,
+  getIsCurveReshape,
   getMovingNode,
   isInteractionSubtreeDraft,
 } from '../store/use-interaction-scope'
@@ -72,15 +77,18 @@ export function hasSceneKeyboardFocus(historyShortcut = false): boolean {
 }
 
 // References (guide/scan) are selected via `useEditor.selectedReferenceId`, not
-// the viewer selection, so selection-based key arms (R/T rotate) need this
-// separate lookup. Locked guides don't rotate, matching direct manipulation.
-function getRotatableSelectedReference() {
+// the viewer selection, so selection-based key arms (R/T rotate, Delete) need this
+// separate lookup. The id is typed by hand and can outlive its scene: ask what it names.
+function getSelectedReference() {
   const refId = useEditor.getState().selectedReferenceId
-  if (!refId) return null
-  const node = useScene.getState().nodes[refId as AnyNodeId]
-  if (!node || (node.type !== 'guide' && node.type !== 'scan')) return null
-  if (useEditor.getState().guideUi[refId]?.locked === true) return null
-  return node
+  const node = refId ? useScene.getState().nodes[refId as AnyNodeId] : undefined
+  return node?.type === 'guide' || node?.type === 'scan' ? node : null
+}
+
+// Locked guides don't rotate, matching direct manipulation.
+function getRotatableSelectedReference() {
+  const node = getSelectedReference()
+  return node && useEditor.getState().guideUi[node.id]?.locked !== true ? node : null
 }
 
 // R/T on a multi-selection turns it by 45° about the middle of its box, in one undo step. Returns
@@ -119,11 +127,7 @@ const exitToSelectAfterUnconsumedCancel = () => {
   markGestureCancelled()
   useInteractionScope
     .getState()
-    .endIf(
-      (sc) =>
-        (sc.kind === 'placing' && isInteractionSubtreeDraft()) ||
-        (sc.kind === 'reshaping' && sc.reshape === 'hole'),
-    )
+    .endIf((sc) => (sc.kind === 'placing' && isInteractionSubtreeDraft()) || !!editingHoleInfo(sc))
 
   // Back to the select tool, keeping the active building/level context.
   useEditor.getState().armToolMode({ mode: 'select' })
@@ -134,6 +138,13 @@ const exitToSelectAfterUnconsumedCancel = () => {
   useViewer.getState().setSelection({ selectedIds: [], zoneId: null })
   useEditor.getState().setSelectedReferenceId(null)
 }
+
+// Escape puts the bend of a wall or fence down, and keeps what is selected.
+emitter.on('tool:cancel', () => {
+  if (!getIsCurveReshape()) return
+  markToolCancelConsumed()
+  useInteractionScope.getState().endIf(isCurveReshape)
+})
 
 // Cancel the active editor action with the same consume-or-exit semantics as
 // Escape. Spatial inputs use this instead of unconditionally selecting the
@@ -265,21 +276,8 @@ export const isToolOwnedRotation = () => {
     (editor.mode === 'build' && editor.tool && nodeRegistry.get(editor.tool)?.placement)
   )
     return true
-  if (moving?.type === 'door' || moving?.type === 'item' || moving?.type === 'lean-to-extension')
-    return true
-  return (
-    editor.mode === 'build' &&
-    (editor.tool === 'door' ||
-      editor.tool === 'roof' ||
-      editor.tool === 'stair' ||
-      editor.tool === 'elevator' ||
-      // The item tool is mounted for the build mode, but it only owns R/T
-      // when a catalog item is actually selected and a placement draft can
-      // exist. Without this check, selecting an existing item in the 2D plan
-      // while the item tool is armed silently drops the global rotate key.
-      (editor.tool === 'item' && editor.selectedItem !== null) ||
-      editor.tool === 'lean-to-extension')
-  )
+  if (moving?.type === 'lean-to-extension') return true
+  return isToolOwnedCanopyForm()
 }
 
 export const isToolOwnedCanopyForm = () => {
@@ -391,11 +389,7 @@ export const useKeyboard = ({
       }
 
       const activeEditor = useEditor.getState()
-      const scope = useInteractionScope.getState().scope
-      const drawingNode =
-        scope.kind === 'reshaping' && scope.reshape === 'hole' && scope.holeIndex === -1
-          ? useScene.document.get(scope.nodeId)
-          : undefined
+      const drawingNode = useScene.document.get(drawnHole(useInteractionScope.getState()) ?? '')
       const family = (
         drawingNode ? nodeRegistry.forNode(drawingNode) : nodeRegistry.get(activeEditor.tool ?? '')
       )?.placement
@@ -584,6 +578,15 @@ export const useKeyboard = ({
         if (isVersionPreviewMode) return
         e.preventDefault()
         void pasteSelectionAndPickUp()
+      } else if (e.key === 'd' && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
+        if (isVersionPreviewMode) return
+        e.preventDefault()
+        const { nodes, readOnly } = useScene.getState()
+        const { selectedIds } = useViewer.getState().selection
+        const only = selectedIds.length === 1 ? nodes[selectedIds[0] as AnyNodeId] : undefined
+        if (e.repeat || readOnly) return
+        if (only) duplicateNodeAndPickUp(only)
+        else duplicateSelectionAndPickUp()
       } else if (e.key.toLowerCase() === 'z' && e.shiftKey && (e.metaKey || e.ctrlKey)) {
         if (isVersionPreviewMode) return
         e.preventDefault()
@@ -596,13 +599,12 @@ export const useKeyboard = ({
         e.preventDefault()
         const { buildingId, levelId } = useViewer.getState().selection
         if (buildingId) {
-          const building = useScene.getState().nodes[buildingId]
-          const levels =
-            building?.type === 'building'
-              ? building.children.filter(
-                  (childId) => useScene.getState().nodes[childId as AnyNodeId]?.type === 'level',
-                )
-              : []
+          const building = nodeAt(useScene.getState().nodes, buildingId, 'building')
+          const levels = building
+            ? building.children.filter((childId) =>
+                nodeAt(useScene.getState().nodes, childId, 'level'),
+              )
+            : []
           if (levels.length > 0) {
             const currentIdx = levelId ? levels.indexOf(levelId as any) : -1
             const nextIdx = currentIdx < levels.length - 1 ? currentIdx + 1 : currentIdx
@@ -617,13 +619,12 @@ export const useKeyboard = ({
         e.preventDefault()
         const { buildingId, levelId } = useViewer.getState().selection
         if (buildingId) {
-          const building = useScene.getState().nodes[buildingId]
-          const levels =
-            building?.type === 'building'
-              ? building.children.filter(
-                  (childId) => useScene.getState().nodes[childId as AnyNodeId]?.type === 'level',
-                )
-              : []
+          const building = nodeAt(useScene.getState().nodes, buildingId, 'building')
+          const levels = building
+            ? building.children.filter((childId) =>
+                nodeAt(useScene.getState().nodes, childId, 'level'),
+              )
+            : []
           if (levels.length > 0) {
             const currentIdx = levelId ? levels.indexOf(levelId as any) : -1
             const prevIdx = currentIdx > 0 ? currentIdx - 1 : currentIdx
@@ -662,6 +663,22 @@ export const useKeyboard = ({
           return
         }
         if (cycleSelectionAtPointer(e.shiftKey)) e.preventDefault()
+      } else if (
+        e.key === 'Alt' &&
+        !e.repeat &&
+        !isVersionPreviewMode &&
+        !useViewer.getState().inputDragging &&
+        !getMovingNode() &&
+        useEditor.getState().mode === 'select'
+      ) {
+        const selectedIds = useViewer.getState().selection.selectedIds
+        if (selectedIds.length === 1) {
+          const selected = useScene.getState().nodes[selectedIds[0] as AnyNodeId]
+          if (selected && nodeRegistry.forNode(selected)?.keyboardActions?.axisCycling === true) {
+            e.preventDefault()
+            useEditor.getState().cycleRotationAxis()
+          }
+        }
       } else if (
         isToolKey(e.key, 'turn') &&
         !e.metaKey &&
@@ -745,15 +762,12 @@ export const useKeyboard = ({
         e.preventDefault()
 
         // Check for a selected reference (guide/scan) first
-        const selectedRefId = useEditor.getState().selectedReferenceId
-        if (selectedRefId) {
-          const refNode = useScene.getState().nodes[selectedRefId as AnyNodeId]
-          if (refNode && (refNode.type === 'guide' || refNode.type === 'scan')) {
-            sfxEmitter.emit('sfx:structure-delete')
-            useScene.getState().deleteNode(selectedRefId as AnyNodeId)
-            useEditor.getState().setSelectedReferenceId(null)
-            return
-          }
+        const reference = getSelectedReference()
+        if (reference) {
+          sfxEmitter.emit('sfx:structure-delete')
+          useScene.getState().deleteNode(reference.id)
+          useEditor.getState().setSelectedReferenceId(null)
+          return
         }
 
         if (deleteSelection(e.timeStamp)) {

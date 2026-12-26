@@ -6,16 +6,35 @@ import { surfaceHostOf } from './surface-host'
 
 type Ancestry = { type?: unknown; parentId?: unknown }
 const spatialContainers = { site: 'site', building: 'building', storey: 'level' } as const
-const spatialKinds: ReadonlySet<unknown> = new Set(Object.values(spatialContainers))
+type SpatialRole = keyof typeof spatialContainers
+const spatialKinds = new Map<unknown, SpatialRole>(
+  Object.entries(spatialContainers).map(([role, kind]) => [kind, role as SpatialRole]),
+)
+
+export function spatialAncestry(get: (id: string) => AnyNode | undefined, node?: AnyNode) {
+  const path: Partial<Record<SpatialRole, string>> = {}
+  const seen = new Set<string>()
+  while (node && !seen.has(node.id)) {
+    const role = spatialKinds.get(node.type)
+    if (role) path[role] ??= node.id
+    seen.add(node.id)
+    node = node.parentId ? get(node.parentId) : undefined
+  }
+  return path
+}
 
 /** A storey owns local datums. Its building owns multi-storey systems. */
 export function spatialOwner<K extends keyof typeof spatialContainers>(
-  node: AnyNode | undefined,
+  node: AnyNode | null | undefined,
   role: K,
 ): Extract<AnyNode, { type: (typeof spatialContainers)[K] }> | undefined {
   return node?.type === spatialContainers[role]
     ? (node as Extract<AnyNode, { type: (typeof spatialContainers)[K] }>)
     : undefined
+}
+
+export function isSpatialContainer(node: Ancestry) {
+  return spatialKinds.has(node.type)
 }
 
 export function spatialContainer(node: Ancestry, get: (id: string) => Ancestry | undefined) {
@@ -26,7 +45,7 @@ export function spatialContainer(node: Ancestry, get: (id: string) => Ancestry |
     seen.add(parent)
     const ancestor = get(parent)
     if (!ancestor) throw new Error(`Missing parent: ${parent}`)
-    if (spatialKinds.has(ancestor.type)) return parent
+    if (isSpatialContainer(ancestor)) return parent
     parent = ancestor.parentId
   }
   return null
@@ -38,12 +57,18 @@ export function hostContainer(host: AnyNode, get: (id: string) => AnyNode | unde
     : (spatialContainer(host, get) as ElementLike['containedIn'])
 }
 
+export function readElementType(reader: { get: (id: string) => AnyNode | undefined }, id: string) {
+  const type = reader.get(id)
+  return isElementType(type) ? type : undefined
+}
+
 export function elementContracts(
   reader: { get: (id: string) => AnyNode | undefined },
   node: Pick<ElementLike, 'contracts' | 'typeId'>,
 ): ElementContracts | undefined {
-  const type = node.typeId ? reader.get(node.typeId) : undefined
-  return node.contracts ?? (isElementType(type) ? type.contracts : undefined)
+  return (
+    node.contracts ?? (node.typeId ? readElementType(reader, node.typeId)?.contracts : undefined)
+  )
 }
 
 /** Host capability, including non-element ancestors such as a dormer. Charts are host local. */

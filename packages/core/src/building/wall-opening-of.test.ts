@@ -5,7 +5,7 @@ import type { WallOpeningContribution } from '../registry/wall-opening'
 import { type AnyNode, DoorNode, WallNode, WindowNode } from '../schema'
 import { ELEMENT_BASE_KINDS } from '../schema/element-base-kinds'
 import { wallOpeningOf } from './wall-opening-of'
-import { findWallChildCollision } from './wall-openings'
+import { findWallChildCollision } from './wall-opening-room'
 
 const registerDoor = (wallOpening: WallOpeningContribution<DoorNode>) =>
   registerNode({

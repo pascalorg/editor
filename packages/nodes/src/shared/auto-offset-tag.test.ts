@@ -6,7 +6,6 @@ import {
   autoOffsetInvalidationUpdates,
   newAutoOffsetGroupId,
   readAutoOffsetTag,
-  translateAutoOffsetBase,
   withAutoOffsetTag,
   withoutAutoOffsetTag,
 } from './auto-offset-tag'
@@ -39,38 +38,6 @@ describe('auto-offset tag round-trip', () => {
     expect(stripped).toEqual({ keep: 'me' })
     expect(stripped[AUTO_OFFSET_KEY]).toBeUndefined()
     expect(readAutoOffsetTag({ metadata: stripped })).toBeNull()
-  })
-})
-
-describe('translateAutoOffsetBase', () => {
-  it('moves path and position patches with a rigid offset translation', () => {
-    const tag: AutoOffsetTag = {
-      ...sampleTag(),
-      base: [
-        {
-          id: 'duct-segment_run' as AnyNodeId,
-          data: {
-            path: [
-              [0, 0, 0],
-              [2, 0, 0],
-            ],
-          },
-        },
-        {
-          id: 'duct-fitting_elbow' as AnyNodeId,
-          data: { position: [4, 1, 5], angle: 90 },
-        },
-      ],
-    }
-
-    const moved = translateAutoOffsetBase(tag, [1, 0, -2])
-
-    expect(moved.base[0]?.data.path).toEqual([
-      [1, 0, -2],
-      [3, 0, -2],
-    ])
-    expect(moved.base[1]?.data.position).toEqual([5, 1, 3])
-    expect(moved.base[1]?.data.angle).toBe(90)
   })
 })
 

@@ -1,4 +1,4 @@
-import { ductBodySlots, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -49,15 +49,20 @@ export const ductFittingRenderDefinition: NodeRenderDefinition<typeof DuctFittin
     system: 'supply',
   }),
   capabilities: {
+    ...coreDefinitions['duct-fitting'],
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     // `cursorAttached`: a fitting is a small connector — an offset-
     // preserving drag reads as the mesh trailing the mouse, so pin its
     // origin to the cursor instead.
-    movable: { axes: ['x', 'y', 'z'], gridSnap: true, cursorAttached: true },
+    movable: {
+      axes: ['x', 'y', 'z'],
+      gridSnap: true,
+      cursorAttached: true,
+      preserveLevelAndElevation: true,
+    },
     duplicable: true,
     deletable: true,
-    slots: () => ductBodySlots(),
   },
   geometry: buildDuctFittingGeometry,
   geometryKey: (n) =>
@@ -89,7 +94,7 @@ export const ductFittingRenderDefinition: NodeRenderDefinition<typeof DuctFittin
   ports: getDuctFittingPorts,
   floorplan: buildDuctFittingFloorplan,
   presentation: {
-    label: 'Duct Fitting',
+    label: 'Duct fitting',
     description: 'Elbow, tee, reducer, or square-to-round transition connecting duct runs.',
     icon: { kind: 'url', src: '/icons/duct-fitting.webp' },
     paletteSection: 'structure',

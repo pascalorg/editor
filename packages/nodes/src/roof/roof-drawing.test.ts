@@ -32,6 +32,7 @@ import { act, create } from '@react-three/test-renderer'
 import { createElement, Fragment } from 'react'
 import { type Mesh, Vector3 } from 'three'
 import { stubHtml } from '../__tests__/harness'
+import { click as clickOn } from '../__tests__/press-click'
 import { builtinPlugin } from '../index'
 import { segmentWallLine } from './wall-catch'
 
@@ -139,7 +140,7 @@ const move = (x: number, z: number) => act(async () => emitter.emit('grid:move',
 const click = (x: number, z: number) =>
   act(async () => {
     emitter.emit('grid:move', gridEvent(x, z))
-    emitter.emit('grid:click', gridEvent(x, z))
+    clickOn('grid:click', gridEvent(x, z))
   })
 
 const RAIL = 3.5 * 0.0254

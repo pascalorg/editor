@@ -1,10 +1,5 @@
-import type {
-  AnyNodeId,
-  RoofSegmentNode,
-  SceneApi,
-  WindowNode as WindowNodeType,
-} from '@pascal-app/core'
-import { useInteractive, windowSlots } from '@pascal-app/core'
+import type { AnyNodeId, SceneApi, WindowNode as WindowNodeType } from '@pascal-app/core'
+import { coreDefinitions, useInteractive } from '@pascal-app/core'
 import { NEW_WINDOW_FRAME_THICKNESS, strayCornerClears } from '@pascal-app/core/building'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
@@ -13,7 +8,7 @@ import type { WallCompilerHooks } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { computeWindowFloorplanLevelData } from '../shared/opening-documentation'
-import { buildRoofWallOpeningCut } from '../shared/roof-wall-opening-cut'
+import { roofAccessoryCuts } from '../shared/roof-accessory-cuts'
 import { openingSeenFromOutside } from '../wall/exterior'
 import { readScriptAsset } from '../wall/script-assets'
 import { type ScriptSurface, scriptGeometry } from '../wall/script-geometry'
@@ -71,6 +66,7 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
     return rest
   },
   capabilities: {
+    ...coreDefinitions['window'],
     movable: { axes: ['x'], gridSnap: true },
     reveal: { phase: 'openings', style: 'cut' },
     exterior: openingSeenFromOutside,
@@ -80,21 +76,10 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
     duplicable: true,
     deletable: true,
     wallOpeningPlacement: true,
-    // Windows also host on roof-segment wall faces (base walls under the
-    // roof, gable ends) — same wiring as door; see the door capability
-    // for why `dirtyHandledByOwnSystem` is required.
-    roofAccessory: {
-      buildCut: (node, hostSegment) =>
-        buildRoofWallOpeningCut(node as WindowNodeType, hostSegment as RoofSegmentNode),
-      cutScope: 'wall',
-      dirtyHandledByOwnSystem: true,
-    },
-    // `wallId` / `roofSegmentId` / `dormerId` are re-derived from the surface under
-    // the cursor at preset placement time — see door for the pattern.
-    hostRefFields: ['wallId', 'roofSegmentId', 'roofFace', 'dormerId', 'dormerFace'],
+    cuts: roofAccessoryCuts,
+    roofAccessory: { dirtyHandledByOwnSystem: true },
     // Frame / glass slots painted through the registry. The window system tags
     // each mesh with its `userData.slotId`; paint writes `node.slots`.
-    slots: () => windowSlots(),
     mechanism: windowMechanism,
   },
   rendersChildren: false,
@@ -135,6 +120,16 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
     label: 'Window',
     description: 'A window cut into a wall. Animated open/close for opening windows.',
     icon: { kind: 'url', src: '/icons/window.webp' },
+    ask: {
+      noun: 'window',
+      first: ['Make it wider', 'Add a matching window', 'Change the frame colour'],
+      next: [
+        'Make it taller',
+        'Move it 30 cm along the wall',
+        'Change the sill height',
+        'Add a matching window',
+      ],
+    },
     paletteSection: 'structure',
     paletteOrder: 60,
   },

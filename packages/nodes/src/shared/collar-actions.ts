@@ -5,10 +5,10 @@ import {
   formatFixed,
   formatNumber,
   defaultI18n as i18n,
-  linkedPortLinks,
   linkPorts,
   type ParamAction,
   type ParametricTargetContext,
+  portTaken,
   validateDwv,
 } from '@pascal-app/core'
 import { activateDuctCollarContinuation } from '../duct-segment/continuation'
@@ -21,7 +21,7 @@ export function collarActions<N extends AnyNode>(
   const locale = i18n.getLocale()
   const inches = (size: number) => formatNumber(size / 0.0254, { locale })
   const occupied = (owner: AnyNode, port: string) =>
-    linkedPortLinks(owner, (id) => sceneApi.get(id as AnyNodeId)).some((link) => link.port === port)
+    portTaken(owner, port, (id) => sceneApi.get(id as AnyNodeId))
   const actions: ParamAction<N>[] = []
   for (const [index, port] of (linkPorts(node) ?? []).entries()) {
     const air = port.system === 'supply' || port.system === 'return'

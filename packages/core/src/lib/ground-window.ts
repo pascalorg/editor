@@ -1,5 +1,5 @@
-import { queryNodes } from '../runtime/node-queries'
-import type { AnyNode, AnyNodeId, BuildingNode, LevelNode } from '../schema'
+import { levelById, queryNodes } from '../runtime/node-queries'
+import type { AnyNode, AnyNodeId, LevelNode, SiteNode } from '../schema'
 import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { getLevelElevations, levelFloorWorldY, levelLowestFloorWorldY } from '../services/storey'
 import { levelGradeFloorWorldY } from './grade-standing'
@@ -25,9 +25,9 @@ export function levelGroundBox(
   nodes: Record<AnyNodeId, AnyNode>,
   levelId: string,
 ): GroundBox | null {
-  const level = nodes[levelId as LevelNode['id']]
+  const level = levelById(nodes, levelId)
   const floorY = levelFloorWorldY(nodes, levelId)
-  if (level?.type !== 'level' || floorY === null) return null
+  if (!level || floorY === null) return null
   const height = getLevelElevations(nodes).get(levelId)?.height ?? 3
   const points = footprintPoints(nodes, level)
   if (points.length === 0) return null
@@ -44,8 +44,7 @@ export function buildingGroundBox(
   buildingId?: string | null,
 ): GroundBox | null {
   let box: GroundBox | null = null
-  for (const node of queryNodes(nodes, { type: 'level' })) {
-    if (node.type !== 'level') continue
+  for (const node of queryNodes<LevelNode>(nodes, { type: 'level' })) {
     if (buildingId && getLevelElevations(nodes).get(node.id)?.buildingId !== buildingId) continue
     const levelBox = levelGroundBox(nodes, node.id)
     if (levelBox) box = box ? unionBox(box, levelBox) : levelBox
@@ -63,11 +62,11 @@ export function levelStackGroundBox(
   nodes: Record<AnyNodeId, AnyNode>,
   levelId: string,
 ): GroundBox | null {
-  const shown = nodes[levelId as LevelNode['id']]
-  if (shown?.type !== 'level') return null
+  const shown = levelById(nodes, levelId)
+  if (!shown) return null
   let box: GroundBox | null = null
-  for (const node of queryNodes(nodes, { type: 'level' })) {
-    if (node.type !== 'level' || node.level > shown.level || node.visible === false) continue
+  for (const node of queryNodes<LevelNode>(nodes, { type: 'level' })) {
+    if (node.level > shown.level || node.visible === false) continue
     const levelBox = levelGroundBox(nodes, node.id)
     if (levelBox) box = box ? unionBox(box, levelBox) : levelBox
   }
@@ -93,8 +92,8 @@ export function terrainBetweenEyeAndBox(
   eye: readonly [number, number, number],
   box: GroundBox,
 ): boolean {
-  const site = queryNodes(nodes, { type: 'site' })[0]
-  const field = site?.type === 'site' ? terrainFieldOf(site) : null
+  const site = queryNodes<SiteNode>(nodes, { type: 'site' })[0]
+  const field = site ? terrainFieldOf(site) : null
   if (!field) return false
   if (
     eye[0] >= box.min[0] &&
@@ -149,7 +148,7 @@ function footprintPoints(
 ): Array<[number, number]> {
   const buildingId = getLevelElevations(nodes).get(level.id)?.buildingId
   const building = buildingId ? nodes[buildingId as AnyNodeId] : undefined
-  const placed = building?.type === 'building' ? (building as BuildingNode) : null
+  const placed = building?.type === 'building' ? building : null
   const points: Array<[number, number]> = []
   for (const childId of level.children) {
     const child = nodes[childId as AnyNodeId]

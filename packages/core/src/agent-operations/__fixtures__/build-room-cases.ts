@@ -16,9 +16,9 @@ import {
 import { doorFacing } from '../../building/wall-openings'
 import { area as clippedArea, difference } from '../../lib/polygon-boolean'
 import { reconcileSceneStructure } from '../../lib/structure-reconcile'
-import { findBlockedDoors, itemNodePlanCorners } from '../door-clearance'
-import { findItemItemCollisions, findItemsMidRoom } from '../layout-clearance'
-import type { Vec2 } from '../plan-geometry'
+import { findBlockedDoors, itemNodePlanCorners } from '../../services/door-clearance'
+import { findItemItemCollisions, findItemsMidRoom } from '../../services/layout-clearance'
+import type { Vec2 } from '../../services/plan-geometry'
 import type { AgentToolCase, SceneGraph } from './cases'
 
 /**

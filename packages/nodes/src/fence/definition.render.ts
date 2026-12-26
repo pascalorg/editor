@@ -1,7 +1,7 @@
 import {
   type AnyNodeId,
+  coreDefinitions,
   type FenceNode as FenceNodeType,
-  fenceSlots,
   findLevelAncestorId,
   floorConstructionLift,
   levelBaseElevationAt,
@@ -106,6 +106,7 @@ export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { k
     children: [],
   }),
   capabilities: {
+    ...coreDefinitions['fence'],
     exterior: true,
     reveal: { phase: 'structure', style: 'rise' },
     revealOnEdit: [
@@ -120,14 +121,13 @@ export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { k
       'picketSpacing',
       'style',
     ],
-    hostRefFields: ['supportSurfaceNodeId'],
     surfacePlacement: 'floor-only',
     movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     surfaces: { sides: { faces: 'all' }, hosting: false },
-    duplicable: true,
+    // Its gates and passages come with a copy.
+    duplicable: { subtree: 'with-children' },
     deletable: true,
-    slots: (node) => fenceSlots(node as FenceNodeType),
     // Placed by drawing the span with the two-click tool; a saved preset
     // seeds its build parameters via `toolDefaults.fence` (see `tool.tsx`
     // and `createFenceOnCurrentLevel`).

@@ -9,6 +9,7 @@ import {
   getWallCurveLength,
   isNativeWall,
   measurementCentroid,
+  nodeAt,
   nodeRegistry,
   polygonInteriorPoint,
   type SeparatorNode,
@@ -242,8 +243,8 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
     node.type === 'site' ||
     node.type === 'unit'
   for (const id of targetIds) {
-    const zone = nodes[id]
-    if (zone?.type !== 'zone') continue
+    const zone = nodeAt(nodes, id, 'zone')
+    if (!zone) continue
     const data = fields(zone)
     const host = parentFrame(zone)
     if (!host) continue

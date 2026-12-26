@@ -1,4 +1,4 @@
-import { ductBodySlots, getRunPorts, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, getRunPorts, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -48,12 +48,12 @@ export const ductSegmentRenderDefinition: NodeRenderDefinition<typeof DuctSegmen
     roll: 0,
   }),
   capabilities: {
+    ...coreDefinitions['duct-segment'],
     batchable: staticBatchable,
     movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
-    slots: () => ductBodySlots(),
   },
   system: {
     module: async () => ({

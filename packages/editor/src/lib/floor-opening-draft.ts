@@ -7,6 +7,7 @@ import {
   defaultI18n as i18n,
   type LevelNode,
   type MultiPolygon,
+  nodeAt,
   type OpeningOutlineProblem,
   openingOutlineProblem,
   roomFloorElevation,
@@ -161,8 +162,8 @@ export function describeOpeningHost(
   zoneId: string,
   drawnOn: OpeningSurface,
 ): (FloorRegionRoom & { drawnOn: OpeningSurface }) | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || zone.spaceRole !== 'room' || !zone.parentId) return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (zone?.spaceRole !== 'room' || !zone.parentId) return null
   if (zone.floor?.support === 'open' && drawnOn !== 'floor') return null
   const record = getRoomSelectionIndex(zone.parentId)
     .update(nodes as ReturnType<typeof useScene.getState>['nodes'])
@@ -174,9 +175,7 @@ export function describeOpeningHost(
   )
   const heights = resolveRoomAssemblyHeights(record, nodes)
   const elevation =
-    drawnOn === 'ceiling'
-      ? (heights.ceiling?.y ?? heights.floorY + 2.5)
-      : roomFloorElevation(nodes, zoneId)
+    drawnOn === 'ceiling' ? (heights?.meanTopY ?? 2.5) : roomFloorElevation(nodes, zoneId)
   return {
     zoneId,
     levelId: zone.parentId,

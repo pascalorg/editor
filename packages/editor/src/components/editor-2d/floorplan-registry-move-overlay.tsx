@@ -8,6 +8,8 @@ import {
   bboxCornerAnchors,
   beginSceneHistoryDraft,
   beginSceneHistoryPauseSession,
+  type CabinetModuleNode,
+  type CabinetNode,
   cascadeDirty,
   collectDescendants,
   createSceneApi,
@@ -40,6 +42,7 @@ import {
   publishIntentPlanSnap,
   resolveIntentPlanMoveSnap,
 } from '../../lib/intent-plan-move'
+import { nodeWith, patchWith } from '../../lib/node-with'
 import { holdPlanDrag, putsDown } from '../../lib/placement-drag-release'
 import {
   isFreshPlacementMetadata,
@@ -373,11 +376,10 @@ export function FloorplanRegistryMoveOverlay() {
           const committedId = stagedNode
             ? commitFreshPlacementSubtree(
                 movingNode.id as AnyNodeId,
-                {
-                  ...(atomicPreview ? candidate : {}),
+                patchWith(atomicPreview ? candidate : {}, {
                   metadata: stripPlacementMetadataFlags(stagedNode.metadata),
                   visible: true,
-                } as Partial<AnyNode>,
+                }),
                 showRejection,
               )
             : null
@@ -910,11 +912,7 @@ export function FloorplanRegistryMoveOverlay() {
       }
       lastPositionValid = movableValidityConfig?.isValidPosition
         ? movableValidityConfig.isValidPosition({
-            node: {
-              ...movingNode,
-              position,
-              rotation: currentRotation,
-            } as AnyNode,
+            node: nodeWith(movingNode, { position, rotation: currentRotation }),
             position: position as [number, number, number],
             rotation: currentRotation,
             levelId:
@@ -1005,13 +1003,10 @@ export function FloorplanRegistryMoveOverlay() {
       if (isFreshPlacement) {
         const committedId = commitFreshPlacementSubtree(
           movingNode.id as AnyNodeId,
-          {
-            position,
-            ...rotationPatch,
-            ...planBindingPatch,
+          patchWith({ position }, rotationPatch, planBindingPatch, {
             metadata: stripPlacementMetadataFlags((movingNode as { metadata?: unknown }).metadata),
             visible: true,
-          } as Partial<AnyNode>,
+          }),
         )
         if (!committedId) {
           // Nothing was written: it is still in hand, in either view.
@@ -1022,14 +1017,12 @@ export function FloorplanRegistryMoveOverlay() {
         if (atomicPreview) setMovingNodeOrigin('2d')
         selectedId = committedId
       } else {
-        useScene.getState().updateNode(
-          movingNode.id as AnyNodeId,
-          {
-            position,
-            ...rotationPatch,
-            ...planBindingPatch,
-          } as Partial<AnyNode>,
-        )
+        useScene
+          .getState()
+          .updateNode(
+            movingNode.id as AnyNodeId,
+            patchWith({ position }, rotationPatch, planBindingPatch),
+          )
       }
       useViewer.getState().setSelection({ selectedIds: [selectedId] })
       for (const relatedEntry of relatedEntries) {
@@ -1115,25 +1108,15 @@ function collectFloorplanMoveEntryIds(
   rootId: AnyNodeId,
   nodes: Record<string, AnyNode>,
 ): Set<AnyNodeId> {
-  const root = nodes[rootId]
-  if (root?.type !== 'cabinet' && root?.type !== 'cabinet-module') {
-    return new Set([rootId])
-  }
-
-  const ids = new Set<AnyNodeId>()
-  const queue: AnyNodeId[] = [rootId]
-  while (queue.length > 0) {
-    const id = queue.pop()!
-    if (ids.has(id)) continue
+  // Cabinets nest in one another (a run, its modules, a corner leg on a module) and move as one.
+  const isCabinet = (node: AnyNode | undefined): node is CabinetNode | CabinetModuleNode =>
+    node?.type === 'cabinet' || node?.type === 'cabinet-module'
+  const ids = new Set<AnyNodeId>([rootId])
+  for (const id of ids) {
     const node = nodes[id]
-    if (node?.type !== 'cabinet' && node?.type !== 'cabinet-module') continue
-    ids.add(id)
-    for (const childId of node.children ?? []) {
-      const child = nodes[childId as AnyNodeId]
-      if (child?.type === 'cabinet' || child?.type === 'cabinet-module') {
-        queue.push(childId as AnyNodeId)
-      }
-    }
+    if (!isCabinet(node)) continue
+    for (const childId of node.children ?? [])
+      if (isCabinet(nodes[childId])) ids.add(childId as AnyNodeId)
   }
   return ids
 }

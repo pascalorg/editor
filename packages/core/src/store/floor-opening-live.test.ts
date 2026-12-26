@@ -12,8 +12,10 @@ import {
   resumeSpaceDetection,
 } from '../lib/space-detection'
 import {
+  type AnyNodeId,
   BuildingNode,
   type CeilingNode,
+  FloorOpeningNode,
   generateId,
   LevelNode,
   type SlabNode,
@@ -205,10 +207,10 @@ test('stair edits own the live floor and ceiling cuts in one undo step', async (
     readOnly: false,
   })
   clearSceneHistory()
-  const stopStructure = initSpaceDetectionSync(useScene, {
+  let stopStructure = initSpaceDetectionSync(useScene, {
     getState: () => ({ spaces: {}, setSpaces: () => {} }),
   })
-  const stopStair = initializeStairOpeningSync()
+  let stopStair = initializeStairOpeningSync()
   const settle = async () => {
     for (let index = 0; index < 4; index++) await Promise.resolve()
   }
@@ -312,6 +314,85 @@ test('stair edits own the live floor and ceiling cuts in one undo step', async (
     expect(owned()).toHaveLength(2)
     expect(cut(upper.id, 'slab')).toBe(true)
     expect(cut(ground.id, 'ceiling')).toBe(true)
+
+    // Deleting the opening of a stair that stays turns it off, however it is deleted and whether
+    // the stair made it or a person reshaped it. Turned on again it follows the stair.
+    const scene = () => useScene.getState()
+    const cuts = () => [cut(upper.id, 'slab'), cut(ground.id, 'ceiling')]
+    const automatic = owned().map((opening) => 'polygon' in opening && opening.polygon)
+    const ways = [
+      (id: AnyNodeId) => scene().deleteNode(id),
+      (id: AnyNodeId) => scene().applyNodeChanges({ delete: [id] }),
+      (id: AnyNodeId) =>
+        scene().applyNodeChanges(
+          structureChangeBatch(removeFloorOpening(scene().nodes, id).changes),
+        ),
+    ]
+    for (const remove of ways)
+      for (const drawn of [false, true]) {
+        if (drawn) {
+          const ring = rect(4, 1, 5.5, 4)
+          scene().updateNodes(authorStairOpeningPatches(scene().nodes, owned()[0]!.id, ring))
+          await settle()
+        }
+        clearSceneHistory()
+        const before = scene().nodes
+        remove(owned().find((opening) => opening.parentId === upper.id)!.id)
+        await settle()
+        expect(cuts()).toEqual([false, false])
+        expect(owned()).toHaveLength(0)
+        expect(scene().nodes[stair.id]).toMatchObject({ slabOpeningMode: 'none' })
+        expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+        scene().updateNode(stair.id, { position: [5, 0, 1] })
+        await settle()
+        expect(cuts()).toEqual([false, false])
+        for (let i = 0; i < 2; i++) useScene.temporal.getState().undo()
+        await settle()
+        expect(scene().nodes).toEqual(before)
+        useScene.temporal.getState().redo()
+        await settle()
+        expect(cuts()).toEqual([false, false])
+        scene().updateNode(stair.id, { slabOpeningMode: 'destination' })
+        await settle()
+        expect(cuts()).toEqual([true, true])
+        expect(owned().map((opening) => 'polygon' in opening && opening.polygon)).toEqual(automatic)
+      }
+    // An older file can hold the reshaped openings of a stair saved as making none: closing one
+    // closes them all there too.
+    scene().updateNodes(
+      authorStairOpeningPatches(scene().nodes, owned()[0]!.id, rect(4, 1, 5.5, 4)),
+    )
+    await settle()
+    const old = {
+      ...scene().nodes,
+      [stair.id]: { ...scene().nodes[stair.id], slabOpeningMode: 'none' },
+    } as ReturnType<typeof scene>['nodes']
+    for (const remove of ways) {
+      stopStair()
+      stopStructure()
+      useScene.setState({ nodes: old })
+      clearSceneHistory()
+      stopStructure = initSpaceDetectionSync(useScene, {
+        getState: () => ({ spaces: {}, setSpaces: () => {} }),
+      })
+      stopStair = initializeStairOpeningSync()
+      await settle()
+      expect(cuts()).toEqual([true, true])
+      remove(owned().find((opening) => opening.parentId === upper.id)!.id)
+      await settle()
+      expect(owned()).toHaveLength(0)
+      expect(cuts()).toEqual([false, false])
+      useScene.temporal.getState().undo()
+      await settle()
+      expect(scene().nodes).toEqual(old)
+    }
+    scene().deleteNodes(owned().map((opening) => opening.id))
+    scene().updateNode(stair.id, { slabOpeningMode: 'destination' })
+    await settle()
+    // A stair that no longer passes a storey takes its opening there along, and stays on.
+    scene().updateNode(stair.id, { toLevelId: null })
+    await settle()
+    expect(scene().nodes[stair.id]).toMatchObject({ slabOpeningMode: 'destination' })
   } finally {
     stopStair()
     stopStructure()
@@ -320,6 +401,98 @@ test('stair edits own the live floor and ceiling cuts in one undo step', async (
     globalThis.cancelAnimationFrame = previousCancel
   }
 })
+
+test.each([
+  ['ceiling', true],
+  ['ceiling', false],
+  ['floor', true],
+  ['floor', false],
+] as const)(
+  'an opening in the %s switched to one side and deleted (held batch: %s) leaves no hole, and each undo brings back its own',
+  async (drawnOn, held) => {
+    const building = BuildingNode.parse({
+      id: 'building_batch',
+      children: ['level_batch_0', 'level_batch_1'],
+    })
+    const [ground, upper] = [0, 1].map((level) =>
+      LevelNode.parse({ id: `level_batch_${level}`, parentId: building.id, level }),
+    ) as [LevelNode, LevelNode]
+    useScene.setState({
+      nodes: { [building.id]: building, [ground.id]: ground, [upper.id]: upper },
+      rootNodeIds: [building.id],
+      dirtyNodes: new Set(),
+      materials: {},
+      collections: {},
+      readOnly: false,
+    })
+    clearSceneHistory()
+    const stop = initSpaceDetectionSync(useScene, {
+      getState: () => ({ spaces: {}, setSpaces: () => {} }),
+    })
+    const scene = () => useScene.getState()
+    const settle = async () => {
+      for (let index = 0; index < 4; index++) await Promise.resolve()
+    }
+    const cut = () =>
+      Object.values(scene().nodes)
+        .flatMap((node) =>
+          (node.type === 'slab' || node.type === 'ceiling') && node.holes.length
+            ? [`${node.type} ${node.parentId} ${node.holes.length} ${node.holeMetadata.length}`]
+            : [],
+        )
+        .sort()
+    try {
+      for (const levelId of [ground.id, upper.id])
+        scene().applyNodeChanges(
+          structureChangeBatch(
+            createZone(scene().nodes, {
+              levelId,
+              polygon: rect(0, 0, 8, 5),
+              enclose: true,
+              mintId: generateId,
+            }).changes,
+          ),
+        )
+      await settle()
+      const own = drawnOn === 'ceiling' ? ground.id : upper.id
+      const opening = FloorOpeningNode.parse({
+        id: 'floor-opening_batch',
+        parentId: own,
+        drawnOn,
+        cutsAdjacent: true,
+        polygon: rect(2, 1, 4, 3),
+      })
+      scene().createNode(opening, own)
+      await settle()
+      clearSceneHistory()
+      const both = [`ceiling ${ground.id} 1 1`, `slab ${upper.id} 1 1`]
+      const one = both.filter((surface) => surface.includes(own))
+      expect(cut()).toEqual(both)
+      if (held) pauseSpaceDetection()
+      scene().updateNode(opening.id, { cutsAdjacent: false })
+      scene().deleteNode(opening.id)
+      if (held) resumeSpaceDetection()
+      await settle()
+      expect(cut()).toEqual([])
+      const { undo, redo } = useScene.temporal.getState()
+      for (const [replay, expected] of [
+        [undo, one],
+        [undo, both],
+        [redo, one],
+        [redo, []],
+        [undo, one],
+        [undo, both],
+      ] as const) {
+        replay()
+        await settle()
+        expect(cut()).toEqual([...expected])
+      }
+    } finally {
+      stop()
+      clearSceneHistory()
+    }
+  },
+)
 
 // The move tool drags a stair on live previews, then commits its pose and drops the previews in
 // one handler; the old cut stayed drawn on the floor above until a reload.

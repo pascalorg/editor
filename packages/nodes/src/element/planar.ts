@@ -192,7 +192,11 @@ export function surfaceAxes(surface: PlanarSurface) {
     (surface.surfaceId === 'top' || surface.surfaceId === 'underside') && Math.abs(n[1]) > 1 - EPS
   return { u: horizontal ? ([1, 0, 0] as Point3) : u, v: horizontal ? ([0, 0, 1] as Point3) : v, n }
 }
-export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainMeshPart {
+export function extrude(
+  surface: PlanarSurface,
+  inputs: Point2[][] = [],
+  arc?: { rise: number; segments: number },
+): PlainMeshPart {
   const outer = validRing(surface.polygon, 'surface polygon')
   const holes = inputs
     .map((h) => validRing(h, 'aperture'))
@@ -208,8 +212,32 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
     throw new Error('Invalid extrusion thickness')
   const { u, v, n } = surfaceAxes(surface)
   const o = surface.frame.origin
-  const point = (p: Point2, depth: number): Point3 =>
-    [0, 1, 2].map((i) => Math.fround(o[i]! + u[i]! * p[0] + v[i]! * p[1] - n[i]! * depth)) as Point3
+  const span = surface.thickness
+  const radius = arc ? span ** 2 / (8 * arc.rise) + arc.rise / 2 : 0
+  if (arc && (arc.rise > span / 2 || outer.some(([, y]) => radius + y <= 0)))
+    throw new Error('Invalid arch rise or inside radius')
+  const sweep = arc ? 4 * Math.atan((2 * arc.rise) / span) : 0
+  const angle = (depth: number) => sweep * (0.5 - depth / span)
+  const turn = (vector: Point3, depth: number): Point3 => {
+    if (!arc) return vector
+    const a = angle(depth),
+      c = Math.cos(a),
+      s = Math.sin(a)
+    return [c * vector[0] + s * vector[1], -s * vector[0] + c * vector[1], vector[2]]
+  }
+  const point = (p: Point2, depth: number): Point3 => {
+    if (arc) {
+      const a = angle(depth)
+      return [
+        Math.fround((radius + p[1]) * Math.sin(a)),
+        Math.fround(arc.rise + p[1] - 2 * (radius + p[1]) * Math.sin(a / 2) ** 2),
+        Math.fround(-p[0]),
+      ]
+    }
+    return [0, 1, 2].map((i) =>
+      Math.fround(o[i]! + u[i]! * p[0] + v[i]! * p[1] - n[i]! * depth),
+    ) as Point3
+  }
   const positions: number[] = [],
     normals: number[] = [],
     uvs: number[] = []
@@ -249,12 +277,12 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
     }
   }
   for (const [a, b, c] of triangulate(outer, holes)) {
-    triangle(point(a, 0), point(b, 0), point(c, 0), n)
+    triangle(point(a, 0), point(b, 0), point(c, 0), turn(n, 0))
     triangle(
       point(a, surface.thickness),
       point(b, surface.thickness),
       point(c, surface.thickness),
-      n.map((x) => -x) as Point3,
+      turn(n.map((x) => -x) as Point3, span),
     )
   }
   for (const ring of [outer, ...holes.map((h) => [...h].reverse())])
@@ -262,8 +290,14 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
       const a = ring[i]!,
         b = ring[(i + 1) % ring.length]!
       const outward = u.map((x, k) => x * (b[1] - a[1]) - v[k]! * (b[0] - a[0])) as Point3
-      triangle(point(a, 0), point(a, surface.thickness), point(b, 0), outward)
-      triangle(point(b, 0), point(a, surface.thickness), point(b, surface.thickness), outward)
+      const steps = arc?.segments ?? 1
+      for (let j = 0; j < steps; j++) {
+        const start = (span * j) / steps,
+          end = (span * (j + 1)) / steps
+        const normal = turn(outward, (start + end) / 2)
+        triangle(point(a, start), point(a, end), point(b, start), normal)
+        triangle(point(b, start), point(a, end), point(b, end), normal)
+      }
     }
   const part: PlainMeshPart = {
     partId: 'body',

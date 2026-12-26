@@ -10,10 +10,8 @@ import {
   getLevelFloorToFloorHeight,
   getLocale,
   type LevelNode,
-  type PlacementDefinition,
-  type PlacementEditPlan,
+  type PlacedDefinition,
   type PlacementNotice,
-  placementSurface,
   planStairCreation,
   planStairSizing,
   queryNodes,
@@ -33,7 +31,7 @@ import {
 } from './placement-defaults'
 
 type Nodes = Readonly<Record<string, AnyNode>>
-type Placement = PlacementDefinition<StairNode>
+type Placement = PlacedDefinition<StairNode>
 const i18n = defaultI18n
 
 /** The flight a new stair comes with: the same one for its ghost, its checks and its commit. */
@@ -72,13 +70,16 @@ const flightOf = (stair: StairNode, nodes: Nodes) =>
  * and up to the edge of a deck, patio or landing near its high end, fitted to it. Off that edge
  * again it keeps the climb it had.
  */
-export const landStair: NonNullable<Placement['placeOnHost']> = (placed, { host, nodes, free }) => {
+export const landStair: NonNullable<Placement['fit']> = (
+  placed,
+  { host, surface, nodes, free },
+) => {
   const { surfaceBinding, ...stair } = placed as StairNode & { surfaceBinding?: unknown }
   const stored = nodes[stair.id] as StairNode | undefined
   const levelId = stair.parentId
   const flight = flightOf(stair, nodes)
   const elevation = stair.position[1]
-  const onTop = !!surfaceBinding && placementSurface(host) === 'item'
+  const onTop = !!surfaceBinding && !!surface?.carries
   const standing = { ...stair, supportSlabId: undefined } as StairNode
   const at: [number, number, number] = [
     stair.position[0],
@@ -124,7 +125,6 @@ export const landStair: NonNullable<Placement['placeOnHost']> = (placed, { host,
         ...rested,
         ...(rested.destinationSurfaceId && { destinationSurfaceId: undefined }),
       },
-      valid: true,
     }
   const { totalRise, stepCount, length } = snap
   return {
@@ -141,7 +141,6 @@ export const landStair: NonNullable<Placement['placeOnHost']> = (placed, { host,
       // A stair that stands already keeps its guards; a new one takes what its height asks for.
       ...(!stored && { railingMode: surfaceFlightRailingMode(snap, pickedRailing()) }),
     },
-    valid: true,
     changes: [
       { id: flight?.id ?? newFlightId(stair), data: { height: totalRise, length, stepCount } },
     ],
@@ -217,24 +216,23 @@ export const stairArrival: NonNullable<Placement['arrive']> = (stair, { nodes })
   }
 }
 
-/** A stair with its flight. */
-export function planPlacedStair(stair: StairNode, nodes: Nodes): PlacementEditPlan<StairNode> {
+/** A stair with its flight, unless none can climb from where it is. */
+export const planPlacedStair: NonNullable<Placement['plan']> = (stair, nodes) => {
+  if (nodes[stair.id]) return { node: stair }
   const named = {
     ...stair,
     name: `Staircase ${queryNodes(nodes, { type: 'stair' }).length + 1}`,
   }
   const flight = sizeNewFlight(named, nodes)
-  if (!flight) return { node: named }
+  if (!flight) return { node: named, refused: { reason: noFlight(named, nodes) } }
   return {
     node: { ...named, stepCount: flight.stepCount, children: [flight.id] },
     creates: [{ node: flight, parentId: stair.id }],
   }
 }
 
-/** Why a stair cannot go here; null when it can. */
-export function stairPlacementProblem(stair: StairNode, nodes: Nodes): string | null {
-  if (stair.children?.length || nodes[stair.id]) return null
-  return storeyRise(stair.parentId, nodes) > 0
+const noFlight = (stair: StairNode, nodes: Nodes) =>
+  storeyRise(stair.parentId, nodes) > 0
     ? i18n._({
         id: 'node.stair.placement.noFit',
         message: 'No flight fits between this floor and where it would arrive.',
@@ -243,7 +241,6 @@ export function stairPlacementProblem(stair: StairNode, nodes: Nodes): string | 
         id: 'node.stair.placement.noStorey',
         message: 'This level has no height to climb.',
       })
-}
 
 /** Says that a stair in hand brings the floor it climbs to with it. */
 export function stairPlacementNotice(

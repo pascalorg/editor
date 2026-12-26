@@ -48,6 +48,7 @@ import { slabDefinition } from '../slab/definition'
 import { structuralGridDefinition } from '../structural-grid/definition'
 import { wallDefinition } from '../wall/definition'
 import { stubHtml } from './harness'
+import { click as clickOn } from './press-click'
 
 const site = SiteNode.parse({ id: 'site_lane' })
 const building = BuildingNode.parse({ id: 'building_draw', parentId: site.id })
@@ -149,7 +150,7 @@ const grid = (x: number, z: number, extra = {}) =>
     nativeEvent: { altKey: false, target: new Element(), ...extra },
   }) as never
 const click = (x: number, z: number, extra = {}) =>
-  act(async () => emitter.emit('grid:click', grid(x, z, extra)))
+  act(async () => clickOn('grid:click', grid(x, z, extra)))
 const move = (x: number, z: number, extra = {}) =>
   act(async () => emitter.emit('grid:move', grid(x, z, extra)))
 const mount = (view: '2d' | '3d') => {

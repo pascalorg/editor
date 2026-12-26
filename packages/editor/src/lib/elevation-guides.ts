@@ -4,12 +4,18 @@ import {
   type FenceNode,
   findLevelAncestorId,
   getWallBaseElevationForNodes,
+  getWallCurveFrameAt,
+  getWallCurveLength,
   getWallEffectiveHeightForNodes,
+  getWallStationAtChordFraction,
+  getWallTopLineForNodes,
   isNativeSlab,
   isNativeWall,
   levelBaseElevationAt,
+  nodeAt,
   resolveCeilingHeight,
   TUNING,
+  wallTopIsLevel,
 } from '@pascal-app/core'
 import useElevationGuides from '../store/use-elevation-guides'
 
@@ -109,8 +115,8 @@ export function collectElevationSnapTargets(
       label: 'Ground',
     })
   }
-  const level = nodes[source.levelId as AnyNodeId]
-  if (level?.type !== 'level') return targets
+  const level = nodeAt(nodes, source.levelId, 'level')
+  if (!level) return targets
 
   for (const childId of level.children) {
     if (childId === source.nodeId) continue
@@ -156,25 +162,32 @@ export function collectElevationSnapTargets(
         anchor: center,
         label: 'Wall base',
       })
-      if (node.endHeightOffset) {
-        targets.push({
-          id: `${node.id}:top-start`,
-          elevation: base + getWallEffectiveHeightForNodes(node, nodes, 0),
-          anchor: node.start,
-          label: 'Wall top start',
-        })
-        targets.push({
-          id: `${node.id}:top-end`,
-          elevation: base + getWallEffectiveHeightForNodes(node, nodes, 1),
-          anchor: node.end,
-          label: 'Wall top end',
-        })
-      } else {
+      if (wallTopIsLevel(node)) {
         targets.push({
           id: `${node.id}:top`,
           elevation: base + getWallEffectiveHeightForNodes(node, nodes, 0.5),
           anchor: center,
           label: 'Wall top',
+        })
+        continue
+      }
+      const line = getWallTopLineForNodes(node, nodes)
+      for (const [i, { t, height }] of line.entries()) {
+        const { x, y } = getWallCurveFrameAt(
+          node,
+          getWallStationAtChordFraction(node, t) / getWallCurveLength(node),
+        ).point
+        const [id, label] =
+          i === 0
+            ? ['start', 'Wall top start']
+            : i === line.length - 1
+              ? ['end', 'Wall top end']
+              : [String(i), 'Wall top']
+        targets.push({
+          id: `${node.id}:top-${id}`,
+          elevation: base + height,
+          anchor: [x, y],
+          label,
         })
       }
       continue

@@ -44,6 +44,7 @@ function makeTestDefinition(
   kind: (typeof TEST_KINDS)[number],
   config: {
     placement: NonNullable<AnyNodeDefinition['placement']>
+    toolChoices?: AnyNodeDefinition['toolChoices']
     snapProfile: 'item' | 'structural'
     label: string
     defaults: Record<string, unknown>
@@ -58,6 +59,7 @@ function makeTestDefinition(
     schema,
     defaults: () => ({ id: `${kind}_default`, type: kind, ...config.defaults }),
     capabilities: {},
+    toolChoices: config.toolChoices,
     snapProfile: config.snapProfile,
     placement: config.placement,
     keyboardActions: config.keyboardActions,
@@ -70,8 +72,8 @@ const surfaceItemDef = makeTestDefinition('test-surface-item', {
   label: 'Test Shelf',
   defaults: { position: [0, 0, 0], rotation: [0, 0, 0] },
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor', 'wall'], pose: 'vertical', parent: 'level' },
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical', parent: 'level',
   },
 })
 
@@ -90,10 +92,7 @@ const hostedOpeningDef = makeTestDefinition('test-hosted-opening', {
       run: () => {},
     },
   },
-  placement: {
-    family: 'hosted-opening',
-    options: { hosts: ['wall'], vertical: 'free' },
-    choices: [
+  toolChoices: [
       {
         key: 'O',
         field: 'windowType',
@@ -108,6 +107,8 @@ const hostedOpeningDef = makeTestDefinition('test-hosted-opening', {
         when: { windowType: 'fixed' },
       },
     ],
+  placement: {
+    goesOn: [{ facing: 'side', takes: 'light' }],
   },
 })
 
@@ -439,7 +440,7 @@ describe('PlacementFamilyHelper snapping mode and family hints', () => {
     registerNode({
       ...drawAreaDef,
       kind: 'test-draw-area',
-      placement: { ...drawAreaDef.placement!, ready: () => authoring.getState().mode === 'area' },
+      toolReady: () => authoring.getState().mode === 'area',
       toolOptions: [
         { id: 'mode', label: 'Mode', choices: [], subscribe: subscribeOption, value: () => authoring.getState().mode, set() {} },
       ],

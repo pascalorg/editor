@@ -1,121 +1,60 @@
 import {
   type AnyNode,
+  cutsHost,
   editRecord,
-  evaluateSurface,
-  openingHostFeatures,
-  openingHostFrame,
-  surfaceFeatures,
+  nodeRegistry,
+  placementNeeds,
+  surfaceOf,
   worldPoses,
 } from '@pascal-app/core'
-import { composeFrames } from '@pascal-app/core/procedural-items'
+import { composeFrames, type Frame } from '@pascal-app/core/procedural-items'
 import { Vector3 } from 'three'
 import { clearPlacementSurface, publishPlacementSurface } from './active-placement-surface'
+import { faceOf } from './placement-grip'
 import { placementPresentationOffset } from './placement-presentation'
 
-export type PlacementGridSurface = {
-  point: [number, number, number]
-  normal: [number, number, number]
-  anchor?: [number, number, number]
-  tangentU?: [number, number, number]
-  tangentV?: [number, number, number]
+type Point = [number, number, number]
+type PlacementGridSurface = {
+  point: Point
+  normal: Point
+  anchor?: Point
+  tangentU?: Point
+  tangentV?: Point
 }
 
-const scratchPoint = new Vector3()
-const scratchNormal = new Vector3()
-const scratchAnchor = new Vector3()
-const scratchTangentU = new Vector3()
-const scratchTangentV = new Vector3()
-
-function openingFeatureForNode(node: AnyNode, features: readonly string[]): string | undefined {
-  if ('roofFace' in node && typeof node.roofFace === 'string' && features.includes(node.roofFace))
-    return node.roofFace
-  if (
-    'dormerFace' in node &&
-    typeof node.dormerFace === 'string' &&
-    features.includes(node.dormerFace)
-  )
-    return node.dormerFace
-  if (features.includes('a') && features.includes('b'))
-    return 'side' in node && node.side === 'back' ? 'b' : 'a'
-  return features[0]
-}
-
-/**
- * Derive the construction grid plane for any bound or hosted node
- * purely from its surface chart (no per-kind switch, no scene-graph reads).
- */
+/** The plane the construction grid lies on for a node: the face it is on, else level under it. */
 export function resolvePlacementGridSurface(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
   poses?: ReturnType<typeof worldPoses>,
-  fallbackPoint?: [number, number, number],
+  fallbackPoint?: Point,
 ): PlacementGridSurface | null {
-  const get = (id: string) => nodes[id]
-  const resolvedPoses =
-    poses ??
-    (() => {
-      const overlay = editRecord(nodes)
-      overlay[node.id] = node
-      return worldPoses(overlay, { explicitParents: true })
-    })()
-
-  const binding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
-  if (binding) {
-    const host = nodes[binding.target]
-    if (host && surfaceFeatures(host, get).includes(binding.feature)) {
-      const hostPose = resolvedPoses.pose(host.id)
-      const localAt = evaluateSurface(host, binding.feature, binding.u, binding.v, get)
-      const localOrigin = evaluateSurface(host, binding.feature, 0, 0, get)
-      const worldAt = hostPose ? composeFrames(hostPose, localAt) : localAt
-      const worldOrigin = hostPose ? composeFrames(hostPose, localOrigin) : localOrigin
-      return {
-        point: worldAt.position,
-        normal: worldAt.axes[1],
-        anchor: worldOrigin.position,
-        tangentU: worldAt.axes[0],
-        tangentV: worldAt.axes[2],
-      }
+  const scene = editRecord(nodes)
+  scene[node.id] = node
+  poses ??= worldPoses(scene, { explicitParents: true })
+  const { placement } = nodeRegistry.forNode(node) ?? {}
+  const bound = 'surfaceBinding' in node && node.surfaceBinding
+  const face =
+    (bound || cutsHost(placementNeeds(placement, node))) && !placement?.family
+      ? faceOf(node, placement, scene)
+      : undefined
+  if (face && !face.surface.endless) {
+    const { host, at } = face
+    const surface = ('side' in node && node.side === 'back' && surfaceOf(host, 'b')) || face.surface
+    const pose = poses.pose(host.id)
+    const inWorld = (frame: Frame) => (pose ? composeFrames(pose, frame) : frame)
+    const { position, axes } = inWorld(surface.frame(at.u, at.v))
+    return {
+      point: position,
+      normal: axes[1],
+      anchor: inWorld(surface.frame(0, 0)).position,
+      tangentU: axes[0],
+      tangentV: axes[2],
     }
   }
-
-  const parent = node.parentId ? nodes[node.parentId] : undefined
-  if (parent) {
-    const features = openingHostFeatures(parent)
-    const feature = features.length ? openingFeatureForNode(node, features) : undefined
-    if (feature) {
-      const u =
-        'center' in node && typeof node.center === 'number'
-          ? node.center
-          : 'position' in node && Array.isArray(node.position)
-            ? node.position[0]
-            : 0
-      const v =
-        'center' in node && typeof node.center === 'number'
-          ? 0
-          : 'position' in node && Array.isArray(node.position)
-            ? node.position[1]
-            : 0
-      const localAt = openingHostFrame(parent, feature, u, v, get)
-      const localOrigin = openingHostFrame(parent, feature, 0, 0, get)
-      if (localAt && localOrigin) {
-        const hostPose = resolvedPoses.pose(parent.id)
-        const worldAt = hostPose ? composeFrames(hostPose, localAt) : localAt
-        const worldOrigin = hostPose ? composeFrames(hostPose, localOrigin) : localOrigin
-        return {
-          point: worldAt.position,
-          normal: worldAt.axes[1],
-          anchor: worldOrigin.position,
-          tangentU: worldAt.axes[0],
-          tangentV: worldAt.axes[2],
-        }
-      }
-    }
-  }
-
   if (fallbackPoint) return { point: fallbackPoint, normal: [0, 1, 0] }
-  const nodePose = !node.parentId || nodes[node.parentId] ? resolvedPoses.pose(node.id) : null
-  if (!nodePose) return null
-  return { point: nodePose.position, normal: [0, 1, 0] }
+  const pose = !node.parentId || nodes[node.parentId] ? poses.pose(node.id) : null
+  return pose && { point: pose.position, normal: [0, 1, 0] }
 }
 
 /** Publish the resolved surface to the shared grid channel, or clear it when inactive. */
@@ -123,23 +62,22 @@ export function syncPlacementGridSurface(
   node: AnyNode | null,
   nodes: Readonly<Record<string, AnyNode>>,
   poses?: ReturnType<typeof worldPoses>,
-  fallbackPoint?: [number, number, number],
+  fallbackPoint?: Point,
   presentationParentId = node?.parentId,
 ): void {
-  if (!node) {
-    clearPlacementSurface()
-    return
-  }
-  const surface = resolvePlacementGridSurface(node, nodes, poses, fallbackPoint)
+  const surface = node && resolvePlacementGridSurface(node, nodes, poses, fallbackPoint)
   if (!surface) {
     clearPlacementSurface()
     return
   }
   const offset = new Vector3(...placementPresentationOffset(presentationParentId, nodes))
-  scratchPoint.set(...surface.point).add(offset)
-  scratchNormal.set(...surface.normal)
-  const anchor = surface.anchor ? scratchAnchor.set(...surface.anchor).add(offset) : undefined
-  const tangentU = surface.tangentU ? scratchTangentU.set(...surface.tangentU) : undefined
-  const tangentV = surface.tangentV ? scratchTangentV.set(...surface.tangentV) : undefined
-  publishPlacementSurface(scratchPoint, scratchNormal, 'surface', anchor, tangentU, tangentV)
+  const { point, normal, anchor, tangentU, tangentV } = surface
+  publishPlacementSurface(
+    new Vector3(...point).add(offset),
+    new Vector3(...normal),
+    'surface',
+    anchor && new Vector3(...anchor).add(offset),
+    tangentU && new Vector3(...tangentU),
+    tangentV && new Vector3(...tangentV),
+  )
 }

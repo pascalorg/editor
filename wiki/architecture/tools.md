@@ -30,57 +30,63 @@ type EditGesture<I> = {
 - **Escape cancels the live gesture.** `beginGesture` owns cancellation: Escape, undo or redo, a mode, level or selection change, or the owner unmounting calls `cancel`, which restores authored state and clears the transient preview.
 - **One snap call.** A `SnapResult` says whether it carries a datum: alignment, grid and angle snaps carry none; level, axis, surface and port snaps do, and committing writes the binding or link.
 
-## Five tool families
+## Tool families
 
-A kind declares `placement: { family, options }` (`PlacementDefinition`, `packages/core/src/registry/placement.ts`); the framework provides the tool in 2D and 3D from one controller per family, all on `runGesture`. A migrated kind ships no `def.tool`, floor-plan tool or move tool.
+A kind declares `placement` (`{ goesOn }` when it is put down, `{ family, options }` when it is drawn; `PlacementDefinition`, `packages/core/src/registry/placement.ts`); the framework provides the tool in 2D and 3D from one controller per family, all on `runGesture`. A migrated kind ships no `def.tool`, floor-plan tool or move tool.
 
 | Family | Gesture | Controller | Options |
 | --- | --- | --- | --- |
-| `place-on-surface` | A ghost follows the first declared surface under the pointer; click places and writes a `SurfaceBinding`. | `lib/placement-family.ts`, `components/tools/families/placement-family-tool.tsx` | `surfaces` (`floor`, `wall`, `ceiling`, `roof`, `item`), `pose` (`normal`, `vertical`), `snapTo?` (`axis`, `port`, `ridge`, `eave`), `parent` (`level`, `building`, `site`, `host`) |
+| Placed (no `family`) | A ghost follows what is pointed at; click places. An opening slides along its host and can change host. | `lib/placement-family.ts`, `components/tools/families/placement-family-tool.tsx` | `goesOn`, `pose?` (`normal`, `vertical`), `snapTo?` (`axis`, `port`, `back`), `parent?` (`level`, `building`, `site`) |
 | `draw-along-path` | Click, click, chaining; double-click or Enter finishes; Escape drops the pending segment or corner (legs already committed in a chain stay); typed length; Tab cycles angle rays. | `lib/drawing-family.ts`, `components/tools/families/drawing-family-tool.tsx` | `ends` (`free`, `ports`), `vertical`, `closable`, `single` |
 | `draw-area` | Click corners; close on the first point, double-click or Enter; the corners then edit as `point` handles. | same as above | `holes`, `elevation` (`level`, `ceiling`, `ground`) |
-| `hosted-opening` | Hover a host; the opening slides along it; click. Moves slide along the host and can change host. | `lib/placement-family.ts` (opening branch) | `hosts` (`wall`, `roof`, `fence`), `vertical` (`free`, `bottom`) |
 | Move and rotate | The gizmo and R/T on any selected movable node. | the registry mover and the gizmo (`lib/gizmo-handles.ts`) | none (not declared) |
 
 **Shared input.** The families read the canvas through one input path (`hooks/use-grid-events.ts` and the family tools). A click whose press travelled more than 5 px, started a camera drag, or carried Shift (Shift is the snapping-mode tap) never places or adds a point. A double-click finishes a drawing without adding the second click's point. The ghost and the placement grid clear when the pointer aims at the sky (`grid:leave`), leaves the canvas, the camera moves or the view changes; a press-drag released off the canvas still commits at its last valid spot. Kinds placed on the Site's ground (`placesOnSiteGround`, `lib/site-ground-tools.ts`) query terrain from the Site datum and draw the grid on the Site's axes, its finite patch recentred in whole sections near where the ghost lands.
 
-Beside the options, a definition may supply a small set of pure hooks, shared by preview and commit: `create`, `validate` (a refusal reason), `placedFields`, `clamp`, `placeOnHost`, `position`, `offset`, `feature`, `surface`, `ready`, and `choices` (the O and L cycles: a list of patches per key, optionally gated by `when`). The options, their values and the hooks are counted by the uniformity gate; a new option or hook is a deliberate change, not a per-kind convenience.
+**Placed kinds.** A host says what each of its surfaces takes (`offers`: `takes`, `facing`, `dim`, `carries`), a kind says what it asks for (`goesOn`), and the two meet by those words alone (`surfaceMeets`, `@pascal-app/core`): a window goes wherever a surface takes `light`, a gate wherever a line takes a `gap`. Every kind goes through the same steps, in both views:
 
-`placeOnHost` on a surface kind says where the node comes to rest once the family has snapped it, when it is placed and when it is moved, and may name `changes` to other nodes that fit themselves with it (a stair at a deck's edge and its flight). The parts a plan creates under the placed node are drawn, aligned and landed with it.
+1. **Pick** (`lib/placement-pick.ts`): the host and the surface the pointer means. In plan the tops of tables, shelves and countertops come first, with what is under them for a thing that has no room there.
+2. **Snap** (`lib/placement-snap.ts`): the grid, alignment, axes, ports.
+3. **Land** (`lib/placement-land.ts`): on the surface, on the ground, or in the host.
+4. **Room** (`lib/placement-room.ts`, a host's own `room`): whether it fits there.
+5. The kind's own functions, all optional and pure, shared by preview and commit: `seed` (what a new one starts as), `fit` (what it makes of the place, or why not), `plan` (what comes with it, or why it cannot be there), and `arrive` (the storey a new one goes to). A refusal marked `alt` is one Alt passes.
+
+**Taken by its grip** (`lib/placement-grip.ts`). A thing that stands somewhere goes from there, in its host's own coordinates, as far as the pointer goes on that surface. No movement writes nothing. It keeps its host and side until the pointer clearly leaves that face for another that can take it.
+
+A drawn kind may supply `create`, `validate` (a refusal reason) and `placedFields`. What the O and L keys go through (`toolChoices`: a list of patches per key, optionally gated by `when`) and whether the tool can start (`toolReady`) are data of the tool, beside `toolOptions`. The options, their values and the functions are counted by the uniformity gate; a new one is a deliberate change, not a per-kind convenience.
+
+`fit` may name `changes` to other nodes that fit themselves with the placed one (a stair at a deck's edge and its flight). The parts a plan creates under the placed node are drawn, aligned and landed with it.
 
 A kind that declares its own move point (`ownMoveHandle`: a `point` with a `commit`, for the whole node) moves by it from the grip, from Move and from a body drag alike: a roof and its planes catch the walls below that way.
 
 **Outlines.** A `draw-area` kind can take other outlines than the point by point polygon. It declares them as data in the `pascal:editor/drawing-outline` extension (`DrawingOutlineExtension`: `outlines`, `below`, `turns`, `continues`) and shows the choice with `drawingOutlineOption`: a two-corner `rectangle`, the `room` under the pointer, or the `arc` of a curved wall. The family owns every pick, snap and refusal; `create` receives the drawn outline as its third argument (`DrawnOutline`, transient, never saved), and a kind that saves the polygon itself needs no `create`. With `below`, the outline snaps to and picks from the level underneath too. With `continues`, the tool stays armed with what was drawn selected, so the next outline can join it (a roof's planes). An outline's `otherwise` is what the cursor says over what that outline follows while another one is being started. Slab and roof use it.
 
-**Member surfaces.** Some surfaces are read as the bigger one they sit on: a pointer on a gutter is on its roof. A `place-on-surface` kind whose `feature` names the member's own feature goes on the member itself (`lib/member-surface.ts`): a downspout on a gutter's `run`, at the run coordinate pointed at, wherever the run goes. `create` reads the member and the coordinate from the draft's `surfaceBinding`.
+**Member surfaces.** Some surfaces are read as the bigger one they sit on: a pointer on a gutter is on its roof. A kind that asks for what the member's own line takes goes on the member itself: a downspout on a gutter's `run`, at the run coordinate pointed at, wherever the run goes. `plan` reads the member and the coordinate from the draft's `surfaceBinding`.
 
 Example (the window):
 
 ```ts
-placement: {
-  family: 'hosted-opening',
-  options: { hosts: ['wall'], vertical: 'free' },
-  choices: [
-    { key: 'O', field: 'windowType', patches: [/* one patch per type */] },
-    { key: 'L', patches: [/* one patch per style */], when: { windowType: 'fixed' } },
-  ],
-},
+placement: { goesOn: [{ facing: 'side', takes: 'light' }] },
+toolChoices: [
+  { key: 'O', field: 'windowType', patches: [/* one patch per type */] },
+  { key: 'L', patches: [/* one patch per style */], when: { windowType: 'fixed' } },
+],
 ```
 
-Kinds on the families: `place-on-surface` — item, procedural item, shelf, block, column, spawn, elevator, robot, element, tree, rock, chimney, cupola, box vent, eyebrow vent, ridge vent, turbine vent, solar panel, gutter, duct terminal, HVAC equipment, pipe trap; `draw-along-path` — beam, hedge, lineset, liquid line, structural grid; `draw-area` — slab, roof, ceiling, planting; `hosted-opening` — door, window, skylight, gate and open passage (fence features). Grep `family: '` under `packages/nodes/src` for the current list.
+Grep `goesOn:` and `family: '` under `packages/nodes/src` for the kinds on each.
 
 ### Kinds that keep their own tools
 
-Kinds that need more glue than a data move keep a bespoke `def.tool` (and often a floor-plan tool and mover) until they migrate: wall, cabinet, fence, lean-to extension, dormer, measurement, construction dimension, pipe and duct segments and fittings, lawn and downspout. Their tools follow the rules on this page. The cabinet tool keeps only what the families lack (a run stretched in legs, typed places and sizes, cabinet or island): one cabinet put down, or let into a run, is a `place-on-surface` definition it hands to `createPlacementFamilyGesture` (`nodes/src/cabinet/placement.ts`), so its preview, checks and one-step commit are the family's. It is not registered as `def.placement`, which would send the whole kind to the shared tool. Editor-owned tools that are not a kind's placement stay in `components/tools/`: box select, paint region, site boundary editor, terrain sculpt and the zone tool.
+Kinds that need more glue than a data move keep a bespoke `def.tool` (and often a floor-plan tool and mover) until they migrate: wall, cabinet, fence, lean-to extension, dormer, measurement, construction dimension, pipe and duct segments and fittings, lawn and downspout. Their tools follow the rules on this page. The cabinet tool keeps only what the families lack (a run stretched in legs, typed places and sizes, cabinet or island): one cabinet put down, or let into a run, is a placed definition it hands to `createPlacementFamilyGesture` (`nodes/src/cabinet/placement.ts`), so its preview, checks and one-step commit are the family's. It is not registered as `def.placement`, which would send the whole kind to the shared tool. Editor-owned tools that are not a kind's placement stay in `components/tools/`: box select, paint region, site boundary editor, terrain sculpt and the zone tool.
 
 ### Family behaviour every kind gets
 
-- **The first surface under the pointer decides the landing.** The controller resolves the first declared surface on the pointer ray; it does not cycle or prefer a host behind it. Kinds hosted only by the Site (the garden kinds and lawn, `placesOnSiteGround`) land on the Site ground under each event's own ray (`familySurfacePoint`, `lib/family-surface-point.ts`; one resolver for placement and drawing), whatever level is selected, and the Build panel's "Placing on" banner (`BuildPanelPlacementSection`, for hosts that mount it) reads **Ground** while one is armed.
+- **The first surface under the pointer decides the landing.** The controller takes the first surface on the pointer ray; it does not cycle or prefer a host behind it. What hangs on a wall hides the wall behind it; what stands on the floor lets the wall through. Kinds hosted only by the Site (the garden kinds and lawn, `placesOnSiteGround`) land on the Site ground under each event's own ray (`familySurfacePoint`, `lib/family-surface-point.ts`; one resolver for placement and drawing), whatever level is selected, and the Build panel's "Placing on" banner (`BuildPanelPlacementSection`, for hosts that mount it) reads **Ground** while one is armed.
 - **Floor items against walls.** A floor item snaps back-flush against a wall it nears but stays a floor item, parented to its level, with free rotation; deleting the wall leaves it where it stands. Items also land on shelves and on top of wall-mounted items.
 - **Refused placements show why.** A proposal that cannot commit (`valid: false`) keeps the ghost at the cursor, tinted red, and carries a `reason` ("Point at a wall to place this.", "Place the object inside the supporting surface.", "This position overlaps another object. Hold Alt to place freely.", or the kind's own `validate` text). The reason is drawn beside the ghost in 3D (`PlacementReason3DLayer`) and in the plan, through `usePlacementPreview.setValidity`. A refused click does nothing.
-- **Alt places freely within limits.** Held Alt drops the family's grid quantisation, wall and alignment snaps, opening clamps, surface-region and overlap checks. It does not satisfy a required host (a wall or ceiling item off its surface is still refused, `placeOnSurface` checks the surface before any Alt bypass), and structural validity survives it: a surface family's `validate` still runs under Alt when the kind supplies `create` (the rock), and the drawing families always run `validate`.
+- **Alt places freely within limits.** Held Alt drops the family's grid quantisation, wall and alignment snaps, opening clamps, surface-region and overlap checks. It does not satisfy a required host (a wall or ceiling item off its surface is still refused, Alt never adds a surface), and structural validity survives it: only a refusal its kind marks `alt` is passed, and the drawing families always run `validate`.
 - **R and T.** One key, one meaning per object (`resolveRotationKey`, `isFreeRotatable` in `lib/node-rotation.ts`). Free objects turn in 45° steps, R one way and T the other, through one gesture-owned turn count. A kind whose `keyboardActions.r` carries a `verb` never turns freely: `flip` sends doors, windows, gates and wall-mounted items to the host's other face, `open` opens or closes an existing operable skylight (T closes it; a fixed skylight does nothing, and a fresh skylight placement takes neither key); T does nothing on a flipped kind. Hosted openings and ridge- or eave-snapped accessories never rotate freely. The same rule drives the selected node, the armed placement and the gizmo, and each key plays its sound while placing.
-- **O and L** cycle the kind's `choices` while placing (doors' and windows' type and style; L only while a window is Fixed).
+- **O and L** cycle the kind's `toolChoices` while placing (doors' and windows' type and style; L only while a window is Fixed).
 - **Continuation.** A placement that ends with "Place multiple" (`continuationByContext.point === 'repeat'`, cycled by C) re-arms a fresh draft after each click; otherwise the placed node is selected and the tool finishes.
 - **Opening ghosts and the wall plane.** Doors and windows sit at the cursor on their host, snap along the wall in grid mode with a live cutout, and window sills land on the grid. Refused openings rest on the surface too (doors on their base, windows at sill height).
 
@@ -188,7 +194,7 @@ whatever was armed before.
 
 The 2D floor-plan view and the 3D view are two presentations of the **same** edit. Whenever a behavior is applicable to both, it must exist in both — the *mechanism* may differ (a 3D raycast hover vs a plan-space nearest-wall query; a real mesh ghost vs an SVG symbol), but the *felt behavior* should match. When you add or change an interaction in one view, port it to the other in the same change, or write down why it genuinely doesn't apply.
 
-For the family kinds parity is structural: one controller per family receives both the canvas hits and the plan's pointer events (the plan's `grid:move` / `grid:click` carry plan coordinates through the level frame), so a door or window behaves the same in either view by construction. Keep it that way — a view-specific branch in a family controller is a parity bug waiting to happen. Doors and windows (the `hosted-opening` family) keep these in both views:
+For the family kinds parity is structural: one controller per family receives both the canvas hits and the plan's pointer events (the plan's `grid:move` / `grid:click` carry plan coordinates through the level frame), so a door or window behaves the same in either view by construction. Keep it that way — a view-specific branch in a family controller is a parity bug waiting to happen. Doors and windows keep these in both views:
 
 - **Snap target**: the nearest wall to the true cursor (a wall raycast in 3D, the plan distance to the wall's centreline in 2D, inside the wall's snap band), free-follow off-wall with a red ghost and its reason, commit only on a host.
 - **Move SFX**: one `createMovementSfxTick` (`lib/sfx/movement-tick.ts`) per gesture plays a soft `sfx:grid-snap` per grid step while sliding, quantised and deduped, and `sfx:item-place` on commit.
@@ -296,18 +302,16 @@ keep the footprint centered under a new cursor hit and put its bottom on the boa
 
 While hosted, grid dispatch waits until both DOM listeners have run and matches the
 native pointer event to the host hit. Unhosted registry floor moves apply immediately;
-a subsequent host hit in the same dispatch replaces the floor preview. The registry mover uses
-`components/tools/shared/shelf-stickiness.ts`: shelf leave events retain hosting, and a grid ray must
-miss the shelf's local volume (with the existing 8 cm margin) before detaching.
-Item-surface leaves still detach immediately. Existing hosted moves preserve their
+a subsequent host hit in the same dispatch replaces the floor preview. Item-surface leaves
+detach immediately. Existing hosted moves preserve their
 grab offset until switching hosts or detaching; R/T rotates around the stored local
 position. Attachment clears the child's slab support; detachment uses the existing
 floor support election. Procedural queries compose shelf and nested cabinet transforms and apply slab
 lift only at the level-parented ancestor.
 
 The paragraph above and this one describe `RegistryMoveTool`, the mover for movable kinds
-without a surface or opening family. `MoveRegistryNodeTool` hands `place-on-surface` and
-`hosted-opening` kinds (items and procedural items among them) to
+without a `goesOn`. `MoveRegistryNodeTool` hands placed kinds (items and procedural items
+among them) to
 `SurfacePlacementFamilyTool`, which previews on the transient channel and commits a
 `SurfaceBinding`. In `RegistryMoveTool`, parent transitions and hosted poses preview in
 `useScene` with history paused so React can reparent the renderer. Hosted previews use
@@ -326,7 +330,7 @@ Cabinet geometry and neighbor keys include only structural cabinet/module child 
 `geometryChildTypes` also filters the viewer's live child override key: shelves declare
 none, cabinets/modules declare only their structural child kinds.
 
-The `place-on-surface` family and the registry mover both route cabinet events through `resolveSurfacePlacement`. Counters retain
+The placement steps and the registry mover both route cabinet events through `resolveSurfacePlacement`. Counters retain
 free XZ movement with grid snapping; they do not elect module or span centers. The
 provider chooses the real span or bar height from the hit, while the optional `origin`
 keeps a grabbed or off-origin child's pose separate from the contact that elected it.
@@ -392,7 +396,7 @@ When emitting a `FloorplanGeometry` polygon that should remain interactive but v
 
 ## Procedural ceiling placement
 
-Procedural recipes declare `mounting: { attachTo: 'ceiling', reference }` with a named, non-repeated +Y top surface. The procedural item is a `place-on-surface` kind (`surfaces: ['floor', 'item', 'wall', 'ceiling']`); its `surface` hook sends a ceiling-mounted recipe to ceilings and a `wall-side` one to walls, and its `validate` hook runs core's `validateProceduralRelations`, so the family handles previews, snapping, refusals, fresh subtree commits and single-step undo. Off a ceiling the ghost is red with "Point at a ceiling to place this." and cannot commit. The parent is the ceiling, stored Y is zero at the reference, and only yaw rotates (R/T); the rendered pose subtracts the rotated reference so the design hangs flush below the ceiling underside. A wall-mounted recipe's R flips it to the wall's other face (`keyboardActions.r`, `verb: 'flip'`). Glyphs resolve the ceiling frame, while parameter arrows portal through the ceiling frame and floor elevation never applies.
+Procedural recipes declare `mounting: { attachTo: 'ceiling', reference }` with a named, non-repeated +Y top surface. The procedural item's `goesOn` reads the recipe's mounting: a ceiling-mounted recipe asks for a surface facing down and a wall one for a side. Its `plan` refuses what core's `validateProceduralRelations` refuses, so the shared steps handle previews, snapping, refusals, fresh subtree commits and single-step undo. Off a ceiling the ghost is red with "Point at a ceiling to place this." and cannot commit. The parent is the ceiling, stored Y is zero at the reference, and only yaw rotates (R/T); the rendered pose subtracts the rotated reference so the design hangs flush below the ceiling underside. A wall-mounted recipe's R flips it to the wall's other face (`keyboardActions.r`, `verb: 'flip'`). Glyphs resolve the ceiling frame, while parameter arrows portal through the ceiling frame and floor elevation never applies.
 
 
 ## Placement notices
@@ -408,7 +412,7 @@ The item kind uses it for floor fit (`nodes/src/item/placement-notice.ts`): a fl
 
 ## Surface fit policy
 
-`resolveSurfacePlacement` owns fit for the `place-on-surface` family and the registry mover. Strictness follows what the
+`resolveSurfacePlacement` owns fit for the placement steps and the registry mover. The placement steps add one rule: what is both longer and wider than the top is refused there (`largerThanTop`), unless it stands on it already. Strictness follows what the
 provider knows about the surface:
 
 - **Declared:** a stable, non-null surface ID requires a `region`. The child's
@@ -451,8 +455,8 @@ A refusal in 3D sets the existing footprint preview red and places a short statu
 label beside it. `onReject` reaches the registry mover (the family reports its own refusal `reason`, see "Family behaviour every kind gets"); the matching floor event cannot
 erase the reason or commit the refused drop to the floor. A new floor move or a
 valid surface clears it, as do cleanup/cancel. In `RegistryMoveTool`, Alt can bypass
-collision checks but not a surface refusal; the `place-on-surface` family skips its
-surface-region and item-surface fit checks under Alt (`placeOnSurface`), though a missing
+collision checks but not a surface refusal; placed kinds skip the
+surface-region and size checks under Alt, though a missing
 required host still refuses. Rotation retries the attempted host when needed.
 
 | Rejection | Preview wording |

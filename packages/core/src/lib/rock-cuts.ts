@@ -14,9 +14,14 @@ type Nodes = Readonly<Record<string, AnyNode>>
 type SiteChain = NonNullable<ReturnType<typeof siteChain>>
 
 function siteChain(slab: SlabNode, nodes: Nodes) {
-  const level = slab.parentId ? nodes[slab.parentId] : undefined
-  const building = level?.parentId ? nodes[level.parentId] : undefined
-  const site = building?.parentId ? nodes[building.parentId] : undefined
+  return rockSiteChain(nodes[slab.parentId ?? ''], (id) => nodes[id])
+}
+export function rockSiteChain(
+  level: AnyNode | undefined,
+  resolve: (id: string) => AnyNode | undefined,
+) {
+  const building = level?.parentId ? resolve(level.parentId) : undefined
+  const site = building?.parentId ? resolve(building.parentId) : undefined
   if (level?.type !== 'level' || building?.type !== 'building' || site?.type !== 'site') return null
   if (Math.abs(building.rotation[0]) > 1e-9 || Math.abs(building.rotation[2]) > 1e-9) return null
   return { level, building, site }
@@ -47,8 +52,7 @@ function toLevelFrame(
 
 export function rocksOf(siteId: string, nodes: Nodes): RockNode[] {
   return queryNodes<RockNode>(nodes, { type: 'rock', parentId: siteId }).filter(
-    (node): node is RockNode =>
-      node.type === 'rock' && node.parentId === siteId && node.visible !== false,
+    (node) => node.visible !== false,
   )
 }
 

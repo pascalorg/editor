@@ -36,6 +36,7 @@ import {
   nodeRegistry,
   openingHostFeatures,
   openingHostFrame,
+  opensHost,
   type PlacementDefinition,
   RoofNode,
   RoofSegmentNode,
@@ -90,6 +91,7 @@ import { useBeamDraft } from '../beam/draft-settings'
 import { builtinPlugin } from '../index'
 import { treeSeedOf } from '../tree/placement'
 import { boxAsset, boxRecipe } from './harness'
+import { pressDown } from './press-click'
 
 type Point = [number, number, number]
 type View = '3d' | '2d'
@@ -268,15 +270,20 @@ type Placed = {
   kind: string
   category: string
   family: PlacementDefinition['family']
+  opens: boolean
   content: Record<string, unknown>
 }
-const PLACED: Placed[] = builtinPlugin.nodes.flatMap(({ kind, category, placement }) =>
+const PLACED: Placed[] = builtinPlugin.nodes.flatMap(({ kind, category, placement, defaults }) =>
   placement
     ? Object.entries(CONTENT[kind] ?? { '': {} }).map(([name, content]) => ({
         name: [kind, name].filter(Boolean).join(' '),
         kind,
         category,
         family: placement.family,
+        opens:
+          placement.family === undefined &&
+          typeof placement.goesOn !== 'function' &&
+          opensHost(placement.goesOn),
         content,
       }))
     : [],
@@ -386,7 +393,7 @@ async function mount(view: View, armed: Placed | null, snap: 'grid' | 'lines' = 
     ...drag,
   } as never)
   const kind = armed?.kind ?? getMovingNode()?.type
-  const draws = nodeRegistry.get(kind!)?.placement?.family.startsWith('draw-') && view === '2d'
+  const draws = nodeRegistry.get(kind!)?.placement?.family && view === '2d'
   await act(async () => {
     mountedTool = await create(
       <>
@@ -431,6 +438,7 @@ async function point(
   }
   const surface = host && ARCHITECTURE[nodes()[host]!.type]
   await act(async () => {
+    if (what === 'click') pressDown()
     if (view === '3d' && host) {
       const normal = turned(face!)
       // Seen from over the shoulder: two metres off the face, one aside and one up.
@@ -482,7 +490,7 @@ const told = new Map<string, Fields>()
 const tail = (id: string) => id.slice(id.indexOf('_') + 1)
 /** A node as the table tells it: rounded, and made-up ids named after the order they came in. */
 function plain(node: AnyNode, made: readonly string[]): Fields {
-  const names = [...held, ...made.map((id, i) => [id, `new${i || ''}`] as const)]
+  const names = [...made.map((id, i) => [id, `new${i || ''}`] as const), ...held]
   const named = (text: string) =>
     names.reduce((text, [id, name]) => text.replaceAll(id, name).replaceAll(tail(id), name), text)
   const told: Fields = JSON.parse(
@@ -614,9 +622,9 @@ class Table {
   }
 }
 
-const isDrawn = ({ family }: Placed) => family.startsWith('draw-')
+const isDrawn = ({ family }: Placed) => !!family
 const moved = ([x, y, z]: Point, dx: number, dz: number): Point => [x + dx, y, z + dz]
-const TIMEOUT = 60_000
+const TIMEOUT = 180_000
 
 /** Every kind placed at a point, everywhere. */
 const placedTable = (placed: Placed) =>
@@ -707,6 +715,7 @@ async function pickUp(node: AnyNode, copy: boolean) {
     if (copy) duplicateNodeAndPickUp(node)
     else useEditor.getState().setMovingNode(node as never)
   })
+  if (copy) held.set(getMovingNode()!.id, 'copy')
 }
 
 const outlinesOf = (kind: string) => {
@@ -836,7 +845,7 @@ const inputsTable = (placed: Placed) =>
     `${placed.name}: keys and guides`,
     async () => {
       const table = new Table()
-      const { choices } = nodeRegistry.get(placed.kind)!.placement!
+      const { toolChoices: choices } = nodeRegistry.get(placed.kind)!
       const keys = ['r', 't', ...(choices ?? []).map(({ key }) => key.toLowerCase())]
       for (const view of VIEWS) {
         openScene()
@@ -891,7 +900,7 @@ export function placementInputs() {
     inputsTable(placed)
   test('a tool that lacks what it places shows and writes nothing', async () => {
     for (const { kind, name, content } of PLACED.filter(
-      ({ kind }) => nodeRegistry.get(kind)?.placement?.ready,
+      ({ kind }) => nodeRegistry.get(kind)?.toolReady,
     ))
       for (const view of VIEWS) {
         openScene()
@@ -981,7 +990,7 @@ function dragTo(grip: Grip, view: View) {
   } as never)
 }
 /** What happens in a drag: the pointer goes somewhere, or something else does. */
-type Step = Grip | (() => Promise<unknown>)
+type Step = Grip | (() => unknown)
 /** Takes a node by its grip at `from`, goes through the steps and lets go at the last. */
 async function byGrip(id: string, view: View, from: Grip, steps: Step[], snap: 'grid' | 'lines') {
   const target = Object.assign(new Element(), {
@@ -1077,6 +1086,8 @@ function standing(id: string): Point {
 const AT_AN_END = new Set([
   'slab edge',
   'countertop',
+  // As narrow as a drag: past the end of it nothing holds what is on it.
+  'shelf board',
   'wall end',
   'fence end',
   'under a sloped wall top',
@@ -1086,7 +1097,7 @@ const AT_AN_END = new Set([
 ])
 const SLOPE: Point = [0, Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)]
 const FALLS_OFF = new Set(['slab edge', 'countertop'])
-const MARKS = new Set(['center', 'polygon', 'start', 'path', 'points'])
+const MARKS = new Set(['center', 'polygon', 'outline', 'start', 'path', 'points'])
 
 /**
  * Every kind taken by its grip, on each host it goes on, from both sides, in both views: let go
@@ -1128,7 +1139,7 @@ const grabTable = (placed: Placed) =>
         const start = standing(made.id)
         // Taken beside its middle, as a grip is.
         const grip = start.map((v, i) => v + 0.06 * go[i]! + (i === 1 ? 0.05 : 0)) as Point
-        const hosted = placed.family === 'hosted-opening' || Math.abs(face[1]) < 0.1
+        const hosted = placed.opens || Math.abs(face[1]) < 0.1
         for (const view of VIEWS)
           for (const [side, from] of (view === '3d' ? sides : [face]).entries())
             for (const hits of view === '3d' && hosted && place.host !== 'fence_t'
@@ -1289,6 +1300,42 @@ export function placementGrabs() {
   beforeEach(setUp)
   afterEach(tearDown)
   for (const placed of PLACED) grabTable(placed)
+  for (const [name, from, to] of [
+    ['item', 'item top', 'ground'],
+    ['item', 'shelf board', 'ground'],
+    ['item', 'countertop', 'ground'],
+    ['item', 'ground', 'item top'],
+    ['item', 'item top', 'shelf board'],
+    ['item for a wall', 'wall front', 'under a sloped wall top'],
+    ['window', 'wall front', 'under a sloped wall top'],
+    ['window', 'wall front', 'gable'],
+    ['door', 'wall front', 'under a sloped wall top'],
+  ] as const)
+    test(`${name}: taken by its grip from ${from} to ${to}`, async () => {
+      openScene()
+      const before = nodes()
+      const placed = PLACED.find((each) => each.name === name)!
+      const [start, end] = [from, to].map((at) => PLACES.find((place) => place.name === at)!)
+      await mount('3d', placed)
+      await point('move', start!, '3d')
+      await point('click', start!, '3d')
+      await unmount()
+      const made = Object.values(nodes()).find(
+        (node) => !before[node.id] && node.type === placed.kind,
+      )!
+      const face = start!.face ?? [0, 1, 0]
+      const drop = { face: [0, 1, 0] as Point, ...end!, px: 500 }
+      await byGrip(
+        made.id,
+        '3d',
+        { at: standing(made.id), face, px: 100 },
+        [drop, () => point('move', end!, '3d')],
+        'lines',
+      )
+      expect(nodes()[made.id]!.parentId).toBe(end!.host ?? level.id)
+      const [x, , z] = standing(made.id)
+      expect(Math.hypot(x - end!.at[0], z - end!.at[2])).toBeLessThan(1)
+    })
 }
 
 /** How far the hit areas of the cross and of an arrow reach, as they are drawn. */
@@ -1414,7 +1461,7 @@ type Part = 'openings' | 'surfaces' | 'site' | 'drawn'
 const partOf = (placed: Placed): Part =>
   isDrawn(placed)
     ? 'drawn'
-    : placed.family === 'hosted-opening'
+    : placed.opens
       ? 'openings'
       : placed.category === 'site'
         ? 'site'

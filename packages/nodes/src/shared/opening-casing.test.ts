@@ -159,14 +159,7 @@ describe('opening casing face names', () => {
 test('tools and preset defaults create cased openings while legacy openings stay uncased', () => {
   for (const [schema, fields, definition] of [
     [DoorNode, doorDefinition.defaults(), doorDefinition],
-    [
-      WindowNode,
-      {
-        ...windowDefinition.defaults(),
-        ...windowDefinition.placement.placedFields!(WindowNode.parse(windowDefinition.defaults())),
-      },
-      windowDefinition,
-    ],
+    [WindowNode, windowDefinition.defaults(), windowDefinition],
   ] as const) {
     const placed = schema.parse(fields)
     expect(placed.casingFaceA).toBe(true)

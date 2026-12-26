@@ -8,11 +8,9 @@ import {
   type Cursor,
   createSceneApi,
   type ExtentHandle,
-  emitter,
   formatAngleRadians,
   type CanonicalHandleDescriptor as HandleDescriptor,
   type HandlePortal,
-  linkPorts,
   nodeRegistry,
   type PointHandle,
   portDistributionRole,
@@ -44,7 +42,6 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
-import { markToolCancelConsumed } from '../../hooks/use-keyboard'
 import { EDITOR_LAYER } from '../../lib/constants'
 import {
   GROUP_MOVE_DRAG_LABEL,
@@ -61,8 +58,10 @@ import {
   commitIntentTopDrag,
   intentTopDragFields,
   resolveIntentTopDragStep,
+  topChangedSince,
   withIntentTopPreviewPatch,
 } from '../../lib/intent-top-handle'
+import { nodeWith } from '../../lib/node-with'
 
 import { outlineOfHandles } from '../../lib/outline-refusal'
 import { sfxEmitter } from '../../lib/sfx-bus'
@@ -73,6 +72,7 @@ import { useHandleGroup } from '../../store/use-handle-group'
 import { useHandleReadout, useRefusedOutline } from '../../store/use-handle-readout'
 import useInteractionScope, {
   useActiveHandleDrag,
+  useDrawnHole,
   useEndpointReshape,
   useIsCurveReshape,
   useMovingNode,
@@ -80,7 +80,7 @@ import useInteractionScope, {
 import useOpeningGuides from '../../store/use-opening-guides'
 import usePlacementPreview from '../../store/use-placement-preview'
 import { ToolPreviewLine } from '../tools/shared/tool-preview-line'
-import { PortEndChip } from '../ui/panels/port-link-controls'
+import { PortEndChip, usePortChips } from '../ui/panels/port-link-controls'
 import {
   createAngleDrag,
   createExtentDrag,
@@ -235,16 +235,17 @@ export function NodeArrowHandles() {
   // on the legacy wall handles (`WallMoveSideHandles`).
   const endpointReshape = useEndpointReshape()
   const isCurveReshape = useIsCurveReshape()
-  const drawingHole = useInteractionScope(
-    (s) => s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1,
-  )
+  const drawingHole = useDrawnHole()
 
   // A zone picked in the Scene list is the selection's own `zoneId`.
   const zoneId = useViewer((state) => state.selection.zoneId)
+  const roomId = useEditor((state) => state.room?.zoneId)
+  const roomSelection = !selectedIds.length && !activeRotateNodeId && mode === 'select' && roomId
   const selectedId =
     selectedIds.length === 1
       ? selectedIds[0]
-      : (activeRotateNodeId ?? (selectedIds.length === 0 && mode === 'select' ? zoneId : null))
+      : (activeRotateNodeId ??
+        (selectedIds.length === 0 && mode === 'select' ? (roomId ?? zoneId) : null))
   // Handles follow the selected placement row or part when the kind has sub-targets.
   const selectedSubId = useViewer((state) =>
     selectedIds.length === 1 ? state.selectedSubId : null,
@@ -265,7 +266,7 @@ export function NodeArrowHandles() {
   const node = useMemo<AnyNode | null>(
     () =>
       rawNode && (liveOverride || refused)
-        ? ({ ...rawNode, ...liveOverride, ...refused?.patch } as AnyNode)
+        ? nodeWith(rawNode, liveOverride, refused?.patch)
         : rawNode,
     [rawNode, liveOverride, refused],
   )
@@ -292,10 +293,16 @@ export function NodeArrowHandles() {
       !hasTopHandle && def.intent?.top && selectedSubId === null
         ? buildIntentTopHandleDescriptor(node, descriptorSceneApi)
         : null
-    const all = withGizmoHandles(node, synthesizedTop ? [...declared, synthesizedTop] : declared)
+    const all = roomSelection
+      ? synthesizedTop
+        ? [synthesizedTop]
+        : []
+      : withGizmoHandles(node, synthesizedTop ? [...declared, synthesizedTop] : declared)
     const descriptors = all.filter(
       (descriptor) =>
-        !activeGroup || (descriptor.kind === 'extent' && descriptor.latchGroup === activeGroup),
+        !activeGroup ||
+        ((descriptor.kind === 'extent' || descriptor.kind === 'angle') &&
+          descriptor.latchGroup === activeGroup),
     )
     const shown = new Set<number>()
     for (const [index, descriptor] of descriptors.entries())
@@ -307,18 +314,7 @@ export function NodeArrowHandles() {
       )
         shown.add(index)
     return shown.size ? { descriptors, shown } : null
-  }, [node, def, descriptorSceneApi, activeGroup, selectedSubId, curving])
-  useEffect(() => {
-    if (!curving) return
-    const cancel = () => {
-      markToolCancelConsumed()
-      useInteractionScope
-        .getState()
-        .endIf((scope) => scope.kind === 'reshaping' && scope.reshape === 'curve')
-    }
-    emitter.on('tool:cancel', cancel)
-    return () => emitter.off('tool:cancel', cancel)
-  }, [curving])
+  }, [node, def, descriptorSceneApi, activeGroup, selectedSubId, curving, roomSelection])
 
   const shouldRender =
     Boolean(
@@ -339,6 +335,7 @@ export function NodeArrowHandles() {
     (!isCurveReshape || curving) &&
     !drawingHole
 
+  const chips = usePortChips(node)
   if (!shouldRender || !node) return null
   // Key by the selected node id so switching selection REMOUNTS the rig.
   // The portal target + ride-mesh refs are seeded from the scene registry
@@ -359,22 +356,19 @@ export function NodeArrowHandles() {
           node={node}
         />
       )}
-      {(portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole) === 'run' &&
-        (linkPorts(node) ?? []).map((port) => {
-          const position = new Vector3(...port.position).applyMatrix4(
-            documentFrameMatrix(node.parentId),
-          )
-          return (
-            <Html
-              key={port.id}
-              position={position}
-              center
-              style={{ pointerEvents: 'auto', transform: 'translateY(-20px)' }}
-            >
+      {chips.map((port) => {
+        const position = new Vector3(...port.position).applyMatrix4(
+          documentFrameMatrix(node.parentId),
+        )
+        return (
+          // Under the end: its handles stand on it and above. `center` is a transform: one here would replace it.
+          <Html center key={port.id} position={position} style={{ pointerEvents: 'none' }}>
+            <div style={{ pointerEvents: 'auto', transform: 'translateY(26px)' }}>
               <PortEndChip node={node} port={port.id} />
-            </Html>
-          )
-        })}
+            </div>
+          </Html>
+        )
+      })}
     </>
   )
 }
@@ -600,8 +594,11 @@ function NodeArrowHandlesForNode({
         />
       )
     }
-    // Arrows tagged with a latch group stay hidden until that group is open.
-    const latchGroup = descriptor.kind === 'extent' ? descriptor.latchGroup : undefined
+    // Arrows/arcs tagged with a latch group stay hidden until that group is open.
+    const latchGroup =
+      descriptor.kind === 'extent' || descriptor.kind === 'angle'
+        ? descriptor.latchGroup
+        : undefined
     if (latchGroup && latchGroup !== controlledGroup && !openLatchGroups.has(latchGroup))
       return null
     return (
@@ -677,9 +674,10 @@ function ArrowHandle({
 }) {
   // During a drag, non-active arrows render against the pre-drag store
   // snapshot. The active arrow always uses the live (override-merged)
-  // node so it tracks the cursor.
+  // node so it tracks the cursor, and so do all when a point is dragged:
+  // what stands on the point goes with it.
   const isOtherActive = activeIndex !== null && activeIndex !== handleIndex && preDragNode !== null
-  const placementNode = isOtherActive ? (preDragNode as AnyNode) : liveNode
+  const placementNode = isOtherActive && !suppressFreeze ? (preDragNode as AnyNode) : liveNode
   const freezeOffset =
     isOtherActive && preDragNode && !suppressFreeze
       ? computeFreezeOffset(liveNode, preDragNode)
@@ -978,22 +976,28 @@ function LinearArrow({
       // tracks real size steps instead of every sub-pixel pointer jitter.
       let lastTickValue = initialValue
       let lastTopSnap: TopBindingSnapResult | null = null
+      let lastTopPatch: Partial<AnyNode> = {}
+      const heldTop = sceneApi.get(nodeId)
       const size = overrideId === nodeId ? wallSizePlan(initialNode, sceneApi) : null
       return {
         overrideId,
         related: size?.related ?? extent.related,
-        plan: size?.plan,
+        plan: size?.plan ?? extent.plan,
         commit: intentTopEnabled
-          ? (patch) =>
+          ? () =>
               commitIntentTopDrag({
                 initialNode,
                 overrideId,
-                patch,
+                patch: lastTopPatch,
                 snap: lastTopSnap,
                 sceneApi,
                 baseCommit: extent.commit,
               })
           : extent.commit,
+        changed:
+          intentTopEnabled && heldTop
+            ? () => topChangedSince(heldTop, sceneApi.get(nodeId), sceneApi.get)
+            : undefined,
         onBegin: () => {
           // Always claim the handle-drag scope so the HUD knows a resize is the
           // active interaction (keeps the idle select hints off-screen). The
@@ -1006,6 +1010,8 @@ function LinearArrow({
           })
         },
         onEnd: () => {
+          // The number goes with the hand; pointing at the arrow again brings it back.
+          setIsHovered(false)
           useInteractionScope.getState().endIf((sc) => sc.kind === 'handle-drag')
           if (descriptor.kind === 'extent') {
             descriptor.onDragEnd?.(initialNode as never, sceneApi)
@@ -1027,23 +1033,15 @@ function LinearArrow({
               rawHeight: rawNext,
               snapActive: (isMagneticSnapActive() || isGridSnapActive()) && !modifiers.altKey,
             })
-            if (rawStep.snap) {
-              lastTopSnap = rawStep.snap
-              next = Math.min(maxBound, Math.max(minBound, rawStep.height))
-              if (rawStep.guide) useElevationGuides.getState().publish(rawStep.guide)
-              else useElevationGuides.getState().clear(nodeId)
-            } else {
-              next = resolveStandardSnap()
-              const offDatumStep = resolveIntentTopDragStep({
-                initialNode,
-                nodes: sceneApi.nodes(),
-                rawHeight: next,
-                snapActive: false,
-              })
-              lastTopSnap = null
-              if (offDatumStep.guide) useElevationGuides.getState().publish(offDatumStep.guide)
-              else useElevationGuides.getState().clear(nodeId)
-            }
+            lastTopSnap = rawStep.snap
+            next = lastTopSnap
+              ? Math.min(maxBound, Math.max(minBound, rawStep.height))
+              : resolveStandardSnap()
+            const guide = rawStep.guide
+            if (guide) {
+              if (!lastTopSnap) guide.elevation += next - rawStep.height
+              useElevationGuides.getState().publish(guide)
+            } else useElevationGuides.getState().clear(nodeId)
           } else {
             next = resolveStandardSnap()
           }
@@ -1053,17 +1051,22 @@ function LinearArrow({
           }
           let patch = extent.patch(next, modifiers)
           size?.show(
-            intentTopEnabled ? intentTopDragFields(initialNode, patch, lastTopSnap) : patch,
+            intentTopEnabled
+              ? intentTopDragFields(initialNode, patch, lastTopSnap, sceneApi.nodes())
+              : patch,
             next,
           )
           if (intentTopEnabled) {
+            lastTopPatch = patch
             patch = withIntentTopPreviewPatch({
               patch,
               snap: lastTopSnap,
+              initialNode,
+              nodes: sceneApi.nodes(),
             })
           }
           // Let the kind publish live guides for the edge being resized.
-          onDrag?.({ ...(initialNode as object), ...patch } as AnyNode, sceneApi)
+          onDrag?.(nodeWith(initialNode, patch), sceneApi)
           return patch
         },
       }
@@ -1432,6 +1435,7 @@ function ArcArrow({
   // tilt into that plane, and the horizontal-only wedge/ring readout is
   // suppressed.
   const isNodeNormalRot = descriptor.rotationPlane === 'node-normal'
+  const hasCustomAxis = Boolean(descriptor.rotationAxis)
   const { camera } = useThree()
   const zoom = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
   // The rotate icon is denser than the chevron; pump scale a touch so the
@@ -1457,6 +1461,7 @@ function ArcArrow({
       ]
     : [basePosition[0], basePosition[1], basePosition[2]]
   const rotationY = descriptor.placement.rotationY?.(node, placementSceneApi) ?? 0
+  const customRotation = descriptor.placement.rotation?.(node, placementSceneApi)
   // Rotation gizmo: hover signals "grabbable", active drag signals
   // "grabbed". `ew-resize` was wrong — it implies linear width drag.
   const hoverCursor: Cursor = 'grab'
@@ -1510,6 +1515,8 @@ function ArcArrow({
       return {
         overrideId: angle.overrideId,
         commit: angle.commit,
+        related: angle.related,
+        plan: angle.plan,
         onEnd: () => {
           setRotationDelta(null)
           if (isRotateShape) {
@@ -1522,7 +1529,7 @@ function ArcArrow({
           const altKey = modifiers.altKey || moveEvent.altKey
           const swept = sweep(hit)
           const delta = angle.delta(swept, altKey)
-          if (isRotateShape && !isNodeNormalRot) {
+          if (isRotateShape && !isNodeNormalRot && !hasCustomAxis) {
             setRotationDelta(Math.abs(delta) < 0.0087 ? null : delta)
           }
           return angle.move(swept, { ...modifiers, altKey })
@@ -1567,9 +1574,13 @@ function ArcArrow({
         onPointerDown={activate}
         placement={{
           position,
-          // The curved arrow is built flat in XZ. For a wall-normal spin, tilt
-          // it up about X so it lies in the item-local XY plane (the wall face).
-          rotation: isNodeNormalRot ? [Math.PI / 2, 0, rotationY] : [0, rotationY, 0],
+          // The curved arrow is built flat in XZ. For a custom axis, use its
+          // declared Euler frame; for a wall-normal spin, tilt into local XY.
+          rotation: customRotation
+            ? [customRotation[0], customRotation[1], customRotation[2]]
+            : isNodeNormalRot
+              ? [Math.PI / 2, 0, rotationY]
+              : [0, rotationY, 0],
           baseScale,
         }}
         shape={isRotateShape ? 'curved-arrow' : 'chevron'}

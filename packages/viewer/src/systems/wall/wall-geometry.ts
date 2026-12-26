@@ -1,12 +1,13 @@
 import {
   type AnyNode,
   buildWallFinishLayout,
-  clampWallEndHeightOffset,
+  type CutIntent,
   cornerPair,
+  cutRing,
+  cutsOnHost,
   DEFAULT_LEVEL_HEIGHT,
   type DoorNode,
   editRecord,
-  getDoorOpeningSize,
   getOpeningWallCut,
   getWallBodyCenterOffset,
   getWallCurveFrameAt,
@@ -17,27 +18,30 @@ import {
   getWallPlanFootprint,
   getWallSurfacePolygon,
   getWallThickness,
+  hasNativeTrait,
+  highestWallTop,
   isCurvedWall,
-  isNativeDoor,
   isNativeWindow,
   junctionAtEnd,
-  MIN_WALL_END_HEIGHT,
+  lowestWallTop,
   miterAtEnd,
-  openingHostFacing,
   type Point2D,
   resolveLevelId,
   resolveWallFaceBottom,
   resolveWallFinish,
-  resolveWallTop,
+  resolveWallTopLine,
+  throughCut,
   WALL_SURFACE_SLOT_DEFAULTS,
   type WallFinishLayout,
   type WallMiterData,
   type WallNode,
   type WallSlabSupport,
   type WallSlabSupportSegment,
+  type WallTopLine,
   type WindowNode,
   wallFinishMaterialIndex,
   wallGeometryHeights,
+  wallTopAt,
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -50,6 +54,7 @@ import { buildTerrainPerimeterFillGeometry } from '../../lib/terrain-perimeter-f
 import {
   buildOpeningCutoutGeometry,
   getOpeningCutoutBottomPadding,
+  wallOpeningCuts,
 } from './opening-cutout-geometry'
 import {
   getWallFaceBaseAt,
@@ -1021,42 +1026,31 @@ function buildWallFinishContext(
   return { layout, faceBase: { a: runs(faceBase.a), b: runs(faceBase.b) }, refs, foundation }
 }
 
-/** The wall's top in wall-local coordinates: `height` at the start, rising `slope` per metre of x. */
-type WallTopLine = { height: number; slope: number }
-
 /**
- * Wall-local Y of the sloped top at `x`. Mitered corners sample `x` outside
- * [0, L], where the line can fall below the wall base; the top never drops
- * under {@link MIN_WALL_END_HEIGHT} (or the flat height, if lower).
+ * Brings the flat extruded top (`topY`) of a wall down to its own line, for a wall under a pitched
+ * roof. The body is parted across the wall wherever the line turns, and each part drawn in height
+ * from `bottomY` to the line over it, so every part of the top stays one plane; a mitered corner
+ * running past an end goes on with the last of them.
  */
-export function wallTopYAt(wallTop: WallTopLine, x: number): number {
-  const { height, slope } = wallTop
-  if (slope === 0) return height
-  return Math.max(height + slope * x, Math.min(height, MIN_WALL_END_HEIGHT))
-}
-
-/**
- * Tilts a wall's top edge along its length so the `end` side sits taller (or
- * shorter) than the `start` side — e.g. a knee wall following a single-pitch
- * roof slope — instead of requiring a non-rectangular footprint. Only
- * vertices sitting exactly at the flat extruded top (`topY`) move.
- *
- * Evaluates the linear plane equation `slope * localX` continuously across
- * all top vertices (including mitered corner vertices extending beyond [0, L])
- * so the extruded top face remains a single coplanar surface without corner
- * creases or triangulation folds — except where {@link wallTopYAt} holds an
- * extended miter vertex above the base.
- */
-function applyWallEndHeightSlope(geometry: THREE.BufferGeometry, wallTop: WallTopLine): void {
-  const { height: topY, slope } = wallTop
-  if (slope === 0) return
-  const position = geometry.getAttribute('position') as THREE.BufferAttribute
-
+function applyWallTopLine(
+  geometry: THREE.BufferGeometry,
+  line: WallTopLine,
+  length: number,
+  bottomY: number,
+  topY: number,
+): THREE.BufferGeometry {
+  if (line.every(({ height }) => height === line[0]!.height)) return geometry
+  const turns = line.slice(1, -1).map(({ t }) => t * length)
+  const parted = splitGeometryAtPlanes(geometry, [], turns)
+  const position = parted.getAttribute('position') as THREE.BufferAttribute
   for (let i = 0; i < position.count; i++) {
-    if (Math.abs(position.getY(i) - topY) > 1e-4) continue
-    position.setY(i, wallTopYAt(wallTop, position.getX(i)))
+    const share = (position.getY(i) - bottomY) / (topY - bottomY)
+    if (share < 1e-5) continue
+    const top = wallTopAt(line, position.getX(i) / length, true)
+    position.setY(i, share > 1 - 1e-5 ? top : bottomY + share * (top - bottomY))
   }
   position.needsUpdate = true
+  return parted
 }
 
 export function generateExtrudedWall(
@@ -1082,17 +1076,17 @@ export function generateExtrudedWall(
   const levelId = resolveLevelId(wallNode, sceneNodes as Record<string, AnyNode>)
   const level = sceneNodes[levelId]
   const authoredStoreyHeight = level?.type === 'level' ? (level.height ?? null) : null
-  const topElevation =
+  const wallTop =
     resolved?.top ??
-    resolveWallTop(
+    resolveWallTopLine(
       wallNode,
       storeyHeight,
       slabElevation,
       authoredStoreyHeight,
-      0,
       coveringTop ?? (wallNode.top ? getWallPlaneTop(wallNode, levelId, sceneNodes) : undefined),
     )
-  const effectiveWallHeight = topElevation - slabElevation
+  const wallHeight = highestWallTop(wallTop)
+  const topElevation = slabElevation + wallHeight
   const faceDatum = faceBase
   if (faceBase)
     faceBase = {
@@ -1133,10 +1127,6 @@ export function generateExtrudedWall(
   const L = Math.sqrt(v.x * v.x + v.y * v.y)
   if (L < 1e-9) {
     return new THREE.BufferGeometry()
-  }
-  const wallTop: WallTopLine = {
-    height: effectiveWallHeight,
-    slope: clampWallEndHeightOffset(wallNode.endHeightOffset, effectiveWallHeight) / L,
   }
   const boundaryPoints = getWallMiterBoundaryPoints(wallNode, miterData)
   const polyPoints = isCurvedWall(wallNode)
@@ -1196,14 +1186,14 @@ export function generateExtrudedWall(
   footprint.closePath()
 
   // Extrude along Z by height
-  const geometry = new THREE.ExtrudeGeometry(footprint, {
+  const extruded = new THREE.ExtrudeGeometry(footprint, {
     depth: height,
     bevelEnabled: false,
   })
 
-  geometry.rotateX(-Math.PI / 2)
-  if (prism.translateY !== 0) geometry.translate(0, prism.translateY, 0)
-  applyWallEndHeightSlope(geometry, wallTop)
+  extruded.rotateX(-Math.PI / 2)
+  if (prism.translateY !== 0) extruded.translate(0, prism.translateY, 0)
+  const geometry = applyWallTopLine(extruded, wallTop, L, wallHeight - height, wallHeight)
   geometry.computeVertexNormals()
   assignWallMaterialGroups(geometry, wallNode, boundaryEdges, finish)
   ensureRenderableGeometryAttributes(geometry)
@@ -1461,7 +1451,8 @@ function withWallFinishData(
 
 export type WallCutter = { positions: number[]; indices?: number[] }
 export type ResolvedWallCuts = {
-  top?: number
+  /** The wall's top along its line, over its elected base. */
+  top?: WallTopLine
   openings: Record<string, ReturnType<typeof getOpeningWallCut>>
   corners: Record<string, 'start' | 'end'>
   cutters: Record<string, WallCutter[]>
@@ -1512,6 +1503,9 @@ function collectCutoutBrushes(
   resolved?: ResolvedWallCuts,
 ): Brush[] {
   const brushes: Brush[] = []
+  const chord = Math.hypot(wallNode.end[0] - wallNode.start[0], wallNode.end[1] - wallNode.start[1])
+  const topOver = (left: number, right: number) =>
+    lowestWallTop(wallTop, left / chord, right / chord)
   // Reuse `sceneNodes` directly when wall and children match the snapshot; otherwise overlay
   // only the live-override entries via `editRecord` so indexed queries and cut-plan caches stay hot.
   let effectiveNodes: Readonly<Record<string, AnyNode>> | null = null
@@ -1562,13 +1556,39 @@ function collectCutoutBrushes(
   }
 
   for (const child of childrenNodes) {
-    if (child.type !== 'item' && !isNativeWindow(child) && !isNativeDoor(child)) continue
-
     const cutters = resolved?.cutters[child.id] ?? []
-    // A window or door built from a script cuts its `cutout` mesh like an
-    // authored item (below); without one, or until it loads, its outline.
-    const scriptedCutout = child.type !== 'item' && child.source && cutters.length > 0
-    if ((isNativeDoor(child) || isNativeWindow(child)) && !scriptedCutout) {
+    const intents = cutters.length
+      ? cutters.flatMap((solid) => {
+          const { min, max } = new THREE.Box3().setFromArray(solid.positions)
+          if (!Number.isFinite(min.x)) return []
+          const intent = throughCut(wallNode.id, 'front', [
+            [min.x, min.y],
+            [max.x, min.y],
+            [max.x, max.y],
+            [min.x, max.y],
+          ])
+          if ('source' in child && child.source) intent.solid = solid
+          return [intent]
+        })
+      : cutsOnHost(wallNode, child, getEffectiveNodes(), wallOpeningCuts)
+    for (const intent of intents) {
+      if (intent.host.surfaceId !== 'front' && intent.host.surfaceId !== 'back') continue
+      if (intent.solid) {
+        const brush = authoredCutoutBrush(intent.solid, wallThickness, wallNode)
+        if (brush) {
+          brushes.push(brush)
+          continue
+        }
+      }
+      if (
+        !hasNativeTrait(child, 'wallCut') ||
+        cutters.length ||
+        intent.depth !== 'through' ||
+        intent.host.surfaceId === 'back'
+      ) {
+        brushes.push(profileBrush(intent, wallNode, wallThickness))
+        continue
+      }
       const cut =
         resolved?.openings[child.id] ??
         getOpeningWallCut(wallNode, child, getEffectiveNodes(), getOpeningSupport(), miterData)
@@ -1578,6 +1598,7 @@ function collectCutoutBrushes(
       if (!isCurvedWall(wallNode)) {
         brushes.push(
           createOpeningCutoutBrush(
+            intent,
             {
               ...child,
               position: [
@@ -1594,7 +1615,7 @@ function collectCutoutBrushes(
                 ? resolved.corners[child.id]
                 : cornerPair(sceneNodes, child)?.end
               : undefined,
-            wallTop,
+            topOver,
           ),
         )
         continue
@@ -1615,7 +1636,7 @@ function collectCutoutBrushes(
       const padding = getOpeningCutoutBottomPadding(child, cut.bottom - elevation)
       const top = Math.min(
         cut.top - elevation,
-        Math.min(...points.map((point) => wallTopYAt(wallTop, point.x))),
+        topOver(Math.min(...points.map(({ x }) => x)), Math.max(...points.map(({ x }) => x))),
       )
       const geometry = new THREE.ExtrudeGeometry(new THREE.Shape(points), {
         depth: top - (cut.bottom - elevation) + padding,
@@ -1630,6 +1651,7 @@ function collectCutoutBrushes(
         continue
       }
       const shaped = createOpeningCutoutBrush(
+        intent,
         {
           ...child,
           position: [
@@ -1660,42 +1682,8 @@ function collectCutoutBrushes(
       brushes.push(csgEvaluator.evaluate(bandBrush, shaped, INTERSECTION))
       geometry.dispose()
       csgGeometry(shaped).dispose()
-      continue
-    }
-
-    for (const cutter of cutters) {
-      const box = new THREE.Box3().setFromArray(cutter.positions)
-      const { x: minX, y: minY } = box.min,
-        { x: maxX, y: maxY } = box.max
-      if (!Number.isFinite(minX)) continue
-
-      // An authored object's cutout keeps its shape (an arch, a circle): its own
-      // geometry in wall space, stretched across the wall so it cuts both faces.
-      if (child.source) {
-        const shaped = authoredCutoutBrush(cutter, wallThickness, wallNode)
-        if (shaped) {
-          brushes.push(shaped)
-          continue
-        }
-      }
-
-      // Create a box geometry that extends through the wall thickness
-      const width = maxX - minX
-      const height = maxY - minY
-      const depth = wallThickness * 2 // Extend beyond wall to ensure clean cut
-
-      const boxGeo = new THREE.BoxGeometry(width, height, depth)
-      // Position box at the center of the cutout
-      boxGeo.translate(minX + width / 2, minY + height / 2, getWallBodyCenterOffset(wallNode))
-
-      // Pre-compute BVH with new API to avoid deprecation warning
-      computeGeometryBoundsTree(boxGeo)
-
-      const brush = new Brush(boxGeo)
-      brushes.push(brush)
     }
   }
-
   return brushes
 }
 
@@ -1706,27 +1694,50 @@ function collectCutoutBrushes(
  */
 const CORNER_CUT_REACH = 6
 
+function profileBrush(intent: CutIntent, wall: WallNode, thickness: number) {
+  const back = intent.host.surfaceId === 'back'
+  const length = getWallCurveLength(wall)
+  const shape = new THREE.Shape(
+    cutRing(intent.shape).map(([x, y]) => new THREE.Vector2(back ? length - x : x, y)),
+  )
+  const through = intent.depth === 'through'
+  const depth = through
+    ? 2 * thickness
+    : Math.max(0, Math.min(intent.depth as number, thickness - 0.005))
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: through ? depth : depth + 0.01,
+    bevelEnabled: false,
+  })
+  geo.translate(
+    0,
+    0,
+    getWallBodyCenterOffset(wall) +
+      (through ? -thickness : back ? -thickness / 2 - 0.01 : thickness / 2 - depth),
+  )
+  computeGeometryBoundsTree(geo)
+  return new Brush(geo)
+}
+
 function createOpeningCutoutBrush(
+  intent: CutIntent,
   opening: DoorNode | WindowNode,
   wallThickness: number,
   centerOffset: number,
   cutBottom?: number,
   cornerEnd?: 'start' | 'end',
-  wallTop?: WallTopLine,
+  topOver?: (left: number, right: number) => number,
 ): Brush {
-  const size = getDoorOpeningSize(opening)
-  const centerX = opening.position[0] - size.leafOffsetX * openingHostFacing(opening)
-  const halfWidth = size.width / 2
+  const xs = cutRing(intent.shape).map(([x]) => x)
   const bottom = cutBottom ?? opening.position[1] - opening.height / 2
   const reach = CORNER_CUT_REACH * wallThickness
-  const left = centerX - halfWidth
-  const right = centerX + halfWidth
+  const left = Math.min(...xs)
+  const right = Math.max(...xs)
   const heights = wallGeometryHeights({
     kind: 'opening',
     opening,
     datum: 0,
     bottom,
-    top: wallTop ? wallTopYAt(wallTop, wallTop.slope > 0 ? left : right) : Number.POSITIVE_INFINITY,
+    top: topOver?.(left, right) ?? Number.POSITIVE_INFINITY,
   })
   const geometry = buildOpeningCutoutGeometry(
     opening,

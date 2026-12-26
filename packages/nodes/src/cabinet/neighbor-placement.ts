@@ -12,7 +12,6 @@ import {
   planRunModuleInsertion,
   planToRunLocal,
   runWallConstraints,
-  sortRunModules,
 } from './run-layout'
 import { cabinetModulesForRun, cornerPinnedEndsForRun } from './run-ops'
 
@@ -41,7 +40,7 @@ export function resolveCabinetNeighborPlacement({
   } | null = null
   for (const candidate of queryNodes<CabinetNode>(nodes, { type: 'cabinet', parentId: levelId })) {
     if (candidate.visible === false || (candidate.runTier === 'wall') !== wallTier) continue
-    const modules = sortRunModules(cabinetModulesForRun(candidate, nodes))
+    const modules = cabinetModulesForRun(candidate, nodes)
     if (!modules.length) continue
     const local = planToRunLocal(candidate, position[0], position[1], position[2])
     const pinned = cornerPinnedEndsForRun(modules)

@@ -1,5 +1,6 @@
 import { validateStoredEdit } from '../ingress/stored-node'
 import { settleIntentGraph } from '../intent/graph'
+import { cutOpening, refuseCutOpening } from '../intent/roof-top'
 import { cornerPair } from '../lib/corner-pair'
 import { getDoorOpeningSize } from '../lib/door-opening'
 import { openingHostFacing } from '../lib/opening-casing'
@@ -8,7 +9,7 @@ import { pointInPolygon } from '../lib/polygon-relations'
 import { distanceToSegment } from '../lib/room-topology-index'
 import { editRules } from '../registry/edit-rules'
 import { validateElementGraphChanges } from '../registry/validate-relations'
-import { changedNodeKeys } from '../runtime/record-edits'
+import { changedNodeKeys, editRecord } from '../runtime/record-edits'
 import type { CutShape } from '../schema/cut'
 import { ELEMENT_ACTIVATIONS, elementBaseKind, hasNativeTrait } from '../schema/element-base-kinds'
 import { elementRole, isElementType } from '../schema/element-classes'
@@ -28,6 +29,8 @@ import { followWallEdits, followWallReplacements } from '../systems/wall/wall-fo
 import { planWallJoinEdit } from '../systems/wall/wall-join-edit'
 import { readWallJoins, type WallPort, wallJunction } from '../systems/wall/wall-joins'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
+import { nativeBuildUpEdit, settleBuildUps } from './type-build-up'
+import { nodeFields } from './values'
 
 type Nodes = Record<string, unknown>
 type Placement = { node: { id: string; parentId?: string | null }; position: number }
@@ -449,7 +452,7 @@ export function validateWallOpeningSpans(
   }
 }
 
-/** Whether the wall an opening goes on can take its cut, by the check every write of one passes. */
+/** Whether the wall an opening goes on can take its cut, by the checks every write of one passes. */
 export function openingFitsWall(opening: AnyNode, nodes: Nodes): boolean {
   const { hostedBy, wallId } = opening as OpeningRecord
   // One in hand is parented to its new wall while its other links still name the old one.
@@ -465,10 +468,13 @@ export function openingFitsWall(opening: AnyNode, nodes: Nodes): boolean {
       () => [],
       (id) => nodes[id],
     )
-    return true
   } catch {
     return false
   }
+  const before = nodes as Record<string, AnyNode>
+  const after = editRecord(before)
+  after[opening.id] = opening
+  return !cutOpening([before], after, [opening.id])
 }
 
 function typeUsers(nodes: Nodes) {
@@ -760,6 +766,37 @@ export function settleSceneEdit(
     changed.add(id)
     repaired.add(id)
   }
+  const byType = indexed?.byType ?? typeUsers(draft)
+  if (!indexed)
+    for (const id of changed) {
+      const old = before(id),
+        next = get(id)
+      if (
+        !old ||
+        !next ||
+        !(
+          'typeId' in old ||
+          'layerSet' in old ||
+          'profileSet' in old ||
+          hasNativeTrait(old, 'roofSurface')
+        )
+      )
+        continue
+      if (
+        ('typeId' in old && old.typeId && changed.has(old.typeId)) ||
+        (hasNativeTrait(old, 'roofSurface') && old.parentId && changed.has(old.parentId))
+      )
+        continue
+      const delta = nodeFields(old, next)
+      const override = nativeBuildUpEdit(
+        old,
+        delta.data as Record<string, unknown>,
+        delta.removeFields,
+        before,
+      )
+      if (override) write(id, override)
+    }
+  settleBuildUps(before, get, changed, byType, write)
   if (!options.complete && !indexed?.replay) {
     followWallEdits(before, get, changed, write)
     if (deleted) followWallReplacements(before, get, changed, write)
@@ -883,6 +920,7 @@ export function settleSceneEdit(
         undefined,
         { ...options, editRules: false },
       )
+      refuseCutOpening([previous], result.nodes, result.changed)
       return {
         ...result,
         repaired: new Set([...repaired, ...brought, ...result.repaired]),
@@ -890,14 +928,8 @@ export function settleSceneEdit(
       }
     }
   }
-  validateWallOpeningSpans(
-    get,
-    changed,
-    indexed?.byType ?? typeUsers(draft),
-    before,
-    indexed?.restoring,
-    options.checkOverlap,
-  )
+  if (!indexed && options.editRules !== false) refuseCutOpening([previous], draft, changed)
+  validateWallOpeningSpans(get, changed, byType, before, indexed?.restoring, options.checkOverlap)
   validatePortLinkChanges(changed, get, before)
   // Element validation below also checks the construction schema. Other
   // kinds, including edits staged directly by tools, need the same read

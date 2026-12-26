@@ -9,6 +9,7 @@ import {
 import { GeometryScriptSource } from '../geometry-source'
 import { PlanBinding, SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
+import { ProfileSet } from '../profile'
 
 export const ColumnStyle = z.enum([
   'plain',
@@ -1024,6 +1025,7 @@ export type ColumnPresetId = keyof typeof COLUMN_PRESETS
 
 export const ColumnNode = BaseNode.extend({
   ...structuralFields('column'),
+  section: ProfileSet.optional(),
   ...LegacyColumnNode.shape,
 })
   .overwrite(projectStructuralParent)

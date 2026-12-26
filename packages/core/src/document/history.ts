@@ -70,7 +70,8 @@ export class DocumentHistory {
       kind: 'undo' | 'redo',
       returning: readonly DocumentPatch[],
       destination?: () => SceneSnapshot,
-    ) => readonly DocumentPatch[] | undefined,
+      source?: () => SceneSnapshot,
+    ) => readonly (DocumentPatch | null)[] | undefined,
     private readonly assertIdle: () => void,
     private readonly notify: (run: () => void) => void = (run) => run(),
   ) {}
@@ -251,11 +252,14 @@ export class DocumentHistory {
         kind,
         pairs.map((pair) => pair[backward]),
         kind === 'undo' ? entries.at(-1)?.before : entries.at(-1)?.after,
+        kind === 'undo' ? entries[0]?.after : entries[0]?.before,
       )
       // Publish captured annotations only after the entire replay succeeds.
       if (returning)
         pairs.forEach((pair, index) => {
-          pair[backward] = returning[index]!
+          const reverse = returning[index]
+          if (reverse) pair[backward] = reverse
+          else for (const entry of entries) entry.pairs = entry.pairs.filter((p) => p !== pair)
         })
     } catch (error) {
       to.splice(to.length - count)

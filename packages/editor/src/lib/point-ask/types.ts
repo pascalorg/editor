@@ -22,26 +22,12 @@ export type WorldFootprint = {
 /** The sides a bubble can sit on beside its target, or `dock` when the target is off screen. */
 export type BubbleSide = 'right' | 'left' | 'below' | 'above' | 'dock'
 
-/** What the bubble's suggestions and placeholder are chosen by (spec 2.4). */
-export type PointKind =
-  | 'room'
-  | 'wall'
-  | 'window'
-  | 'door'
-  | 'item'
-  | 'roof'
-  | 'stair'
-  | 'several'
-  | 'area'
-  | 'other'
-
 /** One pointed element as the overlay holds it. */
 export type PointTarget = {
   /** The node id, authoritative. */
   id: string
   /** The node's type ('zone', 'wall', 'window', ...). */
   type: string
-  kind: PointKind
   /** "Kitchen", "Wall, north side of Kitchen", "Sofa". */
   name: string
   /** The chip's size line in the viewer's unit: "14.2 m²", "4.80 × 2.70 m", "1.20 × 1.40 m". */

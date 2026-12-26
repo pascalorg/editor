@@ -1,4 +1,12 @@
-import type { AnyNode, AnyNodeId, DuctFittingNode, PipeFittingNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  bestJoin,
+  type DuctFittingNode,
+  type JoinPlace,
+  type JoinSide,
+  type PipeFittingNode,
+} from '@pascal-app/core'
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { adapterShape } from '../duct-fitting/ports'
@@ -77,12 +85,18 @@ export function placeAccessPanel(
   levelId: AnyNodeId | null,
   in3D: boolean,
   gridStep: number,
+  aim: Pick<JoinPlace, 'pointer' | 'over'> = {},
 ): { position: [number, number, number]; rotation: [number, number, number] } | null {
-  let best: ReturnType<typeof placeAccessPanel> = null
-  let distance = 0.65
+  type Vec3 = [number, number, number]
+  const offers: {
+    a: JoinSide
+    b: { part: AnyNode; end: { position: Vec3 } }
+    seen: { gap: number; depth: number }
+    rotation: Vec3
+  }[] = []
   const cursor = new Vector3(...raw)
   for (const host of Object.values(nodes)) {
-    if (!isPortKind(host, 'duct-segment') || host.parentId !== levelId || !host.visible) continue
+    if (!isPortKind(host, 'duct-segment')) continue
     for (let i = 0; i < host.path.length - 1; i++) {
       const a = new Vector3(...host.path[i]!)
       const delta = new Vector3(...host.path[i + 1]!).sub(a)
@@ -114,16 +128,20 @@ export function placeAccessPanel(
       const d = in3D
         ? cursor.distanceTo(position)
         : Math.hypot(cursor.x - position.x, cursor.z - position.z)
-      if (d >= distance) continue
-      distance = d
       const vertical = new Vector3().crossVectors(normal, tangent).normalize()
       const euler = new Euler().setFromRotationMatrix(
         new Matrix4().makeBasis(tangent, vertical, normal),
       )
-      best = { position: position.toArray(), rotation: [euler.x, euler.y, euler.z] }
+      offers.push({
+        a: { part: { parentId: levelId }, end: { position: raw } },
+        b: { part: host, end: { position: position.toArray() } },
+        seen: { gap: d, depth: in3D ? 0 : -position.y },
+        rotation: [euler.x, euler.y, euler.z],
+      })
     }
   }
-  return best
+  const best = bestJoin(offers, { nodes, within: 0.65, ...aim })
+  return best && { position: best.b.end.position, rotation: best.rotation }
 }
 
 export function accessoryMateQuaternion(

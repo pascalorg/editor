@@ -1,9 +1,15 @@
-import { type AnyNodeId, runSceneHistoryDraftWrite, useScene } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  hasNativeTrait,
+  runSceneHistoryDraftWrite,
+  useScene,
+} from '@pascal-app/core'
 import { commitViewportInput, markPerfAction, timeSpan, useViewer } from '@pascal-app/viewer'
 import type { CarriedCopies } from '../../lib/carried-copies'
 import { GROUP_MOVE_DRAG_LABEL } from '../../lib/contextual-help'
 import { deleteByHand } from '../../lib/edit-consent'
 import { clientToPlan } from '../../lib/floorplan/plan-coords'
+import { endStandingEdits } from '../../lib/gesture-lifecycle'
 import { holdPress, turnKey, viewOf } from '../../lib/held-press'
 import { putAway } from '../../lib/in-hand'
 import { beginInput } from '../../lib/input-marks'
@@ -56,6 +62,7 @@ export function startGroupPickUp(
   const { levelId } = useViewer.getState().selection
   const ids = groupParticipantIds()
   if (!ids.length) return false
+  endStandingEdits()
   const { inverse } = levelFrame(levelId)
   const carriedTo = carryPlane(ids)
 
@@ -219,7 +226,7 @@ export async function pasteSelectionAndPickUp(targetLevelId?: AnyNodeId): Promis
   if (result.pastedIds.length === 1) {
     const rootId = result.pastedIds[0]!
     const root = useScene.getState().nodes[rootId]
-    if (root?.type === 'door' || root?.type === 'window') {
+    if (hasNativeTrait(root, 'wallCut')) {
       const metadata =
         root.metadata && typeof root.metadata === 'object' && !Array.isArray(root.metadata)
           ? (root.metadata as Record<string, unknown>)

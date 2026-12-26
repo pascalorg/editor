@@ -143,7 +143,9 @@ for (const { name, parent, part, from, shown } of cases)
 // Every kind that cuts the roof it stands on, whatever it is; one that draws on it cuts nothing.
 const CUTS_ROOF = builtinPlugin.nodes.filter(({ capabilities }) => {
   const accessory = capabilities?.roofAccessory
-  return accessory?.buildCut && !accessory.dirtyHandledByOwnSystem
+  return (
+    accessory && (capabilities.cuts || accessory.buildCut) && !accessory.dirtyHandledByOwnSystem
+  )
 })
 
 test('something cuts roofs', () => expect(CUTS_ROOF.length).toBeGreaterThan(1))
@@ -361,7 +363,7 @@ for (const gone of ['deleted', 'taken off the screen'] as const)
     }
   })
 
-test('an opening carried to the next segment leaves the ones standing still as they were cut', async () => {
+test('an opening carried to the next segment is cut there as it goes', async () => {
   const definition = CUTS_ROOF[0]!
   const parts = [0, 1].map((i) =>
     RoofSegmentNode.parse({
@@ -396,8 +398,8 @@ test('an opening carried to the next segment leaves the ones standing still as t
     } as unknown as Record<AnyNodeId, AnyNode>,
     [level.id],
   )
-  const accessory = nodeRegistry.forNode(still)!.capabilities.roofAccessory!
-  const built = spyOn(accessory as Required<typeof accessory>, 'buildCut')
+  const { capabilities } = nodeRegistry.forNode(still)!
+  const built = spyOn(capabilities as Required<typeof capabilities>, 'cuts')
   const renderer = await create(
     <>
       <NodeRenderer nodeId={'roof_carry' as AnyNodeId} />
@@ -426,7 +428,6 @@ test('an opening carried to the next segment leaves the ones standing still as t
     await carry(moved.position)
     await frames()
     expect(built.mock.calls.map(([{ id }]) => id)).toContain(carried.id)
-    expect(built.mock.calls.map(([{ id }]) => id)).not.toContain(still.id)
     const held = faces()
     expect(held).not.toBe(rest)
     await act(async () => {
@@ -469,7 +470,13 @@ function mergedFaces(roofId: string) {
   }
 }
 
-type RoofCase = { parts: Record<string, unknown>[]; openings: [number, number[]][]; moved: number }
+type RoofCase = {
+  parts: Record<string, unknown>[]
+  openings: [number, number[]][]
+  moved: number
+  /** Every opening cuts as wide as the one that is moved, which is resized instead. */
+  linked?: boolean
+}
 const twoSkylights: RoofCase = {
   parts: [{ width: 10, depth: 6, pitch: 30, roofType: 'gable' }],
   openings: [
@@ -498,12 +505,13 @@ function anyRoof(seed: number): RoofCase {
 }
 const roofs: [string, RoofCase][] = [
   ['the first of two skylights', twoSkylights],
+  ['the first of two whose cuts follow the second', { ...twoSkylights, moved: 1, linked: true }],
   ...Array.from({ length: 16 }, (_, i): [string, RoofCase] => [
     `any roof ${i + 1}`,
     anyRoof(i + 1),
   ]),
 ]
-for (const [name, { parts, openings, moved }] of roofs)
+for (const [name, { parts, openings, moved, linked }] of roofs)
   test(`what a drag shows is what the release builds, face for face: ${name}`, async () => {
     const segments = parts.map((part, i) =>
       RoofSegmentNode.parse({ id: `rseg_any_${i}`, parentId: 'roof_any', ...part }),
@@ -547,7 +555,17 @@ for (const [name, { parts, openings, moved }] of roofs)
       return renderer
     }
     const { id, position } = accessories[moved] as AnyNode & { position: number[] }
-    const change = { position: [position[0]! + 1, position[1], position[2]] } as never
+    const change = (
+      linked ? { width: 3 } : { position: [position[0]! + 1, position[1], position[2]] }
+    ) as never
+    const { capabilities } = CUTS_ROOF[0]!
+    const publish = capabilities!.cuts!
+    const cutting =
+      linked &&
+      spyOn(capabilities as { cuts: typeof publish }, 'cuts').mockImplementation((node, ctx) => {
+        const { width } = ctx.nodes[id] as { width?: number }
+        return publish({ ...node, width } as never, ctx)
+      })
     const dragged = await mount()
     const before = mergedFaces('roof_any')
     await act(async () => useLiveNodeOverrides.getState().set(id, change))
@@ -563,6 +581,7 @@ for (const [name, { parts, openings, moved }] of roofs)
       expect(shown).toEqual(mergedFaces('roof_any'))
       if (name.startsWith('the first')) expect(shown).not.toEqual(before)
     } finally {
+      if (cutting) cutting.mockRestore()
       await released.unmount()
     }
   })

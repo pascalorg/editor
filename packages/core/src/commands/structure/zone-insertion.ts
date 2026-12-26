@@ -46,7 +46,7 @@ export function insertDroppedBoundaries(
       const [lo, hi] = ranges[i]!
       return isNativeWall(source)
         ? wallSlice(source, piece.start, piece.end, id, [lo, hi])
-        : { ...source, id: id as typeof source.id, start: piece.start, end: piece.end }
+        : Object.assign({ ...source }, { id, start: piece.start, end: piece.end })
     })
     const children = isNativeWall(source) ? wallAttachments(nodes, source) : []
     for (const child of children) {

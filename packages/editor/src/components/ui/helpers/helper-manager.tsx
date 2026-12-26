@@ -3,16 +3,7 @@
 import {PlacementFamilyHelper} from './placement-family-helper'
 import { useDrawingFamilyReady } from '../../tools/families/drawing-family-tool'
 
-import { keyLabel,
-  type AnyNode,
-  type AnyNodeId,
-  floorPlacedCollides,
-  nodeRegistry,
-  type TerrainVerb,
-  useHasPointAskSaveHandler,
-  usePascalI18n,
-  useScene,
-} from '@pascal-app/core'
+import { keyLabel, type AnyNode, type AnyNodeId, floorPlacedCollides, nodeRegistry, type TerrainVerb, useHasPointAskSaveHandler, usePascalI18n, useScene, hasNativeTrait, nodeAt } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -104,13 +95,11 @@ export function reshapingHints({
   const action =
     reshape === 'curve'
       ? 'Curve'
-      : reshape === 'control-point'
-        ? 'Move control point'
-        : reshape === 'tangent'
-          ? 'Move tangent'
       : reshape === 'endpoint'
         ? 'Move endpoint'
-        : 'Move corner'
+        : reshape === 'hole' || reshape === 'boundary'
+          ? 'Move corner'
+          : 'Move point'
   return [
     { keys: ['Drag'], label: action },
     { keys: ['Esc'], label: /* i18n */ { id: 'editor.helpers.helperManager.cancel', message: 'Cancel' } },
@@ -288,8 +277,8 @@ export function mezzanineGesture(
   nodes: Readonly<Record<string, AnyNode>>,
 ): MezzanineGesture | null {
   if (!drag) return null
-  const zone = nodes[drag.nodeId]
-  if (zone?.type !== 'zone' || zone.floor?.support !== 'open') return null
+  const zone = nodeAt(nodes, drag.nodeId, 'zone')
+  if (!zone || zone.floor?.support !== 'open') return null
   if (drag.label === ROOM_ELEVATION_DRAG_LABEL) return 'raise'
   if (drag.label === MEZZANINE_EDGE_DRAG_LABEL) return 'resize'
   if (drag.label === ROOM_MOVE_DRAG_LABEL) return 'move'
@@ -594,7 +583,7 @@ export function HelperManager({
         : single?.type === 'duct-fitting' || single?.type === 'pipe-fitting'
           ? 'fitting'
           : null
-    const hasOpeningRadiusSelection = single?.type === 'door' || single?.type === 'window'
+    const hasOpeningRadiusSelection = hasNativeTrait(single, 'wallCut')
     return resolveSelectModeHelpHints({
       selectedCount: selectedNodes.length,
       hasMovableSelection: selectedNodes.some((node) => canDirectMoveNode(node)),

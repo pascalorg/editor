@@ -1,6 +1,6 @@
 'use client'
 
-import { type AnyNodeId, TUNING, usePascalI18n } from '@pascal-app/core'
+import { usePascalI18n } from '@pascal-app/core'
 import {
   EDITOR_LAYER,
   isAngleSnapActive,
@@ -10,9 +10,7 @@ import {
 } from '@pascal-app/editor'
 import {
   type ConnectionProfile,
-  collectScenePorts,
   connectionCompatibility,
-  findNearestPort3D,
   type PortScreenPoint,
   type ScenePort,
 } from '@pascal-app/editor/distribution'
@@ -28,15 +26,13 @@ const CURSOR_OFFSET_STYLE = {
 export function ConnectionFeedback({
   point,
   profile,
-  levelId,
-  target,
+  target: port,
   screen,
   detail,
   error,
 }: {
   point: [number, number, number] | null
   profile: ConnectionProfile
-  levelId: AnyNodeId
   detail?: string
   error?: string | null
   screen?: PortScreenPoint | null
@@ -49,10 +45,6 @@ export function ConnectionFeedback({
     (!error && !detail && !(isGridSnapActive() || isMagneticSnapActive() || isAngleSnapActive()))
   )
     return null
-  const port =
-    target === undefined
-      ? findNearestPort3D(point, collectScenePorts({ levelId }), TUNING.run.connectionMove)
-      : target
   if (!port && !detail && !error) return null
   const feedback = port
     ? connectionCompatibility(profile, port)

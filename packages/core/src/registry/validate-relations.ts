@@ -10,12 +10,15 @@ import { parseNode } from '../schema/compiled-node-parsers'
 import { constructionBranch } from '../schema/construction'
 import {
   ELEMENT_BASE_KINDS,
+  ELEMENT_RECIPES,
+  elementBaseKind,
   hasNativeTrait,
   isNativeConstruction,
 } from '../schema/element-base-kinds'
 import {
   bimClassOf,
   ELEMENT_RELATION_KINDS,
+  elementRole,
   isElementIn,
   isElementNode,
   isElementType,
@@ -27,6 +30,7 @@ import { isPortNode } from '../services/ports'
 import type { SceneNodePatch } from '../store/use-scene'
 import { validateCirculation } from '../systems/circulation'
 import { structuralKinds } from '../systems/structural-relations'
+import { readElementType } from './element-host'
 import { nodeRegistry } from './registry'
 import { validateRoofRelations } from './roofs'
 
@@ -92,7 +96,7 @@ export function validateElementRelations(
   patch?: SceneNodePatch,
 ): void {
   const kinds = profile?.kinds ?? ELEMENT_BASE_KINDS
-  if (!isElementIn(node, kinds) && !isElementType(node)) return
+  if (!elementRole(node, kinds)) return
   // Agent previews can contain unupgraded native fragments. Validate new
   // relations, while leaving an unchanged, pre-ingress projection alone.
   if (
@@ -179,6 +183,26 @@ export function validateParsedElementRelations(
   const kinds = profile?.kinds ?? ELEMENT_BASE_KINDS
   if (!isElementIn(node, kinds) && !isElementType(node)) return
   assertElementWriteShape(node, kinds)
+  if (!stored && (node.layerSet || ('typeId' in node && node.typeId))) {
+    const parent =
+      'typeId' in node && node.typeId ? readElementType({ get }, node.typeId) : undefined
+    const shape = node.shapeSource ?? parent?.shapeSource
+    if (
+      (node.layerSet === undefined ? parent?.layerSet : node.layerSet) &&
+      shape?.kind !== 'script'
+    ) {
+      const layered =
+        shape?.kind === 'native'
+          ? elementBaseKind(
+              'bimClass' in node && node.bimClass ? node.bimClass : node.type,
+              kinds,
+            )?.traits.includes('layered')
+          : shape?.kind === 'recipe' &&
+            shape.version === 1 &&
+            ELEMENT_RECIPES[shape.recipeId]?.layers
+      if (!layered) throw new Error('This construction does not accept layers')
+    }
+  }
   if (isElementIn(node, kinds) && node.placements) validatePlacementTable(node.placements)
   const requireType = (id: AnyNodeId, expected: string, occurrence?: AnyNode) => {
     const type = get(id)
@@ -297,9 +321,10 @@ export function validateParsedElementRelations(
 }
 
 export function assertElementWriteShape(node: AnyNode, kinds = ELEMENT_BASE_KINDS): void {
-  if (!isElementIn(node, kinds) && !isElementType(node)) return
+  const role = elementRole(node, kinds)
+  if (!role) return
   if ('scale' in node) throw new Error('Element transforms do not support scale')
-  if (isElementType(node) && 'children' in node)
+  if (role === 'definition' && 'children' in node)
     throw new Error('Element types cannot contain spatial children')
 }
 

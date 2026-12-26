@@ -4,8 +4,13 @@ import { Euler, Quaternion, Vector3 } from 'three'
 
 type Pose = { position: [number, number, number]; rotation: [number, number, number] }
 
-export function surfaceAttachmentId(node: Pick<AnyNode, 'id' | 'parentId'>): string | null {
-  const parent = node.parentId ? useScene.getState().nodes[node.parentId as AnyNodeId] : undefined
+type Nodes = Readonly<Record<string, AnyNode>>
+
+export function surfaceAttachmentId(
+  node: Pick<AnyNode, 'id' | 'parentId'>,
+  nodes: Nodes = useScene.getState().nodes,
+): string | null {
+  const parent = nodes[node.parentId ?? '']
   return isProceduralItem(parent) ? (parent.attachments[node.id] ?? null) : null
 }
 
@@ -13,11 +18,11 @@ export function surfaceAttachmentUpdates(
   id: AnyNodeId,
   parentId: string | null | undefined,
   surfaceId: string | null,
+  nodes: Nodes = useScene.getState().nodes,
 ) {
-  const nodes = useScene.getState().nodes
   const updates: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
   for (const hostId of new Set([nodes[id]?.parentId, parentId])) {
-    const host = hostId ? nodes[hostId as AnyNodeId] : undefined
+    const host = nodes[hostId ?? '']
     if (!isProceduralItem(host)) continue
     const nextId = host.id === parentId ? surfaceId : null
     if ((host.attachments[id] ?? null) === nextId) continue
@@ -50,8 +55,9 @@ export function surfaceFramePose(
   surfaceId: string | null,
   pose: Pose,
   toStorage: boolean,
+  nodes: Nodes = useScene.getState().nodes,
 ): Pose {
-  const host = parentId ? useScene.getState().nodes[parentId as AnyNodeId] : undefined
+  const host = nodes[parentId ?? '']
   if (!isProceduralItem(host) || surfaceId === null)
     return { position: pose.position, rotation: pose.rotation }
   const surface = evaluateRecipe(host.recipe, host.parameters).surfaces.find(

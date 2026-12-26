@@ -1,10 +1,11 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  ancestorAt,
   type BuildingNode,
   emitter,
-  isNativeRoof,
   isRegistrySelectable,
+  nodeAt,
   nodeRegistry,
   resolveSelectionProxyId,
   useScene,
@@ -15,25 +16,23 @@ import useEditor from '../store/use-editor'
 import { deleteByHand } from './edit-consent'
 import { emitDeleteSFX } from './sfx-bus'
 
+/** What belongs to the building rather than to one of its storeys (an elevator). */
+export function isBuildingWide(node: AnyNode): boolean {
+  return nodeRegistry.forNode(node)?.floorplanScope === 'building'
+}
+
 export function isSelectableSiteNode(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): boolean {
-  return isRegistrySelectable(node) && !!node.parentId && nodes[node.parentId]?.type === 'site'
+  return isRegistrySelectable(node) && !!nodeAt(nodes, node.parentId, 'site')
 }
 
 export function resolveCanvasBuildingId(
   node: AnyNode,
   nodes: Record<string, AnyNode>,
 ): BuildingNode['id'] | null {
-  const visited = new Set<string>()
-  let current: AnyNode | undefined = node
-  while (current && !visited.has(current.id)) {
-    if (current.type === 'building') return current.id
-    visited.add(current.id)
-    current = current.parentId ? nodes[current.parentId] : undefined
-  }
-  return null
+  return ancestorAt(nodes, node, 'building')?.id ?? null
 }
 
 export function enterBuildingFromCanvas(node: AnyNode): boolean {
@@ -154,10 +153,5 @@ export function shouldPreserveSelectedRoofHostTarget({
   selectedIds: readonly string[]
   armedRoofId: string | null
 }): boolean {
-  return (
-    isNativeRoof(node) &&
-    armedRoofId === node.id &&
-    selectedIds.length === 1 &&
-    selectedIds[0] === node.id
-  )
+  return armedRoofId === node.id && selectedIds.length === 1 && selectedIds[0] === node.id
 }

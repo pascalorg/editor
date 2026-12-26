@@ -73,6 +73,8 @@ type HandleDragSession = {
   plan?: () => ShownPlan | null
   outline?: DraggedOutline
   commit?: (patch: Partial<AnyNode>) => void
+  /** Whether someone else changed what is in hand since the press: the drag ends, and writes nothing. */
+  changed?: () => boolean
   markDirty?: boolean
   onBegin?: () => void
   onCancel?: () => void
@@ -247,6 +249,7 @@ export function startHandleDrag(
       related: session.related,
       plan: session.plan,
       outline: session.outline,
+      changed: session.changed,
       onCancel: session.onCancel,
     },
     {

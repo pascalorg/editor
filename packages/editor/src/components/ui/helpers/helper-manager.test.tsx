@@ -220,6 +220,11 @@ describe('Cut opening HUD', () => {
     ])
     expect(rows({ reshape: 'hole', holeIndex: 0 })[0]).toEqual(['Drag', 'Move corner'])
   })
+
+  test('a reshape a plugin names moves a point, not a corner', () => {
+    const [drag] = reshapingHints({ reshape: 'control-point' })
+    expect(drag).toEqual({ keys: ['Drag'], label: 'Move point' })
+  })
 })
 
 // The roof tool holds its draft in a placing scope, so the HUD read "Move roof · Left click: Place"

@@ -5,6 +5,7 @@ import {
   type FloorplanPoint,
   type GeometryContext,
   hostedCutterHoles,
+  roomCeilingSuppressed,
 } from '@pascal-app/core'
 
 /**
@@ -17,6 +18,8 @@ export function buildCeilingFloorplan(
   node: CeilingNode,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
+  const nodes = cutterContextNodes(node, ctx)
+  if (roomCeilingSuppressed(node, ctx.sceneNodes ?? nodes)) return null
   const polygon = node.polygon
   if (!polygon || polygon.length < 3) return null
 
@@ -36,7 +39,7 @@ export function buildCeilingFloorplan(
 
   const segments: string[] = [ring(outer)]
   const holes = node.holes ?? []
-  for (const hole of [...holes, ...hostedCutterHoles(node, cutterContextNodes(node, ctx))]) {
+  for (const hole of [...holes, ...hostedCutterHoles(node, nodes)]) {
     if (hole.length < 3) continue
     segments.push(ring(hole.map(([x, z]) => [x, z] as FloorplanPoint)))
   }

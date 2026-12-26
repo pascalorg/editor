@@ -1,5 +1,6 @@
 import { area, difference, intersection, union } from '../lib/polygon-boolean'
-import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
+import { roomById } from '../runtime/node-queries'
+import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
 import type { CirculationGraph, CirculationNonSpace } from './circulation-graph'
 import { doorSidePoints, keyOf, type Pt, spaceAt, spaceRegion } from './circulation-spaces'
 import type { SceneNodes } from './types'
@@ -47,7 +48,7 @@ function openedOnto(scene: SceneNodes, graph: CirculationGraph) {
   )
   const keys = new Set<string>()
   for (const node of Object.values(scene)) {
-    if (!isNativeDoor(node) && !isNativeWindow(node)) continue
+    if (!hasNativeTrait(node, 'wallCut')) continue
     const wall = scene[node.wallId ?? node.parentId ?? '']
     const floor = isNativeWall(wall) ? floors.get(wall.parentId ?? '') : undefined
     if (!isNativeWall(wall) || !floor) continue
@@ -78,9 +79,9 @@ export function circulationNonSpaces(scene: SceneNodes, graph: CirculationGraph)
       result.set(node.id, 'void')
       continue
     }
-    const source = node.sourceId ? scene[node.sourceId] : undefined
+    const source = roomById(scene, node.sourceId)
     // A floorless room is a named unmeasured limit (hasFloor false), not open sky.
-    if (source?.type === 'zone' && source.hasFloor !== false && source.hasCeiling === false) {
+    if (source && source.hasFloor !== false && source.hasCeiling === false) {
       const walking = difference(
         union(floor.slabs.map((slab) => ({ outer: slab.polygon, holes: slab.holes }))),
         cuts,

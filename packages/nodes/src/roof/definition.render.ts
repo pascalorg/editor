@@ -1,5 +1,6 @@
 import {
   type AnyNodeId,
+  coreDefinitions,
   RoofNode as RoofNodeSchema,
   type RoofNode as RoofNodeType,
   type RoofSegmentNode,
@@ -8,6 +9,7 @@ import {
 } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { ROOF_ASK } from '../shared/ask-words'
 import { buildRoofFloorplan } from './floorplan'
 import { RoofNode } from './schema'
 
@@ -28,6 +30,7 @@ export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kin
     return rest
   },
   capabilities: {
+    ...coreDefinitions['roof'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     batchable: { scope: 'level' },
     exterior: true,
@@ -113,6 +116,7 @@ export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kin
     label: 'Roof',
     description: 'A pitched / hip / gable roof composed of one or more segments.',
     icon: { kind: 'url', src: '/icons/roof.webp' },
+    ask: ROOF_ASK,
     paletteSection: 'structure',
     paletteOrder: 100,
   },

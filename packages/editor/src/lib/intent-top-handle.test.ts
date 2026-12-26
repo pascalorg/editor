@@ -99,6 +99,8 @@ test('an upper-storey wall preview leaves a level snap with its height readout b
     patch = withIntentTopPreviewPatch({
       patch: handle.apply(wall, step.height, api),
       snap: step.snap,
+      initialNode: wall,
+      nodes: api.nodes(),
     })
     useLiveNodeOverrides.getState().set(wall.id, patch as Record<string, unknown>)
     const live = getEffectiveNode(wall)
@@ -115,4 +117,26 @@ test('an upper-storey wall preview leaves a level snap with its height readout b
   expect(
     getWallEffectiveHeightForNodes(committed, api.nodes() as Record<string, AnyNode>, 0),
   ).toBeCloseTo(2.5, 6)
+})
+
+test('leaving the datum without a height patch keeps the declared free top', async () => {
+  const { ZoneNode } = await import('@pascal-app/core')
+  const level = LevelNode.parse({ id: 'level_1', height: 3 })
+  const room = ZoneNode.parse({
+    id: 'zone_1',
+    parentId: level.id,
+    name: 'Study',
+    spaceRole: 'room',
+    polygon: [
+      [0, 0],
+      [3, 0],
+      [3, 3],
+      [0, 3],
+    ],
+    top: { target: level.id, feature: 'top', offset: 0.2 },
+  })
+  const nodes = { [room.id]: room, [level.id]: level }
+  expect(
+    withIntentTopPreviewPatch({ initialNode: room, patch: {}, snap: null, nodes }),
+  ).toMatchObject({ top: { value: 3.2 } })
 })

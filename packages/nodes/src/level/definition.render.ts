@@ -1,7 +1,14 @@
-import { DEFAULT_LEVEL_HEIGHT, LevelNode as LevelNodeSchema } from '@pascal-app/core'
+import {
+  coreDefinitions,
+  DEFAULT_LEVEL_HEIGHT,
+  LevelNode as LevelNodeSchema,
+  type MultiPolygon,
+  openToRoomsBelow,
+} from '@pascal-app/core'
 import { stackedLevelFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { openToBelow } from '../floor-opening/floorplan'
 import { LevelNode } from './schema'
 
 export const levelRenderDefinition: NodeRenderDefinition<typeof LevelNode> & { kind: 'level' } = {
@@ -21,6 +28,7 @@ export const levelRenderDefinition: NodeRenderDefinition<typeof LevelNode> & { k
     return rest
   },
   capabilities: {
+    ...coreDefinitions['level'],
     exterior: false,
     // Level is a container — selection happens via the sidebar tree
     // and the floating level switcher, never via 3D click. Declaring
@@ -30,7 +38,7 @@ export const levelRenderDefinition: NodeRenderDefinition<typeof LevelNode> & { k
     // level group — selecting the level instead of the actual node
     // hit. Legacy `allTypes` deliberately omitted containers; we
     // mirror that.
-    duplicable: false,
+
     deletable: true,
     // Container kind — saving a level as a standalone preset has no
     // meaning (its contents make sense only inside a building).
@@ -38,6 +46,21 @@ export const levelRenderDefinition: NodeRenderDefinition<typeof LevelNode> & { k
   },
   // No dirty consumer rebuilds this kind — see NodeDefinition.dirtyTracking.
   dirtyTracking: false,
+  // The floor its lower rooms open is no node of the storey: the storey draws it.
+  computeFloorplanLevelData: ({ levelId, nodes }) =>
+    levelId ? openToRoomsBelow(nodes, levelId) : [],
+  floorplan: (_level, ctx) => {
+    const open = ctx.levelData as MultiPolygon | undefined
+    return open?.length
+      ? {
+          kind: 'group',
+          children: open.map(({ outer, holes }) => ({
+            ...openToBelow([outer, ...holes]),
+            pointerEvents: 'none',
+          })),
+        }
+      : null
+  },
   renderer: {
     kind: 'parametric',
     module: () => import('./renderer'),

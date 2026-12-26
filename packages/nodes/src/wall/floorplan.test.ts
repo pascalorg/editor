@@ -383,8 +383,7 @@ describe('buildWallFloorplan assembly layers', () => {
               node: draft,
               moving,
               definition: {
-                family: 'hosted-opening',
-                options: { hosts: ['wall'], vertical: 'free' },
+                goesOn: [{ facing: 'side', takes: schema === DoorNode ? 'passage' : 'light' }],
               },
             })
             const gesture = controller.start()

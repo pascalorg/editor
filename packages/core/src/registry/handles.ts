@@ -30,19 +30,18 @@ export type EditorApi = {
    */
   engageMoveDrag: (node: AnyNode) => void
   /**
-   * Engage endpoint drag for kinds that own start / end anchors (walls,
-   * fences). No-ops for kinds without endpoints.
+   * Starts the kind's own 'endpoint' reshape (`def.affordanceTools.endpoint`). No-op without one.
+   * @deprecated Give the kind a point handle: the drag then needs no tool.
    */
   engageEndpointMove: (node: AnyNode, endpoint: 'start' | 'end') => void
   /**
-   * Engage drag of a spline control point (`path[index]`). Used by spline
-   * fences to reshape their centerline. No-ops for kinds without a path.
+   * Starts the kind's own 'control-point' reshape. No-op without its tool.
+   * @deprecated Give the kind a point handle: the drag then needs no tool.
    */
   engageControlPointMove: (node: AnyNode, index: number) => void
   /**
-   * Engage drag of a spline tangent handle (`path[index]`, which end). Used by
-   * spline fences to bend the curve through one control point. No-ops for kinds
-   * without tangents.
+   * Starts the kind's own 'tangent' reshape. No-op without its tool.
+   * @deprecated Give the kind a point handle: the drag then needs no tool.
    */
   engageTangentMove: (node: AnyNode, index: number, side: 'in' | 'out') => void
 }
@@ -65,6 +64,8 @@ export type HandleDragModifiers = {
    * its height there from it. None on the plan.
    */
   readonly ray?: { readonly origin: readonly number[]; readonly direction: readonly number[] }
+  /** The drag is on the plan: nobody sees a height there, so nothing may change one. */
+  readonly inPlan?: boolean
 }
 
 export type HandlePreviewSession<N> = {
@@ -139,6 +140,23 @@ export type ExtentHandle<N> = {
   ) => ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
   /** Optional live-scene visibility gate for context-dependent arrows. */
   visible?: (node: N, sceneApi: SceneApi) => boolean
+  /**
+   * The whole edit at this value, for an extent whose drag changes more than its own node.
+   * Both views show this edit, and a release writes this one and no other.
+   */
+  plan?: (
+    initialNode: N,
+    patch: Partial<N>,
+    sceneApi: SceneApi,
+    modifiers?: HandleDragModifiers,
+  ) => HandleEditPlan | null
+  /** Measures shown beside the drag, each at a point of the node's parent frame. */
+  readout?: (
+    initialNode: N,
+    patch: Partial<N>,
+    sceneApi: SceneApi,
+    modifiers?: HandleDragModifiers,
+  ) => readonly HandleReadout[]
   /**
    * Optional committed-write hook. The generic handle renderer previews the
    * selected node with the `apply` patch during drag; on release it normally
@@ -285,8 +303,13 @@ export type AngleHandle<N = any> = {
   apply: (initialNode: N, delta: number, sceneApi: SceneApi) => Partial<N>
   /** The committed write, when a turn changes more than the node; as an extent's `commit`. */
   commit?: (node: N, patch: Partial<N>, sceneApi: SceneApi, modifiers?: HandleDragModifiers) => void
+  /** The whole edit at this turn, when it changes more than its own node; as an extent's `plan`. */
+  plan?: ExtentHandle<N>['plan']
   visible?: (node: N, sceneApi: SceneApi) => boolean
-  placement: HandlePlacement<N>
+  placement: HandlePlacement<N> & {
+    /** Full XYZ Euler (radians) for an arbitrary-axis rotation handle. */
+    rotation?: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
+  }
   portal?: HandlePortal
   portalTarget?: HandlePortalTarget<N>
   /** Optional visual guide shown while the arrow is hovered or dragging. */
@@ -309,6 +332,14 @@ export type AngleHandle<N = any> = {
    *     component (rotation[2]). The gizmo icon stands up into that plane.
    */
   rotationPlane?: 'horizontal' | 'node-normal'
+  /**
+   * Node-local spin axis (unit vector) when the rotation plane is neither
+   * world-up nor local +Z (e.g. rolling a duct around its run direction or
+   * turning a fitting around X/Y/Z). Takes precedence over `rotationPlane`.
+   */
+  rotationAxis?: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
+  /** Gate this angle handle behind a click-to-latch cube (`ActionHandle.group`). */
+  latchGroup?: string
   /**
    * Pivot point for the angular drag, in the rideObject's local space.
    * The renderer measures cursor angle (atan2 on the drag plane) around

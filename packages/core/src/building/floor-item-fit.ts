@@ -1,14 +1,14 @@
+import type { SceneNodes } from '../agent-operations/types'
+import { queryNodes, queryWalls } from '../runtime/node-queries'
+import type { ZoneNode } from '../schema'
 import {
   collectDoorKeepouts,
   type DoorKeepout,
   itemBlocksDoorKeepout,
   itemPlanAabb,
-} from '../agent-operations/door-clearance'
-import { findValidPlacement } from '../agent-operations/layout-clearance'
-import { pointInPolygon, polygonBounds, type Vec2 } from '../agent-operations/plan-geometry'
-import type { SceneNodes } from '../agent-operations/types'
-import { queryNodes, queryWalls } from '../runtime/node-queries'
-import type { ZoneNode } from '../schema'
+} from '../services/door-clearance'
+import { findValidPlacement } from '../services/layout-clearance'
+import { pointInPolygon, polygonBounds, type Vec2 } from '../services/plan-geometry'
 
 export type FloorItemRoom = { id: string; name: string; width: number; depth: number }
 

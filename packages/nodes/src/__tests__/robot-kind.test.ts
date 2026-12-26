@@ -127,7 +127,7 @@ describe('the robot kind in the registry', () => {
   test('the full entry adds placement and posing by hand: a family and an inspector', () => {
     const definition = definitionIn(builtinPlugin)
     expect(definition, 'robot is a definition of @pascal-app/nodes').toBeDefined()
-    expect(definition!.placement?.family).toBe('place-on-surface')
+    expect(definition!.placement).toHaveProperty('goesOn')
     expect(definition!.tool).toBeUndefined()
     expect(definition!.parametrics).toBeDefined()
     expect(nodeRegistry.get('robot')?.kind).toBe('robot')

@@ -16,6 +16,7 @@ import {
   LevelNode,
   nodeRegistry,
   PlantingNode,
+  placementNeeds,
   quantize,
   RoofNode,
   RoofSegmentNode,
@@ -69,7 +70,6 @@ import FenceTool from '../fence/tool'
 import { builtinPlugin } from '../index'
 import { useLawnAuthoring } from '../lawn/brush'
 import FloorplanLawnTool from '../lawn/floorplan-tool'
-import PipeFittingMoveTool from '../pipe-fitting/move-tool'
 import { buildTerrainMesh } from '../site/terrain-geometry'
 import TreeGroundSystem from '../tree/system'
 import { installMountedScene, mount, mountCompiled, SceneSystems, settle } from './harness'
@@ -131,10 +131,7 @@ async function canvasTool(
   })
   const definition = nodeRegistry.get(kind)
   const moveParent =
-    definition?.placement?.family === 'place-on-surface' &&
-    definition.placement.options.parent === 'site'
-      ? site.id
-      : level.id
+    definition?.floorplanScope === 'site' && !definition.placement?.family ? site.id : level.id
   const moved =
     moving && definition
       ? (definition.schema.parse({
@@ -206,8 +203,6 @@ async function canvasTool(
           >
             {kind === 'fence' ? <FenceTool /> : <DrawingFamilyTool />}
           </RegistryToolProvider>
-        ) : kind === 'pipe-fitting' && moved ? (
-          <PipeFittingMoveTool node={moved} />
         ) : drawing ? (
           <DrawingFamilyTool />
         ) : (
@@ -232,6 +227,8 @@ async function canvasTool(
       ...extra,
     })
     await act(async () => {
+      // On a page the window hears of it first; what is dragged is held by a press already.
+      if (type === 'pointerdown' && !moving) window.dispatchEvent(new Event(type))
       canvas.dispatchEvent(event)
     })
     await frame()
@@ -477,11 +474,8 @@ for (const kind of [
       const ghostY = c.ghost()!.position.y
       const levelChild = usePlacementPreview.getState().node!.parentId === c.level.id
       expect(ghostY).toBeCloseTo(
-        onSite
-          ? 0
-          : levelChild
-            ? y
-            : getLevelPresentationY(c.level.id, useScene.getState().nodes, 'stacked'),
+        // What stands in the building itself stands on its base, whatever storey is shown.
+        !onSite && levelChild ? y : 0,
         5,
       )
       await c.click([5, landingY, 1])
@@ -496,13 +490,7 @@ for (const kind of [
       )
       const object = sceneRegistry.nodes.get(node.id)!
       expect(object.getWorldPosition(new Vector3()).y).toBeCloseTo(ghostY, 5)
-      if ('position' in node)
-        expect(node.position[1]).toBeCloseTo(
-          onSite || levelChild
-            ? 0
-            : getLevelPresentationY(c.level.id, useScene.getState().nodes, 'stacked'),
-          5,
-        )
+      if ('position' in node) expect(node.position[1]).toBeCloseTo(0, 5)
       await committed.unmount()
     })
 
@@ -615,13 +603,11 @@ test('native lawn plan: a press-and-drag brush stroke commits once, and a second
 })
 
 for (const kind of builtinPlugin.nodes
-  .filter((d) =>
-    d.placement?.family === 'place-on-surface'
-      ? d.placement.options.surfaces.length === 1 && d.placement.options.surfaces[0] === 'roof'
-      : d.placement?.family === 'hosted-opening' &&
-        d.placement.options.hosts.length === 1 &&
-        d.placement.options.hosts[0] === 'roof',
-  )
+  .filter((d) => {
+    if (!d.placement || d.placement.family) return false
+    const needs = placementNeeds(d.placement, d.defaults() as AnyNode)
+    return needs.length > 0 && needs.every(({ facing }) => facing === 'slope')
+  })
   .map((d) => d.kind))
   for (const mode of ['stacked', 'exploded'] as const)
     test(`native ${kind}: ${mode} roof preview matches committed renderer`, async () => {

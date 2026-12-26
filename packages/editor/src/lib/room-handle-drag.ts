@@ -3,7 +3,6 @@ import {
   type AnyNodeId,
   applyToScratch,
   createSceneApi,
-  DEFAULT_LEVEL_HEIGHT,
   diffStructure,
   floorPlateGestureMinimum,
   generateId,
@@ -16,6 +15,8 @@ import {
   groundFloorConstruction,
   type HandleEditPlan,
   isNativeWall,
+  mezzanineMaxElevation,
+  nodeAt,
   noWallEdit,
   type Point,
   planWallDivision,
@@ -56,6 +57,7 @@ import { footprintHeightPatch, footprintHeightValue } from './floor-footprints'
 import { clientToPlan } from './floorplan/plan-coords'
 import { holdPress, isSceneTaken } from './held-press'
 import { MEZZANINE_FAILED_MESSAGE, mezzanineConflictMessage } from './mezzanine-messages'
+import { nodeWith } from './node-with'
 import type { PressEvent } from './press'
 import {
   mezzanineEdgeDimensions,
@@ -217,7 +219,7 @@ export function wallPushHandles(wall: WallNode, nodes: Nodes): WallPushHandle[] 
 
 type BoundarySpanRef = {
   boundaryId: string
-  kind: string
+  mode: 'body' | 'line'
   face: 'a' | 'b'
   t0: number
   t1: number
@@ -237,7 +239,7 @@ export function roomPushHandles(
 ): WallPushHandle[] {
   const walls = spans.flatMap((span) => {
     const wall = nodes[span.boundaryId]
-    if (span.kind !== 'wall' || !isNativeWall(wall)) return []
+    if (span.mode !== 'body' || !isNativeWall(wall)) return []
     const handle = wallPushHandle(
       nodes,
       wall,
@@ -287,7 +289,7 @@ type SeparatorEdge = {
 function separatorEdges(nodes: Nodes, spans: ReadonlyArray<BoundarySpanRef>): SeparatorEdge[] {
   const pieces = spans.flatMap((span): SeparatorEdge[] => {
     const separator = nodes[span.boundaryId]
-    if (span.kind !== 'separator' || separator?.type !== 'separator') return []
+    if (span.mode !== 'line' || separator?.type !== 'separator') return []
     const dx = separator.end[0] - separator.start[0]
     const dz = separator.end[1] - separator.start[1]
     const length = Math.hypot(dx, dz)
@@ -592,18 +594,19 @@ export function commitRoomPush(
 /** Commits a floor elevation as one undo step. */
 /**
  * The floor heights a mezzanine may take (core refuses the rest): above its own
- * plate thickness and at least 0.3 m under the storey top. Null for other rooms.
+ * plate thickness and under what is over the room it is in. Null for other rooms.
  */
 export function mezzanineElevationBounds(
   nodes: Nodes,
   zoneId: string,
 ): { min: number; max: number } | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || zone.floor?.support !== 'open') return null
-  const level = zone.parentId ? nodes[zone.parentId] : undefined
-  const height = level?.type === 'level' ? (level.height ?? DEFAULT_LEVEL_HEIGHT) : 0
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (zone?.floor?.support !== 'open') return null
   const thickness = zone.floor.thickness ?? 0.2
-  return { min: Math.round((thickness + 0.01) * 100) / 100, max: height - 0.3 }
+  return {
+    min: Math.round((thickness + 0.01) * 100) / 100,
+    max: mezzanineMaxElevation(nodes, zone),
+  }
 }
 
 /**
@@ -617,8 +620,8 @@ export function ownFloorElevationBounds(
 ): { min: number; max: number } | null {
   const own = roomOwnPlate(nodes, zoneId)
   if (!own) return null
-  const level = own.parentId ? nodes[own.parentId] : undefined
-  const max = level?.type === 'level' ? getStoredLevelHeight(level) - 0.5 : 3
+  const level = nodeAt(nodes, own.parentId, 'level')
+  const max = level ? getStoredLevelHeight(level) - 0.5 : 3
   // On the ground the handle moves the foundation (0 up to the panel's limit)
   // under the slab; upstairs it moves the top from its resting minimum.
   const upper = upperFloorHeightControl(nodes, own)
@@ -646,8 +649,8 @@ export type MezzanineEdgeHandle = {
 const MEZZANINE_ARROW_OFFSET = 0.3
 
 export function mezzanineEdgeHandles(nodes: Nodes, zoneId: string): MezzanineEdgeHandle[] {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || zone.floor?.support !== 'open') return []
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (zone?.floor?.support !== 'open') return []
   const polygon = zone.polygon
   // Core's outward normal for an edge: the polygon's winding decides the side.
   let signed = 0
@@ -711,8 +714,8 @@ export function runMezzanineEdgeDrag({
   from: number
   along: (clientX: number, clientY: number) => number | null
 }) {
-  const zone = useScene.getState().nodes[zoneId as AnyNodeId]
-  if (zone?.type !== 'zone') return null
+  const zone = nodeAt(useScene.getState().nodes, zoneId, 'zone')
+  if (!zone) return null
   const rest = zone.polygon.map(([x, z]) => [x, z] as Point)
   let distance = 0
   let valid = true
@@ -1181,7 +1184,7 @@ export function endWallGroupDimensions(): void {
 function livePreviewNode(id: string): AnyNode | undefined {
   const node = useScene.getState().nodes[id as AnyNodeId]
   const override = useLiveNodeOverrides.getState().overrides.get(id)
-  return node && override ? ({ ...node, ...override } as AnyNode) : node
+  return node && override ? nodeWith(node, override) : node
 }
 
 /** Plan point on the wall at `t` — exported for tests. */

@@ -63,9 +63,9 @@ type Definition = {
     description?: string
     classes?: { labels?: Record<string, string> }
   }
-  placement?: { choices?: readonly { labels?: readonly string[] }[] }
-  /** What the kind's built-in shapes show; a node of that shape uses its shape's own fields. */
+  /** Recipes a kind is drawn with, each with inspector rows of its own. */
   nativeRecipes?: Record<string, Definition>
+  toolChoices?: readonly { labels?: readonly string[] }[]
   toolHints?: Hint[]
   affordanceHints?: Record<string, Hint[]>
   parametrics?: {
@@ -145,15 +145,18 @@ function descriptorsOf(definitions: Definition[]): MessageDescriptor[] {
       add(nodeClassDescriptor(kind, key, english))
     }
     for (const hint of definition.toolHints ?? []) addHint(hint)
-    for (const choice of definition.placement?.choices ?? [])
+    for (const choice of definition.toolChoices ?? [])
       for (const label of choice.labels ?? []) add(toolHintDescriptor(label))
     for (const hints of Object.values(definition.affordanceHints ?? {})) {
       for (const hint of hints) addHint(hint)
     }
-    for (const group of [
-      ...(definition.parametrics?.groups ?? []),
-      ...(definition.parametrics?.extractionGroups ?? []),
-    ]) {
+    const inspectors = [definition, ...Object.values(definition.nativeRecipes ?? {})].flatMap(
+      ({ parametrics }) => parametrics ?? [],
+    )
+    for (const group of inspectors.flatMap(({ groups = [], extractionGroups = [] }) => [
+      ...groups,
+      ...extractionGroups,
+    ])) {
       if (group.label) add(inspectorGroupDescriptor(group.label))
       for (const field of group.fields ?? []) {
         if (field.kind === 'custom' || !field.key) continue
@@ -165,7 +168,7 @@ function descriptorsOf(definitions: Definition[]): MessageDescriptor[] {
         }
       }
     }
-    for (const action of definition.parametrics?.actions ?? []) {
+    for (const action of inspectors.flatMap(({ actions = [] }) => actions)) {
       if (action.label) add(inspectorActionDescriptor(action.label))
     }
   }

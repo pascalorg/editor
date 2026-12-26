@@ -1,7 +1,7 @@
 import {
   CEILING_SLOT_DEFAULT_COLOR,
   type CeilingNode as CeilingNodeType,
-  ceilingSlots,
+  coreDefinitions,
   resolveCeilingHeight,
   resolveMaterial,
 } from '@pascal-app/core'
@@ -90,6 +90,7 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     autoFromWalls: false,
   }),
   capabilities: {
+    ...coreDefinitions['ceiling'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     reveal: { phase: 'roof', style: 'settle', height: 0.08 },
     revealOnEdit: ['polygon', 'holes', 'height'],
@@ -107,7 +108,6 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     deletable: true,
     // Unified slot model: one paintable underside surface with a declared
     // default, painted through the registry `capabilities.paint` dispatch.
-    slots: () => ceilingSlots(),
   },
   relations: {
     hosts: ['item', 'procedural-item'],

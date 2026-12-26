@@ -1,14 +1,19 @@
+import { isShaft, verticalMembership } from '../../intent/vertical-levels'
 import { adjacentLevelId, floorOpeningTargets } from '../../lib/floor-opening-intent'
 import { openingOutlineProblem } from '../../lib/opening-outline'
 import { area, intersection, type Ring } from '../../lib/polygon-boolean'
+import { queryNodes } from '../../runtime/node-queries'
 import { type AnyNode, type AnyNodeId, FloorOpeningNode } from '../../schema'
-import { isNativeSlab } from '../../schema/element-base-kinds'
+import type { Binding } from '../../schema/intent'
+import { isOpeningSurface } from '../../systems/automatic-openings'
 import type { StructureNodes, StructurePlan } from './shared'
 
 export type CutFloorOpeningInput = {
   levelId?: string
   zoneId?: string
   levelIds?: string[]
+  base?: Binding
+  top?: Binding
   polygon?: Ring
   rect?: { x: number; z: number; width: number; depth: number }
   drawnOn?: 'floor' | 'ceiling'
@@ -34,13 +39,13 @@ export function floorOpeningHints(
   nodes: StructureNodes,
   opening: FloorOpeningNode,
 ): FloorOpeningHint[] {
+  if (isShaft(opening)) return []
   const ceilingTargets = floorOpeningTargets(nodes, opening).filter(
     (target) => target.surface === 'ceiling',
   )
-  const surfaceIds = Object.values(nodes)
+  const surfaceIds = queryNodes<Extract<AnyNode, { type: 'ceiling' }>>(nodes, { type: 'ceiling' })
     .filter(
       (node) =>
-        node.type === 'ceiling' &&
         node.boundary !== 'auto' &&
         ceilingTargets.some((target) => target.levelId === node.parentId) &&
         area(intersection(opening.polygon, surfaceFootprint(node))) > 1e-6,
@@ -67,12 +72,12 @@ function adjacentSurfaceExists(
 ) {
   const adjacent = adjacentLevelId(nodes, levelId, drawnOn === 'floor' ? -1 : 1)
   if (!adjacent) return false
-  return Object.values(nodes).some(
-    (node) =>
-      node.parentId === adjacent &&
-      (drawnOn === 'floor' ? node.type === 'ceiling' : isNativeSlab(node)) &&
-      (node.type === 'ceiling' || isNativeSlab(node)) &&
-      area(intersection(polygon, surfaceFootprint(node))) > 1e-6,
+  const type = drawnOn === 'floor' ? 'ceiling' : 'slab'
+  return queryNodes<Extract<AnyNode, { type: 'ceiling' | 'slab' }>>(nodes, {
+    type,
+    parentId: adjacent,
+  }).some(
+    (node) => isOpeningSurface(node) && area(intersection(polygon, surfaceFootprint(node))) > 1e-6,
   )
 }
 
@@ -80,10 +85,18 @@ export function cutFloorOpening(
   nodes: StructureNodes,
   input: CutFloorOpeningInput,
 ): StructurePlan & { openingIds: string[]; hints: FloorOpeningHint[] } {
-  const zone = input.zoneId ? nodes[input.zoneId] : undefined
-  if (input.zoneId && (zone?.type !== 'zone' || zone.spaceRole !== 'room'))
-    throw Error(`Room not found: ${input.zoneId}`)
-  const levelIds = [...new Set(input.levelIds ?? [input.levelId ?? zone?.parentId ?? ''])]
+  const selected = input.zoneId ? nodes[input.zoneId] : undefined
+  const zone = selected?.type === 'zone' && selected.spaceRole === 'room' ? selected : undefined
+  if (input.zoneId && !zone) throw Error(`Room not found: ${input.zoneId}`)
+  if (
+    !!input.base !== !!input.top ||
+    (input.base &&
+      (input.zoneId || input.levelIds || (input.levelId && input.levelId !== input.base.target)))
+  )
+    throw Error('A shaft needs two storey bindings and one base level.')
+  const levelIds = [
+    ...new Set(input.levelIds ?? [input.levelId ?? input.base?.target ?? zone?.parentId ?? '']),
+  ]
   if (!levelIds.length || levelIds.some((id) => nodes[id]?.type !== 'level'))
     throw Error('Specify an existing levelId or room zoneId.')
   if (zone && input.levelId && zone.parentId !== input.levelId)
@@ -108,19 +121,18 @@ export function cutFloorOpening(
         : 'The opening is too small to cut.',
     )
   const drawnOn = input.drawnOn ?? 'floor'
-  if (zone?.type === 'zone' && zone.floor?.support === 'open' && drawnOn !== 'floor')
+  if (zone?.floor?.support === 'open' && drawnOn !== 'floor')
     throw Error('A mezzanine hatch must be drawn on its floor.')
   const openings = levelIds.map((levelId) => {
     const hostZoneId =
-      zone?.type === 'zone' && zone.floor?.support === 'open' && zone.parentId === levelId
-        ? zone.id
-        : undefined
+      zone?.floor?.support === 'open' && zone.parentId === levelId ? zone.id : undefined
     const id = input.mintId('floor-opening')
     if (nodes[id]) throw Error(`Duplicate opening id: ${id}`)
-    return FloorOpeningNode.parse({
+    const opening = FloorOpeningNode.parse({
+      ...(input.base ? { base: input.base, top: input.top } : {}),
       id,
       parentId: levelId,
-      name: 'Floor opening',
+      name: input.base ? 'Shaft' : 'Floor opening',
       polygon,
       ...(hostZoneId ? { hostZoneId } : {}),
       source: input.source ?? 'manual',
@@ -128,10 +140,19 @@ export function cutFloorOpening(
       drawnOn,
       cutsPrimary: input.cutsPrimary ?? true,
       cutsAdjacent:
-        hostZoneId !== undefined
+        input.base || hostZoneId !== undefined
           ? false
           : (input.cutsAdjacent ?? adjacentSurfaceExists(nodes, levelId, drawnOn, polygon)),
     })
+    if (
+      isShaft(opening) &&
+      (!verticalMembership(opening, nodes) ||
+        [opening.base, opening.top].some(
+          (b) => b.feature && !['elevation', 'top'].includes(b.feature),
+        ))
+    )
+      throw Error('Shaft top must be above its base in the same building.')
+    return opening
   })
   const levelUpdates = levelIds.map((levelId) => {
     const level = nodes[levelId] as Extract<AnyNode, { type: 'level' }>
@@ -161,7 +182,7 @@ export function removeFloorOpening(
 ): StructurePlan & { openingId: string } {
   const opening = nodes[id]
   if (opening?.type !== 'floor-opening') throw Error(`Floor opening not found: ${id}`)
-  const level = opening.parentId ? nodes[opening.parentId] : undefined
+  const level = nodes[opening.parentId ?? '']
   return {
     openingId: id,
     changes: [

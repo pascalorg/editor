@@ -12,7 +12,7 @@ import {
   MIN_GROUND_FLOOR_THICKNESS,
   MIN_SLAB_THICKNESS,
 } from '../schema/nodes/slab'
-import { getStoredLevelHeight, getWallTop } from '../services/storey'
+import { getStoredLevelHeight, getWallTopRange } from '../services/storey'
 import { getWallCurveFrameAt, getWallCurveLength } from '../systems/wall/wall-curve'
 import { MIN_WALL_HEIGHT } from '../systems/wall/wall-top'
 import { floorPlateHoldsUnderside, footprintLift } from './floor-foundation-datum'
@@ -26,6 +26,7 @@ import {
 } from './opening-floor-datum'
 import { area, intersection, union } from './polygon-boolean'
 import { autoRoomVerticalPlacements } from './room-vertical-placement'
+import { mezzanineCeiling } from './room-volume'
 
 export const FLOOR_ELEVATION_EPSILON = 0.001
 export { MIN_GROUND_FLOOR_THICKNESS, MIN_SLAB_THICKNESS }
@@ -229,6 +230,10 @@ function computeRoomFloor(
   const lift = base ? footprintLift(nodes, base) : 0
   ceiling += lift
   maxElevation += lift
+  if (zone.floor?.support === 'open') {
+    ceiling = mezzanineCeiling(nodes, zone, ceiling)
+    maxElevation = ceiling - MIN_WALL_HEIGHT
+  }
   if (zone.floor?.support !== 'open' && base && floorPlateHoldsUnderside(nodes, base)) {
     minElevation =
       getRoomBaseElevation(nodes, zoneId) - (base?.thickness ?? 0.05) + MIN_SLAB_THICKNESS
@@ -247,10 +252,7 @@ function computeRoomFloor(
     )
     const support =
       hasOpenings || wall.height !== undefined ? wallSupportForNodes(wall, candidate) : undefined
-    const top = Math.min(
-      getWallTop(wall, level.id, nodes, support?.elevation ?? 0, 0),
-      getWallTop(wall, level.id, nodes, support?.elevation ?? 0, 1),
-    )
+    const top = getWallTopRange(wall, level.id, nodes, support?.elevation ?? 0).low
     const openingSpans =
       hasOpenings && linked
         ? (roomFace(nodes, zone, floorRoomFaces(boundaries(nodes, zone.parentId!)))?.spans ?? [])

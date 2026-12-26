@@ -6,6 +6,7 @@ import {
   floorplanGeometryMetadata,
   type GeometryContext,
   gridAxesOnLevel,
+  profileRings,
   type StructuralGridNode,
   scriptImages,
 } from '@pascal-app/core'
@@ -207,6 +208,11 @@ export function buildColumnFloorplan(
 }
 
 export function getColumnFloorplanFootprint(node: ColumnNode): FloorplanPoint[] {
+  if (node.section)
+    return profileRings(node.section)[0]!.map(([x, y]) => {
+      const [u, v] = rotatePlanVector(x, -y, -node.rotation)
+      return [node.position[0] + u, node.position[2] + v]
+    })
   if (node.source) {
     const cos = Math.cos(node.rotation),
       sin = Math.sin(node.rotation)

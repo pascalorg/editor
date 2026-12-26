@@ -14,7 +14,9 @@ import {
   isDerivedNode,
   isNativeSlab,
   isNativeWall,
+  nodeAt,
   type Polygon,
+  roomCeilingSuppressed,
   roomDrawnFloor,
   type SlabNode,
   type SpanRef,
@@ -144,12 +146,12 @@ function zoneFace(zone: ZoneNode, faces: ExtractedRoom[]) {
  * ceilings to. Null when the room has no face.
  */
 export function roomClearPolygon(nodes: StructureNodes, zoneId: string): Polygon | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || !zone.parentId) return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone?.parentId) return null
   const face = zoneFace(zone, levelFaces(nodes, zone.parentId))
   if (!face) return null
   const polygon = { outer: face.referencePolygon, holes: face.holes }
-  const wallIds = new Set(face.spans.filter((s) => s.kind === 'wall').map((s) => s.boundaryId))
+  const wallIds = new Set(face.spans.filter((s) => s.mode === 'body').map((s) => s.boundaryId))
   if (!wallIds.size) return polygon
   const walls = Object.values(nodes).filter(
     (node): node is WallNode => isNativeWall(node) && node.parentId === zone.parentId,
@@ -176,7 +178,7 @@ const spanRef = ({ boundaryId, face, t0, t1 }: BoundarySpan): SpanRef => ({
 function wallsState(nodes: StructureNodes, zone: ZoneNode): RoomConstructionState['walls'] {
   const faces = levelFaces(nodes, zone.parentId!)
   const spans = zoneFace(zone, faces)?.spans ?? []
-  const wallSpans = spans.filter((span) => span.kind === 'wall')
+  const wallSpans = spans.filter((span) => span.mode === 'body')
   // A span is shared when a neighbouring room's face covers the other side of
   // it — the same test setZoneEdges applies before leaving a wall in place.
   const neighbourZones = Object.values(nodes).filter(
@@ -200,7 +202,7 @@ function wallsState(nodes: StructureNodes, zone: ZoneNode): RoomConstructionStat
   const sharedSpans = wallSpans.filter(shared)
   const walls = wallSpans.length
   const removable = wallSpans.filter((span) => !sharedSpans.includes(span)).map(spanRef)
-  const separators = spans.filter((span) => span.kind === 'separator').map(spanRef)
+  const separators = spans.filter((span) => span.mode === 'line').map(spanRef)
   return {
     state: walls === 0 ? 'absent' : walls === spans.length ? 'present' : 'partial',
     removable,
@@ -266,7 +268,7 @@ function ceilingState(nodes: StructureNodes, zone: ZoneNode): RoomConstructionSt
   const linked = intent
     ? ceilings.find((ceiling) => isDerivedNode(ceiling) && ceiling.zoneId === zone.id)
     : undefined
-  if (linked)
+  if (linked && !roomCeilingSuppressed(linked, nodes))
     return {
       state: 'present',
       intent,
@@ -327,8 +329,8 @@ export function roomFloorContents(
   nodes: StructureNodes,
   zoneId: string,
 ): { id: string; elevation: number }[] {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || !zone.parentId) return []
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone?.parentId) return []
   const plates = roomPlates(nodes, zone)
   if (!plates.length) return []
   const byId = new Map(plates.map((plate) => [plate.id as string, plate]))
@@ -371,9 +373,9 @@ export function roomConstructionState(
 ): RoomConstructionState | null {
   if (memo?.nodes !== nodes) memo = { nodes, states: new Map() }
   if (memo.states.has(zoneId)) return memo.states.get(zoneId)!
-  const zone = nodes[zoneId]
+  const zone = nodeAt(nodes, zoneId, 'zone')
   const state =
-    zone?.type === 'zone' && zone.spaceRole === 'room' && zone.parentId
+    zone && zone.spaceRole === 'room' && zone.parentId
       ? {
           zoneId,
           name: zone.name,

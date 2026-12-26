@@ -191,11 +191,10 @@ export const lawnEditContribution: NodeEditContribution<typeof LawnNode> = {
   snapProfile: 'structural',
   snapDraftDirectional: false,
   // The outline is the draw-area family on Site ground; while the tool paints, the family hands
-  // input to the brush views below (`ready` follows the tool's mode option).
+  // input to the brush views below (`toolReady` follows the tool's mode option).
   placement: {
     family: 'draw-area',
     options: { holes: false, elevation: 'ground' },
-    ready: () => useLawnAuthoring.getState().mode === 'area',
     placedFields: (node) => ({
       outline: (node as unknown as { polygon: [number, number][] }).polygon,
     }),
@@ -210,6 +209,7 @@ export const lawnEditContribution: NodeEditContribution<typeof LawnNode> = {
   },
   tool: () => import('./tool'),
   toolOptions,
+  toolReady: () => useLawnAuthoring.getState().mode === 'area',
   floorplanDependencies: (node, nodes) =>
     siteFloorplanDependencies(node, nodes, LAWN_DEPENDENCY_TYPES),
   handles: (node) => polygonPointHandles(node, 'outline', node.outline, 0),

@@ -1,4 +1,4 @@
-import { BoxVentNode as BoxVentNodeSchema, boxVentSlots } from '@pascal-app/core'
+import { BoxVentNode as BoxVentNodeSchema, coreDefinitions } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -23,6 +23,7 @@ export const boxVentRenderDefinition: NodeRenderDefinition<typeof BoxVentNode> &
     return rest
   },
   capabilities: {
+    ...coreDefinitions['roof-vent'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     alignmentFootprint: (node) => {
       const n = node as BoxVentNode
@@ -33,7 +34,6 @@ export const boxVentRenderDefinition: NodeRenderDefinition<typeof BoxVentNode> &
       }
     },
     exterior: true,
-    slots: boxVentSlots,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
@@ -50,7 +50,7 @@ export const boxVentRenderDefinition: NodeRenderDefinition<typeof BoxVentNode> &
   },
   floorplan: buildBoxVentFloorplan,
   presentation: {
-    label: 'Box Vent',
+    label: 'Box vent',
     description: 'Small louvered exhaust vent that sits on a roof slope.',
     icon: { kind: 'url', src: '/icons/box-vent.webp' },
     paletteSection: 'structure',

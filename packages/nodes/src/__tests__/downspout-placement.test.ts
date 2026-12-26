@@ -329,3 +329,42 @@ test('anything else pointed at the gutter goes on its roof', () => {
   const hit = placementHitHost(gutter(), [0.5, 2.9, 3.2], nodes, false)
   expect(hit.host.id).toBe('rseg_drain')
 })
+
+test.each(['copy', 'preset'])(
+  'a downspout put on a run as a %s drains it as a new one does',
+  (as) => {
+    place('gutter', 0)
+    place('downspout', 0.5)
+    const source = downspouts()[0]!
+    const { id: _id, links: _links, parentId: _parentId, ...fields } = source
+    const draft = downspoutDefinition.schema.parse({
+      ...(as === 'copy' ? fields : downspoutDefinition.defaults()),
+      parentId: as === 'copy' ? 'rseg_drain' : level.id,
+      standoff: 0.2,
+      metadata: { isNew: true },
+    }) as DownspoutNode
+    useScene.getState().createNode(draft, draft.parentId as never)
+    const controller = createPlacementFamilyGesture({
+      node: draft,
+      definition: downspoutDefinition.placement!,
+      moving: true,
+    })
+    const gesture = controller.start()
+    gesture.preview(at(-0.5))
+    gesture.commit()
+    const put = useScene.getState().nodes[controller.committedId() as never] as DownspoutNode
+    expect(
+      downspouts()
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual([source.id, put.id].sort())
+    const { gutterId, outletId } = downspoutMount(put)
+    expect(put).toMatchObject({ parentId: 'rseg_drain', standoff: 0.2 })
+    expect(gutterId).toBe(gutter().id)
+    expect(gutter().outlets.find(({ id }) => id === outletId)?.offset).toBeCloseTo(-0.5, 1)
+    expect(gutter().links).toEqual([
+      outletLink(source.id, downspoutMount(source).outletId!),
+      outletLink(put.id, outletId!),
+    ])
+  },
+)

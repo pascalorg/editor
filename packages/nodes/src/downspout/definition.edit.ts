@@ -11,7 +11,7 @@ import {
 import type { NodeEditContribution } from '../definition-contributions'
 import { surfacePaintCapability } from '../shared/surface-paint'
 import { downspoutParametrics } from './parametrics'
-import { planDownspoutPlacement, validateDownspoutPlacement } from './placement-plan'
+import { planDownspoutPlacement } from './placement-plan'
 import {
   computeDownspoutPath,
   downspoutPipeDims,
@@ -174,12 +174,13 @@ export const downspoutEditContribution: NodeEditContribution<typeof DownspoutNod
   parametrics: downspoutParametrics,
   handles: downspoutHandles,
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['roof'], pose: 'vertical', parent: 'host' },
-    // On the gutter itself, at the point of its run, not on the eave it hangs from.
-    feature: () => 'run',
-    create: planDownspoutPlacement,
-    validate: validateDownspoutPlacement,
+    // On the gutter itself, at the point of its run; on a bare slope it says that it needs one.
+    goesOn: [
+      { dim: 'curve', facing: 'slope', takes: 'runoff' },
+      { facing: 'slope', takes: 'fixing' },
+    ],
+    pose: 'vertical',
+    plan: planDownspoutPlacement,
   },
   preview: () => import('./placement-preview'),
 }

@@ -7,18 +7,19 @@ import {
   geometryUndersideAt,
   mountsFlush,
 } from '../lib/geometry-surfaces'
-import { type AnyNode, type AssetInput, ItemNode, type WallNode, type ZoneNode } from '../schema'
+import { roomsOf } from '../runtime/node-queries'
+import { type AnyNode, type AssetInput, ItemNode, type WallNode } from '../schema'
 import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
-import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
-import { type CatalogAsset, catalogItemFields } from './catalog-asset'
-import { collectDoorKeepouts, type DoorKeepout } from './door-clearance'
-import { type LevelTargetInput, targetLevel } from './level-target'
+import { collectDoorKeepouts, type DoorKeepout } from '../services/door-clearance'
 import {
   pointInPolygon,
   projectWorldPointToWallLocalX,
   type Vec2,
   wallLength,
-} from './plan-geometry'
+} from '../services/plan-geometry'
+import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
+import { type CatalogAsset, catalogItemFields } from './catalog-asset'
+import { type LevelTargetInput, targetLevel } from './level-target'
 import { roofLevelRefusal } from './roof-writes'
 import { queryNodes } from './scene-queries'
 import type { AgentOperation, SceneChanges, SceneNodes } from './types'
@@ -61,7 +62,7 @@ const isOutdoor = (asset: AssetInput) =>
   OUTDOOR_ASSET.test(`${asset.name} ${asset.category ?? ''} ${(asset.tags ?? []).join(' ')}`)
 
 function roomsOn(nodes: SceneNodes, levelId: string): Vec2[][] {
-  return queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: levelId }).flatMap((node) =>
+  return roomsOf(nodes, levelId).flatMap((node) =>
     node.polygon.length >= 3 ? [node.polygon as Vec2[]] : [],
   )
 }

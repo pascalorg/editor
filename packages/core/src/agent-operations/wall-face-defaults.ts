@@ -1,6 +1,7 @@
 import { getLevelDisplayName } from '../lib/level-name'
 import type { WallFace, WallNode, ZoneNode } from '../schema'
 import { isNativeWall } from '../schema/element-base-kinds'
+import { distanceToSegment, pointInPolygon, type Vec2 } from '../services/plan-geometry'
 import {
   resolveWallExteriorSide,
   wallAssemblyExposedStructure,
@@ -18,7 +19,6 @@ import {
   getWallPlanFootprint,
 } from '../systems/wall/wall-footprint'
 import { getWallFaceOffsets } from '../systems/wall/wall-frame'
-import { distanceToSegment, pointInPolygon, type Vec2 } from './plan-geometry'
 import { levelRole, levelsOf, nodesOnLevel } from './scene-queries'
 import type { SceneNodes } from './types'
 

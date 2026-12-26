@@ -1,3 +1,4 @@
+import { canFollowTop } from '../registry/surface-host'
 import { hasNativeTrait } from '../schema/element-base-kinds'
 import { isElementNode } from '../schema/element-classes'
 import type { Binding, PlanBinding, SurfaceBinding } from '../schema/intent'
@@ -15,11 +16,15 @@ export function supportsIntent(
   | ElementLike
   | import('../schema/nodes/element').StructuralNode
   | ColumnNode
+  | import('../schema/nodes/zone').ZoneNode
   | WallNode
   | ShelfNode
   | (AnyNode & { surfaceBinding: SurfaceBinding; surfaceRotation?: number }) {
   return (
-    (!!node && typeof node === 'object' && 'surfaceBinding' in node) ||
+    (!!node &&
+      typeof node === 'object' &&
+      ('surfaceBinding' in node ||
+        (!!(node as IntentFields).top && canFollowTop(node as AnyNode)))) ||
     (isElementNode(node as { type?: unknown } | undefined) &&
       (!hasNativeTrait(node as AnyNode, 'explicitIntent') ||
         !!(node as IntentFields).base ||
@@ -49,11 +54,16 @@ export function hasElementDatums(
     > {
   return isElementNode(node) && !hasNativeTrait(node, 'ownDatum')
 }
+export function boundTop(node: AnyNode): Binding | undefined {
+  const top = (node as IntentFields).top
+  return top?.target && (hasElementDatums(node) || canFollowTop(node)) ? top : undefined
+}
+
 export function bindingEntries(node: unknown): BindingEntry[] {
   if (!supportsIntent(node)) return []
   const planBinding = 'planBinding' in node ? node.planBinding : undefined
   const base = hasElementDatums(node) ? node.base : undefined
-  const top = hasElementDatums(node) ? node.top : undefined
+  const top = boundTop(node)
   const surface = 'surfaceBinding' in node ? node.surfaceBinding : undefined
   return [
     ...(surface ? [{ path: 'surfaceBinding', binding: surface, feature: surface.feature }] : []),
@@ -89,7 +99,11 @@ export const targetKey = (id: string, feature: string) => `${id}#${feature}`
 export function intentDependencies(node: AnyNode): string[] {
   const entries = bindingEntries(node)
   const keys = entries.map(({ binding, feature, path }) =>
-    targetKey(binding.target, path === 'surfaceBinding' ? '*' : feature),
+    targetKey(
+      binding.target,
+      // A roof's underside changes with its parts, as a surface does.
+      path === 'surfaceBinding' || feature === 'underside' ? '*' : feature,
+    ),
   )
   if (ownsVerticalExtent(node)) {
     for (const id of circulationTargets(node)) keys.push(targetKey(id, '*'))

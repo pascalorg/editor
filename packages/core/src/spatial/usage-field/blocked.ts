@@ -1,8 +1,7 @@
-import { isFloorUnderlay } from '../../agent-operations/furniture-kind'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { area, intersection, type Ring } from '../../lib/polygon-boolean'
-import type { DoorNode, ItemNode, WallNode, WindowNode } from '../../schema'
-import { isNativeWall } from '../../schema/element-base-kinds'
+import type { DoorNode, WallNode, WindowNode } from '../../schema'
+import { hasNativeTrait, isNativeWall } from '../../schema/element-base-kinds'
 import { getLevelElevations } from '../../services/storey'
 import { getWallLocalFaceZ } from '../../systems/wall/wall-frame'
 import { TOLERANCE_M, type UsageIssue } from './findings'
@@ -16,6 +15,7 @@ import {
   narrowestExtent,
   ringBox,
   roomAt,
+  underlayAt,
 } from './pieces'
 import type { Prism, UsageShapes } from './types'
 import type { Nodes } from './walls'
@@ -98,10 +98,7 @@ export function blockedOpeningIssues(
   for (const level of shapes.levels) {
     if (candidate && level.levelId !== candidate.levelId) continue
     const baseY = elevations.get(level.levelId)?.baseY ?? 0
-    const prisms = level.prisms.filter(
-      (prism) =>
-        !(nodes[prism.nodeId]?.type === 'item' && isFloorUnderlay(nodes[prism.nodeId] as ItemNode)),
-    )
+    const prisms = level.prisms.filter((prism) => !underlayAt(nodes, prism))
     const pieces = candidate
       ? candidate.prisms
       : prisms.filter((prism) => isPiecePrism(prism) && !isFoliage(nodes, prism.nodeId))
@@ -109,7 +106,7 @@ export function blockedOpeningIssues(
       pieces.map((prism) => [prism, ringBox(prism.outer)]),
     )
     for (const node of Object.values(nodes)) {
-      if ((node.type !== 'window' && node.type !== 'door') || node.visible === false) continue
+      if (!hasNativeTrait(node, 'wallCut') || node.visible === false) continue
       const opening = node as WindowNode | DoorNode
       const wall = nodes[opening.parentId ?? ''] as WallNode | undefined
       if (!isNativeWall(wall) || resolveLevelId(wall, nodes as never) !== level.levelId) continue

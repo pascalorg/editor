@@ -1,6 +1,7 @@
 import { roofSurfaceMembers } from '../intent/surfaces'
 import type { SurfaceHost } from '../registry/surface-host'
 import type { AnyNode } from '../schema/types'
+import { segmentUnderside } from './roof-segment-surfaces'
 
 export const roofSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof' }>> = {
   hit: (
@@ -40,5 +41,7 @@ export const roofSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof' }>> = 
     }
     return { host: best ?? hit }
   },
+  underside: (host, get) =>
+    roofSurfaceMembers(host, get).flatMap((segment) => segmentUnderside(segment, get)),
   members: (host, get) => host.children.map(get).filter((node): node is AnyNode => !!node),
 }

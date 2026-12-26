@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   isPortNode,
+  jointHolds,
   linkedPortLinks,
   linkPorts,
   matchingPortLinks,
@@ -30,6 +31,7 @@ export function linkedScenePorts(
   })
 }
 
+/** An end that is brought to a connection is joined to it, unless it has its joint; Alt lets go of it. */
 export function endpointLinkUpdates(
   before: Record<string, AnyNode>,
   updates: { id: AnyNodeId; data: Partial<AnyNode> }[],
@@ -39,22 +41,20 @@ export function endpointLinkUpdates(
   snap?: { nodeId: AnyNodeId; id: string },
 ) {
   const nodes = { ...before }
-  const result = new Map(updates.map((u) => [u.id, u]))
-  for (const update of updates)
-    nodes[update.id] = { ...nodes[update.id], ...update.data } as AnyNode
-  const write = (target: string, targetPort: string, mode: 'linked' | 'free') => {
-    for (const update of setPortLink((key) => nodes[key], id, port, target, targetPort, mode)) {
-      nodes[update.id] = { ...nodes[update.id], ...update.data } as AnyNode
-      result.set(update.id, {
-        id: update.id,
-        data: { ...result.get(update.id)?.data, ...update.data },
-      })
+  const result = new Map<AnyNodeId, (typeof updates)[number]>()
+  const add = (some: typeof updates) => {
+    for (const { id, data } of some) {
+      if (nodes[id]) nodes[id] = { ...nodes[id], ...data } as AnyNode
+      result.set(id, { id, data: { ...result.get(id)?.data, ...data } as Partial<AnyNode> })
     }
   }
-  if (detached || snap)
-    for (const link of matchingPortLinks(before[id]!, (key) => before[key])) {
-      if (link.port === port) write(link.target, link.targetPort, 'free')
-    }
+  const write = (target: string, targetPort: string, mode: 'linked' | 'free') =>
+    add(setPortLink((key) => nodes[key], id, port, target, targetPort, mode))
+  add(updates)
+  // What it is joined to comes along; a register or an appliance stays, and is left behind.
+  for (const link of matchingPortLinks(before[id]!, (key) => before[key]))
+    if (link.port === port && (detached || !jointHolds(id, link, before, nodes)))
+      write(link.target, link.targetPort, 'free')
   if (snap) write(snap.nodeId, snap.id, 'linked')
   return [...result.values()]
 }

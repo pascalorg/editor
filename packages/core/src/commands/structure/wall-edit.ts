@@ -1,4 +1,4 @@
-import { resolveWallOpeningCeiling } from '../../building/wall-openings'
+import { resolveWallOpeningCeiling } from '../../building/wall-opening-room'
 import { resolveMovedWallSupportSlabPatch } from '../../hooks/spatial-grid/support-host-patch'
 import { roomSettings, surfaceSettings } from '../../lib/authored-surface'
 import { cornerPair } from '../../lib/corner-pair'

@@ -17,6 +17,7 @@ export function initializeElevatorOpeningSync() {
   const applyChanges = (skipExistingSurfaces = false, previous?: Record<string, AnyNode>) => {
     const changes = planOwnedFloorOpenings(useScene.document.retainedView().nodes, {
       source: 'elevator',
+      placing: useScene.freshDraftIds(),
       skipExistingSurfaces,
       previous,
     })
@@ -25,7 +26,7 @@ export function initializeElevatorOpeningSync() {
     pauseSceneHistory(useScene)
     try {
       const before = useScene.document.retainedView().nodes
-      useScene.getState().applyNodeChanges(structureChangeBatch(changes))
+      useScene.getState().applyNodeChanges(structureChangeBatch(changes), { owed: true })
       reconcileOwnedFloorOpeningChanges(useScene, before, changes)
     } finally {
       resumeSceneHistory(useScene)

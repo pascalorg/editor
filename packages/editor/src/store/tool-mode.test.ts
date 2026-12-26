@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
+  type AnyNodeDefinition,
   BuildingNode,
+  elementBaseKind,
   LevelNode,
+  nodeRegistry,
   RoofNode,
+  registerNode,
   SiteNode,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { z } from 'zod'
 import { beginGesture } from '../lib/gesture-lifecycle'
 import useEditor, { normalizePersistedEditorUiState } from './use-editor'
 import useInteractionScope from './use-interaction-scope'
@@ -216,6 +221,16 @@ describe('leaving Select ends the selection', () => {
 
   test('paint clears it, after taking its target from the selection', () => {
     const previousNodes = useScene.getState().nodes
+    const restoreRegistry = nodeRegistry._snapshot()
+    registerNode({
+      kind: 'roof',
+      elementBase: true,
+      schemaVersion: elementBaseKind('roof')?.version ?? 1,
+      schema: z.object({ type: z.literal('roof') }) as never,
+      category: 'structure',
+      defaults: () => ({}),
+      capabilities: { paint: { resolveRole: () => null, buildPatch: () => ({}) } },
+    } as unknown as AnyNodeDefinition)
     useScene.setState({
       nodes: { roof_1: RoofNode.parse({ id: 'roof_1' }) } as never,
     })
@@ -228,6 +243,7 @@ describe('leaving Select ends the selection', () => {
       expect(useEditor.getState().activePaintTarget).toBe('roof')
       expectNothingSelected()
     } finally {
+      restoreRegistry()
       useScene.setState({ nodes: previousNodes })
     }
   })

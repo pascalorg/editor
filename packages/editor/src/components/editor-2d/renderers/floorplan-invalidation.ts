@@ -2,9 +2,8 @@ import {
   type AnyNode,
   type AnyNodeId,
   floorplanNodeLevelIds,
-  isNativeDoor,
+  hasNativeTrait,
   isNativeWall,
-  isNativeWindow,
   nodeRegistry,
   queryNodes,
   useLiveTransforms,
@@ -116,10 +115,10 @@ export function computeAffectedSiblingIds(
       if (Array.isArray(w.children)) {
         for (const cid of w.children) {
           const child = nodes[cid]
-          if (isNativeDoor(child) || isNativeWindow(child)) affected.add(cid)
+          if (hasNativeTrait(child, 'wallCut')) affected.add(cid)
         }
       }
-    } else if (isNativeDoor(node) || isNativeWindow(node)) {
+    } else if (hasNativeTrait(node, 'wallCut')) {
       const hostId = (node as { parentId?: string }).parentId
       if (hostId) affected.add(hostId as AnyNodeId)
       const liveHostId = (liveOverrides.get(id) as { parentId?: string } | undefined)?.parentId

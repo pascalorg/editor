@@ -45,7 +45,7 @@ The core `Plugin` manifest owns semantic node definitions (and registry-backed i
 - `system` — per-frame work (animation, dirty-cascade, runtime state).
 - `geometry` — pure `(node, ctx) => Object3D` for the generic `<GeometrySystem>`.
 - `floorplan` — pure `(node, ctx) => FloorplanGeometry` for the 2D layer.
-- `placement` — the kind's placement family and options (`{ family, options }` plus a few pure hooks). Prefer it to writing a tool: the editor then provides placement, move, hints and refusals in 2D and 3D. See [Placement, handles and surfaces](#placement-handles-and-surfaces).
+- `placement` — the kind's placement family and options (`{ goesOn }` for what is put down, `{ family, options }` for what is drawn, plus a few pure functions). Prefer it to writing a tool: the editor then provides placement, move, hints and refusals in 2D and 3D. See [Placement, handles and surfaces](#placement-handles-and-surfaces).
 - `handles` — in-world handle descriptors, drawn by the framework in 3D and in the plan.
 - `keyboardActions` — the kind's own R / T / E verbs.
 - `floorplanAffordances` / `floorplanMoveTarget` — 2D drag handlers, for kinds that keep a bespoke move.
@@ -114,13 +114,17 @@ Declare how the kind is placed rather than shipping a tool:
 
 ```ts
 placement: {
-  family: 'place-on-surface',
-  options: { surfaces: ['floor', 'item'], pose: 'vertical', parent: 'level', snapTo: ['axis'] },
-  validate: (node, nodes) => (tooClose(node, nodes) ? 'Too close to another sign.' : null),
+  goesOn: [{ facing: 'up', takes: 'load' }],
+  pose: 'vertical',
+  snapTo: ['axis'],
+  plan: (node, nodes) => ({
+    node,
+    refused: tooClose(node, nodes) ? { reason: 'Too close to another sign.', alt: true } : undefined,
+  }),
 },
 ```
 
-The five families and their options are listed in [tools](tools.md#five-tool-families): `place-on-surface`, `draw-along-path`, `draw-area`, `hosted-opening`, and move-and-rotate, which every movable node gets without declaring anything. The type is `PlacementDefinition` (`@pascal-app/core`). Optional hooks are pure functions shared by preview and commit (`create`, `validate`, `placedFields`, `clamp`, `placeOnHost`, `position`, `offset`, `feature`, `surface`, `ready`, `choices`). A `validate` string becomes the red ghost's reason. Held Alt skips it for a surface or opening kind without `create`; with `create`, and in the drawing families, it always runs, so put structural validity there. Alt never satisfies a missing required host. A kind with `placement` needs no `tool`, floor-plan tool or move tool; if you declare both, the family wins.
+The families and their options are listed in [tools](tools.md#tool-families): kinds that are put down (`goesOn`), `draw-along-path`, `draw-area`, and move-and-rotate, which every movable node gets without declaring anything. The type is `PlacementDefinition` (`@pascal-app/core`). The optional functions are pure and shared by preview and commit: `seed`, `fit`, `plan` and `arrive` for a kind that is put down, `create`, `validate` and `placedFields` for one that is drawn. A refusal's `reason` becomes the red ghost's; held Alt passes it only when it is marked `alt`. Alt never satisfies a missing required host. A kind with `placement` needs no `tool`, floor-plan tool or move tool; if you declare both, the family wins.
 
 R and T follow one rule per object. A kind that turns freely gets 45° steps and the gizmo's rotate handle. A kind whose R means something else declares `keyboardActions.r` with `verb: 'flip'` (to the host's other face) or `verb: 'open'`; a node whose R has a verb never turns freely and shows no yaw rotate handle, and T without its own action does nothing on it. An action without a `verb` (plugin API v1) is treated as the node's turn.
 
@@ -141,7 +145,7 @@ The v1 kinds — `linear-resize`, `radial-resize`, `corner-radius` (all become `
 
 ### Surfaces and surface binding
 
-Walls (faces `a` and `b`), slab tops, ceiling undersides, roof slopes (named by role per roof type, `slope:front`, `slope:left`…, never by index), shelf boards and countertops are declared surfaces with pure evaluators in core (`surfaceFeatures`, `evaluateSurface`, `@pascal-app/core`). A `place-on-surface` placement on one of them writes a `SurfaceBinding` on the node — `{ target, feature, u, v, offset, pose: 'normal' | 'vertical' }`, with `u, v` authored and position and tilt derived — and the resolver re-poses the node whenever its host changes. Deleting the host deletes a follower that is its child and freezes one parented elsewhere, in the same undo step. To be bindable, add `surfaceBinding: SurfaceBinding.optional()` to the kind's schema. A host that declares no surface (a sofa's armrest) keeps hit-derived placement and no binding is written. Surface hosts are declared in core today; a plugin kind can bind to them but not yet declare its own.
+Walls (faces `a` and `b`), slab tops, ceiling undersides, roof slopes (named by role per roof type, `slope:front`, `slope:left`…, never by index), shelf boards and countertops are declared surfaces with pure evaluators in core (`surfaceFeatures`, `evaluateSurface`, `@pascal-app/core`). A placement on one of them writes a `SurfaceBinding` on the node — `{ target, feature, u, v, offset, pose: 'normal' | 'vertical' }`, with `u, v` authored and position and tilt derived — and the resolver re-poses the node whenever its host changes. Deleting the host deletes a follower that is its child and freezes one parented elsewhere, in the same undo step. To be bindable, add `surfaceBinding: SurfaceBinding.optional()` to the kind's schema. A host that declares no surface (a sofa's armrest) keeps hit-derived placement and no binding is written. Surface hosts are declared in core today; a plugin kind can bind to them but not yet declare its own.
 
 ### Port links
 

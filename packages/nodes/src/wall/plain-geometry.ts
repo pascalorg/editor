@@ -6,6 +6,7 @@ import {
   containsPoint,
   cornerPair,
   DEFAULT_LEVEL_HEIGHT,
+  difference,
   getCachedLevelMiters,
   getCurtainWallConfig,
   getOpeningWallCut,
@@ -19,15 +20,18 @@ import {
   isNativeWindow,
   isRailingWall,
   type LevelNode,
+  openingsForSurface,
+  type PolygonInput,
   queryNodes,
   queryWalls,
   railingWallSlotDefault,
   resolveLevelId,
   resolveWallFaceChain,
   resolveWallFinish,
-  resolveWallTop,
+  resolveWallTopLine,
   type SlabNode,
   terrainSupportLift,
+  union,
   WALL_SLOT_DEFAULT,
   WALL_SURFACE_SLOT_DEFAULTS,
   type WallFace,
@@ -75,6 +79,8 @@ import {
 } from './treatment-level-data'
 import { hasWallTreatments, trimSolids, wallTreatmentProudOffsets } from './treatments'
 
+type OpenFloor = { id: string; voids: PolygonInput[] }
+
 export interface WallGeometryDeps {
   scripts?: ScriptSurface[]
   levelWalls?: WallNode[]
@@ -85,7 +91,7 @@ export interface WallGeometryDeps {
   planeTop?: number
   slabs?: SlabNode[]
   terrainNodes?: Record<string, AnyNode>
-  floors?: AnyNode[]
+  floors?: OpenFloor[]
   joints?: WallJoints[]
   cuts?: ResolvedWallCuts
   opaqueGlass?: boolean
@@ -98,6 +104,7 @@ type LevelSolution = {
   walls: WallNode[]
   miters: Map<number, WallMiterData>
   finishZones: Map<string, ZoneNode[]>
+  floors?: { read: AnyNode[]; floors: OpenFloor[] }
 }
 const solutions = new WeakMap<object, Map<string, LevelSolution>>()
 
@@ -135,6 +142,41 @@ export function resolveLevelSolution(
   return solution
 }
 
+const platesOf = (nodes: Readonly<Record<string, AnyNode>>, levelId: string) =>
+  queryNodes(nodes, { type: 'slab', parentId: levelId }).filter(isNativeSlab)
+
+/**
+ * Where a storey's floor is open: its plates by their holes, and what an opening took of an edge.
+ * A preview reshapes both under one wall revision, so what was read decides whether it still holds.
+ */
+function openFloors(
+  solution: LevelSolution,
+  nodes: Readonly<Record<string, AnyNode>>,
+  levelId: string,
+): OpenFloor[] {
+  const plates = platesOf(nodes, levelId)
+  const drawn = openingsForSurface(nodes, levelId, 'floor').filter((o) => !o.legacyPlateCuts)
+  const read = [...plates, ...drawn]
+  const last = solution.floors
+  if (last?.read.length === read.length && read.every((node, i) => node === last.read[i]))
+    return last.floors
+  const solid = plates
+    .filter((plate) => drawn.length && plate.support !== 'open')
+    .flatMap((plate) => difference(plate.polygon, union(plate.holes)))
+  const floors = [
+    ...plates.map(({ id, holes, holeMetadata }) => ({
+      id,
+      voids: holes.filter((_, index) => holeMetadata[index]?.source === 'floor-opening'),
+    })),
+    ...drawn.map(({ id, polygon }) => ({
+      id,
+      voids: difference(polygon, union(solid)),
+    })),
+  ]
+  solution.floors = { read, floors }
+  return floors
+}
+
 export function resolveWallGeometryDependenciesForNodes(
   wall: WallNode,
   nodes: Readonly<Record<string, AnyNode>>,
@@ -158,7 +200,7 @@ export function resolveWallGeometryDependenciesForNodes(
   const planeTop = getWallPlaneTop(wall, levelId, mutableNodes)
   const children = (wall.children ?? []).flatMap((id) => (nodes[id] ? [nodes[id]!] : []))
   const cuts: ResolvedWallCuts = {
-    top: resolveWallTop(wall, planeTop, support.elevation, level?.height ?? null, 0, planeTop),
+    top: resolveWallTopLine(wall, planeTop, support.elevation, level?.height ?? null, planeTop),
     openings: {},
     corners: {},
     cutters: {},
@@ -179,12 +221,10 @@ export function resolveWallGeometryDependenciesForNodes(
     cuts,
     joints,
     zones: solution.finishZones.get(wall.id) ?? [],
-    floors: wall.skirting?.enabled
-      ? queryNodes(nodes, { type: 'floor-opening', parentId: levelId })
-      : undefined,
+    floors: wall.skirting?.enabled ? openFloors(solution, nodes, levelId) : undefined,
   }
   if (wall.fillToTerrain) {
-    deps.slabs = queryNodes(nodes, { type: 'slab', parentId: levelId }).filter(isNativeSlab)
+    deps.slabs = platesOf(nodes, levelId)
     const context: Record<string, AnyNode> = {}
     let parent: AnyNode | undefined = level
     while (parent && !context[parent.id]) {
@@ -330,7 +370,6 @@ function buildLocalSceneNodes(wall: WallNode, deps: WallGeometryDeps): Record<st
   if (deps.terrainNodes) {
     Object.assign(localNodes, deps.terrainNodes)
   }
-  for (const node of deps.floors ?? []) localNodes[node.id] = node
   if (deps.level) localNodes[deps.level.id] = deps.level
   for (const slab of deps.slabs ?? []) localNodes[slab.id] = slab
   for (const zone of deps.zones ?? []) localNodes[zone.id] = zone
@@ -605,20 +644,17 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
     const data = {
       walls: [wall],
       supports: deps.support ? new Map([[wall.id, deps.support]]) : undefined,
+      voids: deps.floors?.flatMap((floor) => floor.voids),
       miterDataByProud: new Map(
         deps.joints?.map((joint) => [joint.offset, readWallJoints(wall, joint)]),
       ),
     }
-    const height =
-      deps.cuts?.top !== undefined
-        ? deps.cuts.top - (deps.support?.elevation ?? 0)
-        : (wall.height ?? DEFAULT_LEVEL_HEIGHT)
     for (const { slotId, geometry } of trimSolids(
       wall,
       deps.children ?? [],
       data,
       buildLocalSceneNodes(wall, deps),
-      height,
+      deps.cuts?.top,
       input.band,
     )) {
       try {

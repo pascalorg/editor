@@ -1,18 +1,18 @@
 import { refuse } from '../agent-tools/refusal'
 import { type AnyNode, ItemNode } from '../schema'
-import { type CatalogAsset, catalogItemFields } from './catalog-asset'
 import {
   aabbsOverlap,
   collectDoorKeepouts,
   itemNodePlanCorners,
   itemPlanAabb,
   type PlanAabb,
-} from './door-clearance'
+} from '../services/door-clearance'
+import { anchorOf, furnitureKind } from '../services/furniture-kind'
+import { classifyPlacement, collectOccupiedFootprints } from '../services/layout-clearance'
+import { pointInPolygon, polygonBounds, type Vec2 } from '../services/plan-geometry'
+import { type CatalogAsset, catalogItemFields } from './catalog-asset'
 import { edgeFrame, roomToFurnish, WALL_GAP } from './furnish-room'
-import { anchorOf, furnitureKind } from './furniture-kind'
-import { classifyPlacement, collectOccupiedFootprints } from './layout-clearance'
 import type { LevelTargetInput } from './level-target'
-import { pointInPolygon, polygonBounds, type Vec2 } from './plan-geometry'
 import { levelRole } from './scene-queries'
 import type { AgentOperation } from './types'
 

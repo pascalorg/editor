@@ -30,6 +30,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { z } from 'zod'
 import { builtinPlugin } from '../index'
+import { click as clickOn } from './press-click'
 
 // The stair on the shared placement and move, driven the way a person does it, in both views.
 
@@ -173,7 +174,7 @@ const event = (x: number, z: number, extra = {}) =>
     nativeEvent: { altKey: false, target: new Element(), ...extra },
   }) as never
 const click = (x: number, z: number, extra = {}) =>
-  act(async () => emitter.emit('grid:click', event(x, z, extra)))
+  act(async () => clickOn('grid:click', event(x, z, extra)))
 const move = (x: number, z: number, extra = {}) =>
   act(async () => emitter.emit('grid:move', event(x, z, extra)))
 const mount = async (view: '2d' | '3d') => {

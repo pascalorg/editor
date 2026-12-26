@@ -1,23 +1,6 @@
 'use client'
 
-import {inspectionInfo} from '@pascal-app/core'
-import {
-  type AnyNode,
-  type AnyNodeId,
-  type BuildingNode,
-  emitter,
-  type GuideNode,
-  type LevelNode,
-  type ScanNode,
-  type SiteNode,
-  queryNodes,
-  useNodesOfKind,
-  useScene,
-  useSceneNodeSelector,
-  type ZoneNode,
-  useLocale,
-  usePascalI18n,
-} from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, type BuildingNode, emitter, type GuideNode, inspectionInfo, type LevelNode, type ScanNode, type SiteNode, queryNodes, useNodesOfKind, useScene, useSceneNodeSelector, type ZoneNode, useLocale, usePascalI18n, nodeAt } from '@pascal-app/core'
 import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { useViewer } from '@pascal-app/viewer'
 import {
@@ -74,6 +57,7 @@ import {
   type LevelDuplicatePreset,
 } from '@pascal-app/core/building'
 import { addStoreyOnTop } from './../../../../../lib/add-storey'
+import { commitOrSay } from './../../../../../lib/commit-or-say'
 import { offerExteriorWallCopy } from './../../../../../components/ui/level-wall-copy-prompt'
 import { deleteLevelWithFallbackSelection, navigateToLevel } from './../../../../../lib/level-selection'
 import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
@@ -806,7 +790,7 @@ const LevelItem = memo(function LevelItem({
       preset,
     })
 
-    applyNodeChanges({ create: createOps, update: updateOps })
+    if (!commitOrSay(() => applyNodeChanges({ create: createOps, update: updateOps }))) return
     selectLevel(newLevelId as LevelNode['id'], false)
     setDuplicateDialogOpen(false)
   }
@@ -1078,6 +1062,7 @@ const LevelsSection = memo(function LevelsSection({
 
   const handleAddLevel = () => {
     const newLevel = addStoreyOnTop(building.id)
+    if (!newLevel) return
     setSelection({ buildingId: building.id, levelId: newLevel.id })
     offerExteriorWallCopy(newLevel.id)
   }
@@ -1137,7 +1122,7 @@ const UnitsSection = memo(function UnitsSection({
   const unitIds = useSceneNodeSelector(
     useShallow((nodes) => {
       const building = nodes[buildingId] as BuildingNode | undefined
-      return (building?.children ?? []).filter((id) => nodes[id]?.type === 'unit')
+      return (building?.children ?? []).filter((id) => nodeAt(nodes, id, 'unit'))
     }),
   )
   const hasUnits = unitIds.length > 0
@@ -1213,8 +1198,8 @@ const ZoneItem = memo(function ZoneItem({
   const updateNode = useScene((state) => state.updateNode)
   const focusedUnitId = useViewer((state) => state.focusedUnitId)
   const focusedUnit = useSceneNodeSelector((nodes) => {
-    const unit = focusedUnitId ? nodes[focusedUnitId] : undefined
-    return unit?.type === 'unit' ? unit : null
+    const unit = nodeAt(nodes, focusedUnitId, 'unit')
+    return unit ? unit : null
   })
   const hoveredId = useViewer((state) => state.hoveredId)
   const setSelection = useViewer((state) => state.setSelection)
@@ -1428,7 +1413,7 @@ const RoomsSection = memo(function RoomsSection({ initiallyCollapsed = false }: 
     () =>
       selectedLevelId
         ? zones.filter(
-            (node): node is ZoneNode => node.type === 'zone' && node.parentId === selectedLevelId,
+            (node): node is ZoneNode => node.parentId === selectedLevelId,
           )
         : [],
     [zones, selectedLevelId],

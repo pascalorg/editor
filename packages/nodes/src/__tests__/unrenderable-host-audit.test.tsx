@@ -4,6 +4,7 @@ import {
   type BlockNode,
   BuildingNode,
   createSceneApi,
+  cutsHost,
   downspoutLink,
   emitter,
   getBlockFaceFrame,
@@ -15,6 +16,7 @@ import {
   nodeType,
   objectId,
   outletLink,
+  placementNeeds,
   registerNode,
   rendersHostedChildren,
   resolveSurfacePlacement,
@@ -70,6 +72,7 @@ import {
   settle,
   surfaceMove,
 } from './harness'
+import { click, pressDown } from './press-click'
 
 const site = SiteNode.parse({})
 const building = BuildingNode.parse({ parentId: site.id })
@@ -542,6 +545,7 @@ test('occupied named surface shows a rejected preview without mutating or commit
       const blocked = eventAt(world)
       await move(blocked)
       await act(async () => {
+        pressDown()
         emitter.emit(`${host.type}:click` as never, blocked as never)
         emitter.emit('node:click', blocked as never)
       })
@@ -554,6 +558,7 @@ test('occupied named surface shows a rejected preview without mutating or commit
     await move(valid)
     const preview = matrix(placementObject(renderer))!
     await act(async () => {
+      pressDown()
       emitter.emit(`${host.type}:click` as never, valid as never)
       emitter.emit('node:click', valid as never)
     })
@@ -703,7 +708,7 @@ test('Table Lamp overhang keeps the catalog preview pose when committed to each 
     const host = nodeRegistry.get(kind)!.schema.parse({
       ...seeded.host,
       ...(kind === 'shelf' ? { width: 1.2, depth: 0.3, rows: 3, height: 1.8 } : {}),
-      ...(kind === 'item' ? { asset: { ...asset, dimensions: [0.2, 0.4, 0.3] } } : {}),
+      ...(kind === 'item' ? { asset: { ...asset, dimensions: [0.3, 0.4, 0.3] } } : {}),
     }) as AnyNode
     expect(lamp.asset.attachTo).toBeUndefined()
     expect(lamp.asset.surface).toBeUndefined()
@@ -756,6 +761,7 @@ test('Table Lamp overhang keeps the catalog preview pose when committed to each 
       expect(before[13]).toBeCloseTo(world[1], 6)
       expect(before[14]).toBeCloseTo(world[2], 6)
       await act(async () => {
+        pressDown()
         emitter.emit(`${kind}:click` as never, event as never)
         emitter.emit('node:click', event as never)
         emitter.emit('grid:click', grid as never)
@@ -874,6 +880,7 @@ for (const kind of ['slab', 'wall'])
               : sceneRegistry.nodes.get(child.id),
           )!
           await act(async () => {
+            pressDown()
             emitter.emit(`${kind}:click` as never, event as never)
             emitter.emit('node:click', event as never)
             emitter.emit('grid:click', grid as never)
@@ -966,7 +973,10 @@ test('every built-in host: registry and catalog commits, rendering, JSON reload 
           // Floor items now resolve opening hits to their wall. This rendering audit
           // deliberately crosses door clearance; Alt permits that placement.
           const nativeEvent = {
-            altKey: mover === 'catalog' && def.placement?.family === 'hosted-opening',
+            altKey:
+              mover === 'catalog' &&
+              !!def.placement &&
+              cutsHost(placementNeeds(def.placement, def.defaults() as AnyNode)),
           }
           let hitObject = object ?? new Group()
           let faceIndex: number | undefined
@@ -1027,6 +1037,7 @@ test('every built-in host: registry and catalog commits, rendering, JSON reload 
             })
             expect(red, `${kind}/${mover}: valid preview`).toBe(false)
             await act(async () => {
+              pressDown()
               emitter.emit(`${kind}:click` as never, event as never)
               emitter.emit('node:click', event as never)
               emitter.emit('grid:click', grid as never)
@@ -1349,6 +1360,7 @@ for (const childKind of [
         expect(hasRedPreview(renderer), 'valid preview').toBe(false)
         expect(renderer.scene.children.at(-1)?.instance.visible, 'visible preview').toBe(true)
         await act(async () => {
+          pressDown()
           emitter.emit(`${hostKind}:click` as never, event as never)
           emitter.emit('node:click', event as never)
           emitter.emit('grid:click', grid as never)
@@ -1629,7 +1641,7 @@ for (const mover of ['catalog', 'registry'] as const)
               jest.advanceTimersByTime(1)
             })
             await settle(renderer)
-            await act(async () => emitter.emit('grid:click', event as never))
+            await act(async () => click('grid:click', event))
             await settle(renderer)
             expect(useInteractionScope.getState().scope.kind).toBe('idle')
           } else {

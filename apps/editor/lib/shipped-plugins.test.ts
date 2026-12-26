@@ -9,6 +9,7 @@ import {
   downspoutMount,
   emitter,
   GutterNode,
+  type LevelNode,
   nodeRegistry,
   onRegistryChange,
   PipeSegmentNode,
@@ -17,6 +18,7 @@ import {
   useScene,
   WallNode,
 } from '@pascal-app/core'
+import { buildLevelDuplicateCreateOps } from '@pascal-app/core/building'
 import { ELEMENT_ACTIVATIONS, isGeneralElement } from '@pascal-app/core/schema'
 import './bootstrap'
 
@@ -180,6 +182,30 @@ test('a tree, a pool and a walkway stay out of a copied group, as if they were n
     expect((minX + maxX) / 2).toBe(5)
     for (const node of [...own, ...fittings]) expect(nodes[node.id]).toEqual(house[node.id]!)
   }
+})
+
+test('trees: a tree goes up with a copy of its storey', async () => {
+  await plugins()
+  const { TreeNode } = await source('@pascal-app/plugin-trees', 'schema.ts')
+  const nodes = open([
+    TreeNode.parse({ id: 'tree_a', parentId: level, position: [3, 0, 3], height: 5 }),
+  ])
+  const storey = nodes[level] as LevelNode
+  const { createOps, updateOps, newLevelId, skippedNodes } = buildLevelDuplicateCreateOps({
+    nodes,
+    level: storey,
+    levels: [storey],
+    preset: 'everything',
+  })
+  expect(skippedNodes).toEqual([])
+  useScene.getState().applyNodeChanges({ create: createOps, update: updateOps })
+  const trees = Object.values(useScene.getState().nodes as Nodes).filter(
+    (node) => (node.type as string) === 'trees:tree',
+  )
+  expect(trees).toMatchObject([
+    { parentId: level, height: 5 },
+    { parentId: newLevelId, height: 5 },
+  ])
 })
 
 test('environment: grass keeps clear of what stands in it', async () => {

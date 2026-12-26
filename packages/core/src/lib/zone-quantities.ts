@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, CeilingNode, SlabNode, WallNode, ZoneNode } from '../schema'
 import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import type { AnyNodeId } from '../schema/types'
@@ -13,11 +14,13 @@ import {
   difference,
   distanceToBoundary,
   intersection,
+  type MultiPolygon,
   type Polygon,
   type Ring,
   union,
 } from './polygon-boolean'
 import { roomFloorPlate } from './room-floor-plate'
+import { computeRoomVolume } from './room-volume'
 import { detectSpacesForLevel, type Space } from './space-detection'
 
 type Point2D = readonly [number, number]
@@ -28,6 +31,7 @@ export type ZoneQuantityValue =
 
 export type ZoneQuantityReport = {
   classification: 'footprint' | 'enclosed-room'
+  footprint: MultiPolygon
   footprintArea: number
   perimeter: number
   edgeLengths: number[]
@@ -305,6 +309,7 @@ export function deriveZoneQuantityReport(
     const missing = unavailable('The room enclosure is open.')
     return {
       classification: 'footprint',
+      footprint: [],
       footprintArea: 0,
       perimeter: 0,
       edgeLengths: [],
@@ -315,9 +320,7 @@ export function deriveZoneQuantityReport(
     }
   }
   const levelId = zone.parentId
-  const levelNodes = levelId
-    ? Object.values(sceneNodes).filter((node) => node.parentId === levelId)
-    : []
+  const levelNodes = levelId ? queryNodes(sceneNodes, { parentId: levelId }) : []
   const walls = levelNodes.filter((node): node is WallNode => isNativeWall(node))
   const slabs = levelNodes.filter((node): node is SlabNode => isNativeSlab(node))
   const wallEffectiveHeight = (wall: WallNode) => {
@@ -332,15 +335,18 @@ export function deriveZoneQuantityReport(
     )
     return getWallTop(wall, levelId ?? '', sceneNodes, support.elevation, 0.5) - support.elevation
   }
-  const edgeLengths = [zone.polygon, ...(zone.holes ?? [])].flatMap((ring) =>
-    ring.map((start, index) => {
-      const end = ring[(index + 1) % ring.length]
-      return end ? pointDistance(start, end) : 0
-    }),
-  )
+  const realVolume = computeRoomVolume(zone, sceneNodes)
+  const edgeLengths =
+    realVolume?.edgeLengths ??
+    [zone.polygon, ...(zone.holes ?? [])].flatMap((ring) =>
+      ring.map((start, index) => {
+        const end = ring[(index + 1) % ring.length]
+        return end ? pointDistance(start, end) : 0
+      }),
+    )
   const footprint = { outer: zone.polygon, holes: zone.holes ?? [] }
   const footprintArea = area([footprint])
-  const perimeter = edgeLengths.reduce((sum, length) => sum + length, 0)
+  const perimeter = realVolume?.perimeter ?? edgeLengths.reduce((sum, length) => sum + length, 0)
   const floorPlate = roomFloorPlate(slabs, zone.id)
   const clearFootprint = floorPlate?.plateRole
     ? difference(footprint, levelWallCover(walls))
@@ -412,7 +418,19 @@ export function deriveZoneQuantityReport(
       : unavailable(slabCoverage.reason)
 
   let volume: ZoneQuantityValue
-  if (slabCoverage.status === 'unavailable') {
+  const measured = realVolume && (zone.spaceRole === 'room' || zone.top || realVolume.cut)
+  if (measured) {
+    volume =
+      realVolume.volume > 0
+        ? {
+            status: 'available',
+            value: realVolume.volume,
+            note: realVolume.sloped
+              ? 'Room volume computed from real sloped top surface and floor outline.'
+              : 'Room volume computed from bound vertical extent and floor outline.',
+          }
+        : unavailable('The room vertical extent is zero or inverted.')
+  } else if (slabCoverage.status === 'unavailable') {
     volume = unavailable(slabCoverage.reason)
   } else if (ceilingCoverage.status === 'unavailable') {
     volume = unavailable(ceilingCoverage.reason)
@@ -430,12 +448,22 @@ export function deriveZoneQuantityReport(
 
   return {
     classification: topologyEnclosesZone || boundaryWallSpans ? 'enclosed-room' : 'footprint',
-    footprintArea,
+    footprint: realVolume?.footprint ?? [footprint],
+    footprintArea: realVolume?.floorArea ?? footprintArea,
     perimeter,
     edgeLengths,
     boundaryWallIds,
-    wallSurface,
-    floorSurface,
+    wallSurface: measured
+      ? { status: 'available', value: realVolume.wallArea, note: 'Surface of the room sides.' }
+      : wallSurface,
+    floorSurface:
+      realVolume && (zone.top || realVolume.cut)
+        ? {
+            status: 'available',
+            value: realVolume.floorArea,
+            note: 'Area of the room floor after openings.',
+          }
+        : floorSurface,
     volume,
   }
 }

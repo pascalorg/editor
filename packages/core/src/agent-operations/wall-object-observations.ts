@@ -14,9 +14,10 @@ import {
   rotateVector,
   transformPoint,
 } from '../procedural-items/spatial'
+import { levelById } from '../runtime/node-queries'
 import type { AnyNode, ItemNode, WallNode } from '../schema'
-import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
-import { getLevelElevations, getWallTop } from '../services/storey'
+import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
+import { getLevelElevations, getWallTopRange } from '../services/storey'
 import { getWallBodyCenterOffset, getWallLocalFaceZ } from '../systems/wall/wall-frame'
 import { queryNodes } from './scene-queries'
 
@@ -123,11 +124,7 @@ function wallSolid(
   nodes: Readonly<Record<string, AnyNode>>,
 ): MultiPolygon | undefined {
   const support = wallSupportForNodes(wall, nodes).elevation
-  const height =
-    Math.max(
-      getWallTop(wall, wall.parentId!, nodes, support, 0),
-      getWallTop(wall, wall.parentId!, nodes, support, 1),
-    ) - support
+  const height = getWallTopRange(wall, wall.parentId!, nodes, support).high - support
   const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
   if (
     ![height, length, support, wall.thickness ?? 0.1].every(Number.isFinite) ||
@@ -139,11 +136,11 @@ function wallSolid(
   for (const child of queryNodes(nodes, { parentId: wall.id })) {
     // Wall cutters have no persisted XY outline: their bounds cannot prove solid contact.
     if (
-      (child.type === 'item' || isNativeDoor(child) || isNativeWindow(child)) &&
+      (child?.type === 'item' || hasNativeTrait(child, 'wallCut')) &&
       child.source?.manifest.cutout
     )
       return
-    if (!isNativeDoor(child) && !isNativeWindow(child)) continue
+    if (!hasNativeTrait(child, 'wallCut')) continue
     const cut = getOpeningWallCut(wall, child, nodes)
     // For shaped openings the enclosing rectangle conservatively withholds evidence.
     holes.push(
@@ -201,13 +198,12 @@ export function wallObjectObservations(
     )
       continue
     const wall = item.parentId ? nodes[item.parentId] : undefined
-    const level = wall?.parentId ? nodes[wall.parentId] : undefined
+    const level = levelById(nodes, wall?.parentId)
     if (
       !isNativeWall(wall) ||
       !wall.visible ||
       wall.curveOffset ||
-      level?.type !== 'level' ||
-      !level.visible ||
+      !level?.visible ||
       !finiteVector(item.rotation) ||
       !finiteVector(item.scale) ||
       item.scale.some((v) => v <= 0) ||

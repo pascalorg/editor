@@ -6,10 +6,13 @@ import {
   type CeilingNode,
   type FloorOpeningNode,
   type GridEvent,
+  openingsForSurface,
+  openingWithin,
   pointInPolygon2D,
   resolveCeilingHeight,
   roomFloorElevation,
   sceneRegistry,
+  storeyOutline,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
@@ -26,7 +29,12 @@ import {
 } from 'three'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
 import { EDITOR_LAYER } from '../../lib/constants'
-import { openingRoom, roomSurfaceOpenings, useFloorEditSession } from '../../lib/floor-edit-session'
+import {
+  openingRoom,
+  roomSurfaceOpenings,
+  selectFloorOpening,
+  useFloorEditSession,
+} from '../../lib/floor-edit-session'
 import { useOpeningDraft } from '../../lib/floor-opening-draft'
 
 // The openings of the room being edited ("Edit floor", its selected ceiling, or a
@@ -55,8 +63,17 @@ export function openingElevation(nodes: Nodes, opening: FloorOpeningNode): numbe
   return zoneId ? roomFloorElevation(nodes, zoneId) : 0.05
 }
 
-/** An opening its stair or lift cut, which it keeps following. */
-const isCutByOwner = ({ source }: FloorOpeningNode) => source === 'stair' || source === 'elevator'
+/** An opening as another storey has it: one drawn on a ceiling opens the floor above it too. */
+const seenFrom = (
+  opening: FloorOpeningNode,
+  levelId: string,
+  drawnOn: FloorOpeningNode['drawnOn'],
+): FloorOpeningNode =>
+  opening.parentId === levelId ? opening : { ...opening, parentId: levelId, drawnOn }
+
+/** An opening its stair or lift cut, which only they reshape. */
+const isCutByOwner = ({ source }: FloorOpeningNode) =>
+  source === 'stair' || source === 'elevator' || source === 'room'
 
 /**
  * The opening of `levelId` a click goes through, nearest first. It has no mesh to answer the
@@ -78,8 +95,13 @@ export function openingUnderClick(
   const { origin, direction } = localRay
   let nearest: FloorOpeningNode | null = null
   let nearestAt = Number.POSITIVE_INFINITY
-  for (const opening of useScene.document.byKind('floor-opening') as readonly FloorOpeningNode[]) {
-    if (opening.parentId !== levelId || opening.visible === false || isCutByOwner(opening)) continue
+  const drawn = useScene.document.byKind('floor-opening') as readonly FloorOpeningNode[]
+  const around = openingsForSurface(nodes, levelId, 'floor').filter((o) => o.parentId !== levelId)
+  for (const opening of [
+    ...drawn.filter((o) => o.parentId === levelId),
+    ...around.map((o) => seenFrom(o, levelId, 'floor')),
+  ]) {
+    if (opening.visible === false || isCutByOwner(opening)) continue
     const at = (base + openingElevation(nodes, opening) - origin[1]) / direction[1]
     if (!(at > 0 && at < nearestAt)) continue
     const point: [number, number] = [origin[0] + direction[0] * at, origin[2] + direction[2] * at]
@@ -99,29 +121,23 @@ function useShownOpenings(): { levelId: string | null; openings: FloorOpeningNod
   )
   return useMemo(() => {
     const shown = new Map<string, FloorOpeningNode>()
-    const add = (list: FloorOpeningNode[]) => {
-      for (const opening of list) shown.set(opening.id, opening)
-    }
     let levelId: string | null = null
-    if (floorSession) {
-      add(roomSurfaceOpenings(nodes, floorSession.zoneId, 'floor'))
-      levelId = floorSession.levelId
+    const add = (zoneId: string, on: string | null, surface: FloorOpeningNode['drawnOn']) => {
+      levelId = on
+      if (!on) return
+      for (const opening of roomSurfaceOpenings(nodes, zoneId, surface))
+        shown.set(opening.id, seenFrom(opening, on, surface))
     }
+    if (floorSession) add(floorSession.zoneId, floorSession.levelId, 'floor')
     const ceiling = selectedId
       ? (useScene.document.byKind('ceiling') as readonly CeilingNode[]).find(
           (entry) => entry.id === selectedId,
         )
       : undefined
-    if (ceiling?.zoneId) {
-      add(roomSurfaceOpenings(nodes, ceiling.zoneId, 'ceiling'))
-      levelId = ceiling.parentId
-    }
-    if (draftHost) {
-      add(roomSurfaceOpenings(nodes, draftHost.zoneId, draftHost.drawnOn))
-      levelId = draftHost.levelId
-    }
+    if (ceiling?.zoneId) add(ceiling.zoneId, ceiling.parentId, 'ceiling')
+    if (draftHost) add(draftHost.zoneId, draftHost.levelId, draftHost.drawnOn)
     const selected = selectedId ? nodes[selectedId as AnyNodeId] : undefined
-    if (selected?.type === 'floor-opening') {
+    if (selected?.type === 'floor-opening' && !shown.has(selected.id)) {
       shown.set(selected.id, selected)
       levelId = selected.parentId
     }
@@ -155,11 +171,13 @@ function fillGeometry(polygon: FloorOpeningNode['polygon'], y: number) {
 
 function OpeningOutline({
   opening,
+  polygon: stored,
   elevation,
   selected,
   materials,
 }: {
   opening: FloorOpeningNode
+  polygon: FloorOpeningNode['polygon']
   elevation: number
   selected: boolean
   materials: {
@@ -171,7 +189,7 @@ function OpeningOutline({
   const live = useLiveNodeOverrides((s) => s.overrides.get(opening.id)) as
     | Partial<FloorOpeningNode>
     | undefined
-  const polygon = live?.polygon ?? opening.polygon
+  const polygon = live?.polygon ?? stored
   const geometry = useMemo(
     () => ({
       line: outlineGeometry(polygon, elevation + LIFT),
@@ -188,7 +206,7 @@ function OpeningOutline({
   )
   const select = (event: ThreeEvent<MouseEvent>) => {
     event.stopPropagation()
-    useViewer.getState().setSelection({ selectedIds: [opening.id] })
+    selectFloorOpening(opening)
   }
   return (
     <group data-floor-opening={opening.id}>
@@ -256,18 +274,28 @@ export function FloorOpeningsOverlay3D() {
       root.current.matrix.copy(level.matrixWorld)
     }
   })
+  const storey = useMemo(
+    () => (levelId && openings.length ? storeyOutline(nodes, levelId) : []),
+    [nodes, levelId, openings],
+  )
   if (!levelId || openings.length === 0) return null
   return (
     <group matrixAutoUpdate={false} ref={root}>
-      {openings.map((opening) => (
-        <OpeningOutline
-          elevation={openingElevation(nodes, opening)}
-          key={opening.id}
-          materials={materials}
-          opening={opening}
-          selected={opening.id === selectedId}
-        />
-      ))}
+      {openings.flatMap((opening) => {
+        const selected = opening.id === selectedId
+        // One in hand shows the outline its corners are on.
+        const rings = selected ? [opening.polygon] : openingWithin(opening.polygon, storey)
+        return rings.map((polygon, index) => (
+          <OpeningOutline
+            elevation={openingElevation(nodes, opening)}
+            key={`${opening.id}:${index}`}
+            materials={materials}
+            opening={opening}
+            polygon={polygon}
+            selected={selected}
+          />
+        ))
+      })}
     </group>
   )
 }

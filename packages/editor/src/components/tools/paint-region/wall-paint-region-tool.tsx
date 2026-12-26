@@ -6,6 +6,7 @@ import {
   emitter,
   formatLinearMeasurement,
   isNativeWall,
+  nodeAt,
   sceneRegistry,
   TUNING,
   useScene,
@@ -163,8 +164,8 @@ function hoverHit(raycaster: Raycaster): WallRegionHit | null {
     hit: ReturnType<Raycaster['intersectObject']>[number]
   } | null = null
   const walls = paintableLevelIds().flatMap((levelId) => {
-    const level = nodes[levelId as AnyNodeId]
-    return level?.type === 'level' ? level.children : []
+    const level = nodeAt(nodes, levelId, 'level')
+    return level ? level.children : []
   })
   for (const childId of walls) {
     const wall = nodes[childId as AnyNodeId]
