@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile } from 'node:child_process'
 import net from 'node:net'
+import path from 'node:path'
 import { CliError } from './errors.js'
 
 export function isProcessRunning(pid: number): boolean {
@@ -29,6 +30,21 @@ export async function terminateProcess(pid: number): Promise<void> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
   }
+}
+
+/**
+ * Stops a command and everything it started. On Windows npm commands run inside `cmd.exe`, and
+ * `child.kill()` would stop only that wrapper.
+ */
+export function killCommand(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'): void {
+  if (process.platform !== 'win32' || child.pid === undefined) {
+    child.kill(signal)
+    return
+  }
+  const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
+  execFile(taskkill, ['/pid', String(child.pid), '/T', '/F'], (error) => {
+    if (error) child.kill(signal)
+  })
 }
 
 export async function findAvailablePort(preferredPort: number): Promise<number> {
