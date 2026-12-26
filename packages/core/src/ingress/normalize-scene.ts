@@ -49,6 +49,7 @@ import {
   validatePortLinkChanges,
 } from '../services/port-links'
 import { isPortNode, PORT_NODE_KINDS } from '../services/ports'
+import { cutHierarchyCyclesSteps } from '../utils/cut-hierarchy-cycles'
 import { migrateElementShape } from '../utils/element-shape-migration'
 import { healSceneNodesSteps } from '../utils/heal-scene-graph'
 import { sanitizeItemAssetUrls } from '../utils/item-asset-urls'
@@ -870,6 +871,11 @@ export function normalizeScenePlugins<T extends StoredScene>(
   return finishSteps(normalizeScenePluginSteps(source, normalizers))
 }
 
+function* withoutCycles<T extends StoredScene>(scene: T): Generator<void, T> {
+  const nodes = yield* cutHierarchyCyclesSteps(scene.nodes, scene.rootNodeIds)
+  return nodes === scene.nodes ? scene : { ...scene, nodes }
+}
+
 /** Every stored-scene ingress enters here; replicas receive its canonical output. */
 export function* normalizeSceneSteps<T extends StoredScene>(
   source: T,
@@ -880,7 +886,10 @@ export function* normalizeSceneSteps<T extends StoredScene>(
   let scene = yield* normalizeScenePluginSteps(source, options.pluginNormalizers, current)
   // A published partial view has no complete scene tree to reconcile.
   // Run the very same family steps without synthesizing omitted scene data.
-  if (options.storedGraph === 'projection') return yield* upgradeFamilySteps(scene, options, true)
+  if (options.storedGraph === 'projection') {
+    const result = yield* upgradeFamilySteps(scene, options, true)
+    return { ...result, scene: yield* withoutCycles(result.scene) }
+  }
   // A live identity wins over a stale held copy, including its version, slot and join row.
   if (scene.quarantine) {
     const held = scene.quarantine
@@ -926,6 +935,8 @@ export function* normalizeSceneSteps<T extends StoredScene>(
   const currentSnapshot =
     currentOnly &&
     (!options.storedGraph || options.storedGraph === 'fragment' || inspectingSnapshot)
+  // Healing reads a loop as stale links and would drop the nodes in it.
+  if (!currentSnapshot || options.storedGraph === 'inspect') scene = yield* withoutCycles(scene)
   if (currentSnapshot) {
     // An agent may inspect a graph with one-sided parent links. Repair its
     // hierarchy without running historical geometry migrations on live edits.
@@ -981,7 +992,8 @@ export function* normalizeSceneSteps<T extends StoredScene>(
   for (const error of result.report.failures)
     console.error('[scene load] Object held in quarantine', error)
   // Upgrade returns the owned dictionary or a replacement. Only records are shared.
-  let nodes = result.scene.nodes
+  // The upgrade can reparent nodes and bring held records back, so their links are checked here.
+  let { nodes } = yield* withoutCycles(result.scene)
   for (const id in nodes) {
     yield
     const node = nodes[id]
