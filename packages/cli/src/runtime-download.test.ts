@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { copyFile, mkdir, mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { copyFile, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import http from 'node:http'
+import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import { isProxyBypassed, resolveProxyUrl } from './http-download.js'
@@ -205,6 +207,28 @@ describe('web runtime resolution order', () => {
     expect(result.runtime.version).toBe('1.2.3')
     expect(await readActiveRuntime(fixture.paths)).toBeNull()
     expect(await findInstalledRuntime(fixture.paths, '1.2.3')).not.toBeNull()
+  })
+
+  test('stops a download that grows past the published archive size', async () => {
+    const fixture = await createFixture()
+    const archive = await readFile(fixture.archiveFile)
+    let body = archive
+    using server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(body) })
+    // The CLI only speaks https; this carries its request to the local server without a certificate.
+    using _https = spyOn(https, 'request').mockImplementation(http.request as typeof https.request)
+    const url = `https://127.0.0.1:${server.port}/runtime.tar.gz`
+    await writeFile(fixture.sourceFile, JSON.stringify({ ...fixture.source, url }))
+    const install = () =>
+      ensureWebRuntime({ paths: fixture.paths, sourceFile: fixture.sourceFile, environment: {} })
+
+    body = Buffer.concat([archive, Buffer.alloc(1)])
+    await expect(install()).rejects.toMatchObject({
+      code: 'runtime_download_failed',
+      message: expect.stringContaining(`more than ${archive.byteLength} bytes`),
+    })
+
+    body = archive
+    expect(await install()).toMatchObject({ installed: true, runtime: { version: '1.2.3' } })
   })
 
   test('reports a malformed proxy URL without its password', async () => {

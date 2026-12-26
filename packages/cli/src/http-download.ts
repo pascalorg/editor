@@ -16,6 +16,8 @@ export interface DownloadProgress {
 }
 
 export interface DownloadOptions {
+  /** Size of the file the caller expects. The download stops as soon as it passes it. */
+  maxBytes: number
   environment?: NodeJS.ProcessEnv
   onProgress?: (progress: DownloadProgress) => void
   timeoutMs?: number
@@ -29,7 +31,7 @@ export interface DownloadOptions {
 export async function downloadToFile(
   url: string,
   destination: string,
-  options: DownloadOptions = {},
+  options: DownloadOptions,
 ): Promise<number> {
   const environment = options.environment ?? process.env
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -49,7 +51,7 @@ export async function downloadToFile(
       response.resume()
       throw new CliError('download_failed', `${target.href} returned HTTP ${status}.`)
     }
-    return writeResponse(response, destination, options.onProgress)
+    return writeResponse(response, destination, options)
   }
 }
 
@@ -143,7 +145,7 @@ async function requestOnce(
 async function writeResponse(
   response: http.IncomingMessage,
   destination: string,
-  onProgress: ((progress: DownloadProgress) => void) | undefined,
+  { maxBytes, onProgress }: DownloadOptions,
 ): Promise<number> {
   const declared = Number(response.headers['content-length'])
   const total = Number.isFinite(declared) && declared > 0 ? declared : null
@@ -158,6 +160,10 @@ async function writeResponse(
     }
     response.on('data', (chunk: Buffer) => {
       received += chunk.byteLength
+      if (received > maxBytes) {
+        fail(new CliError('download_failed', `The server sent more than ${maxBytes} bytes.`))
+        return
+      }
       if (!file.write(chunk)) response.pause()
       const now = Date.now()
       if (onProgress && now - lastReport >= PROGRESS_INTERVAL_MS) {
