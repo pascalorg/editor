@@ -30,6 +30,7 @@ import { readJsonFile } from '../json-files.js'
 import { connectManagedMcp } from '../mcp-connector.js'
 import { getMcpServiceStatus } from '../mcp-service.js'
 import { resolvePascalPaths } from '../paths.js'
+import { killCommand } from '../process-control.js'
 import { listLocalProjects, projectUrl, resolveLocalProject } from '../projects.js'
 import { ensureWebRuntime } from '../runtime-download.js'
 import { TerminalProgress } from '../terminal-progress.js'
@@ -1137,8 +1138,8 @@ async function spawnAndCapture(
   let forceKill: ReturnType<typeof setTimeout> | undefined
   const terminateInstaller = (error: CliError) => {
     captureError ??= error
-    child.kill('SIGTERM')
-    forceKill ??= setTimeout(() => child.kill('SIGKILL'), 5_000)
+    killCommand(child)
+    forceKill ??= setTimeout(() => killCommand(child, 'SIGKILL'), 5_000)
   }
   const capture = (target: Buffer[]) => (chunk: Buffer) => {
     capturedBytes += chunk.byteLength
