@@ -13,6 +13,24 @@ const GUARD_CABLE = 0.5 * IN
 const GUARD_POST_ABOVE_CAP = 3 * IN
 const GUARD_POST_CAP_T = 1 * IN
 
+/**
+ * The most pieces one fence is built of. Length, height and pitches are unbounded in saved scenes;
+ * past these counts the posts and infill stand further apart, the boards widen, and the segments a
+ * run is cut into lengthen instead.
+ */
+export const FENCE_PIECE_LIMITS = {
+  /** Bays between posts. */
+  bays: 1000,
+  /** Balusters, pickets or slats. */
+  uprights: 5000,
+  /** Cables or boards, one over another. */
+  rows: 500,
+  /** Segments of one run along the fence. */
+  segments: 5000,
+  /** Segments of every row together. */
+  rowSegments: 20_000,
+} as const
+
 /** A box standing on the fence's base: its centre, the turn about the vertical axis, its size along its own axes. */
 export type GuardPost = {
   position: [number, number, number]
@@ -79,7 +97,10 @@ export function layoutGuardFence(fence: FenceNode): GuardLayout {
   const capTop = H
   const capBottom = H - GUARD_CAP_T
   const topRailBottom = capBottom - GUARD_RAIL_D
-  const bays = Math.max(1, Math.ceil(length / Math.max(fence.postSpacing, postW * 2)))
+  const bays = Math.min(
+    FENCE_PIECE_LIMITS.bays,
+    Math.max(1, Math.ceil(length / Math.max(fence.postSpacing, postW * 2))),
+  )
   const stations: number[] = []
   for (let i = 0; i <= bays; i++) stations.push(i / bays)
 
@@ -133,7 +154,7 @@ export function layoutGuardFence(fence: FenceNode): GuardLayout {
     const bottomRailTop = clearance + GUARD_RAIL_D
     base.push(run(clearance + GUARD_RAIL_D / 2, GUARD_RAIL_D, GUARD_RAIL_T))
     const balH = Math.max(topRailBottom - bottomRailTop, 0.05)
-    const pitch = GUARD_BALUSTER + gap
+    const pitch = Math.max(GUARD_BALUSTER + gap, length / FENCE_PIECE_LIMITS.uprights)
     const halfT = GUARD_BALUSTER / 2 / length
     for (let s = pitch; s < length - GUARD_BALUSTER; s += pitch) {
       const t = s / length
@@ -148,15 +169,32 @@ export function layoutGuardFence(fence: FenceNode): GuardLayout {
         split: false,
       })
     }
-  } else if (infillKind === 'cable') {
-    // ½ in cables `gap` apart from `clearance` up to under the top rail
-    for (let y = clearance; y < topRailBottom - GUARD_CABLE; y += gap)
-      infill.push(run(y + GUARD_CABLE / 2, GUARD_CABLE, GUARD_CABLE))
   } else {
-    // boards `gap` apart from `clearance` up to under the top rail
-    const boardT = Math.max(fence.thickness, 0.012)
-    for (let y = clearance; y + GUARD_BOARD_D <= topRailBottom + 1e-6; y += GUARD_BOARD_D + gap)
-      infill.push(run(y + GUARD_BOARD_D / 2, GUARD_BOARD_D, boardT))
+    // The row count is bounded as well as the pitch: far up, a small pitch adds nothing to `y`.
+    const { rows } = FENCE_PIECE_LIMITS
+    const minPitch = (topRailBottom - clearance) / rows
+    if (infillKind === 'cable') {
+      // ½ in cables `gap` apart from `clearance` up to under the top rail
+      const pitch = Math.max(gap, minPitch)
+      for (
+        let y = clearance, row = 0;
+        row < rows && y < topRailBottom - GUARD_CABLE;
+        y += pitch, row++
+      )
+        infill.push(run(y + GUARD_CABLE / 2, GUARD_CABLE, GUARD_CABLE))
+    } else {
+      // boards `gap` apart from `clearance` up to under the top rail
+      const boardT = Math.max(fence.thickness, 0.012)
+      const widen = Math.max(1, minPitch / (GUARD_BOARD_D + gap))
+      const boardD = GUARD_BOARD_D * widen
+      const pitch = (GUARD_BOARD_D + gap) * widen
+      for (
+        let y = clearance, row = 0;
+        row < rows && y + boardD <= topRailBottom + 1e-6;
+        y += pitch, row++
+      )
+        infill.push(run(y + boardD / 2, boardD, boardT))
+    }
   }
 
   return { posts, infill, base, rail }
@@ -164,16 +202,20 @@ export function layoutGuardFence(fence: FenceNode): GuardLayout {
 
 /**
  * The fractions a run between `startT` and `endT` is cut at: segments no longer than
- * `maxSegmentLength`, so a curved fence bends them.
+ * `maxSegmentLength`, so a curved fence bends them, and no more than `maxSegments` of them.
  */
 export function fenceBlockSegments(
   fence: FenceNode,
   startT: number,
   endT: number,
   maxSegmentLength: number,
+  maxSegments: number = FENCE_PIECE_LIMITS.segments,
 ): [number, number][] {
   const length = getFenceCenterlineLength(fence) * Math.max(1e-4, endT - startT)
-  const count = Math.max(1, Math.ceil(length / Math.max(1e-4, maxSegmentLength)))
+  const count = Math.min(
+    maxSegments,
+    Math.max(1, Math.ceil(length / Math.max(1e-4, maxSegmentLength))),
+  )
   return Array.from({ length: count }, (_, index) => [
     startT + (endT - startT) * (index / count),
     startT + (endT - startT) * ((index + 1) / count),

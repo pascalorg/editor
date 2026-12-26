@@ -1439,6 +1439,11 @@ export {
   sampleFenceSpline,
 } from './systems/fence/fence-spline'
 export {
+  FENCE_PIECE_LIMITS,
+  fenceBlockSegments,
+  layoutGuardFence,
+} from './systems/fence/guard-layout'
+export {
   authorStairOpeningPatches,
   openingShapeCuts,
   openingShapeSides,
