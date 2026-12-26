@@ -315,7 +315,12 @@ export function itemBodies(nodes: Nodes): {
 
 function rootOf(item: ItemNode, nodes: Nodes): ItemNode {
   let root = item
-  for (let parent = root.parentId ? nodes[root.parentId] : undefined; parent?.type === 'item'; ) {
+  const passed = new Set<AnyNode>()
+  for (
+    let parent = root.parentId ? nodes[root.parentId] : undefined;
+    parent?.type === 'item' && !passed.has(parent);
+  ) {
+    passed.add(parent)
     root = parent
     parent = root.parentId ? nodes[root.parentId] : undefined
   }

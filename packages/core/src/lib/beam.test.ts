@@ -267,5 +267,9 @@ describe('posts under beams', () => {
       [0, 0],
       [2, 0],
     ])
+    // An absurd length stops adding posts and spreads them out.
+    const long = postStationsAlong([0, 0], [1e4, 0], 2.4)
+    expect(long).toHaveLength(501)
+    expect(long.at(-1)).toEqual([1e4, 0])
   })
 })

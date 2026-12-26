@@ -2,7 +2,7 @@ import { expect, spyOn, test } from 'bun:test'
 import { loadSceneProgressively } from '../document/progressive-load'
 import { SceneDocument } from '../document/scene-document'
 import { nodeRegistry } from '../registry'
-import { BuildingNode, ElementNode, LevelNode, SlabNode } from '../schema'
+import { BuildingNode, ElementNode, ItemNode, LevelNode, SiteNode, SlabNode } from '../schema'
 import { cloneSceneGraph, forkSceneGraph } from '../utils/clone-scene-graph'
 import { healSceneNodesSteps } from '../utils/heal-scene-graph'
 import * as legacy from './legacy-scene'
@@ -330,6 +330,54 @@ test('the worker and fallback both repair versioned stored graphs before publica
     })
     expect(publications).toBe(1)
     expect(replies).toBe(Number(worker))
+  }
+})
+
+test('a stored scene whose nodes contain each other opens as a tree', () => {
+  const site = { ...SiteNode.parse({ id: 'site_loop' }), children: ['building_loop'] }
+  const building = {
+    ...BuildingNode.parse({ id: 'building_loop', parentId: site.id }),
+    children: ['level_loop'],
+  }
+  const level = {
+    ...LevelNode.parse({ id: 'level_loop', parentId: building.id }),
+    children: ['item_a'],
+  }
+  const asset = {
+    id: 'chair',
+    name: 'Chair',
+    category: 'furniture',
+    thumbnail: '',
+    src: '/items/chair.glb',
+    dimensions: [1, 1, 1],
+  }
+  const a = { ...ItemNode.parse({ id: 'item_a', parentId: level.id, asset }), children: ['item_b'] }
+  const b = { ...ItemNode.parse({ id: 'item_b', parentId: a.id, asset }), children: [] }
+  const tree = Object.fromEntries([site, building, level, a, b].map((node) => [node.id, node]))
+  const loops = [
+    { [a.id]: { ...a, parentId: b.id }, [b.id]: { ...b, children: [a.id] } },
+    { [a.id]: { ...a, children: [a.id, b.id] } },
+    { [b.id]: { ...b, children: [a.id] } },
+    { [building.id]: { ...building, parentId: level.id } },
+    { [site.id]: { ...site, parentId: site.id } },
+  ]
+  for (const loop of loops) {
+    const source = {
+      ...familyVersionFields(),
+      nodes: { ...tree, ...loop },
+      rootNodeIds: [site.id],
+    }
+    const stored = structuredClone(source)
+    for (const storedGraph of ['repair', 'projection'] as const) {
+      const { nodes, rootNodeIds } = normalizeScene(source, { storedGraph }).scene
+      expect(rootNodeIds).toEqual([site.id])
+      for (const id in tree)
+        expect(nodes[id]).toMatchObject({
+          parentId: tree[id]!.parentId,
+          children: tree[id]!.children,
+        })
+    }
+    expect(source).toEqual(stored)
   }
 })
 

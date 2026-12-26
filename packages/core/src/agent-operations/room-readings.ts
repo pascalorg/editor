@@ -251,7 +251,10 @@ function placeItem(
 ): { point?: [number, number]; zoneId?: string; hung?: RoomPiece['hung'] } | null {
   let attached = item
   let root = item.parentId ? nodes[item.parentId] : undefined
-  while (root?.type === 'item') {
+  // A scene loaded for inspection may hold items that contain each other.
+  const passed = new Set<AnyNode>()
+  while (root?.type === 'item' && !passed.has(root)) {
+    passed.add(root)
     attached = root
     root = root.parentId ? nodes[root.parentId] : undefined
   }

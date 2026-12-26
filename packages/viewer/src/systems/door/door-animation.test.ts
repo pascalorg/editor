@@ -58,6 +58,20 @@ describe('operation door open kinematics', () => {
   }
 })
 
+test('a roll-up door too tall for its slats draws wider ones, down to the sill', () => {
+  const slats = (height: number) => {
+    const mesh = buildDoorPreviewMesh(DoorNode.parse({ doorType: 'garage-rollup', height }))
+    const curtain = mesh.getObjectByName(MOVING_GROUP['garage-rollup']!)!
+    // A 24-vertex box per slat line, top to bottom, then the bottom bar.
+    const lines = (curtain.children.at(-1) as THREE.Mesh).geometry.getAttribute('position')
+    return { count: lines.count / 24 - 1, lowest: lines.getY(lines.count - 48) }
+  }
+  expect(slats(2.1).count).toBe(22)
+  const tall = slats(200)
+  expect(tall.count).toBeLessThanOrEqual(256)
+  expect(tall.lowest).toBeLessThan(-198)
+})
+
 for (const slidingStyle of ['patio', 'bypass'] as const) {
   for (const leafCount of [2, 3, 4] as const) {
     for (const slideDirection of ['left', 'right'] as const) {

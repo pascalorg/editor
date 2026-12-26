@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import { lstat, open, readdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { CliError } from './errors.js'
+import { safeLine } from './terminal-text.js'
 
 export const VIEWER_DEPLOY_MAX_FILES = 2000
 export const VIEWER_DEPLOY_MAX_TOTAL_BYTES = 100 * 1024 * 1024
@@ -645,11 +646,6 @@ function validHeaders(value: unknown): value is Record<string, string> {
   )
 }
 
-function safeLine(value: string): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal output must not contain controls
-  const clean = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
-  return clean.replace(/\s+/g, ' ').trim()
-}
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

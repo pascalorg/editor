@@ -529,9 +529,7 @@ function generalElementClass(
   if (!(requested in IFC4_ELEMENT_ATTRIBUTES))
     return { ...PROXY, objectType: ELEMENT_CLASSES[bimClass].ifcClass }
   const entity = requested
-  const predefined = enumValue(
-    predefinedType && /^[A-Z_]+$/.test(predefinedType) ? predefinedType : 'NOTDEFINED',
-  )
+  const predefined = enumValue(predefinedType)
   const dimension = (key: string) => (positiveMeasure(params[key]) ? params[key] : null)
   return {
     entity,
@@ -2898,7 +2896,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         ...(concrete
           ? [
               type.predefinedType === 'USERDEFINED' ? type.name : null,
-              enumValue(type.predefinedType ?? 'NOTDEFINED'),
+              enumValue(type.predefinedType),
             ]
           : []),
         // Operation/partitioning, parameter precedence and the user-defined label.
