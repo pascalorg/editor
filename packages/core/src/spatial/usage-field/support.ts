@@ -63,11 +63,15 @@ export function floorUnder(
 
 /** Whether a node, or anything it hangs from, is hidden. */
 export function isHidden(node: AnyNode, nodes: Nodes): boolean {
+  // A scene loaded for inspection may hold nodes that contain each other.
+  const passed = new Set<AnyNode>()
   for (
     let current: AnyNode | undefined = node;
-    current;
+    current && !passed.has(current);
     current = current.parentId ? nodes[current.parentId] : undefined
-  )
+  ) {
     if (current.visible === false && current?.type !== 'site') return true
+    passed.add(current)
+  }
   return false
 }

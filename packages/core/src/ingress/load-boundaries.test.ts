@@ -368,7 +368,7 @@ test('a stored scene whose nodes contain each other opens as a tree', () => {
       rootNodeIds: [site.id],
     }
     const stored = structuredClone(source)
-    for (const storedGraph of ['repair', 'inspect', 'projection'] as const) {
+    for (const storedGraph of ['repair', 'projection'] as const) {
       const { nodes, rootNodeIds } = normalizeScene(source, { storedGraph }).scene
       expect(rootNodeIds).toEqual([site.id])
       for (const id in tree)

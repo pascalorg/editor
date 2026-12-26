@@ -935,8 +935,10 @@ export function* normalizeSceneSteps<T extends StoredScene>(
   const currentSnapshot =
     currentOnly &&
     (!options.storedGraph || options.storedGraph === 'fragment' || inspectingSnapshot)
-  // Healing reads a loop as stale links and would drop the nodes in it.
-  if (!currentSnapshot || options.storedGraph === 'inspect') scene = yield* withoutCycles(scene)
+  // An agent sees a loop reported and edits around it, so inspection keeps it. For the rest it
+  // goes before healing, which reads a loop as stale links and would drop the nodes in it.
+  const inspecting = options.storedGraph === 'inspect'
+  if (!currentSnapshot && !inspecting) scene = yield* withoutCycles(scene)
   if (currentSnapshot) {
     // An agent may inspect a graph with one-sided parent links. Repair its
     // hierarchy without running historical geometry migrations on live edits.
@@ -993,7 +995,7 @@ export function* normalizeSceneSteps<T extends StoredScene>(
     console.error('[scene load] Object held in quarantine', error)
   // Upgrade returns the owned dictionary or a replacement. Only records are shared.
   // The upgrade can reparent nodes and bring held records back, so their links are checked here.
-  let { nodes } = yield* withoutCycles(result.scene)
+  let { nodes } = inspecting ? result.scene : yield* withoutCycles(result.scene)
   for (const id in nodes) {
     yield
     const node = nodes[id]
