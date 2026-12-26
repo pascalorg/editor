@@ -180,7 +180,11 @@ function parseProxyUrl(value: string): URL {
   try {
     proxy = new URL(candidate)
   } catch {
-    throw new CliError('download_failed', `Invalid proxy URL: ${value}`)
+    // The value can hold the proxy's password, and this message ends up in CI logs.
+    throw new CliError(
+      'download_failed',
+      'Invalid proxy URL. Check HTTPS_PROXY and ALL_PROXY; special characters in the user name or password must be percent-encoded.',
+    )
   }
   if (proxy.protocol !== 'http:' && proxy.protocol !== 'https:') {
     throw new CliError('download_failed', `Unsupported proxy protocol: ${proxy.protocol}`)

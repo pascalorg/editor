@@ -207,6 +207,21 @@ describe('web runtime resolution order', () => {
     expect(await findInstalledRuntime(fixture.paths, '1.2.3')).not.toBeNull()
   })
 
+  test('reports a malformed proxy URL without its password', async () => {
+    const fixture = await createFixture()
+
+    const failure = await ensureWebRuntime({
+      paths: fixture.paths,
+      sourceFile: fixture.sourceFile,
+      environment: { HTTPS_PROXY: 'http://user:s3cret/pw@proxy.example:3128' },
+    }).catch((error: unknown) => error)
+
+    expect(failure).toMatchObject({ code: 'runtime_download_failed' })
+    const report = JSON.stringify([(failure as Error).message, failure])
+    expect(report).toContain('HTTPS_PROXY')
+    expect(report).not.toContain('s3cret')
+  })
+
   test('names the archive, the digest and the offline escape hatch when the download fails', async () => {
     const fixture = await createFixture()
 
