@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **`pascal update` ignores the current folder.** It runs npm from the home directory, so a project's `.npmrc` or `node_modules` no longer decides what gets installed. A registry set in `~/.npmrc` or the global npmrc still applies.
 - **Core downspout imports** — Import `planAutomaticDownspouts` and `resolveAutomaticDownspoutLength` from `@pascal-app/core`; they are no longer exported from `@pascal-app/core/schema`, keeping schema initialization independent of runtime systems. `AutoDownspoutPlacement` and `AutomaticDownspoutInput` remain available as type-only exports from both entry points.
 
 ### Removed
