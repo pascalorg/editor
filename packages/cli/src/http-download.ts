@@ -1,7 +1,7 @@
 import { createWriteStream } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import type { Socket } from 'node:net'
+import { isIP, type Socket } from 'node:net'
 import tls from 'node:tls'
 import { CliError } from './errors.js'
 import { version } from './version.js'
@@ -63,14 +63,27 @@ export function resolveProxyUrl(target: URL, environment: NodeJS.ProcessEnv): st
   return configured?.trim() ? configured.trim() : null
 }
 
+function stripIpv6Brackets(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, '')
+}
+
 export function isProxyBypassed(hostname: string, noProxy: string | undefined): boolean {
   if (!noProxy?.trim()) return false
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const host = stripIpv6Brackets(hostname.toLowerCase())
   for (const raw of noProxy.split(/[,\s]+/)) {
     const entry = raw.trim().toLowerCase()
     if (!entry) continue
     if (entry === '*') return true
-    const pattern = entry.replace(/^\*/, '').replace(/^\./, '').replace(/:\d+$/, '')
+    let pattern: string
+    if (entry.startsWith('[')) {
+      const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(entry)
+      if (!bracketed) continue
+      pattern = bracketed[1]!
+    } else if (entry.includes(':') && entry.indexOf(':') !== entry.lastIndexOf(':')) {
+      pattern = entry
+    } else {
+      pattern = entry.replace(/^\*/, '').replace(/^\./, '').replace(/:\d+$/, '')
+    }
     if (!pattern) continue
     if (host === pattern || host.endsWith(`.${pattern}`)) return true
   }
@@ -96,14 +109,15 @@ async function requestOnce(
   timeoutMs: number,
 ): Promise<http.IncomingMessage> {
   const proxy = resolveProxyUrl(target, environment)
+  const targetHostname = stripIpv6Brackets(target.hostname)
   const agent = proxy
     ? new TunnelAgent(
         await openProxyTunnel(parseProxyUrl(proxy), target, timeoutMs),
-        target.hostname,
+        targetHostname,
       )
     : undefined
   const request = https.request({
-    hostname: target.hostname,
+    hostname: targetHostname,
     port: target.port || 443,
     path: `${target.pathname}${target.search}`,
     method: 'GET',
@@ -197,7 +211,7 @@ async function openProxyTunnel(proxy: URL, target: URL, timeoutMs: number): Prom
   }
   const requestFn = proxy.protocol === 'https:' ? https.request : http.request
   const request = requestFn({
-    host: proxy.hostname,
+    host: stripIpv6Brackets(proxy.hostname),
     port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80),
     method: 'CONNECT',
     path: authority,
@@ -231,18 +245,19 @@ async function openProxyTunnel(proxy: URL, target: URL, timeoutMs: number): Prom
 
 class TunnelAgent extends https.Agent {
   private readonly tunnel: Socket
-  private readonly servername: string
+  private readonly targetHost: string
 
-  constructor(tunnel: Socket, servername: string) {
+  constructor(tunnel: Socket, targetHost: string) {
     super({ keepAlive: false, maxSockets: 1 })
     this.tunnel = tunnel
-    this.servername = servername
+    this.targetHost = targetHost
   }
 
   override createConnection(): tls.TLSSocket {
     return tls.connect({
       socket: this.tunnel,
-      servername: this.servername,
+      host: this.targetHost,
+      ...(isIP(this.targetHost) ? {} : { servername: this.targetHost }),
       ALPNProtocols: ['http/1.1'],
     })
   }

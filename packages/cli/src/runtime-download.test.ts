@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { copyFile, mkdir, mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises'
+import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { isProxyBypassed, resolveProxyUrl } from './http-download.js'
+import { downloadToFile, isProxyBypassed, resolveProxyUrl } from './http-download.js'
 import { resolvePascalPaths } from './paths.js'
 import { findInstalledRuntime, installBundledRuntime, readActiveRuntime } from './runtime.js'
 import {
@@ -263,6 +265,91 @@ describe('proxy configuration', () => {
     expect(isProxyBypassed('notgithub.com', 'github.com')).toBe(false)
     expect(isProxyBypassed('github.com', '')).toBe(false)
     expect(isProxyBypassed('github.com', undefined)).toBe(false)
+  })
+
+  test('matches bracketed and unbracketed IPv6 NO_PROXY entries', () => {
+    expect(isProxyBypassed('[::1]', '::1')).toBe(true)
+    expect(isProxyBypassed('[::1]', '[::1]')).toBe(true)
+    expect(isProxyBypassed('[::1]', '[::1]:443')).toBe(true)
+    expect(isProxyBypassed('[2001:db8::1]', '2001:db8::1')).toBe(true)
+    expect(isProxyBypassed('[2001:db8::1]', '[2001:db8::1]:8443')).toBe(true)
+    expect(isProxyBypassed('[::1]', '[::1]:invalid')).toBe(false)
+    expect(
+      resolveProxyUrl(new URL('https://[::1]/runtime.tar.gz'), {
+        HTTPS_PROXY: 'http://proxy:3128',
+        NO_PROXY: '::1',
+      }),
+    ).toBeNull()
+    expect(
+      resolveProxyUrl(new URL('https://[::1]/runtime.tar.gz'), {
+        HTTPS_PROXY: 'http://proxy:3128',
+        NO_PROXY: '[::1]:443',
+      }),
+    ).toBeNull()
+  })
+
+  test('connects directly to unbracketed IPv6 host when NO_PROXY bypasses proxy', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'pascal-ipv6-bypass-'))
+    roots.push(root)
+    let connected = false
+    const server = net.createServer((socket) => {
+      connected = true
+      socket.destroy()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '::1', resolve))
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('expected IPv6 server port')
+      await expect(
+        downloadToFile(
+          `https://[::1]:${address.port}/runtime.tar.gz`,
+          path.join(root, 'runtime.tar.gz'),
+          {
+            environment: {
+              HTTPS_PROXY: 'http://proxy.invalid:3128',
+              NO_PROXY: '::1',
+            },
+            timeoutMs: 2000,
+          },
+        ),
+      ).rejects.toMatchObject({ code: 'download_failed' })
+      expect(connected).toBe(true)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  test('tunnels HTTPS to an IPv6 host via an IPv6 proxy without an IP TLS servername', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'pascal-ipv6-proxy-'))
+    roots.push(root)
+    let connectTarget: string | undefined
+    let tlsAttempted = false
+    const proxy = http.createServer()
+    proxy.on('connect', (req, clientSocket) => {
+      connectTarget = req.url
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      clientSocket.once('data', () => {
+        tlsAttempted = true
+        clientSocket.destroy()
+      })
+    })
+    await new Promise<void>((resolve) => proxy.listen(0, '::1', resolve))
+    try {
+      const address = proxy.address()
+      if (!address || typeof address === 'string') throw new Error('expected IPv6 proxy port')
+      await expect(
+        downloadToFile('https://[::1]:8443/runtime.tar.gz', path.join(root, 'runtime.tar.gz'), {
+          environment: {
+            HTTPS_PROXY: `http://[::1]:${address.port}`,
+          },
+          timeoutMs: 2000,
+        }),
+      ).rejects.toMatchObject({ code: 'download_failed' })
+      expect(connectTarget).toBe('[::1]:8443')
+      expect(tlsAttempted).toBe(true)
+    } finally {
+      await new Promise<void>((resolve) => proxy.close(() => resolve()))
+    }
   })
 })
 
