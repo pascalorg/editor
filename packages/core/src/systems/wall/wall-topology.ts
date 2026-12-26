@@ -6,6 +6,7 @@ import { openingHostFacing } from '../../lib/opening-casing'
 import { wallSupportForNodes } from '../../lib/opening-floor-datum'
 import { detectOpenWallEnds, type OpenWallEnd, wallEndJoinCandidate } from '../../lib/room-graph'
 import { terrainSupportLift } from '../../lib/terrain-support'
+import { isRoomBoundary } from '../../registry/room-boundaries'
 import { indexNodeRecordSteps, queryNodes, queryWalls } from '../../runtime/node-queries'
 import { editRecord, nodeRecordVersion, recordBase, recordEdits } from '../../runtime/record-edits'
 import {
@@ -912,7 +913,10 @@ export function planWallInsertion(
   // Rooms name the walls that enclose them; a split wall's replacements take
   // its place, as they do for an explicit division or a merge.
   const replacements = new Map(
-    splitPlans.map(([wallId, split]) => [wallId, split.create.map((wall) => wall.id)] as const),
+    splitPlans.map(([wallId, split]): [string, string[]] => [
+      wallId,
+      split.create.map((wall) => wall.id),
+    ]),
   )
   const zoneUpdates =
     replacements.size > 0
@@ -1499,7 +1503,7 @@ function isFrozenRingTupleArray(ring: ReadonlyArray<readonly [number, number]>):
 
 function isFrozenIndexedNode(node: AnyNode): boolean {
   if (!Object.isFrozen(node)) return false
-  if (hasNativeTrait(node, 'joins') || node.type === 'separator') {
+  if (isRoomBoundary(node)) {
     return Object.isFrozen(node.start) && Object.isFrozen(node.end)
   }
   if (hasNativeTrait(node, 'polygon') || node.type === 'zone' || node.type === 'ceiling') {
@@ -1517,22 +1521,39 @@ function isFrozenIndexedNode(node: AnyNode): boolean {
 }
 
 /**
- * The level's open wall ends, each candidate moved to where Join walls will put the end, so a
- * preview draws the join it makes. `nodes` must hold what the walls host: an opening can turn
- * a squared corner back into a straight join. Room detection (room-graph) stays planner-free.
+ * The level's open wall ends as they stand, and `joined`: one of them with its candidate moved to
+ * where Join walls will put the end, so a preview draws the join it makes. Planning a join is most
+ * of the work, so ask only for ends that are shown. `nodes` must hold what the walls host: an
+ * opening can turn a squared corner back into a straight join. Room detection (room-graph) stays
+ * planner-free.
  */
-export function findOpenWallEnds(
-  nodes: Readonly<Record<string, AnyNode>>,
-  levelId: string,
-): OpenWallEnd[] {
+export function openWallEnds(nodes: Readonly<Record<string, AnyNode>>, levelId: string) {
   const indexed = finishSteps(indexNodeRecordSteps(nodes, isFrozenIndexedNode))
-  return detectOpenWallEnds(indexed, levelId).map((end) => {
+  const planned = new Map<OpenWallEnd, OpenWallEnd>()
+  const plan = (end: OpenWallEnd): OpenWallEnd => {
     if (!end.candidate) return end
     const result = planJoinOpenWallEnd(indexed, end)
     if (!result.ok) return end
     const point = end.end === 'start' ? result.plan.resolvedStart : result.plan.resolvedEnd
     return { ...end, candidate: { ...end.candidate, point } }
-  })
+  }
+  return {
+    ends: detectOpenWallEnds(indexed, levelId),
+    joined: (end: OpenWallEnd): OpenWallEnd => {
+      const known = planned.get(end) ?? plan(end)
+      planned.set(end, known)
+      return known
+    },
+  }
+}
+
+/** Every open wall end of the level, joined. */
+export function findOpenWallEnds(
+  nodes: Readonly<Record<string, AnyNode>>,
+  levelId: string,
+): OpenWallEnd[] {
+  const { ends, joined } = openWallEnds(nodes, levelId)
+  return ends.map(joined)
 }
 
 /** Fold drop-time connections into the move's atomic batch, including linked moved walls. */

@@ -24,7 +24,6 @@ export const leanToExtensionRenderDefinition: NodeRenderDefinition<typeof LeanTo
     ...coreDefinitions['lean-to-extension'],
     exterior: true,
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
   },
   relations: {

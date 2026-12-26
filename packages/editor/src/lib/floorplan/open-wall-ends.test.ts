@@ -4,6 +4,7 @@ import {
   isNativeWall,
   LevelNode,
   type OpenWallEnd,
+  openWallEnds,
   planJoinOpenWallEnd,
   type SceneCommit,
   subscribeSceneCommits,
@@ -165,9 +166,6 @@ test('Join emits one scene commit and one undo step, restoring both wall endpoin
     expect(useScene.getState().nodes[target.id]).toEqual(target)
     commits.length = 0
     expect(joinOpenWallEnd({ ...diagnostic, point: [1, 0] })).toBe('This wall end has changed')
-    expect(joinOpenWallEnd({ ...diagnostic, candidate: undefined })).toBe(
-      'The other wall has moved or is no longer available',
-    )
     expect(commits).toHaveLength(0)
     useScene.setState({ readOnly: true })
     expect(joinOpenWallEnd(diagnostic)).toBe('This scene is read-only')
@@ -179,6 +177,46 @@ test('Join emits one scene commit and one undo step, restoring both wall endpoin
     useScene.temporal.setState(history)
   }
 })
+
+// Far from the end, but it stands between the two: only without it do they meet as they are.
+for (const [thickness, gap] of [
+  [0.1, 0.04],
+  [0.8, 0.25],
+] as const)
+  test(`a marker from before a far wall went joins nothing (${thickness} m thick)`, () => {
+    const before = useScene.getState()
+    const history = useScene.temporal.getState()
+    const wall = (id: string, start: [number, number], end: [number, number]) =>
+      WallNode.parse({ id, parentId: 'level_join', start, end, thickness })
+    const walls = [
+      wall('wall_a', [-12, 0], [0, 0]),
+      wall('wall_b', [0, 4], [0, gap]),
+      wall('wall_c', [-8, -2], [-8, 2]),
+    ]
+    const level = LevelNode.parse({ id: 'level_join', children: walls.map(({ id }) => id) })
+    const put = (shown: WallNode[]) =>
+      useScene.setState({
+        nodes: Object.fromEntries([level, ...shown].map((node) => [node.id, node])),
+        readOnly: false,
+      })
+    try {
+      useScene.temporal.getState().resume()
+      put(walls)
+      const { ends, joined } = openWallEnds(useScene.getState().nodes, level.id)
+      const marked = ends.map(joined).find(({ wallId }) => wallId === 'wall_b')!
+      expect(marked.candidate).toBeDefined()
+      put(walls.slice(0, 2))
+      useScene.temporal.getState().clear()
+      expect(joinOpenWallEnd(marked)).toBe('This wall end has changed')
+      expect(useScene.getState().nodes['wall_b' as never]).toEqual(walls[1] as never)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+      put(walls)
+      expect(joinOpenWallEnd(marked)).toBeNull()
+    } finally {
+      useScene.setState(before)
+      useScene.temporal.setState(history)
+    }
+  })
 
 test('a gap core plans as a squared corner shows once, on the end that moves', () => {
   // Both ends name the corner (0, 1): wall_a stays put, wall_b slides 9 cm down onto it.

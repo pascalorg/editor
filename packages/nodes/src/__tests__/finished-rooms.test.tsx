@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   type CeilingNode,
+  DoorNode,
   ItemNode,
   initializeWallLayout,
   LevelNode,
@@ -18,6 +19,7 @@ import { act } from '@react-three/test-renderer'
 import { type DrawnView, openView, storey } from './drawn-views'
 import { checkRelease, detectRooms } from './edit-checker'
 import { installEditorScene, level } from './editor-scene'
+import { planHandleDrag } from './plan-handle-drag'
 
 // What a person did to a room upstairs outlasts what is done to the walls that hold it up, and
 // nothing is taken from it without a word.
@@ -187,5 +189,51 @@ describe('what checks every input of these tests', () => {
       })
     await expect(checkRelease(release)).rejects.toThrow('Taken without a word')
     expect(steps()).toBeGreaterThan(0)
+  })
+})
+
+describe('a room upstairs that a pulled end leaves open is told of from the first step', () => {
+  const open = 'Study on Floor 1 will be left open.'
+  /** Pulls the tall wall's end through these points and lets go: what was said, and is said after. */
+  const pulled = async (...points: At[]) => {
+    let beside: string | null | undefined
+    await act(async () => {
+      const drag = planHandleDrag('wall_tall', 'end', [0, 0])
+      for (const point of points) drag.move(point, true)
+      beside = word()
+      drag.release()
+    })
+    expect(upstairs<ZoneNode>('zone')).toMatchObject([{ enclosureStatus: 'open' }])
+    return [beside, useFloorplanMode.getState().notice?.message]
+  }
+
+  test('let go of at once', async () => {
+    await study('2d')
+    expect(await pulled([-1, 0])).toEqual([open, undefined])
+  })
+
+  test('once, however many steps it took', async () => {
+    await study('2d')
+    expect(await pulled([-1, 0], [-1.1, 0])).toEqual([open, undefined])
+  })
+
+  test('also where a door stops it short', async () => {
+    await study('2d')
+    await act(async () =>
+      useScene.getState().createNode(
+        DoorNode.parse({
+          id: 'door_tall',
+          parentId: 'wall_tall',
+          wallId: 'wall_tall',
+          position: [2, 1.05, 0],
+          width: 0.9,
+        }),
+        'wall_tall' as AnyNodeId,
+      ),
+    )
+    const [beside, after] = await pulled([0, 3.7])
+    expect(beside).toContain('Door needs this space')
+    expect(beside).toContain(open)
+    expect(after).toBeUndefined()
   })
 })

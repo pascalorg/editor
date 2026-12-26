@@ -1,6 +1,6 @@
 import type { BoundaryNode } from '../../lib/room-topology-index'
-import type { AnyNode, WallNode } from '../../schema'
-import { isNativeDoor, isNativeWall, isNativeWindow } from '../../schema/element-base-kinds'
+import type { AnyNode } from '../../schema'
+import { hasNativeTrait, isNativeWall } from '../../schema/element-base-kinds'
 import {
   getWallArcData,
   getWallCurveFrameAt,
@@ -19,7 +19,6 @@ export function boundaryStation(wall: BoundaryNode, point: Point) {
 }
 
 export function boundaryPoint(wall: BoundaryNode, t: number): Point {
-  if (wall.type === 'separator') return at(wall.start, wall.end, t)
   const { point } = getWallCurveFrameAt(wall, t)
   return [point.x, point.y]
 }
@@ -105,7 +104,7 @@ export function dropCrossingCuts(nodes: StructureNodes, moving: Set<string>, lev
 
 export function clearOpeningCuts(
   nodes: Record<string, AnyNode>,
-  wall: WallNode,
+  wall: BoundaryNode,
   cuts: number[],
   force: boolean,
 ): StructureConflict | undefined {
@@ -130,9 +129,7 @@ export function clearOpeningCuts(
       return [t * length - padding, t * length + padding] as Point
     })
     .sort((a, b) => a[0] - b[0])
-  const openings = wallAttachments(nodes, wall).filter(
-    (node) => isNativeDoor(node) || isNativeWindow(node),
-  )
+  const openings = wallAttachments(nodes, wall).filter((node) => hasNativeTrait(node, 'wallCut'))
   const occupied = openings.filter((node) =>
     stations.some(
       ([lo, hi]) =>

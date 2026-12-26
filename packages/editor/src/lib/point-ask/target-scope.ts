@@ -1,5 +1,6 @@
 import {
   type AnyNode,
+  type BoundaryNode,
   containsPoint,
   detectSpacesForLevel,
   getBlockFaceFrame,
@@ -12,7 +13,7 @@ import {
   nodeAt,
   nodeRegistry,
   polygonInteriorPoint,
-  type SeparatorNode,
+  roomBoundaryMode,
   type WallNode,
 } from '@pascal-app/core'
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
@@ -216,20 +217,18 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
   const rooms = (levelId: string) => {
     let result = topology.get(levelId)
     if (!result) {
-      const boundaries = (nodesByLevel.get(levelId) ?? []).flatMap<WallNode | SeparatorNode>(
-        (node) => {
-          if (!isNativeWall(node) && node.type !== 'separator') return []
-          const host = parentFrame(node)
-          if (!host) return []
-          return [
-            {
-              ...node,
-              start: transform([node.start[0], 0, node.start[1]], host),
-              end: transform([node.end[0], 0, node.end[1]], host),
-            },
-          ]
-        },
-      )
+      const boundaries = ((nodesByLevel.get(levelId) ?? []) as BoundaryNode[]).flatMap((node) => {
+        if (!roomBoundaryMode(node)) return []
+        const host = parentFrame(node)
+        if (!host) return []
+        return [
+          {
+            ...node,
+            start: transform([node.start[0], 0, node.start[1]], host),
+            end: transform([node.end[0], 0, node.end[1]], host),
+          },
+        ]
+      })
       result = detectSpacesForLevel(levelId, boundaries)
       topology.set(levelId, result)
     }
@@ -245,23 +244,14 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
   for (const id of targetIds) {
     const zone = nodeAt(nodes, id, 'zone')
     if (!zone) continue
-    const data = fields(zone)
     const host = parentFrame(zone)
     if (!host) continue
-    for (const key of roomContentsOnly ? [] : ['boundaryWallIds', 'boundarySeparatorIds']) {
-      const ids = data[key]
-      if (Array.isArray(ids))
-        for (const boundaryId of ids) {
-          if (typeof boundaryId !== 'string') continue
-          const boundary = nodes[boundaryId]
-          if (
-            boundary &&
-            parentFrame(boundary)?.levelId === host.levelId &&
-            ((key === 'boundaryWallIds' && isNativeWall(boundary)) ||
-              (key === 'boundarySeparatorIds' && boundary.type === 'separator'))
-          )
-            seeds.add(boundaryId)
-        }
+    for (const id of roomContentsOnly
+      ? []
+      : [...(zone.boundaryWallIds ?? []), ...(zone.boundarySeparatorIds ?? [])]) {
+      const boundary = nodes[id]
+      if (boundary && roomBoundaryMode(boundary) && parentFrame(boundary)?.levelId === host.levelId)
+        seeds.add(id)
     }
     const outline = shape(zone, host)
     if (outline.polygon.length < 3) continue
@@ -276,14 +266,15 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
       }
       continue
     }
-    const needsWalls = !Array.isArray(data.boundaryWallIds) || data.boundaryWallIds.length === 0
-    const needsSeparators =
-      !Array.isArray(data.boundarySeparatorIds) || data.boundarySeparatorIds.length === 0
+    const needed = {
+      body: !zone.boundaryWallIds?.length,
+      line: !zone.boundarySeparatorIds?.length,
+    }
     if (
-      levelNodes.some(
-        (node) =>
-          (isNativeWall(node) && needsWalls) || (node.type === 'separator' && needsSeparators),
-      )
+      levelNodes.some((node) => {
+        const mode = roomBoundaryMode(node)
+        return mode && needed[mode]
+      })
     ) {
       const interior = polygonInteriorPoint(outline, true)
       for (const room of rooms(host.levelId).rooms) {
@@ -293,14 +284,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
         }
         if (!covers(roomShape, interior) && !covers(outline, polygonInteriorPoint(roomShape, true)))
           continue
-        for (const span of room.spans) {
-          const boundary = nodes[span.boundaryId]
-          if (
-            (isNativeWall(boundary) && needsWalls) ||
-            (boundary?.type === 'separator' && needsSeparators)
-          )
-            seeds.add(span.boundaryId)
-        }
+        for (const span of room.spans) if (needed[span.mode]) seeds.add(span.boundaryId)
       }
     }
     for (const node of levelNodes) {

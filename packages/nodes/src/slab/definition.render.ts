@@ -65,7 +65,6 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
           slabSupportHeightAt(node as SlabNodeType, x, z, context.nodes),
       },
     },
-    duplicable: true,
     deletable: true,
     // Unified slot model: one paintable floor surface with a declared default,
     // painted through the registry `capabilities.paint` dispatch like the shelf.

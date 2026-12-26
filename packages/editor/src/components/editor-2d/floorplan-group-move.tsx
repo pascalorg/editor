@@ -5,6 +5,7 @@ import {
   type FloorplanGeometry,
   type FloorplanPalette,
   formatLinearMeasurement,
+  groupParticipants,
   TUNING,
   useScene,
 } from '@pascal-app/core'
@@ -21,7 +22,7 @@ import { useGroupDrag } from '../../store/use-group-drag'
 import { useMovingNode } from '../../store/use-interaction-scope'
 import { VIEW_2D } from '../../store/view-layout'
 import { beginGroupSession, holdGroup } from '../editor/group-session'
-import { computeGroupPlanBox, groupParticipants } from '../editor/group-transform-shared'
+import { computeGroupPlanBox } from '../editor/group-transform-shared'
 import { useMeshSettleEpoch } from '../editor/use-mesh-settle-epoch'
 import { useFloorplanSceneRotation } from './floorplan-render-context'
 
@@ -42,7 +43,8 @@ export function startFloorplanGroupMove(
 ): boolean {
   const { selectedIds, levelId } = useViewer.getState().selection
   if (selectedIds.length < 2 || !selectedIds.includes(nodeId)) return false
-  if (!groupParticipants([nodeId], levelId, useScene.getState().nodes).length) return false
+  if (!groupParticipants(selectedIds, levelId, useScene.getState().nodes).includes(nodeId))
+    return false
   const from = clientToPlan(press.clientX, press.clientY)
   if (!from) return false
   return holdGroup({

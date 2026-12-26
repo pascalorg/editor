@@ -8,6 +8,8 @@ import {
 } from '../agent-tools'
 import { isAgentRefusal } from '../agent-tools/refusal'
 import { SceneDocument } from '../document/scene-document'
+import { frame } from '../procedural-items/spatial'
+import { loadPlugin, nodeRegistry } from '../registry/registry'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import {
   type AnyNode,
@@ -16,11 +18,13 @@ import {
   CeilingNode,
   DoorNode,
   ElementNode,
+  FenceNode,
   ItemNode,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
   SkylightNode,
+  SlabNode,
   StructuralGridNode,
   WallNode,
   WindowNode,
@@ -250,6 +254,39 @@ describe('move_node', () => {
     ).toBe('move_to_ambiguous')
   })
 
+  test('what is drawn by its points translates whole, whatever its kind', () => {
+    const nodes = scene()
+    const slab = SlabNode.parse({
+      id: 'slab_yard',
+      parentId: 'level_a',
+      polygon: [
+        [0, 0],
+        [2, 0],
+        [2, 2],
+      ],
+    })
+    const fence = FenceNode.parse({
+      id: 'fence_yard',
+      parentId: 'level_a',
+      start: [0, 0],
+      end: [3, 0],
+    })
+    const all = { ...nodes, [slab.id]: slab, [fence.id]: fence }
+    const { result, after } = moved(all, { id: slab.id, by: [1, -1] } as never)
+    expect(result).toMatchObject({ host: 'level', position: [1, 0, -1] })
+    expect((after[slab.id] as SlabNode).polygon).toEqual([
+      [1, -1],
+      [3, -1],
+      [3, 1],
+    ])
+    expect(
+      (moved(all, { id: fence.id, by: [0, 1] } as never).after[fence.id] as FenceNode).end,
+    ).toEqual([3, 1])
+    expect(refusalCode(() => moveNode(all, { id: fence.id, to: [1, 1] } as never, context))).toBe(
+      'move_to_ambiguous',
+    )
+  })
+
   test('refusals name what cannot move and what to use instead', () => {
     expect(
       refusalCode(() => moveNode(scene(), { id: 'missing', by: [1, 0] } as never, context)),
@@ -287,6 +324,62 @@ describe('move_node', () => {
 })
 
 describe('duplicate_node', () => {
+  test('a copied wall keeps the marks of its doors, whatever they read like', () => {
+    const nodes = scene()
+    const marked = { ...nodes, door_a: { ...nodes.door_a!, mark: 'door_a' } } as typeof nodes
+    const { changes } = duplicateNode(marked, { ids: ['wall_a'], offset: [0, 9] }, context)
+    const door = changes!.create!.find(({ node }) => node.type === 'door')!.node
+    expect(door).toMatchObject({ mark: 'door_a' })
+  })
+
+  test('a host of no element class brings its door, on the same storey', () => {
+    const restore = nodeRegistry._snapshot()
+    void loadPlugin({
+      id: 'x:plugin',
+      apiVersion: 1,
+      kinds: {
+        'x:screen': {
+          place: { points: ['start', 'end'] },
+          surfaceHost: {
+            features: () => ['a'],
+            evaluate: () => frame([0, 0, 0], [0, 0, 0]),
+            opening: { features: () => ['a'], distance: () => 0 },
+          },
+        },
+      },
+    })
+    const doc = new SceneDocument()
+    const local = { origin: 'local', history: 'record' } as const
+    const building = BuildingNode.parse({ id: 'building_x' })
+    const level = LevelNode.parse({ id: 'level_x', parentId: building.id })
+    const screen = {
+      id: 'x:screen_a',
+      type: 'x:screen',
+      object: 'node',
+      visible: true,
+      metadata: {},
+      parentId: level.id,
+      children: [],
+      start: [0, 0],
+      end: [3, 0],
+    } as unknown as AnyNode
+    const door = DoorNode.parse({ id: 'door_x', parentId: screen.id, position: [1, 1.05, 0] })
+    doc.transact(local, (tx) =>
+      tx.createNodes([building, level, screen, door].map((node) => ({ node }))),
+    )
+    const { result, changes } = duplicateNode(
+      doc.snapshot().nodes,
+      { ids: [screen.id], offset: [0, 2] },
+      context,
+    )
+    expect(result).toMatchObject({ totalCreated: 2 })
+    expect(changes!.create!.map(({ node }) => node)).toMatchObject([
+      { start: [0, 2], end: [3, 2] },
+      { type: 'door', containedIn: level.id },
+    ])
+    restore()
+  })
+
   for (const twoAxes of [false, true])
     test(`an offset copy retains its ${twoAxes ? 'two-axis' : 'one-axis'} binding after insertion`, () => {
       const building = BuildingNode.parse({ id: 'building_bound' })

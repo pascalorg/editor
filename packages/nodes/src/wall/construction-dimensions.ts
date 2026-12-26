@@ -10,11 +10,10 @@ import {
   getWallChordFrame,
   getWallLocalFaceZ,
   getWallMidpointHandlePoint,
+  hasNativeTrait,
   isCurvedWall,
   isNativeColumn,
-  isNativeDoor,
   isNativeWall,
-  isNativeWindow,
   queryNodes,
   type WallNode,
   type WindowNode,
@@ -120,7 +119,7 @@ export function buildLevelWallConstructionDimensionPlan(
   }
   const openingsByWallId = new Map<string, OpeningNode[]>()
   for (const node of candidates) {
-    if ((!isNativeDoor(node) && !isNativeWindow(node)) || node.visible === false) continue
+    if (!hasNativeTrait(node, 'wallCut') || node.visible === false) continue
     const host = node.wallId ?? node.parentId
     if (!host) continue
     const openings = openingsByWallId.get(host) ?? []
@@ -582,7 +581,7 @@ export function buildWallConstructionDimensions(
   ]
 
   const openings = ctx.children
-    .filter((child): child is OpeningNode => isNativeDoor(child) || isNativeWindow(child))
+    .filter((child): child is OpeningNode => hasNativeTrait(child, 'wallCut'))
     .flatMap((opening) => {
       const halfWidth = Math.max(0, opening.width) / 2
       const start = clamp(opening.position[0] - halfWidth, 0, wallLength)

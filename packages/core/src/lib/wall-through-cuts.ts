@@ -1,4 +1,5 @@
 import { verticalLevelIndexes } from '../intent/graph'
+import { verticalMembership } from '../intent/vertical-levels'
 import { isImmutableNodeRecord, queryWalls, readOnlyNodeRecord } from '../runtime/node-queries'
 import type { AnyNode, SlabNode } from '../schema'
 import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
@@ -43,10 +44,10 @@ export const continuousWallCuts: CutPublisher = (wall, { nodes, host: slab }) =>
     !wall.top
   )
     return []
-  const member = verticalLevelIndexes(nodes).members.get(wall.id)
+  const elevations = getLevelElevations(nodes)
+  const member = verticalMembership(wall, nodes, elevations)
   if (!member) return []
   const body = liftedManualSlab(nodes, slab)
-  const elevations = getLevelElevations(nodes)
   const floor = elevations.get(slab.parentId)?.baseY ?? 0
   const { topY: top, baseY: base } = member
   if (top <= floor + body.elevation + 0.001 || base >= floor + body.elevation - body.thickness)

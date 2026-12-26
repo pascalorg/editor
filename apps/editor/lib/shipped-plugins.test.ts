@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   type AnyNode,
   type AnyNodeId,
+  carriedPlace,
   type DownspoutNode,
   discoverPlugins,
   downspoutMount,
@@ -135,13 +136,17 @@ test('each shipped plugin loads and registers its kinds', async () => {
       expect(nodeRegistry.get((kind as { kind: string }).kind)).toBeDefined()
 })
 
-test('a tree, a pool and a walkway stay out of a copied group, as if they were not in it', async () => {
+test('a tree and a walkway are copied with their group; a pool is named and stays out, and what was there stays', async () => {
   await plugins()
   const { TreeNode } = await source('@pascal-app/plugin-trees', 'schema.ts')
   const { PoolNode } = await source('@pascal-app/plugin-pool', 'core/schema.ts')
   const attachments = await source('@pascal-app/plugin-pool', 'design/default-pool-attachments.ts')
   const { PathwayNode } = await source('@pascal-app/plugin-landscape', 'pathways/domain/schema.ts')
   const clipboard = await source('@pascal-app/editor', 'lib/scene-clipboard.ts')
+  const { default: useFloorplanMode } = await source(
+    '@pascal-app/editor',
+    'store/use-floorplan-mode.ts',
+  )
   const shared = await source('@pascal-app/editor', 'components/editor/group-transform-shared.ts')
   const tree = TreeNode.parse({ id: 'tree_a', parentId: level, position: [100, 0, 0] })
   const shapes = await source('@pascal-app/plugin-pool', 'design/shapes.ts')
@@ -161,26 +166,71 @@ test('a tree, a pool and a walkway stay out of a copied group, as if they were n
       { id: 'a', point: [30, 0] },
       { id: 'b', point: [40, 0] },
     ],
-    edges: [{ id: 'ab', from: 'a', to: 'b', width: 1.2 }],
+    edges: [
+      {
+        id: 'ab',
+        from: 'a',
+        to: 'b',
+        width: 1.2,
+        controls: [
+          [33, 1],
+          [37, 1],
+        ],
+      },
+    ],
   })
   const own = [tree, { ...pool, children: fittings.map(({ id }) => id) }, walkway]
-  const house = open([...own, ...fittings], false)
-  const group = [tree.id, wall.id, pool.id, walkway.id]
+  // The hidden ground the plugin keeps under each pool, and the pool's fittings.
+  const openings = await source('@pascal-app/plugin-pool', 'design/opening-sync.ts')
+  const sync = await source('@pascal-app/plugin-pool', 'design/sync-pool-fittings.ts')
+  const [ground] = openings.syncPoolGroundOpenings(open([...own, ...fittings], false)).create
+  const house = open([...own, ...fittings, ground], false)
+  const nothing = { create: [], update: [], delete: [] }
+  expect(sync.syncAutomaticPoolFittings(house)).toEqual(nothing)
+  const group = [wall.id, tree.id, pool.id, walkway.id]
+  // Its middle is the tree's and the wall's, and a walkway's where it is drawn.
+  const middle = (ids: string[]) => {
+    const { minX, maxX } = shared.computeGroupPlanBox(ids, level)
+    return (minX + maxX) / 2
+  }
+  expect(middle(group)).toBe(50)
+  expect(middle([wall.id, walkway.id])).toBe(20)
   expect(clipboard.copySelectedNodesToEditorClipboard(group)).toBe(true)
   for (const paste of [
     () => clipboard.pasteEditorClipboardToLevel(level),
     () => clipboard.duplicateNodesToLevel(group, level),
   ]) {
-    const before = Object.keys(useScene.getState().nodes)
     const { pastedIds, skippedIds } = paste()
-    expect(skippedIds.toSorted()).toEqual([...own, ...fittings].map(({ id }) => id).toSorted())
+    expect(skippedIds).toEqual([])
+    // The pool's plugin does not declare how it, its fittings and its ground name each other.
+    expect(useFloorplanMode.getState().notice?.message).toBe(
+      'Not copied: Swimming pool. Its plugin does not say all it is linked to.',
+    )
     const nodes = useScene.getState().nodes as Nodes
-    expect(Object.keys(nodes).filter((id) => !before.includes(id))).toEqual(pastedIds)
-    expect(nodes[pastedIds[0]]).toMatchObject({ type: 'wall', start: [0, 0], end: [10, 0] })
-    // Carried by the middle of the wall alone, not of a group that reaches to the tree.
-    const { minX, maxX } = shared.computeGroupPlanBox(pastedIds, level)
-    expect((minX + maxX) / 2).toBe(5)
-    for (const node of [...own, ...fittings]) expect(nodes[node.id]).toEqual(house[node.id]!)
+    const copies = pastedIds.map((id: string) => nodes[id])
+    const copied = group.filter((id) => id !== pool.id)
+    expect(copies.map(({ type }: AnyNode) => type)).toEqual(copied.map((id) => house[id]!.type))
+    const [, , walkwayCopy] = copies
+    expect(sync.syncAutomaticPoolFittings(nodes)).toEqual(nothing)
+    expect(carriedPlace(walkwayCopy, ([x, z]) => [x + 1, z + 2]) as object).toEqual({
+      vertices: [
+        { id: 'a', point: [31, 2] },
+        { id: 'b', point: [41, 2] },
+      ],
+      edges: [
+        {
+          id: 'ab',
+          from: 'a',
+          to: 'b',
+          width: 1.2,
+          controls: [
+            [34, 3],
+            [38, 3],
+          ],
+        },
+      ],
+    })
+    for (const { id } of [...own, ...fittings, ground]) expect(nodes[id]).toEqual(house[id]!)
   }
 })
 

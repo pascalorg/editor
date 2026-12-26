@@ -1,6 +1,6 @@
 'use client'
 
-import { useScene } from '@pascal-app/core'
+import { collectParticipants, groupParticipants, placedPoints, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { createPortal, type ThreeEvent, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -16,10 +16,8 @@ import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
 import { beginGroupSession, type GroupSession, holdGroup } from './group-session'
 import {
   CORNER_OFFSET,
-  collectParticipants,
   computeGroupBox,
   computeGroupPlanBox,
-  groupParticipants,
   levelFrame,
 } from './group-transform-shared'
 import {
@@ -180,21 +178,12 @@ function GroupRotateHandleInner({ ids, meshEpoch }: { ids: string[]; meshEpoch: 
     // Wedge radius tracks how far the group spreads from the pivot — sample each
     // participant's anchor point(s).
     let spread = 0
-    const reach = (x: number, z: number) => {
-      spread = Math.max(spread, Math.hypot(x - localCenter.x, z - localCenter.z))
-    }
-    for (const s of starts) {
-      if (s.kind === 'endpoint') {
-        reach(s.start[0], s.start[1])
-        reach(s.end[0], s.end[1])
-      } else if (s.kind === 'polygon') {
-        for (const [x, z] of s.polygon) {
-          reach(x, z)
-        }
-      } else {
-        reach(s.position[0], s.position[2])
-      }
-    }
+    for (const start of starts)
+      for (const point of placedPoints(start))
+        spread = Math.max(
+          spread,
+          Math.hypot(point[0]! - localCenter.x, point.at(-1)! - localCenter.z),
+        )
     const guideRadius = Math.min(Math.max(spread * 0.6, 0.3), 3)
 
     const ndc = new Vector2()

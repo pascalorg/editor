@@ -70,6 +70,8 @@ function diffNodeTrees(
   a: RecordTree | undefined,
   b: RecordTree | undefined,
   out: Set<string>,
+  /** Also the nodes put back unchanged at another place in the scene's order. */
+  withOrder = false,
 ): void {
   a = trimToNodesRange(a)
   b = trimToNodesRange(b)
@@ -83,9 +85,10 @@ function diffNodeTrees(
     return
   }
   const [bLeft, bMid, bRight] = splitAt(b, a.key)
-  if (!bMid || bMid.value !== a.value) out.add(a.key.slice(NODES_PREFIX.length))
-  diffNodeTrees(a.left, bLeft, out)
-  diffNodeTrees(a.right, bRight, out)
+  if (!bMid || bMid.value !== a.value || (withOrder && bMid.order !== a.order))
+    out.add(a.key.slice(NODES_PREFIX.length))
+  diffNodeTrees(a.left, bLeft, out, withOrder)
+  diffNodeTrees(a.right, bRight, out, withOrder)
 }
 
 /** One plain dictionary per retained version, shared by document and store readers. */
@@ -180,12 +183,26 @@ function buckets(node: AnyNode) {
   if (Object.isFrozen(node)) membership.set(node, keys)
   return keys
 }
+type NodeRow = [id: string, node: AnyNode, order: number]
+/** The rows of the version read last. The next one read copies them and replaces what differs. */
+type NodeRows = {
+  root?: RecordTree
+  rows?: readonly NodeRow[]
+  index?: Map<string, number>
+  /** What a whole-scene read fills, for the last record read whole: undo keeps versions, not these. */
+  full?: { of: object; ids: string[]; nodes: Map<string, unknown> }
+  /** The newest plain dictionaries. Older ones live as long as somebody holds them. */
+  plain: object[]
+}
+/** The version before an edit and the one after it are read side by side. */
+const PLAIN_VERSIONS_HELD = 2
 let nextRecordOrder = 0
 export class HistoryView {
   constructor(
     private readonly root?: RecordTree,
     private readonly onEnumerate?: () => void,
     private readonly base?: HistoryBase,
+    private readonly shared: NodeRows = { plain: [] },
   ) {}
   static fromSnapshot(snapshot: SceneSnapshot, onEnumerate?: () => void): HistoryView {
     return finishSteps(HistoryView.loadSteps(snapshot, onEnumerate))
@@ -292,6 +309,40 @@ export class HistoryView {
     }
     return result.filter((entry) => entry.value !== undefined).sort((a, b) => a.order - b.order)
   }
+  /** Every node in scene order, at the price of what changed since the version read before. */
+  private nodeRows(): readonly NodeRow[] {
+    const { shared } = this
+    if (!shared.rows)
+      shared.rows = this.entries(NODES_PREFIX).map((entry) => [
+        entry.key.slice(NODES_PREFIX.length),
+        entry.value as AnyNode,
+        entry.order,
+      ])
+    else if (shared.root !== this.root) {
+      const changed = new Set<string>()
+      diffNodeTrees(shared.root, this.root, changed, true)
+      shared.index ??= new Map(shared.rows.map(([id], at) => [id, at]))
+      let rows = [...shared.rows]
+      const moved: NodeRow[] = []
+      const gone = new Set<string>()
+      for (const id of changed) {
+        const at = shared.index.get(id)
+        const node = this.get(NODES_PREFIX + id) as AnyNode | undefined
+        const order = this.nodeOrder(id)!
+        if (node && at !== undefined && rows[at]![2] === order) rows[at] = [id, node, order]
+        else {
+          if (at !== undefined) gone.add(id)
+          if (node) moved.push([id, node, order])
+        }
+      }
+      if (gone.size) rows = rows.filter(([id]) => !gone.has(id))
+      if (moved.length) rows = rows.concat(moved).sort((a, b) => a[2] - b[2])
+      if (gone.size || moved.length) shared.index = undefined
+      shared.rows = rows
+    }
+    shared.root = this.root
+    return shared.rows
+  }
   private query(where: NodePredicate): AnyNode[] {
     const { type, parentId } = where
     const kinds = Array.isArray(type) ? new Set<string>(type) : undefined
@@ -363,7 +414,7 @@ export class HistoryView {
         )
       }
     }
-    return new HistoryView(root, this.onEnumerate, this.base)
+    return new HistoryView(root, this.onEnumerate, this.base, this.shared)
   }
   private entry(key: string): RecordTree | undefined {
     let tree = this.root
@@ -378,26 +429,41 @@ export class HistoryView {
   }
   record<T>(section: string): Record<string, T> {
     const prefix = `${section}:`
-    const keys = () => {
-      if (section === 'nodes') this.onEnumerate?.()
-      return this.entries(prefix).map((tree) => tree.key.slice(prefix.length))
-    }
     const cache = new Map<string, T>()
+    const { shared } = this
+    const keys = () => {
+      if (section !== 'nodes')
+        return this.entries(prefix).map((tree) => tree.key.slice(prefix.length))
+      if (shared.full?.of !== cache) {
+        this.onEnumerate?.()
+        const rows = this.nodeRows()
+        shared.full = {
+          of: cache,
+          ids: rows.map(([id]) => id),
+          nodes: new Map(rows.map(([id, node]) => [id, node])),
+        }
+      }
+      return shared.full.ids
+    }
+    const read = (key: string | symbol) => {
+      if (typeof key !== 'string') return undefined
+      if (shared.full?.of === cache) return shared.full.nodes.get(key) as T | undefined
+      const cached = cache.get(key)
+      if (cached !== undefined) return cached
+      const value = this.get(prefix + key) as T | undefined
+      if (value !== undefined) cache.set(key, value)
+      return value
+    }
     return new Proxy({} as Record<string, T>, {
-      get: (_, key) => {
-        if (typeof key !== 'string') return undefined
-        const cached = cache.get(key)
-        if (cached !== undefined) return cached
-        const value = this.get(prefix + key) as T | undefined
-        if (value !== undefined) cache.set(key, value)
-        return value
-      },
-      has: (_, key) => typeof key === 'string' && this.get(prefix + key) !== undefined,
+      get: (_, key) => read(key),
+      has: (_, key) => read(key) !== undefined,
       ownKeys: keys,
-      getOwnPropertyDescriptor: (_, key) =>
-        typeof key === 'string' && this.get(prefix + key) !== undefined
-          ? { configurable: true, enumerable: true, value: this.get(prefix + key), writable: false }
-          : undefined,
+      getOwnPropertyDescriptor: (_, key) => {
+        const value = read(key)
+        return value === undefined
+          ? undefined
+          : { configurable: true, enumerable: true, value, writable: false }
+      },
       set: () => {
         throw new Error('Document views are immutable')
       },
@@ -450,15 +516,15 @@ export class HistoryView {
         }
       return [...found.values()]
     })
-    let plain: Record<string, AnyNode> | undefined
+    let made: WeakRef<Record<string, AnyNode>> | undefined
     nodeRecords.set(nodes, () => {
+      let plain = made?.deref()
       if (!plain) {
         this.onEnumerate?.()
-        plain = Object.freeze(
-          Object.fromEntries(
-            this.entries('nodes:').map((entry) => [entry.key.slice(6), entry.value as AnyNode]),
-          ),
-        )
+        const all: Record<string, AnyNode> = Object.fromEntries(this.nodeRows())
+        plain = Object.freeze(all)
+        made = new WeakRef(plain)
+        this.shared.plain = [plain, ...this.shared.plain].slice(0, PLAIN_VERSIONS_HELD)
         historyRoots.set(plain, { root: this.root, base: this.base })
         registerElementDependents(plain, dependents)
         registerNodeDiff(plain, diffAgainst)
@@ -467,7 +533,7 @@ export class HistoryView {
           (where) =>
             where.type || where.parentId !== undefined
               ? this.query(where)
-              : Object.values(plain!).filter((node) => matchesNodePredicate(node, where)),
+              : Object.values(all).filter((node) => matchesNodePredicate(node, where)),
           (id) => this.nodeOrder(id),
           { immutable: true },
         )

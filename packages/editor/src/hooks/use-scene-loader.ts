@@ -30,6 +30,11 @@ export interface SceneLoaderInput {
   loadKey: string | number
   /** A progressive stage or a ready 2D preview can already be displayed. */
   hasPublishedScene?: boolean
+  /**
+   * The storey the project opens on is built and on screen while the others still arrive. The
+   * loader is down for the rest of this load; the scene data state says it is not editable yet.
+   */
+  isOpeningStoreyDrawn?: boolean
   onLoaderChange?: (pending: boolean) => void
   viewerReadyTimeoutMs?: number
   dataLoadTimeoutMs?: number
@@ -57,13 +62,23 @@ export function useSceneLoader({
   hasLoadError,
   loadKey,
   hasPublishedScene,
+  isOpeningStoreyDrawn = false,
   onLoaderChange,
   viewerReadyTimeoutMs = SCENE_READY_FALLBACK_MS,
   dataLoadTimeoutMs = SCENE_DATA_FALLBACK_MS,
 }: SceneLoaderInput): SceneLoaderState {
   const [timedOutKey, setTimedOutKey] = useState<string | number | null>(null)
   const isDataLoading = isHostLoading || isSceneDataLoading
-  const waiting = isDataLoading || !isViewerSceneReady
+  // The opening storey stands in until the whole scene is drawn, or the host starts another load.
+  const [opening, setOpening] = useState({ over: false, isHostLoading })
+  const over =
+    isOpeningStoreyDrawn &&
+    (opening.over ||
+      (isHostLoading && !opening.isHostLoading) ||
+      (!isDataLoading && isViewerSceneReady))
+  if (over !== opening.over || isHostLoading !== opening.isHostLoading)
+    setOpening({ over, isHostLoading })
+  const waiting = (over || !isOpeningStoreyDrawn) && (isDataLoading || !isViewerSceneReady)
   const timedOut = timedOutKey === loadKey
   const sceneData: SceneDataState = hasLoadError
     ? 'failed'

@@ -9,6 +9,7 @@ import {
   getRoofSegmentDeckReach,
   getRoofSegmentSurfaceY,
   getSelectableKinds,
+  groupParticipants,
   hasNativeTrait,
   type ItemNode,
   inspectionInfo,
@@ -171,7 +172,6 @@ import { boxSelectHandled, suppressBoxSelectForPointer } from '../tools/select/b
 import { focusSystem, groupAtHit } from './bim-systems'
 import { openingUnderClick } from './floor-openings-overlay'
 import { armGroupMove3d } from './group-move-3d'
-import { classifyParticipant } from './group-transform-shared'
 import { RoomHighlight3D } from './room-highlight'
 
 /** Listens to the pointer on every node of these kinds, until the function it returns is called. */
@@ -1343,8 +1343,7 @@ export const SelectionManager = () => {
         } else if (selectedIds.length > 1 && selectedIds.includes(hoveredId)) {
           // Group member: dragging it slides the whole selection.
           const nodes = useScene.document.retainedView().nodes
-          wantsMove =
-            classifyParticipant(nodes[hoveredId as AnyNodeId], selection.levelId, nodes) !== null
+          wantsMove = groupParticipants(selectedIds, selection.levelId, nodes).includes(hoveredId)
         }
       }
       if (wantsMove) {

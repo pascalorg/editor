@@ -3,7 +3,7 @@ import {
   createZoneDivisionContext,
   divideZone,
   generateId,
-  isNativeWall,
+  isRoomBoundary,
   nodeAt,
   type Point,
   type StructureNodes,
@@ -45,14 +45,16 @@ function topologyRevision(
     zone.polygon,
     zone.holes,
     Object.values(nodes).flatMap((node) =>
-      node.parentId === zone.parentId && (isNativeWall(node) || node.type === 'separator')
+      node.parentId === zone.parentId && isRoomBoundary(node)
         ? [
             [
               node.id,
               node.type,
               node.start,
               node.end,
-              isNativeWall(node) ? [node.curveOffset, node.thickness, node.justification] : null,
+              node.curveOffset,
+              node.thickness,
+              node.justification,
             ],
           ]
         : [],

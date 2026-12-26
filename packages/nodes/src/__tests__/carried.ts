@@ -106,6 +106,8 @@ export async function carried(
     first = () => {},
     /** The storey worked on when it is taken in hand. */
     on = level.id as string,
+    /** Takes it in hand another way than by its move or its duplicate. */
+    take = undefined as (() => unknown) | undefined,
   } = {},
 ) {
   const site = SiteNode.parse({ id: 'site_h', children: ['building_h'] })
@@ -132,6 +134,7 @@ export async function carried(
     useEditor.getState().setSnappingMode(context, snapping)
   useEditor.setState({ mode: 'select', tool: null, placementDragMode: false })
   if (fresh) useEditor.setState({ mode: 'build', tool: node.type as never })
+  else if (take) await act(async () => void (await take()))
   else if (copy) await act(async () => duplicateNodeAndPickUp(node))
   else useEditor.getState().setMovingNode(useScene.getState().nodes[node.id as AnyNodeId] as never)
   if (takenAt)

@@ -374,34 +374,34 @@ moved (3d back, 2d back): ok
 
 exports[`planting: drawn, moved and duplicated 1`] = `
 "
-from ground (3d plain): ok +planting{area:unset,name:Planting bed,outline:[[-4,5],[-4,2],[-2,2]],parentId:site,polygon:[[-4,5],[-4,2],[-2,2]]}
-from ground (3d Alt lines, 2d Alt lines): ok +planting{outline:[[-4.21,5.13],[-4.11,2.03],[-1.81,1.93]],polygon:[[-4.21,5.13],[-4.11,2.03],[-1.81,1.93]]}
+from ground (3d plain): ok +planting{area:unset,name:Planting bed,outline:[[-4,5],[-4,2],[-2,2]],parentId:site}
+from ground (3d Alt lines, 2d Alt lines): ok +planting{outline:[[-4.21,5.13],[-4.11,2.03],[-1.81,1.93]]}
 from ground (3d R, 2d plain R): ok +planting
-from ground (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[-4,5],[-4.063,3.301],[-2.611,2.417]],polygon:[[-4,5],[-4.063,3.301],[-2.611,2.417]]}
+from ground (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[-4,5],[-4.063,3.301],[-2.611,2.417]]}
 from ground (3d on one point, 2d on one point): no: null
 from slab (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): no: No plants fit clear of the building, paving and ground steps; enlarge or move the bed, or reduce plant size and spacing.
 from slab (3d on one point, 2d on one point): no: null
-from by the wall (3d plain R, 2d plain R): ok +planting{outline:[[12,-4],[12.5,-7],[14.5,-7.5]],polygon:[[12,-4],[12.5,-7],[14.5,-7.5]]}
-from by the wall (3d Alt lines, 2d Alt lines): ok +planting{outline:[[12.24,-4.13],[12.34,-7.23],[14.64,-7.33]],polygon:[[12.24,-4.13],[12.34,-7.23],[14.64,-7.33]]}
-from by the wall (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[12,-4],[12.178,-5.691],[13.593,-6.633]],polygon:[[12,-4],[12.178,-5.691],[13.593,-6.633]]}
+from by the wall (3d plain R, 2d plain R): ok +planting{outline:[[12,-4],[12.5,-7],[14.5,-7.5]]}
+from by the wall (3d Alt lines, 2d Alt lines): ok +planting{outline:[[12.24,-4.13],[12.34,-7.23],[14.64,-7.33]]}
+from by the wall (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[12,-4],[12.178,-5.691],[13.593,-6.633]]}
 from by the wall (3d on one point, 2d on one point): no: null
-from block top (3d plain R, 2d plain R): ok +planting{outline:[[22,-21],[22,-24],[24.5,-24.5]],polygon:[[22,-21],[22,-24],[24.5,-24.5]]}
-from block top (3d Alt lines): ok +planting{outline:[[22.11,-20.78],[22.21,-24.23],[24.51,-24.33]],polygon:[[22.11,-20.78],[22.21,-24.23],[24.51,-24.33]]}
-from block top (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[22,-21],[22.11,-22.696],[23.516,-23.653]],polygon:[[22,-21],[22.11,-22.696],[23.516,-23.653]]}
+from block top (3d plain R, 2d plain R): ok +planting{outline:[[22,-21],[22,-24],[24.5,-24.5]]}
+from block top (3d Alt lines): ok +planting{outline:[[22.11,-20.78],[22.21,-24.23],[24.51,-24.33]]}
+from block top (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[22,-21],[22.11,-22.696],[23.516,-23.653]]}
 from block top (3d on one point, 2d on one point): no: null
-from block top (2d Alt lines): ok +planting{outline:[[22.11,-21.13],[22.21,-24.23],[24.51,-24.33]],polygon:[[22.11,-21.13],[22.21,-24.23],[24.51,-24.33]]}
-from wall end (3d plain R, 2d plain R): ok +planting{outline:[[12,-7],[12,-10],[14.5,-10.5]],polygon:[[12,-7],[12,-10],[14.5,-10.5]]}
-from wall end (3d Alt lines, 2d Alt lines): ok +planting{outline:[[12.05,-7.08],[12.15,-10.18],[14.45,-10.28]],polygon:[[12.05,-7.08],[12.15,-10.18],[14.45,-10.28]]}
-from wall end (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[12,-7],[12.08,-8.698],[13.494,-9.642]],polygon:[[12,-7],[12.08,-8.698],[13.494,-9.642]]}
+from block top (2d Alt lines): ok +planting{outline:[[22.11,-21.13],[22.21,-24.23],[24.51,-24.33]]}
+from wall end (3d plain R, 2d plain R): ok +planting{outline:[[12,-7],[12,-10],[14.5,-10.5]]}
+from wall end (3d Alt lines, 2d Alt lines): ok +planting{outline:[[12.05,-7.08],[12.15,-10.18],[14.45,-10.28]]}
+from wall end (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[12,-7],[12.08,-8.698],[13.494,-9.642]]}
 from wall end (3d on one point, 2d on one point): no: null
-from ceiling (3d plain R, 2d plain R): ok +planting{outline:[[3,-42],[3.5,-45],[5.5,-45.5]],polygon:[[3,-42],[3.5,-45],[5.5,-45.5]]}
-from ceiling (3d Alt lines, 2d Alt lines): ok +planting{outline:[[3.21,-42.13],[3.31,-45.23],[5.61,-45.33]],polygon:[[3.21,-42.13],[3.31,-45.23],[5.61,-45.33]]}
-from ceiling (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[3,-42],[3.162,-43.692],[4.575,-44.638]],polygon:[[3,-42],[3.162,-43.692],[4.575,-44.638]]}
+from ceiling (3d plain R, 2d plain R): ok +planting{outline:[[3,-42],[3.5,-45],[5.5,-45.5]]}
+from ceiling (3d Alt lines, 2d Alt lines): ok +planting{outline:[[3.21,-42.13],[3.31,-45.23],[5.61,-45.33]]}
+from ceiling (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[3,-42],[3.162,-43.692],[4.575,-44.638]]}
 from ceiling (3d on one point, 2d on one point): no: null
 from room (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): no: No plants fit clear of the building, paving and ground steps; enlarge or move the bed, or reduce plant size and spacing.
 from room (3d on one point, 2d on one point): no: null
-moved (3d plain, 2d plain): ok placed{center:[1,-1.5],outline:[[-3,3.5],[-3,0.5],[-1,0.5]],polygon:[[-3,3.5],[-3,0.5],[-1,0.5]]}
-moved (3d Alt lines, 2d Alt lines): ok placed{center:[0.8,-1.3],outline:[[-3.2,3.7],[-3.2,0.7],[-1.2,0.7]],polygon:[[-3.2,3.7],[-3.2,0.7],[-1.2,0.7]]}
+moved (3d plain, 2d plain): ok placed{center:[1,-1.5],outline:[[-3,3.5],[-3,0.5],[-1,0.5]]}
+moved (3d Alt lines, 2d Alt lines): ok placed{center:[0.8,-1.3],outline:[[-3.2,3.7],[-3.2,0.7],[-1.2,0.7]]}
 moved (3d back, 2d back): ok
 "
 `;

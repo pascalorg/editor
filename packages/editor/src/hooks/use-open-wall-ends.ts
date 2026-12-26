@@ -2,13 +2,15 @@
 
 import {
   type AnyNode,
-  findOpenWallEnds,
+  type BoundaryNode,
   isNativeWall,
+  isRoomBoundary,
   type OpenWallEnd,
+  openWallEnds,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useDrawingFamilyPreview } from '../lib/drawing-family-preview'
 import {
@@ -21,17 +23,13 @@ import { sfxEmitter } from '../lib/sfx-bus'
 import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
 
-type Boundary = Extract<AnyNode, { type: 'wall' | 'separator' }>
-
 const NO_ENDS: OpenWallEnd[] = []
-
-const isBoundary = (node: AnyNode): node is Boundary =>
-  isNativeWall(node) || node.type === 'separator'
+const NO_NODES: AnyNode[] = []
 
 let lastAnalysis: {
   levelId: string
   nodes: readonly AnyNode[]
-  ends: OpenWallEnd[]
+  found: ReturnType<typeof openWallEnds>
 } | null = null
 
 /**
@@ -42,7 +40,7 @@ let lastAnalysis: {
  * Join walls will. Recomputed only when one of those nodes changes (compared
  * by reference), never per frame or on unrelated edits.
  */
-export function analyseOpenWallEnds(levelId: string, nodes: readonly AnyNode[]): OpenWallEnd[] {
+export function analyseOpenWallEnds(levelId: string, nodes: readonly AnyNode[]) {
   const last = lastAnalysis
   if (
     last &&
@@ -50,11 +48,57 @@ export function analyseOpenWallEnds(levelId: string, nodes: readonly AnyNode[]):
     last.nodes.length === nodes.length &&
     last.nodes.every((node, index) => node === nodes[index])
   ) {
-    return last.ends
+    return last.found
   }
-  const ends = findOpenWallEnds(Object.fromEntries(nodes.map((node) => [node.id, node])), levelId)
-  lastAnalysis = { levelId, nodes, ends }
-  return ends
+  const found = openWallEnds(Object.fromEntries(nodes.map((node) => [node.id, node])), levelId)
+  lastAnalysis = { levelId, nodes, found }
+  return found
+}
+
+/** Farther from a wall than this (m), another has no say in what its ends meet. */
+const NEAR = 1
+
+/** Where a wall runs, with room for its bend, as [least, most] along each axis. */
+const extentOf = ({ start, end, ...wall }: BoundaryNode) => {
+  const bend = 'curveOffset' in wall ? Math.abs(wall.curveOffset ?? 0) : 0
+  return [0, 1].map(
+    (axis) =>
+      [
+        Math.min(start[axis]!, end[axis]!) - bend,
+        Math.max(start[axis]!, end[axis]!) + bend,
+      ] as const,
+  )
+}
+type Extent = ReturnType<typeof extentOf>
+const isNear = (a: Extent, b: Extent) =>
+  a.every(([least, most], axis) => least <= b[axis]![1] + NEAR && b[axis]![0] <= most + NEAR)
+
+/**
+ * The ends that still stand while the analysis catches up with an edit: no wall near theirs was
+ * changed, added or taken away since, nor anything in one, which decides how they join. The rest
+ * wait for the new answer, not at the old place.
+ */
+export function standingOpenWallEnds(
+  ends: OpenWallEnd[],
+  analysed: readonly AnyNode[],
+  nodes: readonly AnyNode[],
+): OpenWallEnd[] {
+  if (analysed === nodes) return ends
+  const was = new Set(analysed),
+    now = new Set(nodes)
+  const changed = new Set<string | null>()
+  for (const node of [...analysed, ...nodes])
+    if (!was.has(node) || !now.has(node)) changed.add(node.id).add(node.parentId)
+  const walls = new Map<string, Extent>()
+  for (const node of nodes) if (isRoomBoundary(node)) walls.set(node.id, extentOf(node))
+  // Where they were, and where they are.
+  const edited = [...analysed, ...nodes].flatMap((node) =>
+    changed.has(node.id) && isRoomBoundary(node) ? [extentOf(node)] : [],
+  )
+  return ends.filter(({ wallId }) => {
+    const wall = walls.get(wallId)
+    return !!wall && !edited.some((other) => isNear(wall, other))
+  })
 }
 
 /** Moving, placing, reshaping or dragging a handle: the markers step aside. */
@@ -106,7 +150,7 @@ export function useOpenWallEnds(): OpenWallEndsState {
       if (level?.type !== 'level') return [] as AnyNode[]
       const boundaries = level.children
         .map((id) => state.nodes[id])
-        .filter((node): node is Boundary => !!node && isBoundary(node))
+        .filter((node): node is BoundaryNode => !!node && isRoomBoundary(node))
       const hosted = boundaries.flatMap((node) =>
         isNativeWall(node)
           ? node.children
@@ -117,7 +161,7 @@ export function useOpenWallEnds(): OpenWallEndsState {
       return [...boundaries, ...hosted]
     }),
   )
-  const boundaries = useMemo(() => analysisNodes.filter(isBoundary), [analysisNodes])
+  const boundaries = useMemo(() => analysisNodes.filter(isRoomBoundary), [analysisNodes])
 
   const drawing = (mode === 'build' && tool === 'wall') || isDividing
   const roomWallIds = useMemo(() => {
@@ -134,22 +178,24 @@ export function useOpenWallEnds(): OpenWallEndsState {
   )
   const hasWalls = boundaries.some((node) => isNativeWall(node))
   const shouldAnalyse = !!levelId && hasWalls && (drawing || roomlessWallIds.length > 0)
-  const openEnds = useMemo(
-    () => (shouldAnalyse && levelId ? analyseOpenWallEnds(levelId, analysisNodes) : NO_ENDS),
-    [shouldAnalyse, levelId, analysisNodes],
-  )
+  // The markers are a hint: the edited walls are shown first, then the ends are looked for.
+  const settledNodes = useDeferredValue(analysisNodes, NO_NODES)
+  const openEnds = useMemo(() => {
+    if (!shouldAnalyse || !levelId || !settledNodes.length) return NO_ENDS
+    const { ends, joined } = analyseOpenWallEnds(levelId, settledNodes)
+    return visibleOpenWallEnds(
+      standingOpenWallEnds(ends, settledNodes, analysisNodes),
+      roomWallIds,
+      drawing,
+    ).map(joined)
+  }, [shouldAnalyse, levelId, settledNodes, analysisNodes, roomWallIds, drawing])
   const ends = useMemo(() => {
     const walls = new Map(boundaries.map((node) => [node.id as string, node]))
-    return collapseMutualOpenWallEnds(
-      visibleOpenWallEnds(openEnds, roomWallIds, drawing),
-      (wallId) => {
-        const wall = walls.get(wallId)
-        return isNativeWall(wall)
-          ? [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]]
-          : null
-      },
-    )
-  }, [openEnds, roomWallIds, drawing, boundaries])
+    return collapseMutualOpenWallEnds(openEnds, (wallId) => {
+      const wall = walls.get(wallId)
+      return isNativeWall(wall) ? [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]] : null
+    })
+  }, [openEnds, boundaries])
 
   return {
     drawing,

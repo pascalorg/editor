@@ -1,5 +1,5 @@
 import { coreDefinitions } from '../../registry/core-definitions'
-import { capabilityOf, getRegistryVersion, nodeRegistry } from '../../registry/registry'
+import { capabilityOf, nodeRegistry, perRegistry } from '../../registry/registry'
 import type { Capabilities } from '../../registry/types'
 import type { AnyNode } from '../../schema/types'
 
@@ -10,9 +10,7 @@ export function gridOf(node: AnyNode): Grid | undefined {
 
 // Rebuild on plugin registration only. The live and detached grids use the
 // same query selections; no scene traversal is needed to discover participants.
-let version = -1
-let inputs: ReturnType<typeof collect>
-function collect() {
+export const gridInputs = perRegistry(() => {
   const defs = new Map(Object.entries(coreDefinitions))
   for (const [kind, def] of nodeRegistry.kindEntries()) {
     const core = defs.get(kind)
@@ -21,25 +19,21 @@ function collect() {
   const indexed: string[] = [],
     hosts: string[] = [],
     consumers: string[] = [],
-    support: string[] = []
+    support: string[] = [],
+    hanging: string[] = []
   for (const [kind, { grid, floorPlaced }] of defs) {
     if (grid?.changes?.placement) {
       indexed.push(kind)
       if (!floorPlaced) hosts.push(kind)
     }
     if (floorPlaced || grid?.follows?.includes('floor')) consumers.push(kind)
-    if (floorPlaced || grid?.changes?.outline || grid?.follows?.includes('covering'))
-      support.push(kind)
+    const covering = grid?.follows?.includes('covering')
+    if (covering && !grid?.follows?.includes('floor')) hanging.push(kind)
+    if (floorPlaced || grid?.changes?.outline || covering) support.push(kind)
   }
-  return { indexed, hosts, consumers, support }
-}
-export function gridInputs() {
-  if (version !== getRegistryVersion()) {
-    inputs = collect()
-    version = getRegistryVersion()
-  }
-  return inputs
-}
+  return { indexed, hosts, consumers, support, hanging }
+})
+
 export function gridChanged(
   before: AnyNode | undefined,
   after: AnyNode | undefined,

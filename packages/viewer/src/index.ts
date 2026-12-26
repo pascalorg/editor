@@ -21,6 +21,7 @@ export {
   pendingSceneBuildCount,
   type ViewerHandle,
   type ViewerImmersiveSession,
+  whenSceneDrawn,
 } from './components/viewer'
 export {
   type BVHEcctrlApi,

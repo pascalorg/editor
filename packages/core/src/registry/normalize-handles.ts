@@ -1,24 +1,6 @@
-import { transformPoint } from '../procedural-items/spatial'
-import { worldPoses } from '../procedural-items/world-pose'
 import type { AnyNodeId } from '../schema/types'
 import type { HandleDescriptor, HandleList } from './handles'
 import type { HandleInput, HandleListInput } from './legacy-handles'
-import type { SceneApi } from './types'
-
-/** A canonical point drags in the parent frame; v1 endpoint handles take world space. */
-function parentToWorld(
-  node: unknown,
-  local: readonly [number, number, number],
-  scene: SceneApi,
-): [number, number, number] {
-  const parentId = (node as { parentId?: string | null }).parentId
-  const frame = parentId
-    ? worldPoses(scene.nodes(), { explicitParents: true }).pose(parentId as AnyNodeId)
-    : null
-  return frame
-    ? transformPoint(frame, [local[0], local[1], local[2]])
-    : [local[0], local[1], local[2]]
-}
 
 /** Convert plugin v1 declarations at ingress; renderers see only the four canonical kinds. */
 function normalizeHandle<N>(input: HandleInput<N>): HandleDescriptor<N> {
@@ -45,7 +27,13 @@ function normalizeHandle<N>(input: HandleInput<N>): HandleDescriptor<N> {
       return {
         ...input,
         kind: 'point',
-        apply: (node, local, scene) => input.apply(node, parentToWorld(node, local, scene), scene),
+        // A canonical point drags in the parent frame; v1 endpoint handles take world space.
+        apply: (node, local, scene) => {
+          const { parentId } = node as { parentId?: AnyNodeId | null }
+          const point = scene.worldPoint?.(parentId, local)
+          if (!point) throw new Error('A v1 endpoint handle needs a scene that places points')
+          return input.apply(node, point, scene)
+        },
       }
     case 'translate':
       return { ...input, kind: 'point' }

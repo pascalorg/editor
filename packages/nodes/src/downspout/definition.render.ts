@@ -28,7 +28,6 @@ export const downspoutRenderDefinition: NodeRenderDefinition<typeof DownspoutNod
     ...coreDefinitions['downspout'],
     exterior: true,
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
     // Logically a roof accessory — registers under the segment, has
     // no buildCut, just the standard dirty cascade.

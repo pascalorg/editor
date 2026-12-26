@@ -9,13 +9,12 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
 import type { Object3D } from 'three'
-import { lerp } from 'three/src/math/MathUtils.js'
 import { getLayoutRevision, isLayoutObserved } from '../../lib/layer-pass'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import useViewer from '../../store/use-viewer'
 import { easedLift, reducedMotion, stepExplosion } from '../../ui/lib/assembly-motion'
 import { heldLevelY } from './level-hold'
-import { EXPLODED_GAP, resolveLevelVisibility } from './level-utils'
+import { EXPLODED_GAP, resolveLevelVisibility, slideLevelY } from './level-utils'
 import { shadowOnlyLevels } from './shadow-only-levels'
 
 const placed = new WeakSet<object>()
@@ -91,16 +90,10 @@ export const LevelSystem = () => {
       const explodedExtra = easedLift(t) * index * EXPLODED_GAP
       const targetY = baseY + explodedExtra
 
-      // Clamped smoothing. The naive `lerp(y, target, delta*12)` multiplies
-      // the error by |1 - 12*delta| per frame — DIVERGENT once a frame
-      // exceeds ~166 ms (slow machines, headless GL, heavy scenes): levels
-      // oscillated kilometers off-screen and the level-fit camera followed
-      // (blank viewport). Clamping keeps every step a contraction: identical
-      // feel at 60 fps, exact snap instead of overshoot on slow frames.
       const held = heldLevelY(levelId)
       if (held !== undefined) obj.position.y = held
       else if (appeared || moving) obj.position.y = targetY
-      else obj.position.y = lerp(obj.position.y, targetY, Math.min(1, delta * 12))
+      else obj.position.y = slideLevelY(obj.position.y, targetY, delta)
       placed.add(obj)
 
       const { visible, shadowOnly } = resolveLevelVisibility({

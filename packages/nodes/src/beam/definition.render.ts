@@ -21,7 +21,6 @@ export const beamRenderDefinition: NodeRenderDefinition<typeof BeamNode> & { kin
     movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     surfaces: { hosting: false },
-    duplicable: true,
     deletable: true,
     drawTool: true,
     batchable: staticBatchable,

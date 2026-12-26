@@ -37,7 +37,7 @@ export {
   ownedGeometryOutput,
 } from './geometry-worker'
 export type { HistoryToken } from './history'
-export { sceneLoadStages } from './load-stages'
+export { type LoadBatch, loadPackets, sceneLoadStages } from './load-stages'
 export { loadSceneProgressively } from './progressive-load'
 export { RevisionConflictError, SceneDocument } from './scene-document'
 export {

@@ -339,6 +339,67 @@ describe('spatial-grid sync dirty rules (room boundaries)', () => {
     })
     expect(dirtyIds()).toEqual(['wall_r1', 'wall_r2', 'wall_r3'])
   })
+
+  test('a kind of a plugin that bounds rooms is asked as a wall or a room separator is', () => {
+    const restore = nodeRegistry._snapshot()
+    const line = {
+      start: z.tuple([z.number(), z.number()]),
+      end: z.tuple([z.number(), z.number()]),
+    }
+    const kind = (type: string, capabilities: object) =>
+      registerNode({
+        kind: type,
+        schemaVersion: 1,
+        schema: z.object({ id: z.string(), type: z.literal(type), ...line }),
+        category: 'structure',
+        defaults: () => ({}),
+        capabilities,
+      } as unknown as AnyNodeDefinition)
+    kind('screen', { boundsRooms: 'body' })
+    kind('threshold', { boundsRooms: 'line', grid: { changes: { room: ['end'] } } })
+    const boundary = (id: string, type: string, z: number) =>
+      ({
+        ...makeChild(id, type, 'level_r'),
+        containedIn: 'level_r',
+        start: [0, z],
+        end: [4, z],
+      }) as unknown as AnyNode
+    const screens = [
+      boundary('wall_screen_near', 'screen', 4),
+      boundary('wall_screen_far', 'screen', 40),
+    ]
+    const threshold = boundary('threshold_a', 'threshold', 2)
+    const set = (nodes: Record<string, AnyNode>) => {
+      useScene.setState({ nodes: { ...useScene.getState().nodes, ...nodes } })
+      const dirty = dirtyIds().filter((id) => id.startsWith('wall_screen'))
+      useScene.setState({ dirtyNodes: new Set<AnyNodeId>() })
+      return dirty
+    }
+    try {
+      const children = [
+        ...(level as LevelNode).children,
+        'wall_screen_near',
+        'wall_screen_far',
+        threshold.id,
+      ]
+      set(nodesFor({ ...level, children } as AnyNode, ...screens, threshold))
+      const zone = useScene.getState().nodes['zone_r' as AnyNodeId]!
+      const listed = {
+        ...zone,
+        boundaryWallIds: ['wall_r1', 'wall_r2', 'wall_screen_far'],
+      } as AnyNode
+      expect(set(nodesFor(listed))).toEqual(['wall_screen_far'])
+      // In another shape: those listed, and what the outline touches.
+      const unlisted = { ...zone, polygon: SQUARE.map(([x, z]) => [x * 1.25, z]) } as AnyNode
+      expect(set(nodesFor(unlisted))).toEqual(['wall_screen_far', 'wall_screen_near'])
+      expect(set(nodesFor({ ...threshold, end: [3, 2] } as unknown as AnyNode))).toEqual([
+        'wall_screen_far',
+        'wall_screen_near',
+      ])
+    } finally {
+      restore()
+    }
+  })
 })
 
 describe('spatial-grid sync dirty rules (deck-attached stairs)', () => {
@@ -444,6 +505,32 @@ describe('sync dirty helpers (pure)', () => {
     const { marked, markDirty } = collect()
     markCoveringDependentsBelow('level_1', nodes, markDirty)
     expect(marked.sort()).toEqual(['ceiling_a', 'wall_a'])
+  })
+
+  test('a floor marks the ceilings of its own level, which hang under the plane it carries', () => {
+    const nodes = nodesFor(
+      makeLevel('level_0', 0, 2.5, ['slab_a', 'ceiling_a']),
+      makeSlab('slab_a', 'level_0', { plateRole: 'base' }),
+      makeChild('ceiling_a', 'ceiling', 'level_0'),
+    )
+
+    const { marked, markDirty } = collect()
+    markCoveringDependentsBelow('level_0', nodes, markDirty)
+    expect(marked).toEqual(['ceiling_a'])
+  })
+
+  test('a base plate given another floor height marks the ceilings of its level', () => {
+    const plate = makeSlab('slab_a', 'level_0', { plateRole: 'base' })
+    const raised = { ...plate, floorHeight: 0.3 } as AnyNode
+    const nodes = nodesFor(
+      makeLevel('level_0', 0, 2.5, ['slab_a', 'ceiling_a']),
+      raised,
+      makeChild('ceiling_a', 'ceiling', 'level_0'),
+    )
+
+    const { marked, markDirty } = collect()
+    markSlabChangeDependents(plate as never, raised as never, nodes, markDirty)
+    expect(marked).toEqual(['ceiling_a'])
   })
 
   test('markCoveringDependentsBelow is a no-op for the lowest level', () => {
@@ -970,7 +1057,7 @@ describe('temporal writes update slab support dependencies', () => {
     }
   })
 
-  test('slab reparent and undo mark covering dependents below both parent levels', async () => {
+  test('slab reparent and undo mark covering dependents of and below both parent levels', async () => {
     const levels = [0, 1, 2, 3].map((ordinal) =>
       makeLevel(`level_${ordinal}`, ordinal, 2.5, [
         `wall_covering_${ordinal}`,
@@ -1000,6 +1087,7 @@ describe('temporal writes update slab support dependencies', () => {
     const expected = [
       'ceiling_covering_1',
       'ceiling_covering_2',
+      'ceiling_covering_3',
       'wall_covering_1',
       'wall_covering_2',
     ]

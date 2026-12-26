@@ -1,4 +1,8 @@
-import type { StairConstruction as StairConstructionType, StairNode } from '../../schema'
+import type {
+  StairConstruction as StairConstructionType,
+  StairNode,
+  StairSegmentNode,
+} from '../../schema'
 import { StairConstruction } from '../../schema/nodes/stair-construction'
 import {
   type StairStringerStock,
@@ -760,4 +764,19 @@ export function stairStructureDiagnostics(
       `Headroom of ${formatStairInches(options.headroom)} is under the 6 ft 8 in minimum (IRC R311.7.2).`,
     )
   return issues
+}
+
+/**
+ * The body a segment is drawn with: its own construction, its stair's, or the one the stair's
+ * structure draws (`stairStructureConstructionOf`) — null keeps the original body.
+ */
+export function resolveStairConstruction(
+  node: Pick<StairSegmentNode, 'construction'>,
+  parent?: Pick<StairNode, 'construction'> & StairStructureHost,
+): ResolvedStairConstruction | null {
+  return (
+    node.construction ??
+    parent?.construction ??
+    (parent ? stairStructureConstructionOf(parent) : null)
+  )
 }

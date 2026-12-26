@@ -1,5 +1,6 @@
 import type { AnyNode, CeilingNode, ColumnNode, GeometryContext, SlabNode } from '@pascal-app/core'
 import {
+  hasNativeTrait,
   isNativeColumn,
   isNativeDoor,
   isNativeSlab,
@@ -31,6 +32,7 @@ export const slabGeometry = {
 }
 export const columnGeometry = {
   eligible: (node: ColumnNode) => !node.source,
+  pure: true as const,
   dependencies: () => ({}),
   build: buildPlainColumnGeometry,
 }
@@ -49,7 +51,7 @@ export function buildStructuralGeometry(
 ) {
   const input = { detail: 'high', depsVersion: 'live' } as const
   const scripts = (dependencies as unknown as { scripts?: ScriptSurface[] } | undefined)?.scripts
-  if (scripts && (isNativeDoor(node) || isNativeWindow(node)))
+  if (scripts && hasNativeTrait(node, 'wallCut'))
     return scriptGeometry({ ...input, node, deps: dependencies! }, scripts)
   if (isNativeWall(node) && dependencies)
     return buildPlainWallGeometry({

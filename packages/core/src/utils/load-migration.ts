@@ -1,4 +1,4 @@
-import { copyRecord, finishSteps } from '../ingress/steps'
+import { copyRecord, finishSteps, pauseDue } from '../ingress/steps'
 import { containerDefaultFields } from './node-defaults'
 
 type Nodes = Record<string, unknown>
@@ -17,7 +17,7 @@ export function* loadNodeViewSteps(source: Nodes) {
   let view: Nodes | null = null
   const filled: Filled = new Map()
   for (const id in source) {
-    yield
+    if (pauseDue()) yield
     const value = source[id]
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue
     const node = value as Record<string, unknown>
@@ -47,7 +47,7 @@ function* restoreStoredShape(source: Nodes, view: Nodes, filled: Filled, migrate
   const out: Nodes = yield* copyRecord(migrated)
   let same = Object.keys(out).length === Object.keys(source).length
   for (const id in out) {
-    yield
+    if (pauseDue()) yield
     const node = out[id]
     const fields = filled.get(id)
     if (fields && node && typeof node === 'object') {

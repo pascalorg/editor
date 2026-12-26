@@ -31,6 +31,7 @@ export function stripPlacementMetadataFlags(metadata: unknown): unknown {
   const nextMeta = { ...(metadata as Record<string, unknown>) }
   delete nextMeta.isNew
   delete nextMeta.isTransient
+  delete nextMeta.keepsHeight
   return nextMeta
 }
 

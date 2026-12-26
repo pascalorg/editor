@@ -17,7 +17,8 @@ import {
   levelBaseElevationAt,
 } from '../../lib/terrain-support'
 import { capabilityOf, nodeRegistry } from '../../registry/registry'
-import { queryNodes, queryWalls } from '../../runtime/node-queries'
+import { roomBoundaryKinds, roomBoundaryMode } from '../../registry/room-boundaries'
+import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, AnyNodeId, LevelNode, SlabNode, WallNode, ZoneNode } from '../../schema'
 import { isNativeSlab, isNativeStair, isNativeWall } from '../../schema/element-base-kinds'
 import { getLevelBelow, getLevelElevations } from '../../services/storey'
@@ -162,7 +163,10 @@ export function initSpatialGridSync(): () => void {
       const roomChanged =
         gridChanged(previous, next, 'room') ||
         beforeRoom?.floor?.elevation !== afterRoom?.floor?.elevation
-      if (roomChanged && (previous?.type === 'separator' || next?.type === 'separator')) {
+      if (
+        roomChanged &&
+        (roomBoundaryMode(previous) === 'line' || roomBoundaryMode(next) === 'line')
+      ) {
         if (previous) changedRoomSupportLevels.add(resolveLevelId(previous, prevState.nodes))
         if (next) changedRoomSupportLevels.add(resolveLevelId(next, state.nodes))
       } else if (
@@ -199,7 +203,7 @@ export function initSpatialGridSync(): () => void {
     for (const id of changedIds) checkSlabContext(id)
 
     for (const wallId of changedRoomBoundaryWallIds) {
-      if (isNativeWall(state.nodes[wallId])) markDirty(wallId)
+      if (roomBoundaryMode(state.nodes[wallId]) === 'body') markDirty(wallId)
     }
 
     if (changedRoomSupportLevels.size || changedRoomPolygonsByLevel.size) {
@@ -207,21 +211,19 @@ export function initSpatialGridSync(): () => void {
         ...changedRoomSupportLevels,
         ...changedRoomPolygonsByLevel.keys(),
       ])
-      const wallsToCheck: WallNode[] = []
+      // Whatever a room ends at with its body, a plugin's partition as much as a wall. One whose
+      // shape comes from a file, a script or a mesh has no line to read.
+      const type = roomBoundaryKinds('body')
+      const bodies = (where: { parentId?: string } = {}) =>
+        queryNodes<WallNode>(state.nodes, { type, ...where } as { type: 'wall'[] }).filter(
+          (node) => 'start' in node && 'end' in node,
+        )
       const hasNonLevel = [...affectedRoomLevels].some(
         (levelId) => state.nodes[levelId as AnyNodeId]?.type !== 'level',
       )
-      if (hasNonLevel) {
-        for (const node of queryWalls(state.nodes)) {
-          if (isNativeWall(node) && affectedRoomLevels.has(resolveLevelId(node, state.nodes))) {
-            wallsToCheck.push(node as WallNode)
-          }
-        }
-      } else {
-        for (const levelId of affectedRoomLevels) {
-          for (const wall of queryWalls(state.nodes, levelId)) wallsToCheck.push(wall)
-        }
-      }
+      const wallsToCheck = hasNonLevel
+        ? bodies().filter((node) => affectedRoomLevels.has(resolveLevelId(node, state.nodes)))
+        : [...affectedRoomLevels].flatMap((parentId) => bodies({ parentId }))
       for (const wall of wallsToCheck) {
         const levelId = resolveLevelId(wall, state.nodes)
         if (changedRoomSupportLevels.has(levelId)) {
@@ -267,11 +269,13 @@ export function initSpatialGridSync(): () => void {
 
     // Install before removing, as in a batch that replaces a host and its contents.
     for (const adding of [true, false]) {
-      const source = adding ? state.nodes : prevState.nodes
+      const nodes = adding ? state.nodes : prevState.nodes
       const other = adding ? prevState.nodes : state.nodes
       for (const id of changedIds) {
-        const node = source[id]
-        if (!node || other[id]) continue
+        if (!nodes[id] || other[id]) continue
+        // Its storey may have let go of it in the write before the one that deletes it.
+        const source = adding || nodes[id].parentId ? nodes : store.nodesBeforeEdit()
+        const node = source[id] ?? nodes[id]
         const levelId = resolveLevelId(node, source)
         if (adding) spatialGridManager.handleNodeCreated(node, levelId)
         else spatialGridManager.handleNodeDeleted(id, node.type, levelId)
@@ -536,6 +540,7 @@ export function markSlabChangeDependents(
   if (
     supportChanged ||
     next.thickness !== previous.thickness ||
+    next.floorHeight !== previous.floorHeight ||
     next.recessed !== previous.recessed
   ) {
     const nextLevelId = resolveLevelId(next, nodes)
@@ -688,7 +693,7 @@ export function markTerrainSupportDependents(
 /**
  * A slab on `slabLevelId` was created/deleted or changed shape/placement:
  * the covering bound (slab underside) over the level BELOW moved, so that
- * level's plane-bound walls and clamped ceilings must rebuild.
+ * level's plane-bound walls and clamped ceilings must rebuild. So must the ceilings of its own.
  */
 export function markCoveringDependentsBelow(
   slabLevelId: string,
@@ -698,6 +703,10 @@ export function markCoveringDependentsBelow(
   for (const id of verticalLevelIndexes(nodes).topLevel.get(slabLevelId) ?? []) {
     if (isNativeWall(nodes[id])) markDirty(id as AnyNodeId)
   }
+  // The storey's own base plates carry the plane its ceilings hang under.
+  const hangingOn = (parentId: string) =>
+    queryNodes(nodes, { type: gridInputs().hanging, parentId })
+  for (const { id } of hangingOn(slabLevelId)) markDirty(id)
   const below = getLevelBelow(slabLevelId, nodes)
   if (!below) return
   for (const childId of below.children) {
@@ -706,6 +715,10 @@ export function markCoveringDependentsBelow(
       markDirty(child.id)
     }
   }
+  // Through a void a ceiling of a given height may reach up from any storey further down.
+  for (let level = getLevelBelow(below.id, nodes); level; level = getLevelBelow(level.id, nodes))
+    for (const node of hangingOn(level.id))
+      if ('height' in node && node.height != null) markDirty(node.id)
 }
 
 function renderableSlabPolygon(slab: SlabNode, nodes: Record<string, AnyNode>) {

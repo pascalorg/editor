@@ -111,41 +111,43 @@ export type GlbExportOptions = {
    * own keeps ownership with you.
    */
   textureUtils?: ExportTextureUtils
-  /**
-   * Wall-clock deadline for the whole export (preparation and serialisation),
-   * after which it rejects instead of leaving the caller waiting. Defaults to
-   * `DEFAULT_MODEL_EXPORT_TIMEOUT_MS`; `Infinity` disables it.
-   */
-  timeoutMs?: number
+  /** Ends the export: nothing is captured or written after it. Without one it has no deadline. */
+  signal?: AbortSignal
 }
 
-export const DEFAULT_MODEL_EXPORT_TIMEOUT_MS = 180_000
+const DEFAULT_MODEL_EXPORT_TIMEOUT_MS = 180_000
+
+/** The one deadline of an export, over the wait for the scene and the file. */
+export function exportDeadline(format: string, timeoutMs = DEFAULT_MODEL_EXPORT_TIMEOUT_MS) {
+  const deadline = new AbortController()
+  const timer = setTimeout(
+    () =>
+      deadline.abort(
+        new Error(
+          `${format} export timed out after ${Math.max(1, Math.round(timeoutMs / 1000))} s. Try again with “Visible nodes only” to shrink the scene, or reload the page if it keeps failing.`,
+        ),
+      ),
+    timeoutMs,
+  )
+  return { signal: deadline.signal, clear: () => clearTimeout(timer) }
+}
 
 /**
  * three's exporters finish inside `FileReader.onloadend` and `canvas.toBlob`
  * callbacks that carry no error path: a failed read or a callback the browser
- * never invokes calls neither `onDone` nor `onError`, so without a deadline the
+ * never invokes calls neither `onDone` nor `onError`, so without a signal the
  * returned promise stays pending forever and the export UI is stuck.
  */
-export function withExportDeadline<Result>(
+export function untilAborted<Result>(
   promise: Promise<Result>,
-  timeoutMs: number,
-  format: string,
-  onTimeout?: () => void,
+  signal?: AbortSignal,
 ): Promise<Result> {
-  if (!Number.isFinite(timeoutMs)) return promise
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      onTimeout?.()
-      reject(
-        new Error(
-          `${format} export timed out after ${Math.max(1, Math.round(timeoutMs / 1000))} s. Try again with “Visible nodes only” to shrink the scene, or reload the page if it keeps failing.`,
-        ),
-      )
-    }, timeoutMs)
+  if (!signal) return promise
+  const aborted = new Promise<never>((_, reject) => {
+    if (signal.aborted) reject(signal.reason)
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
   })
-  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer))
+  return Promise.race([promise, aborted])
 }
 
 /** Resolve after the next couple of animation frames, giving React/R3F time to
@@ -188,7 +190,10 @@ export function createExportVisibility(nodes: Record<string, AnyNode>) {
   return isVisible
 }
 
-export type ExportGeometryScope = Pick<GlbExportOptions, 'onlyVisible' | 'excludedNodeTypes'>
+export type ExportGeometryScope = Pick<
+  GlbExportOptions,
+  'onlyVisible' | 'excludedNodeTypes' | 'signal'
+>
 
 /**
  * Included `bake: 'replace'` nodes whose live object holds no mesh yet. These
@@ -258,13 +263,15 @@ export async function waitForExportGeometry(
   scope: ExportGeometryScope = {},
   timeoutMs = 10_000,
 ): Promise<void> {
-  await settleCompiledFrames()
+  await settleCompiledFrames(scope.signal)
   const deadline = Date.now() + timeoutMs
   await nextFramesOrTimeout(Math.min(500, timeoutMs))
+  scope.signal?.throwIfAborted()
   while (nodesAwaitingExportGeometry(nodes, scope).length > 0) {
     const remaining = deadline - Date.now()
     if (remaining <= 0) return
     await nextFramesOrTimeout(Math.min(50, remaining))
+    scope.signal?.throwIfAborted()
   }
 }
 
@@ -327,7 +334,7 @@ export async function exportSceneToGlb(
   const textureMode = options.textures ?? 'embed'
   const textureUtils = options.textureUtils ?? createExportTextureUtils()
   // Preparation awaits plugin bake hooks and presentation builders, so the
-  // deadline has to cover it as well as the serialisation.
+  // signal has to cover it as well as the serialisation.
   const preparation = preparePortableSceneFromViewer(sceneGroup, nodes, {
     ...options,
     textureUtils,
@@ -335,16 +342,13 @@ export async function exportSceneToGlb(
   })
   // Assigned inside the raced closure, so a plain `let` narrows to `never` in
   // the `finally`.
-  const run: { prepared: GlbExport | null; abandoned: boolean } = {
-    prepared: null,
-    abandoned: false,
-  }
+  const run: { prepared: GlbExport | null } = { prepared: null }
   try {
-    return await withExportDeadline(
+    return await untilAborted(
       (async () => {
         run.prepared = await preparation
         // The race has already rejected; don't serialise a file nobody will get.
-        if (run.abandoned) throw new Error('GLB export abandoned')
+        options.signal?.throwIfAborted()
         for (const warning of run.prepared.warnings) options.onWarning?.(warning)
         return serializePreparedSceneToGlb(run.prepared, {
           textures: textureMode,
@@ -352,11 +356,7 @@ export async function exportSceneToGlb(
           textureUtils,
         })
       })(),
-      options.timeoutMs ?? DEFAULT_MODEL_EXPORT_TIMEOUT_MS,
-      'GLB',
-      () => {
-        run.abandoned = true
-      },
+      options.signal,
     )
   } finally {
     if (run.prepared) run.prepared.dispose()
@@ -374,7 +374,7 @@ export async function preparePortableSceneFromViewer(
   options: GlbExportOptions = {},
   format: 'glb' | 'usdz' = 'glb',
 ): Promise<GlbExport> {
-  await settleCompiledFrames()
+  await settleCompiledFrames(options.signal)
   emitter.emit('thumbnail:before-capture', undefined)
   const restoreLevels = snapLevelsToTruePositions()
   let preparation: SceneExportPreparation
@@ -390,7 +390,7 @@ export async function preparePortableSceneFromViewer(
   return completeSceneExportPreparation(preparation, format)
 }
 
-/** Serialise a prepared scene; callers own the deadline (see `exportSceneToGlb`). */
+/** Serialise a prepared scene; callers own the signal (see `exportSceneToGlb`). */
 export function serializePreparedSceneToGlb(
   prepared: GlbExport,
   options: Pick<GlbExportOptions, 'textures' | 'onlyVisible'> & {
@@ -477,7 +477,7 @@ export async function prepareSceneForExportAsync(
   nodes: Record<string, AnyNode>,
   options: GlbExportOptions = {},
 ): Promise<GlbExport> {
-  await settleCompiledFrames()
+  await settleCompiledFrames(options.signal)
   const preparation = startSceneExportPreparation(source, nodes, {
     ...options,
     purpose: options.purpose ?? 'portable',

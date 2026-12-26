@@ -154,7 +154,7 @@ export function planWallDivision(
         id: node.id,
         data: {
           boundaryWallIds: node.boundaryWallIds.flatMap((id) =>
-            id === wallId ? [wallId, second!.node.id as WallNode['id']] : [id],
+            id === wallId ? [wallId, second!.node.id] : [id],
           ),
         },
       })

@@ -17,7 +17,17 @@ import { wallCompilerHooks } from './compiler-hooks'
 import type { ResolvedWallCuts } from './wall-geometry'
 import { wallAssetCutters } from './wall-inputs'
 
-/** Resolve asset identities and opening charts on the document side. No GLTF objects cross the worker boundary. */
+/** Whether the node or an opening in it is drawn by a script, which has to be read first. */
+export function isScripted(node: AnyNode, children: readonly AnyNode[] = []): boolean {
+  return (
+    ('source' in node && !!node.source) ||
+    ('finishScripts' in node && Object.values(node.finishScripts ?? {}).some(Boolean)) ||
+    children.some((child) => isScripted(child))
+  )
+}
+
+/** Resolve asset identities and opening charts on the document side. No GLTF objects cross the worker boundary.
+ * Tells whether there was a script to read. */
 export async function prepareScripts(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
@@ -25,11 +35,13 @@ export async function prepareScripts(
   renderer: unknown,
   materials: Map<string, Material>,
   frame: Matrix4,
-) {
+): Promise<boolean> {
   const extension = wallCompilerHooks(node.type)
   const read = extension?.readScriptAsset
-  if (!read) return
+  if (!read) return false
+  let scripted = false
   const draw = async (source: GeometryScriptSource, local: Matrix4, label: string) => {
+    scripted = true
     const { scene: model, animations: clips } = await read(source, renderer)
     const targets = new Map<string, Object3D>()
     model.updateMatrixWorld(true)
@@ -102,6 +114,7 @@ export async function prepareScripts(
     if (surfaces.length) input.scripts = surfaces
     for (const child of input.children ?? []) {
       if ((!isNativeDoor(child) && !isNativeWindow(child)) || !child.source || !input.cuts) continue
+      scripted = true
       const { scene: model } = await read(child.source, renderer)
       const chart = getOpeningWallPlacement(node, child, nodes)
       const local = new Matrix4()
@@ -115,4 +128,5 @@ export async function prepareScripts(
     }
   } else if ((isNativeDoor(node) || isNativeWindow(node)) && node.source)
     input.scripts = await draw(node.source, origin(node.source), 'opening')
+  return scripted
 }

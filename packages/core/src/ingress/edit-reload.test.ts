@@ -40,15 +40,20 @@ test('every kind keeps accepted edits readable, including out-of-range values an
   expect(unreadable).toEqual([])
 })
 
-test('a room can acquire a boundary from a wall with a retained id and reload it', () => {
-  const wall = { ...nodeFixtures().get('wall'), id: 'survey-17' }
-  const room = { ...nodeFixtures().get('zone'), id: 'zone_room', boundaryWallIds: [] }
-  const before = { [wall.id]: wall, [room.id]: room }
-  const after = { ...before, [room.id]: { ...room, boundaryWallIds: [wall.id] } }
-  const edited = settleSceneEdit(before, after, [room.id]).nodes
+test('a unit can acquire a room with a retained id and reload it', () => {
+  const room = { ...nodeFixtures().get('zone'), id: 'survey-17' }
+  const unit = { ...nodeFixtures().get('unit'), id: 'unit_flat', members: [] }
+  const before = { [unit.id]: unit, [room.id]: room }
+  const after = { ...before, [unit.id]: { ...unit, members: [room.id] } }
+  const edited = settleSceneEdit(before, after, [unit.id]).nodes
   const saved = JSON.parse(JSON.stringify(edited))
-  expect(parseStoredNode(saved[room.id], (id) => saved[id])?.boundaryWallIds).toEqual([wall.id])
-  expect(() => parseStoredNode(saved[room.id], () => undefined)).toThrow()
-  expect(() => parseStoredNode(saved[room.id], () => ({ ...wall, type: 'column' }))).toThrow()
-  expect(() => parseStoredNode(saved[room.id], (id) => saved[id], { retained: false })).toThrow()
+  expect(parseStoredNode(saved[unit.id], (id) => saved[id])?.members).toEqual([room.id])
+  expect(() => parseStoredNode(saved[unit.id], () => undefined)).toThrow()
+  expect(() => parseStoredNode(saved[unit.id], () => ({ ...room, type: 'column' }))).toThrow()
+  expect(() => parseStoredNode(saved[unit.id], (id) => saved[id], { retained: false })).toThrow()
+})
+
+test("a room's edge is whatever bounds it, by any id", () => {
+  const room = { ...nodeFixtures().get('zone'), id: 'zone_room', boundaryWallIds: ['survey-17'] }
+  expect(parseStoredNode(room, () => undefined)?.boundaryWallIds).toEqual(['survey-17'])
 })

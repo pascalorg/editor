@@ -1,6 +1,7 @@
 import { area, containsPoint, difference, intersection } from '../../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../../lib/polygon-label'
 import { extractRooms } from '../../lib/room-graph'
+import { isRoomBoundary } from '../../registry/room-boundaries'
 import type { AnyNode, WallNode, ZoneNode } from '../../schema'
 import { isNativeWall } from '../../schema/element-base-kinds'
 import { at, boundaries, type Point, project } from './shared'
@@ -35,7 +36,7 @@ export function snapDroppedWalls(
     }
     for (const movingId of moving) {
       const node = nodes[movingId]!
-      if (isNativeWall(node) || node.type === 'separator')
+      if (isRoomBoundary(node))
         nodes[movingId] = { ...node, start: snap(node.start), end: snap(node.end) }
     }
   }

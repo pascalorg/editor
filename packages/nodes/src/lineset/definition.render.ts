@@ -40,7 +40,6 @@ export const linesetRenderDefinition: NodeRenderDefinition<typeof LinesetNode> &
     movable: { axes: ['x', 'z'], gridSnap: true },
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
   },
   geometry: buildLinesetGeometry,

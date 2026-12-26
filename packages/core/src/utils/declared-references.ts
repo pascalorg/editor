@@ -142,6 +142,15 @@ function edit(value: unknown, path: string[], rewrite: Rewrite, keys: string[] =
   }
 }
 
+/** Rewrites, in a detached value, what each `ReferencePath` leads to. */
+export function editPaths(
+  copy: object,
+  paths: readonly string[],
+  rewrite: (value: unknown) => unknown,
+): void {
+  for (const path of paths) edit(copy, steps(path), rewrite)
+}
+
 export function rewriteLinks(
   copy: AnyNode,
   refs: readonly ReferenceDeclaration[],

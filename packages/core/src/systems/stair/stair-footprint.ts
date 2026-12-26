@@ -1,7 +1,7 @@
 import type { AnyNode, StairNode, StairSegmentNode } from '../../schema'
 import { isNativeSlab, isNativeStair, isNativeStairSegment } from '../../schema/element-base-kinds'
-import { resolveStairConstruction } from './stair-construction'
 import { resolveStairArcDimensions } from './stair-layout'
+import { resolveStairConstruction } from './stair-structure'
 import { resolveStairWinder, resolveStairWinderFootprint } from './stair-winder'
 
 /**

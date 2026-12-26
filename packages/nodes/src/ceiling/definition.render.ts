@@ -32,6 +32,7 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
   frame: ceilingFrame,
   compiledGeometry: {
     ...ceilingGeometry,
+    pure: true,
     createWorker: createGeometryWorker,
     material: (node, slot, ctx) => {
       const state = ctx.extensions?.['pascal:viewer'] as ReturnType<typeof useViewer.getState>
@@ -104,7 +105,6 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     },
     paintedRegions: (node, side) =>
       side === 'ceiling' ? ((node as CeilingNodeType).regions ?? []) : null,
-    duplicable: true,
     deletable: true,
     // Unified slot model: one paintable underside surface with a declared
     // default, painted through the registry `capabilities.paint` dispatch.

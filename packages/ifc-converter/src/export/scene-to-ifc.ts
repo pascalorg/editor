@@ -14,10 +14,14 @@ import {
   type Collection,
   type ColumnNode,
   calculateWallMiters,
+  capabilityOf,
   computeRoomVolume,
+  coreDefinition,
+  coreDefinitions,
   DEFAULT_LEVEL_HEIGHT,
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
+  declaredClass,
   difference,
   doorOperator,
   downspoutMount,
@@ -27,6 +31,7 @@ import {
   type ElementBaseKinds,
   type ElementTypeNode,
   type ElevatorNode,
+  elementBaseKind,
   formatNamePattern,
   getBlockFaceFrame,
   getDoorOpeningSize,
@@ -67,6 +72,8 @@ import {
   type LevelNode,
   liftedManualSlab,
   measureStair,
+  nodeParentFrame,
+  nodeRegistry,
   openingHostFacing,
   prepareSlabPolygonContext,
   readOnlyNodeRecord,
@@ -109,6 +116,7 @@ import {
   evaluateRecipe,
   isProceduralItem,
   proceduralLocalPose,
+  transformPoint,
 } from '@pascal-app/core/procedural-items'
 import { circulationProperties } from '../circulation-products'
 import { distributionProperties, writeDistributionPorts } from '../distribution'
@@ -246,8 +254,6 @@ const NON_PHYSICAL_TYPES = new Set([
 
 const NATIVE_TYPES = new Set(['wall', 'slab', 'ceiling', 'column', 'beam', 'door', 'window'])
 
-const FURNISHING_TYPES = new Set(['item', 'procedural-item', 'cabinet', 'cabinet-module', 'shelf'])
-
 // Planting from the first-party trees plugin. IFC4 has no vegetation enum
 // (IFC4.3 adds VEGETATION), so it is a user-defined geographic element.
 const VEGETATION_TYPES = new Set(['trees:tree', 'trees:grass', 'trees:flower'])
@@ -316,47 +322,8 @@ function meshClassFor(node: AnyNode): ElementClass {
     const known = typeof ifcType === 'string' ? IMPORTED_CLASSES[ifcType] : undefined
     if (known) return known
   }
-  if (FURNISHING_TYPES.has(node.type)) return FURNISHING
   if (VEGETATION_TYPES.has(node.type)) return VEGETATION
   switch (node.type as string) {
-    case 'beam':
-      return { entity: 'IFCBEAM', tail: withPredefined('IFCBEAM', 'BEAM') }
-    case 'roof-vent':
-    case 'cupola':
-      return {
-        entity: node.type === 'roof-vent' ? 'IFCAIRTERMINAL' : 'IFCDISCRETEACCESSORY',
-        objectType: isNativeConstruction(node) ? node.shapeSource.recipeId : node.type,
-        tail: (tag) => [tag, enumValue('USERDEFINED')],
-      }
-    case 'chimney':
-      return { entity: 'IFCCHIMNEY', tail: withPredefined('IFCCHIMNEY') }
-    case 'solar-panel':
-      return { entity: 'IFCSOLARDEVICE', tail: withPredefined('IFCSOLARDEVICE', 'SOLARPANEL') }
-    case 'gutter':
-      return { entity: 'IFCPIPESEGMENT', tail: withPredefined('IFCPIPESEGMENT', 'GUTTER') }
-    case 'downspout':
-      return { entity: 'IFCPIPESEGMENT', tail: withPredefined('IFCPIPESEGMENT', 'RIGIDSEGMENT') }
-    case 'pipe-segment':
-    case 'lineset':
-    case 'liquid-line':
-      return { entity: 'IFCPIPESEGMENT', tail: withPredefined('IFCPIPESEGMENT') }
-    case 'pipe-fitting':
-    case 'pipe-trap':
-      return { entity: 'IFCPIPEFITTING', tail: withPredefined('IFCPIPEFITTING') }
-    case 'duct-segment':
-      return { entity: 'IFCDUCTSEGMENT', tail: withPredefined('IFCDUCTSEGMENT') }
-    case 'duct-fitting':
-      return { entity: 'IFCDUCTFITTING', tail: withPredefined('IFCDUCTFITTING') }
-    case 'duct-terminal':
-      return { entity: 'IFCAIRTERMINAL', tail: withPredefined('IFCAIRTERMINAL') }
-    case 'hvac-equipment':
-      return { entity: 'IFCUNITARYEQUIPMENT', tail: withPredefined('IFCUNITARYEQUIPMENT') }
-    case 'fence':
-    case 'fence-gate':
-    case 'fence-opening':
-      return { entity: 'IFCRAILING', tail: (tag) => [tag, enumValue('NOTDEFINED')] }
-    case 'curtain-wall':
-      return { entity: 'IFCCURTAINWALL', tail: (tag) => [tag, enumValue('NOTDEFINED')] }
     case 'skylight':
       return {
         entity: 'IFCWINDOW',
@@ -394,9 +361,26 @@ function meshClassFor(node: AnyNode): ElementClass {
           null,
         ],
       }
-    default:
-      return PROXY
   }
+  const bimClass = declaredClass(node)
+  if (!bimClass) return PROXY
+  const predefined =
+    elementBaseKind(node.type)?.predefinedType ?? DEFAULT_PREDEFINED[bimClass] ?? 'NOTDEFINED'
+  const cls = generalElementClass(bimClass, predefined, {})
+  if (predefined === 'USERDEFINED')
+    return {
+      ...cls,
+      objectType: isNativeConstruction(node) ? node.shapeSource.recipeId : node.type,
+    }
+  return IFC4_ELEMENT_ATTRIBUTES[cls.entity] === 9
+    ? { ...cls, tail: withPredefined(cls.entity, predefined) }
+    : cls
+}
+
+/** What a class of ours is, where IFC asks for more than the class. */
+const DEFAULT_PREDEFINED: Partial<Record<BimClass, string>> = {
+  beam: 'BEAM',
+  'solar-device': 'SOLARPANEL',
 }
 
 // IFC4 ADD2 TC1 explicit attribute counts (including inherited attributes).
@@ -1459,6 +1443,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       } else if ((isNativeDoor(current) || isNativeWindow(current)) && isNativeWall(parent)) {
         const placement = getOpeningWallPlacement(parent as WallNode, current, nodes)
         steps.push(affineStep(placement.position, placement.rotation))
+      } else if (
+        !Object.hasOwn(coreDefinitions, current.type) &&
+        nodeRegistry.forNode(current)?.frame
+      ) {
+        const frame = nodeParentFrame(current, { nodes, parent: parent ?? null })
+        if (frame) steps.push((p) => transformPoint(frame, p) as Vec3)
       } else {
         const placed = current as unknown as {
           position?: readonly number[]
@@ -2777,6 +2767,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     (segment, point) => transformsFor(segment).reduce((p, transform) => transform(p), point),
   )
 
+  // A host of a plugin's own kind is written in this same pass, so what fills it waits.
+  // Of the built-in ones only a wall, above, and a roof segment have an opening written.
+  const fills: Array<() => void> = []
   for (const node of sortedNodes) {
     if (handled.has(node.id) || isExcluded(node) || general(node)) continue
     if (NON_PHYSICAL_TYPES.has(node.type)) continue
@@ -2798,11 +2791,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       ) {
         const hostId =
           node.type === 'dormer' ? node.parentId : (node.roofSegmentId ?? node.parentId)
-        const host =
-          hostId && nodes[hostId]?.type === 'roof-segment'
-            ? productsByNodeId.get(hostId)?.[0]
-            : undefined
-        if (host) {
+        const hostNode = hostId ? nodes[hostId] : undefined
+        const fill = () => {
+          const host = hostId && productsByNodeId.get(hostId)?.[0]
+          if (!host) return
           // The member tessellation already contains the cut. Relate the fill to
           // that void without asking consumers to subtract a second cutting solid.
           const seed = `${node.id}:opening`
@@ -2822,11 +2814,19 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           model.rel('IFCRELVOIDSELEMENT', `${node.id}:voids`, host, opening)
           model.rel('IFCRELFILLSELEMENT', `${node.id}:fills`, opening, ref)
         }
+        if (hostNode?.type === 'roof-segment') fill()
+        else if (
+          hostNode &&
+          !coreDefinition(hostNode).refs &&
+          capabilityOf(hostNode, 'surfaceHost')?.opening
+        )
+          fills.push(fill)
       }
     } else if (!geometryInSubtree.has(node.id)) {
       skipped.push({ nodeId: node.id, type: node.type, reason: 'no-geometry' })
     }
   }
+  for (const fill of fills) fill()
 
   // General elements retain address identity even when the builder batches their geometry.
   const elementReader = {

@@ -11,6 +11,7 @@ import {
   getArtifactStore,
   getDoorHeadroom,
   hasNativeTrait,
+  hasUndeclaredLink,
   isDerivedNode,
   isElementNode,
   isNativeDoor,
@@ -19,9 +20,11 @@ import {
   isNodeDuplicable,
   isStoreyContent,
   type LevelNode,
+  neededNodes,
   nodeAt,
   nodeRegistry,
   type ParsedBuildJson,
+  placeOf,
   remapElementReferences,
   runAsSingleSceneHistoryStep,
   SceneMaterial,
@@ -80,6 +83,60 @@ export type PasteResult = {
  * readable but this script version cannot be copied. `failed`: the copy itself failed.
  */
 export type PasteRefusal = 'no-access' | 'no-copies' | 'failed'
+
+/** Why something copied does not come along, as the person is told. */
+const STAYS = {
+  plugin: 'Its plugin is missing here, or is another version.',
+  linked: 'It belongs to something that is not copied with it.',
+  untold: 'Its plugin does not say all it is linked to.',
+  unplaced: 'Nothing says where it stands, so it could not be put down.',
+  opening: 'Its wall has no room for it there.',
+}
+type Stays = Map<AnyNodeId, keyof typeof STAYS>
+
+const isPluginNode = (node: AnyNode) => !ANY_NODE_KINDS.has(node.type)
+
+/** The plugins' objects that cannot come, each with what it holds, so others may lose a link too. */
+function stayingOf(
+  nodes: readonly AnyNode[],
+  rootIds: ReadonlySet<AnyNodeId>,
+  scene: Readonly<Record<string, AnyNode>>,
+): Stays {
+  const stays: Stays = new Map()
+  const coming = new Set<string>(nodes.map(({ id }) => id))
+  const plugins = nodes.filter(isPluginNode).map((node) => ({
+    node,
+    needs: neededNodes(node),
+    untold: hasUndeclaredLink(node, (id) => !!scene[id]),
+  }))
+  for (let size = -1; size !== stays.size; ) {
+    size = stays.size
+    for (const { node, needs, untold } of plugins) {
+      if (stays.has(node.id)) continue
+      if (!nodeRegistry.forNode(node)?.schema.safeParse(node).success) stays.set(node.id, 'plugin')
+      else if (untold || plugins.some((p) => p.node.parentId === node.id && stays.has(p.node.id)))
+        stays.set(node.id, 'untold')
+      else if (needs.some((id) => !coming.has(id))) stays.set(node.id, 'linked')
+      else if (rootIds.has(node.id) && !needs.length && !placeOf(node))
+        stays.set(node.id, 'unplaced')
+      else continue
+      coming.delete(node.id)
+    }
+  }
+  return stays
+}
+
+/** Tells the person what is left out, and why. */
+function sayStaying(nodes: readonly AnyNode[], stays: Stays) {
+  if (!stays.size) return
+  const reasons = [...new Set(stays.values())].map((why) => {
+    const names = nodes
+      .filter(({ id, parentId }) => stays.get(id) === why && !stays.has(parentId as AnyNodeId))
+      .map((node) => node.name || nodeRegistry.forNode(node)?.presentation?.label || node.type)
+    return `Not copied: ${[...new Set(names)].join(', ')}. ${STAYS[why]}`
+  })
+  useFloorplanMode.getState().showNotice(reasons.join(' '))
+}
 
 type Refused = { ids: ReadonlySet<AnyNodeId>; reason: PasteRefusal | null }
 const NONE_REFUSED: Refused = { ids: new Set(), reason: null }
@@ -236,8 +293,10 @@ function buildClipboardPayload(ids: AnyNodeId[]): ClipboardPayload | null {
     .filter((node): node is AnyNode => !!node)
     .map((node) => JSON.parse(JSON.stringify(node)) as AnyNode)
   const materialIds = referencedSceneMaterialIds(copiedNodes)
+  const stays = stayingOf(copiedNodes, new Set(rootIds), scene.nodes)
+  sayStaying(copiedNodes, stays)
 
-  return {
+  const payload = {
     ...familyVersionFields(),
     copiedAt: Date.now(),
     materials: [...materialIds]
@@ -248,6 +307,9 @@ function buildClipboardPayload(ids: AnyNodeId[]): ClipboardPayload | null {
     projectId: useViewer.getState().projectId,
     rootIds,
   }
+  if (!stays.size) return payload
+  const coming = withoutRefusedSubtrees(payload, new Set(stays.keys()))
+  return coming.rootIds.length ? coming : null
 }
 
 function serializeClipboardPayload(payload: ClipboardPayload) {
@@ -257,9 +319,6 @@ function serializeClipboardPayload(payload: ClipboardPayload) {
     payload,
   })
 }
-
-/** Copying a plugin's object takes its plugin's help, so a paste leaves it out and lists it. */
-const isPluginNode = (node: AnyNode) => !ANY_NODE_KINDS.has(node.type)
 
 function parseClipboardPayload(text: string): ClipboardPayload | null {
   try {
@@ -352,23 +411,23 @@ export function copySelectedNodesToEditorClipboard(selectedIds?: AnyNodeId[]) {
 
 /**
  * What a cut takes out of the scene: the copied roots, or only the copied cabinets where the rest
- * of their run stays. A root that is or holds a plugin's object stays too: no paste brings it back.
+ * of their run stays. What holds a plugin's object that was not copied stays too: no paste brings
+ * that back.
  */
 export function clipboardSourceIds(): AnyNodeId[] {
   const { nodes } = useScene.getState()
   const copied = new Map(clipboardPayload?.nodes.map((node) => [node.id as AnyNodeId, node]))
-  const stays = new Set<AnyNodeId>()
-  for (const node of [...copied.values()].filter(isPluginNode)) {
-    let at: AnyNode | undefined = node
-    for (; at && !stays.has(at.id); at = copied.get(at.parentId as AnyNodeId)) stays.add(at.id)
-  }
-  return (clipboardPayload?.rootIds ?? []).flatMap((id) => {
-    if (stays.has(id)) return []
+  const losesNothing = (id: AnyNodeId) =>
+    !collectSubtree(nodes, id)?.descendants.some(
+      (node) => isPluginNode(node) && !copied.has(node.id),
+    )
+  const taken = (clipboardPayload?.rootIds ?? []).flatMap((id) => {
     const [root, node] = [copied.get(id), nodes[id]]
     if (!(root && node && 'children' in root && 'children' in node)) return [id]
-    const taken = root.children as AnyNodeId[]
-    return taken.length < node.children.length ? taken : [id]
+    const members = root.children as AnyNodeId[]
+    return members.length < node.children.length ? members : [id]
   })
+  return taken.filter(losesNothing)
 }
 
 export async function readEditorClipboardFromSystem() {
@@ -557,7 +616,12 @@ function applyClipboardPayloadToLevel(
   if (carry) putAway()
   const aimedLevel = getPasteTargetLevel(targetLevelId)
   if (!aimedLevel) return null
-  const skippedIds = copied.nodes.filter(isPluginNode).map((node) => node.id as AnyNodeId)
+  const stays = stayingOf(
+    copied.nodes,
+    new Set(copied.rootIds),
+    Object.fromEntries(copied.nodes.map((node) => [node.id, node])),
+  )
+  const skippedIds = [...stays.keys()]
   const leftOut = new Set([...refused, ...skippedIds])
   const payload = leftOut.size > 0 ? withoutRefusedSubtrees(copied, leftOut) : copied
 
@@ -640,6 +704,7 @@ function applyClipboardPayloadToLevel(
     }
   const rootId = parents.keys().next().value
   if (!rootId) {
+    sayStaying(copied.nodes, stays)
     return {
       createdMaterialIds: [],
       pastedIds: [],
@@ -678,16 +743,16 @@ function applyClipboardPayloadToLevel(
     const metadata = { ...(clone.metadata as Record<string, unknown>) }
     delete metadata.isNew
     delete metadata.isTransient
-    const result = parseStoredNode(
-      { ...clone, metadata },
-      (id) => scene.nodes[id] ?? copiesById.get(id),
-    )
-    if (!result) throw new Error('Unknown clipboard node')
-    return result as AnyNode
+    const result = { ...clone, metadata }
+    return (parseStoredNode(result, (id) => scene.nodes[id] ?? copiesById.get(id)) ??
+      nodeRegistry.forNode(clone)!.schema.parse(result)) as AnyNode
   })
   const unfit = fitOpeningsToPastedWalls(pastedNodes, scene.nodes)
   if (unfit.size) {
-    for (const id of unfit) skippedIds.push(sourceIds.get(id)!)
+    for (const id of unfit) {
+      skippedIds.push(sourceIds.get(id)!)
+      stays.set(sourceIds.get(id)!, 'opening')
+    }
     for (let index = pastedNodes.length - 1; index >= 0; index--)
       if (unfit.has(pastedNodes[index]!.id as AnyNodeId)) pastedNodes.splice(index, 1)
   }
@@ -740,6 +805,7 @@ function applyClipboardPayloadToLevel(
     }
     throw error
   }
+  sayStaying(copied.nodes, stays)
   const carried = carry ? carryCopies(changes, materialsToCreate) : undefined
   if (!carry) runAsSingleSceneHistoryStep(useScene, () => writeCopies(changes, materialsToCreate))
 

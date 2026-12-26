@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { resolveLevelVisibility } from './level-utils'
+import { resolveLevelVisibility, slideLevelY } from './level-utils'
 
 const decide = (
   overrides: Partial<Parameters<typeof resolveLevelVisibility>[0]> = {},
@@ -15,6 +15,23 @@ const decide = (
     revealing: false,
     ...overrides,
   })
+
+describe('slideLevelY', () => {
+  test('a floor arrives in a second and then stands still', () => {
+    let y = 0
+    for (let frame = 0; frame < 60; frame++) {
+      const next = slideLevelY(y, 12.05, 1 / 60)
+      expect(next).toBeGreaterThanOrEqual(y)
+      y = next
+    }
+    expect(y).toBe(12.05)
+    expect(slideLevelY(y, 12.05, 1 / 60)).toBe(12.05)
+  })
+
+  test('a slow frame lands instead of overshooting', () => {
+    expect(slideLevelY(0, 12, 0.5)).toBe(12)
+  })
+})
 
 describe('resolveLevelVisibility', () => {
   test('shows every level outside solo mode', () => {

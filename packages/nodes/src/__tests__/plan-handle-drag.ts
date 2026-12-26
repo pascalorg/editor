@@ -26,5 +26,6 @@ export function planHandleDrag(nodeId: string, field: string, from: Point) {
       gesture.preview({ planPoint: to, modifiers: { ...modifiers, altKey } }),
     release: () => checkReleaseNow(() => gesture.commit()),
     escape: () => gesture.cancel('cancel'),
+    unmount: () => gesture.cancel('unmount'),
   }
 }

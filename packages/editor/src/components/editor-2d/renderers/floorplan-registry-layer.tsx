@@ -17,8 +17,10 @@ import {
   floorplanLevelContext,
   floorplanLevelNodes,
   type GeometryContext,
+  groupParticipants,
   hasNativeTrait,
   hidesDescendants,
+  isCarried,
   isFloorplanAnnotationObstacleGeometry,
   isNativeSlab,
   isNodeKindEnabled,
@@ -151,7 +153,6 @@ import { expandSessionSelectionForNode } from '../../../store/use-session-groups
 import { isViewVisible, VIEW_2D } from '../../../store/view-layout'
 import { FloorRegionControls2D } from '../../editor/floor-region-controls'
 import { startGroupPickUp } from '../../editor/group-actions'
-import { classifyParticipant } from '../../editor/group-transform-shared'
 import {
   RoomHandleDragPreview2D,
   RoomHandles2D,
@@ -1140,10 +1141,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     (event: ReactPointerEvent<SVGGElement>) => {
       const { selectedIds: currentIds, levelId: currentLevelId } = useViewer.getState().selection
       const sceneNodes = useScene.document.retainedView().nodes
-      const anchor = currentIds.find(
-        (id) =>
-          classifyParticipant(sceneNodes[id as AnyNodeId], currentLevelId, sceneNodes) !== null,
-      )
+      const anchor = groupParticipants(currentIds, currentLevelId, sceneNodes)[0]
       if (!anchor) return
       startGroupMoveDrag(anchor as AnyNodeId, event)
     },
@@ -2053,8 +2051,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   const activeRotateNodeId = useDirectManipulationFeedback((state) =>
     state.activeRotateNodeId === nodeId ? nodeId : null,
   )
-  const groupMoveCursor =
-    multiSelected && classifyParticipant(node, selectedLevelId, nodes) !== null
+  const groupMoveCursor = multiSelected && isCarried(node, selectedLevelId, nodes)
   const live = useLiveTransforms((s) => (floorplanVisible ? s.transforms.get(nodeId) : undefined))
   const liveOverride = useLiveNodeOverrides((s) =>
     floorplanVisible ? s.overrides.get(nodeId) : undefined,

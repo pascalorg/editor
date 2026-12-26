@@ -1,6 +1,6 @@
-import { roomBoundaryMode } from '../registry/room-boundaries'
+import { isRoomBoundary, roomBoundaryMode } from '../registry/room-boundaries'
 import { queryNodes } from '../runtime/node-queries'
-import type { AnyNode, SeparatorNode, WallNode } from '../schema'
+import type { AnyNode, WallNode } from '../schema'
 import {
   getWallArcData,
   getWallCurveFrameAt,
@@ -1073,9 +1073,7 @@ export function wallEndJoinCandidate(
   // Zero-length wall: both ends share one key and nearMissJunctions emits only 'start'.
   if (end === 'end' && pointKey(pointFromTuple(bodyTarget.start)) === groupKey) return undefined
 
-  const boundaries = queryNodes(nodes, { parentId: levelId }).filter(
-    (node): node is BoundaryNode => !!roomBoundaryMode(node),
-  )
+  const boundaries = queryNodes(nodes, { parentId: levelId }).filter(isRoomBoundary)
   const sampledCache = new Map<string, SampledBoundary>()
   const getSampled = (b: BoundaryNode) => {
     let s = sampledCache.get(b.id)
@@ -1184,13 +1182,7 @@ export function wallEndJoinCandidate(
 
 export function wallEndJoinCandidates(nodes: Readonly<Record<string, AnyNode>>, levelId: string) {
   const ends: OpenWallEnd[] = []
-  nearMissJunctions(
-    queryNodes(nodes, { parentId: levelId }).filter(
-      (node): node is BoundaryNode => !!roomBoundaryMode(node),
-    ),
-    true,
-    ends,
-  )
+  nearMissJunctions(queryNodes(nodes, { parentId: levelId }).filter(isRoomBoundary), true, ends)
   return ends
 }
 
@@ -1199,9 +1191,7 @@ export function detectOpenWallEnds(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
 ): OpenWallEnd[] {
-  const boundaries = queryNodes(nodes, { parentId: levelId }).filter(
-    (node): node is BoundaryNode => !!roomBoundaryMode(node),
-  )
+  const boundaries = queryNodes(nodes, { parentId: levelId }).filter(isRoomBoundary)
   const ordered = [...boundaries].sort((a, b) => a.id.localeCompare(b.id))
   const sampled = ordered.map(sampleBoundary)
   const joined = extractRoomGraph(ordered, {}, true, true, sampled)
@@ -2220,33 +2210,11 @@ export type RoomFace = {
   key: string
   polygon: Ring
   holes: Ring[]
-  boundaryWallIds: WallNode['id'][]
-  boundarySeparatorIds: SeparatorNode['id'][]
-}
+} & ReturnType<typeof roomEdges>
 
-export function detectRoomFaces(
-  levelWalls: WallNode[],
-  levelSeparators: SeparatorNode[] = [],
-): RoomFace[] {
-  return extractRooms(
-    [...levelWalls, ...levelSeparators].sort((a, b) => a.id.localeCompare(b.id)),
-  ).map((room) => ({
-    key: room.id,
-    polygon: room.referencePolygon,
-    holes: room.holes,
-    boundaryWallIds: [
-      ...new Set(
-        room.spans
-          .filter((span) => span.mode === 'body')
-          .map((span) => span.boundaryId as SpaceBoundaryFace['wallId']),
-      ),
-    ].sort(),
-    boundarySeparatorIds: [
-      ...new Set(
-        room.spans
-          .filter((span) => span.mode === 'line')
-          .map((span) => span.boundaryId as SeparatorNode['id']),
-      ),
-    ].sort(),
-  }))
+/** What a room's edge runs along, by how each bounds it: with a body, or as a line only. */
+export function roomEdges(spans: readonly BoundarySpan[]) {
+  const along = (mode: BoundarySpan['mode']) =>
+    [...new Set(spans.flatMap((span) => (span.mode === mode ? [span.boundaryId] : [])))].sort()
+  return { boundaryWallIds: along('body'), boundarySeparatorIds: along('line') }
 }

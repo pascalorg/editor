@@ -2,12 +2,14 @@ import type { SceneVersionFields } from '../ingress/normalize-scene'
 import { runLoadSteps } from '../ingress/steps'
 import { NewerSceneVersionError } from '../ingress/upgrade-error'
 import { randomId } from '../lib/random-id'
+import { yieldTask as nextTask } from '../lib/yield-task'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import { prepareSceneSnapshotChunked } from '../store/use-scene'
+import type { SceneBoundsXZ } from '../utils/scene-bounds'
 import { type LoadBatch, nextLoadBatch, sceneLoadSteps } from './load-stages'
 import type { SceneDocument } from './scene-document'
-import { DOCUMENT_WORKER_HANDSHAKE_MS, type DocumentWorkerPort, yieldToTask } from './worker'
+import { DOCUMENT_WORKER_HANDSHAKE_MS, type DocumentWorkerPort } from './worker'
 
 /**
  * Inputs below these sizes load on the main thread in one stage (JSON characters, or graph
@@ -38,6 +40,8 @@ export async function loadSceneProgressively(
       final: boolean,
       changedIds: ReadonlySet<AnyNodeId>,
       check: () => void,
+      /** Of the whole scene, with the first packet when more follow. */
+      bounds?: SceneBoundsXZ,
     ) => void | Promise<void>
     yieldTask?: () => Promise<void>
     onTask?: (milliseconds: number) => void
@@ -64,9 +68,9 @@ export async function loadSceneProgressively(
     signal.throwIfAborted()
     if (document.revision() !== expected) throw new Error('Scene load superseded')
   }
-  const yieldTask = options.yieldTask ?? yieldToTask
+  const yieldTask = options.yieldTask ?? nextTask
   let append = false
-  const publish = async ({ snapshot, final, rank }: LoadBatch) => {
+  const publish = async ({ snapshot, final, rank, bounds }: LoadBatch) => {
     check()
     if (options.prepareNodes) {
       const nodes: SceneSnapshot['nodes'] = {}
@@ -108,7 +112,7 @@ export async function loadSceneProgressively(
     })
     append = true
     check()
-    await options.onStage?.(final, commit.changedIds, check)
+    await options.onStage?.(final, commit.changedIds, check, bounds)
     if (!final) await yieldTask()
     check()
   }
@@ -135,6 +139,7 @@ export async function loadSceneProgressively(
       const port = worker
       let snapshot: SceneSnapshot
       let rank: Record<string, number> = {}
+      let bounds: SceneBoundsXZ | undefined
       let waiting:
         | {
             resolve: (value: LoadBatch | null) => void
@@ -170,10 +175,11 @@ export async function loadSceneProgressively(
         else if (message.kind === 'begin') {
           snapshot = { ...message.header, nodes: {} }
           rank = message.rank ?? {}
+          bounds = message.bounds
         } else if (message.kind === 'nodes') {
           for (const node of message.nodes as AnyNode[]) snapshot.nodes[node.id] = node
         } else if (message.kind === 'publish') {
-          waiting?.resolve({ snapshot, rank, final: message.final })
+          waiting?.resolve({ snapshot, rank, bounds, final: message.final })
           waiting = undefined
         } else if (message.kind === 'done') {
           waiting?.resolve(null)

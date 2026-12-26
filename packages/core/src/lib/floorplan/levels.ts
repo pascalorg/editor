@@ -3,7 +3,7 @@ import { spatialOwner } from '../../registry/element-host'
 import type { GeometryContext } from '../../registry/types'
 import { nodeRecordVersion } from '../../runtime/record-edits'
 import type { AnyNode, WallNode } from '../../schema'
-import { isNativeDoor, isNativeWall, isNativeWindow } from '../../schema/element-base-kinds'
+import { hasNativeTrait, isNativeWall } from '../../schema/element-base-kinds'
 import { isElementNode } from '../../schema/element-classes'
 import { sceneRoles } from '../../schema/types'
 import { getLevelElevations } from '../../services/storey'
@@ -19,7 +19,7 @@ export function openingIntersectsPlan(
   levelId: string,
   nodes: Record<string, AnyNode>,
 ): boolean {
-  if (!isNativeDoor(opening) && !isNativeWindow(opening)) return true
+  if (!hasNativeTrait(opening, 'wallCut')) return true
   const elevations = getLevelElevations(nodes)
   const floor = elevations.get(levelId)?.baseY ?? 0
   const bottom =

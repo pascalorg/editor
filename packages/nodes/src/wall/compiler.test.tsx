@@ -7,6 +7,7 @@ import {
   LevelNode,
   RoofNode,
   registerNode,
+  SlabNode,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -14,6 +15,7 @@ import {
   WindowNode,
   ZoneNode,
 } from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { Raycaster, Vector3 } from 'three'
 import {
@@ -371,6 +373,183 @@ test('corner window geometry follows the partner opening even when the host and 
     )
     await view.settle()
     expect(shape()).not.toEqual(before)
+  } finally {
+    await view.dispose()
+  }
+})
+
+test('a wall is cut again when the level over it turns from a roof into a storey, and back', async () => {
+  const levels = [0, 1, 2].map((level) =>
+    LevelNode.parse({
+      id: `level_${level}`,
+      parentId: 'building_a',
+      level,
+      height: 3,
+      children: [level ? `roof_${level}` : 'wall_a'],
+    }),
+  )
+  const building = BuildingNode.parse({ id: 'building_a', children: levels.map(({ id }) => id) })
+  const roofs = [1, 2].map((level) =>
+    RoofNode.parse({ id: `roof_${level}`, parentId: `level_${level}` }),
+  )
+  const line = { start: [0, 0], end: [8, 0] } as const
+  const wall = WallNode.parse({
+    id: 'wall_a',
+    parentId: 'level_0',
+    ...line,
+    height: 2.6,
+    endHeightOffset: 1.5,
+  })
+  useScene.setState({
+    nodes: Object.fromEntries([building, ...levels, ...roofs, wall].map((node) => [node.id, node])),
+    rootNodeIds: [building.id],
+  })
+  const { levelMode } = useViewer.getState()
+  useViewer.setState({ levelMode: 'exploded' })
+  const view = await mountWalls([wall.id])
+  const storeys = () =>
+    [...view.engine.compiler.identity.nodes.get(wall.id)!]
+      .map((key) => view.engine.compiler.identity.slots.get(key)!.primitive.storeyId)
+      .filter((id, index, all) => all.indexOf(id) === index)
+      .sort()
+  try {
+    await view.settle()
+    expect(storeys()).toEqual(['level_0'])
+    // The level it reaches, and one over that, which it does not reach.
+    for (const parentId of ['level_1', 'level_2'] as const) {
+      const added = WallNode.parse({ id: `wall_${parentId}`, parentId, ...line })
+      useScene.getState().createNode(added, parentId)
+      await view.settle()
+      expect(storeys()).toEqual(['level_0', 'level_1'])
+      useScene.getState().deleteNode(added.id)
+      await view.settle()
+      expect(storeys()).toEqual(['level_0'])
+    }
+  } finally {
+    await view.dispose()
+    useViewer.setState({ levelMode })
+  }
+})
+
+/** A tall wall in exploded view, by the storeys it is cut at and the height each part begins. */
+async function tallWall(nodes: AnyNode[], height: number) {
+  const wall = WallNode.parse({
+    id: 'wall_tall',
+    parentId: 'level_0',
+    start: [0, 0],
+    end: [8, 0],
+    height,
+  })
+  const levels = nodes.filter((node) => node.type === 'level')
+  const building = BuildingNode.parse({
+    id: 'building_a',
+    children: levels.map(({ id }) => id),
+  })
+  const scene = [building, ...nodes, wall].map((node) =>
+    node.id === 'level_0' ? { ...node, children: [wall.id] } : node,
+  )
+  useScene.setState({
+    nodes: Object.fromEntries(scene.map((node) => [node.id, node])),
+    rootNodeIds: [building.id],
+  })
+  const { levelMode } = useViewer.getState()
+  useViewer.setState({ levelMode: 'exploded' })
+  const view = await mountWalls([wall.id])
+  const cuts = async () => {
+    await view.settle()
+    const from: Record<string, number> = {}
+    for (const key of view.engine.compiler.identity.nodes.get(wall.id)!) {
+      const { part, matrix, storeyId } = view.engine.compiler.identity.slots.get(key)!.primitive
+      const y = part.bounds[1] + matrix.elements[13]!
+      from[storeyId] = Math.min(from[storeyId] ?? Number.POSITIVE_INFINITY, y)
+    }
+    return Object.fromEntries(
+      Object.entries(from)
+        .sort()
+        .map(([id, y]) => [id, Math.round(y * 100) / 100]),
+    )
+  }
+  return {
+    cuts,
+    dispose: async () => {
+      await view.dispose()
+      useViewer.setState({ levelMode })
+    },
+  }
+}
+const storey = (level: number, children: string[] = []) =>
+  LevelNode.parse({ id: `level_${level}`, parentId: 'building_a', level, height: 3, children })
+const area: [number, number][] = [
+  [0, 0],
+  [8, 0],
+  [8, 6],
+  [0, 6],
+]
+
+test('a wall is cut where a storey stands now, also when a floor below it raised that storey', async () => {
+  const plate = (level: number) =>
+    SlabNode.parse({
+      id: `slab_${level}`,
+      parentId: `level_${level}`,
+      polygon: area,
+      plateRole: 'base',
+      zoneIds: [`zone_${level}`],
+    })
+  const room = (level: number) =>
+    ZoneNode.parse({
+      id: `zone_${level}`,
+      parentId: `level_${level}`,
+      name: 'Room',
+      polygon: area,
+      spaceRole: 'room',
+    })
+  const view = await tallWall(
+    [
+      storey(0),
+      storey(1, ['slab_1', 'zone_1']),
+      storey(2, ['slab_2', 'zone_2']),
+      ...[1, 2].flatMap((level) => [plate(level), room(level)]),
+    ],
+    8,
+  )
+  try {
+    expect(await view.cuts()).toMatchObject({ level_1: 3, level_2: 6 })
+    useScene.getState().updateNode('slab_1' as AnyNode['id'], { floorHeight: 0.55 })
+    expect(await view.cuts()).toMatchObject({ level_1: 3, level_2: 6.5 })
+  } finally {
+    await view.dispose()
+  }
+})
+
+test('a wall is cut at a storey that is added over it, and whole again without it', async () => {
+  const view = await tallWall([storey(0)], 5)
+  try {
+    expect(Object.keys(await view.cuts())).toEqual(['level_0'])
+    useScene.getState().createNode(storey(1), 'building_a' as AnyNode['id'])
+    expect(await view.cuts()).toMatchObject({ level_1: 3 })
+    useScene.getState().deleteNode('level_1' as AnyNode['id'])
+    expect(Object.keys(await view.cuts())).toEqual(['level_0'])
+  } finally {
+    await view.dispose()
+  }
+})
+
+test('what a kind registered later says of a level is followed like any other change', async () => {
+  const roof = RoofNode.parse({ id: 'roof_1', parentId: 'level_1' })
+  const crate = { ...roof, id: 'crate_1', type: 'test:crate' } as unknown as AnyNode
+  const view = await tallWall([storey(0), storey(1, [roof.id, crate.id]), roof, crate], 5)
+  try {
+    expect(Object.keys(await view.cuts())).toEqual(['level_0'])
+    registerNode({
+      ...wallRenderDefinition,
+      kind: 'test:crate',
+      elementBase: undefined,
+      compiledGeometry: undefined,
+      capabilities: { floorPlaced: { footprint: () => ({ dimensions: [1, 1, 1] }) } },
+    } as never)
+    expect(Object.keys(await view.cuts())).toEqual(['level_0', 'level_1'])
+    useScene.getState().deleteNode(crate.id)
+    expect(Object.keys(await view.cuts())).toEqual(['level_0'])
   } finally {
     await view.dispose()
   }

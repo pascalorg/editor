@@ -46,6 +46,11 @@
       "import": "./dist/spatial/usage-field/index.js",
       "default": "./dist/spatial/usage-field/index.js"
     },
+    "./yield-task": {
+      "types": "./dist/lib/yield-task.d.ts",
+      "import": "./dist/lib/yield-task.js",
+      "default": "./dist/lib/yield-task.js"
+    },
     "./zone-colors": {
       "types": "./dist/lib/zone-colors.d.ts",
       "import": "./dist/lib/zone-colors.js",

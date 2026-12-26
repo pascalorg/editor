@@ -375,7 +375,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     /** Where it goes: this storey, or the one someone else moves it to while it is in hand. */
     let storey: string = levelId
     const { scope: hand } = useInteractionScope.getState()
-    const pickedOn = moving && 'storey' in hand ? hand.storey : undefined
+    let pickedOn = moving && 'storey' in hand ? hand.storey : undefined
     let stoodOn = stands ? findLevelAncestorId(node.id, useScene.getState().nodes) : null
     let takenBy: Pointer | null = null
     /** The node as it stood when it was taken. */
@@ -699,7 +699,11 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       lost = null
       const nodes = useScene.getState().nodes
       const on = stoodOn && findLevelAncestorId(node.id, nodes)
-      if (on && on !== stoodOn) storey = stoodOn = on
+      if (on && on !== stoodOn) {
+        storey = stoodOn = pickedOn = on
+        // Kept in hand, for when the storey worked on changes next.
+        useInteractionScope.getState().update({ storey: on })
+      }
       if (
         grip &&
         nodes !== asked &&

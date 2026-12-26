@@ -35,12 +35,20 @@ export function getRegistryRenderer(
 
 export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: AnyNode['id'] }) {
   const engine = useViewerEngine()
-  useSyncExternalStore(
-    engine?.compiler.subscribeOwnership ?? (() => () => {}),
-    engine?.compiler.readOwnership ?? (() => 0),
-    () => 0,
-  )
   const node = useNode(nodeId)
+  // Who draws this node. Others change hands all through a load, and leave it alone.
+  const readOwner = () => {
+    if (!engine || !node) return 'react'
+    if (rendersCompiled(node, engine)) return 'compiler'
+    return engine.compiler.emptyNodes.has(node.id) && canCompileNode(node, engine)
+      ? 'frame'
+      : 'react'
+  }
+  const owner = useSyncExternalStore(
+    engine?.compiler.subscribeOwnership ?? (() => () => {}),
+    readOwner,
+    readOwner,
+  )
   const installedPlugins = useScene((state) => state.installedPlugins)
   // Plugins register after the first mount (async discovery). Subscribe to this
   // node's own kind only: a registration re-renders the nodes of that kind and
@@ -52,10 +60,9 @@ export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: Any
   if (!node || node.type === 'element-type' || revealPending) return null
   if (!isNodeKindEnabled(node.type, installedPlugins)) return null
   if (!def) return null
-  if (engine && rendersCompiled(node, engine))
+  if (owner === 'compiler')
     return 'children' in node && node.children?.length ? <NodeChildren ids={[node.id]} /> : null
-  if (engine?.compiler.emptyNodes.has(node.id) && canCompileNode(node, engine))
-    return <EmptyCompiledNode node={node} />
+  if (owner === 'frame') return <EmptyCompiledNode node={node} />
   // Two-checkbox dispatch (see wiki/architecture/node-definitions.md):
   //  1. Custom renderer — JSX-side composition for kinds that need GLB,
   //     drei, <Html>, instancing, shader materials.

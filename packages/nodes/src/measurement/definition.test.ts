@@ -12,7 +12,6 @@ describe('measurementDefinition', () => {
     expect(measurementDefinition.capabilities).toMatchObject({
       selectable: { hitVolume: 'bbox' },
       deletable: true,
-      duplicable: true,
       presettable: false,
     })
     expect(typeof measurementDefinition.tool).toBe('function')

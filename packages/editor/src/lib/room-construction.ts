@@ -14,6 +14,7 @@ import {
   isDerivedNode,
   isNativeSlab,
   isNativeWall,
+  isRoomBoundary,
   nodeAt,
   type Polygon,
   roomCeilingSuppressed,
@@ -108,8 +109,7 @@ const facesByLevel = new Map<string, { boundaries: BoundaryNode[]; faces: Extrac
 
 function levelFaces(nodes: StructureNodes, levelId: string) {
   const boundaries = Object.values(nodes).filter(
-    (node): node is BoundaryNode =>
-      node.parentId === levelId && (isNativeWall(node) || node.type === 'separator'),
+    (node): node is BoundaryNode => node.parentId === levelId && isRoomBoundary(node),
   )
   const cached = facesByLevel.get(levelId)
   if (
@@ -196,7 +196,7 @@ function wallsState(nodes: StructureNodes, zone: ZoneNode): RoomConstructionStat
   const shared = (span: BoundarySpan) =>
     neighbourZones.some(
       (other) =>
-        other.boundaryWallIds.includes(span.boundaryId as ZoneNode['boundaryWallIds'][number]) &&
+        other.boundaryWallIds.includes(span.boundaryId) &&
         faceOf(other)?.spans.some((candidate) => overlaps(candidate, span)),
     )
   const sharedSpans = wallSpans.filter(shared)

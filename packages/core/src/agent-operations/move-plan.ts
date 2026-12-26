@@ -11,9 +11,13 @@ import {
   wallTopSlopes,
 } from '../building/wall-opening-room'
 import { refuseOpeningAboveSlope } from '../building/wall-openings'
+import { carriedNode } from '../commands/structure/group-edit'
 import { getDoorOpeningSize } from '../lib/door-opening'
 import { openingHostFacing } from '../lib/opening-casing'
 import { treeFacts } from '../lib/tree-facts'
+import { coreDefinition } from '../registry/core-definitions'
+import { carriedPlace, placedPoints, placeHolders, placeOf } from '../registry/node-place'
+import { capabilityOf } from '../registry/registry'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -34,6 +38,7 @@ import { projectWorldPointToWallLocalX, wallLength } from '../services/plan-geom
 import { isDerivedNode } from '../store/derived-node-guard'
 import { isCurvedWall } from '../systems/wall/wall-curve'
 import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
+import { readPath } from '../utils/scene-reference-fields'
 import type { SceneNodes } from './types'
 
 export type MoveTarget = {
@@ -52,39 +57,10 @@ export type MovePlan = {
   /** The node's stored position after the move; for a wall, its start as [x, 0, z]. */
   position: [number, number, number]
   clamped: boolean
+  /** Its place alone. */
   data: Partial<AnyNode>
-}
-
-/**
- * Kinds a person can pick up and set down on a level, whose seat is their stored plan position:
- * the same kinds the node definitions declare `movable` on x/z (core cannot read those
- * definitions, so the seat is decided by kind and parent here, as other operations decide).
- */
-const FREE_ON_LEVEL = new Set([
-  'item',
-  'column',
-  'elevator',
-  'shelf',
-  'block',
-  'cabinet',
-  'procedural-item',
-  'imported-mesh',
-  'scan',
-  'spawn',
-  'hvac-equipment',
-  'duct-terminal',
-  'duct-fitting',
-  'pipe-fitting',
-  'pipe-trap',
-])
-
-const DEDICATED_TOOL: Record<string, string> = {
-  zone: 'move_zone or rotate_zone',
-  level: 'add_level or duplicate_level',
-  roof: 'create_roof',
-  'roof-segment': 'create_roof',
-  stair: 'create_stair',
-  building: 'update_node on the building',
+  /** On a level: the whole edit, itself first, with what it rests on or lets go of and what rides it. */
+  carried?: { id: AnyNodeId; data: Partial<AnyNode> }[]
 }
 
 function parentOf(nodes: SceneNodes, node: AnyNode): AnyNode | undefined {
@@ -124,22 +100,28 @@ export function moveHostClass(nodes: SceneNodes, node: AnyNode): MoveHostClass {
       `${node.type} ${node.id} sits on a roof-segment wall face, whose seat the editor keeps in face-local coordinates this tool does not move.`,
       { id: node.id, type: node.type },
     )
-  if (seat === 'roof') return 'roof'
-  if (isNativeWall(node) && parent?.type === 'level') return 'level'
-  if (node.type === 'tree' && (parent?.type === 'site' ? parent : undefined)) return 'free'
-  if (
-    parent?.type === 'level' &&
-    (FREE_ON_LEVEL.has(node.type) || hasNativeTrait(node, 'wallCut')) &&
-    positionOf(node)
-  )
-    return 'free'
+  if (seat === 'roof' && positionOf(node)) return 'roof'
+  const dedicated = capabilityOf(node, 'moveWith')
+  // A plugin's object may be drawn elsewhere than its position: its kind has to say where.
+  const placed = coreDefinition(node).refs || capabilityOf(node, 'place')
+  if (placed && !dedicated && (parent?.type === 'level' || parent?.type === 'site')) {
+    // One point is put down where it is told; a drawn shape has none that stands for the rest.
+    const points = placedPoints(node).length
+    const holder = placeHolders(node).find((id) => nodes[id])
+    if (holder)
+      refuse(
+        'node_not_movable',
+        `A point of ${node.type} ${node.id} is bound to ${holder} and moves with that; the others would leave it.`,
+        { id: node.id, hostId: holder },
+      )
+    if (points > 0) return points === 1 ? 'free' : 'level'
+  }
   if (parent?.type === 'item')
     refuse(
       'move_not_supported',
       `${node.type} ${node.id} rests on item ${parent.id}; moving a node on another item's surface is not supported here. Move its host, or delete and place it again.`,
       { id: node.id, hostId: parent.id },
     )
-  const dedicated = DEDICATED_TOOL[node.type]
   refuse(
     'node_not_movable',
     `A ${node.type} has no seat the editor's move tool drags${dedicated ? `; use ${dedicated}` : ''}.`,
@@ -162,15 +144,6 @@ function planTargetXZ(current: [number, number, number], target: MoveTarget): [n
   return [current[0] + (target.by?.[0] ?? 0), current[2] + (target.by?.[1] ?? 0)]
 }
 
-function yawData(node: AnyNode, target: MoveTarget, scalar: boolean): Partial<AnyNode> {
-  if (target.rotation === undefined) return {}
-  const radians = (target.rotation * Math.PI) / 180
-  if (scalar) return { rotation: radians } as Partial<AnyNode>
-  const rotation = (node as { rotation?: number[] }).rotation
-  const tuple: [number, number, number] = [rotation?.[0] ?? 0, radians, rotation?.[2] ?? 0]
-  return { rotation: tuple } as Partial<AnyNode>
-}
-
 function refuseStrayY(target: MoveTarget, node: AnyNode) {
   if (target.y !== undefined)
     refuse(
@@ -180,22 +153,44 @@ function refuseStrayY(target: MoveTarget, node: AnyNode) {
     )
 }
 
-function planFreeMove(node: AnyNode, target: MoveTarget, host: MoveHostClass): MovePlan {
+function planPlaceMove(
+  nodes: SceneNodes,
+  node: AnyNode,
+  target: MoveTarget,
+  host: MoveHostClass,
+): MovePlan {
   refuseStrayY(target, node)
-  const current = positionOf(node)
-  if (!current)
-    refuse('node_not_movable', `${node.type} ${node.id} has no stored position to move.`, {
-      id: node.id,
-    })
+  const [first = [0, 0]] = placedPoints(node)
+  const current: [number, number, number] = [
+    first[0]!,
+    first.length > 2 ? first[1]! : 0,
+    first.at(-1)!,
+  ]
+  const { rotation } = target
   const [x, z] = planTargetXZ(current, target)
-  const position: [number, number, number] = [x, current[1], z]
-  return {
-    host,
-    hostId: node.parentId ?? null,
-    position,
-    clamped: false,
-    data: { position, ...yawData(node, target, host === 'roof') } as Partial<AnyNode>,
-  }
+  const carry = ([px, pz]: [number, number]): [number, number] =>
+    target.to
+      ? [px - current[0] + x, pz - current[2] + z]
+      : [px + (target.by?.[0] ?? 0), pz + (target.by?.[1] ?? 0)]
+  const turn = rotation === undefined ? undefined : () => (rotation * Math.PI) / 180
+  const data = carriedPlace(node, carry, turn)
+  // A piece of a roof is stored in the frame of its segment, on which it stays.
+  const carried = host === 'roof' ? undefined : carriedNode(node, nodes, carry, turn)
+  const yaw = host !== 'level' && placeOf(node)?.yaw
+  if (turn && !(yaw && readPath(carried?.[0]?.data ?? data, yaw).some((stored) => stored != null)))
+    refuse(
+      'rotation_not_supported',
+      `${node.type} ${node.id} stores no turn of its place on the plan; move_node only translates it.`,
+      { id: node.id },
+    )
+  if (host === 'level' && target.to)
+    refuse(
+      'move_to_ambiguous',
+      `A ${node.type} has several points; say by how much ${node.id} translates, with by [dx, dz].`,
+      { id: node.id },
+    )
+  const position: MovePlan['position'] = [x, current[1], z]
+  return { host, hostId: node.parentId ?? null, position, clamped: false, data, carried }
 }
 
 function planTreeMove(nodes: SceneNodes, node: TreeNode, target: MoveTarget): MovePlan {
@@ -446,33 +441,6 @@ function planWallHostedMove(
     : planOpeningMove(nodes, wall, node as DoorNode | WindowNode, target, checkOverlap)
 }
 
-function planWallMove(node: WallNode, target: MoveTarget): MovePlan {
-  refuseStrayY(target, node)
-  if (target.rotation !== undefined)
-    refuse(
-      'rotation_not_supported',
-      `Wall ${node.id} turns by redrawing its ends; move_node only translates it.`,
-      { id: node.id },
-    )
-  if (target.to)
-    refuse(
-      'move_to_ambiguous',
-      `A wall has two ends; say by how much wall ${node.id} translates, with by [dx, dz].`,
-      { id: node.id },
-    )
-  const dx = target.by?.[0] ?? 0
-  const dz = target.by?.[1] ?? 0
-  const start: [number, number] = [node.start[0] + dx, node.start[1] + dz]
-  const end: [number, number] = [node.end[0] + dx, node.end[1] + dz]
-  return {
-    host: 'level',
-    hostId: node.parentId ?? null,
-    position: [start[0], 0, start[1]],
-    clamped: false,
-    data: { start, end } as Partial<AnyNode>,
-  }
-}
-
 /**
  * Where a node lands when moved, seated the way the editor's move tools seat it — the same plan
  * move_node applies to a live node and duplicate_node applies to a copy's offset.
@@ -488,7 +456,6 @@ export function planNodeMove(
   const checkOverlap = options.checkOverlap ?? true
   if (node.type === 'tree' && host === 'free') return planTreeMove(nodes, node, target)
   if (host === 'wall') return planWallHostedMove(nodes, node, target, checkOverlap)
-  if (host === 'level') return planWallMove(node as WallNode, target)
   if (host === 'roof') {
     const parent = parentOf(nodes, node)
     if (!isNativeRoofSegment(parent))
@@ -496,5 +463,5 @@ export function planNodeMove(
         id: node.id,
       })
   }
-  return planFreeMove(node, target, host)
+  return planPlaceMove(nodes, node, target, host)
 }

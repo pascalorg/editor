@@ -1,4 +1,4 @@
-import type { AnyNode } from '@pascal-app/core'
+import { type AnyNode, carriedPlace } from '@pascal-app/core'
 import { steppedRotation } from '../components/tools/item/placement-math'
 import { ownsRotationKey } from './node-rotation'
 
@@ -19,26 +19,9 @@ export function drawnPoints(node: AnyNode): number[][] | null {
   return source.start && source.end ? [source.start, source.end] : null
 }
 
-/** Outline-defined nodes translate their authored points; no mesh transform is read. */
-export function translateDrawing(node: AnyNode, dx: number, dz: number): Partial<AnyNode> {
-  const source = node as Record<string, unknown>
-  const point = (p: number[]) =>
-    p.length === 2 ? [p[0]! + dx, p[1]! + dz] : [p[0]! + dx, p[1], p[2]! + dz]
-  const patch: Record<string, unknown> = {}
-  for (const field of ['start', 'end', 'center', 'position'])
-    if (Array.isArray(source[field])) patch[field] = point(source[field] as number[])
-  for (const field of ['polygon', 'path', 'outline'])
-    if (Array.isArray(source[field])) patch[field] = (source[field] as number[][]).map(point)
-  // Site-space brush strokes (a lawn's) are painted on the ground the outline covers.
-  if (Array.isArray(source.strokes))
-    patch.strokes = (source.strokes as { points: number[][] }[]).map((stroke) => ({
-      ...stroke,
-      points: stroke.points.map(point),
-    }))
-  if (Array.isArray(source.holes))
-    patch.holes = (source.holes as number[][][]).map((ring) => ring.map(point))
-  return patch as Partial<AnyNode>
-}
+/** Moves a node by the points it stores; no mesh transform is read. */
+export const translateDrawing = (node: AnyNode, dx: number, dz: number): Partial<AnyNode> =>
+  carriedPlace(node, ([x, z]) => [x + dx, z + dz])
 
 type Ended = { start: [number, number]; end: [number, number] }
 

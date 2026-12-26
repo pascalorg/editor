@@ -49,7 +49,6 @@ export const chimneyRenderDefinition: NodeRenderDefinition<typeof ChimneyNode> &
     },
     exterior: true,
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
     // Mounts on a roof segment via `roofSegmentId`. Dirty marks
     // cascade to the host segment's parent roof so its merged shell

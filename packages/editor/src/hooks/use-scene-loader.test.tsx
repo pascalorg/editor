@@ -97,6 +97,25 @@ test('a progressively displayed scene only arms host saves after the final publi
   expect(events).toEqual([true, false])
 })
 
+test('the opening storey takes the loader down for good while the scene stays read-only', async () => {
+  const events: boolean[] = []
+  const onLoaderChange = (pending: boolean) => events.push(pending)
+  const loader = await mount({ ...loading, onLoaderChange })
+  const drawn = { hasPublishedScene: true, isOpeningStoreyDrawn: true, onLoaderChange }
+  await loader.update({ ...loading, ...drawn })
+  expect(loader.showLoader()).toBe(false)
+  expect(loader.sceneData()).toBe('loading')
+  expect(events).toEqual([true])
+  await loader.update({ ...loaded, ...drawn })
+  expect(loader.showLoader()).toBe(false)
+  expect(loader.sceneData()).toBe('ready')
+  expect(events).toEqual([true, false])
+  await elapse()
+  expect(fallbackWarnings()).toBe(0)
+  await loader.update({ ...loaded, ...drawn, hasLoadError: true })
+  expect(loader.showLoader()).toBe(true)
+})
+
 test('clears when the scene loads and the viewer reports ready', async () => {
   const loader = await mount(loading)
   expect(loader.showLoader()).toBe(true)
@@ -206,4 +225,35 @@ test('scene data: failed on a load error, loading again on retry', async () => {
   expect(sceneDataAttribute()).toBe('loading')
   await loader.update({ ...loaded, loadKey: '2:1' })
   expect(sceneDataAttribute()).toBe('ready')
+})
+
+test('the opening storey stands in for the rest of its own load only', async () => {
+  const opened: Input = { ...loading, hasPublishedScene: true, isOpeningStoreyDrawn: true }
+  const whole: Input = { ...loaded, hasPublishedScene: true, isOpeningStoreyDrawn: true }
+  const loader = await mount(opened)
+  expect(loader.showLoader()).toBe(false)
+  // The rest is here and not drawn yet: the storey is still on screen.
+  await loader.update(whole)
+  expect(loader.showLoader()).toBe(false)
+  await loader.update({ ...whole, isViewerSceneReady: true })
+  expect(loader.showLoader()).toBe(false)
+  // The host fetches another project, or the viewer mounts again.
+  await loader.update({ ...whole, isViewerSceneReady: true, isHostLoading: true })
+  expect(loader.showLoader()).toBe(true)
+  await loader.update({ ...whole, isViewerSceneReady: true })
+  expect(loader.showLoader()).toBe(false)
+  await loader.update({ ...whole, isViewerSceneReady: false })
+  expect(loader.showLoader()).toBe(true)
+  // The next load has an opening storey of its own.
+  await loader.update({ ...loading, loadKey: '2:0' })
+  expect(loader.showLoader()).toBe(true)
+  await loader.update({ ...opened, loadKey: '2:0' })
+  expect(loader.showLoader()).toBe(false)
+})
+
+test('a host that starts to load again before the last storey was drawn shows the loader', async () => {
+  const whole: Input = { ...loaded, hasPublishedScene: true, isOpeningStoreyDrawn: true }
+  const loader = await mount(whole)
+  await loader.update({ ...whole, isHostLoading: true })
+  expect(loader.showLoader()).toBe(true)
 })

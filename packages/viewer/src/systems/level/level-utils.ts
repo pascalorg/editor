@@ -24,6 +24,19 @@ import { shadowOnlyLevels } from './shadow-only-levels'
 
 export { EXPLODED_GAP } from '@pascal-app/core'
 
+/** A tenth of a millimetre: nobody sees a floor travel it. */
+const LANDED = 1e-4
+
+/**
+ * One frame of a floor sliding to its height. The step is clamped so a slow frame lands instead
+ * of overshooting, and the floor lands once what is left cannot be seen: approaching for ever,
+ * every frame moves it by a hair and redraws the shadows of the whole project.
+ */
+export function slideLevelY(y: number, target: number, delta: number): number {
+  const next = y + (target - y) * Math.min(1, delta * 12)
+  return Math.abs(target - next) < LANDED ? target : next
+}
+
 const bakedBaseY = new WeakMap<Object3D, number>()
 
 /** Capture on artifact mount, before presentation moves the baked level. */

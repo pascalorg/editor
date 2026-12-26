@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -44,6 +44,7 @@ import {
 } from 'three'
 import { CanvasTarget, ClippingGroup, type WebGPURenderer } from 'three/webgpu'
 import hillside from '../../../../core/src/lib/__fixtures__/owner-hillside-grade.json'
+import { startSceneLoad } from '../../hooks/use-scene-arriving'
 import { fixtureWithFloors } from '../../lib/__fixtures__/fixture-with-floors'
 import victorSeattle from '../../lib/__fixtures__/owner-victor-seattle-parking.json'
 import villaAurelia from '../../lib/__fixtures__/owner-villa-aurelia-basement.json'
@@ -738,6 +739,26 @@ test('a failed compiler settlement prevents capture', async () => {
   }
 })
 
+test('a capture that gave up on the compiler leaves no wait behind', async () => {
+  let given: AbortSignal | undefined
+  const settle = spyOn(viewer, 'settleCompiledFrames').mockImplementation((signal) => {
+    given = signal
+    return new Promise(() => {})
+  })
+  jest.useFakeTimers()
+  try {
+    const wait = untilSceneBuilt()
+    jest.advanceTimersByTime(119_999)
+    expect(given?.aborted).toBe(false)
+    jest.advanceTimersByTime(1)
+    await expect(wait).rejects.toThrow('Scene compilation did not finish.')
+    expect(given?.aborted).toBe(true)
+  } finally {
+    jest.useRealTimers()
+    settle.mockRestore()
+  }
+})
+
 function mockCompilation(frames: { pending(): number; sync(): void; settle(): Promise<void> }) {
   const pending = spyOn(viewer, 'pendingCompiledFrameCount').mockImplementation(frames.pending)
   const settle = spyOn(viewer, 'settleCompiledFrames').mockImplementation(async () => {
@@ -769,52 +790,82 @@ test.each([
       fov: 35,
     },
   },
-])('thumbnail request %j refuses capture before compiler settlement', async (options) => {
-  const previousWindow = globalThis.window
-  const previousDocument = globalThis.document
-  const previousRaf = globalThis.requestAnimationFrame
-  const previousCancel = globalThis.cancelAnimationFrame
-  Object.assign(globalThis, { requestAnimationFrame: () => 0, cancelAnimationFrame() {} })
-  Object.assign(globalThis, {
-    window: { requestAnimationFrame: () => 0, cancelAnimationFrame() {} },
-    document: undefined,
-  })
-  const pipeline = spyOn(viewer, 'createSnapshotPipeline').mockResolvedValue(null)
-  const settle = spyOn(viewer, 'settleCompiledFrames').mockRejectedValue(
-    new Error('pending compiler sentinel'),
-  )
-  const failures: unknown[] = []
-  const failed = (failure: unknown) => {
-    failures.push(failure)
-  }
-  emitter.on('snapshot:capture-failed', failed)
-  const renderer = await create(
-    createElement(ThumbnailGenerator, {
-      onThumbnailCapture: () => {
-        throw new Error('captured incomplete scene')
-      },
-    }),
-  )
-  try {
-    emitter.emit('camera-controls:generate-thumbnail', {
-      projectId: 'test',
-      requestId: 'compiler-wait',
-      ...options,
-    })
-    // The request queue and failure delivery are promise-based; no frame or real timer is needed.
-    for (let i = 0; i < 30 && !failures.length; i++) await Promise.resolve()
-    expect(settle).toHaveBeenCalledTimes(1)
-    expect(failures).toEqual([expect.objectContaining({ error: 'pending compiler sentinel' })])
-  } finally {
-    await renderer.unmount()
-    emitter.off('snapshot:capture-failed', failed)
-    pipeline.mockRestore()
-    settle.mockRestore()
+])(
+  'thumbnail request %j refuses capture while the project arrives and before compiler settlement',
+  async (options) => {
+    const previousWindow = globalThis.window
+    const previousDocument = globalThis.document
+    const previousRaf = globalThis.requestAnimationFrame
+    const previousCancel = globalThis.cancelAnimationFrame
+    Object.assign(globalThis, { requestAnimationFrame: () => 0, cancelAnimationFrame() {} })
     Object.assign(globalThis, {
-      window: previousWindow,
-      document: previousDocument,
-      requestAnimationFrame: previousRaf,
-      cancelAnimationFrame: previousCancel,
+      window: { requestAnimationFrame: () => 0, cancelAnimationFrame() {} },
+      document: undefined,
     })
-  }
-})
+    const pipeline = spyOn(viewer, 'createSnapshotPipeline').mockResolvedValue(null)
+    const settle = spyOn(viewer, 'settleCompiledFrames').mockRejectedValue(
+      new Error('pending compiler sentinel'),
+    )
+    const failures: unknown[] = []
+    const failed = (failure: unknown) => {
+      failures.push(failure)
+    }
+    emitter.on('snapshot:capture-failed', failed)
+    const renderer = await create(
+      createElement(ThumbnailGenerator, {
+        onThumbnailCapture: () => {
+          throw new Error('captured incomplete scene')
+        },
+      }),
+    )
+    try {
+      const partial = spyOn(useScene.document, 'isPartialLoad', 'get').mockReturnValue(true)
+      emitter.emit('camera-controls:generate-thumbnail', {
+        projectId: 'test',
+        requestId: 'still-arriving',
+        ...options,
+      })
+      partial.mockRestore()
+      expect(failures.splice(0)).toEqual([
+        {
+          requestId: 'still-arriving',
+          error: 'The project is still loading. Try again in a moment.',
+        },
+      ])
+      // Nor after a load that failed, until a whole scene is put in, whichever way it comes.
+      const request = (requestId: string) =>
+        emitter.emit('camera-controls:generate-thumbnail', {
+          projectId: 'test',
+          requestId,
+          ...options,
+        })
+      const { clearScene, setScene } = useScene.getState()
+      for (const put of [clearScene, () => setScene({}, [])]) {
+        settle.mockClear()
+        startSceneLoad()(false)
+        request('failed-load')
+        expect(failures.splice(0)).toHaveLength(1)
+        expect(settle).toHaveBeenCalledTimes(0)
+        put()
+        request('compiler-wait')
+        // The request queue and failure delivery are promise-based; no frame or real timer is needed.
+        for (let i = 0; i < 30 && !failures.length; i++) await Promise.resolve()
+        expect(settle).toHaveBeenCalledTimes(1)
+        expect(failures.splice(0)).toEqual([
+          expect.objectContaining({ error: 'pending compiler sentinel' }),
+        ])
+      }
+    } finally {
+      await renderer.unmount()
+      emitter.off('snapshot:capture-failed', failed)
+      pipeline.mockRestore()
+      settle.mockRestore()
+      Object.assign(globalThis, {
+        window: previousWindow,
+        document: previousDocument,
+        requestAnimationFrame: previousRaf,
+        cancelAnimationFrame: previousCancel,
+      })
+    }
+  },
+)
