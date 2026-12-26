@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
+import os from 'node:os'
+import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { agentClaimHandoffUrl, getAgentStatus, startAgentClaim } from '../agent-account.js'
 import {
@@ -553,6 +555,7 @@ async function runUpdate(args: string[]): Promise<void> {
   } else {
     const spec = `@pascal-app/cli@${target}`
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+    const bundledRuntime = process.env.PASCAL_BUNDLED_RUNTIME_DIR
     if (!values.json) print(`Installing ${spec}...`)
     let result: Awaited<ReturnType<typeof spawnAndCapture>>
     try {
@@ -567,7 +570,18 @@ async function runUpdate(args: string[]): Promise<void> {
           'pascal',
           '_install-runtime',
         ],
-        !values.json,
+        {
+          streamStderr: !values.json,
+          // npm takes the registry (.npmrc) and an installed @pascal-app/cli from
+          // the project around its working directory, so a cloned repository could
+          // supply the code this runs.
+          cwd: os.homedir(),
+          env: {
+            ...process.env,
+            PASCAL_HOME: paths.root,
+            ...(bundledRuntime && { PASCAL_BUNDLED_RUNTIME_DIR: path.resolve(bundledRuntime) }),
+          },
+        },
       )
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -1128,9 +1142,12 @@ async function ensureShortCommandAvailable(): Promise<void> {
 async function spawnAndCapture(
   command: string,
   args: string[],
-  streamStderr = false,
+  {
+    streamStderr = false,
+    ...spawnOptions
+  }: { streamStderr?: boolean; cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(command, args, { ...spawnOptions, stdio: ['ignore', 'pipe', 'pipe'] })
   const stdout: Buffer[] = []
   const stderr: Buffer[] = []
   let capturedBytes = 0

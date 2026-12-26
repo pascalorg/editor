@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -507,6 +507,42 @@ describe('command parsing', () => {
 
     expect(result.exitCode).toBe(2)
     expect(JSON.parse(result.stderr)).toMatchObject({ error: 'invalid_version' })
+  })
+
+  test('runs the npm update installer outside the current directory', async () => {
+    const project = await realpath(await mkdtemp(path.join(testRoot, 'project-')))
+    const home = await realpath(await mkdtemp(path.join(testRoot, 'user-home-')))
+    const bin = await mkdtemp(path.join(testRoot, 'bin-'))
+    const record = path.join(bin, 'record')
+    await writeFile(
+      path.join(bin, 'npm'),
+      `#!/bin/sh
+printf '%s\\n' "$PWD" "$PASCAL_HOME" "$PASCAL_BUNDLED_RUNTIME_DIR" > '${record}'
+exit 1
+`,
+      { mode: 0o755 },
+    )
+    const child = Bun.spawn([process.execPath, executable, 'update', '--json'], {
+      cwd: project,
+      env: {
+        ...process.env,
+        HOME: home,
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        PASCAL_HOME: 'pascal-home',
+        PASCAL_BUNDLED_RUNTIME_DIR: 'runtime',
+      },
+      stdout: 'ignore',
+      stderr: 'pipe',
+    })
+    const stderr = await new Response(child.stderr).text()
+
+    expect(await child.exited).toBe(1)
+    expect(JSON.parse(stderr)).toMatchObject({ error: 'update_failed' })
+    expect((await readFile(record, 'utf8')).trimEnd().split('\n')).toEqual([
+      home,
+      path.join(project, 'pascal-home'),
+      path.join(project, 'runtime'),
+    ])
   })
 
   test('reports unknown options as command errors', async () => {
