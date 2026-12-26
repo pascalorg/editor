@@ -1,9 +1,14 @@
 import {
   type AnyNode,
   getWallEffectiveHeightForNodes,
+  isNativeRoof,
+  isNativeRoofSegment,
+  isNativeSlab,
   isNativeWall,
+  type RoofNode,
   type RoofSegmentNode,
   resolveLevelId,
+  type SlabNode,
   spatialGridManager,
   type WallNode,
 } from '@pascal-app/core'
@@ -15,6 +20,7 @@ import {
   type PrintShellCompileDiagnostic,
   type PrintShellCompileResult,
 } from './print-shell-compiler-baseline'
+import { buildPrintableSlabSolids } from './print-slab-solids'
 import { buildPrintableWallSolids } from './print-wall-solids'
 
 export type SemanticPrintCompileOptions = {
@@ -59,7 +65,7 @@ function replaceChild(parent: THREE.Object3D, target: THREE.Object3D, replacemen
 function copyPreparedTransform(
   source: THREE.Object3D,
   target: THREE.Object3D,
-  printSource: 'canonical-roof' | 'canonical-wall',
+  printSource: 'canonical-roof' | 'canonical-slab' | 'canonical-wall',
 ) {
   target.name = source.name
   target.position.copy(source.position)
@@ -186,17 +192,62 @@ export function prepareSemanticPrintShellSource(
   scene.add(source.clone(true))
 
   const includedNodeIds = exportedIdentityIds(scene)
+  const roofContainerTargets: { node: RoofNode; object: THREE.Object3D }[] = []
   const roofTargets: { node: RoofSegmentNode; object: THREE.Object3D }[] = []
+  const slabTargets: { node: SlabNode; object: THREE.Object3D }[] = []
   const wallTargets: { node: WallNode; object: THREE.Object3D }[] = []
-  scene.traverse((object) => {
+
+  const collectTargets = (object: THREE.Object3D) => {
     const id = object.userData.pascalId
     const node = typeof id === 'string' ? nodes[id] : undefined
-    if (node?.type === 'roof-segment') roofTargets.push({ node, object })
-    if (options.wallSolids && isNativeWall(node)) wallTargets.push({ node, object })
-  })
+    if (isNativeRoof(node)) {
+      const hasRoofSegmentChild = node.children.some((childId) =>
+        isNativeRoofSegment(nodes[childId]),
+      )
+      if (hasRoofSegmentChild) {
+        roofContainerTargets.push({ node, object })
+        return
+      }
+    }
+    if (isNativeRoofSegment(node)) {
+      roofTargets.push({ node, object })
+      return
+    }
+    if (isNativeSlab(node)) {
+      slabTargets.push({ node, object })
+      return
+    }
+    if (options.wallSolids && isNativeWall(node)) {
+      wallTargets.push({ node, object })
+      return
+    }
+    for (const child of object.children) collectTargets(child)
+  }
+  collectTargets(scene)
 
   const diagnostics: PrintShellCompileDiagnostic[] = []
   const replacements: { target: THREE.Object3D; replacement: THREE.Group }[] = []
+  for (const { node, object } of roofContainerTargets) {
+    const container = new THREE.Group()
+    let blocked = false
+    for (const childId of node.children) {
+      const child = nodes[childId]
+      if (!isNativeRoofSegment(child) || child.visible === false) continue
+      const result = buildPrintableRoofSegmentSolids(child, nodes)
+      if (result.status === 'blocked') {
+        diagnostics.push(...result.diagnostics)
+        blocked = true
+        continue
+      }
+      container.add(result.object)
+    }
+    if (blocked) {
+      disposeGenerated(container)
+      continue
+    }
+    copyPreparedTransform(object, container, 'canonical-roof')
+    replacements.push({ target: object, replacement: container })
+  }
   for (const { node, object } of roofTargets) {
     const result = buildPrintableRoofSegmentSolids(node, nodes)
     if (result.status === 'blocked') {
@@ -204,6 +255,15 @@ export function prepareSemanticPrintShellSource(
       continue
     }
     copyPreparedTransform(object, result.object, 'canonical-roof')
+    replacements.push({ target: object, replacement: result.object })
+  }
+  for (const { node, object } of slabTargets) {
+    const result = buildPrintableSlabSolids(node, nodes)
+    if (result.status === 'blocked') {
+      diagnostics.push(...result.diagnostics)
+      continue
+    }
+    copyPreparedTransform(object, result.object, 'canonical-slab')
     replacements.push({ target: object, replacement: result.object })
   }
   for (const { node, object } of wallTargets) {
