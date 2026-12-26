@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { version } from './version.js'
 
 const executable = path.join(import.meta.dir, 'bin/pascal.ts')
 const testRoot = await mkdtemp(path.join(os.tmpdir(), 'pascal-cli-command-test-'))
@@ -509,6 +510,17 @@ describe('command parsing', () => {
     expect(JSON.parse(result.stderr)).toMatchObject({ error: 'invalid_version' })
   })
 
+  test('runs npm to install another runtime version', async () => {
+    const commands = await fakeCommands({ npm: { stderr: 'fake npm ran', exitCode: 1 } })
+    const result = await runCliWithPath(commands, 'update', '--version', '0.0.1', '--json')
+
+    expect(result.exitCode).toBe(1)
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: 'update_failed',
+      details: { stderr: 'fake npm ran' },
+    })
+  })
+
   test('reports unknown options as command errors', async () => {
     const result = await runCli('project', 'list', '--unknown', '--json')
 
@@ -523,6 +535,22 @@ describe('command parsing', () => {
     expect(JSON.parse(result.stdout)).toEqual({
       mcpServers: { pascal: { command: 'pascal', args: ['mcp', 'connect'] } },
     })
+  })
+
+  test('sets up an MCP client that npm installed', async () => {
+    const commands = await fakeCommands({ pascal: { stdout: version }, codex: {} })
+    const result = await runCliWithPath(commands, 'mcp', 'setup', 'codex', '--json')
+
+    expect(result.stderr).toBe('')
+    expect(JSON.parse(result.stdout)).toMatchObject({ client: 'codex', configured: true })
+  })
+
+  test('reports an MCP client that is not installed', async () => {
+    const commands = await fakeCommands({ pascal: { stdout: version } })
+    const result = await runCliWithPath(commands, 'mcp', 'setup', 'codex', '--json')
+
+    expect(result.exitCode).toBe(1)
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: 'mcp_client_unavailable' })
   })
 
   test('rejects unsupported automatic MCP client setup', async () => {
@@ -543,10 +571,34 @@ describe('command parsing', () => {
   })
 })
 
-async function runCli(...args: string[]) {
+/** Commands as npm installs them: a `.cmd` file on Windows, an executable script elsewhere. */
+async function fakeCommands(
+  commands: Record<string, { stdout?: string; stderr?: string; exitCode?: number }>,
+): Promise<string> {
+  const directory = await mkdtemp(path.join(testRoot, 'commands-'))
+  const windows = process.platform === 'win32'
+  for (const [name, { stdout, stderr, exitCode = 0 }] of Object.entries(commands)) {
+    const lines = [
+      windows ? '@echo off' : '#!/bin/sh',
+      ...(stdout ? [`echo ${stdout}`] : []),
+      ...(stderr ? [`>&2 echo ${stderr}`] : []),
+      windows ? `exit /b ${exitCode}` : `exit ${exitCode}`,
+    ]
+    const file = path.join(directory, windows ? `${name}.cmd` : name)
+    await writeFile(file, lines.join(windows ? '\r\n' : '\n'), { mode: 0o755 })
+  }
+  return directory
+}
+
+function runCli(...args: string[]) {
+  return runCliWithPath(undefined, ...args)
+}
+
+async function runCliWithPath(commandPath: string | undefined, ...args: string[]) {
   const child = Bun.spawn([process.execPath, executable, ...args], {
     env: {
       ...process.env,
+      ...(commandPath ? { PATH: commandPath } : {}),
       PASCAL_API_KEY: '',
       PASCAL_HOME: testHome,
       PASCAL_NO_OPEN: '1',

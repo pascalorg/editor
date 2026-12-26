@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process'
 import { parseArgs } from 'node:util'
+import spawn from 'cross-spawn'
 import { agentClaimHandoffUrl, getAgentStatus, startAgentClaim } from '../agent-account.js'
 import {
   ARCHITECT_EFFORTS,
@@ -552,12 +552,11 @@ async function runUpdate(args: string[]): Promise<void> {
       .runtime
   } else {
     const spec = `@pascal-app/cli@${target}`
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
     if (!values.json) print(`Installing ${spec}...`)
     let result: Awaited<ReturnType<typeof spawnAndCapture>>
     try {
       result = await spawnAndCapture(
-        npm,
+        'npm',
         [
           'exec',
           '--yes',
