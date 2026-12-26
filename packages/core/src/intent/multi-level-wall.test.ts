@@ -28,6 +28,7 @@ import { commitTerrainField } from '../lib/terrain-source-persisted'
 import { wallThroughCuts } from '../lib/wall-through-cuts'
 import { cloneNodesInto } from '../registry/subtree'
 import { indexedNodeRecord } from '../runtime/node-queries'
+import { editRecord } from '../runtime/record-edits'
 import {
   type AnyNode,
   BuildingNode,
@@ -42,6 +43,7 @@ import {
 import { getLevelElevations, getWallPlaneTop, getWallTop } from '../services/storey'
 import { createSceneEnvironment } from '../store/scene-environment'
 import useScene, { createSceneStore } from '../store/use-scene'
+import { getSlabSupportMetrics, resetSlabSupportMetrics } from '../systems/slab/slab-support'
 import * as levelMiters from '../systems/wall/level-miter-cache'
 import { resolveWallTop, wallFollowsStorey } from '../systems/wall/wall-top'
 import { cloneSceneGraph } from '../utils/clone-scene-graph'
@@ -54,8 +56,48 @@ import {
   verticalLevelIndexes,
 } from './graph'
 import { resolveIntentSteps } from './resolver'
+import { verticalMembership } from './vertical-levels'
 
 const local = { origin: 'local', history: 'record' } as const
+
+test('the storey lists tell where a wall begins and ends, also after its floor has moved', () => {
+  const { doc, slabs, walls } = multiLevelWallFixture()
+  const envelope = () => {
+    const { baseY, topY } = verticalLevelIndexes(doc.retainedView().nodes).members.get(
+      walls[0]!.id,
+    )!
+    return { baseY, topY }
+  }
+  expect(envelope()).toEqual({ baseY: 0, topY: 9 })
+  doc.transact(local, (tx) => tx.updateNode(slabs[0]!.id, { floorHeight: 0.4, elevation: 0.4 }))
+  const nodes = doc.retainedView().nodes
+  const { baseY, topY } = verticalMembership(nodes[walls[0]!.id]!, nodes)!
+  expect(envelope()).toEqual({ baseY, topY })
+  expect(baseY).toBeCloseTo(0.4)
+  const { members } = verticalLevelIndexes(nodes)
+  expect([...members].map(([id, { topY }]) => [id, topY])).toEqual(
+    [...members.keys()].map((id) => [id, verticalMembership(nodes[id]!, nodes)!.topY]),
+  )
+})
+
+test('a storey list read once stays what it was when the draft it was read from goes on', () => {
+  const { doc, levels, walls } = multiLevelWallFixture()
+  const id = walls[0]!.id
+  const draft = editRecord(doc.retainedView().nodes) as Record<string, AnyNode>
+  const crossing = { ...walls[0]!, top: undefined, height: 4 }
+  draft[id] = crossing
+  const [read, unread] = [0, 1].map(() => verticalLevelIndexes(draft).members.get(id)!)
+  const first = { ...read! }
+  expect(first.crossed).toEqual([levels[1]!.id])
+  draft[id] = { ...crossing, height: 2.5 }
+  expect(read!.topY).toBe(first.topY)
+  expect({ ...unread! }).toEqual(first)
+  const kept = verticalLevelIndexes(doc.retainedView().nodes).members.get(id)!
+  delete draft[id]
+  expect(unread!.baseY).toBe(first.baseY)
+  expect(verticalLevelIndexes(draft).members.get(id)).toBeUndefined()
+  expect(kept.topY).toBe(9)
+})
 
 test('terrain base plates resolve wall bindings with the complete support scene', () => {
   const { doc, building, levels, slabs, walls } = multiLevelWallFixture()
@@ -758,7 +800,6 @@ test('an unbound sloped legacy wall crosses by its supported high end and leaves
   )
   const before = verticalLevelIndexes(doc.retainedView().nodes)
   const member = before.members.get(wall.id)!
-  expect(member).toBeDefined()
   expect(member.baseY).toBeCloseTo(0.1)
   expect(member.topY).toBeCloseTo(3.6)
   expect(member.crossed).toEqual([levels[1]!.id])
@@ -768,4 +809,23 @@ test('an unbound sloped legacy wall crosses by its supported high end and leaves
       false,
   ).toBe(false)
   expect(before.crossedLevels.get(levels[1]!.id)?.has(wall.id)).toBe(true)
+})
+
+test('listing which storeys a wall crosses outlines a floor only when it decides one', () => {
+  const { doc, levels, slabs, walls } = multiLevelWallFixture()
+  const wall = walls[0]!
+  doc.transact(local, (tx) => tx.updateNode(slabs[0]!.id, { elevation: 0.1 }))
+  const listed = (height: number) => {
+    doc.transact(local, (tx) => tx.updateNode(wall.id, { top: undefined, height }))
+    const { nodes } = doc.retainedView()
+    resetSlabSupportMetrics()
+    const member = verticalLevelIndexes({ ...nodes }).reach.get(wall.id)
+    const { carriedRawCount, recomputedRawCount } = getSlabSupportMetrics()
+    const outlined = carriedRawCount + recomputedRawCount
+    expect(member?.crossed ?? []).toEqual(verticalMembership(nodes[wall.id]!, nodes)?.crossed ?? [])
+    return { outlined, crossed: member?.crossed }
+  }
+  expect(listed(4)).toEqual({ outlined: 0, crossed: [levels[1]!.id] })
+  // From the ground it ends at the next storey, from the floor above it.
+  expect(listed(2.95).outlined).toBeGreaterThan(0)
 })

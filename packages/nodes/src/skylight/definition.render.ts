@@ -37,7 +37,6 @@ export const skylightRenderDefinition: NodeRenderDefinition<typeof SkylightNode>
     },
     exterior: true,
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
     cuts: roofAccessoryCuts,
     roofAccessory: {},

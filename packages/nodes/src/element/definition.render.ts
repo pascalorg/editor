@@ -71,6 +71,7 @@ export const elementRenderDefinition: NodeRenderDefinition<
   },
   floorplan: buildElementFloorplan,
   compiledGeometry: {
+    pure: true,
     createWorker: createGeometryWorker,
     build: (input) =>
       buildPlainElementGeometry({ ...input, deps: input.deps as ElementGeometryDeps }),

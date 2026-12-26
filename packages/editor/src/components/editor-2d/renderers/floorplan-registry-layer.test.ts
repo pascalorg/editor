@@ -409,7 +409,9 @@ describe('floorplan affordance drags', () => {
   beforeEach(() => {
     Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() })
   })
-  afterEach(() => {
+  afterEach(async () => {
+    // The release of a drag that was called off keeps its click from the views for one tick.
+    await new Promise((resolve) => setTimeout(resolve, 0))
     if (page) Object.defineProperty(globalThis, 'window', page)
     else Reflect.deleteProperty(globalThis, 'window')
   })

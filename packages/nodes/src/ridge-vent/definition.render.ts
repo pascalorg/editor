@@ -38,7 +38,6 @@ export const ridgeVentRenderDefinition: NodeRenderDefinition<typeof RidgeVentNod
     },
     exterior: true,
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
     // Mounts on a roof segment via `roofSegmentId`. Sits ON TOP of the
     // ridge — no `buildCut`, just the dirty cascade so the parent

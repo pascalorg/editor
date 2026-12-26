@@ -10,3 +10,19 @@ diff --git a/src/ground-areas/rendering/footprint.ts b/src/ground-areas/renderin
 -  } else if (node.type === 'slab') {
 +  } else if (isNativeSlab(node)) {
      if (node.elevation + localHeight < area.elevation + 0.015 ||
+diff --git a/src/ground-areas/definition.ts b/src/ground-areas/definition.ts
+--- a/src/ground-areas/definition.ts
++++ b/src/ground-areas/definition.ts
+@@ -24,2 +24,3 @@
+     paint: groundAreaPaint,
++    place: { points: ['outline[]', 'curvePoints[].anchor', 'curvePoints[].incoming', 'curvePoints[].outgoing'] },
+     deletable: true,
+diff --git a/src/pathways/definition.ts b/src/pathways/definition.ts
+--- a/src/pathways/definition.ts
++++ b/src/pathways/definition.ts
+@@ -34,3 +34,4 @@
+   },
+-  capabilities: { selectable: { hitVolume: 'mesh' }, paint: pathwayPaint, deletable: true },
++  capabilities: { selectable: { hitVolume: 'mesh' }, paint: pathwayPaint, deletable: true,
++    place: { points: ['vertices[].point', 'edges[].controls[]'] } },
+   geometry: buildPathwayGeometry,

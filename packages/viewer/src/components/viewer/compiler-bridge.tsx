@@ -6,6 +6,7 @@ import {
   editRecord,
   findLevelAncestorId,
   getEffectiveNode,
+  getLevelElevations,
   getWallThickness,
   isElementNode,
   isGeneralElement,
@@ -23,6 +24,7 @@ import {
   verticalLevelIndexes,
 } from '@pascal-app/core'
 import {
+  type DocumentCommit,
   DocumentWorkerPool,
   type DocumentWorkerPort,
   documentWorkerCount,
@@ -34,6 +36,7 @@ import type { EventHandlers, ThreeEvent } from '@react-three/fiber'
 import { useLayoutEffect, useMemo } from 'react'
 import { BoxGeometry, type Material, Matrix4, MeshStandardMaterial, Vector3 } from 'three'
 import type { ViewerEngine } from '../../engine'
+import { keepInputs } from '../../engine/compiler/document-compiler'
 import type { CompilerPrimitive } from '../../engine/compiler/types'
 import { createNodeEventHandlers } from '../../hooks/use-node-events'
 import { AssetTemplates, assetTemplateKey, compiledAssetMatrix } from '../../lib/compiled-asset'
@@ -69,7 +72,7 @@ import {
   openingHitMaterial,
   openingPickVolume,
 } from '../../systems/wall/opening-pick-volume'
-import { prepareScripts } from '../../systems/wall/script-inputs'
+import { isScripted, prepareScripts } from '../../systems/wall/script-inputs'
 import type { WallFinishGeometryData } from '../../systems/wall/wall-finish-data'
 import type { ResolvedWallCuts } from '../../systems/wall/wall-geometry'
 import {
@@ -85,7 +88,7 @@ import { SectionGroup } from './section-group'
 /** Predicted main-thread build time above which a compiled build goes to a worker. */
 const MAIN_BUILD_MS = 1
 
-import { canCompileNode, ownsCompiledNode } from '../../lib/compiler-ownership'
+import { canCompileNode, drawnNode, ownsCompiledNode } from '../../lib/compiler-ownership'
 import { DocumentSupport } from '../../lib/document-support'
 import { documentMatrix, liveFrameNodes } from '../../lib/element-group-transform'
 
@@ -180,8 +183,21 @@ export function CompilerBridge({
       }
       return pool
     }
-    /** Decaying main-thread build time per builder, in ms and rows built. */
-    const mainBuildCost = new Map<() => DocumentWorkerPort, { ms: number; rows: number }>()
+    type CompiledDefinition = NonNullable<
+      NonNullable<ReturnType<typeof nodeRegistry.forNode>>['compiledGeometry']
+    >
+    /** What each builder took lately, here or in a worker: ms and rows built, both decaying. */
+    const buildCost = new Map<CompiledDefinition, { ms: number; rows: number }>()
+    const spent = (definition: CompiledDefinition, rows: number, ms: number) => {
+      const cost = buildCost.get(definition) ?? { ms: 0, rows: 0 }
+      buildCost.set(definition, { ms: cost.ms * 0.9 + ms, rows: cost.rows * 0.9 + rows })
+    }
+    const expectedMs = (definition: CompiledDefinition, rows: number) => {
+      const cost = buildCost.get(definition)
+      return cost && (cost.ms / cost.rows) * rows
+    }
+    const rowsOf = (node: AnyNode, rows?: readonly number[]) =>
+      Math.max(1, rows?.length ?? (isElementNode(node) ? (node.placements?.rows.length ?? 1) : 1))
     const plainRequests = new Map<
       string,
       { revision: object; result?: GeometryWorkerOutput; failed?: boolean }
@@ -260,6 +276,148 @@ export function CompilerBridge({
     })
     let reportingCut: string | undefined
     const fallbackMaterial = new MeshStandardMaterial({ color: 0xb9b7b1 })
+    /** All a build is made from. Reads only: the compiler asks again to see what has changed. */
+    const resolveInputs = (
+      stored: AnyNode,
+      definition: CompiledDefinition,
+      rows?: readonly number[],
+    ) => {
+      let { node } = drawnNode(stored)
+      if (rows && isElementNode(node) && node.placements)
+        node = {
+          ...node,
+          placements: {
+            ...node.placements,
+            rows: rows.flatMap((index) =>
+              isElementNode(node) && node.placements?.rows[index]
+                ? [node.placements.rows[index]!]
+                : [],
+            ),
+          },
+        }
+      const ctx = context(node)
+      if (isNativeWall(node)) {
+        // Opening overrides affect cuts but not the level-wide joint solution.
+        Object.assign(ctx.extensions, { 'pascal:wallRevision': jointRevision(ctx.sceneNodes) })
+        const children = wallGeometryChildren(node, ctx.sceneNodes)
+        if (children.length !== node.children.length)
+          node = { ...node, children: children.map((child) => child.id) as typeof node.children }
+        const changes = children.filter((child) => child !== ctx.sceneNodes[child.id])
+        if (changes.length) {
+          ctx.sceneNodes = editRecord(ctx.sceneNodes)
+          for (const child of changes) ctx.sceneNodes[child.id] = child
+        }
+      }
+      const deps = definition.dependencies(node, ctx)
+      const authored = new Map<string, Material>()
+      const workerInputs = (deps as { workerInputs?: JsonValue }).workerInputs
+      if (isNativeWall(node) && workerInputs) {
+        const input = workerInputs as unknown as {
+          children: AnyNode[]
+          cuts: ResolvedWallCuts
+          deferTJunctions: boolean
+          opaqueGlass: boolean
+          live?: boolean
+          deferShadow?: boolean
+        }
+        input.deferTJunctions = true
+        let deferredShadow = false
+        if (node.wallType === 'curtain') {
+          input.children = input.children.map((child) => {
+            if (!isNativeDoor(child) && !isNativeWindow(child)) return child
+            const patch = useLiveNodeOverrides.getState().get(child.id)
+            const pose = useLiveTransforms.getState().get(child.id)
+            if (!patch && !pose) return child
+            input.live = true
+            if (
+              (patch?.metadata as { deferParentRebuild?: boolean } | undefined)?.deferParentRebuild
+            )
+              deferredShadow = true
+            return pose || (patch && ('width' in patch || 'height' in patch || 'position' in patch))
+              ? { ...child, openingShape: 'rectangle' }
+              : child
+          })
+          input.deferShadow = deferredShadow && engine.compiler.identity.nodes.has(node.id)
+          const glass = resolveWallPalette(node).visible[1]
+          input.opaqueGlass = !!glass && (!glass.transparent || glass.opacity >= 1)
+        }
+        for (const child of input.children)
+          if (child.type === 'item') {
+            const cutters = wallAssetCutters(node, child)
+            if (cutters.length) input.cuts.cutters[child.id] = cutters
+          }
+      }
+      const world = documentMatrix(stored.id, true, false, false, support)
+      const opening = isNativeDoor(node) || isNativeWindow(node) ? node : undefined
+      const cellAnchor =
+        opening?.parentId && ctx.parent?.type !== 'level'
+          ? documentMatrix(opening.parentId as AnyNodeId, true, false, false, support)
+          : undefined
+      const storedNodes = document.retainedView().nodes
+      const slices = compiledLevelSlices(node, storedNodes, useViewer.getState())
+      const crossed = verticalLevelIndexes(storedNodes).members.get(node.id)?.crossed ?? []
+      if (isNativeWall(node))
+        for (const id of crossed)
+          if (!roofLevels.has(id)) roofLevels.set(id, isRoofOverWalls(storedNodes, id))
+      const nativeBands =
+        definition.supportsBand &&
+        slices.length > 0 &&
+        Math.abs(world.elements[1]!) < 1e-9 &&
+        Math.abs(world.elements[9]!) < 1e-9 &&
+        world.elements[5]! > 0
+      return {
+        node,
+        ctx,
+        deps,
+        workerInputs,
+        authored,
+        world,
+        opening,
+        cellAnchor,
+        slices,
+        nativeBands,
+        crossed,
+      }
+    }
+    type Resolved = ReturnType<typeof resolveInputs>
+    /** Nothing for a builder that did not declare that this is all it reads. */
+    const inputsOf = (
+      definition: Parameters<typeof resolveInputs>[1],
+      { node, deps, world, cellAnchor, slices, crossed }: Resolved,
+    ) => {
+      if (!definition.pure) return
+      const hostId = (isElementNode(node) && node.hostedBy?.hostId) || node.parentId
+      const host = hostId ? document.get(hostId as AnyNodeId) : undefined
+      return {
+        node,
+        deps,
+        world: world.elements,
+        cell: cellAnchor?.elements,
+        slices,
+        crossed,
+        above: ancestry(node),
+        // What stands on a host drawn storey by storey belongs to one of its slices.
+        hostSlices:
+          host && compiledLevelSlices(host, document.retainedView().nodes, useViewer.getState()),
+      }
+    }
+    /** The build that follows starts from what was just resolved to tell whether it is needed. */
+    const resolvedFor = new WeakMap<object, Resolved>()
+    /** What a node hangs under, and whether each of them is shown. */
+    const ancestry = (node: AnyNode) => {
+      const above: [string, boolean][] = []
+      let parent = node.parentId ? document.get(node.parentId as AnyNodeId) : undefined
+      while (parent) {
+        above.push([parent.id, getEffectiveNode(parent).visible !== false])
+        parent = parent.parentId ? document.get(parent.parentId as AnyNodeId) : undefined
+      }
+      return above
+    }
+    const storeyOf = (id: string) => findLevelAncestorId(id, document.retainedView().nodes) ?? ''
+    const assetInputs = (node: AnyNode, asset: Parameters<typeof assets.inputs>[1]) => ({
+      ...assets.inputs(node, asset, context(node), storeyOf(node.id)),
+      above: ancestry(node),
+    })
     const detach = engine.compileDocument(document, {
       wake: () => engine.requestFrame('compiler-work'),
       owns: (node) => canCompileNode(node, engine),
@@ -274,21 +432,13 @@ export function CompilerBridge({
         assets.clear()
         support.reset()
       },
-      build: (stored, rows) => {
-        let node = getEffectiveNode(stored)
-        if (rows && isElementNode(node) && node.placements)
-          node = {
-            ...node,
-            placements: {
-              ...node.placements,
-              rows: rows.flatMap((index) =>
-                isElementNode(node) && node.placements?.rows[index]
-                  ? [node.placements.rows[index]!]
-                  : [],
-              ),
-            },
-          }
-        const definition = nodeRegistry.forNode(node)!.compiledGeometry
+      cost: (stored) => {
+        const { node, definition } = drawnNode(stored)
+        const geometry = definition?.compiledGeometry
+        return geometry ? expectedMs(geometry, rowsOf(node)) : 0
+      },
+      build: (stored, rows, told, atOnce) => {
+        const { compiledGeometry: definition, compiledAsset } = drawnNode(stored).definition!
         support.track(stored)
         if (!definition) {
           const dependencies: string[] = []
@@ -301,85 +451,32 @@ export function CompilerBridge({
             if (ref.startsWith('scene:')) dependencies.push(`material:${ref.slice(6)}`)
           return assets.build(
             stored,
-            nodeRegistry.forNode(stored)!.compiledAsset!,
+            compiledAsset!,
             context(stored),
-            findLevelAncestorId(stored.id, document.retainedView().nodes) ?? '',
+            assetInputs(stored, compiledAsset!),
             dependencies,
           )
         }
-        const ctx = context(node)
-        if (isNativeWall(node)) {
-          // Opening overrides affect cuts but not the level-wide joint solution.
-          Object.assign(ctx.extensions, { 'pascal:wallRevision': jointRevision(ctx.sceneNodes) })
-          const children = wallGeometryChildren(node, ctx.sceneNodes)
-          if (children.length !== node.children.length)
-            node = { ...node, children: children.map((child) => child.id) as typeof node.children }
-          const changes = children.filter((child) => child !== ctx.sceneNodes[child.id])
-          if (changes.length) {
-            ctx.sceneNodes = editRecord(ctx.sceneNodes)
-            for (const child of changes) ctx.sceneNodes[child.id] = child
-          }
-        }
-        const deps = definition.dependencies(node, ctx)
-        const authored = new Map<string, Material>()
-        const workerInputs = (deps as { workerInputs?: JsonValue }).workerInputs
-        if (isNativeWall(node) && workerInputs) {
-          const input = workerInputs as unknown as {
-            children: AnyNode[]
-            cuts: ResolvedWallCuts
-            deferTJunctions: boolean
-            opaqueGlass: boolean
-            live?: boolean
-            deferShadow?: boolean
-          }
-          input.deferTJunctions = true
-          let deferredShadow = false
-          if (node.wallType === 'curtain') {
-            input.children = input.children.map((child) => {
-              if (!isNativeDoor(child) && !isNativeWindow(child)) return child
-              const patch = useLiveNodeOverrides.getState().get(child.id)
-              const pose = useLiveTransforms.getState().get(child.id)
-              if (!patch && !pose) return child
-              input.live = true
-              if (
-                (patch?.metadata as { deferParentRebuild?: boolean } | undefined)
-                  ?.deferParentRebuild
-              )
-                deferredShadow = true
-              return pose ||
-                (patch && ('width' in patch || 'height' in patch || 'position' in patch))
-                ? { ...child, openingShape: 'rectangle' }
-                : child
-            })
-            input.deferShadow = deferredShadow && engine.compiler.identity.nodes.has(node.id)
-            const glass = resolveWallPalette(node).visible[1]
-            input.opaqueGlass = !!glass && (!glass.transparent || glass.opacity >= 1)
-          }
-          for (const child of input.children)
-            if (child.type === 'item') {
-              const cutters = wallAssetCutters(node, child)
-              if (cutters.length) input.cuts.cutters[child.id] = cutters
-            }
-        }
-        const world = documentMatrix(stored.id, true, false, false, support)
-        const opening = isNativeDoor(node) || isNativeWindow(node) ? node : undefined
-        const cellAnchor =
-          opening?.parentId && ctx.parent?.type !== 'level'
-            ? documentMatrix(opening.parentId as AnyNodeId, true, false, false, support)
-            : undefined
-        const storedNodes = document.retainedView().nodes
-        const slices = compiledLevelSlices(node, storedNodes, useViewer.getState())
-        if (isNativeWall(node))
-          for (const id of verticalLevelIndexes(storedNodes).members.get(node.id)?.crossed ?? [])
-            roofLevels.set(id, isRoofOverWalls(storedNodes, id))
-        const nativeBands =
-          definition.supportsBand &&
-          slices.length > 0 &&
-          Math.abs(world.elements[1]!) < 1e-9 &&
-          Math.abs(world.elements[9]!) < 1e-9 &&
-          world.elements[5]! > 0
-        const build = (band?: readonly [number, number]) =>
-          definition.build({
+        const resolved = resolvedFor.get(told as object) ?? resolveInputs(stored, definition, rows)
+        // Kept now: a script adds its surfaces to the inputs later on.
+        let inputs = keepInputs(told ?? inputsOf(definition, resolved))
+        const {
+          node,
+          ctx,
+          deps,
+          workerInputs,
+          authored,
+          world,
+          opening,
+          cellAnchor,
+          slices,
+          nativeBands,
+          crossed,
+        } = resolved
+        const rowCount = rowsOf(node)
+        const build = (band?: readonly [number, number]) => {
+          const started = performance.now()
+          const result = definition.build({
             node,
             deps,
             band,
@@ -387,6 +484,19 @@ export function CompilerBridge({
             detail: 'high',
             depsVersion: String(document.revision().sequence),
           })
+          spent(definition, rowCount, performance.now() - started)
+          return result
+        }
+        // The worker builds the same node with the same builder: it is sent what is drawn now.
+        const drawn = drawnNode(stored).node
+        const away = {
+          nodeId: stored.id,
+          override: drawn !== stored ? drawn : undefined,
+        }
+        const options = {
+          acrossAppends: true,
+          spent: (ms: number) => spent(definition, rowCount, ms),
+        }
         const finish = (
           result: ReturnType<typeof build>,
           nativeSlice?: (typeof slices)[number],
@@ -429,7 +539,7 @@ export function CompilerBridge({
             ? openingPickVolume(
                 opening,
                 (workerInputs as { wallThickness?: number })?.wallThickness,
-                isNativeWall(ctx.parent),
+                (deps as { onWall?: boolean }).onWall,
               )
             : undefined
           const parts = volume && !result.parts.length ? [aperturePart(volume.box)] : result.parts
@@ -504,15 +614,13 @@ export function CompilerBridge({
             ancestor = document.get(ancestor as AnyNodeId)?.parentId ?? null
           }
           if (isElementNode(node) && node.hostedBy) dependencies.add(node.hostedBy.hostId)
-          const membership = verticalLevelIndexes(document.retainedView().nodes).members.get(
-            node.id,
-          )
-          for (const id of membership?.crossed ?? []) dependencies.add(id)
+          for (const id of crossed) dependencies.add(id)
           return {
             primitives: nativeSlice
               ? primitives
               : sliceCompiledPrimitives(primitives, result, slices),
             dependencies: [...dependencies],
+            inputs,
           }
         }
         // A wall's cuts, trim and openings must stay off the frame loop, including
@@ -522,6 +630,17 @@ export function CompilerBridge({
             definition.createWorker && typeof Worker !== 'undefined'
               ? workerFor(definition.createWorker)
               : undefined
+          // A step of a drag that asks for little is built at once: the wall stays with the hand.
+          if (
+            atOnce &&
+            !nativeBands &&
+            !isScripted(node, (workerInputs as { children?: AnyNode[] }).children)
+          )
+            try {
+              return finish(build())
+            } catch {
+              // Told below, where the last good shape is kept.
+            }
           const scriptsReady = prepareScripts(
             node,
             ctx.sceneNodes,
@@ -535,20 +654,26 @@ export function CompilerBridge({
               | [number, number]
               | undefined
             try {
-              await scriptsReady
+              // A script reads the scene around it, which is not told.
+              if (await scriptsReady) inputs = undefined
             } catch {
+              inputs = undefined
               // An unavailable script still leaves the native opening and host.
               delete (workerInputs as { scripts?: unknown }).scripts
             }
             if (pool?.available) {
               try {
-                const output = await pool.run({
-                  nodeId: stored.id,
-                  override: node !== stored ? node : undefined,
-                  dependencies: band
-                    ? { ...(workerInputs as Record<string, JsonValue>), band }
-                    : workerInputs,
-                })
+                const output = await pool.run(
+                  {
+                    ...away,
+                    // With the openings it is cut by, which may be fewer than it lists.
+                    override: node !== stored ? node : undefined,
+                    dependencies: band
+                      ? { ...(workerInputs as Record<string, JsonValue>), band }
+                      : workerInputs,
+                  },
+                  options,
+                )
                 return finish(output.result, slice)
               } catch (error) {
                 if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
@@ -557,6 +682,7 @@ export function CompilerBridge({
             try {
               return finish(build(band), slice)
             } catch (error) {
+              inputs = undefined
               // A failed band or malformed recipe has no legacy renderer to take
               // ownership. Preserve the last good draws, including their hit chart.
               const previous = Array.from(
@@ -613,6 +739,7 @@ export function CompilerBridge({
           return Promise.all(slices.map(compile)).then((builds) => ({
             primitives: builds.flatMap((built) => built.primitives),
             dependencies: [...new Set(builds.flatMap((built) => built.dependencies))],
+            inputs,
           }))
         }
         if (nativeBands) {
@@ -628,6 +755,7 @@ export function CompilerBridge({
           return {
             primitives: builds.flatMap((built) => built.primitives),
             dependencies: [...new Set(builds.flatMap((built) => built.dependencies))],
+            inputs,
           }
         }
         if (!definition.createWorker || typeof Worker === 'undefined') return finish(build())
@@ -636,28 +764,22 @@ export function CompilerBridge({
         // A worker round trip costs milliseconds of messaging and a frame of latency, so builds
         // predicted to take under a millisecond stay on the main thread (within the compiler's
         // task budget). Most element builds cost a fraction of that.
-        const rowCount =
-          rows?.length ?? (isElementNode(node) ? (node.placements?.rows.length ?? 1) : 1)
-        const cost = mainBuildCost.get(definition.createWorker)
-        const predicted = cost ? (cost.ms / cost.rows) * Math.max(1, rowCount) : undefined
-        if (!pool.ready || (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS)) {
-          const started = performance.now()
-          const result = build()
-          const sample = { ms: performance.now() - started, rows: Math.max(1, rowCount) }
-          // Keep a decaying total so the estimate follows the current scene.
-          mainBuildCost.set(
-            definition.createWorker,
-            cost ? { ms: cost.ms * 0.9 + sample.ms, rows: cost.rows * 0.9 + sample.rows } : sample,
-          )
-          return finish(result)
-        }
+        const predicted = expectedMs(definition, rowCount)
+        if (
+          atOnce ||
+          !pool.ready ||
+          (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS)
+        )
+          return finish(build())
         return pool
-          .run({
-            nodeId: stored.id,
-            rows,
-            dependencies: (deps as { workerInputs?: JsonValue }).workerInputs,
-            override: getEffectiveNode(stored) !== stored ? getEffectiveNode(stored) : undefined,
-          })
+          .run(
+            {
+              ...away,
+              rows,
+              dependencies: (deps as { workerInputs?: JsonValue }).workerInputs,
+            },
+            options,
+          )
           .then(
             (output) => finish(output.result),
             (error) => {
@@ -665,6 +787,14 @@ export function CompilerBridge({
               return finish(build())
             },
           )
+      },
+      inputs: (stored, rows) => {
+        const { compiledGeometry, compiledAsset } = drawnNode(stored).definition!
+        if (!compiledGeometry) return assetInputs(stored, compiledAsset!)
+        const resolved = resolveInputs(stored, compiledGeometry, rows)
+        const inputs = inputsOf(compiledGeometry, resolved)
+        if (inputs) resolvedFor.set(inputs, resolved)
+        return inputs
       },
       previewDependents: (ids) => {
         const nodes = liveFrameNodes()
@@ -765,6 +895,7 @@ export function CompilerBridge({
           }
         }
       },
+      stood: (id) => useScene.getState().clearDirty(id),
       changed: (ids) => {
         const scene = useScene.getState()
         const isWall = (id: AnyNodeId) => document.get(id)?.type === 'wall'
@@ -826,16 +957,15 @@ export function CompilerBridge({
       },
     })
     const invalidate = () => {
+      // All is read again, with the kinds there are now.
+      roofLevels.clear()
       assets.clear()
       engine.documentCompiler?.invalidateAll()
       engine.requestFrame('compiler')
     }
-    const invalidateCrossings = () => {
-      const ids = new Set(
-        [...verticalLevelIndexes(document.retainedView().nodes).crossedLevels.values()].flatMap(
-          (members) => [...members],
-        ),
-      )
+    /** These nodes and everything that stands on them. */
+    const invalidateTrees = (roots: Iterable<string>) => {
+      const ids = new Set(roots)
       const visit = (id: string) => {
         const member = document.get(id as AnyNodeId)
         if (member && canCompileNode(member, engine))
@@ -849,9 +979,15 @@ export function CompilerBridge({
           visit(child.id)
         }
       }
-      for (const id of ids) visit(id)
+      for (const id of [...ids]) visit(id)
       engine.requestFrame('compiler-levels')
     }
+    const invalidateCrossings = () =>
+      invalidateTrees(
+        [...verticalLevelIndexes(document.retainedView().nodes).crossedLevels.values()].flatMap(
+          (members) => [...members],
+        ),
+      )
     const registry = onRegistryChange(invalidate)
     const library = subscribeLibraryMaterials(invalidate)
     const appearance = useViewer.subscribe((state, previous) => {
@@ -931,8 +1067,8 @@ export function CompilerBridge({
     })
     const stopSync = registerCompiledFrameSync({
       pending: () => engine.documentCompiler?.pendingCount ?? 0,
-      settle: async () => {
-        await engine.documentCompiler?.settle()
+      settle: async (signal) => {
+        await engine.documentCompiler?.settle(undefined, signal)
       },
       sync: () => {
         void engine.documentCompiler?.flush(Infinity, true)
@@ -957,21 +1093,46 @@ export function CompilerBridge({
       if (asset && canCompileNode(node, engine)) return assetTemplateKey(node, asset, context(node))
       return undefined
     }
-    /** A level's role is read from the levels, and from which of their roofs and items are roofs. */
-    const recutUnderRoof = (changedIds: ReadonlySet<AnyNodeId>) => {
-      if (!roofLevels.size) return
-      const nodes = document.retainedView().nodes
+    /**
+     * What is built stands at its storey, and is cut at the storeys it rises into. Both hang on where
+     * each level stands, on whether there is one, and on whether it is the roof. An edit elsewhere can
+     * change that: a floor that raises the storey over it, a storey added on top, a later packet.
+     */
+    let storeyHeights = getLevelElevations(document.retainedView().nodes)
+    const followStoreys = ({ base, revision, changedIds }: DocumentCommit) => {
+      const { nodes } = document.retainedView()
+      const before = storeyHeights
+      storeyHeights = getLevelElevations(nodes)
+      if (base.epoch !== revision.epoch) return
+      const changed = new Set<string>()
+      const moved: string[] = []
+      if (storeyHeights !== before)
+        for (const [id, { baseY }] of storeyHeights) {
+          if (before.get(id)?.baseY === baseY) continue
+          changed.add(id)
+          if (before.has(id)) moved.push(id)
+        }
+      // A level's role is read from the levels, and from which of their roofs and items are roofs.
       const types = ['level', 'roof', 'item']
-      if (![...changedIds].some((id) => types.includes(nodes[id]?.type ?? 'level'))) return
-      for (const [levelId, was] of roofLevels) {
-        const is = isRoofOverWalls(nodes, levelId)
-        if (is === was) continue
-        roofLevels.set(levelId, is)
-        for (const id of verticalLevelIndexes(nodes).crossedLevels.get(levelId) ?? [])
-          if (isNativeWall(nodes[id])) engine.documentCompiler?.invalidateNode(id as AnyNodeId)
-      }
+      if (
+        roofLevels.size &&
+        [...changedIds].some((id) => types.includes(nodes[id]?.type ?? 'level'))
+      )
+        for (const [id, was] of roofLevels) {
+          const is = isRoofOverWalls(nodes, id)
+          if (is === was) continue
+          roofLevels.set(id, is)
+          changed.add(id)
+        }
+      if (moved.length) invalidateTrees(moved)
+      if (!changed.size) return
+      const { crossedLevels } = verticalLevelIndexes(nodes)
+      // What was cut at one that moved may not reach it any more: it still reads it.
+      const cut = [...changed].flatMap((id) => [...(crossedLevels.get(id) ?? [])])
+      engine.documentCompiler?.recheckNodes([...moved, ...cut] as AnyNodeId[])
     }
     const eligibility = document.subscribe((commit) => {
+      followStoreys(commit)
       if (commit.patch.materialChanges.length) assets.cancelPending()
       if (commit.base.epoch === commit.revision.epoch) {
         markWallsForZoneFinishChanges()
@@ -984,9 +1145,7 @@ export function CompilerBridge({
       }
       for (const id of commit.changedIds) assets.cancelStale(id, document.get(id), currentAssetKey)
       if (commit.base.epoch === commit.revision.epoch) {
-        for (const id of support.update(commit.changedIds))
-          engine.documentCompiler?.invalidateNode(id)
-        recutUnderRoof(commit.changedIds)
+        engine.documentCompiler?.recheckNodes(support.update(commit.changedIds))
       }
     })
     return () => {

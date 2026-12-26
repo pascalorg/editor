@@ -7,7 +7,7 @@ import type {
   WallNode,
   WindowNode,
 } from '../schema'
-import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
 import type { WallFace } from '../schema/nodes/wall'
 import { getWallTopOver } from '../services/storey'
 import type { WallSlabSupport } from '../systems/slab/slab-support'
@@ -220,7 +220,7 @@ export function wallFaceScriptInputs(
   const base = faceBase(frame, face)
   const holes = (wall.children ?? []).flatMap((childId) => {
     const opening = nodes[childId]
-    if (!isNativeDoor(opening) && !isNativeWindow(opening)) return []
+    if (!hasNativeTrait(opening, 'wallCut')) return []
     const { position, width, height } = opening as DoorNode | WindowNode
     const centre =
       getOpeningFloorDatum(wall, opening, nodes, support) - support.elevation - offset + position[1]

@@ -1,4 +1,4 @@
-import { coreDefinitions, doorWallOpening, useInteractive } from '@pascal-app/core'
+import { coreDefinitions, doorWallOpening, isNativeWall, useInteractive } from '@pascal-app/core'
 import { NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
@@ -64,7 +64,6 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
 
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x'], gridSnap: true },
-    duplicable: true,
     deletable: true,
     wallOpeningPlacement: true,
     cuts: roofAccessoryCuts,
@@ -76,12 +75,14 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
   rendersChildren: false,
   compiledGeometry: {
     wall: { readScriptAsset },
+    pure: true,
     createWorker: createGeometryWorker,
     dependencies: (node, ctx) => {
       const params = resolveDoorGeometryDependenciesForNodes(node, ctx.sceneNodes ?? {})
       const runtime = useInteractive.getState().doors[node.id]
       return {
         workerInputs: { ...params, ...runtime },
+        onWall: isNativeWall(ctx.parent),
         dependencyIds: [node.parentId].filter(Boolean),
       } as unknown as JsonValue
     },

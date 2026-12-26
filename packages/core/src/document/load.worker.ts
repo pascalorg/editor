@@ -15,7 +15,7 @@ function next() {
     return
   }
   const { nodes, ...header } = stage.snapshot
-  self.postMessage({ kind: 'begin', header, rank: stage.rank })
+  self.postMessage({ kind: 'begin', header, rank: stage.rank, bounds: stage.bounds })
   let chunk: AnyNode[] = []
   for (const node of Object.values(nodes)) {
     chunk.push(node)

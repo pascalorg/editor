@@ -10,6 +10,24 @@ import {
   sanitizeShelfDimensions,
   yaw,
 } from '../hooks/spatial-grid/built-in-floor-placed'
+import { blockSurfaceHost } from '../node-behaviors/block-surfaces'
+import { buildingSurfaceHost } from '../node-behaviors/building-surfaces'
+import { cabinetModuleSurfaceHost } from '../node-behaviors/cabinet-module-surfaces'
+import { cabinetSurfaceHost } from '../node-behaviors/cabinet-surfaces'
+import { ceilingSurfaceHost } from '../node-behaviors/ceiling-surfaces'
+import { columnSurfaceHost } from '../node-behaviors/column-surfaces'
+import { dormerSurfaceHost } from '../node-behaviors/dormer-surfaces'
+import { fenceSurfaceHost } from '../node-behaviors/fence-surfaces'
+import { gutterSurfaceHost } from '../node-behaviors/gutter-surfaces'
+import { itemSurfaceHost } from '../node-behaviors/item-surfaces'
+import { levelSurfaceHost } from '../node-behaviors/level-surfaces'
+import { proceduralItemSurfaceHost } from '../node-behaviors/procedural-item-surfaces'
+import { roofSegmentSurfaceHost } from '../node-behaviors/roof-segment-surfaces'
+import { roofSurfaceHost } from '../node-behaviors/roof-surfaces'
+import { shelfSurfaceHost } from '../node-behaviors/shelf-surfaces'
+import { siteSurfaceHost } from '../node-behaviors/site-surfaces'
+import { slabSurfaceHost } from '../node-behaviors/slab-surfaces'
+import { wallSurfaceHost } from '../node-behaviors/wall-surfaces'
 import { blockSlots } from '../node-slots/block'
 import { cabinetSlots } from '../node-slots/cabinet'
 import { ceilingSlots } from '../node-slots/ceiling'
@@ -35,6 +53,7 @@ import { wallSlots } from '../node-slots/wall'
 import { windowSlots } from '../node-slots/window'
 import { proceduralFootprint } from '../procedural-items/footprint'
 import type { ProceduralItemNode } from '../procedural-items/node'
+import { frame } from '../procedural-items/spatial'
 import type {
   BlockNode,
   CabinetModuleNode,
@@ -53,6 +72,7 @@ import type {
   WallNode,
 } from '../schema'
 import { isGeneralElement } from '../schema/element-class-names'
+import { bimClassOf } from '../schema/element-classes'
 import { getScaledDimensions } from '../schema/nodes/item'
 import { ANY_NODE_KINDS } from '../schema/types'
 import { columnFootprintHalf } from '../services/column-profile'
@@ -87,8 +107,8 @@ const finish = { ...structure, materials: ['material'] }
 const contributions: Record<string, Capabilities> = {
   element: { levelCopy: structure },
   'element-type': { levelCopy: structure },
-  'fence-gate': { levelCopy: structure },
-  'fence-opening': { levelCopy: structure },
+  'fence-gate': { bimClass: 'railing', levelCopy: structure },
+  'fence-opening': { bimClass: 'railing', levelCopy: structure },
   'imported-mesh': { levelCopy: structure },
   beam: { levelCopy: structure },
   'structural-grid': { levelCopy: structure },
@@ -99,8 +119,13 @@ const contributions: Record<string, Capabilities> = {
   chimney: { levelCopy: structure },
   'solar-panel': { levelCopy: structure },
   skylight: { levelCopy: structure },
-  dormer: { duplicable: { subtree: true }, levelCopy: structure },
+  dormer: {
+    surfaceHost: dormerSurfaceHost,
+    duplicable: { subtree: true },
+    levelCopy: structure,
+  },
   block: {
+    surfaceHost: blockSurfaceHost,
     duplicable: { subtree: true },
     levelCopy: structure,
     slots: (node) => blockSlots(node as BlockNode),
@@ -118,9 +143,13 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   building: {
+    moveWith: 'update_node on the building',
+    surfaceHost: buildingSurfaceHost,
     duplicable: false,
   },
   cabinet: {
+    bimClass: 'furnishing-element',
+    surfaceHost: cabinetSurfaceHost,
     duplicable: { subtree: true, prepareSubtreeClone: prepareCabinetSubtreeClone },
     slots: cabinetSlots,
     floorPlaced: {
@@ -130,6 +159,8 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   'cabinet-module': {
+    bimClass: 'furnishing-element',
+    surfaceHost: cabinetModuleSurfaceHost,
     duplicable: { subtree: true, prepareSubtreeClone: prepareCabinetSubtreeClone },
     slots: cabinetSlots,
     floorPlaced: {
@@ -145,6 +176,7 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   ceiling: {
+    surfaceHost: ceilingSurfaceHost,
     levelCopy: finish,
     grid: {
       changes: { placement: ['parentId', 'height', 'polygon', 'holes'] },
@@ -153,6 +185,7 @@ const contributions: Record<string, Capabilities> = {
     slots: ceilingSlots,
   },
   column: {
+    surfaceHost: columnSurfaceHost,
     levelCopy: finish,
     sceneBounds(raw, y) {
       const n = raw as ColumnNode
@@ -174,6 +207,12 @@ const contributions: Record<string, Capabilities> = {
       collides: true,
     },
     duplicable: { subtree: true, allow: ({ node }) => !isManagedColumn(node as ColumnNode) },
+  },
+  'construction-dimension': {
+    place: {
+      points: ['anchors[]', 'anchors[].fallback', 'baseline.origin'],
+      vectors: ['baseline.direction'],
+    },
   },
   cupola: { levelCopy: structure, slots: cupolaSlots },
   door: {
@@ -202,6 +241,8 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   fence: {
+    bimClass: 'railing',
+    surfaceHost: fenceSurfaceHost,
     duplicable: { subtree: 'with-children' },
     hostRefFields: ['supportSurfaceNodeId'],
     levelCopy: finish,
@@ -214,7 +255,11 @@ const contributions: Record<string, Capabilities> = {
   },
   'floor-opening': { levelCopy: structure, duplicable: false },
   guide: { levelCopy: false, duplicable: false },
-  gutter: { levelCopy: structure, slots: gutterSlots },
+  gutter: {
+    surfaceHost: gutterSurfaceHost,
+    levelCopy: structure,
+    slots: gutterSlots,
+  },
   hedge: {
     duplicable: false,
   },
@@ -227,6 +272,8 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   item: {
+    bimClass: 'furnishing-element',
+    surfaceHost: itemSurfaceHost,
     duplicable: { subtree: 'with-children' },
     hostRefFields: ['wallId', 'wallT', 'roofSegmentId', 'roofFace', 'blockFaceId'],
     grid: { changes: { placement: ['parentId', 'position', 'rotation', 'scale', 'side'] } },
@@ -242,12 +289,37 @@ const contributions: Record<string, Capabilities> = {
   lawn: {
     duplicable: false,
   },
-  'lean-to-extension': { levelCopy: structure, slots: leanToSlots },
-  level: { levelCopy: structure, duplicable: false, duplicateWith: 'duplicate_level' },
+  'lean-to-extension': {
+    surfaceHost: {
+      features: () => ['canopy'],
+      evaluate: () => frame([0, 0, 0], [0, 0, 0]),
+    },
+    levelCopy: structure,
+    slots: leanToSlots,
+  },
+  level: {
+    surfaceHost: levelSurfaceHost,
+    levelCopy: structure,
+    duplicable: false,
+    duplicateWith: 'duplicate_level',
+    moveWith: 'add_level or duplicate_level',
+  },
+  measurement: {
+    place: {
+      points: ['points', 'base'].flatMap((field) => [
+        `measurement.${field}[]`,
+        // One on a feature is where it was last seen.
+        `measurement.${field}[].fallback`,
+      ]),
+      vectors: ['measurement.extrusion'],
+    },
+  },
   planting: {
     duplicable: false,
   },
   'procedural-item': {
+    bimClass: 'furnishing-element',
+    surfaceHost: proceduralItemSurfaceHost,
     duplicable: { subtree: 'with-children' },
     hostRefFields: ['wallId', 'side', 'supportSlabId'],
     slots: (node) => proceduralItemSlots(node as ProceduralItemNode),
@@ -261,16 +333,20 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   roof: {
+    surfaceHost: roofSurfaceHost,
     levelCopy: {
       ...structure,
       materials: ['material', 'topMaterial', 'edgeMaterial', 'wallMaterial'],
     },
     duplicateWith: 'create_roof',
+    moveWith: 'create_roof',
   },
   'roof-segment': {
+    surfaceHost: roofSegmentSurfaceHost,
     levelCopy: finish,
     slots: (node) => roofSegmentSlots(node as RoofSegmentNode),
     duplicateWith: 'create_roof',
+    moveWith: 'create_roof',
   },
   scan: { levelCopy: false, duplicable: false },
   separator: {
@@ -280,6 +356,8 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   shelf: {
+    bimClass: 'furnishing-element',
+    surfaceHost: shelfSurfaceHost,
     duplicable: { subtree: 'with-children' },
     levelCopy: { materials: ['material'] },
     slots: (node) => shelfSlots(node as ShelfNode),
@@ -292,9 +370,11 @@ const contributions: Record<string, Capabilities> = {
     },
   },
   site: {
+    surfaceHost: siteSurfaceHost,
     duplicable: false,
   },
   slab: {
+    surfaceHost: slabSurfaceHost,
     levelCopy: finish,
     grid: { changes: { outline: floorOutline, placement: [...floorOutline, 'holes'] } },
     sceneBounds(raw, y) {
@@ -313,6 +393,7 @@ const contributions: Record<string, Capabilities> = {
   stair: {
     duplicable: { subtree: true },
     hostRefFields: ['destinationSurfaceId'],
+    moveWith: 'create_stair',
     levelCopy: {
       ...structure,
       materials: ['material', 'railingMaterial', 'treadMaterial', 'sideMaterial'],
@@ -342,6 +423,7 @@ const contributions: Record<string, Capabilities> = {
     duplicable: false,
   },
   wall: {
+    surfaceHost: wallSurfaceHost,
     levelCopy: { ...structure, materials: ['material', 'interiorMaterial', 'exteriorMaterial'] },
     boundsRooms: 'body',
     grid: {
@@ -367,8 +449,10 @@ const contributions: Record<string, Capabilities> = {
     slots: windowSlots,
   },
   zone: {
+    surfaceHost: { topFields: ['top'] },
     levelCopy: structure,
     duplicateWith: 'duplicate_zone',
+    moveWith: 'move_zone or rotate_zone',
     grid: {
       changes: {
         room: ['parentId', 'polygon', 'holes', 'boundarySeparatorIds', 'spaceRole', 'hasFloor'],
@@ -380,7 +464,11 @@ const contributions: Record<string, Capabilities> = {
 export const coreDefinitions: Readonly<Record<string, Capabilities>> = Object.fromEntries(
   [...new Set([...ANY_NODE_KINDS, ...Object.keys(contributions)])].map((kind) => [
     kind,
-    { ...contributions[kind], refs: referencesForKind(kind) },
+    {
+      bimClass: bimClassOf,
+      ...contributions[kind],
+      refs: referencesForKind(kind),
+    },
   ]),
 )
 const empty: Capabilities = {}

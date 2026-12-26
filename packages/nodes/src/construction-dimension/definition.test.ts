@@ -11,7 +11,6 @@ describe('constructionDimensionDefinition', () => {
     expect(constructionDimensionDefinition.capabilities).toMatchObject({
       selectable: { hitVolume: 'bbox' },
       deletable: true,
-      duplicable: true,
       presettable: false,
     })
     expect(constructionDimensionDefinition.floorplanAffordances).toHaveProperty(

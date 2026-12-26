@@ -77,7 +77,7 @@ function targetsFor(
   if (isShaft(opening)) {
     const span =
       nodes[opening.id] === opening
-        ? verticalLevelIndexes(nodes).members.get(opening.id)
+        ? verticalLevelIndexes(nodes).reach.get(opening.id)
         : verticalMembership(opening, nodes)
     return (
       span?.crossed.flatMap((levelId) => [

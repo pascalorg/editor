@@ -117,8 +117,10 @@ for (const levels of [30, 50]) {
       expect(required.size).toBe(0)
       expect(first).toBeLessThan(1500)
       expect(first).toBeGreaterThan(1042)
-      expect(largest).toBeLessThanOrEqual(516)
-      expect(batches).toBeGreaterThan(levels)
+      // The packet size, the parents whose child lists grew with it, and one storey's floors.
+      expect(largest).toBeLessThanOrEqual(2048 + 64)
+      expect(batches).toBeGreaterThan(size / 2048)
+      expect(batches).toBeLessThan(levels)
       expect(parents).toBeLessThanOrEqual(3 * (levels - 1))
       expect(touched).toBeLessThanOrEqual(size + 3 * (levels - 1))
       expect(creates).toBe(size)
@@ -174,11 +176,13 @@ for (const count of [30, 50]) {
         else first = document.nodeCount
       },
     })
-    expect(batches).toBeGreaterThan(count)
+    expect(batches).toBeGreaterThan(document.nodeCount / 2048)
+    expect(batches).toBeLessThan(count)
     expect(packets).toBe(batches)
     expect(timers).toBe(0)
     expect(first).toBeLessThan(1500)
-    expect(largest).toBeLessThanOrEqual(516)
+    // The packet size, the parents whose child lists grew with it, and one storey's floors.
+    expect(largest).toBeLessThanOrEqual(2048 + 64)
     expect(document.nodeCount).toBe(count * 1042 + 2)
     expect(document.byKind('item')).toHaveLength(count * 596)
     console.info('Worker storeys', { count, first, largest, packets, batches })

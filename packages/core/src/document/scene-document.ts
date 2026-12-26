@@ -24,6 +24,7 @@ import { settleIntent } from '../intent/settlement'
 import { lostTopTarget, restoredTop, type TopFact, topPatch } from '../intent/top-fact'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
+import { yieldTask as nextTask } from '../lib/yield-task'
 import { editRules } from '../registry/edit-rules'
 import { isDerivedSurface } from '../registry/surface-host'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
@@ -891,8 +892,7 @@ export class SceneDocument implements DocumentReader {
     if (options.expectedEpoch !== undefined && base.epoch !== options.expectedEpoch)
       throw new RevisionConflictError({ epoch: options.expectedEpoch, sequence: 0 }, base)
     const work = this.stageLoad(snapshot, options.epoch, options.batch)
-    const yieldTask =
-      options.yieldTask ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    const yieldTask = options.yieldTask ?? nextTask
     for (;;) {
       options.signal?.throwIfAborted()
       options.check?.()

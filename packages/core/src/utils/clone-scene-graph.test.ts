@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { cloneNodesInto } from '../registry/subtree'
 import { BuildingNode, LevelNode, UnitNode, ZoneNode } from '../schema'
 import type { CollectionId } from '../schema/collections'
 import type { SceneMaterialId } from '../schema/scene-material'
@@ -542,6 +543,39 @@ test('legacy null metadata survives node remapping', () => {
     id: 'site_2',
     metadata: null,
   })
+})
+
+test('a whole copy follows every link, whatever is loaded, and copied nodes keep their text', () => {
+  const level = LevelNode.parse({ id: 'level_a', children: ['page_a', 'symbol_a'] })
+  const own = { object: 'node', parentId: level.id, visible: true, metadata: {} }
+  const view = { ...own, id: 'view_a', type: 'test:view', parentId: 'page_a', subject: level.id }
+  const lamp = { ...own, id: 'lamp_a', type: 'test:lamp' }
+  const nodes = [
+    level,
+    { ...own, id: 'page_a', type: 'test:page', items: ['view_a'], children: ['view_a'] },
+    view,
+    lamp,
+    { ...own, id: 'symbol_a', type: 'test:symbol', fixture: lamp.id, text: 'symbol_a' },
+  ] as unknown as AnyNode[]
+  const graph = {
+    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+    rootNodeIds: [level.id],
+  } as unknown as SceneGraph
+  const copied = Object.values(cloneSceneGraph(graph).nodes) as never as Record<string, unknown>[]
+  const one = (type: string) => copied.find((node) => node.type === type)!
+  expect(one('test:page').items).toEqual([one('test:view').id])
+  expect(one('test:view').subject).toBe(one('level').id)
+  expect(one('test:symbol').fixture).toBe(one('test:lamp').id)
+
+  // Nodes copied out of it follow the links that are declared, and no text that reads like an id.
+  const symbol = { ...nodes.at(-1)!, lines: [level.id] } as AnyNode
+  const { nodes: copies } = cloneNodesInto([symbol, lamp as unknown as AnyNode], {
+    rootId: symbol.id,
+    parents: new Map([symbol.id, lamp.id].map((id) => [id, 'level_b'])) as never,
+  })
+  for (const copy of copies) expect(copy.parentId).toBe('level_b')
+  const kept = { fixture: lamp.id, text: 'symbol_a', lines: [level.id] }
+  expect(copies[0]).toMatchObject(kept as object)
 })
 
 test('a copy of an object of an unknown kind stays on its wall and on its roof', () => {

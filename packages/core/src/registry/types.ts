@@ -6,6 +6,7 @@ import type { MessageDescriptor, PascalI18n } from '../i18n'
 import type { Frame } from '../procedural-items/spatial'
 import type { NodeSchema } from '../schema/construction'
 import type { CutIntent } from '../schema/cut'
+import type { BimClass } from '../schema/element-classes'
 import type { MaterialSchema, MaterialTarget } from '../schema/material'
 import type { AssetInput, ItemNode } from '../schema/nodes/item'
 import type { MeasurementFeatureReference, MeasurementPoint } from '../schema/nodes/measurement'
@@ -19,6 +20,7 @@ import type { HandleEditPlan, HandleList } from './handles'
 import type { HandleListInput } from './legacy-handles'
 import type { PlacementDefinition, ToolChoice } from './placement'
 import type { CloneNodesIntoOptions, Subtree } from './subtree'
+import type { SurfaceHost } from './surface-host'
 import type { WallOpeningContribution } from './wall-opening'
 
 // ─── GeometryContext ─────────────────────────────────────────────────
@@ -1040,6 +1042,12 @@ export type InspectorExtension = {
 export type Plugin = {
   id: string
   apiVersion: 1
+  /**
+   * What its kinds can do that needs neither React, three nor a browser: the faces they offer, what
+   * they cut, where they stand, whether they are copied. Joined to the definitions in `nodes`. A
+   * server, which draws nothing, loads the plugin with this alone, so keep it in its own module.
+   */
+  kinds?: Readonly<Record<string, Capabilities>>
   nodes?: AnyNodeDefinition[]
   /** Sections contributed to the floating node inspector card. */
   inspectorExtensions?: InspectorExtension[]
@@ -1403,6 +1411,12 @@ export type NodeDefinition<S extends NodeSchema> = {
     createWorker?: () => import('../document/worker').DocumentWorkerPort
     build: (input: PlainGeometryInput<z.infer<S>>) => PlainGeometryResult
     dependencies: (node: z.infer<S>, ctx: GeometryContext) => JsonValue
+    /**
+     * `build` and `material` read nothing but the node, what `dependencies` returned, the scene
+     * materials their slots name and the look of the viewer. An edit of what the node depends on
+     * then builds it again only if one of those changed; without this it always does.
+     */
+    pure?: true
   }
   /**
    * Optional GLB export animation hook for kind-owned moving parts. The
@@ -2002,12 +2016,21 @@ export type Capabilities = {
   cuts?: (node: AnyNode, ctx: CutsContext) => CutIntent[]
   snappable?: SnappableConfig
   surfaces?: SurfacesConfig
+  /** The faces it offers to openings and hung things, and what its top can follow. */
+  surfaceHost?: SurfaceHost<any>
   /** Where a face of it takes an opening. Absent: an opening stays where it is put. */
   openingRoom?: OpeningRoom<any>
   faceHost?: FaceHostCapability<any>
   duplicable?: boolean | DuplicableConfig
   /** Operation that owns copying a whole assembly or container. */
   duplicateWith?: string
+  /** Operation that owns moving it, where its stored points alone do not say the move. */
+  moveWith?: string
+  /**
+   * What it is in a building model: the class IFC, the BIM query and a level's summary give it.
+   * A function where the node itself decides, as a stair's landing is a slab.
+   */
+  bimClass?: BimClass | ((node: AnyNode) => BimClass | undefined)
   /** Exclude from level copies, or identify structure and its removable finishes. */
   levelCopy?: false | { structure?: boolean; materials?: readonly string[] }
   /** Detail in plan coordinates, before the building transform. */
@@ -2204,6 +2227,12 @@ export type Capabilities = {
    * only the named paths; undeclared plugin links retain graph-copy semantics.
    */
   refs?: readonly ReferenceDeclaration[]
+  /**
+   * Where the node is stored on its level, for a kind that keeps it in other fields than the usual
+   * ones: `position` with `rotation`, `start` and `end` with `path`, `polygon` with `holes`, `outline`.
+   * An agent moves a plugin's object only where its kind says it: every point it is drawn by.
+   */
+  place?: NodePlace
   /**
    * The kind stores assembly layers in an optional `assembly` field (F2) and
    * says how they stack. Frozen contract, not read yet: WL-02 compiles wall
@@ -3222,6 +3251,18 @@ export type ReferencePresetPolicy = 'strip' | 'keep'
  */
 export type ReferencePath = string
 
+/**
+ * Where a node keeps its place on its level: every point stored there (`[x, z]` or `[x, y, z]`),
+ * the directions that turn with it, and its yaw. A group carries, turns and copies it by these.
+ * What is `painted` on it goes along, and is no point to measure it by.
+ */
+export type NodePlace = {
+  points: readonly ReferencePath[]
+  painted?: readonly ReferencePath[]
+  vectors?: readonly ReferencePath[]
+  yaw?: ReferencePath
+}
+
 export type ReferenceDeclaration = {
   path: ReferencePath
   namespace: ReferenceNamespace
@@ -3720,6 +3761,11 @@ export type SceneApi = {
    */
   nodes: () => Readonly<Record<AnyNodeId, AnyNode>>
   installedPlugins?: () => readonly string[] | undefined
+  /** A point in the frame of a node, or of the scene without one, as it is in the scene. */
+  worldPoint?: (
+    frameId: AnyNodeId | null | undefined,
+    point: readonly [number, number, number],
+  ) => [number, number, number]
   update: (id: AnyNodeId, patch: Partial<AnyNode>) => void
   upsert: (node: AnyNode, parentId?: AnyNodeId) => AnyNodeId
   createMany?: (ops: { node: AnyNode; parentId?: AnyNodeId }[]) => void

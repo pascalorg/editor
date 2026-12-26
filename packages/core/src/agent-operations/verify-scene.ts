@@ -10,6 +10,7 @@ import { detectOpenWallEnds, type OpenWallEnd } from '../lib/room-graph'
 import { siteBrief } from '../lib/site-placement'
 import { inOneGo, type Steps } from '../lib/steps'
 import { nodeRegistry } from '../registry'
+import { roomBoundaryMode } from '../registry/room-boundaries'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -605,8 +606,10 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
 
   for (const node of Object.values(settled)) {
     if (!hasNativeTrait(node, 'wallCut')) continue
-    const parent = node.parentId ? nodes[node.parentId] : undefined
-    if (!isNativeWall(parent)) {
+    const parent = (node.parentId ? nodes[node.parentId] : undefined) as
+      | import('../schema/nodes/wall').WallNode
+      | undefined
+    if (!parent || roomBoundaryMode(parent) !== 'body') {
       report('opening_not_on_wall', `${node.type} ${node.id} is not parented to a wall`)
       continue
     }

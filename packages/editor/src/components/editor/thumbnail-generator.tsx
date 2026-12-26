@@ -44,6 +44,7 @@ import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { CanvasTarget, ClippingGroup, type WebGPURenderer } from 'three/webgpu'
+import { isSceneIncomplete } from '../../hooks/use-scene-arriving'
 import { EDITOR_LAYER } from '../../lib/constants'
 import { isIdPassCancelled, takeIdPass } from '../../lib/enriched-capture/requests'
 import {
@@ -400,7 +401,11 @@ const SCENE_BUILD_MAX_MS = 120_000
  * moving fails the capture instead of exporting incomplete geometry.
  */
 export async function untilSceneBuilt(): Promise<number> {
-  await within(settleCompiledFrames(), SCENE_BUILD_MAX_MS, 'Scene compilation did not finish.')
+  const wait = new AbortController()
+  const compiled = settleCompiledFrames(wait.signal)
+  await within(compiled, SCENE_BUILD_MAX_MS, 'Scene compilation did not finish.').finally(() =>
+    wait.abort(),
+  )
   const started = performance.now()
   let pending = pendingSceneBuildCount()
   let changedAt = started
@@ -1406,6 +1411,15 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
   // The caller owns policy (when to fire, whether the tab is visible).
   useEffect(() => {
     const handleGenerateThumbnail = async (event: ThumbnailGenerateEvent) => {
+      // A picture of the storeys that have arrived so far is not a picture of the project.
+      if (isSceneIncomplete()) {
+        if (event.requestId)
+          emitter.emit('snapshot:capture-failed', {
+            requestId: event.requestId,
+            error: 'The project is still loading. Try again in a moment.',
+          })
+        return
+      }
       // A saved-frame notification can enqueue the next shot frame before
       // its predecessor's host callback returns and releases the renderer.
       await enqueueSnapshotCapture(

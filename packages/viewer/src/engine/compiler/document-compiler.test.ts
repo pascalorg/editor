@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { ElementNode, isElementNode } from '@pascal-app/core'
 import { SceneDocument } from '@pascal-app/core/document'
 import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
-import { type CompilerBuild, DocumentCompiler } from './document-compiler'
+import { type CompilerBuild, DocumentCompiler, HAND_BUILD_MS } from './document-compiler'
 import { RenderCompiler } from './render-compiler'
 
 const box = new BoxGeometry(1, 1, 1)
@@ -27,7 +27,10 @@ function fixture() {
   const compiler = new RenderCompiler(new Group())
   let builds = 0,
     fail = false,
+    slow = 0,
     resets = 0
+  const hands: (boolean | undefined)[] = []
+  let cost: number | undefined = 1
   const adapter = new DocumentCompiler(compiler, doc, {
     owns: (node) => isElementNode(node) && !compiler.islandNodes.has(node.id),
     preview: () => null,
@@ -35,8 +38,11 @@ function fixture() {
       resets++
     },
     changed: () => {},
-    build: (node, rows) => {
+    cost: () => cost,
+    build: (node, rows, _inputs, atOnce) => {
       builds++
+      hands.push(atOnce)
+      if (slow) Bun.sleepSync(slow)
       if (fail) throw new Error('bad builder')
       if (!isElementNode(node)) throw new Error('unexpected node')
       const selected = rows ?? [...node.placements!.rows.keys()]
@@ -79,6 +85,13 @@ function fixture() {
     compiler,
     adapter,
     builds: () => builds,
+    hands,
+    slow: (ms: number) => {
+      slow = ms
+    },
+    costs: (ms: number | undefined) => {
+      cost = ms
+    },
     resets: () => resets,
     fail: () => {
       fail = true
@@ -704,4 +717,50 @@ test('zero-part publication retains a React owner and changes ownership again wh
     f.adapter.dispose()
     f.doc.dispose()
   }
+})
+
+test('a step of a drag is drawn by the frame after it, without waiting for that frame to ask', async () => {
+  const f = fixture()
+  await f.adapter.flush()
+  const before = f.builds()
+  f.doc.transient.publish('hand', { overrides: { [f.node.id]: { name: 'Held' } } })
+  // Not inside the event: what else it changes is still to come.
+  expect(f.builds()).toBe(before)
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  expect(f.builds()).toBe(before + 1)
+  expect(f.adapter.pendingCount).toBe(0)
+})
+
+test('a drag builds in place until a step of it is heavy, and a commit never does', async () => {
+  const f = fixture()
+  await f.adapter.flush()
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    return f.hands.at(-1)
+  }
+  const drag = (name: string) =>
+    f.doc.transient.publish('hand', { overrides: { [f.node.id]: { name } } })
+  drag('one')
+  expect(await settle()).toBe(true)
+  // Dearer than a frame, or never built before.
+  for (const ms of [HAND_BUILD_MS + 1, undefined]) {
+    f.costs(ms)
+    drag(`costs ${ms}`)
+    expect(await settle()).toBe(false)
+  }
+  f.costs(1)
+  f.slow(HAND_BUILD_MS + 2)
+  drag('two')
+  expect(await settle()).toBe(true)
+  f.slow(0)
+  drag('three')
+  expect(await settle()).toBe(false)
+  f.doc.transient.clear('hand')
+  await settle()
+  await f.adapter.flush()
+  f.doc.transact(meta, (tx) => tx.updateNode(f.node.id, { name: 'four' }))
+  await f.adapter.flush()
+  expect(f.hands.at(-1)).toBe(false)
+  drag('five')
+  expect(await settle()).toBe(true)
 })

@@ -1,5 +1,6 @@
 import {
   type AnyNodeId,
+  groupParticipants,
   hasNativeTrait,
   runSceneHistoryDraftWrite,
   useScene,
@@ -28,7 +29,7 @@ import useEditor, { isBrushMode } from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
 import useInteractionScope from '../../store/use-interaction-scope'
 import { beginGroupSession } from './group-session'
-import { carryPlane, groupParticipants, levelFrame, type Vec2 } from './group-transform-shared'
+import { carryPlane, levelFrame, type Vec2 } from './group-transform-shared'
 import { getEditorThreeContext } from './three-context-bridge'
 
 // Whole-selection actions behind the group action menu (Move / Duplicate / Delete), shared by
@@ -231,7 +232,7 @@ export async function pasteSelectionAndPickUp(targetLevelId?: AnyNodeId): Promis
         root.metadata && typeof root.metadata === 'object' && !Array.isArray(root.metadata)
           ? (root.metadata as Record<string, unknown>)
           : {}
-      const draft = { ...root, metadata: { ...metadata, isNew: true } }
+      const draft = { ...root, metadata: { ...metadata, isNew: true, keepsHeight: true } }
       runSceneHistoryDraftWrite(() =>
         useScene.getState().updateNode(rootId, { metadata: draft.metadata }),
       )

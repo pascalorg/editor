@@ -31,7 +31,9 @@ export const plantingEditContribution: NodeEditContribution<typeof PlantingNode>
         },
         { activeLevelId: null },
       )
-      return { node: { ...node, ...result.changes!.create![0]!.node, id: node.id } as PlantingNode }
+      // The outline it was drawn by is the tool's, not the bed's.
+      const { polygon: _drawn, ...bed } = node as PlantingNode & { polygon?: unknown }
+      return { node: { ...bed, ...result.changes!.create![0]!.node, id: node.id } as PlantingNode }
     },
   },
   handles: (node) => polygonPointHandles(node, 'outline', node.outline ?? [], 0),

@@ -1,4 +1,4 @@
-import { type AnyNode, type AnyNodeId, useScene } from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, queryNodes, useScene } from '@pascal-app/core'
 import { belongsToSite } from './site-context'
 
 type NodeType = AnyNode['type']
@@ -38,10 +38,8 @@ export function siteGroundParts(
   const types = toTypeSet(dependencyTypes)
   const site = nodes[siteId]
   const parts: unknown[] = site?.type === 'site' ? [site.terrain, site.polygon] : [undefined]
-  for (const node of Object.values(nodes)) {
-    if (node.id !== siteId && types.has(node.type) && belongsToSite(node, siteId, nodes))
-      parts.push(node)
-  }
+  for (const node of queryNodes(nodes, { type: [...types] }))
+    if (node.id !== siteId && belongsToSite(node, siteId, nodes)) parts.push(node)
   return parts
 }
 
@@ -56,8 +54,8 @@ export function siteFloorplanDependencies(
   const types = toTypeSet(dependencyTypes)
   return [
     siteId as AnyNodeId,
-    ...Object.values(nodes)
-      .filter((part) => types.has(part.type) && belongsToSite(part, siteId, nodes))
+    ...queryNodes(nodes, { type: [...types] })
+      .filter((part) => belongsToSite(part, siteId, nodes))
       .map((part) => part.id),
   ]
 }
@@ -76,8 +74,8 @@ export function siteKindsOnChangedGround(
   const bySite = new Map<string, AnyNodeId[]>()
   const parts = new Map<string, unknown[]>()
   const dirty = new Set<AnyNodeId>()
-  for (const node of Object.values(nodes)) {
-    if (node.type !== kind || !node.parentId) continue
+  for (const node of queryNodes(nodes, { type: kind })) {
+    if (!node.parentId) continue
     // Rigid moves retain geometry that sampled ground at the previous anchor.
     if ('position' in node) {
       const anchor = [node.parentId, ...node.position]

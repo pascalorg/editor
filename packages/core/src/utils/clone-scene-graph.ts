@@ -3,6 +3,7 @@ import type { SceneQuarantine, SceneVersionFields } from '../ingress/normalize-s
 import { remapWallRow } from '../ingress/wall-incidences'
 import { floorFootprintCreatorId, mintFloorFootprintKey } from '../lib/floor-footprint-key'
 import { keyedFloorPlateId } from '../lib/floor-plate-id'
+import { capabilityOf } from '../registry/registry'
 import { levelById, roomById } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { generateId } from '../schema/base'
@@ -22,6 +23,7 @@ import { isElementNode, isElementType, isGeneralElement } from '../schema/elemen
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import { remapPortLinks } from '../services/port-links'
 import { copyLinks, presentReferences, rewriteLinks } from './declared-references'
+import { readReferenceIds } from './scene-reference-fields'
 
 export type SceneGraph = SceneVersionFields & {
   nodes: Record<AnyNodeId, AnyNode>
@@ -49,6 +51,8 @@ export function freshCopyId(node: AnyNode): AnyNodeId {
     : generateId(extractIdPrefix(node.id))
 }
 
+type Ids = { get(id: string): string | undefined }
+
 function detachOpening(node: AnyNode, ids: ReadonlyMap<string, string>) {
   if (node.type === 'floor-opening' && node.ownerId && !ids.has(node.ownerId)) {
     node.source = 'manual'
@@ -62,11 +66,7 @@ function detachOpening(node: AnyNode, ids: ReadonlyMap<string, string>) {
  * boundaries and plates, plugin and metadata links, id-keyed maps), so a whole
  * graph clone swaps any string or key that is exactly a cloned node id.
  */
-function remapNodeIdStrings(
-  value: unknown,
-  ids: Map<string, string>,
-  protectedPaths?: string[][],
-): unknown {
+function remapNodeIdStrings(value: unknown, ids: Ids, protectedPaths?: string[][]): unknown {
   // A plugin can describe just one link. Leave that exact path to its policy
   // and continue rewriting undeclared siblings, including in the same record.
   if (protectedPaths?.some((path) => !path.length)) return structuredClone(value)
@@ -128,6 +128,9 @@ const copiedOwners = METADATA_REFERENCES.filter(
   (ref) => ref.namespace === 'node' && ref.role === 'internal' && /^metadata\.\w+$/.test(ref.path),
 )
 
+/** An element or a type names every link it has; any other text in it is the person's own. */
+const namesAllLinks = (node: AnyNode) => isGeneralElement(node) || isElementType(node)
+
 /** The identity and relationship rewrite shared by level and selection copies. */
 export function copyNodeWithRelations(
   node: AnyNode,
@@ -170,34 +173,17 @@ export function copyNodeWithRelations(
   return remapPortLinks(cloned, idMap, !keepPeers)
 }
 
-export function remapNodeReferences(
-  node: AnyNode,
-  ids: Map<string, string>,
-  stripExternalLinks = true,
-  wholeScene = false,
-): AnyNode {
-  node = remapPortLinks(node, ids, stripExternalLinks)
-  const refs = presentReferences(node)
-  if (isGeneralElement(node) || isElementType(node)) {
-    const copy = structuredClone(node)
-    copy.id = (ids.get(node.id) ?? node.id) as typeof copy.id
-    if (isElementNode(copy)) {
-      copy.parentId = copy.parentId ? (ids.get(copy.parentId) ?? copy.parentId) : null
-      if ('children' in copy && Array.isArray(copy.children))
-        (copy as Record<string, unknown>).children = copy.children.map(
-          (id: string) => ids.get(id) ?? id,
-        )
-    }
-    copyLinks(copy, ids, 'clone-scene-graph', wholeScene)
-    return copy
-  }
-  // History, catalog keys and user-entered text can look like node IDs. Links keep the path
-  // their declaration names; BIM metadata holds no other link.
+/**
+ * What no declaration names: a link of a plugin's kind, or one a plugin left in the metadata of
+ * another. History, catalog keys and user-entered text can look like node IDs. Links keep the path
+ * their declaration names; BIM metadata holds no other link.
+ */
+function remapUndeclaredLinks(node: AnyNode, ids: Ids): AnyNode {
   const { provenance, distribution, metadata, ...links } = node as AnyNode & {
     provenance?: unknown
     distribution?: unknown
   }
-  const paths = refs
+  const paths = presentReferences(node)
     .filter((ref) => ref.path !== 'parentId' && ref.path !== 'children[]')
     .map((ref) => ref.path.replaceAll('[]', '.[]').split('.'))
   paths.push(['type'], ['name'])
@@ -213,6 +199,50 @@ export function remapNodeReferences(
     if (presetId !== undefined) result.presetId = presetId
     remapped.metadata = result
   }
+  return remapped as AnyNode
+}
+
+/** The nodes a plugin's node is deleted with, so that it is copied only with them. */
+export function neededNodes(node: AnyNode): string[] {
+  return (capabilityOf(node, 'refs') ?? []).flatMap(({ onDelete, path }) =>
+    onDelete === 'cascade' && path !== 'parentId' ? readReferenceIds(node, path) : [],
+  )
+}
+
+/** Whether it names another node where nothing says so: a copy of it could not follow that. */
+export function hasUndeclaredLink(node: AnyNode, isNode: (id: string) => boolean): boolean {
+  let found = false
+  const fields = { ...node, parentId: null, children: [] } as unknown as AnyNode
+  remapUndeclaredLinks(fields, {
+    get(id) {
+      found ||= id !== node.id && isNode(id)
+      return undefined
+    },
+  })
+  return found
+}
+
+export function remapNodeReferences(
+  node: AnyNode,
+  ids: Map<string, string>,
+  stripExternalLinks = true,
+  wholeScene = false,
+): AnyNode {
+  node = remapPortLinks(node, ids, stripExternalLinks)
+  if (namesAllLinks(node)) {
+    const copy = structuredClone(node)
+    copy.id = (ids.get(node.id) ?? node.id) as typeof copy.id
+    if (isElementNode(copy)) {
+      copy.parentId = copy.parentId ? (ids.get(copy.parentId) ?? copy.parentId) : null
+      if ('children' in copy && Array.isArray(copy.children))
+        (copy as Record<string, unknown>).children = copy.children.map(
+          (id: string) => ids.get(id) ?? id,
+        )
+    }
+    copyLinks(copy, ids, 'clone-scene-graph', wholeScene)
+    return copy
+  }
+  const remapped = remapUndeclaredLinks(node, ids) as Record<string, unknown>
   copyLinks(remapped as AnyNode, ids, 'clone-scene-graph', wholeScene)
   for (const key of SORTED_ID_LISTS) {
     const before = (node as Record<string, unknown>)[key]

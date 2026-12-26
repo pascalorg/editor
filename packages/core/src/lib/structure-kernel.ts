@@ -1,6 +1,6 @@
 import { finishSteps } from '../ingress/steps'
 import { levelBoundaries } from '../intent/graph'
-import { roomBoundaryMode } from '../registry/room-boundaries'
+import { isRoomBoundary, roomBoundaryMode } from '../registry/room-boundaries'
 import { queryNodes } from '../runtime/node-queries'
 import { hasImmutableNodeBase } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId, WallNode } from '../schema'
@@ -57,9 +57,9 @@ import {
 import { polygonInteriorPoint } from './polygon-label'
 import { reconcilePorchFraming } from './porch-framing-sync'
 import { railingFencedRoomIds, railingWallIds } from './railing-rooms'
-import type { ExtractedRoom } from './room-graph'
+import { type ExtractedRoom, roomEdges } from './room-graph'
 import { roomNameAllocator } from './room-name'
-import type { BoundaryNode, BoundarySpan } from './room-topology-index'
+import type { BoundarySpan } from './room-topology-index'
 import { mezzanineCeiling } from './room-volume'
 import {
   adoptableFace,
@@ -575,9 +575,7 @@ function untouchedRooms({
   const immutableNodes = hasImmutableNodeBase(nodes)
   for (const face of extracted) {
     if (face.spans.some((span) => span.mode !== 'body')) continue
-    const boundaryWallIds = [
-      ...new Set(face.spans.map((span) => span.boundaryId as ZoneNode['boundaryWallIds'][number])),
-    ].sort()
+    const { boundaryWallIds } = roomEdges(face.spans)
     if (boundaryWallIds.some((id) => previousNodes[id] !== nodes[id])) continue
     const facePolygon: Polygon = { outer: face.referencePolygon, holes: face.holes }
     const candidates = zonesByOuterKey.get(ringKey(face.referencePolygon))
@@ -630,7 +628,7 @@ function keepsCeiling({
   wallFootprints,
 }: {
   zone: ZoneNode
-  face: { polygon: Polygon; box: BBox; boundaryWallIds: readonly WallNode['id'][] }
+  face: { polygon: Polygon; box: BBox; boundaryWallIds: readonly string[] }
   nodes: SceneNodes
   previousNodes: SceneNodes
   aboveStorey: (ceiling: CeilingNode, polygon: Ring) => boolean
@@ -682,10 +680,9 @@ function newCeiling(
 function openPlace(rooms: readonly ZoneNode[], nodes: SceneNodes): Polygon[] {
   return union(
     rooms.flatMap((room) => {
-      const thickness = room.boundaryWallIds.map((id) => {
-        const wall = nodes[id]
-        return isNativeWall(wall) ? (wall.thickness ?? 0) : 0
-      })
+      const thickness = room.boundaryWallIds.map(
+        (id) => (nodes[id] as { thickness?: number } | undefined)?.thickness ?? 0,
+      )
       const half = Math.max(0.3, ...thickness) / 2
       return [
         footprint(room),
@@ -780,7 +777,7 @@ function* planLevelStructure({
       : []
   const children = levelBoundaries(nodes, levelId).sort((a, b) => compareIds(a.id, b.id))
   const walls = children.filter(isNativeWall)
-  const boundaries = children.filter((node): node is BoundaryNode => !!roomBoundaryMode(node))
+  const boundaries = children.filter(isRoomBoundary)
   const onlyWalls = boundaries.length === walls.length
   const allZones = children.filter((node): node is ZoneNode => node?.type === 'zone')
   const stacked = allZones.filter(
@@ -809,18 +806,7 @@ function* planLevelStructure({
         box: ringBox(polygon.outer),
         area: area([polygon]),
         spans: room.spans,
-        boundaryWallIds: [
-          ...new Set(
-            room.spans
-              .filter((span) => span.mode === 'body')
-              .map((span) => span.boundaryId as ZoneNode['boundaryWallIds'][number]),
-          ),
-        ].sort(),
-        boundarySeparatorIds: [
-          ...new Set(
-            room.spans.filter((span) => span.mode === 'line').map((span) => span.boundaryId),
-          ),
-        ].sort(),
+        ...roomEdges(room.spans),
       }
     })
   // A hand-drawn zone is judged against the clear floor before anyone knows which walls stand

@@ -9,6 +9,7 @@ import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js'
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { downloadProjectFile } from '../../lib/download-project-file'
 import {
+  exportDeadline,
   exportSceneToGlb,
   prepareSceneForExport,
   waitForExportGeometry,
@@ -79,14 +80,16 @@ export function ExportManager() {
       // commit before cloning the scene graph (same dance as BakeExporter —
       // without it every plant exports as its raycast collider, a white box).
       useViewer.getState().setExporting(true)
+      const { signal, clear } = exportDeadline(format.toUpperCase())
       try {
-        await waitForExportGeometry(getSavedSceneDocument().nodes, options)
+        await waitForExportGeometry(getSavedSceneDocument().nodes, { ...options, signal })
         const { nodes, collections } = getSavedSceneDocument()
 
         if (format === 'glb') {
           const warnings: string[] = []
           const buffer = await exportSceneToGlb(sceneGroup, nodes, {
             ...options,
+            signal,
             includeNodeMetadata,
             onWarning: (warning) => warnings.push(warning),
           })
@@ -98,6 +101,7 @@ export function ExportManager() {
           const warnings: string[] = []
           const data = await exportSceneToUsdz(sceneGroup, nodes, {
             ...options,
+            signal,
             onWarning: (warning) => warnings.push(warning),
           })
           const blob = new Blob([data], { type: 'model/vnd.usdz+zip' })
@@ -249,6 +253,7 @@ export function ExportManager() {
           prepared.dispose()
         }
       } finally {
+        clear()
         useViewer.getState().setExporting(false)
       }
     }

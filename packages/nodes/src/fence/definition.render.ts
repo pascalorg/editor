@@ -125,8 +125,6 @@ export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { k
     movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     surfaces: { sides: { faces: 'all' }, hosting: false },
-    // Its gates and passages come with a copy.
-    duplicable: { subtree: 'with-children' },
     deletable: true,
     // Placed by drawing the span with the two-click tool; a saved preset
     // seeds its build parameters via `toolDefaults.fence` (see `tool.tsx`

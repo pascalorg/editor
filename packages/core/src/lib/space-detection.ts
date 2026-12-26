@@ -13,12 +13,7 @@ import {
   ZoneNode,
   type ZoneNode as ZoneNodeType,
 } from '../schema'
-import {
-  isNativeDoor,
-  isNativeSlab,
-  isNativeStair,
-  isNativeWindow,
-} from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeSlab, isNativeStair } from '../schema/element-base-kinds'
 import {
   findLevelAboveId,
   getLevelBelow,
@@ -105,7 +100,7 @@ function wallGeometrySignature(wall: WallNode, nodes: Record<string, any>, level
     JSON.stringify(
       (wall.children ?? [])
         .map((id) => nodes[id])
-        .filter((node) => isNativeDoor(node) || isNativeWindow(node))
+        .filter((node) => hasNativeTrait(node, 'wallCut'))
         .map((node) => [node.id, node.position, node.width, node.height, node.verticalAnchor]),
     ),
     // Plane-bound (no stored height) is a distinct state, not a default
@@ -382,8 +377,8 @@ function changedWallIdsByLevel(
       ),
     )
   ) {
-    for (const id of beforeVertical.members.keys()) wallIds.add(id)
-    for (const id of afterVertical.members.keys()) wallIds.add(id)
+    for (const id of beforeVertical.reach.keys()) wallIds.add(id)
+    for (const id of afterVertical.reach.keys()) wallIds.add(id)
   }
   const markChanged = (levelId: string | null | undefined, wallId: string) => {
     if (!levelId) return
@@ -396,12 +391,12 @@ function changedWallIdsByLevel(
     const previous = roomBoundaryMode(before[wallId]) === 'body' ? before[wallId] : null
     const next = roomBoundaryMode(current[wallId]) === 'body' ? current[wallId] : null
     const beforeLevels = new Set(
-      [previous?.parentId, ...(beforeVertical.members.get(wallId)?.bounding ?? [])].filter(
+      [previous?.parentId, ...(beforeVertical.reach.get(wallId)?.bounding ?? [])].filter(
         (id): id is string => !!id,
       ),
     )
     const afterLevels = new Set(
-      [next?.parentId, ...(afterVertical.members.get(wallId)?.bounding ?? [])].filter(
+      [next?.parentId, ...(afterVertical.reach.get(wallId)?.bounding ?? [])].filter(
         (id): id is string => !!id,
       ),
     )
@@ -544,11 +539,11 @@ function fallbackLevelIdsForCandidates(
           for (const opening of queryNodes<FloorOpeningNode>(nodes, { type: 'floor-opening' }))
             if (opening.ownerId === node.id)
               for (const target of floorOpeningTargets(nodes, opening)) levelIds.add(target.levelId)
-      } else if (isNativeDoor(node) || isNativeWindow(node)) {
+      } else if (hasNativeTrait(node, 'wallCut')) {
         const wall = node.parentId ? nodes[node.parentId] : undefined
         if (wall?.parentId) levelIds.add(wall.parentId)
         if (wall) {
-          for (const levelId of verticalLevelIndexes(nodes).members.get(wall.id)?.bounding ?? []) {
+          for (const levelId of verticalLevelIndexes(nodes).reach.get(wall.id)?.bounding ?? []) {
             levelIds.add(levelId)
           }
         }

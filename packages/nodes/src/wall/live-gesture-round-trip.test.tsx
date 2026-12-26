@@ -1,4 +1,14 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, jest, spyOn, test } from 'bun:test'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  spyOn,
+  test,
+} from 'bun:test'
 import {
   type AnyNodeId,
   clearSceneHistory,
@@ -192,4 +202,24 @@ describe('wall live gestures: Escape restores exactly, release is one undo step'
   for (const name of ['wall body move (3D)', 'wall body move (floor plan)'])
     test(`${name}: the preview is the commit, and only what it reshapes`, () =>
       expectPreviewMatchesCommit(gestures[name]!()))
+  for (const view of ['3d', '2d'] as const)
+    test(`a wall in hand moved by someone else stays where they put it (${view})`, async () => {
+      const wall = eastWall()
+      const gesture = bodyMove(view)()
+      await gesture.start()
+      expect(gesture.previewed()).toBe(true)
+      const theirs = { start: [6, 1], end: [6, 3] }
+      await act(async () => {
+        useScene.document.transact({ origin: 'remote', history: 'ignore' }, (tx) =>
+          tx.updateNodes(
+            Object.values(nodes())
+              .filter((node) => node.type === 'wall')
+              .map(({ id }) => ({ id, data: { links: [], ...(id === wall.id && theirs) } })),
+          ),
+        )
+      })
+      await gesture.commit()
+      expect(nodes()[wall.id]).toMatchObject(theirs)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+    })
 })

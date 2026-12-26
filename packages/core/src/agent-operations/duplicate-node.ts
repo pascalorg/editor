@@ -4,7 +4,6 @@ import { capabilityOf, isNodeDuplicable } from '../registry/registry'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import { levelById } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
-import { isGeneralElement } from '../schema/element-classes'
 import { isDerivedNode } from '../store/derived-node-guard'
 import { freshCopyId } from '../utils/clone-scene-graph'
 import { achievedChanges } from './achieved'
@@ -124,18 +123,8 @@ export const duplicateNode: AgentOperation<DuplicateNodeInput> = (nodes, input) 
     const placements: { node: AnyNode; position: [number, number, number] }[] = []
     for (const copy of copies) {
       const clone = withClones[copy.copyId] as AnyNode
-      if (isGeneralElement(clone)) {
-        placements.push({
-          node: clone,
-          position: [
-            clone.position[0] + offset[0]!,
-            clone.position[1],
-            clone.position[2] + offset[1]!,
-          ],
-        })
-        continue
-      }
       const plan = planNodeMove(withClones, clone, { by: offset }, { checkOverlap: false })
+      for (const { id, data } of plan.carried?.slice(1) ?? []) Object.assign(withClones[id]!, data)
       if ('position' in plan.data && plan.data.position) {
         const { position, ...data } = plan.data
         Object.assign(clone, data)

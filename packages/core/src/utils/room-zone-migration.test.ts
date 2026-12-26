@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { area, containsPoint, distanceToBoundary, type Ring } from '../lib/polygon-boolean'
-import { detectRoomFaces } from '../lib/room-graph'
+import { extractRooms } from '../lib/room-graph'
 import { createRoomTopologyIndex } from '../lib/space-detection'
 import { reconcileLevelStructure } from '../lib/structure-kernel'
 import {
@@ -286,7 +286,7 @@ describe('M3 room zones', () => {
     const source = scene()
     delete source.wall_outer_0
     expect(migrateRoomZones(source).createdZoneIds).toEqual([])
-    expect(detectRoomFaces([])).toEqual([])
+    expect(extractRooms([])).toEqual([])
   })
 })
 

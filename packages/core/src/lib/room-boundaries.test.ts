@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { nodeRegistry, registerNode, roomBoundaryMode } from '../registry'
 import { indexedNodeRecord } from '../runtime/node-queries'
-import { BaseNode, LevelNode, SeparatorNode, WallNode } from '../schema'
+import { BaseNode, LevelNode, SeparatorNode, WallNode, ZoneNode } from '../schema'
 import { reconcileStructureWithStableIds } from '../utils/structure-id'
 import { extractRooms } from './room-graph'
 import { createRoomTopologyIndex, detectSpacesForLevel } from './space-detection'
@@ -88,9 +88,9 @@ describe('roomBoundaryMode and capabilities.boundsRooms', () => {
         [customDivider.id]: { ...customDivider, type: 'partition', thickness: 0.2 },
       }
       const builtSolid = reconcileStructureWithStableIds({ nodes: solid }).nodes
-      expect(Object.values(builtSolid).find((n) => n.type === 'zone')?.boundaryWallIds).toContain(
-        customDivider.id,
-      )
+      const enclosed = Object.values(builtSolid).find((n) => n.type === 'zone')
+      expect(enclosed?.boundaryWallIds).toContain(customDivider.id)
+      expect(ZoneNode.parse(enclosed)).toEqual(enclosed!)
       expect(
         index.rebuildLevel(level.id, {
           ...nodes,

@@ -1,6 +1,7 @@
 import { area, containsPoint, difference, union } from '../../lib/polygon-boolean'
 import { segmentsIntersect } from '../../lib/polygon-relations'
 import { extractRooms } from '../../lib/room-graph'
+import { isRoomBoundary } from '../../registry/room-boundaries'
 import { SeparatorNode, type WallNode } from '../../schema'
 import { isNativeWall } from '../../schema/element-base-kinds'
 import { getWallCurveFrameAt } from '../../systems/wall/wall-curve'
@@ -42,13 +43,12 @@ export function snapZoneBoundary(
   const named = boundaryId ? face.spans.filter((span) => span.boundaryId === boundaryId) : []
   const candidates = (named.length ? named : face.spans).flatMap((span) => {
     const node = nodes[span.boundaryId]
-    if (!isNativeWall(node) && node?.type !== 'separator') return []
+    if (!isRoomBoundary(node)) return []
     const pointAt = (t: number): Point => {
-      if (node.type === 'separator') return at(node.start, node.end, t)
       const { point: p } = getWallCurveFrameAt(node, t)
       return [p.x, p.y]
     }
-    const samples = isNativeWall(node) && node.curveOffset ? 64 : 1
+    const samples = node.curveOffset ? 64 : 1
     return Array.from({ length: samples }, (_, i) => {
       const a = pointAt(span.t0 + ((span.t1 - span.t0) * i) / samples)
       const b = pointAt(span.t0 + ((span.t1 - span.t0) * (i + 1)) / samples)

@@ -342,7 +342,9 @@ export function cloneNodesInto(
           if (isElementNode(root)) return root.containedIn
           // A root that is no element (a dormer) stands on one: its container is the host's.
           const host = opts.parentId ? getDestination?.(opts.parentId) : undefined
-          return host && getDestination ? hostContainer(host, getDestination) : opts.parentId
+          return host && getDestination && !isSpatialContainer(host)
+            ? hostContainer(host, getDestination)
+            : opts.parentId
         }
         current = current.parentId ? byId.get(current.parentId) : undefined
       }

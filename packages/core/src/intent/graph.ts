@@ -1,6 +1,6 @@
 import { verticalSurfaceKinds } from '../registry/surface-host'
 import { diffRegisteredNodeRecords, queryNodes } from '../runtime/node-queries'
-import { nodeRecordVersion, recordBase, recordEdits } from '../runtime/record-edits'
+import { mirroredEdits, nodeRecordVersion, recordBase, recordEdits } from '../runtime/record-edits'
 import { ELEMENT_BASE_KINDS } from '../schema/element-base-kinds'
 import { FREE_ELEMENT_CLASSES } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
@@ -110,11 +110,14 @@ type VerticalCache = {
   sources?: AnyNode[]
 }
 const verticalCaches = new WeakMap<object, VerticalCache>()
-const recentVerticalCaches: VerticalCache[] = []
+/** The scenes last read, newest first: a closed one goes with whoever held it. */
+const recentScenes: WeakRef<object>[] = []
 /** Immutable boundaries update from the document's changed-id index; mutable drafts use revisions. */
 export function verticalLevelIndexes(
   nodes: Readonly<Record<string, AnyNode>>,
 ): VerticalLevelIndexes {
+  const edited = mirroredEdits(nodes)
+  if (edited) return verticalLevelIndexes(edited)
   const version = nodeRecordVersion(nodes)
   const cached = verticalCaches.get(nodes)
   if (cached && version !== undefined && cached.version === version) return cached.indexes
@@ -125,7 +128,9 @@ export function verticalLevelIndexes(
     for (const id of recordEdits(nodes)!.keys()) indexes.node(base[id], nodes[id])
   }
   if (!indexes && !cached && version !== undefined) {
-    for (const previous of recentVerticalCaches) {
+    for (const scene of recentScenes) {
+      const previous = verticalCaches.get(scene.deref()!)
+      if (!previous) continue
       const changed =
         recordEdits(nodes, previous.nodes)?.keys() ??
         diffRegisteredNodeRecords(previous.nodes, nodes)
@@ -171,8 +176,8 @@ export function verticalLevelIndexes(
   const next = { nodes, indexes, version, sources }
   verticalCaches.set(nodes, next)
   if (version !== undefined) {
-    recentVerticalCaches.unshift(next)
-    if (recentVerticalCaches.length > 8) recentVerticalCaches.pop()
+    recentScenes.unshift(new WeakRef(nodes))
+    if (recentScenes.length > 8) recentScenes.pop()
   }
   return indexes
 }

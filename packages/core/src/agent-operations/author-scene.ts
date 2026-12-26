@@ -41,12 +41,14 @@ import {
   union,
 } from '../lib/polygon-boolean'
 import { roundFloorElevation } from '../lib/room-floor-feasibility'
+import { roomEdges } from '../lib/room-graph'
 import type { BoundaryNode } from '../lib/room-topology-index'
 import { detectSpacesForLevel } from '../lib/space-detection'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { type WallFaceScriptExtent, wallFaceScriptInputs } from '../lib/wall-face-script'
 import { nodeSlotDeclarations } from '../node-slots'
 import { nearestLibraryColorRef } from '../procedural-items/library-colors'
+import { isRoomBoundary } from '../registry/room-boundaries'
 import {
   type AnyNode,
   type CeilingNode,
@@ -650,9 +652,8 @@ function resolveFaceScripts(
       const zoneWalls = [...zone.boundaryWallIds].sort().join()
       const derived = floorRoomFaces(boundaries).find(
         (r) =>
-          [...new Set(r.spans.filter((s) => s.mode === 'body').map((s) => s.boundaryId))]
-            .sort()
-            .join() === zoneWalls && pointInPolygon(room.seed as Vec2, r.referencePolygon),
+          roomEdges(r.spans).boundaryWallIds.join() === zoneWalls &&
+          pointInPolygon(room.seed as Vec2, r.referencePolygon),
       )
       // The room's stretch of each face, as fractions of the wall's chord.
       const faces = new Map<string, { t0: number; t1: number }>()
@@ -1524,8 +1525,7 @@ export function authorScene(
   // ---------- which face of each wall looks into a room: read from the plan, as the editor does ----------
   for (const levelNode of levelNodes) {
     const boundaries = Object.values(draft).filter(
-      (n): n is BoundaryNode =>
-        n.parentId === levelNode.id && (isNativeWall(n) || n.type === 'separator'),
+      (n): n is BoundaryNode => n.parentId === levelNode.id && isRoomBoundary(n),
     )
     for (const { wallId, ...sides } of detectSpacesForLevel(levelNode.id, boundaries).wallUpdates)
       draft[wallId] = { ...draft[wallId], ...sides } as AnyNode

@@ -1072,7 +1072,7 @@ function captureDerivedOutputs(
     spans: ReturnType<typeof floorRoomFaces>[number]['spans']
   }> = []
   const openEnds: Array<{ levelId: string; ends: ReturnType<typeof findOpenWallEnds> }> = []
-  const openEndsPlain: Array<{ levelId: string; ends: ReturnType<typeof analyseOpenWallEnds> }> = []
+  const openEndsPlain: Array<{ levelId: string; ends: ReturnType<typeof findOpenWallEnds> }> = []
   const daylightWalls: Array<{
     levelId: string
     id: string
@@ -1307,7 +1307,7 @@ function captureDerivedOutputs(
     })
     openEndsPlain.push({
       levelId: level.id,
-      ends: analyseOpenWallEnds(level.id, [...levelWalls, ...levelOpenings]),
+      ends: analyseOpenWallEnds(level.id, [...levelWalls, ...levelOpenings]).ends,
     })
 
     for (const w of roomWallInputs(nodes, level.id).sort((a, b) => a.id.localeCompare(b.id))) {

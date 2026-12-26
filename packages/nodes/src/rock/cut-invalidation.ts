@@ -9,6 +9,7 @@ import {
   isNativeSlab,
   isNativeWall,
   type LevelNode,
+  queryNodes,
   type RockNode,
   useLiveNodeOverrides,
   useLiveTerrain,
@@ -19,9 +20,7 @@ import {
 type Nodes = Record<string, AnyNode>
 
 function buildingsOn(siteId: string, nodes: Nodes): BuildingNode[] {
-  return Object.values(nodes).filter(
-    (node): node is BuildingNode => node.type === 'building' && node.parentId === siteId,
-  )
+  return queryNodes<BuildingNode>(nodes, { type: 'building', parentId: siteId })
 }
 
 /**
@@ -89,9 +88,8 @@ function signatureOf(siteId: string, rocks: RockNode[], nodes: Nodes): string {
 
 function rocksBySite(nodes: Nodes): Map<string, RockNode[]> {
   const bySite = new Map<string, RockNode[]>()
-  for (const node of Object.values(nodes))
-    if (node.type === 'rock' && node.parentId)
-      bySite.set(node.parentId, [...(bySite.get(node.parentId) ?? []), node])
+  for (const node of queryNodes<RockNode>(nodes, { type: 'rock' }))
+    if (node.parentId) bySite.set(node.parentId, [...(bySite.get(node.parentId) ?? []), node])
   return bySite
 }
 

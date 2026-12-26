@@ -30,8 +30,9 @@ import { isPortNode } from '../services/ports'
 import type { SceneNodePatch } from '../store/use-scene'
 import { validateCirculation } from '../systems/circulation'
 import { structuralKinds } from '../systems/structural-relations'
+import { areSemanticValuesEqual } from '../utils/semantic-equal'
 import { readElementType } from './element-host'
-import { nodeRegistry } from './registry'
+import { isKindKnown, nodeRegistry } from './registry'
 import { validateRoofRelations } from './roofs'
 
 const builtInRelationValidators = new Map<
@@ -107,6 +108,7 @@ export function validateElementRelations(
     node.parentId
   )
     return
+  const unchanged = !!previous && sameAttachment(previous, node)
   const schema = (
     profile ?? (Object.keys(kinds).length ? constructionProfile(kinds) : undefined)
   )?.schemas.get(node.type)
@@ -122,7 +124,7 @@ export function validateElementRelations(
       previous.shapeSource.recipeId === node.shapeSource.recipeId &&
       validNativeEdit(schema, previous, node, patch))
   ) {
-    validateParsedElementRelations(node, get, profile)
+    validateParsedElementRelations(node, get, profile, false, unchanged)
     return
   }
   const parsed = schema
@@ -132,8 +134,16 @@ export function validateElementRelations(
     if (!parseStoredNode(node, get, { profile }))
       throw new Error(`Invalid ${node.type} ${node.id}: ${parsed.error.message}`)
   }
-  validateParsedElementRelations(node, get, profile)
+  validateParsedElementRelations(node, get, profile, false, unchanged)
 }
+
+const sameAttachment = (before: AnyNode, after: AnyNode) =>
+  (['hostedBy', 'surfaceBinding', 'position'] as const).every((key) =>
+    areSemanticValuesEqual(
+      (before as Record<string, unknown>)[key],
+      (after as Record<string, unknown>)[key],
+    ),
+  )
 
 function validNativeEdit(
   schema: Parameters<typeof constructionBranch>[0],
@@ -179,6 +189,7 @@ export function validateParsedElementRelations(
   get: (id: AnyNodeId) => AnyNode | undefined,
   profile?: ConstructionProfile,
   stored = false,
+  unchanged = stored,
 ): void {
   const kinds = profile?.kinds ?? ELEMENT_BASE_KINDS
   if (!isElementIn(node, kinds) && !isElementType(node)) return
@@ -280,7 +291,9 @@ export function validateParsedElementRelations(
     (ancestor && ancestor.id !== node.containedIn)
   )
     throw new Error(`Element byLevel contradicts containedIn: ${node.id}`)
-  if (node.hostedBy) {
+  // What an unknown host already holds stays (`isKindKnown`); nothing new goes on it.
+  const host = node.hostedBy && get(node.hostedBy.hostId as AnyNodeId)
+  if (node.hostedBy && !(unchanged && host && !isKindKnown(host))) {
     const surface = resolveElementHost(get, node.hostedBy, kinds)
     validateElementSurfaceFrame(surface.frame)
     if (isNativeConstruction(node)) {

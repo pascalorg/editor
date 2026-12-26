@@ -5,11 +5,10 @@ import {
   changedNodeKeys,
   floorConstructionLift,
   getRenderableSlabPolygon,
+  hasNativeTrait,
   isFloorPlate,
-  isNativeDoor,
   isNativeSlab,
   isNativeWall,
-  isNativeWindow,
   prepareSlabPolygonContext,
   queryNodes,
   queryWalls,
@@ -78,7 +77,7 @@ function inputs(node: AnyNode | undefined) {
           node.plateRole === 'base' ? node.slots : undefined,
           node.visible,
         ]
-      : isNativeDoor(node) || isNativeWindow(node)
+      : hasNativeTrait(node, 'wallCut')
         ? [node.type, node.parentId, node.position, node.width, node.height, node.verticalAnchor]
         : node.type === 'zone'
           ? [
@@ -117,7 +116,7 @@ function affectedLevels(before: Nodes, after: Nodes, ids: Iterable<string>) {
       return
     }
     if (!node.parentId) return
-    if (isNativeDoor(node) || isNativeWindow(node)) {
+    if (hasNativeTrait(node, 'wallCut')) {
       const host = nodes[node.parentId]
       if (isNativeWall(host) && host.parentId) local.add(host.parentId)
     } else if (isNativeWall(node) || isNativeSlab(node) || node.type === 'zone') {

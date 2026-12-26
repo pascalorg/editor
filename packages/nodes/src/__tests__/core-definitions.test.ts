@@ -13,6 +13,7 @@ import {
   nodeSlotDeclarations,
   SlabNode,
 } from '@pascal-app/core'
+import { PURE_CAPABILITIES } from '@pascal-app/core/registry'
 import { builtinPlugin } from '../index'
 
 test('hosted and headless operations see the same paint and copy rules', async () => {
@@ -69,10 +70,12 @@ test('every shipped schema declares its links to both hosts', () => {
   expect(missing).toEqual([])
 })
 
-test('loading the renderer keeps the same subtree and eligibility rules for every built-in', () => {
-  for (const def of builtinPlugin.nodes ?? []) {
-    expect(def.capabilities.duplicable ?? true, def.kind).toEqual(
-      coreDefinitions[def.kind]?.duplicable ?? true,
-    )
-  }
+test('a render definition says nothing of its own that a server has to know', () => {
+  const own = (builtinPlugin.nodes ?? []).flatMap(({ kind, capabilities }) =>
+    PURE_CAPABILITIES.filter(
+      (key) =>
+        capabilities[key] !== undefined && capabilities[key] !== coreDefinitions[kind]?.[key],
+    ).map((key) => `${kind}.${key}`),
+  )
+  expect(own).toEqual([])
 })

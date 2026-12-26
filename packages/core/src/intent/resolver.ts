@@ -1,5 +1,6 @@
 import { wallSupportForNodes } from '../lib/opening-floor-datum'
 import { itemFrame } from '../procedural-items/node-frames'
+import { isKindKnown } from '../registry/registry'
 import { surfaceHostOf } from '../registry/surface-host'
 import { indexedNodeRecord } from '../runtime/node-queries'
 import { ELEMENT_ACTIVATIONS, elementBaseKind, isNativeWall } from '../schema/element-base-kinds'
@@ -79,7 +80,7 @@ export function ancestorOfKind(
 export function hasBuildingBase(node: AnyNode, get: IntentGet) {
   return (
     isElementNode(node) &&
-    elementBaseKind(node.type, ELEMENT_ACTIVATIONS)?.bimClass === 'transport-element' &&
+    elementBaseKind(node.type, ELEMENT_ACTIVATIONS)?.traits.includes('verticalTravel') &&
     get(node.containedIn ?? '')?.type === 'building'
   )
 }
@@ -108,6 +109,10 @@ export function validateBindings(reader: IntentReader, node: AnyNode, resolved =
   for (const { binding, feature, path } of bindingEntries(node)) {
     if (wouldCycle(reader.get, node.id, binding.target)) throw new BindingCycleError()
     const target = reader.get(binding.target)
+    if (path === 'surfaceBinding' && target && !isKindKnown(target)) {
+      const before = reader.previous?.(node.id) as (AnyNode & IntentFields) | undefined
+      if (!reader.previous || areSemanticValuesEqual(before?.surfaceBinding, binding)) continue
+    }
     if (
       !target ||
       !(
@@ -746,7 +751,11 @@ export function* resolveIntentSteps(
           : {}),
       }
     }
-    if ('surfaceBinding' in original && original.surfaceBinding) {
+    if (
+      'surfaceBinding' in original &&
+      original.surfaceBinding &&
+      isKindKnown(get(original.surfaceBinding.target)!)
+    ) {
       const pose = resolveNodeSurfacePose(
         original,
         original.surfaceBinding,

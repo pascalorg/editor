@@ -1,8 +1,8 @@
 import type { FloorPlacedFootprint } from '../../registry/types'
 import type { AnyNode, AnyNodeId, StairNode, StairSegmentNode } from '../../schema'
-import { resolveStairConstruction } from './stair-construction'
 import { computeSegmentTransforms, rotateXZ } from './stair-footprint'
 import { resolveStairArcDimensions } from './stair-layout'
+import { resolveStairConstruction } from './stair-structure'
 import { resolveStairWinder } from './stair-winder'
 
 export function getStairFloorPlacedFootprints(

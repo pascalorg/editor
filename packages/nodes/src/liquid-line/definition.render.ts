@@ -38,7 +38,6 @@ export const liquidLineRenderDefinition: NodeRenderDefinition<typeof LiquidLineN
     movable: { axes: ['x', 'z'], gridSnap: true },
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
   },
   geometry: buildLiquidLineGeometry,

@@ -88,11 +88,13 @@ export function shareWorkers() {
   const Real = realOf.get(globalThis.Worker) ?? globalThis.Worker
   if (typeof Real === 'undefined') throw new Error('These tests need workers')
   const scene: Scene = { closing: false, answers: 0, failures: [] }
-  const Shared = class extends WorkerInUse {
-    constructor(url: string | URL, options?: WorkerOptions) {
-      super(url, () => new Real(url, options), scene)
-    }
-  } as unknown as typeof Worker
+  const Shared = new Proxy(Real, {
+    construct: (_, [url, options]: [string | URL, WorkerOptions?]) => {
+      const start = () => new Real(url, options)
+      // The loader's reads a single scene and is ended then, by the loader: nothing to share.
+      return String(url).includes('/load.worker.') ? start() : new WorkerInUse(url, start, scene)
+    },
+  })
   realOf.set(Shared, Real)
   globalThis.Worker = Shared
   return {

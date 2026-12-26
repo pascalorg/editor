@@ -1,5 +1,5 @@
 import type { AnyNode, AnyNodeId, DoorNode, WindowNode } from '@pascal-app/core'
-import { isNativeDoor, isNativeWall, isNativeWindow } from '@pascal-app/core'
+import { hasNativeTrait, isNativeWall } from '@pascal-app/core'
 import { constrainCurtainOpening } from './curtain-opening-limits'
 
 export type OpeningPropertyPreviewDependencies = {
@@ -76,7 +76,7 @@ export function createOpeningPropertyPreview<T extends DoorNode | WindowNode>(
     preview(patch: Partial<T>) {
       const nodes = dependencies.nodes()
       const node = nodes[id]
-      if (!isNativeDoor(node) && !isNativeWindow(node)) return
+      if (!hasNativeTrait(node, 'wallCut')) return
       const live = dependencies.override(id)
       const effective = live ? ({ ...node, ...live } as T) : (node as T)
       patch = constrainCurtainOpening(effective, patch, nodes)
@@ -103,10 +103,9 @@ export function createOpeningPropertyPreview<T extends DoorNode | WindowNode>(
           : undefined
       const nodes = dependencies.nodes()
       const node = nodes[id]
-      const updates =
-        isNativeDoor(node) || isNativeWindow(node)
-          ? constrainCurtainOpening(node as T, { ...current, ...patch } as Partial<T>, nodes)
-          : {}
+      const updates = hasNativeTrait(node, 'wallCut')
+        ? constrainCurtainOpening(node as T, { ...current, ...patch } as Partial<T>, nodes)
+        : {}
       if (Object.keys(updates).length) dependencies.updateNode(id, updates as Partial<AnyNode>)
       clear()
     },

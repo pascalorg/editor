@@ -1202,7 +1202,7 @@ export type {
 export * from './registry'
 export { builtinEditRules, registerBuiltinEditRules } from './registry/builtin-edit-rules'
 export { coreDefinition, coreDefinitions, isManagedColumn } from './registry/core-definitions'
-export { capabilityOf } from './registry/registry'
+export { capabilityOf, declaredClass } from './registry/registry'
 // Exported here rather than from the registry barrel: that barrel is
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
@@ -1501,9 +1501,10 @@ export {
 } from './systems/stair/stair-clearance'
 export {
   resolveArcStairConstruction,
-  resolveStairConstruction,
+  resolveStairArcLayout,
   resolveStraightStairConstruction,
   type StairArcConstructionPiece,
+  type StairArcStep,
   type StairConstructionPiece,
   stairArcSliceCount,
   stairConstructionError,
@@ -1531,11 +1532,7 @@ export {
   stairDeckLevelId,
   stairFootprintAABB,
 } from './systems/stair/stair-footprint'
-export {
-  resolveStairArcDimensions,
-  resolveStairArcLayout,
-  type StairArcStep,
-} from './systems/stair/stair-layout'
+export { resolveStairArcDimensions } from './systems/stair/stair-layout'
 export {
   changedStairOpeningOwners,
   syncAutoStairOpenings,
@@ -1577,6 +1574,7 @@ export {
   inferStairStructure,
   type ResolvedStairConstruction,
   type ResolvedStairStructure,
+  resolveStairConstruction,
   resolveStairStringerLayout,
   resolveStairStructure,
   STAIR_CODE,
@@ -1822,6 +1820,7 @@ export {
 } from './systems/wall/wall-top'
 export {
   findOpenWallEnds,
+  openWallEnds,
   planJoinOpenWallEnd,
   planSeparatorInsertion,
   planWallEndRejoins,
@@ -1849,6 +1848,8 @@ export {
   cloneSceneGraph,
   forkSceneGraph,
   freshCopyId,
+  hasUndeclaredLink,
+  neededNodes,
   remapElementReferences,
 } from './utils/clone-scene-graph'
 export * from './utils/measurement-format'

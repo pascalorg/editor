@@ -1,5 +1,5 @@
 import type { AnyNode, AnyNodeId, DoorNode, WallNode, WindowNode } from '@pascal-app/core'
-import { isNativeDoor, isNativeWindow } from '@pascal-app/core'
+import { hasNativeTrait } from '@pascal-app/core'
 
 const OVERLAP_EPSILON_M = 1e-5
 
@@ -13,7 +13,7 @@ export type WallOpeningClearance = {
 }
 
 function isWallOpening(node: AnyNode | undefined): node is DoorNode | WindowNode {
-  return isNativeDoor(node) || isNativeWindow(node)
+  return hasNativeTrait(node, 'wallCut')
 }
 
 export function wallOpeningClearances(

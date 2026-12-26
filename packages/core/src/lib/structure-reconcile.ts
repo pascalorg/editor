@@ -1,12 +1,7 @@
 import { copyRecord, finishSteps } from '../ingress/steps'
 import { levelBoundaries } from '../intent/graph'
-import {
-  hasNodeQueries,
-  indexNodeRecordSteps,
-  queryNodes,
-  registerNodeQueries,
-} from '../runtime/node-queries'
-import { changedNodeKeys, editRecord, recordEdits } from '../runtime/record-edits'
+import { hasNodeQueries, indexNodeRecordSteps, queryNodes } from '../runtime/node-queries'
+import { changedNodeKeys, editRecord, mirrorEdits, recordEdits } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId, FloorOpeningNode, SlabNode, SurfaceHoleMetadata } from '../schema'
 import { isNativeSlab, nativeRecord } from '../schema/element-base-kinds'
 import { getLevelBelow, getLevelElevations } from '../services/storey'
@@ -104,13 +99,12 @@ export function* reconcileSceneStructureSteps({
   // Legacy support and opening reconciliation share the same draft identity.
   // Index that plain draft for the duration of the plan and keep the index in
   // sync with each write. Never return a proxy or a stale index to the loader.
+  // Nothing writes into a scene that is being planned, whoever holds it: every write is an edit.
   const plain = !hasNodeQueries(nodes)
-  const base = plain ? yield* indexNodeRecordSteps(nodes) : nodes
+  const base = plain ? yield* indexNodeRecordSteps(nodes, () => true) : nodes
   const edits = editRecord(base)
   const draft = plain ? yield* copyRecord(nodes) : edits
-  const release = plain
-    ? registerNodeQueries(draft, (where) => queryNodes(edits, where))
-    : undefined
+  const release = plain ? mirrorEdits(draft, edits) : undefined
   function write(id: string, node?: AnyNode) {
     if (node) edits[id] = node
     else delete edits[id]

@@ -49,6 +49,7 @@ export {
   toggleMechanismPart,
   toggleNodeMechanism,
 } from './mechanism'
+export { carriedPlace, placedPoints, placeHolders, placeOf } from './node-place'
 export { type ParamBoundsField, resolveParamBounds, resolveParamHost } from './param-bounds'
 export { matchActivePreset } from './param-presets'
 export * from './placement'
@@ -79,6 +80,7 @@ export {
   nodeRegistry,
   onRegistryChange,
   type PluginDiscovery,
+  PURE_CAPABILITIES,
   registerNode,
   resolveFacingIndicator,
   setPluginDiscovery,
@@ -91,7 +93,7 @@ export {
   type SpatialQuery,
 } from './relations-resolver'
 export { type RoofFaceShape, roofFaceOf, roofFaceShapes, validateRoofRelations } from './roofs'
-export { roomBoundaryMode } from './room-boundaries'
+export { isRoomBoundary, roomBoundaryMode } from './room-boundaries'
 export { createSceneApi, type SceneStoreLike, type SceneToolHost } from './scene-api'
 export {
   type CloneNodesIntoOptions,
@@ -183,6 +185,7 @@ export type {
   MovableParentFrame,
   NodeCategory,
   NodeDefinition,
+  NodePlace,
   NodePort,
   NodeQuickAction,
   NodeQuickActionIcon,

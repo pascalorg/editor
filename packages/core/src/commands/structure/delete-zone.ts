@@ -6,12 +6,7 @@ import {
 import { area, containsPoint, intersection } from '../../lib/polygon-boolean'
 import { type ExtractedRoom, extractRooms } from '../../lib/room-graph'
 import type { AnyNode, ZoneNode } from '../../schema'
-import {
-  isNativeDoor,
-  isNativeSlab,
-  isNativeWall,
-  isNativeWindow,
-} from '../../schema/element-base-kinds'
+import { hasNativeTrait, isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
 import { resolveCeilingHeight } from '../../services/level-height'
 import { isDerivedNode } from '../../store/derived-node-guard'
 import { getWallCurveFrameAt, getWallCurveLength } from '../../systems/wall/wall-curve'
@@ -321,7 +316,7 @@ export function planZoneRemoval(sourceNodes: StructureNodes, input: ZoneInput): 
   const openingIds = Object.values(nodes)
     .filter(
       (n) =>
-        (isNativeDoor(n) || isNativeWindow(n)) &&
+        hasNativeTrait(n, 'wallCut') &&
         (removedWalls.includes(n.parentId ?? '') ||
           ('wallId' in n && removedWalls.includes(n.wallId as string))),
     )

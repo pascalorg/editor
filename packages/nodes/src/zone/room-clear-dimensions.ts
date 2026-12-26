@@ -353,7 +353,7 @@ function buildRoomToRoomClearDimensions(
   if (neighboringRooms.length === 0) return []
 
   const dimensions: FloorplanGeometry[] = []
-  const currentBoundaryByWallId = new Map(
+  const currentBoundaryByWallId = new Map<string, SpaceBoundaryFace>(
     boundaryFaces.map((boundary) => [boundary.wallId, boundary]),
   )
 
@@ -380,7 +380,7 @@ function buildRoomToRoomClearDimensions(
         candidate.wallIds.every((id) => neighborWallIds.has(id)),
     )
     if (!neighborSpace) continue
-    const neighborBoundaryByWallId = new Map(
+    const neighborBoundaryByWallId = new Map<string, SpaceBoundaryFace>(
       neighborSpace.boundaryFaces.map((boundary) => [boundary.wallId, boundary]),
     )
 

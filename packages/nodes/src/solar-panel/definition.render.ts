@@ -41,7 +41,6 @@ export const solarPanelRenderDefinition: NodeRenderDefinition<typeof SolarPanelN
     },
     exterior: true,
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
     // Mounts on a roof segment via `roofSegmentId`. Sits ON TOP of the
     // shell — no `buildCut`, just the dirty cascade so the parent

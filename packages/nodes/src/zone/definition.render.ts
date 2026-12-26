@@ -31,7 +31,6 @@ export const zoneRenderDefinition: NodeRenderDefinition<typeof ZoneNode> & { kin
     exterior: false,
     revealLayout: { room: (node) => (node.type === 'zone' ? node.polygon : null) },
     paintedRegions: (node, side) => (node as ZoneNode)[side]?.regions ?? [],
-    duplicable: true,
     deletable: true,
     // Zones describe regions of a site — they don't translate as
     // reusable presets independent of their site context.

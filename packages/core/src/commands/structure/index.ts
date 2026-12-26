@@ -27,6 +27,14 @@ export {
   floorOpeningHints,
   removeFloorOpening,
 } from './floor-opening'
+export {
+  carriedNode,
+  collectParticipants,
+  type GroupPlace,
+  groupParticipants,
+  groupPlanner,
+  isCarried,
+} from './group-edit'
 export { type LockOutsideFacesInput, lockOutsideFaces } from './lock-outside-faces'
 export { mergeZones } from './merge-zones'
 export { mezzanineMaxElevation } from './mezzanine-content'

@@ -45,7 +45,6 @@ export const constructionDimensionRenderDefinition: NodeRenderDefinition<
   capabilities: {
     selectable: { hitVolume: 'bbox' },
     deletable: true,
-    duplicable: true,
     presettable: false,
   },
   dirtyTracking: false,

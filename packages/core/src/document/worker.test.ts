@@ -244,6 +244,29 @@ test('worker hydration failures identify the generation that failed', () => {
   ])
 })
 
+test('patches missed again and again, with nothing built in between, are caught up with', async () => {
+  const document = new SceneDocument(scene())
+  const worker = controlledWorker()
+  const serializer = new SceneSerializer(document, () => worker.port)
+  const edit = (name: string) =>
+    document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode('element_active', { name }),
+    )
+  try {
+    await serializer.checkpoint()
+    for (let round = 0; round < 3; round++) {
+      worker.missPatch()
+      edit(`missed ${round}`)
+      edit(`seen ${round}`)
+      await Bun.sleep(5)
+    }
+    expect(serializer.pool.available).toBe(true)
+    expect((await serializer.checkpoint()).json).toBe(JSON.stringify(document.snapshot()))
+  } finally {
+    serializer.dispose()
+  }
+})
+
 test('missed worker patches reseed from the current snapshot', async () => {
   const document = new SceneDocument(scene())
   const worker = controlledWorker()
@@ -460,6 +483,144 @@ test('a worker receives later jobs before its earlier results are read', async (
   }
 })
 
+test('a result asked to hold across a load outlives its packets but not an edit', async () => {
+  const document = new SceneDocument()
+  const handler: { deliver?: (message: DocumentWorkerMessage<string>) => void } = {}
+  const replies: (() => void)[] = []
+  const pool = new DocumentWorkerPool<string, string>(
+    document,
+    () => {
+      const port = {
+        listener: undefined as ((event: MessageEvent) => void) | undefined,
+        postMessage: (message: unknown) => handler.deliver!(message as never),
+        addEventListener: (type: string, listener: never) => {
+          if (type === 'message') port.listener = listener
+        },
+        terminate: () => {},
+      }
+      handler.deliver = createDocumentWorkerHandler<string, string>(
+        (_, input) => input,
+        (result) => {
+          const send = () => port.listener?.({ data: result } as MessageEvent)
+          if (result.id === 0) queueMicrotask(send)
+          else replies.push(send)
+        },
+      )
+      return port
+    },
+    1,
+  )
+  const outcomes: Record<string, Promise<string>> = {}
+  const ask = (name: string, acrossAppends: boolean) => {
+    outcomes[name] = pool.run(name, { acrossAppends }).catch((error) => error.name)
+  }
+  const idle = () => new Promise<void>((resolve) => setTimeout(resolve, 5))
+  try {
+    await loadSceneProgressively(document, scene(), {
+      activeLevel: 'level_active',
+      createWorker: () => {
+        throw new Error('disabled')
+      },
+      onStage: async (final) => {
+        await idle()
+        if (!final) {
+          ask('held', true)
+          ask('strict', false)
+        }
+      },
+    })
+    for (const reply of replies.splice(0)) reply()
+    expect(await outcomes.held).toBe('held')
+    expect(await outcomes.strict).toBe('StaleWorkerResultError')
+    ask('edited', true)
+    document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode('element_active', { name: 'Changed' }),
+    )
+    for (const reply of replies.splice(0)) reply()
+    expect(await outcomes.edited).toBe('StaleWorkerResultError')
+  } finally {
+    pool.dispose()
+  }
+})
+
+/** A worker that answers each job with what `reply` makes of it. */
+const answering = (reply: (job: { id: number; revision: unknown }) => object) => () => {
+  let listener: ((event: MessageEvent) => void) | undefined
+  return {
+    postMessage: (message: unknown) => {
+      const job = message as { kind: string; id: number; revision: unknown }
+      if (job.kind !== 'hello' && job.kind !== 'job') return
+      const data = job.kind === 'hello' ? { id: 0, hello: true } : reply(job)
+      queueMicrotask(() => listener?.({ data } as MessageEvent))
+    },
+    addEventListener: (type: string, added: never) => {
+      if (type === 'message') listener = added
+    },
+    terminate: () => {},
+  }
+}
+
+for (const [name, revision] of [
+  ['for another scene', { epoch: 'closed', sequence: 0 }],
+  ['without saying for which scene', undefined],
+] as const)
+  test(`a worker that answers twice ${name} leaves the job to the caller`, async () => {
+    let asked = 0
+    const pool = new DocumentWorkerPool<string, string>(
+      new SceneDocument(),
+      answering(({ id }) => {
+        asked++
+        return { id, output: 'built', revision }
+      }),
+      1,
+    )
+    try {
+      for (const acrossAppends of [false, true]) {
+        asked = 0
+        // Not stale: whoever asked would ask again, without end.
+        expect(await pool.run('a', { acrossAppends }).catch((error) => error.name)).toBe('Error')
+        expect(asked).toBe(2)
+        expect(pool.pending).toBe(0)
+      }
+    } finally {
+      pool.dispose()
+    }
+  })
+
+test('one wrong answer is asked for again', async () => {
+  let asked = 0
+  const pool = new DocumentWorkerPool<string, string>(
+    new SceneDocument(),
+    answering(({ id, revision }) => ({
+      id,
+      output: 'built',
+      revision: asked++ ? revision : undefined,
+    })),
+    1,
+  )
+  try {
+    expect(await pool.run('a')).toBe('built')
+  } finally {
+    pool.dispose()
+  }
+})
+
+test('a caller that fails at the time it is told still gets what was built', async () => {
+  const pool = new DocumentWorkerPool<string, string>(
+    new SceneDocument(),
+    answering(({ id, revision }) => ({ id, output: 'built', revision, ms: 1 })),
+    1,
+  )
+  try {
+    const spent = () => {
+      throw new Error('spent')
+    }
+    expect(await Promise.all([pool.run('a', { spent }), pool.run('b')])).toEqual(['built', 'built'])
+  } finally {
+    pool.dispose()
+  }
+})
+
 test('a missed patch releases the whole pipeline and coalesces recovery across workers', async () => {
   const document = new SceneDocument(scene())
   const workers = [controlledWorker(), controlledWorker()]
@@ -492,7 +653,7 @@ test('a missed patch releases the whole pipeline and coalesces recovery across w
   }
 })
 
-test('worker stale exceptions retain their type even at the current revision', async () => {
+test('a worker that calls the current scene stale twice leaves the job to the caller', async () => {
   const document = new SceneDocument(scene())
   const listeners: ((event: MessageEvent) => void)[] = []
   const handler = createDocumentWorkerHandler(
@@ -520,7 +681,7 @@ test('worker stale exceptions retain their type even at the current revision', a
     1,
   )
   try {
-    await expect(pool.run({})).rejects.toBeInstanceOf(StaleWorkerResultError)
+    expect(await pool.run({}).catch((error) => error.name)).toBe('Error')
     expect(pool.pending).toBe(0)
   } finally {
     pool.dispose()

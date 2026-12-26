@@ -70,6 +70,40 @@ test('reconciling many plain storeys indexes unrelated records once', () => {
   expect(result.nodes[item.id]).toBe(item)
 })
 
+test('a plain scene that was reconciled and closed is let go of', async () => {
+  const closed = Array.from({ length: 12 }, (_, i) => {
+    const item = { id: `item_closed_${i}`, parentId: 'level_elsewhere', type: 'item' } as AnyNode
+    const { nodes } = room(true, `level_closed_${i}`)
+    reconcileSceneStructure({ nodes: { ...nodes, [item.id]: item }, mintId: factory() })
+    return new WeakRef(item)
+  })
+  for (let i = 0; i < 5; i++) {
+    await new Promise((done) => setTimeout(done, 0))
+    Bun.gc(true)
+  }
+  // The last may still be on the stack.
+  expect(closed.slice(0, -1).filter((item) => item.deref())).toHaveLength(0)
+})
+
+test('a storey more in a plain scene asks no more of what stands on another one', () => {
+  const reads = (storeys: number) => {
+    const nodes: SceneNodes = {}
+    for (let i = 0; i < storeys; i++) Object.assign(nodes, room(true, `level_stack_${i}`).nodes)
+    let count = 0
+    const wall = WallNode.parse({ parentId: 'level_elsewhere', start: [0, 20], end: [4, 20] })
+    nodes[wall.id] = new Proxy(wall, {
+      get(target, key) {
+        if (key === 'endHeightOffset') count++
+        return Reflect.get(target, key)
+      },
+    })
+    reconcileSceneStructure({ nodes, mintId: factory() })
+    return count
+  }
+  expect(reads(4)).toBeGreaterThan(0)
+  expect(reads(16)).toBe(reads(4))
+})
+
 test('plain load records clamp ceilings after lifted base slabs acquire their rooms', () => {
   const nodes: Record<string, AnyNode> = {
     ...room(true, 'level_lower').nodes,

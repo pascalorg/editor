@@ -872,7 +872,7 @@ function deletion({ nodes }: WallLevel, walls: readonly AnyNodeId[]) {
     if (objects.has(parentId as AnyNodeId)) continue
     const room =
       inside.find(({ items }) => items.has(id)) ??
-      rooms.find(({ boundaryWallIds }) => boundaryWallIds.includes(parentId as never)) ??
+      rooms.find(({ boundaryWallIds }) => boundaryWallIds.includes(parentId!)) ??
       rooms[0]
     if (room) deleted.set(room.id, deleted.get(room.id)! + 1)
   }

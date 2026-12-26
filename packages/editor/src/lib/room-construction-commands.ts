@@ -12,6 +12,7 @@ import {
   intersection,
   isDerivedNode,
   isNativeWall,
+  isRoomBoundary,
   justificationForFaceOnLine,
   lockOutsideFaces,
   lowestCeiling,
@@ -230,9 +231,7 @@ function wallRemovalOutcome(zoneId: string) {
   return {
     preview,
     final,
-    hostedIds: asks
-      ? deleted.filter((id) => !isNativeWall(scene[id]) && scene[id]?.type !== 'separator')
-      : null,
+    hostedIds: asks ? deleted.filter((id) => !isRoomBoundary(scene[id])) : null,
     deleted: sorted(deleted),
   }
 }
