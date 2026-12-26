@@ -94,7 +94,7 @@ export function wallStyleMismatch(
       return `side ${face.toUpperCase()} finish`
   }
   if (wallTrimSignature(a) !== wallTrimSignature(alignedB)) return 'trim'
-  if (options.sides && (a.frontSide !== b.frontSide || a.backSide !== b.backSide))
+  if (options.sides && (a.frontSide !== alignedB.frontSide || a.backSide !== alignedB.backSide))
     return 'room sides'
   if (a.visible !== b.visible) return 'visibility'
   return null
