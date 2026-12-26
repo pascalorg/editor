@@ -4,9 +4,11 @@ node_modules
 **/.next
 **/.turbo
 **/dist
-.env
-.env.local
-.env*.local
+# Next copies `.env` and `.env.production` into the runtime this image ships.
+**/.env
+**/.env.*
+!.env.defaults
+!.env.example
 *.log
 *.tsbuildinfo
 **/*.tsbuildinfo
