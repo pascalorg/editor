@@ -21,6 +21,11 @@ export function cameraAzimuthFromFloorplanRotation(rotationDeg: number) {
   return (rotationDeg * Math.PI) / 180
 }
 
+/** The view rotation nearest `reference` that puts the site's true north at the top. */
+export function northUpFloorplanRotation(northRotation: number, reference: number) {
+  return nearestEquivalentDegrees((-northRotation * 180) / Math.PI, reference)
+}
+
 export function rotateFloorplanPoint(
   point: { x: number; y: number },
   rotationDeg: number,

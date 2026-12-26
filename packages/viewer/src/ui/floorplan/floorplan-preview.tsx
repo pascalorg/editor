@@ -66,7 +66,7 @@ import {
   cameraAzimuthFromFloorplanRotation,
   floorplanRotationFromCameraAzimuth,
   floorplanViewBoxFromNavigationPose,
-  nearestEquivalentDegrees,
+  northUpFloorplanRotation,
   rotateFloorplanPoint,
   visibleFloorplanViewWidth,
 } from './floorplan-preview-navigation'
@@ -334,6 +334,13 @@ export function FloorplanPreview({
   const activeBuilding = activeLevel?.parentId
     ? nodes[activeLevel.parentId as AnyNodeId]
     : undefined
+  const activeSite = activeBuilding?.parentId
+    ? nodes[activeBuilding.parentId as AnyNodeId]
+    : undefined
+  // Baked hosts pass the site's north through the daylight override, the same way the sun gets it.
+  const daylightSite = useViewer((state) => state.daylightSite)
+  const sceneNorthRotation = activeSite?.type === 'site' ? activeSite.northRotation : undefined
+  const northRotation = daylightSite?.northRotation ?? sceneNorthRotation ?? 0
   const buildingPosition = useMemo<[number, number, number]>(
     () => (activeBuilding?.type === 'building' ? activeBuilding.position : [0, 0, 0]),
     [activeBuilding],
@@ -816,7 +823,7 @@ export function FloorplanPreview({
 
   const alignToNorth = useCallback(() => {
     const currentRotationDeg = rotationDegRef.current
-    const nextRotationDeg = nearestEquivalentDegrees(0, currentRotationDeg)
+    const nextRotationDeg = northUpFloorplanRotation(northRotation, currentRotationDeg)
     if (!navigationVisible) {
       const pose = latestNavigationPoseRef.current
       if (!pose) return
@@ -846,7 +853,7 @@ export function FloorplanPreview({
     }
     commitPresentation(nextViewBox, nextRotationDeg)
     publishNavigation(nextViewBox, nextRotationDeg)
-  }, [buildingRotationDeg, commitPresentation, navigationVisible, publishNavigation])
+  }, [buildingRotationDeg, commitPresentation, navigationVisible, northRotation, publishNavigation])
 
   const screenUnitsPerPixel = Math.max(
     viewBox.width / Math.max(viewportSize.width, 1),
@@ -857,6 +864,7 @@ export function FloorplanPreview({
     <FloorplanCompassButton
       needleRef={compassNeedleRef}
       northRotationDeg={rotationDeg}
+      siteNorthRotation={northRotation}
       onAlignNorth={alignToNorth}
     />
   )

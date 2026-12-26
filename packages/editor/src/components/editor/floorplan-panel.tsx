@@ -62,11 +62,13 @@ import {
   framingAnimates,
   type NavigationSyncPose,
   navigationSyncPoseStore,
+  northUpFloorplanRotation,
   publishNavigationSyncPose,
   setFloorplanCompassRotation,
   subscribeFloorplanCameraNavigation,
   subscribeNavigationSyncPose,
   useFloorplanCameraSyncBridge,
+  useSiteNorthRotation,
 } from '@pascal-app/viewer/ui'
 import { Command, Ruler } from 'lucide-react'
 import {
@@ -3344,6 +3346,7 @@ export function FloorplanPanel({
   const isStudioWorkspace = useEditor((s) => s.workspaceMode === 'studio')
   const [floorplanUserRotationDeg, setFloorplanUserRotationDeg] = useState(0)
   const buildingRotationDeg = (buildingRotationY * 180) / Math.PI
+  const siteNorthRotation = useSiteNorthRotation()
   const floorplanSceneRotationDeg =
     FLOORPLAN_VIEW_ROTATION_DEG + floorplanUserRotationDeg - buildingRotationDeg
   const getFloorplanSceneRotationDeg = useCallback(
@@ -5289,7 +5292,7 @@ export function FloorplanPanel({
       if (!pose) return
       const currentRotation = latestFloorplanUserRotationDegRef.current
       const northAzimuth = cameraAzimuthFromFloorplanRotation(
-        nearestEquivalentDegrees(0, currentRotation),
+        northUpFloorplanRotation(siteNorthRotation, currentRotation),
       )
       suppressSelfApplyPoseRef.current = true
       try {
@@ -5320,11 +5323,16 @@ export function FloorplanPanel({
       },
       -currentSceneRotationDeg,
     )
-    const nextUserRotationDeg = nearestEquivalentDegrees(0, currentUserRotationDeg)
+    const nextUserRotationDeg = northUpFloorplanRotation(siteNorthRotation, currentUserRotationDeg)
 
     smoothFloorplanNavigationView(localCenter, nextUserRotationDeg, currentViewport.width)
     publishFloorplanNavigationPose(localCenter, nextUserRotationDeg, currentViewport.width)
-  }, [buildingRotationDeg, publishFloorplanNavigationPose, smoothFloorplanNavigationView])
+  }, [
+    buildingRotationDeg,
+    publishFloorplanNavigationPose,
+    siteNorthRotation,
+    smoothFloorplanNavigationView,
+  ])
 
   const clearGuideInteraction = useCallback(() => {
     guidePressRef.current?.end()
@@ -7979,6 +7987,7 @@ export function FloorplanPanel({
                 needleRef={compassNeedleRef}
                 northRotationDeg={floorplanUserRotationDeg}
                 onAlignNorth={alignFloorplanViewToNorth}
+                siteNorthRotation={siteNorthRotation}
                 style={compassStyle}
               />,
               compassHost,
@@ -7988,6 +7997,7 @@ export function FloorplanPanel({
               needleRef={compassNeedleRef}
               northRotationDeg={floorplanUserRotationDeg}
               onAlignNorth={alignFloorplanViewToNorth}
+              siteNorthRotation={siteNorthRotation}
             />
           ))}
 
