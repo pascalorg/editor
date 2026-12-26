@@ -6,7 +6,7 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": [".next/**", "!.next/cache/**", "dist/**", "tsconfig.tsbuildinfo"],
+      "outputs": [".next/**", "!.next/cache/**", "dist/**", "tsconfig.tsbuildinfo", "public/web-ifc*.wasm", "public/web-ifc-LICENSE.txt"],
       "env": [
         "SKIP_ENV_VALIDATION",
         "BETTER_AUTH_SECRET",

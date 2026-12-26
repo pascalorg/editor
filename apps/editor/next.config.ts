@@ -42,6 +42,8 @@ const nextConfig: NextConfig = {
     '@pascal-app/core',
     '@pascal-app/editor',
     '@pascal-app/mcp',
+    '@pascal-app/ifc-converter',
+    '@pascal-app/plugin-ifc',
     '@pascal-app/plugin-pool',
     '@pascal-app/plugin-bath-space',
     '@pascal-app/plugin-landscape',
@@ -51,6 +53,7 @@ const nextConfig: NextConfig = {
     '@pascal-app/plugin-bones',
     '@webxr/plugin',
     '@pascal-app/plugin-environment',
+    'web-ifc',
     '@dgreenheck/ez-tree',
   ],
   turbopack: {

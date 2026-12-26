@@ -17,6 +17,7 @@ import {
   environmentPlugin,
   environmentPresentation,
 } from '@pascal-app/plugin-environment'
+import { ifcHostPanel, ifcPlugin } from '@pascal-app/plugin-ifc'
 import { treesHostPanel, treesPlugin } from '@pascal-app/plugin-trees'
 import { configureViewer, registerViewerPresentation } from '@pascal-app/viewer'
 import { webXRHostPanel, webXRPlugin } from '@webxr/plugin'
@@ -143,6 +144,8 @@ extendPluginDiscovery(async () => {
 })
 extendPluginDiscovery(async () => [webXRPlugin])
 registerEditorHostPanel(webXRHostPanel)
+extendPluginDiscovery(async () => [ifcPlugin])
+registerEditorHostPanel(ifcHostPanel)
 
 loadBuiltinsSync()
 void loadExternalPlugins()
