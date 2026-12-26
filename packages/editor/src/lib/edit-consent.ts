@@ -1,10 +1,10 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  capabilityOf,
   editRecord,
   type HandleEditPlan,
   isNativeWall,
-  nodeRegistry,
   readWallLevel,
   settleSceneEdit,
   useScene,
@@ -17,8 +17,15 @@ import useFloorplanMode from '../store/use-floorplan-mode'
 import useInteractionScope from '../store/use-interaction-scope'
 import { carriedEdit } from './carried-edit'
 import { scopeMatcher } from './gesture-lifecycle'
+import { nodeWith } from './node-with'
 import { editKey } from './shown-edit'
-import { deletedRoomsNotice, goAhead, type WordedEdit, wordedWallEdit } from './wall-edit'
+import {
+  deletedRoomsNotice,
+  goAhead,
+  refusalOf,
+  type WordedEdit,
+  wordedWallEdit,
+} from './wall-edit'
 
 type Nodes = Readonly<Record<AnyNodeId, AnyNode>>
 
@@ -97,7 +104,7 @@ const ACTS = ['keydown', 'pointerdown', 'wheel', 'focusin', 'focusout', 'input']
 
 /** The tool and what is selected: another one, and the question was about something else. */
 function placeOf(): readonly unknown[] {
-  const { phase, mode, tool } = useEditor.getState()
+  const { phase, mode, tool, room } = useEditor.getState()
   const { selection, selectedSubId } = useViewer.getState()
   return [
     phase,
@@ -105,6 +112,7 @@ function placeOf(): readonly unknown[] {
     tool,
     selection.levelId,
     selection.zoneId,
+    room?.zoneId,
     selection.selectedIds.join(),
     selectedSubId,
   ]
@@ -202,11 +210,18 @@ const isOfNow = ({ nodes, revision }: Pick<Question, 'nodes' | 'revision'>) =>
 const isPress = ({ held }: Question): boolean =>
   !!pressed && pressed.eventPhase !== 0 && !pressed.repeat && !held.has(nameOf(pressed))
 
-function write(edit: () => void) {
+/** Writes it; why not, where the scene refused it for a door or window it would cut. */
+function write(edit: () => void): string | null {
   const within = agreed
   agreed = true
   try {
     edit()
+    return null
+  } catch (error) {
+    const reason = refusalOf(error)
+    if (!reason) throw error
+    refuse(reason)
+    return reason
   } finally {
     agreed = within
   }
@@ -218,8 +233,7 @@ function answer(question: Question) {
   const { notice, drawnNotice } = useFloorplanMode.getState()
   if (notice?.id !== question.notice || drawnNotice !== question.notice) return
   dropQuestion()
-  write(question.write)
-  question.answered?.()
+  if (!write(question.write)) question.answered?.()
 }
 
 /** Puts the question, or lets the one that is up already stay up. */
@@ -303,8 +317,7 @@ export function acceptEdit(
     }
   }
   dropQuestion()
-  write(writes)
-  return true
+  return !write(writes)
 }
 
 let previewing: { ask: boolean; stopped: boolean } | null = null
@@ -347,7 +360,7 @@ function settled(nodes: Nodes, update: Updates): { id: AnyNodeId; data: Partial<
   const after = editRecord(nodes as Record<string, AnyNode>)
   for (const { id, data } of update)
     after[id] = Object.fromEntries(
-      Object.entries({ ...after[id], ...data }).filter(([, value]) => value !== undefined),
+      Object.entries(nodeWith(after[id], data)).filter(([, value]) => value !== undefined),
     ) as AnyNode
   let edit: ReturnType<typeof settleSceneEdit>
   try {
@@ -382,9 +395,7 @@ function editOfWalls(
 ): WallEdit | null {
   const whole = update.some(({ id }) => isNativeWall(nodes[id])) ? settled(nodes, update) : []
   // An invisible wall bounds rooms as much as one that is built.
-  const bounds = gone.filter(
-    (id) => nodes[id] && nodeRegistry.forNode(nodes[id])?.capabilities.boundsRooms,
-  )
+  const bounds = gone.filter((id) => nodes[id] && capabilityOf(nodes[id], 'boundsRooms'))
   const levels = new Set(
     [...whole.map(({ id }) => id).filter((id) => isNativeWall(nodes[id])), ...bounds]
       .map((id) => nodes[id]!.parentId)
@@ -440,10 +451,13 @@ export function editByHand(update: Updates, writes?: () => void, answered?: () =
   if (worded)
     return acceptEdit(worded, nodes, writes, { answered })
       ? { ok: true }
-      : { ok: false, reason: editWords(worded) ?? '' }
+      : {
+          ok: false,
+          reason: editWords(worded) ?? useFloorplanMode.getState().notice?.message ?? '',
+        }
   dropQuestion()
-  if (update.length) write(writes)
-  return { ok: true }
+  const reason = update.length ? write(writes) : null
+  return reason ? { ok: false, reason } : { ok: true }
 }
 
 /**

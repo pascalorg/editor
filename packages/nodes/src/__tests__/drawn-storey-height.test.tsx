@@ -17,6 +17,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { builtinPlugin } from '../index'
 import { installMountedScene, mount, settle } from './harness'
+import { pressDown } from './press-click'
 
 installMountedScene()
 
@@ -106,6 +107,7 @@ const draw = async (
     if (index && picked?.after === index) await pick()
     for (const event of ['grid:move', 'grid:click'] as const)
       await act(async () => {
+        if (event === 'grid:click') pressDown()
         emitter.emit(event, {
           position: point,
           localPosition: point,

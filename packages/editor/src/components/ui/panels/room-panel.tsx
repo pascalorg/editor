@@ -4,6 +4,8 @@ import {
   type AnyNode,
   type AnyNodeId,
   area,
+  hasNativeTrait, nodeAt, computeRoomVolume,
+  roomFollowsSurface,
   runAsSingleSceneHistoryStep,
   useScene,
   type ZoneNode, usePascalI18n,
@@ -16,6 +18,7 @@ import { Check, ChevronDown, Plus } from 'lucide-react'
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { selectRoomCeiling } from '../../../lib/room-selection-commands'
 import { resolveOverlayPolicy } from '../../../lib/interaction/overlay-policy'
+import { RESIZE_HANDLE_DRAG_LABEL } from '../../../lib/contextual-help'
 import { finishScriptCode } from '../../../lib/geometry-script/finish-scripts'
 import { formatAreaLabel, formatLinearMeasurement } from '@pascal-app/core'
 import { addMezzanineStairs } from '../../../lib/mezzanine-stairs'
@@ -44,10 +47,13 @@ import { ColorDot } from '../primitives/color-dot'
 import { Popover, PopoverAnchor, PopoverContent } from '@pascal-app/viewer/ui'
 import { ShortcutToken } from '../primitives/shortcut-token'
 import { PanelWrapper } from './panel-wrapper'
+import { IntentHeightRow } from './intent-binding-controls'
+import { ParametricInspector } from './parametric-inspector'
 import { RoomOpeningsField } from './room-openings-field'
 import {
   ConstructionPart,
   FloorHeightField,
+  followsRoofText,
   PartField,
   pill,
   RoomConstructionRows,
@@ -72,10 +78,10 @@ export function roomKicker(
   locale: string,
   options: { mezzanine?: boolean; open?: boolean } = {},
 ): string {
-  const zone = nodes[zoneId]
-  if (options.mezzanine && zone?.type === 'zone') {
-    const host = zone.hostZoneId ? nodes[zone.hostZoneId] : undefined
-    const hostName = host?.type === 'zone' ? host.name?.trim() : ''
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (options.mezzanine && zone) {
+    const host = nodeAt(nodes, zone.hostZoneId, 'zone')
+    const hostName = host ? host.name?.trim() : ''
     return hostName
       ? i18n._({
           id: 'editor.panels.roomPanel.kickerMezzanineIn',
@@ -86,8 +92,8 @@ export function roomKicker(
   }
   if (options.open)
     return i18n._({ id: 'editor.panels.roomPanel.kickerNotEnclosed', message: 'Room · not enclosed' })
-  const level = zone?.parentId ? nodes[zone.parentId] : undefined
-  return level?.type === 'level'
+  const level = nodeAt(nodes, zone?.parentId, 'level')
+  return level
     ? i18n._({
         id: 'editor.panels.roomPanel.kickerLevel',
         message: 'Room · {level}',
@@ -113,14 +119,20 @@ export function RoomPanel({
     [i18n, catalogVersion, nodes, room.zoneId],
   )
   const name = useScene((state) => state.nodes[room.zoneId as AnyNodeId]?.name ?? '')
+  // While its own top is held, the panel is where the height is read.
   const visible = useInteractionScope(
-    (state) => resolveOverlayPolicy(state.scope).conflictingControls === 'shown',
+    ({ scope }) =>
+      resolveOverlayPolicy(scope).conflictingControls === 'shown' ||
+      (scope.kind === 'handle-drag' &&
+        scope.handle === RESIZE_HANDLE_DRAG_LABEL &&
+        scope.nodeId === room.zoneId),
   )
   if (!visible) return null
   const mezzanine = !!room.mezzanine
   return (
     <PanelWrapper
       kicker={roomKicker(nodes, room.zoneId, i18n, locale, { mezzanine })}
+      intentTopHandled
       onClose={onClose}
       title={(name.trim() && displayRoomName(name, i18n)) || (mezzanine ? i18n._({ id: 'editor.panels.roomPanel.mezzanine', message: 'Mezzanine' }) : i18n._({ id: 'editor.panels.roomPanel.room', message: 'Room' }))}
       titleContent={
@@ -140,6 +152,7 @@ export function RoomPanel({
         {!mezzanine && <RoomSubline room={room} />}
         <RoomStats room={room} />
         <RoomUnitRow zoneId={room.zoneId} />
+        <RoomExtent zoneId={room.zoneId} />
         {mezzanine ? (
           <MezzanineRows key={room.zoneId} room={room} />
         ) : (
@@ -148,6 +161,15 @@ export function RoomPanel({
         <RoomFloorScriptRow key={`floor-script-${room.zoneId}`} zoneId={room.zoneId} />
       </div>
     </PanelWrapper>
+  )
+}
+
+function RoomExtent({ zoneId }: { zoneId: string }) {
+  return (
+    <div className="mt-3 -mx-4 flex flex-col">
+      <ParametricInspector embedded nodeId={zoneId as AnyNodeId} />
+      <IntentHeightRow nodeId={zoneId as AnyNodeId} />
+    </div>
   )
 }
 
@@ -167,11 +189,13 @@ export function OpenRoomPanel({ zoneId, onClose }: { zoneId: string; onClose: ()
   )
   const name = useScene((state) => state.nodes[zoneId as AnyNodeId]?.name ?? '')
   const unit = useViewer((s) => s.unit)
-  const zone = nodes[zoneId as AnyNodeId]
-  if (zone?.type !== 'zone') return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone) return null
+  const volume = computeRoomVolume(zone, nodes)
   return (
     <PanelWrapper
       kicker={roomKicker(nodes, zoneId, i18n, locale, { open: true })}
+      intentTopHandled
       onClose={onClose}
       title={
         (name.trim() && displayRoomName(name, i18n)) ||
@@ -195,10 +219,15 @@ export function OpenRoomPanel({ zoneId, onClose }: { zoneId: string; onClose: ()
           {i18n._({
             id: 'editor.panels.roomPanel.openRoomArea',
             message: '{area} · Close its walls to build its floor and ceiling.',
-            values: { area: formatAreaLabel(area([{ outer: zone.polygon, holes: zone.holes }]), unit, 2) },
+            values: { area: formatAreaLabel(
+                volume?.floorArea ?? area([{ outer: zone.polygon, holes: zone.holes }]),
+                unit,
+                2,
+              ) },
           })}
         </p>
         <RoomUnitRow zoneId={zoneId} />
+        <RoomExtent zoneId={zoneId} />
         <button
           className="mt-3 w-full rounded-full border border-border/50 py-2 font-medium text-[13px] text-foreground transition-colors hover:bg-accent/50"
           data-delete-open-room
@@ -280,8 +309,8 @@ export function RoomUnitRow({ zoneId }: { zoneId: string }) {
 /** The room's floor a script builds, with its code to read and a way to take it off. */
 function RoomFloorScriptRow({ zoneId }: { zoneId: string }) {
   const sha = useScene((scene) => {
-    const zone = scene.nodes[zoneId as AnyNodeId]
-    return zone?.type === 'zone' ? zone.floor?.script?.script : undefined
+    const zone = nodeAt(scene.nodes, zoneId, 'zone')
+    return zone ? zone.floor?.script?.script : undefined
   })
   if (!sha) return null
   return (
@@ -375,7 +404,7 @@ function RoomSubline({ room }: { room: RoomSelectionRecord }) {
     let doors = 0
     let windows = 0
     for (const node of Object.values(scene.nodes)) {
-      if (node.type !== 'door' && node.type !== 'window') continue
+      if (!hasNativeTrait(node, 'wallCut')) continue
       const wallId = node.parentId ?? ('wallId' in node ? (node.wallId as string) : '')
       if (!walls.has(wallId)) continue
       if (node.type === 'door') doors++
@@ -397,39 +426,21 @@ function RoomSubline({ room }: { room: RoomSelectionRecord }) {
   )
 }
 
-function ringPerimeter(ring: readonly (readonly [number, number])[]) {
-  let total = 0
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i]!
-    const b = ring[(i + 1) % ring.length]!
-    total += Math.hypot(b[0] - a[0], b[1] - a[1])
-  }
-  return total
-}
-
-/** Area, perimeter and inside height, in the user's units. */
+/** Area and perimeter, in the user's units. */
 function RoomStats({ room }: { room: RoomSelectionRecord }) {
   const i18n = usePascalI18n()
   const unit = useViewer((s) => s.unit)
   const metricNotation = useViewer((s) => s.metricNotation)
   const nodes = useScene((scene) => scene.nodes)
-  const zone = nodes[room.zoneId as AnyNodeId]
-  const perimeter =
-    zone?.type === 'zone'
-      ? [zone.polygon, ...(zone.holes ?? [])].reduce((sum, ring) => sum + ringPerimeter(ring), 0)
-      : 0
-  const { height } = roomInsideHeight(room, nodes)
+  const roomZone = nodeAt(nodes, room.zoneId, 'zone')
+  const volume = roomZone ? computeRoomVolume(roomZone, nodes) : null
   const stats = [
-    { label: i18n._({ id: 'editor.panels.roomPanel.area', message: 'Area' }), value: formatAreaLabel(room.area, unit, 2) },
-    { label: i18n._({ id: 'editor.panels.roomPanel.perimeter', message: 'Perimeter' }), value: formatLinearMeasurement(perimeter, unit, metricNotation) },
-    {
-      label: i18n._({ id: 'editor.panels.roomPanel.height', message: 'Height' }),
-      value: height === null ? '—' : formatLinearMeasurement(height, unit, metricNotation),
-    },
+    { label: i18n._({ id: 'editor.panels.roomPanel.area', message: 'Area' }), value: formatAreaLabel(volume?.floorArea ?? room.area, unit, 2) },
+    { label: i18n._({ id: 'editor.panels.roomPanel.perimeter', message: 'Perimeter' }), value: formatLinearMeasurement(volume?.perimeter ?? 0, unit, metricNotation) },
   ]
   return (
     <div
-      className="mt-3 grid grid-cols-3 divide-x divide-border/50 rounded-lg border border-border/50"
+      className="mt-3 grid grid-cols-2 divide-x divide-border/50 rounded-lg border border-border/50"
       data-room-stats
     >
       {stats.map((stat) => (
@@ -465,10 +476,12 @@ function MezzanineRows({ room }: { room: RoomSelectionRecord }) {
     min: absoluteBounds.min - base,
     max: absoluteBounds.max - base,
   }
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  const followsRoof = !!zone && roomFollowsSurface(zone, nodes)
   const hasCeiling = Object.values(nodes).some(
     (node) => node.type === 'ceiling' && node.zoneId === zoneId,
   )
-  const { ceiling } = roomInsideHeight(room, nodes)
+  const ceiling = roomInsideHeight(room, nodes)
   const toggle = (part: 'floor' | 'ceiling') => () =>
     setExpanded((current) => (current === part ? null : part))
   return (
@@ -479,12 +492,23 @@ function MezzanineRows({ room }: { room: RoomSelectionRecord }) {
           expanded={expanded === 'floor'}
           icon="/icons/floor.webp"
           label={i18n._({ id: 'editor.panels.roomPanel.floor', message: 'Floor' })}
-          meta={`${length(elevation)} up`}
+          meta={i18n._({
+            id: 'editor.panels.roomConstructionRows.floorUp',
+            message: '{distance} up',
+            values: { distance: length(elevation) },
+          })}
           on
           onToggleExpanded={toggle('floor')}
           part="floor"
         >
-          <FloorHeightField bounds={bounds} zoneId={zoneId} />
+          <FloorHeightField
+            bounds={bounds}
+            label={i18n._({
+              id: 'editor.panels.roomPanel.mezzanineHeight',
+              message: 'Mezzanine height',
+            })}
+            zoneId={zoneId}
+          />
           <RoomOpeningsField surface="floor" zoneId={zoneId} />
         </ConstructionPart>
         <ConstructionPart
@@ -514,7 +538,9 @@ function MezzanineRows({ room }: { room: RoomSelectionRecord }) {
           icon="/icons/ceiling.webp"
           label={i18n._({ id: 'editor.panels.roomPanel.ceiling', message: 'Ceiling' })}
           meta={
-            hasCeiling
+            followsRoof
+              ? followsRoofText(i18n)
+              : hasCeiling
               ? ceiling === null
                 ? i18n._({ id: 'editor.panels.roomPanel.overTheMezzanine', message: 'Over the mezzanine' })
                 : i18n._({
@@ -528,7 +554,7 @@ function MezzanineRows({ room }: { room: RoomSelectionRecord }) {
           onToggleExpanded={toggle('ceiling')}
           part="ceiling"
         >
-          {hasCeiling ? (
+          {hasCeiling && !followsRoof ? (
             <PartField label={i18n._({ id: 'editor.panels.roomPanel.shape', message: 'Shape' })}>
               <button className={pill} onClick={() => selectRoomCeiling(zoneId)} type="button">
                 {i18n._({ id: 'editor.panels.roomPanel.editShape', message: 'Edit shape' })}
@@ -553,8 +579,8 @@ function MezzanineRows({ room }: { room: RoomSelectionRecord }) {
 function RoomColorDot({ zoneId }: { zoneId: string }) {
   const i18n = usePascalI18n()
   const color = useScene((state) => {
-    const zone = state.nodes[zoneId as AnyNodeId]
-    return zone?.type === 'zone' ? zone.color : undefined
+    const zone = nodeAt(state.nodes, zoneId, 'zone')
+    return zone ? zone.color : undefined
   })
   return (
     <ColorDot

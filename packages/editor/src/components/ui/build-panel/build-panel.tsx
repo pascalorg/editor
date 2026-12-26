@@ -1,12 +1,6 @@
 'use client'
 
-import {
-  type LevelNode,
-  type PascalI18n,
-  useLocale,
-  usePascalI18n,
-  useScene,
-} from '@pascal-app/core'
+import { type LevelNode, type PascalI18n, useLocale, usePascalI18n, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { localizedLevelName } from '@pascal-app/viewer/ui'
 import { ChevronRight, Layers } from 'lucide-react'

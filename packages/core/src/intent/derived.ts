@@ -44,7 +44,11 @@ export function derivedParts(node: unknown, get: IntentGet = () => undefined): D
         result.rotation = ['*']
     } else result.rotation = node.surfaceBinding.pose === 'vertical' ? ['x', 'z'] : ['x', 'y', 'z']
   }
-  if (top && isNativeWall(node)) result.height = ['*']
+  if (top && isNativeWall(node)) {
+    result.height = ['*']
+    // By what it follows, not by what is stored: everybody has to agree on it before it is settled.
+    if (top.feature === 'underside') result.topProfile = ['*']
+  }
   if (top) {
     const key = heightParameter(node, get)
     if (key) result.params = [key]

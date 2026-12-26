@@ -19,8 +19,11 @@ type EditField =
   | 'toolHints'
   | 'affordanceHints'
   | 'toolOptions'
+  | 'toolChoices'
+  | 'toolReady'
   | 'snapProfile'
   | 'drawingSnap'
+  | 'pointSnap'
   | 'snapDraftDirectional'
   | 'preview'
   | 'keyboardActions'
@@ -42,7 +45,7 @@ export type NodeRenderDefinition<S extends NodeSchema> = Omit<
 // The only render adapters are editor-state renderer wrappers and preview ceiling cuts.
 export type NodeEditContribution<S extends NodeSchema> = Partial<
   Pick<NodeDefinition<S>, EditField | 'extensions' | 'renderer' | 'nativeRecipes'>
-> & { capabilities?: Pick<Capabilities<S>, 'paint' | 'ceilingCut' | 'deletable'> }
+> & { capabilities?: Pick<Capabilities<S>, 'paint' | 'ceilingCut' | 'deletable' | 'openingRoom'> }
 
 /** Contributions merge by capability and extension key; arrays and functions are replaced. */
 export function composeNodeDefinition<S extends NodeSchema>(

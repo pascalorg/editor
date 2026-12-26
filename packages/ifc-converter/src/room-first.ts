@@ -13,6 +13,7 @@ import {
   isNativeWindow,
   type Polygon,
   type Ring,
+  roomCeilingSuppressed,
   SeparatorNode,
   type SlabNode,
   union,
@@ -933,6 +934,11 @@ function manualHolesWithin(
  * for rooms the IFC gave no floor either (foundation cells, voids).
  */
 function assignCeilings(nodes: SceneNodes, rooms: PreviewRoom[], stats: RoomFirstStats) {
+  const suppressed = new Set(
+    Object.values(nodes).flatMap((n) =>
+      n.type === 'ceiling' && n.zoneId && roomCeilingSuppressed(n, nodes) ? [n.zoneId] : [],
+    ),
+  )
   const coverings = Object.values(nodes).filter(
     (node): node is CeilingNode => node.type === 'ceiling' && meta(node).ifcType === 'IFCCOVERING',
   )
@@ -940,6 +946,7 @@ function assignCeilings(nodes: SceneNodes, rooms: PreviewRoom[], stats: RoomFirs
   for (const room of rooms) {
     const zone = room.zoneId ? nodes[room.zoneId] : undefined
     if (zone?.type !== 'zone') continue
+    if (suppressed.has(zone.id) || zone.hasCeiling === false) continue
     const [best] = coverings
       .filter((ceiling) => ceiling.parentId === room.levelId)
       .map((ceiling) => ({

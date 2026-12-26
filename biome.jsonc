@@ -328,7 +328,6 @@
         "!**/*.test.ts",
         "!**/*.test.tsx",
         "!packages/editor/src/lib/geometry-script/author.ts",
-        "!packages/editor/src/lib/point-ask/suggestions.ts",
         "!packages/editor/src/lib/print-feature-thickness.ts",
         "!packages/viewer/src/ui/lib/node-display-label.ts"
       ],
@@ -347,6 +346,17 @@
         "!packages/nodes/src/shared/polygon-centroid-move.ts"
       ],
       "plugins": ["./scripts/biome/shift-snap-bypass.grit"]
+    },
+    // Packages that read these sources check them too: a node of any kind is spread in one place.
+    {
+      "includes": [
+        "packages/editor/src/**",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!**/__tests__/**",
+        "!**/__bench__/**"
+      ],
+      "plugins": ["./scripts/biome/node-spread.grit"]
     },
     // Browser code must work outside a secure context: self-hosted editors are reached over plain HTTP.
     {
@@ -377,29 +387,17 @@
         // Drag and affordance sessions.
         "!packages/nodes/src/cabinet/floorplan-move.ts",
         "!packages/nodes/src/construction-dimension/floorplan-affordances.ts",
-        "!packages/nodes/src/fence/actions/move-endpoint.ts",
-        "!packages/nodes/src/fence/floorplan-affordances.ts",
         "!packages/nodes/src/lawn/brush.ts",
         "!packages/nodes/src/measurement/floorplan-affordance.ts",
-        "!packages/nodes/src/pipe-segment/grade-affordance.ts",
-        "!packages/nodes/src/shared/follower-frames.ts",
-        "!packages/nodes/src/shared/handle-drag-scope.ts",
-        "!packages/nodes/src/shared/path-point-affordance.ts",
-        "!packages/nodes/src/shared/path-segment-affordance.ts",
         "!packages/nodes/src/shared/polygon-centroid-move.ts",
-        "!packages/nodes/src/shared/run-move-connectivity.ts",
         // Tool helpers and commits.
         "!packages/nodes/src/column/hosted-resize.ts",
         "!packages/nodes/src/duct-segment/continuation.ts",
-        "!packages/nodes/src/fence/drafting.ts",
         "!packages/nodes/src/measurement/surface-query.ts",
         "!packages/nodes/src/pipe-segment/continuation.ts",
         "!packages/nodes/src/roof/roof-level-target.ts",
-        "!packages/nodes/src/shared/accessory-cursor.ts",
-        "!packages/nodes/src/shared/commit-opening-move.ts",
         "!packages/nodes/src/shared/fitting-rotation.ts",
         "!packages/nodes/src/shared/opening-guides-runtime.ts",
-        "!packages/nodes/src/shared/opening-move-history.ts",
         "!packages/nodes/src/shared/opening-swap.ts",
         "!packages/nodes/src/shared/roof-segment-hit.ts",
         "!packages/nodes/src/stair/placement.ts",
@@ -428,7 +426,6 @@
         "!packages/nodes/src/fence-feature/interaction.ts",
         "!packages/nodes/src/fence-feature/walk-pose.ts",
         "!packages/nodes/src/hedge/parametrics.ts",
-        "!packages/nodes/src/pipe-fitting/definition.edit.ts",
         "!packages/nodes/src/planting/parametrics.ts",
         "!packages/nodes/src/procedural-item/definition.edit.ts",
         "!packages/nodes/src/rock/parametrics.ts",

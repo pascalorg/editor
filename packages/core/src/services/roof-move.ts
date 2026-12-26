@@ -1,8 +1,10 @@
 import { applySceneChanges } from '../agent-operations/apply-changes'
 import type { SceneChanges, SceneNodes } from '../agent-operations/types'
+import { boundTop } from '../intent/bindings'
+import { topFollowOf } from '../intent/top-follow'
 import { getLevelDisplayName } from '../lib/level-name'
 import { roofFaceShapes } from '../registry/roofs'
-import { queryNodes } from '../runtime/node-queries'
+import { levelById, queryNodes } from '../runtime/node-queries'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -12,11 +14,17 @@ import {
   type RoofNode,
   type RoofSegmentNode,
 } from '../schema'
-import { hasNativeTrait } from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeRoof, isNativeRoofSegment } from '../schema/element-base-kinds'
 import { resolveRoofElevation } from '../systems/roof/roof-elevation'
-import { roofWallTop } from '../systems/roof/roof-plate'
+import { attachedWalls, roofWallTop } from '../systems/roof/roof-plate'
 import { segmentBearing } from './roof-bearing'
-import { coveredStoreyId, planRoofLevel, type RoofLevelPlan, servesAsRoofLevel } from './roof-level'
+import {
+  coveredStoreyId,
+  planRoofLevel,
+  type RoofLevelPlan,
+  servesAsRoofLevel,
+  storeyCarryingRoof,
+} from './roof-level'
 import { getLevelBelow, getLevelElevations, type LevelElevation } from './storey'
 
 /**
@@ -31,7 +39,7 @@ type LevelElevations = ReturnType<typeof getLevelElevations>
 const segmentsOf = (nodes: Nodes, roof: RoofNode) =>
   roof.children
     .map((id) => nodes[id])
-    .filter((child): child is RoofSegmentNode => child?.type === 'roof-segment')
+    .filter((child): child is RoofSegmentNode => isNativeRoofSegment(child))
 
 /**
  * Where a roof bears, from the floor of the level holding it (m): the lowest of its segments' bases
@@ -68,10 +76,10 @@ function bearsOn(nodes: Nodes, roof: RoofNode, levelId: string): boolean {
  */
 export function isRoofOnStoreyWalls(nodes: Nodes, roofId: string): boolean {
   const roof = nodes[roofId]
-  const level = hasNativeTrait(roof, 'canopy') ? nodes[roof.parentId ?? ''] : undefined
+  const level = isNativeRoof(roof) ? levelById(nodes, roof.parentId) : undefined
   if (
-    !hasNativeTrait(roof, 'canopy') ||
-    level?.type !== 'level' ||
+    !isNativeRoof(roof) ||
+    !level ||
     servesAsRoofLevel(nodes, level) ||
     roof.support?.kind === 'roof'
   )
@@ -170,13 +178,12 @@ function planRoofMove(nodes: Nodes, storeyId: string, roofs: RoofNode[]): RoofMo
  * storey holds no such roof. Pure: one set of changes, so one undo step.
  */
 export function planRoofsOffStorey(nodes: Nodes, storeyId: string): RoofMove | null {
-  const storey = nodes[storeyId]
-  if (storey?.type !== 'level') return null
+  const storey = levelById(nodes, storeyId)
+  if (!storey) return null
   const roofs = storey.children
     .map((id) => nodes[id])
     .filter(
-      (child): child is RoofNode =>
-        hasNativeTrait(child, 'canopy') && isRoofOnStoreyWalls(nodes, child.id),
+      (child): child is RoofNode => isNativeRoof(child) && isRoofOnStoreyWalls(nodes, child.id),
     )
   return roofs.length ? planRoofMove(nodes, storeyId, roofs) : null
 }
@@ -187,8 +194,8 @@ export function planRoofsOffStorey(nodes: Nodes, storeyId: string): RoofMove | n
  * lower wing's roof, where the rule puts it).
  */
 function standsOver(nodes: Nodes, roof: RoofNode, storeyId: string): boolean {
-  const level = nodes[roof.parentId ?? '']
-  if (level?.type !== 'level' || coveredStoreyId(nodes, roof) !== storeyId) return false
+  const level = levelById(nodes, roof.parentId)
+  if (!level || coveredStoreyId(nodes, roof) !== storeyId) return false
   return (
     servesAsRoofLevel(nodes, level) ||
     (bearsOn(nodes, roof, storeyId) && !bearsOn(nodes, roof, level.id))
@@ -223,6 +230,8 @@ function levelsBetween(
  * support level or a level still to be built between them, made taller or shorter), as it did when
  * it lived on the storey. The updates that keep it there from `before` to `after`; a roof moved in
  * between, or whose level stands over another storey or other levels now, is left where it is.
+ * One with walls of the storey attached stands on the storey instead: it goes up by as much as that
+ * gets taller.
  */
 export function roofsKeptOverStorey(
   before: Nodes,
@@ -234,17 +243,18 @@ export function roofsKeptOverStorey(
     (of.get(levelId)?.baseY ?? 0) - (of.get(storeyId)?.baseY ?? 0)
   const updates: { id: AnyNodeId; data: Pick<RoofNode, 'position'> }[] = []
   for (const roof of queryNodes<RoofNode>(after as SceneNodes, { type: 'roof' })) {
-    if (roof.support?.kind !== 'level' || !roof.parentId) continue
+    if (!roof.parentId || roof.support?.kind === 'roof') continue
     const prior = before[roof.id]
     if (
-      !hasNativeTrait(prior, 'canopy') ||
+      !isNativeRoof(prior) ||
       prior.parentId !== roof.parentId ||
       prior.position[1] !== roof.position[1]
     )
       continue
     const storeyId = coveredStoreyId(after, roof)
-    if (!storeyId || storeyId === roof.parentId || coveredStoreyId(before, prior) !== storeyId)
-      continue
+    if (!storeyId || coveredStoreyId(before, prior) !== storeyId) continue
+    const attached = attachedWalls(roof, after, storeyId).length > 0
+    if (!attached && (roof.support?.kind !== 'level' || storeyId === roof.parentId)) continue
     elevations ??= {
       was: getLevelElevations(before as Record<AnyNodeId, AnyNode>),
       now: getLevelElevations(after as Record<AnyNodeId, AnyNode>),
@@ -253,15 +263,51 @@ export function roofsKeptOverStorey(
     // A level put in, taken out or reordered between them: the roof moves with its level (#1039).
     const between = levelsBetween(now, storeyId, roof.parentId)
     if (between !== levelsBetween(was, storeyId, roof.parentId)) continue
-    const drift = rise(now, roof.parentId, storeyId) - rise(was, roof.parentId, storeyId)
-    if (Math.abs(drift) < 1e-6 || !standsOver(before, prior, storeyId)) continue
+    const taller = attached
+      ? (now.get(storeyId)?.height ?? 0) - (was.get(storeyId)?.height ?? 0)
+      : 0
+    const drift = rise(now, roof.parentId, storeyId) - rise(was, roof.parentId, storeyId) - taller
+    if (Math.abs(drift) < 1e-6 || !(attached || standsOver(before, prior, storeyId))) continue
     // Over levels between, only a roof on the storey's walls stays on them: one a new level lifted
     // off them stays on top of that level.
-    if (between && !bearsOn(before, prior, storeyId)) continue
+    if (!attached && between && !bearsOn(before, prior, storeyId)) continue
     const [x, y, z] = roof.position
     updates.push({ id: roof.id, data: { position: [x, y - drift, z] } })
   }
   return updates
+}
+
+/**
+ * What follows a roof and an edit of the levels takes from under it: another storey stands under it
+ * now, so each goes back to the top of its own. A copied storey keeps the roof over the storey it
+ * came from only where that stands over the copy.
+ */
+export function topsOffTheirRoofs(
+  before: Nodes,
+  after: Nodes,
+): { id: AnyNodeId; data: Partial<AnyNode> }[] {
+  const under = (nodes: Nodes, node: AnyNode) => {
+    const roof = nodes[boundTop(node)?.target ?? '']
+    const level = hasNativeTrait(roof, 'canopy') ? nodes[roof.parentId ?? ''] : undefined
+    if (level?.type !== 'level') return null
+    return level.id === node.parentId || storeyCarryingRoof(nodes, level) === node.parentId
+  }
+  return Object.values(after).flatMap((node) => {
+    const follow = boundTop(node) && topFollowOf(node)
+    if (!follow || under(after, node) !== false) return []
+    const was = before[node.id]
+    const stood = was ? under(before, was) : !before[node.parentId ?? '']
+    return stood ? [{ id: node.id, data: follow.toStorey(node) }] : []
+  })
+}
+
+/** Said of them, where an edit says what it did. */
+export function topsOffTheirRoofsNote(walls: number, rooms: number): string {
+  const some = (count: number, one: string) =>
+    count > 1 ? [`${count} ${one}s`] : count ? [`a ${one}`] : []
+  const who = [...some(walls, 'wall'), ...some(rooms, 'room')].join(' and ')
+  const many = walls + rooms > 1
+  return `The roof stands over another storey now: ${who} attached to it ${many ? 'are' : 'is'} back at the top of ${many ? 'their' : 'its'} own storey.`
 }
 
 const r3 = (value: number) => Math.round(value * 1000) / 1000
@@ -282,7 +328,7 @@ const PLACEMENT = ['parentId', 'position', 'rotation', 'support', 'children'] as
 /** Whether a write made a roof, or moved, turned or reshaped it: its placement or a segment differs. */
 function touched(before: Nodes, after: Nodes, roof: RoofNode): boolean {
   const prior = before[roof.id]
-  if (!hasNativeTrait(prior, 'canopy')) return true
+  if (!isNativeRoof(prior)) return true
   return (
     PLACEMENT.some((key) => !same(prior[key], roof[key])) ||
     roof.children.some((id) => !same(before[id], after[id]))
@@ -307,11 +353,11 @@ export type RoofSeat = {
 export function planRoofSeats(before: Nodes, after: Nodes): RoofSeat | null {
   const byStorey = new Map<string, RoofNode[]>()
   for (const node of queryNodes<RoofNode>(after as SceneNodes, { type: 'roof' })) {
-    if (!hasNativeTrait(node, 'canopy') || !node.parentId) continue
+    if (!isNativeRoof(node) || !node.parentId) continue
     if (!(touched(before, after, node) && isRoofOnStoreyWalls(after, node.id))) continue
     const prior = before[node.id]
     if (
-      hasNativeTrait(prior, 'canopy') &&
+      isNativeRoof(prior) &&
       prior.parentId === node.parentId &&
       isRoofOnStoreyWalls(before, node.id)
     )

@@ -1068,3 +1068,32 @@ test('skylights: opening sashes rise when open and clip to a trimmed roof segmen
   expectTransferable(onRoof)
   expect(skylightSegmentLocalPose(node, segment).position[1]).toBeGreaterThan(0.5)
 })
+
+test('a room that follows a roof has no automatic ceiling, in 3D or on the plan; one of any height has it there', async () => {
+  const { buildCeilingFloorplan } = await import('../../ceiling/floorplan')
+  const polygon = square(0, 0, 4)
+  const top = { target: 'roof_over', feature: 'underside', offset: 0 }
+  const room = Core.ZoneNode.parse({ id: 'zone_hall', name: 'Hall', polygon, top })
+  const ceiling = Core.CeilingNode.parse({ polygon, zoneId: room.id, boundary: 'auto' })
+  const nodes = byId(room, ceiling)
+  const build = () =>
+    ViewerGeometry.buildPlainCeilingGeometry(
+      input(ceiling, {
+        ...resolveCeilingGeometryDependenciesForNodes(ceiling, nodes),
+        grid: true,
+        capColor: '#fff',
+      }),
+    )
+  expect(build().parts).toHaveLength(0)
+  expect(
+    buildCeilingFloorplan(ceiling, {
+      resolve: (id: string) => nodes[id as Core.AnyNodeId],
+      sceneNodes: nodes,
+    } as Core.GeometryContext),
+  ).toBeNull()
+  for (const flat of [undefined, { value: 6 }]) {
+    nodes[room.id] = { ...room, top: flat }
+    expect(build().parts.length).toBeGreaterThan(0)
+  }
+  expect(ceiling.visible).toBeTrue()
+})

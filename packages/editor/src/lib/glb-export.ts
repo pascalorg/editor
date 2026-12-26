@@ -7,6 +7,7 @@ import {
   findLevelAncestorId,
   type GeometryContext,
   getLevelDisplayName,
+  hasNativeTrait,
   hidesDescendants,
   isNativeDoor,
   isNativeWindow,
@@ -1609,7 +1610,7 @@ function bakeAnimationClips(
     if (!node || !target) continue
 
     // A window or door built from a script carries its clips like an authored item.
-    const scripted = (isNativeDoor(node) || isNativeWindow(node)) && node.source
+    const scripted = hasNativeTrait(node, 'wallCut') && node.source
     const clip =
       bakeRegistryAnimationClips(node, target) ??
       (scripted

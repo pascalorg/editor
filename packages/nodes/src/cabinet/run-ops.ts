@@ -466,13 +466,16 @@ export function resolveCabinetType(module: CabinetModuleNode, run?: CabinetNode)
   return run?.runTier === 'tall' ? 'tall' : 'base'
 }
 
+/** The modules of a run from left to right, whatever order they are stored in. */
 export function cabinetModulesForRun(
   run: CabinetNode,
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
 ): CabinetModuleNode[] {
-  return (run.children ?? [])
-    .map((id) => nodes[id as AnyNodeId])
-    .filter((child): child is CabinetModuleNode => child?.type === 'cabinet-module')
+  return sortRunModules(
+    (run.children ?? [])
+      .map((id) => nodes[id as AnyNodeId])
+      .filter((child): child is CabinetModuleNode => child?.type === 'cabinet-module'),
+  )
 }
 
 const EQUALIZABLE_CABINET_COMPARTMENTS = new Set(['shelf', 'drawer', 'door'])
@@ -2167,9 +2170,7 @@ function syncDerivedCornerRun({
   })
   if (!layout) return
 
-  const modules = [...cabinetModulesForRun(run, sceneApi.nodes())].sort(
-    (a, b) => a.position[0] - b.position[0],
-  )
+  const modules = cabinetModulesForRun(run, sceneApi.nodes())
   if (modules.length === 0) return
 
   const fullSpecs =

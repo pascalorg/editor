@@ -7,6 +7,7 @@ import {
   getNodeIntentPlanAnchor,
   type HandleDragModifiers,
   type HandleEditPlan,
+  type HandleReadout,
   isNativeWall,
   type PointHandle,
   type SceneApi,
@@ -14,11 +15,13 @@ import {
 } from '@pascal-app/core'
 import { fieldsPlan } from '../../../lib/edit-consent'
 import { rebasePatch, rebaseStart } from '../../../lib/gesture-changes'
+import { nodeWith, patchWith } from '../../../lib/node-with'
 import { drawnEdit, editKey } from '../../../lib/shown-edit'
 import useEditor, {
   isAngleSnapActive,
   isGridSnapActive,
   isMagneticSnapActive,
+  isSnappingOff,
 } from '../../../store/use-editor'
 import { stopOf, useHandleReadout } from '../../../store/use-handle-readout'
 import { alignExtent } from './extent-alignment'
@@ -159,6 +162,40 @@ export function wallSizePlan(wall: AnyNode, sceneApi: SceneApi) {
   }
 }
 
+/** The edit a drag last planned: what both views show of it, and what a release writes. */
+function plannedEdit(nodeId: AnyNodeId, sceneApi: SceneApi) {
+  let edit: HandleEditPlan | null = null
+  let shown: ShownPlan | null = null
+  let drawn: ReturnType<typeof drawnEdit> = { writes: [], drafts: [] }
+  return {
+    /** Takes the edit of this move, and gives what it does to the dragged node itself. */
+    take(next: HandleEditPlan | null): Partial<AnyNode> | undefined {
+      edit = next
+      shown = edit && shownAs(edit, sceneApi.nodes())
+      drawn = edit ? drawnEdit(edit, sceneApi.nodes()) : { writes: [], drafts: [] }
+      return drawn.writes.find(([id]) => id === nodeId)?.[1]
+    },
+    say(items: readonly HandleReadout[], at: readonly number[]) {
+      const point: [number, number, number] = [at[0]!, at[1]!, at[2]!]
+      useHandleReadout.setState({
+        nodeId,
+        items,
+        drafts: drawn.drafts,
+        edit,
+        stop: stopOf(edit, point),
+      })
+    },
+    writes: () => drawn.writes,
+    hooks: {
+      plan: () => shown,
+      related: () => drawn.writes,
+      commit: () => {
+        if (edit && !edit.refused) sceneApi.applyChanges?.(edit.changes)
+      },
+    },
+  }
+}
+
 /** Extent drags take the raw scalar: initial value + travel × anchor factor. */
 export function createExtentDrag({
   descriptor,
@@ -194,7 +231,7 @@ export function createExtentDrag({
       magneticSnap: descriptor.magneticSnap
         ? (v) => descriptor.magneticSnap?.(initialNode, v, sceneApi) ?? v
         : (v) => alignExtent(descriptor, initialNode, v, sceneApi),
-      connectionSnapActive: !mods.altKey,
+      connectionSnapActive: !mods.altKey && !isSnappingOff(),
       connectionSnap: descriptor.connectionSnap
         ? (v) => descriptor.connectionSnap?.(initialNode, v, sceneApi) ?? v
         : undefined,
@@ -203,24 +240,42 @@ export function createExtentDrag({
   }
   const initialValue = descriptor.currentValue(initialNode)
   let last = initialValue
+  const { plan, readout } = descriptor
+  const planned = plannedEdit(nodeId, sceneApi)
+
+  const applyWithPlan = (next: number, mods: HandleDragModifiers): Partial<AnyNode> => {
+    held = mods
+    const from = plan ? (sceneApi.get(nodeId) ?? initialNode) : initialNode
+    let patch = binding.apply(next, mods)
+    if (plan) patch = patchWith(patch, planned.take(plan(from, patch, sceneApi, mods)))
+    if (readout || plan) {
+      const shown = nodeWith(from, patch)
+      planned.say(
+        readout?.(from, patch, sceneApi, mods) ?? [],
+        descriptor.placement.position(shown, sceneApi),
+      )
+    }
+    return patch
+  }
+
   return {
     overrideId: binding.overrideId,
-    commit: descriptor.commit && ((patch) => commit(patch, held)),
+    ...(plan
+      ? planned.hooks
+      : {
+          commit: descriptor.commit && ((patch) => commit(patch, held)),
+          related: binding.related,
+        }),
     initialValue,
     factor: linearResizeFactor(descriptor),
     min,
     max,
     value,
-    patch(next, mods) {
-      held = mods
-      return binding.apply(next, mods)
-    },
+    patch: applyWithPlan,
     move(raw, mods) {
-      held = mods
       last = value(raw, mods, last)
-      return binding.apply(last, mods)
+      return applyWithPlan(last, mods)
     },
-    related: binding.related,
   }
 }
 
@@ -238,15 +293,16 @@ export function createAngleSweep(
     Math.atan2(Math.sin(bearing - initialBearing), Math.cos(bearing - initialBearing))
 }
 
-/** Whole-node rotation snaps to the angle step; Alt, `continuous` or snapping off keep it free. */
+/** Whole-node rotation snaps to the angle step (or descriptor `step`); Alt, `continuous` or snapping off keep it free. */
 export function resolveAngleDelta(
-  descriptor: Pick<AngleHandle, 'shape' | 'continuous'>,
+  descriptor: Pick<AngleHandle, 'shape' | 'continuous' | 'step'>,
   sweep: number,
   altKey: boolean,
 ): number {
   if (descriptor.shape !== 'rotate' || descriptor.continuous || altKey || !isAngleSnapActive())
     return sweep
-  return Math.round(sweep / TUNING.turn.step) * TUNING.turn.step
+  const step = descriptor.step ?? TUNING.turn.step
+  return Math.round(sweep / step) * step
 }
 
 /** Angle drags take the raw sweep from `createAngleSweep`. */
@@ -263,12 +319,21 @@ export function createAngleDrag({
 }): DescriptorDrag<number> & { delta(sweep: number, altKey: boolean): number } {
   const delta = (sweep: number, altKey: boolean) => resolveAngleDelta(descriptor, sweep, altKey)
   const overrideId = descriptor.target?.(initialNode, sceneApi) ?? nodeId
+  const { plan } = descriptor
+  const planned = plannedEdit(nodeId, sceneApi)
   return {
     overrideId,
     delta,
     commit: descriptor.commit && commitFromCurrent(descriptor, initialNode, overrideId, sceneApi),
-    move: (sweep, mods) =>
-      descriptor.apply(initialNode, delta(sweep, mods.altKey), sceneApi) as Partial<AnyNode>,
+    ...(plan && planned.hooks),
+    move: (sweep, mods) => {
+      const from = plan ? (sceneApi.get(nodeId) ?? initialNode) : initialNode
+      const patch = descriptor.apply(from, delta(sweep, mods.altKey), sceneApi) as Partial<AnyNode>
+      if (!plan) return patch
+      const own = planned.take(plan(from, patch, sceneApi, mods))
+      planned.say([], descriptor.placement.position(from, sceneApi))
+      return patchWith(patch, own)
+    },
   }
 }
 
@@ -307,9 +372,14 @@ export function createPointDrag({
   let at: [number, number, number] = [...start]
   let owned: RelatedPreview = []
   let shown = '[]'
-  let edit: HandleEditPlan | null = null
-  let shownPlan: ShownPlan | null = null
-  let drawn: ReturnType<typeof drawnEdit> = { writes: [], drafts: [] }
+  const planned = plannedEdit(nodeId, sceneApi)
+  type Reached = {
+    patch: Partial<AnyNode>
+    edit: HandleEditPlan | null
+    at: [number, number, number]
+    nodes: ReturnType<SceneApi['nodes']> | null
+  }
+  let reached: Reached = { patch: {}, edit: null, at: [...start], nodes: null }
   // The nodes the drag writes, as they were when it first showed them.
   const found = new Map<AnyNodeId, AnyNode | undefined>()
   const overrideId = descriptor.target?.(initialNode, sceneApi) ?? nodeId
@@ -330,13 +400,8 @@ export function createPointDrag({
     ...(descriptor.outline && { outline: { field: descriptor.outline, at: () => at } }),
     // What owns the edited point is written; the node's own patch only showed it. Someone else can
     // move, reshape or delete the owner between the last move and the release: theirs stands.
-    ...((writes || plan) && { related: () => owned }),
-    ...(plan && {
-      plan: () => shownPlan,
-      commit: () => {
-        if (edit && !edit.refused) sceneApi.applyChanges?.(edit.changes)
-      },
-    }),
+    ...(plan && planned.hooks),
+    ...(writes && { related: () => owned }),
     ...((writes || descriptor.commit) && {
       commit: (patch: Partial<AnyNode>) => {
         if (writes && !holds(patch)) return
@@ -368,22 +433,31 @@ export function createPointDrag({
       at = next
       // A plan is made from the node as it stands now: someone else can edit it during the drag.
       const from = plan && !authored ? (sceneApi.get(nodeId) ?? initialNode) : initialNode
-      let patch = descriptor.apply(from, next, sceneApi, mods) as Partial<AnyNode>
-      if (plan) {
-        edit = plan(from, patch, sceneApi, mods)
-        shownPlan = edit && shownAs(edit, sceneApi.nodes())
-        drawn = edit ? drawnEdit(edit, sceneApi.nodes()) : { writes: [], drafts: [] }
-        owned = drawn.writes
-        patch = { ...patch, ...owned.find(([id]) => id === nodeId)?.[1] } as Partial<AnyNode>
+      /** What the drag does with its point at a place; null where nothing would be left of a line. */
+      const reach = (at: [number, number, number]): Reached | null => {
+        const patch = descriptor.apply(from, at, sceneApi, mods) as Partial<AnyNode>
+        const edit = plan?.(from, patch, sceneApi, mods) ?? null
+        if (!Object.keys(patch).length || (edit?.refused && !edit.reason)) return null
+        return { patch, edit, at, nodes: sceneApi.nodes() }
       }
-      if (readout || plan)
-        useHandleReadout.setState({
-          nodeId,
-          items: readout?.(from, patch, sceneApi, mods) ?? [],
-          drafts: drawn.drafts,
-          edit: edit ?? null,
-          stop: stopOf(edit, next),
-        })
+      // From there it stays at the last place it could go, as the scene has that place now.
+      const last = reached
+      reached =
+        reach(next) ??
+        (last.nodes && last.nodes !== sceneApi.nodes()
+          ? (reach(last.at) ?? { ...last, patch: {}, edit: null, nodes: null })
+          : last)
+      let { patch } = reached
+      if (plan) {
+        const { edit } = reached
+        // A plan that changes nothing shows the node as it is, wherever the pointer went. One that
+        // writes what owns the node's shape shows that shape on the node.
+        const own = planned.take(edit)
+        const stays =
+          edit && !planned.writes().length && !edit.changes.update.some(({ id }) => id === nodeId)
+        patch = stays ? {} : patchWith(patch, own)
+      }
+      if (readout || plan) planned.say(readout?.(from, patch, sceneApi, mods) ?? [], next)
       if (writes) {
         owned = writes(initialNode, patch, sceneApi, mods)
         shown = JSON.stringify(owned)

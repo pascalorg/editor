@@ -42,6 +42,24 @@ function getBaseElevationHandle(slab: SlabNode) {
 }
 
 describe('slabDefinition handles', () => {
+  test('a hole that comes or goes in a drag leaves the handles of the slab itself where they are', () => {
+    const handlesOf = (slab: SlabNode) =>
+      (slabDefinition.handles as (slab: SlabNode) => { kind: string; field?: string }[])(slab).map(
+        ({ kind, field }) => `${kind} ${field}`,
+      )
+    const polygon = [
+      [0, 0],
+      [4, 0],
+      [4, 4],
+      [0, 4],
+    ]
+    const hole = polygon.map(([x, z]) => [x! / 4 + 1, z! / 4 + 1])
+    const whole = handlesOf(SlabNode.parse({ polygon }))
+    const cut = handlesOf(SlabNode.parse({ polygon, holes: [hole] }))
+    expect(cut.length).toBeGreaterThan(whole.length)
+    expect(cut.slice(0, whole.length)).toEqual(whole)
+  })
+
   test('keeps the thickness handle over solid slab area when the center is a hole', () => {
     const slab = SlabNode.parse({
       polygon: [

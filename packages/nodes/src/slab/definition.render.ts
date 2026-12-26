@@ -1,4 +1,4 @@
-import { type SlabNode as SlabNodeType, slabSlots } from '@pascal-app/core'
+import { coreDefinitions, type SlabNode as SlabNodeType } from '@pascal-app/core'
 import { slabFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -40,6 +40,7 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
     autoFromWalls: false,
   }),
   capabilities: {
+    ...coreDefinitions['slab'],
     movable: {
       axes: ['x', 'z'],
       gridSnap: true,
@@ -68,7 +69,6 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
     deletable: true,
     // Unified slot model: one paintable floor surface with a declared default,
     // painted through the registry `capabilities.paint` dispatch like the shelf.
-    slots: () => slabSlots(),
   },
   relations: {
     hosts: ['item'],

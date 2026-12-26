@@ -1,9 +1,15 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  bestJoin,
   findLevelAncestorId,
   getRegistryVersion,
   isGeneralElement,
+  type JoinPlace,
+  type JoinPointer,
+  type JoinSide,
+  type JoinTarget,
+  mayJoin,
   type NodePort,
   nodeRegistry,
   useScene,
@@ -60,74 +66,19 @@ export function collectScenePorts(
   const result: ScenePort[] = []
   for (const node of candidates(nodes).owners) {
     if (
-      !node ||
-      node.visible === false ||
-      node.id === excludeNodeId ||
+      !mayJoin({ part: { id: excludeNodeId } }, { part: node }, { nodes }) ||
       (levelId && findLevelAncestorId(node.id, nodes) !== levelId)
     )
       continue
     const ports = nodeRegistry.forNode(node)?.ports?.(node)
     if (!ports) continue
     for (const port of ports) {
-      if (systems && port.system !== undefined && !systems.includes(port.system)) continue
-      result.push({ ...port, nodeId: node.id })
+      const end = { position: port.position, system: systems }
+      if (mayJoin({ end }, { part: node, end: port }, { nodes }))
+        result.push({ ...port, nodeId: node.id })
     }
   }
   return result
-}
-
-/**
- * Nearest port within `radius` of `point` on the XZ plane. Y is ignored —
- * grid events ride the floor plane while ports usually hang at duct
- * height, so a vertical-distance check would make elevated ports
- * unreachable. The snap adopts the port's full 3D position.
- */
-export function findNearestPortXZ(
-  point: readonly [number, number, number],
-  ports: ScenePort[],
-  radius: number,
-): ScenePort | null {
-  let best: ScenePort | null = null
-  let bestDistSq = radius * radius
-  for (const port of ports) {
-    const dx = port.position[0] - point[0]
-    const dz = port.position[2] - point[2]
-    const distSq = dx * dx + dz * dz
-    if (distSq <= bestDistSq) {
-      bestDistSq = distSq
-      best = port
-    }
-  }
-  return best
-}
-
-/** Nearest port using true 3D distance. Use this while drafting on a wall. */
-export function findNearestPort3D(
-  point: readonly [number, number, number],
-  ports: ScenePort[],
-  radius: number,
-  surface?: RunSurfaceTarget | null,
-): ScenePort | null {
-  let best: ScenePort | null = null
-  let bestDistSq = radius * radius
-  for (const port of ports) {
-    if (surface?.kind === 'wall') {
-      const planeDistance =
-        (port.position[0] - surface.frame.origin[0]) * surface.frame.normal[0] +
-        (port.position[1] - surface.frame.origin[1]) * surface.frame.normal[1] +
-        (port.position[2] - surface.frame.origin[2]) * surface.frame.normal[2]
-      if (Math.abs(planeDistance) > radius) continue
-    }
-    const dx = port.position[0] - point[0]
-    const dy = port.position[1] - point[1]
-    const dz = port.position[2] - point[2]
-    const distSq = dx * dx + dy * dy + dz * dz
-    if (distSq <= bestDistSq) {
-      bestDistSq = distSq
-      best = port
-    }
-  }
-  return best
 }
 
 // ─── Run-body hits ───────────────────────────────────────────────────
@@ -141,182 +92,54 @@ export type RunBodyHit = {
   point: [number, number, number]
 }
 
-/**
- * Nearest point on any run CENTERLINE of the given kinds within `radius` of `point`
- * on the XZ plane — how a branch taps the side of a trunk. Same XZ-only
- * distance convention as `findNearestPortXZ` (grid events ride the floor,
- * runs hang above it); the hit adopts the centerline's full 3D
- * position. Vertical risers project to a point in XZ and are skipped —
- * tapping those isn't meaningful.
- */
-export function findNearestRunBodyXZ(
-  point: readonly [number, number, number],
-  radius: number,
-  filter: { excludeNodeId?: AnyNodeId; kinds: readonly string[]; levelId?: AnyNodeId },
-  sceneNodes?: Readonly<Record<AnyNodeId, AnyNode>>,
-): RunBodyHit | null {
-  const { kinds } = filter
-  const nodes = sceneNodes ?? useScene.getState().nodes
-  let best: RunBodyHit | null = null
-  let bestDistSq = radius * radius
-  for (const node of candidates(nodes).runs) {
-    if (!node || !kinds.includes(node.type) || node.id === filter.excludeNodeId) continue
-    if (filter.levelId && findLevelAncestorId(node.id, nodes) !== filter.levelId) continue
-    const path = (node as { path?: Array<readonly [number, number, number]> }).path
-    if (!path) continue
-    for (let i = 0; i < path.length - 1; i++) {
-      const a = path[i]!
-      const b = path[i + 1]!
-      const abx = b[0] - a[0]
-      const abz = b[2] - a[2]
-      const lenSq = abx * abx + abz * abz
-      if (lenSq < 1e-8) continue // vertical riser — no XZ extent
-      const t = Math.min(
-        1,
-        Math.max(0, ((point[0] - a[0]) * abx + (point[2] - a[2]) * abz) / lenSq),
-      )
-      const cx = a[0] + abx * t
-      const cz = a[2] + abz * t
-      const dx = point[0] - cx
-      const dz = point[2] - cz
-      const distSq = dx * dx + dz * dz
-      if (distSq <= bestDistSq) {
-        bestDistSq = distSq
-        best = {
-          nodeId: node.id,
-          segmentIndex: i,
-          point: [cx, a[1] + (b[1] - a[1]) * t, cz],
-        }
-      }
-    }
-  }
-  return best
-}
-
-/** Nearest run centerline point using true 3D distance, including risers. */
-export function findNearestRunBody3D(
-  point: readonly [number, number, number],
-  radius: number,
-  filter: { excludeNodeId?: AnyNodeId; kinds: readonly string[]; levelId?: AnyNodeId },
-  surface?: RunSurfaceTarget | null,
-  sceneNodes?: Readonly<Record<AnyNodeId, AnyNode>>,
-): RunBodyHit | null {
-  const { kinds } = filter
-  const nodes = sceneNodes ?? useScene.getState().nodes
-  let best: RunBodyHit | null = null
-  let bestDistSq = radius * radius
-  for (const node of candidates(nodes).runs) {
-    if (!node || !kinds.includes(node.type) || node.id === filter.excludeNodeId) continue
-    if (filter.levelId && findLevelAncestorId(node.id, nodes) !== filter.levelId) continue
-    if (node.visible === false) continue
-    const path = (node as { path?: Array<readonly [number, number, number]> }).path
-    if (!path) continue
-    for (let i = 0; i < path.length - 1; i++) {
-      const a = path[i]!
-      const b = path[i + 1]!
-      if (surface?.kind === 'wall') {
-        const aPlane =
-          (a[0] - surface.frame.origin[0]) * surface.frame.normal[0] +
-          (a[1] - surface.frame.origin[1]) * surface.frame.normal[1] +
-          (a[2] - surface.frame.origin[2]) * surface.frame.normal[2]
-        const bPlane =
-          (b[0] - surface.frame.origin[0]) * surface.frame.normal[0] +
-          (b[1] - surface.frame.origin[1]) * surface.frame.normal[1] +
-          (b[2] - surface.frame.origin[2]) * surface.frame.normal[2]
-        if (Math.abs(aPlane) > radius && Math.abs(bPlane) > radius) continue
-      }
-      const abx = b[0] - a[0]
-      const aby = b[1] - a[1]
-      const abz = b[2] - a[2]
-      const lenSq = abx * abx + aby * aby + abz * abz
-      if (lenSq < 1e-8) continue
-      const t = Math.min(
-        1,
-        Math.max(
-          0,
-          ((point[0] - a[0]) * abx + (point[1] - a[1]) * aby + (point[2] - a[2]) * abz) / lenSq,
-        ),
-      )
-      const hit: [number, number, number] = [a[0] + abx * t, a[1] + aby * t, a[2] + abz * t]
-      const dx = point[0] - hit[0]
-      const dy = point[1] - hit[1]
-      const dz = point[2] - hit[2]
-      const distSq = dx * dx + dy * dy + dz * dz
-      if (distSq <= bestDistSq) {
-        bestDistSq = distSq
-        best = { nodeId: node.id, segmentIndex: i, point: hit }
-      }
-    }
-  }
-  return best
+type RunFilter = {
+  excludeNodeId?: AnyNodeId
+  kinds: readonly string[]
+  levelId?: AnyNodeId
+  /** What points at it, and at what. */
+  pointer?: JoinPointer
+  over?: string
 }
 
 /**
- * Where a drawn segment `start`→`end` crosses straight THROUGH an
- * existing run's centerline in XZ — the four-way (cross) case, as
- * opposed to ending ON a run (the tee case). The crossing must be
- * INTERIOR to both: strictly between the drawn segment's ends (so the
- * run truly passes through, not just touches at a tip — those are tee
- * taps) and strictly inside the hit trunk segment, clear of its joints
- * by `endMargin` meters so the run legs have room. The hit's `point`
- * adopts the trunk centerline's interpolated 3D position (the drawn run
- * snaps onto the trunk's height). Returns the nearest such crossing, or
- * null. Vertical risers (no XZ extent) are skipped, same as the body
- * query.
+ * The nearest place along a run of the given kinds within `radius` of `point`: how a branch taps
+ * the side of a trunk. `inPlan` measures as a plan shows it, where runs hang above the pointer and
+ * a riser is a point; the place found has the run's own height either way.
  */
-export function findRunBodyCrossingXZ(
-  start: readonly [number, number, number],
-  end: readonly [number, number, number],
-  endMargin: number,
-  filter: { excludeNodeId?: AnyNodeId; kinds: readonly string[] },
+export function findNearestRunBody(
+  point: readonly [number, number, number],
+  radius: number,
+  { excludeNodeId, kinds, levelId, pointer, over }: RunFilter,
+  sceneNodes?: Readonly<Record<AnyNodeId, AnyNode>>,
+  inPlan = false,
 ): RunBodyHit | null {
-  const { kinds } = filter
-  const { nodes } = useScene.getState()
-  const dx = end[0] - start[0]
-  const dz = end[2] - start[2]
-  const drawnLenSq = dx * dx + dz * dz
-  if (drawnLenSq < 1e-8) return null
-  const drawnLen = Math.sqrt(drawnLenSq)
-  // Interior margins as a fraction of each segment's length.
-  const drawnPad = Math.min(0.45, endMargin / drawnLen)
-  let best: RunBodyHit | null = null
-  let bestScore = Number.POSITIVE_INFINITY
+  const nodes = sceneNodes ?? useScene.getState().nodes
+  const offers: { a: JoinSide; b: JoinTarget; seen?: JoinPlace['seen']; hit: RunBodyHit }[] = []
   for (const node of candidates(nodes).runs) {
-    if (!node || !kinds.includes(node.type) || node.id === filter.excludeNodeId) continue
-    const path = (node as { path?: Array<readonly [number, number, number]> }).path
-    if (!path) continue
+    if (!kinds.includes(node.type)) continue
+    if (levelId && findLevelAncestorId(node.id, nodes) !== levelId) continue
+    const path = (node as { path?: Array<readonly [number, number, number]> }).path ?? []
     for (let i = 0; i < path.length - 1; i++) {
       const a = path[i]!
-      const b = path[i + 1]!
-      const ex = b[0] - a[0]
-      const ez = b[2] - a[2]
-      const runLenSq = ex * ex + ez * ez
-      if (runLenSq < 1e-8) continue // vertical riser — no XZ extent
-      // Solve start + s·d = a + t·e in XZ. denom is the 2D cross of the
-      // two directions; ~0 means parallel (no single crossing).
-      const denom = dx * ez - dz * ex
-      if (Math.abs(denom) < 1e-9) continue
-      const wx = a[0] - start[0]
-      const wz = a[2] - start[2]
-      const s = (wx * ez - wz * ex) / denom
-      const t = (wx * dz - wz * dx) / denom
-      const runLen = Math.sqrt(runLenSq)
-      const runPad = Math.min(0.45, endMargin / runLen)
-      // Strictly interior to both segments, clear of the trunk's joints.
-      if (s <= drawnPad || s >= 1 - drawnPad) continue
-      if (t <= runPad || t >= 1 - runPad) continue
-      // Prefer the crossing nearest the drawn start (first run hit).
-      if (s < bestScore) {
-        bestScore = s
-        best = {
-          nodeId: node.id,
-          segmentIndex: i,
-          point: [a[0] + ex * t, a[1] + (b[1] - a[1]) * t, a[2] + ez * t],
-        }
-      }
+      const along = path[i + 1]!.map((v, axis) => v - a[axis]!)
+      const measured = inPlan ? [along[0]!, 0, along[2]!] : along
+      const lengthSq = measured.reduce((sum, v) => sum + v * v, 0)
+      if (lengthSq < 1e-8) continue
+      const t = point.reduce((sum, v, axis) => sum + (v - a[axis]!) * measured[axis]!, 0) / lengthSq
+      const at = a.map(
+        (v, axis) => v + along[axis]! * Math.min(1, Math.max(0, t)),
+      ) as RunBodyHit['point']
+      const gap = Math.hypot(at[0] - point[0], inPlan ? 0 : at[1] - point[1], at[2] - point[2])
+      if (gap > radius) continue
+      offers.push({
+        a: { part: { id: excludeNodeId }, end: { position: point } },
+        b: { part: node, end: { position: at } },
+        seen: { gap, depth: inPlan ? -at[1] : 0 },
+        hit: { nodeId: node.id, segmentIndex: i, point: at },
+      })
     }
   }
-  return best
+  return bestJoin(offers, { nodes, pointer, over })?.hit ?? null
 }
 
 /** Surface-local crossing for wall drafting. Intersects projected U/V lines
@@ -359,11 +182,12 @@ export function findRunBodyCrossingSurface(
   let bestScore = Number.POSITIVE_INFINITY
   for (const node of candidates(nodes).runs) {
     if (
-      !node ||
-      node.visible === false ||
-      node.parentId !== surface.levelId ||
       !kinds.includes(node.type) ||
-      node.id === filter.excludeNodeId
+      !mayJoin(
+        { part: { id: filter.excludeNodeId, parentId: surface.levelId } },
+        { part: node },
+        { nodes },
+      )
     )
       continue
     const path = (node as { path?: Array<readonly [number, number, number]> }).path

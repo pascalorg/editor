@@ -19,6 +19,7 @@ import useDrawingView from '../../store/use-drawing-view'
 import useEditor from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
 import useInteractionScope, {
+  useDrawnHole,
   useMovingNode,
   useReshapingNode,
 } from '../../store/use-interaction-scope'
@@ -97,9 +98,7 @@ export function FloorplanRegisteredToolLayer() {
   const drawing = nodeRegistry.get(tool ?? '')?.placement?.family
   // A kind that is not drawing its outline (a lawn set to paint) keeps its own plan tool.
   const drawingReady = useDrawingFamilyReady(nodeRegistry.get(tool ?? ''))
-  const newHole = useInteractionScope(
-    (s) => s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1,
-  )
+  const newHole = useDrawnHole()
   if (moving && movesAsDrawing(moving)) return <DrawingFamilyMoveTool headless />
   if (
     newHole ||

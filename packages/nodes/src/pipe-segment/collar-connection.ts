@@ -1,4 +1,4 @@
-import { type AnyNode, linkedPortLinks, linkPorts, PipeFittingNode } from '@pascal-app/core'
+import { type AnyNode, linkPorts, PipeFittingNode, portTaken } from '@pascal-app/core'
 import { refuse } from '@pascal-app/core/agent-tools'
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Euler, Quaternion, Vector3 } from 'three'
@@ -22,7 +22,7 @@ export function pipeCollarOccupied(
 ): boolean {
   const owner = nodes[port.nodeId]
   if (!owner) return false
-  return linkedPortLinks(owner, (id) => nodes[id]).some((link) => link.port === port.id)
+  return portTaken(owner, port.id, (id) => nodes[id])
 }
 
 /** Fixed collars cannot be trimmed like pipe endpoints; leave straight along their axis. */

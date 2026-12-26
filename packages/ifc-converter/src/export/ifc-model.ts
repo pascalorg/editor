@@ -249,7 +249,10 @@ export class IfcModel {
     return this.step.add('IFCPRODUCTDEFINITIONSHAPE', null, null, representations)
   }
 
-  bodyRepresentation(type: 'SweptSolid' | 'Clipping' | 'Tessellation', items: StepRef[]): StepRef {
+  bodyRepresentation(
+    type: 'SweptSolid' | 'Clipping' | 'SolidModel' | 'Tessellation',
+    items: StepRef[],
+  ): StepRef {
     return this.step.add('IFCSHAPEREPRESENTATION', this.bodyContext, 'Body', type, items)
   }
 

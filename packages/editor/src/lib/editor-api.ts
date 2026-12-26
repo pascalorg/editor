@@ -1,13 +1,21 @@
-import { type AnyNode, type EditorApi, useScene } from '@pascal-app/core'
+import { type AnyNode, type EditorApi, nodeRegistry, useScene } from '@pascal-app/core'
 import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
 import { resolveDirectManipulationNode, resolveMoveActionNode } from './direct-manipulation'
-import {
-  controlPointReshapeScope,
-  endpointReshapeScope,
-  tangentReshapeScope,
-} from './interaction/scope'
+import type { InteractionScope } from './interaction/scope'
 import { type PressEvent, pressOf } from './press'
+
+/** Starts a reshape the kind brings a tool for; without one nothing would ever end it. */
+function engageReshape(
+  node: AnyNode,
+  reshape: string,
+  point: Pick<Extract<InteractionScope, { kind: 'reshaping' }>, 'endpoint' | 'index' | 'side'>,
+) {
+  if (!nodeRegistry.forNode(node)?.affordanceTools?.[reshape]) return
+  useInteractionScope
+    .getState()
+    .begin({ kind: 'reshaping', nodeId: node.id, reshape, driver: 'tool', ...point })
+}
 
 /**
  * Concrete {@link EditorApi} backed by `useEditor` + the interaction scope.
@@ -41,17 +49,8 @@ export function createEditorApi(press?: PressEvent): EditorApi {
       const target = resolveDirectManipulationNode(node, useScene.getState().nodes)
       editor.setMovingNode(target as Parameters<typeof editor.setMovingNode>[0])
     },
-    engageEndpointMove(node: AnyNode, endpoint: 'start' | 'end') {
-      // Endpoint reshape is kind-agnostic: the scope carries the node id + which
-      // endpoint, and consumers recover the node from the scene. Adding a new
-      // endpoint-draggable kind needs no entry here.
-      useInteractionScope.getState().begin(endpointReshapeScope(node.id, endpoint))
-    },
-    engageControlPointMove(node: AnyNode, index: number) {
-      useInteractionScope.getState().begin(controlPointReshapeScope(node.id, index))
-    },
-    engageTangentMove(node: AnyNode, index: number, side: 'in' | 'out') {
-      useInteractionScope.getState().begin(tangentReshapeScope(node.id, index, side))
-    },
+    engageEndpointMove: (node, endpoint) => engageReshape(node, 'endpoint', { endpoint }),
+    engageControlPointMove: (node, index) => engageReshape(node, 'control-point', { index }),
+    engageTangentMove: (node, index, side) => engageReshape(node, 'tangent', { index, side }),
   }
 }

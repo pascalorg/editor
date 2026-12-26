@@ -1,7 +1,7 @@
 import type { AnyNode } from '../schema'
+import type { Vec2 } from '../services/plan-geometry'
 import { computeSegmentTransforms, rotateXZ } from '../systems/stair/stair-footprint'
 import { resolveStairTotalRise } from '../systems/stair/stair-rise-query'
-import type { Vec2 } from './plan-geometry'
 import type { SceneNodes } from './types'
 
 export type StairNode = import('../schema/nodes/stair').StairNode

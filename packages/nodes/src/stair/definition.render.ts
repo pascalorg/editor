@@ -1,14 +1,14 @@
 import {
   type AnyNodeId,
-  getStairFloorPlacedFootprints,
+  coreDefinitions,
   StairNode as StairNodeSchema,
   type StairNode as StairNodeType,
   stairFootprintAABB,
-  stairSlots,
   storedPlacementFrame,
 } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { STAIR_ASK } from '../shared/ask-words'
 import { buildStairFloorplan } from './floorplan'
 import { StairNode } from './schema'
 
@@ -27,6 +27,7 @@ export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { k
     return rest
   },
   capabilities: {
+    ...coreDefinitions['stair'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     batchable: { scope: 'level' },
     reveal: { phase: 'circulation', style: 'drop', height: 2.5 },
@@ -41,7 +42,6 @@ export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { k
       'railingMode',
       'topLandingDepth',
     ],
-    hostRefFields: ['destinationSurfaceId'],
     surfacePlacement: 'floor-only',
     selectable: { hitVolume: 'bbox' },
     // A stair has no centred box footprint: straight = a cumulative
@@ -53,13 +53,7 @@ export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { k
       const aabb = stairFootprintAABB(node as StairNodeType, nodes)
       return aabb ? { shape: 'aabb', ...aabb } : null
     },
-    duplicable: { subtree: true },
     deletable: true,
-    floorPlaced: {
-      footprints: (node, ctx) =>
-        ctx ? getStairFloorPlacedFootprints(node as StairNodeType, ctx.nodes) : [],
-    },
-    slots: (node) => stairSlots(node as StairNodeType),
   },
   rendersChildren: false,
   renderer: {
@@ -85,6 +79,7 @@ export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { k
     description:
       'A stair composed of one or more flights with configurable treads, risers, railings.',
     icon: { kind: 'url', src: '/icons/stairs.webp' },
+    ask: STAIR_ASK,
     paletteSection: 'structure',
     paletteOrder: 110,
   },

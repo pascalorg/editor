@@ -43,6 +43,7 @@ export {
   poseDoorMovingParts,
   resolveDoorGeometryDependencies,
 } from './systems/door/door-recipe'
+export * from './systems/roof/roof-cuts'
 export * from './systems/roof/roof-recipe'
 export { roofMaterialSlots } from './systems/roof/roof-slot-descriptors'
 export { levelWallCladdingRef, levelWallFaceRef } from './systems/roof/roof-wall-materials'
@@ -55,6 +56,7 @@ export {
   buildOpeningCutoutGeometry,
   buildOpeningCutoutShape,
   getOpeningCutoutBottomPadding,
+  wallOpeningCuts,
 } from './systems/wall/opening-cutout-geometry'
 export {
   getWallFaceBaseAt,

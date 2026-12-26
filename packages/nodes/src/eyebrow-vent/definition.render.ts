@@ -1,4 +1,4 @@
-import { EyebrowVentNode as EyebrowVentNodeSchema, eyebrowVentSlots } from '@pascal-app/core'
+import { coreDefinitions, EyebrowVentNode as EyebrowVentNodeSchema } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -26,6 +26,7 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
     return rest
   },
   capabilities: {
+    ...coreDefinitions['roof-vent'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     alignmentFootprint: (node) => {
       const n = node as EyebrowVentNode
@@ -36,7 +37,6 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
       }
     },
     exterior: true,
-    slots: eyebrowVentSlots,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
@@ -53,7 +53,7 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
   },
   floorplan: buildEyebrowVentFloorplan,
   presentation: {
-    label: 'Eyebrow Vent',
+    label: 'Eyebrow vent',
     description: 'Low curved lens-shaped roof vent with a louvered front.',
     icon: { kind: 'url', src: '/icons/eyebrow-vent.webp' },
     paletteSection: 'structure',

@@ -70,7 +70,15 @@ beforeEach(async () => {
         defaults: () => ({}),
         capabilities: {},
         floorplanLinkedLevelIds: () => [level.id],
-        floorplan: () => ({ kind: 'rect', x: 3, y: 0, width: 1, height: 1 }),
+        computeFloorplanLevelData: ({ siblings }: { siblings: readonly AnyNode[] }) =>
+          siblings.length,
+        floorplan: (_: AnyNode, ctx: { levelData?: number }) => ({
+          kind: 'rect',
+          x: 3,
+          y: 0,
+          width: ctx.levelData ?? 0,
+          height: 1,
+        }),
       } as unknown as AnyNodeDefinition,
     ],
   })
@@ -80,8 +88,8 @@ afterEach(() => {
   restoreRegistry()
 })
 
-function exportedIds(installedPlugins: readonly string[] | undefined) {
-  return collectFloorplanGeometry(
+const exported = (installedPlugins: readonly string[] | undefined) =>
+  collectFloorplanGeometry(
     nodes,
     level.id,
     'full',
@@ -91,8 +99,9 @@ function exportedIds(installedPlugins: readonly string[] | undefined) {
     'floor-plan',
     'both',
     installedPlugins,
-  ).map(({ id }) => id)
-}
+  )
+const exportedIds = (installedPlugins: readonly string[] | undefined) =>
+  exported(installedPlugins).map(({ id }) => id)
 
 function previewMarkup(installedPlugins: readonly string[]) {
   return renderToStaticMarkup(
@@ -113,6 +122,11 @@ describe('floor-plan output of a plugin kind', () => {
 
   test('the PDF export draws level and linked-level kinds while the plugin is installed', () => {
     expect(exportedIds([PLUGIN_ID]).sort()).toEqual([bed.id, shaft.id].sort())
+  })
+
+  test('the PDF export gives a linked-level kind its level data without one of its own there', () => {
+    const drawn = exported([PLUGIN_ID]).find(({ id }) => id === shaft.id)
+    expect(drawn).toMatchObject({ model: { width: 1 } })
   })
 
   test('the PDF export omits level and linked-level kinds while the plugin is not installed', () => {

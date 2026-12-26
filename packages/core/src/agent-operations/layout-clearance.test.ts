@@ -23,8 +23,6 @@ import {
   WindowNode,
   ZoneNode,
 } from '../schema'
-import { authoredItem } from './__fixtures__/add-object-cases'
-import savedWallScreen from './__fixtures__/wall-screen.json'
 import {
   aabbsOverlap,
   clipPolygonToAabb,
@@ -35,15 +33,14 @@ import {
   itemNodePlanCorners,
   proceduralNodePlanCorners,
   resolveNodeLevelId,
-} from './door-clearance'
+} from '../services/door-clearance'
 import {
   anchorOf,
   furnitureKind,
   isFloorUnderlay,
   isWallDressing,
   wallBoundWord,
-} from './furniture-kind'
-import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
+} from '../services/furniture-kind'
 import {
   electSupportFloorLift,
   itemHosts,
@@ -55,7 +52,7 @@ import {
   resolveSupportRootElevation,
   supportAwareItemHeightRange,
   supportAwareProceduralHeightRange,
-} from './item-space'
+} from '../services/item-space'
 import {
   classifyPlacement,
   collectOccupiedFootprints,
@@ -73,7 +70,10 @@ import {
   scriptItemBoundsInLevel,
   scriptItemToLevel,
   wallFacesOn,
-} from './layout-clearance'
+} from '../services/layout-clearance'
+import { authoredItem } from './__fixtures__/add-object-cases'
+import savedWallScreen from './__fixtures__/wall-screen.json'
+import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
 
 function item(
   id: string,
@@ -7080,7 +7080,9 @@ describe('layout-clearance', () => {
         [unmountedOnCeiling.id, unmountedOnCeiling],
       ])
       expect(supportAwareItemHeightRange(unmountedOnCeiling, disallowedMap)).toBeNull()
-      expect(itemHeightsInLevel(unmountedOnCeiling, disallowedMap)).toBeUndefined()
+      expect(
+        itemHeightsInLevel(unmountedOnCeiling, Object.fromEntries(disallowedMap), disallowedMap),
+      ).toBeUndefined()
 
       // Multi-hop children[]-linked host subtree resolves supportAwareItemHeightRange
       const childLinkedTable = {

@@ -23,7 +23,7 @@ export {
 } from './components/inspection-views'
 export { LocalizedHtml } from './components/localized-html'
 export { DaylightMenu, EdgesToggleItem, QualityMenu } from './components/render-settings-menu'
-export { RoomAssemblyMesh } from './components/rooms/room-highlight'
+export { OpenedFloorMesh, RoomAssemblyMesh } from './components/rooms/room-highlight'
 export {
   RoomLabelAnchor3D,
   type RoomLabelEntry,

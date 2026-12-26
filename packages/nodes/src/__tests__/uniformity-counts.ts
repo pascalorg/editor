@@ -11,6 +11,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ELEMENT_BASE_KINDS } from '@pascal-app/core'
 import ts from '@typescript/typescript6'
 import { builtinPlugin } from '../index'
 
@@ -48,6 +49,11 @@ export type UniformityCounts = {
 }
 
 export type UniformityReport = UniformityCounts & {
+  /** Read-only breakdown. The editor total overlaps the three disjoint buckets. */
+  elementKindSwitches: number
+  spatialContainerSwitches: number
+  legacyAndFixtureSwitches: number
+  editorSwitches: number
   /** Kinds with a 3D `tool` only; the figure the plan first quoted (43). */
   placementTool3d: string[]
   inputHandlingEvidence: Record<string, string[]>
@@ -151,19 +157,61 @@ function guardName(expr: ts.Expression): string | undefined {
     return extractStringLiteral(bare.argumentExpression) ?? undefined
 }
 
-/** Build one vocabulary across both trees. A declaration, barrel or namespace need
- * not live in the file that branches. Generic construction and trait queries do
- * not narrow to a single built-in. */
+// Derive uniqueness from the shipped set, never the subset used in a test.
+// A trait shared by two constructions stops narrowing as soon as the second ships.
+function uniqueQuestions() {
+  const owners = new Map<string, string | undefined>()
+  const add = (key: string, kind: string) => {
+    if (!owners.has(key)) owners.set(key, kind)
+    else if (owners.get(key) !== kind) owners.set(key, undefined)
+  }
+  for (const [kind, entry] of Object.entries(ELEMENT_BASE_KINDS)) {
+    for (const trait of entry.traits) add(`traits:${trait}`, kind)
+    add(`frame:${entry.frame}`, kind)
+  }
+  for (const def of builtinPlugin.nodes ?? []) {
+    const schema = def.schema
+    for (const branch of 'branches' in schema ? Object.values(schema.branches) : [schema])
+      for (const key of Object.keys(branch.shape)) add(`field:${key}`, def.kind)
+    for (const group of [def, def.capabilities]) {
+      for (const [key, value] of Object.entries(group)) {
+        if (typeof value === 'string') add(`${key}:${value}`, def.kind)
+        if (value) add(`capability:${key}`, def.kind)
+      }
+    }
+  }
+  return owners
+}
+const unique = uniqueQuestions()
+const roles = new Map([
+  ['site', 'site'],
+  ['building', 'building'],
+  ['storey', 'level'],
+  ['space', 'zone'],
+  ['group', 'unit'],
+])
+
+function propertyKey(name: ts.PropertyName | undefined) {
+  if (!name) return null
+  if (ts.isComputedPropertyName(name)) return extractStringLiteral(name.expression)
+  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : null
+}
+
+/** Build one vocabulary across both trees, including predicates used through barrels. */
 function kindGuards(kinds: ReadonlySet<string>, sources: readonly ts.SourceFile[]) {
-  const names = new Set<string>()
-  const types = new Set<string>()
+  const names = new Map<string, string>([
+    ['levelById', 'level'],
+    ['roomById', 'zone'],
+    ['roomsOf', 'zone'],
+  ])
+  const types = new Map<string, string>()
   for (const kind of kinds) {
     const name = kind.replace(/(?:^|-)([a-z0-9])/g, (_, c) => c.toUpperCase())
-    types.add(`${name}Node`)
+    types.set(`${name}Node`, kind)
     if (kind === 'element') continue
     for (const prefix of ['is', 'isNative']) {
-      names.add(prefix + name)
-      names.add(`${prefix}${name}Node`)
+      names.set(prefix + name, kind)
+      names.set(`${prefix}${name}Node`, kind)
     }
   }
   function declare(name: string, fn: ts.FunctionLikeDeclaration) {
@@ -176,7 +224,7 @@ function kindGuards(kinds: ReadonlySet<string>, sources: readonly ts.SourceFile[
         types.has(target.typeName.text) &&
         target.typeName.text !== 'ElementNode'
       )
-        names.add(name)
+        names.set(name, types.get(target.typeName.text)!)
     }
     const result = ts.isBlock(fn.body)
       ? fn.body.statements.length === 1 && ts.isReturnStatement(fn.body.statements[0]!)
@@ -191,7 +239,7 @@ function kindGuards(kinds: ReadonlySet<string>, sources: readonly ts.SourceFile[
       ((isKindOrTypeExpression(test.left) && kinds.has(extractStringLiteral(test.right) ?? '')) ||
         (isKindOrTypeExpression(test.right) && kinds.has(extractStringLiteral(test.left) ?? '')))
     )
-      names.add(name)
+      names.set(name, extractStringLiteral(test.right) ?? extractStringLiteral(test.left)!)
   }
   const visit = (node: ts.Node) => {
     if (ts.isFunctionDeclaration(node) && node.name) declare(node.name.text, node)
@@ -204,7 +252,7 @@ function kindGuards(kinds: ReadonlySet<string>, sources: readonly ts.SourceFile[
         guardName(fn.expression) === 'nativeGuard' &&
         kinds.has((fn.arguments[0] && extractStringLiteral(fn.arguments[0])) || '')
       )
-        names.add(node.name.text)
+        names.set(node.name.text, extractStringLiteral(fn.arguments[0]!)!)
     }
     ts.forEachChild(node, visit)
   }
@@ -229,28 +277,122 @@ export function countKindSwitches(
 function countBranches(
   sf: ts.SourceFile,
   builtInKinds: ReadonlySet<string>,
-  guards: ReadonlySet<string>,
+  guards: ReadonlyMap<string, string>,
+  record?: (kind: string) => void,
 ) {
-  const aliases = new Set<string>()
-  const isGuard = (expr: ts.Expression) => {
+  const aliases = new Map<string, string>()
+  const guardKind = (expr: ts.Expression) => {
     const name = guardName(expr)
-    return !!name && (guards.has(name) || aliases.has(name))
+    return name && (aliases.get(name) ?? guards.get(name))
   }
   let count = 0
+  const hit = (kind: string | undefined) => {
+    if (!kind) return
+    count++
+    record?.(kind)
+  }
 
+  const literalKind = (arg?: ts.Expression) => {
+    const text = arg && extractStringLiteral(arg)
+    return text && builtInKinds.has(text) ? text : undefined
+  }
+  const question = (key: string | undefined, value: string | null) => {
+    const kind = unique.get(`${key}:${value}`)
+    if (kind && builtInKinds.has(kind)) hit(kind)
+  }
+  const helperNames = new Map<string, string>()
+  const objects = new Map<string, ts.ObjectLiteralExpression>()
+  const lookups = new Set<ts.Expression>()
+  const mixedKeys = new Map<ts.ObjectLiteralExpression, string>()
+  const handled = new Set<ts.Node>()
+  const table = (rows: ts.ArrayLiteralExpression, pairs = false) => {
+    handled.add(rows)
+    for (const row of rows.elements) {
+      if (pairs && ts.isArrayLiteralExpression(row)) {
+        handled.add(row)
+        hit(literalKind(row.elements[0]))
+      } else hit(literalKind(row))
+    }
+  }
   const visit = (node: ts.Node) => {
+    if (ts.isElementAccessExpression(node) && isKindOrTypeExpression(node.argumentExpression))
+      lookups.add(unwrapExpression(node.expression))
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const init = unwrapExpression(node.initializer)
+      if (ts.isObjectLiteralExpression(init)) objects.set(node.name.text, init)
+      if (ts.isIdentifier(init))
+        helperNames.set(node.name.text, helperNames.get(init.text) ?? init.text)
+    }
+    if (ts.isImportSpecifier(node) && node.propertyName)
+      helperNames.set(node.name.text, node.propertyName.text)
     if (ts.isImportSpecifier(node) && node.propertyName && guards.has(node.propertyName.text))
-      aliases.add(node.name.text)
+      aliases.set(node.name.text, guards.get(node.propertyName.text)!)
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
       node.initializer &&
-      isGuard(node.initializer)
+      guardKind(node.initializer)
     )
-      aliases.add(node.name.text)
+      aliases.set(node.name.text, guardKind(node.initializer)!)
     if (ts.isCallExpression(node)) {
-      if (isGuard(node.expression)) count++
-      for (const arg of node.arguments) if (isGuard(arg)) count++
+      hit(guardKind(node.expression))
+      for (const arg of node.arguments) hit(guardKind(arg))
+      if (
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'includes'
+      ) {
+        const array = unwrapExpression(node.expression.expression)
+        if (ts.isArrayLiteralExpression(array)) table(array)
+      }
+      const called = guardName(node.expression) ?? ''
+      const name = helperNames.get(called) ?? called
+      const args = node.arguments
+      const last = args.at(-1)
+      const value = last && extractStringLiteral(last)
+      if (name === 'queryNodes')
+        for (const arg of args)
+          if (ts.isObjectLiteralExpression(arg))
+            for (const prop of arg.properties)
+              if (ts.isPropertyAssignment(prop) && propertyKey(prop.name) === 'type')
+                hit(literalKind(prop.initializer))
+      if (name === 'spatialOwner' && value) hit(roles.get(value) ?? literalKind(last))
+      else if (name === 'hasOwn' || name === 'hasOwnProperty') question('field', value ?? null)
+      else if (name === 'hasNativeTrait') question('traits', value ?? null)
+      else if (
+        ts.isPropertyAccessExpression(node.expression) &&
+        (name === 'includes' || name === 'has') &&
+        value
+      ) {
+        const key = guardName(node.expression.expression)
+        if (key === 'traits') question(key, value)
+        else hit(literalKind(last))
+      } else if (args.length > 1 || /[Kk]ind|[Tt]ype|^is[A-Z]|^by[A-Z]|^provides$/.test(name)) {
+        for (const arg of args) hit(literalKind(arg))
+      }
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword)
+      question('field', extractStringLiteral(node.left))
+    if (ts.isPropertyAccessExpression(node) && guardName(node.expression) === 'capabilities')
+      question('capability', node.name.text)
+    if (ts.isObjectLiteralExpression(node)) {
+      const keys = node.properties.map((prop) => propertyKey(prop.name))
+      const matches = keys.filter((key): key is string => !!key && builtInKinds.has(key))
+      // Don't count an ordinary object merely because one of its fields is called "item".
+      if (
+        matches.length >= 2 ||
+        keys.every((key) => !key || key === 'default' || builtInKinds.has(key))
+      )
+        for (const key of matches) hit(key)
+      else if (matches.length === 1) mixedKeys.set(node, matches[0]!)
+    }
+    if (ts.isArrayLiteralExpression(node) && !handled.has(node)) {
+      if (node.elements.every(literalKind)) table(node)
+    }
+    if (ts.isNewExpression(node)) {
+      const name = guardName(node.expression)
+      const rows = node.arguments?.[0] && unwrapExpression(node.arguments[0])
+      if (rows && ts.isArrayLiteralExpression(rows) && (name === 'Set' || name === 'Map'))
+        table(rows, name === 'Map')
     }
     if (ts.isBinaryExpression(node) && isEqualityOperator(node.operatorToken.kind)) {
       const rightLit = extractStringLiteral(node.right)
@@ -259,19 +401,28 @@ function countBranches(
         (rightLit !== null && builtInKinds.has(rightLit) && isKindOrTypeExpression(node.left)) ||
         (leftLit !== null && builtInKinds.has(leftLit) && isKindOrTypeExpression(node.right))
       ) {
-        count++
-      }
-    } else if (ts.isSwitchStatement(node) && isKindOrTypeExpression(node.expression)) {
+        hit(rightLit ?? leftLit!)
+      } else if (rightLit) question(guardName(node.left), rightLit)
+      else if (leftLit) question(guardName(node.right), leftLit)
+    } else if (ts.isSwitchStatement(node)) {
       for (const clause of node.caseBlock.clauses) {
         if (!ts.isCaseClause(clause)) continue
         const lit = extractStringLiteral(clause.expression)
-        if (lit !== null && builtInKinds.has(lit)) count++
+        if (lit && builtInKinds.has(lit) && isKindOrTypeExpression(node.expression)) hit(lit)
+        else question(guardName(node.expression), lit)
       }
     }
     ts.forEachChild(node, visit)
   }
 
   visit(sf)
+  for (const lookup of lookups) {
+    const target = ts.isIdentifier(lookup) ? objects.get(lookup.text) : lookup
+    if (target && ts.isObjectLiteralExpression(target)) {
+      hit(mixedKeys.get(target))
+      mixedKeys.delete(target)
+    }
+  }
   return count
 }
 
@@ -449,6 +600,41 @@ export function countCustomRows(parametrics: any): number {
   return count
 }
 
+const spatialKinds = new Set(['site', 'building', 'level', 'zone', 'unit'])
+const historicalSource =
+  /\/(?:__fixtures__|ingress)\/|\/(?:fixtures|[^/]*\.test-fixture|[^/]*-migration|legacy-[^/]+|normalize-legacy-structure|normalize-scene-roots|reconcile-structure-on-load|heal-plan-coordinates|heal-scene-graph|floor-piece-adoption)\.tsx?$/
+
+export function countSwitchesBySource(
+  files: readonly [string, string][],
+  builtInKinds: ReadonlySet<string>,
+) {
+  const sources = files.map(([path, source]) => sourceTree(path, source))
+  const guards = kindGuards(builtInKinds, sources)
+  const kindSwitches: Record<string, number> = {}
+  let elementKindSwitches = 0,
+    spatialContainerSwitches = 0,
+    legacyAndFixtureSwitches = 0,
+    editorSwitches = 0
+  for (const sf of sources) {
+    const rel = sf.fileName
+    const historical = historicalSource.test(rel)
+    const count = countBranches(sf, builtInKinds, guards, (kind) => {
+      if (historical) legacyAndFixtureSwitches++
+      else if (spatialKinds.has(kind)) spatialContainerSwitches++
+      else elementKindSwitches++
+    })
+    if (count > 0) kindSwitches[rel] = count
+    if (rel.startsWith('editor/src/')) editorSwitches += count
+  }
+  return {
+    kindSwitches: sortRecord(kindSwitches),
+    elementKindSwitches,
+    spatialContainerSwitches,
+    legacyAndFixtureSwitches,
+    editorSwitches,
+  }
+}
+
 export async function computeUniformity(): Promise<UniformityReport> {
   const defs = builtinPlugin.nodes as any[]
   const sorted = (kinds: string[]) => [...kinds].sort()
@@ -508,24 +694,16 @@ export async function computeUniformity(): Promise<UniformityReport> {
     if (count > 0) customRows[def.kind] = count
   }
 
-  const kindSwitches: Record<string, number> = {}
-  const sources: ts.SourceFile[] = []
+  const sources: [string, string][] = []
   for (const file of ['editor/src', 'core/src'].flatMap((dir) =>
     sourceFiles(join(PACKAGES, dir)),
   )) {
-    const rel = relative(PACKAGES, file)
+    const rel = relative(PACKAGES, file).split(sep).join('/')
     if (rel.startsWith('editor/src/i18n/locales/') || rel.startsWith('editor/src/test-utils/')) {
       continue
     }
-    sources.push(sourceTree(rel, readFileSync(file, 'utf8')))
+    sources.push([rel, readFileSync(file, 'utf8')])
   }
-  const guards = kindGuards(builtInKinds, sources)
-  for (const sf of sources) {
-    const rel = sf.fileName
-    const count = countBranches(sf, builtInKinds, guards)
-    if (count > 0) kindSwitches[rel] = count
-  }
-
   return {
     placementTool,
     placementTool3d,
@@ -546,7 +724,7 @@ export async function computeUniformity(): Promise<UniformityReport> {
       ),
     ]),
     customRows: sortRecord(customRows),
-    kindSwitches: sortRecord(kindSwitches),
+    ...countSwitchesBySource(sources, builtInKinds),
     kindFolders: folders,
   }
 }
@@ -613,6 +791,13 @@ if (import.meta.main) {
       console.log(`  ${entry}: ${count}`)
     }
   }
+  for (const key of [
+    'elementKindSwitches',
+    'spatialContainerSwitches',
+    'legacyAndFixtureSwitches',
+    'editorSwitches',
+  ] as const)
+    console.log(`${key}: ${report[key]}`)
   console.log('\nnumeric input users by mechanism:')
   for (const [mechanism, users] of Object.entries(report.numericInputUsers)) {
     console.log(`  ${mechanism}: ${users.length}`)

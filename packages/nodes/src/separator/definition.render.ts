@@ -1,4 +1,4 @@
-import { SeparatorNode, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, SeparatorNode, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -19,9 +19,9 @@ export const separatorRenderDefinition: NodeRenderDefinition<typeof SeparatorNod
     return rest
   },
   capabilities: {
-    boundsRooms: 'line',
+    ...coreDefinitions['separator'],
     selectable: { hitVolume: 'bbox' },
-    duplicable: false,
+
     deletable: true,
     presettable: false,
   },

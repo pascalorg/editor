@@ -1,4 +1,11 @@
-import { type AnyNode, type AnyNodeId, findLevelAncestorId, nodeRegistry } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  ancestorAt,
+  findLevelAncestorId,
+  isNativeRoof,
+  nodeRegistry,
+} from '@pascal-app/core'
 import { sceneViewBounds, sceneViewFacing } from '@pascal-app/core/agent-operations'
 import type { RevealEvent } from '@pascal-app/viewer'
 import type { Box, FollowWant } from './follow-pascal'
@@ -36,12 +43,7 @@ function unionOf(boxes: readonly (Box | null)[]): Box | null {
 }
 
 function buildingOf(nodes: Nodes, id: string): string | null {
-  let node = nodes[id]
-  for (let guard = 0; node && guard < 32; guard += 1) {
-    if (node.type === 'building') return node.id
-    node = node.parentId ? nodes[node.parentId] : undefined
-  }
-  return null
+  return ancestorAt(nodes, nodes[id], 'building')?.id ?? null
 }
 
 /** A roof that lifts for the furniture is looked down through: the eye clears its lifted top by this. */
@@ -56,7 +58,7 @@ function clearanceAbove(nodes: Nodes, id: string): number | undefined {
   if (!building) return undefined
   let highest: number | undefined
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'roof' || buildingOf(nodes, node.id) !== building) continue
+    if (!isNativeRoof(node) || buildingOf(nodes, node.id) !== building) continue
     const clears = nodeRegistry.forNode(node)?.capabilities?.reveal?.clears
     const box = boxOf(nodes, node.id)
     if (!(clears && box)) continue
@@ -70,7 +72,7 @@ function wholeHouse(nodes: Nodes, id: string, at: number): FollowWant | null {
   const building = buildingOf(nodes, id)
   if (!building) return null
   const roofs = Object.values(nodes).filter(
-    (node) => node.type === 'roof' && buildingOf(nodes, node.id) === building,
+    (node) => isNativeRoof(node) && buildingOf(nodes, node.id) === building,
   )
   const box = unionOf([boxOf(nodes, building), ...roofs.map((roof) => boxOf(nodes, roof.id))])
   if (!box) return null

@@ -13,6 +13,7 @@ import { getWallCurveFrameAt, getWallCurveLength } from '../systems/wall/wall-cu
 import { calculateWallMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { getWallBodyCenterOffset } from '../systems/wall/wall-frame'
 import type { WallMiterData } from '../systems/wall/wall-mitering'
+import type { WallFollower } from '../systems/wall/wall-top'
 import { getDoorOpeningSize } from './door-opening'
 import {
   isFloorAnchoredOpening,
@@ -25,7 +26,7 @@ import { levelBaseElevationAt } from './terrain-support-query'
 
 const supportCache = new WeakMap<
   Readonly<Record<string, AnyNode>>,
-  { version: number | undefined; map: Map<WallNode, WallSlabSupport> }
+  { version: number | undefined; map: Map<WallFollower, WallSlabSupport> }
 >()
 const childrenCache = new WeakMap<
   Readonly<Record<string, AnyNode>>,
@@ -40,7 +41,7 @@ function isSupportSlab(n: AnyNode): n is SlabNode {
 }
 
 export function wallSupportForNodes(
-  wall: WallNode,
+  wall: WallFollower,
   nodes: Readonly<Record<string, AnyNode>>,
 ): WallSlabSupport {
   const version = nodeRecordVersion(nodes)
@@ -121,13 +122,14 @@ export function openingDatumFromSupport(
   return heights.length ? Math.max(...heights) : support.elevation
 }
 
-function upperOpeningFloor(
+/** The storey over that of its wall on whose floor an opening stands, and that floor over the wall's level. */
+export function upperOpeningFloor(
   wall: WallNode,
   opening: Pick<DoorNode | WindowNode, 'position' | 'width' | 'height'> &
     Partial<Pick<DoorNode, 'verticalAnchor'>>,
   nodes: Readonly<Record<string, AnyNode>>,
 ) {
-  if (!wall.top || !isFloorAnchoredOpening(opening)) return undefined
+  if (!isFloorAnchoredOpening(opening)) return undefined
   const sill = opening.position[1] - opening.height / 2
   if (sill <= 0.01) return undefined
   const elevations = getLevelElevations(nodes)

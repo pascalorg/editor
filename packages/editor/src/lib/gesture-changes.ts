@@ -1,4 +1,5 @@
 import type { AnyNode } from '@pascal-app/core'
+import { nodeWith } from './node-with'
 
 // Someone else can edit what a gesture holds. A gesture writes the fields it changed onto the node
 // as it stands at the release: every other field, and every other key of a changed record, is theirs.
@@ -8,14 +9,15 @@ type Fields = Record<string, unknown>
 /** Taking a point through a host's frame and back moves it by less than this. */
 const NOISE = 1e-9
 
-function same(a: unknown, b: unknown): boolean {
+/** Whether two values say the same, but for what arithmetic leaves behind. */
+export function same(a: unknown, b: unknown, noise = NOISE): boolean {
   if (a === b) return true
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < NOISE
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < noise
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
   if (Array.isArray(a) !== Array.isArray(b)) return false
   const [before, after] = [a as Fields, b as Fields]
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].every((key) =>
-    same(before[key], after[key]),
+    same(before[key], after[key], noise),
   )
 }
 
@@ -83,5 +85,5 @@ export function rebaseStart(start: AnyNode, patch: Partial<AnyNode>, current: An
   if (start === current) return start
   const from = start as Fields
   const own = Object.keys(patch).filter((key) => key in from)
-  return { ...current, ...Object.fromEntries(own.map((key) => [key, from[key]])) } as AnyNode
+  return nodeWith(current, Object.fromEntries(own.map((key) => [key, from[key]])))
 }

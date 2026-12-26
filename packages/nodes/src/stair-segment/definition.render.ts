@@ -1,7 +1,8 @@
-import { StairSegmentNode as StairSegmentNodeSchema, stairSegmentSlots } from '@pascal-app/core'
+import { coreDefinitions, StairSegmentNode as StairSegmentNodeSchema } from '@pascal-app/core'
 import { stairSegmentFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { STAIR_ASK } from '../shared/ask-words'
 import { StairSegmentNode } from './schema'
 
 export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegmentNode> & {
@@ -24,11 +25,11 @@ export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegm
     return rest
   },
   capabilities: {
+    ...coreDefinitions['stair-segment'],
     batchable: { scope: 'level' },
     selectable: { hitVolume: 'bbox' },
-    duplicable: false,
+
     deletable: true,
-    slots: stairSegmentSlots,
   },
   rendersChildren: false,
   renderer: {
@@ -36,9 +37,10 @@ export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegm
     module: () => import('./renderer'),
   },
   presentation: {
-    label: 'Stair Segment',
+    label: 'Stair segment',
     description: 'A single flight of a parent stair.',
     icon: { kind: 'url', src: '/icons/stairs.webp' },
+    ask: STAIR_ASK,
     paletteSection: 'structure',
     paletteOrder: 111,
   },

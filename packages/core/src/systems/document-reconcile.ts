@@ -10,38 +10,33 @@ import { applyStructureReconciliation } from '../lib/structure-commit'
 import type { SceneNodes } from '../lib/structure-kernel'
 import { changedNodeKeys, onlyChildListChanged } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId } from '../schema'
-import { hasNativeTrait, isNativeSlab, isNativeStair } from '../schema/element-base-kinds'
+import {
+  hasNativeTrait,
+  isNativeElevator,
+  isNativeStair,
+  isNativeStairSegment,
+} from '../schema/element-base-kinds'
 import { pauseSceneHistory, resumeSceneHistory } from '../store/history-control'
 import { withoutLivePreviews } from '../store/live-previews'
 import type { SceneStore } from '../store/use-scene'
+import { openingEnvironment } from './automatic-openings'
 import { planOwnedFloorOpenings } from './owned-floor-openings'
 import { reconcileOwnedFloorOpeningChanges } from './reconcile-owned-floor-openings'
 import { roofElevationsAfter } from './roof/roof-elevation-rule'
-import { changedStairOpeningOwners } from './stair/stair-opening-sync'
 import { syncStairRises } from './stair/stair-rise-query'
 
-/** Kinds whose change re-sizes a straight stair's flights or re-cuts its floor openings. */
 export function isStairOpeningInput(node: AnyNode | undefined): boolean {
   return (
-    node?.type === 'building' ||
-    node?.type === 'ceiling' ||
-    node?.type === 'level' ||
-    isNativeSlab(node) ||
-    (node && 'ownerId' in node && 'source' in node && node.source === 'stair') ||
+    openingEnvironment(node) ||
+    // A room's own top says where its ceiling is, which then stores nothing of it.
+    (!!node && 'top' in node && !!node.top) ||
+    (node?.type === 'floor-opening' && node.source === 'stair') ||
     isNativeStair(node) ||
-    node?.type === 'stair-segment'
+    isNativeStairSegment(node)
   )
 }
-
-/** Kinds whose change re-cuts an elevator's (only its own) floor openings. */
 export function isElevatorOpeningInput(node: AnyNode | undefined): boolean {
-  return (
-    node?.type === 'building' ||
-    node?.type === 'ceiling' ||
-    node?.type === 'elevator' ||
-    node?.type === 'level' ||
-    isNativeSlab(node)
-  )
+  return openingEnvironment(node) || isNativeElevator(node)
 }
 
 /** Whether any node of an input kind differs between two versions of a scene. */
@@ -80,18 +75,15 @@ export function reconcileCirculationOpenings(
   if (changedInputs(stairsFrom, nodes(), isStairOpeningInput, settled)) {
     const rises = syncStairRises(view() as Record<string, AnyNode>)
     if (rises.length) applyRises(rises)
-    const owners = changedStairOpeningOwners(
-      stairsFrom as Record<string, AnyNode>,
-      nodes() as Record<string, AnyNode>,
-    )
+    const planned = nodes()
     applyOpenings(
       planOwnedFloorOpenings(view() as Record<string, AnyNode>, {
         source: 'stair',
-        ownerIds: owners,
         previous: stairsFrom as Record<string, AnyNode>,
       }),
     )
-    stairsFrom = nodes()
+    // A stair can stand on the floor another one opens: the next round reads what this one cut.
+    stairsFrom = planned
   }
   if (changedInputs(elevatorsFrom, nodes(), isElevatorOpeningInput, settled)) {
     applyOpenings(
@@ -158,7 +150,7 @@ export function reconcileDocument(
     if (!changes.length) return
     const previous = nodes()
     write(() => {
-      store.getState().applyNodeChanges(structureChangeBatch(changes))
+      store.getState().applyNodeChanges(structureChangeBatch(changes), { owed: true })
       reconcileOwnedFloorOpeningChanges(readingStore, read(previous), changes)
     })
   }

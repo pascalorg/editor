@@ -85,25 +85,32 @@ export function createAngleRayInput({
   handlePosition: readonly [number, number, number]
   frame: Matrix4
 }): { plane: Plane; begin(hit: Vector3): (hit: Vector3) => number } {
-  const nodeNormal = descriptor.rotationPlane === 'node-normal'
+  const customAxis = descriptor.rotationAxis?.(node, sceneApi)
+  const nodeNormal = !customAxis && descriptor.rotationPlane === 'node-normal'
   const center = descriptor.rotationCenter
     ? new Vector3(...descriptor.rotationCenter(node, sceneApi)).applyMatrix4(frame)
     : new Vector3().setFromMatrixPosition(frame)
   const handleY = new Vector3(...handlePosition).applyMatrix4(frame).y
-  const axis = nodeNormal
-    ? new Vector3().setFromMatrixColumn(frame, 2).normalize()
-    : new Vector3(0, 1, 0)
-  const plane = nodeNormal
-    ? new Plane().setFromNormalAndCoplanarPoint(axis, center)
-    : new Plane(new Vector3(0, 1, 0), -handleY)
+  const axis = customAxis
+    ? new Vector3(...customAxis).transformDirection(frame).normalize()
+    : nodeNormal
+      ? new Vector3().setFromMatrixColumn(frame, 2).normalize()
+      : new Vector3(0, 1, 0)
+  const plane =
+    customAxis || nodeNormal
+      ? new Plane().setFromNormalAndCoplanarPoint(axis, center)
+      : new Plane(new Vector3(0, 1, 0), -handleY)
   let u = new Vector3(1, 0, 0)
-  if (nodeNormal) {
+  if (customAxis || nodeNormal) {
     const up = new Vector3(0, 1, 0)
     u = up.clone().addScaledVector(axis, -up.dot(axis))
     if (u.lengthSq() < 1e-6) u = new Vector3(1, 0, 0).addScaledVector(axis, -axis.x)
     u.normalize()
   }
-  const v = nodeNormal ? new Vector3().crossVectors(axis, u).normalize() : new Vector3(0, 0, 1)
+  const v =
+    customAxis || nodeNormal
+      ? new Vector3().crossVectors(axis, u).normalize()
+      : new Vector3(0, 0, 1)
   const bearing = (hit: Vector3) => {
     const d = hit.clone().sub(center)
     return Math.atan2(d.dot(v), d.dot(u))

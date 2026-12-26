@@ -1362,6 +1362,34 @@ test('a zone keeps its outline and fill in 2D while a corner of it is in hand', 
   await pointer('pointerup', dom, -0.5, -1)
 })
 
+test('the box of a room stays, as it is by then, while its own top is held', async () => {
+  registerNode(zoneDefinition)
+  const room = ZoneNode.parse({
+    id: 'zone_held',
+    name: 'Hall',
+    spaceRole: 'room',
+    parentId: upper.id,
+    polygon: rect(0, 0, 2, 2),
+  })
+  seed(room as never)
+  useEditor.setState({ mode: 'select', room: { levelId: upper.id, zoneId: room.id } })
+  const light = await render(
+    <svg>
+      <RoomHighlight2D levelId={upper.id} />
+    </svg>,
+  )
+  const shown = () => !!light.querySelector('[data-room-highlight="zone_held"]')
+  const hold = (nodeId: string) =>
+    act(async () =>
+      useInteractionScope.getState().begin({ kind: 'handle-drag', nodeId, handle: 'resize' }),
+    )
+  expect(shown()).toBe(true)
+  await hold(room.id)
+  expect(shown()).toBe(true)
+  await hold('wall_beside')
+  expect(shown()).toBe(false)
+})
+
 test('a zone shaped by hand no longer follows its walls, dragged or with a corner removed', async () => {
   registerNode(zoneDefinition)
   const square = rect(0, 0, 2, 2)

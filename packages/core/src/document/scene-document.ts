@@ -11,6 +11,7 @@ import { derivedParts, mergeAuthoredParts } from '../intent/derived'
 import { resolveAllSteps, retainIntentIndexes } from '../intent/graph'
 import { authoredHistoryPatch } from '../intent/history'
 import {
+  freezeBindings,
   type IntentFollowerPreview,
   type IntentReader,
   listIntentFollowers,
@@ -18,15 +19,19 @@ import {
   previewIntentOverrides,
   validateBindings,
 } from '../intent/resolver'
+import { cutOpening, refuseCutOpening } from '../intent/roof-top'
 import { settleIntent } from '../intent/settlement'
+import { lostTopTarget, restoredTop, type TopFact, topPatch } from '../intent/top-fact'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
 import { editRules } from '../registry/edit-rules'
+import { isDerivedSurface } from '../registry/surface-host'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
 import type { NodePredicate } from '../runtime/dependencies'
 import type { Collection, CollectionId } from '../schema/collections'
 import type { ElementBaseKinds } from '../schema/element-base-kinds'
 import { isElementIn } from '../schema/element-classes'
+import type { Binding } from '../schema/intent'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { validatePortLinkChanges } from '../services/port-links'
@@ -43,6 +48,7 @@ import { add, DocumentIndexes, remove } from './indexes'
 import { settleSceneEdit } from './operation-graph'
 import { NodeOrder, type OrderPosition, type OrderRoot, orderArray } from './order'
 import { DocumentTransient } from './transient'
+import { nativeBuildUpEdit } from './type-build-up'
 import type {
   CommitKind,
   CommitMeta,
@@ -111,6 +117,15 @@ const emptyPatch = (): DocumentPatch => ({
   nodeUpdates: [],
   materialChanges: [],
 })
+
+/** Whether every hole of a surface says what cuts it. */
+function holesPaired(node: AnyNode, data: object = {}) {
+  const { holes, holeMetadata } = { ...node, ...data } as {
+    holes?: unknown[]
+    holeMetadata?: unknown[]
+  }
+  return !holeMetadata || holes?.length === holeMetadata.length
+}
 
 export class RevisionConflictError extends Error {
   constructor(
@@ -196,15 +211,27 @@ export class SceneDocument implements DocumentReader {
       () => this.diagnostics.nodeEnumerations++,
     )
     this.history = new DocumentHistory(
-      (patches, kind, returning, destination) => {
-        const captured: DocumentPatch[] = []
+      (patches, kind, returning, destination, source) => {
+        const captured: (DocumentPatch | null)[] = []
         this.run(
           { origin: 'local', history: 'ignore' },
           () => {
             this.active!.restoring = destination
             for (const [index, patch] of patches.entries()) {
-              captured.push(this.capturePatchAnnotations(returning[index]!))
-              this.writePatch(patch, true, returning[index])
+              const reverse = this.capturePatchAnnotations(returning[index]!)
+              const kept = new Map<AnyNodeId, TopFact>()
+              const applied = this.writePatch(patch, true, returning[index], source, kept)
+              if (applied === false) captured.push(null)
+              else if (!kept.size) captured.push(reverse)
+              else
+                captured.push(
+                  freeze({
+                    ...reverse,
+                    nodeUpdates: reverse.nodeUpdates.map((update) =>
+                      kept.has(update.id) ? { ...update, top: kept.get(update.id) } : update,
+                    ),
+                  }),
+                )
             }
           },
           false,
@@ -532,16 +559,12 @@ export class SceneDocument implements DocumentReader {
       if (settle && this.refreshView) finish()
       const settlers = settle ? this.settlers : this.replaySettlers
       // What this edit brings along is written once everything else about it has settled.
-      let rulesDue =
-        settle &&
-        kind === 'edit' &&
-        !this.options.replica &&
-        meta.origin !== 'load' &&
-        meta.origin !== 'host'
+      const authored = !this.options.replica && meta.origin !== 'load' && meta.origin !== 'host'
+      let rulesDue = authored && settle && kind === 'edit'
       const bringAlong = () => {
         if (!rulesDue) return
         rulesDue = false
-        this.applyEditRules(state, previousView.nodes)
+        this.applyEditRules(state, previousView.nodes, meta.restores)
       }
       if (settlers.size) {
         let delta = state
@@ -570,6 +593,14 @@ export class SceneDocument implements DocumentReader {
         finish()
         bringAlong()
         finish()
+      }
+      if (authored) {
+        const before = [previousView.nodes]
+        const now = this.retainedView().nodes
+        // An undo or a redo may bring back what was cut in the scene it goes back to.
+        if (state.restoring && cutOpening(before, now, state.nodes.keys()))
+          before.push(state.restoring().nodes)
+        refuseCutOpening(before, now, state.nodes.keys())
       }
       commit = this.commitOf(state, meta, id, base, revision, kind)
       // Replica load packets carry stored data under the same contract as the initial seed.
@@ -660,7 +691,11 @@ export class SceneDocument implements DocumentReader {
     }
     return { result, commit }
   }
-  private applyEditRules(state: Transaction, before: Record<string, AnyNode>): void {
+  private applyEditRules(
+    state: Transaction,
+    before: Record<string, AnyNode>,
+    restores?: boolean,
+  ): void {
     const rules = editRules()
     if (!rules.length || !(state.nodes.size || state.topology.size)) return
     const { tx } = state
@@ -670,6 +705,7 @@ export class SceneDocument implements DocumentReader {
         before,
         after: this.retainedView().nodes,
         changed: new Set([...state.nodes.keys(), ...state.topology]),
+        restores,
       })
       if (!changes) continue
       for (const { id } of changes.update ?? []) written.add(id)
@@ -721,6 +757,9 @@ export class SceneDocument implements DocumentReader {
   /** Reconciliation must read the projected relationships of the current edit. */
   flushRelations(): void {
     if (!this.active?.flushing) this.active?.finish?.()
+  }
+  get activeOrigin() {
+    return this.active?.settlement?.meta.origin
   }
   /** A staged notification precedes binding resolution. End-of-edit
    * subscribers must wait for the final document notification. */
@@ -1597,14 +1636,62 @@ export class SceneDocument implements DocumentReader {
       }),
     })
   }
-  private writePatch(patch: DocumentPatch, tolerant = false, expected?: DocumentPatch): void {
+  private writePatch(
+    patch: DocumentPatch,
+    tolerant = false,
+    expected?: DocumentPatch,
+    source?: () => SceneSnapshot,
+    kept?: Map<AnyNodeId, TopFact>,
+  ) {
+    const get = (id: string) => this.nodes.get(id as AnyNodeId)
+    const tops = new Map<AnyNodeId, TopFact>()
+    if (tolerant) {
+      const superseded = new Map<AnyNodeId, TopFact>()
+      for (const { id, top } of patch.nodeUpdates) {
+        const node = get(id)
+        if (!node || !top) continue
+        const left = expected?.nodeUpdates.find((update) => update.id === id)?.top
+        const chosen = restoredTop(
+          node,
+          top,
+          left,
+          get,
+          () => this.retainedView().nodes,
+          () => source?.().nodes,
+        )
+        if (chosen !== top) {
+          superseded.set(id, chosen)
+          // The peer may have chosen exactly the destination of this step.
+          if (equal(chosen, top)) kept?.set(id, chosen)
+        }
+        tops.set(id, chosen)
+      }
+      // If the entire edit is now a peer's choice, its derived writes (including
+      // creates the peer may already have rebuilt) no longer belong to us either.
+      const writes = expected?.authored ?? patch.authored
+      if (
+        superseded.size &&
+        writes?.size &&
+        !patch.collectionChanges?.length &&
+        !patch.materialChanges.length &&
+        !patch.pluginInstallState &&
+        [...writes].every(([id, fields]) => {
+          const fact = superseded.get(id as AnyNodeId)
+          return fact && [...fields].every((field) => Object.hasOwn(fact, field))
+        })
+      )
+        return false
+    }
     for (const { node } of patch.nodeDeletes) {
       if (tolerant && !this.nodes.has(node.id)) continue
       if (!this.nodes.has(node.id)) throw new Error(`Missing node: ${node.id}`)
       this.writeNode(node.id, undefined)
     }
-    for (const { node } of patch.nodeCreates) {
+    for (const { node, top } of patch.nodeCreates) {
+      // A prior replay may already have regenerated this surface from a peer's rooms.
+      if (tolerant && isDerivedSurface(node) && isDerivedSurface(get(node.id))) continue
       if (this.nodes.has(node.id)) throw new Error(`Duplicate node: ${node.id}`)
+      if (tolerant && top) tops.set(node.id, top)
       this.writeNode(node.id, own(tolerant ? withSceneNodeBuildImages(node) : node))
     }
     for (const { id, data, removeFields, derived } of patch.nodeUpdates) {
@@ -1614,6 +1701,12 @@ export class SceneDocument implements DocumentReader {
       let removed = removeFields
       if (tolerant) {
         ownedData = { ...ownedData }
+        // Where somebody opened or closed one since, a step that only moved the holes would bring
+        // back one that nothing cuts: they stay as they are.
+        if (holesPaired(node) && !holesPaired(node, ownedData)) {
+          delete ownedData.holes
+          delete ownedData.holeMetadata
+        }
         const candidate = { ...node, ...data } as Record<string, unknown>
         for (const field of removeFields) delete candidate[field]
         const masks = derivedParts(candidate, (id) => this.get(id))
@@ -1682,6 +1775,21 @@ export class SceneDocument implements DocumentReader {
       restoreOrder(id, children)
     }
     if (patch.rootNodeIds) restoreOrder(null, patch.rootNodeIds)
+    // Restore child order first. A rebuilt roof has no underside until its segments are back.
+    let surfaces: SceneSnapshot['nodes'] | undefined
+    const current = () => (surfaces ??= this.retainedView().nodes)
+    for (const [id, top] of tops) {
+      const node = this.requireNode(id)
+      const { data, removeFields } = topPatch(node, top)
+      let next = updateFields(node, ownFields(data), removeFields)
+      const link = top.top as Binding | undefined
+      const frozen =
+        link?.target &&
+        lostTopTarget(next, link, get, current) &&
+        freezeBindings(next, new Set([link.target]), get, this.active?.restoring?.().nodes)
+      if (frozen) next = updateFields(next, ownFields(frozen.data), frozen.removeFields ?? [])
+      if (!equal(next, node)) this.writeNode(id, freeze(next))
+    }
     for (const { id, collection } of patch.collectionChanges ?? []) {
       if (collection && collection.id !== id) throw new Error('Collection id mismatch')
       this.writeCollection(id, collection ? own(collection) : undefined)
@@ -1978,7 +2086,15 @@ export class SceneDocument implements DocumentReader {
       }),
       updateNode: guard((id, data, removeFields = []) => {
         const before = this.nodes.get(id) ?? this.requireNode(id)
-        const ownedData = ownFields(data)
+        const override =
+          !state.settling && !state.flushing && state.settlement?.kind === 'edit'
+            ? nativeBuildUpEdit(before, data as Record<string, unknown>, removeFields, (key) =>
+                this.get(key),
+              )
+            : undefined
+        const ownedData = ownFields(
+          override ? ({ ...data, ...override } as Partial<AnyNode>) : data,
+        )
         if (this.updateOwnedFields(before, ownedData, removeFields)) return
         if (Object.hasOwn(ownedData, 'children'))
           this.replaceOrder(id, ownedData.children as AnyNodeId[])

@@ -13,6 +13,7 @@ import {
   ChimneyNode,
   clearSceneHistory,
   ElevatorNode,
+  FloorOpeningNode,
   LevelNode,
   nodeRegistry,
   RoofNode,
@@ -400,6 +401,32 @@ describe('stair inspector', () => {
     expect(stair().slabOpeningMode).toBe('none')
   })
 
+  test('an opening that is there is on, whatever an old file says, and can be turned off', async () => {
+    await setup({ slabOpeningMode: 'none' })
+    const opening = FloorOpeningNode.parse({
+      id: 'floor-opening_old',
+      parentId: SECOND,
+      source: 'stair',
+      ownerId: stair().id,
+      metadata: { ownerPose: {} },
+      polygon: [
+        [1, 1],
+        [2, 1],
+        [2, 2],
+      ],
+    })
+    const group = 'Opening in the floor above'
+    const on = () => row(group, 'Automatic')?.getAttribute('aria-pressed')
+    expect(on()).toBe('false')
+    await act(async () => useScene.getState().createNode(opening, SECOND))
+    expect(on()).toBe('true')
+    await pick(group, 'None')
+    expect(useScene.getState().nodes[opening.id]).toBeUndefined()
+    expect(on()).toBe('false')
+    await undo()
+    expect(on()).toBe('true')
+  })
+
   test('Rise: custom starts from the climb it has, its flights follow the drag, and one undo', async () => {
     await setup()
     await pick('Rise', 'Custom rise')
@@ -719,6 +746,45 @@ describe('lift inspector', () => {
     await choose('Default floor', GROUND)
     expect(lift().defaultLevelId).toBe(GROUND)
     expect(steps()).toBe(2)
+  })
+
+  test('the opening is the switch a stair has, and is on until it is turned off', async () => {
+    await setup()
+    const group = 'Openings in the floors and ceilings'
+    const on = () => row(group, 'Automatic')?.getAttribute('aria-pressed')
+    expect(on()).toBe('true')
+    await pick(group, 'None')
+    expect(lift().slabOpeningMode).toBe('none')
+    expect(on()).toBe('false')
+    await pick(group, 'Automatic')
+    expect(lift().slabOpeningMode).toBe('destination')
+    expect(steps()).toBe(2)
+  })
+
+  test('an opening that is there is on, whatever an old file says, and can be turned off', async () => {
+    await setup({ slabOpeningMode: 'none' })
+    const opening = FloorOpeningNode.parse({
+      id: 'floor-opening_old',
+      parentId: SECOND,
+      source: 'elevator',
+      ownerId: lift().id,
+      metadata: { ownerPose: {} },
+      polygon: [
+        [1, 1],
+        [2, 1],
+        [2, 2],
+      ],
+    })
+    const group = 'Openings in the floors and ceilings'
+    const on = () => row(group, 'Automatic')?.getAttribute('aria-pressed')
+    expect(on()).toBe('false')
+    await act(async () => useScene.getState().createNode(opening, SECOND))
+    expect(on()).toBe('true')
+    await pick(group, 'None')
+    expect(useScene.getState().nodes[opening.id]).toBeUndefined()
+    expect(on()).toBe('false')
+    await undo()
+    expect(on()).toBe('true')
   })
 
   test('calls say where the cab is and which stops it makes, without a scene edit', async () => {

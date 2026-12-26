@@ -34,10 +34,14 @@ test('an invalid point-list drag publishes its outline and reason without commit
     schema: RockNode,
     defaults: () => ({}),
     capabilities: {},
+    floorplanScope: 'site',
     placement: {
-      family: 'place-on-surface',
-      options: { surfaces: ['floor'], pose: 'vertical', parent: 'site' },
-      validate: (node: typeof rock) => (planRock(node).problem ? 'Invalid outline' : null),
+      goesOn: [{ facing: 'up', takes: 'load' }],
+      pose: 'vertical',
+      plan: (node: typeof rock) => ({
+        node,
+        ...(planRock(node).problem && { refused: { reason: 'Invalid outline' } }),
+      }),
     },
   } as never)
   useScene.getState().setScene({ [site.id]: site, [rock.id]: rock }, [site.id])

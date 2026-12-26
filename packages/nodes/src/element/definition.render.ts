@@ -15,6 +15,7 @@ import { staticBatchable } from '../shared/node-batch/batchable'
 import { resolveRecipeDependencies } from '../shared/recipe-dependencies'
 import { renderPlainGeometry } from '../shared/render-plain-geometry'
 import { elementClassAt } from './capabilities'
+import { elementCuts } from './cuts'
 import { buildElementFloorplan } from './floorplan'
 import type { ElementGeometryDeps } from './plain-geometry'
 import { buildPlainElementGeometry } from './plain-geometry'
@@ -55,6 +56,7 @@ export const elementRenderDefinition: NodeRenderDefinition<
     shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
   }),
   capabilities: {
+    cuts: elementCuts,
     selectable: { hitVolume: 'mesh' },
     batchable: staticBatchable,
     deletable: true,

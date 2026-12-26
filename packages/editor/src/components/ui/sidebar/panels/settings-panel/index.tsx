@@ -1,20 +1,4 @@
-import {
-  type AnyNodeId,
-  type BuildingNode,
-  clearSceneHistory,
-  getArtifactStore,
-  getLevelDisplayName,
-  getProjectFileSink,
-  isNodeKindEnabled,
-  type LevelNode,
-  type MessageDescriptor,
-  nodeRegistry,
-  type ParsedBuildJson,
-  usePascalI18n,
-  useRegistryVersion,
-  useScene,
-  validateBuildJson,
-} from '@pascal-app/core'
+import { type AnyNodeId, type BuildingNode, clearSceneHistory, getArtifactStore, getLevelDisplayName, getProjectFileSink, isNodeKindEnabled, type LevelNode, type MessageDescriptor, nodeRegistry, type ParsedBuildJson, usePascalI18n, useRegistryVersion, useScene, validateBuildJson, nodeAt } from '@pascal-app/core'
 import { useViewer, viewerPresentationRegistry } from '@pascal-app/viewer'
 import { Button, Switch } from '@pascal-app/viewer/ui'
 import { TreeView, VisualJson } from '@visual-json/react'
@@ -525,8 +509,8 @@ function FloorSettingsSection() {
   const setSelection = useViewer((state) => state.setSelection)
   const createNode = useScene((state) => state.createNode)
   const building = useScene((state) => {
-    const selected = selectedBuildingId ? state.nodes[selectedBuildingId] : undefined
-    if (selected?.type === 'building') return selected as BuildingNode
+    const selected = nodeAt(state.nodes, selectedBuildingId, 'building')
+    if (selected) return selected as BuildingNode
 
     const site = state.rootNodeIds
       .map((nodeId) => state.nodes[nodeId])
@@ -554,6 +538,7 @@ function FloorSettingsSection() {
 
   const addFloor = () => {
     const newLevel = addStoreyOnTop(building.id)
+    if (!newLevel) return
     setSelection({ buildingId: building.id, levelId: newLevel.id })
     offerExteriorWallCopy(newLevel.id)
   }

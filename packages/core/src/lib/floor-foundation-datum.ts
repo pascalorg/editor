@@ -1,8 +1,13 @@
 import { roofFaceShapes } from '../registry/roofs'
-import { queryNodes, queryWalls } from '../runtime/node-queries'
+import { levelById, queryNodes, queryWalls, roomById } from '../runtime/node-queries'
 import { hasImmutableNodeBase, nodeRecordVersion } from '../runtime/record-edits'
-import type { AnyNode, SlabNode } from '../schema'
-import { isNativeRoof, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
+import type { AnyNode, BuildingNode, SlabNode } from '../schema'
+import {
+  isNativeRoof,
+  isNativeRoofSegment,
+  isNativeSlab,
+  isNativeWall,
+} from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION, MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { wallOverlapsSlabFootprint } from '../systems/slab/slab-support'
 import { getWallArcData } from '../systems/wall/wall-curve'
@@ -68,25 +73,29 @@ export function floorFootprintSupportClass(
   nodes: Readonly<Record<string, AnyNode>>,
   plate: SlabNode,
 ): 'supported' | 'ground-bearing' {
-  const level = nodes[plate.parentId!]
-  if (level?.type !== 'level') return 'ground-bearing'
+  const level = levelById(nodes, plate.parentId!)
+  if (!level) return 'ground-bearing'
   const buildingId = (levelId: string, parentId: string | null) =>
-    (parentId && nodes[parentId]?.type === 'building' ? parentId : undefined) ??
-    queryNodes(nodes, { type: 'building' }).find(
-      (node) => node.type === 'building' && node.children.includes(levelId as never),
+    (parentId && (nodes[parentId]?.type === 'building' ? nodes[parentId] : undefined)
+      ? parentId
+      : undefined) ??
+    queryNodes<BuildingNode>(nodes, { type: 'building' }).find((node) =>
+      node.children.includes(levelId as never),
     )?.id ??
     null
   const owner = buildingId(level.id, level.parentId)
   const required = Math.max(1.5, area([{ outer: plate.polygon, holes: plate.holes ?? [] }]) * 0.5)
   const overlaps: ReturnType<typeof intersection> = []
-  for (const candidate of queryNodes(nodes, { type: 'slab' }).filter(isNativeSlab)) {
+  for (const candidate of queryNodes(nodes, { type: 'slab' }).filter((node) =>
+    isNativeSlab(node),
+  )) {
     if (candidate.plateRole !== 'base' || candidate.id === plate.id) continue
-    const lower = nodes[candidate.parentId!]
+    const lower = levelById(nodes, candidate.parentId!)
     if (
-      lower?.type === 'level' &&
+      lower &&
       buildingId(lower.id, lower.parentId) === owner &&
       lower.level < level.level &&
-      candidate.zoneIds?.some((id) => nodes[id]?.type === 'zone' && nodes[id].spaceRole === 'room')
+      candidate.zoneIds?.some((id) => roomById(nodes, id)?.spaceRole === 'room')
     ) {
       overlaps.push(
         ...intersection(
@@ -177,7 +186,7 @@ export function resolvedFootprintPlane(
   storedHeight: number,
 ): number {
   const lifts = queryNodes(nodes, { type: 'slab', parentId: node.parentId })
-    .filter(isNativeSlab)
+    .filter((node) => isNativeSlab(node))
     .flatMap((plate) =>
       plate.plateRole === 'base' &&
       plate.parentId === node.parentId &&
@@ -203,7 +212,7 @@ export function footprintSupportsNode(
     hasImmutableNodeBase(nodes) &&
     (isNativeWall(node) ||
       isNativeSlab(node) ||
-      node.type === 'zone' ||
+      node?.type === 'zone' ||
       (node.type === 'ceiling' && node.parentId !== base.parentId))
       ? overlaps
       : nodes
@@ -312,12 +321,13 @@ function computeFootprintSupport(
   }
   if (node.type === 'ceiling' && node.parentId === base.parentId)
     return polygonsOverlap(base, node.polygon) && ceilingSupportInterior(base, node, nodes)
-  if (isNativeSlab(node) || node.type === 'zone' || node.type === 'ceiling')
-    return polygonsOverlap(base, node.polygon)
+  const surface =
+    isNativeSlab(node) || node.type === 'ceiling' ? node : node?.type === 'zone' ? node : undefined
+  if (surface) return polygonsOverlap(base, surface.polygon)
   if (isNativeRoof(node)) {
     const segments = node.children
       .map((id) => nodes[id])
-      .filter((segment) => segment?.type === 'roof-segment')
+      .filter((segment) => isNativeRoofSegment(segment))
     const faces = roofFaceShapes(node, nodes)
     if (!segments.length && !faces.length)
       return containsPoint(
@@ -326,7 +336,6 @@ function computeFootprintSupport(
       )
     if (faces.some((face) => polygonsOverlap(base, face.outline))) return true
     return segments.some((segment) => {
-      if (segment.type !== 'roof-segment') return false
       const corners: [number, number][] = [
         [-1, -1],
         [1, -1],

@@ -11,5 +11,5 @@ export const linesetEditContribution: NodeEditContribution<typeof LinesetNode> =
     family: 'draw-along-path',
     options: { ends: 'ports', vertical: true, closable: false, single: false },
   },
-  handles: (node) => pathPointHandles(node, 'path', node.path),
+  handles: (node) => pathPointHandles(node, 'path'),
 }

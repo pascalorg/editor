@@ -18,8 +18,8 @@ import {
   findLevelBelowId,
   getLevelElevations,
   getWallCoveringSlabUnderside,
-  getWallTop,
   getWallTopOver,
+  getWallTopRange,
 } from '../services/storey'
 import {
   automaticFloorHeight,
@@ -729,10 +729,8 @@ export function floorIntentConflicts(
     const excess = (graph: Readonly<Record<string, AnyNode>>, wall: typeof node) => {
       const base = wallSupportForNodes(wall, graph).elevation
       return (
-        Math.max(
-          getWallTop(wall, wall.parentId!, graph, base, 0),
-          getWallTop(wall, wall.parentId!, graph, base, 1),
-        ) - (getWallCoveringSlabUnderside(wall, wall.parentId!, graph) ?? Infinity)
+        getWallTopRange(wall, wall.parentId!, graph, base).high -
+        (getWallCoveringSlabUnderside(wall, wall.parentId!, graph) ?? Infinity)
       )
     }
     const after = excess(drafted, node)

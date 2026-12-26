@@ -3,6 +3,7 @@ import type { AnyNode, AnyNodeId, SlabNode, ZoneNode } from '../schema'
 import { isNativeBeam, isNativeColumn } from '../schema/element-base-kinds'
 import type { BeamNode } from '../schema/nodes/beam'
 import type { ColumnNode } from '../schema/nodes/column'
+import { slabSupport } from '../systems/structural-relations'
 import { beamBottomElevation, createBeam } from './beam'
 import {
   createFramingPost,
@@ -11,6 +12,7 @@ import {
   framingPostSize,
 } from './framing-post'
 import { type PorchFramingPlan, planPorchFraming, porchFramingSettings } from './porch-framing'
+import { roomFloorPlate } from './room-floor-plate'
 
 /**
  * A porch's posts and beams (`lib/porch-framing`), kept by the structure kernel as it keeps a
@@ -93,20 +95,12 @@ function coverOptional(zone: Pick<ZoneNode, 'roomType'>): boolean {
   return zone.roomType === 'deck' || zone.roomType === 'patio'
 }
 
-/** The floor plate a porch's posts stand on: its own step-down plate, else the one it shares. */
-function porchPlate(zone: ZoneNode, plates: readonly SlabNode[]): SlabNode | undefined {
-  const holding = plates.filter((plate) => plate.zoneIds?.includes(zone.id))
-  return holding.find((plate) => plate.plateRole !== 'base') ?? holding[0]
-}
-
 const yawOf = (start: readonly [number, number], end: readonly [number, number]) =>
   Math.atan2(-(end[1] - start[1]), end[0] - start[0])
 
 function withPorch(node: PorchPart, zone: ZoneNode, key: string): PorchPart {
-  const metadata: PorchPartMetadata = { porchOf: zone.id, porchPart: key, porchSeed: '' }
-  const tagged = { ...node, metadata: { ...node.metadata, ...metadata } } as PorchPart
-  ;(tagged.metadata as PorchPartMetadata).porchSeed = seedOf(tagged)
-  return tagged
+  const metadata = { ...node.metadata, porchOf: zone.id, porchPart: key, porchSeed: seedOf(node) }
+  return { ...node, ...slabSupport(node), metadata } as PorchPart
 }
 
 /** The porch's planned parts as nodes, reusing the ids (and the touches) of the ones it has. */
@@ -282,7 +276,7 @@ export function reconcilePorchFraming({
       plan,
       // Settings changed: what a hand made goes too; the porch is rebuilt from its settings.
       parts,
-      porchPlate(zone, plates),
+      roomFloorPlate(plates, zone.id),
       levelId,
       nodes,
       mintId,

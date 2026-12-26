@@ -3,7 +3,6 @@ import type {
   CanonicalHandleDescriptor as HandleDescriptor,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { roofBindingFields } from '../shared/roof-binding-fields'
 import { cupolaPaint } from './paint'
 import { cupolaParametrics } from './parametrics'
 import type { CupolaNode } from './schema'
@@ -78,9 +77,7 @@ const cupolaHandles: HandleDescriptor<CupolaNodeType>[] = [
 export const cupolaEditContribution: NodeEditContribution<typeof CupolaNode> = {
   snapProfile: 'item',
   placement: {
-    placedFields: roofBindingFields,
-    family: 'place-on-surface',
-    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+    goesOn: [{ facing: 'slope', takes: 'fixing' }],
   },
 
   capabilities: {

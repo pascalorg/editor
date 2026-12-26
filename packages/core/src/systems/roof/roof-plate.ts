@@ -1,12 +1,14 @@
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { wallSupportForNodes } from '../../lib/opening-floor-datum'
 import { roofFaceShapes } from '../../registry/roofs'
+import { levelById } from '../../runtime/node-queries'
 import type { AnyNode, LevelNode, RoofNode, RoofSegmentNode, WallNode } from '../../schema'
-import { isNativeWall } from '../../schema/element-base-kinds'
+import { isNativeRoofSegment, isNativeWall } from '../../schema/element-base-kinds'
 import { isRailingWall } from '../../schema/nodes/railing-wall'
-import { getLevelElevations, getWallTop } from '../../services/storey'
+import { getLevelElevations, getWallTopRange } from '../../services/storey'
 import { wallOverlapsSlabFootprint } from '../slab/slab-support'
 import { getWallArcData } from '../wall/wall-curve'
+import { hasOwnShape } from '../wall/wall-top'
 import { resolveRoomRoofFootprintOnLevel } from './roof-footprint'
 
 /** The walls a roof stands on, and the one height they give it. */
@@ -21,10 +23,7 @@ export function resolveRoofWallTopElevation(
   const sourceLevelY = elevations.get(sourceLevelId)?.baseY ?? 0
   const targetLevelY = elevations.get(targetLevelId)?.baseY ?? 0
   const support = wallSupportForNodes(wall, nodes)
-  const top = Math.max(
-    getWallTop(wall, sourceLevelId, nodes, support.elevation, 0),
-    getWallTop(wall, sourceLevelId, nodes, support.elevation, 1),
-  )
+  const top = getWallTopRange(wall, sourceLevelId, nodes, support.elevation).high
   return sourceLevelY + top - targetLevelY
 }
 
@@ -57,7 +56,7 @@ function wallsUnderRoof(
 ): string[] | null {
   const segments = roof.children
     .map((id) => nodes[id])
-    .filter((node): node is RoofSegmentNode => node?.type === 'roof-segment')
+    .filter((node): node is RoofSegmentNode => isNativeRoofSegment(node))
   const faces = roofFaceShapes(roof, nodes).map((face) => face.outline)
   if (segments.length === 0 && faces.length === 0) return null
   const cos = Math.cos(roof.rotation)
@@ -100,6 +99,21 @@ function wallsUnderRoof(
   return wallsUnder(footprints, nodes, wallIds)
 }
 
+const isAttachedTo = (wall: WallNode, roof: RoofNode) => wall.top?.target === roof.id
+
+/** The walls of a level attached to the roof: their tops are its underside. */
+export const attachedWalls = (
+  roof: RoofNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+  levelId: string,
+): WallNode[] => {
+  const level = nodes[levelId]
+  if (level?.type !== 'level') return []
+  return level.children
+    .map((id) => nodes[id])
+    .filter((wall): wall is WallNode => isNativeWall(wall) && isAttachedTo(wall, roof))
+}
+
 /** A wall with rooms on both sides; one on which nothing is known may well be outside. */
 const isPartition = (wall: WallNode) =>
   wall.frontSide === 'interior' && wall.backSide === 'interior'
@@ -108,18 +122,22 @@ const isPartition = (wall: WallNode) =>
  * The tallest top (m) of those of these walls that carry a roof, from `targetLevelId`'s floor;
  * undefined for none. The one height a roof is seated by, whether it is made from the walls, follows
  * them or stands on them. A partition carries one only where there is no other wall; a railing is a
- * guard round a deck or a porch, and carries none.
+ * guard round a deck or a porch, and carries none. The walls attached to `roof` hold it where it is.
  */
 export function roofBearingTop(
   targetLevelId: string,
   wallIds: readonly string[],
   nodes: Readonly<Record<string, AnyNode>>,
   elevations: ReturnType<typeof getLevelElevations> = getLevelElevations(nodes),
+  roof?: RoofNode,
 ): number | undefined {
-  const walls = wallIds.flatMap((id) => {
+  const all = wallIds.flatMap((id) => {
     const wall = nodes[id]
     return isNativeWall(wall) && !isRailingWall(wall) ? [wall] : []
   })
+  // A top shaped under a roof fills up to it: it carries none.
+  const walls = all.filter((wall) => !(hasOwnShape(wall) || (roof && isAttachedTo(wall, roof))))
+  if (roof && !walls.length && all.some((wall) => isAttachedTo(wall, roof))) return roof.position[1]
   const outer = walls.filter((wall) => !isPartition(wall))
   let highest: number | undefined
   for (const wall of outer.length ? outer : walls) {
@@ -143,8 +161,8 @@ export function roofPlateOver(
   outlines: readonly [number, number][][],
   nodes: Readonly<Record<string, AnyNode>>,
 ): number | undefined {
-  const level = nodes[levelId]
-  if (level?.type !== 'level') return undefined
+  const level = levelById(nodes, levelId)
+  if (!level) return undefined
   return roofBearingTop(levelId, wallsUnder(outlines, nodes, level.children), nodes)
 }
 
@@ -158,9 +176,7 @@ export function roofPlateOf(
   nodes: Readonly<Record<string, AnyNode>>,
   levelIds: readonly string[],
 ): number | undefined {
-  const levels = levelIds
-    .map((id) => nodes[id])
-    .filter((node): node is LevelNode => node?.type === 'level')
+  const levels = levelIds.map((id) => levelById(nodes, id)).filter((node) => node !== undefined)
   const wallIds =
     wallsUnderRoof(
       roof,
@@ -173,7 +189,7 @@ export function roofPlateOf(
       )
       .find((room) => room !== null)?.wallIds ??
     []
-  return roofBearingTop(resolveLevelId(roof, nodes), wallIds, nodes)
+  return roofBearingTop(resolveLevelId(roof, nodes), wallIds, nodes, undefined, roof)
 }
 
 /**
@@ -185,9 +201,9 @@ export function roofWallTop(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
 ): number | null {
-  const level = nodes[levelId]
-  if (level?.type !== 'level') return null
+  const level = levelById(nodes, levelId)
+  if (!level) return null
   const wallIds = wallsUnderRoof(roof, nodes, level.children)
   if (!wallIds) return null
-  return roofBearingTop(resolveLevelId(roof, nodes), wallIds, nodes) ?? null
+  return roofBearingTop(resolveLevelId(roof, nodes), wallIds, nodes, undefined, roof) ?? null
 }

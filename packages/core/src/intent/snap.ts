@@ -1,6 +1,8 @@
+import { spatialAncestry } from '../registry/element-host'
 import { resolveParamBounds, resolveParamHost } from '../registry/param-bounds'
 import { nodeRegistry } from '../registry/registry'
 import type { IntentTopConfig } from '../registry/types'
+import { queryNodes } from '../runtime/node-queries'
 import { isElementNode, isGeneralElement } from '../schema/element-classes'
 import type { Binding, PlanBinding } from '../schema/intent'
 import type { StructuralGridNode } from '../schema/nodes/structural-grid'
@@ -18,7 +20,8 @@ import {
 } from './datums'
 import { heightParameter, type IntentGet } from './derived'
 import { elementParamSchema } from './parameters'
-import { ancestorOfKind, wouldCycle } from './resolver'
+import { wouldCycle } from './resolver'
+import { topFollowOf } from './top-follow'
 
 export const DEFAULT_INTENT_HEIGHT_MIN_M = 0.1
 export const DEFAULT_INTENT_HEIGHT_MAX_M = 1000
@@ -92,14 +95,26 @@ const readerFromRecord =
   (id) =>
     nodes[id]
 
+/**
+ * A datum's height in the building; a roof's is where it stands highest over the follower, whatever
+ * top that one shows.
+ */
 function verticalDatumElevation(
+  follower: AnyNode,
   target: AnyNode,
   feature: string,
   elevations: ReturnType<typeof getLevelElevations>,
-  get: IntentGet,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): number | null {
-  const levelId = ancestorOfKind(get, target, 'level')
-  const baseY = levelId ? (elevations.get(levelId)?.baseY ?? 0) : 0
+  const get = readerFromRecord(nodes)
+  const baseOf = (node: AnyNode) => elevations.get(spatialAncestry(get, node).storey ?? '')?.baseY
+  const follow = topFollowOf(follower)
+  if (follow && !follow.datum(follower, target, feature)) return null
+  if (feature === 'underside') {
+    const height = follow?.roofHeight(follower, target, nodes as Record<string, AnyNode>)
+    return height == null ? null : height + (baseOf(follower) ?? 0)
+  }
+  const baseY = baseOf(target) ?? 0
   if (target.type === 'level') {
     if (feature === 'top') return baseY + getStoredLevelHeight(target)
     if (feature === 'elevation') return baseY
@@ -109,7 +124,7 @@ function verticalDatumElevation(
 
 /**
  * Lists vertical datums from `DATUM_REGISTRY` available in the follower's building,
- * excluding targets that would create a cycle.
+ * excluding targets that would create a cycle. A roof is one for a top it stands over.
  */
 export function collectVerticalDatums(
   nodes: Readonly<Record<string, AnyNode | undefined>>,
@@ -119,25 +134,33 @@ export function collectVerticalDatums(
   const get = readerFromRecord(nodes)
   const follower = get(followerId)
   if (!follower) return []
-  const buildingId = ancestorOfKind(get, follower, 'building')
-  const ownLevelId = ancestorOfKind(get, follower, 'level')
+  const { building: buildingId, storey: ownLevelId } = spatialAncestry(get, follower)
   const elevations = getLevelElevations(nodes as Record<string, AnyNode>)
   const ownBaseY = ownLevelId ? (elevations.get(ownLevelId)?.baseY ?? 0) : 0
   const containedIn =
     options?.forField === 'base' && isElementNode(follower) ? follower.containedIn : undefined
 
   const optionsList: VerticalDatumOption[] = []
-  for (const candidate of Object.values(nodes)) {
+  for (const candidate of queryNodes(nodes as Record<string, AnyNode>, {
+    type: Object.keys(DATUM_REGISTRY),
+  })) {
     if (!candidate || candidate.id === followerId) continue
     const features = DATUM_REGISTRY[candidate.type]
     if (!features) continue
     const verticalFeatures = features.filter((feature) => feature !== 'axis')
     if (verticalFeatures.length === 0) continue
     if (containedIn && candidate.id !== containedIn) continue
-    if (ancestorOfKind(get, candidate, 'building') !== buildingId) continue
+    if (spatialAncestry(get, candidate).building !== buildingId) continue
     if (wouldCycle(get, followerId, candidate.id)) continue
     for (const feature of verticalFeatures) {
-      const buildingElevation = verticalDatumElevation(candidate, feature, elevations, get)
+      if (feature === 'underside' && options?.forField !== 'top') continue
+      const buildingElevation = verticalDatumElevation(
+        follower,
+        candidate,
+        feature,
+        elevations,
+        nodes,
+      )
       if (buildingElevation === null) continue
       optionsList.push({
         target: candidate.id,
@@ -175,20 +198,21 @@ export function collectAxisDatums(
 ): AxisDatumOption[] {
   const get = readerFromRecord(nodes)
   const follower = get(followerId)
-  const effectiveLevelId =
-    levelId ?? (follower ? ancestorOfKind(get, follower, 'level') : undefined)
+  const path = spatialAncestry(get, follower)
+  const effectiveLevelId = levelId ?? path.storey
   const buildingId =
-    (follower ? ancestorOfKind(get, follower, 'building') : undefined) ??
-    (effectiveLevelId ? ancestorOfKind(get, get(effectiveLevelId), 'building') : undefined)
+    path.building ?? (effectiveLevelId && spatialAncestry(get, get(effectiveLevelId)).building)
   if (!buildingId) return []
 
   const results: AxisDatumOption[] = []
-  for (const candidate of Object.values(nodes)) {
+  for (const candidate of queryNodes(nodes as Record<string, AnyNode>, {
+    type: Object.keys(DATUM_REGISTRY),
+  })) {
     if (!candidate || candidate.id === followerId) continue
     const features = DATUM_REGISTRY[candidate.type]
     if (!features?.includes('axis')) continue
     if (candidate.type !== 'structural-grid') continue
-    if (ancestorOfKind(get, candidate, 'building') !== buildingId) continue
+    if (spatialAncestry(get, candidate).building !== buildingId) continue
     if (effectiveLevelId && !gridAxisShownOnLevel(candidate, effectiveLevelId)) continue
     if (wouldCycle(get, followerId, candidate.id)) continue
     const length = Math.hypot(
@@ -448,15 +472,16 @@ export function resolvePlanBindingSnap({
 /** Returns the normalized `intent.top` config for a registered node kind, or null if unsupported. */
 export function getIntentTopConfig(node: AnyNode): IntentTopConfig<AnyNode> | null {
   const top = nodeRegistry.forNode(node)?.intent?.top
-  if (!top) return null
-  return top === true ? {} : (top as IntentTopConfig<AnyNode>)
+  const declared = topFollowOf(node)
+  if (!top) return declared ?? null
+  return { ...declared, ...(top === true ? {} : (top as IntentTopConfig<AnyNode>)) }
 }
 
 /** Reads `node.top` generically for any node carrying a top binding. */
 export function getNodeTopBinding(node: AnyNode): Binding | undefined {
   if (!('top' in node)) return undefined
   const top = (node as { top?: Binding }).top
-  return top ?? undefined
+  return top?.target ? top : undefined
 }
 
 /** Reads a node's base elevation from its definition `intent.top` metadata (default `position[1] ?? 0`). */
@@ -624,9 +649,15 @@ export function resolveDatumLocalElevation(
   const target = get(datum.target)
   if (!(follower && target)) return null
   const elevations = getLevelElevations(nodes as Record<string, AnyNode>)
-  const ownLevelId = ancestorOfKind(get, follower, 'level')
+  const ownLevelId = spatialAncestry(get, follower).storey
   const ownBaseY = ownLevelId ? (elevations.get(ownLevelId)?.baseY ?? 0) : 0
-  const buildingElevation = verticalDatumElevation(target, datum.feature, elevations, get)
+  const buildingElevation = verticalDatumElevation(
+    follower,
+    target,
+    datum.feature,
+    elevations,
+    nodes,
+  )
   if (buildingElevation === null) return null
   return round6(buildingElevation - ownBaseY)
 }
@@ -727,7 +758,8 @@ export function buildBindTopPatch({
   const clampedHeight = round6(Math.min(max, Math.max(min, rawHeight)))
   const offset = round6(clampedHeight + baseElevation - datumElevation)
   return {
-    ...buildNodeIntentHeightPatch(node, nodes, clampedHeight),
+    // A roof gives the whole top, height and shape.
+    ...(datum.feature !== 'underside' && buildNodeIntentHeightPatch(node, nodes, clampedHeight)),
     top: { target: datum.target, feature: datum.feature, offset },
   } as Partial<AnyNode>
 }
@@ -742,8 +774,12 @@ export function buildUnbindTopPatch({
   nodes: Readonly<Record<string, AnyNode | undefined>>
   resolvedHeight: number
 }): Partial<AnyNode> {
+  const released = topFollowOf(node)?.release(node, nodes as Record<string, AnyNode>)
+  if (released && Object.hasOwn(released, 'top') && (released as { top?: unknown }).top)
+    return released
   return {
     top: undefined,
+    ...released,
     ...buildNodeIntentHeightPatch(node, nodes, round6(resolvedHeight)),
   } as Partial<AnyNode>
 }

@@ -1,8 +1,14 @@
 import { resolveLevelId } from '../lib/node-ancestry'
+import { wallPassage } from '../lib/opening-casing'
 import { containsPoint, difference, intersection, union } from '../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../lib/polygon-label'
 import type { AnyNode, StairNode, StairSegmentNode } from '../schema'
-import { isNativeDoor, isNativeStair, isNativeWall } from '../schema/element-base-kinds'
+import {
+  isNativeDoor,
+  isNativeStair,
+  isNativeStairSegment,
+  isNativeWall,
+} from '../schema/element-base-kinds'
 import { getLevelAbove } from '../services/storey'
 import { stairBaseElevation } from '../systems/stair/stair-base-elevation'
 import { resolveStairArcDimensions } from '../systems/stair/stair-layout'
@@ -118,7 +124,7 @@ function spaceNode(nodes: SceneNodes, floor: Floor, space: Space, point: Pt): Ci
         : space.kind === 'outside'
           ? 'outside'
           : zone
-            ? source?.type === 'zone' && source.spaceRole === 'room'
+            ? (source?.type === 'zone' ? source : undefined)?.spaceRole === 'room'
               ? 'room'
               : 'zone'
             : 'floor',
@@ -575,7 +581,7 @@ function stairLanding(
 function stairWalk(scene: SceneNodes, stair: StairNode) {
   const segments = stair.children
     .map((id) => scene[id])
-    .filter((node): node is StairSegmentNode => node?.type === 'stair-segment')
+    .filter((node): node is StairSegmentNode => isNativeStairSegment(node))
   if (
     stair.stairType === 'straight' &&
     (!segments.length || segments.length !== stair.children.length)
@@ -670,15 +676,16 @@ function doorAtTopOfFlight(
 ) {
   const found = graph.unmeasuredEntrances.find((entrance) => {
     if (entrance.levelId !== floor.id || entrance.spaceId !== keyOf(top)) return false
-    const door = scene[entrance.doorId]
-    const wall = isNativeDoor(door) ? scene[door.wallId ?? door.parentId ?? ''] : undefined
-    if (!isNativeWall(wall) || !isNativeDoor(door)) return false
+    const passage = wallPassage(scene[entrance.doorId], (id) => scene[id])
+    if (!passage) return false
+    const { door, wall } = passage
     const frame = doorFrame(wall, door.position[0])
     return distanceToPath([frame.point.x, frame.point.y], path) <= width / 2 + LANDING_REACH
   })
-  const door = found ? scene[found.doorId] : undefined
-  const wall = isNativeDoor(door) ? scene[door.wallId ?? door.parentId ?? ''] : undefined
-  if (!found || !isNativeWall(wall) || !isNativeDoor(door)) return false
+  if (!found) return false
+  const passage = wallPassage(scene[found.doorId], (id) => scene[id])
+  if (!passage) return false
+  const { door, wall } = passage
   const frame = doorFrame(wall, door.position[0])
   const point: Pt = [frame.point.x, frame.point.y]
   writer.link(

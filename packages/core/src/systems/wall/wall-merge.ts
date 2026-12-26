@@ -1,4 +1,5 @@
 import { getWallEffectiveHeightForNodes } from '../../hooks/spatial-grid/spatial-grid-manager'
+import { underRoof } from '../../intent/roof-top'
 import { wallSupportForNodes } from '../../lib/opening-floor-datum'
 import { queryNodes } from '../../runtime/node-queries'
 import { editRecord, recordEdits } from '../../runtime/record-edits'
@@ -16,9 +17,11 @@ import {
 } from '../../schema'
 import { hasNativeTrait } from '../../schema/element-base-kinds'
 import { assertDerivedNodeWrites } from '../../store/derived-node-guard'
+import { areSemanticValuesEqual } from '../../utils/semantic-equal'
 import { levelWalls, mergeWallRows } from './wall-authoring'
 import { getWallZoneSpans, resolveWallFaceChain } from './wall-finish'
 import { reverseWallDirection } from './wall-frame'
+import { reverseWallTop, type WallTopFields, wallTopShape } from './wall-top'
 import type { WallTopologyChanges } from './wall-topology'
 
 // Joining two walls that continue each other at a shared end: the delete heal
@@ -73,7 +76,7 @@ export function wallStyleMismatch(
   if (a.justification !== alignedB.justification) return 'justification'
   const { heightOf } = options
   if (
-    !(a.endHeightOffset || b.endHeightOffset) &&
+    !(slopes(a) || slopes(b)) &&
     (heightOf
       ? Math.abs(heightOf(a) - heightOf(b)) > 1e-6
       : (a.height == null) !== (b.height == null) ||
@@ -287,10 +290,17 @@ export function areWallStylesCompatible(a: WallNode, b: WallNode) {
   return wallStyleMismatch(a, b, { sides: true }) === null
 }
 
+/** Whether a wall's top is anything but one plain height by what it stores. */
+const slopes = (wall: WallNode) => Boolean(wall.endHeightOffset || wall.topProfile)
+
+/** What a wall's top goes by: a roof, a shape of its own, or its plain height. */
+const topKind = (wall: WallNode) => (underRoof(wall) ? 'roof' : wall.topProfile ? 'shape' : 'plain')
+
 /**
  * The kept wall's top once `secondary` joins it at `joint`: nothing changes between flat walls;
  * sloped ones take the start height and the summed end offset along the kept wall. Null when the
- * tops don't continue one line — a step at the joint or a different rise per metre.
+ * tops don't continue one line — a step at the joint or a different rise per metre. Two under one
+ * roof stay under it and two shapes of their own run on as one; neither joins another kind of top.
  * `heightAt` reads a wall's body height at a chord fraction.
  */
 export function mergedWallTop(
@@ -298,8 +308,10 @@ export function mergedWallTop(
   secondary: WallNode,
   joint: [number, number],
   heightAt: (wall: WallNode, t: number) => number,
-): Pick<WallNode, 'height' | 'endHeightOffset'> | null {
-  if (!(primary.endHeightOffset || secondary.endHeightOffset)) return {}
+): WallTopFields | null {
+  if (topKind(primary) !== topKind(secondary)) return null
+  if (underRoof(primary)) return areSemanticValuesEqual(primary.top, secondary.top) ? {} : null
+  if (!(slopes(primary) || slopes(secondary))) return {}
   const reversed = readsBackwards(secondary, primary.start, primary.end)
   const along = (wall: WallNode, backwards: boolean) => {
     const heights = [heightAt(wall, 0), heightAt(wall, 1)]
@@ -307,6 +319,21 @@ export function mergedWallTop(
     return { from, to, rise: (to - from) / Math.max(wallLength(wall), 1e-9) }
   }
   const primaryFirst = getWallEndpointAtPoint(primary, joint) === 'end'
+  if (primary.topProfile && secondary.topProfile) {
+    const line = (wall: WallNode) => {
+      const own = wall.topProfile!.map(({ t }) => ({ t, height: heightAt(wall, t) }))
+      return wall === secondary && reversed ? reverseWallTop(own) : own
+    }
+    const walls = primaryFirst ? [primary, secondary] : [secondary, primary]
+    const [from, to] = [line(walls[0]!), line(walls[1]!)]
+    if (Math.abs(from.at(-1)!.height - to[0]!.height) > 1e-4) return null
+    const share =
+      wallLength(walls[0]!) / Math.max(wallLength(primary) + wallLength(secondary), 1e-9)
+    return wallTopShape([
+      ...from.map(({ t, height }) => ({ t: t * share, height })),
+      ...to.slice(1).map(({ t, height }) => ({ t: share + t * (1 - share), height })),
+    ])
+  }
   const first = primaryFirst ? along(primary, false) : along(secondary, reversed)
   const second = primaryFirst ? along(secondary, reversed) : along(primary, false)
   if (Math.abs(first.to - second.from) > 1e-6 || Math.abs(first.rise - second.rise) > 1e-6)
@@ -602,7 +629,12 @@ export function planWallMerge(
     const top = mergedWallTop(merged, next, joint, (wall, t) =>
       getWallEffectiveHeightForNodes(wall, virtual, t),
     )
-    if (!top) throw Error('These walls have a different slope.')
+    if (!top)
+      throw Error(
+        topKind(merged) === topKind(next) && !underRoof(merged)
+          ? 'These walls have a different slope.'
+          : 'These walls have different tops.',
+      )
 
     const { start, end } = resolveMergedWallEndpoints(merged, next, joint)
     const faceRegions = mergeWallFaceRegions([merged, next], start, end)

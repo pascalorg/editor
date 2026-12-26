@@ -2,10 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   type GeometryContext,
-  isNativeDoor,
   isNativeRoof,
-  isNativeWindow,
-  nodeRegistry,
   type RoofNode,
   type RoofSegmentNode,
 } from '@pascal-app/core'
@@ -17,11 +14,10 @@ import {
   levelWallCladdingRef,
   levelWallFaceRef,
   type RoofCuts,
+  resolveRoofCuts,
   roofMaterialSlots,
 } from '@pascal-app/viewer/geometry'
-import { buildDormerRoofCut } from '../dormer/csg-geometry'
-import { buildRoofWallOpeningCut } from '../shared/roof-wall-opening-cut'
-import { buildSkylightRoofCut } from '../skylight/roof-cut'
+import { roofAccessoryCuts } from '../shared/roof-accessory-cuts'
 
 export type RoofGeometryDeps = {
   nodes: Record<string, JsonValue>
@@ -63,36 +59,8 @@ export function resolveRoofGeometryDependencies(
   if (roof) addTree(roof)
   for (const child of ctx?.children ?? []) addTree(child)
   for (const value of Object.values(nodes)) if (value.type === 'roof-segment') addTree(value)
-  const cuts: RoofCuts = {}
-  for (const segment of Object.values(nodes)) {
-    if (segment.type !== 'roof-segment') continue
-    for (const id of segment.children ?? []) {
-      const child = nodes[id]
-      if (!child || child.metadata?.isTransient) continue
-      const registered = nodeRegistry.forNode(child)?.capabilities.roofAccessory
-      const geometry = registered?.buildCut
-        ? registered.buildCut(child, segment)
-        : child.type === 'skylight'
-          ? buildSkylightRoofCut(child, segment)
-          : child.type === 'dormer'
-            ? buildDormerRoofCut(child)
-            : isNativeWindow(child) || isNativeDoor(child)
-              ? buildRoofWallOpeningCut(child, segment)
-              : null
-      if (!geometry) continue
-      const position = geometry.getAttribute('position')
-      cuts[segment.id] ??= []
-      cuts[segment.id]!.push({
-        positions: Array.from({ length: position.count * 3 }, (_, i) =>
-          position.getComponent(Math.floor(i / 3), i % 3),
-        ),
-        indices: geometry.index ? Array.from(geometry.index.array) : undefined,
-        scope:
-          registered?.cutScope ?? (isNativeWindow(child) || isNativeDoor(child) ? 'wall' : 'all'),
-      })
-      geometry.dispose()
-    }
-  }
+  // The walls that fill a segment's own are the storey's, not the roof's.
+  const cuts = resolveRoofCuts({ ...scene, ...nodes }, roof ?? node, roofAccessoryCuts)
   return {
     nodes: nodes as unknown as Record<string, JsonValue>,
     cuts,

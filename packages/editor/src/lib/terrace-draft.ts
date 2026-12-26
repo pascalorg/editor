@@ -5,6 +5,8 @@ import {
   createZone,
   generateId,
   type MultiPolygon,
+  nodeAt,
+  nodesOfKind,
   outlineCrosses,
   type StructurePlan,
   type ToolHint,
@@ -24,6 +26,7 @@ import {
 import { type FloorRegionPoint, floorRegionSnapTargets } from './floor-region-snap'
 import { beginGesture, type GestureHandle } from './gesture-lifecycle'
 import { applyRoomPlan } from './room-structure-commands'
+import { roomsOn } from './rooms'
 import { sfxEmitter } from './sfx-bus'
 
 // "Terrace" (Build panel → Outdoor): draws an outdoor room on the level's
@@ -133,11 +136,10 @@ export function describeTerraceHost(
   nodes: Record<string, AnyNode>,
   levelId: string,
 ): FloorRegionRoom | null {
-  const level = nodes[levelId]
-  if (level?.type !== 'level') return null
-  const site = Object.values(nodes).find((node) => node.type === 'site')
+  if (!nodeAt(nodes, levelId, 'level')) return null
+  const [site] = nodesOfKind(nodes, 'site')
   const outline =
-    site?.type === 'site' && site.polygon?.points?.length && site.polygon.points.length >= 3
+    site?.polygon?.points?.length && site.polygon.points.length >= 3
       ? site.polygon.points.map(([x, z]): [number, number] => [x, z])
       : ([
           [-OPEN_GROUND, -OPEN_GROUND],
@@ -146,11 +148,7 @@ export function describeTerraceHost(
           [-OPEN_GROUND, OPEN_GROUND],
         ] as [number, number][])
   const clear: MultiPolygon = [{ outer: outline, holes: [] }]
-  const rooms = Object.values(nodes).flatMap((node) =>
-    node.type === 'zone' && node.parentId === levelId && node.spaceRole === 'room'
-      ? [node.polygon]
-      : [],
-  )
+  const rooms = roomsOn(nodes, levelId).map((room) => room.polygon)
   return {
     zoneId: '',
     levelId,

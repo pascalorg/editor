@@ -71,25 +71,13 @@ export function focusTreeNode(nodeId: AnyNodeId) {
 import { cn } from '../../../../../lib/utils'
 import { BuildingTreeNode } from './building-tree-node'
 import { CeilingTreeNode } from './ceiling-tree-node'
-import { ChimneyTreeNode } from './chimney-tree-node'
-import { ColumnTreeNode } from './column-tree-node'
-import { DoorTreeNode } from './door-tree-node'
-import { DormerTreeNode } from './dormer-tree-node'
-import { ElevatorTreeNode } from './elevator-tree-node'
-import { FenceTreeNode } from './fence-tree-node'
-import { GutterTreeNode } from './gutter-tree-node'
 import { ItemTreeNode } from './item-tree-node'
 import { LevelTreeNode } from './level-tree-node'
 import { RegistryTreeNode } from './registry-tree-node'
 import { RoofTreeNode } from './roof-tree-node'
-import { ShelfTreeNode } from './shelf-tree-node'
 import { SlabTreeNode } from './slab-tree-node'
-import { SolarPanelTreeNode } from './solar-panel-tree-node'
-import { SpawnTreeNode } from './spawn-tree-node'
 import { StairTreeNode } from './stair-tree-node'
 import { UnitTreeNode } from './unit-tree-node'
-import { WallTreeNode } from './wall-tree-node'
-import { WindowTreeNode } from './window-tree-node'
 import { ZoneTreeNode } from './zone-tree-node'
 
 interface TreeNodeProps {
@@ -104,64 +92,37 @@ type TreeNodeComponent = React.ComponentType<{
   nodeId: AnyNodeId
 }>
 
-// Per-kind tree-node components keyed by `node.type`. Lookup replaces
-// the legacy switch — adding a kind to this map is now the only edit
-// needed in this file (the switch's `case '<kind>':` clauses were
-// flagged by the Phase 6 grep gate as the last per-kind dispatch
-// outside the registry; future work moves these to a
-// `def.presentation`-driven generic tree-node and removes this map
-// entirely).
+const StrongIconRow: TreeNodeComponent = (props) => <RegistryTreeNode {...props} strongIcon />
+const CollapsedRow: TreeNodeComponent = (props) => (
+  <RegistryTreeNode {...props} startCollapsed strongIcon />
+)
+const RoofIconRow: TreeNodeComponent = (props) => (
+  <RegistryTreeNode {...props} iconSrc="/icons/roof.webp" />
+)
+
+// The rows that differ from the generic one. A kind that is not here gets `RegistryTreeNode`.
 const treeNodeByType: Record<string, TreeNodeComponent> = {
-  building: BuildingTreeNode as React.ComponentType<{
-    depth: number
-    isLast?: boolean
-    nodeId: AnyNodeId
-  }>,
-  cabinet: RegistryTreeNode,
-  'cabinet-module': RegistryTreeNode,
-  'roof-vent': RegistryTreeNode,
-  'block': RegistryTreeNode,
-  ceiling: CeilingTreeNode,
-  chimney: ChimneyTreeNode,
-  dormer: DormerTreeNode,
-  downspout: RegistryTreeNode,
-  'solar-panel': SolarPanelTreeNode,
-  column: ColumnTreeNode,
-  elevator: ElevatorTreeNode,
-  level: LevelTreeNode as React.ComponentType<{
-    depth: number
-    isLast?: boolean
-    nodeId: AnyNodeId
-  }>,
-  shelf: ShelfTreeNode as React.ComponentType<{
-    depth: number
-    isLast?: boolean
-    nodeId: AnyNodeId
-  }>,
-  slab: SlabTreeNode,
-  spawn: SpawnTreeNode as React.ComponentType<{
-    depth: number
-    isLast?: boolean
-    nodeId: AnyNodeId
-  }>,
-  wall: WallTreeNode,
-  fence: FenceTreeNode,
-  gutter: GutterTreeNode,
-  measurement: RegistryTreeNode,
-  cupola: RegistryTreeNode,
-  skylight: RegistryTreeNode,
-  roof: RoofTreeNode,
-  scan: RegistryTreeNode,
-  stair: StairTreeNode,
+  building: BuildingTreeNode as TreeNodeComponent,
+  level: LevelTreeNode as TreeNodeComponent,
+  zone: ZoneTreeNode as TreeNodeComponent,
   unit: UnitTreeNode,
-  door: DoorTreeNode,
-  window: WindowTreeNode,
-  zone: ZoneTreeNode as React.ComponentType<{
-    depth: number
-    isLast?: boolean
-    nodeId: AnyNodeId
-  }>,
+  ceiling: CeilingTreeNode,
   item: ItemTreeNode,
+  roof: RoofTreeNode,
+  slab: SlabTreeNode,
+  stair: StairTreeNode,
+  wall: CollapsedRow,
+  column: StrongIconRow,
+  door: StrongIconRow,
+  elevator: StrongIconRow,
+  fence: StrongIconRow,
+  shelf: StrongIconRow,
+  spawn: StrongIconRow,
+  window: StrongIconRow,
+  chimney: RoofIconRow,
+  dormer: RoofIconRow,
+  gutter: RoofIconRow,
+  'solar-panel': RoofIconRow,
 }
 
 export function getTreeNodeComponent(nodeType: string): TreeNodeComponent {

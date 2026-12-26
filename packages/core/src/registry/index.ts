@@ -1,3 +1,4 @@
+export type { BatchReconciler } from './batch-reconciliation'
 export type { EditGesture, GestureContext, GesturePreview, SnapResult } from './edit-gesture'
 export {
   type EditRule,
@@ -90,6 +91,7 @@ export {
   type SpatialQuery,
 } from './relations-resolver'
 export { type RoofFaceShape, roofFaceOf, roofFaceShapes, validateRoofRelations } from './roofs'
+export { roomBoundaryMode } from './room-boundaries'
 export { createSceneApi, type SceneStoreLike, type SceneToolHost } from './scene-api'
 export {
   type CloneNodesIntoOptions,
@@ -100,6 +102,7 @@ export {
   type Subtree,
   withoutSourceIdentity,
 } from './subtree'
+export { surfaceHostOf } from './surface-host'
 export type {
   Affordance,
   AlignmentFootprint,
@@ -187,6 +190,7 @@ export type {
   NodeQuickActionProvider,
   NodeQuickActionResult,
   NodeRegistry,
+  OpeningRoom,
   PaintCapability,
   PaintEffectiveMaterialArgs,
   PaintPatchArgs,
@@ -209,6 +213,7 @@ export type {
   PascalPartTag,
   PlacementNotice,
   Plugin,
+  PointSnap,
   PortRef,
   Presentation,
   QuickMeasurementMetric,

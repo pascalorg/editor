@@ -162,9 +162,21 @@ function buckets(node: AnyNode) {
             node.containedIn,
           ]
         : undefined
-  if (refs)
-    for (const ref of new Set(refs))
-      if (ref && ref !== 'ground') keys.push(`dependent:${indexKey(ref)}:`)
+  // Surface retirement needs the reverse links too, including objects on other storeys.
+  const ties = node as {
+    supportSlabId?: string
+    deckSlabId?: string
+    surfaceId?: string
+    surfaceBinding?: { target: string }
+  }
+  for (const ref of new Set([
+    ...(refs ?? []),
+    ties.supportSlabId,
+    ties.deckSlabId,
+    ties.surfaceId,
+    ties.surfaceBinding?.target,
+  ]))
+    if (ref && ref !== 'ground') keys.push(`dependent:${indexKey(ref)}:`)
   if (Object.isFrozen(node)) membership.set(node, keys)
   return keys
 }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -18,6 +18,7 @@ import {
   LevelNode,
   linkPorts,
   nodeRegistry,
+  placementRefusal,
   registerNode,
   ShelfNode,
   SiteNode,
@@ -33,6 +34,8 @@ import { LegacySlabNode } from '@pascal-app/core/schema'
 import {
   createPlacementFamilyGesture,
   MoveTool,
+  type PlacedDefinition,
+  type PlacementDefinition,
   PlacementFamilyTool,
   useEditor,
   useKeyboard,
@@ -48,11 +51,13 @@ import { beamDefinition } from '../beam/definition'
 import { blockDefinition } from '../block/definition'
 import { cabinetDefinition, cabinetModuleDefinition } from '../cabinet/definition'
 import { columnDefinition } from '../column/definition'
+import { ductSegmentDefinition } from '../duct-segment/definition'
 import { ductTerminalDefinition } from '../duct-terminal/definition'
 import { buildDuctTerminalGeometry } from '../duct-terminal/recipe'
 import { elevatorDefinition } from '../elevator/definition'
 import { hvacEquipmentDefinition } from '../hvac-equipment/definition'
 import { itemDefinition } from '../item/definition'
+import { pipeSegmentDefinition } from '../pipe-segment/definition'
 import { pipeTrapDefinition } from '../pipe-trap/definition'
 import { robotDefinition } from '../robot/definition'
 import { setRobotToPlace } from '../robot/host'
@@ -60,6 +65,8 @@ import { rockDefinition } from '../rock/definition'
 import { shelfDefinition } from '../shelf/definition'
 import { spawnDefinition } from '../spawn/definition'
 import { treeDefinition } from '../tree/definition'
+import { wallDefinition } from '../wall/definition'
+import { click as clickOn } from './press-click'
 
 const definitions = [
   spawnDefinition,
@@ -204,7 +211,7 @@ for (const definition of definitions)
             ).toBeCloseTo(((Math.round(yaw / (Math.PI / 4)) + 1) * Math.PI) / 4)
           await key('t')
         }
-        await act(async () => emitter.emit('grid:click', grid([10.23, 0, 11.16], view)))
+        await act(async () => clickOn('grid:click', grid([10.23, 0, 11.16], view)))
         const placed = useScene.document.byKind(definition.kind)[0]!
         expect(placed).toBeDefined()
         if ('position' in placed) {
@@ -234,7 +241,7 @@ for (const definition of definitions)
         await key('Escape')
         expect(useScene.document.get(placed.id)).toEqual(before)
         await act(async () => useEditor.getState().setMovingNode(placed))
-        await act(async () => emitter.emit('grid:click', grid([14.23, 0, 13.16], view)))
+        await act(async () => clickOn('grid:click', grid([14.23, 0, 13.16], view)))
         expect(useScene.document.get(placed.id)).not.toEqual(before)
         expect(useScene.temporal.getState().pastStates).toHaveLength(2)
         useScene.temporal.getState().undo()
@@ -256,9 +263,9 @@ test('spawn placement remains one per level and undoes its replacement atomicall
     </>,
   )
   try {
-    await act(async () => emitter.emit('grid:click', grid([2, 0, 3], '3d')))
+    await act(async () => clickOn('grid:click', grid([2, 0, 3], '3d')))
     const original = useScene.document.byKind('spawn')[0]!
-    await act(async () => emitter.emit('grid:click', grid([4, 0, 5], '3d')))
+    await act(async () => clickOn('grid:click', grid([4, 0, 5], '3d')))
     expect(useScene.document.byKind('spawn')).toHaveLength(1)
     useScene.temporal.getState().undo()
     expect(useScene.document.byKind('spawn')).toEqual([original])
@@ -296,7 +303,7 @@ test('wall items flip on R, ignore T and stage the host until commit', async () 
     expect(usePlacementPreview.getState().node).toEqual(flipped)
     expect(useScene.document.byKind('item')).toHaveLength(0)
     await act(async () =>
-      emitter.emit('node:click', { ...(hit as object), nativeEvent: { altKey: false } } as never),
+      clickOn('node:click', { ...(hit as object), nativeEvent: { altKey: false } } as never),
     )
     expect(useScene.document.byKind('item')[0]).toMatchObject({
       surfaceBinding: flipped.surfaceBinding,
@@ -324,7 +331,7 @@ test('Alt bypasses the shared collision check and grid, while tree operation lim
   try {
     await act(async () => emitter.emit('grid:move', grid([10.13, 0, 10.17], '3d')))
     expect(usePlacementPreview.getState().valid).toBe(false)
-    await act(async () => emitter.emit('grid:click', grid([10.13, 0, 10.17], '3d', true)))
+    await act(async () => clickOn('grid:click', grid([10.13, 0, 10.17], '3d', true)))
     const placed = useScene.document.byKind('block').find((node) => node.id !== occupied.id)!
     expect(placed).toMatchObject({ position: [10.13, 0, 10.17] })
   } finally {
@@ -401,21 +408,23 @@ test('item rehosting is transient, cancels completely and commits one undo step'
 
 test('rock point-list validation refuses a self-intersecting outline', () => {
   const rock = rockDefinition.schema.parse({ ...rockDefinition.defaults(), parentId: site.id })
-  const validate = rockDefinition.placement!.validate!
-  expect(validate(rock, useScene.getState().nodes)).toBeNull()
-  expect(
-    validate(
-      {
-        ...rock,
-        polygon: [
-          [0, 0],
-          [2, 2],
-          [0, 2],
-          [2, 0],
-        ],
-      },
+  const refusal = (node: AnyNode) =>
+    placementRefusal(
+      rockDefinition.placement as PlacementDefinition,
+      node,
       useScene.getState().nodes,
-    ),
+    )
+  expect(refusal(rock)).toBeNull()
+  expect(
+    refusal({
+      ...rock,
+      polygon: [
+        [0, 0],
+        [2, 2],
+        [0, 2],
+        [2, 0],
+      ],
+    } as AnyNode),
   ).toBeTruthy()
   const handles =
     typeof rockDefinition.handles === 'function'
@@ -487,7 +496,7 @@ test('a robot preset retains its floor offset when placed and moved on a slab', 
     </>,
   )
   try {
-    await act(async () => emitter.emit('grid:click', grid([10, 0.4, 10], '3d')))
+    await act(async () => clickOn('grid:click', grid([10, 0.4, 10], '3d')))
     const robot = useScene.document.byKind('robot')[0]!
     expect(robot).toMatchObject({ position: [10, 1.6, 10], surfaceBinding: { offset: 1.2 } })
     setRobotToPlace(null)
@@ -495,7 +504,7 @@ test('a robot preset retains its floor offset when placed and moved on a slab', 
       useEditor.getState().setTool(null)
       useEditor.getState().setMovingNode(robot)
     })
-    await act(async () => emitter.emit('grid:click', grid([12, 0.4, 12], '3d')))
+    await act(async () => clickOn('grid:click', grid([12, 0.4, 12], '3d')))
     expect(useScene.document.get(robot.id)).toMatchObject({
       position: [12, 1.6, 12],
       surfaceBinding: { offset: 1.2 },
@@ -575,7 +584,15 @@ test('a register mates its collar to a duct endpoint, orienting its mount and be
     </>,
   )
   try {
-    await act(async () => emitter.emit('grid:click', grid([4, 1, 5.25], '3d')))
+    await act(async () => emitter.emit('grid:move', grid([4, 1, 5.35], '3d')))
+    const shown = () => usePlacementPreview.getState().node as DuctTerminalNode
+    expect(shown().mount).toBe('wall')
+    // With snapping off a duct end this far away takes nothing.
+    useEditor.getState().setSnappingMode('item', 'off')
+    await act(async () => emitter.emit('grid:move', grid([4, 1, 5.35], '3d')))
+    expect(shown().mount).not.toBe('wall')
+    useEditor.getState().setSnappingMode('item', 'grid')
+    await act(async () => clickOn('grid:click', grid([4, 1, 5.25], '3d')))
     const terminal = useScene.document.byKind('duct-terminal')[0] as DuctTerminalNode
     expect(terminal.mount).toBe('wall')
     const own = getDuctTerminalPorts(terminal)[0]!
@@ -716,7 +733,7 @@ test.each(['tree', 'rock'] as const)(
       </>,
     )
     try {
-      await act(async () => emitter.emit('grid:click', grid([20.23, 0, 21.16], '3d')))
+      await act(async () => clickOn('grid:click', grid([20.23, 0, 21.16], '3d')))
       expect(useScene.document.byKind(kind)).toHaveLength(1)
       expect(useScene.document.byKind(kind)[0]?.parentId).toBe(site.id)
       expect(useScene.temporal.getState().pastStates).toHaveLength(1)
@@ -735,14 +752,14 @@ test('armed catalog selection and defaults reseed the draft and empty selection 
     </>,
   )
   try {
-    await act(async () => emitter.emit('grid:click', grid([8, 0, 8], '3d')))
+    await act(async () => clickOn('grid:click', grid([8, 0, 8], '3d')))
     expect(useScene.document.byKind('item')).toHaveLength(0)
     const asset = itemDefinition.defaults().asset
     await act(async () => useEditor.setState({ selectedItem: { ...asset, id: 'chosen-first' } }))
     await act(async () => emitter.emit('grid:move', grid([8, 0, 8], '3d')))
     expect((usePlacementPreview.getState().node as ItemNode).asset.id).toBe('chosen-first')
     await act(async () => useEditor.setState({ selectedItem: { ...asset, id: 'chosen-second' } }))
-    await act(async () => emitter.emit('grid:click', grid([8, 0, 8], '3d')))
+    await act(async () => clickOn('grid:click', grid([8, 0, 8], '3d')))
     expect((useScene.document.byKind('item')[0] as ItemNode).asset.id).toBe('chosen-second')
     await act(async () => useEditor.setState({ tool: 'column' }))
     await act(async () =>
@@ -750,7 +767,7 @@ test('armed catalog selection and defaults reseed the draft and empty selection 
         toolDefaults: { ...useEditor.getState().toolDefaults, column: { width: 0.75 } },
       }),
     )
-    await act(async () => emitter.emit('grid:click', grid([12, 0, 12], '3d')))
+    await act(async () => clickOn('grid:click', grid([12, 0, 12], '3d')))
     expect(useScene.document.byKind('column')[0]).toMatchObject({ width: 0.75 })
   } finally {
     await renderer.unmount()
@@ -773,7 +790,7 @@ test('unbound elevated moves do not carry the old height into a new surface offs
     </>,
   )
   try {
-    await act(async () => emitter.emit('grid:click', grid([8, 1, 8], '3d')))
+    await act(async () => clickOn('grid:click', grid([8, 1, 8], '3d')))
     expect(useScene.document.get(node.id)).toMatchObject({ position: [8, 1, 8] })
   } finally {
     await renderer.unmount()
@@ -805,7 +822,7 @@ for (const view of ['2d', '3d'] as const) {
       await act(async () => emitter.emit('grid:move', grid([8, 0, 8], view)))
       expect(usePlacementPreview.getState().node).toMatchObject({ position: [8, 3, 8] })
       expect(writes).toBe(0)
-      await act(async () => emitter.emit('grid:click', grid([8, 0, 8], view)))
+      await act(async () => clickOn('grid:click', grid([8, 0, 8], view)))
       expect(useScene.document.get(node.id)).toMatchObject({ position: [8, 3, 8] })
       expect(writes).toBe(1)
       expect(useScene.temporal.getState().pastStates).toHaveLength(1)
@@ -838,7 +855,7 @@ test('floor binding keeps furniture in the level through reload and slab deletio
     </>,
   )
   try {
-    await act(async () => emitter.emit('grid:click', grid([8, 0.4, 8], '3d')))
+    await act(async () => clickOn('grid:click', grid([8, 0.4, 8], '3d')))
     const item = useScene.document.byKind('item')[0] as ItemNode
     expect(item).toMatchObject({
       parentId: level.id,
@@ -906,7 +923,7 @@ for (const view of ['2d', '3d'] as const) {
       </>,
     )
     try {
-      await act(async () => emitter.emit('grid:click', grid([9.13, 0.4, 8.06], view)))
+      await act(async () => clickOn('grid:click', grid([9.13, 0.4, 8.06], view)))
       const post = useScene.document.byKind('column')[0] as ColumnNode
       expect(post.position).toEqual([9.13, 0.4, 8])
       expect(post.surfaceBinding).toMatchObject({ target: slab.id })
@@ -917,37 +934,41 @@ for (const view of ['2d', '3d'] as const) {
   })
 }
 
-test('click-to-move retains the point grabbed on the source object', async () => {
-  const node = itemDefinition.schema.parse({
-    ...itemDefinition.defaults(),
-    parentId: level.id,
-    position: [4, 0, 4],
-  })
-  useScene.getState().createNode(node, level.id)
-  useEditor.getState().setTool(null)
-  useEditor.getState().setMovingNode(node)
-  const renderer = await create(
-    <>
-      <Keyboard />
-      <Tools />
-    </>,
-  )
-  try {
-    await act(async () =>
-      emitter.emit('node:move', {
-        node,
-        position: [4.5, 0, 4.5],
-        nativeEvent: { altKey: false },
-        stopPropagation() {},
-      } as never),
+for (const renamed of [false, true])
+  test(`click-to-move retains the point grabbed on the source object${renamed ? ', renamed by someone else' : ''}`, async () => {
+    const node = itemDefinition.schema.parse({
+      ...itemDefinition.defaults(),
+      parentId: level.id,
+      position: [4, 0, 4],
+    })
+    useScene.getState().createNode(node, level.id)
+    useEditor.getState().setTool(null)
+    useEditor.getState().setMovingNode(node)
+    const renderer = await create(
+      <>
+        <Keyboard />
+        <Tools />
+      </>,
     )
-    await act(async () => emitter.emit('grid:move', grid([8.5, 0, 8.5], '3d')))
-    await act(async () => emitter.emit('grid:click', grid([8.5, 0, 8.5], '3d')))
-    expect(useScene.document.get(node.id)).toMatchObject({ position: [8, 0, 8] })
-  } finally {
-    await renderer.unmount()
-  }
-})
+    try {
+      await act(async () =>
+        emitter.emit('node:move', {
+          node,
+          position: [4.5, 0, 4.5],
+          nativeEvent: { altKey: false },
+          stopPropagation() {},
+        } as never),
+      )
+      await act(async () => emitter.emit('grid:move', grid([8.5, 0, 8.5], '3d')))
+      if (renamed)
+        await act(async () => useScene.getState().updateNode(node.id, { name: 'Renamed' }))
+      await act(async () => emitter.emit('grid:move', grid([8.5, 0, 8.5], '3d')))
+      await act(async () => clickOn('grid:click', grid([8.5, 0, 8.5], '3d')))
+      expect(useScene.document.get(node.id)).toMatchObject({ position: [8, 0, 8] })
+    } finally {
+      await renderer.unmount()
+    }
+  })
 
 for (const attachTo of ['wall', 'ceiling'] as const)
   test(`3d ${attachTo} catalog asset rejects floor hits`, async () => {
@@ -980,7 +1001,7 @@ for (const attachTo of ['wall', 'ceiling'] as const)
         stopPropagation() {},
       } as never
       await act(async () => emitter.emit('node:move', hit))
-      await act(async () => emitter.emit('node:click', hit))
+      await act(async () => clickOn('node:click', hit))
       expect(useScene.document.byKind('item')).toHaveLength(0)
     } finally {
       await renderer.unmount()
@@ -992,11 +1013,11 @@ test('free catalog wall placement preserves catalog mounting metadata', () => {
     ...itemDefinition.defaults(),
     surfaceBinding: { target: wall.id, feature: 'a', u: 2, v: 1, pose: 'normal' },
   })
-  const fields = itemDefinition.placement!.placedFields!(node, {
-    nodes: useScene.getState().nodes,
-    supportElevation: null,
-  })
-  expect({ ...node, ...fields }.asset).toEqual(node.asset)
+  const { node: placed } = (itemDefinition.placement as PlacedDefinition<typeof node>).plan!(
+    node,
+    useScene.getState().nodes,
+  )
+  expect(placed.asset).toEqual(node.asset)
 })
 
 test('legacy unbound wall items retain a flat-spin handle', () => {
@@ -1107,9 +1128,81 @@ for (const mount of ['wall-side', 'ceiling'] as const)
         stopPropagation() {},
       } as never
       await act(async () => emitter.emit('node:move', hit))
-      await act(async () => emitter.emit('node:click', hit))
+      await act(async () => clickOn('node:click', hit))
       expect(useScene.document.get(node.id)).toEqual(node)
     } finally {
       await renderer.unmount()
     }
   })
+
+describe('with snapping off, what plugs in', () => {
+  const run = (kind: string, path: [number, number, number][], data = {}) => {
+    const definition = nodeRegistry.get(kind)!
+    return definition.schema.parse({ ...definition.defaults(), parentId: level.id, path, ...data })
+  }
+  const aimed = (at: [number, number, number], from: [number, number, number]) => {
+    const ray = [0, 1, 2].map((i) => at[i]! - from[i]!)
+    const length = Math.hypot(...ray)
+    const reach = from[1] / (from[1] - at[1])
+    const point = from.map((v, i) => v + ray[i]! * reach) as [number, number, number]
+    return {
+      ...(grid(point, '3d') as object),
+      localRay: { origin: from, direction: ray.map((v) => v / length) },
+      localFrameId: level.id,
+    } as never
+  }
+  beforeEach(() => {
+    registerNode(ductSegmentDefinition as never)
+    registerNode(pipeSegmentDefinition as never)
+    useEditor.getState().setSnappingMode('item', 'off')
+  })
+  const END: [number, number, number] = [4, 2.4, 5]
+  test.each([
+    ['duct-terminal', 'duct-segment', { system: 'supply' }],
+    ['pipe-trap', 'pipe-segment', { system: 'waste' }],
+  ] as const)('a %s joins the end that is pointed at, in both views', async (kind, on, data) => {
+    const path: [number, number, number][] =
+      kind === 'pipe-trap' ? [END, [8, 2.4, 5]] : [[4, 2.4, 1], END]
+    const other = run(on, path, data) as never
+    useScene.getState().createNode(other, level.id)
+    const port = kind === 'pipe-trap' ? 'start' : 'end'
+    const target = linkPorts(other)!.find(({ id }) => id === port)!
+    useEditor.setState({ tool: kind })
+    const renderer = await create(<Tools />)
+    const gap = () => {
+      const node = usePlacementPreview.getState().node
+      return Math.min(
+        ...linkPorts(node!)!.map(({ position }) =>
+          Math.hypot(...position.map((v, i) => v - target.position[i]!)),
+        ),
+      )
+    }
+    const eye: [number, number, number] = [3, 6, 9]
+    try {
+      await act(async () => emitter.emit('grid:move', aimed(END, eye)))
+      expect(gap()).toBeLessThan(1e-6)
+      await act(async () => emitter.emit('grid:move', aimed([4.2, 2.4, 5], eye)))
+      expect(gap()).toBeGreaterThan(0.1)
+      await act(async () => emitter.emit('grid:move', grid([4.02, 0, 5.02], '2d')))
+      expect(gap()).toBeLessThan(1e-6)
+      await act(async () => emitter.emit('grid:move', grid([4.2, 0, 5.1], '2d')))
+      expect(gap()).toBeGreaterThan(0.1)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+  test('nothing is drawn to the middle line of a wall', async () => {
+    registerNode(wallDefinition as never)
+    useEditor.setState({ tool: 'spawn' })
+    const renderer = await create(<Tools />)
+    try {
+      await act(async () => emitter.emit('grid:move', grid([5, 0, 0.12], '3d')))
+      expect(
+        (usePlacementPreview.getState().node as { position: number[] }).position[2],
+      ).toBeCloseTo(0.12)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+})

@@ -3,9 +3,6 @@ import type {
   AnyNodeId,
   CabinetModuleNode as CabinetModuleNodeType,
   CabinetNode as CabinetNodeType,
-  DuplicateSubtreeCloneArgs,
-  DuplicateSubtreeCloneResult,
-  FloorPlacedFootprint,
   GridSnapPositionArgs,
   GroupMoveSnapArgs,
   GroupMoveSnapResult,
@@ -13,7 +10,8 @@ import type {
 } from '@pascal-app/core'
 import {
   CABINET_METRIC_DEFAULTS,
-  cabinetSlots,
+  cabinetFloorPlacedFootprints,
+  coreDefinitions,
   findLevelAncestorId,
   selectionProxyIdFromMetadata,
 } from '@pascal-app/core'
@@ -64,154 +62,12 @@ export type CabinetLocalBounds = {
   center: [number, number, number]
 }
 
-export function isCabinetDuplicableNode(
-  node: AnyNode | null | undefined,
-): node is CabinetDuplicableNode {
-  return (
-    (node?.type === 'cabinet' || node?.type === 'cabinet-module') &&
-    Array.isArray((node as { position?: unknown }).position) &&
-    typeof (node as { rotation?: unknown }).rotation === 'number'
-  )
-}
-
-function stripCabinetDuplicateMetadata(metadata: unknown): Record<string, unknown> {
-  const {
-    cabinetCornerDerivedRun: _derived,
-    cabinetCornerSourceLink: _source,
-    nodeSelectionProxyId: _proxy,
-    ...rest
-  } = cabinetMetadataRecord(metadata as CabinetEditableNode['metadata'])
-  return rest
-}
-
-function cleanCabinetDuplicateNode<N extends AnyNode>(node: N): N {
-  return {
-    ...node,
-    metadata: stripCabinetDuplicateMetadata(node.metadata),
-  } as N
-}
-
-export function composeCabinetDuplicatePose(
-  parentPosition: readonly [number, number, number],
-  parentRotation: number,
-  childPosition: readonly [number, number, number],
-  childRotation: number,
-) {
-  const cos = Math.cos(parentRotation)
-  const sin = Math.sin(parentRotation)
-  return {
-    position: [
-      parentPosition[0] + childPosition[0] * cos + childPosition[2] * sin,
-      parentPosition[1] + childPosition[1],
-      parentPosition[2] - childPosition[0] * sin + childPosition[2] * cos,
-    ] as [number, number, number],
-    rotation: parentRotation + childRotation,
-  }
-}
-
-export function cabinetDuplicateWorldPose(
-  node: AnyNode,
-  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
-): { position: [number, number, number]; rotation: number } | null {
-  if (!isCabinetDuplicableNode(node)) return null
-  const parent = node.parentId ? nodes[node.parentId as AnyNodeId] : null
-  if (isCabinetDuplicableNode(parent)) {
-    const parentPose = cabinetDuplicateWorldPose(parent, nodes)
-    return parentPose
-      ? composeCabinetDuplicatePose(
-          parentPose.position,
-          parentPose.rotation,
-          node.position,
-          node.rotation,
-        )
-      : null
-  }
-  return { position: [...node.position], rotation: node.rotation }
-}
-
-function prepareCabinetSubtreeClone(args: DuplicateSubtreeCloneArgs): DuplicateSubtreeCloneResult {
-  const parent = args.root.parentId ? args.nodes[args.root.parentId as AnyNodeId] : null
-  const nestedRun = args.root.type === 'cabinet' && isCabinetDuplicableNode(parent)
-  const worldPose = nestedRun ? cabinetDuplicateWorldPose(args.root, args.nodes) : null
-  const levelId = nestedRun ? findLevelAncestorId(args.rootId, args.nodes) : null
-  const root = {
-    ...cleanCabinetDuplicateNode(args.root),
-    ...(worldPose ? { position: worldPose.position, rotation: worldPose.rotation } : null),
-    ...(levelId ? { parentId: levelId as AnyNodeId } : null),
-  } as AnyNode
-  return {
-    root,
-    descendants: args.descendants.map((node) => cleanCabinetDuplicateNode(node)),
-    parentId: levelId ? (levelId as AnyNodeId) : undefined,
-  }
-}
-
-function appendCabinetFloorPlacedFootprints(
-  run: CabinetNodeType,
-  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
-  parentPosition: [number, number, number],
-  parentRotation: number,
-  footprints: FloorPlacedFootprint[],
-) {
-  const cos = Math.cos(parentRotation)
-  const sin = Math.sin(parentRotation)
-  const runPosition: [number, number, number] = [
-    parentPosition[0] + run.position[0] * cos + run.position[2] * sin,
-    parentPosition[1] + run.position[1],
-    parentPosition[2] - run.position[0] * sin + run.position[2] * cos,
-  ]
-  const runRotation = parentRotation + run.rotation
-
-  const modules = cabinetModulesForRun(run, nodes)
-  if (modules.length > 0) {
-    const runCos = Math.cos(runRotation)
-    const runSin = Math.sin(runRotation)
-    for (const module of modules) {
-      const modulePosition: [number, number, number] = [
-        runPosition[0] + module.position[0] * runCos + module.position[2] * runSin,
-        runPosition[1] + module.position[1],
-        runPosition[2] - module.position[0] * runSin + module.position[2] * runCos,
-      ]
-      footprints.push({
-        position: modulePosition,
-        dimensions: [module.width, cabinetModuleTotalHeight(module), module.depth],
-        rotation: [0, runRotation + module.rotation, 0],
-      })
-    }
-  } else {
-    footprints.push({
-      position: runPosition,
-      dimensions: [run.width, cabinetTotalHeight(run), run.depth],
-      rotation: [0, runRotation, 0],
-    })
-  }
-
-  for (const childId of run.children ?? []) {
-    const child = nodes[childId as AnyNodeId]
-    if (isCabinetRun(child)) {
-      appendCabinetFloorPlacedFootprints(child, nodes, runPosition, runRotation, footprints)
-    }
-  }
-}
-
-export function cabinetFloorPlacedFootprints(
-  node: CabinetNodeType,
-  nodes?: Readonly<Record<AnyNodeId, AnyNode>>,
-): FloorPlacedFootprint[] {
-  if (!nodes) {
-    return [
-      {
-        position: [...node.position] as [number, number, number],
-        dimensions: [node.width, cabinetTotalHeight(node), node.depth],
-        rotation: [0, node.rotation, 0],
-      },
-    ]
-  }
-
-  const footprints: FloorPlacedFootprint[] = []
-  appendCabinetFloorPlacedFootprints(node, nodes, [0, 0, 0], 0, footprints)
-  return footprints
-}
+export {
+  cabinetDuplicateWorldPose,
+  cabinetFloorPlacedFootprints,
+  composeCabinetDuplicatePose,
+  isCabinetDuplicableNode,
+} from '@pascal-app/core'
 
 function cabinetRunOverlapsWallOpening({
   levelId,
@@ -271,14 +127,6 @@ export function isCabinetModule(node: AnyNode | undefined): node is CabinetModul
 
 export function isCabinetRun(node: AnyNode | undefined): node is CabinetNodeType {
   return node?.type === 'cabinet'
-}
-
-function hasCabinetParentId(node: Pick<CabinetEditableNode, 'parentId'>): boolean {
-  const parentId = node.parentId
-  return (
-    typeof parentId === 'string' &&
-    (parentId.startsWith('cabinet_') || parentId.startsWith('cabinet-module_'))
-  )
 }
 
 function resolveCabinetGroupMoveSnap({
@@ -667,6 +515,7 @@ export const cabinetRenderDefinition: NodeRenderDefinition<typeof CabinetNode> &
     // material / materialPreset left undefined — paint mode writes slot refs.
   }),
   capabilities: {
+    ...coreDefinitions['cabinet'],
     batchable: cabinetBatchable,
     reveal: { phase: 'furnishing', style: 'drop', height: 0.3 },
     revealOnEdit: ['width', 'depth', 'carcassHeight', 'plinthHeight'],
@@ -693,22 +542,12 @@ export const cabinetRenderDefinition: NodeRenderDefinition<typeof CabinetNode> &
           : null,
     },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
-    duplicable: { subtree: true, prepareSubtreeClone: prepareCabinetSubtreeClone },
     deletable: true,
     surfaces: {
       hosting: cabinetSurfaceProvider,
       top: {
         height: (node, context) => cabinetLocalBounds(node as CabinetNodeType, context.nodes).maxY,
       },
-    },
-    floorPlaced: {
-      applies: (node) => !hasCabinetParentId(node as CabinetNodeType),
-      footprints: (node, ctx) =>
-        cabinetFloorPlacedFootprints(
-          node as CabinetNodeType,
-          ctx?.nodes as Readonly<Record<AnyNodeId, AnyNode>> | undefined,
-        ),
-      collides: true,
     },
     alignmentFootprint: (node, nodes) => {
       const n = node as CabinetNodeType
@@ -719,7 +558,6 @@ export const cabinetRenderDefinition: NodeRenderDefinition<typeof CabinetNode> &
       return { size: bounds.size, center: bounds.center }
     },
     sceneAction: cabinetSceneAction,
-    slots: () => cabinetSlots(),
   },
   // Dirty-cascade: a dirtied run re-marks its hosted modules so their
   // composite geometry re-flows with the run (see `cascadeDirty`).
@@ -785,7 +623,7 @@ export const cabinetRenderDefinition: NodeRenderDefinition<typeof CabinetNode> &
   },
   floorplan: buildCabinetFloorplan,
   presentation: {
-    label: 'Modular Cabinet',
+    label: 'Modular cabinet',
     description: 'A configurable parametric base cabinet.',
     icon: { kind: 'url', src: '/icons/item.webp' },
     paletteSection: 'furnish',
@@ -846,6 +684,7 @@ export const cabinetModuleRenderDefinition: NodeRenderDefinition<typeof CabinetM
     // material / materialPreset left undefined — paint mode writes slot refs.
   }),
   capabilities: {
+    ...coreDefinitions['cabinet-module'],
     batchable: cabinetBatchable,
     selectable: { hitVolume: 'bbox' },
     surfaces: { hosting: cabinetModuleSurfaceProvider },
@@ -861,25 +700,12 @@ export const cabinetModuleRenderDefinition: NodeRenderDefinition<typeof CabinetM
           : null,
     },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
-    duplicable: { subtree: true, prepareSubtreeClone: prepareCabinetSubtreeClone },
     deletable: true,
-    floorPlaced: {
-      applies: (node) => !hasCabinetParentId(node as CabinetModuleNodeType),
-      footprint: (node) => {
-        const n = node as CabinetModuleNodeType
-        return {
-          dimensions: [n.width, cabinetModuleTotalHeight(n), n.depth] as [number, number, number],
-          rotation: [0, n.rotation, 0] as [number, number, number],
-        }
-      },
-      collides: true,
-    },
     dragBounds: (node, nodes) => {
       const bounds = cabinetLocalBounds(node as CabinetModuleNodeType, nodes)
       return { size: bounds.size, center: bounds.center }
     },
     sceneAction: cabinetSceneAction,
-    slots: () => cabinetSlots(),
   },
   relations: { hosts: ['cabinet', 'cabinet-module', 'item', 'procedural-item'] },
   geometry: buildCabinetGeometry,
@@ -937,7 +763,7 @@ export const cabinetModuleRenderDefinition: NodeRenderDefinition<typeof CabinetM
   },
   floorplan: buildCabinetModuleFloorplan,
   presentation: {
-    label: 'Cabinet Module',
+    label: 'Cabinet module',
     classes: {
       labels: CABINET_CLASS_LABELS,
       of: (node, _, get) => cabinetClassOf(node as CabinetModuleNodeType, get),

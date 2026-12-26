@@ -24,10 +24,9 @@ export type ReshapeKind =
   | 'hole'
   | 'endpoint'
   | 'boundary'
-  | 'control-point'
-  | 'tangent'
-  // A kind's own reshape (wall 'split'): mounted from `def.affordanceTools[reshape]`.
-  | 'split'
+  // A kind's own reshape (wall 'split', a plugin's 'control-point'): any name. Its tool, if it has
+  // one, is mounted from `def.affordanceTools[reshape]`; everything else treats it alike.
+  | (string & {})
 
 export type InteractionScope =
   | { kind: 'idle' }
@@ -61,9 +60,19 @@ export type InteractionScope =
       view: InteractionView
       pressDrag: boolean
       driver: 'move-tool' | 'registry-tool'
+      /** The storey worked on when it was picked up. */
+      storey?: string | null
     }
   // Moving an existing node.
-  | { kind: 'moving'; node: AnyNode; nodeId: string; nodeType: string; view: InteractionView }
+  | {
+      kind: 'moving'
+      node: AnyNode
+      nodeId: string
+      nodeType: string
+      view: InteractionView
+      /** The storey worked on when it was picked up. */
+      storey?: string | null
+    }
   // Dragging a resize/translate/rotate handle of a selected node; `whole` moves all of it.
   | {
       kind: 'handle-drag'
@@ -105,7 +114,9 @@ export type InteractionScope =
       /** How a new hole (`holeIndex` -1) is drawn; corner by corner unless it says so. */
       outline?: 'rectangle'
       endpoint?: 'start' | 'end'
+      /** Which point of the node, for a kind's own reshape. */
       index?: number
+      /** Which way a point's bend handle leaves it, for a kind's own reshape. */
       side?: 'in' | 'out'
     }
   // Marquee selection drag.
@@ -244,27 +255,6 @@ export function endpointReshapeInfo(
     : null
 }
 
-export function controlPointReshapeInfo(
-  scope: InteractionScope,
-): { nodeId: string; index: number } | null {
-  return scope.kind === 'reshaping' &&
-    scope.reshape === 'control-point' &&
-    scope.index !== undefined
-    ? { nodeId: scope.nodeId, index: scope.index }
-    : null
-}
-
-export function tangentReshapeInfo(
-  scope: InteractionScope,
-): { nodeId: string; index: number; side: 'in' | 'out' } | null {
-  return scope.kind === 'reshaping' &&
-    scope.reshape === 'tangent' &&
-    scope.index !== undefined &&
-    scope.side !== undefined
-    ? { nodeId: scope.nodeId, index: scope.index, side: scope.side }
-    : null
-}
-
 // The id of the node being reshaped (any reshape kind), for the scene lookup
 // that recovers the full node payload a few consumers still need.
 export function reshapingNodeId(scope: InteractionScope): string | null {
@@ -285,23 +275,6 @@ export function endpointReshapeScope(
   driver: ReshapeDriver = 'tool',
 ): ActiveInteractionScope {
   return { kind: 'reshaping', nodeId, reshape: 'endpoint', endpoint, driver }
-}
-
-export function controlPointReshapeScope(
-  nodeId: string,
-  index: number,
-  driver: ReshapeDriver = 'tool',
-): ActiveInteractionScope {
-  return { kind: 'reshaping', nodeId, reshape: 'control-point', index, driver }
-}
-
-export function tangentReshapeScope(
-  nodeId: string,
-  index: number,
-  side: 'in' | 'out',
-  driver: ReshapeDriver = 'tool',
-): ActiveInteractionScope {
-  return { kind: 'reshaping', nodeId, reshape: 'tangent', index, side, driver }
 }
 
 // Dragging a polygon vertex/edge (slab / ceiling boundary). Drives the snapping

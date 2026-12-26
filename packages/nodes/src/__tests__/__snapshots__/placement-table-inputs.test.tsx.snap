@@ -3,10 +3,8 @@
 exports[`element: keys and guides 1`] = `
 "
 guides at ground (3d plain, 2d plain): none
-guides at slab (3d plain): edge:0:-1 2.13, edge:0:1 3.87, edge:2:-1 2.21, edge:2:1 3.79
-guides at slab (2d plain): none
-guides at slab edge (3d plain): edge:0:-1 5.95, edge:0:1 0.05, edge:2:-1 2.21, edge:2:1 3.79
-guides at slab edge (2d plain): center on x of corner of slab
+guides at slab (3d plain, 2d plain): edge:0:-1 2.13, edge:0:1 3.87, edge:2:-1 2.21, edge:2:1 3.79
+guides at slab edge (3d plain, 2d plain): edge:0:-1 5.95, edge:0:1 0.05, edge:2:-1 2.21, edge:2:1 3.79
 guides at by the wall (3d plain, 2d plain): none
 guides at wall front (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.39, edge:2:1 1.31
 guides at wall front (2d plain): center on z of center of wall
@@ -21,22 +19,25 @@ guides at ceiling (3d plain): edge:0:-1 2.13, edge:0:1 3.87, edge:2:-1 3.79, edg
 guides at ceiling (2d plain): none
 guides at roof slope (3d plain, 2d plain): edge:0:-1 5.44, edge:0:1 3.18, edge:2:-1 1.397, edge:2:1 2.454
 guides at roof eave (3d plain, 2d plain): edge:0:-1 5.44, edge:0:1 3.18, edge:2:-1 3.349, edge:2:1 0.502
+guides at gutter (3d plain, 2d plain): none
 guides at fence (3d plain, 2d plain): center on z of center of fence
 guides at fence end (3d plain, 2d plain): center on x of corner of fence, center on z of corner of fence
 guides at block top (3d plain, 2d plain): center on z of corner of wall_arc
-guides at item side (3d plain, 2d plain): center on z of corner of item
+guides at item side (3d plain): center on z of corner of item
+guides at item side (2d plain): none
 guides at curtain wall (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.39, edge:2:1 1.31
 guides at curtain wall (2d plain): center on z of center of wall_glass
 guides at railing (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 0.49, edge:2:1 0.61
 guides at railing (2d plain): center on z of center of wall_guard
-guides at under a sloped wall top (3d plain): edge:2:1 0.61
+guides at under a sloped wall top (3d plain): edge:0:-1 1.47, edge:0:1 0.87, edge:2:-1 0.245, edge:2:1 3.31
 guides at under a sloped wall top (2d plain): center on z of corner of wall_sloped
 guides at curved fence outside (3d plain, 2d plain): none
 guides at curved fence inside (3d plain, 2d plain): none
 guides at beside a window (3d plain): edge:0:-1 3.03, edge:0:1 2.97, edge:2:-1 1.39, edge:2:1 1.31
 guides at beside a window (2d plain): center on x of center of wall_busy, center on z of center of wall_busy
 guides at beside a gate (3d plain, 2d plain): center on z of center of fence_busy
-guides at shelf front (3d plain, 2d plain): center on z of corner of shelf
+guides at shelf front (3d plain): center on z of corner of shelf
+guides at shelf front (2d plain): none
 guides at gable (3d plain): center on x of corner of roof
 guides at gable (2d plain): edge:0:-1 8.31, edge:0:1 0.31, edge:2:-1 0.15, edge:2:1 3.701
 guides at dormer front (3d plain): none
@@ -51,7 +52,6 @@ pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost
 pressed (2d nothing): ok +element
 Alt held still (3d plain, 2d plain): lets go of the grid
 after Escape (3d plain, 2d plain): no ghost
-guides at gutter (2d plain): none
 guides at item top (2d plain): center on z of corner of wall_arc
 guides at shelf board (2d plain): none
 guides at countertop (2d plain): center on z of corner of wall_arc
@@ -287,8 +287,9 @@ guides at roof eave (3d plain, 2d plain): corner on z of corner of roof
 guides at gutter (3d plain, 2d plain): none
 guides at fence (3d plain, 2d plain): corner on z of center of fence
 guides at fence end (3d plain, 2d plain): corner on x of corner of fence, corner on z of corner of fence
-guides at item top (3d plain): edge:0:-1 0.93, edge:0:1 0.67, edge:2:-1 0.51, edge:2:1 0.29
-guides at item side (3d plain, 2d plain): corner on z of corner of item
+guides at item top (3d plain, 2d plain): edge:0:-1 0.93, edge:0:1 0.67, edge:2:-1 0.51, edge:2:1 0.29
+guides at item side (3d plain): corner on z of corner of item
+guides at item side (2d plain): edge:0:-1 0.93, edge:0:1 0.67, edge:2:-1 0.8
 guides at curtain wall (3d plain, 2d plain): none
 guides at railing (3d plain, 2d plain): none
 guides at under a sloped wall top (3d plain, 2d plain): none
@@ -296,10 +297,9 @@ guides at curved fence outside (3d plain, 2d plain): corner on x of center of fe
 guides at curved fence inside (3d plain, 2d plain): corner on x of center of fence_arc
 guides at beside a window (3d plain, 2d plain): none
 guides at beside a gate (3d plain, 2d plain): corner on z of center of fence_busy
-guides at shelf board (3d plain): edge:0:-1 0.73, edge:0:1 0.47, edge:2:-1 0.19, edge:2:1 0.11
-guides at shelf front (3d plain, 2d plain): corner on z of corner of shelf
-guides at countertop (3d plain): edge:0:-1 0.4, edge:0:1 0.14, edge:2:-1 0.41, edge:2:1 0.21
-guides at countertop (2d plain): corner on x of corner of cabinet, corner on z of corner of wall_arc
+guides at shelf board (3d plain, 2d plain): edge:0:-1 0.73, edge:0:1 0.47, edge:2:-1 0.19, edge:2:1 0.11
+guides at shelf front (3d plain): corner on z of corner of shelf
+guides at countertop (3d plain, 2d plain): edge:0:-1 0.4, edge:0:1 0.14, edge:2:-1 0.41, edge:2:1 0.21
 guides at gable (3d plain, 2d plain): corner on x of corner of roof
 guides at dormer front (3d plain, 2d plain): none
 hidden walls take the pointer (3d plain, 2d plain): true
@@ -312,6 +312,7 @@ pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost
 pressed (2d nothing): ok +item
 Alt held still (3d plain, 2d plain): lets go of the grid
 after Escape (3d plain, 2d plain): no ghost
+guides at block top (2d plain): edge:0:-1 1.13, edge:0:1 0.87, edge:2:-1 1.11, edge:2:1 0.89
 "
 `;
 
@@ -333,16 +334,12 @@ guides at roof eave (3d plain, 2d plain): none
 guides at gutter (3d plain, 2d plain): none
 guides at fence (3d plain, 2d plain): none
 guides at fence end (3d plain, 2d plain): none
-guides at item top (3d plain): edge:0:-1 0.93, edge:0:1 0.67, edge:2:-1 0.51, edge:2:1 0.29
 guides at curtain wall (3d plain, 2d plain): none
 guides at railing (3d plain, 2d plain): none
 guides at under a sloped wall top (3d plain, 2d plain): none
 guides at curved fence outside (3d plain, 2d plain): corner on z of center of fence_arc
 guides at curved fence inside (3d plain, 2d plain): corner on z of center of fence_arc
 guides at beside a gate (3d plain, 2d plain): corner on x of center of fence_busy
-guides at shelf board (3d plain): edge:0:-1 0.73, edge:0:1 0.47, edge:2:-1 0.19, edge:2:1 0.11
-guides at countertop (3d plain): edge:0:-1 0.4, edge:0:1 0.14, edge:2:-1 0.41, edge:2:1 0.21
-guides at countertop (2d plain): none
 guides at gable (3d plain, 2d plain): none
 guides at dormer front (3d plain, 2d plain): none
 hidden walls take the pointer (3d plain, 2d plain): true
@@ -355,50 +352,74 @@ pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost
 pressed (2d nothing): ok +item
 Alt held still (3d plain, 2d plain): lets go of the grid
 after Escape (3d plain, 2d plain): no ghost
+guides at block top (2d plain): edge:0:-1 1.13, edge:0:1 0.87, edge:2:-1 1.11, edge:2:1 0.89
+guides at countertop (2d plain): none
 "
 `;
 
 exports[`item for a wall: keys and guides 1`] = `
 "
 guides at by the wall (3d plain): none
+guides at by the wall (2d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.3, edge:2:1 1.4
 guides at wall front (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.39, edge:2:1 1.31
+guides at wall front (2d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.3, edge:2:1 1.4
 guides at wall back (3d plain): edge:0:-1 2.87, edge:0:1 3.13, edge:2:-1 1.39, edge:2:1 1.31
+guides at wall back (2d plain): edge:0:-1 2.87, edge:0:1 3.13, edge:2:-1 1.3, edge:2:1 1.4
 guides at wall end (3d plain): edge:0:-1 5.93, edge:0:1 0.07, edge:2:-1 1.39, edge:2:1 1.31
+guides at wall end (2d plain): edge:0:-1 5.93, edge:0:1 0.07, edge:2:-1 1.3, edge:2:1 1.4
 guides at wall top (3d plain): edge:0:-1 2.87, edge:0:1 3.13
+guides at wall top (2d plain): edge:0:-1 2.87, edge:0:1 3.13, edge:2:-1 1.3, edge:2:1 1.4
 guides at curved wall (3d plain): edge:0:-1 2.97, edge:0:1 1.782, edge:2:-1 1.69, edge:2:1 1.31
 guides at curtain wall (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.39, edge:2:1 1.31
+guides at curtain wall (2d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.3, edge:2:1 1.4
 guides at railing (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 0.49, edge:2:1 0.61
-guides at under a sloped wall top (3d plain): edge:2:1 0.61
+guides at railing (2d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 0.2, edge:2:1 0.9
+guides at under a sloped wall top (3d plain): edge:0:-1 1.47, edge:0:1 0.87, edge:2:-1 0.245, edge:2:1 3.31
+guides at under a sloped wall top (2d plain): edge:0:-1 5.13, edge:0:1 0.87, edge:2:-1 2.155, edge:2:1 1.4
 guides at beside a window (3d plain): edge:0:-1 3.03, edge:0:1 2.97, edge:2:-1 1.39, edge:2:1 1.31
+guides at beside a window (2d plain): edge:0:-1 3.03, edge:0:1 2.97, edge:2:-1 1.3, edge:2:1 1.4
 hidden walls take the pointer (3d plain, 2d plain): true
 pressed (3d nothing): ok +item{parentId:wall,position:[3,0,0.05],side:front,surfaceBinding:{target:wall,feature:a,u:3,v:0,offset:0,pose:normal},surfaceRotation:0,wallId:wall}
 pressed (3d r): ok +item{position:[3,0,-0.05],rotation:[3.142,0,-3.142],side:back,surfaceBinding:{target:wall,feature:b,u:3,v:0,offset:0,pose:normal}}
 pressed (3d r r t t t): ok +item
-pressed (3d 1 . 7 Enter): no ghost 
-Alt held still (3d plain): lets go of the grid
-after Escape (3d plain): no ghost
+pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost 
+pressed (2d nothing r r t t t): ok +item{position:[3,1.5,0.05],surfaceBinding:{target:wall,feature:a,u:3,v:1.5,offset:0,pose:normal}}
+pressed (2d r): ok +item{position:[3,1.5,-0.05],rotation:[3.142,0,-3.142],side:back,surfaceBinding:{target:wall,feature:b,u:3,v:1.5,offset:0,pose:normal}}
+Alt held still (3d plain, 2d plain): lets go of the grid
+after Escape (3d plain, 2d plain): no ghost
 "
 `;
 
 exports[`item for a wall side: keys and guides 1`] = `
 "
 guides at by the wall (3d plain): none
+guides at by the wall (2d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.3, edge:2:1 1.4
 guides at wall front (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.39, edge:2:1 1.31
+guides at wall front (2d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.3, edge:2:1 1.4
 guides at wall back (3d plain): edge:0:-1 2.87, edge:0:1 3.13, edge:2:-1 1.39, edge:2:1 1.31
+guides at wall back (2d plain): edge:0:-1 2.87, edge:0:1 3.13, edge:2:-1 1.3, edge:2:1 1.4
 guides at wall end (3d plain): edge:0:-1 5.93, edge:0:1 0.07, edge:2:-1 1.39, edge:2:1 1.31
+guides at wall end (2d plain): edge:0:-1 5.93, edge:0:1 0.07, edge:2:-1 1.3, edge:2:1 1.4
 guides at wall top (3d plain): edge:0:-1 2.87, edge:0:1 3.13
+guides at wall top (2d plain): edge:0:-1 2.87, edge:0:1 3.13, edge:2:-1 1.3, edge:2:1 1.4
 guides at curved wall (3d plain): edge:0:-1 2.97, edge:0:1 1.782, edge:2:-1 1.69, edge:2:1 1.31
 guides at curtain wall (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.39, edge:2:1 1.31
+guides at curtain wall (2d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.3, edge:2:1 1.4
 guides at railing (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 0.49, edge:2:1 0.61
-guides at under a sloped wall top (3d plain): edge:2:1 0.61
+guides at railing (2d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 0.2, edge:2:1 0.9
+guides at under a sloped wall top (3d plain): edge:0:-1 1.47, edge:0:1 0.87, edge:2:-1 0.245, edge:2:1 3.31
+guides at under a sloped wall top (2d plain): edge:0:-1 5.13, edge:0:1 0.87, edge:2:-1 2.155, edge:2:1 1.4
 guides at beside a window (3d plain): edge:0:-1 3.03, edge:0:1 2.97, edge:2:-1 1.39, edge:2:1 1.31
+guides at beside a window (2d plain): edge:0:-1 3.03, edge:0:1 2.97, edge:2:-1 1.3, edge:2:1 1.4
 hidden walls take the pointer (3d plain, 2d plain): true
 pressed (3d nothing): ok +item{parentId:wall,position:[3,0,0.05],side:front,surfaceBinding:{target:wall,feature:a,u:3,v:0,offset:0,pose:normal},surfaceRotation:0,wallId:wall}
 pressed (3d r): ok +item{position:[3,0,-0.05],rotation:[3.142,0,-3.142],side:back,surfaceBinding:{target:wall,feature:b,u:3,v:0,offset:0,pose:normal}}
 pressed (3d r r t t t): ok +item
-pressed (3d 1 . 7 Enter): no ghost 
-Alt held still (3d plain): lets go of the grid
-after Escape (3d plain): no ghost
+pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost 
+pressed (2d nothing r r t t t): ok +item{position:[3,1.5,0.05],surfaceBinding:{target:wall,feature:a,u:3,v:1.5,offset:0,pose:normal}}
+pressed (2d r): ok +item{position:[3,1.5,-0.05],rotation:[3.142,0,-3.142],side:back,surfaceBinding:{target:wall,feature:b,u:3,v:1.5,offset:0,pose:normal}}
+Alt held still (3d plain, 2d plain): lets go of the grid
+after Escape (3d plain, 2d plain): no ghost
 "
 `;
 
@@ -438,8 +459,9 @@ guides at roof eave (3d plain, 2d plain): corner on z of corner of roof
 guides at gutter (3d plain, 2d plain): none
 guides at fence (3d plain, 2d plain): corner on z of center of fence
 guides at fence end (3d plain, 2d plain): corner on x of corner of fence, corner on z of corner of fence
-guides at item top (3d plain): edge:0:-1 0.93, edge:0:1 0.67, edge:2:-1 0.51, edge:2:1 0.29
-guides at item side (3d plain, 2d plain): corner on z of corner of item
+guides at item top (3d plain, 2d plain): edge:0:-1 0.93, edge:0:1 0.67, edge:2:-1 0.51, edge:2:1 0.29
+guides at item side (3d plain): corner on z of corner of item
+guides at item side (2d plain): edge:0:-1 0.93, edge:0:1 0.67, edge:2:-1 0.8
 guides at curtain wall (3d plain, 2d plain): none
 guides at railing (3d plain, 2d plain): none
 guides at under a sloped wall top (3d plain, 2d plain): none
@@ -447,10 +469,9 @@ guides at curved fence outside (3d plain, 2d plain): corner on x of center of fe
 guides at curved fence inside (3d plain, 2d plain): corner on x of center of fence_arc
 guides at beside a window (3d plain, 2d plain): none
 guides at beside a gate (3d plain, 2d plain): corner on z of center of fence_busy
-guides at shelf board (3d plain): edge:0:-1 0.73, edge:0:1 0.47, edge:2:-1 0.19, edge:2:1 0.11
-guides at shelf front (3d plain, 2d plain): corner on z of corner of shelf
-guides at countertop (3d plain): edge:0:-1 0.4, edge:0:1 0.14, edge:2:-1 0.41, edge:2:1 0.21
-guides at countertop (2d plain): corner on x of corner of cabinet, corner on z of corner of wall_arc
+guides at shelf board (3d plain, 2d plain): edge:0:-1 0.73, edge:0:1 0.47, edge:2:-1 0.19, edge:2:1 0.11
+guides at shelf front (3d plain): corner on z of corner of shelf
+guides at countertop (3d plain, 2d plain): edge:0:-1 0.4, edge:0:1 0.14, edge:2:-1 0.41, edge:2:1 0.21
 guides at gable (3d plain, 2d plain): corner on x of corner of roof
 guides at dormer front (3d plain, 2d plain): none
 hidden walls take the pointer (3d plain, 2d plain): true
@@ -463,6 +484,7 @@ pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost
 pressed (2d nothing): ok +procedural-item
 Alt held still (3d plain, 2d plain): lets go of the grid
 after Escape (3d plain, 2d plain): no ghost
+guides at block top (2d plain): edge:0:-1 1.13, edge:0:1 0.87, edge:2:-1 1.11, edge:2:1 0.89
 "
 `;
 
@@ -509,8 +531,8 @@ after Escape (3d plain, 2d plain): no ghost
 exports[`elevator: keys and guides 1`] = `
 "
 guides at ground (3d plain, 2d plain): none
-guides at slab (3d plain, 2d plain): edge:0:-1 1.12, edge:0:1 2.86, edge:2:-1 1.2, edge:2:1 2.78
-guides at slab edge (3d plain, 2d plain): edge:0:-1 4.94, edge:0:1 0.96, edge:2:-1 1.2, edge:2:1 2.78
+guides at slab (3d plain, 2d plain): none
+guides at slab edge (3d plain, 2d plain): none
 guides at by the wall (3d plain, 2d plain): none
 guides at wall front (3d plain, 2d plain): none
 guides at wall back (3d plain, 2d plain): none
@@ -765,6 +787,60 @@ after Escape (3d plain, 2d plain): no ghost
 "
 `;
 
+exports[`duct-fitting: keys and guides 1`] = `
+"
+guides at ground (3d plain, 2d plain): none
+guides at slab (3d plain, 2d plain): none
+guides at slab edge (3d plain, 2d plain): none
+guides at by the wall (3d plain, 2d plain): none
+guides at wall front (3d plain): none
+guides at wall front (2d plain): center on z of center of wall
+guides at wall back (3d plain): none
+guides at wall back (2d plain): center on z of center of wall
+guides at wall end (3d plain): none
+guides at wall end (2d plain): center on x of corner of wall, center on z of corner of wall
+guides at wall top (3d plain, 2d plain): center on z of center of wall
+guides at curved wall (3d plain): none
+guides at curved wall (2d plain): corner on x of center of wall_arc, center on z of corner of block
+guides at ceiling (3d plain, 2d plain): none
+guides at roof slope (3d plain, 2d plain): none
+guides at roof eave (3d plain, 2d plain): none
+guides at gutter (3d plain, 2d plain): none
+guides at fence (3d plain, 2d plain): center on z of center of fence
+guides at fence end (3d plain, 2d plain): center on x of corner of fence, center on z of corner of fence
+guides at block top (3d plain, 2d plain): corner on z of corner of wall_arc
+guides at item top (3d plain, 2d plain): corner on z of corner of wall_arc
+guides at item side (3d plain, 2d plain): corner on z of corner of item
+guides at curtain wall (3d plain): none
+guides at curtain wall (2d plain): center on z of center of wall_glass
+guides at railing (3d plain): none
+guides at railing (2d plain): center on z of center of wall_guard
+guides at under a sloped wall top (3d plain): none
+guides at under a sloped wall top (2d plain): center on z of corner of wall_sloped
+guides at curved fence outside (3d plain, 2d plain): none
+guides at curved fence inside (3d plain, 2d plain): none
+guides at beside a window (3d plain): none
+guides at beside a window (2d plain): center on x of center of wall_busy, center on z of center of wall_busy
+guides at beside a gate (3d plain, 2d plain): corner on z of center of fence_busy
+guides at shelf board (3d plain, 2d plain): none
+guides at shelf front (3d plain, 2d plain): corner on z of corner of shelf
+guides at countertop (3d plain, 2d plain): corner on x of corner of cabinet, corner on z of corner of wall_arc
+guides at gable (3d plain): corner on x of corner of roof
+guides at gable (2d plain): none
+guides at dormer front (3d plain, 2d plain): none
+hidden walls take the pointer (3d plain, 2d plain): true
+pressed (3d nothing): ok +duct-fitting{containedIn:level,name:Elbow,parentId:level,position:[-6,0.123,-6]}
+pressed (3d r, 2d r): ok +duct-fitting{rotation:[0,0.785,0]}
+pressed (3d r r, 2d r r): ok +duct-fitting{rotation:[0,1.571,0]}
+pressed (3d t, 2d t): ok +duct-fitting{rotation:[0,-0.785,0]}
+pressed (3d t t, 2d t t): ok +duct-fitting{rotation:[0,-1.571,0]}
+pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost 
+pressed (2d nothing): ok +duct-fitting
+Alt held still (3d plain, 2d plain): nothing
+after Escape (3d plain, 2d plain): no ghost
+"
+`;
+
 exports[`duct-terminal: keys and guides 1`] = `
 "
 guides at ground (3d plain, 2d plain): none
@@ -794,7 +870,7 @@ guides at curtain wall (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 1.39
 guides at curtain wall (2d plain): corner on x of center of wall_glass, corner on z of center of wall_glass
 guides at railing (3d plain): edge:0:-1 3.13, edge:0:1 2.87, edge:2:-1 0.49, edge:2:1 0.61
 guides at railing (2d plain): corner on x of center of wall_guard, corner on z of center of wall_guard
-guides at under a sloped wall top (3d plain): edge:2:1 0.61
+guides at under a sloped wall top (3d plain): edge:0:-1 1.47, edge:0:1 0.87, edge:2:-1 0.245, edge:2:1 3.31
 guides at under a sloped wall top (2d plain): corner on z of corner of wall_sloped
 guides at curved fence outside (3d plain, 2d plain): corner on x of center of fence_arc
 guides at curved fence inside (3d plain, 2d plain): corner on x of center of fence_arc
@@ -860,6 +936,60 @@ pressed (3d t t, 2d t t): ok +hvac-equipment{rotation:-1.571}
 pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost 
 pressed (2d nothing): ok +hvac-equipment
 Alt held still (3d plain, 2d plain): lets go of the grid
+after Escape (3d plain, 2d plain): no ghost
+"
+`;
+
+exports[`pipe-fitting: keys and guides 1`] = `
+"
+guides at ground (3d plain, 2d plain): none
+guides at slab (3d plain, 2d plain): none
+guides at slab edge (3d plain, 2d plain): none
+guides at by the wall (3d plain, 2d plain): corner on x of center of wall
+guides at wall front (3d plain): none
+guides at wall front (2d plain): corner on x of center of wall, corner on z of center of wall
+guides at wall back (3d plain): none
+guides at wall back (2d plain): corner on x of center of wall, corner on z of center of wall
+guides at wall end (3d plain): none
+guides at wall end (2d plain): center on x of corner of wall, center on z of corner of wall
+guides at wall top (3d plain, 2d plain): corner on x of center of wall, corner on z of center of wall
+guides at curved wall (3d plain): none
+guides at curved wall (2d plain): corner on x of center of wall_arc, center on z of corner of block
+guides at ceiling (3d plain, 2d plain): none
+guides at roof slope (3d plain, 2d plain): none
+guides at roof eave (3d plain, 2d plain): none
+guides at gutter (3d plain, 2d plain): none
+guides at fence (3d plain, 2d plain): corner on x of center of wall_arc, center on z of center of fence
+guides at fence end (3d plain, 2d plain): center on x of corner of fence, center on z of corner of fence
+guides at block top (3d plain, 2d plain): corner on x of corner of slab, corner on z of corner of wall_arc
+guides at item top (3d plain, 2d plain): corner on z of corner of wall_arc
+guides at item side (3d plain, 2d plain): center on z of corner of item
+guides at curtain wall (3d plain): none
+guides at curtain wall (2d plain): corner on x of center of wall_glass, corner on z of center of wall_glass
+guides at railing (3d plain): none
+guides at railing (2d plain): corner on x of center of wall_guard, corner on z of center of wall_guard
+guides at under a sloped wall top (3d plain): none
+guides at under a sloped wall top (2d plain): center on z of corner of wall_sloped
+guides at curved fence outside (3d plain, 2d plain): corner on x of center of fence_arc
+guides at curved fence inside (3d plain, 2d plain): corner on x of center of fence_arc
+guides at beside a window (3d plain): none
+guides at beside a window (2d plain): center on x of center of wall_busy, center on z of center of wall_busy
+guides at beside a gate (3d plain, 2d plain): corner on z of center of fence_busy
+guides at shelf board (3d plain, 2d plain): corner on z of corner of shelf
+guides at shelf front (3d plain, 2d plain): center on z of corner of shelf
+guides at countertop (3d plain, 2d plain): corner on z of corner of wall_arc
+guides at gable (3d plain): corner on x of corner of roof
+guides at gable (2d plain): none
+guides at dormer front (3d plain, 2d plain): none
+hidden walls take the pointer (3d plain, 2d plain): true
+pressed (3d nothing): ok +pipe-fitting{containedIn:level,name:Elbow,parentId:level,position:[-6,0.035,-6]}
+pressed (3d r, 2d r): ok +pipe-fitting{rotation:[0,0.785,0]}
+pressed (3d r r, 2d r r): ok +pipe-fitting{rotation:[0,1.571,0]}
+pressed (3d t, 2d t): ok +pipe-fitting{rotation:[0,-0.785,0]}
+pressed (3d t t, 2d t t): ok +pipe-fitting{rotation:[0,-1.571,0]}
+pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost 
+pressed (2d nothing): ok +pipe-fitting
+Alt held still (3d plain, 2d plain): nothing
 after Escape (3d plain, 2d plain): no ghost
 "
 `;

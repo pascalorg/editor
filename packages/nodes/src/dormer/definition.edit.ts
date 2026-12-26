@@ -1,13 +1,34 @@
-import type {
-  DormerNode as DormerNodeType,
-  CanonicalHandleDescriptor as HandleDescriptor,
+import {
+  type DormerNode as DormerNodeType,
+  type DormerWallFace,
+  getDormerWallHorizontalBoundsAtHeight,
+  getDormerWallOpeningVerticalBounds,
+  type CanonicalHandleDescriptor as HandleDescriptor,
+  type OpeningRoom,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { roofBindingFields } from '../shared/roof-binding-fields'
 import { dormerPaint } from './paint'
 import { dormerParametrics } from './parametrics'
 import { landDormer, planPlacedDormer } from './placement'
 import type { DormerNode } from './schema'
+
+const dormerOpeningRoom: OpeningRoom<DormerNodeType> = (
+  dormer,
+  feature,
+  { node: { width, height }, at },
+) => {
+  const face = feature as DormerWallFace
+  const { min, max } = getDormerWallHorizontalBoundsAtHeight(dormer, face, at[1])
+  const upright = getDormerWallOpeningVerticalBounds(dormer, face, at[0], width)
+  return {
+    at: [...at],
+    fits:
+      at[0] - width / 2 >= min &&
+      at[0] + width / 2 <= max &&
+      at[1] - height / 2 >= upright.min &&
+      at[1] + height / 2 <= upright.max,
+  }
+}
 
 const SIDE_HANDLE_OFFSET = 0.25
 
@@ -209,11 +230,10 @@ const dormerHandles: HandleDescriptor<DormerNodeType>[] = [
 export const dormerEditContribution: NodeEditContribution<typeof DormerNode> = {
   snapProfile: 'item',
   placement: {
-    placedFields: roofBindingFields,
-    family: 'place-on-surface',
-    options: { surfaces: ['roof'], pose: 'vertical', parent: 'host' },
-    create: planPlacedDormer,
-    placeOnHost: landDormer,
+    goesOn: [{ facing: 'slope', takes: 'fixing' }],
+    pose: 'vertical',
+    plan: planPlacedDormer,
+    fit: landDormer,
   },
   capabilities: {
     // Paint dispatch for the wall / side / top surface split. The
@@ -221,6 +241,7 @@ export const dormerEditContribution: NodeEditContribution<typeof DormerNode> = {
     // preview through this entry rather than carrying a kind-name
     // arm.
     paint: dormerPaint,
+    openingRoom: dormerOpeningRoom,
   },
   parametrics: dormerParametrics,
   handles: dormerHandles,

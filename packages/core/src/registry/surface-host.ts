@@ -1,3 +1,4 @@
+import type { SurfaceOffer } from '../intent/host-surfaces'
 import type { RoofSurfaceLine } from '../intent/roof-lines'
 import type {
   evaluateSurface,
@@ -46,6 +47,16 @@ type SurfaceHitContext = SurfaceQueries & {
   parentHit: (parent: AnyNode) => SurfaceHit
 }
 
+/**
+ * One face of a roof seen from below, in the plan of the level holding the roof. `past`: no face of
+ * it, but where it would go on beyond the end the roof has at `from`, straight on along its ridge.
+ */
+export type UndersideFace = {
+  outline: [number, number][]
+  at: (x: number, z: number) => number
+  past?: { from: [number, number]; along: [number, number] }
+}
+
 /** Pure kind declarations available even before a UI plugin is loaded. */
 export type SurfaceHost<N = AnyNode> = {
   /** Cuttable surface charts beyond the planar door/window placement charts. */
@@ -58,9 +69,20 @@ export type SurfaceHost<N = AnyNode> = {
     distance?: (node: N, point: Vec3) => number
     outside?: (node: N) => 1 | -1 | null
   }
+  derived?: (node: N) => boolean
   supportScope?: 'building' | 'site'
+  /** The fields that make up its top: what it follows, its height, its shape. */
+  topFields?: readonly string[]
+  /** Those of them that are worked out while it follows something; the others are a person's. */
+  topShown?: readonly string[]
+  /** What the tops of walls under it can follow. */
+  underside?: (node: N, get: Get) => UndersideFace[]
   lines?: (node: N) => RoofSurfaceLine[]
   category?: PlacementSurface
+  /** What each surface can take; one left out is read from the way it faces. */
+  offers?: (node: N, feature: string) => SurfaceOffer | undefined
+  /** With no surface of its own, it is the ground itself. */
+  ground?: true
   features?: (node: N, get: Get) => string[]
   evaluate?: (node: N, feature: string, u: number, v: number, get: Get) => Frame
   coordinates?: (
@@ -80,7 +102,8 @@ export type SurfaceHost<N = AnyNode> = {
   featureAt?: (node: N, point: Vec3, queries: SurfaceQueries) => string | undefined
   members?: (node: N, get: Get) => AnyNode[]
 }
-const declarations = {
+// A command can enter through a host's geometry before all hosts have loaded.
+const builtins = () => ({
   dormer: dormerSurfaceHost,
   fence: fenceSurfaceHost,
   wall: wallSurfaceHost,
@@ -100,13 +123,36 @@ const declarations = {
   'procedural-item': proceduralItemSurfaceHost,
   'cabinet-module': cabinetModuleSurfaceHost,
   roof: roofSurfaceHost,
+  zone: { topFields: ['top'] },
   site: siteSurfaceHost,
   level: levelSurfaceHost,
   building: buildingSurfaceHost,
+})
+let hosts: ReturnType<typeof builtins> | undefined
+function surfaceHosts() {
+  hosts ??= builtins()
+  return hosts
+}
+export const isDerivedSurface = (node: AnyNode | undefined | null) =>
+  !!node && !!surfaceHostOf(node)?.derived?.(node)
+
+export function verticalSurfaceKinds() {
+  const local: string[] = [],
+    global: string[] = []
+  for (const [kind, declaration] of Object.entries(surfaceHosts())) {
+    const host = declaration as SurfaceHost
+    if (host.supportScope === 'site') global.push(kind)
+    else if (host.topFields?.includes('top') || host.supportScope) local.push(kind)
+  }
+  return { local, global }
 }
 export function surfaceHostOf(node: AnyNode): SurfaceHost | undefined {
   if (isGeneralElement(node)) return undefined
+  const declarations = surfaceHosts()
   return Object.hasOwn(declarations, node.type)
     ? (declarations[node.type as keyof typeof declarations] as SurfaceHost)
     : undefined
 }
+
+/** Whether its top can follow something, such as a roof: `topFollowOf` says how. */
+export const canFollowTop = (node: AnyNode) => !!surfaceHostOf(node)?.topFields?.includes('top')

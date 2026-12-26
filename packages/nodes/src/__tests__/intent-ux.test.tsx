@@ -87,6 +87,7 @@ import {
   runBatchFrame,
   subscribeBatchInteractions,
 } from '../shared/node-batch/system'
+import { click as clickOn } from './press-click'
 
 let dom: Window
 let root: Root
@@ -384,6 +385,8 @@ describe('S6A-10 UX on intent primitives', () => {
     await act(async () => {
       session.commit()
     })
+    // Put down, what it is held to is no longer drawn.
+    expect(useAlignmentGuides.getState().bindingSnap).toBeNull()
     useEditor.getState().setMovingNode(null)
 
     // Zero dialogs opened; planBinding written with both axes.
@@ -928,7 +931,7 @@ describe('S6A-10 UX on intent primitives', () => {
       // Relative move: anchor at (0, 0), move to crossing (0.25, 0.25), click to commit.
       await r3fAct(async () => emitter.emit('grid:move', gridEvent(0, 0)))
       await r3fAct(async () => emitter.emit('grid:move', gridEvent(0.25, 0.25)))
-      await r3fAct(async () => emitter.emit('grid:click', gridEvent(0.25, 0.25)))
+      await r3fAct(async () => clickOn('grid:click', gridEvent(0.25, 0.25)))
 
       const committed3d = useScene.getState().nodes[col3d.id] as ColumnNode
       expect(committed3d.position[0]).toBeCloseTo(0.25, 5)
@@ -1025,6 +1028,8 @@ describe('S6A-10 UX on intent primitives', () => {
     const offDatumPreview = withIntentTopPreviewPatch({
       patch: directPreviewPatch,
       snap: null,
+      initialNode: boundWall,
+      nodes: sceneApi.nodes(),
     })
     const previewHeight = getWallEffectiveHeightForNodes(
       { ...boundWall, ...offDatumPreview } as WallNode,
@@ -1306,11 +1311,11 @@ describe('S6A-10 UX on intent primitives', () => {
       let steps3d = 0
       try {
         // Gesture step 1: click wall start.
-        await r3fAct(async () => emitter.emit('grid:click', grid(1, 2)))
+        await r3fAct(async () => clickOn('grid:click', grid(1, 2)))
         steps3d++
         await r3fAct(async () => emitter.emit('grid:move', grid(5, 2)))
         // Gesture step 2: click wall end -> creates wall.
-        await r3fAct(async () => emitter.emit('grid:click', grid(5, 2)))
+        await r3fAct(async () => clickOn('grid:click', grid(5, 2)))
         steps3d++
       } finally {
         await renderer.unmount()
@@ -1393,7 +1398,7 @@ describe('S6A-10 UX on intent primitives', () => {
         } as never
         await act(async () => {
           emitter.emit('grid:move', at)
-          emitter.emit('grid:click', at)
+          clickOn('grid:click', at)
         })
         steps2d++
       }

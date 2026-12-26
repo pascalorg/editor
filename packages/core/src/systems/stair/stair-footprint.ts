@@ -1,5 +1,5 @@
-import type { AnyNode, AnyNodeId, StairNode, StairSegmentNode } from '../../schema'
-import { isNativeSlab, isNativeStair } from '../../schema/element-base-kinds'
+import type { AnyNode, StairNode, StairSegmentNode } from '../../schema'
+import { isNativeSlab, isNativeStair, isNativeStairSegment } from '../../schema/element-base-kinds'
 import { resolveStairConstruction } from './stair-construction'
 import { resolveStairArcDimensions } from './stair-layout'
 import { resolveStairWinder, resolveStairWinderFootprint } from './stair-winder'
@@ -130,6 +130,12 @@ function finiteBox(box: StairFootprintAABB): StairFootprintAABB | null {
   return Number.isFinite(box.minX) && Number.isFinite(box.minZ) ? box : null
 }
 
+export function stairSegments(stair: StairNode, nodes: Readonly<Record<string, AnyNode>>) {
+  return (stair.children ?? [])
+    .map((id) => nodes[id])
+    .filter((segment) => isNativeStairSegment(segment))
+}
+
 /**
  * The plan outline of each visible segment of a straight stair's chain (a flight with its nosing, a
  * landing, a winder's own outline), in the stair's level frame: an L or U stair covers these, not
@@ -139,9 +145,7 @@ export function stairSegmentFootprints(
   stair: StairNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): [number, number][][] {
-  const segments = (stair.children ?? [])
-    .map((childId) => nodes[childId as AnyNodeId] as StairSegmentNode | undefined)
-    .filter((segment): segment is StairSegmentNode => segment?.type === 'stair-segment')
+  const segments = stairSegments(stair, nodes)
   const transforms = computeSegmentTransforms(segments)
   return segments.flatMap((segment, index) => {
     const transform = transforms[index]
@@ -247,9 +251,7 @@ export function stairArrivalOpening(
   let start: [number, number]
   let end: [number, number]
   if (stair.stairType === 'straight') {
-    const segments = stair.children
-      .map((id) => nodes[id])
-      .filter((node): node is StairSegmentNode => node?.type === 'stair-segment')
+    const segments = stairSegments(stair, nodes)
     const segment = segments.at(-1)
     const transform = computeSegmentTransforms(segments).at(-1)
     if (!segment || !transform) return []
@@ -293,7 +295,7 @@ export function stairDeckLevelId(
   nodes: Readonly<Record<string, AnyNode>>,
   node?: AnyNode,
 ): string | undefined {
-  const stair = node?.type === 'stair-segment' ? nodes[node.parentId ?? ''] : node
+  const stair = isNativeStairSegment(node) ? nodes[node.parentId ?? ''] : node
   if (!isNativeStair(stair) || !stair.deckSlabId) return undefined
   const deck = nodes[stair.deckSlabId]
   return isNativeSlab(deck) && deck.support === 'open' ? (deck.parentId ?? undefined) : undefined

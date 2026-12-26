@@ -34,9 +34,15 @@ export function placementContractCounts(source: string) {
       if (!ts.isPropertySignature(member) || !member.type)
         throw new Error('Uncounted placement member')
       const name = member.name.getText(file)
-      if (name === 'family') continue
-      if (name !== 'options') {
+      // What a kind goes on is data, in the closed list of its surfaces.
+      if (name === 'family' || name === 'goesOn') continue
+      if (ts.isFunctionTypeNode(unwrap(member.type))) {
         hooks.add(name)
+        continue
+      }
+      if (name !== 'options') {
+        options++
+        valueCount += values(member.type)
         continue
       }
       const fields = unwrap(member.type)

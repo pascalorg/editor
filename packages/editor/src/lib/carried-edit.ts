@@ -1,4 +1,5 @@
 import { type AnyNode, type AnyNodeId, nodeRegistry } from '@pascal-app/core'
+import { nodeWith, patchWith } from './node-with'
 import { wallReason } from './wall-edit'
 
 type Update = { id: AnyNodeId; data: Partial<AnyNode> }
@@ -14,10 +15,16 @@ export function carriedEdit(
   const carried: Update[] = []
   for (const { id, data } of update) {
     const node = nodes[id]
-    const own = node && nodeRegistry.forNode(node)?.carry?.(node, { ...node, ...data }, nodes)
+    const own = node && nodeRegistry.forNode(node)?.carry?.(node, nodeWith(node, data), nodes)
     if (!own) continue
     if ('needs' in own) return { update: [...update], refusal: wallReason(own) }
     carried.push(...own)
   }
-  return { update: [...update, ...carried], refusal: null }
+  const merged = new Map<AnyNodeId, Partial<AnyNode>>()
+  for (const { id, data } of [...update, ...carried])
+    merged.set(id, patchWith(merged.get(id), data))
+  return {
+    update: Array.from(merged, ([id, data]) => ({ id, data })),
+    refusal: null,
+  }
 }

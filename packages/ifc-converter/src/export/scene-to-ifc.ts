@@ -14,6 +14,7 @@ import {
   type Collection,
   type ColumnNode,
   calculateWallMiters,
+  computeRoomVolume,
   DEFAULT_LEVEL_HEIGHT,
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
@@ -42,8 +43,11 @@ import {
   getWallCurveLength,
   getWallFaceOffsets,
   getWallPlanFootprint,
-  getWallTop,
+  getWallTopLine,
+  hasNativeTrait,
   hidesDescendants,
+  highestWallTop,
+  hostedCutterHoles,
   type ImportedMeshNode,
   intersection,
   isCurvedWall,
@@ -51,11 +55,15 @@ import {
   isElementIn,
   isNativeConstruction,
   isNativeDoor,
+  isNativeRoof,
+  isNativeRoofSegment,
+  isNativeSlab,
   isNativeWall,
   isNativeWindow,
   isOutboardSlidingStyle,
   isPortNode,
   isScriptedNode,
+  isShaft,
   type LevelNode,
   liftedManualSlab,
   measureStair,
@@ -66,8 +74,9 @@ import {
   resolveElevatorServiceLevelIds,
   resolveMaterial,
   resolveWallExteriorSide,
-  resolveWallTop,
+  resolveWallTopLine,
   roofVentType,
+  roomCeilingSuppressed,
   type SceneMaterial,
   type SlabNode,
   type StairNode,
@@ -105,6 +114,7 @@ import { circulationProperties } from '../circulation-products'
 import { distributionProperties, writeDistributionPorts } from '../distribution'
 import { DOOR_PARKING_LENGTHS } from '../door-semantics'
 import { roofProperties } from '../roof-products'
+import { spaceProperties } from '../space-products'
 import { isStructuralKind, structureProperties } from '../structural-products'
 import { connection, wallProperties } from '../wall-products'
 import { doorGlazingFraction, doorOperationForIfc } from './door-operation'
@@ -120,16 +130,17 @@ import {
   identifier,
   int,
   label,
-  logical,
   type PlanFrame,
   ratio,
   relativeFrame,
   type TriangleSet,
+  text,
   type Vec2,
   type Vec3,
 } from './ifc-model'
+import { associateSets, constructionProperties, ifcSection, materialLayers } from './material-sets'
 import { type StepRef, type StepValue, typed } from './step'
-import { wallBaseCells, wallCellBand } from './wall-base'
+import { chordBand, wallBaseCells, wallCellBand } from './wall-base'
 
 /** Triangle geometry for one node, in the rendered scene's world frame (metres, Y-up). */
 export interface IfcMeshPart {
@@ -919,6 +930,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       if (list.length > 0) model.storedQuantitySet(node.id, name, list, refs)
     }
   }
+  const suppressed = new Map<string, CeilingNode[]>()
+  const ceilings = ofType<CeilingNode>('ceiling').filter((ceiling) => {
+    if (!ceiling.zoneId || !roomCeilingSuppressed(ceiling, nodes)) return true
+    pushTo(suppressed, ceiling.zoneId, ceiling)
+    return false
+  })
   const pascalIdentity = (node: AnyNode, refs: StepRef[], seed = node.id as string) => {
     if (node.type !== 'unit') {
       for (const ref of refs) pushTo(productsByNodeId, node.id, ref)
@@ -928,6 +945,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       ['NodeType', label(node.type)],
       ...distributionProperties(node),
       ...wallProperties(node),
+      ...spaceProperties(node, suppressed.get(node.id)),
       ...structureProperties(
         node,
         'typeId' in node && node.typeId ? nodes[node.typeId] : undefined,
@@ -1638,6 +1656,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
   }
 
+  const toIfc = (ring: readonly (readonly [number, number])[]) =>
+    cleanRing(ring.map(([x, z]) => planToIfc(x, z)))
+
   /**
    * Plan area of `outer` minus its cutouts, as IFC plan regions. Pascal
    * cutouts may cross the boundary or overlap one another; IFC inner curves
@@ -1647,8 +1668,6 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     outer: readonly (readonly [number, number])[],
     holes: readonly (readonly (readonly [number, number])[])[],
   ): Array<{ outer: Vec2[]; holes: Vec2[][] }> => {
-    const toIfc = (ring: readonly (readonly [number, number])[]) =>
-      cleanRing(ring.map(([x, z]) => planToIfc(x, z)))
     const cutouts = holes.filter((hole) => hole.length >= 3)
     if (cutouts.length === 0) {
       const ring = toIfc(outer)
@@ -1672,6 +1691,51 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       model.extrusion(model.polygonProfile(region.outer, region.holes), bottom, depth),
     )
 
+  // Use gross profiles for swept hosts. The actual cut is the related opening,
+  // so readers never have to infer it from a notch or subtract an inner ring twice.
+  const emitPlanVoids = (
+    ref: StepRef,
+    host: SlabNode | CeilingNode,
+    placement: StepRef,
+    holes: [number, number][][],
+    bottom: number,
+    depth: number,
+  ) => {
+    if (depth <= 0) return
+    for (const [index, hole] of holes.entries()) {
+      const solids = regionSolids(areaRegions(hole, []), 0, depth)
+      if (!solids.length) continue
+      const seed = host.id + ':void:' + index
+      const opening = step.add(
+        'IFCOPENINGELEMENT',
+        model.guid(seed),
+        ownerHistory,
+        'Opening',
+        null,
+        null,
+        model.localPlacement(placement, { origin: [0, 0, bottom], angle: 0 }),
+        model.shape([model.bodyRepresentation('SweptSolid', solids)]),
+        seed,
+        enumValue('OPENING'),
+      )
+      countElement('IFCOPENINGELEMENT')
+      model.rel('IFCRELVOIDSELEMENT', seed + ':voids', ref, opening)
+      const owner = nodes[host.holeMetadata?.[index]?.openingId ?? '']
+      if (isShaft(owner))
+        model.propertySet(
+          seed,
+          'Pascal',
+          [
+            ['NodeId', identifier(owner.id)],
+            ['NodeType', label(owner.type)],
+            ['Base', text(JSON.stringify(owner.base))],
+            ['Top', text(JSON.stringify(owner.top))],
+            ['Outline', text(JSON.stringify(owner.polygon))],
+          ],
+          [opening],
+        )
+    }
+  }
   const hostWallIsExternal = (wall: WallNode | undefined) => {
     if (!wall) return undefined
     const sides = [wall.frontSide, wall.backSide]
@@ -1697,26 +1761,6 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const layerUsages = new Map<string, { usage: StepRef; walls: StepRef[] }>()
   const wallMaterial = step.add('IFCMATERIAL', 'Wall', null, null)
 
-  // One IfcMaterial per (material, role) used by an assembly layer.
-  const layerMaterials = new Map<string, StepRef>()
-  const layerMaterial = (name: string, category: string | null) => {
-    const key = `${name}|${category ?? ''}`
-    let ref = layerMaterials.get(key)
-    if (!ref) {
-      ref = step.add('IFCMATERIAL', name, null, category)
-      layerMaterials.set(key, ref)
-    }
-    return ref
-  }
-  // IFC4's suggested layer categories.
-  const layerCategory = (role: string, core: boolean) =>
-    core
-      ? 'LoadBearing'
-      : role === 'insulation'
-        ? 'Insulation'
-        : role === 'finish' || role === 'lining'
-          ? 'Finish'
-          : null
   /**
    * The wall's assembly as IFC layers, ordered from Pascal's front face (+n),
    * which is where an AXIS2/POSITIVE usage starting at -faces.a begins. Null
@@ -1770,15 +1814,11 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       const authoredStoreyHeight =
         (nodes[levelId] as { height?: number } | undefined)?.height ?? null
       const storeyPlane = elevations.get(levelId)?.height ?? DEFAULT_LEVEL_HEIGHT
-      const startTop =
+      const line =
         wallTop === 'storey' && !wall.top
-          ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 0)
-          : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
-      const endTop =
-        wallTop === 'storey' && !wall.top
-          ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 1)
-          : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
-      const top = Math.max(startTop, endTop)
+          ? resolveWallTopLine(wall, storeyPlane, base, authoredStoreyHeight)
+          : getWallTopLine(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base)
+      const top = base + highestWallTop(line)
       const cells = wallBaseCells(wall, support, top)
       if (chord < 1e-6 || cells.every((cell) => top - cell.bottom <= 1e-4)) {
         skipped.push({ nodeId: wall.id, type: wall.type, reason: 'degenerate' })
@@ -1813,41 +1853,50 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           [0, -faces.b],
         ]
       }
-      // A stepped base (runs on different supports, or faces on different
-      // floors) becomes one prism per run, each clipped from the footprint.
-      const prisms =
+      // A stepped base (runs on different supports, or faces on different floors) becomes one prism
+      // per run, and a top that turns (under a gable, say) one per piece, each clipped from the
+      // footprint. A piece rises to its higher end and the plane through both cuts it down.
+      const pieces = line.slice(1).map((to, i) => [line[i]!, to] as const)
+      const rises = pieces.filter(([from, to]) => Math.abs(to.height - from.height) > 1e-6).length
+      const body = !rises ? 'SweptSolid' : rises === pieces.length ? 'Clipping' : 'SolidModel'
+      const regions =
         cells.length === 1
-          ? [
-              model.extrusion(
-                model.polygonProfile(footprint),
-                cells[0]!.bottom - base,
-                top - cells[0]!.bottom,
-              ),
-            ]
+          ? [{ outer: planFootprint, ring: footprint, bottom: cells[0]!.bottom }]
           : cells.flatMap((cell) =>
-              top - cell.bottom <= 1e-4
-                ? []
-                : intersection(planFootprint, wallCellBand(wall, cell)).flatMap((region) => {
-                    const ring = cleanRing(region.outer.map(([x, z]) => toWallLocal(x, z)))
-                    return ring.length > 0
-                      ? [
-                          model.extrusion(
-                            model.polygonProfile(ring),
-                            cell.bottom - base,
-                            top - cell.bottom,
-                          ),
-                        ]
-                      : []
-                  }),
+              intersection(planFootprint, wallCellBand(wall, cell)).map(({ outer }) => ({
+                outer,
+                ring: cleanRing(outer.map(([x, z]) => toWallLocal(x, z))),
+                bottom: cell.bottom,
+              })),
             )
-      // A sloped top is linear along the chord, the wall frame's +X: each prism rises to the
-      // higher end and the plane through both end tops cuts it down.
-      const sloped = Math.abs(endTop - startTop) > 1e-6
-      const solids = sloped
-        ? prisms.map((prism) =>
-            model.clipAboveSlope(prism, [0, 0, startTop - base], (endTop - startTop) / chord),
-          )
-        : prisms
+      const solids = regions.flatMap(({ outer, ring, bottom }) =>
+        pieces.flatMap(([from, to]) => {
+          const height = Math.max(from.height, to.height)
+          if (base + height - bottom <= 1e-4) return []
+          const rings =
+            pieces.length === 1
+              ? [ring]
+              : intersection(outer, chordBand(wall, from.t, to.t)).map((part) =>
+                  cleanRing(part.outer.map(([x, z]) => toWallLocal(x, z))),
+                )
+          return rings.flatMap((ring) => {
+            if (ring.length === 0) return []
+            const prism = model.extrusion(
+              model.polygonProfile(ring),
+              bottom - base,
+              base + height - bottom,
+            )
+            const rise = to.height - from.height
+            return Math.abs(rise) > 1e-6
+              ? model.clipAboveSlope(
+                  prism,
+                  [from.t * chord, 0, from.height],
+                  rise / ((to.t - from.t) * chord),
+                )
+              : prism
+          })
+        }),
+      )
       const isMeshWall = wall.wallType === 'curtain' || wall.wallType === 'railing'
       const meshWallSets = isMeshWall
         ? partsFor(wall, storey, undefined, (p) => frameToLocal(frame, p))
@@ -1881,7 +1930,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       } else {
         const shape = model.shape([
           model.axisRepresentation(model.polyline2(axisPoints, false)),
-          model.bodyRepresentation(sloped ? 'Clipping' : 'SweptSolid', solids),
+          model.bodyRepresentation(body, solids),
         ])
         wallRef = emitElement(
           { entity: 'IFCWALL', tail: (tag) => [tag, enumValue('STANDARD')] },
@@ -1906,45 +1955,33 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         const stackKey = stack
           ? stack.layers
               .map(
-                (l) => `${l.role}:${l.material ?? ''}:${l.thickness.toFixed(6)}:${l.core ? 1 : 0}`,
+                (l) =>
+                  `${l.id}:${l.role}:${l.material ?? ''}:${l.thickness.toFixed(6)}:${l.core ? 1 : 0}`,
               )
               .join(',')
           : 'core'
         const usageKey = `${thickness.toFixed(6)}|${offset.toFixed(6)}|${stackKey}`
         let usage = layerUsages.get(usageKey)
         if (!usage) {
-          const layers = stack
-            ? stack.layers.map((l) => {
-                const category = layerCategory(l.role, l.core === true)
-                return step.add(
-                  'IFCMATERIALLAYER',
-                  layerMaterial(l.material ?? l.role, category),
-                  l.thickness,
-                  l.role === 'air' ? logical(true) : null,
-                  l.id,
-                  l.role,
-                  category,
-                  null,
-                )
-              })
-            : [
-                step.add(
-                  'IFCMATERIALLAYER',
-                  wallMaterial,
-                  thickness,
-                  null,
-                  'Core',
-                  null,
-                  null,
-                  null,
-                ),
-              ]
-          const layerSet = step.add(
-            'IFCMATERIALLAYERSET',
-            layers,
-            stack?.name ?? `Wall ${Math.round(thickness * 1000)} mm`,
-            null,
-          )
+          const layerSet = stack
+            ? materialLayers(model, stack.layers, stack.name)
+            : step.add(
+                'IFCMATERIALLAYERSET',
+                [
+                  step.add(
+                    'IFCMATERIALLAYER',
+                    wallMaterial,
+                    thickness,
+                    null,
+                    'Core',
+                    null,
+                    null,
+                    null,
+                  ),
+                ],
+                `Wall ${Math.round(thickness * 1000)} mm`,
+                null,
+              )
           usage = {
             usage: step.add(
               'IFCMATERIALLAYERSETUSAGE',
@@ -2142,7 +2179,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     // wall-face-adopted outline.
     const body = liftedManualSlab(nodes, slab)
     const polygon = getRenderableSlabPolygon(body, slabPolygonContext(slab.parentId))
-    const regions = areaRegions(polygon, [...(slab.holes ?? []), ...wallThroughCuts(slab, nodes)])
+    const holes = [
+      ...(slab.holes ?? []),
+      ...wallThroughCuts(slab, nodes),
+      ...hostedCutterHoles(slab, nodes),
+    ]
+    const regions = areaRegions(polygon, [])
     const thickness = body.thickness ?? 0.05
     const top = body.elevation ?? 0.05
     const rendered = partsFor(slab, context)
@@ -2156,8 +2198,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       !withinBand(rendered, top - thickness, top)
     ) {
       const ref = emitMeshElement(meshClassFor(slab), slab, rendered, context.placement)
-      if (ref) context.contained.push(ref)
-      else {
+      if (ref) {
+        context.contained.push(ref)
+        emitPlanVoids(ref, slab, context.placement, holes, top - thickness, thickness)
+      } else {
         skipped.push({
           nodeId: slab.id,
           type: slab.type,
@@ -2182,24 +2226,28 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       ]),
     )
     context.contained.push(ref)
+    emitPlanVoids(ref, slab, context.placement, holes, top - thickness, thickness)
   }
 
   // ── Spaces (rooms) ───────────────────────────────────────────────────
-  const ceilings = ofType<CeilingNode>('ceiling')
   const ceilingByZone = new Map<string, CeilingNode>()
   for (const ceiling of ceilings) {
     if (ceiling.zoneId && !ceilingByZone.has(ceiling.zoneId))
       ceilingByZone.set(ceiling.zoneId, ceiling)
   }
-  const plateTopByZone = new Map<string, number>()
-  for (const slab of ofType<SlabNode>('slab')) {
-    if (slab.recessed) continue
-    for (const zoneId of slab.zoneIds ?? []) {
-      const top = slab.elevation ?? 0
-      plateTopByZone.set(zoneId, Math.max(top, plateTopByZone.get(zoneId) ?? -Infinity))
-    }
-  }
   const spacesByStorey = new Map<SpatialContext, StepRef[]>()
+  const exportedZones: ZoneNode[] = []
+  const buildSlopedSpaceMesh = (
+    vol: NonNullable<ReturnType<typeof computeRoomVolume>>,
+    originZ: number,
+  ): StepRef | null => {
+    const positions: number[] = []
+    for (const mesh of [vol.floorTriangles, vol.topTriangles, vol.wallQuads])
+      for (let i = 0; i < mesh.length; i += 3)
+        positions.push(mesh[i]!, -mesh[i + 2]!, mesh[i + 1]! - originZ)
+    const faceSet = model.triangulatedFaceSet({ positions, indices: [] })
+    return faceSet ? model.bodyRepresentation('Tessellation', [faceSet]) : null
+  }
   for (const zone of ofType<ZoneNode>('zone')) {
     if (isExcluded(zone)) continue
     const context = contextFor(zone)
@@ -2207,18 +2255,22 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       skipped.push({ nodeId: zone.id, type: zone.type, reason: 'no-level' })
       continue
     }
-    const regions = areaRegions(zone.polygon, zone.holes ?? [])
-    if (regions.length === 0) {
+    const vol = computeRoomVolume(zone, nodes)
+    if (!vol) {
       skipped.push({ nodeId: zone.id, type: zone.type, reason: 'degenerate' })
       continue
     }
-    const plateTop = plateTopByZone.get(zone.id)
-    const floor = zone.floor?.elevation ?? plateTop ?? 0
-    const ceiling = ceilingByZone.get(zone.id)
-    const clearHeight = ceiling
-      ? resolveCeilingHeight(ceiling, nodes as Record<AnyNodeId, AnyNode>) - floor
-      : zone.ceilingHeight
-    const height = Math.max(0.1, clearHeight)
+    const regions = vol.footprint.map(({ outer, holes }) => ({
+      outer: toIfc(outer),
+      holes: holes.map(toIfc),
+    }))
+    const floor = vol.baseY
+    const height = vol.maxClearHeight
+    const slopedBody = vol.sloped ? buildSlopedSpaceMesh(vol, floor) : null
+    const bodyRep =
+      vol.volume === 0
+        ? null
+        : (slopedBody ?? model.bodyRepresentation('SweptSolid', regionSolids(regions, 0, height)))
     const roomNumber = zone.roomNumber?.trim() ?? ''
     const ref = step.add(
       'IFCSPACE',
@@ -2228,7 +2280,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       null,
       null,
       model.localPlacement(context.placement, { origin: [0, 0, floor], angle: 0 }),
-      model.shape([model.bodyRepresentation('SweptSolid', regionSolids(regions, 0, height))]),
+      bodyRep ? model.shape([bodyRep]) : null,
       zone.name,
       enumValue('ELEMENT'),
       enumValue(zone.spaceRole === 'room' ? 'SPACE' : 'NOTDEFINED'),
@@ -2265,26 +2317,23 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       return Math.abs(sum / 2)
     }
     const grossArea = regions.reduce((sum, region) => sum + ringArea(region.outer), 0)
-    const netArea = regions.reduce(
-      (sum, region) =>
-        sum +
-        ringArea(region.outer) -
-        region.holes.reduce((holes, hole) => holes + ringArea(hole), 0),
-      0,
-    )
+    const netArea = vol.floorArea
     model.quantities(
       zone.id,
       'Qto_SpaceBaseQuantities',
       [
         ['NetFloorArea', 'area', netArea],
         ['GrossFloorArea', 'area', grossArea],
-        ['Height', 'length', height],
+        ['Height', 'length', vol.meanClearHeight],
+        ['NetVolume', 'volume', vol.volume],
+        ['GrossVolume', 'volume', vol.sloped ? vol.volume : grossArea * height],
       ],
       [ref],
     )
     quantityCount++
     netFloorArea += netArea
     spaceByZoneId.set(zone.id, ref)
+    exportedZones.push(zone)
     pushTo(spacesByStorey, context, ref)
   }
   for (const [storey, spaces] of spacesByStorey) {
@@ -2296,7 +2345,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     if (isExcluded(ceiling)) continue
     handled.add(ceiling.id)
     const context = contextFor(ceiling)
-    const regions = areaRegions(ceiling.polygon, ceiling.holes ?? [])
+    const holes = [...(ceiling.holes ?? []), ...hostedCutterHoles(ceiling, nodes)]
+    const regions = areaRegions(ceiling.polygon, [])
     if (regions.length === 0) {
       skipped.push({ nodeId: ceiling.id, type: ceiling.type, reason: 'degenerate' })
       continue
@@ -2315,6 +2365,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       ]),
     )
     context.contained.push(ref)
+    emitPlanVoids(ref, ceiling, context.placement, holes, height, CEILING_THICKNESS)
     const space = ceiling.zoneId ? spaceByZoneId.get(ceiling.zoneId) : undefined
     if (space) model.rel('IFCRELCOVERSSPACES', `${ceiling.id}:covers`, space, [ref])
   }
@@ -2334,7 +2385,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const hasParentTransform = Boolean(
       columnParent && !['level', 'building', 'site'].includes(columnParent.type),
     )
-    if ((column.source || !isPlainColumn(column) || hasParentTransform) && sets.length > 0) {
+    if (
+      (column.source || (!column.section && !isPlainColumn(column)) || hasParentTransform) &&
+      sets.length > 0
+    ) {
       const ref = emitMeshElement(cls, column, sets, context.placement)
       if (ref) context.contained.push(ref)
       continue
@@ -2349,8 +2403,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       }
     }
     const [x, y] = planToIfc(column.position[0], column.position[2])
-    const profile =
-      column.crossSection === 'rectangular' || column.crossSection === 'square'
+    const profile = column.section
+      ? ifcSection(model, column.section)
+      : column.crossSection === 'rectangular' || column.crossSection === 'square'
         ? model.rectangleProfile(
             column.width,
             column.crossSection === 'square' ? column.width : column.depth,
@@ -2383,9 +2438,28 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const context = contextFor(beam)
     const top = beamTopElevation(nodes, beam)
     const [x, y] = planToIfc((beam.start[0] + beam.end[0]) / 2, (beam.start[1] + beam.end[1]) / 2)
-    const solids = beamSection(beam).map(({ height, across, y, z }) =>
-      model.extrusion(model.rectangleProfile(plan.length, across, [0, -z]), y - height / 2, height),
-    )
+    const solids = beam.section
+      ? [
+          step.add(
+            'IFCEXTRUDEDAREASOLID',
+            ifcSection(model, beam.section),
+            step.add(
+              'IFCAXIS2PLACEMENT3D',
+              model.point3([-plan.length / 2, 0, 0]),
+              model.direction([1, 0, 0]),
+              model.direction([0, 1, 0]),
+            ),
+            model.direction([0, 0, 1]),
+            plan.length,
+          ),
+        ]
+      : beamSection(beam).map(({ height, across, y, z }) =>
+          model.extrusion(
+            model.rectangleProfile(plan.length, across, [0, -z]),
+            y - height / 2,
+            height,
+          ),
+        )
     const placement = model.localPlacement(context.placement, {
       origin: [x, y, top - beam.depth / 2],
       angle: -Math.atan2(plan.direction[1], plan.direction[0]),
@@ -2418,6 +2492,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     }
   }
 
+  const roomDatums = new Set(
+    exportedZones.map((z) => (z.top && 'target' in z.top ? z.top.target : undefined)),
+  )
   const partIndex = new Map<string, Map<string, AnyNode[]>>()
   const aggregateParts = (
     container: AnyNode,
@@ -2444,7 +2521,20 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const placement = model.localPlacement(context.placement, IDENTITY_FRAME)
     for (const member of members) {
       if (member !== container) handled.add(member.id)
-      const ref = emitMeshElement(partClass, member, partsFor(member, context), placement)
+      const meshes = partsFor(member, context)
+      // Headless exports may lack a rendered mesh. Keep a referenced product
+      // and its editable recipe even then, so the space keeps a real datum.
+      const ref =
+        !meshes.length && (roomDatums.has(container.id) || roomDatums.has(member.id))
+          ? emitElement(
+              partClass,
+              member.id,
+              member,
+              nodeName(member, partClass.entity),
+              placement,
+              null,
+            )
+          : emitMeshElement(partClass, member, meshes, placement)
       if (ref) parts.push(ref)
     }
     if (!parts.length) {
@@ -2665,12 +2755,16 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
       continue
     const context = contextFor(node)
-    const ref = emitMeshElement(
-      node.type === 'roof-segment' ? ROOF_SLAB : meshClassFor(node),
-      node,
-      partsFor(node, context),
-      context.placement,
-    )
+    const parts = partsFor(node, context)
+    const ref =
+      !parts.length && roomDatums.has(node.id) && isNativeRoofSegment(node)
+        ? emitElement(ROOF_SLAB, node.id, node, nodeName(node, 'Roof'), context.placement, null)
+        : emitMeshElement(
+            node.type === 'roof-segment' ? ROOF_SLAB : meshClassFor(node),
+            node,
+            parts,
+            context.placement,
+          )
     if (ref) context.contained.push(ref)
     else skipped.push({ nodeId: node.id, type: node.type, reason: 'no-geometry' })
     handled.add(node.id)
@@ -2696,8 +2790,14 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
     if (ref) {
       context.contained.push(ref)
-      if (isNativeDoor(node) || isNativeWindow(node) || node.type === 'skylight') {
-        const hostId = node.roofSegmentId ?? node.parentId
+      if (
+        isNativeDoor(node) ||
+        isNativeWindow(node) ||
+        node.type === 'skylight' ||
+        node.type === 'dormer'
+      ) {
+        const hostId =
+          node.type === 'dormer' ? node.parentId : (node.roofSegmentId ?? node.parentId)
         const host =
           hostId && nodes[hostId]?.type === 'roof-segment'
             ? productsByNodeId.get(hostId)?.[0]
@@ -2792,7 +2892,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         nodeName(type, ELEMENT_CLASSES[type.bimClass].label),
         null,
         null,
-        null,
+        constructionProperties(model, type),
         null,
         type.id,
         ...(concrete
@@ -2807,13 +2907,22 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           : []),
       ),
     )
+    associateSets(model, type.id, [elementTypes.get(type.id)!], type.layerSet, type.profileSet)
   }
   for (const node of sortedNodes)
-    if (isElementNode(node) && isNativeConstruction(node)) {
+    if (isElementIn(node, kinds) && isNativeConstruction(node)) {
       const products = productsByNodeId.get(node.id)
       if (!products?.length) continue
       addressProducts.set(elementSeed({ nodeId: node.id }), products[0]!)
       const typeId = node.typeId ?? ventTypes.get(node.id)
+      const type = typeFor(node.typeId)
+      const layerSet =
+        node.layerSet ??
+        (!type?.layerSet && hasNativeTrait(node, 'layered') ? node.assembly : undefined)
+      const profileSet =
+        node.profileSet ??
+        (!type?.profileSet && hasNativeTrait(node, 'sectioned') ? node.section : undefined)
+      associateSets(model, node.id, products, isNativeWall(node) ? undefined : layerSet, profileSet)
       if (typeId && elementTypes.has(typeId))
         for (const product of products) pushTo(typedElements, typeId, product)
     }
@@ -3107,6 +3216,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
             to: 'IfcBuildingElementProxy',
           })
         pascalIdentity(node, [ref], seed)
+        if (!partSpec) associateSets(model, seed, [ref], node.layerSet, node.profileSet)
         addressProducts.set(seed, ref)
         addressPlacements.set(seed, placement)
         if (!voidOnly && partType && elementTypes.has(partType.id))
@@ -3160,6 +3270,65 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       elementTypes.get(typeId)!,
     )
 
+  // ── Space boundaries (IfcRelSpaceBoundary) ───────────────────────────
+  const slabsByZone = new Map<string, SlabNode[]>()
+  for (const slab of ofType<SlabNode>('slab')) {
+    if (isExcluded(slab) || slab.recessed) continue
+    for (const zid of slab.zoneIds ?? []) pushTo(slabsByZone, zid, slab)
+  }
+  for (const zone of exportedZones) {
+    const spaceRef = spaceByZoneId.get(zone.id)
+    if (!spaceRef) continue
+    const relatedIds = new Set<string>()
+    for (const wallId of zone.boundaryWallIds ?? []) relatedIds.add(wallId)
+    for (const slab of slabsByZone.get(zone.id) ?? []) relatedIds.add(slab.id)
+    const linkedCeiling = ceilingByZone.get(zone.id)
+    if (linkedCeiling) relatedIds.add(linkedCeiling.id)
+    const imported = zone.metadata.ifcBoundaryElementIds
+    if (Array.isArray(imported))
+      for (const id of imported) if (typeof id === 'string') relatedIds.add(id)
+    if (zone.top && 'target' in zone.top) relatedIds.add(zone.top.target)
+    const emittedRefs = new Set<StepRef>()
+    let boundaryIndex = 0
+    for (const elementId of relatedIds) {
+      const element = nodes[elementId as AnyNodeId]
+      if (!element) continue
+      if (isNativeSlab(element) || element.type === 'ceiling') {
+        if (
+          !intersection(
+            { outer: zone.polygon, holes: zone.holes },
+            { outer: element.polygon, holes: element.holes ?? [] },
+          ).length
+        )
+          continue
+      } else if (!(isNativeWall(element) || isNativeRoof(element) || isNativeRoofSegment(element)))
+        continue
+      const refs = productsByNodeId.get(elementId)
+      if (!refs?.length) continue
+      const isExternal =
+        element.type === 'roof' ||
+        element.type === 'roof-segment' ||
+        (isNativeWall(element) &&
+          (element.frontSide === 'exterior' || element.backSide === 'exterior'))
+      for (const elementRef of refs) {
+        if (emittedRefs.has(elementRef)) continue
+        emittedRefs.add(elementRef)
+        step.add(
+          'IFCRELSPACEBOUNDARY',
+          model.guid(`space-boundary:${zone.id}:${elementId}:${boundaryIndex++}`),
+          ownerHistory,
+          null,
+          null,
+          spaceRef,
+          elementRef,
+          null,
+          enumValue('PHYSICAL'),
+          enumValue(isExternal ? 'EXTERNAL' : 'INTERNAL'),
+        )
+      }
+    }
+  }
+
   // ── Units as IfcZone groups ──────────────────────────────────────────
   for (const unit of ofType<UnitNode>('unit')) {
     if (isExcluded(unit)) continue
@@ -3178,6 +3347,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       null,
     )
     pascalIdentity(unit, [zone])
+    model.propertySet(
+      unit.id,
+      'PascalUnit',
+      [['Color', unit.color ? label(unit.color) : null]],
+      [zone],
+    )
     step.add(
       'IFCRELASSIGNSTOGROUP',
       model.guid(`${unit.id}:members`),

@@ -1,4 +1,4 @@
-import { type AnyNode, queryNodes } from '@pascal-app/core'
+import { type AnyNode, nodeAt, nodesOfKind } from '@pascal-app/core'
 
 /** A titled group of the room-name combobox. */
 export type RoomNameSection = {
@@ -109,8 +109,8 @@ export const MEZZANINE_NAME_SECTION: RoomNameSection = {
  * walls at all. Everything else is an indoor room.
  */
 export function roomNameContext(nodes: Record<string, AnyNode>, zoneId: string): RoomNameContext {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone') return 'room'
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone) return 'room'
   if (zone.floor?.support === 'open') return 'mezzanine'
   if (zone.spaceRole !== 'room' || zone.hasCeiling === false || !zone.boundaryWallIds.length)
     return 'outdoor'
@@ -126,8 +126,8 @@ export function baseRoomName(name: string) {
 function otherRoomNames(nodes: Record<string, AnyNode>, zoneId: string) {
   const levelId = nodes[zoneId]?.parentId
   const names: string[] = []
-  for (const node of queryNodes(nodes, { type: 'zone', parentId: levelId })) {
-    if (node.type !== 'zone' || node.id === zoneId || node.parentId !== levelId) continue
+  for (const node of nodesOfKind(nodes, 'zone', levelId)) {
+    if (node.id === zoneId) continue
     const name = node.name?.trim()
     if (name) names.push(name)
   }

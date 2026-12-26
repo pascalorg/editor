@@ -14,7 +14,7 @@ import {
   isToolKey,
   keyTurn,
   type NodeEvent,
-  type PlacementDefinition,
+  type PlacedDefinition,
   resolveSupportSlabPatch,
   sceneRegistry,
   spatialGridManager,
@@ -548,7 +548,7 @@ const CabinetPlacementTool = () => {
       size: sizeRef.current,
       island: islandModeRef.current,
     })
-    /** The item in hand on the shared place-on-surface gesture; stretching a run lets go of it. */
+    /** The item in hand on the shared placement gesture; stretching a run lets go of it. */
     const hold = (): Held => {
       const placing = createCabinetPlacement(itemInHand(), {
         levelId: activeLevelId,
@@ -557,7 +557,7 @@ const CabinetPlacementTool = () => {
       })
       const controller = createPlacementFamilyGesture({
         node: placing.node,
-        definition: placing.definition as PlacementDefinition,
+        definition: placing.definition as PlacedDefinition,
         // Undo, a peer or another mode ended it: nothing is in hand until the pointer moves again.
         onPreview: (proposal) => {
           if (!proposal && !draftAnchorRef.current) forgetPlacement()

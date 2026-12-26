@@ -5,7 +5,6 @@ import {
   type GeometryContext,
 } from '@pascal-app/core'
 import { runHangerFloorplan } from '../shared/run-hangers'
-import { pipeContinuationHandlePlan, pipeEndpointPort } from './continuation-handle'
 import { formatPipeGradePercent } from './grade-label'
 import type { PipeSegmentNode } from './schema'
 import { pipeGrade } from './slope'
@@ -25,15 +24,11 @@ export function buildPipeSegmentFloorplan(
   if (node.path.length < 2) return null
 
   const points: FloorplanPoint[] = []
-  // Plan point k ← original path index indexMap[k] (stacks collapse to one
-  // plan point), so the path-point drag handle edits the right vertex.
-  const indexMap: number[] = []
   for (let i = 0; i < node.path.length; i++) {
     const [x, , z] = node.path[i]!
     const prev = points[points.length - 1]
     if (prev && Math.abs(prev[0] - x) < 1e-6 && Math.abs(prev[1] - z) < 1e-6) continue
     points.push([x, z])
-    indexMap.push(i)
   }
 
   const diameterM = node.diameter
@@ -90,8 +85,7 @@ export function buildPipeSegmentFloorplan(
         },
   ]
 
-  // Selection chrome: one draggable handle per path vertex (2D twin of the
-  // 3D selection handles). Routes to the shared `move-path-point` affordance.
+  // Flow direction arrow and grade label on sloped segments when selected.
   if (view?.selected) {
     for (let i = 1; i < node.path.length; i++) {
       const a = node.path[i - 1]!,
@@ -125,56 +119,6 @@ export function buildPipeSegmentFloorplan(
         fill: stroke,
         textAnchor: 'middle',
         upright: true,
-      })
-    }
-
-    for (let k = 0; k < points.length; k++) {
-      children.push({
-        kind: 'endpoint-handle',
-        point: points[k]!,
-        state: 'idle',
-        affordance: 'move-path-point',
-        payload: { pointIndex: indexMap[k]! },
-      })
-    }
-    const continuationGap = Math.max(0.28, diameterM / 2 + 0.18)
-    for (const endpoint of ['start', 'end'] as const) {
-      const port = pipeEndpointPort(node, endpoint)
-      const sceneNodes = ctx.sceneNodes ?? { [node.id]: node }
-      const plan = pipeContinuationHandlePlan(node, endpoint, sceneNodes, continuationGap)
-      if (!(port && plan)) continue
-      if (
-        Math.hypot(plan.position[0] - port.position[0], plan.position[2] - port.position[2]) < 1e-6
-      )
-        continue
-      children.push({
-        kind: 'midpoint-handle',
-        point: [plan.position[0], plan.position[2]],
-        activation: 'action',
-        affordance: 'continue-run',
-        payload: { action: 'continue-run', endpoint, fittingId: plan.fittingId },
-      })
-    }
-
-    for (let k = 0; k < points.length - 1; k++) {
-      const a = points[k]!
-      const b = points[k + 1]!
-      const pathIndex = indexMap[k]!
-      const nextPathIndex = indexMap[k + 1]!
-      children.push({
-        kind: 'midpoint-handle',
-        point: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
-        activation: 'action',
-        affordance: 'branch-run',
-        payload: {
-          action: 'branch-run',
-          segmentIndex: pathIndex,
-          point: [
-            (a[0] + b[0]) / 2,
-            (node.path[pathIndex]![1] + node.path[nextPathIndex]![1]) / 2,
-            (a[1] + b[1]) / 2,
-          ],
-        },
       })
     }
   }

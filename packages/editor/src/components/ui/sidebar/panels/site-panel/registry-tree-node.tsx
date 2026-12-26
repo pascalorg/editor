@@ -17,27 +17,32 @@ import { TreeNodeActions } from './tree-node-actions'
 import { resolveTreeChildIds, treeContainsDescendant } from './tree-structure'
 import { nodeSubjectDescriptor } from '../../../../../lib/node-subject'
 
-interface RegistryTreeNodeProps {
+export interface RegistryTreeNodeProps {
   nodeId: AnyNodeId
   depth: number
   isLast?: boolean
+  /** Drawn instead of the kind's own icon. */
+  iconSrc?: string
+  /** Full-strength icon; rows are dimmed by default. */
+  strongIcon?: boolean
+  startCollapsed?: boolean
 }
 
 /**
  * Generic, registry-driven tree-node row powered by `def.presentation` and
- * `def.tree`. Replaces the per-kind boilerplate
- * components that differed only in their default name and icon — today the
- * roof vents plus cabinet rows. Register a kind in `treeNodeByType` against
- * this component instead of authoring another copy.
+ * `def.tree`: every kind's row unless `treeNodeByType` names a different one.
  */
 export const RegistryTreeNode = memo(function RegistryTreeNode({
   nodeId,
   depth,
   isLast,
+  iconSrc,
+  strongIcon,
+  startCollapsed,
 }: RegistryTreeNodeProps) {
   const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(!startCollapsed)
   const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
   const node = useSceneNodeSelector((nodes) => nodes[nodeId])
   const children = useSceneNodeSelector(useShallow((nodes) => resolveTreeChildIds(nodeId, nodes)))
@@ -59,16 +64,15 @@ export const RegistryTreeNode = memo(function RegistryTreeNode({
   const hasHostChildren = Boolean(node && hostChildren?.hasChildren(node))
   const HostChildren = hasHostChildren ? hostChildren?.component : undefined
   const icon = presentation?.icon
-  const iconSrc = icon?.kind === 'url' ? icon.src : '/icons/roof.webp'
   const iconElement =
-    icon?.kind === 'iconify' ? (
+    icon?.kind === 'iconify' && !iconSrc ? (
       <IconifyIcon className="opacity-60" height={14} icon={icon.name} width={14} />
     ) : (
       <Image
         alt=""
-        className="object-contain opacity-60"
+        className={strongIcon ? 'object-contain' : 'object-contain opacity-60'}
         height={14}
-        src={iconSrc}
+        src={iconSrc ?? (icon?.kind === 'url' ? icon.src : '/icons/roof.webp')}
         width={14}
       />
     )
@@ -83,9 +87,9 @@ export const RegistryTreeNode = memo(function RegistryTreeNode({
   const hasChildren = children.length > 0 || hasHostChildren
 
   useEffect(() => {
-    return useViewer.subscribe((state) => {
+    return useViewer.subscribe((state, before) => {
       const { selectedIds } = state.selection
-      if (selectedIds.length === 0) return
+      if (selectedIds === before.selection.selectedIds || selectedIds.length === 0) return
       const nodes = useScene.getState().nodes
       for (const id of selectedIds) {
         if (treeContainsDescendant(nodeId, id as AnyNodeId, nodes)) {

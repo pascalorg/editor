@@ -55,7 +55,6 @@ export function buildPipeFittingFloorplan(
     fill: stroke,
     opacity: 0.95,
   })
-  if (showSelectedChrome) children.push({ kind: 'move-handle', point: [cx, cz] })
 
   return { kind: 'group', children }
 }

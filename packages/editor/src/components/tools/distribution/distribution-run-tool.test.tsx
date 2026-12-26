@@ -19,7 +19,7 @@ import {
 import { useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { type RunConnection, type RunPoint, useDistributionRunTool } from './distribution-run-tool'
-import { findNearestRunBody3D, type ScenePort } from './ports'
+import { findNearestRunBody, type ScenePort } from './ports'
 
 test.each(['duct-segment', 'pipe-segment'] as const)(
   '%s releases its wall plane after an outward commit and retains it along the wall',
@@ -525,7 +525,7 @@ test('a sloped horizontal route connects at the height its fall reaches', async 
       routingMode: 'horizontal',
       elevation: 2,
       getPorts: () => ports,
-      findBody: (point) => findNearestRunBody3D(point, 0.3, { kinds: ['pipe-segment'] }),
+      findBody: (point) => findNearestRunBody(point, 0.3, { kinds: ['pipe-segment'] }),
       resolveFreeEnd: (start, end) => [
         end[0],
         start[1] - Math.hypot(end[0] - start[0], end[2] - start[2]) * 0.02,

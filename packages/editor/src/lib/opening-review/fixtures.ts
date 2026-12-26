@@ -49,7 +49,20 @@ export function registerFixtureNodes() {
   return restore
 }
 
-export function fixture() {
+type Fixture = {
+  windows: WindowNode[]
+  door: DoorNode
+  ids: string[]
+  rear: WallNode
+  other: WallNode
+  extra: WindowNode
+  room: ZoneNode
+  level: LevelNode
+  nodes: Record<string, AnyNode>
+  rows(eligible?: ReturnType<typeof levelEligibleIds>): ReturnType<typeof buildLevelRows>
+}
+
+export function fixture(): Fixture {
   const windows = Array.from({ length: 9 }, (_, i) =>
     WindowNode.parse({
       id: `window_${i + 1}`,

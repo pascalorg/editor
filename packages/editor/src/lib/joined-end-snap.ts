@@ -5,63 +5,42 @@
  */
 
 import {
-  type AlignmentAnchor,
-  type AnyNode,
-  collectAlignmentAnchors,
   getLevelBelow,
-  hasNativeTrait,
   type LevelNode,
-  resolveAlignment,
+  nodeAlignmentAnchors,
   TUNING,
   useScene,
   type WallNode,
   wallDraftFields,
   wallSegmentsCoverSegment,
 } from '@pascal-app/core'
-import { snapWallDraftPointDetailed } from '../components/tools/wall/wall-drafting'
-import useAlignmentGuides from '../store/use-alignment-guides'
-import {
-  isAlignmentGuideActive,
-  isAngleSnapActive,
-  isMagneticSnapActive,
-} from '../store/use-editor'
-import useWallSnapIndicator from '../store/use-wall-snap-indicator'
-import { turnLeg } from './drawing-snap'
+import { isMagneticSnapActive, isSnappingOff } from '../store/use-editor'
+import { drawingSnapTargets, linePointSnapper, turnLeg } from './drawing-snap'
 import { getWallLineKind, invisibleWallDraftSnapLines } from './wall-draw-variant'
-import { isWallRunFree, publishWallRunFeedback, snapWallRunDraftPoint } from './wall-run-snap'
+import { publishWallRunFeedback, snapWallRunDraftPoint } from './wall-run-snap'
 
 type PlanPoint = [number, number]
 
-export type JoinedEndTargets = {
-  nodes: Readonly<Record<string, AnyNode>>
-  /** What an end can join. */
-  walls: WallNode[]
-  /** The storey below: corners and edges to line up with, never joined. */
-  below: WallNode[]
-  anchors: AlignmentAnchor[]
-}
-
-/** Captured once per scene revision; a pointer move never reads the document. */
-export function joinedEndTargets(levelId: string): JoinedEndTargets {
+/** The storey below: corners and edges to line up with, never joined. Read once per scene. */
+function seenBelow(levelId: string, kind: string) {
   const nodes = useScene.getState().nodes
-  const walls = (id: string) =>
-    useScene.document.byParent(id).filter((node): node is WallNode => hasNativeTrait(node, 'joins'))
   const below = getLevelBelow(levelId as LevelNode['id'], nodes)
-  return {
-    nodes,
-    walls: walls(levelId),
-    below: below ? walls(below.id) : [],
-    anchors: collectAlignmentAnchors(nodes, ''),
-  }
+  const lines = below ? drawingSnapTargets(below.id).lines.filter(({ type }) => type === kind) : []
+  return { nodes, lines, anchors: lines.flatMap((line) => nodeAlignmentAnchors(line, nodes)) }
 }
 
 /** Whether a side only goes along what stands. An invisible wall never does: it lies on no wall. */
-export const goesAlongJoined = (start: PlanPoint, end: PlanPoint, { walls }: JoinedEndTargets) =>
-  getWallLineKind() !== 'invisible' && wallSegmentsCoverSegment(start, end, walls)
+export const goesAlongJoined = (kind: string, levelId: string, start: PlanPoint, end: PlanPoint) =>
+  getWallLineKind() !== 'invisible' &&
+  wallSegmentsCoverSegment(
+    start,
+    end,
+    drawingSnapTargets(levelId).lines.filter(({ type }) => type === kind),
+  )
 
 /** How far a placed end reaches for what it joins. */
 export const joinedEndRadius = (free: boolean) =>
-  free ? 1e-3 : isMagneticSnapActive() ? TUNING.wall.join : TUNING.wall.touch
+  free || isSnappingOff() ? 1e-3 : isMagneticSnapActive() ? TUNING.wall.join : TUNING.wall.touch
 
 export function clearJoinedEndFeedback(): void {
   publishWallRunFeedback(null)
@@ -98,11 +77,9 @@ function typedEnd(
   return [start[0] + (dx / reach) * length, start[1] + (dz / reach) * length]
 }
 
-export function snapJoinedEnd(args: {
+export type JoinedEnd = {
   raw: PlanPoint
   points: readonly PlanPoint[]
-  parentId: string
-  targets: JoinedEndTargets
   alt: boolean
   /** The end sets a direction from the last point (a rectangle's corner does not). */
   directed: boolean
@@ -110,74 +87,38 @@ export function snapJoinedEnd(args: {
   run?: { start: PlanPoint; reference: PlanPoint | null }
   length?: number | null
   heading?: number | null
-}): { point: PlanPoint; targetIds: string[] } {
-  const { raw, points, targets, alt, directed, run } = args
-  const start = points.at(-1)
-  const settle = (point: PlanPoint, targetIds: string[] = []) => {
-    if (!start || !directed || (args.length == null && args.heading == null))
-      return { point, targetIds }
-    return { point: typedEnd(points, point, args), targetIds: [] }
+}
+
+/** Held while a kind whose ends join is drawn on a level. */
+export function joinedEndSnapper(kind: string, levelId: string) {
+  const snap = linePointSnapper({ type: kind, parentId: levelId })
+  let seen: ReturnType<typeof seenBelow> | null = null
+  return (args: JoinedEnd): { point: PlanPoint; targetIds: string[] } => {
+    const { raw, points, alt, directed, run } = args
+    const start = points.at(-1)
+    const settle = ({ point, targetIds }: { point: PlanPoint; targetIds: string[] }) =>
+      !start || !directed || (args.length == null && args.heading == null)
+        ? { point, targetIds }
+        : { point: typedEnd(points, point, args), targetIds: [] }
+    if (alt) {
+      clearJoinedEndFeedback()
+      return settle({ point: raw, targetIds: [] })
+    }
+    const drawn = [...invisibleWallDraftSnapLines(), ...drawnSides(points, levelId)]
+    if (run && start && !isSnappingOff()) {
+      const caught = snapWallRunDraftPoint({
+        point: raw,
+        start,
+        runStart: run.start,
+        reference: run.reference,
+        walls: [...drawingSnapTargets(levelId).lines.filter(({ type }) => type === kind), ...drawn],
+        free: false,
+      })
+      publishWallRunFeedback(caught)
+      return settle({ point: [...caught.point], targetIds: [...caught.targetWallIds] })
+    }
+    if (seen?.nodes !== useScene.getState().nodes) seen = seenBelow(levelId, kind)
+    // From where it leads: an end runs on into what it is aimed at, and not along it.
+    return settle(snap(raw, false, { start: directed ? start : undefined, drawn, seen }))
   }
-  if (alt) {
-    clearJoinedEndFeedback()
-    return settle(raw)
-  }
-  const joinable = [
-    ...targets.walls,
-    ...invisibleWallDraftSnapLines(),
-    ...drawnSides(points, args.parentId),
-  ]
-  if (run && start) {
-    const caught = snapWallRunDraftPoint({
-      point: raw,
-      start,
-      runStart: run.start,
-      reference: run.reference,
-      walls: joinable,
-      free: isWallRunFree(),
-    })
-    publishWallRunFeedback(caught)
-    return settle([...caught.point], [...caught.targetWallIds])
-  }
-  const magnetic = isMagneticSnapActive()
-  const angle = !!start && directed && isAngleSnapActive()
-  const caught = snapWallDraftPointDetailed({
-    point: raw,
-    walls: [...joinable, ...targets.below],
-    bodyWalls: joinable,
-    captureWallBodies: true,
-    start: angle ? start : undefined,
-    angleSnap: angle,
-    magnetic,
-  })
-  let point = caught.point
-  if (!isAlignmentGuideActive() || !targets.anchors.length) useAlignmentGuides.getState().clear()
-  else {
-    const aligned = resolveAlignment({
-      moving: [{ nodeId: '__drawn-end__', kind: 'corner', x: point[0], z: point[1] }],
-      candidates: targets.anchors,
-      threshold: TUNING.line.align,
-    })
-    // Without the magnetic pull, a guide to a far corner would read as a join that is not there.
-    useAlignmentGuides
-      .getState()
-      .set(
-        magnetic
-          ? aligned.guides
-          : aligned.guides.filter(
-              ({ anchor }) =>
-                Math.hypot(point[0] - anchor.x, point[1] - anchor.z) <= TUNING.wall.touch,
-            ),
-      )
-    if (aligned.snap && magnetic && !angle && !caught.snap)
-      point = [point[0] + aligned.snap.dx, point[1] + aligned.snap.dz]
-  }
-  useWallSnapIndicator
-    .getState()
-    .set(
-      caught.snap
-        ? { x: point[0], z: point[1], kind: caught.snap, wallIds: caught.targetWallIds }
-        : null,
-    )
-  return settle(point, caught.targetWallIds)
 }

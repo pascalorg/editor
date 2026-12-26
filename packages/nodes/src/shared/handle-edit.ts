@@ -18,3 +18,6 @@ export const handleEdit = (
   reason: refusal,
   refused: !!refusal,
 })
+
+/** No edit, and nothing to say about it: the drag stays at the last place it could go. */
+export const nowhere: HandleEditPlan = { ...handleEdit([]), refused: true }

@@ -257,9 +257,11 @@ function columnHandles(node: ColumnNodeType): HandleDescriptor<ColumnNodeType>[]
 export const columnEditContribution: NodeEditContribution<typeof ColumnNode> = {
   drawingSnap: 'point',
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor', 'item'], pose: 'vertical', parent: 'level', snapTo: ['axis'] },
-    create: (node, nodes) => {
+    goesOn: [{ facing: 'up', takes: 'load' }],
+    pose: 'vertical',
+    parent: 'level',
+    snapTo: ['axis'],
+    plan: (node, nodes) => {
       const choices = framingPostToolChoices(node)
       if (!choices || !node.parentId) return { node }
       const { post } = framingPostAt({

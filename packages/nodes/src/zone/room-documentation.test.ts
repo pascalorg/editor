@@ -27,6 +27,7 @@ function room(overrides: Partial<ZoneNode> = {}) {
 function nodesFor(zones: ZoneNode[]) {
   const level = LevelNode.parse({
     id: 'level_main',
+    height: 3.6,
     children: zones.map((zone) => zone.id),
   })
   return Object.fromEntries([level, ...zones].map((node) => [node.id, node])) as Record<
@@ -74,10 +75,21 @@ describe('buildRoomFloorplanSchedule', () => {
       floorFinish: '—',
       wallFinish: 'Paint',
       ceilingFinish: 'ACT',
-      ceilingHeight: '2700',
+      ceilingHeight: '3600',
       occupancy: 'Business',
       enclosure: 'Open',
     })
+  })
+
+  test('an explicit cap overrides legacy height in the schedule', () => {
+    const zone = room({ top: { value: 4.5 } })
+    const schedule = buildRoomFloorplanSchedule({
+      siblings: [zone],
+      nodes: nodesFor([zone]),
+      levelId: 'level_main',
+      unit: 'metric',
+    })
+    expect(schedule?.rows[0]?.cells.ceilingHeight).toBe('4500')
   })
 
   test('formats imperial schedule values', () => {
@@ -98,7 +110,7 @@ describe('buildRoomFloorplanSchedule', () => {
 
     expect(schedule?.rows[0]?.cells).toMatchObject({
       area: '10.8 ft²',
-      ceilingHeight: `8'-10 5/16"`,
+      ceilingHeight: `11'-9 3/4"`,
     })
   })
 

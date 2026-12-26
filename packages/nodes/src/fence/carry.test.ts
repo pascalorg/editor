@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
+  type CanonicalHandleDescriptor,
   createSceneApi,
   FenceGateNode,
   FenceNode,
@@ -9,19 +10,22 @@ import {
   fenceWithFeatures,
   LevelNode,
   nodeRegistry,
+  type PointHandle,
   registerNode,
   resolveFenceFeatures,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import {
-  createDragSession,
   editByHand,
+  startPlanHandleDrag,
   useEditor,
   useFloorplanMode,
+  useHandleReadout,
   usePlacementPreview,
 } from '@pascal-app/editor'
-import { moveFenceEndpointDragAction } from './actions/move-endpoint'
+import { createPointDrag } from '../../../editor/src/components/editor/handles/descriptor-drag'
+import { clearHandleReadout } from '../../../editor/src/store/use-handle-readout'
 import { carryFenceFeatures } from './carry'
 import { fenceDefinition } from './definition'
 
@@ -83,6 +87,7 @@ beforeEach(() => {
 afterEach(() => {
   useLiveNodeOverrides.getState().clearAll()
   usePlacementPreview.getState().clear()
+  clearHandleReadout()
   useFloorplanMode.getState().dismissNotice()
   useScene.setState(previous, true)
   restore()
@@ -133,9 +138,8 @@ describe('what a shorter fence does to its gates and passages', () => {
 /** Every control that shortens a fence, at the length it is asked for. */
 const controls: Record<string, (length: number) => { write(): boolean; reason(): string | null }> =
   {
-    'an end in the plan': (length) => planDrag('move-endpoint', { endpoint: 'end' }, [length, 0]),
-    'the other end in the plan': (length) =>
-      planDrag('move-endpoint', { endpoint: 'start' }, [4 - length, 0]),
+    'an end in the plan': (length) => planDrag('end', [4, 0], [length, 0]),
+    'the other end in the plan': (length) => planDrag('start', [0, 0], [4 - length, 0]),
     'a point of its path in the plan': (length) => {
       const { children: _, ...host } = now<FenceNode>('fence_a')
       useScene.setState({
@@ -149,14 +153,31 @@ const controls: Record<string, (length: number) => { write(): boolean; reason():
         } as never,
       })
       useScene.temporal.getState().clear()
-      return planDrag('move-control-point', { index: 1 }, [length, 0])
+      return planDrag('path.1', [4, 0], [length, 0])
     },
     'an end in 3D': (length) => {
-      const session = createDragSession(moveFenceEndpointDragAction, createSceneApi(useScene))
-      session.start({ node: now('fence_a'), handleId: 'end', point: [4, 0] })
-      session.move([length, 0], { alt: false, shift: false, ctrl: false, meta: false })
-      const reason = usePlacementPreview.getState().reason
-      return { write: () => session.commit(), reason: () => reason }
+      const host = now<FenceNode>('fence_a')
+      const sceneApi = createSceneApi(useScene)
+      const descriptor = findHandle(host, 'end')
+      const drag = createPointDrag({
+        descriptor,
+        initialNode: host,
+        nodeId: host.id as AnyNodeId,
+        sceneApi,
+        start: [4, 0, 0],
+      })
+      const patch = drag.move([length - 4, 0, 0], { altKey: false, shiftKey: false })!
+      const stop = useHandleReadout.getState().stop
+      const refused = !!drag.plan?.()?.refused
+      return {
+        write: () => {
+          clearHandleReadout()
+          if (refused) return false
+          drag.commit?.(patch)
+          return true
+        },
+        reason: () => stop?.reason ?? null,
+      }
     },
     'a typed length': (length) => {
       let ok = false
@@ -169,22 +190,35 @@ const controls: Record<string, (length: number) => { write(): boolean; reason():
       }
     },
   }
-function planDrag(affordance: string, payload: object, to: [number, number]) {
-  const session = fenceDefinition.floorplanAffordances![affordance]!.start({
-    node: now<FenceNode>('fence_a'),
-    nodes: useScene.getState().nodes,
-    payload: { fenceId: 'fence_a', ...payload },
-    initialPlanPoint: [4, 0],
-    gridSnapStep: 0,
-  })
-  session.apply({ planPoint: to, modifiers: KEYS })
-  const { reason } = usePlacementPreview.getState()
+function findHandle(host: FenceNode, field: string): PointHandle<FenceNode> {
+  const handles = (
+    typeof fenceDefinition.handles === 'function'
+      ? fenceDefinition.handles(host, createSceneApi(useScene))
+      : (fenceDefinition.handles ?? [])
+  ) as CanonicalHandleDescriptor<FenceNode>[]
+  const handle = handles.find((h) => h.kind === 'point' && h.field === field)
+  if (!handle || handle.kind !== 'point') throw new Error(`missing point handle ${field}`)
+  return handle
+}
+function planDrag(field: string, from: [number, number], to: [number, number]) {
+  const host = now<FenceNode>('fence_a')
+  const gesture = startPlanHandleDrag({
+    descriptor: findHandle(host, field) as CanonicalHandleDescriptor,
+    nodeId: host.id as AnyNodeId,
+    levelId: host.parentId,
+    planPoint: from,
+    modifiers: KEYS,
+  })!
+  gesture.preview({ planPoint: to, modifiers: KEYS })
+  const reason =
+    usePlacementPreview.getState().reason ?? useHandleReadout.getState().stop?.reason ?? null
   return {
     write() {
-      const can = session.canCommit()
-      if (can) session.commit!()
-      else session.cancel!()
-      return can
+      const before = useScene.getState().nodes
+      gesture.commit()
+      const wrote = useScene.getState().nodes !== before
+      if (gesture.active) gesture.cancel()
+      return wrote
     },
     reason: () => reason,
   }

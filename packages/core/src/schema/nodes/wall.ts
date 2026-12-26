@@ -275,6 +275,12 @@ export const WallAssembly = z
   )
 export type WallAssembly = z.infer<typeof WallAssembly>
 
+export const WallTopProfilePoint = z.object({
+  t: z.number().finite().min(0).max(1),
+  height: z.number().finite().positive(),
+})
+export type WallTopProfilePoint = z.infer<typeof WallTopProfilePoint>
+
 export const LegacyWallNode = BaseNode.extend({
   id: objectId('wall'),
   type: nodeType('wall'),
@@ -340,6 +346,11 @@ export const LegacyWallNode = BaseNode.extend({
   justification: z.enum(['a', 'b']).optional(),
   height: z.number().optional(),
   top: Binding.optional(),
+  // Optional piecewise-linear top profile along the wall path (`t` in [0, 1],
+  // `height` in metres above the wall's base elevation). Worked out while `top`
+  // is a roof, and the wall's own once it is let go: a level one is stored too,
+  // so the wall is never read as following its storey. Absent on other walls.
+  topProfile: z.array(WallTopProfilePoint).min(2).optional(),
   showOnLevels: ShowOnLevels.optional(),
   // Added to the wall's top only at its `end` point (`start` is unaffected),
   // tilting the top edge along the wall's length so one side is taller than

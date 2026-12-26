@@ -1,7 +1,7 @@
 import {
   ColumnNode as ColumnNodeSchema,
   type ColumnNode as ColumnNodeType,
-  columnSlots,
+  coreDefinitions,
   NEW_COLUMN_SLOTS,
   storedPlacementFrame,
 } from '@pascal-app/core'
@@ -10,7 +10,6 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { columnBatchable } from '../shared/node-batch/batchable'
 import { columnGeometry } from '../shared/structural-geometry'
-import { columnFootprintHalf } from './bounds'
 import { isManagedColumn } from './edit-policy'
 import { buildColumnFloorplan, computeColumnFloorplanLevelData } from './floorplan'
 import { ColumnNode } from './schema'
@@ -56,6 +55,7 @@ export const columnRenderDefinition: NodeRenderDefinition<typeof ColumnNode> & {
       return { ...rest, slots: { ...NEW_COLUMN_SLOTS } }
     },
     capabilities: {
+      ...coreDefinitions['column'],
       reveal: { phase: 'structure', style: 'drop', height: 4 },
       revealOnEdit: ['height', 'radius', 'width', 'depth', 'crossSection', 'shaftProfile', 'style'],
       batchable: columnBatchable,
@@ -64,10 +64,6 @@ export const columnRenderDefinition: NodeRenderDefinition<typeof ColumnNode> & {
       surfaces: {
         top: { height: (node) => (node as ColumnNodeType).height },
         hosting: columnSurfaceProvider,
-      },
-      duplicable: {
-        subtree: true,
-        allow: ({ node }) => !isManagedColumn(node as ColumnNodeType),
       },
       deletable: true,
       // Generic 3D translate-on-XZ via `MoveRegistryNodeTool` (grid snap + the
@@ -78,25 +74,6 @@ export const columnRenderDefinition: NodeRenderDefinition<typeof ColumnNode> & {
           isManagedColumn(node as ColumnNodeType) ? { axes: [], gridSnap: false } : null,
         axes: ['x', 'z'],
         gridSnap: true,
-      },
-      slots: (node) => columnSlots(node as ColumnNodeType),
-      // Slab elevation lift via the generic `<FloorElevationSystem>` + the
-      // placement/collision box. Use the VISIBLE footprint (round → radius,
-      // square → width, rectangular → width/depth, plus brace spread) so the
-      // box, slab-overlap, and collision all track the real column size rather
-      // than the raw width/depth (stale for a round column resized by radius).
-      floorPlaced: {
-        footprint: (node) => {
-          const column = node as ColumnNodeType
-          const { halfX, halfZ } = columnFootprintHalf(column)
-          return {
-            dimensions: [halfX * 2, column.height, halfZ * 2] as [number, number, number],
-            // Column stores Y rotation as a scalar; the slab-overlap query
-            // expects the full Euler tuple.
-            rotation: [0, column.rotation, 0] as [number, number, number],
-          }
-        },
-        collides: true,
       },
     },
     renderer: {

@@ -1,4 +1,4 @@
-import { SiteNode as SiteNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, SiteNode as SiteNodeSchema, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
@@ -17,11 +17,12 @@ export const siteRenderDefinition: NodeRenderDefinition<typeof SiteNode> & { kin
     return rest
   },
   capabilities: {
+    ...coreDefinitions['site'],
     exterior: true,
     // Site is the root container — sidebar / property-line tool drive
     // selection, never 3D click (event bubbling from descendants would
     // override their selection). Same reasoning as `level`.
-    duplicable: false,
+
     deletable: false,
     presettable: false,
   },

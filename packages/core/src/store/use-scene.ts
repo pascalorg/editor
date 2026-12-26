@@ -889,6 +889,8 @@ export function acquireSceneReadOnlyLease(): () => void {
 export type SceneNodePatch = {
   /** Derived components excluded from authored history replay. */
   derived?: import('../intent/derived').DerivedParts
+  /** The whole top this history step leaves, where it chose one. */
+  top?: import('../intent/top-fact').TopFact
   id: AnyNodeId
   data: Partial<AnyNode> & { 'source.images'?: NonNullable<GeometryScriptSource['images']> }
   removeFields: string[]
@@ -905,6 +907,8 @@ export type ScenePatch = {
 }
 
 export type SceneNodeStructuralPatch = {
+  /** The whole top of a node that history brings back. */
+  top?: import('../intent/top-fact').TopFact
   node: AnyNode
   position: number
 }
@@ -1265,7 +1269,6 @@ export function applySceneOperationPatch(
   const next = nextSceneOperationState(beforeState, changes)
   if (!next) return false
 
-  const before = sceneHistorySnapshotFromState(beforeState)
   const shouldScopeHistoryPause =
     useScene.temporal.getState().isTracking || getSceneHistoryPauseDepth() > 0
   runAsRemoteSceneChange(() =>
@@ -1304,8 +1307,7 @@ export function applySceneOperationPatch(
     ),
   )
 
-  const currentState = useScene.getState()
-  const current = sceneHistorySnapshotFromState(currentState)
+  const current = useScene.getState()
   const touchedNodeIds = new Set<AnyNodeId>([
     ...changes.nodeUpdates.map(({ id }) => id),
     ...changes.nodeCreates.map(({ node }) => node.id),
@@ -1315,36 +1317,36 @@ export function applySceneOperationPatch(
     useLiveNodeOverrides.getState().clear(id)
     useLiveTransforms.getState().clear(id)
   }
-  if (areSceneSnapshotsEqual(before, current)) return false
+  if (areSceneSnapshotsEqual(beforeState, current)) return false
 
   for (const id of touchedNodeIds) {
-    if (current.nodes[id]) currentState.markDirty(id)
-    else currentState.clearDirty(id)
-    const beforeParentId = before.nodes[id]?.parentId as AnyNodeId | null | undefined
+    if (current.nodes[id]) current.markDirty(id)
+    else current.clearDirty(id)
+    const beforeParentId = beforeState.nodes[id]?.parentId as AnyNodeId | null | undefined
     const currentParentId = current.nodes[id]?.parentId as AnyNodeId | null | undefined
-    if (beforeParentId) currentState.markDirty(beforeParentId)
-    if (currentParentId) currentState.markDirty(currentParentId)
+    if (beforeParentId) current.markDirty(beforeParentId)
+    if (currentParentId) current.markDirty(currentParentId)
   }
   if (changes.materialChanges.length > 0) {
     const materialRefs = new Set(changes.materialChanges.map(({ id }) => toSceneMaterialRef(id)))
     for (const node of Object.values(current.nodes)) {
       const slots = 'slots' in node ? node.slots : undefined
       if (!(slots && Object.values(slots).some((ref) => materialRefs.has(ref)))) continue
-      currentState.markDirty(node.id)
-      if (node.parentId) currentState.markDirty(node.parentId as AnyNodeId)
+      current.markDirty(node.id)
+      if (node.parentId) current.markDirty(node.parentId as AnyNodeId)
     }
   }
   if (changes.pluginChanges?.length || changes.pluginInstallState) {
     for (const node of Object.values(current.nodes)) {
       if (!getNodePluginId(node.type)) continue
-      if (!isNodeKindEnabled(node.type, currentState.installedPlugins)) {
-        currentState.clearDirty(node.id)
+      if (!isNodeKindEnabled(node.type, current.installedPlugins)) {
+        current.clearDirty(node.id)
       } else if (!isNodeKindEnabled(node.type, beforeState.installedPlugins)) {
-        currentState.markDirty(node.id)
+        current.markDirty(node.id)
       }
     }
   }
-  for (const { node } of changes.nodeDeletes) currentState.clearDirty(node.id)
+  for (const { node } of changes.nodeDeletes) current.clearDirty(node.id)
 
   return true
 }
@@ -1378,7 +1380,8 @@ export function applySceneSnapshot(
   options: ApplySceneSnapshotOptions,
 ): boolean {
   runSceneWriteGuards(useScene)
-  const before = sceneHistorySnapshotFromState(useScene.getState())
+  const beforeState = useScene.getState()
+  const before = sceneHistorySnapshotFromState(beforeState)
   const temporalState = useScene.temporal.getState()
   if (!temporalState.isTracking || getSceneHistoryPauseDepth() > 0 || hasSceneInteraction()) {
     throw new Error('Cannot replace the scene snapshot during an active interaction')
@@ -1402,9 +1405,11 @@ export function applySceneSnapshot(
     resumeSceneHistory(useScene)
   }
 
-  const current = sceneHistorySnapshotFromState(useScene.getState())
-  if (areSceneSnapshotsEqual(before, current)) return false
-  notifySceneCommit({ origin: options.origin, before, current })
+  const currentState = useScene.getState()
+  if (areSceneSnapshotsEqual(beforeState, currentState)) return false
+  const current = sceneHistorySnapshotFromState(currentState)
+  if (!areSceneSnapshotsEqual(before, current))
+    notifySceneCommit({ origin: options.origin, before, current })
   return true
 }
 

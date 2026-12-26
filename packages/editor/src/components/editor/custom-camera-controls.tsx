@@ -11,6 +11,7 @@ import {
   emitter,
   groundHeightAt,
   lowestGroundY,
+  nodesOfKind,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -1509,7 +1510,7 @@ export const CustomCameraControls = ({
     let node = openingNodeId ? nodes[openingNodeId as AnyNodeId] : null
 
     if (!openingNodeId) {
-      const site = Object.values(nodes).find((n) => n.type === 'site')
+      const site = nodesOfKind(nodes, 'site')[0]
       node = site || null
     }
     if (!node) return

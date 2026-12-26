@@ -8,6 +8,7 @@ import {
   getFenceCenterlineLength,
   isFenceFeatureNode,
   resolveFenceFeatures,
+  resolveFenceSupportSlabPatch,
   sameWallPoint,
 } from '@pascal-app/core'
 
@@ -15,6 +16,11 @@ type Nodes = Readonly<Record<string, AnyNode>>
 
 const away = (a: readonly [number, number], b: readonly [number, number]) =>
   Math.hypot(b[0] - a[0], b[1] - a[1])
+
+const sameLine = (was: FenceNode, is: FenceNode) =>
+  sameWallPoint(was.start, is.start) &&
+  sameWallPoint(was.end, is.end) &&
+  JSON.stringify(was.path ?? null) === JSON.stringify(is.path ?? null)
 
 /**
  * The gates and passages of a fence are stored by their distance from its start. When the start
@@ -26,9 +32,18 @@ export function carryFenceFeatures(
   is: FenceNode,
   nodes: Nodes,
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] | { needs: AnyNode } {
+  const supportUpdates: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
+  if (!sameLine(was, is)) {
+    // What it was put on it stays on, as far as that reaches.
+    const support = resolveFenceSupportSlabPatch(is, nodes as Record<string, AnyNode>, {
+      preferredSlabId: is.supportSlabId,
+    })
+    if (support.supportSlabId !== is.supportSlabId)
+      supportUpdates.push({ id: is.id as AnyNodeId, data: support })
+  }
   const length = getFenceCenterlineLength(is)
   const grown = length - getFenceCenterlineLength(was)
-  if (Math.abs(grown) < 1e-9 && is.postSize === was.postSize) return []
+  if (Math.abs(grown) < 1e-9 && is.postSize === was.postSize) return supportUpdates
   // Turned or carried off, a fence that also grew keeps the end that went the shorter way.
   const keepsEnd =
     sameWallPoint(was.end, is.end) !== sameWallPoint(was.start, is.start)
@@ -73,9 +88,12 @@ export function carryFenceFeatures(
   )
   const blocked = row.find(({ child }) => !standing.has(child.id))
   if (blocked) return { needs: (passed ?? blocked).child }
-  return row.flatMap(({ child, at }) =>
-    Math.abs(at - child.center) < 1e-9
-      ? []
-      : [{ id: child.id as AnyNodeId, data: { center: at } as Partial<AnyNode> }],
-  )
+  return [
+    ...supportUpdates,
+    ...row.flatMap(({ child, at }) =>
+      Math.abs(at - child.center) < 1e-9
+        ? []
+        : [{ id: child.id as AnyNodeId, data: { center: at } as Partial<AnyNode> }],
+    ),
+  ]
 }

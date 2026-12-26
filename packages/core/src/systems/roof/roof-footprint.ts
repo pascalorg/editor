@@ -1,6 +1,7 @@
 import { type Space, spacesWithin } from '../../lib/detected-spaces'
 import { isOutdoorRoomType } from '../../lib/outdoor-room'
 import { pointInPolygon as pointInPolygon2D } from '../../lib/polygon-relations'
+import { levelById } from '../../runtime/node-queries'
 import type { AnyNode, LevelNode, SeparatorNode, WallNode, ZoneNode } from '../../schema'
 import { isNativeWall } from '../../schema/element-base-kinds'
 import { isRailingWall } from '../../schema/nodes/railing-wall'
@@ -259,13 +260,14 @@ export function resolveOutdoorRoomRoofFootprintOnLevel(
   nodes: Readonly<Record<string, AnyNode>>,
   point: [number, number],
 ): RoofFootprintTarget | null {
-  const level = nodes[levelId]
-  if (level?.type !== 'level') return null
+  const level = levelById(nodes, levelId)
+  if (!level) return null
   const children = level.children.map((id) => nodes[id])
   const zone = children
+    .map((node) => (node?.type === 'zone' ? node : undefined))
     .filter(
       (node): node is ZoneNode =>
-        node?.type === 'zone' &&
+        !!node &&
         isOutdoorRoomType(node.roomType) &&
         node.polygon.length >= 3 &&
         pointInPolygon2D(point, node.polygon),
@@ -300,8 +302,8 @@ export function resolveRoomRoofFootprintOnLevel(
   nodes: Readonly<Record<string, AnyNode>>,
   point: [number, number],
 ): RoofFootprintTarget | null {
-  const level = nodes[levelId]
-  if (level?.type !== 'level') return null
+  const level = levelById(nodes, levelId)
+  if (!level) return null
   const walls = level.children
     .map((id) => nodes[id])
     .filter((node): node is WallNode => isNativeWall(node))

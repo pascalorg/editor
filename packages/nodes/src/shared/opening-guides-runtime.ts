@@ -5,7 +5,6 @@ import {
   isNativeWall,
   isNativeWindow,
   openingHostFacing,
-  TUNING,
 } from '@pascal-app/core'
 // Runtime glue between the pure `computeOpeningGuides` geometry (core) and the
 // editor's 3D guide store, used by the door/window move + placement tools. Lives
@@ -16,7 +15,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   computeOpeningGuides,
-  detectVerticalAlignment,
   getOpeningFloorDatum,
   getWallCurveFrameAt,
   getWallCurveLength,
@@ -64,42 +62,6 @@ export function collectOpeningSiblings(
     })
   }
   return out
-}
-
-/**
- * Vertical sill/centre/top snap for a window — the chosen "snap + guide"
- * behaviour. Returns the snapped wall-local Y when a sibling sill/centre/top is
- * within threshold, else null so the caller falls back to the grid. Mirrors
- * `snapLocalXToNeighbors` on the vertical axis.
- */
-export function resolveSillSnap(args: {
-  wall: WallNode
-  movingId: string
-  localX: number
-  localY: number
-  width: number
-  height: number
-  nodes: Record<string, AnyNode>
-}): number | null {
-  const siblings = collectOpeningSiblings(args.wall, args.movingId, args.nodes)
-  const datumOffset =
-    getOpeningFloorDatum(
-      args.wall,
-      { position: [args.localX, args.localY, 0], width: args.width, height: args.height },
-      args.nodes,
-    ) - wallSupportForNodes(args.wall, args.nodes).elevation
-  const match = detectVerticalAlignment(
-    {
-      id: args.movingId,
-      centerS: args.localX,
-      width: args.width,
-      centerY: args.localY + datumOffset,
-      height: args.height,
-    },
-    siblings,
-    TUNING.line.align,
-  )
-  return match ? args.localY + match.snap : null
 }
 
 /** Compute and publish the 3D opening guides for the current drag tick. */
@@ -203,10 +165,6 @@ export function publishOpeningGuides3D(args: {
   useOpeningGuides.getState().set(out)
 }
 
-export function clearOpeningGuides3D(): void {
-  useOpeningGuides.getState().clear()
-}
-
 /** Wall-local (s along the wall, y above the wall base) → the move tool's render
  *  frame, given the level Y offset + slab elevation. Shared by the wall-event
  *  publisher (which already has them) and the resize publisher (which derives
@@ -226,32 +184,6 @@ export function wallToWorld(wall: WallNode): ToWorld {
   const levelYOffset = levelId ? (sceneRegistry.nodes.get(levelId)?.position.y ?? 0) : 0
   const slabElevation = wallSupportForNodes(wall, useScene.getState().nodes).elevation
   return makeWallToWorld(wall, levelYOffset, slabElevation)
-}
-
-/**
- * Publish 3D opening guides for an opening being placed or moved on a wall via a
- * wall event. The caller passes the level Y + slab elevation it already computed
- * for the drag cursor, so the guides share the cursor's frame exactly — the one
- * place the door/window move + placement tools publish from.
- */
-export function publishOpeningGuidesForWallEvent(args: {
-  wall: WallNode
-  movingId: string
-  centerS: number
-  centerY: number
-  width: number
-  height: number
-  includeVertical: boolean
-  levelYOffset: number
-  slabElevation: number
-}): void {
-  const { wall, levelYOffset, slabElevation, ...rest } = args
-  publishOpeningGuides3D({
-    ...rest,
-    wall,
-    nodes: useScene.getState().nodes,
-    toWorld: makeWallToWorld(wall, levelYOffset, slabElevation),
-  })
 }
 
 /**

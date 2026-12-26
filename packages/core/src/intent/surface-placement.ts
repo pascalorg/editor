@@ -9,7 +9,6 @@ import {
 } from '../procedural-items/spatial'
 import { worldPoses } from '../procedural-items/world-pose'
 import type { PlacementSurface } from '../registry/placement'
-import { nodeRegistry } from '../registry/registry'
 import { surfaceHostOf } from '../registry/surface-host'
 import type { SurfaceBinding } from '../schema/intent'
 import type { AnyNode } from '../schema/types'
@@ -104,7 +103,7 @@ export function resolveNodeSurfacePose(
   const pose = resolveSurfacePose(binding, parentId, nodes, surfaceRotation)
   const host = nodes[binding.target]!
   const surface = evaluateSurface(host, binding.feature, binding.u, binding.v, (id) => nodes[id])
-  const adapt = builtinSurfacePose(node) ?? nodeRegistry.forNode(node)?.surfacePose
+  const adapt = builtinSurfacePose(node)
   const adapted = adapt?.(node, {
     binding,
     host,
@@ -193,15 +192,6 @@ export function surfacePlanContains(host: AnyNode, point: Vec3, get: SurfaceGet 
     return result
   }
   return inside(boundary.map((p) => [p[0], p[2]])) && !('holes' in host && host.holes?.some(inside))
-}
-
-export function surfacePlanElevation(host: AnyNode, point: Vec3, get: SurfaceGet = noNode): number {
-  const feature = surfaceFeatures(host, get).find(
-    (feature) => Math.abs(evaluateSurface(host, feature, 0, 0, get).axes[1][1]) > 0.9,
-  )
-  if (!feature) return 0
-  const at = surfaceCoordinates(host, feature, point, get)
-  return evaluateSurface(host, feature, at.u, at.v, get).position[1]
 }
 
 /** Composite roofs expose their authored surface members to plan picking. */

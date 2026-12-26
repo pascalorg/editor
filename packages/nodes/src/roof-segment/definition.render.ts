@@ -1,15 +1,16 @@
 import {
+  coreDefinitions,
   isNativeRoof,
   RoofSegmentNode as RoofSegmentNodeSchema,
-  type RoofSegmentNode as RoofSegmentNodeType,
+  segmentReconciliation,
   storedPlacementFrame,
 } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { ROOF_ASK } from '../shared/ask-words'
 import { buildRoofSegmentFloorplan } from './floorplan'
 import { matchRoofSegmentMeasurementFeature, roofSegmentMeasurementFeatures } from './measurement'
 import { RoofSegmentNode } from './schema'
-import { roofSegmentSlots } from './slots'
 
 export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmentNode> & {
   kind: 'roof-segment'
@@ -19,6 +20,7 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['roof-segment'],
   schema: RoofSegmentNode,
+  reconcileUpdate: segmentReconciliation,
   frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
@@ -31,6 +33,7 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
     return rest
   },
   capabilities: {
+    ...coreDefinitions['roof-segment'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     batchable: { scope: 'level' },
     exterior: true,
@@ -48,7 +51,6 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
       'roofSystem',
       'glazing',
     ],
-    slots: (node) => roofSegmentSlots(node as RoofSegmentNodeType),
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
@@ -71,9 +73,10 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
   },
   floorplan: buildRoofSegmentFloorplan,
   presentation: {
-    label: 'Roof Segment',
+    label: 'Roof segment',
     description: 'A single pitched plane of a parent roof.',
     icon: { kind: 'url', src: '/icons/roof.webp' },
+    ask: ROOF_ASK,
     paletteSection: 'structure',
     paletteOrder: 101,
   },

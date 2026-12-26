@@ -24,6 +24,7 @@ import {
 import { frame, transformPoint } from '@pascal-app/core/procedural-items'
 import { visitGeometry, worldBounds } from '@pascal-app/viewer'
 import { Box3, Matrix4, Plane, Vector2, Vector3 } from 'three'
+import { nodeWith } from '../../lib/node-with'
 import { type EditorThreeContext, getEditorThreeContext } from './three-context-bridge'
 
 // What a group is made of: which of the selected nodes go with it and how each one's placement
@@ -442,8 +443,7 @@ export function groupUpdates(
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
   const moved = new Set<string>(patches.map(([id]) => id))
   const after = editRecord(nodes as Record<string, AnyNode>)
-  for (const [id, patch] of patches)
-    if (nodes[id]) after[id] = { ...nodes[id], ...patch } as AnyNode
+  for (const [id, patch] of patches) if (nodes[id]) after[id] = nodeWith(nodes[id], patch)
   const poses = worldPoses(after, { explicitParents: true })
   const updates: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
   for (const [id, patch] of patches) {
@@ -482,7 +482,7 @@ export function groupUpdates(
         data.position = [position[0], binding.offset, position[2]]
       Object.assign(
         data,
-        resolveSupportSlabPatch({ ...node, ...data } as AnyNode, after as Record<string, AnyNode>),
+        resolveSupportSlabPatch(nodeWith(node, data), after as Record<string, AnyNode>),
       )
       continue
     }

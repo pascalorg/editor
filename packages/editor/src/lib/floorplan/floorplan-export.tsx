@@ -17,6 +17,7 @@ import {
   isNodeKindEnabled,
   type LiveNodeOverrides,
   type NodeCategory,
+  nodeAt,
   nodeRegistry,
   readFloorplanGeometryMetadata,
   resolveBuildingForLevel,
@@ -234,8 +235,8 @@ export async function exportFloorplanPdf(scope: FloorplanExportScope): Promise<v
       if (geometries.length > 0) {
         // Preserve the live floor-plan orientation rather than forcing north-up.
         const buildingId = resolveBuildingForLevel(level.id, nodes as Record<AnyNodeId, AnyNode>)
-        const building = buildingId ? nodes[buildingId] : undefined
-        const buildingRotationY = building?.type === 'building' ? (building.rotation[1] ?? 0) : 0
+        const building = nodeAt(nodes, buildingId, 'building')
+        const buildingRotationY = building ? (building.rotation[1] ?? 0) : 0
         const rotationDeg = resolveFloorplanExportRotationDeg(buildingRotationY, navigationAzimuth)
 
         const mounted = await mountFloorplanSvg(
@@ -784,6 +785,12 @@ export function collectFloorplanGeometry(
   const levelNodeIdsByType = new Map<string, AnyNodeId[]>()
   const entries: ExportGeometryEntry[] = []
 
+  const collectLevelDataKind = (node: AnyNode) => {
+    if (!nodeRegistry.forNode(node)?.computeFloorplanLevelData) return
+    const ids = levelNodeIdsByType.get(node.type)
+    if (ids) ids.push(node.id)
+    else levelNodeIdsByType.set(node.type, [node.id])
+  }
   const visit = (id: AnyNodeId) => {
     const node = nodes[id]
     if (!node) return
@@ -791,11 +798,7 @@ export function collectFloorplanGeometry(
     // nothing, while their hosted children keep their own gate.
     const enabled = isNodeKindEnabled(node.type, installedPlugins)
     const def = nodeRegistry.forNode(node)
-    if (enabled && def?.computeFloorplanLevelData) {
-      const ids = levelNodeIdsByType.get(node.type)
-      if (ids) ids.push(id)
-      else levelNodeIdsByType.set(node.type, [id])
-    }
+    if (enabled) collectLevelDataKind(node)
     if (
       enabled &&
       def?.floorplan &&
@@ -818,6 +821,7 @@ export function collectFloorplanGeometry(
         isFloorplanNodeVisible(linked.node) &&
         isFloorplanNodeInExportScope(definition, scope)
       ) {
+        collectLevelDataKind(linked.node)
         const drawingNode = resolveNodeForDrawingType(linked.node, nodes, drawingType)
         if (drawingNode) {
           entries.push({ id: linked.id, node: drawingNode, parentOverride: activeLevelNode })

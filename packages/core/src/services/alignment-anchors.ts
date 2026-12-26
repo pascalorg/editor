@@ -331,7 +331,7 @@ function resolveNodeLevelId(
 ): string | null {
   let current: AnyNode | undefined = node
   while (current) {
-    if (current.type === 'level') return current.id
+    if (current?.type === 'level') return current.id
     current = current.parentId ? nodes[current.parentId] : undefined
   }
   return null

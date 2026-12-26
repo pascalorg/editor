@@ -7,7 +7,6 @@ import {
   getFenceCenterlineLength,
   getFenceControlHandle,
   getFenceSpanMode,
-  getWallMidpointHandlePoint,
   isCurvedWall,
   isSplineFence,
   resolveFenceFeatures,
@@ -437,21 +436,15 @@ export function buildFenceFloorplan(
     })
   }
 
-  // 6. Endpoint handles + side move-arrows + curve handle + length when
-  //    selected. Mirrors the wall builder so fences gain the same set of
-  //    in-plan affordances (drag endpoints, drag body via either side
-  //    arrow, drag the midpoint sagitta to curve).
+  // 6. When selected: tangent connecting lines for spline fences, perpendicular
+  //    move arrows, and the length dimension. Endpoint, control-point, tangent,
+  //    curve and thickness handles project from canonical descriptors via
+  //    `FloorplanHandleLayer`.
   if (isSelected) {
     if (isSplineFence(node) && node.path) {
-      // Spline fence: per control point draw (a) the symmetric tangent line
-      // through the point with a small handle dot on each end — dragging an
-      // end bends the curve on both sides via `move-tangent` — and (b) the
-      // larger control-point dot itself, which moves the point.
       for (let i = 0; i < node.path.length; i += 1) {
         const point = node.path[i]!
         const handle = getFenceControlHandle(node.path, node.tangents, i)
-        // Scale the on-screen handle arm so even the default (small) tangent
-        // is grabbable; the affordance divides this back out on apply.
         const armX = handle.x * TANGENT_HANDLE_ARM_SCALE
         const armY = handle.y * TANGENT_HANDLE_ARM_SCALE
         const out: [number, number] = [point[0] + armX, point[1] + armY]
@@ -462,8 +455,6 @@ export function buildFenceFloorplan(
         const showIn =
           i > 0 && getFenceSpanMode(node.path, node.tangents, node.spanModes, i - 1) === 'curve'
 
-        // Connecting line (the "tangent" through the point). Violet to match
-        // the 3D tangent line + the handle dots.
         if (showOut || showIn)
           children.push({
             kind: 'line',
@@ -476,66 +467,7 @@ export function buildFenceFloorplan(
             strokeOpacity: 0.85,
             vectorEffect: 'non-scaling-stroke',
           })
-        // Handle dot on each end. Both drive the same `move-tangent`
-        // affordance; `side` tells it which end is being dragged so the
-        // stored OUT vector gets the correct sign.
-        if (showOut)
-          children.push({
-            kind: 'endpoint-handle',
-            point: out,
-            state: 'idle',
-            variant: 'curve',
-            affordance: 'move-tangent',
-            payload: { fenceId: node.id, index: i, side: 'out' as const },
-          })
-        if (showIn)
-          children.push({
-            kind: 'endpoint-handle',
-            point: inn,
-            state: 'idle',
-            variant: 'curve',
-            affordance: 'move-tangent',
-            payload: { fenceId: node.id, index: i, side: 'in' as const },
-          })
-        // The control-point dot last so it sits on top of the tangent line.
-        children.push({
-          kind: 'endpoint-handle',
-          point: [point[0], point[1]],
-          state: 'idle',
-          affordance: 'move-control-point',
-          payload: { fenceId: node.id, index: i },
-        })
       }
-    } else {
-      children.push({
-        kind: 'endpoint-handle',
-        point: [node.start[0], node.start[1]],
-        state: 'idle',
-        affordance: 'move-endpoint',
-        payload: { fenceId: node.id, endpoint: 'start' as const },
-      })
-      children.push({
-        kind: 'endpoint-handle',
-        point: [node.end[0], node.end[1]],
-        state: 'idle',
-        affordance: 'move-endpoint',
-        payload: { fenceId: node.id, endpoint: 'end' as const },
-      })
-    }
-
-    const thicknessFrame = getFenceCenterlineFrameAt(node, 0.5)
-    const halfThickness = (node.thickness ?? 0.08) / 2
-    for (const side of [1, -1] as const) {
-      children.push({
-        kind: 'endpoint-handle',
-        point: [
-          thicknessFrame.point.x + thicknessFrame.normal.x * halfThickness * side,
-          thicknessFrame.point.y + thicknessFrame.normal.y * halfThickness * side,
-        ],
-        state: 'idle',
-        affordance: 'thickness',
-        payload: { fenceId: node.id, side },
-      })
     }
 
     // Two perpendicular `move-arrow` chevrons at the fence midpoint.
@@ -566,23 +498,6 @@ export function buildFenceFloorplan(
           angle: Math.atan2(-nz, -nx),
         })
       }
-    }
-
-    // Curve sagitta handle — teal dot at the visual midpoint that drives
-    // `curveOffset`. Routes through `fenceCurveAffordance`. Fences host
-    // no children, so there's no equivalent of wall's curve-blocking
-    // check to gate this. Suppressed for spline fences: the single sagitta
-    // is meaningless against a multi-point curve.
-    if (!isSplineFence(node)) {
-      const curveHandle = getWallMidpointHandlePoint(node)
-      children.push({
-        kind: 'endpoint-handle',
-        point: [curveHandle.x, curveHandle.y],
-        state: 'idle',
-        variant: 'curve',
-        affordance: 'curve',
-        payload: { fenceId: node.id },
-      })
     }
 
     const length = getFloorplanFenceLength(node)

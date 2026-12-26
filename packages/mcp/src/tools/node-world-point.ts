@@ -221,27 +221,6 @@ function ownGeometryCentre(node: AnyNode, scene: Scene): Vec3 | null {
   return anchors ? anchorCentre(anchors, scene) : null
 }
 
-/**
- * Built-in kinds the viewer lifts onto the slab under them through the
- * `floorPlaced` capability of their registered definition, and whose footprint
- * core cannot derive without it (core derives item, shelf and procedural-item
- * footprints from the node itself). Headless MCP does not load
- * `@pascal-app/nodes`, so their lift is unresolved and flagged, not guessed. A
- * test keeps this list in step with the definitions.
- */
-export const HEADLESS_UNRESOLVED_FLOOR_LIFT_KINDS = [
-  'block',
-  'cabinet',
-  'cabinet-module',
-  'column',
-  'duct-terminal',
-  'hvac-equipment',
-  'robot',
-  'spawn',
-  'stair',
-] as const
-
-const UNRESOLVED_FLOOR_LIFT = new Set<string>(HEADLESS_UNRESOLVED_FLOOR_LIFT_KINDS)
 const CORE_KINDS = ANY_NODE_KINDS
 
 const FLOOR_LIFT_UNRESOLVED =
@@ -249,8 +228,8 @@ const FLOOR_LIFT_UNRESOLVED =
 
 /**
  * The node on a level that carries `node`'s floor lift (itself or the host it
- * sits on), when that lift is resolved by a definition this runtime lacks: a
- * built-in floor-placed kind or a plugin kind, unregistered.
+ * sits on), when only a definition this runtime lacks can tell it: a plugin's,
+ * or the robot's, whose footprint comes from its description file.
  */
 function unresolvedFloorLiftHost(node: AnyNode, { nodes }: Scene): AnyNode | undefined {
   const seen = new Set<string>()
@@ -261,8 +240,7 @@ function unresolvedFloorLiftHost(node: AnyNode, { nodes }: Scene): AnyNode | und
     if (parent?.type === 'level') {
       if (nodeRegistry.forNode(current)) return undefined
       const unresolved =
-        UNRESOLVED_FLOOR_LIFT.has(current.type) ||
-        (!CORE_KINDS.has(current.type) && 'position' in current)
+        current.type === 'robot' || (!CORE_KINDS.has(current.type) && 'position' in current)
       return unresolved ? current : undefined
     }
     current = parent

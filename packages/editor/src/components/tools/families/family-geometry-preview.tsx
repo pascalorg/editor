@@ -1,4 +1,4 @@
-import { type AnyNode, nodeRegistry, useScene } from '@pascal-app/core'
+import { type AnyNode, nodeRegistry, opensHost, placementNeeds, useScene } from '@pascal-app/core'
 import { prepareTranslucentPreview, usePreviewObject3D } from '@pascal-app/viewer'
 
 import { EDITOR_LAYER } from '../../../lib/constants'
@@ -34,7 +34,7 @@ export function GeometryPreview({ node, invalid }: { node: AnyNode; invalid?: bo
   // footprint visible on the pointed surface, like the other opening previews.
   if (
     invalid &&
-    definition?.placement?.family === 'hosted-opening' &&
+    opensHost(placementNeeds(definition?.placement, node)) &&
     (!object || (!('geometry' in object) && !object.children.length))
   ) {
     const width = 'width' in node && typeof node.width === 'number' ? node.width : 1

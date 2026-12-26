@@ -3,14 +3,12 @@ import {
   type AnyNodeId,
   type BuildingNode,
   createSceneApi,
-  type FenceNode,
   isStoreyContent,
   type LevelNode,
   nodeRegistry,
   storeyOf,
   useScene,
   useSceneNodeSelector,
-  type WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { type ComponentType, lazy, Suspense, useEffect, useMemo } from 'react'
@@ -21,14 +19,10 @@ import { paintRegionTargets, usePaintRegionMode } from '../../lib/paint-region-m
 import { siteBoundaryHandlesEnabled } from '../../lib/site-boundary'
 import useEditor, { type Tool } from '../../store/use-editor'
 import useInteractionScope, {
-  useControlPointReshape,
   useEditingHole,
-  useEndpointReshape,
-  useIsCurveReshape,
   useIsToolDrivenReshape,
   useMovingNode,
   useReshapingNode,
-  useTangentReshape,
 } from '../../store/use-interaction-scope'
 import { Alignment3DGuideLayer } from '../editor/alignment-3d-guide-layer'
 import { Elevation3DGuideLayer } from '../editor/elevation-3d-guide-layer'
@@ -57,14 +51,7 @@ import { ZoneTool } from './zone/zone-tool'
 // re-invoked across renders.
 const lazyToolCache = new WeakMap<() => Promise<unknown>, ComponentType>()
 // Reshapes with their own arm below; anything else resolves by name.
-const DEDICATED_RESHAPES = new Set<ReshapeKind>([
-  'curve',
-  'hole',
-  'endpoint',
-  'boundary',
-  'control-point',
-  'tangent',
-])
+const DEDICATED_RESHAPES = new Set<ReshapeKind>(['curve', 'hole', 'boundary'])
 const registryToolPreloadCache = new WeakMap<AnyNodeDefinition, Promise<void>>()
 
 export function preloadRegistryToolModules(tool: string | null): Promise<void> {
@@ -125,10 +112,6 @@ export const ToolManager: React.FC = () => {
     (state) => state.scope.kind === 'placing' && state.scope.driver === 'registry-tool',
   )
   const movingNodeOrigin = useEditor((state) => state.movingNodeOrigin)
-  const endpointReshape = useEndpointReshape()
-  const controlPointReshape = useControlPointReshape()
-  const tangentReshape = useTangentReshape()
-  const isCurveReshape = useIsCurveReshape()
   const isToolDrivenReshape = useIsToolDrivenReshape()
   const registryReshape = useInteractionScope((state) =>
     state.scope.kind === 'reshaping' && !DEDICATED_RESHAPES.has(state.scope.reshape)
@@ -136,29 +119,6 @@ export const ToolManager: React.FC = () => {
       : null,
   )
   const reshapingNode = useReshapingNode()
-  // The endpoint affordance tool's `target` is kind-specific
-  // (`{ wall | fence, endpoint }`); rebuild it from the (frozen) reshaped node +
-  // the scope's endpoint. Memoised so it stays referentially stable across the
-  // scene-write re-renders during the drag — otherwise a fresh object each frame
-  // re-fires the tool's setup effect (endpoint drag would loop / freeze).
-  const endpointTarget = useMemo(() => {
-    if (!(endpointReshape && reshapingNode)) return null
-    return reshapingNode.type === 'fence'
-      ? { fence: reshapingNode as FenceNode, endpoint: endpointReshape.endpoint }
-      : { wall: reshapingNode as WallNode, endpoint: endpointReshape.endpoint }
-  }, [endpointReshape, reshapingNode])
-  const controlPointTarget = useMemo(() => {
-    if (!(controlPointReshape && reshapingNode?.type === 'fence')) return null
-    return { fence: reshapingNode as FenceNode, index: controlPointReshape.index }
-  }, [controlPointReshape, reshapingNode])
-  const tangentTarget = useMemo(() => {
-    if (!(tangentReshape && reshapingNode?.type === 'fence')) return null
-    return {
-      fence: reshapingNode as FenceNode,
-      index: tangentReshape.index,
-      side: tangentReshape.side,
-    }
-  }, [reshapingNode, tangentReshape])
   const editingHole = useEditingHole()
   const selectedIds = useViewer((state) => state.selection.selectedIds)
   const buildingId = useViewer((state) => state.selection.buildingId)
@@ -225,9 +185,6 @@ export const ToolManager: React.FC = () => {
   const useRegistryTool = RegistryToolComponent != null
 
   const BuildToolComponent = showBuildTool && !useRegistryTool ? tools[tool] : null
-  const handlePlacedNodeSelected = (nodeId: AnyNodeId) => {
-    setSelection({ selectedIds: [nodeId] })
-  }
 
   return (
     <RegistryToolProvider value={registryToolContext}>
@@ -243,9 +200,7 @@ export const ToolManager: React.FC = () => {
       <FloorOpeningsOverlay3D />
       {/* "Paint part of the wall": follows the wall mesh's own matrix. */}
       {mode === 'material-paint' && paintsWallRegions && <WallPaintRegionTool />}
-      {showMover && movingNode?.type === 'building' && (
-        <MoveTool onNodeMoved={handlePlacedNodeSelected} onSpawnMoved={handlePlacedNodeSelected} />
-      )}
+      {showMover && movingNode.type === 'building' && <MoveTool />}
 
       {/* Building-local group: all other tools are relative to the selected building.
           Cursor visuals set positions in building-local space; this group applies the
@@ -260,48 +215,6 @@ export const ToolManager: React.FC = () => {
             ['draw-area', 'draw-along-path'].includes(
               nodeRegistry.get(tool)?.placement?.family ?? '',
             ))) && <DrawingFamilyDimensions />}
-        {isToolDrivenReshape &&
-          endpointTarget &&
-          reshapingNode &&
-          (() => {
-            const RegistryAffordance = getRegistryAffordanceTool(reshapingNode, 'move-endpoint')
-            return RegistryAffordance ? (
-              <Suspense fallback={null}>
-                <RegistryAffordance target={endpointTarget} />
-              </Suspense>
-            ) : null
-          })()}
-        {isToolDrivenReshape &&
-          isCurveReshape &&
-          reshapingNode &&
-          (() => {
-            const RegistryAffordance = getRegistryAffordanceTool(reshapingNode, 'curve')
-            return RegistryAffordance ? (
-              <Suspense fallback={null}>
-                <RegistryAffordance node={reshapingNode} />
-              </Suspense>
-            ) : null
-          })()}
-        {isToolDrivenReshape &&
-          controlPointTarget &&
-          (() => {
-            const RegistryAffordance = getRegistryAffordanceTool('fence', 'move-control-point')
-            return RegistryAffordance ? (
-              <Suspense fallback={null}>
-                <RegistryAffordance target={controlPointTarget} />
-              </Suspense>
-            ) : null
-          })()}
-        {isToolDrivenReshape &&
-          tangentTarget &&
-          (() => {
-            const RegistryAffordance = getRegistryAffordanceTool('fence', 'move-tangent')
-            return RegistryAffordance ? (
-              <Suspense fallback={null}>
-                <RegistryAffordance target={tangentTarget} />
-              </Suspense>
-            ) : null
-          })()}
         {/* Reshape kinds without an arm above mount the kind's own affordance tool
             under the reshape's name (`def.affordanceTools[reshape]`, e.g. wall 'split'). */}
         {isToolDrivenReshape &&
@@ -317,12 +230,7 @@ export const ToolManager: React.FC = () => {
           })()}
         {showMover &&
           movingNode.type !== 'building' &&
-          !nodeRegistry.forNode(movingNode)?.placement && (
-            <MoveTool
-              onNodeMoved={handlePlacedNodeSelected}
-              onSpawnMoved={handlePlacedNodeSelected}
-            />
-          )}
+          !nodeRegistry.forNode(movingNode)?.placement && <MoveTool />}
         {movingNode &&
           nodeRegistry.forNode(movingNode)?.placement &&
           (!registryToolOwnsPlacement || !useRegistryTool) && <PlacementFamilyTool />}

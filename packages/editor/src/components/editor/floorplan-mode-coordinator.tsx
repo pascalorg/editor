@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react'
 import { watchQuestion } from '../../lib/edit-consent'
 import { getFloorplanNodeExtension } from '../../lib/floorplan/floorplan-extension'
 import { isFloorplanToolAvailableInMode } from '../../lib/floorplan/floorplan-mode'
+import { sayWhenFloorOpens } from '../../lib/opened-floor-notice'
 import useEditor from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
 
@@ -45,12 +46,14 @@ export function FloorplanModeCoordinator() {
 
   useEffect(() => {
     // What waits for an answer goes with it, or with whatever else is done (`watchQuestion`).
-    if (!notice || notice.answer || notice.kind === 'switch-to-expert') return
+    if (!notice || (notice.answer && !notice.answer.offer) || notice.kind === 'switch-to-expert')
+      return
     const timer = window.setTimeout(dismissNotice, 6000)
     return () => window.clearTimeout(timer)
   }, [dismissNotice, notice])
 
   useEffect(watchQuestion, [])
+  useEffect(sayWhenFloorOpens, [])
 
   const noticeId = notice?.id
   useEffect(() => {

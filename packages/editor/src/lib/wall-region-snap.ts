@@ -1,5 +1,5 @@
 import type { AnyNode, WallFace, WallNode } from '@pascal-app/core'
-import { isNativeDoor, isNativeWindow } from '@pascal-app/core'
+import { hasNativeTrait } from '@pascal-app/core'
 import { getWallFaceBaseAt } from '@pascal-app/viewer'
 
 // Snapping for the paint tool's wall region gestures, in face coordinates:
@@ -69,7 +69,7 @@ export function wallRegionSnapTargets(
   const v = [0, DEFAULT_WAINSCOT_HEIGHT]
   for (const childId of wall.children ?? []) {
     const child = nodes[childId]
-    if (!isNativeDoor(child) && !isNativeWindow(child)) continue
+    if (!hasNativeTrait(child, 'wallCut')) continue
     const [x, y] = child.position
     u.push(x - child.width / 2, x + child.width / 2)
     const base = faceBaseAt(runs, x)

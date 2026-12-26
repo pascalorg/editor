@@ -1,6 +1,6 @@
 import type { SceneNodes } from '../agent-operations/types'
 import { finishSteps } from '../ingress/steps'
-import type { AnyNode, Collection, SeparatorNode, WallNode } from '../schema'
+import type { AnyNode, Collection, SeparatorNode, WallNode, ZoneNode } from '../schema'
 import { nativeRecord } from '../schema/element-base-kinds'
 import {
   type CollectionPredicate,
@@ -252,4 +252,18 @@ export function* indexNodeRecordSteps(
 export function readOnlyNodeRecord<T extends Readonly<Record<string, AnyNode>>>(nodes: T): T {
   if (hasNodeQueries(nodes)) return nodes
   return finishSteps(indexNodeRecordSteps(nodes, () => true)) as T
+}
+
+type SpatialNodes = Readonly<Record<string, AnyNode | undefined>>
+/** Resolve only a direct owner. Use levelOf for the enclosing storey of a nested object. */
+export function levelById(nodes: SpatialNodes, id: string | null | undefined) {
+  const node = id == null ? undefined : nodes[id]
+  return node?.type === 'level' ? node : undefined
+}
+export function roomById(nodes: SpatialNodes | undefined, id: string | null | undefined) {
+  const node = id == null ? undefined : nodes?.[id]
+  return node?.type === 'zone' ? node : undefined
+}
+export function roomsOf(nodes: SpatialNodes, levelId: string | null) {
+  return queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: levelId })
 }

@@ -1,18 +1,17 @@
 'use client'
 
-import { isNativeWall } from '@pascal-app/core'
+import { isNativeWall, nodeAt } from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
   type CeilingNode,
   type ParametricDescriptor,
-  GROUND_SUPPORT_ID,
   getCeilingClampBound,
-  getWallEffectiveHeightForNodes,
+  getIntentTopConfig,
+  getNodeIntentCurrentHeight,
   resolveCeilingHeight,
-  terrainSupportLift,
   useScene,
-  type WallNode, usePascalI18n,
+  usePascalI18n,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useCallback } from 'react'
@@ -29,22 +28,8 @@ import {
 } from './multi-field-value'
 import { precisionForStep } from './parametric-field-utils'
 
-function wallFollowsLevelPatch(wall: WallNode, nodes: Record<string, AnyNode>): Partial<WallNode> {
-  const terrainSupported =
-    wall.parentId != null &&
-    terrainSupportLift(nodes, wall.parentId, wall.start[0], wall.start[1]) != null
-  return {
-    top: undefined,
-    height: undefined,
-    supportOffset: undefined,
-    ...(wall.supportSlabId === GROUND_SUPPORT_ID && !terrainSupported
-      ? { supportSlabId: undefined }
-      : {}),
-  }
-}
-
 function effectiveHeight(node: AnyNode, nodes: Record<string, AnyNode>): number {
-  if (isNativeWall(node)) return getWallEffectiveHeightForNodes(node, nodes, 0)
+  if (isNativeWall(node)) return getNodeIntentCurrentHeight(node, nodes)
   if (node.type === 'ceiling') return resolveCeilingHeight(node, nodes)
   const height = (node as { height?: number }).height
   return typeof height === 'number' ? height : 0
@@ -52,9 +37,9 @@ function effectiveHeight(node: AnyNode, nodes: Record<string, AnyNode>): number 
 
 function ceilingCustomHeight(node: CeilingNode, nodes: Record<string, AnyNode>): number {
   const resolved = resolveCeilingHeight(node, nodes)
-  const parent = node.parentId ? nodes[node.parentId] : undefined
+  const parent = nodeAt(nodes, node.parentId, 'level')
   const max =
-    parent?.type === 'level'
+    parent
       ? getCeilingClampBound(parent.id, nodes as Record<AnyNodeId, AnyNode>, node.polygon ?? [])
       : Number.POSITIVE_INFINITY
   return Math.min(resolved, max)
@@ -74,13 +59,14 @@ export function applyMultiHeightMode(
         if (isCustom) return {}
         if (node.type === 'ceiling') return { height: ceilingCustomHeight(node, nodes) }
         if (isNativeWall(node)) {
-          return { height: Math.max(0.1, getWallEffectiveHeightForNodes(node, nodes, 0)) }
+          return { height: Math.max(0.1, getNodeIntentCurrentHeight(node, nodes)) }
         }
         return {}
       }
       if (!isCustom) return {}
-      if (isNativeWall(node)) return wallFollowsLevelPatch(node, nodes)
-      return { height: undefined }
+      return (
+        getIntentTopConfig(node)?.resetToDefault?.(node, nodes)?.patch ?? { height: undefined }
+      )
     },
     parametrics,
   )

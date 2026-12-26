@@ -531,3 +531,9 @@ test('an operator its wall has no room for over the door is refused', () => {
   at('operator').set('hidden')
   expect(live('door_boxed').operator).toBe('hidden')
 })
+
+test('a new height grows a door from the floor it stands on', () => {
+  select(DoorNode.parse({ id: 'door_upper', position: [2, 3.5, 0], height: 2 }))
+  at('height').set(2.2)
+  expect(live('door_upper')).toMatchObject({ height: 2.2, position: [2, 3.6, 0] })
+})

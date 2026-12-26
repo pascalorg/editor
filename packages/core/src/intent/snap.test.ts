@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { SceneDocument } from '../document/scene-document'
+import { indexedNodeRecord } from '../runtime/node-queries'
 import { BuildingNode } from '../schema/nodes/building'
 import { ColumnNode } from '../schema/nodes/column'
 import { ElementNode } from '../schema/nodes/element'
@@ -299,4 +300,18 @@ describe('intent snap and follower preview', () => {
       f.doc.dispose()
     }
   })
+})
+
+test('snapping uses the datum indexes even when enumerating the scene is unavailable', () => {
+  const { doc, col } = buildFixture()
+  const view = doc.view().nodes
+  const nodes = indexedNodeRecord(
+    (id) => view[id],
+    (kind) => Object.values(view).filter((n) => n.type === kind),
+    () => {
+      throw Error('enumerated scene')
+    },
+  )
+  expect(resolveTopBindingSnap({ nodes, node: col, proposedHeight: 3 })?.height).toBe(3)
+  expect(collectAxisDatums(nodes, col.id)).toHaveLength(3)
 })

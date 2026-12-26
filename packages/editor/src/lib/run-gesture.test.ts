@@ -76,7 +76,7 @@ test('one transaction can create, reparent, delete and update; a throw rolls it 
       tx.deleteNode(other.id)
     },
   }
-  let commits = 0
+  let [commits, ends] = [0, 0]
   const stop = useScene.document.subscribe(() => commits++)
   const failed = runGesture(
     {
@@ -86,9 +86,10 @@ test('one transaction can create, reparent, delete and update; a throw rolls it 
         throw new Error('abort')
       },
     },
-    { kind: 'composite' },
+    { kind: 'composite', onEnd: () => ends++ },
   )
   expect(() => failed.commit()).toThrow('abort')
+  expect(ends).toBe(1)
   expect(useScene.document.snapshot()).toEqual(before)
   expect(commits).toBe(0)
   expect(hasLiveGestures()).toBe(false)

@@ -9,7 +9,7 @@ import {
   type GridEvent,
   LevelNode,
   nodeRegistry,
-  openingHostCoordinates,
+  type PlacedDefinition,
   RoofNode,
   RoofSegmentNode,
   SiteNode,
@@ -21,7 +21,7 @@ import {
 } from '@pascal-app/core'
 import {
   PlacementFamilyTool,
-  placeHostedOpening,
+  placeNode,
   useEditor,
   useInteractionScope,
   usePlacementPreview,
@@ -330,14 +330,14 @@ for (const view of ['2d', '3d'] as const)
             parentId: host.id,
           }) as AnyNode
           const sign = side === 'front' ? 1 : -1
-          const point = openingHostCoordinates(host, 'centerline', [
+          const point: [number, number, number] = [
             1.13 + 0.8 * 2.26 - sign * 0.6 * 0.1,
             0,
             0.17 + 0.6 * 2.26 + sign * 0.8 * 0.1,
-          ])
-          const proposal = placeHostedOpening(
+          ]
+          const proposal = placeNode(
             node,
-            definition.placement!,
+            definition.placement! as PlacedDefinition,
             {
               host,
               feature: 'centerline',
@@ -348,7 +348,12 @@ for (const view of ['2d', '3d'] as const)
               moving,
               gridStep: 0.5,
             },
-            { [host.id]: host },
+            {
+              [site.id]: site,
+              [building.id]: building,
+              [level.id]: level,
+              [host.id]: host,
+            },
           )
           expect(proposal.valid).toBe(true)
           expect(proposal.node).toMatchObject({ parentId: host.id, center: 2.5 })
@@ -368,9 +373,9 @@ for (const view of ['2d', '3d'] as const)
           1.26,
           feature === 'slope:front' ? 1.26 : -1.26,
         ).position
-        const proposal = placeHostedOpening(
+        const proposal = placeNode(
           node,
-          definition.placement!,
+          definition.placement! as PlacedDefinition,
           {
             host,
             feature,

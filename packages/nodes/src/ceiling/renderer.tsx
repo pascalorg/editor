@@ -8,6 +8,7 @@ import {
   ceilingPaintRegions,
   resolveCeilingHeight,
   resolveMaterial,
+  roomCeilingSuppressed,
   useLiveTransforms,
   useRegistry,
   useScene,
@@ -66,6 +67,7 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
   // Resolved height: explicit when stored, else the live level-top bound
   // (primitive selector, so follows-mode ceilings track level-height edits
   // and covering-slab changes without a node write).
+  const suppressed = useSceneNodeSelector((nodes) => roomCeilingSuppressed(node, nodes))
   const resolvedHeight = useSceneNodeSelector((nodes) => resolveCeilingHeight(node, nodes))
   const ceilingY = resolvedHeight - CEILING_DRAW_OFFSET + (liveTransform?.position[1] ?? 0)
   const position: [number, number, number] = [
@@ -195,7 +197,7 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
       position={position}
       receiveShadow
       ref={ref}
-      visible={node.visible !== false}
+      visible={node.visible !== false && !suppressed}
       {...handlers}
     >
       {showTop && (

@@ -4,6 +4,8 @@ import {
   getEffectiveNode,
   getRoofSegmentVisibleTopBounds,
   getSegmentSlopeFrame,
+  isNativeRoof,
+  isNativeRoofSegment,
   nodeRegistry,
   normalizeRoofSegmentTrim,
   ROOF_SHAPE_DEFAULTS,
@@ -24,12 +26,12 @@ import {
   useViewer,
 } from '@pascal-app/viewer'
 import { createPortal, useFrame } from '@react-three/fiber'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
 import { EDITOR_LAYER } from '../../../lib/constants'
-import { getHoveredRoofSegmentOutlineProxyName } from '../../../lib/roof-hover-outline-proxy'
+import { hoverOutlineProxies } from '../../../lib/roof-hover-outline-proxy'
 import { useHandleGroup } from '../../../store/use-handle-group'
 import { useMovingNode } from '../../../store/use-interaction-scope'
 
@@ -514,7 +516,7 @@ function HoveredRoofSegmentOutlineProxy() {
   const segment = useScene((s) => {
     if (!hoveredId) return null
     const node = s.nodes[hoveredId as AnyNodeId]
-    return node?.type === 'roof-segment' ? (node as RoofSegmentNode) : null
+    return isNativeRoofSegment(node) ? (node as RoofSegmentNode) : null
   })
   const nodes = useScene((s) => s.nodes)
   const ref = useRef<THREE.Mesh>(null)
@@ -525,7 +527,7 @@ function HoveredRoofSegmentOutlineProxy() {
   }, [nodes, segment])
   const source = segment ? (sceneRegistry.nodes.get(segment.id) ?? null) : null
   const roofRoot =
-    segment?.parentId && nodes[segment.parentId as AnyNodeId]?.type === 'roof'
+    segment?.parentId && isNativeRoof(nodes[segment.parentId as AnyNodeId])
       ? (sceneRegistry.nodes.get(segment.parentId) ?? null)
       : null
 
@@ -544,6 +546,20 @@ function HoveredRoofSegmentOutlineProxy() {
     mesh.matrixAutoUpdate = false
   })
 
+  const segmentId = segment?.id
+  const showProxy = useCallback(
+    (mesh: THREE.Mesh | null) => {
+      ref.current = mesh
+      if (!(mesh && segmentId)) return
+      hoverOutlineProxies.set(segmentId, mesh)
+      return () => {
+        ref.current = null
+        hoverOutlineProxies.delete(segmentId)
+      }
+    },
+    [segmentId],
+  )
+
   if (!(source && geometry && roofRoot && segment)) return null
 
   return createPortal(
@@ -553,9 +569,8 @@ function HoveredRoofSegmentOutlineProxy() {
       layers={EDITOR_LAYER}
       material={hoverOutlineProxyMaterial}
       matrixAutoUpdate={false}
-      name={getHoveredRoofSegmentOutlineProxyName(segment.id)}
       raycast={() => null}
-      ref={ref}
+      ref={showProxy}
     />,
     roofRoot,
   )
@@ -599,7 +614,7 @@ function RoofTrimSection() {
   )
   const segment = useScene((s) => {
     const node = segmentId ? s.nodes[segmentId] : undefined
-    return node?.type === 'roof-segment' ? node : null
+    return isNativeRoofSegment(node) ? node : null
   })
   const live = useLiveNodeOverrides((s) => (segment ? s.overrides.get(segment.id) : undefined))
   const liveSegment = useMemo(() => {
@@ -831,7 +846,7 @@ export const RoofEditSystem = () => {
     for (const id of selectedIds) {
       const node = nodes[id as AnyNodeId]
       if (!node) continue
-      if (node.type === 'roof-segment' && node.parentId) {
+      if (isNativeRoofSegment(node) && node.parentId) {
         activeRoofIds.add(node.parentId)
         continue
       }
@@ -841,12 +856,12 @@ export const RoofEditSystem = () => {
       // without enumerating all accessory kinds.
       if (!node.parentId) continue
       const parent = nodes[node.parentId as AnyNodeId]
-      if (parent?.type === 'roof-segment' && parent.parentId) {
+      if (isNativeRoofSegment(parent) && parent.parentId) {
         revealRoofIds.add(parent.parentId)
       }
     }
 
-    if (movingNode?.type === 'roof-segment' && movingNode.parentId) {
+    if (isNativeRoofSegment(movingNode) && movingNode.parentId) {
       movingRoofIds.add(movingNode.parentId)
     }
 
@@ -883,8 +898,7 @@ export const RoofEditSystem = () => {
           // from the current segment values (its faces of other kinds are no part of it).
           const { markDirty } = useScene.getState()
           for (const childId of roofNode.children) {
-            if (nodes[childId as AnyNodeId]?.type === 'roof-segment')
-              markDirty(childId as AnyNodeId)
+            if (isNativeRoofSegment(nodes[childId as AnyNodeId])) markDirty(childId as AnyNodeId)
           }
         }
         // Entering reveal mode (and NOT also full-edit, which already

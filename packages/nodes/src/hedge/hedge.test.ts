@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
-  type AnyNodeId,
   BuildingNode,
   clearSceneHistory,
-  createSceneApi,
   createTerrainField,
   encodeTerrainField,
   type GeometryContext,
@@ -25,7 +23,6 @@ import { buildHedgeFloorplan } from './floorplan'
 import { buildHedgeGeometry } from './geometry'
 import { hedgeMaterial } from './material'
 import { hedgeParametrics } from './parametrics'
-import { placeHedge } from './placement'
 
 const hedgesOnChangedGround = (nodes: Record<string, AnyNode>, previous: Map<string, unknown[]>) =>
   siteKindsOnChangedGround(nodes, previous, 'hedge', SITE_GROUND_DEPENDENCY_TYPES)
@@ -323,52 +320,9 @@ describe('a hedge in the scene', () => {
   const hedges = () =>
     Object.values(useScene.getState().nodes).filter((n): n is HedgeNode => n.type === 'hedge')
 
-  test('drawing one plants it through the agents’ operation and selects it', () => {
-    const selected: string[] = []
-    const id = placeHedge(
-      createSceneApi(useScene),
-      [
-        [0, 0],
-        [4, 0],
-        [4, 3],
-      ],
-      (hedgeId) => selected.push(hedgeId),
-    )
-
-    expect(hedges()).toHaveLength(1)
-    expect(selected).toEqual([id as AnyNodeId])
-    expect(hedges()[0]).toMatchObject({
-      parentId: site.id,
-      path: [
-        [0, 0],
-        [4, 0],
-        [4, 3],
-      ],
-      gen: 1,
-    })
-  })
-
-  test('a line that cannot be a hedge places nothing and throws nothing', () => {
-    const none = () => {
-      throw new Error('nothing to select')
-    }
-    expect(
-      placeHedge(
-        createSceneApi(useScene),
-        [
-          [0, 0],
-          [0.01, 0],
-        ],
-        none,
-      ),
-    ).toBeNull()
-    useScene.setState({ nodes: {}, rootNodeIds: [] } as never)
-    expect(placeHedge(createSceneApi(useScene), line, none)).toBeNull()
-    expect(hedges()).toHaveLength(0)
-  })
-
   test('Randomise gives it another seed in one write', () => {
-    const id = placeHedge(createSceneApi(useScene), line, () => {}) as AnyNodeId
+    const { id } = hedge()
+    useScene.getState().createNode(hedge(), site.id)
     const seeds = new Set<number>()
     for (let i = 0; i < 8; i++) {
       hedgeParametrics.actions?.[0]?.onClick(useScene.getState().nodes[id] as HedgeNode)

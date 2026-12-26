@@ -10,6 +10,7 @@ import {
   worldPoses,
 } from '@pascal-app/core'
 import { frame, transformPoint } from '@pascal-app/core/procedural-items'
+import { patchWith } from '../../../lib/node-with'
 
 export function linearResizeFactor<N>(descriptor: ExtentHandle<N>): number {
   return descriptor.anchor === 'center' ? 2 : descriptor.anchor === 'max' ? -1 : 1
@@ -66,17 +67,17 @@ export function createLinearResizeDragBinding({
             (id) => nodes[id as AnyNodeId],
           )
           const surfaceBinding = { ...binding, u: at.u, v: at.v }
-          return {
-            ...patch,
-            surfaceBinding,
-            ...resolveNodeSurfacePose(
+          return patchWith(
+            patch,
+            { surfaceBinding },
+            resolveNodeSurfacePose(
               initialNode,
               surfaceBinding,
               initialNode.parentId,
               nodes,
               initialNode.surfaceRotation,
             ),
-          } as Partial<AnyNode>
+          )
         }
       }
       return patch

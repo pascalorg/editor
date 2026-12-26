@@ -204,7 +204,7 @@ describe('a room floor owner (legacy floors)', () => {
     expect(roomFloorOwner(off, shedId)?.id).toBe(drawn.id)
     const room = { key: { levelId: LEVEL }, zoneId: shedId, boundaryWallIds: [] }
     expect(
-      resolveRoomAssemblyHeights(room as unknown as RoomSelectionRecord, off).floorY,
+      resolveRoomAssemblyHeights(room as unknown as RoomSelectionRecord, off)?.baseY,
     ).toBeCloseTo(drawn.elevation)
     useScene.setState({ nodes: off as never })
     expect(addRoomConstruction(shedId, 'floor').status).toBe('applied')

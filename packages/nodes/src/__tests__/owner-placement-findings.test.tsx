@@ -9,6 +9,7 @@ import {
   ItemNode,
   LevelNode,
   nodeRegistry,
+  type PlacedDefinition,
   RockNode,
   SiteNode,
   SlabNode,
@@ -53,10 +54,8 @@ import { PlacementReason3DLayer } from '../../../editor/src/components/editor/pl
 import { FloorplanPlacementPreviewLayer } from '../../../editor/src/components/editor-2d/renderers/floorplan-placement-preview-layer'
 import { SurfacePlacementFamilyTool } from '../../../editor/src/components/tools/families/placement-family-tool'
 import { useGridEvents } from '../../../editor/src/hooks/use-grid-events'
-import {
-  createPlacementFamilyGesture,
-  placeOnSurface,
-} from '../../../editor/src/lib/placement-family'
+import { createPlacementFamilyGesture } from '../../../editor/src/lib/placement-family'
+import { placeNode } from '../../../editor/src/lib/placement-land'
 import { renderCurrentMarkup } from '../../../editor/src/test-utils/render-current-markup'
 import { ItemGLTFLoader } from '../item/model-loader'
 import {
@@ -67,6 +66,7 @@ import {
   SceneSystems,
   settle,
 } from './harness'
+import { click as clickOn, pressDown } from './press-click'
 
 const site = SiteNode.parse({})
 const building = BuildingNode.parse({ parentId: site.id })
@@ -176,8 +176,6 @@ function pointer(
   target: [number, number, number],
   // The canvas listener can see a pointer event before the mesh handlers, or alone.
   order: 'mesh-first' | 'canvas-first' | 'canvas-only' = 'mesh-first',
-  // What the browser draws between a release and its click.
-  released?: () => Promise<unknown>,
 ) {
   const object = sceneRegistry.nodes.get(level.id)! as Object3D & { __r3f: { root: RootStore } }
   const store = object.__r3f.root
@@ -203,11 +201,11 @@ function pointer(
     })
     const mesh = () => manager.handlers![click ? 'onPointerUp' : 'onPointerMove'](native as never)
     await act(async () => {
+      if (click) pressDown()
       if (order === 'mesh-first') mesh()
       state.gl.domElement.dispatchEvent(native)
     })
     const at = { clientX: native.clientX, clientY: native.clientY }
-    if (click) await released?.()
     await act(async () => {
       if (click) {
         const native = Object.assign(new Event('click'), { ...at, button: 0 })
@@ -277,7 +275,7 @@ for (const kind of ['window', 'door'] as const)
           await act(async () => emitter.emit('grid:move', event([2.05, 0, 4.5])))
           await settle(renderer)
           const ghost = worldTransform(previewMesh(renderer))
-          await act(async () => emitter.emit('grid:click', event([2.05, 0, 4.5])))
+          await act(async () => clickOn('grid:click', event([2.05, 0, 4.5])))
           await settle(renderer)
           const placed = useScene.document.byKind(kind)[0]!
           expect(placed.parentId).toBe(wall.id)
@@ -311,7 +309,7 @@ function placeShelf() {
   const at = evaluateSurface(storedWall, 'a', 3, 1.4, (id) => nodes[id]).position
   const gesture = createPlacementFamilyGesture({
     node,
-    definition: nodeRegistry.get('item')!.placement!,
+    definition: nodeRegistry.get('item')!.placement! as PlacedDefinition,
   })
   const running = gesture.start()
   running.preview({
@@ -549,13 +547,12 @@ function shownReason(): string {
 }
 
 const cases = [
-  { kind: 'item', reason: 'Point at a wall to place this.', views: ['3d'] },
-  { kind: 'item', reason: 'Switch to 3D to hang this on a wall.', views: ['2d'] },
-  { kind: 'window', reason: 'Point at a wall to place this.', views: ['3d', '2d'] },
-  { kind: 'door', reason: 'Point at a wall to place this.', views: ['3d', '2d'] },
+  { kind: 'item', reason: 'Point at a wall to place this.' },
+  { kind: 'window', reason: 'Point at a wall to place this.' },
+  { kind: 'door', reason: 'Point at a wall to place this.' },
 ] as const
-for (const { kind, reason, views } of cases)
-  for (const view of views)
+for (const { kind, reason } of cases)
+  for (const view of ['3d', '2d'])
     test(`a ${kind === 'item' ? 'wall-only item' : kind} away from any wall (${view}) is a red ghost at the cursor with its reason`, async () => {
       seed([], kind)
       if (kind === 'item') useEditor.setState({ selectedItem: pictureAsset as never })
@@ -612,7 +609,7 @@ for (const { kind, reason, views } of cases)
         }
       }
       if (view === '3d') await pointer([-2, 6, 9], [-2, 0, 4])(new Vector3(...cursor), true)
-      else await inPlan(() => act(async () => emitter.emit('grid:click', planEvent(cursor))))
+      else await inPlan(() => act(async () => clickOn('grid:click', planEvent(cursor))))
       await settle(renderer)
       expect(useScene.document.byKind(kind)).toHaveLength(0)
       await renderer.unmount()
@@ -696,14 +693,15 @@ for (const refusal of ['unsupported face', '2d other surface', 'parent chain'] a
       refusal === '2d other surface'
         ? { ...rock, surfaceBinding: { target: wall.id, feature: 'a', u: 1, v: 1 } }
         : rock
-    const proposal = placeOnSurface(
+    const proposal = placeNode(
       draft,
-      nodeRegistry.get('rock')!.placement!,
+      nodeRegistry.get('rock')!.placement! as PlacedDefinition,
       {
         point: [13, 0, 7],
         parentId: refusal === 'parent chain' ? null : level.id,
         unsupported: refusal === 'unsupported face',
         view: refusal === '2d other surface' ? '2d' : '3d',
+        moving: true,
         gridStep: 0,
       },
       nodes,
@@ -842,7 +840,7 @@ test('the plan ghost of a column keeps drawing in the frame its node reaches the
   const ghost = usePlacementPreview.getState().node!
   const draw = () => renderCurrentMarkup(<FloorplanNodePreview node={ghost} />)
   expect(draw()).toContain('<polygon')
-  await inPlan(() => act(async () => emitter.emit('grid:click', planEvent([-2, 0, 4]))))
+  await inPlan(() => act(async () => clickOn('grid:click', planEvent([-2, 0, 4]))))
   expect(useScene.document.byKind('column').map(({ id }) => id)).toEqual([ghost.id as never])
   expect(draw()).toContain('<polygon')
   await renderer.unmount()
@@ -873,8 +871,6 @@ for (const kind of ['door', 'window'] as const)
         name === 'the floor' ? [6, 5, 4] : [6, 1.6, 4],
         [2, 1.2, 4],
         'mesh-first',
-        // The release alone changes nothing: the wall still has the hole the click goes through.
-        async () => expect(shown()).toMatchObject({ valid: true, node: { parentId: wall.id } }),
       )
       const at = new Vector3(2.1, 1.2, 3.5)
       const shown = () => usePlacementPreview.getState()
@@ -1012,17 +1008,20 @@ const hung = {
   }),
 }
 for (const [name, draft] of Object.entries(hung)) {
-  test(`${name} preset is hung in 3D: the plan, which gives no height, says so`, async () => {
+  test(`${name} preset put on a wall in plan hangs with its middle at eye level`, async () => {
     const renderer = await takeUp(draft as AnyNode)
     await inThePlan('grid:move')
     await settle(renderer)
-    expect(usePlacementPreview.getState()).toMatchObject({
-      valid: false,
-      reason: 'Switch to 3D to hang this on a wall.',
-    })
+    expect(usePlacementPreview.getState()).toMatchObject({ valid: true, reason: null })
     await inThePlan('grid:click')
     await settle(renderer)
-    expect(useScene.getState().nodes[wall.id as AnyNodeId]).toMatchObject({ children: [] })
+    const [placed] = useScene.document.byKind(draft.type)
+    const height = nodeRegistry.forNode(draft as AnyNode)!.capabilities.floorPlaced!.footprint!(
+      draft as AnyNode,
+      { nodes: {} },
+    ).dimensions[1]
+    expect(placed).toMatchObject({ parentId: wall.id })
+    expect((placed as typeof draft).position[1]).toBeCloseTo(1.5 - height / 2, 2)
     await renderer.unmount()
   })
 
@@ -1076,6 +1075,14 @@ for (const kind of ['door', 'window'] as const)
         expect(useScene.getState().nodes[draft.id as AnyNodeId]).toBeUndefined()
       }
       there()
+      // The plan gives no height: a window gets a sill, as one from the plain tool does.
+      if (view === '2d') {
+        const { position, height } = placed[0] as typeof draft & {
+          position: number[]
+          height: number
+        }
+        expect(position[1]! - height / 2).toBeCloseTo(kind === 'window' ? 0.5 : 0, 6)
+      }
       await act(async () => useScene.temporal.getState().undo())
       expect(useScene.document.byKind(kind)).toHaveLength(0)
       expect(children(wall.id)).toEqual([])
@@ -1084,20 +1091,3 @@ for (const kind of ['door', 'window'] as const)
       there()
       await renderer.unmount()
     })
-
-test('one pointer move asks a kind once where it goes', async () => {
-  seed([], 'item')
-  useEditor.setState({ selectedItem: plantAsset as never })
-  const renderer = await mount(<Scene />)
-  await settle(renderer)
-  const placement = nodeRegistry.get('item')!.placement!
-  const asked = jest.spyOn(placement, 'surface' as never)
-  for (const z of [4, 4.4, 4.8]) {
-    asked.mockClear()
-    await inThePlan('grid:move', [-2, 0, z])
-    await settle(renderer)
-    expect(asked.mock.calls.length).toBeLessThanOrEqual(1)
-  }
-  asked.mockRestore()
-  await renderer.unmount()
-})

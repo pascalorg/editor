@@ -22,6 +22,7 @@ import {
   wallEdit,
   withPortTopologyLinks,
 } from '@pascal-app/core'
+import { patchWith } from '../../lib/node-with'
 import { wordedWallEdit } from '../../lib/wall-edit'
 import {
   collectParticipants,
@@ -71,10 +72,10 @@ function carriedPort(node: AnyNode, carry: (point: Vec2) => Vec2, turn: number):
   }
   if ('path' in node) return { path: (node.path as Vec3[]).map(at) } as Partial<AnyNode>
   const { position, rotation } = node as AnyNode & { position: Vec3; rotation: Vec3 }
-  return {
-    position: at(position),
-    ...(Array.isArray(rotation) && { rotation: [rotation[0], rotation[1] - turn, rotation[2]] }),
-  } as Partial<AnyNode>
+  return patchWith(
+    { position: at(position) },
+    Array.isArray(rotation) && { rotation: [rotation[0], rotation[1] - turn, rotation[2]] },
+  )
 }
 
 type Read = {
@@ -194,8 +195,7 @@ export function groupPlanner({
       wallEdit(level, { ...planned, update: [...rest, ...planned.update] }, { stuck }),
     )
     const writes = new Map(rest.map(({ id, data }) => [id, data]))
-    for (const [id, data] of edit.writes)
-      writes.set(id, { ...writes.get(id), ...data } as Partial<AnyNode>)
+    for (const [id, data] of edit.writes) writes.set(id, patchWith(writes.get(id), data))
     return { ...edit, writes: [...writes] }
   }
 }

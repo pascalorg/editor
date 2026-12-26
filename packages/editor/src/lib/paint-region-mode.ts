@@ -136,6 +136,20 @@ export function paintRegionModeActive(editorMode: string): boolean {
   return editorMode === 'material-paint' && (mode === 'rectangle' || mode === 'polygon')
 }
 
+export const PAINT_ON_PLAN_MESSAGE = 'Nothing to paint on the plan: use the 3D view'
+
+/** A press on the plan names no surface to paint, erase or pick from: the HUD says where it can. */
+export function sayPaintNeeds3D(editorMode: string): void {
+  if (editorMode === 'material-paint' && !paintRegionModeActive(editorMode))
+    usePaintRegionMode.getState().setNotice(PAINT_ON_PLAN_MESSAGE)
+}
+
+/** The notice goes with the pointer: the next press may be in the 3D view. */
+export function clearPaintNeeds3D(): void {
+  const { notice, setNotice } = usePaintRegionMode.getState()
+  if (notice === PAINT_ON_PLAN_MESSAGE) setNotice(null)
+}
+
 /** Which surfaces a sub-mode draws on. */
 export function paintRegionTargets(mode: PaintMode): { wall: boolean; floor: boolean } {
   return { wall: mode === 'rectangle', floor: mode === 'rectangle' || mode === 'polygon' }

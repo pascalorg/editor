@@ -2,8 +2,6 @@ import type { FURNISHED_ROOM_TYPES } from '../agent-tools/furnish-room'
 import { refuse } from '../agent-tools/refusal'
 import { OTHER_SOURCES } from '../agent-tools/sources'
 import { type AssetInput, ItemNode } from '../schema'
-import { catalogItemFields } from './catalog-asset'
-import { edgeProjection } from './create-room'
 import {
   collectDoorKeepouts,
   itemBlocksDoorKeepout,
@@ -11,8 +9,8 @@ import {
   keepoutCoversPlanned,
   keepoutForPolygonEdge,
   type PlanAabb,
-} from './door-clearance'
-import { furnitureKind } from './furniture-kind'
+} from '../services/door-clearance'
+import { furnitureKind } from '../services/furniture-kind'
 import {
   collectOccupiedFootprints,
   findValidPlacement,
@@ -20,9 +18,11 @@ import {
   MID_ROOM_DISTANCE_M,
   PLACEMENT_INSETS_M,
   wallFacesOn,
-} from './layout-clearance'
+} from '../services/layout-clearance'
+import { polygonArea, polygonBounds, type Vec2 } from '../services/plan-geometry'
+import { catalogItemFields } from './catalog-asset'
+import { edgeProjection } from './create-room'
 import { type LevelTargetInput, targetLevel } from './level-target'
-import { polygonArea, polygonBounds, type Vec2 } from './plan-geometry'
 import { levelIdOf, levelRole, queryWalls } from './scene-queries'
 import type { AgentContext, AgentOperation, SceneNodes } from './types'
 

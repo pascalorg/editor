@@ -1,5 +1,6 @@
 import { resolvedFootprintPlane } from '../../lib/floor-foundation-datum'
 import { area, difference } from '../../lib/polygon-boolean'
+import { mezzanineCeiling } from '../../lib/room-volume'
 import type { ZoneNode } from '../../schema'
 import { getStoredLevelHeight } from '../../services/storey'
 import { roomFace, type StructureNodes } from './shared'
@@ -20,14 +21,18 @@ export function containedMezzanines(nodes: StructureNodes, host: ZoneNode): Zone
   )
 }
 
-export function mezzanineElevationConflict(nodes: StructureNodes, zone: ZoneNode) {
+/** How high a mezzanine may be: at least 0.3 m under what is over the room it is in. */
+export function mezzanineMaxElevation(nodes: StructureNodes, zone: ZoneNode): number {
   const level = zone.parentId ? nodes[zone.parentId] : undefined
+  if (level?.type !== 'level') return 0
+  const plane = resolvedFootprintPlane(nodes, zone, getStoredLevelHeight(level))
+  return Math.round((mezzanineCeiling(nodes, zone, plane) - 0.3) * 1e6) / 1e6
+}
+
+export function mezzanineElevationConflict(nodes: StructureNodes, zone: ZoneNode) {
   const thickness = zone.floor?.thickness ?? 0.2
   const elevation = zone.floor?.elevation
-  const maximum =
-    level?.type === 'level'
-      ? resolvedFootprintPlane(nodes, zone, getStoredLevelHeight(level)) - 0.3
-      : 0
+  const maximum = mezzanineMaxElevation(nodes, zone)
   return elevation === undefined ||
     !Number.isFinite(elevation) ||
     elevation <= thickness ||

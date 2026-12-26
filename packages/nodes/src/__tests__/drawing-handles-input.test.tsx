@@ -57,6 +57,7 @@ import { roofSegmentDefinition } from '../roof-segment/definition'
 import { slabDefinition } from '../slab/definition'
 import { wallDefinition } from '../wall/definition'
 import { windowDefinition } from '../window/definition'
+import { click as clickOn } from './press-click'
 
 const dom = new Window()
 const level = LevelNode.parse({ id: 'level_draw_handles', parentId: 'building_draw_handles' })
@@ -574,7 +575,7 @@ test('a roof just drawn is selected with its handles up in both views, its tool 
   const space = await mountSpace(level.id, 'roof_drawn', <DrawingFamilyTool />)
   const click = (x: number, z: number) =>
     act(async () =>
-      emitter.emit('grid:click', {
+      clickOn('grid:click', {
         position: [x, 0, z],
         localPosition: [x, 0, z],
         nativeEvent: { altKey: true } as never,
@@ -999,7 +1000,7 @@ test('mounted area plan preview closes its outline', async () => {
       [4, 4],
     ])
       await act(async () =>
-        emitter.emit('grid:click', {
+        clickOn('grid:click', {
           position: [x!, 0, z!],
           localPosition: [x!, 0, z!],
           nativeEvent: { altKey: false } as never,

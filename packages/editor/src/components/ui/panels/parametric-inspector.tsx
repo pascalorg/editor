@@ -3,6 +3,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  collectVerticalDatums,
   createSceneApi,
   getIntentTopConfig,
   getNodeIntentHeightFieldKey,
@@ -34,6 +35,7 @@ import { Icon } from '@iconify/react'
 import { ArrowUp, Copy, Move, Trash2 } from 'lucide-react'
 import { type ComponentType, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { nodeWith, patchWith } from '../../../lib/node-with'
 import { duplicateNodeAndPickUp } from '../../editor/duplicate-node'
 import { resolveMoveActionNode } from '../../../lib/direct-manipulation'
 import { deleteByHand, editByHand } from '../../../lib/edit-consent'
@@ -622,6 +624,20 @@ interface FieldRendererProps {
   onUpdate: (patch: Partial<AnyNode>) => void
 }
 
+/** Whether a node's height row says what its top is attached to, or offers to attach it. */
+function showsIntentTop(node: AnyNode | undefined, nodes: Record<AnyNodeId, AnyNode>): boolean {
+  const config = node && getIntentTopConfig(node)
+  if (!node || config?.showInspectorRow?.(node) === false) return false
+  return Boolean(
+    getNodeTopBinding(node) ||
+      config?.resetToDefault?.(node, nodes) ||
+      (isNativeWall(node) &&
+        collectVerticalDatums(nodes, node.id, { forField: 'top' }).some(
+          ({ feature }) => feature === 'underside',
+        )),
+  )
+}
+
 function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
   const i18n = usePascalI18n()
   const key = String(field.key)
@@ -686,9 +702,7 @@ function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
   })
   const showIntentTopRow = useScene((s) => {
     if (!isIntentTopField) return false
-    const node = s.nodes[nodeId]
-    if (!node) return false
-    return Boolean(getNodeTopBinding(node) || getIntentTopConfig(node)?.resetToDefault?.(node, s.nodes))
+    return showsIntentTop(s.nodes[nodeId], s.nodes)
   })
   if (!visible) return null
 
@@ -792,9 +806,14 @@ function TargetFieldRenderer({
 }) {
   const i18n = usePascalI18n()
   const key = String(field.key)
+  // What is only read follows the node while it is held.
+  const readOnly = field.kind === 'text' && field.readOnly
+  const held = useLiveNodeOverrides((s) => (readOnly ? s.overrides.get(nodeId) : undefined))
   const value = useScene((s) => {
     const node = s.nodes[nodeId]
-    return node ? target.value(node, key, context) : undefined
+    return node
+      ? target.value(held ? nodeWith(node, held) : node, key, context)
+      : undefined
   })
   const mixed = useScene((s) => {
     const node = target.mixed ? s.nodes[nodeId] : undefined
@@ -835,7 +854,7 @@ function TargetFieldRenderer({
       if (!previewMultiNodeFields(next, plan)) return
       // What the last step showed and this one does not goes back to what is stored.
       const kept = new Map<AnyNodeId, Partial<AnyNode>>()
-      for (const [id, shown] of next) kept.set(id, { ...kept.get(id), ...shown } as Partial<AnyNode>)
+      for (const [id, shown] of next) kept.set(id, patchWith(kept.get(id), shown))
       for (const [id, shown] of previewed.current) {
         const left = Object.keys(shown).filter((field) => !(field in (kept.get(id) ?? {})))
         if (left.length === 0) continue
@@ -875,9 +894,7 @@ function TargetFieldRenderer({
   })
   const showIntentTopRow = useScene((s) => {
     if (!isIntentTopField) return false
-    const node = s.nodes[nodeId]
-    if (!node) return false
-    return Boolean(getNodeTopBinding(node) || getIntentTopConfig(node)?.resetToDefault?.(node, s.nodes))
+    return showsIntentTop(s.nodes[nodeId], s.nodes)
   })
   const resolvedBounds = useScene(
     useShallow((s) => {

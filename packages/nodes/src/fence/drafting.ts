@@ -1,30 +1,19 @@
 import {
-  type AnyNode,
   type AnyNodeId,
   type FenceConstructionOptions as FenceCommitOptions,
   FenceNode,
-  floorConstructionLift,
-  getFenceCenterlineLength,
   getFenceSplineLength,
-  nodeRegistry,
   resolveFenceConstructionSupport,
   type SceneApi,
-  sampleFenceCenterline,
-  snapPointAlongAngleRay,
-  TUNING,
-  useScene,
-  type WallNode,
 } from '@pascal-app/core'
 import {
-  findWallSnapTarget,
-  getSegmentGridStep,
+  drawingSurface,
+  drawingSurfaceId,
   isSegmentLongEnough,
-  snapPointToGrid,
   triggerSFX,
   useEditor,
   type WallPlanPoint,
 } from '@pascal-app/editor'
-import { getLevelPresentationY, useViewer } from '@pascal-app/viewer'
 
 export type FencePlanPoint = WallPlanPoint
 
@@ -83,7 +72,7 @@ export function getFenceInheritedDefaults(
       node.type === 'fence' &&
       node.parentId === levelId &&
       node.visible !== false &&
-      [node.start, node.end].some((point) => distanceSquared(start, point) < 0.001 ** 2),
+      [node.start, node.end].some(([x, z]) => Math.hypot(start[0] - x, start[1] - z) < 0.001),
   )
   if (!source) return null
   const defaults: Record<string, unknown> = {}
@@ -93,203 +82,8 @@ export function getFenceInheritedDefaults(
   return defaults as Partial<FenceNode>
 }
 
-export function getFenceDrawingSurface(
-  nodes: Record<string, AnyNode> = useScene.getState().nodes,
-  id = useEditor.getState().toolDefaults.fence?.supportSurfaceNodeId,
-  levelId = useViewer.getState().selection.levelId,
-  levelMode = useViewer.getState().levelMode,
-) {
-  if (typeof id !== 'string') return null
-  const node = nodes[id as AnyNodeId]
-  if (!node?.parentId || node.parentId !== levelId || node.visible === false) return null
-  const top = nodeRegistry.forNode(node)?.capabilities?.surfaces?.top
-  if (!top?.boundary) return null
-  const position = (node as unknown as { position: number[] }).position
-  const height = typeof top.height === 'function' ? top.height(node, { nodes }) : top.height
-  return {
-    id,
-    boundary: top.boundary(node, 0.08),
-    levelElevation: getLevelPresentationY(node.parentId, nodes, levelMode),
-    elevation: (position?.[1] ?? 0) + height + floorConstructionLift(nodes, node),
-  }
-}
-
-function findSurfaceSnapTarget(point: FencePlanPoint): FencePlanPoint | null {
-  const surface = getFenceDrawingSurface()
-  if (!surface) return null
-  let corner: FencePlanPoint | null = null
-  let edge: FencePlanPoint | null = null
-  let cornerDistance = TUNING.fence.corner ** 2
-  let edgeDistance = TUNING.fence.side ** 2
-  for (let index = 0; index < surface.boundary.length; index++) {
-    const a = surface.boundary[index]!
-    const b = surface.boundary[(index + 1) % surface.boundary.length]!
-    const candidate: FencePlanPoint = [a[0], a[1]]
-    const distance = distanceSquared(point, candidate)
-    if (distance <= cornerDistance) {
-      corner = candidate
-      cornerDistance = distance
-    }
-    const projection = projectPointOntoSegment(point, { start: candidate, end: [b[0], b[1]] })
-    if (projection) {
-      const distance = distanceSquared(point, projection)
-      if (distance <= edgeDistance) {
-        edge = projection
-        edgeDistance = distance
-      }
-    }
-  }
-  return corner ?? edge
-}
-
-type SegmentNode = {
-  start: FencePlanPoint
-  end: FencePlanPoint
-}
-
-function distanceSquared(a: FencePlanPoint, b: FencePlanPoint): number {
-  const dx = a[0] - b[0]
-  const dz = a[1] - b[1]
-  return dx * dx + dz * dz
-}
-
-function projectPointOntoSegment(
-  point: FencePlanPoint,
-  segment: SegmentNode,
-): FencePlanPoint | null {
-  const [x1, z1] = segment.start
-  const [x2, z2] = segment.end
-  const dx = x2 - x1
-  const dz = z2 - z1
-  const lengthSquared = dx * dx + dz * dz
-  if (lengthSquared < 1e-9) {
-    return null
-  }
-
-  const t = Math.max(0, Math.min(1, ((point[0] - x1) * dx + (point[1] - z1) * dz) / lengthSquared))
-
-  return [x1 + dx * t, z1 + dz * t]
-}
-
-function findFenceSnapTarget(
-  point: FencePlanPoint,
-  fences: FenceNode[],
-  ignoreFenceIds: string[] = [],
-): FencePlanPoint | null {
-  const cornerRadiusSquared = TUNING.fence.corner ** 2
-  const spanRadiusSquared = TUNING.fence.side ** 2
-  const ignoredFenceIds = new Set(ignoreFenceIds)
-  let bestCornerTarget: FencePlanPoint | null = null
-  let bestCornerDistanceSquared = Number.POSITIVE_INFINITY
-  let bestSpanTarget: FencePlanPoint | null = null
-  let bestSpanDistanceSquared = Number.POSITIVE_INFINITY
-
-  for (const fence of fences) {
-    if (ignoredFenceIds.has(fence.id)) {
-      continue
-    }
-
-    for (const candidate of [fence.start, fence.end]) {
-      const candidateDistanceSquared = distanceSquared(point, candidate)
-      if (
-        candidateDistanceSquared > cornerRadiusSquared ||
-        candidateDistanceSquared >= bestCornerDistanceSquared
-      ) {
-        continue
-      }
-
-      bestCornerTarget = candidate
-      bestCornerDistanceSquared = candidateDistanceSquared
-    }
-
-    const samples = sampleFenceCenterline(
-      fence,
-      Math.max(32, Math.ceil(getFenceCenterlineLength(fence) / 0.1)),
-    )
-    for (let index = 1; index < samples.length; index += 1) {
-      const a = samples[index - 1]!
-      const b = samples[index]!
-      const candidate = projectPointOntoSegment(point, {
-        start: [a.x, a.y],
-        end: [b.x, b.y],
-      })
-      if (!candidate) continue
-      const candidateDistanceSquared = distanceSquared(point, candidate)
-      if (
-        candidateDistanceSquared > spanRadiusSquared ||
-        candidateDistanceSquared >= bestSpanDistanceSquared
-      )
-        continue
-      bestSpanTarget = candidate
-      bestSpanDistanceSquared = candidateDistanceSquared
-    }
-  }
-
-  return bestCornerTarget ?? bestSpanTarget
-}
-
-export function snapFenceDraftPoint(args: {
-  point: FencePlanPoint
-  walls: WallNode[]
-  fences: FenceNode[]
-  start?: FencePlanPoint
-  angleSnap?: boolean
-  ignoreFenceIds?: string[]
-  bypassSnap?: boolean
-  magnetic?: boolean
-  /** Override the grid step. */
-  step?: number
-  /**
-   * Optional grid-snap function. When provided, replaces the default
-   * local-axis snap (the floor plan passes its building-grid snap, the
-   * same lattice). Wall / fence endpoint snap precedence is preserved.
-   */
-  gridSnap?: (point: FencePlanPoint) => FencePlanPoint
-}): FencePlanPoint {
-  const {
-    point,
-    walls,
-    fences,
-    start,
-    angleSnap = false,
-    ignoreFenceIds,
-    bypassSnap = false,
-    magnetic = true,
-    step,
-    gridSnap,
-  } = args
-  if (bypassSnap) return point
-
-  const gridStep = step ?? getSegmentGridStep()
-
-  // Magnetic endpoint snap must beat the angle lock, and the lock can pull
-  // the cursor far enough off an endpoint that probing the locked point
-  // would never engage — so under the lock, probe from the RAW cursor
-  // first (mirrors `snapWallDraftPointDetailed`'s special-point pre-pass).
-  if (start && angleSnap) {
-    const rawTarget =
-      magnetic &&
-      (findSurfaceSnapTarget(point) ??
-        findFenceSnapTarget(point, fences, ignoreFenceIds) ??
-        findWallSnapTarget(point, walls))
-    if (rawTarget) return rawTarget
-  }
-
-  // The angle path snaps the distance ALONG the 15° ray from `start`, so the
-  // `gridSnap` override only applies when the angle lock is off.
-  const basePoint: FencePlanPoint =
-    start && angleSnap
-      ? [...snapPointAlongAngleRay(start, point, TUNING.turn.step, gridStep)]
-      : gridSnap
-        ? gridSnap(point)
-        : snapPointToGrid(point, gridStep)
-  if (!magnetic) return basePoint
-
-  const surfaceSnapTarget = findSurfaceSnapTarget(basePoint)
-  if (surfaceSnapTarget) return surfaceSnapTarget
-  const fenceSnapTarget = findFenceSnapTarget(basePoint, fences, ignoreFenceIds)
-  return fenceSnapTarget ?? findWallSnapTarget(basePoint, walls) ?? basePoint
-}
+/** What fences are drawn on instead of a floor, whatever tool is in hand. */
+export const getFenceDrawingSurface = () => drawingSurface(undefined, drawingSurfaceId('fence'))
 
 function getFenceDefaultsForCurrentLevel() {
   const defaults = useEditor.getState().toolDefaults.fence ?? {}

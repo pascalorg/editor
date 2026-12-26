@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { createZone } from '../commands/structure/create-zone'
 import { structureChangeBatch } from '../commands/structure/shared'
-import { initSpaceDetectionSync } from '../lib/space-detection'
+import {
+  initSpaceDetectionSync,
+  pauseSpaceDetection,
+  resumeSpaceDetection,
+} from '../lib/space-detection'
+import { applyStructureReconciliation } from '../lib/structure-commit'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -14,12 +19,19 @@ import {
   SlabNode,
   StairNode,
   StairSegmentNode,
+  type ZoneNode,
 } from '../schema'
 import { reconcileDocument } from '../systems/document-reconcile'
 import { initializeElevatorOpeningSync } from '../systems/elevator/elevator-opening-system'
 import { authorStairOpeningPatches } from '../systems/owned-floor-openings'
 import { initializeStairOpeningSync } from '../systems/stair/stair-opening-system'
-import { type SceneCommit, subscribeSceneCommits } from './history-control'
+import { runSettlingDocument } from './document-settling'
+import {
+  pauseSceneHistory,
+  resumeSceneHistory,
+  type SceneCommit,
+  subscribeSceneCommits,
+} from './history-control'
 import useScene, { clearSceneHistory } from './use-scene'
 
 const rect = (x0: number, z0: number, x1: number, z1: number): [number, number][] => [
@@ -234,7 +246,7 @@ test('an opening that a person took away does not return with another ceiling', 
   const below = openings().find((o) => o.parentId === GROUND)!
   useScene.getState().deleteNode(below.id)
   await settle()
-  expect(openings().map((o) => o.parentId)).toEqual([UPPER])
+  expect(openings().map((o) => o.parentId)).toEqual([])
   useScene.getState().createNode(
     CeilingNode.parse({
       id: 'ceiling_lower',
@@ -245,7 +257,7 @@ test('an opening that a person took away does not return with another ceiling', 
     GROUND as AnyNodeId,
   )
   await settle()
-  expect(openings().map((o) => o.parentId)).toEqual([UPPER])
+  expect(openings().map((o) => o.parentId)).toEqual([])
 })
 
 test('a ceiling enlarged over a stair is opened, and its other opening is left alone', async () => {
@@ -326,20 +338,89 @@ test('an opening of a lift that a person took away does not return with the next
   const above = openings().find((o) => o.parentId === UPPER)!
   useScene.getState().deleteNode(above.id)
   await settle()
-  expect(openings().map((o) => o.parentId)).toEqual([GROUND])
+  expect(openings().map((o) => o.parentId)).toEqual([])
   room(UPPER, 'Study', rect(20, 0, 26, 6))
   await settle()
   useScene.getState().updateNode(surface(UPPER, 'slab').id, { thickness: 0.3 } as never)
   await settle()
-  expect(openings().map((o) => o.parentId)).toEqual([GROUND])
-  // Moved, it cuts the floors it passes anew.
+  expect(openings().map((o) => o.parentId)).toEqual([])
+  // Moved, it stays off: that is said of the lift, not of a place.
   useScene.getState().updateNode(LIFT as AnyNodeId, { position: [3.2, 0, 2] } as never)
+  await settle()
+  expect(openings()).toEqual([])
+  useScene.getState().updateNode(LIFT as AnyNodeId, { slabOpeningMode: 'destination' } as never)
   await settle()
   expect(
     openings()
       .map((o) => o.parentId)
       .sort(),
   ).toEqual([GROUND, UPPER])
+  useScene.getState().updateNode(LIFT as AnyNodeId, { slabOpeningMode: 'none' } as never)
+  await settle()
+  expect(openings()).toEqual([])
+  expect(holes()).toEqual([0, 0])
+  useScene.temporal.getState().undo()
+  await settle()
+  expect(holes()).toEqual([1, 1])
+})
+
+test.each([
+  ['stair', false],
+  ['stair', true],
+  ['elevator', false],
+  ['elevator', true],
+] as const)(
+  'an opening of a %s closed right after it was made leaves no hole (in a batch: %s)',
+  async (owner, batch) => {
+    open(owner)
+    await settle()
+    room(GROUND, 'Hall')
+    room(UPPER, 'Landing')
+    await settle()
+    expect(holes()).toEqual([1, 1])
+    if (batch) pauseSpaceDetection()
+    useScene.getState().applyNodeChanges({ delete: openings().map(({ id }) => id) })
+    if (batch) resumeSpaceDetection()
+    await settle()
+    expect(openings()).toEqual([])
+    expect(holes()).toEqual([0, 0])
+  },
+)
+
+test('a floor a host takes into its neighbour’s while it settles is not one somebody deleted', async () => {
+  open('stair')
+  room(UPPER, 'Hall', rect(0, 0, 4, 6))
+  room(UPPER, 'Garage', rect(4, 0, 8, 6))
+  await settle()
+  const garage = () => Object.values(nodes()).find((n) => n.name === 'Garage') as ZoneNode
+  const slabs = () => Object.values(nodes()).filter((n) => n.type === 'slab').length
+  const set = (floor: ZoneNode['floor']) => useScene.getState().updateNode(garage().id, { floor })
+  set({ drop: 0.1 })
+  await settle()
+  expect(slabs()).toBe(2)
+  // The host hears of the edit first and draws the floors itself, inside the edit's own step.
+  stop()
+  let busy = false
+  const host = useScene.subscribe((_state, previous) => {
+    if (busy) return
+    busy = true
+    pauseSceneHistory(useScene)
+    runSettlingDocument(useScene, () =>
+      applyStructureReconciliation(useScene, {
+        levelIds: [UPPER],
+        previousNodes: previous.nodes as Record<string, AnyNode>,
+        mintId: generateId,
+      }),
+    )
+    resumeSceneHistory(useScene)
+    busy = false
+  })
+  start()
+  stops.push(host)
+  set(undefined)
+  await settle()
+  expect(slabs()).toBe(1)
+  expect(garage().hasFloor).toBeUndefined()
 })
 
 test("a lift's notch follows the floor that grows over its whole shaft", async () => {

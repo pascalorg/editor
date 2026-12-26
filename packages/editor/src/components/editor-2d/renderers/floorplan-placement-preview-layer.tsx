@@ -3,20 +3,44 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  type BuildingNode,
   editRecord,
   type FloorplanGeometry,
+  findLevelAncestorId,
   formatLinearMeasurement,
   type GeometryContext,
   nodeRegistry,
+  opensHost,
+  placementNeeds,
+  resolveBuildingForLevel,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { FloorplanDimensionRenderer, FloorplanGeometryRenderer } from '@pascal-app/viewer/ui'
 import { memo, useMemo } from 'react'
+import useEditor from '../../../store/use-editor'
 import usePlacementPreview from '../../../store/use-placement-preview'
 import { usePlacementTyping } from '../../../store/use-placement-typing'
 import { useFloorplanRender, useFloorplanSceneRotation } from '../floorplan-render-context'
 import { FloorplanPlacementTypingHud } from './floorplan-placement-typing-hud'
+import { siteToFloorplanTransform } from './floorplan-registry-layer'
+
+/** Where the plan draws what is measured from the site: a node of it, or what a tool draws there. */
+function useDrawnFrom(node: AnyNode | null, tool?: string | null) {
+  const levelId = useViewer((state) => state.selection.levelId)
+  const building = useScene(({ nodes }) => {
+    const id = levelId && resolveBuildingForLevel(levelId, nodes)
+    const parent = node?.parentId
+    const isOfSite = node
+      ? !!parent && parent !== id && !findLevelAncestorId(parent as AnyNodeId, nodes)
+      : nodeRegistry.get(tool ?? '')?.floorplanScope === 'site'
+    return id && isOfSite ? (nodes[id] as BuildingNode) : undefined
+  })
+  return useMemo(
+    () => building && siteToFloorplanTransform(building.position, building.rotation[1]),
+    [building],
+  )
+}
 
 export interface FloorplanNodePreviewProps {
   node: AnyNode
@@ -51,6 +75,7 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
   const nodes = useScene((state) => state.nodes)
   const unit = useViewer((state) => state.unit)
   const renderContext = useFloorplanRender()
+  const transform = useDrawnFrom(node)
 
   const geometry = useMemo(() => {
     const definition = nodeRegistry.forNode(node)
@@ -106,7 +131,7 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
     if (
       !built &&
       refused &&
-      definition.placement?.family === 'hosted-opening' &&
+      opensHost(placementNeeds(definition.placement, node)) &&
       'position' in node
     ) {
       const width = 'width' in node && typeof node.width === 'number' ? node.width : 1
@@ -136,7 +161,10 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
 
   return (
     <g className={className} opacity={opacity} pointerEvents="none">
-      <FloorplanGeometryRenderer geometry={geometry} pointerEventsOverride="none" />
+      <FloorplanGeometryRenderer
+        geometry={transform ? { kind: 'group', transform, children: [geometry] } : geometry}
+        pointerEventsOverride="none"
+      />
     </g>
   )
 })
@@ -170,6 +198,9 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
   const metricNotation = useViewer((s) => s.metricNotation)
   const sceneRotationDeg = useFloorplanSceneRotation()
   const unitsPerPixel = useFloorplanRender()?.unitsPerPixel ?? 1
+  const tool = useEditor((s) => s.tool)
+  const drawnFrom = useDrawnFrom(node, tool)
+  const turned = ((drawnFrom?.rotate ?? 0) * 180) / Math.PI
   // A drawing whose sides the drawing layer draws itself has no ghost, only what is read off it.
   if (!node && !dimensions.length && !typingProjectedPosition && !reason) return null
 
@@ -188,41 +219,43 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
             refused={!valid}
           />
         )}
-        {typingProjectedPosition ? (
-          <FloorplanPlacementTypingHud
-            sceneRotationDeg={sceneRotationDeg}
-            unitsPerPixel={unitsPerPixel}
-            x={typingProjectedPosition[0]}
-            y={typingProjectedPosition[2]}
-          />
-        ) : null}
-        <g data-floorplan-placement-dimensions>
-          {dimensions
-            .filter((dimension) => dimension.renderInFloorplan !== false)
-            .map((dimension) => (
-              <FloorplanDimensionRenderer
-                geometry={{
-                  kind: 'dimension',
-                  start: [dimension.start[0], dimension.start[2]],
-                  end: [dimension.end[0], dimension.end[2]],
-                  offsetNormal: dimension.offsetNormal,
-                  offsetDistance: dimension.offsetDistance,
-                  extensionOvershoot: 0.04,
-                  text:
-                    dimension.id === activeDimensionId && dimensionInput
-                      ? dimensionInput
-                      : formatLinearMeasurement(dimension.value, unit, metricNotation),
-                  stroke: '#6366f1',
-                }}
-                key={dimension.id}
-                onSelect={
-                  dimension.typeable
-                    ? () => usePlacementPreview.getState().selectDimension(dimension.id)
-                    : undefined
-                }
-                sceneRotationDeg={sceneRotationDeg}
-              />
-            ))}
+        <g transform={drawnFrom && `translate(${drawnFrom.translate.join(' ')}) rotate(${turned})`}>
+          {typingProjectedPosition ? (
+            <FloorplanPlacementTypingHud
+              sceneRotationDeg={sceneRotationDeg + turned}
+              unitsPerPixel={unitsPerPixel}
+              x={typingProjectedPosition[0]}
+              y={typingProjectedPosition[2]}
+            />
+          ) : null}
+          <g data-floorplan-placement-dimensions>
+            {dimensions
+              .filter((dimension) => dimension.renderInFloorplan !== false)
+              .map((dimension) => (
+                <FloorplanDimensionRenderer
+                  geometry={{
+                    kind: 'dimension',
+                    start: [dimension.start[0], dimension.start[2]],
+                    end: [dimension.end[0], dimension.end[2]],
+                    offsetNormal: dimension.offsetNormal,
+                    offsetDistance: dimension.offsetDistance,
+                    extensionOvershoot: 0.04,
+                    text:
+                      dimension.id === activeDimensionId && dimensionInput
+                        ? dimensionInput
+                        : formatLinearMeasurement(dimension.value, unit, metricNotation),
+                    stroke: '#6366f1',
+                  }}
+                  key={dimension.id}
+                  onSelect={
+                    dimension.typeable
+                      ? () => usePlacementPreview.getState().selectDimension(dimension.id)
+                      : undefined
+                  }
+                  sceneRotationDeg={sceneRotationDeg + turned}
+                />
+              ))}
+          </g>
         </g>
       </g>
       {reason && reasonAt ? (

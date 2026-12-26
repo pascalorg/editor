@@ -138,6 +138,7 @@ export const stairPaint = createSlotPaintCapability({
 })
 
 const segmentPaint = createSlotPaintCapability({
+  materialTarget: 'stair',
   resolveRole: resolveStairPaintRole,
   applyPreview: previewStairSlot,
   legacyEffective,

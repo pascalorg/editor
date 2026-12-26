@@ -19,7 +19,6 @@ import {
   planPlacedStair,
   stairArrival,
   stairPlacementNotice,
-  stairPlacementProblem,
 } from './placement'
 import type { StairNode } from './schema'
 
@@ -394,14 +393,13 @@ export const stairEditContribution: NodeEditContribution<typeof StairNode> = {
     paint: stairPaint,
   },
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor', 'item'], pose: 'vertical', parent: 'level' },
-    create: planPlacedStair,
+    goesOn: [{ facing: 'up', takes: 'load' }],
+    pose: 'vertical',
+    parent: 'level',
+    seed: newStairFields,
+    fit: landStair,
+    plan: planPlacedStair,
     arrive: stairArrival,
-    placeOnHost: landStair,
-    validate: stairPlacementProblem,
-    // Only what a new stair starts as: put down, it keeps its own fields.
-    placedFields: (node, context) => (context ? {} : newStairFields(node)),
   },
   placementNotice: stairPlacementNotice,
   preview: () => import('./preview'),

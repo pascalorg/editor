@@ -3,6 +3,8 @@
 import {
   type AnyNode,
   type DeleteZonePayload,
+  hasNativeTrait,
+  nodeAt,
   type StructureNodes,
   useScene,
 } from '@pascal-app/core'
@@ -100,7 +102,7 @@ function roomDeletionDescription(room: DeleteZonePayload, nodes: StructureNodes)
 
 /** A hosted node's kind from its type and structure — never from its name. */
 function hostedKind(node: AnyNode | undefined) {
-  if (node?.type === 'door' || node?.type === 'window') return node.type
+  if (hasNativeTrait(node, 'wallCut')) return node.type
   if (node?.type === 'item' && node.asset.interactive?.effects.some((e) => e.kind === 'light'))
     return 'light'
   return 'item'
@@ -237,8 +239,8 @@ export type DeleteConfirmationContent = {
 
 /** The words and choices the confirmation offers, from the request alone. */
 function isMezzanine(room: DeleteZonePayload, nodes: StructureNodes) {
-  const zone = nodes[room.zoneId]
-  return zone?.type === 'zone' && zone.floor?.support === 'open'
+  const zone = nodeAt(nodes, room.zoneId, 'zone')
+  return zone && zone.floor?.support === 'open'
 }
 
 export function deleteConfirmationContent(

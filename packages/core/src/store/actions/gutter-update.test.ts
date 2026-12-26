@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
+import { nodeRegistry, registerNode } from '../../registry/registry'
 import { BuildingNode } from '../../schema/nodes/building'
 import {
   DownspoutNode,
@@ -499,4 +500,42 @@ describe('roof segment default gutters', () => {
     expect(disabledSegment.children).toContain(manual.id)
     expect(useScene.getState().nodes[manual.id as AnyNodeId]).toMatchObject({ length: 1.5 })
   })
+})
+
+test('a batch reconciler runs once for repeated writes and its result undoes with it', () => {
+  const restore = nodeRegistry._snapshot()
+  try {
+    const segment = RoofSegmentNode.parse({ roofType: 'gable', width: 8, depth: 6 })
+    setRoofScene(segment)
+    const roofId = useScene.getState().nodes[segment.id]!.parentId!
+    const seen: string[] = []
+    registerNode({
+      kind: 'roof-segment',
+      schema: RoofSegmentNode,
+      schemaVersion: 8,
+      elementBase: true,
+      capabilities: {},
+      reconcileUpdate: {
+        plan({ before, after, defer }) {
+          if (before && after)
+            defer(roofId, ({ nodes, dirty }) => {
+              seen.push(after.id)
+              nodes[roofId] = { ...nodes[roofId]!, name: 'Updated' }
+              dirty.add(roofId)
+            })
+        },
+      },
+    })
+    useScene.getState().updateNodes([
+      { id: segment.id, data: { width: 10 } },
+      { id: segment.id, data: { depth: 7 } },
+    ])
+    expect(seen).toEqual([segment.id])
+    expect(useScene.getState().nodes[roofId]?.name).toBe('Updated')
+    useScene.temporal.getState().undo()
+    expect(useScene.getState().nodes[roofId]?.name).not.toBe('Updated')
+    expect((useScene.getState().nodes[segment.id] as RoofSegmentNode).width).toBe(8)
+  } finally {
+    restore()
+  }
 })

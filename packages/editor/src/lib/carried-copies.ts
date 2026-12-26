@@ -8,6 +8,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { nodeWith } from './node-with'
 
 type Changes = Parameters<ReturnType<typeof useScene.getState>['applyNodeChanges']>[0]
 type Fields = Record<string, unknown>
@@ -43,7 +44,7 @@ export function carryCopies(changes: Changes, materials: readonly SceneMaterial[
       const copies = (changes.create ?? []).flatMap((entry) => {
         const node = carried[entry.node.id]
         if (!node || gone.has(node.id)) return []
-        const placed = { ...node, ...moved.get(node.id) } as AnyNode
+        const placed = nodeWith(node, moved.get(node.id))
         return [{ ...entry, node: placed, parentId: (placed.parentId ?? undefined) as AnyNodeId }]
       })
       const { nodes } = useScene.getState()

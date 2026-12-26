@@ -9,13 +9,25 @@ import { treeSeedOf } from './placement'
 export const treeEditContribution: NodeEditContribution<typeof TreeNode> = {
   snapProfile: 'item',
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor'], pose: 'vertical', parent: 'site' },
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical',
     // Every planted tree grows its own shape. The seed follows the draft's id, so the
     // ghost is the tree a click plants, and the next draft is a different one.
-    placedFields: (node, context) => (context?.moving ? {} : { seed: treeSeedOf(node.id) }),
-    create: (node, nodes) => {
-      if (!isTreePositionAllowed(node, node.position, nodes)) return { node }
+    seed: (node) => ({ seed: treeSeedOf(node.id) }),
+    plan: (node, nodes) => {
+      if (!isTreePositionAllowed(node, node.position, nodes))
+        return {
+          node,
+          refused: {
+            reason: defaultI18n._(
+              /* i18n */ {
+                id: 'node.tree.placement.insideBuilding',
+                message: 'Plant the trunk outside the building footprint.',
+              },
+            ),
+          },
+        }
+      if (nodes[node.id]) return { node }
       const result = addTree(
         nodes,
         {
@@ -36,15 +48,6 @@ export const treeEditContribution: NodeEditContribution<typeof TreeNode> = {
       )
       return { node: { ...result.changes?.create?.[0]?.node, ...node } }
     },
-    validate: (node, nodes) =>
-      isTreePositionAllowed(node, node.position, nodes)
-        ? null
-        : defaultI18n._(
-            /* i18n */ {
-              id: 'node.tree.placement.insideBuilding',
-              message: 'Plant the trunk outside the building footprint.',
-            },
-          ),
   },
   floorplanDependencies: (node, nodes) =>
     siteFloorplanDependencies(node, nodes, SITE_GROUND_DEPENDENCY_TYPES),

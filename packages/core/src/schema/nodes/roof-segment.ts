@@ -704,6 +704,32 @@ export function getRoofSegmentDeckReach(
 }
 
 /**
+ * The body of a segment's shape reaching `xExt` past its walls at the rakes and `zExt` at the eaves,
+ * `lift` higher: its size, its eaves' height, its rise, and where a mansard breaks.
+ */
+export function getRoofSegmentVolume(
+  segment: RoofSegmentNode,
+  xExt: number,
+  zExt: number,
+  lift = 0,
+  onPlate = false,
+): { w: number; d: number; wh: number; rh: number; mansardI: number } {
+  const { roofType, width, depth, wallHeight } = segment
+  const { activeRh, tanTheta } = getSegmentSlopeFrame(segment)
+  const drop = zExt * tanTheta
+  const eave = wallHeight - drop + lift
+  const hangs = wallHeight <= 0 && !onPlate && drop !== 0
+  const breaks = Math.min(width, depth) * getRoofShapeRatios(segment).mansardSteepWidthRatio
+  return {
+    w: Math.max(0.01, width + 2 * xExt),
+    d: Math.max(0.01, depth + 2 * zExt),
+    wh: hangs ? eave : Math.max(0.05, eave),
+    rh: activeRh > 0 ? activeRh + (roofType === 'shed' ? 2 : 1) * drop : activeRh,
+    mansardI: Math.max(0.005, breaks - (getRoofSegmentDeckReach(segment).z - zExt)),
+  }
+}
+
+/**
  * How far a segment's ends along its width reach past its wall centre lines in plan, for the readers
  * that measure its eaves by the stored `overhang` (gutters, lean-to attachments, the sheets): a
  * gable's, gambrel's or shed's ends are rakes, at the deck's edge (`getRoofSegmentDeckReach`); the

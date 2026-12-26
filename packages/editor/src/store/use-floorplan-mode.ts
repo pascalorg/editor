@@ -15,8 +15,8 @@ export type FloorplanModeNotice = {
   answer?: NoticeAnswer
 }
 
-/** A button that says yes to a notice, which stays up for it. */
-export type NoticeAnswer = { label: string; run: () => void }
+/** A button that says yes to a notice, which stays up for it; an `offer` goes by as any notice. */
+export type NoticeAnswer = { label: string; run: () => void; offer?: boolean }
 
 type FloorplanModeState = {
   mode: FloorplanMode

@@ -5,6 +5,7 @@ import {
   createSceneApi,
   useScene,
 } from '@pascal-app/core'
+import useFloorplanMode from '../store/use-floorplan-mode'
 import { deleteHandleListPoint } from './polygon-point-handles'
 import { runGesture } from './run-gesture'
 
@@ -25,7 +26,8 @@ export function doubleClickHandle(node: AnyNode, descriptor: CanonicalHandleDesc
         const scene = createSceneApi(useScene)
         const live = scene.get(node.id as AnyNodeId) ?? node
         if (descriptor.kind === 'point') {
-          deleteHandleListPoint(live, descriptor, scene)
+          const reason = deleteHandleListPoint(live, descriptor, scene)
+          if (reason) useFloorplanMode.getState().showNotice(reason)
           return
         }
         if (descriptor.kind !== 'extent' || descriptor.currentValue(live) === reset) return

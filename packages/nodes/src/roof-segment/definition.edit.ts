@@ -1,15 +1,19 @@
 import {
   type AnyNodeId,
+  clampRectToRoofWallFace,
   getActiveRoofHeight,
   getPitchFromActiveRoofHeight,
   getRoofSegmentResizePatch,
   getRoofSegmentVisibleTopBounds,
+  getRoofSegmentWallFace,
   type CanonicalHandleDescriptor as HandleDescriptor,
   isNativeRoof,
   MAX_ROOF_PITCH,
   MIN_ROOF_SEGMENT_DIMENSION,
+  type OpeningRoom,
   type RoofNode,
   type RoofSegmentNode as RoofSegmentNodeType,
+  type RoofWallFaceId,
   type SceneApi,
   snapScalar,
 } from '@pascal-app/core'
@@ -35,6 +39,16 @@ import { roofSegmentParametrics } from './parametrics'
 import { roofResizeMinimum } from './resize-limits'
 import type { RoofSegmentNode } from './schema'
 import { roofSegmentTrimHandles } from './trim-handles'
+
+const roofSegmentOpeningRoom: OpeningRoom<RoofSegmentNodeType> = (
+  node,
+  feature,
+  { node: { width, height }, at },
+) => {
+  const face = getRoofSegmentWallFace(node, feature as RoofWallFaceId)
+  const held = clampRectToRoofWallFace(face, ...at, width, height)
+  return { at: held ? [held.u, held.v] : [...at], fits: !!held }
+}
 
 const SIDE_HANDLE_OFFSET = 0.3
 
@@ -374,6 +388,7 @@ export const roofSegmentEditContribution: NodeEditContribution<typeof RoofSegmen
   },
   capabilities: {
     paint: roofSegmentPaint,
+    openingRoom: roofSegmentOpeningRoom,
   },
   preview: () => import('./placement-preview'),
   parametrics: roofSegmentParametrics,

@@ -14,6 +14,8 @@ export type CommitMeta = {
   author?: SceneCommitAuthor
   history: 'record' | 'ignore'
   label?: string
+  /** An undo or a redo written on the scene as it is now, which somebody else may have changed. */
+  restores?: boolean
 }
 
 /**

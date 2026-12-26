@@ -11,12 +11,12 @@ import {
 } from '../building/opening-style-presets'
 import { wallOpeningOf } from '../building/wall-opening-of'
 import {
-  doorFacing,
   doorWallEnvelope,
   envelopeReach,
   wallEnvelopeUnderTop,
   wallOpeningMargin,
-} from '../building/wall-openings'
+} from '../building/wall-opening-room'
+import { doorFacing } from '../building/wall-openings'
 import {
   NEW_WINDOW_FRAME_THICKNESS,
   windowTakesStyle,
@@ -81,6 +81,7 @@ import {
 import { DoorType, WindowType } from '../schema/nodes/opening-types'
 import { MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { DEFAULT_LEVEL_HEIGHT, resolveCeilingHeight } from '../services/level-height'
+import { pointInPolygon, projectWorldPointToWallLocalX, type Vec2 } from '../services/plan-geometry'
 import { planRoofLevel } from '../services/roof-level'
 import { CEILING_DRAW_OFFSET } from '../services/storey'
 import { resolveRoofElevation } from '../systems/roof/roof-elevation'
@@ -104,7 +105,6 @@ import { applySceneChanges } from './apply-changes'
 import { authoredSceneChanges } from './authored-scene-merge'
 import { createStair } from './create-stair'
 import { paint } from './paint'
-import { pointInPolygon, projectWorldPointToWallLocalX, type Vec2 } from './plan-geometry'
 import { slabFloorOverlaps } from './room-findings'
 import { type ColorSurface, exactColorMaterial, exactScriptSlots, MATTE } from './scene-materials'
 import { queryBoundaries, queryNodes } from './scene-queries'
@@ -650,14 +650,14 @@ function resolveFaceScripts(
       const zoneWalls = [...zone.boundaryWallIds].sort().join()
       const derived = floorRoomFaces(boundaries).find(
         (r) =>
-          [...new Set(r.spans.filter((s) => s.kind === 'wall').map((s) => s.boundaryId))]
+          [...new Set(r.spans.filter((s) => s.mode === 'body').map((s) => s.boundaryId))]
             .sort()
             .join() === zoneWalls && pointInPolygon(room.seed as Vec2, r.referencePolygon),
       )
       // The room's stretch of each face, as fractions of the wall's chord.
       const faces = new Map<string, { t0: number; t1: number }>()
       for (const s of derived?.spans ?? []) {
-        if (s.kind !== 'wall' || s.t1 <= s.t0) continue
+        if (s.mode !== 'body' || s.t1 <= s.t0) continue
         const key = `${s.boundaryId}/${s.face}`
         const seen = faces.get(key)
         faces.set(key, {

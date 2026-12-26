@@ -29,7 +29,7 @@ test('placing a robot by hand: nothing written while aiming, one robot and one u
   clearSceneHistory()
 
   const definition = nodeRegistry.get('robot')
-  expect(definition?.placement?.family).toBe('place-on-surface')
+  expect(definition?.placement).toHaveProperty('goesOn')
   useEditor.setState({ mode: 'build', tool: 'robot' })
   const renderer = await mount(createElement(PlacementFamilyTool))
   const send = async (type: 'grid:move' | 'grid:click', [x, z]: [number, number]) => {

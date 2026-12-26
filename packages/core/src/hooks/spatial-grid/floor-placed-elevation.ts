@@ -1,7 +1,7 @@
 import { floorConstructionLift } from '../../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../../lib/floor-script'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
-import { nodeRegistry } from '../../registry'
+import { capabilityOf } from '../../registry/registry'
 import type {
   FloorPlacedFootprint,
   FloorPlacedFootprintContext,
@@ -66,7 +66,7 @@ export function getFloorPlacedElevation({
   levelId,
   maxElevation,
 }: FloorPlacedElevationArgs): number {
-  const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
+  const floorPlaced = capabilityOf(node, 'floorPlaced')
   if (!floorPlaced) return 0
 
   const effectiveNode = withPositionAndRotation({ node, position, rotation })
@@ -78,7 +78,7 @@ export function getFloorPlacedElevation({
   if (parent && parent.type !== 'level') return 0
   if (!parent && !levelId) return 0
 
-  const resolvedLevelId = parent?.type === 'level' ? parent.id : levelId
+  const resolvedLevelId = parent?.id ?? levelId
   if (!resolvedLevelId) return 0
 
   const footprints = getFloorPlacedFootprints(floorPlaced, effectiveNode, { nodes })

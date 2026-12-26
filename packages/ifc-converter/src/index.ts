@@ -14,6 +14,7 @@ import {
   ELEMENT_BASE_KINDS,
   type ElementBaseKinds,
   ElementNode,
+  FloorOpeningNode,
   GROUND_SUPPORT_ID,
   getWallCurveLength,
   ImportedMeshNode,
@@ -30,6 +31,7 @@ import {
   type SceneMaterial,
   SiteNode,
   SlabNode,
+  type SurfaceHoleMetadata,
   WallNode,
   WindowNode,
   wallAttachmentSpan,
@@ -46,7 +48,7 @@ import {
   isPascalAuthored,
   simplifyConvertedSceneGraph,
 } from './cleanup'
-import { importCollections } from './collections'
+import { importCollections, importSpaceBoundaries, importUnits } from './collections'
 import { readDistributionLinks, readDistributionProduct, readSiteProperties } from './distribution'
 import {
   doorDriveStyle,
@@ -77,8 +79,9 @@ import {
 import { nextId, seedIds } from './ids'
 import { readRoofProduct } from './roof-products'
 import { applyRoomFirstStructure } from './room-first'
+import { spaceProfile } from './space-products'
 import { selectStoreyForElevation } from './storey-semantics'
-import { isStructuralKind, readStructure } from './structural-products'
+import { hasStructuralRecipe, isStructuralKind, readStructure } from './structural-products'
 import { getUnitFactor, nonSiUnitTypes } from './units'
 import { redundantWallIds } from './wall-joins'
 import { type PathConnection, restorePathConnections, wallRecipe } from './wall-products'
@@ -1851,7 +1854,13 @@ export async function convertIfcToPascalWithReport(
       // centrelines; a face reference line is restored at the end as
       // `justification` (see applyWallReferenceLines).
       const layers = layerUsageByElement.get(wallExpressID)
-      if (!recipe && layers && onReferenceLine && wall.ObjectPlacement?.value) {
+      if (
+        !recipe &&
+        layers &&
+        Math.abs((layers.high - layers.low) * unitFactor - thickness) <= 1e-6 &&
+        onReferenceLine &&
+        wall.ObjectPlacement?.value
+      ) {
         const worldMat = resolveWorldTransform(ifcApi, modelID, wall.ObjectPlacement.value)
         const sideX = worldMat[1]!
         const sideY = planDepthSign * worldMat[5]!
@@ -2286,7 +2295,7 @@ export async function convertIfcToPascalWithReport(
     for (const [expressId, identity] of pascalIdentity) {
       if (
         !isStructuralKind(identity.type) ||
-        !kinds[identity.type] ||
+        (hasStructuralRecipe(identity.type) && !kinds[identity.type]) ||
         usedPascalIds.has(identity.id) ||
         expressIdToNodeId.has(expressId)
       )
@@ -2311,6 +2320,13 @@ export async function convertIfcToPascalWithReport(
         if (type === undefined) continue
         structuralTypes.set(type, result.definition)
       }
+      if (isNativeSlab(result.node)) {
+        const plate = result.node
+        Object.assign(
+          plate,
+          planVoids(expressId, elementLevelElevation(expressId), plate.holes, plate),
+        )
+      }
       nodes[result.node.id] = result.node
       usedPascalIds.add(result.node.id)
       expressIdToNodeId.set(expressId, result.node.id)
@@ -2318,6 +2334,71 @@ export async function convertIfcToPascalWithReport(
     }
 
   // Process slabs
+  function planVoids(
+    id: number,
+    elevation: number,
+    profile: ExtrudedPlan['holes'],
+    native?: SlabNode,
+  ) {
+    const holes = [...profile]
+    const holeMetadata: SurfaceHoleMetadata[] = holes.map(
+      (_, i) => native?.holeMetadata?.[i] ?? { source: 'manual' },
+    )
+    for (const openingId of new Set(hostToOpenings.get(id))) {
+      let slot = holes.length
+      try {
+        const opening = ifcApi.GetLine(modelID, openingId)
+        // A plate read from its native properties already contains its stored rings.
+        // The occurrence tag identifies their slot without matching rounded coordinates.
+        const tag = opening.Tag?.value
+        const prefix = native?.id + ':void:'
+        const index =
+          native && typeof tag === 'string' && tag.startsWith(prefix)
+            ? Number(tag.slice(prefix.length))
+            : -1
+        if (Number.isInteger(index) && index >= 0 && index < profile.length) slot = index
+        else {
+          const polygon = extrudedPlan(opening, elevation)?.polygon
+          if (!polygon) continue
+          holes.push(polygon)
+          holeMetadata.push({ source: 'manual' })
+        }
+      } catch {
+        continue
+      }
+      const identity = pascalIdentity.get(openingId)
+      if (identity?.type !== 'floor-opening') continue
+      // A clipped outline on one host is not the authored outline of the shared shaft.
+      // Without valid authoring properties the IFC geometry still stands on its own.
+      try {
+        const { Base, Top, Outline } = identity.values
+        if (typeof Base !== 'string' || typeof Top !== 'string' || typeof Outline !== 'string')
+          continue
+        const base = JSON.parse(Base),
+          top = JSON.parse(Top)
+        const parsed = FloorOpeningNode.safeParse({
+          id: identity.id,
+          parentId: base.target,
+          base,
+          top,
+          polygon: JSON.parse(Outline),
+        })
+        if (!parsed.success) continue
+        const shaft = parsed.data
+        const from = nodes[base.target],
+          to = nodes[top.target]
+        if (from?.type !== 'level' || to?.type !== 'level' || from.parentId !== to.parentId)
+          continue
+        if (!nodes[shaft.id]) {
+          nodes[shaft.id] = shaft
+          attachNodeToGraph(shaft.id, from.id)
+        }
+        if (nodes[shaft.id]?.type === 'floor-opening')
+          holeMetadata[slot] = { source: 'floor-opening', openingId: shaft.id }
+      } catch {}
+    }
+    return { holes, holeMetadata }
+  }
   const slabs = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCSLAB)
   console.log(`[IFC→Pascal] Found ${slabs.size()} slabs`)
   for (let i = 0; i < slabs.size(); i++) {
@@ -2359,18 +2440,7 @@ export async function convertIfcToPascalWithReport(
     const thickness =
       bottom !== undefined && top - bottom >= 0.005 ? top - bottom : DEFAULT_SLAB_THICKNESS
 
-    const holes = [
-      ...plan.holes,
-      ...(hostToOpenings.get(slabExpressID) ?? []).flatMap((openingId) => {
-        try {
-          const opening = extrudedPlan(ifcApi.GetLine(modelID, openingId), levelElevation)
-          return opening?.polygon ? [opening.polygon] : []
-        } catch {
-          return []
-        }
-      }),
-    ]
-
+    const { holes, holeMetadata } = planVoids(slabExpressID, levelElevation, plan.holes)
     const parentNodeId = resolveElementParent(slabExpressID)
     const nodeId = nodeIdFor(slabExpressID, 'slab')
     expressIdToNodeId.set(slabExpressID, nodeId)
@@ -2383,7 +2453,7 @@ export async function convertIfcToPascalWithReport(
       visible: true,
       polygon: plan.polygon,
       holes,
-      holeMetadata: holes.map(() => ({ source: 'manual' })),
+      holeMetadata,
       elevation: top,
       thickness,
       metadata: buildMetadata({
@@ -2427,18 +2497,11 @@ export async function convertIfcToPascalWithReport(
         polygon = meshFootprint(importedMeshPrimitivesFor(coveringExpressID), opts.swapYZ)
       }
       if (!polygon || polygon.length < 3) continue
-      const holes = [
-        ...(plan?.polygon ? plan.holes : []),
-        ...(hostToOpenings.get(coveringExpressID) ?? []).flatMap((openingId) => {
-          try {
-            const opening = extrudedPlan(ifcApi.GetLine(modelID, openingId), levelElevation)
-            return opening?.polygon ? [opening.polygon] : []
-          } catch {
-            return []
-          }
-        }),
-      ]
-      const holeMetadata = holes.map(() => ({ source: 'manual' as const }))
+      const { holes, holeMetadata } = planVoids(
+        coveringExpressID,
+        levelElevation,
+        plan?.polygon ? plan.holes : [],
+      )
       const parentNodeId = resolveElementParent(coveringExpressID)
       if (!parentNodeId) continue
       const color = importedMeshPrimitivesFor(coveringExpressID)[0]?.color
@@ -2718,6 +2781,7 @@ export async function convertIfcToPascalWithReport(
 
   // Spaces become editable Pascal room zones. Prefer their swept-area
   // profile (preserves concavity); fall back to the mesh's plan hull.
+  const attachedSpaces = new Map<ZoneNode, string>()
   let importedSpaceCount = 0
   try {
     const spaces = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCSPACE)
@@ -2731,10 +2795,10 @@ export async function convertIfcToPascalWithReport(
         let polygon: [number, number][] | null = null
         let footprintApproximated = false
         let ceilingHeight = DEFAULT_LEVEL_HEIGHT
+        const worldMat = space.ObjectPlacement?.value
+          ? resolveWorldTransform(ifcApi, modelID, space.ObjectPlacement.value)
+          : identity()
         try {
-          const worldMat = space.ObjectPlacement?.value
-            ? resolveWorldTransform(ifcApi, modelID, space.ObjectPlacement.value)
-            : identity()
           const body = getBodyExtrusionData(ifcApi, modelID, space)
           const extrusionMat = getExtrusionPosition(ifcApi, modelID, space)
           if (body.profilePoints && body.profilePoints.length >= 3) {
@@ -2758,6 +2822,14 @@ export async function convertIfcToPascalWithReport(
         } catch {
           /* mesh fallback below */
         }
+        const profile = spaceProfile(
+          pascalIdentity.get(spaceExpressId)?.values.SpaceProfile,
+          ([x, z]) => {
+            const point = worldToScene(transformPoint3(worldMat, [x, -z, 0]))
+            return [point[0]! + 0, point[1]! + 0]
+          },
+        )
+        if (profile) polygon = profile.polygon
         if (!polygon) {
           polygon = meshFootprint(primitives, opts.swapYZ)
           footprintApproximated = polygon !== null
@@ -2785,12 +2857,13 @@ export async function convertIfcToPascalWithReport(
           name: longName || spaceName || `Space ${i + 1}`,
           parentId: parentNodeId,
           visible: true,
+          ...profile,
           polygon,
           // The room keeps this identity point through adoption and edits.
-          seed: polygonInteriorPoint({ polygon }),
+          seed: polygonInteriorPoint({ polygon, holes: profile?.holes }),
           spaceRole: 'room',
           roomNumber,
-          ceilingHeight: Math.max(0.1, ceilingHeight),
+          ceilingHeight: profile?.ceilingHeight ?? Math.max(0.1, ceilingHeight),
           metadata: buildMetadata({
             ifcType: 'IFCSPACE',
             expressID: spaceExpressId,
@@ -2803,6 +2876,13 @@ export async function convertIfcToPascalWithReport(
         expressIdToNodeId.set(spaceExpressId, nodeId)
         nodes[nodeId] = zone
         attachNodeToGraph(nodeId, parentNodeId)
+        for (const finish of profile?.suppressed ?? []) {
+          if (finish.boundary !== 'auto' || Object.hasOwn(nodes, finish.id)) continue
+          const ceiling = CeilingNode.parse({ ...finish, parentId: parentNodeId, zoneId: nodeId })
+          nodes[finish.id] = ceiling
+          attachNodeToGraph(finish.id, parentNodeId)
+        }
+        if (zone.top && 'target' in zone.top) attachedSpaces.set(zone, zone.top.target)
         importedSpaceCount++
       } catch {
         /* skip malformed space */
@@ -2813,7 +2893,7 @@ export async function convertIfcToPascalWithReport(
   }
 
   progress('Processing beams...', 85)
-  let convertedBeamCount = 0
+  let _convertedBeamCount = 0
   let skippedBeamCount = 0
   for (const beamType of [WebIFC.IFCBEAM, WebIFC.IFCBEAMSTANDARDCASE]) {
     const beams = ifcApi.GetLineIDsWithType(modelID, beamType)
@@ -2886,7 +2966,7 @@ export async function convertIfcToPascalWithReport(
         } else {
           rootNodeIds.push(beamNode.id)
         }
-        convertedBeamCount++
+        _convertedBeamCount++
       } catch (error) {
         skippedBeamCount++
         console.warn(`[IFC→Pascal] Could not convert beam #${beamExpressID}:`, error)
@@ -3196,6 +3276,7 @@ export async function convertIfcToPascalWithReport(
     console.log('[IFC→Pascal] Simplification:', simplificationStats)
   }
 
+  for (const [room, target] of attachedSpaces) if (!nodes[target]) delete room.top
   const roomFirstStats = applyRoomFirstStructure(nodes, wallBodySides)
   console.log('[IFC→Pascal] Room-first structure:', roomFirstStats)
 
@@ -3209,6 +3290,8 @@ export async function convertIfcToPascalWithReport(
   if (index) readDistributionLinks(index, nodes, expressIdToNodeId)
 
   const collections = importCollections(ifcApi, modelID, nodes, expressIdToNodeId)
+  importUnits(ifcApi, modelID, nodes, expressIdToNodeId)
+  importSpaceBoundaries(ifcApi, modelID, nodes, expressIdToNodeId)
   const propertyStats = importElementProperties(
     ifcApi,
     modelID,
@@ -3260,7 +3343,7 @@ export async function convertIfcToPascalWithReport(
     }
     // Inactive profiles use the historical object shapes at the same boundary.
     for (const node of Object.values(scene.nodes))
-      if (isStructuralKind(node.type) && !kinds[node.type] && 'containedIn' in node) {
+      if (hasStructuralRecipe(node.type) && !kinds[node.type] && 'containedIn' in node) {
         const { shapeSource, containedIn, params, supportedBy, partOf, ...legacy } = node
         scene.nodes[node.id] = legacy as AnyNode
       }
@@ -3296,7 +3379,7 @@ export async function convertIfcToPascalWithReport(
         delete node.hostedBy
         node.containedIn = null
       }
-    if (index) scene = constructIfcElements(scene, index, kinds, structuralTypes)
+    if (index) scene = constructIfcElements(scene, index, kinds, structuralTypes, report)
     if (kinds.wall)
       restorePathConnections(scene.nodes, expressIdToNodeId, authoredPaths, pathConnections)
   } finally {

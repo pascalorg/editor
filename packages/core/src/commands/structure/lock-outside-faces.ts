@@ -29,7 +29,7 @@ export function lockOutsideFaces(
   for (const zone of zones) {
     if (zone.type !== 'zone') continue
     for (const span of roomFace(nodes, zone)?.spans ?? [])
-      if (span.kind === 'wall') targets.add(span.boundaryId)
+      if (span.mode === 'body') targets.add(span.boundaryId)
   }
   const patches: ReturnType<typeof planWallJustification> = []
   for (const wallId of targets) {

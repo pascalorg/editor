@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
+import { nodeSlotDeclarations } from '../node-slots'
 import { elementBaseKind } from '../schema/element-base-kinds'
+import type { AnyNode } from '../schema/types'
+import { type NodeDeletionScene, planNodeDeletion } from '../store/actions/node-actions'
+import { copyNodeWithRelations, remapNodeReferences } from '../utils/clone-scene-graph'
 import {
   getHostRefFields,
   getInspectorExtensions,
@@ -16,6 +20,7 @@ import {
   nodeRegistry,
   registerNode,
 } from './registry'
+import { withoutSourceIdentity } from './subtree'
 import type { AnyNodeDefinition, InspectorExtension, Plugin } from './types'
 
 // Re-registering a kind warns + replaces in dev (HMR) but throws in
@@ -60,6 +65,167 @@ function makeDefinition(
 describe('nodeRegistry', () => {
   beforeEach(() => {
     nodeRegistry._reset()
+  })
+
+  test('copy, preset and deletion respect declared links without interpreting ordinary text', () => {
+    const link = {
+      namespace: 'node',
+      role: 'internal',
+      onDelete: 'drop',
+      onPreset: 'strip',
+    } as const
+    registerNode(
+      makeDefinition('marker', {
+        capabilities: {
+          refs: [
+            {
+              ...link,
+              path: 'pins[].target',
+              dependents: ['pins[].offset'],
+              prefix: '#',
+            },
+            { ...link, path: 'owners[]', sentinels: ['ground'] },
+            { ...link, path: 'tags.@key' },
+            { ...link, path: 'watch.*', onDelete: 'cascade', onPreset: 'keep' },
+          ],
+        },
+      }),
+    )
+    const marker = (id: string, extra: object = {}) =>
+      ({ type: 'marker', id, parentId: null, ...extra }) as unknown as AnyNode
+    const a = marker('a')
+    const b = marker('b', { watch: { first: 'a' } })
+    const c = marker('c', { watch: { second: 'b' } })
+    const d = marker('d', {
+      name: 'a',
+      pins: [
+        { target: '#c', offset: 2, x: 3 },
+        { target: '#e', offset: 4 },
+      ],
+      owners: ['a', 'ground', 'b', 'e'],
+      tags: { a: 1, e: 2 },
+    })
+    const ids = new Map([
+      ['a', 'A'],
+      ['c', 'C'],
+      ['d', 'D'],
+      ['ground', 'bad'],
+    ])
+    const expected = {
+      id: 'D',
+      name: 'a',
+      pins: [
+        { target: '#C', offset: 2, x: 3 },
+        { target: '#e', offset: 4 },
+      ],
+      owners: ['A', 'ground', 'b', 'e'],
+      tags: { A: 1, e: 2 },
+    }
+    expect(copyNodeWithRelations(d, ids)).toMatchObject(expected)
+    expect(remapNodeReferences(d, ids)).toMatchObject(expected)
+    expect(withoutSourceIdentity(d)).toMatchObject({
+      name: 'a',
+      pins: [{ x: 3 }, {}],
+      owners: ['ground'],
+      tags: {},
+    })
+    const scene = {
+      nodes: { a, b, c, d },
+      rootNodeIds: ['a', 'b', 'c', 'd'],
+      collections: {},
+    } as unknown as NodeDeletionScene
+    const plan = planNodeDeletion(scene, [a.id])
+    expect([...plan.deletedIds].sort()).toEqual(['a', 'b', 'c'])
+    expect(plan.nodes[d.id]).toMatchObject({
+      name: 'a',
+      pins: [{ x: 3 }, { target: '#e', offset: 4 }],
+      owners: ['ground', 'e'],
+      tags: { e: 2 },
+    })
+    expect(plan.nodesToMarkDirty.has(d.id)).toBe(true)
+    expect(planNodeDeletion(plan, [a.id]).nodes[d.id]).toEqual(plan.nodes[d.id])
+    expect(d).toMatchObject({
+      pins: [
+        { target: '#c', offset: 2, x: 3 },
+        { target: '#e', offset: 4 },
+      ],
+      owners: ['a', 'ground', 'b', 'e'],
+    })
+  })
+
+  test('a partial declaration leaves undeclared links eligible for graph remapping', () => {
+    registerNode(
+      makeDefinition('marker', {
+        capabilities: {
+          refs: [
+            {
+              path: 'pins[].target',
+              namespace: 'node',
+              role: 'internal',
+              onDelete: 'drop',
+              onPreset: 'strip',
+            },
+            {
+              path: 'pins[].image',
+              namespace: 'asset',
+              role: 'content',
+              onDelete: 'drop',
+              onPreset: 'keep',
+            },
+          ],
+        },
+      }),
+    )
+    const marker = {
+      id: 'm',
+      type: 'marker',
+      pins: [{ target: 'a', image: 'b', watching: ['a', 'b'] }],
+    } as unknown as AnyNode
+    expect(
+      remapNodeReferences(
+        marker,
+        new Map([
+          ['a', 'A'],
+          ['b', 'B'],
+        ]),
+      ),
+    ).toMatchObject({
+      pins: [{ target: 'A', image: 'b', watching: ['A', 'B'] }],
+    })
+  })
+
+  test('a content-only declaration protects an asset id matching a copied node', () => {
+    registerNode(
+      makeDefinition('poster', {
+        capabilities: {
+          refs: [
+            {
+              path: 'image',
+              namespace: 'asset',
+              role: 'content',
+              onDelete: 'drop',
+              onPreset: 'keep',
+            },
+          ],
+        },
+      }),
+    )
+    const poster = {
+      id: 'a',
+      type: 'poster',
+      image: 'b',
+      target: 'b',
+      parentId: 'b',
+    } as unknown as AnyNode
+    expect(
+      remapNodeReferences(
+        poster,
+        new Map([
+          ['a', 'A'],
+          ['b', 'B'],
+        ]),
+      ),
+    ).toMatchObject({ id: 'A', image: 'b', target: 'B', parentId: 'B' })
   })
 
   test('starts empty', () => {
@@ -516,4 +682,22 @@ describe('inspector extensions', () => {
     nodeRegistry._reset()
     expect(getInspectorExtensions('wall')).toEqual([])
   })
+})
+
+test('a registered paint surface supplies slots unless the object carries its own manifest', () => {
+  const kind = 'test:finish'
+  const slots = [{ slotId: 'frame', label: 'Frame' }]
+  registerNode(makeDefinition(kind, { capabilities: { slots: () => slots } }))
+  try {
+    const node = { type: kind } as unknown as AnyNode
+    expect(nodeSlotDeclarations(node)).toEqual(slots)
+    expect(
+      nodeSlotDeclarations({
+        ...node,
+        source: { manifest: { slots: [{ id: 'paint' }] } },
+      } as AnyNode),
+    ).toEqual([{ slotId: 'paint', label: 'paint' }])
+  } finally {
+    nodeRegistry._reset()
+  }
 })

@@ -1,5 +1,5 @@
 import type { AnyNode, AnyNodeId, BuildingNode, LevelNode } from '@pascal-app/core'
-import { findLevelAncestorId, useScene } from '@pascal-app/core'
+import { ancestorAt, childrenAt, findLevelAncestorId, nodeAt, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import mitt from 'mitt'
 import { markLevelSwitch } from './input-marks'
@@ -30,15 +30,13 @@ export function levelInstead(
   nodes: Readonly<Record<string, AnyNode>>,
   remains: (id: LevelNode['id']) => boolean = () => true,
 ): LevelNode['id'] | null {
-  const level = nodes[levelId]
-  if (level?.type !== 'level' || !level.parentId) return null
+  const level = nodeAt(nodes, levelId, 'level')
+  if (!level?.parentId) return null
 
-  const building = nodes[level.parentId as AnyNodeId]
-  if (building?.type !== 'building') return null
+  const building = nodeAt(nodes, level.parentId, 'building')
+  if (!building) return null
 
-  const siblingLevelIds = (building as BuildingNode).children.filter(
-    (childId): childId is LevelNode['id'] => nodes[childId as AnyNodeId]?.type === 'level',
-  )
+  const siblingLevelIds = childrenAt(nodes, building, 'level').map(({ id }) => id)
   const currentIndex = siblingLevelIds.indexOf(level.id)
   if (currentIndex === -1) return null
 
@@ -64,12 +62,7 @@ function findBuildingAncestorId(
   nodeId: AnyNodeId,
   nodes: Record<string, AnyNode>,
 ): BuildingNode['id'] | null {
-  let current: AnyNode | undefined = nodes[nodeId]
-  for (let guard = 0; current && guard < 16; guard++) {
-    if (current.type === 'building') return current.id
-    current = current.parentId ? nodes[current.parentId as AnyNodeId] : undefined
-  }
-  return null
+  return ancestorAt(nodes, nodes[nodeId], 'building')?.id ?? null
 }
 
 /**

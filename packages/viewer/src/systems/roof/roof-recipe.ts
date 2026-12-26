@@ -15,6 +15,7 @@ import {
   getRoofModuleFaces,
   getRoofSegmentDeckReach,
   getRoofSegmentSurfaceY,
+  getRoofSegmentVolume,
   getRoofShapeInsets,
   getRoofShapeRatios,
   getSegmentSlopeFrame,
@@ -1421,9 +1422,6 @@ export function getRoofSegmentBrushes(
   // same ratio). A hardcoded 0.25 desyncs the gablet from the parameter.
   const baseI = Math.min(width, depth) * node.dutchHipWidthRatio
   const reach = getRoofSegmentDeckReach(node)
-  // The deck breaks a mansard's slope this far in from the eave; the walls under it break on the
-  // same line in plan, or their steeper face comes out through the shallow slope.
-  const mansardI = Math.min(width, depth) * shapeRatios.mansardSteepWidthRatio
 
   const plateSeated = wallHeight <= 0
   // `xExt`: how far the volume reaches along x, where a gable's rakes are; the eaves' `wExt` else.
@@ -1438,9 +1436,6 @@ export function getRoofSegmentBrushes(
     xExt = wExt,
     keepBase = false,
   ) => {
-    const wV = Math.max(0.01, width + 2 * xExt)
-    const dV = Math.max(0.01, depth + 2 * wExt)
-
     const autoDrop = wExt * tanTheta
     // Floor every prism at 5 cm so CSG never sees a degenerate volume — by
     // raising the top, never by sinking the base (the base is the wall top).
@@ -1452,19 +1447,14 @@ export function getRoofSegmentBrushes(
     // depth out to the eave (a base 5 cm under its top cut the eave to a 5 cm
     // edge with the tails hanging under it). `keepBase`: a volume whose base
     // is its own (a boxed eave's soffit).
-    const eaveY = wallHeight - autoDrop + vOffset
     const sinkBase = plateSeated && !onPlate && autoDrop !== 0
-    const whV = sinkBase ? eaveY : Math.max(0.05, eaveY)
-
-    let rhV = activeRh
-    if (activeRh > 0) {
-      rhV = activeRh + autoDrop
-      if (roofType === 'shed') rhV = activeRh + 2 * autoDrop
-    }
+    // The deck breaks a mansard's slope a way in from the eave; the walls under it break on the
+    // same line in plan, or their steeper face comes out through the shallow slope.
+    const { mansardI, ...body } = getRoofSegmentVolume(node, xExt, wExt, vOffset, onPlate)
 
     const safeBaseY =
       sinkBase && !keepBase
-        ? Math.min(baseY, Math.min(whV, wallHeight - autoDrop - ROOF_DECK_SEAL) - 0.05)
+        ? Math.min(baseY, Math.min(body.wh, wallHeight - autoDrop - ROOF_DECK_SEAL) - 0.05)
         : baseY
 
     let structuralI = baseI
@@ -1474,15 +1464,9 @@ export function getRoofSegmentBrushes(
 
     const faces = getRoofModuleFaces({
       type: roofType,
-      w: wV,
-      d: dV,
-      wh: whV,
-      rh: rhV,
+      ...body,
       baseY: safeBaseY,
-      insets: {
-        dutchI: structuralI,
-        mansardI: Math.max(0.005, mansardI - (reach.z - wExt)),
-      },
+      insets: { dutchI: structuralI, mansardI },
       baseW: width,
       baseD: depth,
       tanTheta,

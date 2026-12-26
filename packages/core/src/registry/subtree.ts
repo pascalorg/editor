@@ -1,11 +1,16 @@
-import { EXISTING_REFERENCES, METADATA_REFERENCES } from '../contracts/reference-inventory'
 import { supportsIntent } from '../intent/bindings'
-import { positionCopiedNode, remapCopiedBindings } from '../intent/copy'
+import { positionCopiedNode, remapCopiedBindings, settleCopiedTop } from '../intent/copy'
 import { ancestorOfKind } from '../intent/resolver'
 import { isRoofAccessory, roofAccessoryRelations } from '../node-behaviors/roof-accessories'
 import { isDrain, roofBehavior } from '../node-behaviors/roof-relations'
-import { hasNativeTrait, isNativeWindow } from '../schema/element-base-kinds'
-import { isElementNode } from '../schema/element-classes'
+import { indexedNodeRecord } from '../runtime/node-queries'
+import {
+  hasNativeTrait,
+  isNativeRoofSegment,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
+import { elementRole, isElementNode, isElementType } from '../schema/element-classes'
 import {
   matchingVentType,
   type RoofVentRecipe,
@@ -14,8 +19,14 @@ import {
 } from '../schema/nodes/roof-vent'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { copyNodeWithRelations, freshCopyId } from '../utils/clone-scene-graph'
+import { presentReferences, rewriteLinks } from '../utils/declared-references'
 import { readReferenceIds } from '../utils/scene-reference-fields'
-import { hostContainer, resolveElementHost, spatialOwner } from './element-host'
+import {
+  hostContainer,
+  isSpatialContainer,
+  readElementType,
+  resolveElementHost,
+} from './element-host'
 
 // Generic, opinion-free primitives the host app composes to implement
 // catalog / paste / duplicate / preset flows.
@@ -38,7 +49,7 @@ import { hostContainer, resolveElementHost, spatialOwner } from './element-host'
 export type Subtree = {
   /** The root node, exactly as stored in `useScene.nodes[rootId]`. */
   root: AnyNode
-  /** Every descendant reachable from `root` via the data-model `children` array, in BFS order. */
+  /** Spatial descendants and their shared definitions, each included once. */
   descendants: AnyNode[]
 }
 
@@ -74,41 +85,44 @@ function copiedPosition(
   }) as [number, number, number]
 }
 
-function getChildIds(node: AnyNode): AnyNodeId[] {
-  if ('children' in node && Array.isArray((node as { children?: unknown }).children)) {
-    return (node as { children: AnyNodeId[] }).children
-  }
-  return []
+function copyReferences(node: AnyNode) {
+  const ids: AnyNodeId[] =
+    'children' in node && Array.isArray(node.children) ? [...node.children] : []
+  if (isElementNode(node) && node.typeId) ids.push(node.typeId)
+  if ('parts' in node && Array.isArray(node.parts))
+    for (const part of node.parts) if (part.typeId) ids.push(part.typeId)
+  return ids
 }
 
 /**
  * Collect the subtree of nodes rooted at `rootId` from the live scene.
  *
- * - BFS walk via `node.children` arrays — order is stable and matches
+ * - BFS walk via children and referenced types — order is stable and matches
  *   declaration order on container kinds.
  * - Returns the live node references (not clones). Cheap; the caller
  *   chooses whether to deep-clone for persistence.
- * - Returns `null` if `rootId` is missing.
+ * - A rejected node prunes its branch. Missing or excluded roots return null.
  */
 export function collectSubtree(
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
   rootId: AnyNodeId,
+  include?: (node: AnyNode) => boolean,
 ): Subtree | null {
   const root = nodes[rootId]
-  if (!root) return null
+  if (!root || (include && !include(root))) return null
 
   const descendants: AnyNode[] = []
   const seen = new Set<AnyNodeId>([rootId])
-  const queue: AnyNodeId[] = [...getChildIds(root)]
+  const queue: AnyNodeId[] = copyReferences(root)
   let head = 0
   while (head < queue.length) {
     const id = queue[head++]!
     if (seen.has(id)) continue
     const node = nodes[id]
-    if (!node) continue
+    if (!node || (include && !include(node))) continue
     seen.add(id)
     descendants.push(node)
-    for (const childId of getChildIds(node)) queue.push(childId)
+    for (const childId of copyReferences(node)) queue.push(childId)
   }
 
   return { root, descendants }
@@ -153,7 +167,7 @@ export type CloneNodesIntoResult = {
 }
 
 function attachCopiedCut(cloned: AnyNode, destination: AnyNode) {
-  if (hasNativeTrait(cloned, 'wallCut') && hasNativeTrait(destination, 'joins')) {
+  if (hasNativeTrait(cloned, 'wallCut') && isNativeWall(destination)) {
     cloned.wallId = destination.id
     delete cloned.roofSegmentId
     delete cloned.roofFace
@@ -212,6 +226,26 @@ export function cloneNodesInto(
         same ?? roofVentType(recipe as RoofVentRecipe, (id) => getDestination(id as AnyNodeId))
       idMap.set(node.id, target.id)
       if (getDestination(target.id)) adopted.add(node.id)
+    } else if (node.id !== opts.rootId && !node.parentId && isElementType(node)) {
+      // A definition travels with a selection as a reference, not a new
+      // one-off. Its stable id also finds a previous paste after local edits.
+      let id = node.id
+      if (!getDestination) adopted.add(id)
+      for (let suffix = 1; getDestination; suffix++) {
+        const existing = readElementType({ get: getDestination }, id)
+        if (!existing && !getDestination(id)) break
+        if (
+          existing &&
+          existing.bimClass === node.bimClass &&
+          (existing.shapeSource?.kind === 'native' ? existing.shapeSource.recipeId : undefined) ===
+            recipe
+        ) {
+          adopted.add(node.id)
+          break
+        }
+        id = `${node.id}-${suffix}`
+      }
+      idMap.set(node.id, id)
     }
     if (!idMap.has(node.id)) idMap.set(node.id, freshCopyId(node))
   }
@@ -239,7 +273,7 @@ export function cloneNodesInto(
           delete (cloned as Record<string, unknown>)[key]
     }
     // A type remains a root definition, even when a caller supplies a destination parent.
-    if (cloned.type === 'element-type') cloned.parentId = null
+    if (elementRole(cloned) === 'definition') cloned.parentId = null
     if (isElementNode(cloned) && destinationId) {
       const destination = getDestination?.(destinationId)
       if (
@@ -284,14 +318,6 @@ export function cloneNodesInto(
           'Element paste requires a spatial container or a resolved element destination',
         )
     }
-    if (cloned.type === 'procedural-item') {
-      cloned.attachments = Object.fromEntries(
-        Object.entries(cloned.attachments).flatMap(([id, surface]) => {
-          const fresh = idMap.get(id as AnyNodeId)
-          return fresh ? [[fresh, surface]] : []
-        }),
-      )
-    }
     if (original.id === opts.rootId) {
       root = cloned
     } else {
@@ -309,12 +335,7 @@ export function cloneNodesInto(
       let current: AnyNode | undefined = node
       while (current && !seen.has(current.id)) {
         seen.add(current.id)
-        if (
-          spatialOwner(current, 'storey') ||
-          spatialOwner(current, 'building') ||
-          spatialOwner(current, 'site')
-        )
-          return current.id
+        if (isSpatialContainer(current)) return current.id
         const destination = destinations.get(current.id)
         if (destination) return destination
         if (current === root) {
@@ -363,6 +384,29 @@ export function cloneNodesInto(
   const originals = new Map([...idMap].map(([source, copy]) => [copy, source]))
   const get = (id: string) => copyMap.get(id) ?? getDestination?.(originals.get(id) ?? id)
   const destinationBuilding = ancestorOfKind(get, root, 'building') ?? null
+  // A top may have no stored height. Read its original storeys and surfaces
+  // only when the copy needs them, once per building in this operation.
+  const sources = new Map(nodes.map((n) => [n.id, n]))
+  const graphs = new Map<string, Record<string, AnyNode>>()
+  const graph = (building: string) => {
+    let record = graphs.get(building)
+    if (!record) {
+      const tree = collectSubtree(
+        indexedNodeRecord(
+          get,
+          () => [],
+          () => [],
+        ),
+        building as AnyNodeId,
+      )
+      record = tree
+        ? Object.fromEntries([tree.root, ...tree.descendants].map((n) => [n.id, n]))
+        : {}
+      if (building === destinationBuilding) for (const copy of copies) record[copy.id] = copy
+      graphs.set(building, record)
+    }
+    return record
+  }
   const displacement =
     opts.position && 'position' in root
       ? opts.position.map((value, axis) => value - root.position[axis]!)
@@ -371,27 +415,17 @@ export function cloneNodesInto(
   for (const node of copies) {
     // Removing an external outlet can change a downspout's host surface.
     // Reproject from the copied peers while retaining the new containment.
-    if (isDrain(node) && node.parentId && hasNativeTrait(get(node.parentId), 'roofSurface'))
+    if (isDrain(node) && node.parentId && isNativeRoofSegment(get(node.parentId)))
       Object.assign(node, roofBehavior(node)?.project(node, get(node.parentId), get))
     // Classify before remapping can freeze bindings and erase their coordinate intent.
     const position = node === root ? opts.position : copiedPosition(node, displacement, copiedIds)
     remapCopiedBindings(node, idMap, destinationBuilding, get)
     if (position) positionCopiedNode(node, position, get)
   }
+  for (const node of copies)
+    settleCopiedTop(node, sources.get(originals.get(node.id)!)!, get, graph)
   return { rootId: rootFreshId, nodes: copies, idMap }
 }
-
-/**
- * Source references a preset strips besides `provenance`: the reference
- * inventory's `source` rows with `onPreset: 'strip'` (layer `src`, …).
- */
-const PRESET_STRIPPED_SOURCES = [...EXISTING_REFERENCES, ...METADATA_REFERENCES].filter(
-  (row) =>
-    row.namespace === 'source' &&
-    row.onPreset === 'strip' &&
-    row.kind !== '#scene' &&
-    !row.path.startsWith('provenance.'),
-)
 
 /**
  * A deep copy of `node` as a preset stores it, without its source identity
@@ -403,9 +437,15 @@ const PRESET_STRIPPED_SOURCES = [...EXISTING_REFERENCES, ...METADATA_REFERENCES]
 export function withoutSourceIdentity<T extends AnyNode>(node: T): T {
   const copy = JSON.parse(JSON.stringify(node)) as T & { provenance?: unknown }
   delete copy.provenance
-  for (const row of PRESET_STRIPPED_SOURCES) {
-    if (row.kind === '*' || row.kind === node.type) deleteReferenceField(copy, row.path)
-  }
+  // Capture can include both ends of an internal link. Source identity
+  // is removed on every member; the host strips the root's placement.
+  const refs = presentReferences(node).filter((ref) => ref.onPreset === 'strip')
+  for (const ref of refs) if (ref.namespace === 'source') deleteReferenceField(copy, ref.path)
+  rewriteLinks(
+    copy,
+    refs.filter((ref) => !ref.remaps && ref.namespace === 'node' && ref.role !== 'hierarchy'),
+    () => undefined,
+  )
   return copy
 }
 
@@ -433,15 +473,6 @@ function deleteReferenceField(target: unknown, path: string): void {
   }
 }
 
-const NODE_REFERENCES = [...EXISTING_REFERENCES, ...METADATA_REFERENCES].filter(
-  (row) =>
-    row.namespace === 'node' &&
-    row.kind !== '#scene' &&
-    row.extractor === 'path' &&
-    row.path !== 'children[]' &&
-    !row.path.startsWith('metadata.authorScene'),
-)
-
 /**
  * Whether `node` holds any inventoried node-namespace reference to `targetId`
  * (excluding structural `children[]` lists and author-scene bookkeeping).
@@ -452,8 +483,14 @@ export function nodeReferencesTarget(
   targetKind?: string,
 ): boolean {
   if (node.id === targetId) return false
-  for (const row of NODE_REFERENCES) {
-    if (row.kind !== '*' && row.kind !== node.type) continue
+  for (const row of presentReferences(node)) {
+    if (
+      row.namespace !== 'node' ||
+      row.prefix ||
+      row.path === 'children[]' ||
+      row.path.startsWith('metadata.authorScene')
+    )
+      continue
     if (targetKind && row.targetKinds && !row.targetKinds.includes(targetKind)) continue
     if (readReferenceIds(node, row.path).includes(targetId)) return true
   }

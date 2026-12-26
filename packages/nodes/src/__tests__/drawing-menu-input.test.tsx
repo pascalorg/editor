@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
   CeilingNode,
-  emitter,
   LevelNode,
   nodeRegistry,
   registerNode,
@@ -31,6 +30,7 @@ import { renderCurrentMarkup } from '../../../editor/src/test-utils/render-curre
 import { ceilingDefinition } from '../ceiling/definition'
 import { slabDefinition } from '../slab/definition'
 import { wallDefinition } from '../wall/definition'
+import { click as clickOn } from './press-click'
 
 let restore: () => void
 let html: ReturnType<typeof spyOn>, portal: ReturnType<typeof spyOn>
@@ -158,7 +158,7 @@ async function mountMenu(view: '2d' | '3d') {
 }
 const gridClick = (x: number, z: number) =>
   act(async () =>
-    emitter.emit('grid:click', {
+    clickOn('grid:click', {
       position: [x, 0, z],
       localPosition: [x, 0, z],
       nativeEvent: { altKey: false } as never,

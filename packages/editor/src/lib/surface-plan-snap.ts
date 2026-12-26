@@ -20,7 +20,7 @@ import {
   type WallSnapRadii,
 } from '../components/tools/wall/wall-drafting'
 import useAlignmentGuides from '../store/use-alignment-guides'
-import { isMagneticSnapActive } from '../store/use-editor'
+import { isMagneticSnapActive, isSnappingOff } from '../store/use-editor'
 import useWallSnapIndicator from '../store/use-wall-snap-indicator'
 import { resolveAlignmentForFloorplanView } from './world-grid-snap'
 
@@ -172,7 +172,8 @@ export function resolveSurfacePlanPointSnap(input: SurfacePlanSnapInput): Surfac
 
   const wallSnap = snapWallDraftPointDetailed({
     point: input.rawPoint,
-    walls,
+    // Off, a surface goes where the pointer is: a wall is no part of it to join.
+    walls: isSnappingOff() ? [] : walls,
     step: input.step ?? getSegmentGridStep(),
     magnetic,
     snapRadii: input.snapRadii ?? TUNING.wall.outline,

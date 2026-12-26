@@ -5,6 +5,7 @@ import {
   type NodePatch,
   nodeRegistry,
 } from '@pascal-app/core'
+import { nodeWith } from './node-with'
 
 type Edit = Pick<HandleEditPlan, 'changes'> & Partial<HandleEditPlan>
 type Nodes = Readonly<Record<string, AnyNode>>
@@ -74,7 +75,7 @@ export function drawnEdit(
   const carried = new Map<AnyNodeId, AnyNode>()
   for (const { id, data } of changes.update)
     if (nodes[id] && data.parentId && added.has(data.parentId))
-      carried.set(id, { ...nodes[id], ...data } as AnyNode)
+      carried.set(id, nodeWith(nodes[id], data))
   // An invisible wall is no wall the edit builds, so it is in none of its drafts.
   const lines = changes.create.flatMap(({ node }) =>
     nodeRegistry.forNode(node)?.capabilities.boundsRooms === 'line' && !added.has(node.id)

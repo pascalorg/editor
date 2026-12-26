@@ -12,6 +12,7 @@ import {
   RoofSegmentNode,
   sceneRegistry,
   spatialGridManager,
+  surfaceOf,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
@@ -259,7 +260,7 @@ for (const finish of ['commit', 'cancel'] as const) {
       gesture.preview({
         host: segment,
         feature: face.id,
-        point: [x, node.height / 2, 0],
+        point: surfaceOf(segment, face.id)!.frame(x, node.height / 2).position,
         parentId: LEVEL_ID,
         gridStep: 0,
         view: '3d',

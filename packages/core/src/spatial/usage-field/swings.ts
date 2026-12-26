@@ -1,6 +1,5 @@
-import { isFloorUnderlay } from '../../agent-operations/furniture-kind'
 import { resolveLevelId } from '../../lib/node-ancestry'
-import type { DoorNode, ItemNode, WallNode, ZoneNode } from '../../schema'
+import type { DoorNode, WallNode, ZoneNode } from '../../schema'
 import { isNativeDoor, isNativeWall } from '../../schema/element-base-kinds'
 import { getLevelElevations } from '../../services/storey'
 import { getWallLocalFaceZ } from '../../systems/wall/wall-frame'
@@ -8,7 +7,7 @@ import { PASSAGE_M, type UsageIssue } from './findings'
 import { m, nameOf, quote, unique } from './labels'
 import { type Obstacle, obstacleDistance, obstacleOf } from './obstacles'
 import { doorwayRing } from './openings'
-import { isFoliage, isPiecePrism, roomAt } from './pieces'
+import { isFoliage, isPiecePrism, roomAt, underlayAt } from './pieces'
 import type { LevelShapes, Prism, UsageShapes } from './types'
 import type { Nodes } from './walls'
 import { wayIn } from './way-in'
@@ -137,8 +136,7 @@ function continues(a: WallNode, b: WallNode): boolean {
  */
 export function swingReader(nodes: Nodes, shapes: UsageShapes, level: LevelShapes) {
   const baseY = getLevelElevations(nodes as never).get(level.levelId)?.baseY ?? 0
-  const isUnderlay = (prism: Prism) =>
-    nodes[prism.nodeId]?.type === 'item' && isFloorUnderlay(nodes[prism.nodeId] as ItemNode)
+  const isUnderlay = (prism: Prism) => underlayAt(nodes, prism)
   const prisms = level.prisms.filter((prism) => !isUnderlay(prism))
   const pieces = prisms.filter((p) => isPiecePrism(p) && !isFoliage(nodes, p.nodeId))
   const walls = prisms.filter((p) => p.kind === 'wall')

@@ -1,3 +1,4 @@
+import { settleCopiedTop } from '../../intent/copy'
 import { polygonCentroid } from '../../lib/polygon-label'
 import { getRoomBaseElevation } from '../../lib/room-floor-feasibility'
 import { extractRooms } from '../../lib/room-graph'
@@ -301,7 +302,8 @@ export function planZoneTransform(
         Object.assign(next, { [key]: undefined })
         if ('supportedBy' in next && next.supportedBy?.nodeId === ref) delete next.supportedBy
         if ('base' in next && next.base?.target === ref) delete next.base
-        if ('top' in next && next.top?.target === ref) delete next.top
+        if ('top' in next && next.top && 'target' in next.top && next.top.target === ref)
+          delete next.top
       }
     }
     if (duplicate && next.type === 'floor-opening' && next.ownerId) {
@@ -429,6 +431,17 @@ export function planZoneTransform(
     scratch[id] = next
     idMap[sourceId] ??= [id]
   }
+  if (duplicate)
+    for (const id of moving) {
+      const source = nodes[sourceFor.get(id) ?? id]
+      if (source)
+        settleCopiedTop(
+          scratch[id]!,
+          source,
+          (id) => scratch[id],
+          () => scratch,
+        )
+    }
   if (mezzanine) {
     repairTransformChildren(scratch, nodes)
     return {

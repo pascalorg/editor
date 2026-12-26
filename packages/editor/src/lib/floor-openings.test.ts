@@ -4,15 +4,18 @@ import {
   BuildingNode,
   createMezzanine,
   createZone,
-  type FloorOpeningNode,
+  FloorOpeningNode,
+  type GridEvent,
   generateId,
   initSpaceDetectionSync,
   isNativeSlab,
   LevelNode,
+  StairNode,
   structureChangeBatch,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { openingUnderClick } from '../components/editor/floor-openings-overlay'
 import { runHistoryShortcut } from '../hooks/use-keyboard'
 import useEditor from '../store/use-editor'
 import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
@@ -201,6 +204,30 @@ describe('Edit floor, Done and Delete return to the room', () => {
     expect(useEditor.getState().room).toEqual({ levelId: UPPER, zoneId: upperRoom })
   })
 
+  test('Edit floor ends with the tool that is picked, on an opening of it as well', () => {
+    const id = cutVoid()
+    for (const mode of ['build', 'material-paint', 'delete'] as const) {
+      useEditor.getState().setMode('select')
+      useEditor.getState().selectRoom({ levelId: UPPER, zoneId: upperRoom })
+      startFloorEdit(upperRoom)
+      useViewer.getState().setSelection({ selectedIds: [id as never] })
+      expect(useFloorEditSession.getState().session).not.toBeNull()
+      useEditor.getState().setMode(mode)
+      expect([mode, useFloorEditSession.getState().session]).toEqual([mode, null])
+    }
+    useEditor.getState().setMode('select')
+  })
+
+  test('Edit floor ends with the last selection in it, an opening', () => {
+    const id = cutVoid()
+    useEditor.getState().selectRoom({ levelId: UPPER, zoneId: upperRoom })
+    startFloorEdit(upperRoom)
+    useViewer.getState().setSelection({ selectedIds: [id as never] })
+    useEditor.getState().clearRoom()
+    useViewer.getState().setSelection({ selectedIds: [] })
+    expect(useFloorEditSession.getState().session).toBeNull()
+  })
+
   test('undo then redo of a new opening while editing the floor: the shortcuts reach the scene', () => {
     useEditor.getState().selectRoom({ levelId: UPPER, zoneId: upperRoom })
     expect(startFloorEdit(upperRoom)).toBe(true)
@@ -228,4 +255,42 @@ describe('Edit floor, Done and Delete return to the room', () => {
     expect(history()).toBe(before + 1)
     expect(useEditor.getState().room).toEqual({ levelId: UPPER, zoneId: upperRoom })
   })
+  test('closing the opening of a stair turns the stair off and lands on the stair', () => {
+    const stair = StairNode.parse({
+      id: 'stair_openings',
+      parentId: GROUND,
+      slabOpeningMode: 'destination',
+    })
+    useScene.getState().createNode(stair, GROUND)
+    const owned = FloorOpeningNode.parse({
+      id: 'floor-opening_owned',
+      parentId: UPPER,
+      source: 'stair',
+      ownerId: stair.id,
+      polygon: rect(2, 1, 3, 4),
+    })
+    useScene.getState().createNode(owned, UPPER)
+    const before = history()
+    expect(deleteFloorOpening(owned.id)).toBe(true)
+    expect(openings()).toEqual([])
+    expect(nodes()[stair.id]).toMatchObject({ slabOpeningMode: 'none' })
+    expect(history()).toBe(before + 1)
+    expect(useViewer.getState().selection.selectedIds).toEqual([stair.id])
+  })
+})
+
+test('an opening drawn on the ceiling below is picked on the floor above, which it opens', () => {
+  const host = describeOpeningHost(nodes(), groundRoom, 'ceiling')!
+  const result = planFloorOpening(nodes(), host, 'ceiling', rect(2, 1, 4, 2))
+  if ('message' in result) throw Error(result.message)
+  useScene.getState().applyNodeChanges(structureChangeBatch(result.plan.changes))
+  const id = result.plan.openingIds[0]!
+  // Straight down on the storey above, its floor as high as the levels' own origin here.
+  const down = (x: number, z: number) =>
+    ({ localRay: { origin: [x, 5, z], direction: [0, -1, 0] } }) as unknown as GridEvent
+  expect(upperPlateHoles()).toHaveLength(1)
+  expect(openingUnderClick(nodes(), UPPER, down(3, 1.5))?.id as string).toBe(id)
+  expect(openingUnderClick(nodes(), UPPER, down(6, 4))).toBeNull()
+  useScene.getState().updateNode(id as FloorOpeningNode['id'], { cutsAdjacent: false })
+  expect(openingUnderClick(nodes(), UPPER, down(3, 1.5))).toBeNull()
 })

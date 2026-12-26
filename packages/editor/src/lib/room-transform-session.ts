@@ -3,6 +3,7 @@ import {
   applyZoneTransformPlan,
   duplicateZone,
   generateId,
+  nodeAt,
   type Point,
   rotateZone,
   type StructureNodes,
@@ -145,8 +146,8 @@ export function planRoomTransform(
   }
   if (session.kind !== 'duplicate') return transformZone(nodes, input)
   const plan = duplicateZone(nodes, input)
-  const zone = nodes[session.zoneId]
-  if (zone?.type !== 'zone' || zone.floor?.support !== 'open' || plan.conflicts?.length) return plan
+  const zone = nodeAt(nodes, session.zoneId, 'zone')
+  if (!zone || zone.floor?.support !== 'open' || plan.conflicts?.length) return plan
   // Core slides a mezzanine copy clear of a conflict on its own; the carry
   // places it where the pointer is or not at all, and says why.
   const created = plan.changes.find(

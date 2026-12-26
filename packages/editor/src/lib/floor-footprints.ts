@@ -4,6 +4,7 @@ import {
   acquireSceneHistoryPause,
   applyStructureReconciliation,
   area,
+  childrenAt,
   DEFAULT_FOUNDATION_HEIGHT,
   type FloorFoundationPatch,
   generateId,
@@ -12,6 +13,7 @@ import {
   intersection,
   isNativeSlab,
   levelFootprints,
+  nodeAt,
   queryNodes,
   roomDrawnFloor,
   type SlabNode,
@@ -49,8 +51,8 @@ export const isBase = (node: AnyNode | null | undefined): node is SlabNode =>
  * one it was taken from, while it still stands on the room's level.
  */
 function authoredFloorOwner(nodes: Record<string, AnyNode>, zoneId: string): SlabNode | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || !zone.parentId) return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone?.parentId) return null
   const drawn = roomDrawnFloor(nodes, zoneId)
   if (drawn) return nodes[drawn.slabId] as SlabNode
   const source = zone.floor?.sourceSlabId ? nodes[zone.floor.sourceSlabId] : undefined
@@ -63,8 +65,8 @@ function authoredFloorOwner(nodes: Record<string, AnyNode>, zoneId: string): Sla
  * the footprint plate listing the room. Null when the room has none.
  */
 export function roomFloorOwner(nodes: Record<string, AnyNode>, zoneId: string): SlabNode | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || !zone.parentId) return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone?.parentId) return null
   return (
     authoredFloorOwner(nodes, zoneId) ??
     levelFootprints(nodes, zone.parentId).find((plate) => plate.zoneIds?.includes(zoneId)) ??
@@ -78,8 +80,8 @@ export function roomFloorOwner(nodes: Record<string, AnyNode>, zoneId: string): 
  * a footprint's (a plate that only brushes it is not where its floor is).
  */
 export function roomFootprint(nodes: Record<string, AnyNode>, zoneId: string): SlabNode | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || !zone.parentId) return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone?.parentId) return null
   const plates = levelFootprints(nodes, zone.parentId)
   const listed = plates.find((plate) => plate.zoneIds?.includes(zoneId))
   if (listed) return listed
@@ -265,11 +267,11 @@ type NodeMap = Record<string, AnyNode>
 
 /** Every level of the building a level belongs to (just that level when it has none). */
 function buildingLevelIds(nodes: NodeMap, levelId: string | null | undefined): string[] {
-  const level = levelId ? nodes[levelId] : undefined
-  if (level?.type !== 'level') return []
-  const building = level.parentId ? nodes[level.parentId] : undefined
-  if (building?.type !== 'building') return [level.id]
-  return building.children.filter((id) => nodes[id]?.type === 'level')
+  const level = nodeAt(nodes, levelId, 'level')
+  if (!level) return []
+  const building = nodeAt(nodes, level.parentId, 'building')
+  if (!building) return [level.id]
+  return childrenAt(nodes, building, 'level').map(({ id }) => id)
 }
 
 /**

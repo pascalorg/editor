@@ -7,20 +7,22 @@ import {
   getWallArcData,
   getWallFaceOffsets,
   LevelNode,
+  RoofNode,
+  RoofSegmentNode,
+  readOnlyNodeRecord,
   SlabNode,
   sceneRegistry,
   WallNode,
+  ZoneNode,
 } from '@pascal-app/core'
 import { migrateCeilingRoomLinks, migrateRoomZones } from '@pascal-app/core/scene-migrations'
 import { BoxGeometry, Mesh, MeshBasicMaterial } from 'three'
 import {
   buildRoomAssembly,
   getRoomAssembly,
-  type RoomAssemblyHeights,
   resolveRoomAssemblyHeights,
-  roomWallFaces,
 } from './room-assembly-overlay'
-import { RoomSelectionIndex, type RoomSelectionRecord } from './room-selection'
+import { describeZoneOutline, RoomSelectionIndex, type RoomSelectionRecord } from './room-selection'
 
 const levelId = 'level_room_assembly'
 const buildingId = 'building_room_assembly'
@@ -82,15 +84,6 @@ function withNodes(nodes: Record<string, AnyNode>, ...added: AnyNode[]) {
   } as Record<string, AnyNode>
 }
 
-const heights = (tops: Record<string, number>, floorY = 0): RoomAssemblyHeights => ({
-  floorY,
-  wallTops: new Map(Object.entries(tops)),
-  ceiling: null,
-})
-
-const length = ({ from, to }: { from: readonly number[]; to: readonly number[] }) =>
-  Math.hypot(to[0]! - from[0]!, to[1]! - from[1]!)
-
 function yValues(array: Float32Array) {
   const ys = new Set<number>()
   for (let i = 1; i < array.length; i += 3) ys.add(Math.round(array[i]! * 1000) / 1000)
@@ -99,31 +92,20 @@ function yValues(array: Float32Array) {
 
 afterEach(() => sceneRegistry.clear())
 
-describe('room assembly faces', () => {
-  test('only the room-facing face, clipped at the partition and the corners', () => {
-    const room = roomAt(new RoomSelectionIndex(levelId).update(twoRooms()), [2, 2])
-    const faces = roomWallFaces(room.geometry)
-    const byWall = new Map<string, typeof faces>()
-    for (const face of faces) byWall.set(face.wallId, [...(byWall.get(face.wallId) ?? []), face])
-    expect([...byWall.keys()].sort()).toEqual(
-      ['wall_north', 'wall_shared', 'wall_south', 'wall_west'].sort(),
-    )
-    const south = byWall.get('wall_south')!
-    expect(south.every(({ face }) => face === 'a')).toBe(true)
-    for (const { from, to } of south) {
-      expect(from[1]).toBeCloseTo(0.1)
-      expect(to[1]).toBeCloseTo(0.1)
-      for (const x of [from[0], to[0]]) {
-        expect(x).toBeGreaterThanOrEqual(0.1 - 1e-6)
-        expect(x).toBeLessThanOrEqual(3.9 + 1e-6)
-      }
-    }
-    expect(south.reduce((sum, face) => sum + length(face), 0)).toBeCloseTo(3.8)
-    // The partition contributes its west face only.
-    for (const { from, to } of byWall.get('wall_shared')!) {
-      expect(from[0]).toBeCloseTo(3.9)
-      expect(to[0]).toBeCloseTo(3.9)
-    }
+describe('clear room faces', () => {
+  test('the inner faces end at the partition and the corners', () => {
+    const nodes = twoRooms()
+    const room = roomAt(new RoomSelectionIndex(levelId).update(nodes), [2, 2])
+    expect(room.clearPolygon[0]?.outer).toEqual([
+      [0.1, 0.1],
+      [3.9, 0.1],
+      [3.9, 3.9],
+      [0.1, 3.9],
+    ])
+    const volume = resolveRoomAssemblyHeights(room, nodes)!
+    const highlight = getRoomAssembly(room.geometry, volume)
+    expect(highlight.surfaces.subarray(0, volume.wallQuads.length)).toEqual(volume.wallQuads)
+    expect(highlight.outline).toEqual(volume.outlineSegments)
   })
 
   test('a T-stem splits the host face into per-room t-ranges', () => {
@@ -135,56 +117,33 @@ describe('room assembly faces', () => {
       [lower, 0.1, 1.9],
       [upper, 2.1, 3.9],
     ] as const) {
-      const shared = roomWallFaces(room.geometry).filter(({ wallId }) => wallId === 'wall_shared')
       const span = room.spans.find(({ boundaryId }) => boundaryId === 'wall_shared')!
-      expect(shared.reduce((sum, face) => sum + length(face), 0)).toBeCloseTo(zMax - zMin)
-      for (const { from, to, face } of shared) {
-        expect(face).toBe(span.face)
-        for (const [x, z] of [from, to]) {
-          expect(x).toBeCloseTo(4.1)
-          expect(z).toBeGreaterThanOrEqual(zMin - 1e-6)
-          expect(z).toBeLessThanOrEqual(zMax + 1e-6)
-          const t = z / 4
-          expect(t).toBeGreaterThanOrEqual(span.t0 - 1e-6)
-          expect(t).toBeLessThanOrEqual(span.t1 + 1e-6)
-        }
-      }
+      const shared = room.clearPolygon[0]!.outer.filter(([x]) => x === 4.1)
+      expect(shared.map(([, z]) => z).sort()).toEqual([zMin, zMax])
+      expect(zMin / 4).toBeGreaterThanOrEqual(span.t0 - 1e-6)
+      expect(zMax / 4).toBeLessThanOrEqual(span.t1 + 1e-6)
     }
   })
 
-  test('curved faces follow the offset arc and only draw verticals at their ends', () => {
+  test('curved faces follow the offset arc', () => {
     const nodes = twoRooms()
     const curved = { ...(nodes.wall_shared as WallNode), curveOffset: 0.5 }
     const room = roomAt(
       new RoomSelectionIndex(levelId).update({ ...nodes, [curved.id]: curved }),
       [1, 2],
     )
-    const faces = roomWallFaces(room.geometry).filter(({ wallId }) => wallId === curved.id)
-    expect(faces.length).toBeGreaterThan(4)
     const arc = getWallArcData(curved)!
-    const face = faces[0]!.face
+    const face = room.spans.find((s) => s.boundaryId === curved.id)!.face
     const radius = arc.radius - arc.direction * getWallFaceOffsets(curved)[face]
-    for (const { from, to } of faces) {
-      for (const [x, z] of [from, to])
-        expect(Math.hypot(x - arc.center.x, z - arc.center.y)).toBeCloseTo(radius, 2)
-    }
-    const tops = Object.fromEntries(room.boundaryWallIds.map((id) => [id, 2.5]))
-    const { outline } = buildRoomAssembly(room.geometry, heights(tops))
-    let verticals = 0
-    for (let i = 0; i < outline.length; i += 6) {
-      if (
-        outline[i + 1]! !== outline[i + 4]! &&
-        Math.hypot(outline[i]! - outline[i + 3]!, outline[i + 2]! - outline[i + 5]!) < 1e-6
-      )
-        verticals++
-    }
-    // Four walls, two run ends each; the arc's chords share their joints.
-    expect(verticals).toBe(8)
+    const points = room.clearPolygon[0]!.outer.filter(([x]) => x > 3)
+    expect(points.length).toBeGreaterThan(4)
+    for (const [x, z] of points)
+      expect(Math.hypot(x - arc.center.x, z - arc.center.y)).toBeCloseTo(radius, 2)
   })
 })
 
 describe('room assembly geometry', () => {
-  test('walls rise from the plate top to their own tops; the ceiling sits at its height', () => {
+  test('the highlight encloses the room between the floor finish and the ceiling', () => {
     const base = twoRooms()
     const initial = roomAt(new RoomSelectionIndex(levelId).update(base), [2, 2])
     const polygon: [number, number][] = [
@@ -200,17 +159,12 @@ describe('room assembly geometry', () => {
     )
     const room = roomAt(new RoomSelectionIndex(levelId).update(nodes), [2, 2])
     const resolved = resolveRoomAssemblyHeights(room, nodes)
-    expect(resolved.floorY).toBe(0.3)
-    expect(resolved.ceiling?.y).toBe(2.4)
-    expect(resolved.wallTops.get('wall_south')).toBe(2.1)
-    const planeTop = resolved.wallTops.get('wall_west')!
-    expect(planeTop).toBeGreaterThan(2.1)
-    const assembly = buildRoomAssembly(room.geometry, resolved)
+    expect(resolved?.baseY).toBe(0.3)
+    expect(resolved?.maxTopY).toBe(2.4)
+    const assembly = buildRoomAssembly(resolved)
     expect(yValues(assembly.floor)).toEqual([0.305])
-    expect(yValues(assembly.surfaces)).toEqual(
-      [0.305, 2.1, 2.38, Math.round(planeTop * 1000) / 1000].sort((a, b) => a - b),
-    )
-    expect(yValues(assembly.outline)).toContain(2.38)
+    expect(yValues(assembly.surfaces)).toEqual([0.3, 2.4])
+    expect(yValues(assembly.outline)).toEqual([0.3, 2.4])
     expect(assembly.floor.length).toBeGreaterThan(0)
   })
 
@@ -218,18 +172,24 @@ describe('room assembly geometry', () => {
     const index = new RoomSelectionIndex(levelId)
     const nodes = twoRooms()
     const room = roomAt(index.update(nodes), [2, 2])
-    const tops = Object.fromEntries(room.boundaryWallIds.map((id) => [id, 2.5]))
-    const first = getRoomAssembly(room.geometry, heights(tops))
-    // A fresh heights object with equal values and an unrelated scene edit both hit.
-    expect(getRoomAssembly(room.geometry, heights({ ...tops }))).toBe(first)
+    const indexed = readOnlyNodeRecord(nodes)
+    const volume = resolveRoomAssemblyHeights(room, indexed)
+    const first = getRoomAssembly(room.geometry, volume)
     const zone = nodes[room.zoneId]!
-    const renamed = roomAt(
-      index.update({ ...nodes, [zone.id]: { ...zone, name: 'Kitchen' } as AnyNode }),
-      [2, 2],
-    )
+    const next = readOnlyNodeRecord({
+      ...nodes,
+      [zone.id]: { ...zone, name: 'Kitchen' } as AnyNode,
+    })
+    const renamed = roomAt(index.update(next), [2, 2])
     expect(renamed.geometry).toBe(room.geometry)
-    expect(getRoomAssembly(renamed.geometry, heights(tops))).toBe(first)
-    expect(getRoomAssembly(room.geometry, heights({ ...tops, wall_south: 2 }))).not.toBe(first)
+    expect(getRoomAssembly(renamed.geometry, resolveRoomAssemblyHeights(renamed, next))).toBe(first)
+    const live = resolveRoomAssemblyHeights(
+      room,
+      indexed,
+      new Map([[room.zoneId, { top: { value: 5 } }]]),
+    )
+    expect(getRoomAssembly(room.geometry, live)).not.toBe(first)
+    expect(live?.meanTopY).toBe(5)
     const moved = roomAt(
       index.update({
         ...nodes,
@@ -238,7 +198,7 @@ describe('room assembly geometry', () => {
       [2, 2],
     )
     expect(moved.geometry).not.toBe(room.geometry)
-    const rebuilt = getRoomAssembly(moved.geometry, heights(tops))
+    const rebuilt = getRoomAssembly(moved.geometry, volume)
     expect(rebuilt).not.toBe(first)
     expect(rebuilt.floor.length).toBeGreaterThan(0)
   })
@@ -272,4 +232,143 @@ describe('room assembly geometry', () => {
       expect(source).not.toMatch(/\.material\s*=[^=]|userData|sceneRegistry\.nodes\.set/)
     }
   })
+})
+
+test('a roof-bound room highlight follows the ridge and refreshes when it moves', () => {
+  const roof = RoofNode.parse({
+    id: 'roof_loft',
+    parentId: levelId,
+    position: [0, 3, 0],
+    children: ['rseg_loft'],
+  })
+  const segment = RoofSegmentNode.parse({
+    id: 'rseg_loft',
+    parentId: roof.id,
+    width: 8,
+    depth: 6,
+    pitch: 45,
+    roofType: 'gable',
+    overhang: 0,
+  })
+  const zone = ZoneNode.parse({
+    id: 'zone_loft',
+    name: 'Loft',
+    parentId: levelId,
+    polygon: [
+      [-4, -3],
+      [4, -3],
+      [4, 3],
+      [-4, 3],
+    ],
+    spaceRole: 'room',
+    top: { target: roof.id, feature: 'underside', offset: 0 },
+  })
+  const room = describeZoneOutline(levelId, zone)
+  const nodes = scene([], [roof, zone])
+  nodes[segment.id] = segment
+  const highlight = (graph: Record<string, AnyNode>) =>
+    getRoomAssembly(room.geometry, resolveRoomAssemblyHeights(room, graph))
+  const first = highlight(nodes)
+  expect(first.floor.length).toBeGreaterThan(0)
+  expect(first.outline.length).toBeGreaterThan(0)
+  const peak = Math.max(...yValues(first.surfaces))
+  expect(peak).toBeGreaterThan(5)
+  const live = resolveRoomAssemblyHeights(room, nodes, new Map([[segment.id, { pitch: 30 }]]))
+  expect(live!.maxTopY).toBeLessThan(peak - 0.5)
+  expect(highlight(nodes).surfaces).toEqual(first.surfaces)
+  const raised = highlight({ ...nodes, [roof.id]: { ...roof, position: [0, 4, 0] } })
+  expect(Math.max(...yValues(raised.surfaces))).toBeCloseTo(peak + 1)
+})
+
+test('a top preview reuses the roof over two joined openings until the outline or roof changes', () => {
+  const roof = RoofNode.parse({
+    id: 'roof_a',
+    parentId: levelId,
+    position: [0, 3, 0],
+    children: ['rseg_a'],
+  })
+  const segment = RoofSegmentNode.parse({
+    id: 'rseg_a',
+    parentId: roof.id,
+    width: 6,
+    depth: 6,
+    pitch: 45,
+    roofType: 'gable',
+  })
+  const top = { target: roof.id, feature: 'underside', offset: 0 }
+  const zone = ZoneNode.parse({
+    id: 'zone_loft',
+    name: 'Loft',
+    parentId: levelId,
+    spaceRole: 'room',
+    top,
+    polygon: [
+      [-3, -3],
+      [3, -3],
+      [3, 3],
+      [-3, 3],
+    ],
+  })
+  const lower = (id: string, x: number) =>
+    ZoneNode.parse({
+      id,
+      name: id,
+      spaceRole: 'room',
+      parentId: 'level_lower',
+      top: { value: 5 },
+      polygon: [
+        [x, 0],
+        [x + 1, 0],
+        [x + 1, 1],
+        [x, 1],
+      ],
+    })
+  const nodes = readOnlyNodeRecord(
+    Object.fromEntries(
+      [
+        BuildingNode.parse({ id: buildingId, children: ['level_lower', levelId] }),
+        LevelNode.parse({
+          id: 'level_lower',
+          parentId: buildingId,
+          level: 0,
+          height: 3,
+          children: ['zone_a', 'zone_b'],
+        }),
+        LevelNode.parse({
+          id: levelId,
+          parentId: buildingId,
+          level: 1,
+          height: 3,
+          children: [roof.id, zone.id],
+        }),
+        RoofNode.parse({ id: 'roof_other', parentId: levelId }),
+        lower('zone_a', -1),
+        lower('zone_b', 0),
+        zone,
+        roof,
+        segment,
+      ].map((n) => [n.id, n]),
+    ),
+  )
+  const room = describeZoneOutline(levelId, zone)
+  const preview = (fields: Record<string, unknown>) =>
+    resolveRoomAssemblyHeights(room, nodes, new Map([[zone.id, fields]]))
+  const offer = resolveRoomAssemblyHeights(room, nodes)
+  expect(offer?.floorArea).toBe(34)
+  expect(preview({ top: { value: 2 } })?.meanTopY).toBe(2)
+  expect(preview({ top: { ...top } }) === offer).toBeTrue()
+  expect(
+    preview({
+      polygon: [
+        [-2, -2],
+        [2, -2],
+        [2, 2],
+        [-2, 2],
+      ],
+    })?.floorArea,
+  ).toBe(14)
+  const unrelated = new Map([['roof_other', { position: [0, 5, 0] }]])
+  expect(resolveRoomAssemblyHeights(room, nodes, unrelated) === offer).toBeTrue()
+  const raised = new Map([[roof.id, { position: [0, 4, 0] }]])
+  expect(resolveRoomAssemblyHeights(room, nodes, raised)?.maxTopY).toBeCloseTo(offer!.maxTopY + 1)
 })

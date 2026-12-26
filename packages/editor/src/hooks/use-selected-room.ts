@@ -2,8 +2,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  isNativeSlab,
-  isNativeWall,
+  nodeAt,
   nodeRegistry,
   useScene,
   useSceneNodeSelector,
@@ -92,8 +91,8 @@ export function useSelectedRoom() {
  */
 export function useZoneRoom(zoneId: string | null): { record: RoomSelectionRecord | null } | null {
   const levelId = useSceneNodeSelector((nodes) => {
-    const zone = zoneId ? nodes[zoneId as AnyNodeId] : undefined
-    return zone?.type === 'zone' && zone.spaceRole === 'room' ? (zone.parentId ?? null) : null
+    const zone = nodeAt(nodes, zoneId, 'zone')
+    return zone && zone.spaceRole === 'room' ? (zone.parentId ?? null) : null
   })
   const rooms = useRoomRecords(levelId)
   if (!(zoneId && levelId)) return null
@@ -114,7 +113,6 @@ export function resolveEditorRoomHit(
   point: readonly [number, number],
   view: '2d' | '3d',
 ) {
-  if (node && !isNativeWall(node) && !isNativeSlab(node) && node.type !== 'ceiling') return null
   const index = getRoomSelectionIndex(levelId)
   hitPoint[0] = point[0]
   hitPoint[1] = point[1]

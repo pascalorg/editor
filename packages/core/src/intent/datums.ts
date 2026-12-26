@@ -5,6 +5,7 @@ import type { AnyNode } from '../schema/types'
 export const DATUM_REGISTRY: Readonly<Record<string, readonly string[]>> = Object.freeze({
   slab: Object.freeze(['surface']),
   level: Object.freeze(['elevation', 'top']),
+  roof: Object.freeze(['underside']),
   'structural-grid': Object.freeze(['axis']),
 })
 export function datumFeatures(node: Pick<AnyNode, 'type'> | undefined): readonly string[] {

@@ -62,6 +62,7 @@ export function* settleIntentSteps(
     for (const feature of [...datumFeatures(reader.previous!(id)!), '*'])
       for (const follower of reader.followers(targetKey(id, feature)))
         if (!lost.has(follower)) followers.add(follower)
+  let before: Readonly<Record<string, AnyNode>> | undefined
   if (reader.previous) {
     // A new storey has no incoming bindings yet. Its building owns the
     // service range, including open-ended ranges and insertions below grade.
@@ -77,7 +78,7 @@ export function* settleIntentSteps(
     }
     const nodes = indexedNodeRecord(get, reader.byKind, reader.ids, true)
     const previous = reader.previous
-    const before = indexedNodeRecord(
+    before = indexedNodeRecord(
       previous,
       (kind) => [
         ...reader
@@ -99,7 +100,7 @@ export function* settleIntentSteps(
   for (const id of followers) {
     const node = get(id)
     if (node) {
-      const freeze = freezeBindings(node, lost, get)
+      const freeze = freezeBindings(node, lost, get, before)
       if (freeze) write(freeze)
     }
     yield
@@ -147,7 +148,8 @@ export function* settleIntentSteps(
       }
     }
   }
-  for (const patch of yield* resolveIntentSteps({ ...reader, get }, ids)) write(patch)
+  for (const patch of yield* resolveIntentSteps({ ...reader, get, priorNodes: before }, ids))
+    write(patch)
   return [...patches.values()]
 }
 export function settleIntent(reader: IntentReader, changed: Iterable<string>): NodePatch[] {

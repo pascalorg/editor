@@ -1,3 +1,5 @@
+import { queryNodes } from '../runtime/node-queries'
+import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, SlabNode, ZoneNode } from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 import {
@@ -35,16 +37,18 @@ const footprint = (node: { polygon: SlabNode['polygon']; holes?: SlabNode['holes
   holes: node.holes ?? [],
 })
 
-const memo = new WeakMap<object, Map<string, RoomDrawnFloor | null>>()
+const memo = new WeakMap<object, { version: number; rooms: Map<string, RoomDrawnFloor | null> }>()
 
 export function roomDrawnFloor(nodes: Nodes, zoneId: string): RoomDrawnFloor | null {
+  const version = nodeRecordVersion(nodes)
+  if (version === undefined) return computeRoomDrawnFloor(nodes, zoneId)
   let cache = memo.get(nodes)
-  if (!cache) {
-    cache = new Map()
+  if (cache?.version !== version) {
+    cache = { version, rooms: new Map() }
     memo.set(nodes, cache)
   }
-  if (!cache.has(zoneId)) cache.set(zoneId, computeRoomDrawnFloor(nodes, zoneId))
-  return cache.get(zoneId)!
+  if (!cache.rooms.has(zoneId)) cache.rooms.set(zoneId, computeRoomDrawnFloor(nodes, zoneId))
+  return cache.rooms.get(zoneId)!
 }
 
 function computeRoomDrawnFloor(nodes: Nodes, zoneId: string): RoomDrawnFloor | null {
@@ -64,7 +68,7 @@ function computeRoomDrawnFloor(nodes: Nodes, zoneId: string): RoomDrawnFloor | n
   // The same overlap that keeps the room out of plate derivation.
   if (area(intersection(room, footprint(source))) <= 1e-4) return null
   const roomArea = area([room])
-  const slabs = Object.values(nodes)
+  const slabs = queryNodes(nodes, { type: 'slab', parentId: zone.parentId })
     .filter(
       (node): node is SlabNode =>
         isDrawnSlab(node) &&
@@ -87,7 +91,7 @@ function computeRoomDrawnFloor(nodes: Nodes, zoneId: string): RoomDrawnFloor | n
   shown.sort((a, b) => b.visible - a.visible || b.slab.elevation - a.slab.elevation)
   const slab = shown[0]?.slab ?? source
   const minor = Math.max(0.05, roomArea * 0.02)
-  const sharedZoneIds = Object.values(nodes)
+  const sharedZoneIds = queryNodes(nodes, { type: 'zone', parentId: zone.parentId })
     .filter(
       (node): node is ZoneNode =>
         node.type === 'zone' &&

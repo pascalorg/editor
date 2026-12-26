@@ -19,7 +19,14 @@ import {
   useInteractive,
 } from '@pascal-app/core'
 import { resolveElevatorSupportY, turnActions } from '@pascal-app/editor'
-import { lengthText, levelText, noticesField } from '../shared/inspector-copy'
+import {
+  lengthText,
+  levelText,
+  noticesField,
+  openingField,
+  openingSwitch,
+  openingsTurnedOff,
+} from '../shared/inspector-copy'
 import { useElevatorCutaway } from './inspection'
 import {
   ELEVATOR_PRESETS,
@@ -322,6 +329,17 @@ function elevatorGroups(node: ElevatorNode, context: Context): ParamGroup<ParamV
       ],
     },
     {
+      label: 'Opening',
+      fields: [
+        openingField(
+          /* i18n */ {
+            id: 'node.elevator.panel.openingThrough',
+            message: 'Openings in the floors and ceilings',
+          },
+        ),
+      ],
+    },
+    {
       label: 'Access',
       fields: served.map((level) => ({
         key: ACCESS + level.id,
@@ -401,6 +419,8 @@ function elevatorValue(node: ElevatorNode, key: string, { sceneApi }: Context): 
       return endsOf(node, nodes).to
     case 'defaultLevelId':
       return defaultStop(node, nodes)
+    case 'slabOpeningMode':
+      return openingSwitch(node.id, nodes, node.slabOpeningMode ?? 'destination')
   }
   return (node as ParamValues)[key]
 }
@@ -538,8 +558,13 @@ export const elevatorTarget: ParametricTarget<ElevatorNode> = {
       setView?.({ cutaway: patch.cutaway })
       return
     }
-    const data = elevatorInspectorPatch(node, patch, sceneApi.nodes() as Nodes)
-    if (data) sceneApi.update(node.id as AnyNodeId, data)
+    const nodes = sceneApi.nodes() as Nodes
+    const data = elevatorInspectorPatch(node, patch, nodes)
+    if (data)
+      sceneApi.applyChanges!({
+        update: [{ id: node.id as AnyNodeId, data }],
+        delete: openingsTurnedOff(node.id, nodes, patch),
+      })
   },
   actions: elevatorActions,
 }

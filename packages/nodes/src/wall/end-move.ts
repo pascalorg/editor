@@ -6,7 +6,9 @@ import {
   followJoins,
   type HandleEditPlan,
   isNativeWall,
+  mayJoin,
   needsRoom,
+  noWallEdit,
   planWallJoinEdit,
   planWallSplitAtPoint,
   queryNodes,
@@ -20,8 +22,8 @@ import {
   type WallReason,
   wallEdit,
 } from '@pascal-app/core'
-import { wordedWallEdit } from '@pascal-app/editor'
-import type { Line, Nodes, WallLevel } from './edit-plan'
+import { isSnappingOff, wordedWallEdit } from '@pascal-app/editor'
+import { type Line, lastThatFits, type Nodes, type WallLevel } from './edit-plan'
 
 export type WallEnd = 'start' | 'end'
 type Changes = {
@@ -31,7 +33,6 @@ type Changes = {
 }
 
 const samePoint = (a: WallPlanPoint, b: WallPlanPoint) => a[0] === b[0] && a[1] === b[1]
-export const farEnd = (end: WallEnd): WallEnd => (end === 'start' ? 'end' : 'start')
 
 /** Only direct end incidences follow. A through port can have unrelated taps. */
 export function wallsAtEnd(wall: WallNode, end: WallEnd, beside: readonly WallNode[]): WallNode[] {
@@ -43,7 +44,7 @@ export function wallsAtEnd(wall: WallNode, end: WallEnd, beside: readonly WallNo
   return beside.filter((other) => ids.has(other.id))
 }
 
-export function linkedEndUpdates(
+function linkedEndUpdates(
   wall: WallNode,
   end: WallEnd,
   to: WallPlanPoint,
@@ -77,10 +78,13 @@ function endLines(
 }
 
 /** Whether the doors and windows of every wall the end moves still have room. */
-export const endFits = (level: WallLevel, end: WallEnd, to: WallPlanPoint, detached: boolean) =>
+const endFits = (level: WallLevel, end: WallEnd, to: WallPlanPoint, detached: boolean) =>
   !needsRoom(endStuck(level, end, to, detached))
-export const endStuck = (level: WallLevel, end: WallEnd, to: WallPlanPoint, detached: boolean) =>
+const endStuck = (level: WallLevel, end: WallEnd, to: WallPlanPoint, detached: boolean) =>
   carriedBy(level.nodes, endLines(level, end, to, detached), detached).stuck
+
+/** How far a wall draws an end onto its line. */
+const pull = () => (isSnappingOff() ? 1e-3 : TUNING.wall.touch)
 
 /** The place on a wall the end already ends along, when the point is still on that wall. */
 function stillAlong({ nodes, wall }: WallLevel, end: WallEnd, point: WallPlanPoint) {
@@ -95,7 +99,7 @@ function stillAlong({ nodes, wall }: WallLevel, end: WallEnd, point: WallPlanPoi
       host.start[0] + (dx * along) / length,
       host.start[1] + (dz * along) / length,
     ]
-    if (Math.hypot(point[0] - at[0], point[1] - at[1]) <= TUNING.wall.touch) return at
+    if (Math.hypot(point[0] - at[0], point[1] - at[1]) <= pull()) return at
   }
   return null
 }
@@ -138,7 +142,8 @@ export function planWallEndMove(
           point,
           levelId: wall.parentId as AnyNodeId | null,
           ignoreWallIds: [...endLines(level, end, point, false).keys()],
-          radius: TUNING.wall.touch,
+          byHand: true,
+          radius: pull(),
           keepDivided: true,
         })
   const joined = split?.ok && reaches(split.plan.point) ? split.plan : null
@@ -164,9 +169,10 @@ export function planWallEndMove(
   ].filter(isNativeWall)
   const before = readWallJoins(pieces, new Map(pieces.map((w) => [w.id, w.links])))
   const hits = new Map<object, readonly [string, WallEnd]>()
-  if (joined)
+  // Snapped, the point can be another wall's very end already, where nothing is divided.
+  if (joined || !(detached || exact || along))
     for (const other of pieces) {
-      if (lines.has(other.id)) continue
+      if (lines.has(other.id) || !mayJoin({ part: wall }, { part: other }, { nodes })) continue
       for (const port of ['start', 'end'] as const)
         if (samePoint(other[port], to))
           hits.set(before.atEnd(other.id, port) ?? other[port], [other.id, port])
@@ -227,6 +233,33 @@ export function planWallEndMove(
       { stuck, stopped, detached, held: wall.id },
     ),
   )
+}
+
+/** The end as it is dragged: at the point, or as far towards it as the doors and windows leave room. */
+export function planWallEndDrag(
+  level: WallLevel,
+  end: WallEnd,
+  point: WallPlanPoint,
+  detached: boolean,
+): HandleEditPlan {
+  const stuck = endStuck(level, end, point, detached)
+  const stopped = needsRoom(stuck) ? stuck : null
+  const from = level.wall[end]
+  const fits = (to: WallPlanPoint) => endFits(level, end, to, detached)
+  const to = !stopped
+    ? point
+    : fits(from)
+      ? lastThatFits(
+          (t): WallPlanPoint => [
+            from[0] + (point[0] - from[0]) * t,
+            from[1] + (point[1] - from[1]) * t,
+          ],
+          fits,
+        )
+      : from
+  return samePoint(to, from)
+    ? wordedWallEdit(noWallEdit(stopped))
+    : planWallEndMove(level, end, to, { detached, stopped })
 }
 
 /**

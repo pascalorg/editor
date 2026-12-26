@@ -4,6 +4,8 @@ import {
   emitter,
   type FloorOpeningNode,
   intersection,
+  nodeAt,
+  openingOwner,
   openingsForSurface,
   removeFloorOpening,
   structureChangeBatch,
@@ -14,13 +16,16 @@ import { create } from 'zustand'
 import { markToolCancelConsumed } from '../hooks/use-keyboard'
 import useEditor from '../store/use-editor'
 import { cancelOpeningDraft } from './floor-opening-draft'
+import { beginGesture, type GestureHandle } from './gesture-lifecycle'
+import { selectRoom } from './room-selection-commands'
 import { completeElementAction } from './room-zone-routing'
+import { roomsOn } from './rooms'
 
 // "Edit floor": the room's floor openings, outlined in 3D and on the plan,
 // each a click away, with "Cut opening" to draw another. It
 // is a standing mode rather than an interaction scope, so the scene stays
 // clickable; it ends with Done or Escape (back to the room), when the room is
-// deselected, or when another room is picked.
+// deselected, or when another room or a tool is picked.
 
 export type FloorEditSession = { zoneId: string; levelId: string }
 
@@ -40,32 +45,51 @@ export function roomSurfaceOpenings(
   zoneId: string,
   surface: 'floor' | 'ceiling',
 ): FloorOpeningNode[] {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || !zone.parentId) return []
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone?.parentId) return []
   const outline = { outer: zone.polygon, holes: zone.holes ?? [] }
   const mezzanine = zone.floor?.support === 'open'
-  return openingsForSurface(nodes, zone.parentId, surface).filter((opening) =>
+  return openingsForSurface(nodes, zone.parentId, surface, undefined, outline).filter((opening) =>
     mezzanine
       ? opening.hostZoneId === zoneId
       : !opening.hostZoneId && area(intersection(opening.polygon, outline)) > 1e-6,
   )
 }
 
-let stop: (() => void) | null = null
+export function selectFloorOpening(opening: FloorOpeningNode) {
+  if (opening.source !== 'room') {
+    useViewer.getState().setSelection({ selectedIds: [opening.id] })
+    return
+  }
+  const nodes: Nodes = useScene.getState().nodes
+  const room = nodes[opening.ownerId ?? '']
+  if (room?.type === 'zone' && room.parentId)
+    selectRoom({ levelId: room.parentId, zoneId: room.id })
+}
+
+let edit: GestureHandle | null = null
 
 export function startFloorEdit(zoneId: string): boolean {
-  const zone =
-    useScene.getState().nodes[zoneId as keyof ReturnType<typeof useScene.getState>['nodes']]
-  if (zone?.type !== 'zone' || !zone.parentId) return false
+  const zone = nodeAt(useScene.getState().nodes, zoneId, 'zone')
+  if (!zone?.parentId) return false
   endFloorEdit()
   useFloorEditSession.setState({ session: { zoneId, levelId: zone.parentId } })
-  stop = watch(zoneId)
+  emitter.on('tool:cancel', onToolCancel)
+  edit = beginGesture({
+    kind: 'floor-edit',
+    standing: zoneId,
+    keepSelection: true,
+    // An opening of the room can be selected without the room.
+    stale: () => useEditor.getState().room?.zoneId !== zoneId && !openingSelectedIn(zoneId),
+    onCancel: endFloorEdit,
+  })
   return true
 }
 
 export function endFloorEdit() {
-  stop?.()
-  stop = null
+  edit?.end()
+  edit = null
+  emitter.off('tool:cancel', onToolCancel)
   if (useFloorEditSession.getState().session) useFloorEditSession.setState({ session: null })
 }
 
@@ -78,35 +102,16 @@ export function finishFloorEdit() {
   return true
 }
 
-function watch(zoneId: string) {
-  const stopEditor = useEditor.subscribe((state) => {
-    if (state.room?.zoneId !== zoneId && !openingSelectedIn(zoneId)) endFloorEdit()
-  })
-  const stopScene = useScene.subscribe((state) => {
-    if (state.nodes[zoneId as keyof typeof state.nodes]?.type !== 'zone') endFloorEdit()
-  })
-  const onToolCancel = (cancel?: { history?: boolean }) => {
-    // Nothing is in flight between openings: undo and redo go to the scene, only Escape ends it.
-    if (cancel?.history) return
-    if (useViewer.getState().selection.selectedIds.length) return
-    if (finishFloorEdit()) markToolCancelConsumed()
-  }
-  emitter.on('tool:cancel', onToolCancel)
-  return () => {
-    stopEditor()
-    stopScene()
-    emitter.off('tool:cancel', onToolCancel)
-  }
+function onToolCancel(cancel?: { history?: boolean }) {
+  // Nothing is in flight between openings: undo and redo go to the scene, only Escape ends it.
+  if (cancel?.history || useViewer.getState().selection.selectedIds.length) return
+  if (finishFloorEdit()) markToolCancelConsumed()
 }
 
 function openingSelectedIn(zoneId: string) {
   const nodes = useScene.getState().nodes as Nodes
   const [id] = useViewer.getState().selection.selectedIds
-  return (
-    !!id &&
-    nodes[id]?.type === 'floor-opening' &&
-    roomSurfaceOpenings(nodes, zoneId, 'floor').some((opening) => opening.id === id)
-  )
+  return !!id && roomSurfaceOpenings(nodes, zoneId, 'floor').some((opening) => opening.id === id)
 }
 
 /** The room an opening belongs to: the selected room, else the room it overlaps most. */
@@ -115,9 +120,7 @@ export function openingRoom(nodes: Nodes, opening: FloorOpeningNode): string | n
   const selected = useEditor.getState().room
   if (selected && selected.levelId === opening.parentId) return selected.zoneId
   let best: { id: string; overlap: number } | null = null
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'zone' || node.parentId !== opening.parentId || node.spaceRole !== 'room')
-      continue
+  for (const node of roomsOn(nodes, opening.parentId)) {
     const overlap = area(
       intersection(opening.polygon, { outer: node.polygon, holes: node.holes ?? [] }),
     )
@@ -126,18 +129,19 @@ export function openingRoom(nodes: Nodes, opening: FloorOpeningNode): string | n
   return best?.id ?? null
 }
 
-/** Deletes an opening (one undo step) and lands on its room. */
+/** Deletes an opening, or closes that of a stair or lift, and lands on its room: one undo step. */
 export function deleteFloorOpening(openingId: string) {
   const nodes = useScene.getState().nodes as Nodes
   const opening = nodes[openingId]
   if (opening?.type !== 'floor-opening' || useScene.getState().readOnly) return false
-  if (opening.source === 'stair' || opening.source === 'elevator') return false
   const zoneId = openingRoom(nodes, opening)
   cancelOpeningDraft()
   const plan = removeFloorOpening(nodes, openingId)
   useScene.getState().applyNodeChanges(structureChangeBatch(plan.changes))
-  useViewer.getState().setSelection({ selectedIds: [] })
-  if (zoneId && opening.parentId)
+  // The opening of a stair or a lift is turned on again where it was turned off: in its panel.
+  const owner = openingOwner(opening, (id) => nodes[id])
+  useViewer.getState().setSelection({ selectedIds: owner ? [owner.id] : [] })
+  if (!owner && zoneId && opening.parentId)
     completeElementAction({ room: { levelId: opening.parentId, zoneId }, point: null })
   return true
 }

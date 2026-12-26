@@ -7,6 +7,7 @@ import {
   type GridEvent,
   keyTurn,
   nodeRegistry,
+  placementRefusal,
   relativeSurfaceFrame,
   resolveConnectivityUpdates,
   sceneRegistry,
@@ -31,7 +32,6 @@ import { clientToPlan } from '../../../lib/floorplan/plan-coords'
 import { commitFreshPlacementSubtree } from '../../../lib/fresh-planar-placement'
 import { changedFields } from '../../../lib/gesture-changes'
 import { movesAsDrawing, ownMoveHandle } from '../../../lib/gizmo-handles'
-import { pointerOnPlane } from '../../../lib/held-place'
 import { pressTravel, viewOf } from '../../../lib/held-press'
 import { type NodePreviewUpdate, nodePatchesPreview } from '../../../lib/node-patch-preview'
 import {
@@ -41,8 +41,10 @@ import {
   rotationPivot,
   yawPatch,
 } from '../../../lib/node-rotation'
+import { nodeWith, patchWith } from '../../../lib/node-with'
 import { moveTo, onPlacementDragEnd } from '../../../lib/placement-drag-release'
 import { isUnplaced } from '../../../lib/placement-metadata'
+import { meetPlane } from '../../../lib/placement-scene'
 import { runGesture } from '../../../lib/run-gesture'
 import { triggerSFX } from '../../../lib/sfx-bus'
 import { writeSurfaceEdit } from '../../../lib/surface-edit'
@@ -99,8 +101,10 @@ function dropWhenLetGo(node: AnyNode, move: object, tool: object) {
   const off = useInteractionScope.subscribe(({ gesture }) => {
     if (gesture === move && holder === tool) return
     off()
-    if (holder === tool && useScene.document.get(node.id) && isUnplaced(node.id))
+    if (holder === tool && useScene.document.get(node.id) && isUnplaced(node.id)) {
       useScene.getState().deleteNode(node.id)
+      useInteractionScope.getState().finishSubtree(node.id)
+    }
   })
 }
 
@@ -149,7 +153,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
           ? turnEnds(turned, direction)
           : yawPatch(turned, steppedRotation(nodeYaw(turned) ?? 0, direction), pivot)
       rotated = turns.reduce<AnyNode>(
-        (turned, direction) => ({ ...turned, ...turn(turned, direction) }) as AnyNode,
+        (turned, direction) => nodeWith(turned, turn(turned, direction)),
         base,
       )
       drag = null
@@ -206,8 +210,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
         ray,
       })!
       // One held by its points is redrawn where it stands: no ghost beside it.
-      if (source.position)
-        usePlacementPreview.getState().set({ ...base, ...patch } as AnyNode, null)
+      if (source.position) usePlacementPreview.getState().set(nodeWith(base, patch), null)
       const writes: NodePreviewUpdate[] = (drag.related?.() ?? []).map(([id, data]) => ({
         id,
         data,
@@ -231,7 +234,10 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
       // Closing this view leaves it in hand for the other one.
       if (closing && move && useInteractionScope.getState().gesture === move)
         dropWhenLetGo(node, move, tool)
-      else useScene.getState().deleteNode(node.id)
+      else {
+        useScene.getState().deleteNode(node.id)
+        useInteractionScope.getState().finishSubtree(node.id)
+      }
     }
     /** What the preview changes, whatever it looked like when it was worked out. */
     const shownKey = () =>
@@ -272,7 +278,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
               usePlacementPreview
                 .getState()
                 .setValidity(!stop || stop.notice, stop?.reason, stop && point)
-              tick(`${placeOf({ ...base, ...patch } as AnyNode)}`)
+              tick(`${placeOf(nodeWith(base, patch))}`)
               return preview
             }
             anchor ??= points
@@ -294,13 +300,13 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
               source.position ? yawPatch(rotated, nodeYaw(rotated) ?? 0, null) : {},
               translateDrawing(rotated, dx, dz),
             ) as Partial<AnyNode>
-            const next = { ...base, ...patch } as AnyNode
+            const next = nodeWith(base, patch)
             const definition = nodeRegistry.forNode(node)
             // The kind's own check (the one its handle edits run) refuses what it cannot build.
             const reason =
               definition?.schema.safeParse(next).success === false
                 ? undefined
-                : (definition?.placement?.validate?.(next, useScene.getState().nodes) ?? null)
+                : placementRefusal(definition?.placement, next, useScene.getState().nodes)
             valid = reason === null
             const updates = resolveConnectivityUpdates(connectivity, next)
             valid &&= updates !== null
@@ -327,13 +333,14 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
           commit(tx) {
             for (const update of connected) tx.updateNode(update.id, update.data)
             const { isNew, ...metadata } = base.metadata ?? {}
-            const edit = {
-              ...changedFields(base, { ...base, ...patch } as AnyNode),
-              ...(isNew ? { metadata, visible: true } : {}),
-            } as Partial<AnyNode>
+            const edit = patchWith(
+              changedFields(base, nodeWith(base, patch)),
+              isNew ? { metadata, visible: true } : {},
+            )
             if (grip && node.metadata?.isNew) {
               const id = commitFreshPlacementSubtree(node.id, edit, undefined, tx)
               if (!id) throw Error('The copy could not be placed')
+              useInteractionScope.getState().finishSubtree(node.id)
               committedId = id
               committed = true
               return
@@ -425,7 +432,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
       if (view !== VIEW_3D || headless) return null
       const seen = overBody(press.clientX, press.clientY)
       if (seen) return [seen.x, height, seen.z]
-      return press.ray ? pointerOnPlane(press.ray, [0, height, 0], [0, 1, 0]) : null
+      return (press.ray && meetPlane(press.ray, [0, height, 0], [0, 1, 0])?.point) ?? null
     }
     /** Kept in hand past its release: from here a click puts it down, not any release. */
     const stay = (event: PointerEvent | null) => {

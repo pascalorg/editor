@@ -1,5 +1,5 @@
+import { roomBoundaryMode } from '../registry/room-boundaries'
 import { untracked } from '../runtime/reader'
-import { isNativeWall } from '../schema/element-base-kinds'
 import {
   type ExtractedRoom,
   extractRooms,
@@ -37,7 +37,7 @@ function boundaryGeometrySignature(ordered: readonly BoundaryNode[]): string {
   for (let i = 0; i < ordered.length; i += 1) {
     const boundary = ordered[i]!
     if (boundary.metadata?.roomBoundary === false) continue
-    if (isNativeWall(boundary)) {
+    if (roomBoundaryMode(boundary) === 'body') {
       signature += `${boundary.id},w,${boundary.start?.[0]},${boundary.start?.[1]},${boundary.end?.[0]},${boundary.end?.[1]},${boundary.curveOffset ?? 0},${boundary.thickness ?? ''},${boundary.justification ?? ''};`
     } else {
       signature += `${boundary.id},s,${boundary.start?.[0]},${boundary.start?.[1]},${boundary.end?.[0]},${boundary.end?.[1]};`
@@ -83,7 +83,7 @@ function primaryIndexKey(ordered: readonly BoundaryNode[]): string | null {
   let hasSeparator = false
   for (let i = 0; i < ordered.length; i += 1) {
     const b = ordered[i]!
-    if (b.type === 'separator') hasSeparator = true
+    if (roomBoundaryMode(b) === 'line') hasSeparator = true
     if (!levelId && b.parentId) levelId = b.parentId
   }
   return levelId ? `${levelId}:${hasSeparator ? 's' : 'w'}` : null

@@ -19,10 +19,6 @@ import { spatialOwner } from '../registry/element-host'
 import { getNodePluginId, nodeRegistry } from '../registry/registry'
 import type { AnyNode, AnyNodeId, Collection } from '../schema'
 import { type IdAllocator, withIdAllocator } from '../schema/base'
-import {
-  shouldRefreshDefaultGutters,
-  shouldRefreshDefaultRidgeVents,
-} from '../store/actions/node-actions'
 import { runSettlingDocument } from '../store/document-settling'
 import { pauseSceneHistory, resumeSceneHistory, type SceneSnapshot } from '../store/history-control'
 import { withoutLivePreviews } from '../store/live-previews'
@@ -40,6 +36,10 @@ import {
   isStairOpeningInput,
   reconcileDocument,
 } from '../systems/document-reconcile'
+import {
+  shouldRefreshDefaultGutters,
+  shouldRefreshDefaultRidgeVents,
+} from '../systems/roof/roof-reconciliation'
 import { reconcileStructureWithStableIds } from '../utils/structure-id'
 import { type Dependency, levelOf } from './dependencies'
 import { diffSceneDocuments, sameValue } from './patch'

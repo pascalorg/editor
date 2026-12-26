@@ -1,6 +1,7 @@
 import { type BeamNode, beamPlan, beamSection } from '@pascal-app/core'
 import { BoxGeometry, type BufferGeometry } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { profileGeometry } from '../element/profile'
 import { applyPlanarWorldUvs, copyUvToSecondaryChannel } from '../shared/primitive-uv'
 
 /**
@@ -43,9 +44,10 @@ function box(length: number, height: number, across: number, y: number, z: numbe
  * two flanges and web for steel. UVs run a metre to the texture repeat, the grain along the beam.
  */
 export function buildBeamGeometry(
-  beam: Pick<BeamNode, 'width' | 'depth' | 'plies' | 'material'>,
+  beam: Pick<BeamNode, 'width' | 'depth' | 'plies' | 'material' | 'section'>,
   length: number,
 ): BufferGeometry {
+  if (beam.section) return profileGeometry(beam.section, length, true)
   const parts = beamSection(beam).map(({ height, across, y, z }) =>
     box(length, height, across, y, z),
   )

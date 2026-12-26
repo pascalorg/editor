@@ -2,26 +2,21 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { DRAWING_OUTLINE_EXTENSION_KEY, type DrawingOutlineExtension } from '@pascal-app/editor'
 import { builtinPlugin } from '../index'
-import { shelfDefinition } from '../shelf/definition'
-import { windowDefinition } from '../window/definition'
 import { placementContractCounts } from './placement-contract-counts'
 import { computeUniformity } from './uniformity-counts'
 
-test('pilots use shared placement and input, within thirteen options and thirty-four values', async () => {
+test('pilots use shared placement and input, within nine options and twenty values', async () => {
   const current = await computeUniformity()
   for (const kind of ['shelf', 'window', 'beam', 'slab']) {
     expect(current.placementTool).not.toContain(kind)
     expect(current.ownInputHandling).not.toContain(kind)
   }
-  expect(shelfDefinition.placement?.family).toBe('place-on-surface')
-  expect(windowDefinition.placement?.family).toBe('hosted-opening')
   const counts = placementContractCounts(
     readFileSync(new URL('../../../core/src/registry/placement.ts', import.meta.url), 'utf8'),
   )
-  // Twelve and thirty-three again once the plan gives a height to hang at and `hungIn3d` goes.
-  expect(counts.options).toBe(13)
-  expect(counts.values).toBe(34)
-  expect(counts.hooks).toHaveLength(12)
+  expect(counts.options).toBe(9)
+  expect(counts.values).toBe(20)
+  expect(counts.hooks).toHaveLength(7)
 }, 120_000)
 
 // The outlines sit beside the placement contract, so its counts do not see them: they stay data.
@@ -51,13 +46,13 @@ test('new placement options, values and hooks are counted from the type', () => 
   expect(
     placementContractCounts(
       source.replace(
-        'surfaces: readonly PlacementSurface[]',
-        'extra: boolean; surfaces: readonly PlacementSurface[]',
+        "pose?: 'normal' | 'vertical'",
+        "extra?: boolean; pose?: 'normal' | 'vertical'",
       ),
     ),
   ).toMatchObject({ options: before.options + 1, values: before.values + 2 })
   expect(
-    placementContractCounts(source.replace('ready?:', 'extra?: () => void; ready?:')).hooks.length,
+    placementContractCounts(source.replace('seed?:', 'extra?: () => void; seed?:')).hooks.length,
   ).toBe(before.hooks.length + 1)
 })
 

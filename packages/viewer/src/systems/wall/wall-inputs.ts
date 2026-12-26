@@ -3,10 +3,7 @@ import {
   type AnyNodeId,
   areSemanticValuesEqual,
   changedNodeKeys,
-  getDoorOpeningSize,
   getEffectiveNode,
-  getOpeningWallPlacement,
-  getWallThickness,
   isNativeDoor,
   isNativeWall,
   isNativeWindow,
@@ -20,7 +17,7 @@ import {
   type ZoneNode,
   zoneHasWallFinish,
 } from '@pascal-app/core'
-import { Euler, Matrix4, type Mesh, type Object3D, type Ray, Vector3 } from 'three'
+import { type Matrix4, type Mesh, type Object3D, Vector3 } from 'three'
 import type { CompilerStandIn } from '../../engine/compiler/stand-in'
 import { documentMatrix } from '../../lib/element-group-transform'
 import { isRevealWaiting } from '../../lib/reveal-pending'
@@ -203,35 +200,4 @@ export class WallNeighbours {
     this.previewAdjacent = this.related(ids, nodes)
     return new Set([...last, ...this.previewAdjacent])
   }
-}
-
-/** The live opening removes the face under the pointer. Intersect just that
- * opening's host plane, clipped to its chart, without rebuilding a solid wall. */
-export function draftOpeningFace(root: Object3D, draft: AnyNode | null, ray: Ray) {
-  if (!draft || (!isNativeDoor(draft) && !isNativeWindow(draft)) || !draft.parentId) return
-  const nodes = useScene.document.retainedView().nodes
-  const host = nodes[draft.parentId]
-  if (!isNativeWall(host)) return
-  const wall = getEffectiveNode(host)
-  const { position, rotation } = getOpeningWallPlacement(wall, draft, nodes)
-  const { width, height, leafOffsetX } = getDoorOpeningSize(draft)
-  const matrix = new Matrix4()
-    .makeRotationFromEuler(new Euler(...rotation))
-    .setPosition(...position)
-    .premultiply(root.matrixWorld)
-  const local = ray.clone().applyMatrix4(matrix.clone().invert())
-  const sign = -Math.sign(local.direction.z)
-  if (!sign) return
-  const distance =
-    ((sign * getWallThickness(wall)) / 2 - draft.position[2] - local.origin.z) / local.direction.z
-  if (distance < 0) return
-  const point = local.at(distance, new Vector3())
-  if (
-    Math.abs(point.x + leafOffsetX) > width / 2 ||
-    point.y < -draft.height / 2 ||
-    point.y > height - draft.height / 2
-  )
-    return
-  const worldNormal = new Vector3(0, 0, sign).transformDirection(matrix)
-  return { point: point.applyMatrix4(matrix), worldNormal }
 }

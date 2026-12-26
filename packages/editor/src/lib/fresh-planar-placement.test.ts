@@ -448,6 +448,19 @@ describe('commitFreshPlacementSubtree', () => {
     }
   })
 
+  test('takes with it what the same step has changed in the draft', () => {
+    seedCabinetRun()
+    const draftId = createFreshPlacementSubtree(CABINET_RUN_ID) as AnyNodeId
+    const [part] = (useScene.getState().nodes[draftId] as CabinetNode).children
+    const placed = useScene.document.transact({ origin: 'local', history: 'record' }, (tx) => {
+      tx.updateNode(part as AnyNodeId, { name: 'Fitted' })
+      return commitFreshPlacementSubtree(draftId, { visible: true }, undefined, tx)
+    }).result
+    const { nodes } = useScene.getState()
+    const [child] = (nodes[placed!] as CabinetNode).children
+    expect(nodes[child as AnyNodeId]?.name).toBe('Fitted')
+  })
+
   test('flattens duplicated nested cabinet runs into level coordinates before dragging', () => {
     registerCabinetClonePrepTestKind()
     const parentRun = {

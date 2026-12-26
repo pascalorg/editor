@@ -122,17 +122,13 @@ function useFadingLevels(levelId: string | null, visible: boolean) {
 
 function useRoomLabelEntries(levelId: string | null): RoomLabelEntry[] {
   const rooms = useRoomRecords(levelId)
-  const zones = useScene(
-    useShallow((s) =>
-      levelId ? queryNodes<ZoneNode>(s.nodes, { type: 'zone', parentId: levelId }) : [],
-    ),
-  )
-  // Entries whose outline is unchanged keep their identity, so each label keeps its placement.
   const previous = useRef<RoomLabelEntry[] | undefined>(undefined)
+  const nodes = useScene((s) => s.nodes)
   return useMemo(() => {
-    previous.current = roomLabelEntries(rooms, zones, previous.current)
+    const zones = levelId ? queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: levelId }) : []
+    previous.current = roomLabelEntries(rooms, zones, previous.current, nodes)
     return previous.current
-  }, [rooms, zones])
+  }, [rooms, nodes, levelId])
 }
 
 function useLabelZone(zoneId: string) {

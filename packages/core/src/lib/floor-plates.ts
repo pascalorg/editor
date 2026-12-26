@@ -4,6 +4,7 @@ import { isNativeStair } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION, SlabNode } from '../schema/nodes/slab'
 import type { SurfaceHoleMetadata } from '../schema/nodes/surface-hole-metadata'
 import type { ZoneNode } from '../schema/nodes/zone'
+import { floorOpeningCuts, openingRings } from '../systems/shaft-openings'
 import { stairArrivalOpening } from '../systems/stair/stair-footprint'
 import { omitUndefined } from '../utils/omit-undefined'
 import { deckBoardSettings, deckBoardThickness } from './deck-boards'
@@ -13,8 +14,9 @@ import {
   footprintLift,
 } from './floor-foundation-datum'
 import { floorOpeningFootprints } from './floor-opening-footprints'
-import { type FloorOpeningIndex, openingsForSurface } from './floor-opening-intent'
+import { type FloorOpeningIndex, isRoomCut, openingsForSurface } from './floor-opening-intent'
 import { comparePlateComponents, keyedFloorPlateId } from './floor-plate-id'
+import { cutRing, cutsOnHost } from './host-cuts'
 import {
   compareRoomPlaces,
   exposedIntervals,
@@ -373,7 +375,7 @@ export function buildFloorPlates({
       ),
   ])
     for (const span of room.spans)
-      if (span.kind === 'wall' && !wallOwners.has(span.boundaryId))
+      if (span.mode === 'body' && !wallOwners.has(span.boundaryId))
         wallOwners.set(span.boundaryId, room.zone.floor?.footprint)
   const partitions = ownRooms.length
     ? [
@@ -559,7 +561,7 @@ export function buildFloorPlates({
         slab.support !== 'open' && Math.abs(slab.elevation - DEFAULT_SLAB_ELEVATION) < 0.001,
     ) ??
     (grounded[0] ? sources.get(grounded[0].zone.id) : undefined)
-  const baseConstruction = construction(
+  const _baseConstruction = construction(
     baseSource?.plateRole === 'platform' ? undefined : baseSource,
   )
   const supported = (room: PlateRoom) => {
@@ -680,10 +682,18 @@ export function buildFloorPlates({
     }),
   ]
   const openings = nodes ? openingsForSurface(nodes, levelId, 'floor', openingIndex) : []
-  const dynamicOpenings = openings.filter((opening) => !opening.legacyPlateCuts)
+  const storey = nodes?.[levelId]
+  const dynamicOpenings = openings.flatMap((opening) => {
+    if (opening.legacyPlateCuts) return []
+    const { id, hostZoneId, polygon } = opening
+    if (!storey || !nodes) return [{ id, hostZoneId, polygon }]
+    return cutsOnHost(storey, opening, nodes, floorOpeningCuts)
+      .filter((c) => c.host.surfaceId === 'floor' && c.depth === 'through')
+      .map((c) => ({ id, hostZoneId, polygon: cutRing(c.shape) }))
+  })
   const openingFootprints = new Map(
     dynamicOpenings.map((opening) => [
-      opening.id,
+      opening,
       prepareFootprint({ outer: opening.polygon, holes: [] }, levelId),
     ]),
   )
@@ -694,12 +704,12 @@ export function buildFloorPlates({
     : []
   const openingCuts = new Map(
     dynamicOpenings.map((opening) => {
-      const footprint = openingFootprints.get(opening.id)!
+      const footprint = openingFootprints.get(opening)!
       const walls = wallFootprints
         .filter((wall) => boundsOverlap(footprint, wall))
         .map((wall) => wall.polygon)
       return [
-        opening.id,
+        opening,
         walls.length
           ? difference(opening.polygon, union(walls))
           : [{ outer: opening.polygon, holes: [] }],
@@ -777,8 +787,8 @@ export function buildFloorPlates({
       .flatMap((footprint) => {
         const prepared = prepareFootprint(footprint, levelId)
         const cuts = cutsFor(definition.members, definition.support).flatMap((opening) =>
-          boundsOverlap(prepared, openingFootprints.get(opening.id)!)
-            ? (openingCuts.get(opening.id) ?? []).filter((cut) =>
+          boundsOverlap(prepared, openingFootprints.get(opening)!)
+            ? (openingCuts.get(opening) ?? []).filter((cut) =>
                 boundsOverlap(prepared, prepareFootprint(cut, levelId)),
               )
             : [],
@@ -968,15 +978,18 @@ export function buildFloorPlates({
       holes: group.footprint.holes,
       holeMetadata: group.footprint.holes.map((hole) => {
         const holeFootprint = prepareFootprint({ outer: hole, holes: [] }, levelId)
-        const opening = cutsFor(group.members, group.support).find(
-          (candidate) =>
-            boundsOverlap(holeFootprint, openingFootprints.get(candidate.id)!) &&
-            (openingCuts.get(candidate.id) ?? []).some(
-              (cut) =>
-                boundsOverlap(holeFootprint, prepareFootprint(cut, levelId)) &&
-                area(intersection(hole, cut)) > 1e-6,
-            ),
-        )
+        // One that runs into the opening of a room is that room's.
+        const opening = cutsFor(group.members, group.support)
+          .sort((a, b) => Number(isRoomCut(b.id)) - Number(isRoomCut(a.id)))
+          .find(
+            (candidate) =>
+              boundsOverlap(holeFootprint, openingFootprints.get(candidate)!) &&
+              (openingCuts.get(candidate) ?? []).some(
+                (cut) =>
+                  boundsOverlap(holeFootprint, prepareFootprint(cut, levelId)) &&
+                  area(intersection(hole, cut)) > 1e-6,
+              ),
+          )
         return opening
           ? { source: 'floor-opening' as const, openingId: opening.id }
           : { source: 'room' as const }
@@ -1074,7 +1087,7 @@ export function buildFloorPlates({
         const legacyCuts = opening.legacyPlateCuts?.[matched.id]
         if (!legacyCuts) continue
         const metadata = { source: 'floor-opening' as const, openingId: opening.id }
-        for (const hole of legacyCuts) {
+        for (const hole of openingRings(matched, opening, nodes!)) {
           const key = holeKey(hole, metadata)
           if (retainedHoleKeys.has(key)) continue
           plate.holes.push(hole)

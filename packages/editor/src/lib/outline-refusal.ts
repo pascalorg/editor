@@ -8,6 +8,7 @@ import {
   polygonProblem,
   type SceneApi,
 } from '@pascal-app/core'
+import { patchWith } from './node-with'
 
 type Ring = [number, number][]
 
@@ -36,7 +37,7 @@ export function withOutline(
   if (index === undefined || !ring) return patch
   const outlines = [...((node as unknown as Record<string, Ring[]>)[key!] ?? [])]
   outlines[Number(index)] = ring
-  return { ...patch, [key!]: outlines } as Partial<AnyNode>
+  return patchWith(patch, { [key!]: outlines })
 }
 
 /**

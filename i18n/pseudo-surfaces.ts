@@ -359,21 +359,21 @@ export const surfaces: PseudoSurface[] = [
   {
     name: 'box-vent-panel',
     path: ventsAndFencePath,
-    steps: (page) => openLayer(page, 'Box Vent'),
+    steps: (page) => openLayer(page, 'Box vent'),
     scope: '[data-editor-inspector]',
     data: furnishedData,
   },
   {
     name: 'ridge-vent-panel',
     path: ventsAndFencePath,
-    steps: (page) => openLayer(page, 'Ridge Vent'),
+    steps: (page) => openLayer(page, 'Ridge vent'),
     scope: '[data-editor-inspector]',
     data: furnishedData,
   },
   {
     name: 'turbine-vent-panel',
     path: ventsAndFencePath,
-    steps: (page) => openLayer(page, 'Turbine Vent'),
+    steps: (page) => openLayer(page, 'Turbine vent'),
     scope: '[data-editor-inspector]',
     // The spin-speed unit symbol.
     data: [...furnishedData, 'rad/s'],
@@ -381,7 +381,7 @@ export const surfaces: PseudoSurface[] = [
   {
     name: 'eyebrow-vent-panel',
     path: ventsAndFencePath,
-    steps: (page) => openLayer(page, 'Eyebrow Vent'),
+    steps: (page) => openLayer(page, 'Eyebrow vent'),
     scope: '[data-editor-inspector]',
     data: furnishedData,
   },
@@ -481,7 +481,7 @@ export const surfaces: PseudoSurface[] = [
   {
     name: 'cabinet-run-panel',
     path: kitchenPath,
-    steps: (page) => openLayer(page, /^Modular Cabinet/),
+    steps: (page) => openLayer(page, /^Modular cabinet/),
     scope: '[data-editor-inspector]',
     data: kitchenData,
   },
@@ -612,7 +612,7 @@ export const surfaces: PseudoSurface[] = [
   {
     name: 'solar-panel-panel',
     path: roofFeaturesPath,
-    steps: (page) => openLayer(page, 'Solar Panel'),
+    steps: (page) => openLayer(page, 'Solar panel'),
     scope: '[data-editor-inspector]',
     data: furnishedData,
   },

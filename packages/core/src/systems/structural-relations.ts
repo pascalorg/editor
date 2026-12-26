@@ -27,6 +27,11 @@ export function structuralRelations(node: AnyNode, get: Read) {
   }
 }
 
+export function slabSupport(node: { supportSlabId?: string; supportedBy?: { nodeId: string } }) {
+  const id = node.supportSlabId
+  if (node.supportedBy?.nodeId !== id) return { supportedBy: id ? { nodeId: id } : undefined }
+}
+
 /** Settle against the final graph, after multi-create, reparent and support election. */
 export function settleStructuralRelations(
   before: Read,
@@ -137,8 +142,8 @@ export function settleStructuralRelations(
     }
     if (hasNativeTrait(node, 'slabSupport')) {
       const prior = hasNativeTrait(old, 'slabSupport') ? old.supportSlabId : undefined
-      if (prior !== node.supportSlabId && node.supportedBy?.nodeId !== node.supportSlabId)
-        project('supportedBy', node.supportSlabId ? { nodeId: node.supportSlabId } : undefined)
+      const support = prior !== node.supportSlabId && slabSupport(node)
+      if (support) project('supportedBy', support.supportedBy)
     }
     if (Object.keys(patch).length) write(id, patch)
   }

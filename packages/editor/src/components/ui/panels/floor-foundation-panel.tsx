@@ -1,5 +1,5 @@
 'use client'
-import { isNativeSlab } from '@pascal-app/core'
+import { isNativeSlab, nodeAt } from '@pascal-app/core'
 
 import {
   type AnyNode,
@@ -432,8 +432,8 @@ export function FloorFoundationPanel({
   const kicker = floorPlateKicker(nodes, plate, i18n, locale)
   const { upper, preset, height, floorTop, minHeight, minThickness, underFloor, thickFloor } =
     floorFoundationModel(nodes, plate)
-  const level = plate.parentId ? nodes[plate.parentId as AnyNodeId] : undefined
-  const maxHeight = level?.type === 'level' ? getStoredLevelHeight(level) - 0.5 : 3
+  const level = nodeAt(nodes, plate.parentId, 'level')
+  const maxHeight = level ? getStoredLevelHeight(level) - 0.5 : 3
   // A refused change says why, in the panel's words, never as an error; when
   // only the shared-storey rule refused it, it offers to move every footprint
   // under that storey together (checked once the change settles, not per frame).

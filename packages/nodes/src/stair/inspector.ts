@@ -33,7 +33,15 @@ import {
 } from '@pascal-app/editor'
 import { createElement } from 'react'
 import { childListField } from '../shared/child-list'
-import { lengthText, levelText, namedText, noticesField } from '../shared/inspector-copy'
+import {
+  lengthText,
+  levelText,
+  namedText,
+  noticesField,
+  openingField,
+  openingSwitch,
+  openingsTurnedOff,
+} from '../shared/inspector-copy'
 import { planAddedFlight, planAddedLanding, stairSegments } from './add-segment'
 import {
   constructionFields,
@@ -629,24 +637,13 @@ function arrivalGroups(node: StairNode, nodes: Nodes, context: Context): ParamGr
           {
             label: 'Opening',
             fields: [
-              {
-                key: 'slabOpeningMode',
-                kind: 'enum',
-                display: 'segmented',
-                label: /* i18n */ {
+              openingField(
+                /* i18n */ {
                   id: 'node.stair.panel.openingAbove',
                   message: 'Opening in the floor above',
                 },
-                options: ['none', 'destination'],
-                optionLabels: {
-                  none: /* i18n */ { id: 'node.stair.panel.none', message: 'None' },
-                  destination: /* i18n */ {
-                    id: 'node.stair.panel.openingAuto',
-                    message: 'Automatic',
-                  },
-                },
-              },
-              ...(node.slabOpeningMode === 'destination'
+              ),
+              ...(openingSwitch(node.id, nodes, node.slabOpeningMode) === 'destination'
                 ? [
                     length(
                       'openingOffset',
@@ -852,6 +849,7 @@ function stairValue(node: StairNode, key: string, context: Context): unknown {
     case 'autoSurfaceSnap':
       return node.autoSurfaceSnap !== false
     case 'slabOpeningMode':
+      return openingSwitch(node.id, nodes, node.slabOpeningMode ?? 'none')
     case 'topLandingMode':
       return node[key] ?? 'none'
     case 'sweep':
@@ -978,7 +976,11 @@ function commitStairEdit(node: StairNode, patch: ParamValues, context: Context):
     return
   }
   const data = stairInspectorPatch(node, patch, nodes)
-  if (data) sceneApi.applyChanges!({ update: [{ id, data }, ...riseFollowers(node, data, nodes)] })
+  if (data)
+    sceneApi.applyChanges!({
+      update: [{ id, data }, ...riseFollowers(node, data, nodes)],
+      delete: openingsTurnedOff(id, nodes, patch),
+    })
 }
 
 function stairActions(node: StairNode, { sceneApi }: Context): ParamAction<StairNode>[] {

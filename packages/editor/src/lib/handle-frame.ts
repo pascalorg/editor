@@ -9,6 +9,7 @@ import {
   worldPoses,
 } from '@pascal-app/core'
 import { Matrix4, Object3D } from 'three'
+import { nodeWith } from './node-with'
 
 let viewCache: {
   nodes: Readonly<Record<AnyNodeId, AnyNode>>
@@ -37,7 +38,7 @@ export function handleFrameNodes(): Readonly<Record<AnyNodeId, AnyNode>> {
   for (const id of new Set([...overrides.keys(), ...transforms.keys()])) {
     const node = nodes[id as AnyNodeId]
     if (!node) continue
-    const effective = { ...node, ...overrides.get(id) } as AnyNode
+    const effective = nodeWith(node, overrides.get(id))
     const transform = transforms.get(id)
     if (transform && 'position' in effective && 'rotation' in effective) {
       effective.position = transform.position

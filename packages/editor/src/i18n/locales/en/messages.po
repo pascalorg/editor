@@ -1444,19 +1444,19 @@ msgstr "Wall type"
 msgid "editor.buildPanel.wallTypes.plainWall"
 msgstr "Plain wall"
 
-#: packages/editor/src/components/editor/index.tsx
+#: packages/editor/src/components/editor/camera-controls-hint.tsx
 msgid "editor.cameraControlsHint"
 msgstr "Camera controls hint"
 
-#: packages/editor/src/components/editor/index.tsx
+#: packages/editor/src/components/editor/camera-controls-hint.tsx
 msgid "editor.cameraHint.pan"
 msgstr "Pan"
 
-#: packages/editor/src/components/editor/index.tsx
+#: packages/editor/src/components/editor/camera-controls-hint.tsx
 msgid "editor.cameraHint.rotate"
 msgstr "Rotate"
 
-#: packages/editor/src/components/editor/index.tsx
+#: packages/editor/src/components/editor/camera-controls-hint.tsx
 msgid "editor.cameraHint.zoom"
 msgstr "Zoom"
 
@@ -1520,11 +1520,11 @@ msgstr "Edit {label}"
 msgid "editor.controls.sliderControl.mixed"
 msgstr "Mixed"
 
-#: packages/editor/src/components/editor/index.tsx
+#: packages/editor/src/components/editor/camera-controls-hint.tsx
 msgid "editor.dismiss"
 msgstr "Dismiss"
 
-#: packages/editor/src/components/editor/index.tsx
+#: packages/editor/src/components/editor/camera-controls-hint.tsx
 msgid "editor.dismissCameraControlsHint"
 msgstr "Dismiss camera controls hint"
 
@@ -4728,6 +4728,18 @@ msgstr "{datum} + {offset}"
 msgid "editor.intent.datumTop"
 msgstr "{target} top"
 
+#: packages/editor/src/lib/intent-top-handle.ts
+msgid "editor.intent.datumUnderside"
+msgstr "{target} underside"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.detach"
+msgstr "Detach"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.followRoof"
+msgstr "Follow a roof…"
+
 #: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
 msgid "editor.intent.height"
 msgstr "Height"
@@ -5285,75 +5297,14 @@ msgid "editor.nodeActionMenu.ungroupSelection"
 msgstr "Ungroup selection"
 
 #: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.ceiling"
-msgstr "Ceiling"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.column"
-msgstr "Column"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.door"
-msgstr "Door"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.elevator"
-msgstr "Elevator"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.fence"
-msgstr "Fence"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.guide"
-msgstr "Guide image"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.item"
-msgstr "Item"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.roof"
-msgstr "Roof"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.roofSegment"
-msgstr "Roof segment"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
 msgid "editor.nodeDisplay.room"
 msgstr "Room"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.scan"
-msgstr "3D Scan"
 
 #: packages/editor/src/components/ui/panels/node-display.ts
 msgid "editor.nodeDisplay.selection"
 msgstr "Selection"
 
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.slab"
-msgstr "Slab"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.stair"
-msgstr "Stair"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.stairSegment"
-msgstr "Stair segment"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.wall"
-msgstr "Wall"
-
-#: packages/editor/src/components/ui/panels/node-display.ts
-msgid "editor.nodeDisplay.window"
-msgstr "Window"
-
 #: packages/editor/src/components/ui/opening-data/index.tsx
-#: packages/editor/src/components/ui/panels/node-display.ts
 msgid "editor.nodeDisplay.zone"
 msgstr "Zone"
 
@@ -6180,6 +6131,10 @@ msgid "editor.panels.floorOpeningPanel.areaStairResize"
 msgstr "{area} · Drag its sides or corners to resize it; it moves with the stair."
 
 #: packages/editor/src/components/ui/panels/floor-opening-panel.tsx
+msgid "editor.panels.floorOpeningPanel.close"
+msgstr "Close opening"
+
+#: packages/editor/src/components/ui/panels/floor-opening-panel.tsx
 msgid "editor.panels.floorOpeningPanel.delete"
 msgstr "Delete"
 
@@ -6711,8 +6666,13 @@ msgid "editor.panels.roomConstructionRows.floorThickness"
 msgstr "Floor thickness"
 
 #: packages/editor/src/components/ui/panels/room-construction-rows.tsx
+#: packages/editor/src/components/ui/panels/room-panel.tsx
 msgid "editor.panels.roomConstructionRows.floorUp"
 msgstr "{distance} up"
+
+#: packages/editor/src/components/ui/panels/room-construction-rows.tsx
+msgid "editor.panels.roomConstructionRows.followsRoof"
+msgstr "Follows the roof"
 
 #: packages/editor/src/components/ui/panels/room-construction-rows.tsx
 msgid "editor.panels.roomConstructionRows.framingAutoHint"
@@ -6923,6 +6883,10 @@ msgid "editor.panels.roomOpeningsField.openings"
 msgstr "{count, plural, =0 {No openings} one {{number} opening} other {{number} openings}}"
 
 #: packages/editor/src/components/ui/panels/room-openings-field.tsx
+msgid "editor.panels.roomOpeningsField.roomOpening"
+msgstr "Opening made by {room}"
+
+#: packages/editor/src/components/ui/panels/room-openings-field.tsx
 msgid "editor.panels.roomOpeningsField.stairOpening"
 msgstr "Stair opening"
 
@@ -6967,10 +6931,6 @@ msgid "editor.panels.roomPanel.headroom"
 msgstr "{height} headroom"
 
 #: packages/editor/src/components/ui/panels/room-panel.tsx
-msgid "editor.panels.roomPanel.height"
-msgstr "Height"
-
-#: packages/editor/src/components/ui/panels/room-panel.tsx
 msgid "editor.panels.roomPanel.hideCode"
 msgstr "Hide code"
 
@@ -6993,6 +6953,10 @@ msgstr "Loading…"
 #: packages/editor/src/components/ui/panels/room-panel.tsx
 msgid "editor.panels.roomPanel.mezzanine"
 msgstr "Mezzanine"
+
+#: packages/editor/src/components/ui/panels/room-panel.tsx
+msgid "editor.panels.roomPanel.mezzanineHeight"
+msgstr "Mezzanine height"
 
 #: packages/editor/src/components/ui/panels/room-panel.tsx
 msgid "editor.panels.roomPanel.mezzanineName"
@@ -7062,6 +7026,7 @@ msgstr "{name} · Rename"
 msgid "editor.panels.roomPanel.revert"
 msgstr "Revert"
 
+#: packages/editor/src/components/ui/panels/room-openings-field.tsx
 #: packages/editor/src/components/ui/panels/room-panel.tsx
 msgid "editor.panels.roomPanel.room"
 msgstr "Room"
@@ -7134,47 +7099,43 @@ msgstr "Rectangle"
 msgid "editor.panels.wallRegionList.deleteRegion"
 msgstr "Delete region"
 
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.blocked"
 msgstr "This position overlaps another object. Hold Alt to place freely."
 
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.changeSurfaceIn3d"
 msgstr "Switch to 3D to move this onto another surface."
 
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.curvedWall"
 msgstr "Curved walls take no doors or windows. Point at a straight wall."
 
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.doesNotFit"
 msgstr "There isn’t room for this here."
 
-#: packages/editor/src/lib/placement-family.ts
-msgid "editor.placement.hangIn3d"
-msgstr "Switch to 3D to hang this on a wall."
-
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.invalid"
 msgstr "This can’t be placed here."
 
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.needsCeiling"
 msgstr "Point at a ceiling to place this."
 
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.needsRoofSlope"
 msgstr "Point at a roof slope to place this."
 
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.needsWall"
 msgstr "Point at a wall to place this."
 
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.outsideSurface"
 msgstr "Place the object inside the supporting surface."
 
-#: packages/editor/src/lib/placement-family.ts
+#: packages/editor/src/lib/placement-land.ts
 msgid "editor.placement.unsupportedSurface"
 msgstr "This can’t be placed on this surface."
 
@@ -7318,6 +7279,22 @@ msgstr "{current} · {distance} below {shared}"
 #: packages/editor/src/lib/room-built-on.ts
 msgid "editor.room.builtOn.levelWith"
 msgstr "{current} · level with {shared}"
+
+#: packages/editor/src/lib/opened-floor-notice.ts
+msgid "editor.room.openedFloor"
+msgstr "Opened the floor above in {rooms}"
+
+#: packages/editor/src/lib/opened-floor-notice.ts
+msgid "editor.room.openedFloorAbove"
+msgstr "Opened the floor above"
+
+#: packages/editor/src/lib/opened-floor-notice.ts
+msgid "editor.room.openedFloorMore"
+msgstr "{count} more rooms"
+
+#: packages/editor/src/lib/opened-floor-notice.ts
+msgid "editor.room.openedFloorUndo"
+msgstr "Undo"
 
 #: packages/editor/src/components/editor/room-handles.tsx
 msgid "editor.roomHandles.cannotReadInput"
@@ -9032,7 +9009,7 @@ msgstr "This {width} item cannot fit within the current run and its wall or corn
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.cabinet.label"
-msgstr "Modular Cabinet"
+msgstr "Modular cabinet"
 
 #: packages/nodes/src/cabinet/inspector.ts
 msgid "node.cabinet.panel.aboveCeiling"
@@ -9572,7 +9549,7 @@ msgstr "An editable module inside a modular cabinet run."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.cabinetModule.label"
-msgstr "Cabinet Module"
+msgstr "Cabinet module"
 
 #: packages/nodes/src/shared/build-up-fields.ts
 msgid "node.ceiling.buildUpSection.bottomChord"
@@ -9663,6 +9640,10 @@ msgstr "Low (2.4m)"
 #: packages/nodes/src/ceiling/parametrics.ts
 msgid "node.ceiling.panel.low80"
 msgstr "Low (8'0\")"
+
+#: packages/nodes/src/ceiling/parametrics.ts
+msgid "node.ceiling.panel.setByRoom"
+msgstr "Set by the height of the room below it"
 
 #: packages/nodes/src/ceiling/parametrics.ts
 msgid "node.ceiling.panel.standard25m"
@@ -10041,9 +10022,10 @@ msgstr "Y Support"
 msgid "node.constructionDimension.description"
 msgstr "Associative linear, curved, circular, angular, or coordinate plan dimension."
 
+#: packages/nodes/src/construction-dimension/panel.tsx
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.constructionDimension.label"
-msgstr "Construction Dimension"
+msgstr "Construction dimension"
 
 #: packages/nodes/src/shared/opening-fields.ts
 msgid "node.cornerRadius.bottomLeft"
@@ -10648,27 +10630,7 @@ msgstr "Swap W/H"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.ductFitting.label"
-msgstr "Duct Fitting"
-
-#: packages/nodes/src/duct-fitting/tool.tsx
-msgid "node.ductFitting.tool.axis"
-msgstr "Axis"
-
-#: packages/nodes/src/duct-fitting/tool.tsx
-msgid "node.ductFitting.tool.axis2"
-msgstr "⌥ axis"
-
-#: packages/nodes/src/duct-fitting/tool.tsx
-msgid "node.ductFitting.tool.hoverADuctFaceThatFits"
-msgstr "Hover a duct face that fits the door"
-
-#: packages/nodes/src/duct-fitting/tool.tsx
-msgid "node.ductFitting.tool.placeAccessDoor"
-msgstr "Place access door"
-
-#: packages/nodes/src/duct-fitting/tool.tsx
-msgid "node.ductFitting.tool.rTRotate"
-msgstr "R/T rotate"
+msgstr "Duct fitting"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.ductSegment.description"
@@ -11439,6 +11401,10 @@ msgid "node.elevator.panel.glassFrame"
 msgstr "Glass frame"
 
 #: packages/nodes/src/elevator/inspector.ts
+msgid "node.elevator.panel.openingThrough"
+msgstr "Openings in the floors and ceilings"
+
+#: packages/nodes/src/elevator/inspector.ts
 msgid "node.elevator.panel.rotation"
 msgstr "Rotation"
 
@@ -11625,14 +11591,6 @@ msgstr "Surface behavior"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.fence.label"
 msgstr "Fence"
-
-#: packages/nodes/src/fence/move-endpoint-tool.tsx
-msgid "node.fence.moveEndpointTool.detachEndpoint"
-msgstr "Detach endpoint"
-
-#: packages/nodes/src/fence/move-endpoint-tool.tsx
-msgid "node.fence.moveEndpointTool.dragEndpoint"
-msgstr "Drag endpoint"
 
 #: packages/nodes/src/fence-feature/actions.tsx
 msgid "node.fenceFeature.actions.close"
@@ -11831,7 +11789,11 @@ msgstr "An intentional opening in a fence."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.fenceOpening.label"
-msgstr "Open Passage"
+msgstr "Open passage"
+
+#: packages/nodes/src/shared/fitting-placement.ts
+msgid "node.fitting.placement.runTooShort"
+msgstr "Not enough straight pipe for this fitting."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.floorOpening.label"
@@ -11887,7 +11849,7 @@ msgstr "Furnace, air handler, or condenser — duct runs connect to its supply/r
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.hvacEquipment.label"
-msgstr "HVAC Unit"
+msgstr "HVAC unit"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.importedMesh.description"
@@ -11895,7 +11857,7 @@ msgstr "Geometry preserved from an imported model when no native Pascal shape ex
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.importedMesh.label"
-msgstr "Imported Mesh"
+msgstr "Imported mesh"
 
 #: packages/editor/src/components/ui/panels/authored-params.tsx
 msgid "node.item.authoredParams.couldnTRebuildWithTheseValues"
@@ -12244,7 +12206,7 @@ msgstr "Standalone refrigerant liquid line — a thin bare-copper run; Follow mo
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.liquidLine.label"
-msgstr "Liquid Line"
+msgstr "Liquid line"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.measurement.description"
@@ -12296,19 +12258,7 @@ msgstr "DWV joint — elbow bend, 45° wye, or sanitary tee."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.pipeFitting.label"
-msgstr "Pipe Fitting"
-
-#: packages/nodes/src/pipe-fitting/tool.tsx
-msgid "node.pipeFitting.tool.axis"
-msgstr "Axis"
-
-#: packages/nodes/src/pipe-fitting/tool.tsx
-msgid "node.pipeFitting.tool.axis2"
-msgstr "⌥ axis"
-
-#: packages/nodes/src/pipe-fitting/tool.tsx
-msgid "node.pipeFitting.tool.rTRotate"
-msgstr "R/T rotate"
+msgstr "Pipe fitting"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.pipeSegment.description"
@@ -12402,13 +12352,13 @@ msgstr "Start elevation"
 msgid "node.pipeSegment.gradeInspector.startEnd"
 msgstr "Start → end"
 
-#: packages/nodes/src/pipe-segment/grade-affordance.ts
+#: packages/nodes/src/pipe-segment/grade-operation.ts
 msgid "node.pipeSegment.gradeNotice.blocked"
 msgstr "This edit cannot preserve the pipe grade and connected collars. Adjust the fitting or use Grade and flow."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.pipeSegment.label"
-msgstr "DWV Pipe"
+msgstr "DWV pipe"
 
 #: packages/nodes/src/pipe-segment/move.ts
 msgid "node.pipeSegment.moveTool.connectedGradeBlocked"
@@ -13160,7 +13110,7 @@ msgstr "A single pitched plane of a parent roof."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.roofSegment.label"
-msgstr "Roof Segment"
+msgstr "Roof segment"
 
 #: packages/nodes/src/roof-segment/inspector.ts
 msgid "node.roofSegment.panel.angle"
@@ -14050,7 +14000,7 @@ msgstr "Grid of photovoltaic panels mounted on a roof segment."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.solarPanel.label"
-msgstr "Solar Panel"
+msgstr "Solar panel"
 
 #: packages/nodes/src/solar-panel/parametrics.ts
 msgid "node.solarPanel.preset.compact"
@@ -14074,7 +14024,7 @@ msgstr "Player or camera origin within a level. One per level."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.spawn.label"
-msgstr "Spawn Point"
+msgstr "Spawn point"
 
 #: packages/nodes/src/stair/body-fields.ts
 msgid "node.stair.constructionControls.body"
@@ -14356,6 +14306,7 @@ msgstr "Metal"
 msgid "node.stair.panel.movingThisStairKeepsItsCurrent"
 msgstr "Moving this stair keeps its current rise, steps, and run."
 
+#: packages/nodes/src/shared/inspector-copy.ts
 #: packages/nodes/src/stair/inspector.ts
 #: packages/nodes/src/stair/railing-fields.ts
 msgid "node.stair.panel.none"
@@ -14373,7 +14324,7 @@ msgstr "Not evaluated"
 msgid "node.stair.panel.openingAbove"
 msgstr "Opening in the floor above"
 
-#: packages/nodes/src/stair/inspector.ts
+#: packages/nodes/src/shared/inspector-copy.ts
 msgid "node.stair.panel.openingAuto"
 msgstr "Automatic"
 
@@ -14712,7 +14663,7 @@ msgstr "A single flight of a parent stair."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.stairSegment.label"
-msgstr "Stair Segment"
+msgstr "Stair segment"
 
 #: packages/nodes/src/stair-segment/inspector.ts
 msgid "node.stairSegment.panel.editingSwitchesTheStairToCustom"
@@ -14800,7 +14751,7 @@ msgstr "Persistent construction grid axis with identification bubbles."
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.structuralGrid.label"
-msgstr "Structural Grid"
+msgstr "Structural grid"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.tree.description"
@@ -15231,11 +15182,11 @@ msgstr "{name} would disappear. Delete or merge it first."
 msgid "node.wall.edit.there"
 msgstr "{name} is already there."
 
-#: packages/nodes/src/wall/handles.ts
+#: packages/editor/src/lib/path-point-handles.ts
 msgid "node.wall.end.altToDetach"
 msgstr "Alt to detach"
 
-#: packages/nodes/src/wall/handles.ts
+#: packages/editor/src/lib/path-point-handles.ts
 msgid "node.wall.end.detaching"
 msgstr "Detaching corner"
 
@@ -15362,6 +15313,10 @@ msgstr "Height"
 #: packages/nodes/src/wall/inspector.ts
 msgid "node.wall.panel.heightFollowsLevel"
 msgstr "Follows the level. Setting it gives this wall its own height."
+
+#: packages/nodes/src/wall/inspector.ts
+msgid "node.wall.panel.highestPoint"
+msgstr "Highest point"
 
 #: packages/nodes/src/wall/assembly-fields.ts
 msgid "node.wall.panel.icf"
@@ -15950,6 +15905,26 @@ msgstr "A polygonal site zone (lawn, water, paving) with a TSL gradient material
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.zone.label"
 msgstr "Zone"
+
+#: packages/nodes/src/zone/parametrics.ts
+msgid "node.zone.panel.ceilingArea"
+msgstr "Ceiling surface"
+
+#: packages/nodes/src/zone/intent.ts
+msgid "node.zone.panel.slopedHeight"
+msgstr "{average} average, {highest} highest"
+
+#: packages/nodes/src/zone/intent.ts
+msgid "node.zone.panel.useStoreyHeight"
+msgstr "Use storey height"
+
+#: packages/nodes/src/zone/parametrics.ts
+msgid "node.zone.panel.volume"
+msgstr "Volume"
+
+#: packages/nodes/src/zone/parametrics.ts
+msgid "node.zone.panel.wallArea"
+msgstr "Wall surface"
 
 #: packages/nodes/src/zone/quantities-panel.tsx
 msgid "node.zone.quantitiesPanel.enclosedRoom"

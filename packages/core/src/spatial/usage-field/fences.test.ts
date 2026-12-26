@@ -90,3 +90,18 @@ describe('fences', () => {
     expect(fenceBodies(scene([fence])).fences[0]!.prisms.length).toBeGreaterThan(4)
   })
 })
+
+test('a guard missing its owner never mitres to a different storey', () => {
+  const fence = FenceNode.parse({ id: 'fence_1', start: [0, 0], end: [4, 0], style: 'guard' })
+  Reflect.deleteProperty(fence, 'parentId')
+  const other = FenceNode.parse({
+    id: 'fence_2',
+    parentId: 'level_1',
+    start: [4, 0],
+    end: [4, 4],
+    style: 'guard',
+  })
+  const alone = fenceBodies(scene([fence])).fences[0]!
+  expect(alone.prisms.length).toBeGreaterThan(1)
+  expect(fenceBodies(scene([fence, other])).fences[0]).toEqual(alone)
+})

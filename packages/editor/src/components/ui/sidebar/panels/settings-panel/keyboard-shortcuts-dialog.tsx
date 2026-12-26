@@ -118,6 +118,11 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
         note: 'Carries a preview under the cursor. Click to place it, or press Escape to cancel.',
       },
       {
+        keys: ['Cmd/Ctrl', 'D'],
+        action: 'Duplicate the selected objects',
+        note: 'Carries the copy under the cursor, and leaves the clipboard as it is.',
+      },
+      {
         keys: ['Cmd/Ctrl', 'Left click'],
         action: 'Add or remove an object from multi-selection',
         note: 'Works in Select mode on the 3D canvas, the 2D floor plan, and the scene graph.',

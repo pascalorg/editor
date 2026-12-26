@@ -10,7 +10,12 @@ import {
 } from '../hooks/spatial-grid/spatial-grid-sync'
 import { normalizeScene, upgradeFamilies } from '../ingress/normalize-scene'
 import { previewLevelWalls } from '../lib/__fixtures__/preview-level-walls'
-import { getOpeningWallPlacement, wallSupportForNodes } from '../lib/opening-floor-datum'
+import {
+  getOpeningFloorDatum,
+  getOpeningFloorTarget,
+  getOpeningWallPlacement,
+  wallSupportForNodes,
+} from '../lib/opening-floor-datum'
 import { roomWallInputs } from '../lib/room-wall-inputs'
 import {
   initSpaceDetectionSync,
@@ -27,8 +32,10 @@ import {
   type AnyNode,
   BuildingNode,
   ColumnNode,
+  type DoorNode,
   LevelNode,
   SiteNode,
+  SlabNode,
   WallNode,
   ZoneNode,
 } from '../schema'
@@ -587,6 +594,42 @@ test('upper floor-anchored doors keep their upper sill in cuts and placement', (
       .position[1],
   ).toBeCloseTo(4.2)
 })
+
+test.each([
+  ['with a top', {}],
+  ['of a plain height', { top: undefined, height: 9 }],
+])(
+  'over a step in the floor below, in a wall %s, an upper door stands on its own floor',
+  (_, how) => {
+    const { doc, slabs, walls, openings } = multiLevelWallFixture()
+    // The floor beside the wall steps up under the door; the wall stands on the lower one.
+    const step = SlabNode.parse({
+      ...slabs[0]!,
+      id: 'slab_step',
+      elevation: 0.5,
+      polygon: [
+        [1, 0],
+        [4, 0],
+        [4, -2],
+        [1, -2],
+      ],
+    })
+    const found = openings.find((o) => o.id === 'door_multi1') as DoorNode
+    const door = { ...found, verticalAnchor: 'floor' } as DoorNode
+    doc.transact(local, (tx) => {
+      tx.createNodes([{ node: step }])
+      tx.updateNode(walls[0]!.id, how)
+    })
+    const { nodes } = doc.retainedView()
+    const wall = nodes[walls[0]!.id] as WallNode
+    const sill = door.position[1] - door.height / 2
+    // Downstairs, the same door goes up with the step.
+    const below = { ...door, position: [2, 1, 0] } as DoorNode
+    expect(getOpeningFloorDatum(wall, below, nodes)).toBeCloseTo(0.5, 6)
+    expect(getOpeningFloorDatum(wall, door, nodes) + sill).toBeCloseTo(3, 6)
+    expect(getOpeningFloorTarget(wall, door, nodes) + sill).toBeCloseTo(3, 6)
+  },
+)
 
 test('incremental document indexes never enumerate the node map or copy away children and fields', () => {
   const { doc, levels, walls } = multiLevelWallFixture()

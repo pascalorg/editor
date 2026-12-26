@@ -8,6 +8,7 @@ import {
   getWallEffectiveHeightForNodes,
   isNativeWall,
   isToolKey,
+  mayJoin,
   sceneRegistry,
   TUNING,
   usePascalI18n,
@@ -21,11 +22,12 @@ import {
   getGridEventScreenProjection,
   isAngleSnapActive,
   isGridSnapActive,
-  isMagneticSnapActive,
+  isSnappingOff,
   isTypingTarget,
   isViewVisible,
   markToolCancelConsumed,
   publishPlacementSurface,
+  storeyPointer,
   triggerSFX,
   useEditor,
   useFloorplanDraftPreview,
@@ -782,7 +784,8 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
           return {
             x: a * candidate[0] + c * candidate[2] + e,
             y: b * candidate[0] + d * candidate[2] + f,
-            depth: 0,
+            // Seen from above.
+            depth: -candidate[1],
           }
         }
         const world = new Vector3(...candidate)
@@ -818,10 +821,24 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       const onRoute = (candidate: readonly number[]) =>
         !explicitRoute || Math.abs(candidate[1]! - routeHeightAt(candidate)) < 1e-4
       const resolveConnection = (candidate: RunPoint): ResolvedRunPoint | null => {
-        if (bypass || !(isGridSnapActive() || isMagneticSnapActive() || isAngleSnapActive()))
-          return null
+        if (bypass) return null
+        const off = isSnappingOff()
         const source = startConnectionRef.current.port
-        const ports = adapter.getPorts().filter((port) => onRoute(port.position))
+        const aim = off
+          ? storeyPointer(event, adapter.levelId!, useScene.getState().nodes, !!screenProjection)
+          : null
+        const ports = adapter
+          .getPorts()
+          .filter(
+            ({ position }) =>
+              onRoute(position) &&
+              (!aim ||
+                mayJoin(
+                  { end: { position: candidate } },
+                  { end: { position } },
+                  { nodes: {}, within: TUNING.wall.touch, pointer: aim },
+                )),
+          )
         const hit = findScreenPort(ports, pointer, projectConnection, source)
         if (hit) {
           return {
@@ -836,7 +853,7 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
           }
         }
         const body =
-          adapter.connectCrossings === false
+          off || adapter.connectCrossings === false
             ? null
             : adapter.findBody(
                 explicitRoute ? [candidate[0], routeHeightAt(candidate), candidate[2]] : candidate,

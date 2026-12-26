@@ -11,13 +11,7 @@ import {
   TUNING,
   useScene,
 } from '@pascal-app/core'
-import {
-  draftOpeningFace,
-  setSurfaceRaycastLayers,
-  timeSpan,
-  useViewer,
-  useViewerEngine,
-} from '@pascal-app/viewer'
+import { setSurfaceRaycastLayers, timeSpan, useViewer, useViewerEngine } from '@pascal-app/viewer'
 import type { RenderCompiler } from '@pascal-app/viewer/engine'
 import { useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
@@ -41,7 +35,6 @@ import {
   registeredDraftingConfig,
   registeredDraftingSurface,
 } from '../lib/interaction/registered-drafting'
-import { openingInHand } from '../lib/opening-in-hand'
 import { placesOnSiteGround } from '../lib/site-ground-tools'
 import useEditor from '../store/use-editor'
 import useInteractionScope, { useMovingNode } from '../store/use-interaction-scope'
@@ -152,9 +145,6 @@ export function useGridEvents(gridY: number) {
 
       const candidates = compiledSurfaceHits(engine?.compiler, raycaster.current, kinds, heldWalls)
       for (const id of mounted.values()) if (!candidates.has(id)) candidates.set(id, [])
-      const draft = openingInHand()
-      const draftHost = draft?.parentId
-      if (heldWalls && draftHost && !candidates.has(draftHost)) candidates.set(draftHost, [])
       for (const [id, compiledHits] of candidates) {
         const node = useScene.document.get(id as AnyNodeId)
         const descriptor = surfaces.get(
@@ -181,19 +171,6 @@ export function useGridEvents(gridY: number) {
               const child = sceneRegistry.nodes.get(childId)
               if (child && !child.userData.compilerStandIn)
                 raycaster.current.intersectObject(child, true, intersections)
-            }
-          }
-          if (heldWalls && draft?.parentId === id) {
-            const face = draftOpeningFace(root, draft, raycaster.current.ray)
-            if (face) {
-              const distance = face.point.distanceTo(raycaster.current.ray.origin)
-              if (distance < closestDistance) {
-                closestDistance = distance
-                closest = {
-                  point: face.point,
-                  surface: { ...face, object: root, hostId: id as AnyNodeId, descriptor },
-                }
-              }
             }
           }
         }
@@ -254,9 +231,8 @@ export function useGridEvents(gridY: number) {
       // to an armed placement/drafting interaction, including its first hover.
       // Ordinary selection retains the terrain/grid intersection.
       const editor = useEditor.getState()
-      const family = nodeRegistry.get(editor.tool ?? '')?.placement?.family
-      const familyTool =
-        editor.mode === 'build' && (family === 'place-on-surface' || family === 'hosted-opening')
+      const placement = nodeRegistry.get(editor.tool ?? '')?.placement
+      const familyTool = editor.mode === 'build' && placement && !placement.family
       const surfaceHit =
         familyTool || semanticSurfaceQueryRef.current || hiddenWallPointerEventsHeld()
           ? getSurfaceIntersection()

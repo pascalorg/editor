@@ -3,10 +3,9 @@ import {
   type AnyNodeId,
   type DuctFittingNode,
   DuctSegmentNode,
-  type FloorplanAffordance,
-  linkedPortLinks,
   linkPorts,
   type NodePort,
+  portTaken,
   useScene,
 } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
@@ -46,11 +45,7 @@ export function resolveDuctContinuationSeed(
   if (typeof continuation?.portId === 'string' && typeof continuation.nodeId === 'string') {
     const source = nodes[continuation.nodeId]
     const port = source && linkPorts(source)?.find((p) => p.id === continuation.portId)
-    if (
-      !source ||
-      linkedPortLinks(source, (id) => nodes[id]).some((link) => link.port === continuation.portId)
-    )
-      return null
+    if (!source || portTaken(source, continuation.portId, (id) => nodes[id])) return null
     if (!port || (port.system !== 'supply' && port.system !== 'return')) return null
     return {
       duct: DuctSegmentNode.parse({
@@ -191,44 +186,6 @@ export function activateDuctCollarContinuation(node: AnyNode, port: NodePort): v
   })
   useViewer.getState().setSelection({ selectedIds: [] })
   editor.setTool('duct-segment')
-}
-
-export const ductContinuationAffordance: FloorplanAffordance<DuctSegmentNode> = {
-  start({ node, payload }) {
-    const data = payload as { endpoint?: unknown; fittingId?: unknown } | null
-    const endpoint = data?.endpoint
-    const fittingId =
-      typeof data?.fittingId === 'string' ? (data.fittingId as AnyNodeId) : undefined
-    return {
-      affectedIds: [],
-      apply() {},
-      canCommit: () => endpoint === 'start' || endpoint === 'end',
-      commit() {
-        if (endpoint === 'start' || endpoint === 'end') {
-          activateDuctContinuation(node, endpoint, fittingId)
-        }
-      },
-    }
-  },
-}
-
-export const ductBranchAffordance: FloorplanAffordance<DuctSegmentNode> = {
-  start({ node, payload }) {
-    const data = payload as { segmentIndex?: unknown; point?: unknown } | null
-    const segmentIndex = data?.segmentIndex
-    const point = data?.point
-    return {
-      affectedIds: [],
-      apply() {},
-      canCommit: () =>
-        typeof segmentIndex === 'number' && Array.isArray(point) && point.length === 3,
-      commit() {
-        if (typeof segmentIndex === 'number' && Array.isArray(point) && point.length === 3) {
-          activateDuctBranch(node, segmentIndex, point as [number, number, number])
-        }
-      },
-    }
-  },
 }
 
 export function currentDuctContinuationSeed(): DuctContinuationSeed | null {

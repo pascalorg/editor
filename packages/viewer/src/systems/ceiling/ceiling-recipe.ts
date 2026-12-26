@@ -11,10 +11,10 @@ import {
   difference,
   getEffectiveCutterNode,
   hostedCutterHoles,
-  isScriptedNode,
   type MaterialSchema,
   type MultiPolygon,
   nodeRegistry,
+  roomCeilingSuppressed,
   union,
 } from '@pascal-app/core'
 import {
@@ -40,6 +40,7 @@ export const CEILING_REGION_MESH = 'ceiling-region'
 export const CEILING_CAP_MESH = 'ceiling-cap'
 
 export interface CeilingGeometryDeps {
+  suppressed?: boolean
   extraHoles?: Array<Array<[number, number]>>
   paintRegions?: ReturnType<typeof ceilingPaintRegions>
   capLift?: number
@@ -139,16 +140,6 @@ export function generateCeilingGeometry(
   return geometry
 }
 
-/**
- * Collects ceiling-hole polygons from child nodes that declare the `ceilingCut`
- * capability. Each child's `buildCeilingHole` returns a rotated-rectangle
- * footprint in ceiling-local [x, z] space (or `null` to opt out), which is
- * merged as an extra hole before triangulation.
- *
- * The viewer never branches on `child.type` — the dispatch goes through
- * `nodeRegistry`, so any future kind (a heat lamp, a skylight panel, …) can
- * participate just by declaring `capabilities.ceilingCut` on its definition.
- */
 export function collectCeilingHoles(
   ceiling: CeilingNode,
   nodes: Readonly<Record<string, AnyNode>>,
@@ -161,14 +152,7 @@ export function collectCeilingHoles(
   }
   const holes = hostedCutterHoles(ceiling, hosted)
 
-  for (const childId of ceiling.children ?? []) {
-    const child = hosted[childId]
-    if (!child) continue
-    if (isScriptedNode(child) && child.source.manifest.cutters?.length) continue
-    const def = nodeRegistry.forNode(child)
-    const hole = def?.capabilities?.ceilingCut?.buildCeilingHole(child)
-    if (hole) holes.push(hole)
-  }
+  // Cross-host live previews from API v1 plugins have no child on this ceiling yet.
   for (const [, def] of nodeRegistry.entries())
     holes.push(...(def.capabilities?.ceilingCut?.holesFor?.(ceiling) ?? []))
 
@@ -180,6 +164,7 @@ export function resolveCeilingGeometryDependencies(
   nodes: Readonly<Record<string, AnyNode>>,
   extraHoles?: Array<Array<[number, number]>>,
 ): CeilingGeometryDeps {
+  if (roomCeilingSuppressed(node, nodes)) return { suppressed: true }
   const paintRegions = node.polygon.length >= 3 ? ceilingPaintRegions(node, nodes) : []
   const capLift = ceilingCapLift(node, nodes)
   let resolvedHoles = extraHoles
@@ -350,7 +335,7 @@ export function buildPlainCeilingGeometry(
   const parts: PlainMeshPart[] = []
   let cells: CeilingSurfaceCell[] | null = null
 
-  if (node.polygon.length >= 3) {
+  if (!deps.suppressed && node.polygon.length >= 3) {
     if (regions.length > 0) {
       cells = computeCeilingSurfaceCells(
         node.polygon,
@@ -413,7 +398,7 @@ export function buildPlainCeilingGeometry(
     }
   }
 
-  if (deps.grid) {
+  if (!deps.suppressed && deps.grid) {
     const geometry = generateCeilingGeometry(node, extraHoles)
     try {
       const grid = geometryToPlainPart(geometry, {
@@ -428,7 +413,7 @@ export function buildPlainCeilingGeometry(
       geometry.dispose()
     }
   }
-  if (deps.capColor && node.polygon.length >= 3) {
+  if (!deps.suppressed && deps.capColor && node.polygon.length >= 3) {
     const geometry = generateCeilingGeometry(node, extraHoles)
     try {
       const cap = geometryToPlainPart(geometry, {

@@ -1,4 +1,4 @@
-import { storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -45,21 +45,13 @@ export const hvacEquipmentRenderDefinition: NodeRenderDefinition<typeof HvacEqui
     returnHeight: 8 * 0.0254,
   }),
   capabilities: {
+    ...coreDefinitions['hvac-equipment'],
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
     duplicable: true,
     deletable: true,
-    floorPlaced: {
-      footprint: (node) => {
-        const n = node as HvacEquipmentNode
-        return {
-          dimensions: [n.width, n.height, n.depth],
-          rotation: [0, n.rotation, 0],
-        }
-      },
-    },
   },
   geometry: buildHvacEquipmentGeometry,
   geometryKey: (n) =>
@@ -80,7 +72,7 @@ export const hvacEquipmentRenderDefinition: NodeRenderDefinition<typeof HvacEqui
   ports: getHvacEquipmentPorts,
   floorplan: buildHvacEquipmentFloorplan,
   presentation: {
-    label: 'HVAC Unit',
+    label: 'HVAC unit',
     description:
       'Furnace, air handler, or condenser — duct runs connect to its supply/return collars.',
     icon: { kind: 'url', src: '/icons/HVAC.webp' },

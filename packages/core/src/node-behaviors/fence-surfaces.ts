@@ -6,6 +6,7 @@ import {
 } from '../systems/fence/fence-centerline'
 import { projectPointToFence } from '../systems/fence/fence-features'
 export const fenceSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'fence' }>> = {
+  offers: () => ({ dim: 'curve', takes: ['passage'], carries: true }),
   opening: {
     features: () => ['centerline'],
     coordinates: (node, feature, point) => {

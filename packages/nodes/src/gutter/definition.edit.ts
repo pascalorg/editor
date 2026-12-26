@@ -3,7 +3,6 @@ import type {
   CanonicalHandleDescriptor as HandleDescriptor,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { roofBindingFields } from '../shared/roof-binding-fields'
 import { gutterPaint } from './paint'
 import { gutterParametrics } from './parametrics'
 import type { GutterNode } from './schema'
@@ -110,9 +109,8 @@ const gutterHandles: HandleDescriptor<GutterNodeType>[] = [
 export const gutterEditContribution: NodeEditContribution<typeof GutterNode> = {
   snapProfile: 'item',
   placement: {
-    placedFields: roofBindingFields,
-    family: 'place-on-surface',
-    options: { surfaces: ['roof'], pose: 'vertical', parent: 'host', snapTo: ['eave'] },
+    goesOn: [{ dim: 'curve', facing: 'slope', takes: 'fixing' }],
+    pose: 'vertical',
   },
 
   capabilities: {

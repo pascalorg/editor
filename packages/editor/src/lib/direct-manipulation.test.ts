@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
+  isRegistryMovable,
   nodeRegistry,
   registerNode,
   TUNING,
@@ -72,17 +73,22 @@ describe('canDirectMoveNode', () => {
     expect(canDirectMoveNode({ id: 'node_1', type: kind } as unknown as AnyNode)).toBe(false)
   })
 
-  test('rejects MEP kinds that own move through bespoke selection affordances', () => {
-    for (const kind of [
-      'duct-segment',
-      'duct-fitting',
-      'pipe-segment',
-      'pipe-fitting',
-      'lineset',
-      'liquid-line',
-    ]) {
-      expect(canDirectMoveNode({ id: 'node_1', type: kind } as unknown as AnyNode)).toBe(false)
-    }
+  test('accepts a kind that only says where it goes, unless it stores no place', () => {
+    const placement = { fit: (node: AnyNode) => ({ node }), goesOn: [{ facing: 'up' }] } as never
+    registerTestDefinition('direct-move-placed-test', {
+      placement,
+      schema: z.object({
+        type: z.literal('direct-move-placed-test'),
+        position: z.array(z.number()),
+      }) as never,
+    })
+    registerTestDefinition('direct-move-stays-test', { placement })
+    const placed = (type: string) => ({ id: 'node_1', type }) as unknown as AnyNode
+
+    expect(canDirectMoveNode(placed('direct-move-placed-test'))).toBe(true)
+    expect(isRegistryMovable('direct-move-placed-test')).toBe(true)
+    expect(canDirectMoveNode(placed('direct-move-stays-test'))).toBe(false)
+    expect(isRegistryMovable('direct-move-stays-test')).toBe(false)
   })
 
   test('accepts kinds with a bespoke move tool', () => {

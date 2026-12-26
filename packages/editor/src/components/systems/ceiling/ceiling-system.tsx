@@ -1,16 +1,18 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  ancestorAt,
+  nodeAt,
   sceneRegistry,
   servesAsRoofLevel,
   useScene,
 } from '@pascal-app/core'
-import { isProceduralItem } from '@pascal-app/core/procedural-items'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useState } from 'react'
 import { type BufferGeometry, Color, type Material, Mesh } from 'three'
 import useEditor from '../../../store/use-editor'
 import useInteractionScope, { useMovingNode } from '../../../store/use-interaction-scope'
+import { resolveNodeSnapTarget } from '../../ui/snap-target-badge'
 
 const CEILING_GRID_HIGHLIGHT_COLOR = '#ffffff'
 const CEILING_GRID_BASE_MATERIAL_KEY = '__pascalCeilingGridBaseMaterial'
@@ -90,8 +92,8 @@ export function useCeilingsSetting(levelId: string | null | undefined): {
   setShown: (show: boolean) => void
 } {
   const onRoofLevel = useScene((state) => {
-    const level = levelId ? state.nodes[levelId as AnyNodeId] : undefined
-    return level?.type === 'level' && servesAsRoofLevel(state.nodes, level)
+    const level = nodeAt(state.nodes, levelId, 'level')
+    return !!level && servesAsRoofLevel(state.nodes, level)
   })
   const shown = useEditor((state) => (onRoofLevel ? state.showRoofCeilings : state.showCeilings))
   const setRoof = useEditor((state) => state.setShowRoofCeilings)
@@ -106,8 +108,7 @@ function useIsCeilingToolActive(): boolean {
   return (
     tool === 'ceiling' ||
     selectedItem?.attachTo === 'ceiling' ||
-    (movingNode?.type === 'item' && movingNode?.asset?.attachTo === 'ceiling') ||
-    (isProceduralItem(movingNode) && movingNode.recipe.mounting?.attachTo === 'ceiling')
+    resolveNodeSnapTarget(movingNode) === 'ceiling'
   )
 }
 
@@ -193,20 +194,8 @@ export const CeilingSystem = () => {
       const selectedNode = nodes[id as AnyNodeId]
       if (!isCeiling(selectedNode)) continue
 
-      let currentId: string | null = selectedNode.parentId as string | null
-      let levelId: string | null = null
-      while (currentId && nodes[currentId as AnyNodeId]) {
-        const node = nodes[currentId as AnyNodeId]
-        if (node?.type === 'level') {
-          levelId = node.id
-          break
-        }
-        currentId = node?.parentId as string | null
-      }
-
-      if (levelId) {
-        levelsToShowCeilings.add(levelId)
-      }
+      const level = ancestorAt(nodes, selectedNode, 'level')
+      if (level) levelsToShowCeilings.add(level.id)
     }
 
     const grids = new Map<string, boolean>()
@@ -242,6 +231,8 @@ export const CeilingSystem = () => {
           if (!topMaterial || !fullGeo) return
           ceilingGrid = new Mesh(fullGeo, topMaterial)
           ceilingGrid.name = 'ceiling-grid'
+          // The pointer goes through it, to the ceiling and what is under it.
+          ceilingGrid.raycast = () => {}
           mesh.add(ceilingGrid)
         }
         setCeilingGridHighlighted(ceilingGrid, shouldHighlightGrid)

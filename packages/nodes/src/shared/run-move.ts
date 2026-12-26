@@ -2,14 +2,13 @@ import {
   type AnyNode,
   type AnyNodeId,
   analyzePortConnectivity,
+  freedPortLinks,
   getWallEffectiveHeightForNodes,
   type HandleDragModifiers,
   type HandleEditPlan,
   isNativeWall,
-  matchingPortLinks,
   type PointHandle,
   resolveConnectivityUpdates,
-  setPortLink,
   type WallNode,
   withPortTopologyLinks,
 } from '@pascal-app/core'
@@ -73,25 +72,6 @@ function onWall(
   const along = Math.min(Math.max((at[0] - ax) * tx + (at[2] - az) * tz, 0), length)
   const top = getWallEffectiveHeightForNodes(wall, nodes)
   return [ax + tx * along, Math.min(Math.max(at[1], 0), top), az + tz * along]
-}
-
-/** All of it goes free of what it is joined to. */
-function letGo(run: Run, data: Partial<AnyNode>, nodes: Nodes): NodeUpdates {
-  const after: Record<string, AnyNode> = { ...nodes }
-  const updates = new Map<string, NodeUpdates[number]>([[run.id, { id: run.id, data }]])
-  for (const { port, target, targetPort } of matchingPortLinks(run, (id) => nodes[id]))
-    for (const { id, data } of setPortLink(
-      (id) => after[id],
-      run.id,
-      port,
-      target,
-      targetPort,
-      'free',
-    )) {
-      after[id] = { ...after[id], ...data } as AnyNode
-      updates.set(id, { id, data: { ...updates.get(id)?.data, ...data } as Partial<AnyNode> })
-    }
-  return [...updates.values()]
 }
 
 /**
@@ -173,7 +153,7 @@ export function runMoveHandle<N extends AnyNode>(own: N, kind: RunMove<N>): Poin
       if (planned?.level === level && planned.key === key) return planned.edit
       const work = (): HandleEditPlan => {
         if (`${path}` === `${run.path}`) return handleEdit([])
-        if (modifiers?.altKey) return handleEdit(letGo(run, data, nodes))
+        if (modifiers?.altKey) return handleEdit(freedPortLinks(run, (id) => nodes[id], data))
         if (!joints?.connections.length) return handleEdit([{ id, data }])
         const bridge = run.wallAttachment
           ? null

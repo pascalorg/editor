@@ -112,8 +112,16 @@ const elevatorHandles: HandleDescriptor<ElevatorNodeType>[] = [
 export const elevatorEditContribution: NodeEditContribution<typeof ElevatorNode> = {
   floorplanAffectedIds: ownedOpeningAffectedIds,
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor'], pose: 'vertical', parent: 'building', snapTo: ['axis'] },
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical',
+    snapTo: ['axis'],
+    // The storeys it serves say how high it stands, not the floor it was put on.
+    fit: ({ surfaceBinding: _, surfaceRotation: __, hostedBy: ___, ...lift }, { from }) => ({
+      node: {
+        ...lift,
+        position: [lift.position[0], from.surfaceBinding ? 0 : from.position[1], lift.position[2]],
+      },
+    }),
     arrive: (lift, { nodes, levelId }) => {
       const level = levelId ? nodes[levelId] : undefined
       const building = level?.parentId ? nodes[level.parentId] : undefined

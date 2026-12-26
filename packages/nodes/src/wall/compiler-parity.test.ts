@@ -76,7 +76,7 @@ for (const [name, patch, digest] of [
   ['railing', { wallType: 'railing' }, '724782cf4bfd4184'],
   ['curve', { curveOffset: 0.42 }, 'cab884fbd9f02c56'],
   ['asymmetric', { justification: 'a' }, 'ab8ae28941bd878d'],
-  ['slope', { endHeightOffset: 0.45 }, '5aa097cabd265949'],
+  ['slope', { endHeightOffset: 0.45 }, '901e31e5b1bd27fa'],
   ['foundation and fill', { supportOffset: 0.5, fillToTerrain: true }, 'e9c028d9f31cef72'],
   ['trim', { skirting: trim, crown: trim, chairRail: trim }, '578b56335e3ed10a'],
 ] as const) {

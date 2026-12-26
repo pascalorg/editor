@@ -1,136 +1,75 @@
-import { resolveBuildingForLevel, resolveLevelId } from '../../lib/node-ancestry'
+import { resolveLevelId } from '../../lib/node-ancestry'
 import { area, difference, union } from '../../lib/polygon-boolean'
 import { type Point2D, polygonContainsPolygon, polygonsOverlap } from '../../lib/polygon-relations'
 import { queryNodes } from '../../runtime/node-queries'
+import { nodeRecordVersion } from '../../runtime/record-edits'
 import type {
   AnyNode,
   AnyNodeId,
+  BuildingNode,
   CeilingNode,
+  LevelNode,
   SlabNode,
   StairNode,
-  SurfaceHoleMetadata,
 } from '../../schema'
-import { hasNativeTrait, isNativeStair } from '../../schema/element-base-kinds'
+import { isNativeSlab, isNativeStair } from '../../schema/element-base-kinds'
 import { resolveCeilingHeight } from '../../services/level-height'
 import { getLevelElevations } from '../../services/storey'
+import { automaticOpenings } from '../automatic-openings'
 import { stairClearanceOpening } from './stair-clearance'
 import { resolveStairTotalRise } from './stair-rise-query'
 
-const buildingLevelsMemo = new WeakMap<object, Map<string, Extract<AnyNode, { type: 'level' }>[]>>()
-const stairLevelsMemo = new WeakMap<
-  object,
-  WeakMap<StairNode, { fromLevelId: string | null; toLevelId: string | null }>
->()
-
-function pointsEqual(a: Point2D, b: Point2D, tolerance = 1e-5) {
-  const dx = a[0] - b[0]
-  const dz = a[1] - b[1]
-  return dx * dx + dz * dz <= tolerance * tolerance
-}
-
-function polygonsEqual(left: Point2D[][], right: Point2D[][]) {
-  if (left.length !== right.length) return false
-  return left.every((polygon, polygonIndex) => {
-    const other = right[polygonIndex]
-    if (!(other && polygon.length === other.length)) return false
-    return polygon.every((point, pointIndex) => {
-      const otherPoint = other[pointIndex]
-      if (!otherPoint) return false
-      return pointsEqual(point, otherPoint)
-    })
-  })
-}
-
-function metadataEqual(left: SurfaceHoleMetadata[], right: SurfaceHoleMetadata[]) {
-  if (left.length !== right.length) return false
-  return left.every(
-    (entry, index) =>
-      entry.source === right[index]?.source &&
-      (entry.elevatorId ?? null) === (right[index]?.elevatorId ?? null) &&
-      (entry.stairId ?? null) === (right[index]?.stairId ?? null) &&
-      (entry.openingId ?? null) === (right[index]?.openingId ?? null),
+// Resolve both directions from the same ordered storeys, including older scenes
+// that recorded only one side of a building-child relation.
+const storeysByScene = new WeakMap<object, ReturnType<typeof indexStoreys>>()
+function indexStoreys(nodes: Record<string, AnyNode>) {
+  const levels = new Map<string, LevelNode>(
+    queryNodes<LevelNode>(nodes, { type: 'level' }).map((n) => [n.id, n]),
   )
-}
-
-function normalizeExistingMetadata(
-  holes: Point2D[][],
-  metadata: SurfaceHoleMetadata[] | undefined,
-): SurfaceHoleMetadata[] {
-  return holes.map((_, index) => metadata?.[index] ?? { source: 'manual' })
-}
-
-function getLevelNumber(levelId: string | null, nodes: Record<string, AnyNode>) {
-  if (!levelId) return
-  const node = nodes[levelId as AnyNodeId]
-  return node?.type === 'level' ? node.level : undefined
-}
-
-function getLevelBuildingId(levelId: string | null, nodes: Record<string, AnyNode>) {
-  if (!levelId) return null
-  return resolveBuildingForLevel(levelId as AnyNodeId, nodes as Record<AnyNodeId, AnyNode>)
-}
-
-function normalizeLevelId(levelId: string | null | undefined, nodes: Record<string, AnyNode>) {
-  if (!levelId) return null
-  return nodes[levelId as AnyNodeId]?.type === 'level' ? levelId : null
-}
-
-function getBuildingLevels(buildingId: string | null, nodes: Record<string, AnyNode>) {
-  const building = buildingId ? nodes[buildingId as AnyNodeId] : null
-  if (building?.type !== 'building') return []
-
-  let cache = buildingLevelsMemo.get(nodes)
-  if (!cache) {
-    cache = new Map()
-    buildingLevelsMemo.set(nodes, cache)
+  const buildings = queryNodes<BuildingNode>(nodes, { type: 'building' })
+  const owners = new Map<string, string>()
+  const groups = new Map<string, Set<LevelNode>>()
+  for (const building of buildings) {
+    const stack = new Set<LevelNode>()
+    for (const id of building.children ?? []) {
+      const level = levels.get(id)
+      if (level) {
+        stack.add(level)
+        if (!owners.has(id)) owners.set(id, building.id)
+      }
+    }
+    groups.set(building.id, stack)
   }
-  const cached = cache.get(building.id)
-  if (cached) return cached
-
-  const levels = new Map<string, Extract<AnyNode, { type: 'level' }>>()
-  for (const childId of building.children ?? []) {
-    const child = nodes[childId as AnyNodeId]
-    if (child?.type === 'level') levels.set(child.id, child)
-  }
-  for (const candidate of queryNodes(nodes, { type: 'level' })) {
-    if (candidate?.type === 'level' && candidate.parentId === building.id) {
-      levels.set(candidate.id, candidate)
+  for (const level of levels.values()) {
+    const stack = groups.get(level.parentId ?? '')
+    if (stack && level.parentId) {
+      stack.add(level)
+      owners.set(level.id, level.parentId)
     }
   }
-
-  const sorted = Array.from(levels.values()).sort((left, right) => left.level - right.level)
-  cache.set(building.id, sorted)
-  return sorted
-}
-
-function inferSourceLevelForDestination(
-  destinationLevelId: string | null,
-  nodes: Record<string, AnyNode>,
-) {
-  if (!destinationLevelId) return null
-  const destination = nodes[destinationLevelId as AnyNodeId]
-  if (destination?.type !== 'level') return null
-
-  const buildingId = getLevelBuildingId(destinationLevelId, nodes)
-  return (
-    getBuildingLevels(buildingId, nodes)
-      .filter((level) => level.level < destination.level)
-      .at(-1)?.id ?? null
+  const stacks = new Map(
+    [...groups].map(([id, set]) => [id, [...set].sort((a, b) => a.level - b.level)]),
   )
+  return {
+    levels,
+    owners,
+    stacks,
+    stairs: new WeakMap<StairNode, { fromLevelId: string | null; toLevelId: string | null }>(),
+    version: nodeRecordVersion(nodes),
+  }
 }
-
-function inferDestinationLevelForSource(
-  sourceLevelId: string | null,
-  nodes: Record<string, AnyNode>,
-) {
-  if (!sourceLevelId) return null
-  const source = nodes[sourceLevelId as AnyNodeId]
-  if (source?.type !== 'level') return null
-
-  const buildingId = getLevelBuildingId(sourceLevelId, nodes)
-  return (
-    getBuildingLevels(buildingId, nodes).find((level) => level.level > source.level)?.id ?? null
-  )
+function storeys(nodes: Record<string, AnyNode>) {
+  const cached = storeysByScene.get(nodes)
+  if (cached && cached.version === nodeRecordVersion(nodes)) return cached
+  const next = indexStoreys(nodes)
+  storeysByScene.set(nodes, next)
+  return next
+}
+function getLevelNumber(id: string | null, nodes: Record<string, AnyNode>) {
+  return storeys(nodes).levels.get(id ?? '')?.level
+}
+function getLevelBuildingId(id: string | null, nodes: Record<string, AnyNode>) {
+  return storeys(nodes).owners.get(id ?? '') ?? null
 }
 
 function levelsShareBuilding(
@@ -162,30 +101,37 @@ function isInStairBuildingScope(
 }
 
 function getResolvedStairLevelIds(stair: StairNode, nodes: Record<string, AnyNode>) {
-  let cache = stairLevelsMemo.get(nodes)
-  if (!cache) {
-    cache = new WeakMap()
-    stairLevelsMemo.set(nodes, cache)
-  }
+  const { stairs: cache, levels, stacks, owners } = storeys(nodes)
   const cached = cache.get(stair)
   if (cached) return cached
-  const parentLevelId = normalizeLevelId(resolveLevelId(stair, nodes), nodes)
-  const explicitToLevelId = normalizeLevelId(stair.toLevelId, nodes)
+  const neighbor = (id: string | null, up: boolean) => {
+    const level = levels.get(id ?? '')
+    if (!level) return null
+    const stack = stacks.get(owners.get(level.id) ?? '') ?? []
+    return (
+      (up
+        ? stack.find((l) => l.level > level.level)
+        : stack.filter((l) => l.level < level.level).at(-1)
+      )?.id ?? null
+    )
+  }
+  const explicitToLevelId = levels.get(stair.toLevelId ?? '')?.id ?? null
   const fromLevelId =
-    normalizeLevelId(stair.fromLevelId, nodes) ??
-    parentLevelId ??
-    inferSourceLevelForDestination(explicitToLevelId, nodes)
+    levels.get(stair.fromLevelId ?? '')?.id ??
+    levels.get(resolveLevelId(stair, nodes))?.id ??
+    neighbor(explicitToLevelId, false)
   const explicitToLevelIsUsable =
     explicitToLevelId &&
     explicitToLevelId !== fromLevelId &&
     levelsShareBuilding(fromLevelId, explicitToLevelId, nodes)
-  const toLevelId = explicitToLevelIsUsable
-    ? explicitToLevelId
-    : inferDestinationLevelForSource(fromLevelId, nodes)
+  const toLevelId = explicitToLevelIsUsable ? explicitToLevelId : neighbor(fromLevelId, true)
   const resolved = { fromLevelId, toLevelId }
   cache.set(stair, resolved)
   return resolved
 }
+
+const stairsOf = (nodes: Record<string, AnyNode>) =>
+  queryNodes<StairNode>(nodes, { type: 'stair' }).filter((node) => isNativeStair(node))
 
 /** Existing cuts are user data: only an edit to the stair itself or the levels it spans re-cuts them. */
 export function changedStairOpeningOwners(
@@ -193,15 +139,6 @@ export function changedStairOpeningOwners(
   after: Record<string, AnyNode>,
 ): Set<string> {
   const owners = new Set<string>()
-  for (const cut of queryNodes(after, { type: 'floor-opening' })) {
-    if (
-      'ownerId' in cut &&
-      cut.ownerId &&
-      !('surfaceId' in cut && cut.surfaceId) &&
-      before[cut.id] !== cut
-    )
-      owners.add(cut.ownerId)
-  }
   const beforeElevations = getLevelElevations(before)
   const afterElevations = getLevelElevations(after)
   const span = (
@@ -229,24 +166,19 @@ export function changedStairOpeningOwners(
         : null,
     ])
   }
-  for (const id of new Set(
-    [...queryNodes(before, { type: 'stair' }), ...queryNodes(after, { type: 'stair' })].map(
-      (node) => node.id,
-    ),
-  )) {
-    const previous = before[id]
-    const current = after[id]
-    if (!isNativeStair(previous) && !isNativeStair(current)) continue
+  const [was, now] = [before, after].map(
+    (nodes) => new Map(stairsOf(nodes).map((stair) => [stair.id, stair])),
+  ) as [Map<string, StairNode>, Map<string, StairNode>]
+  for (const id of new Set([...was.keys(), ...now.keys()])) {
+    const [previous, current] = [was.get(id), now.get(id)]
     if (
-      !isNativeStair(previous) ||
-      !isNativeStair(current) ||
+      !previous ||
       previous !== current ||
       current.children.some((childId) => before[childId] !== after[childId]) ||
       span(previous, before, beforeElevations) !== span(current, after, afterElevations) ||
       resolveStairTotalRise(previous, before) !== resolveStairTotalRise(current, after)
-    ) {
+    )
       owners.add(id)
-    }
   }
   return owners
 }
@@ -436,16 +368,7 @@ export function syncAutoStairOpenings(
     }
     return polygons
   }
-  const stairs = queryNodes(nodes, { type: 'stair' }).filter(
-    (node): node is StairNode => isNativeStair(node) && node.visible !== false,
-  )
-  const slabs = queryNodes(nodes, { type: 'slab' })
-    .filter((node) => hasNativeTrait(node, 'polygon'))
-    .filter((node): node is SlabNode => hasNativeTrait(node, 'polygon'))
-  const ceilings = queryNodes(nodes, { type: 'ceiling' }).filter(
-    (node): node is CeilingNode => node.type === 'ceiling',
-  )
-  const updates: Array<{ id: AnyNodeId; data: Partial<SlabNode | CeilingNode> }> = []
+  const stairs = stairsOf(nodes).filter((stair) => stair.visible !== false)
   const slabStairsByLevel = new Map<string, StairNode[]>()
   const ceilingStairsByLevel = new Map<string, StairNode[]>()
   const stairsFor = (levelId: string, ceiling: boolean) => {
@@ -462,127 +385,23 @@ export function syncAutoStairOpenings(
     return selected
   }
 
-  for (const slab of slabs) {
-    const slabLevelId = resolveLevelId(slab, nodes)
-    const existingHoles = slab.holes ?? []
-    const existingMetadata = normalizeExistingMetadata(existingHoles, slab.holeMetadata)
-    const preservedHoles = existingHoles
-      .map((polygon, index) => ({ metadata: existingMetadata[index]!, polygon }))
-      .filter((entry) => entry.metadata.source !== 'stair')
-    const preservedHolePolygons = preservedHoles.map((entry) => entry.polygon)
-
-    const unresolved = new Set<string>()
-    const stairHoles = stairsFor(slabLevelId, false)
-      .flatMap((stair) => {
-        const polygons = getApplicableStairOpeningPolygons(
-          stair,
-          nodes,
-          getTargetSlabElevationForStair(stair, slab, slabLevelId, nodes),
-          slab.polygon,
-          slab.thickness,
-          resolveOpening,
-        )
-        if (polygons === null) {
-          unresolved.add(stair.id)
-          return existingHoles
-            .map((polygon, index) => ({ polygon, metadata: existingMetadata[index]! }))
-            .filter(
-              (hole) => hole.metadata.source === 'stair' && hole.metadata.stairId === stair.id,
-            )
-        }
-        return polygons.map((polygon) => ({
-          polygon,
-          metadata: { source: 'stair' as const, stairId: stair.id },
-        }))
-      })
-      .filter(
-        (hole) =>
-          unresolved.has(hole.metadata.stairId ?? '') ||
-          !isCoveredByExistingHole(preservedHolePolygons, hole.polygon),
+  return automaticOpenings(
+    nodes,
+    'stair',
+    stairsFor,
+    (stair, host, levelId) => {
+      const floor = isNativeSlab(host)
+      return getApplicableStairOpeningPolygons(
+        stair,
+        nodes,
+        floor
+          ? getTargetSlabElevationForStair(stair, host, levelId, nodes)
+          : getTargetCeilingElevationForStair(stair, host, levelId, nodes),
+        host.polygon,
+        floor ? host.thickness : 0,
+        resolveOpening,
       )
-
-    const nextHoles = [
-      ...preservedHoles.map((hole) => hole.polygon),
-      ...stairHoles.map((hole) => hole.polygon),
-    ]
-    const nextMetadata = [
-      ...preservedHoles.map((hole) => ({ ...hole.metadata })),
-      ...stairHoles.map((hole) => hole.metadata),
-    ]
-
-    if (
-      !(polygonsEqual(existingHoles, nextHoles) && metadataEqual(existingMetadata, nextMetadata))
-    ) {
-      updates.push({
-        id: slab.id,
-        data: {
-          holes: nextHoles,
-          holeMetadata: nextMetadata,
-        },
-      })
-    }
-  }
-
-  for (const ceiling of ceilings) {
-    const ceilingLevelId = resolveLevelId(ceiling, nodes)
-    const existingHoles = ceiling.holes ?? []
-    const existingMetadata = normalizeExistingMetadata(existingHoles, ceiling.holeMetadata)
-    const preservedHoles = existingHoles
-      .map((polygon, index) => ({ metadata: existingMetadata[index]!, polygon }))
-      .filter((entry) => entry.metadata.source !== 'stair')
-    const preservedHolePolygons = preservedHoles.map((entry) => entry.polygon)
-
-    const unresolved = new Set<string>()
-    const stairHoles = stairsFor(ceilingLevelId, true)
-      .flatMap((stair) => {
-        const polygons = getApplicableStairOpeningPolygons(
-          stair,
-          nodes,
-          getTargetCeilingElevationForStair(stair, ceiling, ceilingLevelId, nodes),
-          ceiling.polygon,
-          0,
-          resolveOpening,
-        )
-        if (polygons === null) {
-          unresolved.add(stair.id)
-          return existingHoles
-            .map((polygon, index) => ({ polygon, metadata: existingMetadata[index]! }))
-            .filter(
-              (hole) => hole.metadata.source === 'stair' && hole.metadata.stairId === stair.id,
-            )
-        }
-        return polygons.map((polygon) => ({
-          polygon,
-          metadata: { source: 'stair' as const, stairId: stair.id },
-        }))
-      })
-      .filter(
-        (hole) =>
-          unresolved.has(hole.metadata.stairId ?? '') ||
-          !isCoveredByExistingHole(preservedHolePolygons, hole.polygon),
-      )
-
-    const nextHoles = [
-      ...preservedHoles.map((hole) => hole.polygon),
-      ...stairHoles.map((hole) => hole.polygon),
-    ]
-    const nextMetadata = [
-      ...preservedHoles.map((hole) => ({ ...hole.metadata })),
-      ...stairHoles.map((hole) => hole.metadata),
-    ]
-
-    if (
-      !(polygonsEqual(existingHoles, nextHoles) && metadataEqual(existingMetadata, nextMetadata))
-    ) {
-      updates.push({
-        id: ceiling.id,
-        data: {
-          holes: nextHoles,
-          holeMetadata: nextMetadata,
-        },
-      })
-    }
-  }
-
-  return updates
+    },
+    isCoveredByExistingHole,
+  )
 }

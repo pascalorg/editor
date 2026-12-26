@@ -8,8 +8,7 @@ rectangle from ground (3d R, 2d plain R): no ghost +wall +wall{end:[-3,-6],links
 rectangle from ground (3d typed 1.7, 2d typed 1.7): no ghost
 rectangle from ground (3d on one point, 2d on one point): no: Both rectangle dimensions must be at least 5 cm.
 rectangle from slab (3d plain R, 2d plain R): no ghost +wall{end:[22,2],start:[22,4.5]} +wall{end:[25.5,2],links:[end>new2.start,start>new.end],name:Wall 11,start:[22,2]} +wall{end:[25.5,4.5],links:[end>new3.start,start>new1.end],name:Wall 12,start:[25.5,2]} +wall{end:[22,4.5],links:[end>new.start,start>new2.end],name:Wall 13,start:[25.5,4.5]}
-rectangle from slab (3d Alt, 2d Alt): no ghost +wall{end:[22.13,2.21],start:[22.13,4.61]} +wall{end:[25.33,2.21],links:[end>new2.start,start>new.end],name:Wall 11,start:[22.13,2.21]} +wall{end:[25.33,4.61],links:[end>new3.start,start>new1.end],name:Wall 12,start:[25.33,2.21]} +wall{end:[22.13,4.61],links:[end>new.start,start>new2.end],name:Wall 13,start:[25.33,4.61]}
-rectangle from slab (3d lines, 2d lines): no ghost +wall{end:[22.13,2.275],start:[22.13,4.61]} +wall{end:[25.33,2.275],links:[end>new2.start,start>new.end],name:Wall 11,start:[22.13,2.275]} +wall{end:[25.33,4.61],links:[end>new3.start,start>new1.end],name:Wall 12,start:[25.33,2.275]} +wall{end:[22.13,4.61],links:[end>new.start,start>new2.end],name:Wall 13,start:[25.33,4.61]}
+rectangle from slab (3d Alt lines, 2d Alt lines): no ghost +wall{end:[22.13,2.21],start:[22.13,4.61]} +wall{end:[25.33,2.21],links:[end>new2.start,start>new.end],name:Wall 11,start:[22.13,2.21]} +wall{end:[25.33,4.61],links:[end>new3.start,start>new1.end],name:Wall 12,start:[25.33,2.21]} +wall{end:[22.13,4.61],links:[end>new.start,start>new2.end],name:Wall 13,start:[25.33,4.61]}
 rectangle from slab (3d typed 1.7, 2d typed 1.7): no ghost
 rectangle from slab (3d on one point, 2d on one point): no: Both rectangle dimensions must be at least 5 cm.
 rectangle from by the wall (3d plain R, 2d plain R): no ghost +wall{end:[3,10],links:[end>new4.start,end>wall.end,start>new3.end],start:[3,12.5]} +wall{end:[6.5,10],links:[end>new2.start,start>new4.end],name:Wall 11,start:[6,10]} +wall{end:[6.5,12.5],links:[end>new3.start,start>new1.end],name:Wall 12,start:[6.5,10]} +wall{end:[3,12.5],links:[end>new.start,start>new2.end],name:Wall 13,start:[6.5,12.5]} +wall{end:[6,10],height:2.7,links:[end>new1.start,start>new.end,start>wall.end],name:unset,start:[3,10]} wall{end:[3,10],links:[end>new.end,end>new4.start]}
@@ -42,7 +41,7 @@ polygon from ground (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[-3.45,-4.5
 polygon from ground (3d on one point, 2d on one point): no ghost
 polygon from slab (3d plain R, 2d plain R): no ghost +wall{end:[25,4.5],links:[start>new1.end],name:Wall 12,start:[25,2]} +wall{end:[25,2],links:[end>new.start],name:Wall 11,start:[22,2]}
 polygon from slab (3d Alt, 2d Alt): no ghost +wall{end:[25.33,4.61],links:[start>new1.end],name:Wall 12,start:[25.23,2.31]} +wall{end:[25.23,2.31],links:[end>new.start],name:Wall 11,start:[22.13,2.21]}
-polygon from slab (3d lines, 2d lines): no ghost +wall{end:[25.23,4.61],links:[start>new1.end],name:Wall 12,start:[25.23,2.275]} +wall{end:[25.23,2.275],links:[end>new.start],name:Wall 11,start:[22.13,2.275]}
+polygon from slab (3d lines, 2d lines): no ghost +wall{end:[25.23,4.61],links:[start>new1.end],name:Wall 12,start:[25.23,2.21]} +wall{end:[25.23,2.21],links:[end>new.start],name:Wall 11,start:[22.13,2.21]}
 polygon from slab (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[24.55,3.472],links:[start>new1.end],name:Wall 12,start:[23.7,2]} +wall{end:[23.7,2],links:[end>new.start],name:Wall 11,start:[22,2]}
 polygon from slab (3d on one point, 2d on one point): no ghost
 polygon from by the wall (3d plain R, 2d plain R): no ghost +wall{end:[6,12.5],links:[start>wall.end],name:Wall 11,start:[6,10]} wall{links:[end>new.start]}
@@ -71,13 +70,11 @@ polygon from room (3d lines, 2d lines): no ghost +wall{end:[84.23,3.61],links:[s
 polygon from room (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[83.55,2.472],links:[start>new1.end],name:Wall 12,start:[82.7,1]} +wall{end:[82.7,1],links:[end>new.start],name:Wall 11,start:[81,1]}
 polygon from room (3d on one point, 2d on one point): no ghost
 line from ground (3d plain R, 2d plain R): no ghost +wall{end:[-3,-6],links:[],name:Wall 11,start:[-6,-6]}
-line from ground (3d Alt, 2d Alt): no ghost +wall{end:[-3.03,-6.11],links:[],name:Wall 11,start:[-6.13,-6.21]}
-line from ground (3d lines, 2d lines): no ghost +wall{end:[-3.105,-6.11],links:[],name:Wall 11,start:[-6.13,-6.21]}
+line from ground (3d Alt lines, 2d Alt lines): no ghost +wall{end:[-3.03,-6.11],links:[],name:Wall 11,start:[-6.13,-6.21]}
 line from ground (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[-4.3,-6],links:[],name:Wall 11,start:[-6,-6]}
 line from ground (3d on one point, 2d on one point): no ghost
 line from slab (3d plain R, 2d plain R): no ghost +wall{end:[25,2.5],links:[],name:Wall 11,start:[22,2]}
-line from slab (3d Alt, 2d Alt): no ghost +wall{end:[25.23,2.31],links:[],name:Wall 11,start:[22.13,2.21]}
-line from slab (3d lines, 2d lines): no ghost +wall{end:[25.23,2.275],links:[],name:Wall 11,start:[22.13,2.275]}
+line from slab (3d Alt lines, 2d Alt lines): no ghost +wall{end:[25.23,2.31],links:[],name:Wall 11,start:[22.13,2.21]}
 line from slab (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[23.677,2.279],links:[],name:Wall 11,start:[22,2]}
 line from slab (3d on one point, 2d on one point): no ghost
 line from by the wall (3d plain R, 2d plain R): no ghost +wall{end:[6,10.5],links:[start>new1.start,start>wall.end],name:Wall 11,start:[3,10]} +wall{end:[6,10],height:2.7,links:[start>new.start,start>wall.end],name:unset,start:[3,10]} wall{end:[3,10],links:[end>new.start,end>new1.start]}
@@ -432,6 +429,9 @@ from ceiling (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): n
 from ceiling (3d on one point, 2d on one point): no: null
 from room (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): no: No lawn ground remains inside this outline. Keep it clear of buildings, paving and other ground.
 from room (3d on one point, 2d on one point): no: null
+moved (3d plain, 2d plain): ok placed{outline:[[-3,3.5],[-3,0.5],[-1,0.5]]}
+moved (3d Alt lines, 2d Alt lines): ok placed{outline:[[-3.2,3.7],[-3.2,0.7],[-1.2,0.7]]}
+moved (3d back, 2d back): ok
 "
 `;
 

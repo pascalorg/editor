@@ -6,7 +6,6 @@ import {
   type CanonicalHandleDescriptor,
   createSceneApi,
   type HandleDragModifiers,
-  linkPorts,
   nodeRegistry,
   portDistributionRole,
   useLiveNodeOverrides,
@@ -29,6 +28,7 @@ import { gripPart, heldGrip, spaceGrips } from '../../lib/grip-spacing'
 import { doubleClickHandle } from '../../lib/handle-double-click'
 import { type HeldPress, holdPress, pressTravel } from '../../lib/held-press'
 import { movingNodeOf } from '../../lib/interaction/scope'
+import { nodeWith } from '../../lib/node-with'
 import { outlineOfHandles } from '../../lib/outline-refusal'
 import { runGesture } from '../../lib/run-gesture'
 import { sfxEmitter } from '../../lib/sfx-bus'
@@ -37,6 +37,7 @@ import useEditor from '../../store/use-editor'
 import { useHandleGroup } from '../../store/use-handle-group'
 import { useRefusedOutline } from '../../store/use-handle-readout'
 import useInteractionScope, {
+  useDrawnHole,
   useEndpointReshape,
   useIsCurveReshape,
   useMovingNode,
@@ -45,7 +46,7 @@ import { isViewVisible, VIEW_2D } from '../../store/view-layout'
 import { createAngleSweep, resolveAngleDelta } from '../editor/handles/descriptor-drag'
 import { HandleReadoutPlan } from '../editor/handles/handle-readout'
 import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
-import { PortEndChip } from '../ui/panels/port-link-controls'
+import { PortEndChip, usePortChips } from '../ui/panels/port-link-controls'
 import { useFloorplanRender } from './floorplan-render-context'
 import {
   MOVE_DOT_RADIUS,
@@ -79,6 +80,7 @@ export function planHandleDescriptors(
   node: AnyNode,
   multiSelection: boolean,
   openGroup: string | null = null,
+  curving = false,
 ): CanonicalHandleDescriptor[] {
   const def = nodeRegistry.forNode(node)
   if (!def || !servesPlanHandles(node)) return []
@@ -89,9 +91,15 @@ export function planHandleDescriptors(
       : (def.handles as CanonicalHandleDescriptor[])
     : []
   return withGizmoHandles(node, declared).filter((descriptor) => {
-    if (openGroup) return descriptor.kind === 'extent' && descriptor.latchGroup === openGroup
+    if (curving) return descriptor.kind === 'point' && descriptor.field === 'curveOffset'
+    if (openGroup)
+      return (
+        (descriptor.kind === 'extent' || descriptor.kind === 'angle') &&
+        descriptor.latchGroup === openGroup
+      )
     if (descriptor.kind === 'action' && descriptor.group) return false
-    if (descriptor.kind === 'extent' && descriptor.latchGroup) return false
+    if ((descriptor.kind === 'extent' || descriptor.kind === 'angle') && descriptor.latchGroup)
+      return false
     if (descriptor.kind === 'point' && descriptor.mover && multiSelection) return false
     return true
   })
@@ -114,17 +122,15 @@ export const FloorplanHandleLayer = memo(function FloorplanHandleLayer() {
   const visible = useEditor((s) => isViewVisible(s, VIEW_2D))
   const endpointReshape = useEndpointReshape()
   const curveReshape = useIsCurveReshape()
-  const drawingHole = useInteractionScope(
-    (s) => s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1,
-  )
+  const drawingHole = useDrawnHole()
   const [rotation, setRotation] = useState<RotationOverlay | null>(null)
   const render = useFloorplanRender()
-  if (drawingHole || !visible || movingNode || mode === 'delete' || endpointReshape || curveReshape)
-    return null
+  if (drawingHole || !visible || movingNode || mode === 'delete' || endpointReshape) return null
   return (
     <g data-floorplan-handle-layer="">
       {selectedIds.map((id) => (
         <NodePlanHandles
+          curving={curveReshape}
           key={id}
           levelId={levelId}
           multiSelection={selectedIds.length > 1}
@@ -201,11 +207,13 @@ function NodePlanHandles({
   nodeId,
   levelId,
   multiSelection,
+  curving,
   onRotation,
 }: {
   nodeId: AnyNodeId
   levelId: string | null
   multiSelection: boolean
+  curving: boolean
   onRotation: (overlay: RotationOverlay | null) => void
 }) {
   const raw = useScene((s) => s.nodes[nodeId])
@@ -216,9 +224,9 @@ function NodePlanHandles({
   const [active, setActive] = useState<number | null>(null)
   const openGroup = useHandleGroup((s) => (s.active?.nodeId === nodeId ? s.active.group : null))
   const refused = useRefusedOutline(nodeId)
+  const chips = usePortChips(raw)
   const node = useMemo(
-    () =>
-      raw && (override || refused) ? ({ ...raw, ...override, ...refused?.patch } as AnyNode) : raw,
+    () => (raw && (override || refused) ? nodeWith(raw, override, refused?.patch) : raw),
     [raw, override, refused],
   )
   // biome-ignore lint/correctness/useExhaustiveDependencies: a live transform moves the frames.
@@ -226,14 +234,16 @@ function NodePlanHandles({
     if (!node) return []
     const scene = createSceneApi(useScene)
     const frames = planHandleFrames(node, levelId)
-    return planHandleDescriptors(node, multiSelection, openGroup).flatMap((descriptor, index) => {
-      const projection = projectPlanHandle(descriptor, node, scene, frames.node)
-      if (!projection.enabled) return []
-      const pivot =
-        descriptor.kind === 'angle' ? planAnglePivot(descriptor, node, scene, frames.node) : null
-      return [{ descriptor, index, projection, pivot }]
-    })
-  }, [node, levelId, multiSelection, transform, openGroup])
+    return planHandleDescriptors(node, multiSelection, openGroup, curving).flatMap(
+      (descriptor, index) => {
+        const projection = projectPlanHandle(descriptor, node, scene, frames.node)
+        if (!projection.enabled) return []
+        const pivot =
+          descriptor.kind === 'angle' ? planAnglePivot(descriptor, node, scene, frames.node) : null
+        return [{ descriptor, index, projection, pivot }]
+      },
+    )
+  }, [node, levelId, multiSelection, transform, openGroup, curving])
   const unitsPerPixel = render?.unitsPerPixel ?? 0
   const [settled, setSettled] = useState<readonly (readonly [number, number])[]>([])
   const spaced = useMemo(
@@ -348,8 +358,7 @@ function NodePlanHandles({
         />
       )}
       {!multiSelection &&
-        (portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole) === 'run' &&
-        (linkPorts(node) ?? []).map((port) => {
+        chips.map((port) => {
           const [x, y] = planPointOf(port.position, planHandleFrames(node, levelId).parent)
           return (
             <g

@@ -1,9 +1,10 @@
-import { itemLevelPose } from '../../agent-operations/item-space'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { wallSupportForNodes } from '../../lib/opening-floor-datum'
+import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, GeometryShape, ItemNode, WallNode } from '../../schema'
 import { isNativeWall } from '../../schema/element-base-kinds'
 import { getScaledDimensions } from '../../schema/nodes/item'
+import { itemLevelPose } from '../../services/item-space'
 import { getLevelElevations } from '../../services/storey'
 import {
   getWallCurveFrameAt,
@@ -302,8 +303,8 @@ export function itemBodies(nodes: Nodes): {
   const skipped: Skipped[] = []
   const unshaped: Record<string, number> = {}
   const context = itemContext(nodes)
-  for (const node of Object.values(nodes) as AnyNode[]) {
-    if (node.type !== 'item' || isHidden(node, nodes)) continue
+  for (const node of queryNodes<ItemNode>(nodes, { type: 'item' })) {
+    if (isHidden(node, nodes)) continue
     const shaped = itemShapesOf(node, context)
     if ('shapes' in shaped) items.push(shaped.shapes)
     else if ('skipped' in shaped) skipped.push(shaped.skipped)

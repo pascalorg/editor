@@ -15,6 +15,7 @@ import {
   type AnyNodeId,
   buildFloorplanContext,
   type FloorplanGeometry,
+  nodeAt,
   nodeRegistry,
   type SceneSnapshot,
 } from '@pascal-app/core'
@@ -82,8 +83,8 @@ function registeredSitePlanGeometry(scene: SceneSnapshot): FloorplanGeometry[] {
       !definition.floorplan
     )
       continue
-    const parent = node.parentId ? scene.nodes[node.parentId as AnyNodeId] : null
-    if (parent?.type !== 'site') continue
+    const parent = nodeAt(scene.nodes, node.parentId, 'site')
+    if (!parent) continue
     try {
       const geometry = definition.floorplan(
         node,

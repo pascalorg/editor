@@ -1,7 +1,6 @@
 import { type AnyNode, TUNING, useScene } from '@pascal-app/core'
 import { triggerSFX, useEditor } from '@pascal-app/editor'
 import { Euler, Quaternion, Vector3 } from 'three'
-import type { DuctFittingNode } from '../duct-fitting/schema'
 
 export type RotationAxis = 'x' | 'y' | 'z'
 
@@ -37,10 +36,10 @@ export function rotateEulerWorld(
 
 /**
  * R / T keyboard action for a placed fitting — rotate ±45° around the
- * shared active axis (Alt cycles it; see `selection.tsx`).
+ * shared active axis (Alt cycles it via `keyboardActions.axisCycling`).
  */
 export function rotateFittingNode(node: AnyNode, steps: 1 | -1): void {
-  const fitting = node as DuctFittingNode
+  const fitting = node as { id: AnyNode['id']; rotation: readonly [number, number, number] }
   useScene.getState().updateNode(fitting.id, {
     rotation: rotateEulerWorld(fitting.rotation, getRotationAxis(), steps),
   })

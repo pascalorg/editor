@@ -1,11 +1,10 @@
 import {
-  type AnyNode,
   area,
   getWallCurveFrameAt,
   getWallFaceOffsets,
   intersection,
   isCurvedWall,
-  queryNodes,
+  type PolygonInput,
   type WallFace,
   type WallNode,
 } from '@pascal-app/core'
@@ -14,23 +13,16 @@ import {
 const REACH = 0.05
 
 /**
- * Where a floor opening of the wall's level meets one of its faces, as wall-local x ranges along
+ * Where the `voids` of the wall's floor meet one of its faces, as wall-local x ranges along
  * the chord (as the trim's runs are measured): the skirting breaks there, as it does at a door,
  * rather than running on in mid-air along a double-height void or a stairwell.
  */
 export function skirtingFloorOpeningRanges(
   wall: WallNode,
   face: WallFace,
-  nodes: Readonly<Record<string, AnyNode>>,
+  voids: readonly PolygonInput[] = [],
 ): [number, number][] {
-  const openings = queryNodes(nodes, { type: 'floor-opening', parentId: wall.parentId }).filter(
-    (node) =>
-      node.type === 'floor-opening' &&
-      node.parentId === wall.parentId &&
-      node.drawnOn === 'floor' &&
-      node.cutsPrimary,
-  )
-  if (!openings.length) return []
+  if (!voids.length) return []
   const offset = getWallFaceOffsets(wall)[face]
   const out = offset + (face === 'a' ? REACH : -REACH)
   const samples = isCurvedWall(wall) ? 24 : 1
@@ -46,8 +38,8 @@ export function skirtingFloorOpeningRanges(
   const length = Math.hypot(dx, dz) || 1
   const along = ([x, z]: [number, number]) =>
     ((x - wall.start[0]) * dx + (z - wall.start[1]) * dz) / length
-  return openings.flatMap((opening) =>
-    intersection(band, (opening as Extract<AnyNode, { type: 'floor-opening' }>).polygon)
+  return voids.flatMap((polygon) =>
+    intersection(band, polygon)
       .filter((part) => area([part]) > 1e-6)
       .map((part): [number, number] => {
         const xs = part.outer.map(along)

@@ -73,6 +73,13 @@ export const elevatorParametrics: ParametricDescriptor<ElevatorNode> = {
         { key: 'fromLevelId', kind: 'ref', label: 'From level', refKind: 'level' },
         { key: 'toLevelId', kind: 'ref', label: 'To level', refKind: 'level' },
         { key: 'defaultLevelId', kind: 'ref', label: 'Default level', refKind: 'level' },
+        {
+          key: 'slabOpeningMode',
+          kind: 'enum',
+          label: 'Auto cutout',
+          options: ['none', 'destination'],
+          display: 'segmented',
+        },
       ],
     },
     {

@@ -6,8 +6,9 @@ import {
   distributionPointToWorld,
   getWallBaseElevationForNodes,
   getWallCurveFrameAt,
-  getWallEffectiveHeightForNodes,
   getWallFaceOffsets,
+  getWallTopLineForNodes,
+  highestWallTop,
   isNativeWall,
   linkedPortLinks,
   nodeRegistry,
@@ -129,12 +130,7 @@ export function checkDistributionSystems(nodes: Record<AnyNodeId, AnyNode>): Sys
   for (const wall of Object.values(nodes)) {
     if (!isNativeWall(wall)) continue
     const base = getWallBaseElevationForNodes(wall, nodes)
-    const top =
-      base +
-      Math.max(
-        getWallEffectiveHeightForNodes(wall, nodes, 0),
-        getWallEffectiveHeightForNodes(wall, nodes, 1),
-      )
+    const top = base + highestWallTop(getWallTopLineForNodes(wall, nodes))
     const points: Vector3[] = []
     for (let i = 0; i <= 16; i++) {
       const frame = getWallCurveFrameAt(wall, i / 16)

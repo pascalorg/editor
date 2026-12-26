@@ -49,7 +49,7 @@ export const liquidLineRenderDefinition: NodeRenderDefinition<typeof LiquidLineN
   ports: getRunPorts,
   floorplan: buildLiquidLineFloorplan,
   presentation: {
-    label: 'Liquid Line',
+    label: 'Liquid line',
     description:
       'Standalone refrigerant liquid line — a thin bare-copper run; Follow mode traces an existing lineset.',
     icon: { kind: 'url', src: '/icons/lineset.webp' },

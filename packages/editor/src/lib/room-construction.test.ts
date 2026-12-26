@@ -171,6 +171,18 @@ afterEach(() => {
 })
 
 describe('room construction state', () => {
+  test('a room under a roof keeps its ceiling intent with no switch to remove the hidden finish; one raised keeps the ceiling', () => {
+    const room = nodes()[zoneId as AnyNodeId] as ZoneNode
+    const ceiling = (top: ZoneNode['top']) =>
+      roomConstructionState({ ...nodes(), [room.id]: { ...room, top } }, zoneId)!.ceiling
+    expect(ceiling({ value: 6 })).toMatchObject({ state: 'present', actions: { remove: true } })
+    expect(ceiling({ target: 'roof_over', feature: 'underside', offset: 0 })).toMatchObject({
+      state: 'absent',
+      intent: true,
+      ceilingId: null,
+      actions: { add: false, remove: false },
+    })
+  })
   test('an enclosed room reads Present on every row, with no shared walls', () => {
     const room = state()
     expect(room.floor).toMatchObject({ state: 'present', intent: true })

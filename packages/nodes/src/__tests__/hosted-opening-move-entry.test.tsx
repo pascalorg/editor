@@ -6,6 +6,7 @@ import {
   ElementNode,
   emitter,
   FenceNode,
+  type FloorplanPalette,
   LevelNode,
   nodeRegistry,
   RoofNode,
@@ -30,6 +31,8 @@ import { Window } from 'happy-dom'
 import type { ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { type Mesh, Ray, Raycaster, Vector3 } from 'three'
+import { FloorplanHandleLayer } from '../../../editor/src/components/editor-2d/floorplan-handle-layer'
+import { FloorplanRenderProvider } from '../../../editor/src/components/editor-2d/floorplan-render-context'
 import {
   building,
   FloorplanRegisteredToolLayer,
@@ -46,6 +49,7 @@ import {
   snapshot,
 } from './editor-scene'
 import { advance, mountCompiled as mount, placementObject, settle } from './harness'
+import { pressDown } from './press-click'
 
 installEditorScene()
 
@@ -643,6 +647,7 @@ for (const view of ['2d', '3d'])
     await act(async () => move!({ stopPropagation() {} }))
     const send = async (x: number, click = false) => {
       if (view === '2d') return planPointer(x, 0, click)
+      if (click) pressDown()
       await act(async () =>
         emitter.emit(click ? 'node:click' : 'node:move', {
           node: host,
@@ -701,6 +706,21 @@ for (const view of ['2d', '3d'])
     expect(snapshot()).toBe(before)
     await renderer.unmount()
   })
+
+/** The plan with the handles of what is selected. */
+const DrawnPlan = () => (
+  <FloorplanRenderProvider
+    getSceneRotationDeg={() => 0}
+    hatchPatternId="hatch"
+    palette={{} as FloorplanPalette}
+    sceneRotationDeg={0}
+    unitsPerPixel={0.01}
+  >
+    <FloorplanRegistryLayer />
+    <FloorplanRegisteredToolLayer />
+    <FloorplanHandleLayer />
+  </FloorplanRenderProvider>
+)
 
 async function withPlan(
   run: (driver: {
@@ -933,15 +953,14 @@ for (const guard of ['read-only', 'edit', 'delete', 'alt', 'shift', 'ctrl', 'met
   })
 
 for (const kind of ['pipe-segment', 'duct-segment', 'pipe-fitting', 'duct-fitting'])
-  test(`${kind}: 2d body clicks do not enter an unsupported generic move`, async () => {
+  test(`${kind}: a click on it in plan picks it up, as anything else`, async () => {
     const def = nodeRegistry.get(kind)!
     const node = def.schema.parse({ ...def.defaults(), parentId: level.id }) as AnyNode
     seed([node])
     select(node, '2d')
     await withPlan(async ({ click }) => {
       await click(node.id)
-      expect(getMovingNode()).toBeNull()
-      expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+      expect(getMovingNode()?.id).toBe(node.id)
     })
   })
 
@@ -1401,4 +1420,38 @@ test('2d Shift directDrag defers adding an unselected item until release', async
       await renderer.unmount()
     }
   })
+})
+
+test('pipe fitting 2d: dragged by its move point it goes as far as the pointer', async () => {
+  const def = nodeRegistry.get('pipe-fitting')!
+  const node = def.schema.parse({
+    ...def.defaults(),
+    parentId: level.id,
+    position: [2, 1, 1],
+  }) as AnyNode
+  seed([node])
+  select(node, '2d')
+  useViewer.getState().setSelection({ selectedIds: [] })
+  useEditor.getState().setSnappingMode('item', 'off')
+  const renderer = await mount(<Scene />)
+  try {
+    await withPlan(
+      async ({ container, pointer, click }) => {
+        await click(node.id)
+        const dot = container.querySelector('[data-floorplan-handle-layer] [style*="cursor: move"]')
+        await pointer('pointerdown', dot, { clientX: 2.05, clientY: 1, buttons: 1 })
+        await pointer('pointermove', null, { clientX: 20, clientY: 1, buttons: 1 })
+        await settle(renderer)
+        expect(getMovingNode()?.id).toBe(node.id)
+        await pointer('pointermove', null, { clientX: 4.05, clientY: 1, buttons: 1 })
+        await pointer('pointerup', null, { clientX: 4.05, clientY: 1 })
+        expect(getMovingNode()).toBeNull()
+        const { position } = useScene.getState().nodes[node.id] as unknown as { position: number[] }
+        expect(position.map((v) => +v.toFixed(6))).toEqual([4, 1, 1])
+      },
+      <DrawnPlan />,
+    )
+  } finally {
+    await renderer.unmount()
+  }
 })

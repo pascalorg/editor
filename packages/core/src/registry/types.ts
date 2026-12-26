@@ -3,7 +3,6 @@ import type { AnimationClip, BufferGeometry, Material, Object3D, Ray } from 'thr
 import type { ZodObject, z } from 'zod'
 import type { JsonValue, PlainGeometryInput, PlainGeometryResult } from '../geometry/types'
 import type { MessageDescriptor, PascalI18n } from '../i18n'
-import type { SurfacePose, SurfacePoseContext } from '../intent/surface-pose-adapters'
 import type { Frame } from '../procedural-items/spatial'
 import type { NodeSchema } from '../schema/construction'
 import type { CutIntent } from '../schema/cut'
@@ -18,7 +17,7 @@ import type { InteractiveState } from '../store/use-interactive'
 import type { EditRule } from './edit-rules'
 import type { HandleEditPlan, HandleList } from './handles'
 import type { HandleListInput } from './legacy-handles'
-import type { PlacementDefinition } from './placement'
+import type { PlacementDefinition, ToolChoice } from './placement'
 import type { CloneNodesIntoOptions, Subtree } from './subtree'
 import type { WallOpeningContribution } from './wall-opening'
 
@@ -1093,6 +1092,15 @@ export type DistributionRole = 'run' | 'fitting' | 'terminal' | 'equipment'
  *   angle lock while *setting direction* (drafting a run/polygon, dragging an endpoint or a
  *   polygon vertex). A plain translate or a curve of a structural node has no angle.
  */
+/** Reach in metres for a line's ends, its middle, a crossing of two, and its body. */
+type LineReach = Readonly<Record<'endpoint' | 'midpoint' | 'intersection' | 'wall', number>>
+export type PointSnap = {
+  /** For lines of its own kind: its ends join them, by a hair (`TUNING.wall.touch`) off Lines mode. */
+  own: LineReach
+  /** For structural targets, in Lines mode only. None when absent. */
+  others?: LineReach
+}
+
 export type SnapProfile = 'item' | 'structural'
 
 /**
@@ -1139,6 +1147,12 @@ export type IntentTopConfig<N = AnyNode> = {
     node: N,
     nodes: Readonly<Record<string, AnyNode | undefined>>,
   ) => { min: number; max: number }
+  /** What the height row reads where the height is not one number, as under a slope. */
+  heightText?: (
+    node: N,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+    length: (meters: number) => string,
+  ) => MessageDescriptor | null
   /** Patch writing an authored height (defaults to `axis: 'y'` param or `{ height }`). */
   patchHeight?: (
     node: N,
@@ -1259,11 +1273,15 @@ export type NodeDefinition<S extends NodeSchema> = {
    * the initiating write. Must be idempotent. Return data fields only (no identity, hierarchy
    * or collection changes). Unlike `parametrics.reconcile`, which only runs for inspector
    * edits, this covers every committed write.
+   * The batch form schedules structural companion edits in the action draft instead,
+   * including insertions, removals and a read-only forecast for deletion previews.
    */
-  reconcileUpdate?: (
-    node: z.infer<S>,
-    nodes: Readonly<Record<string, AnyNode>>,
-  ) => { id: AnyNodeId; data: Partial<AnyNode> }[]
+  reconcileUpdate?:
+    | import('./batch-reconciliation').BatchReconciler
+    | ((
+        node: z.infer<S>,
+        nodes: Readonly<Record<string, AnyNode>>,
+      ) => { id: AnyNodeId; data: Partial<AnyNode> }[])
 
   /**
    * What an edit of this node does to the children that have a place along it: patches that keep
@@ -1485,8 +1503,6 @@ export type NodeDefinition<S extends NodeSchema> = {
       sceneNodes?: Readonly<Record<string, AnyNode>>
     },
   ) => PlacementNotice | null
-  /** Adapts the resolved surface pose to the kind's authored geometry conventions. Pure. */
-  surfacePose?: (node: z.infer<S>, context: SurfacePoseContext) => SurfacePose | undefined
   /**
    * The node's frame in its parent's frame, or null when the node has no pose of its own. Pure.
    * `worldPose` composes it on the parent's pose. A kind without one gets core's frame for it when
@@ -1521,7 +1537,10 @@ export type NodeDefinition<S extends NodeSchema> = {
    * climbs to an upper floor shows on that floor's plan too. The plan builds
    * it with `ctx.parent` set to the drawn level.
    */
-  floorplanLinkedLevelIds?: (node: z.infer<S>) => readonly AnyNodeId[]
+  floorplanLinkedLevelIds?: (
+    node: z.infer<S>,
+    nodes: Readonly<Record<string, AnyNode>>,
+  ) => readonly AnyNodeId[]
   /**
    * 2D drag affordances keyed by the string identifier emitted on
    * `endpoint-handle` (and similar interactive floor-plan primitives) via
@@ -1699,6 +1718,10 @@ export type NodeDefinition<S extends NodeSchema> = {
    * `ToolOption`). E.g. the roof's 'Create from: Draw / Room'.
    */
   toolOptions?: readonly ToolOption[]
+  /** The keys that go through what the kind can be while it is put down (a door's type and style). */
+  toolChoices?: readonly ToolChoice<z.infer<S>>[]
+  /** Whether the shared tool has what it needs to start; it takes no input until then. */
+  toolReady?: () => boolean
 
   /**
    * Which snapping profile this kind uses, so the editor's contextual snapping
@@ -1714,6 +1737,12 @@ export type NodeDefinition<S extends NodeSchema> = {
 
   /** Structural target offered to drawing and point-handle snaps in every snapping mode. */
   drawingSnap?: 'point' | 'segment'
+
+  /**
+   * How far a point of this kind, drawn or dragged, reaches for the lines beside it. Without it,
+   * a point catches every structural target in each mode but Off.
+   */
+  pointSnap?: PointSnap
 
   /**
    * For `structural` kinds: does drafting this kind set a DIRECTION (so the
@@ -1843,6 +1872,11 @@ export type Presentation = {
   }
   /** Icon for palette buttons and tree views. */
   icon: IconRef
+  /**
+   * What a person may ask for when they point at one: three requests at first, and the next ones
+   * to try after a change. `noun` completes "Ask about this …"; without it the node's name does.
+   */
+  ask?: { noun?: string; first: readonly string[]; next: readonly string[] }
   /** Show this kind's registry icon in the canvas/plan placement cursor bubble. */
   cursorIcon?: boolean
   /** Tool palette section. Defaults to `category` when omitted. */
@@ -1964,17 +1998,29 @@ export type Capabilities = {
    * instead. Kept so plugin API v1 definitions still compile; removed in v2.
    */
   cuttable?: CuttableConfig
-  /**
-   * What the node cuts out of its host(s), as cut intents (F5b). Frozen
-   * contract, not read yet: DT-03b (walls, ceilings, slabs) and RL-02 (roofs)
-   * consume it beside today's paths (`collectCutoutBrushes`,
-   * `roofAccessory.buildCut`, `ceilingCut`), which it later replaces.
-   */
+  /** Material removed from a host, in its local surface coordinates. */
   cuts?: (node: AnyNode, ctx: CutsContext) => CutIntent[]
   snappable?: SnappableConfig
   surfaces?: SurfacesConfig
+  /** Where a face of it takes an opening. Absent: an opening stays where it is put. */
+  openingRoom?: OpeningRoom<any>
   faceHost?: FaceHostCapability<any>
   duplicable?: boolean | DuplicableConfig
+  /** Operation that owns copying a whole assembly or container. */
+  duplicateWith?: string
+  /** Exclude from level copies, or identify structure and its removable finishes. */
+  levelCopy?: false | { structure?: boolean; materials?: readonly string[] }
+  /** Detail in plan coordinates, before the building transform. */
+  sceneBounds?: (
+    node: AnyNode,
+    baseY: number,
+    nodes: Readonly<Record<string, AnyNode>>,
+  ) => import('../services/scene-bounds').SceneViewBox | null
+  /** Which changes invalidate a shared grid and which surfaces this node follows. */
+  grid?: {
+    changes?: Partial<Record<'outline' | 'room' | 'placement', readonly string[]>>
+    follows?: readonly ('covering' | 'floor' | 'level')[]
+  }
   deletable?: boolean | DeletableConfig
   groupable?: boolean
   selectable?: SelectableConfig | false
@@ -2154,11 +2200,8 @@ export type Capabilities = {
    */
   hostRefFields?: string[]
   /**
-   * Every reference this kind persists, declared once (R3, F5a), with its
-   * dependent fields. Frozen contract, not read yet: P-03's one extractor
-   * will serve clone, delete, split/merge, preset save and the reverse
-   * (host → dependents) index from it, replacing the hand-written remaps and
-   * `hostRefFields`. Existing references are declared before any new one.
+   * Persisted links and content namespaces. Partial declarations override
+   * only the named paths; undeclared plugin links retain graph-copy semantics.
    */
   refs?: readonly ReferenceDeclaration[]
   /**
@@ -2599,7 +2642,7 @@ export type AssemblyHostConfig = {
 export type CapabilityCtx = { node: AnyNode }
 
 /** What a cut publisher may read: the scene, to find its host and the host's frame. */
-export type CutsContext = { nodes: Readonly<Record<AnyNodeId, AnyNode>> }
+export type CutsContext = { host?: AnyNode; nodes: Readonly<Record<AnyNodeId, AnyNode>> }
 
 export type MovableConfig = {
   /** Resolve the stored pose after snapping, during preview and again on commit. */
@@ -2614,6 +2657,8 @@ export type MovableConfig = {
   preserveLevelAndElevation?: boolean
   /** Allow an ordinary primary-button body drag to enter the move tool. */
   directDrag?: boolean
+  /** An outline that is picked up by its body alone: no point in its middle moves it. */
+  byBody?: boolean
   /**
    * Pin the dragged node to the cursor (absolute placement) instead of the
    * default offset-preserving drag, where the node moves by the cursor's
@@ -2825,6 +2870,19 @@ export type SnappableConfig = {
 }
 
 export type SnapPointKind = 'start' | 'end' | 'midpoint' | 'center' | 'corners'
+
+/** An opening held where it fits in a face, nearest to where it was put. */
+export type OpeningRoom<N = AnyNode> = (
+  host: N,
+  feature: string,
+  opening: {
+    node: AnyNode & Pick<import('../schema').WindowNode, 'width' | 'height' | 'rotation'>
+    at: readonly [u: number, v: number]
+    /** Its foot is on the floor: it slides along, never up. */
+    stands: boolean
+  },
+  nodes: Readonly<Record<string, AnyNode>>,
+) => { at: [u: number, v: number]; fits: boolean; data?: Partial<AnyNode> }
 
 export type SurfacesConfig = {
   /** False makes hosted openings gaps without leaf, frame or threshold; defaults to true. */
@@ -3150,11 +3208,11 @@ export type ReferenceRole =
   | 'hierarchy'
   | 'content'
 
-/** When the target is deleted: freeze at the last resolved pose, drop the value, or delete the dependent. */
-export type ReferenceDeletePolicy = 'freeze' | 'drop' | 'cascade'
+/** Keep an independently managed reference, drop the value or delete its dependent. */
+export type ReferenceDeletePolicy = 'keep' | 'drop' | 'cascade'
 
-/** When the owner is saved as a preset: strip the value, snapshot its resolved geometry then strip, or keep it. */
-export type ReferencePresetPolicy = 'strip' | 'materialize' | 'keep'
+/** Whether preset capture removes the reference. */
+export type ReferencePresetPolicy = 'strip' | 'keep'
 
 /**
  * A path into a node's persisted data. Dot-separated field names; `[]` visits
@@ -3186,7 +3244,7 @@ export type ReferenceDeclaration = {
    * Fields whose value is derived from, or only meaningful with, this
    * reference: the side, face, station or UV of the host it names (`wallT`
    * and `side` with `wallId`, `roofFace` with `roofSegmentId`). They share
-   * its lifecycle: a preset strip, a drop or a freeze applies to the
+   * its lifecycle: a preset strip or a drop applies to the
    * reference and its dependents together. Paths absent on a kind are skipped.
    */
   dependents?: readonly ReferencePath[]

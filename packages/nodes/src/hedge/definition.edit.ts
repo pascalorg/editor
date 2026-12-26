@@ -37,5 +37,8 @@ export const hedgeEditContribution: NodeEditContribution<typeof HedgeNode> = {
       return { node: { ...node, ...result.changes!.create![0]!.node, id: node.id } as HedgeNode }
     },
   },
-  handles: (node) => pathPointHandles(node, 'path', node.path, node.height / 2),
+  handles: (node) =>
+    pathPointHandles(node, 'path', {
+      place: ({ height }, [x, z]) => [x, height / 2, z],
+    }),
 }

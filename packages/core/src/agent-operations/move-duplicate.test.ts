@@ -527,6 +527,27 @@ test('duplicate_node preserves same-building targets and freezes targets outside
   }
 })
 
+test('a hosted copy keeps its parent when the wall or roof segment has a script shape', () => {
+  const nodes = scene()
+  const child = 'item_shelf'
+  for (const host of ['wall_a', 'rseg_a']) {
+    const graph = {
+      ...nodes,
+      [child]: { ...nodes[child], parentId: host },
+      [host]: {
+        type: nodes[host]!.type,
+        id: host,
+        containedIn: 'level_a',
+        parentId: 'level_a',
+        shapeSource: { kind: 'script' },
+        children: [child],
+      },
+    } as SceneNodes
+    const { changes } = duplicateNode(graph, { ids: [child] } as never, context)
+    expect(changes!.create?.map(({ node }) => node.parentId)).toEqual([host])
+  }
+})
+
 test('moving an automatic door refuses an operator box the wall is too low for', () => {
   for (const mounting of ['reveal', 'face'] as const) {
     const nodes = scene()

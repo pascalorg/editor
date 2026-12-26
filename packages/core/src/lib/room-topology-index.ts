@@ -1,8 +1,8 @@
 import { boundsLevel, levelBoundaries, verticalLevelIndexes } from '../intent/graph'
+import { roomBoundaryKinds, roomBoundaryMode } from '../registry/room-boundaries'
 import { queryNodes } from '../runtime/node-queries'
 import { untracked } from '../runtime/reader'
-import type { SeparatorNode, WallNode } from '../schema'
-import { isNativeWall } from '../schema/element-base-kinds'
+import type { AnyNode, WallNode } from '../schema'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
 import { getClampedWallCurveOffset, isCurvedWall } from '../systems/wall/wall-curve'
 import { getWallPlanFootprint, type WallMiterData } from '../systems/wall/wall-footprint'
@@ -18,11 +18,14 @@ import {
   WALL_JUNCTION_TOLERANCE,
 } from './room-graph'
 
-export type BoundaryNode = WallNode | SeparatorNode
+export type BoundaryNode = Extract<AnyNode, Pick<WallNode, 'start' | 'end'>> &
+  Pick<WallNode, 'curveOffset' | 'justification' | 'thickness'>
 export type BoundarySpan = {
   roomId: string
   boundaryId: string
-  kind: 'wall' | 'separator'
+  /** Original kind for consumers displaying the boundary. Geometry uses mode. */
+  kind: string
+  mode: 'body' | 'line'
   face: 'a' | 'b'
   t0: number
   t1: number
@@ -287,15 +290,15 @@ function intervalsEqual(
 function sameIndexedWall(left: BoundaryNode | undefined, right: BoundaryNode | undefined) {
   if (!(left && right)) return left === right
   return (
-    left.type === right.type &&
+    roomBoundaryMode(left) === roomBoundaryMode(right) &&
     left.parentId === right.parentId &&
     left.start[0] === right.start[0] &&
     left.start[1] === right.start[1] &&
     left.end[0] === right.end[0] &&
     left.end[1] === right.end[1] &&
     getClampedWallCurveOffset(left) === getClampedWallCurveOffset(right) &&
-    (left.type === 'separator' ||
-      (isNativeWall(right) &&
+    (roomBoundaryMode(left) === 'line' ||
+      (roomBoundaryMode(right) === 'body' &&
         left.thickness === right.thickness &&
         left.justification === right.justification))
   )
@@ -315,7 +318,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
   rebuild(nodes: SceneNodes) {
     this.levels.clear()
     const wallsByLevel = new Map<string, BoundaryNode[]>()
-    for (const node of queryNodes(nodes, { type: ['wall', 'separator'] })) {
+    for (const node of queryNodes(nodes, { type: roomBoundaryKinds() })) {
       if (!(this.isBoundary(node) && node.parentId)) continue
       const walls = wallsByLevel.get(node.parentId) ?? []
       walls.push(node)
@@ -761,7 +764,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       const curved = isCurvedWall(wall)
       const wallStartKey = pointKey(wall.start)
       const wallEndKey = pointKey(wall.end)
-      const tol = wall.type === 'separator' ? 1e-6 : this.options.junctionTolerance
+      const tol = roomBoundaryMode(wall) === 'line' ? 1e-6 : this.options.junctionTolerance
       for (const neighborId of this.queryWalls(level, wall)) {
         if (subWallIds.has(neighborId)) continue
         const omitted = level.walls.get(neighborId)
@@ -776,7 +779,8 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
         for (const pt of [omitted.start, omitted.end] as const) {
           const pk = pointKey(pt)
           if (pk === wallStartKey || pk === wallEndKey) {
-            if (wall.type === 'separator' && isNativeWall(omitted)) return null
+            if (roomBoundaryMode(wall) === 'line' && roomBoundaryMode(omitted) === 'body')
+              return null
             continue
           }
           if (
@@ -943,17 +947,19 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
   }
 
   private isBoundary(node: any): node is BoundaryNode {
-    return (
-      (isNativeWall(node) && node.metadata?.roomBoundary !== false) ||
-      (this.options.includeSeparators !== false && node?.type === 'separator')
-    )
+    const mode = roomBoundaryMode(node)
+    return mode === 'body'
+      ? node.metadata?.roomBoundary !== false
+      : mode === 'line' && this.options.includeSeparators !== false
   }
 
   getLevelTopology(levelId: string): LevelTopology | undefined {
     const level = this.levels.get(levelId)
     if (!level) return
     if (level.topology) return level.topology
-    const walls = [...level.walls.values()].filter((node): node is WallNode => isNativeWall(node))
+    const walls = [...level.walls.values()].filter(
+      (node): node is WallNode => roomBoundaryMode(node) === 'body',
+    )
     const miters = getCachedLevelMiters(levelId, walls)
     const context: LevelFootprintContext = {
       revision: level.revision,
@@ -1005,6 +1011,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
               roomId: null,
               boundaryId: boundary.id,
               kind: boundary.type,
+              mode: roomBoundaryMode(boundary)!,
               face,
               t0,
               t1,
@@ -1050,7 +1057,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
   private wallsFromNodes(nodes: SceneNodes, levelId: string, ids: ReadonlySet<string>) {
     return [...ids].flatMap((wallId) => {
       const node = nodes[wallId]
-      return isNativeWall(node) && boundsLevel(nodes, node, levelId) ? [node as WallNode] : []
+      return roomBoundaryMode(node) === 'body' && boundsLevel(nodes, node, levelId) ? [node] : []
     })
   }
 

@@ -1,18 +1,12 @@
-import {
-  type AnyNodeId,
-  planWallSplitAtPoint,
-  snapPointAlongAngleRay,
-  TUNING,
-  useScene,
-  type WallNode,
-} from '@pascal-app/core'
+import { snapPointAlongAngleRay, TUNING } from '@pascal-app/core'
 import { resolveSnapFlags } from '../../../lib/snapping-mode'
-import useEditor, { getActiveSnappingMode } from '../../../store/use-editor'
+import useEditor, { getActiveSnappingMode, isSnappingOff } from '../../../store/use-editor'
 import {
   distanceSquared,
   findWallBodySnapTarget,
   findWallSnapTarget,
   findWallSpecialPointSnap,
+  type SnapLine,
   type WallDraftSnapResult,
   type WallPlanPoint,
   type WallSnapRadii,
@@ -24,6 +18,7 @@ import {
 export {
   chainEndJoinsExistingWall,
   findWallSnapTarget,
+  type SnapLine,
   type WallDraftSnapKind,
   type WallDraftSnapResult,
   type WallPlanPoint,
@@ -52,42 +47,9 @@ export function snapPointToGrid(point: WallPlanPoint, step = TUNING.grid.plan): 
   return [snapScalarToGrid(point[0], step), snapScalarToGrid(point[1], step)]
 }
 
-export function resolveEndpointWallSplit(args: {
-  point: WallPlanPoint
-  /** Level the moved wall lives on — only its walls are split candidates. */
-  levelId: string | null
-  /** The moved wall + every wall receiving an endpoint update in the same commit. */
-  ignoreWallIds: string[]
-  /**
-   * Capture radius. The endpoint already snapped onto the wall body during
-   * the drag, so the tight connect radius (drop genuinely on the wall) is
-   * the default.
-   */
-  radius?: number
-}): WallPlanPoint | null {
-  const { point, levelId, ignoreWallIds, radius = TUNING.wall.touch } = args
-  const { nodes, applyNodeChanges } = useScene.getState()
-  const result = planWallSplitAtPoint(nodes, {
-    point,
-    levelId: levelId as AnyNodeId | null,
-    ignoreWallIds,
-    radius,
-  })
-  if (!result.ok) return null
-  const { plan } = result
-  if (
-    plan.changes.create.length > 0 ||
-    plan.changes.update.length > 0 ||
-    plan.changes.delete.length > 0
-  ) {
-    applyNodeChanges(plan.changes)
-  }
-  return plan.point
-}
-
 type SnapWallDraftArgs = {
   point: WallPlanPoint
-  walls: WallNode[]
+  walls: readonly SnapLine[]
   start?: WallPlanPoint
   angleSnap?: boolean
   ignoreWallIds?: string[]
@@ -125,7 +87,7 @@ type SnapWallDraftArgs = {
    * can't join (the floor below) keeps them out of this list while they still
    * serve the corner and edge snaps.
    */
-  bodyWalls?: WallNode[]
+  bodyWalls?: readonly SnapLine[]
 }
 
 export function snapWallDraftPointDetailed(args: SnapWallDraftArgs): WallDraftSnapResult {
@@ -145,6 +107,17 @@ export function snapWallDraftPointDetailed(args: SnapWallDraftArgs): WallDraftSn
   } = args
 
   if (bypassSnap) return { point, snap: null, targetWallIds: [] }
+
+  if (isSnappingOff()) {
+    const end = findWallSpecialPointSnap(point, walls, ignoreWallIds, {
+      endpoint: TUNING.wall.touch,
+      midpoint: 0,
+      intersection: 0,
+    })
+    return end?.snap === 'endpoint'
+      ? end
+      : { point: gridSnap ? gridSnap(point) : point, snap: null, targetWallIds: [] }
+  }
 
   // Discrete special points (corner / midpoint / crossing) are taken from the
   // raw cursor so an interim grid snap can't mask them. A corner always wins,
@@ -184,11 +157,11 @@ export function snapWallDraftPointDetailed(args: SnapWallDraftArgs): WallDraftSn
   // to the mode (grid quantise / angle lock / free). Snap from the already
   // positioned `basePoint` so the mode's placement is respected right up to the
   // wall, then the last few cm stick onto it (and the beacon shows).
+  const near = (radius = TUNING.wall.touch) => Math.min(radius, TUNING.wall.touch)
   const connectRadii: WallSnapRadii = {
-    endpoint: TUNING.wall.touch,
-    midpoint: TUNING.wall.touch,
-    intersection: TUNING.wall.touch,
-    wall: TUNING.wall.touch,
+    endpoint: near(snapRadii?.endpoint),
+    midpoint: near(snapRadii?.midpoint),
+    intersection: near(snapRadii?.intersection),
   }
   const connectSpecial = findWallSpecialPointSnap(basePoint, walls, ignoreWallIds, connectRadii)
   if (connectSpecial) return connectSpecial

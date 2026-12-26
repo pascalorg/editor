@@ -4,6 +4,8 @@
  * "Could not build imported mesh node at primitives.0.positions.0").
  */
 export interface IfcConversionReport {
+  /** Material quantities disagreeing with the measured body, in metres. */
+  materialMismatches?: { expressId: number; body: number; layers: number }[]
   /** Occurrences retained as classed triangle geometry instead of editable native members. */
   meshFallbacks?: { expressId: number; bimClass: string }[]
   skippedGeometry: {
@@ -52,7 +54,7 @@ export function emptyConversionReport(): IfcConversionReport {
 export function conversionReportHasIssues(report: IfcConversionReport): boolean {
   const { skippedGeometry, replaced } = report
   return (
-    Boolean(report.meshFallbacks?.length) ||
+    Boolean(report.meshFallbacks?.length || report.materialMismatches?.length) ||
     skippedGeometry.transforms +
       skippedGeometry.vertices +
       skippedGeometry.triangles +

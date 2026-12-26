@@ -6,13 +6,14 @@ import {
   type FenceNode,
   getActiveRoofHeight,
   getEffectiveNode,
+  getNodeIntentCurrentHeight,
   getWallCurveLength,
-  getWallEffectiveHeightForNodes,
   getWallThickness,
+  hasNativeTrait,
   isCurvedWall,
-  isNativeDoor,
+  isNativeRoofSegment,
+  isNativeStairSegment,
   isNativeWall,
-  isNativeWindow,
   isNodeDuplicable,
   isRegistryMovable,
   isRegistrySelectable,
@@ -70,23 +71,6 @@ const hasPorts = (node: AnyNode) => nodeRegistry.forNode(node)?.ports != null
 const hasAxisCycling = (node: AnyNode) =>
   nodeRegistry.forNode(node)?.keyboardActions?.axisCycling === true
 
-const ALLOWED_TYPES = [
-  'item',
-  'door',
-  'window',
-  'elevator',
-  'roof',
-  'roof-segment',
-  'stair',
-  'stair-segment',
-  'wall',
-  'fence',
-  'column',
-  'slab',
-  'ceiling',
-  'spawn',
-]
-const DELETE_ONLY_TYPES: string[] = []
 const HOLE_TYPES = ['slab', 'ceiling']
 
 // World-space Y distance from a node's bbox top to the floating menu anchor.
@@ -129,13 +113,13 @@ export function getMenuYOffset(node: AnyNode | null): number {
   if (!node) return MENU_Y_OFFSET_DEFAULT + EXTRA_MENU_LIFT
   // A window or door built from a script has a height arrow only when its script declares height.
   if (
-    (isNativeDoor(node) || isNativeWindow(node)) &&
+    hasNativeTrait(node, 'wallCut') &&
     node.source &&
     !node.source.manifest.params.some((spec) => spec.id === 'height')
   ) {
     return MENU_Y_OFFSET_DEFAULT + EXTRA_MENU_LIFT
   }
-  if (node.type === 'stair-segment') {
+  if (isNativeStairSegment(node)) {
     return (MENU_Y_OFFSETS[`stair-${node.segmentType}`] ?? MENU_Y_OFFSET_DEFAULT) + EXTRA_MENU_LIFT
   }
   return (MENU_Y_OFFSETS[node.type] ?? MENU_Y_OFFSET_DEFAULT) + EXTRA_MENU_LIFT
@@ -206,7 +190,7 @@ function setNodeDerivedMenuAnchor(
   object: THREE.Object3D,
   target: THREE.Vector3,
 ): boolean {
-  if (node.type !== 'roof-segment') return false
+  if (!isNativeRoofSegment(node)) return false
 
   const visualTop =
     node.wallHeight +
@@ -233,7 +217,7 @@ function getHeightPillDimensions(node: WallNode | FenceNode): {
 } {
   if (isNativeWall(node)) {
     return {
-      height: getWallEffectiveHeightForNodes(node, useScene.document.retainedView().nodes, 0),
+      height: getNodeIntentCurrentHeight(node, useScene.document.retainedView().nodes),
       length: getWallCurveLength(node),
       thickness: getWallThickness(node),
     }
@@ -299,12 +283,8 @@ export function FloatingActionMenu() {
   // re-render this menu.
   const node = useScene((s) => (selectedId ? (s.nodes[selectedId as AnyNodeId] ?? null) : null))
   const subject = useNodeSubject(selectedId as AnyNodeId | null)
-  // ALLOWED_TYPES is the hardcoded set; registry-driven kinds (any
-  // NodeDefinition with `capabilities.selectable`) get the floating menu
-  // by default too. Phase 4 collapses these into a single registry check.
   const isValidType = node
-    ? nodeRegistry.forNode(node)?.presentation?.actionMenu !== false &&
-      (ALLOWED_TYPES.includes(node.type) || isRegistrySelectable(node))
+    ? nodeRegistry.forNode(node)?.presentation?.actionMenu !== false && isRegistrySelectable(node)
     : false
 
   // Height-drag pill: shown just above the menu only while the selected
@@ -327,7 +307,7 @@ export function FloatingActionMenu() {
     return !(selectedNode.children ?? []).some((childId) => {
       const child = s.nodes[childId as AnyNodeId]
       if (!child) return false
-      if (isNativeDoor(child) || isNativeWindow(child)) return true
+      if (hasNativeTrait(child, 'wallCut')) return true
       if (child.type === 'item') {
         const attachTo = child.asset?.attachTo
         return attachTo === 'wall' || attachTo === 'wall-side'
@@ -361,7 +341,7 @@ export function FloatingActionMenu() {
         | { height?: number }
         | undefined
       const fallbackHeight = isNativeWall(node)
-        ? getWallEffectiveHeightForNodes(node, useScene.document.retainedView().nodes, 0)
+        ? getNodeIntentCurrentHeight(node, useScene.document.retainedView().nodes)
         : FENCE_DEFAULT_HEIGHT
       const liveHeight = override?.height ?? node.height ?? fallbackHeight
       pillHeightRef.current.textContent = `H ${formatMeasurement(liveHeight, unit, metricNotation)}`
@@ -452,14 +432,8 @@ export function FloatingActionMenu() {
       e.stopPropagation()
       if (!node) return
       sfxEmitter.emit('sfx:item-pick')
-      if (isNativeWall(node)) {
-        if (!canCurveSelectedWall) return
-        useInteractionScope.getState().begin(curveReshapeScope(node.id))
-      } else if (node.type === 'fence') {
-        useInteractionScope.getState().begin(curveReshapeScope(node.id))
-      } else {
-        return
-      }
+      if (isNativeWall(node) && !canCurveSelectedWall) return
+      useInteractionScope.getState().begin(curveReshapeScope(node.id))
       // A kind with a curve tool hands over to it; one with a bend handle keeps its handles.
       if (getRegistryAffordanceTool(node, 'curve')) setSelection({ selectedIds: [] })
     },
@@ -526,8 +500,9 @@ export function FloatingActionMenu() {
         <Html
           calculatePosition={menuPosition}
           center
+          // Its box keeps its full size when the menu in it is drawn small: only the bars take the pointer.
           style={{
-            pointerEvents: 'auto',
+            pointerEvents: 'none',
             touchAction: 'none',
           }}
           zIndexRange={[25, 0]}
@@ -563,11 +538,7 @@ export function FloatingActionMenu() {
                 }
                 onDelete={handleDelete}
                 onDuplicate={
-                  node &&
-                  isNodeDuplicable(node as AnyNode) &&
-                  node.type !== 'spawn' &&
-                  !DELETE_ONLY_TYPES.includes(node.type) &&
-                  !HOLE_TYPES.includes(node.type)
+                  node && isNodeDuplicable(node as AnyNode) && !HOLE_TYPES.includes(node.type)
                     ? handleDuplicate
                     : undefined
                 }

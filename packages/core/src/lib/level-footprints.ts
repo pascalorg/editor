@@ -97,7 +97,7 @@ function boundaryFootprints(rooms: readonly TopologyRoom[]): WallFootprint[] {
   const intervals = new Map<string, Array<{ t0: number; t1: number }>>()
   for (const room of rooms)
     for (const span of room.spans) {
-      if (span.kind !== 'wall') continue
+      if (span.mode !== 'body') continue
       const list = intervals.get(span.boundaryId) ?? []
       list.push(span)
       intervals.set(span.boundaryId, list)

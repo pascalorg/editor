@@ -1,5 +1,6 @@
 'use client'
 
+import { nodeWith, patchWith } from '../../../lib/node-with'
 import '../../../three-types'
 
 import {
@@ -232,9 +233,8 @@ function resolvePortSnap(
 type ClickTriggerEvent = GridEvent | NodeEvent<AnyNode>
 
 export function MoveRegistryNodeTool({ node }: { node: AnyNode }) {
-  const family = nodeRegistry.forNode(node)?.placement?.family
-  if (family === 'place-on-surface' || family === 'hosted-opening')
-    return <SurfacePlacementFamilyTool source={node} />
+  const placement = nodeRegistry.forNode(node)?.placement
+  if (placement && !placement.family) return <SurfacePlacementFamilyTool source={node} />
   return <RegistryMoveTool node={node} />
 }
 
@@ -519,7 +519,7 @@ function RegistryMoveTool({ node: source }: { node: AnyNode }) {
       if (!preserveLevelAndElevation) return position
       const rotation = toCommitRotation(yaw)
       const currentNodes = useScene.getState().nodes
-      const effectiveNode = { ...node, position, rotation } as AnyNode
+      const effectiveNode = nodeWith(node, { position, rotation })
       const lift = getFloorPlacedElevation({
         node: effectiveNode,
         nodes: { ...currentNodes, [node.id]: effectiveNode },
@@ -556,11 +556,10 @@ function RegistryMoveTool({ node: source }: { node: AnyNode }) {
     // Uses the logical (un-stacked) position + Y rotation that commit writes,
     // not the floor-lifted visual position.
     const buildPreviewNode = (position: [number, number, number], rotationY: number): AnyNode =>
-      ({
-        ...(node as Record<string, unknown>),
+      nodeWith(node, {
         position,
         rotation: toCommitRotation(rotationY),
-      }) as AnyNode
+      })
 
     // Resolve the patches that keep connected ductwork attached and preview
     // them through `useLiveNodeOverrides` (transient — no history churn;
@@ -645,10 +644,7 @@ function RegistryMoveTool({ node: source }: { node: AnyNode }) {
         return
       }
       if (parentFrameCollides && frameParent && parentFrame?.isValidPosition) {
-        const candidate = {
-          ...(node as Record<string, unknown>),
-          position: lastCursorRef.current,
-        } as AnyNode
+        const candidate = nodeWith(node, { position: lastCursorRef.current })
         const validPosition = parentFrame.isValidPosition({
           node: candidate,
           parent: frameParent,
@@ -668,8 +664,7 @@ function RegistryMoveTool({ node: source }: { node: AnyNode }) {
       const livePosition = lastCursorRef.current
       const liveRotation = previewRotationY(rotationRef.current)
       const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
-      const effectiveNode = {
-        ...((useScene.getState().nodes[node.id] ?? node) as Record<string, unknown>),
+      const effectiveNode = nodeWith(useScene.getState().nodes[node.id] ?? node, {
         position: livePosition,
         rotation: Array.isArray((node as { rotation?: unknown }).rotation)
           ? [
@@ -678,7 +673,7 @@ function RegistryMoveTool({ node: source }: { node: AnyNode }) {
               ((node as { rotation?: unknown }).rotation as [number?, number?, number?])[2] ?? 0,
             ]
           : rotationRef.current,
-      } as AnyNode
+      })
       const footprints = floorPlaced
         ? getFloorPlacedFootprints(floorPlaced, effectiveNode, { nodes: useScene.getState().nodes })
         : []
@@ -1011,11 +1006,10 @@ function RegistryMoveTool({ node: source }: { node: AnyNode }) {
       }
       if (!preserveLevelAndElevation && !parentFrame && pointed?.sourceNodeId) {
         const rotation = toCommitRotation(rotationRef.current)
-        const effectiveNode = {
-          ...((useScene.getState().nodes[node.id] ?? node) as Record<string, unknown>),
+        const effectiveNode = nodeWith(useScene.getState().nodes[node.id] ?? node, {
           position,
           rotation,
-        } as AnyNode
+        })
         position = resolveFrozenFloorPlacementPatch(
           effectiveNode,
           { ...useScene.getState().nodes, [node.id]: effectiveNode },
@@ -1108,39 +1102,41 @@ function RegistryMoveTool({ node: source }: { node: AnyNode }) {
         const liveCommitNode = useScene.getState().nodes[node.id] ?? node
         // A move that did not turn it leaves its rotation to whoever changed it meanwhile.
         const turn = isNew || rotationRef.current !== originalRotationY ? { rotation } : {}
-        const effectiveNode = { ...liveCommitNode, position, ...turn } as AnyNode
+        const effectiveNode = nodeWith(liveCommitNode, { position }, turn)
         const planBindingPatch = buildIntentPlanCommitPatch(
           liveCommitNode,
           intentPlanSnapRef.current,
         )
-        const data = {
-          position,
-          ...turn,
-          ...planBindingPatch,
-          // The pointer cap makes the persisted host reproduce the capped
-          // election — a drop under a deck stores the aimed-at lower slab
-          // (or the ground), not the deck hanging above.
-          ...(preserveLevelAndElevation
-            ? {}
-            : resolveSupportSlabPatch(
-                effectiveNode,
-                {
-                  ...useScene.getState().nodes,
-                  [node.id]: effectiveNode,
-                },
-                {
-                  maxElevation: supportCapRef.current,
-                  preferredSlabId: supportSurfaceRef.current?.supportSlabId,
-                  pinSupport: supportSurfaceRef.current?.sourceNodeId != null,
-                },
-              )),
-          ...(isNew
+        const data = patchWith(
+          { position },
+          turn,
+          planBindingPatch,
+          {
+            // The pointer cap makes the persisted host reproduce the capped
+            // election — a drop under a deck stores the aimed-at lower slab
+            // (or the ground), not the deck hanging above.
+            ...(preserveLevelAndElevation
+              ? {}
+              : resolveSupportSlabPatch(
+                  effectiveNode,
+                  {
+                    ...useScene.getState().nodes,
+                    [node.id]: effectiveNode,
+                  },
+                  {
+                    maxElevation: supportCapRef.current,
+                    preferredSlabId: supportSurfaceRef.current?.supportSlabId,
+                    pinSupport: supportSurfaceRef.current?.sourceNodeId != null,
+                  },
+                )),
+          },
+          isNew
             ? {
                 metadata: stripPlacementMetadataFlags(node.metadata),
                 visible: true,
               }
-            : null),
-        } as Partial<AnyNode>
+            : null,
+        )
 
         if (isNew) {
           const finalId = commitFreshPlacementSubtree(node.id as AnyNodeId, data, (reason) => {
@@ -1209,7 +1205,7 @@ function RegistryMoveTool({ node: source }: { node: AnyNode }) {
             ...(preserveLevelAndElevation
               ? {}
               : resolveSupportSlabPatch(
-                  { ...reparsed, parentId: node.parentId } as AnyNode,
+                  nodeWith(reparsed, { parentId: node.parentId }),
                   {
                     ...useScene.getState().nodes,
                     [reparsed.id]: reparsed,

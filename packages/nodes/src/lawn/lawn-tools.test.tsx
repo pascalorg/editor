@@ -25,6 +25,7 @@ import { Window } from 'happy-dom'
 import { createRoot } from 'react-dom/client'
 import { runHandleGesture } from '../../../editor/src/components/editor/handles/handle-gesture'
 import { FloorplanRegisteredToolLayer } from '../../../editor/src/components/editor-2d/floorplan-registered-tool-layer'
+import { click as clickOn } from '../__tests__/press-click'
 import { useLawnAuthoring } from './brush'
 import { lawnDefinition } from './definition'
 
@@ -131,7 +132,7 @@ const grid = (x: number, z: number, extra = {}) =>
     nativeEvent: { altKey: true, ...extra },
   }) as never
 const click = (x: number, z: number, extra = {}) =>
-  act(async () => emitter.emit('grid:click', grid(x, z, extra)))
+  act(async () => clickOn('grid:click', grid(x, z, extra)))
 /** The plan layer in a real DOM: its outline preview is SVG. */
 async function mountPlan() {
   const dom = new Window()

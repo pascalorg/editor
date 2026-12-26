@@ -6,6 +6,7 @@ import {
   clearSceneHistory,
   DuctFittingNode,
   DuctSegmentNode,
+  elementBaseKind,
   emitter,
   nodeRegistry,
   PipeFittingNode,
@@ -15,6 +16,7 @@ import {
   useScene,
   WallNode,
 } from '@pascal-app/core'
+import { z } from 'zod'
 import { useSidebarStore } from '../components/ui/primitives/sidebar'
 import { runRedo, runUndo } from '../lib/history'
 import { meshEditScope } from '../lib/interaction/scope'
@@ -154,6 +156,24 @@ afterEach(() => {
 })
 
 describe('rotation shortcut ownership', () => {
+  let restoreRegistry = () => {}
+  beforeEach(() => {
+    restoreRegistry = nodeRegistry._snapshot()
+  })
+  afterEach(() => restoreRegistry())
+  /** A kind placed with the pointer, whose placement turns what is held. */
+  const placeable = (kind: 'item' | 'stair' | 'elevator') =>
+    registerNode({
+      kind,
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
+      elementBase: elementBaseKind(kind) ? true : undefined,
+      schema: z.object({ type: z.literal(kind) }) as never,
+      category: 'structure',
+      defaults: () => ({}),
+      capabilities: {},
+      placement: { goesOn: [] },
+    } as never)
+
   test('does not reserve R and T for an armed item tool without a placement item', () => {
     useEditor.getState().armToolMode({ mode: 'build', tool: 'item' })
 
@@ -161,6 +181,7 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves R and T to the active item placement tool', () => {
+    placeable('item')
     useEditor.getState().setSelectedItem({
       asset: { id: 'asset:test' },
     } as never)
@@ -176,6 +197,8 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves R and T, and so Shift+R, to the stair and elevator placement tools', () => {
+    placeable('stair')
+    placeable('elevator')
     useEditor.getState().armToolMode({ mode: 'build', tool: 'stair' })
     expect(isToolOwnedRotation()).toBe(true)
 

@@ -1,4 +1,4 @@
-import { storedPlacementFrame, TreeNode } from '@pascal-app/core'
+import { coreDefinitions, storedPlacementFrame, TreeNode } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildTreeFloorplan } from './floorplan'
@@ -17,6 +17,7 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
     return defaults
   },
   capabilities: {
+    ...coreDefinitions['tree'],
     exterior: true,
     revealOnEdit: [
       'position',
@@ -43,7 +44,7 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
     },
     selectable: { hitVolume: 'mesh' },
     deletable: true,
-    duplicable: false,
+
     presettable: false,
     hostable: { parents: ['site'] },
     surfaces: { hosting: false },

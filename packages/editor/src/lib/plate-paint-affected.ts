@@ -6,6 +6,7 @@ import {
   floorStepRole,
   floorStepRoleCovers,
   hasNativeTrait,
+  nodeAt,
   parseCeilingRegionRole,
   parseFloorStepRole,
   parseRoomFinishRole,
@@ -49,8 +50,8 @@ export function plateAffectedSurfaces(
   const onEveryPlate = (paintRole: string) =>
     plates.map((plate) => ({ nodeId: plate.id as AnyNodeId, role: paintRole }))
   const zoneOf = (zoneId: string) => {
-    const zone = nodes[zoneId]
-    return zone?.type === 'zone' ? zone : null
+    const zone = nodeAt(nodes, zoneId, 'zone')
+    return zone ? zone : null
   }
   // The room's steps that no doorway paint holds: the ones its floor carries.
   const followingSteps = (zone: ZoneNode) => {

@@ -62,7 +62,7 @@ import {
   type EnrichedCapture,
   EnrichmentFallbackError,
 } from '../enriched-capture/enrich'
-import { resolveCanvasSelectionNode } from '../selection-routing'
+import { isBuildingWide, resolveCanvasSelectionNode } from '../selection-routing'
 import { triggerSFX } from '../sfx-bus'
 import { buildPointContext } from './build-context'
 import { type CapturedCrop, captureViewCrop } from './capture-crop'
@@ -679,7 +679,7 @@ function pickAt2DPoint(x: number, y: number): PointHover | null {
     ) {
       resolvedNode = undefined
     } else if (
-      resolvedNode.type !== 'elevator' &&
+      !isBuildingWide(resolvedNode) &&
       levelId &&
       resolveLevelId(resolvedNode, nodes) !== levelId
     ) {
@@ -691,26 +691,17 @@ function pickAt2DPoint(x: number, y: number): PointHover | null {
   let pickedId: string | null = null
   let ambiguous = false
   let face: PointHit['face']
+  // The room's own shell: pointing at it means the room first.
+  const isShell =
+    isNativeWall(resolvedNode) || isNativeSlab(resolvedNode) || resolvedNode?.type === 'ceiling'
 
-  if (
-    resolvedNode &&
-    (isNativeWall(resolvedNode) || isNativeSlab(resolvedNode) || resolvedNode.type === 'ceiling') &&
-    roomZoneId &&
-    !state.alt &&
-    !selectedTargetIds.includes(roomZoneId)
-  ) {
+  if (isShell && roomZoneId && !state.alt && !selectedTargetIds.includes(roomZoneId)) {
     pickedId = roomZoneId
     ambiguous = true
     face = 'top'
   } else if (resolvedNode && resolvedNode.type !== 'zone') {
     pickedId = resolvedNode.id
-    if (
-      isNativeWall(resolvedNode) ||
-      isNativeSlab(resolvedNode) ||
-      resolvedNode.type === 'ceiling'
-    ) {
-      face = 'top'
-    }
+    if (isShell) face = 'top'
   } else if (roomZoneId) {
     pickedId = roomZoneId
   }

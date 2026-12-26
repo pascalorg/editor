@@ -18,23 +18,23 @@ export const rockEditContribution: NodeEditContribution<typeof RockNode> = {
   snapProfile: 'structural',
   snapDraftDirectional: false,
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor'], pose: 'vertical', parent: 'site' },
-    position: (node, point) => {
-      const center = node.polygon.reduce(
-        (sum, p) => [sum[0]! + p[0] / node.polygon.length, sum[1]! + p[1] / node.polygon.length],
-        [0, 0],
-      )
-      return {
-        polygon: node.polygon.map((p) => [
-          p[0] + point[0] - center[0]!,
-          p[1] + point[2] - center[1]!,
-        ]),
-      }
-    },
-    create: (node, nodes) => {
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical',
+    plan: (node, nodes) => {
       const plan = planRock(node)
-      if (plan.problem || !plan.withinBudget) return { node }
+      if (plan.problem || !plan.withinBudget)
+        return {
+          node,
+          refused: {
+            reason: defaultI18n._(
+              /* i18n */ {
+                id: 'node.rock.placement.invalid',
+                message: 'Choose a simple rock outline within the size limit.',
+              },
+            ),
+          },
+        }
+      if (nodes[node.id]) return { node }
       const site = nodes[node.parentId as AnyNodeId]
       // Only the rock is wanted. Asked of the bare Site, the operation does not work out which walls
       // and floors it goes through, which each move of the pointer would wait for.
@@ -55,17 +55,6 @@ export const rockEditContribution: NodeEditContribution<typeof RockNode> = {
         { activeLevelId: null },
       )
       return { node: { ...result.changes?.create?.[0]?.node, ...node } }
-    },
-    validate: (node) => {
-      const plan = planRock(node)
-      return plan.problem || !plan.withinBudget
-        ? defaultI18n._(
-            /* i18n */ {
-              id: 'node.rock.placement.invalid',
-              message: 'Choose a simple rock outline within the size limit.',
-            },
-          )
-        : null
     },
   },
   handles: (node, scene) => {

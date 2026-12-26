@@ -14,6 +14,8 @@ type Trait =
   | 'path'
   | 'polygon'
   | 'assembly'
+  | 'layered'
+  | 'sectioned'
   | 'aperture'
   | 'profile'
   | 'ports'
@@ -48,16 +50,17 @@ function kind<const T extends readonly Trait[]>(
 
 /** Historical boundaries are fixed even when a later release adds another step. */
 export const ELEMENT_ACTIVATIONS = Object.freeze({
-  slab: kind('slab', 2, 'level-polygon', ['polygon', 'ownDatum', 'explicitIntent']),
-  column: kind('column', 4, 'placed', ['profile', 'ownDatum', 'slabSupport']),
+  slab: kind('slab', 2, 'level-polygon', ['layered', 'polygon', 'ownDatum', 'explicitIntent']),
+  column: kind('column', 4, 'placed', ['sectioned', 'profile', 'ownDatum', 'slabSupport']),
   beam: kind('beam', 2, 'level-path', [
     'path',
     'profile',
+    'sectioned',
     'ownDatum',
     'slabSupport',
     'explicitIntent',
   ]),
-  roof: kind('roof', 5, 'placed', ['assembly', 'canopy']),
+  roof: kind('roof', 5, 'placed', ['layered', 'assembly', 'canopy']),
   'roof-segment': kind('slab', 8, 'part', ['roofSurface'], 'roof-segment', 'ROOF'),
   gutter: kind('pipe-segment', 6, 'feature', ['ports', 'outlets'], 'gutter', 'GUTTER'),
   downspout: kind('pipe-segment', 4, 'feature', ['ports'], 'downspout', 'RIGIDSEGMENT'),
@@ -72,6 +75,7 @@ export const ELEMENT_ACTIVATIONS = Object.freeze({
   wall: kind('wall', 13, 'level-path', [
     'path',
     'assembly',
+    'layered',
     'joins',
     'slabSupport',
     'explicitIntent',
@@ -215,3 +219,26 @@ export function hasNativeTrait<K extends keyof TraitNodes>(
     nativeRecord(node)
   )
 }
+
+/** The layered construction describes a solid body. Open variants keep
+ * their posts or framing as the source of the outside dimensions. */
+export function takesLayers(node: { type?: unknown }) {
+  return (
+    hasNativeTrait(node, 'layered') &&
+    (!isNativeWall(node) || !node.wallType || node.wallType === 'standard')
+  )
+}
+
+/** Shared by headless edits and geometry. A layer stack grows inward
+ * from the declared face of the extrusion. */
+export const ELEMENT_RECIPES: Readonly<Record<string, { layers?: 'top' | 'front' }>> =
+  Object.freeze({
+    'pascal:box': {},
+    'pascal:cut-stock': {},
+    'pascal:equipment-rack': {},
+    'pascal:cable-tray': {},
+    'pascal:extruded-slab': { layers: 'top' },
+    'pascal:extruded-plate': { layers: 'front' },
+    'pascal:framed-opening': {},
+    'pascal:extruded-profile': {},
+  })

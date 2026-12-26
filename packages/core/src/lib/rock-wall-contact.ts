@@ -1,5 +1,5 @@
 import type { AnyNode, AnyNodeId, BuildingNode, LevelNode, RockNode, WallNode } from '../schema'
-import { getLevelElevations, getWallTop } from '../services/storey'
+import { getLevelElevations, getWallTopRange } from '../services/storey'
 import { sampleWallCenterline } from '../systems/wall/wall-curve'
 import { wallSupportForNodes } from './opening-floor-datum'
 import { containsPoint, type MultiPolygon, type Ring, union } from './polygon-boolean'
@@ -93,10 +93,7 @@ function wallVerticalSpan(wall: WallNode, level: LevelNode, building: BuildingNo
   const base = building.position[1] + levelBase
   const { elevation } = wallSupportForNodes(wall, nodes)
   // Preserve the source's lowest whole-wall top: a sloped top is linear along its chord.
-  const top = Math.min(
-    getWallTop(wall, level.id, nodes as Record<AnyNodeId, AnyNode>, elevation, 0),
-    getWallTop(wall, level.id, nodes as Record<AnyNodeId, AnyNode>, elevation, 1),
-  )
+  const top = getWallTopRange(wall, level.id, nodes as Record<AnyNodeId, AnyNode>, elevation).low
   return { bottom: base + elevation, top: base + top }
 }
 

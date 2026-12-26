@@ -9,6 +9,7 @@ import {
   isCurvedWall,
 } from '../systems/wall/wall-curve'
 import { getWallFaceOffsets } from '../systems/wall/wall-frame'
+import { wallTopShown } from '../systems/wall/wall-top'
 
 type Wall = import('../schema/nodes/wall').WallNode
 
@@ -22,6 +23,8 @@ function chordToPlan(node: Wall, point: Vec3): [number, number] {
 }
 
 export const wallSurfaceHost: SurfaceHost<Wall> = {
+  topFields: ['top', 'endHeightOffset', ...wallTopShown],
+  topShown: wallTopShown,
   features: (node, get) => {
     return ['a', 'b']
   },
@@ -50,15 +53,26 @@ export const wallSurfaceHost: SurfaceHost<Wall> = {
   },
   boundary: (node, feature, get, evaluateSurface) => {
     const parent = node.parentId ? get(node.parentId) : undefined
-    const height = node.height ?? node.top?.value ?? surfaceParentHeight(parent)
+    const height = node.height ?? node.top?.value ?? surfaceParentHeight(parent) ?? 0
     return [
       [0, 0],
       [getWallCurveLength(node), 0],
-      [getWallCurveLength(node), height],
+      [getWallCurveLength(node), height + (node.endHeightOffset ?? 0)],
       [0, height],
     ].map(([u, v]) => evaluateSurface(node, feature, u!, v!, get).position)
   },
   category: 'wall',
+  offers: (node) => ({
+    dim: 'surface',
+    facing: 'side',
+    // A curved face has no straight stretch to cut, and there is no glass to hang in a railing.
+    takes: isCurvedWall(node)
+      ? ['fixing']
+      : node.wallType === 'railing'
+        ? ['fixing', 'passage']
+        : ['fixing', 'passage', 'light'],
+    carries: true,
+  }),
   acceptsCut: () => true,
   opening: {
     // Ingress may inspect an opening before validating its host. A malformed

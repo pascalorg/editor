@@ -70,3 +70,56 @@ describe('room index updates', () => {
     expect(moved.some((record) => !floors.has(record.clearPolygon))).toBe(true)
   })
 })
+
+test('a lower cut changes the visible area of an unchanged upper room', async () => {
+  const { ZoneNode, computeRoomVolume } = await import('@pascal-app/core')
+  const nodes = twoRooms()
+  const level = nodes[levelId] as LevelNode
+  const lower = LevelNode.parse({
+    id: 'level_lower',
+    parentId: buildingId,
+    level: 0,
+    height: 3,
+    children: ['zone_lower'],
+  })
+  const hall = ZoneNode.parse({
+    id: 'zone_lower',
+    parentId: lower.id,
+    name: 'Hall',
+    spaceRole: 'room',
+    polygon: [
+      [-1, -1],
+      [2, -1],
+      [2, 5],
+      [-1, 5],
+    ],
+    top: { value: 2 },
+  })
+  const before = {
+    ...nodes,
+    [lower.id]: lower,
+    [levelId]: { ...level, level: 1 },
+    [hall.id]: hall,
+    [buildingId]: { ...(nodes[buildingId] as BuildingNode), children: [lower.id, level.id] },
+  }
+  const index = new RoomSelectionIndex(levelId)
+  const full = index.update(before)
+  const after = { ...before, [hall.id]: { ...hall, top: { value: 5 } } }
+  const records = index.update(after)
+  expect(records).toHaveLength(2)
+  for (const record of records)
+    expect(record.area).toBeCloseTo(
+      computeRoomVolume(nodes[record.zoneId] as ZoneNode, after)!.floorArea,
+    )
+  const { viewerSidebarSections } = await import('./viewer-selection')
+  const { buildUnitReport, roomCounts, UnitNode } = await import('@pascal-app/core')
+  const rows = viewerSidebarSections(levelId, after, {
+    _: ({ message }: { message: string }) => message,
+  } as never).flatMap((s) => s.rows)
+  const unit = UnitNode.parse({ members: records.map((r) => r.zoneId) })
+  const measured = records.reduce((total, room) => total + room.area, 0)
+  expect(rows.reduce((total, row) => total + row.areaM2, 0)).toBeCloseTo(measured)
+  expect(buildUnitReport(unit, after).grossAreaM2).toBeCloseTo(measured)
+  expect(roomCounts({ nodes: after, rootNodeIds: [level.id] }).modelledAreaM2).toBeCloseTo(measured)
+  expect(index.update(before).map((r) => r.area)).toEqual(full.map((r) => r.area))
+})

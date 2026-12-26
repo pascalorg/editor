@@ -3,7 +3,7 @@ import {
   type AnyNodeId,
   isDerivedNode,
   isRegistrySelectable,
-  type LevelNode,
+  nodeAt,
   nodeRegistry,
   queryNodes,
   resolveBuildingForLevel,
@@ -72,8 +72,8 @@ export function collectSelectableCandidateIds(): string[] {
   }
 
   if (!levelId) return []
-  const levelNode = nodes[levelId as AnyNodeId] as LevelNode | undefined
-  if (levelNode?.type !== 'level') return []
+  const levelNode = nodeAt(nodes, levelId, 'level')
+  if (!levelNode) return []
 
   for (const childId of levelNode.children) {
     visitLevelDescendant(childId as AnyNodeId)

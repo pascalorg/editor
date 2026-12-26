@@ -1,5 +1,6 @@
 import dedent from 'dedent'
 import { z } from 'zod'
+import { Assembly } from '../assembly'
 import { BaseNode, nodeType, objectId } from '../base'
 import {
   projectStructuralParent,
@@ -93,6 +94,7 @@ export const LegacySlabNode = BaseNode.extend({
 
 export const SlabNode = BaseNode.extend({
   ...structuralFields('slab'),
+  assembly: Assembly.optional(),
   ...LegacySlabNode.shape,
 })
   .overwrite(projectStructuralParent)

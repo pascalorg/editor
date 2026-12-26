@@ -5,6 +5,7 @@ import {
   type AnyNodeId,
   type BuildingNode,
   type LevelNode,
+  nodeAt,
   resolveBuildingForLevel,
   resolveLevelId,
   sceneRegistry,
@@ -184,7 +185,7 @@ export function selectOwnedNode(ownerId: string, expectedType: 'stair' | 'elevat
 
   if (owner.type === 'elevator') {
     const buildingId =
-      owner.parentId && nodes[owner.parentId as AnyNodeId]?.type === 'building'
+      owner.parentId && nodeAt(nodes, owner.parentId, 'building')
         ? (owner.parentId as BuildingNode['id'])
         : null
 
@@ -415,9 +416,6 @@ function SlabHoleHighlight({
       const owner =
         surface && 'holeMetadata' in surface ? surfaceHoleOwner(nodes, surface, holeIndex) : null
       if (owner?.ownerId || owner?.opening) {
-        useInteractionScope
-          .getState()
-          .endIf((sc) => sc.kind === 'reshaping' && sc.reshape === 'hole')
         useEditor.getState().setHoveredHole(null)
         resetPointerCursor()
         if (owner.source && owner.ownerId) selectOwnedNode(owner.ownerId, owner.source)

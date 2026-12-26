@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  acquireSceneInteraction,
   formatNumber,
   parseLocalizedNumber,
   useLocale,
@@ -8,6 +9,7 @@ import {
 } from '@pascal-app/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { previewByHand } from '../../../lib/edit-consent'
+import { watchIdle } from '../../../lib/interaction-idle'
 import { lingoUnitSpec, measurementHint, parseMeasurement } from '../../../lib/measurement-parser'
 import { type RunningGesture, runGesture } from '../../../lib/run-gesture'
 import { useLinearDisplay } from '../../../lib/use-linear-display'
@@ -41,6 +43,8 @@ export interface SliderControlProps {
    * read within ±180° whose stored turn is kept): typing, dragging and stepping use the value.
    */
   readout?: (displayValue: number) => number
+  /** Read in place of the value, where one number does not say it; editing is of the value. */
+  valueText?: string
   /** Optional inline/row chip (e.g. an intent datum chip with menu and Unbind). */
   chip?: React.ReactNode
   /** Inline accessible status shown when a typed or dragged value hits a physical limit. */
@@ -104,6 +108,7 @@ export function SliderControl({
   restoreOnCommit = true,
   mixed = false,
   readout,
+  valueText,
   chip,
   clampMessage,
   onClamp,
@@ -282,6 +287,9 @@ export function SliderControl({
         stepMultiplier: getStepMultiplier(e),
         gesture: null as unknown as RunningGesture<number>,
       }
+      // What others do meanwhile waits, as for any press: else it would be written over unseen.
+      const letGo = acquireSceneInteraction()
+      const idle = watchIdle(() => gesture.cancel())
       const gesture = runGesture<number>(
         {
           begin: () => {
@@ -323,7 +331,13 @@ export function SliderControl({
             cancelRef.current?.()
           },
         },
-        { kind: 'slider' },
+        {
+          kind: 'slider',
+          onEnd: () => {
+            idle.stop()
+            letGo()
+          },
+        },
       )
       dragState.gesture = gesture
       gesture.capturePointer(e.currentTarget, e.pointerId)
@@ -657,10 +671,13 @@ export function SliderControl({
             className="flex cursor-text items-center text-foreground/60 transition-colors hover:text-foreground"
             onClick={handleValueClick}
           >
-            <span className="font-mono tabular-nums tracking-tight" suppressHydrationWarning>
-              {formatDisplay(readout ? readout(displayValue) : displayValue)}
+            <span
+              className={valueText ? undefined : 'font-mono tabular-nums tracking-tight'}
+              suppressHydrationWarning
+            >
+              {valueText ?? formatDisplay(readout ? readout(displayValue) : displayValue)}
             </span>
-            {displayUnit && <span className="ml-[1px] text-muted-foreground">{displayUnit}</span>}
+            {displayUnit && !valueText && <span className="ml-[1px] text-muted-foreground">{displayUnit}</span>}
           </button>
         )}
       </div>

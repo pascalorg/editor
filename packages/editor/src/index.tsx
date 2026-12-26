@@ -386,7 +386,6 @@ export {
   findWallSnapTarget,
   getSegmentGridStep,
   isSegmentLongEnough,
-  resolveEndpointWallSplit,
   snapPointToGrid,
   snapScalarToGrid,
   snapWallDraftPoint,
@@ -560,6 +559,7 @@ export {
   filterCatalogItems,
   isCatalogItemSelected,
 } from './lib/catalog-panel-model'
+export { commitOrSay } from './lib/commit-or-say'
 export { EDITOR_LAYER } from './lib/constants'
 export {
   AXIS_MOVE_DRAG_LABEL,
@@ -583,6 +583,7 @@ export {
 export { canDirectMoveNode } from './lib/direct-manipulation'
 export { downloadProjectFile } from './lib/download-project-file'
 export { createDragSession } from './lib/drag-session'
+export { draggedPortFinder } from './lib/dragged-port'
 export { useDrawingFamilyPreview } from './lib/drawing-family-preview'
 export {
   DRAWING_OUTLINE_EXTENSION_KEY,
@@ -593,7 +594,13 @@ export {
   useDrawingOutline,
 } from './lib/drawing-outline'
 export { useDrawingPull } from './lib/drawing-pull'
-export { drawingPointSnapper } from './lib/drawing-snap'
+export {
+  drawingPointSnapper,
+  drawingSnapTargets,
+  linePointSnapper,
+  snapDrawnPoint,
+} from './lib/drawing-snap'
+export { drawingSurface, drawingSurfaceId } from './lib/drawing-surface'
 export { drawnPoints, middleOf } from './lib/drawing-translation'
 export { acceptEdit, deleteByHand, editByHand } from './lib/edit-consent'
 export { createEditorApi } from './lib/editor-api'
@@ -618,6 +625,7 @@ export {
 export { resolveCurrentBuildingId } from './lib/elevator-support'
 export { captureEnrichedRegion, type EnrichedCapture } from './lib/enriched-capture/enrich'
 export type { ExportTextureUtils } from './lib/export-texture-utils'
+export { storeyPointer } from './lib/family-surface-point'
 export { getFloatingMenuScale } from './lib/floating-menu-scale'
 export { openingRefusal, startOpeningDraft } from './lib/floor-opening-draft'
 export {
@@ -795,6 +803,7 @@ export {
   scopeNodeId,
 } from './lib/interaction/scope'
 export { watchIdle } from './lib/interaction-idle'
+export { type LineNode, lineFollowing, linesMeeting, sameCorner } from './lib/joined-ends'
 export { isEditableKeyboardTarget } from './lib/keyboard-pan'
 export {
   formatLayerDepth,
@@ -832,8 +841,6 @@ export {
   buildResetSurfaceMaterialUpdates,
   buildRoofSegmentSurfaceMaterialPatch,
   buildRoofSurfaceMaterialPatch,
-  buildSingleSurfaceMaterialPatch,
-  buildStairSurfaceMaterialPatch,
   getActivePaintMaterialLabel,
   hasActivePaintMaterial,
 } from './lib/material-paint'
@@ -867,6 +874,7 @@ export {
   turnActions,
   turnPatch,
 } from './lib/node-rotation'
+export { openedFloorWords, sayWhenFloorOpens } from './lib/opened-floor-notice'
 export { eyedropperMaterial } from './lib/paint-eyedropper'
 export { usePaintRegionMode } from './lib/paint-region-mode'
 export {
@@ -885,14 +893,14 @@ export {
 } from './lib/panel-rows'
 export { type PanelToolOption, usePanelToolHints } from './lib/panel-tool-options'
 export { commitParametricNodeFields, parametricNodeUpdates } from './lib/parametric-node-update'
-export { pathPointHandles } from './lib/path-point-handles'
-export { consumePlacementDragRelease, onPlacementDragEnd } from './lib/placement-drag-release'
 export {
-  createPlacementFamilyGesture,
-  type PlacementInput,
-  placeHostedOpening,
-  placeOnSurface,
-} from './lib/placement-family'
+  detachHint,
+  type PathPointHandlesOptions,
+  pathPointHandles,
+} from './lib/path-point-handles'
+export { consumePlacementDragRelease, onPlacementDragEnd } from './lib/placement-drag-release'
+export { createPlacementFamilyGesture } from './lib/placement-family'
+export { type PlacementInput, placeNode } from './lib/placement-land'
 export {
   addFreshPlacementMetadata,
   getPlacementMetadataRecord,
@@ -945,10 +953,6 @@ export {
   resolveQuickMeasurementReport,
 } from './lib/quick-measurement'
 export { jointsCannotFollow, showRefusal } from './lib/refusal'
-export {
-  REGISTERED_DRAFT_SNAP_EXTENSION,
-  snapRegisteredDraftPoint,
-} from './lib/registered-draft-snap'
 export { clearRoofDuplicateMetadata, duplicateRoofSubtree } from './lib/roof-duplication'
 // Roof wall-face hit resolution + overlap guard — shared by the
 // kind-owned door / window tools in `@pascal-app/nodes` and the item
@@ -1069,7 +1073,7 @@ export {
   type WallKind,
   type WallLineKind,
 } from './lib/wall-draw-variant'
-export { lostRoomsNotice, wallReason, wordedWallEdit } from './lib/wall-edit'
+export { lostRoomsNotice, refusalOf, wallReason, wordedWallEdit } from './lib/wall-edit'
 export {
   nearestWallParallelTarget,
   nudgeWallPosition,
@@ -1154,6 +1158,7 @@ export {
   isAngleSnapActive,
   isGridSnapActive,
   isMagneticSnapActive,
+  isSnappingOff,
   selectDefaultBuildingAndLevel,
 } from './store/use-editor'
 export {

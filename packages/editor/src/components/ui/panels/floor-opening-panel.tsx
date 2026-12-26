@@ -1,13 +1,6 @@
 'use client'
 
-import {
-  type AnyNodeId,
-  adjacentLevelId,
-  area,
-  floorOpeningHints,
-  useScene, usePascalI18n,
-  useLocale,
-} from '@pascal-app/core'
+import { type AnyNodeId, adjacentLevelId, area, floorOpeningHints, useScene, usePascalI18n, useLocale, nodeAt } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import {
   deleteFloorOpening,
@@ -19,7 +12,6 @@ import { Button } from '@pascal-app/viewer/ui'
 import { Switch } from '@pascal-app/viewer/ui'
 import { PanelWrapper } from './panel-wrapper'
 import { localizedLevelName } from '@pascal-app/viewer/ui'
-import { nodeLabel } from '../../../i18n/node-messages'
 import { displayRoomName } from '@pascal-app/viewer/ui'
 
 /**
@@ -39,8 +31,8 @@ export function FloorOpeningPanel({ openingId }: { openingId: string }) {
   if (opening?.type !== 'floor-opening') return null
   const onCeiling = opening.drawnOn === 'ceiling'
   const zoneId = openingRoom(nodes, opening)
-  const zone = zoneId ? nodes[zoneId as AnyNodeId] : undefined
-  const storedRoomName = zone?.type === 'zone' ? zone.name?.trim() : undefined
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  const storedRoomName = zone ? zone.name?.trim() : undefined
   const roomName =
     zone?.type !== 'zone'
       ? null
@@ -48,9 +40,8 @@ export function FloorOpeningPanel({ openingId }: { openingId: string }) {
         ? displayRoomName(storedRoomName, i18n)
         : i18n._({ id: 'editor.panels.floorOpeningPanel.room', message: 'Room' })
   const level = opening.parentId ? nodes[opening.parentId as AnyNodeId] : undefined
-  const adjacentId = opening.parentId
-    ? adjacentLevelId(nodes, opening.parentId, onCeiling ? 1 : -1)
-    : undefined
+  const adjacentId =
+    opening.parentId && adjacentLevelId(nodes, opening.parentId, onCeiling ? 1 : -1)
   const adjacent = adjacentId ? nodes[adjacentId as AnyNodeId] : undefined
   const hosted = !!opening.hostZoneId
   const owned =
@@ -173,7 +164,7 @@ export function FloorOpeningPanel({ openingId }: { openingId: string }) {
           >
             {i18n._({ id: 'editor.panels.floorOpeningPanel.done', message: 'Done' })}
           </Button>
-          {!owned && <Button
+          <Button
             className="flex-1 rounded-full"
             data-opening-delete
             disabled={readOnly}
@@ -182,8 +173,10 @@ export function FloorOpeningPanel({ openingId }: { openingId: string }) {
             type="button"
             variant="outline"
           >
-            {i18n._({ id: 'editor.panels.floorOpeningPanel.delete', message: 'Delete' })}
-          </Button>}
+            {owned
+              ? i18n._({ id: 'editor.panels.floorOpeningPanel.close', message: 'Close opening' })
+              : i18n._({ id: 'editor.panels.floorOpeningPanel.delete', message: 'Delete' })}
+          </Button>
         </div>
       </div>
     </PanelWrapper>

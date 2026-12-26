@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
+  createSceneApi,
   LevelNode,
   nodeRegistry,
   PipeFittingNode,
   PipeSegmentNode,
+  type PointHandle,
   registerNode,
   useLiveNodeOverrides,
   useScene,
@@ -18,11 +20,11 @@ import {
   type SceneSnapshot,
 } from '@pascal-app/core/runtime'
 import { familyVersionFields } from '@pascal-app/core/scene-migrations'
-import { useFloorplanMode } from '@pascal-app/editor'
+import { startPlanHandleDrag, useEditor, usePlacementPreview } from '@pascal-app/editor'
 import { pipeFittingDefinition, pipeSegmentDefinition } from '@pascal-app/nodes'
 import { builtinAgentOperations } from '@pascal-app/nodes/agent-operations'
 import { linkedPortFixture } from '../__tests__/linked-ports'
-import { pipeGradeBlockedNotice, pipeGradePointAffordance } from '../pipe-segment/grade-affordance'
+import { pipeGradeBlockedNotice } from '../pipe-segment/grade-operation'
 
 let restore: ReturnType<typeof nodeRegistry._snapshot>
 beforeEach(() => {
@@ -213,27 +215,35 @@ test('a grade drafted on a detached scene lands over a wall drawn on another lev
 test('plan-view editing previews grade without writing the scene until commit', () => {
   const pipe = makePipe()
   const previous = useScene.getState().nodes
+  const prevModes = useEditor.getState().snappingModeByContext
   useScene.setState({ nodes: scene(pipe) })
+  useEditor.setState({
+    snappingModeByContext: Object.fromEntries(Object.keys(prevModes).map((k) => [k, 'off'])),
+  } as never)
   try {
-    const affordance = pipeSegmentDefinition.floorplanAffordances!['move-path-point']!
-    const session = affordance.start({
-      node: pipe,
-      nodes: scene(pipe),
-      payload: { pointIndex: 1 },
-      initialPlanPoint: [4, 0],
-    })
-    session.apply({
+    const handles = pipeSegmentDefinition.handles!(pipe, createSceneApi(useScene))
+    const endHandle = handles.find(
+      (h) => h.kind === 'point' && h.field === 'path.1',
+    ) as PointHandle<PipeSegmentNode>
+    const gesture = startPlanHandleDrag({
+      descriptor: endHandle,
+      nodeId: pipe.id,
+      levelId: level.id,
+      planPoint: [4, 0],
+      modifiers: { altKey: false, shiftKey: false },
+    })!
+    gesture.preview({
       planPoint: [8, 0],
-      modifiers: { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false },
+      modifiers: { altKey: false, shiftKey: false },
     })
     expect(useScene.getState().nodes[pipe.id]).toEqual(pipe)
-    expect(session.canCommit()).toBe(true)
-    session.commit!()
+    gesture.commit()
     const result = useScene.getState().nodes[pipe.id] as PipeSegmentNode
     expect(result.path[1]![1]).toBeCloseTo(1.84)
   } finally {
     useLiveNodeOverrides.getState().clear(pipe.id)
     useScene.setState({ nodes: previous })
+    useEditor.setState({ snappingModeByContext: prevModes })
   }
 })
 
@@ -253,26 +263,36 @@ describe('plan-view endpoint drag on a run whose far end sits on an elbow', () =
       parentId: level.id,
       position: [4, 1, 0],
     })
-  const modifiers = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false }
+  const modifiers = { altKey: false, shiftKey: false }
   let previous: ReturnType<typeof useScene.getState>['nodes']
+  let prevModes: ReturnType<typeof useEditor.getState>['snappingModeByContext']
   beforeEach(() => {
     previous = useScene.getState().nodes
-    useFloorplanMode.getState().dismissNotice()
+    prevModes = useEditor.getState().snappingModeByContext
+    useEditor.setState({
+      snappingModeByContext: Object.fromEntries(Object.keys(prevModes).map((k) => [k, 'off'])),
+    } as never)
+    usePlacementPreview.getState().clear()
   })
   afterEach(() => {
     useLiveNodeOverrides.getState().clearAll()
     useScene.setState({ nodes: previous })
-    if (useFloorplanMode.getState().notice) useFloorplanMode.getState().dismissNotice()
+    useEditor.setState({ snappingModeByContext: prevModes })
+    usePlacementPreview.getState().clear()
   })
   function drag(pipe: PipeSegmentNode, fitting: PipeFittingNode) {
     useScene.setState({ nodes: scene(pipe, fitting) })
-    return pipeGradePointAffordance.start({
-      node: pipe,
-      nodes: scene(pipe, fitting),
-      payload: { pointIndex: 0 },
-      initialPlanPoint: [0.07, 0],
-      gridSnapStep: 0,
-    })
+    const handles = pipeSegmentDefinition.handles!(pipe, createSceneApi(useScene))
+    const startHandle = handles.find(
+      (h) => h.kind === 'point' && h.field === 'path.0',
+    ) as PointHandle<PipeSegmentNode>
+    return startPlanHandleDrag({
+      descriptor: startHandle,
+      nodeId: pipe.id,
+      levelId: level.id,
+      planPoint: [0.07, 0],
+      modifiers,
+    })!
   }
   function inletOf(fitting: PipeFittingNode, data: Partial<AnyNode> | undefined) {
     const next = { ...fitting, ...data } as PipeFittingNode
@@ -282,12 +302,12 @@ describe('plan-view endpoint drag on a run whose far end sits on an elbow', () =
   test('re-aims the elbow and keeps the run level', () => {
     const pipe = run()
     const fitting = elbow()
-    const session = drag(pipe, fitting)
+    const gesture = drag(pipe, fitting)
     const initial = useScene.getState().nodes[pipe.id]
-    session.apply({ planPoint: [0.07, -1], modifiers })
+    gesture.preview({ planPoint: [0.07, -1], modifiers })
     expect(useScene.getState().nodes[pipe.id]).toEqual(initial)
-    expect(session.canCommit()).toBe(true)
-    session.commit!()
+    expect(usePlacementPreview.getState().valid).toBe(true)
+    gesture.commit()
 
     const nodes = useScene.getState().nodes
     const path = (nodes[pipe.id] as PipeSegmentNode).path
@@ -297,25 +317,27 @@ describe('plan-view endpoint drag on a run whose far end sits on an elbow', () =
     expect(turned.rotation).not.toEqual(fitting.rotation)
     const inlet = inletOf(fitting, turned)
     for (const axis of [0, 1, 2] as const) expect(path[1]![axis]).toBeCloseTo(inlet[axis], 6)
-    expect(useFloorplanMode.getState().notice).toBeNull()
+    expect(usePlacementPreview.getState().reason).toBeNull()
   })
 
   test('a turn the elbow cannot make says why and keeps nothing, not even an earlier frame', () => {
     const pipe = run()
     const fitting = elbow()
-    const session = drag(pipe, fitting)
+    const gesture = drag(pipe, fitting)
     const before = useScene.getState().nodes[pipe.id]
-    session.apply({ planPoint: [0.07, -1], modifiers })
-    expect(session.canCommit()).toBe(true)
+    gesture.preview({ planPoint: [0.07, -1], modifiers })
+    expect(usePlacementPreview.getState().valid).toBe(true)
 
-    session.apply({ planPoint: [0.07, 1], modifiers })
+    gesture.preview({ planPoint: [0.07, 1], modifiers })
     expect(useLiveNodeOverrides.getState().overrides.has(fitting.id)).toBe(false)
-    expect(useFloorplanMode.getState().notice?.message).toBe(pipeGradeBlockedNotice.message)
-    expect(session.canCommit()).toBe(false)
-    session.cancel!()
+    expect(usePlacementPreview.getState().reason).toBe(pipeGradeBlockedNotice.message)
+    expect(usePlacementPreview.getState().valid).toBe(false)
+    gesture.commit()
+    expect(useScene.getState().nodes[pipe.id]).toEqual(before)
+    gesture.cancel()
     expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
     expect(useScene.getState().nodes[pipe.id]).toEqual(before)
-    expect(useFloorplanMode.getState().notice).toBeNull()
+    expect(usePlacementPreview.getState().reason).toBeNull()
   })
 })
 

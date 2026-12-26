@@ -1,16 +1,19 @@
 import { roofBehavior } from '../node-behaviors/roof-relations'
 import { IDENTITY_FRAME, transformPoint } from '../procedural-items/spatial'
 import { worldPoses } from '../procedural-items/world-pose'
+import { spatialAncestry, spatialOwner } from '../registry/element-host'
 import { indexedNodeRecord } from '../runtime/node-queries'
 import { isElementNode, isElementType } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 import { ownsVerticalExtent, retargetCirculationCopy } from '../systems/circulation'
-import { bindingEntries, hasElementDatums, supportsIntent } from './bindings'
+import { bindingEntries, boundTop, hasElementDatums, supportsIntent } from './bindings'
 import { axisAlong, axisDatum, axisOffset, MIN_AXIS_SINE } from './datums'
 import type { IntentGet } from './derived'
-import { ancestorOfKind, freezeBindings, hasBuildingBase } from './resolver'
+import { freezeBindings, hasBuildingBase } from './resolver'
 import { surfaceCoordinates } from './surface-charts'
 import { relativeSurfaceFrame } from './surfaces'
+import { lostTopTarget } from './top-fact'
+import { topFollowOf } from './top-follow'
 
 /** Place an owned copy through its authored bindings so resolution preserves the move. */
 export function positionCopiedNode(
@@ -96,17 +99,12 @@ export function remapCopiedBindings(
   destinationBuilding: string | null,
   get: IntentGet,
 ): void {
+  const inDestination = (target: AnyNode | undefined) =>
+    !!destinationBuilding && spatialAncestry(get, target).building === destinationBuilding
   if ('showOnLevels' in node && node.showOnLevels) {
     const levels = node.showOnLevels
       .map((id) => (ids.get(id) ?? id) as typeof id)
-      .filter((id) => {
-        const level = get(id)
-        return (
-          level?.type === 'level' &&
-          !!destinationBuilding &&
-          ancestorOfKind(get, level, 'building') === destinationBuilding
-        )
-      })
+      .filter((id) => inDestination(spatialOwner(get(id), 'storey')))
     // An empty list means hidden on every storey; keep it hidden. Only a list that lost
     // every level to the copy falls back to showing on the destination building's levels.
     if (levels.length || node.showOnLevels.length === 0) node.showOnLevels = levels
@@ -115,25 +113,14 @@ export function remapCopiedBindings(
   const internal = new Set(ids.values())
   if (ownsVerticalExtent(node) && !internal.has(node.parentId ?? ''))
     retargetCirculationCopy(node, get)
-  if (
-    isElementNode(node) &&
-    !ownsVerticalExtent(node) &&
-    get(node.containedIn ?? '')?.type !== 'level' &&
-    !hasBuildingBase(node, get)
-  )
-    delete node.base
+  const element = isElementNode(node) && !ownsVerticalExtent(node)
+  const base = element && spatialOwner(get(node.containedIn ?? ''), 'storey')
+  if (element && !base && !hasBuildingBase(node, get)) delete node.base
   const lost = new Set<string>()
   for (const { path, binding } of bindingEntries(node)) {
-    binding.target =
-      path === 'base' &&
-      isElementNode(node) &&
-      !ownsVerticalExtent(node) &&
-      get(node.containedIn ?? '')?.type === 'level'
-        ? node.containedIn!
-        : (ids.get(binding.target) ?? binding.target)
-    if (internal.has(binding.target)) continue
-    const targetBuilding = ancestorOfKind(get, get(binding.target), 'building')
-    if (!destinationBuilding || targetBuilding !== destinationBuilding) lost.add(binding.target)
+    binding.target = path === 'base' && base ? base.id : (ids.get(binding.target) ?? binding.target)
+    if (internal.has(binding.target) || (path === 'top' && topFollowOf(node))) continue
+    if (!inDestination(get(binding.target))) lost.add(binding.target)
   }
   const patch = freezeBindings(node, lost, get)
   if (patch) {
@@ -141,4 +128,28 @@ export function remapCopiedBindings(
     for (const field of patch.removeFields ?? [])
       delete (node as unknown as Record<string, unknown>)[field]
   }
+}
+
+/** Test the finished copy, but release at the height shown at its source. */
+export function settleCopiedTop(
+  node: AnyNode,
+  source: AnyNode,
+  get: IntentGet,
+  graph: (building: string) => Readonly<Record<string, AnyNode>>,
+) {
+  const link = boundTop(node)
+  const follow = link && topFollowOf(node)
+  if (!follow) return
+  const building = spatialAncestry(get, node).building
+  if (
+    building &&
+    spatialAncestry(get, get(link.target)).building === building &&
+    !lostTopTarget(node, link, get, () => graph(building))
+  )
+    return
+  const previous = graph(spatialAncestry(get, source).building ?? source.parentId ?? source.id)
+  const original = previous[source.id]
+  const shown =
+    original && boundTop(original)?.target === boundTop(source)?.target ? original : source
+  Object.assign(node, follow.release(shown, previous))
 }

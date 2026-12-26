@@ -17,7 +17,7 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { useEditor, useFloorplanMode, useInteractionScope } from '@pascal-app/editor'
+import { getMovingNode, useEditor, useFloorplanMode, useInteractionScope } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { duplicateNodeAndPickUp } from '../../../editor/src/components/editor/duplicate-node'
@@ -219,6 +219,15 @@ const nothingInHand = (before: ReturnType<typeof saved>) => {
   expect(useScene.temporal.getState().isTracking).toBe(true)
 }
 
+/** Every way to turn to something else, and the mode it leaves. */
+const TURN: Record<string, [() => unknown, string]> = {
+  'the key of the wall tool': [() => view!.key('b'), 'build'],
+  'the key to delete': [() => view!.key('x'), 'delete'],
+  'the key to measure': [() => view!.key('m'), 'build'],
+  'the preview': [() => useEditor.getState().setPreviewMode(true), 'select'],
+  'the studio': [() => useEditor.getState().setWorkspaceMode('studio'), 'select'],
+}
+
 /** Every way to undo. */
 const UNDO: Record<string, () => unknown> = {
   'the key': () => view!.key('z', { metaKey: true }),
@@ -285,6 +294,38 @@ for (const mode of ['2d', '3d'] as const)
         expect(saved()).toEqual(before)
       },
     )
+
+    for (const [name, pickUp] of [
+      ...Object.entries(PICK_UP),
+      ...['column_a', 'door_a', 'wall_s', 'roof_a'].map(
+        (moved) =>
+          [`${moved} moved`, () => useEditor.getState().setMovingNode(nodes()[moved]!)] as const,
+      ),
+    ])
+      for (const [way, [turn, to]] of Object.entries(TURN))
+        test(`${name}: ${way} puts it away, and is taken`, async () => {
+          await house(mode)
+          const before = saved()
+          await act(async () => void (await pickUp()))
+          await view!.move([2, 0.05])
+          expect(carrying()).toBe(true)
+          await act(async () => void (await turn()))
+          try {
+            expect(useEditor.getState().mode).toBe(to as never)
+            expect(getMovingNode()).toBeNull()
+            expect(nodes()).toEqual(before.nodes)
+            // The studio has no plan to point at.
+            if (mode === '3d' || way !== 'the studio') await view!.move([3, 3])
+            expect(getMovingNode()).toBeNull()
+            expect(nodes()).toEqual(before.nodes)
+          } finally {
+            await act(async () => {
+              useEditor.getState().setPreviewMode(false)
+              useEditor.getState().setWorkspaceMode('edit')
+              useEditor.getState().armToolMode({ mode: 'select' })
+            })
+          }
+        })
 
     for (const [name, pickUp] of Object.entries(PICK_UP))
       for (const [way, undo] of Object.entries(UNDO))

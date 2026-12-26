@@ -8,7 +8,7 @@ import {
   type SurfaceBinding,
   WallNode,
 } from '@pascal-app/core'
-import { placeHostedOpening } from '@pascal-app/editor'
+import { placeNode } from '@pascal-app/editor'
 import { ductTerminalRenderDefinition } from '../duct-terminal/definition.render'
 import { fenceGateDefinition, fenceOpeningDefinition } from '../fence-feature/definition'
 import { itemRenderDefinition } from '../item/definition.render'
@@ -20,7 +20,7 @@ for (const definition of [
   proceduralItemRenderDefinition,
   ductTerminalRenderDefinition,
 ]) {
-  test(`${definition.kind}: surface pose travels with the definition`, () => {
+  test(`${definition.kind}: keeps the pose its geometry is stored in`, () => {
     nodeRegistry._reset()
     const host = WallNode.parse({ id: 'wall_pose', start: [0, 0], end: [4, 4] })
     const binding: SurfaceBinding = {
@@ -53,17 +53,7 @@ for (const definition of [
         : {}),
     }) as AnyNode
     registerNode(definition as never)
-    const expected = resolveNodeSurfacePose(node, binding, host.id, { [host.id]: host }, 0.7)
-    const kind = `test:${definition.kind}`
-    registerNode({ ...definition, kind, elementBase: false } as never)
-    const actual = resolveNodeSurfacePose(
-      { ...node, type: kind } as AnyNode,
-      binding,
-      host.id,
-      { [host.id]: host },
-      0.7,
-    )
-    expect(actual).toEqual(expected)
+    const actual = resolveNodeSurfacePose(node, binding, host.id, { [host.id]: host }, 0.7)
     if (definition.kind === 'duct-terminal') expect(actual.rotation).toBeCloseTo(0)
     else {
       expect(actual.rotation).toBeArray()
@@ -82,14 +72,11 @@ for (const definition of [fenceGateDefinition, fenceOpeningDefinition]) {
     const node = definition.schema.parse(definition.defaults())
     const placement = definition.placement!
     // Overriding the definition must affect the actual family solver, including rejection.
-    const proposal = placeHostedOpening(
+    const proposal = placeNode(
       node,
       {
         ...placement,
-        placeOnHost: (draft, context) => ({
-          node: { ...draft, parentId: context.host.id, center: 7 },
-          valid: false,
-        }),
+        fit: (draft) => ({ node: { ...draft, center: 7 }, refused: { reason: 'No' } }),
       } as never,
       { host, point: [2.13, 0, 0], parentId: host.id, gridStep: 0.25, view: '3d' },
       { [host.id]: host },

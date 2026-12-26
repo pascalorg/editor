@@ -1,5 +1,4 @@
-import type { DoorNode as DoorNodeType, RoofSegmentNode } from '@pascal-app/core'
-import { doorSlots, doorWallOpening, useInteractive } from '@pascal-app/core'
+import { coreDefinitions, doorWallOpening, useInteractive } from '@pascal-app/core'
 import { NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
@@ -8,7 +7,7 @@ import type { WallCompilerHooks } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { computeDoorFloorplanLevelData } from '../shared/opening-documentation'
-import { buildRoofWallOpeningCut } from '../shared/roof-wall-opening-cut'
+import { roofAccessoryCuts } from '../shared/roof-accessory-cuts'
 import { openingSeenFromOutside } from '../wall/exterior'
 import { readScriptAsset } from '../wall/script-assets'
 import { type ScriptSurface, scriptGeometry } from '../wall/script-geometry'
@@ -45,6 +44,7 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
     return rest
   },
   capabilities: {
+    ...coreDefinitions['door'],
     reveal: { phase: 'openings', style: 'cut' },
     exterior: openingSeenFromOutside,
     revealOnEdit: [
@@ -67,25 +67,10 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
     duplicable: true,
     deletable: true,
     wallOpeningPlacement: true,
-    // Doors also host on roof-segment wall faces (base walls under the
-    // roof, gable ends). `buildCut` punches the opening into the
-    // segment's wall brush; `dirtyHandledByOwnSystem` keeps the roof-merge
-    // loop from consuming door dirty marks (DoorSystem owns them and
-    // already cascades to the host via parentId).
-    roofAccessory: {
-      buildCut: (node, hostSegment) =>
-        buildRoofWallOpeningCut(node as DoorNodeType, hostSegment as RoofSegmentNode),
-      cutScope: 'wall',
-      dirtyHandledByOwnSystem: true,
-    },
-    // `wallId` / `roofSegmentId` tie the door to its host and are
-    // re-derived from the surface under the cursor when a preset is
-    // placed. Host apps strip these at preset-save time via
-    // `getHostRefFields(def)`.
-    hostRefFields: ['wallId', 'roofSegmentId', 'roofFace'],
+    cuts: roofAccessoryCuts,
+    roofAccessory: { dirtyHandledByOwnSystem: true },
     // Panel / glass slots painted through the registry. The door system tags
     // each mesh with its `userData.slotId`; paint writes `node.slots`.
-    slots: (node) => doorSlots(node as DoorNodeType),
     mechanism: doorMechanism,
   },
   rendersChildren: false,
@@ -122,6 +107,16 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
     label: 'Door',
     description: 'A door cut into a wall. Animated open/close state.',
     icon: { kind: 'url', src: '/icons/door.webp' },
+    ask: {
+      noun: 'door',
+      first: ['Flip the swing', 'Make it a sliding door', 'Widen it to 90 cm'],
+      next: [
+        'Make it wider',
+        'Move it along the wall',
+        'Change the colour',
+        'Add a window beside it',
+      ],
+    },
     paletteSection: 'structure',
     paletteOrder: 50,
   },

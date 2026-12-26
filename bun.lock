@@ -311,6 +311,7 @@
         "@modelcontextprotocol/server": "^2.6.0",
         "@pascal-app/core": "^1.1.6",
         "@pascal-app/editor": "^1.1.6",
+        "@pascal-app/ifc-converter": "^1.1.6",
         "@pascal-app/mcp": "^1.1.6",
         "@pascal-app/viewer": "^1.1.6",
         "@pascal/typescript-config": "*",

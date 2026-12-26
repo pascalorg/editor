@@ -50,7 +50,7 @@ export type TemporalSceneState = {
   resume(): void
   clear(): void
   /** A user command skips a rejected entry after rollback. Programmatic jumps remain retryable. */
-  replayStep(kind: 'undo' | 'redo'): boolean
+  replayStep(kind: 'undo' | 'redo', onRejected?: (error: unknown) => void): boolean
   undo(steps?: number): void
   redo(steps?: number): void
   setOnSave(callback: ((before: SceneSnapshot, after: SceneSnapshot) => void) | undefined): void
@@ -313,6 +313,7 @@ export function createDocumentFacade(
   let forcedMeta: (CommitMeta & { publish?: boolean }) | undefined
   let transactionMeta: CommitMeta | undefined
   let transactionDepth = 0
+  let replayingCursor = false
   let compatibilityDepth = 0
   let dispatching = false
   let loading: false | 'default' | 'snapshot' = false
@@ -688,15 +689,14 @@ export function createDocumentFacade(
         paused = false
         temporal.setState({ isTracking: true })
       }),
-    replayStep: (kind) => jump(kind, 1, true),
+    replayStep: (kind, onRejected = () => {}) => jump(kind, 1, onRejected),
     undo: (steps = 1) => jump('undo', steps),
     redo: (steps = 1) => jump('redo', steps),
     setOnSave: (callback) => {
       onSave = callback
     },
   }))
-  let replayingCursor = false
-  const jump = (kind: 'undo' | 'redo', steps: number, skipRejected = false) =>
+  const jump = (kind: 'undo' | 'redo', steps: number, onRejected?: (error: unknown) => void) =>
     environment.run(() => {
       runSceneWriteGuards(store)
       beforeTransaction = state
@@ -709,12 +709,13 @@ export function createDocumentFacade(
         runAsSceneHistoryRestore(() => document.history[kind](steps))
       } catch (error) {
         state = beforeTransaction
-        if (!skipRejected) throw error
+        if (!onRejected) throw error
         const { past, future } = document.history.entries()
         document.history.replace(
           kind === 'undo' ? past.slice(0, -1) : past,
           kind === 'redo' ? future.slice(0, -1) : future,
         )
+        onRejected(error)
         return false
       } finally {
         replayingCursor = false

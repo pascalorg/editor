@@ -61,11 +61,14 @@ import { drawingSnapTargets } from '../../../lib/drawing-snap'
 import {
   familyGroundPoint,
   familySurfacePoint,
+  storeyPointer,
   storeySurfacePoint,
 } from '../../../lib/family-surface-point'
-import { goesAlongJoined, joinedEndTargets, snapJoinedEnd } from '../../../lib/joined-end-snap'
+import { goesAlongJoined, joinedEndSnapper } from '../../../lib/joined-end-snap'
 import { selectPlacedNode } from '../../../lib/level-selection'
 import { playRotationKeySFX } from '../../../lib/node-rotation'
+import { nodeWith } from '../../../lib/node-with'
+import { onePress } from '../../../lib/one-press'
 import { presentedPlacementPoint } from '../../../lib/placement-presentation'
 import { swallowNextClick } from '../../../lib/swallow-click'
 import useEditor, {
@@ -73,7 +76,7 @@ import useEditor, {
   isGridSnapActive,
   isMagneticSnapActive,
 } from '../../../store/use-editor'
-import useInteractionScope from '../../../store/use-interaction-scope'
+import useInteractionScope, { useDrawnHole } from '../../../store/use-interaction-scope'
 import usePlacementPreview, {
   type PlacementPreviewDimension,
 } from '../../../store/use-placement-preview'
@@ -119,7 +122,7 @@ function typedLeg(): { length: number | null; heading: number | null } {
 const lazyKindTools = new WeakMap<object, ComponentType>()
 
 /**
- * Whether a drawing kind is drawing its outline. A kind whose placement is not `ready` (a lawn
+ * Whether a drawing kind is drawing its outline. A kind whose tool is not ready (a lawn
  * set to paint) hands both views to its own tool; readiness follows the kind's tool options.
  */
 export function useDrawingFamilyReady(definition: AnyNodeDefinition | undefined): boolean {
@@ -135,16 +138,14 @@ export function useDrawingFamilyReady(definition: AnyNodeDefinition | undefined)
     },
     [options],
   )
-  const read = () => placement?.ready?.() ?? true
+  const read = () => definition?.toolReady?.() ?? true
   return useSyncExternalStore(subscribe, read, read)
 }
 
 /** Both adapters mount this controller; only the visible input owner subscribes. */
 export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) {
   const tool = useEditor((s) => s.tool)
-  const drawingHole = useInteractionScope(
-    (s) => s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1,
-  )
+  const drawingHole = useDrawnHole()
   const definition = drawingHole ? undefined : nodeRegistry.get(tool ?? '')
   const ready = useDrawingFamilyReady(definition)
   const KindTool = useMemo(() => {
@@ -251,7 +252,7 @@ const drawingParent = (preview: DrawingPreview | null) =>
 function previewPoses(preview: DrawingPreview, nodes: Readonly<Record<string, AnyNode>>) {
   const overlay = editRecord(nodes as Record<string, AnyNode>)
   for (const [id, patch] of Object.entries(preview.overrides))
-    if (nodes[id]) overlay[id] = { ...nodes[id], ...patch } as AnyNode
+    if (nodes[id]) overlay[id] = nodeWith(nodes[id], patch)
   for (const draft of [...preview.nodes, ...preview.drafts]) overlay[draft.id] = draft
   return worldPoses(overlay, { explicitParents: true })
 }
@@ -279,11 +280,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
   const levelId = useViewer((s) => s.selection.levelId)
   const buildingId = useViewer((s) => s.selection.buildingId)
   const scene = useEditor(visibleScene)
-  const holeId = useInteractionScope((s) =>
-    s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1
-      ? s.scope.nodeId
-      : null,
-  )
+  const holeId = useDrawnHole()
   const holeOutline = useInteractionScope((s) =>
     s.scope.kind === 'reshaping' ? s.scope.outline : undefined,
   )
@@ -413,12 +410,12 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       typing.setProjectedPosition(next?.cursor ?? null)
       if (next && typing.isActive) typing.setFieldDefaults(legReading(next))
     }
-    let joinTargets = joins ? joinedEndTargets(drawingParentId) : null
     let runEvent: Parameters<typeof drawnRunPlane>[2] = null
     const makeRun = () => {
       const { create } = family
       if (!create)
         throw new Error(`"${definition.kind}" joins what it draws and has no plan for it.`)
+      const snapEnd = joinedEndSnapper(definition.kind, drawingParentId)
       return createRunController<DrawnRunPlane>({
         source: source as RunSource,
         seed,
@@ -428,22 +425,17 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
             nodes: useScene.getState().nodes,
             supportElevation: null,
           }) ?? {},
-        snap: (input, points, run) => {
-          if (joinTargets!.nodes !== useScene.getState().nodes)
-            joinTargets = joinedEndTargets(drawingParentId)
-          return snapJoinedEnd({
+        snap: (input, points, run) =>
+          snapEnd({
             raw: [input.point[0], input.point[2]],
             points,
-            parentId: drawingParentId,
-            targets: joinTargets!,
             alt: !!input.alt,
             directed: source !== 'rectangle',
             run,
             length: input.length,
             heading: input.heading,
-          })
-        },
-        covered: (start, end) => goesAlongJoined(start, end, joinTargets!),
+          }),
+        covered: (start, end) => goesAlongJoined(definition.kind, drawingParentId, start, end),
         baseAt: (point, targetIds) => drawnRunPlane(point, targetIds, runEvent),
         pull: () => {
           const { pull } = useDrawingPull.getState()
@@ -602,6 +594,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         screenY: native?.clientY,
         magnetic: isMagneticSnapActive(),
         point: local,
+        pointer: storeyPointer(event, drawingParentId, nodes),
         supportElevation: support,
         storeyElevation,
         gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
@@ -632,13 +625,12 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       if (typedPlacementValues().includes(undefined)) return
       place(input, (native?.detail ?? 0) >= 2)
     }
-    // A mesh under the pointer answers on release, then the canvas reports the click of the same
-    // press. Taken twice, that click lands on its own point, which finishes the drawing.
-    let handledRelease = false
+    // Taken twice, a press lands on its own point, which finishes the drawing.
+    const press = onePress()
     const gridClick = (event: GridEvent) => {
-      if (heldPull()) return
-      if (handledRelease) handledRelease = false
-      else click(event)
+      if (heldPull() || press.isAnswered()) return
+      press.answer()
+      click(event)
     }
     const doubleClick = (event: GridEvent) => {
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
@@ -649,8 +641,9 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       if (navigating(event.nativeEvent?.nativeEvent ?? event.nativeEvent)) return
       const grid = { ...event, localPosition: event.position } as GridEvent
       if (commit) {
+        if (press.isAnswered()) return
+        press.answer()
         click(grid)
-        handledRelease = true
         // Done on the release, the tool is gone when the press's own click comes, which would
         // clear the selection.
         if (finished) swallowNextClick(event.nativeEvent?.nativeEvent ?? null)
@@ -762,8 +755,8 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       space = false
       leave()
     }
-    const press = (event: PointerEvent) => {
-      handledRelease = false
+    const pressed = (event: PointerEvent) => {
+      press.down(event)
       if (event.button === 2)
         rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
     }
@@ -799,7 +792,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     window.addEventListener('keydown', key, true)
     window.addEventListener('keyup', keyUp)
     window.addEventListener('blur', blur)
-    window.addEventListener('pointerdown', press, true)
+    window.addEventListener('pointerdown', pressed, true)
     window.addEventListener('pointerup', release)
     emitter.on('grid:leave', leave)
     emitter.on('grid:move', move)
@@ -808,6 +801,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     if (!joins) {
       emitter.on('node:move', hitMove)
       emitter.on('node:click', hitClick)
+      emitter.on('node:pointerdown', press.down)
     }
     emitter.on('tool:cancel', toolCancel)
     return () => {
@@ -824,7 +818,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       window.removeEventListener('keydown', key, true)
       window.removeEventListener('keyup', keyUp)
       window.removeEventListener('blur', blur)
-      window.removeEventListener('pointerdown', press, true)
+      window.removeEventListener('pointerdown', pressed, true)
       window.removeEventListener('pointerup', release)
       emitter.off('grid:leave', leave)
       emitter.off('grid:move', move)
@@ -832,6 +826,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       emitter.off('grid:double-click', doubleClick)
       emitter.off('node:move', hitMove)
       emitter.off('node:click', hitClick)
+      emitter.off('node:pointerdown', press.down)
       emitter.off('tool:cancel', toolCancel)
     }
   }, [definition, levelId, tool, holeId, node, headless, scene, buildingId, source])

@@ -4,6 +4,7 @@ import {
   getEffectiveRoofSurfaceMaterial,
   getEffectiveSegmentSurfaceMaterial,
   getRoofWallBandMaterial,
+  isNativeRoofSegment,
   type PaintCapability,
   type RoofNode,
   type RoofSegmentNode,
@@ -47,6 +48,26 @@ const isSurfaceRole = (role: string): role is RoofSurfaceMaterialRole =>
   role === 'top' || role === 'edge' || role === 'wall'
 
 const hitWorldPoint = new Vector3()
+
+/** The roof's own finish of a surface; an unpainted top shows what its first painted segment does. */
+function paintedRoofSurface(
+  roof: RoofNode,
+  role: RoofSurfaceMaterialRole,
+  nodes: Readonly<Record<string, AnyNode>> | undefined,
+) {
+  const painted = (surface: { material?: RoofNode['material']; materialPreset?: string }) =>
+    surface.material !== undefined || surface.materialPreset !== undefined
+  const own = getEffectiveRoofSurfaceMaterial(roof, role)
+  if (painted(own)) return { material: own.material, materialPreset: own.materialPreset }
+  const segment =
+    role === 'top'
+      ? (roof.children ?? [])
+          .map((id) => nodes?.[id])
+          .filter(isNativeRoofSegment)
+          .find(painted)
+      : undefined
+  return segment ? { material: segment.material, materialPreset: segment.materialPreset } : null
+}
 
 /** The merged shell's surface under the cursor: its material slot, else the hit normal. */
 function surfaceRole(
@@ -176,13 +197,12 @@ export const roofPaint: PaintCapability = {
       ? withSlotPaintPreview(args.node.id, () => swapPreviewMaterial(mesh, material))
       : null
   },
-  // The top / edge / wall finishes return null here and resolve through the
-  // editor's roof surface fallback (`resolveActivePaintMaterialFromSelection`).
   getEffectiveMaterial({ node, role, nodes }) {
     if (role === 'heel') {
       const own = getRoofWallBandMaterial(node as RoofNode, 'heel')
       return own ? { material: own.material, materialPreset: own.materialPreset } : null
     }
+    if (isSurfaceRole(role)) return paintedRoofSurface(node as RoofNode, role, nodes)
     const gable = parseRoofGableRole(role)
     const segment = gable ? (nodes?.[gable.segmentId] as RoofSegmentNode | undefined) : undefined
     if (!(gable && segment?.type === 'roof-segment')) return null

@@ -1,6 +1,4 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
 import { computeGutterEaveY, isElementNode, nodeRegistry, registerNode } from '@pascal-app/core'
@@ -20,6 +18,7 @@ import {
   LevelNode,
   MeasurementNode,
   nodeKindsOf,
+  RobotNode,
   RoofNode,
   RoofSegmentNode,
   SlabNode,
@@ -32,7 +31,7 @@ import {
 } from '@pascal-app/core/schema'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { registerMeasure } from './measure'
-import { HEADLESS_UNRESOLVED_FLOOR_LIFT_KINDS, resolveNodeWorldPoint } from './node-world-point'
+import { resolveNodeWorldPoint } from './node-world-point'
 
 type Vec3 = [number, number, number]
 
@@ -161,7 +160,18 @@ const ROOF_ACCESSORIES = [
 ]
 
 /** Floor-placed kinds whose lift core resolves from the node itself, registry or not. */
-const CORE_LIFTED = new Set(['item', 'procedural-item', 'shelf'])
+const CORE_LIFTED = new Set([
+  'block',
+  'cabinet',
+  'column',
+  'duct-terminal',
+  'hvac-equipment',
+  'item',
+  'procedural-item',
+  'shelf',
+  'spawn',
+  'stair',
+])
 
 /** One minimal node per kind the per-kind schemas can build from defaults. */
 function minimalNodes(): AnyNode[] {
@@ -349,7 +359,7 @@ describe('measure in world space', () => {
     expectPoint(await pointOf(block.id), [4, 1.2, 4])
   })
 
-  test('a floor-placed block is flagged when its floor lift cannot be resolved headless', async () => {
+  test('what stands on a deck is lifted onto it without the app, and what cannot be is flagged', async () => {
     seedRef()
     const deck = SlabNode.parse({
       elevation: 1,
@@ -363,18 +373,20 @@ describe('measure in world space', () => {
     const block = BlockNode.parse({ position: [0, 0, 0] })
     const cabinet = CabinetNode.parse({ position: [2, 0, 2] })
     const module = CabinetModuleNode.parse({ position: [0.5, 0, 0] })
+    const robot = RobotNode.parse({ position: [-2, 0, -2] })
     bridge.applyPatch([
       { op: 'create', node: deck, parentId: level.id as AnyNodeId },
       { op: 'create', node: block, parentId: level.id as AnyNodeId },
       { op: 'create', node: cabinet, parentId: level.id as AnyNodeId },
       { op: 'create', node: module, parentId: cabinet.id as AnyNodeId },
+      { op: 'create', node: robot, parentId: level.id as AnyNodeId },
     ])
-    // The viewer lifts it onto the 1 m deck through its registered definition,
-    // which headless MCP does not load: the point stays on the level plane.
-    expectPoint(await pointOf(block.id), [0, 1.2, 0])
-    expect(await approximateOf(block.id)).toContain('floor-lift-unresolved-headless')
-    expect(await approximateOf(cabinet.id)).toContain('floor-lift-unresolved-headless')
-    expect(await approximateOf(module.id)).toContain('floor-lift-unresolved-headless')
+    // Half its 2.4 m above the 1 m deck.
+    expectPoint(await pointOf(block.id), [0, 2.2, 0])
+    for (const { id } of [block, cabinet, module]) expect(await approximateOf(id)).toBeUndefined()
+    // Its footprint is in its description file, which this runtime does not read.
+    expect((await pointOf(robot.id))![1]).toBeLessThan(1)
+    expect(await approximateOf(robot.id)).toContain('floor-lift-unresolved-headless')
   })
 
   test('solar panels are flagged: the viewer seats them on the finished roof surface', async () => {
@@ -536,26 +548,6 @@ describe('measure in world space', () => {
     expectPoint(await pointOf(zone.id), [1.357142857, 0, 1.357142857])
   })
 
-  test('the floor-lift flag list matches the built-in definitions that declare floorPlaced', () => {
-    // Source scan, like core's metadata-reference inventory: MCP cannot load
-    // @pascal-app/nodes (React, three), so keep this list in step with it.
-    // Capabilities live in each kind's render contribution.
-    const nodesSrc = join(import.meta.dir, '../../../nodes/src')
-    const declared: string[] = []
-    for (const dir of readdirSync(nodesSrc)) {
-      const file = join(nodesSrc, dir, 'definition.render.ts')
-      if (!existsSync(file)) continue
-      const source = readFileSync(file, 'utf8')
-      const sections = source.split(/\n\s+kind: '/).slice(1)
-      for (const section of sections) {
-        if (/\bfloorPlaced\s*:/.test(section)) declared.push(section.slice(0, section.indexOf("'")))
-      }
-    }
-    expect(declared.sort()).toEqual(
-      [...HEADLESS_UNRESOLVED_FLOOR_LIFT_KINDS, ...CORE_LIFTED].sort(),
-    )
-  })
-
   test('every kind resolves on its real host, with renderer-derived poses flagged', async () => {
     const ref = seedRef()
     const site = Object.values(bridge.getNodes()).find((node) => node.type === 'site')
@@ -661,23 +653,12 @@ describe('measure in world space', () => {
     expect(failures).toEqual([])
     expect(coreLiftedBelowDeck).toEqual([])
     expect(approximate.sort()).toEqual([
-      // Floor lift resolved by definitions headless MCP does not load, and
-      // nodes hosted on them.
-      'block',
-      'cabinet',
-      'cabinet-module',
-      'column',
       'downspout',
-      'duct-terminal',
       'fence',
-      'hvac-equipment',
       'robot',
       'roof-vent',
       'skylight',
       'solar-panel',
-      'spawn',
-      'stair',
-      'stair-segment',
     ])
   })
 })

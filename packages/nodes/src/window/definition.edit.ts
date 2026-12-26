@@ -7,22 +7,18 @@ import type {
   WindowNode as WindowNodeType,
 } from '@pascal-app/core'
 import {
-  clampRectToRoofWallFace,
   cornerPair,
   getDormerWallHorizontalBoundsAtHeight,
   getDormerWallOpeningVerticalBounds,
-  getRoofSegmentWallFace,
   getWallCurveLength,
-  isNativeWall,
   isNativeWindow,
   keyLabel,
+  movedOpeningCasingFaces,
   writePlacementEditPlan,
 } from '@pascal-app/core'
 import {
-  clampWindowToWall,
   cornerPartnerUpdates,
   cornerSideWidth,
-  findWallChildOverlap,
   getWindowStyleOverrides,
   openingRules,
   SILLLESS_WINDOW_TYPES,
@@ -358,81 +354,40 @@ export const windowEditContribution: NodeEditContribution<typeof WindowNode> = {
   // walls' live drag overrides so the symbol tracks a wall / group drag in
   // realtime instead of jumping on commit.
   floorplanSiblingOverrides: wallFloorplanSiblingOverrides,
-  placement: {
-    family: 'hosted-opening',
-    options: { hosts: ['wall'], vertical: 'free' },
-    choices: [
-      {
-        key: keyLabel('type'),
-        field: 'windowType',
-        labels: windowTypeOptions.map((option) => option.label),
-        patches: windowTypeOptions.map(({ value }) => ({
-          ...(value === 'fixed'
-            ? getWindowStyleOverrides('single')
-            : { columnRatios: undefined, rowRatios: undefined }),
-          openingDirection: undefined,
-          ...windowTypeFields(value),
-          sill: !SILLLESS_WINDOW_TYPES.has(value),
-        })),
-      },
-      {
-        key: keyLabel('look'),
-        labels: WINDOW_STYLE_CHOICES.map((style) => WINDOW_STYLE_LABELS[style]),
-        when: { windowType: 'fixed' },
-        patches: WINDOW_STYLE_CHOICES.map((style) => getWindowStyleOverrides(style)),
-      },
-    ],
-    placedFields: (node, context) =>
-      context?.host ? {} : { position: [0, 0.5 + node.height / 2, 0] },
-    clamp: (node, host, position, nodes, feature) => {
-      if (host.type === 'roof-segment' && feature) {
-        const result = clampRectToRoofWallFace(
-          getRoofSegmentWallFace(host, feature as NonNullable<WindowNodeType['roofFace']>),
-          position[0],
-          position[1],
-          node.width,
-          node.height,
-        )
-        return { position: result ? [result.u, result.v, 0] : position, valid: !!result }
-      }
-      if (host.type === 'dormer' && feature) {
-        const face = feature as NonNullable<WindowNodeType['dormerFace']>
-        const bounds = getDormerWallOpeningVerticalBounds(host, face, position[0], node.width)
-        const horizontal = getDormerWallHorizontalBoundsAtHeight(host, face, position[1])
-        return {
-          position,
-          valid:
-            !!bounds &&
-            position[0] - node.width / 2 >= horizontal.min &&
-            position[0] + node.width / 2 <= horizontal.max &&
-            position[1] - node.height / 2 >= bounds.min &&
-            position[1] + node.height / 2 <= bounds.max,
-        }
-      }
-      if (!isNativeWall(host) || host.wallType === 'railing') return null
-      const result = clampWindowToWall(
-        host,
-        position[0],
-        position[1],
-        node.width,
-        node.height,
-        nodes,
-      )
-      return {
-        position: [result.clampedX, result.clampedY, 0],
-        valid:
-          result.fits &&
-          !findWallChildOverlap(
-            host.id,
-            nodes,
-            result.clampedX,
-            result.clampedY,
-            node.width,
-            node.height,
-            node.id,
-          ),
-      }
+  toolChoices: [
+    {
+      key: keyLabel('type'),
+      field: 'windowType',
+      labels: windowTypeOptions.map((option) => option.label),
+      patches: windowTypeOptions.map(({ value }) => ({
+        ...(value === 'fixed'
+          ? getWindowStyleOverrides('single')
+          : { columnRatios: undefined, rowRatios: undefined }),
+        openingDirection: undefined,
+        ...windowTypeFields(value),
+        sill: !SILLLESS_WINDOW_TYPES.has(value),
+      })),
     },
+    {
+      key: keyLabel('look'),
+      labels: WINDOW_STYLE_CHOICES.map((style) => WINDOW_STYLE_LABELS[style]),
+      when: { windowType: 'fixed' },
+      patches: WINDOW_STYLE_CHOICES.map((style) => getWindowStyleOverrides(style)),
+    },
+  ],
+  placement: {
+    goesOn: [{ facing: 'side', takes: 'light' }],
+    fit: (node, { from, host, nodes }) => ({
+      node: {
+        ...node,
+        ...movedOpeningCasingFaces(
+          { ...node, parentId: from.parentId, rotation: from.rotation },
+          host.id,
+          node.rotation,
+          nodes,
+        ),
+      },
+    }),
   },
   drafting: { surfaceQuery: true },
   // R flips the window to the wall's other face; it never turns freely.

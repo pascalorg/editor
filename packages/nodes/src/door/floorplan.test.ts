@@ -14,6 +14,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { createPlacementFamilyGesture, getActiveSnappingMode, useEditor } from '@pascal-app/editor'
+import { wallDefinition } from '../wall/definition'
 import { doorDefinition } from './definition'
 import { buildDoorFloorplan } from './floorplan'
 import { hingesSidePatch, placementSwing, swapDoorHingePatch, swapDoorSwingPatch } from './swing'
@@ -223,6 +224,7 @@ for (const mode of ['off', 'grid', 'lines'] as const) {
     })
     try {
       registerNode(doorDefinition)
+      registerNode(wallDefinition)
       useEditor.setState({
         mode: 'build',
         tool: 'door',

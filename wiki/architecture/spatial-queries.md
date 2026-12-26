@@ -101,7 +101,7 @@ const y = spatialGridManager.getSlabElevationForItem(levelId, position, dimensio
 - **Use `getScaledDimensions(item)`** (`packages/core/src/schema/nodes/item.ts`) to account for item scale, not the raw `asset.dimensions`.
 - Validate on every pointer move for live feedback (highlight ghost red/green). Only `createNode` / `updateNode` on pointer up or click.
 
-The `place-on-surface` family (`packages/editor/src/lib/placement-family.ts`) is the reference implementation: one proposal per pointer event, a red ghost with its `reason` on refusal, and a single commit.
+The placement gesture (`packages/editor/src/lib/placement-family.ts`) is the reference implementation: one proposal per pointer event, a red ghost with its `reason` on refusal, and a single commit.
 
 ## Resting on host surfaces
 

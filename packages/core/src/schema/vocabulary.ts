@@ -273,6 +273,26 @@ export const VOCABULARY: VocabularyRow[] = [
     revit: 'Type',
   },
   {
+    concept: 'Instance material layer set override',
+    pascal: 'element.layerSet',
+    area: 'element-base',
+    status: 'adopted',
+    ifc: 'IfcMaterialLayerSet',
+  },
+  {
+    concept: 'Instance material profile set override',
+    pascal: 'element.profileSet',
+    area: 'element-base',
+    status: 'adopted',
+    ifc: 'IfcMaterialProfileSet',
+  },
+  {
+    concept: 'Native body before the first type construction',
+    pascal: 'element.untypedBody',
+    area: 'element-base',
+    status: 'adopted',
+  },
+  {
     concept: 'Instance geometry source',
     pascal: 'element.shapeSource',
     area: 'element-base',
@@ -356,6 +376,20 @@ export const VOCABULARY: VocabularyRow[] = [
     pascal: 'element-type.paramSchema',
     area: 'element-base',
     status: 'adopted',
+  },
+  {
+    concept: 'Type material layer set',
+    pascal: 'element-type.layerSet',
+    area: 'element-base',
+    status: 'adopted',
+    ifc: 'IfcMaterialLayerSet',
+  },
+  {
+    concept: 'Type material profile set',
+    pascal: 'element-type.profileSet',
+    area: 'element-base',
+    status: 'adopted',
+    ifc: 'IfcMaterialProfileSet',
   },
   {
     concept: 'Type default parameter values',
@@ -838,10 +872,17 @@ export const VOCABULARY: VocabularyRow[] = [
     status: 'adopted',
   },
   {
-    concept: 'Room scheduled ceiling height',
+    concept: 'Room ceiling height fallback',
     pascal: 'zone.ceilingHeight',
     area: 'spatial',
     status: 'adopted',
+  },
+  {
+    concept: 'Room top binding or free elevation',
+    pascal: 'zone.top',
+    area: 'intent',
+    status: 'adopted',
+    revit: 'Upper limit and offset',
   },
   {
     concept: 'Room occupancy label',

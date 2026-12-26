@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   type CanonicalHandleDescriptor,
   createSceneApi,
+  findLevelAncestorId,
   type HandleDragModifiers,
   type PlanHandleProjection,
   projectHandleToPlan,
@@ -64,7 +65,7 @@ function frameMatrix(frame: Frame): Matrix4 {
  */
 export function planHandleFrames(
   node: AnyNode,
-  _levelId: string | null | undefined,
+  levelId: string | null | undefined,
   nodes: Readonly<Record<AnyNodeId, AnyNode>> = handleFrameNodes(),
 ): { node: Matrix4; parent: Matrix4 } {
   let cache = planFrameCaches.get(nodes)
@@ -73,11 +74,14 @@ export function planHandleFrames(
     planFrameCaches.set(nodes, cache)
   }
   const options = { planOnly: true, cache }
+  const frame = (id: string) => frameMatrix(nodeLevelFrame(id, nodes, new Set(), options))
+  // What stands on no level, but on the building or its site, comes in the site's frame.
+  const building =
+    levelId && !findLevelAncestorId(node.id, nodes) && nodes[levelId as AnyNodeId]?.parentId
+  const toPlan = building ? frame(building).invert() : new Matrix4()
   return {
-    node: frameMatrix(nodeLevelFrame(node.id, nodes, new Set(), options)),
-    parent: node.parentId
-      ? frameMatrix(nodeLevelFrame(node.parentId, nodes, new Set(), options))
-      : new Matrix4(),
+    node: frame(node.id).premultiply(toPlan),
+    parent: node.parentId ? frame(node.parentId).premultiply(toPlan) : toPlan,
   }
 }
 
@@ -182,7 +186,7 @@ export function startPlanHandleDrag({
     overrideId = drag.overrideId
     commit = drag.commit
     related = size?.related ?? drag.related
-    plan = size?.plan
+    plan = size?.plan ?? drag.plan
   } else if (descriptor.kind === 'angle') {
     if (descriptor.rotationPlane === 'node-normal') return null
     const pivot = planAnglePivot(descriptor, initialNode, sceneApi, frames.node)
@@ -191,6 +195,8 @@ export function startPlanHandleDrag({
     move = ({ planPoint: p, modifiers: m }) => drag.move(sweep(bearing(pivot, p)), m)
     overrideId = drag.overrideId
     commit = drag.commit
+    related = drag.related
+    plan = drag.plan
     if (descriptor.shape === 'rotate') label = ROTATE_HANDLE_DRAG_LABEL
   } else if (descriptor.kind === 'point') {
     if (descriptor.mover || descriptor.plane === 'node-normal') return null
@@ -206,7 +212,7 @@ export function startPlanHandleDrag({
     const drag = createPointDrag({ descriptor, initialNode, nodeId, sceneApi, start })
     move = ({ planPoint: p, modifiers: m }) => {
       const delta = new Vector3(p[0] - planPoint[0], 0, p[1] - planPoint[1]).applyMatrix3(toParent)
-      return drag.move([delta.x, delta.y, delta.z], m)
+      return drag.move([delta.x, delta.y, delta.z], { ...m, inPlan: true })
     }
     overrideId = drag.overrideId
     commit = drag.commit

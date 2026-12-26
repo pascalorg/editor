@@ -7,6 +7,7 @@ import {
   collectionIdsOf,
   collectSubtree,
   hasNativeTrait,
+  isNativeRoofSegment,
   nodeRegistry,
   type RoofNode,
   type RoofSegmentNode,
@@ -96,7 +97,7 @@ export function duplicateRoofSubtree(
       const node = (parseStoredNode(copy, get) ??
         nodeRegistry.forNode(copy)?.schema.parse(copy) ??
         copy) as AnyNode
-      if (node.type === 'roof-segment' && node.parentId === roofClone.id) segmentIds.push(node.id)
+      if (isNativeRoofSegment(node) && node.parentId === roofClone.id) segmentIds.push(node.id)
       if (node.id === roofClone.id || node.parentId === roofClone.id)
         node.metadata = buildDuplicateMetadata(node.metadata)
       return {
@@ -134,7 +135,7 @@ export function duplicateRoofSubtree(
 
   const invalidSegment = segmentIds.find((segmentId) => {
     const segment = nextScene.nodes[segmentId as AnyNodeId]
-    return segment?.type !== 'roof-segment' || segment.parentId !== createdRoof.id
+    return !isNativeRoofSegment(segment) || segment.parentId !== createdRoof.id
   })
   if (invalidSegment) {
     throw new Error(

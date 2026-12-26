@@ -13,10 +13,13 @@ import {
   floorPlateRoom,
   getRoofSegmentDeckReach,
   isNativeRoof,
+  isNativeRoofSegment,
   isNativeSlab,
   isOutdoorRoomType,
   type LevelNode,
   migrateSiteMetadata,
+  nodeAt,
+  nodesOfKind,
   type RoofNode,
   type RoofSegmentNode,
   roofFaceShapes,
@@ -38,8 +41,7 @@ import { type Pt, pointInPolygon, polygonArea, polygonBounds } from './geometry'
  * workstream); see the note in `migrateSiteMetadata`.
  */
 export function findSite(scene: SceneSnapshot): SiteNode | null {
-  for (const node of Object.values(scene.nodes)) {
-    if (node.type !== 'site') continue
+  for (const node of nodesOfKind(scene.nodes, 'site')) {
     const site = node as SiteNode
     const patch = migrateSiteMetadata(site)
     return Object.keys(patch).length > 0 ? { ...site, ...patch } : site
@@ -50,8 +52,8 @@ export function findSite(scene: SceneSnapshot): SiteNode | null {
 export function findBuilding(scene: SceneSnapshot, site: SiteNode | null): BuildingNode | null {
   if (site) {
     for (const childId of site.children ?? []) {
-      const child = scene.nodes[childId as AnyNodeId]
-      if (child?.type === 'building') return child as BuildingNode
+      const child = nodeAt(scene.nodes, childId, 'building')
+      if (child) return child as BuildingNode
     }
   }
   for (const node of Object.values(scene.nodes)) {
@@ -68,8 +70,8 @@ export function findLowestLevel(
   if (!building) return null
   let best: LevelNode | null = null
   for (const childId of building.children ?? []) {
-    const child = scene.nodes[childId as AnyNodeId] as AnyNode | undefined
-    if (child?.type !== 'level') continue
+    const child = nodeAt(scene.nodes, childId, 'level')
+    if (!child) continue
     const level = child as LevelNode
     if (!best || level.level < best.level) best = level
   }
@@ -102,7 +104,7 @@ export function roofOutlineRings(
     for (const face of roofFaceShapes(roof as RoofNode, scene.nodes))
       rects.push(face.outline.map(([x, z]) => toSite(x, z)))
   for (const node of Object.values(scene.nodes)) {
-    if (node.type !== 'roof-segment') continue
+    if (!isNativeRoofSegment(node)) continue
     const roof = roofs.get(String((node as { parentId?: unknown }).parentId))
     if (!roof) continue
     const seg = node as RoofSegmentNode
@@ -140,8 +142,8 @@ export function aboveGradeLevels(scene: SceneSnapshot, building: BuildingNode | 
   if (!building) return []
   const out: LevelNode[] = []
   for (const childId of building.children ?? []) {
-    const child = scene.nodes[childId as AnyNodeId] as AnyNode | undefined
-    if (child?.type === 'level' && (child as LevelNode).level >= 0) out.push(child as LevelNode)
+    const child = nodeAt(scene.nodes, childId, 'level')
+    if (child && (child as LevelNode).level >= 0) out.push(child as LevelNode)
   }
   return out.sort((a, b) => a.level - b.level)
 }

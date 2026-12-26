@@ -1,7 +1,7 @@
 import { containsPoint } from '../../lib/polygon-boolean'
-import { queryNodes } from '../../runtime/node-queries'
-import type { AnyNode, AnyNodeId, LevelNode, StairNode, StairSegmentNode } from '../../schema'
-import { hasNativeTrait, isNativeStair } from '../../schema/element-base-kinds'
+import { levelById, queryNodes, roomsOf } from '../../runtime/node-queries'
+import type { AnyNode, AnyNodeId, LevelNode, SlabNode, StairNode } from '../../schema'
+import { isNativeSlab, isNativeStair, nativeRecord } from '../../schema/element-base-kinds'
 import { StairDesignTargets } from '../../schema/nodes/stair-design-targets'
 import { DEFAULT_LEVEL_HEIGHT } from '../../services/level-height'
 import {
@@ -10,16 +10,16 @@ import {
   getLevelFloorToFloorHeight,
 } from '../../services/storey'
 import { stairBaseElevation } from './stair-base-elevation'
-import { stairArrivalOpening } from './stair-footprint'
+import { stairArrivalOpening, stairSegments } from './stair-footprint'
 
 /** The level a stair rises from: the one it names, else the one holding it. */
 function stairSourceLevel(stair: StairNode, nodes: Record<string, AnyNode>): LevelNode | undefined {
-  const requested = stair.fromLevelId ? nodes[stair.fromLevelId] : undefined
-  if (requested?.type === 'level') return requested
-  const parent = stair.parentId ? nodes[stair.parentId] : undefined
-  if (parent?.type === 'level') return parent
-  return queryNodes(nodes, { type: 'level' }).find(
-    (node): node is LevelNode => node.type === 'level' && (node.children ?? []).includes(stair.id),
+  return (
+    levelById(nodes, stair.fromLevelId) ??
+    levelById(nodes, stair.parentId) ??
+    queryNodes<LevelNode>(nodes, { type: 'level' }).find((node) =>
+      (node.children ?? []).includes(stair.id),
+    )
   )
 }
 
@@ -46,7 +46,7 @@ export function resolveStairTotalRise(
     // The deck's `elevation` IS its walking surface (level-local). A stale
     // reference (deck gone) falls through to the level-derived rise.
     const deck = nodes[stair.deckSlabId]
-    if (hasNativeTrait(deck, 'polygon'))
+    if (isNativeSlab(deck))
       return (deck.elevation ?? 0.05) + (stair.top?.offset ?? 0) - baseElevation
   }
 
@@ -74,10 +74,8 @@ export function resolveStairTotalRise(
     : [stair.position[0], stair.position[2]]
   const covers = (polygon: [number, number][], holes: [number, number][][]) =>
     containsPoint([{ outer: polygon, holes }], point)
-  const room = queryNodes(nodes, { type: 'zone', parentId: destinationId }).find(
+  const room = roomsOf(nodes, destinationId).find(
     (node) =>
-      node.type === 'zone' &&
-      node.parentId === destinationId &&
       node.spaceRole === 'room' &&
       node.enclosureStatus !== 'open' &&
       node.hasFloor !== false &&
@@ -85,18 +83,13 @@ export function resolveStairTotalRise(
       node.floor?.elevation !== undefined &&
       covers(node.polygon, node.holes ?? []),
   )
-  const plate = queryNodes(nodes, { type: 'slab', parentId: destinationId })
-    .filter((node) => hasNativeTrait(node, 'polygon'))
+  const plate = queryNodes<SlabNode>(nodes, { type: 'slab', parentId: destinationId })
+    .filter(nativeRecord)
     .find(
       (node) =>
         node.parentId === destinationId && node.plateRole === 'base' && covers(node.polygon, []),
     )
-  const top =
-    room?.type === 'zone'
-      ? room.floor!.elevation!
-      : hasNativeTrait(plate, 'polygon')
-        ? plate.elevation
-        : 0
+  const top = room?.floor?.elevation ?? plate?.elevation ?? 0
   return (
     elevations.get(destinationId)!.baseY -
     elevations.get(level.id)!.baseY +
@@ -135,12 +128,9 @@ export function syncStairRises(
     if (!isNativeStair(node)) continue
     if ((node.stairType ?? 'straight') !== 'straight') continue
     const deck = node.deckSlabId ? nodes[node.deckSlabId] : undefined
-    if (node.totalRise !== undefined && !hasNativeTrait(deck, 'polygon') && !node.uniformRisers)
-      continue
+    if (node.totalRise !== undefined && !isNativeSlab(deck) && !node.uniformRisers) continue
 
-    const segments = (node.children ?? [])
-      .map((childId) => nodes[childId])
-      .filter((child): child is StairSegmentNode => child?.type === 'stair-segment')
+    const segments = stairSegments(node, nodes)
     const flights = segments.filter((segment) => segment.segmentType === 'stair')
     if (flights.length === 0) continue
 
@@ -183,7 +173,7 @@ export function stairHasNoRise(stair: StairNode, nodes: Record<string, AnyNode>)
  * `toLevelId: null`: porch, deck or garden steps), whatever its rise.
  */
 export function stairClimbsToNoStorey(stair: StairNode, nodes: Record<string, AnyNode>): boolean {
-  if (stair.deckSlabId && hasNativeTrait(nodes[stair.deckSlabId], 'polygon')) return true
+  if (stair.deckSlabId && isNativeSlab(nodes[stair.deckSlabId])) return true
   return !!stair.fromLevelId && !stair.toLevelId
 }
 
@@ -202,10 +192,8 @@ export function stairReachesStoreyAbove(stair: StairNode, nodes: Record<string, 
   if (!level) return false
   const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
   const storey = (id: string | null | undefined) => {
-    const node = id ? nodes[id] : undefined
-    return node?.type === 'level' && node.metadata?.role !== 'roof'
-      ? elevations.get(node.id)
-      : undefined
+    const node = levelById(nodes, id)
+    return node && node.metadata?.role !== 'roof' ? elevations.get(node.id) : undefined
   }
   const source = elevations.get(level.id)
   const named = storey(stair.toLevelId)

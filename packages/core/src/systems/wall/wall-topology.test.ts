@@ -75,6 +75,30 @@ function terrainSceneNodes() {
   ] as unknown as AnyNode[]
 }
 
+describe('a wall drawn by hand', () => {
+  test('joins the end of one that is shown, not of a hidden one', () => {
+    const at = (visible: boolean) => {
+      const old = WallNode.parse({
+        id: 'wall_old',
+        parentId: LEVEL_ID,
+        start: [0, 0],
+        end: [0, 4],
+        visible,
+      })
+      const result = planWallInsertion(nodeMap([old]), {
+        levelId: LEVEL_ID,
+        start: [4, 0],
+        end: [0, 0],
+        joinRadius: 0.05,
+        byHand: true,
+      })
+      return result.ok && result.plan.insertedWalls[0]!.links.map(({ target }) => target)
+    }
+    expect(at(true)).toEqual(['wall_old'])
+    expect(at(false)).toEqual([])
+  })
+})
+
 describe('planWallInsertion', () => {
   test('rejects the whole insertion when adjacent crossings would create a sliver', () => {
     const first = WallNode.parse({

@@ -8,12 +8,14 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { buildGroundLevelChanges, buildLevelBelowChanges } from '@pascal-app/core/building'
+import { commitOrSay } from './commit-or-say'
 
 /**
  * The editor's "add a floor": an empty storey on top of the building's storeys, under its roof
  * level, which moves up one in the same undo step, so the roof stays on top (add_level's rule).
+ * Null, and says why, where that would cut a window under the roof.
  */
-export function addStoreyOnTop(buildingId: BuildingNode['id']): LevelNode {
+export function addStoreyOnTop(buildingId: BuildingNode['id']): LevelNode | null {
   const scene = useScene.getState()
   const { floorIndex, shift } = storeyInsertIndex(scene.nodes, buildingId)
   const level = LevelNode.parse({
@@ -22,11 +24,16 @@ export function addStoreyOnTop(buildingId: BuildingNode['id']): LevelNode {
     children: [],
     parentId: buildingId,
   })
-  scene.applyNodeChanges({
-    create: [{ node: level, parentId: buildingId }],
-    update: shift.map(({ id, data }) => ({ id: id as AnyNodeId, data: data as Partial<AnyNode> })),
-  })
-  return level
+  const added = commitOrSay(() =>
+    scene.applyNodeChanges({
+      create: [{ node: level, parentId: buildingId }],
+      update: shift.map(({ id, data }) => ({
+        id: id as AnyNodeId,
+        data: data as Partial<AnyNode>,
+      })),
+    }),
+  )
+  return added ? level : null
 }
 
 /**

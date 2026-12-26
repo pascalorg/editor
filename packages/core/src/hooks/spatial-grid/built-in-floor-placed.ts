@@ -1,56 +1,21 @@
-import type { ProceduralItemNode } from '../../procedural-items/node'
-import { proceduralFootprint } from '../../procedural-items/node-frames'
-import { nodeRegistry } from '../../registry/registry'
-import type { FloorPlacedConfig, FloorPlacedFootprint } from '../../registry/types'
+import { findLevelAncestorId } from '../../lib/node-ancestry'
+import type { DuplicateSubtreeCloneArgs, FloorPlacedFootprint } from '../../registry/types'
 import type {
   AnyNode,
   AnyNodeId,
   BlockNode,
   CabinetModuleNode,
   CabinetNode,
-  ColumnNode,
-  DuctTerminalNode,
-  HvacEquipmentNode,
-  ItemNode,
   ShelfNode,
-  StairNode,
 } from '../../schema'
-import { getScaledDimensions } from '../../schema/nodes/item'
-import { getStairFloorPlacedFootprints } from '../../systems/stair/stair-floor-footprints'
-
-// How each built-in kind stands on its floor: the `floorPlaced` capability its node definition
-// declares (the definitions reference these very objects), kept in core so a host that loads no
-// node definitions (the MCP lanes) elects a node's support exactly as the editor does.
 
 type Nodes = Readonly<Record<AnyNodeId, AnyNode>>
 type Vec3 = [number, number, number]
-
-const yaw = (rotation: number): Vec3 => [0, rotation, 0]
-
-const ROUND_CROSS_SECTIONS = new Set<ColumnNode['crossSection']>([
-  'round',
-  'octagonal',
-  'sixteen-sided',
-])
-
-/** A column's plan half-extents: its shaft, or its widest brace. */
-export function columnFootprintHalf(n: ColumnNode): { halfX: number; halfZ: number } {
-  if (n.source) return { halfX: n.width / 2, halfZ: n.depth / 2 }
-  if (n.supportStyle === 'vertical') {
-    if (ROUND_CROSS_SECTIONS.has(n.crossSection)) return { halfX: n.radius, halfZ: n.radius }
-    if (n.crossSection === 'square') return { halfX: n.width / 2, halfZ: n.width / 2 }
-    return { halfX: n.width / 2, halfZ: n.depth / 2 }
-  }
-  return {
-    halfX:
-      Math.max(n.width, n.braceWidth ?? 0, n.braceBottomSpread ?? 0, n.braceTopSpread ?? 0) / 2,
-    halfZ: Math.max(n.depth, n.braceDepth ?? 0) / 2,
-  }
-}
+export const yaw = (rotation: number): Vec3 => [0, rotation, 0]
 
 /** A block's local bounds from its topology. */
 export function blockBounds(node: BlockNode): { size: Vec3; center: Vec3 } {
-  const positions = node.topology.vertices.map((vertex) => vertex.position)
+  const positions = node.topology?.vertices?.map((vertex) => vertex.position) ?? []
   if (positions.length === 0) return { size: [0, 0, 0], center: [0, 0, 0] }
   const min = [0, 1, 2].map((axis) => Math.min(...positions.map((p) => p[axis] ?? 0)))
   const max = [0, 1, 2].map((axis) => Math.max(...positions.map((p) => p[axis] ?? 0)))
@@ -75,7 +40,7 @@ export function blockRestsOnFloor(node: BlockNode): boolean {
   return bottom <= BLOCK_ON_FLOOR_MAX_BOTTOM && top > BLOCK_ON_FLOOR_MIN_TOP
 }
 
-function blockFootprintPosition(node: BlockNode, center: Vec3): Vec3 {
+export function blockFootprintPosition(node: BlockNode, center: Vec3): Vec3 {
   const cos = Math.cos(node.rotation)
   const sin = Math.sin(node.rotation)
   return [
@@ -134,7 +99,7 @@ export function hasCabinetParentId(node: Pick<CabinetNode, 'parentId'>): boolean
   )
 }
 
-function composedPose(parent: Vec3, parentYaw: number, child: readonly number[]): Vec3 {
+function composedPose(parent: Readonly<Vec3>, parentYaw: number, child: readonly number[]): Vec3 {
   const cos = Math.cos(parentYaw)
   const sin = Math.sin(parentYaw)
   const [x = 0, y = 0, z = 0] = child
@@ -189,106 +154,65 @@ export function cabinetFloorPlacedFootprints(
   return footprints
 }
 
-type BuiltInFloorPlacedKind =
-  | 'item'
-  | 'column'
-  | 'block'
-  | 'shelf'
-  | 'stair'
-  | 'spawn'
-  | 'duct-terminal'
-  | 'hvac-equipment'
-  | 'procedural-item'
-  | 'cabinet'
-  | 'cabinet-module'
-
-export const BUILT_IN_FLOOR_PLACED: Readonly<Record<BuiltInFloorPlacedKind, FloorPlacedConfig>> = {
-  item: {
-    footprint: (node) => {
-      const item = node as ItemNode
-      return { dimensions: getScaledDimensions(item), rotation: item.rotation }
-    },
-    applies: (node) => !(node as ItemNode).asset.attachTo,
-    collides: true,
-  },
-  column: {
-    footprint: (node) => {
-      const column = node as ColumnNode
-      const { halfX, halfZ } = columnFootprintHalf(column)
-      // Column stores Y rotation as a scalar; the slab-overlap query expects the full Euler tuple.
-      return { dimensions: [halfX * 2, column.height, halfZ * 2], rotation: yaw(column.rotation) }
-    },
-    collides: true,
-  },
-  block: {
-    footprint: (node) => {
-      const block = node as BlockNode
-      const { size, center } = blockBounds(block)
-      return {
-        dimensions: size,
-        position: blockFootprintPosition(block, center),
-        rotation: yaw(block.rotation),
-      }
-    },
-    collides: (node) => blockRestsOnFloor(node as BlockNode),
-  },
-  shelf: {
-    footprint: (node) => {
-      const shelf = sanitizeShelfDimensions(node as ShelfNode)
-      return { dimensions: [shelf.width, shelf.height, shelf.depth], rotation: shelf.rotation }
-    },
-    collides: true,
-  },
-  stair: {
-    footprints: (node, ctx) =>
-      ctx ? getStairFloorPlacedFootprints(node as StairNode, ctx.nodes) : [],
-  },
-  spawn: {
-    footprint: () => ({ dimensions: [0.6, 1.8, 0.6], rotation: [0, 0, 0] }),
-  },
-  'duct-terminal': {
-    footprint: (node) => {
-      const terminal = node as DuctTerminalNode
-      return { dimensions: [terminal.width, 0, terminal.depth], rotation: yaw(terminal.rotation) }
-    },
-    applies: (node) => (node as DuctTerminalNode).mount === 'floor',
-  },
-  'hvac-equipment': {
-    footprint: (node) => {
-      const unit = node as HvacEquipmentNode
-      return { dimensions: [unit.width, unit.height, unit.depth], rotation: yaw(unit.rotation) }
-    },
-  },
-  'procedural-item': {
-    footprint: (node) => proceduralFootprint(node as unknown as ProceduralItemNode),
-    applies: (node) => !(node as unknown as ProceduralItemNode).recipe.mounting,
-    collides: true,
-  },
-  cabinet: {
-    applies: (node) => !hasCabinetParentId(node as CabinetNode),
-    footprints: (node, ctx) => cabinetFloorPlacedFootprints(node as CabinetNode, ctx?.nodes),
-    collides: true,
-  },
-  'cabinet-module': {
-    applies: (node) => !hasCabinetParentId(node as CabinetModuleNode),
-    footprint: (node) => {
-      const module = node as CabinetModuleNode
-      return {
-        dimensions: [module.width, cabinetModuleTotalHeight(module), module.depth],
-        rotation: yaw(module.rotation),
-      }
-    },
-    collides: true,
-  },
+export function isCabinetDuplicableNode(
+  node: AnyNode | null | undefined,
+): node is CabinetModuleNode | CabinetNode {
+  return (
+    (node?.type === 'cabinet' || node?.type === 'cabinet-module') &&
+    Array.isArray(node.position) &&
+    typeof node.rotation === 'number'
+  )
+}
+export function composeCabinetDuplicatePose(
+  position: readonly [number, number, number],
+  rotation: number,
+  child: readonly [number, number, number],
+  yaw: number,
+) {
+  return { position: composedPose(position, rotation, child), rotation: rotation + yaw }
+}
+export function cabinetDuplicateWorldPose(node: AnyNode, nodes: Nodes) {
+  if (!isCabinetDuplicableNode(node)) return null
+  const stack = [node]
+  const seen = new Set([node.id])
+  let parent = node.parentId && nodes[node.parentId]
+  while (parent && isCabinetDuplicableNode(parent)) {
+    if (seen.has(parent.id)) return null
+    seen.add(parent.id)
+    stack.push(parent)
+    parent = parent.parentId && nodes[parent.parentId]
+  }
+  const root = stack.pop()!
+  let pose = { position: [...root.position] as Vec3, rotation: root.rotation }
+  for (const child of stack.reverse())
+    pose = composeCabinetDuplicatePose(pose.position, pose.rotation, child.position, child.rotation)
+  return pose
 }
 
-/**
- * A kind's `floorPlaced` capability: the one its loaded definition declares, else the built-in
- * kind's, so support is elected the same with or without node definitions.
- */
-export function floorPlacedOf(type: string): FloorPlacedConfig | undefined {
-  return (
-    nodeRegistry.get(type)?.capabilities?.floorPlaced ??
-    (BUILT_IN_FLOOR_PLACED as Readonly<Record<string, FloorPlacedConfig | undefined>>)[type]
-  )
+/** A nested run is placed in the storey frame and drops the source corner's ownership. */
+export function prepareCabinetSubtreeClone({
+  nodes,
+  root,
+  rootId,
+  descendants,
+}: DuplicateSubtreeCloneArgs) {
+  const clean = (node: AnyNode) => {
+    const metadata = node.metadata
+    const {
+      cabinetCornerDerivedRun: _,
+      cabinetCornerSourceLink: _link,
+      nodeSelectionProxyId: _proxy,
+      ...rest
+    } = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {}
+    return { ...node, metadata: rest } as AnyNode
+  }
+  const nested =
+    root.type === 'cabinet' && root.parentId && isCabinetDuplicableNode(nodes[root.parentId])
+  const pose = nested ? cabinetDuplicateWorldPose(root, nodes) : null
+  const parentId = nested ? (findLevelAncestorId(rootId, nodes) ?? undefined) : undefined
+  return {
+    root: { ...clean(root), ...pose, ...(parentId ? { parentId } : {}) } as AnyNode,
+    descendants: descendants.map(clean),
+    parentId: parentId as AnyNodeId | undefined,
+  }
 }

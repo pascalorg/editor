@@ -3,7 +3,9 @@ import {
   type AnyNodeId,
   evaluateSurface,
   nodeRegistry,
+  opensHost,
   type ParamAction,
+  placementNeeds,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -54,11 +56,9 @@ export function isFreeRotatable(node: AnyNode): boolean {
     )
       return false
   }
-  const placement = nodeRegistry.forNode(node)?.placement
+  const needs = placementNeeds(nodeRegistry.forNode(node)?.placement, node)
   const constrained =
-    placement?.family === 'hosted-opening' ||
-    (placement?.family === 'place-on-surface' &&
-      placement.options.snapTo?.some((s) => s === 'ridge' || s === 'eave'))
+    opensHost(needs) || (needs.length > 0 && needs.every(({ dim }) => dim === 'curve'))
   return !constrained && nodeYaw(node) !== null && !ownsRotationKey(node)
 }
 

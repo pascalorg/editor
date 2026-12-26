@@ -18,56 +18,31 @@ by the wall (3d plain, 2d plain): ok +spawn{position:[3,0,10]}
 by the wall (3d Alt, 2d Alt): ok +spawn{position:[3.13,0,10.24]}
 by the wall (3d lines, 2d lines): ok +spawn{position:[3.13,0,10.3]}
 by the wall (3d R, 2d R): ok +spawn{position:[3,0,10],rotation:0.785}
-wall front (3d plain lines): ok +spawn{position:[3.13,1.31,10]}
-wall front (3d Alt): ok +spawn{position:[3.13,1.31,10.05]}
-wall front (3d R): ok +spawn{position:[3.13,1.31,10],rotation:0.785}
-wall front (2d plain lines): ok +spawn{position:[3.13,0,10]}
-wall front (2d Alt): ok +spawn{position:[3.13,0,10.05]}
-wall front (2d R): ok +spawn{position:[3.13,0,10],rotation:0.785}
-wall back (3d plain lines): ok +spawn{position:[3.13,1.31,10]}
-wall back (3d Alt): ok +spawn{position:[3.13,1.31,9.95]}
-wall back (3d R): ok +spawn{position:[3.13,1.31,10],rotation:0.785}
-wall back (2d plain lines): ok +spawn{position:[3.13,0,10]}
-wall back (2d Alt): ok +spawn{position:[3.13,0,9.95]}
-wall back (2d R): ok +spawn{position:[3.13,0,10],rotation:0.785}
-wall end (3d plain lines): ok +spawn{position:[5.93,1.31,10]}
-wall end (3d Alt): ok +spawn{position:[5.93,1.31,10.05]}
-wall end (3d R): ok +spawn{position:[5.93,1.31,10],rotation:0.785}
-wall end (2d plain lines): ok +spawn{position:[5.93,0,10]}
-wall end (2d Alt): ok +spawn{position:[5.93,0,10.05]}
-wall end (2d R): ok +spawn{position:[5.93,0,10],rotation:0.785}
-wall top (3d plain Alt lines): ok +spawn{position:[3.13,2.7,10]}
-wall top (3d R): ok +spawn{position:[3.13,2.7,10],rotation:0.785}
-wall top (2d plain Alt lines): ok +spawn{position:[3.13,0,10]}
-wall top (2d R): ok +spawn{position:[3.13,0,10],rotation:0.785}
-curved wall (3d plain): ok +spawn{position:[3,1.31,19]}
-curved wall (3d Alt lines): ok +spawn{position:[3,1.31,19.05]}
-curved wall (3d R): ok +spawn{position:[3,1.31,19],rotation:0.785}
-curved wall (2d plain): ok +spawn{position:[3,0,19]}
-curved wall (2d Alt lines): ok +spawn{position:[3,0,19.05]}
-curved wall (2d R): ok +spawn{position:[3,0,19],rotation:0.785}
-ceiling (3d plain): ok +spawn{position:[42,2.49,2]}
-ceiling (3d Alt): ok +spawn{position:[42.13,2.49,2.21]}
-ceiling (3d lines): ok +spawn{position:[42.13,2.49,2.2]}
-ceiling (3d R): ok +spawn{position:[42,2.49,2],rotation:0.785}
-ceiling (2d plain): ok +spawn{position:[42,0,2]}
-ceiling (2d Alt): ok +spawn{position:[42.13,0,2.21]}
-ceiling (2d lines): ok +spawn{position:[42.13,0,2.2]}
-ceiling (2d R): ok +spawn{position:[42,0,2],rotation:0.785}
-roof slope (3d plain): ok +spawn{position:[65,4.033,5]}
-roof slope (3d Alt): ok +spawn{position:[65.13,4.033,5.21]}
-roof slope (3d lines): ok +spawn{position:[65.13,4.033,5.25]}
-roof slope (3d R): ok +spawn{position:[65,4.033,5],rotation:0.785}
-roof slope (2d plain): ok +spawn{position:[65,0,5]}
-roof slope (2d Alt): ok +spawn{position:[65.13,0,5.21]}
-roof slope (2d lines): ok +spawn{position:[65.13,0,5.25]}
-roof slope (2d R): ok +spawn{position:[65,0,5],rotation:0.785}
-roof eave (3d plain): ok +spawn{position:[65,3.058,7]}
-roof eave (3d Alt lines): ok +spawn{position:[65.13,3.058,6.9]}
-roof eave (3d R): ok +spawn{position:[65,3.058,7],rotation:0.785}
-roof eave (2d plain): ok +spawn{position:[65,0,7]}
-roof eave (2d Alt lines): ok +spawn{position:[65.13,0,6.9]}
-roof eave (2d R): ok +spawn{position:[65,0,7],rotation:0.785}
+wall front (3d plain lines, 2d plain lines): ok +spawn{position:[3.13,0,10]}
+wall front (3d Alt, 2d Alt): ok +spawn{position:[3.13,0,10.05]}
+wall front (3d R, 2d R): ok +spawn{position:[3.13,0,10],rotation:0.785}
+wall back (3d plain lines, 2d plain lines): ok +spawn{position:[3.13,0,10]}
+wall back (3d Alt, 2d Alt): ok +spawn{position:[3.13,0,9.95]}
+wall back (3d R, 2d R): ok +spawn{position:[3.13,0,10],rotation:0.785}
+wall end (3d plain lines, 2d plain lines): ok +spawn{position:[5.93,0,10]}
+wall end (3d Alt, 2d Alt): ok +spawn{position:[5.93,0,10.05]}
+wall end (3d R, 2d R): ok +spawn{position:[5.93,0,10],rotation:0.785}
+wall top (3d plain Alt lines, 2d plain Alt lines): ok +spawn{position:[3.13,0,10]}
+wall top (3d R, 2d R): ok +spawn{position:[3.13,0,10],rotation:0.785}
+curved wall (3d plain, 2d plain): ok +spawn{position:[3,0,19]}
+curved wall (3d Alt lines, 2d Alt lines): ok +spawn{position:[3,0,19.05]}
+curved wall (3d R, 2d R): ok +spawn{position:[3,0,19],rotation:0.785}
+ceiling (3d plain, 2d plain): ok +spawn{position:[42,0,2]}
+ceiling (3d Alt, 2d Alt): ok +spawn{position:[42.13,0,2.21]}
+ceiling (3d lines, 2d lines): ok +spawn{position:[42.13,0,2.2]}
+ceiling (3d R, 2d R): ok +spawn{position:[42,0,2],rotation:0.785}
+roof slope (3d plain, 2d plain): ok +spawn{position:[65,0,5]}
+roof slope (3d Alt, 2d Alt): ok +spawn{position:[65.13,0,5.21]}
+roof slope (3d lines, 2d lines): ok +spawn{position:[65.13,0,5.25]}
+roof slope (3d R, 2d R): ok +spawn{position:[65,0,5],rotation:0.785}
+roof eave (3d plain, 2d plain): ok +spawn{position:[65,0,7]}
+roof eave (3d Alt lines, 2d Alt lines): ok +spawn{position:[65.13,0,6.9]}
+roof eave (3d R, 2d R): ok +spawn{position:[65,0,7],rotation:0.785}
 gutter (3d plain, 2d plain): ok +spawn{position:[64.5,0,7.5]}
 gutter (3d Alt, 2d Alt): ok +spawn{position:[64.63,0,7.35]}
 gutter (3d lines, 2d lines): ok +spawn{position:[64.63,0,7.3]}
@@ -90,36 +65,24 @@ item side (3d plain, 2d plain): ok +spawn{position:[30,0,20.5]}
 item side (3d Alt, 2d Alt): ok +spawn{position:[30.13,0,20.4]}
 item side (3d lines, 2d lines): ok +spawn{position:[30.13,0,20.35]}
 item side (3d R, 2d R): ok +spawn{position:[30,0,20.5],rotation:0.785}
-curtain wall (3d plain lines): ok +spawn{position:[103.13,1.31,40]}
-curtain wall (3d Alt): ok +spawn{position:[103.13,1.31,40.05]}
-curtain wall (3d R): ok +spawn{position:[103.13,1.31,40],rotation:0.785}
-curtain wall (2d plain lines): ok +spawn{position:[103.13,0,40]}
-curtain wall (2d Alt): ok +spawn{position:[103.13,0,40.05]}
-curtain wall (2d R): ok +spawn{position:[103.13,0,40],rotation:0.785}
-railing (3d plain lines): ok +spawn{position:[103.13,0.61,44]}
-railing (3d Alt): ok +spawn{position:[103.13,0.61,44.05]}
-railing (3d R): ok +spawn{position:[103.13,0.61,44],rotation:0.785}
-railing (2d plain lines): ok +spawn{position:[103.13,0,44]}
-railing (2d Alt): ok +spawn{position:[103.13,0,44.05]}
-railing (2d R): ok +spawn{position:[103.13,0,44],rotation:0.785}
-under a sloped wall top (3d plain lines): ok +spawn{position:[105.13,3.31,48]}
-under a sloped wall top (3d Alt): ok +spawn{position:[105.13,3.31,48.05]}
-under a sloped wall top (3d R): ok +spawn{position:[105.13,3.31,48],rotation:0.785}
-under a sloped wall top (2d plain lines): ok +spawn{position:[105.13,0,48]}
-under a sloped wall top (2d Alt): ok +spawn{position:[105.13,0,48.05]}
-under a sloped wall top (2d R): ok +spawn{position:[105.13,0,48],rotation:0.785}
+curtain wall (3d plain lines, 2d plain lines): ok +spawn{position:[103.13,0,40]}
+curtain wall (3d Alt, 2d Alt): ok +spawn{position:[103.13,0,40.05]}
+curtain wall (3d R, 2d R): ok +spawn{position:[103.13,0,40],rotation:0.785}
+railing (3d plain lines, 2d plain lines): ok +spawn{position:[103.13,0,44]}
+railing (3d Alt, 2d Alt): ok +spawn{position:[103.13,0,44.05]}
+railing (3d R, 2d R): ok +spawn{position:[103.13,0,44],rotation:0.785}
+under a sloped wall top (3d plain lines, 2d plain lines): ok +spawn{position:[105.13,0,48]}
+under a sloped wall top (3d Alt, 2d Alt): ok +spawn{position:[105.13,0,48.05]}
+under a sloped wall top (3d R, 2d R): ok +spawn{position:[105.13,0,48],rotation:0.785}
 curved fence outside (3d plain, 2d plain): ok +spawn{position:[104,0,51]}
 curved fence outside (3d Alt lines, 2d Alt lines): ok +spawn{position:[104.13,0,50.96]}
 curved fence outside (3d R, 2d R): ok +spawn{position:[104,0,51],rotation:0.785}
 curved fence inside (3d plain, 2d plain): ok +spawn{position:[104,0,51]}
 curved fence inside (3d Alt lines, 2d Alt lines): ok +spawn{position:[104.13,0,51.04]}
 curved fence inside (3d R, 2d R): ok +spawn{position:[104,0,51],rotation:0.785}
-beside a window (3d plain lines): ok +spawn{position:[103.03,1.31,56]}
-beside a window (3d Alt): ok +spawn{position:[103.03,1.31,56.05]}
-beside a window (3d R): ok +spawn{position:[103.03,1.31,56],rotation:0.785}
-beside a window (2d plain lines): ok +spawn{position:[103.03,0,56]}
-beside a window (2d Alt): ok +spawn{position:[103.03,0,56.05]}
-beside a window (2d R): ok +spawn{position:[103.03,0,56],rotation:0.785}
+beside a window (3d plain lines, 2d plain lines): ok +spawn{position:[103.03,0,56]}
+beside a window (3d Alt, 2d Alt): ok +spawn{position:[103.03,0,56.05]}
+beside a window (3d R, 2d R): ok +spawn{position:[103.03,0,56],rotation:0.785}
 beside a gate (3d plain, 2d plain): ok +spawn{position:[105,0,60]}
 beside a gate (3d Alt lines, 2d Alt lines): ok +spawn{position:[104.93,0,60.05]}
 beside a gate (3d R, 2d R): ok +spawn{position:[105,0,60],rotation:0.785}
@@ -133,12 +96,9 @@ countertop (3d plain, 2d plain): ok +spawn{position:[136,0,20]}
 countertop (3d Alt, 2d Alt): ok +spawn{position:[136.13,0,20.11]}
 countertop (3d lines, 2d lines): ok +spawn{position:[136.05,0,20.1]}
 countertop (3d R, 2d R): ok +spawn{position:[136,0,20],rotation:0.785}
-gable (3d plain): ok +spawn{position:[68,3.61,4]}
-gable (3d Alt lines): ok +spawn{position:[68,3.61,4.13]}
-gable (3d R): ok +spawn{position:[68,3.61,4],rotation:0.785}
-gable (2d plain): ok +spawn{position:[68,0,4]}
-gable (2d Alt lines): ok +spawn{position:[68,0,4.13]}
-gable (2d R): ok +spawn{position:[68,0,4],rotation:0.785}
+gable (3d plain, 2d plain): ok +spawn{position:[68,0,4]}
+gable (3d Alt lines, 2d Alt lines): ok +spawn{position:[68,0,4.13]}
+gable (3d R, 2d R): ok +spawn{position:[68,0,4],rotation:0.785}
 dormer front (3d plain, 2d plain): ok +spawn{position:[61.5,0,6.5]}
 dormer front (3d Alt, 2d Alt): ok +spawn{position:[61.63,0,6.275]}
 dormer front (3d lines, 2d lines): ok +spawn{position:[61.63,0,6.3]}
@@ -151,36 +111,21 @@ moved to slab edge (3d plain, 2d plain): ok placed{position:[26,0.4,2],surfaceBi
 moved to slab edge (3d Alt, 2d Alt): ok placed{position:[25.95,0.4,2.21],surfaceBinding:{target:slab,feature:top,u:25.95,v:2.21,offset:0,pose:vertical},surfaceRotation:0}
 moved to by the wall (3d plain, 2d plain): ok placed{position:[3,0,10]}
 moved to by the wall (3d Alt, 2d Alt): ok placed{position:[3.13,0,10.24]}
-moved to wall front (3d plain): ok placed{position:[3.13,1.31,10]}
-moved to wall front (3d Alt): ok placed{position:[3.13,1.31,10.05]}
-moved to wall front (2d plain): ok placed{position:[3.13,0,10]}
-moved to wall front (2d Alt): ok placed{position:[3.13,0,10.05]}
-moved to wall back (3d plain): ok placed{position:[3.13,1.31,10]}
-moved to wall back (3d Alt): ok placed{position:[3.13,1.31,9.95]}
-moved to wall back (2d plain): ok placed{position:[3.13,0,10]}
-moved to wall back (2d Alt): ok placed{position:[3.13,0,9.95]}
-moved to wall end (3d plain): ok placed{position:[5.93,1.31,10]}
-moved to wall end (3d Alt): ok placed{position:[5.93,1.31,10.05]}
-moved to wall end (2d plain): ok placed{position:[5.93,0,10]}
-moved to wall end (2d Alt): ok placed{position:[5.93,0,10.05]}
-moved to wall top (3d plain Alt): ok placed{position:[3.13,2.7,10]}
-moved to wall top (2d plain Alt): ok placed{position:[3.13,0,10]}
-moved to curved wall (3d plain): ok placed{position:[3,1.31,19]}
-moved to curved wall (3d Alt): ok placed{position:[3,1.31,19.05]}
-moved to curved wall (2d plain): ok placed{position:[3,0,19]}
-moved to curved wall (2d Alt): ok placed{position:[3,0,19.05]}
-moved to ceiling (3d plain): ok placed{position:[42,2.49,2]}
-moved to ceiling (3d Alt): ok placed{position:[42.13,2.49,2.21]}
-moved to ceiling (2d plain): ok placed{position:[42,0,2]}
-moved to ceiling (2d Alt): ok placed{position:[42.13,0,2.21]}
-moved to roof slope (3d plain): ok placed{position:[65,4.033,5]}
-moved to roof slope (3d Alt): ok placed{position:[65.13,4.033,5.21]}
-moved to roof slope (2d plain): ok placed{position:[65,0,5]}
-moved to roof slope (2d Alt): ok placed{position:[65.13,0,5.21]}
-moved to roof eave (3d plain): ok placed{position:[65,3.058,7]}
-moved to roof eave (3d Alt): ok placed{position:[65.13,3.058,6.9]}
-moved to roof eave (2d plain): ok placed{position:[65,0,7]}
-moved to roof eave (2d Alt): ok placed{position:[65.13,0,6.9]}
+moved to wall front (3d plain, 2d plain): ok placed{position:[3.13,0,10]}
+moved to wall front (3d Alt, 2d Alt): ok placed{position:[3.13,0,10.05]}
+moved to wall back (3d plain, 2d plain): ok placed{position:[3.13,0,10]}
+moved to wall back (3d Alt, 2d Alt): ok placed{position:[3.13,0,9.95]}
+moved to wall end (3d plain, 2d plain): ok placed{position:[5.93,0,10]}
+moved to wall end (3d Alt, 2d Alt): ok placed{position:[5.93,0,10.05]}
+moved to wall top (3d plain Alt, 2d plain Alt): ok placed{position:[3.13,0,10]}
+moved to curved wall (3d plain, 2d plain): ok placed{position:[3,0,19]}
+moved to curved wall (3d Alt, 2d Alt): ok placed{position:[3,0,19.05]}
+moved to ceiling (3d plain, 2d plain): ok placed{position:[42,0,2]}
+moved to ceiling (3d Alt, 2d Alt): ok placed{position:[42.13,0,2.21]}
+moved to roof slope (3d plain, 2d plain): ok placed{position:[65,0,5]}
+moved to roof slope (3d Alt, 2d Alt): ok placed{position:[65.13,0,5.21]}
+moved to roof eave (3d plain, 2d plain): ok placed{position:[65,0,7]}
+moved to roof eave (3d Alt, 2d Alt): ok placed{position:[65.13,0,6.9]}
 moved to gutter (3d plain, 2d plain): ok placed{position:[64.5,0,7.5]}
 moved to gutter (3d Alt, 2d Alt): ok placed{position:[64.63,0,7.35]}
 moved to fence (3d plain, 2d plain): ok placed{position:[3,0,30]}
@@ -193,26 +138,18 @@ moved to item top (3d plain, 2d plain): ok placed{position:[30,0,20]}
 moved to item top (3d Alt, 2d Alt): ok placed{position:[30.13,0,20.11]}
 moved to item side (3d plain, 2d plain): ok placed{position:[30,0,20.5]}
 moved to item side (3d Alt, 2d Alt): ok placed{position:[30.13,0,20.4]}
-moved to curtain wall (3d plain): ok placed{position:[103.13,1.31,40]}
-moved to curtain wall (3d Alt): ok placed{position:[103.13,1.31,40.05]}
-moved to curtain wall (2d plain): ok placed{position:[103.13,0,40]}
-moved to curtain wall (2d Alt): ok placed{position:[103.13,0,40.05]}
-moved to railing (3d plain): ok placed{position:[103.13,0.61,44]}
-moved to railing (3d Alt): ok placed{position:[103.13,0.61,44.05]}
-moved to railing (2d plain): ok placed{position:[103.13,0,44]}
-moved to railing (2d Alt): ok placed{position:[103.13,0,44.05]}
-moved to under a sloped wall top (3d plain): ok placed{position:[105.13,3.31,48]}
-moved to under a sloped wall top (3d Alt): ok placed{position:[105.13,3.31,48.05]}
-moved to under a sloped wall top (2d plain): ok placed{position:[105.13,0,48]}
-moved to under a sloped wall top (2d Alt): ok placed{position:[105.13,0,48.05]}
+moved to curtain wall (3d plain, 2d plain): ok placed{position:[103.13,0,40]}
+moved to curtain wall (3d Alt, 2d Alt): ok placed{position:[103.13,0,40.05]}
+moved to railing (3d plain, 2d plain): ok placed{position:[103.13,0,44]}
+moved to railing (3d Alt, 2d Alt): ok placed{position:[103.13,0,44.05]}
+moved to under a sloped wall top (3d plain, 2d plain): ok placed{position:[105.13,0,48]}
+moved to under a sloped wall top (3d Alt, 2d Alt): ok placed{position:[105.13,0,48.05]}
 moved to curved fence outside (3d plain, 2d plain): ok placed{position:[104,0,51]}
 moved to curved fence outside (3d Alt, 2d Alt): ok placed{position:[104.13,0,50.96]}
 moved to curved fence inside (3d plain, 2d plain): ok placed{position:[104,0,51]}
 moved to curved fence inside (3d Alt, 2d Alt): ok placed{position:[104.13,0,51.04]}
-moved to beside a window (3d plain): ok placed{position:[103.03,1.31,56]}
-moved to beside a window (3d Alt): ok placed{position:[103.03,1.31,56.05]}
-moved to beside a window (2d plain): ok placed{position:[103.03,0,56]}
-moved to beside a window (2d Alt): ok placed{position:[103.03,0,56.05]}
+moved to beside a window (3d plain, 2d plain): ok placed{position:[103.03,0,56]}
+moved to beside a window (3d Alt, 2d Alt): ok placed{position:[103.03,0,56.05]}
 moved to beside a gate (3d plain, 2d plain): ok placed{position:[105,0,60]}
 moved to beside a gate (3d Alt, 2d Alt): ok placed{position:[104.93,0,60.05]}
 moved to shelf board (3d plain, 2d plain): ok placed{position:[130,0,26]}
@@ -221,10 +158,8 @@ moved to shelf front (3d plain, 2d plain): ok placed{position:[130,0,26]}
 moved to shelf front (3d Alt, 2d Alt): ok placed{position:[130.13,0,26.15]}
 moved to countertop (3d plain, 2d plain): ok placed{position:[136,0,20]}
 moved to countertop (3d Alt, 2d Alt): ok placed{position:[136.13,0,20.11]}
-moved to gable (3d plain): ok placed{position:[68,3.61,4]}
-moved to gable (3d Alt): ok placed{position:[68,3.61,4.13]}
-moved to gable (2d plain): ok placed{position:[68,0,4]}
-moved to gable (2d Alt): ok placed{position:[68,0,4.13]}
+moved to gable (3d plain, 2d plain): ok placed{position:[68,0,4]}
+moved to gable (3d Alt, 2d Alt): ok placed{position:[68,0,4.13]}
 moved to dormer front (3d plain, 2d plain): ok placed{position:[61.5,0,6.5]}
 moved to dormer front (3d Alt, 2d Alt): ok placed{position:[61.63,0,6.275]}
 "

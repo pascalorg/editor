@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import {
   type AnyNode,
@@ -90,7 +90,15 @@ function fixture(
   return { nodes, index, shared: walls[4]!, south: walls[0]! }
 }
 
+// The harness registers the built-in kinds; one another file left behind must not stand in.
+let restoreRegistry = () => {}
+beforeEach(() => {
+  restoreRegistry = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+})
+
 afterEach(() => {
+  restoreRegistry()
   jest.useRealTimers()
   useEditor.getState().clearRoom()
   useInteractionScope.getState().end()
@@ -364,7 +372,6 @@ async function withRooms(
       point: [number, number],
       modifiers?: Partial<typeof plain>,
       options?: {
-        grid?: boolean
         handle?: boolean
         handleBehind?: boolean
         event?: 'click' | 'enter' | 'move' | 'pointerdown'
@@ -420,7 +427,6 @@ async function withRooms(
         point: [number, number],
         modifiers: Partial<typeof plain> = {},
         options: {
-          grid?: boolean
           handle?: boolean
           /** An editor handle's hit area lies further along the same ray. */
           handleBehind?: boolean
@@ -430,7 +436,6 @@ async function withRooms(
         const node = useScene.getState().nodes[id as AnyNode['id']]!
         let stopped = false
         const object = new Group()
-        object.name = options.grid ? 'ceiling-grid' : 'surface'
         const event = {
           node,
           object,
@@ -995,18 +1000,12 @@ describe('room drill-down state through the mounted selection manager', () => {
       expect(shouldInterceptRoom(left, plain, 'wall_south')).toBe(true)
     })
   })
-  test('ceiling grids pass through without propagation stops; real surfaces and handles select', async () => {
+  test('a ceiling selects its room, and its handle the ceiling itself', async () => {
     await withRooms(async ({ click, left }) => {
-      for (const event of ['click', 'enter', 'pointerdown'] as const) {
-        expect(await click('ceiling_test', [2, 2], {}, { grid: true, event })).toBe(false)
-        expect(useEditor.getState().room).toBeNull()
-        expect(useViewer.getState().selection.selectedIds).toEqual([])
-      }
       expect(await click('ceiling_test', [2, 2])).toBe(true)
       expect(useEditor.getState().room).toEqual(left)
       expect(await click('ceiling_test', [2, 2], {}, { handle: true })).toBe(true)
       expect(useViewer.getState().selection.selectedIds).toEqual(['ceiling_test'])
-      expect(await click('ceiling_test', [2, 2], {}, { grid: true })).toBe(false)
       expect(await click('wall_south', [2, 0.1])).toBe(true)
       expect(useViewer.getState().selection.selectedIds).toEqual(['wall_south'])
     })

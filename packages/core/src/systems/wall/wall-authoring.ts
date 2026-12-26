@@ -32,6 +32,8 @@ export function planDrawnJoins(
   splits: readonly (readonly [string, { create: WallNode[] }])[],
   drawn: WallNode[],
   rejoin?: { wall: WallNode; end: 'start' | 'end' },
+  /** What a new end is not joined to. */
+  apart?: ReadonlySet<string>,
 ): WallTopologyChanges['update'] {
   const incoming = [...splits.flatMap(([, split]) => split.create), ...drawn]
   // Scratch operations may temporarily exclude the dragged wall or a removed boundary.
@@ -70,12 +72,14 @@ export function planDrawnJoins(
       if (a) join.push([a.id, 'end'])
       if (b) join.push([b.id, 'start'])
       const choices = new Map<object, [string, 'start' | 'end']>()
-      for (const wall of targets)
+      for (const wall of targets) {
+        if (apart?.has(wall.id)) continue
         for (const end of ['start', 'end'] as const) {
           if (Math.hypot(wall[end][0] - point[0], wall[end][1] - point[1]) > 1e-9) continue
           const group = index.atEnd(wall.id, end)
           choices.set(group ?? wall[end], [wall.id, end])
         }
+      }
       if (choices.size === 1) {
         const hit = choices.values().next().value!
         const target = targets.find((w) => w.id === hit[0])![hit[1]]

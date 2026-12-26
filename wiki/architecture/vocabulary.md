@@ -5,7 +5,7 @@
 Canonical field names and their meanings. Status describes the current schema: adopted,
 kept with a reason, to-fix with a reason, or to-add when the proposed field does not exist yet.
 
-Rows: 159 (136 adopted, 18 kept, 5 to-fix, 0 to-add).
+Rows: 165 (142 adopted, 18 kept, 5 to-fix, 0 to-add).
 
 The gate covers every direct field of BaseNode, ElementBaseShape, ElementTypeNode, SiteNode,
 BuildingNode, LevelNode, StructuralGridNode, ZoneNode and UnitNode. Inherited BaseNode fields
@@ -89,6 +89,9 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Opening host and surface | element.hostedBy | element-base |  |  |  | adopted |  |
 | Support surface relation | element.supportedBy | element-base |  |  |  | adopted |  |
 | Instance type reference | element.typeId | element-base | IfcRelDefinesByType | Type |  | adopted |  |
+| Instance material layer set override | element.layerSet | element-base | IfcMaterialLayerSet |  |  | adopted |  |
+| Instance material profile set override | element.profileSet | element-base | IfcMaterialProfileSet |  |  | adopted |  |
+| Native body before the first type construction | element.untypedBody | element-base |  |  |  | adopted |  |
 | Instance geometry source | element.shapeSource | element-base |  |  |  | adopted |  |
 | Instance local position | element.position | element-base |  |  |  | adopted |  |
 | Instance local rotation | element.rotation | element-base |  |  |  | adopted |  |
@@ -103,6 +106,8 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Type IFC subtype | element-type.predefinedType | element-base |  |  |  | adopted |  |
 | Type geometry source | element-type.shapeSource | element-base |  |  |  | adopted |  |
 | Type parameter declarations | element-type.paramSchema | element-base |  |  |  | adopted |  |
+| Type material layer set | element-type.layerSet | element-base | IfcMaterialLayerSet |  |  | adopted |  |
+| Type material profile set | element-type.profileSet | element-base | IfcMaterialProfileSet |  |  | adopted |  |
 | Type default parameter values | element-type.params | element-base |  |  |  | adopted |  |
 | Type default material slot assignments | element-type.slots | element-base |  |  |  | adopted |  |
 | Type geometry contracts | element-type.contracts | element-base |  |  |  | adopted |  |
@@ -177,7 +182,8 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Room floor finish schedule label | zone.floorFinish | spatial |  |  |  | adopted |  |
 | Room wall finish schedule label | zone.wallFinish | spatial |  |  |  | adopted |  |
 | Room ceiling finish schedule label | zone.ceilingFinish | spatial |  |  |  | adopted |  |
-| Room scheduled ceiling height | zone.ceilingHeight | spatial |  |  |  | adopted |  |
+| Room ceiling height fallback | zone.ceilingHeight | spatial |  |  |  | adopted |  |
+| Room top binding or free elevation | zone.top | intent |  | Upper limit and offset |  | adopted |  |
 | Room occupancy label | zone.occupancy | spatial |  |  |  | adopted |  |
 | Room clear-dimension datum | zone.clearDimensionPolicy | spatial |  |  |  | adopted |  |
 | Space display color | zone.color | spatial |  |  |  | adopted |  |

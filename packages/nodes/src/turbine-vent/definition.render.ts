@@ -1,4 +1,4 @@
-import { TurbineVentNode as TurbineVentNodeSchema, turbineVentSlots } from '@pascal-app/core'
+import { coreDefinitions, TurbineVentNode as TurbineVentNodeSchema } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { turbineVentBatchable } from '../shared/node-batch/batchable'
@@ -23,6 +23,7 @@ export const turbineVentRenderDefinition: NodeRenderDefinition<typeof TurbineVen
     return rest
   },
   capabilities: {
+    ...coreDefinitions['roof-vent'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     alignmentFootprint: (node) => {
       const n = node as TurbineVentNode
@@ -33,7 +34,6 @@ export const turbineVentRenderDefinition: NodeRenderDefinition<typeof TurbineVen
       }
     },
     exterior: true,
-    slots: turbineVentSlots,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
@@ -50,7 +50,7 @@ export const turbineVentRenderDefinition: NodeRenderDefinition<typeof TurbineVen
   },
   floorplan: buildTurbineVentFloorplan,
   presentation: {
-    label: 'Turbine Vent',
+    label: 'Turbine vent',
     description: 'Wind-driven spinning whirlybird exhaust vent for a roof slope.',
     icon: { kind: 'url', src: '/icons/turbine-vent.webp' },
     paletteSection: 'structure',

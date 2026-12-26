@@ -1,4 +1,4 @@
-import { shelfSlots } from '@pascal-app/core'
+import { coreDefinitions } from '@pascal-app/core'
 import { itemFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -40,6 +40,7 @@ export const shelfRenderDefinition: NodeRenderDefinition<typeof ShelfNode> & { k
     // catalog materials into `slots`.
   }),
   capabilities: {
+    ...coreDefinitions['shelf'],
     batchable: staticBatchable,
     reveal: { phase: 'furnishing', style: 'drop', height: 0.3 },
     revealOnEdit: ['width', 'depth', 'height', 'thickness', 'rows', 'columns', 'style'],
@@ -64,21 +65,7 @@ export const shelfRenderDefinition: NodeRenderDefinition<typeof ShelfNode> & { k
         })),
     },
     selectable: { hitVolume: 'bbox' },
-    duplicable: { subtree: 'with-children' },
     deletable: true,
-    slots: (n) => shelfSlots(n as ShelfNode),
-    // Slab elevation lift via the generic `<FloorElevationSystem>` — a
-    // shelf sitting over a raised slab visually rests on top of it.
-    floorPlaced: {
-      footprint: (node) => {
-        const shelf = sanitizeShelfDimensions(node as ShelfNode)
-        return {
-          dimensions: [shelf.width, shelf.height, shelf.depth] as [number, number, number],
-          rotation: shelf.rotation,
-        }
-      },
-      collides: true,
-    },
   },
   // Items host on shelves the same way they host on slabs / other items —
   // declared here so the placement coordinator's shelf strategy can

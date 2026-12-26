@@ -1,4 +1,4 @@
-import { RockNode, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, RockNode, rockCuts, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRockFloorplan } from './floorplan'
@@ -29,13 +29,15 @@ export const rockRenderDefinition: NodeRenderDefinition<typeof RockNode> & { kin
     return defaults
   },
   capabilities: {
+    ...coreDefinitions['rock'],
+    cuts: rockCuts,
     exterior: true,
     revealOnEdit: ['polygon', 'height', 'seed', 'rockType', 'weathering', 'form'],
     drawTool: true,
     movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'mesh' },
     deletable: true,
-    duplicable: false,
+
     presettable: false,
     hostable: { parents: ['site'] },
     surfaces: { hosting: false },

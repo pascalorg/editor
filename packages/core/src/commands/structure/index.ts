@@ -29,6 +29,7 @@ export {
 } from './floor-opening'
 export { type LockOutsideFacesInput, lockOutsideFaces } from './lock-outside-faces'
 export { mergeZones } from './merge-zones'
+export { mezzanineMaxElevation } from './mezzanine-content'
 export {
   joinedSeparatorIds,
   planAttachedSeparatorUpdates,

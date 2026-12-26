@@ -764,7 +764,12 @@ function doorPatch(
       const height = Number(value)
       return {
         height,
-        position: [node.position[0], height / 2, node.position[2]],
+        // Its foot stays where it is: on its floor, whichever storey that is of.
+        position: [
+          node.position[0],
+          node.position[1] + (height - node.height) / 2,
+          node.position[2],
+        ],
         handleHeight: scaleHandleHeight(node.handleHeight, node.height, height),
       }
     }

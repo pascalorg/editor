@@ -1,6 +1,5 @@
 import type { AnyNode } from '@pascal-app/core'
 import {
-  clampWallEndHeightOffset,
   type DoorNode,
   getWallCurveFrameAt,
   getWallLocalFaceZ,
@@ -8,13 +7,16 @@ import {
   getWallTrimFaces,
   getWallTrimSlotId,
   isCurvedWall,
+  lowestWallTop,
   openingCasingBoards,
   resolveOpeningCasingHost,
+  resolveWallTopLine,
   WALL_CHAIR_RAIL_DEFAULT,
   WALL_CROWN_DEFAULT,
   WALL_SKIRTING_DEFAULT,
   type WallFace,
   type WallNode,
+  type WallTopLine,
   type WallTrimConfig,
   type WallTrimKind,
   type WallTrimProfile,
@@ -532,12 +534,11 @@ export function buildTrimGeometry(
   childrenNodes: OpeningLike[],
   levelData: WallTreatmentLevelData,
   nodes: Readonly<Record<string, AnyNode>> = { [node.id]: node },
-  wallHeight = node.height ?? 2.5,
+  top: WallTopLine = resolveWallTopLine(node, node.height ?? 2.5, 0),
   band?: readonly [number, number],
 ) {
   const height = trim.height
-  const endHeightOffset = clampWallEndHeightOffset(node.endHeightOffset, wallHeight)
-  const minWallHeight = Math.min(wallHeight, wallHeight + endHeightOffset)
+  const minWallHeight = lowestWallTop(top)
 
   const chairRailOffsetY = trim.offsetY ?? WALL_CHAIR_RAIL_DEFAULT.offsetY ?? 0.9
   const requiredWallHeight = kind === 'chairRail' ? chairRailOffsetY + height : height
@@ -546,11 +547,7 @@ export function buildTrimGeometry(
   }
 
   const yBottom =
-    kind === 'crown'
-      ? wallHeight - height
-      : kind === 'chairRail'
-        ? Math.max(0, Math.min(minWallHeight - height, chairRailOffsetY))
-        : 0
+    kind === 'chairRail' ? Math.max(0, Math.min(minWallHeight - height, chairRailOffsetY)) : 0
 
   const faceOffset =
     getWallLocalFaceZ(node, resolveTreatmentSideSign(node, side) > 0 ? 'a' : 'b') *
@@ -560,7 +557,6 @@ export function buildTrimGeometry(
 
   const wallLength = Math.hypot(node.end[0] - node.start[0], node.end[1] - node.start[1])
   if (wallLength < EPS) return null
-  const crownSlope = kind === 'crown' ? endHeightOffset / wallLength : 0
   const support = kind === 'skirting' ? levelData.supports?.get(node.id) : undefined
   const bases = support?.faceDatum[resolveTreatmentSideSign(node, side) > 0 ? 'a' : 'b'] ?? [
     { start: 0, end: 1, elevation: yBottom },
@@ -572,11 +568,38 @@ export function buildTrimGeometry(
   }
   const face = resolveTreatmentSideSign(node, side) > 0 ? 'a' : 'b'
   const faceScript = kind === 'skirting' ? node.finishScripts?.[face] : undefined
-  const floorGaps = kind === 'skirting' ? skirtingFloorOpeningRanges(node, face, nodes) : []
-  const runs = bases.flatMap((base) => {
-    const bottom = support ? base.elevation - support.elevation : yBottom
+  const floorGaps =
+    kind === 'skirting' ? skirtingFloorOpeningRanges(node, face, levelData.voids) : []
+  // Where the trim runs: along each floor under the wall, or under each piece of the wall's top.
+  const stretches: { from: number; to: number; bottom: number; slope: number }[] =
+    kind === 'crown'
+      ? top.slice(1).map((end, i) => {
+          const start = top[i]!
+          const [from, to] = [start.t * wallLength, end.t * wallLength]
+          return {
+            from,
+            to,
+            bottom: start.height - height,
+            slope: (end.height - start.height) / (to - from),
+          }
+        })
+      : bases.map((base) => {
+          const [from, to] = [stationX(base.start), stationX(base.end)]
+          return {
+            from,
+            to,
+            bottom: support ? base.elevation - support.elevation : yBottom,
+            slope:
+              base.endElevation === undefined
+                ? 0
+                : (base.endElevation - base.elevation) / (to - from),
+          }
+        })
+  const runs = stretches.flatMap(({ from, to, bottom, slope }) => {
     const openingRanges = [
-      ...trimOpeningRanges(node, face, childrenNodes, bottom, height, crownSlope, nodes),
+      ...(kind === 'crown'
+        ? trimOpeningRanges(node, face, childrenNodes, bottom - slope * from, height, slope, nodes)
+        : trimOpeningRanges(node, face, childrenNodes, bottom, height, 0, nodes)),
       ...floorGaps,
     ]
     if (support)
@@ -592,20 +615,13 @@ export function buildTrimGeometry(
         )
       : null
     if (scripted) openingRanges.push(scripted)
-    return subtractOpeningRanges([[stationX(base.start), stationX(base.end)]], openingRanges).map(
-      ([start, end]) => ({
-        start,
-        end,
-        bottom,
-        slopeStart: kind === 'crown' ? 0 : stationX(base.start),
-        slope:
-          kind === 'crown'
-            ? crownSlope
-            : base.endElevation === undefined
-              ? 0
-              : (base.endElevation - base.elevation) / (stationX(base.end) - stationX(base.start)),
-      }),
-    )
+    return subtractOpeningRanges([[from, to]], openingRanges).map(([start, end]) => ({
+      start,
+      end,
+      bottom,
+      slopeStart: from,
+      slope,
+    }))
   })
   if (runs.length === 0) return null
 
@@ -655,7 +671,7 @@ export function* trimSolids(
   children: AnyNode[],
   data: WallTreatmentLevelData,
   nodes: Readonly<Record<string, AnyNode>>,
-  height: number,
+  top?: WallTopLine,
   band?: readonly [number, number],
 ) {
   for (const kind of ['skirting', 'crown', 'chairRail'] as const) {
@@ -670,7 +686,7 @@ export function* trimSolids(
         children as OpeningLike[],
         data,
         nodes,
-        height,
+        top,
         band,
       )
       if (geometry) yield { slotId: getWallTrimSlotId(side, kind), geometry }

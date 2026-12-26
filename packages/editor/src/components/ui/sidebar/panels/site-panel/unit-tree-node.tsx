@@ -1,12 +1,4 @@
-import {
-  type AnyNodeId,
-  type LevelNode,
-  type UnitNode,
-  unitWarnings,
-  useScene, useSceneNodeSelector,
-  type ZoneNode, usePascalI18n,
-  useLocale,
-} from '@pascal-app/core'
+import { type AnyNodeId, type LevelNode, type UnitNode, unitWarnings, useScene, useSceneNodeSelector, type ZoneNode, usePascalI18n, useLocale, nodeAt } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { AlertTriangle, Trash2, X } from 'lucide-react'
 import { memo, useCallback, useState } from 'react'
@@ -136,8 +128,8 @@ export const UnitTreeNode = memo(function UnitTreeNode({
   )
   const warningCodes = useSceneNodeSelector(
     useShallow((nodes) => {
-      const unit = nodes[nodeId]
-      return unit?.type === 'unit' ? unitWarnings(unit, nodes).map((w) => w.code) : []
+      const unit = nodeAt(nodes, nodeId, 'unit')
+      return unit ? unitWarnings(unit, nodes).map((w) => w.code) : []
     }),
   )
   const isSelected = useViewer((s) => s.selection.selectedIds.includes(nodeId))

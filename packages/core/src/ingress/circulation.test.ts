@@ -9,6 +9,7 @@ import {
   type AnyNode,
   BuildingNode,
   type ElevatorNode,
+  ItemNode,
   LevelNode,
   SlabNode,
   type StairNode,
@@ -135,6 +136,28 @@ test('a preview that leaves a stair and a lift at their height does not report t
   expect(doc.previewIntentOverrides({ slab_deck: { polygon: wider } })).toEqual({})
   const raised = doc.previewIntentOverrides({ slab_deck: { polygon: wider, elevation: 5.8 } })
   expect(raised.stair_home?.top).toMatchObject({ value: 5.8 })
+})
+
+test('a stair follows its storey and its floor, not what is moved on it', () => {
+  const { doc } = fixture(true)
+  const chair = ItemNode.parse({
+    ...{ id: 'item_chair', parentId: 'level_a', position: [6, 0, 1] },
+    asset: { id: 'chair', category: 'furniture', name: 'Chair', thumbnail: '', src: '/chair.glb' },
+  })
+  doc.transact(local, (tx) => tx.createNode(chair, chair.parentId!))
+  const followersOf = (id: string, patch: object) =>
+    [...doc.previewIntentFollowers([id], new Map([[id, { ...patch }]])).followers].sort()
+  expect(followersOf(chair.id, { position: [5, 0, 1] })).toEqual([])
+  expect(followersOf('level_a', { height: 4 })).toContain('stair_home')
+  expect(followersOf('slab_deck', { elevation: 5 })).toContain('stair_home')
+  // What cuts or widens a floor, or draws the ground anew, leaves it at its height.
+  const { polygon, elevation } = doc.get('slab_deck') as SlabNode
+  const wider = polygon.map(([x, z]) => [x * 2, z * 2])
+  expect(followersOf('slab_deck', { holes: [polygon], holeMetadata: [] })).toEqual([])
+  expect(followersOf('slab_deck', { polygon: wider, elevation })).toEqual([])
+  expect(followersOf('building_home', { position: [4, 0, 0] })).toEqual([])
+  expect(followersOf('level_c', { name: 'Attic' })).toEqual([])
+  expect(followersOf('level_b', { baseElevation: 1 })).toEqual(['elevator_home', 'stair_home'])
 })
 
 test('a peer deletes the upper stop, undo preserves frozen limits, repaired access and the peer edit', () => {

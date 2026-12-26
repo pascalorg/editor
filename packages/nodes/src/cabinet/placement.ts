@@ -13,7 +13,7 @@ import {
   isNativeWall,
   movingAlignmentAnchors,
   nodeRegistry,
-  type PlacementDefinition,
+  type PlacedDefinition,
   type PlacementEditPlan,
   queryNodes,
   resolveAlignment,
@@ -42,7 +42,6 @@ import {
   planToRunLocal,
   runLocalToPlan,
   runWallConstraints,
-  sortRunModules,
 } from './run-layout'
 import {
   cabinetModulesForRun,
@@ -62,7 +61,7 @@ const PARALLEL = 0.08
 
 type Nodes = Record<AnyNodeId, AnyNode>
 type Vec3 = [number, number, number]
-type Refusal = 'corner' | 'floor' | 'opening'
+type Obstruction = 'corner' | 'floor' | 'opening'
 const i18n = defaultI18n
 
 /** What is in hand: the picked item and its size, as a cabinet or an island. */
@@ -99,7 +98,7 @@ export type CabinetLanding = {
   join?: CabinetJoin
   /** The run has no room for it. */
   full?: { runId: AnyNodeId }
-  refusal?: Refusal
+  refusal?: Obstruction
   guides?: AlignmentGuide[]
 }
 
@@ -238,7 +237,7 @@ function gapJoin(
   let best: { distance: number; run: CabinetNode; localX: number } | null = null
   for (const run of queryNodes<CabinetNode>(nodes, { type: 'cabinet', parentId: levelId })) {
     if (Math.abs(angleDelta(run.rotation ?? 0, pose.yaw)) > PARALLEL) continue
-    const sorted = sortRunModules(cabinetModulesForRun(run, nodes))
+    const sorted = cabinetModulesForRun(run, nodes)
     if (sorted.length < 2) continue
     const [x, , z] = planToRunLocal(run, pose.position[0], 0, pose.position[2])
     const index = sorted.findIndex((entry) => moduleMaxX(entry) > x + 1e-4)
@@ -268,7 +267,7 @@ function pointedJoint(
   const hit = new Vector3()
   for (const run of queryNodes<CabinetNode>(nodes, { type: 'cabinet', parentId: levelId })) {
     if (run.visible === false || (run.runTier === 'wall') !== wallTier) continue
-    const sorted = sortRunModules(cabinetModulesForRun(run, nodes))
+    const sorted = cabinetModulesForRun(run, nodes)
     if (!sorted.length) continue
     const origin = planToRunLocal(run, ray.origin.x, ray.origin.y, ray.origin.z)
     const ahead = ray.at(1, hit)
@@ -321,8 +320,7 @@ function joinGap(
   localX: number,
 ): CabinetJoin | null {
   const modules = cabinetModulesForRun(run, nodes)
-  const sorted = sortRunModules(modules)
-  const at = sorted.find((entry) => moduleMaxX(entry) > localX + 1e-4) ?? sorted[0]
+  const at = modules.find((entry) => moduleMaxX(entry) > localX + 1e-4) ?? modules[0]
   if (!at) return null
   const preserveEnds = cornerPinnedEndsForRun(modules)
   const plan = planRunModuleInsertion({
@@ -423,7 +421,7 @@ export function cabinetPlacementRefusal(
 }
 
 /**
- * One cabinet put down with the shared place-on-surface gesture. It stands on the ground, against
+ * One cabinet put down with the shared placement gesture. It stands on the ground, against
  * the wall it is near, at the end of a run or in a gap of one; in a run it brings no run of its own
  * and the neighbours make room, all in one plan.
  */
@@ -554,7 +552,7 @@ export function createCabinetPlacement(
     }
   }
   /** What is in its way, the run it joins aside. */
-  const obstructed = (at: CabinetLanding, nodes: Nodes): Refusal | undefined => {
+  const obstructed = (at: CabinetLanding, nodes: Nodes): Obstruction | undefined => {
     const standing = {
       ...module,
       depth: at.join?.end?.depth ?? module.depth,
@@ -599,12 +597,17 @@ export function createCabinetPlacement(
       : undefined
   }
 
-  const definition: PlacementDefinition<CabinetNode> = {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor', 'wall'], pose: 'vertical', parent: 'level' },
-    // It stands on the floor, up to a wall as well: never on the wall's face.
-    surface: () => undefined,
-    placeOnHost(placed, { host, point, nodes: scene, free, gridStep }) {
+  const refusalAt = (at: CabinetLanding) => {
+    const reason = cabinetPlacementRefusal(at)
+    return reason ? { reason, alt: true } : undefined
+  }
+
+  const definition: PlacedDefinition<CabinetNode> = {
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical',
+    parent: 'level',
+    snapTo: ['back'],
+    fit(placed, { host, point, nodes: scene, free, gridStep }) {
       const nodes = scene as Nodes
       const { surfaceBinding: _, ...node } = placed as CabinetNode & { surfaceBinding?: unknown }
       const yaw = node.rotation
@@ -647,25 +650,23 @@ export function createCabinetPlacement(
       } as CabinetNode
       return {
         node: at.join
-          ? // In a run it is the run's: `create` reads that from its parent.
+          ? // In a run it is the run's: `plan` reads that from its parent.
             { ...standing, parentId: at.join.run.id, position: at.join.inserted.position }
           : { ...standing, ...resolveSupportSlabPatch(standing, nodes) },
-        valid: true,
-        blocked: cabinetPlacementRefusal(at),
+        refused: refusalAt(at),
         guides: at.guides ?? [],
       }
     },
-    create(node, scene) {
+    plan(node, scene) {
       const nodes = scene as Nodes
-      return landing?.join && node.parentId === landing.join.run.id
-        ? joinPlan(node, landing.join, nodes)
-        : runPlan(node, nodes)
+      if (!landing?.join || node.parentId !== landing.join.run.id) return runPlan(node, nodes)
+      return (
+        joinPlan(node, landing.join, nodes) ?? {
+          node,
+          refused: { reason: cabinetPlacementRefusal({ full: true })! },
+        }
+      )
     },
-    // A cabinet that joins a run is planned as its module; one still a run found no room there.
-    validate: (node) =>
-      (node as AnyNode).type === 'cabinet' && node.parentId !== levelId
-        ? cabinetPlacementRefusal({ full: true })
-        : null,
   }
 
   function runPlan(node: CabinetNode, nodes: Nodes): PlacementEditPlan<CabinetNode> {
@@ -688,9 +689,9 @@ export function createCabinetPlacement(
     node: CabinetNode,
     shown: CabinetJoin,
     nodes: Nodes,
-  ): PlacementEditPlan<CabinetNode> {
+  ): PlacementEditPlan<CabinetNode> | null {
     const join = rejoin(nodes, item, module, levelId, shown)
-    if (!join) return { node }
+    if (!join) return null
     const added = cabinetModuleForRunInsertion(
       CabinetModuleNode.parse({
         ...module,

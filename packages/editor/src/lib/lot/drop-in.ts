@@ -25,6 +25,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   generateId,
+  nodeAt,
   placeBuildingPose,
   SiteNode,
   siteBrief,
@@ -104,12 +105,12 @@ type RoadsResponse = { ok: boolean; reason?: string; roads?: LotRoad[] }
 export function findSiteNode(siteId?: string): SiteNode | null {
   const s = useScene.getState()
   if (siteId) {
-    const n = s.nodes[siteId as AnyNodeId] as AnyNode | undefined
-    if (n?.type === 'site') return n as SiteNode
+    const n = nodeAt(s.nodes, siteId, 'site')
+    if (n) return n as SiteNode
   }
   for (const id of s.rootNodeIds) {
-    const n = s.nodes[id as AnyNodeId] as AnyNode | undefined
-    if (n?.type === 'site') return n as SiteNode
+    const n = nodeAt(s.nodes, id, 'site')
+    if (n) return n as SiteNode
   }
   return null
 }

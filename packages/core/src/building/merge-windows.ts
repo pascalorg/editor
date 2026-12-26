@@ -13,7 +13,7 @@ import {
 } from '../lib/corner-pair'
 import type { AnyNode, AnyNodeId, WallNode, WindowNode } from '../schema'
 import { isNativeWall } from '../schema/element-base-kinds'
-import { findWallChildOverlap, wallOpeningCeilingOver } from './wall-openings'
+import { findWallChildOverlap, wallOpeningCeilingOver } from './wall-opening-room'
 
 /**
  * Two windows that exist become one: the one operation behind the editor's Merge windows button,

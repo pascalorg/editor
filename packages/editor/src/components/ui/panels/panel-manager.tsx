@@ -3,25 +3,10 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type BuildingNode,
-  type CeilingNode,
-  type ChimneyNode,
-  type ColumnNode,
-  type DoorNode,
-  type DormerNode,
-  type ElevatorNode,
-  type FenceNode,
-  isMoveLocked,
   isNodeDuplicable,
-  type ItemNode,
-  type RoofNode,
-  type RoofSegmentNode,
-  type SlabNode,
-  type StairNode,
-  type StairSegmentNode,
+  isRegistryMovable,
+  usePascalI18n,
   useScene,
-  type WallNode,
-  type WindowNode, usePascalI18n,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -33,6 +18,7 @@ import { FloorOpeningPanel } from './floor-opening-panel'
 import { OpenRoomPanel, RoomPanel } from './room-panel'
 import { useIsMobile } from '@pascal-app/viewer/ui'
 import { shouldShowEditingControls } from '../../../lib/interaction/overlay-policy'
+import { registryMoveDisabled } from '../../../lib/node-action-movement'
 import { captureElementActionOrigin, completeElementAction } from '../../../lib/room-zone-routing'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import useEditor from '../../../store/use-editor'
@@ -48,47 +34,6 @@ import { InspectedNodesContext, InspectorFooterContext } from './panel-wrapper'
 import { ParametricInspector } from './parametric-inspector'
 import { ReferencePanel } from './reference-panel'
 import { formatSelectionBreakdown } from './selection-breakdown'
-
-type MovableNode =
-  | ItemNode
-  | WindowNode
-  | DoorNode
-  | ElevatorNode
-  | CeilingNode
-  | ChimneyNode
-  | ColumnNode
-  | DormerNode
-  | SlabNode
-  | WallNode
-  | FenceNode
-  | RoofNode
-  | RoofSegmentNode
-  | StairNode
-  | StairSegmentNode
-  | BuildingNode
-
-const MOVABLE_TYPES = new Set<string>([
-  'item',
-  'window',
-  'door',
-  'elevator',
-  'ceiling',
-  'chimney',
-  'column',
-  'dormer',
-  'slab',
-  'wall',
-  'fence',
-  'roof',
-  'roof-segment',
-  'stair',
-  'stair-segment',
-  'building',
-])
-
-function isMovableNode(node: AnyNode | null): node is MovableNode {
-  return !!node && MOVABLE_TYPES.has(node.type)
-}
 
 function panelForNode(node: AnyNode | null, footer?: React.ReactNode) {
   if (!node) return null
@@ -141,14 +86,14 @@ function MobilePanelLayer({
   }, [setSelection, setSelectedReferenceId])
 
   const handleMove = useCallback(() => {
-    if (!isMovableNode(node)) return
+    if (!node) return
     sfxEmitter.emit('sfx:item-pick')
     setMovingNode(node)
     clearSelection()
   }, [node, setMovingNode, clearSelection])
 
   const handleDuplicate = useCallback(() => {
-    if (isMovableNode(node)) duplicateNodeAndPickUp(node)
+    if (node) duplicateNodeAndPickUp(node)
   }, [node])
 
   const handleDelete = useCallback(() => {
@@ -172,7 +117,7 @@ function MobilePanelLayer({
           onDelete={handleDelete}
           onDuplicate={isNodeDuplicable(node) ? handleDuplicate : undefined}
           onEdit={() => setIsSheetOpen((v) => !v)}
-          onMove={isMoveLocked(node) ? undefined : handleMove}
+          onMove={isRegistryMovable(node) && !registryMoveDisabled(node) ? handleMove : undefined}
         />
       )}
       <MobilePanelSheet

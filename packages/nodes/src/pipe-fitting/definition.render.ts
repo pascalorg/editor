@@ -42,7 +42,12 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
   capabilities: {
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
-    movable: { axes: ['x', 'y', 'z'], gridSnap: true, cursorAttached: true },
+    movable: {
+      axes: ['x', 'y', 'z'],
+      gridSnap: true,
+      cursorAttached: true,
+      preserveLevelAndElevation: true,
+    },
     duplicable: true,
     deletable: true,
   },
@@ -60,7 +65,7 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
   ports: getPipeFittingPorts,
   floorplan: buildPipeFittingFloorplan,
   presentation: {
-    label: 'Pipe Fitting',
+    label: 'Pipe fitting',
     description: 'DWV joint — elbow bend, 45° wye, or sanitary tee.',
     // Reuses the duct-fitting artwork — DWV fittings read the same in the UI.
     icon: { kind: 'url', src: '/icons/duct-fitting.webp' },

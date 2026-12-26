@@ -6,6 +6,7 @@ import {
   DEFAULT_LEVEL_HEIGHT,
   emitter,
   formatLinearMeasurement,
+  nodeAt,
   type Point,
   roomFloorElevation,
   sceneRegistry,
@@ -665,8 +666,8 @@ export function RoomControls3D() {
   const zoneId = active?.nodeId ?? room?.zoneId
   const zone = useScene((s) => (zoneId ? s.nodes[zoneId as AnyNodeId] : undefined))
   const levelHeight = useScene((s) => {
-    const level = levelId ? s.nodes[levelId as AnyNodeId] : undefined
-    return level?.type === 'level' ? (level.height ?? DEFAULT_LEVEL_HEIGHT) : DEFAULT_LEVEL_HEIGHT
+    const level = nodeAt(s.nodes, levelId, 'level')
+    return level ? (level.height ?? DEFAULT_LEVEL_HEIGHT) : DEFAULT_LEVEL_HEIGHT
   })
   const elevation = zone?.type === 'zone' ? (zone.floor?.elevation ?? 0.05) : 0.05
   const root = useRef<Group>(null)

@@ -1,11 +1,6 @@
 'use client'
 
-import { type AnyNode,
-  type AnyNodeId,
-  getLevelAbove,
-  getLevelBelow,
-  getLevelDisplayName,
-  useScene, usePascalI18n, isNativeWall } from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, getLevelAbove, getLevelBelow, getLevelDisplayName, useScene, usePascalI18n, isNativeWall } from '@pascal-app/core'
 import { buildExteriorWallCopy, levelExteriorWalls } from '@pascal-app/core/building'
 import { useViewer } from '@pascal-app/viewer'
 import { create } from 'zustand'

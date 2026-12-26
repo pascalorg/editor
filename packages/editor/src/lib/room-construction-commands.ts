@@ -16,6 +16,7 @@ import {
   lockOutsideFaces,
   lowestCeiling,
   type NodeChange,
+  nodeAt,
   planWallJustification,
   resolveCeilingHeight,
   roomFloorElevation,
@@ -35,6 +36,7 @@ import useDeleteConfirmation, {
 } from '../store/use-delete-confirmation'
 import useEditor from '../store/use-editor'
 import { footprintHeightValue } from './floor-footprints'
+import { nodeWith, patchWith } from './node-with'
 import { roomSharedFootprint } from './room-built-on'
 import { roomClearPolygon, roomConstructionState, roomFloorContents } from './room-construction'
 import {
@@ -157,7 +159,7 @@ function applyChanges(scene: StructureNodes, changes: readonly NodeChange[]): St
   for (const change of changes) {
     if (change.op === 'delete') delete next[change.id]
     else if (change.op === 'create') next[change.node.id] = change.node
-    else if (next[change.id]) next[change.id] = { ...next[change.id], ...change.data } as AnyNode
+    else if (next[change.id]) next[change.id] = nodeWith(next[change.id], change.data)
   }
   return next
 }
@@ -366,11 +368,10 @@ function requestFloorRemoval(zoneId: string): RoomConstructionResult {
         {
           op: 'update',
           id: node.id,
-          data: {
-            position: [x, y + elevation, z],
-            supportSlabId: GROUND_SUPPORT_ID,
-            ...(node.parentId !== levelId && { parentId: levelId }),
-          } as Partial<AnyNode>,
+          data: patchWith(
+            { position: [x, y + elevation, z], supportSlabId: GROUND_SUPPORT_ID },
+            node.parentId !== levelId && { parentId: levelId },
+          ),
         },
       ]
     })
@@ -541,12 +542,10 @@ export function roomFloorBase(scene: StructureNodes, zoneId: string): number {
     const shared = roomSharedFootprint(scene, zoneId)
     return shared ? shared.elevation : own.elevation - footprintHeightValue(scene, own)
   }
-  const zone = scene[zoneId]
-  if (zone?.type === 'zone' && zone.floor?.support === 'open' && zone.hostZoneId) {
-    const host = scene[zone.hostZoneId]
-    return host?.type === 'zone'
-      ? (host.floor?.elevation ?? getRoomBaseElevation(scene, host.id))
-      : 0
+  const zone = nodeAt(scene, zoneId, 'zone')
+  if (zone && zone.floor?.support === 'open' && zone.hostZoneId) {
+    const host = nodeAt(scene, zone.hostZoneId, 'zone')
+    return host ? (host.floor?.elevation ?? getRoomBaseElevation(scene, host.id)) : 0
   }
   return getRoomBaseElevation(scene, zoneId)
 }
@@ -665,16 +664,15 @@ export function commitRoomFloorElevation(
  * shared floor beside it.
  */
 export function separateFloorOffset(scene: StructureNodes, zoneId: string): number | null {
-  const zone = scene[zoneId]
-  if (zone?.type !== 'zone' || !zone.floor?.footprint) return null
+  const zone = nodeAt(scene, zoneId, 'zone')
+  if (!zone || !zone.floor?.footprint) return null
   const shared = roomSharedFootprint(scene, zoneId)
   if (!shared) return null
   const sides = new Set([...zone.boundaryWallIds, ...zone.boundarySeparatorIds])
   let neighbour: { id: string; count: number } | null = null
   for (const id of shared.zoneIds ?? []) {
-    const room = scene[id]
-    if (room?.type !== 'zone' || room.spaceRole !== 'room' || room.floor?.support === 'open')
-      continue
+    const room = nodeAt(scene, id, 'zone')
+    if (!room || room.spaceRole !== 'room' || room.floor?.support === 'open') continue
     const count = [...room.boundaryWallIds, ...room.boundarySeparatorIds].filter((side) =>
       sides.has(side),
     ).length
@@ -695,8 +693,8 @@ export function stepRoomFloorElevation(
   zoneId: string,
   step: number,
 ): number | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone') return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone) return null
   const current = roomFloorElevation(nodes, zoneId)
   const base = roomFloorBase(nodes, zoneId)
   const size = Math.abs(step)

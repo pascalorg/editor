@@ -13,10 +13,11 @@ import {
   spatialGridManager,
   useScene,
 } from '@pascal-app/core'
-import { useEditor } from '@pascal-app/editor'
+import { drawingSurface, snapDrawnPoint, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { z } from 'zod'
-import { createFenceOnCurrentLevel, getFenceDrawingSurface, snapFenceDraftPoint } from './drafting'
+import { fenceDefinition } from './definition'
+import { createFenceOnCurrentLevel, getFenceDrawingSurface } from './drafting'
 
 const LEVEL_ID = 'level_test' as AnyNodeId
 
@@ -397,12 +398,16 @@ test('railing snaps use inset edges and corners on the active floor at the deck 
   const support = getFenceDrawingSurface()
   expect(support?.elevation).toBeCloseTo(1.2)
   expect(support?.boundary[0]).toEqual([0.08, 0.08])
-  expect(snapFenceDraftPoint({ point: [0.1, 0.1], walls: [], fences: [], magnetic: true })).toEqual(
-    [0.08, 0.08],
-  )
-  expect(snapFenceDraftPoint({ point: [2, 0.1], walls: [], fences: [], magnetic: true })).toEqual([
-    2, 0.08,
-  ])
-  expect(getFenceDrawingSurface(useScene.getState().nodes, deck.id, 'level_other')).toBeNull()
+  registerNode(fenceDefinition as never)
+  const { mode, tool, snappingModeByContext } = useEditor.getState()
+  useEditor.setState({
+    mode: 'build',
+    tool: 'fence',
+    snappingModeByContext: { ...snappingModeByContext, wall: 'lines' },
+  })
+  expect(snapDrawnPoint([0.1, 0.1])).toEqual([0.08, 0.08])
+  expect(snapDrawnPoint([2, 0.1])).toEqual([2, 0.08])
+  useEditor.setState({ mode, tool, snappingModeByContext })
+  expect(drawingSurface(useScene.getState().nodes, deck.id, 'level_other')).toBeNull()
   useEditor.getState().setToolDefaults('fence', null)
 })

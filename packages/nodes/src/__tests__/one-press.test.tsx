@@ -34,7 +34,6 @@ import { cancelGestures } from '../../../editor/src/lib/gesture-lifecycle'
 import { INTERACTION_IDLE_MS } from '../../../editor/src/lib/interaction-idle'
 import { runWallPushDrag, wallPushHandles } from '../../../editor/src/lib/room-handle-drag'
 import { startWallPull } from '../../../editor/src/lib/wall-pull'
-import { type HoldHandle, useHandleDragScope } from '../shared/handle-drag-scope'
 import { type DrawnView, openView, storey } from './drawn-views'
 import { installEditorScene, level } from './editor-scene'
 
@@ -103,7 +102,6 @@ const group = (run: (press: Press) => unknown) => (press: Press) => {
 }
 const column = () => node('column_a') as ColumnNode
 const placed = ([x, z]: At) => ({ position: [x, 0, z] as [number, number, number] })
-let holdHandle: HoldHandle
 /** What a driver presses itself, where that is not the view. */
 let pressed: HTMLElement | null = null
 const both = (start: (press: Press) => unknown) => ({ '2d': start, '3d': start })
@@ -225,22 +223,6 @@ const DRIVERS: Record<string, Driver> = {
     from: [2, 4],
     to: [3, 4],
   },
-  'a handle of a run or a fitting': {
-    start: {
-      '3d': (press) => {
-        let to: At | null = null
-        holdHandle('column_a', 'move', press, {
-          onMove: (event) => {
-            to = ground(event.clientX, event.clientY)
-          },
-          finish: (commit) =>
-            commit && to && useScene.getState().updateNode(column().id, placed(to)),
-        })
-      },
-    },
-    from: [2, 4],
-    to: [3, 4],
-  },
   'a node turned by dragging aside': {
     start: both((press) => startDirectRotate(node('column_a'), press, () => true)),
     from: [2, 4],
@@ -264,7 +246,6 @@ const HOLDERS: Record<string, string[] | { test: string } | { untested: string }
     'an outline or a point in the plan',
   ],
   'editor/src/components/editor/handles/use-handle-drag.ts': ['a handle in 3D'],
-  'nodes/src/shared/handle-drag-scope.ts': ['a handle of a run or a fitting'],
   'editor/src/components/editor/floorplan-panel.tsx': {
     test: 'nodes/src/__tests__/held-gestures-input.test.tsx',
   },
@@ -366,7 +347,6 @@ async function take(driver: Driver, mode: Mode, travelled = true) {
   function Canvas() {
     const { camera, gl } = useThree()
     canvas = { camera, element: gl.domElement }
-    holdHandle = useHandleDragScope()
     return null
   }
   view = await openView(mode, { also: <Canvas /> })
@@ -741,7 +721,7 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'editor/src/components/editor/handles/handle-arrow.tsx': [0, 1, 'a controller'],
   // The panels, and the camera.
   'editor/src/components/editor/custom-camera-controls.tsx': [2, 0, 'the camera'],
-  'editor/src/components/editor/floorplan-panel.tsx': [6, 5, 'the panel moved, and a marquee'],
+  'editor/src/components/editor/floorplan-panel.tsx': [3, 5, 'a marquee'],
   'editor/src/components/editor/index.tsx': [6, 0, 'panels resized'],
   'editor/src/components/editor/editor-layout-v2.tsx': [2, 0, 'panels resized'],
   'editor/src/components/editor/bottom-sheet.tsx': [0, 1, 'a panel'],
@@ -761,7 +741,6 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   // Only where the pointer is, or that it is in use.
   'editor/src/components/editor/room-controls.tsx': [1, 0, 'where a cut would go'],
   'editor/src/components/point-ask/pins.tsx': [1, 1, 'where the pointer is'],
-  'editor/src/hooks/use-ceiling-events.ts': [1, 0, 'where the pointer is'],
   'editor/src/hooks/use-grid-events.ts': [3, 0, 'where the pointer is'],
   'editor/src/lib/point-ask/pointer-tracker.ts': [1, 0, 'where the pointer is'],
   'editor/src/lib/point-ask/session.ts': [2, 0, 'where the pointer is'],
