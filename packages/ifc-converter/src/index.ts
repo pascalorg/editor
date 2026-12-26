@@ -269,9 +269,11 @@ function buildAxis2Placement3DMatrix(
 
 function resolveWorldTransform(ifcApi: WebIFC.IfcAPI, modelID: number, placementId: number): Mat4 {
   const chain: number[] = []
+  const seen = new Set<number>()
   let current: number | null = placementId
 
-  while (current) {
+  while (current && !seen.has(current)) {
+    seen.add(current)
     const placement = ifcApi.GetLine(modelID, current)
     if (placement.RelativePlacement?.value) {
       chain.push(placement.RelativePlacement.value)
