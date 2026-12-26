@@ -35,6 +35,7 @@ import { resolvePascalPaths } from '../paths.js'
 import { listLocalProjects, projectUrl, resolveLocalProject } from '../projects.js'
 import { ensureWebRuntime } from '../runtime-download.js'
 import { TerminalProgress } from '../terminal-progress.js'
+import { safeLine } from '../terminal-text.js'
 import { version } from '../version.js'
 import { deployViewer, manifestFile, requireViewerId, scanViewerBuild } from '../viewer-deploy.js'
 
@@ -632,7 +633,7 @@ async function runProject(args: string[]): Promise<void> {
         ? projects
             .map(
               (project) =>
-                `${project.id}\t${project.name}\t${new Date(project.updatedAt).toLocaleString()}`,
+                `${project.id}\t${safeLine(project.name)}\t${new Date(project.updatedAt).toLocaleString()}`,
             )
             .join('\n')
         : 'No projects yet.',
@@ -673,7 +674,7 @@ async function runProjectOpen(args: string[], latestWhenMissing: boolean): Promi
   const project = resolveLocalProject(projects, positionals[0])
   const url = projectUrl(status.state, project)
   openBrowser(url)
-  output(values.json, { project, url }, `${project.name}\n${url}`)
+  output(values.json, { project, url }, `${safeLine(project.name)}\n${url}`)
 }
 
 async function runMcp(args: string[]): Promise<void> {

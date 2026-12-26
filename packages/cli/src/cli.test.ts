@@ -545,6 +545,56 @@ exit 1
     ])
   })
 
+  test('lists project names without their terminal control sequences', async () => {
+    const home = await mkdtemp(path.join(testRoot, 'editor-home-'))
+    const name = 'House\u001b]52;c;cm0=\u0007\u001b[2K\nfake-id\tSpoofed'
+    const scene = {
+      id: 'house',
+      name,
+      updatedAt: '2026-08-07T16:00:00.000Z',
+      version: 1,
+      nodeCount: 0,
+    }
+    using editor = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: (request) =>
+        Response.json(
+          new URL(request.url).pathname === '/api/health'
+            ? { status: 'ok', app: 'editor', version: '1.0.0', instanceId: 'test' }
+            : { scenes: [scene] },
+        ),
+    })
+    await mkdir(path.join(home, 'run'))
+    await writeFile(
+      path.join(home, 'run/editor.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        pid: process.pid,
+        version: '1.0.0',
+        port: editor.port,
+        host: '127.0.0.1',
+        url: editor.url.origin,
+        instanceId: 'test',
+        runtimeDirectory: home,
+        startedAt: '2026-08-07T16:00:00.000Z',
+      }),
+    )
+    const list = async (...args: string[]) => {
+      const child = Bun.spawn([process.execPath, executable, 'project', 'list', ...args], {
+        env: { ...process.env, PASCAL_HOME: home },
+        stdout: 'pipe',
+        stderr: 'inherit',
+      })
+      return new Response(child.stdout).text()
+    }
+
+    const human = await list()
+    expect(human.trimEnd().split('\n')).toHaveLength(1)
+    expect(human).toStartWith('house\tHouse]52;c;cm0=[2Kfake-idSpoofed\t')
+    expect(JSON.parse(await list('--json')).projects[0].name).toBe(name)
+  })
+
   test('reports unknown options as command errors', async () => {
     const result = await runCli('project', 'list', '--unknown', '--json')
 
