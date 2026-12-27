@@ -27,7 +27,7 @@ type ManifoldFactory = (config?: {
 // emscripten then locates manifold.wasm relative to the glue's own URL. Hosts
 // that can't reach the CDN (offline, CSP) pass their own URLs through
 // configureManifoldRuntime.
-const MANIFOLD_VERSION = '3.5.4'
+export const MANIFOLD_VERSION = '4.0.0'
 const FALLBACK_MODULE_URL = `https://cdn.jsdelivr.net/npm/manifold-3d@${MANIFOLD_VERSION}/manifold.js`
 
 function importUntraced(specifier: string): Promise<{ default: ManifoldFactory }> {
@@ -290,7 +290,18 @@ export async function compileManifoldMeshData(
     const module = await getManifoldModule(runtime)
     for (const mesh of meshes) {
       try {
-        solids.push(new module.Manifold(manifoldMesh(module, mesh)))
+        const imported = new module.Manifold(manifoldMesh(module, mesh))
+        // A host's configureManifoldRuntime URLs may still serve 3.x, which has no such method.
+        if (typeof imported.removeDegenerates !== 'function') {
+          solids.push(imported)
+          continue
+        }
+        try {
+          // Import keeps collapsed faces, which survive the union as zero-thickness fins.
+          solids.push(imported.removeDegenerates())
+        } finally {
+          imported.delete()
+        }
       } catch (error) {
         diagnostics.push({
           severity: 'error',
@@ -313,8 +324,7 @@ export async function compileManifoldMeshData(
     }
 
     union = module.Manifold.union(solids)
-    result = union.asOriginal()
-    const status = result.status()
+    const status = union.status()
     if (status !== 'NoError') {
       return {
         status: 'blocked',
@@ -332,6 +342,7 @@ export async function compileManifoldMeshData(
       }
     }
 
+    result = union.asOriginal()
     const output = manifoldOutput(result)
     if (output.indices.length === 0) {
       return {

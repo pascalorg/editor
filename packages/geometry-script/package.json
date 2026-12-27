@@ -61,7 +61,7 @@
   },
   "dependencies": {
     "@pascal-app/core": "^1.1.6",
-    "three-bvh-csg": "^0.0.18"
+    "three-bvh-csg": "^0.0.19"
   },
   "peerDependencies": {
     "three": "^0.187"

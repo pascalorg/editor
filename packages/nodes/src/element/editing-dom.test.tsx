@@ -53,6 +53,8 @@ beforeEach(() => {
   const replaced = {
     window: dom,
     document: dom.document,
+    Node: dom.Node,
+    getComputedStyle: dom.getComputedStyle.bind(dom),
     requestAnimationFrame: () => 0,
     cancelAnimationFrame: () => {},
     IS_REACT_ACT_ENVIRONMENT: true,

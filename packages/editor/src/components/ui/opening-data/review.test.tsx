@@ -59,6 +59,7 @@ beforeEach(() => {
   const globals = {
     window: dom,
     document: dom.document,
+    Node: dom.Node,
     HTMLElement: dom.HTMLElement,
     HTMLInputElement: dom.HTMLInputElement,
     IS_REACT_ACT_ENVIRONMENT: true,

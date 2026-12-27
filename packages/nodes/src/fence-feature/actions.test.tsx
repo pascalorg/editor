@@ -19,6 +19,7 @@ beforeEach(() => {
   const replaced = {
     window: dom,
     document: dom.document,
+    Node: dom.Node,
     MutationObserver: dom.MutationObserver,
     ResizeObserver: dom.ResizeObserver,
     requestAnimationFrame: mock(() => 0),

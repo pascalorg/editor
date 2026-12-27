@@ -22,7 +22,7 @@ import { cabinetDefinition } from '../cabinet/definition'
 import { wallDefinition } from '../wall/definition'
 import { windowDefinition } from '../window/definition'
 
-const names = ['window', 'document', 'navigator', 'IS_REACT_ACT_ENVIRONMENT'] as const
+const names = ['window', 'document', 'navigator', 'Node', 'IS_REACT_ACT_ENVIRONMENT'] as const
 let previous: Map<string, PropertyDescriptor | undefined>
 let restore: () => void
 const dom = new Window()
@@ -32,6 +32,7 @@ beforeEach(() => {
     window: dom,
     document: dom.document,
     navigator: dom.navigator,
+    Node: dom.Node,
     IS_REACT_ACT_ENVIRONMENT: true,
   }))
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })

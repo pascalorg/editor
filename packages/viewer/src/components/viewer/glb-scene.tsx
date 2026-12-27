@@ -552,12 +552,8 @@ export function GlbScene({
       const geometry = mesh.geometry
       if (geometry.boundsTree || !geometry.getAttribute('position')) return
       try {
-        // three-mesh-bvh + @types/three disagree on the helper signatures; cast
-        // through unknown like SceneBvh does — the runtime call is correct.
-        ;(geometry as { computeBoundsTree?: unknown }).computeBoundsTree =
-          computeBoundsTree as unknown as typeof geometry.computeBoundsTree
-        ;(geometry as { disposeBoundsTree?: unknown }).disposeBoundsTree =
-          disposeBoundsTree as unknown as typeof geometry.disposeBoundsTree
+        geometry.computeBoundsTree = computeBoundsTree
+        geometry.disposeBoundsTree = disposeBoundsTree
         geometry.computeBoundsTree()
         computed.add(geometry)
       } catch (error) {
