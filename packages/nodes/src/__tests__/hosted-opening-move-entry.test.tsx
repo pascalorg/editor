@@ -93,8 +93,8 @@ for (const kind of ['door', 'window', 'fence-gate', 'fence-opening', 'skylight']
       jest.useRealTimers()
       const dom = new Window()
       resumeFakeTimers()
-      const previous = { window, document }
-      Object.assign(globalThis, { window: dom, document: dom.document })
+      const previous = { window, document, Node: globalThis.Node }
+      Object.assign(globalThis, { window: dom, document: dom.document, Node: dom.Node })
       const container = document.createElement('div')
       document.body.appendChild(container)
       const root = createRoot(container)
@@ -746,10 +746,16 @@ async function withPlan(
   jest.useRealTimers()
   const dom = new Window()
   resumeFakeTimers()
-  const previous = { window, document, PointerEvent: globalThis.PointerEvent }
+  const previous = {
+    window,
+    document,
+    Node: globalThis.Node,
+    PointerEvent: globalThis.PointerEvent,
+  }
   Object.assign(globalThis, {
     window: dom,
     document: dom.document,
+    Node: dom.Node,
     PointerEvent: dom.PointerEvent,
   })
   const container = document.createElement('div')

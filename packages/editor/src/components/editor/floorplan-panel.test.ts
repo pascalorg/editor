@@ -247,6 +247,7 @@ test.each(['door', 'item'] as const)(
       window: dom,
       document: dom.document,
       Element: dom.Element,
+      Node: dom.Node,
       HTMLElement: dom.HTMLElement,
       SVGElement: dom.SVGElement,
       ResizeObserver: dom.ResizeObserver,

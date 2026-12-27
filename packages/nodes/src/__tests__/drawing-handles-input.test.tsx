@@ -77,14 +77,14 @@ let previous: {
 }
 beforeEach(() => {
   globals = Object.fromEntries(
-    ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT', 'PointerEvent', 'KeyboardEvent'].map((k) => [
-      k,
-      Reflect.get(globalThis, k),
-    ]),
+    ['window', 'document', 'Node', 'IS_REACT_ACT_ENVIRONMENT', 'PointerEvent', 'KeyboardEvent'].map(
+      (k) => [k, Reflect.get(globalThis, k)],
+    ),
   )
   Object.assign(globalThis, {
     window: dom,
     document: dom.document,
+    Node: dom.Node,
     IS_REACT_ACT_ENVIRONMENT: true,
     PointerEvent: dom.PointerEvent,
     KeyboardEvent: dom.KeyboardEvent,
