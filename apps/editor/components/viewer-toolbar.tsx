@@ -94,14 +94,6 @@ function ToolbarTooltip({ children, label }: { children: ReactNode; label: strin
   )
 }
 
-const levelModeOrder = ['stacked', 'exploded', 'solo'] as const
-const levelModeLabels: Record<string, MessageDescriptor> = {
-  manual: /* i18n */ { id: 'app.viewerToolbar.manual', message: 'Manual' },
-  stacked: /* i18n */ { id: 'app.viewerToolbar.stack', message: 'Stack' },
-  exploded: /* i18n */ { id: 'app.viewerToolbar.exploded', message: 'Exploded' },
-  solo: /* i18n */ { id: 'app.viewerToolbar.solo', message: 'Solo' },
-}
-
 const wallModeOrder = ['cutaway', 'up', 'down', 'translucent'] as const
 const wallModeConfig: Record<string, { icon: string; label: MessageDescriptor }> = {
   up: {
@@ -221,58 +213,6 @@ function CollapseSidebarButton() {
         </button>
       </ToolbarTooltip>
     </div>
-  )
-}
-
-function LevelModeToggle() {
-  const i18n = usePascalI18n()
-  const levelMode = useViewer((state) => state.levelMode)
-  const setLevelMode = useViewer((state) => state.setLevelMode)
-  const isDefault = levelMode === 'stacked' || levelMode === 'manual'
-
-  const cycle = () => {
-    if (levelMode === 'manual') {
-      setLevelMode('stacked')
-      return
-    }
-
-    const index = levelModeOrder.indexOf(levelMode as (typeof levelModeOrder)[number])
-    const next = levelModeOrder[(index + 1) % levelModeOrder.length]
-    if (next) setLevelMode(next)
-  }
-
-  const modeLabel = i18n._(levelModeLabels[levelMode] ?? levelModeLabels.stacked!)
-  const label = i18n._({
-    id: 'app.viewerToolbar.levelsMode',
-    message: 'Levels: {mode}',
-    values: { mode: modeLabel },
-  })
-
-  return (
-    <ToolbarTooltip label={label}>
-      <button
-        className={cn(
-          TOOLBAR_BTN,
-          'w-auto gap-1.5 px-2.5',
-          !isDefault && 'bg-white/10 text-foreground/90',
-        )}
-        onClick={cycle}
-        type="button"
-      >
-        {levelMode === 'solo' ? (
-          <IconifyIcon height={14} icon="lucide:diamond" width={14} />
-        ) : levelMode === 'exploded' ? (
-          <IconifyIcon height={14} icon="charm:stack-pop" width={14} />
-        ) : (
-          <IconifyIcon height={14} icon="charm:stack-push" width={14} />
-        )}
-        <span className="font-medium text-xs">
-          {levelMode === 'manual'
-            ? i18n._({ id: 'app.viewerToolbar.stack', message: 'Stack' })
-            : modeLabel}
-        </span>
-      </button>
-    </ToolbarTooltip>
   )
 }
 
@@ -960,7 +900,6 @@ export function EditorViewerToolbarRight({
       : i18n._({ id: 'app.viewerToolbar.enterVr', message: 'Enter VR' }))
   return (
     <div className={TOOLBAR_CONTAINER}>
-      <LevelModeToggle />
       <WallModeToggle />
       <div className="my-1.5 w-px bg-border/50" />
       <DisplayMenu />

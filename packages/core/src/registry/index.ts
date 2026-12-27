@@ -1,24 +1,47 @@
+export type { BatchReconciler } from './batch-reconciliation'
+export type { EditGesture, GestureContext, GesturePreview, SnapResult } from './edit-gesture'
+export {
+  type EditRule,
+  type EditRuleChanges,
+  editRules,
+  registerEditRule,
+  type SettledEdit,
+} from './edit-rules'
+export { type PlanHandleProjection, projectHandleToPlan } from './handle-projection'
 export type {
-  ArcResizeHandle,
-  CornerRadiusHandle,
+  ActionHandle,
+  AngleHandle,
   Cursor,
   EditorApi,
-  EndpointMoveHandle,
+  ExtentHandle,
   HandleAnchor,
   HandleAxis,
-  HandleDescriptor,
+  HandleDescriptor as CanonicalHandleDescriptor,
   HandleDragModifiers,
-  HandleList,
+  HandleEditPlan,
+  HandleList as CanonicalHandleList,
   HandlePlacement,
   HandlePortal,
   HandlePreviewSession,
+  HandleReadout,
   HandleTarget,
+  PointHandle,
+  PointRole,
+} from './handles'
+export type {
+  ArcResizeHandle,
+  CornerRadiusHandle,
+  EndpointMoveHandle,
+  HandleInput as HandleDescriptor,
+  HandleListInput,
+  HandleListInput as HandleList,
   LatchHandle,
+  LegacyHandleDescriptor,
   LinearResizeHandle,
   RadialResizeHandle,
   TapActionHandle,
   TranslateHandle,
-} from './handles'
+} from './legacy-handles'
 export {
   nodeMechanism,
   nodeMechanismParts,
@@ -26,6 +49,10 @@ export {
   toggleMechanismPart,
   toggleNodeMechanism,
 } from './mechanism'
+export { type ParamBoundsField, resolveParamBounds, resolveParamHost } from './param-bounds'
+export { matchActivePreset } from './param-presets'
+export * from './placement'
+export * from './placement-edit-plan'
 export {
   bakePolicyOf,
   discoverPlugins,
@@ -64,15 +91,18 @@ export {
   type SpatialQuery,
 } from './relations-resolver'
 export { type RoofFaceShape, roofFaceOf, roofFaceShapes, validateRoofRelations } from './roofs'
+export { roomBoundaryMode } from './room-boundaries'
 export { createSceneApi, type SceneStoreLike, type SceneToolHost } from './scene-api'
 export {
   type CloneNodesIntoOptions,
   type CloneNodesIntoResult,
   cloneNodesInto,
   collectSubtree,
+  nodeReferencesTarget,
   type Subtree,
   withoutSourceIdentity,
 } from './subtree'
+export { surfaceHostOf } from './surface-host'
 export type {
   Affordance,
   AlignmentFootprint,
@@ -130,10 +160,15 @@ export type {
   HostableConfig,
   IconRef,
   InspectorExtension,
+  IntentConfig,
+  IntentTopConfig,
+  IntentTopPlacement,
+  IntentTopReset,
   Issue,
   KeyboardAction,
   KeyboardActions,
   LazyComponent,
+  LightingCapability,
   LiveTransformLike,
   McpOverrides,
   MeasurementContribution,
@@ -155,6 +190,7 @@ export type {
   NodeQuickActionProvider,
   NodeQuickActionResult,
   NodeRegistry,
+  OpeningRoom,
   PaintCapability,
   PaintEffectiveMaterialArgs,
   PaintPatchArgs,
@@ -168,12 +204,16 @@ export type {
   ParametricTargetContext,
   ParamField,
   ParamGroup,
+  ParamListItem,
+  ParamPresetOption,
+  ParamText,
   ParamValues,
   ParentFrameSnapMatch,
   PascalBakeExtras,
   PascalPartTag,
   PlacementNotice,
   Plugin,
+  PointSnap,
   PortRef,
   Presentation,
   QuickMeasurementMetric,
@@ -185,6 +225,7 @@ export type {
   ReferencePath,
   ReferencePresetPolicy,
   ReferenceRole,
+  RegisteredNodeDefinition,
   Relations,
   RendererSource,
   RevealClears,
@@ -205,6 +246,7 @@ export type {
   SnapProfile,
   SnappableConfig,
   SnapServicesLike,
+  SubTarget,
   SurfacePoint,
   SurfaceQuery,
   SurfaceRole,
@@ -217,3 +259,4 @@ export type {
   Vec2,
 } from './types'
 export { validateNodeRelations } from './validate-relations'
+export * from './wall-opening'

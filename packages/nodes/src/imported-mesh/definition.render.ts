@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildImportedMeshFloorplan } from './floorplan'
@@ -22,7 +23,7 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
 } = {
   kind: 'imported-mesh',
   extensions: { 'pascal:viewer': { family: 'other' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['imported-mesh'],
   schema: ImportedMeshNode,
   frame: storedPlacementFrame,
   category: 'structure',
@@ -46,7 +47,7 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
   geometryKey: importedMeshGeometryKey,
   floorplan: buildImportedMeshFloorplan,
   presentation: {
-    label: 'Imported Mesh',
+    label: 'Imported mesh',
     description: 'Geometry preserved from an imported model when no native Pascal shape exists.',
     icon: { kind: 'url', src: '/icons/item.webp' },
     hidden: true,

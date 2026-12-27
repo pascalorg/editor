@@ -2,7 +2,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import type { AnyNodeDefinition, DistributionRole, NodePort } from '../registry'
 import { nodeRegistry, registerNode } from '../registry'
 import type { AnyNode, AnyNodeId } from '../schema'
-import { buildPortComponents, summarizeSystemFor } from './system-graph'
+import type { PortLink } from '../schema/port-link'
+import { buildPortComponents, collectSystemPorts, summarizeSystemFor } from './system-graph'
 
 type Point = [number, number, number]
 
@@ -20,7 +21,8 @@ function stubDef(
 ): void {
   registerNode({
     kind,
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 5,
     schema: {},
     category: 'utility',
     distributionRole,
@@ -34,12 +36,12 @@ const runPorts = (node: AnyNode): NodePort[] => {
   const path = (node as unknown as { path: Point[] }).path
   const system = (node as unknown as { system: string }).system
   return [
-    { id: 'start', position: path[0]!, direction: [-1, 0, 0], diameter: 6, system },
+    { id: 'start', position: path[0]!, direction: [-1, 0, 0], diameter: 6 * 0.0254, system },
     {
       id: 'end',
       position: path[path.length - 1]!,
       direction: [1, 0, 0],
-      diameter: 6,
+      diameter: 6 * 0.0254,
       system,
     },
   ]
@@ -48,25 +50,49 @@ stubDef('duct-segment', 'run', runPorts)
 stubDef('pipe-segment', 'run', runPorts)
 stubDef('hvac-equipment', 'equipment', (node) => {
   const position = (node as unknown as { position: Point }).position
-  return [{ id: 'supply', position, direction: [0, 1, 0], diameter: 12, system: 'supply' }]
+  return [{ id: 'supply', position, direction: [0, 1, 0], diameter: 12 * 0.0254, system: 'supply' }]
 })
 stubDef('duct-terminal', 'terminal', (node) => {
   const position = (node as unknown as { position: Point }).position
-  return [{ id: 'collar', position, direction: [0, -1, 0], diameter: 6, system: 'supply' }]
+  return [{ id: 'collar', position, direction: [0, -1, 0], diameter: 6 * 0.0254, system: 'supply' }]
 })
 
 let nextId = 0
 function makeNode(type: string, fields: Record<string, unknown>): AnyNode {
   nextId += 1
-  return { id: `${type}_${nextId}`, type, object: 'node', parentId: null, ...fields } as AnyNode
+  return {
+    id: `${type}_${nextId}`,
+    type,
+    object: 'node',
+    parentId: null,
+    ...(type.startsWith('duct-') || type.startsWith('pipe-') || type === 'hvac-equipment'
+      ? { shapeSource: { kind: 'native', recipeId: type } }
+      : {}),
+    ...fields,
+  } as AnyNode
 }
 
 function sceneOf(...nodes: AnyNode[]): Record<AnyNodeId, AnyNode> {
-  return Object.fromEntries(nodes.map((n) => [n.id, n])) as Record<AnyNodeId, AnyNode>
+  const result = Object.fromEntries(
+    nodes.map((n) => [n.id, { ...n, links: [] as PortLink[] }]),
+  ) as Record<AnyNodeId, AnyNode>
+  const ports = collectSystemPorts(result)
+  for (const a of ports)
+    for (const b of ports) {
+      if (a.nodeId === b.nodeId || (a.system && b.system && a.system !== b.system)) continue
+      if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= 0.05)
+        (result[a.nodeId] as AnyNode & { links: PortLink[] }).links.push({
+          port: a.port.id,
+          target: b.nodeId,
+          targetPort: b.port.id,
+          mode: 'linked',
+        })
+    }
+  return result
 }
 
 function run(path: Point[], system = 'supply'): AnyNode {
-  return makeNode('duct-segment', { path, system, diameter: 6 })
+  return makeNode('duct-segment', { path, system, diameter: 6 * 0.0254 })
 }
 
 describe('buildPortComponents', () => {
@@ -243,4 +269,32 @@ describe('summarizeSystemFor', () => {
     const wall = makeNode('wall', {})
     expect(summarizeSystemFor(wall.id, sceneOf(wall))).toBeNull()
   })
+})
+
+test('stored components ignore coincidence and partial halves', () => {
+  const a = run([
+      [0, 0, 0],
+      [1, 0, 0],
+    ]),
+    b = run([
+      [1, 0, 0],
+      [2, 0, 0],
+    ])
+  const nodes = { [a.id]: a, [b.id]: b }
+  expect(buildPortComponents(nodes)).toHaveLength(2)
+  nodes[a.id] = {
+    ...a,
+    links: [{ port: 'end', target: b.id, targetPort: 'start', mode: 'linked' }],
+  } as AnyNode
+  expect(buildPortComponents(nodes)).toHaveLength(2)
+  nodes[b.id] = {
+    ...b,
+    links: [{ port: 'start', target: a.id, targetPort: 'end', mode: 'free' }],
+  } as AnyNode
+  expect(buildPortComponents(nodes)).toHaveLength(2)
+  nodes[b.id] = {
+    ...b,
+    links: [{ port: 'start', target: a.id, targetPort: 'end', mode: 'linked' }],
+  } as AnyNode
+  expect(buildPortComponents(nodes)).toHaveLength(1)
 })

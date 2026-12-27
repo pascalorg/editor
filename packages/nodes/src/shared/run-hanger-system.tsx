@@ -3,34 +3,37 @@
 import { useScene } from '@pascal-app/core'
 import { useEffect } from 'react'
 
+const structural = new Set([
+  'wall',
+  'ceiling',
+  'slab',
+  'level',
+  'building',
+  'site',
+  'door',
+  'window',
+])
+
 function useHangerDependencies(kind: 'duct-segment' | 'pipe-segment') {
-  useEffect(
-    () =>
-      useScene.subscribe((state, previous) => {
-        if (state.nodes === previous.nodes) return
-        const structural = new Set([
-          'wall',
-          'ceiling',
-          'slab',
-          'level',
-          'building',
-          'site',
-          'door',
-          'window',
-        ])
-        const changed = new Set([...Object.keys(state.nodes), ...Object.keys(previous.nodes)])
-        const needsUpdate = [...changed].some((id) => {
-          const a = state.nodes[id as keyof typeof state.nodes]
-          const b = previous.nodes[id as keyof typeof previous.nodes]
-          return a !== b && (structural.has(a?.type ?? '') || structural.has(b?.type ?? ''))
-        })
-        if (!needsUpdate) return
-        for (const node of Object.values(state.nodes)) {
-          if (node.type === kind && node.autoHangers) state.markDirty(node.id)
+  useEffect(() => {
+    const document = useScene.document
+    let previous = document.retainedView().nodes
+    return document.subscribe(({ changedIds }) => {
+      const before = previous
+      previous = document.retainedView().nodes
+      if (!document.hasKind(kind)) return
+      for (const id of changedIds) {
+        const a = before[id]
+        const b = previous[id]
+        if (a === b || !(structural.has(a?.type ?? '') || structural.has(b?.type ?? ''))) continue
+        for (const node of document.byKind(kind)) {
+          if (node.type === kind && 'autoHangers' in node && node.autoHangers)
+            useScene.getState().markDirty(node.id)
         }
-      }),
-    [kind],
-  )
+        break
+      }
+    })
+  }, [kind])
 }
 
 export function DuctHangerSystem() {

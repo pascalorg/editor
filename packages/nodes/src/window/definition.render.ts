@@ -1,20 +1,23 @@
-import type {
-  AnyNodeId,
-  RoofSegmentNode,
-  SceneApi,
-  WindowNode as WindowNodeType,
-} from '@pascal-app/core'
-
-import { windowSlots } from '@pascal-app/core'
-import { NEW_WINDOW_FRAME_THICKNESS } from '@pascal-app/core/building'
+import type { AnyNodeId, SceneApi, WindowNode as WindowNodeType } from '@pascal-app/core'
+import { coreDefinitions, useInteractive } from '@pascal-app/core'
+import { NEW_WINDOW_FRAME_THICKNESS, strayCornerClears } from '@pascal-app/core/building'
+import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { WallCompilerHooks } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { windowBatchable } from '../shared/node-batch/batchable'
+import { createGeometryWorker } from '../shared/geometry-worker'
 import { computeWindowFloorplanLevelData } from '../shared/opening-documentation'
-import { buildRoofWallOpeningCut } from '../shared/roof-wall-opening-cut'
+import { roofAccessoryCuts } from '../shared/roof-accessory-cuts'
 import { openingSeenFromOutside } from '../wall/exterior'
+import { readScriptAsset } from '../wall/script-assets'
+import { type ScriptSurface, scriptGeometry } from '../wall/script-geometry'
 import { buildWindowFloorplan } from './floorplan'
 import { windowMechanism } from './mechanism'
+import {
+  buildPlainWindowGeometry,
+  resolveWindowGeometryDependenciesForNodes,
+} from './plain-geometry'
 import { WindowNode } from './schema'
 
 export function resolveWindowHandlePortalTarget(
@@ -33,74 +36,104 @@ export function resolveWindowHandlePortalTarget(
   )
 }
 
-export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & { kind: 'window' } =
-  {
-    kind: 'window',
-    extensions: { 'pascal:viewer': { family: 'openings' } },
-    schemaVersion: 4,
-    schema: WindowNode,
-    frame: openingFrame,
-    category: 'structure',
-    // Same schema-driven defaults trick as door: parse a stub, strip
-    // id/type. Window also has many fields with zod `.default()` set.
-    defaults: () => {
-      const stub = WindowNode.parse({
-        id: 'window_default' as never,
-        type: 'window',
-        frameThickness: NEW_WINDOW_FRAME_THICKNESS,
-        casingFaceA: true,
-        casingFaceB: true,
-      })
-      const { id: _id, type: _type, ...rest } = stub
-      return rest
+export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
+  kind: 'window'
+  compiledGeometry: { wall: WallCompilerHooks }
+} = {
+  kind: 'window',
+  extensions: { 'pascal:viewer': { family: 'openings' } },
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['window'],
+  schema: WindowNode,
+  frame: openingFrame,
+  reconcileUpdate: (next, nodes) =>
+    Object.entries(strayCornerClears(nodes, next.id)).map(([id, data]) => ({
+      id: id as AnyNodeId,
+      data,
+    })),
+  category: 'structure',
+  // Same schema-driven defaults trick as door: parse a stub, strip
+  // id/type. Window also has many fields with zod `.default()` set.
+  defaults: () => {
+    const stub = WindowNode.parse({
+      id: 'window_default' as never,
+      type: 'window',
+      frameThickness: NEW_WINDOW_FRAME_THICKNESS,
+      casingFaceA: true,
+      casingFaceB: true,
+    })
+    const { id: _id, type: _type, ...rest } = stub
+    return rest
+  },
+  capabilities: {
+    ...coreDefinitions['window'],
+    movable: { axes: ['x'], gridSnap: true },
+    reveal: { phase: 'openings', style: 'cut' },
+    exterior: openingSeenFromOutside,
+    revealOnEdit: ['position', 'width', 'height', 'openingShape', 'windowType'],
+
+    selectable: { hitVolume: 'bbox' },
+    duplicable: true,
+    deletable: true,
+    wallOpeningPlacement: true,
+    cuts: roofAccessoryCuts,
+    roofAccessory: { dirtyHandledByOwnSystem: true },
+    // Frame / glass slots painted through the registry. The window system tags
+    // each mesh with its `userData.slotId`; paint writes `node.slots`.
+    mechanism: windowMechanism,
+  },
+  rendersChildren: false,
+  compiledGeometry: {
+    wall: { readScriptAsset },
+    createWorker: createGeometryWorker,
+    dependencies: (node, ctx) => {
+      const params = resolveWindowGeometryDependenciesForNodes(node, ctx.sceneNodes ?? {})
+      const runtime = useInteractive.getState().windows[node.id]
+      return {
+        workerInputs: { ...params, ...runtime },
+        dependencyIds: [
+          node.parentId,
+          node.corner?.partnerId,
+          node.corner && ctx.sceneNodes?.[node.corner.partnerId]?.parentId,
+        ].filter(Boolean),
+      } as unknown as JsonValue
     },
-    capabilities: {
-      reveal: { phase: 'openings', style: 'cut' },
-      exterior: openingSeenFromOutside,
-      revealOnEdit: ['position', 'width', 'height', 'openingShape', 'windowType'],
-      batchable: windowBatchable,
-      selectable: { hitVolume: 'bbox' },
-      duplicable: true,
-      deletable: true,
-      wallOpeningPlacement: true,
-      // Windows also host on roof-segment wall faces (base walls under the
-      // roof, gable ends) — same wiring as door; see the door capability
-      // for why `dirtyHandledByOwnSystem` is required.
-      roofAccessory: {
-        buildCut: (node, hostSegment) =>
-          buildRoofWallOpeningCut(node as WindowNodeType, hostSegment as RoofSegmentNode),
-        cutScope: 'wall',
-        dirtyHandledByOwnSystem: true,
-      },
-      // `wallId` / `roofSegmentId` / `dormerId` are re-derived from the surface under
-      // the cursor at preset placement time — see door for the pattern.
-      hostRefFields: ['wallId', 'roofSegmentId', 'roofFace', 'dormerId', 'dormerFace'],
-      // Frame / glass slots painted through the registry. The window system tags
-      // each mesh with its `userData.slotId`; paint writes `node.slots`.
-      slots: () => windowSlots(),
-      mechanism: windowMechanism,
+    build: (input) =>
+      (input.deps as unknown as { workerInputs: { scripts?: ScriptSurface[] } }).workerInputs
+        .scripts
+        ? scriptGeometry(
+            input,
+            (input.deps as unknown as { workerInputs: { scripts: ScriptSurface[] } }).workerInputs
+              .scripts,
+          )
+        : buildPlainWindowGeometry({
+            ...input,
+            deps: (input.deps as { workerInputs: JsonValue }).workerInputs,
+          }),
+  },
+  system: { module: () => import('./system'), priority: 2 },
+  // Stage C: floor-plan polygon. ctx.parent gives the wall for direction
+  // + thickness — same shape as door.
+  floorplan: buildWindowFloorplan,
+  computeFloorplanLevelData: computeWindowFloorplanLevelData,
+  presentation: {
+    label: 'Window',
+    description: 'A window cut into a wall. Animated open/close for opening windows.',
+    icon: { kind: 'url', src: '/icons/window.webp' },
+    ask: {
+      noun: 'window',
+      first: ['Make it wider', 'Add a matching window', 'Change the frame colour'],
+      next: [
+        'Make it taller',
+        'Move it 30 cm along the wall',
+        'Change the sill height',
+        'Add a matching window',
+      ],
     },
-    rendersChildren: false,
-    renderer: {
-      kind: 'parametric',
-      module: () => import('./renderer'),
-    },
-    system: {
-      module: () => import('./system'),
-      priority: 3,
-    },
-    // Stage C: floor-plan polygon. ctx.parent gives the wall for direction
-    // + thickness — same shape as door.
-    floorplan: buildWindowFloorplan,
-    computeFloorplanLevelData: computeWindowFloorplanLevelData,
-    presentation: {
-      label: 'Window',
-      description: 'A window cut into a wall. Animated open/close for opening windows.',
-      icon: { kind: 'url', src: '/icons/window.webp' },
-      paletteSection: 'structure',
-      paletteOrder: 60,
-    },
-    mcp: {
-      description: 'A window mounted on a wall, with type / dimensions / opening options.',
-    },
-  }
+    paletteSection: 'structure',
+    paletteOrder: 60,
+  },
+  mcp: {
+    description: 'A window mounted on a wall, with type / dimensions / opening options.',
+  },
+}

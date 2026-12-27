@@ -1,4 +1,5 @@
 import { resolveLevelId } from '../../lib/node-ancestry'
+import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, FenceNode } from '../../schema'
 import { getLevelElevations } from '../../services/storey'
 import { sampleFenceCenterline } from '../../systems/fence/fence-centerline'
@@ -81,9 +82,8 @@ function cornerNeighbors(
   nodes: Nodes,
 ): Partial<Record<'start' | 'end', FenceNode>> {
   const found: Partial<Record<'start' | 'end', FenceNode>> = {}
-  for (const sibling of Object.values(nodes) as AnyNode[]) {
-    if (sibling.type !== 'fence' || sibling.id === fence.id || sibling.parentId !== fence.parentId)
-      continue
+  for (const sibling of queryNodes<FenceNode>(nodes, { type: 'fence', parentId: fence.parentId })) {
+    if (sibling.id === fence.id || sibling.parentId !== fence.parentId) continue
     if (sibling.visible === false) continue
     for (const endpoint of ['start', 'end'] as const) {
       const point = fence[endpoint]
@@ -219,8 +219,8 @@ export function fenceBodies(nodes: Nodes): { fences: FencePrisms[]; skipped: Ski
   const skipped: Skipped[] = []
   const elevations = getLevelElevations(nodes as never)
   const support: SupportCache = new Map()
-  for (const node of Object.values(nodes) as AnyNode[]) {
-    if (node.type !== 'fence' || isHidden(node, nodes)) continue
+  for (const node of queryNodes<FenceNode>(nodes, { type: 'fence' })) {
+    if (isHidden(node, nodes)) continue
     const fence = node
     try {
       const points = thinned(sampleFenceCenterline(fence).map((p): Point => [p.x, p.y]))

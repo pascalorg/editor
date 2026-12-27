@@ -1,13 +1,9 @@
 'use client'
 
-import {
-  type AnyNode,
-  type AnyNodeId,
-  floorPlacedCollides,
-  nodeRegistry,
-  type TerrainVerb,
-  useScene, usePascalI18n,
-} from '@pascal-app/core'
+import {PlacementFamilyHelper} from './placement-family-helper'
+import { useDrawingFamilyReady } from '../../tools/families/drawing-family-tool'
+
+import { keyLabel, type AnyNode, type AnyNodeId, floorPlacedCollides, nodeRegistry, type TerrainVerb, useHasPointAskSaveHandler, usePascalI18n, useScene, hasNativeTrait, nodeAt } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -23,7 +19,7 @@ import {
   resolveSelectModeHelpHints,
 } from '../../../lib/contextual-help'
 import { getContextualHelpNodeExtension } from '../../../lib/contextual-help-extension'
-import { continuationContextOf, keyCyclableContinuationContext } from '../../../lib/continuation'
+import { keyCyclableContinuationContext } from '../../../lib/continuation'
 import { canDirectMoveNode, canDirectRotateNode } from '../../../lib/direct-manipulation'
 import {
   COMMENT_HUD_TITLE,
@@ -46,7 +42,7 @@ import {
   terrainHudTitle,
   toolHudTitle,
 } from '../../../lib/hud-title'
-import type { InteractionScope, ReshapeKind } from '../../../lib/interaction/scope'
+import type { InteractionScope } from '../../../lib/interaction/scope'
 import {
   type MezzanineShape,
   useMezzanineDraft,
@@ -70,7 +66,6 @@ import {
   usePaintRegionMode,
 } from '../../../lib/paint-region-mode'
 import { snapContextOf } from '../../../lib/snapping-mode'
-import { cornerHintRows, useCornerSnapHint } from '../../../store/use-corner-snap-hint'
 import useEditor, { getActiveContinuationContext } from '../../../store/use-editor'
 import useInteractionScope, {
   useActiveHandleDrag,
@@ -86,17 +81,25 @@ import { RegisteredToolHelper } from './registered-tool-helper'
 
 // Reshaping a selected node's geometry (endpoint / curve / polygon corner). The
 // snapping chip is the main control; these just name the gesture + Esc.
-function reshapingHints(reshape: ReshapeKind): ContextualShortcutHint[] {
+export function reshapingHints({
+  reshape,
+  holeIndex,
+  outline,
+}: Pick<
+  Extract<InteractionScope, { kind: 'reshaping' }>,
+  'reshape' | 'holeIndex' | 'outline'
+>): ContextualShortcutHint[] {
+  // A new hole is drawn point by point; there is no corner to move yet.
+  if (reshape === 'hole' && holeIndex === -1)
+    return openingHints(outline ?? 'polygon').filter(({ keys }) => !keys.includes('Drag'))
   const action =
     reshape === 'curve'
       ? 'Curve'
-      : reshape === 'control-point'
-        ? 'Move control point'
-        : reshape === 'tangent'
-          ? 'Move tangent'
       : reshape === 'endpoint'
         ? 'Move endpoint'
-        : 'Move corner'
+        : reshape === 'hole' || reshape === 'boundary'
+          ? 'Move corner'
+          : 'Move point'
   return [
     { keys: ['Drag'], label: action },
     { keys: ['Esc'], label: /* i18n */ { id: 'editor.helpers.helperManager.cancel', message: 'Cancel' } },
@@ -274,8 +277,8 @@ export function mezzanineGesture(
   nodes: Readonly<Record<string, AnyNode>>,
 ): MezzanineGesture | null {
   if (!drag) return null
-  const zone = nodes[drag.nodeId]
-  if (zone?.type !== 'zone' || zone.floor?.support !== 'open') return null
+  const zone = nodeAt(nodes, drag.nodeId, 'zone')
+  if (!zone || zone.floor?.support !== 'open') return null
   if (drag.label === ROOM_ELEVATION_DRAG_LABEL) return 'raise'
   if (drag.label === MEZZANINE_EDGE_DRAG_LABEL) return 'resize'
   if (drag.label === ROOM_MOVE_DRAG_LABEL) return 'move'
@@ -376,19 +379,19 @@ export function commentToolHints({
       return [
         {
           keys: ['Enter'],
-          label: /* i18n */ { id: 'editor.helpers.helperManager.saveComment', message: 'Save comment' },
+          label: /* i18n */ { id: 'editor.helpers.helperManager.askArchitect', message: 'Ask Architect' },
           subtitle: /* i18n */ {
-            id: 'editor.helpers.helperManager.pinWithoutAskingArchitect',
-            message: 'Pin without asking Architect',
+            id: 'editor.helpers.helperManager.startAnAiThreadHere',
+            message: 'Start an AI thread here',
           },
           pinned: true,
         },
         {
           keys: ['Cmd/Ctrl', 'Enter'],
-          label: /* i18n */ { id: 'editor.helpers.helperManager.askArchitect', message: 'Ask Architect' },
+          label: /* i18n */ { id: 'editor.helpers.helperManager.saveComment', message: 'Save comment' },
           subtitle: /* i18n */ {
-            id: 'editor.helpers.helperManager.startAnAiThreadHere',
-            message: 'Start an AI thread here',
+            id: 'editor.helpers.helperManager.pinWithoutAskingArchitect',
+            message: 'Pin without asking Architect',
           },
           pinned: true,
         },
@@ -508,7 +511,10 @@ export function HelperManager({
   const openingShape = useOpeningDraft((s) => (s.host ? s.shape : null))
   const terraceShape = useTerraceDraft((s) => (s.host ? s.shape : null))
   const movingNode = useMovingNode()
-  const cornerHint = useCornerSnapHint((s) => s.hint)
+  // A placement kind that is not placing (a lawn set to paint) shows its tool's own hints instead.
+  const placementReady = useDrawingFamilyReady(
+    movingNode ? undefined : nodeRegistry.get(mode === 'build' ? (tool ?? '') : ''),
+  )
   // A tool whose kind gives placement notices: its transient draft is the node in hand.
   const toolNotices = !!(tool && nodeRegistry.get(tool)?.placementNotice)
   const toolDraftId = useScene((s) => (toolNotices ? transientDraftId(s.nodes) : null))
@@ -535,7 +541,7 @@ export function HelperManager({
       ? selectedNodes.find((node) => node.id === scope.nodeId) ?? null
       : null
   const contextualHelpExtension = contextualHelpNode
-    ? getContextualHelpNodeExtension(nodeRegistry.get(contextualHelpNode.type))
+    ? getContextualHelpNodeExtension(nodeRegistry.forNode(contextualHelpNode))
     : undefined
   const contextualEditHints = useSyncExternalStore(
     contextualHelpExtension?.subscribe ?? NO_CONTEXTUAL_HELP_SUBSCRIPTION,
@@ -556,7 +562,7 @@ export function HelperManager({
         profileOf: (typeOrTool) => nodeRegistry.get(typeOrTool)?.snapProfile,
         profileOfNode: (nodeId) => {
           const node = useScene.getState().nodes[nodeId as AnyNodeId]
-          return node ? nodeRegistry.get(node.type)?.snapProfile : undefined
+          return node ? nodeRegistry.forNode(node)?.snapProfile : undefined
         },
         draftDirectionalOf: (typeOrTool) => nodeRegistry.get(typeOrTool)?.snapDraftDirectional ?? true,
         paintRegion: mode === 'material-paint' && paintRegionDrawing,
@@ -577,10 +583,12 @@ export function HelperManager({
         : single?.type === 'duct-fitting' || single?.type === 'pipe-fitting'
           ? 'fitting'
           : null
-    const hasOpeningRadiusSelection = single?.type === 'door' || single?.type === 'window'
+    const hasOpeningRadiusSelection = hasNativeTrait(single, 'wallCut')
     return resolveSelectModeHelpHints({
       selectedCount: selectedNodes.length,
       hasMovableSelection: selectedNodes.some((node) => canDirectMoveNode(node)),
+      picksUpOnClick:
+        !!single && !nodeRegistry.forNode(single)?.capabilities?.movable?.directDrag,
       hasRotatableSelection: selectedNodes.some((node) => canDirectRotateNode(node)),
       hasOpeningRadiusSelection,
       commandPressed: modifiers.command,
@@ -588,6 +596,8 @@ export function HelperManager({
       mepSelection,
     })
   }, [modifiers.command, modifiers.shift, selectedNodes])
+
+  const hasPointAskSaveHandler = useHasPointAskSaveHandler()
 
   // Helpers are keyboard-driven hints (Esc, R, etc.) — irrelevant on touch.
   if (isMobile) return null
@@ -606,7 +616,7 @@ export function HelperManager({
           composing: pointAskComposing,
           enrichedRegions: pointAsk?.enrichedRegions === true,
           freeClick: pointAsk?.freeClick === true,
-          noteComposer: pointAsk?.noteComposer === true,
+          noteComposer: pointAsk?.noteComposer === true && hasPointAskSaveHandler,
         })}
         title={COMMENT_HUD_TITLE}
       />
@@ -636,7 +646,7 @@ export function HelperManager({
   if (activeHandleDrag?.label === GROUP_MOVE_DRAG_LABEL) {
     return (
       <ContextualHelperPanel
-        hints={[{ keys: ['R / T'], label: i18n._({ id: 'editor.helpers.helperManager.rotateTheSelection45', message: 'Rotate the selection ±45°' }) }]}
+        hints={[{ keys: [keyLabel('turn', 'turnBack')], label: i18n._({ id: 'editor.helpers.helperManager.rotateTheSelection45', message: 'Rotate the selection ±45°' }) }]}
         snapContext={snapContext}
         title={MOVE_SELECTION_HUD_TITLE}
       />
@@ -734,14 +744,32 @@ export function HelperManager({
   // controls visible for the whole drag instead of falling through to idle
   // selection hints.
   if (activeHandleDrag) {
+    const nodes = useScene.getState().nodes
+    const movedWhole =
+      scope.kind === 'handle-drag' && scope.whole ? nodes[scope.nodeId as AnyNodeId] : undefined
     return (
       <ContextualHelperPanel
         hints={[
-          { keys: ['Drag'], label: i18n._({ id: 'editor.helpers.helperManager.resize', message: 'Resize' }) },
+          {
+            keys: ['Drag'],
+            label: movedWhole
+              ? i18n._({ id: 'editor.helpers.helperManager.move', message: 'Move' })
+              : i18n._({ id: 'editor.helpers.helperManager.resize', message: 'Resize' }),
+          },
+          // An end or a whole node let go of its snaps, and of what it is joined to.
+          ...(scope.kind === 'handle-drag' && (scope.directional || movedWhole)
+            ? [
+                {
+                  keys: ['Alt'],
+                  label: i18n._({ id: 'editor.helpers.helperManager.freeMove', message: 'Free move' }),
+                  active: modifiers.alt,
+                },
+              ]
+            : []),
           { keys: ['Esc'], label: i18n._({ id: 'editor.helpers.helperManager.cancel', message: 'Cancel' }) },
         ]}
         snapContext={snapContext}
-        title={RESIZE_HUD_TITLE}
+        title={movedWhole ? nodeHudTitle(movedWhole, nodes, 'move') : RESIZE_HUD_TITLE}
       />
     )
   }
@@ -752,7 +780,7 @@ export function HelperManager({
   if (scope.kind === 'reshaping') {
     // A kind's own reshape brings its hints (`def.affordanceHints[reshape]`).
     const hints = reshapingNode
-      ? nodeRegistry.get(reshapingNode.type)?.affordanceHints?.[scope.reshape]
+      ? nodeRegistry.forNode(reshapingNode)?.affordanceHints?.[scope.reshape]
       : undefined
     const title = reshapingNode
       ? nodeHudTitle(reshapingNode, useScene.getState().nodes, scope.reshape === 'split' ? 'split' : 'edit')
@@ -769,9 +797,37 @@ export function HelperManager({
     }
     return (
       <ContextualHelperPanel
-        hints={reshapingHints(scope.reshape)}
+        hints={reshapingHints(scope)}
         snapContext={snapContext}
         title={title}
+      />
+    )
+  }
+
+  const placementDefinition = movingNode
+    ? nodeRegistry.forNode(movingNode)
+    : nodeRegistry.get((mode === 'build' ? tool : null) ?? '')
+  if (placementDefinition?.placement && (movingNode || placementReady)) {
+    const isFreshPlacement = movingNode ? isFreshPlacementMetadata(movingNode.metadata) : false
+    const placementTitle = movingNode
+      ? nodeHudTitle(movingNode, useScene.getState().nodes, isFreshPlacement ? undefined : 'move')
+      : tool
+        ? toolHudTitle(tool, wallMode)
+        : null
+    const placementContinuationContext = movingNode
+      ? isFreshPlacement
+        ? 'point'
+        : null
+      : continuationContext
+    return (
+      <PlacementFamilyHelper
+        continuationContext={placementContinuationContext}
+        definition={placementDefinition}
+        moving={!!movingNode}
+        notice={placementNotice?.line ?? null}
+        shiftPressed={modifiers.shift}
+        snapContext={snapContext}
+        title={placementTitle}
       />
     )
   }
@@ -786,11 +842,9 @@ export function HelperManager({
     const isFreshPlacement = isFreshPlacementMetadata(movingNode.metadata)
     const movingTitle = nodeHudTitle(movingNode, useScene.getState().nodes, isFreshPlacement ? undefined : 'move')
     if (movingNode.type === 'building') return <BuildingHelper showRotate title={movingTitle} />
-    const movingContinuationContext = isFreshPlacement
-      ? keyCyclableContinuationContext(continuationContextOf(movingNode.type))
-      : null
+    const movingContinuationContext = isFreshPlacement ? 'point' : null
     const collisionValidatesDrop = floorPlacedCollides(
-      nodeRegistry.get(movingNode.type)?.capabilities.floorPlaced,
+      nodeRegistry.forNode(movingNode)?.capabilities.floorPlaced,
       movingNode,
     )
     return (
@@ -798,10 +852,6 @@ export function HelperManager({
         continuationContext={movingContinuationContext}
         notice={placementNotice?.line}
         showEsc
-        extraHints={movingNode.type === 'window' ? cornerHintRows(cornerHint) : []}
-        replacesPlace={
-          movingNode.type === 'window' && (cornerHint === 'join' || cornerHint === 'new')
-        }
         showForce={collisionValidatesDrop}
         snapContext={snapContext}
         title={movingTitle}

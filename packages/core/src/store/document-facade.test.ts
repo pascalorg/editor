@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { SceneDocument } from '../document/scene-document'
 import { createTerrainField } from '../lib/terrain-field'
 import { nodeRegistry, registerNode } from '../registry/registry'
+import { createSceneApi } from '../registry/scene-api'
 import { diffSceneDocuments } from '../runtime/patch'
 import { ItemNode, LevelNode, SiteNode } from '../schema'
 import { BaseNode } from '../schema/base'
@@ -70,6 +71,30 @@ test('legacy subscription writes settle into one exact patch and inverse', () =>
   stopRestore()
   expect(restoring.every(Boolean)).toBe(true)
   expect(store.document.snapshot()).toEqual(before)
+})
+test('plugin node subscribers can write without interrupting observers or autosave', () => {
+  const { environment, store, item, level, state, temporal, rename, commits } = fixture()
+  const api = createSceneApi(store)
+  const saved: unknown[] = []
+  const observed: unknown[] = []
+  try {
+    api.subscribeNodes!((nodes) => {
+      if (nodes[item.id]?.name !== 'Authored' || nodes[level.id]?.name === 'Derived') return
+      api.applyChanges!({ update: [{ id: level.id, data: { name: 'Derived' } }] })
+    })
+    store.subscribe((next) => observed.push(next.nodes[level.id]?.name))
+    temporal().setOnSave((_before, after) => saved.push(after.nodes[level.id]?.name))
+    rename('Authored')
+    expect(observed.length).toBeGreaterThan(0)
+    expect(observed.every((name) => name === 'Derived')).toBe(true)
+    expect(saved).toEqual(['Derived'])
+    expect(commits).toHaveLength(1)
+    expect(state().nodes[level.id]?.name).toBe('Derived')
+    temporal().undo()
+    expect(state().nodes[level.id]?.name).toBeUndefined()
+  } finally {
+    environment.dispose()
+  }
 })
 test('document and facade share one frozen plain nodes record through edit, undo and redo', () => {
   const { store, item, state, temporal, rename } = fixture()
@@ -210,6 +235,49 @@ test('loads normalize, clear history, keep invalid stored children and reject un
   expect(state().nodes[site.id]).toMatchObject({ children: null })
   expect(SiteNode.safeParse(state().nodes[site.id]).success).toBe(false)
 })
+for (const load of ['setScene', 'loadScene', 'unloadScene', 'document.load'] as const)
+  test(`${load} notifies plugin subscribers and replay settlers before the first edit`, () => {
+    const { environment, store, state } = fixture()
+    const snapshot = store.document.snapshot()
+    const edited = ItemNode.parse({ asset, name: 'First edit' })
+    if (load === 'loadScene') state().unloadScene()
+    let hydration = state().hydrationId
+    let subscriptions = 0
+    let changes = 0
+    let nodeChanges = 0
+    let loads = 0
+    let firstEdits = 0
+    try {
+      store.subscribe((next, previous) => {
+        subscriptions++
+        if (next.hydrationId !== hydration) {
+          hydration = next.hydrationId
+          return
+        }
+        if (next.nodes[edited.id] && !previous.nodes[edited.id]) firstEdits++
+      })
+      store.subscribeChanges(() => changes++)
+      createSceneApi(store).subscribeNodes!(() => nodeChanges++)
+      store.document.registerSettler(
+        (commit) => {
+          if (commit.kind === 'load') loads++
+        },
+        { replay: true },
+      )
+      if (load === 'document.load') store.document.load(snapshot)
+      else if (load === 'setScene') state().setScene(snapshot.nodes, snapshot.rootNodeIds)
+      else state()[load]()
+      expect(subscriptions).toBeGreaterThan(0)
+      expect(changes).toBeGreaterThan(0)
+      expect(nodeChanges).toBeGreaterThan(0)
+      expect(loads).toBeGreaterThan(0)
+      expect(hydration).toBe(state().hydrationId)
+      state().createNode(edited)
+      expect(firstEdits).toBe(1)
+    } finally {
+      environment.dispose()
+    }
+  })
 test('same-id type replacement roundtrips through the legacy operation interpreter', () => {
   const restore = nodeRegistry._snapshot()
   try {
@@ -328,4 +396,82 @@ test('preview owners merge, cancel independently, and all channels clear on snap
   expect([...transient.entries()]).toHaveLength(0)
   expect(useLiveTerrain.getState().strokes.size).toBe(0)
   expect(useLiveTransforms.getState().transforms.size).toBe(0)
+})
+
+test('undo subscriber writes keep their baseline before boundary across later settlement rounds', () => {
+  const { environment, store, item, level, temporal, name, rename, commits } = fixture()
+  try {
+    rename('Authored')
+    let beforeSubscriber: ReturnType<typeof store.document.snapshot> | undefined
+    const stop = store.subscribe(() => {
+      if (isRestoringSceneHistory() && name() === undefined && name(level.id) !== 'Derived') {
+        // Baseline transact captures the state on entry to this nested subscriber write.
+        beforeSubscriber = store.document.snapshot()
+        rename('Derived', level.id)
+      }
+    })
+    temporal().undo()
+    stop()
+    expect(beforeSubscriber).toBeDefined()
+    expect(commits.at(-1)?.before.nodes[item.id]?.name).toBe(beforeSubscriber!.nodes[item.id]?.name)
+    expect(commits.at(-1)?.before.nodes[level.id]?.name).toBe(
+      beforeSubscriber!.nodes[level.id]?.name,
+    )
+    expect(name()).toBeUndefined()
+    expect(name(level.id)).toBe('Derived')
+  } finally {
+    environment.dispose()
+  }
+})
+
+test('a pause publishes one net edit, omits cancellation and does not manufacture an undo entry', () => {
+  const { temporal, commits, rename, item } = fixture()
+  temporal().pause()
+  rename('first')
+  rename('last')
+  expect(commits).toHaveLength(0)
+  temporal().resume()
+  expect(commits).toHaveLength(1)
+  expect(commits[0]!.before.nodes[item.id]?.name).toBe(item.name)
+  expect(commits[0]!.current.nodes[item.id]?.name).toBe('last')
+  expect(temporal().pastStates).toHaveLength(0)
+  temporal().pause()
+  rename('temporary')
+  rename('last')
+  temporal().resume()
+  expect(commits).toHaveLength(1)
+})
+
+test('a remote quarantine survives later edits and the retained document round trip', () => {
+  const { store, rename } = fixture()
+  const quarantine = {
+    nodes: { opaque: { type: 'future' } },
+    links: { opaque: { parentId: null, index: 0 } },
+    versions: { future: 2 },
+    rootNodeIds: ['opaque'],
+  }
+  store.setState({ quarantine })
+  rename('after recovery')
+  expect(store.document.snapshot().quarantine).toEqual(quarantine)
+  expect(store.document.retainedView().quarantine).toEqual(quarantine)
+  store.setState({ quarantine: undefined })
+  expect(store.document.snapshot().quarantine).toBeUndefined()
+  expect(store.getState().quarantine).toBeUndefined()
+})
+
+test('undo observers can pause and resume tracking after the new cursor is visible', () => {
+  const { store, temporal, rename } = fixture()
+  rename('one')
+  let completed = false
+  const stop = store.temporal.subscribe((next, previous) => {
+    if (next.futureStates === previous.futureStates) return
+    temporal().pause()
+    temporal().resume()
+    completed = true
+  })
+  temporal().undo()
+  stop()
+  expect(completed).toBe(true)
+  expect(temporal().isTracking).toBe(true)
+  expect(temporal().futureStates).toHaveLength(1)
 })

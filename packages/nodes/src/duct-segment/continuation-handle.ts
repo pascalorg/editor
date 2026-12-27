@@ -4,7 +4,7 @@ import {
   type RunContinuationHandlePlan,
   resolveDuctContinuationHandle,
 } from '../shared/elbow-branch-continuation'
-import { ductPortDiameterIn } from './profile'
+import { ductPortDiameterM } from './profile'
 
 export type DuctEndpoint = 'start' | 'end'
 
@@ -23,7 +23,7 @@ export function ductEndpointPort(duct: DuctSegmentNode, endpoint: DuctEndpoint):
     nodeId: duct.id,
     position,
     direction: length < 1e-9 ? [1, 0, 0] : [dx / length, dy / length, dz / length],
-    diameter: ductPortDiameterIn(duct),
+    diameter: ductPortDiameterM(duct),
     system: duct.system,
   }
 }

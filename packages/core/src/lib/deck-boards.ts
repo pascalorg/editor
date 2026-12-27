@@ -66,6 +66,10 @@ export const DECK_BOARD_GAPS = [IN / 8, (3 * IN) / 16, IN / 4] as const
 
 /** The longest board laid in one piece (16 ft stock); longer runs butt over a joist. */
 export const DECK_BOARD_MAX_LENGTH = 16 * FT
+/** A deck's size is unbounded in saved scenes; past this many rows the boards widen instead. */
+const DECK_MAX_BOARD_ROWS = 1000
+/** The most boards laid; past this the lengths of a row run longer than 16 ft instead. */
+const DECK_MAX_BOARDS = 10_000
 /** The gap at a butt joint. */
 export const DECK_BOARD_JOINT_GAP = IN / 8
 
@@ -170,8 +174,7 @@ export function layoutDeckBoards(
   joists?: DeckBoardJoists,
 ): Polygon[] {
   const { along, across } = deckBoardRun(axes, settings.direction)
-  const { width } = DECK_BOARD_STOCK[settings.boardSize]
-  const pitch = width + settings.gap
+  const stock = DECK_BOARD_STOCK[settings.boardSize]
   const [ox, oz] = axes.origin
   const alongOf = (p: P) => (p[0] - ox) * along[0] + (p[1] - oz) * along[1]
   const acrossOf = (p: P) => (p[0] - ox) * across[0] + (p[1] - oz) * across[1]
@@ -191,12 +194,23 @@ export function layoutDeckBoards(
       cMax = Math.max(cMax, acrossOf(p))
     }
   if (!(cMax - cMin > 1e-6 && aMax - aMin > 1e-6)) return []
-  const rows = Math.ceil((cMax - cMin + settings.gap) / pitch - 1e-9)
+  const widen = Math.max(
+    1,
+    (cMax - cMin) / (DECK_MAX_BOARD_ROWS * (stock.width + settings.gap) - settings.gap),
+  )
+  const width = stock.width * widen
+  const gap = settings.gap * widen
+  const pitch = (stock.width + settings.gap) * widen
+  const rows = Math.min(DECK_MAX_BOARD_ROWS, Math.ceil((cMax - cMin + gap) / pitch - 1e-9))
+  const maxLength = Math.max(
+    DECK_BOARD_MAX_LENGTH,
+    (aMax - aMin) / Math.floor(DECK_MAX_BOARDS / rows),
+  )
   // Along the house the first row is a full board at the outer edge; otherwise centred.
   const first =
     settings.direction === 'parallel'
       ? cMax - width
-      : cMin - (rows * pitch - settings.gap - (cMax - cMin)) / 2
+      : cMin - (rows * pitch - gap - (cMax - cMin)) / 2
   const step = settings.direction === 'parallel' ? -pitch : pitch
   const band = (a0: number, a1: number, c0: number, c1: number): Polygon => ({
     outer: [at(a0, c0), at(a1, c0), at(a1, c1), at(a0, c1)],
@@ -231,8 +245,8 @@ export function layoutDeckBoards(
       // Butt joints, staggered by row: the first length a third shorter each row in three.
       const cuts: number[] = []
       let from = start
-      let limit = DECK_BOARD_MAX_LENGTH * (1 - (row % 3) / 3)
-      while (end - from > DECK_BOARD_MAX_LENGTH + 1e-9) {
+      let limit = maxLength * (1 - (row % 3) / 3)
+      while (end - from > maxLength + 1e-9) {
         const joint = joints
           .filter(
             (a) => a > from + MIN_BOARD_PIECE && a <= from + limit && a < end - MIN_BOARD_PIECE,
@@ -241,7 +255,7 @@ export function layoutDeckBoards(
         if (joint === undefined) break
         cuts.push(joint)
         from = joint
-        limit = DECK_BOARD_MAX_LENGTH
+        limit = maxLength
       }
       if (!cuts.length) {
         boards.push(piece)

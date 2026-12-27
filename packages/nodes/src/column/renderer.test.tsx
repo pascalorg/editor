@@ -11,10 +11,10 @@ import { createMaterialFromPresetRef, OVERLAY_LAYER, useViewer } from '@pascal-a
 import { act } from '@react-three/test-renderer'
 import { Box3, type Mesh, Raycaster, Vector3 } from 'three'
 import { installMountedScene, mount } from '../__tests__/harness'
+import { clearPartHighlight, setPartHighlight } from '../shared/part-inspection'
 import { columnFootprintHalf } from './bounds'
 import { columnDefinition } from './definition'
 import { createColumnSpiralGeometry } from './geometry'
-import { clearColumnInspectorHighlight, setColumnInspectorHighlight } from './inspector-highlight'
 import { ColumnRenderer, resolveColumnSlotMaterial } from './renderer'
 
 installMountedScene()
@@ -282,9 +282,9 @@ test('inspector hover isolates the named part without changing materials, pickin
   const boundsBefore = new Box3().setFromObject(root, true)
   const owner = Symbol('inspector test')
   try {
-    await act(async () => setColumnInspectorHighlight(owner, node.id, { part: 'base', axis: 'y' }))
+    await act(async () => setPartHighlight(owner, node.id, { part: 'base', axis: 'y' }))
     const highlights: Mesh[] = []
-    root.parent!.getObjectByName('column-inspector-highlight')!.traverse((object) => {
+    root.parent!.getObjectByName('part-inspection')!.traverse((object) => {
       const mesh = object as Mesh
       if (mesh.isMesh && mesh.layers.isEnabled(OVERLAY_LAYER)) highlights.push(mesh)
     })
@@ -304,18 +304,16 @@ test('inspector hover isolates the named part without changing materials, pickin
     expect(useScene.getState().nodes).toBe(nodes)
     expect(new Box3().setFromObject(root, true)).toEqual(boundsBefore)
     expect(useViewer.getState().hoveredId).toBe(node.id)
-    await act(async () => clearColumnInspectorHighlight(Symbol('another inspector')))
-    expect(
-      root.parent!.getObjectByName('column-inspector-highlight')!.children.length,
-    ).toBeGreaterThan(0)
+    await act(async () => clearPartHighlight(Symbol('another inspector')))
+    expect(root.parent!.getObjectByName('part-inspection')!.children.length).toBeGreaterThan(0)
     let disposed = 0
     for (const mesh of originals) mesh.geometry.addEventListener('dispose', () => disposed++)
-    await act(async () => clearColumnInspectorHighlight(owner))
-    expect(root.parent!.getObjectByName('column-inspector-highlight')!.children).toHaveLength(0)
+    await act(async () => clearPartHighlight(owner))
+    expect(root.parent!.getObjectByName('part-inspection')!.children).toHaveLength(0)
     expect(useViewer.getState().hoveredId).toBeNull()
     expect(disposed).toBe(0)
   } finally {
-    clearColumnInspectorHighlight(owner)
+    clearPartHighlight(owner)
     await renderer.unmount()
   }
 })

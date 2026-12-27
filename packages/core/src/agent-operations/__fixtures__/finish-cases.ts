@@ -58,12 +58,14 @@ function finishScene(): SceneGraph {
     WallNode.parse({ id, parentId: level, start, end, ...extra })
   const door = DoorNode.parse({
     id: 'door_finish',
+    containedIn: level,
     parentId: 'wall_s',
     wallId: 'wall_s',
     position: [1, 1.05, 0],
   })
   const window = WindowNode.parse({
     id: 'window_finish',
+    containedIn: level,
     parentId: 'wall_n',
     wallId: 'wall_n',
     position: [4.5, 1.5, 0],
@@ -111,7 +113,7 @@ function finishScene(): SceneGraph {
     children: segments.map((segment) => segment.id),
   })
   const block = BlockNode.parse({ id: 'block_pier', parentId: level, position: [7, 0, 2] })
-  const flight = StairSegmentNode.parse({ id: 'sseg_finish', parentId: 'stair_finish' })
+  const flight = StairSegmentNode.parse({ id: 'sseg_finish', parentId: 'stair_finish',containedIn:level })
   const stair = StairNode.parse({
     id: 'stair_finish',
     parentId: level,
@@ -622,24 +624,30 @@ export const SET_MATERIAL_CASES: AgentToolCase[] = [
 /** What list_materials served: the whole library, a surface, a kind, a word. */
 export const LIST_MATERIALS_CASES: AgentToolCase[] = [
   {
-    name: 'list_materials with no filter listed the library: a browse with no words lists all of it by name',
+    name: 'list_materials with no filter listed the library: a browse with no words lists it by name, a page at a time',
     tool: 'search_materials',
     scene: finishScene,
     input: { queries: [{}] },
     expect: {
       result: {},
       check: (result) => {
-        const [group] = result.groups as { results: { ref: string; label: string }[]; more?: number }[]
-        const refs = new Set(group!.results.map((material) => material.ref))
+        const [group] = result.groups as {
+          results: { ref: string; label: string }[]
+          more?: number
+          next?: number
+        }[]
         const labels = group!.results.map((material) => material.label)
+        const listed = group!.results.length + (group!.more ?? 0)
         return [
-          ...MATERIAL_CATALOG.filter((material) => !refs.has(`library:${material.id}`)).map(
-            (material) => `${material.id} is not listed`,
-          ),
+          ...(listed === MATERIAL_CATALOG.length
+            ? []
+            : [`${listed} listed or left, of ${MATERIAL_CATALOG.length}`]),
           ...(labels.join() === [...labels].sort((a, b) => a.localeCompare(b)).join()
             ? []
             : ['not by name']),
-          ...(group!.more === undefined ? [] : [`${group!.more} materials left out`]),
+          ...(group!.more === undefined || group!.next === group!.results.length
+            ? []
+            : ['the next page does not follow this one']),
         ]
       },
     },

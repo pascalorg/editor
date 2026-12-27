@@ -1,4 +1,5 @@
 import type { AnyNode, CompiledGeometryScript, SlabNode, ZoneFloorScript } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import { hasSlabSlope } from '../systems/slab/slab-slope'
 import { liftedManualSlab } from './floor-construction-lift'
@@ -17,6 +18,9 @@ import { roomFloorPlate } from './room-floor-plate'
 import { scriptInputsKey } from './script-inputs-key'
 
 type SceneNodes = Readonly<Record<string, AnyNode>>
+
+const own = (nodes: SceneNodes, id: string | null | undefined): AnyNode | undefined =>
+  id && Object.hasOwn(nodes, id) ? nodes[id] : undefined
 
 /**
  * What a floor script is built for, in metres: a room's walking floor (its outline inside the wall
@@ -39,9 +43,9 @@ const inputsByCover = new WeakMap<MultiPolygon, Map<string, FloorScriptInputs | 
 
 /** The room's floor plate with its level's walls; null for a node that is no room on a level. */
 function roomPlate(nodes: SceneNodes, zoneId: string) {
-  const zone = nodes[zoneId]
+  const zone = own(nodes, zoneId)
   if (zone?.type !== 'zone' || !zone.parentId) return null
-  const context = plateLevelContext(nodes[zone.parentId] ?? null, (id) => nodes[id])
+  const context = plateLevelContext(own(nodes, zone.parentId) ?? null, (id) => own(nodes, id))
   const plate = roomFloorPlate(context.slabs, zone.id)
   return plate ? { zone, plate, walls: context.walls } : null
 }
@@ -57,14 +61,14 @@ const plateTop = (plate: SlabNode) => round(plate.elevation ?? DEFAULT_SLAB_ELEV
  */
 export function floorScriptSurface(nodes: SceneNodes, zoneId: string): number | null {
   const plate = roomPlate(nodes, zoneId)?.plate
-  return plate ? plateTop(plate) : null
+  return plate ? plateTop(liftedManualSlab(nodes, plate)) : null
 }
 
 /**
  * Where a plan point standing on `slabId` finds a floor finish a script built (a room's on its
  * plate, or the slab's own surface script): the top of that build, in level coordinates, so a rug
  * or a sofa stands on the boards rather than in them. Null where no script builds on that slab
- * there. Reads the level's children, and its slabs only once a scripted room holds the point.
+ * there. Only rooms on this plate can supply a finish.
  */
 export function floorFinishTopAt(
   nodes: SceneNodes,
@@ -73,28 +77,44 @@ export function floorFinishTopAt(
   x: number,
   z: number,
 ): number | null {
-  const slab = nodes[slabId]
-  if (slab?.type === 'slab' && slab.surfaceScript) {
+  const slab = own(nodes, slabId)
+  if (!isNativeSlab(slab)) return null
+  if (slab.surfaceScript) {
     const top = slabScriptSurface(nodes, slab.id)
-    if (top === null || !containsPoint([{ outer: slab.polygon, holes: slab.holes ?? [] }], [x, z]))
+    const rawHeight = slab.surfaceScript.manifest?.bounds?.max?.[1]
+    if (
+      top === null ||
+      typeof rawHeight !== 'number' ||
+      !Number.isFinite(rawHeight) ||
+      !containsPoint([{ outer: slab.polygon, holes: slab.holes ?? [] }], [x, z])
+    )
       return null
-    return top + FLOOR_SCRIPT_LIFT + Math.max(0, slab.surfaceScript.manifest.bounds.max[1])
+    return top + FLOOR_SCRIPT_LIFT + Math.max(0, rawHeight)
   }
-  const level = nodes[levelId]
+  // roomFloorPlate only elects slabs listing the room. Most placement probes can stop
+  // here, before reading the level's children. Keep level order for overlapping scripts.
+  const room = (id: string) => {
+    const node = own(nodes, id)
+    return node?.type === 'zone' ? node : undefined
+  }
+  if (!slab.zoneIds?.some((id) => room(id)?.floor?.script)) return null
+  const level = own(nodes, levelId)
   if (level?.type !== 'level') return null
   let slabs: SlabNode[] | undefined
   for (const id of level.children) {
-    const zone = nodes[id]
-    if (zone?.type !== 'zone' || !zone.floor?.script) continue
+    const zone = room(id)
+    if (!zone?.floor?.script) continue
+    const rawHeight = zone.floor.script.manifest?.bounds?.max?.[1]
+    if (typeof rawHeight !== 'number' || !Number.isFinite(rawHeight)) continue
     if (!containsPoint([{ outer: zone.polygon, holes: zone.holes ?? [] }], [x, z])) continue
     slabs ??= level.children.flatMap((child) => {
-      const node = nodes[child]
-      return node?.type === 'slab' ? [node] : []
+      const node = own(nodes, child)
+      return isNativeSlab(node) ? [node] : []
     })
     const plate = roomFloorPlate(slabs, zone.id)
     if (plate?.id !== slabId) continue
-    const height = Math.max(0, zone.floor.script.manifest.bounds.max[1])
-    return plateTop(plate) + FLOOR_SCRIPT_LIFT + height
+    const height = Math.max(0, rawHeight)
+    return plateTop(liftedManualSlab(nodes, plate)) + FLOOR_SCRIPT_LIFT + height
   }
   return null
 }
@@ -136,8 +156,8 @@ export function slabSurfaceScriptInputs(
   nodes: SceneNodes,
   slabId: string,
 ): FloorScriptInputs | null {
-  const slab = nodes[slabId]
-  if (slab?.type !== 'slab' || isFloorPlate(slab) || hasSlabSlope(slab) || slab.polygon.length < 3)
+  const slab = own(nodes, slabId)
+  if (!isNativeSlab(slab) || isFloorPlate(slab) || hasSlabSlope(slab) || slab.polygon.length < 3)
     return null
   return {
     polygon: roundRing(slab.polygon),
@@ -151,9 +171,9 @@ export function slabSurfaceScriptInputs(
  * null when the slab has no surface a script builds on.
  */
 export function slabScriptSurface(nodes: SceneNodes, slabId: string): number | null {
-  const slab = nodes[slabId]
-  if (slab?.type !== 'slab' || !slabSurfaceScriptInputs(nodes, slabId)) return null
-  return liftedManualSlab(nodes, slab).elevation
+  const slab = own(nodes, slabId)
+  if (!isNativeSlab(slab) || !slabSurfaceScriptInputs(nodes, slabId)) return null
+  return liftedManualSlab(nodes, slab).elevation ?? DEFAULT_SLAB_ELEVATION
 }
 
 /** The key a floor script keeps of the floor it was built for (`ZoneFloorScript.inputs`). */

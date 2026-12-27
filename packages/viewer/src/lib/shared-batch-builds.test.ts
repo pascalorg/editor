@@ -6,6 +6,7 @@ import {
   type Material,
   Matrix4,
   MeshStandardMaterial,
+  OrthographicCamera,
   PerspectiveCamera,
   Scene,
   type Texture,
@@ -23,7 +24,9 @@ import { acquireEngineRenderer } from '../engine/renderer-lifecycle'
 import { OVERLAY_LAYER, SCENE_LAYER } from './layers'
 import {
   installSharedBatchSetup,
+  isBatchDrawParametersCurrent,
   shareBatchBuilds,
+  sortBatchByGeometryThenDepth,
   updateDrawParameters,
 } from './shared-batch-builds'
 
@@ -438,4 +441,233 @@ test('draw caches do not retain temporary capture cameras', () => {
   })
   expect(result.stderr.toString()).toBe('')
   expect(result.exitCode).toBe(0)
+})
+
+test('the built-in geometry sort reuses its stationary draw list and matches Three after edits', () => {
+  const material = new MeshStandardNodeMaterial()
+  const mesh = page(material, 0)
+  mesh.setCustomSort(sortBatchByGeometryThenDepth)
+  const camera = new PerspectiveCamera()
+  camera.position.z = 10
+  camera.updateMatrixWorld()
+  const update = () => updateDrawParameters(mesh as never, camera, material, 'merged')
+  update()
+  const read = mesh.getMatrixAt.bind(mesh)
+  let reads = 0
+  mesh.getMatrixAt = (...args) => {
+    reads++
+    return read(...args)
+  }
+  for (let i = 0; i < 8; i++) update()
+  expect(reads).toBe(0)
+  mesh.setVisibleAt(1, false)
+  update()
+  expect(reads).toBeGreaterThan(0)
+  const internals = mesh as unknown as { _mergedDrawInstanceCounts: Int32Array }
+  const cached = [...internals._mergedDrawInstanceCounts]
+  ;(mesh as any)._updateDrawParameters(camera, mesh.geometry, material, 'merged')
+  expect([...internals._mergedDrawInstanceCounts]).toEqual(cached)
+})
+
+test('TRAA subpixel view jitter reuses cached draw lists without dirtying the indirect texture', () => {
+  const material = new MeshStandardNodeMaterial()
+  const mesh = page(material, 0)
+  const persp = new PerspectiveCamera(50, 16 / 9, 0.1, 100)
+  persp.position.set(1, 2, 12)
+  persp.lookAt(1, 0, 0)
+  persp.updateMatrixWorld()
+
+  const ortho = new OrthographicCamera(-8, 12, 6, -4, 0.1, 100)
+  ortho.zoom = 1.5
+  ortho.position.set(1, 2, 12)
+  ortho.lookAt(1, 0, 0)
+  ortho.updateMatrixWorld()
+  ortho.updateProjectionMatrix()
+
+  const halton: [number, number][] = [
+    [0.0, 0.0],
+    [0.25, -0.17],
+    [-0.25, 0.17],
+    [0.375, -0.39],
+    [-0.4375, 0.44],
+  ]
+
+  for (const cam of [persp, ortho]) {
+    cam.setViewOffset(1600, 900, halton[0]![0], halton[0]![1], 1600, 900)
+    updateDrawParameters(mesh as never, cam as never, material, 'merged')
+    const versionAfterFirst = mesh._indirectTexture.version
+    let reads = 0
+    const read = mesh.getMatrixAt.bind(mesh)
+    mesh.getMatrixAt = (...args) => {
+      reads++
+      return read(...args)
+    }
+    try {
+      for (const [dx, dy] of halton.slice(1)) {
+        cam.setViewOffset(1600, 900, dx, dy, 1600, 900)
+        expect(isBatchDrawParametersCurrent(mesh as never, cam as never, material, 'merged')).toBe(
+          true,
+        )
+        updateDrawParameters(mesh as never, cam as never, material, 'merged')
+      }
+      expect(reads).toBe(0)
+      expect(mesh._indirectTexture.version).toBe(versionAfterFirst)
+
+      // A true sub-viewport tile offset is not TRAA jitter and must recompute.
+      cam.setViewOffset(1600, 900, 0, 0, 800, 900)
+      expect(isBatchDrawParametersCurrent(mesh as never, cam as never, material, 'merged')).toBe(
+        false,
+      )
+      updateDrawParameters(mesh as never, cam as never, material, 'merged')
+      expect(reads).toBeGreaterThan(0)
+      expect(mesh._indirectTexture.version).toBeGreaterThan(versionAfterFirst)
+    } finally {
+      mesh.getMatrixAt = read
+      cam.clearViewOffset()
+    }
+  }
+})
+
+test('same-camera hits keep _indirectTexture clean while camera switches re-upload it', () => {
+  const material = new MeshStandardNodeMaterial()
+  const mesh = page(material, 0)
+  const eye = new PerspectiveCamera(50, 1, 0.1, 100)
+  eye.position.set(0, 0, 10)
+  eye.lookAt(0, 0, 0)
+  eye.updateMatrixWorld()
+  const shadow = new PerspectiveCamera(50, 1, 0.1, 100)
+  shadow.position.set(10, 10, 10)
+  shadow.lookAt(0, 0, 0)
+  shadow.updateMatrixWorld()
+
+  updateDrawParameters(mesh as never, eye as never, material, 'merged')
+  const v1 = mesh._indirectTexture.version
+  // Repeated same-camera draws skip copying and do not bump the indirect texture version.
+  for (let i = 0; i < 4; i++) {
+    updateDrawParameters(mesh as never, eye as never, material, 'merged')
+  }
+  expect(mesh._indirectTexture.version).toBe(v1)
+  expect(isBatchDrawParametersCurrent(mesh as never, eye as never, material, 'merged')).toBe(true)
+
+  // Switching to shadow camera updates the mesh, and switching back to eye must restore & dirty it.
+  updateDrawParameters(mesh as never, shadow as never, material, 'merged')
+  const v2 = mesh._indirectTexture.version
+  expect(v2).toBeGreaterThan(v1)
+  expect(isBatchDrawParametersCurrent(mesh as never, eye as never, material, 'merged')).toBe(false)
+  updateDrawParameters(mesh as never, eye as never, material, 'merged')
+  expect(mesh._indirectTexture.version).toBeGreaterThan(v2)
+  expect(isBatchDrawParametersCurrent(mesh as never, eye as never, material, 'merged')).toBe(true)
+})
+
+test('proportional viewport resize invalidates TRAA draw-list cache so edge geometry is not culled', () => {
+  const material = new MeshStandardNodeMaterial()
+
+  // Orthographic frustum [-1, 1] at z=0: edge box at x=1.005 is outside 1 px at 1600x900
+  // (1 px = 0.00125) but enters the frustum at 160x90 with 0.5 px jitter (0.5 px = 0.00625).
+  const orthoMesh = new BatchedMesh(4, 256, 512, material) as Internals & {
+    _multiDrawCount: number
+  }
+  const smallBox = orthoMesh.addGeometry(new BoxGeometry(0.0001, 0.0001, 0.0001))
+  const insideId = orthoMesh.addInstance(smallBox)
+  const edgeId = orthoMesh.addInstance(smallBox)
+  orthoMesh.setMatrixAt(insideId, new Matrix4().makeTranslation(0, 0, 0))
+  orthoMesh.setMatrixAt(edgeId, new Matrix4().makeTranslation(1.005, 0, 0))
+  orthoMesh.updateMatrixWorld()
+
+  const ortho = new OrthographicCamera(-1, 1, 1, -1, 0.1, 100)
+  ortho.position.z = 5
+  ortho.updateMatrixWorld()
+
+  ortho.setViewOffset(1600, 900, 0, 0, 1600, 900)
+  updateDrawParameters(orthoMesh as never, ortho as never, material, 'merged')
+  expect(orthoMesh._multiDrawCount).toBe(1)
+
+  // Downsizing proportionally keeps the unjittered projection identical, so the cache key MUST
+  // include viewport dimensions and rebuild with the wider 1 px margin.
+  ortho.setViewOffset(160, 90, 0.5, 0, 160, 90)
+  expect(isBatchDrawParametersCurrent(orthoMesh as never, ortho as never, material, 'merged')).toBe(
+    false,
+  )
+  updateDrawParameters(orthoMesh as never, ortho as never, material, 'merged')
+  expect(orthoMesh._multiDrawCount).toBe(2)
+
+  // Perspective camera: same proportional resize invalidation check.
+  const persp = new PerspectiveCamera(50, 16 / 9, 0.1, 100)
+  persp.position.z = 5
+  persp.updateMatrixWorld()
+  const halfW = Math.tan((50 * Math.PI) / 360) * 5 * (16 / 9)
+  const perspMesh = new BatchedMesh(4, 256, 512, material) as Internals & {
+    _multiDrawCount: number
+  }
+  const pg = perspMesh.addGeometry(new BoxGeometry(0.0001, 0.0001, 0.0001))
+  perspMesh.setMatrixAt(perspMesh.addInstance(pg), new Matrix4())
+  perspMesh.setMatrixAt(
+    perspMesh.addInstance(pg),
+    new Matrix4().makeTranslation(halfW * 1.005, 0, 0),
+  )
+  perspMesh.updateMatrixWorld()
+
+  persp.setViewOffset(1600, 900, 0, 0, 1600, 900)
+  updateDrawParameters(perspMesh as never, persp as never, material, 'merged')
+  expect(perspMesh._multiDrawCount).toBe(1)
+
+  persp.setViewOffset(160, 90, 0.5, 0, 160, 90)
+  expect(isBatchDrawParametersCurrent(perspMesh as never, persp as never, material, 'merged')).toBe(
+    false,
+  )
+  updateDrawParameters(perspMesh as never, persp as never, material, 'merged')
+  expect(perspMesh._multiDrawCount).toBe(2)
+})
+
+test('BatchedMesh draw-list cache invalidates on instance matrix, visibility, add/delete and resize changes', () => {
+  const material = new MeshStandardNodeMaterial()
+  const mesh = new BatchedMesh(4, 256, 512, material) as Internals & {
+    _multiDrawCount: number
+  }
+  const g = mesh.addGeometry(new BoxGeometry(0.5, 0.5, 0.5))
+  const id0 = mesh.addInstance(g)
+  const id1 = mesh.addInstance(g)
+  mesh.setMatrixAt(id0, new Matrix4().makeTranslation(0, 0, 0))
+  mesh.setMatrixAt(id1, new Matrix4().makeTranslation(500, 0, 0)) // starts outside frustum
+  mesh.updateMatrixWorld()
+
+  const cam = new PerspectiveCamera(50, 16 / 9, 0.1, 100)
+  cam.position.z = 5
+  cam.updateMatrixWorld()
+  cam.setViewOffset(1600, 900, 0.25, -0.25, 1600, 900)
+
+  updateDrawParameters(mesh as never, cam as never, material, 'merged')
+  expect(mesh._multiDrawCount).toBe(1)
+  expect(isBatchDrawParametersCurrent(mesh as never, cam as never, material, 'merged')).toBe(true)
+
+  // Moving culled instance into view via setMatrixAt must invalidate and include it.
+  mesh.setMatrixAt(id1, new Matrix4().makeTranslation(1, 0, 0))
+  expect(isBatchDrawParametersCurrent(mesh as never, cam as never, material, 'merged')).toBe(false)
+  updateDrawParameters(mesh as never, cam as never, material, 'merged')
+  expect(mesh._multiDrawCount).toBe(2)
+
+  // Hiding an instance must invalidate.
+  mesh.setVisibleAt(id0, false)
+  expect(isBatchDrawParametersCurrent(mesh as never, cam as never, material, 'merged')).toBe(false)
+  updateDrawParameters(mesh as never, cam as never, material, 'merged')
+  expect(mesh._multiDrawCount).toBe(1)
+
+  // Adding an instance must invalidate.
+  const id2 = mesh.addInstance(g)
+  mesh.setMatrixAt(id2, new Matrix4().makeTranslation(-1, 0, 0))
+  expect(isBatchDrawParametersCurrent(mesh as never, cam as never, material, 'merged')).toBe(false)
+  updateDrawParameters(mesh as never, cam as never, material, 'merged')
+  expect(mesh._multiDrawCount).toBe(2)
+
+  // Deleting an instance must invalidate.
+  mesh.deleteInstance(id2)
+  expect(isBatchDrawParametersCurrent(mesh as never, cam as never, material, 'merged')).toBe(false)
+  updateDrawParameters(mesh as never, cam as never, material, 'merged')
+  expect(mesh._multiDrawCount).toBe(1)
+
+  // Resizing instance buffer (replacing textures) must invalidate.
+  mesh.setInstanceCount(8)
+  expect(isBatchDrawParametersCurrent(mesh as never, cam as never, material, 'merged')).toBe(false)
+  updateDrawParameters(mesh as never, cam as never, material, 'merged')
+  expect(mesh._multiDrawCount).toBe(1)
 })

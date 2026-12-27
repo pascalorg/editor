@@ -6,6 +6,7 @@ import {
   fusesAtCorner,
   getOpeningWallPlacement,
   getWallThickness,
+  isNativeWall,
   type OpeningCasingHost,
   openingCasingWidth,
   openingExteriorFace,
@@ -129,7 +130,7 @@ export function resolveWindowGeometryDependencies(
 ): WindowGeometryDeps {
   const effective = options?.effectiveNode ?? (<T extends AnyNode>(candidate: T) => candidate)
   const parent = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
-  const wall = parent?.type === 'wall' ? effective(parent as WallNode) : undefined
+  const wall = isNativeWall(parent) ? effective(parent as WallNode) : undefined
   const wallThickness = wall ? getWallThickness(wall) : DEFAULT_WALL_THICKNESS
   const frameDepth = resolveOpeningFrameDepth(node, wallThickness)
 
@@ -144,7 +145,7 @@ export function resolveWindowGeometryDependencies(
   )
   const wallDepth =
     casingHost?.thickness ??
-    (hostNode?.type === 'wall' ? getWallThickness(effective(hostNode as WallNode)) : frameDepth)
+    (isNativeWall(hostNode) ? getWallThickness(effective(hostNode as WallNode)) : frameDepth)
   const exteriorFace = openingExteriorFace(node, nodes)
   const facing = openingHostFacing({ rotation: [0, placement.rotation[1], 0] })
   const exteriorSign = ((exteriorFace === 'a' ? 1 : -1) * facing) as 1 | -1
@@ -2973,6 +2974,10 @@ function addSashHardware(node: RenderWindowNode, sash: THREE.Object3D, interior:
   }
 }
 
+// Width and height are unbounded in saved scenes; past these counts per leaf the pieces widen instead.
+const WINDOW_SHUTTER_MAX_BOARDS = 32
+const WINDOW_SHUTTER_MAX_LOUVERS = 128
+
 /** Finish existing sash groups so pose/export animate every attached part together. */
 function addWindowDetails(node: RenderWindowNode, mesh: THREE.Object3D) {
   const hasHardware =
@@ -3046,14 +3051,15 @@ function addWindowDetails(node: RenderWindowNode, mesh: THREE.Object3D) {
             z - (leaf === shutter ? 0 : exterior * 0.02),
           )
         if (node.shutters === 'board-batten') {
-          const count = Math.ceil(width / 0.1)
+          const pitch = Math.max(0.1, width / WINDOW_SHUTTER_MAX_BOARDS)
+          const count = Math.min(WINDOW_SHUTTER_MAX_BOARDS, Math.ceil(width / pitch))
           for (let i = 0; i < count; i++) {
-            const boardWidth = Math.min(0.1, width - i * 0.1)
+            const boardWidth = Math.min(pitch, width - i * pitch)
             board(
               boardWidth - Math.min(0.002, boardWidth * 0.05),
               height,
               0.02,
-              -width / 2 + i * 0.1 + boardWidth / 2,
+              -width / 2 + i * pitch + boardWidth / 2,
               0,
             )
           }
@@ -3068,8 +3074,13 @@ function addWindowDetails(node: RenderWindowNode, mesh: THREE.Object3D) {
           const innerW = width - 2 * border
           const innerH = height - 2 * border
           if (node.shutters === 'louvered') {
-            for (let y = -innerH / 2 + 0.02; y < innerH / 2; y += 0.04)
-              board(innerW, Math.min(0.034, innerH), 0.012, 0, y).rotation.x =
+            const pitch = Math.max(0.04, innerH / WINDOW_SHUTTER_MAX_LOUVERS)
+            for (
+              let i = 0, y = -innerH / 2 + pitch / 2;
+              i < WINDOW_SHUTTER_MAX_LOUVERS && y < innerH / 2;
+              i++, y += pitch
+            )
+              board(innerW, Math.min(pitch * 0.85, innerH), 0.012, 0, y).rotation.x =
                 (-exterior * Math.PI) / 6
             if (height > 1.2) board(innerW, border, 0.03, 0, 0)
           } else {

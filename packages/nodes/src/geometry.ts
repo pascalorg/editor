@@ -1,3 +1,18 @@
+import type { ElementLike } from '@pascal-app/core'
+import {
+  downspoutMount,
+  isGeneralElement,
+  isNativeBeam,
+  isNativeDoor,
+  isNativeRoof,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+  isRidgeVent,
+  type RoofVentNode,
+} from '@pascal-app/core'
+import type { PlainGeometryBuilder } from '@pascal-app/core/geometry'
+import { isNativeStair } from '@pascal-app/core/schema'
 import { buildPlainElementGeometry } from './element/plain-geometry'
 import { buildElementRecipe, ELEMENT_RECIPE_IDS } from './element/recipes'
 
@@ -17,16 +32,14 @@ import {
   type DoorNode,
   type DormerNode,
   type DownspoutNode,
+  drawsApartFromRoof,
   type ElementContracts,
-  type ElementNode,
   type ElevatorNode,
   type FenceFeatureNode,
   type FenceNode,
   type GeometryContext,
   type GutterNode,
   type HedgeNode,
-  hasSegmentMaterialOverride,
-  isIndependentRoofSegment,
   isScriptedNode,
   type LawnNode,
   type LeanToExtensionNode,
@@ -368,14 +381,15 @@ function transformParentOf(
   current: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): AnyNode | undefined {
-  if (current.type === 'window' && current.dormerId) {
+  if (isNativeWindow(current) && current.dormerId) {
     return nodes[current.dormerId] ?? (current.parentId ? nodes[current.parentId] : undefined)
   }
-  if ((current.type === 'door' || current.type === 'window') && current.roofSegmentId) {
+  if ((isNativeDoor(current) || isNativeWindow(current)) && current.roofSegmentId) {
     return nodes[current.roofSegmentId]
   }
   if (current.type === 'downspout') {
-    const gutter = current.gutterId ? nodes[current.gutterId] : undefined
+    const { gutterId } = downspoutMount(current)
+    const gutter = gutterId ? nodes[gutterId] : undefined
     const segId =
       gutter && 'roofSegmentId' in gutter && typeof gutter.roofSegmentId === 'string'
         ? gutter.roofSegmentId
@@ -403,7 +417,7 @@ export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): 
       removers.push(
         registry.register<{
           type: string
-          params: ElementNode['params']
+          params: ElementLike['params']
           contracts?: ElementContracts
         }>(id, (input) => ({
           ...buildElementRecipe(id, 1, input.node.params, input.detail, input.node.contracts),
@@ -425,10 +439,18 @@ export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): 
     removers.push(registry.register('procedural-item', buildPlainProceduralGeometry))
     removers.push(registry.register('beam', buildPlainBeamGeometry))
     removers.push(registry.register('solar-panel', buildPlainSolarPanelGeometry))
-    removers.push(registry.register('box-vent', buildPlainBoxVentGeometry))
-    removers.push(registry.register('eyebrow-vent', buildPlainEyebrowVentGeometry))
-    removers.push(registry.register('ridge-vent', buildPlainRidgeVentGeometry))
-    removers.push(registry.register('turbine-vent', buildPlainTurbineVentGeometry))
+    const vents = {
+      'box-vent': buildPlainBoxVentGeometry,
+      'eyebrow-vent': buildPlainEyebrowVentGeometry,
+      'ridge-vent': buildPlainRidgeVentGeometry,
+      'turbine-vent': buildPlainTurbineVentGeometry,
+    }
+    removers.push(
+      registry.register<RoofVentNode>('roof-vent', (input) => {
+        const builder = vents[input.node.shapeSource.recipeId] as PlainGeometryBuilder<RoofVentNode>
+        return builder(input)
+      }),
+    )
     removers.push(registry.register('chimney', buildPlainChimneyGeometry))
     removers.push(registry.register('cupola', buildPlainCupolaGeometry))
     removers.push(registry.register('gutter', buildPlainGutterGeometry))
@@ -480,7 +502,7 @@ export function createBuiltinGeometryBuilder(
   let hasLeanTo = false
   for (const node of Object.values(nodes)) {
     if (node.type === 'lean-to-extension') hasLeanTo = true
-    if (node.type === 'element' && node.hostedBy) {
+    if (isGeneralElement(node) && node.hostedBy) {
       const children = openingsByHost.get(node.hostedBy.hostId) ?? []
       children.push(node)
       openingsByHost.set(node.hostedBy.hostId, children)
@@ -508,7 +530,7 @@ export function createBuiltinGeometryBuilder(
         current.type === 'level' ||
         current.type === 'building' ||
         current.type === 'site' ||
-        current.type === 'wall'
+        isNativeWall(current)
       ) {
         return result
       }
@@ -526,7 +548,7 @@ export function createBuiltinGeometryBuilder(
     const actualPose = leanToParentLocalPoseMatrix(effectiveLeanTo, parent).multiply(chain)
     return applyPoseCorrection(result, storedPose, actualPose)
   }
-  const buildNode = (node: AnyNode): PlainGeometryResult | undefined => {
+  const buildNode = (node: AnyNode, individualParts = false): PlainGeometryResult | undefined => {
     if (isScriptedNode(node)) {
       const result = scriptGeometry.get(node.source.artifact)
       if (!result) return undefined
@@ -548,18 +570,18 @@ export function createBuiltinGeometryBuilder(
     }
     // The parent shell already contains these segments; independent/painted ones draw separately.
     if (
+      !individualParts &&
       node.type === 'roof-segment' &&
       node.parentId &&
-      nodes[node.parentId]?.type === 'roof' &&
-      !hasSegmentMaterialOverride(node) &&
-      !isIndependentRoofSegment(node)
+      isNativeRoof(nodes[node.parentId]) &&
+      !drawsApartFromRoof(node)
     )
       return undefined
 
-    const builder = registry.get(node.type)
+    const builder = registry.get(isGeneralElement(node) ? 'element' : node.type)
     if (!builder) return undefined
 
-    if (node.type === 'element')
+    if (isGeneralElement(node))
       return builder({
         node,
         deps: resolveRecipeDependencies(node, {
@@ -570,7 +592,7 @@ export function createBuiltinGeometryBuilder(
         depsVersion: 'export',
       })
 
-    if (node.type === 'door') {
+    if (isNativeDoor(node)) {
       const deps = resolveDoorGeometryDependenciesForNodes(node as DoorNode, nodes)
       return builder({
         node,
@@ -580,7 +602,7 @@ export function createBuiltinGeometryBuilder(
       })
     }
 
-    if (node.type === 'window') {
+    if (isNativeWindow(node)) {
       const deps = resolveWindowGeometryDependenciesForNodes(node as WindowNode, nodes)
       return builder({
         node,
@@ -600,7 +622,7 @@ export function createBuiltinGeometryBuilder(
       })
     }
 
-    if (node.type === 'slab') {
+    if (isNativeSlab(node)) {
       return builder({
         node: node as SlabNode,
         deps: { nodes } as unknown as JsonValue,
@@ -609,7 +631,7 @@ export function createBuiltinGeometryBuilder(
       })
     }
 
-    if (node.type === 'wall') {
+    if (isNativeWall(node)) {
       const deps = resolveWallGeometryDependenciesForNodes(node as WallNode, nodes)
       return builder({
         node: node as WallNode,
@@ -619,7 +641,7 @@ export function createBuiltinGeometryBuilder(
       })
     }
 
-    if (node.type === 'beam') {
+    if (isNativeBeam(node)) {
       const top = beamTopElevation(nodes as Record<AnyNodeId, AnyNode>, node)
       return builder({ node, deps: { top }, detail: 'high', depsVersion: 'export' })
     }
@@ -650,12 +672,7 @@ export function createBuiltinGeometryBuilder(
       )
     }
 
-    if (
-      node.type === 'box-vent' ||
-      node.type === 'eyebrow-vent' ||
-      node.type === 'turbine-vent' ||
-      node.type === 'cupola'
-    ) {
+    if ((node.type === 'roof-vent' && !isRidgeVent(node)) || node.type === 'cupola') {
       const segment = resolveHostSegment(node, nodes)
       if (!segment) return undefined
       const result = builder({
@@ -672,11 +689,11 @@ export function createBuiltinGeometryBuilder(
       )
     }
 
-    if (node.type === 'ridge-vent') {
+    if (isRidgeVent(node)) {
       const segment = resolveHostSegment(node, nodes)
       if (!segment) return undefined
       const parentRoof =
-        segment.parentId && nodes[segment.parentId]?.type === 'roof'
+        segment.parentId && isNativeRoof(nodes[segment.parentId])
           ? nodes[segment.parentId]
           : undefined
       const result = builder({
@@ -740,8 +757,8 @@ export function createBuiltinGeometryBuilder(
     if (node.type === 'dormer') {
       const segment = resolveHostSegment(node, nodes)
       if (!segment) return undefined
-      const windows = (childrenByParent.get(node.id) ?? []).filter(
-        (child): child is WindowNode => child.type === 'window',
+      const windows = (childrenByParent.get(node.id) ?? []).filter((child): child is WindowNode =>
+        isNativeWindow(child),
       )
       return builder({
         node: node as DormerNode,
@@ -855,15 +872,15 @@ export function createBuiltinGeometryBuilder(
       sceneNodes: nodes as Record<AnyNodeId, AnyNode>,
     }
     const deps =
-      node.type === 'stair' || node.type === 'stair-segment'
+      isNativeStair(node) || node.type === 'stair-segment'
         ? { nodes: nodes as never }
-        : node.type === 'roof' || node.type === 'roof-segment'
+        : isNativeRoof(node) || node.type === 'roof-segment'
           ? resolveRoofGeometryDependencies(node, ctx)
           : resolveRecipeDependencies(node, ctx)
     return builder({ node, deps, detail: 'high', depsVersion: 'export' })
   }
-  return (node: AnyNode) => {
-    const result = buildNode(node)
+  return (node: AnyNode, options?: { individualParts?: boolean }) => {
+    const result = buildNode(node, options?.individualParts)
     return result ? applyLeanToAncestorPose(node, result) : undefined
   }
 }

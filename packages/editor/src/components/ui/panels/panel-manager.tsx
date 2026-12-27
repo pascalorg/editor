@@ -3,33 +3,22 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type BuildingNode,
-  type CeilingNode,
-  type ChimneyNode,
-  type ColumnNode,
-  type DoorNode,
-  type DormerNode,
-  type ElevatorNode,
-  type FenceNode,
-  isMoveLocked,
   isNodeDuplicable,
-  type ItemNode,
-  type RoofNode,
-  type RoofSegmentNode,
-  type SlabNode,
-  type StairNode,
-  type StairSegmentNode,
+  isRegistryMovable,
+  usePascalI18n,
   useScene,
-  type WallNode,
-  type WindowNode, usePascalI18n,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSelectedRoom, useZoneRoom } from '../../../hooks/use-selected-room'
+import { deleteByHand } from '../../../lib/edit-consent'
+import { plateRoom } from '../../../lib/floor-footprints'
+import { FloorFoundationPanel } from './floor-foundation-panel'
 import { FloorOpeningPanel } from './floor-opening-panel'
 import { OpenRoomPanel, RoomPanel } from './room-panel'
 import { useIsMobile } from '@pascal-app/viewer/ui'
 import { shouldShowEditingControls } from '../../../lib/interaction/overlay-policy'
+import { registryMoveDisabled } from '../../../lib/node-action-movement'
 import { captureElementActionOrigin, completeElementAction } from '../../../lib/room-zone-routing'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import useEditor from '../../../store/use-editor'
@@ -41,62 +30,32 @@ import { MobileSelectionBar } from './mobile-selection-bar'
 import { MultiParametricInspector } from './multi-parametric-inspector'
 import { MultiSelectionPanel } from './multi-selection-panel'
 import { getNodeDisplay, getTypeDisplay } from './node-display'
-import { InspectedNodesContext } from './panel-wrapper'
+import { InspectedNodesContext, InspectorFooterContext } from './panel-wrapper'
 import { ParametricInspector } from './parametric-inspector'
 import { ReferencePanel } from './reference-panel'
 import { formatSelectionBreakdown } from './selection-breakdown'
 
-type MovableNode =
-  | ItemNode
-  | WindowNode
-  | DoorNode
-  | ElevatorNode
-  | CeilingNode
-  | ChimneyNode
-  | ColumnNode
-  | DormerNode
-  | SlabNode
-  | WallNode
-  | FenceNode
-  | RoofNode
-  | RoofSegmentNode
-  | StairNode
-  | StairSegmentNode
-  | BuildingNode
-
-const MOVABLE_TYPES = new Set<string>([
-  'item',
-  'window',
-  'door',
-  'elevator',
-  'ceiling',
-  'chimney',
-  'column',
-  'dormer',
-  'slab',
-  'wall',
-  'fence',
-  'roof',
-  'roof-segment',
-  'stair',
-  'stair-segment',
-  'building',
-])
-
-function isMovableNode(node: AnyNode | null): node is MovableNode {
-  return !!node && MOVABLE_TYPES.has(node.type)
-}
-
-function panelForType(type: string | null, footer?: React.ReactNode) {
-  if (!type) return null
+function panelForNode(node: AnyNode | null, footer?: React.ReactNode) {
+  if (!node) return null
+  // A footprint's floor is edited as Floor & foundation: its changes move the building on it, are
+  // refused with a reason and can be offered to every footprint under one storey, which no
+  // generated field expresses. Its holes are the slab's generated rows, shown under it.
+  if ('plateRole' in node && node.plateRole==='base')
+    return (
+      <InspectorFooterContext.Provider value={footer}>
+        <FloorFoundationPanel
+          node={node}
+          onClose={() => useViewer.getState().setSelection({ selectedIds: [] })}
+        >
+          <ParametricInspector embedded nodeId={node.id} />
+        </FloorFoundationPanel>
+      </InspectorFooterContext.Provider>
+    )
   // Every kind now renders through `<ParametricInspector>`, which either
   // composes auto-derived editors from `parametrics.groups` or lazy-
   // loads the kind-owned panel via `parametrics.customPanel`. The
   // hardcoded switch is gone — all per-kind panel layout lives in
-  // `nodes/src/<kind>/panel.tsx`. The `type` arg is preserved for
-  // future cases where we might want a non-registry fallback (e.g.
-  // reference scale, paint mode); leave the function shape intact.
-  void type
+  // `nodes/src/<kind>/panel.tsx`.
   return <ParametricInspector footer={footer} />
 }
 
@@ -113,7 +72,6 @@ function MobilePanelLayer({
   const setSelection = useViewer((s) => s.setSelection)
   const setSelectedReferenceId = useEditor((s) => s.setSelectedReferenceId)
   const setMovingNode = useEditor((s) => s.setMovingNode)
-  const deleteNode = useScene((s) => s.deleteNode)
   const [isSheetOpen, setIsSheetOpen] = useState(false)
 
   // Reset sheet open state when the selection changes / clears
@@ -128,24 +86,24 @@ function MobilePanelLayer({
   }, [setSelection, setSelectedReferenceId])
 
   const handleMove = useCallback(() => {
-    if (!isMovableNode(node)) return
+    if (!node) return
     sfxEmitter.emit('sfx:item-pick')
     setMovingNode(node)
     clearSelection()
   }, [node, setMovingNode, clearSelection])
 
   const handleDuplicate = useCallback(() => {
-    if (isMovableNode(node)) duplicateNodeAndPickUp(node)
+    if (node) duplicateNodeAndPickUp(node)
   }, [node])
 
   const handleDelete = useCallback(() => {
     if (!node) return
     const origin = captureElementActionOrigin([node.id])
     sfxEmitter.emit('sfx:item-delete')
-    deleteNode(node.id)
+    deleteByHand([node.id])
     clearSelection()
     completeElementAction(origin)
-  }, [node, deleteNode, clearSelection])
+  }, [node, clearSelection])
 
   if (!(node || isReference)) return null
 
@@ -159,7 +117,7 @@ function MobilePanelLayer({
           onDelete={handleDelete}
           onDuplicate={isNodeDuplicable(node) ? handleDuplicate : undefined}
           onEdit={() => setIsSheetOpen((v) => !v)}
-          onMove={isMoveLocked(node) ? undefined : handleMove}
+          onMove={isRegistryMovable(node) && !registryMoveDisabled(node) ? handleMove : undefined}
         />
       )}
       <MobilePanelSheet
@@ -272,6 +230,19 @@ export function PanelManager({
     }
   }, [selectedIds, selectedZoneId, room, setSelectedReferenceId])
 
+  // A raised, sunken or mezzanine room's plate is that room's floor: selecting it selects the room.
+  const plateRoomKey = useScene((s) => {
+    const node = selectedIds.length === 1 ? s.nodes[selectedIds[0] as AnyNodeId] : null
+    const plate = plateRoom(node && 'plateRole' in node ? node : null)
+    return plate ? `${plate.levelId} ${plate.zoneId}` : ''
+  })
+  useEffect(() => {
+    if (!plateRoomKey) return
+    const [levelId, zoneId] = plateRoomKey.split(' ') as [string, string]
+    setSelection({ selectedIds: [] })
+    useEditor.getState().selectRoom({ levelId, zoneId })
+  }, [plateRoomKey, setSelection])
+
   // What the card shows, for its Collections section: a room is its zone.
   const inspectedKey =
     room && selectedIds.length === 0
@@ -332,7 +303,7 @@ export function PanelManager({
         <MobilePanelLayer
           isReference={false}
           node={selectedNode}
-          panel={panelForType(selectedNodeType)}
+          panel={panelForNode(selectedNode)}
         />
       )
     }
@@ -362,6 +333,6 @@ export function PanelManager({
       return <MultiSelectionPanel footer={multiSelectionFooter} />
     }
 
-    return panelForType(selectedNodeType, inspectorFooter)
+    return panelForNode(selectedNode, inspectorFooter)
   }
 }

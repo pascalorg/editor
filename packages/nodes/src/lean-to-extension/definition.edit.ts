@@ -2,9 +2,12 @@ import {
   type AnyNode,
   type AnyNodeId,
   findLevelAncestorId,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
+  isNativeWall,
+  keyLabel,
   type RoofSegmentNode,
   type SceneApi,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import {
@@ -30,7 +33,6 @@ import type { LeanToExtensionNode } from './schema'
 const HEIGHT_HANDLE_OFFSET = 0.25
 const SPAN_HANDLE_OFFSET = 0.3
 const PITCH_HANDLE_OFFSET = 0.3
-const ROOF_EDGE_SNAP_TOLERANCE = 0.3
 const MIN_PITCH = 1
 const MAX_PITCH = 45
 
@@ -43,7 +45,7 @@ function resolveConicalHost(node: LeanToExtensionNode, sceneApi: SceneApi): Roof
 function resolveHostWall(node: LeanToExtensionNode, sceneApi: SceneApi): WallNode | null {
   if (!node.parentId) return null
   const wall = sceneApi.get<WallNode>(node.parentId as AnyNodeId)
-  return wall?.type === 'wall' ? wall : null
+  return isNativeWall(wall) ? wall : null
 }
 
 function resolveAdjacentHeightSnap(
@@ -72,7 +74,7 @@ function resolveHighEdgeConnectionSnap(
     wall,
     sceneApi.nodes(),
   )
-  if (attachment && Math.abs(attachment.highEdgeHeight - newValue) <= ROOF_EDGE_SNAP_TOLERANCE) {
+  if (attachment && Math.abs(attachment.highEdgeHeight - newValue) <= TUNING.line.leanToRoofEdge) {
     return attachment.highEdgeHeight
   }
   return resolveAdjacentHeightSnap(node, newValue, sceneApi)?.highEdgeHeight ?? newValue
@@ -162,7 +164,7 @@ function highEdgeHeightPatch(
 
 function highEdgeHeightHandle(): HandleDescriptor<LeanToExtensionNode> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -202,7 +204,7 @@ function pitchPatch(
 
 function pitchHandle(): HandleDescriptor<LeanToExtensionNode> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: (node) => resolveLeanToLayout({ ...node, pitch: MAX_PITCH }).lowEdgeHeight,
@@ -274,7 +276,7 @@ function spanPatch(
 function spanHandle(side: 'left' | 'right'): HandleDescriptor<LeanToExtensionNode> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: 0.5,
@@ -337,7 +339,7 @@ function circularRadiusPatch(
 function circularRadiusHandle(side: 'left' | 'right'): HandleDescriptor<LeanToExtensionNode> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: 0.25,
@@ -382,7 +384,7 @@ function circularRadiusHandle(side: 'left' | 'right'): HandleDescriptor<LeanToEx
 
 function freestandingRotationHandle(): HandleDescriptor<LeanToExtensionNode> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     shape: 'rotate',
     apply: (node, delta) => ({
@@ -411,7 +413,7 @@ const leanToExtensionHandles: HandleDescriptor<LeanToExtensionNode>[] = [
   freestandingRotationHandle(),
 ]
 leanToExtensionHandles.push({
-  kind: 'linear-resize',
+  kind: 'extent',
   axis: 'z',
   anchor: 'min',
   min: 0.5,
@@ -458,8 +460,8 @@ export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanTo
       key: 'Left click',
       label: 'Place canopy or set the next run point',
     },
-    { key: 'R / T', label: 'Rotate or flip the run side' },
-    { key: 'F', label: 'Cycle mono / gable / butterfly' },
+    { key: keyLabel('turn', 'turnBack'), label: 'Rotate or flip the run side' },
+    { key: keyLabel('form'), label: 'Cycle mono / gable / butterfly' },
     { key: 'Esc', label: 'End run / cancel' },
   ],
 }

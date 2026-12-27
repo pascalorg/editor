@@ -1,11 +1,15 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { nodeRegistry, sceneRegistry, useScene, WallNode } from '@pascal-app/core'
+import { create } from '@react-three/test-renderer'
+import { createElement } from 'react'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three'
 import { resolveMaterialRef } from '../../lib/materials'
 import {
   disposeGeometryChildren,
   type GeometryBuildCacheEntry,
+  GeometrySystem,
   markGeometryBuildOutput,
   shouldReuseGeometryBuild,
 } from './geometry-system'
@@ -58,4 +62,51 @@ describe('shouldReuseGeometryBuild', () => {
     expect(shouldReuseGeometryBuild(cache, 'duct_1', firstGroup, 'same-key')).toBe(false)
     expect(shouldReuseGeometryBuild(cache, 'duct_1', remountedGroup, 'same-key')).toBe(false)
   })
+})
+
+test('geometry level work starts on mount and leaves compiler backlog dirty', async () => {
+  const original = useScene.getState()
+  const restore = nodeRegistry._snapshot()
+  let groups = 0
+  nodeRegistry._register({
+    kind: 'wall',
+    elementBase: true,
+    schemaVersion: 13,
+    computeLevelData: () => groups++,
+    geometry: () => new Group(),
+  } as never)
+  const walls = Array.from({ length: 128 }, (_, i) =>
+    WallNode.parse({ id: `wall_backlog_${i}`, start: [0, i], end: [5, i] }),
+  )
+  const first = walls[0]!.id
+  const standIn = new Group()
+  standIn.userData.compilerStandIn = true
+  sceneRegistry.nodes.set(first, standIn)
+  useScene.setState({
+    nodes: Object.fromEntries(walls.map((wall) => [wall.id, wall])),
+    rootNodeIds: walls.map((wall) => wall.id),
+    dirtyNodes: new Set(walls.map((wall) => wall.id)),
+  })
+  const cancel = globalThis.cancelAnimationFrame
+  globalThis.cancelAnimationFrame ??= () => {}
+  // A frame builds for a few milliseconds and leaves the rest to the next: here none pass.
+  const clock = spyOn(performance, 'now').mockReturnValue(0)
+  const view = await create(createElement(GeometrySystem))
+  try {
+    await view.advanceFrames(5, 0.016)
+    expect(groups).toBe(0)
+    expect(useScene.getState().dirtyNodes.has(first)).toBe(true)
+    sceneRegistry.nodes.set(first, new Group())
+    await view.advanceFrames(1, 0.016)
+    expect(groups).toBe(1)
+    expect(useScene.getState().dirtyNodes.has(first)).toBe(false)
+    expect(useScene.getState().dirtyNodes.has(walls[1]!.id)).toBe(true)
+  } finally {
+    clock.mockRestore()
+    await view.unmount()
+    if (!cancel) Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
+    sceneRegistry.nodes.delete(first)
+    restore()
+    useScene.setState(original, true)
+  }
 })

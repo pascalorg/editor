@@ -1,17 +1,29 @@
-import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/floor-placed-elevation'
+import { METADATA_REFERENCES } from '../contracts/reference-inventory'
+import type { SceneQuarantine, SceneVersionFields } from '../ingress/normalize-scene'
+import { remapWallRow } from '../ingress/wall-incidences'
 import { floorFootprintCreatorId, mintFloorFootprintKey } from '../lib/floor-footprint-key'
 import { keyedFloorPlateId } from '../lib/floor-plate-id'
-import {
-  remapConstructionDimensionReferences,
-  remapMeasurementReferences,
-} from '../lib/measurement-geometry'
-import { remapSurfaceSupportReferences } from '../lib/surface-support-references'
+import { levelById, roomById } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { generateId } from '../schema/base'
 import type { Collection, CollectionId } from '../schema/collections'
+import { nodeSchemaForKind } from '../schema/compiled-node-parsers'
+import { constructionBranch } from '../schema/construction'
+import {
+  ELEMENT_ACTIVATIONS,
+  elementBaseKind,
+  isNativeConstruction,
+  isNativeRoof,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
+import { isElementNode, isElementType, isGeneralElement } from '../schema/element-classes'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
+import { remapPortLinks } from '../services/port-links'
+import { copyLinks, presentReferences, rewriteLinks } from './declared-references'
 
-export type SceneGraph = {
+export type SceneGraph = SceneVersionFields & {
   nodes: Record<AnyNodeId, AnyNode>
   rootNodeIds: AnyNodeId[]
   collections?: Record<CollectionId, Collection>
@@ -27,27 +39,21 @@ function extractIdPrefix(id: string): string {
   return underscoreIndex === -1 ? 'node' : id.slice(0, underscoreIndex)
 }
 
-function remapFloorOpeningReferences(node: AnyNode, ids: Map<string, string>) {
-  if ('hostZoneId' in node && typeof node.hostZoneId === 'string')
-    node.hostZoneId = ids.get(node.hostZoneId) ?? node.hostZoneId
-  if (node.type === 'floor-opening') {
-    if (node.ownerId) {
-      node.ownerId = ids.get(node.ownerId)
-      if (!node.ownerId && node.source === 'plugin:pool') node.source = 'manual'
-    }
-    if (node.legacyPlateCuts)
-      node.legacyPlateCuts = Object.fromEntries(
-        Object.entries(node.legacyPlateCuts).flatMap(([id, cuts]) =>
-          ids.has(id) ? [[ids.get(id)!, cuts]] : [],
-        ),
-      )
+// An old key may have no prefix or the wrong prefix. Use the selected
+// schema's allocator, keeping plugin and open-ended class keys as a fallback.
+export function freshCopyId(node: AnyNode): AnyNodeId {
+  const schema = nodeSchemaForKind(node.type)
+  const generated = schema && constructionBranch(schema, node).shape.id?.safeParse(undefined)
+  return generated?.success && typeof generated.data === 'string'
+    ? generated.data
+    : generateId(extractIdPrefix(node.id))
+}
+
+function detachOpening(node: AnyNode, ids: ReadonlyMap<string, string>) {
+  if (node.type === 'floor-opening' && node.ownerId && !ids.has(node.ownerId)) {
+    node.source = 'manual'
+    delete node.ownerId
   }
-  if ((node.type === 'slab' || node.type === 'ceiling') && node.holeMetadata)
-    node.holeMetadata = node.holeMetadata.map((entry) =>
-      entry.openingId && ids.has(entry.openingId)
-        ? { ...entry, openingId: ids.get(entry.openingId) }
-        : entry,
-    )
 }
 
 /**
@@ -56,16 +62,28 @@ function remapFloorOpeningReferences(node: AnyNode, ids: Map<string, string>) {
  * boundaries and plates, plugin and metadata links, id-keyed maps), so a whole
  * graph clone swaps any string or key that is exactly a cloned node id.
  */
-function remapNodeIdStrings(value: unknown, ids: Map<string, string>): unknown {
+function remapNodeIdStrings(
+  value: unknown,
+  ids: Map<string, string>,
+  protectedPaths?: string[][],
+): unknown {
+  // A plugin can describe just one link. Leave that exact path to its policy
+  // and continue rewriting undeclared siblings, including in the same record.
+  if (protectedPaths?.some((path) => !path.length)) return structuredClone(value)
+  const descend = (key: string) =>
+    protectedPaths?.filter(([field]) => field === key || field === '*').map((path) => path.slice(1))
   if (typeof value === 'string') return ids.get(value) ?? value
-  if (Array.isArray(value)) return value.map((entry) => remapNodeIdStrings(entry, ids))
-  if (value && typeof value === 'object')
+  if (Array.isArray(value))
+    return value.map((entry) => remapNodeIdStrings(entry, ids, descend('[]')))
+  if (value && typeof value === 'object') {
+    const keys = protectedPaths?.some(([field]) => field === '@key')
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [
-        ids.get(key) ?? key,
-        remapNodeIdStrings(entry, ids),
+        keys ? key : (ids.get(key) ?? key),
+        remapNodeIdStrings(entry, ids, descend(key)),
       ]),
     )
+  }
   return value
 }
 
@@ -73,36 +91,129 @@ function remapNodeIdStrings(value: unknown, ids: Map<string, string>): unknown {
 // or the first load re-sorts them and the clone saves a change.
 const SORTED_ID_LISTS = ['boundaryWallIds', 'boundarySeparatorIds', 'zoneIds', 'openingIds']
 
-/** Remap declared element links only; external shared types and owner-local keys survive. */
-export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
-  const remap = <T extends string>(id: T): T => (ids.get(id) ?? id) as T
-  if (node.type === 'element') {
-    if (node.typeId) node.typeId = remap(node.typeId)
-    if (node.containedIn) node.containedIn = remap(node.containedIn)
-    if (node.partOf) node.partOf.assemblyId = remap(node.partOf.assemblyId)
-    if (node.hostedBy) node.hostedBy.hostId = remap(node.hostedBy.hostId)
-    if (node.supportedBy && node.supportedBy.nodeId !== 'ground')
-      node.supportedBy.nodeId = remap(node.supportedBy.nodeId)
-  } else if (node.type === 'element-type') {
-    for (const part of node.parts ?? []) if (part.typeId) part.typeId = remap(part.typeId)
+function remapSurfaceFeature(node: AnyNode, ids: ReadonlyMap<string, string>): void {
+  if (!('surfaceBinding' in node) || !node.surfaceBinding) return
+  const feature = node.surfaceBinding.feature
+  if (feature?.startsWith('countertop:')) {
+    const anchor = feature.slice('countertop:'.length)
+    node.surfaceBinding.feature = `countertop:${ids.get(anchor) ?? anchor}`
   }
 }
 
-export function remapNodeReferences(node: AnyNode, ids: Map<string, string>): AnyNode {
-  if (node.type === 'element' || node.type === 'element-type') {
+/** Remap authored links; external shared types and owner-local keys survive. */
+export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
+  copyLinks(node, ids, 'clone-nodes-into')
+}
+
+// Older children arrays can include embedded objects. Both copy paths
+// normalize those entries to ids before applying their external-link policy.
+function remapTree(
+  copy: AnyNode,
+  ids: ReadonlyMap<string, string>,
+  keepParent = false,
+  keepChildren = false,
+) {
+  if (copy.parentId && typeof copy.parentId === 'string')
+    copy.parentId = ids.get(copy.parentId) ?? (keepParent ? copy.parentId : null)
+  if (!('children' in copy) || !Array.isArray(copy.children)) return
+  const children = (copy.children as unknown[]).flatMap((child) => {
+    const id = typeof child === 'string' ? child : (child as { id?: unknown } | null)?.id
+    if (typeof id !== 'string') return []
+    return ids.get(id) ?? (keepChildren ? id : [])
+  })
+  ;(copy as Record<string, unknown>).children = children
+}
+
+const copiedOwners = METADATA_REFERENCES.filter(
+  (ref) => ref.namespace === 'node' && ref.role === 'internal' && /^metadata\.\w+$/.test(ref.path),
+)
+
+/** The identity and relationship rewrite shared by level and selection copies. */
+export function copyNodeWithRelations(
+  node: AnyNode,
+  idMap: Map<string, string>,
+  { keepExternalParent = false, keepExternalChildren = false, keepPeers = false } = {},
+): AnyNode {
+  const oldId = node.id
+  const newId = idMap.get(oldId)! as AnyNodeId
+
+  // JSON roundtrip: safely strips functions, Object3D, circular refs, etc.
+  const cloned = JSON.parse(JSON.stringify(node)) as AnyNode
+  ;(cloned as Record<string, unknown>).id = newId
+
+  remapTree(cloned, idMap, keepExternalParent, keepExternalChildren)
+
+  const record = cloned as Record<string, unknown>
+  // A copied member joins a copied assembly. A single detached copy no
+  // longer belongs to the source's automatic construction.
+  if (!keepPeers && record.metadata)
+    rewriteLinks(
+      cloned,
+      copiedOwners,
+      (id, ref) => idMap.get(id) ?? (ref.onDelete === 'drop' ? undefined : id),
+    )
+  if (
+    isNativeRoof(cloned) &&
+    cloned.support?.kind === 'roof' &&
+    !idMap.has(cloned.support.roofSegmentId)
+  ) {
+    cloned.support = { kind: 'level' }
+    delete cloned.supportedBy
+  }
+  detachOpening(cloned, idMap)
+  if (isNativeWindow(cloned) && cloned.corner && !keepPeers && !idMap.has(cloned.corner.partnerId))
+    delete cloned.corner
+  copyLinks(cloned, idMap, keepExternalChildren ? 'clone-level-subtree' : 'clone-nodes-into')
+  if (isNativeSlab(cloned)) cloned.zoneIds?.sort()
+  if (isNativeWall(cloned) && cloned.links)
+    cloned.links = remapWallRow(cloned.links, idMap, !keepPeers)
+  return remapPortLinks(cloned, idMap, !keepPeers)
+}
+
+export function remapNodeReferences(
+  node: AnyNode,
+  ids: Map<string, string>,
+  stripExternalLinks = true,
+  wholeScene = false,
+): AnyNode {
+  node = remapPortLinks(node, ids, stripExternalLinks)
+  const refs = presentReferences(node)
+  if (isGeneralElement(node) || isElementType(node)) {
     const copy = structuredClone(node)
     copy.id = (ids.get(node.id) ?? node.id) as typeof copy.id
-    if (copy.type === 'element') {
+    if (isElementNode(copy)) {
       copy.parentId = copy.parentId ? (ids.get(copy.parentId) ?? copy.parentId) : null
-      if (Array.isArray(copy.children)) copy.children = copy.children.map((id) => ids.get(id) ?? id)
+      if ('children' in copy && Array.isArray(copy.children))
+        (copy as Record<string, unknown>).children = copy.children.map(
+          (id: string) => ids.get(id) ?? id,
+        )
     }
-    remapElementReferences(copy, ids)
+    copyLinks(copy, ids, 'clone-scene-graph', wholeScene)
     return copy
   }
-  // Provenance source ids are history, not links: clones carry them verbatim (D5).
-  const { provenance, ...links } = node as AnyNode & { provenance?: unknown }
-  const remapped = remapNodeIdStrings(links, ids) as Record<string, unknown>
+  // History, catalog keys and user-entered text can look like node IDs. Links keep the path
+  // their declaration names; BIM metadata holds no other link.
+  const { provenance, distribution, metadata, ...links } = node as AnyNode & {
+    provenance?: unknown
+    distribution?: unknown
+  }
+  const paths = refs
+    .filter((ref) => ref.path !== 'parentId' && ref.path !== 'children[]')
+    .map((ref) => ref.path.replaceAll('[]', '.[]').split('.'))
+  paths.push(['type'], ['name'])
+  const remapped = remapNodeIdStrings(links, ids, paths) as Record<string, unknown>
   if (provenance !== undefined) remapped.provenance = provenance
+  if (distribution !== undefined) remapped.distribution = structuredClone(distribution)
+  if (metadata === null) remapped.metadata = null
+  else if (metadata !== undefined) {
+    const { bim, presetId, ...extras } = metadata
+    const linked = paths.filter(([field]) => field === 'metadata').map((path) => path.slice(1))
+    const result = remapNodeIdStrings(extras, ids, linked) as Record<string, unknown>
+    if (bim !== undefined) result.bim = structuredClone(bim)
+    if (presetId !== undefined) result.presetId = presetId
+    remapped.metadata = result
+  }
+  copyLinks(remapped as AnyNode, ids, 'clone-scene-graph', wholeScene)
   for (const key of SORTED_ID_LISTS) {
     const before = (node as Record<string, unknown>)[key]
     const after = remapped[key]
@@ -113,15 +224,22 @@ export function remapNodeReferences(node: AnyNode, ids: Map<string, string>): An
     )
       remapped[key] = [...after].sort()
   }
+  if (
+    elementBaseKind(node.type, ELEMENT_ACTIVATIONS)?.traits.includes('joins') &&
+    isNativeConstruction(node) &&
+    'links' in node &&
+    Array.isArray(node.links)
+  )
+    remapped.links = remapWallRow(node.links, ids, stripExternalLinks)
   return remapped as AnyNode
 }
 
 function copiedFloorKeys(nodes: Record<AnyNodeId, AnyNode>, ids: Map<string, string>) {
   const keys = new Map<string, string>()
   const identity = (level: string, key: string) => JSON.stringify([level, key])
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'zone' || !node.floor?.footprint || !node.parentId || !ids.has(node.parentId))
-      continue
+  for (const entry of Object.values(nodes)) {
+    const node = entry?.type === 'zone' ? entry : undefined
+    if (!node?.floor?.footprint || !node.parentId || !ids.has(node.parentId)) continue
     const old = identity(node.parentId, node.floor.footprint)
     if (!keys.has(old)) {
       const creatorId = floorFootprintCreatorId(node.floor.footprint)
@@ -129,14 +247,14 @@ function copiedFloorKeys(nodes: Record<AnyNodeId, AnyNode>, ids: Map<string, str
     }
   }
   const plates = Object.values(nodes).filter(
-    (node) => node.type === 'slab' && node.plateRole === 'base',
+    (node) => isNativeSlab(node) && node.plateRole === 'base',
   )
   for (const plate of plates) {
-    if (plate.type !== 'slab' || !plate.parentId || !ids.has(plate.id)) continue
+    if (!isNativeSlab(plate) || !plate.parentId || !ids.has(plate.id)) continue
     const room = (plate.zoneIds ?? [])
-      .map((id) => nodes[id as AnyNodeId])
-      .find((node) => node?.type === 'zone' && node.floor?.footprint)
-    if (room?.type !== 'zone' || !room.floor?.footprint) continue
+      .map((id) => roomById(nodes, id))
+      .find((node) => node?.floor?.footprint)
+    if (!room?.floor?.footprint) continue
     const key = keys.get(identity(plate.parentId, room.floor.footprint))
     if (!key) continue
     for (let component = 0; component <= plates.length; component++) {
@@ -145,27 +263,62 @@ function copiedFloorKeys(nodes: Record<AnyNodeId, AnyNode>, ids: Map<string, str
       break
     }
   }
-  return (source: AnyNode, copy: AnyNode) => {
-    if (
-      source.type !== 'zone' ||
-      copy.type !== 'zone' ||
-      !source.parentId ||
-      !source.floor?.footprint
-    )
-      return
+  return (original: AnyNode, cloned: AnyNode) => {
+    const source = original?.type === 'zone' ? original : undefined,
+      copy = cloned?.type === 'zone' ? cloned : undefined
+    if (!source || !copy || !source.parentId || !source.floor?.footprint) return
     const key = keys.get(identity(source.parentId, source.floor.footprint))
     if (key) copy.floor = { ...copy.floor, footprint: key }
   }
 }
 
+function remapQuarantine(
+  source: SceneQuarantine,
+  ids: Map<string, string>,
+  excluded: ReadonlySet<string> = new Set(),
+): SceneQuarantine {
+  const remap = (id: string) => ids.get(id) ?? id
+  const result: SceneQuarantine = {
+    nodes: {},
+    versions: {},
+    links: {},
+    rootNodeIds: source.rootNodeIds.filter((id) => !excluded.has(id)).map(remap),
+  }
+  for (const [id, raw] of Object.entries(source.nodes)) {
+    if (excluded.has(id)) continue
+    const key = remap(id)
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const { provenance, ...fields } = raw as Record<string, unknown>
+      const copy = remapNodeIdStrings(fields, ids) as Record<string, unknown>
+      // An opaque family name or source identifier may itself equal the old record key.
+      for (const field of ['type', 'bimClass', 'shapeSource', 'classification', 'mark', 'name']) {
+        if (Object.hasOwn(fields, field)) copy[field] = structuredClone(fields[field])
+      }
+      if (provenance !== undefined) copy.provenance = structuredClone(provenance)
+      if (Array.isArray(copy.children))
+        copy.children = copy.children.filter((id) => !excluded.has(id))
+      remapSurfaceFeature(copy as AnyNode, ids)
+      result.nodes[key] = copy
+    } else result.nodes[key] = structuredClone(raw)
+    if (Object.hasOwn(source.versions, id)) result.versions[key] = source.versions[id]!
+    const link = source.links[id]
+    if (link)
+      result.links[key] = {
+        ...link,
+        parentId: link.parentId === null ? null : remap(link.parentId),
+      }
+    const row = source.wallLinks?.[id]
+    if (row) {
+      result.wallLinks ??= {}
+      result.wallLinks[key] = remapWallRow(row, ids)
+    }
+  }
+  return result
+}
+
 /**
  * Deep clones a scene graph with all node IDs regenerated while preserving
  * parent-child relationships and other internal references.
- *
- * The hand-written remaps here and in `cloneLevelSubtree` are inventoried in
- * `contracts/reference-inventory.ts`, which records the references they miss;
- * `contracts/fidelity.test.ts` fails when either drifts from the inventory.
- * P-03 replaces both passes with the one extractor over `capabilities.refs`.
  *
  * This is useful for:
  * - Duplicating a project (host app creates a new project record, then loads the cloned scene)
@@ -173,116 +326,40 @@ function copiedFloorKeys(nodes: Record<AnyNodeId, AnyNode>, ids: Map<string, str
  * - Multi-scene in-memory scenarios
  */
 export function cloneSceneGraph(sceneGraph: SceneGraph): SceneGraph {
-  const { nodes, rootNodeIds, collections, materials, installedPlugins } = sceneGraph
+  const {
+    nodes,
+    rootNodeIds,
+    collections,
+    materials,
+    installedPlugins,
+    familyVersions,
+    quarantine,
+  } = sceneGraph
 
   // Build ID mapping: old ID -> new ID
   const idMap = new Map<string, string>()
 
   // Pass 1: Generate new IDs for all nodes
-  for (const nodeId of Object.keys(nodes)) {
-    const prefix = extractIdPrefix(nodeId)
-    idMap.set(nodeId, generateId(prefix))
+  for (const nodeId of [...Object.keys(nodes), ...Object.keys(quarantine?.nodes ?? {})]) {
+    const live = nodes[nodeId]
+    idMap.set(nodeId, live ? freshCopyId(live) : generateId(extractIdPrefix(nodeId)))
   }
 
   const copyFloor = copiedFloorKeys(nodes, idMap)
+  const held = quarantine && remapQuarantine(quarantine, idMap)
 
   // Pass 2: Deep clone nodes with remapped references
   const clonedNodes = {} as Record<AnyNodeId, AnyNode>
 
   for (const [oldId, node] of Object.entries(nodes)) {
     const newId = idMap.get(oldId)! as AnyNodeId
-    let clonedNode = structuredClone({ ...node, id: newId }) as AnyNode
+    const clonedNode = structuredClone({ ...node, id: newId }) as AnyNode
 
-    // Remap parentId
-    if (clonedNode.parentId && typeof clonedNode.parentId === 'string') {
-      clonedNode.parentId = (idMap.get(clonedNode.parentId) ?? null) as AnyNodeId | null
-    }
+    remapTree(clonedNode, idMap)
 
-    // Remap children array (buildings, levels, walls, items, etc.)
-    // Children can be either string IDs or embedded node objects (with an `id` property).
-    // Normalize both forms to remapped string IDs.
-    if ('children' in clonedNode && Array.isArray(clonedNode.children)) {
-      ;(clonedNode as Record<string, unknown>).children = (clonedNode.children as unknown[])
-        .map((child) => {
-          if (typeof child === 'string') return idMap.get(child)
-          if (
-            child &&
-            typeof child === 'object' &&
-            'id' in child &&
-            typeof (child as any).id === 'string'
-          ) {
-            return idMap.get((child as any).id)
-          }
-          return undefined
-        })
-        .filter((id): id is string => id !== undefined)
-    }
-
-    // Remap wallId (items/doors/windows attached to walls)
-    if ('wallId' in clonedNode && typeof clonedNode.wallId === 'string') {
-      ;(clonedNode as Record<string, unknown>).wallId = idMap.get(clonedNode.wallId) as
-        | string
-        | undefined
-    }
-
-    // Remap roofSegmentId (doors/windows/items hosted on roof wall faces)
-    if ('roofSegmentId' in clonedNode && typeof clonedNode.roofSegmentId === 'string') {
-      ;(clonedNode as Record<string, unknown>).roofSegmentId = idMap.get(
-        clonedNode.roofSegmentId,
-      ) as string | undefined
-    }
-
-    if ('hostRoofId' in clonedNode && typeof clonedNode.hostRoofId === 'string') {
-      ;(clonedNode as Record<string, unknown>).hostRoofId = idMap.get(clonedNode.hostRoofId) as
-        | string
-        | undefined
-    }
-
-    if ('hostRoofSegmentId' in clonedNode && typeof clonedNode.hostRoofSegmentId === 'string') {
-      ;(clonedNode as Record<string, unknown>).hostRoofSegmentId = idMap.get(
-        clonedNode.hostRoofSegmentId,
-      ) as string | undefined
-    }
-
-    if (clonedNode.type === 'roof' && clonedNode.support?.kind === 'roof') {
-      clonedNode.support.roofSegmentId = (idMap.get(clonedNode.support.roofSegmentId) ??
-        clonedNode.support.roofSegmentId) as typeof clonedNode.support.roofSegmentId
-    }
-
-    // Remap supportSlabId (persisted slab-support hosts). The 'ground'
-    // sentinel is not a node id — keep it as-is.
-    if (
-      'supportSlabId' in clonedNode &&
-      typeof clonedNode.supportSlabId === 'string' &&
-      clonedNode.supportSlabId !== GROUND_SUPPORT_ID
-    ) {
-      ;(clonedNode as Record<string, unknown>).supportSlabId = idMap.get(
-        clonedNode.supportSlabId,
-      ) as string | undefined
-    }
-
-    if (clonedNode.type === 'unit') {
-      clonedNode.members = clonedNode.members.flatMap((id) => {
-        const remapped = idMap.get(id)
-        return remapped ? [remapped as typeof id] : []
-      })
-    }
-
-    if ('deckSlabId' in clonedNode && typeof clonedNode.deckSlabId === 'string') {
-      ;(clonedNode as Record<string, unknown>).deckSlabId = idMap.get(clonedNode.deckSlabId) as
-        | string
-        | undefined
-    }
-    remapFloorOpeningReferences(clonedNode, idMap)
-
-    if (clonedNode.type === 'measurement') {
-      clonedNode.measurement = remapMeasurementReferences(clonedNode.measurement, idMap)
-    }
-    if (clonedNode.type === 'construction-dimension') {
-      clonedNode = remapConstructionDimensionReferences(clonedNode, idMap)
-    }
+    detachOpening(clonedNode, idMap)
     copyFloor(node, clonedNode)
-    clonedNodes[newId] = remapNodeReferences(clonedNode, idMap)
+    clonedNodes[newId] = remapNodeReferences(clonedNode, idMap, true, true)
   }
 
   // Remap root node IDs
@@ -332,6 +409,8 @@ export function cloneSceneGraph(sceneGraph: SceneGraph): SceneGraph {
     // ids. Minting fresh material ids here would orphan every one of those
     // refs and the clone would render with default materials.
     ...(materials && { materials: structuredClone(materials) }),
+    ...(familyVersions && { familyVersions }),
+    ...(held && Object.keys(held.nodes).length > 0 && { quarantine: held }),
     ...(installedPlugins && { installedPlugins: [...installedPlugins] }),
   }
 }
@@ -353,8 +432,8 @@ export function cloneLevelSubtree(
   nodes: Record<AnyNodeId, AnyNode>,
   levelId: AnyNodeId,
 ): { clonedNodes: AnyNode[]; newLevelId: AnyNodeId; idMap: Map<string, string> } {
-  const levelNode = nodes[levelId]
-  if (levelNode?.type !== 'level') {
+  const levelNode = levelById(nodes, levelId)
+  if (!levelNode) {
     throw new Error(`Node "${levelId}" is not a level`)
   }
 
@@ -372,12 +451,24 @@ export function cloneLevelSubtree(
     }
   }
   collect(levelId)
+  // An automatic cut belongs to the flight or shaft that made it. A
+  // different storey must not acquire a manual hole when that owner stays.
+  for (const id of subtreeIds) {
+    const member = nodes[id]
+    if (
+      member &&
+      'ownerId' in member &&
+      member.ownerId &&
+      nodes[member.ownerId as AnyNodeId] &&
+      !subtreeIds.has(member.ownerId as AnyNodeId)
+    )
+      subtreeIds.delete(id)
+  }
 
   // Build ID mapping: old → new
   const idMap = new Map<string, string>()
   for (const oldId of subtreeIds) {
-    const prefix = extractIdPrefix(oldId)
-    idMap.set(oldId, generateId(prefix))
+    idMap.set(oldId, freshCopyId(nodes[oldId]!))
   }
 
   const copyFloor = copiedFloorKeys(nodes, idMap)
@@ -392,97 +483,10 @@ export function cloneLevelSubtree(
     const node = nodes[oldId]
     if (!node) continue
 
-    const newId = idMap.get(oldId)! as AnyNodeId
-
-    // JSON roundtrip: safely strips functions, Object3D, circular refs, etc.
-    let cloned = JSON.parse(JSON.stringify(node)) as AnyNode
-    ;(cloned as Record<string, unknown>).id = newId
-
-    // Remap parentId — but only for descendants, not the level node itself
-    // (the level's parentId points to the building, which is outside the subtree)
-    if (oldId !== levelId && cloned.parentId && typeof cloned.parentId === 'string') {
-      cloned.parentId = (idMap.get(cloned.parentId) ?? cloned.parentId) as AnyNodeId | null
-    }
-
-    // Remap children array
-    if ('children' in cloned && Array.isArray(cloned.children)) {
-      ;(cloned as Record<string, unknown>).children = (cloned.children as unknown[])
-        .map((child) => {
-          if (typeof child === 'string') return idMap.get(child) ?? child
-          if (
-            child &&
-            typeof child === 'object' &&
-            'id' in child &&
-            typeof (child as any).id === 'string'
-          ) {
-            return idMap.get((child as any).id) ?? (child as any).id
-          }
-          return child
-        })
-        .filter((id): id is string => typeof id === 'string')
-    }
-
-    // Remap wallId (doors/windows attached to walls)
-    if ('wallId' in cloned && typeof cloned.wallId === 'string') {
-      ;(cloned as Record<string, unknown>).wallId = idMap.get(cloned.wallId) ?? cloned.wallId
-    }
-
-    // Remap roofSegmentId (doors/windows/items hosted on roof wall faces)
-    if ('roofSegmentId' in cloned && typeof cloned.roofSegmentId === 'string') {
-      ;(cloned as Record<string, unknown>).roofSegmentId =
-        idMap.get(cloned.roofSegmentId) ?? cloned.roofSegmentId
-    }
-
-    if ('hostRoofId' in cloned && typeof cloned.hostRoofId === 'string') {
-      ;(cloned as Record<string, unknown>).hostRoofId =
-        idMap.get(cloned.hostRoofId) ?? cloned.hostRoofId
-    }
-
-    if ('hostRoofSegmentId' in cloned && typeof cloned.hostRoofSegmentId === 'string') {
-      ;(cloned as Record<string, unknown>).hostRoofSegmentId =
-        idMap.get(cloned.hostRoofSegmentId) ?? cloned.hostRoofSegmentId
-    }
-
-    if (cloned.type === 'roof' && cloned.support?.kind === 'roof') {
-      cloned.support.roofSegmentId = (idMap.get(cloned.support.roofSegmentId) ??
-        cloned.support.roofSegmentId) as typeof cloned.support.roofSegmentId
-    }
-
-    // Remap supportSlabId when the host slab is inside the cloned subtree;
-    // preserve it otherwise (like wallId, the reference may point outside).
-    if ('supportSlabId' in cloned && typeof cloned.supportSlabId === 'string') {
-      ;(cloned as Record<string, unknown>).supportSlabId =
-        idMap.get(cloned.supportSlabId) ?? cloned.supportSlabId
-    }
-
-    if ('deckSlabId' in cloned && typeof cloned.deckSlabId === 'string') {
-      ;(cloned as Record<string, unknown>).deckSlabId =
-        idMap.get(cloned.deckSlabId) ?? cloned.deckSlabId
-    }
-    remapSurfaceSupportReferences(cloned, idMap)
-    remapFloorOpeningReferences(cloned, idMap)
-
-    // A corner window's sides are copied together, so the copies join each other; a side copied
-    // alone is a plain window.
-    if (cloned.type === 'window' && cloned.corner) {
-      const partnerId = idMap.get(cloned.corner.partnerId)
-      cloned.corner = partnerId ? { ...cloned.corner, partnerId } : undefined
-    }
-
-    // A copied plate or ceiling stands for the copied rooms, so the guard
-    // accepts it as derived and the reconciler adopts it on the new level.
-    if (cloned.type === 'slab' && cloned.zoneIds)
-      cloned.zoneIds = cloned.zoneIds.map((id) => idMap.get(id) ?? id).sort()
-    if (cloned.type === 'ceiling' && cloned.zoneId)
-      cloned.zoneId = idMap.get(cloned.zoneId) ?? cloned.zoneId
-
-    if (cloned.type === 'measurement') {
-      cloned.measurement = remapMeasurementReferences(cloned.measurement, idMap)
-    }
-    if (cloned.type === 'construction-dimension') {
-      cloned = remapConstructionDimensionReferences(cloned, idMap)
-    }
-    remapElementReferences(cloned, idMap)
+    const cloned = copyNodeWithRelations(node, idMap, {
+      keepExternalParent: true,
+      keepExternalChildren: true,
+    })
     copyFloor(node, cloned)
     clonedNodes.push(cloned)
   }
@@ -506,16 +510,24 @@ export function forkSceneGraph(
     return cloneSceneGraph(sceneGraph)
   }
 
-  const { nodes, rootNodeIds, collections, materials, installedPlugins } = sceneGraph
+  const {
+    nodes,
+    rootNodeIds,
+    collections,
+    materials,
+    installedPlugins,
+    familyVersions,
+    quarantine,
+  } = sceneGraph
 
   // First, identify scan and guide node IDs to exclude (user-uploaded imagery)
   const excludedNodeIds = new Set<string>()
-  for (const [nodeId, node] of Object.entries(nodes)) {
-    if (node.type === 'scan' || node.type === 'guide') {
-      excludedNodeIds.add(nodeId)
+  for (const records of [nodes, quarantine?.nodes ?? {}]) {
+    for (const [id, raw] of Object.entries(records)) {
+      const type = (raw as { type?: string } | null)?.type
+      if (type === 'scan' || type === 'guide') excludedNodeIds.add(id)
     }
   }
-
   // Build a filtered scene graph without scan nodes
   const filteredNodes = {} as Record<AnyNodeId, AnyNode>
   for (const [nodeId, node] of Object.entries(nodes)) {
@@ -573,6 +585,8 @@ export function forkSceneGraph(
     // happened to be its only user would silently delete a material the fork's
     // owner can still pick from the palette.
     ...(materials && { materials }),
+    ...(familyVersions && { familyVersions }),
+    ...(quarantine && { quarantine: remapQuarantine(quarantine, new Map(), excludedNodeIds) }),
     ...(installedPlugins && { installedPlugins }),
   })
 }

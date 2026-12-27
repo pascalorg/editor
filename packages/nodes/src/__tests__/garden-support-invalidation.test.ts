@@ -197,3 +197,17 @@ test.each([
     expect(dependencies).not.toContain(otherCutter.id)
   },
 )
+
+test('moving a ground-sampling anchor dirties that tree without rebuilding its neighbors', () => {
+  const initial = treesOnChangedGround(nodes, new Map())
+  const moved = { ...tree, position: [7, 0, 5] as [number, number, number] }
+  const changed = treesOnChangedGround({ ...nodes, [tree.id]: moved }, initial.parts)
+  expect(changed.dirty).toEqual([tree.id])
+  expect(treesOnChangedGround(nodes, changed.parts).dirty).toEqual([tree.id])
+  expect(
+    treesOnChangedGround(
+      { ...nodes, [tree.id]: { ...tree, position: [...tree.position], name: 'Renamed tree' } },
+      initial.parts,
+    ).dirty,
+  ).toEqual([])
+})

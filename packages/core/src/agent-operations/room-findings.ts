@@ -1,9 +1,13 @@
+import { resolveGroundSlab } from '../lib/ground-read'
 import { area, intersection, type Polygon, type Ring, union } from '../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../lib/polygon-label'
+import { roomDrawnFloor } from '../lib/room-drawn-floor'
 import { distanceToSegment } from '../lib/room-topology-index'
 import { detectSpacesForLevel } from '../lib/space-detection'
-import type { AnyNode } from '../schema'
-import { nodesOnLevel } from './scene-queries'
+import type { AnyNode, SlabNode } from '../schema'
+import { hasNativeTrait, isNativeStair } from '../schema/element-base-kinds'
+import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
+import { nodesOnLevel, queryNodes } from './scene-queries'
 import { type StairNode, stairFootprintPolygons } from './stair-plan-footprint'
 import type { SceneNodes } from './types'
 import {
@@ -46,11 +50,27 @@ export type RoomFinding =
       zoneId: string
     }
   | { type: 'room_unnamed'; message: string; severity: 'info'; levelId: string; zoneId: string }
+  | {
+      type: 'slab_floor_overlap'
+      message: string
+      severity: 'warning'
+      levelId: string
+      nodeIds: string[]
+      area: number
+    }
+  | {
+      type: 'room_floor_replaced'
+      message: string
+      severity: 'info'
+      levelId: string
+      zoneId: string
+      nodeIds: string[]
+    }
   | ZonesOverlapIssue
   | FloorUnclaimedIssue
 
 type Zone = AnyNode & { type: 'zone' }
-type Wall = AnyNode & { type: 'wall' }
+type Wall = import('../schema/nodes/wall').WallNode
 type Shape = { polygon: Polygon; box: [number, number, number, number]; area: number }
 
 /** No name, or the bare word an older scene or a blank name leaves: "Room", "Zone". */
@@ -88,6 +108,57 @@ function covered(part: Shape, cover: readonly Shape[]): number {
   if (near.length === 0) return 0
   const joined = near.length === 1 ? near[0]!.polygon : union(near.map((shape) => shape.polygon))
   return area(intersection(part.polygon, joined)) / part.area
+}
+
+/** Standalone floors at the same top as another volume. A native plate can mask its top
+ * under a drawn slab, so report duplicated construction without claiming visible flicker. */
+export function slabFloorOverlaps(
+  nodes: SceneNodes,
+  levelId: string,
+  targetId?: string,
+): Extract<RoomFinding, { type: 'slab_floor_overlap' }>[] {
+  const issues: Extract<RoomFinding, { type: 'slab_floor_overlap' }>[] = []
+  const slabs = queryNodes(nodes, { type: 'slab', parentId: levelId }).filter((node) =>
+    hasNativeTrait(node, 'polygon'),
+  )
+  if (slabs.length < 2) return []
+  const surfaces = slabs
+    .filter((slab) => slab.visible !== false && !slab.recessed && slab.polygon.length >= 3)
+    .map((slab) => resolveGroundSlab(slab, nodes))
+    .filter((slab) => slab.polygon.length >= 3)
+    .map((slab) => ({
+      slab,
+      shape: shapeOf(slab.polygon, slab.holes),
+      native: !!(slab.plateRole || slab.autoFromWalls || slab.boundary),
+    }))
+  for (const [i, a] of surfaces.entries()) {
+    if (targetId && targetId !== a.slab.id) continue
+    for (let j = targetId ? 0 : i + 1; j < surfaces.length; j++) {
+      const b = surfaces[j]!
+      if (
+        a === b ||
+        (a.native && b.native) ||
+        Math.abs(a.slab.elevation - b.slab.elevation) > 0.0001 ||
+        !overlap(a.shape, b.shape)
+      )
+        continue
+      const shared = area(intersection(a.shape.polygon, b.shape.polygon))
+      if (shared < 0.01) continue
+      const plate = a.native ? a.slab : b.native ? b.slab : undefined
+      const repair = plate
+        ? `Keep room plate ${plate.id}; trim the separate slab to its exterior footprint. Edit the plate with set_room_floor_construction or set_floor_foundation.`
+        : 'Trim the standalone footprints so that only one slab covers the shared area.'
+      issues.push({
+        type: 'slab_floor_overlap',
+        severity: 'warning',
+        levelId,
+        nodeIds: [a.slab.id, b.slab.id],
+        area: round(shared),
+        message: `Slabs ${a.slab.id} and ${b.slab.id} share ${round(shared)} m² at the same top elevation. ${repair}`,
+      })
+    }
+  }
+  return issues
 }
 
 /** How much of a zone's outline runs along a wall, 0 to 1: a zone mostly walled is meant as a room. */
@@ -142,10 +213,10 @@ export function roomFindings(
   levelName: string,
 ): { spaces: number; issues: RoomFinding[] } {
   const onLevel = nodesOnLevel(nodes, levelId)
-  const walls = onLevel.filter((node): node is Wall => node.type === 'wall')
+  const walls = onLevel.filter((node): node is Wall => hasNativeTrait(node, 'joins'))
   const boundaries = onLevel.filter(
-    (node): node is AnyNode & { type: 'wall' | 'separator' } =>
-      node.type === 'wall' || node.type === 'separator',
+    (node): node is Wall | Extract<AnyNode, { type: 'separator' }> =>
+      hasNativeTrait(node, 'joins') || node.type === 'separator',
   )
   const zones = onLevel.filter(
     (node): node is Zone => node.type === 'zone' && node.polygon.length >= 3,
@@ -156,7 +227,10 @@ export function roomFindings(
   // A wall with no height of its own stands as high as its storey.
   const roomWalls = walls.filter((wall) => (wall.height ?? ROOM_WALL_HEIGHT) >= ROOM_WALL_HEIGHT)
   const rooms = zones.map((zone) => zone.spaceRole === 'room' || walled(zone, roomWalls) >= HALF)
-  const issues: RoomFinding[] = []
+  const slabs = onLevel.filter(
+    (node): node is SlabNode => hasNativeTrait(node, 'polygon') && node.parentId === levelId,
+  )
+  const issues: RoomFinding[] = slabFloorOverlaps(nodes, levelId)
   /** The rooms each `space_many_rooms` names, which `zones_overlap` leaves to it. */
   const splitSpaces: ReadonlySet<string>[] = []
   /** The spaces zones cover past half: floor left over in them is a finding, a bare space is `space_no_room`. */
@@ -198,6 +272,40 @@ export function roomFindings(
   zones.forEach((zone, index) => {
     if (!rooms[index]) return
     const room = zone.spaceRole === 'room'
+    if (
+      room &&
+      zone.hasFloor === false &&
+      zone.floor?.support !== 'open' &&
+      !roomDrawnFloor(nodes, zone.id)
+    ) {
+      const expectedTop = zone.floor?.elevation ?? DEFAULT_SLAB_ELEVATION
+      const drawn = slabs.filter((rawSlab) => {
+        if (
+          rawSlab.support === 'open' ||
+          rawSlab.plateRole ||
+          rawSlab.autoFromWalls ||
+          rawSlab.boundary ||
+          rawSlab.visible === false ||
+          rawSlab.recessed
+        )
+          return false
+        const slab = resolveGroundSlab(rawSlab, nodes)
+        return (
+          slab.polygon.length >= 3 &&
+          Math.abs(slab.elevation - expectedTop) <= 0.01 &&
+          covered(zoneShapes[index]!, [shapeOf(slab.polygon, slab.holes)]) >= HALF
+        )
+      })
+      if (drawn.length)
+        issues.push({
+          type: 'room_floor_replaced',
+          severity: 'info',
+          levelId,
+          zoneId: zone.id,
+          nodeIds: [zone.id, ...drawn.map((slab) => slab.id)],
+          message: `Room ${label(zone)} has its floor switched off and a separate slab covers at least half its footprint in plan. If this should be a room floor, restore hasFloor with set_zone_intent and trim the redundant slab; edit construction with set_room_floor_construction.`,
+        })
+    }
     const unnamed = PLACEHOLDER_NAME.test(zone.name)
     const declaredOpen = zone.enclosureStatus === 'open' && !zone.autoFromWalls
     const opened = zone.enclosureStatus === 'open' && zone.autoFromWalls
@@ -249,7 +357,7 @@ export function roomFindings(
         zones,
         bodies,
         stairs: onLevel
-          .filter((node): node is StairNode => node.type === 'stair')
+          .filter((node): node is StairNode => isNativeStair(node))
           .flatMap((stair) => stairFootprintPolygons(nodes, stair)),
       }),
     )

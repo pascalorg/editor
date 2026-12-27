@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { nodeRegistry } from '../registry/registry'
 import type { AnyNodeDefinition } from '../registry/types'
+import { BuildingNode, ColumnNode, LevelNode, StructuralGridNode, WallNode } from '../schema'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import useLiveNodeOverrides from './use-live-node-overrides'
-import useScene from './use-scene'
+import useScene, { applySceneOperationPatch, dirtyNodeIdsForKind } from './use-scene'
 
 const untrackedDef = {
   kind: 'test-untracked',
@@ -59,9 +61,113 @@ describe('dirty tracking', () => {
     useScene.temporal.getState().clear()
   })
 
+  test.each(['batch', 'single'] as const)(
+    '%s path move rebuilds the following wall on commit and undo',
+    (mode) => {
+      const level = LevelNode.parse({ id: 'level_join' })
+      const first = WallNode.parse({
+        id: 'wall_first',
+        parentId: level.id,
+        containedIn: level.id,
+        start: [0, 0],
+        end: [4, 0],
+      })
+      const peer = WallNode.parse({
+        id: 'wall_peer',
+        parentId: level.id,
+        containedIn: level.id,
+        start: [4, 0],
+        end: [4, 3],
+      })
+      level.children = [first.id, peer.id]
+      initializeWallLayout([first, peer])
+      const nodes = { [level.id]: level, [first.id]: first, [peer.id]: peer }
+      useScene.setState({ nodes, rootNodeIds: [level.id] })
+      useScene.temporal.getState().clear()
+      const scene = useScene.getState()
+      scene.dirtyNodes.clear()
+      const data: Partial<WallNode> = { end: [5, 0] }
+      if (mode === 'batch') scene.applyNodeChanges({ update: [{ id: first.id, data }] })
+      else scene.updateNode(first.id, data)
+      expect(useScene.getState().nodes[peer.id]).toMatchObject({ start: [5, 0] })
+      expect(scene.dirtyNodes.has(peer.id)).toBe(true)
+      scene.dirtyNodes.clear()
+      useScene.temporal.getState().undo()
+      expect(useScene.getState().nodes[peer.id]).toMatchObject({ start: [4, 0] })
+      expect(scene.dirtyNodes.has(peer.id)).toBe(true)
+    },
+  )
+
+  test('individual consumers see their own pending marks without walking the dirty set', () => {
+    const { dirtyNodes } = useScene.getState()
+    const nodes = useScene.document.retainedView().nodes
+    dirtyNodes.clear()
+    dirtyNodes.add(TRACKED).add(UNREGISTERED).add(TRACKED)
+    const own = () => [...dirtyNodeIdsForKind(dirtyNodes, 'test-tracked', nodes)]
+    const iterator = spyOn(dirtyNodes, Symbol.iterator)
+    try {
+      expect(own()).toEqual([TRACKED])
+      dirtyNodes.delete(TRACKED)
+      expect(own()).toEqual([])
+      expect(dirtyNodeIdsForKind(dirtyNodes, 'unregistered-kind', nodes).has(UNREGISTERED)).toBe(
+        true,
+      )
+      dirtyNodes.add(TRACKED)
+      dirtyNodes.clear()
+      expect(own()).toEqual([])
+      expect(iterator).not.toHaveBeenCalled()
+    } finally {
+      iterator.mockRestore()
+    }
+  })
+
   // Membership asserts (not set size/equality): the scene store is a module
   // singleton, and subscribers leaked by other test files can add their own
   // dirty marks when `setState` fires.
+  test.each(['authored', 'operation'] as const)(
+    '%s grid axis move marks its resolved columns dirty',
+    (path) => {
+      const building = BuildingNode.parse({ id: 'building_dirty' })
+      const axis = StructuralGridNode.parse({
+        id: 'structural-grid_dirty',
+        parentId: building.id,
+        start: [0, 3],
+        end: [10, 3],
+      })
+      const levels = [0, 1, 2].map((level) =>
+        LevelNode.parse({ id: `level_dirty${level}`, level, parentId: building.id }),
+      )
+      const columns = levels.map((level, i) =>
+        ColumnNode.parse({
+          id: `column_dirty${i}`,
+          parentId: level.id,
+          position: [2, 0, 3],
+          planBinding: { primary: { target: axis.id, offset: 0 }, along: 2 },
+        }),
+      )
+      useScene.setState({
+        nodes: Object.fromEntries(
+          [building, axis, ...levels, ...columns].map((node) => [node.id, node]),
+        ),
+        rootNodeIds: [building.id],
+      })
+      useScene.getState().dirtyNodes.clear()
+      const data = { start: [0, 7], end: [10, 7] } as Partial<StructuralGridNode>
+      if (path === 'authored') useScene.getState().updateNode(axis.id, data)
+      else
+        applySceneOperationPatch({
+          nodeUpdates: [{ id: axis.id, data, removeFields: [] }],
+          nodeCreates: [],
+          nodeDeletes: [],
+          materialChanges: [],
+        })
+      for (const col of columns) {
+        expect((useScene.getState().nodes[col.id] as ColumnNode).position).toEqual([2, 0, 7])
+        expect(useScene.getState().dirtyNodes.has(col.id)).toBe(true)
+      }
+    },
+  )
+
   test('markDirty skips kinds whose definition opts out', () => {
     useScene.getState().markDirty(UNTRACKED)
     expect(useScene.getState().dirtyNodes.has(UNTRACKED)).toBe(false)
@@ -79,6 +185,17 @@ describe('dirty tracking', () => {
     useScene.getState().dirtyNodes.add(TRACKED)
     expect(useScene.getState().dirtyNodes.has(UNTRACKED)).toBe(false)
     expect(useScene.getState().dirtyNodes.has(TRACKED)).toBe(true)
+  })
+
+  test('a pending mark disappears when its created kind opts out', () => {
+    const id = 'item_pending_ignored' as AnyNodeId
+    const { dirtyNodes } = useScene.getState()
+    dirtyNodes.add(id)
+    useScene.setState({
+      nodes: { ...useScene.getState().nodes, [id]: makeNode(id, 'test-untracked') },
+    })
+    dirtyNodeIdsForKind(dirtyNodes, 'test-tracked', useScene.document.retainedView().nodes)
+    expect(dirtyNodes.has(id)).toBe(false)
   })
 
   test('raw dirtyNodes.add accepts ids with no node yet', () => {
@@ -119,6 +236,9 @@ describe('dirty tracking', () => {
     dirty().clear()
     // Updating the preview is the previewer's to mark; nothing is forced here.
     overrides.set(TRACKED, { polygon: [[1, 1]] })
+    expect(dirty().has(TRACKED)).toBe(false)
+    overrides.setMany([[TRACKED, { polygon: [[2, 2]], holes: [] }]])
+    overrides.setMany([[TRACKED, { polygon: [[3, 3]], holes: [] }]])
     expect(dirty().has(TRACKED)).toBe(false)
     // Dropping one field rebuilds…
     overrides.clearFields(TRACKED, ['holes'])

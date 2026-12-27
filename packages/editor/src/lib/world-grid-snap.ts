@@ -19,16 +19,19 @@ import {
   type AlignmentGuide,
   type AnyNodeId,
   type BuildingPose,
+  nodeAt,
   type ResolveAlignmentInBuildingResult,
   resolveAlignmentInBuildingWorld,
   resolveBuildingForLevel,
   snapWorldXZToBuildingLocal,
   useLiveTransforms,
   useScene,
+  worldPoses,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor from '../store/use-editor'
 import { getMovingNode } from '../store/use-interaction-scope'
+import { placesOnSiteGround } from './site-ground-tools'
 
 /**
  * Look up the active building's pose, or null when we're at the site root.
@@ -66,8 +69,8 @@ export function getActiveBuildingId(): AnyNodeId | null {
 export function getActiveBuildingPose(): BuildingPose | null {
   const buildingId = getActiveBuildingId()
   const nodes = useScene.getState().nodes
-  const building = buildingId ? nodes[buildingId] : null
-  if (building?.type !== 'building') return null
+  const building = nodeAt(nodes, buildingId, 'building')
+  if (!building) return null
   const live = useLiveTransforms.getState().transforms.get(buildingId as string)
   return {
     position: live?.position ?? building.position,
@@ -82,6 +85,14 @@ export function getActiveBuildingPose(): BuildingPose | null {
  * building itself is being moved (it moves on the site), and with no building.
  */
 export function getActiveGridPose(): BuildingPose | null {
+  if (placesOnSiteGround(getMovingNode()?.type ?? useEditor.getState().tool)) {
+    const site = useScene.document.byKind('site')[0]
+    const pose =
+      site && worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(site.id)
+    return pose
+      ? { position: pose.position, rotationY: Math.atan2(-pose.axes[0][2], pose.axes[0][0]) }
+      : null
+  }
   if (useEditor.getState().phase === 'site') return null
   if (getMovingNode()?.type === 'building') return null
   return getActiveBuildingPose()

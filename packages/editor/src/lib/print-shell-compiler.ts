@@ -1,10 +1,12 @@
 import {
   type AnyNode,
   getWallEffectiveHeightForNodes,
+  isNativeWall,
   type RoofSegmentNode,
   resolveLevelId,
   spatialGridManager,
   type WallNode,
+  wallTopIsLevel,
 } from '@pascal-app/core'
 import { disposeObject3DResources } from '@pascal-app/viewer'
 import * as THREE from 'three'
@@ -148,7 +150,7 @@ function preparedWallHeight(
       },
     }
   }
-  if (Math.abs(node.endHeightOffset ?? 0) > 1e-5) {
+  if (!wallTopIsLevel(node)) {
     return {
       height: null,
       diagnostic: {
@@ -191,7 +193,7 @@ export function prepareSemanticPrintShellSource(
     const id = object.userData.pascalId
     const node = typeof id === 'string' ? nodes[id] : undefined
     if (node?.type === 'roof-segment') roofTargets.push({ node, object })
-    if (options.wallSolids && node?.type === 'wall') wallTargets.push({ node, object })
+    if (options.wallSolids && isNativeWall(node)) wallTargets.push({ node, object })
   })
 
   const diagnostics: PrintShellCompileDiagnostic[] = []

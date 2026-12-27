@@ -1,4 +1,13 @@
-import { type AnyNode, type AnyNodeId, nodeRegistry, useLiveTransforms } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  floorplanNodeLevelIds,
+  hasNativeTrait,
+  isNativeWall,
+  nodeRegistry,
+  queryNodes,
+  useLiveTransforms,
+} from '@pascal-app/core'
 
 // Stable string key for a wall endpoint, rounded to 1 mm so floating-point
 // drift collapses while distinct corners stay distinct.
@@ -11,12 +20,14 @@ export class FloorplanSiblingIndex {
   private junctions = new Map<string, Set<AnyNodeId>>()
   private roofs = new Map<string, Set<AnyNodeId>>()
 
-  update(node: AnyNode | undefined, add: boolean): void {
+  update(node: AnyNode | undefined, add: boolean, nodes?: Record<string, AnyNode>): void {
     if (!node) return
     const entries: [Map<string, Set<AnyNodeId>>, string][] = []
-    if (node.type === 'wall') {
-      for (const [x, y] of [node.start, node.end])
-        entries.push([this.junctions, `${node.parentId}:${endpointKey(x, y)}`])
+    if (isNativeWall(node)) {
+      const levels = nodes ? floorplanNodeLevelIds(node, nodes) : [node.parentId]
+      for (const levelId of levels)
+        for (const [x, y] of [node.start, node.end])
+          entries.push([this.junctions, `${levelId}:${endpointKey(x, y)}`])
     } else if (node.type === 'gutter' && node.parentId) entries.push([this.roofs, node.parentId])
     for (const [index, key] of entries) {
       if (add) {
@@ -62,31 +73,17 @@ export function computeAffectedSiblingIds(
   const affected = new Set<AnyNodeId>()
   if (liveFlaggedIds.length === 0) return affected
 
-  // Junction map (committed wall endpoint → wall ids), built lazily on first use.
-  let junctions: Map<string, AnyNodeId[]> | null = null
-  const wallsAtPoint = (x: number, y: number): AnyNodeId[] => {
-    if (!junctions) {
-      junctions = new Map()
-      for (const id in nodes) {
-        const n = nodes[id]
-        if (n?.type !== 'wall') continue
-        const w = n as unknown as { start: [number, number]; end: [number, number] }
-        for (const [px, py] of [w.start, w.end]) {
-          const key = endpointKey(px, py)
-          const arr = junctions.get(key)
-          if (arr) arr.push(id as AnyNodeId)
-          else junctions.set(key, [id as AnyNodeId])
-        }
-      }
-    }
-    return junctions.get(endpointKey(x, y)) ?? []
+  if (!index) {
+    index = new FloorplanSiblingIndex()
+    for (const node of queryNodes(nodes, { type: ['wall', 'gutter'] }))
+      index.update(node, true, nodes)
   }
 
   for (const id of liveFlaggedIds) {
     const node = nodes[id]
     if (!node) continue
     affected.add(id)
-    const def = nodeRegistry.get(node.type)
+    const def = nodeRegistry.forNode(node)
     const extraAffectedIds = def?.floorplanAffectedIds?.({
       nodeId: id,
       node,
@@ -97,7 +94,7 @@ export function computeAffectedSiblingIds(
     if (extraAffectedIds) {
       for (const extraId of extraAffectedIds) affected.add(extraId)
     }
-    if (node.type === 'wall') {
+    if (isNativeWall(node)) {
       const w = node as unknown as {
         start: [number, number]
         end: [number, number]
@@ -112,17 +109,16 @@ export function computeAffectedSiblingIds(
       if (ov?.start) points.push(ov.start)
       if (ov?.end) points.push(ov.end)
       for (const [px, py] of points) {
-        for (const wid of index?.wallsAtPoint(node.parentId, px, py) ?? wallsAtPoint(px, py)) {
-          if (nodes[wid]?.parentId === node.parentId) affected.add(wid)
-        }
+        for (const levelId of floorplanNodeLevelIds(node, nodes))
+          for (const wid of index.wallsAtPoint(levelId, px, py)) affected.add(wid)
       }
       if (Array.isArray(w.children)) {
         for (const cid of w.children) {
           const child = nodes[cid]
-          if (child?.type === 'door' || child?.type === 'window') affected.add(cid)
+          if (hasNativeTrait(child, 'wallCut')) affected.add(cid)
         }
       }
-    } else if (node.type === 'door' || node.type === 'window') {
+    } else if (hasNativeTrait(node, 'wallCut')) {
       const hostId = (node as { parentId?: string }).parentId
       if (hostId) affected.add(hostId as AnyNodeId)
       const liveHostId = (liveOverrides.get(id) as { parentId?: string } | undefined)?.parentId
@@ -130,7 +126,7 @@ export function computeAffectedSiblingIds(
     } else if (node.type === 'gutter') {
       const roofId = (node as { parentId?: string }).parentId
       if (roofId) {
-        for (const sid of index?.gutters(roofId) ?? Object.keys(nodes)) {
+        for (const sid of index.gutters(roofId)) {
           const s = nodes[sid]
           if (s?.type === 'gutter' && (s as { parentId?: string }).parentId === roofId) {
             affected.add(sid as AnyNodeId)

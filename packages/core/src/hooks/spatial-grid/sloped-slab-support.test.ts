@@ -11,6 +11,7 @@ import { selectSlabSupportForItem } from '../../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { itemFrame } from '../../procedural-items/node-frames'
 import { nodeRegistry, registerNode } from '../../registry'
+import { coreDefinitions } from '../../registry/core-definitions'
 import {
   type AnyNode,
   BuildingNode,
@@ -37,7 +38,6 @@ import {
 import { clampSlabElevationForWalls, computeWallSlabSupport } from '../../systems/slab/slab-support'
 import { stairBaseElevation } from '../../systems/stair/stair-base-elevation'
 import { resolveStairTotalRise } from '../../systems/stair/stair-rise-query'
-import { BUILT_IN_FLOOR_PLACED } from './built-in-floor-placed'
 import { getFloorPlacedElevation } from './floor-placed-elevation'
 import { SpatialGridManager, spatialGridManager } from './spatial-grid-manager'
 import { countBulkSlabChanges, markSlabChangeDependents } from './spatial-grid-sync'
@@ -817,7 +817,7 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       schema: z.object({ type: z.literal('cabinet') }) as never,
       category: 'furniture',
       defaults: () => ({}) as never,
-      capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.cabinet },
+      capabilities: { floorPlaced: coreDefinitions.cabinet!.floorPlaced },
     })
     spatialGridManager.clearLevel(level.id)
     try {
@@ -934,7 +934,7 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       schema: z.object({ type: z.literal('cabinet') }) as never,
       category: 'furniture',
       defaults: () => ({}) as never,
-      capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.cabinet },
+      capabilities: { floorPlaced: coreDefinitions.cabinet!.floorPlaced },
     })
     spatialGridManager.clearLevel(level.id)
     try {
@@ -1176,7 +1176,7 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       schema: z.object({ type: z.literal('cabinet') }) as never,
       category: 'furniture',
       defaults: () => ({}) as never,
-      capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.cabinet },
+      capabilities: { floorPlaced: coreDefinitions.cabinet!.floorPlaced },
     })
     spatialGridManager.clearLevel(level.id)
     try {
@@ -1303,7 +1303,7 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         schema: z.object({ type: z.literal('cabinet') }) as never,
         category: 'furniture',
         defaults: () => ({}) as never,
-        capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.cabinet },
+        capabilities: { floorPlaced: coreDefinitions.cabinet!.floorPlaced },
       })
       const ramp = SlabNode.parse({
         id: 'slab_cross_ramp',
@@ -1396,7 +1396,7 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         schema: z.object({ type: z.literal('item') }) as never,
         category: 'furniture',
         defaults: () => ({}) as never,
-        capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.item },
+        capabilities: { floorPlaced: coreDefinitions.item!.floorPlaced },
       })
 
       // Ramp from x = 0 (y = 0.1) to x = 4 (y = 4.1), z in [0, 2]
@@ -1715,7 +1715,7 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         schema: z.object({ type: z.literal('item') }) as never,
         category: 'furniture',
         defaults: () => ({}) as never,
-        capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.item },
+        capabilities: { floorPlaced: coreDefinitions.item!.floorPlaced },
       })
       spatialGridManager.handleNodeCreated(basePlate, level.id)
       spatialGridManager.handleNodeCreated(adjacentManualRamp, level.id)

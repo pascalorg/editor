@@ -1,12 +1,18 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const CupolaMaterialRole = z.enum(['base', 'body', 'roof', 'louvers'])
 export type CupolaMaterialRole = z.infer<typeof CupolaMaterialRole>
 
-export const CupolaNode = BaseNode.extend({
+export const LegacyCupolaNode = BaseNode.extend({
   id: objectId('cupola'),
   type: nodeType('cupola'),
 
@@ -17,6 +23,8 @@ export const CupolaNode = BaseNode.extend({
   materialPreset: z.string().default('preset-white'),
 
   roofSegmentId: z.string().optional(),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
 
@@ -38,4 +46,11 @@ export const CupolaNode = BaseNode.extend({
   `,
 )
 
+export const CupolaNode = BaseNode.extend({
+  ...structuralFields('cupola'),
+  ...LegacyCupolaNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyCupolaNode.description!)
+export const CupolaConstruction = structuralConstruction('cupola', CupolaNode).branches.native
 export type CupolaNode = z.infer<typeof CupolaNode>

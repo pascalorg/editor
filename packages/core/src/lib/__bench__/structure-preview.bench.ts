@@ -1,5 +1,6 @@
 import { type AnyNode, LevelNode, WallNode, ZoneNode } from '../../schema'
-import { createLevelStructurePreview, reconcileLevelStructure } from '../structure-kernel'
+import { previewLevelWalls } from '../__fixtures__/preview-level-walls'
+import { reconcileLevelStructure } from '../structure-kernel'
 
 const levelId = 'level_bench'
 const walls = Array.from({ length: 10 }, (_, i) => {
@@ -47,7 +48,7 @@ for (const patch of reconcileLevelStructure({
   else if (patch.op === 'update') nodes[patch.id] = { ...nodes[patch.id], ...patch.data } as AnyNode
   else delete nodes[patch.id]
 }
-const preview = createLevelStructurePreview(levelId, nodes)
+const preview = previewLevelWalls(levelId, nodes)
 const frames = [0.1, 0.2].map((offset) =>
   walls.map(
     (wall): WallNode =>

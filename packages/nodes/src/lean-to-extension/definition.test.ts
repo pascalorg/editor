@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
-  type HandleDescriptor,
+  type ExtentHandle,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   type LeanToExtensionNode,
   LeanToExtensionNode as LeanToExtensionNodeSchema,
-  type LinearResizeHandle,
   RoofSegmentNode,
   WallNode,
 } from '@pascal-app/core'
@@ -33,44 +33,42 @@ function handles(): HandleDescriptor<LeanToExtensionNode>[] {
 function linearHandle(
   axis: 'x' | 'y' | 'z',
   anchor: 'min' | 'max',
-): LinearResizeHandle<LeanToExtensionNode> {
+): ExtentHandle<LeanToExtensionNode> {
   const handle = handles().find(
-    (h): h is LinearResizeHandle<LeanToExtensionNode> =>
-      h.kind === 'linear-resize' && h.axis === axis && h.anchor === anchor,
+    (h): h is ExtentHandle<LeanToExtensionNode> =>
+      h.kind === 'extent' && h.axis === axis && h.anchor === anchor,
   )
   if (!handle) throw new Error(`Missing ${axis}/${anchor} handle`)
   return handle
 }
 
-function spanHandle(anchor: 'min' | 'max'): LinearResizeHandle<LeanToExtensionNode> {
+function spanHandle(anchor: 'min' | 'max'): ExtentHandle<LeanToExtensionNode> {
   return linearHandle('x', anchor)
 }
 
-function heightHandle(): LinearResizeHandle<LeanToExtensionNode> {
+function heightHandle(): ExtentHandle<LeanToExtensionNode> {
   return linearHandle('y', 'min')
 }
 
-function circularRadiusHandles(): LinearResizeHandle<LeanToExtensionNode>[] {
+function circularRadiusHandles(): ExtentHandle<LeanToExtensionNode>[] {
   return handles().filter(
-    (handle): handle is LinearResizeHandle<LeanToExtensionNode> =>
-      handle.kind === 'linear-resize' && handle.measureLabel === 'Host radius',
+    (handle): handle is ExtentHandle<LeanToExtensionNode> =>
+      handle.kind === 'extent' && handle.measureLabel === 'Host radius',
   )
 }
 
-function pitchHandle(): LinearResizeHandle<LeanToExtensionNode> {
+function pitchHandle(): ExtentHandle<LeanToExtensionNode> {
   const handle = handles().find(
-    (candidate): candidate is LinearResizeHandle<LeanToExtensionNode> =>
-      candidate.kind === 'linear-resize' &&
-      candidate.axis === 'y' &&
-      typeof candidate.min === 'function',
+    (candidate): candidate is ExtentHandle<LeanToExtensionNode> =>
+      candidate.kind === 'extent' && candidate.axis === 'y' && typeof candidate.min === 'function',
   )
   if (!handle) throw new Error('Missing pitch handle')
   return handle
 }
 
 function rotationHandle() {
-  const handle = handles().find((candidate) => candidate.kind === 'arc-resize')
-  if (handle?.kind !== 'arc-resize') throw new Error('Missing rotation handle')
+  const handle = handles().find((candidate) => candidate.kind === 'angle')
+  if (handle?.kind !== 'angle') throw new Error('Missing rotation handle')
   return handle
 }
 

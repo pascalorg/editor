@@ -1,10 +1,11 @@
 import { describe, expect, spyOn, test } from 'bun:test'
-import clipping from 'polygon-clipping'
 import { LevelNode, SeparatorNode, SlabNode, WallNode } from '../schema'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import { getWallCurveFrameAt } from '../systems/wall/wall-curve'
 import { exposedIntervals, plateFootprint, roomClearPolygon } from './level-footprints'
 import { area, containsPoint, difference, intersection, type Ring, union } from './polygon-boolean'
+import * as engine from './polygon-overlay'
 import type { BoundaryNode, LevelTopology } from './room-topology-index'
 import { createRoomTopologyIndex, detectSpacesForLevel } from './space-detection'
 
@@ -36,6 +37,7 @@ function rectangle() {
   ])
 }
 function scene(boundaries: BoundaryNode[]) {
+  initializeWallLayout(boundaries)
   const level = LevelNode.parse({ id: levelId, children: boundaries.map((node) => node.id) })
   return Object.fromEntries([level, ...boundaries].map((node) => [node.id, node]))
 }
@@ -136,7 +138,7 @@ describe('level footprint agreement', () => {
     const walls = boundaries.filter((node): node is WallNode => node.type === 'wall')
     const boundaryIds = new Set(
       level.rooms.flatMap((room) =>
-        room.spans.filter((span) => span.kind === 'wall').map((span) => span.boundaryId),
+        room.spans.filter((span) => span.mode === 'body').map((span) => span.boundaryId),
       ),
     )
     for (const id of boundaryIds) {
@@ -152,7 +154,7 @@ describe('level footprint agreement', () => {
     for (const room of level.rooms) {
       const footprints = union(
         room.spans
-          .filter((span) => span.kind === 'wall')
+          .filter((span) => span.mode === 'body')
           .map((span) => room.context.wallFootprints.get(span.boundaryId)!),
       )
       const face = { outer: room.polygon, holes: room.holes }
@@ -214,8 +216,9 @@ describe('level footprint agreement', () => {
     expect(bottom[1]!.t1).toBe(1)
     expect(exposedIntervals(plate, [])).toHaveLength(4)
     expect(exposedIntervals([], walls)).toEqual([])
-    const closed = topology(rectangle()).level
-    expect(exposedIntervals(plateFootprint(closed.rooms), rectangle())).toEqual([])
+    const perimeter = rectangle()
+    const closed = topology(perimeter).level
+    expect(exposedIntervals(plateFootprint(closed.rooms), perimeter)).toEqual([])
   })
 
   test('separator delta splits and merges the graph without wall classification or miter participation', () => {
@@ -265,9 +268,33 @@ describe('level footprint agreement', () => {
     const { index, level } = topology(boundaries)
     expect(index.spansForWall(levelId, 'wall_long')).toMatchObject([{ face: 'a', t0: 0, t1: 0.5 }])
     expect(level.exteriorSpans.filter((span) => span.boundaryId === 'wall_long')).toEqual([
-      { roomId: null, boundaryId: 'wall_long', kind: 'wall', face: 'a', t0: 0.5, t1: 1 },
-      { roomId: null, boundaryId: 'wall_long', kind: 'wall', face: 'b', t0: 0, t1: 0.5 },
-      { roomId: null, boundaryId: 'wall_long', kind: 'wall', face: 'b', t0: 0.5, t1: 1 },
+      {
+        roomId: null,
+        boundaryId: 'wall_long',
+        kind: 'wall',
+        mode: 'body',
+        face: 'a',
+        t0: 0.5,
+        t1: 1,
+      },
+      {
+        roomId: null,
+        boundaryId: 'wall_long',
+        kind: 'wall',
+        mode: 'body',
+        face: 'b',
+        t0: 0,
+        t1: 0.5,
+      },
+      {
+        roomId: null,
+        boundaryId: 'wall_long',
+        kind: 'wall',
+        mode: 'body',
+        face: 'b',
+        t0: 0.5,
+        t1: 1,
+      },
     ])
     expect(index.roomForWallHit(levelId, 'wall_long', 'a', 0.25)).toBe(level.rooms[0]!)
     expect(index.roomForWallHit(levelId, 'wall_long', 'a', 0.5)).toBeNull()
@@ -527,7 +554,7 @@ describe('curved boundary junctions and exposure caching', () => {
     index.applyWallDelta(levelId, new Set([walls[0]!.id]), scene(walls), scene(changed))
     const next = index.getLevelTopology(levelId)!
     const nextPlate = plateFootprint(next.rooms)
-    const clip = spyOn(clipping, 'union')
+    const clip = spyOn(engine, 'overlay')
     try {
       expect(exposedIntervals(plate, walls)).toEqual([])
       const calls = clip.mock.calls.length

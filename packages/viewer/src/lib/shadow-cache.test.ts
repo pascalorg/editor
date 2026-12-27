@@ -8,8 +8,9 @@ import {
   PerspectiveCamera,
   Scene,
 } from 'three'
+import { LayerPassIndex } from './layer-pass'
 import { renderWithSceneMatrices } from './scene-matrices'
-import { requestShadowUpdate, SHADOW_SETTLE_FRAMES } from './shadow-cache'
+import { requestShadowUpdate } from './shadow-cache'
 
 /** A cached sun map; `frame()` reports whether it drew the map. */
 function fixture() {
@@ -33,7 +34,7 @@ function fixture() {
       sun.shadow.needsUpdate = false
       return drew
     })
-  for (let index = 0; index <= SHADOW_SETTLE_FRAMES; index++) frame()
+  frame()
   return { scene, sun, building, casters, eye, frame }
 }
 
@@ -69,10 +70,88 @@ describe('cached shadow maps', () => {
     }
   })
 
-  test('an edit request redraws for the settle frames, then stops', () => {
-    const { frame } = fixture()
+  test('coalesced requests draw once and late geometry draws on its arrival, without a tail', () => {
+    const { casters, sun, frame } = fixture()
     requestShadowUpdate()
-    for (let index = 0; index < SHADOW_SETTLE_FRAMES; index++) expect(frame()).toBe(true)
+    requestShadowUpdate()
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    for (let index = 0; index < 5; index++) expect(frame()).toBe(false)
+    casters[0]!.geometry = new BoxGeometry(3, 2, 1)
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    sun.shadow.camera.right += 1
+    sun.shadow.camera.updateProjectionMatrix()
+    requestShadowUpdate()
+    expect(frame()).toBe(true)
     expect(frame()).toBe(false)
   })
+
+  test('a request during rendering survives until the next frame; an unlit sun stays stale', () => {
+    const { scene, sun, frame } = fixture()
+    renderWithSceneMatrices(scene, () => requestShadowUpdate())
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    sun.intensity = 0
+    requestShadowUpdate()
+    expect(frame()).toBe(false)
+    sun.intensity = 1
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+  })
+})
+
+test('overlay layout changes cost no shadow passes and caster changes draw exactly once', () => {
+  const { scene, building, casters, frame } = fixture()
+  const layers = new LayerPassIndex(scene, [1])
+  try {
+    frame()
+    let passes = 0
+    for (let i = 0; i < 20; i++) {
+      const overlay = new Mesh()
+      building.add(overlay)
+      passes += Number(frame())
+      overlay.layers.set(1)
+      overlay.visible = false
+      passes += Number(frame())
+      building.remove(overlay)
+      passes += Number(frame())
+    }
+    expect(passes).toBe(0)
+    const a = casters[0]!
+    const b = casters[1]!
+    for (const change of [
+      () => a.layers.set(1),
+      () => building.remove(b),
+      () => building.remove(a).add(b),
+      () => {
+        building.visible = false
+      },
+      () => {
+        b.castShadow = false
+      },
+    ]) {
+      change()
+      expect(frame()).toBe(true)
+      expect(frame()).toBe(false)
+    }
+  } finally {
+    layers.dispose()
+  }
+})
+
+test('a custom subtree keeps animated shadows live and clears its last caster on removal', () => {
+  const { scene, frame } = fixture()
+  const group = new Group()
+  group.updateMatrixWorld = group.updateMatrixWorld.bind(group)
+  const caster = new Mesh()
+  caster.castShadow = true
+  scene.add(group)
+  expect(frame()).toBe(false)
+  group.add(caster)
+  expect(frame()).toBe(true)
+  expect(frame()).toBe(true)
+  scene.remove(group)
+  expect(frame()).toBe(true)
+  expect(frame()).toBe(false)
 })

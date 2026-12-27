@@ -115,6 +115,11 @@ test('the level’s ceilings setting draws the ceiling tops, stepping aside to p
     await act(async () => useEditor.getState().setShowCeilings(true))
     expect(tops()).toBe(true)
     await act(async () => useEditor.setState({ tool: 'ceiling' }))
+    // The first grid request must precede asynchronous publication of the ceiling.
+    expect(useViewer.getState().ceilingGrids?.get(ceiling.id)).toBe(false)
+    await act(async () => useViewer.getState().setHoveredId(ceiling.id))
+    expect(useViewer.getState().ceilingGrids?.get(ceiling.id)).toBe(true)
+    await act(async () => useViewer.getState().setHoveredId(null))
     expect(tops()).toBe(false)
     await act(async () => useEditor.setState({ tool: null, isPreviewMode: true }))
     expect(tops()).toBe(false)

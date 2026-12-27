@@ -1,6 +1,6 @@
 'use client'
 
-import { usePascalI18n, useScene } from '@pascal-app/core'
+import { useHasPointAskSaveHandler, usePascalI18n, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -29,7 +29,6 @@ import { SpringPair } from '../../lib/point-ask/spring'
 import { springKeyframes } from '../../lib/point-ask/spring-keyframes'
 import {
   followUpSuggestionsFor,
-  kindForTargets,
   placeholderFor,
   suggestionsFor,
 } from '../../lib/point-ask/suggestions'
@@ -336,6 +335,7 @@ function BubbleView({
     return () => dictation.current?.stop()
   }, [])
 
+  const hasSaveHandler = useHasPointAskSaveHandler()
   const patch = usePointAsk((s) => s.patchBubble)
   const grow = useCallback(() => {
     const el = input.current
@@ -346,19 +346,26 @@ function BubbleView({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the field grows whenever its text changes
   useLayoutEffect(grow, [bubble.draft, grow])
 
-  const send = useCallback((words?: string) => {
+  const submit = useCallback((mode: 'ask' | 'save', words?: string) => {
     const text = (words ?? input.current?.value ?? '').trim()
     if (!text) return
     lastAsk = text
     dictation.current?.stop()
     const rect = input.current?.getBoundingClientRect()
-    void sendBubble(text, {
-      x: rect?.left ?? 0,
-      y: rect?.top ?? 0,
-      width: rect?.width ?? 0,
-      height: rect?.height ?? 0,
-    })
+    void sendBubble(
+      text,
+      {
+        x: rect?.left ?? 0,
+        y: rect?.top ?? 0,
+        width: rect?.width ?? 0,
+        height: rect?.height ?? 0,
+      },
+      mode,
+    )
   }, [])
+
+  const send = useCallback((words?: string) => submit('ask', words), [submit])
+  const save = useCallback((words?: string) => submit('save', words), [submit])
 
   const toggleDictation = () => {
     if (dictation.current) {
@@ -379,13 +386,14 @@ function BubbleView({
   }
 
   const targets = bubble.targets
-  const kind = kindForTargets(targets, bubble.gesture === 'region')
-  const roomId = kind === 'room' && !bubble.changesAsk ? targets[0]?.id : undefined
+  const isRegion = bubble.gesture === 'region'
+  const only = isRegion || bubble.changesAsk || targets.length > 1 ? undefined : targets[0]
+  const roomId = only?.type === 'zone' ? only.id : undefined
   const roomEmpty = useScene((s) => (roomId ? !pointRoomHasContents(roomId, s.nodes) : false))
   // Asking again on what a turn just changed offers the next things to try, not the first ones.
   const suggestions = bubble.changesAsk
-    ? followUpSuggestionsFor(kind, bubble.changesAsk.after)
-    : suggestionsFor(kind, { empty: roomEmpty })
+    ? followUpSuggestionsFor(targets, bubble.changesAsk.after, isRegion)
+    : suggestionsFor(targets, { isRegion, emptyRoom: roomEmpty })
   const empty = bubble.draft.trim() === ''
 
   return (
@@ -500,7 +508,8 @@ function BubbleView({
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault()
-                send()
+                if ((event.metaKey || event.ctrlKey) && hasSaveHandler) save()
+                else send()
               } else if (
                 event.key === 'ArrowUp' &&
                 (input.current?.value ?? '') === '' &&

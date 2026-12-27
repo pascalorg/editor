@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { forwardRef, Suspense, useCallback, useImperativeHandle, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { clamp } from 'three/src/math/MathUtils.js'
+import type { MeshBVH } from 'three-mesh-bvh'
 
 export type MovementInput = {
   forward?: boolean
@@ -438,7 +439,7 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
         accumulatedContactNormal.current.set(0, 0, 0)
         accumulatedContactPoint.current.set(0, 0, 0)
 
-        mesh.geometry.boundsTree.shapecast({
+        ;(mesh.geometry.boundsTree as MeshBVH).shapecast({
           intersectsBounds: (box) => box.intersectsBox(localCharacterBbox.current),
           intersectsTriangle: (tri) => {
             tri.closestPointToSegment(
@@ -545,7 +546,7 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
           Number.POSITIVE_INFINITY,
         )
 
-        mesh.geometry.boundsTree.shapecast({
+        ;(mesh.geometry.boundsTree as MeshBVH).shapecast({
           intersectsBounds: (box) => box.intersectsBox(localFloatSensorBbox.current),
           intersectsTriangle: (tri) => {
             tri.closestPointToSegment(

@@ -32,6 +32,11 @@ export {
   type DroneControllerProps,
 } from './components/viewer/drone-controller'
 export {
+  buildFirstPersonColliderWorldFromRegistry,
+  type FirstPersonColliderWorld,
+} from './components/viewer/first-person/build-collider-world'
+export { mechanismHudInteract } from './components/viewer/first-person/mechanism-targets'
+export {
   buildGlbInteractiveItems,
   GlbInteractive,
   type GlbInteractiveItem,
@@ -86,7 +91,7 @@ export {
 } from './components/viewer/selection-callout'
 export { SiteSurfaceScope } from './components/viewer/site-surface-scope'
 export { applyWalkthroughCameraClipping } from './components/viewer/viewer-camera'
-export { useViewerEngine } from './components/viewer/viewer-island'
+export { useViewerEngine, ViewerIsland } from './components/viewer/viewer-island'
 export {
   isViewerPresentationTextureBorrowed,
   markViewerPresentationTextureBorrowed,
@@ -98,15 +103,31 @@ export {
   ViewerPresentations,
   viewerPresentationRegistry,
 } from './components/viewer/viewer-presentations'
+export { type WalkerStatus, walkerStatus } from './components/viewer/walker-status'
+export {
+  useVisibleZones,
+  useZoneOverlay,
+  ZoneOverlayProvider,
+} from './components/viewer/zone-overlays'
+export {
+  type CompilerStandIn,
+  traverseCompiled,
+  visitGeometry,
+} from './engine/compiler/stand-in'
 export { useAssetUrl } from './hooks/use-asset-url'
 export { useGLTFKTX2 } from './hooks/use-gltf-ktx2'
 export { useLibraryMaterialsVersion } from './hooks/use-library-materials-version'
 export { useNodeEvents } from './hooks/use-node-events'
 export { resolveAssetUrl, resolveCdnUrl } from './lib/asset-url'
 export { backdropColors, backdropGradient, deepSkyColor, horizonHazeColor } from './lib/backdrop'
+export { warmRenderPipelines } from './lib/background-pipelines'
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
 export { createBatchSettleWindow, notifyUserEditCommitted } from './lib/committed-edit'
-export { pendingCompiledFrameCount, settleCompiledFrames } from './lib/compiled-frame-sync'
+export {
+  pendingCompiledFrameCount,
+  settleCompiledFrames,
+  syncCompiledFrames,
+} from './lib/compiled-frame-sync'
 // CSG primitives — used by chimney's roof-trim and other kinds whose
 // geometry subtracts pieces against their host. Lives in viewer
 // because three-bvh-csg / three-mesh-bvh are viewer-only deps.
@@ -182,6 +203,7 @@ export {
   requestViewerFrame,
 } from './lib/frame-demand'
 export { geometryShapeHash, sameGeometryShape } from './lib/geometry-shape-hash'
+export { GltfNestedUrlRefused, refuseDisallowedGltfUrls } from './lib/gltf-nested-urls'
 export { preserveGltfUnlit } from './lib/gltf-unlit'
 export {
   diffGpuWorkCounters,
@@ -223,7 +245,15 @@ export {
   renderIdBuffer,
 } from './lib/id-pass'
 export {
+  attachLegacyIntentFollowerPreview,
+  getLegacyIntentFollowerPreviewIds,
+  hasActiveLegacyIntentFollowerPreview,
+  isLegacyIntentFollowerPreviewActive,
+  subscribeLegacyIntentFollowerPreview,
+} from './lib/intent-follower-preview'
+export {
   applyIsolation,
+  canFilterIsolationBatches,
   clearIsolation,
   collectIsolationSubtree,
   isIsolationActive,
@@ -270,7 +300,9 @@ export {
   glassMaterial,
   MONO_PALETTE,
   materialCastsShadow,
+  materialMapsSettled,
   materialTextureLoadState,
+  maybeApplyGlassFresnel,
   PRESET_PALETTES,
   type RenderShading,
   registerMaterialCacheCleanup,
@@ -365,7 +397,9 @@ export {
   type HiddenReason,
   heldReasons,
   hideFromScene,
+  isIsolatedOut,
   modelLayerMask,
+  registerIsolationBatch,
   showInScene,
   temporarilyShowPresentation,
   temporarilyShowShadowOnly,
@@ -373,6 +407,7 @@ export {
 export { SCRIPTED_MODEL_FLAG } from './lib/scripted-opening'
 export { filterSectionHits, type SectionAxis, type SectionShadows } from './lib/section'
 export { sectionBounds } from './lib/section-bounds'
+export { sortBatchByGeometryThenDepth } from './lib/shared-batch-builds'
 export {
   SITE_GROUND,
   SITE_HORIZON,
@@ -451,6 +486,7 @@ export {
   WALKTHROUGH_SEE_DISTANCE,
   type WalkthroughSpeeds,
 } from './lib/walkthrough-settings'
+export { worldBounds } from './lib/world-bounds'
 export { filterXrayHits, xrayActive } from './lib/xray'
 export { createZoneShape, createZoneWallGeometry } from './lib/zone-geometry'
 export {
@@ -527,7 +563,7 @@ export {
   useRevealWaiting,
 } from './systems/construction-reveal/construction-reveal'
 export { DoorAnimationSystem } from './systems/door/door-animation-system'
-export { buildDoorPreviewMesh, DoorSystem, poseDoorMovingParts } from './systems/door/door-system'
+export { buildDoorPreviewMesh, poseDoorMovingParts } from './systems/door/door-system'
 export { ElevatorInteractionSystem } from './systems/elevator/elevator-interaction-system'
 // Generic floor-elevation system. Lifts the rendered mesh of any kind
 // whose definition declares `capabilities.floorPlaced` by the slab
@@ -564,6 +600,7 @@ export { LevelSystem } from './systems/level/level-system'
 export {
   EXPLODED_GAP,
   getLevelPresentationY,
+  levelVisibilityKey,
   presentLevelsForCapture,
   snapLevelsToTruePositions,
 } from './systems/level/level-utils'
@@ -590,6 +627,7 @@ export {
   getPendingRoofMergeCount,
   getRoofOuterSurfaceFrameAtPoint,
   getRoofSegmentBrushes,
+  LIVE_ROOF_REBUILD_MS,
   mapRoofGroupMaterialIndex,
   ROOF_MATERIAL_SLOT_COUNT,
   type RoofGeometryAdapter,
@@ -610,6 +648,7 @@ export {
   type StairBodyMaterials,
 } from './systems/stair/stair-materials'
 export { StairSystem } from './systems/stair/stair-system'
+export type { WallCompilerHooks } from './systems/wall/compiler-hooks'
 // Pure opening-cutout profile math shared by the wall CSG pipeline and
 // roof-wall opening cuts in `@pascal-app/nodes` — keeps shaped holes
 // (arch / rounded / frameless opening) identical across both hosts.
@@ -619,18 +658,20 @@ export {
   getOpeningCutoutBottomPadding,
   hasFlatOpeningCutoutBottom,
 } from './systems/wall/opening-cutout-geometry'
-export { getWallHideState, WallCutout } from './systems/wall/wall-cutout'
-export {
-  WallCutoutCache,
-  type WallCutoutViewerState,
-  type WallCutoutViewerStore,
-} from './systems/wall/wall-cutout-cache'
 export {
   getWallFaceBaseAt,
   getWallFinishData,
+  getWallFinishPaletteKey,
   getWallFinishRefs,
   type WallFinishGeometryData,
+  type WallUnderpinningPalette,
 } from './systems/wall/wall-finish-data'
+export {
+  generateExtrudedWall,
+  repairDeferredWallTJunctions,
+  type WallTJunctionMode,
+} from './systems/wall/wall-geometry'
+export { getPendingWallRebuildCount } from './systems/wall/wall-inputs'
 export {
   getMaterialsForWall,
   getVisibleWallMaterials,
@@ -638,29 +679,14 @@ export {
   type WallMaterials,
   type WallMaterialsResolver,
 } from './systems/wall/wall-materials'
-// Wall internals re-exported so `@pascal-app/nodes`' registry-driven wall
-// definition can compose them into `def.system` without duplicating the
-// 800+ lines of CSG / mitering logic during Phase 3. These exports are
-// removed in Phase 6 when the legacy mount points are deleted.
-export {
-  drainRebuiltWalls,
-  generateExtrudedWall,
-  getPendingWallRebuildCount,
-  isWallInitialBuildActive,
-  repairDeferredWallTJunctions,
-  runWallBuildFrame,
-  type WallGeometryAdapter,
-  type WallGeometryAdapterContext,
-  WallSystem,
-  type WallTJunctionMode,
-} from './systems/wall/wall-system'
+export { getWallHideState, resolveWallPalette } from './systems/wall/wall-presentation'
 export {
   advanceWindowAnimations,
   poseWindowMovingParts,
   WindowAnimationSystem,
 } from './systems/window/window-animation-system'
 export { restoreWindowRollerShutter } from './systems/window/window-roller-shutter'
-export { buildWindowPreviewMesh, WindowSystem } from './systems/window/window-system'
+export { buildWindowPreviewMesh } from './systems/window/window-system'
 export { ZoneSystem } from './systems/zone/zone-system'
 export * from './telemetry'
 export { useImmersiveXRPresentation } from './xr/presentation-context'

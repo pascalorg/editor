@@ -1,22 +1,19 @@
 import { floorPlateAtGroundContact, supportDerivedFloorHeight } from '../lib/floor-foundation-datum'
 import { expandFloorIntentChanges } from '../lib/floor-intent-changes'
-import { footprintIoU } from '../lib/floor-plates'
+import { adjacentLevelId, isDrawnOwnedOpening, openingsOwnedBy } from '../lib/floor-opening-intent'
 import { getDefaultLevelName } from '../lib/level-name'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
+import { capabilityOf, nodeRegistry } from '../registry/registry'
 import { roofFaceOf } from '../registry/roofs'
-import {
-  type AnyNode,
-  type AnyNodeId,
-  type CeilingNode,
-  generateId,
-  type LevelNode,
-  UnitNode,
-} from '../schema'
+import { queryNodes, roomById } from '../runtime/node-queries'
+import type { BuildingNode } from '../schema'
+import { type AnyNode, type AnyNodeId, generateId, type LevelNode, UnitNode } from '../schema'
+import { hasNativeTrait, isNativeSlab } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import { isRoofLevel, isStoreyContent } from '../services/roof-level'
-import { seatRoofs } from '../services/roof-move'
-import { isDerivedNode } from '../store/derived-node-guard'
-import { cloneLevelSubtree, remapNodeReferences } from '../utils/clone-scene-graph'
+import { seatRoofs, topsOffTheirRoofs, topsOffTheirRoofsNote } from '../services/roof-move'
+import { cloneLevelSubtree } from '../utils/clone-scene-graph'
+import { copyLinks } from '../utils/declared-references'
 
 export type LevelDuplicatePreset =
   | 'everything'
@@ -24,95 +21,32 @@ export type LevelDuplicatePreset =
   | 'structure-materials'
   | 'structure-furniture'
 
-const NON_DUPLICABLE_NODE_TYPES = new Set<AnyNode['type']>(['scan', 'guide', 'spawn'])
-const STRUCTURAL_NODE_TYPES = new Set<AnyNode['type']>([
-  'level',
-  'wall',
-  'fence',
-  'zone',
-  'slab',
-  'ceiling',
-  'roof',
-  'roof-segment',
-  'stair',
-  'stair-segment',
-  'window',
-  'door',
-])
-
 function shouldKeepNode(node: AnyNode, preset: LevelDuplicatePreset) {
-  if (NON_DUPLICABLE_NODE_TYPES.has(node.type)) return false
-  if (preset === 'everything') return true
-  if (preset === 'structure-furniture') return true
-  if (preset === 'structure' || preset === 'structure-materials') {
-    // A roof's faces of other kinds (`capabilities.roofs`) are the roof, as its segments are.
-    return STRUCTURAL_NODE_TYPES.has(node.type) || roofFaceOf(node) !== undefined
-  }
-  return true
-}
-
-/**
- * Material field keys per kind, used by the `structure` duplicate preset
- * to strip materials from the cloned subtree. Lookup table replaces the
- * legacy per-kind switch — the Phase 6 grep gate flagged `case '<kind>':`
- * in this file as the remaining per-kind dispatch outside the registry.
- *
- * Future: move this to a `capabilities.materialFields` declaration on
- * each kind's `NodeDefinition` so adding a new kind with materials is a
- * registry-only edit. Today the registry doesn't surface material fields
- * in a uniform way (each kind's panel reads / writes them directly), so
- * this map mirrors the legacy behavior 1:1.
- */
-const MATERIAL_FIELDS_BY_KIND: Record<string, ReadonlyArray<string>> = {
-  wall: [
-    'material',
-    'materialPreset',
-    'interiorMaterial',
-    'interiorMaterialPreset',
-    'exteriorMaterial',
-    'exteriorMaterialPreset',
-  ],
-  slab: ['material', 'materialPreset'],
-  ceiling: ['material', 'materialPreset'],
-  fence: ['material', 'materialPreset'],
-  shelf: ['material', 'materialPreset'],
-  'roof-segment': ['material', 'materialPreset'],
-  'stair-segment': ['material', 'materialPreset'],
-  window: ['material', 'materialPreset'],
-  door: ['material', 'materialPreset'],
-  roof: [
-    'material',
-    'materialPreset',
-    'topMaterial',
-    'topMaterialPreset',
-    'edgeMaterial',
-    'edgeMaterialPreset',
-    'wallMaterial',
-    'wallMaterialPreset',
-  ],
-  stair: [
-    'material',
-    'materialPreset',
-    'railingMaterial',
-    'railingMaterialPreset',
-    'treadMaterial',
-    'treadMaterialPreset',
-    'sideMaterial',
-    'sideMaterialPreset',
-  ],
+  const rule = capabilityOf(node, 'levelCopy')
+  if (rule === false) return false
+  return (
+    preset === 'everything' ||
+    preset === 'structure-furniture' ||
+    rule?.structure ||
+    nodeRegistry.forNode(node)?.category === 'structure' ||
+    roofFaceOf(node) !== undefined
+  )
 }
 
 function stripMaterials(node: AnyNode): AnyNode {
-  const fields = MATERIAL_FIELDS_BY_KIND[node.type]
-  if (!fields) return node
+  const rule = capabilityOf(node, 'levelCopy')
+  if (rule === false || !rule?.materials) return node
   const next = { ...node } as Record<string, unknown>
-  for (const field of fields) delete next[field]
+  for (const field of rule.materials) {
+    delete next[field]
+    delete next[`${field}Preset`]
+  }
   return next as AnyNode
 }
 
 function findLevelBuildingId(nodes: Record<AnyNodeId, AnyNode>, levelId: AnyNodeId) {
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'building' || !('children' in node) || !Array.isArray(node.children)) {
+  for (const node of queryNodes<BuildingNode>(nodes, { type: 'building' })) {
+    if (!Array.isArray(node.children)) {
       continue
     }
 
@@ -142,7 +76,14 @@ export function buildLevelDuplicateCreateOps({
   preset: LevelDuplicatePreset
   /** Below, the copy takes the original's floor and the original moves up with the rest. */
   position?: 'above' | 'below'
-}) {
+}): {
+  createOps: { node: AnyNode; parentId: AnyNodeId | undefined }[]
+  newLevelId: AnyNodeId
+  shiftedLevels: { id: LevelNode['id']; level: number; name?: undefined }[]
+  updateOps: { id: AnyNodeId; data: Partial<AnyNode> }[]
+  skippedNodes: AnyNode[]
+  notes: string[]
+} {
   const { clonedNodes, newLevelId, idMap } = cloneLevelSubtree(nodes, level.id)
   const parentBuildingId = levelBuildingId(nodes, level)
   const nextLevelNumber = position === 'above' ? level.level + 1 : level.level
@@ -173,6 +114,13 @@ export function buildLevelDuplicateCreateOps({
     .filter((node) => shouldKeepNode(node, preset))
     .map((node) => (preset === 'structure' ? stripMaterials(node) : node))
 
+  for (const node of filteredNodes)
+    if (node.metadata?.isNew) {
+      // Kept, a saved placement flag would make the copy a draft, which is never saved.
+      const { isNew: _isNew, ...metadata } = node.metadata
+      node.metadata = metadata
+    }
+
   const keptIds = new Set(filteredNodes.map((node) => node.id))
 
   const cleanedNodes = filteredNodes.map((node) => {
@@ -186,17 +134,18 @@ export function buildLevelDuplicateCreateOps({
     } as AnyNode
   })
 
-  if (parentBuildingId && nodes[parentBuildingId]?.type === 'building') {
-    for (const unit of Object.values(nodes)) {
+  if (
+    parentBuildingId &&
+    (nodes[parentBuildingId]?.type === 'building' ? nodes[parentBuildingId] : undefined)
+  ) {
+    for (const unit of queryNodes<UnitNode>(nodes, { type: 'unit', parentId: parentBuildingId })) {
       if (
-        unit.type !== 'unit' ||
-        unit.parentId !== parentBuildingId ||
         unit.members.length === 0 ||
         !unit.members.every((id) => {
-          const zone = nodes[id]
+          const zone = roomById(nodes, id)
           const remapped = idMap.get(id)
           return (
-            zone?.type === 'zone' &&
+            zone &&
             zone.parentId === level.id &&
             remapped !== undefined &&
             keptIds.has(remapped as AnyNodeId)
@@ -204,15 +153,14 @@ export function buildLevelDuplicateCreateOps({
         })
       )
         continue
-      cleanedNodes.push(
-        UnitNode.parse({
-          ...unit,
-          id: undefined,
-          parentId: parentBuildingId,
-          name: `${unit.name} copy`,
-          members: unit.members.map((id) => idMap.get(id)),
-        }),
-      )
+      const copy = UnitNode.parse({
+        ...unit,
+        id: undefined,
+        parentId: parentBuildingId,
+        name: `${unit.name} copy`,
+      })
+      copyLinks(copy, idMap, 'level-duplication')
+      cleanedNodes.push(copy)
     }
   }
 
@@ -238,15 +186,56 @@ export function buildLevelDuplicateCreateOps({
     ...Object.fromEntries(cleanedNodes.map((node) => [node.id, node])),
   } as Record<AnyNodeId, AnyNode>
 
+  const arrival = levels
+    .map(({ id }) => draft[id] as LevelNode)
+    .filter((n) => n.parentId === copy.parentId && n.level > copy.level)
+    .sort((a, b) => a.level - b.level)[0]
+  const sourceByCopy = new Map([...idMap].map(([source, target]) => [target, source]))
+  const drawnArrival = (stairId: string, levelId: string) =>
+    openingsOwnedBy(nodes, stairId).filter(
+      (o) => o.parentId === levelId && o.drawnOn === 'floor' && isDrawnOwnedOpening(o),
+    )
+  const over = adjacentLevelId(nodes, level.id, 1)
+  for (const stair of cleanedNodes) {
+    if (!hasNativeTrait(stair, 'verticalTravel') || !hasNativeTrait(stair, 'assembly')) continue
+    // What it stands on is said by its support, which the copy's floors may yet change.
+    delete stair.base
+    if (!stair.toLevelId || stair.deckSlabId) continue
+    // It arrives through the opening somebody drew for the one it is a copy of, if that went up
+    // one storey as well: over a longer way the outline is of another part of it.
+    for (const opening of arrival && stair.toLevelId === over
+      ? drawnArrival(sourceByCopy.get(stair.id)!, stair.toLevelId)
+      : []) {
+      const id = generateId('floor-opening')
+      draft[id] = { ...opening, id, ownerId: stair.id, parentId: arrival!.id }
+    }
+    stair.toLevelId = arrival?.id ?? null
+    if (stair.top && arrival) stair.top = { ...stair.top, target: arrival.id }
+    else if (!arrival) delete stair.top
+  }
+  // One that went up to the next storey goes up to the copy put between.
+  const next = position === 'above' && shiftedLevels.find((n) => n.level === nextLevelNumber + 1)
+  for (const { id } of next ? queryNodes(nodes, { parentId: level.id }) : []) {
+    const stair = draft[id]!
+    if (!hasNativeTrait(stair, 'verticalTravel') || !hasNativeTrait(stair, 'assembly')) continue
+    if (!next || stair.toLevelId !== next.id || stair.deckSlabId) continue
+    draft[id] = {
+      ...stair,
+      toLevelId: copy.id,
+      ...(stair.top && { top: { ...stair.top, target: copy.id } }),
+    }
+    // What somebody drew in the floor it came up to is drawn in the one it comes up to now.
+    for (const opening of drawnArrival(id, next.id))
+      draft[opening.id] = { ...opening, parentId: copy.id }
+  }
   // A ground footprint carries its lift into the storey stack. Repeating
   // that lift on its upper copy would add the foundation height a second time.
-  const sourceByCopy = new Map([...idMap].map(([source, target]) => [target, source]))
   const constructionChanges = Object.values(draft).flatMap((node) => {
     const source = nodes[(sourceByCopy.get(node.id) ?? node.id) as AnyNodeId]
     if (
-      node.type !== 'slab' ||
+      !isNativeSlab(node) ||
       node.plateRole !== 'base' ||
-      source?.type !== 'slab' ||
+      !isNativeSlab(source) ||
       !(
         floorPlateAtGroundContact(nodes, source) ||
         (sourceByCopy.has(node.id) && source.foundation?.type === 'solid')
@@ -267,96 +256,18 @@ export function buildLevelDuplicateCreateOps({
       },
     ]
   })
-  for (const { id, data } of expandFloorIntentChanges(draft, constructionChanges)) {
+  // What the roof no longer stands over lets it go before the rooms are worked out: one still
+  // reaching for it would take the floor of the storey put between them.
+  const off = topsOffTheirRoofs(nodes, draft)
+  for (const { id, data } of [...expandFloorIntentChanges(draft, constructionChanges), ...off]) {
     draft[id] = { ...draft[id], ...data } as AnyNode
     for (const [key, value] of Object.entries(data))
       if (value === undefined) delete (draft[id] as Record<string, unknown>)[key]
   }
 
-  const surfaces = cleanedNodes.filter(isDerivedNode).map((node) => draft[node.id] as typeof node)
-  for (const surface of surfaces) delete draft[surface.id]
-  draft[newLevelId] = { ...copy, children: copy.children.filter((id) => !!draft[id]) }
-  let generated = reconcileSceneStructure({
+  // The floors and ceilings are copied with all that was done to them, and settle where they are.
+  const generated = reconcileSceneStructure({
     nodes: draft,
-    levelIds: [newLevelId],
-    mintId: generateId,
-  }).nodes as Record<string, AnyNode>
-  const surfaceIds = new Map<string, string>()
-  for (const surface of surfaces) {
-    const linked =
-      surface.type === 'slab' ? surface.zoneIds : surface.type === 'ceiling' ? [surface.zoneId] : []
-    const target = Object.values(generated)
-      .filter(
-        (node) =>
-          node.parentId === newLevelId &&
-          node.type === surface.type &&
-          (node.type === 'slab' && surface.type === 'slab'
-            ? node.plateRole === surface.plateRole &&
-              node.zoneIds?.some((id) => linked?.includes(id))
-            : node.type === 'ceiling' && linked?.includes(node.zoneId)),
-      )
-      .sort((a, b) => {
-        if (a.id === surface.id) return -1
-        if (b.id === surface.id) return 1
-        if (!isDerivedNode(a) || !isDerivedNode(b)) return 0
-        const footprint = { outer: surface.polygon, holes: surface.holes ?? [] }
-        return (
-          footprintIoU(footprint, { outer: b.polygon, holes: b.holes ?? [] }) -
-          footprintIoU(footprint, { outer: a.polygon, holes: a.holes ?? [] })
-        )
-      })[0]
-    if (!target) continue
-    surfaceIds.set(surface.id, target.id)
-    if (target.type === 'slab' && surface.type === 'slab' && target.plateRole === 'base') {
-      const {
-        thickness,
-        elevation,
-        floorHeight,
-        referenceFloorElevation,
-        foundation,
-        material,
-        materialPreset,
-        slots,
-        name,
-      } = surface
-      generated[target.id] = {
-        ...target,
-        thickness,
-        elevation,
-        floorHeight,
-        referenceFloorElevation,
-        foundation,
-        material,
-        materialPreset,
-        slots,
-        name,
-      }
-    }
-    if (target.type === 'ceiling' && surface.type === 'ceiling')
-      generated[target.id] = {
-        ...target,
-        height: surface.height,
-        material: surface.material,
-        materialPreset: surface.materialPreset,
-        slots: surface.slots,
-      }
-  }
-  // Everything hosted on a copied surface (ceiling lights, supports, decks,
-  // lean-tos, hangers) follows it to its regenerated id.
-  for (const node of Object.values(generated))
-    if (sourceByCopy.has(node.id)) generated[node.id] = remapNodeReferences(node, surfaceIds)
-  for (const id of surfaceIds.values()) {
-    const surface = generated[id]
-    if (surface?.type === 'ceiling')
-      generated[id] = {
-        ...surface,
-        children: Object.values(generated)
-          .filter((node) => node.parentId === id)
-          .map((node) => node.id as CeilingNode['children'][number]),
-      }
-  }
-  generated = reconcileSceneStructure({
-    nodes: generated,
     levelIds: [newLevelId],
     mintId: generateId,
   }).nodes as Record<string, AnyNode>
@@ -387,12 +298,16 @@ export function buildLevelDuplicateCreateOps({
     })),
     update: updateOps,
   })
+  const left = (kind: string) => off.filter(({ id }) => nodes[id]?.type === kind).length
   return {
     createOps: seated.changes.create,
     newLevelId,
     shiftedLevels,
     updateOps: seated.changes.update,
     skippedNodes: clonedNodes.filter((node) => !keptIds.has(node.id as AnyNodeId)),
-    notes: seated.notes,
+    notes: [
+      ...seated.notes,
+      ...(left('wall') + left('zone') ? [topsOffTheirRoofsNote(left('wall'), left('zone'))] : []),
+    ],
   }
 }

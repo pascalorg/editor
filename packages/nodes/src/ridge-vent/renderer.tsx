@@ -6,7 +6,7 @@ import {
   type RidgeVentNode,
   type RoofNode,
   type RoofSegmentNode,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -70,19 +70,14 @@ function ridgeVentSegmentGeometryKey(segment: RoofSegmentNode | undefined): stri
  */
 const RidgeVentRenderer = ({ node: storeNode }: { node: RidgeVentNode }) => {
   const ref = useRef<THREE.Group>(null!)
-  useRegistry(storeNode.id, 'ridge-vent', ref)
-  const handlers = useNodeEvents(storeNode, 'ridge-vent')
+  useRegistry(storeNode.id, 'roof-vent', ref)
+  const handlers = useNodeEvents(storeNode, 'roof-vent')
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)
   const sceneTheme = useViewer((s) => s.sceneTheme)
 
-  const overrides = useLiveNodeOverrides(
-    (s) => s.get(storeNode.id as AnyNodeId) as Partial<RidgeVentNode> | undefined,
-  )
-  const node: RidgeVentNode = overrides
-    ? ({ ...storeNode, ...overrides } as RidgeVentNode)
-    : storeNode
+  const node: RidgeVentNode = useLiveNode(storeNode)
   const nodePosition = node.position ?? [0, 0, 0]
 
   const segmentStore = useScene((state) =>
@@ -90,16 +85,7 @@ const RidgeVentRenderer = ({ node: storeNode }: { node: RidgeVentNode }) => {
       ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined,
   )
-  const segmentOverrides = useLiveNodeOverrides((s) =>
-    node.roofSegmentId
-      ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
-      : undefined,
-  )
-  const segment: RoofSegmentNode | undefined = segmentStore
-    ? segmentOverrides
-      ? ({ ...segmentStore, ...segmentOverrides } as RoofSegmentNode)
-      : segmentStore
-    : undefined
+  const segment: RoofSegmentNode | undefined = useLiveNode(segmentStore)
   const parentRoof = useScene((state) =>
     segmentStore?.parentId
       ? (state.nodes[segmentStore.parentId as AnyNodeId] as RoofNode | undefined)

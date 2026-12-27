@@ -45,9 +45,5 @@ export function buildPipeTrapFloorplan(
     },
   ]
 
-  if (showSelectedChrome) {
-    children.push({ kind: 'move-handle', point: [node.position[0], node.position[2]] })
-  }
-
   return { kind: 'group', children }
 }

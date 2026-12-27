@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from 'bun:test'
 import { nodeFields, own, updateFields } from '../document/values'
+import type { ElementLike } from '../schema/nodes/element'
 import { ElementNode, type PlacementTable } from '../schema/nodes/element'
 import {
   placementIndex,
@@ -106,7 +107,7 @@ test('many row writes copy the array once and append in numeric order past row 9
     return slice.apply(this, args)
   })
   try {
-    const next = updateFields(node, { ...fields, 'placements.rows.length': 12 }, []) as ElementNode
+    const next = updateFields(node, { ...fields, 'placements.rows.length': 12 }, []) as ElementLike
     expect(next.placements!.rows).toEqual(rows)
     expect(copies).toBe(1)
   } finally {

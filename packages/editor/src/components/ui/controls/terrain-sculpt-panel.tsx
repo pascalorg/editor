@@ -1,12 +1,12 @@
 'use client'
 
 import {
-  type AnyNodeId,
   RAISE_METRES_PER_STROKE,
-  type SiteNode,
   type TerrainVerb,
+  useNodesOfKind,
   useScene,
 } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { Mountain, Pipette } from 'lucide-react'
 import { brushRadiusRange, flattenSite, resetSiteTerrain } from '../../../lib/terrain-sculpt'
 import useEditor from '../../../store/use-editor'
@@ -50,11 +50,9 @@ export function TerrainSculptPanel() {
   const sampling = useEditor((state) => state.terrainSampling)
   const setTerrainSampling = useEditor((state) => state.setTerrainSampling)
 
-  const nodes = useScene((state) => state.nodes)
-  const rootNodeIds = useScene((state) => state.rootNodeIds)
-  const siteId = rootNodeIds[0]
-  const siteNode = siteId ? nodes[siteId as AnyNodeId] : undefined
-  const site = siteNode?.type === 'site' ? (siteNode as SiteNode) : null
+  const sites = useNodesOfKind('site')
+  const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
+  const site = selectSceneRoot(sites, rootNodeIds)
   const [minRadius, maxRadius] = brushRadiusRange(site)
 
   return (

@@ -1,4 +1,4 @@
-import { type AnyNode, type AnyNodeId, sceneRegistry, useScene } from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, nodeAt, sceneRegistry, useScene } from '@pascal-app/core'
 import { BATCHED_LAYER, SCENE_LAYER } from '@pascal-app/viewer'
 import { type Intersection, type Mesh, type Object3D, Raycaster, Vector3 } from 'three'
 
@@ -154,8 +154,8 @@ export class FloorSurface {
   private collect(nodes: Record<AnyNodeId, AnyNode>) {
     const meshes: Mesh[] = []
     this.objects = []
-    const level = this.levelId ? nodes[this.levelId as AnyNodeId] : undefined
-    if (level?.type !== 'level') return meshes
+    const level = nodeAt(nodes, this.levelId, 'level')
+    if (!level) return meshes
 
     const nodeObjects = new Set(sceneRegistry.nodes.values())
     const collect = (object: Object3D, root: Object3D) => {

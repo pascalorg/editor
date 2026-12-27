@@ -14,7 +14,7 @@ import {
 import { timeSpan } from '@pascal-app/viewer'
 import { useState } from 'react'
 import { beginPaintMark, endPaintMark } from '../../../lib/input-marks'
-import { materialSwatchStyle } from '../../../lib/material-swatch-style'
+import { MaterialSwatchFill } from './material-swatch-fill'
 import { Popover, PopoverContent, PopoverTrigger } from '@pascal-app/viewer/ui'
 import { MaterialPicker } from './material-picker'
 
@@ -59,7 +59,7 @@ function describe(
  * the kind's own paint commit for that role (same write, one undo step).
  */
 export function paintSurface(node: AnyNode, role: string, materialPreset: string) {
-  const paint = nodeRegistry.get(node.type)?.capabilities?.paint
+  const paint = nodeRegistry.forNode(node)?.capabilities?.paint
   if (!paint) return
   const args = { node, role, material: undefined, materialPreset }
   const mark = beginPaintMark(node.type)
@@ -110,14 +110,15 @@ export function FinishSwatch({
             data-finish-swatch={label}
             type="button"
           >
-            <span
+            <MaterialSwatchFill
               aria-hidden
+              as="span"
               className="size-4 shrink-0 overflow-hidden rounded-full border border-border/50"
-              style={materialSwatchStyle({
+              swatch={{
                 color: swatch.color ?? 'transparent',
                 imageUrl: swatch.image,
                 tinted: swatch.tinted,
-              })}
+              }}
             />
             <span className="truncate">{swatch.label}</span>
           </button>

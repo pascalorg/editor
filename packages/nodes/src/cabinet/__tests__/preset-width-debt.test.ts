@@ -104,10 +104,10 @@ describe('manual width reflow', () => {
     )
 
     const widthHandle = cabinetModuleDefinition.handles!(nestedSource, scene).find(
-      (handle) => handle.kind === 'linear-resize' && handle.axis === 'x' && handle.anchor === 'max',
+      (handle) => handle.kind === 'extent' && handle.axis === 'x' && handle.anchor === 'max',
     )
-    expect(widthHandle?.kind).toBe('linear-resize')
-    if (widthHandle?.kind !== 'linear-resize') return
+    expect(widthHandle?.kind).toBe('extent')
+    if (widthHandle?.kind !== 'extent') return
     const widthPatch = widthHandle.apply(nestedSource, nestedSource.width + 0.2, scene)
     widthHandle.commit?.(nestedSource, widthPatch, scene)
 
@@ -167,11 +167,10 @@ describe('manual width reflow', () => {
 
     const scene = createSceneApi(useScene)
     const widthHandle = cabinetModuleDefinition.handles!(b, scene).find(
-      (handle) =>
-        handle.kind === 'linear-resize' && handle.axis === 'x' && handle.anchor === anchor,
+      (handle) => handle.kind === 'extent' && handle.axis === 'x' && handle.anchor === anchor,
     )
-    expect(widthHandle?.kind).toBe('linear-resize')
-    if (widthHandle?.kind !== 'linear-resize') return
+    expect(widthHandle?.kind).toBe('extent')
+    if (widthHandle?.kind !== 'extent') return
     expect(widthHandle.visible?.(b, scene) ?? true).toBe(true)
     const widthPatch = widthHandle.apply(b, 0.7, scene)
     widthHandle.commit?.(b, widthPatch, scene)

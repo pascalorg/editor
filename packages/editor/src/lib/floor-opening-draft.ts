@@ -1,12 +1,15 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  area,
   cutFloorOpening,
   type FloorOpeningHint,
   generateId,
+  defaultI18n as i18n,
   type LevelNode,
   type MultiPolygon,
+  nodeAt,
+  type OpeningOutlineProblem,
+  openingOutlineProblem,
   roomFloorElevation,
   type StructurePlan,
   structureChangeBatch,
@@ -17,12 +20,7 @@ import { resolveRoomAssemblyHeights } from '@pascal-app/viewer/ui'
 import { create } from 'zustand'
 import { getRoomSelectionIndex } from '../hooks/use-selected-room'
 import useEditor from '../store/use-editor'
-import {
-  CROSSING_MESSAGE,
-  clipFloorRegion,
-  floorRegionAxisAngle,
-  floorRegionSelfIntersects,
-} from './floor-region-geometry'
+import { clipFloorRegion, floorRegionAxisAngle } from './floor-region-geometry'
 import {
   cancelFloorRegion,
   type FloorDraftCommit,
@@ -32,6 +30,7 @@ import {
 } from './floor-region-session'
 import { type FloorRegionPoint, floorRegionSnapTargets } from './floor-region-snap'
 import { beginGesture, type GestureHandle } from './gesture-lifecycle'
+import { outlineProblemText } from './outline-refusal'
 import { sfxEmitter } from './sfx-bus'
 
 // "Cut opening": draws an opening on a room's floor (or its ceiling) with the
@@ -43,10 +42,16 @@ import { sfxEmitter } from './sfx-bus'
 
 export const OPENING_DRAFT_HANDLE = 'floor-opening-draft'
 export const OPENING_OUTSIDE_MESSAGE = 'Draw the opening inside the room.'
-export const OPENING_TOO_SMALL_MESSAGE = 'Too small for an opening.'
 export const OPENING_FAILED_MESSAGE = "Can't cut an opening here."
-/** Smallest opening worth cutting, m². */
-const MIN_OPENING_AREA = 0.04
+
+/** Why an opening does not take an outline, drawn or dragged. */
+export const openingRefusal = (problem: OpeningOutlineProblem | 'changed'): string =>
+  problem === 'changed'
+    ? i18n._({
+        id: 'node.opening.outline.changed',
+        message: 'This opening was changed by someone else. Take it again.',
+      })
+    : outlineProblemText(problem)
 
 export type OpeningShape = 'rectangle' | 'polygon'
 export type OpeningSurface = 'floor' | 'ceiling'
@@ -68,9 +73,8 @@ export function planFloorOpening(
   | { plan: StructurePlan & { openingIds: string[]; hints: FloorOpeningHint[] } }
   | { message: string } {
   const outline = polygon.map(([x, z]): [number, number] => [x, z])
-  if (floorRegionSelfIntersects(outline)) return { message: CROSSING_MESSAGE }
-  if (area([{ outer: outline, holes: [] }]) < MIN_OPENING_AREA)
-    return { message: OPENING_TOO_SMALL_MESSAGE }
+  const problem = openingOutlineProblem(outline)
+  if (problem) return { message: openingRefusal(problem) }
   if (!clipFloorRegion(polygon, host.clear)) return { message: OPENING_OUTSIDE_MESSAGE }
   try {
     const plan = cutFloorOpening(nodes, {
@@ -158,8 +162,8 @@ export function describeOpeningHost(
   zoneId: string,
   drawnOn: OpeningSurface,
 ): (FloorRegionRoom & { drawnOn: OpeningSurface }) | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || zone.spaceRole !== 'room' || !zone.parentId) return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (zone?.spaceRole !== 'room' || !zone.parentId) return null
   if (zone.floor?.support === 'open' && drawnOn !== 'floor') return null
   const record = getRoomSelectionIndex(zone.parentId)
     .update(nodes as ReturnType<typeof useScene.getState>['nodes'])
@@ -171,9 +175,7 @@ export function describeOpeningHost(
   )
   const heights = resolveRoomAssemblyHeights(record, nodes)
   const elevation =
-    drawnOn === 'ceiling'
-      ? (heights.ceiling?.y ?? heights.floorY + 2.5)
-      : roomFloorElevation(nodes, zoneId)
+    drawnOn === 'ceiling' ? (heights?.meanTopY ?? 2.5) : roomFloorElevation(nodes, zoneId)
   return {
     zoneId,
     levelId: zone.parentId,

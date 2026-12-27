@@ -1,27 +1,33 @@
 import {
   type AnyNode,
-  type AnyNodeId,
   getSlabBottomElevationAtPoint,
   getSlabElevationAtPoint,
-  type HandleDescriptor,
+  getSlabSlopePlane,
+  type CanonicalHandleDescriptor as HandleDescriptor,
+  hasSlabSlope,
+  liftedManualSlab,
   MIN_SLAB_THICKNESS,
-  markSlabChangeDependents,
   pointInPolygon2D,
   type SceneApi,
   type SlabNode as SlabNodeType,
-  syncStairRises,
+  sampleSlabSlopePlane,
 } from '@pascal-app/core'
 
 import {
   clearStructuralElevationGuide,
   DRAFTING_SURFACE_EXTENSION_KEY,
+  DRAWING_OUTLINE_EXTENSION_KEY,
   type DraftingSurfaceExtension,
+  type DrawingOutlineExtension,
+  drawingOutlineOption,
   type FloorplanNodeExtension,
+  polygonPointHandles,
   publishStructuralElevationGuide,
   resolveStructuralElevationSnap,
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { sameOutlineSurfaceCounterparts } from '../shared/surface-counterparts'
+import { surfaceHoleActions, surfaceHoleHandles } from '../shared/surface-holes'
 import {
   applySlabBaseElevationChange,
   applySlabThicknessChange,
@@ -29,20 +35,15 @@ import {
   getSlabBaseElevation,
   slabElevationUpperBound,
 } from './elevation-limit'
-import {
-  slabAddVertexAffordance,
-  slabDeleteVertexAffordance,
-  slabMoveEdgeAffordance,
-  slabMoveVertexAffordance,
-} from './floorplan-affordances'
-import { slabFloorplanMoveTarget } from './floorplan-move'
 import { slabPaint } from './paint'
 import { slabParametrics } from './parametrics'
-import type { SlabNode } from './schema'
+import { SlabNode } from './schema'
 
 const HEIGHT_HANDLE_OFFSET = 0.22
 
 const MIN_SLAB_ELEVATION = -1
+/** The floor of a storey over its base: where a slab lies that says nothing else, as a room's does. */
+const STOREY_FLOOR_TOP = SlabNode.parse({ polygon: [] }).elevation
 
 function polygonVertexAverage(polygon: SlabNodeType['polygon']): [number, number] {
   if (polygon.length === 0) return [0, 0]
@@ -120,34 +121,9 @@ function slabElevationGuideSource(slab: SlabNodeType) {
   }
 }
 
-function slabChangePreviewOverrides(
-  slab: SlabNodeType,
-  patch: Partial<SlabNodeType>,
-  sceneApi: SceneApi,
-): ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]> {
-  const next = { ...slab, ...patch } as SlabNodeType
-  const nodes = { ...sceneApi.nodes(), [slab.id]: next } as Record<AnyNodeId, AnyNode>
-  const previews = new Map<AnyNodeId, Partial<AnyNode>>()
-
-  markSlabChangeDependents(slab, next, nodes, (id) => previews.set(id, {}))
-  for (const update of syncStairRises(nodes)) {
-    const segment = nodes[update.id]
-    if (
-      segment?.type !== 'stair-segment' ||
-      !segment.parentId ||
-      !previews.has(segment.parentId as AnyNodeId)
-    ) {
-      continue
-    }
-    previews.set(update.id, update.data)
-  }
-
-  return [...previews]
-}
-
 function slabRecessedDepthHandle(): HandleDescriptor<SlabNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_SLAB_ELEVATION,
@@ -163,8 +139,6 @@ function slabRecessedDepthHandle(): HandleDescriptor<SlabNodeType> {
       ),
     onDragEnd: (n) => clearStructuralElevationGuide(n.id),
     apply: (n, newValue) => applySlabTopChange(n, newValue),
-    previewOverrides: (n, newValue, sceneApi) =>
-      slabChangePreviewOverrides(n, applySlabTopChange(n, newValue), sceneApi),
     placement: {
       position: (n) => {
         const [cx, cz] = slabHandleAnchor(n)
@@ -177,7 +151,7 @@ function slabRecessedDepthHandle(): HandleDescriptor<SlabNodeType> {
 
 function slabThicknessHandle(): HandleDescriptor<SlabNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_SLAB_THICKNESS,
@@ -204,8 +178,6 @@ function slabThicknessHandle(): HandleDescriptor<SlabNodeType> {
       ),
     onDragEnd: (n) => clearStructuralElevationGuide(n.id),
     apply: (n, newThickness) => applySlabThicknessChange(n, newThickness),
-    previewOverrides: (n, newThickness, sceneApi) =>
-      slabChangePreviewOverrides(n, applySlabThicknessChange(n, newThickness), sceneApi),
     placement: {
       position: (n) => {
         const [cx, cz] = slabHandleAnchor(n)
@@ -217,7 +189,7 @@ function slabThicknessHandle(): HandleDescriptor<SlabNodeType> {
 
 function slabBaseElevationHandle(): HandleDescriptor<SlabNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -235,8 +207,6 @@ function slabBaseElevationHandle(): HandleDescriptor<SlabNodeType> {
       ),
     onDragEnd: (n) => clearStructuralElevationGuide(n.id),
     apply: (n, newBase) => applySlabBaseElevationChange(n, newBase),
-    previewOverrides: (n, newBase, sceneApi) =>
-      slabChangePreviewOverrides(n, applySlabBaseElevationChange(n, newBase), sceneApi),
     placement: {
       position: (n) => {
         const [cx, cz] = slabHandleAnchor(n)
@@ -246,14 +216,29 @@ function slabBaseElevationHandle(): HandleDescriptor<SlabNodeType> {
   }
 }
 
-function slabHandles(node: SlabNodeType): HandleDescriptor<SlabNodeType>[] {
+function slabHandles(node: SlabNodeType, sceneApi?: SceneApi): HandleDescriptor<SlabNodeType>[] {
+  const nodes = sceneApi?.nodes?.() as Record<string, AnyNode> | undefined
+  const lifted = nodes ? liftedManualSlab(nodes, node) : node
+  const plane = hasSlabSlope(lifted) ? getSlabSlopePlane(lifted) : null
+  const handleHeight: number | ((x: number, z: number) => number) = plane
+    ? (x, z) => {
+        const y = sampleSlabSlopePlane(plane, x, z)
+        return Number.isFinite(y) ? y : lifted.elevation
+      }
+    : lifted.elevation
   // A footprint's floor (base plate) has one control, its height above the
   // ground, drawn by the editor's footprint height handle; room plates are
-  // reached through their room. Only user-drawn slabs keep these handles.
-  if (node.plateRole) return []
-  return node.recessed
-    ? [slabRecessedDepthHandle()]
-    : [slabThicknessHandle(), slabBaseElevationHandle()]
+  // reached through their room. Only user-drawn slabs keep an outline and a
+  // thickness of their own; a stair's or lift's hole is shaped in any of them.
+  if (node.plateRole) return surfaceHoleHandles(node, handleHeight, sceneApi)
+  return [
+    ...polygonPointHandles(node, 'polygon', node.polygon, handleHeight),
+    ...(node.recessed
+      ? [slabRecessedDepthHandle()]
+      : [slabThicknessHandle(), slabBaseElevationHandle()]),
+    // Last: the hole of a stair or lift can come and go while another handle is in hand.
+    ...surfaceHoleHandles(node, handleHeight, sceneApi),
+  ]
 }
 
 export const slabEditContribution: NodeEditContribution<typeof SlabNode> = {
@@ -262,6 +247,9 @@ export const slabEditContribution: NodeEditContribution<typeof SlabNode> = {
     [DRAFTING_SURFACE_EXTENSION_KEY]: {
       kind: 'slab',
     } satisfies DraftingSurfaceExtension,
+    [DRAWING_OUTLINE_EXTENSION_KEY]: {
+      outlines: [{ source: 'polygon' }, { source: 'rectangle' }, { source: 'room' }],
+    } satisfies DrawingOutlineExtension,
     'pascal:editor/floorplan': {
       selectionCounterparts: sameOutlineSurfaceCounterparts,
     } satisfies FloorplanNodeExtension,
@@ -271,38 +259,26 @@ export const slabEditContribution: NodeEditContribution<typeof SlabNode> = {
   },
   parametrics: slabParametrics,
   handles: slabHandles,
-  // Stage D: kind-owned placement tool. Multi-click polygon drawing
-  // with 15° angle snap (Shift to defeat).
-  tool: () => import('./tool'),
-  // Stage D — all four slab drag-affordances live in this folder.
-  // boundary-edit / hole-edit are thin <PolygonEditor> wrappers; move
-  // is a 1:1 port of the legacy MoveSlabTool (scene.update per tick
-  // with the same history dance, no live-drag exception).
-  affordanceTools: {
-    'boundary-edit': () => import('./boundary-editor'),
-    'hole-edit': () => import('./hole-editor'),
-    move: () => import('./move-tool'),
+  quickActions: ({ node }) => surfaceHoleActions(node),
+  quickActionNodeScope: 'self',
+  placement: {
+    family: 'draw-area',
+    options: { holes: true, elevation: 'ground' },
+    // It is the floor of its storey: its top is level with the floor a room there gets, however thick
+    // it is. Begun on something raised over that floor, or in something sunk under it, it stands
+    // there. One saved with clear air under it is a platform, and stays that high over either. One
+    // saved under the storey keeps its depth.
+    placedFields: (node, context) => {
+      const { elevation, thickness } = node
+      const support = context?.supportElevation
+      if (node.recessed || elevation < 0 || support == null) return { elevation }
+      const rise = support - (context?.storeyElevation ?? support)
+      const onFloor = rise > -1e-6 && rise < STOREY_FLOOR_TOP + 1e-6
+      const floor = onFloor ? support - rise + STOREY_FLOOR_TOP : support
+      if (elevation > thickness + 1e-6) return { elevation: floor + elevation }
+      return { elevation: onFloor ? floor : floor + thickness }
+    },
   },
-  // The fill reads walls + sibling slabs via ctx (per-edge render offsets),
-  // so committed sibling edits must invalidate the cached floor-plan entry.
+  toolOptions: [drawingOutlineOption('slab', ['polygon', 'rectangle', 'room'])],
   floorplanDependsOnSiblings: true,
-  // 2D move handler — translates polygon by cursor delta from first
-  // pointer position. The 3D `MoveSlabTool` in `affordanceTools.move`
-  // skips events sourced from the 2D scene so the two paths don't
-  // double-write on commit.
-  floorplanMoveTarget: slabFloorplanMoveTarget,
-  // Sister to `affordanceTools['boundary-edit']` (the 3D `PolygonEditor`
-  // wrapper). The 2D version edits the same `polygon` field via SVG
-  // pointer events on the vertex handles emitted by `def.floorplan`.
-  floorplanAffordances: {
-    'move-vertex': slabMoveVertexAffordance,
-    'add-vertex': slabAddVertexAffordance,
-    'move-edge': slabMoveEdgeAffordance,
-    'delete-vertex': slabDeleteVertexAffordance,
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Trace slab outline' },
-    { key: 'Enter', label: 'Finish slab', minDraftVertices: 3 },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

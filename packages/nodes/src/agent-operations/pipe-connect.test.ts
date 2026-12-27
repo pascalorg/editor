@@ -8,15 +8,10 @@ import {
   PipeTrapNode,
   registerNode,
 } from '@pascal-app/core'
-import {
-  PipeCollarInspector,
-  pipeFittingDefinition,
-  pipeSegmentDefinition,
-  pipeTrapDefinition,
-} from '@pascal-app/nodes'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
+import { pipeFittingDefinition, pipeSegmentDefinition, pipeTrapDefinition } from '@pascal-app/nodes'
 import { builtinAgentOperations } from '@pascal-app/nodes/agent-operations'
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { collarActions } from '../shared/collar-actions'
 
 let restore: ReturnType<typeof nodeRegistry._snapshot>
 beforeEach(() => {
@@ -32,7 +27,7 @@ const trap = () =>
     parentId: level.id,
     position: [1, 2, 3],
     rotation: Math.PI / 4,
-    diameter: 1.5,
+    diameter: 1.5 * 0.0254,
     pipeMaterial: 'abs',
   })
 const scene = (...nodes: AnyNode[]) => Object.fromEntries([level, ...nodes].map((n) => [n.id, n]))
@@ -42,18 +37,29 @@ const endpoint = (node: PipeTrapNode, portId = 'outlet', length = 2) => {
   const port = pipeTrapDefinition.ports!(node).find((p) => p.id === portId)!
   return port.position.map((v, i) => v + length * port.direction[i]!) as [number, number, number]
 }
-test('connects a rotated trap outlet using its profile and leaves the trap unchanged', () => {
+test('connects a rotated trap outlet using its profile and preserves the trap geometry and authors both link halves', () => {
   const node = trap(),
     nodes = scene(node),
     before = JSON.stringify(nodes)
   const result = edit(nodes, { nodeId: node.id, portId: 'outlet', end: endpoint(node) }, context)
   expect(JSON.stringify(nodes)).toBe(before)
-  expect(result.changes!.update).toBeUndefined()
   const pipe = result
     .changes!.create!.map((entry) => entry.node)
     .find((n): n is PipeSegmentNode => n.type === 'pipe-segment')!
+  expect(result.changes!.update).toEqual([
+    {
+      id: node.id,
+      data: { links: [{ port: 'outlet', target: pipe.id, targetPort: 'start', mode: 'linked' }] },
+    },
+  ])
+  expect(pipe.links).toContainEqual({
+    port: 'start',
+    target: node.id,
+    targetPort: 'outlet',
+    mode: 'linked',
+  })
   expect(pipe.path[0]).toEqual([...pipeTrapDefinition.ports!(node)[1]!.position])
-  expect(pipe.diameter).toBe(1.5)
+  expect(pipe.diameter).toBe(1.5 * 0.0254)
   expect(pipe.pipeMaterial).toBe('abs')
   expect(pipe.parentId).toBe(level.id)
   expect(result.result.reducers).toBe(0)
@@ -80,7 +86,7 @@ test('a larger branch inserts a reducer with coincident, opposing collars', () =
     -1,
     10,
   )
-  expect(ports.map((p) => p.diameter)).toEqual([1.5, 3])
+  expect(ports.map((p) => p.diameter)).toEqual([1.5, 3].map((size) => size * 0.0254))
 })
 test('vertical fixture-side connections follow the inlet axis', () => {
   const node = trap(),
@@ -98,7 +104,10 @@ test('occupied, wrong-direction, stale and cramped collars refuse atomically', (
   const node = trap(),
     nodes = scene(node)
   const first = edit(nodes, { nodeId: node.id, portId: 'outlet', end: endpoint(node) }, context)
-  const connected = scene(node, ...first.changes!.create!.map((entry) => entry.node))
+  const connected = scene(
+    { ...node, ...first.changes!.update![0]!.data },
+    ...first.changes!.create!.map((entry) => entry.node),
+  )
   expect(() =>
     edit(connected, { nodeId: node.id, portId: 'outlet', end: endpoint(node) }, context),
   ).toThrow('already connected')
@@ -112,7 +121,9 @@ test('occupied, wrong-direction, stale and cramped collars refuse atomically', (
 })
 test('the inspector names each collar and exposes its size and elevation', () => {
   const node = trap()
-  const html = renderToStaticMarkup(createElement(PipeCollarInspector, { node }))
+  const html = collarActions(node, { sceneApi: { get: () => undefined } } as never)
+    .map((action) => action.label)
+    .join(' ')
   expect(html).toContain('Draw from collar')
   expect(html).toContain('Inlet · 1.5 in')
   expect(html).toContain('Outlet · 1.5 in')
@@ -128,7 +139,7 @@ test('collar connection works through MCP and undoes as one edit', async () => {
   const { builtinAgentTools } = await import('@pascal-app/nodes/agent-tools')
   const run = trap()
   const bridge = new SceneBridge()
-  bridge.setScene(scene({ ...level, children: [run.id] }, run), [level.id])
+  bridge.setScene(scene({ ...level, children: [run.id] }, run), [level.id], familyVersionFields())
   bridge.clearHistory()
   const server = new McpServer({ name: 'pipe-connect-test', version: '0.0.0' })
   registerOperationTool(server, createSceneOperations({ bridge }), {
@@ -145,7 +156,9 @@ test('collar connection works through MCP and undoes as one edit', async () => {
       arguments: { nodeId: run.id, portId: 'outlet', end: endpoint(run), diameter: 3 },
     })
     expect(result.isError).not.toBe(true)
-    expect(bridge.getNodes()[run.id]).toEqual(run)
+    const connected = bridge.getNodes()[run.id] as PipeTrapNode
+    expect({ ...connected, links: [] }).toEqual(run)
+    expect(connected.links).toHaveLength(1)
     expect(
       Object.values(bridge.getNodes()).filter((node) => node.type === 'pipe-fitting'),
     ).toHaveLength(2)
@@ -158,4 +171,21 @@ test('collar connection works through MCP and undoes as one edit', async () => {
     await client.close()
     await server.close()
   }
+})
+
+test('a collar action follows the reciprocal link even when the free geometry stays coincident', () => {
+  const node = trap()
+  const result = edit(
+    scene(node),
+    { nodeId: node.id, portId: 'outlet', end: endpoint(node) },
+    context,
+  )
+  const run = result.changes!.create![0]!.node as PipeSegmentNode
+  const linked = { ...node, ...result.changes!.update![0]!.data } as PipeTrapNode
+  const nodes = scene(linked, run)
+  const actions = () =>
+    collarActions(linked, { sceneApi: { get: (id: string) => nodes[id] } } as never)
+  expect(actions().find((a) => a.label.includes('Outlet'))?.label).toContain('Connected')
+  nodes[run.id] = { ...run, links: [] }
+  expect(actions().find((a) => a.label.includes('Outlet'))?.label).toContain('Draw from collar')
 })

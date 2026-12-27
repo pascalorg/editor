@@ -1,15 +1,17 @@
 import {
   type AnyNodeId,
   type DownspoutNode as DownspoutNodeType,
+  downspoutMount,
   type GutterNode,
   type GutterOutlet,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import { surfacePaintCapability } from '../shared/surface-paint'
 import { downspoutParametrics } from './parametrics'
+import { planDownspoutPlacement } from './placement-plan'
 import {
   computeDownspoutPath,
   downspoutPipeDims,
@@ -54,7 +56,7 @@ const SIDE_MOVE_Y = -0.12
  */
 function downspoutLengthHandle(): HandleDescriptor<DownspoutNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'max',
     shape: 'tracker',
@@ -94,18 +96,18 @@ function moveBound(n: DownspoutNodeType, gutter: GutterNode | undefined): number
 // Effective outlet offset for `currentValue` — reads the gutter's live
 // override first (so the dragged value tracks) then the store.
 function readOutletOffset(n: DownspoutNodeType): number {
-  if (!n.gutterId) return 0
-  const id = n.gutterId as AnyNodeId
+  if (!downspoutMount(n).gutterId) return 0
+  const id = downspoutMount(n).gutterId as AnyNodeId
   const override = useLiveNodeOverrides.getState().get(id) as Partial<GutterNode> | undefined
   const gutter = useScene.getState().nodes[id] as GutterNode | undefined
   const outlets = (override?.outlets as GutterOutlet[] | undefined) ?? gutter?.outlets ?? []
-  return outlets.find((o) => o.id === n.outletId)?.offset ?? 0
+  return outlets.find((o) => o.id === downspoutMount(n).outletId)?.offset ?? 0
 }
 
 /**
  * Side-move arrow — one of a ±X pair that slides the downspout along the
  * eave. The position lives on the host gutter's outlet
- * (`gutter.outlets[].offset`), not on the downspout, so `overrideTarget`
+ * (`gutter.outlets[].offset`), not on the downspout, so `target`
  * redirects the drag's live override + commit to the gutter and `apply`
  * returns the gutter's patch. The arrows sit near the top of the pipe
  * and ride its group, which moves with the outlet — so they track the
@@ -114,26 +116,41 @@ function readOutletOffset(n: DownspoutNodeType): number {
 function downspoutMoveHandle(side: 'left' | 'right'): HandleDescriptor<DownspoutNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'min',
     cursor: 'ew-resize',
     gridSnap: true,
-    overrideTarget: (n) => (n.gutterId ? (n.gutterId as AnyNodeId) : undefined),
+    target: (n) =>
+      downspoutMount(n).gutterId ? (downspoutMount(n).gutterId as AnyNodeId) : undefined,
     currentValue: (n) => readOutletOffset(n),
     apply: (n, newOffset, scene) => {
-      const gutter = n.gutterId ? scene.get<GutterNode>(n.gutterId as AnyNodeId) : undefined
+      const gutter = downspoutMount(n).gutterId
+        ? scene.get<GutterNode>(downspoutMount(n).gutterId as AnyNodeId)
+        : undefined
       if (!gutter) return {}
       const outlets = (gutter.outlets ?? []).map((o) =>
-        o.id === n.outletId ? { ...o, offset: newOffset, generatedBy: undefined } : o,
+        o.id === downspoutMount(n).outletId
+          ? { ...o, offset: newOffset, generatedBy: undefined }
+          : o,
       )
-      // Patch targets the GUTTER (overrideTarget), not the downspout.
+      // Patch targets the GUTTER (target), not the downspout.
       return { outlets } as unknown as Partial<DownspoutNodeType>
     },
     min: (n, scene) =>
-      -moveBound(n, n.gutterId ? scene.get<GutterNode>(n.gutterId as AnyNodeId) : undefined),
+      -moveBound(
+        n,
+        downspoutMount(n).gutterId
+          ? scene.get<GutterNode>(downspoutMount(n).gutterId as AnyNodeId)
+          : undefined,
+      ),
     max: (n, scene) =>
-      moveBound(n, n.gutterId ? scene.get<GutterNode>(n.gutterId as AnyNodeId) : undefined),
+      moveBound(
+        n,
+        downspoutMount(n).gutterId
+          ? scene.get<GutterNode>(downspoutMount(n).gutterId as AnyNodeId)
+          : undefined,
+      ),
     placement: {
       // Static ±X beside the top of the pipe; the group it rides moves
       // with the outlet, so the arrow stays under the cursor as it slides.
@@ -156,11 +173,14 @@ export const downspoutEditContribution: NodeEditContribution<typeof DownspoutNod
   },
   parametrics: downspoutParametrics,
   handles: downspoutHandles,
-  preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  toolHints: [
-    { key: 'Hover gutter', label: 'Highlight outlet' },
-    { key: 'Left click', label: 'Drop downspout from outlet' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
+  placement: {
+    // On the gutter itself, at the point of its run; on a bare slope it says that it needs one.
+    goesOn: [
+      { dim: 'curve', facing: 'slope', takes: 'runoff' },
+      { facing: 'slope', takes: 'fixing' },
+    ],
+    pose: 'vertical',
+    plan: planDownspoutPlacement,
+  },
+  preview: () => import('./placement-preview'),
 }

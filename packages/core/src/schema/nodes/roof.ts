@@ -1,8 +1,12 @@
 import dedent from 'dedent'
 import { z } from 'zod'
-import { validateRoofRelations } from '../../registry/roofs'
 import { Assembly } from '../assembly'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import type { MaterialSchema as MaterialSchemaType } from '../material'
 import { MaterialSchema } from '../material'
 import { RoofSegmentNode } from './roof-segment'
@@ -28,7 +32,7 @@ export const RoofSupport = z
 
 export type RoofSupport = z.infer<typeof RoofSupport>
 
-export const RoofNode = BaseNode.extend({
+export const LegacyRoofNode = BaseNode.extend({
   id: objectId('roof'),
   type: nodeType('roof'),
   material: MaterialSchema.optional(),
@@ -56,9 +60,8 @@ export const RoofNode = BaseNode.extend({
   // whose ids core cannot enumerate. The registry says which kinds a roof holds, checked against
   // the scene (`validateRoofRelations`).
   children: z.array(z.string()).default([]),
-})
-  .describe(
-    dedent`
+}).describe(
+  dedent`
   Roof node - a container for roof segments and roof faces.
   Acts as a group that holds one or more RoofSegmentNodes, and faces of plugin kinds that roof (capabilities.roofs).
   When not being edited, segments are visually combined into a single solid; faces render as their own kind, in the roof's frame.
@@ -67,9 +70,15 @@ export const RoofNode = BaseNode.extend({
   - support: custom level placement, spatial wall-top following, or a roof-surface attachment
   - children: array of RoofSegmentNode IDs and roof face IDs
   `,
-  )
-  .meta({ validateRelations: validateRoofRelations })
+)
 
+export const RoofNode = BaseNode.extend({
+  ...structuralFields('roof'),
+  ...LegacyRoofNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyRoofNode.description!)
+export const RoofConstruction = structuralConstruction('roof', RoofNode)
 export type RoofNode = z.infer<typeof RoofNode>
 
 function getLegacyRoofSurfaceMaterial(node: RoofNode): RoofSurfaceMaterialSpec {

@@ -1,6 +1,6 @@
 /** GPU-free progressive load, element compilation and autosave: bun run <file> scene.json. */
 import { readFileSync } from 'node:fs'
-import { type AnyNodeId, createElementTransformResolver } from '@pascal-app/core'
+import { type AnyNodeId, createElementTransformResolver, isElementNode } from '@pascal-app/core'
 import {
   DocumentWorkerPool,
   type GeometryWorkerOutput,
@@ -49,7 +49,7 @@ for (const file of process.argv.slice(2)) {
   compiler.workers = geometryWorkers.pool
   const material = new MeshStandardMaterial()
   const adapter = new DocumentCompiler(compiler, document, {
-    owns: (node) => node.type === 'element',
+    owns: isElementNode,
     build: async (node, rows) => {
       const { result, dependencies } = await elements.run({ nodeId: node.id, rows })
       const frame = new Matrix4().fromArray(
@@ -97,7 +97,9 @@ for (const file of process.argv.slice(2)) {
   const saveMain: number[] = []
   const saveDeliveryDelays: number[] = []
   let savedJson: string | undefined
-  const id = (document.byKind('element')[0] ?? document.byKind('wall')[0])?.id as AnyNodeId
+  const id = (
+    Object.values(document.view().nodes).find(isElementNode) ?? document.byKind('wall')[0]
+  )?.id as AnyNodeId
   if (id)
     for (let i = 0; i < 10; i++) {
       document.transact({ origin: 'local', history: 'record' }, (tx) =>

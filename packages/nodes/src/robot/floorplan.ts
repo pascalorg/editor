@@ -9,7 +9,6 @@ import { robotPlacement } from './stored-placement'
 
 const BODY_FILL = '#cbd5e1'
 const BODY_STROKE = '#475569'
-const ROTATE_ARROW_OFFSET = 0.22
 
 /**
  * The robot in plan: what it occupies (the extent its footprint uses, dashed while only the
@@ -81,18 +80,6 @@ export function buildRobotFloorplan(node: RobotNode, ctx: GeometryContext): Floo
       pointerEvents: 'none',
     },
   ]
-
-  if (view?.selected) {
-    children.push({ kind: 'move-handle', point: [px, pz] })
-    const corner = toPlan(max[0] + ROTATE_ARROW_OFFSET, max[2] + ROTATE_ARROW_OFFSET)
-    children.push({
-      kind: 'rotate-arrow',
-      point: corner,
-      angle: Math.atan2(corner[1] - pz, corner[0] - px),
-      affordance: 'robot-rotate',
-      pivot: [px, pz],
-    })
-  }
 
   return { kind: 'group', children }
 }

@@ -44,6 +44,7 @@ import {
 } from 'three'
 import { CanvasTarget, ClippingGroup, type WebGPURenderer } from 'three/webgpu'
 import hillside from '../../../../core/src/lib/__fixtures__/owner-hillside-grade.json'
+import { fixtureWithFloors } from '../../lib/__fixtures__/fixture-with-floors'
 import victorSeattle from '../../lib/__fixtures__/owner-victor-seattle-parking.json'
 import villaAurelia from '../../lib/__fixtures__/owner-villa-aurelia-basement.json'
 import {
@@ -502,7 +503,7 @@ describe('what a capture sees of the ground', () => {
   ] as const)(
     "the agent's picture of %s's basement sees its floor, not the lawn; a floor at grade is pictured on solid ground, even veiled",
     (_, owner, basement, atGrade) => {
-      const nodes = owner.nodes as unknown as Record<AnyNodeId, AnyNode>
+      const nodes = fixtureWithFloors(owner.nodes)
       const plan = sceneViewPlan(nodes, { target: basement })
       const { scene, floor, ground, veil, lotLine } = editorScene(nodes, basement)
       expect(firstSeen(scene, plan.pose)).toBe(ground)
@@ -536,7 +537,7 @@ describe('what a capture sees of the ground', () => {
   // capture from the street sees the house through the ground window, from its own camera,
   // whatever the person's view holds; from the garden side the ground stands solid.
   describe('on the hillside house', () => {
-    const nodes = hillside.nodes as unknown as Record<AnyNodeId, AnyNode>
+    const nodes = fixtureWithFloors(hillside.nodes)
     const garden = Object.values(nodes).find(
       (node) => node.type === 'level' && node.name === 'Garden level · walk-out',
     )

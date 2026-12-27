@@ -25,6 +25,7 @@ export {
   wallSegmentAnchors,
 } from './alignment-anchors'
 export {
+  /** @deprecated Plugin API v1 only. */
   createDragSession,
   type DragSession,
   type DragSessionInput,
@@ -45,10 +46,14 @@ export {
   wouldCreateHostingCycle,
 } from './hosting'
 export {
+  ceilingRoomTop,
   DEFAULT_LEVEL_HEIGHT,
   getCeilingAt,
   getCeilingHeightAt,
+  lowestCeiling,
   resolveCeilingHeight,
+  roomFlatTop,
+  roomTop,
 } from './level-height'
 export {
   type AxisLock,
@@ -80,6 +85,7 @@ export {
 } from './opening-guides'
 export {
   analyzePortConnectivity,
+  groupPortMoves,
   type PortConnection,
   type PortConnectivity,
   resolveConnectivityUpdates,
@@ -127,6 +133,7 @@ export {
   type RoofSeat,
   roofsKeptOverStorey,
   seatRoofs,
+  topsOffTheirRoofsNote,
 } from './roof-move'
 export { SHELF_BOARD_INSET, shelfBoardDimensions, shelfRowBoardDimensions } from './shelf-board'
 export {
@@ -166,10 +173,14 @@ export {
   getStoredLevelHeight,
   getWallPlaneTop,
   getWallTop,
+  getWallTopLine,
   getWallTopOver,
+  getWallTopRange,
   isLevelBelowGrade,
+  isStackInput,
   type LevelElevation,
   levelFloorWorldY,
+  levelPlaneWorldY,
 } from './storey'
 export {
   canHostSurfaceChild,

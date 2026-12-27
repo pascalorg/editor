@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  isNativeWall,
   joinedSeparatorIds,
   runAsSingleSceneHistoryStep,
   type SeparatorNode,
@@ -10,7 +11,7 @@ import {
   type WallNode,
   type WallPlanPoint,
 } from '@pascal-app/core'
-import { runRoomHandleDrag } from './room-handle-drag'
+import { type HandlePress, runRoomHandleDrag } from './room-handle-drag'
 import { applyRoomPlan } from './room-structure-commands'
 import { levelSeparatorLines } from './separator-lines'
 import { isWallRunFree, publishWallRunFeedback, snapWallRunDraftPoint } from './wall-run-snap'
@@ -60,7 +61,7 @@ export function beginSeparatorEndDrag(
   // The ends following this one are no snap targets while they do: they sit where it left.
   const joined = joinedSeparatorIds(nodes, separator, endpoint)
   const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === levelId,
+    (node): node is WallNode => isNativeWall(node) && node.parentId === levelId,
   )
   const targets = {
     attached: [
@@ -139,11 +140,13 @@ export function beginSeparatorEndDrag(
  * invisible walls where they are.
  */
 export function runSeparatorEndDrag({
+  press,
+  view,
   separatorId,
   endpoint,
   levelId,
   toPlan,
-}: {
+}: HandlePress & {
   separatorId: string
   endpoint: 'start' | 'end'
   levelId: string
@@ -151,29 +154,16 @@ export function runSeparatorEndDrag({
 }) {
   const drag = beginSeparatorEndDrag(separatorId, endpoint)
   if (!drag) return null
-  let altHeld = false
-  const trackAlt = (event: KeyboardEvent | PointerEvent) => {
-    altHeld = event.altKey
-  }
-  const events = ['pointermove', 'keydown', 'keyup'] as const
-  for (const type of events) window.addEventListener(type, trackAlt, true)
-  const stop = () => {
-    for (const type of events) window.removeEventListener(type, trackAlt, true)
-  }
   return runRoomHandleDrag<WallPlanPoint>({
+    press,
+    view,
     label: SEPARATOR_END_DRAG_LABEL,
     nodeId: separatorId,
     levelId,
     requires: [separatorId],
     sample: toPlan,
-    onValue: (point) => drag.move(point, altHeld),
-    onCommit: () => {
-      stop()
-      drag.commit()
-    },
-    onCancel: () => {
-      stop()
-      drag.cancel()
-    },
+    onValue: (point, free) => drag.move(point, free),
+    onCommit: () => drag.commit(),
+    onCancel: () => drag.cancel(),
   })
 }

@@ -7,7 +7,10 @@ import {
   findLevelAncestorId,
   type GeometryContext,
   getLevelDisplayName,
+  hasNativeTrait,
   hidesDescendants,
+  isNativeDoor,
+  isNativeWindow,
   isNodeKindEnabled,
   isOpenAirRoom,
   isOperationDoorType,
@@ -46,6 +49,7 @@ import {
   type GLTFExporterPlugin,
   type GLTFWriter,
 } from 'three/examples/jsm/exporters/GLTFExporter.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { createExportTextureUtils, type ExportTextureUtils } from './export-texture-utils'
 import { cloneExportUserData } from './export-user-data'
 import { isIfcRolePart } from './ifc-parts'
@@ -81,6 +85,8 @@ export type GlbExport = {
 export type GlbExportOptions = {
   textures?: 'embed' | 'reference'
   onlyVisible?: boolean
+  /** Include authored node metadata in node extras. Off by default. */
+  includeNodeMetadata?: boolean
   /** Omit these node kinds and their rendered subtrees before baking. */
   excludedNodeTypes?: readonly string[]
   /** Selected static viewer-presentation contributions; omitted means none. */
@@ -211,7 +217,7 @@ export function nodesAwaitingExportGeometry(
   for (const [id, object] of sceneRegistry.nodes) {
     const node = nodes[id]
     if (!node) continue
-    const definition = nodeRegistry.get(node.type)
+    const definition = nodeRegistry.forNode(node)
     if (definition?.bake !== 'replace' || definition.bakeGeometry || definition.bakeGeometryAsync) {
       continue
     }
@@ -506,7 +512,7 @@ function startSceneExportPreparation(
       excludedObjects.add(original)
       continue
     }
-    const definition = nodeRegistry.get(node.type)
+    const definition = nodeRegistry.forNode(node)
     builders.set(id, {
       sync: definition?.bakeGeometry as
         | ((node: AnyNode, ctx: GeometryContext) => THREE.Object3D)
@@ -515,7 +521,7 @@ function startSceneExportPreparation(
         | ((node: AnyNode, ctx: GeometryContext) => Promise<THREE.Object3D>)
         | undefined,
     })
-    if (bakePolicyOf(node.type) === 'strip' || excludedNodeTypes.has(node.type)) {
+    if (bakePolicyOf(node) === 'strip' || excludedNodeTypes.has(node.type)) {
       excludedObjects.add(original)
     }
   }
@@ -601,11 +607,12 @@ async function completeSceneExportPreparation(
         byReference && getPascalTextureRef(texture) !== null,
     }
     await decompressCanonicalNormalMaps(prepared.scene, decompressor.decompress, normalizeOptions)
-    prepared.warnings.push(
-      ...(options.purpose === 'viewer'
-        ? normalizeViewerArtifactMaterials(prepared.scene, normalizeOptions)
-        : normalizePortableScene(prepared.scene, normalizeOptions)),
-    )
+    if (options.purpose === 'viewer') {
+      prepared.warnings.push(...normalizeViewerArtifactMaterials(prepared.scene, normalizeOptions))
+    } else {
+      prepared.warnings.push(...normalizePortableScene(prepared.scene, normalizeOptions))
+      prepared.warnings.push(...dropFrozenMorphTracks(prepared))
+    }
     return prepared
   } catch (error) {
     disposeExportResources(preparation.scene)
@@ -613,6 +620,34 @@ async function completeSceneExportPreparation(
   } finally {
     await decompressor.dispose()
   }
+}
+
+/** Finish seams and jambs can meet across compiler slots. Repair the cloned body as one
+ * grouped mesh, keeping trim and scripted surfaces separate and preserving the wall UV frame. */
+function joinCompiledWallBody(wall: THREE.Object3D) {
+  const parts = wall.children.filter(
+    (child): child is THREE.Mesh<THREE.BufferGeometry, THREE.Material> =>
+      child instanceof THREE.Mesh && child.geometry.userData.wallTJunctions === 'deferred',
+  )
+  if (!parts.length) return
+  const geometry = mergeGeometries(
+    parts.map((part) => part.geometry),
+    true,
+  )
+  if (!geometry) throw new Error('Cannot join wall finishes for export')
+  geometry.userData.wallTJunctions = 'deferred'
+  const mesh = new THREE.Mesh(
+    geometry,
+    parts.map((part) => part.material),
+  )
+  mesh.position.copy(wall.position)
+  mesh.quaternion.copy(wall.quaternion)
+  mesh.scale.copy(wall.scale)
+  repairDeferredWallTJunctions(mesh)
+  const [body, ...rest]: THREE.Mesh[] = parts
+  body!.geometry = mesh.geometry
+  body!.material = mesh.material
+  wall.remove(...rest)
 }
 
 function repairDeferredWallMeshesInScene(scene: THREE.Object3D): void {
@@ -626,7 +661,14 @@ function repairDeferredWallMeshesInScene(scene: THREE.Object3D): void {
       deferredWallMeshes.push(mesh)
     }
   })
+  const compiled = new Set(
+    deferredWallMeshes.flatMap((mesh) =>
+      mesh.parent?.userData.compilerStandIn ? [mesh.parent] : [],
+    ),
+  )
+  for (const wall of compiled) joinCompiledWallBody(wall)
   for (const mesh of deferredWallMeshes) {
+    if (!mesh.parent || compiled.has(mesh.parent)) continue
     const sharedCount = geometryRefCounts.get(mesh.geometry) ?? 1
     if (sharedCount > 1) {
       geometryRefCounts.set(mesh.geometry, sharedCount - 1)
@@ -671,7 +713,14 @@ function finishSceneExportPreparation(preparation: SceneExportPreparation): GlbE
       if (node?.type === 'procedural-item' && clone) bakeRegistryAnimationClips(node, clone)
     }
   }
-  stampIdentity(scene, retainedCloneByOriginal, nodes, animation.clipNamesByNode, registryEntries)
+  stampIdentity(
+    scene,
+    retainedCloneByOriginal,
+    nodes,
+    animation.clipNamesByNode,
+    registryEntries,
+    options.includeNodeMetadata === true,
+  )
 
   let disposed = false
   return {
@@ -965,6 +1014,7 @@ function cloneSceneForExport(
     let geometry = cache.geometries.get(renderable.geometry)
     if (!geometry) {
       geometry = renderable.geometry.clone()
+      geometry.userData = { ...renderable.geometry.userData }
       // Export owns its clones even when the live geometry belongs to a shared cache.
       delete geometry.userData.shared
       cache.geometries.set(renderable.geometry, geometry)
@@ -1502,6 +1552,50 @@ function createReferencePlaceholder(texture: THREE.Texture): THREE.Texture {
 
 // --- Animation clip baking ----------------------------------------------
 
+/**
+ * Portable normalization freezes morph deformation into plain vertices
+ * (`freezeDeformedMeshes`), so a clip track that drives morph weights has no
+ * weights left to drive, and GLTFExporter throws on it. Drop those tracks (a
+ * clip with none left goes too) and keep the stamped `clips` lists true to the file.
+ */
+function dropFrozenMorphTracks(prepared: GlbExport): string[] {
+  const droppedClips = new Set<string>()
+  const thinnedClips = new Set<string>()
+  prepared.animations = prepared.animations.flatMap((clip) => {
+    const tracks = clip.tracks.filter((track) => {
+      const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(track.name)
+      if (propertyName !== 'morphTargetInfluences') return true
+      const target = THREE.PropertyBinding.findNode(prepared.scene, nodeName) as
+        | THREE.Mesh
+        | undefined
+      return Boolean(target?.morphTargetInfluences?.length)
+    })
+    if (tracks.length === clip.tracks.length) return [clip]
+    if (tracks.length === 0) {
+      droppedClips.add(clip.name)
+      return []
+    }
+    thinnedClips.add(clip.name)
+    return [new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode)]
+  })
+  if (droppedClips.size > 0) {
+    prepared.scene.traverse((object) => {
+      const clips = object.userData.clips as string[] | undefined
+      if (!Array.isArray(clips) || !clips.some((name) => droppedClips.has(name))) return
+      const kept = clips.filter((name) => !droppedClips.has(name))
+      if (kept.length > 0) object.userData.clips = kept
+      else delete object.userData.clips
+      if (!kept.some((name) => name.endsWith(': open'))) delete object.userData.openable
+    })
+  }
+  const affected = [...droppedClips, ...thinnedClips]
+  return affected.length > 0
+    ? [
+        `Portable files freeze morph deformation, so these animations lost their morph motion: ${affected.join(', ')}.`,
+      ]
+    : []
+}
+
 function bakeAnimationClips(
   cloneByOriginal: Map<THREE.Object3D, THREE.Object3D>,
   nodes: Record<string, AnyNode>,
@@ -1516,14 +1610,14 @@ function bakeAnimationClips(
     if (!node || !target) continue
 
     // A window or door built from a script carries its clips like an authored item.
-    const scripted = (node.type === 'door' || node.type === 'window') && node.source
+    const scripted = hasNativeTrait(node, 'wallCut') && node.source
     const clip =
       bakeRegistryAnimationClips(node, target) ??
       (scripted
         ? bakeItemClip(id, target)
-        : node.type === 'door'
+        : isNativeDoor(node)
           ? bakeDoorClip(id, node, target)
-          : node.type === 'window'
+          : isNativeWindow(node)
             ? bakeWindowClip(id, node as WindowNode, target)
             : node.type === 'item'
               ? bakeItemClip(id, target)
@@ -1546,7 +1640,7 @@ function bakeRegistryAnimationClips(
   node: AnyNode,
   object: THREE.Object3D,
 ): THREE.AnimationClip | THREE.AnimationClip[] | null | undefined {
-  return nodeRegistry.get(node.type)?.exportAnimation?.({ node, object })
+  return nodeRegistry.forNode(node)?.exportAnimation?.({ node, object })
 }
 
 /**
@@ -1605,7 +1699,7 @@ function bakeDoorClip(
   node: AnyNode,
   doorObject: THREE.Object3D,
 ): THREE.AnimationClip | null {
-  if (node.type === 'door' && isOperationDoorType((node as DoorNode).doorType)) {
+  if (isNativeDoor(node) && isOperationDoorType((node as DoorNode).doorType)) {
     return bakeOperationDoorClip(id, node as DoorNode, doorObject)
   }
   return bakeSwingDoorClip(id, node, doorObject)
@@ -1889,6 +1983,7 @@ function stampIdentity(
   nodes: Record<string, AnyNode>,
   clipNamesByNode: Map<string, string[]>,
   registryEntries: readonly RegistryEntry[],
+  includeNodeMetadata: boolean,
 ) {
   scene.traverse((object) => {
     const presentationId = object.userData.pascalPresentationId
@@ -1952,6 +2047,14 @@ function stampIdentity(
     // Camera bookmarks ride on the identity node (any kind can carry one) so the
     // baked viewer flies to a saved pose on selection without a side file.
     if (node.camera) extras.camera = node.camera
+    if (includeNodeMetadata && node.metadata && Object.keys(node.metadata).length > 0) {
+      // A non-JSON value must not make GLTFExporter drop all of the node's extras.
+      try {
+        extras.metadata = JSON.parse(JSON.stringify(node.metadata))
+      } catch (cause) {
+        throw new Error(`GLB export cannot encode metadata for node "${id}" as JSON.`, { cause })
+      }
+    }
     // Levels carry no stored name; stamp the editor's display name ("Level 1")
     // so the baked viewer's level/breadcrumb UI reads the same labels. Force the
     // node visible: the bake must capture every floor regardless of the editor's
@@ -1969,7 +2072,7 @@ function stampIdentity(
     const clipNames = clipNamesByNode.get(id)
     if (clipNames?.length) {
       if (clipNames.some((name) => name.endsWith(': open'))) extras.openable = true
-      if (node.type === 'window' && clipNames.includes(`${id}: shutters`)) {
+      if (isNativeWindow(node) && clipNames.includes(`${id}: shutters`)) {
         extras.shutters = true
         extras.shuttersOpen =
           node.shutters && node.shutters !== 'none'

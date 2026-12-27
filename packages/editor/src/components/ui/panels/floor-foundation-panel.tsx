@@ -1,4 +1,5 @@
 'use client'
+import { isNativeSlab, nodeAt } from '@pascal-app/core'
 
 import {
   type AnyNode,
@@ -20,7 +21,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { localizedFloorFootprintName } from '../../../i18n/floor-footprint-name'
 import { localizedLevelName } from '@pascal-app/viewer/ui'
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   applyFloorFoundation,
   beginFootprintHeightPreview,
@@ -38,7 +39,7 @@ import {
 } from '../../../lib/floor-footprints'
 import { formatLinearMeasurement } from '@pascal-app/core'
 import { FinishSwatch } from '../controls/finish-swatch'
-import { MetricControl } from '../controls/metric-control'
+import { SliderControl } from '../controls/slider-control'
 import { SegmentedControl } from '../controls/segmented-control'
 import { Button } from '@pascal-app/viewer/ui'
 import { PanelWrapper } from './panel-wrapper'
@@ -395,7 +396,15 @@ export function floorFoundationModel(nodes: Record<string, AnyNode>, plate: Slab
  * only — and the floor top that follows. Scrubbing the foundation height moves
  * the building live and lands as one undo step.
  */
-export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClose: () => void }) {
+export function FloorFoundationPanel({
+  children,
+  node,
+  onClose,
+}: {
+  children?: React.ReactNode
+  node: SlabNode
+  onClose: () => void
+}) {
   const i18n = usePascalI18n()
   const locale = useLocale()
   const nodes = useScene((state) => state.nodes)
@@ -404,14 +413,27 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
   const [notice, setNotice] = useState<Notice | null>(null)
   const scrub = useRef<ReturnType<typeof beginFootprintHeightPreview> | null>(null)
   const thicknessScrub = useRef<ReturnType<typeof beginFootprintThicknessPreview> | null>(null)
+  // A scrub previews by writing the scene with its history paused: whatever drops it (Escape, a
+  // blur, the panel going away) has to take the writes back and let history go on.
+  const endScrub = useCallback(() => {
+    for (const session of [scrub, thicknessScrub]) {
+      session.current?.cancel()
+      session.current = null
+    }
+  }, [])
+  const cancelScrub = useCallback(() => {
+    endScrub()
+    setNotice(null)
+  }, [endScrub])
+  useEffect(() => endScrub, [endScrub])
   const plate = nodes[node.id as AnyNodeId]
-  if (plate?.type !== 'slab' || plate.plateRole !== 'base') return null
+  if (!isNativeSlab(plate) || plate.plateRole !== 'base') return null
   const length = (meters: number) => formatLinearMeasurement(meters, unit, metricNotation)
   const kicker = floorPlateKicker(nodes, plate, i18n, locale)
   const { upper, preset, height, floorTop, minHeight, minThickness, underFloor, thickFloor } =
     floorFoundationModel(nodes, plate)
-  const level = plate.parentId ? nodes[plate.parentId as AnyNodeId] : undefined
-  const maxHeight = level?.type === 'level' ? getStoredLevelHeight(level) - 0.5 : 3
+  const level = nodeAt(nodes, plate.parentId, 'level')
+  const maxHeight = level ? getStoredLevelHeight(level) - 0.5 : 3
   // A refused change says why, in the panel's words, never as an error; when
   // only the shared-storey rule refused it, it offers to move every footprint
   // under that storey together (checked once the change settles, not per frame).
@@ -421,7 +443,7 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
     const together = patch ? footprintsToMoveTogether(current, plate.id, patch) : null
     const latest = current[plate.id as AnyNodeId]
     const lower =
-      latest?.type !== 'slab'
+      !isNativeSlab(latest)
         ? false
         : patch?.thickness !== undefined
           ? patch.thickness < latest.thickness
@@ -434,17 +456,15 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
   const heightPatchFor = (value: number) => {
     const current = useScene.getState().nodes
     const latest = current[plate.id as AnyNodeId]
-    return latest?.type === 'slab' ? footprintHeightPatch(current, latest, value) : undefined
+    return isNativeSlab(latest) ? footprintHeightPatch(current, latest, value) : undefined
   }
-  // A scrub previews live and lands once on release; a typed value lands directly.
+  // A scrub previews live; its writes go back as it is let go, and the value lands once.
   const previewHeight = (value: number) => {
     scrub.current ??= beginFootprintHeightPreview(plate.id)
     report(scrub.current.preview(value))
   }
   const commitHeight = (value: number) => {
-    const session = scrub.current ?? beginFootprintHeightPreview(plate.id)
-    scrub.current = null
-    const message = session.commit(value)
+    const message = beginFootprintHeightPreview(plate.id).commit(value)
     report(message, message ? heightPatchFor(value) : undefined)
   }
   // Upstairs the underside stays on the walls below: the thickness is the one
@@ -478,12 +498,14 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
           </h3>
           {upper ? (
             <div title={i18n._({ id: 'editor.panels.floorFoundationPanel.aThickerFloorGrowsUpwardThe', message: 'A thicker floor grows upward: the rooms below keep their height.' })}>
-              <MetricControl
+              <SliderControl
                 className="h-9 text-xs"
                 label={i18n._({ id: 'editor.panels.floorFoundationPanel.floorThickness', message: 'Floor thickness' })}
                 max={Math.max(MIN_SLAB_THICKNESS, maxHeight - underside)}
                 min={Math.max(MIN_SLAB_THICKNESS, minHeight - underside)}
                 onChange={(next) => previewHeight(underside + next)}
+                onCancel={cancelScrub}
+                onRelease={endScrub}
                 onCommit={(next) => commitHeight(underside + next)}
                 precision={2}
                 restoreOnCommit={false}
@@ -494,7 +516,7 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
             </div>
           ) : (
             <div title={i18n._({ id: 'editor.panels.floorFoundationPanel.theSlabSitsOnTheFoundation', message: 'The slab sits on the foundation (or the ground): a thicker slab raises the floor top and everything on it.' })}>
-              <MetricControl
+              <SliderControl
                 className="h-9 text-xs"
                 label={i18n._({ id: 'editor.panels.floorFoundationPanel.slabThickness', message: 'Slab thickness' })}
                 max={1}
@@ -503,12 +525,11 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
                   thicknessScrub.current ??= beginFootprintThicknessPreview(plate.id)
                   report(thicknessScrub.current.preview(Math.max(minThickness, next)))
                 }}
+                onCancel={cancelScrub}
+                onRelease={endScrub}
                 onCommit={(value) => {
-                  const session =
-                    thicknessScrub.current ?? beginFootprintThicknessPreview(plate.id)
-                  thicknessScrub.current = null
                   const patch = { thickness: Math.max(minThickness, value) }
-                  const message = session.commit(patch.thickness)
+                  const message = beginFootprintThicknessPreview(plate.id).commit(patch.thickness)
                   report(message, message ? patch : undefined)
                 }}
                 precision={2}
@@ -560,12 +581,14 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
             {preset === 'raised' && (
               <>
                 <div title={i18n._({ id: 'editor.panels.floorFoundationPanel.theFoundationStandsOnTheGround', message: 'The foundation stands on the ground; the slab sits on it.' })}>
-                  <MetricControl
+                  <SliderControl
                     className="h-9 text-xs"
                     label={i18n._({ id: 'editor.panels.floorFoundationPanel.foundationHeight', message: 'Foundation height' })}
                     max={Math.max(0.05, maxHeight)}
                     min={minHeight}
                     onChange={previewHeight}
+                    onCancel={cancelScrub}
+                onRelease={endScrub}
                     onCommit={commitHeight}
                     precision={2}
                     restoreOnCommit={false}
@@ -621,6 +644,7 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
           </div>
         )}
       </div>
+      {children}
     </PanelWrapper>
   )
 }

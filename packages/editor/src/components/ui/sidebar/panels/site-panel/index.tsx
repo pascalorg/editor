@@ -1,22 +1,7 @@
 'use client'
 
-import {
-  type AnyNode,
-  type AnyNodeId,
-  type BuildingNode,
-  emitter,
-  type GuideNode,
-  type LevelNode,
-  type ScanNode,
-  type SiteNode,
-  queryNodes,
-  useNodesOfKind,
-  useScene,
-  useSceneNodeSelector,
-  type ZoneNode,
-  useLocale,
-  usePascalI18n,
-} from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, type BuildingNode, emitter, type GuideNode, inspectionInfo, type LevelNode, type ScanNode, type SiteNode, queryNodes, useNodesOfKind, useScene, useSceneNodeSelector, type ZoneNode, useLocale, usePascalI18n, nodeAt } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { useViewer } from '@pascal-app/viewer'
 import {
   Camera,
@@ -33,6 +18,7 @@ import {
   Pencil,
   Pentagon,
   Plus,
+  Search,
   Trash2,
   X,
 } from 'lucide-react'
@@ -71,10 +57,10 @@ import {
   type LevelDuplicatePreset,
 } from '@pascal-app/core/building'
 import { addStoreyOnTop } from './../../../../../lib/add-storey'
-import { markLevelSwitch } from './../../../../../lib/input-marks'
+import { commitOrSay } from './../../../../../lib/commit-or-say'
 import { offerExteriorWallCopy } from './../../../../../components/ui/level-wall-copy-prompt'
-import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
-import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, linearUnitToMeters, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
+import { deleteLevelWithFallbackSelection, navigateToLevel } from './../../../../../lib/level-selection'
+import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
 import { createLocalGuideImage, createLocalScan } from './../../../../../lib/local-guide-image'
 import { editorHostTreeChildrenRegistry } from './../../../../../lib/host-tree-children'
 import { requestRoomDeletion } from './../../../../../lib/room-structure-commands'
@@ -86,13 +72,17 @@ import { createUnitInBuilding, toggleZoneMembership } from './../../../../../lib
 import { cn } from './../../../../../lib/utils'
 import useEditor from './../../../../../store/use-editor'
 import { useUploadStore } from '../../../../../store/use-upload'
-import { MetricControl } from '../../../controls/metric-control'
+import { SliderControl } from '../../../controls/slider-control'
 import { LevelDuplicateDialog } from '../../../level-duplicate-dialog'
 import { CollectionsSection } from './collection-tree-node'
 import { InlineRenameInput, RoomRenameInput } from './inline-rename-input'
 import { ZoneMembershipCheckbox } from './zone-membership-checkbox'
 import { focusTreeNode, TreeNode, TreeNodeWrapper } from './tree-node'
 import { TreeNodeDragProvider } from './tree-node-drag'
+import type { EditDraft } from './object-details'
+import { ObjectDrafts } from './object-drafts'
+import { TreeRows } from './tree-page'
+import { focusSystem, useBimFocus } from '../../../../editor/bim-systems'
 import { resolveTreeChildIds } from './tree-structure'
 import { zoneDefaultName } from './default-names'
 import { nodeLabelDescriptor } from '../../../../../i18n/node-messages'
@@ -128,16 +118,9 @@ function calculatePolygonArea(polygon: Array<[number, number]>): number {
 }
 
 function useSiteNode(): SiteNode | null {
-  const rootIds = useScene((state) => state.rootNodeIds)
-  const siteId = useSceneNodeSelector((nodes) => {
-    for (const id of rootIds) {
-      if (nodes[id]?.type === 'site') return id
-    }
-    return null
-  })
-  return useSceneNodeSelector((nodes) =>
-    siteId ? ((nodes[siteId] as SiteNode | undefined) ?? null) : null,
-  )
+  const sites = useNodesOfKind('site')
+  const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
+  return selectSceneRoot(sites, rootNodeIds)
 }
 
 const PropertyLineSection = memo(function PropertyLineSection() {
@@ -159,7 +142,6 @@ const PropertyLineSection = memo(function PropertyLineSection() {
   const isImperial = viewerUnit === 'imperial'
   const linearLabel = getLinearUnitLabel(viewerUnit)
   const toDisplayLinear = (meters: number) => metersToLinearUnit(meters, viewerUnit)
-  const toStoredLinear = (display: number) => linearUnitToMeters(display, viewerUnit)
   const displayArea = squareMetersToAreaUnit(area, viewerUnit)
   const displayPerimeter = toDisplayLinear(perimeter)
 
@@ -248,25 +230,23 @@ const PropertyLineSection = memo(function PropertyLineSection() {
             {points.map((point, index) => (
               <div className="flex items-center gap-1.5 text-xs" key={index}>
                 <span className="w-4 shrink-0 text-right text-muted-foreground">{index + 1}</span>
-                <label className="shrink-0 text-muted-foreground">X</label>
-                <input
-                  className="w-16 rounded border border-border/50 bg-raised px-1.5 py-0.5 text-foreground text-xs focus:border-primary focus:outline-none"
-                  onChange={(e) =>
-                    handlePointChange(index, 0, toStoredLinear(Number.parseFloat(e.target.value) || 0))
-                  }
+                <SliderControl
+                  className="h-6 min-w-0 flex-1 px-1.5"
+                  label="X"
+                  onChange={(value) => handlePointChange(index, 0, value)}
+                  precision={2}
                   step={0.5}
-                  type="number"
-                  value={Number(toDisplayLinear(point[0]).toFixed(2))}
+                  unit="m"
+                  value={point[0]}
                 />
-                <label className="shrink-0 text-muted-foreground">Z</label>
-                <input
-                  className="w-16 rounded border border-border/50 bg-raised px-1.5 py-0.5 text-foreground text-xs focus:border-primary focus:outline-none"
-                  onChange={(e) =>
-                    handlePointChange(index, 1, toStoredLinear(Number.parseFloat(e.target.value) || 0))
-                  }
+                <SliderControl
+                  className="h-6 min-w-0 flex-1 px-1.5"
+                  label="Z"
+                  onChange={(value) => handlePointChange(index, 1, value)}
+                  precision={2}
                   step={0.5}
-                  type="number"
-                  value={Number(toDisplayLinear(point[1]).toFixed(2))}
+                  unit="m"
+                  value={point[1]}
                 />
                 <button
                   className={cn(
@@ -780,8 +760,8 @@ const LevelItem = memo(function LevelItem({
       : undefined
 
   const selectLevel = (levelId: LevelNode['id'], measure = true) => {
-    if (measure && selectedLevelId !== levelId) markLevelSwitch(levelId)
-    setSelection(buildingId ? { buildingId, levelId } : { levelId })
+    if (measure) navigateToLevel(levelId, { buildingId })
+    else setSelection(buildingId ? { buildingId, levelId } : { levelId })
   }
 
   useEffect(() => {
@@ -810,7 +790,7 @@ const LevelItem = memo(function LevelItem({
       preset,
     })
 
-    applyNodeChanges({ create: createOps, update: updateOps })
+    if (!commitOrSay(() => applyNodeChanges({ create: createOps, update: updateOps }))) return
     selectLevel(newLevelId as LevelNode['id'], false)
     setDuplicateDialogOpen(false)
   }
@@ -824,6 +804,7 @@ const LevelItem = memo(function LevelItem({
             ? 'bg-raised text-foreground'
             : 'text-muted-foreground hover:bg-raised/60 hover:text-foreground',
         )}
+        data-level-row={level.id}
         onClick={handleSelect}
         onDoubleClick={handleDoubleClick}
         ref={itemRef}
@@ -1019,7 +1000,7 @@ const LevelItem = memo(function LevelItem({
           >
             <div className="relative border-border/50 border-b py-2 pr-3 pl-[60px]">
               <div className="pointer-events-none absolute top-0 bottom-0 left-[45px] z-10 w-px bg-border/50" />
-              <MetricControl
+              <SliderControl
                 label={i18n._({ id: 'editor.sidebar.panels.sitePanel.baseElevation', message: 'Base elevation' })}
                 onChange={(value) => updateNode(level.id, { baseElevation: value })}
                 precision={2}
@@ -1081,6 +1062,7 @@ const LevelsSection = memo(function LevelsSection({
 
   const handleAddLevel = () => {
     const newLevel = addStoreyOnTop(building.id)
+    if (!newLevel) return
     setSelection({ buildingId: building.id, levelId: newLevel.id })
     offerExteriorWallCopy(newLevel.id)
   }
@@ -1140,7 +1122,7 @@ const UnitsSection = memo(function UnitsSection({
   const unitIds = useSceneNodeSelector(
     useShallow((nodes) => {
       const building = nodes[buildingId] as BuildingNode | undefined
-      return (building?.children ?? []).filter((id) => nodes[id]?.type === 'unit')
+      return (building?.children ?? []).filter((id) => nodeAt(nodes, id, 'unit'))
     }),
   )
   const hasUnits = unitIds.length > 0
@@ -1216,8 +1198,8 @@ const ZoneItem = memo(function ZoneItem({
   const updateNode = useScene((state) => state.updateNode)
   const focusedUnitId = useViewer((state) => state.focusedUnitId)
   const focusedUnit = useSceneNodeSelector((nodes) => {
-    const unit = focusedUnitId ? nodes[focusedUnitId] : undefined
-    return unit?.type === 'unit' ? unit : null
+    const unit = nodeAt(nodes, focusedUnitId, 'unit')
+    return unit ? unit : null
   })
   const hoveredId = useViewer((state) => state.hoveredId)
   const setSelection = useViewer((state) => state.setSelection)
@@ -1422,7 +1404,7 @@ const MultiSelectionBadge = memo(function MultiSelectionBadge() {
   )
 })
 
-const RoomsSection = memo(function RoomsSection() {
+const RoomsSection = memo(function RoomsSection({ initiallyCollapsed = false }: { initiallyCollapsed?: boolean }) {
   const i18n = usePascalI18n()
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const armToolMode = useEditor((state) => state.armToolMode)
@@ -1431,12 +1413,12 @@ const RoomsSection = memo(function RoomsSection() {
     () =>
       selectedLevelId
         ? zones.filter(
-            (node): node is ZoneNode => node.type === 'zone' && node.parentId === selectedLevelId,
+            (node): node is ZoneNode => node.parentId === selectedLevelId,
           )
         : [],
     [zones, selectedLevelId],
   )
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(!initiallyCollapsed)
 
   if (!selectedLevelId) return null
 
@@ -1517,12 +1499,12 @@ const SiteElementsSection = memo(function SiteElementsSection() {
         const node = nodes[childId]
         return (
           node && node.type !== 'building' &&
-          !nodeRegistry.get(node.type)?.tree?.hidden?.(node, nodes)
+          !nodeRegistry.forNode(node)?.tree?.hidden?.(node, nodes)
         )
       })
     }),
   )
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(!inspectionInfo(site) || elementChildren.length <= 8)
 
   if (elementChildren.length === 0) return null
 
@@ -1543,14 +1525,7 @@ const SiteElementsSection = memo(function SiteElementsSection() {
         onToggle={() => setExpanded((value) => !value)}
       >
         <TreeNodeDragProvider>
-          {elementChildren.map((childId, index) => (
-            <TreeNode
-              depth={2}
-              isLast={index === elementChildren.length - 1}
-              key={childId}
-              nodeId={childId}
-            />
-          ))}
+          <TreeRows ids={elementChildren} depth={2} />
         </TreeNodeDragProvider>
       </TreeNodeWrapper>
     </div>
@@ -1605,14 +1580,7 @@ const ContentSection = memo(function ContentSection() {
         </div>
       ) : (
         <TreeNodeDragProvider>
-          {elementChildren.map((childId, index) => (
-            <TreeNode
-              depth={2}
-              isLast={index === elementChildren.length - 1}
-              key={childId}
-              nodeId={childId}
-            />
-          ))}
+          <TreeRows ids={elementChildren} depth={2} />
         </TreeNodeDragProvider>
       )}
     </TreeNodeWrapper>
@@ -1642,6 +1610,7 @@ const BuildingItem = memo(function BuildingItem({
   const setPhase = useEditor((state) => state.setPhase)
   const updateNode = useScene((state) => state.updateNode)
   const itemRef = useRef<HTMLDivElement>(null)
+  const inspection = !!inspectionInfo(useSiteNode())
 
   useEffect(() => {
     if (isBuildingActive && itemRef.current) {
@@ -1767,15 +1736,16 @@ const BuildingItem = memo(function BuildingItem({
             transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
           >
             <div className="flex min-h-0 w-full flex-1 flex-col">
-              <div className="flex shrink-0 flex-col">
+              <div className={cn('flex shrink-0 flex-col', inspection && 'subtle-scrollbar max-h-[75%] overflow-y-auto overflow-x-hidden')}>
                 <LevelsSection
                   onDeleteAsset={onDeleteAsset}
                   onUploadAsset={onUploadAsset}
                   projectId={projectId}
                 />
                 <UnitsSection buildingId={building.id} />
-                <RoomsSection />
-                <CollectionsSection />
+                <RoomsSection initiallyCollapsed={inspection} />
+                {inspection && <SystemsSection />}
+                <CollectionsSection initiallyCollapsed={inspection} />
               </div>
               <div className="subtle-scrollbar relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
                 <MultiSelectionBadge />
@@ -1795,9 +1765,43 @@ export interface SitePanelProps {
   onDeleteAsset?: (projectId: string, url: string) => void
 }
 
+const ObjectBrowser = lazy(() => import('./object-browser'))
+const SystemExplorer = lazy(() => import('./system-explorer'))
+
+function SystemsSection() {
+  const i18n = usePascalI18n()
+  const focus = useBimFocus((state) => state.key)
+  const [opened, setOpened] = useState(false)
+  const expanded = opened || !!focus
+  const toggle = () => {
+    if (focus) focusSystem(null)
+    setOpened(!expanded)
+  }
+  return (
+    <div data-systems-branch="" className="shrink-0">
+      <TreeNodeWrapper
+        depth={1}
+        expanded={expanded}
+        hasChildren
+        icon={<Group className="h-3.5 w-3.5" />}
+        label={
+          <button type="button" data-system-toggle="" aria-expanded={expanded}>
+            {i18n._({ id: 'editor.systems.title', message: 'Systems' })}
+          </button>
+        }
+        onClick={toggle}
+        onToggle={toggle}
+      >
+        <Suspense fallback={<Loader2 className="m-3 size-4 animate-spin" />}>
+          <SystemExplorer />
+        </Suspense>
+      </TreeNodeWrapper>
+    </div>
+  )
+}
+
 export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanelProps = {}) {
   const i18n = usePascalI18n()
-  const rootNodeIds = useScene((state) => state.rootNodeIds)
   const updateNode = useScene((state) => state.updateNode)
   const selectedBuildingId = useViewer((state) => state.selection.buildingId)
   const hasSelectedNodes = useViewer((state) => state.selection.selectedIds.length > 0)
@@ -1808,9 +1812,15 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
   const [siteCameraOpen, setSiteCameraOpen] = useState(false)
   const [buildingCameraOpen, setBuildingCameraOpen] = useState<string | null>(null)
 
-  const siteNode = useSceneNodeSelector((nodes) =>
-    rootNodeIds[0] ? ((nodes[rootNodeIds[0]] as SiteNode | undefined) ?? null) : null,
-  )
+  const siteNode = useSiteNode()
+  const inspection = !!inspectionInfo(siteNode)
+  const drafts = useMemo(() => new Map<string, EditDraft>(), [projectId, siteNode?.id])
+  const [searchSite, setSearchSite] = useState<string>()
+  const searchTrigger = useRef<HTMLButtonElement>(null)
+  const searching = !!siteNode && searchSite === siteNode.id
+  const searchLabel = searching
+    ? i18n._({ id: 'editor.objects.closeSearch', message: 'Close search' })
+    : i18n._({ id: 'editor.objects.openSearch', message: 'Search objects' })
   const buildings = useSceneNodeSelector(
     useShallow((nodes) => {
       if (!siteNode) return []
@@ -1821,11 +1831,27 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
   )
 
   return (
-    <LayoutGroup>
-      <div className="flex h-full flex-col" data-surface="site-panel">
+    <ObjectDrafts.Provider value={drafts}>
+      <LayoutGroup>
+      <div
+        className="flex h-full flex-col"
+        data-surface="site-panel"
+        onKeyDown={(event) => {
+          if (!searching || event.key !== 'Escape') return
+          event.stopPropagation()
+          setSearchSite(undefined)
+          searchTrigger.current?.focus()
+        }}
+        onClickCapture={(event) => {
+          if (!inspection || !useBimFocus.getState().key) return
+          if ((event.target as HTMLElement).closest('[data-systems-branch], [data-scene-objects], [data-level-row], button, input')) return
+          focusSystem(null)
+        }}
+      >
         {/* Site Header */}
         {siteNode && (
           <motion.div
+            data-site-header=""
             className={cn(
               'flex shrink-0 cursor-pointer items-center justify-between border-border/50 border-b px-3 py-3 transition-colors',
               phase === 'site'
@@ -1834,6 +1860,7 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
             )}
             layout="position"
             onClick={() => {
+              setSearchSite(undefined)
               setPhase('site')
               // Also SELECT the site node so the registry inspector mounts the
               // site kind's panel (address / parcel / setbacks / front edge).
@@ -1842,7 +1869,7 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
               setSelection({ selectedIds: [siteNode.id as AnyNodeId], zoneId: null })
             }}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <img
                 alt={i18n._({ id: 'editor.sidebar.panels.sitePanel.site', message: 'Site' })}
                 className={cn(
@@ -1851,8 +1878,22 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
                 )}
                 src="/icons/site-flag.webp"
               />
-              <span className="font-medium text-sm">{siteNode.name || i18n._({ id: 'editor.sidebar.panels.sitePanel.site', message: 'Site' })}</span>
+              <span className="truncate font-medium text-sm" title={siteNode.name}>{siteNode.name || i18n._({ id: 'editor.sidebar.panels.sitePanel.site', message: 'Site' })}</span>
             </div>
+            <button
+              ref={searchTrigger}
+              aria-label={searchLabel}
+              title={searchLabel}
+              aria-expanded={searching}
+              type="button"
+              className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              onClick={(event) => {
+                event.stopPropagation()
+                setSearchSite(searching ? undefined : siteNode.id)
+              }}
+            >
+              {searching ? <X size={16} /> : <Search size={16} />}
+            </button>
             <CameraPopover
               buttonClassName={cn(
                 'transition-colors',
@@ -1866,8 +1907,13 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
           </motion.div>
         )}
 
+        {searching && (
+          <Suspense fallback={<Loader2 className="m-3 size-4 animate-spin" />}>
+            <ObjectBrowser key={siteNode.id} inspection={inspection} />
+          </Suspense>
+        )}
         <motion.div
-          className={cn('flex min-h-0 flex-1 flex-col', phase === 'site' && 'overflow-y-auto')}
+          className={cn('flex min-h-0 flex-1 flex-col', phase === 'site' && 'overflow-y-auto', searching && 'hidden')}
           layout
         >
           {/* When phase is site, show property line immediately under site header */}
@@ -1924,6 +1970,7 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
           )}
         </motion.div>
       </div>
-    </LayoutGroup>
+      </LayoutGroup>
+    </ObjectDrafts.Provider>
   )
 }

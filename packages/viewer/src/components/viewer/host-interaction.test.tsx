@@ -297,7 +297,8 @@ test('live custom callouts carry actions, current object and dismiss', async () 
   const restoreRegistry = nodeRegistry._snapshot()
   nodeRegistry._register({
     kind: 'door',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 3,
     capabilities: {
       mechanism: {
         icon: 'door',

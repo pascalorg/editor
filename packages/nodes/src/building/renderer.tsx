@@ -1,11 +1,12 @@
 'use client'
 
-import { type BuildingNode, useRegistry } from '@pascal-app/core'
+import { type BuildingNode, useLiveNode, useRegistry } from '@pascal-app/core'
 import { NodeChildren, useNodeEvents } from '@pascal-app/viewer'
 import { useRef } from 'react'
 import type { Group } from 'three'
 
-export const BuildingRenderer = ({ node }: { node: BuildingNode }) => {
+export const BuildingRenderer = ({ node: storeNode }: { node: BuildingNode }) => {
+  const node = useLiveNode(storeNode)
   const ref = useRef<Group>(null!)
 
   useRegistry(node.id, node.type, ref)

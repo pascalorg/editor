@@ -4,7 +4,6 @@ import {
   type AnyNodeId,
   BuildingNode,
   clearSceneHistory,
-  createSceneApi,
   FLAT_GROUND,
   type GeometryContext,
   LevelNode,
@@ -24,14 +23,9 @@ import {
 } from '../shared/site-ground-invalidation'
 import { plantingDefinition } from './definition'
 import { buildPlantingFloorplan } from './floorplan'
-import {
-  createPlantingMoveSession,
-  plantingFloorplanMoveTarget,
-  translatedPlanting,
-} from './floorplan-move'
+
 import { buildPlantingGeometry } from './geometry'
 import { plantingParametrics } from './parametrics'
-import { placePlanting } from './placement'
 import { editPlantingPlants } from './plants-panel'
 
 const plantingsOnChangedScene = (
@@ -225,12 +219,7 @@ describe('planting registration and editing surfaces', () => {
     expect(plantingDefinition.floorplanScope).toBe('site')
     expect(plantingDefinition.system).toBeDefined()
     expect(plantingDefinition.geometry).toBe(buildPlantingGeometry)
-    expect(plantingDefinition.floorplanMoveTarget).toBe(plantingFloorplanMoveTarget)
-    expect(typeof (await plantingDefinition.tool?.())?.default).toBe('function')
-    const extension = plantingDefinition.extensions?.['pascal:editor/floorplan'] as {
-      tool?: () => Promise<{ default: unknown }>
-    }
-    expect(typeof (await extension.tool?.())?.default).toBe('function')
+    expect(plantingDefinition.placement?.family).toBe('draw-area')
     expect(
       PlantingNode.safeParse({ ...plantingDefinition.defaults(), id: 'planting_default' }).success,
     ).toBe(true)
@@ -270,37 +259,6 @@ describe('planting atomic scene edits', () => {
     globalThis.cancelAnimationFrame = cancel
     clearSceneHistory()
   })
-  test('drawing commits one compact Site child and selects it; refused geometry writes nothing', () => {
-    const selected: AnyNodeId[] = [],
-      api = createSceneApi(useScene)
-    const id = placePlanting(api, outline, (id) => selected.push(id))
-    expect(selected).toEqual([id as AnyNodeId])
-    expect(
-      Object.values(useScene.getState().nodes).filter((n) => n.type === 'planting'),
-    ).toHaveLength(1)
-    expect(useScene.getState().nodes[id!]).toMatchObject({ parentId: site.id, outline, gen: 1 })
-    expect((useScene.getState().nodes[site.id] as SiteNode).children).toContain(id as AnyNodeId)
-    const before = useScene.getState().nodes,
-      errors: string[] = []
-    expect(
-      placePlanting(
-        api,
-        [
-          [0, 0],
-          [2, 2],
-          [0, 2],
-          [2, 0],
-        ],
-        () => {
-          throw new Error('Refusal selected a bed')
-        },
-        site.id,
-        (error) => errors.push(error),
-      ),
-    ).toBeNull()
-    expect(errors.length).toBe(1)
-    expect(useScene.getState().nodes).toBe(before)
-  })
   test('species edits validate before one write, do not mutate the supplied list and reject empty/oversize lists', () => {
     const node = bed()
     useScene.setState({ nodes: nodesOf(site, node) } as never)
@@ -336,74 +294,6 @@ describe('planting atomic scene edits', () => {
     } finally {
       unsubscribe()
     }
-  })
-  test('moving stages a live preview, keeps validation pure and persists exactly once', () => {
-    const node = bed()
-    useScene.setState({ nodes: nodesOf(site, node) } as never)
-    const session = createPlantingMoveSession({
-      node: useScene.getState().nodes[node.id],
-      nodes: useScene.getState().nodes,
-    } as never)!
-    const modifiers = { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false }
-    session.apply({ planPoint: [0, 0], modifiers } as never)
-    session.apply({ planPoint: [2, 3], modifiers } as never)
-    const expected = outline.map(([x, z]) => [x + 2, z + 3])
-    expect(useScene.getState().nodes[node.id]).toEqual(node)
-    expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({ outline: expected })
-    let writes = 0
-    const unsubscribe = useScene.subscribe((next, prev) => {
-      if (next.nodes !== prev.nodes) writes++
-    })
-    try {
-      expect(session.canCommit?.()).toBe(true)
-      expect(session.canCommit?.()).toBe(true)
-      expect(writes).toBe(0)
-      session.commit?.()
-      expect(writes).toBe(1)
-      expect(useScene.getState().nodes[node.id]).toMatchObject({
-        outline: expected,
-        seed: node.seed,
-        plants: node.plants,
-      })
-      expect(useLiveNodeOverrides.getState().get(node.id)).toBeUndefined()
-    } finally {
-      unsubscribe()
-    }
-    expect(translatedPlanting(PlantingNode.parse({ area: 12, center: [1, -2] }), 2, 3)).toEqual({
-      center: [3, 1],
-    })
-  })
-  test('an out-of-bounds move keeps the last valid preview and never exposes invalid geometry', () => {
-    const node = PlantingNode.parse({
-      id: 'planting_boundary',
-      parentId: site.id,
-      area: 0.25,
-      center: [9998, 0],
-    })
-    useScene.setState({ nodes: nodesOf(site, node) } as never)
-    const session = createPlantingMoveSession({
-      node: useScene.getState().nodes[node.id],
-      nodes: useScene.getState().nodes,
-    } as never)!
-    const modifiers = { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false }
-    session.apply({ planPoint: [9998, 0], modifiers } as never)
-    session.apply({ planPoint: [9999, 0], modifiers } as never)
-    const lastValid = useLiveNodeOverrides.getState().get(node.id)
-    expect(lastValid).toBeDefined()
-    expect(PlantingNode.safeParse({ ...node, ...lastValid }).success).toBe(true)
-    expect(() => session.apply({ planPoint: [10002, 0], modifiers } as never)).not.toThrow()
-    expect(useLiveNodeOverrides.getState().get(node.id)).toEqual(lastValid)
-    const preview = PlantingNode.parse({ ...node, ...useLiveNodeOverrides.getState().get(node.id) })
-    expect(() => buildPlantingFloorplan(preview, context(preview))).not.toThrow()
-    expect(() => buildPlantingGeometry(preview, context(preview))).not.toThrow()
-    expect(useScene.getState().nodes[node.id]).toEqual(node)
-    expect(session.canCommit?.()).toBe(false)
-    // The invalid drop is refused rather than silently committing an unseen location.
-    session.commit?.()
-    const after = useScene.getState().nodes[node.id] as PlantingNode
-    expect(after).toEqual(node)
-    expect(PlantingNode.safeParse(after).success).toBe(true)
-    expect(after.center[0]).toBeLessThanOrEqual(9999.000001)
   })
 })
 

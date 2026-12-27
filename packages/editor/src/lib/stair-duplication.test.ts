@@ -32,6 +32,7 @@ function seedStraightStair() {
     id: SEGMENT_ID,
     type: 'stair-segment',
     parentId: STAIR_ID,
+    containedIn: LEVEL_ID,
   })
   useScene.setState({
     nodes: {

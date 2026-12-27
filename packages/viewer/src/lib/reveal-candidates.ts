@@ -1,8 +1,10 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  changedNodeKeys,
   isDerivedNode,
   type LevelNode,
+  nodeQueryOrder,
   nodeRegistry,
   type RevealConfig,
   type RevealPlanPoint,
@@ -45,13 +47,13 @@ export const CONTAINERS: ReadonlySet<string> = new Set(['site', 'building', 'lev
  * the annotations and the kinds that draw nothing.
  */
 function defaultReveal(node: AnyNode, nodes: Record<AnyNodeId, AnyNode>): RevealConfig | null {
-  const definition = nodeRegistry.get(node.type)
+  const definition = nodeRegistry.forNode(node)
   if (!definition || CONTAINERS.has(node.type)) return null
   if (definition.category === 'analysis' || !(definition.renderer || definition.geometry))
     return null
   let parent = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
   for (let guard = 0; parent && guard < 32; guard += 1) {
-    if (nodeRegistry.get(parent.type)?.capabilities?.reveal?.style === 'assemble')
+    if (nodeRegistry.forNode(parent)?.capabilities?.reveal?.style === 'assemble')
       return { phase: 'roof', style: 'drop', height: 2 }
     if (parent.type === 'level') break
     parent = parent.parentId ? nodes[parent.parentId as AnyNodeId] : undefined
@@ -88,7 +90,7 @@ function candidateOf(
   fallback = false,
 ): StagedCandidate | null {
   const reveal =
-    nodeRegistry.get(node.type)?.capabilities?.reveal ??
+    nodeRegistry.forNode(node)?.capabilities?.reveal ??
     (fallback ? defaultReveal(node, nodes) : null)
   if (!reveal) return null
   let depth = 0
@@ -118,6 +120,45 @@ function candidateOf(
   }
 }
 
+/** Preserve `targetNodes` iteration order for a small changed-id set without enumerating the scene. */
+function orderedChangedIds(
+  targetNodes: Record<AnyNodeId, AnyNode>,
+  ids: Iterable<string>,
+): Iterable<string> {
+  const present: string[] = []
+  let ordered = true
+  let prevOrder = -1
+  let allIndexed = true
+  for (const id of ids) {
+    if (!targetNodes[id as AnyNodeId]) continue
+    present.push(id)
+    if (allIndexed) {
+      const order = nodeQueryOrder(targetNodes, id)
+      if (order === undefined) {
+        allIndexed = false
+      } else {
+        if (order < prevOrder) ordered = false
+        prevOrder = order
+      }
+    }
+  }
+  if (present.length <= 1) return present
+  if (allIndexed) {
+    if (!ordered) {
+      present.sort(
+        (a, b) => (nodeQueryOrder(targetNodes, a) ?? 0) - (nodeQueryOrder(targetNodes, b) ?? 0),
+      )
+    }
+    return present
+  }
+  const wanted = new Set(present)
+  const fallback: string[] = []
+  for (const id in targetNodes) {
+    if (wanted.has(id)) fallback.push(id)
+  }
+  return fallback
+}
+
 /**
  * What `commit` stages at `at`: each node it creates whose kind declares a
  * reveal, and the new parts (children declaring none) of each one that
@@ -127,13 +168,17 @@ function candidateOf(
  * candidate carries its room and its place in it (`layoutRevealCandidates`).
  */
 export function commitRevealCandidates(
-  { before, current, author }: SceneCommit,
+  { before, current, author, changedNodeIds }: SceneCommit,
   at: ConstructionRevealLevel,
   firstSeq = 0,
 ): StagedCandidate[] {
   const candidates: StagedCandidate[] = []
   let seq = firstSeq
-  for (const id in current.nodes) {
+  const ids = orderedChangedIds(
+    current.nodes,
+    changedNodeIds ?? changedNodeKeys(before.nodes, current.nodes),
+  )
+  for (const id of ids) {
     if (before.nodes[id as AnyNodeId]) continue
     const node = current.nodes[id as AnyNodeId]
     const candidate =
@@ -154,7 +199,7 @@ export function commitRevealCandidates(
     for (const partId of (node as AnyNode & { children?: unknown[] }).children ?? []) {
       if (typeof partId !== 'string' || before.nodes[partId as AnyNodeId]) continue
       const part = current.nodes[partId as AnyNodeId]
-      if (!part || nodeRegistry.get(part.type)?.capabilities?.reveal) continue
+      if (!part || nodeRegistry.forNode(part)?.capabilities?.reveal) continue
       candidates.push({
         id: partId,
         phase: candidate.phase,
@@ -170,7 +215,7 @@ export function commitRevealCandidates(
       })
     }
   }
-  layoutRevealCandidates(candidates, current.nodes)
+  if (candidates.length > 0) layoutRevealCandidates(candidates, current.nodes)
   return candidates
 }
 
@@ -189,13 +234,13 @@ function polygonOf(node: AnyNode): readonly Pt[] | null {
 
 /** The room a node outlines, as its kind declares it (`capabilities.revealLayout.room`). */
 function roomOf(node: AnyNode): readonly Pt[] | null {
-  const polygon = nodeRegistry.get(node.type)?.capabilities?.revealLayout?.room?.(node)
+  const polygon = nodeRegistry.forNode(node)?.capabilities?.revealLayout?.room?.(node)
   return polygon && polygon.length >= 3 && polygon.every(isPt) ? polygon : null
 }
 
 /** The line a node bounds rooms along, as its kind declares it (`capabilities.revealLayout.line`). */
 function lineOf(node: AnyNode): readonly [Pt, Pt] | null {
-  const line = nodeRegistry.get(node.type)?.capabilities?.revealLayout?.line?.(node)
+  const line = nodeRegistry.forNode(node)?.capabilities?.revealLayout?.line?.(node)
   return line && isPt(line[0]) && isPt(line[1]) ? line : null
 }
 
@@ -459,17 +504,21 @@ function glidesFrom(
  * rooms and walls that hold them.
  */
 export function commitChangeCandidates(
-  { before, current, author }: SceneCommit,
+  { before, current, author, changedNodeIds }: SceneCommit,
   at: ConstructionRevealLevel,
   firstSeq = 0,
 ): ChangeCandidate[] {
   const candidates: ChangeCandidate[] = []
   let seq = firstSeq
-  for (const id in current.nodes) {
+  const ids = orderedChangedIds(
+    current.nodes,
+    changedNodeIds ?? changedNodeKeys(before.nodes, current.nodes),
+  )
+  for (const id of ids) {
     const was = before.nodes[id as AnyNodeId]
     const node = current.nodes[id as AnyNodeId]
     if (!(was && node) || was === node) continue
-    if (nodeRegistry.get(node.type)?.capabilities?.reveal?.phase !== 'furnishing') continue
+    if (nodeRegistry.forNode(node)?.capabilities?.reveal?.phase !== 'furnishing') continue
     const placed = (value: AnyNode, key: string) =>
       (value as unknown as Record<string, unknown>)[key]
     const moved =
@@ -539,18 +588,22 @@ const sameValue = (was: unknown, now: unknown) =>
  * owns, the fields it wrote on a node): a wall moved does not make its room's floor rise again.
  */
 export function commitEditCandidates(
-  { before, current, author, derivedWrites }: SceneCommit,
+  { before, current, author, derivedWrites, changedNodeIds }: SceneCommit,
   at: ConstructionRevealLevel,
   firstSeq = 0,
 ): ChangeCandidate[] {
   const candidates: ChangeCandidate[] = []
   let seq = firstSeq
-  for (const id in current.nodes) {
+  const ids = orderedChangedIds(
+    current.nodes,
+    changedNodeIds ?? changedNodeKeys(before.nodes, current.nodes),
+  )
+  for (const id of ids) {
     const was = before.nodes[id as AnyNodeId]
     const node = current.nodes[id as AnyNodeId]
     const derived = derivedWrites?.get(id as AnyNodeId)
     if (!(was && node) || was === node || derived === 'all' || isDerivedNode(node)) continue
-    const fields = nodeRegistry.get(node.type)?.capabilities?.revealOnEdit
+    const fields = nodeRegistry.forNode(node)?.capabilities?.revealOnEdit
     const edited = fields?.some(
       (field) =>
         !derived?.has(field) &&
@@ -578,24 +631,31 @@ export function commitEditCandidates(
  * its host). Derived construction the reconciler retires is not a deletion the person or the agent made.
  */
 export function commitDeleteCandidates(
-  { before, current, author, derivedWrites }: SceneCommit,
+  { before, current, author, derivedWrites, changedNodeIds }: SceneCommit,
   at: ConstructionRevealLevel,
   firstSeq = 0,
 ): StagedCandidate[] {
   const candidates: StagedCandidate[] = []
   let seq = firstSeq
+  const ids = orderedChangedIds(
+    before.nodes,
+    changedNodeIds ?? changedNodeKeys(before.nodes, current.nodes),
+  )
   // A plate or a ceiling the reconciler owns goes with its room: it plays when the commit takes a
   // wall or a room off its level, and not when the reconciler merely derives it anew.
+  const deletedNodes: AnyNode[] = []
   const goingLevels = new Set<string>()
-  for (const id in before.nodes) {
-    const node = before.nodes[id as AnyNodeId]
-    if (current.nodes[id as AnyNodeId] || !node?.parentId) continue
-    if (nodeRegistry.get(node.type)?.capabilities?.revealLayout) goingLevels.add(node.parentId)
-  }
-  for (const id in before.nodes) {
+  for (const id of ids) {
     if (current.nodes[id as AnyNodeId]) continue
     const node = before.nodes[id as AnyNodeId]
     if (!node) continue
+    deletedNodes.push(node)
+    if (node.parentId && nodeRegistry.forNode(node)?.capabilities?.revealLayout) {
+      goingLevels.add(node.parentId)
+    }
+  }
+  for (const node of deletedNodes) {
+    const id = node.id
     if (isDerivedNode(node)) {
       if (!(node.parentId && goingLevels.has(node.parentId))) continue
     } else if (derivedWrites?.get(id as AnyNodeId) === 'all') continue

@@ -1,4 +1,5 @@
-import { ductBodySlots, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildDuctFittingFloorplan } from './floorplan'
@@ -11,12 +12,19 @@ export const ductFittingRenderDefinition: NodeRenderDefinition<typeof DuctFittin
 } = {
   kind: 'duct-fitting',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
-  schemaVersion: 3,
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['duct-fitting'],
   schema: DuctFittingNode,
   frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'fitting',
   defaults: () => ({
+    shapeSource: { kind: 'native', recipeId: 'duct-fitting' },
+    containedIn: null,
+    params: {},
+    slots: {},
+    children: [],
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,
@@ -28,28 +36,33 @@ export const ductFittingRenderDefinition: NodeRenderDefinition<typeof DuctFittin
     panelHeight: 0.15,
     fittingType: 'elbow',
     shape: 'rect',
-    width: 14,
-    height: 8,
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
     shape2: 'rect',
-    width2: 14,
-    height2: 8,
+    width2: 14 * 0.0254,
+    height2: 8 * 0.0254,
     angle: 90,
     branchAngle: 90,
-    diameter: 12,
-    diameter2: 12,
+    diameter: 12 * 0.0254,
+    diameter2: 12 * 0.0254,
     ductMaterial: 'sheet-metal',
     system: 'supply',
   }),
   capabilities: {
+    ...coreDefinitions['duct-fitting'],
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     // `cursorAttached`: a fitting is a small connector — an offset-
     // preserving drag reads as the mesh trailing the mouse, so pin its
     // origin to the cursor instead.
-    movable: { axes: ['x', 'y', 'z'], gridSnap: true, cursorAttached: true },
+    movable: {
+      axes: ['x', 'y', 'z'],
+      gridSnap: true,
+      cursorAttached: true,
+      preserveLevelAndElevation: true,
+    },
     duplicable: true,
     deletable: true,
-    slots: () => ductBodySlots(),
   },
   geometry: buildDuctFittingGeometry,
   geometryKey: (n) =>
@@ -81,7 +94,7 @@ export const ductFittingRenderDefinition: NodeRenderDefinition<typeof DuctFittin
   ports: getDuctFittingPorts,
   floorplan: buildDuctFittingFloorplan,
   presentation: {
-    label: 'Duct Fitting',
+    label: 'Duct fitting',
     description: 'Elbow, tee, reducer, or square-to-round transition connecting duct runs.',
     icon: { kind: 'url', src: '/icons/duct-fitting.webp' },
     paletteSection: 'structure',

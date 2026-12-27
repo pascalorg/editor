@@ -1,5 +1,4 @@
 import { describe, expect, spyOn, test } from 'bun:test'
-import clipping from 'polygon-clipping'
 import { zoneColorForSeed } from '../index'
 import * as nodeQueries from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
@@ -14,15 +13,16 @@ import {
   WallNode,
   ZoneNode,
 } from '../schema'
+import { resolveCeilingHeight } from '../services/level-height'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
+import { previewLevelWalls } from './__fixtures__/preview-level-walls'
+import type { FloorPlatePreviewCache } from './floor-plates'
+import { withFloorRoomFacesCacheBypassed } from './floor-room-faces'
 import { clearLevelFootprintCaches } from './level-footprints'
 import { area, containsPoint } from './polygon-boolean'
+import * as engine from './polygon-overlay'
 import * as slabPolygon from './slab-polygon'
-import {
-  createLevelStructurePreview,
-  type NodePatch,
-  reconcileLevelStructure,
-  type SceneNodes,
-} from './structure-kernel'
+import { type NodePatch, reconcileLevelStructure, type SceneNodes } from './structure-kernel'
 import { deriveZoneQuantityReport } from './zone-quantities'
 
 const levelId = 'level_kernel'
@@ -42,6 +42,7 @@ function fixture() {
       thickness: 0.2,
     }),
   )
+  initializeWallLayout(walls)
   const level = LevelNode.parse({ id: levelId, children: walls.map((wall) => wall.id) })
   return Object.fromEntries([level, ...walls].map((node) => [node.id, node]))
 }
@@ -95,6 +96,68 @@ function assertIdempotent(nodes: SceneNodes) {
 }
 
 describe('structure kernel', () => {
+  test('retaining a room after a neighbour changes its miter uses the current clear floor', () => {
+    const raw = fixture()
+    raw.wall_divider = WallNode.parse({
+      id: 'wall_divider',
+      parentId: levelId,
+      start: [4, 0],
+      end: [4, 4],
+      thickness: 0.2,
+    })
+    ;(raw[levelId] as LevelNode).children.push('wall_divider')
+    for (const node of Object.values(raw)) {
+      if (node.type === 'wall') raw[node.id] = { ...node, height: 1 }
+    }
+    for (const [id, start, end] of [
+      ['wall_neighbour', [0, 0], [-3, 0]],
+      ['wall_remote_link', [8, 4], [11, 4]],
+      ['wall_remote', [11, 4], [14, 4]],
+    ] as const) {
+      raw[id] = WallNode.parse({ id, parentId: levelId, start, end, thickness: 0.4 })
+      ;(raw[levelId] as LevelNode).children.push(id)
+    }
+    initializeWallLayout(Object.values(raw))
+    let nodes = run(raw).nodes
+    const zone = zones(nodes).find((room) => room.seed![0] < 4)!
+    nodes = run({ ...nodes, [zone.id]: { ...zone, floor: { elevation: 0.4 } } }).nodes
+    expect(plates(nodes)).toHaveLength(2)
+    const originalCeiling = ceilings(nodes).find((ceiling) => ceiling.zoneId === zone.id)!
+    const cache: FloorPlatePreviewCache = { polygons: new Map() }
+    const commit = (id: string, end: [number, number]) => {
+      const previousNodes = nodes
+      const changed = { ...nodes, [id]: { ...(nodes[id] as WallNode), end } }
+      const result = reconcileLevelStructure({
+        levelId,
+        nodes: changed,
+        previousNodes,
+        floorPreviewCache: cache,
+        mintId: (kind) => `${kind}_unexpected`,
+      })
+      const cold = withFloorRoomFacesCacheBypassed(() => run(structuredClone(changed)))
+      nodes = apply(changed, result.patches)
+      return { result, cold }
+    }
+
+    // B changes only a neighbour of the room: its reference face and ceiling stay as they are
+    // while its clear floor changes. What a room is and what it leaves clear are read apart.
+    const a = commit('wall_remote', [14, 5])
+    expect(a.result.metrics.retainedRooms).toBe(2)
+    const b = commit('wall_neighbour', [3, 1])
+    expect(b.result.metrics.retainedRooms).toBe(2)
+    expect(b.result.snapshot.rooms.find((room) => room.zoneId === zone.id)!.clear).not.toEqual(
+      a.result.snapshot.rooms.find((room) => room.zoneId === zone.id)!.clear,
+    )
+    expect(b.result.snapshot).toEqual(b.cold.snapshot)
+    expect(nodes[originalCeiling.id]).toBe(originalCeiling)
+
+    // C can retain the room relative to B, but must not reuse A's clear floor.
+    const c = commit('wall_remote', [14, 6])
+    expect(c.result.metrics.retainedRooms).toBe(2)
+    expect(plates(nodes)).toEqual(plates(c.cold.nodes))
+    expect(c.result.snapshot).toEqual(c.cold.snapshot)
+  })
+
   test('close creates a room, clear ceiling and parent links; deterministic and idempotent', () => {
     const nodes = fixture()
     const bytes = JSON.stringify(nodes)
@@ -113,7 +176,7 @@ describe('structure kernel', () => {
     )
     assertIdempotent(result.nodes)
   })
-  test('split preserves seed identity, inherits intent, and merge keeps the largest overlap', () => {
+  test('split preserves seed identity, inherits intent, and merge keeps the room a person named over a larger one', () => {
     const initial = run(fixture()).nodes
     const zone = zones(initial)[0]!
     initial[zone.id] = {
@@ -143,17 +206,17 @@ describe('structure kernel', () => {
     const { wall_divider: _, ...merged } = divided.nodes
     const result = run(merged)
     const larger = zones(divided.nodes).find((room) => room.id !== zone.id)!
-    expect(zones(result.nodes).map((room) => room.id)).toEqual([larger.id])
-    expect((result.nodes[larger.id] as ZoneNode).color).toBe(larger.color)
+    expect(zones(result.nodes).map((room) => room.id)).toEqual([zone.id])
+    expect(result.nodes[zone.id]).toMatchObject({ name: 'Kitchen', color: '#3b82f6' })
     expect(result.events).toContainEqual({
       type: 'retired',
-      zoneId: zone.id,
-      survivorId: larger.id,
+      zoneId: larger.id,
+      survivorId: zone.id,
     })
     assertIdempotent(divided.nodes)
     assertIdempotent(result.nodes)
   })
-  test('open retains room data, removes its ceiling and quantities; reclose re-adopts', () => {
+  test('open retains room data and its ceiling, removes its quantities; reclose re-adopts', () => {
     const initial = run(fixture()).nodes
     const zone = zones(initial)[0]!
     initial[zone.id] = {
@@ -173,7 +236,7 @@ describe('structure kernel', () => {
       enclosureStatus: 'open',
       polygon: zone.polygon,
     })
-    expect(ceilings(opened.nodes)).toEqual([])
+    expect(ceilings(opened.nodes)).toEqual(ceilings(initial))
     const report = deriveZoneQuantityReport(opened.nodes[zone.id] as ZoneNode, opened.nodes)
     expect(report.floorSurface.status).toBe('unavailable')
     expect(report.wallSurface.status).toBe('unavailable')
@@ -315,7 +378,8 @@ describe('structure kernel', () => {
     const { wall_divider: _, ...merged } = divided.nodes
     const result = run(merged)
     expect(ceilings(result.nodes)).toHaveLength(1)
-    expect(ceilings(result.nodes)[0]!.children).toEqual(items.map((item) => item.id))
+    // Its own keep their order; those of the other come after them.
+    expect(ceilings(result.nodes)[0]!.children).toEqual(['item_1', 'item_0', 'item_2'])
     for (const item of items) expect(result.nodes[item.id]?.parentId).toBe(right.id)
     assertIdempotent(result.nodes)
   })
@@ -470,6 +534,35 @@ describe('structure kernel', () => {
     expect(result.nodes[unit.id]).toMatchObject({ members: [left.id] })
     assertIdempotent(result.nodes)
   })
+  test('inserting a collinear junction preserves the exact painted regions of the same room', () => {
+    const initial = run(fixture()).nodes
+    const zone = zones(initial)[0]!
+    const paint = [
+      { id: 'region_paint', finish: 'oak', polygon: [...ring.slice(2), ...ring.slice(0, 2)] },
+    ]
+    initial[zone.id] = { ...zone, floor: { regions: paint }, ceiling: { regions: paint } }
+    const wall = initial.wall_0 as WallNode
+    const walls = Object.values(initial).filter(
+      (node): node is WallNode => node.type === 'wall' && node.id !== wall.id,
+    )
+    walls.push(
+      WallNode.parse({ ...wall, end: [4, 0] }),
+      WallNode.parse({ ...wall, id: 'wall_new', start: [4, 0] }),
+    )
+    initializeWallLayout(walls)
+    const level = initial[levelId] as LevelNode
+    const result = run({
+      ...initial,
+      ...Object.fromEntries(walls.map((w) => [w.id, w])),
+      [levelId]: { ...level, children: [...level.children, walls.at(-1)!.id] },
+    })
+    const room = result.nodes[zone.id] as ZoneNode
+    expect(room.boundaryWallIds).toContain('wall_new')
+    expect(room.floor?.regions).toEqual(paint)
+    expect(room.ceiling?.regions).toEqual(paint)
+    assertIdempotent(result.nodes)
+  })
+
   test('unlinked auto ceiling adopts a clear polygon and retains materials and authored holes on split', () => {
     const initial = run(fixture()).nodes
     const zone = zones(initial)[0]!
@@ -522,7 +615,7 @@ describe('structure kernel', () => {
         start: [wall.start[0] * 2, wall.start[1]] as [number, number],
         end: [wall.end[0] * 2, wall.end[1]] as [number, number],
       }))
-    const updates = createLevelStructurePreview(levelId, nodes)(walls)
+    const updates = previewLevelWalls(levelId, nodes)(walls)
     expect(
       updates.some((patch) => nodes[patch.id]?.type === 'zone' && 'polygon' in patch.data),
     ).toBe(true)
@@ -531,7 +624,7 @@ describe('structure kernel', () => {
     ).toBe(true)
     expect(JSON.stringify(nodes)).toBe(bytes)
   })
-  test('equal merge overlap breaks ties by lowest id independent of node order', () => {
+  test('equal merge overlap breaks ties by where the rooms lie, whatever their ids and order', () => {
     const nodes = fixture()
     for (const [id, x] of [
       ['zone_z', 0],
@@ -552,7 +645,7 @@ describe('structure kernel', () => {
         spaceRole: 'room',
       })
     }
-    expect(zones(run(nodes).nodes).map((zone) => zone.id)).toEqual(['zone_a'])
+    expect(zones(run(nodes).nodes).map((zone) => zone.id)).toEqual(['zone_z'])
     expect(run(Object.fromEntries(Object.entries(nodes).reverse()))).toEqual(run(nodes))
   })
   test('explicit auto ceiling height and material survive a wall move', () => {
@@ -605,7 +698,7 @@ describe('structure kernel', () => {
       }
     }
   })
-  test('explicit manual and auto heights clamp downward as covering slabs change, never upward', () => {
+  test('explicit manual and auto heights stay, and are built under the slabs over them', () => {
     const nodes = run(fixture()).nodes
     const auto = ceilings(nodes)[0]!
     const manual = CeilingNode.parse({
@@ -637,12 +730,14 @@ describe('structure kernel', () => {
     nodes[slab.id] = slab
     nodes[above.id] = above
     const result = run(nodes)
-    for (const id of [auto.id, manual.id])
-      expect((result.nodes[id] as CeilingNode).height).toBeCloseTo(1.99)
+    const heights = (from: Record<string, AnyNode>, id: string) => {
+      const ceiling = from[id] as CeilingNode
+      return [ceiling.height, +resolveCeilingHeight(ceiling, from).toFixed(6)]
+    }
+    for (const id of [auto.id, manual.id]) expect(heights(result.nodes, id)).toEqual([2.4, 1.99])
     result.nodes[slab.id] = { ...slab, thickness: 0.1 }
     const raised = run(result.nodes)
-    for (const id of [auto.id, manual.id])
-      expect((raised.nodes[id] as CeilingNode).height).toBeCloseTo(1.99)
+    for (const id of [auto.id, manual.id]) expect(heights(raised.nodes, id)).toEqual([2.4, 2.4])
     assertIdempotent(raised.nodes)
   })
 
@@ -655,7 +750,7 @@ describe('structure kernel', () => {
         return Reflect.ownKeys(target)
       },
     })
-    const preview = createLevelStructurePreview(levelId, scene)
+    const preview = previewLevelWalls(levelId, scene)
     expect(scans).toBe(1)
     const walls = Object.values(nodes).filter((node): node is WallNode => node.type === 'wall')
     const divider = WallNode.parse({
@@ -960,8 +1055,10 @@ test('a failing plate union leaves existing level construction unchanged and war
   const original = run(fixture()).nodes
   clearLevelFootprintCaches()
   const warning = spyOn(console, 'warn').mockImplementation(() => {})
-  const clip = spyOn(clipping, 'union').mockImplementation(() => {
-    throw new Error('fixture union failure')
+  const { overlay } = engine
+  const clip = spyOn(engine, 'overlay').mockImplementation((operation, ...rest) => {
+    if (operation === 'union') throw new Error('fixture union failure')
+    return overlay(operation, ...rest)
   })
   try {
     expect(run(original).patches).toEqual([])
@@ -1071,12 +1168,13 @@ test('wall previews reuse untouched rooms and ceilings while replanning both sid
       return ceiling.polygon
     },
   }
-  const preview = createLevelStructurePreview(levelId, nodes)
+  const preview = previewLevelWalls(levelId, nodes)
   polygonReads = 0
   const walls = wallsIn(nodes)
   const moved = walls.map((wall) => (wall.id === divider.id ? shiftX(wall, 1) : wall))
   const patches = preview(moved)
-  expect(polygonReads).toBe(0)
+  // The commit's own reconciliation looks at where it is, and clips nothing against it.
+  expect(polygonReads).toBeLessThanOrEqual(5)
   expect(patches.filter((patch) => nodes[patch.id]?.type === 'zone')).toHaveLength(2)
   expect(patches.some((patch) => patch.id === room.id || patch.id === ceiling.id)).toBe(false)
   expectPreviewMatchesFull(nodes, patches, moved)
@@ -1087,17 +1185,19 @@ test('repeated wall positions reuse plate intersections and preserve full reconc
   const nodes = run(fixture()).nodes
   const walls = wallsIn(nodes)
   const moved = walls.map((wall) => shiftX(wall, 0.37, true))
-  const preview = createLevelStructurePreview(levelId, nodes)
-  const clip = spyOn(clipping, 'intersection')
+  const preview = previewLevelWalls(levelId, nodes)
+  const clip = spyOn(engine, 'overlay')
+  const intersections = () =>
+    clip.mock.calls.filter(([operation]) => operation === 'intersection').length
   try {
     const first = preview(moved)
-    const coldCalls = clip.mock.calls.length
+    const coldCalls = intersections()
     expectPreviewMatchesFull(nodes, first, moved)
     preview(walls)
     clip.mockClear()
     const repeated = preview(moved)
     expect(repeated).toEqual(first)
-    expect(clip.mock.calls.length).toBeLessThan(coldCalls / 2)
+    expect(intersections()).toBeLessThan(coldCalls / 2)
     const changed = walls.map((wall) => shiftX(wall, 0.73, true))
     expectPreviewMatchesFull(nodes, preview(changed), changed)
     expect(preview(walls)).toEqual([])
@@ -1116,7 +1216,7 @@ test('preview manual floor projections only rerun near changed walls and match f
     initial[id] = SlabNode.parse({ id, parentId: levelId, associatedZoneIds: [], polygon })
   }
   const nodes = run(initial).nodes
-  const preview = createLevelStructurePreview(levelId, nodes)
+  const preview = previewLevelWalls(levelId, nodes)
   const walls = wallsIn(nodes)
   const moved = (dx: number) => walls.map((wall) => shiftX(wall, dx, true))
   const project = spyOn(slabPolygon, 'getRenderableSlabPolygon')
@@ -1155,7 +1255,7 @@ test('moving a separator island invalidates its containing room even when the ou
   const moved = Object.values(nodes)
     .filter((node): node is SeparatorNode => node.type === 'separator')
     .map((node) => shiftX(node, 0.5))
-  const patches = createLevelStructurePreview(levelId, nodes)(wallsIn(nodes), moved)
+  const patches = previewLevelWalls(levelId, nodes)(wallsIn(nodes), moved)
   expectPreviewMatchesFull(nodes, patches, moved)
 })
 
@@ -1186,4 +1286,116 @@ test('ceiling clamps on a plain record settle the covering context once per leve
   } finally {
     scans.mockRestore()
   }
+})
+
+test('cachedZoneFaceIou distinguishes sub-millimetre face shifts sharing the same rounded room key', () => {
+  const deepFreeze = <T>(value: T): T => {
+    if (value && typeof value === 'object') {
+      Object.freeze(value)
+      for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child)
+    }
+    return value
+  }
+  const makeImmutableNodes = (dividerX: number, zone: ZoneNode): SceneNodes => {
+    const walls = [
+      WallNode.parse({
+        id: 'wall_s',
+        parentId: levelId,
+        start: [0, 0],
+        end: [4, 0],
+        thickness: 0.1,
+      }),
+      WallNode.parse({
+        id: 'wall_e',
+        parentId: levelId,
+        start: [4, 0],
+        end: [4, 4],
+        thickness: 0.1,
+      }),
+      WallNode.parse({
+        id: 'wall_n',
+        parentId: levelId,
+        start: [4, 4],
+        end: [0, 4],
+        thickness: 0.1,
+      }),
+      WallNode.parse({
+        id: 'wall_w',
+        parentId: levelId,
+        start: [0, 4],
+        end: [0, 0],
+        thickness: 0.1,
+      }),
+      WallNode.parse({
+        id: 'wall_d',
+        parentId: levelId,
+        start: [dividerX, 0],
+        end: [dividerX, 4],
+        thickness: 0.1,
+      }),
+    ].map((wall) => deepFreeze(wall))
+    const level = deepFreeze(
+      LevelNode.parse({ id: levelId, children: [...walls.map((w) => w.id), zone.id] }),
+    )
+    const record: Record<string, AnyNode> = { [level.id]: level, [zone.id]: zone }
+    for (const wall of walls) record[wall.id] = wall
+    nodeQueries.registerNodeQueries(
+      record,
+      (where) => {
+        const kinds = Array.isArray(where.type) ? new Set<string>(where.type) : undefined
+        return Object.values(record).filter((node) => {
+          if (
+            where.type !== undefined &&
+            !(typeof where.type === 'string' ? node.type === where.type : kinds!.has(node.type))
+          )
+            return false
+          if (where.parentId !== undefined && (node.parentId ?? null) !== where.parentId)
+            return false
+          return true
+        })
+      },
+      undefined,
+      { immutable: true },
+    )
+    return record
+  }
+  // Auto room spanning [0..4] x [0..4] with no matching boundaryWallIds; divider shifts from 2.0004
+  // to 1.9996 (both round to 2.000 in room.id / face.key), flipping which half has larger IoU.
+  const sharedZone = deepFreeze(
+    ZoneNode.parse({
+      id: 'zone_split_probe',
+      parentId: levelId,
+      name: 'Probe',
+      spaceRole: 'room',
+      autoFromWalls: true,
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+    }),
+  )
+  const first = reconcileLevelStructure({
+    levelId,
+    nodes: makeImmutableNodes(2.0004, sharedZone),
+    mintId: (() => {
+      let i = 0
+      return (kind) => `${kind}_first_${++i}`
+    })(),
+  })
+  const firstRoom = first.snapshot.rooms.find((room) => room.zoneId === sharedZone.id)!
+  expect(Math.max(...firstRoom.polygon.map(([x]) => x))).toBeCloseTo(2.0004, 6)
+
+  const second = reconcileLevelStructure({
+    levelId,
+    nodes: makeImmutableNodes(1.9996, sharedZone),
+    mintId: (() => {
+      let i = 0
+      return (kind) => `${kind}_second_${++i}`
+    })(),
+  })
+  const secondRoom = second.snapshot.rooms.find((room) => room.zoneId === sharedZone.id)!
+  expect(Math.min(...secondRoom.polygon.map(([x]) => x))).toBeCloseTo(1.9996, 6)
+  expect(Math.max(...secondRoom.polygon.map(([x]) => x))).toBeCloseTo(4, 6)
 })

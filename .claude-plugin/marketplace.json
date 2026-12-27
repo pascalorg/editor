@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
   "name": "pascal",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Public Pascal workflows for MCP-capable agents.",
   "owner": {
     "name": "Pascal"
@@ -10,15 +10,15 @@
     {
       "name": "pascal-agent-skills",
       "source": "./skills",
-      "description": "Model buildings in 3D with Pascal through MCP: turn a floor plan into an editable model, explore a renovation change, validate and save it, and share a 3D editor link.",
+      "description": "Pascal is an open-source 3D architecture and floor-plan editor for renovation design. Connect through MCP, the CLI, and agent skills to model buildings, validate scenes, and share editor links.",
       "author": {
         "name": "Pascal",
         "email": "support@pascal.app",
         "url": "https://pascal.app"
       },
-      "version": "0.1.12",
+      "version": "0.1.13",
       "category": "productivity",
-      "skills": ["./pascal-3d", "./furniture-fit", "./architect"]
+      "skills": ["./pascal-3d", "./architect"]
     }
   ]
 }

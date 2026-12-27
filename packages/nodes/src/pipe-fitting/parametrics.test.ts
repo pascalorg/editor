@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, PipeFittingNode, PipeSegmentNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  derivePortLinks,
+  PipeFittingNode,
+  PipeSegmentNode,
+} from '@pascal-app/core'
 import { pipeFittingParametrics } from './parametrics'
 import { getPipeFittingPorts } from './ports'
 
@@ -15,8 +21,8 @@ function pipeElbow() {
     name: 'DWV bend',
     fittingType: 'elbow',
     angle: 90,
-    diameter: 3,
-    diameter2: 3,
+    diameter: 3 * 0.0254,
+    diameter2: 3 * 0.0254,
     pipeMaterial: 'pvc',
     system: 'waste',
     position: [0, 0, 0],
@@ -33,7 +39,7 @@ function pipe(id: string, path: Point[]) {
     metadata: {},
     name: 'DWV pipe',
     path,
-    diameter: 3,
+    diameter: 3 * 0.0254,
     pipeMaterial: 'pvc',
     system: 'waste',
   })
@@ -61,6 +67,8 @@ describe('pipeFittingParametrics', () => {
       [inletRun.id]: inletRun as AnyNode,
       [outletRun.id]: outletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = pipeFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const inletUpdate = updates.find((u) => u.id === inletRun.id)
@@ -83,6 +91,8 @@ describe('pipeFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [inletRun.id]: inletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = pipeFittingParametrics.onDelete?.(fitting, nodes) ?? []
 
@@ -100,6 +110,8 @@ describe('pipeFittingParametrics', () => {
       [wye.id]: wye as AnyNode,
       [inletRun.id]: inletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     expect(pipeFittingParametrics.onDelete?.(wye, nodes) ?? []).toEqual([])
   })

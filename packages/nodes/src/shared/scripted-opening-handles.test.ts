@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   createSceneApi,
   DoorNode,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   useScene,
   WindowNode,
 } from '@pascal-app/core'
@@ -51,13 +51,15 @@ describe('a scripted opening shows only the handles its params drive', () => {
       source: source([{ id: 'width', default: 1.8 }]),
     })
     const handles = (windowDefinition.handles as Function)(window, scene) as HandleDescriptor[]
-    expect(kinds(handles)).toEqual(['linear-resize', 'linear-resize'])
+    expect(kinds(handles)).toEqual(['extent', 'extent'])
   })
 
   test('a door keeps its move handle and drops the rounding dots', () => {
     const door = DoorNode.parse({ id: 'door_s', source: source([{ id: 'height', default: 2.4 }]) })
     const handles = (doorDefinition.handles as Function)(door, scene) as HandleDescriptor[]
-    expect(handles.some((handle) => handle.kind === 'corner-radius')).toBe(false)
-    expect(handles.filter((handle) => handle.kind === 'linear-resize')).toHaveLength(1)
+    expect(handles.some((handle) => handle.kind === 'extent' && handle.shape === 'radius')).toBe(
+      false,
+    )
+    expect(handles.filter((handle) => handle.kind === 'extent')).toHaveLength(1)
   })
 })

@@ -129,9 +129,7 @@ test('tall modules expose a visible height resize handle', () => {
     typeof cabinetModuleDefinition.handles === 'function'
       ? cabinetModuleDefinition.handles(module, sceneApi)
       : cabinetModuleDefinition.handles
-  const heightHandle = handles?.find(
-    (handle) => handle.kind === 'linear-resize' && handle.axis === 'y',
-  )
+  const heightHandle = handles?.find((handle) => handle.kind === 'extent' && handle.axis === 'y')
 
   expect(heightHandle).toBeDefined()
   expect(heightHandle?.visible?.(module, sceneApi)).not.toBe(false)
@@ -151,9 +149,7 @@ test('finish height is included in the module footprint and height handle positi
   })
   const sceneApi = sceneApiFixture([run as AnyNode, module as AnyNode])
   const handles = cabinetModuleDefinition.handles(module, sceneApi)
-  const heightHandle = handles?.find(
-    (handle) => handle.kind === 'linear-resize' && handle.axis === 'y',
-  )
+  const heightHandle = handles?.find((handle) => handle.kind === 'extent' && handle.axis === 'y')
   const footprint = cabinetModuleDefinition.capabilities.floorPlaced?.footprint?.(module)
   const totalHeight =
     (module.showPlinth ? module.plinthHeight : 0) +
@@ -203,9 +199,9 @@ test('nested wall cabinet width handles resize only the selected wall module', (
   const sceneApi = sceneApiFixture([run as AnyNode, base as AnyNode, wall as AnyNode])
   const widthHandle = cabinetModuleDefinition
     .handles(wall, sceneApi)
-    .find((handle) => handle.kind === 'linear-resize' && handle.axis === 'x')
+    .find((handle) => handle.kind === 'extent' && handle.axis === 'x')
 
-  expect(widthHandle?.overrideTarget?.(wall, sceneApi)).toBeUndefined()
+  expect(widthHandle?.target?.(wall, sceneApi)).toBeUndefined()
   const patch = widthHandle?.apply(wall, wall.width + 0.1, sceneApi)
   expect(patch?.position?.[1]).toBe(wall.position[1])
   widthHandle?.commit?.(wall, patch!, sceneApi)

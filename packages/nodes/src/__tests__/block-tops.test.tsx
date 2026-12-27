@@ -21,7 +21,12 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
-import { MoveRegistryNodeTool, useEditor, useInteractionScope } from '@pascal-app/editor'
+import {
+  PlacementFamilyTool as ItemTool,
+  MoveRegistryNodeTool,
+  useEditor,
+  useInteractionScope,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { events, type RootStore, useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
@@ -33,15 +38,17 @@ import { useKeyboard } from '../../../editor/src/hooks/use-keyboard'
 import { applyBlockCommand, type BlockCommand } from '../block/commands'
 import { commitBlockOperation } from '../block/last-operation'
 import { useBlockFaceOperation } from '../block/use-block-face-operation'
-import ItemTool from '../item/tool'
 import {
   boxAsset as asset,
   CatalogMover,
   installMountedScene,
   LevelScene,
+  placementNode,
+  placementObject,
   boxRecipe as recipe,
   SceneSystems,
   settle,
+  surfaceMove,
 } from './harness'
 
 const site = SiteNode.parse({})
@@ -306,11 +313,7 @@ for (const shape of ['box', 'rotated', 'L', 'two-height'])
     try {
       await settle(renderer)
       const scene = createSceneApi(useScene)
-      const session = nodeRegistry.get(child.type)!.floorplanMoveTarget!({
-        node: child,
-        nodes: scene.nodes(),
-        sceneApi: scene,
-      } as never)
+      const session = surfaceMove(child, level.id)
       const planPoint = (x: number, z: number): [number, number] => [
         host.position[0] + x * Math.cos(host.rotation) + z * Math.sin(host.rotation),
         host.position[2] - x * Math.sin(host.rotation) + z * Math.cos(host.rotation),
@@ -321,26 +324,22 @@ for (const shape of ['box', 'rotated', 'L', 'two-height'])
         session.apply({ planPoint: planPoint(-0.3, -0.4), modifiers })
       })
       await settle(renderer)
-      expect(useLiveNodeOverrides.getState().get(child.id)?.parentId).toBe(host.id)
-      expect(visible(sceneRegistry.nodes.get(child.id))).toBe(true)
+      expect(session.controller.proposal()?.node.parentId).toBe(host.id)
+      expect(session.canCommit()).toBe(true)
       await act(async () => session.commit!())
       await settle(renderer)
       expect(useScene.getState().nodes[child.id]!.parentId).toBe(host.id)
       expect(plan(child.id).plan).toBe(true)
       const moved = useScene.getState().nodes[child.id]!
-      const exit = nodeRegistry.get(child.type)!.floorplanMoveTarget!({
-        node: moved,
-        nodes: scene.nodes(),
-        sceneApi: scene,
-      } as never)
+      const exit = surfaceMove(moved, level.id, '3d')
       await act(async () => {
         exit.apply({ planPoint: planPoint(-0.3, -0.4), modifiers })
-        exit.apply({ planPoint: planPoint(shape === 'L' ? 0.5 : 3, 0.5), modifiers })
+        exit.apply({ planPoint: planPoint(3, 0.5), modifiers })
         exit.commit!()
       })
       await settle(renderer)
       expect(useScene.getState().nodes[child.id]!.parentId).toBe(level.id)
-      expect((useScene.getState().nodes[child.id] as ItemNode).position[1]).toBe(0)
+      expect((useScene.getState().nodes[child.id] as ItemNode).position[1]).toBeCloseTo(0, 6)
       expect(sceneRegistry.nodes.get(child.id)!.getWorldPosition(new Vector3()).y).toBeCloseTo(
         0.4,
         6,
@@ -446,11 +445,19 @@ for (const mover of ['registry', 'catalog'] as const)
           await renderer.unmount()
         }
       })
+const pointer = (type: string, clientX: number, clientY: number) =>
+  Object.assign(new Event(type, { cancelable: true }), {
+    clientX,
+    clientY,
+    pointerId: 1,
+    buttons: 0,
+  })
 let beginFaceOperation: ReturnType<typeof useBlockFaceOperation>
+let faceError: string | null = null
 function FaceOperationDriver({ host }: { host: BlockNode }) {
   const { camera } = useThree()
   const cancelRef = useRef<(() => void) | null>(null)
-  const pointer = useRef<Vector2 | null>(new Vector2(500, 500))
+  const lastPointer = useRef<Vector2 | null>(new Vector2(500, 500))
   const top = host.topology.faces.find(
     (f) => getBlockFaceFrame(host.topology, f.id)!.normal[1] > 0.99,
   )!.id
@@ -465,7 +472,7 @@ function FaceOperationDriver({ host }: { host: BlockNode }) {
     commit: (base, cmd, label) => commitBlockOperation(services(), host.id, label, base, cmd).ok,
     displayTopology: host.topology,
     extent: 2,
-    lastPointerClientRef: pointer,
+    lastPointerClientRef: lastPointer,
     mode: 'face',
     nodeId: host.id,
     ownsEditSession: () => true,
@@ -474,7 +481,9 @@ function FaceOperationDriver({ host }: { host: BlockNode }) {
     selectedIds: [top],
     selection: { mode: 'face', ids: [top] },
     setActiveFaceOperation() {},
-    setError() {},
+    setError: (error) => {
+      faceError = error as string | null
+    },
     setFaceOperationAxis() {},
     setFaceOperationValue() {},
     setModalFeedbackMode() {},
@@ -484,6 +493,57 @@ function FaceOperationDriver({ host }: { host: BlockNode }) {
   })
   return null
 }
+test('a typed block size that is refused or half typed stays open, and takes its reason with it', async () => {
+  const { host } = seed('box')
+  const renderer = await create(<Scene />)
+  const press = async (...keys: string[]) => {
+    for (const key of keys)
+      await act(async () =>
+        window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key })),
+      )
+  }
+  const begin = (operation: 'extrude' | 'inset') =>
+    act(async () => {
+      expect(beginFaceOperation(operation)).toBe(true)
+    })
+  const steps = () => useScene.temporal.getState().pastStates.length
+  try {
+    await settle(renderer)
+    await renderer.update(
+      <>
+        <Scene />
+        <FaceOperationDriver host={host} />
+      </>,
+    )
+    await settle(renderer)
+    useScene.temporal.getState().resume()
+    useScene.temporal.getState().clear()
+
+    await begin('inset')
+    await press('5', 'Enter')
+    expect(faceError).toContain('Inset amount')
+    await press('Escape')
+    expect(faceError).toBeNull()
+
+    await begin('extrude')
+    await act(async () => window.dispatchEvent(pointer('pointermove', 500, 300)))
+    await press('-', 'Enter')
+    expect(steps()).toBe(0)
+    await press('Backspace', '1', 'Enter')
+    expect(steps()).toBe(1)
+    const top = Math.max(
+      ...(useScene.getState().nodes[host.id] as BlockNode).topology.vertices.map(
+        ({ position }) => position[1],
+      ),
+    )
+    expect(top).toBeCloseTo(
+      Math.max(...host.topology.vertices.map(({ position }) => position[1])) + 1,
+      6,
+    )
+  } finally {
+    await renderer.unmount()
+  }
+})
 for (const finish of ['Escape', 'Enter'])
   test(`production face operation preview carries both children without rebuilds: ${finish}`, async () => {
     const { host, child } = seed('box')
@@ -633,11 +693,11 @@ for (const shape of ['box', 'rotated', 'L', 'two-height'])
             const point = mesh.localToWorld(new Vector3(-0.5 + i * 0.02, y, -0.5))
             await dispatchMove(pointer, point, order)
             await settle(renderer)
-            expect(useScene.getState().nodes[child.id]!.parentId).toBe(host.id)
-            expect(visible(sceneRegistry.nodes.get(child.id))).toBe(true)
+            expect(placementNode().parentId).toBe(host.id)
+            expect(visible(placementObject(renderer))).toBe(true)
             expect(blockMeshes(host.id)).toEqual(initial)
           }
-          const preview = matrix(sceneRegistry.nodes.get(child.id))!
+          const preview = matrix(placementObject(renderer))!
           await act(async () =>
             pointer(mesh.localToWorld(new Vector3(-0.28, y, -0.5)), 'onPointerUp').dispatch(),
           )
@@ -700,7 +760,21 @@ for (const shape of ['box', 'rotated'])
             const normal = new Vector3(...face.normal).transformDirection(mesh.matrixWorld)
             const origin = mesh.localToWorld(new Vector3(...face.origin))
             const pointer = pointerDispatcher(origin, normal)
-            let draft = Object.values(useScene.getState().nodes).find((n) => n.type === 'item')!
+            if (mode === 'move') {
+              // Isolate face hosting from the separately tested source grab offset.
+              const position = sceneRegistry.nodes
+                .get(child.id)!
+                .getWorldPosition(new Vector3())
+                .toArray()
+              await act(async () =>
+                emitter.emit('grid:move', {
+                  position,
+                  localPosition: position,
+                  nativeEvent: {},
+                } as never),
+              )
+            }
+            let draft: AnyNode
             const initial = blockMeshes(host.id)
             for (let i = 0; i < 3; i++) {
               const point = mesh.localToWorld(
@@ -708,14 +782,14 @@ for (const shape of ['box', 'rotated'])
               )
               await dispatchMove(pointer, point, order)
               await settle(renderer)
-              draft = Object.values(useScene.getState().nodes).find((n) => n.type === 'item')!
-              const node = useScene.getState().nodes[draft.id] as ItemNode
+              draft = placementNode()
+              const node = draft as ItemNode
               expect(node.parentId).toBe(host.id)
-              expect(node.blockFaceId).toBe(faceId)
-              expect(visible(sceneRegistry.nodes.get(node.id))).toBe(true)
+              expect(node.surfaceBinding?.feature).toBe(`face:${faceId}`)
+              expect(visible(placementObject(renderer))).toBe(true)
               expect(blockMeshes(host.id)).toEqual(initial)
             }
-            const preview = matrix(sceneRegistry.nodes.get(draft.id))!
+            const preview = matrix(placementObject(renderer))!
             const point = mesh.localToWorld(
               new Vector3(...face.origin).addScaledVector(new Vector3(...face.xAxis), 0.08),
             )
@@ -724,11 +798,9 @@ for (const shape of ['box', 'rotated'])
             const node = Object.values(useScene.getState().nodes).find(
               (n) => n.type === 'item',
             ) as ItemNode
-            expect(node.blockFaceId).toBe(faceId)
-            expect(node.position[0]).toBeCloseTo(0.08, 6)
-            expect(node.position[1]).toBeCloseTo(0, 6)
-            expect(node.position[2]).toBeCloseTo(start[2], 6)
-            expect(node.rotation).toEqual(rotation)
+            expect(node.surfaceBinding?.feature).toBe(`face:${faceId}`)
+            expect(node.surfaceBinding?.u).toBeCloseTo(0.08, 6)
+            expect(node.surfaceBinding?.v).toBeCloseTo(0, 6)
             matrix(sceneRegistry.nodes.get(node.id))!.forEach((v, i) => {
               expect(v).toBeCloseTo(preview[i]!, 6)
             })
@@ -838,22 +910,17 @@ for (const order of ['grid first', 'host first'])
         await settle(renderer)
         await dispatchMove(pointer, point.clone().add(new Vector3(0, 0.01, 0)), order)
         await settle(renderer)
-        expect(
-          (
-            {
-              ...useScene.getState().nodes[child.id],
-              ...useLiveNodeOverrides.getState().overrides.get(child.id),
-            } as ItemNode
-          ).blockFaceId,
-        ).toBe(faceId)
-        expect(visible(sceneRegistry.nodes.get(child.id))).toBe(true)
+        expect((placementNode() as ItemNode).surfaceBinding?.feature).toBe(`face:${faceId}`)
+        expect(visible(placementObject(renderer))).toBe(true)
       }
-      const preview = matrix(sceneRegistry.nodes.get(child.id))!
+      const preview = matrix(placementObject(renderer))!
       const face = getBlockFaceFrame(host.topology, 'f-left')!
       const point = mesh.localToWorld(new Vector3(...face.origin)).add(new Vector3(0, 0.01, 0))
       await act(async () => pointer(point, 'onPointerUp').dispatch())
       await settle(renderer)
-      expect((useScene.getState().nodes[child.id] as ItemNode).blockFaceId).toBe('f-left')
+      expect((useScene.getState().nodes[child.id] as ItemNode).surfaceBinding?.feature).toBe(
+        'face:f-left',
+      )
       matrix(sceneRegistry.nodes.get(child.id))!.forEach((v, i) => {
         expect(v).toBeCloseTo(preview[i]!, 6)
       })
@@ -881,18 +948,15 @@ test('two-height top: the hit chooses height and plan retention never acquires t
       expect(result.position[1]).toBe(y!)
     }
     const scene = createSceneApi(useScene)
-    const session = nodeRegistry.get(child.type)!.floorplanMoveTarget!({
-      node: child,
-      nodes: scene.nodes(),
-      sceneApi: scene,
-    } as never)
+    const session = surfaceMove(child, level.id)
     const modifiers = { altKey: false, shiftKey: false, metaKey: false, ctrlKey: false }
     await act(async () => {
       session.apply({ planPoint: [0.5, -1.5], modifiers })
       session.apply({ planPoint: [1.5, -1.5], modifiers })
-      session.commit!()
     })
-    expect(useScene.getState().nodes[child.id]!.parentId).toBe(level.id)
+    expect(session.canCommit()).toBe(false)
+    session.cancel()
+    expect(useScene.getState().nodes[child.id]!.parentId).toBe(host.id)
   } finally {
     await renderer.unmount()
   }

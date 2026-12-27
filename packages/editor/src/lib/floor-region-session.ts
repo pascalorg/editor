@@ -6,6 +6,7 @@ import {
   ceilingPaintRegions,
   ceilingRegionsOwner,
   type MultiPolygon,
+  nodeAt,
   resolveCeilingHeight,
   roomFloorElevation,
   union,
@@ -17,10 +18,12 @@ import {
   CROSSING_MESSAGE,
   clipFloorRegion,
   floorRegionAxisAngle,
+  floorRegionClipFaithful,
   floorRegionEdgeCrosses,
   floorRegionRectangle,
   MIN_FLOOR_REGION_AREA,
   OUTSIDE_MESSAGE,
+  SPLIT_SURFACE_MESSAGE,
 } from './floor-region-geometry'
 import {
   type FloorRegionPoint,
@@ -31,6 +34,7 @@ import {
 } from './floor-region-snap'
 import { beginGesture, type GestureHandle } from './gesture-lifecycle'
 import { hasActivePaintMaterial } from './material-paint'
+import { paintIsolationFloorClear } from './paint-isolation'
 import { isPaintErasing, usePaintRegionMode } from './paint-region-mode'
 import { addCeilingRegion, addFloorRegion } from './paint-regions'
 
@@ -72,6 +76,11 @@ export type FloorRegionRoom = {
   levelId: string
   /** Where the outline may go, level XZ: the room's clear floor for paint. */
   clear: MultiPolygon
+  /**
+   * The room's whole clear floor, which the renderer clips a stored region by,
+   * when isolation narrows `clear` to part of it.
+   */
+  drawsOn?: MultiPolygon
   /** Elevation the 3D pointer plane and the preview use. */
   elevation: number
   /** Rectangle frame: the room's longest edge direction. */
@@ -126,8 +135,8 @@ export function describeFloorRegionRoom(
   nodes: Record<string, AnyNode>,
   room: { zoneId: string; key: { levelId: string }; clearPolygon: MultiPolygon },
 ): FloorRegionRoom {
-  const zone = nodes[room.zoneId]
-  const regions = zone?.type === 'zone' ? (zone.floor?.regions ?? []) : []
+  const zone = nodeAt(nodes, room.zoneId, 'zone')
+  const regions = zone ? (zone.floor?.regions ?? []) : []
   return {
     zoneId: room.zoneId,
     levelId: room.key.levelId,
@@ -284,6 +293,10 @@ export function commitFloorRegion(room: FloorRegionRoom, polygon: readonly Floor
     setNotice(OUTSIDE_MESSAGE)
     return false
   }
+  if (room.drawsOn && !floorRegionClipFaithful(clip, room.drawsOn)) {
+    setNotice(SPLIT_SURFACE_MESSAGE)
+    return false
+  }
   const result = addFloorRegion(room.zoneId, clip.polygon, paint)
   setNotice(result.ok ? null : result.message)
   return result.ok
@@ -324,6 +337,10 @@ export function commitCeilingRegion(room: FloorRegionRoom, polygon: readonly Flo
     setNotice(OUTSIDE_MESSAGE)
     return false
   }
+  if (room.drawsOn && !floorRegionClipFaithful(clip, room.drawsOn)) {
+    setNotice(SPLIT_SURFACE_MESSAGE)
+    return false
+  }
   const result = addCeilingRegion(room.ceilingId, clip.polygon, paint)
   setNotice(result.ok ? null : result.message)
   return result.ok
@@ -350,6 +367,14 @@ const PAINT_CEILING_REGION: FloorDraftPurpose = {
     commitCeilingRegion(room, polygon)
       ? { ok: true }
       : { ok: false, message: usePaintRegionMode.getState().notice ?? '' },
+}
+
+/** A paint draft's room with its clear area narrowed to what isolation shows. */
+function paintDraftRoom(room: FloorRegionRoom): FloorRegionRoom {
+  const purpose = purposeOf(room)
+  if (purpose !== PAINT_FLOOR_REGION && purpose !== PAINT_CEILING_REGION) return room
+  const clear = paintIsolationFloorClear(room)
+  return clear === room.clear ? room : { ...room, clear, drawsOn: room.clear }
 }
 
 function purposeOf(room: FloorRegionRoom) {
@@ -430,8 +455,12 @@ export function pressFloorRegion(
 ): boolean {
   const current = useFloorRegionDraft.getState().draft
   if (!(current || (purposeOf(room).canStart?.() ?? true))) return true
-  const draftRoom = mode === 'polygon' && current?.kind === 'polygon' ? current.room : room
-  if (current && current.room !== draftRoom) cancelFloorRegion()
+  const continuing = mode === 'polygon' && current?.kind === 'polygon' ? current.room : room
+  const reused = current?.room === continuing
+  if (current && !reused) cancelFloorRegion()
+  // A new paint draft is bounded by isolation from its first point on: its
+  // preview and commit then stop at the isolated surface, however far it drags.
+  const draftRoom = reused ? continuing : paintDraftRoom(continuing)
   ownDraft(draftRoom)
   const point = snap(draftRoom, raw, settings)
   if (mode === 'rectangle') {
@@ -579,8 +608,8 @@ export function floorRegionRoomGone(nodes: Record<string, AnyNode>) {
     const ceiling = nodes[draft.room.ceilingId as AnyNodeId]
     return ceiling?.type !== 'ceiling' || ceiling.parentId !== draft.room.levelId
   }
-  const zone = nodes[draft.room.zoneId as AnyNodeId]
-  return zone?.type !== 'zone' || zone.parentId !== draft.room.levelId
+  const zone = nodeAt(nodes, draft.room.zoneId, 'zone')
+  return !zone || zone.parentId !== draft.room.levelId
 }
 
 /** Whether the scene can take a region now. */

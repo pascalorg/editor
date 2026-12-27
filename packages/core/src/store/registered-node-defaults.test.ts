@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { nodeRegistry, registerNode } from '../registry/registry'
-import { AnyNode, nodeKindOf } from '../schema/types'
+import { elementBaseKind } from '../schema/element-base-kinds'
+import { AnyNode, nodeKindsOf } from '../schema/types'
 import { materializeRegisteredNodeDefaults } from './registered-node-defaults'
 import useScene, { clearSceneHistory } from './use-scene'
 
@@ -103,8 +104,16 @@ describe('materializeRegisteredNodeDefaults', () => {
   test('the editor loads a legacy scene exactly like the viewer, raised slab body included', () => {
     // The app registers every built-in kind with its core schema (`@pascal-app/nodes`).
     for (const option of AnyNode.options) {
-      const kind = nodeKindOf(option)
-      if (!nodeRegistry.get(kind)) registerNode({ kind, schema: option, schemaVersion: 1 } as never)
+      const kinds = nodeKindsOf(option)
+      if (kinds.length > 1) continue
+      const kind = kinds[0]!
+      if (!nodeRegistry.get(kind))
+        registerNode({
+          kind,
+          schema: option,
+          schemaVersion: elementBaseKind(kind)?.version ?? 1,
+          elementBase: !!elementBaseKind(kind),
+        } as never)
     }
     const scene = legacyScene()
     const editor = load(materializeRegisteredNodeDefaults(scene.nodes), scene.rootNodeIds)

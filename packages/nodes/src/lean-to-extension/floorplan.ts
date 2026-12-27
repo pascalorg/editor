@@ -7,6 +7,8 @@ import {
   getWallCurveFrameAt,
   getWallCurveLength,
   isCurvedWall,
+  isNativeRoof,
+  isNativeWall,
   type LeanToExtensionNode,
   type RoofNode,
   type RoofSegmentNode,
@@ -26,7 +28,7 @@ function conicalSegmentPlanPose(
   let parentId = segment.parentId
   while (parentId) {
     const parent = ctx.resolve(parentId as AnyNodeId)
-    if (parent?.type !== 'roof' && parent?.type !== 'roof-segment') break
+    if (!isNativeRoof(parent) && parent?.type !== 'roof-segment') break
     chain.push(parent)
     parentId = parent.parentId
   }
@@ -265,7 +267,7 @@ export function buildLeanToExtensionFloorplan(
     return buildLevelLeanToFloorplan(node, ctx)
   }
   const wall = ctx.parent as WallNode | null
-  if (wall?.type !== 'wall') return null
+  if (!isNativeWall(wall)) return null
 
   const outwardSign = Math.cos(node.rotation[1]) >= 0 ? 1 : -1
   const layout = resolveLeanToLayout(node)

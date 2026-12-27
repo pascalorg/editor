@@ -9,6 +9,7 @@ import {
   registerNode,
   useScene,
 } from '@pascal-app/core'
+import { withGizmoHandles } from '@pascal-app/editor'
 import { columnDefinition } from './definition'
 import { columnEditPatch } from './edit-policy'
 
@@ -28,7 +29,8 @@ describe('column definition', () => {
         ? columnDefinition.handles(column)
         : columnDefinition.handles
 
-    expect(handles.map((handle) => handle.kind)).toEqual(['arc-resize'])
+    registerNode(columnDefinition)
+    expect(withGizmoHandles(column, handles).map((handle) => handle.kind)).toEqual(['angle'])
   })
 
   test('keeps brace and rotation handles for lean-to managed K-brace columns', () => {
@@ -44,10 +46,11 @@ describe('column definition', () => {
         ? columnDefinition.handles(column)
         : columnDefinition.handles
 
-    expect(handles.map((handle) => handle.kind)).toEqual([
-      'linear-resize',
-      'linear-resize',
-      'arc-resize',
+    registerNode(columnDefinition)
+    expect(withGizmoHandles(column, handles).map((handle) => handle.kind)).toEqual([
+      'extent',
+      'extent',
+      'angle',
     ])
   })
 })
@@ -58,7 +61,7 @@ test('round handle edits keep inspector dimensions in sync without rewriting the
     typeof columnDefinition.handles === 'function'
       ? columnDefinition.handles(column)
       : columnDefinition.handles!
-  const radius = handles.find((h) => h.kind === 'radial-resize')!
+  const radius = handles.find((h) => h.kind === 'extent' && h.field === 'radius')!
   const scene = createSceneApi(useScene)
   useScene.setState({ nodes: { [column.id]: column } })
   expect(radius.apply(column, 0.5, scene)).toMatchObject({ radius: 0.5, width: 1, depth: 1 })

@@ -46,12 +46,16 @@ export type Dependency =
 
 export type QueryDependency = Extract<Dependency, { kind: 'query' }>
 
-export function matchesNodePredicate(node: AnyNode, predicate: NodePredicate | null): boolean {
+export function matchesNodePredicate(
+  node: AnyNode,
+  predicate: NodePredicate | null,
+  kinds?: ReadonlySet<string>,
+): boolean {
   if (!predicate) return true
   const { type, parentId } = predicate
   if (
     type !== undefined &&
-    !(typeof type === 'string' ? node.type === type : type.includes(node.type))
+    !(typeof type === 'string' ? node.type === type : (kinds ?? new Set(type)).has(node.type))
   )
     return false
   if (parentId !== undefined && (node.parentId ?? null) !== parentId) return false
@@ -86,10 +90,13 @@ export function queryIds(
   query: Pick<QueryDependency, 'entity' | 'predicate'>,
 ): string[] {
   switch (query.entity) {
-    case 'node':
+    case 'node': {
+      const predicate = query.predicate as NodePredicate | null
+      const kinds = Array.isArray(predicate?.type) ? new Set<string>(predicate.type) : undefined
       return Object.values(doc.nodes)
-        .filter((node) => matchesNodePredicate(node, query.predicate as NodePredicate | null))
+        .filter((node) => matchesNodePredicate(node, predicate, kinds))
         .map((node) => node.id)
+    }
     case 'collection':
       return Object.values(doc.collections)
         .filter((collection) =>

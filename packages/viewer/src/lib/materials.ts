@@ -1,4 +1,6 @@
+import { markExteriorMaterial } from './exterior-material'
 import { GLASS_OPACITY_THRESHOLD } from './material-shadow'
+import { markSurfaceFinish } from './surface-depth'
 
 export { materialCastsShadow } from './material-shadow'
 
@@ -141,12 +143,35 @@ export function getMaterialTextureVersion(): number {
   return materialTextureVersion
 }
 
+/** Cold map loads still in flight for each material, until each lands or fails. */
+const materialPendingMaps = new WeakMap<THREE.Material, number>()
+
+/**
+ * Whether every map queued for this material has settled: assigned, or failed
+ * (a failed map never arrives). Unlike `materialTextureLoadState`, other
+ * materials' loads do not count.
+ */
+export function materialMapsSettled(material: THREE.Material): boolean {
+  return (materialPendingMaps.get(material) ?? 0) === 0
+}
+
 /** Conservative capture readiness across the current material cache. */
 export function materialTextureLoadState(): { pending: number; failed: number } {
   return { pending: pendingTextures.size + textureLoadPromises.size, failed: failedTextures.size }
 }
 
-function loadTexture(url: string, key: string): THREE.Texture {
+function slotAffectsShadow(slot: TextureSlot, material?: CommonMaterial): boolean {
+  if (slot === 'alphaMap' || slot === 'displacementMap') return true
+  if (slot !== 'map') return false
+  if (!material) return true
+  return (
+    material.transparent ||
+    material.alphaTest > 0 ||
+    (material as { alphaHash?: boolean }).alphaHash === true
+  )
+}
+
+function loadTexture(url: string, key: string, affectsShadow: boolean): THREE.Texture {
   const finish = beginMaterialTextureLoad()
   pendingTextures.add(key)
   try {
@@ -154,7 +179,7 @@ function loadTexture(url: string, key: string): THREE.Texture {
       url,
       (loaded) => {
         loaded.userData.pendingLoad = false
-        requestShadowUpdate()
+        if (affectsShadow) requestShadowUpdate()
         requestViewerFrame('material-texture')
         finish()
         pendingTextures.delete(key)
@@ -294,7 +319,10 @@ function getTexture(
   if (cached) return cached
 
   const resolvedUrl = /^(?:asset|blob|data):/.test(url) ? url : (resolveCdnUrl(url) ?? url)
-  const texture = loadTexture(resolvedUrl, cacheKey)
+  const texture = loadTexture(resolvedUrl, cacheKey, slotAffectsShadow(slot))
+  // Protect oblique roof and floor detail. Limit the extra sampling to the
+  // project colour map and retain the loader’s mip chain and placement.
+  if (slot === 'map') texture.anisotropy = 4
   texture.wrapS = THREE.RepeatWrapping
   texture.wrapT = THREE.RepeatWrapping
 
@@ -367,7 +395,7 @@ function getPresetTexture(
   const cached = textureCache.get(cacheKey)
   if (cached) return cached
 
-  const texture = loadTexture(resolvedPath, cacheKey)
+  const texture = loadTexture(resolvedPath, cacheKey, slotAffectsShadow(slot ?? 'map'))
   applyTextureProperties(texture, props, slot)
   stampPascalTextureRef(texture, {
     kind: 'material',
@@ -504,16 +532,29 @@ function queueTextureAssignment(
     materialTextureVersion++
   }
 
+  // A material disposed while its map was in flight (a preview swapped to
+  // another material) takes nothing: the late clone would never be freed.
+  let disposed = false
+  const onDispose = () => {
+    disposed = true
+  }
+  material.addEventListener('dispose', onDispose)
+  materialPendingMaps.set(material, (materialPendingMaps.get(material) ?? 0) + 1)
   material.userData.pendingTextures = (material.userData.pendingTextures ?? 0) + 1
-  loadPresetTexture(path, props, slot).then((texture) => {
-    material.userData.pendingTextures--
-    if (!texture) return
-    textureMaterial[slot] = createAssignedTexture(texture, props, slot)
-    material.needsUpdate = true
-    materialTextureVersion++
-    requestShadowUpdate()
-    requestViewerFrame('material-texture')
-  })
+  // Settles either way, so the material's pending counts always come down.
+  loadPresetTexture(path, props, slot)
+    .catch(() => null)
+    .then((texture) => {
+      material.removeEventListener('dispose', onDispose)
+      materialPendingMaps.set(material, (materialPendingMaps.get(material) ?? 1) - 1)
+      material.userData.pendingTextures--
+      if (!texture || disposed) return
+      textureMaterial[slot] = createAssignedTexture(texture, props, slot)
+      material.needsUpdate = true
+      materialTextureVersion++
+      if (slotAffectsShadow(slot, material)) requestShadowUpdate()
+      requestViewerFrame('material-texture')
+    })
 }
 
 function applyMaterialMapProperties(
@@ -563,7 +604,12 @@ function applyGlassFresnel(material: MeshStandardNodeMaterial) {
   material.envMapIntensity = 1.4
 }
 
-function maybeApplyGlassFresnel(material: THREE.Material) {
+/**
+ * Glass (a transparent material below the glass opacity) gets its fresnel
+ * edges, as every scene material does once its preset is applied. Exported for
+ * a material built outside the shared cache (the material preview's own).
+ */
+export function maybeApplyGlassFresnel(material: THREE.Material) {
   if (
     material instanceof MeshStandardNodeMaterial &&
     material.transparent &&
@@ -643,10 +689,12 @@ export function createMaterialFromPresetRef(
 export function createMaterial(
   material?: MaterialSchema,
   shading: RenderShading = 'rendered',
+  finishRank = 0,
+  exterior = false,
 ): THREE.Material {
   const props = resolveMaterial(material)
   const glassPreset = material?.preset === 'glass'
-  const cacheKey = `${getCacheKey(props, shading)}-${getTextureKey(material)}-${glassPreset}`
+  const cacheKey = `${getCacheKey(props, shading)}-${getTextureKey(material)}-${glassPreset}-${finishRank}-${exterior}`
 
   if (materialCache.has(cacheKey)) {
     return materialCache.get(cacheKey)!
@@ -691,6 +739,11 @@ export function createMaterial(
 
   // Explicit source transparency keeps its opacity; the glass preset owns this styling.
   if (glassPreset) maybeApplyGlassFresnel(threeMaterial)
+  // Reuse the daylight renderer's outdoor path. A room is a vertical
+  // prism and can extend through a sloping roof below the ceiling datum.
+  if (exterior) markExteriorMaterial(threeMaterial)
+  if (finishRank && !threeMaterial.transparent && threeMaterial.depthWrite)
+    markSurfaceFinish(threeMaterial, finishRank)
   threeMaterial.userData.__pascalCachedMaterial = true
   materialCache.set(cacheKey, threeMaterial)
   return threeMaterial
@@ -718,15 +771,17 @@ export function resolveMaterialRef(
   ref: string | undefined,
   sceneMaterials: Record<SceneMaterialId, SceneMaterial> | undefined,
   shading: RenderShading = 'rendered',
+  finishRank = 0,
+  exterior = false,
 ): THREE.Material | null {
   const color = parseMaterialColor(ref)
-  if (color) return createMaterial(materialColorPaint(color), shading)
+  if (color) return createMaterial(materialColorPaint(color), shading, finishRank, exterior)
   const parsed = parseMaterialRef(ref)
   if (!parsed) return null
   if (parsed.kind === 'library') return createMaterialFromPresetRef(ref, shading)
   const sceneMaterial = sceneMaterials?.[parsed.id as SceneMaterialId]
   if (!sceneMaterial) return null
-  return createMaterial(sceneMaterial.material, shading)
+  return createMaterial(sceneMaterial.material, shading, finishRank, exterior)
 }
 
 /**
@@ -855,14 +910,16 @@ export function resolveSlotDefaultMaterial(
   slotDefault: string,
   shading: RenderShading = 'rendered',
   roughness = 0.9,
+  sceneMaterials?: Record<SceneMaterialId, SceneMaterial>,
 ): THREE.Material {
   slotDefault = resolveSlotDefaultRef(slotDefault)
   if (slotDefault === SOLAR_PANEL_DEFAULT_REF) {
     return getSolarPanelDefaultMaterial(shading)
   }
-  if (parseMaterialRef(slotDefault)?.kind === 'library') {
+  // Assembly finishes may reference a scene material. Never pass a reference to THREE.Color.
+  if (parseMaterialRef(slotDefault)) {
     return (
-      createMaterialFromPresetRef(slotDefault, shading) ??
+      resolveMaterialRef(slotDefault, sceneMaterials, shading) ??
       cachedDefaultMaterial(`slot-#ffffff-${roughness}`, '#ffffff', roughness, shading)
     )
   }
@@ -936,8 +993,12 @@ export function createSurfaceRoleMaterial(
           side: resolvedSide,
           transparent: true,
         })
-      : new MeshLambertNodeMaterial({
+      : // Standard, not Lambert: the daylight look's sky is an environment, which Lambert ignores,
+        // leaving every side the sun does not reach pure black.
+        new MeshStandardNodeMaterial({
           color: resolveSurfaceColor(role, preset, sceneThemeId),
+          roughness: 0.9,
+          metalness: 0,
           side: resolvedSide,
         })
 

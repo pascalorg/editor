@@ -1,4 +1,5 @@
 import {
+  difference,
   getRenderableSlabPolygon,
   getSlabSlopePlane,
   type PolygonPoint2D,
@@ -8,9 +9,10 @@ import {
   type SlabPolygonContext,
   sampleSlabSlopePlane,
   subtractPolygonsFromPolygon,
+  union,
 } from '@pascal-app/core'
 import * as THREE from 'three'
-import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
+import { isStrictInteriorHole, mergeSurfaceHolePolygons } from '../surface-hole-geometry'
 
 // ============================================================================
 // SLAB GEOMETRY GENERATORS
@@ -27,10 +29,11 @@ export function generateSlabGeometry(
   slabNode: SlabNode,
   context: SlabPolygonContext,
   platformBaseAt?: (x: number, z: number) => number,
+  throughCuts: PolygonPoint2D[][] = [],
 ): THREE.BufferGeometry {
   return slabNode.recessed
     ? generatePoolGeometry(slabNode, context)
-    : generateSolidSlabGeometry(slabNode, context, platformBaseAt)
+    : generateSolidSlabGeometry(slabNode, context, platformBaseAt, throughCuts)
 }
 
 /** Rings below this area (m²) have collapsed: a sliver cap would still grow full-height side walls. */
@@ -62,13 +65,6 @@ function isCollapsedPolygon(polygon: ReadonlyArray<readonly [number, number]>): 
 // the slab reads as see-through from the front. Normalize to CCW first.
 function ensureCounterClockwisePolygon(polygon: Array<[number, number]>): Array<[number, number]> {
   return signedArea2(polygon) < 0 ? [...polygon].reverse() : polygon
-}
-
-function isStrictInteriorHole(contour: PolygonPoint2D[], hole: PolygonPoint2D[]) {
-  return (
-    hole.every((point) => pointInPolygon2D(point, contour, { includeBoundary: false })) &&
-    !polygonsIntersect(contour, hole)
-  )
 }
 
 function affectsContour(contour: PolygonPoint2D[], hole: PolygonPoint2D[]) {
@@ -115,6 +111,7 @@ function generateSolidSlabGeometry(
   slabNode: SlabNode,
   context: SlabPolygonContext,
   platformBaseAt?: (x: number, z: number) => number,
+  throughCuts: PolygonPoint2D[][] = [],
 ): THREE.BufferGeometry {
   const polygon = ensureCounterClockwisePolygon(getRenderableSlabPolygon(slabNode, context))
   const elevation = slabNode.elevation ?? 0.05
@@ -177,7 +174,14 @@ function generateSolidSlabGeometry(
     }
   }
 
-  for (const region of buildSlabRegions(polygon, holePolygons)) {
+  const regions = buildSlabRegions(polygon, holePolygons)
+  const cutRegions = throughCuts.length
+    ? difference(
+        regions.map((region) => ({ outer: region.contour, holes: region.holes })),
+        union(throughCuts),
+      ).map((region) => ({ contour: region.outer, holes: region.holes }))
+    : regions
+  for (const region of cutRegions) {
     if (isCollapsedPolygon(region.contour)) continue
     const contour2d = sampleRing(ensureCounterClockwisePolygon(region.contour)).map(
       ([x, z]) => new THREE.Vector2(x!, z!),

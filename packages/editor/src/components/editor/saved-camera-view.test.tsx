@@ -2,9 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
+  ColumnNode,
   emitter,
   LevelNode,
   SiteNode,
+  sceneRegistry,
   useScene,
   ZoneNode,
 } from '@pascal-app/core'
@@ -14,10 +16,13 @@ import { CameraControlsImpl } from '@react-three/drei'
 import { _roots, act, advance, createRoot, extend, useThree } from '@react-three/fiber'
 import { type ReactNode, useLayoutEffect, useMemo } from 'react'
 import * as THREE from 'three'
+import { usePaintIsolation } from '../../lib/paint-isolation'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import useInteractionScope from '../../store/use-interaction-scope'
 import useSessionGroups from '../../store/use-session-groups'
-import { CustomCameraControls } from './custom-camera-controls'
+import { sceneLayout } from '../../store/view-layout'
+import { compiledNode } from '../../test-utils/compiled-node'
+import { CustomCameraControls, openingBounds } from './custom-camera-controls'
 import {
   applySavedCameraView,
   captureSavedCameraView,
@@ -860,6 +865,120 @@ describe('CustomCameraControls level follow around saved views and poses', () =>
   })
 })
 
+test('a camera sent somewhere while only the plan shows does not hold the plan tools', async () => {
+  await withCameraStage(async ({ render, getControls }) => {
+    const layouts = useEditor.getState().viewLayouts
+    const moveCamera = () =>
+      act(async () => void getControls().setLookAt(14, 7, 18, 2, 1.2, -3, true))
+    const stage = (
+      <>
+        <StageCamera />
+        <CustomCameraControls sceneReady={false} />
+      </>
+    )
+    try {
+      useScene.setState({ nodes: makeProjectNodes(), readOnly: false })
+      useEditor.setState({ viewLayouts: { ...layouts, edit: sceneLayout('2d') } })
+      await render(stage)
+      await moveCamera()
+      expect(useViewer.getState().cameraDragging).toBe(false)
+
+      // On screen it holds them until it rests.
+      await act(async () =>
+        useEditor.setState({ viewLayouts: { ...layouts, edit: sceneLayout('split') } }),
+      )
+      await act(async () => void getControls().setLookAt(30, 9, 4, 0, 0, 0, true))
+      expect(useViewer.getState().cameraDragging).toBe(true)
+      await act(async () =>
+        useEditor.setState({ viewLayouts: { ...layouts, edit: sceneLayout('2d') } }),
+      )
+      expect(useViewer.getState().cameraDragging).toBe(false)
+    } finally {
+      useEditor.setState({ viewLayouts: layouts })
+    }
+  })
+})
+
+test('the camera frames an object the compiler draws, for its preset picture and when it is focused', async () => {
+  await withCameraStage(async ({ render, getControls }) => {
+    const nodes = makeProjectNodes()
+    const level = Object.values(nodes).find((node) => node.type === 'level')!
+    const column = ColumnNode.parse({ parentId: level.id })
+    // 32 unit boxes in a row from the origin: the middle is 15.5 m along x.
+    const drawn = compiledNode(column.id, 'column', level.id)
+    const target = () => getControls().getTarget(new THREE.Vector3(), true).toArray()
+    try {
+      useScene.setState({ nodes: { ...nodes, [column.id]: column }, readOnly: false })
+      await render(
+        <>
+          <StageCamera />
+          <CustomCameraControls sceneReady={false} />
+        </>,
+      )
+      await act(async () =>
+        useEditor.getState().setCaptureMode({ mode: 'preset', isolated: [column.id] }),
+      )
+      expect(target()).toEqual([15.5, 0, 0])
+
+      await act(async () => useEditor.getState().setCaptureMode({ mode: 'idle' }))
+      await act(async () => void getControls().setLookAt(14, 7, 18, 2, 1.2, -3, false))
+      await act(async () => emitter.emit('camera-controls:focus', { nodeId: column.id }))
+      expect(target()).toEqual([15.5, 0, 0])
+      // The viewer frames it the same way.
+      const source = { nodes: useScene.getState().nodes, objectFor: () => drawn.object }
+      let framed: unknown
+      const heard = (event: { bounds?: unknown }) => {
+        framed = event.bounds
+      }
+      emitter.on('camera-controls:frame', heard)
+      frameViewerNode(column.id, source as never)
+      emitter.off('camera-controls:frame', heard)
+      expect(framed).toEqual({ min: [-0.5, -0.5, -0.5], max: [31.5, 0.5, 0.5] })
+      expect(drawn.materializations()).toBe(0)
+    } finally {
+      drawn.dispose()
+    }
+  })
+})
+
+test('a project opens on all it draws, the compiled objects on its levels included', async () => {
+  await withCameraStage(async ({ render, getControls }) => {
+    const nodes = makeProjectNodes()
+    const level = Object.values(nodes).find((node) => node.type === 'level')!
+    const building = Object.values(nodes).find((node) => node.type === 'building')!
+    const row = ColumnNode.parse({ parentId: level.id })
+    // The house is one unit box at the origin; 32 compiled ones stand in a row from it along x.
+    const house = new THREE.Group()
+    house.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)))
+    const storey = new THREE.Group()
+    house.add(storey)
+    const drawn = compiledNode(row.id, 'column', level.id)
+    try {
+      sceneRegistry.nodes.set(building.id, house)
+      sceneRegistry.nodes.set(level.id, storey)
+      useScene.setState({ nodes: { ...nodes, [row.id]: row }, readOnly: false })
+      expect(openingBounds(Object.values(useScene.getState().nodes))).toEqual(
+        new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(31.5, 0.5, 0.5)),
+      )
+      await render(
+        <>
+          <StageCamera />
+          <CustomCameraControls sceneReady />
+        </>,
+      )
+      expect(getControls().getTarget(new THREE.Vector3(), true).x).toBeCloseTo(15.5)
+      // A row on a hidden level does not widen the view.
+      storey.visible = false
+      expect(openingBounds(Object.values(useScene.getState().nodes))?.max.x).toBe(0.5)
+      expect(drawn.materializations()).toBe(0)
+    } finally {
+      drawn.dispose()
+      sceneRegistry.nodes.delete(building.id)
+      sceneRegistry.nodes.delete(level.id)
+    }
+  })
+})
+
 test('the standalone viewer opens on the site view in its saved projection and zoom', async () => {
   await withCameraStage(async ({ render, getCamera, getControls }) => {
     useScene.setState({
@@ -888,5 +1007,64 @@ test('the standalone viewer opens on the site view in its saved projection and z
     expect(target.x).toBeCloseTo(3, 3)
     expect(target.y).toBeCloseTo(1.5, 3)
     expect(target.z).toBeCloseTo(-2, 3)
+  })
+})
+
+describe('CustomCameraControls paint isolation return', () => {
+  test('a projection switch while returning from isolation still lands on the view from before', async () => {
+    await withCameraStage(async ({ render, getCamera, getControls, stepFrames }) => {
+      useScene.setState({ nodes: makeProjectNodes(), readOnly: false })
+      useViewer.setState({ cameraMode: 'perspective' })
+      useEditor.setState({
+        isFirstPersonMode: false,
+        isPreviewMode: false,
+        openingCameraSettled: true,
+      })
+      const isolated = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2))
+      isolated.position.set(30, 1, 30)
+      isolated.updateMatrixWorld(true)
+      sceneRegistry.nodes.set('zone_studio', isolated)
+      const stage = () => (
+        <>
+          <StageCamera />
+          <CustomCameraControls sceneReady />
+        </>
+      )
+      try {
+        await render(stage())
+        getControls().setLookAt(16, 12, 20, 3, 1.5, -2, false)
+        getControls().update(0)
+
+        // Isolate: the camera leaves for the object.
+        await act(async () => {
+          usePaintIsolation.setState({ enabled: true })
+          usePaintIsolation.getState().setTarget('zone_studio' as never)
+        })
+        stepFrames(2)
+        settleControls(getControls())
+        expect(getControls().getTarget(new THREE.Vector3(), false).x).toBeCloseTo(30, 3)
+
+        // Let it go, and switch projection before the return arrives: the new
+        // camera starts at its default pose and must still head back.
+        await act(async () => {
+          usePaintIsolation.getState().setTarget(null)
+        })
+        await act(async () => {
+          useViewer.getState().setCameraMode('orthographic')
+        })
+        await render(stage())
+        stepFrames(2)
+        settleControls(getControls())
+
+        expect((getCamera() as THREE.OrthographicCamera).isOrthographicCamera).toBe(true)
+        const position = getControls().getPosition(new THREE.Vector3(), false)
+        const target = getControls().getTarget(new THREE.Vector3(), false)
+        expectCloseTuple(position.toArray(), [16, 12, 20], 3)
+        expectCloseTuple(target.toArray(), [3, 1.5, -2], 3)
+      } finally {
+        sceneRegistry.nodes.delete('zone_studio')
+        usePaintIsolation.setState({ enabled: false, targetId: null, view: 'front' })
+      }
+    })
   })
 })

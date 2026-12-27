@@ -1,4 +1,5 @@
-import { HedgeNode, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, HedgeNode, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildHedgeFloorplan } from './floorplan'
 import { buildHedgeGeometry } from './geometry'
@@ -10,7 +11,7 @@ import { buildHedgeGeometry } from './geometry'
 export const hedgeRenderDefinition: NodeRenderDefinition<typeof HedgeNode> & { kind: 'hedge' } = {
   kind: 'hedge',
   extensions: { 'pascal:viewer': { family: 'site' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['hedge'],
   schema: HedgeNode,
   frame: storedPlacementFrame,
   category: 'site',
@@ -29,13 +30,15 @@ export const hedgeRenderDefinition: NodeRenderDefinition<typeof HedgeNode> & { k
     return defaults
   },
   capabilities: {
+    ...coreDefinitions['hedge'],
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     revealOnEdit: ['path', 'closed', 'curve', 'height', 'width', 'clip', 'gaps'],
     drawTool: true,
     selectable: { hitVolume: 'mesh' },
     deletable: true,
     // A copy would stand exactly where the hedge does: draw another.
-    duplicable: false,
+
     presettable: false,
     hostable: { parents: ['site'] },
     surfaces: { hosting: false },

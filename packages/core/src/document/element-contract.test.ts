@@ -1,12 +1,18 @@
 import { describe, expect, test } from 'bun:test'
+import { normalizeScene } from '../ingress/normalize-scene'
 import { resolveElementTransform } from '../lib/element-transform'
 import { createSceneApi } from '../registry/scene-api'
 import { cloneNodesInto } from '../registry/subtree'
 import { applyPatchWithDependencies } from '../runtime/apply'
 import { SlabNode, WallNode } from '../schema'
+import { isElementNode } from '../schema/element-classes'
 import { BuildingNode } from '../schema/nodes/building'
-import { ElementNode, ElementTypeNode, PlacementTable } from '../schema/nodes/element'
+import { ColumnConstruction } from '../schema/nodes/column'
+import type { ElementLike } from '../schema/nodes/element'
+import { ClassElementNode, ElementTypeNode, PlacementTable } from '../schema/nodes/element'
 import { LevelNode } from '../schema/nodes/level'
+import { SlabConstruction } from '../schema/nodes/slab'
+import { WindowConstruction } from '../schema/nodes/window'
 import { AnyNode } from '../schema/types'
 import { getLevelElevations } from '../services/storey'
 import { createSceneEnvironment } from '../store/scene-environment'
@@ -56,10 +62,15 @@ function fixture() {
   const row = { placementId: 'row', slotKey: 'i:0', pose, poseDelta: [99, 0, 0, 0, 0, 0] }
   const placements = { generator: { kind: 'explicit' }, rows: [{ ...row, partOverrides }] }
   const contained = { parentId: level.id, containedIn: level.id, rotation: yaw }
-  const hostInput = { id: hostId, bimClass: 'assembly', typeId: type.id, position: [2, 0, 0] }
-  const host = ElementNode.parse({ ...contained, ...hostInput, placements })
-  const childInput = { id: 'element_child', bimClass: 'window', hostedBy, position: [1, 2, 0.5] }
-  const child = ElementNode.parse({ ...contained, ...childInput, parentId: host.id })
+  const hostInput = { id: hostId, type: 'assembly', typeId: type.id, position: [2, 0, 0] }
+  const host = ClassElementNode.parse({ ...contained, ...hostInput, placements })
+  const childInput = { id: 'element_child', type: 'window', hostedBy, position: [1, 2, 0.5] }
+  const child = WindowConstruction.parse({
+    ...contained,
+    ...childInput,
+    type: 'window',
+    parentId: host.id,
+  })
   doc.transact(local, (tx) =>
     tx.createNodes([building, level, partType, type, host, child].map((node) => ({ node }))),
   )
@@ -100,7 +111,7 @@ describe('element schemas', () => {
     expect(AnyNode.parse(host)).toEqual(host)
     const badHosts = [{ parentId: null }, { containedIn: 'element_x' }, { rotation: [0, NaN, 0] }]
     for (const bad of badHosts)
-      expect(ElementNode.safeParse({ ...host, ...bad }).success).toBe(false)
+      expect(ClassElementNode.safeParse({ ...host, ...bad }).success).toBe(false)
     expect(ElementTypeNode.safeParse({ ...type, parentId: 'level_l' }).success).toBe(false)
     const plainGeometry = { geometryHash: 'e', bounds: [0, 0, 0, 0, 0, 0], materialSlots: [] }
     const manifest = { bounds: { min: [0, 0, 0], max: [0, 0, 0] }, triangles: 0 }
@@ -135,9 +146,10 @@ describe('element schemas', () => {
       node.shape = node.shapeSource
       delete node.shapeSource
     }
+    saved.familyVersions = { ...saved.familyVersions, element: 2, 'element-type': 2 }
     const legacyJson = JSON.stringify(saved)
-    const loaded = new SceneDocument(saved)
-    expect(loaded.snapshot()).toEqual(current)
+    const loaded = new SceneDocument(normalizeScene(saved).scene)
+    expect(loaded.snapshot().nodes).toEqual(current.nodes)
     expect(JSON.stringify(saved)).toBe(legacyJson)
     for (const id of [host.id, type.id]) {
       const node = loaded.get(id)!
@@ -173,8 +185,13 @@ describe('transaction boundary', () => {
     rejects(doc, (tx) => tx.reparentNode(child.id, level.id))
     rejects(doc, (tx) => tx.updateNode(host.id, { containedIn: building.id, parentId: level.id }))
     const inside = (id: string) =>
-      ElementNode.parse({ bimClass: 'column', containedIn: id, parentId: id })
-    const root = ElementNode.parse({ bimClass: 'column', containedIn: null })
+      ColumnConstruction.parse({
+        id: `element_${id}`,
+        type: 'column',
+        containedIn: id,
+        parentId: id,
+      })
+    const root = ColumnConstruction.parse({ type: 'column', containedIn: null })
     doc.transact(local, (tx) => tx.createNodes([{ node: root }, { node: inside(building.id) }]))
     expect(doc.byLevel(null).map((n) => n.id)).toContain(root.id)
     expect(validateBuildJson(doc.snapshot()).ok).toBe(true)
@@ -201,7 +218,7 @@ describe('transaction boundary', () => {
     rejects(doc, (tx) => tx.updateNode(host.id, emptyRows))
     const cyclicParts = { parts: [{ ...type.parts![0]!, typeId: type.id }] }
     for (const id of [type.id, partType.id]) rejects(doc, (tx) => tx.updateNode(id, cyclicParts))
-    const sibling = ElementNode.parse({ ...child, id: 'element_sibling' })
+    const sibling = WindowConstruction.parse({ ...child, id: 'element_sibling' })
     doc.transact(local, (tx) => tx.createNode(sibling))
     for (const link of [
       (id: string) => ({ partOf: { assemblyId: id, partId: 'p' } }),
@@ -212,8 +229,8 @@ describe('transaction boundary', () => {
         tx.updateNode(sibling.id, link(child.id))
       })
     // A support/assembly outside the parent chain still guards its delete and re-containment.
-    const support = ElementNode.parse({
-      bimClass: 'slab',
+    const support = SlabConstruction.parse({
+      type: 'slab',
       containedIn: level.id,
       parentId: level.id,
     })
@@ -257,7 +274,11 @@ describe('transaction boundary', () => {
     saved.nodes[child.id] = { ...saved.nodes[child.id]!, ...missingType } as AnyNode
     const legacy = new SceneDocument(saved)
     expect(legacy.get(child.id)).toEqual(saved.nodes[child.id])
-    const unrelated = ElementNode.parse({ bimClass: 'plate', containedIn: null })
+    const unrelated = ClassElementNode.parse({
+      id: 'plate_fixture',
+      type: 'plate',
+      containedIn: null,
+    })
     legacy.transact(local, (tx) => tx.createNode(unrelated))
     rejects(legacy, (tx) => tx.updateNode(child.id, { name: 'Touched' }))
   })
@@ -331,7 +352,7 @@ describe('effective rigid transforms', () => {
     const slab = SlabNode.parse({ parentId: level.id, polygon: square, plateRole: 'base' })
     slab.foundation = foundation as typeof slab.foundation
     const inUpper = { parentId: upper.id, containedIn: upper.id }
-    const element = ElementNode.parse({ ...inUpper, bimClass: 'slab' })
+    const element = SlabConstruction.parse({ ...inUpper, type: 'slab' })
     doc.transact(local, (tx) => tx.createNodes([upper, slab, element].map((node) => ({ node }))))
     const y = () => resolveElementTransform(doc, { nodeId: element.id })[13]!
     const expected = getLevelElevations(doc.snapshot().nodes).get(upper.id)!.baseY
@@ -351,7 +372,7 @@ describe('clone and paste', () => {
     doc.transact(local, (tx) => tx.updateNode(host.id, { params: { mark: type.id } }))
     const snapshot = doc.snapshot()
     const clone = cloneSceneGraph(snapshot)
-    const elements = Object.values(clone.nodes).filter((n) => n.type === 'element') as ElementNode[]
+    const elements = Object.values(clone.nodes).filter((n) => isElementNode(n)) as ElementLike[]
     const newHost = elements.find((n) => !n.hostedBy)!
     const newChild = elements.find((n) => n.hostedBy)!
     expect(newHost.id).not.toBe(host.id)
@@ -367,9 +388,9 @@ describe('clone and paste', () => {
   test('level and clipboard clones share external types, remap internal links, drop external ones', () => {
     const { doc, host, child, level, type } = fixture()
     const levelClone = cloneLevelSubtree(doc.snapshot().nodes, level.id)
-    const clonedHost = levelClone.clonedNodes.find((n) => n.type === 'element' && !n.hostedBy)
+    const clonedHost = levelClone.clonedNodes.find((n) => isElementNode(n) && !n.hostedBy)
     expect(clonedHost).toMatchObject({ typeId: type.id, containedIn: levelClone.newLevelId })
-    const external = ElementNode.parse({ ...host, id: 'element_external' })
+    const external = ClassElementNode.parse({ ...host, id: 'element_external' })
     const other = LevelNode.parse({ ...level, id: 'level_other' })
     doc.transact(local, (tx) => {
       tx.createNodes([{ node: external }, { node: other }])
@@ -377,7 +398,7 @@ describe('clone and paste', () => {
     })
     const roots = [doc.get(host.id)!, doc.get(child.id)!]
     const paste = cloneNodesInto(roots, { rootId: host.id, parentId: other.id })
-    const [pasted, pastedChild] = paste.nodes as ElementNode[]
+    const [pasted, pastedChild] = paste.nodes as ElementLike[]
     expect(pasted).toMatchObject({ typeId: type.id, containedIn: other.id })
     expect(pastedChild).toMatchObject({ containedIn: other.id, hostedBy: { hostId: pasted!.id } })
     expect(pastedChild!.partOf).toBeUndefined()
@@ -404,12 +425,12 @@ describe('clone and paste', () => {
         suppressed: rows === 'suppressed',
       }
       const placements = rows === 'absent' ? undefined : { ...host.placements!, rows: [row] }
-      const destination = ElementNode.parse({ ...host, id: 'element_destination', placements })
+      const destination = ClassElementNode.parse({ ...host, id: 'element_destination', placements })
       doc.transact(local, (tx) => tx.createNode(destination))
       withStore(doc, (store) => {
         const api = createSceneApi(store)
         const id = api.cloneNodesInto!([child], { rootId: child.id, parentId: destination.id })!
-        const copied = store.getState().nodes[id] as ElementNode
+        const copied = store.getState().nodes[id] as ElementLike
         expect(copied).toMatchObject({ parentId: destination.id, containedIn: host.containedIn })
         expect(copied.hostedBy?.hostId).toBe(destination.id)
         expect(copied.hostedBy?.hostPlacementId).toBe(rows === 'matching' ? 'row' : undefined)
@@ -421,7 +442,7 @@ describe('clone and paste', () => {
 test('invalid row patches are refused atomically and row conflicts read nested fields', () => {
   const { doc, host } = fixture()
   const before = doc.snapshot()
-  const row = (before.nodes[host.id] as ElementNode).placements!.rows[0]!
+  const row = (before.nodes[host.id] as ElementLike).placements!.rows[0]!
   const saved = useScene.document.snapshot()
   const change = (data: Record<string, unknown>) =>
     patch({ nodeUpdates: [{ id: host.id, data, removeFields: [] }] })
@@ -458,15 +479,15 @@ test('invalid row patches are refused atomically and row conflicts read nested f
         undoable: true,
       }),
     ).toBe(true)
-    expect((useScene.document.get(host.id) as ElementNode).placements!.rows).toHaveLength(12)
+    expect((useScene.document.get(host.id) as ElementLike).placements!.rows).toHaveLength(12)
     useScene.document.history.undo()
     expect(useScene.document.snapshot()).toEqual(before)
     const without = structuredClone(before)
-    delete (without.nodes[host.id] as ElementNode).placements
+    delete (without.nodes[host.id] as ElementLike).placements
     useScene.document.load(without)
     expect(applySceneOperationPatch(change({ 'placements.rows.0': row }))).toBe(false)
     const current = structuredClone(before)
-    ;(current.nodes[host.id] as ElementNode).placements!.rows[0]!.name = 'Concurrent'
+    ;(current.nodes[host.id] as ElementLike).placements!.rows[0]!.name = 'Concurrent'
     const result = applyPatchWithDependencies(
       current,
       change({ 'placements.rows.0': { ...row, name: 'Ours' } }),

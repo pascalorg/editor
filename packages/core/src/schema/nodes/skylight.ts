@@ -1,6 +1,12 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const SkylightMaterialRole = z.enum(['frame', 'glass'])
@@ -149,7 +155,7 @@ export const SKYLIGHT_TYPE_PRESETS = {
 
 const DEFAULT = SKYLIGHT_TYPE_PRESETS.flat
 
-export const SkylightNode = BaseNode.extend({
+export const LegacySkylightNode = BaseNode.extend({
   id: objectId('skylight'),
   type: nodeType('skylight'),
 
@@ -159,6 +165,8 @@ export const SkylightNode = BaseNode.extend({
   glassMaterialPreset: z.string().optional(),
 
   roofSegmentId: z.string().optional(),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
 
@@ -197,4 +205,11 @@ export const SkylightNode = BaseNode.extend({
   `,
 )
 
+export const SkylightNode = BaseNode.extend({
+  ...structuralFields('skylight'),
+  ...LegacySkylightNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacySkylightNode.description!)
+export const SkylightConstruction = structuralConstruction('skylight', SkylightNode).branches.native
 export type SkylightNode = z.infer<typeof SkylightNode>

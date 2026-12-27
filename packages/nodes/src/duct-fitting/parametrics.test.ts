@@ -1,13 +1,19 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, DuctFittingNode, DuctSegmentNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  DuctFittingNode,
+  DuctSegmentNode,
+  derivePortLinks,
+} from '@pascal-app/core'
 import { readAutoOffsetTag, withAutoOffsetTag } from '../shared/auto-offset-tag'
 import { ductFittingParametrics } from './parametrics'
 import { getDuctFittingPorts } from './ports'
 
 type Point = [number, number, number]
 
-function equivalentDiameterIn(widthIn: number, heightIn: number): number {
-  return 2 * Math.sqrt((widthIn * heightIn) / Math.PI)
+function equivalentDiameterM(widthIn: number, heightIn: number): number {
+  return 0.0254 * 2 * Math.sqrt((widthIn * heightIn) / Math.PI)
 }
 
 function rectElbow() {
@@ -20,10 +26,10 @@ function rectElbow() {
     name: 'Resize elbow',
     fittingType: 'elbow',
     shape: 'rect',
-    width: 14,
-    height: 8,
-    diameter: equivalentDiameterIn(14, 8),
-    diameter2: equivalentDiameterIn(14, 8),
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
+    diameter: equivalentDiameterM(14, 8),
+    diameter2: equivalentDiameterM(14, 8),
     ductMaterial: 'sheet-metal',
     system: 'supply',
     position: [0, 0, 0],
@@ -42,9 +48,9 @@ function verticalRectRunFrom(point: Point, roll: number) {
     name: 'Drawn vertical run',
     path: [point, [point[0], point[1] + 3, point[2]]],
     shape: 'rect',
-    width: 14,
-    height: 8,
-    diameter: equivalentDiameterIn(14, 8),
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
+    diameter: equivalentDiameterM(14, 8),
     roll,
     ductMaterial: 'sheet-metal',
     insulationR: 0,
@@ -63,8 +69,10 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [duct.id]: duct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
-    const patch = { width: 20 }
+    const patch = { width: 20 * 0.0254 }
     const derived =
       ductFittingParametrics.derive?.({ ...fitting, ...patch }, patch, fitting, nodes) ?? {}
     const next = DuctFittingNode.parse({ ...fitting, ...patch, ...derived })
@@ -94,8 +102,10 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [taggedDuct.id]: taggedDuct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
-    const patch = { width: 20 }
+    const patch = { width: 20 * 0.0254 }
     const derived =
       ductFittingParametrics.derive?.({ ...fitting, ...patch }, patch, fitting, nodes) ?? {}
     const next = DuctFittingNode.parse({ ...fitting, ...patch, ...derived })
@@ -131,6 +141,8 @@ describe('ductFittingParametrics', () => {
       [outletRun.id]: outletRun as AnyNode,
       [inletRun.id]: inletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = ductFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const outletUpdate = updates.find((u) => u.id === outletRun.id)
@@ -155,6 +167,8 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [outletRun.id]: outletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = ductFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const outletUpdate = updates.find((u) => u.id === outletRun.id)
@@ -181,6 +195,8 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [taggedDuct.id]: taggedDuct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = ductFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const finalDuctUpdate = updates.filter((u) => u.id === taggedDuct.id).at(-1)
@@ -196,6 +212,8 @@ describe('ductFittingParametrics', () => {
       [tee.id]: tee as AnyNode,
       [duct.id]: duct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     expect(ductFittingParametrics.onDelete?.(tee, nodes) ?? []).toEqual([])
   })
@@ -204,17 +222,17 @@ describe('ductFittingParametrics', () => {
     const fitting = DuctFittingNode.parse({
       ...rectElbow(),
       shape: 'round',
-      diameter: 10,
-      width: 10,
-      height: 6,
+      diameter: 10 * 0.0254,
+      width: 10 * 0.0254,
+      height: 6 * 0.0254,
     })
     const patch = { shape: 'rect' as const }
     const next = { ...fitting, ...patch }
     const inlet = getDuctFittingPorts(next).find((p) => p.id === 'inlet')!
     const duct = DuctSegmentNode.parse({
       ...verticalRectRunFrom([...inlet.position] as Point, 0),
-      width: 18,
-      height: 10,
+      width: 18 * 0.0254,
+      height: 10 * 0.0254,
       path: [
         [...inlet.position] as Point,
         [inlet.position[0] - 3, inlet.position[1], inlet.position[2]],
@@ -224,16 +242,20 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [duct.id]: duct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
-    expect(ductFittingParametrics.derive?.(next, patch, fitting, nodes)).toMatchObject({
-      width: 18,
-      height: 10,
+    expect(
+      ductFittingParametrics.derive?.({ ...next, links: fitting.links }, patch, fitting, nodes),
+    ).toMatchObject({
+      width: 18 * 0.0254,
+      height: 10 * 0.0254,
     })
   })
 
   test('reconciling against a pending edit with an absent node does not throw', () => {
     const fitting = rectElbow()
-    const next = DuctFittingNode.parse({ ...fitting, width: 20 })
+    const next = DuctFittingNode.parse({ ...fitting, width: 20 * 0.0254 })
     const nodes = { [fitting.id]: next, 'duct-segment_gone': undefined }
 
     expect(ductFittingParametrics.reconcile?.(fitting, next, nodes)).toEqual([])
@@ -257,8 +279,10 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [taggedDuct.id]: taggedDuct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
-    const patch = { width: 20 }
+    const patch = { width: 20 * 0.0254 }
     const derived =
       ductFittingParametrics.derive?.({ ...fitting, ...patch }, patch, fitting, nodes) ?? {}
     const next = DuctFittingNode.parse({ ...fitting, ...patch, ...derived })

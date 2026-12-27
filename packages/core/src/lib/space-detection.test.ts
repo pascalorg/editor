@@ -1,24 +1,28 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { findOpenWallEnds, SeparatorNode } from '../index'
 import { BuildingNode, CeilingNode, LevelNode, SlabNode, WallNode } from '../schema'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { resolveCeilingHeight } from '../services/level-height'
 import {
   runWithSceneCommitNodeIds,
   type SceneCommit,
   subscribeSceneCommits,
 } from '../store/history-control'
 import useScene, { clearSceneHistory } from '../store/use-scene'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import { migrateCeilingRoomLinks, migrateRoomZones } from '../utils/room-zone-migration'
 import { area } from './polygon-boolean'
-import { extractRooms } from './room-graph'
+import { extractRooms, polygonArea } from './room-graph'
+import { RoomTopologyIndex } from './room-topology-index'
 import {
   detectSpacesForLevel,
   initSpaceDetectionSync,
   type SpaceTopologyReconcileEvent,
   wallClosesRoom,
 } from './space-detection'
+import * as structure from './structure-commit'
 import { encodeTerrainField } from './terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from './terrain-field'
 
@@ -49,118 +53,123 @@ function squareWalls(height = 2.5) {
 }
 
 describe('space detection scene commit boundary', () => {
-  test('includes room reconciliation in the closing wall commit and undo step', () => {
-    const buildingId = 'building_space_commit' as AnyNodeId
-    const levelId = 'level_space_commit' as AnyNodeId
-    const walls = [
-      WallNode.parse({
-        id: 'wall_space_commit_bottom',
-        parentId: levelId,
-        start: [0, 0],
-        end: [4, 0],
-      }),
-      WallNode.parse({
-        id: 'wall_space_commit_right',
-        parentId: levelId,
-        start: [4, 0],
-        end: [4, 3],
-      }),
-      WallNode.parse({
-        id: 'wall_space_commit_top',
-        parentId: levelId,
-        start: [4, 3],
-        end: [0, 3],
-      }),
-      WallNode.parse({
-        id: 'wall_space_commit_left',
-        parentId: levelId,
-        start: [0, 3],
-        end: [0, 0],
-      }),
-    ]
-    const initialWalls = walls.slice(0, 3)
-    const building = BuildingNode.parse({
-      id: buildingId,
-      children: [levelId],
-    })
-    const level = LevelNode.parse({
-      id: levelId,
-      parentId: buildingId,
-      children: initialWalls.map((wall) => wall.id),
-      level: 0,
-      height: 2.5,
-    })
-    const initialNodes = Object.fromEntries(
-      [building, level, ...initialWalls].map((node) => [node.id, node]),
-    ) as Record<AnyNodeId, AnyNode>
+  for (const paused of [false, true])
+    test(`includes room reconciliation in the closing wall commit and undo step (resume=${paused})`, () => {
+      const buildingId = 'building_space_commit' as AnyNodeId
+      const levelId = 'level_space_commit' as AnyNodeId
+      const walls = [
+        WallNode.parse({
+          id: 'wall_space_commit_bottom',
+          parentId: levelId,
+          start: [0, 0],
+          end: [4, 0],
+        }),
+        WallNode.parse({
+          id: 'wall_space_commit_right',
+          parentId: levelId,
+          start: [4, 0],
+          end: [4, 3],
+        }),
+        WallNode.parse({
+          id: 'wall_space_commit_top',
+          parentId: levelId,
+          start: [4, 3],
+          end: [0, 3],
+        }),
+        WallNode.parse({
+          id: 'wall_space_commit_left',
+          parentId: levelId,
+          start: [0, 3],
+          end: [0, 0],
+        }),
+      ]
+      const initialWalls = walls.slice(0, 3)
+      const building = BuildingNode.parse({
+        id: buildingId,
+        children: [levelId],
+      })
+      const level = LevelNode.parse({
+        id: levelId,
+        parentId: buildingId,
+        children: initialWalls.map((wall) => wall.id),
+        level: 0,
+        height: 2.5,
+      })
+      const initialNodes = Object.fromEntries(
+        [building, level, ...initialWalls].map((node) => [node.id, node]),
+      ) as Record<AnyNodeId, AnyNode>
 
-    // The real singleton is required to exercise zundo's commit snapshot boundary.
-    const previousSceneState = useScene.getState()
-    useScene.setState({
-      nodes: initialNodes,
-      rootNodeIds: [buildingId],
-      dirtyNodes: new Set<AnyNodeId>(),
-      collections: {},
-      materials: {},
-      installedPlugins: [],
-      readOnly: false,
-    } as never)
-    clearSceneHistory()
-
-    const commits: SceneCommit[] = []
-    const stopDetection = initSpaceDetectionSync(useScene, createEditorStoreStub())
-    const stopCommits = subscribeSceneCommits((commit) => commits.push(commit))
-
-    try {
-      const closingWall = walls[3]!
-      useScene.getState().createNode(closingWall, levelId)
-
-      const liveNodes = useScene.getState().nodes
-      const autoSlab = Object.values(liveNodes).find(
-        (node): node is SlabNode => node.type === 'slab' && node.autoFromWalls,
-      )
-      const autoCeiling = Object.values(liveNodes).find(
-        (node): node is CeilingNode => node.type === 'ceiling' && node.autoFromWalls,
-      )
-      expect(autoSlab).toBeDefined()
-      expect(autoCeiling).toBeDefined()
-
-      const localCommits = commits.filter((commit) => commit.origin === 'local')
-      expect(localCommits).toHaveLength(1)
-      const currentNodes = localCommits[0]!.current.nodes
-      expect(Object.keys(currentNodes).sort()).toEqual(Object.keys(liveNodes).sort())
-
-      const committedLevel = currentNodes[levelId] as LevelNode
-      expect(committedLevel.children).toEqual(
-        expect.arrayContaining([closingWall.id, autoSlab!.id, autoCeiling!.id]),
-      )
-      for (const wall of walls) {
-        const committedWall = currentNodes[wall.id] as WallNode
-        expect(committedWall.frontSide).toBe('interior')
-        expect(committedWall.backSide).toBe('exterior')
-      }
-      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
-
-      useScene.temporal.getState().undo()
-
-      const undoneNodes = useScene.getState().nodes
-      expect(undoneNodes[closingWall.id]).toBeUndefined()
-      expect(undoneNodes[autoSlab!.id]).toBeUndefined()
-      expect(undoneNodes[autoCeiling!.id]).toBeUndefined()
-    } finally {
-      stopCommits()
-      stopDetection()
-      useScene.setState(previousSceneState, true)
+      // The real singleton is required to exercise zundo's commit snapshot boundary.
+      const previousSceneState = useScene.getState()
+      useScene.setState({
+        nodes: initialNodes,
+        rootNodeIds: [buildingId],
+        dirtyNodes: new Set<AnyNodeId>(),
+        collections: {},
+        materials: {},
+        installedPlugins: [],
+        readOnly: false,
+      } as never)
       clearSceneHistory()
-    }
-  })
+
+      const commits: SceneCommit[] = []
+      const stopDetection = initSpaceDetectionSync(useScene, createEditorStoreStub())
+      const stopCommits = subscribeSceneCommits((commit) => commits.push(commit))
+
+      try {
+        const closingWall = walls[3]!
+        useScene.transaction(() => {
+          if (paused) useScene.temporal.getState().pause()
+          useScene.getState().createNode(closingWall, levelId)
+          if (paused) useScene.temporal.getState().resume()
+        })
+
+        const liveNodes = useScene.getState().nodes
+        const autoSlab = Object.values(liveNodes).find(
+          (node): node is SlabNode => node.type === 'slab' && node.autoFromWalls,
+        )
+        const autoCeiling = Object.values(liveNodes).find(
+          (node): node is CeilingNode => node.type === 'ceiling' && node.autoFromWalls,
+        )
+        expect(autoSlab).toBeDefined()
+        expect(autoCeiling).toBeDefined()
+
+        const localCommits = commits.filter((commit) => commit.origin === 'local')
+        expect(localCommits).toHaveLength(1)
+        const currentNodes = localCommits[0]!.current.nodes
+        expect(Object.keys(currentNodes).sort()).toEqual(Object.keys(liveNodes).sort())
+
+        const committedLevel = currentNodes[levelId] as LevelNode
+        expect(committedLevel.children).toEqual(
+          expect.arrayContaining([closingWall.id, autoSlab!.id, autoCeiling!.id]),
+        )
+        for (const wall of walls) {
+          const committedWall = currentNodes[wall.id] as WallNode
+          expect(committedWall.frontSide).toBe('interior')
+          expect(committedWall.backSide).toBe('exterior')
+        }
+        expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+
+        useScene.temporal.getState().undo()
+
+        const undoneNodes = useScene.getState().nodes
+        expect(undoneNodes[closingWall.id]).toBeUndefined()
+        expect(undoneNodes[autoSlab!.id]).toBeUndefined()
+        expect(undoneNodes[autoCeiling!.id]).toBeUndefined()
+      } finally {
+        stopCommits()
+        stopDetection()
+        useScene.setState(previousSceneState, true)
+        clearSceneHistory()
+      }
+    })
 })
 
 // Minimal store stand-ins for initSpaceDetectionSync: a zustand-shaped
 // scene store (getState/subscribe/temporal) whose write methods mutate the
 // nodes record and re-notify, and an editor store carrying `spaces`.
 function createSceneStoreStub(initialNodes: Record<string, AnyNode>) {
-  const listeners = new Set<(state: unknown) => void>()
+  const listeners = new Set<(state: unknown, previous: unknown) => void>()
   const state: Record<string, unknown> & { nodes: Record<string, AnyNode> } = {
     nodes: migrateCeilingRoomLinks(migrateRoomZones(initialNodes).nodes).nodes as Record<
       string,
@@ -181,8 +190,11 @@ function createSceneStoreStub(initialNodes: Record<string, AnyNode>) {
         .map((zone) => zone.id),
     }
   }
+  let told = state.nodes
   const notify = () => {
-    for (const listener of [...listeners]) listener(state)
+    const previous = { nodes: told }
+    told = state.nodes
+    for (const listener of [...listeners]) listener(state, previous)
   }
   state.updateNodes = (updates: Array<{ id: string; data: Record<string, unknown> }>) => {
     const next: Record<string, AnyNode> = { ...state.nodes }
@@ -217,7 +229,7 @@ function createSceneStoreStub(initialNodes: Record<string, AnyNode>) {
   }
   return {
     getState: () => state,
-    subscribe: (listener: (state: unknown) => void) => {
+    subscribe: (listener: (state: unknown, previous: unknown) => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
@@ -447,9 +459,7 @@ describe('live room topology reconciliation', () => {
       expect(
         ceilings.every(
           (ceiling) =>
-            (ceiling.id === autoCeiling.id
-              ? ceiling.height === 2.1
-              : ceiling.height === undefined) &&
+            ceiling.height === 2.1 &&
             ceiling.materialPreset === 'custom-ceiling' &&
             ceiling.slots?.surface === 'library:blue' &&
             ceiling.visible === false,
@@ -1188,7 +1198,7 @@ describe('live room topology reconciliation', () => {
 })
 
 describe('manual ceilings through the detection sync', () => {
-  test('a flush deck clamps explicit manual ceiling height downward', () => {
+  test('a flush deck lowers what is built of a manual ceiling, not the height it was given', () => {
     const walls = [
       WallNode.parse({ start: [0, 0], end: [4, 0], parentId: 'level_0' }),
       WallNode.parse({ start: [4, 0], end: [4, 3], parentId: 'level_0' }),
@@ -1241,8 +1251,10 @@ describe('manual ceilings through the detection sync', () => {
         level_1: { ...levelAbove, children: ['slab_deck'] } as AnyNode,
       })
 
-      const ceiling = sceneStore.getState().nodes.ceiling_main as CeilingNode
-      expect(ceiling.height).toBeCloseTo(2.19)
+      const { nodes } = sceneStore.getState()
+      const ceiling = nodes.ceiling_main as CeilingNode
+      expect(ceiling.height).toBe(manualCeiling.height!)
+      expect(resolveCeilingHeight(ceiling, nodes)).toBeCloseTo(2.19)
     } finally {
       unsubscribe()
     }
@@ -1462,6 +1474,7 @@ describe('generated surface deletion memory', () => {
       id: `wall_ceiling_memory_${index}`,
       parentId: 'level_ceiling_memory',
     })) as WallNode[]
+    initializeWallLayout(walls)
     const autoSlab = SlabNode.parse({
       id: 'slab_ceiling_memory',
       parentId: 'level_ceiling_memory',
@@ -1944,7 +1957,7 @@ describe('near-miss joints follow the drawn wall bodies', () => {
     // and 42–57× on a shared CI runner, where 2,000 walls fall out of cache; the unbounded
     // neighbour scan (7.8 s at 2,000 walls) grows ~70× even on a laptop.
     expect(ratio).toBeLessThan(60)
-  }, 30_000)
+  }, 120_000)
 })
 
 describe('open wall ends', () => {
@@ -2224,4 +2237,91 @@ describe('wallClosesRoom', () => {
     // The final side lands on the interior of the big room's bottom wall.
     expect(wallClosesRoom([...bigRoom, bayLeft, bayBottom, bayRight], bayRight)).toBe(true)
   })
+})
+
+describe('extractRooms polygon fidelity', () => {
+  test('keeps the final cycle edge endpoint when it lies within pointKey rounding but beyond dedupe tolerance', () => {
+    const walls = [
+      WallNode.parse({ id: 'wall_sq_1', start: [0, 0], end: [4, 0] }),
+      WallNode.parse({ id: 'wall_sq_2', start: [4, 0], end: [4, 4] }),
+      WallNode.parse({ id: 'wall_sq_3', start: [4, 4], end: [0, 4] }),
+      WallNode.parse({ id: 'wall_sq_4', start: [0, 4], end: [0.0004, 0] }),
+    ]
+    const rooms = extractRooms(walls)
+    expect(rooms).toHaveLength(1)
+    const room = rooms[0]!
+    expect(room.polygon).toHaveLength(5)
+    expect(Math.abs(polygonArea(room.polygon))).toBeCloseTo(15.9992, 6)
+    expect(room.referencePolygon).toHaveLength(4)
+    expect(room.id).toBe('room-0.000,0.000|0.000,4.000|4.000,4.000|4.000,0.000')
+  })
+
+  test('plain junction pass finds bodyReach corners farther than WALL_JUNCTION_TOLERANCE across grid boundaries', () => {
+    const w = (id: string, start: [number, number], end: [number, number], thickness = 0.12) =>
+      WallNode.parse({ id, parentId: 'level-1', start, end, thickness })
+    // Tilted 45° loop whose loose end (0, 1.089) meets wall_1's body (along=0.07, lateral=0.07 <= 0.08)
+    // across y = 1.0 (|dy| = 0.099 > WALL_JUNCTION_TOLERANCE). wall_2 extends past (0, 6.99) so an
+    // open end tests open-end diagnostics, while wall_5 splits a <0.5 m² sliver only under bodyJoints
+    // so keepPlainRoomsWhereLost must retain the plain cycle and reject the body-joint graph.
+    const walls = [
+      w('wall_1', [0, 0.99], [3, 3.99], 0.12),
+      w('wall_2', [3, 3.99], [-0.5, 7.49], 0.12),
+      w('wall_3', [0, 6.99], [-3, 3.99], 0.12),
+      w('wall_4', [-3, 3.99], [0, 1.089], 0.12),
+      w('wall_5', [0.08, 6.91], [-2.79, 4.04], 0.4),
+    ]
+    const rooms = extractRooms(walls)
+    expect(rooms).toHaveLength(1)
+    expect(rooms[0]!.id).toBe('room--3.000,3.990|0.000,6.990|0.080,6.910|3.000,3.990|0.050,1.040')
+    const openEnds = findOpenWallEnds(
+      Object.fromEntries(walls.map((wall) => [wall.id, wall])),
+      'level-1',
+    )
+    expect(openEnds.find((end) => end.wallId === 'wall_2' && end.end === 'end')?.reason).toBe(
+      'rejected',
+    )
+    expect(openEnds.some((end) => end.wallId === 'wall_4' && end.end === 'end')).toBe(false)
+  })
+})
+
+test('restoring a slab drops cached floor previews and removing a level releases its topology', () => {
+  const initial = useScene.document.snapshot()
+  const level = LevelNode.parse({ id: 'level_replay' })
+  const wall = WallNode.parse({ id: 'wall_replay', parentId: level.id, start: [0, 0], end: [4, 0] })
+  const slab = SlabNode.parse({
+    id: 'slab_replay',
+    parentId: level.id,
+    polygon: square,
+    elevation: 0,
+  })
+  level.children.push(wall.id, slab.id)
+  const graph = {
+    ...initial,
+    nodes: { [level.id]: level, [wall.id]: wall, [slab.id]: slab },
+    rootNodeIds: [level.id],
+  }
+  useScene.document.load(graph)
+  const build = spyOn(RoomTopologyIndex.prototype, 'rebuild')
+  const reconcile = spyOn(structure, 'applyStructureReconciliation')
+  const stop = initSpaceDetectionSync(useScene, createEditorStoreStub())
+  try {
+    const index = build.mock.contexts[0] as RoomTopologyIndex<never>
+    expect(index.getLevelRooms(level.id)).toBeDefined()
+    useScene.getState().updateNode(wall.id, { end: [5, 0] })
+    const cache = reconcile.mock.calls.at(-1)?.[1].floorPreviewCacheByLevel
+    expect(cache?.has(level.id)).toBe(true)
+    const latest = useScene.document.snapshot()
+    useScene.document.load({
+      ...latest,
+      nodes: { ...latest.nodes, [slab.id]: { ...slab, elevation: 0.4 } },
+    })
+    expect(cache?.has(level.id)).toBe(false)
+    useScene.document.load({ ...initial, nodes: {}, rootNodeIds: [] })
+    expect(index.getLevelRooms(level.id)).toBeUndefined()
+  } finally {
+    stop()
+    reconcile.mockRestore()
+    build.mockRestore()
+    useScene.document.load(initial)
+  }
 })

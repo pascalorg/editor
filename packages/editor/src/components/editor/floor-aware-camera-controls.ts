@@ -12,6 +12,7 @@ const virtualPosition = new Vector3()
 const groundedPosition = new Vector3()
 const drawnTarget = new Vector3()
 const shiftDelta = new Vector3()
+const viewDirection = new Vector3()
 // Below this height over the level's floor limit the surface under the camera
 // is looked up; higher up it cannot matter.
 const SURFACE_BAND = 3
@@ -143,6 +144,32 @@ export class FloorAwareCameraControls extends CameraControlsImpl {
     } finally {
       this.relativeMove = false
     }
+  }
+
+  /**
+   * Travels toward the target (away, when negative). Past the closest orbit the
+   * target is carried along, as the wheel does.
+   */
+  advance(distance: number) {
+    const closer = Math.max(this._sphericalEnd.radius - distance, 0)
+    const carried = Math.max(distance - this._sphericalEnd.radius + this.minDistance, 0)
+    void this.dollyTo(closer, false)
+    if (carried === 0) return
+    viewDirection.setFromSpherical(this._sphericalEnd).negate().normalize()
+    this.relativeMove = true
+    try {
+      void super.moveTo(
+        this._targetEnd.x + viewDirection.x * carried,
+        this._targetEnd.y + viewDirection.y * carried,
+        this._targetEnd.z + viewDirection.z * carried,
+      )
+    } finally {
+      this.relativeMove = false
+    }
+  }
+
+  zoomBy(factor: number) {
+    void this.zoomTo(this._zoomEnd * factor, false)
   }
 
   override elevate(height: number, enableTransition = false) {

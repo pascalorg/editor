@@ -1,7 +1,7 @@
 import {
   type AnyNode,
   calculateLevelLayerMiters,
-  calculateLevelMiters,
+  calculateWallMiters,
   type FloorplanGeometry,
   type FloorplanPoint,
   type FloorplanWallDimensionFaces,
@@ -13,24 +13,21 @@ import {
   getWallEffectiveHeightForNodes,
   getWallFaceOffsets,
   getWallLayerPolylines,
-  getWallLocalFaceZ,
   getWallMidpointHandlePoint,
   getWallPlanFootprint,
   getWallThickness,
   isCurvedWall,
+  isNativeWall,
   isRailingWall,
   readFloorplanContext,
-  WALL_PULL_AFFORDANCE,
-  WALL_PULL_GRIP_TITLE,
   WALL_PUSH_AFFORDANCE,
   type WallLayerMiterData,
   type WallLayerPolyline,
   type WallMiterData,
   type WallNode,
-  type WallPullGripPayload,
   type WallPushArrowPayload,
+  wallBelowPlanCut,
   wallLayerBoundaryOffsets,
-  wallPullSeed,
 } from '@pascal-app/core'
 import { constructionDimensionStandard } from '../shared/construction-dimension-standards'
 import {
@@ -42,7 +39,6 @@ import {
   type WallConstructionDimensionPlan,
 } from './construction-dimensions'
 import { buildCurtainWallFloorplan } from './curtain-wall-floorplan'
-import { hasWallCurveBlockingChildren } from './curve-eligibility'
 import { buildRailingWallFloorplan } from './railing-wall-floorplan'
 
 // Same constants the legacy `getFloorplanWall` uses (editor/lib/floorplan/walls.ts).
@@ -243,14 +239,22 @@ function buildWallAssemblyLayers(
 export function computeWallFloorplanLevelData({
   siblings,
   nodes,
+  levelId,
 }: {
+  levelId?: string
   siblings: ReadonlyArray<WallNode>
   nodes: Record<string, AnyNode>
 }): WallFloorplanLevelData {
-  const walls = siblings.map(exaggerateWallThickness)
-  const documentWalls = [...siblings]
-  const miters = calculateLevelMiters(walls)
-  const documentMiters = calculateLevelMiters(documentWalls)
+  const level = levelId && nodes[levelId]
+  const order = new Map(
+    level && 'children' in level ? level.children?.map((id, i) => [id as string, i]) : [],
+  )
+  const documentWalls = siblings
+    .filter(isNativeWall)
+    .sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
+  const walls = documentWalls.map(exaggerateWallThickness)
+  const miters = calculateWallMiters(walls)
+  const documentMiters = calculateWallMiters(documentWalls)
   let constructionDimensions: WallConstructionDimensionPlan | undefined
   return {
     miters,
@@ -262,6 +266,7 @@ export function computeWallFloorplanLevelData({
         siblings,
         nodes,
         constructionDimensionStandard(FINISHED_FACE_DIMENSIONS),
+        levelId,
       )
       return constructionDimensions
     },
@@ -277,8 +282,7 @@ export function computeWallFloorplanLevelData({
  *   3. A transparent hit-line on the centerline so the user can grab the
  *      wall body easily.
  *   4. Two endpoint handles (start + end) when selected — the registry
- *      layer hosts the 5-circle stack + hover transitions + 2D drag — and,
- *      just past each, a "pull to continue" grip that draws the next wall.
+ *      layer hosts the 5-circle stack + hover transitions + 2D drag .
  *   5. Exterior facade strings plus interior wall spans and hosted-opening widths.
  *
  * `ctx.levelData` provides the shared level miter graph when the floor-plan
@@ -301,13 +305,13 @@ export function buildWallFloorplan(node: WallNode, ctx: GeometryContext): Floorp
   const getPurposeWalls = () => {
     purposeWalls ??= [
       self,
-      ...ctx.siblings.filter((s): s is AnyNode & WallNode => s.type === 'wall').map(wallForPurpose),
+      ...ctx.siblings.filter((s): s is AnyNode & WallNode => isNativeWall(s)).map(wallForPurpose),
     ]
     return purposeWalls
   }
   const miters =
     (documentMode ? levelData?.documentMiters : levelData?.miters) ??
-    calculateLevelMiters(getPurposeWalls())
+    calculateWallMiters(getPurposeWalls())
   const getLayerMiters = () =>
     (documentMode ? levelData?.documentLayerMiters : levelData?.layerMiters) ??
     calculateLevelLayerMiters(getPurposeWalls(), miters, wallLayerOffsets)
@@ -379,7 +383,7 @@ export function buildWallFloorplan(node: WallNode, ctx: GeometryContext): Floorp
       ...buildRailingWallFloorplan(
         node,
         ctx.children,
-        ctx.siblings.filter((sibling): sibling is AnyNode & WallNode => sibling.type === 'wall'),
+        ctx.siblings.filter((sibling): sibling is AnyNode & WallNode => isNativeWall(sibling)),
         stroke,
       ),
     )
@@ -408,8 +412,8 @@ export function buildWallFloorplan(node: WallNode, ctx: GeometryContext): Floorp
           stroke: dimensionStroke,
           profile: documentMode ? 'document' : 'editor',
           standard: exteriorCornerDimensionStandard,
-          siblings: ctx.siblings.filter(
-            (sibling): sibling is AnyNode & WallNode => sibling.type === 'wall',
+          siblings: ctx.siblings.filter((sibling): sibling is AnyNode & WallNode =>
+            isNativeWall(sibling),
           ),
         }),
       )
@@ -463,54 +467,8 @@ export function buildWallFloorplan(node: WallNode, ctx: GeometryContext): Floorp
     })
   }
 
-  // Endpoint handles only when the user has actively selected this wall.
+  // Its ends, bend and thickness are `handles`, drawn by the plan's handle layer.
   if (isSelected) {
-    children.push({
-      kind: 'endpoint-handle',
-      point: [node.start[0], node.start[1]],
-      state: 'idle',
-      affordance: 'move-endpoint',
-      payload: { wallId: node.id, endpoint: 'start' as const },
-    })
-    children.push({
-      kind: 'endpoint-handle',
-      point: [node.end[0], node.end[1]],
-      state: 'idle',
-      affordance: 'move-endpoint',
-      payload: { wallId: node.id, endpoint: 'end' as const },
-    })
-    // Pull grips — an arrow just past each end, pointing out along the wall:
-    // drag one to draw the next wall from that end (`startWallPull`).
-    for (const endpoint of ['start', 'end'] as const) {
-      const seed = wallPullSeed(node, endpoint)
-      if (!seed) continue
-      children.push({
-        kind: 'move-arrow',
-        variant: 'pull',
-        point: seed.start,
-        angle: Math.atan2(seed.reference[1], seed.reference[0]),
-        affordance: WALL_PULL_AFFORDANCE,
-        payload: { wallId: node.id, endpoint } satisfies WallPullGripPayload,
-        title: WALL_PULL_GRIP_TITLE,
-      })
-    }
-
-    const thicknessFrame = getWallCurveFrameAt(self, 0.5)
-    // A railing's posts set its thickness (the panel's Post size): it has no thickness handles.
-    for (const side of railing ? [] : ([1, -1] as const)) {
-      const halfVisibleThickness = getWallLocalFaceZ(self, side > 0 ? 'a' : 'b') * side
-      children.push({
-        kind: 'endpoint-handle',
-        point: [
-          thicknessFrame.point.x + thicknessFrame.normal.x * halfVisibleThickness * side,
-          thicknessFrame.point.y + thicknessFrame.normal.y * halfVisibleThickness * side,
-        ],
-        state: 'idle',
-        affordance: 'thickness',
-        payload: { wallId: node.id, side },
-      })
-    }
-
     // Side push arrows — two directional arrows at the wall midpoint,
     // pointing outward perpendicular to the wall. They are the 3D side
     // arrows' push (same handle, drag and commit, run by the floor plan for
@@ -542,25 +500,17 @@ export function buildWallFloorplan(node: WallNode, ctx: GeometryContext): Floorp
         })
       }
     }
-
-    // Curve sagitta handle — teal dot at the wall midpoint that
-    // controls `curveOffset`. Hidden when the wall hosts an opening,
-    // lean-to extension, or wall-attached item because bending the host
-    // would tear the child geometry away from it.
-    if (!hasWallCurveBlockingChildren(ctx.children)) {
-      const handle = getWallMidpointHandlePoint(node)
-      children.push({
-        kind: 'endpoint-handle',
-        point: [handle.x, handle.y],
-        state: 'idle',
-        variant: 'curve',
-        affordance: 'curve',
-        payload: { wallId: node.id },
-      })
-    }
   }
 
-  return { kind: 'group', children }
+  const dim = (geometry: FloorplanGeometry): FloorplanGeometry => {
+    if (geometry.kind === 'group') return { ...geometry, children: geometry.children.map(dim) }
+    const faded = {
+      ...geometry,
+      opacity: ('opacity' in geometry ? (geometry.opacity ?? 1) : 1) * 0.35,
+    }
+    return faded
+  }
+  return { kind: 'group', children: wallBelowPlanCut(node, ctx) ? children.map(dim) : children }
 }
 
 function buildSelectedWallHatchLines(wall: WallNode, stroke: string): FloorplanGeometry[] {

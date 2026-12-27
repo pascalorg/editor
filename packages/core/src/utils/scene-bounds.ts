@@ -1,5 +1,6 @@
 import { turnPlanPoint, yawOf } from '../lib/building-footprint'
 import type { AnyNode } from '../schema'
+import { isElementNode } from '../schema/element-classes'
 
 export type SceneBoundsXZ = {
   /** Min [x, z] in world units (meters). */
@@ -126,13 +127,13 @@ export function computeSceneBoundsXZ(
       Array.isArray(position) &&
       position.length >= 3 &&
       !isWallHosted(node, byId) &&
-      !(node.type === 'element' && node.hostedBy)
+      !(isElementNode(node) && node.hostedBy)
     ) {
       extendPoint(acc, frame, position[0], position[2])
     }
 
     // The placement rows of a repeated element, each posed in the element's own frame.
-    if (node.type === 'element' && node.placements) {
+    if (isElementNode(node) && node.placements) {
       const own = frameOf(node.id)
       for (const row of node.placements.rows) {
         if (!row.suppressed) extendPoint(acc, own, row.pose[0], row.pose[2])

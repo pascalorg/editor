@@ -1,4 +1,7 @@
+import { restoreAuthoredDraft } from '../intent/history'
 import { editRecord } from '../runtime/record-edits'
+import { isElementNode } from '../schema/element-classes'
+import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { currentSceneEnvironment } from './scene-environment'
 
@@ -54,16 +57,89 @@ const sceneHistoryDrafts = () =>
 
 type NodeMap = Record<AnyNodeId, AnyNode>
 
+const SCENE_INTERACTIONS = Symbol('scene-interactions')
+/** What interactions hold beside nodes, in the current environment. */
+const sceneInteractions = () =>
+  currentSceneEnvironment().slot(SCENE_INTERACTIONS, () => ({
+    leases: new Set<symbol>(),
+    /** Materials brought by what is carried. */
+    materials: new Set<SceneMaterialId>(),
+    writers: [] as DraftWriter[],
+  }))
+
+/** Told of each commit a carry's own write makes, before anyone else hears of it. */
+export type DraftWriter = (ids: Iterable<AnyNodeId>, after: SceneDraftView) => void
+type SceneDraftView = { nodes: NodeMap; materials: Record<SceneMaterialId, SceneMaterial> }
+
+/**
+ * Someone is in the middle of something the scene may not show yet: a held press, a preview.
+ * Nobody replaces the scene until the returned release runs. Edits and history go on.
+ */
+export function acquireSceneInteraction(): () => void {
+  const { leases } = sceneInteractions()
+  const lease = Symbol('scene-interaction')
+  leases.add(lease)
+  return () => {
+    leases.delete(lease)
+  }
+}
+
+/** Whether replacing the scene would pull it from under an interaction. */
+export const hasSceneInteraction = (): boolean =>
+  hasSceneHistoryDrafts() || sceneInteractions().leases.size > 0
+
+/** What `write` writes is a draft from the start: no commit tells of it but to `writer`. */
+export function runAsSceneDraftWrite<T>(writer: DraftWriter, write: () => T): T {
+  const { writers } = sceneInteractions()
+  writers.push(writer)
+  try {
+    return write()
+  } finally {
+    writers.pop()
+  }
+}
+export const sceneDraftWriter = (): DraftWriter | undefined => sceneInteractions().writers.at(-1)
+
+/** Keeps `ids` out of history and saves while no saved node is made of them. */
+export function holdDraftMaterials(ids: readonly SceneMaterialId[]): () => void {
+  const { materials } = sceneInteractions()
+  for (const id of ids) materials.add(id)
+  return () => {
+    for (const id of ids) materials.delete(id)
+  }
+}
+
+export function usesSceneMaterial(nodes: NodeMap, id: SceneMaterialId): boolean {
+  const reference = `scene:${id}`
+  const names = (value: unknown): boolean =>
+    value === reference ||
+    (!!value && typeof value === 'object' && Object.values(value).some(names))
+  return Object.values(nodes).some(names)
+}
+
+export function withoutDraftMaterials(
+  materials: Record<SceneMaterialId, SceneMaterial>,
+  nodes: NodeMap,
+): Record<SceneMaterialId, SceneMaterial> {
+  const hidden = [...sceneInteractions().materials].filter(
+    (id) => materials[id] && !usesSceneMaterial(nodes, id),
+  )
+  if (hidden.length === 0) return materials
+  const kept = { ...materials }
+  for (const id of hidden) delete kept[id]
+  return kept
+}
+
 const faceHostFields = ['roofSegmentId', 'roofFace', 'blockFaceId']
 const elementParentFields = ['hostedBy', 'partOf', 'containedIn']
 
 /** Parent, containment and bindings must be restored against the same surviving graph. */
 function restoreElementBindings(node: AnyNode, nodes: NodeMap, fallback?: AnyNode): AnyNode {
-  if (node.type !== 'element') return node
+  if (!isElementNode(node)) return node
   const restored = { ...node }
   const boundParent = node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn
   if (
-    fallback?.type === 'element' &&
+    isElementNode(fallback) &&
     node.parentId === fallback.parentId &&
     boundParent !== node.parentId
   ) {
@@ -72,12 +148,12 @@ function restoreElementBindings(node: AnyNode, nodes: NodeMap, fallback?: AnyNod
     restored.containedIn = fallback.containedIn
   }
   const parent = restored.parentId ? nodes[restored.parentId as AnyNodeId] : undefined
-  if (parent?.type === 'element') {
+  if (isElementNode(parent)) {
     restored.containedIn = parent.containedIn
     if (restored.hostedBy?.hostId !== parent.id) delete restored.hostedBy
     const assembly = restored.partOf && nodes[restored.partOf.assemblyId]
     if (
-      assembly?.type !== 'element' ||
+      !isElementNode(assembly) ||
       assembly.containedIn !== parent.containedIn ||
       (!restored.hostedBy && assembly.id !== parent.id)
     )
@@ -197,7 +273,7 @@ function heldHostEntries(
 }
 
 export function hasSceneHistoryDrafts(): boolean {
-  return sceneHistoryDrafts().size > 0
+  return sceneHistoryDrafts().size > 0 || sceneInteractions().materials.size > 0
 }
 
 /**
@@ -330,6 +406,7 @@ export function settleSceneHistoryDrafts(ids: Iterable<AnyNodeId>): void {
 
 export function clearSceneHistoryDrafts(): void {
   sceneHistoryDrafts().clear()
+  sceneInteractions().materials.clear()
 }
 
 /** Created drafts: history excludes them (and their subtrees) like fresh-placement nodes. */
@@ -402,7 +479,8 @@ export function withAdoptedDraftsAsOriginal(nodes: NodeMap, historyNodes: NodeMa
     const originalParentId = heldParent?.value as AnyNodeId | undefined
     const restoreParent =
       Boolean(heldParent) && (!originalParentId || Boolean(nodes[originalParentId]))
-    const recorded = { ...live } as Record<string, unknown>
+    // Other children can be drafts as well, which the nodes kept for history leave out.
+    const recorded = { ...(historyNodes[id] ?? live) } as Record<string, unknown>
     for (const [key, { baseline }] of held) {
       if (key === 'parentId' && !restoreParent) continue
       if (baseline.present) recorded[key] = baseline.value
@@ -432,7 +510,11 @@ export function withAdoptedDraftsAsOriginal(nodes: NodeMap, historyNodes: NodeMa
  * whole, and on an adopted draft only its held fields, as they were just before the jump.
  * Everything else keeps the jumped-to state. Returns null when nothing needs restoring.
  */
-export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | null {
+export function withDraftsRestored(
+  before: NodeMap,
+  after: NodeMap,
+  resolved = after,
+): NodeMap | null {
   let result: NodeMap | null = null
   for (const [id, draft] of sceneHistoryDrafts()) {
     if (draft.suspended) continue
@@ -464,7 +546,7 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
           lostParent &&
           (key === 'parentId' ||
             faceHostFields.includes(key) ||
-            (live.type === 'element' && elementParentFields.includes(key)))
+            (isElementNode(live) && elementParentFields.includes(key)))
         )
           continue
         const heldKeys = heldEntries.get(key)?.heldKeys
@@ -481,7 +563,12 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
         if (Object.hasOwn(values, key)) restored[key] = values[key]
         else delete restored[key]
       }
-      result[id] = restoreElementBindings(restored as AnyNode, result, jumped)
+      result[id] = restoreAuthoredDraft(
+        restoreElementBindings(restored as AnyNode, result, jumped),
+        resolved[id],
+        (id) => result![id as AnyNodeId],
+        before,
+      )
       const parentId = live.parentId as AnyNodeId | undefined
       if (held.includes('parentId') && parentId && result[parentId]) {
         const beforeParent = before[parentId]
@@ -515,7 +602,13 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       result[id] = restored as AnyNode
     }
     // Parents precede their descendants, so containment follows a carried subtree's new home.
-    for (const nodeId of subtree) result[nodeId] = restoreElementBindings(result[nodeId]!, result)
+    for (const nodeId of subtree)
+      result[nodeId] = restoreAuthoredDraft(
+        restoreElementBindings(result[nodeId]!, result),
+        resolved[nodeId],
+        (id) => result![id as AnyNodeId],
+        before,
+      )
     parentId = result[id]!.parentId as AnyNodeId | undefined
     const previousParentId = after[id]?.parentId as AnyNodeId | undefined
     const beforeParent = parentId ? before[parentId] : undefined

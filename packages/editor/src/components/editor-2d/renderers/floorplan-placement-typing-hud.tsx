@@ -1,11 +1,13 @@
 'use client'
 
+import { useLayoutEffect, useRef, useState } from 'react'
+import { typedEntryOffset } from '../../../lib/typed-entry-place'
 import { usePlacementTyping } from '../../../store/use-placement-typing'
 import { PlacementCoordinateInput } from '../../tools/shared/placement-coordinate-input'
 
-const HUD_WIDTH_PX = 236
-const HUD_HEIGHT_PX = 64
-const HUD_LIFT_PX = 14
+/** Room for the widest entry; the pill stands in its middle. */
+const HUD_WIDTH_PX = 360
+const HUD_HEIGHT_PX = 32
 
 /**
  * The typed-entry HUD placed in the plan at `x`/`y` (level-local metres).
@@ -13,40 +15,61 @@ const HUD_LIFT_PX = 14
  * units, and the plan's `<g>` is zoomed and rotated, so the box is scaled by
  * `unitsPerPixel` and counter-rotated to stay screen-sized and upright. Both
  * come from the caller: the wall draft renders outside `FloorplanRenderProvider`.
- * It sits just above its anchor, and only the HUD itself takes the pointer, so
- * clicks on the ghost or the draft under it still land on the plan.
+ * It stands beside its point as in 3D (`typedEntryOffset`), and clicks go
+ * through it to the plan.
  */
-export function FloorplanPlacementTypingHud({
-  placeholders,
-  sceneRotationDeg,
-  unitsPerPixel,
-  x,
-  y,
-}: {
-  placeholders?: readonly string[]
+export function FloorplanPlacementTypingHud(props: {
   sceneRotationDeg: number
   unitsPerPixel: number
   x: number
   y: number
 }) {
   const isActive = usePlacementTyping((state) => state.isActive)
+  return isActive ? <PlacedHud {...props} /> : null
+}
+
+function PlacedHud({
+  sceneRotationDeg,
+  unitsPerPixel,
+  x,
+  y,
+}: {
+  sceneRotationDeg: number
+  unitsPerPixel: number
+  x: number
+  y: number
+}) {
+  const anchor = useRef<SVGGElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const [[dx, dy], setOffset] = useState<[number, number]>([0, 0])
   const scale = Math.max(unitsPerPixel, 1e-6)
-  if (!isActive) return null
+
+  // Every render: the plan can be panned, zoomed or turned under an entry that has not moved.
+  useLayoutEffect(() => {
+    const at = anchor.current?.getScreenCTM?.()
+    const pane = anchor.current?.ownerSVGElement?.getBoundingClientRect()
+    if (!(at && pane)) return
+    const next = typedEntryOffset([at.e - pane.left, at.f - pane.top], pane, {
+      width: box.current?.offsetWidth ?? 0,
+      height: box.current?.offsetHeight ?? 0,
+    })
+    setOffset((before) => (before.every((v, i) => Math.abs(v - next[i]!) < 0.5) ? before : next))
+  })
 
   return (
-    <g transform={`translate(${x} ${y}) rotate(${-sceneRotationDeg})`}>
+    <g ref={anchor} transform={`translate(${x} ${y}) rotate(${-sceneRotationDeg})`}>
       <foreignObject
         height={HUD_HEIGHT_PX * scale}
         overflow="visible"
         pointerEvents="none"
         style={{ overflow: 'visible' }}
         width={HUD_WIDTH_PX * scale}
-        x={(-HUD_WIDTH_PX / 2) * scale}
-        y={-(HUD_HEIGHT_PX + HUD_LIFT_PX) * scale}
+        x={(dx - HUD_WIDTH_PX / 2) * scale}
+        y={(dy - HUD_HEIGHT_PX / 2) * scale}
       >
         <div
           style={{
-            alignItems: 'flex-end',
+            alignItems: 'center',
             display: 'flex',
             height: HUD_HEIGHT_PX,
             justifyContent: 'center',
@@ -57,7 +80,9 @@ export function FloorplanPlacementTypingHud({
             width: HUD_WIDTH_PX,
           }}
         >
-          <PlacementCoordinateInput placeholders={placeholders} />
+          <div ref={box}>
+            <PlacementCoordinateInput />
+          </div>
         </div>
       </foreignObject>
     </g>

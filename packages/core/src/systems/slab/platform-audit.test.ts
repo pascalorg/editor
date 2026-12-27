@@ -45,6 +45,7 @@ test('flush plate and face support stays cached and above a terrain depression',
   const nodes = {
     ...fixture.nodes,
     [slab.id]: slab,
+    [fixture.zones[0]!.id]: { ...fixture.zones[0]!, floor: { elevation: slab.elevation } },
     [fixture.site.id]: { ...fixture.site, terrain: encodeTerrainField(field) },
   }
   const original = useScene.getState()

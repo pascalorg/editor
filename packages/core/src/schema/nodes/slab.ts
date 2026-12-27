@@ -1,6 +1,12 @@
 import dedent from 'dedent'
 import { z } from 'zod'
+import { Assembly } from '../assembly'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { MaterialSchema } from '../material'
 import { SurfaceHoleMetadata } from './surface-hole-metadata'
 import { ZoneFloorScript } from './zone'
@@ -24,7 +30,7 @@ export const SlabSlopeSchema = z.object({
 
 export type SlabSlope = z.infer<typeof SlabSlopeSchema>
 
-export const SlabNode = BaseNode.extend({
+export const LegacySlabNode = BaseNode.extend({
   id: objectId('slab'),
   type: nodeType('slab'),
   material: MaterialSchema.optional(),
@@ -98,4 +104,12 @@ export const SlabNode = BaseNode.extend({
   `,
 )
 
+export const SlabNode = BaseNode.extend({
+  ...structuralFields('slab'),
+  assembly: Assembly.optional(),
+  ...LegacySlabNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacySlabNode.description!)
+export const SlabConstruction = structuralConstruction('slab', SlabNode)
 export type SlabNode = z.infer<typeof SlabNode>

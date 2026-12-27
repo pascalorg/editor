@@ -5,7 +5,7 @@ import { applyHeightPatch, createTerrainField, flattenPatch } from '../../lib/te
 import { nodeRegistry, registerNode } from '../../registry'
 import type { AnyNodeDefinition } from '../../registry/types'
 import type { AnyNode, AnyNodeId, SlabNode } from '../../schema'
-import { WallNode } from '../../schema'
+import { StairNode, WallNode } from '../../schema'
 import useScene, { clearSceneHistory } from '../../store/use-scene'
 import { resolveWallEffectiveHeight, resolveWallTop } from '../../systems/wall/wall-top'
 import { GROUND_SUPPORT_ID, getFloorPlacedElevation } from './floor-placed-elevation'
@@ -98,6 +98,9 @@ function makeSlab(
   return {
     id,
     type: 'slab',
+    shapeSource: { kind: 'native', recipeId: 'slab' },
+    params: {},
+    containedIn: LEVEL_ID,
     object: 'node',
     parentId: LEVEL_ID,
     visible: true,
@@ -533,6 +536,51 @@ describe('persisted support hosts (walls, via the manager)', () => {
     })
   })
 
+  test('moving a wall preserves its pinned host even when no competing slabs remain', () => {
+    const slab = makeSlab('slab_pinned', SQUARE, 0.2)
+    const wall = WallNode.parse({
+      id: 'wall_pinned',
+      parentId: LEVEL_ID,
+      start: [-0.5, 0],
+      end: [0.5, 0],
+      supportSlabId: slab.id,
+    })
+    const nodes = nodesFor(makeLevel([slab.id, wall.id]), slab, wall)
+    useScene.setState({ nodes })
+    addSlab(slab)
+    expect(resolveMovedWallSupportSlabPatch(wall, nodes)).toEqual({ supportSlabId: slab.id })
+  })
+
+  test('moving off a pinned slab elects the highest remaining overlapping host', () => {
+    const broad: Array<[number, number]> = [
+      [-4, -4],
+      [4, -4],
+      [4, 4],
+      [-4, 4],
+    ]
+    const slabs = [
+      makeSlab('slab_pinned', SQUARE, 0.2),
+      makeSlab('slab_middle', broad, 0.4),
+      makeSlab('slab_high', broad, 0.8),
+    ]
+    const wall = WallNode.parse({
+      id: 'wall_pinned',
+      parentId: LEVEL_ID,
+      start: [-0.5, 0],
+      end: [0.5, 0],
+      supportSlabId: slabs[0]!.id,
+    })
+    const nodes = nodesFor(makeLevel([...slabs.map((slab) => slab.id), wall.id]), ...slabs, wall)
+    useScene.setState({ nodes })
+    for (const slab of slabs) addSlab(slab)
+    expect(resolveMovedWallSupportSlabPatch(wall, nodes)).toEqual({ supportSlabId: slabs[0]!.id })
+    expect(
+      resolveMovedWallSupportSlabPatch({ ...wall, start: [2, 0], end: [3, 0] }, nodes),
+    ).toEqual({
+      supportSlabId: 'slab_high',
+    })
+  })
+
   test('resolveWallSupportSlabPatch persists the winner over two elevations', () => {
     const low = makeSlab(
       'slab_low',
@@ -735,7 +783,7 @@ describe('deleteNodesAction strips supportSlabId references', () => {
   })
 
   test('deleting the destination deck strips deckSlabId from stairs; undo restores it', () => {
-    const stair = {
+    const stair = StairNode.parse({
       id: 'stair_test',
       type: 'stair',
       object: 'node',
@@ -746,7 +794,7 @@ describe('deleteNodesAction strips supportSlabId references', () => {
       position: [0, 0, 0],
       rotation: 0,
       deckSlabId: 'slab_low',
-    } as unknown as AnyNode
+    })
 
     useScene.setState({
       nodes: {
@@ -777,7 +825,7 @@ describe('deleteNodesAction strips supportSlabId references', () => {
   })
 
   test('deleting a slab that is not the destination deck leaves deckSlabId alone', () => {
-    const stair = {
+    const stair = StairNode.parse({
       id: 'stair_test',
       type: 'stair',
       object: 'node',
@@ -788,7 +836,7 @@ describe('deleteNodesAction strips supportSlabId references', () => {
       position: [0, 0, 0],
       rotation: 0,
       deckSlabId: 'slab_low',
-    } as unknown as AnyNode
+    })
 
     useScene.setState({
       nodes: { ...useScene.getState().nodes, stair_test: stair } as never,

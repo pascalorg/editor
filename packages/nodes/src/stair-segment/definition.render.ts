@@ -1,6 +1,8 @@
-import { StairSegmentNode as StairSegmentNodeSchema, stairSegmentSlots } from '@pascal-app/core'
+import { coreDefinitions, StairSegmentNode as StairSegmentNodeSchema } from '@pascal-app/core'
 import { stairSegmentFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { STAIR_ASK } from '../shared/ask-words'
 import { StairSegmentNode } from './schema'
 
 export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegmentNode> & {
@@ -8,25 +10,26 @@ export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegm
 } = {
   kind: 'stair-segment',
   extensions: { 'pascal:viewer': { family: 'circulation' } },
-  schemaVersion: 2,
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['stair-segment'],
   schema: StairSegmentNode,
   frame: stairSegmentFrame,
   category: 'structure',
   surfaceRole: 'joinery',
   defaults: () => {
     const stub = StairSegmentNodeSchema.parse({
-      id: 'stair-segment_default' as never,
+      id: 'sseg_default' as never,
       type: 'stair-segment',
     })
     const { id: _id, type: _type, ...rest } = stub
     return rest
   },
   capabilities: {
+    ...coreDefinitions['stair-segment'],
     batchable: { scope: 'level' },
     selectable: { hitVolume: 'bbox' },
-    duplicable: false,
+
     deletable: true,
-    slots: stairSegmentSlots,
   },
   rendersChildren: false,
   renderer: {
@@ -34,9 +37,10 @@ export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegm
     module: () => import('./renderer'),
   },
   presentation: {
-    label: 'Stair Segment',
+    label: 'Stair segment',
     description: 'A single flight of a parent stair.',
     icon: { kind: 'url', src: '/icons/stairs.webp' },
+    ask: STAIR_ASK,
     paletteSection: 'structure',
     paletteOrder: 111,
   },

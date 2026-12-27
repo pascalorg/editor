@@ -15,8 +15,15 @@ import * as fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { z } from 'zod'
 import { cloneNodesInto, withoutSourceIdentity } from '../registry/subtree'
-import { type AnyNode, type AnyNodeId, AnyNode as AnyNodeSchema, nodeKindOf } from '../schema/types'
+import { elementBaseKind } from '../schema/element-base-kinds'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  AnyNode as AnyNodeSchema,
+  nodeKindsOf,
+} from '../schema/types'
 import { cloneLevelSubtree, cloneSceneGraph } from '../utils/clone-scene-graph'
 import { discoverMetadataKeys, type ScanFs, scanMetadataSources } from './metadata-scan'
 import { discoverReferenceCandidates } from './reference-discovery'
@@ -31,9 +38,11 @@ import {
 } from './reference-inventory'
 
 const OPTIONS = AnyNodeSchema.options
-const KINDS: string[] = OPTIONS.map(nodeKindOf)
+const KINDS: string[] = OPTIONS.flatMap(nodeKindsOf)
 const CANDIDATES = new Map<string, string[]>(
-  OPTIONS.map((o) => [nodeKindOf(o), discoverReferenceCandidates(o)]),
+  OPTIONS.flatMap((o) =>
+    nodeKindsOf(o).map((kind) => [kind, discoverReferenceCandidates(o)] as const),
+  ),
 )
 
 const appliesTo = (row: { kind: string }, kind: string) => row.kind === kind || row.kind === '*'
@@ -43,6 +52,22 @@ const isDependent = (kind: string, path: string) =>
   EXISTING_REFERENCES.some((row) => appliesTo(row, kind) && row.dependents?.includes(path))
 
 describe('existing-reference inventory (R3)', () => {
+  test.each(['attachTo', 'hostedBy', 'supportedBy', 'containedIn', 'target'])(
+    'discovers %s references without caller-specific policy',
+    (field) => {
+      expect(
+        discoverReferenceCandidates(
+          z.object({
+            [field]: z.string().optional(),
+            bindings: z.array(z.object({ [field]: z.string() })),
+            relation: z.object({ [field]: z.object({ nodeId: z.string() }) }),
+            label: z.string(),
+          }),
+        ),
+      ).toEqual([`bindings[].${field}`, field, `relation.${field}.nodeId`].sort())
+    },
+  )
+
   test('every reference candidate in the schema AST is classified', () => {
     const unclassified: string[] = []
     for (const [kind, paths] of CANDIDATES) {
@@ -305,7 +330,7 @@ describe('label namespaces are never validated as node references', () => {
     expect(dangling('wall', merged, {})).toEqual([])
     expect(
       EXISTING_REFERENCES.find((r) => r.path === 'provenance.lineage.fromIds[]'),
-    ).toMatchObject({ kind: '*', namespace: 'label', onDelete: 'freeze', onPreset: 'strip' })
+    ).toMatchObject({ kind: '*', namespace: 'label', onDelete: 'keep', onPreset: 'strip' })
   })
 })
 
@@ -356,7 +381,7 @@ describe('source-namespace provenance (R9)', () => {
       kind: '*',
       namespace: 'source',
       role: 'content',
-      onDelete: 'freeze',
+      onDelete: 'keep',
       onPreset: 'strip',
     })
   })
@@ -436,22 +461,49 @@ const SEEDS: Record<string, (target: string) => Loose> = {
 const ID_PREFIX: Record<string, string> = { 'roof-segment': 'rseg', 'lean-to-extension': 'leanto' }
 const idFor = (kind: string, name: string) => `${ID_PREFIX[kind] ?? kind}_${name}`
 
-type Scenario = { nodes: Record<string, Loose>; levelId: string; ownerId: string; targetId: string }
+type Scenario = {
+  nodes: Record<string, Loose>
+  buildingId: string
+  levelId: string
+  ownerId: string
+  targetId: string
+}
 
 function scenario(kind: string, row: ExistingReference): Scenario {
+  const building = {
+    id: 'building_context',
+    type: 'building',
+    parentId: null,
+    children: ['level_l'],
+  }
   const level = {
     id: 'level_l',
     type: 'level',
     name: 'level',
-    parentId: null,
+    parentId: building.id,
     children: [] as string[],
   }
-  const owner: Loose = { id: idFor(kind, 'owner'), type: kind, name: 'owner', parentId: level.id }
+  const owner: Loose = {
+    id: idFor(kind, 'owner'),
+    type: kind,
+    name: 'owner',
+    parentId: level.id,
+    ...(['slab', 'column', 'beam'].includes(kind) &&
+    ['base.target', 'top.target'].includes(row.path)
+      ? { containedIn: level.id }
+      : elementBaseKind(kind)
+        ? { shapeSource: { kind: 'native', recipeId: kind } }
+        : {}),
+    ...(kind === 'procedural-item' ? { attachments: {} } : {}),
+  }
   const targetKind = row.targetKinds?.[0] ?? 'item'
   const target: Loose = {
     id: idFor(targetKind, 'target'),
     type: targetKind,
     name: 'target',
+    ...(elementBaseKind(targetKind)
+      ? { shapeSource: { kind: 'native', recipeId: targetKind } }
+      : {}),
     ...(targetKind === 'construction-dimension' ? { anchors: [] } : {}),
   }
   const ownerId = owner.id as string
@@ -470,9 +522,16 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     const seed = SEEDS[`${row.kind}:${row.path}`]
     if (seed) Object.assign(owner, seed(targetId))
     else setAt(owner, row.path, targetId)
+    // A storey link has to name the room's own level to survive placement.
+    if (row.path === 'base.target' || (row.path === 'top.target' && targetKind === 'level')) {
+      owner.parentId = owner.containedIn = targetId
+      target.children = [ownerId]
+      level.children = [targetId]
+    }
   }
   return {
-    nodes: { [level.id]: level, [ownerId]: owner, [targetId]: target },
+    nodes: { [building.id]: building, [level.id]: level, [ownerId]: owner, [targetId]: target },
+    buildingId: building.id,
     levelId: level.id,
     ownerId,
     targetId,
@@ -492,18 +551,20 @@ const byName = (nodes: Iterable<unknown>, name: string) =>
   [...nodes].find((node) => (node as Loose).name === name) as Loose
 
 function observeClones(kind: string, row: ExistingReference): Record<string, Outcome> {
-  const { nodes, levelId, ownerId, targetId } = scenario(kind, row)
+  const { nodes, buildingId, levelId, ownerId, targetId } = scenario(kind, row)
   const graph = cloneSceneGraph({
     nodes: nodes as unknown as Record<AnyNodeId, AnyNode>,
-    rootNodeIds: [levelId as AnyNodeId],
+    rootNodeIds: [buildingId as AnyNodeId],
   })
   const level = cloneLevelSubtree(
     nodes as unknown as Record<AnyNodeId, AnyNode>,
     levelId as AnyNodeId,
   )
-  const into = cloneNodesInto(Object.values(nodes) as unknown as AnyNode[], {
-    rootId: levelId as AnyNodeId,
-  })
+  const into = cloneNodesInto(
+    Object.values(nodes).filter((node) => node.id !== buildingId) as unknown as AnyNode[],
+    { rootId: levelId as AnyNodeId },
+    (id) => nodes[id] as AnyNode | undefined,
+  )
   const read = (all: Iterable<unknown>) =>
     outcome(getAt(byName(all, 'owner'), row.path), targetId, byName(all, 'target').id as string)
   void ownerId
@@ -536,14 +597,37 @@ describe('clone columns match today (R3 extractor evidence)', () => {
     })
   }
 
+  for (const row of METADATA_REFERENCES.filter((row) => row.path.startsWith('metadata.bim.'))) {
+    test(`BIM occurrence and source namespaces: ${row.path}`, () => {
+      const outcome = row.namespace === 'node' ? 'remapped' : 'kept'
+      for (const kind of ['wall', 'outlet']) {
+        expect(observeClones(kind, row)).toEqual({
+          'clone-scene-graph': outcome,
+          'clone-level-subtree': outcome,
+          'clone-nodes-into': outcome,
+        })
+      }
+    })
+  }
+
   test('typed provenance is kept verbatim by all three clones today (D5)', () => {
     const provenance = {
       refs: [{ ns: 'al', id: 'ground-exterior-01' }],
       lineage: { op: 'split', fromIds: ['wall_b'] },
     }
+    const distribution = { comment: 'wall_b', system: 'wall_b' }
+    const metadata = { presetId: 'wall_b', bim: { room: 'wall_b' } }
     const nodes = {
       level_l: { id: 'level_l', type: 'level', parentId: null, children: ['wall_a', 'wall_b'] },
-      wall_a: { id: 'wall_a', type: 'wall', name: 'owner', parentId: 'level_l', provenance },
+      wall_a: {
+        id: 'wall_a',
+        type: 'wall',
+        name: 'owner',
+        parentId: 'level_l',
+        provenance,
+        distribution,
+        metadata,
+      },
       wall_b: { id: 'wall_b', type: 'wall', name: 'target', parentId: 'level_l' },
     } as unknown as Record<AnyNodeId, AnyNode>
     const graph = cloneSceneGraph({ nodes, rootNodeIds: ['level_l' as AnyNodeId] })
@@ -552,6 +636,8 @@ describe('clone columns match today (R3 extractor evidence)', () => {
     for (const all of [Object.values(graph.nodes), level.clonedNodes, into.nodes]) {
       expect(byName(all, 'target').id).not.toBe('wall_b')
       expect(byName(all, 'owner').provenance).toEqual(provenance)
+      expect(byName(all, 'owner').distribution).toEqual(distribution)
+      expect(byName(all, 'owner').metadata).toEqual(metadata)
     }
   })
 

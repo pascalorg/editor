@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import {
   type AnyNode,
@@ -17,6 +17,7 @@ import {
   SlabNode,
   SpawnNode,
   StairNode,
+  StairSegmentNode,
   sceneRegistry,
   useScene,
   WallNode,
@@ -89,7 +90,15 @@ function fixture(
   return { nodes, index, shared: walls[4]!, south: walls[0]! }
 }
 
+// The harness registers the built-in kinds; one another file left behind must not stand in.
+let restoreRegistry = () => {}
+beforeEach(() => {
+  restoreRegistry = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+})
+
 afterEach(() => {
+  restoreRegistry()
   jest.useRealTimers()
   useEditor.getState().clearRoom()
   useInteractionScope.getState().end()
@@ -314,7 +323,6 @@ describe('room hit resolution', () => {
     const cache = new RoomSelectionIndex(levelId)
     const records = cache.update(nodes)
     const room = records.find((record) => record.slabId === slab.id)!
-    const delta = spyOn(cache.topology, 'applyWallDelta')
     const metadata = { ...nodes, [buildingId]: { ...nodes[buildingId]!, name: 'Renamed' } }
     expect(cache.update(metadata)).toBe(records)
     expect(
@@ -323,7 +331,6 @@ describe('room hit resolution', () => {
         wall_shared: { ...(nodes.wall_shared as WallNode), name: 'Renamed wall' },
       }),
     ).toBe(records)
-    expect(delta).not.toHaveBeenCalled()
     const renamed = cache
       .update({ ...nodes, [slab.id]: { ...slab, name: 'New floor' } })
       .find((record) => record.slabId === slab.id)!
@@ -336,24 +343,25 @@ describe('room hit resolution', () => {
     expect(
       cache.update(removed).find((record) => record.key.zoneId === room.key.zoneId)?.slabId,
     ).toBeNull()
-    delta.mockRestore()
   })
-  test('hover queries reuse topology; edits use an incremental delta', () => {
+  test('hover preserves room records; wall thickness changes the clear floor and undo restores it', () => {
     const { nodes, shared } = fixture()
     const cache = new RoomSelectionIndex(levelId)
     const records = cache.update(nodes)
-    const rebuild = spyOn(cache.topology, 'rebuildLevel')
-    const delta = spyOn(cache.topology, 'applyWallDelta')
+    const room = cache.roomAtPoint(levelId, [2, 2])!
     for (let i = 0; i < 100; i++) {
       expect(cache.update(nodes)).toBe(records)
-      resolveRoomHit(cache.topology, levelId, shared, [3.9, 2])
+      expect(resolveRoomHit(cache, levelId, shared, [3.9, 2])?.key).toEqual(room.key)
     }
-    expect(rebuild).not.toHaveBeenCalled()
-    cache.update({ ...nodes, [shared.id]: { ...shared, thickness: 0.3 } })
-    expect(delta).toHaveBeenCalledTimes(1)
-    expect(rebuild).not.toHaveBeenCalled()
-    rebuild.mockRestore()
-    delta.mockRestore()
+    const changed = cache.update({ ...nodes, [shared.id]: { ...shared, thickness: 0.3 } })
+    const narrower = changed.find((record) => record.zoneId === room.key.zoneId)!
+    const maxX = (record: typeof room) =>
+      Math.max(...record.clearPolygon.flatMap((polygon) => polygon.outer.map(([x]) => x)))
+    expect(maxX(room)).toBeCloseTo(3.9)
+    expect(maxX(narrower)).toBeCloseTo(3.85)
+    expect(cache.roomAtPoint(levelId, [2, 2])?.key).toEqual(room.key)
+    const restored = cache.update(nodes).find((record) => record.zoneId === room.key.zoneId)!
+    expect(restored.clearPolygon).toEqual(room.clearPolygon)
   })
 })
 
@@ -364,7 +372,6 @@ async function withRooms(
       point: [number, number],
       modifiers?: Partial<typeof plain>,
       options?: {
-        grid?: boolean
         handle?: boolean
         handleBehind?: boolean
         event?: 'click' | 'enter' | 'move' | 'pointerdown'
@@ -420,7 +427,6 @@ async function withRooms(
         point: [number, number],
         modifiers: Partial<typeof plain> = {},
         options: {
-          grid?: boolean
           handle?: boolean
           /** An editor handle's hit area lies further along the same ray. */
           handleBehind?: boolean
@@ -430,7 +436,6 @@ async function withRooms(
         const node = useScene.getState().nodes[id as AnyNode['id']]!
         let stopped = false
         const object = new Group()
-        object.name = options.grid ? 'ceiling-grid' : 'surface'
         const event = {
           node,
           object,
@@ -520,11 +525,12 @@ describe('room drill-down state through the mounted selection manager', () => {
   test('a stair flight hovers the same whole stair its click selects', async () => {
     await withRooms(async ({ click }) => {
       const stair = StairNode.parse({ id: 'stair_hover', parentId: levelId, position: [6, 0, 2] })
-      const segment = {
-        id: 'stair-segment_hover',
-        type: 'stair-segment',
+      const segment = StairSegmentNode.parse({
+        id: 'sseg_hover',
         parentId: stair.id,
-      } as unknown as AnyNode
+        containedIn: levelId,
+      })
+      stair.children = [segment.id]
       await act(async () =>
         useScene.setState({
           nodes: { ...useScene.getState().nodes, [stair.id]: stair, [segment.id]: segment },
@@ -812,6 +818,8 @@ describe('room drill-down state through the mounted selection manager', () => {
         await act(async () =>
           withCursorDocument(() => {
             runRoomHandleDrag({
+              press: {},
+              view: '3d',
               label: 'wall-push',
               nodeId: 'wall_west',
               zoneId: left.zoneId,
@@ -992,18 +1000,12 @@ describe('room drill-down state through the mounted selection manager', () => {
       expect(shouldInterceptRoom(left, plain, 'wall_south')).toBe(true)
     })
   })
-  test('ceiling grids pass through without propagation stops; real surfaces and handles select', async () => {
+  test('a ceiling selects its room, and its handle the ceiling itself', async () => {
     await withRooms(async ({ click, left }) => {
-      for (const event of ['click', 'enter', 'pointerdown'] as const) {
-        expect(await click('ceiling_test', [2, 2], {}, { grid: true, event })).toBe(false)
-        expect(useEditor.getState().room).toBeNull()
-        expect(useViewer.getState().selection.selectedIds).toEqual([])
-      }
       expect(await click('ceiling_test', [2, 2])).toBe(true)
       expect(useEditor.getState().room).toEqual(left)
       expect(await click('ceiling_test', [2, 2], {}, { handle: true })).toBe(true)
       expect(useViewer.getState().selection.selectedIds).toEqual(['ceiling_test'])
-      expect(await click('ceiling_test', [2, 2], {}, { grid: true })).toBe(false)
       expect(await click('wall_south', [2, 0.1])).toBe(true)
       expect(useViewer.getState().selection.selectedIds).toEqual(['wall_south'])
     })

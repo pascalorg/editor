@@ -1,11 +1,8 @@
 import { z } from 'zod'
 
 /**
- * Cut intents (F5b, `editor-fidelity-foundations.md` §2.2), frozen by plan
- * item DT-03a. One contract for every cut: a cutter publishes what it removes
- * from a face of its host through `capabilities.cuts`, and each host kernel
- * intersects the intents with its own faces. No host reads them yet (DT-03b
- * walls, ceilings and slabs; RL-02 roofs); today's cut paths are unchanged.
+ * Cutters publish the material removed from a host through capabilities.cuts.
+ * A host intersects the intents with its own faces.
  *
  * Frames (frozen). `shape` is in the named patch's surface chart (F0
  * `SurfaceAnchor`): [u, v] metres, u along the patch frame's +X and
@@ -32,12 +29,20 @@ export type CutShape = z.infer<typeof CutShape>
 export const CutIntent = z.object({
   host: z.object({
     nodeId: z.string().min(1),
+    placementId: z.string().optional(),
     /** A `SurfacePatchId` of the host, or a wider recipe surface id. */
     surfaceId: z.string().min(1),
     /** Cut one generated part (F3) of the host instead of its body. */
     partKey: z.templateLiteral([z.string(), '/', z.string(), '/', z.string()]).optional(),
   }),
   shape: CutShape,
+  /** Exact host-local solid for non-prismatic cuts such as peaked dormers and scripted meshes. */
+  solid: z
+    .object({
+      positions: z.array(z.number().finite()),
+      indices: z.array(z.number().int().nonnegative()).optional(),
+    })
+    .optional(),
   /**
    * `through` removes the host's whole thickness; a number is metres along
    * −normal from the named face, so a pocket keeps the backing behind it.

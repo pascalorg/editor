@@ -36,7 +36,14 @@ export function getStairTypeChange(
           sweepAngle: DEFAULT_SPIRAL_STAIR_SWEEP_ANGLE,
           position: [stair.position[0], 0, stair.position[2]],
         }
-      : { stairType: nextType }
+      : {
+          stairType: nextType,
+          // A spiral climbs over itself; a curved stair cannot, so it takes the sweep one starts with.
+          ...(nextType === 'curved' &&
+            Math.abs(stair.sweepAngle) >= Math.PI * 2 && {
+              sweepAngle: (Math.sign(stair.sweepAngle) * Math.PI) / 2,
+            }),
+        }
 
   if (nextType !== 'straight') return { updates, segment: null }
 

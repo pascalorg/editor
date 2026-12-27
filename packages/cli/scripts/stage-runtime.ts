@@ -35,6 +35,9 @@ const releaseAssetBaseUrl = 'https://github.com/pascalorg/editor/releases/downlo
  * in `.next`, `node_modules` or the bundled MCP server resolves it.
  */
 const buildOnlyRuntimePaths = [
+  // `next build` copies the builder's own env files into the standalone output.
+  'apps/editor/.env',
+  'apps/editor/.env.production',
   'apps/editor/app',
   'apps/editor/components',
   'apps/editor/lib',

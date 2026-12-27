@@ -1,7 +1,7 @@
 import {
+  coreDefinitions,
   ElevatorNode as ElevatorNodeSchema,
   type ElevatorNode as ElevatorNodeType,
-  elevatorSlots,
   getElevatorCabDepth,
   getElevatorCabWidth,
   getElevatorShaftDepth,
@@ -12,6 +12,7 @@ import {
   resolveElevatorNodeSupportY,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildElevatorFloorplan } from './floorplan'
 import { ElevatorNode } from './schema'
@@ -31,7 +32,8 @@ export const elevatorRenderDefinition: NodeRenderDefinition<typeof ElevatorNode>
 } = {
   kind: 'elevator',
   extensions: { 'pascal:viewer': { family: 'circulation' } },
-  schemaVersion: 1,
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['elevator'],
   schema: ElevatorNode,
   frame: storedPlacementFrame,
   category: 'structure',
@@ -42,6 +44,7 @@ export const elevatorRenderDefinition: NodeRenderDefinition<typeof ElevatorNode>
     return rest
   },
   capabilities: {
+    ...coreDefinitions['elevator'],
     surfacePlacement: 'floor-only',
     selectable: { hitVolume: 'bbox' },
     // Generic XZ translate so the floating action menu's Move button
@@ -91,7 +94,6 @@ export const elevatorRenderDefinition: NodeRenderDefinition<typeof ElevatorNode>
     },
     duplicable: true,
     deletable: true,
-    slots: (node) => elevatorSlots(node as ElevatorNodeType),
   },
   // No dirty consumer rebuilds this kind — see NodeDefinition.dirtyTracking.
   dirtyTracking: false,

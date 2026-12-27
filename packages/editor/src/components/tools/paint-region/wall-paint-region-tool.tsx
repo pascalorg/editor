@@ -5,7 +5,10 @@ import {
   type AnyNodeId,
   emitter,
   formatLinearMeasurement,
+  isNativeWall,
+  nodeAt,
   sceneRegistry,
+  TUNING,
   useScene,
   type WallFace,
   type WallNode,
@@ -33,6 +36,12 @@ import {
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { EDITOR_LAYER } from '../../../lib/constants'
+import {
+  paintIsolationBoundaryChanged,
+  paintIsolationContains,
+  usePaintIsolation,
+} from '../../../lib/paint-isolation'
+import { paintableLevelIds } from '../../../lib/paint-levels'
 import { paintRegionTargets, usePaintRegionMode } from '../../../lib/paint-region-mode'
 import {
   activeWallRegionGesture,
@@ -59,7 +68,6 @@ import {
   wallHitFaceUV,
 } from '../../../lib/wall-region-face'
 import {
-  DEFAULT_LINE_SNAP_TOLERANCE,
   faceBaseAt,
   resolveWallRegionSnapMode,
   type WallRegionSnap,
@@ -146,21 +154,22 @@ function regionHit(
   }
 }
 
-/** The nearest visible wall face of the current level under the pointer. */
+/** The nearest visible wall face under the pointer, on any level the view shows. */
 function hoverHit(raycaster: Raycaster): WallRegionHit | null {
-  const levelId = useViewer.getState().selection.levelId
   const nodes = useScene.getState().nodes
-  const level = levelId ? nodes[levelId as AnyNodeId] : undefined
-  if (level?.type !== 'level') return null
   let best: {
     wall: WallNode
     mesh: Mesh
     distance: number
     hit: ReturnType<Raycaster['intersectObject']>[number]
   } | null = null
-  for (const childId of level.children) {
+  const walls = paintableLevelIds().flatMap((levelId) => {
+    const level = nodeAt(nodes, levelId, 'level')
+    return level ? level.children : []
+  })
+  for (const childId of walls) {
     const wall = nodes[childId as AnyNodeId]
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall) || !paintIsolationContains(wall.id, nodes)) continue
     const mesh = sceneRegistry.nodes.get(wall.id) as Mesh | undefined
     if (!(mesh?.isMesh && visibleSurface(mesh))) continue
     const hit = raycaster.intersectObject(mesh, false)[0]
@@ -188,7 +197,7 @@ function dragHit(raycaster: Raycaster, target: { wallId: string; face: WallFace 
   const nodes = useScene.getState().nodes
   const wall = nodes[target.wallId as AnyNodeId]
   const mesh = sceneRegistry.nodes.get(target.wallId) as Mesh | undefined
-  if (wall?.type !== 'wall' || !mesh) return null
+  if (!isNativeWall(wall) || !mesh) return null
   mesh.updateWorldMatrix(true, false)
   const ray = raycaster.ray.clone().applyMatrix4(new Matrix4().copy(mesh.matrixWorld).invert())
   const point = projectLocalRayToFace(
@@ -209,7 +218,7 @@ function currentSnap(event: { altKey: boolean }): WallRegionSnap {
       alt: event.altKey,
     }),
     gridStep: useEditor.getState().gridSnapStep,
-    tolerance: DEFAULT_LINE_SNAP_TOLERANCE,
+    tolerance: TUNING.line.wallRegion,
   }
 }
 
@@ -308,7 +317,13 @@ function useWallRegionPointer(canvas: HTMLCanvasElement, camera: Camera) {
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('keyup', onKey, true)
     emitter.on('tool:cancel', onToolCancel)
+    // A region begun under one isolation boundary (none included) must not
+    // finish on a wall the new one hides.
+    const stopIsolation = usePaintIsolation.subscribe((state, previous) => {
+      if (paintIsolationBoundaryChanged(state, previous)) cancelWallRegion()
+    })
     return () => {
+      stopIsolation()
       cancelWallRegion()
       dropPending()
       useWallPaintRegionSession.setState({ preview: null })
@@ -389,7 +404,7 @@ function WallRegionPreview3D() {
   const isDark = useViewer((state) => getSceneTheme(state.sceneTheme).appearance === 'dark')
   const root = useRef<Group>(null)
   const geometry = useMemo(
-    () => (preview && wall?.type === 'wall' ? buildPreviewGeometry(preview, wall) : null),
+    () => (preview && isNativeWall(wall) ? buildPreviewGeometry(preview, wall) : null),
     [preview, wall],
   )
   useEffect(

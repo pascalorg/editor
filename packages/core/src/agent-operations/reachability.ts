@@ -1,5 +1,6 @@
 import { resolveBuildingForLevel, resolveLevelId } from '../lib/node-ancestry'
 import type { AnyNode, AnyNodeId, UnitNode } from '../schema'
+import { isNativeStair } from '../schema/element-base-kinds'
 import { getLevelAbove } from '../services/storey'
 import {
   type CirculationGeometryReason,
@@ -116,7 +117,7 @@ const FRAME_REASONS = ['multiple_buildings', 'tilted_buildings', 'floor_missing'
 
 function stairLevelIds(nodes: SceneNodes, id: string): string[] {
   const stair = nodes[id]
-  if (stair?.type !== 'stair') return []
+  if (!isNativeStair(stair)) return []
   const foot = stair.fromLevelId ?? resolveLevelId(stair, nodes)
   const head = stair.toLevelId ?? (foot ? getLevelAbove(foot, nodes)?.id : undefined)
   return [foot, head].filter((levelId): levelId is string => typeof levelId === 'string')

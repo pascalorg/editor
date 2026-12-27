@@ -8,10 +8,14 @@ import {
   type GridEvent,
   getLevelElevations,
   getWallBaseElevationForNodes,
+  isNativeDoor,
+  isNativeWall,
+  keyTurn,
   type RoofEvent,
   type RoofSegmentEvent,
   type SlabEvent,
   sceneRegistry,
+  TUNING,
   type WallEvent,
   type WallNode,
 } from '@pascal-app/core'
@@ -19,7 +23,6 @@ import {
   CursorSphere,
   EDITOR_LAYER,
   isGridSnapActive,
-  isMagneticSnapActive,
   markToolCancelConsumed,
   triggerSFX,
   useEditor,
@@ -36,8 +39,6 @@ import { leanToExtensionGeometryKey } from './geometry'
 import { leanToWallLocalPose, resolveLeanToWallSurfaceHit } from './layout'
 import {
   findLeanToSlabEdgePlacement,
-  LEAN_TO_RUN_CONNECT_SNAP_RADIUS,
-  LEAN_TO_RUN_MAGNETIC_SNAP_RADIUS,
   type LeanToPlanPlacementTarget,
   nextLeanToCanopyForm,
   nextLeanToPlacementRotation,
@@ -202,9 +203,7 @@ const LeanToExtensionTool = () => {
             activeLevelId,
             canopyForm: freestandingCanopyForm,
             flipProjection: chainFlipProjection,
-            maxDistance: isMagneticSnapActive()
-              ? LEAN_TO_RUN_MAGNETIC_SNAP_RADIUS
-              : LEAN_TO_RUN_CONNECT_SNAP_RADIUS,
+            maxDistance: TUNING.host.leanToRun,
             nodes,
             proposedEnd: point,
             start: chainStart,
@@ -407,7 +406,7 @@ const LeanToExtensionTool = () => {
       if (chainStart && isContinuous()) return updateContinuousObjectTarget(event)
       lastFreestandingEvent = null
       const nodes = sceneApi.nodes() as Record<AnyNodeId, AnyNode>
-      if (!isLeanToHostOnLevel(event.node, nodes, activeLevelId)) {
+      if (!isNativeWall(event.node) || !isLeanToHostOnLevel(event.node, nodes, activeLevelId)) {
         lastPreviewTarget = null
         setPreview(null)
         return null
@@ -468,10 +467,11 @@ const LeanToExtensionTool = () => {
         updateContinuousObjectTarget(event)
         return
       }
+      if (!isNativeDoor(event.node)) return
       const wallId = event.node.wallId ?? event.node.parentId
       const wall = wallId ? sceneApi.get<WallNode>(wallId as AnyNodeId) : undefined
       const wallObject = wall ? sceneRegistry.nodes.get(wall.id) : undefined
-      if (!(wall?.type === 'wall' && wallObject)) {
+      if (!(isNativeWall(wall) && wallObject)) {
         lastPreviewTarget = null
         setPreview(null)
         return
@@ -482,10 +482,11 @@ const LeanToExtensionTool = () => {
     const onDoorClick = (event: DoorEvent) => {
       lastMeshEventTime = event.nativeEvent.timeStamp
       const visibleTarget = lastPreviewTarget
+      if (!isNativeDoor(event.node)) return
       const wallId = event.node.wallId ?? event.node.parentId
       const wall = wallId ? sceneApi.get<WallNode>(wallId as AnyNodeId) : undefined
       const wallObject = wall ? sceneRegistry.nodes.get(wall.id) : undefined
-      if (!(wall?.type === 'wall' && wallObject)) return
+      if (!(isNativeWall(wall) && wallObject)) return
 
       const target = resolveLeanToDoorWallTarget(event, wall, wallObject)
       updateTarget(target)
@@ -584,10 +585,7 @@ const LeanToExtensionTool = () => {
         finishRun()
         return
       }
-      if (
-        chainStart &&
-        (event.key === 'r' || event.key === 'R' || event.key === 't' || event.key === 'T')
-      ) {
+      if (chainStart && keyTurn(event.key)) {
         event.preventDefault()
         chainFlipProjection = !chainFlipProjection
         triggerSFX('sfx:item-rotate')

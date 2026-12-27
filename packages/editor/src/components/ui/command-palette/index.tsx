@@ -1,17 +1,16 @@
 'use client'
 
 import type { AnyNodeId, LevelNode, MessageDescriptor } from '@pascal-app/core'
-import { usePascalI18n, useScene } from '@pascal-app/core'
-import { markPerfAction, useViewer } from '@pascal-app/viewer'
+import { useNodesOfKind, usePascalI18n, useScene } from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
 import { Command, defaultFilter, useCommandState } from 'cmdk'
 import { ChevronRight, Search } from 'lucide-react'
 import type { ReactNode, RefObject } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
-import { useShallow } from 'zustand/shallow'
 import { Dialog, DialogContent, DialogTitle } from './../../../components/ui/primitives/dialog'
 import { getLevelDisplayName } from '@pascal-app/core'
-import { markLevelSwitch } from '../../../lib/input-marks'
+import { navigateToLevel } from '../../../lib/level-selection'
 import { type CommandAction, useCommandRegistry } from '../../../store/use-command-registry'
 import { usePaletteViewRegistry } from '../../../store/use-palette-view-registry'
 
@@ -243,13 +242,8 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
   const wallMode = useViewer((s) => s.wallMode)
   const setWallMode = useViewer((s) => s.setWallMode)
 
-  const allLevels = useScene(
-    useShallow((s) =>
-      (Object.values(s.nodes).filter((n) => n.type === 'level') as LevelNode[]).sort(
-        (a, b) => a.level - b.level,
-      ),
-    ),
-  )
+  const levels = useNodesOfKind('level') as readonly LevelNode[]
+  const allLevels = useMemo(() => [...levels].sort((a, b) => a.level - b.level), [levels])
 
   // Platform detection
   useEffect(() => {
@@ -395,7 +389,11 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
                         // palette closes it, like the built-ins — otherwise the
                         // dialog overlay keeps swallowing clicks under a full-screen
                         // surface the command opened (Sheets).
-                        onSelect={() => (action.navigate ? action.execute() : run(() => action.execute()))}
+                        onSelect={() => {
+                          if (action.when?.() === false) return
+                          if (action.navigate) action.execute()
+                          else run(() => action.execute())
+                        }}
                         shortcut={action.shortcut}
                       />
                     ))}
@@ -424,14 +422,7 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
                       isActive={level.id === activeLevelId}
                       key={level.id}
                       label={getLevelDisplayName(level)}
-                      onSelect={() =>
-                        run(() => {
-                          if (level.id !== useViewer.getState().selection.levelId) {
-                            markLevelSwitch(level.id)
-                          }
-                          useViewer.getState().setSelection({ levelId: level.id })
-                        })
-                      }
+                      onSelect={() => run(() => navigateToLevel(level.id))}
                     />
                   ))}
                 </Command.Group>

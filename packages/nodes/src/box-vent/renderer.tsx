@@ -4,7 +4,7 @@ import {
   type AnyNodeId,
   type BoxVentNode,
   type RoofSegmentNode,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -27,34 +27,22 @@ import { boxVentMaterialSlots, buildPlainBoxVentGeometry } from './plain-geometr
  */
 const BoxVentRenderer = ({ node: storeNode }: { node: BoxVentNode }) => {
   const ref = useRef<THREE.Group>(null!)
-  useRegistry(storeNode.id, 'box-vent', ref)
-  const handlers = useNodeEvents(storeNode, 'box-vent')
+  useRegistry(storeNode.id, 'roof-vent', ref)
+  const handlers = useNodeEvents(storeNode, 'roof-vent')
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const overrides = useLiveNodeOverrides(
-    (s) => s.get(storeNode.id as AnyNodeId) as Partial<BoxVentNode> | undefined,
-  )
-  const node: BoxVentNode = overrides ? ({ ...storeNode, ...overrides } as BoxVentNode) : storeNode
+  const node: BoxVentNode = useLiveNode(storeNode)
 
   const segment = useScene((state) =>
     node.roofSegmentId
       ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined,
   )
-  const segmentOverrides = useLiveNodeOverrides((s) =>
-    node.roofSegmentId
-      ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
-      : undefined,
-  )
-  const effectiveSegment: RoofSegmentNode | undefined = segment
-    ? segmentOverrides
-      ? ({ ...segment, ...segmentOverrides } as RoofSegmentNode)
-      : segment
-    : undefined
+  const effectiveSegment: RoofSegmentNode | undefined = useLiveNode(segment)
 
   const hasTrim = Boolean(effectiveSegment && segmentHasTrim(effectiveSegment))
   const trimKey = hasTrim ? segmentTrimKey(effectiveSegment) : 'none'

@@ -3,10 +3,11 @@ import type {
   AnyNodeId,
   CabinetModuleNode as CabinetModuleNodeType,
   CabinetNode as CabinetNodeType,
-  HandleDescriptor,
-  LinearResizeHandle,
+  ExtentHandle,
+  CanonicalHandleDescriptor as HandleDescriptor,
   SceneApi,
 } from '@pascal-app/core'
+import { keyLabel, TUNING } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import {
   type CabinetEditableNode,
@@ -81,10 +82,6 @@ const MIN_CABINET_CARCASS_HEIGHT = 0.4
 
 const CABINET_ADJACENCY_EPSILON = 1e-4
 
-const CABINET_DEPTH_SNAP_THRESHOLD = 0.02
-
-const CABINET_WIDTH_SNAP_THRESHOLD = 0.08
-
 function cabinetModuleSideOpen(
   module: CabinetModuleNodeType,
   side: 'left' | 'right',
@@ -107,7 +104,7 @@ function cabinetModuleConnectedNeighbor(
 ): CabinetModuleNodeType | undefined {
   const parent = module.parentId ? sceneApi.get(module.parentId as AnyNodeId) : undefined
   if (!isCabinetRun(parent)) return undefined
-  const modules = sortRunModules(cabinetModulesForRun(parent, sceneApi.nodes()))
+  const modules = cabinetModulesForRun(parent, sceneApi.nodes())
   const index = modules.findIndex((entry) => entry.id === module.id)
   if (index < 0 || cabinetModuleSideOpen(module, side, sceneApi)) return undefined
   return side === 'left' ? modules[index - 1] : modules[index + 1]
@@ -658,7 +655,7 @@ function snapCabinetWidth(
   if (gap <= CABINET_ADJACENCY_EPSILON) return width
 
   const targetWidth = node.width + gap - (nested ? 0 : cabinetWallWidthGap(node, side, sceneApi))
-  return targetWidth > node.width && Math.abs(width - targetWidth) <= CABINET_WIDTH_SNAP_THRESHOLD
+  return targetWidth > node.width && Math.abs(width - targetWidth) <= TUNING.line.cabinetSide
     ? targetWidth
     : width
 }
@@ -813,7 +810,7 @@ function commitCabinetManualWidth(
 function cabinetWidthHandle(side: 'left' | 'right'): HandleDescriptor<CabinetEditableNode> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: (node, sceneApi) => {
@@ -1045,7 +1042,7 @@ function snapCabinetDepth(
     const connected = cabinetWidthConnectedNeighbor(node, side, sceneApi)
     if (!connected || isCabinetWidthFiller(connected)) continue
     const distance = Math.abs(requestedDepth - connected.depth)
-    if (distance <= CABINET_DEPTH_SNAP_THRESHOLD && distance < closestDistance) {
+    if (distance <= TUNING.line.cabinetDepth && distance < closestDistance) {
       snappedDepth = connected.depth
       closestDistance = distance
     }
@@ -1053,9 +1050,9 @@ function snapCabinetDepth(
   return snappedDepth
 }
 
-function cabinetDepthHandle(): LinearResizeHandle<CabinetEditableNode> {
+function cabinetDepthHandle(): ExtentHandle<CabinetEditableNode> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'min',
     min: MIN_CABINET_DEPTH,
@@ -1343,7 +1340,7 @@ function cabinetWallDepthBounds(
 function cabinetWallGroupDepthHandles(
   selected: CabinetEditableNode,
   sceneApi: SceneApi,
-): LinearResizeHandle<CabinetEditableNode>[] {
+): ExtentHandle<CabinetEditableNode>[] {
   const targets = cabinetWallTargets(selected, sceneApi)
   if (targets.length < 2) return []
   const cornerIndex = buildWallCornerDepthIndex(sceneApi.nodes())
@@ -1388,7 +1385,7 @@ function cabinetWallGroupDepthHandles(
       return Math.min(bounds.max, Math.max(bounds.min, requestedDepth))
     }
     return {
-      kind: 'linear-resize',
+      kind: 'extent',
       axis,
       anchor: positive ? 'min' : 'max',
       min: () => depthBounds().min,
@@ -1396,7 +1393,7 @@ function cabinetWallGroupDepthHandles(
       currentValue: () =>
         sceneApi.get<CabinetEditableNode>(representative.id as AnyNodeId)?.depth ??
         representative.depth,
-      overrideTarget: () => representative.id as AnyNodeId,
+      target: () => representative.id as AnyNodeId,
       apply: (_node, depth) => ({ depth }),
       previewOverrides: (_node, depth, liveSceneApi) =>
         cabinetWallDepthPreview(
@@ -1449,7 +1446,7 @@ function cabinetConnectedRunDepthHandle(
   selected: CabinetNodeType,
   target: CabinetNodeType,
   sceneApi: SceneApi,
-): LinearResizeHandle<CabinetNodeType> {
+): ExtentHandle<CabinetNodeType> {
   const nodes = sceneApi.nodes() as Readonly<Record<AnyNodeId, AnyNode>>
   const selectedWorld = cabinetDuplicateWorldPose(selected, nodes)
   const targetWorld = cabinetDuplicateWorldPose(target, nodes)
@@ -1505,7 +1502,7 @@ function cabinetConnectedRunDepthHandle(
     return Math.min(bounds.max, Math.max(bounds.min, depth))
   }
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis,
     anchor: positive ? 'min' : 'max',
     min: (_node, liveSceneApi) => targetDepthBounds(liveSceneApi).min,
@@ -1514,7 +1511,7 @@ function cabinetConnectedRunDepthHandle(
       node.id === target.id
         ? node.depth
         : (sceneApi.get<CabinetNodeType>(target.id as AnyNodeId)?.depth ?? target.depth),
-    overrideTarget: () => target.id as AnyNodeId,
+    target: () => target.id as AnyNodeId,
     apply: (_node, depth) => ({ depth }),
     previewOverrides: (_node, depth, liveSceneApi) => {
       const liveTarget = liveSceneApi.get<CabinetNodeType>(target.id as AnyNodeId) ?? target
@@ -1568,7 +1565,7 @@ function cabinetConnectedRunDepthHandle(
 
 function cabinetHeightHandle(): HandleDescriptor<CabinetEditableNode> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_CABINET_CARCASS_HEIGHT,
@@ -1587,7 +1584,7 @@ function cabinetHeightHandle(): HandleDescriptor<CabinetEditableNode> {
 
 function cabinetRotateHandle(): HandleDescriptor<CabinetEditableNode> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     shape: 'rotate',
     apply: (initial, delta, sceneApi) => {
@@ -1724,11 +1721,14 @@ export const cabinetEditContribution: NodeEditContribution<typeof CabinetNode> =
       run: (node: AnyNode) => toggleCabinetOperationState(node.id as AnyNodeId),
     },
   },
+  // Its own tool, for what the shared families do not have: a run stretched in legs with its turns,
+  // a typed place and typed sizes, cabinet or island. One cabinet put down goes through the shared
+  // place-on-surface gesture inside it (`./placement`).
   tool: () => import('./tool'),
   toolHints: [
     { key: 'Click', label: 'Place cabinet' },
     {
-      key: 'I',
+      key: keyLabel('island'),
       label: 'Placement type',
       chip: {
         subscribe: (onChange) => useCabinetPlacementType.subscribe(onChange),
@@ -1740,7 +1740,7 @@ export const cabinetEditContribution: NodeEditContribution<typeof CabinetNode> =
       },
     },
     { key: 'Alt', label: 'Force place' },
-    { key: 'R / T', label: 'Rotate' },
+    { key: keyLabel('turn', 'turnBack'), label: 'Rotate' },
     { key: 'Esc', label: 'Cancel run / exit' },
   ],
 }

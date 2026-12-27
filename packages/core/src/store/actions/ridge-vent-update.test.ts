@@ -2,8 +2,12 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { createDefaultRidgeVentsForSegment, RidgeVentNode } from '../../schema/nodes/ridge-vent'
 import { RoofNode } from '../../schema/nodes/roof'
 import { RoofSegmentNode } from '../../schema/nodes/roof-segment'
+import { isRidgeVent } from '../../schema/nodes/roof-vent'
 import type { AnyNode, AnyNodeId } from '../../schema/types'
 import useScene from '../use-scene'
+
+// These drafts precede relationship projection, as on first load of an old map.
+const source = { familyVersions: { roof: 4, 'roof-segment': 7, 'roof-vent': 0 } }
 
 type RafFn = (cb: (t: number) => void) => number
 ;(globalThis as unknown as { requestAnimationFrame?: RafFn }).requestAnimationFrame ??= ((
@@ -63,6 +67,7 @@ describe('roof segment default ridge vents', () => {
         [custom.id]: custom as AnyNode,
       } as Record<AnyNodeId, AnyNode>,
       [roof.id as AnyNodeId],
+      source,
     )
 
     const oldDefaultIds = defaults.map((vent) => vent.id)
@@ -86,7 +91,7 @@ describe('roof segment default ridge vents', () => {
     expect(
       nextDefaultIds.some((id) => {
         const node = useScene.getState().nodes[id as AnyNodeId]
-        return node?.type === 'ridge-vent' && node.length > (defaults[0]?.length ?? 0)
+        return isRidgeVent(node) && node.length > (defaults[0]?.length ?? 0)
       }),
     ).toBe(true)
   })
@@ -114,6 +119,7 @@ describe('roof segment default ridge vents', () => {
         ),
       } as Record<AnyNodeId, AnyNode>,
       [roof.id as AnyNodeId],
+      source,
     )
 
     useScene
@@ -123,7 +129,7 @@ describe('roof segment default ridge vents', () => {
     const next = useScene.getState().nodes[segment.id as AnyNodeId] as RoofSegmentNode
     const lengths = next.children
       .map((id) => useScene.getState().nodes[id as AnyNodeId])
-      .flatMap((node) => (node?.type === 'ridge-vent' ? [node.length] : []))
+      .flatMap((node) => (isRidgeVent(node) ? [node.length] : []))
     const expected = createDefaultRidgeVentsForSegment(next).map((vent) => vent.length)
     expect(lengths).toEqual(expected)
     expect(lengths[0]).toBeGreaterThan(defaults[0]?.length ?? 0)
@@ -155,6 +161,7 @@ describe('roof segment default ridge vents', () => {
         ),
       } as Record<AnyNodeId, AnyNode>,
       [roof.id as AnyNodeId],
+      source,
     )
 
     const originalDefaultId = defaults[0]?.id as AnyNodeId
@@ -194,6 +201,7 @@ describe('roof segment default ridge vents', () => {
         [segment.id]: segment as AnyNode,
       } as Record<AnyNodeId, AnyNode>,
       [roof.id as AnyNodeId],
+      source,
     )
 
     useScene.getState().updateNode(
@@ -208,10 +216,23 @@ describe('roof segment default ridge vents', () => {
       | undefined
 
     expect(nextSegment?.children).toHaveLength(1)
-    expect(useScene.getState().nodes[nextSegment?.children[0] as AnyNodeId]).toMatchObject({
-      type: 'ridge-vent',
+    const typeId = 'element-type_ridge-vent'
+    const ventId = nextSegment?.children[0] as AnyNodeId
+    expect(useScene.getState().nodes[ventId]).toMatchObject({
+      type: 'roof-vent',
+      typeId,
+      shapeSource: { kind: 'native', recipeId: 'ridge-vent' },
       roofSegmentId: segment.id,
     })
+    expect(useScene.getState().rootNodeIds).toEqual([roof.id, typeId])
+    expect(useScene.getState().nodes[typeId]).toMatchObject({
+      bimClass: 'air-terminal',
+      shapeSource: { kind: 'native', recipeId: 'ridge-vent' },
+    })
+    useScene.temporal.getState().undo()
+    expect(useScene.getState().rootNodeIds).toEqual([roof.id])
+    expect(useScene.getState().nodes[typeId]).toBeUndefined()
+    expect(useScene.getState().nodes[ventId]).toBeUndefined()
   })
 
   test('regenerates default ridge vents when Dutch auto-vent fields change', () => {
@@ -241,6 +262,7 @@ describe('roof segment default ridge vents', () => {
         ),
       } as Record<AnyNodeId, AnyNode>,
       [roof.id as AnyNodeId],
+      source,
     )
 
     const originalDefaultIds = defaults.map((vent) => vent.id)
@@ -300,6 +322,7 @@ describe('roof segment default ridge vents', () => {
         [legacyDefault.id]: legacyDefault as AnyNode,
       } as Record<AnyNodeId, AnyNode>,
       [roof.id as AnyNodeId],
+      source,
     )
 
     useScene.getState().updateNode(
@@ -349,6 +372,7 @@ describe('roof segment default ridge vents', () => {
         [userVent.id]: userVent as AnyNode,
       } as Record<AnyNodeId, AnyNode>,
       [roof.id as AnyNodeId],
+      source,
     )
 
     useScene.getState().updateNode(
@@ -390,6 +414,7 @@ describe('roof segment default ridge vents', () => {
         [segment.id]: segment as AnyNode,
       } as Record<AnyNodeId, AnyNode>,
       [roof.id as AnyNodeId],
+      source,
     )
 
     useScene.getState().updateNode(

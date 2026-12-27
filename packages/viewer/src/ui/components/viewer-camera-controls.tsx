@@ -3,7 +3,7 @@
 import { type CameraControlFrameEvent, emitter, useNodesOfKind } from '@pascal-app/core'
 import { CameraControls, type CameraControlsImpl } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { type TapOptions, trackPointerGestures } from '../../lib/pointer-gesture'
 import useViewer from '../../store/use-viewer'
 import {
@@ -33,11 +33,14 @@ export type ViewerCameraControlsProps = {
   glbActive?: boolean
   /** A `?camera=` pose owns the opening view. */
   holdOpening?: boolean
+  /** Scale the projection with a side-by-side pane, preserving the horizontal framing. */
+  halfWidth?: boolean
 }
 
 export const ViewerCameraControls = ({
   glbActive = false,
   holdOpening = false,
+  halfWidth = false,
   mouseButtons: mouseOverrides,
   touches: touchOverrides,
   limits,
@@ -53,6 +56,20 @@ export const ViewerCameraControls = ({
   const opened = useRef(false)
   const camera = useThree((state) => state.camera)
   const publishNavigationPose = useViewerCameraNavigationSync(controls)
+
+  // Scale the current zoom, never replay the opening pose. This keeps the
+  // target, orbit, user zoom and any in-flight inspection move intact.
+  const previousPane = useRef({ camera, halfWidth: false })
+  useLayoutEffect(() => {
+    const control = controls.current
+    if (!control || walkthroughMode) return
+    const previous = previousPane.current
+    previousPane.current = { camera, halfWidth }
+    const wasHalfWidth = previous.camera === camera && previous.halfWidth
+    if (wasHalfWidth === halfWidth) return
+    void control.zoomTo(camera.zoom * (halfWidth ? 0.5 : 2), false)
+    control.update(0)
+  }, [camera, halfWidth, walkthroughMode])
 
   const canvas = useThree((state) => state.gl.domElement)
   const { mouseButtons, touches } = useMemo(

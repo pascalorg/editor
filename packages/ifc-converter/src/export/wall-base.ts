@@ -100,6 +100,19 @@ export function wallBaseCells(wall: WallNode, support: WallSupport, top: number)
   return cells
 }
 
+/** The strip of plan across a wall's chord from fraction `from` to `to`, open past the wall's ends. */
+export function chordBand(wall: WallNode, from: number, to: number): [number, number][] {
+  const [dx, dz] = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]]
+  const reach = 100 / Math.hypot(dx, dz)
+  const [a, b] = [from <= 0 ? -reach : from, to >= 1 ? 1 + reach : to]
+  return [
+    [a, -reach],
+    [b, -reach],
+    [b, reach],
+    [a, reach],
+  ].map(([t, side]) => [wall.start[0] + dx * t! - dz * side!, wall.start[1] + dz * t! + dx * side!])
+}
+
 /**
  * Plan band (Pascal x/z) covering a cell's run and side, generously past the
  * faces and past the wall ends so mitred corners are included — the same

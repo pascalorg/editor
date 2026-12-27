@@ -225,6 +225,7 @@ async function startEditorUnlocked(
     ...process.env,
     NODE_ENV: 'production',
     HOSTNAME: state.host,
+    PASCAL_AUTH: 'loopback',
     PORT: String(port),
     PASCAL_DATA_DIR: options.paths.data,
     PASCAL_INSTANCE_ID: instanceId,

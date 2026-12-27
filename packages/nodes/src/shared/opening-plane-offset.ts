@@ -1,4 +1,38 @@
-import { type DoorNode, resolveOpeningFrameDepth, type WindowNode } from '@pascal-app/core'
+import {
+  type DoorNode,
+  type FloorplanGeometry,
+  type GeometryContext,
+  resolveOpeningFrameDepth,
+  WallNode,
+  type WindowNode,
+} from '@pascal-app/core'
+
+const detachedPlanWall = WallNode.parse({
+  id: 'wall_detached-opening-plan',
+  start: [0, 0],
+  end: [1, 0],
+})
+
+/** Reuse the opening's real symbol when its placement ghost has no wall yet. */
+export function buildDetachedOpeningPlan<N extends DoorNode | WindowNode>(
+  node: N,
+  ctx: GeometryContext,
+  build: (node: N, ctx: GeometryContext) => FloorplanGeometry | null,
+): FloorplanGeometry | null {
+  if (ctx.parent?.type !== 'level') return null
+  const [x, y, z] = node.position
+  const wall = {
+    ...detachedPlanWall,
+    parentId: node.parentId,
+    start: [x - node.width / 2, z] as [number, number],
+    end: [x + node.width / 2, z] as [number, number],
+  }
+  // This is only the pure plan builder's context, never a scene node or a mesh.
+  return build(
+    { ...node, parentId: wall.id, wallId: wall.id, position: [node.width / 2, y, 0] },
+    { ...ctx, parent: wall, siblings: [], levelData: undefined },
+  )
+}
 
 type PlanarOpening = Pick<DoorNode | WindowNode, 'position' | 'wallId' | 'parentId'>
 

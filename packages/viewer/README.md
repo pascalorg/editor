@@ -458,6 +458,8 @@ Both optional props default to `false`: `glbActive` lets `GlbScene` frame the ba
 invalid input returns `null`. Coordinates are bounded to ±1000 metres, position and target must
 be at least 0.01 metres apart, and optional FOV is 10–120 degrees. `savedSceneCamera(nodes)`
 resolves the site's saved camera, then the building's, returning `OpeningCameraPose | null`.
+It retains a valid saved perspective FOV; an orthographic bookmark supplies only its orbit pose
+to this helper.
 `OpeningCameraPose` has `position` and `target` tuples and an optional `fov`.
 
 For an explicit pose, pass `holdOpening={true}` to the controls and mount `ViewerOpeningCamera`
@@ -492,4 +494,4 @@ const externalUrl = resolveCdnUrl('https://example.com/model.glb')
 
 ## License
 
-MIT
+MIT for package source code (see [`LICENSE`](LICENSE)). Default remote assets, icons, and sound effects served from `editor.pascal.app` or [`apps/editor/public`](https://github.com/pascalorg/editor/tree/main/apps/editor/public) have separate licence terms; see [`ASSETS.md`](https://github.com/pascalorg/editor/blob/main/ASSETS.md).

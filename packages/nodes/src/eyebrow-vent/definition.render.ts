@@ -1,34 +1,42 @@
-import {
-  EyebrowVentNode as EyebrowVentNodeSchema,
-  eyebrowVentSlots,
-  storedPlacementFrame,
-} from '@pascal-app/core'
+import { coreDefinitions, EyebrowVentNode as EyebrowVentNodeSchema } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
+import { slopeSeatedFrame } from '../shared/roof-hosted-frames'
 import { buildEyebrowVentFloorplan } from './floorplan'
 import { EyebrowVentNode } from './schema'
 
 export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVentNode> & {
-  kind: 'eyebrow-vent'
+  kind: 'roof-vent'
 } = {
-  kind: 'eyebrow-vent',
+  kind: 'roof-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: 3,
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['roof-vent'],
   schema: EyebrowVentNode,
-  frame: storedPlacementFrame,
+  frame: slopeSeatedFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
     const stub = EyebrowVentNodeSchema.parse({
       id: 'eyebrow-vent_default' as never,
-      type: 'eyebrow-vent',
+      type: 'roof-vent',
     })
     const { id: _id, type: _type, ...rest } = stub
     return rest
   },
   capabilities: {
+    ...coreDefinitions['roof-vent'],
+    movable: { axes: ['x', 'z'], gridSnap: true },
+    alignmentFootprint: (node) => {
+      const n = node as EyebrowVentNode
+      return {
+        shape: 'box',
+        dimensions: [n.width, n.height, n.depth],
+        rotation: [0, n.rotation, 0],
+      }
+    },
     exterior: true,
-    slots: eyebrowVentSlots,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
@@ -45,7 +53,7 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
   },
   floorplan: buildEyebrowVentFloorplan,
   presentation: {
-    label: 'Eyebrow Vent',
+    label: 'Eyebrow vent',
     description: 'Low curved lens-shaped roof vent with a louvered front.',
     icon: { kind: 'url', src: '/icons/eyebrow-vent.webp' },
     paletteSection: 'structure',

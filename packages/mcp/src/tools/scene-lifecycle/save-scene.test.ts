@@ -94,6 +94,46 @@ describe('save_scene', () => {
     expect(parsed.nodeCount).toBe(1)
   })
 
+  test('provided legacy renamed and retired nodes save after migration', async () => {
+    const graph = bridge.exportJSON()
+    const level = Object.values(graph.nodes).find((node) => node.type === 'level') as LevelNode
+    const mesh = {
+      id: 'custom-mesh_legacy',
+      type: 'custom-mesh',
+      object: 'node',
+      parentId: level.id,
+      visible: true,
+      position: [0, 0, 0],
+      rotation: 0,
+      scale: [1, 1, 1],
+      children: [],
+    }
+    const retired = { id: 'drawing-sheet_legacy', type: 'drawing-sheet', parentId: level.id }
+    const result = await client.callTool({
+      name: 'save_scene',
+      arguments: {
+        name: 'Legacy',
+        includeCurrentScene: false,
+        graph: {
+          ...graph,
+          nodes: {
+            ...graph.nodes,
+            [level.id]: { ...level, children: [...level.children, mesh.id, retired.id] },
+            [mesh.id]: mesh,
+            [retired.id]: retired,
+          },
+        },
+      },
+    })
+    expect(result.isError, JSON.stringify(result)).toBeFalsy()
+    const saved = (await store.load(
+      parseToolText(result.content as StoredTextContent[]).id as string,
+    ))!.graph
+    expect(saved.nodes).not.toHaveProperty(mesh.id)
+    expect(saved.nodes).not.toHaveProperty(retired.id)
+    expect(saved.nodes['block_legacy']?.type).toBe('block')
+  })
+
   /** The default scene's level with a walled 8 × 6 room and a roof on its walls, as a graph. */
   function roofedGraph() {
     const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level') as LevelNode
@@ -108,7 +148,12 @@ describe('save_scene', () => {
       position: [4, 0, 3],
       support: { kind: 'walls' },
     })
-    const segment = RoofSegmentNode.parse({ parentId: roof.id, width: 8, depth: 6 })
+    const segment = RoofSegmentNode.parse({
+      parentId: roof.id,
+      containedIn: level.id,
+      width: 8,
+      depth: 6,
+    })
     const walls = corners.map((start, i) =>
       WallNode.parse({ parentId: level.id, start, end: corners[(i + 1) % 4], height: 2.5 }),
     )
@@ -208,13 +253,13 @@ describe('save_scene', () => {
               [-5, 5],
             ],
           },
-          children: [],
+          children: [itemId],
         },
         [itemId]: {
           object: 'node',
           id: itemId,
           type: 'item',
-          parentId: null,
+          parentId: siteId,
           visible: true,
           metadata: {},
           position: [0, 0, 0],

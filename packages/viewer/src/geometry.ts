@@ -18,6 +18,7 @@ export {
   CEILING_REGION_MESH,
   type CeilingGeometryDeps,
   ceilingMaterialSlots,
+  collectCeilingHoles,
   flatCeilingGeometry,
   generateCeilingGeometry,
   plainPartToOwnedGeometry,
@@ -42,6 +43,7 @@ export {
   poseDoorMovingParts,
   resolveDoorGeometryDependencies,
 } from './systems/door/door-recipe'
+export * from './systems/roof/roof-cuts'
 export * from './systems/roof/roof-recipe'
 export { roofMaterialSlots } from './systems/roof/roof-slot-descriptors'
 export { levelWallCladdingRef, levelWallFaceRef } from './systems/roof/roof-wall-materials'
@@ -54,20 +56,25 @@ export {
   buildOpeningCutoutGeometry,
   buildOpeningCutoutShape,
   getOpeningCutoutBottomPadding,
+  wallOpeningCuts,
 } from './systems/wall/opening-cutout-geometry'
 export {
   getWallFaceBaseAt,
   getWallFinishData,
+  getWallFinishPaletteKey,
   getWallFinishRefs,
   type WallFaceBaseRun,
   type WallFinishGeometryData,
+  type WallUnderpinningPalette,
 } from './systems/wall/wall-finish-data'
 export {
   applyWorldPlanarWallUVs,
   generateExtrudedWall,
   mergeWallCutoutBrushes,
+  type ResolvedWallCuts,
   WALL_UV_UNIT_SCALE,
   WALL_UV_Y_AXIS,
+  type WallCutter,
   type WallTerrainBottomSampler,
 } from './systems/wall/wall-geometry'
 export {

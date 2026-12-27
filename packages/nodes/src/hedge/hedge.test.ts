@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
-  type AnyNodeId,
   BuildingNode,
   clearSceneHistory,
-  createSceneApi,
   createTerrainField,
   encodeTerrainField,
   type GeometryContext,
@@ -15,7 +13,6 @@ import {
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
   SlabNode,
-  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import { Mesh, PerspectiveCamera, Scene } from 'three'
@@ -23,11 +20,9 @@ import { WebGPURenderer } from 'three/webgpu'
 import { siteKindsOnChangedGround } from '../shared/site-ground-invalidation'
 import { hedgeDefinition } from './definition'
 import { buildHedgeFloorplan } from './floorplan'
-import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { buildHedgeGeometry } from './geometry'
 import { hedgeMaterial } from './material'
 import { hedgeParametrics } from './parametrics'
-import { placeHedge } from './placement'
 
 const hedgesOnChangedGround = (nodes: Record<string, AnyNode>, previous: Map<string, unknown[]>) =>
   siteKindsOnChangedGround(nodes, previous, 'hedge', SITE_GROUND_DEPENDENCY_TYPES)
@@ -281,12 +276,7 @@ describe('the hedge definition', () => {
     expect(hedgeDefinition.capabilities.drawTool).toBe(true)
     expect(hedgeDefinition.floorplanScope).toBe('site')
     expect(hedgeDefinition.system).toBeDefined()
-    expect(typeof (await hedgeDefinition.tool?.())?.default).toBe('function')
-    const extension = hedgeDefinition.extensions?.['pascal:editor/floorplan'] as
-      | { tool?: () => Promise<{ default: unknown }> }
-      | undefined
-    expect(typeof (await extension?.tool?.())?.default).toBe('function')
-    expect(hedgeDefinition.floorplanMoveTarget).toBe(hedgeFloorplanMoveTarget)
+    expect(hedgeDefinition.placement?.family).toBe('draw-along-path')
     expect(HedgeNode.parse({ id: 'hedge_x', ...hedgeDefinition.defaults() }).path).toHaveLength(2)
   })
 
@@ -330,52 +320,9 @@ describe('a hedge in the scene', () => {
   const hedges = () =>
     Object.values(useScene.getState().nodes).filter((n): n is HedgeNode => n.type === 'hedge')
 
-  test('drawing one plants it through the agents’ operation and selects it', () => {
-    const selected: string[] = []
-    const id = placeHedge(
-      createSceneApi(useScene),
-      [
-        [0, 0],
-        [4, 0],
-        [4, 3],
-      ],
-      (hedgeId) => selected.push(hedgeId),
-    )
-
-    expect(hedges()).toHaveLength(1)
-    expect(selected).toEqual([id as AnyNodeId])
-    expect(hedges()[0]).toMatchObject({
-      parentId: site.id,
-      path: [
-        [0, 0],
-        [4, 0],
-        [4, 3],
-      ],
-      gen: 1,
-    })
-  })
-
-  test('a line that cannot be a hedge places nothing and throws nothing', () => {
-    const none = () => {
-      throw new Error('nothing to select')
-    }
-    expect(
-      placeHedge(
-        createSceneApi(useScene),
-        [
-          [0, 0],
-          [0.01, 0],
-        ],
-        none,
-      ),
-    ).toBeNull()
-    useScene.setState({ nodes: {}, rootNodeIds: [] } as never)
-    expect(placeHedge(createSceneApi(useScene), line, none)).toBeNull()
-    expect(hedges()).toHaveLength(0)
-  })
-
   test('Randomise gives it another seed in one write', () => {
-    const id = placeHedge(createSceneApi(useScene), line, () => {}) as AnyNodeId
+    const { id } = hedge()
+    useScene.getState().createNode(hedge(), site.id)
     const seeds = new Set<number>()
     for (let i = 0; i < 8; i++) {
       hedgeParametrics.actions?.[0]?.onClick(useScene.getState().nodes[id] as HedgeNode)
@@ -383,54 +330,6 @@ describe('a hedge in the scene', () => {
     }
     expect(seeds.size).toBeGreaterThan(1)
     expect(hedges()).toHaveLength(1)
-  })
-
-  test('moving previews its whole line without persistence and commits once with its openings', () => {
-    const node = hedge({ gaps: [{ at: 4, width: 1 }] })
-    useScene.setState({ nodes: { [site.id]: site, [node.id]: node } } as never)
-    const session = hedgeFloorplanMoveTarget({
-      node: useScene.getState().nodes[node.id as AnyNodeId],
-      nodes: useScene.getState().nodes as Record<AnyNodeId, AnyNode>,
-    } as never)
-    // The first point is where the hedge is grabbed; it then follows the cursor from there.
-    for (const planPoint of [
-      [4, 0],
-      [7, 2],
-    ])
-      session?.apply({
-        planPoint,
-        modifiers: { shiftKey: true, altKey: false, ctrlKey: false, metaKey: false },
-      } as never)
-
-    expect(useScene.getState().nodes[node.id as AnyNodeId]).toEqual(node)
-    expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({
-      path: [
-        [3, 2],
-        [11, 2],
-      ],
-    })
-    let writes = 0
-    const unsubscribe = useScene.subscribe((next, before) => {
-      if (next.nodes !== before.nodes) writes++
-    })
-    try {
-      expect(session?.canCommit?.()).toBe(true)
-      expect(session?.canCommit?.()).toBe(true)
-      expect(writes).toBe(0)
-      session?.commit?.()
-      expect(writes).toBe(1)
-      expect(useScene.getState().nodes[node.id as AnyNodeId]).toMatchObject({
-        path: [
-          [3, 2],
-          [11, 2],
-        ],
-        gaps: [{ at: 4, width: 1 }],
-      })
-      expect(useLiveNodeOverrides.getState().get(node.id)).toBeUndefined()
-    } finally {
-      unsubscribe()
-      useLiveNodeOverrides.getState().clear(node.id)
-    }
   })
 })
 

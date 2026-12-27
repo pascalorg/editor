@@ -1,3 +1,4 @@
+import { familyVersionFields } from '../../ingress/family-versions'
 import { ElementNode } from '../../schema/nodes/element'
 import type { SceneSnapshot } from '../../store/history-control'
 import { overridePlacement, placeElementSet } from '../element-ops'
@@ -13,6 +14,7 @@ for (const size of [10000, 30000, 50000]) {
     ElementNode.parse({ bimClass: 'column', containedIn: null }),
   )
   const snapshot: SceneSnapshot = {
+    ...familyVersionFields(),
     nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
     rootNodeIds: nodes.map((node) => node.id),
     collections: {},

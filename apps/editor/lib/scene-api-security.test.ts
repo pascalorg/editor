@@ -17,13 +17,27 @@ function restoreEnv(key: keyof NodeJS.ProcessEnv): void {
   else process.env[key] = OLD_ENV[key]
 }
 
-test('allows loopback scene API requests without a token', () => {
+test('allows loopback scene API requests without a token on a loopback-only server', () => {
   delete process.env.PASCAL_SCENE_API_TOKEN
+  process.env.PASCAL_AUTH = 'loopback'
   const request = new Request('http://127.0.0.1:3000/api/scenes', {
     headers: { host: '127.0.0.1:3000' },
   })
 
   expect(guardSceneApiRequest(request)).toBeNull()
+})
+
+test('a loopback Host header alone does not unlock the scene API', async () => {
+  delete process.env.PASCAL_SCENE_API_TOKEN
+  delete process.env.PASCAL_AUTH
+  const request = new Request('http://0.0.0.0:3000/api/scenes', {
+    headers: { host: 'localhost', 'x-forwarded-for': '127.0.0.1', 'x-real-ip': '127.0.0.1' },
+  })
+
+  const response = guardSceneApiRequest(request)
+
+  expect(response?.status).toBe(503)
+  expect(await response?.json()).toEqual({ error: 'scene_api_token_required' })
 })
 
 test('requires a token for non-loopback scene API requests', async () => {

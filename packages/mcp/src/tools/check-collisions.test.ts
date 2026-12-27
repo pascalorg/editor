@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { ItemNode } from '@pascal-app/core/schema'
+import { CeilingNode, ItemNode, ProceduralItemNode } from '@pascal-app/core/schema'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { registerCheckCollisions } from './check-collisions'
 
@@ -314,6 +314,425 @@ describe('check_collisions', () => {
       id: orphan.id,
       name: orphan.name ?? orphan.asset.name,
       reason: 'unresolved_level',
+    })
+  })
+
+  describe('procedural-item support (#1255)', () => {
+    const blockRecipe = {
+      version: 1,
+      name: 'M0 D2.5 Overlap Block',
+      description: 'A solid 2 m by 2 m by 0.9 m floor-standing test block.',
+      classification: {
+        category: 'test_furniture',
+        functionTags: ['test'],
+        tags: ['collision'],
+      },
+      parameters: [
+        {
+          id: 'width',
+          label: 'Width',
+          default: 2,
+          min: 2,
+          max: 2,
+          step: 0.1,
+          unit: 'm',
+          axis: 'x',
+        },
+        {
+          id: 'depth',
+          label: 'Depth',
+          default: 2,
+          min: 2,
+          max: 2,
+          step: 0.1,
+          unit: 'm',
+          axis: 'z',
+        },
+        {
+          id: 'height',
+          label: 'Height',
+          default: 0.9,
+          min: 0.9,
+          max: 0.9,
+          step: 0.1,
+          unit: 'm',
+          axis: 'y',
+        },
+      ],
+      slots: [{ id: 'wood', label: 'Wood', color: '#8b5a2b', finish: 'wood' }],
+      parts: [
+        {
+          id: 'block',
+          label: 'Block',
+          count: 1,
+          shapes: [
+            {
+              id: 'body',
+              primitive: 'box',
+              slot: 'wood',
+              size: ['width', 'height', 'depth'],
+              position: [0, { op: 'div', args: ['height', 2] }, 0],
+              support: true,
+            },
+          ],
+        },
+      ],
+      constraints: [],
+    }
+
+    function makeProcedural(
+      id: string,
+      position: [number, number, number],
+      extra: Record<string, unknown> = {},
+    ) {
+      return ProceduralItemNode.parse({
+        object: 'node',
+        id,
+        type: 'procedural-item',
+        name: id,
+        visible: true,
+        metadata: {},
+        recipe: blockRecipe,
+        parameters: { width: 2, depth: 2, height: 0.9 },
+        slots: {},
+        position,
+        rotation: [0, 0, 0],
+        children: [],
+        attachments: {},
+        ...extra,
+      })
+    }
+
+    test('detects overlapping floor-standing procedural-item nodes and populates checkedItems', async () => {
+      const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+      const a = makeProcedural('procedural-item_m0d25_proc_a', [0, 0, 0], {
+        name: 'M0 D2.5 Procedural A',
+      })
+      const b = makeProcedural('procedural-item_m0d25_proc_b', [0, 0, 0], {
+        name: 'M0 D2.5 Procedural B',
+      })
+      bridge.createNode(a, level.id)
+      bridge.createNode(b, level.id)
+
+      const result = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id, minimumClearance: 0, floorOnly: true },
+      })
+      const parsed = result.structuredContent as {
+        status: string
+        checkedItems: Array<{
+          id: string
+          source: { assetId: string; uri: string; catalog: string }
+          effectiveDimensionsMeters: [number, number, number]
+        }>
+        skippedItems: unknown[]
+        collisions: Array<{ aId: string; bId: string; kind: string; violation: string }>
+      }
+      expect(result.isError).toBeFalsy()
+      expect(parsed.status).toBe('checked')
+      expect(parsed.checkedItems).toHaveLength(2)
+      expect(parsed.checkedItems[0]?.source).toEqual({
+        assetId: 'M0 D2.5 Overlap Block',
+        uri: 'procedural://recipe',
+        catalog: 'procedural',
+      })
+      expect(parsed.checkedItems[0]?.effectiveDimensionsMeters).toEqual([2, 0.9, 2])
+      expect(parsed.skippedItems).toEqual([])
+      expect(parsed.collisions).toEqual([
+        expect.objectContaining({
+          aId: 'procedural-item_m0d25_proc_a',
+          bId: 'procedural-item_m0d25_proc_b',
+          kind: 'item-aabb',
+          violation: 'overlap',
+        }),
+      ])
+    })
+
+    test('detects item vs procedural-item overlap and clearance violations', async () => {
+      const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+      const proc = makeProcedural('procedural-item_sofa', [0, 0, 0])
+      const nearItem = makeItem([1.55, 0, 0], [1, 0.8, 1]) // 0.05 m gap (< 0.1 m clearance)
+      bridge.createNode(proc, level.id)
+      bridge.createNode(nearItem, level.id)
+
+      const result = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id, minimumClearance: 0.1, floorOnly: true },
+      })
+      const parsed = result.structuredContent as {
+        status: string
+        checkedItems: unknown[]
+        collisions: Array<{ aId: string; bId: string; violation: string }>
+      }
+      expect(parsed.status).toBe('checked')
+      expect(parsed.checkedItems).toHaveLength(2)
+      expect(parsed.collisions).toHaveLength(1)
+      expect(parsed.collisions[0]?.violation).toBe('clearance')
+    })
+
+    test('skips ceiling-hosted and non-planar procedural-item nodes without leaking phantom collisions', async () => {
+      const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_proc',
+        polygon: [
+          [-3, -3],
+          [3, -3],
+          [3, 3],
+          [-3, 3],
+        ],
+      })
+      bridge.createNode(ceiling, level.id)
+      const pendantRecipe = {
+        ...blockRecipe,
+        name: 'Procedural Pendant',
+        mounting: { attachTo: 'ceiling', reference: 'mount' },
+        surfaces: [
+          {
+            id: 'mount',
+            label: 'Mount',
+            position: [0, 0.9, 0],
+            size: [0.2, 0.2],
+          },
+        ],
+      }
+      const pendant = makeProcedural('procedural-item_pendant', [0, 0, 0], {
+        recipe: pendantRecipe,
+      })
+      const tilted = makeProcedural('procedural-item_tilted', [0, 0, 0], {
+        rotation: [0.2, 0, 0],
+      })
+      bridge.createNode(pendant, ceiling.id)
+      bridge.createNode(tilted, level.id)
+
+      const floorResult = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id, floorOnly: true },
+      })
+      const floorParsed = floorResult.structuredContent as {
+        status: string
+        checkedItems: unknown[]
+        skippedItems: Array<{ id: string; reason: string }>
+        collisions: unknown[]
+      }
+      expect(floorParsed.status).toBe('insufficient_evidence')
+      expect(floorParsed.checkedItems).toHaveLength(0)
+      expect(floorParsed.collisions).toHaveLength(0)
+      expect(floorParsed.skippedItems).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'procedural-item_pendant',
+            reason: 'unsupported_attachment',
+          }),
+          expect.objectContaining({ id: 'procedural-item_tilted', reason: 'non_planar_rotation' }),
+        ]),
+      )
+
+      const wallSideRecipe = {
+        ...blockRecipe,
+        name: 'Wall-Side Sconce Draft',
+        mounting: { attachTo: 'wall-side', reference: 'back' },
+        surfaces: [
+          {
+            id: 'back',
+            label: 'Back',
+            position: [0, 0.45, -1],
+            rotation: [-Math.PI / 2, 0, 0],
+            size: [0.2, 0.2],
+          },
+        ],
+      }
+      const wallDraftOnLevel = makeProcedural('procedural-item_wall_draft', [0, 0, 0], {
+        recipe: wallSideRecipe,
+        metadata: { isTransient: true },
+      })
+      const wallHosted = makeProcedural('procedural-item_wall_hosted', [0, 0, 0], {
+        wallId: 'wall_host',
+      })
+      bridge.createNode(wallDraftOnLevel, level.id)
+      bridge.createNode(wallHosted, level.id)
+
+      const floorWithWallHostedResult = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id, floorOnly: true },
+      })
+      const floorWithWallHosted = floorWithWallHostedResult.structuredContent as {
+        skippedItems: Array<{ id: string; reason: string }>
+      }
+      expect(floorWithWallHosted.skippedItems).toContainEqual(
+        expect.objectContaining({
+          id: 'procedural-item_wall_hosted',
+          reason: 'unsupported_attachment',
+        }),
+      )
+
+      const defaultResult = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id },
+      })
+      const defaultParsed = defaultResult.structuredContent as {
+        status: string
+        checkedItems: unknown[]
+        skippedItems: Array<{ id: string; reason: string }>
+      }
+      expect(defaultParsed.status).toBe('insufficient_evidence')
+      expect(defaultParsed.checkedItems).toHaveLength(0)
+      expect(defaultParsed.skippedItems).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'procedural-item_wall_draft',
+            reason: 'unsupported_attachment',
+          }),
+          expect.objectContaining({
+            id: 'procedural-item_wall_hosted',
+            reason: 'unsupported_attachment',
+          }),
+        ]),
+      )
+    })
+
+    test('skips level-parented roof-mounted items in floorOnly mode to match core footprint collection', async () => {
+      const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+      const sofa = makeItem([0, 0, 0], [1, 1, 1])
+      const roofUnit = ItemNode.parse({
+        ...makeItem([0, 0, 0], [1, 1, 1]),
+        id: 'item_roof_unit',
+        name: 'Roof Unit',
+        roofSegmentId: 'roof-segment_1',
+      })
+      bridge.createNode(sofa, level.id)
+      bridge.createNode(roofUnit, level.id)
+
+      const result = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id, floorOnly: true },
+      })
+      const parsed = result.structuredContent as {
+        status: string
+        checkedItems: Array<{ id: string }>
+        skippedItems: Array<{ id: string; reason: string }>
+        collisions: unknown[]
+      }
+      expect(parsed.checkedItems.map((entry) => entry.id)).toEqual([sofa.id])
+      expect(parsed.skippedItems).toContainEqual(
+        expect.objectContaining({
+          id: roofUnit.id,
+          reason: 'unsupported_attachment',
+        }),
+      )
+      expect(parsed.collisions).toEqual([])
+    })
+
+    test('includes floor procedural-item motion reach in footprintBoundsMeters and collision checks', async () => {
+      const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+      const slidingCabinet = makeProcedural('procedural-item_sliding_cab', [0, 0, 0], {
+        recipe: {
+          ...blockRecipe,
+          name: 'Sliding Drawer Cabinet',
+          description: 'Floor cabinet with forward-sliding drawer',
+          parts: [
+            {
+              id: 'body',
+              label: 'Body',
+              count: 1,
+              shapes: [
+                {
+                  id: 'carcass',
+                  primitive: 'box',
+                  slot: 'wood',
+                  size: [0.8, 0.8, 0.5],
+                  position: [0, 0.4, 0],
+                },
+              ],
+            },
+            {
+              id: 'drawer',
+              label: 'Drawer',
+              count: 1,
+              motion: {
+                kind: 'slide',
+                axis: 'z',
+                distance: 0.4,
+                duration: 1,
+              },
+              shapes: [
+                {
+                  id: 'drawer_box',
+                  primitive: 'box',
+                  slot: 'wood',
+                  size: [0.7, 0.2, 0.45],
+                  position: [0, 0.6, 0.025],
+                },
+              ],
+            },
+          ],
+        },
+      })
+      const neighborInDrawerPath = makeItem([0, 0, 0.55], [0.5, 0.8, 0.5])
+      bridge.createNode(slidingCabinet, level.id)
+      bridge.createNode(neighborInDrawerPath, level.id)
+
+      const result = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id },
+      })
+      const parsed = result.structuredContent as {
+        checkedItems: Array<{
+          id: string
+          footprintBoundsMeters: { minX: number; maxX: number; minZ: number; maxZ: number }
+        }>
+        collisions: Array<{ aId: string; bId: string; violation: string }>
+      }
+      const cabEntry = parsed.checkedItems.find((entry) => entry.id === slidingCabinet.id)
+      expect(cabEntry?.footprintBoundsMeters.maxZ).toBeCloseTo(0.65, 5)
+      expect(parsed.collisions).toContainEqual(
+        expect.objectContaining({
+          aId: slidingCabinet.id,
+          bId: neighborInDrawerPath.id,
+          violation: 'overlap',
+        }),
+      )
+    })
+
+    test('preserves procedural-item level scoping on children-only legacy records and remaps skipped candidate IDs', async () => {
+      const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+      const procA = makeProcedural('procedural-item_legacy_a', [0, 0, 0])
+      const procB = makeProcedural('procedural-item_legacy_b', [0.5, 0, 0])
+      bridge.createNode(procA, level.id)
+      bridge.createNode(procB, level.id)
+      const graph = bridge.exportJSON()
+      graph.nodes[procA.id] = { ...graph.nodes[procA.id]!, parentId: null }
+      graph.nodes[procB.id] = { ...graph.nodes[procB.id]!, parentId: null }
+      bridge.loadJSON(graph)
+
+      const legacyRes = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id },
+      })
+      const legacyParsed = legacyRes.structuredContent as {
+        status: string
+        checkedItems: Array<{ id: string }>
+        collisions: unknown[]
+      }
+      expect(legacyParsed.checkedItems).toHaveLength(2)
+      expect(legacyParsed.collisions).toHaveLength(1)
+
+      // When a prospective candidate cannot be checked (e.g. non-finite rotationY bypass or NaN),
+      // verify candidate ID remapping on skipped candidates when candidate's level has no geometry issues:
+      // test via NaN position bypassed through raw handler or check empty-name fallback on procedural items.
+      const emptyNamedProc = makeProcedural('procedural-item_empty_name', [5, 0, 5], {
+        name: '',
+      })
+      bridge.createNode(emptyNamedProc, level.id)
+      const namedRes = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id },
+      })
+      const namedParsed = namedRes.structuredContent as {
+        checkedItems: Array<{ id: string; name: string }>
+      }
+      expect(namedParsed.checkedItems.find((entry) => entry.id === emptyNamedProc.id)?.name).toBe(
+        'M0 D2.5 Overlap Block',
+      )
     })
   })
 })

@@ -32,14 +32,19 @@ import type {
 } from '@pascal-app/core'
 import {
   type FloorplanMetricNotation,
+  floorplanLevelContext,
+  floorplanLevelNodes,
+  nodeAt,
   nodeRegistry,
   resolveBuildingForLevel,
 } from '@pascal-app/core'
 import {
   buildContext,
+  collectDirectFloorplanScopeNodes,
   collectFloorplanLinkedLevelNodes,
   floorplanLayerRank,
   getFloorplanLevelData,
+  isFloorplanHierarchyVisible,
   isFloorplanNodeVisible,
   splitFloorplanOverlay,
 } from '../../components/editor-2d/renderers/floorplan-registry-layer'
@@ -108,39 +113,56 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
   const entries: { id: AnyNodeId; node: AnyNode; parentOverride?: AnyNode }[] = []
 
   const keep = (node: AnyNode): boolean => {
-    const def = nodeRegistry.get(node.type)
+    const def = nodeRegistry.forNode(node)
     if (!def?.floorplan) return false
     if (!isFloorplanNodeVisible(node)) return false
     return accept ? accept(node, def.category) : true
   }
 
+  const collectLevelDataKind = (node: AnyNode) => {
+    if (!nodeRegistry.forNode(node)?.computeFloorplanLevelData) return
+    const ids = levelNodeIdsByType.get(node.type)
+    if (ids) ids.push(node.id)
+    else levelNodeIdsByType.set(node.type, [node.id])
+  }
   const visit = (id: AnyNodeId) => {
     const node = nodes[id]
     if (!node) return
-    const def = nodeRegistry.get(node.type)
-    if (def?.computeFloorplanLevelData) {
-      const ids = levelNodeIdsByType.get(node.type)
-      if (ids) ids.push(id)
-      else levelNodeIdsByType.set(node.type, [id])
-    }
+    collectLevelDataKind(node)
     if (keep(node)) {
       const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
       if (drawingNode) entries.push({ id, node: drawingNode })
     }
-    const childIds = (node as { children?: AnyNodeId[] }).children
-    if (Array.isArray(childIds)) for (const cid of childIds) visit(cid)
   }
-  visit(levelId)
+  for (const node of floorplanLevelNodes(nodes, levelId)) visit(node.id)
 
   const activeLevelNode = nodes[levelId]
   if (activeLevelNode) {
     const collectedIds = new Set(entries.map((entry) => entry.id))
     for (const linked of collectFloorplanLinkedLevelNodes(nodes, levelId, collectedIds)) {
       if (!keep(linked.node)) continue
+      collectLevelDataKind(linked.node)
       const drawingNode = resolveNodeForDrawingType(linked.node, nodes, drawingType)
       if (drawingNode) {
         entries.push({ id: linked.id, node: drawingNode, parentOverride: activeLevelNode })
       }
+    }
+  }
+
+  const buildingId = resolveBuildingForLevel(levelId, nodes)
+  const building = buildingId ? nodes[buildingId] : undefined
+  if (activeLevelNode && building?.type === 'building') {
+    const collectedIds = new Set(entries.map((entry) => entry.id))
+    for (const node of collectDirectFloorplanScopeNodes(nodes, building, 'building')) {
+      if (
+        collectedIds.has(node.id) ||
+        !keep(node) ||
+        !isFloorplanHierarchyVisible(node, nodes, noLiveOverrides, building.id)
+      )
+        continue
+      const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
+      if (drawingNode)
+        entries.push({ id: node.id, node: drawingNode, parentOverride: activeLevelNode })
     }
   }
 
@@ -149,7 +171,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
   const levelDataCache = new Map()
   const out: SheetGeometryEntry[] = []
   for (const { id, node, parentOverride } of entries) {
-    const builder = nodeRegistry.get(node.type)?.floorplan
+    const builder = nodeRegistry.forNode(node)?.floorplan
     if (!builder) continue
     const levelData = getFloorplanLevelData(
       node.type,
@@ -157,6 +179,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
       noLiveOverrides,
       levelNodeIdsByType,
       levelDataCache,
+      levelId,
     )
     const viewState = {
       ...resolveFloorplanExportViewState(
@@ -174,7 +197,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
     }
     const baseContext = buildContext(node, nodes, viewState, levelData)
     const ctx = parentOverride ? { ...baseContext, parent: parentOverride } : baseContext
-    const geometry = builder(node, ctx)
+    const geometry = builder(node, floorplanLevelContext(ctx, node, nodes, levelId))
     if (!geometry) continue
     const visible = filterFloorplanAnnotationGeometry(geometry, annotationVisibility)
     if (!visible) continue
@@ -202,8 +225,8 @@ export function resolveSheetRotationDeg(
   levelId: AnyNodeId,
 ): number {
   const buildingId = resolveBuildingForLevel(levelId, nodes as Record<AnyNodeId, AnyNode>)
-  const building = buildingId ? nodes[buildingId] : undefined
-  const buildingRotationY = building?.type === 'building' ? (building.rotation[1] ?? 0) : 0
+  const building = nodeAt(nodes, buildingId, 'building')
+  const buildingRotationY = building ? (building.rotation[1] ?? 0) : 0
   return resolveFloorplanExportRotationDeg(buildingRotationY, undefined)
 }
 

@@ -11,6 +11,7 @@ import {
   emitter,
   groundHeightAt,
   lowestGroundY,
+  nodesOfKind,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -19,6 +20,7 @@ import {
   getLevelPresentationY,
   useSceneGroundReplacement,
   useViewer,
+  worldBounds,
   ZONE_LAYER,
 } from '@pascal-app/viewer'
 import {
@@ -38,16 +40,16 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import {
   Box3,
-  type BufferGeometry,
   type Camera,
-  type InstancedMesh,
-  type Object3D,
+  Euler,
+  Matrix4,
   type OrthographicCamera,
   type PerspectiveCamera,
   Sphere,
   Spherical,
   Vector3,
 } from 'three'
+import { useSpaceMouseNavigation } from '../../hooks/use-spacemouse-navigation'
 import { EDITOR_LAYER } from '../../lib/constants'
 import {
   acceptsKeyboardPan,
@@ -70,6 +72,14 @@ import {
   overviewEyeY,
 } from '../../lib/orbit-floor-clearance'
 import { orbitNearPlane } from '../../lib/orbit-near-plane'
+import {
+  paintIsolationBounds,
+  paintIsolationRestoreZoom,
+  paintIsolationViewDirection,
+  paintIsolationYaw,
+  usePaintIsolation,
+} from '../../lib/paint-isolation'
+import type { SpaceMouseView } from '../../lib/spacemouse-session'
 import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import {
@@ -101,37 +111,17 @@ const tempBox = new Box3()
 const OPENING_FRAME_FOLLOW_MS = [1500, 4000] as const
 const OPENING_FRAME_MIN_RADIUS = 8
 const openingSphere = new Sphere()
-const openingObjectBox = new Box3()
 
 /** A view saved on a node (`node.camera`), when it is complete. */
 const savedView = (node: AnyNode): SavedCameraView | null => readSavedCameraView(node.camera)
 
-/**
- * `Box3.expandByObject` without what is hidden: it walks invisible objects too,
- * so a hidden building would widen the frame to content that is not drawn.
- */
-function expandByVisibleObject(bounds: Box3, object: Object3D) {
-  if (!object.visible) return
-  object.updateWorldMatrix(false, false)
-  const instanced = object as InstancedMesh
-  const geometry = (object as { geometry?: BufferGeometry }).geometry
-  if (instanced.isInstancedMesh) {
-    if (!instanced.boundingBox) instanced.computeBoundingBox()
-    bounds.union(openingObjectBox.copy(instanced.boundingBox!).applyMatrix4(object.matrixWorld))
-  } else if (geometry) {
-    if (!geometry.boundingBox) geometry.computeBoundingBox()
-    bounds.union(openingObjectBox.copy(geometry.boundingBox!).applyMatrix4(object.matrixWorld))
-  }
-  for (const child of object.children) expandByVisibleObject(bounds, child)
-}
-
 /** What a project holds on screen: its buildings and scans, as drawn. Null when nothing is. */
-function openingBounds(nodes: readonly AnyNode[]): Box3 | null {
+export function openingBounds(nodes: readonly AnyNode[]): Box3 | null {
   const bounds = new Box3()
   for (const node of nodes) {
     if (node.type !== 'building' && node.type !== 'scan') continue
     const object = sceneRegistry.nodes.get(node.id)
-    if (object) expandByVisibleObject(bounds, object)
+    if (object) bounds.union(worldBounds(object, undefined, true))
   }
   return bounds.isEmpty() ? null : bounds
 }
@@ -149,6 +139,8 @@ const fitSceneSphere = new Sphere()
 const transitionFreezePosition = new Vector3()
 const transitionFreezeTarget = new Vector3()
 const keyboardPanSpherical = new Spherical()
+const spaceMouseCamera = new Matrix4()
+const spaceMouseEuler = new Euler()
 /** Mouse/touch orbit speed (camera-controls default 1): slower for precise looks. */
 const ORBIT_ROTATE_SPEED = 0.6
 // In 2D-only view the canvas is paused, so the floor plan drives WASD, orbit and
@@ -526,8 +518,11 @@ export const CustomCameraControls = ({
       useViewer.setState({ diveAvailable: false })
     }
   }, [mayDive])
+  const paintIsolationTarget = usePaintIsolation((s) => s.targetId)
+  const paintIsolationViewRequest = usePaintIsolation((s) => s.viewRequest)
+  // Isolated painting looks square-on at a side, which a plan-style limit would tip.
   const maxPolarAngle =
-    allowUnderground || cameraMode === 'perspective'
+    allowUnderground || cameraMode === 'perspective' || paintIsolationTarget !== null
       ? MAX_ORBIT_POLAR_ANGLE
       : DEFAULT_MAX_POLAR_ANGLE
 
@@ -1014,7 +1009,7 @@ export const CustomCameraControls = ({
 
       const node = useScene.getState().nodes[nodeId as AnyNodeId]
       const groundFocus = node !== undefined && GROUND_FOCUS_TYPES.has(node.type)
-      tempBox.setFromObject(object3D)
+      worldBounds(object3D, tempBox)
       if (!tempBox.isEmpty()) {
         tempBox.getCenter(tempCenter)
       } else if (groundFocus && node.type === 'zone' && node.polygon.length > 0) {
@@ -1160,6 +1155,44 @@ export const CustomCameraControls = ({
     if (motion.stepX !== 0) control.truck(motion.stepX * speed, 0, false)
     if (motion.stepY !== 0) control.forward(motion.stepY * speed, false)
   }, 0)
+
+  const spaceMouseView: SpaceMouseView = {
+    read: () => {
+      const control = controls.current
+      if (!control) return null
+      const { distance } = control
+      control.getPosition(tempPosition, false)
+      return {
+        kind: isPerspectiveCamera(camera) ? 'perspective' : 'orthographic',
+        // From the orbit's angles: they still say which way is up in a top view.
+        camera: spaceMouseCamera
+          .makeRotationFromEuler(
+            spaceMouseEuler.set(control.polarAngle - Math.PI / 2, control.azimuthAngle, 0, 'YXZ'),
+          )
+          .setPosition(tempPosition),
+        distance,
+        viewWidth: getCameraViewWidth(camera, distance, viewportSize),
+        aspect: getCameraViewAspect(viewportSize),
+        bounds: () => openingBounds(Object.values(useScene.getState().nodes)),
+      }
+    },
+    begin: () => beginLocalCameraInteraction(),
+    move: (motion) => {
+      const control = controls.current
+      if (!control) return
+      void control.truck(motion.right, -motion.up, false)
+      void control.rotate(motion.azimuth, motion.polar, false)
+      if (isOrthographicCamera(camera)) {
+        control.zoomBy(1 / motion.widthFactor)
+      } else {
+        control.advance(motion.forward)
+      }
+      invalidate()
+    },
+    end: () => cameraDraggingLifecycle.end(),
+  }
+  const planNavigates = useEditor((s) => visibleScene(s) === '2d')
+  useSpaceMouseNavigation(spaceMouseView, !(isFirstPersonMode || planNavigates))
 
   // Configure mouse buttons based on control mode and camera mode
   const mouseButtons = useMemo(() => {
@@ -1433,10 +1466,31 @@ export const CustomCameraControls = ({
     }
   }, [beginLocalCameraInteraction, cameraDraggingLifecycle, cameraMode, gl, isFirstPersonMode])
 
+  const paintIsolationRestore = useRef<{
+    position: Vector3
+    target: Vector3
+    zoom: number
+    /** Which projection `zoom` belongs to. */
+    orthographic: boolean
+  } | null>(null)
+  // The pose the camera is animating back to after isolation ends. Another
+  // object picked before it arrives keeps that pose as its bookmark, not the
+  // in-between one (the live zoom has no end value to read). It lasts only
+  // for that animation: the camera coming to rest, or the user taking over,
+  // drops it, so it can never stand in for a view left later. Cleared from the
+  // controls' own rest and start callbacks, which follow the live instance (a
+  // projection switch builds a new one). First person drops it too: it takes
+  // the camera off the orbit controls, whose events then never come.
+  const paintIsolationReturning = useRef<typeof paintIsolationRestore.current>(null)
+  // The pose to return to once isolation has ended while the controls were not
+  // mounted (a projection switch rebuilding them): applied from the frame loop
+  // once they are, instead of being dropped.
+  const paintIsolationReturnPending = useRef<typeof paintIsolationRestore.current>(null)
   // `controlstart` fires only for user pointer interactions. Pointerdowns
   // mapped to ACTION.NONE must not flag the camera as dragging because no
   // rest/sleep event follows to clear the flag.
   const handleControlStart = useCallback(() => {
+    paintIsolationReturning.current = null
     beginLocalCameraInteraction({
       dragging: controls.current
         ? controls.current.currentAction !== CameraControlsImpl.ACTION.NONE
@@ -1456,7 +1510,7 @@ export const CustomCameraControls = ({
     let node = openingNodeId ? nodes[openingNodeId as AnyNodeId] : null
 
     if (!openingNodeId) {
-      const site = Object.values(nodes).find((n) => n.type === 'site')
+      const site = nodesOfKind(nodes, 'site')[0]
       node = site || null
     }
     if (!node) return
@@ -1478,7 +1532,7 @@ export const CustomCameraControls = ({
     const object3D = sceneRegistry.nodes.get(openingNodeId)
     if (!object3D) return
 
-    tempBox.setFromObject(object3D)
+    worldBounds(object3D, tempBox)
     tempBox.getCenter(tempCenter)
     tempBox.getSize(tempSize)
 
@@ -1519,14 +1573,14 @@ export const CustomCameraControls = ({
     controls.current.getPosition(restorePos)
     controls.current.getTarget(restoreTarget)
 
-    // Union the bounds of every isolated subtree root. `setFromObject`
-    // walks the Three.js descendants automatically, so this picks up
+    // Union the bounds of every isolated subtree root. `worldBounds`
+    // walks the Three.js descendants and compiled parts, so this picks up
     // synthesized children (door/window cutouts under a wall, etc.).
     tempBox.makeEmpty()
     for (const id of ids) {
       const obj = sceneRegistry.nodes.get(id)
       if (!obj) continue
-      const sub = new Box3().setFromObject(obj)
+      const sub = worldBounds(obj)
       if (!sub.isEmpty()) tempBox.union(sub)
     }
     if (captureMode.framingBounds) {
@@ -1606,6 +1660,174 @@ export const CustomCameraControls = ({
       )
     }
   }, [captureMode, isFirstPersonMode])
+
+  // First person takes the camera off the orbit controls: no rest will come
+  // to end a return from isolation, so the bookmark of it goes now.
+  useEffect(() => {
+    if (!isFirstPersonMode) return
+    paintIsolationReturning.current = null
+    paintIsolationReturnPending.current = null
+  }, [isFirstPersonMode])
+  // Isolated painting: when an object is picked, remember where the camera was
+  // and return there when it is let go; in between, each view request looks
+  // square-on at one of the object's own sides, fitted to the viewport.
+  // Read at framing time, not a dependency: a resize must not undo the user's
+  // orbit around the isolated object, only a view request re-frames it.
+  const paintIsolationViewport = useRef(viewportSize)
+  paintIsolationViewport.current = viewportSize
+  // Looks square-on at the isolated object's side for the current view, fitted
+  // to the viewport; false while the object is not mounted or has no bounds yet.
+  const framePaintIsolation = (control: CameraControlsImpl, targetId: AnyNodeId): boolean => {
+    const object = sceneRegistry.nodes.get(targetId)
+    if (!object) return false
+    const yaw = paintIsolationYaw(object)
+    const bounds = paintIsolationBounds(object, yaw)
+    if (!bounds) return false
+    const { view } = usePaintIsolation.getState()
+    const { direction, width, height, depth } = paintIsolationViewDirection(view, yaw, bounds.size)
+    // Fit the facing side with a margin around it.
+    const margin = 1.25
+    const aspect = getCameraViewAspect(paintIsolationViewport.current)
+    const camera = control.camera
+    let distance: number
+    if (isPerspectiveCamera(camera)) {
+      const halfFov = (camera.getEffectiveFOV() * Math.PI) / 360
+      const fitHeight = Math.max(height, width / aspect) * margin
+      distance = fitHeight / 2 / Math.tan(halfFov) + depth / 2
+    } else {
+      distance = Math.max(width, height, depth) * 2 + 2
+      if (isOrthographicCamera(camera)) {
+        const viewHeight = camera.top - camera.bottom
+        const fitHeight = Math.max(height, width / aspect) * margin
+        control.zoomTo(clampCameraControlZoom(control, viewHeight / fitHeight), true)
+      }
+    }
+    distance = clampCameraControlDistance(control, distance)
+    const { center } = bounds
+    control.setLookAt(
+      center.x + direction.x * distance,
+      center.y + direction.y * distance,
+      center.z + direction.z * distance,
+      center.x,
+      center.y,
+      center.z,
+      true,
+    )
+    return true
+  }
+  // The pose to return to once isolation ends, taken before the first framing
+  // moves the camera: from the effect, or from the frame loop when the
+  // controls were still mounting then.
+  const keepPaintIsolationRestore = (control: CameraControlsImpl) => {
+    if (!paintIsolationRestore.current) {
+      const returning = paintIsolationReturning.current ?? paintIsolationReturnPending.current
+      if (returning) {
+        paintIsolationRestore.current = returning
+      } else {
+        // One moment for all three: the live pose and the live zoom.
+        const position = new Vector3()
+        const target = new Vector3()
+        control.getPosition(position, false)
+        control.getTarget(target, false)
+        paintIsolationRestore.current = {
+          position,
+          target,
+          zoom: control.camera.zoom,
+          orthographic: isOrthographicCamera(control.camera),
+        }
+      }
+    }
+    paintIsolationReturning.current = null
+    paintIsolationReturnPending.current = null
+  }
+  // Animates back to the pose kept before isolation, and remembers it as the
+  // pose being returned to until the camera arrives.
+  const returnFromPaintIsolation = (
+    control: CameraControlsImpl,
+    restore: NonNullable<typeof paintIsolationRestore.current>,
+  ) => {
+    // The isolation fit zooms an orthographic camera: put the zoom back too,
+    // unless the projection changed meanwhile and the zoom is not its own.
+    const zoom = paintIsolationRestoreZoom(restore, control.camera)
+    if (zoom !== null) control.zoomTo(zoom, true)
+    control.setLookAt(
+      restore.position.x,
+      restore.position.y,
+      restore.position.z,
+      restore.target.x,
+      restore.target.y,
+      restore.target.z,
+      true,
+    )
+    paintIsolationReturning.current = restore
+  }
+  // The isolated object the framing still waits for, retried each frame.
+  const paintIsolationFramePending = useRef<AnyNodeId | null>(null)
+  useFrame(() => {
+    // Only with nothing isolated: another object picked meanwhile takes the
+    // pending pose as its own bookmark (`keepPaintIsolationRestore`), so it is
+    // left for that, not dropped.
+    const pendingReturn = paintIsolationReturnPending.current
+    if (
+      pendingReturn &&
+      controls.current &&
+      !isFirstPersonMode &&
+      usePaintIsolation.getState().targetId === null
+    ) {
+      paintIsolationReturnPending.current = null
+      returnFromPaintIsolation(controls.current, pendingReturn)
+    }
+    const targetId = paintIsolationFramePending.current
+    if (!targetId) return
+    const control = controls.current
+    if (!control) return
+    if (isFirstPersonMode || usePaintIsolation.getState().targetId !== targetId) {
+      paintIsolationFramePending.current = null
+      return
+    }
+    keepPaintIsolationRestore(control)
+    if (framePaintIsolation(control, targetId)) paintIsolationFramePending.current = null
+  })
+  // A projection switch mounts a new camera, at its default pose, and a new
+  // controls instance: an isolated object is framed again on it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each view request re-frames, even for the same view; a new camera re-frames too
+  useEffect(() => {
+    const control = controls.current
+    paintIsolationFramePending.current = null
+    if (paintIsolationTarget === null) {
+      // The pose kept at isolation, one still waiting for controls, or one the
+      // camera was still animating back to when a projection switch rebuilt
+      // the camera at its default pose.
+      const restore =
+        paintIsolationRestore.current ??
+        paintIsolationReturnPending.current ??
+        paintIsolationReturning.current
+      paintIsolationRestore.current = null
+      paintIsolationReturnPending.current = null
+      // Let go of the saved pose while walking: kept, it would land on the
+      // camera later, when first person ends.
+      if (!restore || isFirstPersonMode) return
+      // Controls still mounting: the frame loop returns once they are in.
+      if (!control) {
+        paintIsolationReturnPending.current = restore
+        return
+      }
+      returnFromPaintIsolation(control, restore)
+      return
+    }
+    if (isFirstPersonMode) return
+    if (!control) {
+      // Controls still mounting: the frame loop frames once they are in.
+      paintIsolationFramePending.current = paintIsolationTarget
+      return
+    }
+    keepPaintIsolationRestore(control)
+    // Not there yet (still mounting, or a model still loading its meshes):
+    // framed from the frame loop once it is.
+    paintIsolationFramePending.current = framePaintIsolation(control, paintIsolationTarget)
+      ? null
+      : paintIsolationTarget
+  }, [paintIsolationTarget, paintIsolationViewRequest, isFirstPersonMode, camera])
 
   useEffect(() => {
     const handleNodeCapture = ({ nodeId }: CameraControlEvent) => {
@@ -1760,12 +1982,17 @@ export const CustomCameraControls = ({
   }, [cameraDraggingLifecycle])
 
   const onRest = useCallback(() => {
+    // The camera came to rest: a return from isolation, if any, has arrived.
+    paintIsolationReturning.current = null
     cameraDraggingLifecycle.end()
   }, [cameraDraggingLifecycle])
 
+  // Off screen the 3D view draws no frames, so a camera sent somewhere (the opening fit, a level
+  // change) never comes to rest there, and the plan's tools wait for it.
+  const offScreen = useEditor((s) => !['3d', 'split'].includes(visibleScene(s) ?? ''))
   useLayoutEffect(() => {
-    cameraDraggingLifecycle.setPaused(paused || renderPaused)
-  }, [cameraDraggingLifecycle, paused, renderPaused])
+    cameraDraggingLifecycle.setPaused(paused || renderPaused || offScreen)
+  }, [cameraDraggingLifecycle, offScreen, paused, renderPaused])
 
   const onControlEnd = useCallback(() => {
     // A mapped-button tap with zero camera movement never wakes the
@@ -1782,7 +2009,7 @@ export const CustomCameraControls = ({
   // or through a doorway rather than stopping short of the orbit's pivot.
   // Preset capture frames a single small subtree and orbits it closer still.
   const isPresetCapture = captureMode.mode === 'preset'
-  const minDistance = isPresetCapture ? 0.25 : 0.5
+  const minDistance = isPresetCapture || paintIsolationTarget !== null ? 0.25 : 0.5
   // Over modeled or mapped surroundings (a neighbourhood instead of the
   // horizon disc) the camera may pull back far enough to take it all in.
   const groundReplaced = useSceneGroundReplacement()

@@ -1,9 +1,9 @@
 import { beforeEach, expect, spyOn, test } from 'bun:test'
+import type { ElementLike } from '@pascal-app/core'
 import {
   clearSceneHistory,
   cutOpening,
   defineElementType,
-  type ElementNode,
   LevelNode,
   placeElementSet,
   useLiveNodeOverrides,
@@ -37,7 +37,7 @@ beforeEach(() => {
 const SET = 'element_set' as const
 const ROW = `${SET}#pl_i_7`
 
-function seed() {
+function seed(bimClass: 'column' | 'communications-appliance' = 'communications-appliance') {
   const level = LevelNode.parse({ id: 'level_element_editing' })
   useScene.setState({
     nodes: { [level.id]: level },
@@ -50,7 +50,7 @@ function seed() {
     const { node: type } = defineElementType(doc, {
       id: 'element-type_rack',
       name: 'Server rack',
-      bimClass: 'communications-appliance',
+      bimClass,
       shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
       params: { width: 0.6, depth: 1, height: 2 },
     })
@@ -78,12 +78,12 @@ const front = (z: number, cutMode: 'none' | 'analytic-2d') => ({
   thickness: 0.2,
   cutMode,
 })
-const element = () => useScene.getState().nodes[SET] as ElementNode
+const element = () => useScene.getState().nodes[SET] as ElementLike
 const rowOf = (placementId: string) =>
   element().placements!.rows.find((row) => row.placementId === placementId)!
 const previewOf = (placementId: string) =>
   (useLiveNodeOverrides.getState().overrides.get(SET)
-    ?.placements as ElementNode['placements'])!.rows.find((row) => row.placementId === placementId)!
+    ?.placements as ElementLike['placements'])!.rows.find((row) => row.placementId === placementId)!
     .paramOverrides
 const history = () => useScene.temporal.getState().pastStates.length
 
@@ -124,7 +124,7 @@ test('selecting a placement row shows generated identity, parameter and repetiti
   useViewer.getState().setSelection({ selectedIds: [SET], selectedSubId: ROW })
   const { html, sliders, actions } = renderInspector()
 
-  for (const copy of ['Identity', 'Parameters', 'Repetition', 'Communications appliance'])
+  for (const copy of ['Identity', 'Instance parameters', 'Repetition', 'Communications appliance'])
     expect(html).toContain(copy)
   expect(html).toContain('Server rack')
   expect(html).toContain('value="Rack 8"')
@@ -134,6 +134,8 @@ test('selecting a placement row shows generated identity, parameter and repetiti
   const labels = actions.map((a) => a.props.label)
   expect(labels).toEqual([
     'Move whole communications appliance',
+    'Duplicate',
+    'Select parent',
     'Detach part',
     'Delete whole communications appliance',
   ])
@@ -142,6 +144,8 @@ test('selecting a placement row shows generated identity, parameter and repetiti
   useViewer.getState().setSelectedSubId(null)
   expect(renderInspector().actions.map((a) => a.props.label)).toEqual([
     'Move communications appliance',
+    'Duplicate',
+    'Select parent',
     'Delete communications appliance',
   ])
 })
@@ -190,9 +194,9 @@ test('Detach part selects the new standalone element in one undo step and leaves
 
   const selected = useViewer.getState().selection.selectedIds
   expect(selected).toHaveLength(1)
-  const standalone = useScene.getState().nodes[selected[0] as ElementNode['id']] as ElementNode
+  const standalone = useScene.getState().nodes[selected[0] as ElementLike['id']] as ElementLike
   expect([standalone.type, standalone.partOf, standalone.placements]).toEqual([
-    'element',
+    'communications-appliance',
     undefined,
     undefined,
   ])
@@ -208,7 +212,7 @@ test('Detach part selects the new standalone element in one undo step and leaves
 })
 
 test('Detach part is not offered for a part whose hosted opening the standalone element cannot keep', () => {
-  const level = seed()
+  const level = seed('column')
   const set = useScene.transaction(() => {
     const doc = useScene.document
     defineElementType(doc, {
@@ -253,7 +257,7 @@ test('Detach part is not offered for a part whose hosted opening the standalone 
 })
 
 test('a selected part is named by its class, and the actions by the whole element’s class', () => {
-  const level = seed()
+  const level = seed('column')
   const set = useScene.transaction(() => {
     const doc = useScene.document
     defineElementType(doc, {
@@ -285,6 +289,8 @@ test('a selected part is named by its class, and the actions by the whole elemen
   expect(html).toContain('>Column<')
   expect(actions.map((a) => a.props.label)).toEqual([
     'Move whole assembly',
+    'Duplicate',
+    'Select parent',
     'Detach part',
     'Delete whole assembly',
   ])

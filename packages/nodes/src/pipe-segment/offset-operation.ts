@@ -1,4 +1,10 @@
-import { type AnyNode, type AnyNodeId, nodeRegistry, PipeSegmentNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  nodeRegistry,
+  PipeSegmentNode,
+  withPortTopologyLinks,
+} from '@pascal-app/core'
 import type { AgentOperation, SceneChanges } from '@pascal-app/core/agent-operations'
 import { refuse } from '@pascal-app/core/agent-tools'
 import { queryNodes } from '@pascal-app/core/runtime'
@@ -6,6 +12,7 @@ import { Vector3 } from 'three'
 import { planPipeElbowAtPort } from '../shared/auto-fitting'
 import { autoOffsetInvalidationUpdates } from '../shared/auto-offset-tag'
 import { transferRunEndCapOwnership } from '../shared/automatic-run-end-cap'
+import { isPortKind } from '../shared/linked-port'
 import { pipeGrade, pipeGradesMatch } from './slope'
 
 export type PipeOffsetInput = { nodeId: string; from: number; to: number; offset: number }
@@ -13,7 +20,7 @@ type Point = [number, number, number]
 
 export const offsetPipe: AgentOperation<PipeOffsetInput> = (nodes, input) => {
   const pipe = nodes[input.nodeId]
-  if (pipe?.type !== 'pipe-segment') return refuse('pipe_not_found', 'Select a pipe run.')
+  if (!isPortKind(pipe, 'pipe-segment')) return refuse('pipe_not_found', 'Select a pipe run.')
   if (!nodeRegistry.get('pipe-segment')?.ports || !nodeRegistry.get('pipe-fitting')?.ports)
     return refuse(
       'node_capability_unavailable',
@@ -92,6 +99,7 @@ export const offsetPipe: AgentOperation<PipeOffsetInput> = (nodes, input) => {
   const newRuns = paths.slice(1).map((path) =>
     PipeSegmentNode.parse({
       ...defaults,
+      links: [],
       metadata: {},
       path,
       wallAttachment: undefined,
@@ -120,7 +128,7 @@ export const offsetPipe: AgentOperation<PipeOffsetInput> = (nodes, input) => {
   const uphill =
     grade === 0 || paths.some((path) => (path[1]![1] - path[0]![1]) * Math.sign(grade) > 1e-6)
   return {
-    changes,
+    changes: withPortTopologyLinks(nodes, changes),
     result: {
       message: 'Four-bend offset; boundary connections and parallel-run grades preserved.',
       paths,

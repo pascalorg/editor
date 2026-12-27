@@ -1,30 +1,22 @@
 import type { SceneNodes } from '../../lib/structure-kernel'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import type { ItemNode } from '../../schema/nodes/item'
 import type { WallNode } from '../../schema/nodes/wall'
 import type { AnyNode } from '../../schema/types'
 import { getWallArcData } from './wall-curve'
 import type { Point2D } from './wall-mitering'
+import { getWallBodyCenterOffset, getWallFaceOffsets, type WallJustification } from './wall-offsets'
+import { reverseWallTop } from './wall-top'
 
-// Stored endpoints define the reference line: a is left, b is right.
-// Endpoint snapping and room topology use that line; faces, hosted objects
-// and body handles use its offsets. Justification moves the body, never the line.
-export type WallJustification = 'a' | 'b'
-export type WallFaceOffsets = { a: number; b: number }
+export {
+  getWallBodyCenterOffset,
+  getWallFaceOffsets,
+  type WallFaceOffsets,
+  type WallJustification,
+} from './wall-offsets'
 
 type WallFrame = Pick<WallNode, 'thickness' | 'justification'>
 type WallLine = WallFrame & Pick<WallNode, 'start' | 'end'>
-
-export function getWallFaceOffsets(wall: WallFrame): WallFaceOffsets {
-  const thickness = wall.thickness ?? 0.1
-  if (wall.justification === 'a') return { a: thickness, b: 0 }
-  if (wall.justification === 'b') return { a: 0, b: -thickness }
-  return { a: thickness / 2, b: -thickness / 2 }
-}
-
-export function getWallBodyCenterOffset(wall: WallFrame): number {
-  const { a, b } = getWallFaceOffsets(wall)
-  return (a + b) / 2
-}
 
 function offsetLine(wall: WallLine, offset: number): { start: Point2D; end: Point2D } {
   const start = { x: wall.start[0], y: wall.start[1] }
@@ -68,11 +60,11 @@ export function getWallMountedItemZ(
   host: AnyNode | null | undefined,
 ): number | null {
   if (item.asset.attachTo === 'wall') {
-    return host?.type === 'wall' ? item.position[2] + getWallBodyCenterOffset(host) : null
+    return isNativeWall(host) ? item.position[2] + getWallBodyCenterOffset(host) : null
   }
   if (item.asset.attachTo !== 'wall-side') return null
   const face = item.side === 'front' ? 'a' : 'b'
-  if (host?.type === 'wall') return getWallLocalFaceZ(host, face)
+  if (isNativeWall(host)) return getWallLocalFaceZ(host, face)
   if (host?.type === 'roof-segment') {
     return getWallLocalFaceZ({ thickness: host.wallThickness }, face)
   }
@@ -185,6 +177,7 @@ export function reverseWallDirection(wall: WallNode): Partial<WallNode> {
           ...(wall.height === undefined ? {} : { height: wall.height + wall.endHeightOffset }),
         }
       : {}),
+    ...(wall.topProfile ? { topProfile: reverseWallTop(wall.topProfile) } : {}),
     ...(wall.slots === undefined
       ? {}
       : {
@@ -230,7 +223,7 @@ export function planWallJustification(
   justification: WallJustification | undefined,
 ): Array<{ id: WallNode['id']; data: Pick<WallNode, 'justification'> }> {
   const wall = nodes[wallId]
-  if (wall?.type !== 'wall') throw Error('Select a wall.')
+  if (!isNativeWall(wall)) throw Error('Select a wall.')
   if (wall.justification === justification) return []
   return [{ id: wall.id, data: buildWallJustificationPatch(justification) }]
 }

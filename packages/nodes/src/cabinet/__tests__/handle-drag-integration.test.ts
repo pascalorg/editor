@@ -4,13 +4,13 @@ import {
   type AnyNodeId,
   type CabinetModuleNode,
   createSceneApi,
-  type LinearResizeHandle,
+  type ExtentHandle,
   nodeRegistry,
   registerNode,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { createLinearResizeDragBinding } from '../../../../editor/src/components/editor/handles/linear-resize-drag'
+import { createExtentDrag } from '../../../../editor/src/components/editor/handles/descriptor-drag'
 import { cabinetDefinition, cabinetModuleDefinition } from '../definition'
 import { CabinetModuleNode as CabinetModuleSchema, CabinetNode } from '../schema'
 
@@ -77,19 +77,19 @@ describe('cabinet width handle drag path', () => {
       cabinetModuleDefinition.handles as (
         node: CabinetModuleNode,
         sceneApi: ReturnType<typeof createSceneApi>,
-      ) => LinearResizeHandle<CabinetModuleNode>[]
+      ) => ExtentHandle<CabinetModuleNode>[]
     )(top, sceneApi)
     const widthHandle = handles.find((handle) => handle.axis === 'x' && handle.anchor === 'min')
     expect(widthHandle).toBeDefined()
 
-    const binding = createLinearResizeDragBinding({
-      descriptor: widthHandle as LinearResizeHandle<AnyNode>,
+    const binding = createExtentDrag({
+      descriptor: widthHandle as ExtentHandle<AnyNode>,
       initialNode: top as AnyNode,
       nodeId: top.id as AnyNodeId,
       sceneApi,
-      initialModifiers: { altKey: false },
+      modifiers: { altKey: false },
     })
-    const patch = binding.apply(0.8, { altKey: false })
+    const patch = binding.patch(0.8, { altKey: false })
     useLiveNodeOverrides.getState().set(binding.overrideId, patch as Record<string, unknown>)
 
     const topPreview = useLiveNodeOverrides.getState().overrides.get(top.id)
@@ -99,10 +99,9 @@ describe('cabinet width handle drag path', () => {
     expect(useLiveNodeOverrides.getState().overrides.has(bottom.id)).toBe(false)
     expect((useScene.getState().nodes[bottom.id] as CabinetModuleNode).width).toBeCloseTo(0.6)
 
-    const commit = binding.commit ?? ((nextPatch) => sceneApi.update(binding.overrideId, nextPatch))
+    const commit = binding.commit!
     commit(patch)
     useLiveNodeOverrides.getState().clear(binding.overrideId)
-    binding.clearPreview()
 
     const committedBottom = useScene.getState().nodes[bottom.id] as CabinetModuleNode
     const committedTop = useScene.getState().nodes[top.id] as CabinetModuleNode

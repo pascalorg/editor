@@ -1,32 +1,61 @@
 import {
+  continuousWallCuts,
+  coreDefinitions,
   DEFAULT_WALL_THICKNESS,
   getWallBaseElevationForNodes,
-  getWallEffectiveHeightForNodes,
+  getWallTopLineForNodes,
+  hiddenWallPointerEventsHeld,
+  highestWallTop,
+  isNativeWall,
   isRailingWall,
   type WallNode as WallNodeType,
-  wallSlots,
+  wallDraftFields,
 } from '@pascal-app/core'
+import type { JsonValue } from '@pascal-app/core/geometry'
 import { wallFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { WallCompilerHooks } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { createGeometryWorker } from '../shared/geometry-worker'
+import { readScriptAsset } from '../wall/script-assets'
 import { wallSeenFromOutside } from './exterior'
 import { buildWallFloorplan, computeWallFloorplanLevelData } from './floorplan'
+import { wallTopIntent } from './intent'
+import { getWallMaterialsResolver, subscribeWallMaterialsResolver } from './materials-resolver'
 import {
   matchWallMeasurementFeature,
   resolveWallMeasurementFeature,
   wallMeasurementFeatures,
 } from './measurement'
+import {
+  buildPlainWallGeometry,
+  resolveLevelSolution,
+  resolveWallGeometryDependenciesForNodes,
+} from './plain-geometry'
+import { extractWallSelectionRay, wallPointerEventsSuppressed } from './pointer-transparency'
 import { wallQuickMeasurement } from './quick-measurement'
 import { WallNode } from './schema'
+import { createWallRayHitClassifier } from './selection-hit-owner'
 
-export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kind: 'wall' } = {
+export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
+  kind: 'wall'
+  compiledGeometry: { wall: WallCompilerHooks }
+} = {
   kind: 'wall',
-  extensions: { 'pascal:viewer': { family: 'walls' } },
-  schemaVersion: 10,
+  intent: { top: wallTopIntent },
+  extensions: {
+    'pascal:viewer': {
+      family: 'walls',
+    },
+  },
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['wall'],
   schema: WallNode,
   frame: wallFrame,
   category: 'structure',
   surfaceRole: 'wall',
   defaults: () => ({
+    ...wallDraftFields(),
     object: 'node',
     parentId: null,
     visible: true,
@@ -38,9 +67,11 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
     backSide: 'unknown',
   }),
   capabilities: {
+    ...coreDefinitions['wall'],
+    cuts: continuousWallCuts,
     reveal: { phase: 'structure', style: 'rise' },
     exterior: wallSeenFromOutside,
-    revealLayout: { line: (node) => (node.type === 'wall' ? [node.start, node.end] : null) },
+    revealLayout: { line: (node) => (isNativeWall(node) ? [node.start, node.end] : null) },
     revealOnEdit: [
       'start',
       'end',
@@ -51,9 +82,7 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
       'curtainWall',
       'railing',
     ],
-    // Wall move is bespoke (endpoint drag, linked-wall corner cascade,
-    // ALT-detach). Omitting `movable` keeps the legacy MoveWallTool via
-    // capability-driven dispatch.
+    movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     // Front + back faces host items (paintings, shelves, switches).
     surfaces: {
@@ -64,10 +93,7 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
           const wall = node as WallNodeType
           return (
             getWallBaseElevationForNodes(wall, nodes) +
-            Math.max(
-              getWallEffectiveHeightForNodes(wall, nodes, 0),
-              getWallEffectiveHeightForNodes(wall, nodes, 1),
-            )
+            highestWallTop(getWallTopLineForNodes(wall, nodes))
           )
         },
       },
@@ -79,7 +105,6 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
     // `{ slotId, label, default }` contract every other paintable kind exposes.
     // Paint still writes the legacy inline fields for base faces via
     // `wallPaint`; migrating those fully into `node.slots` is a later step.
-    slots: (node) => wallSlots(node as WallNodeType),
     // F2 layers stack from the front face (or the exterior with
     // `face: 'exterior'`); `thickness` holds their sum.
     assembly: {
@@ -94,14 +119,42 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
     linkedBy: 'endpoint-match',
     cascadeDelete: 'descendants',
   },
-  renderer: {
-    kind: 'parametric',
-    module: () => import('./renderer'),
-  },
-  system: {
-    module: () => import('./system'),
-    // Priority 4 mirrors the legacy WallSystem's useFrame priority.
-    priority: 4,
+  compiledGeometry: {
+    wall: {
+      readScriptAsset,
+      getWallMaterialsResolver,
+      subscribeWallMaterialsResolver,
+      resolveLevelSolution,
+      suppress: (id: string, event: unknown, root: object, mode: string) =>
+        wallPointerEventsSuppressed({
+          wallHidden: true,
+          hoverHighlightMode: mode,
+          hiddenWallHoldActive: hiddenWallPointerEventsHeld(),
+          selectionRay: extractWallSelectionRay(event, root, createWallRayHitClassifier(id)),
+        }),
+    },
+    supportsBand: true,
+    createWorker: createGeometryWorker,
+    dependencies: (node, ctx) => {
+      const nodes = ctx.sceneNodes ?? {}
+      const inputs = resolveWallGeometryDependenciesForNodes(
+        node,
+        nodes,
+        (ctx.extensions?.['pascal:wallRevision'] as object | undefined) ?? nodes,
+      )
+      const dependencyIds = [
+        ...node.children,
+        ...(inputs.floors ?? []).map((f) => f.id),
+        ...(inputs.zones ?? []).map((z) => z.id),
+      ]
+      if (inputs.support?.electedSlabId) dependencyIds.push(inputs.support.electedSlabId as never)
+      return { workerInputs: inputs, dependencyIds } as unknown as JsonValue
+    },
+    build: (input) =>
+      buildPlainWallGeometry({
+        ...input,
+        deps: (input.deps as { workerInputs: JsonValue }).workerInputs,
+      }),
   },
   measurement: {
     features: (node, ctx) => wallMeasurementFeatures(node, ctx.sceneNodes ?? {}),
@@ -120,6 +173,11 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
     description:
       'A straight or curved wall segment. Hosts doors, windows, lean-to extensions, and wall-mounted items.',
     icon: { kind: 'url', src: '/icons/wall.webp' },
+    ask: {
+      noun: 'wall',
+      first: ['Add a window here', 'Change the finish on this side', 'Move it 50 cm'],
+      next: ['Add a door here', 'Paint this wall', 'Hang something on it', 'Make it thicker'],
+    },
     paletteSection: 'structure',
     paletteOrder: 10,
   },

@@ -1,3 +1,8 @@
+export type {
+  AutoDownspoutPlacement,
+  AutomaticDownspoutInput,
+} from '../systems/roof/automatic-downspout'
+export { ProfileSet, profileRings, profileSize } from './profile'
 // Base
 
 export { ProceduralItemNode } from '../procedural-items/node'
@@ -16,6 +21,7 @@ export {
   ALLOWED_SCHEMES,
   type AllowedOriginIssue,
   AssetUrl,
+  allowedAssetUrl,
   allowedOriginsFrom,
   parseAllowedOrigins,
 } from './asset-url'
@@ -53,9 +59,25 @@ export {
   enableCompiledNodeParsers,
   parseNode,
 } from './compiled-node-parsers'
+export { constructionBranch, constructionPipe, type NodeSchema } from './construction'
 // Cut intents (F5b)
 export { CutIntent, CutShape } from './cut'
-export { BimClass, ELEMENT_CLASSES } from './element-classes'
+export * from './element-base-kinds'
+export {
+  BimClass,
+  bimClassOf,
+  ELEMENT_CLASSES,
+  ELEMENT_ROOT_KINDS,
+  elementTypeFor,
+  FREE_ELEMENT_CLASSES,
+  type FreeElementClass,
+  HELD_ELEMENT_CLASSES,
+  HeldOrProxyClass,
+  isElementIn,
+  isElementNode,
+  isGeneralElement,
+} from './element-classes'
+export * from './element-construction'
 export {
   GeometryArtifactMetadata,
   GeometryReuseFields,
@@ -77,6 +99,7 @@ export {
   LightGlow,
   LightSpot,
 } from './geometry-source'
+export * from './intent'
 export type {
   MaterialMapProperties,
   MaterialMaps,
@@ -98,13 +121,8 @@ export {
   TextureWrapMode,
 } from './material'
 export {
-  type AutoDownspoutPlacement,
-  type AutomaticDownspoutInput,
-  planAutomaticDownspouts,
-  resolveAutomaticDownspoutLength,
-} from './nodes/automatic-downspout'
-export {
   BEAM_SIZE_PRESETS,
+  BeamConstruction,
   BeamMaterial,
   BeamNode,
   BeamPlacement,
@@ -143,6 +161,7 @@ export {
   ColumnBaseStyle,
   ColumnCapitalStyle,
   ColumnCarvingPlacement,
+  ColumnConstruction,
   ColumnCrossSection,
   ColumnNode,
   ColumnPanelShape,
@@ -184,11 +203,23 @@ export {
   getCurtainWallConfig,
 } from './nodes/curtain-wall'
 export {
+  DoorFloorGuide,
   DoorHandleStyle,
+  DoorMounting,
   DoorNode,
+  DoorOperator,
   DoorSegment,
+  DoorSlidingStyle,
+  doorFloorGuide,
   doorHandleStyle,
+  doorMounting,
+  doorMountingOffset,
+  doorMountingOverlap,
+  doorOperator,
+  doorOperatorHeight,
+  doorSlidingStyle,
   FRENCH_DOOR_SEGMENTS,
+  isOutboardSlidingStyle,
   OpeningConstructionType,
   OpeningDimensionReference,
 } from './nodes/door'
@@ -211,7 +242,10 @@ export {
 export {
   DownspoutNode,
   defaultDownspoutMetadata,
+  downspoutLink,
+  downspoutMount,
   isDefaultDownspoutNode,
+  outletLink,
   usesAutomaticDownspoutLength,
 } from './nodes/downspout'
 export { DuctFittingNode } from './nodes/duct-fitting'
@@ -219,8 +253,10 @@ export { DuctSegmentNode } from './nodes/duct-segment'
 export { DuctTerminalNode } from './nodes/duct-terminal'
 export {
   AssemblyPartSpec,
+  ClassElementNode,
   ElementAddress,
   ElementContracts,
+  type ElementLike,
   ElementNode,
   type ElementNodeId,
   ElementShapeSource,
@@ -277,6 +313,7 @@ export {
   type ImportedMeshPrimitive as ImportedMeshPrimitiveValue,
 } from './nodes/imported-mesh'
 export type {
+  AmbientSound,
   AnimationEffect,
   Asset,
   AssetInput,
@@ -364,6 +401,7 @@ export { getEffectiveRoofSurfaceMaterial, RoofNode } from './nodes/roof'
 export {
   clipGlazedRoofPolygon,
   DEFAULT_ROOF_GLAZING,
+  drawsApartFromRoof,
   type GlazedRoofFace,
   type GlazedRoofLayout,
   type GlazedRoofPiece,
@@ -404,6 +442,7 @@ export {
   getRoofSegmentEndReach,
   getRoofSegmentSurfaceY,
   getRoofSegmentVisibleTopBounds,
+  getRoofSegmentVolume,
   getRoofWallBandMaterial,
   getSegmentFasciaMaterial,
   getSegmentSlopeFrame,
@@ -451,6 +490,14 @@ export {
   segmentPointToRoofWallFace,
 } from './nodes/roof-segment-walls'
 export {
+  isRidgeVent,
+  RoofVentNode,
+  type RoofVentRecipe,
+  roofVentConstructors,
+  roofVentRecipes,
+  roofVentType,
+} from './nodes/roof-vent'
+export {
   CaptureSessionReference,
   type CaptureSessionReferenceInput,
   ScanNode,
@@ -477,9 +524,11 @@ export {
 } from './nodes/skylight'
 export {
   DEFAULT_SLAB_ELEVATION,
+  LegacySlabNode,
   MAX_SLAB_SLOPE_DEGREES,
   MIN_GROUND_FLOOR_THICKNESS,
   MIN_SLAB_THICKNESS,
+  SlabConstruction,
   SlabNode,
   type SlabSlope,
   SlabSlopeSchema,
@@ -552,8 +601,10 @@ export {
   WallFaceRegion,
   WallFaceScript,
   WallNode,
+  WallTopProfilePoint,
   WallTreatmentSide,
   WallTrimProfile,
+  wallDraftFields,
 } from './nodes/wall'
 export {
   WindowConstructionType,
@@ -610,7 +661,7 @@ export type {
   WallMountDatum,
 } from './types'
 // Union types
-export { AnyNode, nodeKindOf } from './types'
+export { ANY_NODE_KINDS, AnyNode, nodeKindsOf, sceneRoles } from './types'
 export {
   CUSTOM_WALL_TYPE_PREFIX,
   newWallTypeId,

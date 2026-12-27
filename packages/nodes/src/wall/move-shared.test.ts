@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
-import { type WallMoveBridgePlan, WallNode } from '@pascal-app/core'
-import { buildBridgeWallCreates, type LinkedWallSnapshot } from './move-shared'
+import { bridgeWalls, type WallMoveBridgePlan, WallNode } from '@pascal-app/core'
 
 test('bridge duplicate detection ignores identical wall segments on other levels', () => {
   const source = WallNode.parse({
@@ -15,7 +14,7 @@ test('bridge duplicate detection ignores identical wall segments on other levels
     start: [0, 0],
     end: [0, 1],
   })
-  const bridgePlans: Array<WallMoveBridgePlan<LinkedWallSnapshot>> = [
+  const bridgePlans: Array<WallMoveBridgePlan<WallNode>> = [
     {
       wall: source,
       originalPoint: [0, 0],
@@ -23,15 +22,8 @@ test('bridge duplicate detection ignores identical wall segments on other levels
     },
   ]
 
-  const creates = buildBridgeWallCreates({
-    bridgePlans,
-    nextStart: [0, 1],
-    nextEnd: [4, 1],
-    existingWalls: [source, stackedWall],
-    wallCount: 2,
-  })
+  const bridges = bridgeWalls(bridgePlans, { start: [0, 1], end: [4, 1] }, [source, stackedWall])
 
-  expect(creates).toHaveLength(1)
-  expect(creates[0]?.parentId).toBe(source.parentId)
-  expect(creates[0]?.node).toMatchObject({ start: [0, 0], end: [0, 1] })
+  expect(bridges).toHaveLength(1)
+  expect(bridges[0]).toMatchObject({ parentId: source.parentId, start: [0, 0], end: [0, 1] })
 })

@@ -8,8 +8,7 @@ export type SectionRings = { outer: Ring; holes: Ring[] }
 /** Sides of a round or oval section and quarter-turn segments of a rounded corner. */
 export const SECTION_SEGMENTS = { round: 24, corner: 4 } as const
 
-function ellipse(rx: number, ry: number): Ring {
-  const n = SECTION_SEGMENTS.round
+export function ellipse(rx: number, ry: number, n: number = SECTION_SEGMENTS.round): Ring {
   return Array.from({ length: n }, (_, k) => [
     rx * Math.cos((2 * Math.PI * k) / n),
     ry * Math.sin((2 * Math.PI * k) / n),
@@ -103,13 +102,11 @@ function edgesCross(rings: Ring[]) {
 }
 
 /** An F1 structural section (I, C, L, T, Z or rect-tube), centred on its box. */
-function structural(profile: Extract<ResolvedSectionProfile, { kind: 'section' }>): SectionRings {
+export function structuralRings(
+  profile: Extract<ResolvedSectionProfile, { kind: 'section' }>,
+): SectionRings {
   const { width: w, depth: d, web: t, flange: f } = profile
   const [x, y] = [w / 2, d / 2]
-  // A rect-tube insets both sides by its web, as it insets top and bottom by its flange.
-  const webLimit = profile.family === 'rect-tube' ? w / 2 : w
-  if (!(t > 0 && f > 0 && t < webLimit && 2 * f < d))
-    throw new Error('A structural section needs web and flange thinner than its size')
   const outer: Ring = {
     I: [
       [-x, -y],
@@ -211,9 +208,15 @@ export function sectionRings(profile: ResolvedSectionProfile): SectionRings {
         holes: (profile.holes ?? []).map((hole) => hole.map(([x, y]): [number, number] => [x, y])),
       }
       break
-    case 'section':
-      rings = structural(profile)
+    case 'section': {
+      const { width: w, depth: d, web: t, flange: f } = profile
+      // A rect-tube insets both sides by its web, as it insets top and bottom by its flange.
+      const webLimit = profile.family === 'rect-tube' ? w / 2 : w
+      if (!(t > 0 && f > 0 && t < webLimit && 2 * f < d))
+        throw new Error('A structural section needs web and flange thinner than its size')
+      rings = structuralRings(profile)
       break
+    }
     default:
       throw new Error(`Unknown section kind ${(profile as { kind: string }).kind}`)
   }

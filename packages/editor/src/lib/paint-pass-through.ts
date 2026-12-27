@@ -1,4 +1,5 @@
 import type { AnyNode } from '@pascal-app/core'
+import { hasNativeTrait } from '@pascal-app/core'
 import { hasMaterialsForGroups, setSurfaceRaycastLayers } from '@pascal-app/viewer'
 import { type Intersection, Mesh, type Object3D, type Ray, Raycaster } from 'three'
 
@@ -8,7 +9,7 @@ import { type Intersection, Mesh, type Object3D, type Ray, Raycaster } from 'thr
  * spans) is not there for paint, so the surface behind it is what paints.
  */
 export function paintPassesThrough(node: AnyNode, role: string | null): boolean {
-  return role === null && (node.type === 'door' || node.type === 'window')
+  return role === null && hasNativeTrait(node, 'wallCut')
 }
 
 const drawnRaycaster = new Raycaster()

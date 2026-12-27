@@ -11,6 +11,7 @@ import {
   cornerPair,
   floorplanGeometryMetadata,
   getWallBodyCenterOffset,
+  isNativeWall,
   openingExteriorFace,
   openingHostFacing,
   readFloorplanContext,
@@ -21,7 +22,7 @@ import {
   type OpeningFloorplanLevelData,
 } from '../shared/opening-documentation'
 import { buildOpeningPlacementDimensions } from '../shared/opening-placement-dimensions'
-import { resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
+import { buildDetachedOpeningPlan, resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
 
 type Vec = readonly [number, number]
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1]
@@ -39,7 +40,7 @@ function cornerMitre(node: WindowNode, wall: WallNode, ctx: GeometryContext) {
   const partnerWall = partner?.parentId
     ? ctx.resolve<WallNode>(partner.parentId as AnyNodeId)
     : undefined
-  if (partner?.type !== 'window' || partnerWall?.type !== 'wall') return null
+  if (partner?.type !== 'window' || !isNativeWall(partnerWall)) return null
   const pair = cornerPair(
     { [node.id]: node, [wall.id]: wall, [partner.id]: partner, [partnerWall.id]: partnerWall },
     node,
@@ -106,7 +107,7 @@ export function buildWindowFloorplan(
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   const wall = ctx.parent as WallNode | null
-  if (wall?.type !== 'wall') return null
+  if (!isNativeWall(wall)) return buildDetachedOpeningPlan(node, ctx, buildWindowFloorplan)
 
   const [x1, z1] = wall.start
   const [x2, z2] = wall.end
@@ -336,41 +337,6 @@ export function buildWindowFloorplan(
     mitre?.end,
   )
   if (casing) children.push(casing)
-
-  // Move handle — orange dot at the window center. Only when selected.
-  if (isSelected) {
-    children.push({
-      kind: 'move-handle',
-      point: [cx, cz],
-    })
-
-    // Width-resize arrows at each side of the window (along the wall
-    // direction). Pointer-down on either routes through the window's
-    // `resize-width` affordance — anchored at the opposite edge, clamped
-    // to wall bounds. Mirrors the 3D `WindowSideArrow` width drag and the
-    // door's 2D pattern.
-    // A scripted opening's width is its script's: its size arrows live in 3D, on its params.
-    if (!node.source) {
-      const startEdgeX = cx - dirX * halfWidth
-      const startEdgeZ = cz - dirZ * halfWidth
-      const endEdgeX = cx + dirX * halfWidth
-      const endEdgeZ = cz + dirZ * halfWidth
-      children.push({
-        kind: 'move-arrow',
-        point: [startEdgeX, startEdgeZ],
-        angle: Math.atan2(-dirZ, -dirX),
-        affordance: 'resize-width',
-        payload: { side: 'start' },
-      })
-      children.push({
-        kind: 'move-arrow',
-        point: [endEdgeX, endEdgeZ],
-        angle: Math.atan2(dirZ, dirX),
-        affordance: 'resize-width',
-        payload: { side: 'end' },
-      })
-    }
-  }
 
   // Placement-measurement dimensions when actively moving — same
   // contract as door (see `nodes/src/door/floorplan.ts`).

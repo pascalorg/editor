@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { sceneRegistry } from '@pascal-app/core'
+import { DoorNode, sceneRegistry, WindowNode } from '@pascal-app/core'
 import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import {
   BatchedMesh,
@@ -10,18 +10,24 @@ import {
   Frustum,
   Group,
   Matrix4,
+  Mesh,
   MeshStandardMaterial,
   OrthographicCamera,
+  PerspectiveCamera,
   PointLight,
   Raycaster,
   Scene,
   Vector3,
 } from 'three'
+import { LayerPassIndex } from '../../lib/layer-pass'
+import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { renderWithSceneMatrices } from '../../lib/scene-matrices'
-import { requestShadowUpdate, SHADOW_SETTLE_FRAMES } from '../../lib/shadow-cache'
+import { requestShadowUpdate } from '../../lib/shadow-cache'
+import { worldBounds } from '../../lib/world-bounds'
+import { buildPlainDoorGeometry } from '../../systems/door/door-recipe'
+import { buildPlainWindowGeometry } from '../../systems/window/window-recipe'
 import { buildPageWorkerResult, type PageWorkerOutput, type PageWorkerRequest } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
-import { worldBounds } from './stand-in'
 import type { CompilerPrimitive } from './types'
 
 const revision = { epoch: 'test', sequence: 1 }
@@ -93,7 +99,7 @@ test('cell pages share geometry and preserve bidirectional semantic and GPU iden
   expect(c.identity.slots.size).toBe(0)
 })
 
-test('unique opaque buffers merge into material pages; transparent and mutable parts stay separate', () => {
+test('opaque buffers merge independently of glass and active parts', () => {
   const c = compiler()
   const transparent = material.clone()
   transparent.transparent = true
@@ -533,6 +539,50 @@ test('repeated shapes share one draw across nodes within 128 metres', () => {
   }
 })
 
+test('opaque pages are drawn from the nearest to the farthest, also while a part moves', () => {
+  const c = compiler()
+  const camera = new PerspectiveCamera(50, 1, 0.1, 500)
+  camera.position.set(0, 0, 100)
+  camera.updateMatrixWorld()
+  const at = (index: number, z: number, own: MeshStandardMaterial, x = 0): CompilerPrimitive => ({
+    ...entry(index),
+    material: own,
+    alternateMaterial: film,
+    repeated: true,
+    matrix: new Matrix4().makeTranslation(x, 0, z),
+  })
+  const film = new MeshStandardMaterial()
+  const [far, near, middle] = [0, 1, 2].map(() => new MeshStandardMaterial())
+  // The depth three sorts a mesh by.
+  const order = (alternate = false) => {
+    c.root.updateMatrixWorld(true)
+    return [...c.pages.values()]
+      .map((page) => {
+        const mesh = alternate ? page.alternate! : page.mesh
+        if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere()
+        const center = mesh.geometry.boundingSphere!.center.clone().applyMatrix4(mesh.matrixWorld)
+        return { material: page.mesh.material, z: center.project(camera).z }
+      })
+      .sort((a, b) => a.z - b.z)
+      .map((page) => page.material)
+  }
+  try {
+    c.apply({
+      revision,
+      upsert: [at(0, 10, far!), at(1, 60, near!), at(2, 40, middle!), at(3, 40, middle!, 3)],
+    })
+    expect([...c.pages.values()].every((page) => page.mesh instanceof BatchedMesh)).toBe(true)
+    expect(order()).toEqual([near, middle, far])
+    c.preview(entry(0).key, new Matrix4().makeTranslation(0, 0, 90))
+    c.preview(entry(0).key, null)
+    expect(order()).toEqual([near, middle, far])
+    for (const i of [0, 1, 2]) c.setOverride(entry(i).address, film)
+    expect(order(true)).toEqual([near, middle, far])
+  } finally {
+    c.clear()
+  }
+})
+
 test('shared-page replacement retains sibling paint and emitter overrides until released', () => {
   const c = compiler()
   const paint = material.clone(),
@@ -611,6 +661,26 @@ test('source and framing bounds follow a moved root above a frozen storey withou
     const framed = worldBounds(standIn)
     expect(framed.min.toArray()).toEqual([21.5, 31.5, 29.5])
     expect(framed.max.toArray()).toEqual([26.5, 32.5, 30.5])
+    expect(standIn.children).toHaveLength(0)
+    expect([...c.identity.slots.values()].every((slot) => !slot.proxy)).toBe(true)
+  } finally {
+    c.clear()
+  }
+})
+
+test('bounds of a group holding stand-ins (a building) materialise none of them', () => {
+  const c = compiler()
+  try {
+    c.apply({ revision, upsert: [entry(0, 2), entry(1, 6)] })
+    const standIn = c.standIns.get('element_table')!
+    const building = new Group()
+    const wing = new Mesh(new BoxGeometry(2, 2, 2))
+    wing.position.set(-10, 0, 0)
+    building.add(wing)
+    building.add(standIn)
+    const framed = worldBounds(building)
+    expect(framed.min.x).toBeCloseTo(-11)
+    expect(framed.max.x).toBeGreaterThan(6)
     expect(standIn.children).toHaveLength(0)
     expect([...c.identity.slots.values()].every((slot) => !slot.proxy)).toBe(true)
   } finally {
@@ -971,7 +1041,7 @@ test.each(['batched', 'merged', 'separate'])(
           { ...entry(1), geometryHash: mode === 'merged' ? 'unique' : 'box' },
         ],
       })
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+      frame()
       c.setOverride(entry(0).address, tint)
       expect(frame()).toBe(false)
       c.setOverride(entry(0).address, null)
@@ -989,6 +1059,7 @@ test.each(['batched', 'merged', 'separate'])(
 test('a paint that moves a part to another page keeps cached shadow maps when its shadow is unchanged', () => {
   const c = compiler()
   const scene = new Scene()
+  const layers = new LayerPassIndex(scene, [1])
   const sun = new DirectionalLight(0xffffff, 1)
   sun.castShadow = true
   sun.shadow.autoUpdate = false
@@ -1007,7 +1078,7 @@ test('a paint that moves a part to another page keeps cached shadow maps when it
   try {
     c.apply({ revision, upsert: [entry(0), entry(1), entry(2)] })
     expect(c.takeShadowChange()).toBe(true)
-    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+    frame()
     // Painted red: a new page for the part, the same shadow.
     c.apply({ revision, upsert: [{ ...entry(1), material: red }] })
     expect(c.takeShadowChange()).toBe(false)
@@ -1023,6 +1094,7 @@ test('a paint that moves a part to another page keeps cached shadow maps when it
     c.setVisibility('node', 'element_table', { visible: false })
     expect(reported).toBeGreaterThan(0)
   } finally {
+    layers.dispose()
     c.clear()
     red.dispose()
     glass.dispose()
@@ -1138,7 +1210,7 @@ test('separate compiled pages invalidate shadows when their local matrix moves',
     })
   try {
     c.apply({ revision, upsert: [{ ...entry(0), animated: true }] })
-    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+    frame()
     const page = [...c.pages.values()][0]!.mesh
     page.matrix.makeTranslation(2, 0, 0)
     expect(frame()).toBe(true)
@@ -1179,3 +1251,446 @@ test('in-place side and visibility edits compare against the last drawn material
     mutable.dispose()
   }
 })
+
+test('solo slices retain hidden storey visibility and picking after stacked pruning', () => {
+  const c = compiler()
+  const lower = { ...entry(0), key: 'element_table#slice:level_a', storeyId: 'level_a' }
+  const upper = {
+    ...entry(0),
+    key: 'element_table#slice:level_b',
+    storeyId: 'level_b',
+    matrix: new Matrix4().makeTranslation(0, 3, 0),
+  }
+  const ray = new Raycaster(new Vector3(0, 3, 5), new Vector3(0, 0, -1))
+  c.apply({ revision, upsert: [lower, upper] })
+  c.setVisibility('storey', 'level_b', { visible: false })
+  expect(c.pick(ray)).toHaveLength(0)
+  c.apply({ revision, remove: [lower.key, upper.key], upsert: [entry(0)] })
+  expect(c.storeys.has('level_b')).toBe(false)
+  c.apply({ revision, remove: [entry(0).key], upsert: [lower, upper] })
+  c.setVisibility('storey', 'level_b', { visible: false })
+  expect(c.storeys.get('level_b')!.visible).toBe(false)
+  expect(c.pick(ray)).toHaveLength(0)
+  c.setVisibility('storey', 'level_b', { visible: true })
+  expect(c.pick(ray).length).toBeGreaterThan(0)
+  c.clear()
+})
+
+test('resting leaves, sashes and glass share draws, depth sort in both passes and promote only the moving part', () => {
+  const c = compiler()
+  const blend = new MeshStandardMaterial({ transparent: true, opacity: 0.45 })
+  const transmission = Object.assign(new MeshStandardMaterial(), { transmission: 0.8 })
+  const entries = Array.from({ length: 96 }, (_, i) => ({
+    ...entry(i, i),
+    nodeId: `opening_${Math.floor(i / 4)}`,
+    material: [material, material, blend, transmission][i % 4]!,
+    part: { ...part, partId: ['leaf', 'sash', 'pane', 'glass'][i % 4]!, mutable: i % 4 < 2 },
+  }))
+  const draws = () => {
+    let count = 0
+    c.root.traverseVisible((obj) => {
+      if (obj instanceof Mesh) count++
+    })
+    return count
+  }
+  try {
+    c.apply({ revision, upsert: entries })
+    expect(c.pages.size).toBe(3)
+    expect(draws()).toBe(3)
+    for (const glass of [blend, transmission]) {
+      const page = [...c.pages.values()].find((page) => page.mesh.material === glass)!
+      expect(page.mesh).toBeInstanceOf(BatchedMesh)
+      const mesh = page.mesh as BatchedMesh
+      c.root.updateMatrixWorld(true)
+      const camera = new OrthographicCamera(-2, 2, 2, -2, 0.1, 200)
+      const drawOrder = (eye: number) => {
+        camera.position.set(eye, 0, 0)
+        camera.lookAt(48, 0, 0)
+        camera.updateMatrixWorld(true)
+        mesh.onBeforeRender({} as never, {} as never, camera, mesh.geometry, glass, null as never)
+        const draws = mesh as unknown as {
+          _multiDrawCount: number
+          _indirectTexture: { image: { data: Uint32Array } }
+        }
+        return [...draws._indirectTexture.image.data.slice(0, draws._multiDrawCount)]
+      }
+      const ids = Array.from({ length: 24 }, (_, index) => index)
+      expect(drawOrder(110)).toEqual(ids)
+      expect(drawOrder(-10)).toEqual(ids.reverse())
+    }
+    expect(c.stats.sortedParts).toBe(96)
+    const ray = (x: number) =>
+      c.pick(new Raycaster(new Vector3(x, 0, 5), new Vector3(0, 0, -1)))[0]?.object.userData.partId
+    expect(ray(2)).toBe('pane')
+    expect(ray(3)).toBe('glass')
+    c.preview(entries[0]!.key, new Matrix4().makeTranslation(100, 0, 0))
+    expect(draws()).toBe(4)
+    expect(ray(100)).toBe('leaf')
+    expect(ray(0)).toBeUndefined()
+    expect(ray(1)).toBe('sash')
+    c.preview(entries[0]!.key, null)
+    expect(draws()).toBe(3)
+    expect(ray(0)).toBe('leaf')
+  } finally {
+    c.clear()
+    blend.dispose()
+    transmission.dispose()
+  }
+})
+
+test('camera, idle and edit walks exclude semantic frames and reuse unchanged storey bounds', () => {
+  const c = compiler()
+  const entries = Array.from({ length: 2048 }, (_, i) => ({
+    ...entry(i, i % 32),
+    nodeId: `column_${i}`,
+    storeyId: `level_${Math.floor(i / 256)}`,
+  }))
+  c.apply({ revision, upsert: entries })
+  try {
+    const target = new Box3()
+    const camera = new OrthographicCamera(-5, 5, 5, -5, 0.01, 500)
+    const walk = spyOn(c.standIns.get('column_1000')!, 'updateWorldMatrix')
+    const frame = () => {
+      c.root.updateMatrixWorld(true)
+      c.renderCulled(camera, [], () => c.expandWorldBounds(target.makeEmpty()))
+    }
+    frame()
+    expect(c.stats.boundsPages).toBe(8)
+    camera.position.set(1, 0, 5)
+    frame()
+    frame()
+    expect(c.stats.boundsPages).toBe(8)
+    c.setVisibility('storey', 'level_0', { visible: false, mask: 4 })
+    c.setVisibility('storey', 'level_0', { visible: false, mask: 4 })
+    expect(c.stats.visibilityPages).toBe(1)
+    c.apply({
+      revision,
+      upsert: [{ ...entries[1]!, matrix: new Matrix4().makeTranslation(42, 0, 0) }],
+    })
+    frame()
+    expect(c.stats.boundsPages).toBe(9)
+    expect(c.stats.rebuiltPages).toBe(1)
+    expect(walk).not.toHaveBeenCalled()
+    expect(c.root.children.length).toBe(8)
+    expect(
+      [...c.standIns.values()].every((frame) => frame.parent === null && !frame.children.length),
+    ).toBe(true)
+    walk.mockRestore()
+  } finally {
+    c.clear()
+  }
+})
+
+test('actual hinge and casement groups promote their moving meshes and return to the same resting pages', () => {
+  const input = { deps: {}, depsVersion: '0', detail: 'high' } as const
+  const door = buildPlainDoorGeometry({ ...input, node: DoorNode.parse({ id: 'door_open' }) })
+  const window = buildPlainWindowGeometry({
+    ...input,
+    node: WindowNode.parse({ id: 'window_open', windowType: 'casement' }),
+  })
+  for (const result of [door, window]) {
+    const c = compiler()
+    try {
+      const active = result.groups!.find((group) => group.parentId === 'root')!
+      const upsert = Array.from({ length: 32 }, (_, i) =>
+        result.parts.map((part, j) => {
+          const key = `opening_${i}/${j}`
+          const frame = new Matrix4().makeTranslation(i * 3 + 1, 0, 1)
+          const matrix = frame.clone()
+          if (part.localMatrix) matrix.multiply(new Matrix4().fromArray(part.localMatrix))
+          const slot = result.materialSlots.find((slot) => slot.slotId === part.materialSlot)!
+          return {
+            nodeId: `opening_${i}`,
+            key,
+            address: key,
+            storeyId: 'level_openings',
+            part,
+            geometryHash: part.bufferHash!,
+            frame,
+            matrix,
+            material: materialForGeometrySlot(slot, part.side),
+          }
+        }),
+      ).flat()
+      c.apply({ revision, upsert })
+      const pages = [...c.pages.values()].map((page) => page.mesh)
+      expect(pages.length).toBeLessThanOrEqual(result.parts.length)
+      const moving = upsert.filter(
+        (entry) => entry.nodeId === 'opening_0' && entry.part.parentId === active.id,
+      )
+      const stationary = upsert.find(
+        (entry) => entry.nodeId === 'opening_0' && entry.part.parentId === 'root',
+      )!
+      const x = (key: string) => c.outline(key)[0]!.matrixWorld.elements[12]!
+      const before = x(moving[0]!.key)
+      const root = c.standIns.get('opening_0')!
+      const original = root.matrix.clone()
+      const draws = () =>
+        [...c.cells.values()].reduce((total, cell) => total + cell.group.children.length, 0)
+      const resting = draws()
+      c.previewGroup('opening_0', active.id, new Matrix4().makeTranslation(0.5, 0, 0))
+      expect(draws()).toBe(resting + moving.length)
+      expect(x(moving[0]!.key)).toBeCloseTo(before + 0.5)
+      expect(x(stationary.key)).toBeCloseTo(stationary.matrix.elements[12]!)
+      expect(root.matrix.equals(original)).toBe(true)
+      expect(c.stats.matrixWrites).toBe(moving.length)
+      c.previewGroup('opening_0', active.id, null)
+      expect(draws()).toBe(resting)
+      expect(x(moving[0]!.key)).toBeCloseTo(before)
+      expect([...c.pages.values()].every((page, i) => page.mesh === pages[i])).toBe(true)
+    } finally {
+      c.clear()
+    }
+  }
+})
+
+test('registered raycasts use live poses, masks and suppression without populating a frame', () => {
+  const c = compiler()
+  const first = entry(0)
+  c.apply({ revision, upsert: [first, { ...entry(1, 0), part: { ...part, pickable: false } }] })
+  const frame = c.standIns.get(first.nodeId)!
+  const ray = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1))
+  try {
+    const hits = () => ray.intersectObject(frame, true)
+    expect(hits()[0]?.object.userData.subId).toBe(first.address)
+    expect(hits().every((hit) => hit.object.userData.subId === first.address)).toBe(true)
+    const release = c.suppressPicking(first.nodeId)
+    expect(hits()).toHaveLength(0)
+    release()
+    c.preview(first.key, new Matrix4().makeTranslation(0, 0, 1))
+    expect(hits()[0]?.distance).toBeCloseTo(3.5)
+    c.setVisibility('storey', first.storeyId, { visible: false })
+    expect(hits()).toHaveLength(0)
+    c.setVisibility('storey', first.storeyId, { visible: true, mask: 0 })
+    expect(hits()).toHaveLength(0)
+    c.setVisibility('storey', first.storeyId, { mask: 1 })
+    expect(frame.children).toHaveLength(0)
+    const count = hits().length
+    frame.materialize()
+    ray.layers.enableAll()
+    expect(hits()).toHaveLength(count)
+  } finally {
+    c.clear()
+  }
+})
+
+test('cancel restores both page bounds and the batched draw sphere', () => {
+  const c = compiler()
+  c.apply({ revision, upsert: [entry(0), entry(1)] })
+  const mesh = [...c.pages.values()][0]!.mesh as BatchedMesh
+  const sphere = mesh.boundingSphere!.clone()
+  try {
+    c.preview(entry(1).key, new Matrix4().makeTranslation(1000, 0, 0))
+    expect(mesh.boundingSphere!.radius).toBeGreaterThan(400)
+    c.preview(entry(1).key, null)
+    expect(mesh.boundingSphere!.equals(sphere)).toBe(true)
+  } finally {
+    c.clear()
+  }
+})
+
+test('paint on one placement visits only its own parts and unwinds failed previews', () => {
+  const c = compiler()
+  const first = entry(0)
+  const second = entry(1)
+  const paint = material.clone()
+  c.apply({ revision, upsert: [first, second] })
+  try {
+    const seen: string[] = []
+    const end = c.previewMaterials(first.address, (_, address) => {
+      seen.push(address)
+      return paint
+    })
+    expect(seen).toEqual([first.address])
+    const materials = () => {
+      const result: unknown[] = []
+      c.forEachSource(first.nodeId, (source) => result.push(source.material))
+      return result
+    }
+    expect(materials()).toEqual([paint, material])
+    end?.commit()
+    expect(materials()).toEqual([material, material])
+    expect(() =>
+      c.previewMaterials(first.nodeId, (_, address) => {
+        if (address === second.address) throw new Error('No finish')
+        return paint
+      }),
+    ).toThrow('No finish')
+    expect(materials()).toEqual([material, material])
+    expect([...c.identity.slots.values()].some((slot) => slot.proxy)).toBe(false)
+  } finally {
+    c.clear()
+    paint.dispose()
+  }
+})
+
+test('repacking one shared page updates GPU slots without touching peer frames or proxies', () => {
+  const c = compiler()
+  const entries = Array.from({ length: 100 }, (_, i) => ({
+    ...entry(i, i / 2),
+    nodeId: `element_${i}`,
+  }))
+  c.apply({ revision, upsert: entries })
+  const peer = entries[99]!
+  const outline = c.outline(peer.nodeId)[0]!
+  const update = spyOn(c.standIns.get(peer.nodeId)!, 'updateWorldMatrix')
+  const notices: string[] = []
+  const stop = entries.map(({ nodeId }) => c.onFrameChange(nodeId, () => notices.push(nodeId)))
+  try {
+    expect(c.pages.size).toBe(1)
+    c.apply({
+      revision,
+      remove: [entries[0]!.key],
+      upsert: [{ ...entries[1]!, matrix: new Matrix4().makeTranslation(4, 0, 0) }],
+    })
+    expect(notices).toEqual([entries[1]!.nodeId])
+    expect(update).not.toHaveBeenCalled()
+    const slot = c.identity.slots.get(peer.key)!
+    expect(slot.instanceId).toBe(98)
+    expect(c.identity.fromGpu(slot.pageId, 98)?.proxy).toBe(outline)
+    expect(c.identity.fromGpu(slot.pageId, 99)).toBeUndefined()
+    expect(outline.visible).toBe(true)
+  } finally {
+    update.mockRestore()
+    for (const release of stop) release()
+    c.clear()
+  }
+})
+
+test('the end of a scene is told once its pages are gone', () => {
+  const root = new Group()
+  let left = -1
+  const compiler = new RenderCompiler(root, () => {
+    left = root.children.length
+  })
+  compiler.connectRegistry(sceneRegistry)
+  compiler.expectRevision(revision)
+  compiler.apply({ revision, upsert: [entry(0)] })
+  expect(root.children.length).toBeGreaterThan(0)
+  expect(left).toBe(-1)
+  compiler.clear()
+  expect(left).toBe(0)
+})
+
+test('assembly lifts follow compiled picks, late publication, edits and restore without a rebuild', () => {
+  const c = compiler()
+  const ray = new Raycaster(new Vector3(0, 5, 5), new Vector3(0, 0, -1))
+  c.setPresentationLifts(new Map([['element_table', 5]]))
+  c.apply({ revision, upsert: [entry(0), entry(1)] })
+  const page = [...c.pages.values()][0]!.mesh
+  expect(c.pick(ray)[0]?.object.userData.subId).toBe(entry(0).address)
+  c.preview(entry(0).key, new Matrix4().makeTranslation(0, 2, 0))
+  expect(c.pick(ray)).toHaveLength(0)
+  ray.ray.origin.y = 7
+  expect(c.pick(ray)[0]?.object.userData.subId).toBe(entry(0).address)
+  c.setPresentationLifts()
+  ray.ray.origin.y = 2
+  expect(c.pick(ray)[0]?.object.userData.subId).toBe(entry(0).address)
+  c.preview(entry(0).key, null)
+  ray.ray.origin.y = 0
+  expect(c.pick(ray)[0]?.object.userData.subId).toBe(entry(0).address)
+  expect([...c.pages.values()][0]!.mesh).toBe(page)
+  c.clear()
+})
+
+test('isolation and X-ray leave compiled geometry lazy and preserve paint through repeated draws', async () => {
+  const { applyIsolation, clearIsolation, refreshIsolation, isInspectionContext } = await import(
+    '../../lib/isolation'
+  )
+  const c = compiler()
+  const scene = new Scene()
+  const paint = new MeshStandardMaterial()
+  try {
+    c.apply({ revision, upsert: [entry(0), entry(1)] })
+    scene.add(c.root)
+    const frame = c.standIns.get('element_table')!
+    c.setOverride('element_table', paint)
+    applyIsolation(['wall_other'], true, ['element_table'])
+    refreshIsolation(scene)()
+    expect(frame.children).toHaveLength(0)
+    const slot = c.identity.slots.get(entry(0).key)!
+    const proxy = c.proxy(slot)
+    expect(isInspectionContext(proxy)).toBe(true)
+    const setter = spyOn(c as any, 'setSlotOverride')
+    for (let i = 0; i < 5; i++) refreshIsolation(scene)()
+    expect(setter).not.toHaveBeenCalled()
+    setter.mockRestore()
+    const shown: unknown[] = []
+    c.root.traverse((o) => {
+      if (o instanceof Mesh && o.visible && o.userData.compilerPage) shown.push(o.material)
+    })
+    expect(shown.some((m) => m instanceof Object && 'opacity' in m && m.opacity === 0.115)).toBe(
+      true,
+    )
+    clearIsolation()
+    expect(isInspectionContext(proxy)).toBe(false)
+    expect(proxy.material).toBe(paint)
+  } finally {
+    clearIsolation()
+    c.clear()
+    paint.dispose()
+  }
+})
+
+test('the scene raycaster reaches the compiled selection under exact layer isolation', async () => {
+  const { applyIsolation, clearIsolation, refreshIsolation } = await import('../../lib/isolation')
+  const c = compiler(),
+    scene = new Scene()
+  try {
+    c.apply({ revision, upsert: [entry(0), { ...entry(1), nodeId: 'element_other' }] })
+    scene.add(c.root)
+    const ray = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1))
+    expect(ray.intersectObject(scene)[0]?.object.userData.nodeId).toBe('element_table')
+    applyIsolation(['element_table'], true)
+    refreshIsolation(scene)()
+    expect(ray.intersectObject(scene)[0]?.object.userData.nodeId).toBe('element_table')
+    applyIsolation(['element_other'], true)
+    refreshIsolation(scene)()
+    expect(ray.intersectObject(scene)).toHaveLength(0)
+  } finally {
+    clearIsolation()
+    c.clear()
+  }
+})
+
+for (const mode of ['merged', 'batched', 'separate'] as const) {
+  test(`${mode} isolation drops hidden draw objects and restores geometry and paint`, () => {
+    const c = compiler()
+    const first = { ...entry(0), animated: mode === 'separate' }
+    const second = {
+      ...entry(1),
+      nodeId: 'element_peer',
+      geometryHash: mode === 'merged' ? 'other' : 'box',
+    }
+    const paint = material.clone()
+    try {
+      c.apply({ revision, upsert: [first, second] })
+      const page = c.pages.get(c.identity.slots.get(first.key)!.pageId)!
+      const original = page.mesh.geometry.index?.array.slice()
+      const extra = () => page.cell.group.children.filter((o) => o.userData.compilerPage && !o.name)
+      expect(!!page.ranges).toBe(mode === 'merged')
+      expect(page.mesh instanceof BatchedMesh).toBe(mode === 'batched')
+      c.setVisibility('node', first.nodeId, { mask: 0 })
+      expect(extra()).toHaveLength(0)
+      expect(page.mesh.visible).toBe(mode !== 'separate')
+      c.setVisibility('node', second.nodeId, { visible: false })
+      expect(page.mesh.visible).toBe(false)
+      c.setOverride(first.key, paint)
+      expect(extra()).toHaveLength(0)
+      c.setVisibility('node', first.nodeId, { mask: 1 })
+      expect(extra()).toHaveLength(1)
+      expect((extra()[0] as Mesh).material).toBe(paint)
+      c.setVisibility('node', first.nodeId, { mask: 0 })
+      expect(extra()).toHaveLength(0)
+      c.setOverride(first.key, null)
+      c.setVisibility('node', second.nodeId, { visible: true })
+      c.setVisibility('node', first.nodeId, { mask: 1 })
+      expect(page.mesh.visible).toBe(true)
+      expect(page.mesh.geometry.index?.array).toEqual(original)
+      expect(extra()).toHaveLength(0)
+    } finally {
+      c.clear()
+      paint.dispose()
+    }
+  })
+}

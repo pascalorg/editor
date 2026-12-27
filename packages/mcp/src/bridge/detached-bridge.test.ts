@@ -13,6 +13,7 @@ import {
   SceneEnvironmentDisposedError,
   type SceneSnapshot,
 } from '@pascal-app/core/runtime'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -22,6 +23,7 @@ import {
   LevelNode,
   RoofNode,
   WallNode,
+  WindowNode,
 } from '@pascal-app/core/schema'
 import { createSceneOperations, type SceneOperations } from '../operations'
 import { createPascalMcpServer } from '../server'
@@ -119,6 +121,54 @@ describe('SceneBridge over a detached scene', () => {
     )
     again.scene.dispose()
   })
+})
+
+test('review_openings returns the same proposal on live and detached scenes and writes neither', async () => {
+  const base = snapshot()
+  const live = new SceneBridge()
+  live.setScene(base.nodes, base.rootNodeIds, { familyVersions: FAMILY_VERSIONS })
+  const wall = WallNode.parse({ start: [0, 0], end: [5, 0], height: 3 })
+  const window = WindowNode.parse({
+    wallId: wall.id,
+    position: [2, 1.5, 0],
+    width: 1,
+    height: 1,
+  })
+  live.createNode(wall, 'level_g' as AnyNodeId)
+  live.createNode(window, wall.id)
+  const before = live.exportJSON()
+  const scene = detached('review_openings', { ...base, ...before } as SceneSnapshot)
+  async function review(bridge: SceneBridge) {
+    const server = createPascalMcpServer({ bridge })
+    const client = await connect(server)
+    try {
+      // Listing first makes the client validate structured output against the advertised schema.
+      await client.listTools()
+      return await client.callTool({
+        name: 'review_openings',
+        arguments: { levelId: 'level_g', openingIds: [window.id], height: '1600 mm' },
+      })
+    } finally {
+      await client.close()
+      await server.close()
+    }
+  }
+  try {
+    const patch = scene.patch()
+    const result = await review(live)
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toMatchObject({
+      ready: true,
+      affectedWallIds: [wall.id],
+      proposedIds: [window.id],
+      rows: [{ id: window.id, before: { height: 1 }, after: { height: 1.6 } }],
+    })
+    expect(await review(new SceneBridge({ runtime: scene }))).toEqual(result)
+    expect(scene.patch()).toEqual(patch)
+    expect(live.exportJSON()).toEqual(before)
+  } finally {
+    scene.dispose()
+  }
 })
 
 describe('every MCP tool on a detached scene', () => {

@@ -5,6 +5,7 @@ import {
   type FloorplanPoint,
   type GeometryContext,
   hostedCutterHoles,
+  roomCeilingSuppressed,
 } from '@pascal-app/core'
 
 /**
@@ -17,6 +18,8 @@ export function buildCeilingFloorplan(
   node: CeilingNode,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
+  const nodes = cutterContextNodes(node, ctx)
+  if (roomCeilingSuppressed(node, ctx.sceneNodes ?? nodes)) return null
   const polygon = node.polygon
   if (!polygon || polygon.length < 3) return null
 
@@ -36,7 +39,7 @@ export function buildCeilingFloorplan(
 
   const segments: string[] = [ring(outer)]
   const holes = node.holes ?? []
-  for (const hole of [...holes, ...hostedCutterHoles(node, cutterContextNodes(node, ctx))]) {
+  for (const hole of [...holes, ...hostedCutterHoles(node, nodes)]) {
     if (hole.length < 3) continue
     segments.push(ring(hole.map(([x, z]) => [x, z] as FloorplanPoint)))
   }
@@ -55,57 +58,5 @@ export function buildCeilingFloorplan(
     },
   ]
 
-  if (isSelected) {
-    appendRingEditor(children, polygon, undefined)
-    holes.forEach((hole, holeIndex) => {
-      if (hole.length >= 3) appendRingEditor(children, hole, holeIndex)
-    })
-  }
-
   return { kind: 'group', children }
-}
-
-/**
- * Same boundary editor as slab — see `nodes/src/slab/floorplan.ts` for
- * the contract. The kinds differ only in their fill / stroke chrome;
- * the editor primitives are identical.
- */
-function appendRingEditor(
-  children: FloorplanGeometry[],
-  ring: ReadonlyArray<readonly [number, number]>,
-  holeIndex: number | undefined,
-): void {
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i]!
-    const b = ring[(i + 1) % ring.length]!
-    children.push({
-      kind: 'edge-handle',
-      x1: a[0],
-      y1: a[1],
-      x2: b[0],
-      y2: b[1],
-      affordance: 'move-edge',
-      payload: { holeIndex, edgeIndex: i },
-    })
-  }
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i]!
-    const b = ring[(i + 1) % ring.length]!
-    children.push({
-      kind: 'midpoint-handle',
-      point: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
-      affordance: 'add-vertex',
-      payload: { holeIndex, edgeIndex: i },
-    })
-  }
-  for (let i = 0; i < ring.length; i++) {
-    const [x, z] = ring[i]!
-    children.push({
-      kind: 'endpoint-handle',
-      point: [x, z],
-      state: 'idle',
-      affordance: 'move-vertex',
-      payload: { holeIndex, vertexIndex: i },
-    })
-  }
 }

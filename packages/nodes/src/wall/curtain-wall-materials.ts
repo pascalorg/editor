@@ -11,6 +11,7 @@ import {
   resolveMaterialRef,
   type WallMaterialOverride,
   type WallMaterials,
+  type WallUnderpinningPalette,
 } from '@pascal-app/viewer'
 import type { Material } from 'three'
 import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
@@ -76,6 +77,7 @@ export function getCurtainAwareWallMaterials(
   sceneTheme?: string,
   materials?: Record<SceneMaterialId, SceneMaterial>,
   finishRefs: readonly string[] = [],
+  underpinning?: WallUnderpinningPalette,
 ): WallMaterials {
   const override = !textures
     ? undefined
@@ -93,5 +95,6 @@ export function getCurtainAwareWallMaterials(
     materials,
     finishRefs,
     override,
+    underpinning,
   )
 }

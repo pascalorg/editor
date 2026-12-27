@@ -58,7 +58,7 @@ export function eyedropperMaterial(args: {
   materialIndex?: number | null
 }): ActivePaintMaterial | null {
   const { node, role, nodes } = args
-  const definition = nodeRegistry.get(node.type)
+  const definition = nodeRegistry.forNode(node)
   const paint = definition?.capabilities?.paint
   const sourceTarget = (paint?.materialTarget ?? node.type) as PaintableMaterialTarget
   const valid = (value: { material?: MaterialSchema; materialPreset?: string } | null) =>

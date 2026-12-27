@@ -4,14 +4,10 @@ import {
   type AnyNode,
   type AnyNodeId,
   type Cursor,
-  cascadeDirty,
   createSceneApi,
   type HandleDragModifiers,
-  runAsSingleSceneHistoryStep,
-  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { type ThreeEvent, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import {
@@ -23,14 +19,19 @@ import {
   Vector2,
   type Vector3,
 } from 'three'
-import { beginGesture, scopeMatcher } from '../../../lib/gesture-lifecycle'
-import { isHistoryShortcut } from '../../../lib/history'
+import { scopeMatcher } from '../../../lib/gesture-lifecycle'
+import { handleDragFrame } from '../../../lib/handle-frame'
+import { type HeldPress, holdPress, isPressHeld, pressTravel } from '../../../lib/held-press'
+import { runGesture } from '../../../lib/run-gesture'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { intersectSpatialDragPlane } from '../../../lib/spatial-drag-plane'
-import { getSpatialPointerId, spatialPointerInput } from '../../../lib/spatial-pointer-input'
+import { getSpatialPointerId } from '../../../lib/spatial-pointer-input'
+import { swallowNextClick } from '../../../lib/swallow-click'
 import useInteractionScope from '../../../store/use-interaction-scope'
+import { VIEW_3D } from '../../../store/view-layout'
 import { suppressBoxSelectForPointer } from '../../tools/select/box-select-state'
-import { commitHandleDragPatch } from './handle-drag-history'
+import type { DraggedOutline, ShownPlan } from './descriptor-drag'
+import { runHandleGesture } from './handle-gesture'
 
 export type HandleDragControls = {
   onStart: (index: number, snapshot: AnyNode) => void
@@ -67,11 +68,19 @@ export type HandleDragMoveContext = {
 
 type HandleDragSession = {
   move: (context: HandleDragMoveContext) => Partial<AnyNode> | null
+  related?: () => ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
+  /** The edit the latest input planned. */
+  plan?: () => ShownPlan | null
+  outline?: DraggedOutline
   commit?: (patch: Partial<AnyNode>) => void
+  /** Whether someone else changed what is in hand since the press: the drag ends, and writes nothing. */
+  changed?: () => boolean
   markDirty?: boolean
   onBegin?: () => void
   onCancel?: () => void
   onEnd?: () => void
+  /** What is dragged is drawn from the press on, before any travel. */
+  showsAtPress?: boolean
   overrideId?: AnyNodeId
 }
 
@@ -91,38 +100,7 @@ type UseHandleDragArgs =
       onTap: (event: ThreeEvent<PointerEvent>) => void
     }
 
-export function swallowNextClick() {
-  const clickWindow = window
-  const swallow = (clickEvent: Event) => {
-    clickEvent.stopPropagation()
-    clickEvent.preventDefault()
-  }
-  clickWindow.addEventListener('click', swallow, { capture: true, once: true })
-  setTimeout(() => {
-    clickWindow.removeEventListener('click', swallow, { capture: true })
-  }, 300)
-}
-
-function suppressInputDraggingUntilPointerRelease(pointerId: number) {
-  const previousInputDragging = useViewer.getState().inputDragging
-  useViewer.getState().setInputDragging(true)
-
-  function restore(event?: PointerEvent) {
-    if (event && event.pointerId !== pointerId) return
-    useViewer.getState().setInputDragging(previousInputDragging)
-    window.removeEventListener('pointerup', restore)
-    window.removeEventListener('pointercancel', restore)
-    window.removeEventListener('blur', onBlur)
-  }
-  function onBlur() {
-    restore()
-  }
-
-  window.addEventListener('pointerup', restore)
-  window.addEventListener('pointercancel', restore)
-  window.addEventListener('blur', onBlur)
-  return () => restore()
-}
+export { swallowNextClick }
 
 export function useHandleDrag(args: UseHandleDragArgs) {
   const { camera, raycaster, gl } = useThree()
@@ -161,23 +139,31 @@ export function startHandleDrag(
   const spatialPointerId = getSpatialPointerId(event.nativeEvent)
 
   if (args.kind === 'tap') {
-    const restoreInputDragging = suppressInputDraggingUntilPointerRelease(event.pointerId)
-    if (spatialPointerId) {
-      spatialPointerInput.capture(spatialPointerId, {
-        onMove: () => undefined,
-        onRelease: restoreInputDragging,
-        onCancel: restoreInputDragging,
-      })
-    }
-    swallowNextClick()
     sfxEmitter.emit('sfx:item-pick')
     document.body.style.cursor = ''
-    args.onTap(event)
+    runGesture<void>(
+      {
+        begin: () => {},
+        preview: () => ({}),
+        cancel: () => {},
+        commit: () => args.onTap(event),
+      },
+      { kind: 'handle-action' },
+    ).commit()
+    // Unless what it started goes on with it, the press is held so that its release does nothing.
+    if (!isPressHeld(event))
+      holdPress({
+        press: event,
+        view: VIEW_3D,
+        keepSelection: true,
+        spatial: spatialPointerId ? { pointerId: spatialPointerId, onMove: () => {} } : null,
+        onRelease: () => {},
+        onCancel: () => {},
+      })
     return
   }
 
-  const { cursor, dragControls, handleIndex, node, rideObject, setIsDragging } = args
-  rideObject.updateMatrixWorld()
+  const { cursor, dragControls, handleIndex, node, setIsDragging } = args
   const spatialRay = spatialPointerId ? event.ray.clone() : null
 
   const ndc = new Vector2()
@@ -211,18 +197,15 @@ export function startHandleDrag(
     initialNode,
     node,
     nodeId,
-    rideObject,
+    rideObject: handleDragFrame(nodeId),
     sceneApi,
   })
   if (!session) return
 
   const overrideId = session.overrideId ?? nodeId
-  const markDirty = session.markDirty !== false
   const scopeBefore = useInteractionScope.getState().scope
   document.body.style.cursor = cursor
   sfxEmitter.emit('sfx:item-pick')
-  useViewer.getState().setInputDragging(true)
-  useScene.temporal.getState().pause()
   setIsDragging(true)
   dragControls.onStart(handleIndex, initialNode)
   session.onBegin?.()
@@ -230,75 +213,16 @@ export function startHandleDrag(
   const scopeAfter = useInteractionScope.getState().scope
   const nodeInScene = !!useScene.getState().nodes[nodeId]
 
-  let lastPatch: Partial<AnyNode> | null = null
-  let historyPaused = true
-  let releaseSpatialCapture: (() => void) | null = null
-  let altKey = event.nativeEvent.altKey
-  let shiftKey = event.nativeEvent.shiftKey
-  let pendingMoveEvent: PointerEvent | null = null
-  let moveFrame = 0
-
-  const resumeHistory = () => {
-    if (!historyPaused) return
-    historyPaused = false
-    useScene.temporal.getState().resume()
-  }
-
-  const processMove = (moveEvent: PointerEvent) => {
-    const patch = session.move({
-      event: moveEvent,
-      modifiers: { altKey, shiftKey },
-      getPointerRay,
-      intersectPlane,
-    })
-    if (!patch) return
-    lastPatch = patch
-    useLiveNodeOverrides.getState().set(overrideId, patch as Record<string, unknown>)
-    if (markDirty) {
-      for (const id of cascadeDirty(overrideId, { scene: createSceneApi(useScene) }))
-        useScene.getState().markDirty(id)
-    }
-  }
-
-  // Coalesce high-frequency pointer events so live React/store updates happen
-  // at most once per animation frame while retaining the newest position.
-  const flushMove = () => {
-    moveFrame = 0
-    const moveEvent = pendingMoveEvent
-    pendingMoveEvent = null
-    if (moveEvent) processMove(moveEvent)
-  }
-  const onMove = (moveEvent: PointerEvent) => {
-    pendingMoveEvent = moveEvent
-    if (moveFrame !== 0) return
-    if (typeof window.requestAnimationFrame === 'function') {
-      moveFrame = window.requestAnimationFrame(flushMove)
-    } else {
-      flushMove()
-    }
-  }
-
   let done = false
   const cleanup = () => {
     if (done) return
     done = true
-    if (moveFrame !== 0) window.cancelAnimationFrame?.(moveFrame)
-    moveFrame = 0
-    pendingMoveEvent = null
-    window.removeEventListener('pointermove', onMove)
-    window.removeEventListener('pointerup', onUp)
-    window.removeEventListener('pointercancel', onCancel)
-    window.removeEventListener('keydown', onKeyDown, true)
-    window.removeEventListener('keyup', onKeyUp, true)
+    held?.end()
     dragCleanupRef.current = null
     try {
-      releaseSpatialCapture?.()
-      releaseSpatialCapture = null
       if (document.body.style.cursor === cursor) {
         document.body.style.cursor = ''
       }
-      resumeHistory()
-      useViewer.getState().setInputDragging(false)
       setIsDragging(false)
     } finally {
       try {
@@ -309,108 +233,70 @@ export function startHandleDrag(
     }
   }
 
-  const clearOverride = () => {
-    useLiveNodeOverrides.getState().clear(overrideId)
-    if (markDirty) {
-      for (const id of cascadeDirty(overrideId, { scene: createSceneApi(useScene) }))
-        useScene.getState().markDirty(id)
-    }
-  }
-
-  const gesture = beginGesture({
-    kind: 'handle-drag',
-    onCancel: () => {
-      try {
-        session.onCancel?.()
-      } finally {
-        try {
-          clearOverride()
-        } finally {
-          cleanup()
-        }
-      }
+  let held: HeldPress | null = null
+  const { altKey, shiftKey } = event.nativeEvent
+  const gesture = runHandleGesture<PointerEvent>(
+    {
+      overrideId,
+      move: (moveEvent) =>
+        session.move({
+          event: moveEvent,
+          modifiers: { altKey: held?.alt ?? altKey, shiftKey: held?.shift ?? shiftKey },
+          getPointerRay,
+          intersectPlane,
+        }),
+      commit: session.commit,
+      related: session.related,
+      plan: session.plan,
+      outline: session.outline,
+      changed: session.changed,
+      onCancel: session.onCancel,
     },
-    ownsScope:
-      scopeAfter !== scopeBefore && scopeAfter.kind !== 'idle'
-        ? scopeMatcher(scopeAfter)
-        : undefined,
-    // A draft handle's node is not in the scene yet; only a real node can go stale.
-    stale: nodeInScene ? () => !useScene.getState().nodes[nodeId] : undefined,
+    {
+      nodeId,
+      view: VIEW_3D,
+      onEnd: cleanup,
+      ownsScope:
+        scopeAfter !== scopeBefore && scopeAfter.kind !== 'idle'
+          ? scopeMatcher(scopeAfter)
+          : undefined,
+      stale: nodeInScene ? () => !useScene.getState().nodes[nodeId] : undefined,
+    },
+  )
+
+  if (session.showsAtPress) gesture.preview(event.nativeEvent)
+  // What shows from the press on stays there until it is really pulled.
+  const pulled = session.showsAtPress ? pressTravel(event) : () => true
+
+  if (!gesture.active) return
+  dragCleanupRef.current = () => gesture.cancel('unmount')
+  held = holdPress({
+    press: event,
+    view: VIEW_3D,
+    keepSelection: true,
+    everyFrame: true,
+    spatial:
+      spatialPointerId && spatialRay
+        ? {
+            pointerId: spatialPointerId,
+            onMove: (ray) => {
+              spatialRay.copy(ray)
+              gesture.preview(
+                new PointerEvent('pointermove', {
+                  button: 0,
+                  buttons: 1,
+                  altKey: held?.alt,
+                  pointerId: event.pointerId,
+                  pointerType: 'xr',
+                }),
+              )
+            },
+          }
+        : null,
+    onMove: (moveEvent) => {
+      if (pulled(moveEvent)) gesture.preview(moveEvent)
+    },
+    onRelease: () => gesture.commit(),
+    onCancel: (reason) => gesture.cancel(reason),
   })
-
-  const onUp = () => {
-    if (moveFrame !== 0) window.cancelAnimationFrame?.(moveFrame)
-    flushMove()
-    swallowNextClick()
-    sfxEmitter.emit('sfx:item-place')
-    gesture.finish(() => {
-      try {
-        if (lastPatch) {
-          commitHandleDragPatch({
-            patch: lastPatch,
-            resumeHistory,
-            runAsSingleHistoryStep: (run) => runAsSingleSceneHistoryStep(useScene, run),
-            commit: session.commit ?? ((patch) => sceneApi.update(overrideId, patch)),
-          })
-        }
-      } finally {
-        try {
-          clearOverride()
-        } finally {
-          cleanup()
-        }
-      }
-    })
-  }
-
-  const onCancel = () => gesture.cancel('cancel')
-
-  // Escape / ⌘Z abort the drag — capture phase so they win over the global
-  // use-keyboard arms (⌘Z must never history-jump under a live pointer).
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Alt') {
-      altKey = true
-      return
-    }
-    if (e.key === 'Shift') {
-      shiftKey = true
-      return
-    }
-    if (e.key !== 'Escape' && !isHistoryShortcut(e)) return
-    if (isTypingTarget(e.target)) return
-    e.preventDefault()
-    e.stopPropagation()
-    swallowNextClick()
-    onCancel()
-  }
-  const onKeyUp = (e: KeyboardEvent) => {
-    if (e.key === 'Alt') altKey = false
-    if (e.key === 'Shift') shiftKey = false
-  }
-
-  dragCleanupRef.current = onCancel
-  if (spatialPointerId && spatialRay) {
-    releaseSpatialCapture = spatialPointerInput.capture(spatialPointerId, {
-      onMove: (ray) => {
-        spatialRay.copy(ray)
-        processMove(
-          new PointerEvent('pointermove', {
-            button: 0,
-            buttons: 1,
-            altKey,
-            pointerId: event.pointerId,
-            pointerType: 'xr',
-          }),
-        )
-      },
-      onRelease: onUp,
-      onCancel,
-    })
-  } else {
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onCancel)
-  }
-  window.addEventListener('keydown', onKeyDown, true)
-  window.addEventListener('keyup', onKeyUp, true)
 }

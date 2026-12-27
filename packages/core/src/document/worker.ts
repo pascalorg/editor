@@ -1,3 +1,4 @@
+import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import { SceneDocument } from './scene-document'
@@ -20,7 +21,7 @@ export type DocumentWorkerMessage<I> =
       rows: NonNullable<import('../schema/nodes/element').ElementNode['placements']>['rows']
     }
   | { kind: 'ready'; revision: Revision }
-  | { kind: 'patch'; base: Revision; revision: Revision; patch: DocumentPatch }
+  | { kind: 'patch'; load?: boolean; base: Revision; revision: Revision; patch: DocumentPatch }
   | { kind: 'job'; id: number; revision: Revision; input: I }
 export type DocumentWorkerResult<O> = {
   id: number
@@ -58,7 +59,7 @@ export function createDocumentWorkerHandler<I, O>(
   deliver: (result: DocumentWorkerResult<O>, transfer: Transferable[]) => void,
   transfer: (output: O) => Transferable[] = () => [],
 ): (message: DocumentWorkerMessage<I>) => void {
-  const document = new SceneDocument()
+  const document = new SceneDocument(undefined, { replica: true })
   let snapshot: SceneSnapshot | undefined
   let revision: Revision | undefined
   let failure: string | undefined
@@ -90,7 +91,7 @@ export function createDocumentWorkerHandler<I, O>(
           break
         case 'rows': {
           const node = snapshot?.nodes[message.id]
-          if (node?.type !== 'element' || !node.placements)
+          if (!isElementNode(node) || !node.placements)
             throw new Error('Missing placement table during worker hydration')
           node.placements.rows.push(...message.rows)
           break
@@ -104,7 +105,10 @@ export function createDocumentWorkerHandler<I, O>(
         case 'patch':
           if (failure) throw new Error(failure)
           if (!revision || !sameRevision(revision, message.base)) throw new StaleWorkerResultError()
-          document.apply(message.patch, document.revision(), { origin: 'host', history: 'ignore' })
+          document.apply(message.patch, document.revision(), {
+            origin: message.load ? 'load' : 'host',
+            history: 'ignore',
+          })
           revision = message.revision
           break
         case 'job': {
@@ -176,7 +180,7 @@ if (channel) {
   ;(channel.port1 as { unref?: () => void }).unref?.()
 }
 /** A task continuation: unlike nested `setTimeout(0)`, a message is not clamped to 4 ms. */
-function yieldToTask(): Promise<void> {
+export function yieldToTask(): Promise<void> {
   return new Promise((resolve) => {
     if (!channel) {
       setTimeout(resolve, 0)
@@ -224,7 +228,7 @@ export class DocumentWorkerPool<I, O> {
   ) {
     this.stop = document.subscribe((commit) => {
       if (this.failure || this.disposed) return
-      if (commit.kind === 'load') void this.seed()
+      if (commit.kind === 'load' && commit.base.epoch !== commit.revision.epoch) void this.seed()
       else if (!this.seeded) this.commits.push(commit)
       else {
         try {
@@ -321,6 +325,7 @@ export class DocumentWorkerPool<I, O> {
   private patch(commit: DocumentCommit): void {
     this.broadcast({
       kind: 'patch',
+      load: commit.kind === 'load',
       base: commit.base,
       revision: commit.revision,
       patch: commit.patch,
@@ -356,7 +361,7 @@ export class DocumentWorkerPool<I, O> {
       let chunk: AnyNode[] = []
       for (const id in nodes) {
         const node = nodes[id as AnyNodeId]!
-        if (node.type === 'element' && node.placements && node.placements.rows.length > 256) {
+        if (isElementNode(node) && node.placements && node.placements.rows.length > 256) {
           if (chunk.length) {
             this.broadcast({ kind: 'nodes', nodes: chunk })
             chunk = []

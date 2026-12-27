@@ -1,4 +1,11 @@
-import { area, containsPoint, intersection, type MultiPolygon } from '@pascal-app/core'
+import {
+  area,
+  containsPoint,
+  intersection,
+  type MultiPolygon,
+  segmentFoldsBack,
+  segmentsTouch,
+} from '@pascal-app/core'
 import type { FloorRegionPoint } from './floor-region-snap'
 
 // Pure geometry for "Paint part of the floor": which room a plan point is in,
@@ -8,6 +15,7 @@ import type { FloorRegionPoint } from './floor-region-snap'
 export const MIN_FLOOR_REGION_AREA = 0.01
 export const CROSSING_MESSAGE = "Edges can't cross"
 export const OUTSIDE_MESSAGE = 'Draw inside the room'
+export const SPLIT_SURFACE_MESSAGE = 'Draw one piece that does not go around a hole'
 
 /** The first room (in the given order) whose clear floor holds the point. */
 /**
@@ -85,51 +93,6 @@ export function floorRegionRectangle(
   return [corner(0, 0), corner(along, 0), corner(along, across), corner(0, across)]
 }
 
-function orientation(a: FloorRegionPoint, b: FloorRegionPoint, c: FloorRegionPoint) {
-  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
-const EPSILON = 1e-9
-
-function onSegment(a: FloorRegionPoint, b: FloorRegionPoint, p: FloorRegionPoint) {
-  return (
-    Math.min(a[0], b[0]) - EPSILON <= p[0] &&
-    p[0] <= Math.max(a[0], b[0]) + EPSILON &&
-    Math.min(a[1], b[1]) - EPSILON <= p[1] &&
-    p[1] <= Math.max(a[1], b[1]) + EPSILON
-  )
-}
-
-/** Whether two segments touch or cross (end points included). */
-export function segmentsTouch(
-  a: FloorRegionPoint,
-  b: FloorRegionPoint,
-  c: FloorRegionPoint,
-  d: FloorRegionPoint,
-): boolean {
-  const o1 = orientation(a, b, c)
-  const o2 = orientation(a, b, d)
-  const o3 = orientation(c, d, a)
-  const o4 = orientation(c, d, b)
-  const s = (value: number) => (Math.abs(value) < EPSILON ? 0 : Math.sign(value))
-  if (s(o1) * s(o2) < 0 && s(o3) * s(o4) < 0) return true
-  return (
-    (s(o1) === 0 && onSegment(a, b, c)) ||
-    (s(o2) === 0 && onSegment(a, b, d)) ||
-    (s(o3) === 0 && onSegment(c, d, a)) ||
-    (s(o4) === 0 && onSegment(c, d, b))
-  )
-}
-
-/** Whether a segment folds back along its neighbour (shared end, overlapping). */
-function foldsBack(shared: FloorRegionPoint, previous: FloorRegionPoint, next: FloorRegionPoint) {
-  const cross = orientation(shared, previous, next)
-  const dot =
-    (previous[0] - shared[0]) * (next[0] - shared[0]) +
-    (previous[1] - shared[1]) * (next[1] - shared[1])
-  return Math.abs(cross) < EPSILON && dot > 0
-}
-
 /**
  * Whether adding `next` after the open path `points` makes an edge cross (or
  * fold back onto) an earlier one. With `closing`, `next` is the first point and
@@ -142,20 +105,13 @@ export function floorRegionEdgeCrosses(
 ): boolean {
   const last = points.at(-1)
   if (!last) return false
-  if (points.length >= 2 && foldsBack(last, points.at(-2)!, next)) return true
-  if (closing && points.length >= 2 && foldsBack(points[0]!, points[1]!, last)) return true
+  if (points.length >= 2 && segmentFoldsBack(last, points.at(-2)!, next)) return true
+  if (closing && points.length >= 2 && segmentFoldsBack(points[0]!, points[1]!, last)) return true
   // Edges i → i+1 that do not share an end with the new edge.
   const firstEdge = closing ? 1 : 0
   for (let i = firstEdge; i < points.length - 2; i++)
     if (segmentsTouch(points[i]!, points[i + 1]!, last, next)) return true
   return false
-}
-
-/** Whether a closed ring has two edges that cross. */
-export function floorRegionSelfIntersects(ring: readonly FloorRegionPoint[]): boolean {
-  for (let i = 1; i < ring.length; i++)
-    if (floorRegionEdgeCrosses(ring.slice(0, i), ring[i]!)) return true
-  return ring.length >= 3 && floorRegionEdgeCrosses(ring, ring[0]!, true)
 }
 
 export type FloorRegionClip = {
@@ -188,4 +144,15 @@ export function clipFloorRegion(
     pieces,
     area: clipped,
   }
+}
+
+/**
+ * Whether storing `clip` paints what its preview shows. The renderer clips a
+ * stored region by the room's whole floor (`drawsOn`), not by a narrower draft
+ * bound such as an isolated slab: there a dropped hole, or a drawn outline kept
+ * for several pieces, would paint more than was drawn.
+ */
+export function floorRegionClipFaithful(clip: FloorRegionClip, drawsOn: MultiPolygon): boolean {
+  const painted = area(intersection(clip.polygon, drawsOn))
+  return Math.abs(painted - clip.area) < MIN_FLOOR_REGION_AREA
 }

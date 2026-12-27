@@ -2,14 +2,13 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
-  BuildingNode,
   clearSceneHistory,
   createSceneApi,
   createTerrainField,
   defaultTreeSpread,
   encodeTerrainField,
   type GeometryContext,
-  LevelNode,
+  resolveTreeParameters,
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
   SlabNode,
@@ -25,16 +24,13 @@ import {
   siteFloorplanDependencies,
   siteKindsOnChangedGround,
 } from '../shared/site-ground-invalidation'
-import { treeDefinition } from './definition'
+import { treeSkeleton } from './branches'
+import { buildTree } from './build'
 import { buildTreeFloorplan } from './floorplan'
-import {
-  clearTreeMovePreview,
-  createTreeMoveSession,
-  treeFloorplanMoveTarget,
-} from './floorplan-move'
 import { buildTreeFarGeometry, buildTreeGeometry } from './geometry'
 import { treeParametrics } from './parametrics'
 import { placeTree } from './placement'
+import { seasonFoliage, treeFoliage } from './season'
 
 const treesOnChangedGround = (nodes: Record<string, AnyNode>, previous: Map<string, unknown[]>) =>
   siteKindsOnChangedGround(nodes, previous, 'tree', SITE_GROUND_DEPENDENCY_TYPES)
@@ -196,6 +192,27 @@ describe('tree render and plan adapters', () => {
     }
   })
 
+  test('every reserved sprig card is written, so atlas UVs match the vertices', () => {
+    // A batch copies each attribute at the position count; one stray card breaks the upload.
+    for (const form of ['conifer', 'round', 'weeping'] as const)
+      for (const [heightM, spreadM] of [
+        [3, 5.7],
+        [3, 10],
+        [6, 6.4],
+        [12.4, 14],
+      ] as const)
+        for (const seed of [1, 3]) {
+          const { near, far } = buildTree({
+            ...{ form, seed, heightM, spreadM, foliage: '#609343' },
+            ...{ density: 1, branchDensity: 0.5, leafScale: 1.48 },
+          })
+          for (const mesh of [near, far])
+            expect(mesh.barkUV.length / 2 + mesh.sprigs.length * mesh.sprigCorners).toBe(
+              mesh.position.length / 3,
+            )
+        }
+  })
+
   test('disposing one tree preserves its shared peer; the last owner disposes once', () => {
     const first = buildTreeGeometry(tree(), context(tree()))
     const second = buildTreeGeometry(tree({ id: 'tree_peer' }), context(tree()))
@@ -212,6 +229,88 @@ describe('tree render and plan adapters', () => {
     const rebuilt = buildTreeGeometry(tree(), context(tree()))
     expect(onlyMesh(rebuilt).geometry).not.toBe(shared)
     disposeObject3DResources(rebuilt)
+  })
+
+  test('a bark photo keeps the shape and swaps only the wood colour and atlas', () => {
+    expect(tree().bark).toBe('pear')
+    const plain = onlyMesh(buildTreeGeometry(tree(), context(tree())))
+    const oak = onlyMesh(buildTreeGeometry(tree({ bark: 'oak' }), context(tree())))
+    expect(oak.geometry).not.toBe(plain.geometry)
+    expect(oak.geometry.attributes.position!.array).toEqual(
+      plain.geometry.attributes.position!.array,
+    )
+    expect(oak.geometry.attributes.uv!.array).toEqual(plain.geometry.attributes.uv!.array)
+    const material = (mesh: Mesh) => mesh.material as MeshStandardMaterial
+    expect(material(oak).map).not.toBe(material(plain).map)
+    // Wood keeps its shading but loses the painted bark's brown; leaves stay as they were.
+    const plainColour = plain.geometry.attributes.color!.array
+    const oakColour = oak.geometry.attributes.color!.array
+    expect(oakColour[0]! / oakColour[2]!).toBeCloseTo(1, 5)
+    expect(plainColour[0]! / plainColour[2]!).toBeGreaterThan(1.2)
+    const last = plainColour.length - 1
+    expect(oakColour[last]).toBe(plainColour[last])
+    disposeObject3DResources(plain.parent!)
+    disposeObject3DResources(oak.parent!)
+  })
+
+  test('leaf scale resizes only the sprig cards', () => {
+    const input = {
+      form: 'round',
+      heightM: 8,
+      foliage: '#609343',
+      density: 0.85,
+      seed: 1,
+      gen: 1,
+    } as const
+    const plain = buildTree(input).near
+    const big = buildTree({ ...input, leafScale: 2 }).near
+    const wood = plain.barkUV.length / 2
+    expect(big.barkUV.length / 2).toBe(wood)
+    // Bigger cards need a wider margin, so the wood reaches less far to keep the spread.
+    const reach = (mesh: typeof plain) => {
+      let max = 0
+      for (let i = 0; i < wood * 3; i += 3)
+        max = Math.max(max, Math.hypot(mesh.position[i]!, mesh.position[i + 2]!))
+      return max
+    }
+    expect(reach(big)).toBeLessThan(reach(plain))
+    // Average first edge of each card, measured before the crown trims far twigs.
+    const edge = (mesh: typeof plain) => {
+      let sum = 0
+      const cards = (mesh.position.length / 3 - wood) / mesh.sprigCorners
+      for (let card = 0; card < cards; card++) {
+        const a = (wood + card * mesh.sprigCorners) * 3
+        const b = a + 3
+        sum += Math.hypot(
+          mesh.position[a]! - mesh.position[b]!,
+          mesh.position[a + 1]! - mesh.position[b + 1]!,
+          mesh.position[a + 2]! - mesh.position[b + 2]!,
+        )
+      }
+      return sum / cards
+    }
+    expect(edge(big) / edge(plain)).toBeGreaterThan(1.6)
+    expect(edge(big) / edge(plain)).toBeLessThan(2.05)
+  })
+
+  test('trunk thickness scales the trunk and every branch together', () => {
+    const input = {
+      form: 'round',
+      heightM: 8,
+      foliage: '#609343',
+      density: 0.85,
+      seed: 1,
+      gen: 1,
+    } as const
+    const plain = treeSkeleton(resolveTreeParameters(input))
+    const thick = treeSkeleton(resolveTreeParameters({ ...input, trunkThickness: 2 }))
+    const wood = (tree: typeof plain) => [...tree.trunks, ...tree.scaffolds, ...tree.branches]
+    expect(wood(thick).length).toBe(wood(plain).length)
+    wood(plain).forEach((branch, i) => {
+      expect(wood(thick)[i]!.radius / branch.radius).toBeCloseTo(2, 6)
+      expect(wood(thick)[i]!.tipRadius / branch.tipRadius).toBeCloseTo(2, 6)
+    })
+    expect(thick.shoots).toEqual(plain.shoots)
   })
 
   test('the Site symbol is a spread-sized canopy circle and a smaller trunk dot', () => {
@@ -291,23 +390,6 @@ describe('tree editing', () => {
   })
   afterEach(() => restore())
 
-  test('the definition owns both view tools, custom moves and the compact inspector', async () => {
-    expect(treeDefinition.floorplanScope).toBe('site')
-    expect(treeDefinition.sitePlan).toBe(true)
-    expect(treeDefinition.capabilities.hostable?.parents).toEqual(['site'])
-    expect(treeDefinition.floorplanMoveTarget).toBe(treeFloorplanMoveTarget)
-    expect(typeof (await treeDefinition.tool?.())?.default).toBe('function')
-    expect(typeof (await treeDefinition.affordanceTools?.move?.())?.default).toBe('function')
-    const extension = treeDefinition.extensions?.['pascal:editor/floorplan'] as {
-      tool?: () => Promise<{ default: unknown }>
-    }
-    expect(typeof (await extension.tool?.())?.default).toBe('function')
-    expect(
-      treeParametrics.groups.flatMap((group) => group.fields.map((field) => field.key)),
-    ).toEqual(['form', 'heightM', 'spreadM', 'foliage', 'density'])
-    expect(treeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
-  })
-
   test('hand placement creates one Site child at Y=0 and selects it in one undo step', () => {
     const selected: AnyNodeId[] = []
     const id = placeTree(createSceneApi(useScene), [8, -4], (id) => selected.push(id), site.id)
@@ -321,108 +403,6 @@ describe('tree editing', () => {
     expect(useScene.temporal.getState().pastStates).toHaveLength(1)
     useScene.temporal.getState().undo()
     expect(useScene.getState().nodes[id]).toBeUndefined()
-  })
-
-  const modifiers = { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false }
-  test('move preview and cancellation write no scene data; a valid commit writes once', () => {
-    const node = tree({ position: [8, 0, 7] })
-    useScene.setState({ nodes: nodesOf(site, node) })
-    clearSceneHistory()
-    const session = createTreeMoveSession({ node, nodes: useScene.getState().nodes })
-    session.apply({ planPoint: [0, 0], modifiers })
-    session.apply({ planPoint: [2, 3], modifiers })
-    expect(useScene.getState().nodes[node.id]).toEqual(node)
-    expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({ position: [10, 0, 10] })
-    clearTreeMovePreview(node.id)
-    expect(useLiveNodeOverrides.getState().get(node.id)).toBeUndefined()
-    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
-    session.apply({ planPoint: [3, 4], modifiers })
-    expect(session.canCommit()).toBe(true)
-    expect(session.canCommit()).toBe(true)
-    session.commit?.()
-    session.commit?.()
-    expect(useScene.getState().nodes[node.id]).toMatchObject({ position: [11, 0, 11] })
-    expect(useLiveNodeOverrides.getState().get(node.id)).toBeUndefined()
-    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
-  })
-
-  test('both placement and a forced move refuse a trunk inside the real building footprint', () => {
-    const node = tree({ position: [8, 0, 8] })
-    const building = BuildingNode.parse({ parentId: site.id })
-    const level = LevelNode.parse({ parentId: building.id, level: 0 })
-    const slab = SlabNode.parse({
-      parentId: level.id,
-      polygon: [
-        [-2, -2],
-        [2, -2],
-        [2, 2],
-        [-2, 2],
-      ],
-    })
-    useScene.setState({ nodes: nodesOf(site, node, building, level, slab) })
-    const before = useScene.getState().nodes
-    const refusals: string[] = []
-    expect(
-      placeTree(
-        createSceneApi(useScene),
-        [0, 0],
-        () => {},
-        site.id,
-        (code) => refusals.push(code),
-      ),
-    ).toBeNull()
-    expect(refusals).toEqual(['tree_inside_building'])
-    expect(useScene.getState().nodes).toBe(before)
-    const session = createTreeMoveSession({ node, nodes: before })
-    session.apply({ planPoint: [8, 8], modifiers })
-    session.apply({ planPoint: [0, 0], modifiers })
-    expect(session.canCommit()).toBe(false)
-    session.commit?.()
-    expect(useScene.getState().nodes).toBe(before)
-    clearTreeMovePreview(node.id)
-  })
-
-  test('a building moving under the preview is rechecked before committing', () => {
-    const node = tree({ position: [8, 0, 8] })
-    const building = BuildingNode.parse({ parentId: site.id, position: [30, 0, 30] })
-    const level = LevelNode.parse({ parentId: building.id, level: 0 })
-    const slab = SlabNode.parse({
-      parentId: level.id,
-      polygon: [
-        [-2, -2],
-        [2, -2],
-        [2, 2],
-        [-2, 2],
-      ],
-    })
-    useScene.setState({ nodes: nodesOf(site, node, building, level, slab) })
-    const session = createTreeMoveSession({ node, nodes: useScene.getState().nodes })
-    session.apply({ planPoint: [8, 8], modifiers })
-    session.apply({ planPoint: [0, 0], modifiers })
-    expect(session.canCommit()).toBe(true)
-    useScene.getState().updateNode(building.id, { position: [0, 0, 0] })
-    const before = useScene.getState().nodes
-    session.commit?.()
-    expect(useScene.getState().nodes).toBe(before)
-    expect(useScene.getState().nodes[node.id]).toEqual(node)
-  })
-
-  test('plan movement converts a translated, rotated building cursor to Site metres', () => {
-    const node = tree({ position: [15, 0, 8] })
-    const building = BuildingNode.parse({
-      parentId: site.id,
-      position: [10, 0, 5],
-      rotation: [0, Math.PI / 2, 0],
-    })
-    const level = LevelNode.parse({ parentId: building.id, level: 0 })
-    useScene.setState({ nodes: nodesOf(site, node, building, level) })
-    useViewer.getState().setSelection({ levelId: level.id })
-    useDrawingView.setState({ drawingType: 'floor-plan' })
-    const session = treeFloorplanMoveTarget({ node, nodes: useScene.getState().nodes })
-    session.apply({ planPoint: [0, 0], modifiers })
-    session.apply({ planPoint: [2, 3], modifiers })
-    // A quarter turn maps a plan delta (2,3) to a Site delta (3,-2).
-    expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({ position: [18, 0, 6] })
   })
 })
 
@@ -450,4 +430,88 @@ test('ground invalidation and plan dependencies remain restricted to the owning 
     treesOnChangedGround({ ...nodes, [node.id]: { ...node, seed: 42 } }, initial.parts).dirty,
   ).toEqual([])
   expect(treeFloorplanDependencies(node, nodes)).toEqual([site.id, slab.id])
+})
+
+test('picking a season in the inspector sets the foliage to that season', () => {
+  const summer = TreeNode.parse({ form: 'conifer', foliage: '#123456' })
+  const winter = { ...summer, season: 'winter' as const }
+  expect(treeParametrics.derive?.(winter, { season: 'winter' }, summer)).toEqual({
+    foliage: seasonFoliage('conifer', 'winter'),
+  })
+  // Re-picking the same season, or editing anything else, keeps a tuned colour.
+  expect(treeParametrics.derive?.(summer, { season: 'summer' }, summer)).toEqual({})
+  expect(treeParametrics.derive?.(summer, { foliage: '#654321' }, summer)).toEqual({})
+})
+
+test('a season turns the leaves and keeps the wood', () => {
+  const tree = (form: 'round' | 'conifer', season: 'spring' | 'summer' | 'autumn' | 'winter') =>
+    buildTree({
+      form,
+      heightM: 9,
+      foliage: seasonFoliage(form, season),
+      density: 0.85,
+      seed: 7,
+      gen: 1,
+      season,
+    })
+  const woodOf = (mesh: ReturnType<typeof buildTree>['near']) =>
+    mesh.position.slice(0, (mesh.barkUV.length / 2) * 3)
+  const cards = (mesh: ReturnType<typeof buildTree>['near']) => mesh.sprigs.length
+  // Mean red over green of the leaf vertices: warm in autumn, green in summer.
+  const warmth = (mesh: ReturnType<typeof buildTree>['near']) => {
+    let red = 0
+    let green = 0
+    for (let i = (mesh.barkUV.length / 2) * 3; i < mesh.color.length; i += 3) {
+      red += mesh.color[i] as number
+      green += mesh.color[i + 1] as number
+    }
+    return red / green
+  }
+  const summer = tree('round', 'summer')
+  for (const season of ['spring', 'autumn', 'winter'] as const)
+    expect(woodOf(tree('round', season).near)).toEqual(woodOf(summer.near))
+  expect(cards(tree('round', 'winter').near)).toBeLessThan(cards(summer.near) * 0.03)
+  expect(cards(tree('round', 'spring').near)).toBeLessThan(cards(summer.near))
+  expect(warmth(tree('round', 'autumn').near)).toBeGreaterThan(warmth(summer.near) * 2)
+  // Needles stay all winter.
+  expect(cards(tree('conifer', 'winter').near)).toBe(cards(tree('conifer', 'summer').near))
+})
+
+test('switching between broadleaf and conifer moves the season colour, not a picked one', () => {
+  const autumn = tree({ season: 'autumn', foliage: seasonFoliage('round', 'autumn') })
+  const conifer = { ...autumn, form: 'conifer' as const }
+  expect(treeParametrics.derive?.(conifer, { form: 'conifer' }, autumn)).toEqual({
+    foliage: seasonFoliage('conifer', 'autumn'),
+  })
+  const spreading = { ...autumn, form: 'spreading' as const }
+  expect(treeParametrics.derive?.(spreading, { form: 'spreading' }, autumn)).toEqual({})
+  const picked = { ...autumn, foliage: '#654321' }
+  expect(
+    treeParametrics.derive?.({ ...picked, form: 'conifer' }, { form: 'conifer' }, picked),
+  ).toEqual({})
+})
+
+test('a season set outside the inspector colours a tree left in the default green', () => {
+  const autumn = tree({ season: 'autumn' })
+  expect(treeFoliage(autumn)).toBe(seasonFoliage('round', 'autumn'))
+  expect(treeFoliage({ ...autumn, foliage: '#654321' })).toBe('#654321')
+  const leaves = (input: Parameters<typeof buildTree>[0]) => buildTree(input).near.color
+  expect(leaves(autumn)).toEqual(leaves({ ...autumn, foliage: seasonFoliage('round', 'autumn') }))
+})
+
+test('no conifer bough collapses at any branch density', () => {
+  for (let seed = 1; seed <= 12; seed++)
+    for (let step = 0; step <= 20; step++) {
+      const input = resolveTreeParameters(tree({ form: 'conifer', seed, branchDensity: step / 20 }))
+      for (const bough of treeSkeleton(input).scaffolds) {
+        const [a, b] = [bough.points[0]!, bough.points.at(-1)!]
+        expect(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])).toBeGreaterThan(0.01)
+      }
+    }
+})
+
+test('leaf scale leaves the wood of a bare tree alone', () => {
+  const bare = (leafScale: number) =>
+    buildTree(tree({ heightM: 6, density: 0, leafScale })).near.position
+  expect(bare(0.25)).toEqual(bare(3))
 })

@@ -1,18 +1,12 @@
 'use client'
 
-import type {
-  DuctFittingNode,
-  DuctSegmentNode,
-  PipeFittingNode,
-  PipeSegmentNode,
-} from '@pascal-app/core'
+import type { DuctFittingNode, DuctSegmentNode, PipeFittingNode } from '@pascal-app/core'
 import { EDITOR_LAYER } from '@pascal-app/editor'
 import { usePreviewObject3D } from '@pascal-app/viewer'
 import { type Material, Mesh, MeshBasicMaterial } from 'three'
 import { buildDuctFittingGeometry } from '../duct-fitting/geometry'
 import { buildDuctSegmentGeometry } from '../duct-segment/geometry'
 import { buildPipeFittingGeometry } from '../pipe-fitting/geometry'
-import { buildPipeSegmentGeometry } from '../pipe-segment/geometry'
 import { INVALID_GHOST_COLOR, VALID_GHOST_COLOR } from './ghost-materials'
 
 /** Indigo-400 — the shared MEP preview accent (matches the draw-tool ghost). */
@@ -103,14 +97,5 @@ export function PipeFittingGhost({
     ghostify(group, tint)
     return group
   }, [fitting, tint])
-  return ghost ? <primitive object={ghost} /> : null
-}
-
-export function PipeSegmentGhost({ pipe, tint }: { pipe: PipeSegmentNode; tint?: GhostTint }) {
-  const ghost = usePreviewObject3D(() => {
-    const group = buildPipeSegmentGeometry(pipe)
-    ghostify(group, tint)
-    return group
-  }, [pipe, tint])
   return ghost ? <primitive object={ghost} /> : null
 }

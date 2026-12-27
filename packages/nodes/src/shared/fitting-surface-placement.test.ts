@@ -3,9 +3,8 @@ import { DuctFittingNode, PipeFittingNode } from '@pascal-app/core'
 import { disposeObject3DResources } from '@pascal-app/viewer'
 import { Box3, Euler, Mesh, Quaternion, Vector3 } from 'three'
 import { buildDuctFittingGeometry } from '../duct-fitting/geometry'
-import { resolvePlacement as placeDuct } from '../duct-fitting/tool'
 import { buildPipeFittingGeometry } from '../pipe-fitting/geometry'
-import { resolvePlacement as placePipe } from '../pipe-fitting/tool'
+import { resolveFittingPlacement } from './fitting-placement'
 import { createFittingSurfaceSupport } from './fitting-surface-support'
 
 test('surface support placement releases leases without disposing live shared geometry buffers', () => {
@@ -26,14 +25,30 @@ test('surface support placement releases leases without disposing live shared ge
 
 test('a balancing damper rests above the floor instead of sinking through the grid', () => {
   const node = DuctFittingNode.parse({ fittingType: 'damper' })
-  const placement = placeDuct([0, 0, 0], node, 0.5, new Quaternion(), false)
+  const placement = resolveFittingPlacement({
+    raw: [0, 0, 0],
+    node,
+    gridStep: 0.5,
+    manualQuat: new Quaternion(),
+    surfaceHit: false,
+    levelId: null,
+    nodes: {},
+  })
   const geometry = buildDuctFittingGeometry(node)
   geometry.position.set(...placement.position)
   expect(new Box3().setFromObject(geometry).min.y).toBeGreaterThanOrEqual(-0.000001)
 })
 test('a pipe elbow rests above the floor', () => {
   const node = PipeFittingNode.parse({ fittingType: 'elbow' })
-  const placement = placePipe([0, 0, 0], node, 0, new Quaternion(), false)
+  const placement = resolveFittingPlacement({
+    raw: [0, 0, 0],
+    node,
+    gridStep: 0,
+    manualQuat: new Quaternion(),
+    surfaceHit: false,
+    levelId: null,
+    nodes: {},
+  })
   const geometry = buildPipeFittingGeometry(node)
   geometry.position.set(...placement.position)
   expect(new Box3().setFromObject(geometry).min.y).toBeGreaterThanOrEqual(-0.000001)
@@ -69,10 +84,16 @@ for (const family of ['duct', 'pipe'] as const) {
             family === 'duct'
               ? DuctFittingNode.parse({ fittingType })
               : PipeFittingNode.parse({ fittingType, cleanoutStyle: 'inline' })
-          const placement =
-            node.type === 'duct-fitting'
-              ? placeDuct(raw, node, step, quaternion, true, normal)
-              : placePipe(raw, node, step, quaternion, true, normal)
+          const placement = resolveFittingPlacement({
+            raw,
+            node,
+            gridStep: step,
+            manualQuat: quaternion,
+            surfaceHit: true,
+            surfaceNormal: normal,
+            levelId: null,
+            nodes: {},
+          })
           const geometry =
             node.type === 'duct-fitting'
               ? buildDuctFittingGeometry({ ...node, rotation: placement.rotation })

@@ -1,12 +1,13 @@
-import { UnitNode as UnitNodeSchema } from '@pascal-app/core'
+import { coreDefinitions, UnitNode as UnitNodeSchema } from '@pascal-app/core'
 import { unitFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { UnitNode } from './schema'
 
 export const unitRenderDefinition: NodeRenderDefinition<typeof UnitNode> & { kind: 'unit' } = {
   kind: 'unit',
   extensions: { 'pascal:viewer': { family: null } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['unit'],
   schema: UnitNode,
   frame: unitFrame,
   category: 'site',
@@ -16,7 +17,8 @@ export const unitRenderDefinition: NodeRenderDefinition<typeof UnitNode> & { kin
     return rest
   },
   capabilities: {
-    duplicable: false,
+    ...coreDefinitions['unit'],
+
     deletable: true,
     presettable: false,
   },

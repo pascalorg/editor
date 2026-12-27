@@ -2,8 +2,16 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { Assembly } from '../assembly'
 import { BaseNode, nodeType, objectId } from '../base'
+import { ELEMENT_CLASS_NAMES } from '../element-class-names'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { GeometryScriptSource } from '../geometry-source'
+import { Binding, ShowOnLevels } from '../intent'
 import { MaterialSchema } from '../material'
+import { PortLinks } from '../port-link'
 import { CurtainWallConfig } from './curtain-wall'
 import { DoorNode } from './door'
 import { ItemNode } from './item'
@@ -267,7 +275,13 @@ export const WallAssembly = z
   )
 export type WallAssembly = z.infer<typeof WallAssembly>
 
-export const WallNode = BaseNode.extend({
+export const WallTopProfilePoint = z.object({
+  t: z.number().finite().min(0).max(1),
+  height: z.number().finite().positive(),
+})
+export type WallTopProfilePoint = z.infer<typeof WallTopProfilePoint>
+
+export const LegacyWallNode = BaseNode.extend({
   id: objectId('wall'),
   type: nodeType('wall'),
   wallType: z.enum(['standard', 'curtain', 'railing']).optional(),
@@ -331,6 +345,13 @@ export const WallNode = BaseNode.extend({
   // Absent centers the body; a/b place it left/right of the stored start → end line.
   justification: z.enum(['a', 'b']).optional(),
   height: z.number().optional(),
+  top: Binding.optional(),
+  // Optional piecewise-linear top profile along the wall path (`t` in [0, 1],
+  // `height` in metres above the wall's base elevation). Worked out while `top`
+  // is a roof, and the wall's own once it is let go: a level one is stored too,
+  // so the wall is never read as following its storey. Absent on other walls.
+  topProfile: z.array(WallTopProfilePoint).min(2).optional(),
+  showOnLevels: ShowOnLevels.optional(),
   // Added to the wall's top only at its `end` point (`start` is unaffected),
   // tilting the top edge along the wall's length so one side is taller than
   // the other — e.g. a knee wall following a single-pitch roof slope.
@@ -346,6 +367,9 @@ export const WallNode = BaseNode.extend({
   // the wall body height and top unchanged.
   fillToTerrain: z.boolean().optional(),
   cap: z.boolean().optional(),
+  // Written on a wall that moving another one put in, to keep a corner closed: what it was as it
+  // was made. Only while it still is may a move close it up again. Never set by hand.
+  connector: z.string().optional(),
   // The finish and the foundation carried below the base — see WallUnderpinning.
   underpinning: WallUnderpinning.optional(),
   skirting: WallTrimConfig.optional(),
@@ -383,6 +407,34 @@ export const WallNode = BaseNode.extend({
   - backSide: whether the back side faces interior, exterior, or unknown
   `,
 )
+const wallChildId: z.ZodType<string> = z.union([
+  LegacyWallNode.shape.children.unwrap().element,
+  objectId('element').unwrap(),
+  z.templateLiteral([z.enum(ELEMENT_CLASS_NAMES), '_', z.string()]),
+])
+// Keep the constructor in the same serialization order as the native
+// construction branch so a schema round trip is byte-stable.
+const { type, containedIn, shapeSource, ...wallFields } = {
+  ...BaseNode.shape,
+  ...structuralFields('wall'),
+  ...LegacyWallNode.shape,
+  links: PortLinks,
+  children: z.array(wallChildId).default([]),
+}
+export const WallNode = z
+  .object({ ...wallFields, type, containedIn, shapeSource })
+  .overwrite(projectStructuralParent)
+  .describe(LegacyWallNode.description!)
+// Lightweight line proxies used by drafting and snapping have no stored neighbours.
+export function wallDraftFields() {
+  return {
+    containedIn: null,
+    shapeSource: { kind: 'native', recipeId: 'wall' } as const,
+    params: {},
+    links: [],
+  }
+}
+export const WallConstruction = structuralConstruction('wall', WallNode)
 export type WallNode = z.infer<typeof WallNode>
 
 /** Legacy semantic side, read only by load migrations. */

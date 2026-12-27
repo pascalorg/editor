@@ -3,8 +3,10 @@
 import { emitter, nodeRegistry } from '@pascal-app/core'
 import { X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { watchQuestion } from '../../lib/edit-consent'
 import { getFloorplanNodeExtension } from '../../lib/floorplan/floorplan-extension'
 import { isFloorplanToolAvailableInMode } from '../../lib/floorplan/floorplan-mode'
+import { sayWhenFloorOpens } from '../../lib/opened-floor-notice'
 import useEditor from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
 
@@ -43,10 +45,27 @@ export function FloorplanModeCoordinator() {
   }, [editorMode, floorplanMode, showExpertModeNotice, showNotice, tool])
 
   useEffect(() => {
-    if (!notice || notice.kind === 'switch-to-expert') return
+    // What waits for an answer goes with it, or with whatever else is done (`watchQuestion`).
+    if (!notice || (notice.answer && !notice.answer.offer) || notice.kind === 'switch-to-expert')
+      return
     const timer = window.setTimeout(dismissNotice, 6000)
     return () => window.clearTimeout(timer)
   }, [dismissNotice, notice])
+
+  useEffect(watchQuestion, [])
+  useEffect(sayWhenFloorOpens, [])
+
+  const noticeId = notice?.id
+  useEffect(() => {
+    if (noticeId === undefined) return
+    // The first frame draws it; by the second it has been seen.
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() =>
+        useFloorplanMode.setState({ drawnNotice: noticeId }),
+      )
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [noticeId])
 
   if (!notice) return null
 
@@ -54,6 +73,7 @@ export function FloorplanModeCoordinator() {
     <div
       aria-live="polite"
       className="fixed top-16 left-1/2 z-[100] flex max-w-md -translate-x-1/2 items-center gap-3 rounded-lg border border-border/60 bg-background/95 px-3 py-2 text-sm text-foreground shadow-elevation-3 backdrop-blur-xl"
+      data-editor-notice=""
       role="status"
     >
       <span>{notice.message}</span>
@@ -67,6 +87,17 @@ export function FloorplanModeCoordinator() {
           type="button"
         >
           Switch to Expert
+        </button>
+      ) : null}
+      {notice.answer ? (
+        <button
+          className="shrink-0 rounded-full bg-primary px-3 py-1 font-medium text-primary-foreground hover:bg-primary/90"
+          onClick={notice.answer.run}
+          // The field it is about keeps the focus.
+          onMouseDown={(event) => event.preventDefault()}
+          type="button"
+        >
+          {notice.answer.label}
         </button>
       ) : null}
       <button

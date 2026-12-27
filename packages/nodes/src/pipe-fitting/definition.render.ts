@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildPipeFittingFloorplan } from './floorplan'
@@ -11,12 +12,19 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
 } = {
   kind: 'pipe-fitting',
   extensions: { 'pascal:viewer': { family: 'plumbing' } },
-  schemaVersion: 2,
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['pipe-fitting'],
   schema: PipeFittingNode,
   frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'fitting',
   defaults: () => ({
+    shapeSource: { kind: 'native', recipeId: 'pipe-fitting' },
+    containedIn: null,
+    params: {},
+    children: [],
+    slots: {},
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,
@@ -26,15 +34,20 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
     cleanoutStyle: 'end',
     fittingType: 'elbow',
     angle: 90,
-    diameter: 2,
-    diameter2: 2,
+    diameter: 2 * 0.0254,
+    diameter2: 2 * 0.0254,
     pipeMaterial: 'pvc',
     system: 'waste',
   }),
   capabilities: {
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
-    movable: { axes: ['x', 'y', 'z'], gridSnap: true, cursorAttached: true },
+    movable: {
+      axes: ['x', 'y', 'z'],
+      gridSnap: true,
+      cursorAttached: true,
+      preserveLevelAndElevation: true,
+    },
     duplicable: true,
     deletable: true,
   },
@@ -52,7 +65,7 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
   ports: getPipeFittingPorts,
   floorplan: buildPipeFittingFloorplan,
   presentation: {
-    label: 'Pipe Fitting',
+    label: 'Pipe fitting',
     description: 'DWV joint — elbow bend, 45° wye, or sanitary tee.',
     // Reuses the duct-fitting artwork — DWV fittings read the same in the UI.
     icon: { kind: 'url', src: '/icons/duct-fitting.webp' },

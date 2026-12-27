@@ -5,6 +5,8 @@ import Image from 'next/image'
 import { useSyncExternalStore } from 'react'
 import { cn } from '../../../lib/utils'
 import { triggerSFX } from '../../../lib/sfx-bus'
+import { precisionForStep } from '../panels/parametric-field-utils'
+import { SliderControl } from './slider-control'
 
 const ALWAYS_VISIBLE = {
   subscribe: () => () => {},
@@ -38,33 +40,22 @@ function ToolOptionRow({
     <div className="flex flex-col gap-2">
       <div className="px-0.5 font-medium text-muted-foreground text-xs">{text(option.label)}</div>
       {option.input ? (
-        <label className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5">
-          <input
-            key={value}
-            aria-label={text(option.label)}
-            className="min-w-0 flex-1 bg-transparent text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            type="number"
-            defaultValue={value}
-            min={option.input.min}
-            max={option.input.max}
-            step={option.input.step ?? 'any'}
-            onBlur={(event) => {
-              const next = event.target.valueAsNumber
-              if (
-                Number.isFinite(next) &&
-                !event.target.validity.rangeUnderflow &&
-                !event.target.validity.rangeOverflow
-              ) {
-                option.set(String(next))
-                onSelect?.(option, String(next))
-              } else event.target.value = value
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            }}
-          />
-          <span className="text-xs text-muted-foreground">{option.input.unit}</span>
-        </label>
+        <SliderControl
+          ariaLabel={text(option.label)}
+          className="h-8 border border-border/50"
+          label={text(option.label)}
+          max={option.input.max}
+          min={option.input.min}
+          onChange={(next) => {
+            option.set(String(next))
+            onSelect?.(option, String(next))
+          }}
+          precision={precisionForStep(option.input.step ?? 0.01)}
+          restoreOnCommit={false}
+          step={option.input.step ?? 0.01}
+          unit={option.input.unit}
+          value={Number(value) || 0}
+        />
       ) : (
         <div
           className="grid gap-1.5"

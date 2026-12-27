@@ -3,7 +3,6 @@
 import {
   type AnyNodeId,
   nodeRegistry,
-  RoofElevationSystem,
   type SitePresentation,
   StairOpeningSystem,
   sceneRegistry,
@@ -29,8 +28,9 @@ import {
   SOFTWARE_MAX_FPS,
 } from '../../lib/device-tier'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
-import { applyIsolation, clearIsolation } from '../../lib/isolation'
+import { applyIsolation, clearIsolation, isIsolationActive } from '../../lib/isolation'
 import { ensureKtx2Support, ktx2Loader } from '../../lib/ktx2-loader'
+import { holdLiveFrame } from '../../lib/live-frame-hold'
 import {
   type ColorPreset,
   clearMaterialTexturePendingWork,
@@ -48,8 +48,8 @@ import { FloorElevationSystem } from '../../systems/floor-elevation/floor-elevat
 import { GeometrySystem } from '../../systems/geometry/geometry-system'
 import { PerfActionSettleSystem } from '../../systems/perf-action-settle/perf-action-settle-system'
 import { getPendingRoofMergeCount, hasPendingRoofMerges } from '../../systems/roof/roof-system'
+import { getPendingStairMergeCount } from '../../systems/stair/stair-system'
 import { subscribeWallBuildInteractions } from '../../systems/wall/wall-build-lifecycle'
-import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
 import type { ViewportTelemetryHandler } from '../../telemetry'
 import { ImmersiveXRPresentationProvider } from '../../xr/presentation-context'
 import { SceneRenderer } from '../renderers/scene-renderer'
@@ -76,6 +76,7 @@ import {
   type ViewportTelemetry,
   ViewportTelemetryRenderer,
 } from './viewport-telemetry'
+import { ZoneOverlayProvider } from './zone-overlays'
 
 // Must be in place before any node material builds — a null texture pulled by
 // a shared override-material pass otherwise kills the render pass outright.
@@ -240,7 +241,7 @@ function isPendingSceneBuild(
     ? hasMember((parent as { children?: string[] }).children, id)
     : hasMember(rootNodeIds, id)
   if (!reachable) return false
-  const def = nodeRegistry.get(node.type)
+  const def = nodeRegistry.forNode(node)
   return Boolean(
     def?.geometry || def?.capabilities?.floorPlaced || DIRTY_BUILD_KINDS.has(node.type),
   )
@@ -255,10 +256,7 @@ function hasPendingSceneBuildWork() {
 }
 
 const hasQueuedSceneBuilds = () =>
-  getPendingWallRebuildCount() > 0 ||
-  hasPendingRoofMerges() ||
-  scenePendingWork.size > 0 ||
-  pendingCompiledFrameCount() > 0
+  hasPendingRoofMerges() || scenePendingWork.size > 0 || pendingCompiledFrameCount() > 0
 
 /** Inputs wait for changed node references, excluding unchanged, already-pending builds. */
 const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(
@@ -274,29 +272,37 @@ const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(
  * as a node no system will ever settle.
  */
 export function pendingSceneBuildCount(): number {
+  return countSceneBuilds(false)
+}
+
+function countSceneBuilds(forFrameDemand: boolean): number {
   const compiled = pendingCompiledFrameCount()
   if (!hasCommittedSceneRoot()) return 1 + compiled
   const state = useScene.getState()
-  // A roof's dirty mark clears when its merged shell is queued, frames before it is built.
-  let count = getPendingRoofMergeCount() + scenePendingWork.size + compiled
+  // A roof's or a stair's dirty mark clears when its merged body is queued, frames before it
+  // is built.
+  let count =
+    getPendingRoofMergeCount() + getPendingStairMergeCount() + scenePendingWork.size + compiled
   for (const id of state.dirtyNodes) {
-    if (isPendingSceneBuild(id, state)) count++
+    if (!isPendingSceneBuild(id, state)) continue
+    // Demand tracks progress and zero, while captures need the exact reachable count.
+    if (forFrameDemand) return count + state.dirtyNodes.size
+    count++
   }
   return count
 }
 
 export const pendingFrameWork = () =>
-  pendingSceneBuildCount() +
-  getPendingWallRebuildCount() +
-  (PERF_OVERLAY_ENABLED && perfPendingWork.needsFrames ? 1 : 0)
+  countSceneBuilds(true) + (PERF_OVERLAY_ENABLED && perfPendingWork.needsFrames ? 1 : 0)
 
-function hasCommittedSceneRoot() {
+export function hasCommittedSceneRoot() {
   const { nodes, rootNodeIds } = useScene.getState()
   if (rootNodeIds.length === 0) return Object.keys(nodes).length === 0
   return rootNodeIds.some((id) => sceneRegistry.nodes.has(id))
 }
 
 export function SceneReadyTracker({
+  deferInitialDraw = false,
   onSceneReadyChange,
   sceneReadyKey,
   sceneReadyMaxWaitMs,
@@ -305,11 +311,22 @@ export function SceneReadyTracker({
   onSceneReadyChange?: (ready: boolean) => void
   sceneReadyKey?: string | number | null
   sceneReadyMaxWaitMs?: number
+  /** An opaque loading screen covers the canvas while the initial document compiles. */
+  deferInitialDraw?: boolean
   /** Times the load when a host asked for telemetry, with or without `onSceneReadyChange`. */
   telemetry?: ViewportTelemetryCollector
 }) {
   const invalidate = useThree((state) => state.invalidate)
   const readyRef = useRef(false)
+  const releaseDraw = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    const release = () => {
+      releaseDraw.current?.()
+      releaseDraw.current = null
+    }
+    if (!deferInitialDraw) release()
+    return release
+  }, [deferInitialDraw])
   const settledFramesRef = useRef(0)
   const waitedFramesRef = useRef(0)
   const waitStartRef = useRef<number | null>(null)
@@ -345,8 +362,23 @@ export function SceneReadyTracker({
   useFrame(() => {
     if (!(onSceneReadyChangeRef.current || telemetryRef.current) || readyRef.current) return
 
-    waitedFramesRef.current += 1
     waitStartRef.current ??= performance.now()
+    // Large compilations can outlast the dirty-mark cap. Keep builds advancing
+    // without rendering partial pages behind an opaque loader. Reserve normal
+    // settling frames after publication and bound the hold for stalled workers.
+    if (
+      deferInitialDraw &&
+      pendingCompiledFrameCount() > 0 &&
+      performance.now() - waitStartRef.current < (sceneReadyMaxWaitMs ?? 20_000)
+    ) {
+      releaseDraw.current ??= holdLiveFrame()
+      settledFramesRef.current = 0
+      invalidate()
+      return
+    }
+    releaseDraw.current?.()
+    releaseDraw.current = null
+    waitedFramesRef.current += 1
     // Give-up cap so a permanently-dirty node can't block readiness forever.
     // The frame-count default assumes display-rate frames; a host whose frame
     // cadence is decoupled from wall time (the headless bake page's timer-driven
@@ -411,6 +443,7 @@ interface ViewerProps {
   selectionManager?: 'default' | 'custom'
   perf?: boolean
   useBvh?: boolean
+  zoneOverlays?: boolean
   renderContext?: RenderContext
   transparent?: boolean
   defaultRender?: {
@@ -434,6 +467,11 @@ interface ViewerProps {
    * for a future focus-mode UX.
    */
   isolate?: AnyNodeId[] | null
+  /** Match layer members independently of registered descendants. */
+  exactIsolation?: boolean
+  /** Skip uncaptured hover picking while the right button orbits a dense preview. */
+  deferOrbitHover?: boolean
+  isolationContext?: AnyNodeId[]
   /**
    * Host-controlled key for scene readiness. Change it whenever a new scene
    * graph is being loaded; the viewer will report not-ready until the graph is
@@ -474,6 +512,8 @@ interface ViewerProps {
    * 180-frame cap in ~3.6s — shorter than a cold item-model download).
    */
   sceneReadyMaxWaitMs?: number
+  /** An opaque loading screen covers the canvas while the initial document compiles. */
+  deferInitialDraw?: boolean
   /**
    * Frame cap for the render loop, in frames per second. Defaults to 50, the
    * value the viewer has always used.
@@ -497,11 +537,20 @@ interface ViewerProps {
   /** Keep the mounted renderer/context warm without advancing scene frames. */
   renderPaused?: boolean
   /**
+   * Mount the scene even if the viewer is hidden (`display: none`) from the start, for a host
+   * whose tools live in the scene but also serve another view.
+   */
+  mountHidden?: boolean
+  /**
    * `continuous` (the default) draws every frame, so ambient motion (wind,
    * fans, clouds) keeps playing. `on-demand` draws only while something
    * changes and rests otherwise; ambient motion pauses while nothing else moves.
    */
   renderMode?: 'continuous' | 'on-demand'
+  /** Sharpen small inspection panes and soften directional shadows over exposed interiors. */
+  inspectionQuality?: boolean
+  /** Opt in to inspection resolution independently of the lighting preset. */
+  inspectionResolution?: boolean
   /** Host-provided immersive XR session wrappers for the main scene. */
   immersive?: ViewerImmersiveSession
 }
@@ -524,12 +573,17 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     selectionManager = 'default',
     perf = false,
     useBvh = true,
+    zoneOverlays,
     renderContext = 'editor',
+    deferInitialDraw,
     transparent,
     defaultRender,
     presentation: suppliedPresentation,
     daylight = true,
     isolate,
+    exactIsolation,
+    deferOrbitHover,
+    isolationContext,
     sceneReadyKey,
     onSceneReadyChange,
     onRenderError,
@@ -539,7 +593,10 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     maxFps = 50,
     disablePostFx = false,
     renderPaused = false,
+    mountHidden = false,
     renderMode = 'continuous',
+    inspectionQuality = false,
+    inspectionResolution = inspectionQuality,
     immersive,
   },
   ref,
@@ -552,32 +609,41 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     }
   }, [])
 
+  const propIsolation = useRef(false)
   useImperativeHandle(
     ref,
     () => ({
-      setIsolated: (ids) => applyIsolation(ids),
+      setIsolated: (ids) => {
+        propIsolation.current = false
+        applyIsolation(ids)
+      },
     }),
     [],
   )
 
-  // Track the most recently-applied isolation so the cleanup path can
-  // restore visibility even if the prop is removed while the component is
-  // still mounted. `clearIsolation()` is a no-op when nothing was applied.
-  const isolateRef = useRef<AnyNodeId[] | null | undefined>(undefined)
+  // Reconcile directly from one layer to the next. Clearing in the dependency
+  // cleanup would briefly restore every hidden part, even those still hidden.
   useEffect(() => {
-    isolateRef.current = isolate ?? null
-    applyIsolation(isolate ?? null)
-    return () => {
-      // Only clear if this effect was the one that applied — protects
-      // against a parent unmount racing with a setIsolated() consumer.
-      if (isolateRef.current === isolate) clearIsolation()
-    }
-  }, [isolate])
+    applyIsolation(isolate ?? null, exactIsolation, isolationContext)
+    propIsolation.current = isIsolationActive()
+  }, [isolate, exactIsolation, isolationContext])
+  useEffect(
+    () => () => {
+      if (propIsolation.current) clearIsolation()
+    },
+    [],
+  )
 
   const onBreadcrumbRef = useRef(onBreadcrumb)
   onBreadcrumbRef.current = onBreadcrumb
+  const deferOrbitRef = useRef(deferOrbitHover)
+  deferOrbitRef.current = deferOrbitHover
   const [pointerEvents] = useState(() =>
-    choosePointerEvents(undefined, (breadcrumb) => onBreadcrumbRef.current?.(breadcrumb)),
+    choosePointerEvents(
+      undefined,
+      (breadcrumb) => onBreadcrumbRef.current?.(breadcrumb),
+      () => deferOrbitRef.current === true,
+    ),
   )
 
   const [rendererInitFailed, setRendererInitFailed] = useState(false)
@@ -679,6 +745,14 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   // Pixel-ratio cap per quality tier (touch devices default to Medium).
   const renderQuality = useViewer((state) => state.renderQuality)
   const softwareRenderer = useViewer((state) => state.softwareRenderer)
+  const qualityChoice = useViewer((state) => state.renderQualityChoice)
+  const sharpen =
+    inspectionResolution &&
+    !softwareRenderer &&
+    renderQuality !== 'low' &&
+    (qualityChoice === 'auto' || qualityChoice === 'high') &&
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(pointer: fine)').matches
   const maxDpr = MAX_DPR[renderQuality]
   const showGpuFallback = rendererInitFailed
   // When we can't mount the GPU canvas, the SceneReadyTracker never mounts and
@@ -712,8 +786,10 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         events={pointerEvents}
         externalLoop={immersiveActive}
         key={immersiveActive ? 'webgl-xr' : 'webgpu'}
+        sharpen={sharpen}
         maxDpr={maxDpr}
         maxFps={softwareRenderer ? Math.min(maxFps, SOFTWARE_MAX_FPS) : maxFps}
+        mountHidden={mountHidden}
         onFrameError={frameErrorHandler}
         onRendererFailed={(cause) => {
           console.error('[viewer] WebGPURenderer init failed', cause)
@@ -731,54 +807,60 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         }}
         telemetry={immersiveActive ? undefined : telemetry?.collector}
       >
-        <ImmersiveXRPresentationProvider enabled={immersiveActive}>
-          {ImmersiveSession ? (
-            <ImmersiveSession>
+        <ZoneOverlayProvider enabled={zoneOverlays}>
+          <ImmersiveXRPresentationProvider enabled={immersiveActive}>
+            {ImmersiveSession ? (
+              <ImmersiveSession>
+                <ViewerScene
+                  daylight={daylight}
+                  disablePostFx
+                  hoverStyles={hoverStyles}
+                  immersiveXR
+                  renderErrorHandlers={[immersive.onError, onRenderError]}
+                  maxFps={maxFps}
+                  onSceneReadyChange={onSceneReadyChange}
+                  perf={perf}
+                  sceneReadyKey={sceneReadyKey}
+                  sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
+                  selectionManager={selectionManager}
+                  useBvh={useBvh}
+                  SceneWrapper={immersive.Scene}
+                >
+                  {children}
+                </ViewerScene>
+              </ImmersiveSession>
+            ) : (
               <ViewerScene
                 daylight={daylight}
-                disablePostFx
+                deferInitialDraw={deferInitialDraw}
+                inspectionQuality={inspectionQuality}
+                disablePostFx={disablePostFx}
                 hoverStyles={hoverStyles}
-                immersiveXR
-                renderErrorHandlers={[immersive.onError, onRenderError]}
+                renderErrorHandlers={[onRenderError]}
                 maxFps={maxFps}
                 onSceneReadyChange={onSceneReadyChange}
                 perf={perf}
                 sceneReadyKey={sceneReadyKey}
                 sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
                 selectionManager={selectionManager}
+                telemetry={telemetry}
                 useBvh={useBvh}
-                SceneWrapper={immersive.Scene}
               >
                 {children}
               </ViewerScene>
-            </ImmersiveSession>
-          ) : (
-            <ViewerScene
-              daylight={daylight}
-              disablePostFx={disablePostFx}
-              hoverStyles={hoverStyles}
-              renderErrorHandlers={[onRenderError]}
-              maxFps={maxFps}
-              onSceneReadyChange={onSceneReadyChange}
-              perf={perf}
-              sceneReadyKey={sceneReadyKey}
-              sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
-              selectionManager={selectionManager}
-              telemetry={telemetry}
-              useBvh={useBvh}
-            >
-              {children}
-            </ViewerScene>
-          )}
-        </ImmersiveXRPresentationProvider>
+            )}
+          </ImmersiveXRPresentationProvider>
+        </ZoneOverlayProvider>
       </ViewerCanvas>
     </>
   )
 })
 
 function ViewerScene({
+  inspectionQuality,
   children,
   daylight,
+  deferInitialDraw,
   disablePostFx,
   hoverStyles,
   immersiveXR = false,
@@ -796,6 +878,7 @@ function ViewerScene({
   children?: React.ReactNode
   /** Built-in daylight for the colored appearance (off for canonical renders). */
   daylight: boolean
+  inspectionQuality?: boolean
   disablePostFx: boolean
   hoverStyles: HoverStyles
   immersiveXR?: boolean
@@ -805,6 +888,8 @@ function ViewerScene({
   perf: boolean
   sceneReadyKey?: string | number | null
   sceneReadyMaxWaitMs?: number
+  /** An opaque loading screen covers the canvas while the initial document compiles. */
+  deferInitialDraw?: boolean
   selectionManager: 'default' | 'custom'
   telemetry?: ViewportTelemetry | null
   useBvh: boolean
@@ -825,7 +910,6 @@ function ViewerScene({
       <FloorElevationSystem />
       <GeometrySystem />
       <StairOpeningSystem />
-      <RoofElevationSystem />
       <RegisteredSystems />
       {BATCH_SPIKE_ENABLED && <BatchedMeshSpike />}
       {children}
@@ -841,6 +925,7 @@ function ViewerScene({
       <ToneMappingExposure />
       {telemetry && <ViewportTelemetryRenderer maxFps={maxFps} telemetry={telemetry} />}
       <SceneReadyTracker
+        deferInitialDraw={deferInitialDraw}
         onSceneReadyChange={onSceneReadyChange}
         sceneReadyKey={sceneReadyKey}
         sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
@@ -848,7 +933,7 @@ function ViewerScene({
       />
       <SceneErrorBoundary handlers={renderErrorHandlers}>
         {daylight && colored && <DaylightAtmosphere />}
-        <Lights />
+        <Lights inspectionQuality={inspectionQuality} />
         {SceneWrapper ? <SceneWrapper>{spatialScene}</SceneWrapper> : spatialScene}
         {!immersiveXR && <PostProcessing disablePostFx={disablePostFx} hoverStyles={hoverStyles} />}
         {selectionManager === 'default' && <SelectionManager />}

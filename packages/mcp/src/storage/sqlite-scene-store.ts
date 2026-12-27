@@ -22,6 +22,7 @@ import {
   type SceneStore,
   SceneTooLargeError,
   SceneVersionConflictError,
+  type SceneVersionStamp,
   type SceneWithGraph,
 } from './types'
 
@@ -83,6 +84,8 @@ const GraphSchema = z.object({
   collections: z.record(z.string(), z.unknown()).optional(),
   materials: z.record(z.string(), z.unknown()).optional(),
   installedPlugins: z.array(z.string()).optional(),
+  familyVersions: z.record(z.string(), z.number()).optional(),
+  quarantine: z.record(z.string(), z.unknown()).optional(),
 })
 
 /**
@@ -461,6 +464,14 @@ export class SqliteSceneStore implements SceneStore {
       ...rowToMeta(row),
       graph: parseGraph(row.graph_json, row.id),
     }
+  }
+
+  async getSceneVersion(id: string): Promise<SceneVersionStamp | null> {
+    const db = await this.database()
+    const row = db
+      .query('SELECT version, updated_at FROM scenes WHERE id = ?')
+      .get(sanitizeSlug(id)) as { version: number; updated_at: string } | null | undefined
+    return row ? { version: row.version, updatedAt: row.updated_at } : null
   }
 
   async list(opts: SceneListOptions = {}): Promise<SceneMeta[]> {

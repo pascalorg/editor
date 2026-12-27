@@ -41,6 +41,10 @@ export function prepareTranslucentPreview(
       copy = cloneOwnedMaterial(material)
       copy.transparent = true
       copy.opacity = opacity
+      // The cut-off is compared after opacity, so it fades too; otherwise leaves and
+      // other cutouts fall under it and vanish from the preview.
+      if (material.alphaTest > 0 && material.opacity > 0)
+        copy.alphaTest = (material.alphaTest * opacity) / material.opacity
       if (depthWrite !== undefined) copy.depthWrite = depthWrite
       if (tintColor && 'color' in copy && copy.color instanceof Color) {
         copy.color.set(tintColor)

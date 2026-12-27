@@ -7,27 +7,27 @@ import {
   ceilingCapLift,
   ceilingPaintRegions,
   computeCeilingSurfaceCells,
-  getEffectiveCutterNode,
+  dirtyNodeIdsForKind,
   getEffectiveNode,
-  hostedCutterHoles,
-  isScriptedNode,
-  nodeRegistry,
+  nodeGeometryChanged,
   resolveCeilingHeight,
   sceneRegistry,
-  useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import * as THREE from 'three'
+import { forEachDirtyMount } from '../../lib/dirty-mounts'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
+import { subscribeLiveOverrideChanges } from '../../lib/live-override-changes'
 import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
 import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
 import {
   buildPlainCeilingGeometry,
   CEILING_CAP_MESH,
   CEILING_REGION_MESH,
+  collectCeilingHoles,
   flatCeilingGeometry,
   generateCeilingGeometry,
   plainPartToOwnedGeometry,
@@ -50,98 +50,55 @@ type SceneNodes = ReturnType<typeof useScene.getState>['nodes']
 
 export const CeilingSystem = () => {
   const clearDirty = useScene((state) => state.clearDirty)
-  const liveOverrides = useLiveNodeOverrides((s) => s.overrides)
-  const prevLiveOverridesRef = useRef(liveOverrides)
 
   // Live override on a ceiling or its linked zone marks the ceiling dirty on
   // both set and clear so drags/resizes update without zustand scene writes.
-  useEffect(() => {
-    const prev = prevLiveOverridesRef.current
-    prevLiveOverridesRef.current = liveOverrides
-    if (prev === liveOverrides) return
-    const changedIds = new Set<string>()
-    for (const [id, value] of liveOverrides) {
-      if (prev.get(id) !== value) changedIds.add(id)
-    }
-    for (const id of prev.keys()) {
-      if (!liveOverrides.has(id)) changedIds.add(id)
-    }
-    if (changedIds.size === 0) return
-    const nodes = useScene.document.view().nodes
-    const dirty = useScene.getState().dirtyNodes
-    for (const node of Object.values(nodes)) {
-      if (node?.type !== 'ceiling') continue
-      if (
-        changedIds.has(node.id) ||
-        (node.zoneId && changedIds.has(node.zoneId)) ||
-        (node.parentId && changedIds.has(node.parentId))
-      ) {
-        dirty.add(node.id as AnyNodeId)
-      }
-    }
-  }, [liveOverrides])
+  useEffect(
+    () =>
+      subscribeLiveOverrideChanges((changedIds) => {
+        const dirty = useScene.getState().dirtyNodes
+        for (const id of sceneRegistry.mounted.keys()) {
+          if (!sceneRegistry.byType.ceiling!.has(id)) continue
+          const node = useScene.document.get(id as AnyNodeId)
+          if (node?.type !== 'ceiling') continue
+          if (
+            changedIds.has(node.id) ||
+            (node.zoneId && changedIds.has(node.zoneId)) ||
+            (node.parentId && changedIds.has(node.parentId))
+          ) {
+            dirty.add(node.id as AnyNodeId)
+          }
+        }
+      }),
+    [],
+  )
 
   useFrame(() => {
     const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0) return
 
-    const nodes = useScene.document.view().nodes
+    const nodes = useScene.document.retainedView().nodes
     // Process dirty ceilings
-    dirtyNodes.forEach((id) => {
+    forEachDirtyMount(dirtyNodeIdsForKind(dirtyNodes, 'ceiling', nodes), (id, object) => {
       const node = nodes[id]
       if (node?.type !== 'ceiling') return
 
-      const mesh = sceneRegistry.nodes.get(id) as THREE.Mesh
-      if (mesh) {
+      const mesh = object as THREE.Mesh
+      if (mesh.isMesh) {
         // Merge any live drag override so the polygon / height resize
         // arrow rebuilds the mesh at pointer rate — zustand only learns
         // the final value on commit. Mirrors WallSystem / GeometrySystem.
         const effective = getEffectiveNode(node as CeilingNode)
         const itemHoles = collectCeilingHoles(effective, nodes)
-        updateCeilingGeometry(effective, mesh, itemHoles, nodes)
+        const roomShape = updateCeilingGeometry(effective, mesh, itemHoles, nodes)
         clearDirty(id as AnyNodeId)
+        notifyNodeGeometryRebuilt(id, roomShape)
       }
       // If mesh not found, keep it dirty for next frame
     })
   }, 2)
 
   return null
-}
-
-/**
- * Collects ceiling-hole polygons from child nodes that declare the `ceilingCut`
- * capability. Each child's `buildCeilingHole` returns a rotated-rectangle
- * footprint in ceiling-local [x, z] space (or `null` to opt out), which is
- * merged as an extra hole before triangulation.
- *
- * The viewer never branches on `child.type` — the dispatch goes through
- * `nodeRegistry`, so any future kind (a heat lamp, a skylight panel, …) can
- * participate just by declaring `capabilities.ceilingCut` on its definition.
- */
-function collectCeilingHoles(
-  ceiling: CeilingNode,
-  nodes: SceneNodes,
-): Array<Array<[number, number]>> {
-  // Only the ceiling's own children can bind to it.
-  const hosted: SceneNodes = { [ceiling.id]: ceiling }
-  for (const childId of ceiling.children ?? []) {
-    const child = nodes[childId as AnyNodeId]
-    if (child) hosted[child.id] = getEffectiveCutterNode(child)
-  }
-  const holes = hostedCutterHoles(ceiling, hosted)
-
-  for (const childId of ceiling.children ?? []) {
-    const child = nodes[childId as AnyNodeId]
-    if (!child) continue
-    if (isScriptedNode(child) && child.source.manifest.cutters?.length) continue
-    const def = nodeRegistry.get(child.type)
-    const hole = def?.capabilities?.ceilingCut?.buildCeilingHole(child)
-    if (hole) holes.push(hole)
-  }
-  for (const [, def] of nodeRegistry.entries())
-    holes.push(...(def.capabilities?.ceilingCut?.holesFor?.(ceiling) ?? []))
-
-  return holes
 }
 
 function disposeIfUnowned(
@@ -153,6 +110,8 @@ function disposeIfUnowned(
   candidate.dispose()
 }
 
+const roomInputs = new WeakMap<THREE.Mesh, { node: CeilingNode; dependencies: string }>()
+
 /**
  * Updates the geometry for a single ceiling using the pure plain-buffer recipe.
  */
@@ -160,7 +119,7 @@ export function updateCeilingGeometry(
   node: CeilingNode,
   mesh: THREE.Mesh,
   extraHoles: Array<Array<[number, number]>> = [],
-  nodes: SceneNodes = useScene.document.view().nodes,
+  nodes: SceneNodes = useScene.document.retainedView().nodes,
 ) {
   const regions = node.polygon.length >= 3 ? ceilingPaintRegions(node, nodes) : []
   const cells = regions.length
@@ -184,21 +143,18 @@ export function updateCeilingGeometry(
     ? plainPartToOwnedGeometry(surfacePart)
     : generateCeilingGeometry({ ...node, polygon: [] })
 
-  let geometryChanged = false
   if (sameGeometryShape(mesh.geometry, nextSurfaceGeo)) {
     nextSurfaceGeo.dispose()
   } else {
     disposeIfUnowned(mesh.geometry, undefined, mesh.userData.__ceilingFullGeometry)
     mesh.geometry = nextSurfaceGeo
-    geometryChanged = true
   }
   mesh.userData.paintRole = CEILING_SURFACE_ROLE
   mesh.userData.__ceilingGeometryHash = plain.geometryHash
 
   const regionParts = plain.parts.filter((part) => part.partId !== CEILING_SURFACE_ROLE)
   const regionCells = (cells ?? []).filter((cell) => cell.role !== CEILING_SURFACE_ROLE)
-  const regionsChanged = syncCeilingRegionMeshes(mesh, regionCells, regionParts)
-  if (regionsChanged) geometryChanged = true
+  syncCeilingRegionMeshes(mesh, regionCells, regionParts)
 
   // Full un-split geometry for the optional top cap and lazy ceiling-grid overlay.
   // When no painted regions partition the underside, `mesh.geometry` IS already
@@ -236,10 +192,6 @@ export function updateCeilingGeometry(
     disposeIfUnowned(oldCapGeo, mesh.geometry, fullGeo)
   }
 
-  if (geometryChanged) {
-    notifyNodeGeometryRebuilt(node.id)
-  }
-
   // Position at the ceiling height and reset X/Z so live-drag mesh
   // offsets (set by move tools during the drag) don't leak into the
   // canonical position after the rebuild.
@@ -249,6 +201,16 @@ export function updateCeilingGeometry(
   // Slight offset to avoid z-fighting with upper-level slabs.
   mesh.position.y =
     resolveCeilingHeight(node, nodes) - CEILING_DRAW_OFFSET + (liveTransform?.position[1] ?? 0)
+  const dependencies = JSON.stringify([
+    extraHoles,
+    mesh.position.toArray(),
+    ceilingCapLift(node, nodes),
+  ])
+  const previous = roomInputs.get(mesh)
+  const roomShape =
+    nodeGeometryChanged(node, previous?.node) || previous?.dependencies !== dependencies
+  roomInputs.set(mesh, { node, dependencies })
+  return roomShape
 }
 
 /**

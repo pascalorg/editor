@@ -7,8 +7,10 @@ import { Icon } from '@iconify/react'
 import { type LucideIcon, Trash2 } from 'lucide-react'
 import Image from 'next/image'
 import { Fragment, type ReactNode } from 'react'
+import { takeSelectTool } from './../../../lib/in-hand'
 import { cn } from './../../../lib/utils'
 import useEditor from './../../../store/use-editor'
+import { usePointAsk } from './../../../store/use-point-ask'
 import { ActionButton } from '@pascal-app/viewer/ui'
 import { DOCK_BUTTON, DOCK_BUTTON_ON, DOCK_ICON, DOCK_ICON_IDLE } from './dock-styles'
 import { MeasurementControl } from './measurement-control'
@@ -45,10 +47,11 @@ export function ControlModes({ pointAskIcon }: { pointAskIcon?: ReactNode }) {
   const i18n = usePascalI18n()
   const mode = useEditor((state) => state.mode)
   const selectionTool = useEditor((state) => state.floorplanSelectionTool)
+  const pointAskActive = usePointAsk((state) => state.active)
   const armToolMode = useEditor((state) => state.armToolMode)
-  const setSelectionTool = useEditor((state) => state.setFloorplanSelectionTool)
 
   const getIsActive = (id: ControlId): boolean => {
+    if (pointAskActive) return false
     if (id === 'select') return mode === 'select' && selectionTool === 'click'
     if (id === 'box-select') return mode === 'select' && selectionTool === 'marquee'
     return mode === id
@@ -56,11 +59,9 @@ export function ControlModes({ pointAskIcon }: { pointAskIcon?: ReactNode }) {
 
   const handleClick = (id: ControlId) => {
     if (id === 'select') {
-      armToolMode({ mode: 'select' })
-      setSelectionTool('click')
+      takeSelectTool()
     } else if (id === 'box-select') {
-      armToolMode({ mode: 'select' })
-      setSelectionTool('marquee')
+      takeSelectTool('marquee')
     } else {
       armToolMode({ mode: id })
     }

@@ -1,20 +1,30 @@
-import type { FloorplanNodeExtension } from '@pascal-app/editor'
+import { pathPointHandles } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
+import { nextStructuralGridLabel } from './placement'
 import type { StructuralGridNode } from './schema'
 
 export const structuralGridEditContribution: NodeEditContribution<typeof StructuralGridNode> = {
-  extensions: {
-    'pascal:editor/floorplan': {
-      tool: () => import('./floorplan-tool'),
-      availableModes: ['expert'],
-      preferredView: '2d',
-    } satisfies FloorplanNodeExtension<StructuralGridNode>,
-  },
   snapProfile: 'structural',
-  toolHints: [
-    { key: 'Left click', label: 'Start grid axis' },
-    { key: 'Left click', label: 'Finish grid axis' },
-    { key: 'Alt', label: 'Bypass snapping' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
+  drawingSnap: 'segment',
+  placement: {
+    family: 'draw-along-path',
+    options: { ends: 'free', vertical: false, closable: false, single: true },
+    create: (node, nodes) => {
+      const label = nextStructuralGridLabel(nodes, node.parentId!, node.start, node.end)
+      return { node: { ...node, label, name: `Grid ${label}` } }
+    },
+  },
+  handles: (node) => pathPointHandles(node, ['start', 'end']),
+  parametrics: {
+    groups: [
+      {
+        label: 'Settings',
+        fields: [
+          { key: 'label', kind: 'text' },
+          { key: 'showStartBubble', kind: 'boolean' },
+          { key: 'showEndBubble', kind: 'boolean' },
+        ],
+      },
+    ],
+  },
 }

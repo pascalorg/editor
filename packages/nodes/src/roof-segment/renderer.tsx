@@ -1,11 +1,10 @@
 'use client'
 
 import {
-  getEffectiveNode,
   isGlazedRoofSegment,
   type RoofNode,
   type RoofSegmentNode,
-  useLiveNodeOverrides,
+  useLiveNode,
   useNode,
   useRegistry,
   useScene,
@@ -27,18 +26,12 @@ import { getRoofDebugMaterials, getRoofMaterials } from '../roof/roof-materials'
 import { createPlaceholderGeometry } from '../shared/placeholder-geometry'
 
 export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNode }) => {
-  useLiveNodeOverrides((state) => state.overrides.get(storedNode.id))
-  const node = getEffectiveNode(storedNode)
+  const node = useLiveNode(storedNode)
   const glazed = isGlazedRoofSegment(node)
   const ref = useRef<THREE.Mesh>(null!)
   const sceneMaterials = useScene((state) => state.materials)
 
   useRegistry(node.id, 'roof-segment', ref)
-  // A segment mounted after its roof (one dropping into an assembling roof)
-  // still gets its own build: the roof system dropped its mark while it was unmounted.
-  useLayoutEffect(() => {
-    useScene.getState().markDirty(node.id)
-  }, [node.id])
   // The renderer loads lazily, so the scene-load dirty mark can be consumed
   // before this mesh registers. A painted segment is built only from its own
   // mesh (the merged shell skips it), so it would keep its empty placeholder.
@@ -157,8 +150,11 @@ export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNod
     if (glazed && ref.current) syncGlazedRoofShadow(ref.current, material)
   }, [glazed, material])
 
+  // The roof system swaps in the shell it builds; that goes with the mesh.
   useEffect(() => {
+    const mesh = ref.current
     return () => {
+      mesh.geometry.dispose()
       placeholderGeometry.dispose()
       shadowPlaceholder.dispose()
     }

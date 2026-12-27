@@ -1,56 +1,12 @@
 import type { ToolOption } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
+import { choice, number, updateToolDefaults } from './tool-options'
 
 type RunKind = 'duct-segment' | 'pipe-segment'
-
-export function updateRunDefaults(kind: RunKind, patch: Record<string, unknown>): void {
-  const editor = useEditor.getState()
-  editor.setToolDefaults(kind, { ...editor.toolDefaults[kind], ...patch })
-}
 
 export function clearRunContinuation(kind: RunKind): void {
   const { continuation: _continuation, ...settings } = useEditor.getState().toolDefaults[kind] ?? {}
   useEditor.getState().setToolDefaults(kind, settings)
-}
-
-function choice(
-  kind: RunKind,
-  key: string,
-  label: string,
-  values: readonly [string, string, string?][],
-  fallback: string,
-): ToolOption {
-  return {
-    id: key,
-    label,
-    choices: values.map(([value, label, description]) => ({ value, label, description })),
-    subscribe: useEditor.subscribe,
-    value: () => String(useEditor.getState().toolDefaults[kind]?.[key] ?? fallback),
-    set: (value) => updateRunDefaults(kind, { [key]: value }),
-  }
-}
-
-function number(
-  kind: RunKind,
-  key: string,
-  label: string,
-  fallback: number,
-  input: NonNullable<ToolOption['input']>,
-): ToolOption {
-  return {
-    ...choice(kind, key, label, [], String(fallback)),
-    input,
-    set: (value) => {
-      const next = Number(value)
-      if (
-        !Number.isFinite(next) ||
-        (input.min !== undefined && next < input.min) ||
-        (input.max !== undefined && next > input.max)
-      )
-        return
-      updateRunDefaults(kind, { [key]: next })
-    },
-  }
 }
 
 function routing(kind: RunKind): ToolOption[] {
@@ -115,10 +71,22 @@ const ductProfile = (round: boolean) => ({
 })
 
 const ductPresets = {
-  trunk: { shape: 'rect', width: 14, height: 8, ductMaterial: 'sheet-metal', system: 'supply' },
-  branch: { shape: 'round', diameter: 6, ductMaterial: 'spiral', system: 'supply' },
-  flex: { shape: 'round', diameter: 6, ductMaterial: 'flex', system: 'supply' },
-  return: { shape: 'rect', width: 20, height: 10, ductMaterial: 'sheet-metal', system: 'return' },
+  trunk: {
+    shape: 'rect',
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
+    ductMaterial: 'sheet-metal',
+    system: 'supply',
+  },
+  branch: { shape: 'round', diameter: 6 * 0.0254, ductMaterial: 'spiral', system: 'supply' },
+  flex: { shape: 'round', diameter: 6 * 0.0254, ductMaterial: 'flex', system: 'supply' },
+  return: {
+    shape: 'rect',
+    width: 20 * 0.0254,
+    height: 10 * 0.0254,
+    ductMaterial: 'sheet-metal',
+    system: 'return',
+  },
 } as const
 
 export const ductRunToolOptions: ToolOption[] = [
@@ -146,7 +114,7 @@ export const ductRunToolOptions: ToolOption[] = [
     },
     set: (value) => {
       const preset = ductPresets[value as keyof typeof ductPresets]
-      if (preset) updateRunDefaults('duct-segment', preset)
+      if (preset) updateToolDefaults('duct-segment', preset)
     },
   },
   choice(

@@ -1,7 +1,8 @@
+import { isElementNode } from '../schema/element-classes'
 /** Move the element payload off the string-valued shape field used by existing node kinds. */
 export function migrateElementShape<T extends { type: string }>(node: T): T {
   if (
-    (node.type !== 'element' && node.type !== 'element-type') ||
+    (!isElementNode(node) && node.type !== 'element-type') ||
     !('shape' in node) ||
     !node.shape ||
     typeof node.shape !== 'object'

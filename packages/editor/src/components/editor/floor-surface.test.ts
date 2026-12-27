@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { type AnyNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { type AnyNode, SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
 import * as THREE from 'three'
 import { FloorSurface } from './floor-surface'
 
@@ -7,7 +7,15 @@ const GROUND = 'level_ground'
 const UPPER = 'level_upper'
 
 function node(id: string, type: string, parentId: string | null, extra: object = {}) {
-  return { id, type, parentId, visible: true, ...extra } as unknown as AnyNode
+  if (type === 'slab') return SlabNode.parse({ id, parentId, polygon: [], ...extra })
+  return {
+    id,
+    type,
+    parentId,
+    containedIn: parentId,
+    visible: true,
+    ...extra,
+  } as unknown as AnyNode
 }
 
 // A flat slab whose top is at `top`, spanning x/z from -5 to 5.
@@ -35,7 +43,10 @@ function topAt(surface: FloorSurface, x = 0, z = 0, levelY = 0) {
   return surface.topAt(x, z, levelY)
 }
 
-afterEach(() => sceneRegistry.clear())
+afterEach(() => {
+  sceneRegistry.clear()
+  useScene.getState().unloadScene()
+})
 
 test('the highest floor of the active level under the camera counts, nothing else', () => {
   scene([

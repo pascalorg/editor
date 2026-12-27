@@ -1,4 +1,4 @@
-import type { AnyNode, GridEvent } from '@pascal-app/core'
+import type { WallNode } from '@pascal-app/core'
 import type { RunWallAttachment } from '@pascal-app/editor/distribution'
 
 type Point = [number, number, number]
@@ -12,7 +12,7 @@ export type WallRunMoveResult = {
 export function refreshWallRunAttachment(
   path: readonly Point[],
   attachment: RunWallAttachment,
-  wall: Extract<AnyNode, { type: 'wall' }>,
+  wall: WallNode,
 ): RunWallAttachment {
   const dx = wall.end[0] - wall.start[0]
   const dz = wall.end[1] - wall.start[1]
@@ -31,45 +31,23 @@ export function refreshWallRunAttachment(
   }
 }
 
-/** Translate a wall-attached run in the wall's horizontal/vertical plane. */
+/** A wall-attached run with its middle at a place on the wall: it slides along and up it only. */
 export function translateWallRun(
   path: readonly Point[],
   attachment: RunWallAttachment,
-  wall: Extract<AnyNode, { type: 'wall' }>,
-  event: Pick<GridEvent, 'surfaceHit' | 'surfaceLocalPosition'>,
+  wall: WallNode,
+  to: Point,
 ): WallRunMoveResult | null {
-  if (
-    event.surfaceHit?.kind !== 'wall' ||
-    event.surfaceHit.hostId !== attachment.wallId ||
-    event.surfaceHit.face !== 'side' ||
-    !event.surfaceLocalPosition ||
-    path.length === 0
-  ) {
-    return null
-  }
   const dx = wall.end[0] - wall.start[0]
   const dz = wall.end[1] - wall.start[1]
   const length = Math.hypot(dx, dz)
-  if (length < 1e-9) return null
-  const tangent: Point = [dx / length, 0, dz / length]
-  const center: Point = [0, 0, 0]
-  for (const point of path) {
-    center[0] += point[0]
-    center[1] += point[1]
-    center[2] += point[2]
-  }
-  center[0] /= path.length
-  center[1] /= path.length
-  center[2] /= path.length
-  const hit = event.surfaceLocalPosition
-  const deltaU = (hit[0] - center[0]) * tangent[0] + (hit[2] - center[2]) * tangent[2]
-  const deltaV = hit[1] - center[1]
-  const movedPath = path.map(
-    (point) =>
-      [point[0] + tangent[0] * deltaU, point[1] + deltaV, point[2] + tangent[2] * deltaU] as Point,
-  )
+  if (length < 1e-9 || path.length === 0) return null
+  const [tx, tz] = [dx / length, dz / length]
+  const middle = (axis: 0 | 1 | 2) => path.reduce((sum, p) => sum + p[axis], 0) / path.length
+  const deltaU = (to[0] - middle(0)) * tx + (to[2] - middle(2)) * tz
+  const deltaV = to[1] - middle(1)
   return {
-    path: movedPath,
+    path: path.map(([x, y, z]) => [x + tx * deltaU, y + deltaV, z + tz * deltaU]),
     attachment: {
       ...attachment,
       startUV: [attachment.startUV[0] + deltaU, attachment.startUV[1] + deltaV],

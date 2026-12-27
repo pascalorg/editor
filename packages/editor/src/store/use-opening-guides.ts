@@ -31,7 +31,7 @@ type OpeningGuidesState = {
 
 const useOpeningGuides = create<OpeningGuidesState>((set) => ({
   guides: [],
-  set: (guides) => set({ guides }),
+  set: (guides) => set((s) => (guides.length === 0 && s.guides.length === 0 ? s : { guides })),
   // No-op when already empty so the common no-guide hover frame (fallback
   // cursor, invalid target, roof hover) doesn't push a fresh `[]` and notify
   // subscribers — the layer would re-render to the same nothing every tick.

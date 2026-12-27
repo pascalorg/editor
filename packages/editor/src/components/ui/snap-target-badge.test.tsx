@@ -32,7 +32,7 @@ describe('resolveNodeSnapTarget', () => {
     const node = {
       id: 'downspout_1',
       type: 'downspout',
-      gutterId: 'gutter_1',
+      links: [{ port: 'top', target: 'gutter_1', targetPort: 'outlet:main', mode: 'linked' }],
     } as unknown as AnyNode
 
     expect(resolveNodeSnapTarget(node)).toBe('roof')

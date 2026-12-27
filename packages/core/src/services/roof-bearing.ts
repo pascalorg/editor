@@ -1,4 +1,3 @@
-import { pointInPolygon, type Vec2 } from '../agent-operations/plan-geometry'
 import { nodesOnLevel } from '../agent-operations/scene-queries'
 import {
   type AnyNode,
@@ -12,10 +11,17 @@ import {
   type WallNode,
   type ZoneNode,
 } from '../schema'
+import {
+  isNativeRoof,
+  isNativeRoofSegment,
+  isNativeSlab,
+  isNativeWall,
+} from '../schema/element-base-kinds'
+import { pointInPolygon, type Vec2 } from '../services/plan-geometry'
 import { resolveRoomRoofFootprintOnLevel } from '../systems/roof/roof-footprint'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
 import { sampleWallCenterline } from '../systems/wall/wall-curve'
-import { resolveWallTop } from '../systems/wall/wall-top'
+import { hasOwnShape, highestWallTop, resolveWallTopLine } from '../systems/wall/wall-top'
 import { getWallPlaneTop } from './storey'
 
 /**
@@ -40,8 +46,8 @@ export type WallSpan = { base: number; top: number }
 /** Where each wall of a level stands, in that level's metres: on the slab it is elected to, up to its own height or the storey's plane. */
 export function wallSpans(nodes: Nodes, levelId: string): Map<string, WallSpan> {
   const content = nodesOnLevel(nodes, levelId)
-  const slabs = content.filter((node): node is SlabNode => node.type === 'slab')
-  const walls = content.filter((node): node is WallNode => node.type === 'wall')
+  const slabs = content.filter((node): node is SlabNode => isNativeSlab(node))
+  const walls = content.filter((node): node is WallNode => isNativeWall(node))
   return new Map(
     walls.map((wall) => {
       const support = computeWallSlabSupport(
@@ -54,10 +60,9 @@ export function wallSpans(nodes: Nodes, levelId: string): Map<string, WallSpan> 
         nodes,
       )
       const planeTop = getWallPlaneTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>)
-      const top = Math.max(
-        resolveWallTop(wall, planeTop, support.elevation, planeTop, 0),
-        resolveWallTop(wall, planeTop, support.elevation, planeTop, 1),
-      )
+      const top =
+        support.elevation +
+        highestWallTop(resolveWallTopLine(wall, planeTop, support.elevation, planeTop, planeTop))
       return [wall.id, { base: support.elevation, top }]
     }),
   )
@@ -104,8 +109,9 @@ export function shapeOfRect(
 /** A segment where it stands, in its roof's level plan, through its roof container's placement. */
 export function segmentShape(nodes: Nodes, segmentId: string): RoofShape | null {
   const segment = nodes[segmentId]
-  const roof = segment?.type === 'roof-segment' ? nodes[segment.parentId ?? ''] : undefined
-  if (segment?.type !== 'roof-segment' || roof?.type !== 'roof') return null
+  if (!isNativeRoofSegment(segment)) return null
+  const roof = nodes[segment.parentId ?? '']
+  if (!isNativeRoof(roof)) return null
   const [ox, oz] = rot(segment.position[0], segment.position[2], roof.rotation)
   const frame = getSegmentSlopeFrame(segment)
   const coverage = segment.roofType === 'conical' ? getConicalRoofCoverage(segment) : null
@@ -184,8 +190,13 @@ function planOf(nodes: Nodes, levelId: string): LevelPlan {
   const rooms: ZoneNode[] = []
   for (const node of Object.values(nodes)) {
     if (node.parentId !== levelId) continue
-    if (node.type === 'wall' && node.visible !== false && !isRailingWall(node)) walls.push(node)
-    else if (node.type === 'zone' && node.polygon.length >= 3) rooms.push(node)
+    if (isNativeWall(node)) {
+      // A top shaped under a roof fills up to it: it carries none.
+      if (node.visible !== false && !isRailingWall(node) && !hasOwnShape(node)) walls.push(node)
+    } else {
+      const room = node?.type === 'zone' ? node : undefined
+      if (room && room.polygon.length >= 3) rooms.push(room)
+    }
   }
   const plan = { walls, rooms, spans: wallSpans(nodes, levelId) }
   memo.set(levelId, plan)

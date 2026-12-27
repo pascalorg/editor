@@ -2,13 +2,19 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { RoofBuildUp } from '../build-up'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import type { MaterialSchema as MaterialSchemaType } from '../material'
 import { MaterialSchema } from '../material'
 import { getBarrelRoofProfile } from './barrel-roof'
-import { RoofGlazing, RoofSystemType } from './roof-glazing'
-import { getRoofModuleFaces, getRoofShapeRatios } from './roof-segment-shape'
+import { RoofGlazing, RoofSystemType } from './roof-glazing-config'
+import { getRoofModuleFaces, getRoofShapeRatios, ROOF_SHAPE_DEFAULTS } from './roof-segment-shape'
 import { RoofEaveCut, RoofType } from './roof-types'
 
+export { ROOF_SHAPE_DEFAULTS } from './roof-segment-shape'
 export { RoofEaveCut, RoofType } from './roof-types'
 export const MIN_ROOF_SEGMENT_TRIM_SPAN = 0.1
 export const MIN_ROOF_SEGMENT_DIMENSION = 0.5
@@ -56,35 +62,39 @@ export const RoofSegmentTrim = z
 
 export type RoofSegmentTrim = z.infer<typeof RoofSegmentTrim>
 
-// Default shape ratios. Tuning these used to require editing the geometry
-// code in two places; they are now schema fields with these defaults.
-export const ROOF_SHAPE_DEFAULTS = {
-  /** Gambrel: lower (steep) face occupies this fraction of the horizontal half-depth. */
-  gambrelLowerWidthRatio: 0.5,
-  /** Gambrel: lower (steep) face rises this fraction of the way to the peak. */
-  gambrelLowerHeightRatio: 0.6,
-  /** Mansard: steep face occupies this fraction of `min(width, depth)`. */
-  mansardSteepWidthRatio: 0.15,
-  /** Mansard: steep face rises this fraction of the way to the peak. */
-  mansardSteepHeightRatio: 0.7,
-  /** Dutch: hip face occupies this fraction of `min(width, depth)`. */
-  dutchHipWidthRatio: 0.25,
-  /** Dutch: hip face rises this fraction of the way to the peak. */
-  dutchHipHeightRatio: 0.5,
-  /** Dutch: gable waist span along the ridge axis, as a fraction of the max span. */
-  dutchWaistLengthRatio: 0.98,
-  /**
-   * Dutch: how far the gablet's barge board extends outward past the gablet
-   * end-wall, along the ridge axis, in metres. 0 disables the rake. The board
-   * lies in the gablet's slope planes (coplanar with the main Dutch slopes)
-   * and overhangs the lower hip skirt; the gablet end-wall itself stays put.
-   */
-  dutchGabletRake: 0.48,
-  /** Dutch: thickness of the top gable rake slab. */
-  dutchTopRakeThickness: 0.21,
-} as const
+// Surveyed boundaries, cutouts and layer offsets, in the shed's slope frame.
+// Positions are x, height relative to the pitch plane, z in metres. Keeping
+// split vertices preserves seams when dimensions or pitch are edited.
+// Keep fitted planes bounded through undo, clipboard, autosave and worker snapshots.
+// Larger scans belong in a referenced asset, outside the parametric scene.
+const MAX_FITTED_VERTICES = 20_000
+export const FittedRoofSurface = z
+  .object({
+    width: z.number().finite().positive(),
+    depth: z.number().finite().positive(),
+    positions: z
+      .array(z.number().finite())
+      .min(9)
+      .max(MAX_FITTED_VERTICES * 3),
+    indices: z
+      .array(z.number().int().nonnegative())
+      .min(3)
+      .max(MAX_FITTED_VERTICES * 6),
+    uvs: z
+      .array(z.number().finite())
+      .max(MAX_FITTED_VERTICES * 2)
+      .optional(),
+  })
+  .refine(
+    ({ positions, indices, uvs }) =>
+      positions.length % 3 === 0 &&
+      indices.length % 3 === 0 &&
+      indices.every((i) => i < positions.length / 3) &&
+      (!uvs || uvs.length * 3 === positions.length * 2),
+    'Invalid fitted roof triangle or texture coordinates',
+  )
 
-export const RoofSegmentNode = BaseNode.extend({
+export const LegacyRoofSegmentNode = BaseNode.extend({
   id: objectId('rseg'),
   type: nodeType('roof-segment'),
   // Catch-all material — splatted across all 4 slots in the renderer
@@ -107,6 +117,7 @@ export const RoofSegmentNode = BaseNode.extend({
   rotation: z.number().default(0),
   // Roof shape type
   roofType: RoofType.default('gable'),
+  fittedSurface: FittedRoofSurface.optional(),
   barrelRise: z.number().finite().positive().optional(),
   barrelSegments: z.number().int().min(4).max(32).optional(),
   roofSystem: RoofSystemType.optional(),
@@ -293,6 +304,18 @@ export const RoofSegmentNode = BaseNode.extend({
   `,
 )
 
+export const RoofSegmentNode = BaseNode.extend({
+  ...structuralFields('roof-segment'),
+  ...LegacyRoofSegmentNode.shape,
+})
+  .overwrite((node) => {
+    if (node.parentId?.startsWith('roof_') && !node.partOf)
+      node.partOf = { assemblyId: node.parentId as `roof_${string}`, partId: node.id }
+    return projectStructuralParent(node)
+  })
+  .describe(LegacyRoofSegmentNode.description!)
+export const RoofSegmentConstruction = structuralConstruction('roof-segment', RoofSegmentNode)
+  .branches.native
 export type RoofSegmentNode = z.infer<typeof RoofSegmentNode>
 
 export function getConicalRoofCoverage(
@@ -681,6 +704,32 @@ export function getRoofSegmentDeckReach(
 }
 
 /**
+ * The body of a segment's shape reaching `xExt` past its walls at the rakes and `zExt` at the eaves,
+ * `lift` higher: its size, its eaves' height, its rise, and where a mansard breaks.
+ */
+export function getRoofSegmentVolume(
+  segment: RoofSegmentNode,
+  xExt: number,
+  zExt: number,
+  lift = 0,
+  onPlate = false,
+): { w: number; d: number; wh: number; rh: number; mansardI: number } {
+  const { roofType, width, depth, wallHeight } = segment
+  const { activeRh, tanTheta } = getSegmentSlopeFrame(segment)
+  const drop = zExt * tanTheta
+  const eave = wallHeight - drop + lift
+  const hangs = wallHeight <= 0 && !onPlate && drop !== 0
+  const breaks = Math.min(width, depth) * getRoofShapeRatios(segment).mansardSteepWidthRatio
+  return {
+    w: Math.max(0.01, width + 2 * xExt),
+    d: Math.max(0.01, depth + 2 * zExt),
+    wh: hangs ? eave : Math.max(0.05, eave),
+    rh: activeRh > 0 ? activeRh + (roofType === 'shed' ? 2 : 1) * drop : activeRh,
+    mansardI: Math.max(0.005, breaks - (getRoofSegmentDeckReach(segment).z - zExt)),
+  }
+}
+
+/**
  * How far a segment's ends along its width reach past its wall centre lines in plan, for the readers
  * that measure its eaves by the stored `overhang` (gutters, lean-to attachments, the sheets): a
  * gable's, gambrel's or shed's ends are rakes, at the deck's edge (`getRoofSegmentDeckReach`); the
@@ -702,9 +751,15 @@ export function getRoofSegmentVisibleTopBounds(
   const width = finitePositive(segment.width, DEFAULT_ROOF_SEGMENT_WIDTH)
   const depth = finitePositive(segment.depth, DEFAULT_ROOF_SEGMENT_DEPTH)
   const trim = normalizeRoofSegmentTrim({ ...segment, width, depth })
-  const reach = getRoofSegmentDeckReach(segment)
+  // A fitted surface already includes its overhang and finish within its
+  // measured dimensions. Synthetic offsets would put handles past its eaves.
+  const fitted =
+    segment.roofType === 'shed' && !!segment.fittedSurface && segment.roofSystem !== 'glazed'
+  const reach = fitted ? { x: 0, z: 0 } : getRoofSegmentDeckReach(segment)
   const shingleOverhang =
-    segment.roofSystem === 'glazed' ? 0 : finiteNonNegative(segment.shingleThickness) * sinTheta
+    fitted || segment.roofSystem === 'glazed'
+      ? 0
+      : finiteNonNegative(segment.shingleThickness) * sinTheta
 
   let xExt = reach.x
   let frontExt = reach.z

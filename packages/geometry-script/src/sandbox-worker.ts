@@ -27,7 +27,11 @@ const BLOCKED = [
   'Request',
   'Response',
   'FontFace',
+  'postMessage',
+  'reportError',
 ] as const
+
+const ERROR_MAX_LENGTH = 2000
 
 const post = self.postMessage.bind(self)
 
@@ -54,6 +58,8 @@ type Request = {
 }
 
 self.addEventListener('message', async (event: MessageEvent<Request>) => {
+  // A script can dispatch synthetic message events at this scope to make it post more results.
+  if (!event.isTrusted) return
   const { id, code, params, inputs, usageShape } = event.data
   try {
     const output = await compileGeometryScript({ code, params, inputs, usageShape })
@@ -64,7 +70,8 @@ self.addEventListener('message', async (event: MessageEvent<Request>) => {
       ]),
     ])
   } catch (error) {
-    post({ id, ok: false, error: error instanceof Error ? error.message : String(error) })
+    const message = error instanceof Error ? error.message : String(error)
+    post({ id, ok: false, error: String(message).slice(0, ERROR_MAX_LENGTH) })
   }
 })
 post({ ready: true })

@@ -2,11 +2,10 @@
 
 import {
   type AnyNodeId,
-  hasSegmentMaterialOverride,
-  isIndependentRoofSegment,
+  drawsApartFromRoof,
   type RoofNode,
   roofFaceOf,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useRegistryVersion,
   useScene,
@@ -29,11 +28,7 @@ import { getRoofDebugMaterials, getRoofMaterials } from './roof-materials'
 
 export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   const ref = useRef<THREE.Group>(null!)
-  const liveOverride = useLiveNodeOverrides((s) => s.overrides.get(rawNode.id))
-  const node = useMemo<RoofNode>(
-    () => (liveOverride ? ({ ...rawNode, ...liveOverride } as RoofNode) : rawNode),
-    [rawNode, liveOverride],
-  )
+  const node = useLiveNode(rawNode)
 
   useRegistry(node.id, 'roof', ref)
   useLayoutEffect(() => {
@@ -113,8 +108,7 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
       for (const segmentId of node.children ?? []) {
         const seg = nodes[segmentId as AnyNodeId]
         if (seg?.type !== 'roof-segment') continue
-        if (hasSegmentMaterialOverride(seg) || isIndependentRoofSegment(seg))
-          ids.push(segmentId as AnyNodeId)
+        if (drawsApartFromRoof(seg)) ids.push(segmentId as AnyNodeId)
       }
       return ids
     }),
@@ -125,8 +119,7 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
       for (const segmentId of node.children ?? []) {
         const seg = nodes[segmentId as AnyNodeId]
         if (seg?.type !== 'roof-segment') continue
-        if (!hasSegmentMaterialOverride(seg) && !isIndependentRoofSegment(seg))
-          ids.push(segmentId as AnyNodeId)
+        if (!drawsApartFromRoof(seg)) ids.push(segmentId as AnyNodeId)
       }
       return ids
     }),
@@ -165,9 +158,13 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   const material = debugColors
     ? getRoofDebugMaterials(shading)
     : customMaterial || getRoofMaterials(shading, textures, colorPreset)
+  // The roof system swaps in the shell it builds; that goes with the mesh.
+  const shell = useRef<THREE.Mesh>(null!)
   useEffect(() => {
+    const mesh = shell.current
     return () => {
       placeholderGeometry.dispose()
+      mesh.geometry.dispose()
     }
   }, [placeholderGeometry])
 
@@ -185,6 +182,7 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
         material={material}
         name="merged-roof"
         receiveShadow
+        ref={shell}
       />
       <group name="segments-wrapper" visible={false}>
         {unpaintedSegmentIds.map((childId) => (

@@ -148,11 +148,11 @@ describe('property sets survive the bridge', () => {
     expect(derived!.props.CountsAsArchitecturalGeometry).toBe(false)
     // 4 x 3 m polygon through the exporter's own plan mapping.
     expect(summary.quantities.netFloorArea).toBeCloseTo(12, 6)
-    // One set per space: the computed members (12 m², not the stored 99), and the
-    // stored members the writer does not compute.
+    // The unbound room spans the 2.9 m storey. Both computed quantities
+    // supersede stale values imported with the property set.
     expect((ifc.match(/Qto_SpaceBaseQuantities/g) ?? []).length).toBe(1)
     expect(ifc).toContain("IFCQUANTITYAREA('NetFloorArea',$,$,12.,$)")
-    expect(ifc).toContain("IFCQUANTITYVOLUME('NetVolume',$,$,31.2,$)")
+    expect(ifc).toContain("IFCQUANTITYVOLUME('NetVolume',$,$,34.8,$)")
     expect(ifc).not.toContain('99.')
   })
 

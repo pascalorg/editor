@@ -1,7 +1,15 @@
 import { containsPoint, type Ring } from '../../lib/polygon-boolean'
-import type { AnyNode, ItemNode, ZoneNode } from '../../schema'
+import { roomsOf } from '../../runtime/node-queries'
+import type { AnyNode, ItemNode } from '../../schema'
+import { isFloorUnderlay } from '../../services/furniture-kind'
 import type { Prism } from './types'
 import type { Nodes } from './walls'
+
+// Usage shapes include catalog models. Recipe solids have their own clearance pass.
+export function underlayAt(nodes: Nodes, prism: Prism) {
+  const node = nodes[prism.nodeId]
+  return node?.type === 'item' && isFloorUnderlay(node)
+}
 
 /** What a person puts in a room and walks around: items, cabinets, columns, shelves. */
 const PIECE_KINDS = new Set<string>(['item', 'cabinet', 'column', 'shelf'])
@@ -95,9 +103,7 @@ export function roomAt(
   point: [number, number],
 ): { id: string; name: string } | null {
   let best: { id: string; name: string; size: number } | null = null
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'zone' || node.parentId !== levelId) continue
-    const zone = node as ZoneNode
+  for (const zone of roomsOf(nodes, levelId)) {
     if (
       !containsPoint([{ outer: zone.polygon as Ring, holes: (zone.holes ?? []) as Ring[] }], point)
     )

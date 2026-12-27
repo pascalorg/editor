@@ -1,11 +1,7 @@
 'use client'
-import {
-  type AnyNodeId,
-  formatFixed,
-  type PipeSegmentNode,
-  usePascalI18n,
-  useScene,
-} from '@pascal-app/core'
+import { type AnyNodeId, type PipeSegmentNode, usePascalI18n, useScene } from '@pascal-app/core'
+import { formatLinearMeasurement, SliderControl } from '@pascal-app/editor'
+import { useViewer } from '@pascal-app/viewer'
 import { useState } from 'react'
 import RunHangerInspector from '../shared/run-hanger-inspector'
 import { pipeGradeLabel } from './grade-label'
@@ -26,6 +22,8 @@ export default function PipeGradeInspector({ node }: { node: PipeSegmentNode }) 
 }
 function GradeForm({ node }: { node: PipeSegmentNode }) {
   const i18n = usePascalI18n()
+  const unit = useViewer((state) => state.unit)
+  const notation = useViewer((state) => state.metricNotation)
   const initial = pipeGrade(node.path[0]!, node.path[1]!) ?? 0
   const [grade, setGrade] = useState(Math.abs(initial) * 100)
   const [flow, setFlow] = useState<'forward' | 'reverse'>(initial < 0 ? 'reverse' : 'forward')
@@ -51,17 +49,17 @@ function GradeForm({ node }: { node: PipeSegmentNode }) {
     }
   }
   return (
-    <section className="space-y-2 border-t pt-3 text-xs">
+    <section className="space-y-2 border-t px-3 py-3 text-xs">
       <h3 className="text-sm font-medium">
         {i18n._({ id: 'node.pipeSegment.gradeInspector.gradeAndFlow', message: 'Grade and flow' })}
       </h3>
       <p>
         {i18n._({
-          id: 'node.pipeSegment.gradeInspector.centerlineElevations',
-          message: 'Centerline elevations above level: start {start} m · end {end} m',
+          id: 'node.pipeSegment.gradeInspector.centerlineHeights',
+          message: 'Centerline elevations above level: start {start} · end {end}',
           values: {
-            start: formatFixed(node.path[0]![1], 3, i18n.getLocale()),
-            end: formatFixed(node.path.at(-1)![1], 3, i18n.getLocale()),
+            start: formatLinearMeasurement(node.path[0]![1], unit, notation),
+            end: formatLinearMeasurement(node.path.at(-1)![1], unit, notation),
           },
         })}
       </p>
@@ -84,21 +82,20 @@ function GradeForm({ node }: { node: PipeSegmentNode }) {
             'Arrows show downhill direction. Level runs have no gravity fall. Editing a path point preserves each leg’s grade.',
         })}
       </p>
-      <label className="flex justify-between">
-        {i18n._({ id: 'node.pipeSegment.gradeInspector.grade', message: 'Grade (%)' })}
-        <input
-          aria-label={i18n._({
-            id: 'node.pipeSegment.gradeInspector.pipeGradePercent',
-            message: 'Pipe grade percent',
-          })}
-          type="number"
-          min={0}
-          step={0.1}
-          value={Number.isFinite(grade) ? grade : ''}
-          onChange={(event) => setGrade(event.target.valueAsNumber)}
-          className="w-24 border bg-background p-1"
-        />
-      </label>
+      <SliderControl
+        ariaLabel={i18n._({
+          id: 'node.pipeSegment.gradeInspector.pipeGradePercent',
+          message: 'Pipe grade percent',
+        })}
+        label={i18n._({ id: 'node.pipeSegment.gradeInspector.grade', message: 'Grade (%)' })}
+        min={0}
+        onChange={setGrade}
+        precision={1}
+        restoreOnCommit={false}
+        step={0.1}
+        unit="%"
+        value={Number.isFinite(grade) ? grade : 0}
+      />
       <select
         aria-label={i18n._({
           id: 'node.pipeSegment.gradeInspector.pipeDownhillFlow',
@@ -151,28 +148,29 @@ function GradeForm({ node }: { node: PipeSegmentNode }) {
           message: 'Apply grade to horizontal legs',
         })}
       </button>
-      <label className="flex justify-between">
-        {anchor === 'start'
-          ? i18n._({
-              id: 'node.pipeSegment.gradeInspector.startElevation',
-              message: 'Start elevation (m)',
-            })
-          : i18n._({
-              id: 'node.pipeSegment.gradeInspector.endElevation',
-              message: 'End elevation (m)',
-            })}
-        <input
-          aria-label={i18n._({
-            id: 'node.pipeSegment.gradeInspector.pipeAnchorElevation',
-            message: 'Pipe anchor elevation',
-          })}
-          type="number"
-          step={0.01}
-          value={Number.isFinite(elevation) ? elevation : ''}
-          onChange={(event) => setElevation(event.target.valueAsNumber)}
-          className="w-24 border bg-background p-1"
-        />
-      </label>
+      <SliderControl
+        ariaLabel={i18n._({
+          id: 'node.pipeSegment.gradeInspector.pipeAnchorElevation',
+          message: 'Pipe anchor elevation',
+        })}
+        label={
+          anchor === 'start'
+            ? i18n._({
+                id: 'node.pipeSegment.gradeInspector.startElevationLabel',
+                message: 'Start elevation',
+              })
+            : i18n._({
+                id: 'node.pipeSegment.gradeInspector.endElevationLabel',
+                message: 'End elevation',
+              })
+        }
+        onChange={setElevation}
+        precision={2}
+        restoreOnCommit={false}
+        step={0.01}
+        unit="m"
+        value={Number.isFinite(elevation) ? elevation : 0}
+      />
       <button
         type="button"
         className="w-full rounded border p-1"

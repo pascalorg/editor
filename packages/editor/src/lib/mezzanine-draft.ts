@@ -1,6 +1,5 @@
 import {
   type AnyNode,
-  type AnyNodeId,
   area,
   containsPoint,
   createMezzanine,
@@ -8,6 +7,9 @@ import {
   getStoredLevelHeight,
   type LevelNode,
   type MultiPolygon,
+  nodeAt,
+  nodesOfKind,
+  outlineCrosses,
   type StructurePlan,
   useScene,
 } from '@pascal-app/core'
@@ -15,12 +17,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { create } from 'zustand'
 import { getRoomSelectionIndex } from '../hooks/use-selected-room'
 import useEditor from '../store/use-editor'
-import {
-  CROSSING_MESSAGE,
-  clipFloorRegion,
-  floorRegionAxisAngle,
-  floorRegionSelfIntersects,
-} from './floor-region-geometry'
+import { CROSSING_MESSAGE, clipFloorRegion, floorRegionAxisAngle } from './floor-region-geometry'
 import {
   cancelFloorRegion,
   type FloorDraftCommit,
@@ -128,7 +125,7 @@ export function planMezzanine(
     })
   } catch {
     return {
-      message: floorRegionSelfIntersects(outline)
+      message: outlineCrosses(outline)
         ? CROSSING_MESSAGE
         : area([{ outer: outline, holes: [] }]) < 1
           ? MEZZANINE_TOO_SMALL_MESSAGE
@@ -167,10 +164,10 @@ function commitMezzanine(host: FloorRegionRoom, polygon: readonly FloorRegionPoi
 
 function hostGone(host: FloorRegionRoom) {
   const scene = useScene.getState()
-  const zone = scene.nodes[host.zoneId as AnyNodeId]
+  const zone = nodeAt(scene.nodes, host.zoneId, 'zone')
   return (
     scene.readOnly ||
-    zone?.type !== 'zone' ||
+    !zone ||
     zone.parentId !== host.levelId ||
     useEditor.getState().room?.zoneId !== host.zoneId
   )
@@ -208,19 +205,17 @@ export function describeMezzanineHost(
   nodes: Record<string, AnyNode>,
   hostZoneId: string,
 ): FloorRegionRoom | null {
-  const zone = nodes[hostZoneId]
-  if (zone?.type !== 'zone' || zone.floor?.support === 'open' || !zone.parentId) return null
-  const level = nodes[zone.parentId]
-  if (level?.type !== 'level') return null
+  const zone = nodeAt(nodes, hostZoneId, 'zone')
+  if (!zone || zone.floor?.support === 'open' || !zone.parentId) return null
+  const level = nodeAt(nodes, zone.parentId, 'level')
+  if (!level) return null
   const record = getRoomSelectionIndex(level.id)
     .update(nodes)
     .find((room) => room.zoneId === hostZoneId)
   if (!record) return null
   const clear: MultiPolygon = record.clearPolygon
-  const mezzanines = Object.values(nodes).flatMap((node) =>
-    node.type === 'zone' && node.floor?.support === 'open' && node.parentId === level.id
-      ? [node.polygon]
-      : [],
+  const mezzanines = nodesOfKind(nodes, 'zone', level.id).flatMap((space) =>
+    space.floor?.support === 'open' ? [space.polygon] : [],
   )
   return {
     zoneId: hostZoneId,

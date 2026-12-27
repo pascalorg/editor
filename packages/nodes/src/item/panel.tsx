@@ -4,25 +4,26 @@ import {
   type AnyNode,
   getScaledDimensions,
   type ItemNode,
-  scriptImages,
+  itemThumbnailUrl,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
 import {
   ActionButton,
   ActionGroup,
+  AuthoredParams,
   duplicateNodeAndPickUp,
   PanelSection,
   PanelWrapper,
   SliderControl,
   triggerSFX,
+  turnPatch,
   useEditor,
   usePlacementNotice,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { Copy, Link, Link2Off, Move, Trash2 } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
-import { AuthoredParams } from './authored-params'
 import {
   computeScaleForDimension,
   type DimensionAxis,
@@ -189,7 +190,7 @@ export default function ItemPanel() {
 
   return (
     <PanelWrapper
-      icon={scriptImages(node)?.thumbnail ?? (node.asset.thumbnail || '/icons/item.webp')}
+      icon={itemThumbnailUrl(node)}
       onClose={handleClose}
       title={node.name || node.asset.name}
       width={300}
@@ -295,18 +296,14 @@ export default function ItemPanel() {
             label="-45°"
             onClick={() => {
               triggerSFX('sfx:item-rotate')
-              const currentDegrees = (node.rotation[1] * 180) / Math.PI
-              const radians = ((currentDegrees - 45) * Math.PI) / 180
-              handleUpdate({ rotation: [node.rotation[0], radians, node.rotation[2]] })
+              handleUpdate(turnPatch(node, -1))
             }}
           />
           <ActionButton
             label="+45°"
             onClick={() => {
               triggerSFX('sfx:item-rotate')
-              const currentDegrees = (node.rotation[1] * 180) / Math.PI
-              const radians = ((currentDegrees + 45) * Math.PI) / 180
-              handleUpdate({ rotation: [node.rotation[0], radians, node.rotation[2]] })
+              handleUpdate(turnPatch(node, 1))
             }}
           />
         </div>
@@ -315,10 +312,10 @@ export default function ItemPanel() {
       <PanelSection title={i18n._({ id: 'node.item.panel.scale', message: 'Scale' })}>
         <div className="flex items-center justify-between px-2 pb-2">
           <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
-            {i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform Scale' })}
+            {i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform scale' })}
           </span>
           <button
-            aria-label={i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform Scale' })}
+            aria-label={i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform scale' })}
             aria-pressed={uniformScale}
             className={
               uniformScale

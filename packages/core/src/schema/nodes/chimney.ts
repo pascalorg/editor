@@ -1,12 +1,18 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const ChimneyMaterialRole = z.enum(['body', 'top'])
 export type ChimneyMaterialRole = z.infer<typeof ChimneyMaterialRole>
 
-export const ChimneyNode = BaseNode.extend({
+export const LegacyChimneyNode = BaseNode.extend({
   id: objectId('chimney'),
   type: nodeType('chimney'),
 
@@ -21,6 +27,8 @@ export const ChimneyNode = BaseNode.extend({
   // ignored; placement is anchored to the segment's pitched surface
   // by the renderer.
   roofSegmentId: z.string().optional(),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
 
@@ -80,4 +88,11 @@ export const ChimneyNode = BaseNode.extend({
   `,
 )
 
+export const ChimneyNode = BaseNode.extend({
+  ...structuralFields('chimney'),
+  ...LegacyChimneyNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyChimneyNode.description!)
+export const ChimneyConstruction = structuralConstruction('chimney', ChimneyNode)
 export type ChimneyNode = z.infer<typeof ChimneyNode>

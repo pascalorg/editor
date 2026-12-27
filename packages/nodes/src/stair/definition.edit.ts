@@ -1,6 +1,6 @@
 import {
   computeStairSegmentFloorStackTransforms,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   planStairSweepEdit,
   resolveStairTotalRise,
   resolveStairWinder,
@@ -10,17 +10,16 @@ import {
   useScene,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import {
-  curvedStairInnerRadiusAffordance,
-  curvedStairSweepAffordance,
-  curvedStairWidthAffordance,
-  segmentLengthAffordance,
-  segmentWidthAffordance,
-  stairRotateAffordance,
-} from './floorplan-affordances'
-import { stairFloorplanMoveTarget } from './floorplan-move'
+import { ownedOpeningAffectedIds } from '../floor-opening/owner-preview'
 import { stairPaint } from './paint'
 import { stairParametrics } from './parametrics'
+import {
+  landStair,
+  newStairFields,
+  planPlacedStair,
+  stairArrival,
+  stairPlacementNotice,
+} from './placement'
 import type { StairNode } from './schema'
 
 const MIN_CURVED_RISE = 0.001
@@ -190,7 +189,7 @@ function readStairMoveBounds(node: StairNodeType, sceneApi: SceneApi): StairMove
 
 function curvedRiseHandle(): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_CURVED_RISE,
@@ -211,7 +210,7 @@ function curvedRiseHandle(): HandleDescriptor<StairNodeType> {
 
 function curvedWidthHandle(): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'min',
     min: MIN_CURVED_WIDTH,
@@ -235,7 +234,7 @@ function curvedWidthHandle(): HandleDescriptor<StairNodeType> {
 
 function curvedInnerRadiusHandle(): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'min',
     min: (n) =>
@@ -278,7 +277,7 @@ function curvedInnerRadiusHandle(): HandleDescriptor<StairNodeType> {
 
 function curvedSweepHandle(end: 'start' | 'end'): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     end,
     apply: (initial, delta) => planStairSweepEdit(initial, delta, end),
@@ -324,7 +323,7 @@ function stairRotateGizmoPosition(n: StairNodeType): [number, number, number] {
 
 function stairRotateHandle(): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     shape: 'rotate',
     apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
@@ -361,28 +360,6 @@ function stairRotateHandle(): HandleDescriptor<StairNodeType> {
   }
 }
 
-function stairMoveHandle(): HandleDescriptor<StairNodeType> {
-  return {
-    // Tap-to-engage: hand the stair to its `MoveRoofTool` (same path the
-    // floating action menu's Move button takes via `setMovingNode`) so the
-    // 3D grip and the floating-UI button share one move flow — green
-    // bounding box, alignment guides, R/T rotation, click-to-commit.
-    kind: 'tap-action',
-    shape: 'move-cross',
-    cursor: 'move',
-    onActivate: (node, _scene, editor) => editor.engageMove(node),
-    placement: {
-      // Low to the floor at the front edge (matches the item move grip) so it
-      // reads as a floor-move grip and stays clear of the body resize / rotate
-      // handles that sit at mid-height.
-      position: (n, sceneApi) => {
-        const bounds = readStairMoveBounds(n, sceneApi)
-        return [(bounds.minX + bounds.maxX) / 2, 0.02, bounds.maxZ + STAIR_MOVE_FRONT_OFFSET]
-      },
-    },
-  }
-}
-
 function stairHandles(node: StairNodeType): HandleDescriptor<StairNodeType>[] {
   // Straight stairs have no parent-level shape arrows — the segment
   // children each render their own (width / length / height). Curved +
@@ -399,54 +376,33 @@ function stairHandles(node: StairNodeType): HandleDescriptor<StairNodeType>[] {
       curvedSweepHandle('end'),
     )
   }
-  handles.push(stairRotateHandle(), stairMoveHandle())
+  handles.push(stairRotateHandle())
   return handles
 }
 
 export const stairEditContribution: NodeEditContribution<typeof StairNode> = {
+  floorplanAffectedIds: ownedOpeningAffectedIds,
   snapProfile: 'structural',
   // A footprint with a clear front: you approach a stair from the low end,
   // which sits on the -Z side of the run (the run ascends along +Z). Show the
   // floor facing triangle there, pointing out of the entry, while placing/moving.
   facingIndicator: { reversed: true },
-  // Placed as a footprint (R/T rotates), not a directional draw → no angle-lock
-  // mode. The toolHints presence routes it through the contextual HUD so the
-  // snapping chip shows during placement.
+  // Placed as a footprint (R/T rotates), not a directional draw → no angle-lock mode.
   snapDraftDirectional: false,
-  toolHints: [
-    { key: 'Left click', label: 'Place stairs' },
-    { key: 'R / T', label: 'Rotate' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
   capabilities: {
     paint: stairPaint,
   },
-  // Bespoke move shared with roof / roof-segment / stair-segment via
-  // `shared/move-roof-tool` — routed through `MoveTool`'s registry-
-  // affordance lookup rather than a hardcoded dispatcher arm.
-  affordanceTools: {
-    move: () => import('../shared/move-roof-tool'),
+  placement: {
+    goesOn: [{ facing: 'up', takes: 'load' }],
+    pose: 'vertical',
+    parent: 'level',
+    seed: newStairFields,
+    fit: landStair,
+    plan: planPlacedStair,
+    arrive: stairArrival,
   },
-  tool: () => import('./tool'),
+  placementNotice: stairPlacementNotice,
+  preview: () => import('./preview'),
   parametrics: stairParametrics,
   handles: stairHandles,
-  floorplanMoveTarget: stairFloorplanMoveTarget,
-  // 2D drag affordances mirror the 3D in-world arrows on selected stairs:
-  //   - `segment-width` / `segment-length` drive per-segment side & length
-  //     arrows on straight stairs (sister to `StairSegmentSideArrow` /
-  //     `StairSegmentLengthArrow` in stair-segment-handles.tsx).
-  //   - `curved-width` / `curved-inner-radius` / `curved-sweep` drive the
-  //     parent-stair arrows for curved & spiral kinds (sister to
-  //     `CurvedStairWidthArrow` / `CurvedStairInnerRadiusArrow` /
-  //     `CurvedStairSweepArrow`).
-  // Height / rise arrows from the 3D set don't translate — no vertical axis
-  // in the plan view.
-  floorplanAffordances: {
-    'segment-width': segmentWidthAffordance,
-    'segment-length': segmentLengthAffordance,
-    'curved-width': curvedStairWidthAffordance,
-    'curved-inner-radius': curvedStairInnerRadiusAffordance,
-    'curved-sweep': curvedStairSweepAffordance,
-    'stair-rotate': stairRotateAffordance,
-  },
 }

@@ -1,10 +1,13 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  type HandleEditPlan,
   type ParametricDescriptor,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
+import { acceptPreview, editByHand } from '../../../lib/edit-consent'
+import { nodeWith, patchWith } from '../../../lib/node-with'
 
 export type ReducedFieldValue<T = unknown> =
   | { kind: 'same'; value: T }
@@ -140,14 +143,14 @@ export function buildMultiNodePatches(
     let patch = patchFor(node)
     if (Object.keys(patch).length === 0) continue
     if (parametrics?.derive) {
-      const next = { ...node, ...patch } as AnyNode
-      patch = { ...patch, ...parametrics.derive(next, patch, node, nodes) } as Partial<AnyNode>
+      const next = nodeWith(node, patch)
+      patch = patchWith(patch, parametrics.derive(next, patch, node, nodes))
     }
     updates.push({ id, data: patch })
   }
   if (parametrics?.reconcile) {
     const proposed = { ...nodes }
-    for (const { id, data } of updates) proposed[id] = { ...nodes[id], ...data } as AnyNode
+    for (const { id, data } of updates) proposed[id] = nodeWith(nodes[id], data)
     for (const { id } of updates) {
       followUps.push(...parametrics.reconcile(nodes[id]!, proposed[id]!, proposed))
     }
@@ -155,13 +158,21 @@ export function buildMultiNodePatches(
   return [...updates, ...followUps]
 }
 
+/**
+ * Shows fields on nodes without writing them; false when they may not be (`acceptPreview`). `plan`
+ * is the edit they are of, where one is planned.
+ */
 export function previewMultiNodeFields(
   entries: ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>,
-): void {
-  if (entries.length === 0) return
+  plan?: HandleEditPlan | null,
+): boolean {
+  if (entries.length === 0) return true
+  const update = entries.map(([id, data]) => ({ id, data }))
+  if (!acceptPreview(update, plan)) return false
   useLiveNodeOverrides.getState().setMany(entries)
   const scene = useScene.getState()
   for (const [id] of entries) scene.markDirty(id)
+  return true
 }
 
 export function commitMultiNodeFields(
@@ -181,5 +192,5 @@ export function commitMultiNodeFields(
     if (keyList.length > 0) live.clearFields(id, keyList)
     scene.markDirty(id)
   }
-  if (patches.length > 0) scene.updateNodes(patches)
+  editByHand(patches)
 }

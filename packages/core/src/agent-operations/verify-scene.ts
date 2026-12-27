@@ -1,4 +1,5 @@
 import { levelBuildingId } from '../building/level-duplication'
+import { openingsOwnedBy } from '../lib/floor-opening-intent'
 import { levelGradeStanding } from '../lib/grade-standing'
 import { groundSeat } from '../lib/ground-seat'
 import { hierarchyCycleErrors } from '../lib/hierarchy'
@@ -14,12 +15,22 @@ import {
   type AnyNodeId,
   AnyNode as AnyNodeSchema,
   type BuildingNode,
+  type CeilingNode,
   type LevelNode,
+  type SlabNode,
 } from '../schema'
 import { nodeSchemaForKind } from '../schema/compiled-node-parsers'
+import {
+  hasNativeTrait,
+  isNativeSlab,
+  isNativeStair,
+  isNativeWall,
+} from '../schema/element-base-kinds'
+import { layoutIssuesFromScene } from '../services/layout-clearance'
+import { pointInPolygon, polygonContainsPolygon, type Vec2 } from '../services/plan-geometry'
 import { isCeilingGeometry } from '../services/roof-level'
 import { isRoofOnStoreyWalls } from '../services/roof-move'
-import { getStoredLevelHeight, getWallCoveringSlabs, getWallTop } from '../services/storey'
+import { getStoredLevelHeight, getWallCoveringSlabs, getWallTopRange } from '../services/storey'
 import { getStoreyDatum } from '../services/storey-datum'
 import type { UsageIssue } from '../spatial/usage-field/findings'
 import {
@@ -38,9 +49,7 @@ import {
   type CeilingObjectObservation,
   ceilingObjectObservations,
 } from './ceiling-object-observations'
-import { layoutIssuesFromScene } from './layout-clearance'
 import { wallResolvedHeight } from './level-reads'
-import { pointInPolygon, polygonContainsPolygon, type Vec2 } from './plan-geometry'
 import type { RoomCheckIssue } from './room-checks'
 import { type RoomFinding, roomFindings } from './room-findings'
 import { roomIssueScope } from './room-readings'
@@ -167,7 +176,7 @@ export function registerSceneCheck(check: SceneCheck) {
   checks.sort((a, b) => a.order - b.order)
 }
 
-type StairNode = AnyNode & { type: 'stair' }
+type StairNode = import('../schema/nodes/stair').StairNode
 const occupiedContent = (counts: ContentCounts) =>
   counts.walls +
   counts.zones +
@@ -230,7 +239,7 @@ function stairFootprintPolygons(nodes: SceneNodes, stair: StairNode): Vec2[][] {
   })
 }
 
-function wallSamplePoints(wall: AnyNode & { type: 'wall' }): Vec2[] {
+function wallSamplePoints(wall: import('../schema/nodes/wall').WallNode): Vec2[] {
   return [0.25, 0.5, 0.75].map((t) => [
     wall.start[0] + (wall.end[0] - wall.start[0]) * t,
     wall.start[1] + (wall.end[1] - wall.start[1]) * t,
@@ -264,11 +273,7 @@ function targetLevelIdsForStair(nodes: SceneNodes, stair: StairNode): string[] {
     .map((level) => level.id)
 }
 
-function holeBelongsToStair(
-  surface: AnyNode & { type: 'slab' | 'ceiling' },
-  holeIndex: number,
-  stairId: string,
-) {
+function holeBelongsToStair(surface: SlabNode | CeilingNode, holeIndex: number, stairId: string) {
   const metadata = surface.holeMetadata?.[holeIndex]
   return metadata?.source === 'stair' && metadata.stairId === stairId
 }
@@ -427,7 +432,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
   const report = (type: string, message: string, informational = false) =>
     issues.push({ type, message, ...(informational ? { severity: 'info' as const } : {}) })
 
-  const empty = levels.filter((level) => level.isEmpty && !level.unread)
+  const empty = levels.filter((level) => level.role !== 'support' && level.isEmpty && !level.unread)
   if (empty.length > 0)
     report(
       'empty_levels',
@@ -438,8 +443,8 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
     const { content, levelName } = level
     if (level.unread) continue
     const bodies = wallBodies(
-      onLevel(level.levelId).filter(
-        (node): node is AnyNode & { type: 'wall' } => node.type === 'wall',
+      onLevel(level.levelId).filter((node): node is import('../schema/nodes/wall').WallNode =>
+        isNativeWall(node),
       ),
     )
     issues.push(
@@ -525,12 +530,9 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
   }
 
   for (const level of levels) {
-    for (const wall of ofType(onLevel(level.levelId), 'wall')) {
+    for (const wall of onLevel(level.levelId).filter((node) => isNativeWall(node))) {
       const base = wallSupportForNodes(wall, nodes).elevation
-      const wallTop = Math.max(
-        getWallTop(wall, level.levelId, nodes, base, 0),
-        getWallTop(wall, level.levelId, nodes, base, 1),
-      )
+      const wallTop = getWallTopRange(wall, level.levelId, nodes, base).high
       for (const { slab, top: slabTop, underside: slabUnderside } of getWallCoveringSlabs(
         wall,
         level.levelId,
@@ -574,9 +576,9 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
         return (levelBuildingId(nodes as Record<AnyNodeId, AnyNode>, node) ?? '') === buildingId
       })
       .some((level) =>
-        ofType(onLevel(level.levelId), 'stair').some((stair) =>
-          stairReachesStoreyAbove(stair, nodes as Record<string, AnyNode>),
-        ),
+        ofType(onLevel(level.levelId), 'stair')
+          .filter(isNativeStair)
+          .some((stair) => stairReachesStoreyAbove(stair, nodes as Record<string, AnyNode>)),
       )
     if (!connected)
       report(
@@ -590,7 +592,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
     for (const level of storeys) {
       const node = nodes[level.levelId] as AnyNode & { type: 'level' }
       const expectedHeight = getStoredLevelHeight(node)
-      for (const wall of ofType(onLevel(level.levelId), 'wall')) {
+      for (const wall of onLevel(level.levelId).filter((node) => isNativeWall(node))) {
         const wallHeight = wallResolvedHeight(nodes, wall)
         if (wallHeight > expectedHeight + 0.25)
           report(
@@ -602,9 +604,9 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
   }
 
   for (const node of Object.values(settled)) {
-    if (node.type !== 'door' && node.type !== 'window') continue
+    if (!hasNativeTrait(node, 'wallCut')) continue
     const parent = node.parentId ? nodes[node.parentId] : undefined
-    if (parent?.type !== 'wall') {
+    if (!isNativeWall(parent)) {
       report('opening_not_on_wall', `${node.type} ${node.id} is not parented to a wall`)
       continue
     }
@@ -625,8 +627,8 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
       )
   }
 
-  for (const stair of Object.values(settled).filter(
-    (node): node is StairNode => node.type === 'stair',
+  for (const stair of Object.values(settled).filter((node): node is StairNode =>
+    isNativeStair(node),
   )) {
     const sourceLevelId = levelIdOf(nodes, stair.id)
     if (sourceLevelId && holdingUnread.has(buildingOf(sourceLevelId) ?? '')) continue
@@ -648,7 +650,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
     if (sourceLevelId) {
       const sourceName = nodes[sourceLevelId]?.name ?? sourceLevelId
       const footprints = stairFootprintPolygons(nodes, stair)
-      const sourceSlabs = ofType(onLevel(sourceLevelId), 'slab')
+      const sourceSlabs = onLevel(sourceLevelId).filter((node) => isNativeSlab(node))
       // Porch, deck or garden steps start on the ground, off the floor slab.
       if (
         sourceSlabs.length > 0 &&
@@ -662,7 +664,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
           'stair_outside_slab',
           `Stair ${stairName} footprint extends outside source floor slab on ${sourceName}`,
         )
-      for (const wall of ofType(onLevel(sourceLevelId), 'wall'))
+      for (const wall of onLevel(sourceLevelId).filter((node) => isNativeWall(node)))
         if (
           footprints.some((footprint) =>
             wallSamplePoints(wall).some((point) => pointInPolygon(point, footprint, false)),
@@ -691,11 +693,8 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
           'stair_arrives_outside_room',
           `Stair ${stairName} arrives on ${targetName} outside every room: move it so its top step lands in a hall or a room`,
         )
-      const opened = target.filter(
-        (node): node is AnyNode & { type: 'floor-opening' } =>
-          node.type === 'floor-opening' && node.source === 'stair' && node.ownerId === stair.id,
-      )
-      for (const wall of ofType(target, 'wall')) {
+      const opened = openingsOwnedBy(nodes, stair.id, target)
+      for (const wall of target.filter((node) => isNativeWall(node))) {
         const points = wallSamplePoints(wall)
         if (points.some((point) => pointInPolygon(point, arrival as Vec2[], false)))
           report(
@@ -723,7 +722,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
       )
     for (const targetLevelId of targetLevelIds) {
       const targetName = nodes[targetLevelId]?.name ?? targetLevelId
-      const targetSlabs = ofType(onLevel(targetLevelId), 'slab')
+      const targetSlabs = onLevel(targetLevelId).filter((node) => isNativeSlab(node))
       if (targetSlabs.length === 0) {
         report(
           'stair_target_no_slab',
@@ -738,12 +737,8 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
       )
       // Since owned floor openings, the stair owns a floor-opening on the floor above, and the
       // slab hole it cuts names the opening, not the stair (else 14 false reports on one build).
-      const owned = onLevel(targetLevelId).filter(
-        (node): node is AnyNode & { type: 'floor-opening' } =>
-          node.type === 'floor-opening' &&
-          node.source === 'stair' &&
-          node.ownerId === stair.id &&
-          node.drawnOn === 'floor',
+      const owned = openingsOwnedBy(nodes, stair.id, onLevel(targetLevelId)).filter(
+        (opening) => opening.drawnOn === 'floor',
       )
       for (const opening of owned) {
         const slab =

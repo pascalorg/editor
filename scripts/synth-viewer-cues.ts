@@ -5,12 +5,40 @@
  *
  *   bun scripts/synth-viewer-cues.ts [out-dir]   # default apps/editor/public/audios/sfx
  *
- * The recipes are the "Minimal" UI sound kit by Raphael Salaja (MIT), as the
- * Pascal marketing house plays them: one sine voice, a 1 ms linear attack, an
+ * The five viewer/switch cues (`viewer_hover.mp3`, `viewer_select.mp3`,
+ * `viewer_deselect.mp3`, `switch_on.mp3`, `switch_off.mp3`) are derived from
+ * the "Minimal" UI sound kit recipes by Raphael Salaja
+ * (`https://github.com/raphaelsalaja/audio`, `@web-kits/audio`), as the Pascal
+ * marketing house plays them: one sine voice, a 1 ms linear attack, an
  * exponential decay, then a short linear release; the switches sweep their
  * pitch exponentially. Gains keep that house's mix against the door
  * recordings, which it plays at 0.4: each cue is written at its gain / 0.4 so
  * the files sit beside door_open.mp3 at playback volume 1.
+ *
+ * Upstream MIT License for the Minimal UI sound kit recipes
+ * (https://github.com/raphaelsalaja/audio/blob/main/LICENSE):
+ *
+ *   MIT License
+ *
+ *   Copyright (c) 2026 Raphael Salaja
+ *
+ *   Permission is hereby granted, free of charge, to any person obtaining a copy
+ *   of this software and associated documentation files (the "Software"), to deal
+ *   in the Software without restriction, including without limitation the rights
+ *   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ *   copies of the Software, and to permit persons to whom the Software is
+ *   furnished to do so, subject to the following conditions:
+ *
+ *   The above copyright notice and this permission notice shall be included in all
+ *   copies or substantial portions of the Software.
+ *
+ *   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ *   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ *   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ *   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ *   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ *   SOFTWARE.
  *
  * `door_swing.mp3` is ours: the air a leaf pushes as it swings shut, band-passed
  * noise that swells over the 520 ms leaf run and dies just before the latch

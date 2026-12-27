@@ -3,7 +3,6 @@ import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { memo, useCallback, useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { startCeilingEditFromTreeSelection } from './../../../../../lib/ceiling-edit-session'
 import { formatAreaLabel } from '@pascal-app/core'
 import { InlineRenameInput } from './inline-rename-input'
 import { focusTreeNode, handleTreeSelection, TreeNode, TreeNodeWrapper } from './tree-node'
@@ -59,15 +58,7 @@ export const CeilingTreeNode = memo(function CeilingTreeNode({
   const handleClick = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation()
-      const handled = handleTreeSelection(
-        e,
-        nodeId,
-        useViewer.getState().selection.selectedIds,
-        setSelection,
-      )
-      if (handled) return
-      // Selecting a ceiling in the scene graph opens its Edit ceiling session.
-      startCeilingEditFromTreeSelection(nodeId)
+      handleTreeSelection(e, nodeId, useViewer.getState().selection.selectedIds, setSelection)
     },
     [nodeId, setSelection],
   )

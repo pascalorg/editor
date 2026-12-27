@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { type FloorplanGeometry, type GeometryContext, SlabNode } from '@pascal-app/core'
+import { slabDefinition } from '../definition'
 import { buildSlabFloorplan, slabOutlineEditable } from '../floorplan'
 
 // UX round point 4: a floor plate's outline and room-cut holes follow the rooms,
@@ -32,7 +33,7 @@ const handles = (geometry: FloorplanGeometry | null): number => {
   return geometry.kind.endsWith('-handle') ? 1 : 0
 }
 
-test('a hand-drawn slab keeps its outline and hole handles; floor plates have none', () => {
+test('a hand-drawn slab keeps its outline and hole handles; a floor plate only those of its holes', () => {
   const manual = SlabNode.parse({ polygon: square, holes: [hole] })
   const base = SlabNode.parse({
     polygon: square,
@@ -44,7 +45,53 @@ test('a hand-drawn slab keeps its outline and hole handles; floor plates have no
   expect(slabOutlineEditable(manual)).toBe(true)
   expect(slabOutlineEditable(base)).toBe(false)
   expect(slabOutlineEditable(platform)).toBe(false)
-  expect(handles(buildSlabFloorplan(manual, context))).toBeGreaterThan(0)
+  const descriptors = (node: SlabNode) =>
+    typeof slabDefinition.handles === 'function' ? slabDefinition.handles(node) : []
+  expect(
+    descriptors(manual).filter((handle) => handle.kind === 'point' && handle.list),
+  ).toHaveLength(8)
+  const points = descriptors(base).filter((handle) => handle.kind === 'point' && handle.list)
+  expect(points.map((handle) => handle.kind === 'point' && handle.list?.field)).toEqual(
+    hole.map(() => 'holes.0'),
+  )
+  expect(descriptors(platform).filter((handle) => handle.kind === 'point')).toHaveLength(0)
+  expect(handles(buildSlabFloorplan(manual, context))).toBe(0)
   expect(handles(buildSlabFloorplan(base, context))).toBe(0)
   expect(handles(buildSlabFloorplan(platform, context))).toBe(0)
+})
+
+test('the plan leaves every hole of a slab open, whichever way it was drawn and where two overlap', () => {
+  const other: [number, number][] = hole.map(([x, z]) => [x + 0.5, z])
+  for (const holes of [
+    [hole],
+    [[...hole].reverse()],
+    [hole, other],
+    [hole, [...other].reverse()],
+  ]) {
+    const geometry = buildSlabFloorplan(SlabNode.parse({ polygon: square, holes }), context)
+    const body = geometry?.kind === 'group' ? geometry.children[0] : null
+    if (body?.kind !== 'path') throw Error('No body')
+    const rings = body.d
+      .split('Z')
+      .filter((part) => part.trim())
+      .map((part) => [...part.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [+m[1]!, +m[2]!]))
+    /** The rings around a point, signed by the way each goes. */
+    const around = (x: number, z: number) =>
+      rings.flatMap((ring) => {
+        let turns = 0
+        ring.forEach(([ax, az], i) => {
+          const [bx, bz] = ring[(i + 1) % ring.length]!
+          if (az! > z !== bz! > z && x < ((bx! - ax!) * (z - az!)) / (bz! - az!) + ax!)
+            turns += bz! > az! ? 1 : -1
+        })
+        return turns ? [turns] : []
+      })
+    const filled = (x: number, z: number) =>
+      body.fillRule === 'evenodd'
+        ? around(x, z).length % 2 === 1
+        : around(x, z).reduce((sum, turn) => sum + turn, 0) !== 0
+    expect(filled(1, 1.5)).toBe(true)
+    for (const x of holes.length > 1 ? [2.2, 2.7, 3.2] : [2.2, 2.7])
+      expect(filled(x, 1.5)).toBe(false)
+  }
 })

@@ -12,10 +12,12 @@ import { BufferAttribute, BufferGeometry } from 'three'
 /** Split the authored draw ranges without changing their triangle order or surface identity. */
 export function groupedGeometryToPlain(
   geometry: BufferGeometry,
-  input: PlainGeometryInput<{ type: string }>,
+  input: PlainGeometryInput<{ type: string; shapeSource?: { kind: string; recipeId?: string } }>,
   slots: readonly MaterialSlotDescriptor[],
   identify?: (materialIndex: number) => Partial<PlainMeshPart>,
 ): PlainGeometryResult {
+  const { type, shapeSource } = input.node
+  const builderId = shapeSource?.kind === 'native' ? (shapeSource.recipeId ?? type) : type
   const position = geometry.getAttribute('position')
   if (geometry.userData?.placeholder === true || !position || position.count === 0) {
     return {
@@ -23,7 +25,7 @@ export function groupedGeometryToPlain(
       materialSlots: slots,
       bounds: [0, 0, 0, 0, 0, 0],
       geometryHash: geometryHash({
-        builderId: input.node.type,
+        builderId,
         builderVersion: 1,
         detail: input.detail,
         geometry: [],
@@ -98,7 +100,7 @@ export function groupedGeometryToPlain(
     materialSlots: slots,
     bounds: geometryBounds(parts),
     geometryHash: geometryHash({
-      builderId: input.node.type,
+      builderId,
       builderVersion: 1,
       detail: input.detail,
       geometry: parts.map((part) => ({

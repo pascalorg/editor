@@ -9,6 +9,7 @@ import {
   BuildingNode,
   ItemNode,
   LevelNode,
+  PipeSegmentNode,
   SlabNode,
   SpawnNode,
   UnitNode,
@@ -16,6 +17,7 @@ import {
   WindowNode,
   ZoneNode,
 } from '../schema'
+import { linksOf, setPortLink } from '../services/port-links'
 import { assertDerivedNodeWrites, filterDerivedNodeWrites } from '../store/derived-node-guard'
 import { buildLevelDuplicateCreateOps } from './level-duplication'
 
@@ -482,4 +484,39 @@ describe('duplicated construction', () => {
       expect.objectContaining({ polygon: manual.polygon, thickness: 0.3, elevation: 0.5 }),
     ])
   })
+})
+
+test('level duplication retains remapped MEP joints across surface remapping', () => {
+  const level = LevelNode.parse({})
+  const a = PipeSegmentNode.parse({
+    parentId: level.id,
+    path: [
+      [0, 0, 0],
+      [1, 0, 0],
+    ],
+  })
+  const b = PipeSegmentNode.parse({
+    parentId: level.id,
+    path: [
+      [1, 0, 0],
+      [2, 0, 0],
+    ],
+  })
+  level.children = [a.id, b.id]
+  const nodes: Record<string, AnyNode> = { [level.id]: level, [a.id]: a, [b.id]: b }
+  for (const update of setPortLink((id) => nodes[id], a.id, 'end', b.id, 'start', 'linked'))
+    Object.assign(nodes[update.id]!, update.data)
+  const result = buildLevelDuplicateCreateOps({
+    nodes,
+    level,
+    levels: [level],
+    preset: 'everything',
+  })
+  const copies = result.createOps.map((op) => op.node).filter((n) => n.type === 'pipe-segment')
+  expect(copies).toHaveLength(2)
+  for (const copy of copies) {
+    expect(linksOf(copy)).toHaveLength(1)
+    expect(copies.some((n) => n.id === linksOf(copy)[0]!.target)).toBe(true)
+    expect([a.id, b.id]).not.toContain(linksOf(copy)[0]!.target)
+  }
 })

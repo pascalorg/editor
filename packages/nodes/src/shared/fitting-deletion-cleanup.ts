@@ -7,9 +7,11 @@ import type {
   PipeFittingNode,
   PipeSegmentNode,
 } from '@pascal-app/core'
+import { linkedPortLinks, linksOf, type PortLink } from '@pascal-app/core'
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { getPipeFittingPorts } from '../pipe-fitting/ports'
+import { transferRunEndCapOwnership } from './automatic-run-end-cap'
 
 type Point = [number, number, number]
 type Run = DuctSegmentNode | PipeSegmentNode
@@ -29,15 +31,7 @@ export type FittingDeletionPlan = {
   updates: Array<{ id: AnyNodeId; data: Partial<AnyNode> }>
 }
 
-const MATE_TOLERANCE_SQ = 0.05 ** 2
 const DIRECTION_TOLERANCE = 1e-4
-
-function distanceSquared(a: readonly number[], b: readonly number[]): number {
-  const dx = a[0]! - b[0]!
-  const dy = a[1]! - b[1]!
-  const dz = a[2]! - b[2]!
-  return dx * dx + dy * dy + dz * dz
-}
 
 function fittingPorts(fitting: Fitting): NodePort[] {
   return fitting.type === 'duct-fitting'
@@ -48,24 +42,21 @@ function fittingPorts(fitting: Fitting): NodePort[] {
 function fittingConnections(fitting: Fitting, nodes: Record<AnyNodeId, AnyNode>): Connection[] {
   const runType = fitting.type === 'duct-fitting' ? 'duct-segment' : 'pipe-segment'
   const connections: Connection[] = []
-  for (const port of fittingPorts(fitting)) {
-    let match: Connection | undefined
-    for (const node of Object.values(nodes)) {
-      if (node.type !== runType || node.system !== fitting.system) continue
-      const run = node as Run
-      const endIndices = [0, run.path.length - 1]
-      for (const endIndex of endIndices) {
-        const endpoint = run.path[endIndex]
-        if (endpoint && distanceSquared(endpoint, port.position) <= MATE_TOLERANCE_SQ) {
-          match = { portId: port.id, port, run, endIndex }
-          break
-        }
-      }
-      if (match) break
-    }
-    if (match) connections.push(match)
+  const ports = new Map(fittingPorts(fitting).map((p) => [p.id, p]))
+  for (const link of linkedPortLinks(fitting, (id) => nodes[id as AnyNodeId])) {
+    const node = nodes[link.target as AnyNodeId]
+    const port = ports.get(link.port)
+    if (node?.type !== runType || !port) continue
+    const run = node as Run
+    connections.push({
+      portId: port.id,
+      port,
+      run,
+      endIndex: link.targetPort === 'start' ? 0 : run.path.length - 1,
+    })
   }
-  return connections
+  const order = [...ports.keys()]
+  return connections.sort((a, b) => order.indexOf(a.portId) - order.indexOf(b.portId))
 }
 
 function frame(primary: Vector3, reference: Vector3): Matrix4 | null {
@@ -226,6 +217,7 @@ function pathTowardOuterEnd(connection: Connection): Point[] {
 function straightMergePlan(
   fitting: Fitting,
   remaining: [Connection, Connection],
+  nodes: Record<AnyNodeId, AnyNode>,
 ): FittingDeletionPlan {
   const [primary, secondary] = remaining
   const primarySide = pathFromOuterEnd(primary)
@@ -235,8 +227,66 @@ function straightMergePlan(
     fittingId: fitting.id,
     deleteFitting: true,
     cascadeDeleteIds: [secondary.run.id],
-    updates: [{ id: primary.run.id, data: { path } as Partial<AnyNode> }],
+    updates: (() => {
+      const links: PortLink[] = []
+      const mirrors = new Map<AnyNodeId, PortLink[]>()
+      for (const [connection, port] of [
+        [primary, 'start'],
+        [secondary, 'end'],
+      ] as const) {
+        const oldPort = connection.endIndex === 0 ? 'end' : 'start'
+        for (const link of linksOf(connection.run)) {
+          if (link.port !== oldPort || link.target === fitting.id) continue
+          links.push({ ...link, port })
+          const target = nodes[link.target as AnyNodeId]
+          if (!target) continue
+          const next = (mirrors.get(target.id) ?? [...linksOf(target)]).map((l) =>
+            l.target === connection.run.id && l.targetPort === oldPort
+              ? { ...l, target: primary.run.id, targetPort: port }
+              : l,
+          )
+          mirrors.set(target.id, next)
+        }
+      }
+      return [
+        { id: primary.run.id, data: { path, links } as Partial<AnyNode> },
+        ...[...mirrors].map(([id, links]) => ({ id, data: { links } as Partial<AnyNode> })),
+        ...transferRunEndCapOwnership(
+          nodes,
+          primary.run.id,
+          primary.run.id,
+          primary.endIndex === 0 ? 'end' : 'start',
+          'start',
+        ),
+        ...transferRunEndCapOwnership(
+          nodes,
+          secondary.run.id,
+          primary.run.id,
+          secondary.endIndex === 0 ? 'end' : 'start',
+          'end',
+        ),
+      ]
+    })(),
   }
+}
+
+function assignedLinks(fitting: Fitting, assignments: Map<Connection, string>) {
+  const links: PortLink[] = []
+  const updates: Array<{ id: AnyNodeId; data: Partial<AnyNode> }> = []
+  for (const [connection, port] of assignments) {
+    const targetPort = connection.endIndex === 0 ? 'start' : 'end'
+    links.push({ port, target: connection.run.id, targetPort, mode: 'linked' })
+    updates.push({
+      id: connection.run.id,
+      data: {
+        links: [
+          ...linksOf(connection.run).filter((l) => l.target !== fitting.id),
+          { port: targetPort, target: fitting.id, targetPort: port, mode: 'linked' },
+        ],
+      } as Partial<AnyNode>,
+    })
+  }
+  return { links, updates }
 }
 
 function teePlan(fitting: Fitting, remaining: Connection[]): FittingDeletionPlan | null {
@@ -273,13 +323,20 @@ function teePlan(fitting: Fitting, remaining: Connection[]): FittingDeletionPlan
     const port = nextPorts.get(portAssignments.get(connection) ?? '')
     if (port) targets.set(connection, port.position)
   }
+  const assigned = assignedLinks(fitting, portAssignments)
   return {
     fittingId: fitting.id,
     deleteFitting: false,
     cascadeDeleteIds: [],
     updates: [
-      { id: fitting.id, data: patch as Partial<AnyNode> },
-      ...endpointUpdates(remaining, targets),
+      { id: fitting.id, data: { ...patch, links: assigned.links } as Partial<AnyNode> },
+      ...endpointUpdates(remaining, targets).map((update) => ({
+        ...update,
+        data: {
+          ...update.data,
+          ...assigned.updates.find((u) => u.id === update.id)?.data,
+        } as Partial<AnyNode>,
+      })),
     ],
   }
 }
@@ -314,13 +371,26 @@ function elbowPlan(fitting: Fitting, remaining: Connection[]): FittingDeletionPl
     [first, inlet.position],
     [second, outlet.position],
   ])
+  const assigned = assignedLinks(
+    fitting,
+    new Map<Connection, string>([
+      [first, 'inlet'],
+      [second, 'outlet'],
+    ]),
+  )
   return {
     fittingId: fitting.id,
     deleteFitting: false,
     cascadeDeleteIds: [],
     updates: [
-      { id: fitting.id, data: patch as Partial<AnyNode> },
-      ...endpointUpdates(remaining, targets),
+      { id: fitting.id, data: { ...patch, links: assigned.links } as Partial<AnyNode> },
+      ...endpointUpdates(remaining, targets).map((update) => ({
+        ...update,
+        data: {
+          ...update.data,
+          ...assigned.updates.find((u) => u.id === update.id)?.data,
+        } as Partial<AnyNode>,
+      })),
     ],
   }
 }
@@ -337,7 +407,7 @@ function planFittingAfterDeletion(
   if (remaining.length === 2) {
     const dot = direction(remaining[0]!).dot(direction(remaining[1]!))
     if (dot < -1 + DIRECTION_TOLERANCE) {
-      return straightMergePlan(fitting, [remaining[0]!, remaining[1]!])
+      return straightMergePlan(fitting, [remaining[0]!, remaining[1]!], nodes)
     }
     return elbowPlan(fitting, remaining) ?? removalPlan(fitting, remaining)
   }
@@ -352,8 +422,11 @@ export function fittingDeletionPlansForRun(
 ): FittingDeletionPlan[] {
   const fittingType = run.type === 'duct-segment' ? 'duct-fitting' : 'pipe-fitting'
   const plans: FittingDeletionPlan[] = []
-  for (const node of Object.values(nodes)) {
-    if (node.type !== fittingType) continue
+  for (const id of new Set(
+    linkedPortLinks(run, (id) => nodes[id as AnyNodeId]).map((l) => l.target),
+  )) {
+    const node = nodes[id as AnyNodeId]
+    if (!node || node.type !== fittingType) continue
     const fitting = node as Fitting
     if (['end-cap', 'damper', 'access-panel', 'cleanout', 'coupling'].includes(fitting.fittingType))
       continue

@@ -3,6 +3,7 @@
 import { useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import type { PerspectiveCamera } from 'three'
+import { reducedMotion } from '../lib/assembly-motion'
 import type { OpeningCameraPose } from '../lib/opening-camera'
 
 type LookAtControls = {
@@ -18,6 +19,7 @@ type LookAtControls = {
 }
 
 export type ViewerOpeningCameraProps = {
+  animate?: boolean
   onApplied: () => void
   pose: OpeningCameraPose
   ready: boolean
@@ -29,7 +31,12 @@ export type ViewerOpeningCameraProps = {
  * bookmark, `GlbScene` to the building), so the pose lands a frame after
  * readiness and without a transition: the last move is the one that sticks.
  */
-export function ViewerOpeningCamera({ onApplied, pose, ready }: ViewerOpeningCameraProps) {
+export function ViewerOpeningCamera({
+  animate = false,
+  onApplied,
+  pose,
+  ready,
+}: ViewerOpeningCameraProps) {
   const controls = useThree((state) => state.controls) as LookAtControls | null
   const camera = useThree((state) => state.camera)
   const applied = useRef(false)
@@ -45,11 +52,11 @@ export function ViewerOpeningCamera({ onApplied, pose, ready }: ViewerOpeningCam
       }
       const [px, py, pz] = pose.position
       const [tx, ty, tz] = pose.target
-      controls.setLookAt(px, py, pz, tx, ty, tz, false)
+      controls.setLookAt(px, py, pz, tx, ty, tz, animate && !reducedMotion())
       onApplied()
     })
     return () => cancelAnimationFrame(frame)
-  }, [camera, controls, onApplied, pose, ready])
+  }, [animate, camera, controls, onApplied, pose, ready])
 
   return null
 }

@@ -20,8 +20,9 @@ import {
 import * as THREE from 'three'
 import { getWallFinishRefs } from './wall-finish-data'
 import plainGolden from './wall-finish-plain-golden.json'
+import { generateExtrudedWall } from './wall-geometry'
+import { markWallsForZoneFinishChanges } from './wall-inputs'
 import { getMaterialsForWall } from './wall-materials'
-import { generateExtrudedWall, markWallsForZoneFinishChanges } from './wall-system'
 
 // Two rooms on the a side of one host wall, split by a partition at x = 4.
 function fixture(host: Record<string, unknown> = {}) {

@@ -2,6 +2,8 @@ import type { IconRef, LazyComponent } from '@pascal-app/core'
 import useEditor from '../store/use-editor'
 import { VIEW_2D, VIEW_3D, withoutView } from '../store/view-layout'
 
+export const DATA_VIEW = 'pascal:opening-data'
+
 /**
  * A view fills a pane of the stage, beside or instead of the 3D scene and the
  * 2D plan. Hosts and plugins register views the way they register rail panels;

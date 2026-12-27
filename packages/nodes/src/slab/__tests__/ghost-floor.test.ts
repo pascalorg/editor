@@ -10,9 +10,8 @@ import {
   slabPolygonContextFromGeometry,
   useScene,
 } from '@pascal-app/core'
-import { generateSlabGeometry } from '@pascal-app/viewer'
+import { generateExtrudedWall, generateSlabGeometry } from '@pascal-app/viewer'
 import { type BufferGeometry, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
-import { generateExtrudedWall } from '../../../../viewer/src/systems/wall/wall-system'
 import saved from '../__fixtures__/ghost-scene.json'
 import { buildSlabGeometry } from '../geometry'
 import { splitPlateFaces } from '../surface-split'

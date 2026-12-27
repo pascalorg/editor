@@ -80,8 +80,8 @@ describe('history dependency closure', () => {
     { justification: 'a' as const },
     { justification: 'b' as const },
   ])('host shape change %j includes opening proxies and wall-side items', (patch) => {
-    const door = DoorNode.parse({ parentId: wall.id })
-    const window = WindowNode.parse({ parentId: wall.id })
+    const door = DoorNode.parse({ parentId: wall.id, position: [1, 1.2, 0] })
+    const window = WindowNode.parse({ parentId: wall.id, position: [3, 1.2, 0] })
     const item = ItemNode.parse({ parentId: wall.id, asset: { ...asset, attachTo: 'wall-side' } })
     const other = DoorNode.parse({ parentId: remote.id })
     const before = nodes(level, wall, remote, door, window, item, other)
@@ -169,7 +169,7 @@ describe('history dependency closure', () => {
   })
 
   test('subtree delete/restore filters missing ids and leaves untouched siblings clean', () => {
-    const door = DoorNode.parse({ parentId: wall.id })
+    const door = DoorNode.parse({ parentId: wall.id, position: [1, 1.2, 0] })
     const full = nodes(
       { ...level, children: [wall.id, remote.id] },
       { ...wall, children: [door.id] },
@@ -210,7 +210,7 @@ describe('history dependency closure', () => {
   })
 
   test('same-count subtree replacement restores original identities and excludes deleted ids', () => {
-    const door = DoorNode.parse({ parentId: wall.id })
+    const door = DoorNode.parse({ parentId: wall.id, position: [1, 1.2, 0] })
     const replacement = DoorNode.parse({ parentId: remote.id })
     const before = nodes(level, { ...wall, children: [door.id] }, remote, door)
     const after = nodes(
@@ -242,8 +242,8 @@ describe('consecutive temporal wall moves', () => {
   })
 
   test('justification-only undo and redo dirty hosted children', async () => {
-    const door = DoorNode.parse({ parentId: wall.id })
-    const window = WindowNode.parse({ parentId: wall.id })
+    const door = DoorNode.parse({ parentId: wall.id, position: [1, 1.2, 0] })
+    const window = WindowNode.parse({ parentId: wall.id, position: [3, 1.2, 0] })
     const item = ItemNode.parse({ parentId: wall.id, asset: { ...asset, attachTo: 'wall-side' } })
     const other = ItemNode.parse({ parentId: remote.id, asset })
     useScene.setState({

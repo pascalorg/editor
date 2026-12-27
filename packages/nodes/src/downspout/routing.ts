@@ -5,15 +5,16 @@ import type {
   RoofSegmentNode,
   SceneApi,
 } from '@pascal-app/core'
-import { getRoofShapeEaveOverhang } from '@pascal-app/core'
-import { EAVE_TUCK_INWARD } from '../gutter/eave-snap'
-import { resolveGutterOutletById } from '../gutter/outlet-lookup'
 import {
+  downspoutMount,
+  getRoofShapeEaveOverhang,
   type OutletDims,
   type OutletShape,
   outletDims,
   profileFloorMidZ,
-} from '../gutter/profile-geometry'
+  resolveGutterOutletById,
+} from '@pascal-app/core'
+import { EAVE_TUCK_INWARD } from '../gutter/eave-snap'
 
 /**
  * Routing parameters that turn the downspout from a straight drop into
@@ -79,13 +80,14 @@ export function resolveDownspoutRouting(
   node: DownspoutNode,
   sceneApi: SceneApi,
 ): DownspoutRouting | null {
-  if (!node.gutterId) return null
-  const gutter = sceneApi.get<GutterNode>(node.gutterId as AnyNodeId)
+  const { gutterId, outletId } = downspoutMount(node)
+  if (!gutterId) return null
+  const gutter = sceneApi.get<GutterNode>(gutterId as AnyNodeId)
   if (gutter?.type !== 'gutter') return null
   const segment = gutter.roofSegmentId
     ? sceneApi.get<RoofSegmentNode>(gutter.roofSegmentId as AnyNodeId)
     : undefined
-  return computeDownspoutRouting(gutter, segment ?? { overhang: 0 }, node.outletId)
+  return computeDownspoutRouting(gutter, segment ?? { overhang: 0 }, outletId)
 }
 
 // ─── Pipe cross-section + effective jog ──────────────────────────────

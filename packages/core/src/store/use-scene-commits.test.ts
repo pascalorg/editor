@@ -81,6 +81,8 @@ function levelNumber(): number {
 
 function currentSnapshot(): SceneSnapshot {
   const {
+    familyVersions,
+    quarantine,
     nodes,
     rootNodeIds,
     collections,
@@ -89,6 +91,8 @@ function currentSnapshot(): SceneSnapshot {
     hasExplicitPluginInstallState,
   } = useScene.getState()
   return {
+    familyVersions,
+    quarantine,
     nodes,
     rootNodeIds,
     collections,
@@ -1044,6 +1048,38 @@ describe('scene commit boundary', () => {
     } finally {
       resumeSceneHistory(useScene)
     }
+  })
+
+  test('a change that lands on an object saved with a fresh flag is told as landed', () => {
+    const saved = WallNode.parse({
+      id: 'wall_saved_fresh',
+      parentId: LEVEL_ID,
+      start: [0, 0],
+      end: [4, 0],
+      metadata: { isNew: true },
+    })
+    useScene.getState().createNode(saved, LEVEL_ID)
+    const lengthen = () =>
+      applySceneOperationPatch({
+        materialChanges: [],
+        nodeCreates: [],
+        nodeDeletes: [],
+        nodeUpdates: [{ id: saved.id, data: { end: [5, 0] }, removeFields: [] }],
+      })
+    expect(lengthen()).toBe(true)
+    expect(useScene.getState().nodes[saved.id]).toMatchObject({ end: [5, 0] })
+    expect(lengthen()).toBe(false)
+
+    const snapshot = currentSnapshot()
+    const shorter = { ...saved, end: [3, 0] } as AnyNode
+    const load = () =>
+      applySceneSnapshot(
+        { ...snapshot, nodes: { ...snapshot.nodes, [saved.id]: shorter } },
+        { origin: 'host' },
+      )
+    expect(load()).toBe(true)
+    expect(useScene.getState().nodes[saved.id]).toMatchObject({ end: [3, 0] })
+    expect(load()).toBe(false)
   })
 
   test('validates registered creates and updates without stripping forward-compatible fields', () => {

@@ -4,10 +4,17 @@ import {
   type AnyNodeId,
   type BatchableConfig,
   BlockNode,
+  ColumnNode,
+  DoorNode,
+  elementBaseKind,
   initSpatialGridSync,
   itemClipRegistry,
   LevelNode,
   nodeRegistry,
+  PipeFittingNode,
+  SlabNode,
+  StairNode,
+  StairSegmentNode,
   sceneRegistry,
   spatialGridManager,
   useInteractive,
@@ -15,6 +22,7 @@ import {
   useLiveTransforms,
   useScene,
   WallNode,
+  WindowNode,
   ZoneNode,
 } from '@pascal-app/core'
 import * as viewerExports from '@pascal-app/viewer'
@@ -36,7 +44,6 @@ import {
 } from '../../../../editor/src/lib/paint-preview-owner'
 import { commitPaintScopeFanout } from '../../../../editor/src/lib/paint-scope'
 import { applyShadowOnly, clearShadowOnly } from '../../../../viewer/src/lib/shadow-only'
-import { isWallInitialBuildActive } from '../../../../viewer/src/systems/wall/wall-system'
 import { blockDefinition } from '../../block/definition'
 import { buildBlockGeometry } from '../../block/geometry'
 import { getCeilingMaterials } from '../../ceiling/materials'
@@ -91,7 +98,12 @@ let restoreRegistry: (() => void) | null = null
 function registerBatchable(kinds: Record<string, BatchableConfig>) {
   restoreRegistry ??= nodeRegistry._snapshot()
   for (const [kind, batchable] of Object.entries(kinds)) {
-    nodeRegistry._register({ kind, schemaVersion: 1, capabilities: { batchable } } as never)
+    nodeRegistry._register({
+      kind,
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
+      elementBase: Boolean(elementBaseKind(kind)),
+      capabilities: { batchable },
+    } as never)
   }
 }
 
@@ -108,6 +120,8 @@ beforeEach(() => {
     externalSelectedIds: [],
     hoveredId: null,
     levelMode: 'stacked',
+    hideLevelsAboveSelection: false,
+    levelsRevealing: [],
   } as never)
   unsubscribe = subscribeBatchInteractions(() => {})
 })
@@ -156,15 +170,35 @@ function setup(kind = 'ceiling', count = 4) {
   })
   useScene.setState({
     nodes: {
-      level_test: { id: 'level_test', type: 'level', children: [] },
+      level_test: LevelNode.parse({ id: 'level_test', level: 0 }),
       ...Object.fromEntries(
         meshes.map((_, index) => {
           const id = `${kind}_${index}`
+          if (kind === 'stair') return [id, StairNode.parse({ id, parentId: 'level_test' })]
+          if (kind === 'door' || kind === 'window')
+            return [
+              id,
+              (kind === 'door' ? DoorNode : WindowNode).parse({
+                id,
+                parentId: 'level_test',
+                position: [index + 1, 1, 0],
+              }),
+            ]
+          if (kind === 'wall')
+            return [id, WallNode.parse({ id, parentId: 'level_test', start: [0, 0], end: [8, 0] })]
+          if (kind === 'slab')
+            return [id, SlabNode.parse({ id, parentId: 'level_test', polygon: [] })]
+          if (kind === 'column') return [id, ColumnNode.parse({ id, parentId: 'level_test' })]
+          if (kind === 'pipe-fitting')
+            return [id, PipeFittingNode.parse({ id, parentId: 'level_test' })]
           return [id, { id, type: kind, parentId: 'level_test', visible: true, children: [] }]
         }),
       ),
     },
   } as never)
+  // These source meshes are already built; this fixture mounts no dirty consumer.
+  for (let index = 0; index < count; index++)
+    useScene.getState().clearDirty(`${kind}_${index}` as AnyNodeId)
   return { root, meshes, material }
 }
 
@@ -310,6 +344,12 @@ test.each(['mode', 'selected-level', 'revealing'])(
   'shadow-only candidates are re-offered on %s restoration',
   (change) => {
     const { root, meshes } = setup()
+    useScene.setState({
+      nodes: {
+        ...useScene.getState().nodes,
+        level_other: LevelNode.parse({ id: 'level_other', level: -1 }),
+      },
+    })
     useViewer.setState({
       levelMode: 'solo',
       selection: { ...useViewer.getState().selection, levelId: 'level_other' },
@@ -327,6 +367,86 @@ test.each(['mode', 'selected-level', 'revealing'])(
     settle()
     expect(batches(root)).toHaveLength(1)
     expect(meshes.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
+  },
+)
+
+test.each([false, true])(
+  'a reveal %s on the visible selected level schedules no second join pass',
+  (ending) => {
+    const { root } = setup('ceiling', 1)
+    useViewer.setState({
+      hideLevelsAboveSelection: true,
+      selection: { ...useViewer.getState().selection, levelId: 'level_test' },
+      levelsRevealing: ending ? ['level_test'] : [],
+    })
+    settle()
+    settle()
+    expect(batches(root)).toHaveLength(0)
+    expect(wakeRef.current).toBeNull()
+    const join = spyOn(NodeBatchStore.prototype, 'join')
+    try {
+      useViewer.setState({ levelsRevealing: ending ? [] : ['level_test'] })
+      frame()
+      expect(wakeRef.current).toBeNull()
+      now += 600
+      frame()
+      expect(join).not.toHaveBeenCalled()
+    } finally {
+      join.mockRestore()
+    }
+  },
+)
+
+test.each(['shadow-only', 'hidden'])(
+  'a reveal of a %s level re-offers candidates on both start and end',
+  (visibility) => {
+    const { root } = setup('ceiling', 1)
+    useScene.setState({
+      nodes: {
+        ...useScene.getState().nodes,
+        level_other: LevelNode.parse({
+          id: 'level_other',
+          level: visibility === 'shadow-only' ? -1 : 1,
+        }),
+      },
+    })
+    useViewer.setState({
+      levelMode: 'solo',
+      selection: { ...useViewer.getState().selection, levelId: 'level_other' },
+    })
+    const hide = () => {
+      if (visibility === 'shadow-only') applyShadowOnly(root)
+      else root.visible = false
+    }
+    hide()
+    settle()
+    const join = spyOn(NodeBatchStore.prototype, 'join')
+    try {
+      clearShadowOnly(root)
+      root.visible = true
+      useViewer.setState({ levelsRevealing: ['level_test'] })
+      frame()
+      expect(wakeRef.current).not.toBeNull()
+      now += 181
+      frame()
+      expect(join).toHaveBeenCalledTimes(1)
+      expect(join.mock.calls[0]![0].map(({ nodeId }) => nodeId)).toEqual(['ceiling_0'])
+      settle()
+      join.mockClear()
+
+      hide()
+      useViewer.setState({ levelsRevealing: [] })
+      frame()
+      expect(wakeRef.current).not.toBeNull()
+      now += 181
+      frame()
+      expect(join).toHaveBeenCalledTimes(1)
+      expect(join.mock.calls[0]![0].map(({ nodeId }) => nodeId)).toEqual(
+        visibility === 'shadow-only' ? [] : ['ceiling_0'],
+      )
+    } finally {
+      join.mockRestore()
+    }
   },
 )
 
@@ -402,6 +522,12 @@ test.each(['item', 'door', 'window', 'ceiling', 'slab', 'column'])(
           wall_host: {
             id: 'wall_host',
             type: 'wall',
+            containedIn: 'level_test',
+            shapeSource: { kind: 'native', recipeId: 'wall' },
+            start: [0, 0],
+            end: [8, 0],
+            links: [],
+            params: {},
             parentId: 'level_test',
             visible: true,
             children: ids,
@@ -411,6 +537,9 @@ test.each(['item', 'door', 'window', 'ceiling', 'slab', 'column'])(
           ),
         },
       } as never)
+      // Rehosting projects the wall attachment and dirties the rebuilt
+      // openings. The fixture supplies the finished meshes itself.
+      for (const id of [...ids, 'wall_host']) useScene.getState().clearDirty(id as AnyNodeId)
     }
     settle()
     expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
@@ -482,6 +611,12 @@ test.each(['door', 'window'])(
         wall_host: {
           id: 'wall_host',
           type: 'wall',
+          containedIn: 'level_test',
+          shapeSource: { kind: 'native', recipeId: 'wall' },
+          start: [0, 0],
+          end: [8, 0],
+          links: [],
+          params: {},
           parentId: 'level_test',
           visible: true,
           children: [`${kind}_0`],
@@ -619,6 +754,26 @@ test('N releases in a frame delete once per instance and publish stats once', ()
   flush.mockRestore()
 })
 
+test('the storey measures its batch as it stands after a node is deleted', () => {
+  const { root, meshes } = setup('column')
+  ;[0, 2, 4, 100].forEach((x, index) => {
+    meshes[index]!.position.x = x
+  })
+  root.updateMatrixWorld(true)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join(
+    meshes.map((_, i) => candidate(`column_${i}`)),
+    1,
+  )
+  expect(viewerExports.worldBounds(root).max.x).toBe(100.5)
+  store.release('column_3')
+  store.flushReleases()
+  root.remove(meshes[3]!)
+  sceneRegistry.nodes.delete('column_3')
+  expect(viewerExports.worldBounds(root).max.x).toBe(4.5)
+})
+
 test('empty container survives until quiet, is reused by a rejoin, and expires if unused', () => {
   const { root } = setup('slab', 1)
   const store = new NodeBatchStore(() => root)
@@ -664,7 +819,18 @@ test('level surfaces join as soon as the committed wall queue drains', () => {
   sceneRegistry.byType.level.add('level_second')
   const nodes = {
     ...useScene.getState().nodes,
-    wall_drag: { id: 'wall_drag', type: 'wall', parentId: 'level_test', children: [] },
+    wall_drag: {
+      id: 'wall_drag',
+      type: 'wall',
+      containedIn: 'level_test',
+      shapeSource: { kind: 'native', recipeId: 'wall' },
+      start: [0, 0],
+      end: [8, 0],
+      links: [],
+      params: {},
+      parentId: 'level_test',
+      children: [],
+    },
     level_second: { id: 'level_second', type: 'level', children: [] },
   } as Record<string, any>
   for (let i = 3; i < 6; i++) {
@@ -874,37 +1040,61 @@ test('a throwing preview listener rolls back its hold before preview creation', 
 
 test.each([true, false])(
   'dirty hosts keep streaming joins coalesced until quiet (initial build = %s)',
-  (initial) => {
+  async (initial) => {
     const { root } = setup('item')
     useScene.setState({
       nodes: {
         ...useScene.getState().nodes,
-        wall_host: {
+        wall_host: WallNode.parse({
           id: 'wall_host',
-          type: 'wall',
           parentId: 'level_test',
+          start: [0, 0],
+          end: [4, 0],
           children: ['door_hosted'],
-        },
-        door_hosted: { id: 'door_hosted', type: 'door', parentId: 'wall_host', children: [] },
+        }),
+        door_hosted: DoorNode.parse({
+          id: 'door_hosted',
+          parentId: 'wall_host',
+          wallId: 'wall_host',
+          position: [2, 1, 0],
+        }),
       },
     } as never)
-    useScene.setState({ hydrationToken: initial ? {} : null })
-    expect(isWallInitialBuildActive()).toBe(initial)
-    frame()
-    for (const time of [100, 200, 300]) {
-      now = time
-      useScene.getState().dirtyNodes.add('wall_host' as never)
-      captureChangedNodes()
-      useScene.getState().dirtyNodes.clear()
+    // Keep the fixture's batchable child registered while its real host compiles.
+    const { mountCompiler } = await import('../../__tests__/compiled-scene')
+    const { wallRenderDefinition } = await import('../../wall/definition.render')
+    const { createElement } = await import('react')
+    nodeRegistry._register(wallRenderDefinition)
+    const view = await mountCompiler(createElement('group'))
+    const cancel = globalThis.cancelAnimationFrame
+    globalThis.cancelAnimationFrame ??= () => {}
+    try {
+      if (!initial) await view.settle()
+      expect(viewerExports.getPendingWallRebuildCount() > 0).toBe(initial)
+      frame()
+      for (const time of [100, 200, 300]) {
+        now = time
+        useScene.getState().dirtyNodes.add('wall_host' as never)
+        captureChangedNodes()
+        useScene.getState().dirtyNodes.clear()
+        frame()
+        expect(batches(root)).toHaveLength(0)
+      }
+      now = 316
       frame()
       expect(batches(root)).toHaveLength(0)
+      now = 481
+      frame()
+      expect(batches(root)).toHaveLength(1)
+      await view.settle()
+      expect(viewerExports.getPendingWallRebuildCount()).toBe(0)
+    } finally {
+      try {
+        await view.renderer.unmount()
+      } finally {
+        if (!cancel) Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
+      }
     }
-    now = 316
-    frame()
-    expect(batches(root)).toHaveLength(0)
-    now = 481
-    frame()
-    expect(batches(root)).toHaveLength(1)
   },
 )
 
@@ -1020,6 +1210,7 @@ test('two families in one material batch retain only the selected family without
   nodeRegistry._register({
     ...definition,
     kind: 'item',
+    elementBase: false,
     extensions: { 'pascal:viewer': { family: 'items' } },
   })
   const nodes = useScene.getState().nodes
@@ -1193,7 +1384,16 @@ test('a one-wall edit releases and merges only the openings it moved and the sla
       sceneRegistry.nodes.set(id as AnyNodeId, group)
       sceneRegistry.byType.wall.add(id)
       const children = ['door', 'window'].map((kind, k) => {
-        add(`${kind}_${w}`, kind, group, { parentId: id } as never).position.x = 1 + k
+        add(
+          `${kind}_${w}`,
+          kind,
+          group,
+          (kind === 'door' ? DoorNode : WindowNode).parse({
+            id: `${kind}_${w}`,
+            parentId: id,
+            position: [1 + k, 1, 0],
+          }),
+        ).position.x = 1 + k
         return `${kind}_${w}`
       })
       const start = corner(w)
@@ -1202,7 +1402,14 @@ test('a one-wall edit releases and merges only the openings it moved and the sla
     })
     const slabs = [0, 10].map((x, i) => {
       const polygon = [0, 1, 1, 0].map((u, k) => [x + u * 4, k > 1 ? 4 : 0])
-      const slab = { parentId: levelId, elevation: 0.05, thickness: 0.05, polygon, holes: [] }
+      const slab = SlabNode.parse({
+        id: `slab_house_${i}`,
+        parentId: levelId,
+        elevation: 0.05,
+        thickness: 0.05,
+        polygon,
+        holes: [],
+      })
       return add(`slab_house_${i}`, 'slab', levelRoot, slab as never)
     })
     const polygon = [0, 1, 1, 0].map((u, k) => [0.06 + u * 3.88, k > 1 ? 3.94 : 0.06])
@@ -1280,7 +1487,31 @@ test('streaming arrivals coalesce until quiet, then load has no stale batch or w
   }
 })
 
-test('a user commit rejoins after two quiet frames once; repeated commits keep coalescing', () => {
+test('a committed move retains its fast window while a wall producer has not delivered geometry', () => {
+  const { meshes } = setup('item', 8)
+  settle()
+  now += 10_000
+  notifyUserEditCommitted()
+  now += 181
+  let pending = 1
+  const queue = spyOn(viewerExports, 'getPendingWallRebuildCount').mockImplementation(() => pending)
+  try {
+    notifyUserEditCommitted()
+    frame()
+    now += 16
+    releaseFromBatch('item_0')
+    meshes[0]!.position.x++
+    pending = 0
+    frame()
+    now += 32
+    frame()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  } finally {
+    queue.mockRestore()
+  }
+})
+
+test('a discrete commit rejoins after two quiet frames; repeated commits keep coalescing', () => {
   const { meshes } = setup('item', 8)
   settle()
   now += 10_000
@@ -1442,16 +1673,14 @@ test('a stuck descendant dirty mark cannot repeatedly release its composite pare
   useScene.setState({
     nodes: {
       ...nodes,
-      stair_0: { ...nodes.stair_0, children: ['stair-segment_test'] },
-      'stair-segment_test': {
-        id: 'stair-segment_test',
-        type: 'stair-segment',
-        parentId: 'stair_0',
-      },
+      stair_0: { ...nodes.stair_0, children: ['sseg_test'] },
+      sseg_test: StairSegmentNode.parse({ id: 'sseg_test', parentId: 'stair_0' }),
     },
   } as never)
+  useScene.getState().clearDirty('stair_0' as AnyNodeId)
+  useScene.getState().clearDirty('sseg_test' as AnyNodeId)
   settle()
-  useScene.getState().dirtyNodes.add('stair-segment_test' as AnyNodeId)
+  useScene.getState().dirtyNodes.add('sseg_test' as AnyNodeId)
   captureChangedNodes()
   frame()
   for (let i = 0; i < 30; i++) {
@@ -1462,7 +1691,7 @@ test('a stuck descendant dirty mark cannot repeatedly release its composite pare
   }
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
   expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
-  useScene.getState().clearDirty('stair-segment_test' as AnyNodeId)
+  useScene.getState().clearDirty('sseg_test' as AnyNodeId)
   viewerExports.notifyNodeGeometryRebuilt('stair_0')
   settle()
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
@@ -1473,7 +1702,18 @@ test('empty batches retained during a stationary wall override wait for its even
   useScene.setState({
     nodes: {
       ...useScene.getState().nodes,
-      wall_drag: { id: 'wall_drag', type: 'wall', parentId: 'level_test', children: [] },
+      wall_drag: {
+        id: 'wall_drag',
+        type: 'wall',
+        containedIn: 'level_test',
+        shapeSource: { kind: 'native', recipeId: 'wall' },
+        start: [0, 0],
+        end: [8, 0],
+        links: [],
+        params: {},
+        parentId: 'level_test',
+        children: [],
+      },
     },
   } as never)
   settle()
@@ -1509,4 +1749,64 @@ test('a settled frame cancels the outstanding wake instead of just forgetting it
   expect(wakeRef.current).toBeNull()
   await Bun.sleep(220)
   expect(wakes).toBe(0)
+})
+
+test('exact layers keep a shared batch, filter per source and restore without rebuilding', () => {
+  const { root, meshes } = setup()
+  const visible = (batch: BatchedMesh) => meshes.map((_, i) => batch.getVisibleAt(i))
+  try {
+    viewerExports.applyIsolation(['ceiling_0', 'ceiling_2'], true)
+    settle()
+    viewerExports.refreshIsolation(root)()
+    expect(batches(root)).toHaveLength(1)
+    const batch = batches(root)[0]!
+    expect(batch.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(visible(batch)).toEqual([true, false, true, false])
+    expect(meshes[1]!.layers.isEnabled(viewerExports.BATCHED_LAYER)).toBe(false)
+    expect(meshes[0]!.layers.isEnabled(viewerExports.BATCHED_LAYER)).toBe(true)
+    const restore = viewerExports.temporarilyShowPresentation(root)
+    expect(visible(batch)).toEqual([true, true, true, true])
+    restore()
+    expect(visible(batch)).toEqual([true, false, true, false])
+    viewerExports.applyIsolation(['ceiling_1'], true)
+    frame()
+    expect(visible(batch)).toEqual([false, true, false, false])
+    viewerExports.clearIsolation()
+    expect(visible(batch)).toEqual([true, true, true, true])
+    expect(batches(root)[0]).toBe(batch)
+    viewerExports.applyIsolation(['ceiling_0'], true, ['ceiling_1'])
+    frame()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(batches(root)).toHaveLength(0)
+  } finally {
+    viewerExports.clearIsolation()
+  }
+})
+
+test('growth, X-ray and delayed releases preserve the isolated source mask', () => {
+  const { root, meshes } = setup('ceiling', 12)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  const initial = meshes.map((_, i) => candidate(`ceiling_${i}`))
+  try {
+    store.join(initial.slice(0, 2), 1)
+    viewerExports.applyIsolation(['ceiling_0', 'ceiling_9'], true)
+    store.setVisibility((id) => id !== 'ceiling_0')
+    store.join(initial.slice(2), 1)
+    const batch = batches(root)[0]!
+    expect(store.stats().overflowRebuilds).toBe(1)
+    const shown = () => meshes.flatMap((_, i) => (batch.getVisibleAt(i) ? [i] : []))
+    expect(shown()).toEqual([9])
+    store.setVisibility(null)
+    expect(shown()).toEqual([0, 9])
+    store.release('ceiling_9')
+    viewerExports.applyIsolation(['ceiling_1', 'ceiling_9'], true)
+    expect(shown()).toEqual([1])
+    viewerExports.clearIsolation()
+    expect(shown()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11])
+    store.flushReleases()
+  } finally {
+    viewerExports.clearIsolation()
+  }
 })

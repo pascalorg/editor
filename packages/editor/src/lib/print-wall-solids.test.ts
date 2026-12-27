@@ -155,11 +155,17 @@ describe('buildPrintableWallSolids', () => {
       { effectiveHeight: 2.5 },
       { [shaped.id]: shaped },
     )
-    const sloped = buildPrintableWallSolids(
-      { ...wall, endHeightOffset: 1.0 },
-      { effectiveHeight: 2.5 },
-      { [shaped.id]: shaped },
+    const [sloped, gabled] = [
+      { endHeightOffset: 1.0 },
+      { topProfile: [0, 0.5, 1].map((t) => ({ t, height: t === 0.5 ? 4 : 2.5 })) },
+    ].map((top) =>
+      buildPrintableWallSolids(
+        { ...wall, ...top },
+        { effectiveHeight: 2.5 },
+        { [shaped.id]: shaped },
+      ),
     )
+    expect(gabled).toEqual(sloped!)
     const terrain = buildPrintableWallSolids(
       { ...wall, children: [], fillToTerrain: true },
       { effectiveHeight: 2.5 },

@@ -185,9 +185,10 @@ export function draftOf<T>(record: Readonly<Record<string, T>>): Record<string, 
       query: ((selection: EntityQuery) => {
         if (selection.entity !== 'node') return base.query(selection as never)
         const where = selection.where ?? null
+        const kinds = Array.isArray(where?.type) ? new Set<string>(where.type) : undefined
         // An entry written as `undefined` is absent: it matches nothing.
         const matches = (node: unknown) =>
-          node !== undefined && matchesNodePredicate(node as AnyNode, where)
+          node !== undefined && matchesNodePredicate(node as AnyNode, where, kinds)
         const found: unknown[] = base.query({ entity: 'node', where: selection.where })
         const idOf = (node: unknown) => (node as AnyNode).id as string
         const listed = new Set(found.map(idOf))

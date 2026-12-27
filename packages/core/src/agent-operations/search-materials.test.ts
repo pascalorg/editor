@@ -81,8 +81,8 @@ describe('search_materials', () => {
   })
 
   test('says which words no material answers, rather than guess', () => {
-    const [group] = search({ query: 'corrugated polycarbonate' })
-    expect(group!.missing).toEqual(['corrugated', 'polycarbonate'])
+    const [group] = search({ query: 'translucent polycarbonate' })
+    expect(group!.missing).toEqual(['translucent', 'polycarbonate'])
     expect(group!.results).toEqual([])
   })
 

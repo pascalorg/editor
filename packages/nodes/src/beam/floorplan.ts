@@ -12,11 +12,8 @@ import {
 
 /** Hidden work: a beam is over the plan's cut, so it is drawn dashed, as a framing plan draws it. */
 const HIDDEN_DASH = '8 4'
-const MOVE_ARROW_OFFSET = 0.17
 /** Screen pixels between the beam's line and its size label (and, selected, its length). */
 const LABEL_OFFSET_PX = 11
-
-export type BeamEndpointPayload = { endpoint: 'start' | 'end' }
 
 /**
  * A beam in the plan, the way a framing plan draws one: its width as a dashed double outline and
@@ -75,23 +72,6 @@ export function buildBeamFloorplan(node: BeamNode, ctx: GeometryContext): Floorp
   ]
 
   if (selected) {
-    for (const endpoint of ['start', 'end'] as const)
-      children.push({
-        kind: 'endpoint-handle',
-        point: plan[endpoint],
-        state: 'idle',
-        affordance: 'move-endpoint',
-        payload: { endpoint } satisfies BeamEndpointPayload,
-      })
-    for (const side of [1, -1] as const) {
-      // No affordance: the layer hands the beam to `floorplanMoveTarget`.
-      const offset = (plan.width / 2 + MOVE_ARROW_OFFSET) * side
-      children.push({
-        kind: 'move-arrow',
-        point: [mid[0] + plan.normal[0] * offset, mid[1] + plan.normal[1] * offset],
-        angle: Math.atan2(plan.normal[1] * side, plan.normal[0] * side),
-      })
-    }
     if (plan.length >= 0.1)
       children.push({
         kind: 'dimension-label',

@@ -1,92 +1,35 @@
-import type { HandleDescriptor, RobotNode as RobotNodeType } from '@pascal-app/core'
-import type { FloorplanNodeExtension } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
-import { robotNodeExtent } from './extent'
-import { robotRotateAffordance } from './floorplan-affordances'
-import { robotFloorplanMoveTarget } from './floorplan-move'
+import { robotToPlace } from './host'
 import { robotParametrics } from './parametrics'
 import type { RobotNode } from './schema'
-import { robotPlacement } from './stored-placement'
-
-const HANDLE_LIFT = 0.02
-const MOVE_FRONT_OFFSET = 0.35
-const ROTATE_RING_OFFSET = 0.06
-
-/** Half the robot's plan extent along its own X and Z, and its centre there. */
-function planHalf(node: RobotNodeType) {
-  const { min, max } = robotNodeExtent(node)
-  return {
-    centre: [(min[0] + max[0]) / 2, (min[2] + max[2]) / 2] as const,
-    half: [(max[0] - min[0]) / 2, (max[2] - min[2]) / 2] as const,
-  }
-}
-
-function robotRotateHandle(): HandleDescriptor<RobotNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => ({ rotation: robotPlacement(initial).rotation - delta }),
-    placement: {
-      position: (node) => {
-        const { centre, half } = planHalf(node)
-        const reach = Math.hypot(half[0], half[1]) + ROTATE_RING_OFFSET
-        return [centre[0] + reach * Math.SQRT1_2, HANDLE_LIFT, centre[1] + reach * Math.SQRT1_2]
-      },
-      rotationY: () => -Math.PI / 4,
-    },
-    decoration: {
-      kind: 'ring',
-      radius: (node) => {
-        const { half } = planHalf(node)
-        return Math.hypot(half[0], half[1]) + ROTATE_RING_OFFSET
-      },
-      center: (node) => {
-        const { centre } = planHalf(node)
-        return [centre[0], 0, centre[1]]
-      },
-      y: () => HANDLE_LIFT,
-    },
-  }
-}
-
-function robotMoveHandle(): HandleDescriptor<RobotNodeType> {
-  return {
-    kind: 'translate',
-    placement: {
-      position: (node) => {
-        const { centre, half } = planHalf(node)
-        return [centre[0], HANDLE_LIFT, centre[1] + half[1] + MOVE_FRONT_OFFSET]
-      },
-    },
-    // A robot parked at a height (a drone) keeps it: only the plan position moves.
-    apply: (initial, position) => ({
-      position: [position[0], robotPlacement(initial).position[1], position[2]],
-    }),
-    snapExtents: (node) => {
-      const { half } = planHalf(node)
-      return [half[0] * 2, half[1] * 2]
-    },
-  }
-}
 
 export const robotEditContribution: NodeEditContribution<typeof RobotNode> = {
+  preview: () => import('./renderer').then(({ RobotPreview }) => ({ default: RobotPreview })),
   snapProfile: 'item',
   parametrics: robotParametrics,
-  handles: [robotRotateHandle(), robotMoveHandle()],
-  floorplanMoveTarget: robotFloorplanMoveTarget,
-  floorplanAffordances: {
-    'robot-rotate': robotRotateAffordance,
+  placement: {
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical',
+    parent: 'level',
+    snapTo: ['axis'],
+    seed: (node) => {
+      const { height = 0, ...fields } = robotToPlace() ?? {}
+      return { ...fields, position: [node.position[0], height, node.position[2]] }
+    },
+    // It keeps its height over the ground it goes to; one that is bound has it as its offset.
+    fit: (node, { from }) => {
+      const [x, y, z] = node.position
+      const raise = from.position[1]
+      const on = node.surfaceBinding
+      // Carried over the ground, it is as high as it was.
+      if (from.surfaceBinding || (!on && Math.abs(y - raise) < 1e-6)) return { node }
+      return {
+        node: {
+          ...node,
+          position: [x, y + raise, z],
+          ...(on && { surfaceBinding: { ...on, offset: raise } }),
+        },
+      }
+    },
   },
-  tool: () => import('./tool'),
-  extensions: {
-    'pascal:editor/floorplan': {
-      tool: () => import('./floorplan-tool'),
-    } satisfies FloorplanNodeExtension<RobotNodeType>,
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Place robot' },
-    { key: 'R / T', label: 'Rotate robot' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

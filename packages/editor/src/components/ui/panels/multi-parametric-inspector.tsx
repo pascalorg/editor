@@ -2,11 +2,17 @@
 
 import {
   type AnyNode,
+  type AnyNodeDefinition,
   type AnyNodeId,
-  nodeRegistry,
+  matchActivePreset,
+  type ParamBoundsField,
   type ParamField,
   type ParametricDescriptor,
-  useScene, usePascalI18n,
+  resolveParamBounds,
+  resolveParamHost,
+  useLiveNodeOverrides,
+  usePascalI18n,
+  useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useCallback, useMemo } from 'react'
@@ -34,6 +40,7 @@ import { getTypeDisplay } from './node-display'
 import { ParametricFieldControl } from './parametric-field-control'
 import { PanelWrapper } from './panel-wrapper'
 import { formatSelectionBreakdown } from './selection-breakdown'
+import { selectionDefinitions, sharedParametrics } from './shared-parametrics'
 import { inspectorGroupDescriptor } from '../../../i18n/node-messages'
 
 export function MultiParametricInspector({ footer }: { footer?: React.ReactNode }) {
@@ -56,8 +63,10 @@ export function MultiParametricInspector({ footer }: { footer?: React.ReactNode 
     [sessionGroups, selectedIds],
   )
 
-  const def = nodeType ? nodeRegistry.get(nodeType) : undefined
-  const parametrics = def?.parametrics as ParametricDescriptor<AnyNode> | undefined
+  // What a node is made as decides its fields, not its kind alone.
+  const definitions = useScene(useShallow((s) => selectionDefinitions(nodeIds, s.nodes)))
+  const parametrics = useMemo(() => sharedParametrics(definitions), [definitions])
+  const def = definitions.length === 1 ? definitions[0] : undefined
   const hasKindControls = !!getNodePanelModel(def)?.multiControls
 
   const handleClose = useCallback(() => {
@@ -86,15 +95,15 @@ export function MultiParametricInspector({ footer }: { footer?: React.ReactNode 
           title={i18n._(inspectorGroupDescriptor(group.label))}
         >
           {hasKindControls ? (
-            <MultiKindControls nodeIds={nodeIds} nodeType={nodeType} section={group.label} />
+            <MultiKindControls def={def} nodeIds={nodeIds} section={group.label} />
           ) : null}
         </MultiGroupFields>
       ))}
       {hasKindControls ? (
         <MultiKindSections
+          def={def}
           groupTitles={parametrics.groups.map((group) => group.label)}
           nodeIds={nodeIds}
-          nodeType={nodeType}
         />
       ) : null}
       <div className="border-border/50 border-t p-3">
@@ -104,14 +113,14 @@ export function MultiParametricInspector({ footer }: { footer?: React.ReactNode 
   )
 }
 
-function useMultiKindControls(nodeIds: AnyNodeId[], nodeType: AnyNode['type']) {
+function useMultiKindControls(nodeIds: AnyNodeId[], def: AnyNodeDefinition | undefined) {
   const nodes = useScene((s) => s.nodes)
   return useMemo(() => {
-    const model = getNodePanelModel(nodeRegistry.get(nodeType))
+    const model = getNodePanelModel(def)
     if (!model?.multiControls) return []
     const selection = nodeIds.flatMap((id) => (nodes[id] ? [nodes[id]!] : []))
     return model.multiControls({ selection, nodes })
-  }, [nodeIds, nodeType, nodes])
+  }, [def, nodeIds, nodes])
 }
 
 /**
@@ -120,15 +129,15 @@ function useMultiKindControls(nodeIds: AnyNodeId[], nodeType: AnyNode['type']) {
  * shows, mixed when the selection disagrees.
  */
 function MultiKindControls({
+  def,
   nodeIds,
-  nodeType,
   section,
 }: {
+  def: AnyNodeDefinition | undefined
   nodeIds: AnyNodeId[]
-  nodeType: AnyNode['type']
   section: string
 }) {
-  const controls = useMultiKindControls(nodeIds, nodeType).filter(
+  const controls = useMultiKindControls(nodeIds, def).filter(
     (control) => control.section === section,
   )
   return (
@@ -142,15 +151,15 @@ function MultiKindControls({
 
 /** The kind's controls whose section is none of the parametrics groups, each section its own. */
 function MultiKindSections({
+  def,
   groupTitles,
   nodeIds,
-  nodeType,
 }: {
+  def: AnyNodeDefinition | undefined
   groupTitles: readonly string[]
   nodeIds: AnyNodeId[]
-  nodeType: AnyNode['type']
 }) {
-  const controls = useMultiKindControls(nodeIds, nodeType).filter(
+  const controls = useMultiKindControls(nodeIds, def).filter(
     (control) => !groupTitles.includes(control.section),
   )
   const sections = [...new Set(controls.map((control) => control.section))]
@@ -206,6 +215,28 @@ function MultiKindControlView({ control }: { control: MultiPanelControl }) {
   )
 }
 
+function resolveMultiBounds(
+  field: ParamBoundsField<AnyNode>,
+  nodeIds: readonly AnyNodeId[],
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+): { min: number | undefined; max: number | undefined } {
+  if (!field.bounds) return { min: field.min, max: field.max }
+  let min: number | undefined
+  let max: number | undefined
+  for (const id of nodeIds) {
+    const node = nodes[id]
+    if (!node) continue
+    const next = resolveParamBounds(field, node, resolveParamHost(node, nodes))
+    if (next.min !== undefined && Number.isFinite(next.min)) {
+      min = min === undefined ? next.min : Math.max(min, next.min)
+    }
+    if (next.max !== undefined && Number.isFinite(next.max)) {
+      max = max === undefined ? next.max : Math.min(max, next.max)
+    }
+  }
+  return { min: min ?? field.min, max: max ?? field.max }
+}
+
 function MultiGroupFields({
   defaultExpanded,
   title,
@@ -236,6 +267,18 @@ function MultiGroupFields({
       )
     }),
   )
+  const resolvedHeightBounds = useScene(
+    useShallow((s) => {
+      const heightField = genericFields.find(
+        (field) =>
+          String(field.key) === 'height' &&
+          (nodeType === 'wall' || nodeType === 'ceiling') &&
+          field.kind === 'number',
+      )
+      if (!heightField || heightField.kind !== 'number') return { min: undefined, max: undefined }
+      return resolveMultiBounds(heightField, nodeIds, s.nodes)
+    }),
+  )
   if ((genericFields.length === 0 || !anyVisible) && !children) return null
   return (
     <PanelSection defaultExpanded={defaultExpanded} title={title}>
@@ -248,8 +291,8 @@ function MultiGroupFields({
           return (
             <MultiHeightModeField
               key={`field-${fi}-height-mode`}
-              max={field.max}
-              min={field.min}
+              max={resolvedHeightBounds.max}
+              min={resolvedHeightBounds.min}
               nodeIds={nodeIds}
               nodeType={nodeType}
               parametrics={parametrics}
@@ -291,7 +334,32 @@ function MultiFieldRenderer({
   )
   const fallback = field.kind === 'number' ? field.default : undefined
   const reduced = useScene(
-    useShallow((s) => reduceFieldValue(nodeIds, key, s.nodes, fallback)),
+    useShallow((s) => {
+      if (field.kind === 'preset') {
+        let seen = false
+        let shared: string | null = null
+        for (const id of nodeIds) {
+          const node = s.nodes[id]
+          if (!node) continue
+          const matched = matchActivePreset(node, field.presets, field.match === 'key' ? key : undefined)
+          if (!seen) {
+            seen = true
+            shared = matched
+            continue
+          }
+          if (matched !== shared) return { kind: 'mixed' as const }
+        }
+        return seen ? { kind: 'same' as const, value: shared } : { kind: 'mixed' as const }
+      }
+      return reduceFieldValue(nodeIds, key, s.nodes, fallback)
+    }),
+  )
+  const resolvedBounds = useScene(
+    useShallow((s) =>
+      field.kind === 'number'
+        ? resolveMultiBounds(field, nodeIds, s.nodes)
+        : { min: undefined, max: undefined },
+    ),
   )
   const numericOrigin = useScene((s) =>
     firstNumericFieldValue(nodeIds, key, s.nodes, fallback ?? 0),
@@ -304,6 +372,14 @@ function MultiFieldRenderer({
     },
     [nodeIds],
   )
+  const cancelPreview = useCallback(() => {
+    const live = useLiveNodeOverrides.getState()
+    const scene = useScene.getState()
+    for (const id of nodeIds) {
+      live.clearFields(id, [key])
+      scene.markDirty(id)
+    }
+  }, [nodeIds, key])
   const commit = useCallback(
     (patch: Partial<AnyNode>) => {
       commitMultiNodeFields(nodeIds, () => patch, parametrics)
@@ -319,6 +395,7 @@ function MultiFieldRenderer({
         fieldKey={key}
         mixed={reduced.kind === 'mixed'}
         nodeIds={nodeIds}
+        onCancel={cancelPreview}
         origin={vecOrigin}
         parametrics={parametrics}
         value={reduced.kind === 'same' && Array.isArray(reduced.value) ? (reduced.value as [number, number, number]) : vecOrigin}
@@ -332,7 +409,10 @@ function MultiFieldRenderer({
   return (
     <ParametricFieldControl
       field={field}
+      max={resolvedBounds.max}
+      min={resolvedBounds.min}
       mixed={reduced.kind === 'mixed'}
+      onCancel={field.kind === 'number' ? cancelPreview : undefined}
       onChange={field.kind === 'number' ? preview : commit}
       onCommit={field.kind === 'number' ? commit : undefined}
       value={value}
@@ -344,6 +424,7 @@ function MultiVec3Field({
   fieldKey,
   mixed,
   nodeIds,
+  onCancel,
   origin,
   parametrics,
   value,
@@ -351,6 +432,7 @@ function MultiVec3Field({
   fieldKey: string
   mixed: boolean
   nodeIds: AnyNodeId[]
+  onCancel: () => void
   origin: [number, number, number]
   parametrics: ParametricDescriptor<AnyNode>
   value: [number, number, number]
@@ -382,6 +464,7 @@ function MultiVec3Field({
             key={`${fieldKey}-${label}`}
             label={label}
             mixed={mixed}
+            onCancel={onCancel}
             onChange={(next) => previewMultiNodeFields(patchAxis(next))}
             onCommit={(next) => {
               const entries = patchAxis(next)

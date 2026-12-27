@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { hideFromScene, showInScene } from './scene-visibility'
+import { bindSurfaceDepth } from './surface-depth'
 
 /**
  * Static merge for baked artifacts (the enhanced viewer's `mergeStatic`): a big baked house is
@@ -25,6 +26,9 @@ type Extras = {
 }
 
 export type GlbMergeOptions = {
+  /** Restrict each mesh to its nearest identity, independent of its host. */
+  includeIds?: ReadonlySet<string>
+
   /** pascalIds whose meshes must stay individual (lit lamps, animated fixtures). */
   keepIds: ReadonlySet<string>
   /** Nodes driven by animation tracks (their subtrees move). */
@@ -85,11 +89,17 @@ export function mergeBakedStatic(
     for (let x: THREE.Object3D | null = mesh; x; x = x.parent) {
       if (!x.visible) return
       const extras = x.userData as Extras
-      if (!pivot && x !== mesh && (options.animated.has(x) || extras.proceduralMotion)) pivot = x
+      if (!pivot && (options.animated.has(x) || extras.proceduralMotion)) {
+        if (x === mesh) return
+        pivot = x
+      }
       if (extras.slotId === 'glass') inGlassSlot = true
       if (extras.pascalId) {
         if (options.keepIds.has(extras.pascalId)) return
-        if (ownerKind === undefined && extras.kind !== 'level') ownerKind = extras.kind ?? ''
+        if (ownerKind === undefined) {
+          if (options.includeIds && !options.includeIds.has(extras.pascalId)) return
+          if (extras.kind !== 'level') ownerKind = extras.kind ?? ''
+        }
       }
       const kind = extras.kind
       if (kind === 'level') {
@@ -98,13 +108,13 @@ export function mergeBakedStatic(
       }
       if (kind && (KEPT_KINDS.has(kind) || kind.includes(':'))) return
     }
-    if (!level || options.animated.has(mesh)) return
+    if (!level) return
     // Glass sorts per mesh: merge it only within one moving part (one sash's panes together).
     if ((glass || inGlassSlot) && !pivot) return
     const anchor = pivot ?? level
 
     const role = roleOf(ownerKind)
-    const signature = ATTRIBUTES.filter((name) => geometry.getAttribute(name)).join(',')
+    const signature = ATTRIBUTES.map((name) => geometry.getAttribute(name)?.itemSize ?? 0).join(',')
     if (!geometry.boundingBox) geometry.computeBoundingBox()
     geometry.boundingBox!.getCenter(center).applyMatrix4(mesh.matrixWorld)
     const cell = pivot ? '' : `${Math.floor(center.x / CELL)},${Math.floor(center.z / CELL)}`
@@ -139,11 +149,13 @@ export function mergeBakedStatic(
       const part = new THREE.BufferGeometry()
       for (const name of names) part.setAttribute(name, toFloat(source.getAttribute(name)))
       const count = part.getAttribute('position').count
-      part.setIndex(
-        source.index
-          ? Array.from(source.index.array as ArrayLike<number>)
-          : Array.from({ length: count }, (_, i) => i),
-      )
+      // Preserve a private copy for mirrored winding without boxing every index.
+      if (source.index) part.setIndex(source.index.clone())
+      else {
+        const indices = count > 65535 ? new Uint32Array(count) : new Uint16Array(count)
+        for (let i = 0; i < count; i++) indices[i] = i
+        part.setIndex(new THREE.BufferAttribute(indices, 1))
+      }
       local.multiplyMatrices(toAnchor, mesh.matrixWorld)
       part.applyMatrix4(local)
       if (local.determinant() < 0) flipWinding(part) // mirrored transforms flip winding
@@ -159,6 +171,7 @@ export function mergeBakedStatic(
     batch.castShadow = group.meshes[0]!.castShadow
     batch.receiveShadow = group.meshes[0]!.receiveShadow
     batch.userData = { glbBatch: true, role: group.role, bakedMaterial: group.material }
+    bindSurfaceDepth(batch, group.material)
     batch.raycast = NO_RAYCAST
     group.anchor.add(batch)
     batches.push(batch)
@@ -213,6 +226,12 @@ export function mergeBakedStatic(
 function toFloat(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) {
   const count = attribute.count
   const size = attribute.itemSize
+  if (
+    attribute instanceof THREE.BufferAttribute &&
+    attribute.array instanceof Float32Array &&
+    !attribute.normalized
+  )
+    return new THREE.BufferAttribute(attribute.array.slice(), size)
   const out = new Float32Array(count * size)
   for (let i = 0; i < count; i++) {
     out[i * size] = attribute.getX(i)

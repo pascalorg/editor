@@ -1,4 +1,6 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, BuildingNode, LevelNode, RockNode, SlabNode, WallNode } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { area, type Ring } from './polygon-boolean'
 import { planRock } from './rock-build'
 import { rockHolesIn } from './rock-cuts'
@@ -51,7 +53,7 @@ function polygonAreaOf(ring: readonly Point[]): number {
 }
 
 function buildingsOf(siteId: string, nodes: Nodes): BuildingNode[] {
-  return Object.values(nodes).filter(
+  return queryNodes(nodes, { parentId: siteId, type: 'building' }).filter(
     (node): node is BuildingNode => node.type === 'building' && node.parentId === siteId,
   )
 }
@@ -65,13 +67,13 @@ function levelsOf(building: BuildingNode, nodes: Nodes): LevelNode[] {
 function slabsOf(level: LevelNode, nodes: Nodes): SlabNode[] {
   return level.children
     .map((id) => nodes[id])
-    .filter((node): node is SlabNode => node?.type === 'slab')
+    .filter((node): node is SlabNode => isNativeSlab(node))
 }
 
 function wallsOf(level: LevelNode, nodes: Nodes): WallNode[] {
   return level.children
     .map((id) => nodes[id])
-    .filter((node): node is WallNode => node?.type === 'wall')
+    .filter((node): node is WallNode => isNativeWall(node))
 }
 
 function slabFacts(

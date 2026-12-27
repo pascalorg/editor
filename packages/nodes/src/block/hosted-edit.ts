@@ -12,6 +12,7 @@ import {
 import { attachmentBounds } from '@pascal-app/core/procedural-items'
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { type HostedUpdate, hostedChildUpdates } from '../shared/hosted-resize'
+import type { BlockCommandResult } from './commands'
 import { blockFaceHost } from './face-host'
 import { blockSurfaceProvider, blockTopSurfaces } from './surface'
 
@@ -235,10 +236,11 @@ export function commitBlockTopologyEdit(
 export function createBlockTopologyPreview(
   id: AnyNodeId,
   scene: Pick<SceneApi, 'get' | 'markDirty'>,
+  show: (topology: BlockTopology | null, refusal: string | null) => void,
 ) {
   let owned: HostedUpdate[] = []
   let valid = true
-  const clear = () => {
+  const release = () => {
     for (const [nodeId, patch] of owned) {
       useLiveNodeOverrides.getState().clearFields(nodeId, Object.keys(patch))
       if (nodeId !== id) scene.markDirty(nodeId)
@@ -247,14 +249,27 @@ export function createBlockTopologyPreview(
     valid = true
   }
   return {
-    clear,
+    clear() {
+      release()
+      show(null, null)
+    },
     get valid() {
       return valid
     },
-    set(topology: BlockTopology) {
-      const updates = planBlockTopologyEdit(scene, id, topology)
-      valid = updates !== null
-      if (!updates) return false
+    /**
+     * Shows what a command makes of the block and returns it. Refused, the block goes back to how
+     * it was with the reason said, and there is nothing to commit.
+     */
+    apply(result: BlockCommandResult): BlockTopology | null {
+      const updates = result.ok ? planBlockTopologyEdit(scene, id, result.topology) : null
+      if (!result.ok || !updates) {
+        release()
+        valid = false
+        show(null, result.ok ? BLOCK_SUPPORT_REFUSAL : result.error)
+        scene.markDirty(id)
+        return null
+      }
+      valid = true
       const nextIds = new Set(updates.map(([nodeId]) => nodeId))
       for (const [nodeId, patch] of owned) {
         if (!nextIds.has(nodeId)) {
@@ -264,8 +279,9 @@ export function createBlockTopologyPreview(
       }
       owned = updates
       useLiveNodeOverrides.getState().setMany(updates)
-      for (const [nodeId] of updates) if (nodeId !== id) scene.markDirty(nodeId)
-      return true
+      show(result.topology, null)
+      for (const nodeId of new Set([id, ...nextIds])) scene.markDirty(nodeId)
+      return result.topology
     },
   }
 }

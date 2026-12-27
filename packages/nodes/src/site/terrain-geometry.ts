@@ -50,6 +50,9 @@ export const HORIZON_PLANE_Y = -0.07
  */
 export const SKIRT_DROP = 1
 
+/** The lot and the grid spacing are unbounded in saved scenes; past this count the points spread out instead. */
+const SKIRT_MAX_POINTS = 65_536
+
 /** One vertex per sample, row-major — index `r * cols + c` matches the field. */
 export type TerrainMeshBuffers = {
   /** xyz per sample, length `cols * rows * 3`. */
@@ -236,7 +239,8 @@ export function terrainBlockBase(field: TerrainField): number {
  * The lot's property line as the skirt walks it: counter-clockwise in x, z (the
  * field perimeter's own direction, so one winding and one normal formula serve
  * both), a point at least every half grid cell so the top edge follows the
- * ground between samples. Empty when the polygon is not a ring.
+ * ground between samples, up to `SKIRT_MAX_POINTS`. Empty when the polygon is not
+ * a ring.
  */
 export function skirtRing(
   field: TerrainField,
@@ -251,7 +255,13 @@ export function skirtRing(
     area += x0 * z1 - x1 * z0
   }
   const ordered = area > 0 ? points : [...points].reverse()
-  const step = field.spacing / 2
+  let perimeter = 0
+  for (let i = 0; i < ordered.length; i++) {
+    const [ax, az] = ordered[i] as readonly [number, number]
+    const [bx, bz] = ordered[(i + 1) % ordered.length] as readonly [number, number]
+    perimeter += Math.hypot(bx - ax, bz - az)
+  }
+  const step = Math.max(field.spacing / 2, perimeter / SKIRT_MAX_POINTS)
   const out: number[] = []
   for (let i = 0; i < ordered.length; i++) {
     const [ax, az] = ordered[i] as readonly [number, number]

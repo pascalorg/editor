@@ -5,15 +5,20 @@ import { materializeNodes } from '../document/history-view'
 import type { SceneDocument } from '../document/scene-document'
 import type { CommitMeta, DocumentCommit, DocumentTx } from '../document/types'
 import { equal } from '../document/values'
+import { supportsIntent } from '../intent/bindings'
+import { authoredHistoryPatch } from '../intent/history'
 import { recordEdits } from '../runtime/record-edits'
 import type { CollectionId } from '../schema/collections'
+import { isElementNode } from '../schema/element-classes'
 import type { SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import {
   activeSceneCommitAuthor,
   activeSceneCommitNodeIds,
+  deferSceneCommits,
   discardSceneDerivedWrites,
   isApplyingRemoteSceneChange,
+  mergeAuthoredWrites,
   notifySceneCommit,
   resetSceneHistoryPauseDepth,
   runAsSceneHistoryRestore,
@@ -25,6 +30,8 @@ import {
 import {
   clearSceneHistoryDrafts,
   hasSceneHistoryDrafts,
+  hasSceneInteraction,
+  sceneDraftWriter,
   withDraftsRestored,
 } from './history-drafts'
 import { getHistoryDirtyNodeIds } from './history-invalidation'
@@ -42,6 +49,8 @@ export type TemporalSceneState = {
   pause(): void
   resume(): void
   clear(): void
+  /** A user command skips a rejected entry after rollback. Programmatic jumps remain retryable. */
+  replayStep(kind: 'undo' | 'redo', onRejected?: (error: unknown) => void): boolean
   undo(steps?: number): void
   redo(steps?: number): void
   setOnSave(callback: ((before: SceneSnapshot, after: SceneSnapshot) => void) | undefined): void
@@ -55,7 +64,27 @@ export type DocumentSceneStore = UseBoundStore<StoreApi<SceneState>> & {
   document: SceneDocument
   diagnostics: { fullDiffs: number }
   transaction<T>(run: () => T, meta?: CommitMeta & { publish?: boolean }): T
-  amendHistory<T>(run: () => T): T
+  /** Stable across automatic amendments, invalidated by edits, replay and loads. */
+  editToken(): object
+  /**
+   * The host brought other people's changes into the scene under the edit `token` was read for.
+   * It is still the last edit made here, so work waiting on it goes on. With `again`, what
+   * followed it on the older scene is looked at again.
+   */
+  resumeEdit(token: object, again?: boolean): void
+  onEditRepeated(listener: (token: object) => void): () => void
+  amendHistory<T>(run: () => T, automatic?: boolean): T
+  /** Run after all subscribers, or when the outer gesture resumes, before publication. */
+  afterEdit(run: () => void): void
+  /**
+   * The nodes as they were when the edit now being followed began. A listener can hear of what
+   * another one derived from an edit before it hears of the edit itself, so the `previous` it is
+   * handed first may already be without what the edit removed.
+   */
+  nodesBeforeEdit(): SceneState['nodes']
+  hasPendingDrafts(): boolean
+  /** What is being placed for the first time: in the scene for the tools to draw, not in a save. */
+  freshDraftIds(): AnyNodeId[]
 }
 const documentKeys = [
   'nodes',
@@ -64,6 +93,8 @@ const documentKeys = [
   'materials',
   'installedPlugins',
   'hasExplicitPluginInstallState',
+  'familyVersions',
+  'quarantine',
 ] as const
 const children = (node?: AnyNode): AnyNodeId[] =>
   node && 'children' in node && Array.isArray(node.children) ? (node.children as AnyNodeId[]) : []
@@ -115,13 +146,21 @@ function snapshotOf(state: SceneSnapshot): SceneSnapshot {
 
 /** The permissive store boundary is normalized inside one strict document transaction. */
 function writeState(tx: DocumentTx, before: SceneState, patch: Partial<SceneState>) {
+  if ('familyVersions' in patch || 'quarantine' in patch)
+    tx.setVersionFields({
+      familyVersions: patch.familyVersions ?? before.familyVersions,
+      quarantine: 'quarantine' in patch ? patch.quarantine : before.quarantine,
+    })
   const nodes = patch.nodes
   if (nodes && nodes !== before.nodes) {
     const changed = recordEdits(nodes, before.nodes)
     const ids = changed
       ? ([...changed.keys()] as AnyNodeId[])
       : ([...new Set([...Object.keys(before.nodes), ...Object.keys(nodes)])] as AnyNodeId[])
-    const touched = ids.filter((id) => !equal(before.nodes[id], nodes[id]))
+    // Only the fields that differ are written below. A sparse update to a
+    // record whose parent and child list are unchanged cannot affect order.
+    const touched = ids.filter((id) => before.nodes[id] !== nodes[id])
+    let reorder = false
     const creates = touched.filter((id) => nodes[id] && !tx.get(id))
     tx.createNodes(
       creates.map((id) => {
@@ -140,19 +179,29 @@ function writeState(tx: DocumentTx, before: SceneState, patch: Partial<SceneStat
       const node = nodes[id]
       const current = tx.get(id)
       if (!node || !current) continue
+      if (
+        node.parentId !== current.parentId ||
+        !before.nodes[id] ||
+        ('children' in node ? node.children : undefined) !==
+          ('children' in current ? current.children : undefined)
+      )
+        reorder = true
       const data: Record<string, unknown> = {}
       const remove: string[] = []
-      for (const key of new Set([...Object.keys(current), ...Object.keys(node)])) {
+      for (const key of Object.keys(current))
+        if (key !== 'children' && key !== 'id' && key !== 'parentId' && !Object.hasOwn(node, key))
+          remove.push(key)
+      if (!Object.hasOwn(node, 'parentId') && current.parentId != null) data.parentId = null
+      for (const key of Object.keys(node)) {
         if (key === 'children' || key === 'id') continue
         const value = (node as Record<string, unknown>)[key]
         if (key === 'parentId') {
           const parentId = value && nodes[value as AnyNodeId] ? value : null
           if ((current.parentId ?? null) !== parentId) data[key] = parentId
-        } else if (!Object.hasOwn(node, key)) {
-          if (key in current) remove.push(key)
         } else if (
           !Object.hasOwn(current, key) ||
-          !equal((current as Record<string, unknown>)[key], value)
+          (!Object.is((current as Record<string, unknown>)[key], value) &&
+            !equal((current as Record<string, unknown>)[key], value))
         )
           data[key] = value
       }
@@ -161,47 +210,49 @@ function writeState(tx: DocumentTx, before: SceneState, patch: Partial<SceneStat
     }
     // A split legacy parent/child write may omit the reciprocal side. Explicit child order wins
     // only where that child did not itself move in this write.
-    for (const id of touched) {
-      const node = nodes[id]
-      if (!node) continue
-      if (!equal(children(before.nodes[id]), children(node))) {
-        const desired = new Set(children(node))
-        for (const childId of changed ? children(before.nodes[id]) : []) {
-          if (
-            !desired.has(childId) &&
-            tx.get(childId)?.parentId === id &&
-            nodes[childId] &&
-            (nodes[childId]?.parentId ?? null) === (before.nodes[childId]?.parentId ?? null)
-          )
-            tx.reparentNode(childId, null)
-        }
-        for (const childId of desired) {
-          const child = tx.get(childId)
-          if (
-            child &&
-            child.parentId !== id &&
-            (nodes[childId]?.parentId ?? null) === (before.nodes[childId]?.parentId ?? null)
-          )
-            tx.reparentNode(childId, id)
+    if (reorder)
+      for (const id of touched) {
+        const node = nodes[id]
+        if (!node) continue
+        if (!equal(children(before.nodes[id]), children(node))) {
+          const desired = new Set(children(node))
+          for (const childId of changed ? children(before.nodes[id]) : []) {
+            if (
+              !desired.has(childId) &&
+              tx.get(childId)?.parentId === id &&
+              nodes[childId] &&
+              (nodes[childId]?.parentId ?? null) === (before.nodes[childId]?.parentId ?? null)
+            )
+              tx.reparentNode(childId, null)
+          }
+          for (const childId of desired) {
+            const child = tx.get(childId)
+            if (
+              child &&
+              child.parentId !== id &&
+              (nodes[childId]?.parentId ?? null) === (before.nodes[childId]?.parentId ?? null)
+            )
+              tx.reparentNode(childId, id)
+          }
         }
       }
-    }
     for (const id of touched) if (!nodes[id]) tx.deleteNode(id)
-    for (const id of touched) {
-      const node = nodes[id]
-      if (!node || !tx.get(id)) continue
-      if ('children' in node && Array.isArray(node.children)) {
-        const wanted = children(node).filter((childId) => tx.get(childId)?.parentId === id)
-        const order = [...new Set([...wanted, ...tx.children(id)])]
-        if (!equal(order, tx.children(id))) tx.reorderChildren(id, order)
-      } else if (
-        !('children' in node) &&
-        'children' in (before.nodes[id] ?? {}) &&
-        tx.children(id).length === 0
-      ) {
-        tx.updateNode(id, {}, ['children'])
+    if (reorder)
+      for (const id of touched) {
+        const node = nodes[id]
+        if (!node || !tx.get(id)) continue
+        if ('children' in node && Array.isArray(node.children)) {
+          const wanted = children(node).filter((childId) => tx.get(childId)?.parentId === id)
+          const order = [...new Set([...wanted, ...tx.children(id)])]
+          if (!equal(order, tx.children(id))) tx.reorderChildren(id, order)
+        } else if (
+          !('children' in node) &&
+          'children' in (before.nodes[id] ?? {}) &&
+          tx.children(id).length === 0
+        ) {
+          tx.updateNode(id, {}, ['children'])
+        }
       }
-    }
   }
   if (patch.rootNodeIds && patch.rootNodeIds !== before.rootNodeIds) {
     const roots = tx.roots()
@@ -251,6 +302,9 @@ export function createDocumentFacade(
   const document = documentForEnvironment(environment)
   const diagnostics = { fullDiffs: 0 }
   const freshDrafts = new Set<AnyNodeId>()
+  // A draft can hide a whole subtree and attachments across several commits.
+  // Carry the actual direct writes until the projection publishes those records.
+  let draftWrites: DocumentCommit['patch']['authored']
   let projectedCommit: DocumentCommit | null | undefined
   let projectedBefore: SceneSnapshot | undefined
   let projectedAfter: SceneSnapshot | undefined
@@ -259,6 +313,7 @@ export function createDocumentFacade(
   let forcedMeta: (CommitMeta & { publish?: boolean }) | undefined
   let transactionMeta: CommitMeta | undefined
   let transactionDepth = 0
+  let replayingCursor = false
   let compatibilityDepth = 0
   let dispatching = false
   let loading: false | 'default' | 'snapshot' = false
@@ -275,22 +330,71 @@ export function createDocumentFacade(
       state = {
         ...state,
         ...view,
+        quarantine: view.quarantine,
+        familyVersions: view.familyVersions,
         hasExplicitPluginInstallState: view.hasExplicitPluginInstallState ?? false,
       }
+  }
+  const followers = new Set<() => void>()
+  let draining = false
+  const finishEdit = () => {
+    if (draining || paused || document.isFlushingSettlers || !followers.size) return
+    draining = true
+    try {
+      for (let round = 0; followers.size; round++) {
+        if (round === 32) throw Error('Scene subscribers did not settle')
+        const batch = [...followers]
+        followers.clear()
+        for (const run of batch) run()
+      }
+    } finally {
+      draining = false
+    }
   }
   const dispatch = () => {
     const previous = lastDispatched
     const next = state
-    if (next === previous) return
+    if (next === previous) {
+      if (!dispatching) finishEdit()
+      return
+    }
     lastDispatched = next
     const wasDispatching = dispatching
     dispatching = true
     try {
       // Legacy derivations may rejoin at the end of this notification, after room detection.
       for (const listener of listeners) listener(state, previous)
+      if (!wasDispatching) finishEdit()
     } finally {
       dispatching = wasDispatching
     }
+  }
+  // A pause suppresses undo entries. Coalesce durable changes until resume so
+  // a preview followed by its restore never becomes a saved edit.
+  let pending:
+    | {
+        before: SceneSnapshot
+        current: SceneSnapshot
+        ids: Set<AnyNodeId>
+        author?: DocumentCommit['author']
+        authored?: DocumentCommit['patch']['authored']
+      }
+    | undefined
+  const publishPending = () => {
+    const batch = pending
+    pending = undefined
+    if (batch)
+      notifySceneCommit({
+        origin: 'local',
+        before: batch.before,
+        current: batch.current,
+        changedNodeIds: batch.ids,
+        patch: {
+          ...snapshotPatch(batch.before, batch.current, batch.ids),
+          authored: batch.authored,
+        },
+        author: batch.author,
+      })
   }
   const transact = <T>(run: () => T): T => {
     if (transactionDepth) return run()
@@ -315,6 +419,8 @@ export function createDocumentFacade(
       return result
     } catch (error) {
       state = beforeTransaction
+      followers.clear()
+      discardSceneDerivedWrites()
       throw error
     } finally {
       transactionDepth--
@@ -322,6 +428,7 @@ export function createDocumentFacade(
       if (!transactionDepth && ownsDocumentPause && !paused) {
         ownsDocumentPause = false
         document.history.resume()
+        publishPending()
       }
     }
   }
@@ -333,18 +440,6 @@ export function createDocumentFacade(
     const before = state
     const patch = typeof partial === 'function' ? partial(state) : partial
     if (patch === state) return
-    if (patch.nodes && patch.nodes !== state.nodes) {
-      const ids =
-        recordEdits(patch.nodes, state.nodes)?.keys() ??
-        new Set([...Object.keys(state.nodes), ...Object.keys(patch.nodes)])
-      for (const key of ids) {
-        const id = key as AnyNodeId
-        const node = patch.nodes[id]
-        if ((node?.metadata as Record<string, unknown> | undefined)?.isNew === true)
-          freshDrafts.add(id)
-        else freshDrafts.delete(id)
-      }
-    }
     const documentChanged = documentKeys.some((key) => key in patch && patch[key] !== state[key])
     if (!documentChanged) {
       state = replace ? (patch as SceneState) : { ...state, ...patch }
@@ -434,10 +529,13 @@ export function createDocumentFacade(
       }
     },
   }
+  // Next wraps inline hooks in a Fast Refresh call that can return undefined
+  // inside a dev worker. Keep the store bound to the function itself.
+  function useDocumentStore(selector = (value: SceneState) => value) {
+    return useStore(api, selector)
+  }
   const store = Object.assign(
-    ((selector = (value: SceneState) => value) => useStore(api, selector)) as UseBoundStore<
-      StoreApi<SceneState>
-    >,
+    useDocumentStore as UseBoundStore<StoreApi<SceneState>>,
     api,
   ) as DocumentSceneStore
   store.subscribeChanges = (listener) => {
@@ -450,6 +548,15 @@ export function createDocumentFacade(
       listeners.delete(wrapped)
     }
   }
+  store.afterEdit = (run) => {
+    if (dispatching || paused || draining) followers.add(run)
+    else run()
+  }
+  store.nodesBeforeEdit = () => (transactionDepth ? beforeTransaction : state).nodes
+  store.freshDraftIds = () =>
+    [...freshDrafts].filter((id) => state.nodes[id]?.metadata?.isNew === true)
+  store.hasPendingDrafts = () =>
+    store.freshDraftIds().length > 0 || environment.run(hasSceneInteraction)
   store.document = document
   store.diagnostics = diagnostics
   store.transaction = (run, meta) =>
@@ -462,10 +569,49 @@ export function createDocumentFacade(
         forcedMeta = previous
       }
     })
-  store.amendHistory = (run) =>
-    environment.run(() =>
-      document.history.amend(() => store.transaction(run, { origin: 'local', history: 'record' })),
-    )
+  let amended: object | undefined
+  let cause: object | undefined
+  store.editToken = () => {
+    const revision = document.revision()
+    return revision === amended && cause ? cause : revision
+  }
+  const repeats = new Set<(token: object) => void>()
+  store.resumeEdit = (token, again = false) =>
+    environment.run(() => {
+      amended = document.revision()
+      cause = token
+      if (again) for (const listener of [...repeats]) listener(token)
+    })
+  store.onEditRepeated = (listener) => {
+    repeats.add(listener)
+    return () => {
+      repeats.delete(listener)
+    }
+  }
+  let automaticAmendment = false
+  store.amendHistory = (run, automatic = false) =>
+    environment.run(() => {
+      const token = store.editToken()
+      const previous = automaticAmendment
+      automaticAmendment = automatic
+      try {
+        if (automatic && !document.history.canUndo())
+          return store.transaction(() => document.settling(run), {
+            origin: 'local',
+            history: 'ignore',
+            publish: true,
+          })
+        return document.history.amend(() =>
+          store.transaction(() => document.settling(run), { origin: 'local', history: 'record' }),
+        )
+      } finally {
+        if (automatic) {
+          amended = document.revision()
+          cause = token
+        }
+        automaticAmendment = previous
+      }
+    })
   const tokens = new WeakMap<HistoryToken, SceneSnapshot>()
   const tokenByView = new WeakMap<SceneSnapshot, HistoryToken>()
   const tokenFor = (token: HistoryToken): SceneSnapshot => {
@@ -508,11 +654,28 @@ export function createDocumentFacade(
       environment.run(() => {
         if (!paused) return
         paused = false
-        if (ownsDocumentPause && !transactionDepth && !dispatching) {
-          ownsDocumentPause = false
-          document.history.resume()
+        if (!transactionDepth && !dispatching && !draining) {
+          const release = deferSceneCommits()
+          try {
+            if (ownsDocumentPause) {
+              ownsDocumentPause = false
+              document.history.resume()
+              publishPending()
+            }
+            if (followers.size) {
+              temporal.setState({ isTracking: true })
+              store.amendHistory(() => {
+                finishEdit()
+                // A listener can change only transient state. Notify its
+                // followers while their writes still belong to this edit.
+                dispatch()
+              })
+            }
+          } finally {
+            release()
+          }
         }
-        temporal.setState({ isTracking: true })
+        if (!temporal.getState().isTracking) temporal.setState({ isTracking: true })
         if (transactionDepth && !dispatching && !isApplyingRemoteSceneChange()) {
           state = { ...state }
           document.flushSettlers()
@@ -520,18 +683,20 @@ export function createDocumentFacade(
       }),
     clear: () =>
       environment.run(() => {
+        publishPending()
         document.history.clear()
         ownsDocumentPause = false
         paused = false
         temporal.setState({ isTracking: true })
       }),
+    replayStep: (kind, onRejected = () => {}) => jump(kind, 1, onRejected),
     undo: (steps = 1) => jump('undo', steps),
     redo: (steps = 1) => jump('redo', steps),
     setOnSave: (callback) => {
       onSave = callback
     },
   }))
-  const jump = (kind: 'undo' | 'redo', steps: number) =>
+  const jump = (kind: 'undo' | 'redo', steps: number, onRejected?: (error: unknown) => void) =>
     environment.run(() => {
       runSceneWriteGuards(store)
       beforeTransaction = state
@@ -539,12 +704,26 @@ export function createDocumentFacade(
       projectedCommit = undefined
       projectedBefore = undefined
       projectedAfter = undefined
+      replayingCursor = true
       try {
         runAsSceneHistoryRestore(() => document.history[kind](steps))
       } catch (error) {
         state = beforeTransaction
-        throw error
+        if (!onRejected) throw error
+        const { past, future } = document.history.entries()
+        document.history.replace(
+          kind === 'undo' ? past.slice(0, -1) : past,
+          kind === 'redo' ? future.slice(0, -1) : future,
+        )
+        onRejected(error)
+        return false
+      } finally {
+        replayingCursor = false
+        // Temporal observers may start the next interaction. Notify them once
+        // the document has left the read-only history notification scope.
+        publishCursor()
       }
+      return true
     })
   const setTemporal = temporal.setState
   temporal.setState = ((partial, replace) =>
@@ -570,14 +749,22 @@ export function createDocumentFacade(
     })) as typeof temporal.setState
   store.temporal = temporal
   document.history.project = (record) => {
+    if (sceneDraftWriter()) {
+      projectedCommit = null
+      return null
+    }
     const { commit } = record
-    const beforeHasFreshDraft = [...commit.changedIds].some(
-      (id) =>
-        (beforeTransaction.nodes[id]?.metadata as Record<string, unknown> | undefined)?.isNew ===
-        true,
-    )
-    if (freshDrafts.size || beforeHasFreshDraft || hasSceneHistoryDrafts()) {
-      const freshIds = new Set([...freshDrafts, ...commit.changedIds])
+    let freshIds: Set<AnyNodeId> | undefined
+    for (const id of freshDrafts) {
+      const current = state.nodes[id]?.metadata?.isNew === true
+      if (current || beforeTransaction.nodes[id]?.metadata?.isNew === true) {
+        freshIds ??= new Set()
+        freshIds.add(id)
+      }
+      if (!current) freshDrafts.delete(id)
+    }
+    if (freshIds || hasSceneHistoryDrafts()) {
+      freshIds ??= new Set()
       const before = projectSnapshot(snapshotOf(beforeTransaction), freshIds)
       const after = projectSnapshot(snapshotOf(state), freshIds)
       const ids = new Set(commit.changedIds)
@@ -586,14 +773,40 @@ export function createDocumentFacade(
         [after, state],
       ] as const)
         for (const id of recordEdits(view.nodes, base.nodes)?.keys() ?? []) ids.add(id as AnyNodeId)
-      const patch = snapshotPatch(before, after, ids)
+      const patch = authoredHistoryPatch(
+        snapshotPatch(before, after, ids),
+        (id) => before.nodes[id],
+        (id) => after.nodes[id],
+      )
+      // A host write has no local authorship evidence. It cannot revoke
+      // the direct writes hidden by an active placement.
+      const authored =
+        commit.patch.authored && draftWrites
+          ? mergeAuthoredWrites(draftWrites, commit.patch.authored)
+          : commit.patch.authored
+      const carried = authored ?? draftWrites
+      draftWrites =
+        carried &&
+        new Map(
+          [...carried].filter(
+            ([id]) => after.nodes[id as AnyNodeId] !== state.nodes[id as AnyNodeId],
+          ),
+        )
       if (patchIsEmpty(patch)) {
         projectedCommit = null
         return null
       }
       projectedBefore = before
       projectedAfter = after
-      projectedCommit = { ...commit, patch, inverse: snapshotPatch(after, before, ids) }
+      projectedCommit = {
+        ...commit,
+        patch: { ...patch, authored },
+        inverse: authoredHistoryPatch(
+          snapshotPatch(after, before, ids),
+          (id) => after.nodes[id],
+          (id) => before.nodes[id],
+        ),
+      }
       const retainedBefore = sceneSnapshotBoundary(before)
       const retainedAfter = sceneSnapshotBoundary(after)
       return { commit: projectedCommit, before: () => retainedBefore, after: () => retainedAfter }
@@ -613,24 +826,31 @@ export function createDocumentFacade(
     }
     return { ...record, commit: { ...commit, patch, inverse: onlyImages(commit.inverse) } }
   }
-  document.history.subscribe(() => {
+  const publishCursor = () => {
     const entries = document.history.entries()
     const current = temporal.getState()
     const past = entries.past.map(tokenFor),
       future = entries.future.map(tokenFor)
     const same = (a: SceneSnapshot[], b: SceneSnapshot[]) =>
       a.length === b.length && a.every((token, i) => token === b[i])
+    const pastUnchanged = same(past, current.pastStates)
+    const futureUnchanged = same(future, current.futureStates)
+    if (pastUnchanged && futureUnchanged) return
     setTemporal({
-      pastStates: same(past, current.pastStates) ? current.pastStates : past,
-      futureStates: same(future, current.futureStates) ? current.futureStates : future,
+      pastStates: pastUnchanged ? current.pastStates : past,
+      futureStates: futureUnchanged ? current.futureStates : future,
     })
+  }
+  document.history.subscribe(() => {
+    if (!replayingCursor) publishCursor()
   })
   document.registerSettler(
     (commit, tx) => {
       if ((commit.kind === 'undo' || commit.kind === 'redo') && hasSceneHistoryDrafts()) {
         const view = document.retainedView()
         const durable = projectSnapshot(view, freshDrafts)
-        const restored = withDraftsRestored(beforeTransaction.nodes, durable.nodes) ?? durable.nodes
+        const restored =
+          withDraftsRestored(beforeTransaction.nodes, durable.nodes, view.nodes) ?? durable.nodes
         writeState(tx, { ...state, ...view } as SceneState, { nodes: restored })
         const restoreIds = new Set([...commit.changedIds, ...(recordEdits(restored)?.keys() ?? [])])
         for (const id of restoreIds) {
@@ -645,6 +865,14 @@ export function createDocumentFacade(
         }
       }
       setView()
+      // Marked before anyone hears of it. Persisted rows can still carry a placement flag: only
+      // a placement started in this document owns a draft, never a flag read from disk.
+      const draftWriter = sceneDraftWriter()
+      if (draftWriter) draftWriter(commit.changedIds, state)
+      else if (commit.kind === 'edit')
+        for (const id of commit.changedIds)
+          if (!beforeTransaction.nodes[id] && state.nodes[id]?.metadata?.isNew === true)
+            freshDrafts.add(id)
       if (commit.kind === 'undo' || commit.kind === 'redo') {
         for (const id of getHistoryDirtyNodeIds(
           beforeTransaction.nodes,
@@ -654,41 +882,45 @@ export function createDocumentFacade(
           state.markDirty(id)
         for (const id of commit.changedIds) if (!state.nodes[id]) state.clearDirty(id)
       }
-      if (document.hasKind('element')) {
-        const seen = new Set<AnyNodeId>()
-        const invalidate = (id: AnyNodeId) => {
-          if (seen.has(id)) return
-          seen.add(id)
-          const previous = beforeTransaction?.nodes[id]
-          if (previous?.type === 'element' && previous.hostedBy)
-            invalidate(previous.hostedBy.hostId)
-          const node = document.get(id)
-          if (node?.type === 'element-type') {
-            for (const user of document.byType(id)) invalidate(user.id)
-          } else if (node?.type === 'element') {
-            state.markDirty(id)
-            if (node.hostedBy) invalidate(node.hostedBy.hostId)
-            // Hosted frames may depend on a changed surface or placement of their parent.
-            for (const child of document.byHost(id))
-              if (child.type === 'element') invalidate(child.id)
-          }
+      const seen = new Set<AnyNodeId>()
+      const invalidate = (id: AnyNodeId) => {
+        if (seen.has(id)) return
+        seen.add(id)
+        const previous = beforeTransaction?.nodes[id]
+        if (isElementNode(previous) && previous.hostedBy) invalidate(previous.hostedBy.hostId)
+        const node = document.get(id)
+        if (supportsIntent(node)) state.markDirty(id)
+        if (node?.type === 'element-type') {
+          for (const user of document.byType(id)) invalidate(user.id)
+        } else if (isElementNode(node)) {
+          if (node.hostedBy) invalidate(node.hostedBy.hostId)
+          // Hosted frames may depend on a changed surface or placement of their parent.
+          for (const child of document.byHost(id)) if (isElementNode(child)) invalidate(child.id)
         }
-        for (const id of commit.changedIds) invalidate(id)
       }
+      for (const id of commit.changedIds) invalidate(id)
       const notify = () => runWithSceneCommitNodeIds(commit.changedIds, dispatch)
       if (commit.kind !== 'edit') runAsSceneHistoryRestore(notify)
       else notify()
     },
     { replay: true },
   )
+  document.setViewRefresher((repaired) => {
+    setView()
+    if (repaired)
+      for (const id of repaired) if (state.nodes[id as AnyNodeId]) state.markDirty(id as AnyNodeId)
+  })
   document.subscribe((commit: DocumentCommit) => {
     environment.run(() => {
       const before = beforeTransaction
       if (commit.kind === 'load') {
+        freshDrafts.clear()
+        draftWrites = undefined
         setView()
         runAsSceneHistoryRestore(() => runWithSceneCommitNodeIds(commit.changedIds, dispatch))
       }
       if (commit.kind === 'load') {
+        pending = undefined
         if (loading === 'default')
           notifySceneCommit({
             origin: 'load',
@@ -701,6 +933,28 @@ export function createDocumentFacade(
       }
       if (projectedCommit === null && commit.kind === 'edit' && !forcedMeta?.publish) return
       if (
+        paused &&
+        commit.kind === 'edit' &&
+        commit.origin === 'local' &&
+        forcedMeta?.publish === undefined &&
+        commit.history === 'ignore'
+      ) {
+        const current = projectedAfter ?? snapshotOf(state)
+        const writes = (projectedCommit?.patch ?? commit.patch).authored
+        const authored = pending ? mergeAuthoredWrites(pending.authored, writes) : writes
+        pending ??= {
+          before: projectedBefore ?? snapshotOf(before),
+          current,
+          ids: new Set(),
+          author: commit.author,
+        }
+        pending.authored = authored
+        pending.current = current
+        for (const id of commit.changedIds) pending.ids.add(id)
+        return
+      }
+      publishPending()
+      if (
         forcedMeta?.publish !== false &&
         (forcedMeta?.publish ||
           commit.history === 'record' ||
@@ -709,11 +963,14 @@ export function createDocumentFacade(
       ) {
         notifySceneCommit({
           origin: commit.origin,
+          ...(commit.kind === 'undo' || commit.kind === 'redo' ? { replay: commit.kind } : {}),
           ...(commit.author ? { author: commit.author } : {}),
           before: projectedBefore ?? snapshotOf(before),
           current: projectedAfter ?? snapshotOf(state),
           changedNodeIds: commit.changedIds,
-          patch: projectedCommit?.patch ?? commit.patch,
+          patch: automaticAmendment
+            ? { ...(projectedCommit?.patch ?? commit.patch), automatic: true }
+            : (projectedCommit?.patch ?? commit.patch),
           inverse: projectedCommit?.inverse ?? commit.inverse,
         })
         if (commit.kind === 'edit' && commit.history === 'record' && !document.history.isPaused())

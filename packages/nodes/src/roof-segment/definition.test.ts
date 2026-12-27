@@ -3,14 +3,13 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  type ExtentHandle,
   getActiveRoofHeight,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   LevelNode,
-  type LinearResizeHandle,
   nodeRegistry,
-  type RadialResizeHandle,
   RoofNode,
-  type RoofSegmentNode,
+  RoofSegmentNode,
   registerNode,
   type SceneApi,
   useScene,
@@ -21,7 +20,7 @@ import { renderPlugin } from '@pascal-app/nodes/render'
 import { roofSegmentDefinition } from './definition'
 
 function segment(overrides: Partial<RoofSegmentNode> = {}): RoofSegmentNode {
-  return {
+  return RoofSegmentNode.parse({
     object: 'node',
     id: 'rseg_test',
     type: 'roof-segment',
@@ -48,7 +47,7 @@ function segment(overrides: Partial<RoofSegmentNode> = {}): RoofSegmentNode {
     dutchWaistLengthRatio: 1,
     children: [],
     ...overrides,
-  } as RoofSegmentNode
+  })
 }
 
 function handles(node: RoofSegmentNode = segment()): HandleDescriptor<RoofSegmentNode>[] {
@@ -58,19 +57,19 @@ function handles(node: RoofSegmentNode = segment()): HandleDescriptor<RoofSegmen
   ) as HandleDescriptor<RoofSegmentNode>[]
 }
 
-function linear(axis: 'x' | 'z', anchor: 'min' | 'max'): LinearResizeHandle<RoofSegmentNode> {
+function linear(axis: 'x' | 'z', anchor: 'min' | 'max'): ExtentHandle<RoofSegmentNode> {
   const handle = handles().find(
-    (h): h is LinearResizeHandle<RoofSegmentNode> =>
-      h.kind === 'linear-resize' && h.axis === axis && h.anchor === anchor,
+    (h): h is ExtentHandle<RoofSegmentNode> =>
+      h.kind === 'extent' && h.axis === axis && h.anchor === anchor,
   )
   if (!handle) throw new Error(`Missing ${axis}/${anchor} handle`)
   return handle
 }
 
-function pitchHandle(): LinearResizeHandle<RoofSegmentNode> {
+function pitchHandle(): ExtentHandle<RoofSegmentNode> {
   const handle = handles().find(
-    (h): h is LinearResizeHandle<RoofSegmentNode> =>
-      h.kind === 'linear-resize' && h.axis === 'y' && typeof h.min === 'function',
+    (h): h is ExtentHandle<RoofSegmentNode> =>
+      h.kind === 'extent' && h.axis === 'y' && typeof h.min === 'function',
   )
   if (!handle) throw new Error('Missing pitch handle')
   return handle
@@ -78,17 +77,21 @@ function pitchHandle(): LinearResizeHandle<RoofSegmentNode> {
 
 describe('roof-segment resize handles', () => {
   test('versions the persisted roof segment schema', () => {
-    expect(roofSegmentDefinition.schemaVersion).toBe(7)
+    expect(roofSegmentDefinition.schemaVersion).toBe(8)
   })
 
   test('uses one center-anchored radius handle for a conical segment', () => {
     const node = segment({ roofType: 'conical', width: 6, depth: 6 })
     const conicalHandles = handles(node)
     const radiusHandles = conicalHandles.filter(
-      (handle): handle is RadialResizeHandle<RoofSegmentNode> => handle.kind === 'radial-resize',
+      (handle): handle is ExtentHandle<RoofSegmentNode> =>
+        handle.kind === 'extent' && handle.field === 'radius',
     )
     const sideHandles = conicalHandles.filter(
-      (handle) => handle.kind === 'linear-resize' && (handle.axis === 'x' || handle.axis === 'z'),
+      (handle) =>
+        handle.kind === 'extent' &&
+        handle.field !== 'radius' &&
+        (handle.axis === 'x' || handle.axis === 'z'),
     )
     const radiusHandle = radiusHandles[0]
 
@@ -100,7 +103,7 @@ describe('roof-segment resize handles', () => {
       depth: 8,
       position: [10, 0, 20],
     })
-    expect(conicalHandles.some((handle) => handle.kind === 'arc-resize')).toBe(false)
+    expect(conicalHandles.some((handle) => handle.kind === 'angle')).toBe(false)
   })
 
   test('place shed side handles at roof level', () => {
@@ -285,4 +288,24 @@ test('render roof slots expose glazed finishes without a paint contribution', ()
     slots(segment({ roofType: 'gable', roofSystem: 'glazed' })).map((slot) => slot.slotId),
   ).toEqual(['glazing-frame', 'glazing-glass', 'glazing-solid'])
   expect(render.capabilities.paint).toBeUndefined()
+})
+
+test('a fitted small repair keeps its scale through the 3D extent handle and the minimum for generated sheds stays in force', () => {
+  const sheet = segment({
+    width: 0.11,
+    depth: 0.07,
+    fittedSurface: {
+      width: 0.11,
+      depth: 0.07,
+      positions: [-0.055, 0, -0.035, 0.055, 0, -0.035, -0.055, 0, 0.035],
+      indices: [0, 1, 2],
+    },
+  })
+  for (const axis of ['x', 'z'] as const) {
+    const handle = linear(axis, 'min')
+    const min = handle.min
+    if (typeof min !== 'function') throw Error('Missing dynamic bounds')
+    expect(min(sheet, undefined as never)).toBeLessThan(sheet.depth)
+    expect(min(segment(), undefined as never)).toBe(0.5)
+  }
 })

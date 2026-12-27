@@ -2,14 +2,17 @@
 
 import { ChevronDown } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { cn } from '../../../lib/utils'
+import { IntentPanelContext } from './intent-panel-context'
 
 interface PanelSectionProps {
   title: string
   children: React.ReactNode
   defaultExpanded?: boolean
   className?: string
+  /** Optional locale-independent section id for definition-generated intent rows. */
+  sectionId?: string
 }
 
 export function PanelSection({
@@ -17,12 +20,16 @@ export function PanelSection({
   children,
   defaultExpanded = true,
   className,
+  sectionId,
 }: PanelSectionProps) {
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
+  const intentPanel = useContext(IntentPanelContext)
+  const generatedTopRow = sectionId ? intentPanel?.renderSectionTopRow?.(sectionId) : null
 
   return (
     <motion.div
       className={cn('flex shrink-0 flex-col overflow-hidden border-border border-b', className)}
+      data-panel-section={sectionId ?? title}
       layout
       transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
     >
@@ -54,7 +61,10 @@ export function PanelSection({
             initial={{ height: 0, opacity: 0 }}
             transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
           >
-            <div className="flex flex-col gap-1.5 p-3 pt-2">{children}</div>
+            <div className="flex flex-col gap-1.5 p-3 pt-2" data-panel-section-body>
+              {generatedTopRow}
+              {children}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

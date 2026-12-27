@@ -3,14 +3,15 @@ import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Euler, Matrix4, Vector3 } from 'three'
 import { fittingLegLength } from '../duct-fitting/ports'
 import { rectSectionAxes } from '../duct-segment/profile'
-import { type DuctProfile, profileDiameterIn } from './auto-fitting'
+import { type DuctProfile, profileDiameterM } from './auto-fitting'
 
 export function ductProfilesMatch(a: DuctProfile, b: DuctProfile): boolean {
   return (
     a.shape === b.shape &&
     (a.shape === 'round'
-      ? Math.abs(a.diameter - b.diameter) < 1e-5
-      : Math.abs(a.width - b.width) < 1e-5 && Math.abs(a.height - b.height) < 1e-5)
+      ? Math.abs(a.diameter - b.diameter) < 1e-5 * 0.0254
+      : Math.abs(a.width - b.width) < 1e-5 * 0.0254 &&
+        Math.abs(a.height - b.height) < 1e-5 * 0.0254)
   )
 }
 
@@ -26,7 +27,7 @@ export function planDuctAdapter(
   const width = widthAxis?.clone() ?? rectSectionAxes(axis).width
   const height = new Vector3().crossVectors(width, axis).normalize()
   const rotation = new Euler().setFromRotationMatrix(new Matrix4().makeBasis(axis, height, width))
-  const diameter = profileDiameterIn(source)
+  const diameter = profileDiameterM(source)
   const leg = fittingLegLength(diameter)
   const position = new Vector3(...port.position).addScaledVector(axis, leg)
   const fittingType = source.shape === target.shape ? 'reducer' : 'transition'
@@ -40,7 +41,7 @@ export function planDuctAdapter(
     shape: source.shape,
     shape2: target.shape,
     diameter,
-    diameter2: profileDiameterIn(target),
+    diameter2: profileDiameterM(target),
     width: source.width,
     height: source.height,
     width2: target.width,

@@ -1,8 +1,11 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  analyzePortConnectivity,
   DuctSegmentNode,
   type PortConnection,
+  resolveConnectivityUpdates,
+  withPortTopologyLinks,
 } from '@pascal-app/core'
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Vector3 } from 'three'
@@ -14,8 +17,9 @@ import {
   type ElbowJointPlan,
   planElbowAtPort,
   planElbowRealign,
-  profileDiameterIn,
+  profileDiameterM,
 } from './auto-fitting'
+import { isPortKind, linkedScenePorts } from './linked-port'
 
 /**
  * Center-cube vertical-move auto-routing for duct runs.
@@ -48,8 +52,8 @@ import {
 
 type Point = [number, number, number]
 
-/** Joint-coincidence epsilon (m), matching core's port connectivity. */
-const COINCIDENT_EPS_M = 0.05
+/** Geometry tolerance for routing an already linked joint. */
+const ROUTE_TOLERANCE_M = 0.05
 /** Shortest riser worth minting — below this there's no room to offset, so
  *  the caller keeps the plain vertical translate. */
 const MIN_RISER_M = 0.05
@@ -105,24 +109,6 @@ function distSq(a: Point | readonly number[], b: Point | readonly number[]): num
   return dx * dx + dy * dy + dz * dz
 }
 
-function addPoint(a: Point, b: Point): Point {
-  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-function subPoint(a: Point, b: Point): Point {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-function lenSq(v: Point): number {
-  return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
-}
-
-function decompose(delta: Point, axis: Point): { parallel: Point; perp: Point } {
-  const dot = delta[0] * axis[0] + delta[1] * axis[1] + delta[2] * axis[2]
-  const parallel: Point = [axis[0] * dot, axis[1] * dot, axis[2] * dot]
-  return { parallel, perp: subPoint(delta, parallel) }
-}
-
 function distToAxisSq(point: Point, origin: Point, axis: Point): number {
   const dx = point[0] - origin[0]
   const dy = point[1] - origin[1]
@@ -135,7 +121,7 @@ function distToAxisSq(point: Point, origin: Point, axis: Point): number {
 }
 
 function crossesVerticalTarget(startY: number, endY: number, targetY: number): boolean {
-  return Math.abs(endY - targetY) <= COINCIDENT_EPS_M || (startY - targetY) * (endY - targetY) < 0
+  return Math.abs(endY - targetY) <= ROUTE_TOLERANCE_M || (startY - targetY) * (endY - targetY) < 0
 }
 
 /** Outward unit direction at the run endpoint `idx` (0 = start, last = end). */
@@ -145,115 +131,6 @@ function endpointOutwardDir(path: ReadonlyArray<readonly number[]>, idx: number)
   const d: Point = [a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!]
   const len = Math.hypot(d[0], d[1], d[2])
   return len < 1e-9 ? [1, 0, 0] : [d[0] / len, d[1] / len, d[2] / len]
-}
-
-function endpointAxis(path: Point[], portId: string): Point {
-  const n = path.length
-  const [a, b] = portId === 'start' ? [path[1]!, path[0]!] : [path[n - 2]!, path[n - 1]!]
-  const dir = subPoint(b, a)
-  const l2 = lenSq(dir)
-  if (l2 < 1e-12) return [0, 0, 0]
-  const l = Math.sqrt(l2)
-  return [dir[0] / l, dir[1] / l, dir[2] / l]
-}
-
-function collectDuctPortsFromNodes(
-  nodes: Record<string, AnyNode>,
-  excludeNodeId: AnyNodeId,
-): ScenePort[] {
-  const ports: ScenePort[] = []
-  for (const node of Object.values(nodes)) {
-    if (!node || node.id === excludeNodeId) continue
-    if (node.type === 'duct-fitting') {
-      ports.push(
-        ...getDuctFittingPorts(node as DuctFittingNode).map((port) => ({
-          ...port,
-          nodeId: node.id as AnyNodeId,
-        })),
-      )
-    } else if (node.type === 'duct-segment') {
-      const duct = node as DuctSegmentNode
-      if (duct.path.length < 2) continue
-      ports.push(
-        {
-          id: 'start',
-          nodeId: duct.id as AnyNodeId,
-          position: duct.path[0]!,
-          direction: endpointOutwardDir(duct.path, 0),
-          diameter: 0,
-          system: duct.system,
-        },
-        {
-          id: 'end',
-          nodeId: duct.id as AnyNodeId,
-          position: duct.path[duct.path.length - 1]!,
-          direction: endpointOutwardDir(duct.path, duct.path.length - 1),
-          diameter: 0,
-          system: duct.system,
-        },
-      )
-    }
-  }
-  return ports
-}
-
-function collectDuctConnections(
-  duct: DuctSegmentNode,
-  nodes: Record<string, AnyNode>,
-  scenePorts: ScenePort[],
-): PortConnection[] {
-  const eps2 = COINCIDENT_EPS_M * COINCIDENT_EPS_M
-  const portsByNode = new Map<AnyNodeId, ScenePort[]>()
-  for (const port of scenePorts) {
-    const list = portsByNode.get(port.nodeId) ?? []
-    list.push(port)
-    portsByNode.set(port.nodeId, list)
-  }
-
-  const connections = new Map<AnyNodeId, PortConnection>()
-  const queue: ScenePort[] = []
-  for (const endIdx of duct.path.length > 1 ? [0, duct.path.length - 1] : [0]) {
-    const end = duct.path[endIdx]!
-    queue.push({
-      id: endIdx === 0 ? 'start' : 'end',
-      nodeId: duct.id as AnyNodeId,
-      position: end,
-      direction: endpointOutwardDir(duct.path, endIdx),
-      diameter: 0,
-      system: duct.system,
-    })
-  }
-
-  while (queue.length > 0) {
-    const source = queue.shift()!
-    for (const mate of scenePorts) {
-      if (mate.nodeId === source.nodeId) continue
-      if (source.system && mate.system && source.system !== mate.system) continue
-      if (distSq(mate.position, source.position) > eps2) continue
-      if (connections.has(mate.nodeId)) continue
-      const node = nodes[mate.nodeId]
-      if (!node) continue
-      if (node.type === 'duct-segment') {
-        connections.set(mate.nodeId, {
-          kind: 'run',
-          nodeId: mate.nodeId,
-          startPath: (node as DuctSegmentNode).path.map((p) => [...p] as Point),
-        })
-      } else if (node.type === 'duct-fitting') {
-        connections.set(mate.nodeId, {
-          kind: 'rigid-node',
-          nodeId: mate.nodeId,
-          startPosition: [...(node as DuctFittingNode).position] as Point,
-        })
-      } else {
-        continue
-      }
-      for (const port of portsByNode.get(mate.nodeId) ?? []) {
-        if (port.id !== mate.id) queue.push(port)
-      }
-    }
-  }
-  return [...connections.values()]
 }
 
 function mergeUpdates(
@@ -276,150 +153,14 @@ function uniqueNodeIds(ids: AnyNodeId[]): AnyNodeId[] {
 function resolveExplicitFollowUpdates(args: {
   duct: DuctSegmentNode
   followPath: Point[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
 }): { id: AnyNodeId; data: Partial<AnyNode> }[] {
-  const eps2 = COINCIDENT_EPS_M * COINCIDENT_EPS_M
-  const movedId = args.duct.id as AnyNodeId
-  type LocalPort = { id: string; nodeId: AnyNodeId; position: Point; system?: string }
-  type LocalNode = {
-    id: AnyNodeId
-    role: 'run' | 'fitting'
-    ports: LocalPort[]
-    path?: Point[]
-    position?: Point
-  }
-  const portsByNode = new Map<AnyNodeId, LocalPort[]>()
-  const addPort = (port: LocalPort) => {
-    const list = portsByNode.get(port.nodeId) ?? []
-    list.push(port)
-    portsByNode.set(port.nodeId, list)
-  }
-
-  if (args.duct.path.length >= 2) {
-    addPort({
-      id: 'start',
-      nodeId: movedId,
-      position: [...args.duct.path[0]!] as Point,
-      system: args.duct.system,
-    })
-    addPort({
-      id: 'end',
-      nodeId: movedId,
-      position: [...args.duct.path[args.duct.path.length - 1]!] as Point,
-      system: args.duct.system,
-    })
-  }
-
-  for (const port of args.scenePorts) {
-    const node = args.nodesById[port.nodeId]
-    if (!node) continue
-    let id = port.id
-    if (node.type === 'duct-segment') {
-      const path = (node as DuctSegmentNode).path
-      if (path.length < 2) continue
-      if (distSq(port.position, path[0]!) <= eps2) id = 'start'
-      else if (distSq(port.position, path[path.length - 1]!) <= eps2) id = 'end'
-    }
-    addPort({
-      id,
-      nodeId: port.nodeId,
-      position: [...port.position] as Point,
-      system: port.system,
-    })
-  }
-
-  const nodes = new Map<AnyNodeId, LocalNode>()
-  for (const [id, ports] of portsByNode) {
-    if (id === movedId) {
-      nodes.set(id, { id, role: 'run', ports, path: args.duct.path.map((p) => [...p] as Point) })
-      continue
-    }
-    const node = args.nodesById[id]
-    if (!node) continue
-    if (node.type === 'duct-segment') {
-      nodes.set(id, {
-        id,
-        role: 'run',
-        ports,
-        path: (node as DuctSegmentNode).path.map((p) => [...p] as Point),
-      })
-    } else if (node.type === 'duct-fitting') {
-      nodes.set(id, {
-        id,
-        role: 'fitting',
-        ports,
-        position: [...(node as DuctFittingNode).position] as Point,
-      })
-    }
-  }
-
-  const adjacency = new Map<string, { nodeId: AnyNodeId; portId: string }[]>()
-  const key = (nodeId: AnyNodeId, portId: string) => `${nodeId}:${portId}`
-  const allPorts = [...nodes.values()].flatMap((node) => node.ports)
-  for (let i = 0; i < allPorts.length; i++) {
-    const a = allPorts[i]!
-    for (let j = i + 1; j < allPorts.length; j++) {
-      const b = allPorts[j]!
-      if (a.nodeId === b.nodeId) continue
-      if (a.system && b.system && a.system !== b.system) continue
-      if (distSq(a.position, b.position) > eps2) continue
-      const ak = key(a.nodeId, a.id)
-      const bk = key(b.nodeId, b.id)
-      adjacency.set(ak, [...(adjacency.get(ak) ?? []), { nodeId: b.nodeId, portId: b.id }])
-      adjacency.set(bk, [...(adjacency.get(bk) ?? []), { nodeId: a.nodeId, portId: a.id }])
-    }
-  }
-
-  const queue: { nodeId: AnyNodeId; portId: string; delta: Point }[] = []
-  const visited = new Set<AnyNodeId>([movedId])
-  const enqueueMates = (nodeId: AnyNodeId, portId: string, delta: Point) => {
-    for (const mate of adjacency.get(key(nodeId, portId)) ?? []) {
-      if (visited.has(mate.nodeId)) continue
-      queue.push({ ...mate, delta })
-    }
-  }
-
-  const start = args.duct.path[0]
-  const nextStart = args.followPath[0]
-  if (start && nextStart) {
-    const delta = subPoint(nextStart as Point, start as Point)
-    if (lenSq(delta) > 1e-8) enqueueMates(movedId, 'start', delta)
-  }
-  const last = args.duct.path.length - 1
-  const end = args.duct.path[last]
-  const nextEnd = args.followPath[last]
-  if (end && nextEnd) {
-    const delta = subPoint(nextEnd as Point, end as Point)
-    if (lenSq(delta) > 1e-8) enqueueMates(movedId, 'end', delta)
-  }
-
-  const results: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
-  while (queue.length > 0) {
-    const { nodeId, portId, delta } = queue.shift()!
-    if (visited.has(nodeId)) continue
-    visited.add(nodeId)
-    const node = nodes.get(nodeId)
-    if (!node) continue
-    if (node.role === 'fitting') {
-      const position = addPoint(node.position!, delta)
-      results.push({ id: nodeId, data: { position } as Partial<AnyNode> })
-      for (const port of node.ports) {
-        if (port.id !== portId) enqueueMates(nodeId, port.id, delta)
-      }
-      continue
-    }
-    const path = node.path!.map((p) => [...p] as Point)
-    const nearIdx = portId === 'start' ? 0 : path.length - 1
-    const farPortId = portId === 'start' ? 'end' : 'start'
-    const axis = endpointAxis(path, portId)
-    const { parallel, perp } = decompose(delta, axis)
-    const nextPath = path.map((p) => addPoint(p, perp))
-    nextPath[nearIdx] = addPoint(nextPath[nearIdx]!, parallel)
-    results.push({ id: nodeId, data: { path: nextPath } as Partial<AnyNode> })
-    if (lenSq(perp) > 1e-8) enqueueMates(nodeId, farPortId, perp)
-  }
-  return results
+  return (
+    resolveConnectivityUpdates(analyzePortConnectivity(args.duct, args.nodesById), {
+      ...args.duct,
+      path: args.followPath,
+    }) ?? []
+  )
 }
 
 /** Classifies whether the partner run's segment ADJACENT to its tip at
@@ -438,7 +179,7 @@ function alignedVerticalRiserStretch(
   if (tip !== 0 && tip !== path.length - 1) return null // not an endpoint joint
   const adj = tip === 0 ? path[1]! : path[path.length - 2]!
   const dxz = Math.hypot(adj[0]! - endPos[0], adj[2]! - endPos[2])
-  if (dxz > COINCIDENT_EPS_M) return null
+  if (dxz > ROUTE_TOLERANCE_M) return null
   const originalSpan = adj[1]! - endPos[1]
   if (Math.abs(originalSpan) <= MIN_RISER_M) return null
   const nextSpan = adj[1]! - liftedEnd[1]
@@ -503,7 +244,7 @@ function planElbowFromCollar(args: {
   profile: DuctProfile
 }): ElbowJointPlan | null {
   const { collarPoint, elbowPortOutDir, awayDir, duct, profile } = args
-  const leg = fittingLegLength(profileDiameterIn(profile))
+  const leg = fittingLegLength(profileDiameterM(profile))
   const junction: Point = [
     collarPoint[0] - elbowPortOutDir[0] * leg,
     collarPoint[1] - elbowPortOutDir[1] * leg,
@@ -514,7 +255,7 @@ function planElbowFromCollar(args: {
 }
 
 function elbowProfilePatch(profile: DuctProfile): Partial<DuctFittingNode> {
-  const diameter = profileDiameterIn(profile)
+  const diameter = profileDiameterM(profile)
   return {
     shape: profile.shape,
     width: profile.width,
@@ -560,7 +301,6 @@ function directRiserCollapseAction(args: {
   ductPortDir: Point
   profilePatch: Partial<DuctFittingNode>
   connections: PortConnection[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
   eps2: number
   allowEarlySnap: boolean
@@ -574,7 +314,6 @@ function directRiserCollapseAction(args: {
     ductPortDir,
     profilePatch,
     connections,
-    scenePorts,
     nodesById,
     eps2,
     allowEarlySnap,
@@ -582,15 +321,14 @@ function directRiserCollapseAction(args: {
   const tip = riserPath.findIndex((p) => distSq(p, riserTopPoint) <= eps2)
   if (tip !== 0 && tip !== riserPath.length - 1) return null
   const farPoint = tip === 0 ? riserPath[1]! : riserPath[riserPath.length - 2]!
-  const farPort = scenePorts.find(
-    (sp) =>
-      sp.nodeId !== riserId &&
-      distSq(sp.position, farPoint) <= eps2 &&
+  const farPort =
+    nodesById[riserId] &&
+    linkedScenePorts(nodesById[riserId]!, tip === 0 ? 'end' : 'start', nodesById).find((sp) =>
       connections.some((c) => c.nodeId === sp.nodeId && c.kind !== 'run'),
-  )
+    )
   if (!farPort) return null
   const lower = nodesById[farPort.nodeId]
-  if (lower?.type !== 'duct-fitting') return null
+  if (!isPortKind(lower, 'duct-fitting')) return null
   const lowerElbow = { ...(lower as DuctFittingNode), ...profilePatch } as DuctFittingNode
   if (lowerElbow.fittingType !== 'elbow') return null
 
@@ -603,7 +341,7 @@ function directRiserCollapseAction(args: {
     realign.collarPoint[2],
   ]
   if (distToAxisSq(collarOnLiftedLevel, liftedDuctPoint, ductPortDir) > eps2) return null
-  if (Math.abs(realign.collarPoint[1] - liftedDuctPoint[1]) > COINCIDENT_EPS_M) {
+  if (Math.abs(realign.collarPoint[1] - liftedDuctPoint[1]) > ROUTE_TOLERANCE_M) {
     if (
       allowEarlySnap ||
       crossesVerticalTarget(ductEndPoint[1], liftedDuctPoint[1], realign.collarPoint[1])
@@ -634,7 +372,6 @@ function fittingRiserAction(args: {
   profilePatch: Partial<DuctFittingNode>
   dy: number
   connections: PortConnection[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
   eps2: number
   allowEarlySnap: boolean
@@ -648,7 +385,6 @@ function fittingRiserAction(args: {
     profilePatch,
     dy,
     connections,
-    scenePorts,
     nodesById,
     eps2,
     allowEarlySnap,
@@ -656,11 +392,8 @@ function fittingRiserAction(args: {
   const ports = getDuctFittingPorts(fitting)
   for (const port of ports) {
     if (port.id === matedPortId) continue
-    const otherPort = scenePorts.find(
-      (sp) =>
-        sp.nodeId !== fitting.id &&
-        distSq(sp.position, port.position) <= eps2 &&
-        connections.some((c) => c.nodeId === sp.nodeId && c.kind === 'run'),
+    const otherPort = linkedScenePorts(fitting, port.id, nodesById).find((sp) =>
+      connections.some((c) => c.nodeId === sp.nodeId && c.kind === 'run'),
     )
     if (!otherPort) continue
     const partner = nodesById[otherPort.nodeId]
@@ -675,19 +408,19 @@ function fittingRiserAction(args: {
         continue
       }
       const farPoint = tip === 0 ? partnerPath[1]! : partnerPath[partnerPath.length - 2]!
-      const farPort = scenePorts.find(
-        (sp) =>
-          sp.nodeId !== fitting.id &&
-          sp.nodeId !== otherPort.nodeId &&
-          distSq(sp.position, farPoint) <= eps2 &&
-          connections.some((c) => c.nodeId === sp.nodeId && c.kind !== 'run'),
-      )
+      const farPort =
+        partner &&
+        linkedScenePorts(partner, tip === 0 ? 'end' : 'start', nodesById).find(
+          (sp) =>
+            sp.nodeId !== fitting.id &&
+            connections.some((c) => c.nodeId === sp.nodeId && c.kind !== 'run'),
+        )
       if (!farPort) {
         if (stretch === 'stretch') return { status: 'stretch' }
         continue
       }
       const lower = nodesById[farPort.nodeId]
-      if (lower?.type !== 'duct-fitting') {
+      if (!isPortKind(lower, 'duct-fitting')) {
         if (stretch === 'stretch') return { status: 'stretch' }
         continue
       }
@@ -711,7 +444,7 @@ function fittingRiserAction(args: {
         if (stretch === 'stretch') return { status: 'stretch' }
         continue
       }
-      if (Math.abs(realign.collarPoint[1] - liftedDuctPoint[1]) > COINCIDENT_EPS_M) {
+      if (Math.abs(realign.collarPoint[1] - liftedDuctPoint[1]) > ROUTE_TOLERANCE_M) {
         if (
           crossesVerticalTarget(ductEndPoint[1], liftedDuctPoint[1], realign.collarPoint[1]) ||
           (allowEarlySnap && stretch === 'invalid')
@@ -748,8 +481,6 @@ export function planVerticalOffsets(args: {
   profile: DuctProfile
   /** The drag-start connectivity snapshot's connections. */
   connections: PortConnection[]
-  /** Scene ports (excluding the lifted run) for partner direction lookup. */
-  scenePorts: ScenePort[]
   /** Drag-start node snapshots keyed by id, so a connected elbow's ORIGINAL
    *  pose can be re-aimed each frame (the live store carries the last frame's
    *  re-aim). */
@@ -768,17 +499,16 @@ function planVerticalOffsetsAtDy(
     dy: number
     profile: DuctProfile
     connections: PortConnection[]
-    scenePorts: ScenePort[]
     nodesById: Record<string, AnyNode>
   },
   routeDy: number,
   options: TransitionOptions,
 ): VerticalOffsetResult {
-  const { duct, profile, connections, scenePorts, nodesById } = args
+  const { duct, profile, connections, nodesById } = args
   const dy = routeDy
   // No connected ends: nothing to weld, so the caller plain-translates the run.
   if (connections.length === 0) return null
-  const leg = fittingLegLength(profileDiameterIn(profile))
+  const leg = fittingLegLength(profileDiameterM(profile))
   // A connected end that must MINT an offset (two elbows + a real riser) needs
   // room for both legs plus a non-degenerate riser. Checked per-end below, not
   // globally — a partner that's already a vertical riser just STRETCHES and
@@ -790,7 +520,7 @@ function planVerticalOffsetsAtDy(
   const vSign = Math.sign(dy)
   const up: Point = [0, vSign, 0]
   const down: Point = [0, -vSign, 0]
-  const eps2 = COINCIDENT_EPS_M * COINCIDENT_EPS_M
+  const eps2 = ROUTE_TOLERANCE_M * ROUTE_TOLERANCE_M
 
   // Lift the whole run; connected ends get adjusted below.
   const ductPath = startPath.map((p) => [p[0], p[1] + dy, p[2]] as Point)
@@ -809,12 +539,10 @@ function planVerticalOffsetsAtDy(
   for (const endIdx of last > 0 ? [0, last] : [0]) {
     const endPos = startPath[endIdx]!
     // Partner port sitting on this end, owned by a snapshotted connection.
-    const partnerPort = scenePorts.find(
-      (sp) =>
-        distSq(sp.position, endPos) <= eps2 && connections.some((c) => c.nodeId === sp.nodeId),
-    )
+    const partnerPort = linkedScenePorts(duct, endIdx === 0 ? 'start' : 'end', nodesById)[0]
     if (!partnerPort) continue // open end → just rides up
-    const conn = connections.find((c) => c.nodeId === partnerPort.nodeId)!
+    const conn = connections.find((c) => c.nodeId === partnerPort.nodeId)
+    if (!conn) continue
 
     const ductPortDir = endpointOutwardDir(startPath, endIdx)
     const liftedEnd: Point = [endPos[0], endPos[1] + dy, endPos[2]]
@@ -828,7 +556,7 @@ function planVerticalOffsetsAtDy(
     // shows a red preview rather than dragging the network up to absorb it).
     if (conn.kind !== 'run') {
       const partner = nodesById[conn.nodeId]
-      if (partner?.type !== 'duct-fitting') return { status: 'invalid' }
+      if (!isPortKind(partner, 'duct-fitting')) return { status: 'invalid' }
       const elbow = partner as DuctFittingNode
       const profilePatch = elbowProfilePatch(profile)
       const profiledElbow = { ...elbow, ...profilePatch } as DuctFittingNode
@@ -839,7 +567,7 @@ function planVerticalOffsetsAtDy(
           partnerPort.direction[1],
           partnerPort.direction[2],
         ]
-        const leg = fittingLegLength(profileDiameterIn(profile))
+        const leg = fittingLegLength(profileDiameterM(profile))
         const ductCollar: Point = [
           liftedEnd[0] - ductPortDir[0] * leg * 2,
           liftedEnd[1] - ductPortDir[1] * leg * 2,
@@ -879,7 +607,6 @@ function planVerticalOffsetsAtDy(
         profilePatch,
         dy,
         connections,
-        scenePorts,
         nodesById,
         eps2,
         allowEarlySnap: options.allowEarlySnap,
@@ -954,11 +681,10 @@ function planVerticalOffsetsAtDy(
     // height (a stretch needs no elbow-leg room).
     const partner = nodesById[conn.nodeId]
     const partnerPath = (partner as unknown as { path?: Point[] } | undefined)?.path
-    const riserStretch =
-      partner?.type === 'duct-segment'
-        ? alignedVerticalRiserStretch(partnerPath, endPos, liftedEnd, eps2)
-        : null
-    if (riserStretch === 'invalid' && partner?.type === 'duct-segment' && partnerPath) {
+    const riserStretch = isPortKind(partner, 'duct-segment')
+      ? alignedVerticalRiserStretch(partnerPath, endPos, liftedEnd, eps2)
+      : null
+    if (riserStretch === 'invalid' && isPortKind(partner, 'duct-segment') && partnerPath) {
       const collapse = directRiserCollapseAction({
         riserId: conn.nodeId,
         riserPath: partnerPath,
@@ -968,7 +694,6 @@ function planVerticalOffsetsAtDy(
         ductPortDir,
         profilePatch,
         connections,
-        scenePorts,
         nodesById,
         eps2,
         allowEarlySnap: options.allowEarlySnap,
@@ -1007,7 +732,7 @@ function planVerticalOffsetsAtDy(
 
     fittings.push(bottom.fitting, top.fitting)
     const partnerRoll =
-      partner?.type === 'duct-segment' && partner.shape !== 'round' ? partner.roll : 0
+      isPortKind(partner, 'duct-segment') && partner.shape !== 'round' ? partner.roll : 0
     risers.push(
       makeRiser(
         bottom.collarPoint,
@@ -1047,7 +772,6 @@ function continueAfterTransitionSnap(
     dy: number
     profile: DuctProfile
     connections: PortConnection[]
-    scenePorts: ScenePort[]
     nodesById: Record<string, AnyNode>
   },
   requestedDy: number,
@@ -1067,41 +791,37 @@ function continueAfterTransitionSnap(
   }
   if (options.depth >= MAX_TRANSITION_STEPS) return snapped
 
-  const nodesById: Record<string, AnyNode> = { ...args.nodesById }
-  for (const id of snapped.plan.delete ?? []) {
-    delete nodesById[id]
-  }
-  for (const update of snapped.plan.updates) {
-    const current = nodesById[update.id]
-    if (current) nodesById[update.id] = { ...current, ...update.data } as AnyNode
-  }
-  for (const update of resolveExplicitFollowUpdates({
+  const followed = resolveExplicitFollowUpdates({
     duct: args.duct,
     followPath: snapped.plan.followPath,
-    scenePorts: args.scenePorts,
     nodesById: args.nodesById,
-  })) {
-    const current = nodesById[update.id]
-    if (current) nodesById[update.id] = { ...current, ...update.data } as AnyNode
-  }
-  for (const node of [...snapped.plan.fittings, ...snapped.plan.risers]) {
-    nodesById[node.id as AnyNodeId] = node as AnyNode
-  }
-
-  const collapsedDuct = DuctSegmentNode.parse({
-    ...args.duct,
-    path: snapped.plan.ductPath,
   })
-  nodesById[collapsedDuct.id as AnyNodeId] = collapsedDuct as AnyNode
-  const scenePorts = collectDuctPortsFromNodes(nodesById, collapsedDuct.id as AnyNodeId)
-  const connections = collectDuctConnections(collapsedDuct, nodesById, scenePorts)
+  const changes = withPortTopologyLinks(args.nodesById, {
+    create: [...snapped.plan.fittings, ...snapped.plan.risers].map((node) => ({
+      node,
+      parentId: args.duct.parentId ?? undefined,
+    })),
+    update: [
+      ...followed,
+      ...snapped.plan.updates,
+      { id: args.duct.id, data: { path: snapped.plan.ductPath } },
+    ],
+    delete: snapped.plan.delete,
+  })
+  const nodesById: Record<string, AnyNode> = { ...args.nodesById }
+  for (const id of changes.delete ?? []) delete nodesById[id]
+  for (const op of changes.create ?? []) nodesById[op.node.id] = op.node
+  for (const update of changes.update ?? [])
+    if (nodesById[update.id])
+      nodesById[update.id] = { ...nodesById[update.id], ...update.data } as AnyNode
+  const collapsedDuct = nodesById[args.duct.id] as DuctSegmentNode
+  const connections = analyzePortConnectivity(collapsedDuct, nodesById).connections
   const continued = planVerticalOffsetsAtDy(
     {
       ...args,
       duct: collapsedDuct,
       dy: remainingDy,
       connections,
-      scenePorts,
       nodesById,
     },
     remainingDy,

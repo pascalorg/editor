@@ -61,6 +61,15 @@ const DRAWN_SYMBOLS = {
   '∠': { symbol: 'angle', advanceEm: 0.8 },
 } as const
 
+/**
+ * No bundled face carries U+2011 NON-BREAKING HYPHEN, so it prints as U+2010
+ * HYPHEN where the face has one and as "-" otherwise. Wrapping only breaks at
+ * white space, so the no-break property needs no glyph of its own.
+ */
+const NON_BREAKING_HYPHEN = 0x2011
+const HYPHEN = 0x2010
+const HYPHEN_MINUS = 0x2d
+
 type DrawnSymbol = (typeof DRAWN_SYMBOLS)[keyof typeof DRAWN_SYMBOLS]['symbol']
 
 type TextRun =
@@ -352,8 +361,12 @@ export class FloorplanPdfDocument {
     // printable ASCII is in every face; the standard fonts have no glyph table to consult
     if (!this.embedded || /^[\x20-\x7e]*$/.test(text)) return [{ kind: 'text', face, text }]
     const runs: TextRun[] = []
-    for (const char of text) {
-      const codePoint = char.codePointAt(0) ?? 0
+    for (let char of text) {
+      let codePoint = char.codePointAt(0) ?? 0
+      if (codePoint === NON_BREAKING_HYPHEN) {
+        codePoint = this.face(face).font.hasGlyphForCodePoint(HYPHEN) ? HYPHEN : HYPHEN_MINUS
+        char = String.fromCodePoint(codePoint)
+      }
       let runFace = face
       if (!this.face(face).font.hasGlyphForCodePoint(codePoint)) {
         const drawn = DRAWN_SYMBOLS[char as keyof typeof DRAWN_SYMBOLS]

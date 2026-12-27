@@ -4,7 +4,7 @@ import { Eye, EyeOff } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@pascal-app/viewer/ui'
 import { Popover, PopoverContent, PopoverTrigger } from '@pascal-app/viewer/ui'
-import { Slider } from '../../../components/ui/primitives/slider'
+import { SliderControl } from '../controls/slider-control'
 import { cn } from '../../../lib/utils'
 
 interface OpacityControlProps {
@@ -57,21 +57,17 @@ export function OpacityControl({
           onClick={(e) => e.stopPropagation()}
           side="right"
         >
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-medium text-sm">Opacity</span>
-              <span className="text-muted-foreground text-xs">{actualOpacity}%</span>
-            </div>
-            <Slider
-              max={100}
-              min={0}
-              onValueChange={(values: number[]) => {
-                if (values[0] !== undefined) onOpacityChange(values[0])
-              }}
-              step={1}
-              value={[actualOpacity]}
-            />
-          </div>
+          <SliderControl
+            label="Opacity"
+            max={100}
+            min={0}
+            onChange={onOpacityChange}
+            precision={0}
+            restoreOnCommit={false}
+            step={1}
+            unit="%"
+            value={actualOpacity}
+          />
         </PopoverContent>
       </div>
     </Popover>

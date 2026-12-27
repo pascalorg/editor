@@ -8,6 +8,7 @@ import {
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import type { AnyNode, SlabNode, WallNode } from '../../schema'
+import { isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
 import type { Nodes } from './walls'
 
 type Footprint = {
@@ -26,9 +27,9 @@ function slabsOf(nodes: Nodes, levelId: string, cache: SupportCache): LevelSlabs
   if (hit) return hit
   const on = Object.values(nodes).filter((node) => node.parentId === levelId)
   const slabs = on
-    .filter((node): node is SlabNode => node.type === 'slab')
+    .filter((node): node is SlabNode => isNativeSlab(node))
     .map((slab) => liftedManualSlab(nodes as Record<string, AnyNode>, slab))
-  const walls = on.filter((node): node is WallNode => node.type === 'wall')
+  const walls = on.filter((node): node is WallNode => isNativeWall(node))
   const polygons = new Map(
     slabs.map((slab) => [
       slab.id,
@@ -102,9 +103,7 @@ export function floorUnderFootprints(
     }),
   }))
   if (node.supportSlabId) {
-    const preferred = nodes[node.supportSlabId]
-    const prefersBase =
-      preferred?.type === 'slab' && preferred.parentId === levelId && preferred.plateRole === 'base'
+    const prefersBase = slabs.some((s) => s.id === node.supportSlabId && s.plateRole === 'base')
     let pinned = Number.NEGATIVE_INFINITY
     for (const { slab, footprint } of supports) {
       if (
@@ -134,11 +133,15 @@ export function floorUnderFootprints(
 
 /** Whether a node, or anything it hangs from, is hidden. */
 export function isHidden(node: AnyNode, nodes: Nodes): boolean {
+  // A scene loaded for inspection may hold nodes that contain each other.
+  const passed = new Set<AnyNode>()
   for (
     let current: AnyNode | undefined = node;
-    current;
+    current && !passed.has(current);
     current = current.parentId ? nodes[current.parentId] : undefined
-  )
-    if (current.visible === false && current.type !== 'site') return true
+  ) {
+    if (current.visible === false && current?.type !== 'site') return true
+    passed.add(current)
+  }
   return false
 }

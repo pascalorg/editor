@@ -1,7 +1,7 @@
 {
   "name": "pascal",
-  "version": "0.1.12",
-  "description": "Model buildings in 3D with Pascal through MCP: turn a floor plan into an editable model, explore a renovation change, validate and save it, and share a 3D editor link.",
+  "version": "0.1.13",
+  "description": "Pascal is an open-source 3D architecture and floor-plan editor for renovation design. Connect through MCP, the CLI, and agent skills to model buildings, validate scenes, and share editor links.",
   "contextFileName": "skills/README.md",
   "mcpServers": {
     "pascal": {

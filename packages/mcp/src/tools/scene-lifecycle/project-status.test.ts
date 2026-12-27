@@ -20,6 +20,8 @@ describe('project lifecycle tools', () => {
   beforeEach(async () => {
     store = new InMemorySceneStore()
     ;({ operations } = createTestSceneOperations({ store }))
+    // Every server opens a session on the default scene before it takes a call.
+    operations.loadDefault()
     const server = new McpServer({ name: 'test', version: '0.0.0' })
     registerCreateProject(server, operations)
     registerGetProjectStatus(server, operations)

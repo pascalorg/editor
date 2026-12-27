@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { shelfRecipe } from '../../procedural-items/fixtures'
+import { constructionBranch, isConstructionPipe } from '../construction'
+import { FREE_ELEMENT_CLASSES } from '../element-classes'
 import * as schema from '../index'
-import { AnyNode, type AnyNodeType, nodeKindOf } from '../types'
+import { AnyNode, type AnyNodeType, nodeKindsOf } from '../types'
 
 /**
  * Minimal valid instances of every node kind, built from the kinds' own
@@ -12,7 +14,12 @@ import { AnyNode, type AnyNodeType, nodeKindOf } from '../types'
 
 /** Fields a kind requires beyond the defaults its own schema fills in. */
 export const NODE_REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
-  element: { bimClass: 'column', containedIn: null },
+  'roof-vent': {
+    type: 'roof-vent',
+    shapeSource: { kind: 'native', recipeId: 'box-vent' },
+    containedIn: null,
+  },
+  element: { bimClass: 'building-element-proxy', containedIn: null },
   'element-type': { bimClass: 'column', shapeSource: { kind: 'none' } },
   beam: { start: [0, 0], end: [4, 0] },
   ceiling: {
@@ -29,9 +36,21 @@ export const NODE_REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
     ],
   },
   fence: { start: [0, 0], end: [4, 0] },
-  'floor-opening': { polygon: [[0, 0], [1, 0], [1, 1], [0, 1]] },
+  'floor-opening': {
+    polygon: [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ],
+  },
   guide: { url: 'asset://guide.png' },
-  hedge: { path: [[0, 0], [4, 0]] },
+  hedge: {
+    path: [
+      [0, 0],
+      [4, 0],
+    ],
+  },
   item: {
     asset: {
       id: 'asset-1',
@@ -41,7 +60,14 @@ export const NODE_REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
       src: 'asset://chair.glb',
     },
   },
-  lawn: { outline: [[0, 0], [4, 0], [4, 3], [0, 3]] },
+  lawn: {
+    outline: [
+      [0, 0],
+      [4, 0],
+      [4, 3],
+      [0, 3],
+    ],
+  },
   lineset: {
     path: [
       [0, 0, 0],
@@ -71,7 +97,14 @@ export const NODE_REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
   },
   planting: { area: 4 },
   'procedural-item': { recipe: shelfRecipe },
-  rock: { polygon: [[0, 0], [2, 0], [2, 2], [0, 2]] },
+  rock: {
+    polygon: [
+      [0, 0],
+      [2, 0],
+      [2, 2],
+      [0, 2],
+    ],
+  },
   slab: {
     polygon: [
       [0, 0],
@@ -91,18 +124,24 @@ export const NODE_REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
   },
 }
 
+for (const kind of FREE_ELEMENT_CLASSES)
+  NODE_REQUIRED_FIELDS[kind] = { type: kind, id: `${kind}_fixture`, containedIn: null }
+
 /** Every kind `AnyNode` discriminates on. */
-export const NODE_KINDS: AnyNodeType[] = AnyNode.options.map(nodeKindOf)
+export const NODE_KINDS: AnyNodeType[] = AnyNode.options.flatMap(nodeKindsOf)
 
 /** A node schema as authored — discriminator still wrapped by `nodeType()`. */
 export type AuthoredNodeSchema = z.ZodObject<
-  { type: z.ZodDefault<z.ZodLiteral<string>> } & z.core.$ZodLooseShape
+  { type: z.ZodDefault<z.ZodLiteral<string>> | z.ZodEnum } & z.core.$ZodLooseShape
 >
 
 export function isAuthoredNodeSchema(value: unknown): value is AuthoredNodeSchema {
   if (!(value instanceof z.ZodObject)) return false
   const discriminator = (value.shape as Record<string, unknown>).type
-  return discriminator instanceof z.ZodDefault && discriminator.unwrap() instanceof z.ZodLiteral
+  return (
+    discriminator instanceof z.ZodEnum ||
+    (discriminator instanceof z.ZodDefault && discriminator.unwrap() instanceof z.ZodLiteral)
+  )
 }
 
 let authored: Map<string, AuthoredNodeSchema> | undefined
@@ -112,9 +151,21 @@ export function authoredNodeSchemas(): Map<string, AuthoredNodeSchema> {
   if (authored) return authored
 
   authored = new Map()
-  for (const exported of Object.values(schema)) {
+  for (const exported of Object.values(schema) as unknown[]) {
+    if (exported instanceof z.ZodPipe && isConstructionPipe(exported)) {
+      const input = NODE_REQUIRED_FIELDS[exported.slug]
+      authored.set(exported.slug, constructionBranch(exported, input) as AuthoredNodeSchema)
+      continue
+    }
     if (!isAuthoredNodeSchema(exported)) continue
-    authored.set(exported.shape.type.unwrap().value, exported)
+    const discriminator = exported.shape.type
+    if (discriminator instanceof z.ZodEnum) {
+      for (const kind of discriminator.options) authored.set(String(kind), exported)
+    } else {
+      const kind = discriminator.unwrap().value
+      const input = NODE_REQUIRED_FIELDS[kind]
+      if (!input?.shapeSource || exported.safeParse(input).success) authored.set(kind, exported)
+    }
   }
   return authored
 }

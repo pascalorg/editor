@@ -1,6 +1,7 @@
 import type { ParametricDescriptor } from '@pascal-app/core'
 import { findAutomaticRunEndCapIds } from '../shared/automatic-run-end-cap'
 import { fittingDeletionPlansForRun } from '../shared/fitting-deletion-cleanup'
+import { PIPE_MATERIAL_LABELS, PIPE_MATERIALS } from '../shared/pipe-materials'
 import type { PipeSegmentNode } from './schema'
 
 export const pipeSegmentParametrics: ParametricDescriptor<PipeSegmentNode> = {
@@ -16,12 +17,16 @@ export const pipeSegmentParametrics: ParametricDescriptor<PipeSegmentNode> = {
     fittingDeletionPlansForRun(pipe, nodes, requestedDeleteIds, true).flatMap(
       (plan) => plan.updates,
     ),
-  onDeleteCascade: (pipe, nodes, _pendingDeleteIds, requestedDeleteIds) => [
-    ...findAutomaticRunEndCapIds(pipe.id, nodes, 'pipe-fitting'),
-    ...fittingDeletionPlansForRun(pipe, nodes, requestedDeleteIds, false).flatMap((plan) =>
-      plan.deleteFitting ? [plan.fittingId, ...plan.cascadeDeleteIds] : [],
-    ),
-  ],
+  onDeleteCascade: (pipe, nodes, _pendingDeleteIds, requestedDeleteIds) => {
+    const plans = fittingDeletionPlansForRun(pipe, nodes, requestedDeleteIds, false)
+    const absorbed = plans.some((plan) => plan.cascadeDeleteIds.includes(pipe.id))
+    return [
+      ...(absorbed ? [] : findAutomaticRunEndCapIds(pipe.id, nodes, 'pipe-fitting')),
+      ...plans.flatMap((plan) =>
+        plan.deleteFitting ? [plan.fittingId, ...plan.cascadeDeleteIds] : [],
+      ),
+    ]
+  },
   trailingSection: () => import('./grade-inspector'),
   groups: [
     {
@@ -75,7 +80,8 @@ export const pipeSegmentParametrics: ParametricDescriptor<PipeSegmentNode> = {
         {
           key: 'pipeMaterial',
           kind: 'enum',
-          options: ['pvc', 'abs', 'cast-iron'],
+          options: PIPE_MATERIALS,
+          optionLabels: PIPE_MATERIAL_LABELS,
         },
       ],
     },

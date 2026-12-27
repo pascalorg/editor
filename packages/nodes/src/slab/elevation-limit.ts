@@ -6,6 +6,8 @@ import {
   getSlabSlopePlane,
   getStoredLevelHeight,
   hasSlabSlope,
+  isNativeSlab,
+  isNativeWall,
   type LevelNode,
   MAX_SLAB_SLOPE_DEGREES,
   MIN_SLAB_THICKNESS,
@@ -150,8 +152,8 @@ function resolveSlabLevelContext(
   const children = level.children.map((childId) => nodes[childId as AnyNodeId])
   return {
     storeyHeight: getStoredLevelHeight(level),
-    walls: children.filter((child): child is WallNode => child?.type === 'wall'),
-    slabs: children.filter((child): child is SlabNode => child?.type === 'slab'),
+    walls: children.filter((child): child is WallNode => isNativeWall(child)),
+    slabs: children.filter((child): child is SlabNode => isNativeSlab(child)),
   }
 }
 

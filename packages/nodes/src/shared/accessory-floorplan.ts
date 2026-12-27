@@ -56,6 +56,5 @@ export function accessoryFloorplan(
       })
   })
   disposeObject3DResources(group)
-  if (selected) children.push({ kind: 'move-handle', point: [node.position[0], node.position[2]] })
   return { kind: 'group', children }
 }

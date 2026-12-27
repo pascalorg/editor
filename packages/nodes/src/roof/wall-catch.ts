@@ -5,16 +5,15 @@ import {
   getWallBodyLine,
   getWallThickness,
   isCurvedWall,
+  isNativeWall,
   isRailingWall,
   type RoofNode,
   type RoofSegmentNode,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 
 type Pt = readonly [number, number]
-
-/** How near a roof's wall line comes to a wall's centre line before it catches on it (metres). */
-export const ROOF_WALL_CATCH_M = 0.25
 
 /**
  * A side drawn or picked this near a room's edge stands on it (metres): as near as a drawn corner
@@ -167,7 +166,7 @@ export function roofCatchWalls(
           end: node.end,
           thickness: 0,
         })
-      else if (node?.type === 'wall' && !isCurvedWall(node))
+      else if (isNativeWall(node) && !isCurvedWall(node))
         lines.push(isRailingWall(node) ? railingEdge(node) : node)
     }
   }
@@ -187,7 +186,7 @@ export function catchRoofOnWalls(args: {
   angle: number
   threshold?: number
 }): RoofWallCatch {
-  const threshold = args.threshold ?? ROOF_WALL_CATCH_M
+  const threshold = args.threshold ?? TUNING.wall.roof
   const u: Pt = [Math.cos(args.angle), Math.sin(args.angle)]
   const v: Pt = [-u[1], u[0]]
   let bestU: number | null = null
@@ -262,7 +261,7 @@ export function catchRoofSideOnWalls(args: {
   threshold?: number
 }): number | null {
   const { line, axis, side, value } = args
-  const threshold = args.threshold ?? ROOF_WALL_CATCH_M
+  const threshold = args.threshold ?? TUNING.wall.roof
   const ex: Pt = [Math.cos(line.angle), Math.sin(line.angle)]
   const ez: Pt = [-ex[1], ex[0]]
   const along = axis === 'x' ? ex : ez
@@ -298,14 +297,14 @@ export function catchRoofSideOnWalls(args: {
 export function bearingWallThickness(
   line: RoofWallLine,
   walls: readonly RoofCatchLine[],
-  threshold = ROOF_WALL_CATCH_M,
+  threshold = TUNING.wall.roof,
 ): number | null {
-  const bearing = walls.filter((wall): wall is WallNode => wall.type === 'wall')
+  const bearing = walls.filter((wall): wall is WallNode => isNativeWall(wall))
   let thickest: number | null = null
   for (const { n, t, offset, half } of lineEdges(line)) {
     const mid: Pt = [line.center[0] + n[0] * offset, line.center[1] + n[1] * offset]
     const wall = nearestLine(mid, n, t, half, bearing, threshold, 0)?.line
-    if (wall?.type === 'wall' && (thickest === null || getWallThickness(wall) > thickest))
+    if (isNativeWall(wall) && (thickest === null || getWallThickness(wall) > thickest))
       thickest = getWallThickness(wall)
   }
   return thickest

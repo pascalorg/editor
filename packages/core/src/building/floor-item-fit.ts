@@ -1,14 +1,14 @@
+import type { SceneNodes } from '../agent-operations/types'
+import { queryNodes, queryWalls } from '../runtime/node-queries'
+import type { ZoneNode } from '../schema'
 import {
   collectDoorKeepouts,
   type DoorKeepout,
   itemBlocksDoorKeepout,
   itemPlanAabb,
-} from '../agent-operations/door-clearance'
-import { findValidPlacement } from '../agent-operations/layout-clearance'
-import { pointInPolygon, polygonBounds, type Vec2 } from '../agent-operations/plan-geometry'
-import type { SceneNodes } from '../agent-operations/types'
-import { queryNodes } from '../runtime/node-queries'
-import type { ZoneNode } from '../schema'
+} from '../services/door-clearance'
+import { findValidPlacement } from '../services/layout-clearance'
+import { pointInPolygon, polygonBounds, type Vec2 } from '../services/plan-geometry'
 
 export type FloorItemRoom = { id: string; name: string; width: number; depth: number }
 
@@ -56,7 +56,14 @@ export function floorItemFit(
     const fits = (a: number, b: number) => a <= room.width && b <= room.depth
     if (!fits(width, depth) && !fits(depth, width)) return { code: 'too_large_for_room', room }
   }
-  const doors = item.doors ?? collectDoorKeepouts(Object.values(nodes), { levelId: item.levelId })
+  const walls = queryWalls(nodes, item.levelId)
+  const level = nodes[item.levelId]
+  const doors =
+    item.doors ??
+    collectDoorKeepouts(
+      [...(level ? [level] : []), ...walls, ...queryNodes(nodes, { type: 'door' })],
+      { levelId: item.levelId },
+    )
   const footprint = itemPlanAabb(
     [item.x, 0, item.z],
     item.dimensions as number[] | undefined,

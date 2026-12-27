@@ -1,7 +1,10 @@
 'use client'
 
 import {
-  changedNodeKeys,
+  type AnyNode,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
   ROOM_TYPES,
   sceneRegistry,
   subscribeLibraryMaterials,
@@ -21,7 +24,9 @@ import {
   Vector3,
 } from 'three'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
+import { firstRoomBuildBudget } from '../../lib/daylight/build-budget'
 import { scheduleDaylightTask } from '../../lib/daylight/build-task'
+import { usesDocumentRoomGeometry } from '../../lib/daylight/document-walls'
 import {
   flagRoomGlass,
   observeRoomContainers,
@@ -37,6 +42,7 @@ import {
   liveDoorOpenness,
   liveLevelObjects,
   liveRoomScene,
+  liveRoomSceneSteps,
   restRoomLevels,
   restRoomOpening,
   subscribeLampFeeds,
@@ -44,6 +50,7 @@ import {
 } from '../../lib/daylight/room-scene'
 import { daylightRooms } from '../../lib/daylight/rooms'
 import {
+  affectedRoomBounds,
   nodeRoomChanged,
   registeredRoomObjects,
   roomGeometryBusy,
@@ -73,7 +80,13 @@ const navigationKeys = new Set([
   'ArrowRight',
 ])
 
-/** Rebuild from semantic edits; presentation and switches feed the committed textures directly. */
+/**
+ * Every tick derives readiness from the affected rooms' current covers, mesh-path walls
+ * and openings, and document walls sharing their miter junctions. Notifications only wake
+ * that check; nothing records or satisfies a wait. Edits widen the rooms and reset the 2 s
+ * cap. A producer frame and stable previews precede snapshots, and any restart cancels
+ * even a finished snapshot before it can publish. Appearance changes only refresh materials.
+ */
 export function useDaylightRooms() {
   const scene = useThree((s) => s.scene)
   const gl = useThree((s) => s.gl)
@@ -84,17 +97,13 @@ export function useDaylightRooms() {
   pendingRef.current ??= pendingPerfWork('daylight-rooms', { frames: false })
   const pending = pendingRef.current
   const state = useRef({
-    invalid: true,
-    invalidSince: 0,
-    capped: false,
-    awaitingGeometry: false,
-    roomIds: new Set<string>(),
+    rebuild: null as { rooms: Box3[] | undefined; startedAt: number } | null,
     version: 0,
     frameVersion: -1,
     producerFrame: false,
-    readyToCommit: false,
     navigating: false,
-    job: null as ReturnType<typeof daylightRooms.prepare> | null,
+    collection: null as ReturnType<typeof liveRoomSceneSteps> | null,
+    job: null as (ReturnType<typeof daylightRooms.prepare> & { finished: boolean }) | null,
     heights: new WeakMap<Object3D, number>(),
     wheelUntil: 0,
     pointers: new Set<number>(),
@@ -112,26 +121,21 @@ export function useDaylightRooms() {
     refresh: true,
     emittersDirty: true,
     lampKey: lampGeometryKey(),
+    documentWallIds: new Set<string>(),
+    doorInputs: null as { nodes: object; doors: object; portals: object; live: boolean } | null,
     moving: false,
     movingIds: new Set<string>(),
   })
-  const invalidate = useCallback(
-    (ids?: Iterable<string>, rearm = false, producerCompleted = false) => {
+  const restartSnapshot = useCallback(
+    (producerCompleted = false) => {
       const s = state.current
-      for (const id of ids ?? registeredRoomObjects().keys()) s.roomIds.add(id)
-      if (!rearm) s.invalidSince = performance.now()
-      s.capped = false
-      s.awaitingGeometry = false
-      s.invalid = true
-      // Producer completion rearms the snapshot without requiring another render.
-      // Document/preview edits still require a full producer frame after their dirty flush.
       if (!producerCompleted) {
         s.version++
         s.producerFrame = false
       }
+      s.collection = null
       s.job?.cancel()
       s.job = null
-      s.readyToCommit = false
       s.refresh = true
       requestViewerFrame('daylight-readiness')
       pending.set(true)
@@ -139,13 +143,29 @@ export function useDaylightRooms() {
     },
     [pending],
   )
+  const invalidate = useCallback(
+    (
+      ids?: Iterable<string>,
+      producerCompleted = false,
+      previous?: Readonly<Record<string, AnyNode>>,
+    ) => {
+      const s = state.current
+      const rooms = affectedRoomBounds(ids ? new Set(ids) : undefined, previous)
+      s.rebuild = {
+        rooms: s.rebuild ? widenRooms(s.rebuild.rooms, rooms) : rooms,
+        startedAt: performance.now(),
+      }
+      restartSnapshot(producerCompleted)
+    },
+    [restartSnapshot],
+  )
   const fail = useCallback(
     (error: unknown) => {
       const s = state.current
+      s.collection = null
       s.job?.cancel()
       s.job = null
-      s.readyToCommit = false
-      s.invalid = false
+      s.rebuild = null
       pending.set(false)
       console.error(
         '[daylight] Room build failed; retaining previous lighting until the next edit',
@@ -158,8 +178,10 @@ export function useDaylightRooms() {
     let cancel: (() => void) | null = null
     let active = true
     let running = false
+    let retry = false
     const schedule = (delay = 0) => {
       if (!active || cancel) return
+      retry = delay > 0
       cancel = scheduleDaylightTask(() => {
         cancel = null
         running = true
@@ -169,9 +191,18 @@ export function useDaylightRooms() {
       }, delay)
     }
     wake.current = () => {
-      if (running) return
+      // The next task already sees all writes in this turn. Repeated producer
+      // notices must neither scan dirty geometry nor push that task back.
+      if (running || (cancel && !retry)) return
       // Preserve the retry while producers are busy. Only readiness can preempt it.
-      if (cancel && (state.current.moving || roomGeometryBusy())) return
+      const s = state.current
+      if (
+        cancel &&
+        s.rebuild &&
+        (s.moving ||
+          (performance.now() - s.rebuild.startedAt < 2000 && roomGeometryBusy(s.rebuild.rooms)))
+      )
+        return
       cancel?.()
       cancel = null
       schedule()
@@ -184,7 +215,7 @@ export function useDaylightRooms() {
   }, [])
   useEffect(() => {
     const materialsChanged = () => {
-      if (state.current.invalid) wake.current()
+      if (state.current.rebuild && !state.current.job) wake.current()
       if (state.current.emittersDirty) return
       state.current.emittersDirty = true
       requestViewerFrame('daylight-materials')
@@ -197,61 +228,77 @@ export function useDaylightRooms() {
       invalidate([])
     }
     const transientChanged = () => {
-      const nodes = useScene.getState().nodes
+      const nodes = useScene.document.retainedView().nodes
       const lampIds = lampNodeIds()
       const movingIds = new Set<string>()
       for (const [id, patch] of useLiveNodeOverrides.getState().overrides) {
         const node = nodes[id as keyof typeof nodes]
         if (node && nodeRoomChanged({ ...node, ...patch }, node, lampIds.has(id))) {
           movingIds.add(id)
-          if (node.parentId) movingIds.add(node.parentId)
+          if (node.parentId && (isNativeDoor(node) || isNativeWindow(node)))
+            movingIds.add(node.parentId)
         }
       }
       for (const id of useLiveTransforms.getState().transforms.keys()) {
         const node = nodes[id as keyof typeof nodes]
         if (node && nodeRoomChanged(undefined, node, lampIds.has(id))) {
           movingIds.add(id)
-          if (node.parentId) movingIds.add(node.parentId)
+          if (node.parentId && (isNativeDoor(node) || isNativeWindow(node)))
+            movingIds.add(node.parentId)
         }
       }
       if (movingIds.size || state.current.moving)
         invalidate(new Set([...movingIds, ...state.current.movingIds]))
       state.current.movingIds = movingIds
       state.current.moving = movingIds.size > 0
-      if (state.current.invalid) wake.current()
-    }
-    const geometrySettled = () => {
-      if (state.current.awaitingGeometry && !roomGeometryBusy()) invalidate([], true)
+      if (state.current.rebuild && !state.current.job) wake.current()
     }
     const geometryRebuilt = (id: string, roomShape = true) => {
       const s = state.current
-      if (roomShape && s.roomIds.has(id) && (s.invalid || s.job || s.awaitingGeometry))
-        invalidate([], true, true)
-      geometrySettled()
-      // Some producers clear their pending queue after broadcasting the rebuild.
-      // Observe that event once on the next task, without restarting idle polling.
-      if (s.awaitingGeometry) wake.current()
+      const { nodes } = useScene.document.retainedView()
+      const node = nodes[id as keyof typeof nodes]
+      const documentGeometry =
+        (isNativeWall(node) || isNativeDoor(node) || isNativeWindow(node)) &&
+        usesDocumentRoomGeometry(node, nodes)
+      // A removed cutter can switch a previously sampled mesh wall back to document inputs.
+      const wasDocumentGeometry = s.documentWallIds.has(
+        isNativeWall(node) ? id : (node?.parentId ?? ''),
+      )
+      if (
+        !(documentGeometry && wasDocumentGeometry) &&
+        roomShape &&
+        node &&
+        ROOM_TYPES.has(node.type)
+      ) {
+        const ids = [id]
+        if ((isNativeDoor(node) || isNativeWindow(node)) && node.parentId) ids.push(node.parentId)
+        if (!s.rebuild || s.job || s.collection || performance.now() - s.rebuild.startedAt >= 2000)
+          invalidate(ids, true)
+        else s.rebuild.rooms = widenRooms(s.rebuild.rooms, affectedRoomBounds(new Set(ids)))
+      }
+      if (s.rebuild) wake.current()
       materialsChanged()
     }
     const stops = [
-      useScene.subscribe((next, previous) => {
-        geometrySettled()
-        if (state.current.invalid) wake.current()
+      useScene.subscribeChanges((next, previous, ids) => {
+        if (state.current.rebuild && !state.current.job) wake.current()
         if (next.nodes !== previous.nodes || next.materials !== previous.materials)
           materialsChanged()
         if (next.nodes !== previous.nodes) {
           const lamps = lampNodeIds()
           const changed = new Set<string>()
-          for (const id of changedNodeKeys(previous.nodes, next.nodes)) {
+          for (const id of ids) {
             const node = next.nodes[id as keyof typeof next.nodes]
             const before = previous.nodes[id as keyof typeof previous.nodes]
             if (!nodeRoomChanged(node, before, lamps.has(id))) continue
             changed.add(id)
             // Opening edits also rebuild their host aperture.
-            if (node?.parentId) changed.add(node.parentId)
-            if (before?.parentId) changed.add(before.parentId)
+            if ((isNativeWindow(node) || isNativeDoor(node)) && node.parentId)
+              changed.add(node.parentId)
+            if ((isNativeWindow(before) || isNativeDoor(before)) && before.parentId)
+              changed.add(before.parentId)
           }
-          if (changed.size) invalidate(changed)
+          if (changed.size) invalidate(changed, false, previous.nodes)
         }
       }),
       useLiveNodeOverrides.subscribe(transientChanged),
@@ -266,7 +313,9 @@ export function useDaylightRooms() {
       subscribeWallRebuilds(geometryRebuilt),
       subscribeRoomGeometryInvalidations((id) => {
         const node =
-          useScene.getState().nodes[id as keyof ReturnType<typeof useScene.getState>['nodes']]
+          useScene.document.retainedView().nodes[
+            id as keyof ReturnType<typeof useScene.getState>['nodes']
+          ]
         if (node && ROOM_TYPES.has(node.type)) invalidate([id])
       }),
       useViewer.subscribe((next, previous) => {
@@ -345,6 +394,7 @@ export function useDaylightRooms() {
       stopContainers()
       for (const stop of stops) stop()
       state.current.job?.cancel()
+      state.current.rebuild = null
       pending.set(false)
     }
   }, [scene, gl, pending, invalidate])
@@ -353,22 +403,16 @@ export function useDaylightRooms() {
   useFrame(() => {
     const s = state.current
     s.frameVersion = s.version
-    if (!s.readyToCommit) return
+    if (!s.job?.finished) return
     tick.current(true)
-    if (!s.readyToCommit || !s.job) return
-    if (!s.capped && roomGeometryBusy()) {
-      s.readyToCommit = false
-      wake.current()
-      return
-    }
+    if (!s.job?.finished) return
     try {
       daylightRooms.setDoorOpenness(s.building!.live ? liveDoorOpenness : null)
       s.job.commit()
       s.committed = s.building!
       s.building = null
       s.job = null
-      s.readyToCommit = false
-      if (!s.awaitingGeometry) s.roomIds.clear()
+      s.rebuild = null
       present()
       pending.set(false)
     } catch (error) {
@@ -378,14 +422,14 @@ export function useDaylightRooms() {
 
   tick.current = (frame) => {
     const s = state.current
+    const taskStartedAt = performance.now()
     try {
-      if (s.awaitingGeometry && !roomGeometryBusy()) invalidate([], true)
       const lampDefault = useInteractive.getState().lampDefault
       if (s.registry !== sceneRegistry.revision) {
         const objects = registeredRoomObjects()
         // A material remount under an existing semantic id is not a room edit.
         if (objects.size !== s.objects.size || [...objects.keys()].some((id) => !s.objects.has(id)))
-          invalidate()
+          invalidate(new Set([...s.objects.keys(), ...objects.keys()]))
         s.objects = objects
         s.registry = sceneRegistry.revision
         s.refresh = true
@@ -432,69 +476,85 @@ export function useDaylightRooms() {
             levelsMoved = true
           s.heights.set(object, y)
         }
-        if (levelsMoved && (s.invalid || s.job)) invalidate([], true)
+        if (levelsMoved && s.rebuild) restartSnapshot()
       }
-      if (s.job && s.moving) invalidate([], true)
+      if ((s.job || s.collection) && s.moving) restartSnapshot()
+      const busy = s.rebuild && roomGeometryBusy(s.rebuild.rooms)
+      if (busy && performance.now() - s.rebuild!.startedAt < 2000) {
+        if (s.job || s.collection) restartSnapshot(true)
+        if (!frame) return 100
+      }
       let nextTask: number | null = null
-      if (!frame && s.invalid) {
+      if (!frame && s.rebuild && !s.job) {
         if (!s.producerFrame) return null
         if (s.moving) return 100
-        if (roomGeometryBusy()) {
-          if (performance.now() - s.invalidSince < 2000) return 100
-          s.capped = true
-          s.awaitingGeometry = true
-        }
-        const restore = restRoomLevels(s.live, s.bakedRoot)
-        try {
-          const input = s.live
-            ? liveRoomScene(lampDefault)
-            : s.bakedRoot
-              ? bakedRoomScene(s.bakedRoot, lampDefault)
-              : null
-          s.building = { live: s.live, levelObjects: [...s.levelObjects] }
-          daylightRooms.map.textureLimit = textureLimit(gl)
-          s.job = daylightRooms.prepare(
-            input ?? {
-              bounds: emptyBounds,
-              levels: [],
-              zones: [],
-              covers: [],
-              walls: [],
-              openings: [],
-              lamps: feedLamps(),
-              virtualLampsOn: lampDefault,
-            },
-            { sliced: true, restOpening: s.live ? restRoomOpening : undefined },
-          )
-          s.invalid = false
-          nextTask = 0
-        } finally {
-          restore()
-          s.lampKey = lampGeometryKey()
-        }
-      } else if (!frame && s.job && !s.readyToCommit) {
-        if (!s.capped && roomGeometryBusy()) {
-          if (performance.now() - s.invalidSince < 2000) return 100
-          s.capped = true
-          s.awaitingGeometry = true
-        }
-        // Snapshot chunks read assembled coordinates, but always restore presentation before
-        // yielding to input or a render. Opening leaves are restored per copied opening.
-        const restore = restRoomLevels(s.live, s.bakedRoot)
+      }
+      if (!frame && s.rebuild && !s.job?.finished) {
+        // Assembly, input collection and copying share one task deadline. Rest the levels
+        // once and reserve the pose cost again for restoring presentation before yielding.
+        if (!s.job) s.lampKey = lampGeometryKey()
+        const poseStartedAt = performance.now()
+        const restore = restRoomLevels(s.live, s.bakedRoot, s.levelObjects)
+        const restoreBudget = performance.now() - poseStartedAt
         let ready = false
         try {
-          ready = s.job.advance(interacting ? 3 : 8)
+          let budget = 8
+          const preparing = !s.job
+          if (!s.job) {
+            let input
+            if (s.live && (s.collection || useScene.document.nodeCount > 512)) {
+              s.collection ??= liveRoomSceneSteps(lampDefault)
+              let progress = s.collection.next()
+              while (
+                !progress.done &&
+                performance.now() - taskStartedAt + restoreBudget < (interacting ? 3 : 8)
+              )
+                progress = s.collection.next()
+              if (!progress.done) return 0
+              input = progress.value
+              s.collection = null
+            } else
+              input = s.live
+                ? liveRoomScene(lampDefault)
+                : s.bakedRoot
+                  ? bakedRoomScene(s.bakedRoot, lampDefault)
+                  : null
+            s.documentWallIds = new Set(input?.documentWalls?.map((wall) => wall.id))
+            budget = input && !interacting ? firstRoomBuildBudget(input) : 8
+            s.building = { live: s.live, levelObjects: [...s.levelObjects] }
+            daylightRooms.map.textureLimit = textureLimit(gl)
+            s.job = Object.assign(
+              daylightRooms.prepare(
+                input ?? {
+                  bounds: emptyBounds,
+                  levels: [],
+                  zones: [],
+                  covers: [],
+                  walls: [],
+                  openings: [],
+                  lamps: feedLamps(),
+                  virtualLampsOn: lampDefault,
+                },
+                { sliced: true, restOpening: s.live ? restRoomOpening : undefined },
+              ),
+              { finished: false },
+            )
+          }
+          const remaining =
+            (interacting ? 3 : budget) - (performance.now() - taskStartedAt) - restoreBudget
+          // advance always executes at least one atomic step, even with a zero budget.
+          if (remaining > 0 || !preparing) ready = s.job.advance(Math.max(0, remaining))
         } finally {
           restore()
         }
         // A resting engine may render synchronously when requested. Never publish while
         // the live scene is still in the temporary assembled pose used by the snapshot.
         if (ready) {
-          s.readyToCommit = true
+          s.job!.finished = true
           requestViewerFrame('daylight-commit')
         } else nextTask = 0
       }
-      pending.set(s.invalid || !!s.job)
+      pending.set(!!s.rebuild)
       if (frame) present()
       return nextTask
     } catch (error) {
@@ -526,7 +586,22 @@ export function useDaylightRooms() {
       )
     )
       syncLampEmitters()
-    daylightRooms.updateDoors(s.committed.live ? liveDoorOpenness : null)
+    // liveDoorOpenness reads only the immutable authored nodes and transient door
+    // states. A new portal list also needs every gain, even at the same revision.
+    const nodes = useScene.document.retainedView().nodes
+    const doors = useInteractive.getState().doors
+    const { portals } = daylightRooms
+    const { live } = s.committed
+    const previous = s.doorInputs
+    if (
+      !previous ||
+      portals !== previous.portals ||
+      live !== previous.live ||
+      (live && (doors !== previous.doors || nodes !== previous.nodes))
+    ) {
+      daylightRooms.updateDoors(live ? liveDoorOpenness : null)
+      s.doorInputs = { nodes, doors, portals, live }
+    }
   }
 
   // Producers finish at priorities 3–5. Keep presentation and registry checks on frames too.
@@ -534,26 +609,26 @@ export function useDaylightRooms() {
     tick.current(true)
     const s = state.current
     if (s.frameVersion === s.version) s.producerFrame = true
-    if (s.invalid && s.producerFrame) wake.current()
+    if (s.rebuild && !s.job && s.producerFrame) wake.current()
   }, 7)
 }
 
-let lampRegistryRevision = -1
-let lampObjectIds = new WeakMap<Object3D, string>()
+/** An edit can widen a request, never forget rooms whose old geometry is still pending. */
+function widenRooms(a: Box3[] | undefined, b: Box3[] | undefined): Box3[] | undefined {
+  if (!a || !b) return undefined
+  return [...a, ...b.filter((room) => !a.some((existing) => existing.equals(room)))]
+}
+
 function lampNodeIds(): Set<string> {
-  if (lampRegistryRevision !== sceneRegistry.revision) {
-    lampObjectIds = new WeakMap([...sceneRegistry.nodes].map(([id, object]) => [object, id]))
-    lampRegistryRevision = sceneRegistry.revision
-  }
   const ids = new Set<string>()
   for (const feed of lampFeeds)
     for (const light of feed.lights()) {
       if (light.nodeId) ids.add(light.nodeId)
-      const id = light.object ? lampObjectIds.get(light.object) : undefined
+      const id = light.object ? sceneRegistry.mountedId(light.object) : undefined
       if (id) ids.add(id)
     }
   // A lamp attached to another item follows that item's placement too.
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   for (const id of ids) {
     const parentId = nodes[id as keyof typeof nodes]?.parentId
     if (parentId && !ids.has(parentId) && nodes[parentId as keyof typeof nodes]?.type !== 'site')

@@ -35,6 +35,7 @@ import { SEARCH_ASSETS_CASES } from './search-assets-cases'
 import { VIEW_ASSETS_CASES } from './view-assets-cases'
 import { DESIGN_BRIEF_CASES } from './design-brief-cases'
 import { CORNER_WINDOW_CASES } from './corner-window-cases'
+import { REVIEW_OPENINGS_CASES } from './review-openings-cases'
 import { MERGE_WINDOWS_CASES } from './merge-windows-cases'
 import { DESCRIBE_NODE_CASES, FIND_NODES_CASES } from './node-read-cases'
 import {
@@ -182,7 +183,7 @@ function houseScene(): SceneGraph {
     position: [2, 0, 2],
     asset: asset('sofa'),
   })
-  const flight = StairSegmentNode.parse({ id: 'sseg_main', parentId: 'stair_main' })
+  const flight = StairSegmentNode.parse({ id: 'sseg_main', parentId: 'stair_main',containedIn:'level_ground' })
   const stair = StairNode.parse({
     id: 'stair_main',
     parentId: 'level_ground',
@@ -992,6 +993,7 @@ export const AGENT_TOOL_CASES: readonly AgentToolCase[] = [
   ...DESCRIBE_NODE_CASES,
   ...CORNER_WINDOW_CASES,
   ...MERGE_WINDOWS_CASES,
+  ...REVIEW_OPENINGS_CASES,
   ...GET_SITE_CASES,
   ...LOT_INFO_CASES,
   ...LAWN_CASES,

@@ -1,8 +1,34 @@
-import type { DormerNode as DormerNodeType, HandleDescriptor } from '@pascal-app/core'
+import {
+  type DormerNode as DormerNodeType,
+  type DormerWallFace,
+  getDormerWallHorizontalBoundsAtHeight,
+  getDormerWallOpeningVerticalBounds,
+  type CanonicalHandleDescriptor as HandleDescriptor,
+  type OpeningRoom,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import { dormerPaint } from './paint'
 import { dormerParametrics } from './parametrics'
+import { landDormer, planPlacedDormer } from './placement'
 import type { DormerNode } from './schema'
+
+const dormerOpeningRoom: OpeningRoom<DormerNodeType> = (
+  dormer,
+  feature,
+  { node: { width, height }, at },
+) => {
+  const face = feature as DormerWallFace
+  const { min, max } = getDormerWallHorizontalBoundsAtHeight(dormer, face, at[1])
+  const upright = getDormerWallOpeningVerticalBounds(dormer, face, at[0], width)
+  return {
+    at: [...at],
+    fits:
+      at[0] - width / 2 >= min &&
+      at[0] + width / 2 <= max &&
+      at[1] - height / 2 >= upright.min &&
+      at[1] + height / 2 <= upright.max,
+  }
+}
 
 const SIDE_HANDLE_OFFSET = 0.25
 
@@ -46,7 +72,7 @@ function getBodyMidY(n: DormerNodeType): number {
 function dormerWidthHandle(side: 'left' | 'right'): HandleDescriptor<DormerNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     // 'min' = -X edge anchored (right arrow grows the +X edge outward).
     // 'max' = +X edge anchored (left arrow grows the -X edge outward).
@@ -98,7 +124,7 @@ function dormerWidthHandle(side: 'left' | 'right'): HandleDescriptor<DormerNodeT
 function dormerDepthHandle(side: 'front' | 'back'): HandleDescriptor<DormerNodeType> {
   const sign = side === 'front' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     // 'min' = -Z edge anchored (front arrow grows the +Z edge outward).
     // 'max' = +Z edge anchored (back arrow grows the -Z edge outward).
@@ -134,7 +160,7 @@ function dormerDepthHandle(side: 'front' | 'back'): HandleDescriptor<DormerNodeT
 // height handle; `shape: 'tracker'` only swaps the visual.
 function dormerWallHeightHandle(): HandleDescriptor<DormerNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -156,7 +182,7 @@ function dormerWallHeightHandle(): HandleDescriptor<DormerNodeType> {
 // `rotationCenter` override needed.
 function dormerRotateHandle(): HandleDescriptor<DormerNodeType> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     shape: 'rotate',
     // Negate the cursor delta to match three.js Y-rotation handedness
@@ -202,27 +228,22 @@ const dormerHandles: HandleDescriptor<DormerNodeType>[] = [
 ]
 
 export const dormerEditContribution: NodeEditContribution<typeof DormerNode> = {
+  snapProfile: 'item',
+  placement: {
+    goesOn: [{ facing: 'slope', takes: 'fixing' }],
+    pose: 'vertical',
+    plan: planPlacedDormer,
+    fit: landDormer,
+  },
   capabilities: {
     // Paint dispatch for the wall / side / top surface split. The
     // editor's selection-manager routes paint hover / click /
     // preview through this entry rather than carrying a kind-name
     // arm.
     paint: dormerPaint,
-  },
-  affordanceTools: {
-    // Drag-to-place tool for duplicate + move. Reuses the placement
-    // ghost preview but seeds it from the moving (cloned) node so the
-    // duplicate keeps the source's dimensions, materials, and window
-    // options.
-    move: () => import('./move-tool'),
+    openingRoom: dormerOpeningRoom,
   },
   parametrics: dormerParametrics,
   handles: dormerHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  toolHints: [
-    { key: 'Left click', label: 'Place dormer on roof' },
-    { key: 'R / Shift+R', label: 'Rotate ghost ±15°' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

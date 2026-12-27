@@ -3,7 +3,6 @@ import type {
   CabinetModuleNode,
   CabinetNode,
   FloorplanGeometry,
-  FloorplanPoint,
   GeometryContext,
 } from '@pascal-app/core'
 import { floorplanGeometryMetadata, readFloorplanContext } from '@pascal-app/core'
@@ -232,9 +231,6 @@ function withWorldChrome(
     },
     ...worldChildren,
   ]
-  if (showSelectedChrome) {
-    children.push({ kind: 'move-handle', point: [cx, cz] as FloorplanPoint })
-  }
   return { kind: 'group', children }
 }
 

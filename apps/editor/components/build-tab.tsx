@@ -10,6 +10,7 @@ import {
 } from '@pascal-app/core'
 import {
   BuildPanelAdvancedSection,
+  BuildPanelPlacementSection,
   BuildPanelRoomsSection,
   BuildPanelSection,
   BuildToolGrid,
@@ -25,11 +26,7 @@ import {
   useWallDrawVariant,
   withToolShortcut,
 } from '@pascal-app/editor'
-import {
-  framingPostToolChoices,
-  RoofTypeThumbnail,
-  useLiquidLineToolOptions,
-} from '@pascal-app/nodes'
+import { framingPostToolChoices, RoofTypeThumbnail } from '@pascal-app/nodes'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -41,7 +38,6 @@ import {
 } from '@/components/toolbar-tooltip'
 import {
   activateBuildTool,
-  activateFenceFeaturePlacement,
   activatePostTool,
   activateRoofFeatureTool,
   activateRoofType,
@@ -89,13 +85,10 @@ export function BuildTab() {
   const mode = useEditor((s) => s.mode)
   const isTerraceActive = useTerraceDraft((s) => !!s.host)
   const roofDefaults = useEditor((s) => s.toolDefaults.roof)
-  const fenceDefaults = useEditor((s) => s.toolDefaults.fence)
   const placingFenceFeature =
-    mode === 'build' && activeTool === 'fence' ? fenceDefaults?.featurePlacement : undefined
+    mode === 'build' && (activeTool === 'fence-gate' || activeTool === 'fence-opening')
   const floorplanMode = useFloorplanMode((s) => s.mode)
   const wallVariant = useWallDrawVariant()
-  const follow = useLiquidLineToolOptions((s) => s.follow)
-  const toggleFollow = useLiquidLineToolOptions((s) => s.toggleFollow)
   useRegistryVersion()
   const registryReady = useSyncExternalStore(
     subscribeToClientMount,
@@ -109,8 +102,8 @@ export function BuildTab() {
   const pipeContext =
     mode === 'build' &&
     (activeTool === 'pipe-segment' || activeTool === 'pipe-fitting' || activeTool === 'pipe-trap')
-  const liquidLineContext = mode === 'build' && activeTool === 'liquid-line'
-  const fenceContext = !!selectedFence || (mode === 'build' && activeTool === 'fence')
+  const fenceContext =
+    !!selectedFence || (mode === 'build' && activeTool === 'fence') || placingFenceFeature
 
   const isMepItemActive = (item: MepItem) => mode === 'build' && activeTool === item.kind
 
@@ -257,6 +250,7 @@ export function BuildTab() {
             </button>
           ) : (
             <div className="flex flex-col gap-3 [&>section+section]:border-border/60 [&>section+section]:border-t [&>section+section]:pt-3">
+              <BuildPanelPlacementSection />
               <BuildPanelRoomsSection
                 activeVariant={mode === 'build' && activeTool === 'wall' ? wallVariant : null}
                 onHover={() => triggerSFX('sfx:menu-hover')}
@@ -418,7 +412,7 @@ export function BuildTab() {
               <BuildToolGrid columns={4}>
                 {(['gate', 'opening'] as const).map((kind) => (
                   <BuildToolTile
-                    active={placingFenceFeature === kind}
+                    active={placingFenceFeature && activeTool === `fence-${kind}`}
                     iconSrc={kind === 'gate' ? '/icons/gate.webp' : '/icons/open-passage.webp'}
                     key={kind}
                     label={
@@ -428,7 +422,7 @@ export function BuildTab() {
                     }
                     onClick={() => {
                       triggerSFX('sfx:menu-click')
-                      activateFenceFeaturePlacement(kind)
+                      activateBuildTool(`fence-${kind}`)
                     }}
                     onMouseEnter={() => triggerSFX('sfx:menu-hover')}
                     title={
@@ -457,118 +451,7 @@ export function BuildTab() {
                   />
                 </label>
               )}
-              {!!placingFenceFeature && (
-                <div className="space-y-2 text-xs">
-                  <p>
-                    {i18n._({
-                      id: 'app.buildTab.hoverAFenceToPreviewClick',
-                      message:
-                        'Hover a fence to preview. Click to place. Esc cancels. Leave room between openings.',
-                    })}
-                  </p>
-                  {typeof fenceDefaults?.featurePlacementFeedback === 'string' && (
-                    <p role="status" className="text-amber-400">
-                      {fenceDefaults.featurePlacementFeedback}
-                    </p>
-                  )}
-                  <label className="flex items-center justify-between">
-                    {i18n._({ id: 'app.buildTab.matchFenceStyle', message: 'Match fence style' })}
-                    <input
-                      type="checkbox"
-                      checked={fenceDefaults?.featureMatchStyle !== false}
-                      onChange={(event) =>
-                        useEditor.getState().setToolDefaults('fence', {
-                          ...fenceDefaults,
-                          featureMatchStyle: event.currentTarget.checked,
-                        })
-                      }
-                    />
-                  </label>
-                  {fenceDefaults?.featureMatchStyle === false && placingFenceFeature === 'gate' && (
-                    <label className="flex items-center justify-between">
-                      {i18n._({ id: 'app.buildTab.gateStyle', message: 'Gate style' })}
-                      <select
-                        className="rounded border bg-background p-1"
-                        value={
-                          typeof fenceDefaults?.featureStyle === 'string'
-                            ? fenceDefaults.featureStyle
-                            : 'picket'
-                        }
-                        onChange={(event) =>
-                          useEditor.getState().setToolDefaults('fence', {
-                            ...fenceDefaults,
-                            featureStyle: event.currentTarget.value,
-                          })
-                        }
-                      >
-                        <option value="picket">
-                          {i18n._({ id: 'app.buildTab.picket', message: 'Picket' })}
-                        </option>
-                        <option value="slat">
-                          {i18n._({ id: 'app.buildTab.verticalSlats', message: 'Vertical slats' })}
-                        </option>
-                        <option value="horizontal">
-                          {i18n._({
-                            id: 'app.buildTab.horizontalBoards',
-                            message: 'Horizontal boards',
-                          })}
-                        </option>
-                        <option value="privacy">
-                          {i18n._({ id: 'app.buildTab.solidPrivacy', message: 'Solid privacy' })}
-                        </option>
-                        <option value="rail">
-                          {i18n._({ id: 'app.buildTab.openRails', message: 'Open rails' })}
-                        </option>
-                      </select>
-                    </label>
-                  )}
-                  <label className="flex items-center justify-between">
-                    {i18n._({ id: 'app.buildTab.openingWidthM', message: 'Opening width (m)' })}
-                    <input
-                      className="w-20 rounded border bg-background p-1"
-                      type="number"
-                      min={0.35}
-                      max={12}
-                      step={0.05}
-                      value={
-                        typeof fenceDefaults?.featureWidth === 'number'
-                          ? fenceDefaults.featureWidth
-                          : 1.1
-                      }
-                      onChange={(event) => {
-                        const width = event.currentTarget.valueAsNumber
-                        if (Number.isFinite(width) && width >= 0.35)
-                          useEditor.getState().setToolDefaults('fence', {
-                            ...fenceDefaults,
-                            featureWidth: Math.min(12, width),
-                          })
-                      }}
-                    />
-                  </label>
-                  {placingFenceFeature === 'gate' && (
-                    <label className="flex items-center justify-between">
-                      {i18n._({ id: 'app.buildTab.leaves', message: 'Leaves' })}
-                      <select
-                        className="rounded border bg-background p-1"
-                        value={fenceDefaults?.featureLeafType === 'double' ? 'double' : 'single'}
-                        onChange={(event) =>
-                          useEditor.getState().setToolDefaults('fence', {
-                            ...fenceDefaults,
-                            featureLeafType: event.target.value,
-                          })
-                        }
-                      >
-                        <option value="single">
-                          {i18n._({ id: 'app.buildTab.singleGate', message: 'Single gate' })}
-                        </option>
-                        <option value="double">
-                          {i18n._({ id: 'app.buildTab.doubleGate', message: 'Double gate' })}
-                        </option>
-                      </select>
-                    </label>
-                  )}
-                </div>
-              )}
+              {placingFenceFeature && <ToolOptionsPanel kind={activeTool} />}
               <p className="px-0.5 text-[11px] text-muted-foreground">
                 {i18n._({
                   id: 'app.buildTab.chooseGateOrOpenPassageThen',
@@ -654,48 +537,6 @@ export function BuildTab() {
                     }}
                   />
                 ))}
-
-              {liquidLineContext ? (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-muted-foreground text-xs">
-                    {i18n._({ id: 'app.buildTab.liquidLine', message: 'Liquid Line' })}
-                  </span>
-                  <button
-                    className={cn(
-                      'flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition-all duration-200',
-                      follow
-                        ? 'bg-primary/10 ring-1 ring-primary/50'
-                        : 'bg-muted/40 hover:bg-muted',
-                    )}
-                    onClick={() => {
-                      triggerSFX('sfx:menu-click')
-                      toggleFollow()
-                    }}
-                    onMouseEnter={() => triggerSFX('sfx:menu-hover')}
-                    type="button"
-                  >
-                    <span>
-                      {i18n._({ id: 'app.buildTab.followLineset', message: 'Follow lineset' })}
-                    </span>
-                    <span className="text-muted-foreground text-xs">
-                      {follow
-                        ? i18n._({ id: 'app.buildTab.on', message: 'On' })
-                        : i18n._({ id: 'app.buildTab.off', message: 'Off' })}
-                    </span>
-                  </button>
-                  <span className="px-1 text-[11px] text-muted-foreground">
-                    {follow
-                      ? i18n._({
-                          id: 'app.buildTab.clickALinesetToLayThe',
-                          message: 'Click a lineset to lay the line beside it.',
-                        })
-                      : i18n._({
-                          id: 'app.buildTab.traceALineAlongsideAnExisting',
-                          message: 'Trace a line alongside an existing lineset (F).',
-                        })}
-                  </span>
-                </div>
-              ) : null}
             </div>
           ) : null}
         </>

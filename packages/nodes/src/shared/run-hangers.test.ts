@@ -7,12 +7,16 @@ import {
   type GeometryContext,
   LevelNode,
   PipeSegmentNode,
+  useScene,
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
+import { create } from '@react-three/test-renderer'
+import { createElement } from 'react'
 import { Box3 } from 'three'
 import { buildDuctSegmentGeometry } from '../duct-segment/geometry'
 import { buildPipeSegmentGeometry } from '../pipe-segment/geometry'
+import { PipeHangerSystem } from './run-hanger-system'
 import {
   buildHangerBandGeometry,
   buildRunHangers,
@@ -229,6 +233,7 @@ describe('automatic run hangers', () => {
       ...pipe,
       id: undefined,
       type: 'duct-segment',
+      shapeSource: undefined,
       shape: 'rect',
       system: 'supply',
     })
@@ -261,7 +266,7 @@ test('circular double hangers keep a circular inner and outer band', () => {
   const run = { ...pipe, hangerStyle: 'double' as const }
   const geometry = buildHangerBandGeometry(run)
   const positions = geometry.getAttribute('position')
-  const inner = (pipe.diameter * 0.0254) / 2 + 0.002
+  const inner = pipe.diameter / 2 + 0.002
   for (let i = 0; i < positions.count; i++) {
     const radius = Math.hypot(positions.getX(i), positions.getY(i))
     expect(Math.min(Math.abs(radius - inner), Math.abs(radius - inner - 0.006))).toBeLessThan(1e-7)
@@ -285,8 +290,8 @@ test('circular double hangers keep a circular inner and outer band', () => {
 test('rectangular band forms a closed solid through every mitered corner', () => {
   const duct = DuctSegmentNode.parse({
     shape: 'rect',
-    width: 14,
-    height: 8,
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
     path: [
       [0, 0, 0],
       [1, 0, 0],
@@ -342,4 +347,73 @@ test('unsupported slots remain available for editing', () => {
   expect(
     PipeSegmentNode.safeParse({ ...pipe, hangerOverrides: { '0:0': { fraction: 2 } } }).success,
   ).toBe(false)
+})
+
+test('dense supports stay bounded and cover the whole run, including the last bend', () => {
+  const { pipe } = fixture()
+  // Rounding 2.5 up per segment used to exhaust the entire budget before the last 33 segments.
+  const path: PipeSegmentNode['path'] = Array.from({ length: 201 }, (_, i) => [i, 2, i % 2])
+  const slots = planRunHangerSlots({ ...pipe, path, hangerSpacing: 0.001 }, {})
+  expect(slots).toHaveLength(500)
+  expect(new Set(slots.map((slot) => slot.segmentIndex)).size).toBe(200)
+  expect(slots.at(-1)?.segmentIndex).toBe(199)
+})
+
+test('a very dense duct still gets supports at both ends', () => {
+  const { level } = fixture()
+  const duct = DuctSegmentNode.parse({
+    parentId: level.id,
+    path: [
+      [0, 2, 0],
+      [5, 2, 0],
+    ],
+    autoHangers: true,
+    hangerSpacing: 1e-8,
+  })
+  const slots = planRunHangerSlots(duct, {})
+  expect(slots.length).toBeLessThanOrEqual(500)
+  expect(slots[0]!.fraction).toBeLessThan(0.1)
+  expect(slots.at(-1)!.fraction).toBeGreaterThan(0.9)
+})
+
+test('when there are more bends than slots, both ends still have supports', () => {
+  const { pipe } = fixture()
+  const path: PipeSegmentNode['path'] = Array.from({ length: 1002 }, (_, i) => [i, 2, i % 2])
+  const slots = planRunHangerSlots({ ...pipe, path }, {})
+  expect(slots).toHaveLength(500)
+  expect(slots[0]!.segmentIndex).toBe(0)
+  expect(slots.at(-1)!.segmentIndex).toBe(1000)
+})
+
+test('support changes and deletion dirty automatic runs without enumerating the scene', async () => {
+  const original = useScene.getState()
+  const { level, wall, pipe, nodes } = fixture()
+  useScene.setState({ nodes, rootNodeIds: [level.id], dirtyNodes: new Set() })
+  // Measure just the mounted system. The edit and history have their own consumers.
+  const { diagnostics } = useScene.document
+  let before = 0
+  let scans = 0
+  const start = useScene.document.subscribe(() => {
+    before = diagnostics.nodeEnumerations
+  })
+  const cancel = globalThis.cancelAnimationFrame
+  globalThis.cancelAnimationFrame ??= () => {}
+  const view = await create(createElement(PipeHangerSystem))
+  const end = useScene.document.subscribe(() => {
+    scans += diagnostics.nodeEnumerations - before
+  })
+  try {
+    useScene.getState().updateNode(wall.id, { height: 3.5 })
+    expect(useScene.getState().dirtyNodes.has(pipe.id)).toBe(true)
+    useScene.getState().clearDirty(pipe.id)
+    useScene.getState().deleteNode(wall.id)
+    expect(useScene.getState().dirtyNodes.has(pipe.id)).toBe(true)
+    expect(scans).toBe(0)
+  } finally {
+    start()
+    end()
+    await view.unmount()
+    if (!cancel) Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
+    useScene.setState(original, true)
+  }
 })

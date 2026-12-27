@@ -3,7 +3,6 @@ import {
   isGridSnapActive,
   meshEditScope,
   type SelectionAffordanceProps,
-  swallowNextClick,
   useEditor,
   useInteractionScope,
 } from '@pascal-app/editor'
@@ -22,7 +21,7 @@ import {
   type BlockSelection,
   blockFaceNormal,
 } from './commands'
-import { BLOCK_SUPPORT_REFUSAL, createBlockTopologyPreview } from './hosted-edit'
+import { createBlockTopologyPreview } from './hosted-edit'
 import type { BlockSfxAction } from './interaction-sfx'
 import {
   type BlockExtrudeAxis,
@@ -37,6 +36,7 @@ import {
   blockTransformAxisFromKey,
   blockTransformNumericInputFromKey,
   blockTransformNumericValue,
+  isBlockNumberUnfinished,
 } from './modal-transform'
 import {
   blockLocalPointToClient,
@@ -100,8 +100,12 @@ export function useBlockFaceOperation({
   target,
 }: UseBlockFaceOperationOptions) {
   const topologyPreview = useMemo(
-    () => createBlockTopologyPreview(nodeId, sceneApi),
-    [nodeId, sceneApi],
+    () =>
+      createBlockTopologyPreview(nodeId, sceneApi, (topology, refusal) => {
+        setPreviewTopology(topology)
+        setError(refusal)
+      }),
+    [nodeId, sceneApi, setError, setPreviewTopology],
   )
   return useCallback(
     (operation: BlockModalFaceOperation) => {
@@ -149,7 +153,6 @@ export function useBlockFaceOperation({
       let latestTopology: BlockTopology | null = null
       let latestSelection: BlockSelection | null = null
       let latestCommand: BlockCommand | null = null
-      let supportRefused = false
       let typedInput = ''
       let lastClientX = startPointer.x
       let lastClientY = startPointer.y
@@ -192,7 +195,6 @@ export function useBlockFaceOperation({
           latestTopology = null
           latestSelection = null
           latestCommand = null
-          supportRefused = false
           setError(null)
           setPreviewTopology(null)
           topologyPreview.clear()
@@ -207,30 +209,14 @@ export function useBlockFaceOperation({
         }
         const command = blockFaceOperationCommand(operation, faceIds, value, extrudeAxis)
         const result = applyBlockCommand(baseTopology, command)
-        if (!result.ok) {
-          // Command errors keep the last accepted preview; only lost support holds the modal open.
-          supportRefused = false
-          setError(result.error)
-          return
-        }
-        if (!topologyPreview.set(result.topology)) {
-          supportRefused = true
-          setError(BLOCK_SUPPORT_REFUSAL)
-          return
-        }
-        latestTopology = result.topology
-        latestSelection = result.selection
+        latestTopology = topologyPreview.apply(result)
+        latestSelection = result.ok ? result.selection : null
         latestCommand = command
-        supportRefused = false
-        setPreviewTopology(result.topology)
-        sceneApi.markDirty(nodeId)
-        setError(null)
       }
 
       const complete = (commitOperation: boolean) => {
         topologyPreview.clear()
         sceneApi.markDirty(nodeId)
-        setPreviewTopology(null)
         setActiveFaceOperation(null)
         setFaceOperationAxis('normal')
         setFaceOperationValue('')
@@ -243,18 +229,11 @@ export function useBlockFaceOperation({
           playSfx('cancel')
         }
         if (ownsEditSession()) useInteractionScope.getState().begin(meshEditScope(nodeId))
-        swallowNextClick()
       }
 
       const onMove = (pointerEvent: PointerEvent) => {
         lastPointerClientRef.current = new Vector2(pointerEvent.clientX, pointerEvent.clientY)
         updatePreview(pointerEvent.clientX, pointerEvent.clientY, pointerEvent.altKey)
-      }
-      const onPointerDown = (pointerEvent: PointerEvent, finish: (commit: boolean) => void) => {
-        if (pointerEvent.button !== 0 && pointerEvent.button !== 2) return
-        pointerEvent.preventDefault()
-        pointerEvent.stopImmediatePropagation()
-        finish(pointerEvent.button === 0)
       }
       const onKeyDown = (keyboardEvent: KeyboardEvent, finish: (commit: boolean) => void) => {
         const element = keyboardEvent.target as HTMLElement | null
@@ -303,13 +282,12 @@ export function useBlockFaceOperation({
       setModalFeedbackMode('free')
       setError(null)
       beginBlockModalSession({
-        canCommit: () => !supportRefused,
+        canCommit: () => topologyPreview.valid && !isBlockNumberUnfinished(typedInput),
         beginInputDrag,
         cancelRef,
         cursor: operation === 'extrude' ? 'ns-resize' : 'nwse-resize',
         onFinish: complete,
         onKeyDown,
-        onPointerDown,
         onPointerMove: onMove,
       })
       return true

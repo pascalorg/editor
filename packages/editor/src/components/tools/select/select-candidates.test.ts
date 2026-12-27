@@ -2,10 +2,13 @@ import { beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
+  ElevatorNode,
+  elementBaseKind,
   nodeRegistry,
   registerNode,
   useScene,
 } from '@pascal-app/core'
+import { normalizeScene } from '@pascal-app/core/scene-migrations'
 import { useViewer } from '@pascal-app/viewer'
 import { z } from 'zod'
 import useEditor from '../../../store/use-editor'
@@ -16,7 +19,8 @@ function registerSelectableElevatorTestKind() {
 
   registerNode({
     kind: 'elevator',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 3,
     schema: z.object({ type: z.literal('elevator') }) as never,
     category: 'structure',
     defaults: () => ({}),
@@ -64,13 +68,13 @@ describe('selectable candidates', () => {
           parentId: 'building_test',
           children: [],
         },
-        elevator_test: {
+        elevator_test: ElevatorNode.parse({
           id: 'elevator_test',
           type: 'elevator',
           parentId: 'building_test',
           position: [1, 0, 2],
           rotation: 0,
-        },
+        }),
       } as unknown as Record<string, AnyNode>,
     } as never)
 
@@ -78,28 +82,37 @@ describe('selectable candidates', () => {
   })
 
   test('includes legacy level-parented elevators already loaded in the editor', () => {
-    useScene.setState({
-      nodes: {
-        building_test: {
-          id: 'building_test',
-          type: 'building',
-          children: ['level_test'],
+    const { scene } = normalizeScene(
+      {
+        rootNodeIds: ['building_test'],
+        nodes: {
+          building_test: {
+            id: 'building_test',
+            type: 'building',
+            children: ['level_test'],
+          },
+          level_test: {
+            id: 'level_test',
+            type: 'level',
+            parentId: 'building_test',
+            children: ['elevator_test'],
+          },
+          elevator_test: {
+            id: 'elevator_test',
+            type: 'elevator',
+            parentId: 'level_test',
+            position: [1, 0, 2],
+            rotation: 0,
+          },
         },
-        level_test: {
-          id: 'level_test',
-          type: 'level',
-          parentId: 'building_test',
-          children: ['elevator_test'],
-        },
-        elevator_test: {
-          id: 'elevator_test',
-          type: 'elevator',
-          parentId: 'level_test',
-          position: [1, 0, 2],
-          rotation: 0,
-        },
-      } as unknown as Record<string, AnyNode>,
-    } as never)
+      },
+      { strict: true },
+    )
+    expect(scene.nodes.elevator_test).toMatchObject({
+      parentId: 'building_test',
+      containedIn: 'building_test',
+    })
+    useScene.setState({ nodes: scene.nodes as Record<string, AnyNode> })
 
     expect(collectSelectableCandidateIds()).toContain('elevator_test')
   })
@@ -110,7 +123,8 @@ describe('selectable candidates', () => {
       if (!nodeRegistry.has(kind)) {
         registerNode({
           kind,
-          schemaVersion: 1,
+          elementBase: !!elementBaseKind(kind),
+          schemaVersion: elementBaseKind(kind)?.version ?? 1,
           schema: z.object({ type: z.literal(kind) }) as never,
           category,
           defaults: () => ({}),
@@ -147,7 +161,8 @@ describe('selectable candidates', () => {
         if (!nodeRegistry.has(kind))
           registerNode({
             kind,
-            schemaVersion: 1,
+            elementBase: !!elementBaseKind(kind),
+            schemaVersion: elementBaseKind(kind)?.version ?? 1,
             schema: z.object({ type: z.literal(kind) }) as never,
             category: 'structure',
             defaults: () => ({}),
@@ -164,11 +179,25 @@ describe('selectable candidates', () => {
           slab_shared: {
             id: 'slab_shared',
             type: 'slab',
+            shapeSource: { kind: 'native', recipeId: 'slab' },
+            params: {},
+            children: [],
+            containedIn: 'level_test',
+            polygon: [],
             parentId: 'level_test',
             boundary: 'auto',
             plateRole: 'base',
           },
-          slab_drawn: { id: 'slab_drawn', type: 'slab', parentId: 'level_test' },
+          slab_drawn: {
+            id: 'slab_drawn',
+            type: 'slab',
+            shapeSource: { kind: 'native', recipeId: 'slab' },
+            params: {},
+            children: [],
+            containedIn: 'level_test',
+            polygon: [],
+            parentId: 'level_test',
+          },
           ceiling_auto: {
             id: 'ceiling_auto',
             type: 'ceiling',

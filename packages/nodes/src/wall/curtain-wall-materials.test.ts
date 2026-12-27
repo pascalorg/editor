@@ -1,14 +1,24 @@
 import { expect, test } from 'bun:test'
 import {
   CurtainWallConfig,
+  calculateLevelMiters,
   MaterialPresetPayloadSchema,
   registerLibraryMaterials,
   SceneMaterial,
+  sceneRegistry,
   unregisterLibraryMaterials,
+  useScene,
   WallNode,
 } from '@pascal-app/core'
-import { resolveMaterialRef } from '@pascal-app/viewer'
-import { Texture } from 'three'
+import {
+  generateExtrudedWall,
+  getWallFinishData,
+  hasMaterialsForGroups,
+  resolveMaterialRef,
+  resolveWallPalette,
+  type WallMaterialsResolver,
+} from '@pascal-app/viewer'
+import { Mesh, Raycaster, Texture, Vector3 } from 'three'
 import type { MeshStandardNodeMaterial } from 'three/webgpu'
 import { getCurtainAwareWallMaterials } from './curtain-wall-materials'
 
@@ -115,5 +125,108 @@ test('late library frame paint replaces the fallback without turning curtain gla
     expect(glass.roughness).toBe(0.19)
   } finally {
     unregisterLibraryMaterials([id])
+  }
+})
+
+test('getCurtainAwareWallMaterials forwards underpinning so rim and stem stay opaque when hidden', () => {
+  const previousNodes = useScene.getState().nodes
+  sceneRegistry.clear()
+  const wall = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    height: 2.5,
+    thickness: 0.2,
+    frontSide: 'exterior',
+    backSide: 'interior',
+    underpinning: { rim: 0.3, stem: 0.6 },
+  })
+  const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+  const mesh = new Mesh(geometry)
+  mesh.updateMatrixWorld(true)
+  sceneRegistry.nodes.set(wall.id, mesh)
+  sceneRegistry.byType.wall!.add(wall.id)
+  useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
+  try {
+    expect(getWallFinishData(geometry)?.underpinning).toBeDefined()
+    for (const [step, mode] of (['cutaway', 'down', 'translucent'] as const).entries()) {
+      const palette = resolveWallPalette(
+        wall,
+        getWallFinishData(geometry),
+        undefined,
+        getCurtainAwareWallMaterials,
+      )
+      mesh.material = mode === 'translucent' ? palette.translucent : palette.invisible
+      const mats = mesh.material as import('three').Material[]
+      const position = geometry.getAttribute('position')
+      for (const group of geometry.groups) {
+        const mat = mats[group.materialIndex ?? 0]!
+        for (let at = group.start; at < group.start + group.count; at += 3) {
+          const y = (position.getY(at) + position.getY(at + 1) + position.getY(at + 2)) / 3
+          if (y < -0.02) expect(mat.transparent).toBe(false)
+          else if (y > 0.1 && group.materialIndex !== 0) expect(mat.transparent).toBe(true)
+        }
+      }
+    }
+  } finally {
+    geometry.dispose()
+    sceneRegistry.clear()
+    useScene.setState({ nodes: previousNodes })
+  }
+})
+
+test('7-argument getCurtainAwareWallMaterials host wrappers cover cold-mounted underpinning groups without throwing on raycast', () => {
+  const previousNodes = useScene.getState().nodes
+  sceneRegistry.clear()
+  const wall = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    height: 2.5,
+    thickness: 0.2,
+    frontSide: 'exterior',
+    backSide: 'interior',
+    underpinning: { rim: 0.3, stem: 0.6 },
+  })
+  const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+  const mesh = new Mesh(geometry, getCurtainAwareWallMaterials(wall).visible)
+  mesh.updateMatrixWorld(true)
+  expect(hasMaterialsForGroups(mesh)).toBe(false)
+
+  sceneRegistry.nodes.set(wall.id, mesh)
+  sceneRegistry.byType.wall!.add(wall.id)
+  useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
+  const legacySevenArgWrapper: WallMaterialsResolver = (
+    w,
+    shading,
+    textures,
+    colorPreset,
+    sceneTheme,
+    materials,
+    finishRefs,
+  ) =>
+    getCurtainAwareWallMaterials(
+      w,
+      shading,
+      textures,
+      colorPreset,
+      sceneTheme,
+      materials,
+      finishRefs,
+    )
+  try {
+    mesh.material = resolveWallPalette(
+      wall,
+      getWallFinishData(geometry),
+      undefined,
+      legacySevenArgWrapper,
+    ).invisible
+    expect(hasMaterialsForGroups(mesh)).toBe(true)
+    const bodyRay = new Raycaster(new Vector3(2, 1.2, 5), new Vector3(0, 0, -1))
+    const skirtRay = new Raycaster(new Vector3(2, -0.5, 5), new Vector3(0, 0, -1))
+    expect(bodyRay.intersectObject(mesh).length).toBeGreaterThan(0)
+    expect(skirtRay.intersectObject(mesh).length).toBeGreaterThan(0)
+  } finally {
+    geometry.dispose()
+    sceneRegistry.clear()
+    useScene.setState({ nodes: previousNodes })
   }
 })

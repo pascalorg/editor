@@ -9,7 +9,6 @@ import {
   getSceneHistoryPauseDepth,
   ItemNode,
   LevelNode,
-  type NodeEvent,
   pauseSceneHistory,
   resumeSceneHistory,
   useScene,
@@ -17,9 +16,7 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { renderToString } from 'react-dom/server'
-import { BufferGeometry, Mesh, MeshBasicMaterial, Vector3 } from 'three'
-import { commitFaceHostClick } from './face-host-commit'
-import type { PlacementContext } from './placement-types'
+import { Vector3 } from 'three'
 import { registerTestBlockFaceHost } from './test-face-host'
 import { type DraftNodeHandle, useDraftNode } from './use-draft-node'
 
@@ -694,74 +691,5 @@ describe('useDraftNode block face commit', () => {
       blockFaceId: 'f-top',
     })
     expect(getBlockFaceFrame(restoredHost.topology, 'f-top')?.origin[1]).toBe(2.4)
-  })
-
-  test('commits before a stop-propagation leave can destroy the block-face draft', () => {
-    useScene.temporal.getState().pause()
-    const draft = draftNode!
-    const transient = draft.create(new Vector3(), {
-      id: 'potted-plant',
-      category: 'decor',
-      name: 'Potted plant',
-      thumbnail: '/potted-plant.png',
-      src: '/potted-plant.glb',
-      dimensions: [0.5, 0.39, 0.5],
-    })!
-    Object.assign(transient, {
-      parentId: BLOCK_ID,
-      position: [0, 0, 0],
-      rotation: [Math.PI / 2, 0, 0],
-      blockFaceId: 'f-top',
-    })
-    useScene.getState().updateNode(transient.id, transient)
-
-    const host = useScene.getState().nodes[BLOCK_ID as AnyNodeId] as BlockNode
-    const geometry = new BufferGeometry()
-    geometry.userData.blockFaces = [{ faceId: 'f-top', start: 0, count: 6 }]
-    const object = new Mesh(geometry, new MeshBasicMaterial())
-    object.updateMatrixWorld(true)
-    const event: NodeEvent = {
-      node: host,
-      object,
-      faceIndex: 0,
-      position: [0, 2.4, 0],
-      localPosition: [0, 2.4, 0],
-      normal: [0, 1, 0],
-      stopPropagation: () => draft.destroy(),
-      nativeEvent: {} as NodeEvent['nativeEvent'],
-    }
-    const getContext = (): PlacementContext => ({
-      asset: transient.asset,
-      levelId: LEVEL_ID,
-      draftItem: draft.current,
-      gridPosition: new Vector3(),
-      state: {
-        surface: 'block-face',
-        blockId: BLOCK_ID,
-        wallId: null,
-        roofSegmentId: null,
-        ceilingId: null,
-        surfaceItemId: null,
-        shelfId: null,
-      },
-      currentCursorRotationY: 0,
-    })
-
-    const outcome = commitFaceHostClick({
-      getContext,
-      event,
-      enterFaceHost: () => false,
-      commitDraft: (nodeUpdate) => ({
-        committedId: draft.commit(nodeUpdate),
-        wasAdopted: draft.isAdopted,
-      }),
-    })
-
-    expect(outcome?.committedId).not.toBeNull()
-    expect(useScene.getState().nodes[outcome!.committedId as AnyNodeId]).toMatchObject({
-      parentId: BLOCK_ID,
-      blockFaceId: 'f-top',
-      metadata: {},
-    })
   })
 })

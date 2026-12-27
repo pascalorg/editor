@@ -1,8 +1,15 @@
+import { resolveElementHost } from '../registry/element-host'
+
+export { elementContracts, resolveElementHost } from '../registry/element-host'
+
 import type { DocumentReader } from '../document/types'
+import { nodeParentFrame } from '../procedural-items/world-pose'
+import { ELEMENT_BASE_KINDS, isNativeConstruction } from '../schema/element-base-kinds'
+import { isElementIn } from '../schema/element-classes'
 import type {
   ElementAddress,
   ElementContracts,
-  ElementNode,
+  ElementLike,
   Pose6,
   Vec3,
 } from '../schema/nodes/element'
@@ -82,26 +89,23 @@ function surfaceMatrix(frame: SurfaceFrame): Float64Array {
   return new Float64Array([...u, 0, ...v, 0, ...n, 0, ...o, 1])
 }
 
-export function elementContracts(
-  reader: Pick<DocumentReader, 'get'>,
-  node: ElementNode,
-): ElementContracts | undefined {
-  const type = node.typeId ? reader.get(node.typeId) : undefined
-  return node.contracts ?? (type?.type === 'element-type' ? type.contracts : undefined)
-}
-
 /**
  * World transform of a physical element, placement or composite part. Row.pose is already
  * authoritative (the generator has applied poseDelta); only a part delta is composed here.
  * Hosted positions are [u, v, offset] and rotations are XYZ radians in that surface chart.
  * Missing/suppressed addresses and cyclic legacy ancestry fail explicitly. No scale is applied.
  */
-export function createElementTransformResolver(reader: Reader) {
+export function createElementTransformResolver(reader: Reader, kinds = ELEMENT_BASE_KINDS) {
+  const isElementNode = (node: AnyNode | undefined): node is ElementLike => isElementIn(node, kinds)
+  let snapshot: Record<string, AnyNode> | undefined
+  const nodes = () =>
+    (snapshot ??=
+      reader.view?.().nodes ?? Object.fromEntries(reader.query({}).map((node) => [node.id, node])))
   const rows = new Map<
-    ElementNode,
-    Map<string, NonNullable<ElementNode['placements']>['rows'][number]>
+    ElementLike,
+    Map<string, NonNullable<ElementLike['placements']>['rows'][number]>
   >()
-  const placement = (node: ElementNode, id: string) => {
+  const placement = (node: ElementLike, id: string) => {
     let index = rows.get(node)
     if (!index) {
       index = new Map(node.placements?.rows.map((row) => [row.placementId, row]))
@@ -111,7 +115,7 @@ export function createElementTransformResolver(reader: Reader) {
     if (!row || row.suppressed) throw new Error(`Missing element placement: ${id}`)
     return row
   }
-  const placementFrame = (node: ElementNode, id: string) => fromPose(placement(node, id).pose)
+  const placementFrame = (node: ElementLike, id: string) => fromPose(placement(node, id).pose)
   const frames = new Map<AnyNodeId, Float64Array>()
   const visiting = new Set<AnyNodeId>()
   const nodeFrame = (id: AnyNodeId): Float64Array => {
@@ -128,17 +132,40 @@ export function createElementTransformResolver(reader: Reader) {
     if (node.type === 'element-type') throw new Error('Element types have no physical transform')
     visiting.add(id)
     try {
-      if (node.type === 'element' && node.hostedBy) {
-        const ref = node.hostedBy
-        const host = reader.get(ref.hostId)
-        if (host?.type !== 'element') throw new Error(`Missing element host: ${ref.hostId}`)
-        let frame = nodeFrame(host.id)
-        if (ref.hostPlacementId !== undefined)
-          frame = compose(frame, placementFrame(host, ref.hostPlacementId))
-        const surface = elementContracts(reader, host)?.hostsOpening?.find(
-          (s) => s.surfaceId === ref.surfaceId,
+      const parentNode = node.parentId ? reader.get(node.parentId) : undefined
+      const generalHost = isElementNode(parentNode) && !isNativeConstruction(parentNode)
+      if (
+        (isNativeConstruction(node) && !generalHost) ||
+        (!isElementNode(node) && node.type === 'wall')
+      ) {
+        const local = nodeParentFrame(node, {
+          parent: parentNode ?? null,
+          nodes: nodes(),
+          builtinOnly: true,
+        })
+        const parent = node.parentId ? nodeFrame(node.parentId) : identity()
+        if (!local) return parent
+        return compose(
+          parent,
+          new Float64Array([
+            ...local.axes[0],
+            0,
+            ...local.axes[1],
+            0,
+            ...local.axes[2],
+            0,
+            ...local.position,
+            1,
+          ]),
         )
-        if (!surface) throw new Error(`Unknown element surface: ${ref.surfaceId}`)
+      }
+      if (isElementNode(node) && node.hostedBy) {
+        const ref = node.hostedBy
+        const surface = resolveElementHost(reader.get.bind(reader), ref, kinds)
+        const host = surface.host
+        let frame = nodeFrame(host.id)
+        if (ref.hostPlacementId !== undefined && isElementNode(host))
+          frame = compose(frame, placementFrame(host, ref.hostPlacementId))
         validateElementSurfaceChart(surface)
         return compose(
           compose(frame, surfaceMatrix(surface.frame)),
@@ -149,13 +176,7 @@ export function createElementTransformResolver(reader: Reader) {
       let position: readonly number[] =
         'position' in node && Array.isArray(node.position) ? node.position : [0, 0, 0]
       if (node.type === 'level') {
-        const nodes =
-          reader.view?.().nodes ??
-          (Object.fromEntries(reader.query({}).map((node) => [node.id, node])) as Record<
-            AnyNodeId,
-            AnyNode
-          >)
-        position = [0, getLevelElevations(nodes).get(node.id)?.baseY ?? 0, 0]
+        position = [0, getLevelElevations(nodes()).get(node.id)?.baseY ?? 0, 0]
       }
       const rotation = 'rotation' in node ? node.rotation : undefined
       return compose(
@@ -171,7 +192,7 @@ export function createElementTransformResolver(reader: Reader) {
   }
   const resolve = (address: ElementAddress): Float64Array => {
     const node = reader.get(address.nodeId)
-    if (node?.type !== 'element') throw new Error(`Missing element: ${address.nodeId}`)
+    if (!isElementNode(node)) throw new Error(`Missing element: ${address.nodeId}`)
     let frame = nodeFrame(node.id)
     const row = address.placementId !== undefined ? placement(node, address.placementId) : undefined
     if (row) frame = compose(frame, fromPose(row.pose))
@@ -191,7 +212,7 @@ export function createElementTransformResolver(reader: Reader) {
   }
   const relativeToParent = (id: AnyNodeId): Float64Array => {
     const node = reader.get(id)
-    if (node?.type !== 'element') throw new Error(`Missing element: ${id}`)
+    if (!isElementNode(node)) throw new Error(`Missing element: ${id}`)
     const world = nodeFrame(id)
     if (!node.parentId) return world
     // Pascal parents own their full frame, including level elevation. Presentation offsets
@@ -211,6 +232,10 @@ export function createElementTransformResolver(reader: Reader) {
   return { resolve, relativeToParent }
 }
 
-export function resolveElementTransform(reader: Reader, address: ElementAddress): Float64Array {
-  return createElementTransformResolver(reader).resolve(address)
+export function resolveElementTransform(
+  reader: Reader,
+  address: ElementAddress,
+  kinds = ELEMENT_BASE_KINDS,
+): Float64Array {
+  return createElementTransformResolver(reader, kinds).resolve(address)
 }

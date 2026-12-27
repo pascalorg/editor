@@ -1,4 +1,11 @@
-import { Box3, Group, Matrix4, type Object3D } from 'three'
+import {
+  type BufferGeometry,
+  Group,
+  type Intersection,
+  Matrix4,
+  type Object3D,
+  type Raycaster,
+} from 'three'
 import { BATCHED_LAYER } from '../../lib/layers'
 import { SCENE_VISIBILITY_CHANGED } from '../../lib/scene-visibility'
 import type { RenderCompiler } from './render-compiler'
@@ -18,20 +25,58 @@ export function traverseCompiled(
   for (const child of root.children) traverseCompiled(child, visit, visitStandIn)
 }
 
-/**
- * `Box3.setFromObject` for scene-wide measurements: a stand-in is measured through its compiled
- * parts (the same boxes its proxies would give) instead of materializing a proxy per part.
- */
-export function worldBounds(object: Object3D, target = new Box3()): Box3 {
-  if (!(object instanceof CompilerStandIn)) return target.setFromObject(object)
-  target.makeEmpty()
-  object.compiler.forEachSource(object.nodeId, (source) => target.union(source.bounds))
-  return target
+/** Read geometry in its own coordinates, including detached and instanced parts. */
+export function visitGeometry(
+  root: Object3D,
+  visit: (geometry: BufferGeometry, world: Matrix4, visible: boolean) => void,
+) {
+  traverseCompiled(
+    root,
+    (object) => {
+      const geometry = (object as Object3D & { geometry?: BufferGeometry }).geometry
+      if (geometry) visit(geometry, object.matrixWorld, object.visible)
+    },
+    (frame) =>
+      frame.compiler.forEachGeometry(frame.nodeId, (geometry, world) =>
+        visit(geometry, world, frame.visible),
+      ),
+  )
+}
+
+// Interaction meshes stay detached. Only explicit subtree consumers (e.g. export)
+// populate the semantic frame's children.
+export const compiledSource = new WeakMap<Object3D, CompilerStandIn>()
+
+export function refreshCompiledSource(object: Object3D) {
+  const frame = compiledSource.get(object)
+  if (!frame) return
+  const slot = frame.compiler.identity.slots.get(object.userData.compilerKey)
+  if (slot?.proxy === object) frame.compiler.proxy(slot)
+}
+
+export function outlineParent(object: Object3D): Object3D | null {
+  const frame = object instanceof CompilerStandIn ? object : compiledSource.get(object)
+  if (!frame) return object.parent
+  if (frame.compiler.standIns.get(frame.nodeId) !== frame) return null
+  if (object !== frame) {
+    const slot = frame.compiler.identity.slots.get(object.userData.compilerKey)
+    if (slot?.proxy !== object) return null
+    return frame
+  }
+  return frame.compiler.root
 }
 
 /** A semantic frame with source meshes materialized only when a consumer asks for them. */
 export class CompilerStandIn extends Group {
   private materializing = false
+  private shown = true
+
+  /** Authored visibility and presentation masks are published without writing back an override. */
+  syncVisibility(visible: boolean) {
+    this.shown = visible
+  }
+  // Populated only for parts requested by pick, outline or export.
+  sources?: Set<Object3D>
 
   constructor(
     readonly compiler: RenderCompiler,
@@ -39,6 +84,17 @@ export class CompilerStandIn extends Group {
     readonly nodeType: string,
   ) {
     super()
+    // Registry consumers hide individual nodes even when their geometry shares a draw.
+    Object.defineProperty(this, 'visible', {
+      enumerable: true,
+      configurable: true,
+      get: () => this.shown,
+      set: (visible: boolean) => {
+        if (compiler.standIns.get(nodeId) === this)
+          compiler.setVisibility('node', nodeId, { visible })
+        else this.shown = visible
+      },
+    })
     this.name = nodeId
     this.userData = { nodeId, compilerStandIn: true }
     this.matrixAutoUpdate = false
@@ -65,9 +121,18 @@ export class CompilerStandIn extends Group {
     if (parent) {
       parent.updateWorldMatrix(true, false)
       this.matrix.premultiply(parent.matrixWorld)
-      if (this.parent) this.matrix.premultiply(new Matrix4().copy(this.parent.matrixWorld).invert())
+      this.matrix.premultiply(
+        new Matrix4().copy((this.parent ?? this.compiler.root).matrixWorld).invert(),
+      )
     }
     this.matrixWorldNeedsUpdate = true
+  }
+
+  override raycast(raycaster: Raycaster, hits: Intersection[]) {
+    if (this.compiler.standIns.get(this.nodeId) === this)
+      this.compiler.raycastNode(this.nodeId, raycaster, hits)
+    // Three must not visit the same parts a second time after an export.
+    return false
   }
 
   materialize(): void {
@@ -90,9 +155,20 @@ export class CompilerStandIn extends Group {
     super.traverse(callback)
   }
 
-  override updateWorldMatrix(parents: boolean, children: boolean, force = false): void {
+  override traverseVisible(callback: (object: Object3D) => void): void {
     this.materialize()
-    super.updateWorldMatrix(parents, children, force)
+    super.traverseVisible(callback)
+  }
+
+  override updateWorldMatrix(parents: boolean, children: boolean, force = false): void {
+    if (this.parent) {
+      super.updateWorldMatrix(parents, children, force)
+      return
+    }
+    if (parents) this.compiler.root.updateWorldMatrix(true, false, force)
+    this.matrixWorld.multiplyMatrices(this.compiler.root.matrixWorld, this.matrix)
+    this.matrixWorldNeedsUpdate = false
+    if (children) for (const child of this.children) child.updateWorldMatrix(false, true, force)
   }
 
   release(): void {
@@ -101,6 +177,8 @@ export class CompilerStandIn extends Group {
       registry.nodes.delete(this.nodeId)
       registry.byType[this.nodeType]!.delete(this.nodeId)
     }
+    for (const source of this.sources ?? []) source.visible = false
+    this.sources?.clear()
     for (const child of [...this.children]) {
       child.visible = false
       child.removeFromParent()

@@ -5,6 +5,7 @@ import {
   type FloorplanGeometry,
   type FloorplanPoint,
   getWallBodyCenterOffset,
+  isNativeWall,
   type OpeningCasingHost,
   openingCasingBoards,
   roomSideFaces,
@@ -86,7 +87,7 @@ export function openingCasingFaceLabels(
 ): Record<WallFace, string> {
   if (opening.roofSegmentId) return { a: 'Exterior', b: 'Interior' }
   const wallId = opening.parentId
-  if (wallId && nodes[wallId]?.type === 'wall') {
+  if (wallId && isNativeWall(nodes[wallId])) {
     try {
       const { inside, outside } = roomSideFaces(
         nodes as Parameters<typeof roomSideFaces>[0],
@@ -104,8 +105,8 @@ export function openingCasingFaceLabels(
 
 export function openingCasingPaintLabel(role: string): string | null {
   if (role === 'casing-a')
-    return defaultI18n._({ id: 'node.shared.openingCasing.faceA', message: 'Casing A' })
+    return defaultI18n._(/* i18n */ { id: 'node.shared.openingCasing.faceA', message: 'Casing A' })
   if (role === 'casing-b')
-    return defaultI18n._({ id: 'node.shared.openingCasing.faceB', message: 'Casing B' })
+    return defaultI18n._(/* i18n */ { id: 'node.shared.openingCasing.faceB', message: 'Casing B' })
   return null
 }

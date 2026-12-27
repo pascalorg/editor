@@ -115,10 +115,7 @@ export {
   useLocale,
   usePascalI18n,
   useScene,
-  WALL_PULL_AFFORDANCE,
-  WALL_PULL_GRIP_TITLE,
   WALL_PUSH_AFFORDANCE,
-  type WallPullGripPayload,
   type WallPushArrowPayload,
   type WindowOpenAnimationOptions,
   type WindowShutterField,
@@ -221,6 +218,7 @@ export { ConstructionRevealAudio } from './components/editor/construction-reveal
 export { copyCollectionIds, duplicateNodeAndPickUp } from './components/editor/duplicate-node'
 export { FirstPersonControls } from './components/editor/first-person-controls'
 export { FloatingActionMenu as FloatingMenu } from './components/editor/floating-action-menu'
+export { openingElevation } from './components/editor/floor-openings-overlay'
 export { applyFloorplanCameraPose } from './components/editor/floorplan-context-bridge'
 // Embed surface — the editor's real in-canvas affordances, so a host can mount
 // authentic selection handles, interactive build tools, and the mover on top
@@ -274,6 +272,9 @@ export {
 export { QuickMeasurementCard } from './components/editor/quick-measurement-card'
 export { SelectionManager } from './components/editor/selection-manager'
 export { SeparatorEndGrip } from './components/editor/separator-end-grip'
+// A base plate's panel (one connected footprint's floor and foundation); the
+// slab kind's panel hands base plates to it.
+export { selectOwnedNode } from './components/editor/slab-hole-highlights'
 export {
   type SnapshotCameraData,
   ThumbnailGenerator,
@@ -282,7 +283,11 @@ export { PLUGINS_VIEW_ID } from './components/editor/views/use-editor-views'
 export { WallMoveSideHandles } from './components/editor/wall-move-side-handles'
 export { WallPushArrow } from './components/editor/wall-push-arrow'
 export { useWallsBelowSetting } from './components/editor-2d/floorplan-adjacent-walls-layer'
-export { useFloorplanRender } from './components/editor-2d/floorplan-render-context'
+export { FloorplanAlignmentGuideLayer } from './components/editor-2d/floorplan-alignment-guide-layer'
+export {
+  FloorplanRenderProvider,
+  useFloorplanRender,
+} from './components/editor-2d/floorplan-render-context'
 // The plan's own draft drawing (area fill, outline, closing side, vertex markers), so a
 // kind-owned plan tool draws its draft exactly as the slab and zone drafts are drawn.
 export {
@@ -297,6 +302,7 @@ export {
   FloorplanNodePreview,
   type FloorplanNodePreviewProps,
 } from './components/editor-2d/renderers/floorplan-placement-preview-layer'
+export { FloorplanRegistryLayer } from './components/editor-2d/renderers/floorplan-registry-layer'
 // SVG path builders for arc / annular-sector / arrow-head shapes —
 // inlined into `kind: 'path'` / `kind: 'polygon'` primitives by curved
 // stair rendering in `nodes/src/stair/floorplan.ts`.
@@ -307,6 +313,9 @@ export type {
   SelectionAffordanceProps,
 } from './components/systems/selection-affordance-services'
 export { StairEditSystem } from './components/systems/stair/stair-edit-system'
+export { DrawingFamilyMoveTool } from './components/tools/families/drawing-family-move-tool'
+export { DrawingFamilyTool } from './components/tools/families/drawing-family-tool'
+export { default as PlacementFamilyTool } from './components/tools/families/placement-family-tool'
 export { MoveTool } from './components/tools/item/move-tool'
 // Placement-math helpers — shared by kind-owned placement tools in
 // `@pascal-app/nodes` (wall curve sagitta snap, door / window placement,
@@ -326,10 +335,6 @@ export type { PlacementState } from './components/tools/item/placement-types'
 // legacy `MoveItemContent` + `ItemTool` use. Once item placement is fully
 // owned by `nodes`, these can be inlined there and dropped from editor.
 export { type DraftNodeHandle, useDraftNode } from './components/tools/item/use-draft-node'
-export {
-  type PlacementCoordinatorConfig,
-  usePlacementCoordinator,
-} from './components/tools/item/use-placement-coordinator'
 export { MoveRegistryNodeTool } from './components/tools/registry/move-registry-node-tool'
 export {
   type RegistryToolContextValue,
@@ -354,6 +359,7 @@ export {
 export { PlacementBox } from './components/tools/shared/placement-box'
 export { PlacementCoordinateInput } from './components/tools/shared/placement-coordinate-input'
 export { PlacementDimensionGuides } from './components/tools/shared/placement-dimension-guides'
+export { PlacementTypingEntry } from './components/tools/shared/placement-typing-entry'
 // Pointer-decided support surface (deck top vs floor underneath) — the
 // draw tools (wall / fence) ride their grid plane and commit cap on it.
 export {
@@ -373,22 +379,18 @@ export {
   getSegmentAngleReferenceAtPoint,
   type SegmentAngleReference,
 } from './components/tools/shared/segment-angle'
+export { ToolPreviewLine } from './components/tools/shared/tool-preview-line'
 export { preloadRegistryToolModules, ToolManager } from './components/tools/tool-manager'
 export {
   chainEndJoinsExistingWall,
-  createInvisibleWallOnCurrentLevel,
-  createWallOnCurrentLevel,
   findWallSnapTarget,
   getSegmentGridStep,
   isSegmentLongEnough,
-  resolveEndpointWallSplit,
   snapPointToGrid,
   snapScalarToGrid,
   snapWallDraftPoint,
   snapWallDraftPointDetailed,
   WALL_CONNECT_SNAP_RADIUS,
-  WALL_GRID_STEP,
-  WALL_JOIN_SNAP_RADIUS,
   type WallDraftSnapKind,
   type WallDraftSnapResult,
   type WallPlanPoint,
@@ -397,10 +399,7 @@ export {
 export {
   lockWallPullDirection,
   snapWallPullPoint,
-  WALL_PULL_ANGLE_STEP,
-  WALL_PULL_LOCK_TOLERANCE,
   WALL_PULL_SNAP_LABELS,
-  WALL_PULL_SNAP_RADII,
   type WallPullDirectionLock,
   type WallPullGuide,
   type WallPullGuideKind,
@@ -409,11 +408,6 @@ export {
   type WallPullSnapRadii,
   type WallPullSnapResult,
 } from './components/tools/wall/wall-pull-snap'
-export {
-  formatWallDraftHeading,
-  resolveTypedWallEnd,
-  wallDraftHeadingDegrees,
-} from './components/tools/wall/wall-typed-entry'
 // `ToolbarLeft` / `ToolbarRight` alias `ViewerToolbarLeft` / `ViewerToolbarRight`
 // (same components) under the names headless hosts compose their toolbars with.
 export {
@@ -428,6 +422,7 @@ export {
 // The Build panel's grouped layout, shared by the community and standalone tabs.
 export {
   BuildPanelAdvancedSection,
+  BuildPanelPlacementSection,
   BuildPanelRoomsSection,
   BuildPanelSection,
   BuildToolGrid,
@@ -446,24 +441,40 @@ export {
   type MaterialPickerProps,
   type MaterialSourceFilter,
 } from './components/ui/controls/material-picker'
-export { MetricControl } from './components/ui/controls/metric-control'
 export { PanelSection } from './components/ui/controls/panel-section'
 export { SegmentedControl } from './components/ui/controls/segmented-control'
 export { SelectControl } from './components/ui/controls/select-control'
-export { SliderControl } from './components/ui/controls/slider-control'
+export { SliderControl, type SliderControlProps } from './components/ui/controls/slider-control'
+export {
+  MetricControl,
+  type MetricControlProps,
+  Slider,
+  type SliderProps,
+} from './components/ui/controls/slider-control-wrappers'
 export { TerrainSculptPanel } from './components/ui/controls/terrain-sculpt-panel'
 export { ToggleControl } from './components/ui/controls/toggle-control'
 export { ToolOptionsPanel } from './components/ui/controls/tool-options-panel'
 export { FloatingLevelSelector } from './components/ui/floating-level-selector'
 export { IconRefGlyph, IconRefImage } from './components/ui/icon-ref'
 export { CATALOG_ITEMS } from './components/ui/item-catalog/catalog-items'
-// A base plate's panel (one connected footprint's floor and foundation); the
-// slab kind's panel hands base plates to it.
-export { FloorFoundationPanel } from './components/ui/panels/floor-foundation-panel'
+// Phase 5 Stage E — kinds with bespoke editors (slab holes list,
+// ceiling height presets, etc.) use `parametrics.customPanel` to mount
+// a kind-owned panel and need PanelWrapper for the chrome.
+export { AuthoredParams } from './components/ui/panels/authored-params'
+export { GeometryNotice } from './components/ui/panels/geometry-notice'
 export {
   resolveHomogeneousSelection,
   resolveUniqueSelectionIds,
 } from './components/ui/panels/homogeneous-selection'
+export {
+  formatIntentDatumChip,
+  IntentActiveBindingsSection,
+  IntentDatumChip,
+  type IntentDatumOption,
+  IntentHeightRow,
+  type IntentHeightRowProps,
+  IntentSectionTopRow,
+} from './components/ui/panels/intent-binding-controls'
 export {
   commitMultiNodeFields,
   fieldVisibleForAll,
@@ -473,14 +484,11 @@ export {
   reduceHeightBoundMode,
 } from './components/ui/panels/multi-field-value'
 export { applyMultiHeightMode } from './components/ui/panels/multi-height-mode'
-// Phase 5 Stage E — kinds with bespoke editors (slab holes list,
-// ceiling height presets, etc.) use `parametrics.customPanel` to mount
-// a kind-owned panel and need PanelWrapper for the chrome.
-export { PanelWrapper } from './components/ui/panels/panel-wrapper'
+export { InspectedNodesContext, PanelWrapper } from './components/ui/panels/panel-wrapper'
 export { ParametricInspector as Inspector } from './components/ui/panels/parametric-inspector'
-// A floor's script (a room's, a slab's): its code to read and a way to take it off.
+export { endItemEdit, holeItemKey } from './components/ui/panels/parametric-list-field'
 export { ScriptedFinishRow } from './components/ui/panels/room-panel'
-export { ShapeChoice } from './components/ui/panels/shape-choice'
+// A floor's script (a room's, a slab's): its code to read and a way to take it off.
 export { WallPaintRegionList } from './components/ui/panels/wall-region-list'
 export { PALETTE_COLORS } from './components/ui/primitives/color-dot'
 export {
@@ -488,7 +496,6 @@ export {
   shortcutDisplayValue,
 } from './components/ui/primitives/shortcut-token'
 export { useSidebarStore } from './components/ui/primitives/sidebar'
-export { Slider } from './components/ui/primitives/slider'
 export type { ExtraPanel } from './components/ui/sidebar/icon-rail'
 export { ItemsPanel } from './components/ui/sidebar/panels/items-panel'
 export type { FunctionTreeNode } from './components/ui/sidebar/panels/items-panel/function-tree-panel'
@@ -517,7 +524,7 @@ export type { SaveStatus } from './hooks/use-auto-save'
 // can express their affordances declaratively in their own folder.
 export { type UseDragActionArgs, useDragAction } from './hooks/use-drag-action'
 // Phase 5 Stage D — extras for kind-owned placement tools (FenceTool etc.).
-export { cancelActiveTool, markToolCancelConsumed } from './hooks/use-keyboard'
+export { cancelActiveTool, markToolCancelConsumed, useKeyboard } from './hooks/use-keyboard'
 export { usePlacementNotice } from './hooks/use-placement-notice'
 export { useReducedMotion } from './hooks/use-reduced-motion'
 export { useSelectedRoom } from './hooks/use-selected-room'
@@ -538,29 +545,21 @@ export {
   type PlacementSurface,
   publishPlacementSurface,
 } from './lib/active-placement-surface'
+export {
+  type BrushConsumer,
+  type BrushGesture,
+  type BrushPress,
+  createBrushGesture,
+  installBrushInput,
+} from './lib/brush-gesture'
 export { cameraFacingYaw } from './lib/camera-facing'
+export { carriedEdit } from './lib/carried-edit'
 export {
   activateCatalogItem,
   filterCatalogItems,
   isCatalogItemSelected,
 } from './lib/catalog-panel-model'
-export {
-  type CeilingEditSession,
-  endCeilingEdit,
-  exitCeilingEditToRoom,
-  getCeilingEditSession,
-  setCeilingHoles,
-  startCeilingEdit,
-  useCeilingEditCeilingId,
-  useCeilingEditSession,
-} from './lib/ceiling-edit-session'
-export {
-  CEILING_ALIGNMENT_THRESHOLD_M,
-  type CeilingPlanSnapInput,
-  type CeilingPlanSnapResult,
-  clearCeilingSnapFeedback,
-  resolveCeilingPlanPointSnap,
-} from './lib/ceiling-plan-snap'
+export { commitOrSay } from './lib/commit-or-say'
 export { EDITOR_LAYER } from './lib/constants'
 export {
   AXIS_MOVE_DRAG_LABEL,
@@ -583,6 +582,27 @@ export {
 } from './lib/continuation'
 export { canDirectMoveNode } from './lib/direct-manipulation'
 export { downloadProjectFile } from './lib/download-project-file'
+export { createDragSession } from './lib/drag-session'
+export { draggedPortFinder } from './lib/dragged-port'
+export { useDrawingFamilyPreview } from './lib/drawing-family-preview'
+export {
+  DRAWING_OUTLINE_EXTENSION_KEY,
+  type DrawingOutlineExtension,
+  drawingOutlineOption,
+  drawingOutlineTurns,
+  subscribeToDrawingOutline,
+  useDrawingOutline,
+} from './lib/drawing-outline'
+export { useDrawingPull } from './lib/drawing-pull'
+export {
+  drawingPointSnapper,
+  drawingSnapTargets,
+  linePointSnapper,
+  snapDrawnPoint,
+} from './lib/drawing-snap'
+export { drawingSurface, drawingSurfaceId } from './lib/drawing-surface'
+export { drawnPoints, middleOf } from './lib/drawing-translation'
+export { acceptEdit, deleteByHand, editByHand } from './lib/edit-consent'
 export { createEditorApi } from './lib/editor-api'
 export {
   type EditorHostView,
@@ -594,7 +614,6 @@ export {
 export {
   clearStructuralElevationGuide,
   collectElevationSnapTargets,
-  ELEVATION_ALIGNMENT_THRESHOLD_M,
   type ElevationGuideSource,
   type ElevationSnapMatch,
   type ElevationSnapTarget,
@@ -606,12 +625,12 @@ export {
 export { resolveCurrentBuildingId } from './lib/elevator-support'
 export { captureEnrichedRegion, type EnrichedCapture } from './lib/enriched-capture/enrich'
 export type { ExportTextureUtils } from './lib/export-texture-utils'
+export { storeyPointer } from './lib/family-surface-point'
 export { getFloatingMenuScale } from './lib/floating-menu-scale'
-export { startOpeningDraft } from './lib/floor-opening-draft'
+export { openingRefusal, startOpeningDraft } from './lib/floor-opening-draft'
 export {
   alignFloorplanDraftPoint,
   applyFloorplanAlignment,
-  FLOORPLAN_ALIGNMENT_THRESHOLD_M,
   FLOORPLAN_DRAFT_ALIGN_ID,
   type FloorplanAlignmentResult,
   getFloorplanWallThickness,
@@ -649,6 +668,7 @@ export {
   isFloorplanToolAvailableInMode,
 } from './lib/floorplan/floorplan-mode'
 export { clientToPlan } from './lib/floorplan/plan-coords'
+export { startPlanHandleDrag } from './lib/floorplan/plan-handle-drag'
 export {
   doorSchedule,
   floorplanSchedules,
@@ -720,17 +740,20 @@ export {
   editorFinishScriptHost,
   finishScriptCode,
 } from './lib/geometry-script/finish-scripts'
+export { rebasePatch } from './lib/gesture-changes'
 export {
   beginGesture,
   type GestureCancelReason,
   type GestureHandle,
 } from './lib/gesture-lifecycle'
+export { withGizmoHandles } from './lib/gizmo-handles'
 export { exportSceneToGlb, type GlbExportOptions } from './lib/glb-export'
 export {
   type EditorGridEvent,
   type GridEventScreenProjection,
   getGridEventScreenProjection,
 } from './lib/grid-event-presentation'
+export { type HeldPress, holdPress } from './lib/held-press'
 export {
   getHistoryCommandState,
   type HistoryCommandDelegate,
@@ -747,6 +770,25 @@ export {
   editorHostTreeChildrenRegistry,
   registerEditorHostTreeChildren,
 } from './lib/host-tree-children'
+export { areHouseLightsOn, setHouseLights, toggleHouseLights } from './lib/house-lights'
+export { putAway } from './lib/in-hand'
+export { useInspectorExpanded } from './lib/inspector-expanded'
+export {
+  buildIntentPlanCommitPatch,
+  formatPlanBindingSnapLabel,
+  planBindingSnapToMarker,
+  publishIntentPlanSnap,
+  resolveIntentPlanMoveSnap,
+} from './lib/intent-plan-move'
+export {
+  buildIntentTopHandleDescriptor,
+  commitIntentTopDrag,
+  formatVerticalDatumLabel,
+  getIntentNodeBaseElevation,
+  type IntentTopDragStep,
+  resolveIntentTopDragStep,
+  withIntentTopPreviewPatch,
+} from './lib/intent-top-handle'
 export {
   DRAFTING_SURFACE_EXTENSION_KEY,
   type DraftingSurfaceExtension,
@@ -760,6 +802,8 @@ export {
   movingNodeOf,
   scopeNodeId,
 } from './lib/interaction/scope'
+export { watchIdle } from './lib/interaction-idle'
+export { type LineNode, lineFollowing, linesMeeting, sameCorner } from './lib/joined-ends'
 export { isEditableKeyboardTarget } from './lib/keyboard-pan'
 export {
   formatLayerDepth,
@@ -797,8 +841,6 @@ export {
   buildResetSurfaceMaterialUpdates,
   buildRoofSegmentSurfaceMaterialPatch,
   buildRoofSurfaceMaterialPatch,
-  buildSingleSurfaceMaterialPatch,
-  buildStairSurfaceMaterialPatch,
   getActivePaintMaterialLabel,
   hasActivePaintMaterial,
 } from './lib/material-paint'
@@ -818,12 +860,21 @@ export {
   type ParseMeasurementOptions,
   parseMeasurement,
 } from './lib/measurement-parser'
+export { holdMeasurementPoint, measurementVertexSnapAnchors } from './lib/measurement-point-drag'
 export type {
   ModelExport,
   ModelExportArtifact,
   ModelExportFormat,
   ModelExportOptions,
 } from './lib/model-export'
+export {
+  isFreeRotatable,
+  type RotationKeyCommand,
+  resolveRotationKey,
+  turnActions,
+  turnPatch,
+} from './lib/node-rotation'
+export { openedFloorWords, sayWhenFloorOpens } from './lib/opened-floor-notice'
 export { eyedropperMaterial } from './lib/paint-eyedropper'
 export { usePaintRegionMode } from './lib/paint-region-mode'
 export {
@@ -842,11 +893,19 @@ export {
 } from './lib/panel-rows'
 export { type PanelToolOption, usePanelToolHints } from './lib/panel-tool-options'
 export { commitParametricNodeFields, parametricNodeUpdates } from './lib/parametric-node-update'
-export { consumePlacementDragRelease } from './lib/placement-drag-release'
+export {
+  detachHint,
+  type PathPointHandlesOptions,
+  pathPointHandles,
+} from './lib/path-point-handles'
+export { consumePlacementDragRelease, onPlacementDragEnd } from './lib/placement-drag-release'
+export { createPlacementFamilyGesture } from './lib/placement-family'
+export { type PlacementInput, placeNode } from './lib/placement-land'
 export {
   addFreshPlacementMetadata,
   getPlacementMetadataRecord,
   isFreshPlacementMetadata,
+  isUnplaced,
   stripPlacementMetadataFlags,
 } from './lib/placement-metadata'
 export {
@@ -881,7 +940,10 @@ export {
   setPointAskBusy,
   setPointAskPlayful,
 } from './lib/point-ask/host-api'
+export { captureCommentTarget } from './lib/point-ask/session'
 export type { WorldFootprint as PointFootprint } from './lib/point-ask/types'
+export { polygonPointHandles } from './lib/polygon-point-handles'
+export type { PressEvent } from './lib/press'
 export { buildPrintableRoofSegmentSolids } from './lib/print-roof-solids'
 export { configureManifoldRuntime } from './lib/print-shell-compiler-manifold-worker'
 export type { ManifoldRuntimeOptions } from './lib/print-shell-compiler-protocol'
@@ -890,25 +952,27 @@ export {
   quickMeasurementContext,
   resolveQuickMeasurementReport,
 } from './lib/quick-measurement'
-export {
-  REGISTERED_DRAFT_SNAP_EXTENSION,
-  snapRegisteredDraftPoint,
-} from './lib/registered-draft-snap'
+export { jointsCannotFollow, showRefusal } from './lib/refusal'
 export { clearRoofDuplicateMetadata, duplicateRoofSubtree } from './lib/roof-duplication'
 // Roof wall-face hit resolution + overlap guard — shared by the
 // kind-owned door / window tools in `@pascal-app/nodes` and the item
 // placement coordinator's roof-wall strategy.
 export { hasRoofFaceChildOverlap, type RoofWallHit, resolveRoofWallHit } from './lib/roof-wall-hit'
 export { selectedWallDimensions, separatorPushHandles } from './lib/room-handle-drag'
-export { popRoomSelection, selectRoom } from './lib/room-selection-commands'
+export { popRoomSelection, selectRoom, selectRoomCeiling } from './lib/room-selection-commands'
 export {
   captureElementActionOrigin,
   completeElementAction,
   type ElementActionOrigin,
   selectZoneOrRoom,
 } from './lib/room-zone-routing'
+export { type RunGestureOptions, type RunningGesture, runGesture } from './lib/run-gesture'
 export type { SceneGraph } from './lib/scene'
-export { applySceneGraphToEditor, getSavedSceneDocument } from './lib/scene'
+export {
+  applySceneGraphToEditor,
+  applySceneGraphToEditorChunked,
+  getSavedSceneDocument,
+} from './lib/scene'
 export {
   forEachSceneMaterialRef,
   referencedSceneMaterialIds,
@@ -921,7 +985,7 @@ export {
   type SeparatorEndDrag,
 } from './lib/separator-edit'
 export { movementSfxStepKey } from './lib/sfx/movement-tick'
-export { emitDeleteSFX, initSFXBus, triggerSFX } from './lib/sfx-bus'
+export { emitDeleteSFX, initSFXBus, sfxEmitter, triggerSFX } from './lib/sfx-bus'
 export { playSFX, type SFXName, type SFXPlaybackOptions } from './lib/sfx-player'
 export {
   closeSidebarPanel,
@@ -932,7 +996,6 @@ export {
   clearSlabSnapFeedback,
   resolveSlabEdgeBandSnap,
   resolveSlabPlanPointSnap,
-  SLAB_ALIGNMENT_THRESHOLD_M,
   type SlabEdgeBandSnapInput,
   type SlabEdgeBandSnapResult,
   type SlabPlanSnapInput,
@@ -960,7 +1023,6 @@ export { surfaceAttachmentId, surfaceFramePose, updateSurfaceNode } from './lib/
 export {
   clearSurfacePlanSnapFeedback,
   resolveSurfacePlanPointSnap,
-  SURFACE_ALIGNMENT_THRESHOLD_M,
   type SurfacePlanSnapInput,
   type SurfacePlanSnapResult,
 } from './lib/surface-plan-snap'
@@ -1002,10 +1064,8 @@ export {
   getWallDrawVariant,
   getWallLineKind,
   INVISIBLE_WALL_DRAFT_THICKNESS,
-  invisibleWallDraftSnapLines,
   selectWallDrawVariant,
   selectWallKind,
-  useWallDraftThickness,
   useWallDrawVariant,
   useWallKind,
   WALL_KINDS,
@@ -1013,11 +1073,11 @@ export {
   type WallKind,
   type WallLineKind,
 } from './lib/wall-draw-variant'
+export { lostRoomsNotice, refusalOf, wallReason, wordedWallEdit } from './lib/wall-edit'
 export {
   nearestWallParallelTarget,
   nudgeWallPosition,
   publishWallParallelGuide,
-  WALL_PARALLEL_SNAP_RADIUS,
   type WallParallelTarget,
   wallParallelTargets,
 } from './lib/wall-parallel-snap'
@@ -1026,22 +1086,7 @@ export {
   wallPointerInParent,
   wallSideAtPointer,
 } from './lib/wall-placement-pointer'
-export {
-  addWallPolygonDraftCorner,
-  commitWallPolygonDraft,
-  discardWallPolygonDraft,
-  startWallPolygonDraft,
-  wallPolygonDraftWalls,
-} from './lib/wall-polygon-draft'
-export {
-  endWallPullRun,
-  releaseWallPullDrag,
-  startWallPull,
-  useWallPullRun,
-  type WallPullRun,
-  wallDraftIsRun,
-  wallPullTypePatch,
-} from './lib/wall-pull'
+export { startWallPull, wallPullTypePatch } from './lib/wall-pull'
 export {
   isWallRunFree,
   publishWallRunFeedback,
@@ -1068,6 +1113,7 @@ export {
   type DraftGuideLine,
   type DraftGuides,
   default as useAlignmentGuides,
+  type PlanBindingSnapMarker,
 } from './store/use-alignment-guides'
 export { type CameraHintAction, useCameraHintFocus } from './store/use-camera-hint-focus'
 export { type CommandAction, useCommandRegistry } from './store/use-command-registry'
@@ -1081,13 +1127,6 @@ export {
   useConstructionRevealLevel,
   useFramingAvailable,
 } from './store/use-construction-reveal'
-export {
-  CORNER_BLOCK_NOTES,
-  type CornerHintRow,
-  type CornerSnapHint,
-  cornerHintRows,
-  useCornerSnapHint,
-} from './store/use-corner-snap-hint'
 export {
   DRAWING_TYPE_OPTIONS,
   default as useDrawingView,
@@ -1119,13 +1158,20 @@ export {
   isAngleSnapActive,
   isGridSnapActive,
   isMagneticSnapActive,
+  isSnappingOff,
   selectDefaultBuildingAndLevel,
 } from './store/use-editor'
+export {
+  default as useElevationGuides,
+  type ElevationGuide3D,
+} from './store/use-elevation-guides'
 export { default as useFacingPose, type FacingPose } from './store/use-facing-pose'
 export { default as useFenceCurveDraft } from './store/use-fence-curve-draft'
 export { default as useFloorplanAnnotationVisibility } from './store/use-floorplan-annotation-visibility'
 export { useFloorplanDraftPreview } from './store/use-floorplan-draft-preview'
 export { default as useFloorplanMode } from './store/use-floorplan-mode'
+export { useHandleGroup } from './store/use-handle-group'
+export { useHandleReadout } from './store/use-handle-readout'
 export {
   default as useInteractionScope,
   getEditingHole,
@@ -1183,11 +1229,14 @@ export {
   type PlacementTypingKeyOptions,
   type PlacementTypingKeyOutcome,
   type PlacementTypingProjection,
+  type PlacementTypingReadings,
   type PlacementTypingSession,
   type PlacementTypingState,
   type PlacementTypingValues,
   placementTypingLengthOptions,
+  placementTypingReading,
   routePlacementTypingKey,
+  typedPlacementValues,
   usePlacementTyping,
 } from './store/use-placement-typing'
 export { usePointAsk } from './store/use-point-ask'
@@ -1201,12 +1250,7 @@ export {
   useQuickMeasurementHud,
 } from './store/use-quick-measurement-hud'
 export { default as useSegmentDraftChain } from './store/use-segment-draft-chain'
-export {
-  type StairPreviewPoint,
-  useStairBuildPreview,
-} from './store/use-stair-build-preview'
 export { useUploadStore } from './store/use-upload'
-export { useWallMoveGhosts, type WallMoveGhostBridge } from './store/use-wall-move-ghosts'
 export {
   default as useWallSnapIndicator,
   type WallSnapKind,

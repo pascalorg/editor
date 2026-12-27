@@ -25,6 +25,7 @@ import {
   createMaterial,
   createMaterialFromPreset,
   getTextureKey,
+  materialMapsSettled,
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
   resolveTextureRepeat,
@@ -91,6 +92,8 @@ describe('native texture placement', () => {
       expect(map?.repeat.toArray()).toEqual([2, 2])
     }
     expect(material.map?.colorSpace).toBe(SRGBColorSpace)
+    expect(material.map?.anisotropy).toBe(4)
+    expect(material.normalMap?.anisotropy).toBe(1)
     expect(material.normalMap?.colorSpace).toBe(NoColorSpace)
     expect(material.bumpMap?.colorSpace).toBe(NoColorSpace)
     expect(material.normalScale.toArray()).toEqual([0.5, 0.5])
@@ -182,6 +185,12 @@ describe('authored transparency', () => {
     expect(preset.envMapIntensity).toBe(1.4)
     expect(preset).not.toBe(authored)
     expect(resolveSceneMaterialRef('scene:mat_authored', materials)).toBe(authored)
+    expect(resolveSlotDefaultMaterial('scene:mat_authored', 'rendered', 0.9, materials)).toBe(
+      authored,
+    )
+    expect(resolveSlotDefaultMaterial('scene:mat_authored')).toBe(
+      resolveSlotDefaultMaterial('#ffffff'),
+    )
   })
 })
 
@@ -228,6 +237,56 @@ describe('catalog maps the asset CDN does not have yet', () => {
   })
 })
 
+describe('a material settles on its own maps', () => {
+  test('in flight until its map lands; another material loading does not hold it', async () => {
+    const held: Array<() => void> = []
+    const original = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = ((url: string) =>
+      url.includes('settle-slow')
+        ? new Promise<Texture>((resolve) => held.push(() => resolve(new Texture())))
+        : Promise.resolve(new Texture())) as typeof original
+    try {
+      const slow = createMaterialFromPreset({
+        maps: { albedoMap: 'https://cdn.test/material/test/settle-slow_basecolor.webp' },
+        mapProperties: { color: '#ffffff' },
+      } as never) as MeshStandardNodeMaterial
+      const fast = createMaterialFromPreset({
+        maps: { albedoMap: 'https://cdn.test/material/test/settle-fast_basecolor.webp' },
+        mapProperties: { color: '#ffffff' },
+      } as never) as MeshStandardNodeMaterial
+      expect(materialMapsSettled(slow)).toBe(false)
+      await Bun.sleep(0)
+      expect(materialMapsSettled(fast)).toBe(true)
+      expect(fast.map).toBeInstanceOf(Texture)
+      expect(materialMapsSettled(slow)).toBe(false)
+
+      for (const release of held) release()
+      await Bun.sleep(0)
+      expect(materialMapsSettled(slow)).toBe(true)
+      expect(slow.map).toBeInstanceOf(Texture)
+    } finally {
+      TextureLoader.prototype.loadAsync = original
+    }
+  })
+
+  test('a map that fails settles the material without it', async () => {
+    const original = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = (() =>
+      Promise.reject(new Error('404'))) as unknown as typeof original
+    try {
+      const material = createMaterialFromPreset({
+        maps: { albedoMap: 'https://cdn.test/material/test/settle-missing_basecolor.webp' },
+        mapProperties: { color: '#ffffff' },
+      } as never) as MeshStandardNodeMaterial
+      await Bun.sleep(0)
+      expect(materialMapsSettled(material)).toBe(true)
+      expect(material.map).toBeFalsy()
+    } finally {
+      TextureLoader.prototype.loadAsync = original
+    }
+  })
+})
+
 for (const [id, opacity, roughness] of [
   ['preset-glass-frosted', 0.6, 0.6],
   ['preset-glass-tinted', 0.45, 0.1],
@@ -258,7 +317,6 @@ test.each(['alphaMap', 'displacementMap'])(
   async (slot) => {
     const { DirectionalLight, Scene } = await import('three')
     const { renderWithSceneMatrices } = await import('./scene-matrices')
-    const { SHADOW_SETTLE_FRAMES } = await import('./shadow-cache')
     const { opaqueShadowState } = await import('./material-shadow')
     const original = TextureLoader.prototype.loadAsync
     let resolve!: (texture: Texture) => void
@@ -284,7 +342,7 @@ test.each(['alphaMap', 'displacementMap'])(
       } as never) as MeshStandardNodeMaterial
       expect(m.userData.pendingTextures).toBe(1)
       expect(opaqueShadowState(m)).toBeNull()
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+      frame()
       expect(frame()).toBe(false)
       resolve(new Texture())
       await Bun.sleep(0)
@@ -296,3 +354,124 @@ test.each(['alphaMap', 'displacementMap'])(
     }
   },
 )
+
+test.each([
+  ['normalMap', 'normalMap'],
+  ['roughnessMap', 'roughnessMap'],
+  ['metalnessMap', 'metalnessMap'],
+  ['aoMap', 'aoMap'],
+  ['bumpMap', 'bumpMap'],
+  ['lightMap', 'lightMap'],
+  ['emissiveMap', 'emissiveMap'],
+  ['albedoMap', 'map'],
+] as const)(
+  'late %s assignment on an opaque material keeps settled shadows',
+  async (presetKey, slot) => {
+    const { DirectionalLight, Scene } = await import('three')
+    const { renderWithSceneMatrices } = await import('./scene-matrices')
+    const original = TextureLoader.prototype.loadAsync
+    let resolve!: (texture: Texture) => void
+    TextureLoader.prototype.loadAsync = () =>
+      new Promise((done) => {
+        resolve = done
+      })
+    const scene = new Scene()
+    const sun = new DirectionalLight()
+    sun.castShadow = true
+    sun.shadow.autoUpdate = false
+    scene.add(sun, sun.target)
+    const frame = () =>
+      renderWithSceneMatrices(scene, () => {
+        const drew = sun.shadow.needsUpdate
+        sun.shadow.needsUpdate = false
+        return drew
+      })
+    try {
+      const m = createMaterialFromPreset({
+        maps: { [presetKey]: `/material/test/late-opaque-${presetKey}.png` },
+        mapProperties: { color: '#ffffff' },
+      } as never) as MeshStandardNodeMaterial
+      expect(m.userData.pendingTextures).toBe(1)
+      frame()
+      expect(frame()).toBe(false)
+      resolve(new Texture())
+      await Bun.sleep(0)
+      expect(m.userData.pendingTextures).toBe(0)
+      expect((m as unknown as Record<string, unknown>)[slot]).toBeInstanceOf(Texture)
+      expect(frame()).toBe(false)
+    } finally {
+      TextureLoader.prototype.loadAsync = original
+    }
+  },
+)
+
+test('late albedoMap assignment on a transparent material still invalidates settled shadows', async () => {
+  const { DirectionalLight, Scene } = await import('three')
+  const { renderWithSceneMatrices } = await import('./scene-matrices')
+  const original = TextureLoader.prototype.loadAsync
+  let resolve!: (texture: Texture) => void
+  TextureLoader.prototype.loadAsync = () =>
+    new Promise((done) => {
+      resolve = done
+    })
+  const scene = new Scene()
+  const sun = new DirectionalLight()
+  sun.castShadow = true
+  sun.shadow.autoUpdate = false
+  scene.add(sun, sun.target)
+  const frame = () =>
+    renderWithSceneMatrices(scene, () => {
+      const drew = sun.shadow.needsUpdate
+      sun.shadow.needsUpdate = false
+      return drew
+    })
+  try {
+    const m = createMaterialFromPreset({
+      maps: { albedoMap: '/material/test/late-transparent-albedo.png' },
+      mapProperties: { color: '#ffffff', transparent: true, opacity: 0.7 },
+    } as never) as MeshStandardNodeMaterial
+    expect(m.userData.pendingTextures).toBe(1)
+    frame()
+    expect(frame()).toBe(false)
+    resolve(new Texture())
+    await Bun.sleep(0)
+    expect(m.userData.pendingTextures).toBe(0)
+    expect(m.map).toBeInstanceOf(Texture)
+    expect(frame()).toBe(true)
+  } finally {
+    TextureLoader.prototype.loadAsync = original
+  }
+})
+
+test('fitted roof finish stays outside the room map without darkening or relighting shared indoor paint', async () => {
+  const { materialForGeometrySlot } = await import('./plain-geometry')
+  const { roofMaterialSlots } = await import('../systems/roof/roof-slot-descriptors')
+  const { RoofSegmentNode } = await import('@pascal-app/core')
+  const materials = {
+    mat_finish: {
+      id: 'mat_finish' as const,
+      name: 'Finish',
+      material: {
+        preset: 'custom' as const,
+        properties: MaterialProperties.parse({ color: '#756756' }),
+      },
+    },
+  }
+  const node = RoofSegmentNode.parse({ topMaterialPreset: 'scene:mat_finish' })
+  const slot = roofMaterialSlots({
+    ...node,
+    fittedSurface: {
+      width: 1,
+      depth: 1,
+      positions: [0, 0, 0, 1, 0, 0, 0, 0, 1],
+      indices: [0, 2, 1],
+    },
+  })[3]!
+  const paint = () => materialForGeometrySlot(slot, 'front', { materials })
+  const indoor = resolveMaterialRef('scene:mat_finish', materials)!
+  expect(paint().userData.noRooms).toBe(true)
+  expect(paint()).not.toBe(indoor)
+  expect(paint()).toBe(paint())
+  expect(indoor.userData.noRooms).toBeUndefined()
+  expect(materialForGeometrySlot(roofMaterialSlots(node)[3]!, 'front', { materials })).toBe(indoor)
+})

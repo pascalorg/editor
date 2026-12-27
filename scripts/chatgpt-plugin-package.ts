@@ -2,8 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 // The only skill the ChatGPT directory listing ships. `architect` needs the `architect:run` scope,
-// which Pascal's OAuth server does not grant ChatGPT, and furniture fit is not promoted in
-// directory listings.
+// which Pascal's OAuth server does not grant ChatGPT.
 export const chatGptSkillNames = ['pascal-3d'] as const
 
 export type PackageEntry = { path: string; source: string }

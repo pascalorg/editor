@@ -10,7 +10,9 @@ import {
   getLevelDisplayName,
   type LevelNode,
   type NodeEvent,
+  queryNodes,
   resolveSelectionProxyId,
+  roomFloorCuts,
   roomFloorElevation,
   sceneRegistry,
   type UnitNode,
@@ -27,6 +29,7 @@ import {
   Sphere,
   Vector3,
 } from 'three'
+import { worldBounds } from '../../lib/world-bounds'
 import useViewer from '../../store/use-viewer'
 import { useBelowGrade } from './below-grade'
 import { nodeDisplayLabel } from './node-display-label'
@@ -51,7 +54,11 @@ export type ViewerSource = {
 }
 
 /** A pointer hit, whichever renderer took it: the node and the hit in its level's local XZ. */
-export type ViewerPick = { nodeId: string; point: readonly [number, number] | null }
+export type ViewerPick = {
+  nodeId: string
+  point: readonly [number, number] | null
+  levelId?: string
+}
 
 export type ViewerSelection = {
   buildingId: BuildingNode['id'] | null
@@ -131,14 +138,21 @@ const hitPoint = new Vector3()
  */
 export function viewerPickFromNodeEvent(event: NodeEvent, nodes: ViewerNodes): ViewerPick | null {
   if (VIEWER_PASS_THROUGH_KINDS.has(event.node.type)) return null
-  const levelId = levelOfNode(event.node.id, nodes)
+  const sliceLevel = event.object?.userData.compilerProxy
+    ? event.object.userData.storeyId
+    : undefined
+  const levelId = sliceLevel ?? levelOfNode(event.node.id, nodes)
   const level = levelId ? sceneRegistry.nodes.get(levelId) : undefined
   if (level?.visible === false) return null
   if (!level) return { nodeId: event.node.id, point: null }
   level.updateWorldMatrix(true, false)
   hitPoint.set(...event.position)
   level.worldToLocal(hitPoint)
-  return { nodeId: event.node.id, point: [hitPoint.x, hitPoint.z] }
+  return {
+    nodeId: event.node.id,
+    point: [hitPoint.x, hitPoint.z],
+    ...(sliceLevel ? { levelId: sliceLevel } : {}),
+  }
 }
 
 /**
@@ -155,7 +169,7 @@ export function resolveViewerTarget(
 ): ViewerTarget | null {
   const node = nodes[pick.nodeId]
   if (!node || VIEWER_PASS_THROUGH_KINDS.has(node.type)) return null
-  const levelId = levelOfNode(node.id, nodes)
+  const levelId = pick.levelId ?? levelOfNode(node.id, nodes)
   const bypass = modifiers.alt || modifiers.shift || modifiers.ctrl || modifiers.meta
   if (!bypass && levelId && pick.point && ROOM_SURFACES.has(node.type)) {
     const room = resolveRoomHit(
@@ -382,7 +396,7 @@ function viewerFrameEvent(id: string, source: ViewerSource): CameraControlFrameE
     }
   } else {
     const object = source.objectFor(id)
-    if (object) box.setFromObject(object)
+    if (object) worldBounds(object, box)
   }
   const bounds = box.isEmpty() ? null : { min: box.min.toArray(), max: box.max.toArray() }
   if (pose) return { bounds, pose }
@@ -585,7 +599,7 @@ export function roomOfObject(nodeId: string, levelId: string, source: ViewerSour
   const object = source.objectFor(nodeId)
   const level = source.objectFor(levelId)
   if (!(object && level)) return null
-  box.setFromObject(object)
+  worldBounds(object, box)
   if (box.isEmpty()) object.getWorldPosition(center)
   else box.getCenter(center)
   level.updateWorldMatrix(true, false)
@@ -607,19 +621,18 @@ export function viewerSidebarSections(
   nodes: ViewerNodes,
   i18n: DescriptorTranslator,
 ): ViewerSidebarSection[] {
-  const zones = Object.values(nodes).filter(
-    (node): node is ZoneNode =>
-      node.type === 'zone' && node.parentId === levelId && node.visible !== false,
+  const cutFor = roomFloorCuts(nodes)
+  const zones = queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: levelId }).filter(
+    (zone) => zone.visible !== false,
   )
   const zoneRow = (zone: ZoneNode): ViewerSidebarRow => ({
     id: zone.id,
     label: zoneLabel(zone, i18n),
     color: zone.color,
-    areaM2: area([{ outer: zone.polygon, holes: zone.holes ?? [] }]),
+    areaM2: cutFor(zone)?.floorArea ?? area([{ outer: zone.polygon, holes: zone.holes ?? [] }]),
   })
   const byName = (a: ViewerSidebarRow, b: ViewerSidebarRow) => a.label.localeCompare(b.label)
-  const units = Object.values(nodes)
-    .filter((node): node is UnitNode => node.type === 'unit')
+  const units = queryNodes<UnitNode>(nodes, { type: 'unit' })
     .flatMap((unit) => {
       const report = buildUnitReport(unit, nodes)
       const here = report.members.filter((member) => member.levelId === levelId)

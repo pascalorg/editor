@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   DuctFittingNode,
   type DuctSegmentNode,
+  linkedPortLinks,
   PipeFittingNode,
   type PipeSegmentNode,
 } from '@pascal-app/core'
@@ -10,9 +11,10 @@ import { queryNodes } from '@pascal-app/core/runtime'
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Euler, Quaternion, Vector3 } from 'three'
 import { localFittingPorts } from '../duct-fitting/ports'
-import { ductPortDiameterIn } from '../duct-segment/profile'
+import { ductPortDiameterM } from '../duct-segment/profile'
 import { localPipeFittingPorts } from '../pipe-fitting/ports'
 import { accessoryMateQuaternion } from './accessory-placement'
+import { isPortKind } from './linked-port'
 
 const END_CAP_OWNER_ID_KEY = 'automaticRunEndCapOwnerId'
 const END_CAP_ENDPOINT_KEY = 'automaticRunEndCapEndpoint'
@@ -63,7 +65,7 @@ export function createDuctRunEndCap(
     ...end,
     id: endpoint,
     nodeId: duct.id,
-    diameter: ductPortDiameterIn(duct),
+    diameter: ductPortDiameterM(duct),
     shape: duct.shape,
     width: duct.width,
     height: duct.height,
@@ -141,7 +143,7 @@ export function isRunEndCapPort(
 ): boolean {
   const owner = nodes[port.nodeId]
   return (
-    (owner?.type === 'duct-fitting' || owner?.type === 'pipe-fitting') &&
+    (isPortKind(owner, 'duct-fitting') || isPortKind(owner, 'pipe-fitting')) &&
     owner.fittingType === 'end-cap'
   )
 }
@@ -188,23 +190,20 @@ export function planRunEndCapFollowUpdates(
   nodes: Readonly<Record<string, AnyNode>>,
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
   if (originalRun.type !== nextRun.type) return []
-  const originalEnd = runEndpoint(originalRun.path, endpoint)
-  if (!originalEnd) return []
-  const fittingKind = originalRun.type === 'duct-segment' ? 'duct-fitting' : 'pipe-fitting'
-  const source: ScenePort = {
-    ...originalEnd,
-    id: endpoint,
-    nodeId: originalRun.id,
-    diameter:
-      originalRun.type === 'duct-segment' ? ductPortDiameterIn(originalRun) : originalRun.diameter,
-    system: originalRun.system,
-  }
-  const capIds = findMatedRunEndCapIds(source, nodes, fittingKind)
+  const capIds = linkedPortLinks(nodes[originalRun.id] ?? originalRun, (id) => nodes[id]).flatMap(
+    (link) => {
+      const cap = nodes[link.target]
+      return link.port === endpoint &&
+        (isPortKind(cap, 'duct-fitting') || isPortKind(cap, 'pipe-fitting')) &&
+        cap.fittingType === 'end-cap'
+        ? [cap.id]
+        : []
+    },
+  )
   if (capIds.length === 0) return []
-  const placed =
-    nextRun.type === 'duct-segment'
-      ? createDuctRunEndCap(nextRun, endpoint)
-      : createPipeRunEndCap(nextRun, endpoint)
+  const placed = isPortKind(nextRun, 'duct-segment')
+    ? createDuctRunEndCap(nextRun, endpoint)
+    : createPipeRunEndCap(nextRun, endpoint)
   if (!placed) return []
   return capIds.map((id) => ({
     id,
@@ -218,6 +217,7 @@ export function transferRunEndCapOwnership(
   previousId: AnyNodeId,
   nextId: AnyNodeId,
   endpoint: 'start' | 'end',
+  nextEndpoint: 'start' | 'end' = endpoint,
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
   return queryNodes<DuctFittingNode | PipeFittingNode>(nodes, {
     type: ['pipe-fitting', 'duct-fitting'],
@@ -225,7 +225,18 @@ export function transferRunEndCapOwnership(
     node.fittingType === 'end-cap' &&
     node.metadata[END_CAP_OWNER_ID_KEY] === previousId &&
     node.metadata[END_CAP_ENDPOINT_KEY] === endpoint
-      ? [{ id: node.id, data: { metadata: { ...node.metadata, [END_CAP_OWNER_ID_KEY]: nextId } } }]
+      ? [
+          {
+            id: node.id,
+            data: {
+              metadata: {
+                ...node.metadata,
+                [END_CAP_OWNER_ID_KEY]: nextId,
+                [END_CAP_ENDPOINT_KEY]: nextEndpoint,
+              },
+            },
+          },
+        ]
       : [],
   )
 }

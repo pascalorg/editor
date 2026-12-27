@@ -7,6 +7,7 @@ import {
   PipeFittingNode,
   PipeSegmentNode,
 } from '@pascal-app/core'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { builtinPlugin } from '../index'
 import { getPipeFittingPorts } from '../pipe-fitting/ports'
@@ -36,8 +37,8 @@ describe('automatic run end caps', () => {
         [3, 1, 0],
       ],
       shape: 'rect',
-      width: 20,
-      height: 10,
+      width: 20 * 0.0254,
+      height: 10 * 0.0254,
       ductMaterial: 'duct-board',
       system: 'return',
       roll: Math.PI / 4,
@@ -49,8 +50,8 @@ describe('automatic run end caps', () => {
     expect(cap.fittingType).toBe('end-cap')
     expect([cap.shape, cap.width, cap.height, cap.ductMaterial, cap.system]).toEqual([
       'rect',
-      20,
-      10,
+      20 * 0.0254,
+      10 * 0.0254,
       'duct-board',
       'return',
     ])
@@ -79,13 +80,13 @@ describe('automatic run end caps', () => {
         [3, 1, 0],
       ],
       shape: 'round',
-      diameter: 6,
+      diameter: 6 * 0.0254,
       ductMaterial: 'spiral',
     })
     for (const endpoint of ['start', 'end'] as const) {
       const cap = createDuctRunEndCap(duct, endpoint)!
       expect(cap.ductMaterial).toBe('sheet-metal')
-      expect(cap.diameter).toBe(6)
+      expect(cap.diameter).toBe(6 * 0.0254)
       const inlet = getDuctFittingPorts(cap)[0]!
       expect(inlet.position[0]).toBeCloseTo(endpoint === 'start' ? 0 : 3)
       expect(inlet.position[1]).toBeCloseTo(1)
@@ -100,7 +101,7 @@ describe('automatic run end caps', () => {
         [2, 0, 4],
         [2, 3, 4],
       ],
-      diameter: 3,
+      diameter: 3 * 0.0254,
       pipeMaterial: 'cast-iron',
       system: 'vent',
     })
@@ -110,7 +111,7 @@ describe('automatic run end caps', () => {
 
     expect([cap.fittingType, cap.diameter, cap.pipeMaterial, cap.system]).toEqual([
       'end-cap',
-      3,
+      3 * 0.0254,
       'cast-iron',
       'vent',
     ])
@@ -137,7 +138,7 @@ describe('automatic run end caps', () => {
         [1, 2, 3],
         [4, 2, 3],
       ],
-      diameter: 2,
+      diameter: 2 * 0.0254,
     })
     const cap = createPipeRunEndCap(pipe, 'start')!
     const inlet = getPipeFittingPorts(cap)[0]!
@@ -227,7 +228,7 @@ describe('automatic run end caps', () => {
         [0, 1, 4],
       ],
     } as typeof run
-    const nodes = { [run.id]: run, [cap.id]: cap } as Record<string, AnyNode>
+    const nodes = linkedPortFixture({ [run.id]: run, [cap.id]: cap } as Record<string, AnyNode>)
 
     const [update] = planRunEndCapFollowUpdates(run, nextRun, 'end', nodes)
 
@@ -242,5 +243,8 @@ describe('automatic run end caps', () => {
     expect(inlet.position[2]).toBeCloseTo(4)
     expect(inlet.direction[0]).toBeCloseTo(0)
     expect(inlet.direction[2]).toBeCloseTo(-1)
+    for (const node of Object.values(nodes))
+      if ('links' in node) node.links = node.links.map((link) => ({ ...link, mode: 'free' }))
+    expect(planRunEndCapFollowUpdates(run, nextRun, 'end', nodes)).toEqual([])
   })
 })

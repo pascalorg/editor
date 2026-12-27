@@ -4,8 +4,8 @@ import type {
   AnyNodeId,
   CabinetModuleNode as CabinetModuleNodeType,
   CabinetNode as CabinetNodeType,
-  HandleDescriptor,
-  LinearResizeHandle,
+  ExtentHandle,
+  CanonicalHandleDescriptor as HandleDescriptor,
   SceneApi,
 } from '@pascal-app/core'
 import { cabinetDefinition, cabinetModuleDefinition } from '../definition'
@@ -168,23 +168,18 @@ describe('wall cabinet depth handles', () => {
     for (const cabinet of [baseA, wallA]) {
       const handles = buildModuleHandles(cabinet, sceneApi)
       expect(handles).toHaveLength(4)
-      expect(handles.map((handle) => handle.kind)).toEqual([
-        'linear-resize',
-        'linear-resize',
-        'linear-resize',
-        'linear-resize',
-      ])
+      expect(handles.map((handle) => handle.kind)).toEqual(['extent', 'extent', 'extent', 'extent'])
       expect(handles.map((handle) => handle.axis)).toEqual(['x', 'x', 'z', 'y'])
 
       const widthHandles = handles.filter(
-        (handle): handle is LinearResizeHandle<CabinetModuleNodeType> =>
-          handle.kind === 'linear-resize' && handle.axis === 'x',
+        (handle): handle is ExtentHandle<CabinetModuleNodeType> =>
+          handle.kind === 'extent' && handle.axis === 'x',
       )
       const leftHandle = widthHandles.find((handle) => handle.anchor === 'max')!
       const rightHandle = widthHandles.find((handle) => handle.anchor === 'min')!
       const depthHandle = handles.find(
-        (handle): handle is LinearResizeHandle<CabinetModuleNodeType> =>
-          handle.kind === 'linear-resize' && handle.axis === 'z',
+        (handle): handle is ExtentHandle<CabinetModuleNodeType> =>
+          handle.kind === 'extent' && handle.axis === 'z',
       )!
       const nextWidth = cabinet.width + 0.2
       expect(leftHandle.apply(cabinet, nextWidth, sceneApi).position?.[0]).toBeCloseTo(
@@ -213,7 +208,7 @@ describe('wall cabinet depth handles', () => {
     } as AnyNode
     const besideRightGeneratedCorner = buildModuleHandles(baseA, sceneApi).filter(
       (handle) => handle.visible?.(baseA, sceneApi) !== false,
-    ) as LinearResizeHandle<CabinetModuleNodeType>[]
+    ) as ExtentHandle<CabinetModuleNodeType>[]
     expect(besideRightGeneratedCorner.map((handle) => handle.axis)).toEqual(['x', 'z'])
     expect(
       besideRightGeneratedCorner
@@ -275,7 +270,7 @@ describe('wall cabinet depth handles', () => {
     } as AnyNode
     const besideRightFiller = buildModuleHandles(baseA, sceneApi).filter(
       (handle) => handle.visible?.(baseA, sceneApi) !== false,
-    ) as LinearResizeHandle<CabinetModuleNodeType>[]
+    ) as ExtentHandle<CabinetModuleNodeType>[]
     expect(
       besideRightFiller.filter((handle) => handle.axis === 'x').map((handle) => handle.anchor),
     ).toEqual(['max'])
@@ -287,7 +282,7 @@ describe('wall cabinet depth handles', () => {
     } as AnyNode
     const besideLeftFiller = buildModuleHandles(baseA, sceneApi).filter(
       (handle) => handle.visible?.(baseA, sceneApi) !== false,
-    ) as LinearResizeHandle<CabinetModuleNodeType>[]
+    ) as ExtentHandle<CabinetModuleNodeType>[]
     expect(
       besideLeftFiller.filter((handle) => handle.axis === 'x').map((handle) => handle.anchor),
     ).toEqual(['min'])
@@ -333,8 +328,8 @@ describe('wall cabinet depth handles', () => {
       sceneApi: SceneApi,
     ) => HandleDescriptor<CabinetModuleNodeType>[]
     const depthHandle = buildModuleHandles(selected, sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetModuleNodeType> =>
-        handle.kind === 'linear-resize' && handle.axis === 'z',
+      (handle): handle is ExtentHandle<CabinetModuleNodeType> =>
+        handle.kind === 'extent' && handle.axis === 'z',
     )!
     const selectedBack = selected.position[2] - selected.depth / 2
     const nextDepth = selected.depth + 0.1
@@ -389,8 +384,8 @@ describe('wall cabinet depth handles', () => {
       sceneApi: SceneApi,
     ) => HandleDescriptor<CabinetModuleNodeType>[]
     const depthHandle = buildModuleHandles(selected, sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetModuleNodeType> =>
-        handle.kind === 'linear-resize' && handle.axis === 'z',
+      (handle): handle is ExtentHandle<CabinetModuleNodeType> =>
+        handle.kind === 'extent' && handle.axis === 'z',
     )!
 
     expect(depthHandle.magneticSnap?.(selected, 0.585, sceneApi)).toBeCloseTo(0.6)
@@ -448,8 +443,8 @@ describe('wall cabinet depth handles', () => {
       sceneApi: SceneApi,
     ) => HandleDescriptor<CabinetModuleNodeType>[]
     const depthHandle = buildModuleHandles(selected, sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetModuleNodeType> =>
-        handle.kind === 'linear-resize' && handle.axis === 'z',
+      (handle): handle is ExtentHandle<CabinetModuleNodeType> =>
+        handle.kind === 'extent' && handle.axis === 'z',
     )!
 
     expect(depthHandle.magneticSnap?.(selected, 0.59, sceneApi)).toBeCloseTo(0.6)
@@ -478,12 +473,12 @@ describe('wall cabinet depth handles', () => {
     ) => HandleDescriptor<CabinetNodeType>[]
     const handles = buildGroupHandles(run, sceneApi)
     const depthHandles = handles.filter(
-      (handle): handle is LinearResizeHandle<CabinetNodeType> =>
-        handle.kind === 'linear-resize' && handle.axis === 'z',
+      (handle): handle is ExtentHandle<CabinetNodeType> =>
+        handle.kind === 'extent' && handle.axis === 'z',
     )
 
     expect(depthHandles).toHaveLength(1)
-    expect(depthHandles[0]?.overrideTarget?.(run, sceneApi)).toBe(run.id)
+    expect(depthHandles[0]?.target?.(run, sceneApi)).toBe(run.id)
   })
 
   test('adds one shared depth delta to differently sized modules on group resize', () => {
@@ -509,8 +504,8 @@ describe('wall cabinet depth handles', () => {
       sceneApi: SceneApi,
     ) => HandleDescriptor<CabinetNodeType>[]
     const depthHandle = buildGroupHandles(root, sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetNodeType> =>
-        handle.kind === 'linear-resize' && handle.overrideTarget?.(root, sceneApi) === root.id,
+      (handle): handle is ExtentHandle<CabinetNodeType> =>
+        handle.kind === 'extent' && handle.target?.(root, sceneApi) === root.id,
     )!
     const nextReferenceDepth = root.depth + 0.1
     const preview = new Map(
@@ -577,10 +572,10 @@ describe('wall cabinet depth handles', () => {
       sceneApi: SceneApi,
     ) => HandleDescriptor<CabinetNodeType>[]
     const depthHandle = buildGroupHandles(liveRun, sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetNodeType> =>
-        handle.kind === 'linear-resize' &&
+      (handle): handle is ExtentHandle<CabinetNodeType> =>
+        handle.kind === 'extent' &&
         handle.axis === 'z' &&
-        handle.overrideTarget?.(liveRun, sceneApi) === liveRun.id,
+        handle.target?.(liveRun, sceneApi) === liveRun.id,
     )!
     const nextDepth = liveRun.depth + 0.1
     const preview = new Map(depthHandle.previewOverrides?.(liveRun, nextDepth, sceneApi) ?? [])
@@ -661,9 +656,8 @@ describe('wall cabinet depth handles', () => {
       sceneApi: SceneApi,
     ) => HandleDescriptor<CabinetNodeType>[]
     const depthHandle = buildGroupHandles(liveRun, sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetNodeType> =>
-        handle.kind === 'linear-resize' &&
-        handle.overrideTarget?.(liveRun, sceneApi) === sourceWall.id,
+      (handle): handle is ExtentHandle<CabinetNodeType> =>
+        handle.kind === 'extent' && handle.target?.(liveRun, sceneApi) === sourceWall.id,
     )!
     const depthDelta = 0.1
     const nextDepth = sourceWall.depth + depthDelta
@@ -695,9 +689,8 @@ describe('wall cabinet depth handles', () => {
     const resizedConnectedWall = sceneApi.get<CabinetModuleNodeType>(connectedWall.id)!
     const wallLeg = sceneApi.get<CabinetNodeType>(resizedCornerWallFiller.parentId as AnyNodeId)!
     const sideDepthHandle = buildGroupHandles(liveRun, sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetNodeType> =>
-        handle.kind === 'linear-resize' &&
-        handle.overrideTarget?.(liveRun, sceneApi) === wallLeg.id,
+      (handle): handle is ExtentHandle<CabinetNodeType> =>
+        handle.kind === 'extent' && handle.target?.(liveRun, sceneApi) === wallLeg.id,
     )!
     const sideDepthDelta = 0.1
     const nextSideDepth = wallLeg.depth + sideDepthDelta
@@ -753,8 +746,8 @@ describe('wall cabinet depth handles', () => {
       sceneApi: SceneApi,
     ) => HandleDescriptor<CabinetNodeType>[]
     const depthHandle = buildGroupHandles(root, sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetNodeType> =>
-        handle.kind === 'linear-resize' && handle.overrideTarget?.(root, sceneApi) === wallA.id,
+      (handle): handle is ExtentHandle<CabinetNodeType> =>
+        handle.kind === 'extent' && handle.target?.(root, sceneApi) === wallA.id,
     )!
     const nextReferenceDepth = wallA.depth + 0.1
     const preview = new Map(
@@ -781,8 +774,8 @@ describe('wall cabinet depth handles', () => {
       sceneApi: SceneApi,
     ) => HandleDescriptor<CabinetModuleNodeType>[]
     const widthHandle = buildModuleHandles(baseA, sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetModuleNodeType> =>
-        handle.kind === 'linear-resize' && handle.axis === 'x' && handle.anchor === 'min',
+      (handle): handle is ExtentHandle<CabinetModuleNodeType> =>
+        handle.kind === 'extent' && handle.axis === 'x' && handle.anchor === 'min',
     )!
     const otherCabinets = Object.values(nodes).filter(
       (node): node is CabinetNodeType | CabinetModuleNodeType =>
@@ -833,7 +826,7 @@ describe('wall cabinet depth handles', () => {
     ) => HandleDescriptor<CabinetModuleNodeType>[]
     const besideBridge = buildModuleHandles(wallA, sceneApi).filter(
       (handle) => handle.visible?.(wallA, sceneApi) !== false,
-    ) as LinearResizeHandle<CabinetModuleNodeType>[]
+    ) as ExtentHandle<CabinetModuleNodeType>[]
 
     expect(
       besideBridge.filter((handle) => handle.axis === 'x').map((handle) => handle.anchor),
@@ -870,7 +863,7 @@ describe('wall cabinet depth handles', () => {
     } as AnyNode
     const besideCornerWallFiller = buildModuleHandles(wallB, sceneApi).filter(
       (handle) => handle.visible?.(wallB, sceneApi) !== false,
-    ) as LinearResizeHandle<CabinetModuleNodeType>[]
+    ) as ExtentHandle<CabinetModuleNodeType>[]
 
     expect(
       besideCornerWallFiller.filter((handle) => handle.axis === 'x').map((handle) => handle.anchor),
@@ -914,8 +907,8 @@ describe('wall cabinet depth handles', () => {
         sceneApi: SceneApi,
       ) => HandleDescriptor<CabinetModuleNodeType>[]
       const widthHandle = buildModuleHandles(baseA, sceneApi).find(
-        (handle): handle is LinearResizeHandle<CabinetModuleNodeType> =>
-          handle.kind === 'linear-resize' && handle.axis === 'x' && handle.anchor === anchor,
+        (handle): handle is ExtentHandle<CabinetModuleNodeType> =>
+          handle.kind === 'extent' && handle.axis === 'x' && handle.anchor === anchor,
       )!
       const delta = 0.1
       const nextWidth = baseA.width + delta
@@ -1001,8 +994,8 @@ describe('wall cabinet depth handles', () => {
         sceneApi: SceneApi,
       ) => HandleDescriptor<CabinetModuleNodeType>[]
       const widthHandle = buildModuleHandles(wallA, sceneApi).find(
-        (handle): handle is LinearResizeHandle<CabinetModuleNodeType> =>
-          handle.kind === 'linear-resize' && handle.axis === 'x' && handle.anchor === anchor,
+        (handle): handle is ExtentHandle<CabinetModuleNodeType> =>
+          handle.kind === 'extent' && handle.axis === 'x' && handle.anchor === anchor,
       )!
       const delta = 0.1
       const nextWidth = wallA.width + delta
@@ -1091,8 +1084,8 @@ describe('wall cabinet depth handles', () => {
         sceneApi: SceneApi,
       ) => HandleDescriptor<CabinetModuleNodeType>[]
       const widthHandle = buildModuleHandles(shortenedWall, sceneApi).find(
-        (handle): handle is LinearResizeHandle<CabinetModuleNodeType> =>
-          handle.kind === 'linear-resize' && handle.axis === 'x' && handle.anchor === anchor,
+        (handle): handle is ExtentHandle<CabinetModuleNodeType> =>
+          handle.kind === 'extent' && handle.axis === 'x' && handle.anchor === anchor,
       )!
       const targetWidth = shortenedWall.width + gap
       const requestedWidth = targetWidth - 0.03
@@ -1152,15 +1145,13 @@ describe('wall cabinet depth handles', () => {
       sceneApi: SceneApi,
     ) => HandleDescriptor<CabinetNodeType>[]
     const handles = buildGroupHandles(root, sceneApi).filter(
-      (handle): handle is LinearResizeHandle<CabinetNodeType> => handle.kind === 'linear-resize',
+      (handle): handle is ExtentHandle<CabinetNodeType> => handle.kind === 'extent',
     )
 
     expect(handles).toHaveLength(6)
     expect(handles.map((handle) => handle.axis).sort()).toEqual(['x', 'x', 'z', 'z', 'z', 'z'])
 
-    const sideHandle = handles.find(
-      (handle) => handle.overrideTarget?.(root, sceneApi) === wallB.id,
-    )!
+    const sideHandle = handles.find((handle) => handle.target?.(root, sceneApi) === wallB.id)!
     const sideMax =
       typeof sideHandle.max === 'function' ? sideHandle.max(root, sceneApi) : sideHandle.max
     expect(sideMax).toBeCloseTo(0.68)
@@ -1193,9 +1184,7 @@ describe('wall cabinet depth handles', () => {
     expect(restoredBridge.position[0]).toBeCloseTo(0)
     expect(restoredBridgeRun.position[0]).toBeCloseTo(0.35)
 
-    const mainHandle = handles.find(
-      (handle) => handle.overrideTarget?.(root, sceneApi) === wallA.id,
-    )!
+    const mainHandle = handles.find((handle) => handle.target?.(root, sceneApi) === wallA.id)!
     const wallABack = wallA.position[2] - wallA.depth / 2
     const bridgeBack = bridgeModule.position[2] - bridgeModule.depth / 2
     const patch = mainHandle.apply(root, 0.42, sceneApi)

@@ -2,46 +2,39 @@ import {
   type AnyNodeDefinition,
   type AnyNodeId,
   type BuildingNode,
-  type CeilingNode,
   createSceneApi,
-  type FenceNode,
   isStoreyContent,
   type LevelNode,
   nodeRegistry,
-  type SlabNode,
   storeyOf,
   useScene,
   useSceneNodeSelector,
-  type WallNode,
-  type ZoneNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { type ComponentType, lazy, Suspense, useEffect, useMemo } from 'react'
 import { useRegisteredToolEnabled } from '../../hooks/use-registered-tool-enabled'
-import { useCeilingEditCeilingId } from '../../lib/ceiling-edit-session'
 import type { ReshapeKind } from '../../lib/interaction/scope'
 import { selectPlacedNode } from '../../lib/level-selection'
 import { paintRegionTargets, usePaintRegionMode } from '../../lib/paint-region-mode'
 import { siteBoundaryHandlesEnabled } from '../../lib/site-boundary'
 import useEditor, { type Tool } from '../../store/use-editor'
 import useInteractionScope, {
-  useControlPointReshape,
   useEditingHole,
-  useEndpointReshape,
-  useIsCurveReshape,
-  useIsFloorplanDrivenReshape,
   useIsToolDrivenReshape,
   useMovingNode,
   useReshapingNode,
-  useTangentReshape,
 } from '../../store/use-interaction-scope'
 import { Alignment3DGuideLayer } from '../editor/alignment-3d-guide-layer'
 import { Elevation3DGuideLayer } from '../editor/elevation-3d-guide-layer'
 import { FloorOpeningsOverlay3D } from '../editor/floor-openings-overlay'
 import { FloorRegionControls3D } from '../editor/floor-region-controls'
+import { HandleDrafts3D } from '../editor/handles/handle-readout'
 import { OpenWallEnds3DLayer } from '../editor/open-wall-ends-3d-layer'
 import { OpeningGuides3DLayer } from '../editor/opening-guides-3d-layer'
+import { PlacementReason3DLayer } from '../editor/placement-reason-3d-layer'
 import { WallSnapBeaconLayer } from '../editor/wall-snap-beacon-layer'
+import { DrawingFamilyDimensions, DrawingFamilyTool } from './families/drawing-family-tool'
+import PlacementFamilyTool from './families/placement-family-tool'
 import { MoveTool } from './item/move-tool'
 import { WallPaintRegionTool } from './paint-region/wall-paint-region-tool'
 import { RegistryToolProvider } from './registry-tool-context'
@@ -52,21 +45,13 @@ import {
 import { FacingPoseIndicator } from './shared/facing-pose-indicator'
 import { SiteBoundaryEditor } from './site/site-boundary-editor'
 import { TerrainSculptTool } from './site/terrain-sculpt-tool'
-import { ZoneBoundaryEditor } from './zone/zone-boundary-editor'
 import { ZoneTool } from './zone/zone-tool'
 
 // Cache lazy tool components keyed by their loader so React.lazy isn't
 // re-invoked across renders.
 const lazyToolCache = new WeakMap<() => Promise<unknown>, ComponentType>()
 // Reshapes with their own arm below; anything else resolves by name.
-const DEDICATED_RESHAPES = new Set<ReshapeKind>([
-  'curve',
-  'hole',
-  'endpoint',
-  'boundary',
-  'control-point',
-  'tangent',
-])
+const DEDICATED_RESHAPES = new Set<ReshapeKind>(['curve', 'hole', 'boundary'])
 const registryToolPreloadCache = new WeakMap<AnyNodeDefinition, Promise<void>>()
 
 export function preloadRegistryToolModules(tool: string | null): Promise<void> {
@@ -93,6 +78,7 @@ export function preloadRegistryToolModules(tool: string | null): Promise<void> {
 function getRegistryTool(tool: Tool | null): ComponentType | null {
   if (!tool) return null
   const def = nodeRegistry.get(tool)
+  if (def?.placement) return PlacementFamilyTool
   if (!def?.tool) return null
   const cached = lazyToolCache.get(def.tool)
   if (cached) return cached
@@ -126,54 +112,14 @@ export const ToolManager: React.FC = () => {
     (state) => state.scope.kind === 'placing' && state.scope.driver === 'registry-tool',
   )
   const movingNodeOrigin = useEditor((state) => state.movingNodeOrigin)
-  const endpointReshape = useEndpointReshape()
-  const controlPointReshape = useControlPointReshape()
-  const tangentReshape = useTangentReshape()
-  const isCurveReshape = useIsCurveReshape()
   const isToolDrivenReshape = useIsToolDrivenReshape()
   const registryReshape = useInteractionScope((state) =>
     state.scope.kind === 'reshaping' && !DEDICATED_RESHAPES.has(state.scope.reshape)
       ? state.scope.reshape
       : null,
   )
-  const isFloorplanDrivenReshape = useIsFloorplanDrivenReshape()
   const reshapingNode = useReshapingNode()
-  // The endpoint affordance tool's `target` is kind-specific
-  // (`{ wall | fence, endpoint }`); rebuild it from the (frozen) reshaped node +
-  // the scope's endpoint. Memoised so it stays referentially stable across the
-  // scene-write re-renders during the drag — otherwise a fresh object each frame
-  // re-fires the tool's setup effect (endpoint drag would loop / freeze).
-  const endpointTarget = useMemo(() => {
-    if (!(endpointReshape && reshapingNode)) return null
-    return reshapingNode.type === 'fence'
-      ? { fence: reshapingNode as FenceNode, endpoint: endpointReshape.endpoint }
-      : { wall: reshapingNode as WallNode, endpoint: endpointReshape.endpoint }
-  }, [endpointReshape, reshapingNode])
-  const controlPointTarget = useMemo(() => {
-    if (!(controlPointReshape && reshapingNode?.type === 'fence')) return null
-    return { fence: reshapingNode as FenceNode, index: controlPointReshape.index }
-  }, [controlPointReshape, reshapingNode])
-  const tangentTarget = useMemo(() => {
-    if (!(tangentReshape && reshapingNode?.type === 'fence')) return null
-    return {
-      fence: reshapingNode as FenceNode,
-      index: tangentReshape.index,
-      side: tangentReshape.side,
-    }
-  }, [reshapingNode, tangentReshape])
   const editingHole = useEditingHole()
-  const editCeilingId = useCeilingEditCeilingId()
-  // A zone picked as a zone, from the Scene list (zoneId) or its area or pill (sole selection).
-  const zoneSelectionId = useViewer((state) => state.selection.zoneId)
-  const soleSelectedId = useViewer((state) =>
-    state.selection.selectedIds.length === 1 ? state.selection.selectedIds[0] : undefined,
-  )
-  const soleSelectedZone = useScene((state) =>
-    soleSelectedId && state.nodes[soleSelectedId as AnyNodeId]?.type === 'zone'
-      ? (soleSelectedId as ZoneNode['id'])
-      : null,
-  )
-  const selectedZoneId = zoneSelectionId ?? soleSelectedZone
   const selectedIds = useViewer((state) => state.selection.selectedIds)
   const buildingId = useViewer((state) => state.selection.buildingId)
   const activeLevelId = useViewer((state) => state.selection.levelId)
@@ -211,21 +157,6 @@ export const ToolManager: React.FC = () => {
   const buildingPosition = building?.position ?? [0, 0, 0]
   const buildingRotation = building?.rotation ?? [0, 0, 0]
 
-  // Check if a slab is selected
-  const selectedSlabId = selectedIds.find((id) => nodes[id as AnyNodeId]?.type === 'slab') as
-    | SlabNode['id']
-    | undefined
-  const selectedSlab = selectedSlabId ? (nodes[selectedSlabId as AnyNodeId] as SlabNode) : null
-  const editingSlabHoleIsManual =
-    selectedSlabId !== undefined &&
-    editingHole?.nodeId === selectedSlabId &&
-    selectedSlab?.holeMetadata?.[editingHole.holeIndex]?.source === 'manual'
-
-  // Check if a ceiling is selected
-  const selectedCeilingId = selectedIds.find((id) => nodes[id as AnyNodeId]?.type === 'ceiling') as
-    | CeilingNode['id']
-    | undefined
-
   // Site boundary handles normally share one 2D/3D rule. Sculpt is the deliberate
   // 3D exception: the brush only owns this canvas, where PolygonEditor can hand
   // off its pointer before a boundary drag starts.
@@ -234,58 +165,6 @@ export const ToolManager: React.FC = () => {
   // pointer before the canvas-level brush listener runs, and activating one
   // exits sculpt mode before starting the boundary drag.
   const showSiteBoundaryEditor = sculpting || siteBoundaryHandlesEnabled({ mode, phase })
-
-  // A multi-selection is manipulated as one rigid group (drag / R / T), so
-  // per-node reshape chrome — the slab / ceiling boundary editors' vertex and
-  // edge handles — mounts only for a sole selection.
-  const isSoleSelection = selectedIds.length === 1
-
-  // Show slab boundary editor in select mode with a slab selected (but not editing a hole)
-  const showSlabBoundaryEditor =
-    mode === 'select' &&
-    isSoleSelection &&
-    selectedSlabId !== undefined &&
-    // Derived plates (a footprint's floor, a room's raised plate) follow their
-    // rooms; only user-drawn slabs get the outline editor.
-    !selectedSlab?.plateRole &&
-    !isFloorplanDrivenReshape &&
-    !editingSlabHoleIsManual
-
-  // Show slab hole editor when editing a hole on the selected slab
-  const showSlabHoleEditor =
-    selectedSlabId !== undefined &&
-    editingHole !== null &&
-    editingHole.nodeId === selectedSlabId &&
-    !isFloorplanDrivenReshape &&
-    editingSlabHoleIsManual
-
-  // Show ceiling boundary editor only inside the ceiling's Edit ceiling session (not while editing a hole)
-  const showCeilingBoundaryEditor =
-    mode === 'select' &&
-    isSoleSelection &&
-    selectedCeilingId !== undefined &&
-    selectedCeilingId === editCeilingId &&
-    !isFloorplanDrivenReshape &&
-    (!editingHole || editingHole.nodeId !== selectedCeilingId)
-
-  // Show ceiling hole editor when editing a manual hole inside the ceiling's Edit ceiling session
-  const showCeilingHoleEditor =
-    selectedCeilingId !== undefined &&
-    selectedCeilingId === editCeilingId &&
-    editingHole !== null &&
-    editingHole.nodeId === selectedCeilingId &&
-    ((nodes[selectedCeilingId as AnyNodeId] as CeilingNode).holeMetadata?.[editingHole.holeIndex]
-      ?.source ?? 'manual') === 'manual' &&
-    !isFloorplanDrivenReshape
-
-  // Show zone boundary editor in select mode with a zone selected
-  // Hide when editing a slab or ceiling to avoid overlapping handles
-  const showZoneBoundaryEditor =
-    mode === 'select' &&
-    selectedZoneId !== null &&
-    !isFloorplanDrivenReshape &&
-    !showSlabBoundaryEditor &&
-    !showCeilingBoundaryEditor
 
   // Show build tools when in build mode
   const showBuildTool = mode === 'build' && tool !== null && registeredToolEnabled
@@ -306,9 +185,6 @@ export const ToolManager: React.FC = () => {
   const useRegistryTool = RegistryToolComponent != null
 
   const BuildToolComponent = showBuildTool && !useRegistryTool ? tools[tool] : null
-  const handlePlacedNodeSelected = (nodeId: AnyNodeId) => {
-    setSelection({ selectedIds: [nodeId] })
-  }
 
   return (
     <RegistryToolProvider value={registryToolContext}>
@@ -324,9 +200,7 @@ export const ToolManager: React.FC = () => {
       <FloorOpeningsOverlay3D />
       {/* "Paint part of the wall": follows the wall mesh's own matrix. */}
       {mode === 'material-paint' && paintsWallRegions && <WallPaintRegionTool />}
-      {showMover && movingNode?.type === 'building' && (
-        <MoveTool onNodeMoved={handlePlacedNodeSelected} onSpawnMoved={handlePlacedNodeSelected} />
-      )}
+      {showMover && movingNode.type === 'building' && <MoveTool />}
 
       {/* Building-local group: all other tools are relative to the selected building.
           Cursor visuals set positions in building-local space; this group applies the
@@ -335,116 +209,31 @@ export const ToolManager: React.FC = () => {
         position={buildingPosition as [number, number, number]}
         rotation={buildingRotation as [number, number, number]}
       >
-        {showZoneBoundaryEditor && selectedZoneId && <ZoneBoundaryEditor zoneId={selectedZoneId} />}
-        {showSlabBoundaryEditor &&
-          selectedSlabId &&
-          (() => {
-            const Registry = getRegistryAffordanceTool('slab', 'boundary-edit')
-            return Registry ? (
-              <Suspense fallback={null}>
-                <Registry slabId={selectedSlabId} />
-              </Suspense>
-            ) : null
-          })()}
-        {showSlabHoleEditor &&
-          selectedSlabId &&
-          editingHole &&
-          (() => {
-            const Registry = getRegistryAffordanceTool('slab', 'hole-edit')
-            return Registry ? (
-              <Suspense fallback={null}>
-                <Registry holeIndex={editingHole.holeIndex} slabId={selectedSlabId} />
-              </Suspense>
-            ) : null
-          })()}
-        {showCeilingBoundaryEditor &&
-          selectedCeilingId &&
-          (() => {
-            const Registry = getRegistryAffordanceTool('ceiling', 'boundary-edit')
-            return Registry ? (
-              <Suspense fallback={null}>
-                <Registry ceilingId={selectedCeilingId} />
-              </Suspense>
-            ) : null
-          })()}
-        {showCeilingHoleEditor &&
-          selectedCeilingId &&
-          editingHole &&
-          (() => {
-            const Registry = getRegistryAffordanceTool('ceiling', 'hole-edit')
-            return Registry ? (
-              <Suspense fallback={null}>
-                <Registry ceilingId={selectedCeilingId} holeIndex={editingHole.holeIndex} />
-              </Suspense>
-            ) : null
-          })()}
-        {isToolDrivenReshape &&
-          endpointTarget &&
-          reshapingNode &&
-          (() => {
-            const RegistryAffordance = getRegistryAffordanceTool(
-              reshapingNode.type,
-              'move-endpoint',
-            )
-            return RegistryAffordance ? (
-              <Suspense fallback={null}>
-                <RegistryAffordance target={endpointTarget} />
-              </Suspense>
-            ) : null
-          })()}
-        {isToolDrivenReshape &&
-          isCurveReshape &&
-          reshapingNode &&
-          (() => {
-            const RegistryAffordance = getRegistryAffordanceTool(reshapingNode.type, 'curve')
-            return RegistryAffordance ? (
-              <Suspense fallback={null}>
-                <RegistryAffordance node={reshapingNode} />
-              </Suspense>
-            ) : null
-          })()}
-        {isToolDrivenReshape &&
-          controlPointTarget &&
-          (() => {
-            const RegistryAffordance = getRegistryAffordanceTool('fence', 'move-control-point')
-            return RegistryAffordance ? (
-              <Suspense fallback={null}>
-                <RegistryAffordance target={controlPointTarget} />
-              </Suspense>
-            ) : null
-          })()}
-        {isToolDrivenReshape &&
-          tangentTarget &&
-          (() => {
-            const RegistryAffordance = getRegistryAffordanceTool('fence', 'move-tangent')
-            return RegistryAffordance ? (
-              <Suspense fallback={null}>
-                <RegistryAffordance target={tangentTarget} />
-              </Suspense>
-            ) : null
-          })()}
+        {editingHole?.holeIndex === -1 && <DrawingFamilyTool />}
+        {(editingHole?.holeIndex === -1 ||
+          (tool &&
+            ['draw-area', 'draw-along-path'].includes(
+              nodeRegistry.get(tool)?.placement?.family ?? '',
+            ))) && <DrawingFamilyDimensions />}
         {/* Reshape kinds without an arm above mount the kind's own affordance tool
             under the reshape's name (`def.affordanceTools[reshape]`, e.g. wall 'split'). */}
         {isToolDrivenReshape &&
           reshapingNode &&
           registryReshape &&
           (() => {
-            const RegistryAffordance = getRegistryAffordanceTool(
-              reshapingNode.type,
-              registryReshape,
-            )
+            const RegistryAffordance = getRegistryAffordanceTool(reshapingNode, registryReshape)
             return RegistryAffordance ? (
               <Suspense fallback={null}>
                 <RegistryAffordance node={reshapingNode} />
               </Suspense>
             ) : null
           })()}
-        {showMover && movingNode.type !== 'building' && (
-          <MoveTool
-            onNodeMoved={handlePlacedNodeSelected}
-            onSpawnMoved={handlePlacedNodeSelected}
-          />
-        )}
+        {showMover &&
+          movingNode.type !== 'building' &&
+          !nodeRegistry.forNode(movingNode)?.placement && <MoveTool />}
+        {movingNode &&
+          nodeRegistry.forNode(movingNode)?.placement &&
+          (!registryToolOwnsPlacement || !useRegistryTool) && <PlacementFamilyTool />}
         {/* Registry-first: when the active tool's kind has a registered
             NodeDefinition with a tool contribution, mount it here. */}
         {(!movingNode || registryToolOwnsPlacement) && useRegistryTool && RegistryToolComponent && (
@@ -464,6 +253,10 @@ export const ToolManager: React.FC = () => {
         {/* Wall-plane proximity / sill / equal-spacing guides for openings,
             published by the door/window move tools in the same world frame. */}
         <OpeningGuides3DLayer />
+        {/* What a move would add on release (the jogs that keep a corner closed). */}
+        <HandleDrafts3D />
+        {/* Why a placement ghost is red, beside the cursor. */}
+        <PlacementReason3DLayer />
         {/* Structural Y-datum feedback for slab, ceiling, wall, and fence
             elevation handles. Ephemeral editor chrome; never scene data. */}
         <Elevation3DGuideLayer />

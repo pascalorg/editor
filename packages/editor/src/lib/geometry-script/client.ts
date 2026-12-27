@@ -12,8 +12,51 @@ const START_TIMEOUT_MS = 15_000
 // load fonts or images, or open frames. The worker inherits that policy.
 const FRAME_CSP =
   "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:"
+// The frame forwards only the worker's ready signal and one reply per request
+// it relayed, each under these caps, so the page never copies anything else the
+// sandboxed code sends. The result cap sits above the largest build the
+// triangle and instance limits allow (its GLB plus its plain geometry).
 const FRAME_HTML = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><script>
-let worker
+let worker = null
+let readyForwarded = false
+const open = new Set()
+const RESULT_MAX_BYTES = 256 * 1024 * 1024
+const MESSAGE_MAX_LENGTH = 2000
+// Geometry is plain data and binary buffers. Reject other structured clone
+// types whose contents cannot be accounted for by walking own properties.
+const invalidResult = (value) => {
+  const seen = new Set()
+  const stack = [value]
+  let bytes = 0
+  while (stack.length) {
+    const next = stack.pop()
+    if (typeof next === 'bigint') return true
+    if (typeof next === 'string') bytes += next.length * 2
+    else if (next && typeof next === 'object' && !seen.has(next)) {
+      seen.add(next)
+      if (next instanceof ArrayBuffer) bytes += next.byteLength
+      else if (ArrayBuffer.isView(next)) stack.push(next.buffer)
+      else {
+        const proto = Object.getPrototypeOf(next)
+        if (!Array.isArray(next) && proto !== Object.prototype && proto !== null) return true
+        for (const key of Object.keys(next)) {
+          bytes += 16 + key.length * 2
+          if (bytes > RESULT_MAX_BYTES) return true
+          stack.push(next[key])
+        }
+      }
+    } else bytes += 8
+    if (bytes > RESULT_MAX_BYTES) return true
+  }
+  return false
+}
+const crash = (message) => {
+  if (!worker) return
+  worker.terminate()
+  worker = null
+  open.clear()
+  parent.postMessage({ crashed: String(message).slice(0, MESSAGE_MAX_LENGTH) }, '*')
+}
 const PART_BUFFER_KEYS = ['positions', 'normals', 'colors', 'uvs', 'uvs2', 'indices', 'localMatrix', 'instanceMatrices', 'instanceColors']
 const transferablesFor = (output) => {
   if (!output) return []
@@ -32,12 +75,38 @@ addEventListener('message', (event) => {
   if (event.source !== parent) return
   const data = event.data
   if (data && data.type === 'start') {
-    worker = new Worker(URL.createObjectURL(new Blob([data.source], { type: 'text/javascript' })))
-    worker.onmessage = (e) => parent.postMessage(e.data, '*', transferablesFor(e.data && e.data.output))
-    worker.onerror = (e) => parent.postMessage({ crashed: e.message || 'The compile worker crashed' }, '*')
+    if (worker) return
+    const own = new Worker(URL.createObjectURL(new Blob([data.source], { type: 'text/javascript' })))
+    worker = own
+    own.onmessage = (e) => {
+      const reply = e.data
+      if (own !== worker || !reply || typeof reply !== 'object') return
+      if (reply.ready === true) {
+        if (readyForwarded) return
+        readyForwarded = true
+        parent.postMessage({ ready: true }, '*')
+        return
+      }
+      if (!open.has(reply.id)) return
+      open.delete(reply.id)
+      if (reply.ok !== true) {
+        parent.postMessage({ id: reply.id, ok: false, error: String(reply.error).slice(0, MESSAGE_MAX_LENGTH) }, '*')
+        return
+      }
+      if (invalidResult(reply.output)) {
+        parent.postMessage({ id: reply.id, ok: false, error: 'Expected plain geometry data up to ' + RESULT_MAX_BYTES / 1048576 + ' MiB' }, '*')
+        return
+      }
+      parent.postMessage({ id: reply.id, ok: true, output: reply.output }, '*', transferablesFor(reply.output))
+    }
+    own.onerror = (e) => {
+      if (own === worker) crash(e.message || 'The compile worker crashed')
+    }
     return
   }
-  if (worker) worker.postMessage(data)
+  if (!worker || !data || typeof data.id !== 'number' || open.has(data.id)) return
+  open.add(data.id)
+  worker.postMessage(data)
 })
 parent.postMessage({ frame: true }, '*')
 </script>`

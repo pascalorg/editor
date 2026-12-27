@@ -3,33 +3,61 @@ import {
   type FenceFeatureNode,
   type FenceGateNode,
   type FenceOpeningNode,
-  type FloorplanMoveTarget,
-  findLevelAncestorId,
+  fenceFeatureData,
+  fenceFeaturePlacementIssue,
+  fenceWithFeatures,
+  defaultI18n as i18n,
   type ParametricDescriptor,
+  type PlacedDefinition,
 } from '@pascal-app/core'
 
 import type { FloorplanNodeExtension } from '@pascal-app/editor'
 
-import { useViewer } from '@pascal-app/viewer'
 import type { NodeEditContribution } from '../definition-contributions'
-import { fenceFeatureAffordance } from './floorplan-affordances'
 import { fenceFeatureHandles } from './handles'
 import { FenceFeatureEditor } from './inspector'
-import { toggleFenceGate } from './interaction'
-import { createFenceFeatureMoveSession } from './move-session'
+import { flipFenceGate, toggleFenceGate } from './interaction'
+import { fenceGateToolOptions, fenceOpeningToolOptions } from './tool-options'
 
-const floorplanMoveTarget: FloorplanMoveTarget<FenceFeatureNode> = ({ node, sceneApi }) => {
-  if (!sceneApi) throw new Error('Fence feature move requires SceneApi')
-  const levelId =
-    (findLevelAncestorId(node.id as AnyNodeId, sceneApi.nodes()) as AnyNodeId | undefined) ?? null
-  const session = createFenceFeatureMoveSession(node, sceneApi, levelId, (id) =>
-    useViewer.getState().setSelection({ selectedIds: [id] }),
+const issueMessage = (issue: NonNullable<ReturnType<typeof fenceFeaturePlacementIssue>>) =>
+  issue === 'overlap'
+    ? i18n._({
+        id: 'node.fenceFeature.placement.overlap',
+        message: 'That spot overlaps another gate or passage. Choose a clear section.',
+      })
+    : issue === 'end'
+      ? i18n._({
+          id: 'node.fenceFeature.placement.end',
+          message: 'Move farther from the fence end or reduce the opening width.',
+        })
+      : i18n._({
+          id: 'node.fenceFeature.placement.width',
+          message: 'Opening width must be at least 0.35 m.',
+        })
+
+const fit: NonNullable<PlacedDefinition<FenceFeatureNode>['fit']> = (
+  node,
+  { host, at, side, nodes, turned },
+) => {
+  if (host.type !== 'fence' || !at) return { node }
+  const next = {
+    ...node,
+    center: at.u,
+    ...(node.type === 'fence-gate' && {
+      swing: turned((side ? side === 'back' : node.swing === 'outward') ? Math.PI : 0)
+        ? ('outward' as const)
+        : ('inward' as const),
+    }),
+  }
+  const fence = fenceWithFeatures(
+    host,
+    host.children.map((id) => nodes[id]),
   )
+  const issue = fenceFeaturePlacementIssue(fence, fenceFeatureData(next))
+  // Alt lets it overlap another, never run past its fence.
   return {
-    affectedIds: session.affectedIds,
-    apply: ({ planPoint }) => session.update(planPoint),
-    canCommit: session.canCommit,
-    commit: session.commit,
+    node: next,
+    ...(issue && { refused: { reason: issueMessage(issue), alt: issue === 'overlap' } }),
   }
 }
 
@@ -47,10 +75,13 @@ export const fenceGateEditContribution: NodeEditContribution<
 > = {
   floorplanDependencies: (node: FenceFeatureNode) =>
     node.parentId ? [node.parentId as AnyNodeId] : [],
-  floorplanAffordances: { 'move-feature': fenceFeatureAffordance },
+  floorplanDependsOnSiblings: true,
   handles: fenceFeatureHandles,
-  floorplanMoveTarget,
-  affordanceTools: { move: () => import('./move-tool') },
+  snapProfile: 'item',
+  placement: {
+    fit,
+    goesOn: [{ dim: 'curve', takes: 'passage' }],
+  },
   affordanceHints: {
     move: [
       { key: 'Left click', label: 'Place on a fence' },
@@ -58,10 +89,17 @@ export const fenceGateEditContribution: NodeEditContribution<
     ],
   },
   parametrics,
+  toolOptions: fenceGateToolOptions,
   keyboardActions: {
     e: {
       appliesTo: (node) => node.type === 'fence-gate',
       run: (node) => toggleFenceGate(node.id as AnyNodeId),
+    },
+    // R flips the gate to swing to the fence's other side, as on a door.
+    r: {
+      appliesTo: (node) => node.type === 'fence-gate',
+      run: (node) => flipFenceGate(node.id as AnyNodeId),
+      verb: 'flip',
     },
   },
   extensions: {
@@ -76,10 +114,13 @@ export const fenceOpeningEditContribution: NodeEditContribution<
 > = {
   floorplanDependencies: (node: FenceFeatureNode) =>
     node.parentId ? [node.parentId as AnyNodeId] : [],
-  floorplanAffordances: { 'move-feature': fenceFeatureAffordance },
+  floorplanDependsOnSiblings: true,
   handles: fenceFeatureHandles,
-  floorplanMoveTarget,
-  affordanceTools: { move: () => import('./move-tool') },
+  snapProfile: 'item',
+  placement: {
+    fit,
+    goesOn: [{ dim: 'curve', takes: 'passage' }],
+  },
   affordanceHints: {
     move: [
       { key: 'Left click', label: 'Place on a fence' },
@@ -87,4 +128,5 @@ export const fenceOpeningEditContribution: NodeEditContribution<
     ],
   },
   parametrics,
+  toolOptions: fenceOpeningToolOptions,
 }

@@ -26,6 +26,7 @@ import { armGroupMove3d } from '../components/editor/group-move-3d'
 import { startHandleDrag } from '../components/editor/handles/use-handle-drag'
 import { runHistoryShortcut } from '../hooks/use-keyboard'
 import useEditor from '../store/use-editor'
+import useFloorplanMode from '../store/use-floorplan-mode'
 import useInteractionScope from '../store/use-interaction-scope'
 import { withSelectionHarness } from '../test-utils/selection-harness'
 import {
@@ -79,7 +80,7 @@ const fakeWindow = {
   cancelAnimationFrame: () => {},
 }
 function fire(type: string, event: object = {}) {
-  for (const listener of [...(listeners.get(type) ?? [])]) listener(event)
+  for (const listener of [...(listeners.get(type) ?? [])]) listener({ type, ...event })
 }
 
 const saved = {
@@ -306,6 +307,8 @@ const kinds: Kind[] = [
     target: () => zoneId,
     start: () => {
       runRoomHandleDrag({
+        press: {},
+        view: '3d',
         label: ROOM_ELEVATION_DRAG_LABEL,
         nodeId: zoneId,
         zoneId,
@@ -439,15 +442,15 @@ describe('gesture lifecycle: every trigger ends every gesture kind', () => {
     }
   }
 
-  test('keyboard undo under a live gesture aborts it without a history jump; direct undo also jumps', () => {
+  test('undo under a live gesture only puts it away, by key as by button', () => {
     const room = kinds.find((kind) => kind.name === 'room-divide')!
-    room.start()
-    expect(runHistoryShortcut('undo')).toBe(false)
-    expect(hasLiveGestures()).toBe(false)
-    expect(nodes()[zoneId as AnyNodeId]?.name).toBe('Studio')
-    room.start()
+    for (const undo of [() => runHistoryShortcut('undo'), runUndo]) {
+      room.start()
+      undo()
+      expect(hasLiveGestures()).toBe(false)
+      expect(nodes()[zoneId as AnyNodeId]?.name).toBe('Studio')
+    }
     runUndo()
-    expect(hasLiveGestures()).toBe(false)
     expect(nodes()[zoneId as AnyNodeId]?.name).not.toBe('Studio')
   })
 
@@ -548,7 +551,11 @@ describe('throwing commits', () => {
       { current: null },
     )
     fire('pointermove', { clientX: 1, clientY: 1 })
-    expect(() => fire('pointerup', { clientX: 1, clientY: 1 })).toThrow('commit failed')
+    useFloorplanMode.setState({ notice: null })
+    fire('pointerup', { clientX: 1, clientY: 1 })
+    expect(useFloorplanMode.getState().notice?.message).toBe(
+      'This cannot be built there, so nothing was changed.',
+    )
     expect(dragging).toBe(false)
     expect(ended).toBe(1)
     expect(hasLiveGestures()).toBe(false)
@@ -563,6 +570,8 @@ describe('throwing commits', () => {
 
   test('a room handle drag whose commit throws still cleans up once', () => {
     runRoomHandleDrag({
+      press: {},
+      view: '3d',
       label: ROOM_ELEVATION_DRAG_LABEL,
       nodeId: zoneId,
       zoneId,
@@ -663,7 +672,7 @@ describe('field telemetry', () => {
         camera.updateMatrixWorld(true)
         const rect = () => ({ left: 0, top: 0, width: 100, height: 100 })
         const domElement = { style: { cursor: '' }, getBoundingClientRect: rect } as never
-        const pointer = { clientX: 50, clientY: 50, pointerId: 7, nativeEvent: {} as PointerEvent }
+        const pointer = { clientX: 50, clientY: 50, nativeEvent: { pointerId: 7 } as PointerEvent }
         const raycaster = new Raycaster()
         expect(armGroupMove3d({ nodeId: ids[0]!, ...pointer, camera, raycaster, domElement })).toBe(
           true,

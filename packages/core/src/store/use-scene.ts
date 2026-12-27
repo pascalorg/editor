@@ -1,59 +1,30 @@
-'use client'
-
 import type { StateCreator } from 'zustand'
+import { planSceneOperationGraph } from '../document/operation-graph'
+import { familyVersionFields } from '../ingress/family-versions'
+import { getNodeChildIds } from '../ingress/legacy-scene'
+import {
+  normalizeScene,
+  normalizeSceneSteps,
+  parseStoredNode,
+  type SceneVersionFields,
+} from '../ingress/normalize-scene'
+import { type LoadTasks, runLoadSteps } from '../ingress/steps'
+import { authoredProjection } from '../intent/derived'
 import { toSceneMaterialRef } from '../material-library'
 import { getNodePluginId, isNodeKindEnabled, nodeRegistry } from '../registry/registry'
-import { validateElementGraphChanges } from '../registry/validate-relations'
 import { queryNodes } from '../runtime/node-queries'
 import { editRecord } from '../runtime/record-edits'
 import { BuildingNode, type GeometryScriptSource } from '../schema'
 import type { Collection, CollectionId } from '../schema/collections'
 import { generateCollectionId } from '../schema/collections'
-import { compiledNodeSchema } from '../schema/compiled-node-parsers'
-import { DoorNode as DoorNodeSchema } from '../schema/nodes/door'
-import {
-  createDormerDefaultWindow,
-  DormerNode as DormerNodeSchema,
-  getDormerDefaultWindowFace,
-} from '../schema/nodes/dormer'
-import { ElevatorNode as ElevatorNodeSchema } from '../schema/nodes/elevator'
-import { LevelNode, normalizeLevelBaseElevation } from '../schema/nodes/level'
-import { RoofGlazing } from '../schema/nodes/roof-glazing'
-import {
-  getPitchFromActiveRoofHeight,
-  type RoofSegmentNode,
-  type RoofType,
-} from '../schema/nodes/roof-segment'
-import { segmentPointToRoofWallFace } from '../schema/nodes/roof-segment-walls'
-import { ShelfNode as ShelfNodeSchema } from '../schema/nodes/shelf'
+import { LevelNode } from '../schema/nodes/level'
 import { SiteNode } from '../schema/nodes/site'
-import {
-  getEffectiveStairSurfaceMaterial,
-  StairNode as StairNodeSchema,
-} from '../schema/nodes/stair'
-import { StairSegmentNode as StairSegmentNodeSchema } from '../schema/nodes/stair-segment'
-import { WindowNode as WindowNodeSchema } from '../schema/nodes/window'
 import { SceneMaterial, type SceneMaterialId } from '../schema/scene-material'
-import { type AnyNode, type AnyNodeId, AnyNode as AnyNodeSchema } from '../schema/types'
+import type { AnyNode, AnyNodeId } from '../schema/types'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
-import { migrateElementShape } from '../utils/element-shape-migration'
+import { registerNodeUpdateReconciliation } from '../systems/node-update-reconciliation'
+import { liveBaseElevation } from '../systems/stair/stair-rise'
 import { ensureSceneOpenings } from '../utils/ensure-scene-openings'
-import { migrateFloorPlates, migrateSlabSlots } from '../utils/floor-plate-migration'
-import { healSceneNodes } from '../utils/heal-scene-graph'
-import {
-  legacySpecToMaterialRef,
-  migrateSingleMaterialSlots,
-  migrateWallSurfaceMaterials,
-} from '../utils/legacy-material-slots'
-import { materializeNodeDefaults } from '../utils/node-defaults'
-import { normalizeLegacyStructure } from '../utils/normalize-legacy-structure'
-import { materializeLegacyAutoOpenings } from '../utils/owned-floor-opening-migration'
-import { reconcileStructureOnLoad } from '../utils/reconcile-structure-on-load'
-import { removeRetiredDrawingSheetNodes } from '../utils/retired-scene-nodes'
-import { migrateCeilingRoomLinks, migrateRoomZones } from '../utils/room-zone-migration'
-import { migrateVerticalSceneNodes } from '../utils/vertical-scene-migration'
-import { migrateLegacyWallAssemblies } from '../utils/wall-assembly-migration'
-import { migrateWallFaceBands, migrateWallFaceKeys } from '../utils/wall-face-migration'
 import * as nodeActions from './actions/node-actions'
 import type { DerivedWriteOptions } from './derived-node-guard'
 import { createDocumentFacade, type DocumentSceneStore } from './document-facade'
@@ -74,11 +45,17 @@ import {
   beginSceneHistoryDraft as beginSceneHistoryDraftIn,
   clearSceneHistoryDrafts,
   createdSceneHistoryDraftIds,
+  type DraftWriter,
   hasSceneHistoryDrafts,
+  hasSceneInteraction,
+  holdDraftMaterials,
   noteSceneHistoryDraftWrite,
+  runAsSceneDraftWrite,
   sceneHistoryDraftRevertUpdates as sceneHistoryDraftRevertUpdatesIn,
   settleSceneHistoryDrafts,
+  usesSceneMaterial,
   withAdoptedDraftsAsOriginal,
+  withoutDraftMaterials,
 } from './history-drafts'
 import { withoutSceneNodeAnnotations, writeSceneNodeFields } from './scene-annotations'
 import {
@@ -92,1048 +69,8 @@ import {
   queueSceneNormalization,
   runSceneHydration,
 } from './scene-hydration'
-import useLiveNodeOverrides from './use-live-node-overrides'
+import useLiveNodeOverrides, { registerOverrideFollowers } from './use-live-node-overrides'
 import useLiveTransforms from './use-live-transforms'
-
-function getFiniteNumber(value: unknown, fallback: number) {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-}
-
-function getFiniteNumberInRange(value: unknown, fallback: number, min: number, max: number) {
-  const finite = getFiniteNumber(value, fallback)
-  return Math.min(Math.max(finite, min), max)
-}
-
-function getBoolean(value: unknown, fallback: boolean) {
-  return typeof value === 'boolean' ? value : fallback
-}
-
-function getEnumValue<T extends readonly string[]>(
-  value: unknown,
-  allowed: T,
-  fallback: T[number],
-): T[number] {
-  return typeof value === 'string' && allowed.includes(value) ? value : fallback
-}
-
-function getNullableString(value: unknown) {
-  return typeof value === 'string' && value.length > 0 ? value : null
-}
-
-function getStringArray(value: unknown) {
-  return Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === 'string')
-    : []
-}
-
-function getVector3(value: unknown, fallback: [number, number, number]): [number, number, number] {
-  if (!Array.isArray(value) || value.length < 3) {
-    return fallback
-  }
-
-  return [
-    getFiniteNumber(value[0], fallback[0]),
-    getFiniteNumber(value[1], fallback[1]),
-    getFiniteNumber(value[2], fallback[2]),
-  ]
-}
-
-function normalizeStairNode(node: Record<string, unknown>) {
-  const hasTotalRise = 'totalRise' in node
-  const sanitized = {
-    ...node,
-    position: getVector3(node.position, [0, 0, 0]),
-    rotation: getFiniteNumber(node.rotation, 0),
-    stairType: getEnumValue(node.stairType, ['straight', 'curved', 'spiral'] as const, 'straight'),
-    fromLevelId: getNullableString(node.fromLevelId),
-    toLevelId: getNullableString(node.toLevelId),
-    slabOpeningMode: getEnumValue(node.slabOpeningMode, ['none', 'destination'] as const, 'none'),
-    openingOffset: getFiniteNumber(node.openingOffset, 0),
-    width: getFiniteNumber(node.width, 1),
-    totalRise: hasTotalRise ? getFiniteNumber(node.totalRise, 2.5) : undefined,
-    stepCount: getFiniteNumber(node.stepCount, 10),
-    thickness: getFiniteNumber(node.thickness, 0.25),
-    fillToFloor: getBoolean(node.fillToFloor, true),
-    innerRadius: getFiniteNumber(node.innerRadius, 0.9),
-    sweepAngle: getFiniteNumber(node.sweepAngle, Math.PI / 2),
-    topLandingMode: getEnumValue(node.topLandingMode, ['none', 'integrated'] as const, 'none'),
-    topLandingDepth: getFiniteNumber(node.topLandingDepth, 0.9),
-    showCenterColumn: getBoolean(node.showCenterColumn, true),
-    showStepSupports: getBoolean(node.showStepSupports, true),
-    railingMode: getEnumValue(node.railingMode, ['none', 'left', 'right', 'both'] as const, 'none'),
-    railingHeight: getFiniteNumber(node.railingHeight, 0.92),
-    children: getStringArray(node.children),
-  }
-
-  const parsed = compiledNodeSchema(StairNodeSchema).safeParse(sanitized)
-  if (!parsed.success) return null
-  if (hasTotalRise) return parsed.data
-  // Absent `totalRise` means "rise derives from the storey height" and must
-  // survive the load: safeParse echoes the sanitized explicit-undefined key,
-  // which would flip `'totalRise' in node` checks — strip it back off.
-  const { totalRise: _totalRise, ...rest } = parsed.data
-  return rest
-}
-
-function normalizeStairSegmentNode(node: Record<string, unknown>) {
-  const sanitized = {
-    ...node,
-    position: getVector3(node.position, [0, 0, 0]),
-    rotation: getFiniteNumber(node.rotation, 0),
-    segmentType: getEnumValue(node.segmentType, ['stair', 'landing'] as const, 'stair'),
-    width: getFiniteNumber(node.width, 1),
-    length: getFiniteNumber(node.length, 3),
-    height: getFiniteNumber(node.height, 2.5),
-    stepCount: getFiniteNumber(node.stepCount, 10),
-    attachmentSide: getEnumValue(node.attachmentSide, ['front', 'left', 'right'] as const, 'front'),
-    fillToFloor: getBoolean(node.fillToFloor, true),
-    thickness: getFiniteNumber(node.thickness, 0.25),
-  }
-
-  const parsed = compiledNodeSchema(StairSegmentNodeSchema).safeParse(sanitized)
-  return parsed.success ? parsed.data : null
-}
-
-function normalizeDoorNode(node: Record<string, unknown>) {
-  const parsed = compiledNodeSchema(DoorNodeSchema).safeParse(node)
-  return parsed.success ? { ...node, ...parsed.data } : null
-}
-
-// Windows saved before a schema field existed (e.g. `columnRatios`/`rowRatios`/
-// `frameThickness`) load without it; the mesh builder then reads undefined and
-// throws every frame. Zod-parse on load so schema defaults land, like doors.
-function normalizeWindowNode(node: Record<string, unknown>) {
-  const parsed = compiledNodeSchema(WindowNodeSchema).safeParse(node)
-  return parsed.success ? { ...node, ...parsed.data } : null
-}
-
-// Slabs and ceilings written by third-party exporters (scanning apps, IFC
-// hand-offs) can legitimately omit `holes` / `holeMetadata` / `autoFromWalls`:
-// the schema gives them defaults. The opening sync and the public viewer read
-// those fields on the raw node, so a missing `holes` throws
-// "Cannot read properties of undefined (reading 'map')" and the scene never
-// renders. Only the hole fields are filled here — a full zod parse would also
-// default `thickness`, which the vertical-model migration below must still see
-// as absent on legacy solids.
-function normalizeSurfaceHoleFields(node: Record<string, unknown>) {
-  const holes = Array.isArray(node.holes) ? node.holes : []
-  const holeMetadata = Array.isArray(node.holeMetadata) ? node.holeMetadata : []
-  const autoFromWalls =
-    node.type === 'slab' && node.autoFromWalls === undefined ? { autoFromWalls: false } : {}
-  return { ...node, holes, holeMetadata, ...autoFromWalls }
-}
-
-function normalizeShelfNode(node: Record<string, unknown>) {
-  const sanitized = {
-    ...node,
-    children: getStringArray(node.children),
-    position: getVector3(node.position, [0, 0, 0]),
-    rotation: getVector3(node.rotation, [0, 0, 0]),
-    width: getFiniteNumberInRange(node.width, 1.2, 0.3, 3.0),
-    depth: getFiniteNumberInRange(node.depth, 0.3, 0.1, 1.0),
-    thickness: getFiniteNumberInRange(node.thickness, 0.04, 0.01, 0.1),
-    height: getFiniteNumberInRange(node.height, 0.9, 0.05, 2.5),
-    rows: Math.round(getFiniteNumberInRange(node.rows, 1, 1, 8)),
-    columns: Math.round(getFiniteNumberInRange(node.columns, 1, 1, 6)),
-    style: getEnumValue(
-      node.style,
-      ['wall-shelf', 'bookshelf', 'open-rack', 'cubby'] as const,
-      'wall-shelf',
-    ),
-    withBack: getBoolean(node.withBack, false),
-    withSides: getBoolean(node.withSides, true),
-    withBottom: getBoolean(node.withBottom, false),
-    bracketStyle: getEnumValue(
-      node.bracketStyle,
-      ['minimal', 'industrial', 'hidden'] as const,
-      'minimal',
-    ),
-  }
-
-  const parsed = compiledNodeSchema(ShelfNodeSchema).safeParse(sanitized)
-  return parsed.success ? parsed.data : null
-}
-
-function normalizeElevatorNode(node: Record<string, unknown>) {
-  const sanitized = {
-    ...node,
-    position: getVector3(node.position, [0, 0, 0]),
-    rotation: getFiniteNumber(node.rotation, 0),
-    width: getFiniteNumber(node.width, 1.84),
-    depth: getFiniteNumber(node.depth, 1.84),
-    shaftWidth: node.shaftWidth === undefined ? undefined : getFiniteNumber(node.shaftWidth, 1.84),
-    shaftDepth: node.shaftDepth === undefined ? undefined : getFiniteNumber(node.shaftDepth, 1.84),
-    shaftWallThickness: getFiniteNumber(node.shaftWallThickness, 0.09),
-    cabHeight: getFiniteNumber(node.cabHeight, 2.35),
-    doorWidth: getFiniteNumber(node.doorWidth, 0.95),
-    doorHeight: getFiniteNumber(node.doorHeight, 2.1),
-    fromLevelId: getNullableString(node.fromLevelId),
-    toLevelId: getNullableString(node.toLevelId),
-    servedLevelIds:
-      node.servedLevelIds === undefined ? undefined : getStringArray(node.servedLevelIds),
-    disabledLevelIds: getStringArray(node.disabledLevelIds),
-    serviceOnlyLevelIds: getStringArray(node.serviceOnlyLevelIds),
-    defaultLevelId: getNullableString(node.defaultLevelId),
-    speed: getFiniteNumber(node.speed, 2.2),
-    doorDurationMs: getFiniteNumber(node.doorDurationMs, 900),
-    dwellMs: getFiniteNumber(node.dwellMs, 1400),
-  }
-
-  const parsed = compiledNodeSchema(ElevatorNodeSchema).safeParse(sanitized)
-  return parsed.success ? parsed.data : null
-}
-
-function findBuildingIdForLevel(levelId: string, nodes: Record<string, any>): string | null {
-  const level = nodes[levelId]
-  const directBuildingId = typeof level?.parentId === 'string' ? level.parentId : null
-  if (directBuildingId && nodes[directBuildingId]?.type === 'building') {
-    return directBuildingId
-  }
-
-  for (const [candidateId, candidate] of Object.entries(nodes)) {
-    if (candidate?.type !== 'building') continue
-    if (getStringArray(candidate.children).includes(levelId)) {
-      return candidateId
-    }
-  }
-
-  return null
-}
-
-function migrateElevatorParent(
-  id: string,
-  node: Record<string, unknown>,
-  nodes: Record<string, any>,
-) {
-  const parentId = typeof node.parentId === 'string' ? node.parentId : null
-  if (!parentId) return node
-  const parent = parentId ? nodes[parentId] : null
-  if (parent?.type !== 'level') return node
-
-  const buildingId = findBuildingIdForLevel(parentId, nodes)
-  if (!buildingId) return node
-  const building = buildingId ? nodes[buildingId] : null
-  if (building?.type !== 'building') return node
-
-  nodes[parentId] = {
-    ...parent,
-    children: getStringArray(parent.children).filter((childId) => childId !== id),
-  }
-
-  const buildingChildren = getStringArray(building.children)
-  nodes[buildingId] = {
-    ...building,
-    children: buildingChildren.includes(id) ? buildingChildren : [...buildingChildren, id],
-  }
-
-  return {
-    ...node,
-    parentId: buildingId,
-  }
-}
-
-function migrateRoleMaterialSlots(
-  node: Record<string, any>,
-  roles: readonly string[],
-  mintedMaterials: Record<SceneMaterialId, SceneMaterial>,
-) {
-  const slots: Record<string, string> = { ...(node.slots ?? {}) }
-  const next = { ...node }
-  let changed = false
-
-  for (const role of roles) {
-    if (slots[role] === undefined) {
-      const ref = legacySpecToMaterialRef(
-        {
-          material: node[`${role}Material`] ?? node.material,
-          materialPreset: node[`${role}MaterialPreset`] ?? node.materialPreset,
-        },
-        mintedMaterials,
-      )
-      if (ref) {
-        slots[role] = ref
-        changed = true
-      }
-    }
-    if (`${role}Material` in next || `${role}MaterialPreset` in next) changed = true
-    delete next[`${role}Material`]
-    delete next[`${role}MaterialPreset`]
-  }
-
-  return changed ? { ...next, slots } : node
-}
-
-function migrateRenamedSlot(node: Record<string, any>, previousId: string, nextId: string) {
-  if (!node.slots || node.slots[previousId] === undefined) return node
-  const slots = { ...node.slots }
-  if (slots[nextId] === undefined) slots[nextId] = slots[previousId]
-  delete slots[previousId]
-  return { ...node, slots }
-}
-
-function migrateCupolaLouverSlot(node: Record<string, any>) {
-  if (!node.slots || node.slots.louvers !== undefined || node.slots.body === undefined) return node
-  return { ...node, slots: { ...node.slots, louvers: node.slots.body } }
-}
-
-// Stair carries per-role legacy fields (`treadMaterial*` / `sideMaterial*` /
-// `railingMaterial*`) plus a catch-all. Map each to its slot via the same
-// fallback chain the renderer uses (`getEffectiveStairSurfaceMaterial`):
-// tread→treads, side→body, railing→railing. Runs after
-// `migrateStairSurfaceMaterials` has normalised the legacy fields.
-function migrateStairSurfaceSlots(
-  node: Record<string, any>,
-  mintedMaterials: Record<SceneMaterialId, SceneMaterial>,
-) {
-  if (node.slots && Object.keys(node.slots).length > 0) {
-    return node
-  }
-
-  const roleToSlot = [
-    ['tread', 'treads'],
-    ['side', 'body'],
-    ['railing', 'railing'],
-  ] as const
-
-  const slots: Record<string, string> = {}
-  for (const [role, slotId] of roleToSlot) {
-    const spec = getEffectiveStairSurfaceMaterial(
-      node as Parameters<typeof getEffectiveStairSurfaceMaterial>[0],
-      role,
-    )
-    const ref = legacySpecToMaterialRef(spec, mintedMaterials)
-    if (ref) slots[slotId] = ref
-  }
-
-  if (Object.keys(slots).length === 0) {
-    return node
-  }
-
-  return {
-    ...node,
-    slots,
-    material: undefined,
-    materialPreset: undefined,
-    treadMaterial: undefined,
-    treadMaterialPreset: undefined,
-    sideMaterial: undefined,
-    sideMaterialPreset: undefined,
-    railingMaterial: undefined,
-    railingMaterialPreset: undefined,
-  }
-}
-
-function migrateStairSurfaceMaterials(node: Record<string, any>) {
-  const hasRailing =
-    node.railingMaterial !== undefined || typeof node.railingMaterialPreset === 'string'
-  const hasTread = node.treadMaterial !== undefined || typeof node.treadMaterialPreset === 'string'
-  const hasSide = node.sideMaterial !== undefined || typeof node.sideMaterialPreset === 'string'
-  const legacyFinish = {
-    material: node.material,
-    materialPreset: typeof node.materialPreset === 'string' ? node.materialPreset : undefined,
-  }
-
-  const resolveBodyFallback = () => {
-    if (node.treadMaterial !== undefined || typeof node.treadMaterialPreset === 'string') {
-      return {
-        material: node.treadMaterial,
-        materialPreset:
-          typeof node.treadMaterialPreset === 'string' ? node.treadMaterialPreset : undefined,
-      }
-    }
-
-    if (node.sideMaterial !== undefined || typeof node.sideMaterialPreset === 'string') {
-      return {
-        material: node.sideMaterial,
-        materialPreset:
-          typeof node.sideMaterialPreset === 'string' ? node.sideMaterialPreset : undefined,
-      }
-    }
-
-    return legacyFinish
-  }
-
-  if (!(hasRailing || hasTread || hasSide)) {
-    if (legacyFinish.material === undefined && legacyFinish.materialPreset === undefined) {
-      return node
-    }
-
-    return {
-      ...node,
-      railingMaterial: legacyFinish.material,
-      railingMaterialPreset: legacyFinish.materialPreset,
-      treadMaterial: legacyFinish.material,
-      treadMaterialPreset: legacyFinish.materialPreset,
-      sideMaterial: legacyFinish.material,
-      sideMaterialPreset: legacyFinish.materialPreset,
-    }
-  }
-
-  const next = { ...node }
-
-  if (!hasTread) {
-    const fallback =
-      node.sideMaterial !== undefined || typeof node.sideMaterialPreset === 'string'
-        ? {
-            material: node.sideMaterial,
-            materialPreset:
-              typeof node.sideMaterialPreset === 'string' ? node.sideMaterialPreset : undefined,
-          }
-        : resolveBodyFallback()
-    next.treadMaterial = fallback.material
-    next.treadMaterialPreset = fallback.materialPreset
-  }
-
-  if (!hasSide) {
-    const fallback =
-      node.treadMaterial !== undefined || typeof node.treadMaterialPreset === 'string'
-        ? {
-            material: node.treadMaterial,
-            materialPreset:
-              typeof node.treadMaterialPreset === 'string' ? node.treadMaterialPreset : undefined,
-          }
-        : resolveBodyFallback()
-    next.sideMaterial = fallback.material
-    next.sideMaterialPreset = fallback.materialPreset
-  }
-
-  if (!hasRailing) {
-    const fallback = resolveBodyFallback()
-    next.railingMaterial = fallback.material
-    next.railingMaterialPreset = fallback.materialPreset
-  }
-
-  return next
-}
-
-function migrateRoofSurfaceMaterials(node: Record<string, any>) {
-  const hasTop = node.topMaterial !== undefined || typeof node.topMaterialPreset === 'string'
-  const hasEdge = node.edgeMaterial !== undefined || typeof node.edgeMaterialPreset === 'string'
-  const hasWall = node.wallMaterial !== undefined || typeof node.wallMaterialPreset === 'string'
-  const legacyFinish = {
-    material: node.material,
-    materialPreset: typeof node.materialPreset === 'string' ? node.materialPreset : undefined,
-  }
-
-  if (!(hasTop || hasEdge || hasWall)) {
-    if (legacyFinish.material === undefined && legacyFinish.materialPreset === undefined) {
-      return node
-    }
-
-    return {
-      ...node,
-      topMaterial: legacyFinish.material,
-      topMaterialPreset: legacyFinish.materialPreset,
-      edgeMaterial: legacyFinish.material,
-      edgeMaterialPreset: legacyFinish.materialPreset,
-      wallMaterial: legacyFinish.material,
-      wallMaterialPreset: legacyFinish.materialPreset,
-    }
-  }
-
-  const next = { ...node }
-
-  if (!hasTop) {
-    next.topMaterial = legacyFinish.material
-    next.topMaterialPreset = legacyFinish.materialPreset
-  }
-
-  if (!hasEdge) {
-    if (node.wallMaterial !== undefined || typeof node.wallMaterialPreset === 'string') {
-      next.edgeMaterial = node.wallMaterial
-      next.edgeMaterialPreset =
-        typeof node.wallMaterialPreset === 'string' ? node.wallMaterialPreset : undefined
-    } else {
-      next.edgeMaterial = legacyFinish.material
-      next.edgeMaterialPreset = legacyFinish.materialPreset
-    }
-  }
-
-  if (!hasWall) {
-    if (node.edgeMaterial !== undefined || typeof node.edgeMaterialPreset === 'string') {
-      next.wallMaterial = node.edgeMaterial
-      next.wallMaterialPreset =
-        typeof node.edgeMaterialPreset === 'string' ? node.edgeMaterialPreset : undefined
-    } else {
-      next.wallMaterial = legacyFinish.material
-      next.wallMaterialPreset = legacyFinish.materialPreset
-    }
-  }
-
-  return next
-}
-
-function migrateConstructionDimension(node: Record<string, any>) {
-  const drawingOverrides = Array.isArray(node.drawingOverrides) ? node.drawingOverrides : []
-  const hasLegacyDrawingOverride = drawingOverrides.some(
-    (entry) =>
-      entry &&
-      typeof entry === 'object' &&
-      !Array.isArray(entry) &&
-      entry.presentation === 'reference',
-  )
-  if (!('reference' in node || 'referenceStyle' in node || hasLegacyDrawingOverride)) return node
-
-  const { reference: _reference, referenceStyle: _referenceStyle, ...dimension } = node
-  return {
-    ...dimension,
-    drawingOverrides: drawingOverrides.map((entry) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry
-      return entry.presentation === 'reference' ? { ...entry, presentation: 'shown' } : entry
-    }),
-  }
-}
-
-function migrateBlockRename(
-  id: string,
-  node: Record<string, any>,
-  nodes: Record<string, any>,
-): [string, Record<string, any>] {
-  if (node.type !== 'custom-mesh') return [id, node]
-
-  const desiredId = id.startsWith('custom-mesh_') ? `block_${id.slice('custom-mesh_'.length)}` : id
-  let nextId = desiredId
-  let suffix = 1
-  while (nextId !== id && nodes[nextId]) {
-    nextId = `${desiredId}_${suffix}`
-    suffix += 1
-  }
-  const nextNode = { ...node, id: nextId, type: 'block' }
-
-  if (nextId !== id) {
-    for (const candidate of Object.values(nodes)) {
-      if (!candidate || typeof candidate !== 'object') continue
-      if (candidate.parentId === id) candidate.parentId = nextId
-      if (Array.isArray(candidate.children)) {
-        candidate.children = candidate.children.map((childId: unknown) =>
-          childId === id ? nextId : childId,
-        )
-      }
-    }
-  }
-
-  return [nextId, nextNode]
-}
-
-function migrateBlockHostedItem(node: Record<string, any>) {
-  if (
-    node.type !== 'item' ||
-    node.blockFaceId !== undefined ||
-    node.customMeshFaceId === undefined
-  ) {
-    return node
-  }
-
-  const { customMeshFaceId, ...item } = node
-  return { ...item, blockFaceId: customMeshFaceId }
-}
-
-function migrateNodes(nodes: Record<string, any>): {
-  nodes: Record<string, AnyNode>
-  mintedMaterials: Record<SceneMaterialId, SceneMaterial>
-} {
-  // Repair pre-existing corruption (null children, zero-length walls) before
-  // any per-type migration runs, so already-saved scenes load cleanly.
-  const { nodes: healed } = healSceneNodes(normalizeLegacyStructure(nodes))
-  const { nodes: patchedNodes } = removeRetiredDrawingSheetNodes(healed as Record<string, any>)
-
-  // Scene materials minted while moving legacy wall fields onto `node.slots`;
-  // merged into the scene material map by the caller (`setScene`).
-  const mintedMaterials: Record<SceneMaterialId, SceneMaterial> = {}
-
-  for (const [id, node] of Object.entries(patchedNodes)) {
-    const [nextId, nextNode] = migrateBlockRename(id, migrateElementShape(node), patchedNodes)
-    if (nextId !== id) {
-      delete patchedNodes[id]
-    }
-    patchedNodes[nextId] = migrateBlockHostedItem(nextNode)
-  }
-
-  // Pass 1: all node types except elevator.
-  // Elevator migration (migrateElevatorParent) mutates level.children to remove
-  // the elevator ID. If the elevator is processed before its parent level in
-  // Object.entries order, the level migration in this same pass would then see
-  // a children array that still contains the elevator ID and filter it out as
-  // "missing" — corrupting the level. Running elevators in a second pass after
-  // all levels are stable avoids the race entirely.
-  for (const [id, node] of Object.entries(patchedNodes)) {
-    // 1. Item scale migration
-    if (node.type === 'item' && !('scale' in node)) {
-      patchedNodes[id] = { ...node, scale: [1, 1, 1] }
-    }
-    // 2. Old roof to new roof + segment migration
-    if (node.type === 'roof' && !('children' in node)) {
-      const oldRoof = node
-      const suffix = id.includes('_') ? id.split('_')[1] : Math.random().toString(36).slice(2)
-      const segmentId = `rseg_${suffix}`
-
-      const segWidth = oldRoof.length ?? 8
-      const segDepth = (oldRoof.leftWidth ?? 2.2) + (oldRoof.rightWidth ?? 2.2)
-      const legacyRoofHeight = oldRoof.height ?? 2.5
-      const segment = {
-        object: 'node',
-        id: segmentId,
-        type: 'roof-segment',
-        parentId: id,
-        visible: oldRoof.visible ?? true,
-        metadata: {},
-        position: [0, 0, 0],
-        rotation: 0,
-        roofType: 'gable',
-        width: segWidth,
-        depth: segDepth,
-        // Schema default (0.5), NOT 0: a zero-height wall builds a flat,
-        // degenerate CSG brush → "Coplanar clip not handled" + NaN geometry, so
-        // the migrated legacy roof never renders. New roofs use 0.5 too.
-        wallHeight: 0.5,
-        pitch: getPitchFromActiveRoofHeight({
-          roofType: 'gable',
-          width: segWidth,
-          depth: segDepth,
-          roofHeight: legacyRoofHeight,
-        }),
-        wallThickness: 0.1,
-        deckThickness: 0.1,
-        overhang: 0.3,
-        shingleThickness: 0.05,
-      }
-
-      patchedNodes[segmentId] = segment
-      patchedNodes[id] = {
-        ...oldRoof,
-        children: [segmentId],
-      }
-    }
-
-    // 2b. roof-segment: guarantee a valid positive pitch (degrees).
-    // Saved scenes wrote `roofHeight` in metres; the schema now stores `pitch`
-    // in degrees. Convert the legacy field when present, and — crucially — fall
-    // back to the schema default for any segment that carries no usable pitch or
-    // roofHeight (older/partial saves). Without this, the slope-frame guard
-    // resolves a missing pitch to a FLAT frame, so the roof renders as a slab.
-    // The migration result is cast, not zod-parsed, so the schema default never
-    // applies on its own — this branch is the only place it lands.
-    if (node.type === 'roof-segment') {
-      if (node.glazing !== undefined) {
-        const glazing = RoofGlazing.safeParse(node.glazing)
-        if (glazing.success) patchedNodes[id] = { ...patchedNodes[id], glazing: glazing.data }
-      }
-      const currentPitch = (node as { pitch?: unknown }).pitch
-      const hasValidPitch = typeof currentPitch === 'number' && currentPitch > 0
-      if (!hasValidPitch) {
-        const { roofHeight, ...rest } = patchedNodes[id] as RoofSegmentNode & {
-          roofHeight?: unknown
-        }
-        const width = typeof node.width === 'number' ? node.width : 8
-        const depth = typeof node.depth === 'number' ? node.depth : 6
-        const roofType = (typeof node.roofType === 'string' ? node.roofType : 'gable') as RoofType
-        const derived =
-          typeof roofHeight === 'number' && roofHeight > 0
-            ? getPitchFromActiveRoofHeight({ roofType, width, depth, roofHeight })
-            : 0
-        // 40° matches the RoofSegmentNode schema default.
-        patchedNodes[id] = { ...rest, pitch: derived > 0 ? derived : 40 }
-      }
-    }
-
-    if (node.type === 'door') {
-      const normalized = normalizeDoorNode(node)
-      if (normalized) {
-        patchedNodes[id] = normalized
-      }
-    }
-
-    if (node.type === 'window') {
-      const normalized = normalizeWindowNode(node)
-      if (normalized) {
-        patchedNodes[id] = normalized
-      }
-    }
-
-    if (node.type === 'slab' || node.type === 'ceiling') {
-      patchedNodes[id] = normalizeSurfaceHoleFields(patchedNodes[id] ?? node) as AnyNode
-    }
-
-    // Dormers originally rendered one inline parametric window. Promote that
-    // default to a real hosted WindowNode so additional windows can use the
-    // regular window tool and inspector without changing the old appearance.
-    if (node.type === 'dormer') {
-      const hasLegacyInlineWindow = !Array.isArray(
-        (patchedNodes[id] as { children?: unknown }).children,
-      )
-      if (!hasLegacyInlineWindow) continue
-      const dormer = DormerNodeSchema.parse({
-        ...patchedNodes[id],
-        children: getStringArray((patchedNodes[id] as { children?: unknown }).children),
-      })
-      const children = getStringArray(dormer.children)
-      const hasHostedWindow = children.some((childId) => patchedNodes[childId]?.type === 'window')
-      if (!hasHostedWindow) {
-        const baseWindowId = `window_${id.replace(/^dormer_/, '')}_default`
-        let windowId = baseWindowId
-        let suffix = 1
-        while (patchedNodes[windowId]) {
-          windowId = `${baseWindowId}_${suffix}`
-          suffix += 1
-        }
-        const host = dormer.roofSegmentId ? patchedNodes[dormer.roofSegmentId] : undefined
-        const hostSegment = host?.type === 'roof-segment' ? (host as RoofSegmentNode) : undefined
-        const window = createDormerDefaultWindow(
-          dormer,
-          windowId,
-          getDormerDefaultWindowFace(dormer, hostSegment),
-        )
-        patchedNodes[windowId] = window
-        patchedNodes[id] = { ...dormer, children: [...children, window.id] }
-      }
-    }
-
-    if (node.type === 'construction-dimension') {
-      patchedNodes[id] = migrateConstructionDimension(node)
-    }
-
-    if (node.type === 'stair') {
-      const normalized = normalizeStairNode(migrateStairSurfaceMaterials(node))
-      if (normalized) {
-        patchedNodes[id] = normalized
-      }
-      patchedNodes[id] = migrateStairSurfaceSlots(patchedNodes[id], mintedMaterials)
-    }
-
-    if (node.type === 'stair-segment') {
-      const normalized = normalizeStairSegmentNode(node)
-      if (normalized) {
-        patchedNodes[id] = normalized
-      }
-    }
-
-    if (node.type === 'wall') {
-      patchedNodes[id] = migrateWallSurfaceMaterials(patchedNodes[id], mintedMaterials)
-    }
-
-    // Cabinet v2→v3: node-level `doorStyle` was dead (geometry reads only the
-    // per-compartment `doorType`) and was removed from both cabinet schemas;
-    // `handlePosition: 'edge'` behaved identically to 'auto' and was dropped
-    // from the enum; the compartment stack became a discriminated union that
-    // rejects a `cooktopLayout` mismatched to its gas/induction type (the old
-    // loose schema ignored it).
-    if (node.type === 'cabinet' || node.type === 'cabinet-module') {
-      const { doorStyle: _doorStyle, ...rest } = node
-      const next: Record<string, any> = rest
-      if (next.handlePosition === 'edge') next.handlePosition = 'auto'
-      if (Array.isArray(next.stack)) {
-        next.stack = next.stack.map((compartment: any) => {
-          if (!compartment || typeof compartment !== 'object') return compartment
-          const layout = compartment.cooktopLayout
-          if (typeof layout !== 'string') return compartment
-          if (compartment.type === 'cooktop-gas' && !layout.startsWith('gas-')) {
-            return { ...compartment, cooktopLayout: 'gas-4burner' }
-          }
-          if (compartment.type === 'cooktop-induction' && !layout.startsWith('induction-')) {
-            return { ...compartment, cooktopLayout: 'induction-4zone' }
-          }
-          return compartment
-        })
-      }
-      patchedNodes[id] = next
-    }
-
-    if (node.type === 'slab' || node.type === 'ceiling') {
-      patchedNodes[id] = migrateSingleMaterialSlots(patchedNodes[id], ['surface'], mintedMaterials)
-    }
-
-    if (node.type === 'fence') {
-      patchedNodes[id] = migrateSingleMaterialSlots(
-        patchedNodes[id],
-        ['posts', 'infill', 'base', 'rail'],
-        mintedMaterials,
-      )
-    }
-
-    if (node.type === 'column') {
-      patchedNodes[id] = migrateSingleMaterialSlots(
-        patchedNodes[id],
-        ['shaft', 'base', 'capital', 'frame'],
-        mintedMaterials,
-      )
-    }
-
-    if (node.type === 'gutter') {
-      patchedNodes[id] = migrateRenamedSlot(patchedNodes[id], 'surface', 'gutter')
-      patchedNodes[id] = migrateSingleMaterialSlots(patchedNodes[id], ['gutter'], mintedMaterials)
-    }
-
-    if (node.type === 'downspout') {
-      patchedNodes[id] = migrateSingleMaterialSlots(patchedNodes[id], ['surface'], mintedMaterials)
-    }
-
-    if (node.type === 'box-vent') {
-      patchedNodes[id] = migrateRoleMaterialSlots(
-        patchedNodes[id],
-        ['base', 'top'],
-        mintedMaterials,
-      )
-    }
-
-    if (node.type === 'cupola') {
-      patchedNodes[id] = migrateCupolaLouverSlot(patchedNodes[id])
-      patchedNodes[id] = migrateRoleMaterialSlots(
-        patchedNodes[id],
-        ['base', 'body', 'roof', 'louvers'],
-        mintedMaterials,
-      )
-    }
-
-    if (node.type === 'eyebrow-vent') {
-      patchedNodes[id] = migrateRoleMaterialSlots(
-        patchedNodes[id],
-        ['hood', 'front'],
-        mintedMaterials,
-      )
-    }
-
-    if (node.type === 'turbine-vent') {
-      patchedNodes[id] = migrateRoleMaterialSlots(
-        patchedNodes[id],
-        ['base', 'head'],
-        mintedMaterials,
-      )
-    }
-
-    if (node.type === 'shelf') {
-      const normalized = normalizeShelfNode(node)
-      if (normalized) {
-        patchedNodes[id] = normalized
-      }
-      patchedNodes[id] = migrateSingleMaterialSlots(
-        patchedNodes[id],
-        ['shelves', 'frame', 'back'],
-        mintedMaterials,
-      )
-    }
-
-    // Roof-segment hosting was added in this migration cycle (the same
-    // pattern as shelf above). Older segments saved before the schema
-    // gained `children` need the field initialised so
-    // `createNode(chimney, segmentId)` finds an array to append to —
-    // without this every "Add Element" click on the roof panel results
-    // in an orphaned accessory (parented in scene state but never
-    // appended to `seg.children`, so the renderer's recursive
-    // `<NodeRenderer>` mount never sees it).
-    if (node.type === 'roof-segment' && !Array.isArray((node as { children?: unknown }).children)) {
-      patchedNodes[id] = { ...node, children: [] } as AnyNode
-    }
-
-    // Roof-hosted wall children (door / window / item) originally stored
-    // SEGMENT-LOCAL positions with the face yaw in rotation[1]; the
-    // format moved to explicit `roofFace` + FACE-LOCAL coords so the
-    // renderer's face frame can track segment edits live. Convert in
-    // place: face from the old cardinal yaw, u/v from the outer-plane
-    // projection, z re-based from the outer plane to the wall mid-plane.
-    if (
-      (node.type === 'door' || node.type === 'window' || node.type === 'item') &&
-      typeof (node as { roofSegmentId?: unknown }).roofSegmentId === 'string' &&
-      (node as { roofFace?: unknown }).roofFace === undefined
-    ) {
-      const current = patchedNodes[id] as AnyNode & {
-        roofSegmentId: string
-        position: [number, number, number]
-        rotation: [number, number, number]
-      }
-      const segment = patchedNodes[current.roofSegmentId] as
-        | (AnyNode & { wallThickness?: number })
-        | undefined
-      if (segment?.type === 'roof-segment') {
-        const tau = Math.PI * 2
-        const yaw = (((current.rotation?.[1] ?? 0) % tau) + tau) % tau
-        const eps = 1e-3
-        const face =
-          yaw < eps || tau - yaw < eps
-            ? ('front' as const)
-            : Math.abs(yaw - Math.PI) < eps
-              ? ('back' as const)
-              : Math.abs(yaw - Math.PI / 2) < eps
-                ? ('right' as const)
-                : Math.abs(yaw - (3 * Math.PI) / 2) < eps
-                  ? ('left' as const)
-                  : null
-        if (face) {
-          const { u, v, dist } = segmentPointToRoofWallFace(
-            segment as never,
-            face,
-            current.position,
-          )
-          patchedNodes[id] = {
-            ...current,
-            roofFace: face,
-            position: [u, v, dist + (segment.wallThickness ?? 0.1) / 2],
-            rotation: [0, 0, 0],
-          } as AnyNode
-        }
-      }
-    }
-
-    if (node.type === 'roof') {
-      patchedNodes[id] = migrateRoofSurfaceMaterials(patchedNodes[id])
-    }
-
-    // Level children normalization.
-    // Pre-0.9.1 JSONs may carry child IDs that no longer exist in the node
-    // map (e.g. elevator IDs that lived under a level before the elevator
-    // parent migration moved them up to building). If those dangling IDs are
-    // left in place, collectReachableNodeIds marks the level as having
-    // reachable children that don't exist, which corrupts the scene graph
-    // traversal and leaves the LevelNode in a broken state — making floors
-    // impossible to drag or delete after import.
-    // We intentionally do NOT filter by type prefix here; being permissive
-    // about which types are allowed as children prevents data loss when new
-    // child types are added to the schema in the future.
-    if (node.type === 'level') {
-      const rawChildren = getStringArray(node.children)
-      const validChildren = rawChildren.filter((childId) => {
-        const exists = Boolean(patchedNodes[childId])
-        if (!exists) {
-          console.warn(
-            '[migrateNodes] level',
-            id,
-            'references missing child',
-            childId,
-            '— dropping',
-          )
-        }
-        return exists
-      })
-      const levelNumber = getFiniteNumber(node.level, 0)
-      patchedNodes[id] = {
-        ...node,
-        baseElevation: normalizeLevelBaseElevation(node.baseElevation),
-        level: levelNumber,
-        children: validChildren,
-      }
-    }
-    // These kinds are not all schema-parsed on load, so defaults must also
-    // reach saved hosts that predate their children field.
-    if (
-      ['shelf', 'cabinet', 'cabinet-module', 'block', 'item', 'column'].includes(node.type) &&
-      patchedNodes[id].children === undefined
-    ) {
-      patchedNodes[id] = { ...patchedNodes[id], children: [] }
-    }
-  }
-
-  // Pass 2: elevator migration.
-  // migrateElevatorParent mutates the parent level's children array (removes
-  // the elevator ID from it). Running this after Pass 1 guarantees that the
-  // level normalization above has already seen a clean children list — if we
-  // ran elevator migration inside Pass 1, the order of Object.entries
-  // iteration would be non-deterministic: processing an elevator before its
-  // parent level would mutate the level's children mid-iteration, potentially
-  // causing the level branch above to see a stale node reference.
-  for (const [id, node] of Object.entries(patchedNodes)) {
-    if (node.type !== 'elevator') continue
-    const parentMigrated = migrateElevatorParent(id, node, patchedNodes)
-    const normalized = normalizeElevatorNode(parentMigrated)
-    if (normalized) {
-      patchedNodes[id] = normalized
-    }
-  }
-
-  const walls = migrateLegacyWallAssemblies(patchedNodes)
-  const vertical = migrateVerticalSceneNodes(walls.nodes)
-  const rooms = migrateRoomZones(vertical.nodes)
-  const ceilings = migrateCeilingRoomLinks(rooms.nodes)
-  const legacyOpeningsPrepared =
-    Object.values(ceilings.nodes).some((value) => {
-      const node = value as AnyNode
-      return node.type === 'slab' && node.autoFromWalls && !node.plateRole
-    }) &&
-    Object.values(ceilings.nodes).some((value) => {
-      const node = value as AnyNode
-      return node.type === 'stair' || node.type === 'elevator'
-    })
-  const plates = migrateFloorPlates(materializeLegacyAutoOpenings(ceilings.nodes, true))
-  const slots = migrateSlabSlots(plates.nodes)
-  const openings = ensureSceneOpenings(slots.nodes).nodes
-  // M1 before M2: bands move onto geometric faces, then become paint regions.
-  const wallFaces = migrateWallFaceKeys(openings)
-  const structure = reconcileStructureOnLoad(
-    migrateWallFaceBands(wallFaces.nodes).nodes,
-    vertical.nodes,
-    { legacyOpeningsPrepared },
-  )
-  return {
-    nodes: materializeNodeDefaults(structure.nodes).nodes as Record<string, AnyNode>,
-    mintedMaterials,
-  }
-}
-
-function getNodeChildIds(node: AnyNode): AnyNodeId[] {
-  if (!('children' in node && Array.isArray(node.children))) {
-    return []
-  }
-
-  return (node.children as unknown[])
-    .map((child) => {
-      if (typeof child === 'string') return child
-      if (child && typeof child === 'object' && 'id' in child && typeof child.id === 'string') {
-        return child.id
-      }
-      return null
-    })
-    .filter((id): id is AnyNodeId => typeof id === 'string')
-}
-
-function normalizeRootNodeIds(
-  nodes: Record<AnyNodeId, AnyNode>,
-  rootNodeIds: AnyNodeId[],
-): AnyNodeId[] {
-  const existingRootIds = rootNodeIds.filter((id) => Boolean(nodes[id]))
-  const siteRootIds = existingRootIds.filter((id) => nodes[id]?.type === 'site')
-
-  if (siteRootIds.length > 0) {
-    return [
-      ...siteRootIds,
-      ...existingRootIds.filter(
-        (id) =>
-          nodes[id]?.parentId === null &&
-          (nodes[id]?.type === 'element' || nodes[id]?.type === 'element-type'),
-      ),
-    ]
-  }
-
-  return existingRootIds.filter((id) => nodes[id]?.parentId === null)
-}
-
-function collectReachableNodeIds(
-  nodes: Record<AnyNodeId, AnyNode>,
-  rootNodeIds: AnyNodeId[],
-): Set<AnyNodeId> {
-  const reachable = new Set<AnyNodeId>()
-  const stack = [...rootNodeIds]
-  const childIdsByParentId = new Map<AnyNodeId, AnyNodeId[]>()
-
-  for (const node of Object.values(nodes)) {
-    if (!node.parentId) continue
-    const parentId = node.parentId as AnyNodeId
-    const children = childIdsByParentId.get(parentId) ?? []
-    children.push(node.id as AnyNodeId)
-    childIdsByParentId.set(parentId, children)
-  }
-
-  while (stack.length > 0) {
-    const id = stack.pop()
-    if (!id || reachable.has(id)) continue
-
-    const node = nodes[id]
-    if (!node) continue
-
-    reachable.add(id)
-    stack.push(...getNodeChildIds(node))
-    stack.push(...(childIdsByParentId.get(id) ?? []))
-  }
-
-  return reachable
-}
 
 /** Collection membership lives in `collection.nodeIds`; items alone mirror it in `collectionIds`. */
 function mirrorItemMembership(
@@ -1164,50 +101,49 @@ export function prepareSceneSnapshot(
   nodes: Record<string, any>,
   rootNodeIds: AnyNodeId[],
   extra?: Partial<Omit<SceneSnapshot, 'nodes' | 'rootNodeIds'>>,
+  storedGraph?: 'inspect',
 ): SceneSnapshot {
-  // Apply backward compatibility migrations
-  const { nodes: patchedNodes, mintedMaterials } = migrateNodes(nodes)
-  // Scene materials minted by the legacy→slots migrations join the
-  // loaded palette. Their ids are content-derived, so an existing entry
-  // with the same id (the hosted authority minted it) is the same material.
-  const materials = { ...mintedMaterials, ...(extra?.materials ?? {}) }
+  const { scene } = normalizeScene(
+    {
+      ...extra,
+      nodes,
+      rootNodeIds,
+    },
+    { storedGraph },
+  )
+  return snapshotFromNormalized(scene, extra)
+}
 
-  // Remove orphans: nodes whose parentId points to a non-existent node
-  const cleanedNodes = { ...patchedNodes }
-  for (const node of Object.values(cleanedNodes)) {
-    if (node.parentId && !cleanedNodes[node.parentId]) {
-      console.warn(
-        '[Scene] Removing orphan node',
-        node.id,
-        '(parentId',
-        node.parentId,
-        'not found)',
-      )
-      delete cleanedNodes[node.id]
-    }
-  }
+export async function prepareSceneSnapshotChunked(
+  nodes: Record<string, any>,
+  rootNodeIds: AnyNodeId[],
+  extra?: Partial<Omit<SceneSnapshot, 'nodes' | 'rootNodeIds'>>,
+  options: LoadTasks & { storedGraph?: 'repair' } = {},
+): Promise<SceneSnapshot> {
+  const result = await runLoadSteps(
+    normalizeSceneSteps({ ...extra, nodes, rootNodeIds }, { storedGraph: options.storedGraph }),
+    options,
+  )
+  return snapshotFromNormalized(result.scene, extra)
+}
 
-  const normalizedRootNodeIds = normalizeRootNodeIds(cleanedNodes, rootNodeIds)
-  const reachableNodeIds = collectReachableNodeIds(cleanedNodes, normalizedRootNodeIds)
-  if (normalizedRootNodeIds.length > 0) {
-    for (const node of Object.values(cleanedNodes)) {
-      if (reachableNodeIds.has(node.id as AnyNodeId)) continue
-      console.warn('[Scene] Removing unreachable node', node.id)
-      delete cleanedNodes[node.id]
-    }
-  }
-
+function snapshotFromNormalized(
+  scene: ReturnType<typeof normalizeScene>['scene'],
+  extra?: Partial<Omit<SceneSnapshot, 'nodes' | 'rootNodeIds'>>,
+): SceneSnapshot {
   return {
-    nodes: ensureSceneOpenings(cleanedNodes).nodes,
-    rootNodeIds: normalizedRootNodeIds,
+    nodes: scene.nodes as Record<AnyNodeId, AnyNode>,
+    rootNodeIds: scene.rootNodeIds as AnyNodeId[],
     collections: extra?.collections ?? {},
-    materials,
+    materials: (scene.materials as SceneSnapshot['materials']) ?? {},
     installedPlugins: Array.from(new Set(extra?.installedPlugins ?? [])),
     hasExplicitPluginInstallState: extra?.hasExplicitPluginInstallState ?? false,
+    ...(scene.familyVersions ? { familyVersions: scene.familyVersions } : {}),
+    ...(scene.quarantine ? { quarantine: scene.quarantine } : {}),
   }
 }
 
-export type SceneState = {
+export type SceneState = SceneVersionFields & {
   // 1. The Data: A flat dictionary of all nodes
   nodes: Record<AnyNodeId, AnyNode>
 
@@ -1239,12 +175,13 @@ export type SceneState = {
   setScene: (
     nodes: Record<AnyNodeId, AnyNode>,
     rootNodeIds: AnyNodeId[],
-    extra?: {
+    extra?: SceneVersionFields & {
       collections?: Record<CollectionId, Collection>
       materials?: Record<SceneMaterialId, SceneMaterial>
       installedPlugins?: string[]
       hasExplicitPluginInstallState?: boolean
     },
+    storedGraph?: 'inspect',
   ) => void
   setInstalledPlugins: (pluginIds: string[], options?: { explicit?: boolean }) => void
 
@@ -1393,6 +330,8 @@ function sceneHistorySnapshotFromState(
     | 'materials'
     | 'installedPlugins'
     | 'hasExplicitPluginInstallState'
+    | 'familyVersions'
+    | 'quarantine'
   >,
   freshIds?: Iterable<AnyNodeId>,
 ): SceneSnapshot {
@@ -1405,13 +344,16 @@ function sceneHistorySnapshotFromState(
           .filter(isFreshPlacementNode)
           .map((node) => node.id)),
   ])
+  const documentNodes = withAdoptedDraftsAsOriginal(nodes, kept.nodes)
   return {
-    nodes: withAdoptedDraftsAsOriginal(nodes, kept.nodes),
+    nodes: documentNodes,
     rootNodeIds: kept.rootNodeIds,
     collections: kept.collections,
-    materials,
+    materials: withoutDraftMaterials(materials, documentNodes),
     installedPlugins,
     hasExplicitPluginInstallState,
+    familyVersions: state.familyVersions,
+    quarantine: state.quarantine,
   }
 }
 
@@ -1438,9 +380,11 @@ export function sceneDocumentOf(
       nodes: nodes === state.nodes ? nodes : { ...nodes },
       rootNodeIds: kept.rootNodeIds,
       collections: kept.collections,
-      materials: state.materials,
+      materials: withoutDraftMaterials(state.materials, nodes),
       installedPlugins: state.installedPlugins,
       hasExplicitPluginInstallState: state.hasExplicitPluginInstallState,
+      familyVersions: state.familyVersions,
+      quarantine: state.quarantine,
     }
   })
 }
@@ -1461,7 +405,7 @@ function isDirtyTrackable(
   if (!node) return true
   if (node.type === 'element-type') return false
   if (!isNodeKindEnabled(node.type, scene.installedPlugins)) return false
-  return nodeRegistry.get(node.type)?.dirtyTracking !== false
+  return nodeRegistry.forNode(node)?.dirtyTracking !== false
 }
 
 /**
@@ -1481,10 +425,86 @@ class GuardedDirtySet extends Set<AnyNodeId> {
     if (from) for (const id of from) this.add(id)
   }
 
+  private readonly kinds = new Map<AnyNodeId, string>()
+  private readonly pending = new Map<string, Set<AnyNodeId>>()
+
   override add(id: AnyNodeId): this {
-    if (!isDirtyTrackable(id, this.getScene())) return this
-    return super.add(id)
+    const scene = this.getScene()
+    if (!isDirtyTrackable(id, scene)) {
+      this.delete(id)
+      return this
+    }
+    const type = scene.nodes[id]?.type ?? ''
+    const old = this.kinds.get(id)
+    if (old === type) return this
+    if (old !== undefined) this.pending.get(old)?.delete(id)
+    this.kinds.set(id, type)
+    let ids = this.pending.get(type)
+    if (!ids) {
+      ids = new Set()
+      this.pending.set(type, ids)
+    }
+    ids.add(id)
+    super.add(id)
+    for (const listener of dirtyListeners.get(this) ?? []) listener(id)
+    return this
   }
+
+  override delete(id: AnyNodeId) {
+    const kind = this.kinds.get(id)
+    if (kind !== undefined) this.pending.get(kind)?.delete(id)
+    this.kinds.delete(id)
+    return super.delete(id)
+  }
+
+  override clear() {
+    this.pending.clear()
+    this.kinds.clear()
+    super.clear()
+  }
+
+  forKind(kind: string): ReadonlySet<AnyNodeId> {
+    // Placement can mark before creation. Classify such marks on the next consumer read.
+    for (const id of this.pending.get('') ?? []) if (this.getScene().nodes[id]) this.add(id)
+    return this.pending.get(kind) ?? emptyDirtyIds
+  }
+}
+
+/** Follow newly queued work across document replacement without polling the pending set. */
+const dirtyListeners = new WeakMap<Set<AnyNodeId>, Set<(id: AnyNodeId) => void>>()
+export function onSceneDirty(listener: (id: AnyNodeId) => void) {
+  const attach = (dirty: Set<AnyNodeId>) => {
+    let listeners = dirtyListeners.get(dirty)
+    if (!listeners) {
+      listeners = new Set()
+      dirtyListeners.set(dirty, listeners)
+    }
+    listeners.add(listener)
+  }
+  attach(useScene.getState().dirtyNodes)
+  const stop = useScene.subscribe((state, previous) => {
+    if (state.dirtyNodes === previous.dirtyNodes) return
+    dirtyListeners.get(previous.dirtyNodes)?.delete(listener)
+    attach(state.dirtyNodes)
+    for (const id of state.dirtyNodes) listener(id)
+  })
+  return () => {
+    stop()
+    dirtyListeners.get(useScene.getState().dirtyNodes)?.delete(listener)
+  }
+}
+
+const emptyDirtyIds: ReadonlySet<AnyNodeId> = new Set()
+
+/** Each legacy producer drains its own marks. Plain sets remain valid at compatibility boundaries. */
+export function dirtyNodeIdsForKind(
+  dirty: Set<AnyNodeId>,
+  kind: string,
+  nodes: Readonly<Record<string, AnyNode>>,
+): ReadonlySet<AnyNodeId> {
+  return dirty instanceof GuardedDirtySet
+    ? dirty.forKind(kind)
+    : new Set([...dirty].filter((id) => nodes[id]?.type === kind))
 }
 
 /** A scene store: the document state and its own undo history. */
@@ -1504,6 +524,7 @@ export function createSceneStore(environment: SceneEnvironment): SceneStore {
       ),
   )
   bindSceneEnvironment(store, environment)
+  registerNodeUpdateReconciliation(store)
   return store
 }
 
@@ -1548,6 +569,8 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
         materials: {},
         installedPlugins: [],
         hasExplicitPluginInstallState: false,
+        familyVersions: familyVersionFields().familyVersions,
+        quarantine: undefined,
       })
     },
 
@@ -1559,9 +582,9 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
       set({ installedPlugins, hasExplicitPluginInstallState })
     },
 
-    setScene: (nodes, rootNodeIds, extra) => {
+    setScene: (nodes, rootNodeIds, extra, storedGraph) => {
       runSceneWriteGuards()
-      const prepared = prepareSceneSnapshot(nodes, rootNodeIds, extra)
+      const prepared = prepareSceneSnapshot(nodes, rootNodeIds, extra, storedGraph)
       const { nodes: cleanedNodes, rootNodeIds: normalizedRootNodeIds, materials } = prepared
 
       // Publish the fully migrated scene as one load boundary; history starts empty.
@@ -1571,6 +594,8 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
           set({
             hydrationToken: null,
             hydrationId,
+            familyVersions: prepared.familyVersions,
+            quarantine: prepared.quarantine,
             nodes: cleanedNodes,
             rootNodeIds: normalizedRootNodeIds,
             dirtyNodes: new GuardedDirtySet(get),
@@ -1616,7 +641,7 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
         if (!isNodeKindEnabled(node.type, nextInstalledPlugins)) {
           dirtyNodes.delete(node.id)
         } else if (!isNodeKindEnabled(node.type, previousInstalledPlugins)) {
-          if (nodeRegistry.get(node.type)?.dirtyTracking !== false) dirtyNodes.add(node.id)
+          if (nodeRegistry.forNode(node)?.dirtyTracking !== false) dirtyNodes.add(node.id)
         }
       }
       set({
@@ -1660,14 +685,19 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
       // Site is the root
       const rootNodeIds = [site.id]
 
-      set({ nodes, rootNodeIds })
+      set({ ...prepareSceneSnapshot(nodes, rootNodeIds), quarantine: undefined })
     },
 
     markDirty: (id) => {
       // Guarded here too, not just in GuardedDirtySet.add — tests (and any
       // setState caller) can swap in a plain Set.
       if (!isDirtyTrackable(id, get())) return
-      get().dirtyNodes.add(id)
+      const dirty = get().dirtyNodes
+      const repeated = dirty.has(id)
+      dirty.add(id)
+      // Repeated marks signal an asynchronous producer settling. Plain sets are also supported.
+      if (repeated || !(dirty instanceof GuardedDirtySet))
+        for (const listener of dirtyListeners.get(dirty) ?? []) listener(id)
     },
 
     clearDirty: (id) => {
@@ -1788,6 +818,11 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
 }
 
 const useScene: UseSceneStore = createSceneStore(liveSceneEnvironment)
+registerOverrideFollowers((overrides) => {
+  const followers = useScene.document.previewIntentOverrides(overrides, liveBaseElevation)
+  for (const id of Object.keys(followers)) useScene.getState().markDirty(id as AnyNodeId)
+  return followers
+})
 
 // Live state belongs to the hydration owner so even a lazy consumer cannot
 // miss an override that was set and cleared before its first frame.
@@ -1812,7 +847,17 @@ useLiveNodeOverrides.subscribe(function markClearedOverridesDirty(state, previou
   let scene: SceneState | null = null
   for (const [id, before] of previous.overrides) {
     const after = state.overrides.get(id)
-    if (after === before || (after && Object.keys(before).every((key) => key in after))) continue
+    if (after === before) continue
+    if (after) {
+      let removed = false
+      for (const key in before) {
+        if (Object.hasOwn(before, key) && !Object.hasOwn(after, key)) {
+          removed = true
+          break
+        }
+      }
+      if (!removed) continue
+    }
     scene ??= useScene.getState()
     if (scene.nodes[id as AnyNodeId]) scene.markDirty(id as AnyNodeId)
   }
@@ -1842,6 +887,10 @@ export function acquireSceneReadOnlyLease(): () => void {
 }
 
 export type SceneNodePatch = {
+  /** Derived components excluded from authored history replay. */
+  derived?: import('../intent/derived').DerivedParts
+  /** The whole top this history step leaves, where it chose one. */
+  top?: import('../intent/top-fact').TopFact
   id: AnyNodeId
   data: Partial<AnyNode> & { 'source.images'?: NonNullable<GeometryScriptSource['images']> }
   removeFields: string[]
@@ -1858,6 +907,8 @@ export type ScenePatch = {
 }
 
 export type SceneNodeStructuralPatch = {
+  /** The whole top of a node that history brings back. */
+  top?: import('../intent/top-fact').TopFact
   node: AnyNode
   position: number
 }
@@ -1941,14 +992,21 @@ function areScenePatchValuesEqual(left: unknown, right: unknown): boolean {
   )
 }
 
-function parseSceneOperationPatchNode(value: unknown): AnyNode | null {
-  const builtin = AnyNodeSchema.safeParse(value)
-  if (builtin.success) return builtin.data
-  if (!(value && typeof value === 'object' && !Array.isArray(value))) return null
-  const type = (value as { type?: unknown }).type
-  if (typeof type !== 'string') return null
-  const registered = nodeRegistry.get(type)?.schema.safeParse(value)
-  return registered?.success ? (registered.data as AnyNode) : null
+function parseSceneOperationPatchNode(
+  value: unknown,
+  get: (id: string) => unknown,
+  previous?: unknown,
+): AnyNode | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  try {
+    const parsed = parseStoredNode(record, get, { previous })
+    if (parsed) return parsed as AnyNode
+    const registered = nodeRegistry.get(String(record.type))?.schema.safeParse(value)
+    return registered?.success ? (registered.data as AnyNode) : null
+  } catch {
+    return null
+  }
 }
 
 function structuralSiblingIds(
@@ -1964,32 +1022,6 @@ function structuralSiblingIds(
     : null
 }
 
-function insertSceneStructuralPlacements(
-  base: AnyNodeId[],
-  placements: readonly SceneNodeStructuralPatch[],
-): AnyNodeId[] | null {
-  if (placements.length === 0) return base
-  const result = new Array<AnyNodeId | undefined>(base.length + placements.length)
-  for (const change of placements) {
-    if (
-      !Number.isSafeInteger(change.position) ||
-      change.position < 0 ||
-      change.position >= result.length ||
-      result[change.position] !== undefined
-    ) {
-      return null
-    }
-    result[change.position] = change.node.id
-  }
-  let baseIndex = 0
-  for (let index = 0; index < result.length; index += 1) {
-    if (result[index] !== undefined) continue
-    result[index] = base[baseIndex]
-    baseIndex += 1
-  }
-  return result as AnyNodeId[]
-}
-
 /**
  * The document a patch makes of `beforeState`, without a store, or null when the patch does not
  * apply to it (a delete of a node that changed, a create at a taken position, a node that fails
@@ -2001,6 +1033,8 @@ export function nextSceneOperationState(
     'nodes' | 'rootNodeIds' | 'collections' | 'materials' | 'installedPlugins'
   >,
   changes: SceneOperationPatch,
+  parseNode: typeof parseSceneOperationPatchNode = parseSceneOperationPatchNode,
+  options: { repairs?: boolean } = {},
 ):
   | (Pick<SceneState, 'collections' | 'materials' | 'nodes' | 'rootNodeIds'> &
       Partial<Pick<SceneState, 'installedPlugins' | 'hasExplicitPluginInstallState'>>)
@@ -2011,8 +1045,9 @@ export function nextSceneOperationState(
   const materialIds = new Set<SceneMaterialId>()
   const parsedCreates: SceneNodeStructuralPatch[] = []
 
+  const incoming = new Map(changes.nodeCreates.map(({ node }) => [node.id, node]))
   for (const change of changes.nodeCreates) {
-    const parsed = parseSceneOperationPatchNode(change.node)
+    const parsed = parseNode(change.node, (id) => incoming.get(id) ?? beforeState.nodes[id])
     if (
       !parsed ||
       parsed.id !== change.node.id ||
@@ -2039,8 +1074,8 @@ export function nextSceneOperationState(
       change.position < 0 ||
       siblings?.[change.position] !== id ||
       !areScenePatchValuesEqual(
-        withoutSceneNodeAnnotations(current as Record<string, unknown>),
-        withoutSceneNodeAnnotations(change.node as Record<string, unknown>),
+        withoutSceneNodeAnnotations(authoredProjection(current, (id) => beforeState.nodes[id])),
+        withoutSceneNodeAnnotations(authoredProjection(change.node, (id) => beforeState.nodes[id])),
       )
     ) {
       return null
@@ -2048,51 +1083,10 @@ export function nextSceneOperationState(
     deleteIds.add(id)
   }
 
-  const nextNodes = { ...beforeState.nodes }
-  let nextRootNodeIds =
-    deleteIds.size > 0
-      ? beforeState.rootNodeIds.filter((id) => !deleteIds.has(id))
-      : beforeState.rootNodeIds
-  const changedParentIds = new Set<AnyNodeId>()
-  for (const change of changes.nodeDeletes) {
-    const parentId = (change.node.parentId as AnyNodeId | null | undefined) ?? null
-    if (parentId && !deleteIds.has(parentId)) changedParentIds.add(parentId)
-    delete nextNodes[change.node.id]
-  }
-  for (const parentId of changedParentIds) {
-    const parent = nextNodes[parentId]
-    if (!(parent && 'children' in parent && Array.isArray(parent.children))) return null
-    nextNodes[parentId] = {
-      ...parent,
-      children: (parent.children as AnyNodeId[]).filter((id) => !deleteIds.has(id)),
-    } as AnyNode
-  }
-
+  let nextNodes = { ...beforeState.nodes }
+  let nextRootNodeIds: AnyNodeId[]
+  for (const id of deleteIds) delete nextNodes[id]
   for (const change of parsedCreates) nextNodes[change.node.id] = change.node
-  const rootCreates: SceneNodeStructuralPatch[] = []
-  const existingParentCreates = new Map<AnyNodeId, SceneNodeStructuralPatch[]>()
-  for (const change of parsedCreates) {
-    const parentId = (change.node.parentId as AnyNodeId | null | undefined) ?? null
-    if (!parentId) {
-      rootCreates.push(change)
-      continue
-    }
-    const parent = nextNodes[parentId]
-    if (!parent) return null
-    if (createIds.has(parentId)) {
-      if (
-        !('children' in parent && Array.isArray(parent.children)) ||
-        parent.children[change.position] !== change.node.id
-      ) {
-        return null
-      }
-      continue
-    }
-    const placements = existingParentCreates.get(parentId) ?? []
-    placements.push(change)
-    existingParentCreates.set(parentId, placements)
-  }
-
   for (const { id, data, removeFields } of changes.nodeUpdates) {
     const node = nextNodes[id]
     if (
@@ -2120,7 +1114,7 @@ export function nextSceneOperationState(
     }
     const candidate = writeSceneNodeFields(node as Record<string, unknown>, data, removeFields)
     if (!candidate) return null
-    const validated = parseSceneOperationPatchNode(candidate)
+    const validated = parseNode(candidate, (key) => nextNodes[key], node)
     if (
       !validated ||
       validated.id !== id ||
@@ -2132,60 +1126,20 @@ export function nextSceneOperationState(
     nextNodes[id] = candidate as AnyNode
   }
 
-  for (const id of updateIds) {
-    const previousParent = beforeState.nodes[id]?.parentId as AnyNodeId | null | undefined
-    const parentId = nextNodes[id]?.parentId as AnyNodeId | null | undefined
-    if (previousParent === parentId) continue
-    if (previousParent) {
-      const parent = nextNodes[previousParent]
-      if (parent && 'children' in parent && Array.isArray(parent.children))
-        nextNodes[previousParent] = {
-          ...parent,
-          children: parent.children.filter((child) => child !== id),
-        } as AnyNode
-    } else nextRootNodeIds = nextRootNodeIds.filter((child) => child !== id)
-    if (parentId) {
-      const parent = nextNodes[parentId]
-      if (!(parent && 'children' in parent && Array.isArray(parent.children))) return null
-      if (!parent.children.includes(id as never))
-        nextNodes[parentId] = { ...parent, children: [...parent.children, id] } as AnyNode
-    } else if (!nextRootNodeIds.includes(id)) nextRootNodeIds = [...nextRootNodeIds, id]
-  }
-  const insertedRoots = insertSceneStructuralPlacements(nextRootNodeIds, rootCreates)
-  if (!insertedRoots) return null
-  nextRootNodeIds = insertedRoots
-  for (const [parentId, placements] of existingParentCreates) {
-    const parent = nextNodes[parentId]
-    if (!(parent && 'children' in parent && Array.isArray(parent.children))) return null
-    const children = insertSceneStructuralPlacements(parent.children as AnyNodeId[], placements)
-    if (!children) return null
-    nextNodes[parentId] = { ...parent, children } as AnyNode
-  }
-
-  for (const node of Object.values(nextNodes)) {
-    if (
-      node.parentId &&
-      deleteIds.has(node.parentId as AnyNodeId) &&
-      !createIds.has(node.parentId as AnyNodeId)
-    )
-      return null
-  }
-  for (const change of parsedCreates) {
-    const parentId = (change.node.parentId as AnyNodeId | null | undefined) ?? null
-    const siblings = structuralSiblingIds(nextNodes, nextRootNodeIds, parentId)
-    if (siblings?.[change.position] !== change.node.id) return null
-    if (!('children' in change.node && Array.isArray(change.node.children))) continue
-    for (const childId of change.node.children as AnyNodeId[]) {
-      if (nextNodes[childId]?.parentId !== change.node.id) return null
-    }
-  }
-
   try {
-    validateElementGraphChanges(beforeState.nodes, nextNodes, [
-      ...createIds,
-      ...deleteIds,
-      ...updateIds,
-    ])
+    const final = planSceneOperationGraph(beforeState, nextNodes, {
+      creates: parsedCreates,
+      deletes: changes.nodeDeletes,
+      updates: updateIds,
+      repairs: options.repairs,
+      childLists: new Set(
+        changes.nodeUpdates
+          .filter(({ data }) => Object.hasOwn(data, 'children'))
+          .map(({ id }) => id),
+      ),
+    })
+    nextNodes = final.nodes as typeof nextNodes
+    nextRootNodeIds = final.rootNodeIds as AnyNodeId[]
   } catch {
     return null
   }
@@ -2315,7 +1269,6 @@ export function applySceneOperationPatch(
   const next = nextSceneOperationState(beforeState, changes)
   if (!next) return false
 
-  const before = sceneHistorySnapshotFromState(beforeState)
   const shouldScopeHistoryPause =
     useScene.temporal.getState().isTracking || getSceneHistoryPauseDepth() > 0
   runAsRemoteSceneChange(() =>
@@ -2354,8 +1307,7 @@ export function applySceneOperationPatch(
     ),
   )
 
-  const currentState = useScene.getState()
-  const current = sceneHistorySnapshotFromState(currentState)
+  const current = useScene.getState()
   const touchedNodeIds = new Set<AnyNodeId>([
     ...changes.nodeUpdates.map(({ id }) => id),
     ...changes.nodeCreates.map(({ node }) => node.id),
@@ -2365,36 +1317,36 @@ export function applySceneOperationPatch(
     useLiveNodeOverrides.getState().clear(id)
     useLiveTransforms.getState().clear(id)
   }
-  if (areSceneSnapshotsEqual(before, current)) return false
+  if (areSceneSnapshotsEqual(beforeState, current)) return false
 
   for (const id of touchedNodeIds) {
-    if (current.nodes[id]) currentState.markDirty(id)
-    else currentState.clearDirty(id)
-    const beforeParentId = before.nodes[id]?.parentId as AnyNodeId | null | undefined
+    if (current.nodes[id]) current.markDirty(id)
+    else current.clearDirty(id)
+    const beforeParentId = beforeState.nodes[id]?.parentId as AnyNodeId | null | undefined
     const currentParentId = current.nodes[id]?.parentId as AnyNodeId | null | undefined
-    if (beforeParentId) currentState.markDirty(beforeParentId)
-    if (currentParentId) currentState.markDirty(currentParentId)
+    if (beforeParentId) current.markDirty(beforeParentId)
+    if (currentParentId) current.markDirty(currentParentId)
   }
   if (changes.materialChanges.length > 0) {
     const materialRefs = new Set(changes.materialChanges.map(({ id }) => toSceneMaterialRef(id)))
     for (const node of Object.values(current.nodes)) {
       const slots = 'slots' in node ? node.slots : undefined
       if (!(slots && Object.values(slots).some((ref) => materialRefs.has(ref)))) continue
-      currentState.markDirty(node.id)
-      if (node.parentId) currentState.markDirty(node.parentId as AnyNodeId)
+      current.markDirty(node.id)
+      if (node.parentId) current.markDirty(node.parentId as AnyNodeId)
     }
   }
   if (changes.pluginChanges?.length || changes.pluginInstallState) {
     for (const node of Object.values(current.nodes)) {
       if (!getNodePluginId(node.type)) continue
-      if (!isNodeKindEnabled(node.type, currentState.installedPlugins)) {
-        currentState.clearDirty(node.id)
+      if (!isNodeKindEnabled(node.type, current.installedPlugins)) {
+        current.clearDirty(node.id)
       } else if (!isNodeKindEnabled(node.type, beforeState.installedPlugins)) {
-        currentState.markDirty(node.id)
+        current.markDirty(node.id)
       }
     }
   }
-  for (const { node } of changes.nodeDeletes) currentState.clearDirty(node.id)
+  for (const { node } of changes.nodeDeletes) current.clearDirty(node.id)
 
   return true
 }
@@ -2428,9 +1380,10 @@ export function applySceneSnapshot(
   options: ApplySceneSnapshotOptions,
 ): boolean {
   runSceneWriteGuards(useScene)
-  const before = sceneHistorySnapshotFromState(useScene.getState())
+  const beforeState = useScene.getState()
+  const before = sceneHistorySnapshotFromState(beforeState)
   const temporalState = useScene.temporal.getState()
-  if (!temporalState.isTracking || getSceneHistoryPauseDepth() > 0 || hasSceneHistoryDrafts()) {
+  if (!temporalState.isTracking || getSceneHistoryPauseDepth() > 0 || hasSceneInteraction()) {
     throw new Error('Cannot replace the scene snapshot during an active interaction')
   }
   useScene.document.transient.clearAll()
@@ -2443,6 +1396,8 @@ export function applySceneSnapshot(
         installedPlugins: snapshot.installedPlugins,
         hasExplicitPluginInstallState: options.explicitPluginInstallState,
         materials: snapshot.materials,
+        familyVersions: snapshot.familyVersions,
+        quarantine: snapshot.quarantine,
       }),
     )
     useScene.temporal.getState().clear()
@@ -2450,9 +1405,11 @@ export function applySceneSnapshot(
     resumeSceneHistory(useScene)
   }
 
-  const current = sceneHistorySnapshotFromState(useScene.getState())
-  if (areSceneSnapshotsEqual(before, current)) return false
-  notifySceneCommit({ origin: options.origin, before, current })
+  const currentState = useScene.getState()
+  if (areSceneSnapshotsEqual(beforeState, currentState)) return false
+  const current = sceneHistorySnapshotFromState(currentState)
+  if (!areSceneSnapshotsEqual(before, current))
+    notifySceneCommit({ origin: options.origin, before, current })
   return true
 }
 
@@ -2462,12 +1419,21 @@ export function applySceneSnapshot(
  */
 export function runSceneHistoryDraftWrite<T>(write: () => T): T {
   const before = useScene.document.retainedView().nodes
+  return runBesideHistory(() => {
+    try {
+      return write()
+    } finally {
+      noteSceneHistoryDraftWrite(before, useScene.document.retainedView().nodes)
+    }
+  })
+}
+
+function runBesideHistory<T>(write: () => T): T {
   const wasRawPaused = !useScene.temporal.getState().isTracking && getSceneHistoryPauseDepth() === 0
   const pause = beginSceneHistoryPauseSession(useScene)
   try {
     return write()
   } finally {
-    noteSceneHistoryDraftWrite(before, useScene.document.retainedView().nodes)
     pause.end()
     // Legacy movers can co-mount with the overlay without owning a counted pause.
     if (wasRawPaused && getSceneHistoryPauseDepth() === 0) useScene.temporal.getState().pause()
@@ -2484,6 +1450,99 @@ export function sceneHistoryDraftRevertUpdates(
 /** Registers a carried draft (see history-drafts.ts); returns the call that ends it. */
 export function beginSceneHistoryDraft(id: AnyNodeId, original: AnyNode | null): () => void {
   return beginSceneHistoryDraftIn(id, original, useScene.document.retainedView().nodes)
+}
+
+export type CarriedSceneDraft = {
+  /** What the write made, rooms and floors that came with it included. */
+  readonly created: readonly AnyNodeId[]
+  /** Takes all of it away again; what others wrote since stands. */
+  revert: () => void
+  /** Gives it back once it is put down or gone, less the materials nothing is made of. */
+  end: () => void
+}
+
+const childrenOf = (node: AnyNode) => (node as { children?: AnyNodeId[] }).children
+const withChildrenOf = (node: AnyNode, from: AnyNode): AnyNode =>
+  'children' in node ? ({ ...node, children: childrenOf(from) } as AnyNode) : node
+
+/**
+ * Writes what an interaction is about to carry. The scene shows it, and from the write itself on
+ * neither history, saves nor anybody listening for commits knows of it: not of the nodes, nor of
+ * what they changed around them, nor of the materials they brought.
+ */
+export function carrySceneDraft(write: () => void): CarriedSceneDraft {
+  const before = useScene.getState()
+  const created: AnyNodeId[] = []
+  const materials: SceneMaterialId[] = []
+  // As the carry left them; a list of children only follows them.
+  const changed = new Map<AnyNodeId, AnyNode>()
+  const releases: (() => void)[] = []
+  const mark: DraftWriter = (ids, after) => {
+    const marked = { ...before.nodes, ...Object.fromEntries(changed) }
+    const made = new Set<string | null>(created)
+    const fresh: AnyNodeId[] = []
+    for (const id of ids) {
+      const node = after.nodes[id]
+      const was = before.nodes[id]
+      if (!node || node === was) continue
+      if (!was) {
+        if (made.has(id)) continue
+        made.add(id)
+        fresh.push(id)
+        continue
+      }
+      if (!changed.has(id)) releases.push(beginSceneHistoryDraftIn(id, was, before.nodes))
+      changed.set(id, withChildrenOf(node, was))
+    }
+    created.push(...fresh)
+    for (const id of fresh)
+      if (!made.has(after.nodes[id]!.parentId))
+        releases.push(beginSceneHistoryDraftIn(id, null, after.nodes))
+    const brought = (Object.keys(after.materials) as SceneMaterialId[]).filter(
+      (id) => !(before.materials[id] || materials.includes(id)),
+    )
+    materials.push(...brought)
+    releases.push(holdDraftMaterials(brought))
+    noteSceneHistoryDraftWrite(marked, { ...before.nodes, ...Object.fromEntries(changed) })
+  }
+  try {
+    runBesideHistory(() => runAsSceneDraftWrite(mark, write))
+  } catch (error) {
+    for (const release of releases) release()
+    throw error
+  }
+  let over = false
+  const end = () => {
+    if (over) return
+    over = true
+    try {
+      runBesideHistory(() => {
+        const scene = useScene.getState()
+        for (const id of materials)
+          if (scene.materials[id] && !usesSceneMaterial(scene.nodes, id))
+            scene.removeSceneMaterial(id)
+      })
+    } finally {
+      for (const release of releases) release()
+    }
+  }
+  return {
+    created,
+    end,
+    revert: () => {
+      if (over) return
+      try {
+        runBesideHistory(() => {
+          const scene = useScene.getState()
+          scene.deleteNodes(created.filter((id) => scene.nodes[id]))
+          const update = sceneHistoryDraftRevertUpdates(changed.keys())
+          if (update.length) scene.applyNodeChanges({ update })
+        })
+      } finally {
+        end()
+      }
+    },
+  }
 }
 
 export { settleSceneHistoryDrafts }

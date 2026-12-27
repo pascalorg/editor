@@ -5,15 +5,29 @@ import {
   type GridEvent,
   hiddenWallPointerEventsHeld,
   nodeRegistry,
+  onRegistryChange,
+  SITE_DATUM_Y,
   sceneRegistry,
+  TUNING,
   useScene,
 } from '@pascal-app/core'
-import { setSurfaceRaycastLayers, timeSpan, useViewer } from '@pascal-app/viewer'
+import { setSurfaceRaycastLayers, timeSpan, useViewer, useViewerEngine } from '@pascal-app/viewer'
+import type { RenderCompiler } from '@pascal-app/viewer/engine'
 import { useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { Matrix3, type Object3D, Plane, Raycaster, Vector2, Vector3 } from 'three'
+import {
+  type Intersection,
+  Matrix3,
+  Matrix4,
+  type Object3D,
+  Plane,
+  Raycaster,
+  Vector2,
+  Vector3,
+} from 'three'
 import { getPlacementSurface } from '../lib/active-placement-surface'
 import { raycastCeilingUnderside } from '../lib/ceiling-surface-raycast'
+import { movesAsDrawing } from '../lib/gizmo-handles'
 import { resolveTerrainGroundHit } from '../lib/ground-surface'
 import { markGesturePointerMove } from '../lib/input-marks'
 import {
@@ -21,7 +35,30 @@ import {
   registeredDraftingConfig,
   registeredDraftingSurface,
 } from '../lib/interaction/registered-drafting'
-import useInteractionScope from '../store/use-interaction-scope'
+import { placesOnSiteGround } from '../lib/site-ground-tools'
+import useEditor from '../store/use-editor'
+import useInteractionScope, { useMovingNode } from '../store/use-interaction-scope'
+import { visibleScene } from '../store/view-layout'
+
+/** Query the page index once. A cutaway host remains available only during an
+ * explicit wall hold, when an opening preview needs the face it is cutting. */
+export function compiledSurfaceHits(
+  compiler: RenderCompiler | undefined,
+  ray: Raycaster,
+  kinds: ReadonlySet<string>,
+  held: boolean,
+) {
+  const candidates = new Map<string, Intersection[]>()
+  if (compiler)
+    for (const hit of compiler.pick(ray, kinds)) {
+      const id = hit.object.userData.nodeId
+      if (!held && compiler.standIns.get(id)?.userData.wallHidden) continue
+      const hits = candidates.get(id)
+      if (hits) hits.push(hit)
+      else candidates.set(id, [hit])
+    }
+  return candidates
+}
 
 // Keep tool previews tracking camera navigation at 10 Hz without querying every move.
 const CAMERA_DRAG_MOVE_INTERVAL_MS = 100
@@ -31,12 +68,17 @@ const CAMERA_DRAG_MOVE_INTERVAL_MS = 100
  * This ensures grid events work even when other meshes block pointer events with stopPropagation.
  */
 export function useGridEvents(gridY: number) {
+  const engine = useViewerEngine()
   const { camera, gl } = useThree()
   const interactionScope = useInteractionScope((state) => state.scope)
   const semanticSurfaceQueryRef = useRef(false)
+  // What is drawn slides over the ground: the walls between it and the pointer, itself first, are
+  // not where it goes.
+  const moving = useMovingNode()
+  const slides = !!moving && movesAsDrawing(moving)
   semanticSurfaceQueryRef.current =
     interactionScope.kind === 'placing' ||
-    interactionScope.kind === 'moving' ||
+    (interactionScope.kind === 'moving' && !slides) ||
     registeredDraftingConfig(interactionScope)?.surfaceQuery === true
   const raycaster = useRef(new Raycaster())
   const pointer = useRef(new Vector2())
@@ -65,55 +107,107 @@ export function useGridEvents(gridY: number) {
     const canvas = gl.domElement
     setSurfaceRaycastLayers(raycaster.current.layers)
 
+    const surfaces = new Map<string, DraftingSurfaceExtension>()
+    const mounted = new Map<string, string>()
+    const kinds = new Set<string>()
+    const trackSurface = (id: string, object?: Object3D) => {
+      mounted.delete(id)
+      if (!object) return
+      const node = useScene.document.get(id as AnyNodeId)
+      if (!node || kinds.has(node.type)) mounted.set(id, id)
+      else if (
+        node?.parentId &&
+        kinds.has(useScene.document.get(node.parentId as AnyNodeId)?.type ?? '')
+      )
+        mounted.set(id, node.parentId)
+    }
+    const updateSurfaces = () => {
+      surfaces.clear()
+      kinds.clear()
+      mounted.clear()
+      for (const [kind, definition] of nodeRegistry.kindEntries()) {
+        const descriptor = registeredDraftingSurface(definition)
+        if (descriptor) {
+          surfaces.set(kind, descriptor)
+          kinds.add(kind)
+        }
+      }
+      for (const [id, object] of sceneRegistry.mounted) trackSurface(id, object)
+    }
+    const stopMount = sceneRegistry.onMountChange(trackSurface)
+    updateSurfaces()
+    const unsubscribe = onRegistryChange(updateSurfaces)
+
     const getSurfaceIntersection = (): GridIntersection | null => {
       let closest: GridIntersection | null = null
       let closestDistance = Number.POSITIVE_INFINITY
+      const heldWalls = hiddenWallPointerEventsHeld()
 
-      for (const [type, definition] of nodeRegistry.entries()) {
-        const descriptor = registeredDraftingSurface(definition)
+      const candidates = compiledSurfaceHits(engine?.compiler, raycaster.current, kinds, heldWalls)
+      for (const id of mounted.values()) if (!candidates.has(id)) candidates.set(id, [])
+      for (const [id, compiledHits] of candidates) {
+        const node = useScene.document.get(id as AnyNodeId)
+        const descriptor = surfaces.get(
+          node?.type ?? [...kinds].find((kind) => sceneRegistry.byType[kind]?.has(id)) ?? '',
+        )
         if (!descriptor) continue
-        for (const id of sceneRegistry.byType[type] ?? []) {
-          const root = sceneRegistry.nodes.get(id)
-          if (!root) continue
-          const scope = useInteractionScope.getState().scope
-          const surfaceDraft = registeredDraftingConfig(scope)?.surfaceQuery === true
-          if (surfaceDraft && useScene.getState().nodes[id as AnyNodeId]?.visible === false)
-            continue
-          if (surfaceDraft && !root.visible) continue
-          const intersections =
-            surfaceDraft && descriptor.raycast === 'underside'
-              ? raycastCeilingUnderside(raycaster.current, root)
-              : raycaster.current.intersectObject(root, true)
-          const hit = intersections.find((candidate) => {
-            if (!surfaceDraft) return true
-            if (useScene.getState().nodes[id as AnyNodeId]?.visible === false) return false
-            let object: Object3D | null = candidate.object
-            while (object) {
-              if (!object.visible || object.userData.wallHidden === true) return false
-              object = object.parent
+        const root = sceneRegistry.nodes.get(id)
+        if (!root || (root.userData.wallHidden && !heldWalls)) continue
+        const scope = useInteractionScope.getState().scope
+        const surfaceDraft = registeredDraftingConfig(scope)?.surfaceQuery === true
+        if (node?.visible === false) continue
+        if (!root.visible && !(heldWalls && root.userData.wallHidden)) continue
+        const intersections = root.userData.compilerStandIn
+          ? compiledHits
+          : surfaceDraft && descriptor.raycast === 'underside'
+            ? raycastCeilingUnderside(raycaster.current, root)
+            : raycaster.current.intersectObject(root, true)
+        if (root.userData.compilerStandIn) {
+          // Mixed subtrees mount outside the detached host. Include their surfaces
+          // so a shelf still takes precedence over the wall immediately behind it.
+          const node = useScene.document.get(id as AnyNodeId)
+          if (node && 'children' in node) {
+            for (const childId of node.children ?? []) {
+              const child = sceneRegistry.nodes.get(childId)
+              if (child && !child.userData.compilerStandIn)
+                raycaster.current.intersectObject(child, true, intersections)
             }
-            return true
-          })
-          if (!hit || hit.distance >= closestDistance) continue
-          closestDistance = hit.distance
-          const worldNormal = hit.face
-            ? hit.face.normal
-                .clone()
-                .applyNormalMatrix(new Matrix3().getNormalMatrix(hit.object.matrixWorld))
-                .normalize()
-            : undefined
-          if (surfaceDraft && worldNormal && worldNormal.dot(raycaster.current.ray.direction) > 0)
-            worldNormal.negate()
-          closest = {
-            point: hit.point.clone(),
-            surface: {
-              point: hit.point.clone(),
-              object: hit.object,
-              hostId: id as AnyNodeId,
-              descriptor,
-              worldNormal,
-            },
           }
+        }
+        const hit = intersections.find((candidate) => {
+          if (node?.visible === false) return false
+          let object: Object3D | null = candidate.object
+          while (object) {
+            // Opening previews cut the visible wall. Its full-height pointer proxy must
+            // still answer the canvas ray, just as it answers the mesh event path.
+            const heldWall =
+              heldWalls &&
+              ((object === root && object.userData.wallHidden === true) ||
+                (object.parent === root && object.name === 'collision-mesh'))
+            if ((!object.visible || object.userData.wallHidden === true) && !heldWall) return false
+            object = object.parent
+          }
+          return true
+        })
+        if (!hit || hit.distance >= closestDistance) continue
+        closestDistance = hit.distance
+        const worldNormal = hit.face
+          ? hit.face.normal
+              .clone()
+              .applyNormalMatrix(new Matrix3().getNormalMatrix(hit.object.matrixWorld))
+              .normalize()
+          : undefined
+        if (surfaceDraft && worldNormal && worldNormal.dot(raycaster.current.ray.direction) > 0)
+          worldNormal.negate()
+        closest = {
+          point: hit.point.clone(),
+          surface: {
+            point: hit.point.clone(),
+            object: hit.object,
+            hostId: id as AnyNodeId,
+            descriptor,
+            worldNormal,
+          },
         }
       }
 
@@ -134,10 +228,13 @@ export function useGridEvents(gridY: number) {
       // drawing tools. Keep it separate from the ordinary grid point so tools
       // that intentionally place on the floor retain their existing behavior.
       // Architectural meshes are expensive to raycast and are meaningful only
-      // to an active placement/drafting interaction. Floor tools retain the
-      // ordinary terrain/grid intersection without scanning every wall.
+      // to an armed placement/drafting interaction, including its first hover.
+      // Ordinary selection retains the terrain/grid intersection.
+      const editor = useEditor.getState()
+      const placement = nodeRegistry.get(editor.tool ?? '')?.placement
+      const familyTool = editor.mode === 'build' && placement && !placement.family
       const surfaceHit =
-        semanticSurfaceQueryRef.current || hiddenWallPointerEventsHeld()
+        familyTool || semanticSurfaceQueryRef.current || hiddenWallPointerEventsHeld()
           ? getSurfaceIntersection()
           : null
 
@@ -150,7 +247,7 @@ export function useGridEvents(gridY: number) {
       const scope = useInteractionScope.getState().scope
       const surfaceDraft = registeredDraftingConfig(scope)?.surfaceQuery === true
       const workingSurface = getPlacementSurface()
-      if (surfaceDraft && workingSurface) {
+      if (surfaceDraft && workingSurface?.projection === 'fixed-plane') {
         const plane = new Plane().setFromNormalAndCoplanarPoint(
           workingSurface.normal,
           workingSurface.point,
@@ -159,17 +256,9 @@ export function useGridEvents(gridY: number) {
         return { point: (projected ?? workingSurface.point).clone() }
       }
 
-      // Sculpted ground wins over the plane, but only while the plane IS the
-      // ground (see `isSiteGroundPlane`): a plane riding a storey base or a slab
-      // top is a real flat surface and must stay planar. The march is what removes
-      // the perspective skew — a ray intersected at the datum instead of at the
-      // hillside reports an XZ that slides along the ray, so every tool consuming
-      // `position`/`localPosition` was placing short of the cursor on a slope.
-      //
-      // The plane's own height is the query height, not the `gridY` argument: this
-      // effect is keyed on `[camera, gl]` (re-attaching listeners mid-drag would
-      // drop the gesture), so the argument in this closure is the value from mount.
-      // `constant = -gridY` by construction in the effect above.
+      // Site-only interactions query terrain regardless of the selected floor.
+      // Other tools follow their published construction plane or level datum.
+      // Read the ref because listeners stay attached throughout a press.
       const { origin, direction } = raycaster.current.ray
       const fixedConstructionPlane = getPlacementSurface()?.projection === 'fixed-plane'
       const hit = fixedConstructionPlane
@@ -177,7 +266,9 @@ export function useGridEvents(gridY: number) {
         : resolveTerrainGroundHit(
             [origin.x, origin.y, origin.z],
             [direction.x, direction.y, direction.z],
-            -groundPlane.current.constant,
+            placesOnSiteGround(useEditor.getState().tool)
+              ? SITE_DATUM_Y
+              : -groundPlane.current.constant,
           )
       if (hit) {
         return {
@@ -193,9 +284,23 @@ export function useGridEvents(gridY: number) {
       return surfaceHit
     }
 
+    let lastEvent: GridEvent | null = null
+    let entered = true
+    const leave = () => {
+      if (!entered) return
+      entered = false
+      emitter.emit(
+        'grid:leave',
+        lastEvent ?? ({ position: [0, 0, 0], localPosition: [0, 0, 0] } as GridEvent),
+      )
+    }
     const emit = (suffix: EventSuffix, nativeEvent: MouseEvent | PointerEvent) => {
       const point = getIntersection(nativeEvent)
-      if (!point) return
+      if (!point) {
+        leave()
+        if (suffix === 'click' || suffix === 'double-click') nativeEvent.preventDefault()
+        return
+      }
 
       // Convert world-space point to building-local for tools that live inside a building.
       const scope = useInteractionScope.getState().scope
@@ -204,23 +309,24 @@ export function useGridEvents(gridY: number) {
         ? useViewer.getState().selection.levelId
         : useViewer.getState().selection.buildingId
       const buildingMesh = buildingId ? sceneRegistry.nodes.get(buildingId as AnyNodeId) : null
-      const localPoint = buildingMesh ? buildingMesh.worldToLocal(point.point.clone()) : point.point
+      const inverseFrame = buildingMesh
+        ? new Matrix4().copy(buildingMesh.matrixWorld).invert()
+        : null
+      const toLocal = (point: Vector3) => (inverseFrame ? point.applyMatrix4(inverseFrame) : point)
+      const localPoint = toLocal(point.point.clone())
       const surfaceLocalPoint = point.surface
         ? buildingMesh
-          ? buildingMesh.worldToLocal(point.surface.point.clone())
+          ? toLocal(point.surface.point.clone())
           : point.surface.point.clone()
         : undefined
       const localNormal = point.surface?.worldNormal
         ? buildingMesh
-          ? buildingMesh
-              .worldToLocal(point.surface.point.clone().add(point.surface.worldNormal))
+          ? toLocal(point.surface.point.clone().add(point.surface.worldNormal))
               .sub(surfaceLocalPoint ?? localPoint)
               .normalize()
           : point.surface.worldNormal
         : undefined
-      const surfaceNode = point.surface
-        ? useScene.getState().nodes[point.surface.hostId]
-        : undefined
+      const surfaceNode = point.surface ? useScene.document.get(point.surface.hostId) : undefined
       const classifiedFace =
         point.surface && localNormal
           ? point.surface.descriptor.classifyFace?.(surfaceNode, [
@@ -230,16 +336,14 @@ export function useGridEvents(gridY: number) {
             ])
           : null
       const { origin, direction } = raycaster.current.ray
-      const localRayOrigin = buildingMesh
-        ? buildingMesh.worldToLocal(origin.clone())
-        : origin.clone()
+      const localRayOrigin = buildingMesh ? toLocal(origin.clone()) : origin.clone()
       const localRayDirection = buildingMesh
-        ? buildingMesh.worldToLocal(origin.clone().add(direction)).sub(localRayOrigin).normalize()
+        ? toLocal(origin.clone().add(direction)).sub(localRayOrigin).normalize()
         : direction.clone()
 
       const eventKey = `grid:${suffix}` as `grid:${EventSuffix}`
       const payload: GridEvent = {
-        localFrameId: buildingId ?? undefined,
+        localFrameId: buildingMesh ? (buildingId ?? undefined) : undefined,
         position: [point.point.x, point.point.y, point.point.z],
         localPosition: [localPoint.x, localPoint.y, localPoint.z],
         localRay: {
@@ -263,29 +367,65 @@ export function useGridEvents(gridY: number) {
         nativeEvent: nativeEvent as any, // Type compatibility with ThreeEvent
       }
 
+      lastEvent = payload
+      if (!navigating(nativeEvent)) entered = true
       emitter.emit(eventKey, payload)
     }
 
+    let press: { x: number; y: number; blocked: boolean } | null = null
+    let space = false
+    const navigating = (e: MouseEvent) =>
+      space || !!(e.buttons & 6) || useViewer.getState().cameraDragging
+    const shiftReserved = (e: MouseEvent) =>
+      e.shiftKey &&
+      useInteractionScope.getState().scope.kind !== 'moving' &&
+      (!!nodeRegistry.get(useEditor.getState().tool ?? '')?.placement ||
+        placesOnSiteGround(useEditor.getState().tool))
+    const track = (e: MouseEvent) => {
+      if (
+        press &&
+        (navigating(e) ||
+          shiftReserved(e) ||
+          Math.hypot(e.clientX - press.x, e.clientY - press.y) > TUNING.press.placePx)
+      )
+        press.blocked = true
+    }
     const handlePointerDown = (e: PointerEvent) => {
-      if (useViewer.getState().cameraDragging) return
+      press = {
+        x: e.clientX,
+        y: e.clientY,
+        blocked: e.button !== 0 || navigating(e) || shiftReserved(e),
+      }
+      if (press.blocked) leave()
+      if (navigating(e)) return
       if (e.button !== 0) return
       emit('pointerdown', e)
     }
 
     const handlePointerUp = (e: PointerEvent) => {
-      if (useViewer.getState().cameraDragging) return
+      track(e)
+      if (navigating(e)) return
       if (e.button !== 0) return
       emit('pointerup', e)
     }
 
+    const acceptsClick = (e: MouseEvent) => {
+      track(e)
+      if (press?.blocked || navigating(e) || shiftReserved(e) || e.button !== 0) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        leave()
+        return false
+      }
+      return true
+    }
     const handleClick = (e: PointerEvent) => {
-      if (useViewer.getState().cameraDragging) return
-      if (e.button !== 0) return
-      emit('click', e)
+      if (acceptsClick(e)) emit('click', e)
     }
 
     let lastCameraDragMove = Number.NEGATIVE_INFINITY
     const handlePointerMove = (e: PointerEvent) => {
+      track(e)
       // Moves keep tool cursor snapshots current, including wheel zoom during a tool gesture.
       if (useViewer.getState().cameraDragging) {
         const now = performance.now()
@@ -293,14 +433,18 @@ export function useGridEvents(gridY: number) {
         lastCameraDragMove = now
       } else {
         lastCameraDragMove = Number.NEGATIVE_INFINITY
+        if (navigating(e)) {
+          leave()
+          return
+        }
       }
       timeSpan('pointer', () => emit('move', e))
+      if (navigating(e)) leave()
       markGesturePointerMove()
     }
 
     const handleDoubleClick = (e: MouseEvent) => {
-      if (useViewer.getState().cameraDragging) return
-      emit('double-click', e)
+      if (acceptsClick(e)) emit('double-click', e)
     }
 
     const handleContextMenu = (e: MouseEvent) => {
@@ -308,21 +452,66 @@ export function useGridEvents(gridY: number) {
       emit('context-menu', e)
     }
 
+    const cancelPress = () => {
+      if (press) press.blocked = true
+      leave()
+    }
+    // A finger leaves as it is lifted, before its click: that ends its press, and does not undo it.
+    const handlePointerLeave = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') cancelPress()
+    }
+    const keyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space') space = true
+      if (space) cancelPress()
+    }
+    const keyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') space = false
+    }
+    const blur = () => {
+      space = false
+      cancelPress()
+    }
+    const stopViewer = useViewer.subscribe((state, previous) => {
+      if (
+        (state.cameraDragging && !previous.cameraDragging) ||
+        state.levelMode !== previous.levelMode ||
+        state.selection.levelId !== previous.selection.levelId
+      )
+        cancelPress()
+    })
+    const stopEditor = useEditor.subscribe((state, previous) => {
+      if (visibleScene(state) !== visibleScene(previous)) cancelPress()
+    })
+    globalThis.window?.addEventListener('keydown', keyDown)
+    globalThis.window?.addEventListener('keyup', keyUp)
+    globalThis.window?.addEventListener('blur', blur)
+    canvas.addEventListener('pointerleave', handlePointerLeave)
+    canvas.addEventListener('pointercancel', cancelPress)
+    // Capture remembers ownership before mesh listeners or camera controls consume the press.
     // Attach listeners to canvas
-    canvas.addEventListener('pointerdown', handlePointerDown)
+    canvas.addEventListener('pointerdown', handlePointerDown, true)
     canvas.addEventListener('pointerup', handlePointerUp)
-    canvas.addEventListener('click', handleClick)
+    canvas.addEventListener('click', handleClick, true)
     canvas.addEventListener('pointermove', handlePointerMove)
     canvas.addEventListener('dblclick', handleDoubleClick)
     canvas.addEventListener('contextmenu', handleContextMenu)
 
     return () => {
-      canvas.removeEventListener('pointerdown', handlePointerDown)
+      stopMount()
+      unsubscribe()
+      stopViewer()
+      stopEditor()
+      globalThis.window?.removeEventListener('keydown', keyDown)
+      globalThis.window?.removeEventListener('keyup', keyUp)
+      globalThis.window?.removeEventListener('blur', blur)
+      canvas.removeEventListener('pointerleave', handlePointerLeave)
+      canvas.removeEventListener('pointercancel', cancelPress)
+      canvas.removeEventListener('pointerdown', handlePointerDown, true)
       canvas.removeEventListener('pointerup', handlePointerUp)
-      canvas.removeEventListener('click', handleClick)
+      canvas.removeEventListener('click', handleClick, true)
       canvas.removeEventListener('pointermove', handlePointerMove)
       canvas.removeEventListener('dblclick', handleDoubleClick)
       canvas.removeEventListener('contextmenu', handleContextMenu)
     }
-  }, [camera, gl])
+  }, [camera, gl, engine])
 }

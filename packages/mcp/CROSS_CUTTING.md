@@ -175,11 +175,12 @@ schema boundary.
 
 ### Known gaps / follow-ups
 
-1. **`item.asset.thumbnail` stayed untyped** — the field is still bare
-   `z.string()` in `item.ts`. The Phase 3 audit called it out alongside `src`,
-   but the Phase 7 task scope only required `src`. Follow-up: apply `AssetUrl`
-   to `thumbnail` as well. Verify the `place-item` tool's default
-   `thumbnail: ''` (currently empty string) gets a proper fallback first.
+1. **`item.asset.thumbnail` and `floorPlanUrl`** — resolved. Both go through
+   `AssetUrl` with `.catch`, so a URL outside the allowlist is dropped (to `''`
+   or `undefined`) instead of rejecting the node; `thumbnail: ''` stays valid.
+   Scene load (`migrateLegacyNodes`) and the editor's save route clear the
+   stored copy with `sanitizeItemAssetUrls`, and every renderer reads them
+   through `itemThumbnailUrl` / `itemFloorPlanUrl`, which re-check the value.
 2. **`dist/` pollution** — `packages/core/tsconfig.json` `include`s `src` and
    doesn't exclude `**/*.test.ts`, so the new `asset-url.test.ts` is emitted
    to `dist/schema/`. Harmless (nothing imports it), but should be excluded

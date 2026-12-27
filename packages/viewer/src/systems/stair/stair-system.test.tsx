@@ -104,7 +104,8 @@ test('does not replace geometry or emit rebuild notifications when rebuilt stair
     useLiveNodeOverrides.getState().set(segment.id, { height: 1.4, length: 2.8, stepCount: 8 })
     useScene.getState().markDirty(stair.id)
     await renderer.advanceFrames(1, 1 / 60)
-    expect(notified).toEqual([stair.id])
+    // The flight's own mesh follows its preview too, as well as the stair's merged body.
+    expect(notified).toEqual([segment.id, stair.id])
     expect(body.geometry).not.toBe(initialGeometry)
   } finally {
     unsubscribe()

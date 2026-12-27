@@ -1,7 +1,9 @@
 'use client'
 
 import { type AnyNodeId, type DuctSegmentNode, usePascalI18n, useScene } from '@pascal-app/core'
+import { SliderControl } from '@pascal-app/editor'
 import { useMemo, useState } from 'react'
+import { isPortKind } from '../shared/linked-port'
 import RunHangerInspector from '../shared/run-hanger-inspector'
 import { type DuctEditInput, editDuct } from './edit-operation'
 
@@ -58,17 +60,21 @@ function DuctEditForm({ node }: { node: DuctSegmentNode }) {
     key: 'diameter' | 'width' | 'height' | 'from' | 'to' | 'offset',
     label: string,
   ) => (
-    <label className="flex items-center justify-between gap-2">
-      {label}
-      <input
-        aria-label={label}
-        type="number"
-        step={input.action === 'offset' ? 0.05 : 1}
-        className="w-20 rounded border bg-background p-1"
-        value={Number.isFinite(input[key]) ? input[key] : ''}
-        onChange={(event) => update({ [key]: event.target.valueAsNumber })}
-      />
-    </label>
+    <SliderControl
+      ariaLabel={label}
+      className="h-7"
+      label={label}
+      onChange={(next) => update({ [key]: input.action === 'offset' ? next : next * 0.0254 })}
+      precision={2}
+      restoreOnCommit={false}
+      step={input.action === 'offset' ? 0.05 : 1}
+      unit={input.action === 'offset' ? 'm' : 'in'}
+      value={
+        Number.isFinite(input[key])
+          ? (input[key] as number) / (input.action === 'offset' ? 1 : 0.0254)
+          : 0
+      }
+    />
   )
   const changes = preview.outcome?.changes
   const count = (changes?.update?.length ?? 0) + (changes?.create?.length ?? 0)
@@ -79,7 +85,7 @@ function DuctEditForm({ node }: { node: DuctSegmentNode }) {
             .update!.filter((entry) => entry.id === node.id)
             .map((entry) => (entry.data as DuctSegmentNode).path),
           ...changes.create!.flatMap((entry) =>
-            entry.node.type === 'duct-segment' ? [entry.node.path] : [],
+            isPortKind(entry.node, 'duct-segment') ? [entry.node.path] : [],
           ),
         ]
       : []
@@ -96,7 +102,7 @@ function DuctEditForm({ node }: { node: DuctSegmentNode }) {
     return `${16 + (along / (length || 1)) * 228},${baseline - ((point[1]! - node.path[0]![1]) / elevation) * 64}`
   }
   return (
-    <section className="space-y-2 border-t pt-3 text-xs">
+    <section className="space-y-2 border-t px-3 py-3 text-xs">
       <h3 className="text-sm font-medium">
         {i18n._({ id: 'node.ductSegment.editInspector.editDuctRoute', message: 'Edit duct route' })}
       </h3>

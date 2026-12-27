@@ -20,7 +20,12 @@ import {
   staleFinishScripts,
 } from './finish-script'
 import { floorPlatePaintRefusal } from './floor-plate-paint'
-import { type FloorScriptInputs, floorScriptInputs, floorScriptSurface } from './floor-script'
+import {
+  type FloorScriptInputs,
+  floorFinishTopAt,
+  floorScriptInputs,
+  floorScriptSurface,
+} from './floor-script'
 import { computePlateSurfacePartition, plateLevelContext } from './plate-surface'
 import { area } from './polygon-boolean'
 import type { SceneNodes } from './structure-kernel'
@@ -131,6 +136,28 @@ function pushNorth(nodes: SceneNodes): SceneNodes {
 }
 
 describe("a room's floor script", () => {
+  test('furnishing an unscripted plate never visits unrelated children, then sees a new finish', async () => {
+    const nodes = await scripted(fakeHost().host)
+    const zone = zoneOf(nodes)
+    const plate = Object.values(nodes).find((node): node is SlabNode => node.type === 'slab')!
+    const level = nodes[LEVEL] as LevelNode
+    let visits = 0
+    nodes[LEVEL] = {
+      ...level,
+      children: new Proxy(level.children, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) visits++
+          return Reflect.get(target, key, receiver)
+        },
+      }),
+    }
+    nodes[zone.id] = { ...zone, floor: undefined }
+    for (let i = 0; i < 596; i++) expect(floorFinishTopAt(nodes, LEVEL, plate.id, 2, 2)).toBeNull()
+    expect(visits).toBe(0)
+    nodes[zone.id] = zone
+    expect(floorFinishTopAt(nodes, LEVEL, plate.id, 2, 2)).toBeGreaterThan(plate.elevation)
+  })
+
   test('is built for the floor inside the wall faces, its y = 0 standing on the plate top', () => {
     const nodes = room()
     const zone = zoneOf(nodes)

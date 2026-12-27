@@ -7,6 +7,7 @@ import type {
   PointWorld,
   ZoneNode,
 } from '@pascal-app/core'
+import { computeRoomVolume, nodesOfKind } from '@pascal-app/core'
 import {
   assignColours,
   buildLegend,
@@ -51,20 +52,20 @@ export type EnrichedCapture = {
 
 function zoneFootprints({ nodes, worldToLevels }: EnrichedIdPass): ZoneFootprint[] {
   const out: ZoneFootprint[] = []
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'zone' || node.visible === false) continue
+  for (const node of nodesOfKind(nodes, 'zone')) {
+    if (node.visible === false) continue
     const zone = node as ZoneNode
     const matrix = zone.parentId ? worldToLevels.get(zone.parentId) : undefined
     if (!matrix || zone.polygon.length < 3) continue
-    // The room's authored vertical extent, not the spike's fixed storey band.
-    const floor = zone.floor?.elevation ?? -(zone.floor?.drop ?? 0)
+    const volume = zone.spaceRole === 'room' ? computeRoomVolume(zone, nodes) : null
+    const floor = volume?.baseY ?? zone.floor?.elevation ?? -(zone.floor?.drop ?? 0)
     out.push({
       id: zone.id,
       polygon: zone.polygon,
       holes: zone.holes,
       worldToLevel: matrix,
       yMin: floor - 0.3,
-      yMax: floor + (zone.ceilingHeight ?? 2.7),
+      yMax: volume?.maxTopY ?? floor + (zone.ceilingHeight ?? 2.7),
     })
   }
   return out
@@ -139,6 +140,7 @@ export async function captureEnrichedRegion(
     describe?: (share: VisibleShare) => string
     tint?: number
     signal?: AbortSignal
+    resolveRect?: () => Rect
   } = {},
 ): Promise<EnrichedCapture> {
   if (
@@ -151,8 +153,10 @@ export async function captureEnrichedRegion(
     pad: options.pad ?? 0,
     idPass: true,
     signal: options.signal,
+    ...(options.resolveRect ? { resolveRect: options.resolveRect } : {}),
   })
   if (options.signal?.aborted) throw new Error('Capture cancelled')
+  const activeRect = crop.screenRect ?? screenRect
   try {
     if (!crop.idPass || !crop.cropRect) {
       throw new Error('The capture came back without its id buffer')
@@ -164,15 +168,15 @@ export async function captureEnrichedRegion(
     const sx = buffer.width / Math.max(1, crop.cropRect.x1 - crop.cropRect.x0)
     const sy = buffer.height / Math.max(1, crop.cropRect.y1 - crop.cropRect.y0)
     const cropRect: PixelRect = {
-      x0: Math.max(0, Math.round((screenRect.x0 - canvasRect.left - crop.cropRect.x0) * sx)),
-      y0: Math.max(0, Math.round((screenRect.y0 - canvasRect.top - crop.cropRect.y0) * sy)),
+      x0: Math.max(0, Math.round((activeRect.x0 - canvasRect.left - crop.cropRect.x0) * sx)),
+      y0: Math.max(0, Math.round((activeRect.y0 - canvasRect.top - crop.cropRect.y0) * sy)),
       x1: Math.min(
         buffer.width,
-        Math.round((screenRect.x1 - canvasRect.left - crop.cropRect.x0) * sx),
+        Math.round((activeRect.x1 - canvasRect.left - crop.cropRect.x0) * sx),
       ),
       y1: Math.min(
         buffer.height,
-        Math.round((screenRect.y1 - canvasRect.top - crop.cropRect.y0) * sy),
+        Math.round((activeRect.y1 - canvasRect.top - crop.cropRect.y0) * sy),
       ),
     }
     const shares = visibleShares(buffer, cropRect)
@@ -205,7 +209,7 @@ export async function captureEnrichedRegion(
     return {
       crop: { dataUrl: crop.dataUrl, width: crop.width, height: crop.height },
       camera,
-      region: { canvasRect: { ...screenRect }, cropRect },
+      region: { canvasRect: { ...activeRect }, cropRect },
       world: regionWorldPoints(buffer, cropRect),
       visible,
       legend,
@@ -218,7 +222,12 @@ export async function captureEnrichedRegion(
   } catch (error) {
     throw new EnrichmentFallbackError(
       error instanceof Error ? error.message : 'Enriched capture failed',
-      { dataUrl: crop.dataUrl, width: crop.width, height: crop.height },
+      {
+        dataUrl: crop.dataUrl,
+        width: crop.width,
+        height: crop.height,
+        ...(crop.screenRect ? { screenRect: crop.screenRect } : {}),
+      },
     )
   }
 }

@@ -1,4 +1,5 @@
 import type { AnyNode } from '../schema/types'
+import { areSemanticValuesEqual } from '../utils/semantic-equal'
 import { matchesNodePredicate } from './dependencies'
 import {
   diffRegisteredNodeRecords,
@@ -90,16 +91,21 @@ export function editRecord<T>(base: Record<string, T>): Record<string, T> {
     (where) => {
       const found = queryNodes(base as Record<string, AnyNode>, where)
       if (changes.size === 0) return found
+      const kinds = Array.isArray(where.type) ? new Set<string>(where.type) : undefined
       const ids = new Set<string>()
       const kept: AnyNode[] = []
       for (const node of found) {
         ids.add(node.id)
         const next = changes.has(node.id) ? (changes.get(node.id) as AnyNode | undefined) : node
-        if (next && matchesNodePredicate(next, where)) kept.push(next)
+        if (next && matchesNodePredicate(next, where, kinds)) kept.push(next)
       }
       let addedExisting = false
       for (const [id, value] of changes) {
-        if (!ids.has(id) && value && matchesNodePredicate(value as unknown as AnyNode, where)) {
+        if (
+          !ids.has(id) &&
+          value &&
+          matchesNodePredicate(value as unknown as AnyNode, where, kinds)
+        ) {
           kept.push(value as unknown as AnyNode)
           if (nodeQueryOrder(base, id) !== undefined) addedExisting = true
         }
@@ -116,6 +122,7 @@ export function editRecord<T>(base: Record<string, T>): Record<string, T> {
   versions.set(result, version)
   return result
 }
+
 export function recordEdits(
   record: object,
   expectedBase?: object,
@@ -134,4 +141,20 @@ export function recordEdits(
   for (const changes of chain.reverse())
     for (const [key, value] of changes) combined.set(key, value)
   return combined
+}
+
+/** The immediate source of a sparse overlay, for incremental derived indexes. */
+export function recordBase<T extends object>(record: T): T | undefined {
+  return bases.get(record) as T | undefined
+}
+
+/** Only a node's child list changed: its children's own changes are what passes react to. */
+export function onlyChildListChanged(previous: AnyNode | undefined, next: AnyNode | undefined) {
+  if (!(previous && next)) return false
+  const a = previous as Record<string, unknown>
+  const b = next as Record<string, unknown>
+  for (const key in b)
+    if (key !== 'children' && !areSemanticValuesEqual(a[key], b[key])) return false
+  for (const key in a) if (key !== 'children' && !(key in b)) return false
+  return true
 }

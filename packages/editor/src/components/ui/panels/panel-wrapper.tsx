@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -25,11 +26,14 @@ import { resolveActiveExtension, toggleCard } from '../../../lib/inspector-card-
 import { cn } from '../../../lib/utils'
 import { useInspectorExpanded } from '../../../lib/inspector-expanded'
 import { ActionButton, ActionGroup } from '../controls/action-button'
+import { IntentPanelContext } from '../controls/intent-panel-context'
 import { PanelSection } from '../controls/panel-section'
 import { ErrorBoundary } from '../primitives/error-boundary'
 import { useInRightStack } from '../right-stack'
 import { CollectionsPopover } from './collections/collections-popover'
 import { renderExtensionIcon, useInspectorExtensions } from './inspector-extensions'
+import { PortLinkRows } from './port-link-controls'
+import { IntentActiveBindingsSection, IntentSectionTopRow } from './intent-binding-controls'
 
 const DRAG_MARGIN = 8
 // Pointer travel (px) below which a header press is treated as a click
@@ -102,6 +106,8 @@ interface PanelWrapperProps {
   footer?: React.ReactNode
   className?: string
   width?: number | string
+  /** Set by `ParametricInspector` when a field renderer already hosts the `intent.top` row. */
+  intentTopHandled?: boolean
 }
 
 export function PanelWrapper({
@@ -116,6 +122,7 @@ export function PanelWrapper({
   footer,
   className,
   width = 320, // default width
+  intentTopHandled = false,
 }: PanelWrapperProps) {
   const i18n = usePascalI18n()
   const isMobile = useIsMobile()
@@ -123,6 +130,19 @@ export function PanelWrapper({
   const contextFooter = useContext(InspectorFooterContext)
   const inspectedIds = useContext(InspectedNodesContext)
   const resolvedFooter = footer ?? contextFooter
+  const intentNodeId = inspectedIds.length === 1 ? (inspectedIds[0] ?? null) : null
+  const intentPanelContextValue = useMemo(
+    () => ({
+      renderSectionTopRow: (sectionId: string) => (
+        <IntentSectionTopRow
+          nodeId={intentNodeId}
+          sectionId={sectionId}
+          topHandledByParametrics={intentTopHandled}
+        />
+      ),
+    }),
+    [intentNodeId, intentTopHandled],
+  )
 
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -407,6 +427,23 @@ export function PanelWrapper({
         </div>
       )}
 
+      {/* Notices stand outside the body, so a collapsed card still says them. An open extension
+          says its own. */}
+      {selectedId &&
+        !(isMobile ? primaryExtension : activeExtension) &&
+        extensions.map(
+          (extension) =>
+            extension.notice && (
+              <div className="shrink-0 p-3 empty:hidden" key={extension.id}>
+                <InspectorExtensionContent
+                  body={extension.notice}
+                  extension={extension}
+                  nodeId={selectedId}
+                />
+              </div>
+            ),
+        )}
+
       {/* Content — hidden while the panel is collapsed (desktop). The two
           expanded modes are EITHER/OR: extension mode renders ONLY that
           extension's content; regular mode renders ONLY the kind's own
@@ -431,7 +468,14 @@ export function PanelWrapper({
                   {titleContent}
                 </div>
               )}
-              {children}
+              <IntentPanelContext.Provider value={intentPanelContextValue}>
+                {children}
+              </IntentPanelContext.Provider>
+              <PortLinkRows nodeId={intentNodeId} />
+              <IntentActiveBindingsSection
+                nodeIds={inspectedIds}
+                topHandledByParametrics={intentTopHandled}
+              />
               {inspectedIds.length > 0 && (
                 <PanelSection title={i18n._({ id: 'editor.panels.panelWrapper.collections', message: 'Collections' })}>
                   <ActionGroup>
@@ -476,14 +520,14 @@ const extensionComponentCache = new WeakMap<
 >()
 
 function resolveExtensionComponent(
-  extension: InspectorExtension,
+  body: InspectorExtension['component'],
 ): ComponentType<{ node: AnyNode }> {
-  const cached = extensionComponentCache.get(extension.component)
+  const cached = extensionComponentCache.get(body)
   if (cached) return cached
   // `LazyComponent` is prop-agnostic; the inspector-extension contract is
   // that the default export accepts `{ node }` (see the type's docs).
-  const Comp = lazy(extension.component) as unknown as ComponentType<{ node: AnyNode }>
-  extensionComponentCache.set(extension.component, Comp)
+  const Comp = lazy(body) as unknown as ComponentType<{ node: AnyNode }>
+  extensionComponentCache.set(body, Comp)
   return Comp
 }
 
@@ -513,15 +557,17 @@ function InspectorExtensionSection({
 
 function InspectorExtensionContent({
   extension,
+  body = extension.component,
   nodeId,
 }: {
+  body?: InspectorExtension['component']
   extension: InspectorExtension
   nodeId: AnyNodeId
 }) {
   const i18n = usePascalI18n()
   const node = useScene((s) => s.nodes[nodeId])
   if (!node) return null
-  const Extension = resolveExtensionComponent(extension)
+  const Extension = resolveExtensionComponent(body)
   return (
     <ErrorBoundary fallback={
       <p className="p-1 text-muted-foreground text-xs">

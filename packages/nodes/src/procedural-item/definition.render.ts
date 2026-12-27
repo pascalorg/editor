@@ -1,23 +1,23 @@
 import {
   type AnyNode,
+  allowedAssetUrl,
+  coreDefinitions,
   type FloorplanGeometry,
   getEffectiveNode,
-  proceduralItemSlots,
 } from '@pascal-app/core'
-
 import {
   evaluateRecipe,
   itemFrame,
   ProceduralItemNode,
   proceduralCeilingHole,
-  proceduralFootprint,
   proceduralSlotColor,
   queryProceduralItem,
   shelfRecipe,
   transformPoint,
 } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { proceduralMechanism } from '../shared/item-interactions'
+import { itemLighting, proceduralMechanism } from '../shared/item-interactions'
 import { bakeProceduralAnimationClips, isProceduralMotionPlaying } from './animation'
 
 export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof ProceduralItemNode> & {
@@ -25,9 +25,10 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
 } = {
   kind: 'procedural-item',
   extensions: { 'pascal:viewer': { family: 'items' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['procedural-item'],
   schema: ProceduralItemNode,
   frame: itemFrame,
+
   category: 'furnish',
   surfaceRole: 'furnishing',
   defaults: () => ({
@@ -44,6 +45,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     rotation: [0, 0, 0],
   }),
   capabilities: {
+    ...coreDefinitions['procedural-item'],
     reveal: { phase: 'furnishing', style: 'drop', height: 0.3 },
     revealOnEdit: ['recipe'],
     batchable: {
@@ -56,6 +58,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     },
     selectable: { hitVolume: 'bbox' },
     mechanism: proceduralMechanism,
+    lighting: itemLighting,
     dragBounds: (n) => {
       const node = n as unknown as ProceduralItemNode
       const e = evaluateRecipe(node.recipe, node.parameters)
@@ -68,23 +71,15 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
       parents: ['level', 'wall', 'ceiling', 'procedural-item', 'item', 'shelf'],
       align: 'face',
     },
-    hostRefFields: ['wallId', 'side', 'supportSlabId'],
     ceilingCut: {
       buildCeilingHole: (n) => {
         const node = getEffectiveNode(n as unknown as ProceduralItemNode)
         return node.visible === false ? null : proceduralCeilingHole(node)
       },
     },
-    floorPlaced: {
-      footprint: (n) => proceduralFootprint(n as unknown as ProceduralItemNode),
-      applies: (n) => !(n as unknown as ProceduralItemNode).recipe.mounting,
-      collides: true,
-    },
     movable: { axes: ['x', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [0, Math.PI / 4, Math.PI / 2, Math.PI] },
-    duplicable: { subtree: 'with-children' },
     deletable: true,
-    slots: (n) => proceduralItemSlots(n as unknown as ProceduralItemNode),
     surfaces: {
       custom: (n) =>
         evaluateRecipe(
@@ -114,8 +109,8 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     }
     const q = queryProceduralItem(node, chain),
       b = q.levelBounds
-    const floorPlanUrl = node.metadata.floorPlanUrl
-    if (typeof floorPlanUrl === 'string' && floorPlanUrl.trim()) {
+    const floorPlanUrl = allowedAssetUrl(node.metadata.floorPlanUrl)
+    if (floorPlanUrl) {
       const local = q.localBounds
       const center = transformPoint(
         q.frame,

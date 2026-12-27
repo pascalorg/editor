@@ -1,8 +1,8 @@
-import { expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { ElementNode, LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { Group } from 'three'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
-import { pendingSceneBuildCount } from './index'
+import { pendingFrameWork, pendingSceneBuildCount } from './index'
 
 test('scene readiness scans a shared large child list once and follows replaced membership', () => {
   const original = useScene.getState()
@@ -72,4 +72,137 @@ test('scene build counts follow each compiler publication without waiting for di
     stop()
     read.mockRestore()
   }
+})
+
+test('frame demand probes only to the first build and still ignores dangling marks', () => {
+  const wall = 'wall_ready'
+  const ids = Array.from({ length: 3000 }, (_, i) => `wall_orphan${i}` as const)
+  let probes = 0
+  const nodes = new Proxy(
+    { [wall]: { id: wall, type: 'wall', parentId: null } },
+    {
+      get(target, key, receiver) {
+        probes++
+        return Reflect.get(target, key, receiver)
+      },
+    },
+  )
+  const dirtyNodes = new Set<`wall_${string}`>([wall, ...ids])
+  const read = spyOn(useScene, 'getState').mockReturnValue({
+    ...useScene.getState(),
+    nodes: nodes as unknown as ReturnType<typeof useScene.getState>['nodes'],
+    rootNodeIds: [wall],
+    dirtyNodes,
+  })
+  sceneRegistry.nodes.set(wall, new Group())
+  try {
+    expect(pendingFrameWork()).toBeGreaterThan(0)
+    expect(probes).toBe(1)
+    expect(pendingSceneBuildCount()).toBe(1)
+    dirtyNodes.delete(wall)
+    expect(pendingFrameWork()).toBe(0)
+  } finally {
+    read.mockRestore()
+    sceneRegistry.nodes.delete(wall)
+  }
+})
+
+describe('deferred first draw', () => {
+  const names = ['cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+  const level = LevelNode.parse({ id: 'level_deferred', children: [] })
+  let previous: ReturnType<typeof useScene.getState>
+  beforeEach(() => {
+    // Start with a mounted root so only compiler publication gates readiness.
+    previous = useScene.getState()
+    useScene.setState({
+      nodes: { [level.id]: level },
+      rootNodeIds: [level.id],
+      dirtyNodes: new Set(),
+    })
+    sceneRegistry.nodes.set(level.id, new Group())
+    for (const key of names) saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+    globalThis.cancelAnimationFrame ??= () => {}
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  })
+  afterEach(() => {
+    sceneRegistry.nodes.delete(level.id)
+    useScene.setState(previous, true)
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+
+  test('an opaque loader defers intermediate draws and waits for publication past 180 frames', async () => {
+    const { create } = await import('@react-three/test-renderer')
+    const { createElement } = await import('react')
+    const { SceneReadyTracker } = await import('./index')
+    const { isLiveFrameHeld } = await import('../../lib/live-frame-hold')
+    let remaining = 10
+    const stop = registerCompiledFrameSync({
+      pending: () => remaining,
+      sync() {},
+      settle: async () => {},
+    })
+    const events: boolean[] = []
+    const renderer = await create(
+      createElement(SceneReadyTracker, {
+        deferInitialDraw: true,
+        onSceneReadyChange: (ready: boolean) => events.push(ready),
+      }),
+    )
+    try {
+      await renderer.advanceFrames(185, 0.02)
+      expect(events).toEqual([false])
+      expect(isLiveFrameHeld()).toBe(true)
+      remaining = 0
+      await renderer.advanceFrames(1, 0.02)
+      expect(isLiveFrameHeld()).toBe(false)
+      expect(events).toEqual([false])
+      await renderer.advanceFrames(1, 0.02)
+      expect(events).toEqual([false, true])
+    } finally {
+      stop()
+      await renderer.unmount()
+    }
+    expect(isLiveFrameHeld()).toBe(false)
+  })
+
+  test('a stalled compiler cannot hold the canvas beyond the deadline or after unmount', async () => {
+    const { create } = await import('@react-three/test-renderer')
+    const { createElement } = await import('react')
+    const { SceneReadyTracker } = await import('./index')
+    const { isLiveFrameHeld } = await import('../../lib/live-frame-hold')
+    const stop = registerCompiledFrameSync({ pending: () => 1, sync() {}, settle: async () => {} })
+    const clock = spyOn(performance, 'now').mockReturnValue(0)
+    const mount = () =>
+      create(
+        createElement(SceneReadyTracker, {
+          deferInitialDraw: true,
+          onSceneReadyChange: () => {},
+          sceneReadyMaxWaitMs: 100,
+        }),
+      )
+    try {
+      for (const expire of [false, true]) {
+        const renderer = await mount()
+        try {
+          await renderer.advanceFrames(1, 0.02)
+          expect(isLiveFrameHeld()).toBe(true)
+          if (expire) {
+            clock.mockReturnValue(101)
+            await renderer.advanceFrames(1, 0.02)
+            expect(isLiveFrameHeld()).toBe(false)
+          }
+        } finally {
+          await renderer.unmount()
+        }
+        expect(isLiveFrameHeld()).toBe(false)
+      }
+    } finally {
+      clock.mockRestore()
+      stop()
+    }
+  })
 })

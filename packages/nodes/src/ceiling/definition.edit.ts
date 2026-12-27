@@ -1,6 +1,7 @@
 import {
   type CeilingNode as CeilingNodeType,
-  type HandleDescriptor,
+  ceilingRoomTop,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   resolveCeilingHeight,
   type SceneApi,
   useScene,
@@ -12,18 +13,13 @@ import {
   type DraftingSurfaceExtension,
   type FloorplanNodeExtension,
   PANEL_MODEL_EXTENSION,
+  polygonPointHandles,
   publishStructuralElevationGuide,
   resolveStructuralElevationSnap,
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { sameOutlineSurfaceCounterparts } from '../shared/surface-counterparts'
-import {
-  ceilingAddVertexAffordance,
-  ceilingDeleteVertexAffordance,
-  ceilingMoveEdgeAffordance,
-  ceilingMoveVertexAffordance,
-} from './floorplan-affordances'
-import { ceilingFloorplanMoveTarget } from './floorplan-move'
+import { surfaceHoleActions, surfaceHoleHandles } from '../shared/surface-holes'
 import { CEILING_HANDLE_MIN_HEIGHT, ceilingHeightRange } from './height-bounds'
 import { ceilingPaint } from './paint'
 import { ceilingPanelModel } from './panel-model'
@@ -78,7 +74,7 @@ function ceilingElevationGuideSource(n: CeilingNodeType) {
 // would double-add the height and push the arrow off-screen).
 function ceilingHeightHandle(): HandleDescriptor<CeilingNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: (n, sceneApi) => ceilingHeightBounds(n, sceneApi).min,
@@ -103,8 +99,19 @@ function ceilingHeightHandle(): HandleDescriptor<CeilingNodeType> {
   }
 }
 
-function ceilingHandles(_node: CeilingNodeType): HandleDescriptor<CeilingNodeType>[] {
-  return [ceilingHeightHandle()]
+// Handles stand in the ceiling's own frame, which is parked at its height: its plane is local 0.
+const CEILING_PLANE = 0
+
+function ceilingHandles(
+  node: CeilingNodeType,
+  sceneApi?: SceneApi,
+): HandleDescriptor<CeilingNodeType>[] {
+  return [
+    // Under a room given its own height the ceiling has none of its own to drag.
+    ...(ceilingRoomTop(node, sceneApi?.nodes() ?? {}) === undefined ? [ceilingHeightHandle()] : []),
+    ...polygonPointHandles(node, 'polygon', node.polygon, CEILING_PLANE),
+    ...surfaceHoleHandles(node, CEILING_PLANE, sceneApi),
+  ]
 }
 
 export const ceilingEditContribution: NodeEditContribution<typeof CeilingNode> = {
@@ -124,34 +131,12 @@ export const ceilingEditContribution: NodeEditContribution<typeof CeilingNode> =
   },
   parametrics: ceilingParametrics,
   handles: ceilingHandles,
-  // Stage D: kind-owned placement tool. Multi-click polygon drawing
-  // with a vertical TSL-gradient connector + ground-shadow lines.
-  tool: () => import('./tool'),
-  // Stage D — all four ceiling drag-affordances live in this folder.
-  // 1:1 port of the legacy tools (scene.update per tick + history
-  // dance + preview fill/outline overlay on move).
-  affordanceTools: {
-    'boundary-edit': () => import('./boundary-editor'),
-    'hole-edit': () => import('./hole-editor'),
-    move: () => import('./move-tool'),
+  quickActions: ({ node }) => surfaceHoleActions(node),
+  quickActionNodeScope: 'self',
+  placement: {
+    family: 'draw-area',
+    options: { holes: true, elevation: 'ceiling' },
+    placedFields: () => ({}),
   },
   floorplanDependsOnSiblings: true,
-  // 2D move handler — translates polygon by cursor delta from first
-  // pointer position. Mirror of slab; 3D `MoveCeilingTool` skips
-  // 2D-sourced grid events so they don't double-write on commit.
-  floorplanMoveTarget: ceilingFloorplanMoveTarget,
-  // Sister to `affordanceTools['boundary-edit']`. Same `polygon` field;
-  // SVG vertex handles dispatch to this affordance via the floor-plan
-  // registry layer.
-  floorplanAffordances: {
-    'move-vertex': ceilingMoveVertexAffordance,
-    'add-vertex': ceilingAddVertexAffordance,
-    'move-edge': ceilingMoveEdgeAffordance,
-    'delete-vertex': ceilingDeleteVertexAffordance,
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Trace ceiling outline' },
-    { key: 'Enter', label: 'Finish ceiling', minDraftVertices: 3 },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

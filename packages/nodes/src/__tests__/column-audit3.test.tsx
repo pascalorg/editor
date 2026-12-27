@@ -25,15 +25,16 @@ import {
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
 import { MoveRegistryNodeTool, useEditor, useInteractionScope } from '@pascal-app/editor'
-import { useViewer, WallSystem } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import { events, type RootStore } from '@react-three/fiber'
-import { act, create } from '@react-three/test-renderer'
+import { act } from '@react-three/test-renderer'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D, Vector3 } from 'three'
 import { resolveItemTransform } from '../item/floorplan'
 import { restingNodePlanFrame } from '../shared/resting-surface-plan'
 import {
   boxAsset as asset,
   CatalogMover,
+  mountCompiled as create,
   installMountedScene,
   LevelScene,
   boxRecipe as recipe,
@@ -60,7 +61,6 @@ function Scene({ mover, child }: { mover?: Mover; child?: AnyNode }) {
           <MoveRegistryNodeTool node={child} />
         ))}
       <SceneSystems />
-      <WallSystem />
     </>
   )
 }
@@ -210,6 +210,14 @@ for (const mover of ['catalog', 'registry'] as const)
       emitter.on('node:move', observe)
       try {
         await settle(renderer)
+        // This host fallback case starts with an origin grab.
+        await act(async () =>
+          emitter.emit('grid:move', {
+            position: [-4, 0, -4],
+            localPosition: [-4, 0, -4],
+            nativeEvent: {},
+          } as never),
+        )
         const pointer = pointerDispatcher(true)
         await paired(pointer, new Vector3(-4, 0, -4), order, [-4, 0, -4])
         await settle(renderer)
@@ -220,7 +228,14 @@ for (const mover of ['catalog', 'registry'] as const)
         const draft = useScene.getState().nodes[child.id] as ItemNode
         expect(draft.parentId).toBe(level.id)
         expect(world(child.id).toArray()).toEqual([8, 0, 8])
-        await act(async () => pointer(point, 'onPointerUp').dispatch())
+        await act(async () => {
+          pointer(point, 'onPointerUp').dispatch()
+          emitter.emit('grid:click', {
+            position: [8, 0, 8],
+            localPosition: [8, 0, 8],
+            nativeEvent: {},
+          } as never)
+        })
         await settle(renderer)
         expect(useInteractionScope.getState().scope.kind).toBe('idle')
         expect(useScene.getState().nodes[child.id]!.parentId).toBe(level.id)

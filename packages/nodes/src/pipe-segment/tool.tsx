@@ -3,9 +3,13 @@
 import {
   type AnyNode,
   formatFixed,
+  isToolKey,
   type PipeFittingNode,
   PipeSegmentNode,
+  placementEditChanges,
+  TUNING,
   usePascalI18n,
+  withPortPlacementLinks,
 } from '@pascal-app/core'
 import {
   EDITOR_LAYER,
@@ -18,7 +22,7 @@ import {
   collectScenePorts,
   createRunWallAttachment,
   DistributionRunCursor,
-  findNearestRunBody3D,
+  findNearestRunBody,
   findRunBodyCrossingSurface,
   RUN_PREVIEW_OPACITY,
   type RunConnection,
@@ -44,11 +48,13 @@ import {
 import { ConnectionFeedback } from '../shared/connection-feedback'
 import { FITTING_CLEARANCE_MESSAGE, hasFittingClearance } from '../shared/fitting-clearance'
 import { LevelOffsetGroup } from '../shared/level-offset-group'
+import { isPortKind } from '../shared/linked-port'
 import { PipeFittingGhost } from '../shared/mep-ghost'
 import { DWV_PORT_SYSTEMS, runSectionHalfSizeM } from '../shared/port-systems'
 import { RunHangerPreview } from '../shared/run-hanger-controls'
 import { useRunHangerMode } from '../shared/run-hanger-mode'
-import { clearRunContinuation, updateRunDefaults } from '../shared/run-tool-options'
+import { clearRunContinuation } from '../shared/run-tool-options'
+import { updateToolDefaults } from '../shared/tool-options'
 import { planPipeCollarConnection } from './collar-connection'
 import { currentPipeContinuationSeed } from './continuation'
 import { pipeEndpointPort } from './continuation-handle'
@@ -56,8 +62,7 @@ import { pipeSegmentDefinition } from './definition'
 import { pipeGradeLabel } from './grade-label'
 import { applyPipeGrade, pipeGrade } from './slope'
 
-const PIPE_DIAMETERS_IN = [1.25, 1.5, 2, 3, 4, 6] as const
-const BODY_SNAP_RADIUS_M = 0.3
+const PIPE_DIAMETERS_M = [1.25, 1.5, 2, 3, 4, 6].map((size) => size * 0.0254)
 
 function getConnectionPorts(
   levelId: AnyNode['id'] | null,
@@ -104,23 +109,23 @@ const PipeSegmentTool = () => {
       | PipeSegmentNode['system']
       | ((current: PipeSegmentNode['system']) => PipeSegmentNode['system']),
   ) =>
-    updateRunDefaults('pipe-segment', {
+    updateToolDefaults('pipe-segment', {
       system: typeof value === 'function' ? value(system) : value,
     })
   const sloped = hangerDefaults?.fall === 'sloped'
   const setSloped = (value: (current: boolean) => boolean) =>
-    updateRunDefaults('pipe-segment', { fall: value(sloped) ? 'sloped' : 'level' })
+    updateToolDefaults('pipe-segment', { fall: value(sloped) ? 'sloped' : 'level' })
   const slopePercent =
     typeof hangerDefaults?.gradePercent === 'number' ? hangerDefaults.gradePercent : 100 / 48
   const slopeDirection = hangerDefaults?.flowDirection === 'reverse' ? -1 : 1
   const gradeRef = useRef(slopePercent / 100)
   gradeRef.current = (slopeDirection * slopePercent) / 100
   const diameter = toolDefaults?.diameter ?? continuationSeed?.pipe.diameter ?? defaults.diameter
-  const setDiameter = (diameter: number) => updateRunDefaults('pipe-segment', { diameter })
+  const setDiameter = (diameter: number) => updateToolDefaults('pipe-segment', { diameter })
   const pipeMaterial =
     toolDefaults?.pipeMaterial ?? continuationSeed?.pipe.pipeMaterial ?? defaults.pipeMaterial
   const setPipeMaterial = (pipeMaterial: PipeSegmentNode['pipeMaterial']) =>
-    updateRunDefaults('pipe-segment', { pipeMaterial })
+    updateToolDefaults('pipe-segment', { pipeMaterial })
   const systemRef = useRef(system)
   systemRef.current = system
   const slopedRef = useRef(sloped)
@@ -134,7 +139,7 @@ const PipeSegmentTool = () => {
     const mode = useRunHangerMode.getState()
     mode.setEnabled('pipe-segment', initialAutoHangersRef.current)
     return () => {
-      updateRunDefaults('pipe-segment', {
+      updateToolDefaults('pipe-segment', {
         autoHangers: useRunHangerMode.getState().enabled['pipe-segment'],
       })
       mode.setEnabled('pipe-segment', false)
@@ -143,7 +148,7 @@ const PipeSegmentTool = () => {
 
   useEffect(() => {
     if (continuationSeed)
-      updateRunDefaults('pipe-segment', {
+      updateToolDefaults('pipe-segment', {
         system: continuationSeed.pipe.system,
         diameter: continuationSeed.pipe.diameter,
         pipeMaterial: continuationSeed.pipe.pipeMaterial,
@@ -170,7 +175,7 @@ const PipeSegmentTool = () => {
     const bendPlanFor = (port: ScenePort | null, awayDirection: RunPoint) => {
       if (!port) return null
       const owner = sceneApi.get(port.nodeId)
-      if (owner?.type !== 'pipe-segment') return null
+      if (!isPortKind(owner, 'pipe-segment')) return null
       const plan = planPipeElbowAtPort(
         port,
         awayDirection,
@@ -219,7 +224,7 @@ const PipeSegmentTool = () => {
         : null
     const fixedConnection = (port: ScenePort | null, toward: RunPoint) => {
       const owner = port && sceneApi.get(port.nodeId)
-      return port && owner && owner.type !== 'pipe-segment'
+      return port && owner && !isPortKind(owner, 'pipe-segment')
         ? planPipeCollarConnection(
             sceneApi.nodes(),
             port,
@@ -252,13 +257,13 @@ const PipeSegmentTool = () => {
     const startBody = startBend ? null : startConnection.body
     const startOwner = startBody ? sceneApi.get(startBody.nodeId) : null
     const startTap =
-      startBody && startOwner?.type === 'pipe-segment'
+      startBody && isPortKind(startOwner, 'pipe-segment')
         ? planPipeBranchTap(startOwner, startBody, direction, diameterRef.current)
         : null
     const endBody = endBend ? null : endConnection.body
     const endOwner = endBody ? sceneApi.get(endBody.nodeId) : null
     let endTap =
-      endBody && endOwner?.type === 'pipe-segment'
+      endBody && isPortKind(endOwner, 'pipe-segment')
         ? planPipeBranchTap(
             endOwner,
             endBody,
@@ -274,7 +279,7 @@ const PipeSegmentTool = () => {
     const bends = [startBend, endBend].filter((plan) => plan !== null)
     const crossHit =
       surfaceTarget && hangerDefaults?.crossingMode !== 'cross'
-        ? findRunBodyCrossingSurface(start, end, BODY_SNAP_RADIUS_M, surfaceTarget, {
+        ? findRunBodyCrossingSurface(start, end, TUNING.run.pipeSide, surfaceTarget, {
             kinds: ['pipe-segment'],
           })
         : null
@@ -283,7 +288,7 @@ const PipeSegmentTool = () => {
       crossHit &&
       crossHit.nodeId !== startBody?.nodeId &&
       crossHit.nodeId !== endBody?.nodeId &&
-      crossOwner?.type === 'pipe-segment'
+      isPortKind(crossOwner, 'pipe-segment')
         ? planPipeCrossAtRunBody(crossOwner, crossHit, direction, diameterRef.current)
         : null
 
@@ -336,7 +341,7 @@ const PipeSegmentTool = () => {
               pipe.path[0]!,
               pipe.path.at(-1)!,
               surfaceTarget,
-              (diameterRef.current * 0.0254) / 2,
+              diameterRef.current / 2,
             )
           : undefined
       return { ...pipe, wallAttachment }
@@ -369,39 +374,42 @@ const PipeSegmentTool = () => {
     const nextEndCap =
       nextPipe && !endConnection.port && !endConnection.body ? createPipeRunEndCap(nextPipe) : null
 
-    const changes = {
-      create: [
-        ...[...(startCollar?.fittings ?? []), ...(endCollar?.fittings ?? [])].map((node) => ({
-          node,
-          parentId: activeLevelId,
-        })),
-        ...bends.map((plan) => ({
-          node: plan.fitting,
-          parentId: activeLevelId,
-        })),
-        ...(startTap
-          ? [
-              { node: startTap.fitting, parentId: activeLevelId },
-              { node: startTap.runTail, parentId: activeLevelId },
-            ]
-          : []),
-        ...(endTap
-          ? [
-              { node: endTap.fitting, parentId: activeLevelId },
-              { node: endTap.runTail, parentId: activeLevelId },
-            ]
-          : []),
-        ...(cross
-          ? [
-              { node: cross.fitting, parentId: activeLevelId },
-              { node: cross.runTail, parentId: activeLevelId },
-            ]
-          : []),
-        ...attachedPipes.map((node) => ({ node, parentId: activeLevelId })),
-        ...(startEndCap ? [{ node: startEndCap, parentId: activeLevelId }] : []),
-        ...(nextEndCap ? [{ node: nextEndCap, parentId: activeLevelId }] : []),
-      ],
-      update: [
+    const [primary, ...creates] = [
+      ...[...(startCollar?.fittings ?? []), ...(endCollar?.fittings ?? [])].map((node) => ({
+        node,
+        parentId: activeLevelId,
+      })),
+      ...bends.map((plan) => ({
+        node: plan.fitting,
+        parentId: activeLevelId,
+      })),
+      ...(startTap
+        ? [
+            { node: startTap.fitting, parentId: activeLevelId },
+            { node: startTap.runTail, parentId: activeLevelId },
+          ]
+        : []),
+      ...(endTap
+        ? [
+            { node: endTap.fitting, parentId: activeLevelId },
+            { node: endTap.runTail, parentId: activeLevelId },
+          ]
+        : []),
+      ...(cross
+        ? [
+            { node: cross.fitting, parentId: activeLevelId },
+            { node: cross.runTail, parentId: activeLevelId },
+          ]
+        : []),
+      ...attachedPipes.map((node) => ({ node, parentId: activeLevelId })),
+      ...(startEndCap ? [{ node: startEndCap, parentId: activeLevelId }] : []),
+      ...(nextEndCap ? [{ node: nextEndCap, parentId: activeLevelId }] : []),
+    ]
+    if (!primary) return null
+    const changes = placementEditChanges({
+      node: { ...primary.node, parentId: primary.parentId },
+      creates,
+      changes: [
         ...(promotedFitting
           ? [
               {
@@ -427,16 +435,16 @@ const PipeSegmentTool = () => {
         ...(endTap ? [endTap.runUpdate as { id: AnyNode['id']; data: Partial<AnyNode> }] : []),
         ...(cross ? [cross.runUpdate as { id: AnyNode['id']; data: Partial<AnyNode> }] : []),
       ],
-      delete: consumedEndCapIds,
-    }
+      removals: consumedEndCapIds,
+    })
     if (!previewOnly) {
       if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
-      sceneApi.applyChanges(changes)
+      sceneApi.applyChanges(withPortPlacementLinks(sceneApi.nodes(), changes))
       pendingPromotionRef.current = null
       // A riser out of a fixed collar reaches the target; staying vertical would aim the
       // next section at the riser's own top.
       if (startCollar && hangerDefaults?.routingMode === 'vertical')
-        updateRunDefaults('pipe-segment', { routingMode: 'horizontal' })
+        updateToolDefaults('pipe-segment', { routingMode: 'horizontal' })
     }
     const nextStart = nextPipe ? nextPipe.path[nextPipe.path.length - 1]! : end
     const nextPort = nextPipe ? pipeEndpointPort(nextPipe, 'end') : endConnection.port
@@ -446,7 +454,7 @@ const PipeSegmentTool = () => {
       previewPipes: attachedPipes,
       previewFittings: changes.create
         .map(({ node }) => node)
-        .filter((node): node is PipeFittingNode => node.type === 'pipe-fitting'),
+        .filter((node): node is PipeFittingNode => isPortKind(node, 'pipe-fitting')),
       nextConnection: {
         port: nextPort,
         body: nextPort ? null : endConnection.body,
@@ -476,7 +484,7 @@ const PipeSegmentTool = () => {
       : null,
     getPorts: () => getConnectionPorts(activeLevelId, sceneApi.nodes()),
     findBody: (point) =>
-      findNearestRunBody3D(point, BODY_SNAP_RADIUS_M, {
+      findNearestRunBody(point, TUNING.run.pipeSide, {
         kinds: ['pipe-segment'],
         levelId: activeLevelId ?? undefined,
       }),
@@ -499,13 +507,13 @@ const PipeSegmentTool = () => {
     inheritFromConnection: ({ port, body }) => {
       const ownerId = port?.nodeId ?? body?.nodeId
       const owner = ownerId ? sceneApi.get(ownerId) : null
-      if (owner?.type !== 'pipe-segment') {
+      if (!isPortKind(owner, 'pipe-segment')) {
         if (port && (port.system === 'waste' || port.system === 'vent')) {
           setDiameter(port.diameter)
           setSystem(port.system)
           if (owner && 'pipeMaterial' in owner) setPipeMaterial(owner.pipeMaterial)
           const grade = pipeGrade([0, 0, 0], [...port.direction]) ?? 0
-          updateRunDefaults('pipe-segment', {
+          updateToolDefaults('pipe-segment', {
             fall: Math.abs(grade) > 1e-6 ? 'sloped' : 'level',
             gradePercent: Math.abs(grade) * 100,
             flowDirection: grade < 0 ? 'reverse' : 'forward',
@@ -520,7 +528,7 @@ const PipeSegmentTool = () => {
       const grade = pipeGrade(owner.path[index]!, owner.path[index + 1]!)
       if (grade !== null) {
         const inherited = port?.id === 'start' ? -grade : grade
-        updateRunDefaults('pipe-segment', {
+        updateToolDefaults('pipe-segment', {
           fall: Math.abs(grade) > 1e-6 ? 'sloped' : 'level',
           gradePercent: Math.abs(grade) * 100,
           flowDirection: inherited < 0 ? 'reverse' : 'forward',
@@ -529,24 +537,24 @@ const PipeSegmentTool = () => {
     },
     commit: commitSegment,
     onShortcut: (event) => {
-      if (event.key === '[' || event.key === ']') {
+      if (isToolKey(event.key, 'smaller') || isToolKey(event.key, 'larger')) {
         event.preventDefault()
         const next = stepNominalRunSize(
-          PIPE_DIAMETERS_IN,
+          PIPE_DIAMETERS_M,
           diameterRef.current,
-          event.key === ']' ? 1 : -1,
+          isToolKey(event.key, 'larger') ? 1 : -1,
         )
         if (next !== diameterRef.current) setDiameter(next)
         triggerSFX('sfx:grid-snap')
-      } else if (event.key === 'q' || event.key === 'Q') {
+      } else if (isToolKey(event.key, 'system')) {
         event.preventDefault()
         setSystem((value) => (value === 'waste' ? 'vent' : 'waste'))
         triggerSFX('sfx:grid-snap')
-      } else if (event.key === 's' || event.key === 'S') {
+      } else if (isToolKey(event.key, 'slope')) {
         event.preventDefault()
         setSloped((value) => !value)
         triggerSFX('sfx:grid-snap')
-      } else if (event.key === 'h' || event.key === 'H') {
+      } else if (isToolKey(event.key, 'hangers')) {
         event.preventDefault()
         useRunHangerMode.getState().toggle('pipe-segment')
         triggerSFX('sfx:grid-snap')
@@ -558,8 +566,8 @@ const PipeSegmentTool = () => {
   // Slope settings are read through refs by the cursor resolver; refresh after those refs update.
   // biome-ignore lint/correctness/useExhaustiveDependencies: settings must refresh a stationary cursor
   useEffect(() => {
-    if (!run.altActive) refreshCursor()
-  }, [sloped, slopePercent, slopeDirection, system, diameter, run.altActive, refreshCursor])
+    if (!run.verticalActive) refreshCursor()
+  }, [sloped, slopePercent, slopeDirection, system, diameter, run.verticalActive, refreshCursor])
 
   const displayStart = run.start
   const previewPlan =
@@ -595,11 +603,11 @@ const PipeSegmentTool = () => {
           displayStart && run.cursor
             ? i18n._({
                 id: 'node.pipeSegment.tool.gradeDetail',
-                message: '{grade} · Start {start} m · End {end} m above level',
+                message: '{grade} · {start} → {end} m',
                 values: {
                   grade: pipeGradeLabel(displayStart, run.cursor, i18n),
-                  start: formatFixed(displayStart[1], 3, i18n.getLocale()),
-                  end: formatFixed(run.cursor[1], 3, i18n.getLocale()),
+                  start: formatFixed(displayStart[1], 2, i18n.getLocale()),
+                  end: formatFixed(run.cursor[1], 2, i18n.getLocale()),
                 },
               })
             : undefined
@@ -610,15 +618,14 @@ const PipeSegmentTool = () => {
         error={
           run.cursorScreen ? (previewPlan?.validationMessage ?? run.validationMessage) : undefined
         }
-        levelId={activeLevelId}
         profile={{ diameter, system }}
       />
       <DistributionRunCursor
-        altActive={run.altActive}
+        verticalActive={run.verticalActive}
         cursor={run.cursor}
         directionMode={run.directionMode}
         routingMode={run.routingMode}
-        extraParts={[{ key: 'diameter', prefix: 'Ø', value: diameter * 0.0254 }]}
+        extraParts={[{ key: 'diameter', prefix: 'Ø', value: diameter }]}
         lengthInput={run.lengthInput}
         onLengthInputChange={run.onLengthInputChange}
         onDirectionSelect={run.onDirectionSelect}
@@ -642,7 +649,7 @@ const PipeSegmentTool = () => {
         </mesh>
       )}
       {previewPlan?.previewPipes.map((pipe, index) => (
-        <PreviewPipe key={index} a={pipe.path[0]!} b={pipe.path.at(-1)!} diameterIn={diameter} />
+        <PreviewPipe key={index} a={pipe.path[0]!} b={pipe.path.at(-1)!} diameterM={diameter} />
       ))}
       {previewPlan?.previewPipes.map((pipe, index) => (
         <RunHangerPreview key={`hanger-${index}`} run={pipe} levelId={activeLevelId} />
@@ -654,7 +661,7 @@ const PipeSegmentTool = () => {
   )
 }
 
-function PreviewPipe({ a, b, diameterIn }: { a: RunPoint; b: RunPoint; diameterIn: number }) {
+function PreviewPipe({ a, b, diameterM }: { a: RunPoint; b: RunPoint; diameterM: number }) {
   const start = new Vector3(...a)
   const end = new Vector3(...b)
   const direction = new Vector3().subVectors(end, start)
@@ -662,7 +669,7 @@ function PreviewPipe({ a, b, diameterIn }: { a: RunPoint; b: RunPoint; diameterI
   if (length < 1e-4) return null
   direction.normalize()
   const midpoint = new Vector3().addVectors(start, end).multiplyScalar(0.5)
-  const radius = (diameterIn * 0.0254) / 2
+  const radius = diameterM / 2
   return (
     <mesh
       layers={EDITOR_LAYER}

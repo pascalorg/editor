@@ -12,7 +12,7 @@ import {
   getSceneMaterialIdFromRef,
   initSpaceDetectionSync,
   initSpatialGridSync,
-  type MessageDescriptor,
+  nodeAt,
   PascalI18nProvider,
   spatialGridManager,
   usePascalI18n,
@@ -35,15 +35,11 @@ import {
 import { useViewerUiSounds } from '@pascal-app/viewer/sfx'
 import {
   type ActionMenuPlacement,
-  FLOATING_SURFACE,
+  ExplodeAssemblies,
   ParametricViewerRooms,
   SceneLoader,
-  SceneLoadFailed,
   SKY_DOCK_HEIGHT,
   SkyControl,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   useIsMobile,
   useViewerFloorDisplay,
   ViewerHoverLabel,
@@ -71,18 +67,18 @@ import { type SaveStatus, useAutoSave } from '../../hooks/use-auto-save'
 import { useKeyboard } from '../../hooks/use-keyboard'
 import { useSaveShortcut } from '../../hooks/use-save-shortcut'
 import { useSceneLoader } from '../../hooks/use-scene-loader'
-import { type HINT_KEY_NAMES, toolHintKey, toolHintKeyDescriptor } from '../../i18n/node-messages'
-import { useCeilingEditSessionOwner } from '../../lib/ceiling-edit-session'
 import { showsWholeBuilding, useEditorLevelDisplay } from '../../lib/editor-level-display'
 import { isSceneView } from '../../lib/editor-views'
 import { initFinishScriptRefresh } from '../../lib/geometry-script/finish-scripts'
-import { useGestureLifecycleOwner } from '../../lib/gesture-lifecycle'
+import { cancelGestures, useGestureLifecycleOwner } from '../../lib/gesture-lifecycle'
 import { shouldShowEditingControls } from '../../lib/interaction/overlay-policy'
 import {
   createLocalProjectPresentationPersistence,
   type LocalProjectPresentationPersistence,
 } from '../../lib/local-project-presentation-persistence'
 import { type ActivePaintMaterial, hasActivePaintMaterial } from '../../lib/material-paint'
+import { keepPageTextUnselected } from '../../lib/page-text-selection'
+import { usePaintIsolation } from '../../lib/paint-isolation'
 import { usePaintRegionHovering } from '../../lib/paint-region-hover'
 import { resetPaintMode, usePaintRegionMode } from '../../lib/paint-region-mode'
 import {
@@ -90,19 +86,19 @@ import {
   applySceneGraphToEditorChunked,
   loadSceneTextFromLocalStorage,
   type SceneGraph,
+  type SceneLoadOptions,
   writePersistedSelection,
 } from '../../lib/scene'
 import { disposeSFXBus, initSFXBus } from '../../lib/sfx-bus'
 import { useUnitFocusRules } from '../../lib/units'
-import { cn } from '../../lib/utils'
-import { type CameraHintAction, useCameraHintFocus } from '../../store/use-camera-hint-focus'
 import useEditor from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
+import useInteractionScope from '../../store/use-interaction-scope'
+import { useModelDownload } from '../../store/use-model-download'
 import useSessionGroups from '../../store/use-session-groups'
 import { paneOfView, VIEW_2D, VIEW_3D, type ViewPaneIndex } from '../../store/view-layout'
 import { FloorplanDimensionHitsGate } from '../editor-2d/renderers/floorplan-dimension-edit-overlay'
 import { PointAskLayer } from '../point-ask/point-ask-layer'
-import { CeilingSelectionAffordanceSystem } from '../systems/ceiling/ceiling-selection-affordance-system'
 import { CeilingSystem, CeilingTopsSync } from '../systems/ceiling/ceiling-system'
 import { RoofEditSystem } from '../systems/roof/roof-edit-system'
 import { SelectionAffordanceManager } from '../systems/selection-affordance-manager'
@@ -111,11 +107,12 @@ import { ZoneSystem } from '../systems/zone/zone-system'
 import { BoxSelectTool } from '../tools/select/box-select-tool'
 import { ToolManager } from '../tools/tool-manager'
 import { ActionMenu } from '../ui/action-menu'
-import { TOP_MENU_CLEARANCE } from '../ui/action-menu/placement'
 import { CommandPalette, type CommandPaletteEmptyAction } from '../ui/command-palette'
 import { EditorCommands } from '../ui/command-palette/editor-commands'
+import { useSwatchImage } from '../ui/controls/material-swatch-fill'
 import { FloatingLevelSelector } from '../ui/floating-level-selector'
 import { HelperManager } from '../ui/helpers/helper-manager'
+import { DATA_VIEW } from '../ui/opening-data/actions'
 import { PanelManager } from '../ui/panels/panel-manager'
 import { ErrorBoundary } from '../ui/primitives/error-boundary'
 import { useSidebarStore } from '../ui/primitives/sidebar'
@@ -127,6 +124,12 @@ import { SitePanel, type SitePanelProps } from '../ui/sidebar/panels/site-panel'
 import { PluginsMenuPanel } from '../ui/sidebar/plugins-menu-panel'
 import type { SidebarTab } from '../ui/sidebar/tab-bar'
 import { PLUGINS_MANAGER_PANEL_ID, useHostPanels } from '../ui/sidebar/use-plugin-panels'
+import { BimLayers, useBimLayers } from './bim-layers'
+import {
+  readCameraControlsHintDismissed,
+  ViewerCanvasControlsHint,
+  writeCameraControlsHintDismissed,
+} from './camera-controls-hint'
 import { CaptureCameraRig } from './capture-camera-rig'
 import { CustomCameraControls } from './custom-camera-controls'
 import { DeleteConfirmationDialog } from './delete-confirmation-dialog'
@@ -146,13 +149,16 @@ import { GroupRotateHandle } from './group-rotate-handle'
 import { GroupSelectionBox3D } from './group-selection-box-3d'
 import { EditorHandleHitPriority } from './handles/handle-hit-priority'
 import { NodeArrowHandles } from './node-arrow-handles'
+import { VisibleInspectionParts } from './open-wall-ends-3d-layer'
 import { QuickMeasurementHud } from './quick-measurement-hud'
 import { RiserDiagramPanel } from './riser-diagram-panel'
 import { RoomLabels3D } from './room-labels'
+import { SceneLoadFailure, SceneUpgradeNotice } from './scene-upgrade-notice'
 import { SelectionManager } from './selection-manager'
 import { SiteEdgeLabels } from './site-edge-labels'
 import { SlabHoleHighlights } from './slab-hole-highlights'
 import { SnapshotCaptureOverlay } from './snapshot-capture-overlay'
+import { SubTargetHighlight } from './sub-target-highlight'
 import { EditorThreeContextBridge } from './three-context-bridge'
 import { type SnapshotCameraData, ThumbnailGenerator } from './thumbnail-generator'
 import { VectorEdgeExtractor } from './vector-edge-extractor'
@@ -165,7 +171,6 @@ import { WallMoveSideHandles } from './wall-move-side-handles'
 import { WallOpeningHighlights } from './wall-opening-highlights'
 import { WallRegionHandles } from './wall-region-handles'
 
-const CAMERA_CONTROLS_HINT_DISMISSED_STORAGE_KEY = 'editor-camera-controls-hint-dismissed:v1'
 const PREVIEW_STAGE_SWITCHER_POSITION =
   'top-28 right-4 left-auto translate-x-0 md:top-4 md:right-auto md:left-1/2 md:-translate-x-1/2'
 const DELETE_CURSOR_BADGE_COLOR = '#ef4444'
@@ -180,8 +185,9 @@ const PAINT_CURSOR_BADGE_OFFSET_Y = 14
 const PRESENTATION_PROJECT_NOT_RESTORED = Symbol('presentation-project-not-restored')
 const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 // `aim`: a region sub-mode off what it draws on — the HUD says where to go; no
-// forbidden sign, since nothing is refused.
-type PaintCursorBadgeState = 'empty' | 'ready' | 'aim' | 'blocked'
+// forbidden sign, since nothing is refused. `isolate`: isolated painting waits
+// for the click that picks its object — any object takes it.
+type PaintCursorBadgeState = 'empty' | 'ready' | 'aim' | 'blocked' | 'isolate'
 const recordEditorRender: ProfilerOnRenderCallback = (_id, _phase, actualDuration) => {
   if (PERF_OVERLAY_ENABLED) recordPerfSample('react-render', actualDuration)
 }
@@ -301,6 +307,7 @@ export interface EditorProps {
   // Persistence — defaults to localStorage when omitted
   guardAgainstSceneWipe?: boolean
   onLoad?: () => Promise<SceneGraph | string | null>
+  sceneLoadOptions?: SceneLoadOptions
   onSaveSerialized?: (
     scene: import('@pascal-app/core/document').SerializedScene,
     options?: { keepalive?: boolean },
@@ -543,219 +550,6 @@ function SelectionPersistenceManager({ enabled }: { enabled: boolean }) {
   return null
 }
 
-type ShortcutKey = {
-  value: string
-}
-
-type CameraControlHint = {
-  action: CameraHintAction
-  keys: ShortcutKey[]
-  alternativeKeys?: ShortcutKey[]
-}
-
-const CAMERA_CONTROL_HINTS: CameraControlHint[] = [
-  {
-    action: 'Pan',
-    keys: [{ value: 'Space' }, { value: 'Left click' }],
-    alternativeKeys: [{ value: 'Middle click' }],
-  },
-  { action: 'Rotate', keys: [{ value: 'Right click' }] },
-  { action: 'Zoom', keys: [{ value: 'Scroll' }] },
-]
-
-const CAMERA_SHORTCUT_KEY_META: Record<
-  string,
-  { icon?: string; label: MessageDescriptor; text?: string }
-> = {
-  'Left click': {
-    icon: 'ph:mouse-left-click-fill',
-    label: hintKeyName('Left click'),
-  },
-  'Middle click': {
-    icon: 'qlementine-icons:mouse-middle-button-16',
-    label: hintKeyName('Middle click'),
-  },
-  'Right click': {
-    icon: 'ph:mouse-right-click-fill',
-    label: hintKeyName('Right click'),
-  },
-  Scroll: {
-    icon: 'qlementine-icons:mouse-middle-button-16',
-    label: hintKeyName('Scroll wheel'),
-  },
-  Space: {
-    icon: 'lucide:space',
-    label: hintKeyName('Space'),
-  },
-}
-
-function readCameraControlsHintDismissed(): boolean {
-  if (typeof window === 'undefined') {
-    return false
-  }
-
-  try {
-    return window.localStorage.getItem(CAMERA_CONTROLS_HINT_DISMISSED_STORAGE_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
-function writeCameraControlsHintDismissed(dismissed: boolean) {
-  if (typeof window === 'undefined') {
-    return
-  }
-
-  try {
-    if (dismissed) {
-      window.localStorage.setItem(CAMERA_CONTROLS_HINT_DISMISSED_STORAGE_KEY, '1')
-      return
-    }
-
-    window.localStorage.removeItem(CAMERA_CONTROLS_HINT_DISMISSED_STORAGE_KEY)
-  } catch {}
-}
-
-/** Key names shared with the tool HUD (`editor.toolHint.key.*`). */
-function hintKeyName(key: (typeof HINT_KEY_NAMES)[number]): MessageDescriptor {
-  return toolHintKeyDescriptor(key) ?? { id: key, message: key }
-}
-
-const CAMERA_HINT_ACTION_LABELS: Record<CameraHintAction, MessageDescriptor> = {
-  Pan: /* i18n */ { id: 'editor.cameraHint.pan', message: 'Pan' },
-  Rotate: /* i18n */ { id: 'editor.cameraHint.rotate', message: 'Rotate' },
-  Zoom: /* i18n */ { id: 'editor.cameraHint.zoom', message: 'Zoom' },
-}
-
-function InlineShortcutKey({ shortcutKey }: { shortcutKey: ShortcutKey }) {
-  const i18n = usePascalI18n()
-  const entry = CAMERA_SHORTCUT_KEY_META[shortcutKey.value]
-  const meta = entry ? { ...entry, label: i18n._(entry.label) } : undefined
-
-  if (meta?.icon) {
-    return (
-      <span
-        aria-label={meta.label}
-        className="inline-flex items-center text-foreground/90"
-        role="img"
-        title={meta.label}
-      >
-        <Icon aria-hidden="true" color="currentColor" height={16} icon={meta.icon} width={16} />
-        <span className="sr-only">{meta.label}</span>
-      </span>
-    )
-  }
-
-  return (
-    <span className="font-medium text-[11px] text-foreground/90">
-      {meta?.text ?? toolHintKey(shortcutKey.value, i18n)}
-    </span>
-  )
-}
-
-function ShortcutSequence({ keys }: { keys: ShortcutKey[] }) {
-  return (
-    <div className="flex flex-wrap items-center gap-1">
-      {keys.map((key, index) => (
-        <div className="flex items-center gap-1" key={`${key.value}-${index}`}>
-          {index > 0 ? <span className="text-[10px] text-dim-foreground">+</span> : null}
-          <InlineShortcutKey shortcutKey={key} />
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function CameraControlHintItem({ hint }: { hint: CameraControlHint }) {
-  const i18n = usePascalI18n()
-  return (
-    <div className="flex min-w-0 flex-col items-center gap-1.5 px-4 text-center first:pl-0 last:pr-0">
-      <span className="font-medium text-[11px] text-dim-foreground">
-        {i18n._(CAMERA_HINT_ACTION_LABELS[hint.action])}
-      </span>
-      <div className="flex flex-wrap items-center justify-center gap-1.5">
-        <ShortcutSequence keys={hint.keys} />
-        {hint.alternativeKeys ? (
-          <>
-            <span className="text-[10px] text-dim-foreground">/</span>
-            <ShortcutSequence keys={hint.alternativeKeys} />
-          </>
-        ) : null}
-      </div>
-    </div>
-  )
-}
-
-function ViewerCanvasControlsHint({
-  belowTopMenu = false,
-  onDismiss,
-}: {
-  belowTopMenu?: boolean
-  onDismiss: () => void
-}) {
-  const i18n = usePascalI18n()
-  const all = CAMERA_CONTROL_HINTS
-  // A host teaching one gesture at a time narrows this to the one it is asking
-  // for, and to nothing once it is done. Null — the default — is all of them.
-  const focus = useCameraHintFocus((state) => state.actions)
-  const hints = focus === null ? all : all.filter((hint) => focus.includes(hint.action))
-
-  if (hints.length === 0) {
-    return null
-  }
-
-  return (
-    <div
-      className={cn(
-        'pointer-events-none absolute left-1/2 z-40 max-w-[calc(100%-2rem)] -translate-x-1/2',
-        !belowTopMenu && 'top-14',
-      )}
-      style={belowTopMenu ? { top: TOP_MENU_CLEARANCE } : undefined}
-    >
-      <section
-        aria-label={i18n._({ id: 'editor.cameraControlsHint', message: 'Camera controls hint' })}
-        className={cn(
-          'pointer-events-auto flex items-start gap-3 rounded-[12px] px-3.5 py-2.5',
-          FLOATING_SURFACE,
-        )}
-      >
-        <div
-          className="grid min-w-0 flex-1 items-start divide-x divide-border"
-          style={{ gridTemplateColumns: `repeat(${hints.length}, minmax(0, 1fr))` }}
-        >
-          {hints.map((hint) => (
-            <CameraControlHintItem hint={hint} key={hint.action} />
-          ))}
-        </div>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              aria-label={i18n._({
-                id: 'editor.dismissCameraControlsHint',
-                message: 'Dismiss camera controls hint',
-              })}
-              className="flex h-5 shrink-0 items-center justify-center self-center border-border border-l pl-3 text-dim-foreground transition-colors hover:text-foreground"
-              onClick={onDismiss}
-              type="button"
-            >
-              <Icon
-                aria-hidden="true"
-                color="currentColor"
-                height={14}
-                icon="lucide:x"
-                width={14}
-              />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" sideOffset={8}>
-            {i18n._({ id: 'editor.dismiss', message: 'Dismiss' })}
-          </TooltipContent>
-        </Tooltip>
-      </section>
-    </div>
-  )
-}
-
 function DeleteCursorBadge({ position }: { position: { x: number; y: number } }) {
   return (
     <div
@@ -859,12 +653,19 @@ function PaintCursorBadge({
   isPicker?: boolean
 }) {
   const accentColor =
-    state === 'ready'
-      ? isEraser
-        ? ERASE_CURSOR_BADGE_COLOR
-        : swatchColor
-      : PAINT_CURSOR_BADGE_DISABLED_COLOR
-  const iconOpacity = state === 'ready' ? 1 : state === 'blocked' || state === 'aim' ? 0.62 : 0.42
+    state === 'isolate'
+      ? ERASE_CURSOR_BADGE_COLOR
+      : state === 'ready'
+        ? isEraser
+          ? ERASE_CURSOR_BADGE_COLOR
+          : swatchColor
+        : PAINT_CURSOR_BADGE_DISABLED_COLOR
+  const iconOpacity =
+    state === 'ready' || state === 'isolate'
+      ? 1
+      : state === 'blocked' || state === 'aim'
+        ? 0.62
+        : 0.42
   const lineHeight = 18
 
   return (
@@ -872,7 +673,9 @@ function PaintCursorBadge({
       aria-hidden="true"
       className="pointer-events-none absolute z-40"
       data-paint-cursor-state={state}
-      data-paint-cursor-tool={isEraser ? 'erase' : isPicker ? 'pick' : 'paint'}
+      data-paint-cursor-tool={
+        state === 'isolate' ? 'isolate' : isEraser ? 'erase' : isPicker ? 'pick' : 'paint'
+      }
       style={{
         left: position.x,
         top: position.y,
@@ -894,14 +697,21 @@ function PaintCursorBadge({
           transform: `translate(-50%, calc(-100% - ${lineHeight}px))`,
         }}
       >
-        {isPicker || isEraser ? (
-          // The eyedropper and the eraser carry their own tool, never a paint colour.
+        {state === 'isolate' || isPicker || isEraser ? (
+          // Picking the isolated object, the eyedropper and the eraser carry
+          // their own tool, never a paint colour.
           <Icon
             aria-hidden="true"
             className="text-white"
             color="currentColor"
             height={18}
-            icon={isEraser ? 'mdi:eraser-variant' : 'lucide:pipette'}
+            icon={
+              state === 'isolate'
+                ? 'lucide:focus'
+                : isEraser
+                  ? 'mdi:eraser-variant'
+                  : 'lucide:pipette'
+            }
             style={{ opacity: iconOpacity }}
             width={18}
           />
@@ -932,7 +742,7 @@ function PaintCursorBadge({
               }}
             />
           )
-        ) : state === 'blocked' ? (
+        ) : state === 'isolate' ? null : state === 'blocked' ? (
           <span className="-right-1 -bottom-1 absolute flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white/30 bg-zinc-950 text-rose-300 shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
             <Icon
               aria-hidden="true"
@@ -1000,6 +810,7 @@ const ViewerSceneContent = memo(function ViewerSceneContent({
       {!noEditing && <GroupSelectionBox3D />}
       {!noEditing && <WallOpeningHighlights />}
       {!noEditing && <SlabHoleHighlights />}
+      {!noEditing && <SubTargetHighlight />}
       {!noEditing && <WallMoveSideHandles />}
       {!noEditing && <WallRegionHandles />}
       {!noEditing && <FenceTangentLines3D />}
@@ -1011,7 +822,6 @@ const ViewerSceneContent = memo(function ViewerSceneContent({
       <ExportManager />
       {isFirstPersonMode ? <ViewerZoneSystem /> : <ZoneSystem />}
       <CeilingSystem />
-      <CeilingSelectionAffordanceSystem />
       {!noEditing && <SelectionAffordanceManager />}
       <RoofEditSystem />
       <StairEditSystem />
@@ -1122,6 +932,7 @@ function PaintCursorLayer({
   const paintEraser = paintMode === 'erase'
   const picking = paintMode === 'pick'
   const paintHover = useEditor((s) => s.paintHover)
+  const awaitingIsolation = usePaintIsolation((s) => s.enabled && s.targetId === null)
   const sceneMaterials = useScene((s) => s.materials)
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null)
   const active = mode === 'material-paint' && !isVersionPreviewMode
@@ -1176,22 +987,28 @@ function PaintCursorLayer({
   // A region sub-mode reads its own surfaces (walls, floors), not the whole-surface hover.
   const regionMode = paintMode === 'rectangle' || paintMode === 'polygon'
   const regionHovering = usePaintRegionHovering()
-  const badgeState: PaintCursorBadgeState = !hasPaint
-    ? 'empty'
-    : picking
-      ? picked
-        ? 'ready'
-        : 'aim'
-      : regionMode
-        ? regionHovering
+  const badgeState: PaintCursorBadgeState = awaitingIsolation
+    ? 'isolate'
+    : !hasPaint
+      ? 'empty'
+      : picking
+        ? picked
           ? 'ready'
           : 'aim'
-        : paintHover != null
-          ? 'ready'
-          : 'blocked'
+        : regionMode
+          ? regionHovering
+            ? 'ready'
+            : 'aim'
+          : paintHover != null
+            ? 'ready'
+            : 'blocked'
   const swatchMaterial = picking ? picked : activePaintMaterial
   const swatchColor = getActivePaintMaterialSwatchColor(swatchMaterial, sceneMaterials)
-  const swatchImageUrl = getActivePaintMaterialSwatchImageUrl(swatchMaterial, sceneMaterials)
+  // Found where the swatch tiles find it (the host, else the asset base).
+  const swatchImage = useSwatchImage(
+    getActivePaintMaterialSwatchImageUrl(swatchMaterial, sceneMaterials),
+  )
+  const swatchImageUrl = swatchImage.url ?? undefined
   const swatchTinted = isActivePaintMaterialSwatchTinted(swatchMaterial)
 
   if (!active || !position) return null
@@ -1284,6 +1101,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
 }) {
   const layout = useActiveViewLayout()
   const views = useEditorViews()
+  const editingUnit = useViewer((s) => !!s.focusedUnitId)
   const isPreviewMode = useEditor((s) => s.isPreviewMode)
   const isCaptureMode = useEditor((s) => s.isCaptureMode)
   const textures = useViewer((s) => s.textures)
@@ -1298,9 +1116,24 @@ const ViewerCanvas = memo(function ViewerCanvas({
       captureLevelId: s.captureLevelId,
     }),
   )
-  useEditorLevelDisplay(wholeBuilding)
+  const bimLayers = useBimLayers()
+  // Right-drag is reserved for camera rotation. Keep picking for every
+  // tool, active gesture and captured handle, even in a dense BIM scene.
+  const idleGesture = useInteractionScope((s) => s.scope.kind === 'idle')
+  const selecting = useEditor(
+    (s) => s.mode === 'select' && !s.tool && s.floorplanSelectionTool !== 'marquee',
+  )
+  const review = !!bimLayers.info && !isCaptureMode && !isVersionPreviewMode && !isStudioMode
+  useEditorLevelDisplay(wholeBuilding || review)
   const presetIsolation = useEditor((s) =>
     s.captureMode.mode === 'preset' ? s.captureMode.isolated : null,
+  )
+  // Isolated painting shows only its object (the viewer keeps its subtree:
+  // a wall's doors and windows stay).
+  const paintIsolationTarget = usePaintIsolation((s) => s.targetId)
+  const paintIsolation = useMemo(
+    () => (paintIsolationTarget ? [paintIsolationTarget] : null),
+    [paintIsolationTarget],
   )
 
   const [isCameraControlsHintVisible, setIsCameraControlsHintVisible] = useState<boolean | null>(
@@ -1421,7 +1254,20 @@ const ViewerCanvas = memo(function ViewerCanvas({
             ref={viewer3dRef}
             style={paneStyle(pane3d)}
           >
-            <div className="relative isolate h-full">
+            <div
+              className="relative isolate h-full"
+              style={
+                review
+                  ? {
+                      background: bimLayers.names.some((n) =>
+                        ['Floors', 'Walls', 'Parcel'].includes(n),
+                      )
+                        ? '#e1e5eb'
+                        : '#202b3b',
+                    }
+                  : undefined
+              }
+            >
               <DeleteCursorLayer
                 containerRef={viewer3dRef}
                 isVersionPreviewMode={isVersionPreviewMode}
@@ -1436,20 +1282,40 @@ const ViewerCanvas = memo(function ViewerCanvas({
                   onDismiss={dismissCameraControlsHint}
                 />
               ) : null}
+              {/* The shell can time out before the scene is editable. Do not let
+                  a preset act on that partial graph or reset during hydration. */}
+              {review &&
+                !isSceneDataLoading &&
+                !showLoader &&
+                !isFirstPersonMode &&
+                !paintIsolation && <BimLayers model={bimLayers} />}
               <SelectionPersistenceManager enabled={hasLoadedInitialScene && !showLoader} />
               <Viewer
+                zoneOverlays={!isCaptureMode && (isFirstPersonMode || editingUnit)}
                 defaultRender={EDITOR_DEFAULT_RENDER}
                 disablePostFx={disablePostFx}
                 hoverStyles={EDITOR_HOVER_STYLES}
-                isolate={presetIsolation}
+                daylight={!review}
+                deferOrbitHover={
+                  review && selecting && idleGesture && !isFirstPersonMode && !immersive
+                }
+                inspectionResolution={review && !immersive}
+                deferInitialDraw={review && showLoader && !immersive}
+                isolationContext={
+                  review && !presetIsolation && !paintIsolation ? bimLayers.context : undefined
+                }
+                exactIsolation={review && !presetIsolation && !paintIsolation}
+                isolate={presetIsolation ?? paintIsolation ?? (review ? bimLayers.ids : null)}
                 // Preset captures isolate one subtree and keep the exterior transparent.
                 // Other modes retain the viewer's configured background policy.
-                transparent={presetIsolation === null ? undefined : true}
+                transparent={presetIsolation === null && !review ? undefined : true}
                 onSceneReadyChange={onSceneReadyChange}
                 onBreadcrumb={onViewerBreadcrumb}
                 onTelemetry={onViewerTelemetry}
                 renderContext="editor"
                 renderMode={keepMotion ? 'continuous' : 'on-demand'}
+                // The build tools mount in this scene and place in plan too.
+                mountHidden
                 renderPaused={!show3d && !showLoader}
                 sceneReadyKey={sceneReadyKey}
                 immersive={immersive}
@@ -1458,18 +1324,24 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 // the cursor crosses, which orbit capture never does.
                 selectionManager={isFirstPersonMode && !isCaptureMode ? 'default' : 'custom'}
               >
-                <ViewerSceneContent
-                  isFirstPersonMode={isFirstPersonMode}
-                  isLoading={showLoader}
-                  isXRMode={immersive != null}
-                  isStudioMode={isStudioMode}
-                  isVersionPreviewMode={isVersionPreviewMode}
-                  onThumbnailCapture={onThumbnailCapture}
-                  presentationsReady={presentationsReady}
-                  viewerSceneSlot={viewerSceneSlot}
-                />
+                {review && !paintIsolation && !presetIsolation && bimLayers.motion && (
+                  <ExplodeAssemblies {...bimLayers.motion} />
+                )}
+                <VisibleInspectionParts.Provider value={review ? bimLayers.ids : null}>
+                  <ViewerSceneContent
+                    isFirstPersonMode={isFirstPersonMode}
+                    isLoading={showLoader}
+                    isXRMode={immersive != null}
+                    isStudioMode={isStudioMode}
+                    isVersionPreviewMode={isVersionPreviewMode}
+                    onThumbnailCapture={onThumbnailCapture}
+                    presentationsReady={presentationsReady}
+                    viewerSceneSlot={viewerSceneSlot}
+                  />
+                </VisibleInspectionParts.Provider>
               </Viewer>
               {!showLoader &&
+              !review &&
               textures &&
               !isMobile &&
               !(
@@ -1630,6 +1502,7 @@ function EditorContent({
   floorplanSceneSlot,
   projectId,
   onLoad,
+  sceneLoadOptions: { storedGraph, onNode } = {},
   onSave,
   onSaveSerialized,
   onSaveShortcut,
@@ -1683,6 +1556,7 @@ function EditorContent({
   }, [presentationProjectId])
 
   useKeyboard({ isVersionPreviewMode, disabled: isFirstPersonMode || isStudioMode })
+  useEffect(() => keepPageTextUnselected(document), [])
   useGestureLifecycleOwner()
 
   useAutoFrame()
@@ -1739,7 +1613,6 @@ function EditorContent({
     const teardown = initializeEditorRuntime()
     return teardown
   }, [])
-  useCeilingEditSessionOwner()
 
   useEffect(() => {
     void useEditor.persist.rehydrate()
@@ -1777,6 +1650,7 @@ function EditorContent({
     return () => {
       useViewer.getState().setProjectId(null)
       useFloorplanMode.getState().setProjectId(null)
+      useModelDownload.setState({ includeNodeMetadata: false })
     }
   }, [projectId])
 
@@ -1797,6 +1671,7 @@ function EditorContent({
       setIsViewerSceneReady(false)
       setIsSceneLoading(true)
       setHasPublishedScene(false)
+      cancelGestures('cancel')
       useScene.getState().unloadScene()
       useViewer.getState().resetSelection()
       // Session groups are not scene-graph state — clear on every load/switch.
@@ -1806,8 +1681,11 @@ function EditorContent({
       try {
         const sceneGraph = onLoad ? await onLoad() : loadSceneTextFromLocalStorage()
         if (!cancelled && attempt === sceneLoadAttempt) {
-          await applySceneGraphToEditorChunked(sceneGraph, loadController.signal, () =>
-            setHasPublishedScene(true),
+          await applySceneGraphToEditorChunked(
+            sceneGraph,
+            loadController.signal,
+            () => setHasPublishedScene(true),
+            { storedGraph, onNode },
           )
           releaseLoadingLock()
           if (cancelled) return
@@ -1854,7 +1732,7 @@ function EditorContent({
       loadController.abort()
       releaseLoadingLock()
     }
-  }, [onLoad, beginSceneLoad, completeSceneLoad, sceneLoadAttempt])
+  }, [onLoad, storedGraph, onNode, beginSceneLoad, completeSceneLoad, sceneLoadAttempt])
 
   const retrySceneLoad = useCallback(() => {
     setSceneLoadAttempt((attempt) => attempt + 1)
@@ -1889,7 +1767,11 @@ function EditorContent({
   const isEditorSceneLoading =
     isSceneLoading || !hasLoadedInitialScene || loadedFrom === null || loadedFrom.onLoad !== onLoad
   const isSceneDataLoading = isLoading || isEditorSceneLoading
+  const canPresentScene =
+    hasPublishedScene || (isPreviewMode && previewStageMode === '2d' && !isSceneDataLoading)
   const { showLoader, sceneData } = useSceneLoader({
+    hasPublishedScene: canPresentScene,
+    onLoaderChange,
     isHostLoading: isLoading,
     isSceneDataLoading: isEditorSceneLoading,
     isViewerSceneReady,
@@ -1913,20 +1795,7 @@ function EditorContent({
     emitter.emit('camera-controls:fit-scene', bounds ? { bounds } : {})
   }, [showLoader, sceneReadyKey])
 
-  const visibleLoader =
-    showLoader &&
-    !hasPublishedScene &&
-    !(
-      isPreviewMode &&
-      previewStageMode === '2d' &&
-      !isLoading &&
-      !isSceneLoading &&
-      hasLoadedInitialScene
-    )
-
-  useEffect(() => {
-    onLoaderChange?.(visibleLoader)
-  }, [visibleLoader, onLoaderChange])
+  const visibleLoader = showLoader && !canPresentScene
 
   const firstPersonPreviousLevelRef = useRef(useViewer.getState().selection.levelId)
   const wasFirstPersonModeRef = useRef(isFirstPersonMode)
@@ -1958,8 +1827,8 @@ function EditorContent({
     // Leaving Preview has already restored the editor's complete selection.
     if ((wasPreviewMode && !isPreviewMode) || !previousLevelId) return
 
-    const previousLevelNode = useScene.getState().nodes[previousLevelId]
-    if (previousLevelNode?.type === 'level') {
+    const previousLevelNode = nodeAt(useScene.getState().nodes, previousLevelId, 'level')
+    if (previousLevelNode) {
       viewer.setSelection({
         levelId: previousLevelId,
         zoneId: null,
@@ -1977,6 +1846,7 @@ function EditorContent({
 
   const previewViewerContent = (
     <Viewer
+      zoneOverlays={false}
       defaultRender={EDITOR_DEFAULT_RENDER}
       disablePostFx={disablePostFx}
       hoverStyles={EDITOR_HOVER_STYLES}
@@ -2004,7 +1874,7 @@ function EditorContent({
   const loadingOverlay = showLoader ? (
     <div className="absolute inset-0 z-50" data-scene-loading>
       {sceneLoadError ? (
-        <SceneLoadFailed className="bg-background" onRetry={retrySceneLoad} />
+        <SceneLoadFailure error={sceneLoadError} onRetry={retrySceneLoad} />
       ) : (
         (loadingSlot ?? <SceneLoader className="bg-background" />)
       )}
@@ -2177,19 +2047,21 @@ function EditorContent({
                     {sceneOverlay}
                   </SceneRegion>
                   {/* The inspector and the shortcuts card share one right column. */}
-                  <RightStack
-                    belowTopMenu={topMenuShown}
-                    reserveBottomMenu={!dockMenuOnTop}
-                    helper={isCaptureMode ? null : <HelperManager pointAsk={pointAsk} />}
-                    inspector={
-                      isVersionPreviewMode || isCaptureMode || isStudioMode ? null : (
-                        <PanelManager
-                          inspectorFooter={inspectorFooter}
-                          multiSelectionFooter={multiSelectionFooter}
-                        />
-                      )
-                    }
-                  />
+                  <InspectorRegion>
+                    <RightStack
+                      belowTopMenu={topMenuShown}
+                      reserveBottomMenu={!dockMenuOnTop}
+                      helper={isCaptureMode ? null : <HelperManager pointAsk={pointAsk} />}
+                      inspector={
+                        isVersionPreviewMode || isCaptureMode || isStudioMode ? null : (
+                          <PanelManager
+                            inspectorFooter={inspectorFooter}
+                            multiSelectionFooter={multiSelectionFooter}
+                          />
+                        )
+                      }
+                    />
+                  </InspectorRegion>
                   {/* Capture mode drives walk / drone from its own overlay, which
                       owns the framing chrome — the walkthrough HUD would both
                       clutter the frame and offer a second, conflicting exit. */}
@@ -2199,6 +2071,7 @@ function EditorContent({
                     />
                   )}
                   {viewerBanner}
+                  <SceneUpgradeNotice />
                   {projectId ? <SnapshotCaptureOverlay projectId={projectId} /> : null}
                 </>
               }
@@ -2262,14 +2135,16 @@ function EditorContent({
 
           {/* Fixed UI overlays scoped to the viewer area */}
           <ViewerOverlays left={overlayLeft}>
-            <div className="pointer-events-auto">
-              <ActionMenu placement={actionMenuPlacement} pointAskIcon={pointAskIcon} />
-            </div>
-            <RightStack
-              helper={<HelperManager pointAsk={pointAsk} />}
-              inspector={<PanelManager />}
-              reserveBottomMenu={actionMenuPlacement !== 'top' || isMobile}
-            />
+            <InspectorRegion>
+              <div className="pointer-events-auto">
+                <ActionMenu placement={actionMenuPlacement} pointAskIcon={pointAskIcon} />
+              </div>
+              <RightStack
+                helper={<HelperManager pointAsk={pointAsk} />}
+                inspector={<PanelManager />}
+                reserveBottomMenu={actionMenuPlacement !== 'top' || isMobile}
+              />
+            </InspectorRegion>
             <RiserDiagramPanel />
             {isFirstPersonMode && (
               <FirstPersonOverlay onExit={() => useEditor.getState().setFirstPersonMode(false)} />
@@ -2279,6 +2154,12 @@ function EditorContent({
       )}
     </div>
   )
+}
+
+// A fixed inspector must not sit over the schedule or its Apply button.
+function InspectorRegion({ children }: { children: ReactNode }) {
+  const layout = useActiveViewLayout()
+  return paneOfView(layout, DATA_VIEW) === null ? children : <SceneRegion>{children}</SceneRegion>
 }
 
 function EditorFrame(props: EditorProps) {

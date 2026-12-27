@@ -1,6 +1,6 @@
 'use client'
 
-import { type AlignmentGuide, sceneRegistry } from '@pascal-app/core'
+import { type AlignmentGuide, sceneRegistry, usePascalI18n } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { useFrame } from '@react-three/fiber'
@@ -11,6 +11,7 @@ import { EDITOR_LAYER } from '../../lib/constants'
 import useAlignmentGuides, {
   type DraftGuideLine,
   type DraftGuides,
+  type PlanBindingSnapMarker,
 } from '../../store/use-alignment-guides'
 import { formatMeasurement } from './measurement-pill'
 
@@ -65,9 +66,23 @@ const dotMaterial = new MeshBasicNodeMaterial({
   toneMapped: false,
   transparent: true,
 })
+const bindingDotMaterial = new MeshBasicNodeMaterial({
+  color: LINE_COLOR,
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false,
+  transparent: true,
+})
+const unbindRingMaterial = new MeshBasicNodeMaterial({
+  color: 0xf5_9e_0b,
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false,
+  transparent: true,
+})
 const DASH_GEOMETRY = new BoxGeometry(1, 1, 1)
 const DOT_GEOMETRY = new CircleGeometry(1, 24)
-const RING_GEOMETRY = new RingGeometry(0.7, 1, 28)
+const RING_GEOMETRY = new RingGeometry(0.65, 1, 28)
 
 // Draft projection guides: one material per kind, shared like the above.
 const draftGuideMaterial = (color: number) =>
@@ -94,6 +109,7 @@ type Vec3 = [number, number, number]
 export const Alignment3DGuideLayer = memo(function Alignment3DGuideLayer() {
   const guides = useAlignmentGuides((s) => s.guides)
   const draft = useAlignmentGuides((s) => s.draft)
+  const bindingSnap = useAlignmentGuides((s) => s.bindingSnap)
   const levelId = useViewer((s) => s.selection.levelId)
   const unit = useViewer((s) => s.unit)
   const metricNotation = useViewer((s) => s.metricNotation)
@@ -112,16 +128,68 @@ export const Alignment3DGuideLayer = memo(function Alignment3DGuideLayer() {
     group.position.y = levelMesh ? levelMesh.getWorldPosition(worldYWork).y : 0
   })
 
-  if (guides.length === 0 && !draft) return null
+  if (guides.length === 0 && !draft && !bindingSnap) return null
   return (
     <group ref={groupRef}>
       {guides.map((guide, i) => (
         <GuideLine guide={guide} key={i} metricNotation={metricNotation} unit={unit} />
       ))}
       {draft ? <DraftGuidesLayer draft={draft} /> : null}
+      {bindingSnap ? <BindingSnapLayer marker={bindingSnap} /> : null}
     </group>
   )
 })
+
+function BindingSnapLayer({ marker }: { marker: PlanBindingSnapMarker }) {
+  const i18n = usePascalI18n()
+  const isUnbind = marker.kind === 'unbind'
+  const pillText = isUnbind
+    ? i18n._({ id: 'editor.intent.unbindPreview', message: 'Unbind' })
+    : marker.label
+  return (
+    <>
+      {marker.lines?.map((line, i) => (
+        <DraftLine
+          key={`bind-line-${i}`}
+          line={{
+            kind: 'alignment',
+            from: [line.from[0], line.from[1]],
+            to: [line.to[0], line.to[1]],
+          }}
+        />
+      ))}
+      <mesh
+        geometry={isUnbind ? RING_GEOMETRY : DOT_GEOMETRY}
+        layers={EDITOR_LAYER}
+        material={isUnbind ? unbindRingMaterial : bindingDotMaterial}
+        position={[marker.point[0], GUIDE_Y + 0.003, marker.point[1]]}
+        renderOrder={1002}
+        rotation={[-Math.PI / 2, 0, 0]}
+        scale={[INTERSECTION_RADIUS, INTERSECTION_RADIUS, INTERSECTION_RADIUS]}
+        userData={{
+          snapMarker: isUnbind ? 'unbind' : 'filled',
+          datums: marker.datums,
+        }}
+      />
+      {pillText ? (
+        <Html
+          center
+          position={[marker.point[0], GUIDE_Y + 0.14, marker.point[1]]}
+          style={{ pointerEvents: 'none', userSelect: 'none' }}
+          zIndexRange={[24, 0]}
+        >
+          <div
+            className="whitespace-nowrap rounded-full px-2 py-0.5 font-medium font-sans text-[11px] text-white"
+            data-snap-marker={isUnbind ? 'unbind' : 'filled'}
+            style={{ backgroundColor: isUnbind ? '#d97706' : PILL_COLOR }}
+          >
+            {pillText}
+          </div>
+        </Html>
+      ) : null}
+    </>
+  )
+}
 
 /** A wall draft's dashed projection guides and the markers where they cross. */
 function DraftGuidesLayer({ draft }: { draft: DraftGuides }) {
@@ -252,17 +320,18 @@ function GuideLine({
   )
 }
 
-/** Flat circular marker lying on the floor plane at a guide endpoint. */
+/** Outline circular marker on the floor plane for non-binding alignment snaps. */
 function Dot({ position }: { position: Vec3 }) {
   return (
     <mesh
-      geometry={DOT_GEOMETRY}
+      geometry={RING_GEOMETRY}
       layers={EDITOR_LAYER}
       material={dotMaterial}
       position={position}
       renderOrder={1001}
       rotation={[-Math.PI / 2, 0, 0]}
       scale={[DOT_RADIUS, DOT_RADIUS, DOT_RADIUS]}
+      userData={{ snapMarker: 'outline' }}
     />
   )
 }

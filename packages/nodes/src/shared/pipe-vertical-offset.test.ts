@@ -6,9 +6,16 @@ import {
   type PortConnection,
 } from '@pascal-app/core'
 import type { ScenePort } from '@pascal-app/editor/distribution'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { getPipeFittingPorts } from '../pipe-fitting/ports'
 import { planPipeElbowAtPort } from './auto-fitting'
-import { planVerticalOffsets } from './pipe-vertical-offset'
+import { planVerticalOffsets as storedPlan } from './pipe-vertical-offset'
+
+// These pre-link geometry fixtures describe welded joints. Author them once before editing.
+function planVerticalOffsets(args: Parameters<typeof storedPlan>[0]) {
+  const nodesById = linkedPortFixture({ ...args.nodesById, [args.pipe.id]: args.pipe })
+  return storedPlan({ ...args, nodesById, pipe: nodesById[args.pipe.id] as typeof args.pipe })
+}
 
 type Point = [number, number, number]
 
@@ -27,7 +34,7 @@ function drain(path: Point[]): PipeSegmentNode {
     metadata: {},
     name: 'Drain',
     path,
-    diameter: 3,
+    diameter: 3 * 0.0254,
     pipeMaterial: 'pvc',
     system: 'waste',
   })
@@ -39,7 +46,7 @@ function portLike(position: Point, direction: Point): ScenePort {
     nodeId: 'x' as AnyNode['id'],
     position,
     direction,
-    diameter: 3,
+    diameter: 3 * 0.0254,
     system: 'waste',
   }
 }
@@ -60,17 +67,6 @@ function fittingConnection(fitting: PipeFittingNode): PortConnection {
   }
 }
 
-function runPort(run: PipeSegmentNode, point: Point, direction: Point): ScenePort {
-  return {
-    id: 'end',
-    nodeId: run.id,
-    position: point,
-    direction,
-    diameter: run.diameter,
-    system: run.system,
-  }
-}
-
 function branchFitting(fittingType: 'wye' | 'sanitary-tee' | 'cross'): PipeFittingNode {
   return PipeFittingNode.parse({
     object: 'node',
@@ -79,8 +75,8 @@ function branchFitting(fittingType: 'wye' | 'sanitary-tee' | 'cross'): PipeFitti
     metadata: {},
     name: fittingType,
     fittingType,
-    diameter: 3,
-    diameter2: 3,
+    diameter: 3 * 0.0254,
+    diameter2: 3 * 0.0254,
     pipeMaterial: 'pvc',
     system: 'waste',
     position: [0, 0, 0],
@@ -105,7 +101,6 @@ describe('planPipeVerticalOffsets', () => {
       dy: 1.2,
       profile: { diameter: moved.diameter, pipeMaterial: moved.pipeMaterial },
       connections: [runConnection(partner)],
-      scenePorts: [runPort(partner, [0, 0, 0], [1, 0, 0])],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [partner.id]: partner as AnyNode,
@@ -128,8 +123,8 @@ describe('planPipeVerticalOffsets', () => {
       metadata: {},
       name: 'Bend',
       fittingType: 'elbow',
-      diameter: 3,
-      diameter2: 3,
+      diameter: 3 * 0.0254,
+      diameter2: 3 * 0.0254,
       pipeMaterial: 'pvc',
       system: 'waste',
       position: [0, 0, 0],
@@ -147,7 +142,6 @@ describe('planPipeVerticalOffsets', () => {
       dy: 1.2,
       profile: { diameter: moved.diameter, pipeMaterial: moved.pipeMaterial },
       connections: [fittingConnection(elbow)],
-      scenePorts: [{ ...inlet, nodeId: elbow.id }],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [elbow.id]: elbow as AnyNode,
@@ -185,7 +179,6 @@ describe('planPipeVerticalOffsets', () => {
         dy: 1.2,
         profile: { diameter: moved.diameter, pipeMaterial: moved.pipeMaterial },
         connections: [fittingConnection(fitting)],
-        scenePorts: ports.map((p) => ({ ...p, nodeId: fitting.id })),
         nodesById: {
           [moved.id]: moved as AnyNode,
           [fitting.id]: fitting as AnyNode,
@@ -209,7 +202,7 @@ describe('planPipeVerticalOffsets', () => {
   )
 
   test('continues routing after a pipe riser collapse without needing a new drag', () => {
-    const bottom = planPipeElbowAtPort(portLike([0, 0, 0], [1, 0, 0]), [0, 1, 0], 3, 'pvc')
+    const bottom = planPipeElbowAtPort(portLike([0, 0, 0], [1, 0, 0]), [0, 1, 0], 3 * 0.0254, 'pvc')
     expect(bottom).toBeTruthy()
     if (!bottom) return
 
@@ -223,11 +216,6 @@ describe('planPipeVerticalOffsets', () => {
       dy: -2.4,
       profile: { diameter: topRun.diameter, pipeMaterial: topRun.pipeMaterial },
       connections: [runConnection(riser), fittingConnection(bottom.fitting)],
-      scenePorts: [
-        ...bottomPorts.map((p) => ({ ...p, nodeId: bottom.fitting.id })),
-        runPort(riser, bottom.collarPoint, [0, -1, 0]),
-        runPort(riser, riserTop, [0, 1, 0]),
-      ],
       nodesById: {
         [topRun.id]: topRun as AnyNode,
         [riser.id]: riser as AnyNode,

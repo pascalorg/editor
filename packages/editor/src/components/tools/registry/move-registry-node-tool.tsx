@@ -1,5 +1,6 @@
 'use client'
 
+import { nodeWith, patchWith } from '../../../lib/node-with'
 import '../../../three-types'
 
 import {
@@ -8,7 +9,7 @@ import {
   type AnyNodeId,
   analyzePortConnectivity,
   bboxCornerAnchors,
-  cascadeDirty,
+  beginSceneHistoryPauseSession,
   collectAlignmentAnchors,
   createSceneApi,
   emitter,
@@ -19,12 +20,14 @@ import {
   type GroupMoveSnapResult,
   getFloorPlacedElevation,
   getFloorPlacedFootprints,
+  keyTurn,
   type MovableConfig,
   movingFootprintAnchors,
   NON_PHYSICAL_HOST_KINDS,
   type NodeEvent,
   nodeRegistry,
   type ParentFrameSnapMatch,
+  type PlanBindingSnapResult,
   type PortConnectivity,
   resolveAlignment,
   resolveConnectivityUpdates,
@@ -34,6 +37,7 @@ import {
   type SurfaceRejectReason,
   sceneRegistry,
   spatialGridManager,
+  TUNING,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
@@ -41,9 +45,16 @@ import {
 import { isTypingTarget, useViewer, useViewerEngine } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { type Group, Vector3 } from 'three'
+import type { Group, Object3D } from 'three'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { commitFreshPlacementSubtree } from '../../../lib/fresh-planar-placement'
+import {
+  buildIntentPlanCommitPatch,
+  publishIntentPlanSnap,
+  resolveIntentPlanMoveSnap,
+} from '../../../lib/intent-plan-move'
+import { ownsRotationKey } from '../../../lib/node-rotation'
+import { onPlacementDragEnd } from '../../../lib/placement-drag-release'
 import {
   isFreshPlacementMetadata,
   stripPlacementMetadataFlags,
@@ -52,6 +63,7 @@ import {
   offsetPlanPositionByLocalCenter,
   resolvePrioritizedPlanarCursorPosition,
 } from '../../../lib/planar-cursor-placement'
+import { jointsCannotFollow, showRefusal } from '../../../lib/refusal'
 import { resolveAttachmentPreviewRotation } from '../../../lib/rigid-plan-svg-transform'
 import { createMovementSfxTick } from '../../../lib/sfx/movement-tick'
 import { sfxEmitter } from '../../../lib/sfx-bus'
@@ -70,7 +82,8 @@ import useEditor, {
 } from '../../../store/use-editor'
 import useFacingPose from '../../../store/use-facing-pose'
 import useInteractionScope from '../../../store/use-interaction-scope'
-import { swallowNextClick } from '../../editor/node-arrow-handles'
+import { SurfacePlacementFamilyTool } from '../families/placement-family-tool'
+import { steppedRotation } from '../item/placement-math'
 import { CursorSphere } from '../shared/cursor-sphere'
 import { DragBoundingBox } from '../shared/drag-bounding-box'
 import { getFloorStackPreviewPosition } from '../shared/floor-stack-preview'
@@ -80,7 +93,6 @@ import {
   type PointerSupportSurface,
   resolvePointerSupportSurface,
 } from '../shared/pointer-support-cap'
-import { createItemSurfaceGridDispatch, createRegistryItemSurfaceMove } from './item-surface-move'
 
 /** Snap a world-plan coordinate to the editor's active grid step (0.5 / 0.25
  *  / 0.1 / 0.05), read live so changing the step mid-drag takes effect. */
@@ -90,20 +102,21 @@ const snapToGridStep = (value: number) => {
   return Math.round(value / step) * step
 }
 
-/** 45° steps, matching the GLB item placement rotation. */
-const ROTATION_STEP = Math.PI / 4
-
+/**
+ * R/T while moving: round to the nearest 45°, then step one 45° increment.
+ * Null while wall-attached, or for a node that does not turn freely (its R
+ * flips or opens it).
+ */
 export function resolveMoveRotationStep(
   freeRotation: number,
-  delta: number,
+  direction: 1 | -1,
   attachmentRotation: number | null,
+  turns = true,
 ): number | null {
-  if (attachmentRotation !== null) return null
-  return freeRotation + delta
+  if (attachmentRotation !== null || !turns) return null
+  return steppedRotation(freeRotation, direction)
 }
 
-/** Default magnetic radius (meters, XZ) for `movable.portSnap`. */
-const PORT_SNAP_RADIUS_M = 0.5
 const VALID_COLOR = 0x22_c5_5e
 const INVALID_COLOR = 0xef_44_44
 
@@ -162,25 +175,25 @@ function resolvePortSnap(
   node: AnyNode,
   candidate: [number, number],
   config: { systems?: readonly string[]; radius?: number },
+  candidates: readonly AnyNode[],
 ): [number, number] | null {
   const nodePos = (node as { position?: [number, number, number] }).position
   if (!nodePos) return null
-  const ownPorts = nodeRegistry.get(node.type)?.ports?.(node)
+  const ownPorts = nodeRegistry.forNode(node)?.ports?.(node)
   if (!ownPorts || ownPorts.length === 0) return null
 
-  const radius = config.radius ?? PORT_SNAP_RADIUS_M
+  const radius = config.radius ?? TUNING.run.connectionMove
   const radiusSq = radius * radius
   const { systems } = config
   const dragDx = candidate[0] - nodePos[0]
   const dragDz = candidate[1] - nodePos[2]
 
-  const nodes = useScene.getState().nodes
   let bestDistSq = radiusSq
   let snap: [number, number] | null = null
 
-  for (const node2 of Object.values(nodes)) {
+  for (const node2 of candidates) {
     if (!node2 || node2.id === node.id) continue
-    const targets = nodeRegistry.get(node2.type)?.ports?.(node2)
+    const targets = nodeRegistry.forNode(node2)?.ports?.(node2)
     if (!targets) continue
     for (const target of targets) {
       if (systems && target.system !== undefined && !systems.includes(target.system)) continue
@@ -202,11 +215,6 @@ function resolvePortSnap(
   return snap
 }
 
-/** Figma-style alignment-snap threshold (meters), matching the 2D
- *  floor-plan overlay's `ALIGNMENT_THRESHOLD_M`. 8 cm gives a magnetic pull
- *  without fighting grid snap. Fixed for v1 — no zoom-scaling in 3D. */
-const ALIGNMENT_THRESHOLD_M = 0.08
-
 /**
  * Generic move tool for any registry-backed kind.
  *
@@ -224,7 +232,13 @@ const ALIGNMENT_THRESHOLD_M = 0.08
  */
 type ClickTriggerEvent = GridEvent | NodeEvent<AnyNode>
 
-export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
+export function MoveRegistryNodeTool({ node }: { node: AnyNode }) {
+  const placement = nodeRegistry.forNode(node)?.placement
+  if (placement && !placement.family) return <SurfacePlacementFamilyTool source={node} />
+  return <RegistryMoveTool node={node} />
+}
+
+function RegistryMoveTool({ node: source }: { node: AnyNode }) {
   const engine = useViewerEngine()
   const node = useMemo(
     () =>
@@ -233,8 +247,8 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         : source,
     [source],
   )
-  const itemSurfaceMove = useMemo(() => createRegistryItemSurfaceMove(node), [node])
   const suppressRaycastsRef = useRef<(() => void) | null>(null)
+  const intentPlanSnapRef = useRef<PlanBindingSnapResult | null>(null)
   const previewGroupRef = useRef<Group>(null)
   useFrame(() => {
     suppressRaycastsRef.current?.()
@@ -264,7 +278,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
   // `movable.parentFrame` (cabinet module ↔ its run). The tool converts the
   // plan-frame cursor through the capability's hooks and previews via
   // `useLiveNodeOverrides` so the parent's composite geometry re-flows.
-  const parentFrame = nodeRegistry.get(node.type)?.capabilities?.movable?.parentFrame ?? null
+  const parentFrame = nodeRegistry.forNode(node)?.capabilities?.movable?.parentFrame ?? null
   const frameParent = useMemo(
     () => parentFrame?.resolveParent(node, useScene.getState().nodes) ?? null,
     [parentFrame, node],
@@ -343,8 +357,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
   // position isn't in the level frame the spatial grid indexes. They may
   // still provide a parent-frame collision check and use the same bounds box.
   const collides =
-    !frameParent &&
-    floorPlacedCollides(nodeRegistry.get(node.type)?.capabilities?.floorPlaced, node)
+    !frameParent && floorPlacedCollides(nodeRegistry.forNode(node)?.capabilities?.floorPlaced, node)
   // Snapshot the scene once at drag-start — bounds depend on `node` (locked
   // for the lifetime of this tool) and any sibling state the kind reads. If a
   // future kind needs live sibling state mid-drag, switch to a subscribed
@@ -352,7 +365,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
   // avoids subscribing the whole `nodes` map.
   const dragBounds = useMemo(
     (): DragBoundsOverride | null =>
-      (nodeRegistry.get(node.type)?.capabilities?.dragBounds?.(node, useScene.getState().nodes) as
+      (nodeRegistry.forNode(node)?.capabilities?.dragBounds?.(node, useScene.getState().nodes) as
         | DragBoundsOverride
         | undefined) ?? null,
     [node],
@@ -365,7 +378,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
   const resolvedFootprint = useMemo(
     () =>
       dragBounds?.size ??
-      nodeRegistry.get(node.type)?.capabilities?.floorPlaced?.footprint?.(node)?.dimensions ??
+      nodeRegistry.forNode(node)?.capabilities?.floorPlaced?.footprint?.(node)?.dimensions ??
       null,
     [dragBounds, node],
   )
@@ -379,17 +392,14 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     (rotationY = rotationRef.current) =>
       parentFrame && frameParent
         ? parentFrame.parentRotationY(frameParent, useScene.getState().nodes) + rotationY
-        : itemSurfaceMove?.hosted
-          ? itemSurfaceMove.planPose(lastCursorRef.current, rotationY).rotationY
-          : rotationY,
-    [parentFrame, frameParent, itemSurfaceMove],
+        : rotationY,
+    [parentFrame, frameParent],
   )
   const visualPositionFor = useCallback(
     (position: [number, number, number], rotationY = rotationRef.current) => {
       if (parentFrame && frameParent) {
         return parentFrame.localToPlan(frameParent, position, useScene.getState().nodes)
       }
-      if (itemSurfaceMove?.hosted) return itemSurfaceMove.planPose(position, rotationY).position
       return getFloorStackPreviewPosition({
         node: useScene.getState().nodes[node.id] ?? node,
         position,
@@ -402,7 +412,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         maxElevation: supportCapRef.current,
       })
     },
-    [parentFrame, frameParent, node, itemSurfaceMove],
+    [parentFrame, frameParent, node],
   )
   const canonicalPositionFromPlan = useCallback(
     (planX: number, localY: number, planZ: number): [number, number, number] =>
@@ -420,26 +430,26 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     useFreshPlacementVisibility({ node })
   const preserveLevelAndElevation =
     !isFreshPlacement &&
-    nodeRegistry.get(node.type)?.capabilities?.movable?.preserveLevelAndElevation === true
+    nodeRegistry.forNode(node)?.capabilities?.movable?.preserveLevelAndElevation === true
   // Kinds that declare `movable.cursorAttached` (duct fittings) pin to the
   // cursor instead of preserving the grab offset — small connector-like
   // nodes read an offset drag as "lagging behind the mouse".
-  const cursorAttached = nodeRegistry.get(node.type)?.capabilities?.movable?.cursorAttached === true
+  const cursorAttached = nodeRegistry.forNode(node)?.capabilities?.movable?.cursorAttached === true
   // Kinds that declare `movable.portSnap` (duct terminals) magnetically
   // mate one of their own ports onto a nearby scene port while dragging —
   // a register collar drops onto a duct run end. Reads `def.ports` through
   // the core registry, so it stays layer-clean (no @pascal-app/nodes import).
-  const portSnapConfig = nodeRegistry.get(node.type)?.capabilities?.movable?.portSnap ?? null
+  const portSnapConfig = nodeRegistry.forNode(node)?.capabilities?.movable?.portSnap ?? null
   // Kind-owned magnetic snap for the generic 3D move path. Cabinets use this
   // to settle a dragged run flush against a wall without forking the move tool.
   const groupMoveSnapConfig =
-    nodeRegistry.get(node.type)?.capabilities?.movable?.groupMoveSnap ?? null
+    nodeRegistry.forNode(node)?.capabilities?.movable?.groupMoveSnap ?? null
   const groupMoveSnapPoseConfig =
-    nodeRegistry.get(node.type)?.capabilities?.movable?.groupMoveSnapPose ?? null
+    nodeRegistry.forNode(node)?.capabilities?.movable?.groupMoveSnapPose ?? null
   const movableValidityConfig =
-    (nodeRegistry.get(node.type)?.capabilities?.movable as MovableConfig | undefined) ?? null
+    (nodeRegistry.forNode(node)?.capabilities?.movable as MovableConfig | undefined) ?? null
   const gridSnapPositionConfig =
-    nodeRegistry.get(node.type)?.capabilities?.movable?.gridSnapPosition ?? null
+    nodeRegistry.forNode(node)?.capabilities?.movable?.gridSnapPosition ?? null
   // Mirrors of `valid` / Alt for the event handlers inside the effect, which
   // can't read React state without stale closures.
   const validRef = useRef(true)
@@ -451,7 +461,17 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
 
   useEffect(() => {
     const ownsSubtree = useInteractionScope.getState().adoptSubtree(node.id)
-    useScene.temporal.getState().pause()
+    // One pause session for the whole move; the drop is one recorded step of it.
+    const history = beginSceneHistoryPauseSession(useScene, { gesture: node.id })
+    /** Every write of the drop in one document transaction: one undo step. */
+    const recordDrop = (write: () => void) =>
+      history.commitStep(() =>
+        // i18n-ignore: internal transaction label, never displayed.
+        useScene.document.transact({ origin: 'local', history: 'record', label: 'move' }, () =>
+          write(),
+        ),
+      )
+    const stored = !!useScene.getState().nodes[node.id]
     const movementSfx = createMovementSfxTick()
     dragAnchorRef.current = null
     hasMovedRef.current = false
@@ -472,7 +492,6 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     setCursorRotationY(previewRotationY(originalRotationY))
     lastCursorRef.current = originalPosition
     let floorY = originalPosition[1]
-    let centeredAfterHost = false
     let committed = false
     const isNew = isFreshPlacement
 
@@ -488,7 +507,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       const nodes = useScene.getState().nodes
       const current = nodes[node.id] ?? node
       return (
-        nodeRegistry.get(current.type)?.capabilities?.movable?.resolvePosition?.({
+        nodeRegistry.forNode(current)?.capabilities?.movable?.resolvePosition?.({
           node: current,
           position,
           nodes,
@@ -500,7 +519,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       if (!preserveLevelAndElevation) return position
       const rotation = toCommitRotation(yaw)
       const currentNodes = useScene.getState().nodes
-      const effectiveNode = { ...node, position, rotation } as AnyNode
+      const effectiveNode = nodeWith(node, { position, rotation })
       const lift = getFloorPlacedElevation({
         node: effectiveNode,
         nodes: { ...currentNodes, [node.id]: effectiveNode },
@@ -515,7 +534,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         ? findLevelAncestorId(node.id, useScene.getState().nodes)
         : null) ??
       useViewer.getState().selection.levelId ??
-      (itemSurfaceMove ? findLevelAncestorId(node.id, useScene.getState().nodes) : node.parentId)
+      node.parentId
 
     const getVisualPosition = visualPositionFor
     const applyMeshPose = (position: [number, number, number], rotationY = rotationRef.current) => {
@@ -524,56 +543,53 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       object.position.set(...position)
       object.rotation.y = rotationY
     }
-    const markMovedNodeDirty = () => {
-      if (useScene.getState().nodes[node.id]) {
-        for (const id of cascadeDirty(node.id as AnyNodeId, { scene: createSceneApi(useScene) }))
-          useScene.getState().markDirty(id)
-      }
+    const applyRestingPose = (
+      position: [number, number, number],
+      rotationY = rotationRef.current,
+    ) => {
+      // Clearing the live transform already restored the compiler's floor-lifted frame.
+      if (!sceneRegistry.nodes.get(node.id)?.userData.compilerStandIn)
+        applyMeshPose(position, rotationY)
     }
-
     // Connectivity follow (duct fittings): the moved node with its live drag
     // transform, so `def.ports` recomputes for `resolveConnectivityUpdates`.
     // Uses the logical (un-stacked) position + Y rotation that commit writes,
     // not the floor-lifted visual position.
     const buildPreviewNode = (position: [number, number, number], rotationY: number): AnyNode =>
-      ({
-        ...(node as Record<string, unknown>),
+      nodeWith(node, {
         position,
         rotation: toCommitRotation(rotationY),
-      }) as AnyNode
+      })
 
     // Resolve the patches that keep connected ductwork attached and preview
     // them through `useLiveNodeOverrides` (transient — no history churn;
     // GeometrySystem merges overrides via getEffectiveNode). Each connected
     // node is re-dirtied so its geometry rebuilds against the new override.
-    // False, previewing nothing, when the connected joints cannot follow.
-    const previewConnectivity = (
-      position: [number, number, number],
-      rotationY: number,
-    ): boolean => {
+    // Joints that cannot follow stay at rest, and the drop there commits nothing.
+    const previewConnectivity = (position: [number, number, number], rotationY: number) => {
       const connectivity = connectivityRef.current
-      if (!connectivity) return true
+      if (!connectivity) return
       const updates = resolveConnectivityUpdates(
         connectivity,
         buildPreviewNode(position, rotationY),
       )
-      if (!updates) return false
-      if (updates.length === 0) return true
+      showRefusal(updates ? null : jointsCannotFollow(), position)
+      const ids = updates?.map((u) => u.id) ?? []
+      clearConnectivityOverrides(ids)
+      if (!updates?.length) return
       useLiveNodeOverrides
         .getState()
         .setMany(updates.map((u) => [u.id, u.data as Record<string, unknown>] as const))
-      overriddenIdsRef.current = updates.map((u) => u.id)
-      for (const u of updates) {
-        if (useScene.getState().nodes[u.id]) useScene.getState().markDirty(u.id)
-      }
-      return true
+      overriddenIdsRef.current = ids
     }
 
-    const clearConnectivityOverrides = () => {
+    const clearConnectivityOverrides = (kept: readonly AnyNodeId[] = []) => {
       for (const id of overriddenIdsRef.current) {
+        if (kept.includes(id)) continue
         useLiveNodeOverrides.getState().clear(id)
         if (useScene.getState().nodes[id]) useScene.getState().markDirty(id)
       }
+      overriddenIdsRef.current = []
     }
 
     const syncParentFramePreview = (position: [number, number, number]) => {
@@ -600,12 +616,6 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       }
       useLiveNodeOverrides.getState().setMany(entries)
       parentFramePreviewIdsRef.current = [...nextIds]
-
-      const scene = useScene.getState()
-      for (const [id] of entries) {
-        if (scene.nodes[id]) scene.markDirty(id)
-      }
-      if (frameParent.id !== node.id) scene.markDirty(frameParent.id as AnyNodeId)
     }
 
     const clearParentFramePreview = () => {
@@ -627,25 +637,14 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     // override so the user can drop on top of an existing item on purpose. Only
     // shelves show the box, so this no-ops for every other movable kind.
     const recomputeValidity = () => {
-      const rejection = itemSurfaceMove?.rejection ?? null
-      setSurfaceRejection(rejection)
-      if (rejection) {
-        validRef.current = false
-        setValid(false)
-        return
-      }
       if (!boxDimensions && !movableValidityConfig) return
-      if (altRef.current || itemSurfaceMove?.hosted) {
-        const valid = !itemSurfaceMove?.hosted || itemSurfaceMove.valid
-        validRef.current = valid
-        setValid(valid)
+      if (altRef.current) {
+        validRef.current = true
+        setValid(true)
         return
       }
       if (parentFrameCollides && frameParent && parentFrame?.isValidPosition) {
-        const candidate = {
-          ...(node as Record<string, unknown>),
-          position: lastCursorRef.current,
-        } as AnyNode
+        const candidate = nodeWith(node, { position: lastCursorRef.current })
         const validPosition = parentFrame.isValidPosition({
           node: candidate,
           parent: frameParent,
@@ -664,9 +663,8 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       }
       const livePosition = lastCursorRef.current
       const liveRotation = previewRotationY(rotationRef.current)
-      const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
-      const effectiveNode = {
-        ...((useScene.getState().nodes[node.id] ?? node) as Record<string, unknown>),
+      const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
+      const effectiveNode = nodeWith(useScene.getState().nodes[node.id] ?? node, {
         position: livePosition,
         rotation: Array.isArray((node as { rotation?: unknown }).rotation)
           ? [
@@ -675,7 +673,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
               ((node as { rotation?: unknown }).rotation as [number?, number?, number?])[2] ?? 0,
             ]
           : rotationRef.current,
-      } as AnyNode
+      })
       const footprints = floorPlaced
         ? getFloorPlacedFootprints(floorPlaced, effectiveNode, { nodes: useScene.getState().nodes })
         : []
@@ -725,21 +723,29 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     // We restore the original raycast on cleanup.
     const restoreRaycasts: Array<() => void> = []
     if (engine) restoreRaycasts.push(engine.compiler.suppressPicking(node.id))
-    const suppressed = new WeakSet<object>()
-    const suppressRaycasts = () => {
-      sceneRegistry.nodes.get(node.id)?.traverse((child) => {
-        if (suppressed.has(child)) return
-        suppressed.add(child)
-        const original = child.raycast
-        child.raycast = () => {}
-        restoreRaycasts.push(() => {
-          child.raycast = original
-        })
+    const suppressed = new WeakSet<Object3D>()
+    const suppressTree = (object: Object3D) => {
+      if (object.userData.compilerStandIn || suppressed.has(object)) return
+      suppressed.add(object)
+      const original = object.raycast
+      object.raycast = () => {}
+      const onChildAdded = (event: { child: Object3D }) => suppressTree(event.child)
+      object.addEventListener('childadded', onChildAdded)
+      restoreRaycasts.push(() => {
+        object.raycast = original
+        object.removeEventListener('childadded', onChildAdded)
       })
+      for (const child of object.children) suppressTree(child)
     }
-    // Reparenting remounts the renderer, so new meshes must also let the cursor ray through.
+    const suppressRaycasts = () => {
+      const object = sceneRegistry.nodes.get(node.id)
+      if (object) suppressTree(object)
+    }
     suppressRaycastsRef.current = suppressRaycasts
     suppressRaycasts()
+    const portCandidates = [...nodeRegistry.kindEntries()].flatMap(([kind, definition]) =>
+      definition.ports ? useScene.document.byKind(kind) : [],
+    )
 
     // Static alignment candidates — anchors of every OTHER alignable object
     // (items, walls, fences, slabs, ceilings, columns) ON THE SAME LEVEL,
@@ -759,81 +765,13 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     // fittings are mated to this node's ports so they can follow the drag.
     connectivityRef.current = null
     overriddenIdsRef.current = []
-    if (!isNew && nodeRegistry.get(node.type)?.ports) {
+    if (!isNew && nodeRegistry.forNode(node)?.ports) {
       const snapshot = analyzePortConnectivity(node, useScene.getState().nodes)
       if (snapshot.connections.length > 0) connectivityRef.current = snapshot
     }
 
-    const applySurfacePose = (pose: { position: [number, number, number]; rotationY: number }) => {
-      lastCursorRef.current = pose.position
-      rotationRef.current = pose.rotationY
-      freeRotationRef.current = pose.rotationY
-      attachmentRotationRef.current = null
-      centeredAfterHost = true
-      dragAnchorRef.current = null
-      hasMovedRef.current = true
-      revealFreshPlacement()
-      setCursorPosition(getVisualPosition(pose.position))
-      setCursorRotationY(previewRotationY(pose.rotationY))
-      useAlignmentGuides.getState().clear()
-      recomputeValidity()
-    }
-    const detachSurface = (
-      worldPosition: [number, number, number],
-      leaveEvent?: NodeEvent<AnyNode>,
-    ) => {
-      const pose = leaveEvent
-        ? itemSurfaceMove?.leave(leaveEvent, rotationRef.current)
-        : itemSurfaceMove?.detach(worldPosition, rotationRef.current)
-      if (!pose) return
-      floorY = 0
-      const pointed = resolvePointerSupportSurface(cameraRef.current, worldPosition)
-      supportCapRef.current = pointed?.elevation ?? null
-      supportSurfaceRef.current = pointed
-      applySurfacePose(pose)
-      applyMeshPose(pose.position)
-    }
-    let lastSurfaceEvent: NodeEvent<AnyNode> | null = null
-    const onItemMove = (event: NodeEvent<AnyNode>) => {
-      if (committed || !resolvedFootprint || !itemSurfaceMove) return
-      lastSurfaceEvent = event
-      const pose = itemSurfaceMove.enter(event, resolvedFootprint, rotationRef.current)
-      if (pose) {
-        applySurfacePose(pose)
-        // Compare floor and host movement in the same plan frame, never host-local storage.
-        const point = new Vector3(...pose.worldPosition)
-        const levelId = currentLevelId()
-        if (levelId) sceneRegistry.nodes.get(levelId)?.worldToLocal(point)
-        movementSfx.tick({
-          coords: [point.x, point.z],
-          gridSnapActive: isGridSnapActive(),
-          gridStep: useEditor.getState().gridSnapStep,
-        })
-      } else {
-        if (
-          itemSurfaceMove.hosted &&
-          (itemSurfaceMove.rejection === 'footprint-outside-surface' ||
-            itemSurfaceMove.rejection === 'footprint-exceeds-host' ||
-            itemSurfaceMove.rejection === 'no-surface')
-        )
-          detachSurface(event.position)
-        recomputeValidity()
-      }
-    }
-    const onItemLeave = (event: NodeEvent<AnyNode>) => {
-      if (!itemSurfaceMove?.hosted || committed) return
-      if (event.node.id !== useScene.getState().nodes[node.id]?.parentId) return
-      event.stopPropagation()
-      detachSurface(event.position, event)
-    }
-
     const onGridMove = (event: GridEvent) => {
-      const blocked = Boolean(itemSurfaceMove?.blocksGrid(event, cameraRef.current))
-      if (!committed && !blocked) {
-        itemSurfaceMove?.clearRejectionForGrid(event)
-        detachSurface(event.position)
-      }
-      if (committed || blocked) return
+      if (committed) return
       // The pointer decides the target surface AND the cursor plan point,
       // both resolved from the true camera ray in one place. The event's
       // own hit can't be used directly: its plane rides at the ghost's
@@ -858,7 +796,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
 
       const magnetic = isMagneticSnapActive()
       const attachmentEnabled = magnetic || isGridSnapActive()
-      const absolute = useAbsoluteCursorPlacement || cursorAttached || centeredAfterHost
+      const absolute = useAbsoluteCursorPlacement || cursorAttached
       const centerOffset: [number, number, number] =
         absolute && dragBounds?.center
           ? offsetPlanPositionByLocalCenter(
@@ -868,6 +806,10 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
             )
           : [0, 0, 0]
       let attachmentRotationY: number | null = null
+      let kindAttachmentSnapped = false
+      const planSnapState: { current: PlanBindingSnapResult | null } = { current: null }
+      const liveMoveNode = useScene.getState().nodes[node.id] ?? node
+      const hasIntentPlan = Boolean(nodeRegistry.forNode(liveMoveNode)?.intent?.plan)
       const resolved = resolvePrioritizedPlanarCursorPosition({
         cursor: [rawX, rawZ],
         original: [originalPlanPosition[0], originalPlanPosition[2]],
@@ -905,37 +847,64 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
               }
             : undefined,
         resolveAttachment:
-          attachmentEnabled && (groupMoveSnapPoseConfig || groupMoveSnapConfig)
+          (attachmentEnabled && (groupMoveSnapPoseConfig || groupMoveSnapConfig)) || hasIntentPlan
             ? ([planX, planZ]) => {
-                const snapArgs: Parameters<NonNullable<typeof groupMoveSnapPoseConfig>>[0] = {
-                  node,
-                  candidatePosition: canonicalPositionFromPlan(planX, floorY, planZ),
-                  candidateRotation:
-                    absolute && dragBounds?.center ? freeRotationRef.current : rotationRef.current,
-                  movingIds: [node.id as AnyNodeId],
-                  nodes: useScene.getState().nodes as Record<string, AnyNode>,
-                  levelId: (currentLevelId() as AnyNodeId | null) ?? null,
+                if (attachmentEnabled && (groupMoveSnapPoseConfig || groupMoveSnapConfig)) {
+                  const snapArgs: Parameters<NonNullable<typeof groupMoveSnapPoseConfig>>[0] = {
+                    node,
+                    candidatePosition: canonicalPositionFromPlan(planX, floorY, planZ),
+                    candidateRotation:
+                      absolute && dragBounds?.center
+                        ? freeRotationRef.current
+                        : rotationRef.current,
+                    movingIds: [node.id as AnyNodeId],
+                    nodes: useScene.getState().nodes as Record<string, AnyNode>,
+                    levelId: (currentLevelId() as AnyNodeId | null) ?? null,
+                  }
+                  const snappedPosition: GroupMoveSnapResult | null = groupMoveSnapPoseConfig
+                    ? groupMoveSnapPoseConfig(snapArgs)
+                    : (() => {
+                        const position = groupMoveSnapConfig?.(snapArgs)
+                        return position ? { position } : null
+                      })()
+                  if (snappedPosition) {
+                    kindAttachmentSnapped = true
+                    attachmentRotationY = snappedPosition.rotation ?? null
+                    const snappedPlanPosition = getVisualPosition(
+                      snappedPosition.position,
+                      snappedPosition.rotation ?? rotationRef.current,
+                    )
+                    return [snappedPlanPosition[0], snappedPlanPosition[2]]
+                  }
                 }
-                const snappedPosition: GroupMoveSnapResult | null = groupMoveSnapPoseConfig
-                  ? groupMoveSnapPoseConfig(snapArgs)
-                  : (() => {
-                      const position = groupMoveSnapConfig?.(snapArgs)
-                      return position ? { position } : null
-                    })()
-                if (!snappedPosition) return null
-                attachmentRotationY = snappedPosition.rotation ?? null
-                const snappedPlanPosition = getVisualPosition(
-                  snappedPosition.position,
-                  snappedPosition.rotation ?? rotationRef.current,
-                )
-                return [snappedPlanPosition[0], snappedPlanPosition[2]]
+                // Resolve intent datum snaps against the unquantized cursor proposal BEFORE grid
+                // quantization so off-grid axis crossings (e.g. 0.25/0.25 on a 0.5 m grid) bind both axes.
+                if (hasIntentPlan) {
+                  const candidatePos = canonicalPositionFromPlan(planX, floorY, planZ)
+                  const resolvedPlan = resolveIntentPlanMoveSnap({
+                    node: liveMoveNode,
+                    nodes: useScene.getState().nodes,
+                    point: [candidatePos[0], candidatePos[2]],
+                    levelId: currentLevelId(),
+                    enabled: attachmentEnabled,
+                  })
+                  planSnapState.current = resolvedPlan
+                  if (resolvedPlan && !resolvedPlan.willUnbind) {
+                    const snappedPlanPosition = getVisualPosition(
+                      [resolvedPlan.point[0], candidatePos[1], resolvedPlan.point[1]],
+                      rotationRef.current,
+                    )
+                    return [snappedPlanPosition[0], snappedPlanPosition[2]]
+                  }
+                }
+                return null
               }
             : undefined,
       })
       dragAnchorRef.current = resolved.anchor
       let [x, z] = resolved.point
       const attachmentSnapped = resolved.attachmentSnapped
-      attachmentRotationRef.current = attachmentSnapped ? attachmentRotationY : null
+      attachmentRotationRef.current = kindAttachmentSnapped ? attachmentRotationY : null
       const nextRotationY = resolveAttachmentPreviewRotation(
         freeRotationRef.current,
         attachmentRotationRef.current,
@@ -945,32 +914,40 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         setCursorRotationY(previewRotationY(nextRotationY))
       }
 
-      // Figma-style alignment snap layered on top of grid snap: when the
-      // moving item's edge lines up (on X or Z) with another item's edge,
-      // publish a guide. The guide connects to the nearest real corner of the
-      // candidate (resolver tie-break), so the dot always sits on an actual
-      // point. Alignment "lines" are DISPLAYED in every mode except Off
-      // (isAlignmentGuideActive); the magnetic pull toward them applies only in
-      // 'lines' mode (magnetic). Alt is force-place, not a snap bypass.
-      if (!attachmentSnapped && isAlignmentGuideActive() && alignmentCandidates.length > 0) {
-        const result = resolveAlignment({
-          moving: movingDragBoundsAnchors(
-            node,
-            dragBounds,
-            x,
-            z,
-            previewRotationY(rotationRef.current),
-          ),
-          candidates: alignmentCandidates,
-          threshold: ALIGNMENT_THRESHOLD_M,
-        })
-        if (result.snap && magnetic) {
-          x += result.snap.dx
-          z += result.snap.dz
-        }
-        useAlignmentGuides.getState().set(result.guides)
+      const planSnap = planSnapState.current
+      intentPlanSnapRef.current = planSnap
+      if (planSnap && !planSnap.willUnbind) {
+        useAlignmentGuides.getState().set([])
+        publishIntentPlanSnap(planSnap)
       } else {
-        useAlignmentGuides.getState().clear()
+        publishIntentPlanSnap(planSnap)
+        // Figma-style alignment snap layered on top of grid snap: when the
+        // moving item's edge lines up (on X or Z) with another item's edge,
+        // publish a guide. The guide connects to the nearest real corner of the
+        // candidate (resolver tie-break), so the dot always sits on an actual
+        // point. Alignment "lines" are DISPLAYED in every mode except Off
+        // (isAlignmentGuideActive); the magnetic pull toward them applies only in
+        // 'lines' mode (magnetic). Alt is force-place, not a snap bypass.
+        if (!attachmentSnapped && isAlignmentGuideActive() && alignmentCandidates.length > 0) {
+          const result = resolveAlignment({
+            moving: movingDragBoundsAnchors(
+              node,
+              dragBounds,
+              x,
+              z,
+              previewRotationY(rotationRef.current),
+            ),
+            candidates: alignmentCandidates,
+            threshold: TUNING.line.align,
+          })
+          if (result.snap && magnetic) {
+            x += result.snap.dx
+            z += result.snap.dz
+          }
+          useAlignmentGuides.getState().set(result.guides)
+        } else {
+          useAlignmentGuides.getState().set([])
+        }
       }
 
       // Magnetic port snap (duct terminals): mate a collar onto a nearby
@@ -982,7 +959,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         // this the snap solver mates the pre-rotation collar and commit then
         // writes the rotated node offset from the port it visually snapped to.
         const snapNode = buildPreviewNode(originalPosition, rotationRef.current)
-        const mated = resolvePortSnap(snapNode, [x, z], portSnapConfig)
+        const mated = resolvePortSnap(snapNode, [x, z], portSnapConfig, portCandidates)
         if (mated) {
           x = mated[0]
           z = mated[1]
@@ -1029,11 +1006,10 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       }
       if (!preserveLevelAndElevation && !parentFrame && pointed?.sourceNodeId) {
         const rotation = toCommitRotation(rotationRef.current)
-        const effectiveNode = {
-          ...((useScene.getState().nodes[node.id] ?? node) as Record<string, unknown>),
+        const effectiveNode = nodeWith(useScene.getState().nodes[node.id] ?? node, {
           position,
           rotation,
-        } as AnyNode
+        })
         position = resolveFrozenFloorPlacementPatch(
           effectiveNode,
           { ...useScene.getState().nodes, [node.id]: effectiveNode },
@@ -1046,10 +1022,8 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         ).position
       }
       position = resolvePosition(keepStartingElevation(position, rotationRef.current))
-      // Carry connected ductwork along (preview only — committed on drop). A
-      // position the connected joints cannot follow holds the last frame,
-      // which is what the drop commits.
-      if (!previewConnectivity(position, rotationRef.current)) return
+      // Carry connected ductwork along (preview only — committed on drop).
+      previewConnectivity(position, rotationRef.current)
       const visualPosition = getVisualPosition(position)
       hasMovedRef.current = true
       setCursorPosition(visualPosition)
@@ -1076,29 +1050,13 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         supportElevationCap: supportCapRef.current ?? undefined,
       })
       syncParentFramePreview(position)
-      markMovedNodeDirty()
 
       const soundStep = {
         coords: [x, z],
         gridSnapActive: isGridSnapActive() && !attachmentSnapped,
         gridStep: useEditor.getState().gridSnapStep,
       }
-      if (itemSurfaceMove) {
-        movementSfx.schedule(
-          soundStep,
-          () => !itemSurfaceMove.blocksGrid(event, cameraRef.current),
-          true,
-        )
-      } else movementSfx.tick(soundStep, true)
-    }
-
-    const gridDispatch = createItemSurfaceGridDispatch(onGridMove)
-    const receiveGridMove = (event: GridEvent) => {
-      if (itemSurfaceMove?.hosted) gridDispatch.schedule(event)
-      else {
-        gridDispatch.cancel()
-        onGridMove(event)
-      }
+      movementSfx.tick(soundStep, true)
     }
 
     /** Commit the move at the latest cursor position. Shared by every
@@ -1126,9 +1084,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       // finds the fresh draft already deleted and takes the orphan re-create
       // path below, minting a hidden ghost copy and replaying the SFX.
       if (committed) return
-      gridDispatch.flush()
       movementSfx.flush()
-      if (itemSurfaceMove?.rejection || (itemSurfaceMove?.hosted && !itemSurfaceMove.valid)) return
       // Ignore a commit that fires before the cursor has moved into place —
       // it's the stray trailing click of whatever armed this move, not a
       // deliberate drop. Prevents preset re-arm from double-placing.
@@ -1143,39 +1099,44 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       let committedId = node.id as AnyNodeId
 
       if (useScene.getState().nodes[node.id]) {
-        const effectiveNode = {
-          ...((useScene.getState().nodes[node.id] ?? node) as Record<string, unknown>),
-          position,
-          rotation,
-        } as AnyNode
-        const data = {
-          ...(itemSurfaceMove ? { parentId: effectiveNode.parentId } : {}),
-          position,
-          rotation,
-          // The pointer cap makes the persisted host reproduce the capped
-          // election — a drop under a deck stores the aimed-at lower slab
-          // (or the ground), not the deck hanging above.
-          ...(preserveLevelAndElevation
-            ? {}
-            : resolveSupportSlabPatch(
-                effectiveNode,
-                {
-                  ...useScene.getState().nodes,
-                  [node.id]: effectiveNode,
-                },
-                {
-                  maxElevation: supportCapRef.current,
-                  preferredSlabId: supportSurfaceRef.current?.supportSlabId,
-                  pinSupport: supportSurfaceRef.current?.sourceNodeId != null,
-                },
-              )),
-          ...(isNew
+        const liveCommitNode = useScene.getState().nodes[node.id] ?? node
+        // A move that did not turn it leaves its rotation to whoever changed it meanwhile.
+        const turn = isNew || rotationRef.current !== originalRotationY ? { rotation } : {}
+        const effectiveNode = nodeWith(liveCommitNode, { position }, turn)
+        const planBindingPatch = buildIntentPlanCommitPatch(
+          liveCommitNode,
+          intentPlanSnapRef.current,
+        )
+        const data = patchWith(
+          { position },
+          turn,
+          planBindingPatch,
+          {
+            // The pointer cap makes the persisted host reproduce the capped
+            // election — a drop under a deck stores the aimed-at lower slab
+            // (or the ground), not the deck hanging above.
+            ...(preserveLevelAndElevation
+              ? {}
+              : resolveSupportSlabPatch(
+                  effectiveNode,
+                  {
+                    ...useScene.getState().nodes,
+                    [node.id]: effectiveNode,
+                  },
+                  {
+                    maxElevation: supportCapRef.current,
+                    preferredSlabId: supportSurfaceRef.current?.supportSlabId,
+                    pinSupport: supportSurfaceRef.current?.sourceNodeId != null,
+                  },
+                )),
+          },
+          isNew
             ? {
                 metadata: stripPlacementMetadataFlags(node.metadata),
                 visible: true,
               }
-            : null),
-        } as Partial<AnyNode>
+            : null,
+        )
 
         if (isNew) {
           const finalId = commitFreshPlacementSubtree(node.id as AnyNodeId, data, (reason) => {
@@ -1190,47 +1151,46 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
           // batch as the moved node so the whole thing is one undo step.
           const connectivityUpdates = connectivityRef.current
             ? resolveConnectivityUpdates(
-                connectivityRef.current,
+                analyzePortConnectivity(liveCommitNode, useScene.getState().nodes),
                 buildPreviewNode(position, rotationRef.current),
               )?.filter((u) => useScene.getState().nodes[u.id])
             : []
           if (!connectivityUpdates) return
           const surfaceId = surfaceAttachmentId(effectiveNode)
-          itemSurfaceMove?.restore()
-          useScene.temporal.getState().resume()
-          useScene
-            .getState()
-            .updateNodes([
-              { id: node.id as AnyNodeId, data },
-              ...surfaceAttachmentUpdates(node.id, effectiveNode.parentId, surfaceId),
-              ...connectivityUpdates,
-            ])
-          // Kind-owned derived-state maintenance after a parent-frame move
-          // (cabinet run re-flow + linked corner-run re-anchor). Runs in the
-          // resumed window so its writes are undoable alongside the move.
-          if (parentFrame?.onCommit && frameParent) {
-            const liveNode = useScene.getState().nodes[node.id as AnyNodeId]
-            const liveParent = useScene.getState().nodes[frameParent.id as AnyNodeId]
-            if (liveNode && liveParent) {
-              parentFrame.onCommit(liveNode, liveParent, createSceneApi(useScene))
-              const committedNodes = useScene.getState().nodes
-              const committedParent = committedNodes[frameParent.id as AnyNodeId]
-              if (committedParent) {
-                useScene
-                  .getState()
-                  .updateNode(
-                    committedParent.id,
-                    resolveSupportSlabPatch(committedParent, committedNodes),
-                  )
+          recordDrop(() => {
+            useScene
+              .getState()
+              .updateNodes([
+                { id: node.id as AnyNodeId, data },
+                ...surfaceAttachmentUpdates(node.id, effectiveNode.parentId, surfaceId),
+                ...connectivityUpdates,
+              ])
+            // Kind-owned derived-state maintenance after a parent-frame move
+            // (cabinet run re-flow + linked corner-run re-anchor). Runs in the
+            // resumed window so its writes are undoable alongside the move.
+            if (parentFrame?.onCommit && frameParent) {
+              const liveNode = useScene.getState().nodes[node.id as AnyNodeId]
+              const liveParent = useScene.getState().nodes[frameParent.id as AnyNodeId]
+              if (liveNode && liveParent) {
+                parentFrame.onCommit(liveNode, liveParent, createSceneApi(useScene))
+                const committedNodes = useScene.getState().nodes
+                const committedParent = committedNodes[frameParent.id as AnyNodeId]
+                if (committedParent) {
+                  useScene
+                    .getState()
+                    .updateNode(
+                      committedParent.id,
+                      resolveSupportSlabPatch(committedParent, committedNodes),
+                    )
+                }
               }
             }
-          }
-          useScene.temporal.getState().pause()
+          })
           committed = true
         }
-      } else if (node.parentId) {
+      } else if (node.parentId && (isNew || !stored)) {
         // Orphan re-create path: re-parse via the registry's schema.
-        const def = nodeRegistry.get(node.type)
+        const def = nodeRegistry.forNode(node)
         if (def) {
           const reparsed = def.schema.parse({
             ...(node as Record<string, unknown>),
@@ -1245,7 +1205,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
             ...(preserveLevelAndElevation
               ? {}
               : resolveSupportSlabPatch(
-                  { ...reparsed, parentId: node.parentId } as AnyNode,
+                  nodeWith(reparsed, { parentId: node.parentId }),
                   {
                     ...useScene.getState().nodes,
                     [reparsed.id]: reparsed,
@@ -1257,9 +1217,9 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
                   },
                 )),
           }) as AnyNode
-          useScene.temporal.getState().resume()
-          useScene.getState().createNode(committedNode, node.parentId as AnyNodeId)
-          useScene.temporal.getState().pause()
+          recordDrop(() =>
+            useScene.getState().createNode(committedNode, node.parentId as AnyNodeId),
+          )
           committed = true
         }
       }
@@ -1272,14 +1232,14 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       // overrides so the renderers read the canonical path/position.
       clearConnectivityOverrides()
       clearParentFramePreview()
-      applyMeshPose(position)
+      applyRestingPose(position)
 
       useAlignmentGuides.getState().clear()
       if (isNew && committed) {
         useViewer.getState().setSelection({ selectedIds: [committedId] })
       }
 
-      sfxEmitter.emit('sfx:item-place')
+      if (committed) sfxEmitter.emit('sfx:item-place')
       useEditor.getState().setMovingNodeOrigin('3d')
       exitMoveMode()
 
@@ -1309,21 +1269,18 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         return
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      let delta = 0
-      if (e.key === 'r' || e.key === 'R') delta = ROTATION_STEP
-      else if (e.key === 't' || e.key === 'T') delta = -ROTATION_STEP
-      else return
+      const direction = keyTurn(e.key)
+      if (!direction) return
       e.preventDefault()
       const nextFreeRotation = resolveMoveRotationStep(
         freeRotationRef.current,
-        delta,
+        direction,
         attachmentRotationRef.current,
+        !ownsRotationKey(node),
       )
       if (nextFreeRotation === null) return
-      const hostedPose = itemSurfaceMove?.rotate(nextFreeRotation)
-      let position = hostedPose?.position ?? lastCursorRef.current
+      let position = lastCursorRef.current
       if (
-        !hostedPose &&
         hasMovedRef.current &&
         (useAbsoluteCursorPlacement || cursorAttached) &&
         dragBounds?.center
@@ -1340,12 +1297,10 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         )
         position = canonicalPositionFromPlan(planOrigin[0], position[1], planOrigin[2])
       }
-      const rotationY = hostedPose?.rotationY ?? nextFreeRotation
+      const rotationY = nextFreeRotation
       position = keepStartingElevation(position, rotationY)
-      // Rotating the fitting swings its collars — connected ducts follow. A
-      // swing they cannot follow holds the last frame; a surface-hosted node
-      // has already turned with its host, so its drop refuses instead.
-      if (!previewConnectivity(position, rotationY) && !hostedPose) return
+      // Rotating the fitting swings its collars — connected ducts follow.
+      previewConnectivity(position, rotationY)
       sfxEmitter.emit('sfx:item-rotate')
       lastCursorRef.current = position
       freeRotationRef.current = rotationY
@@ -1354,18 +1309,14 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       const visualPosition = getVisualPosition(position)
       setCursorPosition(visualPosition)
       applyMeshPose(position)
-      if (!itemSurfaceMove?.hosted)
-        useLiveTransforms.getState().set(node.id, {
-          position,
-          rotation: rotationRef.current,
-          supportElevationCap: supportCapRef.current ?? undefined,
-        })
+      useLiveTransforms.getState().set(node.id, {
+        position,
+        rotation: rotationRef.current,
+        supportElevationCap: supportCapRef.current ?? undefined,
+      })
       syncParentFramePreview(position)
-      markMovedNodeDirty()
       // Rotation changes the footprint's collision span — re-check validity.
-      if (!itemSurfaceMove?.hosted && itemSurfaceMove?.rejection && lastSurfaceEvent)
-        onItemMove(lastSurfaceEvent)
-      else recomputeValidity()
+      recomputeValidity()
     }
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === 'Alt') {
@@ -1376,22 +1327,16 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
 
-    const surfaceKinds = Array.from(nodeRegistry.entries(), ([kind]) => kind).filter(
+    const surfaceKinds = Array.from(nodeRegistry.kindEntries(), ([kind]) => kind).filter(
       (kind) => !NON_PHYSICAL_HOST_KINDS.includes(kind),
     )
     for (const kind of surfaceKinds) {
-      emitter.on(`${kind}:enter` as never, onItemMove)
-      emitter.on(`${kind}:move` as never, onItemMove)
-      emitter.on(`${kind}:leave` as never, onItemLeave)
       emitter.on(`${kind}:click` as never, commitAtCursor)
     }
-    emitter.on('grid:move', receiveGridMove)
+    emitter.on('grid:move', onGridMove)
     emitter.on('grid:click', commitAtCursor)
 
-    const onPlacementDragPointerUp = (event: PointerEvent) => {
-      if (!useEditor.getState().placementDragMode) return
-      if (event.button !== 0) return
-      swallowNextClick()
+    const putDown = (event: PointerEvent) => {
       if (!hasMovedRef.current) {
         exitMoveMode()
         return
@@ -1401,13 +1346,11 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         stopPropagation: () => event.stopPropagation(),
       } as unknown as ClickTriggerEvent)
     }
-    window.addEventListener('pointerup', onPlacementDragPointerUp)
 
     emitter.on('node:click', commitAtCursor)
 
     const onCancel = () => {
       movementSfx.cancel()
-      gridDispatch.cancel()
       useLiveTransforms.getState().clear(node.id)
       clearConnectivityOverrides()
       clearParentFramePreview()
@@ -1415,32 +1358,28 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         updateSurfaceNode(node.id, {}, null)
         if (!ownsSubtree) useScene.getState().deleteNode(node.id)
       } else {
-        itemSurfaceMove?.restore()
-        applyMeshPose(originalPosition, originalRotationY)
-        markMovedNodeDirty()
+        applyRestingPose(originalPosition, originalRotationY)
       }
       useAlignmentGuides.getState().clear()
-      useScene.temporal.getState().resume()
+      history.end()
       markToolCancelConsumed()
       exitMoveMode()
     }
     emitter.on('tool:cancel', onCancel)
+    const stopDrag = onPlacementDragEnd(putDown, onCancel)
 
     return () => {
+      stopDrag()
+      showRefusal(null)
       movementSfx.cancel()
-      gridDispatch.cancel()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       suppressRaycastsRef.current = null
       for (const kind of surfaceKinds) {
-        emitter.off(`${kind}:enter` as never, onItemMove)
-        emitter.off(`${kind}:move` as never, onItemMove)
-        emitter.off(`${kind}:leave` as never, onItemLeave)
         emitter.off(`${kind}:click` as never, commitAtCursor)
       }
-      emitter.off('grid:move', receiveGridMove)
+      emitter.off('grid:move', onGridMove)
       emitter.off('grid:click', commitAtCursor)
-      window.removeEventListener('pointerup', onPlacementDragPointerUp)
       emitter.off('node:click', commitAtCursor)
       emitter.off('tool:cancel', onCancel)
       // Restore the moved meshes' raycast so they're hoverable / selectable
@@ -1450,21 +1389,17 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
       // unmount / commit paths uniformly.
       useAlignmentGuides.getState().clear()
       const finalisedBy2D = useEditor.getState().movingNodeOrigin === '2d'
-      if (!committed && !finalisedBy2D && (!isNew || (!ownsSubtree && itemSurfaceMove))) {
+      if (!committed && !finalisedBy2D && !isNew) {
         useLiveTransforms.getState().clear(node.id)
         clearConnectivityOverrides()
         clearParentFramePreview()
-        itemSurfaceMove?.restore()
-        applyMeshPose(originalPosition, originalRotationY)
-        markMovedNodeDirty()
+        applyRestingPose(originalPosition, originalRotationY)
       }
-      useScene.temporal.getState().resume()
+      history.end()
     }
   }, [
     boxDimensions,
     engine,
-    resolvedFootprint,
-    itemSurfaceMove,
     dragBounds,
     canonicalPositionFromPlan,
     parentFrame,
@@ -1494,7 +1429,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
   // overlay; the `<DragBoundingBox>` branch (e.g. stair, which has no centred
   // footprint) publishes its own. The box is centred on `cursorPosition`, so
   // the footprint centre is the origin. Clears on unmount.
-  const facing = resolveFacingIndicator(node.type)
+  const facing = resolveFacingIndicator(node)
   useEffect(() => {
     if (!previewVisible || !facing || !boxDimensions) return
     useFacingPose.getState().set({

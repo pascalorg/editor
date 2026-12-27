@@ -2,6 +2,7 @@ import {
   type AnyNode,
   BuildingNode,
   DoorNode,
+  elementBaseKind,
   getLevelElevations,
   getWallThickness,
   LevelNode,
@@ -104,7 +105,8 @@ export function createPrintGoldenHouseFixture(): PrintGoldenHouseFixture {
     if (nodeRegistry.has(kind)) continue
     registerNode({
       kind,
-      schemaVersion: 1,
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
+      elementBase: !!elementBaseKind(kind),
       category: 'structure',
       defaults: () => ({}),
       capabilities: {},

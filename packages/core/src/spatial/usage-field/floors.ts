@@ -1,5 +1,6 @@
 import { floorsOf } from '../../agent-operations/circulation-spaces'
 import { difference } from '../../lib/polygon-boolean'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { hasSlabSlope } from '../../systems/slab/slab-slope'
 import type { FloorRegion, Skipped } from './types'
 import type { Nodes } from './walls'
@@ -21,7 +22,8 @@ export function levelFloors(nodes: Nodes): {
     const regions: FloorRegion[] = []
     for (const slab of floor.slabs) {
       const source = nodes[slab.id]
-      if (source?.type === 'slab' && source.recessed) {
+      const slabSource = isNativeSlab(source) ? source : undefined
+      if (slabSource?.recessed) {
         skipped.push({ nodeId: slab.id, why: 'a recessed slab is not a floor to stand on' })
         continue
       }
@@ -34,7 +36,7 @@ export function levelFloors(nodes: Nodes): {
           holes: piece.holes,
           y: slab.elevation,
           outdoor: slab.outdoor,
-          shape: source?.type === 'slab' && hasSlabSlope(source) ? 'approx' : 'exact',
+          shape: slabSource && hasSlabSlope(slabSource) ? 'approx' : 'exact',
         })
     }
     floors.set(floor.id, regions)

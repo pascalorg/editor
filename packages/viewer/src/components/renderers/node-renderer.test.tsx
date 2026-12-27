@@ -43,7 +43,8 @@ test('editing and undoing one wall renders only that wall, including through its
       nodes: [
         {
           kind: 'wall',
-          schemaVersion: 1,
+          elementBase: true,
+          schemaVersion: 13,
           schema: WallNode,
           defaults: () => ({}),
           renderer: { kind: 'parametric', module: async () => ({ default: Wall }) },
@@ -153,7 +154,8 @@ test('a compiled-geometry node mounts no React group before its publication, and
       nodes: [
         {
           kind: 'wall',
-          schemaVersion: 1,
+          elementBase: true,
+          schemaVersion: 13,
           schema: WallNode,
           defaults: () => ({}),
           geometry: () => ({ parts: [] }),

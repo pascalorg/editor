@@ -3,12 +3,14 @@ import {
   type Point2D,
   polygonsOverlap,
 } from '../lib/polygon-relations'
+import { levelById } from '../runtime/node-queries'
+import { isNativeWall } from '../schema/element-base-kinds'
 import type { ItemNode } from '../schema/nodes/item'
 import type { AnyNode } from '../schema/types'
 import { getStoredLevelHeight } from '../services/storey'
 import { surfaceRegionContainsPoint } from '../services/surface-region'
 import type { ProceduralItemNode } from './node'
-import { isProceduralItem, proceduralLocalPose } from './node-frames'
+import { isFurnishing, isProceduralItem, proceduralLocalPose } from './node-frames'
 import { evaluateRecipe, type Surface, type Vec3 } from './recipe'
 import { boundsOf, boxCorners, composeFrames, frame, transformPoint } from './spatial'
 import { nodeLevelFrame } from './world-pose'
@@ -84,7 +86,7 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
     (draft?.isNew || draft?.isTransient) &&
     !node.wallId &&
     node.parentId &&
-    nodes[node.parentId]?.type === 'level'
+    levelById(nodes, node.parentId)
   if (node.recipe.mounting?.attachTo === 'ceiling' && !awaitingHost) {
     const ceiling = node.parentId ? nodes[node.parentId] : undefined
     if (ceiling?.type !== 'ceiling' || node.wallId || node.side)
@@ -105,7 +107,8 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
     if (
       b.min[1] + height < -1e-6 ||
       (!recessed && b.max[1] > 1e-6) ||
-      b.max[1] + height > getStoredLevelHeight(level?.type === 'level' ? level : {}) + 1e-6
+      b.max[1] + height >
+        getStoredLevelHeight((level?.type === 'level' ? level : undefined) ?? {}) + 1e-6
     )
       throw new Error('The hanging design must fit below the ceiling within the level height')
     const footprint: Point2D[] = [
@@ -131,7 +134,7 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
       throw new Error('The design’s ceiling cut must fit inside the ceiling, outside its holes')
   } else if (node.recipe.mounting?.attachTo === 'wall-side' && !awaitingHost) {
     const wall = node.wallId ? nodes[node.wallId] : undefined
-    if (wall?.type !== 'wall' || node.parentId !== wall.id)
+    if (!isNativeWall(wall) || node.parentId !== wall.id)
       throw new Error('This design needs a wall host')
     if (wall.curveOffset) throw new Error('Curved wall mounting is not supported yet')
     if (node.rotation.some((v) => Math.abs(v) > 1e-8))
@@ -144,7 +147,7 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
     )
     const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
     const level = wall.parentId ? nodes[wall.parentId] : undefined
-    const height = wall.height ?? (level?.type === 'level' ? level.height : 2.5) ?? 2.5
+    const height = wall.height ?? (level?.type === 'level' ? level : undefined)?.height ?? 2.5
     if (
       b.min[0] < -1e-6 ||
       b.max[0] > length + 1e-6 ||
@@ -162,8 +165,7 @@ export function validateProceduralRelations(raw: AnyNode | ProceduralItemNode, n
   for (const childId of node.children) {
     const child = nodes[childId]
     if (!child || child.parentId !== node.id) throw new Error('Invalid hosted child link')
-    if (!(isProceduralItem(child) || child.type === 'item'))
-      throw new Error('Unsupported hosted child')
+    if (!isFurnishing(child)) throw new Error('Unsupported hosted child')
     if (node.attachments[childId] === undefined) continue
     const surface = evaluation.surfaces.find((s) => s.id === node.attachments[childId])
     if (!surface) throw new Error('Choose a named attachment surface for the child')

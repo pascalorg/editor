@@ -3,6 +3,8 @@ import {
   type AnyNodeId,
   computeSegmentTransforms,
   createStairFlightFromStair,
+  dirtyNodeIdsForKind,
+  editRecord,
   getEffectiveNode,
   getFloorStackedPosition,
   measureStairDetail,
@@ -11,10 +13,13 @@ import {
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
+import { isNativeStair } from '@pascal-app/core/schema'
 import { useFrame } from '@react-three/fiber'
+import { useEffect } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
+import { markLiveOverridesDirty } from '../../lib/live-override-changes'
 import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
 import {
   applyStraightStairMaterialGroups,
@@ -25,6 +30,16 @@ import {
 const pendingStairUpdates = new Set<AnyNodeId>()
 const MAX_STAIRS_PER_FRAME = 2
 const MAX_SEGMENTS_PER_FRAME = 4
+
+/**
+ * Stairs queued for their merged body. A stair's dirty mark clears when it is queued, and a frame
+ * takes only MAX_STAIRS_PER_FRAME of them, so a straight stair can still show its mount-time
+ * placeholder after its mark has cleared.
+ */
+export function getPendingStairMergeCount(): number {
+  return pendingStairUpdates.size
+}
+
 // ============================================================================
 // STAIR SYSTEM
 // ============================================================================
@@ -32,6 +47,10 @@ const MAX_SEGMENTS_PER_FRAME = 4
 export const StairSystem = () => {
   const clearDirty = useScene((state) => state.clearDirty)
   const rootNodeIds = useScene((state) => state.rootNodeIds)
+  useEffect(
+    () => markLiveOverridesDirty(({ type }) => type === 'stair' || type === 'stair-segment'),
+    [],
+  )
 
   useFrame(() => {
     const dirtyNodes = useScene.getState().dirtyNodes
@@ -42,14 +61,18 @@ export const StairSystem = () => {
 
     if (dirtyNodes.size === 0 && pendingStairUpdates.size === 0) return
 
-    const nodes = useScene.document.view().nodes
+    const nodes = useScene.document.retainedView().nodes
 
     // --- Pass 1: Process dirty stair-segments (throttled) ---
     // Collect parent stair IDs that need segment transform recomputation
     const parentsNeedingSegmentSync = new Set<AnyNodeId>()
 
     let segmentsProcessed = 0
-    dirtyNodes.forEach((id) => {
+    const pending = [
+      ...dirtyNodeIdsForKind(dirtyNodes, 'stair-segment', nodes),
+      ...dirtyNodeIdsForKind(dirtyNodes, 'stair', nodes),
+    ]
+    pending.forEach((id) => {
       const node = nodes[id]
       if (!node) return
 
@@ -82,7 +105,7 @@ export const StairSystem = () => {
         if (node.parentId) {
           pendingStairUpdates.add(node.parentId as AnyNodeId)
         }
-      } else if (node.type === 'stair') {
+      } else if (isNativeStair(node)) {
         pendingStairUpdates.add(id as AnyNodeId)
         // Also sync individual segment positions when in edit mode
         parentsNeedingSegmentSync.add(id as AnyNodeId)
@@ -93,7 +116,7 @@ export const StairSystem = () => {
     // --- Pass 1b: Sync chained transforms to individual segment meshes (edit mode) ---
     for (const stairId of parentsNeedingSegmentSync) {
       const baseStairNode = nodes[stairId]
-      if (baseStairNode?.type !== 'stair') continue
+      if (!isNativeStair(baseStairNode)) continue
       // Merge any in-flight drag override (e.g. parent-stair rotate handle)
       // so slab-elevation spatial queries match where the segments are
       // actually being rendered. Without this, dragging the rotate gizmo
@@ -115,7 +138,7 @@ export const StairSystem = () => {
       if (stairsProcessed >= MAX_STAIRS_PER_FRAME) break
 
       const node = nodes[id]
-      if (node?.type !== 'stair') {
+      if (!isNativeStair(node)) {
         pendingStairUpdates.delete(id)
         continue
       }
@@ -139,9 +162,9 @@ function updateStairSegmentGeometry(node: StairSegmentNode, mesh: THREE.Mesh) {
   const absoluteHeight = computeAbsoluteHeight(node)
 
   const parent = node.parentId
-    ? useScene.document.view().nodes[node.parentId as AnyNodeId]
+    ? useScene.document.retainedView().nodes[node.parentId as AnyNodeId]
     : undefined
-  const effectiveParent = parent?.type === 'stair' ? getEffectiveNode(parent) : undefined
+  const effectiveParent = isNativeStair(parent) ? getEffectiveNode(parent) : undefined
   const newGeometry = generateStairSegmentGeometry(node, absoluteHeight, effectiveParent)
   applyStraightStairMaterialGroups(newGeometry)
 
@@ -195,7 +218,8 @@ function syncStairGroupElevation(
   group: THREE.Group,
   nodes: Record<string, AnyNode>,
 ) {
-  const effectiveNodes: Record<string, AnyNode> = { ...nodes, [stairNode.id]: stairNode }
+  const effectiveNodes = editRecord(nodes)
+  effectiveNodes[stairNode.id] = stairNode
   for (const childId of stairNode.children ?? []) {
     const segment = nodes[childId as AnyNodeId]
     if (segment?.type === 'stair-segment') {
@@ -341,11 +365,11 @@ function replaceMeshGeometry(
  * Computes the absolute Y height of a segment by traversing the stair's segment chain.
  */
 function computeAbsoluteHeight(node: StairSegmentNode): number {
-  const nodes = useScene.document.view().nodes
+  const nodes = useScene.document.retainedView().nodes
   if (!node.parentId) return 0
 
   const parent = nodes[node.parentId as AnyNodeId]
-  if (parent?.type !== 'stair') return 0
+  if (!isNativeStair(parent)) return 0
 
   const stair = getEffectiveNode(parent)
   const segments = (stair.children ?? [])

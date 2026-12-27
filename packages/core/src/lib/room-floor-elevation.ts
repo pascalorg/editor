@@ -1,6 +1,7 @@
 import { queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, SlabNode, ZoneNode } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import { area } from './polygon-boolean'
 
 type Nodes = Readonly<Record<string, AnyNode>>
@@ -68,8 +69,10 @@ function getFloorCache(nodes: Nodes): FloorElevationCache | null {
 
 function computeLevelFootprints(nodes: Nodes, levelId: string): SlabNode[] {
   const basePlates: Array<{ slab: SlabNode; area: number }> = []
-  for (const node of queryNodes<SlabNode>(nodes, { type: 'slab', parentId: levelId })) {
-    if (node.type === 'slab' && node.plateRole === 'base' && node.parentId === levelId) {
+  for (const node of queryNodes(nodes, { type: 'slab', parentId: levelId }).filter((node) =>
+    hasNativeTrait(node, 'polygon'),
+  )) {
+    if (hasNativeTrait(node, 'polygon') && node.plateRole === 'base' && node.parentId === levelId) {
       basePlates.push({ slab: node, area: slabArea(node) })
     }
   }
@@ -123,15 +126,19 @@ function slabForZone(
   cache: FloorElevationCache | null,
 ): SlabNode | undefined {
   if (!cache) {
-    for (const node of queryNodes<SlabNode>(nodes, { type: 'slab' })) {
-      if (node.type === 'slab' && node.zoneIds?.includes(zoneId)) return node
+    for (const node of queryNodes(nodes, { type: 'slab' }).filter((node) =>
+      hasNativeTrait(node, 'polygon'),
+    )) {
+      if (hasNativeTrait(node, 'polygon') && node.zoneIds?.includes(zoneId)) return node
     }
     return undefined
   }
   if (!cache.slabByZone) {
     const map = new Map<string, SlabNode>()
-    for (const node of queryNodes<SlabNode>(nodes, { type: 'slab' })) {
-      if (node.type !== 'slab' || !node.zoneIds) continue
+    for (const node of queryNodes(nodes, { type: 'slab' }).filter((node) =>
+      hasNativeTrait(node, 'polygon'),
+    )) {
+      if (!node.zoneIds) continue
       for (const id of node.zoneIds) {
         if (!map.has(id)) map.set(id, node)
       }
@@ -159,7 +166,7 @@ export function roomFloorElevation(nodes: Nodes, zoneId: string): number {
     result = zone.floor.elevation
   } else {
     const plate = slabForZone(nodes, zoneId, cache)
-    result = plate?.type === 'slab' ? (plate.elevation ?? 0.05) : 0.05
+    result = hasNativeTrait(plate, 'polygon') ? (plate.elevation ?? 0.05) : 0.05
   }
   cache?.elevations.set(zoneId, result)
   return result

@@ -115,7 +115,7 @@ describe('SqliteSceneStore', () => {
 
   // `GraphSchema` strips any key it doesn't name, so a field missing from it
   // is dropped on load without an error — the save looks like it worked.
-  test('round-trips collections, materials and installed plugins', async () => {
+  test('round-trips versions, set-aside parts, collections, materials and installed plugins', async () => {
     const graph = makeGraph({
       collections: {
         collection_1: { id: 'collection_1', name: 'Refs', nodeIds: ['site_abc'] },
@@ -124,6 +124,8 @@ describe('SqliteSceneStore', () => {
         mat_1: { id: 'mat_1', name: 'Oak', material: { preset: 'wood' } },
       } as SceneGraph['materials'],
       installedPlugins: ['pascal:trees'],
+      familyVersions: { wall: 13 },
+      quarantine: { nodes: { door_1: { type: 'door' } } } as unknown as SceneGraph['quarantine'],
     })
     await store.save({ id: 'full', name: 'Full', graph })
 
@@ -193,6 +195,22 @@ describe('SqliteSceneStore', () => {
     expect(second.version).toBe(2)
     expect(second.createdAt).toBe(first.createdAt)
     expect(second.updatedAt >= first.updatedAt).toBe(true)
+  })
+
+  test('getSceneVersion tracks saves, renames and deletes', async () => {
+    expect(await store.getSceneVersion('stamp')).toBeNull()
+    const saved = await store.save({ id: 'stamp', name: 'Stamp', graph: makeGraph() })
+    expect(await store.getSceneVersion('stamp')).toEqual({
+      version: saved.version,
+      updatedAt: saved.updatedAt,
+    })
+    const renamed = await store.rename('stamp', 'Stamp 2')
+    expect(await store.getSceneVersion('stamp')).toEqual({
+      version: renamed.version,
+      updatedAt: renamed.updatedAt,
+    })
+    await store.delete('stamp')
+    expect(await store.getSceneVersion('stamp')).toBeNull()
   })
 
   test('enforces optimistic locking for save, rename, and delete', async () => {

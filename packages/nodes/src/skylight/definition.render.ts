@@ -1,13 +1,9 @@
-import {
-  type AnyNode,
-  type RoofSegmentNode,
-  SkylightNode as SkylightNodeSchema,
-  type SkylightNode as SkylightNodeType,
-} from '@pascal-app/core'
-import { roofSurfaceFrame } from '@pascal-app/core/procedural-items'
+import { SkylightNode as SkylightNodeSchema } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { roofAccessoryCuts } from '../shared/roof-accessory-cuts'
+import { skylightFrame } from '../shared/roof-hosted-frames'
 import { buildSkylightFloorplan } from './floorplan'
-import { buildSkylightRoofCut } from './roof-cut'
 import { SkylightNode } from './schema'
 
 export const skylightRenderDefinition: NodeRenderDefinition<typeof SkylightNode> & {
@@ -15,9 +11,10 @@ export const skylightRenderDefinition: NodeRenderDefinition<typeof SkylightNode>
 } = {
   kind: 'skylight',
   extensions: { 'pascal:viewer': { family: 'openings' } },
-  schemaVersion: 1,
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['skylight'],
   schema: SkylightNode,
-  frame: roofSurfaceFrame,
+  frame: skylightFrame,
   category: 'structure',
   surfaceRole: 'glazing',
   defaults: () => {
@@ -29,18 +26,21 @@ export const skylightRenderDefinition: NodeRenderDefinition<typeof SkylightNode>
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
+    alignmentFootprint: (node) => {
+      const n = node as SkylightNode
+      return {
+        shape: 'box',
+        dimensions: [n.width, n.frameThickness, n.height],
+        rotation: [0, n.rotation, 0],
+      }
+    },
     exterior: true,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
-    // Mounts on a roof segment via `roofSegmentId`. Dirty marks
-    // cascade to the host segment's parent roof so its merged shell
-    // re-CSGs with the new cut. `buildCut` returns the segment-local
-    // box that's subtracted from shin / deck / wall.
-    roofAccessory: {
-      buildCut: (node: AnyNode, hostSegment: AnyNode) =>
-        buildSkylightRoofCut(node as SkylightNodeType, hostSegment as RoofSegmentNode),
-    },
+    cuts: roofAccessoryCuts,
+    roofAccessory: {},
   },
   rendersChildren: false,
   renderer: {

@@ -1,12 +1,8 @@
-import {
-  type AnyNodeId,
-  emitter,
-  useScene,
-  type ZoneNode, usePascalI18n,
-} from '@pascal-app/core'
+import { type AnyNodeId, emitter, useScene, type ZoneNode, usePascalI18n, nodesOfKind } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Camera, Hexagon, Save, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { deleteByHand } from './../../../../../lib/edit-consent'
 import { sfxEmitter } from './../../../../../lib/sfx-bus'
 import { collectZoneContentIds } from '@pascal-app/viewer/ui'
 import { ColorDot } from './../../../../../components/ui/primitives/color-dot'
@@ -152,9 +148,7 @@ export function ZonePanel() {
   const setTool = useEditor((state) => state.setTool)
 
   // Filter nodes to get zones for the current level
-  const levelZones = Object.values(nodes).filter(
-    (node): node is ZoneNode => node.type === 'zone' && node.parentId === currentLevelId,
-  )
+  const levelZones = nodesOfKind(nodes, 'zone', currentLevelId)
   const selectedZone = levelZones.find((zone) => zone.id === selectedZoneId)
 
   const handleAddZone = () => {
@@ -171,7 +165,7 @@ export function ZonePanel() {
       ? [selectedZone.id as AnyNodeId, ...collectZoneContentIds(scene.nodes, selectedZone)]
       : [selectedZone.id as AnyNodeId]
     sfxEmitter.emit('sfx:structure-delete')
-    scene.deleteNodes(Array.from(new Set(ids)))
+    deleteByHand(Array.from(new Set(ids)))
     setSelection({ selectedIds: [], zoneId: null })
   }
 

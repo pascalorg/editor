@@ -1,10 +1,34 @@
-import { FenceGateNode, FenceOpeningNode, storedPlacementFrame } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  type FenceFeatureNode,
+  FenceGateNode,
+  FenceOpeningNode,
+  getFenceCenterlineFrameAt,
+  getFenceCenterlineLength,
+  type NodeDefinition,
+  storedPlacementFrame,
+} from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import { AnimationClip, type Object3D, QuaternionKeyframeTrack } from 'three'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { staticBatchable } from '../shared/node-batch/batchable'
+import { fenceGateBatchable, staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFeatureFloorplan } from './floorplan'
 import { buildFenceFeatureGeometry } from './geometry'
+import { fenceGateMechanism } from './mechanism'
+
+/** Drawn in its fence's frame, it stands off its own origin. */
+const dragBounds: NonNullable<
+  NodeDefinition<typeof FenceGateNode>['capabilities']['dragBounds']
+> = (node, nodes) => {
+  const { center, width, height, parentId } = node as FenceFeatureNode
+  const fence = parentId ? nodes?.[parentId as AnyNodeId] : undefined
+  const size: [number, number, number] = [width, height ?? 1, 0]
+  if (fence?.type !== 'fence') return { size }
+  const along = center / Math.max(getFenceCenterlineLength(fence), 0.001)
+  const { point } = getFenceCenterlineFrameAt(fence, along)
+  return { size, center: [point.x, size[1] / 2, point.y] }
+}
 
 function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
   const tracks: QuaternionKeyframeTrack[] = []
@@ -33,15 +57,22 @@ function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
 export const fenceGateRenderDefinition: NodeRenderDefinition<
   typeof FenceGateNode | typeof FenceOpeningNode
 > & { kind: 'fence-gate' } = {
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['fence-gate'],
   category: 'structure' as const,
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
-    batchable: staticBatchable,
+    batchable: fenceGateBatchable,
+    dragBounds,
+    mechanism: fenceGateMechanism,
   },
   geometry: buildFenceFeatureGeometry,
+  system: {
+    module: () => import('./system'),
+    priority: 2,
+  },
   kind: 'fence-gate',
   extensions: { 'pascal:viewer': { family: 'site' } },
   schema: FenceGateNode,
@@ -65,13 +96,15 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
 export const fenceOpeningRenderDefinition: NodeRenderDefinition<
   typeof FenceGateNode | typeof FenceOpeningNode
 > & { kind: 'fence-opening' } = {
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['fence-opening'],
   category: 'structure' as const,
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
     batchable: staticBatchable,
+    dragBounds,
   },
   geometry: buildFenceFeatureGeometry,
   kind: 'fence-opening',
@@ -84,7 +117,7 @@ export const fenceOpeningRenderDefinition: NodeRenderDefinition<
   },
   floorplan: buildFenceFeatureFloorplan,
   presentation: {
-    label: 'Open Passage',
+    label: 'Open passage',
     description: 'An intentional opening in a fence.',
     icon: { kind: 'url', src: '/icons/door.webp' },
     paletteSection: 'structure',

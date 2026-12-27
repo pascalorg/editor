@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import type { z } from 'zod'
-import { type AnyNode, AnyNode as AnyNodeSchema, nodeKindOf } from '../schema/types'
+import { type AnyNode, AnyNode as AnyNodeSchema, nodeKindsOf } from '../schema/types'
 import useScene, { clearSceneHistory } from '../store/use-scene'
 import * as m from './scene-migrations'
 
@@ -148,7 +148,11 @@ beforeEach(() => {
     if (String(args[0]).startsWith('[scene load]')) loadErrors.push(args)
   })
   const warn = spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
-    if (String(args[0]).startsWith('[floor plates] Keeping existing')) loadErrors.push(args)
+    if (
+      String(args[0]).startsWith('[scene load]') ||
+      String(args[0]).startsWith('[floor plates] Keeping existing')
+    )
+      loadErrors.push(args)
   })
   restoreSpies = [() => error.mockRestore(), () => warn.mockRestore()]
 })
@@ -197,16 +201,17 @@ test('a raw legacy scene loads through setScene without crashing', () => {
 // migration still runs.
 const optionalKeys = new Map<string, string[]>()
 for (const option of AnyNodeSchema.options) {
-  optionalKeys.set(
-    nodeKindOf(option),
-    Object.entries(option.shape as Record<string, z.ZodType>)
-      .filter(
-        ([key, schema]) =>
-          !['id', 'type', 'object', 'parentId'].includes(key) &&
-          schema.safeParse(undefined).success,
-      )
-      .map(([key]) => key),
-  )
+  for (const kind of nodeKindsOf(option))
+    optionalKeys.set(
+      kind,
+      Object.entries(option.shape as Record<string, z.ZodType>)
+        .filter(
+          ([key, schema]) =>
+            !['id', 'type', 'object', 'parentId'].includes(key) &&
+            schema.safeParse(undefined).success,
+        )
+        .map(([key]) => key),
+    )
 }
 
 function stripOptionalFields(nodes: Record<string, unknown>, seed: number, rate: number) {
@@ -235,23 +240,26 @@ const corpus = [
 ]
 
 for (const file of ['raw legacy scene', ...corpus]) {
-  test(`raw legacy robustness: ${file} loads with optional fields stripped`, () => {
-    const scene =
-      file === 'raw legacy scene'
-        ? { nodes: rawLegacyScene() }
-        : JSON.parse(readFileSync(new URL(`../lib/__fixtures__/${file}`, import.meta.url), 'utf8'))
-    const nodes = (scene.nodes ?? scene) as Record<string, unknown>
-    const roots = Array.isArray(scene.rootNodeIds) ? scene.rootNodeIds : undefined
-    for (const [seed, rate] of [
-      [1, 1],
-      [2, 0.5],
-      [3, 0.5],
-      [4, 0.25],
-    ] as const) {
+  test.each([
+    [1, 1],
+    [2, 0.5],
+    [3, 0.5],
+    [4, 0.25],
+  ])(
+    `raw legacy robustness: ${file} loads with optional fields stripped (seed %s, rate %s)`,
+    (seed, rate) => {
+      const scene =
+        file === 'raw legacy scene'
+          ? { nodes: rawLegacyScene() }
+          : JSON.parse(
+              readFileSync(new URL(`../lib/__fixtures__/${file}`, import.meta.url), 'utf8'),
+            )
+      const nodes = (scene.nodes ?? scene) as Record<string, unknown>
+      const roots = Array.isArray(scene.rootNodeIds) ? scene.rootNodeIds : undefined
       const stripped = stripOptionalFields(nodes, seed, rate)
       expect(() => authorityLoad(stripped)).not.toThrow()
       expect(() => clientLoad(stripped, roots)).not.toThrow()
-      expect({ seed, errors: loadErrors }).toEqual({ seed, errors: [] })
-    }
-  })
+      expect(loadErrors).toEqual([])
+    },
+  )
 }

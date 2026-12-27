@@ -1,15 +1,16 @@
+import type { ElementLike } from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
   type AssemblyPartSpec,
+  bimClassOf,
   canDetachPart,
   createElementTransformResolver,
   detachPart,
   ELEMENT_CLASSES,
-  type ElementNode,
   type ElementTypeNode,
-  type HandleDescriptor,
-  type LinearResizeHandle,
+  type ExtentHandle,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   overridePlacement,
   type ParamAction,
   type ParametricDescriptor,
@@ -30,7 +31,7 @@ type Get = (id: AnyNodeId) => AnyNode | undefined
 
 /** What the inspector and handles edit: the node, one placement row, or one part of a row. */
 export type ElementTarget = {
-  node: ElementNode
+  node: ElementLike
   row?: PlacementRow
   part?: AssemblyPartSpec
   /** The type whose schema and identity apply: the part's type for a part, else the element's. */
@@ -50,7 +51,7 @@ const typeNode = (get: Get, id?: AnyNodeId) => {
  * does `nodeId/partId`, whose part has no row to carry an override.
  */
 export function resolveElementTarget(
-  node: ElementNode,
+  node: ElementLike,
   subId: string | null | undefined,
   get: Get,
 ): ElementTarget {
@@ -99,7 +100,7 @@ export function addressOf(target: ElementTarget) {
 function previewPatch(
   target: ElementTarget,
   values: Record<string, ParamValue>,
-): Partial<ElementNode> {
+): Partial<ElementLike> {
   const { node, row, part } = target
   if (!(row && node.placements)) return { params: { ...node.params, ...values } }
   const rows = node.placements.rows.map((r) => {
@@ -118,7 +119,7 @@ function previewPatch(
 }
 
 const IDENTITY_KEYS = ['name', 'class', 'elementType'] as const
-const repetitionKeys = (node: ElementNode): string[] => {
+const repetitionKeys = (node: ElementLike): string[] => {
   const generator = node.placements?.generator
   if (!generator || generator.kind === 'explicit') return []
   return generator.kind === 'grid' ? ['countX', 'countZ'] : ['count']
@@ -151,7 +152,7 @@ function fieldFor(spec: ParamSpec): ParamField<ParamValues> {
   }
 }
 
-function groupsFor(target: ElementTarget): ParamGroup<ParamValues>[] {
+export function groupsFor(target: ElementTarget): ParamGroup<ParamValues>[] {
   // A parameter wins a key it shares with an identity or repetition row.
   const isParam = (key: string) => target.schema.some((spec) => spec.id === key)
   const identity: ParamField<ParamValues>[] = [
@@ -163,9 +164,23 @@ function groupsFor(target: ElementTarget): ParamGroup<ParamValues>[] {
     // i18n-ignore: translated at display time by the editor inspector descriptor
     { label: 'Identity', fields: identity.filter((field) => !isParam(field.key)) },
   ]
-  if (target.schema.length > 0)
-    // i18n-ignore: translated at display time by the editor inspector descriptor
-    groups.push({ label: 'Parameters', fields: target.schema.map(fieldFor) })
+  for (const scope of ['type', 'instance'] as const) {
+    const specs = target.schema.filter((spec) => (spec.scope ?? 'instance') === scope)
+    if (!specs.length) continue
+    groups.push({
+      // i18n-ignore: translated at display time by the editor inspector descriptor
+      label: scope === 'type' ? 'Type parameters' : 'Instance parameters',
+      fields: specs.map((spec) => ({
+        ...fieldFor(spec),
+        ...(target.type && target.params[spec.id] !== (target.type.params[spec.id] ?? spec.default)
+          ? {
+              overridden: true,
+              resetOverride: () => resetElementParameter(target, spec.id),
+            }
+          : {}),
+      })),
+    })
+  }
   const repetition = repetitionKeys(target.node).filter((key) => !isParam(key))
   if (repetition.length > 0)
     groups.push({
@@ -182,7 +197,7 @@ function identityValue(target: ElementTarget, key: string): string | undefined {
     if (part) return `${row?.name ?? row?.placementId} / ${part.partId}`
     return (row ? row.name : node.name) ?? ''
   }
-  if (key === 'class') return ELEMENT_CLASSES[part?.bimClass ?? node.bimClass].label
+  if (key === 'class') return ELEMENT_CLASSES[part?.bimClass ?? bimClassOf(node)].label
   if (key === 'elementType') return type ? (type.name ?? type.id) : undefined
   return undefined
 }
@@ -195,6 +210,20 @@ function targetValue(target: ElementTarget, key: string): unknown {
   if (generator && generator.kind !== 'explicit' && key in generator)
     return (generator as Record<string, unknown>)[key]
   return undefined
+}
+
+export function resetElementParameter(target: ElementTarget, key: string): void {
+  useScene.transaction(() => {
+    const live = useScene.getState().nodes[target.node.id]
+    if (!live) return
+    if (target.row)
+      overridePlacement(useScene.document, addressOf(target), { paramOverrides: { [key]: null } })
+    else {
+      const params = { ...(live as ElementLike).params }
+      delete params[key]
+      useScene.getState().updateNode(live.id, { params } as Partial<AnyNode>)
+    }
+  })
 }
 
 /** Writes `values` to the target as one undo step: row and part edits are placement overrides. */
@@ -233,7 +262,7 @@ export function detachElementTarget(target: ElementTarget): AnyNodeId {
   return useScene.transaction(() => detachPart(useScene.document, addressOf(target))).node.id
 }
 
-export const elementParametrics: ParametricDescriptor<ElementNode> = {
+export const elementParametrics: ParametricDescriptor<ElementLike> = {
   groups: [],
   target: {
     groups: (node, { sceneApi, subId }) =>
@@ -249,7 +278,7 @@ export const elementParametrics: ParametricDescriptor<ElementNode> = {
     },
     commit: (node, patch, { sceneApi, subId }) =>
       commitElementTarget(resolveElementTarget(node, subId, getter(sceneApi)), patch),
-    actions: (node, { sceneApi, subId, select }): ParamAction<ElementNode>[] => {
+    actions: (node, { sceneApi, subId, select }): ParamAction<ElementLike>[] => {
       const target = resolveElementTarget(node, subId, getter(sceneApi))
       // Offered only when core would detach it, never as a click that throws.
       if (!(target.row && canDetachPart(useScene.document, addressOf(target)).ok)) return []
@@ -279,7 +308,7 @@ export function extent(spec: ParamSpec, value: number): [number, number] {
 
 /** The row or part frame in the element's own frame, column-major. */
 function targetFrame(target: ElementTarget, get: Get): Float64Array {
-  const local: ElementNode = {
+  const local: ElementLike = {
     ...target.node,
     parentId: null,
     hostedBy: undefined,
@@ -317,9 +346,9 @@ function dimensionHandle(
   spec: ParamSpec & { axis: 'x' | 'y' | 'z' },
   subId: string | null,
   sceneApi: SceneApi,
-): LinearResizeHandle<ElementNode> {
+): ExtentHandle<ElementLike> {
   const get = getter(sceneApi)
-  const resolve = (node: ElementNode) => resolveElementTarget(node, subId, get)
+  const resolve = (node: ElementLike) => resolveElementTarget(node, subId, get)
   const numeric = (target: ElementTarget, id: string) => {
     const value = target.params[id] ?? target.schema.find((s) => s.id === id)?.default
     return typeof value === 'number' ? value : 0
@@ -327,7 +356,7 @@ function dimensionHandle(
   const axisIndex = AXES[spec.axis]
   const direction = spec.anchor === 'max' ? -1 : 1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: spec.axis,
     anchor: spec.anchor ?? 'center',
     direction,
@@ -336,7 +365,7 @@ function dimensionHandle(
     currentValue: (node) => numeric(resolve(node), spec.id),
     apply: (node, value) => previewPatch(resolve(node), { [spec.id]: value }),
     commit: (node, patch) => {
-      const live = { ...node, ...patch } as ElementNode
+      const live = { ...node, ...patch } as ElementLike
       commitElementTarget(resolve(node), { [spec.id]: numeric(resolve(live), spec.id) })
     },
     dragAxis: (node) => {
@@ -365,10 +394,10 @@ function dimensionHandle(
 
 /** One standard resize arrow per number parameter that declares an axis, on the selected target. */
 export function elementHandles(
-  node: ElementNode,
+  node: ElementLike,
   sceneApi?: SceneApi,
   target?: { subId: string | null },
-): HandleDescriptor<ElementNode>[] {
+): HandleDescriptor<ElementLike>[] {
   if (!sceneApi) return []
   const subId = target?.subId ?? null
   return resolveElementTarget(node, subId, getter(sceneApi))

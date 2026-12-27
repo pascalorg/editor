@@ -6,7 +6,8 @@ const FALLBACK_MS = 2000
 /**
  * Resolves when a built-in door's leaf or a window's sash (or, with `shutters`,
  * its shutters) finishes the run just started, so the latch can sound on the
- * frame the leaf lands.
+ * frame the leaf lands. Any other kind whose mechanism reports `mechanism:settled`
+ * (a fence gate) resolves on that.
  */
 export function openingSettled(
   node: { id: string; type: string },
@@ -17,7 +18,11 @@ export function openingSettled(
       clearTimeout(timer)
       emitter.off('door:animation-completed', onDoor)
       emitter.off('window:animation-completed', onWindow)
+      emitter.off('mechanism:settled', onMechanism)
       resolve()
+    }
+    const onMechanism = (event: { nodeId: string }) => {
+      if (part === 'leaf' && event.nodeId === node.id) done()
     }
     const onDoor = (event: { doorId: string }) => {
       if (node.type === 'door' && event.doorId === node.id) done()
@@ -29,6 +34,7 @@ export function openingSettled(
     const timer = setTimeout(done, FALLBACK_MS)
     emitter.on('door:animation-completed', onDoor)
     emitter.on('window:animation-completed', onWindow)
+    emitter.on('mechanism:settled', onMechanism)
   })
 }
 

@@ -6,19 +6,20 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
+import { SliderControl } from '@pascal-app/editor'
 import { useState } from 'react'
 import { resizePipe } from './resize-operation'
 
 export default function PipeResizeInspector({ node }: { node: PipeSegmentNode }) {
   const i18n = usePascalI18n()
-  const [diameter, setDiameter] = useState(node.diameter)
+  const [diameter, setDiameter] = useState(node.diameter / 0.0254)
   const [scope, setScope] = useState<'segment' | 'branch'>('segment')
   const [message, setMessage] = useState('')
   const apply = (preview: boolean) => {
     try {
       const outcome = resizePipe(
         useScene.getState().nodes,
-        { nodeId: node.id, diameter, scope },
+        { nodeId: node.id, diameter: diameter * 0.0254, scope },
         { activeLevelId: node.parentId },
       )
       if (preview || !outcome.changes) {
@@ -63,7 +64,7 @@ export default function PipeResizeInspector({ node }: { node: PipeSegmentNode })
     }
   }
   return (
-    <section className="space-y-2 border-t pt-3 text-xs">
+    <section className="space-y-2 border-t px-3 py-3 text-xs">
       <h3 className="text-sm font-medium">
         {i18n._({ id: 'node.pipeSegment.resizeInspector.pipeSize', message: 'Pipe size' })}
       </h3>
@@ -71,28 +72,30 @@ export default function PipeResizeInspector({ node }: { node: PipeSegmentNode })
         {i18n._({
           id: 'node.pipeSegment.resizeInspector.currentDiameter',
           message: 'Current diameter: {diameter} in',
-          values: { diameter: formatNumber(node.diameter, { locale: i18n.getLocale() }) },
+          values: { diameter: formatNumber(node.diameter / 0.0254, { locale: i18n.getLocale() }) },
         })}
       </p>
-      <label className="flex justify-between">
-        {i18n._({ id: 'node.pipeSegment.resizeInspector.diameterIn', message: 'Diameter (in)' })}
-        <input
-          aria-label={i18n._({
-            id: 'node.pipeSegment.resizeInspector.pipeResizeDiameter',
-            message: 'Pipe resize diameter',
-          })}
-          type="number"
-          min={1.25}
-          max={8}
-          step={0.25}
-          value={Number.isFinite(diameter) ? diameter : ''}
-          onChange={(event) => {
-            setDiameter(event.target.valueAsNumber)
-            setMessage('')
-          }}
-          className="w-24 border bg-background p-1"
-        />
-      </label>
+      <SliderControl
+        ariaLabel={i18n._({
+          id: 'node.pipeSegment.resizeInspector.pipeResizeDiameter',
+          message: 'Pipe resize diameter',
+        })}
+        label={i18n._({
+          id: 'node.pipeSegment.resizeInspector.diameterIn',
+          message: 'Diameter (in)',
+        })}
+        max={8}
+        min={1.25}
+        onChange={(next) => {
+          setDiameter(next)
+          setMessage('')
+        }}
+        precision={2}
+        restoreOnCommit={false}
+        step={0.25}
+        unit="in"
+        value={Number.isFinite(diameter) ? diameter : 1.25}
+      />
       <select
         aria-label={i18n._({
           id: 'node.pipeSegment.resizeInspector.pipeResizeScope',

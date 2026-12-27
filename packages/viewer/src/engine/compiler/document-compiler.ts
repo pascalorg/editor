@@ -1,9 +1,12 @@
 import type { DocumentCommit, Revision, SceneDocument } from '@pascal-app/core/document'
+import { isElementNode } from '@pascal-app/core/element-class-names'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
-import type { Matrix4 } from 'three'
+import { Matrix4 } from 'three'
 import { postTask } from '../../lib/yield-task'
 import type { RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
+
+export const INTENT_FOLLOWER_TINT = { color: 0x63_66_f1, amount: 0.35 } as const
 
 /** How long finished builds may wait for the rest of their batch (each publication rebuilds the
  * pages it touches, with new pipelines). Edits publish at once: nothing else is outstanding. */
@@ -21,11 +24,14 @@ export type CompilerBuild = { primitives: CompilerPrimitive[]; dependencies: rea
 export type DocumentCompilerAdapter = {
   owns(node: AnyNode): boolean
   build(node: AnyNode, rows?: readonly number[]): CompilerBuild | Promise<CompilerBuild>
-  preview(node: AnyNode): Matrix4 | null
+  preview(node: AnyNode, changed: ReadonlySet<string>, published: boolean): Matrix4 | null
+  previewDependents?(ids: ReadonlySet<string>): Iterable<string>
+  previewDelta?(node: AnyNode, delta: readonly [number, number, number]): Matrix4
   wake?(): void
   /** Whether work may continue on tasks between frames; frames and explicit flushes always run. */
   continueOnTasks?(): boolean
   reset?(): void
+  ready?(id: AnyNodeId): void
   changed(ids: readonly AnyNodeId[]): void
 }
 
@@ -41,6 +47,7 @@ export class DocumentCompiler {
   private readonly shapePreviews = new Set<AnyNodeId>()
   private readonly transientIds = new Set<string>()
   private readonly previewKeys = new Set<string>()
+  private readonly tintedFollowers = new Set<string>()
   private loading = true
   private disposed = false
   private applying = false
@@ -108,6 +115,7 @@ export class DocumentCompiler {
       this.compiler.clear()
       this.owned.clear()
       this.previewKeys.clear()
+      this.tintedFollowers.clear()
       this.shapePreviews.clear()
       this.transientIds.clear()
       this.rowAddresses.clear()
@@ -126,6 +134,8 @@ export class DocumentCompiler {
     let ownershipChanged = false
     for (const id of commit.changedIds) {
       const node = this.document.get(id)
+      // A failure belongs to the attempted input. Editing it is a fresh attempt.
+      if (this.compiler.islandNodes.delete(id)) ownershipChanged = true
       const owns = !!node && this.adapter.owns(node)
       if (owns !== this.owned.has(id)) ownershipChanged = true
       if (owns) this.owned.add(id)
@@ -136,7 +146,15 @@ export class DocumentCompiler {
       commit.patch.pluginInstallState ||
       commit.patch.nodeCreates.length ||
       commit.patch.nodeDeletes.length ||
-      commit.patch.orderChanges?.length
+      commit.patch.orderChanges?.length ||
+      commit.patch.childOrders?.length ||
+      commit.patch.nodeUpdates.some(
+        ({ data, removeFields }) =>
+          'parentId' in data ||
+          'children' in data ||
+          removeFields?.includes('parentId') ||
+          removeFields?.includes('children'),
+      )
     )
       this.compiler.notifyOwnership()
     const updates = new Map(commit.patch.nodeUpdates.map((update) => [update.id, update]))
@@ -155,10 +173,20 @@ export class DocumentCompiler {
         this.dirty(id, rows)
       } else if (
         this.compiler.identity.nodes.has(id) ||
+        this.compiler.emptyNodes.has(id) ||
         this.dependencies.has(id) ||
         this.compiler.islandNodes.has(id)
       )
         this.dirty(id)
+      const update = updates.get(id)
+      if (
+        (node?.type === 'level' || node?.type === 'building' || node?.type === 'site') &&
+        (!update ||
+          [...Object.keys(update.data), ...(update.removeFields ?? [])].every(
+            (key) => key === 'children' || key === 'name',
+          ))
+      )
+        return
       for (const user of this.dependents.get(id) ?? []) invalidate(user as AnyNodeId)
     }
     for (const id of commit.changedIds) invalidate(id)
@@ -168,7 +196,12 @@ export class DocumentCompiler {
   }
 
   invalidateNode(id: AnyNodeId): void {
-    this.dirty(id)
+    // Hosts and their cutters may depend on each other.
+    const affected = new Set<string>([id])
+    for (const key of affected) {
+      this.dirty(key as AnyNodeId)
+      for (const dependent of this.dependents.get(key) ?? []) affected.add(dependent)
+    }
   }
 
   invalidateAll(): void {
@@ -188,6 +221,10 @@ export class DocumentCompiler {
       applying: this.applying,
       scheduled: this.scheduledAt !== undefined,
     }
+  }
+
+  isPending(id: AnyNodeId) {
+    return this.pending.has(id) || this.inFlight.has(id) || this.ready.has(id)
   }
 
   get pendingCount(): number {
@@ -235,13 +272,13 @@ export class DocumentCompiler {
       // thread only its upload, and small slices made a 40k-row node a thousand round trips.
       const slice = this.compiler.workers ? WORKER_ROW_SLICE : 32
       const sliced =
-        node?.type === 'element' &&
+        isElementNode(node) &&
         !!node.placements &&
         (rows?.size ?? node.placements.rows.length) > slice
       // A full rebuild of a sliced node first removes its pages: never in the middle of an apply.
       if (sliced && rows === null && duringApply) continue
       this.pending.delete(id)
-      if (sliced && node?.type === 'element' && node.placements) {
+      if (sliced && isElementNode(node) && node.placements) {
         if (rows === null && !this.loading) this.fullRebuilds.add(id)
         if (rows === null && this.loading) {
           const keys = this.compiler.identity.nodes.get(id)
@@ -264,6 +301,9 @@ export class DocumentCompiler {
         if (remaining.size) this.pending.set(id, remaining)
       }
       const revision = this.document.revision()
+      // Resolving inputs can itself notify dependents. Capture the ticket before
+      // calling the adapter so a replacement never waits behind its own stale result.
+      const generation = this.generations.get(id)
       try {
         const built =
           node && this.adapter.owns(node)
@@ -271,7 +311,6 @@ export class DocumentCompiler {
             : undefined
         if (built instanceof Promise) {
           const ticket = {}
-          const generation = this.generations.get(id)
           let builds = this.inFlight.get(id)
           if (!builds) {
             builds = { tickets: new Set(), rows: !!rows }
@@ -303,9 +342,9 @@ export class DocumentCompiler {
           void task.finally(() => this.builds.delete(task))
           continue
         }
-        this.addReady(id, rows, revision, { built })
+        if (generation === this.generations.get(id)) this.addReady(id, rows, revision, { built })
       } catch (error) {
-        this.addReady(id, rows, revision, { error })
+        if (generation === this.generations.get(id)) this.addReady(id, rows, revision, { error })
       }
     }
     return false
@@ -318,6 +357,7 @@ export class DocumentCompiler {
     revision: Revision,
     result: { built?: CompilerBuild; error?: unknown },
   ): void {
+    if (result.built) this.adapter.ready?.(id)
     if (!this.ready.size) this.readySince = performance.now()
     const previous = this.ready.get(id)
     if (!previous?.rows || !rows) {
@@ -415,8 +455,10 @@ export class DocumentCompiler {
     const builds = new Map<AnyNodeId, CompilerBuild>()
     const errors = new Map<AnyNodeId, unknown>()
     let primitiveCount = 0
+    let fallbackCount = 0
     const limit = this.loading && !drain ? (capped ? 128 : PUBLISH_PRIMITIVES) : Infinity
     for (const [id, result] of this.ready) {
+      if (result.error !== undefined && ++fallbackCount > 32 && this.loading && !drain) break
       if (pending.size && primitiveCount + (result.built?.primitives.length ?? 0) > limit) break
       this.ready.delete(id)
       // Edit slices are prepared incrementally, but replace the old node only at publication.
@@ -428,15 +470,18 @@ export class DocumentCompiler {
     }
     // Results left over have waited their batch window already: they publish next, not later.
     if (!this.ready.size) this.readySince = performance.now()
-    const before = new Map(
-      [...pending.keys()].map((id) => [id, this.compiler.identity.nodes.has(id)]),
+    const replacing = [...builds.keys()].some(
+      (id) => !this.compiler.identity.nodes.has(id) && this.compiler.registry?.nodes.has(id),
+    )
+    const released = [...pending.keys()].some(
+      (id) => this.compiler.identity.nodes.has(id) && !builds.has(id),
     )
     const failed = new Set<string>()
     const addressesAfter = new Map<string, Map<number, string> | undefined>()
     for (const [id, rows] of pending) {
       const node = this.document.get(id)
       const keys = this.compiler.identity.nodes.get(id)
-      if (rows && node?.type === 'element') {
+      if (rows && isElementNode(node)) {
         for (const index of rows) {
           const address = this.rowAddresses.get(id)?.get(index)
           if (address)
@@ -457,7 +502,7 @@ export class DocumentCompiler {
           id,
           rows ? [...(this.dependencies.get(id) ?? []), ...built.dependencies] : built.dependencies,
         )
-        if (node.type === 'element') {
+        if (isElementNode(node)) {
           const addresses = rows ? new Map(this.rowAddresses.get(id)) : new Map<number, string>()
           for (const index of rows ?? node.placements?.rows.keys() ?? []) {
             const row = node.placements?.rows[index]
@@ -513,7 +558,7 @@ export class DocumentCompiler {
       else this.rowAddresses.delete(id)
     }
     for (const id of failed) {
-      this.compiler.setIslandNode(id)
+      this.compiler.islandNodes.add(id)
       this.owned.delete(id)
       dependencies.set(id, [])
     }
@@ -547,11 +592,7 @@ export class DocumentCompiler {
         else this.compiler.emptyNodes.delete(id)
       }
     }
-    if (
-      emptyChanged ||
-      [...before].some(([id, owned]) => owned !== this.compiler.identity.nodes.has(id))
-    )
-      this.compiler.notifyOwnership()
+    if (emptyChanged || replacing || released || failed.size) this.compiler.notifyOwnership()
     this.preview(false)
     if (this.pendingCount === 0) this.loading = false
     this.adapter.changed([...pending.keys()])
@@ -563,10 +604,40 @@ export class DocumentCompiler {
 
   private preview(rebuild = true): void {
     const ids = new Set<string>()
+    const seedIds = new Set<string>()
+    const mergedOverrides = new Map<string, Record<string, unknown>>()
     for (const [, preview] of this.document.transient.entries()) {
-      for (const id of Object.keys(preview.transforms ?? {})) ids.add(id)
-      for (const id of Object.keys(preview.overrides ?? {})) ids.add(id)
+      for (const id of Object.keys(preview.transforms ?? {})) {
+        ids.add(id)
+        seedIds.add(id)
+      }
+      for (const [id, patch] of Object.entries(preview.overrides ?? {})) {
+        ids.add(id)
+        seedIds.add(id)
+        const existing = mergedOverrides.get(id)
+        mergedOverrides.set(id, existing ? { ...existing, ...patch } : { ...patch })
+      }
     }
+    // Followers of transiently dragged datums are listed from the reverse index
+    // without writing to the document. Compiled followers tint by address and
+    // rigid followers translate via instance matrices; nothing rebuilds until commit.
+    const intentPreview =
+      seedIds.size > 0
+        ? this.document.previewIntentFollowers(seedIds, mergedOverrides)
+        : { followers: new Set<string>(), rigid: new Map<string, [number, number, number]>() }
+    const nextTinted = new Set<string>()
+    for (const id of intentPreview.followers) {
+      if (this.compiler.identity.nodes.has(id) || this.compiler.identity.addresses.has(id)) {
+        this.compiler.setTint(id, INTENT_FOLLOWER_TINT)
+        nextTinted.add(id)
+      }
+    }
+    for (const id of this.tintedFollowers) {
+      if (!nextTinted.has(id)) this.compiler.setTint(id, null)
+    }
+    this.tintedFollowers.clear()
+    for (const id of nextTinted) this.tintedFollowers.add(id)
+
     const expand = (id: string) => {
       for (const child of this.dependents.get(id) ?? []) {
         if (ids.has(child)) continue
@@ -574,6 +645,7 @@ export class DocumentCompiler {
         expand(child)
       }
     }
+    for (const id of this.adapter.previewDependents?.(seedIds) ?? []) ids.add(id)
     for (const id of ids) expand(id)
     if (rebuild) {
       for (const id of new Set([...ids, ...this.transientIds])) {
@@ -596,7 +668,7 @@ export class DocumentCompiler {
     for (const id of ids) {
       const node = this.document.get(id as AnyNodeId)
       if (!node || !this.adapter.owns(node)) continue
-      const delta = this.adapter.preview(node)
+      const delta = this.adapter.preview(node, seedIds, !rebuild)
       if (!delta) {
         if (rebuild) {
           this.dirty(node.id)
@@ -611,6 +683,22 @@ export class DocumentCompiler {
         previous.delete(key)
       }
     }
+    for (const [id, shift] of intentPreview.rigid) {
+      if (ids.has(id)) continue
+      const node = this.document.get(id as AnyNodeId)
+      if (!node) continue
+      const keys = this.compiler.identity.nodes.get(id)
+      if (!keys?.size) continue
+      const delta =
+        this.adapter.previewDelta?.(node, shift) ??
+        new Matrix4().makeTranslation(shift[0], shift[1], shift[2])
+      for (const key of keys) {
+        const slot = this.compiler.identity.slots.get(key)!
+        this.compiler.preview(key, slot.primitive.matrix.clone().premultiply(delta))
+        this.previewKeys.add(key)
+        previous.delete(key)
+      }
+    }
     for (const key of previous) this.compiler.preview(key, null)
   }
 
@@ -618,6 +706,7 @@ export class DocumentCompiler {
     this.disposed = true
     this.ready.clear()
     this.inFlight.clear()
+    this.tintedFollowers.clear()
     this.flying = 0
     for (const stop of this.stops) stop()
     this.compiler.clear()

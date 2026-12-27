@@ -3,6 +3,8 @@ import {
   type AnyNodeId,
   type CeilingNode,
   type ItemNode,
+  isNativeSlab,
+  isNativeWall,
   pointInPolygon2D,
   pointOnSegment,
   type SlabNode,
@@ -108,12 +110,12 @@ export function collectZoneContentIds(
 
   const footprint = zone.polygon.map((point) => [point[0], point[1]] as Point2D)
   const boundaryWalls = Object.values(nodes)
-    .filter((node): node is WallNode => node.type === 'wall' && node.parentId === levelId)
+    .filter((node): node is WallNode => isNativeWall(node) && node.parentId === levelId)
     .filter((wall) => wallLiesOnZoneBoundary(wall, footprint))
   const surfaces = Object.values(nodes)
     .filter(
       (node): node is SlabNode | CeilingNode =>
-        (node.type === 'slab' || node.type === 'ceiling') && node.parentId === levelId,
+        (isNativeSlab(node) || node.type === 'ceiling') && node.parentId === levelId,
     )
     .filter((surface) => {
       const polygon = surface.polygon.map((point) => [point[0], point[1]] as Point2D)

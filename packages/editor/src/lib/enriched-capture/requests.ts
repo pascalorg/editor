@@ -1,4 +1,10 @@
-import { type AnyNode, type PointCamera, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  nodesOfKind,
+  type PointCamera,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import {
   ID_BUFFER_MAX_EDGE,
   type IdPassResult,
@@ -110,8 +116,7 @@ export function takeIdPass(requestId: string | undefined) {
         }
         const nodes = useScene.getState().nodes as Readonly<Record<string, AnyNode>>
         const worldToLevels = new Map<string, number[]>()
-        for (const node of Object.values(nodes)) {
-          if (node.type !== 'level') continue
+        for (const node of nodesOfKind(nodes, 'level')) {
           const object = sceneRegistry.nodes.get(node.id)
           if (!object) continue
           object.updateWorldMatrix(true, false)

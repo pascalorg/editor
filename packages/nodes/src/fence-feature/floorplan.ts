@@ -1,4 +1,5 @@
 import {
+  type AnyNodeId,
   type FenceFeatureData,
   type FenceFeatureNode,
   type FenceNode,
@@ -13,7 +14,8 @@ export function buildFenceFeatureFloorplan(
   child: FenceFeatureNode,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
-  const node = ctx.parent
+  // Resolved, not `ctx.parent`: a fence being dragged is where it is drawn, not where it is stored.
+  const node = child.parentId ? ctx.resolve(child.parentId as AnyNodeId) : null
   if (node?.type !== 'fence') return null
   return buildFenceFeatureSymbol(fenceFeatureData(child), node, ctx)
 }
@@ -91,22 +93,6 @@ export function buildFenceFeatureSymbol(
             vectorEffect: 'non-scaling-stroke',
           })
         }
-      }
-    }
-    if (isSelected) {
-      for (const [edge, point] of [
-        ['start', start],
-        ['center', getFenceCenterlineFrameAt(node, feature.centerT).point],
-        ['end', end],
-      ] as const) {
-        children.push({
-          kind: 'endpoint-handle',
-          point: [point.x, point.y],
-          state: 'idle',
-          variant: 'curve',
-          affordance: 'move-feature',
-          payload: { edge },
-        })
       }
     }
   }

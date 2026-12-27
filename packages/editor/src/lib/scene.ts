@@ -1,17 +1,25 @@
 'use client'
 
 import {
+  type AnyNode,
   type AnyNodeId,
+  childrenAt,
   clearSceneHistory,
   getSceneDocument,
   hasSceneHistoryDrafts,
   materializeRegisteredNodeDefaults,
+  nodeAt,
   nodeRegistry,
   resolveLevelId,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import { loadSceneProgressively } from '@pascal-app/core/document'
+import {
+  NewerSceneVersionError,
+  newerFamily,
+  type SceneVersionFields,
+} from '@pascal-app/core/scene-migrations'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor, {
   editorUiStateOnOpen,
@@ -19,9 +27,10 @@ import useEditor, {
   type PersistedEditorUiState,
 } from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
+import { cancelGestures } from './gesture-lifecycle'
 import { editorHostPanelRegistry } from './plugin-panels'
 
-export type SceneGraph = {
+export type SceneGraph = SceneVersionFields & {
   nodes: Record<string, unknown>
   rootNodeIds: string[]
   // Document-level scene state that travels with the graph. Optional so older
@@ -40,12 +49,16 @@ export function getSavedSceneDocument() {
   const { scope } = useInteractionScope.getState()
   const placing =
     scope.kind === 'placing' && scope.driver === 'move-tool' ? [scope.nodeId as AnyNodeId] : []
-  return getSceneDocument(placing)
+  return getSceneDocument([...placing, ...useScene.freshDraftIds()])
 }
 
 export function hasSaveDrafts(): boolean {
   const { scope } = useInteractionScope.getState()
-  return hasSceneHistoryDrafts() || (scope.kind === 'placing' && scope.driver === 'move-tool')
+  return (
+    hasSceneHistoryDrafts() ||
+    useScene.freshDraftIds().length > 0 ||
+    (scope.kind === 'placing' && scope.driver === 'move-tool')
+  )
 }
 
 type PersistedSelectionPath = {
@@ -82,19 +95,14 @@ function getDefaultLevelIdForBuilding(
     return null
   }
 
-  const buildingNode = sceneNodes[buildingId]
-  if (buildingNode?.type !== 'building' || !Array.isArray(buildingNode.children)) {
+  const buildingNode = nodeAt(sceneNodes, buildingId, 'building')
+  if (!buildingNode || !Array.isArray(buildingNode.children)) {
     return null
   }
 
   let firstLevelId: string | null = null
 
-  for (const childId of buildingNode.children) {
-    const levelNode = sceneNodes[childId]
-    if (levelNode?.type !== 'level') {
-      continue
-    }
-
+  for (const levelNode of childrenAt(sceneNodes, buildingNode, 'level')) {
     firstLevelId ??= levelNode.id
 
     if (levelNode.level === 0) {
@@ -161,7 +169,7 @@ export function writePersistedSelection(selection: {
   }
 
   try {
-    const sceneNodes = useScene.getState().nodes as Record<string, any>
+    const sceneNodes = useScene.document.retainedView().nodes as Record<string, any>
     const normalizedSelection = normalizePersistedSelectionPath(selection)
     const validatedSelection =
       getValidatedSelectionForScene(sceneNodes, normalizedSelection) ?? normalizedSelection
@@ -207,39 +215,27 @@ function getValidatedSelectionForScene(
   sceneNodes: Record<string, any>,
   selection: PersistedSelectionPath,
 ): PersistedSelectionPath | null {
-  const levelNode = selection.levelId ? sceneNodes[selection.levelId] : null
-  const hasValidLevel = levelNode?.type === 'level'
-  const buildingNodeFromLevel =
-    hasValidLevel && levelNode.parentId ? sceneNodes[levelNode.parentId] : null
-  const explicitBuildingNode = selection.buildingId ? sceneNodes[selection.buildingId] : null
+  const levelNode = nodeAt(sceneNodes, selection.levelId, 'level')
   const buildingId =
-    buildingNodeFromLevel?.type === 'building'
-      ? buildingNodeFromLevel.id
-      : explicitBuildingNode?.type === 'building'
-        ? explicitBuildingNode.id
-        : null
+    nodeAt(sceneNodes, levelNode?.parentId, 'building')?.id ??
+    nodeAt(sceneNodes, selection.buildingId, 'building')?.id
 
   if (!buildingId) {
     return null
   }
 
-  const levelId = hasValidLevel
-    ? levelNode.id
-    : getDefaultLevelIdForBuilding(sceneNodes, buildingId)
+  const levelId = levelNode ? levelNode.id : getDefaultLevelIdForBuilding(sceneNodes, buildingId)
 
   if (levelId) {
-    const zoneNode = selection.zoneId ? sceneNodes[selection.zoneId] : null
-    const zoneId =
-      zoneNode?.type === 'zone' && resolveLevelId(zoneNode, sceneNodes) === levelId
-        ? zoneNode.id
-        : null
+    const zoneNode = nodeAt(sceneNodes, selection.zoneId, 'zone')
+    const zoneId = zoneNode && resolveLevelId(zoneNode, sceneNodes) === levelId ? zoneNode.id : null
 
     const selectedIds = selection.selectedIds.filter((id) => {
       const node = sceneNodes[id]
       if (!node) return false
       if (resolveLevelId(node, sceneNodes) === levelId) return true
 
-      const def = nodeRegistry.get(node.type)
+      const def = nodeRegistry.forNode(node)
       return def?.floorplanScope === 'building' && node.parentId === buildingId
     })
 
@@ -269,12 +265,12 @@ function getRestoredSelectionForScene(
 }
 
 export function syncEditorSelectionFromCurrentScene() {
-  const sceneNodes = useScene.getState().nodes as Record<string, any>
+  const sceneNodes = useScene.document.retainedView().nodes as Record<string, any>
   const sceneRootIds = useScene.getState().rootNodeIds
   const resolve = (child: any) => (typeof child === 'string' ? sceneNodes[child] : child)
   const rootNodes = sceneRootIds.map((id) => sceneNodes[id]).filter(Boolean)
   const firstBuilding =
-    rootNodes.find((node) => node.type === 'building') ??
+    rootNodes.find((node) => node?.type === 'building') ??
     rootNodes
       .flatMap((node) => (Array.isArray(node.children) ? node.children.map(resolve) : []))
       .find((node) => node?.type === 'building')
@@ -294,7 +290,7 @@ export function syncEditorSelectionFromCurrentScene() {
 
     // For empty projects (new/blank), always start in structure/build/wall
     // regardless of persisted state from a previous project
-    if (isEmptyLevel) {
+    if (!useScene.document.isPartialLoad && isEmptyLevel) {
       useViewer.getState().setSelection({
         buildingId: firstBuilding.id,
         levelId: firstLevel.id,
@@ -362,7 +358,7 @@ export function syncEditorSelectionFromCurrentScene() {
 
 function restoreEditorUiState(state: PersistedEditorUiState) {
   const { toolMode, mode: _mode, tool: _tool, ...rest } = state
-  useEditor.setState(rest)
+  useEditor.setState({ ...rest, borrowedFrom: null })
   useEditor.getState().armToolMode(toolMode)
 }
 
@@ -377,6 +373,7 @@ function resetEditorInteractionState() {
   sceneRegistry.clear()
   useEditor.setState({
     phase: 'site',
+    borrowedFrom: null,
     catalogCategory: null,
     selectedItem: null,
     selectedReferenceId: null,
@@ -396,23 +393,47 @@ function hasUsableSceneGraph(sceneGraph?: SceneGraph | null): sceneGraph is Scen
 }
 
 export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
+  if (newerFamily(sceneGraph?.familyVersions)) throw new NewerSceneVersionError()
+  // What is in hand is of the scene that goes.
+  cancelGestures('cancel')
   const defaultInstalledPlugins = editorHostPanelRegistry.getDefaultInstalledPluginIds()
   if (hasUsableSceneGraph(sceneGraph)) {
-    const { nodes, rootNodeIds, collections, materials, installedPlugins } = sceneGraph
-    useScene
-      .getState()
-      .setScene(materializeRegisteredNodeDefaults(nodes) as any, rootNodeIds as any, {
-        collections: collections as any,
-        materials: materials as any,
-        installedPlugins: installedPlugins ?? defaultInstalledPlugins,
-        hasExplicitPluginInstallState: installedPlugins !== undefined,
-      })
+    const {
+      nodes,
+      rootNodeIds,
+      collections,
+      materials,
+      installedPlugins,
+      familyVersions,
+      quarantine,
+    } = sceneGraph
+    useScene.getState().setScene(nodes as any, rootNodeIds as any, {
+      collections: collections as any,
+      materials: materials as any,
+      familyVersions,
+      quarantine,
+      installedPlugins: installedPlugins ?? defaultInstalledPlugins,
+      hasExplicitPluginInstallState: installedPlugins !== undefined,
+    })
+    useScene.transaction(
+      () => {
+        useScene.setState({
+          nodes: materializeRegisteredNodeDefaults(useScene.getState().nodes) as any,
+        })
+      },
+      { origin: 'host', history: 'ignore' },
+    )
   } else {
     useScene.getState().clearScene()
-    useScene.setState({
-      installedPlugins: defaultInstalledPlugins,
-      hasExplicitPluginInstallState: false,
-    })
+    useScene.transaction(
+      () => {
+        useScene.setState({
+          installedPlugins: defaultInstalledPlugins,
+          hasExplicitPluginInstallState: false,
+        })
+      },
+      { origin: 'host', history: 'ignore' },
+    )
   }
 
   // The loaded scene is the undo floor. Loading records history entries of
@@ -424,11 +445,19 @@ export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
   syncEditorSelectionFromCurrentScene()
 }
 
+export type SceneLoadOptions = {
+  /** Repair stored structure even when family versions are current. */
+  storedGraph?: 'repair'
+  /** Process each published node within the loader's cooperative task budget. */
+  onNode?: (node: AnyNode) => void
+}
+
 /** Publish a coherent active level before hydrating the remaining geometry. */
 export async function applySceneGraphToEditorChunked(
   sceneGraph: SceneGraph | string | null,
   signal?: AbortSignal,
   onStage?: () => void,
+  { storedGraph, onNode }: SceneLoadOptions = {},
 ) {
   signal?.throwIfAborted()
   if (typeof sceneGraph !== 'string' && !hasUsableSceneGraph(sceneGraph)) {
@@ -436,29 +465,41 @@ export async function applySceneGraphToEditorChunked(
     return
   }
   const activeLevel = readPersistedSelection()?.levelId ?? undefined
+  let first = true
   await loadSceneProgressively(useScene.document, sceneGraph, {
     signal,
     activeLevel,
+    storedGraph,
     defaultInstalledPlugins: editorHostPanelRegistry.getDefaultInstalledPluginIds(),
     prepareNodes: materializeRegisteredNodeDefaults,
-    onStage: async () => {
+    onStage: async (final, changedIds, check) => {
       const state = useScene.getState()
       const start = performance.now()
       let taskStart = start
-      for (const node of useScene.document.query({})) {
-        state.markDirty(node.id)
+      for (const id of changedIds) {
+        const node = useScene.document.get(id)
+        if (node) {
+          state.markDirty(id)
+          onNode?.(node)
+        } else state.clearDirty(id)
         if (performance.now() - taskStart < 4) continue
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
-        signal?.throwIfAborted()
+        check()
         taskStart = performance.now()
       }
-      useScene.setState({ hydrationId: {}, hydrationToken: {} })
-      clearSceneHistory()
-      syncEditorSelectionFromCurrentScene()
-      onStage?.()
+      if (first) {
+        // All packets belong to one hydration. Interaction can interrupt its initial build.
+        const hydrationId = {}
+        useScene.setState({ hydrationId, hydrationToken: hydrationId })
+        clearSceneHistory()
+        syncEditorSelectionFromCurrentScene()
+      }
+      if (first || final) onStage?.()
+      first = false
     },
   })
-  if (!hasUsableSceneGraph(useScene.document.snapshot())) applySceneGraphToEditor(null)
+  if (!useScene.document.nodeCount || !useScene.document.roots().length)
+    applySceneGraphToEditor(null)
 }
 
 export function loadSceneTextFromLocalStorage(): string | null {

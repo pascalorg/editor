@@ -1,20 +1,15 @@
 'use client'
-
 import {
   type AnyNode,
   type AnyNodeId,
-  type CeilingNode,
-  type ChimneyMaterialRole,
-  type ChimneyNode,
-  type ColumnNode,
-  type DormerSurfaceMaterialRole,
-  type FenceNode,
   getCatalogMaterialById,
   getEffectiveRoofSurfaceMaterial,
   getEffectiveSegmentSurfaceMaterial,
-  getEffectiveStairSurfaceMaterial,
   getLibraryMaterialIdFromRef,
+  getMaterialSwatch,
+  isNativeRoofSegment,
   type MaterialSchema,
+  type MaterialSwatch,
   type MaterialTarget,
   nodeRegistry,
   type RoofNode,
@@ -23,11 +18,6 @@ import {
   type RoofSurfaceMaterialRole,
   type SceneMaterial,
   type SceneMaterialId,
-  type ShelfNode,
-  type SlabNode,
-  type StairNode,
-  type StairSurfaceMaterialRole,
-  type WallSurfaceSide,
 } from '@pascal-app/core'
 
 export type PaintableMaterialTarget =
@@ -44,11 +34,8 @@ export type PaintableMaterialTarget =
       | 'cabinet'
       | 'chimney'
       | 'dormer'
-      | 'box-vent'
-      | 'ridge-vent'
-      | 'turbine-vent'
+      | 'roof-vent'
       | 'cupola'
-      | 'eyebrow-vent'
       | 'gutter'
       | 'downspout'
     >
@@ -75,6 +62,44 @@ function getCatalogEntryForActivePaintMaterial(material: ActivePaintMaterial | n
     getLibraryMaterialIdFromRef(material?.materialPreset) ?? material?.material?.id ?? undefined
 
   return getCatalogMaterialById(catalogId)
+}
+
+const BROWSER_IMAGE = /\.(?:webp|png|jpe?g|avif|gif)(?:[?#]|$)/i
+
+/** A material's own swatch: its colour, under its texture where a browser can show it. */
+function inlineMaterialSwatch(material: MaterialSchema): MaterialSwatch {
+  const color = material.properties?.color ?? '#ffffff'
+  const url = material.texture?.url
+  if (!url || !BROWSER_IMAGE.test(url)) return { color, imageUrl: null, tinted: false }
+  // The colour tints the texture, as in 3D (colour × map); white leaves it as is.
+  return { color, imageUrl: url, tinted: !/^#(?:fff|ffffff)$/i.test(color) }
+}
+
+/**
+ * What the active-material card shows for the brush: a catalog material, a
+ * scene material, or a material held inline — the eyedropper takes one off a
+ * custom surface or a model as it is drawn. Only an empty brush has none.
+ */
+export function describeActivePaintMaterial(
+  material: ActivePaintMaterial | null | undefined,
+  sceneMaterial: SceneMaterial | undefined,
+): { swatch: MaterialSwatch | null; name: string; source: string } {
+  const catalogItem = getCatalogEntryForActivePaintMaterial(material)
+  if (catalogItem)
+    return {
+      swatch: getMaterialSwatch(catalogItem),
+      name: catalogItem.label,
+      source: catalogItem.category.charAt(0).toUpperCase() + catalogItem.category.slice(1),
+    }
+  if (sceneMaterial)
+    return {
+      swatch: inlineMaterialSwatch(sceneMaterial.material),
+      name: sceneMaterial.name,
+      source: 'Scene material',
+    }
+  if (material?.material)
+    return { swatch: inlineMaterialSwatch(material.material), name: 'Custom', source: 'Picked' }
+  return { swatch: null, name: 'No material chosen', source: 'Pick one below' }
 }
 
 export function getActivePaintMaterialLabel(material: ActivePaintMaterial | null | undefined) {
@@ -172,76 +197,12 @@ export function buildResetSurfaceMaterialUpdates(
     { id: node.id as AnyNodeId, data: clearPatch(node) },
   ]
 
-  if (node.type === 'roof') {
-    for (const segmentId of (node as RoofNode).children ?? []) {
-      const segment = nodes[segmentId as AnyNodeId]
-      if (segment?.type === 'roof-segment') {
-        updates.push({ id: segment.id as AnyNodeId, data: clearPatch(segment) })
-      }
-    }
+  for (const childId of (node as { children?: AnyNodeId[] }).children ?? []) {
+    const part = nodes[childId]
+    if (isNativeRoofSegment(part)) updates.push({ id: childId, data: clearPatch(part) })
   }
 
   return updates
-}
-
-export function buildStairSurfaceMaterialPatch(
-  node: StairNode,
-  targetRole: StairSurfaceMaterialRole,
-  material: MaterialSchema | undefined,
-  materialPreset: string | undefined,
-): Partial<StairNode> {
-  const nextSurfaceMaterial = { material, materialPreset }
-  const nextRailing =
-    targetRole === 'railing'
-      ? nextSurfaceMaterial
-      : getEffectiveStairSurfaceMaterial(node, 'railing')
-  const nextTread =
-    targetRole === 'tread' ? nextSurfaceMaterial : getEffectiveStairSurfaceMaterial(node, 'tread')
-  const nextSide =
-    targetRole === 'side' ? nextSurfaceMaterial : getEffectiveStairSurfaceMaterial(node, 'side')
-
-  return {
-    railingMaterial: nextRailing.material,
-    railingMaterialPreset: nextRailing.materialPreset,
-    treadMaterial: nextTread.material,
-    treadMaterialPreset: nextTread.materialPreset,
-    sideMaterial: nextSide.material,
-    sideMaterialPreset: nextSide.materialPreset,
-    material: undefined,
-    materialPreset: undefined,
-  }
-}
-
-export function buildSingleSurfaceMaterialPatch<
-  TNode extends FenceNode | ColumnNode | SlabNode | CeilingNode | ShelfNode,
->(material: MaterialSchema | undefined, materialPreset: string | undefined): Partial<TNode> {
-  return {
-    material,
-    materialPreset,
-  } as Partial<TNode>
-}
-
-// Chimney / dormer patch builders moved to
-// `@pascal-app/nodes/<kind>/paint.ts` and are wired into the kind's
-// `capabilities.paint.buildPatch`. The selection-manager invokes them
-// through the registry; no editor-side helper needed here.
-//
-// `getEffectiveChimneyMaterial` below stays because
-// `resolveActivePaintMaterialFromSelection` (also in this file) still
-// has wall / roof / stair arms that follow the same shape — they all
-// migrate together in a follow-up.
-
-export function getEffectiveChimneyMaterial(
-  node: ChimneyNode,
-  role: ChimneyMaterialRole,
-): { material: MaterialSchema | undefined; materialPreset: string | undefined } {
-  if (role === 'top') {
-    const hasTop = node.topMaterial !== undefined || node.topMaterialPreset !== undefined
-    if (hasTop) {
-      return { material: node.topMaterial, materialPreset: node.topMaterialPreset }
-    }
-  }
-  return { material: node.material, materialPreset: node.materialPreset }
 }
 
 export function resolveActivePaintMaterialFromSelection(params: {
@@ -250,14 +211,7 @@ export function resolveActivePaintMaterialFromSelection(params: {
   selectedId: string | null
   selectedMaterialTarget: {
     nodeId: string
-    role:
-      | WallSurfaceSide
-      | StairSurfaceMaterialRole
-      | RoofSurfaceMaterialRole
-      | ChimneyMaterialRole
-      | DormerSurfaceMaterialRole
-      | SingleSurfaceMaterialRole
-      | string
+    role: string
   } | null
 }): ActivePaintMaterial | null {
   const { nodes, selectedId, selectedMaterialTarget } = params
@@ -267,124 +221,17 @@ export function resolveActivePaintMaterialFromSelection(params: {
   const selectedNode = nodes[selectedId]
   if (!selectedNode) return null
 
-  // Registry-driven path. Kinds that declare
-  // `capabilities.paint.getEffectiveMaterial` resolve their effective
-  // material here without an editor-side per-kind arm. Wall,
-  // chimney, dormer use this; roof / stair stay legacy below.
-  const paintCap = nodeRegistry.get(selectedNode.type)?.capabilities?.paint
-  if (paintCap?.getEffectiveMaterial) {
-    const surface = paintCap.getEffectiveMaterial({
+  const paint = nodeRegistry.forNode(selectedNode)?.capabilities?.paint
+  const picked = {
+    ...paint?.getEffectiveMaterial?.({
       node: selectedNode,
-      role: selectedMaterialTarget.role as string,
+      role: selectedMaterialTarget.role,
       nodes,
       materials: params.materials,
-    })
-    if (surface) {
-      const sourceTarget = (paintCap.materialTarget ?? selectedNode.type) as PaintableMaterialTarget
-      return hasActivePaintMaterial({
-        material: surface.material,
-        materialPreset: surface.materialPreset,
-        sourceTarget,
-      })
-        ? {
-            material: surface.material,
-            materialPreset: surface.materialPreset,
-            sourceTarget,
-          }
-        : null
-    }
+    }),
+    sourceTarget: (paint?.materialTarget ?? selectedNode.type) as PaintableMaterialTarget,
   }
-
-  if (
-    selectedNode.type === 'roof' &&
-    (selectedMaterialTarget.role === 'top' ||
-      selectedMaterialTarget.role === 'edge' ||
-      selectedMaterialTarget.role === 'wall')
-  ) {
-    let surface = getEffectiveRoofSurfaceMaterial(selectedNode, selectedMaterialTarget.role)
-    if (
-      selectedMaterialTarget.role === 'top' &&
-      surface.material === undefined &&
-      surface.materialPreset === undefined
-    ) {
-      const roofNode = selectedNode as RoofNode
-      const fallbackSegment = (roofNode.children ?? [])
-        .map((id) => nodes[id as AnyNodeId] as RoofSegmentNode | undefined)
-        .find(
-          (segment: RoofSegmentNode | undefined) =>
-            segment?.type === 'roof-segment' &&
-            (segment.material !== undefined || segment.materialPreset !== undefined),
-        )
-      if (fallbackSegment) {
-        surface = {
-          material: fallbackSegment.material,
-          materialPreset: fallbackSegment.materialPreset,
-        }
-      }
-    }
-    return hasActivePaintMaterial({
-      material: surface.material,
-      materialPreset: surface.materialPreset,
-      sourceTarget: 'roof',
-    })
-      ? {
-          material: surface.material,
-          materialPreset: surface.materialPreset,
-          sourceTarget: 'roof',
-        }
-      : null
-  }
-
-  if (
-    selectedNode.type === 'stair' &&
-    (selectedMaterialTarget.role === 'railing' ||
-      selectedMaterialTarget.role === 'tread' ||
-      selectedMaterialTarget.role === 'side')
-  ) {
-    const surface = getEffectiveStairSurfaceMaterial(selectedNode, selectedMaterialTarget.role)
-    return hasActivePaintMaterial({
-      material: surface.material,
-      materialPreset: surface.materialPreset,
-      sourceTarget: 'stair',
-    })
-      ? {
-          material: surface.material,
-          materialPreset: surface.materialPreset,
-          sourceTarget: 'stair',
-        }
-      : null
-  }
-
-  // Wall / chimney / dormer flow through the registry-driven path
-  // at the top of this function.
-
-  // Slot-backed kinds resolve via the registry-driven `getEffectiveMaterial`
-  // path at the top of this function, including legacy inline-material
-  // fallbacks when their capability exposes one.
-
-  if (
-    (selectedNode.type === 'fence' ||
-      selectedNode.type === 'column' ||
-      selectedNode.type === 'shelf') &&
-    selectedMaterialTarget.role === 'surface'
-  ) {
-    // Roof vents previously lived here too; they now resolve via the
-    // registry-driven `getEffectiveMaterial` path at the top of this function.
-    const target = selectedNode.type
-    return hasActivePaintMaterial({
-      material: selectedNode.material,
-      materialPreset: selectedNode.materialPreset,
-      sourceTarget: target,
-    })
-      ? {
-          material: selectedNode.material,
-          materialPreset: selectedNode.materialPreset,
-          sourceTarget: target,
-        }
-      : null
-  }
-
-  return null
+  return hasActivePaintMaterial(picked) ? picked : null
 }
 
 export function resolvePaintTargetFromSelection(params: {
@@ -397,73 +244,6 @@ export function resolvePaintTargetFromSelection(params: {
   const selectedNode = nodes[selectedId]
   if (!selectedNode) return null
 
-  const registryPaintTarget = nodeRegistry.get(selectedNode.type)?.capabilities?.paint
-    ?.materialTarget
-  if (registryPaintTarget) return registryPaintTarget as PaintableMaterialTarget
-
-  if (selectedNode.type === 'wall') {
-    return 'wall'
-  }
-
-  if (selectedNode.type === 'roof' || selectedNode.type === 'roof-segment') {
-    return 'roof'
-  }
-
-  if (selectedNode.type === 'stair' || selectedNode.type === 'stair-segment') {
-    return 'stair'
-  }
-
-  if (selectedNode.type === 'fence') {
-    return 'fence'
-  }
-
-  if (selectedNode.type === 'column') {
-    return 'column'
-  }
-
-  if (selectedNode.type === 'slab') {
-    return 'slab'
-  }
-
-  if (selectedNode.type === 'ceiling') {
-    return 'ceiling'
-  }
-
-  if (selectedNode.type === 'shelf') {
-    return 'shelf'
-  }
-
-  if (selectedNode.type === 'item') {
-    return 'item'
-  }
-
-  if (selectedNode.type === 'chimney') {
-    return 'chimney'
-  }
-
-  if (selectedNode.type === 'dormer') {
-    return 'dormer'
-  }
-
-  if (selectedNode.type === 'box-vent') {
-    return 'box-vent'
-  }
-
-  if (selectedNode.type === 'ridge-vent') {
-    return 'ridge-vent'
-  }
-
-  if (selectedNode.type === 'turbine-vent') {
-    return 'turbine-vent'
-  }
-
-  if (selectedNode.type === 'cupola') {
-    return 'cupola'
-  }
-
-  if (selectedNode.type === 'eyebrow-vent') {
-    return 'eyebrow-vent'
-  }
-
-  return null
+  const paint = nodeRegistry.forNode(selectedNode)?.capabilities?.paint
+  return paint ? ((paint.materialTarget ?? selectedNode.type) as PaintableMaterialTarget) : null
 }

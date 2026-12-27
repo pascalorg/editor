@@ -1,13 +1,14 @@
 import { floorConstructionLift } from '../../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../../lib/floor-script'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
-import { nodeRegistry } from '../../registry'
+import { capabilityOf } from '../../registry/registry'
 import type {
   FloorPlacedFootprint,
   FloorPlacedFootprintContext,
   FloorPlacedFootprintsResolver,
 } from '../../registry/types'
 import type { AnyNode, AnyNodeId } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { hasSlabSlope } from '../../systems/slab/slab-slope'
 import { getFloorPlacedFootprints } from './floor-placed-footprints'
 
@@ -66,7 +67,7 @@ export function getFloorPlacedElevation({
   levelId,
   maxElevation,
 }: FloorPlacedElevationArgs): number {
-  const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
+  const floorPlaced = capabilityOf(node, 'floorPlaced')
   if (!floorPlaced) return 0
 
   const effectiveNode = withPositionAndRotation({ node, position, rotation })
@@ -78,7 +79,7 @@ export function getFloorPlacedElevation({
   if (parent && parent.type !== 'level') return 0
   if (!parent && !levelId) return 0
 
-  const resolvedLevelId = parent?.type === 'level' ? parent.id : levelId
+  const resolvedLevelId = parent?.id ?? levelId
   if (!resolvedLevelId) return 0
 
   const footprints = getFloorPlacedFootprints(floorPlaced, effectiveNode, { nodes })
@@ -128,7 +129,7 @@ export function getFloorPlacedElevation({
     let pinned = Number.NEGATIVE_INFINITY
     for (const footprint of footprints) {
       const sampleAt = footprint.position ?? position
-      if (host?.type === 'slab' && host.parentId === resolvedLevelId && host.plateRole === 'base') {
+      if (isNativeSlab(host) && host.parentId === resolvedLevelId && host.plateRole === 'base') {
         let covered = false
         for (const candidate of activeSpatialGrid().getSupportCandidatesForFootprint(
           resolvedLevelId,
@@ -137,7 +138,7 @@ export function getFloorPlacedElevation({
           footprint.rotation,
         )) {
           const candidateNode = nodes[candidate.slabId]
-          if (candidateNode?.type === 'slab' && candidateNode.plateRole === 'platform') {
+          if (isNativeSlab(candidateNode) && candidateNode.plateRole === 'platform') {
             covered = true
             const elevation = onFloor(candidate.slabId, candidate.elevation, sampleAt)
             if (elevation > pinned) pinned = elevation
@@ -182,8 +183,8 @@ export function getFloorPlacedElevation({
       maxElevation,
     )
     if (acceptedSlopedHosts && support.slabId) {
-      const slabNode = nodes[support.slabId]
-      if (slabNode?.type === 'slab' && hasSlabSlope(slabNode)) {
+      const slabNode = activeSpatialGrid().getEffectiveSlabById(resolvedLevelId, support.slabId)
+      if (slabNode && hasSlabSlope(slabNode)) {
         acceptedSlopedHosts.add(support.slabId)
       }
     }
@@ -220,6 +221,7 @@ export function getFloorPlacedElevation({
 
 export function getFloorStackedPosition(args: FloorPlacedElevationArgs): [number, number, number] {
   const [x, y, z] = args.position
+  if ('surfaceBinding' in args.node && args.node.surfaceBinding) return [x, y, z]
   return [x, y + getFloorPlacedElevation(args), z]
 }
 

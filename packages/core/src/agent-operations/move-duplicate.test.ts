@@ -7,20 +7,25 @@ import {
   moveNodeTool,
 } from '../agent-tools'
 import { isAgentRefusal } from '../agent-tools/refusal'
+import { SceneDocument } from '../document/scene-document'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import {
   type AnyNode,
   type AnyNodeId,
+  BuildingNode,
   CeilingNode,
   DoorNode,
+  ElementNode,
   ItemNode,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
   SkylightNode,
+  StructuralGridNode,
   WallNode,
   WindowNode,
 } from '../schema'
+import { isElementNode } from '../schema/element-classes'
 import { applySceneChanges } from './apply-changes'
 import { duplicateNode } from './duplicate-node'
 import { AGENT_OPERATIONS } from './index'
@@ -282,10 +287,79 @@ describe('move_node', () => {
 })
 
 describe('duplicate_node', () => {
+  for (const twoAxes of [false, true])
+    test(`an offset copy retains its ${twoAxes ? 'two-axis' : 'one-axis'} binding after insertion`, () => {
+      const building = BuildingNode.parse({ id: 'building_bound' })
+      const level = LevelNode.parse({ id: 'level_bound', parentId: building.id })
+      const a = StructuralGridNode.parse({
+        id: 'structural-grid_a',
+        parentId: level.id,
+        start: [1, 2],
+        end: [4, 6],
+      })
+      const b = StructuralGridNode.parse({
+        id: 'structural-grid_b',
+        parentId: level.id,
+        start: [-2, 1],
+        end: [3, 1],
+      })
+      const source = ElementNode.parse({
+        id: 'element_bound',
+        bimClass: 'building-element-proxy',
+        parentId: level.id,
+        containedIn: level.id,
+        shapeSource: { kind: 'none' },
+        base: { target: level.id, offset: 1 },
+        planBinding: {
+          primary: { target: a.id, offset: 2 },
+          ...(twoAxes ? { secondary: { target: b.id, offset: 3 } } : { along: 3 }),
+        },
+      })
+      const doc = new SceneDocument()
+      const local = { origin: 'local', history: 'record' } as const
+      doc.transact(local, (tx) =>
+        tx.createNodes([building, level, a, b, source].map((node) => ({ node }))),
+      )
+      const before = structuredClone(doc.get(source.id) as ElementNode)
+      const { changes } = duplicateNode(
+        doc.snapshot().nodes,
+        { ids: [source.id], offset: [4, -2] },
+        context,
+      )
+      const copyId = changes!.create![0]!.node.id
+      doc.transact(local, (tx) => tx.createNodes(changes!.create!))
+      const copy = doc.get(copyId) as ElementNode
+      expect(copy.position[0]).toBeCloseTo(before.position[0] + 4)
+      expect(copy.position[2]).toBeCloseTo(before.position[2] - 2)
+      expect(copy.position[1]).toBe(1)
+      expect(copy.planBinding?.primary.target).toBe(a.id)
+      expect(copy.planBinding?.primary.offset).toBeCloseTo(-2.4)
+      if (twoAxes) {
+        expect(copy.planBinding?.secondary?.target).toBe(b.id)
+        expect(copy.planBinding?.secondary?.offset).toBeCloseTo(1)
+      } else expect(copy.planBinding?.along).toBeCloseTo(3.8)
+      expect(doc.get(source.id)).toEqual(before)
+      doc.transact(local, (tx) => tx.updateNode(a.id, { start: [3, 2], end: [6, 6] }))
+      expect((doc.get(copyId) as ElementNode).position).not.toEqual(copy.position)
+    })
+
   test('is registered once, under the shared contract', () => {
     expect(AGENT_OPERATIONS.duplicate_node).toBe(duplicateNode)
     expect(duplicateNodeTool.name).toBe('duplicate_node')
     expect(z.object(duplicateNodeTool.input).safeParse({ ids: ['door_a'] }).success).toBe(true)
+  })
+
+  test('a cycle above the floor does not prevent a single copy', () => {
+    const nodes = scene()
+    let reads = 0
+    Object.defineProperty(nodes.level_a, 'parentId', {
+      get() {
+        if (++reads > 100) throw new Error('Unbounded duplicate parent walk')
+        return 'level_a'
+      },
+    })
+    const { result } = duplicateNode(nodes, { ids: ['item_chair'] } as never, context)
+    expect(result.copies).toHaveLength(1)
   })
 
   test('a floor item copy is the node the editor duplicate makes: same fields, fresh id', () => {
@@ -410,4 +484,163 @@ test('moving an entry door refuses a transom above its resolved wall ceiling, ev
       ),
     ).toBe('wall_too_low')
   }
+})
+
+test('duplicate_node preserves same-building targets and freezes targets outside the destination', () => {
+  const a = BuildingNode.parse({ id: 'building_copy_a' }),
+    b = BuildingNode.parse({ id: 'building_copy_b' })
+  const level = LevelNode.parse({ id: 'level_copy_a', parentId: a.id }),
+    target = LevelNode.parse({ id: 'level_copy_b', parentId: b.id })
+  const axis = StructuralGridNode.parse({
+    id: 'structural-grid_copy',
+    parentId: level.id,
+    start: [0, 0],
+    end: [10, 0],
+  })
+  const node = ElementNode.parse({
+    id: 'element_copy',
+    bimClass: 'building-element-proxy',
+    containedIn: level.id,
+    parentId: level.id,
+    position: [2, 1, 3],
+    shapeSource: { kind: 'none' },
+    planBinding: { primary: { target: axis.id, offset: 3, value: 3 }, along: 2 },
+  })
+  const nodes = Object.fromEntries([a, b, level, target, axis, node].map((n) => [n.id, n]))
+  const internal = duplicateNode(
+    nodes,
+    { ids: [node.id, axis.id], targetLevelId: target.id },
+    context,
+  ).changes!.create!
+  const follower = internal.find(({ node: copy }) => isElementNode(copy))!.node as ElementNode
+  const copiedAxis = internal.find(({ node: copy }) => copy.type === 'structural-grid')!.node
+  expect(follower.planBinding?.primary.target).toBe(copiedAxis.id)
+  for (const outside of [false, true]) {
+    const result = duplicateNode(
+      nodes,
+      { ids: [node.id], ...(outside ? { targetLevelId: target.id } : {}) },
+      context,
+    )
+    const copy = result.changes!.create![0]!.node as ElementNode
+    expect(copy.planBinding?.primary.target).toBe(outside ? undefined : axis.id)
+    expect(copy.position).toEqual([2, 1, 3])
+  }
+})
+
+test('a hosted copy keeps its parent when the wall or roof segment has a script shape', () => {
+  const nodes = scene()
+  const child = 'item_shelf'
+  for (const host of ['wall_a', 'rseg_a']) {
+    const graph = {
+      ...nodes,
+      [child]: { ...nodes[child], parentId: host },
+      [host]: {
+        type: nodes[host]!.type,
+        id: host,
+        containedIn: 'level_a',
+        parentId: 'level_a',
+        shapeSource: { kind: 'script' },
+        children: [child],
+      },
+    } as SceneNodes
+    const { changes } = duplicateNode(graph, { ids: [child] } as never, context)
+    expect(changes!.create?.map(({ node }) => node.parentId)).toEqual([host])
+  }
+})
+
+test('moving an automatic door refuses an operator box the wall is too low for', () => {
+  for (const mounting of ['reveal', 'face'] as const) {
+    const nodes = scene()
+    Object.assign(nodes.door_a as DoorNode, {
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      operator: 'exposed',
+      operatorHeight: 0.45,
+      mounting,
+    })
+    expect(
+      refusalCode(() =>
+        moveNode(nodes, { id: 'door_a', by: [0.1, 0], force: true } as never, context),
+      ),
+    ).toBe('wall_too_low')
+    ;(nodes.door_a as DoorNode).operatorHeight = 0.3
+    expect(() =>
+      moveNode(nodes, { id: 'door_a', by: [0.1, 0], force: true } as never, context),
+    ).not.toThrow()
+  }
+})
+
+test('moving an automatic door counts its transom once in its headroom', () => {
+  // 2.1 m leaves under a 2.5 m wall: a 0.3 m transom makes a 2.4 m cutout, and the box on the face
+  // tops out at 2.1 + 0.05 lap + 0.15 = 2.3 m, so the door needs 2.4 m, not 2.6 m.
+  for (const [mounting, transomHeight] of [
+    ['face', 0.3],
+    ['face', undefined],
+    ['reveal', 0.2],
+  ] as const) {
+    const nodes = scene()
+    Object.assign(nodes.door_a as DoorNode, {
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      operator: 'exposed',
+      mounting,
+      transomHeight,
+    })
+    const { after } = moved(nodes, { id: 'door_a', by: [0.5, 0] } as never)
+    expect((after.door_a as DoorNode).position[0]).toBeCloseTo(1.5, 9)
+    expect((after.door_a as DoorNode).transomHeight).toBe(transomHeight)
+  }
+})
+
+test('moving next to a face-mounted door keeps clear of its operator box', () => {
+  // 2.1 m leaves: the box on the face runs 2.15–2.3 m high, over the leaf and the wall it parks on.
+  const nodes = scene()
+  Object.assign(nodes.door_a as DoorNode, {
+    doorType: 'sliding',
+    slidingStyle: 'single',
+    leafCount: 1,
+    slideDirection: 'right',
+    operator: 'exposed',
+    mounting: 'face',
+  })
+  const wall = nodes.wall_a as WallNode
+  delete nodes.window_a
+  wall.children = wall.children.filter((id) => id !== 'window_a')
+  nodes.window_band = WindowNode.parse({
+    id: 'window_band',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [4, 2.23, 0],
+    width: 0.4,
+    height: 0.1,
+  })
+  wall.children.push('window_band')
+  const window = (by: number) => () =>
+    moveNode(nodes, { id: 'window_band', by: [by, 0] } as never, context)
+  // Over the cutout, and beside it over the parked leaf.
+  expect(refusalCode(window(-3))).toBe('opening_overlap')
+  expect(refusalCode(window(-1.6))).toBe('opening_overlap')
+  expect(window(-0.5)).not.toThrow()
+  // The door brought under the window refuses the same way.
+  expect(refusalCode(() => moveNode(nodes, { id: 'door_a', by: [2.6, 0] } as never, context))).toBe(
+    'opening_overlap',
+  )
+  // The refusal names the box, whichever side brings it.
+  const message = (run: () => unknown) => {
+    try {
+      run()
+    } catch (error) {
+      return (error as Error).message
+    }
+    return ''
+  }
+  expect(message(window(-1.6))).toContain('overlap what door door_a carries over its head (')
+  expect(
+    message(() => moveNode(nodes, { id: 'door_a', by: [2.6, 0] } as never, context)),
+  ).toContain('overlap window window_band with what it carries over its head (')
+  // In the reveal the box stays in the cutout's head, under 2.25 m: beside it is clear.
+  ;(nodes.door_a as DoorNode).mounting = 'reveal'
+  expect(window(-1.6)).not.toThrow()
 })

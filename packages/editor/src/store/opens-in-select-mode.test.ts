@@ -168,6 +168,20 @@ describe('reopening the editor', () => {
     expect(nextSession.getState().activeSidebarPanel).toBe('studio-materials')
   })
 
+  test('a reload with the terrain brush in hand opens in the phase it was armed from', async () => {
+    stubStorage()
+    const firstSession = await loadEditorStore()
+    await firstSession.persist.rehydrate()
+    firstSession.getState().setPhase('building')
+    firstSession.getState().armToolMode({ mode: 'terrain-sculpt' })
+    expect(firstSession.getState().phase).toBe('site')
+
+    const nextSession = await loadEditorStore()
+    await nextSession.persist.rehydrate()
+    expect(nextSession.getState().phase).toBe('building')
+    expect(nextSession.getState().mode).toBe('select')
+  })
+
   test('an unreadable stored blob opens on the defaults, and the next change replaces it', async () => {
     const storage = stubStorage({ [STORAGE_KEY]: '{"state":{"sidebarPanels"' })
     const useEditor = await loadEditorStore()

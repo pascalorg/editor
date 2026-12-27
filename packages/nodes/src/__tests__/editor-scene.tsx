@@ -3,7 +3,7 @@
  * movers, keyboard and grid events, plus pointer, key and menu drivers. Used by the duplicate and
  * host-lifecycle suites.
  */
-import { beforeEach, expect } from 'bun:test'
+import { afterEach, beforeEach, expect } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -25,16 +25,18 @@ import {
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
 import {
+  PlacementFamilyTool as ItemTool,
   MoveRegistryNodeTool,
+  PlacementFamilyTool,
   sceneLayout,
   useEditor,
   type VisibleScene,
   visibleScene,
 } from '@pascal-app/editor'
-import { useViewer, WallSystem } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import { events, type RootStore, useThree } from '@react-three/fiber'
 import { act, type create } from '@react-three/test-renderer'
-import { Children, isValidElement, type ReactNode } from 'react'
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
 import {
   BoxGeometry,
   Group,
@@ -55,7 +57,7 @@ import useInteractionScope, {
   getMovingNode,
   useMovingNode,
 } from '../../../editor/src/store/use-interaction-scope'
-import ItemTool from '../item/tool'
+import { checkHistory, forgetEdits } from './edit-checker'
 import {
   boxAsset as asset,
   CatalogMover,
@@ -65,6 +67,10 @@ import {
   SceneSystems,
   settle,
 } from './harness'
+import { pressDown } from './press-click'
+
+export { RegistryActionContributions } from '../../../editor/src/components/editor/registry-action-contributions'
+export { FloorplanRegisteredToolLayer } from '../../../editor/src/components/editor-2d/floorplan-registered-tool-layer'
 
 export const site = SiteNode.parse({})
 export const building = BuildingNode.parse({ parentId: site.id })
@@ -73,8 +79,20 @@ export type Mover = 'registry' | 'catalog'
 /** `<Html>` labels and portals rendered so far; menus are found here. */
 let htmlChildren: ReactNode[] = []
 
+/** Whether something among the captured labels carries this component. */
+export const showsHtml = (component: unknown): boolean => {
+  const has = (child: ReactNode): boolean =>
+    Array.isArray(child)
+      ? child.some(has)
+      : isValidElement<{ children?: ReactNode }>(child) &&
+        (child.type === component || has(child.props.children))
+  return htmlChildren.some(has)
+}
+
 /** The harness plus captured `<Html>`/portal children and the floor-plan SVG the overlays measure. */
 export function installEditorScene() {
+  // Before the harness takes the scene away.
+  afterEach(checkHistory)
   installMountedScene({
     html: (props) => {
       htmlChildren.push(props.children)
@@ -83,6 +101,7 @@ export function installEditorScene() {
     portal: (children) => htmlChildren.push(children),
   })
   beforeEach(() => {
+    forgetEdits()
     htmlChildren = []
     // The floor-plan move overlay measures its SVG scene.
     const svg = {
@@ -99,9 +118,16 @@ export function installEditorScene() {
       createElementNS: () => ({ setAttribute() {}, remove() {} }),
       querySelector: () => ({
         appendChild() {},
+        querySelectorAll: () => [],
         ownerSVGElement: svg,
         getScreenCTM: () => ({ inverse: () => ({}) }),
-        querySelector: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 10 }) }),
+        querySelector: () => ({
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 10 }),
+          getBBox: () => ({ x: 0, y: 0, width: 1, height: 1 }),
+          setAttribute() {},
+          removeAttribute() {},
+          style: {},
+        }),
       }),
     })
   })
@@ -143,15 +169,18 @@ export function Scene({
   const activeNode = useMovingNode()
   const source = child ?? activeNode
   const moving = useInteractionScope((s) => s.scope.kind === 'moving' || s.scope.kind === 'placing')
+  const family = source && nodeRegistry.get(source.type)?.placement
   const armed = useEditor((s) => s.mode === 'build' && s.tool === 'item')
   return (
     <>
       <LevelScene level={level} />
       <Grid />
       {menu && (plan ? <FloorplanRegistryActionMenu /> : <FloatingActionMenu />)}
-      {(panes?.plan ?? plan) && moving && <FloorplanRegistryMoveOverlay />}
+      {(panes?.plan ?? plan) && moving && !family && <FloorplanRegistryMoveOverlay />}
+      {moving && family && (panes ? panes.plan || panes.spatial : true) && <PlacementFamilyTool />}
       {fresh && armed && <ItemTool />}
       {moving &&
+        !family &&
         (panes?.spatial ?? !plan) &&
         source &&
         (source.type === 'item' ? (
@@ -160,7 +189,6 @@ export function Scene({
           <MoveRegistryNodeTool node={source} />
         ))}
       <SceneSystems />
-      <WallSystem />
     </>
   )
 }
@@ -192,6 +220,7 @@ export function seed(entries: AnyNode[], slab = false) {
     collections: {},
     installedPlugins: [],
   })
+  useScene.getState().invalidateHydration()
   if (slab) spatialGridManager.handleNodeCreated(support, level.id)
   useScene.temporal.getState().clear()
   useScene.temporal.getState().pause()
@@ -241,6 +270,7 @@ export function pointerDispatcher(side = false) {
     return { ndc, cast }
   }
   const dispatch = (point: Vector3, order: string, click = false) => {
+    if (click) pressDown()
     const { ndc } = ray(point)
     const type = click ? 'pointerup' : 'pointermove'
     const native = Object.assign(new Event(type), {
@@ -260,7 +290,7 @@ export function pointerDispatcher(side = false) {
       host()
       grid()
     }
-    if (click)
+    return () =>
       state.gl.domElement.dispatchEvent(
         Object.assign(new Event('click'), {
           clientX: native.clientX,
@@ -271,8 +301,14 @@ export function pointerDispatcher(side = false) {
   }
   return {
     ray,
-    send: (point: Vector3, order: string, click = false) =>
-      act(async () => dispatch(point, order, click)),
+    // A browser sends the click after the release, once what the release changed is on screen.
+    send: async (point: Vector3, order: string, click = false) => {
+      let clicked: (() => boolean) | undefined
+      await act(async () => {
+        clicked = dispatch(point, order, click)
+      })
+      if (click) await act(async () => void clicked!())
+    },
     // One input frame coalesces grid dispatch before its zero-delay task runs.
     sendFrame: (points: Vector3[], order: string) =>
       act(async () => {
@@ -280,18 +316,21 @@ export function pointerDispatcher(side = false) {
       }),
   }
 }
-export function menuAction(
-  action: 'onDuplicate' | 'onMove' = 'onDuplicate',
-): ((event: { stopPropagation(): void }) => void) | undefined {
-  const search = (value: ReactNode): any => {
+export function selectedActionMenu(): ReactElement | undefined {
+  const search = (value: ReactNode): ReactElement | undefined => {
     for (const element of Children.toArray(value)) {
-      if (!isValidElement(element)) continue
-      if (element.type === NodeActionMenu) return (element.props as any)[action]
-      const child = search((element.props as any).children)
+      if (!isValidElement<{ children?: ReactNode }>(element)) continue
+      if (element.type === NodeActionMenu) return element
+      const child = search(element.props.children)
       if (child) return child
     }
   }
   return htmlChildren.map(search).filter(Boolean).at(-1)
+}
+export function menuAction(
+  action: 'onDuplicate' | 'onMove' = 'onDuplicate',
+): ((event: { stopPropagation(): void }) => void) | undefined {
+  return (selectedActionMenu()?.props as any)?.[action]
 }
 export function genericHost(declared = false) {
   const kind = 'plugin:browser-host'

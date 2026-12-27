@@ -70,6 +70,12 @@ describe('roofPitch', () => {
     expect(twelfths.parse('８')).toBe(8)
   })
 
+  test('a long run of digits that is not a number is refused at once', () => {
+    const started = performance.now()
+    expect(degrees.safeParse(`${'1'.repeat(20_000)}x`).success).toBe(false)
+    expect(performance.now() - started).toBeLessThan(250)
+  })
+
   test('rise over run and degrees read in either unit', () => {
     for (const said of [
       '6:12',

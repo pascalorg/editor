@@ -1,6 +1,9 @@
+import { spyOn } from 'bun:test'
 import { strict as assert } from 'node:assert'
 import { resolveElementTransform } from '../../lib/element-transform'
 import { BuildingNode, LevelNode, SlabNode, WallNode } from '../../schema'
+import * as parsers from '../../schema/compiled-node-parsers'
+import { isElementNode } from '../../schema/element-classes'
 import { ElementNode } from '../../schema/nodes/element'
 import { createSceneEnvironment } from '../../store/scene-environment'
 import { createSceneStore } from '../../store/use-scene'
@@ -36,12 +39,14 @@ const environment = createSceneEnvironment('element-work-bench')
 const store = createSceneStore(environment)
 store.document.load(doc.snapshot())
 let validations = 0
-const parse = ElementNode.safeParse
-ElementNode.safeParse = (...args) => {
-  validations++
-  return parse(...args)
-}
+const parse = parsers.parseNode
+const validationSpy = spyOn(parsers, 'parseNode').mockImplementation((node) => {
+  if (isElementNode(node as { type?: unknown })) validations++
+  return parse(node)
+})
 try {
+  doc.transact(local, (tx) => tx.updateNode(elements[0]!.id, { name: 'Counted edit' }))
+  assert.ok(validations > 0, 'positive control: an element edit must be counted')
   for (const writer of process.argv.includes('--transforms-only') ? [] : ['document', 'store']) {
     const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [4, 0] })
     const before = validations
@@ -59,7 +64,7 @@ try {
     )
   }
 } finally {
-  ElementNode.safeParse = parse
+  validationSpy.mockRestore()
   environment.dispose()
 }
 

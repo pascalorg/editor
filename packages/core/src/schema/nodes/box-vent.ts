@@ -1,12 +1,18 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const BoxVentMaterialRole = z.enum(['base', 'top'])
 export type BoxVentMaterialRole = z.infer<typeof BoxVentMaterialRole>
 
-export const BoxVentNode = BaseNode.extend({
+export const LegacyBoxVentNode = BaseNode.extend({
   id: objectId('bvent'),
   type: nodeType('box-vent'),
 
@@ -20,6 +26,8 @@ export const BoxVentNode = BaseNode.extend({
   materialPreset: z.string().default('preset-white'),
 
   roofSegmentId: z.string().optional(),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
 
@@ -74,4 +82,20 @@ export const BoxVentNode = BaseNode.extend({
   `,
 )
 
+export const BoxVentNode = BaseNode.extend({
+  ...structuralFields('box-vent'),
+  ...LegacyBoxVentNode.shape,
+  type: nodeType('roof-vent'),
+  id: z.union([
+    objectId('roof-vent'),
+    LegacyBoxVentNode.shape.id.unwrap(),
+    objectId('element').unwrap(),
+  ]),
+})
+  .overwrite(projectStructuralParent)
+  .describe(
+    'Roof vent on a roof segment. Choose a box (default), eyebrow, ridge or turbine recipe. Position is segment-local.',
+  )
+export const BoxVentConstruction = structuralConstruction('roof-vent', BoxVentNode, 'box-vent')
+  .branches.native
 export type BoxVentNode = z.infer<typeof BoxVentNode>

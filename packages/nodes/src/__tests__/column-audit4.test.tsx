@@ -19,18 +19,26 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
-import { MoveRegistryNodeTool, useEditor, useInteractionScope } from '@pascal-app/editor'
-import { CeilingSystem, RoofSystem, useViewer, WallSystem } from '@pascal-app/viewer'
+import {
+  MoveRegistryNodeTool,
+  useEditor,
+  useInteractionScope,
+  usePlacementPreview,
+} from '@pascal-app/editor'
+import { CeilingSystem, RoofSystem, useViewer } from '@pascal-app/viewer'
 import { events, type RootStore } from '@react-three/fiber'
-import { act, create } from '@react-three/test-renderer'
+import { act } from '@react-three/test-renderer'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D, Vector3 } from 'three'
 import { columnTopSurfaces } from '../column/surface'
 import { buildItemFloorplan, resolveItemTransform } from '../item/floorplan'
 import {
   boxAsset as asset,
   CatalogMover,
+  mountCompiled as create,
   installMountedScene,
   LevelScene,
+  placementNode,
+  placementObject,
   boxRecipe as recipe,
   SceneSystems,
   settle,
@@ -55,7 +63,6 @@ function Scene({ mover, child }: { mover?: Mover; child?: AnyNode }) {
           <MoveRegistryNodeTool node={child} />
         ))}
       <SceneSystems />
-      <WallSystem />
       <CeilingSystem />
       <RoofSystem />
     </>
@@ -214,11 +221,13 @@ for (const mover of ['catalog', 'registry'] as const)
         expect(useScene.getState().nodes[child.id]!.parentId).toBe(host.id)
         expect(world(child.id).x).toBeCloseTo(0.1, 8)
         expect(world(child.id).y).toBeCloseTo(top, 8)
-        const point = new Vector3(0.12, top, 0)
+        const point = new Vector3(0.5, top, 0)
         await paired(pointer, point, order)
         await settle(renderer)
-        expect(useScene.getState().nodes[child.id]!.parentId).toBe(level.id)
-        expect(world(child.id).toArray()).toEqual([8, 0, 8])
+        expect(placementNode().parentId).toBe(level.id)
+        expect(placementObject(renderer).getWorldPosition(new Vector3()).toArray()).toEqual([
+          8, 0, 8,
+        ])
         let invalid = false
         let valid = false
         renderer.scene.instance.traverse((o) => {
@@ -229,8 +238,15 @@ for (const mover of ['catalog', 'registry'] as const)
           }
         })
         expect(invalid).toBe(false)
-        expect(valid).toBe(true)
-        await act(async () => pointer(point, 'onPointerUp').dispatch())
+        expect(usePlacementPreview.getState().valid).toBe(true)
+        await act(async () => {
+          pointer(point, 'onPointerUp').dispatch()
+          emitter.emit('grid:click', {
+            position: [8, 0, 8],
+            localPosition: [8, 0, 8],
+            nativeEvent: {},
+          } as never)
+        })
         await settle(renderer)
         expect(useInteractionScope.getState().scope.kind).toBe('idle')
         expect(useScene.getState().nodes[child.id]!.parentId).toBe(level.id)

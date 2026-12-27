@@ -1,12 +1,18 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const EyebrowVentMaterialRole = z.enum(['hood', 'front'])
 export type EyebrowVentMaterialRole = z.infer<typeof EyebrowVentMaterialRole>
 
-export const EyebrowVentNode = BaseNode.extend({
+export const LegacyEyebrowVentNode = BaseNode.extend({
   id: objectId('eyebrow-vent'),
   type: nodeType('eyebrow-vent'),
 
@@ -17,6 +23,8 @@ export const EyebrowVentNode = BaseNode.extend({
   materialPreset: z.string().default('preset-white'),
 
   roofSegmentId: z.string().optional(),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
 
@@ -52,4 +60,21 @@ export const EyebrowVentNode = BaseNode.extend({
   `,
 )
 
+export const EyebrowVentNode = BaseNode.extend({
+  ...structuralFields('eyebrow-vent'),
+  ...LegacyEyebrowVentNode.shape,
+  type: nodeType('roof-vent'),
+  id: z.union([
+    objectId('roof-vent'),
+    LegacyEyebrowVentNode.shape.id.unwrap(),
+    objectId('element').unwrap(),
+  ]),
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyEyebrowVentNode.description!)
+export const EyebrowVentConstruction = structuralConstruction(
+  'roof-vent',
+  EyebrowVentNode,
+  'eyebrow-vent',
+).branches.native
 export type EyebrowVentNode = z.infer<typeof EyebrowVentNode>
