@@ -72,7 +72,11 @@
     "three": "0.187.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@react-three/fiber": "9.8.2"
+    "@react-three/fiber": "9.8.2",
+    "@pascal-app/plugin-pool": {
+      "three-bvh-csg": "0.0.19",
+      "three-mesh-bvh": "0.10.1"
+    }
   },
   "optionalDependencies": {
     "@tailwindcss/oxide-darwin-arm64": "4.3.5",
@@ -97,7 +101,7 @@
     "@pascal-app/plugin-streetscape@github:pascalorg/plugin-streetscape#bb563f3": "patches/plugin-streetscape@bb563f3.patch",
     "@webxr/plugin@github:sudhir9297/webxr-pascal-plugin#9cd9045": "patches/plugin-webxr@9cd9045.patch",
     "iwer@2.3.0": "patches/iwer@2.3.0.patch",
-    "three-bvh-csg@0.0.18": "patches/three-bvh-csg@0.0.18.patch",
+    "three-bvh-csg@0.0.19": "patches/three-bvh-csg@0.0.19.patch",
     "three@0.187.0": "patches/three@0.187.0.patch"
   }
 }

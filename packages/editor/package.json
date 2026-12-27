@@ -67,8 +67,8 @@
     "nanoid": "^6.0.2",
     "pdfkit": "^0.21.0",
     "tailwind-merge": "^3.7.3",
-    "three-bvh-csg": "^0.0.18",
-    "three-mesh-bvh": "~0.9.18",
+    "three-bvh-csg": "^0.0.19",
+    "three-mesh-bvh": "~0.10.1",
     "zod": ">=4.6.7 <4.7",
     "zustand": "^5.1.1"
   },

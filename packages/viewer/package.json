@@ -82,8 +82,8 @@
     "its-fine": "^2.1.1",
     "lucide-react": "^1.96.0",
     "tailwind-merge": "^3.7.3",
-    "three-bvh-csg": "^0.0.18",
-    "three-mesh-bvh": "~0.9.18",
+    "three-bvh-csg": "^0.0.19",
+    "three-mesh-bvh": "~0.10.1",
     "tw-animate-css": "^1.5.0",
     "zustand": "^5"
   },
