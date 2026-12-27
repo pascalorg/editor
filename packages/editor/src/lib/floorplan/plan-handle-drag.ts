@@ -179,7 +179,7 @@ export function startPlanHandleDrag({
     // A top-down ray meets the axis where its plan travel, over the axis's plan length, lands.
     move = ({ planPoint: p, modifiers: m }) => {
       const travel = ((p[0] - planPoint[0]) * axis[0] + (p[1] - planPoint[1]) * axis[1]) / scale
-      const patch = drag.move(drag.initialValue + travel * drag.factor, m)
+      const patch = drag.move(drag.initialValue + travel * drag.factorFor(m), m)
       if (patch) size?.show(patch, 0)
       return patch
     }

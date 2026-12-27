@@ -966,10 +966,15 @@ function LinearArrow({
         initialNode,
         nodeId,
         sceneApi,
-        modifiers: { altKey: event.nativeEvent.altKey, shiftKey: event.nativeEvent.shiftKey },
+        modifiers: {
+          altKey: event.nativeEvent.altKey,
+          shiftKey: event.nativeEvent.shiftKey,
+          ctrlKey: event.nativeEvent.ctrlKey,
+          metaKey: event.nativeEvent.metaKey,
+        },
       })
       const overrideId = extent.overrideId
-      const { initialValue, factor, min: minBound, max: maxBound } = extent
+      const { initialValue, min: minBound, max: maxBound } = extent
 
       // Last value an emitted resize tick fired at — a new tick fires only
       // when the (snapped + clamped) value actually changes, so the cue
@@ -1021,7 +1026,7 @@ function LinearArrow({
         },
         move: ({ event: moveEvent, modifiers, getPointerRay: getMovePointerRay }) => {
           const delta = travel(getMovePointerRay(moveEvent.clientX, moveEvent.clientY, _resizeRay))
-          const rawNext = initialValue + delta * factor
+          const rawNext = initialValue + delta * extent.factorFor(modifiers)
           const resolveStandardSnap = () => extent.value(rawNext, modifiers, lastTickValue)
 
           let next: number

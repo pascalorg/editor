@@ -12,6 +12,10 @@ import {
 import { restingNodePlanFrame } from '../shared/resting-surface-plan'
 import { buildPlanItemSymbol, classifyPlanItem, PLAN_SYMBOL_METADATA_KEY } from './plan-symbols'
 
+// Hug the footprint: the item's edge-resize arrows start 0.27 m out, so a dimension line any further
+// out puts its label under an arrow in the plan.
+const CONTEXTUAL_DIMENSION_OFFSET = 0.12
+
 /**
  * Stage C floor-plan builder for item.
  *
@@ -88,7 +92,7 @@ export function buildItemContextualDimensions(
         start: point(-halfWidth, -halfDepth),
         end: point(halfWidth, -halfDepth),
         offsetNormal: widthNormal,
-        offsetDistance: 0.28,
+        offsetDistance: CONTEXTUAL_DIMENSION_OFFSET,
         extensionOvershoot: 0.08,
         text: formatLinearMeasurement(width, unit, metricNotation),
         stroke,
@@ -98,7 +102,7 @@ export function buildItemContextualDimensions(
         start: point(halfWidth, -halfDepth),
         end: point(halfWidth, halfDepth),
         offsetNormal: depthNormal,
-        offsetDistance: 0.28,
+        offsetDistance: CONTEXTUAL_DIMENSION_OFFSET,
         extensionOvershoot: 0.08,
         text: formatLinearMeasurement(depth, unit, metricNotation),
         stroke,

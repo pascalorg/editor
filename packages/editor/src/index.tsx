@@ -565,6 +565,7 @@ export {
   AXIS_MOVE_DRAG_LABEL,
   type ContextualShortcutHint,
   PATH_POINT_DRAG_LABEL,
+  RESIZE_HANDLE_DRAG_LABEL,
   ROTATE_HANDLE_DRAG_LABEL,
 } from './lib/contextual-help'
 export {

@@ -124,6 +124,8 @@ export type ExtentDrag = DescriptorDrag<number> & {
   initialValue: number
   /** Pointer travel along the axis, in the node's local units, grows the value by this factor. */
   factor: number
+  /** The factor for one tick: doubled while a `centerResize` extent resizes about its center. */
+  factorFor(modifiers: HandleDragModifiers): number
   min: number
   max: number
   /** Snap (grid, magnetic, connection; Alt skips the optional ones) and clamp one raw value. */
@@ -240,6 +242,11 @@ export function createExtentDrag({
   }
   const initialValue = descriptor.currentValue(initialNode)
   let last = initialValue
+  const factor = linearResizeFactor(descriptor)
+  const centerResizes = (mods: HandleDragModifiers) =>
+    descriptor.centerResize === true &&
+    descriptor.anchor !== 'center' &&
+    (mods.ctrlKey === true || mods.metaKey === true)
   const { plan, readout } = descriptor
   const planned = plannedEdit(nodeId, sceneApi)
 
@@ -267,7 +274,8 @@ export function createExtentDrag({
           related: binding.related,
         }),
     initialValue,
-    factor: linearResizeFactor(descriptor),
+    factor,
+    factorFor: (mods) => (centerResizes(mods) ? factor * 2 : factor),
     min,
     max,
     value,

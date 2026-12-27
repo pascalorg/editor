@@ -105,8 +105,18 @@ export function planHandleDescriptors(
   })
 }
 
-function modifiersOf(event: { altKey: boolean; shiftKey: boolean }): HandleDragModifiers {
-  return { altKey: event.altKey, shiftKey: event.shiftKey }
+function modifiersOf(event: {
+  altKey: boolean
+  shiftKey: boolean
+  ctrlKey?: boolean
+  metaKey?: boolean
+}): HandleDragModifiers {
+  return {
+    altKey: event.altKey,
+    shiftKey: event.shiftKey,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+  }
 }
 
 /**

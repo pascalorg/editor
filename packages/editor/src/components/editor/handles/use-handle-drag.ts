@@ -234,14 +234,19 @@ export function startHandleDrag(
   }
 
   let held: HeldPress | null = null
-  const { altKey, shiftKey } = event.nativeEvent
+  const { altKey, shiftKey, ctrlKey, metaKey } = event.nativeEvent
   const gesture = runHandleGesture<PointerEvent>(
     {
       overrideId,
       move: (moveEvent) =>
         session.move({
           event: moveEvent,
-          modifiers: { altKey: held?.alt ?? altKey, shiftKey: held?.shift ?? shiftKey },
+          modifiers: {
+            altKey: held?.alt ?? altKey,
+            shiftKey: held?.shift ?? shiftKey,
+            ctrlKey: moveEvent.ctrlKey ?? ctrlKey,
+            metaKey: moveEvent.metaKey ?? metaKey,
+          },
           getPointerRay,
           intersectPlane,
         }),
