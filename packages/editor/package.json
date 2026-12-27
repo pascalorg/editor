@@ -61,7 +61,7 @@
     "cmdk": "^1.1.1",
     "fflate": "^0.8.4",
     "lucide-react": "^1.96.0",
-    "manifold-3d": "3.5.5",
+    "manifold-3d": "4.0.0",
     "mitt": "^3.0.1",
     "motion": "^14.14.0",
     "nanoid": "^6.0.2",
