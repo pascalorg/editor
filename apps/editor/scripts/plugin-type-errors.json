@@ -372,7 +372,7 @@
     }
   },
   "@webxr/plugin": {
-    "why": "Nodes without a shape leave these functions on their first line, which the types do not follow into the callbacks. Labels may now be translated messages; the ones it reads are text.",
+    "why": "Nodes without a shape leave these functions on their first line, which the types do not follow into the callbacks. Labels may now be translated messages; the ones it reads are text. The BVH it walks is always a `MeshBVH`, which hands it triangles; the base type no longer says so.",
     "errors": {
       "src/integrations/pascal-editor/input/editor-input-bridge.tsx": [
         "446,83 TS2741"
@@ -429,6 +429,9 @@
       "src/integrations/pascal-editor/wand/models/settings-descriptors.ts": [
         "142,65 TS2322",
         "152,9 TS2322"
+      ],
+      "src/xr/human-mode/lib/capsule-collision.ts": [
+        "74,28 TS7006"
       ]
     }
   }
