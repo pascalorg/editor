@@ -105,6 +105,7 @@ export type SceneCommitOrigin = 'local' | 'load' | 'host'
 export type SceneCommitAuthor = 'agent'
 
 export type SceneCommit = {
+  replay?: 'undo' | 'redo'
   patch: DocumentPatch
   inverse: DocumentPatch
   origin: SceneCommitOrigin
@@ -362,6 +363,19 @@ function emitSceneCommit(control: HistoryControlState, authored: SceneCommit): v
 
 type SceneCommitInput = Omit<SceneCommit, 'patch' | 'inverse'> &
   Partial<Pick<SceneCommit, 'patch' | 'inverse'>>
+export function mergeAuthoredWrites(
+  left: DocumentPatch['authored'],
+  right: DocumentPatch['authored'],
+): DocumentPatch['authored'] {
+  if (!left || !right) return undefined
+  const merged = new Map(left)
+  for (const [id, fields] of right) {
+    const previous = merged.get(id)
+    merged.set(id, previous ? new Set([...previous, ...fields]) : fields)
+  }
+  return merged
+}
+
 export function discardSceneDerivedWrites(): void {
   current().derivedWrites.clear()
 }
@@ -396,11 +410,14 @@ export function notifySceneCommit(commit: SceneCommitInput): void {
     if (pending) {
       const pendingAuthor = pending.author ?? contextualCommit.author
       control.pendingCommit = {
-        patch: snapshotPatch(
-          pending.before,
-          contextualCommit.current,
-          mergedNodeIds(pending.changedNodeIds, contextualCommit.changedNodeIds),
-        ),
+        patch: {
+          authored: mergeAuthoredWrites(pending.patch.authored, patch.authored),
+          ...snapshotPatch(
+            pending.before,
+            contextualCommit.current,
+            mergedNodeIds(pending.changedNodeIds, contextualCommit.changedNodeIds),
+          ),
+        },
         inverse: snapshotPatch(
           contextualCommit.current,
           pending.before,
@@ -424,6 +441,14 @@ export function notifySceneCommit(commit: SceneCommitInput): void {
 function pendingSceneCommitIsNoOp(control: HistoryControlState): boolean {
   const pending = control.pendingCommit
   return Boolean(pending && patchIsEmpty(pending.patch))
+}
+
+/** Hold publication while a batch defers its structure pass. History still
+ * records the gesture and the reconciler can amend it before publication. */
+export function deferSceneCommits() {
+  const control = current()
+  control.commitTransactionDepth++
+  return () => endSceneCommitTransaction(control)
 }
 
 function endSceneCommitTransaction(control: HistoryControlState): void {

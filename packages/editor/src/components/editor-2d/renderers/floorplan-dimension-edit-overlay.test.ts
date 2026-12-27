@@ -10,6 +10,10 @@ function wall(id: string, start: [number, number], end: [number, number]): AnyNo
     object: 'node',
     id,
     type: 'wall',
+    containedIn: 'level_1',
+    shapeSource: { kind: 'native', recipeId: 'wall' },
+    params: {},
+    links: [],
     parentId: 'level_1',
     visible: true,
     metadata: {},
@@ -58,9 +62,9 @@ beforeEach(() => {
   dirty = []
   useScene.setState({
     nodes: nodes() as ReturnType<typeof useScene.getState>['nodes'],
-    applyNodeChanges: ((changes: { update?: Change[] }) => {
-      applied.push(...(changes.update ?? []))
-    }) as ReturnType<typeof useScene.getState>['applyNodeChanges'],
+    updateNodes: ((updates: Change[]) => {
+      applied.push(...updates)
+    }) as ReturnType<typeof useScene.getState>['updateNodes'],
     updateNode: ((id: AnyNodeId, data: Partial<AnyNode>) => {
       updated.push({ id, data })
     }) as ReturnType<typeof useScene.getState>['updateNode'],
@@ -140,17 +144,20 @@ describe('isDimensionEditAllowed', () => {
   } as const
 
   test('only an editable scene in select mode of the edit workspace', () => {
-    expect(isDimensionEditAllowed(idle, { readOnly: false })).toBe(true)
-    expect(isDimensionEditAllowed(idle, { readOnly: true })).toBe(false)
-    expect(isDimensionEditAllowed({ ...idle, workspaceMode: 'studio' }, { readOnly: false })).toBe(
+    expect(isDimensionEditAllowed(idle, { readOnly: false }, true)).toBe(true)
+    expect(isDimensionEditAllowed(idle, { readOnly: true }, true)).toBe(false)
+    expect(isDimensionEditAllowed(idle, { readOnly: false }, false)).toBe(false)
+    expect(
+      isDimensionEditAllowed({ ...idle, workspaceMode: 'studio' }, { readOnly: false }, true),
+    ).toBe(false)
+    expect(
+      isDimensionEditAllowed({ ...idle, workspaceMode: 'sheets' }, { readOnly: false }, true),
+    ).toBe(false)
+    expect(isDimensionEditAllowed({ ...idle, mode: 'delete' }, { readOnly: false }, true)).toBe(
       false,
     )
-    expect(isDimensionEditAllowed({ ...idle, workspaceMode: 'sheets' }, { readOnly: false })).toBe(
-      false,
-    )
-    expect(isDimensionEditAllowed({ ...idle, mode: 'delete' }, { readOnly: false })).toBe(false)
-    expect(isDimensionEditAllowed({ ...idle, isPreviewMode: true }, { readOnly: false })).toBe(
-      false,
-    )
+    expect(
+      isDimensionEditAllowed({ ...idle, isPreviewMode: true }, { readOnly: false }, true),
+    ).toBe(false)
   })
 })

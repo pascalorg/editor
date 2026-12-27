@@ -118,6 +118,16 @@ For live producers, use `PushCaptureSource` directly or implement `CaptureSource
 the same descriptor and packet event contract. The reference renderers that consume these sources
 ship in [`@pascal-app/viewer/capture`](https://github.com/pascalorg/editor/tree/main/packages/viewer#capture-sessions).
 
+## Local asset cleanup
+
+Browser storage for `asset://` files is shared across the origin. Only run cleanup
+explicitly when uploads and writes in all tabs are paused. Snapshot candidates
+with `listLocalAssetUrls()` first. Use `collectLocalAssetUrls(graph)` on every
+recoverable graph, including other projects, copies, drafts, undo and revision
+history. If any inventory is incomplete, skip cleanup. Otherwise pass the union
+as a Set to `sweepLocalAssetsExcept(keep, candidates)`. Deletion is permanent.
+Never sweep on scene load or when a single node is removed.
+
 ## License
 
 MIT

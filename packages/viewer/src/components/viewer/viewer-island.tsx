@@ -8,12 +8,14 @@ import {
   useFrame,
   useStore,
 } from '@react-three/fiber'
-import { createContext, type ReactNode, useContext, useLayoutEffect } from 'react'
+import { createContext, type ReactNode, useContext, useLayoutEffect, useMemo } from 'react'
 import type { EngineWakeSource, ViewerEngine } from '../../engine'
+import { DocumentSupport } from '../../lib/document-support'
 import { flushAfterViewerFrame } from '../../lib/frame-demand'
 import useViewer from '../../store/use-viewer'
 import { CompilerBridge } from './compiler-bridge'
 
+export const DocumentSupportContext = createContext<DocumentSupport | undefined>(undefined)
 export const ViewerEngineContext = createContext<ViewerEngine | null>(null)
 
 /** The engine hosting this island, null outside a viewer canvas. */
@@ -62,6 +64,7 @@ export function ViewerIsland({
   paused?: boolean
 }) {
   const store = useStore()
+  const support = useMemo(() => new DocumentSupport(), [])
 
   useLayoutEffect(() => {
     engine.setPaused(paused)
@@ -114,8 +117,10 @@ export function ViewerIsland({
   return (
     <ViewerEngineContext.Provider value={engine}>
       {drivesFrames && <SuppressIslandRender />}
-      <CompilerBridge engine={engine} />
-      <primitive object={engine.islandRoot}>{children}</primitive>
+      <DocumentSupportContext.Provider value={support}>
+        <CompilerBridge engine={engine} support={support} />
+        <primitive object={engine.islandRoot}>{children}</primitive>
+      </DocumentSupportContext.Provider>
     </ViewerEngineContext.Provider>
   )
 }

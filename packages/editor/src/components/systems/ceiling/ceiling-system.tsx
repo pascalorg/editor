@@ -1,10 +1,18 @@
-import { type AnyNodeId, sceneRegistry, servesAsRoofLevel, useScene } from '@pascal-app/core'
-import { isProceduralItem } from '@pascal-app/core/procedural-items'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  ancestorAt,
+  nodeAt,
+  sceneRegistry,
+  servesAsRoofLevel,
+  useScene,
+} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { type BufferGeometry, Color, type Material, Mesh } from 'three'
 import useEditor from '../../../store/use-editor'
 import useInteractionScope, { useMovingNode } from '../../../store/use-interaction-scope'
+import { resolveNodeSnapTarget } from '../../ui/snap-target-badge'
 
 const CEILING_GRID_HIGHLIGHT_COLOR = '#ffffff'
 const CEILING_GRID_BASE_MATERIAL_KEY = '__pascalCeilingGridBaseMaterial'
@@ -84,8 +92,8 @@ export function useCeilingsSetting(levelId: string | null | undefined): {
   setShown: (show: boolean) => void
 } {
   const onRoofLevel = useScene((state) => {
-    const level = levelId ? state.nodes[levelId as AnyNodeId] : undefined
-    return level?.type === 'level' && servesAsRoofLevel(state.nodes, level)
+    const level = nodeAt(state.nodes, levelId, 'level')
+    return !!level && servesAsRoofLevel(state.nodes, level)
   })
   const shown = useEditor((state) => (onRoofLevel ? state.showRoofCeilings : state.showCeilings))
   const setRoof = useEditor((state) => state.setShowRoofCeilings)
@@ -100,8 +108,7 @@ function useIsCeilingToolActive(): boolean {
   return (
     tool === 'ceiling' ||
     selectedItem?.attachTo === 'ceiling' ||
-    (movingNode?.type === 'item' && movingNode?.asset?.attachTo === 'ceiling') ||
-    (isProceduralItem(movingNode) && movingNode.recipe.mounting?.attachTo === 'ceiling')
+    resolveNodeSnapTarget(movingNode) === 'ceiling'
   )
 }
 
@@ -126,7 +133,34 @@ export const CeilingTopsSync = () => {
   return null
 }
 
+const isCeiling = (node?: AnyNode | null) => node?.type === 'ceiling'
+
 export const CeilingSystem = () => {
+  const [ceilings, setCeilings] = useState(() => useScene.document.byKind('ceiling'))
+  useEffect(() => {
+    const refresh = () => setCeilings(useScene.document.byKind('ceiling'))
+    refresh()
+    const stop = useScene.document.subscribe(({ kind, patch }) => {
+      if (
+        kind === 'load' ||
+        patch.nodeCreates.some(({ node }) => isCeiling(node)) ||
+        patch.nodeDeletes.some(({ node }) => isCeiling(node)) ||
+        patch.nodeUpdates.some(
+          ({ id, data, removeFields }) =>
+            ('parentId' in data || removeFields?.includes('parentId')) &&
+            isCeiling(useScene.document.get(id)),
+        )
+      )
+        refresh()
+    })
+    const mounted = sceneRegistry.onMountChange((id) => {
+      if (isCeiling(useScene.document.get(id as AnyNodeId))) refresh()
+    })
+    return () => {
+      stop()
+      mounted()
+    }
+  }, [])
   const selectedIds = useViewer((state) => state.selection.selectedIds)
   const activeLevelId = useViewer((state) => state.selection.levelId)
   const hoveredId = useViewer((state) => state.hoveredId)
@@ -142,7 +176,7 @@ export const CeilingSystem = () => {
     const nodes = useScene.getState().nodes
     const hoveredNode = hoveredId ? nodes[hoveredId as AnyNodeId] : null
     const hoveredCeilingId =
-      hoveredNode?.type === 'ceiling' && scopeIdle && !inputDragging ? hoveredNode.id : null
+      isCeiling(hoveredNode) && scopeIdle && !inputDragging ? hoveredNode.id : null
 
     const levelsToShowCeilings = new Set<string>()
 
@@ -158,29 +192,15 @@ export const CeilingSystem = () => {
       // subsequent click in 3D hit the grid mesh (its `useNodeEvents`
       // handlers re-selected the ceiling) instead of the items below.
       const selectedNode = nodes[id as AnyNodeId]
-      if (selectedNode?.type !== 'ceiling') continue
+      if (!isCeiling(selectedNode)) continue
 
-      let currentId: string | null = selectedNode.parentId as string | null
-      let levelId: string | null = null
-      while (currentId && nodes[currentId as AnyNodeId]) {
-        const node = nodes[currentId as AnyNodeId]
-        if (node?.type === 'level') {
-          levelId = node.id
-          break
-        }
-        currentId = node?.parentId as string | null
-      }
-
-      if (levelId) {
-        levelsToShowCeilings.add(levelId)
-      }
+      const level = ancestorAt(nodes, selectedNode, 'level')
+      if (level) levelsToShowCeilings.add(level.id)
     }
 
-    const ceilings = sceneRegistry.byType.ceiling!
-    ceilings.forEach((ceiling) => {
-      const mesh = sceneRegistry.nodes.get(ceiling) as Mesh | undefined
-      if (!mesh) return
-
+    const grids = new Map<string, boolean>()
+    // Grid intent belongs to the document, even before a compiler ticket publishes.
+    ceilings.forEach(({ id: ceiling }) => {
       let belongsToVisibleLevel = false
       let currentId: string | null = ceiling
 
@@ -199,6 +219,9 @@ export const CeilingSystem = () => {
         belongsToVisibleLevel ||
         (levelsToShowCeilings.size === 0 && isCeilingToolActive)
 
+      if (shouldShowGrid) grids.set(ceiling, shouldHighlightGrid)
+      const mesh = sceneRegistry.mounted.get(ceiling) as Mesh | undefined
+      if (!mesh?.isMesh) return
       let ceilingGrid = mesh.getObjectByName('ceiling-grid') as Mesh | undefined
       if (shouldShowGrid) {
         if (!ceilingGrid) {
@@ -208,6 +231,8 @@ export const CeilingSystem = () => {
           if (!topMaterial || !fullGeo) return
           ceilingGrid = new Mesh(fullGeo, topMaterial)
           ceilingGrid.name = 'ceiling-grid'
+          // The pointer goes through it, to the ceiling and what is under it.
+          ceilingGrid.raycast = () => {}
           mesh.add(ceilingGrid)
         }
         setCeilingGridHighlighted(ceilingGrid, shouldHighlightGrid)
@@ -218,6 +243,22 @@ export const CeilingSystem = () => {
         ceilingGrid.removeFromParent()
       }
     })
-  }, [isCeilingToolActive, selectedIds, activeLevelId, hoveredId, scopeIdle, inputDragging])
+    const previous = useViewer.getState().ceilingGrids
+    if (grids.size || previous?.size) useViewer.setState({ ceilingGrids: grids })
+  }, [
+    ceilings,
+    isCeilingToolActive,
+    selectedIds,
+    activeLevelId,
+    hoveredId,
+    scopeIdle,
+    inputDragging,
+  ])
+  useEffect(
+    () => () => {
+      if (useViewer.getState().ceilingGrids?.size) useViewer.setState({ ceilingGrids: undefined })
+    },
+    [],
+  )
   return null
 }

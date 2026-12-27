@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -7,41 +7,34 @@ import {
   getWallCurveLength,
   getWallEffectiveHeightForNodes,
   LevelNode,
+  useScene,
   WallNode,
 } from '@pascal-app/core'
-import { wallSettings } from './panel-model'
+import { useViewer } from '@pascal-app/viewer'
+import { inspectorRows, row as rowOf } from '../__tests__/inspector-rows'
+import { wallTopIntent } from './intent'
+import { wallParametrics } from './parametrics'
+
+const saved = { scene: useScene.getState(), viewer: useViewer.getState() }
+afterEach(() => {
+  useScene.setState(saved.scene)
+  useViewer.setState(saved.viewer)
+})
 
 function fixture() {
-  let node = WallNode.parse({ start: [1, 2], end: [4, 2], children: [] })
-  const nodes: Record<AnyNodeId, AnyNode> = { [node.id]: node }
-  const rows = () =>
-    wallSettings(node, nodes, (patch) => {
-      node = { ...node, ...patch }
-      nodes[node.id] = node
-    })
-  const row = (id: string) => {
-    const result = rows().find((row) => row.id === id)
-    if (!result) throw new Error(`Missing ${id}`)
-    return result
-  }
-  const click = (id: string) => {
-    const r = row(id)
-    if (r.kind === 'choice') r.onSelect?.()
-    else throw new Error('Expected choice')
-  }
-  const change = (id: string, value: number) => {
-    const r = row(id)
-    if (r.kind === 'stepper') r.onChange(value)
-    else throw new Error('Expected stepper')
-  }
+  const wall = WallNode.parse({ id: 'wall_model', start: [1, 2], end: [4, 2], children: [] })
+  useScene.setState({ nodes: { [wall.id]: wall } as Record<AnyNodeId, AnyNode>, rootNodeIds: [] })
+  useViewer.getState().setSelection({ selectedIds: [wall.id] })
+  const rows = () => inspectorRows(wallParametrics)
   return {
     rows,
-    row,
-    click,
-    change,
-    nodes,
+    row: (key: string) => rowOf(rows(), key),
+    set: (key: string, value: unknown) => rowOf(rows(), key).set(value),
+    get nodes() {
+      return useScene.getState().nodes
+    },
     get node() {
-      return node
+      return useScene.getState().nodes[wall.id] as WallNode
     },
   }
 }
@@ -76,12 +69,9 @@ describe('Wall shared inspector', () => {
       const nodes = Object.fromEntries(
         [building, ...levels, wall].map((node) => [node.id, node]),
       ) as Record<AnyNodeId, AnyNode>
-      const top = wallSettings(wall, nodes, (patch) => {
-        wall = { ...wall, ...patch }
-        nodes[wall.id] = wall
-      }).find((row) => row.id === 'wall-top')!
-      if (top.kind !== 'choice') throw new Error('Expected wall top choice')
-      top.onSelect?.()
+      const reset = wallTopIntent.resetToDefault!(wall, nodes)
+      wall = { ...wall, ...reset!.patch }
+      nodes[wall.id] = wall
       expect(getWallEffectiveHeightForNodes(wall, nodes, 0)).toBeCloseTo(level.height!, 6)
       expect(wall.top).toBeUndefined()
       expect(wall.height).toBeUndefined()
@@ -90,85 +80,89 @@ describe('Wall shared inspector', () => {
 
   test('the end height offset has no static max; only the lower end is floored', () => {
     const f = fixture()
-    f.change('end-height-offset', 2500)
-    expect(f.node.endHeightOffset).toBe(2500)
     const height = getWallEffectiveHeightForNodes(f.node, f.nodes, 0)
-    f.change('end-height-offset', -100)
-    expect(f.node.endHeightOffset).toBeCloseTo(-(height - 0.01))
+    expect(f.row('endHeightOffset').field.max).toBeUndefined()
+    expect(f.row('endHeightOffset').field.min).toBeCloseTo(-(height - 0.01))
+    f.set('endHeightOffset', 2500)
+    expect(f.node.endHeightOffset).toBe(2500)
   })
 
-  test('height follows the level until explicitly detached; terrain infill preserves the top mode', () => {
+  test('height follows the level until set; terrain infill preserves the top mode', () => {
     const f = fixture()
     const height = getWallEffectiveHeightForNodes(f.node, f.nodes)
-    f.click('wall-bottom')
+    f.set('bottom', 'terrain')
     expect(f.node.fillToTerrain).toBe(true)
     expect(f.node.height).toBeUndefined()
-    f.click('wall-top')
-    expect(f.node.height).toBe(Math.max(0.1, height))
-    f.change('height', 3.2)
+    expect(f.row('height').value).toBe(height)
+    expect(f.row('height').field.hint).toBeDefined()
+    f.set('height', 3.2)
     expect(f.node.height).toBe(3.2)
-    f.click('wall-top')
-    expect(f.node.height).toBeUndefined()
-    f.click('wall-bottom')
+    expect(f.row('height').field.hint).toBeUndefined()
+    f.set('bottom', 'auto')
     expect(f.node.fillToTerrain).toBeUndefined()
   })
-  test('length preserves start and direction; dimensions enforce their bounds', () => {
+  test('Auto elects the base again, so a wall pinned by an old draft comes back to its floor', () => {
     const f = fixture()
-    f.change('wall-length', 5)
+    f.set('bottom', 'terrain')
+    useScene.setState({
+      nodes: { ...f.nodes, [f.node.id]: { ...f.node, supportOffset: -0.4 } },
+    } as never)
+    f.set('bottom', 'auto')
+    expect(f.node.supportOffset).toBeUndefined()
+  })
+  test('length preserves start and direction; dimensions carry their bounds', () => {
+    const f = fixture()
+    f.set('length', 5)
     expect(f.node.start).toEqual([1, 2])
     expect(f.node.end).toEqual([6, 2])
-    f.change('thickness', -2)
-    expect(f.node.thickness).toBe(0.05)
-    f.change('curveOffset', 999)
+    expect(f.row('thickness').field.min).toBe(0.05)
+    f.set('curveOffset', 999)
     expect(Math.abs(f.node.curveOffset ?? 0)).toBeLessThanOrEqual(2.5)
   })
   test('curved length edits scale the arc instead of confusing arc and chord length', () => {
     const f = fixture()
-    f.change('curveOffset', 0.5)
+    f.set('curveOffset', 0.5)
     const previous = getWallCurveLength(f.node)
-    f.change('wall-length', previous + 0.1)
+    f.set('length', previous + 0.1)
     expect(getWallCurveLength(f.node)).toBeCloseTo(previous + 0.1, 6)
     expect(f.node.start).toEqual([1, 2])
   })
 
   test('offers no band controls: bands became paint regions', () => {
     const f = fixture()
-    expect(f.rows().filter((r) => r.id.startsWith('wall-band-'))).toEqual([])
+    expect(f.rows().filter((r) => r.key.includes('band'))).toEqual([])
   })
   for (const key of ['skirting', 'crown', 'chairRail'] as const)
     test(`${key}: every side/profile and dimension works without losing nested values`, () => {
       const f = fixture()
-      f.click(`${key}-enabled`)
-      const seen = new Set<string>()
-      for (let index = 0; index < 5; index++) {
-        const r = f.row(`${key}-profile`)
-        if (r.kind !== 'cycle') throw new Error('Expected cycle')
-        seen.add(r.value)
-        r.next()
+      f.set(`${key}/enabled`, true)
+      const profiles = f.row(`${key}/profile`).field.options as string[]
+      expect(profiles).toHaveLength(5)
+      for (const profile of profiles) {
+        f.set(`${key}/profile`, profile)
+        expect(f.row(`${key}/profile`).value).toBe(profile)
       }
-      expect(seen.size).toBe(5)
-      const sides = new Set<string>()
-      for (let index = 0; index < 3; index++) {
-        const r = f.row(`${key}-sides`)
-        if (r.kind !== 'cycle') throw new Error('Expected cycle')
-        sides.add(r.value)
-        r.next()
+      for (const side of ['a', 'b', 'both']) {
+        f.set(`${key}/sides`, side)
+        expect(f.row(`${key}/sides`).value).toBe(side)
       }
-      expect(sides.size).toBe(3)
-      f.change(`${key}-height`, 0.12)
-      f.change(`${key}-proud`, 0.03)
-      if (key === 'chairRail') f.change(`${key}-offset`, 0.8)
+      f.set(`${key}/height`, 0.12)
+      f.set(`${key}/proud`, 0.03)
+      if (key === 'chairRail') f.set(`${key}/offsetY`, 0.8)
       expect(f.node[key]).toMatchObject({ enabled: true, height: 0.12, proud: 0.03 })
-      f.click(`${key}-enabled`)
+      f.set(`${key}/enabled`, false)
       expect(f.node[key]?.enabled).toBe(false)
       expect(f.node[key]?.height).toBe(0.12)
-      expect(f.rows().some((r) => r.id === `${key}-profile`)).toBe(false)
+      expect(f.rows().some((r) => r.key === `${key}/profile`)).toBe(false)
     })
-  test('hosted openings suppress curve editing', () => {
+  test('hosted openings suppress curve editing, and the inspector says so', () => {
     const f = fixture()
-    const id = 'door_test' as const
-    f.node.children.push(id)
-    f.nodes[id] = DoorNode.parse({ id })
-    expect(f.rows().some((r) => r.id === 'curveOffset')).toBe(false)
+    expect(f.rows().some((r) => r.key === 'straight')).toBe(false)
+    const door = DoorNode.parse({ id: 'door_test', parentId: f.node.id, position: [1.5, 1.05, 0] })
+    useScene.setState({
+      nodes: { ...f.nodes, [f.node.id]: { ...f.node, children: [door.id] }, [door.id]: door },
+    } as never)
+    expect(f.rows().some((r) => r.key === 'curveOffset')).toBe(false)
+    expect(f.rows().some((r) => r.key === 'straight')).toBe(true)
   })
 })

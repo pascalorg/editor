@@ -1,9 +1,12 @@
+import { levelBoundaries } from '../../intent/graph'
 import { roomPolygonKey } from '../../lib/floor-room-faces'
 import { area, containsPoint, intersection } from '../../lib/polygon-boolean'
 import { extractRooms } from '../../lib/room-graph'
 import type { BoundaryNode, BoundarySpan } from '../../lib/room-topology-index'
 import type { NodePatch, SceneNodes } from '../../lib/structure-kernel'
+import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, AnyNodeId, ZoneNode } from '../../schema'
+import { hasNativeTrait, isNativeWall } from '../../schema/element-base-kinds'
 import type { WallTopologyChanges } from '../../systems/wall/wall-topology'
 import { omitUndefined } from '../../utils/omit-undefined'
 
@@ -33,7 +36,11 @@ export function applyToScratch(nodes: StructureNodes, batch: WallTopologyChanges
   const next: Record<string, AnyNode> = { ...nodes }
   for (const id of batch.delete) delete next[id]
   for (const { node, parentId } of batch.create)
-    next[node.id] = { ...node, parentId: parentId ?? node.parentId } as AnyNode
+    next[node.id] = {
+      ...node,
+      parentId: parentId ?? node.parentId,
+      ...(hasNativeTrait(node, 'joins') && parentId ? { containedIn: parentId } : {}),
+    } as AnyNode
   for (const { id, data } of batch.update)
     if (next[id]) next[id] = { ...next[id], ...data } as AnyNode
   return next
@@ -75,12 +82,20 @@ export function requireZone(nodes: StructureNodes, id: string): ZoneNode {
   return zone
 }
 
+const isBoundary = (n: AnyNode): n is BoundaryNode => isNativeWall(n) || n.type === 'separator'
+
+/** The walls and separators of a storey: those a command may move, cut or replace. */
 export function boundaries(nodes: StructureNodes, levelId: string): BoundaryNode[] {
-  return Object.values(nodes).filter(
-    (n): n is BoundaryNode =>
-      n.parentId === levelId && (n.type === 'wall' || n.type === 'separator'),
-  )
+  return queryNodes(nodes, { parentId: levelId }).filter(isBoundary)
 }
+
+/** All that bounds its rooms, walls that come up through it from below among them. */
+export const roomBoundaries = (nodes: StructureNodes, levelId: string) =>
+  levelBoundaries(nodes, levelId).filter(isBoundary)
+
+/** A mezzanine, and a room that stands open: the walls round them are of other rooms, or of none. */
+export const ownsOnlySurfaces = (zone: ZoneNode) =>
+  zone.floor?.support === 'open' || zone.enclosureStatus === 'open'
 
 const faceMatches = new WeakMap<
   object,
@@ -92,7 +107,7 @@ export function roomFace(
   zone: ZoneNode,
   faces = extractRooms(boundaries(nodes, zone.parentId!)),
 ) {
-  if (zone.floor?.support === 'open') return undefined
+  if (ownsOnlySurfaces(zone)) return undefined
   let matches = faceMatches.get(faces)
   if (!matches) {
     matches = new Map()

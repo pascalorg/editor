@@ -3,13 +3,15 @@ import { SceneDocument } from '../document/scene-document'
 import { FAMILY_VERSIONS } from '../ingress/family-versions'
 import { normalizeScene } from '../ingress/normalize-scene'
 import { BoxVentNode } from '../schema/nodes/box-vent'
+import { DormerNode } from '../schema/nodes/dormer'
 import { GutterNode } from '../schema/nodes/gutter'
 import { RidgeVentNode } from '../schema/nodes/ridge-vent'
-import { RoofSegmentNode } from '../schema/nodes/roof-segment'
+import { getRoofSegmentSurfaceY, RoofSegmentNode } from '../schema/nodes/roof-segment'
 import { SkylightNode } from '../schema/nodes/skylight'
 import { derivedParts } from './derived'
 import { roofSurfaceLines } from './roof-lines'
-import { evaluateSurface, resolveNodeSurfacePose, roofSurfaceFeatureAt } from './surfaces'
+import { evaluateSurface, roofSurfaceFeatureAt } from './surface-charts'
+import { resolveNodeSurfacePose } from './surface-placement'
 
 test('roof line identities are unique and ridge/eave followers retain their run after host edits', () => {
   for (const roofType of ['gable', 'hip', 'gambrel', 'mansard', 'dutch', 'shed'] as const) {
@@ -88,4 +90,96 @@ test('legacy roof schemas upgrade without inventing a binding or changing a turn
   expect(scene.nodes[skylight.id]).toMatchObject({ rotation: 0.73, position: [1, 2, 3] })
   expect((scene.nodes[skylight.id] as typeof skylight).surfaceBinding).toBeUndefined()
   expect(scene.familyVersions?.skylight).toBe(FAMILY_VERSIONS.skylight)
+})
+
+test('undoing a released eave binding preserves scalar rotation', () => {
+  const host = RoofSegmentNode.parse({ roofType: 'gable', width: 10, depth: 6 })
+  const line = roofSurfaceLines(host).find((edge) => edge.feature.startsWith('eave:'))!
+  const node = GutterNode.parse({
+    parentId: host.id,
+    roofSegmentId: host.id,
+    surfaceBinding: { target: host.id, feature: line.feature, u: 1, v: 0, pose: 'vertical' },
+  })
+  const doc = new SceneDocument()
+  doc.transact({ origin: 'local' }, (tx) => tx.createNodes([{ node: host }, { node }]))
+  const bound = doc.get(node.id)
+  doc.transact({ origin: 'local', history: 'record' }, (tx) =>
+    tx.updateNode(node.id, { surfaceBinding: undefined }),
+  )
+  doc.history.undo()
+  expect(doc.get(node.id)).toEqual(bound)
+  expect(GutterNode.safeParse(doc.get(node.id)).success).toBe(true)
+})
+
+test('undo and redo glazing a roof with a bound gutter preserve its rotation shape', () => {
+  const host = RoofSegmentNode.parse({ roofType: 'gable', width: 10, depth: 6 })
+  const line = roofSurfaceLines(host).find((edge) => edge.feature.startsWith('eave:'))!
+  const gutter = GutterNode.parse({
+    parentId: host.id,
+    roofSegmentId: host.id,
+    surfaceBinding: { target: host.id, feature: line.feature, u: 1, v: 0, pose: 'vertical' },
+  })
+  const doc = new SceneDocument()
+  doc.transact({ origin: 'local', history: 'record' }, (tx) =>
+    tx.createNodes([{ node: host }, { node: gutter }]),
+  )
+  const before = doc.get(gutter.id)
+  doc.transact({ origin: 'local', history: 'record' }, (tx) =>
+    tx.updateNode(host.id, { roofSystem: 'glazed' }),
+  )
+  const glazed = doc.get(gutter.id)
+  doc.history.undo()
+  expect(doc.get(gutter.id)).toEqual(before)
+  expect(GutterNode.safeParse(doc.get(gutter.id)).success).toBe(true)
+  doc.history.redo()
+  expect(doc.get(host.id)).toMatchObject({ roofSystem: 'glazed' })
+  expect(doc.get(gutter.id)).toEqual(glazed)
+  doc.history.undo()
+  doc.history.undo()
+  expect(doc.get(gutter.id)).toBeUndefined()
+})
+
+test('what stands on a roof stays on it through every form, there and back', () => {
+  const host = RoofSegmentNode.parse({ roofType: 'gable', width: 10, depth: 6, pitch: 30 })
+  const surfaceBinding = { target: host.id, feature: 'slope:front', u: 1, v: 2, offset: 0 }
+  const dormer = DormerNode.parse({
+    parentId: host.id,
+    surfaceBinding: { ...surfaceBinding, pose: 'vertical' },
+  })
+  const skylight = SkylightNode.parse({
+    parentId: host.id,
+    surfaceBinding: { ...surfaceBinding, pose: 'normal' },
+  })
+  const doc = new SceneDocument()
+  doc.transact({ origin: 'local' }, (tx) =>
+    tx.createNodes([{ node: host }, { node: dormer }, { node: skylight }]),
+  )
+  const start = [dormer, skylight].map(({ id }) => doc.get(id))
+  for (const roofType of [
+    'gambrel',
+    'mansard',
+    'conical',
+    'shed',
+    'barrel',
+    'hip',
+    'gable',
+  ] as const) {
+    doc.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode(host.id, { roofType }),
+    )
+    const roof = doc.get(host.id) as RoofSegmentNode
+    for (const { id } of [dormer, skylight]) {
+      const node = doc.get(id) as DormerNode | SkylightNode
+      expect([roofType, node.surfaceBinding?.feature]).toEqual([
+        roofType,
+        roofSurfaceFeatureAt(roof, node.position),
+      ])
+      expect(node.position[0]).toBeCloseTo(1)
+      expect(node.position[1]).toBeCloseTo(getRoofSegmentSurfaceY(roof, 1, 2))
+      expect(node.position[2]).toBeCloseTo(2)
+      if (node.hostedBy) expect(node.hostedBy.surfaceId).toBe(node.surfaceBinding!.feature)
+    }
+  }
+  for (let i = 0; i < 7; i++) doc.history.undo()
+  expect([dormer, skylight].map(({ id }) => doc.get(id))).toEqual(start)
 })

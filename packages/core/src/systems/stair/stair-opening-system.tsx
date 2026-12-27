@@ -11,20 +11,15 @@ import useLiveTransforms from '../../store/use-live-transforms'
 import useScene from '../../store/use-scene'
 import { ensureSceneOpenings } from '../../utils/ensure-scene-openings'
 import { changedInputs, isStairOpeningInput } from '../document-reconcile'
-import { planOwnedFloorOpenings } from '../owned-floor-openings'
+import { planOwnedFloorOpenings, turnedOffOpening } from '../owned-floor-openings'
 import { reconcileOwnedFloorOpeningChanges } from '../reconcile-owned-floor-openings'
-import {
-  createSurfaceOpeningPreviewController,
-  getNodesWithLiveStairOpeningInputs,
-  hasLiveStairOpeningInputs,
-} from './stair-opening-preview'
-import { changedStairOpeningOwners, syncAutoStairOpenings } from './stair-opening-sync'
+import { createOpeningPreview } from './stair-opening-preview'
 import { syncStairRises } from './stair-rise'
 
 export function initializeStairOpeningSync() {
   let syncingAutoOpenings = false
   let syncingPreviewOpenings = false
-  const previewController = createSurfaceOpeningPreviewController()
+  const preview = createOpeningPreview()
   const applyUpdates = (updates: Array<{ id: AnyNodeId; data: Partial<AnyNode> }>) => {
     if (updates.length === 0) return
     syncingAutoOpenings = true
@@ -37,62 +32,51 @@ export function initializeStairOpeningSync() {
     }
   }
 
-  // The guard only stops the preview's own override writes from re-entering the refresh. Held
-  // past them (to a microtask), it swallowed the refresh a drop asks for in the same tick, and
-  // the dragged stair's preview cuts stayed drawn on the floor and ceiling until a reload.
-  const writePreview = (write: () => void) => {
-    syncingPreviewOpenings = true
-    try {
-      write()
-    } finally {
-      syncingPreviewOpenings = false
-    }
-  }
-
-  const applyPreviewUpdates = (updates: ReturnType<typeof syncAutoStairOpenings>) =>
-    writePreview(() => previewController.apply(updates))
-
-  const applyOpeningChanges = (skipExistingSurfaces = false, ownerIds?: ReadonlySet<string>) => {
+  /** Returns whether anything changed. */
+  const applyOpeningChanges = (
+    skipExistingSurfaces = false,
+    ownerIds?: ReadonlySet<string>,
+    previous?: Record<string, AnyNode>,
+  ) => {
     const changes = planOwnedFloorOpenings(useScene.document.retainedView().nodes, {
       skipExistingSurfaces,
       ownerIds,
+      previous,
+      placing: useScene.freshDraftIds(),
+      source: 'stair',
     })
-    if (!changes.length) return
+    if (!changes.length) return false
     syncingAutoOpenings = true
     pauseSceneHistory(useScene)
     try {
       const before = useScene.document.retainedView().nodes
-      useScene.getState().applyNodeChanges(structureChangeBatch(changes))
+      useScene.getState().applyNodeChanges(structureChangeBatch(changes), { owed: true })
       reconcileOwnedFloorOpeningChanges(useScene, before, changes)
     } finally {
       resumeSceneHistory(useScene)
       syncingAutoOpenings = false
     }
+    return true
   }
 
-  const clearPreviewUpdates = () => {
-    if (previewController.previewSurfaceIds.size === 0) return
-    writePreview(() => previewController.clear())
-  }
-
+  // The guard only stops the preview's own override writes from re-entering the refresh. Held
+  // past them (to a microtask), it swallowed the refresh a drop asks for in the same tick, and
+  // the dragged stair's preview cuts stayed drawn on the floor and ceiling until a reload.
+  // What else changes under those writes is read again after them: a drag that ends takes its
+  // overrides away before its transforms.
+  let refreshAgain = false
   const refreshLivePreview = () => {
+    refreshAgain = true
     if (syncingPreviewOpenings) return
-
-    const nodes = useScene.document.retainedView().nodes
-    const liveTransforms = useLiveTransforms.getState().transforms
-    const liveOverrides = useLiveNodeOverrides.getState().overrides
-    const previewSurfaceIds = previewController.previewSurfaceIds
-
-    if (!hasLiveStairOpeningInputs(nodes, liveTransforms, liveOverrides, previewSurfaceIds)) {
-      clearPreviewUpdates()
-      return
+    syncingPreviewOpenings = true
+    try {
+      while (refreshAgain) {
+        refreshAgain = false
+        preview.refresh()
+      }
+    } finally {
+      syncingPreviewOpenings = false
     }
-
-    applyPreviewUpdates(
-      syncAutoStairOpenings(
-        getNodesWithLiveStairOpeningInputs(nodes, liveTransforms, liveOverrides, previewSurfaceIds),
-      ),
-    )
   }
 
   const runAutoSync = (preserveSlabs: boolean, before: Record<string, AnyNode>) => {
@@ -104,12 +88,12 @@ export function initializeStairOpeningSync() {
     // Rise first: straight stairs converge their flight heights to the
     // resolved rise (level height or deck elevation), and the opening pass
     // reads those segment heights — so it must run against the post-rise
-    // nodes.
-    applyUpdates(syncStairRises(useScene.document.retainedView().nodes))
-    applyOpeningChanges(
-      false,
-      changedStairOpeningOwners(before, useScene.document.retainedView().nodes),
-    )
+    // nodes. A stair can stand on a floor these cuts open, and a formerly
+    // intermediate landing can become the destination: both read them again.
+    for (let round = 0; round < 2; round++) {
+      applyUpdates(syncStairRises(useScene.document.retainedView().nodes))
+      if (!applyOpeningChanges(false, undefined, before)) break
+    }
   }
 
   let disposed = false
@@ -121,17 +105,20 @@ export function initializeStairOpeningSync() {
   ) => {
     pendingBefore ??= before
     const generation = ++syncGeneration
-    // One microtask later so every other scene-store listener for the
-    // triggering transition (and, at mount, the editor's spatial-grid
-    // init) runs first — the spatial-grid sync in particular. The
-    // deck-attached rise elects the stair's floor-stack base elevation
-    // through the spatial grid; syncing before the grid listener would
-    // rescale flights against the pre-transition slab state.
-    queueSceneNormalization(() => {
+    // Edit-time work must see the updated spatial grid and join the original
+    // transaction. Only mount and hydration wait for the other systems to start.
+    const schedule = preserveSlabs ? queueSceneNormalization : useScene.afterEdit
+    schedule(() => {
       if (disposed || generation !== syncGeneration) return
       const previous = pendingBefore!
       pendingBefore = undefined
-      runAutoSync(preserveSlabs, previous)
+      if (preserveSlabs)
+        // What a loaded scene lacks is drawn, not saved: opening a scene is no edit.
+        useScene.transaction(() => useScene.document.settling(() => runAutoSync(true, previous)), {
+          origin: 'host',
+          history: 'ignore',
+        })
+      else runAutoSync(false, previous)
       refreshLivePreview()
     })
   }
@@ -149,9 +136,21 @@ export function initializeStairOpeningSync() {
       })
     )
       return
+    const disabled = new Set<string>()
+    for (const id of changedIds ?? []) {
+      const old = prevState.nodes[id],
+        next = state.nodes[id]
+      if (turnedOffOpening(old, next)) disabled.add(id)
+    }
+    // Disabling a cut deletes its authored outline. Join that deletion to
+    // the owner edit before history is captured, even on a same-tick undo.
+    if (disabled.size && state.hydrationId === prevState.hydrationId && !isHydrationNormalization())
+      applyOpeningChanges(false, disabled, prevState.nodes)
     scheduleAutoSync(
       isHydrationNormalization() || state.hydrationId !== prevState.hydrationId,
-      prevState.nodes,
+      // What the edit found, not what a derived write heard of first did: a deleted stair is only
+      // in the former, and its openings go by it.
+      useScene.nodesBeforeEdit(),
     )
   })
 
@@ -168,7 +167,7 @@ export function initializeStairOpeningSync() {
     unsubscribeScene()
     unsubscribeLiveTransforms()
     unsubscribeLiveOverrides()
-    previewController.clear()
+    preview.clear()
   }
 }
 

@@ -14,7 +14,7 @@ import {
 import { useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { installImmediateAnimationFrames } from '../../../editor/src/test-utils/immediate-animation-frames'
-import { closeWallSplit, commitWallSplit, openWallSplit } from './split-session'
+import { closeWallSplit, commitWallSplit, leaveWallSplit, openWallSplit } from './split-session'
 
 // UX round point 3: a committed Split on a wall drilled from a room lands back
 // on the room; cancelling keeps the wall.
@@ -70,9 +70,10 @@ const drillWall = () => {
   return wall
 }
 
-test('a committed split returns to the room it was drilled from', () => {
+test('leaving a split wall returns to the room it was drilled from', () => {
   openWallSplit(drillWall())
   commitWallSplit()
+  leaveWallSplit()
   expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   expect(useEditor.getState().room).toEqual({ levelId: LEVEL, zoneId })
   expect(useViewer.getState().selection.selectedIds).toEqual([])
@@ -81,7 +82,7 @@ test('a committed split returns to the room it was drilled from', () => {
 test('a cancelled split keeps the wall selected', () => {
   const wall = drillWall()
   openWallSplit(wall)
-  closeWallSplit()
+  leaveWallSplit()
   expect(useViewer.getState().selection.selectedIds).toEqual([wall.id])
   expect(useEditor.getState().room).toEqual({ levelId: LEVEL, zoneId })
 })
@@ -91,5 +92,6 @@ test('a wall with no room context keeps its first segment selected', () => {
   const wall = drillWall()
   openWallSplit(wall)
   commitWallSplit()
+  leaveWallSplit()
   expect(useViewer.getState().selection.selectedIds).toEqual([wall.id])
 })

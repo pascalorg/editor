@@ -10,11 +10,11 @@ import type {
   SkylightNode,
   SolarPanelNode,
 } from '@pascal-app/core'
+import { downspoutMount, resolveGutterOutletById } from '@pascal-app/core'
 import { type Frame, storedPlacementFrame } from '@pascal-app/core/procedural-items'
 import { getRoofOuterSurfaceFrameAtPoint } from '@pascal-app/viewer/geometry'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { downspoutSegmentLocalPose } from '../downspout/plain-geometry'
-import { resolveGutterOutletById } from '../gutter/outlet-lookup'
 import { gutterSegmentLocalPose } from '../gutter/plain-geometry'
 import { ridgeVentSegmentLocalPose } from '../ridge-vent/plain-geometry'
 import { solarPanelSegmentLocalPose } from '../solar-panel/plain-geometry'
@@ -93,11 +93,10 @@ export function gutterFrame(node: AnyNode, ctx: FrameContext): Frame {
 /** At its gutter's outlet, in the gutter's segment. */
 export function downspoutFrame(node: AnyNode, ctx: FrameContext): Frame {
   const downspout = node as DownspoutNode
-  const gutter = downspout.gutterId
-    ? (ctx.nodes[downspout.gutterId as AnyNodeId] as GutterNode | undefined)
-    : undefined
+  const { gutterId, outletId } = downspoutMount(downspout)
+  const gutter = gutterId ? (ctx.nodes[gutterId as AnyNodeId] as GutterNode | undefined) : undefined
   const segment = hostSegment(ctx)
-  const outlet = gutter ? resolveGutterOutletById(gutter, downspout.outletId) : null
+  const outlet = gutter ? resolveGutterOutletById(gutter, outletId) : null
   if (!(gutter && segment && outlet && gutter.roofSegmentId === segment.id))
     return storedPlacementFrame(node, ctx)
   const pose = downspoutSegmentLocalPose(gutter, segment, outlet)

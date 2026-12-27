@@ -245,9 +245,19 @@ describe('resolveWallEffectiveHeight', () => {
     const thicker = { ...nodes, [cover.id]: { ...cover, thickness: 0.25 } }
     expect(getWallTop(wall, ground.id, thicker, base, 0)).toBeCloseTo(3.4)
     const taller = { ...wall, height: 4.2 }
-    expect(getWallTop(taller, ground.id, { ...nodes, [wall.id]: taller }, base, 0)).toBeCloseTo(
-      4.25,
+    let scans = 0
+    const draft = new Proxy(
+      { ...nodes, [wall.id]: taller },
+      {
+        ownKeys(target) {
+          scans++
+          return Reflect.ownKeys(target)
+        },
+      },
     )
+    for (let i = 0; i < 124; i++)
+      expect(getWallTop(taller, ground.id, draft, base, 0)).toBeCloseTo(4.25)
+    expect(scans).toBe(0)
     expect(wall.height).toBe(3.6)
   })
 })

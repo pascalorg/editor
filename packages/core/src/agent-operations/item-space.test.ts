@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { type AnyNode, DoorNode, ItemNode, LevelNode, WallNode } from '../schema'
-import { findBlockedDoors } from './door-clearance'
-import { findItemItemCollisions } from './layout-clearance'
+import { findBlockedDoors } from '../services/door-clearance'
+import { findItemItemCollisions } from '../services/layout-clearance'
 
 // What a converted, furnished flat showed verify_scene getting wrong: a lamp on a nightstand
 // reported as overlapping it, a rug and a pendant "blocking" a door, a wall's cap trims

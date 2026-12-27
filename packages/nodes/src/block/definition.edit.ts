@@ -6,8 +6,10 @@ import type { BlockNode } from './schema'
 
 export const blockEditContribution: NodeEditContribution<typeof BlockNode> = {
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor', 'item'], pose: 'vertical', parent: 'level', snapTo: ['axis'] },
+    goesOn: [{ facing: 'up', takes: 'load' }],
+    pose: 'vertical',
+    parent: 'level',
+    snapTo: ['axis'],
   },
   snapProfile: 'structural',
   extensions: {

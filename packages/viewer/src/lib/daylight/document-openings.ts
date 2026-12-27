@@ -7,6 +7,9 @@ import {
   getLevelElevations,
   getOpeningWallPlacement,
   getWallThickness,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
   nodeRegistry,
   resolveOpeningFrameDepth,
   type WindowNode,
@@ -36,7 +39,18 @@ import {
 } from '../../systems/window/window-recipe'
 
 const shapes = new Map<string, Object3D>()
-const requests = new WeakMap<object, { deps: string; hash: string }>()
+const localShapes = new WeakMap<object, string>()
+
+// The builders work in local space. Host-facing, depth and casing decisions
+// are resolved before lookup. Placement is applied to every clone separately.
+function openingShape(node: DoorNode | WindowNode) {
+  const previous = localShapes.get(node)
+  if (previous) return previous
+  const { id, parentId, wallId, position, rotation, ...local } = node
+  const key = JSON.stringify(local)
+  if (Object.isFrozen(node)) localShapes.set(node, key)
+  return key
+}
 const material = new MeshBasicMaterial()
 
 /** Matches the snapshot's bounds-only opening representation, using the render builders at rest. */
@@ -68,7 +82,7 @@ function doorHitbox(node: DoorNode, nodes: Readonly<Record<string, AnyNode>>): B
   const parent = node.parentId ? nodes[node.parentId] : undefined
   const depth = resolveOpeningFrameDepth(
     node,
-    parent?.type === 'wall' ? getWallThickness(parent) : DEFAULT_WALL_THICKNESS,
+    isNativeWall(parent) ? getWallThickness(parent) : DEFAULT_WALL_THICKNESS,
   )
   const size = getDoorOpeningSize(node)
   // BoxGeometry rounds the translation as well as its vertices to Float32.
@@ -115,15 +129,11 @@ export function documentRoomMatrix(
       getLevelElevations(nodes as Record<AnyNodeId, AnyNode>).get(node.id)?.baseY ?? 0,
       0,
     ]
-  if (node.type === 'wall') {
+  if (isNativeWall(node)) {
     position = [node.start[0], wallSupportForNodes(node, nodes).elevation, node.start[1]]
     rotation = [0, -Math.atan2(node.end[1] - node.start[1], node.end[0] - node.start[0]), 0]
   }
-  if (
-    (node.type === 'door' || node.type === 'window') &&
-    parent?.type === 'wall' &&
-    !node.roofSegmentId
-  ) {
+  if ((isNativeDoor(node) || isNativeWindow(node)) && isNativeWall(parent) && !node.roofSegmentId) {
     const placement = getOpeningWallPlacement(parent, node, nodes)
     position = placement.position
     rotation = placement.rotation
@@ -141,41 +151,32 @@ export function documentRoomOpening(
   node: DoorNode | WindowNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): Object3D {
-  const deps =
-    node.type === 'door'
-      ? resolveDoorGeometryDependencies(node, nodes, {
-          swingAngle: 0,
-          operationState: 0,
-          renderOpeningContent: (parent) =>
-            nodeRegistry.get(parent.type)?.capabilities.surfaces?.renderOpeningContent?.(parent),
-        })
-      : resolveWindowGeometryDependencies(node, nodes, { operationState: 0 })
-  const key = JSON.stringify(deps)
-  const previous = requests.get(node)
-  let shape = previous?.deps === key ? shapes.get(previous.hash) : undefined
+  const deps = isNativeDoor(node)
+    ? resolveDoorGeometryDependencies(node, nodes, {
+        swingAngle: 0,
+        operationState: 0,
+        renderOpeningContent: (parent) =>
+          nodeRegistry.forNode(parent)?.capabilities.surfaces?.renderOpeningContent?.(parent),
+      })
+    : resolveWindowGeometryDependencies(node, nodes, { operationState: 0 })
+  const key = openingShape(node) + JSON.stringify(deps)
+  let shape = shapes.get(key)
   if (!shape) {
     const request = {
       detail: 'high' as const,
       deps: deps as unknown as JsonValue,
       depsVersion: 'daylight',
     }
-    const result =
-      node.type === 'door'
-        ? buildPlainDoorGeometry({ ...request, node })
-        : buildPlainWindowGeometry({ ...request, node })
-    const hitbox = node.type === 'door' ? doorHitbox(node, nodes) : undefined
-    const hash = JSON.stringify([result.geometryHash, hitbox?.min.toArray(), hitbox?.max.toArray()])
-    shape = shapes.get(hash)
-    if (!shape) {
-      shape = boundsObject(result, hitbox)
-      shapes.set(hash, shape)
-      if (shapes.size > 512) {
-        const oldest = shapes.keys().next().value!
-        // Clones share these CPU-only bounds buffers. Let their last owner release them.
-        shapes.delete(oldest)
-      }
+    const result = isNativeDoor(node)
+      ? buildPlainDoorGeometry({ ...request, node })
+      : buildPlainWindowGeometry({ ...request, node })
+    const hitbox = isNativeDoor(node) ? doorHitbox(node, nodes) : undefined
+    shape = boundsObject(result, hitbox)
+    shapes.set(key, shape)
+    if (shapes.size > 512) {
+      // Clones share CPU-only bounds buffers. Let their last owner release them.
+      shapes.delete(shapes.keys().next().value!)
     }
-    requests.set(node, { deps: key, hash })
   }
   const root = shape.clone(true)
   root.matrixAutoUpdate = false

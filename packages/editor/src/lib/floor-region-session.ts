@@ -6,6 +6,7 @@ import {
   ceilingPaintRegions,
   ceilingRegionsOwner,
   type MultiPolygon,
+  nodeAt,
   resolveCeilingHeight,
   roomFloorElevation,
   union,
@@ -134,8 +135,8 @@ export function describeFloorRegionRoom(
   nodes: Record<string, AnyNode>,
   room: { zoneId: string; key: { levelId: string }; clearPolygon: MultiPolygon },
 ): FloorRegionRoom {
-  const zone = nodes[room.zoneId]
-  const regions = zone?.type === 'zone' ? (zone.floor?.regions ?? []) : []
+  const zone = nodeAt(nodes, room.zoneId, 'zone')
+  const regions = zone ? (zone.floor?.regions ?? []) : []
   return {
     zoneId: room.zoneId,
     levelId: room.key.levelId,
@@ -607,8 +608,8 @@ export function floorRegionRoomGone(nodes: Record<string, AnyNode>) {
     const ceiling = nodes[draft.room.ceilingId as AnyNodeId]
     return ceiling?.type !== 'ceiling' || ceiling.parentId !== draft.room.levelId
   }
-  const zone = nodes[draft.room.zoneId as AnyNodeId]
-  return zone?.type !== 'zone' || zone.parentId !== draft.room.levelId
+  const zone = nodeAt(nodes, draft.room.zoneId, 'zone')
+  return !zone || zone.parentId !== draft.room.levelId
 }
 
 /** Whether the scene can take a region now. */

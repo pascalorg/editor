@@ -1,11 +1,17 @@
-import type { AnyNode, AnyNodeId, CabinetModuleNode, CabinetNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  type CabinetModuleNode,
+  type CabinetNode,
+  queryNodes,
+  TUNING,
+} from '@pascal-app/core'
 import {
   moduleMaxX,
   moduleMinX,
   planRunModuleInsertion,
   planToRunLocal,
   runWallConstraints,
-  sortRunModules,
 } from './run-layout'
 import { cabinetModulesForRun, cornerPinnedEndsForRun } from './run-ops'
 
@@ -16,7 +22,7 @@ export function resolveCabinetNeighborPlacement({
   position,
   module,
   wallTier,
-  threshold = 0.25,
+  threshold = TUNING.host.cabinetRun,
 }: {
   nodes: Record<AnyNodeId, AnyNode>
   levelId: string
@@ -32,15 +38,9 @@ export function resolveCabinetNeighborPlacement({
     side: 'left' | 'right'
     x: number
   } | null = null
-  for (const candidate of Object.values(nodes)) {
-    if (
-      candidate.type !== 'cabinet' ||
-      candidate.parentId !== levelId ||
-      candidate.visible === false ||
-      (candidate.runTier === 'wall') !== wallTier
-    )
-      continue
-    const modules = sortRunModules(cabinetModulesForRun(candidate, nodes))
+  for (const candidate of queryNodes<CabinetNode>(nodes, { type: 'cabinet', parentId: levelId })) {
+    if (candidate.visible === false || (candidate.runTier === 'wall') !== wallTier) continue
+    const modules = cabinetModulesForRun(candidate, nodes)
     if (!modules.length) continue
     const local = planToRunLocal(candidate, position[0], position[1], position[2])
     const pinned = cornerPinnedEndsForRun(modules)

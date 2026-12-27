@@ -8,7 +8,10 @@ import {
 
 export type PlanPoint = [number, number]
 
-export type SegmentAngleLike = Pick<WallNode | FenceNode, 'start' | 'end' | 'curveOffset'>
+export type SegmentAngleLike = Pick<WallNode | FenceNode, 'start' | 'end' | 'curveOffset'> & {
+  /** Where it bends freely, the points it runs through. */
+  points?: readonly PlanPoint[]
+}
 
 export type SegmentAngleReference = {
   vector: PlanPoint
@@ -167,6 +170,28 @@ export function getSegmentAngleReferenceAtPoint(
   point: PlanPoint,
   segment: SegmentAngleLike,
 ): SegmentAngleReference | null {
+  if (segment.points) {
+    const { points } = segment
+    const along = (from: number, to: number): PlanPoint => [
+      points[to]![0] - points[from]![0],
+      points[to]![1] - points[from]![1],
+    ]
+    const last = points.length - 1
+    if (pointsMatch(point, points[0]!)) return { vector: along(0, 1), orientation: 'directed' }
+    if (pointsMatch(point, points[last]!))
+      return { vector: along(last, last - 1), orientation: 'directed' }
+    let nearest: { distance: number; vector: PlanPoint } | null = null
+    for (let index = 1; index <= last; index += 1) {
+      const piece = { start: points[index - 1]!, end: points[index]! }
+      const distance = distanceSquared(point, getProjectedPointOnSegment(point, piece) ?? piece.end)
+      if (!nearest || distance < nearest.distance)
+        nearest = { distance, vector: along(index - 1, index) }
+    }
+    return nearest && nearest.distance <= SEGMENT_POINT_TOLERANCE ** 2
+      ? { vector: nearest.vector, orientation: 'axis' }
+      : null
+  }
+
   if (pointsMatch(point, segment.start)) {
     const frame = getWallCurveFrameAt(segment, 0)
 

@@ -8,3 +8,6 @@ export const PortLink = z.object({
 })
 export type PortLink = z.infer<typeof PortLink>
 export const PortLinks = z.array(PortLink).default([])
+
+/** The only legal peers on the drainage network, shared with the reference inventory. */
+export const DRAINAGE_PEERS = Object.freeze({ gutter: 'downspout', downspout: 'gutter' } as const)

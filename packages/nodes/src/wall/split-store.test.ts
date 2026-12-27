@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { LevelNode, useScene, WallNode, WindowNode } from '@pascal-app/core'
-import { getActiveSnapContext, useInteractionScope } from '@pascal-app/editor'
+import { getActiveSnapContext, runRedo, runUndo, useInteractionScope } from '@pascal-app/editor'
 import {
   closeWallSplit,
   commitWallSplit,
   hoverWallSplit,
+  leaveWallSplit,
   openWallSplit,
   setWallSplitCuts,
 } from './split-session'
@@ -65,10 +66,71 @@ test('commit uses the displayed mark, reparents openings and is one undo', () =>
   const after = useScene.getState().nodes
   expect((after[wall.id] as WallNode).end).toEqual([3.25, 0])
   expect((after[window.id] as WindowNode).position).toEqual([2.75, 1.5, 0])
-  expect(useWallSplit.getState().draft).toBeNull()
   expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   useScene.temporal.getState().undo()
   expect(useScene.getState().nodes).toEqual(before)
+})
+test('split stays armed: each click cuts the piece it is on, and undo steps back through them', () => {
+  const lengths = () =>
+    Object.values(useScene.getState().nodes)
+      .filter((node): node is WallNode => node.type === 'wall')
+      .map(({ start, end }) => [start[0], end[0]])
+      .sort((a, b) => a[0]! - b[0]!)
+  openWallSplit(wall)
+  // Stations stay those of the wall the split opened on, whichever piece they fall on.
+  for (const station of [3, 1, 4.5]) {
+    hoverWallSplit(station, true)
+    commitWallSplit()
+  }
+  expect(lengths()).toEqual([
+    [0, 1],
+    [1, 3],
+    [3, 4.5],
+    [4.5, 8],
+  ])
+  expect(useScene.temporal.getState().pastStates).toHaveLength(3)
+  expect(useInteractionScope.getState().scope).toMatchObject({ reshape: 'split' })
+
+  useScene.temporal.getState().undo()
+  expect(useWallSplit.getState().draft?.pieces.map(({ from, to }) => [from, to])).toEqual([
+    [0, 1],
+    [1, 3],
+    [3, 8],
+  ])
+  hoverWallSplit(4, true)
+  commitWallSplit()
+  expect(lengths().at(-1)).toEqual([4, 8])
+  leaveWallSplit()
+  expect(useWallSplit.getState().draft).toBeNull()
+  expect(useInteractionScope.getState().scope.kind).toBe('idle')
+})
+test('redo brings the pieces back too, and the next cut falls on them', () => {
+  openWallSplit(wall)
+  const pieces = () => useWallSplit.getState().draft?.pieces.map(({ from, to }) => [from, to])
+  for (const station of [3, 1]) {
+    hoverWallSplit(station, true)
+    commitWallSplit()
+  }
+  for (let step = 0; step < 2; step++) runUndo()
+  expect(pieces()).toEqual([[0, 8]])
+  for (let step = 0; step < 2; step++) runRedo()
+  expect(pieces()).toEqual([
+    [0, 1],
+    [1, 3],
+    [3, 8],
+  ])
+  runUndo()
+  expect(pieces()).toEqual([
+    [0, 3],
+    [3, 8],
+  ])
+  hoverWallSplit(4.5, true)
+  commitWallSplit()
+  expect(pieces()).toEqual([
+    [0, 3],
+    [3, 4.5],
+    [4.5, 8],
+  ])
 })
 test('even cuts commit as a single undo step', () => {
   openWallSplit(wall)

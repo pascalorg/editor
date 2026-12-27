@@ -1,3 +1,4 @@
+import {deriveWallLinks} from '../../systems/wall/wall-joins'
 import { BuildingNode, LevelNode, WallNode, type WindowNode } from '../../schema'
 import type { AgentToolCase, SceneGraph } from './cases'
 
@@ -18,6 +19,9 @@ function cornerScene(degrees: number): SceneGraph {
     start: [0, 0],
     end: [3 * Math.cos(rad), 3 * Math.sin(rad)],
   })
+  const links=deriveWallLinks([a,b])
+  a.links=links.get(a.id)!
+  b.links=links.get(b.id)!
   const level = LevelNode.parse({ id: 'level_c', parentId: 'building_c', children: [a.id, b.id] })
   const building = BuildingNode.parse({ id: 'building_c', children: [level.id] })
   const nodes = [building, level, a, b]
@@ -34,9 +38,11 @@ function stackedScene(): SceneGraph {
     WallNode.parse({
       ...(ground.nodes[id] as WallNode),
       id: `${id}_up`,
-      parentId: 'level_u',
+      parentId: 'level_u',containedIn:'level_u',links:[],
     }),
   )
+  const links=deriveWallLinks(walls)
+  for(const w of walls)w.links=links.get(w.id)!
   const upper = LevelNode.parse({
     id: 'level_u',
     parentId: 'building_c',

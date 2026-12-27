@@ -10,6 +10,7 @@ import {
   worldPoses,
 } from '@pascal-app/core'
 import { frame, transformPoint } from '@pascal-app/core/procedural-items'
+import { patchWith } from '../../../lib/node-with'
 
 export function linearResizeFactor<N>(descriptor: ExtentHandle<N>): number {
   return descriptor.anchor === 'center' ? 2 : descriptor.anchor === 'max' ? -1 : 1
@@ -18,7 +19,7 @@ export function linearResizeFactor<N>(descriptor: ExtentHandle<N>): number {
 export type RelatedPreview = ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
 
 /**
- * An extent's apply, commit and related-node previews. Related previews are
+ * An extent's apply and related-node previews. Related previews are
  * returned, never written: the handle runner publishes them on its transient
  * channel with the edited node's patch and clears them when the drag ends.
  */
@@ -27,26 +28,18 @@ export function createLinearResizeDragBinding({
   initialNode,
   nodeId,
   sceneApi,
-  initialModifiers,
 }: {
   descriptor: ExtentHandle<AnyNode>
   initialNode: AnyNode
   nodeId: AnyNodeId
   sceneApi: SceneApi
-  initialModifiers: HandleDragModifiers
 }) {
   const overrideId = descriptor.target?.(initialNode, sceneApi) ?? nodeId
-  let lastModifiers = initialModifiers
   let related: RelatedPreview = []
 
   return {
     overrideId,
-    commit: descriptor.commit
-      ? (patch: Partial<AnyNode>) =>
-          descriptor.commit?.(initialNode, patch, sceneApi, lastModifiers)
-      : undefined,
     apply(next: number, modifiers: HandleDragModifiers): Partial<AnyNode> {
-      lastModifiers = modifiers
       related = descriptor.previewOverrides?.(initialNode, next, sceneApi, modifiers) ?? []
       const patch = descriptor.apply(initialNode, next, sceneApi, modifiers) as Partial<AnyNode>
       if (
@@ -74,17 +67,17 @@ export function createLinearResizeDragBinding({
             (id) => nodes[id as AnyNodeId],
           )
           const surfaceBinding = { ...binding, u: at.u, v: at.v }
-          return {
-            ...patch,
-            surfaceBinding,
-            ...resolveNodeSurfacePose(
+          return patchWith(
+            patch,
+            { surfaceBinding },
+            resolveNodeSurfacePose(
               initialNode,
               surfaceBinding,
               initialNode.parentId,
               nodes,
               initialNode.surfaceRotation,
             ),
-          } as Partial<AnyNode>
+          )
         }
       }
       return patch

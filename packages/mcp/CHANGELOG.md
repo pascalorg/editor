@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The HTTP server without a token answers only requests addressed to a loopback
+  name, so a web page cannot reach it through DNS rebinding. A client that uses
+  another name, such as `host.docker.internal`, needs a token or that name in
+  `--cors-origin`.
 - Built on the v2 MCP SDK (`@modelcontextprotocol/server` 2.2). Over stdio the
   server answers clients on protocol 2026-07-28 as well as 2025 clients; HTTP
   still serves the 2025 sessionful protocol. A call to a tool name no server

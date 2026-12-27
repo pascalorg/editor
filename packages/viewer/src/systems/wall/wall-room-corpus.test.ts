@@ -14,8 +14,8 @@ import {
 } from '@pascal-app/core'
 import { Mesh } from 'three'
 import coordinates from '../../../../core/src/lib/__fixtures__/plate-corpus/scene-15.json'
+import { generateExtrudedWall } from './wall-geometry'
 import hashes from './wall-room-corpus-golden.json'
-import { generateExtrudedWall } from './wall-system'
 
 test('corpus room-path walls with door and window cuts retain pre-phase-5 geometry bytes', () => {
   const walls = coordinates.map((wall, i) =>

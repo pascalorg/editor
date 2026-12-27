@@ -7,7 +7,9 @@ import {
   getWallCurveLength,
   getWallLocalFaceZ,
   isCurvedWall,
+  isNativeWall,
   LeanToExtensionNode,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import { EAVE_TUCK_INWARD } from '../gutter/eave-snap'
@@ -18,8 +20,6 @@ import { isClosedLoopLeanTo } from './conical-host'
 export const MIN_LEAN_TO_POST_HEIGHT = 0.2
 export const MIN_LEAN_TO_WALL_LENGTH = 0.6
 export const LEAN_TO_EXTENSION_GEOMETRY_REVISION = 8
-export const LEAN_TO_EDGE_SNAP_TOLERANCE = 0.25
-export const LEAN_TO_HEIGHT_SNAP_TOLERANCE = 0.15
 const CURVED_INNER_EDGE_CLEARANCE = 0.15
 
 export function isDualSlopeLeanToCanopy(form: LeanToExtensionNode['canopyForm']): boolean {
@@ -341,7 +341,7 @@ export function resolveLeanToSpanResizeProposal({
   rawSpan,
   side,
   edgeSnapTargets = [],
-  tolerance = LEAN_TO_EDGE_SNAP_TOLERANCE,
+  tolerance = TUNING.line.leanToEdge,
 }: {
   node: LeanToExtensionNode
   wall: WallNode
@@ -427,7 +427,7 @@ function snapLeanToMoveCenterToEdges(
 
   for (const target of targets) {
     const leftToRight = Math.abs(movingLeft - target.rightEdgeX)
-    if (leftToRight <= LEAN_TO_EDGE_SNAP_TOLERANCE) {
+    if (leftToRight <= TUNING.line.leanToEdge) {
       const snappedCenter = target.rightEdgeX + node.span / 2 + Math.max(0, node.leftOverhang)
       if (snappedCenter >= min && snappedCenter <= max) {
         best =
@@ -438,7 +438,7 @@ function snapLeanToMoveCenterToEdges(
     }
 
     const rightToLeft = Math.abs(movingRight - target.leftEdgeX)
-    if (rightToLeft <= LEAN_TO_EDGE_SNAP_TOLERANCE) {
+    if (rightToLeft <= TUNING.line.leanToEdge) {
       const snappedCenter = target.leftEdgeX - node.span / 2 - Math.max(0, node.rightOverhang)
       if (snappedCenter >= min && snappedCenter <= max) {
         best =
@@ -456,7 +456,7 @@ export function resolveLeanToHighEdgeHeightSnap(
   node: LeanToExtensionNode,
   rawHighEdgeHeight: number,
   targets: readonly LeanToEdgeSnapTarget[],
-  tolerance = LEAN_TO_HEIGHT_SNAP_TOLERANCE,
+  tolerance = TUNING.line.leanToHeight,
 ): LeanToHeightSnapMatch | null {
   const movingLeft = node.position[0] - node.span / 2 - Math.max(0, node.leftOverhang)
   const movingRight = node.position[0] + node.span / 2 + Math.max(0, node.rightOverhang)
@@ -471,7 +471,7 @@ export function resolveLeanToHighEdgeHeightSnap(
       Math.abs(movingLeft - target.rightEdgeX),
       Math.abs(movingRight - target.leftEdgeX),
     )
-    if (edgeDistance > LEAN_TO_EDGE_SNAP_TOLERANCE) continue
+    if (edgeDistance > TUNING.line.leanToEdge) continue
 
     const targetHeight = target.roofEdgeY - node.position[1]
     const heightDelta = Math.abs(targetHeight - rawHighEdgeHeight)
@@ -510,7 +510,7 @@ export function resolveLeanToEdgeSnapTargets(
   for (const candidate of Object.values(nodes)) {
     if (candidate.type !== 'lean-to-extension' || candidate.id === node.id) continue
     const host = candidate.parentId ? nodes[candidate.parentId as AnyNodeId] : undefined
-    if (host?.type !== 'wall') continue
+    if (!isNativeWall(host)) continue
     if (host.parentId !== wall.parentId) continue
     const hostLength = getWallCurveLength(host)
     if (hostLength <= 1e-6) continue
@@ -535,7 +535,7 @@ export function resolveLeanToEdgeSnapTargets(
         for (const hostEnd of hostEnds) {
           if (
             Math.hypot(wallEnd.point[0] - hostEnd.point[0], wallEnd.point[1] - hostEnd.point[1]) >
-            LEAN_TO_EDGE_SNAP_TOLERANCE
+            TUNING.line.leanToEdge
           ) {
             continue
           }
@@ -543,7 +543,7 @@ export function resolveLeanToEdgeSnapTargets(
             Math.min(
               Math.abs(candidateTarget.leftEdgeX - hostEnd.x),
               Math.abs(candidateTarget.rightEdgeX - hostEnd.x),
-            ) <= LEAN_TO_EDGE_SNAP_TOLERANCE
+            ) <= TUNING.line.leanToEdge
           if (!candidateReachesEnd) continue
           const wallFrame = getWallCurveFrameAt(wall, wallEnd.t)
           const hostFrame = getWallCurveFrameAt(host, hostEnd.t)
@@ -567,7 +567,7 @@ export function resolveLeanToEdgeSnapTargets(
     if ((Math.sign(Math.cos(candidate.rotation[1])) || 1) !== sameSideSign) continue
     const offsetFromWall =
       (host.start[0] - wall.start[0]) * -wallDz + (host.start[1] - wall.start[1]) * wallDx
-    if (Math.abs(offsetFromWall) > (wall.thickness ?? 0.1) + LEAN_TO_EDGE_SNAP_TOLERANCE) {
+    if (Math.abs(offsetFromWall) > (wall.thickness ?? 0.1) + TUNING.line.leanToEdge) {
       continue
     }
     const hostStartX =

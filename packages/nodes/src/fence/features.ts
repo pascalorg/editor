@@ -7,7 +7,6 @@ export function beginFenceFeaturePlacement(kind: 'gate' | 'opening') {
   const editor = useEditor.getState()
   editor.setPhase('building')
   editor.setMode('build')
-  editor.setTool('fence')
-  editor.setToolDefaults('fence', { featurePlacement: kind })
+  editor.setTool(`fence-${kind}`)
   useViewer.getState().setSelection({ selectedIds: [] })
 }

@@ -4,6 +4,7 @@ import { disposeBackgroundPipelines, installBackgroundPipelines } from '../lib/b
 import { hasDrawableGeometry } from '../lib/drawable-geometry'
 import { installGpuPassTiming, installGpuWorkCounters } from '../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
+import { holdShaderBuilds, releaseHeldShaderBuilds } from '../lib/held-shader-builds'
 import { ensureKtx2Support } from '../lib/ktx2-loader'
 import {
   initializeGpuRenderer,
@@ -199,6 +200,9 @@ export async function acquireEngineRenderer(
         alpha,
         antialias,
         trackTimestamp,
+        // Float depth keeps millimetre-scale separation at building/site distances.
+        // The WebGL fallback cannot assume EXT_clip_control.
+        reversedDepthBuffer: !backendParameters.forceWebGL,
         ...backendParameters,
       }
       const renderer = options.createRenderer
@@ -278,6 +282,7 @@ export async function acquireEngineRenderer(
   installEngineEmptyDrawGuard(renderer)
   installBackgroundPipelines(renderer)
   shareBatchBuilds(renderer)
+  holdShaderBuilds(renderer)
   if (supportsKtx2Detection(renderer)) ensureKtx2Support(renderer)
   if (
     options.trackTimestamp !== false &&
@@ -326,6 +331,7 @@ export async function acquireEngineRenderer(
         try {
           disposeBackgroundPipelines(renderer)
           await (renderer.dispose as () => void | Promise<void>)?.()
+          releaseHeldShaderBuilds(renderer)
         } finally {
           // `WebGPURenderer` treats a caller-supplied device as externally owned
           // and does not destroy it inside `renderer.dispose()`.

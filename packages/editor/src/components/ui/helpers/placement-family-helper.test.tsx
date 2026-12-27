@@ -12,6 +12,12 @@ import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { z } from 'zod'
+import { create } from 'zustand'
+import {
+  DRAWING_OUTLINE_EXTENSION_KEY,
+  type DrawingOutlineExtension,
+  useDrawingOutline,
+} from '../../../lib/drawing-outline'
 import { defaultSnappingModeFor, SNAP_CONTEXTS } from '../../../lib/snapping-mode'
 import useEditor from '../../../store/use-editor'
 import useInteractionScope from '../../../store/use-interaction-scope'
@@ -22,6 +28,7 @@ const RESTORE_GLOBALS = [
   'window',
   'document',
   'navigator',
+  'Node',
   'HTMLElement',
   'KeyboardEvent',
   'IS_REACT_ACT_ENVIRONMENT',
@@ -38,6 +45,7 @@ function makeTestDefinition(
   kind: (typeof TEST_KINDS)[number],
   config: {
     placement: NonNullable<AnyNodeDefinition['placement']>
+    toolChoices?: AnyNodeDefinition['toolChoices']
     snapProfile: 'item' | 'structural'
     label: string
     defaults: Record<string, unknown>
@@ -52,6 +60,7 @@ function makeTestDefinition(
     schema,
     defaults: () => ({ id: `${kind}_default`, type: kind, ...config.defaults }),
     capabilities: {},
+    toolChoices: config.toolChoices,
     snapProfile: config.snapProfile,
     placement: config.placement,
     keyboardActions: config.keyboardActions,
@@ -64,8 +73,8 @@ const surfaceItemDef = makeTestDefinition('test-surface-item', {
   label: 'Test Shelf',
   defaults: { position: [0, 0, 0], rotation: [0, 0, 0] },
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor', 'wall'], pose: 'vertical', parent: 'level' },
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical', parent: 'level',
   },
 })
 
@@ -84,10 +93,7 @@ const hostedOpeningDef = makeTestDefinition('test-hosted-opening', {
       run: () => {},
     },
   },
-  placement: {
-    family: 'hosted-opening',
-    options: { hosts: ['wall'], vertical: 'free' },
-    choices: [
+  toolChoices: [
       {
         key: 'O',
         field: 'windowType',
@@ -102,6 +108,8 @@ const hostedOpeningDef = makeTestDefinition('test-hosted-opening', {
         when: { windowType: 'fixed' },
       },
     ],
+  placement: {
+    goesOn: [{ facing: 'side', takes: 'light' }],
   },
 })
 
@@ -177,6 +185,7 @@ describe('PlacementFamilyHelper snapping mode and family hints', () => {
       window: dom,
       document: dom.document,
       navigator: dom.navigator,
+      Node: dom.Node,
       HTMLElement: dom.HTMLElement,
       KeyboardEvent: dom.KeyboardEvent,
       IS_REACT_ACT_ENVIRONMENT: true,
@@ -252,6 +261,31 @@ describe('PlacementFamilyHelper snapping mode and family hints', () => {
     )
     if (toggle) await clickButton(toggle)
   }
+
+  test('a rectangle offers only its own keys, with the hint its kind gives for R', async () => {
+    registerNode({
+      ...drawAreaDef,
+      kind: 'test-draw-rectangle',
+      extensions: {
+        [DRAWING_OUTLINE_EXTENSION_KEY]: {
+          outlines: [{ source: 'rectangle' }, { source: 'room' }],
+          turns: true,
+        } satisfies DrawingOutlineExtension,
+      },
+      toolHints: [{ key: 'R', label: 'Ridge direction' }],
+    } as never)
+    await act(async () => useEditor.setState({ mode: 'build', tool: 'test-draw-rectangle' as never }))
+    await mountHelper()
+    await expandShortcuts()
+    const text = () => container.textContent ?? ''
+    for (const label of ['Free place', 'Ridge direction', 'Remove last point', 'Clear draft / exit'])
+      expect(text()).toContain(label)
+    for (const label of ['Finish', 'Next 15° ray']) expect(text()).not.toContain(label)
+    // A picked room has no point to take back.
+    await act(async () => useDrawingOutline.getState().choose('test-draw-rectangle', 'room'))
+    expect(text()).not.toContain('Remove last point')
+    useDrawingOutline.setState({ choice: {} })
+  })
 
   test.each([
     {
@@ -395,4 +429,41 @@ describe('PlacementFamilyHelper snapping mode and family hints', () => {
       }
     },
   )
+
+  test('a draw kind that is not ready (a lawn set to paint) shows its own tool hints, live', async () => {
+    const authoring = create<{ mode: 'area' | 'brush' }>(() => ({ mode: 'brush' }))
+    let subscriptions = 0
+    const subscribe = (callback: () => void) => authoring.subscribe(callback)
+    const subscribeOption = (callback: () => void) => {
+      subscriptions++
+      return authoring.subscribe(callback)
+    }
+    const painting = { subscribe, value: () => authoring.getState().mode === 'brush' }
+    registerNode({
+      ...drawAreaDef,
+      kind: 'test-draw-area',
+      toolReady: () => authoring.getState().mode === 'area',
+      toolOptions: [
+        { id: 'mode', label: 'Mode', choices: [], subscribe: subscribeOption, value: () => authoring.getState().mode, set() {} },
+      ],
+      toolHints: [{ key: 'Drag', label: 'Paint one stroke', visible: painting }],
+    } as unknown as AnyNodeDefinition)
+    await act(async () => {
+      useEditor.setState({ viewMode: '2d', mode: 'build', tool: 'test-draw-area' as never })
+    })
+    await mountHelper()
+    await expandShortcuts()
+    expect(container.textContent).toContain('Paint one stroke')
+    expect(container.textContent).not.toContain('Remove last point')
+    await act(async () => authoring.setState({ mode: 'area' }))
+    await expandShortcuts()
+    expect(container.textContent).toContain('Remove last point')
+    expect(container.textContent).not.toContain('Paint one stroke')
+    await act(async () => authoring.setState({ mode: 'brush' }))
+    // The readiness hook subscribes once, not on every render.
+    const readinessSubscriptions = subscriptions
+    await act(async () => authoring.setState({ mode: 'area' }))
+    await act(async () => authoring.setState({ mode: 'brush' }))
+    expect(subscriptions).toBe(readinessSubscriptions)
+  })
 })

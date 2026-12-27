@@ -61,6 +61,8 @@ export function resolveRotateHandleHelpHints(altPressed: boolean): ContextualSho
 export type SelectModeHelpContext = {
   selectedCount: number
   hasMovableSelection: boolean
+  /** The selected object takes no plain drag: a second click picks it up instead. */
+  picksUpOnClick?: boolean
   hasRotatableSelection: boolean
   hasOpeningRadiusSelection?: boolean
   commandPressed: boolean
@@ -83,6 +85,7 @@ const ESC_KEY = 'Esc'
 export function resolveSelectModeHelpHints({
   selectedCount,
   hasMovableSelection,
+  picksUpOnClick = false,
   hasRotatableSelection,
   hasOpeningRadiusSelection = false,
   commandPressed,
@@ -203,10 +206,15 @@ export function resolveSelectModeHelpHints({
   if (hasMovableSelection) {
     hints.push({
       keys: [LEFT_CLICK],
-      label: /* i18n */ {
-        id: 'editor.lib.contextualHelp.dragSelectedMovableObject',
-        message: 'Drag selected movable object',
-      },
+      label: picksUpOnClick
+        ? /* i18n */ {
+            id: 'editor.lib.contextualHelp.clickTheSelectedObjectAgain',
+            message: 'Click the selected object again to pick it up',
+          }
+        : /* i18n */ {
+            id: 'editor.lib.contextualHelp.dragSelectedMovableObject',
+            message: 'Drag selected movable object',
+          },
     })
   }
 

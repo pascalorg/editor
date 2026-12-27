@@ -13,6 +13,7 @@ import {
   windowNearCornerEnd,
 } from '../lib/corner-pair'
 import type { AnyNode, AnyNodeId, WallNode, WindowNode } from '../schema'
+import { isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
 import { mergeWindows } from './merge-windows'
 import {
   centredWindowSill,
@@ -45,6 +46,14 @@ export type CornerWindowInput = {
  * running to it, joined, at any angle the walls make. Each side is placed by add_window's rules,
  * and the two keep one sill: with none given, both are centred on the lower of the two walls.
  */
+function joined(a: { wall: WallNode; end: string }, b: { wall: WallNode; end: string }) {
+  const connects = (left: typeof a, right: typeof a) =>
+    left.wall.links?.some(
+      (link) =>
+        link.port === left.end && link.target === right.wall.id && link.targetPort === right.end,
+    )
+  return connects(a, b) && connects(b, a)
+}
 export function planCornerWindow(nodes: Nodes, input: CornerWindowInput) {
   const point = input.corner
   const meeting = wallsEndingAt(nodes, input.levelId, point).filter(
@@ -63,6 +72,7 @@ export function planCornerWindow(nodes: Nodes, input: CornerWindowInput) {
       { corner: point, wallIds: meeting.map(({ wall }) => wall.id) },
     )
   const [a, b] = meeting as [(typeof meeting)[0], (typeof meeting)[0]]
+  if (!joined(a, b)) refuse('no_corner', 'Join the two wall ends before wrapping a window.')
   const angle = cornerAngle(a, b)
   if (!isWrappableAngle(angle))
     refuse(
@@ -139,7 +149,7 @@ export function cornerPartnerUpdates(
   patch: Partial<WindowNode>,
 ): Partial<WindowNode> | null {
   const window = nodes[windowId]
-  if (window?.type !== 'window') return null
+  if (!isNativeWindow(window)) return null
   const pair = cornerPair(nodes, window as WindowNode)
   if (!pair) return null
   const update: Record<string, unknown> = {}
@@ -162,15 +172,15 @@ export function wrapCorner(
   windowId: string,
 ): { create: WindowNode | null; updates: Record<string, Partial<WindowNode>> } {
   const window = nodes[windowId] as WindowNode | undefined
-  const end = window?.type === 'window' ? windowNearCornerEnd(nodes, window) : null
+  const end = isNativeWindow(window) ? windowNearCornerEnd(nodes, window) : null
   const wall = window ? (nodes[window.parentId ?? ''] as WallNode | undefined) : undefined
-  if (!window || !end || wall?.type !== 'wall')
+  if (!window || !end || !isNativeWall(wall))
     refuse(
       'no_corner',
       `This window is not within ${CORNER_REACH_M.toFixed(2)} m of a corner of its wall.`,
     )
   const others = wallsEndingAt(nodes, wall.parentId ?? undefined, wallEndPoint(wall, end)).filter(
-    (meeting) => meeting.wall.id !== wall.id,
+    (meeting) => meeting.wall.id !== wall.id && joined({ wall, end }, meeting),
   )
   if (others.length !== 1)
     refuse('no_corner', 'A corner window needs exactly one other wall ending at this corner.')
@@ -182,7 +192,7 @@ export function wrapCorner(
   const waiting = Object.values(nodes)
     .filter(
       (node): node is WindowNode =>
-        node.type === 'window' &&
+        isNativeWindow(node) &&
         node.parentId === other.id &&
         node.id !== window.id &&
         !cornerPair(nodes, node as WindowNode) &&
@@ -253,7 +263,7 @@ export function strayCornerClears(
   windowId: string,
 ): Record<string, Partial<WindowNode>> {
   const window = nodes[windowId]
-  if (window?.type !== 'window' || !window.corner || cornerPair(nodes, window as WindowNode))
+  if (!isNativeWindow(window) || !window.corner || cornerPair(nodes, window as WindowNode))
     return {}
   return unwrapCorner(nodes, windowId)
 }
@@ -268,7 +278,7 @@ export function cornerSideWidth(
   width: number,
 ): Partial<WindowNode> | null {
   const window = nodes[windowId] as WindowNode | undefined
-  const pair = window?.type === 'window' ? cornerPair(nodes, window) : null
+  const pair = isNativeWindow(window) ? cornerPair(nodes, window) : null
   if (!window || !pair) return null
   const length = wallLengthOf(pair.wall)
   const clamped = Math.max(0.1, Math.min(width, length))

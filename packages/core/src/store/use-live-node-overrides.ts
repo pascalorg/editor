@@ -1,3 +1,4 @@
+import type { Preview } from '../document/types'
 import { livePreviewsVisible } from './live-previews'
 import { createTransientFacade } from './transient-facade'
 
@@ -11,6 +12,13 @@ type LiveNodeOverrideState = {
   clear(nodeId: string): void
   clearFields(nodeId: string, keys: readonly string[]): void
   clearAll(): void
+}
+
+type OverrideMap = NonNullable<Preview['overrides']>
+let followersFor: (overrides: OverrideMap) => OverrideMap = () => ({})
+/** Installed by the live store, which owns the spatial grid and dirty marks. */
+export function registerOverrideFollowers(resolve: typeof followersFor) {
+  followersFor = resolve
 }
 
 const useLiveNodeOverrides = createTransientFacade<LiveNodeOverrideState>(
@@ -64,6 +72,7 @@ const useLiveNodeOverrides = createTransientFacade<LiveNodeOverrideState>(
       }),
     clearAll: () => set({ overrides: new Map() }),
   }),
+  (overrides) => followersFor(overrides),
 )
 
 /**

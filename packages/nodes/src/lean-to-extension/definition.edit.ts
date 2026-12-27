@@ -3,8 +3,11 @@ import {
   type AnyNodeId,
   findLevelAncestorId,
   type CanonicalHandleDescriptor as HandleDescriptor,
+  isNativeWall,
+  keyLabel,
   type RoofSegmentNode,
   type SceneApi,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import {
@@ -30,7 +33,6 @@ import type { LeanToExtensionNode } from './schema'
 const HEIGHT_HANDLE_OFFSET = 0.25
 const SPAN_HANDLE_OFFSET = 0.3
 const PITCH_HANDLE_OFFSET = 0.3
-const ROOF_EDGE_SNAP_TOLERANCE = 0.3
 const MIN_PITCH = 1
 const MAX_PITCH = 45
 
@@ -43,7 +45,7 @@ function resolveConicalHost(node: LeanToExtensionNode, sceneApi: SceneApi): Roof
 function resolveHostWall(node: LeanToExtensionNode, sceneApi: SceneApi): WallNode | null {
   if (!node.parentId) return null
   const wall = sceneApi.get<WallNode>(node.parentId as AnyNodeId)
-  return wall?.type === 'wall' ? wall : null
+  return isNativeWall(wall) ? wall : null
 }
 
 function resolveAdjacentHeightSnap(
@@ -72,7 +74,7 @@ function resolveHighEdgeConnectionSnap(
     wall,
     sceneApi.nodes(),
   )
-  if (attachment && Math.abs(attachment.highEdgeHeight - newValue) <= ROOF_EDGE_SNAP_TOLERANCE) {
+  if (attachment && Math.abs(attachment.highEdgeHeight - newValue) <= TUNING.line.leanToRoofEdge) {
     return attachment.highEdgeHeight
   }
   return resolveAdjacentHeightSnap(node, newValue, sceneApi)?.highEdgeHeight ?? newValue
@@ -458,8 +460,8 @@ export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanTo
       key: 'Left click',
       label: 'Place canopy or set the next run point',
     },
-    { key: 'R / T', label: 'Rotate or flip the run side' },
-    { key: 'F', label: 'Cycle mono / gable / butterfly' },
+    { key: keyLabel('turn', 'turnBack'), label: 'Rotate or flip the run side' },
+    { key: keyLabel('form'), label: 'Cycle mono / gable / butterfly' },
     { key: 'Esc', label: 'End run / cancel' },
   ],
 }

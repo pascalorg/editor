@@ -5,6 +5,7 @@ import {
 } from '../../lib/floor-foundation-stack'
 import { roundFloorElevation } from '../../lib/room-floor-feasibility'
 import type { SlabNode } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { getAuthoredLevelElevations, getLevelElevations } from '../../services/storey'
 import type { StructureNodes, StructurePlan } from './shared'
 
@@ -16,7 +17,7 @@ export function rebaseFloorReference(
     throw new Error('Supply slabId or a non-empty slabIds array.')
   const plates = [...new Set(input.slabIds ?? [input.slabId!])].map((id) => {
     const plate = nodes[id]
-    if (plate?.type !== 'slab' || plate.plateRole !== 'base')
+    if (!isNativeSlab(plate) || plate.plateRole !== 'base')
       throw new Error(`Base plate not found: ${id}`)
     return plate
   })

@@ -1,6 +1,12 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
+import { ProfileSet } from '../profile'
 
 const INCH = 0.0254
 const PlanPoint = z.tuple([z.number(), z.number()])
@@ -134,7 +140,7 @@ export type BeamSizePresetId = (typeof BEAM_SIZE_PRESETS)[number]['id']
 /** A new beam's size: a 6x8, the header a porch's posts carry. */
 export const DEFAULT_BEAM_SIZE_PRESET_ID = '6x8' satisfies BeamSizePresetId
 
-export const BeamNode = BaseNode.extend({
+export const LegacyBeamNode = BaseNode.extend({
   id: objectId('beam'),
   type: nodeType('beam'),
   start: PlanPoint,
@@ -172,4 +178,12 @@ export const BeamNode = BaseNode.extend({
   `,
 )
 
+export const BeamNode = BaseNode.extend({
+  ...structuralFields('beam'),
+  section: ProfileSet.optional(),
+  ...LegacyBeamNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyBeamNode.description!)
+export const BeamConstruction = structuralConstruction('beam', BeamNode)
 export type BeamNode = z.infer<typeof BeamNode>

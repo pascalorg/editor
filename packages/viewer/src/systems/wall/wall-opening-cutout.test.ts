@@ -1,12 +1,14 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
 import { describe, expect, spyOn, test } from 'bun:test'
+
 import {
   type AnyNode,
   type AnyNodeDefinition,
   type AnyNodeId,
   calculateLevelMiters,
   DoorNode,
+  elementBaseKind,
   getOpeningWallPlacement,
   getWallCurveFrameAt,
   getWallCurveLength,
@@ -27,7 +29,8 @@ import * as THREE from 'three'
 import structure from '../../../../core/src/utils/__fixtures__/project_hrY3qVVq16yo5Out.json'
 import { startConstructionReveal } from '../construction-reveal/construction-reveal'
 import openings from './__fixtures__/wawa-house-openings.json'
-import { generateExtrudedWall, wallGeometryChildren } from './wall-system'
+import { generateExtrudedWall } from './wall-geometry'
+import { wallAssetCutters, wallGeometryChildren } from './wall-inputs'
 
 describe('wall opening cutout', () => {
   test('transient openings cut live geometry without a stored node or mesh', () => {
@@ -290,6 +293,17 @@ describe('Wawa House openings', () => {
           support.faceDatum,
           undefined,
           nodes,
+          'repaired',
+          undefined,
+          {
+            openings: {},
+            corners: {},
+            cutters: Object.fromEntries(
+              children
+                .filter((child) => child.type === 'item')
+                .map((child) => [child.id, wallAssetCutters(wall, child)]),
+            ),
+          },
         )
         const body = new THREE.Mesh(
           geometry,
@@ -337,7 +351,8 @@ describe('an opening waiting for its construction reveal', () => {
     const definition = (kind: string, schema: typeof WallNode | typeof DoorNode, reveal?: object) =>
       ({
         kind,
-        schemaVersion: 1,
+        elementBase: !!elementBaseKind(kind),
+        schemaVersion: elementBaseKind(kind)?.version ?? 1,
         schema,
         category: 'structure',
         defaults: () => ({}),

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { getDoorClearSpan } from '../../lib/door-sliding'
 import {
   type AnyNode,
   BuildingNode,
@@ -30,7 +31,12 @@ const zone = (id: string, name: string, polygon: [number, number][]) =>
 
 // A 6 x 4 m shell: the front door in the south wall opens into the west room (x < 3), a partition
 // at x = 3 with a door leads to the east room.
-function twoRooms({ partition = 0.9, front = 1, extra = [] as AnyNode[] } = {}) {
+function twoRooms({
+  partition = 0.9,
+  front = 1,
+  inner: innerOver = {} as Record<string, unknown>,
+  extra = [] as AnyNode[],
+} = {}) {
   const frontDoor = DoorNode.parse({
     id: 'door_front',
     parentId: 'wall_s',
@@ -48,6 +54,7 @@ function twoRooms({ partition = 0.9, front = 1, extra = [] as AnyNode[] } = {}) 
     width: partition,
     height: 2.1,
     frameDepth: 0.07,
+    ...innerOver,
   })
   return house([
     SlabNode.parse({
@@ -175,4 +182,61 @@ describe('what narrows a room', () => {
     expect(east.pocket.isolatedM2).toBeGreaterThan(7.5)
     expect(east.pocket.isolatedM2).toBeLessThan(7.7)
   })
+})
+
+describe('the way through a door with fixed side panels', () => {
+  // Side panels wider than the leaf opening: a route through one would be wider than the doorway,
+  // and a 2 m front door that is not the pinch.
+  const fixed = { width: 1, sidelightLeft: 1.3, sidelightRight: 1.3 }
+  const automatic = { ...fixed, doorType: 'sliding', operator: 'exposed' }
+  const variants: [string, Record<string, unknown>][] = [
+    ['a swing door between side lights', fixed],
+    ['a single leaf, sliding left', { ...automatic, slidingStyle: 'single', leafCount: 1 }],
+    [
+      'a single leaf, sliding right, on the wall face',
+      {
+        ...automatic,
+        slidingStyle: 'single',
+        leafCount: 1,
+        slideDirection: 'right',
+        mounting: 'face',
+      },
+    ],
+    [
+      'a single leaf parked behind a short side panel',
+      { ...automatic, slidingStyle: 'single', leafCount: 1, sidelightLeft: 0.6 },
+    ],
+    [
+      'a bi-parting pair under a transom',
+      { ...automatic, slidingStyle: 'bi-parting', leafCount: 2, transomHeight: 0.4 },
+    ],
+    [
+      'a bi-parting pair on the wall face',
+      { ...automatic, slidingStyle: 'bi-parting', leafCount: 2, mounting: 'face' },
+    ],
+    ['three telescopic leaves', { ...automatic, slidingStyle: 'telescopic', leafCount: 3 }],
+    ['two telescopic leaves', { ...automatic, slidingStyle: 'telescopic', leafCount: 2 }],
+    [
+      '2 + 2 telescopic leaves',
+      { ...automatic, slidingStyle: 'telescopic-bi-parting', leafCount: 4 },
+    ],
+    [
+      '3 + 3 telescopic leaves on the wall face',
+      { ...automatic, slidingStyle: 'telescopic-bi-parting', leafCount: 6, mounting: 'face' },
+    ],
+  ]
+
+  for (const [name, over] of variants)
+    test(`${name}: the measured passage is the door's clear span, never through a fixed panel`, () => {
+      const nodes = twoRooms({ front: 2, inner: { ...over, operationState: 1 } })
+      const span = getDoorClearSpan(nodes.door_inner as DoorNode)
+      const east = room(measure(nodes), 'zone_east')
+      expect(east.reached).toBe(true)
+      // to the grid's refinement; a stack parked off the frame plane meets the far jamb on a slant
+      expect(east.passage!.width).toBeGreaterThan(span.right - span.left - 0.005)
+      expect(east.passage!.width).toBeLessThan(span.right - span.left + 0.01)
+      // the pinch is in the leaf opening, not over a side panel: the partition runs along z, door at 2
+      expect(east.passage!.at[1]).toBeGreaterThan(2 - 0.5)
+      expect(east.passage!.at[1]).toBeLessThan(2 + 0.5)
+    })
 })

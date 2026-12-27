@@ -214,9 +214,9 @@ function SelectParentAction() {
   const subId = useViewer((s) => s.selectedSubId)
   const parentId = useScene((s) => {
     const node = soleSelectedNode(selected, s.nodes)
-    if (!node || !isRegistryMovable(node.type)) return null
+    if (!node || !isRegistryMovable(node)) return null
     const parent = subId ? node : node.parentId ? s.nodes[node.parentId] : null
-    return parent && isRegistrySelectable(parent.type) ? parent.id : null
+    return parent && isRegistrySelectable(parent) ? parent.id : null
   })
   return parentId ? (
     <ActionMenuButton

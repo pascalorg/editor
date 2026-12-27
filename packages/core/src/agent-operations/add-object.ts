@@ -25,9 +25,9 @@ import {
   ItemNode,
   type SceneMaterial,
   type SceneMaterialId,
-  type SlabNode,
   type WallFace,
 } from '../schema'
+import { hasNativeTrait, isNativeColumn } from '../schema/element-base-kinds'
 import { achievedChanges } from './achieved'
 import { requireFurnishing } from './design-brief'
 import { targetLevel } from './level-target'
@@ -172,7 +172,9 @@ function shareOverFloor(
   compiled: CompiledGeometryScript,
   input: AddObjectInput,
 ) {
-  const slabs = queryNodes<SlabNode>(nodes, { type: 'slab', parentId: levelId })
+  const slabs = queryNodes(nodes, { type: 'slab', parentId: levelId }).filter((node) =>
+    hasNativeTrait(node, 'polygon'),
+  )
   const { min, max } = compiled.manifest.bounds
   const footprintArea = (max[0] - min[0]) * (max[2] - min[2])
   if (slabs.length === 0 || !(footprintArea > 0)) return 0
@@ -333,7 +335,7 @@ export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context)
   }
 
   if (input.nodeId) {
-    if (nodes[input.nodeId]?.type === 'column')
+    if (isNativeColumn(nodes[input.nodeId]))
       refuse('use_column_tool', `Rebuild ${input.nodeId} with add_column and nodeId.`, {
         id: input.nodeId,
         type: 'column',
@@ -413,7 +415,7 @@ export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context)
     type: 'item',
     name: input.name ?? asset.name,
     parentId: parent.id,
-    ...(parent.type === 'wall' ? { wallId: parent.id, side: input.side ?? 'front' } : {}),
+    ...(hasNativeTrait(parent, 'joins') ? { wallId: parent.id, side: input.side ?? 'front' } : {}),
     position: (input.position as Vec3 | undefined) ?? [0, 0, 0],
     rotation: rotation ?? [
       0,
@@ -547,7 +549,7 @@ export const rescriptOpening: AgentOperation<RescriptOpeningInput> = (nodes, inp
   const { compiled } = input
   const previous = nodes[input.nodeId]
   if (!previous) refuse('node_not_found', `Node not found: ${input.nodeId}.`, { id: input.nodeId })
-  if (previous.type !== 'window' && previous.type !== 'door')
+  if (!hasNativeTrait(previous, 'wallCut'))
     refuse('not_an_opening', `${input.nodeId} is a ${previous.type}, not a window or door.`, {
       id: input.nodeId,
       type: previous.type,
@@ -574,8 +576,9 @@ export const rescriptOpening: AgentOperation<RescriptOpeningInput> = (nodes, inp
   ]
   // A wider rebuild stays on its wall, as a new opening does.
   const wall = previous.wallId ? nodes[previous.wallId] : undefined
-  const wallLength =
-    wall?.type === 'wall' ? Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]) : 0
+  const wallLength = hasNativeTrait(wall, 'joins')
+    ? Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
+    : 0
   const position: Vec3 =
     wallLength >= width
       ? [Math.min(wallLength - width / 2, Math.max(width / 2, placed[0])), placed[1], placed[2]]
@@ -702,7 +705,7 @@ export function readableScript(
   face?: WallFace,
 ): ScriptReadable {
   const node = nodes[nodeId]
-  if (node?.type === 'wall') {
+  if (hasNativeTrait(node, 'joins')) {
     const faces = (['a', 'b'] as const).filter((side) => node.finishScripts?.[side])
     const read = face ?? (faces.length === 1 ? faces[0] : undefined)
     if (!faces.length)
@@ -728,7 +731,7 @@ export function readableScript(
       )
     return { id: node.id, type: 'wall', name: node.name, source, face: read }
   }
-  if (node?.type === 'slab') {
+  if (hasNativeTrait(node, 'polygon')) {
     if (!node.surfaceScript)
       refuse('not_authored', `${node.name || nodeId} has no surface script.`, { id: nodeId })
     return { id: node.id, type: 'slab', name: node.name, source: node.surfaceScript }

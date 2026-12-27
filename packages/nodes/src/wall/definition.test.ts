@@ -2,9 +2,12 @@ import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
+  placementEditChanges,
+  placementEditSelection,
   RoofNode,
   RoofSegmentNode,
   type SceneApi,
+  type WallNode,
 } from '@pascal-app/core'
 import {
   DRAFTING_SURFACE_EXTENSION_KEY,
@@ -12,11 +15,11 @@ import {
   getFloorplanNodeExtension,
   selectWallDrawVariant,
 } from '@pascal-app/editor'
-import { createConicalRoofSectorAboveWall } from '../roof/conical-roof'
+import { planConicalRoof } from '../roof/conical-roof'
 import { wallDefinition } from './definition'
 
 test('wallDefinition negotiates the wall top binding schema version', () => {
-  expect(wallDefinition.schemaVersion).toBe(12)
+  expect(wallDefinition.schemaVersion).toBe(13)
 })
 
 test('walls host F2 assembly layers whose sum is the stored thickness', () => {
@@ -44,6 +47,17 @@ test('wall drafting surface classifies its top, ends, and two sides', () => {
   expect(surface.classifyFace?.(wall, [1, 0, 0])).toEqual({ face: 'end' })
 })
 
+/** Whether the wall offers its bend as a handle, in either view. */
+function bends(wall: WallNode, nodes: Record<AnyNodeId, AnyNode>) {
+  const handles = wallDefinition.handles as (
+    node: WallNode,
+    scene: SceneApi,
+  ) => { field?: string }[]
+  return handles(wall, { nodes: () => nodes } as SceneApi).some(
+    ({ field }) => field === 'curveOffset',
+  )
+}
+
 describe('wallDefinition floor-plan extension', () => {
   test('owns curve eligibility for hosted openings', () => {
     const wall = wallDefinition.schema.parse({
@@ -52,7 +66,6 @@ describe('wallDefinition floor-plan extension', () => {
       start: [0, 0],
       end: [4, 0],
     })
-    const canCurve = getFloorplanNodeExtension(wallDefinition)?.actionMenu?.canCurve
     const nodes = {
       [wall.id]: wall,
       door_test: {
@@ -65,8 +78,8 @@ describe('wallDefinition floor-plan extension', () => {
       } as AnyNode,
     } as Record<AnyNodeId, AnyNode>
 
-    expect(canCurve?.({ node: wall, nodes })).toBe(false)
-    expect(canCurve?.({ node: { ...wall, children: [] }, nodes })).toBe(true)
+    expect(bends(wall, nodes)).toBe(false)
+    expect(bends({ ...wall, children: [] }, nodes)).toBe(true)
   })
 
   test('disables curving for hosted lean-to extensions', () => {
@@ -88,8 +101,7 @@ describe('wallDefinition floor-plan extension', () => {
       } as AnyNode,
     } as Record<AnyNodeId, AnyNode>
 
-    const canCurve = getFloorplanNodeExtension(wallDefinition)?.actionMenu?.canCurve
-    expect(canCurve?.({ node: wall, nodes })).toBe(false)
+    expect(bends(wall, nodes)).toBe(false)
   })
   test('takes its own plan hits and shows typeable dimensions only between rooms', () => {
     const extension = getFloorplanNodeExtension(wallDefinition)
@@ -152,13 +164,8 @@ test('curved wall roof builder creates a matching conical sector above it', () =
     height: 3,
   })
   const nodes = { [level.id]: level, [wall.id]: wall } as Record<AnyNodeId, AnyNode>
-  const created: Array<{ node: AnyNode; parentId?: AnyNodeId }> = []
-  const sceneApi = {
-    createMany: (ops) => created.push(...ops),
-    update: () => {},
-    nodes: () => nodes,
-  } as SceneApi
-  const segmentId = createConicalRoofSectorAboveWall(wall, nodes, sceneApi, level.id as AnyNodeId)
+  const plan = planConicalRoof(wall, nodes, level.id as AnyNodeId)!
+  const created = placementEditChanges(plan).create
   const roofLevel = created.find((entry) => entry.node.type === 'level')?.node
   const roof = created.find((entry) => entry.node.type === 'roof')
   const segment = created.find((entry) => entry.node.type === 'roof-segment')?.node
@@ -176,7 +183,7 @@ test('curved wall roof builder creates a matching conical sector above it', () =
     conicalFullCircle: true,
     conicalSweepAngle: Math.PI,
   })
-  expect(segmentId).toBe(segment?.id)
+  expect(placementEditSelection(plan)).toEqual([segment!.id])
 })
 
 test('curved wall roof builder parents the roof to the empty level above the wall', () => {
@@ -208,21 +215,15 @@ test('curved wall roof builder parents the roof to the empty level above the wal
   const nodes = Object.fromEntries(
     [sourceLevel, activeLevel, wall].map((node) => [node.id, node]),
   ) as Record<AnyNodeId, AnyNode>
-  const created: Array<{ node: AnyNode; parentId?: AnyNodeId }> = []
-  const sceneApi = {
-    createMany: (ops) => created.push(...ops),
-    update: () => {},
-    nodes: () => nodes,
-  } as SceneApi
-
-  createConicalRoofSectorAboveWall(wall, nodes, sceneApi, activeLevel.id as AnyNodeId)
-
+  const created = placementEditChanges(
+    planConicalRoof(wall, nodes, activeLevel.id as AnyNodeId)!,
+  ).create
   const createdRoof = created.find((entry) => entry.node.type === 'roof')
   expect(createdRoof?.parentId).toBe(activeLevel.id)
   expect(createdRoof?.node).toMatchObject({ position: [0, 0, 0], support: { kind: 'walls' } })
 })
 
-test('curved wall roof builder reuses its existing hosted roof', () => {
+test('curved wall roof builder never builds a second roof over the same wall', () => {
   const level = {
     object: 'node',
     id: 'level_test',
@@ -259,16 +260,7 @@ test('curved wall roof builder reuses its existing hosted roof', () => {
     [roof.id]: roof,
     [segment.id]: segment,
   } as Record<AnyNodeId, AnyNode>
-  const created: AnyNode[] = []
-  const sceneApi = {
-    createMany: (ops) => created.push(...ops.map((op) => op.node)),
-    nodes: () => nodes,
-  } as SceneApi
-
-  expect(createConicalRoofSectorAboveWall(wall, nodes, sceneApi, level.id as AnyNodeId)).toBe(
-    segment.id,
-  )
-  expect(created).toHaveLength(0)
+  expect(planConicalRoof(wall, nodes, level.id as AnyNodeId)).toBeNull()
 })
 
 test('curved wall roof builder follows a lower-floor wall top below the active floor', () => {
@@ -300,15 +292,9 @@ test('curved wall roof builder follows a lower-floor wall top below the active f
   const nodes = Object.fromEntries(
     [sourceLevel, activeLevel, wall].map((node) => [node.id, node]),
   ) as Record<AnyNodeId, AnyNode>
-  const created: Array<{ node: AnyNode; parentId?: AnyNodeId }> = []
-  const sceneApi = {
-    createMany: (ops) => created.push(...ops),
-    update: () => {},
-    nodes: () => nodes,
-  } as SceneApi
-
-  createConicalRoofSectorAboveWall(wall, nodes, sceneApi, activeLevel.id as AnyNodeId)
-
+  const created = placementEditChanges(
+    planConicalRoof(wall, nodes, activeLevel.id as AnyNodeId)!,
+  ).create
   const createdRoof = created.find((entry) => entry.node.type === 'roof')
   expect(createdRoof?.node).toMatchObject({ position: [0, -2, 0] })
 })
@@ -338,17 +324,7 @@ test('curved wall roof builder rejects walls more than one level below', () => {
   const nodes = Object.fromEntries(
     [sourceLevel, middleLevel, activeLevel, wall].map((node) => [node.id, node]),
   ) as Record<AnyNodeId, AnyNode>
-  const created: Array<{ node: AnyNode; parentId?: AnyNodeId }> = []
-  const sceneApi = {
-    createMany: (ops) => created.push(...ops),
-    update: () => {},
-    nodes: () => nodes,
-  } as SceneApi
-
-  expect(
-    createConicalRoofSectorAboveWall(wall, nodes, sceneApi, activeLevel.id as AnyNodeId),
-  ).toBeNull()
-  expect(created).toEqual([])
+  expect(planConicalRoof(wall, nodes, activeLevel.id as AnyNodeId)).toBeNull()
 })
 
 describe('wall tool hints', () => {

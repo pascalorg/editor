@@ -9,9 +9,12 @@ import {
   getWallCurveLength,
   type ItemNode,
   isCurvedWall,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
   nearestWallSegment,
   openingHostFacing,
-  WALL_SNAP_DISTANCE_M,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 
@@ -69,7 +72,7 @@ export function projectWallLocalPointToPlan(
 /**
  * Return the single closest wall under `parentLevelId` to `planPoint` — the
  * wall whose segment-Voronoi cell the point lies in — or `null` if nothing is
- * within `WALL_SNAP_DISTANCE_M`. `excludeWallId` skips a specific wall.
+ * within `TUNING.wall.openingHost`. `excludeWallId` skips a specific wall.
  *
  * The nearest-segment scan + curved-wall filter live in core
  * (`collectLevelWallSegments` / `nearestWallSegment`) so the editor's 2D
@@ -87,7 +90,7 @@ export function findClosestWallInPlan(
     segments,
     planPoint[0],
     planPoint[1],
-    WALL_SNAP_DISTANCE_M,
+    TUNING.wall.openingHost,
     excludeWallId,
   )
   if (!closest) return null
@@ -170,7 +173,7 @@ function closestCurvedWallInPlan(
 export function resolveWallAttachmentAtPlanPoint(
   wall: WallNode,
   planPoint: readonly [number, number],
-  maxDistance = WALL_SNAP_DISTANCE_M,
+  maxDistance = TUNING.wall.openingHost,
 ): WallPlanAttachment | null {
   if (!isCurvedWall(wall)) {
     const dx = wall.end[0] - wall.start[0]
@@ -242,7 +245,7 @@ export function findClosestWallAttachmentInPlan(
   let best: { hit: WallHit; distance: number } | null = null
   for (const childId of childIds) {
     const node = nodes[childId]
-    if (node?.type !== 'wall' || node.id === excludeWallId) continue
+    if (!isNativeWall(node) || node.id === excludeWallId) continue
     const attachment = resolveWallAttachmentAtPlanPoint(node, planPoint)
     if (!attachment || (best && attachment.distance >= best.distance)) continue
     best = { hit: { wall: node, ...attachment }, distance: attachment.distance }
@@ -250,15 +253,11 @@ export function findClosestWallAttachmentInPlan(
   return best?.hit ?? null
 }
 
-/** Figma-style along-wall alignment threshold (meters) — parity with the
- *  XZ placement / move threshold. */
-const ALONG_WALL_ALIGN_THRESHOLD_M = 0.08
-
 /** The along-wall span of a wall-hosted node (door / window / wall item):
  *  its centre `localX` and half-width. `null` for kinds with no along-wall
  *  footprint. */
 function wallAttachmentSpan(node: AnyNode): { center: number; half: number } | null {
-  if (node.type === 'door' || node.type === 'window') {
+  if (isNativeDoor(node) || isNativeWindow(node)) {
     const size = getDoorOpeningSize(node)
     return {
       center: node.position[0] - size.leafOffsetX * openingHostFacing(node),
@@ -299,7 +298,7 @@ export function snapLocalXToNeighbors(args: {
   nodes: Record<AnyNodeId, AnyNode>
   threshold?: number
 }): number | null {
-  const { wall, localX, width, selfId, nodes, threshold = ALONG_WALL_ALIGN_THRESHOLD_M } = args
+  const { wall, localX, width, selfId, nodes, threshold = TUNING.line.align } = args
   const half = width / 2
   const wallLength = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
 

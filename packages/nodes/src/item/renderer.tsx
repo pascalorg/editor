@@ -4,6 +4,7 @@ import {
   type AnimationEffect,
   type AnyNodeId,
   deriveSlotId,
+  findLevelAncestorId,
   type GeometryContext,
   getScaledDimensions,
   type Interactive,
@@ -13,6 +14,7 @@ import {
   itemClipRegistry,
   LIBRARY_MATERIAL_REF_PREFIX,
   type LightEffect,
+  registerSoundEmitter,
   SCENE_MATERIAL_REF_PREFIX,
   sceneRegistry,
   toLibraryMaterialRef,
@@ -326,6 +328,8 @@ const useItemGltf = (url: string): LoadedItemGltf => {
   ) as LoadedItemGltf
   useEffect(() => {
     const release = retainItemModel(url)
+    // Held from here on by this renderer.
+    handedOver.get(url)?.()
     return () => release(gltf)
   }, [gltf, url])
   return useMemo(() => {
@@ -868,6 +872,26 @@ const ItemAnimation = ({
     }
   }, [targetClip, actions])
 
+  // The effect's sound, heard while its clip actually plays: the `on` clip, or the `loop` that runs
+  // while the toggle is off. Never the `off` clip, nor a door's open-close, nor a clip the model
+  // lacks.
+  const sound = animEffect && animEffect.mode !== 'open-close' ? animEffect.sound : undefined
+  useEffect(() => {
+    if (!sound || !targetClip || !animEffect) return
+    if (targetClip !== animEffect.clips.on && targetClip !== animEffect.clips.loop) return
+    const action = actions[targetClip]
+    const object = rootRef.current
+    if (!action || !object) return
+    return registerSoundEmitter(`${nodeId}:${targetClip}`, {
+      sound,
+      object,
+      // Follows the clip's fade in and out.
+      level: () => (action.isRunning() ? action.timeScale : 0),
+      // Read when heard: the item may have moved to another level meanwhile.
+      levelId: () => findLevelAncestorId(nodeId as AnyNodeId, useScene.getState().nodes),
+    })
+  }, [sound, targetClip, animEffect, actions, rootRef, nodeId])
+
   // useFrame: only lerping — no logic
   useFrame((_, delta) => {
     if (fadingOutRef.current) {
@@ -988,6 +1012,22 @@ function retainItemModel(url: string): (source?: GLTF) => void {
   }
 }
 
+/** Models the compiler could not use, kept loaded until the renderer that draws them has mounted. */
+const handedOver = new Map<string, () => void>()
+/** Only for a renderer that never comes, as when the item was deleted meanwhile. */
+const HAND_OVER_MS = 30_000
+
+function handOver(url: string, release: () => void): void {
+  handedOver.get(url)?.()
+  const done = () => {
+    clearTimeout(timer)
+    if (handedOver.get(url) === done) handedOver.delete(url)
+    release()
+  }
+  const timer = setTimeout(done, HAND_OVER_MS)
+  handedOver.set(url, done)
+}
+
 // R3F's loader is a Suspense cache read (no React dispatcher). Await the same
 // thrown promise outside React so fallback and compiler loads share one source.
 async function readItemModel(url: string, renderer: unknown): Promise<GLTF> {
@@ -1023,8 +1063,9 @@ export async function loadCompiledItem(
     release()
     throw error
   }
+  // Let go at once, it was loaded a second time for the renderer, with every retry of a failing one.
   const reject = () => {
-    release(gltf)
+    handOver(url, () => release(gltf))
     return null
   }
   try {
@@ -1057,7 +1098,6 @@ export async function loadCompiledItem(
     if (unsupported) return reject()
     stampItemTextureReferences(gltf as LoadedItemGltf, url)
     const root = new ThreeGroup()
-    root.scale.fromArray(node.scale)
     const asset = new ThreeGroup()
     asset.position.fromArray(node.asset.offset ?? [0, 0, 0])
     asset.rotation.fromArray([...(node.asset.rotation ?? [0, 0, 0]), 'XYZ'])

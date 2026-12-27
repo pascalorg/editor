@@ -1,8 +1,8 @@
 import type { ColumnNode } from '@pascal-app/core'
 
-export function isManagedColumn(node: ColumnNode): boolean {
-  return node.metadata?.managedByLeanTo !== undefined && node.metadata?.leanToRole === 'post'
-}
+import { isManagedColumn } from '@pascal-app/core'
+
+export { isManagedColumn }
 
 const managedFields = new Set<keyof ColumnNode>([
   'position',

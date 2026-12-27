@@ -3,6 +3,8 @@ export * from './distribution-run-contract'
 export * from './distribution-run-tool'
 export * from './draw-alignment'
 export * from './ports'
+// The name published plugins read it by; the arguments they pass are the same.
+export { findNearestRunBody as findNearestRunBody3D } from './ports'
 export * from './run-cursor'
 export * from './run-direction-feedback'
 export * from './run-port-snap'

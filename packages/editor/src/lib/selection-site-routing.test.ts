@@ -16,7 +16,8 @@ for (const ownership of ['other-level', 'orphan', 'missing-parent'] as const) {
       nodeRegistry._reset()
       registerNode({
         kind: 'wall',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 13,
         schema: WallNode,
         category: 'structure',
         defaults: () => {

@@ -108,6 +108,8 @@ function fixture(): Record<string, AnyNode> {
 
 describe('formatScheduleLength', () => {
   test('imperial to sixteenths', () => {
+    expect(formatScheduleLength(-0.0001, 'imperial')).toBe('0"')
+    expect(formatScheduleLength(-0.0254, 'imperial')).toBe('-1"')
     expect(formatScheduleLength(0.9144, 'imperial')).toBe(`3'-0"`)
     expect(formatScheduleLength(2.0574, 'imperial')).toBe(`6'-9"`)
     expect(formatScheduleLength(0.1524, 'imperial')).toBe(`6"`)
@@ -153,6 +155,22 @@ describe('doorSchedule', () => {
     const hinged = rows.find((row) => row.type === 'Hinged')
     expect(hinged?.count).toBe(2)
   })
+
+  test('an automatic door lists its operator in its hardware', () => {
+    const hardware = (fields: Record<string, unknown>) => {
+      const nodes = fixture()
+      nodes.d_2 = {
+        ...(nodes.d_2 as unknown as Record<string, unknown>),
+        doorType: 'sliding',
+        slidingStyle: 'bi-parting',
+        leafCount: 2,
+        ...fields,
+      } as unknown as AnyNode
+      return doorSchedule(nodes, 'level_1' as AnyNodeId).rows[1]?.hardware
+    }
+    expect(hardware({ operator: 'exposed' })).toBe('Automatic operator')
+    expect(hardware({})).toBe('Standard')
+  })
 })
 
 describe('windowSchedule', () => {
@@ -186,4 +204,10 @@ describe('roomSchedule', () => {
     const { issues } = roomSchedule(nodes, 'level_1' as AnyNodeId)
     expect(issues).toEqual(['Room Living has no room number'])
   })
+})
+
+test('the room schedule measures a free top above its floor', () => {
+  const nodes = fixture()
+  Object.assign(nodes.zone_1!, { top: { value: 6 }, floor: { elevation: 0.4 } })
+  expect(roomSchedule(nodes, 'level_1' as AnyNodeId).rows[0]?.ceilingHeight).toBeCloseTo(5.6)
 })

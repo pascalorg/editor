@@ -1,4 +1,5 @@
 import type { NodePort } from '../registry/types'
+import { isGeneralElement } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 import { ductFittingPorts } from './duct-fitting-ports'
 import { ductSegmentPorts } from './duct-segment-ports'
@@ -25,6 +26,7 @@ const declarations = {
   'pipe-trap': pipeTrapPorts,
 }
 export function portDeclaration(node: AnyNode): PortDeclaration | undefined {
+  if (isGeneralElement(node)) return undefined
   return Object.hasOwn(declarations, node.type)
     ? (declarations[node.type as keyof typeof declarations] as PortDeclaration)
     : undefined

@@ -7,15 +7,17 @@ export function resolveLevelId(node: AnyNode, nodes: Record<string, AnyNode>): s
   // Walk up parent chain to find level
   // This assumes you track parentId or can derive it
   let current: AnyNode | undefined = node
-
-  while (current) {
+  // A scene loaded for inspection may hold nodes that contain each other. The walk leaves a mark
+  // at steps 1, 2, 4, 8…, so a loop comes back to one without a set per call.
+  let mark: AnyNode | undefined
+  for (let step = 1, next = 1; current && current !== mark; step++) {
     if (current.type === 'level') return current.id
-    // Find parent (you might need to add parentId to your schema or derive it)
-    if (current.parentId) {
-      current = nodes[current.parentId]
-    } else {
-      current = undefined
+    if (step === next) {
+      mark = current
+      next *= 2
     }
+    // Find parent (you might need to add parentId to your schema or derive it)
+    current = current.parentId ? nodes[current.parentId] : undefined
   }
 
   return 'default' // fallback for orphaned items

@@ -7,10 +7,10 @@ import {
   type WallTrimConfig,
 } from '@pascal-app/core'
 import {
-  buildWallTreatmentLevelData,
-  createWallTreatmentSelector,
-  useWallTreatmentLevelData,
+  readWallJoints,
+  treatmentProudKeys,
   type WallTreatmentLevelData,
+  wallJoints,
 } from './treatment-level-data'
 import { buildTrimGeometry, hasWallTreatments, wallTreatmentProudOffsets } from './treatments'
 
@@ -47,11 +47,28 @@ function treatmentLevelData(walls: WallNode[]) {
     crown: trim,
     chairRail: trim,
   }))
-  return buildWallTreatmentLevelData(
-    'level_test',
-    treatedWalls,
-    treatedWalls.flatMap(wallTreatmentProudOffsets),
-  )
+  return {
+    walls: treatedWalls,
+    miterDataByProud: new Map(
+      treatmentProudKeys(treatedWalls.flatMap(wallTreatmentProudOffsets)).map((offset) => [
+        offset,
+        calculateLevelMiters(treatedWalls, offset),
+      ]),
+    ),
+  }
+}
+
+function levelSlice(walls: WallNode[], offsets: number[]): WallTreatmentLevelData {
+  const wall = walls[0]!
+  return {
+    walls: [wall],
+    miterDataByProud: new Map(
+      treatmentProudKeys(offsets).map((offset) => {
+        const joint = wallJoints(wall, calculateLevelMiters(walls, offset), offset)
+        return [offset, readWallJoints(wall, structuredClone(joint))]
+      }),
+    ),
+  }
 }
 
 function cornerXs(side: 'a' | 'b', kind: 'skirting' | 'crown' | 'chairRail', outerOffset: number) {
@@ -120,12 +137,7 @@ describe('wall treatment miters', () => {
             ]),
           ),
         }
-        const data = buildWallTreatmentLevelData('level_test', walls, proudOffsets)
-        const select = createWallTreatmentSelector(node, proudOffsets)
-        const slice = select({
-          ...useWallTreatmentLevelData.getState(),
-          byLevelId: new Map([['level_test', data]]),
-        })!
+        const slice = levelSlice(walls, proudOffsets)
         for (const side of ['a', 'b'] as const) {
           const openings = [
             {

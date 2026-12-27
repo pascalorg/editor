@@ -2,13 +2,14 @@ import { describe, expect, test } from 'bun:test'
 import { type AnyNode, RoofSegmentNode, type RoofType, WallNode } from '@pascal-app/core'
 import { generateRoofSegmentGeometry } from '@pascal-app/viewer'
 import * as THREE from 'three'
+import packageJson from '../../package.json'
 import { prepareSceneForExport } from './glb-export'
 import { filterPreparedSceneForPrintContent } from './print-content-scope'
 import { exportSceneToPrintStl } from './print-export'
 import { createPrintGoldenHouseFixture } from './print-golden-house.test-fixture'
 import { compileSemanticPrintShell } from './print-shell-compiler'
 import { compilePrintShellBaseline } from './print-shell-compiler-baseline'
-import { compileManifoldMeshData } from './print-shell-compiler-manifold-core'
+import { compileManifoldMeshData, MANIFOLD_VERSION } from './print-shell-compiler-manifold-core'
 import { compileSemanticPrintShellWithManifold } from './print-shell-compiler-manifold-worker'
 
 const ROOF_TYPES: RoofType[] = [
@@ -168,6 +169,74 @@ describe('print shell compiler baseline', () => {
       fixture.dispose()
     }
   }, 15_000)
+
+  test('loads the CDN fallback at the installed Manifold version', () => {
+    expect(MANIFOLD_VERSION).toBe(packageJson.dependencies['manifold-3d'])
+  })
+
+  test('leaves no zero-thickness fins on roof solids', async () => {
+    const raycaster = new THREE.Raycaster()
+    const down = new THREE.Vector3(0, -1, 0)
+
+    for (const roofType of ['flat', 'gable', 'hip'] as const) {
+      const roof = RoofSegmentNode.parse({ id: `rseg_print-fins-${roofType}`, roofType })
+      const geometry = generateRoofSegmentGeometry(roof)
+      const source = new THREE.Group()
+      source.userData = { pascalId: roof.id }
+      source.add(new THREE.Mesh(geometry))
+      const compiled = await compileSemanticPrintShellWithManifold(
+        source,
+        { [roof.id]: roof },
+        { runner: compileManifoldMeshData },
+      )
+      expect(compiled.status).toBe('compiled')
+
+      compiled.scene!.traverse((object) => {
+        const mesh = object as THREE.Mesh
+        if (mesh.isMesh) mesh.material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
+      })
+      const bounds = new THREE.Box3().setFromObject(compiled.scene!)
+      const size = bounds.getSize(new THREE.Vector3())
+      const steps = 60
+      let fins = 0
+      for (let column = 0; column < steps; column += 1) {
+        for (let row = 0; row < steps; row += 1) {
+          raycaster.set(
+            new THREE.Vector3(
+              bounds.min.x + (size.x * (column + 0.37)) / steps,
+              bounds.max.y + 1,
+              bounds.min.z + (size.z * (row + 0.61)) / steps,
+            ),
+            down,
+          )
+          const hits = raycaster.intersectObject(compiled.scene!, true)
+          for (let index = 1; index < hits.length; index += 2) {
+            if (hits[index]!.distance - hits[index - 1]!.distance < 1e-4) fins += 1
+          }
+        }
+      }
+      expect(fins).toBe(0)
+      geometry.dispose()
+    }
+  }, 15_000)
+
+  test('names the node whose shell Manifold rejects', async () => {
+    const compiled = await compileManifoldMeshData([
+      {
+        nodeId: 'wall_open-shell',
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+      },
+    ])
+    expect(compiled.status).toBe('blocked')
+    expect(compiled.diagnostics).toEqual([
+      expect.objectContaining({
+        code: 'manifold_input_failed',
+        nodeIds: ['wall_open-shell'],
+        severity: 'error',
+      }),
+    ])
+  })
 
   test('blocks a Manifold worker failure without exporting display geometry', async () => {
     const source = structuralBox('wall_worker-failure', 0)

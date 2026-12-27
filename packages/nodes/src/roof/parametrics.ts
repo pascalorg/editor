@@ -1,4 +1,5 @@
 import type { ParametricDescriptor, RoofNode } from '@pascal-app/core'
+import { roofTarget } from './inspector'
 
 export const roofParametrics: ParametricDescriptor<RoofNode> = {
   groups: [
@@ -9,7 +10,8 @@ export const roofParametrics: ParametricDescriptor<RoofNode> = {
         {
           key: 'rotation',
           kind: 'number',
-          label: 'Rotation (rad)',
+          label: 'Rotation',
+          unit: 'rad',
           min: -Math.PI,
           max: Math.PI,
           step: Math.PI / 36,
@@ -17,5 +19,5 @@ export const roofParametrics: ParametricDescriptor<RoofNode> = {
       ],
     },
   ],
-  customPanel: () => import('./panel'),
+  target: roofTarget,
 }

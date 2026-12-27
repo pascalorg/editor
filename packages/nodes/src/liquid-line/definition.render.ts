@@ -11,12 +11,18 @@ export const liquidLineRenderDefinition: NodeRenderDefinition<typeof LiquidLineN
 } = {
   kind: 'liquid-line',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['liquid-line'],
   schema: LiquidLineNode,
   frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'run',
   defaults: () => ({
+    shapeSource: { kind: 'native', recipeId: 'liquid-line' },
+    containedIn: null,
+    params: {},
+    children: [],
+    slots: {},
     links: [],
     object: 'node',
     parentId: null,
@@ -26,7 +32,7 @@ export const liquidLineRenderDefinition: NodeRenderDefinition<typeof LiquidLineN
       [0, 0, 0],
       [2, 0, 0],
     ],
-    diameter: 0.375,
+    diameter: 0.375 * 0.0254,
   }),
   capabilities: {
     movable: { axes: ['x', 'z'], gridSnap: true },
@@ -43,7 +49,7 @@ export const liquidLineRenderDefinition: NodeRenderDefinition<typeof LiquidLineN
   ports: getRunPorts,
   floorplan: buildLiquidLineFloorplan,
   presentation: {
-    label: 'Liquid Line',
+    label: 'Liquid line',
     description:
       'Standalone refrigerant liquid line — a thin bare-copper run; Follow mode traces an existing lineset.',
     icon: { kind: 'url', src: '/icons/lineset.webp' },

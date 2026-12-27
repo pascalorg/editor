@@ -76,7 +76,7 @@ test('one transaction can create, reparent, delete and update; a throw rolls it 
       tx.deleteNode(other.id)
     },
   }
-  let commits = 0
+  let [commits, ends] = [0, 0]
   const stop = useScene.document.subscribe(() => commits++)
   const failed = runGesture(
     {
@@ -86,9 +86,10 @@ test('one transaction can create, reparent, delete and update; a throw rolls it 
         throw new Error('abort')
       },
     },
-    { kind: 'composite' },
+    { kind: 'composite', onEnd: () => ends++ },
   )
   expect(() => failed.commit()).toThrow('abort')
+  expect(ends).toBe(1)
   expect(useScene.document.snapshot()).toEqual(before)
   expect(commits).toBe(0)
   expect(hasLiveGestures()).toBe(false)
@@ -118,4 +119,24 @@ test('an unrelated edit while previewing retains its own undo step', () => {
   expect(useScene.temporal.getState().pastStates).toHaveLength(2)
   useScene.temporal.getState().undo()
   expect(useScene.document.get(column.id)).toMatchObject({ height: 3, name: 'Concurrent edit' })
+})
+
+test('what comes back to where it was takes no undo step', () => {
+  const before = useScene.document.get(column.id)
+  const write = (data: Partial<ColumnNode>, removeFields?: string[]) =>
+    runGesture<void>(
+      {
+        begin: () => {},
+        preview: () => ({}),
+        commit: (tx) => tx.updateNode(column.id, data, removeFields),
+        cancel: () => {},
+      },
+      { kind: 'extent' },
+    ).commit()
+  write({ height: 0.1 + 2.9 + 1e-13, position: [1e-16, 0, 0] })
+  expect(useScene.document.get(column.id)).toBe(before)
+  expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  write({ height: 3, position: [0.001, 0, 0] })
+  expect(useScene.document.get(column.id)).toMatchObject({ height: 3, position: [0.001, 0, 0] })
+  expect(useScene.temporal.getState().pastStates).toHaveLength(1)
 })

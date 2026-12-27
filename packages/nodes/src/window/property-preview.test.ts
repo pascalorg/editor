@@ -23,6 +23,10 @@ test('window dimensions and curved-frame parameters preview without document mut
     openingShape: 'rounded',
     cornerRadius: 0.3,
   })
+  Object.assign(window, {
+    wallId: wall.id,
+    hostedBy: { hostId: wall.id, surfaceId: 'a', cutMode: 'through' },
+  })
   useScene.setState({ nodes: { [wall.id]: wall, [window.id]: window }, dirtyNodes: new Set() })
   const preview = createOpeningPropertyPreview<WindowNode>(window.id, openingPropertyPreviewHost)
   preview.preview({ width: 0.4, cornerRadius: 0.2 })
@@ -45,6 +49,10 @@ test('rapid opening previews rebuild once per frame and commit immediately', () 
     position: [3, 1.25, 0],
     openingShape: 'rounded',
     cornerRadius: 0.1,
+  })
+  Object.assign(window, {
+    wallId: wall.id,
+    hostedBy: { hostId: wall.id, surfaceId: 'a', cutMode: 'through' },
   })
   useScene.setState({ nodes: { [wall.id]: wall, [window.id]: window }, dirtyNodes: new Set() })
   const frames = new Map<number, FrameRequestCallback>()
@@ -119,7 +127,15 @@ test('rapid opening previews rebuild once per frame and commit immediately', () 
 
 test('standard walls keep their opening and parent previews on the same frame', () => {
   const wall = WallNode.parse({ start: [0, 0], end: [6, 0] })
-  const window = WindowNode.parse({ parentId: wall.id, openingShape: 'rounded' })
+  const window = WindowNode.parse({
+    parentId: wall.id,
+    position: [2, 1.5, 0],
+    openingShape: 'rounded',
+  })
+  Object.assign(window, {
+    wallId: wall.id,
+    hostedBy: { hostId: wall.id, surfaceId: 'a', cutMode: 'through' },
+  })
   useScene.setState({ nodes: { [wall.id]: wall, [window.id]: window }, dirtyNodes: new Set() })
   const preview = createOpeningPropertyPreview<WindowNode>(window.id, {
     ...openingPropertyPreviewHost,

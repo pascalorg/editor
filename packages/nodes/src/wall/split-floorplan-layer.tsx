@@ -5,6 +5,7 @@ import {
   getWallCurveFrameAt,
   getWallCurveLength,
   getWallFaceOffsets,
+  isNativeWall,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
@@ -15,7 +16,7 @@ import {
   useFloorplanRender,
 } from '@pascal-app/editor'
 import { getSceneTheme, useViewer } from '@pascal-app/viewer'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { bindWallSplitPointer } from './split-pointer'
 import { wallSplitDistance, wallSplitMarkerColor, wallSplitSegmentLabels } from './split-preview'
 import { useWallSplit } from './split-store'
@@ -23,7 +24,6 @@ import { useWallSplit } from './split-store'
 /** The plan side of the wall's `split` reshape (`reshapeLayers.split`): the same draft as 3D. */
 export default function WallSplitFloorplanLayer(_props: FloorplanToolContext) {
   const draft = useWallSplit((s) => s.draft)
-  const wallId = draft?.wallId
   const wall = useScene((s) => (draft ? s.nodes[draft.wallId] : undefined))
   const levelId = useViewer((s) => s.selection.levelId)
   const unit = useViewer((s) => s.unit)
@@ -31,27 +31,32 @@ export default function WallSplitFloorplanLayer(_props: FloorplanToolContext) {
   const isDark = useViewer((s) => getSceneTheme(s.sceneTheme).appearance === 'dark')
   const context = useFloorplanRender()
   const upp = context?.unitsPerPixel ?? 0.01
+  const zoom = useRef(upp)
+  zoom.current = upp
+  // One binding for the whole session: a press that changes piece, or a zoom, keeps its release.
+  const armed = isNativeWall(wall) && wall.parentId === levelId
   useEffect(() => {
-    if (!wallId || useScene.getState().nodes[wallId]?.parentId !== levelId) return
+    if (!armed) return
     const scene = document.querySelector<SVGGElement>('g[data-floorplan-scene]')
     const surface = scene?.ownerSVGElement
     if (!surface) return
     return bindWallSplitPointer(surface, (event) => {
       if (!(event.target instanceof Node && surface.contains(event.target))) return null
       const point = clientToPlan(event.clientX, event.clientY)
-      const current = useScene.getState().nodes[wallId]
-      if (!point || current?.type !== 'wall') return null
-      const distance = wallSplitDistance(current, point)
-      // Only the wall's own stroke is a target, including its endpoint exclusion zones.
-      const frame = frameAt(current, distance)
-      if (
-        Math.hypot(frame.point.x - point[0], frame.point.y - point[1]) > hitHalfWidth(current, upp)
-      )
-        return null
-      return distance
+      if (!point) return null
+      for (const piece of useWallSplit.getState().draft?.pieces ?? []) {
+        const current = useScene.getState().nodes[piece.id]
+        if (!isNativeWall(current)) continue
+        const distance = wallSplitDistance(current, point)
+        // Only the wall's own stroke is a target, including its endpoint exclusion zones.
+        const frame = frameAt(current, distance)
+        const off = Math.hypot(frame.point.x - point[0], frame.point.y - point[1])
+        if (off <= hitHalfWidth(current, zoom.current)) return piece.from + distance
+      }
+      return null
     })
-  }, [wallId, levelId, upp])
-  if (!draft || wall?.type !== 'wall' || wall.parentId !== levelId) return null
+  }, [armed])
+  if (!draft || !isNativeWall(wall) || wall.parentId !== levelId) return null
   const { preview, snap } = draft
   const half = hitHalfWidth(wall, upp)
   const color = wallSplitMarkerColor(preview.valid)

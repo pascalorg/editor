@@ -1,5 +1,6 @@
-import { formatLength, type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
+import { TUNING, formatLength, formatLinearMeasurement, type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
 import { Icon } from '@iconify/react'
+import { useViewer } from '@pascal-app/viewer'
 import type { ToolHint } from '@pascal-app/core'
 import { Fragment, useEffect, useId, useState, useSyncExternalStore } from 'react'
 import {
@@ -178,11 +179,10 @@ const SNAPPING_MODE_LABELS = {
   off: /* i18n */ { id: 'editor.helpers.contextualHelperPanel.snappingOff', message: 'Snapping: Off' },
 } as const
 
-const GRID_SNAP_STEPS: GridSnapStep[] = [0.5, 0.25, 0.1, 0.05]
 
 function nextGridSnapStep(step: GridSnapStep): GridSnapStep {
-  const index = GRID_SNAP_STEPS.indexOf(step)
-  return GRID_SNAP_STEPS[(index + 1) % GRID_SNAP_STEPS.length] ?? GRID_SNAP_STEPS[0]!
+  const index = TUNING.grid.steps.indexOf(step)
+  return TUNING.grid.steps[(index + 1) % TUNING.grid.steps.length] ?? TUNING.grid.steps[0]!
 }
 
 // The active interaction's snapping controls, scoped to its context (wall / item
@@ -193,8 +193,13 @@ function SnappingChips({ context }: { context: SnapContext }) {
   const setSnappingMode = useEditor((s) => s.setSnappingMode)
   const gridSnapStep = useEditor((s) => s.gridSnapStep)
   const setGridSnapStep = useEditor((s) => s.setGridSnapStep)
+  const unit = useViewer((s) => s.unit)
 
   const gridActive = resolveSnapFlags(snappingMode).grid
+  const gridLength =
+    unit === 'imperial'
+      ? formatLinearMeasurement(gridSnapStep, unit)
+      : formatLength(gridSnapStep, 'm', { locale: i18n.getLocale(), min: 2, max: 2 })
 
   return (
     <>
@@ -215,13 +220,13 @@ function SnappingChips({ context }: { context: SnapContext }) {
           ariaLabel={i18n._({
             id: 'editor.helpers.contextualHelperPanel.gridStepLength',
             message: 'Grid step: {length}',
-            values: { length: formatLength(gridSnapStep, 'm', { locale: i18n.getLocale(), min: 2, max: 2 }) },
+            values: { length: gridLength },
           })}
           guideTarget="snap-grid-step"
           label={i18n._({
             id: 'editor.helpers.contextualHelperPanel.gridLength',
             message: 'Grid: {length}',
-            values: { length: formatLength(gridSnapStep, 'm', { locale: i18n.getLocale(), min: 2, max: 2 }) },
+            values: { length: gridLength },
           })}
           onClick={() => {
             setGridSnapStep(nextGridSnapStep(gridSnapStep))
@@ -539,16 +544,6 @@ export function ContextualHelperPanel({
   const hintsId = useId()
   const modeChips = chipHints.filter((hint) => hint.chip)
   const hasChips = !!snapContext || !!continuationContext || modeChips.length > 0 || showPaintScope
-  const fenceFeature = useEditor((state) =>
-    state.mode === 'build' && state.tool === 'fence' ? state.toolDefaults.fence?.featurePlacement : null,
-  )
-  if (fenceFeature === 'gate' || fenceFeature === 'opening') return (
-    <div className={cn(CARD_CLASS, !inStack && FLOATING_CLASS)} data-hud-card>
-      {title ? <HudHeader title={title} /> : null}
-      <ChipRow shortcut="Left click" label={fenceFeature === 'gate' ? i18n._({ id: 'editor.helpers.contextualHelperPanel.placeGateOnAFence', message: 'Place gate on a fence' }) : i18n._({ id: 'editor.helpers.contextualHelperPanel.placePassageOnAFence', message: 'Place passage on a fence' })} />
-      <ChipRow shortcut="Esc" label={i18n._({ id: 'editor.helpers.contextualHelperPanel.cancelPlacement', message: 'Cancel placement' })} />
-    </div>
-  )
   if (hints.length === 0 && !hasChips && !notice) return null
 
   const actionHints = hints.filter((hint) => !isEscHint(hint))

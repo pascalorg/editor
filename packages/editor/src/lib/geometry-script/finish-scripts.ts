@@ -5,12 +5,12 @@ import {
   type FinishScriptInputs,
   type FinishScriptTarget,
   finishScriptWrites,
+  followEdits,
   GEOMETRY_SCRIPT_MIME_TYPES,
   type GeometryScriptParamValue,
   getArtifactStore,
-  pauseSceneHistory,
   refreshFinishScripts,
-  resumeSceneHistory,
+  sceneIsOpen,
   staleFinishScripts,
   useScene,
 } from '@pascal-app/core'
@@ -70,62 +70,54 @@ const SETTLE_MS = 150
 /**
  * Keeps every finish script built for what it finishes: after a scene change settles, each script
  * whose room's floor the structure re-derived, whose slab was reshaped, or whose wall face changed,
- * runs again in the sandbox. The new build is written outside history, as the reconcile's derived
- * writes are, and only while its floor or face is still the one it was built for; undo brings back
+ * runs again in the sandbox. The new build joins the originating edit only while that edit
+ * is current and the target still matches the build inputs. Undo brings back
  * the room, slab or wall and the script built for it together.
  */
 export function initFinishScriptRefresh(): () => void {
-  let timer: ReturnType<typeof setTimeout> | null = null
   let running = false
-  let again = false
+  let again: object | undefined
+  let stopped = false
 
-  const run = async () => {
+  const run = async (token: object) => {
     if (running) {
-      again = true
+      again = token
       return
     }
+    const current = () => !stopped && token === useScene.editToken()
     running = true
     try {
-      const nodes = useScene.getState().nodes
-      if (useScene.getState().readOnly || staleFinishScripts(nodes).length === 0) return
+      const nodes = useScene.document.retainedView().nodes
+      if (staleFinishScripts(nodes).length === 0) return
       const refresh = await refreshFinishScripts(nodes, editorFinishScriptHost)
+      while (current() && !sceneIsOpen()) await new Promise((resolve) => setTimeout(resolve, 50))
+      if (!current()) return
       for (const { nodeId, face, error } of refresh.failed)
         console.error(
           `[finish script] ${nodeId}${face ? ` face ${face}` : ''} could not be rebuilt: ${error}`,
         )
-      const writes = finishScriptWrites(useScene.getState().nodes, refresh.rebuilt)
+      const writes = finishScriptWrites(useScene.document.retainedView().nodes, refresh.rebuilt)
       if (writes.length === 0) return
-      pauseSceneHistory(useScene)
-      try {
+      useScene.amendHistory(() => {
         useScene
           .getState()
           .updateNodes(writes.map(({ id, data }) => ({ id: id as AnyNodeId, data })))
-      } finally {
-        resumeSceneHistory(useScene)
-      }
+      }, true)
     } finally {
       running = false
-      if (again) {
-        again = false
-        schedule()
-      }
+      const next = again
+      again = undefined
+      if (next && !stopped && next === useScene.editToken()) void run(next)
     }
   }
 
-  const schedule = () => {
-    if (timer) clearTimeout(timer)
-    timer = setTimeout(() => {
-      timer = null
-      void run()
-    }, SETTLE_MS)
-  }
-
-  const unsubscribe = useScene.subscribe((state, previous) => {
-    if (state.nodes !== previous.nodes) schedule()
+  const stop = followEdits({
+    delay: SETTLE_MS,
+    follows: (commit) => commit.before.nodes !== commit.current.nodes,
+    run: (token) => void run(token),
   })
-  schedule()
   return () => {
-    unsubscribe()
-    if (timer) clearTimeout(timer)
+    stopped = true
+    stop()
   }
 }

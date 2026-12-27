@@ -20,6 +20,7 @@ import {
   mergePlainTree,
 } from '@pascal-app/viewer/geometry'
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial } from 'three'
+import { profileGeometry } from '../element/profile'
 import {
   createColumnBandGeometry,
   createColumnPanelGeometry,
@@ -1329,6 +1330,10 @@ export function columnMaterialSlots(node: ColumnNode): Map<string, MaterialSlotD
  */
 export function buildColumnDraft(node: ColumnNode): Group {
   const root = new Group()
+  if (node.section) {
+    addPartMesh(root, 'shaft', profileGeometry(node.section, node.height, false))
+    return root
+  }
   const edgeSoftness = node.edgeSoftness ?? 0.025
 
   if (node.supportStyle !== 'vertical') {

@@ -4,6 +4,8 @@ import {
   clampSlabElevationForWalls,
   getSlabElevationUpperBound,
   getStoredLevelHeight,
+  isNativeSlab,
+  isNativeWall,
   type LevelNode,
   MIN_SLAB_THICKNESS,
   type SlabElevationClamp,
@@ -144,8 +146,8 @@ function resolveSlabLevelContext(
   const children = level.children.map((childId) => nodes[childId as AnyNodeId])
   return {
     storeyHeight: getStoredLevelHeight(level),
-    walls: children.filter((child): child is WallNode => child?.type === 'wall'),
-    slabs: children.filter((child): child is SlabNode => child?.type === 'slab'),
+    walls: children.filter((child): child is WallNode => isNativeWall(child)),
+    slabs: children.filter((child): child is SlabNode => isNativeSlab(child)),
   }
 }
 

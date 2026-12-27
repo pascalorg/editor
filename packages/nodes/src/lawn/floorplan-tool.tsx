@@ -1,131 +1,18 @@
 'use client'
 
-import type { BuildingNode } from '@pascal-app/core'
 import {
   type FloorplanToolContext,
+  installBrushInput,
   TOOL_INVALID_COLOR,
-  useEditor,
-  visibleScene,
 } from '@pascal-app/editor'
-import { type RefObject, useEffect, useRef, useState } from 'react'
-import {
-  GardenPlanDraft,
-  publishGardenPlanPointer,
-  useGardenPlanTarget,
-} from '../shared/garden-plan-draft'
+import { useEffect, useRef, useState } from 'react'
+import { publishGardenPlanPointer, useGardenPlanTarget } from '../shared/garden-plan-draft'
 import { planToSite, siteFloorplanFrame, siteFrame, siteToPlan } from '../shared/site-frame'
 import { lawnBrushColor, useLawnAuthoring } from './brush'
-import { useLawnBrushController, useLawnNavigationGuard } from './brush-controller'
-import { useLawnDraft, useLawnDraftController } from './draft'
-import { snapLawnPoint } from './placement'
+import { useLawnBrush } from './brush-feedback'
 
 type Point = [number, number]
 type LawnSettings = ReturnType<typeof useLawnAuthoring.getState>
-type PlanLawnControls = {
-  building: BuildingNode | null
-  mode: LawnSettings['mode']
-  addPoint: (point: Point, detail?: number) => void
-  brush: Pick<ReturnType<typeof useLawnBrushController>, 'start' | 'move' | 'cancel'>
-}
-type PlanLawnInput = PlanLawnControls & {
-  group: SVGGElement
-  navigationAllows: ReturnType<typeof useLawnNavigationGuard>
-  setCursor: (point: Point | null) => void
-}
-
-function consumePlanLawnInput(event: Event) {
-  event.preventDefault()
-  event.stopPropagation()
-  event.stopImmediatePropagation()
-}
-
-function ownsPlanLawnInput(event: MouseEvent, context: PlanLawnInput) {
-  return visibleScene(useEditor.getState()) !== '3d' && context.navigationAllows(event)
-}
-
-function planLawnPoint(event: MouseEvent, context: PlanLawnInput): Point | null {
-  const matrix = context.group.getScreenCTM()
-  if (!matrix) return null
-  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
-  return planToSite(context.building, [point.x, point.y])
-}
-
-function beginPlanLawnPress(event: PointerEvent, context: PlanLawnInput) {
-  if (event.button !== 0 || event.isPrimary === false || !ownsPlanLawnInput(event, context)) return
-  const point = planLawnPoint(event, context)
-  if (!point) return
-  if (context.mode === 'brush') {
-    context.setCursor(point)
-    context.brush.start(point, event)
-  }
-  consumePlanLawnInput(event)
-}
-
-function movePlanLawnCursor(event: PointerEvent, context: PlanLawnInput) {
-  if (!ownsPlanLawnInput(event, context)) {
-    context.brush.cancel()
-    context.setCursor(null)
-    return
-  }
-  const point = planLawnPoint(event, context)
-  if (!point) return
-  const svg = context.group.ownerSVGElement
-  if (svg) publishGardenPlanPointer(svg, event)
-  if (context.mode === 'brush') {
-    context.setCursor(point)
-    context.brush.move(point, event)
-  } else useLawnDraft.setState({ hover: snapLawnPoint(point, event.altKey) })
-  consumePlanLawnInput(event)
-}
-
-function clickPlanLawnArea(event: MouseEvent, context: PlanLawnInput) {
-  if (event.button !== 0 || !ownsPlanLawnInput(event, context)) return
-  consumePlanLawnInput(event)
-  if (context.mode !== 'area') return
-  const point = planLawnPoint(event, context)
-  if (point) context.addPoint(snapLawnPoint(point, event.altKey), event.detail)
-}
-
-function installPlanLawnInput(context: PlanLawnInput, svg: SVGSVGElement) {
-  const down = (event: PointerEvent) => beginPlanLawnPress(event, context)
-  const move = (event: PointerEvent) => movePlanLawnCursor(event, context)
-  const click = (event: MouseEvent) => clickPlanLawnArea(event, context)
-  svg.addEventListener('pointerdown', down, true)
-  svg.addEventListener('pointermove', move, true)
-  svg.addEventListener('click', click, true)
-  return () => {
-    svg.removeEventListener('pointerdown', down, true)
-    svg.removeEventListener('pointermove', move, true)
-    svg.removeEventListener('click', click, true)
-  }
-}
-
-function usePlanLawnInput(
-  groupRef: RefObject<SVGGElement | null>,
-  { building, mode, addPoint, brush }: PlanLawnControls,
-) {
-  const navigationAllows = useLawnNavigationGuard()
-  const [cursor, setCursor] = useState<Point | null>(null)
-  const { start, move, cancel } = brush
-  useEffect(() => {
-    const group = groupRef.current,
-      svg = group?.ownerSVGElement
-    if (!group || !svg) return
-    return installPlanLawnInput(
-      {
-        group,
-        building,
-        mode,
-        addPoint,
-        brush: { start, move, cancel },
-        navigationAllows,
-        setCursor,
-      },
-      svg,
-    )
-  }, [groupRef, building, mode, addPoint, start, move, cancel, navigationAllows])
-  return cursor
-}
 
 function PlanLawnBrushCursor({ cursor, settings }: { cursor: Point; settings: LawnSettings }) {
   return (
@@ -178,6 +65,10 @@ function PlanLawnBrush({
   )
 }
 
+/**
+ * The lawn brush on the plan. The outline is drawn by the draw-area family; while the tool paints,
+ * the shared brush gesture owns the pointer and this view only maps plan points to Site space.
+ */
 export default function FloorplanLawnTool(context: FloorplanToolContext) {
   const groupRef = useRef<SVGGElement>(null)
   const frame = siteFrame(context.sceneApi, context.activeLevelId)
@@ -187,28 +78,32 @@ export default function FloorplanLawnTool(context: FloorplanToolContext) {
     context.drawingType ?? 'floor-plan',
   )
   const settings = useLawnAuthoring()
-  const draft = useLawnDraftController({ ...context, siteId: frame?.site.id, view: '2d' })
-  const brush = useLawnBrushController({ ...context, siteId: frame?.site.id, view: '2d' })
-  const cursor = usePlanLawnInput(groupRef, {
-    building,
-    mode: settings.mode,
-    addPoint: draft.addPoint,
-    brush,
-  })
-  const outline = useLawnDraft()
-  const cursorPlan = cursor ? siteToPlan(building, cursor) : null
+  const { gesture, message } = useLawnBrush(frame?.site.id)
+  const [cursor, setCursor] = useState<Point | null>(null)
+  useEffect(() => {
+    const group = groupRef.current
+    const svg = group?.ownerSVGElement
+    if (!group || !svg) return
+    return installBrushInput({
+      element: svg,
+      gesture,
+      point: (event) => {
+        publishGardenPlanPointer(svg, event)
+        const matrix = group.getScreenCTM()
+        if (!matrix) return null
+        const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
+        return planToSite(building, [point.x, point.y])
+      },
+      hover: setCursor,
+    })
+  }, [gesture, building])
   return (
     <g ref={groupRef}>
-      {settings.mode === 'area' ? (
-        <GardenPlanDraft
-          closed
-          hover={outline.hover ? siteToPlan(building, outline.hover) : null}
-          message={draft.error}
-          points={outline.points.map((point) => siteToPlan(building, point))}
-        />
-      ) : (
-        <PlanLawnBrush cursor={cursorPlan} message={brush.message} settings={settings} />
-      )}
+      <PlanLawnBrush
+        cursor={cursor ? siteToPlan(building, cursor) : null}
+        message={message}
+        settings={settings}
+      />
     </g>
   )
 }

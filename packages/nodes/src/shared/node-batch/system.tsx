@@ -11,6 +11,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  canFilterIsolationBatches,
   createBatchSettleWindow,
   familyForNode,
   getPendingWallRebuildCount,
@@ -617,10 +618,9 @@ function processBatchFrame(
   }
   knownNodeIds = nodeIds
 
-  // Isolation hides everything outside the focused subtree; batches hang off
-  // level roots and would go dark with them, leaving members drawn by nobody
-  // when a batched node is the focus. Stand down entirely, re-sew after.
-  const suspended = isIsolationActive()
+  // Exact isolation filters individual source meshes. Presets and ghost
+  // materials still need native geometry under their original hosts.
+  const suspended = isIsolationActive() && !canFilterIsolationBatches()
   if (suspended !== batchingSuspended) {
     batchingSuspended = suspended
     releaseAll()

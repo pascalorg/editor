@@ -6,6 +6,8 @@ import {
   getLevelElevations,
   getRoofSegmentEndReach,
   getWallFaceOffsets,
+  isNativeRoof,
+  isNativeWall,
   type LeanToExtensionNode,
   type RoofNode,
   type RoofSegmentNode,
@@ -235,7 +237,7 @@ function adjacentBuildingEndHits(
   let left = false
   let right = false
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'wall') continue
+    if (!isNativeWall(node)) continue
     const building = ancestorBuilding(node, nodes)
     if (!(building && hostBuilding && building.id !== hostBuilding.id)) continue
     const hits = wallEndHits(edges, node, building)
@@ -366,12 +368,12 @@ export function leanToPlacementConflicts(
       continue
     const host = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
     const supportedCornerJoint =
-      host?.type === 'wall' &&
+      isNativeWall(host) &&
       Object.values(resolveLeanToCornerJoints(leanTo, wall, nodes)).some(
         (joint) => joint?.neighborId === node.id,
       )
     if (
-      host?.type === 'wall' &&
+      isNativeWall(host) &&
       !supportedCornerJoint &&
       boundsOverlap(
         candidateWorldBounds,
@@ -384,7 +386,7 @@ export function leanToPlacementConflicts(
   }
 
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'wall' || node.id === wall.id) continue
+    if (!isNativeWall(node) || node.id === wall.id) continue
     const building = ancestorBuilding(node, nodes)
     if (!(building && hostBuilding && building.id !== hostBuilding.id)) continue
     if (boundsOverlap(candidateWorldBounds, wallWorldBounds(node, building))) {
@@ -408,7 +410,7 @@ export function leanToPlacementConflicts(
   const candidateMaxY =
     buildingY + wallLevelY + leanTo.position[1] + leanTo.highEdgeHeight + leanTo.roofThickness
   for (const roof of Object.values(nodes)) {
-    if (roof.type !== 'roof') continue
+    if (!isNativeRoof(roof)) continue
     if ((roof.metadata as Record<string, unknown> | undefined)?.managedByLeanTo === leanTo.id)
       continue
     const roofBuilding = ancestorBuilding(roof, nodes)

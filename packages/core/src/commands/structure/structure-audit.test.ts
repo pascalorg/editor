@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { reconcileLevelStructure } from '../../lib/structure-kernel'
 import { ItemNode, SeparatorNode, WallNode } from '../../schema'
+import { apply, enclosed, fixture, mint } from './__fixtures__/enclosed-room'
 import { planZoneRemoval } from './delete-zone'
 import { createZone, deleteZone, divideZone, setZoneIntent, snapZoneBoundary } from './index'
 import { applyToScratch, diffStructure, structureChangeBatch } from './shared'
-import { apply, enclosed, fixture, mint } from './structure.test'
 
 function row() {
   const nodes: Record<string, any> = fixture()

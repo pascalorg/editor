@@ -66,7 +66,11 @@ export function gridNormals(points: Float64Array, rows: number, columns: number,
 export type FoliagePalette = { shade: Rgb; dark: Rgb; mid: Rgb; light: Rgb }
 
 export function foliagePalette(leafColor: string): FoliagePalette {
-  const [r, g, b] = linearColor(leafColor)
+  return foliagePaletteOf(linearColor(leafColor))
+}
+
+/** The same tones from a linear leaf colour. */
+export function foliagePaletteOf([r, g, b]: Rgb): FoliagePalette {
   return {
     shade: [r * 0.18, g * 0.165, b * 0.24],
     dark: [r * 0.46, g * 0.46, b * 0.68],

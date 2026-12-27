@@ -1,4 +1,4 @@
-import { LawnNode, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, LawnNode, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildLawnBakeGeometry } from './bake-geometry'
@@ -30,6 +30,7 @@ export const lawnRenderDefinition: NodeRenderDefinition<typeof LawnNode> & { kin
     return defaults
   },
   capabilities: {
+    ...coreDefinitions['lawn'],
     exterior: true,
     revealOnEdit: [
       'outline',
@@ -50,7 +51,7 @@ export const lawnRenderDefinition: NodeRenderDefinition<typeof LawnNode> & { kin
     selectable: { hitVolume: 'mesh' },
     selectionHighlight: false,
     deletable: true,
-    duplicable: false,
+
     presettable: false,
     hostable: { parents: ['site'] },
     surfaces: { hosting: false },

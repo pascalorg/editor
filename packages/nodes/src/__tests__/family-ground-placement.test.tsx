@@ -2,13 +2,14 @@ import { expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
+  buildFloorplanContext,
   clearSceneHistory,
-  createSceneApi,
   createTerrainField,
   emitter,
   encodeTerrainField,
   groundHeightAt,
   LevelNode,
+  nodeRegistry,
   RoofNode,
   SiteNode,
   sceneRegistry,
@@ -29,11 +30,12 @@ import { act } from '@react-three/test-renderer'
 import { type Object3D, PerspectiveCamera, Ray, Vector3 } from 'three'
 import { EDITOR_GRID_INPUT_NAME, Grid } from '../../../editor/src/components/editor/grid'
 import * as drawingFamily from '../../../editor/src/lib/drawing-family'
-import { placeLawn, snapLawnPoint } from '../lawn/placement'
 import { lawnPointerPoint } from '../lawn/tool-ground'
 import { GardenDraftPreview } from '../shared/garden-draft-preview'
+import { snapSitePoint } from '../shared/site-placement'
 import TreeGroundSystem from '../tree/system'
 import { installMountedScene, mount, SceneSystems, settle } from './harness'
+import { click, pressDown } from './press-click'
 
 installMountedScene()
 for (const transformed of [false, true])
@@ -157,7 +159,7 @@ for (const transformed of [false, true])
             [10, 8],
           ] as const) {
             await act(async () =>
-              emitter.emit(route === 'mesh' ? 'node:click' : 'grid:click', event(x, z)),
+              click(route === 'mesh' ? 'node:click' : 'grid:click', event(x, z)),
             )
             if (drawing) {
               const point = useDrawingFamilyPreview.getState().preview!.points.at(-1)!
@@ -263,6 +265,7 @@ for (const kind of ['tree', 'rock'] as const)
               nativeEvent: native,
             }
             await act(async () => {
+              if (action === 'click') pressDown()
               if (order === 'node-first') emitter.emit(`node:${action}`, mesh as never)
               emitter.emit(`grid:${action}`, grid as never)
               if (
@@ -360,7 +363,7 @@ for (const terrain of [false, true])
       )!
       expect(point[0]).toBeCloseTo(x!, 5)
       expect(point[1]).toBeCloseTo(z!, 5)
-      const snapped = snapLawnPoint(point)
+      const snapped = snapSitePoint(point)
       await renderer.update(preview(snapped))
       expect(getPlacementSurface()!.point.toArray()).toEqual([
         snapped[0],
@@ -376,11 +379,7 @@ for (const terrain of [false, true])
     }
     expect(writes).toBe(0)
     stop()
-    const id = placeLawn(createSceneApi(useScene), points, () => {}, site.id)
-    expect(id).not.toBeNull()
-    const lawn = useScene.document.get(id!)!
-    expect(lawn.parentId).toBe(site.id)
-    expect((lawn as AnyNode & { outline: number[][] }).outline).toEqual([
+    expect(points).toEqual([
       [2, 4],
       [6, 4],
       [6, 8],
@@ -389,6 +388,69 @@ for (const terrain of [false, true])
     expect(getPlacementSurface()).toBeNull()
     await renderer.unmount()
   })
+
+test('no area drafts an outline its kind cannot build: a point, a line, corners in a row, crossed sides', () => {
+  const site = SiteNode.parse({})
+  const building = BuildingNode.parse({ parentId: site.id })
+  const level = LevelNode.parse({ parentId: building.id })
+  const scene = Object.fromEntries([site, building, level].map((n) => [n.id, n]))
+  const drawn: string[] = []
+  for (const [kind, definition] of nodeRegistry.entries()) {
+    const family = definition.placement
+    if (family?.family !== 'draw-area' || !definition.floorplan) continue
+    useScene.getState().setScene(scene, [site.id])
+    const parentId = definition.floorplanScope === 'site' ? site.id : level.id
+    const node = definition.schema.parse({
+      ...definition.defaults(),
+      id: `${kind}_draft`,
+      type: kind,
+      parentId,
+    }) as AnyNode
+    const build = () => {
+      const drafts = [...useScene.document.transient.entries()].flatMap(
+        ([, preview]) => preview.draftNodes ?? [],
+      )
+      const nodes = {
+        ...useScene.getState().nodes,
+        ...Object.fromEntries(drafts.map((draft) => [draft.id, draft])),
+      }
+      for (const draft of drafts)
+        nodeRegistry
+          .forNode(draft)
+          ?.floorplan?.(draft as never, buildFloorplanContext(draft, nodes, {} as never) as never)
+      return drafts.length
+    }
+    const controller = drawingFamily.createDrawingFamilyController({
+      node,
+      definition: family,
+      onPreview: () => {},
+    })
+    const at = (x: number, z: number) => ({
+      point: [x, 0, z] as [number, number, number],
+      gridStep: 0,
+      angleSnap: false,
+    })
+    try {
+      controller.move(at(0, 0))
+      expect([kind, build()]).toEqual([kind, 0])
+      controller.click(at(0, 0))
+      controller.move(at(3, 0))
+      expect([kind, build()]).toEqual([kind, 0])
+      controller.click(at(3, 0))
+      controller.move(at(5, 0))
+      expect([kind, build()]).toEqual([kind, 0])
+      controller.move(at(3, 3))
+      expect([kind, build() > 0]).toEqual([kind, true])
+      controller.click(at(3, 3))
+      controller.move(at(1, -2))
+      build()
+      drawn.push(kind)
+    } finally {
+      controller.cancel()
+    }
+  }
+  expect(drawn).toEqual(expect.arrayContaining(['lawn', 'planting', 'slab', 'ceiling']))
+})
 
 test('drawing preview without a cursor clears its ground grid', async () => {
   const site = SiteNode.parse({})

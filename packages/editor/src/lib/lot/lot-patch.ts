@@ -308,7 +308,7 @@ export function sitePatchFromParcel(
       apn: data.apn,
       county: data.county,
       layer: data.geocodedBy,
-      lotAreaSqFt: data.lotAreaSqFt,
+      lotArea: data.lotAreaSqFt === undefined ? undefined : data.lotAreaSqFt * 0.09290304,
       notes,
       originLngLat: data.originLngLat,
       resolvedAt: now,
@@ -323,7 +323,7 @@ export function sitePatchFromParcel(
     // clear-vision triangle's leg (measured from the right of way) — the
     // common residential 25 ft, verify locally
     ...(streetEdges.length > 0 ? { streetEdges } : {}),
-    ...(streetEdges.length >= 2 ? { sightTriangleFt: 25 } : {}),
+    ...(streetEdges.length >= 2 ? { sightTriangle: 25 * 0.3048 } : {}),
     // The parcel frame is x east / z south: plan up is true north.
     northRotation: 0,
     ...((dossier?.zone ?? data.zoning) && !site?.zone

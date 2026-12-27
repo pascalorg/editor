@@ -12,6 +12,7 @@ import {
   type GeometryContext,
   getFenceCenterlineFrameAt,
   getFenceCenterlineLength,
+  isNativeSlab,
   levelBaseElevationAt,
   liftedManualSlab,
   type MaterialSchema,
@@ -331,7 +332,7 @@ export function resolveFenceGeometryDependencies(
         withFeatures,
         (id) => {
           const host = ctx.resolve(id as AnyNodeId)
-          return host?.type === 'slab' ? liftedManualSlab(nodes, host) : host
+          return isNativeSlab(host) ? liftedManualSlab(nodes, host) : host
         },
         startGround,
         nodes,
@@ -424,11 +425,11 @@ export function createHeadlessFenceContext(
         if (!onLevel) {
           surfaceSamplers.set(hostId, null)
         } else {
-          const topSupport = nodeRegistry.get(candidate.type)?.capabilities.surfaces?.top
-            ?.supportHeight
+          const topSupport =
+            nodeRegistry.forNode(candidate)?.capabilities.surfaces?.top?.supportHeight
           if (topSupport) {
             surfaceSamplers.set(hostId, (sx, sz) => topSupport(candidate, sx, sz, { nodes }))
-          } else if (candidate.type === 'slab') {
+          } else if (isNativeSlab(candidate)) {
             surfaceSamplers.set(hostId, (sx, sz) => slabSupportHeightAt(candidate, sx, sz, nodes))
           } else {
             surfaceSamplers.set(hostId, null)
@@ -451,16 +452,15 @@ export function createHeadlessFenceContext(
           if (selectedHostId && candidate.id !== selectedHostId) return false
           if (findLevelAncestorId(candidate.id as AnyNodeId, nodes) !== levelId) return false
           return (
-            candidate.type === 'slab' ||
-            !!nodeRegistry.get(candidate.type)?.capabilities.surfaces?.top
+            isNativeSlab(candidate) || !!nodeRegistry.forNode(candidate)?.capabilities.surfaces?.top
           )
         })
         .map((candidate) => {
-          const topSupport = nodeRegistry.get(candidate.type)?.capabilities.surfaces?.top
-            ?.supportHeight
+          const topSupport =
+            nodeRegistry.forNode(candidate)?.capabilities.surfaces?.top?.supportHeight
           const resolveDataHeight = topSupport
             ? (sx: number, sz: number) => topSupport(candidate, sx, sz, { nodes })
-            : candidate.type === 'slab'
+            : isNativeSlab(candidate)
               ? (sx: number, sz: number) => slabSupportHeightAt(candidate, sx, sz, nodes)
               : null
           const sampleRenderedHeight = resolveDataHeight

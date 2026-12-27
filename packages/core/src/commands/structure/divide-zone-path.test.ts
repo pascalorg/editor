@@ -79,7 +79,7 @@ test('L-shaped open path shares exact endpoints and splits wall T-vertices into 
   ])
   expect(faces).toHaveLength(2)
   expect(Object.values(result.nodes).filter((n) => n.type === 'zone')).toHaveLength(2)
-  for (const face of faces) expect(face.spans.filter((s) => s.kind === 'separator')).toHaveLength(2)
+  for (const face of faces) expect(face.spans.filter((s) => s.mode === 'line')).toHaveLength(2)
 })
 
 test.each([false, true])(

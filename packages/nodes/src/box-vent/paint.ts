@@ -10,7 +10,7 @@ export function resolveBoxVentMaterialRole(materialIndex: number | null): BoxVen
 }
 
 export const boxVentPaint = createSlotPaintCapability({
-  materialTarget: 'box-vent',
+  materialTarget: 'roof-vent',
   resolveRole: ({ materialIndex }) => resolveBoxVentMaterialRole(materialIndex),
   applyPreview: ({ role, material, materialPreset, root }) => {
     const preview = buildSlotPreviewMaterial(material, materialPreset)

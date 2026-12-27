@@ -9,20 +9,23 @@ import { getLevelDisplayName } from '../lib/level-name'
 import { area, intersection, type Polygon, union } from '../lib/polygon-boolean'
 import { roomDrawnFloor } from '../lib/room-drawn-floor'
 import { roomFloorPlate } from '../lib/room-floor-plate'
+import { levelOf } from '../runtime/dependencies'
+import { levelById } from '../runtime/node-queries'
 import {
   type AnyNode,
   getScaledDimensions,
   getWallTrimFaces,
   type ItemNode,
   type SceneMaterial,
-  type SlabNode,
   type WallFace,
   type WallNode,
   type ZoneNode,
 } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
+import { itemLevelPose } from '../services/item-space'
+import { planDatum } from '../services/level-height'
+import { pointInPolygon } from '../services/plan-geometry'
 import { getWallZoneSpans } from '../systems/wall/wall-finish'
-import { itemLevelPose } from './item-space'
-import { pointInPolygon } from './plan-geometry'
 import { roomWallFaces } from './room-faces'
 import { describeFinish, type FinishFact, isDefaultFinish, roomFinishes } from './room-finishes'
 import { finishTiled, type Tiled } from './room-tile'
@@ -127,9 +130,9 @@ const footprintOf = (node: {
 /** Whether anything is under a room: its own plate, the drawn slab its floor was taken from, or slabs under most of its footprint. */
 function floorHeld(nodes: SceneNodes, zone: ZoneNode): boolean {
   if (zone.floor?.support === 'open') return true
-  const slabs = queryNodes<SlabNode>(nodes, { type: 'slab', parentId: zone.parentId }).filter(
-    (node) => node.visible !== false && node.support !== 'open',
-  )
+  const slabs = queryNodes(nodes, { type: 'slab', parentId: zone.parentId })
+    .filter((node) => isNativeSlab(node))
+    .filter((node) => node.visible !== false && node.support !== 'open')
   if (roomFloorPlate(slabs, zone.id) || roomDrawnFloor(nodes, zone.id)) return true
   const room = footprintOf(zone)
   const roomArea = area([room])
@@ -149,10 +152,9 @@ function floorOf(
   const floor = readFloor(zone, shown, materials)
   const drawn = floor.atDefault ? roomDrawnFloor(nodes, zone.id) : null
   const slab = drawn ? nodes[drawn.slabId] : undefined
-  const underSlab =
-    slab?.type === 'slab'
-      ? describeFinish(slab.slots?.surface ?? slab.material ?? slab.materialPreset, materials)
-      : undefined
+  const underSlab = isNativeSlab(slab)
+    ? describeFinish(slab.slots?.surface ?? slab.material ?? slab.materialPreset, materials)
+    : undefined
   return {
     ...floor,
     atDefault: floor.atDefault && (!underSlab || isDefaultFinish(underSlab)),
@@ -222,18 +224,18 @@ const round = (value: unknown) =>
 
 /** A cabinet run's make-up, without where it stands: the same run laid elsewhere is the same design. */
 function runDesign(nodes: SceneNodes, run: AnyNode & { type: 'cabinet' }): string {
-  const modules = run.children.flatMap((id) => {
-    const module = nodes[id]
-    if (module?.type !== 'cabinet-module') return []
-    return [
-      [
-        module.moduleKind,
-        module.cabinetType,
-        round(module.width),
-        (module.stack ?? []).map((compartment) => compartment.type),
-      ],
-    ]
-  })
+  const modules = run.children
+    .flatMap((id) => {
+      const module = nodes[id]
+      return module?.type === 'cabinet-module' ? [module] : []
+    })
+    .sort((a, b) => a.position[0] - b.position[0])
+    .map((module) => [
+      module.moduleKind,
+      module.cabinetType,
+      round(module.width),
+      (module.stack ?? []).map((compartment) => compartment.type),
+    ])
   return fnv(JSON.stringify([run.frontStyle, run.handleStyle, run.runTier, modules]))
 }
 
@@ -249,15 +251,19 @@ function placeItem(
 ): { point?: [number, number]; zoneId?: string; hung?: RoomPiece['hung'] } | null {
   let attached = item
   let root = item.parentId ? nodes[item.parentId] : undefined
-  while (root?.type === 'item') {
+  // A scene loaded for inspection may hold items that contain each other.
+  const passed = new Set<AnyNode>()
+  while (root?.type === 'item' && !passed.has(root)) {
+    passed.add(root)
     attached = root
     root = root.parentId ? nodes[root.parentId] : undefined
   }
   if (!root) return null
-  if (root.type === 'ceiling' && root.zoneId && roomsOnLevel.some((z) => z.id === root.zoneId))
-    return { zoneId: root.zoneId }
-  if (root.type === 'wall') return placeOnWall(attached, root as WallNode, roomsOnLevel)
-  if (root.type !== 'level' && root.type !== 'slab' && root.type !== 'ceiling') return null
+  const datum = planDatum(root)
+  const zoneId = root.type === 'ceiling' ? root.zoneId : undefined
+  if (zoneId && roomsOnLevel.some((z) => z.id === zoneId)) return { zoneId }
+  if (isNativeWall(root)) return placeOnWall(attached, root as WallNode, roomsOnLevel)
+  if (!datum && !isNativeSlab(root)) return null
   const pose = itemLevelPose(item, byId)
   return pose ? { point: [pose.position[0], pose.position[2]] } : null
 }
@@ -367,8 +373,8 @@ function readPieces(nodes: SceneNodes, rooms: readonly ZoneNode[]): Map<string, 
   // biome-ignore lint/plugin: every piece, of any kind, is filed under the room it stands in
   for (const node of Object.values(nodes)) {
     let placed: Placed | null = null
-    if (node.type === 'item') {
-      const levelId = levelOfNode(nodes, node)
+    if (node?.type === 'item') {
+      const levelId = levelOf(nodes, node.id)
       const here = byLevel.get(levelId ?? '') ?? []
       const where = here.length ? placeItem(nodes, byId, node, here) : null
       if (where)
@@ -384,16 +390,15 @@ function readPieces(nodes: SceneNodes, rooms: readonly ZoneNode[]): Map<string, 
           point: where.point ?? null,
           zoneId: where.zoneId,
         }
-    } else if (node.type === 'procedural-item') {
+    } else if (node?.type === 'procedural-item') {
       // A design placed with place_design: on the floor, a slab or a ceiling, or hung on a wall.
       const parent = node.parentId ? nodes[node.parentId] : undefined
-      const here = byLevel.get(levelOfNode(nodes, node) ?? '') ?? []
-      const where =
-        parent?.type === 'wall'
-          ? placeOnWall(node, parent as WallNode, here)
-          : parent?.type === 'level' || parent?.type === 'slab' || parent?.type === 'ceiling'
-            ? { point: [node.position[0], node.position[2]] as [number, number] }
-            : null
+      const here = byLevel.get(levelOf(nodes, node.id) ?? '') ?? []
+      const where = isNativeWall(parent)
+        ? placeOnWall(node, parent as WallNode, here)
+        : planDatum(parent) || isNativeSlab(parent)
+          ? { point: [node.position[0], node.position[2]] as [number, number] }
+          : null
       if (where)
         placed = {
           piece: {
@@ -407,7 +412,7 @@ function readPieces(nodes: SceneNodes, rooms: readonly ZoneNode[]): Map<string, 
           zoneId: 'zoneId' in where ? where.zoneId : undefined,
         }
     } else if (node.type === 'cabinet' || node.type === 'shelf') {
-      if (node.parentId && nodes[node.parentId]?.type === 'level')
+      if (node.parentId && levelById(nodes, node.parentId))
         placed = {
           piece: {
             id: node.id,
@@ -422,22 +427,11 @@ function readPieces(nodes: SceneNodes, rooms: readonly ZoneNode[]): Map<string, 
         }
     }
     if (!placed) continue
-    const here = byLevel.get(levelOfNode(nodes, node) ?? '') ?? []
+    const here = byLevel.get(levelOf(nodes, node.id) ?? '') ?? []
     const zoneId = placed.zoneId ?? (placed.point ? roomAt(placed.point, here)?.id : undefined)
     if (zoneId) put(zoneId, placed.piece)
   }
   return found
-}
-
-function levelOfNode(nodes: SceneNodes, node: AnyNode): string | null {
-  const seen = new Set<string>()
-  let at: AnyNode | undefined = node
-  while (at && !seen.has(at.id)) {
-    if (at.type === 'level') return at.id
-    seen.add(at.id)
-    at = at.parentId ? nodes[at.parentId] : undefined
-  }
-  return null
 }
 
 /** Room contents and openings along its wall spans, including either side of a shared doorway. */
@@ -455,7 +449,7 @@ export function roomIssueScope(nodes: SceneNodes, requested: string) {
       type: ['door', 'window'],
     })) {
       const wall = nodes[opening.parentId ?? '']
-      if (wall?.type !== 'wall' || levelOfNode(nodes, wall) !== zone.parentId) continue
+      if (!isNativeWall(wall) || levelOf(nodes, wall.id) !== zone.parentId) continue
       const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
       if (!(length > 0)) continue
       const station = opening.position[0] / length
@@ -483,9 +477,10 @@ export function readRooms(
   const rooms: { zone: ZoneNode; levelName: string }[] = []
   for (const level of levelsOf(nodes)) {
     const levelName = getLevelDisplayName(level)
-    for (const node of nodesOnLevel(nodes, level.id))
-      if (node.type === 'zone' && node.spaceRole === 'room' && node.hasFloor !== false)
-        rooms.push({ zone: node, levelName })
+    for (const node of nodesOnLevel(nodes, level.id)) {
+      const zone = node?.type === 'zone' ? node : undefined
+      if (zone?.spaceRole === 'room' && zone.hasFloor !== false) rooms.push({ zone, levelName })
+    }
   }
   // biome-ignore lint/plugin: every piece, of any kind, is filed under the room it stands in
   const byId = new Map<string, AnyNode>(Object.entries(nodes))

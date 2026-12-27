@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type Interactive,
   type InteractiveState,
+  type LightingCapability,
   type MechanismCapability,
   useInteractive,
 } from '@pascal-app/core'
@@ -62,25 +63,46 @@ export function itemHasLights(node: AnyNode | undefined): boolean {
   return false
 }
 
+/**
+ * Whether the item's lights are lit as shown: its own switch when it has been used, else the
+ * default it starts from (the toggle's own default, or the shared lamp default).
+ */
 export function itemLightsOn(node: AnyNode, state: InteractiveState): boolean {
   if (node.type === 'procedural-item')
     return state.procedural[node.id]?.lightsOn ?? state.lampDefault
   if (node.type === 'item' && node.asset.interactive) {
     const { light } = catalogToggles(node.asset.interactive)
-    return light >= 0 && Boolean(state.items[node.id]?.controlValues[light])
+    if (light < 0) return false
+    const value = state.items[node.id]?.controlValues[light]
+    if (value !== undefined) return Boolean(value)
+    const control = node.asset.interactive.controls[light]
+    return control?.kind === 'toggle' && control.default !== undefined
+      ? control.default
+      : state.lampDefault
   }
   return false
 }
 
-export function toggleItemLights(node: AnyNode) {
+function setItemLights(node: AnyNode, on: boolean) {
   const state = useInteractive.getState()
   if (node.type === 'procedural-item') {
-    state.toggleProceduralLights(node.id)
+    state.setProceduralLights(node.id, on)
     return
   }
   if (node.type !== 'item' || !node.asset.interactive) return
   const { light } = catalogToggles(node.asset.interactive)
   if (light < 0) return
   state.initItem(node.id, node.asset.interactive)
-  state.setControlValue(node.id, light, !itemLightsOn(node, useInteractive.getState()))
+  state.setControlValue(node.id, light, on)
+}
+
+export function toggleItemLights(node: AnyNode) {
+  setItemLights(node, !itemLightsOn(node, useInteractive.getState()))
+}
+
+/** A catalog lamp's light switch, or a procedural item's lights, as a viewer switches them. */
+export const itemLighting: LightingCapability = {
+  has: (node) => itemHasLights(node),
+  isOn: itemLightsOn,
+  set: setItemLights,
 }

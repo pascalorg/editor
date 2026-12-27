@@ -1,5 +1,6 @@
 import { WALL_JUNCTION_TOLERANCE } from '../../lib/room-graph'
 import { type AnyNode, SeparatorNode, type WallNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { isCurvedWall } from '../../systems/wall/wall-curve'
 import {
   getPlannedLinkedWallUpdates,
@@ -224,7 +225,7 @@ export function translateSeparators(
     (node): node is Boundary =>
       node.parentId === levelId &&
       !rest.has(node.id) &&
-      (node.type === 'separator' || (node.type === 'wall' && !isCurvedWall(node))),
+      (node.type === 'separator' || (isNativeWall(node) && !isCurvedWall(node))),
   )
   const bridges: Line[] = []
   const moved = new Map<string, Line>()

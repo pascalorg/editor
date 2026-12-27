@@ -1,4 +1,10 @@
-import { type AnyNode, cornerPair, fusesAtCorner, sceneRegistry } from '@pascal-app/core'
+import {
+  type AnyNode,
+  cornerPair,
+  fusesAtCorner,
+  isNativeWindow,
+  sceneRegistry,
+} from '@pascal-app/core'
 
 /** Where a window mesh keeps the corner side its frame was built fused on (-1, 0 or 1). */
 export const FUSED_CORNER_SIDE = 'fusedCornerSide'
@@ -9,7 +15,7 @@ export const FUSED_CORNER_SIDE = 'fusedCornerSide'
  * once, so the window rebuilds.
  */
 export function cornerFrameStale(node: AnyNode, nodes: Readonly<Record<string, AnyNode>>): boolean {
-  if (node.type !== 'window') return false
+  if (!isNativeWindow(node)) return false
   const mesh = sceneRegistry.nodes.get(node.id)
   if (!mesh) return false
   const fused = cornerPair(nodes, node)?.post === 'none' && fusesAtCorner(node)

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, ZoneNode } from '@pascal-app/core'
+import { type AnyNode, LevelNode, SceneDocument, ZoneNode } from '@pascal-app/core'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { ROOM_NAME_MESSAGES } from '@pascal-app/viewer/ui'
 import {
   MEZZANINE_NAME_SECTION,
@@ -7,7 +8,7 @@ import {
   ROOM_NAME_SECTIONS,
   roomNameContext,
   roomNameSections,
-  roomNameUseCount,
+  roomNameUseCounts,
 } from './room-name-catalog'
 import { ROOM_NAME_SECTION_TITLES } from './room-name-messages'
 
@@ -56,8 +57,23 @@ describe('room name catalog', () => {
       zone('zone_c', { name: 'Kitchen' }),
       zone('zone_self', { name: 'Bedroom 3' }),
     )
-    expect(roomNameUseCount(nodes, 'zone_self', 'Bedroom')).toBe(2)
-    expect(roomNameUseCount(nodes, 'zone_self', 'Office')).toBe(0)
+    let scans = 0
+    const counts = roomNameUseCounts(
+      new Proxy(nodes, {
+        ownKeys(target) {
+          scans++
+          return Reflect.ownKeys(target)
+        },
+      }),
+      'zone_self',
+    )
+    expect(counts).toEqual(
+      new Map([
+        ['bedroom', 2],
+        ['kitchen', 1],
+      ]),
+    )
+    expect(scans).toBe(1)
     expect(numberedRoomName(nodes, 'zone_self', 'Bedroom')).toBe('Bedroom 3')
     expect(numberedRoomName(nodes, 'zone_self', 'Office')).toBe('Office')
     expect(numberedRoomName(nodes, 'zone_c', 'Kitchen')).toBe('Kitchen')
@@ -96,4 +112,24 @@ test('every catalog section and name has a translatable message', () => {
     expect(ROOM_NAME_SECTION_TITLES[section.id]?.message).toBe(section.title)
     for (const name of section.names) expect(ROOM_NAME_MESSAGES[name]?.message).toBe(name)
   }
+})
+
+test('room suggestions read a retained level without enumerating the document', () => {
+  const self = zone('zone_self')
+  const other = zone('zone_other', { name: 'Bedroom' })
+  const level = LevelNode.parse({ id: 'level_names', children: [self.id, other.id] })
+  const document = new SceneDocument({
+    ...familyVersionFields(),
+    nodes: graph(self, other, level),
+    rootNodeIds: [level.id],
+    collections: {},
+    materials: {},
+    installedPlugins: [],
+    hasExplicitPluginInstallState: false,
+  })
+  const before = document.diagnostics.nodeEnumerations
+  const nodes = document.retainedView().nodes
+  expect(roomNameUseCounts(nodes, self.id).get('bedroom')).toBe(1)
+  expect(numberedRoomName(nodes, self.id, 'Bedroom')).toBe('Bedroom 2')
+  expect(document.diagnostics.nodeEnumerations).toBe(before)
 })

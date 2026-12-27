@@ -7,10 +7,15 @@ import {
   getWallCurveLength,
   getWallEffectiveHeightForNodes,
   getWallThickness,
+  hasNativeTrait,
   type ItemNode,
+  isNativeSlab,
+  isNativeWall,
   type LinearUnit,
   type MetricNotation,
+  nodesOfKind,
   resolveLevelId,
+  roomFloorCuts,
   type SlabNode,
   type StairNode,
   squareMetersToAreaUnit,
@@ -18,7 +23,8 @@ import {
   type WindowNode,
   type ZoneNode,
 } from '@pascal-app/core'
-import type { PointKind, PointTarget } from './types'
+import { isNativeStair } from '@pascal-app/core/schema'
+import type { PointTarget } from './types'
 
 // Point and ask names what the finger is on (the owner, 8 October): the label chip and the
 // bubble's context row read it in the viewer's unit; the agent reads the same element's `sizes` in
@@ -39,18 +45,6 @@ export type DescribedTarget = PointTarget & {
 }
 
 type Nodes = Readonly<Record<string, AnyNode | undefined>>
-
-const KINDS: Partial<Record<string, PointKind>> = {
-  zone: 'room',
-  wall: 'wall',
-  window: 'window',
-  door: 'door',
-  item: 'item',
-  roof: 'roof',
-  'roof-segment': 'roof',
-  stair: 'stair',
-  'stair-segment': 'stair',
-}
 
 const DEFAULT_NAMES: Partial<Record<string, string>> = {
   slab: 'Floor',
@@ -102,10 +96,7 @@ function insidePolygon(point: readonly [number, number], polygon: readonly (read
   return inside
 }
 
-const zonesOf = (nodes: Nodes, levelId: string) =>
-  Object.values(nodes).filter(
-    (node): node is ZoneNode => node?.type === 'zone' && node.parentId === levelId,
-  )
+const zonesOf = (nodes: Nodes, levelId: string) => nodesOfKind(nodes, 'zone', levelId)
 
 /** The room a wall bounds: the zone that lists it among its boundary walls. */
 const roomOfWall = (nodes: Nodes, levelId: string, wallId: string) =>
@@ -127,26 +118,27 @@ export function describeTarget(node: AnyNode, nodes: Nodes, unit: PointUnit): De
   const base = {
     id: node.id,
     type: node.type,
-    kind: KINDS[node.type] ?? ('other' as PointKind),
     levelId,
   }
 
   if (node.type === 'zone') {
     const zone = node as ZoneNode
-    const squareMetres = area([{ outer: zone.polygon, holes: zone.holes }])
+    const cut = roomFloorCuts(nodes as Record<string, AnyNode>)(zone)
+    const plan = cut?.footprint.flatMap((p) => p.outer) ?? zone.polygon
+    const squareMetres = cut?.floorArea ?? area([{ outer: zone.polygon, holes: zone.holes }])
     return {
       ...base,
       name: named('Room'),
       size: areaLabel(squareMetres, unit),
       sizes: {
         area: squareMetres,
-        width: extent(zone.polygon, 0),
-        depth: extent(zone.polygon, 1),
+        width: extent(plan, 0),
+        depth: extent(plan, 1),
       },
     }
   }
 
-  if (node.type === 'wall') {
+  if (isNativeWall(node)) {
     const wall = node as WallNode
     const room = roomOfWall(nodes, levelId, wall.id)
     const length = getWallCurveLength(wall)
@@ -160,13 +152,13 @@ export function describeTarget(node: AnyNode, nodes: Nodes, unit: PointUnit): De
     }
   }
 
-  if (node.type === 'window' || node.type === 'door') {
+  if (hasNativeTrait(node, 'wallCut')) {
     const opening = node as WindowNode & { wallId?: string }
     const wallId = opening.wallId ?? opening.parentId ?? undefined
     const room = wallId ? roomOfWall(nodes, levelId, wallId) : undefined
     return {
       ...base,
-      name: named(node.type === 'window' ? 'Window' : 'Door'),
+      name: named(sentence(node.type)),
       size: dimensions([opening.width, opening.height], unit),
       sizes: {
         width: opening.width,
@@ -205,14 +197,14 @@ export function describeTarget(node: AnyNode, nodes: Nodes, unit: PointUnit): De
     }
   }
 
-  if (node.type === 'stair' || node.type === 'stair-segment') {
+  if (isNativeStair(node) || node.type === 'stair-segment') {
     const stair = node as StairNode
     const sizes: Record<string, number> = { width: stair.width ?? 1 }
     if (stair.totalRise !== undefined) sizes.rise = stair.totalRise
     return { ...base, name: named('Stair'), size: wide(sizes.width!, unit), sizes }
   }
 
-  if (node.type === 'slab' || node.type === 'ceiling') {
+  if (isNativeSlab(node) || node.type === 'ceiling') {
     const plate = node as SlabNode
     const squareMetres = area([{ outer: plate.polygon, holes: [] }])
     return {

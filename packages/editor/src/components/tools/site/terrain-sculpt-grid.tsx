@@ -2,6 +2,7 @@
 
 import {
   type HeightPatch,
+  nodeAt,
   type SiteNode,
   type TerrainField,
   terrainFieldOf,
@@ -173,8 +174,8 @@ export function TerrainSculptGrid({
 
       if (!stroke && lastPatch) {
         lastPatch = null
-        const current = useScene.getState().nodes[site.id]
-        if (current?.type !== 'site') return
+        const current = nodeAt(useScene.getState().nodes, site.id, 'site')
+        if (!current) return
         const restored = terrainFieldOf(current) ?? sculptFieldForSite(current)
         if (restored.cols !== field.cols || restored.rows !== field.rows) return
         writeGridHeights(attribute, restored, null)

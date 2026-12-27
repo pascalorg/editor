@@ -2,7 +2,9 @@ import {
   type AnyNode,
   type ColumnNode,
   type DownspoutNode,
+  downspoutMount,
   type GutterNode,
+  isNativeWall,
   LEAN_TO_SLOT_DEFAULTS,
   type LeanToExtensionNode,
   type LeanToSlotId,
@@ -58,10 +60,9 @@ export function leanToParentLocalPoseMatrix(
   effectiveLeanTo: LeanToExtensionNode,
   parent: AnyNode | undefined,
 ): Matrix4 {
-  const pose =
-    parent?.type === 'wall'
-      ? resolveLeanToParentPose(parent as WallNode, effectiveLeanTo)
-      : { position: effectiveLeanTo.position, rotationY: effectiveLeanTo.rotation[1] }
+  const pose = isNativeWall(parent)
+    ? resolveLeanToParentPose(parent as WallNode, effectiveLeanTo)
+    : { position: effectiveLeanTo.position, rotationY: effectiveLeanTo.rotation[1] }
   return new Matrix4().compose(
     new Vector3(pose.position[0], pose.position[1], pose.position[2]),
     new Quaternion().setFromEuler(
@@ -317,7 +318,8 @@ export const buildPlainLeanToExtensionGeometry: PlainGeometryBuilder<
     for (let index = 0; index < downspouts.length; index += 1) {
       const downspout = downspouts[index]!
       if (downspout.visible === false) continue
-      const gutter = downspout.gutterId ? gutterById.get(downspout.gutterId) : undefined
+      const { gutterId } = downspoutMount(downspout)
+      const gutter = gutterId ? gutterById.get(gutterId) : undefined
       const segment = gutter?.roofSegmentId ? segmentById.get(gutter.roofSegmentId) : undefined
       if (!(gutter && segment)) continue
       const downspoutDeps = resolveDownspoutDependencies(downspout, synthNodes)

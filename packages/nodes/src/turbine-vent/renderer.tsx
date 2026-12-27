@@ -34,8 +34,8 @@ import {
 const TurbineVentRenderer = ({ node: storeNode }: { node: TurbineVentNode }) => {
   const ref = useRef<THREE.Group>(null!)
   const headRef = useRef<THREE.Group>(null)
-  useRegistry(storeNode.id, 'turbine-vent', ref)
-  const handlers = useNodeEvents(storeNode, 'turbine-vent')
+  useRegistry(storeNode.id, 'roof-vent', ref)
+  const handlers = useNodeEvents(storeNode, 'roof-vent')
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)

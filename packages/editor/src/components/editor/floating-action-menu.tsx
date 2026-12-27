@@ -1,25 +1,24 @@
 'use client'
-
 import {
   type AnyNode,
   type AnyNodeId,
-  createSceneApi,
   emitter,
   type FenceNode,
   getActiveRoofHeight,
   getEffectiveNode,
+  getNodeIntentCurrentHeight,
   getWallCurveLength,
-  getWallEffectiveHeightForNodes,
   getWallThickness,
+  hasNativeTrait,
   isCurvedWall,
-  isDerivedNode,
+  isNativeRoofSegment,
+  isNativeStairSegment,
+  isNativeWall,
   isNodeDuplicable,
   isRegistryMovable,
   isRegistrySelectable,
   isSplineFence,
-  type NodeQuickAction,
   nodeRegistry,
-  runAsSingleSceneHistoryStep,
   sceneRegistry,
   summarizeSystemFor,
   useLiveNodeOverrides,
@@ -27,35 +26,34 @@ import {
   useScene,
   type WallNode,
 } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { traverseCompiled, useViewer, worldBounds } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { useFrame } from '@react-three/fiber'
 import { useCallback, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { useShallow } from 'zustand/react/shallow'
 import { useReducedMotion } from '../../hooks/use-reduced-motion'
 import { resolveMoveActionNode } from '../../lib/direct-manipulation'
+import { deleteByHand } from '../../lib/edit-consent'
 import { getFloatingMenuScale } from '../../lib/floating-menu-scale'
 import { resolveFloatingActionMenuVisibility } from '../../lib/interaction/overlay-policy'
-import { curveReshapeScope, holeEditScope } from '../../lib/interaction/scope'
+import { curveReshapeScope } from '../../lib/interaction/scope'
+import { floatingMenuPosition } from '../../lib/menu-position'
 import { registryMoveDisabled } from '../../lib/node-action-movement'
 import { subjectInSentence, useNodeSubject } from '../../lib/node-subject'
-import { playBlockedQuickActionFeedback } from '../../lib/quick-action-feedback'
-import { collectQuickActionNodeScope } from '../../lib/quick-action-nodes'
 import { deleteSelectedSeparator } from '../../lib/room-structure-commands'
 import { captureElementActionOrigin, completeElementAction } from '../../lib/room-zone-routing'
 import { emitDeleteSFX, sfxEmitter } from '../../lib/sfx-bus'
-import { cn } from '../../lib/utils'
 import useEditor from '../../store/use-editor'
 import useInteractionScope, {
   useActiveHandleDrag,
   useEndpointReshape,
   useIsCurveReshape,
 } from '../../store/use-interaction-scope'
-import { IconRefGlyph } from '../ui/icon-ref'
+import { getRegistryAffordanceTool } from '../tools/shared/affordance-dispatch'
 import { duplicateNodeAndPickUp } from './duplicate-node'
 import { formatMeasurement, MeasurementPill } from './measurement-pill'
 import { NodeActionMenu } from './node-action-menu'
+import { QuickActionRow } from './quick-action-row'
 import { startZoneRoomTransform } from './room-controls'
 
 /**
@@ -63,33 +61,16 @@ import { startZoneRoomTransform } from './room-controls'
  * is exactly what makes a node participate in the supply/return graph the
  * pill summarizes. Keeps the menu off a hand-maintained kind list.
  */
-const hasPorts = (type: string) => nodeRegistry.get(type)?.ports != null
+const hasPorts = (node: AnyNode) => nodeRegistry.forNode(node)?.ports != null
 
 /**
  * A kind shows the rotation-axis pill when its R/T keyboard rotation
  * turns around a user-cyclable axis (`keyboardActions.axisCycling`) —
  * duct / pipe fittings with full 3D orientation.
  */
-const hasAxisCycling = (type: string) =>
-  nodeRegistry.get(type)?.keyboardActions?.axisCycling === true
+const hasAxisCycling = (node: AnyNode) =>
+  nodeRegistry.forNode(node)?.keyboardActions?.axisCycling === true
 
-const ALLOWED_TYPES = [
-  'item',
-  'door',
-  'window',
-  'elevator',
-  'roof',
-  'roof-segment',
-  'stair',
-  'stair-segment',
-  'wall',
-  'fence',
-  'column',
-  'slab',
-  'ceiling',
-  'spawn',
-]
-const DELETE_ONLY_TYPES: string[] = []
 const HOLE_TYPES = ['slab', 'ceiling']
 
 // World-space Y distance from a node's bbox top to the floating menu anchor.
@@ -132,13 +113,13 @@ export function getMenuYOffset(node: AnyNode | null): number {
   if (!node) return MENU_Y_OFFSET_DEFAULT + EXTRA_MENU_LIFT
   // A window or door built from a script has a height arrow only when its script declares height.
   if (
-    (node.type === 'door' || node.type === 'window') &&
+    hasNativeTrait(node, 'wallCut') &&
     node.source &&
     !node.source.manifest.params.some((spec) => spec.id === 'height')
   ) {
     return MENU_Y_OFFSET_DEFAULT + EXTRA_MENU_LIFT
   }
-  if (node.type === 'stair-segment') {
+  if (isNativeStairSegment(node)) {
     return (MENU_Y_OFFSETS[`stair-${node.segmentType}`] ?? MENU_Y_OFFSET_DEFAULT) + EXTRA_MENU_LIFT
   }
   return (MENU_Y_OFFSETS[node.type] ?? MENU_Y_OFFSET_DEFAULT) + EXTRA_MENU_LIFT
@@ -152,62 +133,6 @@ function getAttributeVersion(
     : 0
 }
 
-function SideAddGlyph({ direction }: { direction: 'left' | 'right' }) {
-  return (
-    <svg
-      aria-hidden="true"
-      className="h-3.5 w-3.5"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.7"
-      viewBox="0 0 24 24"
-    >
-      <rect x="8" y="7" width="9" height="10" rx="1.75" />
-      <path d="M12.5 7v10" />
-      {direction === 'left' ? (
-        <>
-          <path d="M6.5 12H2.75" />
-          <path d="m5.5 9.75-2.75 2.25 2.75 2.25" />
-        </>
-      ) : (
-        <>
-          <path d="M17.5 12h3.75" />
-          <path d="m18.5 9.75 2.75 2.25-2.75 2.25" />
-        </>
-      )}
-    </svg>
-  )
-}
-
-// Builtin string tokens map to the generic glyphs above; kind-owned marks
-// arrive as IconRef objects and render through the shared IconRefGlyph.
-function QuickActionIcon({ action }: { action: NodeQuickAction }) {
-  const icon = action.icon
-  if (!icon) return null
-  if (typeof icon === 'object') return <IconRefGlyph icon={icon} size={14} />
-  switch (icon) {
-    case 'add-left':
-      return <SideAddGlyph direction="left" />
-    case 'add-right':
-      return <SideAddGlyph direction="right" />
-    default:
-      return null
-  }
-}
-
-function collectQuickActionNodes(
-  nodes: Record<AnyNodeId, AnyNode>,
-  selectedId: string | null,
-): Record<AnyNodeId, AnyNode> | null {
-  if (!selectedId) return null
-  const selected = nodes[selectedId as AnyNodeId]
-  const def = selected ? nodeRegistry.get(selected.type) : undefined
-  if (!def?.quickActions) return null
-  return collectQuickActionNodeScope(nodes, selectedId, def.quickActionNodeScope)
-}
-
 // Pooled scratch for the per-frame anchor recompute (see useFrame below) so a
 // dragged node doesn't allocate a fresh Box3 + Vector3 every frame.
 const _anchorBox = new THREE.Box3()
@@ -215,18 +140,22 @@ const _anchorCenter = new THREE.Vector3()
 
 function getObjectGeometryKey(object: THREE.Object3D): string {
   const parts: string[] = []
-  object.traverse((child) => {
-    const geometry = (child as Partial<THREE.Mesh>).geometry
-    if (!geometry) return
+  traverseCompiled(
+    object,
+    (child) => {
+      const geometry = (child as Partial<THREE.Mesh>).geometry
+      if (!geometry) return
 
-    parts.push(
-      [
-        geometry.id,
-        getAttributeVersion(geometry.getAttribute('position')),
-        getAttributeVersion(geometry.getIndex()),
-      ].join(':'),
-    )
-  })
+      parts.push(
+        [
+          geometry.id,
+          getAttributeVersion(geometry.getAttribute('position')),
+          getAttributeVersion(geometry.getIndex()),
+        ].join(':'),
+      )
+    },
+    () => parts.push(String(useViewer.getState().geometryRevision)),
+  )
   return parts.join('|')
 }
 
@@ -234,6 +163,10 @@ const _meshBox = new THREE.Box3()
 
 /** The bounds of what renders: hidden objects and invisible-material hit boxes are skipped. */
 function setFromVisibleMeshes(box: THREE.Box3, root: THREE.Object3D): void {
+  if (root.userData.compilerStandIn) {
+    worldBounds(root, box)
+    return
+  }
   box.makeEmpty()
   root.updateWorldMatrix(true, true)
   const visit = (object: THREE.Object3D) => {
@@ -257,7 +190,7 @@ function setNodeDerivedMenuAnchor(
   object: THREE.Object3D,
   target: THREE.Vector3,
 ): boolean {
-  if (node.type !== 'roof-segment') return false
+  if (!isNativeRoofSegment(node)) return false
 
   const visualTop =
     node.wallHeight +
@@ -282,9 +215,9 @@ function getHeightPillDimensions(node: WallNode | FenceNode): {
   length: number
   thickness: number
 } {
-  if (node.type === 'wall') {
+  if (isNativeWall(node)) {
     return {
-      height: getWallEffectiveHeightForNodes(node, useScene.getState().nodes, 0),
+      height: getNodeIntentCurrentHeight(node, useScene.document.retainedView().nodes),
       length: getWallCurveLength(node),
       thickness: getWallThickness(node),
     }
@@ -350,30 +283,15 @@ export function FloatingActionMenu() {
   // re-render this menu.
   const node = useScene((s) => (selectedId ? (s.nodes[selectedId as AnyNodeId] ?? null) : null))
   const subject = useNodeSubject(selectedId as AnyNodeId | null)
-  const quickActionNodes = useScene(useShallow((s) => collectQuickActionNodes(s.nodes, selectedId)))
-  const quickActions = useMemo<NodeQuickAction[]>(
-    () =>
-      node && quickActionNodes
-        ? (nodeRegistry.get(node.type)?.quickActions?.({
-            node: node as never,
-            nodes: quickActionNodes,
-          }) ?? [])
-        : [],
-    [node, quickActionNodes],
-  )
-  // ALLOWED_TYPES is the hardcoded set; registry-driven kinds (any
-  // NodeDefinition with `capabilities.selectable`) get the floating menu
-  // by default too. Phase 4 collapses these into a single registry check.
   const isValidType = node
-    ? nodeRegistry.get(node.type)?.presentation?.actionMenu !== false &&
-      (ALLOWED_TYPES.includes(node.type) || isRegistrySelectable(node.type))
+    ? nodeRegistry.forNode(node)?.presentation?.actionMenu !== false && isRegistrySelectable(node)
     : false
 
   // Height-drag pill: shown just above the menu only while the selected
   // wall/fence height arrow is being dragged. Length + thickness are fixed
   // during a height drag, so they're computed here; the live height value
   // is updated imperatively in the useFrame (same pattern as the scale).
-  const pillNode = node?.type === 'wall' || node?.type === 'fence' ? node : null
+  const pillNode = isNativeWall(node) || node?.type === 'fence' ? node : null
   const isHeightDragPill =
     pillNode !== null &&
     activeHandleDrag?.nodeId === selectedId &&
@@ -385,11 +303,11 @@ export function FloatingActionMenu() {
   const canCurveSelectedWall = useScene((s) => {
     if (!selectedId) return false
     const selectedNode = s.nodes[selectedId as AnyNodeId]
-    if (selectedNode?.type !== 'wall') return false
+    if (!isNativeWall(selectedNode)) return false
     return !(selectedNode.children ?? []).some((childId) => {
       const child = s.nodes[childId as AnyNodeId]
       if (!child) return false
-      if (child.type === 'door' || child.type === 'window') return true
+      if (hasNativeTrait(child, 'wallCut')) return true
       if (child.type === 'item') {
         const attachTo = child.asset?.attachTo
         return attachTo === 'wall' || attachTo === 'wall-side'
@@ -415,17 +333,16 @@ export function FloatingActionMenu() {
     // imperatively here instead of forcing a per-frame React re-render.
     if (
       pillHeightRef.current &&
-      (node?.type === 'wall' || node?.type === 'fence') &&
+      (isNativeWall(node) || node?.type === 'fence') &&
       activeHandleDrag?.nodeId === selectedId &&
       activeHandleDrag?.label === 'height'
     ) {
       const override = useLiveNodeOverrides.getState().overrides.get(selectedId) as
         | { height?: number }
         | undefined
-      const fallbackHeight =
-        node.type === 'wall'
-          ? getWallEffectiveHeightForNodes(node, useScene.getState().nodes, 0)
-          : FENCE_DEFAULT_HEIGHT
+      const fallbackHeight = isNativeWall(node)
+        ? getNodeIntentCurrentHeight(node, useScene.document.retainedView().nodes)
+        : FENCE_DEFAULT_HEIGHT
       const liveHeight = override?.height ?? node.height ?? fallbackHeight
       pillHeightRef.current.textContent = `H ${formatMeasurement(liveHeight, unit, metricNotation)}`
     }
@@ -472,7 +389,7 @@ export function FloatingActionMenu() {
           if ('source' in effectiveNode && effectiveNode.source)
             setFromVisibleMeshes(_anchorBox, obj)
           if (_anchorBox.isEmpty() || !('source' in effectiveNode && effectiveNode.source)) {
-            _anchorBox.setFromObject(obj)
+            worldBounds(obj, _anchorBox)
           }
           if (!_anchorBox.isEmpty()) {
             _anchorBox.getCenter(_anchorCenter)
@@ -498,20 +415,27 @@ export function FloatingActionMenu() {
     }
   })
 
+  const menuPosition = useCallback(
+    (anchor: THREE.Object3D, camera: THREE.Camera, size: { width: number; height: number }) =>
+      floatingMenuPosition(
+        anchor,
+        selectedId ? sceneRegistry.nodes.get(selectedId) : undefined,
+        camera,
+        size,
+        menuScaleRef.current?.getBoundingClientRect().height ?? 0,
+      ),
+    [selectedId],
+  )
+
   const handleCurve = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation()
       if (!node) return
       sfxEmitter.emit('sfx:item-pick')
-      if (node.type === 'wall') {
-        if (!canCurveSelectedWall) return
-        useInteractionScope.getState().begin(curveReshapeScope(node.id))
-      } else if (node.type === 'fence') {
-        useInteractionScope.getState().begin(curveReshapeScope(node.id))
-      } else {
-        return
-      }
-      setSelection({ selectedIds: [] })
+      if (isNativeWall(node) && !canCurveSelectedWall) return
+      useInteractionScope.getState().begin(curveReshapeScope(node.id))
+      // A kind with a curve tool hands over to it; one with a bend handle keeps its handles.
+      if (getRegistryAffordanceTool(node, 'curve')) setSelection({ selectedIds: [] })
     },
     [canCurveSelectedWall, node, setSelection],
   )
@@ -521,7 +445,7 @@ export function FloatingActionMenu() {
       if (!node) return
       if (startZoneRoomTransform(node, 'move')) return
       sfxEmitter.emit('sfx:item-pick')
-      const sceneNodes = useScene.getState().nodes
+      const sceneNodes = useScene.document.retainedView().nodes
       setMovingNode(resolveMoveActionNode(node, sceneNodes) as any)
       setSelection({ selectedIds: [] })
     },
@@ -535,18 +459,6 @@ export function FloatingActionMenu() {
     [node],
   )
 
-  const handleAddHole = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation()
-      if (!(node && selectedId && (node.type === 'slab' || node.type === 'ceiling'))) return
-
-      useInteractionScope.getState().begin(holeEditScope({ nodeId: selectedId, holeIndex: -1 }))
-      // Re-assert selection so the node stays selected
-      setSelection({ selectedIds: [selectedId] })
-    },
-    [node, selectedId, setSelection],
-  )
-
   const handleDelete = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation()
@@ -558,7 +470,7 @@ export function FloatingActionMenu() {
       }
       emitDeleteSFX(node?.type)
       setSelection({ selectedIds: [] })
-      useScene.getState().deleteNode(selectedId as AnyNodeId)
+      deleteByHand([selectedId as AnyNodeId])
       completeElementAction(origin)
     },
     [node?.type, selectedId, setSelection],
@@ -574,32 +486,8 @@ export function FloatingActionMenu() {
     [node],
   )
 
-  const handleQuickAction = useCallback(
-    (action: NodeQuickAction) => (e: React.MouseEvent<HTMLButtonElement>) => {
-      e.stopPropagation()
-      if (!node) return
-      if (action.disabled) {
-        if (action.blockedFeedback) {
-          playBlockedQuickActionFeedback(e.currentTarget, reducedMotion)
-        }
-        return
-      }
-      const run = () => action.run({ node, sceneApi: createSceneApi(useScene) })
-      const result =
-        action.history === 'single' ? runAsSingleSceneHistoryStep(useScene, run) : run()
-      if (result?.selectedIds) setSelection({ selectedIds: result.selectedIds })
-      if (result?.selectedIds) {
-        const selectedDifferentNode = result.selectedIds.some((id) => id !== node.id)
-        sfxEmitter.emit(selectedDifferentNode ? 'sfx:item-place' : 'sfx:item-pick')
-      }
-    },
-    [node, reducedMotion, setSelection],
-  )
-
   if (
     !(selectedId && node && isValidType && !isFloorplanHovered && mode !== 'delete') ||
-    // A footprint's floor has one control, its height handle; no pill.
-    (node.type === 'slab' && node.plateRole === 'base') ||
     endpointReshape ||
     isCurveReshape ||
     !menuVisibility.root
@@ -610,9 +498,11 @@ export function FloatingActionMenu() {
     <group>
       <group ref={groupRef}>
         <Html
+          calculatePosition={menuPosition}
           center
+          // Its box keeps its full size when the menu in it is drawn small: only the bars take the pointer.
           style={{
-            pointerEvents: 'auto',
+            pointerEvents: 'none',
             touchAction: 'none',
           }}
           zIndexRange={[25, 0]}
@@ -627,18 +517,13 @@ export function FloatingActionMenu() {
                 onFind={
                   node &&
                   canFindNode &&
-                  nodeRegistry.get(node.type)?.presentation?.findInCatalog !== false
+                  nodeRegistry.forNode(node)?.presentation?.findInCatalog !== false
                     ? handleFind
-                    : undefined
-                }
-                onAddHole={
-                  node && HOLE_TYPES.includes(node.type) && !isDerivedNode(node)
-                    ? handleAddHole
                     : undefined
                 }
                 onCurve={
                   (node?.type === 'fence' && !isSplineFence(node) && !isCurvedWall(node)) ||
-                  (node?.type === 'wall' && canCurveSelectedWall)
+                  (isNativeWall(node) && canCurveSelectedWall)
                     ? handleCurve
                     : undefined
                 }
@@ -647,17 +532,13 @@ export function FloatingActionMenu() {
                   // `capabilities.movable`, a `floorplanMoveTarget`, or a
                   // 3D `affordanceTools.move` mover gets the Move button.
                   // Adding a new movable kind never touches this file.
-                  node && isRegistryMovable(node.type) && !registryMoveDisabled(node)
+                  node && isRegistryMovable(node) && !registryMoveDisabled(node)
                     ? handleMove
                     : undefined
                 }
                 onDelete={handleDelete}
                 onDuplicate={
-                  node &&
-                  isNodeDuplicable(node as AnyNode) &&
-                  node.type !== 'spawn' &&
-                  !DELETE_ONLY_TYPES.includes(node.type) &&
-                  !HOLE_TYPES.includes(node.type)
+                  node && isNodeDuplicable(node as AnyNode) && !HOLE_TYPES.includes(node.type)
                     ? handleDuplicate
                     : undefined
                 }
@@ -666,39 +547,7 @@ export function FloatingActionMenu() {
                 subject={subject ? subjectInSentence(subject, i18n) : undefined}
               />
             ) : null}
-            {menuVisibility.actions && quickActions.length > 0 ? (
-              <div
-                className="pointer-events-auto mt-1 inline-flex w-max items-center justify-center gap-0.5 rounded-lg border border-border/50 bg-background/90 px-1.5 py-1 shadow-md backdrop-blur-md"
-                onPointerDown={(e) => e.stopPropagation()}
-                onPointerUp={(e) => e.stopPropagation()}
-              >
-                {quickActions.map((action) => (
-                  <button
-                    aria-disabled={action.disabled || undefined}
-                    aria-label={action.title ?? action.label}
-                    className={cn(
-                      'tooltip-trigger flex items-center rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground',
-                      action.disabled &&
-                        'cursor-not-allowed opacity-40 hover:bg-transparent hover:text-muted-foreground',
-                    )}
-                    disabled={action.disabled && !action.blockedFeedback}
-                    key={action.id}
-                    onClick={handleQuickAction(action)}
-                    title={action.title ?? action.label}
-                    type="button"
-                  >
-                    <span className="flex items-center gap-1.5" data-quick-action-feedback>
-                      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-current">
-                        <QuickActionIcon action={action} />
-                      </span>
-                      <span className="whitespace-nowrap leading-none" data-quick-action-label>
-                        {action.label}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            {menuVisibility.actions ? <QuickActionRow nodeId={node.id as AnyNodeId} /> : null}
             {/* Height-drag dimension pill. Absolutely positioned just above
                 the menu (away from the height arrow below it) so it rides the
                 same scale transform + anchor, never overlaps the menu, and
@@ -720,10 +569,10 @@ export function FloatingActionMenu() {
                 pill. System pill (which tree, run length, equipment reach)
                 for every distribution kind; the rotation-axis pill stacks
                 under it for duct fittings. */}
-            {node && hasPorts(node.type) ? (
+            {node && hasPorts(node) ? (
               <div className="-translate-x-1/2 pointer-events-none absolute bottom-full left-1/2 mb-2 flex flex-col items-center gap-1">
                 <SystemSummaryPill metricNotation={metricNotation} nodeId={node.id} unit={unit} />
-                {hasAxisCycling(node.type) ? (
+                {hasAxisCycling(node) ? (
                   <div className="flex items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-background/90 px-4 py-1.5 text-xs tabular-nums shadow-sm backdrop-blur">
                     <span className="font-medium text-foreground">
                       {i18n._({ id: 'editor.floatingActionMenu.axis', message: 'Axis' })}{' '}

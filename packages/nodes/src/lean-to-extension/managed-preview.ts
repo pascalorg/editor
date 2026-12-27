@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId, LeanToExtensionNode, SceneApi } from '@pascal-app/core'
+import { isNativeColumn, isNativeWall } from '@pascal-app/core'
 import {
   isManagedLeanToNode,
   isManagedLeanToPost,
@@ -30,17 +31,13 @@ export function leanToManagedPreviewOverrides(
   const entries: Array<readonly [AnyNodeId, Partial<AnyNode>]> = []
 
   const wall = next.parentId ? nodes[next.parentId as AnyNodeId] : undefined
-  const cornerJoints = resolveLeanToCornerJoints(
-    next,
-    wall?.type === 'wall' ? wall : undefined,
-    nodes,
-  )
+  const cornerJoints = resolveLeanToCornerJoints(next, isNativeWall(wall) ? wall : undefined, nodes)
   const canopyJoints = resolveFreestandingCanopyJoints(next, nodes)
   for (const childId of next.children) {
     const child = nodes[childId as AnyNodeId]
     if (!child) continue
 
-    if (child.type === 'column' && isManagedLeanToPost(child, next.id)) {
+    if (isNativeColumn(child) && isManagedLeanToPost(child, next.id)) {
       const index = managedLeanToPostIndex(child)
       if (index === null) continue
       const side = managedLeanToPostSide(child)
@@ -62,7 +59,7 @@ export function leanToManagedPreviewOverrides(
         if (!ungroundedPatch) continue
         const baseY = resolveLeanToPostBaseYAtLocalPosition(
           next,
-          wall?.type === 'wall' ? wall : undefined,
+          isNativeWall(wall) ? wall : undefined,
           nodes,
           ungroundedPatch.position,
         )
@@ -80,8 +77,7 @@ export function leanToManagedPreviewOverrides(
         ])
         continue
       }
-      const baseY =
-        wall?.type === 'wall' ? resolveLeanToPostBaseY(next, wall, nodes, index, side) : 0
+      const baseY = isNativeWall(wall) ? resolveLeanToPostBaseY(next, wall, nodes, index, side) : 0
       const gutterSetback =
         side === 'low' || (side === 'high' && isDualSlopeLeanToCanopy(next.canopyForm))
           ? resolveLeanToPostGutterSetback(next, child)

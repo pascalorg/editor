@@ -1,35 +1,49 @@
 import { nodeRegistry } from '../registry/registry'
 import { queryNodes } from '../runtime/node-queries'
+import { isGeneralElement } from '../schema/element-classes'
 import type { PortLink } from '../schema/port-link'
 import { PortLinks } from '../schema/port-link'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { isDrain, validateDrainage } from '../systems/roof/relationships'
+import { jointFits, mayJoin } from './joins'
 import { corePorts, isPortNode, PORT_NODE_KINDS } from './ports'
 
 /** Built-ins evaluate without registration; plugins keep their declared pure evaluator. */
 export function linkPorts(node: AnyNode) {
-  return nodeRegistry.get(node.type)?.ports?.(node) ?? corePorts(node)
+  if (isGeneralElement(node)) return undefined
+  return nodeRegistry.forNode(node)?.ports?.(node) ?? corePorts(node)
 }
 export function supportsPortLinks(node: AnyNode): boolean {
-  return isPortNode(node) || Boolean(nodeRegistry.get(node.type)?.ports)
+  return !isGeneralElement(node) && (isPortNode(node) || Boolean(nodeRegistry.forNode(node)?.ports))
 }
 
 export type PortLinkUpdate = { id: AnyNodeId; data: { links: PortLink[] } }
 export function linksOf(node: AnyNode | undefined): readonly PortLink[] {
-  return node && 'links' in node ? (node.links ?? []) : []
+  return node && 'links' in node && supportsPortLinks(node) ? (node.links ?? []) : []
 }
 
-/** Both halves are authored together, including when switching an end to free. */
-export function setPortLink(
+type LinkWrite = [
   get: (id: string) => AnyNode | undefined,
   id: string,
   port: string,
   target: string,
   targetPort: string,
   mode: PortLink['mode'],
-): PortLinkUpdate[] {
+]
+/**
+ * Both halves are authored together, including when switching an end to free. One connection has one
+ * joint: nothing is written where either has another, or where the two lie on each other.
+ */
+export function setPortLink(...link: LinkWrite): PortLinkUpdate[] {
+  const [get, id, port, target, targetPort, mode] = link
+  const updates = writePortLink(...link)
+  return mode === 'free' || jointFits(get(id)!, port, get(target)!, targetPort, get) ? updates : []
+}
+function writePortLink(...[get, id, port, target, targetPort, mode]: LinkWrite): PortLinkUpdate[] {
   const a = get(id),
     b = get(target)
-  if (!a || !b || a.id === b.id) throw new Error('Invalid port link endpoints')
+  if (!a || !b || a.id === b.id || !supportsPortLinks(a) || !supportsPortLinks(b))
+    throw new Error('Invalid port link endpoints')
   return [
     {
       id: a.id,
@@ -60,16 +74,24 @@ export function setPortLink(
 export function validatePortLinkChanges(
   changed: Iterable<string>,
   get: (id: string) => AnyNode | undefined,
-  _previous: (id: string) => AnyNode | undefined,
+  previous: (id: string) => AnyNode | undefined,
 ): void {
   for (const id of changed) {
     const node = get(id)
+    const old = previous(id)
+    if (isDrain(old))
+      for (const link of old.links ?? []) {
+        const peer = get(link.target)
+        if (isDrain(peer)) validateDrainage(peer, get)
+      }
+    if (isDrain(node)) validateDrainage(node, get)
     if (!node || !supportsPortLinks(node)) continue
     const links = PortLinks.parse('links' in node ? node.links : undefined)
     if (!links.length) continue
     const ports = new Set((linkPorts(node) ?? []).map((port) => port.id))
     for (const link of links) {
-      if (!ports.has(link.port) || id === link.target) throw new Error('Invalid port link')
+      if (isDrain(get(link.target)) || !ports.has(link.port) || id === link.target)
+        throw new Error('Invalid port link')
     }
   }
 }
@@ -112,6 +134,22 @@ export function matchingPortLinks(node: AnyNode, get: (id: string) => AnyNode | 
     ),
   )
 }
+/** Every joint of a node let go of, on both sides, with what else is written on the node. */
+export function freedPortLinks(
+  node: AnyNode,
+  get: (id: string) => AnyNode | undefined,
+  data: Partial<AnyNode> = {},
+): { id: AnyNodeId; data: Partial<AnyNode> }[] {
+  const updates = new Map([[node.id as AnyNodeId, data]])
+  const now = (id: string) => {
+    const at = get(id)
+    return at && ({ ...at, ...updates.get(at.id) } as AnyNode)
+  }
+  for (const { port, target, targetPort } of matchingPortLinks(node, get))
+    for (const { id, data } of setPortLink(now, node.id, port, target, targetPort, 'free'))
+      updates.set(id, { ...updates.get(id), ...data } as Partial<AnyNode>)
+  return [...updates].flatMap(([id, data]) => (Object.keys(data).length ? [{ id, data }] : []))
+}
 export function linkedPortLinks(node: AnyNode, get: (id: string) => AnyNode | undefined) {
   return matchingPortLinks(node, get).filter((link) => link.mode === 'linked')
 }
@@ -138,7 +176,7 @@ export function pruneChangedPortLinks(
     for (const link of linksOf(old)) {
       if (!invalid.has(link.port)) continue
       const target = nodes[link.target]
-      if (target) {
+      if (target && supportsPortLinks(target)) {
         nodes[target.id] = {
           ...target,
           links: linksOf(target).filter((l) => !(l.target === id && l.targetPort === link.port)),
@@ -181,15 +219,18 @@ export function remapPortLinks<T extends AnyNode>(
   ids: ReadonlyMap<string, string>,
   stripExternal = true,
 ): T {
-  if (!supportsPortLinks(node)) return node
+  const links = isDrain(node) ? node.links : supportsPortLinks(node) ? linksOf(node) : undefined
+  if (!links) return node
   return {
     ...node,
-    links: linksOf(node).flatMap((l) =>
+    links: links.flatMap((l) =>
       ids.has(l.target) ? [{ ...l, target: ids.get(l.target)! }] : stripExternal ? [] : [l],
     ),
   }
 }
 
+/** Ends this near are at one place: a joint is written there, and one that is there is kept. */
+export const PORTS_MEET_M = 1e-3
 /** Legacy migration tolerance. New placements require an exact snap. */
 export const PORT_COINCIDENCE_M = 0.05
 export function portsCoincide(
@@ -224,6 +265,7 @@ export function* derivePortLinksSteps(
         for (let dy = -1; dy <= 1; dy++)
           for (let dz = -1; dz <= 1; dz++) {
             for (const entry of cells.get(`${x + dx},${y + dy},${z + dz}`) ?? []) {
+              yield
               if (entry.node === node.id || !portsCoincide(port, entry.port, tolerance)) continue
               links.get(node.id)!.push({
                 port: port.id,
@@ -282,7 +324,9 @@ function authorPortChanges<
     touched.add(update.id)
   }
   for (const { node, parentId } of changes.create ?? []) {
-    const placed = parentId ? ({ ...node, parentId } as AnyNode) : node
+    const placed = parentId
+      ? ({ ...node, parentId, ...(isPortNode(node) ? { containedIn: parentId } : {}) } as AnyNode)
+      : node
     // Split planners copy the source run; its endpoint links belong to that source id.
     nodes[node.id] = supportsPortLinks(placed) ? ({ ...placed, links: [] } as AnyNode) : placed
     touched.add(node.id)
@@ -310,15 +354,12 @@ function authorPortChanges<
       const target = nodes[link.target]
       const a = linkPorts(node)?.find((p) => p.id === link.port)
       const b = target && linkPorts(target)?.find((p) => p.id === link.targetPort)
-      if (a && b && target?.parentId === node.parentId && samePlannedPort(a, b)) {
-        for (const update of setPortLink(
-          (key) => nodes[key],
-          id,
-          link.port,
-          link.target,
-          link.targetPort,
-          link.mode,
-        )) {
+      const repaired =
+        a && b && target?.parentId === node.parentId && samePlannedPort(a, b)
+          ? setPortLink((key) => nodes[key], id, link.port, link.target, link.targetPort, link.mode)
+          : []
+      if (repaired.length) {
+        for (const update of repaired) {
           nodes[update.id] = { ...nodes[update.id], ...update.data } as AnyNode
           updates.set(update.id, update)
         }
@@ -336,10 +377,7 @@ function authorPortChanges<
     const node = nodes[id]
     if (!node) continue
     for (const link of matchingPortLinks(node, (key) => nodes[key])) {
-      const target = nodes[link.target]
-      const a = linkPorts(node)?.find((port) => port.id === link.port)
-      const b = target && linkPorts(target)?.find((port) => port.id === link.targetPort)
-      if (a && b && samePlannedPort(a, b)) continue
+      if (jointHolds(id, link, before, nodes)) continue
       const oldPort = before[id] && linkPorts(before[id]!)?.find((p) => p.id === link.port)
       let transferred = false
       if (oldPort)
@@ -370,7 +408,8 @@ function authorPortChanges<
   }
   for (const { owner, link } of transfers) {
     if (!nodes[link.target]) continue
-    for (const update of setPortLink(
+    // What the end had goes along with it, whatever that was.
+    for (const update of writePortLink(
       (key) => nodes[key],
       owner,
       link.port,
@@ -393,11 +432,12 @@ function authorPortChanges<
     }
   const derived = topologyOnly
     ? plannedPortPairs([...candidates].flatMap((id) => (nodes[id] ? [nodes[id]!] : [])))
-    : derivePortLinks(Object.values(nodes), 1e-3)
+    : derivePortLinks(Object.values(nodes), PORTS_MEET_M)
   for (const id of touched) {
     const node = nodes[id]
     if (!node || !supportsPortLinks(node)) continue
     for (const link of derived.get(id) ?? []) {
+      const target = nodes[link.target]!
       if (
         linksOf(node).some(
           (l) =>
@@ -405,8 +445,17 @@ function authorPortChanges<
         )
       )
         continue
-      // Coordinates are level-local. Placement must not join a different level.
-      if (node.parentId !== nodes[link.target]?.parentId) continue
+      // A route's own collars are planned pairs; anything else that coincides is asked.
+      if (
+        !topologyOnly &&
+        !mayJoin(
+          { part: node, end: linkPorts(node)?.find((p) => p.id === link.port) },
+          { part: target, end: linkPorts(target)?.find((p) => p.id === link.targetPort) },
+          { nodes },
+        )
+      )
+        continue
+      if (node.parentId !== target.parentId) continue
       for (const update of setPortLink(
         (key) => nodes[key],
         id,
@@ -455,14 +504,35 @@ export function withPortTopologyLinks<T extends PortChanges>(
   return authorPortChanges(before, changes, true)
 }
 
+/**
+ * Whether an edit keeps a joint: its ends still meet. Ends that drifted long ago stay joined through
+ * any edit that brings them no further apart.
+ */
+export function jointHolds(
+  id: string,
+  { port, target, targetPort }: PortLink,
+  before: Readonly<Record<string, AnyNode>>,
+  after: Readonly<Record<string, AnyNode>>,
+): boolean {
+  const gap = (nodes: Readonly<Record<string, AnyNode>>) => {
+    const [a, b] = [nodes[id], nodes[target]].map((node) => node && linkPorts(node))
+    const from = a?.find((entry) => entry.id === port)?.position
+    const to = b?.find((entry) => entry.id === targetPort)?.position
+    return from && to ? Math.hypot(...from.map((v, i) => v - to[i]!)) : undefined
+  }
+  const now = gap(after)
+  if (now === undefined) return false
+  return now <= PORTS_MEET_M || now <= (gap(before) ?? 0) + 1e-6
+}
+
+const sameSystem = (a: { system?: string }, b: { system?: string }) =>
+  !a.system || !b.system || a.system === b.system
+
 function samePlannedPort(
   a: { position: readonly number[]; system?: string },
   b: { position: readonly number[]; system?: string },
 ) {
-  return (
-    (!a.system || !b.system || a.system === b.system) &&
-    a.position.every((v, i) => Math.abs(v - b.position[i]!) < 1e-6)
-  )
+  return sameSystem(a, b) && a.position.every((v, i) => Math.abs(v - b.position[i]!) < 1e-6)
 }
 
 /** Route planners place their collars exactly; this authors those known pairs,

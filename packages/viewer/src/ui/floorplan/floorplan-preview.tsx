@@ -8,18 +8,19 @@ import {
   type FloorplanGeometry,
   type FloorplanPalette,
   floorplanLayerRank,
-  floorplanLevelContext,
-  floorplanLevelNodes,
   floorplanLocalToWorldPoint,
   type GeometryContext,
   isNodeKindEnabled,
   nodeRegistry,
+  prepareFloorplanLevel,
+  readOnlyNodeRecord,
   useLocale,
   usePascalI18n,
   useRegistryVersion,
   useScene,
   worldToFloorplanLocalPoint,
 } from '@pascal-app/core'
+
 import { AnyNode as AnyNodeSchema } from '@pascal-app/core/schema'
 import { Maximize2, Minus, Plus } from 'lucide-react'
 import {
@@ -172,7 +173,7 @@ export function normalizeFloorplanPreviewNodes(
       console.warn(`[floorplan-preview] Skipping invalid node ${id}`, builtin.error.issues)
     }
   }
-  return normalized
+  return readOnlyNodeRecord(normalized)
 }
 
 function buildFloorplanGeometries(
@@ -183,12 +184,13 @@ function buildFloorplanGeometries(
   metricNotation: 'meters' | 'millimeters',
 ): FloorplanRenderEntry[] {
   const building = level.parentId ? nodes[level.parentId] : undefined
-  const levelTree = floorplanLevelNodes(nodes, level.id)
+  const plan = prepareFloorplanLevel(nodes, level.id)
+  const levelTree = plan.entries
   const entries: FloorplanSourceEntry[] = levelTree.map((node) => ({ node }))
   const entryIds = new Set(entries.map((entry) => entry.node.id))
   if (building) {
     for (const candidate of Object.values(nodes)) {
-      const definition = nodeRegistry.get(candidate.type)
+      const definition = nodeRegistry.forNode(candidate)
       if (
         definition?.floorplanScope === 'building' &&
         candidate.parentId === building.id &&
@@ -202,12 +204,13 @@ function buildFloorplanGeometries(
       }
     }
   }
+  const linked: AnyNode[] = []
   for (const candidate of Object.values(nodes)) {
-    const definition = nodeRegistry.get(candidate.type)
+    const definition = nodeRegistry.forNode(candidate)
     const linkedLevelIds = definition?.floorplanLinkedLevelIds
     if (
       definition?.floorplan &&
-      linkedLevelIds?.(candidate).includes(level.id) &&
+      linkedLevelIds?.(candidate, nodes).includes(level.id) &&
       !entryIds.has(candidate.id)
     ) {
       const childIds = (candidate as { children?: AnyNodeId[] }).children
@@ -218,6 +221,7 @@ function buildFloorplanGeometries(
         node: candidate,
         contextOverrides: { children, siblings: [], parent: level },
       })
+      linked.push(candidate)
       entryIds.add(candidate.id)
     }
   }
@@ -225,12 +229,12 @@ function buildFloorplanGeometries(
   const renderable = entries
     .filter((entry) => isVisibleInFloorplan(entry.node, nodes, level.id))
     .filter((entry) => isNodeKindEnabled(entry.node.type, installedPlugins))
-    .filter((entry) => nodeRegistry.get(entry.node.type)?.floorplan)
+    .filter((entry) => nodeRegistry.forNode(entry.node)?.floorplan)
     .sort((a, b) => floorplanLayerRank(a.node.type) - floorplanLayerRank(b.node.type))
   const byType = new Map<string, AnyNode[]>()
-  for (const node of levelTree) {
+  for (const node of [...levelTree, ...linked]) {
     if (!isNodeKindEnabled(node.type, installedPlugins)) continue
-    if (!nodeRegistry.get(node.type)?.computeFloorplanLevelData) continue
+    if (!nodeRegistry.forNode(node)?.computeFloorplanLevelData) continue
     const siblings = byType.get(node.type) ?? []
     siblings.push(node)
     byType.set(node.type, siblings)
@@ -248,7 +252,7 @@ function buildFloorplanGeometries(
 
   const geometries: FloorplanRenderEntry[] = []
   for (const { node, contextOverrides } of renderable) {
-    const definition = nodeRegistry.get(node.type)
+    const definition = nodeRegistry.forNode(node)
     if (!definition?.floorplan) continue
     const baseContext = buildFloorplanContext(
       node,
@@ -268,10 +272,7 @@ function buildFloorplanGeometries(
     )
     const context = contextOverrides ? { ...baseContext, ...contextOverrides } : baseContext
     try {
-      const geometry = definition.floorplan(
-        node as never,
-        floorplanLevelContext(context, node, nodes, level.id),
-      )
+      const geometry = definition.floorplan(node as never, plan.context(context, node))
       if (geometry) {
         geometries.push({
           id: node.id,
@@ -339,12 +340,19 @@ export function FloorplanPreview({
   )
   const buildingRotationY = activeBuilding?.type === 'building' ? activeBuilding.rotation[1] : 0
   const buildingRotationDeg = (buildingRotationY * 180) / Math.PI
+  // A hidden plan still drives the 3D compass. Delay just the drawing until
+  // first use, then keep it mounted across layout switches to preserve pan/zoom.
+  const [opened, setOpened] = useState(navigationVisible)
+  useEffect(() => {
+    if (navigationVisible) setOpened(true)
+  }, [navigationVisible])
+  const drawPlan = navigationVisible || opened
   const renderEntries = useMemo(() => {
     void registryVersion
-    return activeLevel
+    return activeLevel && drawPlan
       ? buildFloorplanGeometries(nodes, installedPlugins, activeLevel, unit, metricNotation)
       : []
-  }, [activeLevel, installedPlugins, metricNotation, nodes, unit, registryVersion])
+  }, [activeLevel, drawPlan, installedPlugins, metricNotation, nodes, unit, registryVersion])
   const framingEntries = useMemo(() => {
     const structural = renderEntries.filter((entry) => entry.includeInInitialFit)
     return structural.length > 0 ? structural : renderEntries

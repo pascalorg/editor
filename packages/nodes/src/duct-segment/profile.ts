@@ -4,9 +4,9 @@ export const INCHES_TO_METERS = 0.0254
 const UP = new Vector3(0, 1, 0)
 
 export {
-  ductPortDiameterIn,
-  equivalentDiameterIn,
-  ovalEquivalentDiameterIn,
+  ductPortDiameterM,
+  equivalentDiameterM,
+  ovalEquivalentDiameterM,
 } from '@pascal-app/core'
 /**
  * Cross-section axes for a rect run along `dir`, rolled `roll` radians

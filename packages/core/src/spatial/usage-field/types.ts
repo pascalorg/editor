@@ -11,6 +11,7 @@ export type PrismKind =
   | 'wall-trim'
   | 'jamb'
   | 'door-head'
+  | 'door-panel'
   | 'threshold'
   | 'window-frame'
   | 'sill'

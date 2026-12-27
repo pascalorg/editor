@@ -1,6 +1,12 @@
 'use client'
 
-import { type BuildingNode, getLevelDisplayName, type LevelNode, useScene } from '@pascal-app/core'
+import {
+  type BuildingNode,
+  getLevelDisplayName,
+  type LevelNode,
+  nodesOfKind,
+  useScene,
+} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useShallow } from 'zustand/react/shallow'
 import { cn } from '../../lib/utils'
@@ -26,9 +32,7 @@ export function CaptureLevelPicker() {
   const levels = useScene(
     useShallow((state) => {
       const building = (
-        buildingId
-          ? state.nodes[buildingId]
-          : Object.values(state.nodes).find((n) => n?.type === 'building')
+        buildingId ? state.nodes[buildingId] : nodesOfKind(state.nodes, 'building')[0]
       ) as BuildingNode | undefined
       if (building?.type !== 'building') return [] as LevelNode[]
       return building.children

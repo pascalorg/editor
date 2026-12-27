@@ -78,8 +78,8 @@ export async function sharedSceneIds(): Promise<string[]> {
 
 /**
  * Re-indexes a shared scene after a save. It indexes the committed scene as `load` returns
- * it, not the request graph: the store drops keys such as `quarantine` that the request may
- * carry, and the index must not grant an artifact the public graph does not reference. The
+ * it, not the request graph, and leaves out its quarantine: a request may carry anything there,
+ * and the index must not grant an artifact the public graph does not reference. The
  * save has already committed, so a failure here is logged rather than failing the request;
  * the stale stamp keeps reads closed and the next miss rebuilds the index.
  */
@@ -151,10 +151,11 @@ function sameStamp(a: SceneVersionStamp | null, b: SceneVersionStamp | null): bo
 async function indexSceneArtifacts(id: string): Promise<void> {
   const scene = await (await getSceneStore()).load(id)
   if (scene) {
+    // Records held in quarantine are kept for repair and never drawn: they grant nothing.
     await writeArtifactIndex(
       id,
       { version: scene.version, updatedAt: scene.updatedAt },
-      scene.graph,
+      { ...scene.graph, quarantine: undefined },
     )
   } else {
     await withArtifactIndexLock(id, async () => {

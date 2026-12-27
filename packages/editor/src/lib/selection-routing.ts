@@ -1,9 +1,11 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  ancestorAt,
   type BuildingNode,
   emitter,
   isRegistrySelectable,
+  nodeAt,
   nodeRegistry,
   resolveSelectionProxyId,
   useScene,
@@ -11,27 +13,26 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import type { SelectionModifierKeys } from '@pascal-app/viewer/ui'
 import useEditor from '../store/use-editor'
+import { deleteByHand } from './edit-consent'
 import { emitDeleteSFX } from './sfx-bus'
+
+/** What belongs to the building rather than to one of its storeys (an elevator). */
+export function isBuildingWide(node: AnyNode): boolean {
+  return nodeRegistry.forNode(node)?.floorplanScope === 'building'
+}
 
 export function isSelectableSiteNode(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): boolean {
-  return isRegistrySelectable(node.type) && !!node.parentId && nodes[node.parentId]?.type === 'site'
+  return isRegistrySelectable(node) && !!nodeAt(nodes, node.parentId, 'site')
 }
 
 export function resolveCanvasBuildingId(
   node: AnyNode,
   nodes: Record<string, AnyNode>,
 ): BuildingNode['id'] | null {
-  const visited = new Set<string>()
-  let current: AnyNode | undefined = node
-  while (current && !visited.has(current.id)) {
-    if (current.type === 'building') return current.id
-    visited.add(current.id)
-    current = current.parentId ? nodes[current.parentId] : undefined
-  }
-  return null
+  return ancestorAt(nodes, node, 'building')?.id ?? null
 }
 
 export function enterBuildingFromCanvas(node: AnyNode): boolean {
@@ -71,7 +72,7 @@ export function deleteNodeFromCanvas(node: AnyNode): void {
   if (scene.readOnly) return
 
   emitDeleteSFX(node.type)
-  scene.deleteNode(node.id as AnyNodeId)
+  deleteByHand([node.id as AnyNodeId])
   if (node.parentId) scene.dirtyNodes.add(node.parentId as AnyNodeId)
   useViewer.getState().setSelection({ selectedIds: [] })
   if (useViewer.getState().hoveredId === node.id) {
@@ -84,7 +85,7 @@ function shouldBypassSelectionProxy(node: AnyNode, target: AnyNode): boolean {
   // Kind-declared bypass (`def.selectionProxy.bypassDirectPick`): the kind
   // keeps a proxy for grouped affordances but wants a direct body click to
   // select the clicked node itself.
-  return nodeRegistry.get(node.type)?.selectionProxy?.bypassDirectPick?.(node, target) ?? false
+  return nodeRegistry.forNode(node)?.selectionProxy?.bypassDirectPick?.(node, target) ?? false
 }
 
 export function resolveCanvasSelectionNode({
@@ -98,7 +99,7 @@ export function resolveCanvasSelectionNode({
 }): AnyNode {
   const proxiedTarget = nodes[resolveSelectionProxyId(node, nodes)] ?? node
   let target = shouldBypassSelectionProxy(node, proxiedTarget) ? node : proxiedTarget
-  const parentFrame = nodeRegistry.get(target.type)?.capabilities?.movable?.parentFrame
+  const parentFrame = nodeRegistry.forNode(target)?.capabilities?.movable?.parentFrame
   if (parentFrame && !parentFrame.independent) {
     const parent = parentFrame.resolveParent(target, nodes as Readonly<Record<string, AnyNode>>)
     if (parent && selectedIds.length === 1 && selectedIds[0] === parent.id) {
@@ -152,10 +153,5 @@ export function shouldPreserveSelectedRoofHostTarget({
   selectedIds: readonly string[]
   armedRoofId: string | null
 }): boolean {
-  return (
-    node.type === 'roof' &&
-    armedRoofId === node.id &&
-    selectedIds.length === 1 &&
-    selectedIds[0] === node.id
-  )
+  return armedRoofId === node.id && selectedIds.length === 1 && selectedIds[0] === node.id
 }

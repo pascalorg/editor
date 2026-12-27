@@ -8,6 +8,7 @@ import {
   PipeTrapNode,
   registerNode,
 } from '@pascal-app/core'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { pipeFittingDefinition, pipeSegmentDefinition, pipeTrapDefinition } from '@pascal-app/nodes'
 import { builtinAgentOperations } from '@pascal-app/nodes/agent-operations'
 import { linkedPortFixture } from '../__tests__/linked-ports'
@@ -22,7 +23,7 @@ beforeEach(() => {
 afterEach(() => restore())
 const level = LevelNode.parse({})
 const pipe = (path: number[][], diameter = 2) =>
-  PipeSegmentNode.parse({ parentId: level.id, path, diameter })
+  PipeSegmentNode.parse({ parentId: level.id, path, diameter: diameter * 0.0254 })
 const fitting = (fittingType: PipeFittingNode['fittingType'], rotation = [0, 0, 0]) =>
   PipeFittingNode.parse({ parentId: level.id, fittingType, rotation })
 const ports = (node: AnyNode) => nodeRegistry.get(node.type)!.ports!(node)
@@ -47,7 +48,7 @@ test('branch resize carries a sloped coupling and both runs without changing gra
   const newJoint = nextNode(joint, result)
   for (const [i, run] of [a, b].entries()) {
     const next = nextNode(run, result) as PipeSegmentNode
-    expect(next.diameter).toBe(4)
+    expect(next.diameter).toBe(4 * 0.0254)
     expect(next.path[0]).toEqual([...ports(newJoint)[i]!.position])
     expect(next.path[1]).toEqual(run.path[1])
     const grade = (p: PipeSegmentNode) =>
@@ -69,7 +70,7 @@ test('segment scope inserts a reducer while leaving its connected fitting and ne
   for (let i = 0; i < 3; i++)
     expect(reducerPorts[0]!.position[i]).toBeCloseTo(ports(joint)[0]!.position[i]!, 10)
   expect(reducerPorts[1]!.position).toEqual((nextNode(a, result) as PipeSegmentNode).path[0]!)
-  expect(reducerPorts.map((p) => p.diameter)).toEqual([2, 4])
+  expect(reducerPorts.map((p) => p.diameter)).toEqual([2, 4].map((size) => size * 0.0254))
 })
 test('branch traversal stops at junctions and existing size changes', () => {
   for (const kind of ['wye', 'sanitary-tee', 'cross', 'reducer'] as const) {
@@ -86,7 +87,7 @@ test('branch traversal stops at junctions and existing size changes', () => {
 test('a fitting beside a different-size pipe stays fixed', () => {
   const joint = fitting('coupling'),
     a = attached(joint, 0),
-    b = { ...attached(joint, 1), diameter: 3 }
+    b = { ...attached(joint, 1), diameter: 3 * 0.0254 }
   const result = edit(scene(a, b, joint), { nodeId: a.id, diameter: 4, scope: 'branch' }, context)
   expect(nextNode(joint, result)).toEqual({ ...joint, links: expect.any(Array) })
   expect(nextNode(b, result)).toEqual({ ...b, links: expect.any(Array) })
@@ -99,7 +100,7 @@ test('resizing caps keeps pipe endpoints fixed', () => {
   expect(result.changes!.create).toHaveLength(0)
   expect((nextNode(run, result) as PipeSegmentNode).path).toEqual(run.path)
   const nextCap = nextNode(cap, result)
-  expect((nextCap as PipeFittingNode).diameter).toBe(8)
+  expect((nextCap as PipeFittingNode).diameter).toBe(8 * 0.0254)
   ports(cap)[0]!.position.forEach((v, i) => {
     expect(ports(nextCap)[0]!.position[i]).toBeCloseTo(v, 10)
   })
@@ -166,7 +167,7 @@ test('resize tool works through MCP and undoes as one edit', async () => {
   const run = attached(joint, 0)
   const bridge = new SceneBridge()
   const initial = linkedPortFixture(scene({ ...level, children: [run.id, joint.id] }, run, joint))
-  bridge.setScene(initial, [level.id])
+  bridge.setScene(initial, [level.id], familyVersionFields())
   bridge.clearHistory()
   const server = new McpServer({ name: 'pipe-resize-test', version: '0.0.0' })
   registerOperationTool(server, createSceneOperations({ bridge }), {
@@ -183,7 +184,7 @@ test('resize tool works through MCP and undoes as one edit', async () => {
       arguments: { nodeId: run.id, diameter: 4 },
     })
     expect(result.isError).not.toBe(true)
-    expect((bridge.getNodes()[run.id] as PipeSegmentNode).diameter).toBe(4)
+    expect((bridge.getNodes()[run.id] as PipeSegmentNode).diameter).toBe(4 * 0.0254)
     expect(
       Object.values(bridge.getNodes()).filter((node) => node.type === 'pipe-fitting'),
     ).toHaveLength(2)

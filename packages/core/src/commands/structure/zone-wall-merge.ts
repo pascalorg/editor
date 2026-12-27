@@ -60,6 +60,7 @@ export function wallSlice(
   })
   return {
     ...wall,
+    links: [],
     id: id as WallNode['id'],
     start,
     end,

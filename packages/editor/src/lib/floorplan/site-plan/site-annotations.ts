@@ -13,6 +13,7 @@ import {
   type FloorplanGeometry,
   floorPlateRoom,
   heightAt,
+  isNativeSlab,
   isOutdoorRoomType,
   type LevelNode,
   outwardNormal,
@@ -322,15 +323,19 @@ export function contourPrimitives(args: {
   const useSurveyed =
     surveyed !== undefined &&
     surveyed.lines.length > 0 &&
-    Math.abs(stepFt / surveyed.intervalFt - Math.round(stepFt / surveyed.intervalFt)) < 1e-9
+    Math.abs((stepFt * FT) / surveyed.interval - Math.round((stepFt * FT) / surveyed.interval)) <
+      1e-9
   if (useSurveyed) {
     lines = surveyed.lines
-      .filter((l) => Math.abs(l.elevationFt / stepFt - Math.round(l.elevationFt / stepFt)) < 1e-9)
+      .filter(
+        (l) =>
+          Math.abs(l.elevation / (stepFt * FT) - Math.round(l.elevation / (stepFt * FT))) < 1e-9,
+      )
       .map((l) => ({
-        levelM: (l.elevationFt - (datumFt ?? 0)) * FT,
-        absFt: datumFt !== null ? l.elevationFt : null,
+        levelM: l.elevation - (datumFt ?? 0) * FT,
+        absFt: datumFt !== null ? l.elevation / FT : null,
         points: l.points.filter((p) => lot.length < 3 || pointInPolygon(lot, p[0], p[1])) as Pt[],
-        index: isIndex(l.elevationFt),
+        index: isIndex(l.elevation / FT),
       }))
       .filter((c) => c.points.length >= 2)
   } else if (datumFt !== null) {
@@ -1071,7 +1076,7 @@ export function floorTops(
     const n = scene.nodes[childId as AnyNodeId] as
       | (AnyNode & { elevation?: number; metadata?: { floor?: unknown } })
       | undefined
-    if (n?.type !== 'slab') continue
+    if (!isNativeSlab(n)) continue
     // the driveway and walks are paving at grade, never the finish floor
     if (flatworkKindOf(n)) continue
     if (isOutdoorRoomType(floorPlateRoom(n, (id) => scene.nodes[id])?.roomType)) continue

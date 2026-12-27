@@ -328,6 +328,50 @@ describe('ParametricInspector preset field', () => {
     expect(compactBtn.getAttribute('aria-checked')).toBe('true')
   })
 
+  test('presets with a picture show it over the label; one without, or one that does not load, shows a box', async () => {
+    const def = nodeRegistry.get('preset-fixture')!
+    registerNode({
+      ...def,
+      parametrics: {
+        groups: [
+          {
+            label: 'Preset',
+            fields: [
+              {
+                key: 'fixturePreset',
+                kind: 'preset',
+                presets: FIXTURE_PRESETS.map((preset) => ({
+                  ...preset,
+                  ...(preset.id !== 'wide' && { image: `/icons/fixture/${preset.id}.webp` }),
+                })),
+              },
+            ],
+          },
+        ],
+      },
+    } as never)
+    const nodeId = seedFixtures([{}]).fixtures[0]!.id as AnyNodeId
+    await act(async () => root.render(<ParametricInspector nodeId={nodeId} />))
+    const pictures = () =>
+      [...container.querySelectorAll('button[data-preset-id]')].map((card) =>
+        (card.firstElementChild as HTMLElement).dataset.presetPicture === 'image'
+          ? card.querySelector('img')!.getAttribute('src')
+          : (card.firstElementChild as HTMLElement).dataset.presetPicture,
+      )
+    expect(pictures()).toEqual([
+      '/icons/fixture/compact.webp',
+      'fallback',
+      '/icons/fixture/frameless.webp',
+    ])
+    await act(
+      async () =>
+        void container
+          .querySelector('button[data-preset-id="compact"] img')!
+          .dispatchEvent(new dom.Event('error') as never),
+    )
+    expect(pictures()).toEqual(['fallback', 'fallback', '/icons/fixture/frameless.webp'])
+  })
+
   test('produces zero store or override writes while hovering preset cards', async () => {
     const { fixtures } = seedFixtures([{}])
     const nodeId = fixtures[0]!.id as AnyNodeId

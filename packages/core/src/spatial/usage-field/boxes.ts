@@ -1,6 +1,6 @@
-import { floorPlacedOf } from '../../hooks/spatial-grid/built-in-floor-placed'
 import { getFloorPlacedFootprints } from '../../hooks/spatial-grid/floor-placed-footprints'
 import { resolveLevelId } from '../../lib/node-ancestry'
+import { capabilityOf } from '../../registry/registry'
 import type { AnyNode } from '../../schema'
 import { getLevelElevations } from '../../services/storey'
 import { floorUnder, isHidden, type SupportCache } from './support'
@@ -37,7 +37,7 @@ export function boxBodies(nodes: Nodes): { nodes: NodePrisms[]; skipped: Skipped
     const kind = BOX_KINDS[node.type]
     if (!kind || isHidden(node, nodes)) continue
     try {
-      const config = floorPlacedOf(node.type)
+      const config = capabilityOf(node, 'floorPlaced')
       if (!config || (config.applies && !config.applies(node))) continue
       const footprints = getFloorPlacedFootprints(config, node, { nodes })
       if (footprints.length === 0) continue

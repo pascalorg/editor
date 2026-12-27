@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test'
-import { calculateLevelMiters, useLiveNodeOverrides, WallNode, WindowNode } from '@pascal-app/core'
+import { calculateLevelMiters, WallNode } from '@pascal-app/core'
 import { generateExtrudedWall } from '@pascal-app/viewer'
 import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
-import { curtainWallGeometryAdapter } from './curtain-wall-adapter'
 import { buildCurtainWallGeometry } from './curtain-wall-geometry'
 import { buildCurtainWallShadowGeometry } from './curtain-wall-shadow'
 
@@ -53,10 +52,9 @@ test('painted opaque glass casts a pane shadow', () => {
   const glass = new MeshBasicMaterial({ opacity: 1, transparent: false })
   const solid = new MeshBasicMaterial()
   const mesh = new Mesh(visible, [frame, glass, solid])
-  const shadow = new Mesh(buildCurtainWallShadowGeometry(visible, false), new MeshBasicMaterial())
+  const shadow = new Mesh(buildCurtainWallShadowGeometry(visible, true), new MeshBasicMaterial())
   shadow.name = 'curtain-wall-shadow'
   mesh.add(shadow)
-  curtainWallGeometryAdapter.syncAuxiliaryGeometry!(wall, mesh, visible)
   const hit = new Raycaster(new Vector3(0.75, 2.25, 2), new Vector3(0, 0, -1)).intersectObject(
     shadow,
   ).length
@@ -69,7 +67,7 @@ test('painted opaque glass casts a pane shadow', () => {
   solid.dispose()
 })
 
-test('live opening previews defer curtain shadow rebuilding until the final geometry', () => {
+test('live opening previews defer curtain shadow rebuilding until the final geometry', async () => {
   const wall = WallNode.parse({
     start: [0, 0],
     end: [6, 0],
@@ -82,48 +80,30 @@ test('live opening previews defer curtain shadow rebuilding until the final geom
     position: [1.5, 1.5, 0],
     openingShape: 'rounded',
   })
-  const frame = new MeshBasicMaterial()
-  const glass = new MeshBasicMaterial({ transparent: true, opacity: 0.4 })
-  const solid = new MeshBasicMaterial()
-  const visible = buildCurtainWallGeometry(
-    wall,
-    generateExtrudedWall(wall, [], calculateLevelMiters([wall])),
-    [window],
-  )
-  const mesh = new Mesh(visible, [frame, glass, solid])
-  const shadow = new Mesh(buildCurtainWallShadowGeometry(visible, false), new MeshBasicMaterial())
-  shadow.name = 'curtain-wall-shadow'
-  mesh.add(shadow)
-  const committedShadow = shadow.geometry
-
-  useLiveNodeOverrides.getState().set(window.id, {
-    cornerRadius: 0.3,
-    metadata: { deferParentRebuild: true },
-  })
-  const previewGeometry = curtainWallGeometryAdapter.buildGeometry!(
-    wall,
-    generateExtrudedWall(wall, [], calculateLevelMiters([wall])),
-    [window],
-  )
-  curtainWallGeometryAdapter.syncAuxiliaryGeometry!(wall, mesh, previewGeometry)
-  expect(shadow.geometry).toBe(committedShadow)
-
-  useLiveNodeOverrides.getState().clear(window.id)
-  const finalGeometry = curtainWallGeometryAdapter.buildGeometry!(
-    wall,
-    generateExtrudedWall(wall, [], calculateLevelMiters([wall])),
-    [window],
-  )
-  curtainWallGeometryAdapter.syncAuxiliaryGeometry!(wall, mesh, finalGeometry)
-  expect(shadow.geometry).not.toBe(committedShadow)
-
-  committedShadow.dispose()
-  shadow.geometry.dispose()
-  ;(shadow.material as MeshBasicMaterial).dispose()
-  previewGeometry.dispose()
-  finalGeometry.dispose()
-  visible.dispose()
-  frame.dispose()
-  glass.dispose()
-  solid.dispose()
+  const previous = useScene.getState()
+  wall.children = [window.id]
+  useScene.setState({ nodes: { [wall.id]: wall, [window.id]: window } })
+  const view = await mountWalls([wall.id])
+  try {
+    await view.settle()
+    const shadow = () => view.parts(wall.id).find((p) => p.metadata?.shadowOnly)
+    const committed = shadow()
+    expect(committed).toBeDefined()
+    useLiveNodeOverrides
+      .getState()
+      .set(window.id, { cornerRadius: 0.3, metadata: { deferParentRebuild: true } })
+    await view.settle()
+    expect(shadow()).toBe(committed)
+    useLiveNodeOverrides.getState().clear(window.id)
+    await view.settle()
+    expect(shadow()).toBeDefined()
+    expect(shadow()).not.toBe(committed)
+  } finally {
+    useLiveNodeOverrides.getState().clearAll()
+    await view.dispose()
+    useScene.setState(previous, true)
+  }
 })
+
+import { useLiveNodeOverrides, useScene, WindowNode } from '@pascal-app/core'
+import { mountWalls } from '../__tests__/compiled-scene'

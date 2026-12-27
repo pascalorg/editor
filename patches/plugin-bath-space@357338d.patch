@@ -1,0 +1,24 @@
+diff --git a/src/bath-shower/wall-mount.ts b/src/bath-shower/wall-mount.ts
+--- a/src/bath-shower/wall-mount.ts
++++ b/src/bath-shower/wall-mount.ts
+@@ -6,2 +6,3 @@ import {
+   isCurvedWall,
++  isNativeWall,
+   type AnyNode,
+@@ -39,3 +40,3 @@ export function bathEndWallMount(
+   for (const raw of Object.values(nodes))
+-    if (raw.type === 'wall' && raw.parentId === world.parentId)
++    if (isNativeWall(raw) && raw.parentId === world.parentId)
+       effectiveNodes[raw.id] = getEffectiveNode(raw)
+diff --git a/src/shower-divider/session.ts b/src/shower-divider/session.ts
+--- a/src/shower-divider/session.ts
++++ b/src/shower-divider/session.ts
+@@ -4,2 +4,3 @@ import {
+   emitter,
++  isNativeWall,
+   resolveAlignment,
+@@ -86,3 +87,3 @@ export function createDividerSession(levelId: string) {
+     walls = Object.values(nodes).filter(
+-      (n): n is WallNode => n.type === 'wall' && n.parentId === levelId,
++      (n): n is WallNode => isNativeWall(n) && n.parentId === levelId,
+     )

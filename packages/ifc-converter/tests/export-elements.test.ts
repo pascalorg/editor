@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import {
   type AnyNode,
   ColumnNode,
+  ELEMENT_BASE_KINDS,
+  ElementTypeNode,
   type ImportedMeshNode,
   LevelNode,
   resolveStairWinder,
@@ -354,4 +356,60 @@ test('winder export carries actual walking-line going and winding classification
     expect(props.TreadLength).toBeCloseTo(layout.going)
     expect(props.TreadLengthAtInnerSide).toBeCloseTo(layout.narrowEndGoing)
   })
+})
+
+test('explicit path relations survive two IFC passes with a coincident free wall', async () => {
+  const level = LevelNode.parse({
+    id: 'level_path',
+    height: 3,
+    children: ['wall_a', 'wall_b', 'wall_c', 'wall_d'],
+  })
+  const path = (id: string, start: number[], end: number[]) =>
+    WallSchema.parse({ id, parentId: level.id, start, end, height: 3, thickness: 0.16 })
+  const a = path('wall_a', [0, 0], [4, 0]),
+    b = path('wall_b', [4, 0], [4, 3])
+  const c = path('wall_c', [4, 0], [5, 1]),
+    d = path('wall_d', [2, 0], [2, -3])
+  a.links = [
+    { port: 'end', target: b.id, targetPort: 'start', mode: 'linked' },
+    { port: 'through', target: d.id, targetPort: 'start', mode: 'linked' },
+  ]
+  b.links = [{ port: 'start', target: a.id, targetPort: 'end', mode: 'linked' }]
+  d.links = [{ port: 'start', target: a.id, targetPort: 'through', mode: 'linked' }]
+  let nodes: Record<string, AnyNode> = Object.fromEntries([level, a, b, c, d].map((n) => [n.id, n]))
+  for (let pass = 0; pass < 2; pass++) {
+    const { ifc } = buildIfcExport({ nodes, timestamp: EPOCH })
+    expectWellFormedStep(ifc)
+    withModel(ifc, (id) => expect(idsOf(id, WebIFC.IFCRELCONNECTSPATHELEMENTS)).toHaveLength(2))
+    nodes = (
+      await convertIfcToPascal(new TextEncoder().encode(ifc), undefined, {
+        simplify: false,
+        wasmPath,
+      })
+    ).nodes
+    for (const w of [a, b, c, d]) expect(nodes[w.id]).toMatchObject({ links: w.links })
+    nodes[c.id] = { ...nodes[c.id]!, height: 2.7 } as WallNode
+  }
+})
+
+test('scene text that is not an enumeration token cannot add STEP entities', () => {
+  const level = LevelNode.parse({ id: 'level_enum', children: ['wall_a', 'wall_b'] })
+  const type = ElementTypeNode.parse({
+    id: 'element-type_enum',
+    name: 'Wall type',
+    bimClass: 'wall',
+    predefinedType: "NOTDEFINED.);\n#900000=IFCPERSON($,'INJECTED',$,$,$,$,$,$);\n#900001=X(.A",
+    shapeSource: { kind: 'native', recipeId: ELEMENT_BASE_KINDS.wall.recipes[0]! },
+  })
+  const wall = (id: string, start: number[], end: number[]) =>
+    WallSchema.parse({ id, parentId: level.id, start, end, typeId: type.id })
+  const a = wall('wall_a', [0, 0], [4, 0])
+  const b = wall('wall_b', [4, 0], [4, 3])
+  a.links = [{ port: 'constructor', target: b.id, targetPort: 'start', mode: 'linked' }]
+  const nodes = Object.fromEntries([level, type, a, b].map((node) => [node.id, node]))
+  const { ifc } = buildIfcExport({ nodes, timestamp: EPOCH })
+  expectWellFormedStep(ifc)
+  expect(ifc).not.toContain('INJECTED')
+  expect(ifc).toMatch(/IFCWALLTYPE\(.*,\.NOTDEFINED\.\);/)
+  expect(ifc).toMatch(/IFCRELCONNECTSPATHELEMENTS\(.*,\.ATSTART\.,\.NOTDEFINED\.\);/)
 })

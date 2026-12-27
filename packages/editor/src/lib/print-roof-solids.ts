@@ -569,9 +569,8 @@ function blockingDiagnostics(
       cutNodeIds.push(childId)
       continue
     }
-    const definition = nodeRegistry.get(child.type)
-    const roofAccessory = definition?.capabilities.roofAccessory
-    if (!roofAccessory || roofAccessory.buildCut) {
+    const { roofAccessory, cuts } = nodeRegistry.forNode(child)?.capabilities ?? {}
+    if (!roofAccessory || cuts || roofAccessory.buildCut) {
       cutNodeIds.push(child.id)
     }
   }

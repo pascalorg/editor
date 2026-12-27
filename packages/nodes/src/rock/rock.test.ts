@@ -221,7 +221,7 @@ describe('the rock definition', () => {
   test('is a Site element with a tool, a panel and a system', () => {
     expect(rockDefinition.kind).toBe('rock')
     expect(rockDefinition.capabilities.hostable?.parents).toEqual(['site'])
-    expect(rockDefinition.placement?.family).toBe('place-on-surface')
+    expect(rockDefinition.placement).toHaveProperty('goesOn')
     expect(rockDefinition.system).toBeDefined()
     expect(rockDefinition.parametrics?.groups.flatMap((g) => g.fields.map((f) => f.key))).toEqual(
       expect.arrayContaining([

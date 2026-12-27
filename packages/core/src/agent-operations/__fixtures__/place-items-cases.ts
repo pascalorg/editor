@@ -84,7 +84,12 @@ export function hostScene(): SceneGraph {
     thickness: 0.2,
     children: ['door_h'],
   })
-  const door = DoorNode.parse({ id: 'door_h', parentId: wall.id, wallId: wall.id })
+  const door = DoorNode.parse({
+    id: 'door_h',
+    parentId: wall.id,
+    wallId: wall.id,
+    containedIn: wall.parentId,
+  })
   const zone = ZoneNode.parse({ id: 'zone_room', parentId: 'level_h', name: 'Room', polygon: room })
   const ceiling = CeilingNode.parse({ id: 'ceiling_room', parentId: 'level_h', polygon: room })
   const nightstand = ItemNode.parse({

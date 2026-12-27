@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import {
   type AnyNode,
   buildFloorplanContext,
+  FloorOpeningNode,
   floorplanLevelContext,
   floorplanLevelNodes,
   registerNode,
@@ -21,6 +22,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { multiLevelWallFixture } from '../../../../fixtures/multi-level-wall'
 import { doorDefinition } from '../door/definition'
+import { floorOpeningDefinition } from '../floor-opening/definition'
+import { buildFloorOpeningFloorplan } from '../floor-opening/floorplan'
 import { windowDefinition } from '../window/definition'
 import { wallDefinition } from './definition'
 import { buildWallFloorplan, computeWallFloorplanLevelData } from './floorplan'
@@ -60,7 +63,27 @@ test('mounted plans include crossing walls and only the hosted openings in their
   })
   registerNode(doorDefinition)
   registerNode(windowDefinition)
+  // Drawn on the ceiling of the first storey, it is on the plan of the second and cut to its floor.
+  const floors: unknown[] = []
+  registerNode({
+    ...floorOpeningDefinition,
+    floorplan: (node, ctx) => {
+      floors.push(ctx.levelData)
+      return buildFloorOpeningFloorplan(node, ctx)
+    },
+  })
   const { doc, levels, walls, openings, building } = multiLevelWallFixture()
+  const linked = FloorOpeningNode.parse({
+    id: 'floor-opening_linked',
+    parentId: levels[0]!.id,
+    drawnOn: 'ceiling',
+    cutsAdjacent: true,
+    polygon: [
+      [1, 1],
+      [2, 1],
+      [2, 2],
+    ],
+  })
   const upperJunction = WallNode.parse({
     id: 'wall_upper_junction',
     parentId: levels[2]!.id,
@@ -74,7 +97,7 @@ test('mounted plans include crossing walls and only the hosted openings in their
     end: [25, 0],
   })
   doc.transact({ origin: 'local', history: 'ignore' }, (tx) =>
-    tx.createNodes([{ node: upperJunction }, { node: upperDistant }]),
+    tx.createNodes([{ node: upperJunction }, { node: upperDistant }, { node: linked }]),
   )
   const scene = doc.snapshot()
   useScene.setState({ nodes: scene.nodes, rootNodeIds: scene.rootNodeIds, installedPlugins: [] })
@@ -97,6 +120,8 @@ test('mounted plans include crossing walls and only the hosted openings in their
         )
       })
       for (const wall of walls) expect(displayed()).toContain(wall.id)
+      expect(displayed().includes(linked.id)).toBe(i < 2)
+      if (i === 1) expect(floors.at(-1)).toBeDefined()
       for (const opening of openings)
         expect(displayed().includes(opening.id)).toBe(opening.id.endsWith(String(i)))
       expect(cuts.get(walls[0]!.id)).toEqual(i ? [`door_multi${i}`] : [])

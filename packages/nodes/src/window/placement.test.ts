@@ -3,7 +3,7 @@ import { WindowNode } from '@pascal-app/core'
 import { windowDefinition } from './definition'
 
 test('the family type choices restore the sill and opening direction across every type', () => {
-  const choices = windowDefinition.placement!.choices!
+  const choices = windowDefinition.toolChoices!
   let draft = WindowNode.parse(windowDefinition.defaults())
   expect(draft.frameThickness).toBe(0.02)
   expect(draft.casingFaceA).toBe(true)

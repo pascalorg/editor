@@ -1,4 +1,5 @@
-import type { ZoneNode } from '../schema'
+import { queryNodes } from '../runtime/node-queries'
+import type { AnyNode, ZoneNode } from '../schema'
 import { DEFAULT_DECK_BOARDS, deckBoardThickness } from './deck-boards'
 
 /**
@@ -83,6 +84,10 @@ type RoomZoneLike = {
   boundarySeparatorIds?: readonly string[]
 }
 
+function roomZones(nodes: Record<string, RoomZoneLike | undefined>) {
+  return queryNodes<ZoneNode>(nodes as Record<string, AnyNode>, { type: 'zone' })
+}
+
 /**
  * Whether a room is open to the outside, so it should be lit and metered as outdoors — not as a
  * sealed interior — however it is covered. A covered porch, a deck, a patio, a room marked `open`,
@@ -98,15 +103,17 @@ type RoomZoneLike = {
 export function isOpenAirRoom(
   nodes: Record<string, RoomZoneLike | undefined>,
   zone: RoomZoneLike,
+  counts?: ReadonlyMap<string, number>,
 ): boolean {
   if (isOutdoorRoomType(zone.roomType)) return true
   if (zone.enclosureStatus === 'open') return true
   if (zone.enclosureStatus === 'enclosed' && !zone.autoFromWalls) return false
   const separators = zone.boundarySeparatorIds ?? []
   if (separators.length === 0) return false
+  if (counts)
+    return separators.some((sep) => (counts.get(sep) ?? 0) <= (zone.spaceRole === 'room' ? 1 : 0))
   const shared = new Set<string>()
-  for (const id in nodes) {
-    const other = nodes[id]
+  for (const other of roomZones(nodes)) {
     if (
       other?.type !== 'zone' ||
       other.id === zone.id ||
@@ -117,6 +124,28 @@ export function isOpenAirRoom(
     for (const sep of other.boundarySeparatorIds ?? []) shared.add(sep)
   }
   return separators.some((sep) => !shared.has(sep))
+}
+
+/** Count each room once per threshold, including open rooms that still share an edge. */
+export function openAirRoomIds(nodes: Record<string, RoomZoneLike | undefined>) {
+  const counts = new Map<string, Map<string, number>>()
+  const rooms: RoomZoneLike[] = []
+  for (const zone of roomZones(nodes)) {
+    rooms.push(zone)
+    const level = zone.parentId ?? ''
+    let levelCounts = counts.get(level)
+    if (!levelCounts) {
+      levelCounts = new Map()
+      counts.set(level, levelCounts)
+    }
+    if (zone.spaceRole === 'room')
+      for (const sep of new Set(zone.boundarySeparatorIds))
+        levelCounts.set(sep, (levelCounts.get(sep) ?? 0) + 1)
+  }
+  const open = new Set<string>()
+  for (const zone of rooms)
+    if (zone.id && isOpenAirRoom(nodes, zone, counts.get(zone.parentId ?? ''))) open.add(zone.id)
+  return open
 }
 
 /**
@@ -131,8 +160,10 @@ export function isOpenAirRoom(
  */
 export function openPlanRoomGroups(
   nodes: Record<string, RoomZoneLike | undefined>,
+  open: ReadonlySet<string> = openAirRoomIds(nodes),
 ): Map<string, string> {
   const parent = new Map<string, string>()
+  const sizes = new Map<string, number>()
   const find = (x: string): string => {
     let root = x
     while (parent.get(root) !== root) root = parent.get(root)!
@@ -148,14 +179,17 @@ export function openPlanRoomGroups(
     const rb = find(b)
     if (ra === rb) return
     // Keep the lower id as the root so the group id is stable across rebuilds.
-    if (ra < rb) parent.set(rb, ra)
-    else parent.set(ra, rb)
+    // biome-ignore lint/complexity/useMathMinMax: These are string ids.
+    const root = ra < rb ? ra : rb
+    const other = root === ra ? rb : ra
+    parent.set(other, root)
+    sizes.set(root, (sizes.get(root) ?? 1) + (sizes.get(other) ?? 1))
+    sizes.delete(other)
   }
   const rooms: { id: string; seps: readonly string[] }[] = []
-  for (const id in nodes) {
-    const z = nodes[id]
-    if (z?.type !== 'zone' || z.spaceRole !== 'room' || isOpenAirRoom(nodes, z)) continue
-    const zid = z.id ?? id
+  for (const z of roomZones(nodes)) {
+    if (z.spaceRole !== 'room' || open.has(z.id)) continue
+    const zid = z.id
     parent.set(zid, zid)
     rooms.push({ id: zid, seps: z.boundarySeparatorIds ?? [] })
   }
@@ -173,8 +207,7 @@ export function openPlanRoomGroups(
   for (const room of rooms) {
     const root = find(room.id)
     // Only rooms actually merged with another carry a group; singletons stay implicit.
-    if (root !== room.id || rooms.some((r) => r.id !== room.id && find(r.id) === root))
-      groups.set(room.id, root)
+    if (sizes.has(root)) groups.set(room.id, root)
   }
   return groups
 }

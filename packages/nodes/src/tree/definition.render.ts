@@ -1,4 +1,4 @@
-import { storedPlacementFrame, TreeNode } from '@pascal-app/core'
+import { coreDefinitions, storedPlacementFrame, TreeNode } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildTreeFloorplan } from './floorplan'
@@ -17,8 +17,23 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
     return defaults
   },
   capabilities: {
+    ...coreDefinitions['tree'],
     exterior: true,
-    revealOnEdit: ['position', 'form', 'heightM', 'spreadM', 'foliage', 'density', 'seed'],
+    revealOnEdit: [
+      'position',
+      'form',
+      'heightM',
+      'spreadM',
+      'foliage',
+      'density',
+      'branchDensity',
+      'leafScale',
+      'trunkThickness',
+      'bark',
+      'season',
+      'weather',
+      'seed',
+    ],
     drawTool: true,
     movable: {
       axes: ['x', 'z'],
@@ -29,7 +44,7 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
     },
     selectable: { hitVolume: 'mesh' },
     deletable: true,
-    duplicable: false,
+
     presettable: false,
     hostable: { parents: ['site'] },
     surfaces: { hosting: false },
@@ -51,6 +66,6 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
   },
   mcp: {
     description:
-      'A procedural Site tree: form, height and crown spread in metres, foliage colour, density and seed. Position is Site XZ with stored Y=0; its base follows the ground.',
+      'A procedural Site tree: form, height and crown spread in metres, foliage colour, density, season, weather and seed. Position is Site XZ with stored Y=0; its base follows the ground.',
   },
 }

@@ -5,9 +5,10 @@
 
 import {
   getWallCurveFrameAt,
-  getWallCurveLength,
+  getWallCurveStationAtPoint,
   getWallFaceOffsets,
   isCurvedWall,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 
@@ -15,6 +16,10 @@ export type WallPlanPoint = [number, number]
 
 /** Which kind of existing-geometry snap produced a drafted point. */
 export type WallDraftSnapKind = 'endpoint' | 'midpoint' | 'intersection' | 'wall'
+
+/** A line to catch: straight, one arc, or through `points` where it bends freely. */
+export type SnapLine = WallNode & { points?: readonly WallPlanPoint[] }
+const isBent = (line: SnapLine) => !!line.points || isCurvedWall(line)
 
 export type WallSnapRadii = Partial<Record<WallDraftSnapKind, number>>
 
@@ -34,33 +39,16 @@ export type WallDraftSnapResult = {
   targetWallIds: string[]
 }
 
-export const WALL_JOIN_SNAP_RADIUS = 0.35
-// Tight capture radius for the connectivity snap that runs in NON-magnetic modes
-// (grid / off / angles). Joining an existing wall is treated as connectivity —
-// separate from the 'lines' magnetic alignment — so a room can still close in
-// those modes: within this distance of a wall the endpoint sticks onto it (and
-// the beacon shows); beyond it, positioning is left to the mode. Kept small so
-// only the last few cm near a wall stick, well above the room-detection junction
-// tolerance so a captured endpoint always registers as connected.
-export const WALL_CONNECT_SNAP_RADIUS = 0.05
-// Generous radius for snapping to an *existing* wall's endpoint while
-// drafting. Larger than `WALL_JOIN_SNAP_RADIUS` because endpoint snap
-// is the strongest user intent (closing a polygon, attaching to a
-// corner) and the cursor never lands pixel-perfect on a corner.
-export const WALL_ENDPOINT_SNAP_RADIUS = 0.7
-// Discrete "special point" snaps taken from the raw cursor (like the
-// endpoint snap) but slightly tighter — a corner is the strongest intent,
-// a midpoint / crossing is the next tier down.
-export const WALL_MIDPOINT_SNAP_RADIUS = 0.5
-export const WALL_INTERSECTION_SNAP_RADIUS = 0.5
-
 export function distanceSquared(a: WallPlanPoint, b: WallPlanPoint): number {
   const dx = a[0] - b[0]
   const dz = a[1] - b[1]
   return dx * dx + dz * dz
 }
 
-export function projectPointOntoWall(point: WallPlanPoint, wall: WallNode): WallPlanPoint | null {
+export function projectPointOntoWall(
+  point: WallPlanPoint,
+  wall: Pick<WallNode, 'start' | 'end'>,
+): WallPlanPoint | null {
   const [x1, z1] = wall.start
   const [x2, z2] = wall.end
   const dx = x2 - x1
@@ -78,13 +66,29 @@ export function projectPointOntoWall(point: WallPlanPoint, wall: WallNode): Wall
   return [x1 + dx * t, z1 + dz * t]
 }
 
+/** The nearest point of a line's body, off its ends unless it bends. */
+function nearestOnBody(point: WallPlanPoint, line: SnapLine): WallPlanPoint | null {
+  if (line.points) {
+    let best: WallPlanPoint | null = null
+    for (let index = 1; index < line.points.length; index += 1) {
+      const [start, end] = [line.points[index - 1]!, line.points[index]!]
+      const at = projectPointOntoWall(point, { start, end }) ?? end
+      if (!best || distanceSquared(point, at) < distanceSquared(point, best)) best = at
+    }
+    return best
+  }
+  if (!isCurvedWall(line)) return projectPointOntoWall(point, line)
+  const { x, y } = getWallCurveFrameAt(line, getWallCurveStationAtPoint(line, point)).point
+  return [x, y]
+}
+
 export function findWallSnapTarget(
   point: WallPlanPoint,
-  walls: WallNode[],
+  walls: readonly SnapLine[],
   options?: { ignoreWallIds?: string[]; radius?: number },
 ): WallPlanPoint | null {
   const ignoreWallIds = new Set(options?.ignoreWallIds ?? [])
-  const radiusSquared = (options?.radius ?? WALL_JOIN_SNAP_RADIUS) ** 2
+  const radiusSquared = (options?.radius ?? TUNING.wall.join) ** 2
   let bestTarget: WallPlanPoint | null = null
   let bestDistanceSquared = Number.POSITIVE_INFINITY
 
@@ -93,17 +97,7 @@ export function findWallSnapTarget(
       continue
     }
 
-    const candidates: Array<WallPlanPoint | null> = [wall.start, wall.end]
-
-    if (isCurvedWall(wall)) {
-      const sampleCount = Math.max(8, Math.ceil(getWallCurveLength(wall) / 0.3))
-      for (let index = 0; index <= sampleCount; index += 1) {
-        const frame = getWallCurveFrameAt(wall, index / sampleCount)
-        candidates.push([frame.point.x, frame.point.y])
-      }
-    } else {
-      candidates.push(projectPointOntoWall(point, wall))
-    }
+    const candidates = [wall.start, wall.end, nearestOnBody(point, wall)]
     for (const candidate of candidates) {
       if (!candidate) {
         continue
@@ -144,8 +138,8 @@ type WallBodyFrame = {
   along: (q: WallPlanPoint) => number
 }
 
-function wallBodyFrame(wall: WallNode): WallBodyFrame | null {
-  if (isCurvedWall(wall)) return null
+function wallBodyFrame(wall: SnapLine): WallBodyFrame | null {
+  if (isBent(wall)) return null
   const [x1, z1] = wall.start
   const length = Math.hypot(wall.end[0] - x1, wall.end[1] - z1)
   if (length < 1e-9) return null
@@ -206,7 +200,7 @@ function cornerJunctionAt(
  */
 export function findWallBodySnapTarget(
   point: WallPlanPoint,
-  walls: WallNode[],
+  walls: readonly SnapLine[],
   options?: {
     ignoreWallIds?: string[]
     placed?: WallPlanPoint
@@ -217,7 +211,7 @@ export function findWallBodySnapTarget(
   const ignored = new Set(options?.ignoreWallIds ?? [])
   const placed = options?.placed ?? point
   const start = options?.start
-  const margin = options?.margin ?? WALL_CONNECT_SNAP_RADIUS
+  const margin = options?.margin ?? TUNING.wall.touch
   const frames = walls.flatMap((wall) => {
     const frame = ignored.has(wall.id) ? null : wallBodyFrame(wall)
     return frame ? [frame] : []
@@ -269,7 +263,7 @@ export function findWallBodySnapTarget(
  */
 export function wallIdsAtSnapPoint(
   point: WallPlanPoint,
-  walls: WallNode[],
+  walls: readonly SnapLine[],
   ignoreWallIds?: string[],
   tolerance = 1e-6,
 ): string[] {
@@ -287,22 +281,8 @@ export function wallIdsAtSnapPoint(
       continue
     }
 
-    if (isCurvedWall(wall)) {
-      const sampleCount = Math.max(8, Math.ceil(getWallCurveLength(wall) / 0.3))
-      for (let index = 1; index < sampleCount; index += 1) {
-        const frame = getWallCurveFrameAt(wall, index / sampleCount)
-        if (distanceSquared(point, [frame.point.x, frame.point.y]) <= toleranceSquared) {
-          ids.push(wall.id)
-          break
-        }
-      }
-      continue
-    }
-
-    const projected = projectPointOntoWall(point, wall)
-    if (projected && distanceSquared(point, projected) <= toleranceSquared) {
-      ids.push(wall.id)
-    }
+    const nearest = nearestOnBody(point, wall)
+    if (nearest && distanceSquared(point, nearest) <= toleranceSquared) ids.push(wall.id)
   }
 
   return ids
@@ -317,9 +297,9 @@ export function wallIdsAtSnapPoint(
  */
 export function findWallEndpointFromRaw(
   point: WallPlanPoint,
-  walls: WallNode[],
+  walls: readonly SnapLine[],
   ignoreWallIds?: string[],
-  radius = WALL_ENDPOINT_SNAP_RADIUS,
+  radius = TUNING.wall.corner,
 ): WallPlanPoint | null {
   const ignored = new Set(ignoreWallIds ?? [])
   const radiusSquared = radius ** 2
@@ -340,7 +320,8 @@ export function findWallEndpointFromRaw(
 }
 
 /** Midpoint of a wall — curve midpoint for curved walls, segment midpoint otherwise. */
-function wallMidpoint(wall: WallNode): WallPlanPoint {
+function wallMidpoint(wall: SnapLine): WallPlanPoint {
+  if (wall.points) return wall.points[wall.points.length >> 1]!
   if (isCurvedWall(wall)) {
     const frame = getWallCurveFrameAt(wall, 0.5)
     return [frame.point.x, frame.point.y]
@@ -348,12 +329,12 @@ function wallMidpoint(wall: WallNode): WallPlanPoint {
   return [(wall.start[0] + wall.end[0]) / 2, (wall.start[1] + wall.end[1]) / 2]
 }
 
-/** Nearest wall midpoint to the raw cursor, within `WALL_MIDPOINT_SNAP_RADIUS`. */
+/** Nearest wall midpoint to the raw cursor, within `TUNING.wall.middle`. */
 export function findWallMidpointFromRaw(
   point: WallPlanPoint,
-  walls: WallNode[],
+  walls: readonly SnapLine[],
   ignoreWallIds?: string[],
-  radius = WALL_MIDPOINT_SNAP_RADIUS,
+  radius = TUNING.wall.middle,
 ): WallPlanPoint | null {
   const ignored = new Set(ignoreWallIds ?? [])
   const radiusSquared = radius ** 2
@@ -397,18 +378,24 @@ function segmentIntersection(
 
 /**
  * Nearest point where two existing straight walls cross, within
- * `WALL_INTERSECTION_SNAP_RADIUS`. Curved walls are skipped. O(n²) over the
- * level's walls — fine at editor scale.
+ * `TUNING.wall.crossing`. Curved walls are skipped.
  */
 export function findWallIntersectionFromRaw(
   point: WallPlanPoint,
-  walls: WallNode[],
+  walls: readonly SnapLine[],
   ignoreWallIds?: string[],
-  radius = WALL_INTERSECTION_SNAP_RADIUS,
+  radius = TUNING.wall.crossing,
 ): WallPlanPoint | null {
   const ignored = new Set(ignoreWallIds ?? [])
-  const straight = walls.filter((wall) => !ignored.has(wall.id) && !isCurvedWall(wall))
   const radiusSquared = radius ** 2
+  // Two lines can only cross here if both pass here.
+  const straight = walls.filter((wall) => {
+    if (ignored.has(wall.id) || isBent(wall)) return false
+    const nearest = projectPointOntoWall(point, wall)
+    return [wall.start, wall.end, nearest].some(
+      (at) => at && distanceSquared(point, at) <= radiusSquared,
+    )
+  })
   let best: WallPlanPoint | null = null
   let bestDistSq = Number.POSITIVE_INFINITY
 
@@ -468,7 +455,7 @@ export const WALL_CHAIN_JOIN_TOLERANCE = 1e-3
  */
 export function chainEndJoinsExistingWall(
   end: WallPlanPoint,
-  walls: WallNode[],
+  walls: readonly SnapLine[],
   chainWallIds: string[],
   tolerance = WALL_CHAIN_JOIN_TOLERANCE,
 ): boolean {
@@ -505,7 +492,7 @@ export function chainEndJoinsExistingWall(
  */
 export function findWallSpecialPointSnap(
   point: WallPlanPoint,
-  walls: WallNode[],
+  walls: readonly SnapLine[],
   ignoreWallIds?: string[],
   radii?: WallSnapRadii,
 ): WallDraftSnapResult | null {

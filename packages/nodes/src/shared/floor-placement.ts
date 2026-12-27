@@ -7,10 +7,9 @@ import {
   resolveAlignment,
   sceneRegistry,
   snapPointToGrid,
+  TUNING,
 } from '@pascal-app/core'
 import { Vector3 } from 'three'
-
-export const FLOOR_PLACEMENT_ALIGNMENT_THRESHOLD_M = 0.08
 
 export type FloorPlacementClickTriggerEvent = GridEvent | NodeEvent<AnyNode>
 
@@ -78,7 +77,7 @@ export function resolveAlignedFloorPlacement({
       ? resolveAlignment({
           moving: movingFootprintAnchors(node, sx, sz, rotationY),
           candidates,
-          threshold: FLOOR_PLACEMENT_ALIGNMENT_THRESHOLD_M,
+          threshold: TUNING.line.align,
         })
       : null
 

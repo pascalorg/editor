@@ -488,7 +488,26 @@ test.each([
       ),
     }
     const upgraded = normalizeScene(legacy, { strict: true })
-    expect(upgraded.report.heldElements).toBeGreaterThan(0)
+    if (_name === 'rack hall') {
+      expect(
+        Object.values(legacy.nodes).filter((n) => n.type === 'element' && n.bimClass === 'slab')
+          .length,
+      ).toBeGreaterThan(0)
+      expect(upgraded.report.heldElements).toBe(0)
+      expect(upgraded.scene.nodes.element_floor).toMatchObject({
+        type: 'slab',
+        typeId: 'element-type_floor',
+      })
+      expect(upgraded.scene.nodes.element_floor).not.toHaveProperty('polygon')
+    } else {
+      expect(upgraded.report.heldElements).toBe(0)
+      const windows = Object.values(legacy.nodes).filter(
+        (n) => n.type === 'element' && n.bimClass === 'window',
+      )
+      expect(windows.length).toBeGreaterThan(0)
+      for (const window of windows)
+        expect(upgraded.scene.nodes[window.id]).toMatchObject({ type: 'window', id: window.id })
+    }
     const loaded = new SceneDocument(upgraded.scene as ReturnType<SceneDocument['snapshot']>)
     const before = createBuiltinGeometryBuilder(saved.nodes)
     const after = createBuiltinGeometryBuilder(loaded.view().nodes)

@@ -6,6 +6,7 @@ import {
   fusesAtCorner,
   getOpeningWallPlacement,
   getWallThickness,
+  isNativeWall,
   type OpeningCasingHost,
   openingCasingWidth,
   openingExteriorFace,
@@ -129,7 +130,7 @@ export function resolveWindowGeometryDependencies(
 ): WindowGeometryDeps {
   const effective = options?.effectiveNode ?? (<T extends AnyNode>(candidate: T) => candidate)
   const parent = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
-  const wall = parent?.type === 'wall' ? effective(parent as WallNode) : undefined
+  const wall = isNativeWall(parent) ? effective(parent as WallNode) : undefined
   const wallThickness = wall ? getWallThickness(wall) : DEFAULT_WALL_THICKNESS
   const frameDepth = resolveOpeningFrameDepth(node, wallThickness)
 
@@ -144,7 +145,7 @@ export function resolveWindowGeometryDependencies(
   )
   const wallDepth =
     casingHost?.thickness ??
-    (hostNode?.type === 'wall' ? getWallThickness(effective(hostNode as WallNode)) : frameDepth)
+    (isNativeWall(hostNode) ? getWallThickness(effective(hostNode as WallNode)) : frameDepth)
   const exteriorFace = openingExteriorFace(node, nodes)
   const facing = openingHostFacing({ rotation: [0, placement.rotation[1], 0] })
   const exteriorSign = ((exteriorFace === 'a' ? 1 : -1) * facing) as 1 | -1

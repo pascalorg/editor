@@ -21,6 +21,7 @@ import {
 import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
 import { withSelectionHarness } from '../test-utils/selection-harness'
+import { declareRoomKinds } from './__fixtures__/declared-room-kinds'
 import {
   finishFloorRegion,
   moveFloorRegion,
@@ -47,6 +48,8 @@ import {
 import { usePaintRegionMode } from './paint-region-mode'
 import { applyRoomPlan } from './room-structure-commands'
 import { sfxEmitter } from './sfx-bus'
+
+declareRoomKinds()
 
 type P = FloorRegionPoint
 

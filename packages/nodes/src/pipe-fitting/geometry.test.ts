@@ -9,8 +9,8 @@ function fitting(fittingType: PipeFittingNode['fittingType']) {
   return PipeFittingNode.parse({
     ...pipeFittingDefinition.defaults(),
     fittingType,
-    diameter: 3,
-    diameter2: 2,
+    diameter: 3 * 0.0254,
+    diameter2: 2 * 0.0254,
   })
 }
 

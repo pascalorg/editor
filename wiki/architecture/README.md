@@ -6,6 +6,7 @@ Canonical rules for code that touches `packages/core`, `packages/viewer`, `packa
 
 | Page | Covers |
 |---|---|
+| [Scene objects](scene-index.md) | Scene search, occurrence properties, measurements and agent queries |
 | [layers](layers.md) | Three.js layer constants, ownership, and rendering separation |
 | [systems](systems.md) | Core and viewer systems architecture |
 | [construction-animation](construction-animation.md) | The construction reveal's events (`subscribeRevealEvents`), the weight of a landing, the roof that lifts out of the way of the furniture, the build in reverse for an undo (`retractNodes`), and Follow Pascal |
@@ -26,6 +27,7 @@ Canonical rules for code that touches `packages/core`, `packages/viewer`, `packa
 | [viewer-isolation](viewer-isolation.md) | Keeping `@pascal-app/viewer` editor-agnostic |
 | [capture-runtime](capture-runtime.md) | Open capture protocol, host source boundary, static/live viewer layers, and stream extension |
 | [selection-managers](selection-managers.md) | Two-layer selection (viewer + editor), events, outliner |
+| [Opening schedules](opening-data.md) | Find and select openings, edit dimensions and review a batch |
 | [selection-groups](selection-groups.md) | Session multi-select groups (Ctrl/Cmd+G), expand-on-click, how they differ from collections |
 | [scene-registry](scene-registry.md) | Global node ID → Object3D map and `useRegistry` |
 | [spatial-queries](spatial-queries.md) | Placement validation (`canPlaceOnFloor`/`Wall`/`Ceiling`) for tools |

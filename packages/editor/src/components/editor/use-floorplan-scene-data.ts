@@ -1,30 +1,21 @@
 'use client'
-
 import {
   type AnyNode,
   type BuildingNode,
-  type CeilingNode,
-  type DoorNode,
   type FenceNode,
   type GuideNode,
+  isNativeWall,
   type LevelNode,
-  type RoofNode,
+  nodeAt,
   type SiteNode,
-  type SlabNode,
-  type SpawnNode,
   useLiveTransforms,
   useScene,
   type WallNode,
-  type WindowNode,
-  type ZoneNode as ZoneNodeType,
 } from '@pascal-app/core'
 import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { shallow } from 'zustand/shallow'
-import { collectLevelDescendants } from '../../lib/floorplan'
 import useEditor from '../../store/use-editor'
 import { isViewVisible, VIEW_2D } from '../../store/view-layout'
-
-type OpeningNode = WindowNode | DoorNode
 
 type ReadableStore<S> = {
   getState: () => S
@@ -75,8 +66,8 @@ function useLevelChildren<TNode extends AnyNode>(
         return [] as TNode[]
       }
 
-      const levelNode = state.nodes[levelId]
-      if (levelNode?.type !== 'level') {
+      const levelNode = nodeAt(state.nodes, levelId, 'level')
+      if (!levelNode) {
         return [] as TNode[]
       }
 
@@ -97,13 +88,12 @@ export function useFloorplanSceneData({
   const shown = useEditor((state) => isViewVisible(state, VIEW_2D))
   const levelNode = useStoreWhileShown(
     useScene,
-    (state) => (levelId ? (state.nodes[levelId] as LevelNode | undefined) : undefined),
+    (state) => nodeAt(state.nodes, levelId, 'level'),
     shown,
   )
-  const currentBuildingId =
-    levelNode?.type === 'level' && levelNode.parentId
-      ? (levelNode.parentId as BuildingNode['id'])
-      : buildingId
+  const currentBuildingId = levelNode?.parentId
+    ? (levelNode.parentId as BuildingNode['id'])
+    : buildingId
 
   // Live transform override — when the building is mid-drag (the move
   // tool publishes per-frame pose to useLiveTransforms), the floor-plan
@@ -119,8 +109,8 @@ export function useFloorplanSceneData({
     useScene,
     (state) => {
       if (!currentBuildingId) return 0
-      const node = state.nodes[currentBuildingId]
-      return node?.type === 'building' ? (node.rotation[1] ?? 0) : 0
+      const node = nodeAt(state.nodes, currentBuildingId, 'building')
+      return node ? (node.rotation[1] ?? 0) : 0
     },
     shown,
   )
@@ -133,10 +123,8 @@ export function useFloorplanSceneData({
         return DEFAULT_BUILDING_POSITION
       }
 
-      const node = state.nodes[currentBuildingId]
-      return node?.type === 'building'
-        ? (node.position as [number, number, number])
-        : DEFAULT_BUILDING_POSITION
+      const node = nodeAt(state.nodes, currentBuildingId, 'building')
+      return node ? (node.position as [number, number, number]) : DEFAULT_BUILDING_POSITION
     },
     shown,
   )
@@ -146,8 +134,8 @@ export function useFloorplanSceneData({
     useScene,
     (state) => {
       for (const rootNodeId of state.rootNodeIds) {
-        const node = state.nodes[rootNodeId]
-        if (node?.type === 'site') {
+        const node = nodeAt(state.nodes, rootNodeId, 'site')
+        if (node) {
           return node as SiteNode
         }
       }
@@ -164,30 +152,23 @@ export function useFloorplanSceneData({
         return [] as LevelNode[]
       }
 
-      const buildingNode = state.nodes[currentBuildingId]
-      if (buildingNode?.type !== 'building') {
+      const buildingNode = nodeAt(state.nodes, currentBuildingId, 'building')
+      if (!buildingNode) {
         return [] as LevelNode[]
       }
 
       return buildingNode.children
-        .map((childId) => state.nodes[childId])
-        .filter((node): node is LevelNode => node?.type === 'level')
+        .flatMap((childId) => nodeAt(state.nodes, childId, 'level') ?? [])
         .sort((a, b) => a.level - b.level)
     },
     shown,
     shallow,
   )
 
-  const walls = useLevelChildren(levelId, (node): node is WallNode => node?.type === 'wall', shown)
+  const walls = useLevelChildren(levelId, (node): node is WallNode => isNativeWall(node), shown)
   const fences = useLevelChildren(
     levelId,
     (node): node is FenceNode => node?.type === 'fence',
-    shown,
-  )
-  const slabs = useLevelChildren(levelId, (node): node is SlabNode => node?.type === 'slab', shown)
-  const ceilings = useLevelChildren(
-    levelId,
-    (node): node is CeilingNode => node?.type === 'ceiling',
     shown,
   )
   const levelGuides = useLevelChildren(
@@ -195,95 +176,15 @@ export function useFloorplanSceneData({
     (node): node is GuideNode => node?.type === 'guide',
     shown,
   )
-  const zones = useLevelChildren(
-    levelId,
-    (node): node is ZoneNodeType => node?.type === 'zone',
-    shown,
-  )
-  const spawns = useLevelChildren(
-    levelId,
-    (node): node is SpawnNode => node?.type === 'spawn',
-    shown,
-  )
-  const roofs = useStoreWhileShown(
-    useScene,
-    (state) => {
-      if (!levelId) {
-        return [] as RoofNode[]
-      }
-
-      const nextLevelNode = state.nodes[levelId]
-      if (nextLevelNode?.type !== 'level') {
-        return [] as RoofNode[]
-      }
-
-      return nextLevelNode.children
-        .map((childId) => state.nodes[childId])
-        .filter((node): node is RoofNode => node?.type === 'roof' && node.visible !== false)
-    },
-    shown,
-    shallow,
-  )
-  const openings = useStoreWhileShown(
-    useScene,
-    (state) => {
-      if (!levelId) {
-        return [] as OpeningNode[]
-      }
-
-      const nextLevelNode = state.nodes[levelId]
-      if (nextLevelNode?.type !== 'level') {
-        return [] as OpeningNode[]
-      }
-
-      const nextWalls = nextLevelNode.children
-        .map((childId) => state.nodes[childId])
-        .filter((node): node is WallNode => node?.type === 'wall')
-
-      return nextWalls.flatMap((wall) =>
-        wall.children
-          .map((childId) => state.nodes[childId])
-          .filter((node): node is OpeningNode => node?.type === 'window' || node?.type === 'door'),
-      )
-    },
-    shown,
-    shallow,
-  )
-  const levelDescendantNodes = useStoreWhileShown(
-    useScene,
-    (state) => {
-      if (!levelId) {
-        return [] as AnyNode[]
-      }
-
-      const nextLevelNode = state.nodes[levelId]
-      if (nextLevelNode?.type !== 'level') {
-        return [] as AnyNode[]
-      }
-
-      return collectLevelDescendants(nextLevelNode, state.nodes as Record<string, AnyNode>)
-    },
-    shown,
-    shallow,
-  )
-
   return {
     buildingPosition,
-    committedBuildingPosition,
     buildingRotationY,
     currentBuildingId,
-    ceilings,
     fences,
     floorplanLevels,
-    levelDescendantNodes,
     levelGuides,
     levelNode,
-    openings,
-    roofs,
     site,
-    slabs,
-    spawns,
     walls,
-    zones,
   }
 }

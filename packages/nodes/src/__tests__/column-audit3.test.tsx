@@ -25,15 +25,16 @@ import {
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
 import { MoveRegistryNodeTool, useEditor, useInteractionScope } from '@pascal-app/editor'
-import { useViewer, WallSystem } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import { events, type RootStore } from '@react-three/fiber'
-import { act, create } from '@react-three/test-renderer'
+import { act } from '@react-three/test-renderer'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D, Vector3 } from 'three'
 import { resolveItemTransform } from '../item/floorplan'
 import { restingNodePlanFrame } from '../shared/resting-surface-plan'
 import {
   boxAsset as asset,
   CatalogMover,
+  mountCompiled as create,
   installMountedScene,
   LevelScene,
   boxRecipe as recipe,
@@ -60,7 +61,6 @@ function Scene({ mover, child }: { mover?: Mover; child?: AnyNode }) {
           <MoveRegistryNodeTool node={child} />
         ))}
       <SceneSystems />
-      <WallSystem />
     </>
   )
 }

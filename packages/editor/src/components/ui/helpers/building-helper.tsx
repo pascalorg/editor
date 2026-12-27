@@ -1,4 +1,4 @@
-import { usePascalI18n } from '@pascal-app/core'
+import { keyLabel, usePascalI18n } from '@pascal-app/core'
 import type { HudTitle } from '../../../lib/hud-title'
 import { ContextualHelperPanel } from './contextual-helper-panel'
 
@@ -16,7 +16,7 @@ export function BuildingHelper({ showRotate, title = null }: BuildingHelperProps
       title={title}
       hints={[
         { keys: ['Left click'], label: i18n._({ id: 'editor.helpers.buildingHelper.placeBuilding', message: 'Place building' }) },
-        ...(showRotate ? [{ keys: ['R', 'T'], label: i18n._({ id: 'editor.helpers.buildingHelper.rotate', message: 'Rotate' }) }] : []),
+        ...(showRotate ? [{ keys: [keyLabel('turn'), keyLabel('turnBack')], label: i18n._({ id: 'editor.helpers.buildingHelper.rotate', message: 'Rotate' }) }] : []),
         { keys: ['Esc'], label: i18n._({ id: 'editor.helpers.buildingHelper.cancel', message: 'Cancel' }) },
       ]}
     />

@@ -1,4 +1,4 @@
-import { queryNodes } from '../../runtime/node-queries'
+import { queryWalls } from '../../runtime/node-queries'
 import type { AnyNode, WallNode } from '../../schema'
 
 const readers = new WeakMap<object, (wall: WallNode) => WallNode[]>()
@@ -30,8 +30,5 @@ export function wallAdjacencyCandidates(
   nodes: Record<string, AnyNode>,
   wall: WallNode,
 ): WallNode[] {
-  return (
-    readers.get(nodes)?.(wall) ??
-    queryNodes<WallNode>(nodes, { type: 'wall', parentId: wall.parentId })
-  )
+  return readers.get(nodes)?.(wall) ?? queryWalls(nodes, wall.parentId)
 }

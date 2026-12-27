@@ -2,10 +2,11 @@ import { liftedManualSlab } from '../lib/floor-construction-lift'
 import { withHostedCutterHoles } from '../lib/object-cuts'
 import { area, difference, intersection, type Ring } from '../lib/polygon-boolean'
 import { getRenderableSlabPolygon, slabPolygonContextForLevel } from '../lib/slab-polygon'
-import type { AnyNode, ItemNode, SlabNode } from '../schema'
+import type { AnyNode, ItemNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
+import { scriptItemBoundsInLevel } from '../services/layout-clearance'
 import { resolveCeilingHeight } from '../services/level-height'
 import { CEILING_DRAW_OFFSET, getLevelElevations } from '../services/storey'
-import { scriptItemBoundsInLevel } from './layout-clearance'
 import { queryNodes } from './scene-queries'
 
 type BoundsEvidence = {
@@ -91,7 +92,9 @@ export function ceilingObjectObservations(
         attachmentElevation: attachment,
       })
     const footprint = projectedHull(resolved.corners)
-    for (const original of queryNodes<SlabNode>(nodes, { type: 'slab' })) {
+    for (const original of queryNodes(nodes, { type: 'slab' }).filter((node) =>
+      isNativeSlab(node),
+    )) {
       if (original.recessed || !original.parentId) continue
       const slabLevel = elevations.get(original.parentId)
       // Unlinked legacy levels are not evidence that two different storeys share a building.

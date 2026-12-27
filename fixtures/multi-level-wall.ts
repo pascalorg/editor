@@ -1,4 +1,4 @@
-import { BuildingNode, DoorNode, LevelNode, SlabNode, WallNode, WindowNode, SceneDocument,
+import { initializeWallLayout, BuildingNode, DoorNode, LevelNode, SlabNode, WallNode, WindowNode, SceneDocument,
 } from '@pascal-app/core'
 
 export function multiLevelWallFixture() {
@@ -15,6 +15,7 @@ export function multiLevelWallFixture() {
     DoorNode.parse({ id: `door_multi${i}`, parentId: walls[0]!.id, position: [2, i * 3 + 1, 0], width: 0.9, height: 2 }),
     WindowNode.parse({ id: `window_multi${i}`, parentId: walls[2]!.id, position: [2, i * 3 + 1.6, 0], width: 1, height: 1.2 }),
   ])
+  initializeWallLayout([...walls,...openings])
   const doc = new SceneDocument()
   doc.transact({ origin: 'local', history: 'record' }, (tx) => tx.createNodes([building, ...levels, ...slabs, ...walls, ...openings].map((node) => ({ node }))))
   doc.history.clear()

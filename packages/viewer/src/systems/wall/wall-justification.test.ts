@@ -4,7 +4,6 @@ import {
   DoorNode,
   getWallBodyCenterOffset,
   ItemNode,
-  LevelNode,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -17,7 +16,7 @@ import { Box3, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 't
 import { buildDoorPreviewMesh } from '../door/door-system'
 import { ItemSystem } from '../item/item-system'
 import { buildWindowPreviewMesh } from '../window/window-system'
-import { generateExtrudedWall, runWallBuildFrame } from './wall-system'
+import { generateExtrudedWall } from './wall-geometry'
 
 const original = useScene.getState()
 afterEach(() => {
@@ -123,45 +122,267 @@ test('hosted item system places embedded meshes at body centre and mounted meshe
   }
 })
 
-test('changing a built host frame invalidates its children once without a rebuild loop', () => {
-  const level = LevelNode.parse({})
-  const door = DoorNode.parse({ position: [2, 1, 0] })
+import { LevelNode } from '@pascal-app/core'
+// biome-ignore lint/style/noRestrictedImports: Exercise the built-in public render plugin.
+import { renderPlugin } from '@pascal-app/nodes/render'
+import { mountStructure } from '../../components/viewer/__tests__/compiled-walls'
+import { subscribeNodeGeometryRebuilds } from '../geometry/geometry-rebuild-notifications'
+
+test('changing a built host frame invalidates its children once without a rebuild loop', async () => {
+  const level = LevelNode.parse({ children: ['wall_host'] })
   const wall = WallNode.parse({
+    id: 'wall_host',
     parentId: level.id,
-    children: [door.id],
     start: [0, 0],
     end: [4, 0],
     thickness: 0.4,
+    children: ['door_host'],
   })
-  const mesh = new Mesh()
-  sceneRegistry.nodes.set(wall.id, mesh)
-  const nodes = {
-    [level.id]: { ...level, children: [wall.id] },
-    [wall.id]: wall,
-    [door.id]: { ...door, parentId: wall.id },
-  }
-  useScene.setState({ nodes, dirtyNodes: new Set([wall.id]) })
-  const buildWall = () => {
-    // The shared frame budget can defer even a single wall under load.
-    for (let frame = 0; frame < 10 && useScene.getState().dirtyNodes.has(wall.id); frame++) {
-      runWallBuildFrame()
-    }
-    expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
-  }
+  const door = DoorNode.parse({
+    id: 'door_host',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [2, 1, 0],
+  })
+  const view = await mountStructure([level, wall, door], renderPlugin.nodes!)
+  const notices: string[] = []
+  const stop = subscribeNodeGeometryRebuilds((id) => notices.push(id))
   try {
-    buildWall()
-    expect(mesh.userData.wallFrameKey).toBe('0.2:-0.2')
-    useScene.setState({
-      nodes: { ...nodes, [wall.id]: { ...wall, justification: 'a' } },
-      dirtyNodes: new Set([wall.id]),
-    })
-    buildWall()
-    expect(useScene.getState().dirtyNodes.has(door.id)).toBe(true)
-    useScene.setState({ dirtyNodes: new Set([wall.id]) })
-    buildWall()
+    await view.settle()
+    const frame = () => view.compiler.standIns.get(door.id)!.matrixWorld.elements[14]
+    expect(frame()).toBeCloseTo(0)
+    expect(Math.max(...view.slots(wall.id).map((s) => s.primitive.part.bounds[5]))).toBeCloseTo(0.2)
+    expect(Math.min(...view.slots(wall.id).map((s) => s.primitive.part.bounds[2]))).toBeCloseTo(
+      -0.2,
+    )
+    notices.length = 0
+    useScene.getState().updateNode(wall.id, { justification: 'a' })
+    await view.settle()
+    expect(frame()).toBeCloseTo(getWallBodyCenterOffset({ ...wall, justification: 'a' }))
+    expect(notices).toEqual([door.id])
+    await view.settle()
+    expect(notices).toEqual([door.id])
     expect(useScene.getState().dirtyNodes.has(door.id)).toBe(false)
+    expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
   } finally {
-    mesh.geometry.dispose()
-    sceneRegistry.nodes.delete(wall.id)
+    stop()
+    await view.close()
+  }
+})
+
+import { BoxGeometry, Group, Matrix4 } from 'three'
+import { compileAssetPrimitives } from '../../lib/compiled-asset'
+import { wallAssetCutters } from './wall-inputs'
+
+test('item apertures follow mount, compiled hidden cutters and the next host frame without a previous wall mesh', async () => {
+  const level = LevelNode.parse({ children: ['wall_cutter'] })
+  const wall = WallNode.parse({
+    id: 'wall_cutter',
+    parentId: level.id,
+    start: [1, 0],
+    end: [6, 0],
+    children: ['item_cutter'],
+  })
+  const item = ItemNode.parse({
+    id: 'item_cutter',
+    parentId: wall.id,
+    position: [2, 1, 0],
+    asset: {
+      id: 'inset',
+      name: 'Inset',
+      category: 'test',
+      thumbnail: '',
+      src: '/item.glb',
+      attachTo: 'wall',
+    },
+  })
+  const model = new Group()
+  const cutter = new Mesh(new BoxGeometry(0.8, 0.8, 1))
+  cutter.name = 'cut:wall'
+  cutter.visible = false
+  model.add(cutter, new Mesh(new BoxGeometry(0.1, 0.1, 0.1)))
+  const view = await mountStructure([level, wall, item], renderPlugin.nodes!)
+  try {
+    sceneRegistry.nodes.set(item.id, model)
+    expect(sceneRegistry.nodes.has(wall.id)).toBe(false)
+    await view.settle()
+    const solid = (x: number) =>
+      new Raycaster(new Vector3(x, 1, 1), new Vector3(0, 0, -1)).intersectObject(
+        view.compiler.standIns.get(wall.id)!,
+      ).length > 0
+    expect(solid(3)).toBe(false)
+    expect(solid(4)).toBe(true)
+    useScene.getState().updateNode(wall.id, { start: [2, 0], end: [7, 0] })
+    await view.settle()
+    expect(solid(3)).toBe(true)
+    expect(solid(4)).toBe(false)
+    sceneRegistry.nodes.delete(item.id)
+    await view.settle()
+    expect(solid(4)).toBe(true)
+    const primitives = compileAssetPrimitives(model, item, level.id, new Matrix4())
+    view.compiler.apply({ revision: useScene.document.revision(), upsert: primitives })
+    const compiled = view.compiler.standIns.get(item.id)!
+    const cut = wallAssetCutters(wall, item, compiled)
+    expect(cut).toHaveLength(1)
+    expect(Math.min(...cut[0]!.positions.filter((_, i) => i % 3 === 0))).toBeCloseTo(1.6)
+    expect(compiled.children).toHaveLength(0)
+  } finally {
+    sceneRegistry.nodes.delete(item.id)
+    await view.close()
+    for (const mesh of model.children as Mesh[]) mesh.geometry.dispose()
+  }
+})
+
+import { SlabNode } from '@pascal-app/core'
+
+test('a new support raises both a compiled wall and its hosted opening and deletion restores both', async () => {
+  const level = LevelNode.parse({ children: ['wall_raise'] })
+  const wall = WallNode.parse({
+    id: 'wall_raise',
+    parentId: level.id,
+    start: [0, 0],
+    end: [4, 0],
+    children: ['door_raise'],
+  })
+  const door = DoorNode.parse({
+    id: 'door_raise',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [2, 1, 0],
+  })
+  const slab = SlabNode.parse({
+    id: 'slab_raise',
+    parentId: level.id,
+    polygon: [
+      [-1, -1],
+      [5, -1],
+      [5, 1],
+      [-1, 1],
+    ],
+    elevation: 0.55,
+  })
+  const view = await mountStructure([level, wall, door], renderPlugin.nodes!)
+  const y = (id: string) => view.compiler.standIns.get(id)!.matrixWorld.elements[13]!
+  try {
+    await view.settle()
+    const start = [y(wall.id), y(door.id)]
+    useScene.getState().createNode(slab, level.id)
+    await view.settle()
+    expect(y(wall.id)).toBeCloseTo(start[0] + 0.55)
+    expect(y(door.id)).toBeCloseTo(start[1] + 0.55)
+    useScene.getState().deleteNode(slab.id)
+    await view.settle()
+    expect([y(wall.id), y(door.id)]).toEqual(start)
+  } finally {
+    await view.close()
+  }
+})
+test('failed structural builds keep a pickable cold body and retry on edit', async () => {
+  const level = LevelNode.parse({ children: ['wall_retry'] })
+  const wall = WallNode.parse({
+    id: 'wall_retry',
+    parentId: level.id,
+    start: [0, 0],
+    end: [4, 0],
+    children: ['window_retry'],
+  })
+  const window = WindowNode.parse({
+    id: 'window_retry',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [2, 1, 0],
+  })
+  let fail = true
+  const definitions = renderPlugin.nodes!.map((def) =>
+    !['wall', 'window'].includes(def.kind)
+      ? def
+      : {
+          ...def,
+          compiledGeometry: {
+            ...def.compiledGeometry,
+            createWorker: undefined,
+            build: (input: never) => {
+              if (fail) throw new Error('invalid band')
+              return def.compiledGeometry!.build(input)
+            },
+          },
+        },
+  )
+  const view = await mountStructure([level, wall, window], definitions)
+  try {
+    await view.settle()
+    for (const node of [wall, window]) {
+      expect(view.compiler.islandNodes.has(node.id)).toBe(false)
+      expect(view.slots(node.id)).toHaveLength(1)
+      expect(
+        new Raycaster(new Vector3(2, 1, 2), new Vector3(0, 0, -1)).intersectObject(
+          view.compiler.standIns.get(node.id)!,
+        ).length,
+      ).toBeGreaterThan(0)
+    }
+    fail = false
+    useScene.getState().updateNode(wall.id, { thickness: 0.27 })
+    await view.settle()
+    for (const node of [wall, window]) expect(view.slots(node.id).length).toBeGreaterThan(1)
+  } finally {
+    await view.close()
+  }
+})
+
+test('a compiled asset publishes its hidden wall cut after loading and moves it on the next edit', async () => {
+  const level = LevelNode.parse({ children: ['wall_asset'] })
+  const wall = WallNode.parse({
+    id: 'wall_asset',
+    parentId: level.id,
+    start: [0, 0],
+    end: [6, 0],
+    children: ['item_asset'],
+  })
+  const item = ItemNode.parse({
+    id: 'item_asset',
+    parentId: wall.id,
+    position: [2, 1, 0],
+    asset: {
+      id: 'insert',
+      name: 'Insert',
+      category: 'test',
+      thumbnail: '',
+      src: '/insert.glb',
+      attachTo: 'wall',
+    },
+  })
+  const model = new Group()
+  const cutter = new Mesh(new BoxGeometry(0.8, 0.8, 1))
+  cutter.name = 'cut:wall'
+  cutter.visible = false
+  model.add(cutter, new Mesh(new BoxGeometry(0.1, 0.1, 0.1)))
+  const definitions = renderPlugin.nodes!.map((d) =>
+    d.kind !== 'item'
+      ? d
+      : {
+          ...d,
+          compiledAsset: {
+            ...d.compiledAsset,
+            eligible: () => true,
+            load: async () => ({ root: model, release: () => {} }),
+          },
+        },
+  )
+  const view = await mountStructure([level, wall, item], definitions, ['wall', 'item'])
+  const solid = (x: number) =>
+    new Raycaster(new Vector3(x, 1, 1), new Vector3(0, 0, -1)).intersectObject(
+      view.compiler.standIns.get(wall.id)!,
+    ).length > 0
+  try {
+    await view.settle()
+    expect(view.compiler.standIns.get(item.id)!.children).toHaveLength(0)
+    expect([solid(2), solid(3)]).toEqual([false, true])
+    useScene.getState().updateNode(item.id, { position: [3, 1, 0] })
+    await view.settle()
+    expect([solid(2), solid(3)]).toEqual([true, false])
+    expect(view.compiler.standIns.get(item.id)!.children).toHaveLength(0)
+  } finally {
+    await view.close()
+    for (const mesh of model.children as Mesh[]) mesh.geometry.dispose()
   }
 })

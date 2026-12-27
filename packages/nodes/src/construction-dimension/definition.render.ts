@@ -51,7 +51,7 @@ export const constructionDimensionRenderDefinition: NodeRenderDefinition<
   dirtyTracking: false,
   floorplan: buildConstructionDimensionFloorplan,
   presentation: {
-    label: 'Construction Dimension',
+    label: 'Construction dimension',
     description: 'Associative linear, curved, circular, angular, or coordinate plan dimension.',
     icon: { kind: 'iconify', name: 'lucide:ruler-dimension-line' },
     hidden: true,

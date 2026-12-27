@@ -1,4 +1,4 @@
-import { PlantingNode, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, PlantingNode, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildPlantingFloorplan } from './floorplan'
@@ -25,13 +25,14 @@ export const plantingRenderDefinition: NodeRenderDefinition<typeof PlantingNode>
     return defaults
   },
   capabilities: {
+    ...coreDefinitions['planting'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     revealOnEdit: ['outline', 'area', 'center', 'plants', 'pattern', 'ground', 'edging', 'seed'],
     drawTool: true,
     selectable: { hitVolume: 'mesh' },
     deletable: true,
-    duplicable: false,
+
     presettable: false,
     hostable: { parents: ['site'] },
     surfaces: { hosting: false },

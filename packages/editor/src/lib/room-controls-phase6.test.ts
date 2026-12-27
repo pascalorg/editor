@@ -8,6 +8,7 @@ import {
   DoorNode,
   generateId,
   initSpaceDetectionSync,
+  isNativeWall,
   LevelNode,
   roomFloorElevation,
   structureChangeBatch,
@@ -17,6 +18,7 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { createElement } from 'react'
+import { beginGroupSession } from '../components/editor/group-session'
 import { roomTransformSource } from '../components/editor/room-controls'
 import { commitDimensionValue } from '../components/editor-2d/renderers/floorplan-dimension-edit-overlay'
 import { getRoomSelectionIndex } from '../hooks/use-selected-room'
@@ -24,9 +26,9 @@ import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
 import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
 import { withSelectionHarness } from '../test-utils/selection-harness'
+import { declareRoomKinds } from './__fixtures__/declared-room-kinds'
 import { useGestureLifecycleOwner } from './gesture-lifecycle'
 import {
-  beginWallGroupPush,
   cancelRoomHandleDrag,
   commitRoomElevation,
   commitRoomPush,
@@ -53,6 +55,8 @@ import {
   transformRoomPoint,
   useRoomTransform,
 } from './room-transform-session'
+
+declareRoomKinds()
 
 let zoneId: string
 let stop = () => {}
@@ -195,7 +199,7 @@ describe('room pick-up (Move / Duplicate / Rotate)', () => {
     }
     const onGrid = () =>
       Object.values(useScene.getState().nodes)
-        .filter((n): n is WallNode => n.type === 'wall')
+        .filter((n): n is WallNode => isNativeWall(n))
         .every((wall) =>
           [...wall.start, ...wall.end].every((v) => Math.abs(v / 0.5 - Math.round(v / 0.5)) < 1e-6),
         )
@@ -264,7 +268,7 @@ describe('room pick-up (Move / Duplicate / Rotate)', () => {
     const nodes = useScene.getState().nodes
     const host = Object.values(nodes).find(
       (n): n is WallNode =>
-        n.type === 'wall' &&
+        isNativeWall(n) &&
         Math.abs(n.start[0] - n.end[0]) < 1e-6 &&
         Math.abs(n.start[0] - 12) < 1e-6,
     )!
@@ -360,21 +364,21 @@ describe('room handles (elevation, push/pull)', () => {
   test('push previews live and commits the wall with its neighbours in one step', () => {
     const nodes = useScene.getState().nodes
     const east = Object.values(nodes).find(
-      (n): n is WallNode => n.type === 'wall' && n.start[0] === 6 && n.end[0] === 6,
+      (n): n is WallNode => isNativeWall(n) && n.start[0] === 6 && n.end[0] === 6,
     )!
     const handle = roomPushHandles(nodes, roomSpans(zoneId)).find((h) => h.wallId === east.id)!
     expect(handle.outward[0]).toBeCloseTo(1)
     const plan = planRoomPush(nodes, handle, handle.outward, 1)
-    expect(plan.conflicts ?? []).toHaveLength(0)
-    const updated = plan.changes.filter((c) => c.op === 'update').map((c) => c.id)
+    expect(plan.refused).toBeFalsy()
+    const updated = plan.changes.update.map(({ id }) => id)
     expect(updated).toContain(east.id)
     expect(updated.length).toBeGreaterThan(1)
-    expect(previewRoomPush(handle, handle.outward, 1).code).toBeUndefined()
+    expect(previewRoomPush(handle, handle.outward, 1).refused).toBe(false)
     expect(useLiveNodeOverrides.getState().overrides.get(east.id as AnyNodeId)).toBeDefined()
     expect(useScene.getState().nodes).toBe(nodes)
     endRoomPushPreview()
     expect(useLiveNodeOverrides.getState().overrides.get(east.id as AnyNodeId)).toBeUndefined()
-    expect(commitRoomPush(handle, handle.outward, 1)).toBe(true)
+    expect(commitRoomPush(handle, handle.outward, 1)).toEqual({ ok: true })
     const moved = useScene.getState().nodes[east.id as AnyNodeId] as WallNode
     expect(moved.start[0]).toBeCloseTo(7)
     expect(moved.end[0]).toBeCloseTo(7)
@@ -384,7 +388,7 @@ describe('room handles (elevation, push/pull)', () => {
   test('a selected wall shows its room width and outside size, and typing either moves the wall', () => {
     const east = () =>
       Object.values(useScene.getState().nodes).find(
-        (n): n is WallNode => n.type === 'wall' && n.start[0] === n.end[0] && n.start[0] > 3,
+        (n): n is WallNode => isNativeWall(n) && n.start[0] === n.end[0] && n.start[0] > 3,
       )!
     const wall = east()
     const thickness = wall.thickness ?? 0.1
@@ -473,10 +477,10 @@ describe('room handles (elevation, push/pull)', () => {
       (h) => h.wallId === 'wall_partial2',
     )!
     expect(handle.t1).toBeCloseTo(0.6)
-    expect(commitRoomPush(handle, handle.outward, 1)).toBe(true)
+    expect(commitRoomPush(handle, handle.outward, 1)).toEqual({ ok: true })
     const after = useScene.getState().nodes
     const north = Object.values(after).filter(
-      (n): n is WallNode => n.type === 'wall' && Math.abs(n.start[1] - n.end[1]) < 1e-6,
+      (n): n is WallNode => isNativeWall(n) && Math.abs(n.start[1] - n.end[1]) < 1e-6,
     )
     // The room's 0..6 stretch moved out to z = 5; the 6..10 stretch stayed at z = 4.
     expect(
@@ -497,9 +501,18 @@ describe('room handles (elevation, push/pull)', () => {
     expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   })
 
+  /** Walls carried together, to the millimetre. */
+  const carried = (walls: WallNode[]) => {
+    useEditor.getState().setSnappingMode('wall', 'off')
+    return beginGroupSession({
+      ids: walls.map(({ id }) => id),
+      levelId: LEVEL,
+      label: 'group-move',
+    })!
+  }
   const roomWalls = () => {
-    const walls = Object.values(useScene.getState().nodes).filter(
-      (n): n is WallNode => n.type === 'wall',
+    const walls = Object.values(useScene.getState().nodes).filter((n): n is WallNode =>
+      isNativeWall(n),
     )
     const at = (axis: 0 | 1, value: number) =>
       walls.find(
@@ -510,13 +523,14 @@ describe('room handles (elevation, push/pull)', () => {
 
   test('two selected walls move as their push arrows: parallel, still joined, one undo step', () => {
     const { east, north, west, south } = roomWalls()
-    const push = beginWallGroupPush([east.id, north.id], LEVEL)
+    const push = carried([east, north])
     const nodes = useScene.getState().nodes
     // A diagonal drag: each wall takes only the part along its own normal.
-    push.preview([1, 0.5])
+    push.carry([1, 0.5], [1, 0.5])
     expect(useLiveNodeOverrides.getState().overrides.get(east.id as AnyNodeId)).toBeDefined()
     expect(useScene.getState().nodes).toBe(nodes)
-    expect(push.commit()).toBe(true)
+    push.drop()
+    expect(push.active).toBe(false)
     const after = useScene.getState().nodes
     const wall = (id: string) => after[id as AnyNodeId] as WallNode
     for (const point of [wall(east.id).start, wall(east.id).end]) expect(point[0]).toBeCloseTo(7)
@@ -580,8 +594,8 @@ describe('room handles (elevation, push/pull)', () => {
   test('a multi-wall move shows the room widths live, as a single wall push does', () => {
     const { east, north, west } = roomWalls()
     const thickness = east.thickness ?? 0.1
-    const push = beginWallGroupPush([east.id, west.id, north.id], LEVEL)
-    push.preview([1, 0.5])
+    const push = carried([east, west, north])
+    push.carry([1, 0.5], [1, 0.5])
     const drag = useRoomHandleDrag.getState().drag
     expect(drag?.kind).toBe('wall-group-push')
     const widths = (drag?.kind === 'wall-group-push' ? drag.dimensions : []).map((d) => d.distance)
@@ -653,13 +667,15 @@ describe('room gesture ownership', () => {
 
   test('a handle drag cleans up once: previews cleared, only its own scope released, commit errors included', async () => {
     const east = Object.values(useScene.getState().nodes).find(
-      (n): n is WallNode => n.type === 'wall' && n.start[0] === 6 && n.end[0] === 6,
+      (n): n is WallNode => isNativeWall(n) && n.start[0] === 6 && n.end[0] === 6,
     )!
     const handle = roomPushHandles(useScene.getState().nodes, roomSpans(zoneId)).find(
       (h) => h.wallId === east.id,
     )!
     let value = 0
     const drag = runRoomHandleDrag({
+      press: {},
+      view: '3d',
       label: 'room-push',
       nodeId: east.id,
       zoneId,
@@ -691,6 +707,8 @@ describe('room gesture ownership', () => {
 
     // Cancel releases only its own scope.
     runRoomHandleDrag({
+      press: {},
+      view: '3d',
       label: 'room-elevation',
       nodeId: zoneId,
       zoneId,
@@ -715,6 +733,8 @@ describe('room gesture ownership', () => {
     let committed = 0
     try {
       runRoomHandleDrag({
+        press: {},
+        view: '3d',
         label: 'footprint-height',
         nodeId: zoneId,
         zoneId,

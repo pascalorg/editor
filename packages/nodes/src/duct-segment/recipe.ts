@@ -281,9 +281,9 @@ export function buildDuctSegmentGeometry(node: DuctSegmentNode, ctx?: GeometryCo
 
   const isRect = node.shape === 'rect'
   const isOval = node.shape === 'oval'
-  const radius = (node.diameter * INCHES_TO_METERS) / 2
-  const widthM = node.width * INCHES_TO_METERS
-  const heightM = node.height * INCHES_TO_METERS
+  const radius = node.diameter / 2
+  const widthM = node.width
+  const heightM = node.height
   const ductMaterial = createDuctMaterial(node)
 
   const points = node.path.map(([x, y, z]) => new Vector3(x, y, z))

@@ -1,12 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
+  LevelNode,
   type SceneMaterial,
   type SceneMaterialId,
+  useScene,
   WALL_FACE_REGION_LIMIT,
   type WallFaceRegion,
   WallNode,
 } from '@pascal-app/core'
+import { createElement } from 'react'
+import { WallPaintRegionList } from '../components/ui/panels/wall-region-list'
+import { renderCurrentMarkup } from '../test-utils/render-current-markup'
 import {
   describeRegionFinish,
   formatRegionBounds,
@@ -29,7 +34,7 @@ function wall(id: string, start: [number, number], end: [number, number]) {
   return WallNode.parse({ id, parentId: LEVEL, start, end })
 }
 
-function nodesOf(walls: WallNode[]) {
+function nodesOf(walls: AnyNode[]) {
   return Object.fromEntries(walls.map((node) => [node.id, node])) as Record<string, AnyNode>
 }
 
@@ -116,4 +121,25 @@ describe('rows', () => {
       `Up to ${WALL_FACE_REGION_LIMIT} regions per face`,
     )
   })
+})
+
+test('a texture address cannot add CSS of its own to the finish swatch', () => {
+  const url = 'https://example.com/a.png), url(https://example.com/b.png'
+  const painted = {
+    ...wall('wall_css', [0, 0], [4, 0]),
+    faceRegions: [{ id: 'r1', face: 'a' as const, finish: `scene:${SCENE_ID}` }],
+  }
+  const level = LevelNode.parse({ id: LEVEL, children: [painted.id] })
+  useScene.getState().setScene(nodesOf([level, painted]), [level.id], {
+    materials: {
+      [SCENE_ID]: { id: SCENE_ID, name: 'Shared', material: { texture: { url } } },
+    },
+  })
+  try {
+    expect(
+      renderCurrentMarkup(createElement(WallPaintRegionList, { wallId: painted.id })),
+    ).toContain(`url(&quot;${url}&quot;)`)
+  } finally {
+    useScene.getState().unloadScene()
+  }
 })

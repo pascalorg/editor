@@ -25,6 +25,7 @@ export const chimneyRenderDefinition: NodeRenderDefinition<typeof ChimneyNode> &
 } = {
   kind: 'chimney',
   extensions: { 'pascal:viewer': { family: 'roofs' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['chimney'],
   schema: ChimneyNode,
   frame: chimneyFrame,

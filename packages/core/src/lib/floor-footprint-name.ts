@@ -1,4 +1,5 @@
 import type { AnyNode, SlabNode, ZoneNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { floorFootprintCreatorId } from './floor-footprint-key'
 import { area } from './polygon-boolean'
 
@@ -86,7 +87,7 @@ function isLargestFootprint(nodes: Readonly<Record<string, AnyNode>>, plate: Sla
   const largest = Object.values(nodes)
     .filter(
       (node): node is SlabNode =>
-        node.type === 'slab' && node.plateRole === 'base' && node.parentId === plate.parentId,
+        isNativeSlab(node) && node.plateRole === 'base' && node.parentId === plate.parentId,
     )
     .sort(
       (a, b) =>

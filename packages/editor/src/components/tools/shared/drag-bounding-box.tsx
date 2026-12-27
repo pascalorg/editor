@@ -1,13 +1,13 @@
 'use client'
 
 import { type AnyNodeId, resolveFacingIndicator, sceneRegistry, useScene } from '@pascal-app/core'
+import { visitGeometry } from '@pascal-app/viewer'
 import { useEffect, useMemo } from 'react'
 import {
   Box3,
   BoxGeometry,
   EdgesGeometry,
   Matrix4,
-  type Mesh,
   type Object3D,
   PlaneGeometry,
   Vector3,
@@ -39,13 +39,11 @@ function measureLocalBounds(obj: Object3D): LocalBounds | null {
   const meshBox = new Box3()
   const toLocal = new Matrix4()
   let measured = false
-  obj.traverse((child) => {
-    const mesh = child as Mesh
-    if (!mesh.isMesh || !mesh.geometry) return
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
-    const bb = mesh.geometry.boundingBox
+  visitGeometry(obj, (geometry, world) => {
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    const bb = geometry.boundingBox
     if (!bb) return
-    toLocal.copy(inverseRoot).multiply(mesh.matrixWorld)
+    toLocal.copy(inverseRoot).multiply(world)
     meshBox.copy(bb).applyMatrix4(toLocal)
     box.union(meshBox)
     measured = true

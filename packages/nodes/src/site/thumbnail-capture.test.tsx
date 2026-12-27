@@ -2,12 +2,14 @@ import { expect, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
+  elementBaseKind,
   LevelNode,
   nodeRegistry,
   SiteNode,
   sceneRegistry,
   useRegistry,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
 import {
   NodeRenderer,
@@ -55,7 +57,8 @@ test('thumbnail helper preserves a building mounted by the live site renderer ac
   ] as const)
     nodeRegistry._register({
       kind,
-      schemaVersion: 1,
+      elementBase: !!elementBaseKind(kind),
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
       renderer: { kind: 'parametric', module: async () => ({ default: renderer }) },
     } as never)
   const site = SiteNode.parse({
@@ -81,12 +84,13 @@ test('thumbnail helper preserves a building mounted by the live site renderer ac
     parentId: building.id,
     children: ['wall_thumbnail'],
   })
-  const wall = {
+  const wall = WallNode.parse({
     id: 'wall_thumbnail',
-    type: 'wall',
     parentId: level.id,
+    start: [0, 0],
+    end: [4, 0],
     children: ['item_thumbnail'],
-  } as AnyNode
+  })
   const item = { id: 'item_thumbnail', type: 'item', parentId: wall.id } as AnyNode
   useScene.setState({
     nodes: Object.fromEntries([site, building, level, wall, item].map((node) => [node.id, node])),

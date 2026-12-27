@@ -9,7 +9,7 @@ import {
   LevelNode,
   WallNode,
 } from '@pascal-app/core'
-import { generateExtrudedWall } from './wall-system'
+import { generateExtrudedWall } from './wall-geometry'
 
 describe('wall support extension', () => {
   test.each([

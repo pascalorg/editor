@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { WallNode } from '@pascal-app/core'
 import { Mesh, Vector3 } from 'three/webgpu'
-import { getWallHideState } from './wall-cutout'
+import { getWallHideState } from './wall-presentation'
 
 const wall = (frontSide: string, backSide: string) =>
   WallNode.parse({ start: [0, 0], end: [4, 0], frontSide, backSide })

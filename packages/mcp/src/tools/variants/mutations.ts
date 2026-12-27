@@ -1,3 +1,4 @@
+import { isNativeWall, settleSceneEdit } from '@pascal-app/core'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 
@@ -31,20 +32,6 @@ export function mulberry32(seed: number): Rng {
 function pickFrom<T>(rng: Rng, values: readonly T[]): T {
   const idx = Math.floor(rng() * values.length)
   return values[Math.min(idx, values.length - 1)] as T
-}
-
-/** Shallow clone a scene graph: nodes are copied one level deep, node dict is fresh. */
-function cloneGraph(graph: SceneGraph): SceneGraph {
-  const clonedNodes: Record<AnyNodeId, AnyNode> = {} as Record<AnyNodeId, AnyNode>
-  for (const [id, node] of Object.entries(graph.nodes)) {
-    // structuredClone so sub-objects (arrays, tuples, metadata) are independent.
-    clonedNodes[id as AnyNodeId] = structuredClone(node) as AnyNode
-  }
-  return {
-    nodes: clonedNodes,
-    rootNodeIds: [...graph.rootNodeIds],
-    ...(graph.collections ? { collections: structuredClone(graph.collections) } : {}),
-  }
 }
 
 const WALL_THICKNESS_OPTIONS = [0.1, 0.15, 0.2, 0.25] as const
@@ -111,25 +98,25 @@ function isPerimeterWall(
 }
 
 function applyWallThickness(graph: SceneGraph, rng: Rng): SceneGraph {
-  const out = cloneGraph(graph)
+  const out = structuredClone(graph)
   for (const node of Object.values(out.nodes)) {
-    if (node.type !== 'wall') continue
+    if (!isNativeWall(node)) continue
     ;(node as { thickness?: number }).thickness = pickFrom(rng, WALL_THICKNESS_OPTIONS)
   }
   return out
 }
 
 function applyWallHeight(graph: SceneGraph, rng: Rng): SceneGraph {
-  const out = cloneGraph(graph)
+  const out = structuredClone(graph)
   for (const node of Object.values(out.nodes)) {
-    if (node.type !== 'wall') continue
+    if (!isNativeWall(node)) continue
     ;(node as { height?: number }).height = pickFrom(rng, WALL_HEIGHT_OPTIONS)
   }
   return out
 }
 
 function applyZoneLabels(graph: SceneGraph, rng: Rng): SceneGraph {
-  const out = cloneGraph(graph)
+  const out = structuredClone(graph)
   const zoneNodes: Array<AnyNode & { name?: string }> = []
   for (const node of Object.values(out.nodes)) {
     if (node.type === 'zone') zoneNodes.push(node as AnyNode & { name?: string })
@@ -144,16 +131,19 @@ function applyZoneLabels(graph: SceneGraph, rng: Rng): SceneGraph {
 }
 
 function applyRoomProportions(graph: SceneGraph, rng: Rng): SceneGraph {
-  const out = cloneGraph(graph)
+  const out = structuredClone(graph)
   const bounds = siteBounds(out)
   for (const node of Object.values(out.nodes)) {
-    if (node.type !== 'wall') continue
+    if (!isNativeWall(node)) continue
     const wall = node as AnyNode & {
       start?: [number, number]
       end?: [number, number]
     }
     if (!(wall.start && wall.end)) continue
     if (isPerimeterWall(wall, bounds)) continue
+    // A junction is a shared constraint. Move only free ends.
+    const links = 'links' in wall && Array.isArray(wall.links) ? wall.links : []
+    if (links.some((l) => l.port === 'through')) continue
     // Nudge each endpoint by ±10% of its current value.
     const nudge = (v: number): number => v * (1 + (rng() * 2 - 1) * 0.1)
     const clampX = (v: number): number =>
@@ -162,18 +152,26 @@ function applyRoomProportions(graph: SceneGraph, rng: Rng): SceneGraph {
       bounds ? Math.min(bounds.maxZ, Math.max(bounds.minZ, v)) : v
     const [sx, sz] = wall.start
     const [ex, ez] = wall.end
-    wall.start = [clampX(nudge(sx)), clampZ(nudge(sz))]
-    wall.end = [clampX(nudge(ex)), clampZ(nudge(ez))]
+    if (!links.some((l) => l.port === 'start')) wall.start = [clampX(nudge(sx)), clampZ(nudge(sz))]
+    if (!links.some((l) => l.port === 'end')) wall.end = [clampX(nudge(ex)), clampZ(nudge(ez))]
   }
   return out
 }
 
+function settleVariant(graph: SceneGraph, out: SceneGraph) {
+  const written = Object.keys(graph.nodes).filter(
+    (id) => JSON.stringify(graph.nodes[id]) !== JSON.stringify(out.nodes[id]),
+  )
+  const { nodes } = settleSceneEdit(graph.nodes, out.nodes, written)
+  return { ...out, nodes: nodes as SceneGraph['nodes'] }
+}
+
 function applyOpenPlan(graph: SceneGraph, rng: Rng): SceneGraph {
-  const out = cloneGraph(graph)
+  const out = structuredClone(graph)
   const bounds = siteBounds(out)
   const interiorWallIds: AnyNodeId[] = []
   for (const [id, node] of Object.entries(out.nodes)) {
-    if (node.type !== 'wall') continue
+    if (!isNativeWall(node)) continue
     if (isPerimeterWall(node as AnyNode, bounds)) continue
     interiorWallIds.push(id as AnyNodeId)
   }
@@ -207,7 +205,7 @@ function applyOpenPlan(graph: SceneGraph, rng: Rng): SceneGraph {
 }
 
 function applyDoorPositions(graph: SceneGraph, rng: Rng): SceneGraph {
-  const out = cloneGraph(graph)
+  const out = structuredClone(graph)
   // Group doors by their parent wall so we can space them out and skip collisions.
   const doorsByWall = new Map<string, Array<AnyNode & { wallT?: number; wallId?: string }>>()
   for (const node of Object.values(out.nodes)) {
@@ -245,7 +243,7 @@ function applyDoorPositions(graph: SceneGraph, rng: Rng): SceneGraph {
 }
 
 function applyFenceStyle(graph: SceneGraph, rng: Rng): SceneGraph {
-  const out = cloneGraph(graph)
+  const out = structuredClone(graph)
   let i = 0
   for (const node of Object.values(out.nodes)) {
     if (node.type !== 'fence') continue
@@ -259,8 +257,7 @@ function applyFenceStyle(graph: SceneGraph, rng: Rng): SceneGraph {
   return out
 }
 
-/** Pure: apply a single mutation and return a fresh graph. */
-export function applyMutation(graph: SceneGraph, rng: Rng, kind: MutationKind): SceneGraph {
+function mutated(graph: SceneGraph, rng: Rng, kind: MutationKind): SceneGraph {
   switch (kind) {
     case 'wall-thickness':
       return applyWallThickness(graph, rng)
@@ -277,6 +274,11 @@ export function applyMutation(graph: SceneGraph, rng: Rng, kind: MutationKind): 
     case 'fence-style':
       return applyFenceStyle(graph, rng)
   }
+}
+
+/** Pure: a fresh graph with a single mutation, and all that comes with it, as an edit of it. */
+export function applyMutation(graph: SceneGraph, rng: Rng, kind: MutationKind): SceneGraph {
+  return settleVariant(graph, mutated(graph, rng, kind))
 }
 
 /**
@@ -312,7 +314,7 @@ export function describeVariant(graph: SceneGraph, mutations: readonly MutationK
 
 function firstWallField(graph: SceneGraph, field: 'thickness' | 'height'): number | null {
   for (const node of Object.values(graph.nodes)) {
-    if (node.type !== 'wall') continue
+    if (!isNativeWall(node)) continue
     const v = (node as Record<string, unknown>)[field]
     if (typeof v === 'number') return v
   }

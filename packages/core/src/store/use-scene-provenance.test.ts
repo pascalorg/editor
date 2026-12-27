@@ -63,7 +63,7 @@ function loadScene() {
     .setScene(
       JSON.parse(JSON.stringify(nodes)) as Record<AnyNodeId, AnyNode>,
       ['level_l'] as AnyNodeId[],
-      { familyVersions: FAMILY_VERSIONS },
+      { familyVersions: { ...FAMILY_VERSIONS, wall: 12, window: 4 } },
     )
 }
 

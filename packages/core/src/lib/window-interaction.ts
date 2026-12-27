@@ -1,3 +1,4 @@
+import { isNativeWindow } from '../schema/element-base-kinds'
 import type { AnyNodeId } from '../schema/types'
 import {
   type InteractiveState,
@@ -60,7 +61,7 @@ function startWindowOpenAnimation(
 export function toggleWindowOpenState(windowId: AnyNodeId, options?: WindowOpenAnimationOptions) {
   const node = useScene.getState().nodes[windowId]
   if (
-    node?.type !== 'window' ||
+    !isNativeWindow(node) ||
     node.openingKind === 'opening' ||
     !isOperableWindowType(node.windowType)
   ) {
@@ -80,7 +81,7 @@ export function toggleWindowOpenState(windowId: AnyNodeId, options?: WindowOpenA
 export function closeWindowOpenState(windowId: AnyNodeId, options?: WindowOpenAnimationOptions) {
   const node = useScene.getState().nodes[windowId]
   if (
-    node?.type !== 'window' ||
+    !isNativeWindow(node) ||
     node.openingKind === 'opening' ||
     !isOperableWindowType(node.windowType)
   ) {
@@ -94,7 +95,7 @@ export function closeWindowOpenState(windowId: AnyNodeId, options?: WindowOpenAn
 export function openWindowOpenState(windowId: AnyNodeId, options?: WindowOpenAnimationOptions) {
   const node = useScene.getState().nodes[windowId]
   if (
-    node?.type !== 'window' ||
+    !isNativeWindow(node) ||
     node.openingKind === 'opening' ||
     !isOperableWindowType(node.windowType)
   ) {
@@ -123,7 +124,7 @@ export function setWindowShuttersOpenState(
   options?: WindowOpenAnimationOptions,
 ): void {
   const node = useScene.getState().nodes[windowId]
-  if (node?.type !== 'window' || node.source) return
+  if (!isNativeWindow(node) || node.source) return
   const fields: WindowShutterField[] = []
   if (node.shutters && node.shutters !== 'none') fields.push('shutterOpen')
   if (node.rollerShutter === 'box' || node.rollerShutter === 'concealed')

@@ -3,19 +3,18 @@ import {
   type AnyNodeId,
   clearSceneHistory,
   emitter,
-  type FloorplanMoveTargetSession,
   type GridEvent,
-  pauseSceneHistory,
-  resumeSceneHistory,
+  nodeRegistry,
+  registerNode,
   useLiveNodeOverrides,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
+import { DrawingFamilyMoveTool, sceneLayout } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { act, create } from '@react-three/test-renderer'
 import { createElement, type ReactNode } from 'react'
-import { createSessionWrites } from '../../../editor/src/lib/session-writes'
 import useEditor from '../../../editor/src/store/use-editor'
 import useInteractionScope from '../../../editor/src/store/use-interaction-scope'
 import {
@@ -26,18 +25,17 @@ import {
   type LiveGesture,
   seedRoundTripScene,
 } from '../../../editor/src/test-utils/live-gesture-round-trip'
-import { wallMoveEndpointAffordance } from './floorplan-affordances'
-import { wallFloorplanMoveTarget } from './floorplan-move'
-import { MoveWallEndpointTool } from './move-endpoint-tool'
-import { MoveWallTool } from './move-tool'
+import { planHandleDrag } from '../__tests__/plan-handle-drag'
+import { wallDefinition } from './definition'
 
-// The wall's own live gestures (3D endpoint and body drags, and the floor
-// plan's sessions) under the editor's round-trip harness: Escape leaves every
+// The wall's own live gestures (the endpoint drag, and the body carried
+// in either view) under the editor's round-trip harness: Escape leaves every
 // node — the derived plates, ceilings and zones included — exactly as before,
 // and a release is one undo step.
 
 const LEVEL = 'level_wall_round_trip'
 const savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
 const savedRaf = globalThis.requestAnimationFrame
 const savedCancelRaf = globalThis.cancelAnimationFrame
 let frameId = 0
@@ -66,12 +64,13 @@ function grid(x: number, z: number) {
     nativeEvent: { altKey: false },
   } as unknown as GridEvent)
 }
-const pointerUp = () => window.dispatchEvent(new Event('pointerup'))
+const pointerUp = () => window.dispatchEvent(Object.assign(new Event('pointerup'), { button: 0 }))
 
 beforeAll(() => {
   // The tools arm click-swallow cleanup timers on `window`; virtual time drains them at the end.
   jest.useFakeTimers()
   globalThis.window = new EventTarget() as Window & typeof globalThis
+  globalThis.document = { querySelector: () => null, activeElement: null } as never
   // Measurement pills and hints are DOM labels; there is no DOM here.
   html = spyOn(Html as unknown as { render: () => ReactNode }, 'render').mockImplementation(
     () => null,
@@ -85,9 +84,14 @@ afterAll(() => {
   html?.mockRestore()
   if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow)
   else Reflect.deleteProperty(globalThis, 'window')
+  if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument)
+  else Reflect.deleteProperty(globalThis, 'document')
 })
 
+let restoreRegistry: () => void
 beforeEach(() => {
+  restoreRegistry = nodeRegistry._snapshot()
+  registerNode(wallDefinition as never)
   frames.clear()
   globalThis.requestAnimationFrame = (callback) => frames.set(++frameId, callback) && frameId
   globalThis.cancelAnimationFrame = (id) => frames.delete(id)
@@ -106,7 +110,9 @@ beforeEach(() => {
 afterEach(() => {
   useLiveNodeOverrides.getState().clearAll()
   useEditor.getState().setMovingNode(null)
+  useEditor.setState({ placementDragMode: false })
   stop()
+  restoreRegistry()
 })
 
 /** A mounted 3D wall tool: Escape (`tool:cancel`) or a release ends it, then it unmounts. */
@@ -141,84 +147,38 @@ function mountedTool(element: () => ReturnType<typeof createElement>, drive: () 
   } satisfies LiveGesture
 }
 
-/**
- * A floor-plan session as its dispatchers run it: paused preview with the
- * session's own writes recorded, taken back on Escape and before the commit.
- */
-function planSession(
-  begin: () => FloorplanMoveTargetSession,
-  drive: (s: FloorplanMoveTargetSession) => void,
-) {
-  let session: FloorplanMoveTargetSession | null = null
-  let writes = createSessionWrites()
-  return {
-    start: () => {
-      session = begin()
-      writes = createSessionWrites()
-      pauseSceneHistory(useScene)
-      writes.record(() => drive(session!))
+/** The wall picked up with Move in one view, and carried by the pointer. */
+const bodyMove = (view: '2d' | '3d') => () => {
+  const wall = eastWall()
+  useEditor.getState().setViewLayout(sceneLayout(view))
+  useEditor.setState({ placementDragMode: true })
+  useEditor.getState().setMovingNode(wall)
+  return mountedTool(
+    () => createElement(DrawingFamilyMoveTool, { headless: view === '2d' }),
+    () => {
+      grid(6, 2)
+      grid(7.2, 2)
     },
-    previewed: hasOverrides,
-    cancel: () => {
-      writes.revert()
-      for (const id of session!.affectedIds) useLiveNodeOverrides.getState().clear(id)
-      resumeSceneHistory(useScene)
-    },
-    commit: () => {
-      writes.revert()
-      resumeSceneHistory(useScene)
-      session!.commit?.()
-    },
-  } satisfies LiveGesture
+  )
 }
 
-const modifiers = { altKey: false, shiftKey: false, ctrlKey: false, metaKey: false }
-
 const gestures: Record<string, () => LiveGesture> = {
-  'endpoint drag (3D)': () => {
-    const wall = eastWall()
-    const endpoint = endAt(wall, [6, 4])
-    return mountedTool(
-      () => createElement(MoveWallEndpointTool, { target: { wall, endpoint } }),
-      () => {
-        grid(7, 4.5)
-        grid(7.5, 5)
-      },
-    )
-  },
-  'wall body move (3D)': () => {
-    const wall = eastWall()
-    return mountedTool(
-      () => createElement(MoveWallTool, { node: wall }),
-      () => {
-        grid(6, 2)
-        grid(7.2, 2)
-      },
-    )
-  },
-  'endpoint drag (floor plan)': () =>
-    planSession(
-      () => {
+  'wall body move (3D)': bodyMove('3d'),
+  'endpoint drag': () => {
+    let drag: ReturnType<typeof planHandleDrag>
+    return {
+      start: () => {
         const wall = eastWall()
-        return wallMoveEndpointAffordance.start({
-          node: wall,
-          payload: { wallId: wall.id, endpoint: endAt(wall, [6, 4]) },
-          nodes: nodes(),
-          initialPlanPoint: [6, 4],
-          gridSnapStep: 0.5,
-          sceneApi: {} as never,
-        }) as unknown as FloorplanMoveTargetSession
+        drag = planHandleDrag(wall.id, endAt(wall, [6, 4]), [6, 4])
+        drag.move([7, 4.5])
+        drag.move([7.5, 5])
       },
-      (session) => session.apply({ planPoint: [7.5, 5], modifiers }),
-    ),
-  'wall body move (floor plan)': () =>
-    planSession(
-      () => wallFloorplanMoveTarget({ node: eastWall(), nodes: nodes(), sceneApi: {} as never }),
-      (session) => {
-        session.apply({ planPoint: [6, 2], modifiers })
-        session.apply({ planPoint: [7.2, 2], modifiers })
-      },
-    ),
+      previewed: hasOverrides,
+      cancel: () => drag.escape(),
+      commit: () => drag.release(),
+    }
+  },
+  'wall body move (floor plan)': bodyMove('2d'),
 }
 
 describe('wall live gestures: Escape restores exactly, release is one undo step', () => {

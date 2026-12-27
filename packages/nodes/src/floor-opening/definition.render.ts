@@ -1,4 +1,13 @@
-import { FloorOpeningNode, storedPlacementFrame } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  coreDefinitions,
+  FloorOpeningNode,
+  floorOpeningCuts,
+  floorOpeningTargets,
+  isShaft,
+  storedPlacementFrame,
+  storeyOutline,
+} from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -30,13 +39,22 @@ export const floorOpeningRenderDefinition: NodeRenderDefinition<typeof FloorOpen
     return rest
   },
   capabilities: {
-    duplicable: false,
+    ...coreDefinitions['floor-opening'],
+    cuts: floorOpeningCuts,
     deletable: true,
     presettable: false,
   },
   dirtyTracking: false,
   rendersChildren: false,
   // The void on the plan, and its corners while selected.
+  computeFloorplanLevelData: ({ nodes, levelId }) =>
+    levelId ? storeyOutline(nodes, levelId) : undefined,
+  floorplanLinkedLevelIds: (opening, nodes) =>
+    isShaft(opening)
+      ? []
+      : floorOpeningTargets(nodes, opening).flatMap(({ levelId, surface }) =>
+          surface === 'floor' && levelId !== opening.parentId ? [levelId as AnyNodeId] : [],
+        ),
   floorplan: buildFloorOpeningFloorplan,
   presentation: {
     icon: { kind: 'iconify', name: 'lucide:square-dashed' },

@@ -18,12 +18,12 @@ import {
 } from 'three'
 import { vec3 } from 'three/tsl'
 import { RenderCompiler } from '../../engine/compiler/render-compiler'
+import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
 import { setKeyLightDirectionOverride } from '../../lib/key-light-override'
 import { perfPendingWork } from '../../lib/perf-pending-work'
 import { advanceShadowFrame, markCachedShadows } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
 import * as roofSystem from '../../systems/roof/roof-system'
-import { drainStats } from '../../systems/wall/wall-build-lifecycle'
 import { Lights } from './lights'
 import { SceneAtmosphere, type SceneAtmosphereSource } from './scene-atmosphere'
 
@@ -355,13 +355,19 @@ test.each(['initial', 'edit'] as const)(
 test.each(['wall', 'roof'] as const)(
   'an edit refits and redraws when its %s producer drains',
   async (producer) => {
+    let pending = 0
+    const unregister = registerCompiledFrameSync({
+      sync() {},
+      settle: async () => {},
+      pending: () => pending,
+    })
     const roofPending = spyOn(roofSystem, 'hasPendingRoofMerges').mockReturnValue(false)
     let finish = false
     function Producer() {
       useFrame(() => {
         if (!finish) return
         context.position.x = 40
-        drainStats.pendingNeighbours = 0
+        pending = 0
         roofPending.mockReturnValue(false)
         finish = false
       }, 5)
@@ -373,7 +379,7 @@ test.each(['wall', 'roof'] as const)(
       useScene.setState({
         nodes: { item_moved: { type: 'item', position: [40, 0, 0] } } as never,
       })
-      if (producer === 'wall') drainStats.pendingNeighbours = 1
+      if (producer === 'wall') pending = 1
       else roofPending.mockReturnValue(true)
       for (let frame = 0; frame < 5; frame++) await renderer.advanceFrames(1, 0.016)
       expect(light.target.position.x).toBe(before)
@@ -385,7 +391,7 @@ test.each(['wall', 'roof'] as const)(
       markCachedShadows([light], false)
       expect(light.shadow.needsUpdate).toBe(true)
     } finally {
-      drainStats.pendingNeighbours = 0
+      unregister()
       roofPending.mockRestore()
       await renderer.unmount()
     }

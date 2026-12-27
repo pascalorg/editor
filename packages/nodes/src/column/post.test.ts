@@ -12,6 +12,7 @@ import {
 } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import { buildColumnFloorplan } from './floorplan'
+import { framingPostFit, framingPostSizePatch } from './post'
 import { columnPlaceOption, postBaseOption } from './post-options'
 import {
   armFramingPostTool,
@@ -20,7 +21,6 @@ import {
   framingPostToolChoices,
   framingPostToolDefaults,
 } from './post-placement'
-import { framingPostFit, framingPostSizePatch } from './post-section'
 
 const IN = 0.0254
 type Nodes = Record<AnyNodeId, AnyNode>

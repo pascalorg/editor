@@ -11,7 +11,7 @@ import { SqliteSceneStore } from './storage/sqlite-scene-store'
 // the SDK alone answers a bare "Input validation error" message. If an SDK upgrade moves its
 // argument check, this fails rather than the code silently going missing.
 describe('arguments a tool’s schema rejects', () => {
-  test('come back as a tool error with the code invalid_input', async () => {
+  async function connect() {
     const bridge = new SceneBridge()
     bridge.setScene({}, [])
     bridge.loadDefault()
@@ -22,18 +22,28 @@ describe('arguments a tool’s schema rejects', () => {
     const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair()
     const client = new Client({ name: 'invalid-input-test', version: '0.0.0' })
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
+    return client
+  }
 
-    const result = await client.callTool({
-      name: 'add_wall',
-      arguments: { start: 'here', end: [1, 0] },
-    })
+  async function refusal(name: string, args: Record<string, unknown>) {
+    const result = await (await connect()).callTool({ name, arguments: args })
     expect(result.isError).toBe(true)
-    const answer = JSON.parse((result.content as Array<{ text: string }>)[0]!.text) as {
+    return JSON.parse((result.content as Array<{ text: string }>)[0]!.text) as {
       code: string
       error: string
     }
+  }
+
+  test('come back as a tool error with the code invalid_input', async () => {
+    const answer = await refusal('add_wall', { start: 'here', end: [1, 0] })
     expect(answer.code).toBe('invalid_input')
     expect(answer.error).toContain('Invalid arguments for tool add_wall')
     expect(answer.error).toContain('start')
+  })
+
+  test('are counted before they are checked one by one', async () => {
+    const answer = await refusal('apply_patch', { patches: new Array(350_001).fill(0) })
+    expect(answer.code).toBe('invalid_input')
+    expect(answer.error).toContain('more than the maximum of 350000 elements')
   })
 })

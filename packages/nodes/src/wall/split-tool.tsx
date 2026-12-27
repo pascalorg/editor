@@ -3,6 +3,7 @@ import {
   type AnyNode,
   formatLinearMeasurement,
   getWallThickness,
+  isNativeWall,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -12,10 +13,17 @@ import {
   EDITOR_LAYER,
   NO_RAYCAST,
 } from '@pascal-app/editor'
-import { BATCHED_LAYER, getSceneTheme, SCENE_LAYER, useViewer } from '@pascal-app/viewer'
+import {
+  BATCHED_LAYER,
+  getSceneTheme,
+  SCENE_LAYER,
+  useViewer,
+  useViewerEngine,
+  worldBounds,
+} from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { type Group, type Mesh, Raycaster, Vector2 } from 'three'
+import { Box3, type Group, Matrix4, Raycaster, Vector2 } from 'three'
 import { bindWallSplitPointer } from './split-pointer'
 import { wallSplitDistance, wallSplitMarkerColor, wallSplitSegmentLabels } from './split-preview'
 import { useWallSplit } from './split-store'
@@ -27,18 +35,22 @@ import { useWallSplit } from './split-store'
  */
 export default function WallSplitTool(_props: { node: AnyNode }) {
   const draft = useWallSplit((s) => s.draft)
-  const wallId = draft?.wallId
   const wall = useScene((s) => (draft ? s.nodes[draft.wallId] : undefined))
   const unit = useViewer((s) => s.unit)
   const metricNotation = useViewer((s) => s.metricNotation)
   const isDark = useViewer((s) => getSceneTheme(s.sceneTheme).appearance === 'dark')
   const { gl, camera } = useThree()
+  const engine = useViewerEngine()
+  // One binding for the whole session: a press that changes piece keeps its release.
+  const armed = !!draft
   const root = useRef<Group>(null)
   const column = useRef<Group>(null)
   const top = useRef<Group>(null)
   const base = useRef<Group>(null)
+  const bounds = useRef(new Box3())
+  const inverse = useRef(new Matrix4())
   useEffect(() => {
-    if (!wallId) return
+    if (!armed) return
     const surface = gl.domElement
     const raycaster = new Raycaster()
     raycaster.layers.set(SCENE_LAYER)
@@ -46,9 +58,7 @@ export default function WallSplitTool(_props: { node: AnyNode }) {
     const pointer = new Vector2()
     return bindWallSplitPointer(surface, (event) => {
       if (event.target !== surface) return null
-      const current = useScene.getState().nodes[wallId]
-      const object = sceneRegistry.nodes.get(wallId)
-      if (current?.type !== 'wall' || !object?.parent) return null
+      const pieces = useWallSplit.getState().draft?.pieces ?? []
       const rect = surface.getBoundingClientRect()
       if (!rect.width || !rect.height) return null
       pointer.set(
@@ -56,34 +66,48 @@ export default function WallSplitTool(_props: { node: AnyNode }) {
         1 - ((event.clientY - rect.top) / rect.height) * 2,
       )
       raycaster.setFromCamera(pointer, camera)
-      object.updateWorldMatrix(true, true)
-      const hit = raycaster.intersectObject(object, true)[0]
-      if (!hit) return null
-      const local = object.parent.worldToLocal(hit.point.clone())
-      return wallSplitDistance(current, [local.x, local.z])
+      // A compiled wall has no mesh of its own: its surface is asked of the compiler.
+      const { nodes } = useScene.getState()
+      const kinds = new Set(pieces.flatMap(({ id }) => nodes[id]?.type ?? []))
+      const compiled = engine?.compiler.pick(raycaster, kinds) ?? []
+      let nearest: { distance: number; station: number } | null = null
+      for (const piece of pieces) {
+        const current = nodes[piece.id]
+        const object = sceneRegistry.nodes.get(piece.id)
+        const level = isNativeWall(current) && sceneRegistry.nodes.get(current.parentId!)
+        if (!level || !object) continue
+        object.updateWorldMatrix(true, true)
+        const hit =
+          compiled.find(({ object: part }) => part.userData.nodeId === piece.id) ??
+          (object.parent && raycaster.intersectObject(object, true)[0])
+        if (!hit || (nearest && nearest.distance <= hit.distance)) continue
+        const local = level.worldToLocal(hit.point.clone())
+        const station = piece.from + wallSplitDistance(current, [local.x, local.z])
+        nearest = { distance: hit.distance, station }
+      }
+      return nearest?.station ?? null
     })
-  }, [wallId, gl, camera])
+  }, [armed, engine, gl, camera])
   useFrame(() => {
     if (!(root.current && column.current && top.current && base.current)) return
-    if (wall?.type !== 'wall' || !draft) return
-    const object = sceneRegistry.nodes.get(wall.id) as Mesh | undefined
-    if (!object?.parent || !object.geometry) {
-      root.current.visible = false
-      return
-    }
-    root.current.visible = true
-    object.updateWorldMatrix(true, false)
-    root.current.matrix.copy(object.parent.matrixWorld)
-    if (!object.geometry.boundingBox) object.geometry.computeBoundingBox()
-    const bounds = object.geometry.boundingBox
-    const bottom = object.position.y + (bounds?.min.y ?? 0)
-    const height = bounds ? bounds.max.y - bounds.min.y : (wall.height ?? 3)
+    if (!isNativeWall(wall) || !draft) return
+    const object = sceneRegistry.nodes.get(wall.id)
+    const level = sceneRegistry.nodes.get(wall.parentId!)
+    const box = object && level && worldBounds(object, bounds.current)
+    root.current.visible = !!box && !box.isEmpty()
+    if (!level || !box || box.isEmpty()) return
+    level.updateWorldMatrix(true, false)
+    root.current.matrix.copy(level.matrixWorld)
+    // Marks stand in the level's frame, from the wall's foot to its top.
+    box.applyMatrix4(inverse.current.copy(level.matrixWorld).invert())
+    const bottom = box.min.y
+    const height = box.max.y - box.min.y
     column.current.position.y = bottom + height / 2
     column.current.scale.y = Math.max(0.05, height + 0.05)
     top.current.position.y = bottom + height + DRAFT_LABEL_Y_OFFSET
     base.current.position.y = bottom + 0.01
   })
-  if (!draft || wall?.type !== 'wall') return null
+  if (!draft || !isNativeWall(wall)) return null
   const { preview, snap } = draft
   const thickness = getWallThickness(wall)
   const color = wallSplitMarkerColor(preview.valid)

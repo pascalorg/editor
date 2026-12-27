@@ -26,6 +26,7 @@ import {
   type Side,
   Vector3,
 } from 'three'
+import { inspectionTexture } from './inspection-texture'
 import {
   type ColorPreset,
   createMaterial,
@@ -38,6 +39,7 @@ import {
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
 } from './materials'
+import { bindSurfaceDepth, markSurfaceFinish } from './surface-depth'
 
 export interface PlainGeometryAppearance {
   materials?: GeometryContext['materials']
@@ -98,6 +100,24 @@ export function materialForGeometrySlot(
   appearance: PlainGeometryAppearance = {},
 ): Material {
   const { shading = 'rendered', textures = true, colorPreset = 'clay', sceneTheme } = appearance
+  const pattern =
+    textures &&
+    shading === 'rendered' &&
+    ['inspection-hardwood', 'inspection-tile', 'inspection-carpet', 'inspection-timber'].includes(
+      slot.variant ?? '',
+    )
+      ? slot.variant
+      : undefined
+  const exterior = slot.variant === 'fitted-roof'
+  const rank = slot.mutable
+    ? 0
+    : slot.variant === 'surface-inlay' || slot.variant === 'inspection-tile'
+      ? 2
+      : slot.variant === 'surface-finish' ||
+          slot.variant === 'inspection-hardwood' ||
+          slot.variant === 'inspection-carpet'
+        ? 1
+        : 0
   const roleSide = side === 'back' ? BackSide : FrontSide
   let resolved: Material | null = null
   if (!textures && slot.surfaceRole) {
@@ -108,15 +128,17 @@ export function materialForGeometrySlot(
       sceneTheme,
     )
   } else {
-    resolved = resolveMaterialRef(slot.materialRef, appearance.materials, shading)
-    if (!resolved) resolved = resolveMaterialRef(slot.fallbackRef, appearance.materials, shading)
+    resolved = resolveMaterialRef(slot.materialRef, appearance.materials, shading, rank, exterior)
+    if (!resolved)
+      resolved = resolveMaterialRef(slot.fallbackRef, appearance.materials, shading, rank, exterior)
     if (!resolved && slot.presetRef) {
       resolved =
         slot.variant === 'opaque-preset'
           ? createOpaqueMaterialFromPresetRef(slot.presetRef, shading)
           : createMaterialFromPresetRef(slot.presetRef, shading)
     }
-    if (!resolved && slot.material) resolved = createMaterial(slot.material, shading)
+    if (!resolved && slot.material)
+      resolved = createMaterial(slot.material, shading, rank, exterior)
     if (!resolved && slot.shader === 'glass') resolved = glassMaterial
     if (
       !resolved &&
@@ -131,7 +153,12 @@ export function materialForGeometrySlot(
         sceneTheme,
       )
     if (!resolved && slot.defaultRef)
-      resolved = resolveSlotDefaultMaterial(slot.defaultRef, shading, slot.default?.roughness)
+      resolved = resolveSlotDefaultMaterial(
+        slot.defaultRef,
+        shading,
+        slot.default?.roughness,
+        appearance.materials,
+      )
   }
 
   const targetSide = resolved?.side === BackSide ? BackSide : resolveThreeSide(side)
@@ -151,7 +178,10 @@ export function materialForGeometrySlot(
   // (which poisons pipeline validation) and must not be cloned away from async
   // library texture assignments. Preserve BackSide when authored.
   if (resolved && isNodeMaterial(resolved)) return resolved
-  if (resolved && resolved.side === targetSide) return resolved
+  // A constant depth tie break leaves the geometry, picking and measurements intact.
+  // Never apply slope bias here: shallow views can pull a floor through furniture.
+  const finish = rank && !resolved?.polygonOffset && !resolved?.transparent
+  if (!finish && resolved && resolved.side === targetSide) return resolved
 
   const key = JSON.stringify([
     resolved?.uuid ?? null,
@@ -160,6 +190,7 @@ export function materialForGeometrySlot(
     slot.default,
     slot.parameters,
     slot.variant,
+    pattern,
   ])
   const cached = materialCache.get(key)
   if (cached) return cached
@@ -168,6 +199,14 @@ export function materialForGeometrySlot(
     : slot.shader === 'basic'
       ? new MeshBasicMaterial({ ...slot.parameters })
       : new MeshStandardMaterial({ ...slot.default, ...slot.parameters })
+  if (pattern && !resolved && material instanceof MeshStandardMaterial) {
+    const map = inspectionTexture(pattern)
+    material.map = map
+    material.addEventListener('dispose', () => map.dispose())
+  }
+  if (finish && material.depthWrite && !material.transparent && !material.polygonOffset) {
+    markSurfaceFinish(material, rank)
+  }
   material.side = targetSide
   material.userData.__pascalCachedMaterial = true
   materialCache.set(key, material)
@@ -290,6 +329,7 @@ export function plainGeometryToObject3D(
         mesh.computeBoundingBox()
         mesh.computeBoundingSphere()
       }
+      bindSurfaceDepth(mesh, material)
       meshGeometry.set(mesh, held)
       mesh.visible = part.visible ?? true
       mesh.renderOrder = part.renderOrder ?? 0

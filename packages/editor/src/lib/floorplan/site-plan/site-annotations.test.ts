@@ -216,7 +216,7 @@ describe('coverage: one computation for the site plan and the cover', () => {
         type: 'site',
         polygon: { type: 'polygon', points: lot30() },
         children: ['bldg'],
-        parcel: { lotAreaSqFt: 9687 },
+        parcel: { lotArea: 9687 * 0.09290304 },
       },
       bldg: {
         id: 'bldg',

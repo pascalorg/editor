@@ -12,7 +12,7 @@ import {
 import type { PlainGeometryResult } from '@pascal-app/core/geometry'
 import { act, create } from '@react-three/test-renderer'
 import { StrictMode } from 'react'
-import type { Material, Mesh, Object3D } from 'three'
+import { type Material, Mesh, MeshStandardMaterial, type Object3D } from 'three'
 import { ParametricNodeRenderer } from '../components/renderers/parametric-node-renderer'
 import { GeometrySystem } from '../systems/geometry/geometry-system'
 import { disposeObject3DResources } from './dispose-object3d'
@@ -49,6 +49,17 @@ test('prepareTranslucentPreview clones cached materials without mutating them in
   cached.addEventListener('dispose', () => cachedDisposed++)
   disposeObject3DResources(root)
   expect(cachedDisposed).toBe(0)
+})
+
+test('prepareTranslucentPreview fades the cut-off with the opacity, so leaves stay visible', () => {
+  const leaves = new MeshStandardMaterial({ alphaTest: 0.29 })
+  const mesh = new Mesh(undefined, leaves)
+  prepareTranslucentPreview(mesh, { opacity: 0.5 })
+  expect((mesh.material as MeshStandardMaterial).alphaTest).toBeCloseTo(0.145)
+  expect(leaves.alphaTest).toBe(0.29)
+  const solid = new Mesh(undefined, new MeshStandardMaterial())
+  prepareTranslucentPreview(solid, { opacity: 0.5 })
+  expect((solid.material as MeshStandardMaterial).alphaTest).toBe(0)
 })
 
 test('usePreviewObject3D builds in effect, rebuilds on cache clear, and releases leases on unmount', async () => {

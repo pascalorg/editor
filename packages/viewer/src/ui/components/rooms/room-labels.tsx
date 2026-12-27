@@ -1,7 +1,9 @@
 'use client'
 
 import {
+  type AnyNode,
   area,
+  areSemanticValuesEqual,
   containsPoint,
   DEFAULT_LEVEL_HEIGHT,
   intersection,
@@ -9,6 +11,7 @@ import {
   type Polygon,
   polygonInteriorPoint,
   type Ring,
+  roomFloorCuts,
   useLocale,
   type ZoneNode,
 } from '@pascal-app/core'
@@ -274,6 +277,7 @@ export type RoomLabelEntry = {
   zoneId: string
   polygon: [number, number][]
   holes: [number, number][][]
+  islands?: Polygon[]
   area: number
 }
 type LabelEntry = RoomLabelEntry
@@ -306,7 +310,12 @@ export function roomAt(
       const sameFloor = !nearer && distance <= foundAt + SAME_FLOOR
       if (!(nearer || (sameFloor && entry.area < found.area))) continue
     }
-    if (containsPoint([{ outer: entry.polygon, holes: entry.holes }], [x, y])) {
+    if (
+      containsPoint(
+        [{ outer: entry.polygon, holes: entry.holes }, ...(entry.islands ?? [])],
+        [x, y],
+      )
+    ) {
       found = entry
       foundAt = distance
     }
@@ -1117,21 +1126,6 @@ function usePillLayer(
 type Point = readonly [number, number]
 type RingLike = readonly Point[]
 
-function sameRing(a: RingLike, b: RingLike): boolean {
-  if (a === b) return true
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) {
-    const p = a[i]!
-    const q = b[i]!
-    if (p[0] !== q[0] || p[1] !== q[1]) return false
-  }
-  return true
-}
-
-function sameRings(a: readonly RingLike[], b: readonly RingLike[]): boolean {
-  return a === b || (a.length === b.length && a.every((ring, i) => sameRing(ring, b[i]!)))
-}
-
 function ringsKey(polygon: RingLike, holes: readonly RingLike[]): string {
   let key = ''
   for (const ring of [polygon, ...holes]) {
@@ -1164,15 +1158,6 @@ export function roomLabelPoint(polygon: Ring, holes: readonly Ring[] = []): Poin
   return point
 }
 
-function sameEntry(a: RoomLabelEntry, b: RoomLabelEntry): boolean {
-  return (
-    a.zoneId === b.zoneId &&
-    a.area === b.area &&
-    sameRing(a.polygon, b.polygon) &&
-    sameRings(a.holes, b.holes)
-  )
-}
-
 /**
  * The pills of one level: every detected room, and every drawn zone that
  * bounds none. A smaller one inside a larger one (a zone drawn in a room) is
@@ -1187,27 +1172,38 @@ export function roomLabelEntries(
   rooms: readonly RoomSelectionRecord[],
   zones: readonly ZoneNode[],
   previous?: RoomLabelEntry[],
+  nodes?: Readonly<Record<string, AnyNode>>,
 ): RoomLabelEntry[] {
   const zonesById = new Map<string, ZoneNode>(zones.map((zone) => [zone.id, zone]))
   const roomIds = new Set(rooms.map((room) => room.zoneId))
-  const entries: RoomLabelEntry[] = [
-    ...rooms
-      .filter((room) => isRoomZone(zonesById.get(room.zoneId) ?? room, room))
-      .map((room) => ({
-        zoneId: room.zoneId,
-        polygon: room.polygon,
-        holes: room.holes,
-        area: room.area,
-      })),
-    ...zones
-      .filter((zone) => isRoomZone(zone) && !roomIds.has(zone.id))
-      .map((zone) => ({
-        zoneId: zone.id,
-        polygon: zone.polygon,
-        holes: zone.holes ?? [],
-        area: area([{ outer: zone.polygon, holes: zone.holes ?? [] }]),
-      })),
-  ]
+  const entries: RoomLabelEntry[] = []
+  function add(
+    zoneId: string,
+    plan: { polygon: Ring; holes: Ring[] },
+    size?: number,
+    parts?: Polygon[],
+  ) {
+    const main = parts?.[0]
+    if (parts && !main) return
+    const polygon = main?.outer ?? plan.polygon,
+      holes = main?.holes ?? plan.holes ?? []
+    entries.push({
+      zoneId,
+      polygon,
+      holes,
+      area: size ?? area([{ outer: polygon, holes }]),
+      ...(parts && parts.length > 1 && { islands: parts.slice(1) }),
+    })
+  }
+  for (const room of rooms)
+    if (isRoomZone(zonesById.get(room.zoneId) ?? room, room))
+      add(room.zoneId, room, room.area, room.footprint)
+  const cutFor = nodes && roomFloorCuts(nodes)
+  for (const zone of zones) {
+    if (!isRoomZone(zone) || roomIds.has(zone.id)) continue
+    const cut = cutFor?.(zone)
+    add(zone.id, zone, cut?.floorArea, cut?.footprint)
+  }
   const insides = entries.map((entry) => roomLabelPoint(entry.polygon, entry.holes))
   const boxes = entries.map((entry) => ringBox(entry.polygon))
   const before = new Map(previous?.map((entry) => [entry.zoneId, entry]))
@@ -1230,7 +1226,7 @@ export function roomLabelEntries(
         ? entry
         : { ...entry, holes: [...entry.holes, ...nested.map((other) => other.polygon)] }
     const old = before.get(placed.zoneId)
-    return old && sameEntry(old, placed) ? old : placed
+    return old && areSemanticValuesEqual(old, placed) ? old : placed
   })
   return previous &&
     previous.length === next.length &&
@@ -2104,7 +2100,7 @@ const HiddenPillsContext = createContext<ReadonlySet<string>>(new Set())
 
 /** The label and its outline inside the kept room prism, expressed in its level's frame. */
 export function sectionRoomLabel(
-  entry: Pick<RoomLabelEntry, 'polygon' | 'holes'>,
+  entry: Pick<RoomLabelEntry, 'polygon' | 'holes' | 'islands'>,
   floorY: number,
   topY: number,
   world: Matrix4,
@@ -2116,7 +2112,10 @@ export function sectionRoomLabel(
   if (!sectionActive(section)) return { position, polygon: entry.polygon, holes: entry.holes }
   const plane = updateSectionPlane(new Plane(), section).applyMatrix4(world.clone().invert())
   const { normal, constant } = plane
-  const distances = entry.polygon.flatMap(([px, pz]) => [
+  const points = entry.islands
+    ? [...entry.polygon, ...entry.islands.flatMap((p) => p.outer)]
+    : entry.polygon
+  const distances = points.flatMap(([px, pz]) => [
     normal.x * px + normal.y * floorY + normal.z * pz + constant,
     normal.x * px + normal.y * topY + normal.z * pz + constant,
   ])
@@ -2127,8 +2126,8 @@ export function sectionRoomLabel(
     position.y = Math.max(floorY, Math.min(topY, normal.y < 0 ? cutY : Math.max(position.y, cutY)))
   }
   // Intersect with a clipped bounding rectangle so concave rooms can split into valid polygons.
-  const xs = entry.polygon.map(([px]) => px)
-  const zs = entry.polygon.map(([, pz]) => pz)
+  const xs = points.map(([px]) => px)
+  const zs = points.map(([, pz]) => pz)
   const left = Math.min(...xs) - 1
   const right = Math.max(...xs) + 1
   const near = Math.min(...zs) - 1
@@ -2155,7 +2154,7 @@ export function sectionRoomLabel(
   }
   if (clip.length < 3) return null
   const kept = intersection(
-    [{ outer: entry.polygon, holes: entry.holes }],
+    [{ outer: entry.polygon, holes: entry.holes }, ...(entry.islands ?? [])],
     [{ outer: clip, holes: [] }],
   ).sort((a, b) => area([b]) - area([a]))[0]
   if (!kept || area([kept]) <= 1e-9) return null

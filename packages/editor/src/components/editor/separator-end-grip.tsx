@@ -3,14 +3,15 @@
 import { type SeparatorNode, sceneRegistry } from '@pascal-app/core'
 import { type ThreeEvent, useThree } from '@react-three/fiber'
 import { useState } from 'react'
-import { OrthographicCamera, Plane, Vector2, Vector3 } from 'three'
+import { Plane, Vector2, Vector3 } from 'three'
 import { runSeparatorEndDrag } from '../../lib/separator-edit'
+import { VIEW_3D } from '../../store/view-layout'
 import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
-import { HandleArrow } from './handles/handle-arrow'
+import { PointControl } from './handles/point-control'
 
 /**
- * An invisible wall's 3D end grip, the twin of its end handle on the plan: a
- * cube at the end, on the floor at `height`. Dragging it moves the end across
+ * An invisible wall's 3D end grip, the twin of its end handle on the plan: the
+ * point control at the end, on the floor at `height`. Dragging it moves the end across
  * that floor (`runSeparatorEndDrag`), the invisible walls joined there
  * following. Rendered in the level frame.
  */
@@ -27,7 +28,6 @@ export function SeparatorEndGrip({
 }) {
   const [hover, setHover] = useState(false)
   const { camera, raycaster, gl } = useThree()
-  const zoom = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
   const [x, z] = separator[endpoint]
   const onPointerDown = (event: ThreeEvent<PointerEvent>) => {
     if (event.button !== 0) return
@@ -42,6 +42,8 @@ export function SeparatorEndGrip({
       new Vector3(x, height, z).applyMatrix4(level.matrixWorld),
     )
     runSeparatorEndDrag({
+      press: event,
+      view: VIEW_3D,
       separatorId: separator.id,
       endpoint,
       levelId,
@@ -62,13 +64,11 @@ export function SeparatorEndGrip({
     })
   }
   return (
-    <HandleArrow
-      cursor="grab"
+    <PointControl
       hover={hover}
       onHoverChange={setHover}
       onPointerDown={onPointerDown}
-      placement={{ position: [x, height, z], baseScale: zoom }}
-      shape="tracker"
+      position={[x, height, z]}
     />
   )
 }

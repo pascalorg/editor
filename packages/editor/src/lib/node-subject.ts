@@ -18,7 +18,7 @@ export function nodeSubjectDescriptor(
   nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
   subId: string | null = null,
 ): MessageDescriptor | undefined {
-  const presentation = nodeRegistry.get(node.type)?.presentation
+  const presentation = nodeRegistry.forNode(node)?.presentation
   if (!presentation) return undefined
   const classes = presentation.classes
   const key = classes?.of(node, subId, (id) => nodes[id])

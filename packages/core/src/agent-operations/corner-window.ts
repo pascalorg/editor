@@ -1,6 +1,7 @@
 import { type CornerWindowInput, planCornerWindow } from '../building/corner-window'
 import { cornerPair, wallEndPoint, windowCornerEnd } from '../lib/corner-pair'
 import type { WallNode, WindowNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { achievedChanges } from './achieved'
 import { type LevelTargetInput, targetLevel } from './level-target'
 import { queryNodes } from './scene-queries'
@@ -69,7 +70,7 @@ export function cornerWindowIssues(nodes: Parameters<typeof cornerPair>[0]): Sce
     }
     const end = windowCornerEnd(nodes, window)
     const wall = nodes[window.parentId ?? ''] as WallNode | undefined
-    if (!end || wall?.type !== 'wall') continue
+    if (!end || !isNativeWall(wall)) continue
     const [x, z] = wallEndPoint(wall, end)
     const key = `${wall.parentId}:${x!.toFixed(3)},${z!.toFixed(3)}`
     atCorner.set(key, [...(atCorner.get(key) ?? []), window])

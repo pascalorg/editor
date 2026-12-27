@@ -203,7 +203,16 @@ function plateWithRoomHole() {
     holes: [hole],
     holeMetadata: [{ source: 'room' }],
   })
-  useScene.setState({ nodes: { ...useScene.getState().nodes, [node.id]: node } })
+  const scene = useScene.document.snapshot()
+  const level = scene.nodes[levelId] as LevelNode
+  useScene.document.load({
+    ...scene,
+    nodes: {
+      ...scene.nodes,
+      [levelId]: { ...level, children: [...level.children, node.id] },
+      [node.id]: node,
+    },
+  })
   clearSceneHistory()
   return useScene.getState().nodes[node.id] as SlabNode
 }

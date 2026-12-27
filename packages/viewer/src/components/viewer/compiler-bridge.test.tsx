@@ -15,6 +15,7 @@ import { BoxGeometry, Group, MeshStandardMaterial, Vector3 } from 'three'
 import type { ViewerEngine } from '../../engine'
 import { DocumentCompiler } from '../../engine/compiler/document-compiler'
 import { RenderCompiler } from '../../engine/compiler/render-compiler'
+import { sanitizeOutlineObjects } from '../../lib/merged-outline-node'
 import { requestShadowUpdate } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
 import { NodeChildren } from '../renderers/node-children'
@@ -159,7 +160,25 @@ test('zero-part roots keep registration, events, outlines, child parent lookup a
     expect(useScene.getState().dirtyNodes.size).toBe(0)
     expect(useViewer.getState().outliner?.selectedObjects).toContain(group)
     engine.compiler.syncStandIn(child.id)
-    expect(engine.compiler.standIns.get(child.id)!.position.x).toBe(2)
+    const frame = engine.compiler.standIns.get(child.id)!
+    expect(frame.position.x).toBe(2)
+    await act(async () => {
+      useViewer.setState({
+        selection: { ...useViewer.getState().selection, selectedIds: [child.id] },
+        hoveredId: child.id,
+      })
+    })
+    const { selectedObjects, hoveredObjects } = useViewer.getState().outliner
+    sanitizeOutlineObjects(selectedObjects)
+    sanitizeOutlineObjects(hoveredObjects)
+    expect(selectedObjects).toHaveLength(1)
+    expect(selectedObjects[0]?.userData.nodeId).toBe(child.id)
+    expect(hoveredObjects[0]).toBe(selectedObjects[0])
+    await act(async () => useViewer.setState({ hoveredId: null, pointedIds: [child.id] }))
+    sanitizeOutlineObjects(hoveredObjects)
+    expect(hoveredObjects[0]).toBe(frame)
+    expect(frame.parent).toBeNull()
+    expect(frame.children).toHaveLength(0)
     const treeGroup = renderer.scene.find((node) => node.instance === group)
     await renderer.fireEvent(treeGroup, 'pointerUp', {
       button: 0,
@@ -193,5 +212,51 @@ test('zero-part roots keep registration, events, outlines, child parent lookup a
     useScene.setState(previousScene)
     useViewer.setState(previousViewer)
     geometry.dispose()
+  }
+})
+
+import { useLiveNodeOverrides, useLiveTransforms } from '@pascal-app/core'
+import { multiLevelWallFixture } from '../../../../../fixtures/multi-level-wall'
+import { CompiledChildFrame } from '../renderers/node-children'
+
+test('a detached opening frame keeps subscriptions across renders and ignores unrelated gestures', async () => {
+  const previous = useScene.getState()
+  const { doc, building, walls, openings } = multiLevelWallFixture()
+  const { engine } = engineFixture()
+  const nodeId = walls[0]!.id,
+    childId = openings[0]!.id
+  useScene.setState({ nodes: doc.snapshot().nodes, rootNodeIds: [building.id] })
+  const child = new Group()
+  sceneRegistry.nodes.set(childId, child)
+  const bounds = spyOn(child, 'updateWorldMatrix')
+  const subscriptions = spyOn(engine.compiler, 'onFrameChange')
+  const draw = () => (
+    <ViewerEngineContext.Provider value={engine}>
+      <CompiledChildFrame nodeId={nodeId} childId={childId}>
+        <group />
+      </CompiledChildFrame>
+    </ViewerEngineContext.Provider>
+  )
+  const renderer = await create(draw())
+  try {
+    const count = subscriptions.mock.calls.length
+    expect(count).toBeGreaterThan(0)
+    expect(bounds).toHaveBeenCalled()
+    bounds.mockClear()
+    await renderer.update(draw())
+    expect(subscriptions).toHaveBeenCalledTimes(count)
+    useLiveTransforms.getState().set('item_elsewhere', { position: [1, 0, 1], rotation: 0 })
+    useLiveNodeOverrides.getState().set('item_elsewhere', { name: 'unrelated' })
+    expect(bounds).not.toHaveBeenCalled()
+    useLiveTransforms.getState().set(building.id, { position: [1, 0, 0], rotation: 0 })
+    expect(bounds).toHaveBeenCalledTimes(1)
+  } finally {
+    await renderer.unmount()
+    bounds.mockRestore()
+    subscriptions.mockRestore()
+    sceneRegistry.nodes.delete(childId)
+    useLiveTransforms.getState().clearAll()
+    useLiveNodeOverrides.getState().clearAll()
+    useScene.setState(previous, true)
   }
 })

@@ -6,6 +6,7 @@ import {
   clearSceneHistory,
   DuctFittingNode,
   DuctSegmentNode,
+  elementBaseKind,
   emitter,
   nodeRegistry,
   PipeFittingNode,
@@ -13,7 +14,9 @@ import {
   registerNode,
   useInteractive,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
+import { z } from 'zod'
 import { useSidebarStore } from '../components/ui/primitives/sidebar'
 import { runRedo, runUndo } from '../lib/history'
 import { meshEditScope } from '../lib/interaction/scope'
@@ -62,7 +65,15 @@ describe('snapping shortcuts while entering a run length', () => {
       .getState()
       .setViewLayout({ split: false, panes: ['document:plan', '3d'], ratio: 0.5, focus: 0 })
     expect(hasSceneKeyboardFocus()).toBe(false)
+    expect(hasSceneKeyboardFocus(true)).toBe(false)
     useEditor.getState().closeView('document:plan')
+  })
+  test('Data shares scene history without taking scene editing shortcuts', () => {
+    useEditor.setState({ viewLayouts: {} })
+    useEditor.getState().showView('pascal:opening-data', { beside: true })
+    expect(hasSceneKeyboardFocus()).toBe(false)
+    expect(hasSceneKeyboardFocus(true)).toBe(true)
+    useEditor.getState().closeView('pascal:opening-data')
   })
   test('allows snap mode and spacing shortcuts in the duct and pipe length field', () => {
     const field = {
@@ -145,6 +156,24 @@ afterEach(() => {
 })
 
 describe('rotation shortcut ownership', () => {
+  let restoreRegistry = () => {}
+  beforeEach(() => {
+    restoreRegistry = nodeRegistry._snapshot()
+  })
+  afterEach(() => restoreRegistry())
+  /** A kind placed with the pointer, whose placement turns what is held. */
+  const placeable = (kind: 'item' | 'stair' | 'elevator') =>
+    registerNode({
+      kind,
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
+      elementBase: elementBaseKind(kind) ? true : undefined,
+      schema: z.object({ type: z.literal(kind) }) as never,
+      category: 'structure',
+      defaults: () => ({}),
+      capabilities: {},
+      placement: { goesOn: [] },
+    } as never)
+
   test('does not reserve R and T for an armed item tool without a placement item', () => {
     useEditor.getState().armToolMode({ mode: 'build', tool: 'item' })
 
@@ -152,6 +181,7 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves R and T to the active item placement tool', () => {
+    placeable('item')
     useEditor.getState().setSelectedItem({
       asset: { id: 'asset:test' },
     } as never)
@@ -167,6 +197,8 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves R and T, and so Shift+R, to the stair and elevator placement tools', () => {
+    placeable('stair')
+    placeable('elevator')
     useEditor.getState().armToolMode({ mode: 'build', tool: 'stair' })
     expect(isToolOwnedRotation()).toBe(true)
 
@@ -238,6 +270,25 @@ describe('history shortcuts during block editing', () => {
   })
 })
 
+describe('history while a brush is armed', () => {
+  for (const mode of ['terrain-sculpt', 'material-paint'] as const)
+    test(`${mode}: the first undo after a stroke takes it back and keeps the brush`, () => {
+      const wall = WallNode.parse({ start: [0, 0], end: [3, 0] })
+      useScene.getState().setScene({ [wall.id]: wall }, [wall.id])
+      clearSceneHistory()
+      useScene.getState().updateNode(wall.id, { height: 3 })
+      useEditor.getState().setMode(mode)
+      expect(useInteractionScope.getState().scope.kind).not.toBe('idle')
+      try {
+        expect(runHistoryShortcut('undo')).toBe(true)
+        expect((useScene.getState().nodes[wall.id] as WallNode).height).toBe(wall.height)
+        expect(useEditor.getState().mode).toBe(mode)
+      } finally {
+        useEditor.getState().setMode('select')
+      }
+    })
+})
+
 describe('history while drawing distribution runs', () => {
   let restoreRegistry = () => {}
 
@@ -247,7 +298,8 @@ describe('history while drawing distribution runs', () => {
     for (const kind of ['duct-segment', 'pipe-segment']) {
       nodeRegistry._register({
         kind,
-        schemaVersion: 1,
+        schemaVersion: 4,
+        elementBase: true,
         drafting: { cancelOnHistoryJump: true },
       } as never)
     }

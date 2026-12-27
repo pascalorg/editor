@@ -1,4 +1,6 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { getLevelElevations } from '../services/storey'
 import { isSiteFlatwork } from './site-flatwork'
 import { FLAT_GROUND_Y } from './site-ground-height'
@@ -14,8 +16,8 @@ const lowestHeight = new WeakMap<TerrainField, number>()
  * the flat plane everywhere else. How far a dive under the ground is measured from.
  */
 export function lowestGroundY(nodes: Nodes): number {
-  const site = Object.values(nodes).find((node) => node.type === 'site')
-  const field = site ? terrainFieldOf(site) : null
+  const site = queryNodes(nodes, { type: 'site' })[0]
+  const field = site?.type === 'site' ? terrainFieldOf(site) : null
   if (!field) return FLAT_GROUND_Y
   let lowest = lowestHeight.get(field)
   if (lowest === undefined) {
@@ -37,7 +39,7 @@ export function lowestGroundY(nodes: Nodes): number {
 export function deepestDrawnY(nodes: Nodes): number | null {
   const elevations = getLevelElevations(nodes)
   let deepest: number | null = null
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: 'level' })) {
     if (node.type !== 'level') continue
     const elevation = elevations.get(node.id)
     if (!elevation) continue
@@ -47,7 +49,7 @@ export function deepestDrawnY(nodes: Nodes): number | null {
     let basinUnderside = Number.POSITIVE_INFINITY
     for (const id of node.children) {
       const child = nodes[id as AnyNodeId]
-      if (child?.type !== 'slab' || isSiteFlatwork(child)) continue
+      if (!isNativeSlab(child) || isSiteFlatwork(child)) continue
       const underside = planeY + child.elevation - child.thickness
       if (child.recessed === true) basinUnderside = Math.min(basinUnderside, underside)
       else floorUnderside = Math.min(floorUnderside, underside)

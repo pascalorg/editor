@@ -109,8 +109,11 @@ describe('a window moved along its wall', () => {
 
   test('is not moved by a wall shortened under it: only the wall replays', async () => {
     const { wall, window } = house()
+    expect(() => useScene.getState().updateNode(wall.id as AnyNodeId, { end: [4, 0] })).toThrow(
+      'exceeds wall',
+    )
     const shortened = await agentCommit(() =>
-      useScene.getState().updateNode(wall.id as AnyNodeId, { end: [4, 0] } as never),
+      useScene.getState().updateNode(wall.id as AnyNodeId, { end: [6.5, 0] } as never),
     )
     const ids = commitEditCandidates(shortened, 'full').map((candidate) => candidate.id)
     // Main's structure leaves the window where it was: nothing moved it, so it plays nothing.

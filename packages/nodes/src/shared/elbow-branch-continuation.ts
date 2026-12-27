@@ -32,7 +32,7 @@ export function findMatedScenePorts(
   const mates: ScenePort[] = []
   for (const node of Object.values(nodes)) {
     if (!node || node.id === source.nodeId) continue
-    const ports = nodeRegistry.get(node.type)?.ports?.(node)
+    const ports = nodeRegistry.forNode(node)?.ports?.(node)
     if (!ports) continue
     for (const port of ports) {
       if (source.system && port.system && source.system !== port.system) continue
@@ -59,7 +59,7 @@ function allPortsOccupied(
   fitting: DuctFittingNode | PipeFittingNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): boolean {
-  const ports = nodeRegistry.get(fitting.type)?.ports?.(fitting) ?? []
+  const ports = nodeRegistry.forNode(fitting)?.ports?.(fitting) ?? []
   return ports.every(
     (port) => findMatedScenePorts({ ...port, nodeId: fitting.id }, nodes).length > 0,
   )
@@ -77,7 +77,7 @@ function resolveFittingExpansionHandle<T extends DuctFittingNode | PipeFittingNo
   if (mates.length === 0) return { position: handlePosition(source, gap) }
   for (const mate of mates) {
     const fitting = nodes[mate.nodeId]
-    if (fitting?.type !== fittingType) continue
+    if (fitting?.type !== fittingType || !('fittingType' in fitting)) continue
     if (fitting.fittingType === 'end-cap') {
       return {
         position: handlePosition(source, gap),

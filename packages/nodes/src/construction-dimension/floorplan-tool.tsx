@@ -15,10 +15,12 @@ import {
   getArcPlanPoint,
   getWallArcData,
   getWallCurveFrameAt,
+  isNativeWall,
   type MeasurementAnchor,
   type MeasurementFeatureAnchor,
   type MeasurementPoint,
   nodeRegistry,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import {
@@ -40,8 +42,6 @@ import {
   resolveCircularConstructionDimensionLayout,
 } from './geometry'
 
-const SEMANTIC_SNAP_DISTANCE = 0.2
-const SEMANTIC_BYPASS_DISTANCE = 0.012
 const MIN_DIMENSION_LENGTH = 0.001
 const MIN_ARC_SWEEP = 1e-6
 
@@ -88,7 +88,7 @@ function associatePoint(
 ): AssociatedPoint {
   if (!targetNodeId) return { anchor: point, point, semantic: false, targetNodeId: null }
   const node = nodes[targetNodeId as AnyNodeId]
-  const contribution = node ? nodeRegistry.get(node.type)?.measurement : undefined
+  const contribution = node ? nodeRegistry.forNode(node)?.measurement : undefined
   if (!(node && contribution)) return { anchor: point, point, semantic: false, targetNodeId }
   const context = geometryContext(node, nodes)
   const features = contribution.features(node, context)
@@ -478,7 +478,7 @@ export function FloorplanConstructionDimensionToolLayer({
       return associatePoint(
         point,
         targetNodeId,
-        magnetic ? SEMANTIC_SNAP_DISTANCE : SEMANTIC_BYPASS_DISTANCE,
+        magnetic ? TUNING.measure.feature : TUNING.measure.featureFree,
         sceneApi.nodes(),
       )
     }
@@ -561,7 +561,7 @@ export function FloorplanConstructionDimensionToolLayer({
         ? sceneApi.get(associated.targetNodeId as AnyNodeId)
         : undefined
       const curvedWallDraft =
-        current.points.length === 0 && targetNode?.type === 'wall'
+        current.points.length === 0 && isNativeWall(targetNode)
           ? buildCurvedWallConstructionDimensionDraft(targetNode, dimensionMode)
           : null
       if (curvedWallDraft) {

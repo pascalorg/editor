@@ -18,6 +18,7 @@ import {
   WindowNode,
   ZoneNode,
 } from '../schema'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import {
   buildWallFinishLayout,
   getWallLevelZones,
@@ -113,6 +114,7 @@ function room() {
     ceiling,
     slab,
   ]
+  initializeWallLayout(nodes)
   return Object.fromEntries(nodes.map((node) => [node.id, node])) as Record<string, AnyNode>
 }
 

@@ -9,7 +9,7 @@ import {
   LevelNode,
   nodeRegistry,
   RoofNode,
-  type RoofSegmentNode,
+  RoofSegmentNode,
   registerNode,
   type SceneApi,
   useScene,
@@ -20,7 +20,7 @@ import { renderPlugin } from '@pascal-app/nodes/render'
 import { roofSegmentDefinition } from './definition'
 
 function segment(overrides: Partial<RoofSegmentNode> = {}): RoofSegmentNode {
-  return {
+  return RoofSegmentNode.parse({
     object: 'node',
     id: 'rseg_test',
     type: 'roof-segment',
@@ -47,7 +47,7 @@ function segment(overrides: Partial<RoofSegmentNode> = {}): RoofSegmentNode {
     dutchWaistLengthRatio: 1,
     children: [],
     ...overrides,
-  } as RoofSegmentNode
+  })
 }
 
 function handles(node: RoofSegmentNode = segment()): HandleDescriptor<RoofSegmentNode>[] {
@@ -77,7 +77,7 @@ function pitchHandle(): ExtentHandle<RoofSegmentNode> {
 
 describe('roof-segment resize handles', () => {
   test('versions the persisted roof segment schema', () => {
-    expect(roofSegmentDefinition.schemaVersion).toBe(7)
+    expect(roofSegmentDefinition.schemaVersion).toBe(8)
   })
 
   test('uses one center-anchored radius handle for a conical segment', () => {
@@ -288,4 +288,24 @@ test('render roof slots expose glazed finishes without a paint contribution', ()
     slots(segment({ roofType: 'gable', roofSystem: 'glazed' })).map((slot) => slot.slotId),
   ).toEqual(['glazing-frame', 'glazing-glass', 'glazing-solid'])
   expect(render.capabilities.paint).toBeUndefined()
+})
+
+test('a fitted small repair keeps its scale through the 3D extent handle and the minimum for generated sheds stays in force', () => {
+  const sheet = segment({
+    width: 0.11,
+    depth: 0.07,
+    fittedSurface: {
+      width: 0.11,
+      depth: 0.07,
+      positions: [-0.055, 0, -0.035, 0.055, 0, -0.035, -0.055, 0, 0.035],
+      indices: [0, 1, 2],
+    },
+  })
+  for (const axis of ['x', 'z'] as const) {
+    const handle = linear(axis, 'min')
+    const min = handle.min
+    if (typeof min !== 'function') throw Error('Missing dynamic bounds')
+    expect(min(sheet, undefined as never)).toBeLessThan(sheet.depth)
+    expect(min(segment(), undefined as never)).toBe(0.5)
+  }
 })

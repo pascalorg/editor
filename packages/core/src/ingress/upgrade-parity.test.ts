@@ -14,10 +14,12 @@ import {
   WallNode,
   ZoneNode,
 } from '../schema'
+import { isNativeConstruction } from '../schema/element-base-kinds'
 import { sceneSnapshotBoundary } from '../store/history-control'
 import { createSceneEnvironment } from '../store/scene-environment'
 import { createSceneStore, prepareSceneSnapshot, sceneDocumentOf } from '../store/use-scene'
 import { loadMigration } from '../utils/load-migration'
+import activations from './corpus-activations.json'
 import baseline from './corpus-baseline.json'
 import {
   BASELINE_FAMILY_VERSIONS,
@@ -57,39 +59,92 @@ for (const [file, hash] of Object.entries(baseline)) {
         .map((node: any) => node.id)
     const canonical = prepareSceneSnapshot(source.nodes, roots, source)
     expect(canonical.familyVersions).toEqual({
-      'duct-fitting': 4,
-      'duct-segment': 3,
-      'duct-terminal': 3,
-      'hvac-equipment': 3,
-      lineset: 2,
-      'liquid-line': 2,
-      'pipe-fitting': 3,
-      'pipe-segment': 3,
-      'pipe-trap': 3,
-      element: 6,
+      site: 2,
+      dormer: 5,
+      'duct-fitting': 5,
+      'duct-segment': 4,
+      'duct-terminal': 4,
+      'hvac-equipment': 4,
+      lineset: 3,
+      'liquid-line': 3,
+      'pipe-fitting': 4,
+      'pipe-segment': 4,
+      'pipe-trap': 4,
+      element: 7,
       shelf: 3,
       'procedural-item': 2,
       spawn: 2,
       robot: 2,
       item: 3,
       block: 6,
-      elevator: 2,
-      'box-vent': 4,
-      'eyebrow-vent': 4,
-      'turbine-vent': 4,
-      'ridge-vent': 2,
-      cupola: 5,
-      'solar-panel': 2,
-      chimney: 2,
-      gutter: 5,
-      skylight: 2,
-      'element-type': 3,
-      wall: 12,
-      column: 3,
+      elevator: 3,
+      stair: 3,
+      'stair-segment': 3,
+      'roof-vent': 1,
+      cupola: 6,
+      'solar-panel': 3,
+      chimney: 3,
+      roof: 5,
+      'roof-segment': 8,
+      gutter: 6,
+      downspout: 4,
+      skylight: 3,
+      'element-type': 4,
+      wall: 13,
+      door: 3,
+      window: 5,
+      column: 4,
+      slab: 2,
+      beam: 2,
       'structural-grid': 2,
     })
     const { familyVersions: _versions, ...payload } = canonical
-    expect(portableSceneHash(payload)).toBe(hash)
+    // Preserve the original byte gate, including old target ids and paint
+    // payloads. A second digest pins every addition and replacement across
+    // activation, including join membership and the migrated target values.
+    const delta = activations[file as keyof typeof activations]
+    const previous: Record<string, Record<string, unknown>> = 'previous' in delta
+      ? delta.previous
+      : {}
+    const additions: Record<string, Record<string, unknown>> = {}
+    const nodes = Object.fromEntries(
+      Object.entries(payload.nodes).map(([id, node]) => {
+        if (!isNativeConstruction(node)) return [id, node]
+        const legacy: Record<string, unknown> = { ...node }
+        const before = previous[id] ?? {}
+        const added = new Set([
+          'shapeSource',
+          'containedIn',
+          'params',
+          'supportedBy',
+          'partOf',
+          'hostedBy',
+          'base',
+          'top',
+          'isExternal',
+          'links',
+        ])
+        if (node.type !== 'wall' && node.type !== 'stair') added.add('children')
+        if ('crown' in before) added.add('slots')
+        for (const key of Object.keys(legacy)) {
+          if (!(added.has(key) || Object.hasOwn(before, key))) continue
+          additions[id] ??= {}
+          additions[id]![key] = legacy[key] ?? null
+          if (Object.hasOwn(before, key)) legacy[key] = before[key]
+          else delete legacy[key]
+        }
+        if (node.type === 'slab')
+          expect(additions[id]).toEqual({
+            shapeSource: { kind: 'native', recipeId: 'slab' },
+            containedIn: node.parentId,
+            params: {},
+            children: [],
+          })
+        return [id, legacy]
+      }),
+    )
+    expect(portableSceneHash(additions)).toBe(delta.additions)
+    expect(portableSceneHash({ ...payload, nodes })).toBe(hash)
     const again = normalizeScene(canonical).scene
     expect(JSON.stringify(again)).toBe(JSON.stringify(canonical))
     expect(again.nodes).toBe(canonical.nodes)
@@ -103,9 +158,9 @@ export function versionedFixture() {
     bimClass: 'column',
     shapeSource: { kind: 'none' },
   })
-  const element = ElementNode.parse({
+  const element = normalizeIncomingNode({
     id: 'element_ingress',
-    bimClass: 'column',
+    type: 'column',
     typeId: type.id,
     parentId: level.id,
     containedIn: level.id,
@@ -341,6 +396,9 @@ test.each([true, false])(
         { strict },
       )
       expect(result.scene.nodes[dormer.id]).toMatchObject({ width: null })
+      const reloaded = normalizeScene(JSON.parse(JSON.stringify(result.scene)), { strict })
+      expect(reloaded.scene.nodes[dormer.id]).toMatchObject({ width: null })
+      expect(reloaded.scene.quarantine).toBeUndefined()
       expect(result.scene.nodes[item.id]).toMatchObject({ scale: [1, 1, 1] })
       expect(result.scene.quarantine).toBeUndefined()
       expect(result.report.failures).toEqual([])
@@ -416,7 +474,8 @@ test('a failed family parent holds its hosted subtree and keeps unrelated nodes 
   }).scene
   expect(restored.quarantine).toBeUndefined()
   expect(Object.keys(restored.nodes).sort()).toEqual(Object.keys(source.nodes).sort())
-  expect(restored.nodes[parent.id]).toEqual(parent)
+  const { bimClass, ...rest } = parent
+  expect(restored.nodes[parent.id]).toEqual({ ...rest, type: bimClass })
   // Baseline families must also report an orphan without a registered upgrader.
   const orphanItem = normalizeScene({
     ...result.scene,

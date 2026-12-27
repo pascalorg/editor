@@ -164,7 +164,7 @@ function summarize(
   for (const id of nodeIds) {
     const node = nodes[id]
     if (!node) continue
-    const role = portDistributionRole(node) ?? nodeRegistry.get(node.type)?.distributionRole
+    const role = portDistributionRole(node) ?? nodeRegistry.forNode(node)?.distributionRole
     const fields = node as {
       path?: ReadonlyArray<readonly [number, number, number]>
       system?: string

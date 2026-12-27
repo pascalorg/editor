@@ -65,8 +65,10 @@ import {
   placeDesignTool,
   placeInRoomTool,
   placeItemsTool,
+  queryBimTool,
   ROOM_TOOL_CONTRACTS,
   refuse,
+  reviewOpeningsTool,
   runBatchTool,
   searchAssetsTool,
   searchMaterialsTool,
@@ -175,6 +177,14 @@ const levelRoleOutput = {
   referenceLevelId: z.string().nullable(),
 }
 
+const openingDimensions = z.object({
+  width: z.number(),
+  height: z.number(),
+  sill: z.number(),
+  head: z.number(),
+  handleHeight: z.number().optional(),
+})
+
 const SHARED_TOOLS: SharedTool[] = [
   {
     contract: validateDesignTool,
@@ -194,6 +204,29 @@ const SHARED_TOOLS: SharedTool[] = [
     },
   },
   {
+    contract: reviewOpeningsTool,
+    operation: AGENT_OPERATIONS.review_openings,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    outputSchema: {
+      levelId: z.string(),
+      unit: z.literal('m'),
+      ready: z.boolean(),
+      rows: z.array(
+        z.object({
+          id: z.string(),
+          wallId: z.string().nullable(),
+          issue: z
+            .enum(['unsupported', 'locked', 'invalid', 'bounds', 'overlap', 'stale', 'unchanged'])
+            .nullable(),
+          before: openingDimensions.nullable(),
+          after: openingDimensions.nullable(),
+        }),
+      ),
+      affectedWallIds: z.array(z.string()),
+      proposedIds: z.array(z.string()),
+    },
+  },
+  {
     contract: measureStairTool,
     operation: AGENT_OPERATIONS.measure_stair,
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -204,6 +237,11 @@ const SHARED_TOOLS: SharedTool[] = [
     operation: AGENT_OPERATIONS.fit_stair,
     annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
     outputSchema: { stairId: z.string().min(1), measurements: z.json(), ...liveSyncOutput },
+  },
+  {
+    contract: queryBimTool,
+    operation: AGENT_OPERATIONS.query_bim,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
   },
   {
     contract: findByTypeTool,

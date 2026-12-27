@@ -2,6 +2,7 @@ import {
   type AnyNodeId,
   type Assembly,
   isExteriorWallAssembly,
+  nodeAt,
   parseWallTypes,
   projectWallTypes,
   type SiteNode,
@@ -23,8 +24,8 @@ export type WallTypePlacement = 'exterior' | 'interior'
 
 function siteOf(state: ReturnType<typeof useScene.getState>): SiteNode | undefined {
   for (const id of state.rootNodeIds) {
-    const node = state.nodes[id]
-    if (node?.type === 'site') return node
+    const node = nodeAt(state.nodes, id, 'site')
+    if (node) return node
   }
   return undefined
 }

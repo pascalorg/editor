@@ -6,7 +6,6 @@ const baseArgs = {
   canSelectFloorplanZones: false,
   currentSelectedIds: ['wall_1'],
   getFloorplanHitIdAtPoint: () => 'door_1',
-  isWallBuildActive: false,
   modifierKeys: { meta: false, ctrl: false, shift: false, alt: false },
   planPoint: [0, 0] as [number, number],
 }

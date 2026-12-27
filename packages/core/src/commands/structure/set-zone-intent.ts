@@ -10,7 +10,8 @@ import {
 import { ownFloorIntentChanges } from '../../lib/own-floor-intent'
 import { drawnFloorElevationConflict } from '../../lib/room-drawn-floor'
 import { roundFloorElevation } from '../../lib/room-floor-feasibility'
-import { ZoneNode } from '../../schema'
+import { paintRegions } from '../../lib/surface-paint'
+import { type AnyNode, type AnyNodeId, ZoneNode } from '../../schema'
 import { mezzanineElevationConflict } from './mezzanine-content'
 import { requireZone, type StructureNodes, type StructurePlan } from './shared'
 
@@ -222,6 +223,20 @@ export function setZoneIntent(
     if (regions === null) data.ceiling = undefined
     else if (regions !== undefined) data.ceiling = { ...zone.ceiling, regions }
   }
+  // What is painted anew takes the place of what was painted there, in every room of the storey.
+  const elsewhere: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
+  for (const side of ['floor', 'ceiling'] as const) {
+    const regions = patch[side]?.regions
+    if (!regions) continue
+    const [own, ...others] = paintRegions(nodes, zone.id, side, regions)
+    const painted = (own!.data as Partial<ZoneNode>)[side]!.regions
+    Object.assign(data, { [side]: { ...data[side], regions: painted } })
+    for (const { id, data: change } of others) {
+      const same = elsewhere.find((update) => update.id === id)
+      if (same) Object.assign(same.data, change)
+      else elsewhere.push({ id, data: change })
+    }
+  }
   if (zone.floor?.support === 'open') {
     if (patch.floor === null || patch.floor?.elevation === null)
       return {
@@ -252,7 +267,10 @@ export function setZoneIntent(
   ZoneNode.parse({ ...zone, ...data })
   const own = ownFloorIntentChanges(nodes, Object.keys(data).length ? [{ id: zone.id, data }] : [])
   return {
-    changes: own.updates.map((update) => ({ op: 'update', ...update })),
+    changes: [...own.updates, ...(own.conflicts.length ? [] : elsewhere)].map((update) => ({
+      op: 'update',
+      ...update,
+    })),
     ...(own.conflicts.length ? { conflicts: own.conflicts } : {}),
   }
 }
