@@ -101,6 +101,8 @@ export type GlbExportOptions = {
   animations?: 'keep' | 'none'
   /** Called for actual lossy portable conversions discovered during preparation. */
   onWarning?: (warning: string) => void
+  /** Called once the live scene is copied: from then on nothing reads it. */
+  onCopied?: () => void
   /** Reject retained node kinds whose export geometry can only be baked asynchronously. */
   requireSynchronousBake?: boolean
   /** GPU decompressor for compressed normal maps that must be baked; defaults to `textureUtils`. */
@@ -387,6 +389,7 @@ export async function preparePortableSceneFromViewer(
     restoreLevels()
     emitter.emit('thumbnail:after-capture', undefined)
   }
+  options.onCopied?.()
   return completeSceneExportPreparation(preparation, format)
 }
 

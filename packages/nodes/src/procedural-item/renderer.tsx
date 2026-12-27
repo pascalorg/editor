@@ -4,9 +4,9 @@ import {
   type AnyNodeId,
   emitter,
   isNativeWall,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useInteractive,
-  useLiveNodeOverrides,
-  useLiveTransforms,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -32,6 +32,7 @@ import {
   useLibraryMaterialsVersion,
   useNodeEvents,
   useViewer,
+  withLiveTransform,
 } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -70,18 +71,21 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
   const settling = useRef<number | null>(null)
   const awake = useRef(false)
   const invalidate = useThree((state) => state.invalidate)
-  const overrides = useLiveNodeOverrides((s) => s.overrides.get(node.id))
-  const live = useLiveTransforms((s) => s.get(node.id as AnyNodeId))
-  const effective = { ...node, ...overrides } as ProceduralItemNode
+  const overrides = useDrawnOverrides((s) => s.overrides.get(node.id))
+  const live = useDrawnTransforms((s) => s.get(node.id as AnyNodeId))
+  const effective = withLiveTransform(
+    { ...node, ...overrides } as AnyNode,
+    live,
+  ) as ProceduralItemNode
   // Only wall and ceiling hosts pose a design; a level host changes with every child it gains.
   const host = useScene((s) => {
     const parent = node.parentId ? s.nodes[node.parentId as AnyNodeId] : undefined
     return isNativeWall(parent) || parent?.type === 'ceiling' ? parent : undefined
   })
-  const hostOverride = useLiveNodeOverrides((s) =>
+  const hostOverride = useDrawnOverrides((s) =>
     node.parentId ? s.overrides.get(node.parentId) : undefined,
   )
-  const pose = proceduralLocalPose(
+  const { position, rotation } = proceduralLocalPose(
     effective,
     host ? { [host.id]: { ...host, ...hostOverride } as AnyNode } : {},
   )
@@ -98,11 +102,6 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
   )
   const handlers = useNodeEvents(node as unknown as AnyNode, 'procedural-item' as AnyNode['type'])
   useRegistry(node.id as AnyNodeId, 'procedural-item', ref)
-  const rotation =
-    live?.rotation === undefined
-      ? pose.rotation
-      : ([pose.rotation[0], live.rotation, pose.rotation[2]] as [number, number, number])
-  const position = live?.position ?? pose.position
   const poseKey = JSON.stringify([position, rotation])
   // biome-ignore lint/correctness/useExhaustiveDependencies: poseKey is the rendered pose
   useLayoutEffect(() => {
@@ -116,13 +115,7 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
     setBuilt(lease.value)
     return lease.release
   }, [key])
-  useEffect(
-    () => () => {
-      useInteractive.getState().removeProcedural(node.id)
-      setProceduralMotionPlaying(node.id, false)
-    },
-    [node.id],
-  )
+  useEffect(() => () => void setProceduralMotionPlaying(node.id, false), [node.id])
   // A recessed design's host ceiling re-cuts whenever its cut can move, live values included.
   const cutKey = effective.recipe.cuts
     ? JSON.stringify([
@@ -146,6 +139,9 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
     recut()
     return () => recut()
   }, [cutKey, node.parentId])
+  // Another scene is loaded with everything as it comes.
+  const unset = useInteractive((state) => !(node.id in state.procedural))
+  // biome-ignore lint/correctness/useExhaustiveDependencies: unset puts the joints back too
   useLayoutEffect(() => {
     // Continuous joints start running, as in the baked viewer; flat spins keep #930's default.
     const running = new Set(
@@ -180,7 +176,7 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
       awake.current = true
       invalidate()
     }
-  }, [built, node.id, invalidate, node.recipe.joints])
+  }, [built, node.id, invalidate, node.recipe.joints, unset])
   useEffect(
     () =>
       useInteractive.subscribe((state, previous) => {

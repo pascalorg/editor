@@ -12,7 +12,12 @@ import { createUsdzScene, disposeExportResources } from './portable-export'
 
 export type UsdzExportOptions = Pick<
   GlbExportOptions,
-  'excludedNodeTypes' | 'includedPresentationIds' | 'onlyVisible' | 'onWarning' | 'signal'
+  | 'excludedNodeTypes'
+  | 'includedPresentationIds'
+  | 'onlyVisible'
+  | 'onCopied'
+  | 'onWarning'
+  | 'signal'
 >
 
 /** Export a native, self-contained USDZ with no glTF conversion fallback. */

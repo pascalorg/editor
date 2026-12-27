@@ -17,6 +17,7 @@ import {
   floorplanLevelContext,
   floorplanLevelNodes,
   type GeometryContext,
+  getEffectiveCutterNode,
   groupParticipants,
   hasNativeTrait,
   hidesDescendants,
@@ -39,6 +40,8 @@ import {
   resumeSceneHistory,
   type SlabNode,
   TUNING,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useInteractive,
   useLiveNodeOverrides,
   useLiveTransforms,
@@ -734,7 +737,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     () => (levelId ? resolveBuildingForLevel(levelId as AnyNodeId, nodes) : null),
     [levelId, nodes],
   )
-  const activeBuildingLiveTransform = useLiveTransforms((state) =>
+  const activeBuildingLiveTransform = useDrawnTransforms((state) =>
     activeBuildingId ? state.transforms.get(activeBuildingId) : undefined,
   )
   const renderCtx = useFloorplanStaticRender()
@@ -797,8 +800,8 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     if (!floorplanVisible) return
 
     const sceneNodes = useScene.document.retainedView().nodes
-    const liveTransforms = useLiveTransforms.getState().transforms
-    const liveOverrides = useLiveNodeOverrides.getState().overrides
+    const liveTransforms = useDrawnTransforms.getState().transforms
+    const liveOverrides = useDrawnOverrides.getState().overrides
     const liveFlaggedIds: AnyNodeId[] = []
 
     for (const [id] of liveTransforms) {
@@ -840,8 +843,8 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
 
   useEffect(() => {
     bumpAffectedSiblingEpochs()
-    const unsubscribeTransforms = useLiveTransforms.subscribe(bumpAffectedSiblingEpochs)
-    const unsubscribeOverrides = useLiveNodeOverrides.subscribe(bumpAffectedSiblingEpochs)
+    const unsubscribeTransforms = useDrawnTransforms.subscribe(bumpAffectedSiblingEpochs)
+    const unsubscribeOverrides = useDrawnOverrides.subscribe(bumpAffectedSiblingEpochs)
     return () => {
       unsubscribeTransforms()
       unsubscribeOverrides()
@@ -1704,10 +1707,10 @@ function FloorplanAnnotationLayoutResolver({ active }: { active: boolean }) {
         invalidateLayout()
       }
     })
-    const unsubscribeTransforms = useLiveTransforms.subscribe((state, previousState) => {
+    const unsubscribeTransforms = useDrawnTransforms.subscribe((state, previousState) => {
       if (state.transforms !== previousState.transforms) invalidateLayout()
     })
-    const unsubscribeOverrides = useLiveNodeOverrides.subscribe((state, previousState) => {
+    const unsubscribeOverrides = useDrawnOverrides.subscribe((state, previousState) => {
       if (state.overrides !== previousState.overrides) invalidateLayout()
     })
     const unsubscribeInteractive = useInteractive.subscribe((state, previousState) => {
@@ -2052,12 +2055,12 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
     state.activeRotateNodeId === nodeId ? nodeId : null,
   )
   const groupMoveCursor = multiSelected && isCarried(node, selectedLevelId, nodes)
-  const live = useLiveTransforms((s) => (floorplanVisible ? s.transforms.get(nodeId) : undefined))
-  const liveOverride = useLiveNodeOverrides((s) =>
+  const live = useDrawnTransforms((s) => (floorplanVisible ? s.transforms.get(nodeId) : undefined))
+  const liveOverride = useDrawnOverrides((s) =>
     floorplanVisible ? s.overrides.get(nodeId) : undefined,
   )
   const liveOverrides = floorplanVisible
-    ? useLiveNodeOverrides.getState().overrides
+    ? useDrawnOverrides.getState().overrides
     : EMPTY_LIVE_OVERRIDES
   const presentationVisibility = resolveFloorplanAnnotationVisibility(
     floorplanMode,
@@ -2464,7 +2467,7 @@ export function buildFloorplanEntryGeometry({
     ? def.floorplanSiblingOverrides({
         nodeId,
         nodes,
-        liveTransforms: useLiveTransforms.getState().transforms,
+        liveTransforms: useDrawnTransforms.getState().transforms,
         liveOverrides,
       })
     : nodes
@@ -2496,13 +2499,7 @@ export function buildFloorplanEntryGeometry({
   }
   const resolveContextNode = <N = AnyNode>(rid: AnyNodeId): N | undefined => {
     const contextNode = contextNodes[rid]
-    if (!contextNode) return undefined
-    const contextOverride = liveOverrides.get(contextNode.id)
-    const effective = (
-      contextOverride ? { ...contextNode, ...contextOverride } : contextNode
-    ) as AnyNode
-    const transform = useLiveTransforms.getState().get(contextNode.id)
-    return (transform?.hostLocal ? withHostLocalTransform(effective, transform) : effective) as N
+    return contextNode && (getEffectiveCutterNode(contextNode) as N)
   }
   const ctx: GeometryContext = ctxOverrides
     ? {
@@ -2603,7 +2600,7 @@ export function getFloorplanLevelData(
     ? def.floorplanSiblingOverrides({
         nodeId: sampleId,
         nodes,
-        liveTransforms: useLiveTransforms.getState().transforms,
+        liveTransforms: useDrawnTransforms.getState().transforms,
         liveOverrides,
       })
     : nodes

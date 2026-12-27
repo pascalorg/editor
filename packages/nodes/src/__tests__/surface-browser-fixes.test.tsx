@@ -632,7 +632,8 @@ function previewColors(renderer: Awaited<ReturnType<typeof create>>) {
   renderer.scene.instance.traverse((object) => {
     const material = (object as Mesh).material as MeshBasicMaterial | undefined
     let parent = object.parent
-    while (parent && parent.name !== 'placement-preview') parent = parent.parent
+    while (parent && !/^(placement-preview|refused-overlay)$/.test(parent.name))
+      parent = parent.parent
     if (parent && material?.color) colors.push(material.color.getHexString())
   })
   return colors

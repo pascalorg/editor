@@ -29,6 +29,7 @@ import { applySemanticPrintFeatureThickness } from '../../lib/print-feature-thic
 import { compileSemanticPrintShellWithManifold } from '../../lib/print-shell-compiler-manifold-worker'
 import { getSavedSceneDocument } from '../../lib/scene'
 import { exportSceneToUsdz } from '../../lib/usdz-export'
+import { whileCommitted } from '../../lib/while-committed'
 import useEditor from '../../store/use-editor'
 import { downloadModel } from '../../store/use-model-download'
 
@@ -60,7 +61,10 @@ export function ExportManager() {
   const setModelExport = useEditor((state) => state.setModelExport)
 
   useEffect(() => {
-    const exportFn: ModelExport = async (format = 'glb', requested = {}) => {
+    const exportCommitted = async (
+      taken: () => void,
+      ...[format = 'glb', requested = {}]: Parameters<ModelExport>
+    ) => {
       const finishArtifact = artifactFinisher(getProjectFileSink())
       // Resolve once: scene preparation prunes hidden nodes by default, and the
       // IFC writer must drop the same nodes it rebuilds parametrically.
@@ -91,6 +95,7 @@ export function ExportManager() {
             ...options,
             signal,
             includeNodeMetadata,
+            onCopied: taken,
             onWarning: (warning) => warnings.push(warning),
           })
           const blob = new Blob([buffer], { type: 'model/gltf-binary' })
@@ -102,6 +107,7 @@ export function ExportManager() {
           const data = await exportSceneToUsdz(sceneGroup, nodes, {
             ...options,
             signal,
+            onCopied: taken,
             onWarning: (warning) => warnings.push(warning),
           })
           const blob = new Blob([data], { type: 'model/vnd.usdz+zip' })
@@ -125,6 +131,7 @@ export function ExportManager() {
           emitter.emit('thumbnail:after-capture', undefined)
         }
         try {
+          taken()
           let { scene: exportScene } = prepared
           const printContent = options.printContent ?? 'structure'
           const isPrintFormat = format === 'print-stl' || format === 'print-3mf'
@@ -258,6 +265,8 @@ export function ExportManager() {
       }
     }
 
+    const exportFn: ModelExport = (...request) =>
+      whileCommitted((taken) => exportCommitted(taken, ...request))
     setModelExport(exportFn)
     setExportScene(async (format = 'glb') => {
       await downloadModel(exportFn, format, { onlyVisible: true })

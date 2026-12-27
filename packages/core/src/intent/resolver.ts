@@ -11,6 +11,7 @@ import { getLevelElevations, getStoredLevelHeight, isLevelNode } from '../servic
 import { circulationExtent, circulationFlights, ownsVerticalExtent } from '../systems/circulation'
 import { asFollower } from '../systems/wall/wall-top'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
+import { ancestorOfKind } from './ancestry'
 import {
   bindingEntries,
   boundTop,
@@ -63,20 +64,6 @@ export function wouldCycle(get: IntentGet, follower: string, target: string): bo
   }
   return false
 }
-export function ancestorOfKind(
-  get: IntentGet,
-  node: AnyNode | undefined,
-  kind: string,
-): string | undefined {
-  const seen = new Set<string>()
-  while (node && !seen.has(node.id)) {
-    if (node.type === kind) return node.id
-    seen.add(node.id)
-    node = node.parentId ? get(node.parentId) : undefined
-  }
-  return undefined
-}
-
 export function hasBuildingBase(node: AnyNode, get: IntentGet) {
   return (
     isElementNode(node) &&

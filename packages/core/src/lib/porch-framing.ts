@@ -21,6 +21,8 @@ const FT = 0.3048
 export const PORCH_POST_SETBACK = 1.5 * IN
 /** Posts no more than 8 ft apart (the porch generator's and DCA 6's limit). */
 export const PORCH_POST_SPACING = 8 * FT
+/** A porch's size is unbounded in saved scenes; past this many posts they stand further apart instead. */
+const PORCH_MAX_POSTS = 500
 
 export type PorchFramingSettings = {
   /** A framing post size (`FRAMING_POST_SIZES`). */
@@ -117,7 +119,6 @@ export function planPorchFraming(
   const settings = porchFramingSettings(zone)
   const postSize = FRAMING_POST_SIZES[settings.postSize]
   const beam = beamSizePreset(settings.beamSize)!
-  const spacing = Math.max(0.6, settings.postSpacing)
   const walls = Object.values(nodes).filter(
     (node): node is WallNode => isNativeWall(node) && node.parentId === zone.parentId,
   )
@@ -139,6 +140,11 @@ export function planPorchFraming(
     const inward: P = [-dir[1] * turn, dir[0] * turn]
     return { a, b, dir, inward, open: !wall || isRailing(wall), wall }
   })
+  const openLength = edges.reduce(
+    (sum, edge) => (edge.open ? sum + len(sub(edge.b, edge.a)) : sum),
+    0,
+  )
+  const spacing = Math.max(0.6, settings.postSpacing, openLength / PORCH_MAX_POSTS)
   const inset = postSize / 2 + PORCH_POST_SETBACK
   const posts: PorchPostPlan[] = []
   const beams: PorchBeamPlan[] = []

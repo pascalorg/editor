@@ -2,7 +2,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   analyzePortConnectivity,
-  cutsHost,
   type EditGesture,
   editRecord,
   freedPortLinks,
@@ -19,6 +18,7 @@ import {
   placementNeeds,
   type Refusal,
   resolveConnectivityUpdates,
+  settleStructuralRelations,
   supportsPortLinks,
   useScene,
   withPortPlacementLinks,
@@ -38,28 +38,43 @@ import {
 import { stripPlacementMetadataFlags } from './placement-metadata'
 import { groundRelativePlacementPosition } from './placement-presentation'
 import { isOccupied } from './placement-room'
+import { hostFields, hungFrom } from './placement-scene'
 import { jointsCannotFollow } from './refusal'
 import { runGesture } from './run-gesture'
 import { surfaceAttachmentUpdates } from './surface-attachment'
 
-export function placementUsesRigidPreview(
-  node: AnyNode,
-  initial: AnyNode,
-  definition: PlacedDefinition,
-): boolean {
-  return (
-    !initial.metadata?.isNew &&
-    !cutsHost(placementNeeds(definition, node)) &&
-    'position' in node &&
-    node.parentId === initial.parentId &&
-    !!('surfaceBinding' in node && node.surfaceBinding) ===
-      !!('surfaceBinding' in initial && initial.surfaceBinding) &&
-    (typeof ('rotation' in initial ? initial.rotation : undefined) !== 'number' ||
-      definition.pose === 'vertical')
-  )
+type PlanPreview = ReturnType<typeof placementEditPreview>
+
+/** A stored thing is drawn where it is proposed; a new one still has its own preview. */
+export const standsWhereProposed = (node: AnyNode) => !node.metadata?.isNew && 'position' in node
+
+/** What a landing says of the surface it is on, without where on it. */
+function onSurface({ surfaceBinding, wallT, ...landing }: Record<string, unknown>) {
+  const { target, feature, pose } = (surfaceBinding ?? {}) as Record<string, unknown>
+  return { ...landing, target, feature, pose }
 }
 
-type PlanPreview = ReturnType<typeof placementEditPreview>
+function hostsOf(id: string | null | undefined, nodes: Readonly<Record<string, AnyNode>>) {
+  const hosts: string[] = []
+  for (let at = id; at && !hosts.includes(at); at = nodes[at]?.parentId) hosts.push(at)
+  return hosts
+}
+
+/** The node as the scene keeps it: what says what holds it follows from its parent. */
+function written(node: AnyNode): AnyNode {
+  const { nodes } = useScene.getState()
+  const there = editRecord(nodes) as Record<string, AnyNode>
+  there[node.id] = node
+  settleStructuralRelations(
+    (id) => nodes[id as AnyNodeId],
+    (id) => there[id],
+    [node.id],
+    (id, patch) => {
+      there[id] = nodeWith(there[id], patch)
+    },
+  )
+  return there[node.id]!
+}
 
 /** The new nodes of a plan that hang from the placed one. */
 const ownParts = (plan: PlacementEditPlan): AnyNode[] =>
@@ -176,6 +191,7 @@ export function createPlacementFamilyGesture(args: {
     const node = useScene.document.get(args.node.id)
     return node && nodeWith(node, chosen)
   }
+  let kept: AnyNode | undefined
   // What the last proposal was made from.
   let origin = args.node
   let seen: Readonly<Record<string, AnyNode>> | null = null
@@ -184,8 +200,7 @@ export function createPlacementFamilyGesture(args: {
   const as = copy ? 'copy' : stored ? 'moved' : 'new'
   let committedId = args.node.id
   let selection: string[] | null = null
-  let moveOverrides: GesturePreview['overrides']
-  let boundState: boolean | undefined
+  let landed: Record<string, unknown> | undefined
   let plan: PlacementEditPlan | null = null
   let unmoved = false
   let connectivity: ReturnType<typeof analyzePortConnectivity> | null = null
@@ -319,53 +334,53 @@ export function createPlacementFamilyGesture(args: {
       const drafts =
         plan && proposal.valid ? placementEditPreview({ ...plan, node: proposal.node }) : undefined
       args.onPreview?.(proposal, drafts)
-      if (
-        args.moving &&
-        proposal.valid &&
-        placementUsesRigidPreview(proposal.node, origin, args.definition)
-      ) {
-        const next = proposal.node as AnyNode & {
-          position: [number, number, number]
-          rotation: [number, number, number]
+      if (standsWhereProposed(origin) && as === 'moved') {
+        const at = proposal.node as AnyNode & { position: [number, number, number] }
+        // Refused, it is shown where it is pointed, and opens nothing there.
+        const next = written(
+          proposal.valid
+            ? at
+            : hungFrom(input.parentId, at, nodes, proposal.placementPoint !== undefined),
+        ) as typeof at
+        const pose = {
+          position:
+            nodeRegistry.forNode(next)?.floorplanScope === 'site'
+              ? groundRelativePlacementPosition(next, origin, nodes)
+              : next.position,
+          ...('rotation' in next && { rotation: next.rotation }),
         }
-        const rigid = nodePatchesPreview([
-          {
-            id: next.id,
-            data: patchWith(
-              {
-                position:
-                  nodeRegistry.forNode(next)?.floorplanScope === 'site'
-                    ? groundRelativePlacementPosition(next, origin, nodes)
-                    : next.position,
-              },
-              'rotation' in next ? { rotation: next.rotation } : {},
-              Object.fromEntries(
-                Object.entries(changedFields(origin, next)).filter(
-                  ([field]) => proposal!.fitted && field in proposal!.fitted && !PLACE.has(field),
-                ),
-              ),
-            ),
-          },
+        const {
+          position: _,
+          rotation,
+          ...fields
+        } = changedFields(useScene.document.get(next.id)!, next) as Record<string, unknown>
+        const opens = opensHost(placementNeeds(args.definition, next))
+        const landing = {
+          ...fields,
+          ...(!origin.visible && { visible: true }),
+          // What opens its host is made for the side it is on.
+          ...(opens && rotation !== undefined && { rotation }),
+        }
+        const hosts = hostsOf(next.parentId, nodes)
+        if (hosts.includes(next.id)) return {}
+        // The same landing while it stays on one surface: only its pose is told anew.
+        if (!landed || !same(onSurface(landed), onSurface(landing))) landed = landing
+        if (opens)
+          for (const id of [origin.parentId, next.parentId])
+            if (id) useScene.getState().markDirty(id as AnyNodeId)
+        const moved = nodePatchesPreview([
+          { id: next.id, data: pose as Partial<AnyNode> },
           ...connected,
+          ...surfaceAttachmentUpdates(next.id, next.parentId, null),
         ])
-        const bindingOf = (node: AnyNode) =>
-          ('surfaceBinding' in node && node.surfaceBinding) || undefined
-        const bound = !!bindingOf(next)
-        // The same override while it is on or off one surface: its renderer rests.
-        if (boundState !== bound) {
-          boundState = bound
-          const rebound = bound !== !!bindingOf(origin)
-          moveOverrides =
-            !origin.visible || rebound
-              ? {
-                  [next.id]: {
-                    visible: true,
-                    ...(rebound && { surfaceBinding: bindingOf(next) }),
-                  },
-                }
-              : undefined
+        const own = { ...landed, ...moved.overrides?.[next.id] }
+        return {
+          ...moved,
+          inputIds: hosts,
+          // Someone else may rename or paint it meanwhile: only where it stands is read.
+          inputFields: { [next.id]: [...PLACE, ...hostFields(next), ...Object.keys(landed)] },
+          overrides: { ...moved.overrides, ...(Object.keys(own).length && { [next.id]: own }) },
         }
-        return { ...rigid, overrides: { ...rigid.overrides, ...moveOverrides } }
       }
       const openingOverrides: Record<string, Record<string, unknown>> = {}
       if (opensHost(placementNeeds(args.definition, proposal.node))) {
@@ -394,6 +409,7 @@ export function createPlacementFamilyGesture(args: {
       }
       // Cross-host openings render in their proposed host frame until the atomic commit.
       const joined = args.moving ? nodePatchesPreview(connected) : undefined
+      if (proposal.valid) kept = proposal.node
       return {
         ...joined,
         draftNodes: drafts?.draftNodes ?? [proposal.node],
@@ -401,7 +417,10 @@ export function createPlacementFamilyGesture(args: {
           ...drafts?.overrides,
           ...joined?.overrides,
           ...openingOverrides,
-          ...(joined && { [origin.id]: { ...openingOverrides[origin.id], visible: false } }),
+          // Its own drawing is hidden: it opens what it is over all the same, and refused it is nowhere.
+          ...(joined && {
+            [origin.id]: { ...kept, ...(!proposal.valid && { parentId: null }), visible: false },
+          }),
         },
       }
     },
@@ -503,12 +522,17 @@ export function createPlacementFamilyGesture(args: {
         get active() {
           return running.active
         },
+        get withdrawn() {
+          return running.withdrawn
+        },
         /** Stays live when the scene changed since and what it was shown on refuses it or is gone. */
         commit() {
-          if (lastInput && seen !== useScene.getState().nodes && proposal?.valid) {
+          // Another owner shows it elsewhere: that is no place this one was let go at.
+          const overtaken = running.overtaken(args.node.id)
+          if (lastInput && (overtaken || seen !== useScene.getState().nodes) && proposal?.valid) {
             const on = proposal.node.parentId
             running.preview(lastInput)
-            if (proposal?.node.parentId !== on) return
+            if (overtaken || proposal?.node.parentId !== on) return
           }
           if (proposal && !proposal.valid) return
           const scope = useInteractionScope.getState()

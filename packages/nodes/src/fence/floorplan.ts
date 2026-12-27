@@ -1,4 +1,5 @@
 import {
+  FENCE_PIECE_LIMITS,
   type FenceWithFeatures,
   type FloorplanGeometry,
   fenceWithFeatures,
@@ -288,9 +289,9 @@ export function buildFenceFloorplan(
     features.length === 0
       ? [centerlinePoints]
       : visibleRanges.map(([start, end]) => {
-          const count = Math.max(
-            2,
-            Math.ceil(((end - start) * getFenceCenterlineLength(node)) / 0.2) + 1,
+          const count = Math.min(
+            FENCE_PIECE_LIMITS.segments,
+            Math.max(2, Math.ceil(((end - start) * getFenceCenterlineLength(node)) / 0.2) + 1),
           )
           return Array.from(
             { length: count },

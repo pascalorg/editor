@@ -1,4 +1,4 @@
-import { verticalLevelIndexes } from '../intent/graph'
+import { verticalLevelIndexes } from '../intent/level-index'
 import { verticalMembership } from '../intent/vertical-levels'
 import { isImmutableNodeRecord, queryWalls, readOnlyNodeRecord } from '../runtime/node-queries'
 import type { AnyNode, SlabNode } from '../schema'

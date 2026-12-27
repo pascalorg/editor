@@ -565,6 +565,8 @@ const HANGER_OVERHANG = 0.005
 // straps from clashing with end caps and from looking pinned to the
 // very edge.
 const HANGER_END_MARGIN = 0.05
+/** Length is unbounded in saved scenes; past this count the straps spread out instead. */
+export const GUTTER_MAX_HANGERS = 1000
 
 /** Outward Z extent of each profile, used to size the strap. */
 function profileRimWidth(profile: GutterNode['profile'], size: number): number {
@@ -605,7 +607,7 @@ function buildHangers(
   // Span the usable run with straps at `spacing` between centers, plus
   // one at each end. Symmetric layout for any length, including very
   // short gutters where two straps land at the bounds.
-  const count = Math.max(1, Math.floor(usable / spacing) + 1)
+  const count = Math.min(GUTTER_MAX_HANGERS, Math.max(1, Math.floor(usable / spacing) + 1))
   const stride = count > 1 ? usable / (count - 1) : 0
 
   const pieces: THREE.BufferGeometry[] = []

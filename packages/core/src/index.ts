@@ -1311,6 +1311,7 @@ export {
   type ScenePreview,
   subscribeScenePreview,
 } from './store/scene-preview'
+export { posedNode, shownHosted, shownNode, useShownNode } from './store/shown-tree'
 export { leaveInspectedField, useInspectedField } from './store/use-inspected-field'
 export {
   type ControlValue,
@@ -1329,14 +1330,21 @@ export {
 export { useLiveNode, withHostLocalTransform } from './store/use-live-node'
 export {
   default as useLiveNodeOverrides,
+  getDrawnNode,
   getEffectiveNode,
   type LiveNodeOverrides,
+  useDrawnOverrides,
 } from './store/use-live-node-overrides'
 export {
   default as useLiveTerrain,
   type LiveTerrainStroke,
+  useDrawnTerrain,
 } from './store/use-live-terrain'
-export { default as useLiveTransforms, type LiveTransform } from './store/use-live-transforms'
+export {
+  default as useLiveTransforms,
+  type LiveTransform,
+  useDrawnTransforms,
+} from './store/use-live-transforms'
 export {
   type ApplySceneSnapshotOptions,
   acquireSceneReadOnlyLease,
@@ -1438,6 +1446,11 @@ export {
   isSplineFence,
   sampleFenceSpline,
 } from './systems/fence/fence-spline'
+export {
+  FENCE_PIECE_LIMITS,
+  fenceBlockSegments,
+  layoutGuardFence,
+} from './systems/fence/guard-layout'
 export {
   authorStairOpeningPatches,
   openingShapeCuts,

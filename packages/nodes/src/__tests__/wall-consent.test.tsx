@@ -1075,6 +1075,8 @@ describe('one question is open in the whole editor', () => {
       const page = await inspect(MID, true)
       await click(page.dom, page.box.querySelector('[data-intent-chip="top"]'))
       await click(page.dom, page.dom.document.querySelector('[data-intent-reset="top"]'))
+      // The closed menu hands focus back to its chip a task later, before anyone can click again.
+      await act(async () => new Promise((resolve) => page.dom.setTimeout(resolve)))
       return page
     },
     'an arrow key': async () => {

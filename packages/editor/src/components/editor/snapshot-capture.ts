@@ -6,6 +6,7 @@ import {
   type ThumbnailGenerateEvent,
 } from '@pascal-app/core'
 import { MathUtils, type PerspectiveCamera } from 'three'
+import { whileCommitted } from '../../lib/while-committed'
 
 export function isOverlaySnapshotSave(
   event: SnapshotSavedEvent | undefined,
@@ -123,7 +124,7 @@ export function applySnapshotCapturePose(
 export async function runSnapshotCapture(
   requestId: string | undefined,
   busy: { current: boolean },
-  capture: () => Promise<void>,
+  capture: (taken: () => void) => Promise<void>,
   reportFailure: (failure: SnapshotCaptureFailedEvent) => void,
 ) {
   if (busy.current) {
@@ -134,7 +135,7 @@ export async function runSnapshotCapture(
 
   busy.current = true
   try {
-    await capture()
+    await whileCommitted(capture)
   } catch (error) {
     if (requestId) {
       reportFailure({

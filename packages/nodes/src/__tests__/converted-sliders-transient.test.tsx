@@ -63,6 +63,8 @@ beforeEach(() => {
     MouseEvent: dom.MouseEvent,
     PointerEvent: dom.PointerEvent,
     KeyboardEvent: dom.KeyboardEvent,
+    Node: dom.Node,
+    getComputedStyle: dom.getComputedStyle.bind(dom),
     requestAnimationFrame: () => 0,
     cancelAnimationFrame: () => {},
     IS_REACT_ACT_ENVIRONMENT: true,

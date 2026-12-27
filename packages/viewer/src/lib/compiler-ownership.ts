@@ -1,7 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  getEffectiveNode,
+  getDrawnNode,
   isNodeKindEnabled,
   nodeRegistry,
   sceneRegistry,
@@ -14,7 +14,7 @@ import type { ViewerEngine } from '../engine'
  * it another construction, and with it another builder. A worker is sent this node too.
  */
 export function drawnNode(stored: AnyNode) {
-  const node = getEffectiveNode(stored)
+  const node = getDrawnNode(stored)
   return { node, definition: nodeRegistry.forNode(node) }
 }
 
@@ -25,16 +25,6 @@ export function canCompileNode(node: AnyNode, engine?: ViewerEngine | null): boo
     return false
   if (definition.compiledGeometry) return definition.compiledGeometry.eligible?.(effective) ?? true
   if (!definition.compiledAsset?.eligible(effective)) return false
-  if (
-    effective !== node &&
-    Object.keys(effective).some(
-      (key) =>
-        key !== 'position' &&
-        key !== 'rotation' &&
-        effective[key as keyof AnyNode] !== node[key as keyof AnyNode],
-    )
-  )
-    return false
   const parent = effective.parentId
     ? useScene.document.get(effective.parentId as AnyNodeId)
     : undefined

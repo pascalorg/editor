@@ -407,6 +407,24 @@ describe('buildTerrainSkirt — the horizon seam', () => {
     }
   })
 
+  test('a fine grid under a lot stops adding points and spaces them out instead', () => {
+    const lot: Array<[number, number]> = [
+      [0, 0],
+      [20, 0],
+      [20, 20],
+      [0, 20],
+    ]
+    const ringAt = (spacing: number) =>
+      skirtRing(createTerrainField({ cols: 2, rows: 2, spacing }), lot)
+    expect(ringAt(0.5)).toHaveLength(320 * 2)
+
+    const ring = ringAt(1e-4)
+    expect(ring.length / 2).toBeLessThanOrEqual(65_536 + lot.length)
+    // The last side is walked to its end: the ring still closes on its first corner.
+    expect(ring.at(-2)).toBe(0)
+    expect(ring.at(-1)).toBeCloseTo(0, 2)
+  })
+
   test('normals point outward and lie in the horizontal plane', () => {
     const field = createTerrainField({ cols: 5, rows: 5, spacing: 1 })
     const skirt = buildTerrainSkirt(field)

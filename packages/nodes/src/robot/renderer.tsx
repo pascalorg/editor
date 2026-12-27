@@ -3,8 +3,8 @@
 import {
   type AnyNodeId,
   type RobotNode,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -275,12 +275,12 @@ function robotTilt(override: unknown): readonly [number, number] {
 
 const RobotRenderer = ({ node }: { node: RobotNode }) => {
   const ref = useRef<Group>(null!)
-  const override = useLiveNodeOverrides((state) => state.get(node.id as AnyNodeId))
+  const override = useDrawnOverrides((state) => state.get(node.id as AnyNodeId))
   const effective = useMemo(
     () => (override ? ({ ...node, ...override } as RobotNode) : node),
     [node, override],
   )
-  const liveTransform = useLiveTransforms((state) => state.get(node.id))
+  const liveTransform = useDrawnTransforms((state) => state.get(node.id))
   const handlers = useNodeEvents(node, 'robot')
   useRegistry(node.id, 'robot', ref)
   // Published on the registered root for `batchable.settled`, with a dirty mark each time: the

@@ -37,19 +37,19 @@
     "check:viewer-live": "bun scripts/check-viewer-live-fixture.ts"
   },
   "devDependencies": {
-    "@ai-sdk/anthropic": "^4.0.125",
-    "@ai-sdk/openai": "^4.0.141",
+    "@ai-sdk/anthropic": "^4.0.129",
+    "@ai-sdk/openai": "^4.0.145",
     "@biomejs/biome": "^2.6.10",
     "@lingui/cli": "6.13.0",
     "@lingui/conf": "6.13.0",
     "@lingui/format-po": "6.13.0",
     "@lingui/message-utils": "6.13.0",
     "@typescript/typescript6": "6.0.2",
-    "ai": "^7.1.15",
+    "ai": "^7.1.21",
     "dotenv-cli": "^11.1.0",
     "entities": "^9.0.0",
     "esbuild": "^0.28.2",
-    "fast-xml-parser": "^5.12.1",
+    "fast-xml-parser": "^5.12.2",
     "playwright-core": "1.66.1",
     "pofile-ts": "^4.0.3",
     "turbo": "^2.11.17",
@@ -65,14 +65,18 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/three": "0.187.0",
-    "@hono/node-server": "^2.1.13",
-    "hono": "^4.13.26",
+    "@hono/node-server": "^2.2.0",
+    "hono": "^4.13.28",
     "next": "16.5.3",
     "react-grab": "0.2.0",
     "three": "0.187.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@react-three/fiber": "9.8.2"
+    "@react-three/fiber": "9.8.2",
+    "@pascal-app/plugin-pool": {
+      "three-bvh-csg": "0.0.19",
+      "three-mesh-bvh": "0.10.1"
+    }
   },
   "optionalDependencies": {
     "@tailwindcss/oxide-darwin-arm64": "4.3.5",
@@ -97,7 +101,7 @@
     "@pascal-app/plugin-streetscape@github:pascalorg/plugin-streetscape#bb563f3": "patches/plugin-streetscape@bb563f3.patch",
     "@webxr/plugin@github:sudhir9297/webxr-pascal-plugin#9cd9045": "patches/plugin-webxr@9cd9045.patch",
     "iwer@2.3.0": "patches/iwer@2.3.0.patch",
-    "three-bvh-csg@0.0.18": "patches/three-bvh-csg@0.0.18.patch",
+    "three-bvh-csg@0.0.19": "patches/three-bvh-csg@0.0.19.patch",
     "three@0.187.0": "patches/three@0.187.0.patch"
   }
 }

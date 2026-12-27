@@ -99,13 +99,13 @@ const VIEWS: View[] = ['3d', '2d']
 
 const site = SiteNode.parse({ id: 'site_t' })
 // Turned and set aside: a step that mixes up two frames shows in every line.
-const building = BuildingNode.parse({
+export const building = BuildingNode.parse({
   id: 'building_t',
   parentId: site.id,
   position: [2, 0, -1],
   rotation: [0, Math.PI / 2, 0],
 })
-const level = LevelNode.parse({ id: 'level_t', parentId: building.id, level: 0, height: 3 })
+export const level = LevelNode.parse({ id: 'level_t', parentId: building.id, level: 0, height: 3 })
 const square = (x: number, z: number, size: number): [number, number][] => [
   [x, z],
   [x + size, z],
@@ -122,7 +122,7 @@ const segment = RoofSegmentNode.parse({
   wallHeight: 3,
 })
 const slope = (z: number) => 3 + (3 - z) * Math.tan(Math.PI / 6)
-const HOSTS: AnyNode[] = [
+export const HOSTS: AnyNode[] = [
   ...square(80, 0, 5).map((start, i, corners) =>
     WallNode.parse({ id: `wall_room${i}`, ...on, start, end: corners[(i + 1) % 4], height: 2.7 }),
   ),
@@ -203,7 +203,7 @@ const HOSTS: AnyNode[] = [
 ]
 
 /** Where the pointer goes: the place in the level, and in 3D what it hits and which way that faces. */
-const PLACES: { name: string; at: Point; host?: string; face?: Point }[] = [
+export const PLACES: { name: string; at: Point; host?: string; face?: Point }[] = [
   { name: 'ground', at: [-6.13, 0, -6.21] },
   { name: 'slab', at: [22.13, 0.4, 2.21], host: 'slab_t', face: [0, 1, 0] },
   { name: 'slab edge', at: [25.95, 0.4, 2.21], host: 'slab_t', face: [0, 1, 0] },
@@ -265,7 +265,7 @@ const CONTENT: Record<string, Record<string, Record<string, unknown>>> = {
   },
   'procedural-item': { '': { recipe: boxRecipe } },
 }
-type Placed = {
+export type Placed = {
   name: string
   kind: string
   category: string
@@ -273,20 +273,21 @@ type Placed = {
   opens: boolean
   content: Record<string, unknown>
 }
-const PLACED: Placed[] = builtinPlugin.nodes.flatMap(({ kind, category, placement, defaults }) =>
-  placement
-    ? Object.entries(CONTENT[kind] ?? { '': {} }).map(([name, content]) => ({
-        name: [kind, name].filter(Boolean).join(' '),
-        kind,
-        category,
-        family: placement.family,
-        opens:
-          placement.family === undefined &&
-          typeof placement.goesOn !== 'function' &&
-          opensHost(placement.goesOn),
-        content,
-      }))
-    : [],
+export const PLACED: Placed[] = builtinPlugin.nodes.flatMap(
+  ({ kind, category, placement, defaults }) =>
+    placement
+      ? Object.entries(CONTENT[kind] ?? { '': {} }).map(([name, content]) => ({
+          name: [kind, name].filter(Boolean).join(' '),
+          kind,
+          category,
+          family: placement.family,
+          opens:
+            placement.family === undefined &&
+            typeof placement.goesOn !== 'function' &&
+            opensHost(placement.goesOn),
+          content,
+        }))
+      : [],
 )
 
 let restore: () => void
@@ -351,10 +352,10 @@ async function unmount() {
   mountedTool = null
 }
 
-const nodes = () => useScene.getState().nodes as Record<string, AnyNode>
+export const nodes = () => useScene.getState().nodes as Record<string, AnyNode>
 const history = () => useScene.temporal.getState()
 
-function openScene() {
+export function openScene() {
   const base = [{ ...site, children: [building.id] }, { ...building, children: [level.id] }, level]
   useScene
     .getState()
@@ -418,7 +419,7 @@ const ARCHITECTURE: Record<string, string> = {
   'roof-segment': 'roof',
 }
 type Pointer = { at: Point; host?: string; face?: Point }
-async function point(
+export async function point(
   what: 'move' | 'click',
   { at, host, face }: Pointer,
   view: View,
@@ -622,7 +623,7 @@ class Table {
   }
 }
 
-const isDrawn = ({ family }: Placed) => !!family
+export const isDrawn = ({ family }: Placed) => !!family
 const moved = ([x, y, z]: Point, dx: number, dz: number): Point => [x + dx, y, z + dz]
 const TIMEOUT = 180_000
 
@@ -704,7 +705,7 @@ const handling = (node: AnyNode, hows: string[]) => [
   ...(isNodeDuplicable(node) ? [['duplicated', ''] as const] : []),
 ]
 /** What placing left, to pick up from now on. */
-function takes(before: Record<string, AnyNode>, kind: string) {
+export function takes(before: Record<string, AnyNode>, kind: string) {
   const made = Object.values(nodes()).filter((node) => !before[node.id])
   for (const [i, { id }] of made.entries()) held.set(id, `placed${i || ''}`)
   return (made.find((node) => node.type === kind) ?? made[0])!.id

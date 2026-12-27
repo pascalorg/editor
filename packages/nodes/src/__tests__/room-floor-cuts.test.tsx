@@ -41,6 +41,7 @@ beforeEach(() => {
     window: dom,
     document: dom.document,
     Element: dom.Element,
+    Node: dom.Node,
     HTMLElement: dom.HTMLElement,
     MutationObserver: dom.MutationObserver,
     ResizeObserver: dom.ResizeObserver,

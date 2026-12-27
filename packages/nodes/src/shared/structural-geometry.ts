@@ -1,5 +1,7 @@
 import type { AnyNode, CeilingNode, ColumnNode, GeometryContext, SlabNode } from '@pascal-app/core'
 import {
+  cutterContextNodes,
+  editRecord,
   hasNativeTrait,
   isNativeColumn,
   isNativeDoor,
@@ -19,11 +21,14 @@ import { buildPlainWindowGeometry } from '../window/plain-geometry'
 /** The worker and the registered definitions use the same predicates and buffer builders. */
 export const slabGeometry = {
   eligible: (node: SlabNode) => !node.surfaceScript,
-  dependencies: (node: SlabNode, ctx: GeometryContext) =>
-    ({
-      scene: ctx.sceneNodes,
-      dependencyIds: ctx.children.map((child) => child.id),
-    }) as unknown as JsonValue,
+  dependencies: (node: SlabNode, ctx: GeometryContext) => {
+    const stored: Readonly<Record<string, AnyNode>> = ctx.sceneNodes ?? {}
+    // What cuts it is handed over where it is shown.
+    const shown = Object.values(cutterContextNodes(node, ctx)).filter((n) => n !== stored[n.id])
+    const scene = shown.length ? editRecord(stored) : (stored as Record<string, AnyNode>)
+    for (const one of shown) scene[one.id] = one
+    return { scene, dependencyIds: ctx.children.map(({ id }) => id) } as unknown as JsonValue
+  },
   build: (input: PlainGeometryInput<SlabNode>) =>
     buildPlainSlabGeometry({
       ...input,

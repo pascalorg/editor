@@ -1,5 +1,5 @@
 import { copyRecord, finishSteps } from '../ingress/steps'
-import { levelBoundaries } from '../intent/graph'
+import { levelBoundaries } from '../intent/level-index'
 import { hasNodeQueries, indexNodeRecordSteps, queryNodes } from '../runtime/node-queries'
 import { changedNodeKeys, editRecord, mirrorEdits, recordEdits } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId, FloorOpeningNode, SlabNode, SurfaceHoleMetadata } from '../schema'

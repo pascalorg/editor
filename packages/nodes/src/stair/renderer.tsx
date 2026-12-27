@@ -8,8 +8,8 @@ import {
   resolveStairWalkingPaths,
   type StairNode,
   type StairSegmentNode,
+  useDrawnOverrides,
   useLiveNode,
-  useLiveNodeOverrides,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -39,7 +39,7 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
   const ref = useRef<THREE.Group>(null!)
   // Merge any live drag override into the node so curved/spiral geometry
   // (built declaratively in JSX below) rebuilds on every drag tick. The
-  // resize arrows publish to `useLiveNodeOverrides` and only commit to
+  // resize arrows publish to `useDrawnOverrides` and only commit to
   // zustand on release — subscribing here turns those override writes
   // into the React re-renders that drive the visible mesh update.
   const node = useLiveNode(rawNode)
@@ -182,7 +182,7 @@ function StairSurfaceTransition({
   materials: StairBodyMaterials
 }) {
   const rawSurface = useScene((state) => state.nodes[stair.destinationSurfaceId as AnyNodeId])
-  const surfaceOverride = useLiveNodeOverrides((state) =>
+  const surfaceOverride = useDrawnOverrides((state) =>
     state.overrides.get(stair.destinationSurfaceId as AnyNodeId),
   )
   const surface = useMemo(
@@ -191,7 +191,7 @@ function StairSurfaceTransition({
   )
   const flightId = stair.children[0]
   const flight = useScene((state) => (flightId ? state.nodes[flightId] : undefined))
-  const flightOverride = useLiveNodeOverrides((state) =>
+  const flightOverride = useDrawnOverrides((state) =>
     flightId ? state.overrides.get(flightId) : undefined,
   )
   const length =

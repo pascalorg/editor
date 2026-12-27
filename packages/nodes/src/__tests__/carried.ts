@@ -5,6 +5,7 @@ import {
   emitter,
   type GridEvent,
   ItemNode,
+  initSpatialGridSync,
   LevelNode,
   SiteNode,
   SlabNode,
@@ -14,8 +15,8 @@ import {
 import { duplicateNodeAndPickUp, PlacementFamilyTool, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
-import { createElement } from 'react'
-import { mount } from './harness'
+import { createElement, Fragment, type ReactNode } from 'react'
+import { mount, mountCompiled, settle } from './harness'
 
 export type Held = AnyNode & { position: [number, number, number] }
 export type Pointer = {
@@ -108,6 +109,8 @@ export async function carried(
     on = level.id as string,
     /** Takes it in hand another way than by its move or its duplicate. */
     take = undefined as (() => unknown) | undefined,
+    /** The scene drawn around the tool: what a step mounts is in the second frame. */
+    drawn = undefined as ReactNode,
   } = {},
 ) {
   const site = SiteNode.parse({ id: 'site_h', children: ['building_h'] })
@@ -122,6 +125,7 @@ export async function carried(
     children: placed.filter(({ parentId }) => parentId === on.id).map(({ id }) => id),
   })
   const all = [site, building, storey(level), storey(upstairs), ...placed]
+  const stopSync = initSpatialGridSync()
   useScene
     .getState()
     .setScene(Object.fromEntries(all.map((n) => [n.id, n])) as never, [site.id as AnyNodeId])
@@ -157,7 +161,11 @@ export async function carried(
   const { Element } = globals
   if (view === '2d' && fresh) globals.Element = InSvg
   if (view === '2d') page.querySelector = () => plan
-  const renderer = await mount(createElement(PlacementFamilyTool))
+  const tool = createElement(PlacementFamilyTool)
+  const renderer = drawn
+    ? await mountCompiled(createElement(Fragment, null, drawn, tool))
+    : await mount(tool)
+  if (drawn) await settle(renderer)
   const send = async (type: 'move' | 'click', { over, at, ctrl, alt, normal, tap }: Pointer) => {
     if (tap)
       await act(async () => {
@@ -192,16 +200,22 @@ export async function carried(
     await act(async () => {
       if (over) emitter.emit(`node:${type}`, { ...event, normal, node: over } as never)
       const surfaceHit = over && { hostId: over.id }
-      emitter.emit(`grid:${type}`, { ...event, surfaceHit } as unknown as GridEvent)
+      emitter.emit(`grid:${type}`, {
+        ...event,
+        surfaceHit,
+        surfaceNormal: normal,
+      } as unknown as GridEvent)
     })
   }
   try {
     for (const step of steps) {
       if (typeof step === 'function') {
         await act(async () => step())
+        if (drawn) await settle(renderer, 2)
         continue
       }
       if (!step.tap) await send('move', step)
+      if (drawn) await settle(renderer, 2)
       if (step.key)
         await act(async () => {
           window.dispatchEvent(
@@ -212,6 +226,7 @@ export async function carried(
     await send('click', steps.findLast((step) => typeof step !== 'function') as Pointer)
   } finally {
     await renderer.unmount()
+    stopSync()
     page.querySelector = querySelector
     globals.Element = Element
     useEditor.getState().setMovingNode(null)

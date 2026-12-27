@@ -116,6 +116,39 @@ test('connectHttp rejects unauthenticated requests when a token is configured', 
   expect(response.status).toBe(401)
 })
 
+test('connectHttp without a token answers only its own and configured host names', async () => {
+  handle = await connectHttp(() => server, 0, { allowedOrigins: ['http://devbox.example:8787'] })
+  const url = `http://127.0.0.1:${handle.port}/mcp`
+  // A site that points its name at 127.0.0.1 (DNS rebinding) sends that name as Host and Origin.
+  const send = (host: string, method = 'GET') =>
+    fetch(url, { method, headers: { host, origin: `http://${host}` } })
+
+  const rebound = await send(`evil.example:${handle.port}`)
+  expect(rebound.status).toBe(403)
+  expect(await rebound.json()).toEqual({ error: 'host_not_allowed' })
+  expect(rebound.headers.get('access-control-allow-origin')).toBeNull()
+  expect((await send(`evil.example:${handle.port}`, 'OPTIONS')).status).toBe(403)
+
+  for (const host of [
+    `127.0.0.1:${handle.port}`,
+    `localhost:${handle.port}`,
+    `[::1]:${handle.port}`,
+    'devbox.example:8787',
+  ]) {
+    const response = await send(host)
+    expect(await response.json()).toEqual({ error: 'session_required' })
+  }
+})
+
+test('connectHttp with a token answers under any host name', async () => {
+  handle = await connectHttp(() => server, 0, { authToken: 'secret' })
+  const response = await fetch(`http://127.0.0.1:${handle.port}/mcp`, {
+    headers: { host: 'pascal.example', authorization: 'Bearer secret' },
+  })
+
+  expect(await response.json()).toEqual({ error: 'session_required' })
+})
+
 test('connectHttp handles allowed CORS preflight', async () => {
   handle = await connectHttp(() => server, 0, {
     authToken: 'secret',

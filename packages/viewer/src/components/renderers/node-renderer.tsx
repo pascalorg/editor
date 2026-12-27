@@ -6,8 +6,8 @@ import {
   nodeRegistry,
   onRegistryChange,
   type RendererSource,
-  useNode,
   useScene,
+  useShownNode,
 } from '@pascal-app/core'
 import { type ComponentType, lazy, memo, Suspense, useCallback, useSyncExternalStore } from 'react'
 import { useRevealPending } from '../../systems/construction-reveal/construction-reveal'
@@ -35,7 +35,7 @@ export function getRegistryRenderer(
 
 export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: AnyNode['id'] }) {
   const engine = useViewerEngine()
-  const node = useNode(nodeId)
+  const node = useShownNode(nodeId)
   // Who draws this node. Others change hands all through a load, and leave it alone.
   const readOwner = () => {
     if (!engine || !node) return 'react'

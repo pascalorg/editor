@@ -73,7 +73,7 @@ export function WallPaintRegionList({ wallId }: { wallId: string }) {
                   style={{
                     backgroundColor: row.finish.color,
                     backgroundImage: row.finish.imageUrl
-                      ? `url(${row.finish.imageUrl})`
+                      ? `url(${JSON.stringify(row.finish.imageUrl)})`
                       : undefined,
                     backgroundBlendMode: row.finish.tinted ? 'multiply' : undefined,
                   }}

@@ -54,4 +54,7 @@ const useLiveTransforms = createTransientFacade<LiveTransformState>(
   }),
 )
 
+/** For what draws the scene. */
+export const useDrawnTransforms = useLiveTransforms.drawn
+
 export default useLiveTransforms

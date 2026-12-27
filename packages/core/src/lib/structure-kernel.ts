@@ -1,5 +1,5 @@
 import { finishSteps } from '../ingress/steps'
-import { levelBoundaries } from '../intent/graph'
+import { levelBoundaries } from '../intent/level-index'
 import { isRoomBoundary, roomBoundaryMode } from '../registry/room-boundaries'
 import { queryNodes } from '../runtime/node-queries'
 import { hasImmutableNodeBase } from '../runtime/record-edits'

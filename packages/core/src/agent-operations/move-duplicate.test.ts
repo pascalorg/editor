@@ -380,6 +380,51 @@ describe('duplicate_node', () => {
     restore()
   })
 
+  test('an offset copy of what is mounted is as far off its surface', () => {
+    const building = BuildingNode.parse({ id: 'building_m' })
+    const level = LevelNode.parse({ id: 'level_m', parentId: building.id })
+    const polygon = [
+      [-9, -9],
+      [9, -9],
+      [9, 9],
+      [-9, 9],
+    ]
+    const ceiling = CeilingNode.parse({ id: 'ceiling_m', parentId: level.id, polygon })
+    const wall = WallNode.parse({ id: 'wall_m', parentId: level.id, start: [0, 0], end: [6, 0] })
+    const top = { dimensions: [2, 0.7, 1], surface: { height: 0.7 } }
+    const table = ItemNode.parse({ id: 'item_t', parentId: level.id, asset: asset(top) })
+    for (const [host, attachTo, feature, offset] of [
+      [ceiling, 'ceiling', 'underside', 0],
+      [ceiling, 'ceiling', 'underside', 0.2],
+      [wall, 'wall', 'a', 0],
+      [table, undefined, 'top', 0],
+    ] as const) {
+      const hung = ItemNode.parse({
+        id: 'item_hung',
+        parentId: host.id,
+        asset: asset({ attachTo, dimensions: [0.5, 0.8, 0.5] }),
+        surfaceBinding: { target: host.id, feature, u: 0.5, v: 0.2, offset, pose: 'normal' },
+      })
+      const doc = new SceneDocument()
+      doc.transact({ origin: 'local', history: 'record' }, (tx) =>
+        tx.createNodes([building, level, ceiling, wall, table, hung].map((node) => ({ node }))),
+      )
+      const stood = doc.get(hung.id) as typeof hung
+      if (attachTo === 'ceiling') expect(stood.position[1]).toBeCloseTo(-0.8 - offset)
+      const { changes } = duplicateNode(
+        doc.snapshot().nodes,
+        // What stands on a thing is copied with it.
+        { ids: [attachTo ? hung.id : host.id], offset: [0.4, 0] },
+        context,
+      )
+      doc.transact({ origin: 'local', history: 'record' }, (tx) => tx.createNodes(changes!.create!))
+      const copy = doc.get(changes!.create!.at(-1)!.node.id as AnyNodeId) as typeof hung
+      expect(copy.surfaceBinding!.offset).toBeCloseTo(offset)
+      for (const [i, by] of [attachTo ? 0.4 : 0, 0, 0].entries())
+        expect(copy.position[i]).toBeCloseTo(stood.position[i]! + by)
+    }
+  })
+
   for (const twoAxes of [false, true])
     test(`an offset copy retains its ${twoAxes ? 'two-axis' : 'one-axis'} binding after insertion`, () => {
       const building = BuildingNode.parse({ id: 'building_bound' })

@@ -190,6 +190,7 @@ export {
 } from './lib/drone-flight'
 export type { EdgeMode } from './lib/edge-style'
 export { getUnhighlightedMaterial, markHighlight, tintEmissive } from './lib/editor-highlight'
+export { liveFrameNodes, withLiveTransform } from './lib/element-group-transform'
 export {
   BLOCK_MASONRY,
   concreteMaterial,
@@ -601,6 +602,7 @@ export { LevelSystem } from './systems/level/level-system'
 export {
   EXPLODED_GAP,
   getLevelPresentationY,
+  isLevelInView,
   levelVisibilityKey,
   presentLevelsForCapture,
   snapLevelsToTruePositions,

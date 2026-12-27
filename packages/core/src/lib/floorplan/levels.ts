@@ -1,4 +1,4 @@
-import { verticalLevelIndexes } from '../../intent/graph'
+import { verticalLevelIndexes } from '../../intent/level-index'
 import { spatialOwner } from '../../registry/element-host'
 import type { GeometryContext } from '../../registry/types'
 import { nodeRecordVersion } from '../../runtime/record-edits'

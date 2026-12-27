@@ -20,11 +20,17 @@ import {
 } from '@pascal-app/core'
 import { NodeRenderer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
-import { type Group, type InstancedMesh, Matrix4 } from 'three'
+import { type Group, type InstancedMesh, Matrix4, type Mesh } from 'three'
+import type { CompilerStandIn } from '../../../viewer/src/engine/compiler/stand-in'
 import {
   GeometrySystem,
   installMountedScene,
+  LevelScene,
   LevelSystem,
+  mount,
+  mountCompiled,
+  SceneSystems,
+  settle,
   systemViewer as useViewer,
 } from '../__tests__/harness'
 import { createBuiltinGeometryBuilder } from '../geometry'
@@ -265,3 +271,79 @@ test('hosted opening edits, type edits and live overrides rebuild the same cap a
     await renderer.unmount()
   }
 })
+
+test.each(['its renderer', 'the compiler'] as const)(
+  'an opening held over another slab cuts it where it is held, drawn by %s',
+  async (drawnBy) => {
+    const level = LevelNode.parse({ id: 'level_t', children: ['element_a', 'element_b'] })
+    const frame = { origin: [0, 0.2, 0], uAxis: [1, 0, 0], normal: [0, 1, 0] } as const
+    const surface = { surfaceId: 'top', frame, polygon: square(4), thickness: 0.2 }
+    const slab = (id: string, x: number, children: string[] = []) =>
+      ElementNode.parse({
+        id,
+        bimClass: 'slab',
+        parentId: level.id,
+        containedIn: level.id,
+        position: [x, 0, 0],
+        shapeSource: { kind: 'recipe', recipeId: 'pascal:extruded-slab', version: 1 },
+        contracts: { hostsOpening: [{ ...surface, cutMode: 'analytic-2d' }] },
+        children,
+      })
+    const on = (hostId: string) => ({
+      parentId: hostId,
+      hostedBy: { hostId, surfaceId: 'top', cutMode: 'through' },
+    })
+    const opening = ClassElementNode.parse({
+      id: 'element_opening',
+      type: 'opening-element',
+      ...on('element_a'),
+      containedIn: level.id,
+      shapeSource: { kind: 'none' },
+      params: { width: 1, height: 1 },
+      position: [1, 0.2, 0],
+    })
+    const all = [level, slab('element_a', 0, [opening.id]), slab('element_b', 10), opening]
+    useScene.getState().setScene(Object.fromEntries(all.map((n) => [n.id, n])) as never, [level.id])
+    const renderer = await (drawnBy === 'the compiler' ? mountCompiled : mount)(
+      <>
+        <LevelScene level={level} />
+        <SceneSystems />
+      </>,
+    )
+    /** Where along itself a slab is open. */
+    const cut = (id: string) => {
+      const own = sceneRegistry.nodes.get(id as AnyNodeId) as unknown as CompilerStandIn & Group
+      const meshes: Mesh[] = own.nodeId ? (own.compiler.outline(id) as Mesh[]) : [instanced(id)]
+      const xs = meshes.flatMap(({ geometry }) => {
+        const at = geometry.getAttribute('position')
+        return Array.from({ length: at.count }, (_, i) => Math.round(at.getX(i) * 100) / 100)
+      })
+      const inner = xs.filter((x) => Math.abs(x) !== 4)
+      return inner.length ? [Math.min(...inner), Math.max(...inner)] : null
+    }
+    const hold = (x: number) => async () =>
+      useScene.document.transient.publish('hand', {
+        overrides: { [opening.id]: on('element_b') },
+        transforms: { [opening.id]: { position: [x, 0.2, 0], rotation: 0, hostLocal: true } },
+      } as never)
+    const seen: unknown[] = []
+    const look = async () => {
+      await settle(renderer)
+      seen.push([cut('element_a'), cut('element_b')])
+    }
+    await look()
+    await act(hold(3))
+    await look()
+    await act(hold(-2))
+    await look()
+    await act(async () => useScene.document.transient.clear('hand'))
+    await look()
+    await renderer.unmount()
+    expect(seen).toEqual([
+      [[0.5, 1.5], null],
+      [null, [2.5, 3.5]],
+      [null, [-2.5, -1.5]],
+      [[0.5, 1.5], null],
+    ])
+  },
+)

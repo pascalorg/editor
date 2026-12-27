@@ -4,12 +4,13 @@ import {
   type AnyNode,
   type AnyNodeId,
   findLevelAncestorId,
-  getEffectiveNode,
+  getDrawnNode,
   isElementNode,
   nodeRegistry,
   sceneRegistry,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  shownNode,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useRegistry,
   useRegistryVersion,
   useScene,
@@ -20,7 +21,11 @@ import { type ReactNode, useContext, useLayoutEffect, useRef, useSyncExternalSto
 import { Box3, type Group } from 'three'
 import { useNodeEvents } from '../../hooks/use-node-events'
 import { hostedSliceStorey } from '../../lib/compiled-level-slices'
-import { applyElementGroupTransform, documentMatrix } from '../../lib/element-group-transform'
+import {
+  applyElementGroupTransform,
+  documentMatrix,
+  liveFrameNodes,
+} from '../../lib/element-group-transform'
 import { sceneMaskIgnoring } from '../../lib/scene-visibility'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import { worldBounds } from '../../lib/world-bounds'
@@ -41,9 +46,8 @@ function useCompiledFrame(nodeId: AnyNodeId, childId?: AnyNodeId, detached = fal
     const update = () => {
       if (group.current) {
         if (detached && childId) {
-          const document = useScene.document
-          const node = document.get(nodeId)
-          const childNode = document.get(childId)
+          const node = shownNode(nodeId)
+          const childNode = shownNode(childId)
           if (!node || !childNode) {
             group.current.visible = false
             return
@@ -57,15 +61,10 @@ function useCompiledFrame(nodeId: AnyNodeId, childId?: AnyNodeId, detached = fal
           if (child) worldBounds(child, bounds)
           const centre = bounds.isEmpty() ? world.elements[13]! : (bounds.min.y + bounds.max.y) / 2
           const storeyId =
-            hostedSliceStorey(
-              childNode,
-              document.retainedView().nodes,
-              useViewer.getState(),
-              centre,
-            ) ??
+            hostedSliceStorey(childNode, liveFrameNodes(), useViewer.getState(), centre) ??
             (isElementNode(node)
               ? node.containedIn
-              : findLevelAncestorId(node.id, document.retainedView().nodes))
+              : findLevelAncestorId(node.id, liveFrameNodes()))
           const source = storeyId ? sceneRegistry.nodes.get(storeyId) : undefined
           if (source) {
             const base = documentMatrix(storeyId as AnyNodeId)
@@ -74,7 +73,7 @@ function useCompiledFrame(nodeId: AnyNodeId, childId?: AnyNodeId, detached = fal
             let visible = true
             for (let ancestor: typeof source | null = source; ancestor; ancestor = ancestor.parent)
               if (!ancestor.visible) visible = false
-            group.current.visible = visible && getEffectiveNode(node).visible !== false
+            group.current.visible = visible && getDrawnNode(node).visible !== false
             if (sceneMaskIgnoring(source, ['isolated', 'xray']) & 1) clearShadowOnly(group.current)
             else applyShadowOnly(group.current)
           }
@@ -83,7 +82,7 @@ function useCompiledFrame(nodeId: AnyNodeId, childId?: AnyNodeId, detached = fal
         }
         applyElementGroupTransform(group.current, nodeId, support)
         const node = useScene.document.get(nodeId)
-        group.current.visible = !!node && getEffectiveNode(node).visible !== false
+        group.current.visible = !!node && getDrawnNode(node).visible !== false
       }
     }
     const watched = new Set<AnyNodeId>()
@@ -94,7 +93,7 @@ function useCompiledFrame(nodeId: AnyNodeId, childId?: AnyNodeId, detached = fal
         while (id && !watched.has(id)) {
           watched.add(id)
           if (!detached) break
-          id = useScene.document.get(id)?.parentId as AnyNodeId | undefined
+          id = shownNode(id)?.parentId as AnyNodeId | undefined
         }
       }
       if (detached)
@@ -120,10 +119,10 @@ function useCompiledFrame(nodeId: AnyNodeId, childId?: AnyNodeId, detached = fal
           break
         }
     }
-    const stopPose = useLiveTransforms.subscribe((next, before) =>
+    const stopPose = useDrawnTransforms.subscribe((next, before) =>
       check(next.transforms, before.transforms),
     )
-    const stopOverrides = useLiveNodeOverrides.subscribe((next, before) =>
+    const stopOverrides = useDrawnOverrides.subscribe((next, before) =>
       check(next.overrides, before.overrides),
     )
     const stopFrames = engine?.compiler.onFrameChange(nodeId, update)
@@ -200,6 +199,24 @@ export function EmptyCompiledNode({ node }: { node: AnyNode }) {
   )
 }
 
+let hosts = ''
+let hostsOf: object | undefined
+const listIds = new WeakMap<object, number>()
+let lists = 0
+/** Which hosts a preview gives other children, and which. */
+const readHosts = () => {
+  const { overrides } = useDrawnOverrides.getState()
+  if (hostsOf === overrides) return hosts
+  hostsOf = overrides
+  hosts = ''
+  for (const [id, { children }] of overrides) {
+    if (!children) continue
+    if (!listIds.has(children)) listIds.set(children, ++lists)
+    hosts += `${id}:${listIds.get(children)},`
+  }
+  return hosts
+}
+
 /** Filter compiler-owned nodes before creating React elements, including large flat tables. */
 export function NodeChildren({ ids }: { ids: readonly string[] }) {
   const engine = useViewerEngine()
@@ -209,8 +226,10 @@ export function NodeChildren({ ids }: { ids: readonly string[] }) {
     engine?.compiler.readOwnership ?? zero,
     zero,
   )
+  // A compiled host has no renderer of its own to hear that its children changed.
+  useSyncExternalStore(useDrawnOverrides.subscribe, readHosts, readHosts)
   const visit = (id: string): ReactNode => {
-    const node = useScene.document.get(id as AnyNodeId)
+    const node = shownNode(id)
     if (engine && node && rendersCompiled(node, engine)) {
       const children =
         nodeRegistry.forNode(node)?.rendersChildren !== false && 'children' in node

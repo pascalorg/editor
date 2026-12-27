@@ -1,4 +1,4 @@
-import { verticalLevelIndexes } from '../intent/graph'
+import { verticalLevelIndexes } from '../intent/level-index'
 import { isShaft, verticalMembership } from '../intent/vertical-levels'
 import { queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'

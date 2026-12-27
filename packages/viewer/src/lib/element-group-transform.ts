@@ -4,16 +4,16 @@ import {
   commitTerrainField,
   editRecord,
   findLevelAncestorId,
-  getEffectiveNode,
+  getDrawnNode,
   getFloorPlacedElevation,
   isNativeWall,
   type LiveTransform,
   nodeParentFrame,
   nodeRegistry,
   type TerrainField,
-  useLiveNodeOverrides,
-  useLiveTerrain,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTerrain,
+  useDrawnTransforms,
   useScene,
   wallSupportForNodes,
   withSpatialGrid,
@@ -41,15 +41,15 @@ const liveViews = new WeakMap<
 >()
 export function liveFrameNodes() {
   const nodes = useScene.document.retainedView().nodes
-  const overrides = useLiveNodeOverrides.getState().overrides
-  const terrain = useLiveTerrain.getState()
+  const overrides = useDrawnOverrides.getState().overrides
+  const terrain = useDrawnTerrain.getState()
   if (!overrides.size && !terrain.strokes.size && !terrain.remoteStrokes.size) return nodes
   const cached = liveViews.get(nodes)
   if (cached?.overrides === overrides && cached.terrain === terrain) return cached.nodes
   const edited = editRecord(nodes)
   for (const id of overrides.keys()) {
     const node = nodes[id as AnyNodeId]
-    if (node) edited[node.id] = getEffectiveNode(node)
+    if (node) edited[node.id] = getDrawnNode(node)
   }
   for (const id of new Set([...terrain.strokes.keys(), ...terrain.remoteStrokes.keys()])) {
     const site = edited[id as AnyNodeId]
@@ -82,7 +82,7 @@ export function documentMatrix(
     if (seen.has(key) || seen.size > 32) throw new Error('Cyclic or excessively deep hosting graph')
     seen.add(key)
     const parent = stored.parentId ? (nodes[stored.parentId as AnyNodeId] ?? null) : null
-    const pose = includePose ? useLiveTransforms.getState().get(key) : undefined
+    const pose = includePose ? useDrawnTransforms.getState().get(key) : undefined
     const node = withLiveTransform(stored, pose)
     // Movers give level coordinates. A rigid gesture gives the actual parent-local pose.
     if (pose && !pose.hostLocal && parent && parent.type !== 'level' && 'position' in stored) {

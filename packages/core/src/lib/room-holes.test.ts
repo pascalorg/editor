@@ -81,6 +81,29 @@ test('the pole of a long hall needs a bounded number of edge reads', () => {
   expect(reads).toBeLessThan(128)
 })
 
+test('the pole of a long corridor turned off the axes needs a bounded number of edge reads', () => {
+  let reads = 0
+  const corridor = [
+    [0, 0],
+    [1000, 0],
+    [1000, 2],
+    [0, 2],
+  ].map(([u, v]): [number, number] => [
+    u! * Math.cos(0.5) - v! * Math.sin(0.5),
+    u! * Math.sin(0.5) + v! * Math.cos(0.5),
+  ])
+  const outline = [...corridor]
+  Object.defineProperty(outline, 0, {
+    get() {
+      reads++
+      return corridor[0]
+    },
+  })
+  const pole = polygonInteriorPoint({ polygon: outline })
+  expect(distanceToBoundary([{ outer: corridor, holes: [] }], pole)).toBeCloseTo(1, 2)
+  expect(reads).toBeLessThan(3_000_000)
+})
+
 test('label pole is in the outer minus holes even when its centroid is in the hole', () => {
   const footprint = [{ outer: polygon, holes: [hole] }]
   const point = polygonInteriorPoint({ polygon, holes: [hole] })

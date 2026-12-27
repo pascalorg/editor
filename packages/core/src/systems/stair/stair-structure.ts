@@ -182,6 +182,9 @@ export function inferStairStructure(
   return StairStructure.parse({ type: concrete ? 'concrete' : 'wood-stringers' })
 }
 
+/** Flight and landing widths are unbounded in saved scenes; past this many the pieces stand further apart. */
+const STAIR_MAX_STRINGERS = 1000
+
 /**
  * The automatic stringer count: enough that no bay between neighbours exceeds `maxSpacing` —
  * ceil(width / spacing) + 1 — and never fewer than two, or three on a stair 36 in wide or more.
@@ -189,7 +192,7 @@ export function inferStairStructure(
 export function autoStairStringerCount(width: number, maxSpacing: number): number {
   const floor = width >= STAIR_CODE.minWidth - EPS ? 3 : 2
   if (!(width > 0 && maxSpacing > 0)) return floor
-  return Math.max(Math.ceil(width / maxSpacing - EPS) + 1, floor)
+  return Math.min(STAIR_MAX_STRINGERS, Math.max(Math.ceil(width / maxSpacing - EPS) + 1, floor))
 }
 
 export type StairStringerBand = {
@@ -235,7 +238,10 @@ export function resolveStairStringerLayout(
   const wanted =
     structure.stringerCount ??
     (steel
-      ? Math.max(2, Math.ceil(width / STEEL_STRINGER_MAX_SPACING - EPS) + 1)
+      ? Math.min(
+          STAIR_MAX_STRINGERS,
+          Math.max(2, Math.ceil(width / STEEL_STRINGER_MAX_SPACING - EPS) + 1),
+        )
       : autoStairStringerCount(width, structure.stringerSpacing))
   const count = Math.max(0, Math.min(wanted, Math.floor((width + EPS) / stock.thickness)))
   const spacing = count > 1 ? (width - stock.thickness) / (count - 1) : 0
@@ -371,7 +377,10 @@ export function stairLandingFrame(
     { x0, x1: x0 + t, z0: t, z1: length - t, bottom, top },
     { x0: x1 - t, x1, z0: t, z1: length - t, bottom, top },
   )
-  const bays = Math.max(1, Math.ceil((width - t) / STAIR_LANDING_JOIST_SPACING - EPS))
+  const bays = Math.min(
+    STAIR_MAX_STRINGERS,
+    Math.max(1, Math.ceil((width - t) / STAIR_LANDING_JOIST_SPACING - EPS)),
+  )
   for (let i = 1; i < bays; i++) {
     const x = x0 + t / 2 + (i * (width - t)) / bays
     joists.push({ x0: x - t / 2, x1: x + t / 2, z0: t, z1: length - t, bottom, top })

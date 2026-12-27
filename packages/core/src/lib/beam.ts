@@ -391,6 +391,9 @@ export function beamsOverPoint(
   return found.sort((a, b) => a.bottom - b.bottom).map(({ beam }) => beam)
 }
 
+/** A beam's length is unbounded in saved scenes; past this many spans its posts stand further apart. */
+const BEAM_MAX_POST_SPANS = 500
+
 /**
  * Where posts stand under a beam run: at both ends and evenly between, no two further apart than
  * `maxSpacing`. A porch's open edge gets its posts this way.
@@ -401,7 +404,10 @@ export function postStationsAlong(
   maxSpacing: number,
 ): P[] {
   const length = Math.hypot(end[0] - start[0], end[1] - start[1])
-  const spans = maxSpacing > 0 ? Math.max(1, Math.ceil(length / maxSpacing - 1e-9)) : 1
+  const spans =
+    maxSpacing > 0
+      ? Math.min(BEAM_MAX_POST_SPANS, Math.max(1, Math.ceil(length / maxSpacing - 1e-9)))
+      : 1
   return Array.from({ length: spans + 1 }, (_, index) => {
     const t = index / spans
     return [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t] as P

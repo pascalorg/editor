@@ -1,4 +1,4 @@
-import { levelBoundaries } from '../../intent/graph'
+import { levelBoundaries } from '../../intent/level-index'
 import { roomPolygonKey } from '../../lib/floor-room-faces'
 import { area, containsPoint, intersection } from '../../lib/polygon-boolean'
 import { extractRooms } from '../../lib/room-graph'

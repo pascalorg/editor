@@ -7,9 +7,7 @@ import {
   type SkylightNode,
   type SkylightOpeningSide,
   useInteractive,
-  useLiveNode,
   useRegistry,
-  useScene,
 } from '@pascal-app/core'
 import {
   type ColorPreset,
@@ -23,6 +21,7 @@ import {
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { surfaceQuatFromNormal } from '../shared/roof-surface'
+import { useRoofSeat } from '../shared/use-roof-seat'
 import { TrimClippedMesh, useSegmentTrimClippedGeometry } from '../shared/use-segment-trim-clip'
 import { buildFrameGeometry } from './frame-csg'
 import { buildLanternGlassGeometry, clamp01, paneSize } from './geometry'
@@ -678,13 +677,7 @@ const SkylightRenderer = ({ node: storeNode }: { node: SkylightNode }) => {
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)
   const sceneTheme = useViewer((s) => s.sceneTheme)
 
-  const node = useLiveNode(storeNode)
-
-  const segment = useScene((state) =>
-    node.roofSegmentId
-      ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
-      : undefined,
-  )
+  const [node, segment] = useRoofSeat(storeNode)
 
   const frameGeo = useMemo(() => {
     return buildFrameGeometry({

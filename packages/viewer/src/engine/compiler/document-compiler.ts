@@ -50,7 +50,11 @@ export type DocumentCompilerAdapter = {
   cost?(node: AnyNode): number | undefined
   /** What `build` would be made from now. */
   inputs?(node: AnyNode, rows?: readonly number[]): unknown
-  preview(node: AnyNode, changed: ReadonlySet<string>, published: boolean): Matrix4 | null
+  preview(
+    node: AnyNode,
+    changed: ReadonlySet<string>,
+    published: boolean,
+  ): Matrix4 | { delta: Matrix4; rebuild: true } | null
   previewDependents?(ids: ReadonlySet<string>): Iterable<string>
   previewDelta?(node: AnyNode, delta: readonly [number, number, number]): Matrix4
   wake?(): void
@@ -1019,27 +1023,15 @@ export class DocumentCompiler {
   }
 
   private preview(rebuild = true): void {
-    const ids = new Set<string>()
-    const seedIds = new Set<string>()
-    const mergedOverrides = new Map<string, Record<string, unknown>>()
-    for (const [, preview] of this.document.transient.entries()) {
-      for (const id of Object.keys(preview.transforms ?? {})) {
-        ids.add(id)
-        seedIds.add(id)
-      }
-      for (const [id, patch] of Object.entries(preview.overrides ?? {})) {
-        ids.add(id)
-        seedIds.add(id)
-        const existing = mergedOverrides.get(id)
-        mergedOverrides.set(id, existing ? { ...existing, ...patch } : { ...patch })
-      }
-    }
+    const { transforms = {}, overrides = {} } = this.document.transient.shown()
+    const seedIds = new Set([...Object.keys(transforms), ...Object.keys(overrides)])
+    const ids = new Set(seedIds)
     // Followers of transiently dragged datums are listed from the reverse index
     // without writing to the document. Compiled followers tint by address and
     // rigid followers translate via instance matrices; nothing rebuilds until commit.
     const intentPreview =
       seedIds.size > 0
-        ? this.document.previewIntentFollowers(seedIds, mergedOverrides)
+        ? this.document.previewIntentFollowers(seedIds, new Map(Object.entries(overrides)))
         : { followers: new Set<string>(), rigid: new Map<string, [number, number, number]>() }
     const nextTinted = new Set<string>()
     for (const id of intentPreview.followers) {
@@ -1091,14 +1083,13 @@ export class DocumentCompiler {
     for (const id of ids) {
       const node = this.document.get(id as AnyNodeId)
       if (!node || !this.adapter.owns(node)) continue
-      const delta = this.adapter.preview(node, seedIds, !rebuild)
-      if (!delta) {
-        if (rebuild) {
-          this.dirty(node.id)
-          this.shapePreviews.add(node.id)
-        }
-        continue
+      const shown = this.adapter.preview(node, seedIds, !rebuild)
+      const delta = shown && 'delta' in shown ? shown.delta : shown
+      if (rebuild && (!delta || delta !== shown)) {
+        this.dirty(node.id)
+        this.shapePreviews.add(node.id)
       }
+      if (!delta) continue
       for (const key of this.compiler.identity.nodes.get(id) ?? []) {
         const slot = this.compiler.identity.slots.get(key)!
         this.compiler.preview(key, slot.primitive.matrix.clone().premultiply(delta))

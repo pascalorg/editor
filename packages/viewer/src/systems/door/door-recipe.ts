@@ -2431,6 +2431,9 @@ function addGarageSectionalDoor(
   addBox(mesh, hardwareMaterial, insideWidth, 0.032, Math.max(frameDepth * 0.36, 0.03), 0, railY, 0)
 }
 
+/** Door height is unbounded in saved scenes; past this count the slats widen instead. */
+const GARAGE_ROLLUP_MAX_SLATS = 256
+
 function addGarageRollupDoor(
   mesh: THREE.Mesh,
   {
@@ -2452,9 +2455,13 @@ function addGarageRollupDoor(
   },
 ) {
   const openAmount = clampDoorOperationState(operationState)
-  const slatHeight = Math.max(0.055, Math.min(0.11, leafHeight / 22))
+  const slatHeight = Math.max(
+    0.055,
+    Math.min(0.11, leafHeight / 22),
+    leafHeight / GARAGE_ROLLUP_MAX_SLATS,
+  )
   const visibleHeight = leafHeight * (1 - openAmount)
-  const visibleSlatCount = Math.ceil(visibleHeight / slatHeight)
+  const visibleSlatCount = Math.min(GARAGE_ROLLUP_MAX_SLATS, Math.ceil(visibleHeight / slatHeight))
   const topY = leafCenterY + leafHeight / 2
   const drumMaxRadius = Math.max(0.12, Math.min(0.22, leafHeight * 0.075))
   const drumY = topY + drumMaxRadius * 0.12

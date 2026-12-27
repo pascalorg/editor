@@ -1,5 +1,5 @@
 import type { DocumentCommit } from '../document/types'
-import { levelBoundaries, verticalLevelIndexes } from '../intent/graph'
+import { levelBoundaries, verticalLevelIndexes } from '../intent/level-index'
 import { roomBoundaryKinds, roomBoundaryMode } from '../registry/room-boundaries'
 import { isDerivedSurface } from '../registry/surface-host'
 import { queryNodes } from '../runtime/node-queries'

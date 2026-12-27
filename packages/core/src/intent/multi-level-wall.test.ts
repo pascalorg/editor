@@ -48,13 +48,8 @@ import * as levelMiters from '../systems/wall/level-miter-cache'
 import { resolveWallTop, wallFollowsStorey } from '../systems/wall/wall-top'
 import { cloneSceneGraph } from '../utils/clone-scene-graph'
 import { authoredProjection, derivedParts } from './derived'
-import {
-  intentReader,
-  levelBoundaries,
-  resolveAll,
-  settleIntentGraph,
-  verticalLevelIndexes,
-} from './graph'
+import { intentReader, resolveAll, settleIntentGraph } from './graph'
+import { levelBoundaries, verticalLevelIndexes } from './level-index'
 import { resolveIntentSteps } from './resolver'
 import { verticalMembership } from './vertical-levels'
 

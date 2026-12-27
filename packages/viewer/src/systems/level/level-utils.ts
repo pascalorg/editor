@@ -113,27 +113,47 @@ export function resolveLevelVisibility({
   return { visible: shadowOnly || !hidden, shadowOnly }
 }
 
+type LevelPresentation = Pick<
+  ReturnType<typeof useViewer.getState>,
+  'levelMode' | 'hideLevelsAboveSelection' | 'selection' | 'levelsRevealing'
+>
+
+function presentedVisibility(
+  level: LevelNode,
+  nodes: Record<string, AnyNode>,
+  state: LevelPresentation,
+) {
+  const selected = state.selection.levelId ? nodes[state.selection.levelId] : undefined
+  return resolveLevelVisibility({
+    levelMode: state.levelMode,
+    hideAbove: state.hideLevelsAboveSelection,
+    hasSelectedLevel: Boolean(state.selection.levelId),
+    isSelected: level.id === state.selection.levelId,
+    index: level.level,
+    selectedIndex: selected?.type === 'level' ? selected.level : undefined,
+    nodeVisible: level.visible !== false,
+    revealing: state.levelsRevealing.includes(level.id),
+  })
+}
+
+/** Whether what stands on a storey is seen, not only its shadow. */
+export function isLevelInView(
+  level: LevelNode,
+  nodes: Record<string, AnyNode>,
+  state: LevelPresentation,
+): boolean {
+  const { visible, shadowOnly } = presentedVisibility(level, nodes, state)
+  return visible && !shadowOnly
+}
+
 /** Reveal bookkeeping only invalidates consumers when a level's rendered visibility changes. */
 export function levelVisibilityKey(
   nodes: Record<string, AnyNode>,
-  state: Pick<
-    ReturnType<typeof useViewer.getState>,
-    'levelMode' | 'hideLevelsAboveSelection' | 'selection' | 'levelsRevealing'
-  >,
+  state: LevelPresentation,
 ): string {
-  const selected = state.selection.levelId ? nodes[state.selection.levelId] : undefined
   const levels: string[] = []
   for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
-    const { visible, shadowOnly } = resolveLevelVisibility({
-      levelMode: state.levelMode,
-      hideAbove: state.hideLevelsAboveSelection,
-      hasSelectedLevel: Boolean(state.selection.levelId),
-      isSelected: level.id === state.selection.levelId,
-      index: level.level,
-      selectedIndex: selected?.type === 'level' ? selected.level : undefined,
-      nodeVisible: level.visible !== false,
-      revealing: state.levelsRevealing.includes(level.id),
-    })
+    const { visible, shadowOnly } = presentedVisibility(level, nodes, state)
     if (visible) levels.push(`${level.id}:${shadowOnly ? 'shadow' : 'visible'}`)
   }
   return JSON.stringify(levels.sort())

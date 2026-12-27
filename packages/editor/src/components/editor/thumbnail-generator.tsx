@@ -794,11 +794,11 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
         busy: isGenerating.current,
         callback: !!onThumbnailCaptureRef.current,
       })
+      const version = captureVersion.current
       await runSnapshotCapture(
         requestId,
         isGenerating,
-        async () => {
-          const version = captureVersion.current
+        async (taken) => {
           const onCapture = onThumbnailCaptureRef.current
           if (!onCapture) throw new Error('Snapshot storage is unavailable')
           if (cameraPose && event.projectId !== useViewer.getState().projectId)
@@ -1070,6 +1070,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
             const captureFrame = async <T,>(
               stage: (restore: (callback: () => void) => void) => void,
               draw: () => Promise<T>,
+              drawn: () => void,
               afterDraw?: () => void,
             ): Promise<T> => {
               for (let attempt = 0; ; attempt++) {
@@ -1088,7 +1089,10 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                   if (!building) afterDraw?.()
                   return { frame: frame as Promise<T>, building }
                 })
-                if (!building) return frame
+                if (!building) {
+                  drawn()
+                  return frame
+                }
                 // Objects were left out of this frame: its readback is not the picture. The
                 // next frame goes to the same target, so that readback leaves it first,
                 // however long the pipelines take.
@@ -1127,7 +1131,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               const picture = new OffscreenCanvas(width, height)
               const context = picture.getContext('2d')
               if (!context) throw new Error('The picture canvas could not be created')
-              for (const tile of tiles) {
+              for (const [index, tile] of tiles.entries()) {
                 const shot = captureFrame(
                   (restore) => {
                     setUp(restore)
@@ -1150,6 +1154,9 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                         mime,
                       }),
                     ),
+                  () => {
+                    if (index === tiles.length - 1) taken()
+                  },
                 )
                 const result = await within(
                   Promise.resolve(shot),
@@ -1225,6 +1232,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                       }),
                     )
                   },
+                  taken,
                   runIdPass,
                 )
               : captureSnapshotScene((restore) => {
@@ -1252,6 +1260,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                   runIdPass()
                   return undefined
                 })
+            if (!snapshot) taken()
 
             let blob: Blob
             if (pipeline) {

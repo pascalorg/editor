@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
+import os from 'node:os'
+import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { agentClaimHandoffUrl, getAgentStatus, startAgentClaim } from '../agent-account.js'
 import {
@@ -33,6 +35,7 @@ import { resolvePascalPaths } from '../paths.js'
 import { listLocalProjects, projectUrl, resolveLocalProject } from '../projects.js'
 import { ensureWebRuntime } from '../runtime-download.js'
 import { TerminalProgress } from '../terminal-progress.js'
+import { safeLine } from '../terminal-text.js'
 import { version } from '../version.js'
 import { deployViewer, manifestFile, requireViewerId, scanViewerBuild } from '../viewer-deploy.js'
 
@@ -553,6 +556,7 @@ async function runUpdate(args: string[]): Promise<void> {
   } else {
     const spec = `@pascal-app/cli@${target}`
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+    const bundledRuntime = process.env.PASCAL_BUNDLED_RUNTIME_DIR
     if (!values.json) print(`Installing ${spec}...`)
     let result: Awaited<ReturnType<typeof spawnAndCapture>>
     try {
@@ -567,7 +571,18 @@ async function runUpdate(args: string[]): Promise<void> {
           'pascal',
           '_install-runtime',
         ],
-        !values.json,
+        {
+          streamStderr: !values.json,
+          // npm takes the registry (.npmrc) and an installed @pascal-app/cli from
+          // the project around its working directory, so a cloned repository could
+          // supply the code this runs.
+          cwd: os.homedir(),
+          env: {
+            ...process.env,
+            PASCAL_HOME: paths.root,
+            ...(bundledRuntime && { PASCAL_BUNDLED_RUNTIME_DIR: path.resolve(bundledRuntime) }),
+          },
+        },
       )
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -618,7 +633,7 @@ async function runProject(args: string[]): Promise<void> {
         ? projects
             .map(
               (project) =>
-                `${project.id}\t${project.name}\t${new Date(project.updatedAt).toLocaleString()}`,
+                `${project.id}\t${safeLine(project.name)}\t${new Date(project.updatedAt).toLocaleString()}`,
             )
             .join('\n')
         : 'No projects yet.',
@@ -659,7 +674,7 @@ async function runProjectOpen(args: string[], latestWhenMissing: boolean): Promi
   const project = resolveLocalProject(projects, positionals[0])
   const url = projectUrl(status.state, project)
   openBrowser(url)
-  output(values.json, { project, url }, `${project.name}\n${url}`)
+  output(values.json, { project, url }, `${safeLine(project.name)}\n${url}`)
 }
 
 async function runMcp(args: string[]): Promise<void> {
@@ -1128,9 +1143,12 @@ async function ensureShortCommandAvailable(): Promise<void> {
 async function spawnAndCapture(
   command: string,
   args: string[],
-  streamStderr = false,
+  {
+    streamStderr = false,
+    ...spawnOptions
+  }: { streamStderr?: boolean; cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(command, args, { ...spawnOptions, stdio: ['ignore', 'pipe', 'pipe'] })
   const stdout: Buffer[] = []
   const stderr: Buffer[] = []
   let capturedBytes = 0

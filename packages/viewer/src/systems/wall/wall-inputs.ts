@@ -3,15 +3,15 @@ import {
   type AnyNodeId,
   areSemanticValuesEqual,
   changedNodeKeys,
-  getEffectiveNode,
+  getDrawnNode,
   isNativeDoor,
   isNativeWall,
   isNativeWindow,
   queryNodes,
   resolveCutterHost,
   sceneRegistry,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useScene,
   type WallNode,
   type ZoneNode,
@@ -80,7 +80,7 @@ export function wallGeometryChildren(
     .map((childId) => {
       const child = nodes[childId]
       if (child) return child
-      const draft = useLiveNodeOverrides.getState().get(childId)
+      const draft = useDrawnOverrides.getState().get(childId)
       return draft?.id === childId && typeof draft.type === 'string'
         ? (draft as AnyNode)
         : undefined
@@ -88,8 +88,8 @@ export function wallGeometryChildren(
     .filter((child): child is AnyNode => child !== undefined && !isRevealWaiting(child.id))
     .map((child) => {
       if (!isNativeDoor(child) && !isNativeWindow(child)) return child
-      const effective = getEffectiveNode(child)
-      const live = useLiveTransforms.getState().get(child.id)
+      const effective = getDrawnNode(child)
+      const live = useDrawnTransforms.getState().get(child.id)
       return live?.position ? { ...effective, position: live.position } : effective
     })
 }

@@ -2,18 +2,17 @@ import {
   type AnyNode,
   type AnyNodeId,
   type BuildingNode,
-  effectiveBuilding,
-  effectiveRock,
-  getEffectiveNode,
+  getDrawnNode,
+  getEffectiveCutterNode,
   getLevelElevations,
   isNativeSlab,
   isNativeWall,
   type LevelNode,
   queryNodes,
   type RockNode,
-  useLiveNodeOverrides,
-  useLiveTerrain,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTerrain,
+  useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
 
@@ -41,7 +40,7 @@ function signatureOf(siteId: string, rocks: RockNode[], nodes: Nodes): string {
     )
       levelIds.add(node.id)
   const buildings = siteBuildings.map((stored) => {
-    const building = effectiveBuilding(stored)
+    const building = getEffectiveCutterNode(stored) as BuildingNode
     return [
       building.id,
       building.position,
@@ -50,7 +49,7 @@ function signatureOf(siteId: string, rocks: RockNode[], nodes: Nodes): string {
     ]
   })
   const shapes = rocks.map((stored) => {
-    const rock = effectiveRock(stored)
+    const rock = getEffectiveCutterNode(stored) as RockNode
     return [
       rock.id,
       rock.polygon,
@@ -77,7 +76,7 @@ function signatureOf(siteId: string, rocks: RockNode[], nodes: Nodes): string {
           node.type === 'separator' ||
           node.type === 'ceiling'),
     )
-    .map((node) => getEffectiveNode(node))
+    .map((node) => getDrawnNode(node))
   return JSON.stringify([
     shapes,
     (nodes[siteId] as { terrain?: unknown } | undefined)?.terrain,
@@ -136,14 +135,14 @@ export function initializeRockCutInvalidation(): () => void {
     useScene.subscribe((state, before) => {
       if (state.nodes !== before.nodes) refresh(false)
     }),
-    useLiveNodeOverrides.subscribe((state, before) => {
+    useDrawnOverrides.subscribe((state, before) => {
       if (state.overrides !== before.overrides) refresh(false)
     }),
-    useLiveTransforms.subscribe((state, before) => {
+    useDrawnTransforms.subscribe((state, before) => {
       if (state.transforms !== before.transforms) refresh(false)
     }),
     // A sculpt stroke is not written into the scene per dab: the rock follows the live field.
-    useLiveTerrain.subscribe(() => refresh(true)),
+    useDrawnTerrain.subscribe(() => refresh(true)),
   ]
   return () => {
     for (const unsubscribe of unsubscribers) unsubscribe()

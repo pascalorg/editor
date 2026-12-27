@@ -1,6 +1,6 @@
+import { ancestorOfKind } from '../intent/ancestry'
 import { supportsIntent } from '../intent/bindings'
 import { positionCopiedNode, remapCopiedBindings, settleCopiedTop } from '../intent/copy'
-import { ancestorOfKind } from '../intent/resolver'
 import { isRoofAccessory, roofAccessoryRelations } from '../node-behaviors/roof-accessories'
 import { isDrain, roofBehavior } from '../node-behaviors/roof-relations'
 import { indexedNodeRecord } from '../runtime/node-queries'

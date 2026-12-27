@@ -5,7 +5,8 @@ import {
   type AnyNodeId,
   editRecord,
   findLevelAncestorId,
-  getEffectiveNode,
+  getDrawnNode,
+  getEffectiveCutterNode,
   getLevelElevations,
   getWallThickness,
   isElementNode,
@@ -16,10 +17,13 @@ import {
   nodeRegistry,
   onRegistryChange,
   onSceneDirty,
+  queryNodes,
   sceneRegistry,
+  shownHosted,
+  shownNode,
   subscribeLibraryMaterials,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useScene,
   verticalLevelIndexes,
 } from '@pascal-app/core'
@@ -249,13 +253,15 @@ export function CompilerBridge({
     // For each level a compiled wall rises into, whether it was the roof: what that level or
     // another one holds can change the answer without touching the wall.
     const roofLevels = new Map<string, boolean>()
+    /** The node each build was made from: with a preview's fields, if there were any. */
+    const builtFrom = new Map<string, AnyNode>()
     const wallRevisions = new WeakMap<object, object>()
     const jointRevision = (nodes: ReturnType<typeof liveFrameNodes>) => {
       const stored = document.retainedView().nodes
       if (nodes === stored) return stored
       const known = wallRevisions.get(nodes)
       if (known) return known
-      const revision = [...useLiveNodeOverrides.getState().overrides.keys()].some((id) => {
+      const revision = [...useDrawnOverrides.getState().overrides.keys()].some((id) => {
         const kind = stored[id as AnyNodeId]?.type
         return kind === 'wall' || kind === 'level' || kind === 'zone'
       })
@@ -264,12 +270,19 @@ export function CompilerBridge({
       wallRevisions.set(nodes, revision)
       return revision
     }
+    /** The host a node opens where it hangs. */
+    const cutHostOf = (node: AnyNode | undefined) =>
+      isElementNode(node) && node.hostedBy?.cutMode === 'through' ? node.hostedBy.hostId : undefined
+    const posed = (id: string | null) => {
+      const stored = document.get(id as AnyNodeId)
+      return stored && getEffectiveCutterNode(stored)
+    }
     const context = (node: AnyNode) => ({
-      resolve: <N = AnyNode>(id: AnyNodeId) => document.get(id) as N | undefined,
-      children: [...document.byParent(node.id)],
+      resolve: <N = AnyNode>(id: AnyNodeId) => posed(id) as N | undefined,
+      children: queryNodes(liveFrameNodes(), { parentId: node.id }).map(getEffectiveCutterNode),
       siblings: [],
-      parent: node.parentId ? (document.get(node.parentId as AnyNodeId) ?? null) : null,
-      hosted: (id: AnyNodeId) => document.byHost(id),
+      parent: posed(node.parentId) ?? null,
+      hosted: shownHosted,
       sceneNodes: liveFrameNodes(),
       materials: document.view().materials,
       extensions: { 'pascal:viewer': { ...useViewer.getState(), renderer: engine.renderer } },
@@ -325,8 +338,8 @@ export function CompilerBridge({
         if (node.wallType === 'curtain') {
           input.children = input.children.map((child) => {
             if (!isNativeDoor(child) && !isNativeWindow(child)) return child
-            const patch = useLiveNodeOverrides.getState().get(child.id)
-            const pose = useLiveTransforms.getState().get(child.id)
+            const patch = useDrawnOverrides.getState().get(child.id)
+            const pose = useDrawnTransforms.getState().get(child.id)
             if (!patch && !pose) return child
             input.live = true
             if (
@@ -387,7 +400,7 @@ export function CompilerBridge({
     ) => {
       if (!definition.pure) return
       const hostId = (isElementNode(node) && node.hostedBy?.hostId) || node.parentId
-      const host = hostId ? document.get(hostId as AnyNodeId) : undefined
+      const host = shownNode(hostId)
       return {
         node,
         deps,
@@ -406,18 +419,21 @@ export function CompilerBridge({
     /** What a node hangs under, and whether each of them is shown. */
     const ancestry = (node: AnyNode) => {
       const above: [string, boolean][] = []
-      let parent = node.parentId ? document.get(node.parentId as AnyNodeId) : undefined
+      let parent = shownNode(node.parentId)
       while (parent) {
-        above.push([parent.id, getEffectiveNode(parent).visible !== false])
-        parent = parent.parentId ? document.get(parent.parentId as AnyNodeId) : undefined
+        above.push([parent.id, getDrawnNode(parent).visible !== false])
+        parent = shownNode(parent.parentId)
       }
       return above
     }
-    const storeyOf = (id: string) => findLevelAncestorId(id, document.retainedView().nodes) ?? ''
-    const assetInputs = (node: AnyNode, asset: Parameters<typeof assets.inputs>[1]) => ({
-      ...assets.inputs(node, asset, context(node), storeyOf(node.id)),
-      above: ancestry(node),
-    })
+    const storeyOf = (id: string) => findLevelAncestorId(id, liveFrameNodes()) ?? ''
+    const assetInputs = (stored: AnyNode, asset: Parameters<typeof assets.inputs>[1]) => {
+      const node = shownNode(stored.id) ?? stored
+      return {
+        ...assets.inputs(node, asset, context(node), storeyOf(node.id)),
+        above: ancestry(node),
+      }
+    }
     const detach = engine.compileDocument(document, {
       wake: () => engine.requestFrame('compiler-work'),
       owns: (node) => canCompileNode(node, engine),
@@ -431,6 +447,7 @@ export function CompilerBridge({
         cutterModels.clear()
         assets.clear()
         support.reset()
+        builtFrom.clear()
       },
       cost: (stored) => {
         const { node, definition } = drawnNode(stored)
@@ -440,19 +457,20 @@ export function CompilerBridge({
       build: (stored, rows, told, atOnce) => {
         const { compiledGeometry: definition, compiledAsset } = drawnNode(stored).definition!
         support.track(stored)
+        builtFrom.set(stored.id, drawnNode(stored).node)
         if (!definition) {
           const dependencies: string[] = []
-          let parent = stored.parentId
+          let parent = shownNode(stored.id)?.parentId ?? null
           while (parent) {
             dependencies.push(parent)
-            parent = document.get(parent as AnyNodeId)?.parentId ?? null
+            parent = shownNode(parent)?.parentId ?? null
           }
           for (const ref of Object.values('slots' in stored ? (stored.slots ?? {}) : {}))
             if (ref.startsWith('scene:')) dependencies.push(`material:${ref.slice(6)}`)
           return assets.build(
-            stored,
+            shownNode(stored.id) ?? stored,
             compiledAsset!,
-            context(stored),
+            context(shownNode(stored.id) ?? stored),
             assetInputs(stored, compiledAsset!),
             dependencies,
           )
@@ -504,15 +522,15 @@ export function CompilerBridge({
           let nodeVisible = node.visible !== false
           let visibleParent = node.parentId
           while (visibleParent) {
-            const parent = document.get(visibleParent as AnyNodeId)
+            const parent = shownNode(visibleParent)
             if (!parent) break
-            if (parent.type !== 'level' && getEffectiveNode(parent).visible === false)
+            if (parent.type !== 'level' && getDrawnNode(parent).visible === false)
               nodeVisible = false
             visibleParent = parent.parentId
           }
           const state = useViewer.getState()
           const slots = new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
-          const baseStoreyId = findLevelAncestorId(node.id, document.retainedView().nodes) ?? ''
+          const baseStoreyId = findLevelAncestorId(node.id, liveFrameNodes()) ?? ''
           const centre = new Vector3(
             (result.bounds[0] + result.bounds[3]) / 2,
             (result.bounds[1] + result.bounds[4]) / 2,
@@ -522,7 +540,7 @@ export function CompilerBridge({
             nativeSlice?.levelId ??
             hostedSliceStorey(
               node,
-              document.retainedView().nodes,
+              liveFrameNodes(),
               state,
               isNativeDoor(node) || isNativeWindow(node) ? world.elements[13]! : centre.y,
             ) ??
@@ -611,7 +629,7 @@ export function CompilerBridge({
           let ancestor = node.parentId
           while (ancestor) {
             dependencies.add(ancestor)
-            ancestor = document.get(ancestor as AnyNodeId)?.parentId ?? null
+            ancestor = shownNode(ancestor)?.parentId ?? null
           }
           if (isElementNode(node) && node.hostedBy) dependencies.add(node.hostedBy.hostId)
           for (const id of crossed) dependencies.add(id)
@@ -801,12 +819,14 @@ export function CompilerBridge({
         previewWalls = neighbours.preview(ids, nodes)
         const affected = support.preview(ids, nodes)
         for (const id of affected) if (isNativeWall(nodes[id])) previewWalls.add(id)
-        return [...affected, ...previewWalls]
+        // What is held over another host may open it.
+        const hosts = [...ids].map((id) => nodes[id]).flatMap((node) => cutHostOf(node) ?? [])
+        return [...affected, ...previewWalls, ...hosts]
       },
       preview: (node, changed, published) => {
         if (!published && previewWalls.has(node.id)) return null
         if (!published && (isNativeWindow(node) || isNativeDoor(node)) && changed.has(node.id)) {
-          const current = getEffectiveNode(node)
+          const current = getDrawnNode(node)
           // A normal offset is not a rigid move of the hit chart: the opening
           // moves but the chart must remain on the host body.
           if (current.position[2] !== node.position[2] || current.rotation !== node.rotation)
@@ -820,10 +840,7 @@ export function CompilerBridge({
           changed.has(node.parentId)
         ) {
           const host = document.get(node.parentId as AnyNodeId)
-          if (
-            isNativeWall(host) &&
-            getWallThickness(host) !== getWallThickness(getEffectiveNode(host))
-          )
+          if (isNativeWall(host) && getWallThickness(host) !== getWallThickness(getDrawnNode(host)))
             return null
         }
         if (
@@ -835,29 +852,33 @@ export function CompilerBridge({
         if (
           !published &&
           isNativeWall(node) &&
-          getEffectiveNode(node).children.some((id) => changed.has(id))
+          getDrawnNode(node).children.some((id) => changed.has(id))
         )
           return null
-        const effective = getEffectiveNode(node)
-        if (
+        if (!published && shownHosted(node.id).some((one) => cutHostOf(one) && changed.has(one.id)))
+          return null
+        const effective = getDrawnNode(node)
+        const built = builtFrom.get(node.id) ?? node
+        const rebuild =
           !published &&
-          effective !== node &&
+          effective !== built &&
           Object.keys(effective).some(
             (key) =>
               key !== 'position' &&
               key !== 'rotation' &&
-              effective[key as keyof AnyNode] !== node[key as keyof AnyNode],
+              effective[key as keyof AnyNode] !== built[key as keyof AnyNode],
           )
-        )
-          return null
+        if (rebuild && !nodeRegistry.forNode(effective)?.compiledAsset) return null
         const first = engine.compiler.identity.nodes.get(node.id)?.values().next().value
-        const built = first ? engine.compiler.identity.slots.get(first)?.primitive.frame : undefined
+        const frame = first ? engine.compiler.identity.slots.get(first)?.primitive.frame : undefined
         const next = nodeRegistry.forNode(node)?.compiledAsset
           ? compiledAssetMatrix(node, true, support)
           : documentMatrix(node.id, true, false, true, support)
-        return next.multiply(
-          (built?.clone() ?? documentMatrix(node.id, false, false, false, support)).invert(),
+        const delta = next.multiply(
+          (frame?.clone() ?? documentMatrix(node.id, false, false, false, support)).invert(),
         )
+        // It stays with the hand while it is built for its new place.
+        return rebuild ? { delta, rebuild } : delta
       },
       previewDelta: (node, [dx, dy, dz]) => {
         const parent = node.parentId ? document.get(node.parentId as AnyNodeId) : undefined
@@ -1143,7 +1164,10 @@ export function CompilerBridge({
           engine.documentCompiler?.invalidateNode(id as AnyNodeId)
         }
       }
-      for (const id of commit.changedIds) assets.cancelStale(id, document.get(id), currentAssetKey)
+      for (const id of commit.changedIds) {
+        assets.cancelStale(id, document.get(id), currentAssetKey)
+        if (!document.get(id)) builtFrom.delete(id)
+      }
       if (commit.base.epoch === commit.revision.epoch) {
         engine.documentCompiler?.recheckNodes(support.update(commit.changedIds))
       }
@@ -1190,7 +1214,7 @@ export function CompilerBridge({
       'onContextMenu',
     ] as const) {
       handlers[name] = (event) => {
-        let node = useScene.document.get(event.object.userData.nodeId)
+        let node = shownNode(event.object.userData.nodeId)
         while (node) {
           const root = engine.compiler.standIns.get(node.id)
           if (root?.userData.wallHidden) {
@@ -1202,7 +1226,7 @@ export function CompilerBridge({
           }
           createNodeEventHandlers(node, node.type)[name](event as ThreeEvent<PointerEvent>)
           if (event.stopped && name !== 'onPointerLeave') break
-          node = node.parentId ? useScene.document.get(node.parentId as AnyNodeId) : undefined
+          node = shownNode(node.parentId)
         }
       }
     }

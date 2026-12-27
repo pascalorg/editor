@@ -1,14 +1,8 @@
-import {
-  type AnyNode,
-  getLevelElevations,
-  type LevelNode,
-  sceneRegistry,
-  useLiveNodeOverrides,
-  useScene,
-} from '@pascal-app/core'
+import { getLevelElevations, type LevelNode, sceneRegistry } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
 import type { Object3D } from 'three'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 import { getLayoutRevision, isLayoutObserved } from '../../lib/layer-pass'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import useViewer from '../../store/use-viewer'
@@ -31,26 +25,13 @@ export const LevelSystem = () => {
   const progress = useRef<number | null>(null)
   const reduce = useRef(false)
   useFrame(({ invalidate }, delta) => {
-    const nodes = useScene.getState().nodes
-    const liveOverrides = useLiveNodeOverrides.getState().overrides
-    let effectiveNodes: Record<string, AnyNode> = nodes
-    if (liveOverrides.size > 0) {
-      let overlaid: Record<string, AnyNode> | null = null
-      for (const [id, patch] of liveOverrides) {
-        const node = nodes[id as keyof typeof nodes]
-        if (node && (node.type === 'level' || node.type === 'building')) {
-          overlaid ??= { ...nodes }
-          overlaid[id] = { ...node, ...patch } as AnyNode
-        }
-      }
-      if (overlaid) effectiveNodes = overlaid
-    }
+    const nodes = liveFrameNodes()
     const levelMode = useViewer.getState().levelMode
     const hideAbove = useViewer.getState().hideLevelsAboveSelection
     const selectedLevel = useViewer.getState().selection.levelId
     const levelsRevealing = useViewer.getState().levelsRevealing
 
-    const levelElevations = getLevelElevations(effectiveNodes)
+    const levelElevations = getLevelElevations(nodes)
     type LevelEntry = {
       levelId: string
       index: number

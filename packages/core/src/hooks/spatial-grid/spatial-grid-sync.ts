@@ -1,4 +1,4 @@
-import { verticalLevelIndexes } from '../../intent/graph'
+import { verticalLevelIndexes } from '../../intent/level-index'
 import { isDeckSlab } from '../../lib/deck-framing'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { isFloorPlate } from '../../lib/plate-surface'

@@ -44,6 +44,8 @@ const PIPE_WALL = 0.004
 // Wall straps — a thin band clamps the run to the wall, set in a margin
 // from each end (spacing comes from the node).
 const STRAP_END_MARGIN = 0.3
+/** The run's length is unbounded in saved scenes; past this count the straps spread out instead. */
+const DOWNSPOUT_MAX_STRAPS = 1000
 const STRAP_THICKNESS = 0.022
 const STRAP_OVERHANG = 0.014
 // Splash block — a tilted slab on the ground under the mouth that
@@ -222,7 +224,10 @@ function buildStraps(
   if (runLen < STRAP_END_MARGIN * 2 + 0.05) return []
 
   const usable = runLen - STRAP_END_MARGIN * 2
-  const count = Math.max(1, Math.floor(usable / Math.max(0.2, spacing)) + 1)
+  const count = Math.min(
+    DOWNSPOUT_MAX_STRAPS,
+    Math.max(1, Math.floor(usable / Math.max(0.2, spacing)) + 1),
+  )
   const stride = count > 1 ? usable / (count - 1) : 0
   const w = 2 * dims.halfX + 2 * STRAP_OVERHANG
   const d = 2 * dims.halfZ + 2 * STRAP_OVERHANG

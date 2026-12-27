@@ -15,7 +15,7 @@ import {
   measurementNormal,
   measurementPerimeter,
   measurementPrismVolume,
-  useLiveNodeOverrides,
+  useDrawnOverrides,
   useRegistry,
   useScene,
   useSceneNodeSelector,
@@ -338,7 +338,7 @@ export const MeasurementRenderer = ({ node }: { node: MeasurementNode }) => {
     (state) =>
       state.hoveredId === node.id || state.selection.selectedIds.some((id) => id === node.id),
   )
-  const ownOverride = useLiveNodeOverrides((state) => state.overrides.get(node.id)) as
+  const ownOverride = useDrawnOverrides((state) => state.overrides.get(node.id)) as
     | Partial<MeasurementNode>
     | undefined
   const effectiveNode = useMemo(
@@ -350,13 +350,13 @@ export const MeasurementRenderer = ({ node }: { node: MeasurementNode }) => {
     (id) => useScene.getState().nodes[id],
   )
   useSceneNodeSelector(useShallow((nodes) => dependencyIds.map((id) => nodes[id])))
-  useLiveNodeOverrides(useShallow((state) => dependencyIds.map((id) => state.overrides.get(id))))
+  useDrawnOverrides(useShallow((state) => dependencyIds.map((id) => state.overrides.get(id))))
   const resolved = resolveMeasurementNode(
     effectiveNode,
     (id) => {
       const referencedNode = useScene.getState().nodes[id]
       if (!referencedNode) return undefined
-      const liveOverride = useLiveNodeOverrides.getState().overrides.get(id)
+      const liveOverride = useDrawnOverrides.getState().overrides.get(id)
       return liveOverride ? ({ ...referencedNode, ...liveOverride } as AnyNode) : referencedNode
     },
     useScene.getState().nodes,

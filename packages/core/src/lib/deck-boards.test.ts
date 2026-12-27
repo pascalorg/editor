@@ -213,6 +213,15 @@ test('boards are cut along any outline: an L-shaped deck', () => {
   }
 })
 
+test('a deck past the row limit is covered by wider boards, not more of them', () => {
+  const outline = rect(1, 400)
+  const boards = layoutDeckBoards(outline, AXES, DEFAULT_DECK_BOARDS)
+  expect(boards.length).toBeLessThanOrEqual(1000)
+  const covered = area(boards) / area(outline)
+  expect(covered).toBeGreaterThan(0.94)
+  expect(covered).toBeLessThan(0.97)
+})
+
 test('a run past 16 ft is laid in lengths butted over the joists, the joints of neighbouring rows staggered', () => {
   const outline = rect(30 * FT, 4 * FT)
   const stations = Array.from({ length: 23 }, (_, i) => 0.75 * IN + i * 16 * IN)

@@ -34,6 +34,15 @@ describe('storey datum', () => {
     expect(Number(level.metadata?.elevation)).toBeCloseTo(-3, MM)
   })
 
+  test('a storey placed relative to itself still imports', async () => {
+    const text = new IfcBuilder({ elevation: 3 })
+      .toString()
+      .replace('#32=IFCLOCALPLACEMENT(#22,', '#32=IFCLOCALPLACEMENT(#32,')
+    const scene = await convertIfcToPascal(new TextEncoder().encode(text), undefined, { wasmPath })
+    const level = Object.values(scene.nodes).find((node) => node.type === 'level')
+    expect(level).toMatchObject({ baseElevation: 3 })
+  })
+
   test('the level stack starts at the IFC datum, not at zero', async () => {
     const { scene, level } = await importFixture(-3)
 
