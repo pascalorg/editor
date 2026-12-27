@@ -55,23 +55,27 @@ export function resizeItemPatch(
   const nextSize = Math.abs(dimensions[axis] * nextScale[axis])
   const centered = modifiers?.ctrlKey === true || modifiers?.metaKey === true
   const change = nextSize - currentSize
+  // Scaling about the center keeps the item's middle where it was. Its origin sits at the base,
+  // so a height change (the dragged axis, or every axis with the aspect lock) moves the origin by
+  // half the change along local Y.
+  const heightOf = (scale: readonly number[]) =>
+    isValidAssetDimension(dimensions[1]) ? Math.abs(dimensions[1] * scale[1]!) : 0
+  const centeredShift = -(heightOf(nextScale) - heightOf(initial.scale)) / 2
 
   // A side drag keeps the opposite edge fixed: the origin moves half the size change toward the
   // dragged edge, in the item's local frame, then turns with the item into its parent frame.
-  // A height drag keeps the base fixed (origin at the base); centered, the middle stays fixed.
-  const local =
-    axis === 1
-      ? centered
-        ? [0, -change / 2, 0]
-        : null
-      : centered
-        ? null
-        : axis === 0
-          ? [side * (change / 2), 0, 0]
-          : [0, 0, side * (change / 2)]
+  const local = centered
+    ? centeredShift === 0
+      ? null
+      : [0, centeredShift, 0]
+    : axis === 1
+      ? null
+      : axis === 0
+        ? [side * (change / 2), 0, 0]
+        : [0, 0, side * (change / 2)]
   if (!local) return { scale: nextScale }
 
-  const offset = rotateVector(local as [number, number, number], initial.rotation)
+  const offset = rotateVector([local[0]!, local[1]!, local[2]!], initial.rotation)
   return {
     scale: nextScale,
     position: [

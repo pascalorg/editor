@@ -13,6 +13,7 @@ import {
   projectHandleToPlan,
   registerNode,
   type SceneApi,
+  ShelfNode,
   SiteNode,
   useLiveNodeOverrides,
   useLiveTransforms,
@@ -282,6 +283,20 @@ describe('item resize math', () => {
     expect(topPatch.position?.[1]).toBeCloseTo(-(1.5 - 0.75) / 2, 6)
   })
 
+  test('Shift with Ctrl or Meta keeps the vertical center fixed too', () => {
+    const start = makeItem()
+    const patch = handleFor(start, 'x', 'min').apply(start, 0.9, scene(), {
+      ...noMods,
+      shiftKey: true,
+      ctrlKey: true,
+    })
+    for (const value of patch.scale ?? []) expect(value).toBeCloseTo(0.5, 6)
+    // The item spans y 0..0.75 (middle 0.375); after halving, the base moves up by 0.1875.
+    expect(patch.position?.[0]).toBeCloseTo(start.position[0], 6)
+    expect(patch.position?.[1]).toBeCloseTo(0.1875, 6)
+    expect(patch.position?.[2]).toBeCloseTo(start.position[2], 6)
+  })
+
   test('mirrored items keep their scale sign and resize by magnitude', () => {
     const start = makeItem({ scale: [-1, 1, 1] })
     const patch = handleFor(start, 'x', 'min').apply(start, 0.9, scene())
@@ -471,6 +486,30 @@ describe('item resize handles in the plan', () => {
     }).commit()
     expect(liveItem().scale[0]).toBeCloseTo(2.3 / 1.8, 6)
     expect(liveItem().position[0]).toBeCloseTo(start.position[0] + 0.25, 6)
+  })
+
+  test('Ctrl resizing aligns the edge it moves, not the opposite-edge position', () => {
+    const start = seedItem()
+    const shelf = ShelfNode.parse({
+      id: 'shelf_item_handles_snap',
+      parentId: LEVEL_ID,
+      position: [4.5, 0, 3],
+      width: 1,
+    })
+    useScene.getState().createNodes([{ node: shelf, parentId: LEVEL_ID }])
+    const modes = useEditor.getState().snappingModeByContext
+    useEditor.setState({
+      magneticSnap: true,
+      snappingModeByContext: Object.fromEntries(Object.keys(modes).map((key) => [key, 'lines'])),
+    } as never)
+
+    // A centered drag of 1.125 m gives a raw width of 4.05; the moved right edge at x=4.025
+    // snaps to the shelf edge at x=4, so the width becomes 4 with the center fixed at x=2.
+    const ctrl: HandleDragModifiers = { ...noMods, ctrlKey: true }
+    dragPlan(rightHandle(), planFrom(rightHandle(), start), [1.125, 0], ctrl).commit()
+    const centered = liveItem()
+    expect(centered.scale[0]).toBeCloseTo(4 / 1.8, 6)
+    expect(centered.position[0]).toBeCloseTo(2, 6)
   })
 })
 

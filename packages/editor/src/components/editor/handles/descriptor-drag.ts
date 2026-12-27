@@ -222,6 +222,11 @@ export function createExtentDrag({
   let held = modifiers
   const min = resolveHandleBound(descriptor.min, Number.NEGATIVE_INFINITY, initialNode, sceneApi)
   const max = resolveHandleBound(descriptor.max, Number.POSITIVE_INFINITY, initialNode, sceneApi)
+  const factor = linearResizeFactor(descriptor)
+  const centerResizes = (mods: HandleDragModifiers) =>
+    descriptor.centerResize === true &&
+    descriptor.anchor !== 'center' &&
+    (mods.ctrlKey === true || mods.metaKey === true)
   const value = (raw: number, mods: HandleDragModifiers, fallback: number) => {
     const snapped = resolveResizeSnapValue({
       rawValue: raw,
@@ -232,7 +237,7 @@ export function createExtentDrag({
       magneticSnapActive: isMagneticSnapActive() && !mods.altKey,
       magneticSnap: descriptor.magneticSnap
         ? (v) => descriptor.magneticSnap?.(initialNode, v, sceneApi) ?? v
-        : (v) => alignExtent(descriptor, initialNode, v, sceneApi),
+        : (v) => alignExtent(descriptor, initialNode, v, sceneApi, centerResizes(mods)),
       connectionSnapActive: !mods.altKey && !isSnappingOff(),
       connectionSnap: descriptor.connectionSnap
         ? (v) => descriptor.connectionSnap?.(initialNode, v, sceneApi) ?? v
@@ -242,11 +247,6 @@ export function createExtentDrag({
   }
   const initialValue = descriptor.currentValue(initialNode)
   let last = initialValue
-  const factor = linearResizeFactor(descriptor)
-  const centerResizes = (mods: HandleDragModifiers) =>
-    descriptor.centerResize === true &&
-    descriptor.anchor !== 'center' &&
-    (mods.ctrlKey === true || mods.metaKey === true)
   const { plan, readout } = descriptor
   const planned = plannedEdit(nodeId, sceneApi)
 
