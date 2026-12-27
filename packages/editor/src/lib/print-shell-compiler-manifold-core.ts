@@ -291,6 +291,11 @@ export async function compileManifoldMeshData(
     for (const mesh of meshes) {
       try {
         const imported = new module.Manifold(manifoldMesh(module, mesh))
+        // A host's configureManifoldRuntime URLs may still serve 3.x, which has no such method.
+        if (typeof imported.removeDegenerates !== 'function') {
+          solids.push(imported)
+          continue
+        }
         try {
           // Import keeps collapsed faces, which survive the union as zero-thickness fins.
           solids.push(imported.removeDegenerates())
