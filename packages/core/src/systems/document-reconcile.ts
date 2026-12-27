@@ -8,44 +8,35 @@ import { resolveLevelId } from '../lib/node-ancestry'
 import { structureLevelsForChange } from '../lib/space-detection'
 import { applyStructureReconciliation } from '../lib/structure-commit'
 import type { SceneNodes } from '../lib/structure-kernel'
-import { changedNodeKeys } from '../runtime/record-edits'
+import { changedNodeKeys, onlyChildListChanged } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId } from '../schema'
-import { generateId } from '../schema/base'
-import { roofsKeptOverStorey } from '../services/roof-move'
+import {
+  hasNativeTrait,
+  isNativeElevator,
+  isNativeStair,
+  isNativeStairSegment,
+} from '../schema/element-base-kinds'
 import { pauseSceneHistory, resumeSceneHistory } from '../store/history-control'
 import { withoutLivePreviews } from '../store/live-previews'
 import type { SceneStore } from '../store/use-scene'
+import { openingEnvironment } from './automatic-openings'
 import { planOwnedFloorOpenings } from './owned-floor-openings'
 import { reconcileOwnedFloorOpeningChanges } from './reconcile-owned-floor-openings'
-import {
-  isRoofElevationInput,
-  planRoofElevationUpdates,
-  roofsAffectedBy,
-} from './roof/roof-elevation'
-import { changedStairOpeningOwners } from './stair/stair-opening-sync'
-import { syncStairRises } from './stair/stair-rise'
+import { roofElevationsAfter } from './roof/roof-elevation-rule'
+import { syncStairRises } from './stair/stair-rise-query'
 
-/** Kinds whose change re-sizes a straight stair's flights or re-cuts its floor openings. */
 export function isStairOpeningInput(node: AnyNode | undefined): boolean {
   return (
-    node?.type === 'building' ||
-    node?.type === 'ceiling' ||
-    node?.type === 'level' ||
-    node?.type === 'slab' ||
-    node?.type === 'stair' ||
-    node?.type === 'stair-segment'
+    openingEnvironment(node) ||
+    // A room's own top says where its ceiling is, which then stores nothing of it.
+    (!!node && 'top' in node && !!node.top) ||
+    (node?.type === 'floor-opening' && node.source === 'stair') ||
+    isNativeStair(node) ||
+    isNativeStairSegment(node)
   )
 }
-
-/** Kinds whose change re-cuts an elevator's (and so every owner's) floor openings. */
 export function isElevatorOpeningInput(node: AnyNode | undefined): boolean {
-  return (
-    node?.type === 'building' ||
-    node?.type === 'ceiling' ||
-    node?.type === 'elevator' ||
-    node?.type === 'level' ||
-    node?.type === 'slab'
-  )
+  return openingEnvironment(node) || isNativeElevator(node)
 }
 
 /** Whether any node of an input kind differs between two versions of a scene. */
@@ -59,21 +50,51 @@ export function changedInputs(
   const differs = (previous: AnyNode | undefined, next: AnyNode | undefined) =>
     previous !== next &&
     (isInput(previous) || isInput(next)) &&
-    !(options.ignoreChildLists && onlyChildListChanged(previous, next))
+    !(
+      options.ignoreChildLists &&
+      !hasNativeTrait(next, 'assembly') &&
+      onlyChildListChanged(previous, next)
+    )
   for (const id of options.changedIds ?? changedNodeKeys(before, after)) {
     if (differs(before[id], after[id])) return true
   }
   return false
 }
 
-/** Only a node's child list changed: its children's own changes are what passes react to. */
-function onlyChildListChanged(previous: AnyNode | undefined, next: AnyNode | undefined) {
-  if (!(previous && next)) return false
-  const a = previous as Record<string, unknown>
-  const b = next as Record<string, unknown>
-  for (const key in b) if (key !== 'children' && a[key] !== b[key]) return false
-  for (const key in a) if (key !== 'children' && !(key in b)) return false
-  return true
+/** Run the same owner-scoped cut plans in a store and in a detached writer.
+ * Flight height changes must be visible before the stair cut is planned. */
+export function reconcileCirculationOpenings(
+  stairsFrom: SceneNodes,
+  elevatorsFrom: SceneNodes,
+  nodes: () => SceneNodes,
+  view: () => SceneNodes,
+  applyRises: (updates: ReturnType<typeof syncStairRises>) => void,
+  applyOpenings: (changes: ReturnType<typeof planOwnedFloorOpenings>) => void,
+): { stairsFrom: SceneNodes; elevatorsFrom: SceneNodes } {
+  const settled = { ignoreChildLists: true }
+  if (changedInputs(stairsFrom, nodes(), isStairOpeningInput, settled)) {
+    const rises = syncStairRises(view() as Record<string, AnyNode>)
+    if (rises.length) applyRises(rises)
+    const planned = nodes()
+    applyOpenings(
+      planOwnedFloorOpenings(view() as Record<string, AnyNode>, {
+        source: 'stair',
+        previous: stairsFrom as Record<string, AnyNode>,
+      }),
+    )
+    // A stair can stand on the floor another one opens: the next round reads what this one cut.
+    stairsFrom = planned
+  }
+  if (changedInputs(elevatorsFrom, nodes(), isElevatorOpeningInput, settled)) {
+    applyOpenings(
+      planOwnedFloorOpenings(view() as Record<string, AnyNode>, {
+        source: 'elevator',
+        previous: elevatorsFrom as Record<string, AnyNode>,
+      }),
+    )
+    elevatorsFrom = nodes()
+  }
+  return { stairsFrom, elevatorsFrom }
 }
 
 export type DocumentReconcileOptions = {
@@ -96,10 +117,10 @@ export type DocumentReconcileOptions = {
  *   as space detection derives it for a batch;
  * - stair rises and the floor openings stairs and elevators own, as the opening systems do;
  * - the elevation of wall-supported roofs, and of a roof kept over the storey it covers when its
- *   level moves, as the roof system does.
+ *   level moves, as the edit rule does (`roofElevationRule`): a stair's opening here can move one.
  *
- * The opening and roof systems still run in the editor (on a microtask, for edits made by hand);
- * they plan with the same functions, so after this pass they find nothing to do. Writes are
+ * The opening systems still run in the editor (on a microtask, for edits made by hand); they plan
+ * with the same functions, so after this pass they find nothing to do. Writes are
  * history-paused: they join the triggering edit's undo step. Support queries read an index built
  * from the store's nodes, never the editor's previews.
  */
@@ -108,6 +129,7 @@ export function reconcileDocument(
   before: SceneNodes,
   options: DocumentReconcileOptions = {},
 ): void {
+  store.document.flushRelations()
   const read = options.read ?? ((nodes: SceneNodes) => nodes)
   const nodes = () => store.getState().nodes as SceneNodes
   const view = () => read(nodes())
@@ -119,7 +141,7 @@ export function reconcileDocument(
   const write = (apply: () => void) => {
     pauseSceneHistory(store)
     try {
-      apply()
+      store.document.settling(apply)
     } finally {
       resumeSceneHistory(store)
     }
@@ -128,7 +150,7 @@ export function reconcileDocument(
     if (!changes.length) return
     const previous = nodes()
     write(() => {
-      store.getState().applyNodeChanges(structureChangeBatch(changes))
+      store.getState().applyNodeChanges(structureChangeBatch(changes), { owed: true })
       reconcileOwnedFloorOpeningChanges(readingStore, read(previous), changes)
     })
   }
@@ -141,12 +163,10 @@ export function reconcileDocument(
           applyStructureReconciliation(readingStore, {
             levelIds,
             previousNodes: options.allLevels ? undefined : read(before),
-            mintId: generateId,
           }),
         )
 
       // A parent's child list is bookkeeping: what was added or removed is an input of its own.
-      const settled = { ignoreChildLists: true }
       let stairsFrom = before
       let elevatorsFrom = before
       let roofsFrom = before
@@ -154,49 +174,24 @@ export function reconcileDocument(
       // again only on a change to its own inputs, so this settles in a few rounds.
       for (let round = 0; round < 8; round++) {
         const start = nodes()
-        if (changedInputs(stairsFrom, start, isStairOpeningInput, settled)) {
-          const from = stairsFrom
-          stairsFrom = start
-          const rises = syncStairRises(view() as Record<string, AnyNode>)
-          if (rises.length) write(() => store.getState().updateNodes(rises))
-          // Which stairs this edit moved is the edit's own bookkeeping; the re-cut reads the scene.
-          const owners = changedStairOpeningOwners(
-            from as Record<string, AnyNode>,
-            nodes() as Record<string, AnyNode>,
-          )
-          applyOpenings(
-            planOwnedFloorOpenings(view() as Record<string, AnyNode>, { ownerIds: owners }),
-          )
-          stairsFrom = nodes()
-        }
-        if (changedInputs(elevatorsFrom, nodes(), isElevatorOpeningInput, settled)) {
-          applyOpenings(planOwnedFloorOpenings(view() as Record<string, AnyNode>))
-          elevatorsFrom = nodes()
-        }
-        // A roof's own child list is an input: a segment added reshapes its footprint.
-        const current = nodes()
-        const changed: string[] = []
-        for (const id of changedNodeKeys(roofsFrom, current)) {
-          if (
-            current[id] !== roofsFrom[id] &&
-            (!current[id] ||
-              current[id]?.type === 'roof' ||
-              !onlyChildListChanged(roofsFrom[id], current[id]))
-          )
-            changed.push(id)
-        }
-        if (
-          changed.some(
-            (id) => isRoofElevationInput(roofsFrom[id]) || isRoofElevationInput(current[id]),
-          )
-        ) {
-          const roofs = [
-            ...roofsKeptOverStorey(roofsFrom, view()),
-            ...planRoofElevationUpdates(view(), roofsAffectedBy(roofsFrom, current, changed)),
-          ]
-          if (roofs.length) write(() => store.getState().updateNodes(roofs))
-          roofsFrom = nodes()
-        }
+        const inputs = reconcileCirculationOpenings(
+          stairsFrom,
+          elevatorsFrom,
+          nodes,
+          view,
+          (rises) => write(() => store.getState().updateNodes(rises)),
+          applyOpenings,
+        )
+        stairsFrom = inputs.stairsFrom
+        elevatorsFrom = inputs.elevatorsFrom
+        const roofs = roofElevationsAfter(
+          roofsFrom,
+          nodes(),
+          changedNodeKeys(roofsFrom, nodes()),
+          view(),
+        )
+        if (roofs.length) write(() => store.getState().updateNodes(roofs))
+        roofsFrom = nodes()
         if (nodes() === start) break
       }
     }),

@@ -5,6 +5,7 @@ import {
   CEILING_CAP_MESH,
   CEILING_REGION_MESH,
   type CeilingRegionMaterial,
+  generateCeilingGeometry,
   updateCeilingGeometry,
 } from './ceiling-system'
 
@@ -160,4 +161,24 @@ test('the cap stands on top of the ceiling layers; the underside stays at the he
   updateCeilingGeometry(ceiling, mesh, [], { [ceiling.id]: ceiling } as Record<string, AnyNode>)
   expect(mesh.position.y).toBeCloseTo(2.4 - CEILING_DRAW_OFFSET, 9)
   expect(cap.position.y).toBeCloseTo(0.0127 + 0.1397, 9)
+})
+
+test('an opening that runs past the edge of the ceiling opens it up to that edge', () => {
+  const drawn = (end: number) => {
+    const opening: [number, number][] = [
+      [1, 1],
+      [2, 1],
+      [2, end],
+      [1, end],
+    ]
+    const geometry = generateCeilingGeometry(
+      CeilingNode.parse({ polygon: square(0, 0, 3), holes: [opening] }),
+    )
+    const area = planArea(geometry)
+    geometry.dispose()
+    return area
+  }
+  expect(drawn(2)).toBeCloseTo(8)
+  expect(drawn(3)).toBeCloseTo(7)
+  expect(drawn(3.1)).toBeCloseTo(7)
 })

@@ -48,24 +48,8 @@ export type AutoOffsetTag = {
   base: AutoOffsetBasePatch[]
 }
 
-type Point = [number, number, number]
-
 function metaRecord(metadata: unknown): Record<string, unknown> {
   return metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : {}
-}
-
-function isPoint(value: unknown): value is Point {
-  return (
-    Array.isArray(value) &&
-    value.length >= 3 &&
-    typeof value[0] === 'number' &&
-    typeof value[1] === 'number' &&
-    typeof value[2] === 'number'
-  )
-}
-
-function translatePoint(point: Point, delta: Point): Point {
-  return [point[0] + delta[0], point[1] + delta[1], point[2] + delta[2]]
 }
 
 /** The offset tag on `node`, or null if it carries none / a malformed one. */
@@ -94,25 +78,6 @@ export function withAutoOffsetTag(metadata: unknown, tag: AutoOffsetTag): Record
 export function withoutAutoOffsetTag(metadata: unknown): Record<string, unknown> {
   const { [AUTO_OFFSET_KEY]: _omit, ...rest } = metaRecord(metadata)
   return rest
-}
-
-/** Translate the logical-L base when the whole tagged offset is moved rigidly. */
-export function translateAutoOffsetBase(tag: AutoOffsetTag, delta: Point): AutoOffsetTag {
-  return {
-    ...tag,
-    base: tag.base.map((patch) => {
-      const data = { ...patch.data }
-      if (Array.isArray(data.path)) {
-        data.path = data.path.map((point) =>
-          isPoint(point) ? translatePoint(point, delta) : point,
-        )
-      }
-      if (isPoint(data.position)) {
-        data.position = translatePoint(data.position, delta)
-      }
-      return { ...patch, data }
-    }),
-  }
 }
 
 /** Scene updates that drop auto-offset ownership when a participating part is edited manually. */

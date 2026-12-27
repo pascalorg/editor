@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId, BuildingNode, LevelNode } from '@pascal-app/core'
+import { nodeAt } from '@pascal-app/core'
 
 export function resolveCurrentBuildingId({
   buildingId,
@@ -13,11 +14,7 @@ export function resolveCurrentBuildingId({
   if (!levelId) return null
 
   const level = nodes[levelId as AnyNodeId]
-  if (
-    level?.type === 'level' &&
-    level.parentId &&
-    nodes[level.parentId as AnyNodeId]?.type === 'building'
-  ) {
+  if (level?.type === 'level' && level.parentId && nodeAt(nodes, level.parentId, 'building')) {
     return level.parentId as BuildingNode['id']
   }
 

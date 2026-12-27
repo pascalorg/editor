@@ -99,6 +99,7 @@ export function fenceFeatureHandles(
         const at = frame(value)
         return [at.point.x, 0.02, at.point.y]
       },
+      rotationY: (value) => -Math.atan2(frame(value).tangent.y, frame(value).tangent.x),
     },
     apply: () => ({}),
   })

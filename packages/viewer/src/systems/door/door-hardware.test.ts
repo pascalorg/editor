@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { DoorNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import * as THREE from 'three'
@@ -19,7 +20,7 @@ import {
   tube,
 } from '../../lib/hardware-geometry'
 import { buildDoorDraft } from './door-recipe'
-import { buildDoorPreviewMesh, DoorSystem, poseDoorMovingParts } from './door-system'
+import { buildDoorPreviewMesh, poseDoorMovingParts, updateDoorMesh } from './door-system'
 
 function buildDoorDraftAtPose(node: DoorNode): THREE.Group {
   const draft = buildDoorDraft(node)
@@ -567,7 +568,7 @@ test('rebuilding a sibling keeps shared hardware usable and undisposed', async (
     nodes: { ...previous.nodes, [firstNode.id]: firstNode },
     dirtyNodes: new Set([firstNode.id]),
   })
-  const renderer = await create(createElement(DoorSystem))
+  const renderer = await create(createElement(DetachedDoor))
   try {
     await act(async () => {
       await renderer.advanceFrames(1, 1 / 60)
@@ -892,3 +893,15 @@ test('default handles seat on the broad stile rather than floating above its pan
     expect(Math.abs(handle.getWorldPosition(new THREE.Vector3()).z)).toBeCloseTo(0.02, 6)
   }
 })
+
+function DetachedDoor() {
+  useFrame(() => {
+    const state = useScene.getState()
+    for (const id of state.dirtyNodes) {
+      const node = state.nodes[id]
+      const mesh = sceneRegistry.nodes.get(id)
+      if (node?.type === 'door' && mesh instanceof THREE.Mesh) updateDoorMesh(node, mesh)
+    }
+  })
+  return null
+}

@@ -38,7 +38,7 @@ export function surfacePlacementGuides(
       destination ?? frame([0, 0, 0]),
     ).position
   const footprint = (n: AnyNode) => {
-    const box = nodeRegistry.get(n.type)?.capabilities?.alignmentFootprint?.(n, nodes)
+    const box = nodeRegistry.forNode(n)?.capabilities?.alignmentFootprint?.(n, nodes)
     if (box?.shape !== 'box') return [0, 0]
     const angle =
       'surfaceBinding' in n && n.surfaceBinding?.pose === 'normal'

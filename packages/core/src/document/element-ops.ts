@@ -5,9 +5,16 @@ import {
   validateElementSurfaceFrame,
 } from '../lib/element-transform'
 import { placementIndex } from '../lib/placement-table'
+import { hostContainer, readElementType, resolveElementHost } from '../registry/element-host'
 import { generateId } from '../schema/base'
+import { isNativeConstruction } from '../schema/element-base-kinds'
 import type { BimClass } from '../schema/element-classes'
-import { bimClassOf, elementTypeFor, isElementNode } from '../schema/element-classes'
+import {
+  bimClassOf,
+  elementTypeFor,
+  isElementNode,
+  isGeneralElement,
+} from '../schema/element-classes'
 import type { ElementLike } from '../schema/nodes/element'
 import {
   type AssemblyPartSpec,
@@ -33,12 +40,15 @@ import type { CommitMeta, DocumentCommit, DocumentReader, DocumentTx } from './t
 
 export type HostedPolicy = 'error' | 'delete-hosted' | 'detach-host'
 
-export type DefineElementTypeInput = {
+type BuildUp = Pick<ElementTypeNode, 'layerSet' | 'profileSet'>
+export type BuildUpPatch = { [K in keyof BuildUp]?: BuildUp[K] | null }
+
+export type DefineElementTypeInput = BuildUp & {
   id?: ElementTypeId
   name?: string
   bimClass: BimClass
   predefinedType?: string
-  shape: ElementShapeSource
+  shape: ElementTypeNode['shapeSource']
   paramSchema?: readonly ParamSpec[]
   params?: Readonly<Record<string, ParamValue>>
   slots?: Readonly<Record<string, string>>
@@ -49,11 +59,11 @@ export type DefineElementTypeInput = {
   provenance?: Provenance
 }
 
-export type UpdateElementTypePatch = {
+export type UpdateElementTypePatch = BuildUpPatch & {
   name?: string | null
   bimClass?: BimClass
   predefinedType?: string | null
-  shape?: ElementShapeSource
+  shape?: ElementTypeNode['shapeSource']
   paramSchema?: readonly ParamSpec[]
   params?: Readonly<Record<string, ParamValue | null>>
   slots?: Readonly<Record<string, string | null>>
@@ -64,7 +74,7 @@ export type UpdateElementTypePatch = {
   provenance?: Provenance | null
 }
 
-export type PlaceElementInput = {
+export type PlaceElementInput = BuildUp & {
   id?: ElementNodeId
   name?: string
   bimClass?: BimClass
@@ -974,15 +984,15 @@ function mergeRecord<T>(
   return next
 }
 
-function resolveTypeNode(tx: DocumentTx, typeId: ElementTypeId): ElementTypeNode {
-  const node = tx.get(typeId)
-  if (node?.type !== 'element-type') throw new Error(`Missing element type: ${typeId}`)
+function resolveTypeNode(tx: DocumentReader, typeId: ElementTypeId): ElementTypeNode {
+  const node = readElementType(tx, typeId)
+  if (!node) throw new Error(`Missing element type: ${typeId}`)
   return node
 }
 
 function resolveElementNode(tx: DocumentTx, nodeId: ElementNodeId): ElementLike {
   const node = tx.get(nodeId)
-  if (!isElementNode(node)) throw new Error(`Missing element: ${nodeId}`)
+  if (!isGeneralElement(node)) throw new Error(`Missing element: ${nodeId}`)
   return node
 }
 
@@ -991,7 +1001,10 @@ function resolveContainedIn(
   input: Pick<PlaceElementInput, 'containedIn' | 'hostedBy' | 'partOf'>,
 ): AnyNodeId | null {
   if (input.containedIn !== undefined) return input.containedIn
-  if (input.hostedBy) return resolveElementNode(tx, input.hostedBy.hostId).containedIn
+  if (input.hostedBy) {
+    const get = (id: string) => tx.get(id)
+    return hostContainer(resolveElementHost(get, input.hostedBy).host, get)
+  }
   if (input.partOf) return resolveElementNode(tx, input.partOf.assemblyId).containedIn
   return null
 }
@@ -1078,6 +1091,8 @@ function buildElementNode(
   const type = input.typeId ? resolveTypeNode(tx, input.typeId) : undefined
   const bimClass = input.bimClass ?? type?.bimClass
   if (!bimClass) throw new Error('Element requires bimClass or typeId')
+  if (type && (isNativeConstruction(type) || (tx.elementBaseActive && type.bimClass !== bimClass)))
+    throw new Error('Element type class or construction mismatch')
   const containedIn = resolveContainedIn(tx, input)
   const parentId = input.hostedBy?.hostId ?? input.partOf?.assemblyId ?? containedIn
   const candidate = stripUndefined({
@@ -1090,6 +1105,8 @@ function buildElementNode(
     hostedBy: input.hostedBy ? stripUndefined({ ...input.hostedBy }) : undefined,
     supportedBy: input.supportedBy ? stripUndefined({ ...input.supportedBy }) : undefined,
     typeId: input.typeId,
+    layerSet: input.layerSet,
+    profileSet: input.profileSet,
     shapeSource: input.shape,
     position: input.position ? cleanVec3(input.position) : [0, 0, 0],
     rotation: input.rotation ? cleanVec3(input.rotation) : [0, 0, 0],
@@ -1113,7 +1130,7 @@ function hostedChildrenForPlacements(
   const matches: ElementLike[] = []
   for (const child of tx.byParent(hostId)) {
     if (
-      isElementNode(child) &&
+      isGeneralElement(child) &&
       child.hostedBy?.hostId === hostId &&
       child.hostedBy.hostPlacementId !== undefined &&
       placementIds.has(child.hostedBy.hostPlacementId)
@@ -1152,6 +1169,8 @@ export function defineElementType(
       parentId: null,
       bimClass: input.bimClass,
       predefinedType: input.predefinedType,
+      layerSet: input.layerSet,
+      profileSet: input.profileSet,
       shapeSource: input.shape,
       paramSchema: input.paramSchema ? [...input.paramSchema] : [],
       params: input.params ? { ...input.params } : {},
@@ -1182,6 +1201,7 @@ export function updateElementType(
     if (patch.paramSchema) validateParamSchema(patch.paramSchema)
     const data: Record<string, unknown> = {}
     const removeFields: string[] = []
+    applyBuildUp(patch, data, removeFields)
     if (patch.name !== undefined) {
       if (patch.name === null) removeFields.push('name')
       else data.name = patch.name
@@ -1211,6 +1231,132 @@ export function updateElementType(
     }
     tx.updateNode(typeId, data as Partial<AnyNode>, removeFields)
     return tx.get(typeId) as ElementTypeNode
+  })
+  return { node: result, commit }
+}
+
+function occurrence(reader: DocumentReader, id: string) {
+  const node = reader.get(id)
+  if (!isElementNode(node)) throw new Error(`Missing element: ${id}`)
+  return node
+}
+
+export function elementBuildUp(
+  reader: DocumentReader,
+  id: string,
+): BuildUp & { following?: false; reason?: 'scripted' } {
+  const node = occurrence(reader, id)
+  if (('source' in node && node.source) || node.shapeSource?.kind === 'script')
+    return { following: false, reason: 'scripted' }
+  return effectiveBuildUp(reader, id)
+}
+
+function effectiveBuildUp(reader: DocumentReader, id: string): BuildUp {
+  const node = occurrence(reader, id)
+  const type = node.typeId ? readElementType(reader, node.typeId) : undefined
+  return stripUndefined({
+    layerSet:
+      node.layerSet ??
+      (node.layerSet === null ? undefined : type?.layerSet) ??
+      ('assembly' in node ? node.assembly : undefined),
+    profileSet:
+      node.profileSet ??
+      (node.profileSet === null ? undefined : type?.profileSet) ??
+      ('section' in node ? node.section : undefined),
+  })
+}
+
+function applyBuildUp(patch: BuildUpPatch, data: Record<string, unknown>, remove: string[]) {
+  for (const key of ['layerSet', 'profileSet'] as const) {
+    if (patch[key] === null) remove.push(key)
+    else if (patch[key] !== undefined) data[key] = patch[key]
+  }
+}
+
+/** Null removes the instance override and resumes inheritance. */
+export function overrideElementBuildUp(
+  doc: SceneDocument,
+  id: string,
+  patch: BuildUpPatch,
+  meta?: Partial<CommitMeta>,
+) {
+  return doc.transact(commitMeta('Override construction', meta), (tx) => {
+    const node = occurrence(tx, id)
+    const data = {},
+      remove: string[] = []
+    applyBuildUp(patch, data, remove)
+    if (!node.typeId) {
+      if (node.layerSet && patch.layerSet === null && 'assembly' in node) remove.push('assembly')
+      if (node.profileSet && patch.profileSet === null && 'section' in node) remove.push('section')
+    }
+    tx.updateNode(id, data, remove)
+  }).commit
+}
+
+export function linkElementType(
+  doc: SceneDocument,
+  id: string,
+  typeId: ElementTypeId,
+  meta?: Partial<CommitMeta>,
+) {
+  return doc.transact(commitMeta('Link element type', meta), (tx) => {
+    const node = occurrence(tx, id)
+    const type = resolveTypeNode(tx, typeId)
+    // A general shape has no native dimensions to keep when the next
+    // definition leaves a construction choice to the occurrence.
+    const kept = isGeneralElement(node) ? effectiveBuildUp(tx, id) : {}
+    const remove = node.typeId === typeId ? [] : ['untypedBody']
+    for (const key of ['layerSet', 'profileSet'] as const) {
+      if (!type[key]) continue
+      delete kept[key]
+      remove.push(key)
+    }
+    tx.updateNode(id, { typeId, ...kept }, remove)
+  }).commit
+}
+
+export function unlinkElementType(doc: SceneDocument, id: string, meta?: Partial<CommitMeta>) {
+  return doc.transact(commitMeta('Unlink element type', meta), (tx) => {
+    const node = occurrence(tx, id)
+    if (!node.typeId) return
+    const type = resolveTypeNode(tx, node.typeId)
+    if (type.parts?.length) throw new Error('Detach the composite parts before unlinking')
+    const data = isGeneralElement(node)
+      ? stripUndefined({
+          ...effectiveBuildUp(tx, id),
+          shapeSource: node.shapeSource ?? type.shapeSource,
+          contracts: node.contracts ?? type.contracts,
+          aperture: node.aperture ?? type.aperture,
+          params: effectiveParamsForNode(type, node),
+          slots: effectiveSlotsForNode(type, node),
+        })
+      : {}
+    tx.updateNode(
+      id,
+      data as Partial<AnyNode>,
+      isGeneralElement(node) ? ['typeId'] : ['typeId', 'layerSet', 'profileSet', 'untypedBody'],
+    )
+  }).commit
+}
+
+export function duplicateElementType(
+  doc: SceneDocument,
+  typeId: ElementTypeId,
+  options: { id?: ElementTypeId; name?: string; forNode?: string; meta?: Partial<CommitMeta> } = {},
+): ElementOpResult<ElementTypeNode> {
+  const { result, commit } = doc.transact(commitMeta('Duplicate type', options.meta), (tx) => {
+    const source = resolveTypeNode(tx, typeId)
+    const node = ElementTypeNode.parse({
+      ...source,
+      id: options.id,
+      name: options.name ?? source.name,
+    })
+    tx.createNode(node)
+    if (options.forNode !== undefined) {
+      if (occurrence(tx, options.forNode).typeId !== typeId) throw new Error('Element type changed')
+      tx.updateNode(options.forNode, { typeId: node.id })
+    }
+    return node
   })
   return { node: result, commit }
 }
@@ -1525,7 +1671,7 @@ export type DetachEligibility = { ok: true } | { ok: false; reason: string }
 export function canDetachPart(reader: DocumentReader, address: ElementAddress): DetachEligibility {
   const refuse = (reason: string): DetachEligibility => ({ ok: false, reason })
   const source = reader.get(address.nodeId)
-  if (!isElementNode(source)) return refuse(`Missing element: ${address.nodeId}`)
+  if (!isGeneralElement(source)) return refuse(`Missing element: ${address.nodeId}`)
 
   if (address.placementId === undefined) {
     if (address.partId === undefined) {
@@ -1537,7 +1683,7 @@ export function canDetachPart(reader: DocumentReader, address: ElementAddress): 
       .byAssembly(source.id)
       .filter(
         (child) =>
-          isElementNode(child) &&
+          isGeneralElement(child) &&
           child.partOf?.assemblyId === source.id &&
           child.partOf.partId === address.partId,
       )
@@ -1553,15 +1699,12 @@ export function canDetachPart(reader: DocumentReader, address: ElementAddress): 
   if (!row || row.suppressed) return refuse(`Missing element placement: ${address.placementId}`)
   if (address.partId === undefined) return { ok: true }
 
-  const sourceType = source.typeId ? reader.get(source.typeId) : undefined
-  const part =
-    sourceType?.type === 'element-type'
-      ? sourceType.parts?.find((p) => p.partId === address.partId)
-      : undefined
+  const sourceType = source.typeId ? readElementType(reader, source.typeId) : undefined
+  const part = sourceType?.parts?.find((p) => p.partId === address.partId)
   if (!part) return refuse(`Missing element part: ${address.partId}`)
   if (row.detachedParts?.includes(address.partId))
     return refuse(`Element part is already detached: ${address.partId}`)
-  if (part.typeId && reader.get(part.typeId)?.type !== 'element-type')
+  if (part.typeId && !readElementType(reader, part.typeId))
     return refuse(`Missing element type: ${part.typeId}`)
   // Openings hosted on this part move to the standalone element, which must offer their surface.
   const surfaces = elementContracts(reader, {
@@ -1597,7 +1740,7 @@ export function detachPart(
         .byAssembly(source.id)
         .filter(
           (child): child is ElementLike =>
-            isElementNode(child) &&
+            isGeneralElement(child) &&
             child.partOf?.assemblyId === source.id &&
             child.partOf.partId === address.partId,
         )
@@ -1755,6 +1898,8 @@ export function detachPart(
         containedIn: source.containedIn,
         predefinedType: source.predefinedType,
         typeId: source.typeId,
+        layerSet: source.layerSet,
+        profileSet: source.profileSet,
         shapeSource: source.shapeSource,
         contracts: source.contracts,
         supportedBy: source.supportedBy,
@@ -1801,17 +1946,22 @@ export function cutOpening(
 ): ElementOpResult<ElementLike> {
   const { result, commit } = doc.transact(commitMeta('Cut opening', meta), (tx) => {
     assertNoForbiddenFields(input as Record<string, unknown>, false)
-    const host = resolveElementNode(tx, input.hostId)
+    const cutMode = input.cutMode ?? 'through'
+    const get = (id: string) => tx.get(id)
+    const surface = resolveElementHost(get, {
+      hostId: input.hostId,
+      hostPlacementId: input.hostPlacementId,
+      surfaceId: input.surfaceId,
+      cutMode,
+    })
+    validateElementSurfaceFrame(surface.frame)
+    const host = surface.host
+    const hostType =
+      isElementNode(host) && host.typeId ? resolveTypeNode(tx, host.typeId) : undefined
     const hostRow =
-      input.hostPlacementId !== undefined
-        ? host.placements?.rows.find(
-            (row) => row.placementId === input.hostPlacementId && !row.suppressed,
-          )
+      isElementNode(host) && input.hostPlacementId !== undefined
+        ? host.placements?.rows.find((row) => row.placementId === input.hostPlacementId)
         : undefined
-    if (input.hostPlacementId !== undefined && !hostRow) {
-      throw new Error(`Missing host placement: ${input.hostPlacementId}`)
-    }
-    const hostType = host.typeId ? resolveTypeNode(tx, host.typeId) : undefined
     if (input.partKey !== undefined && hostType?.parts?.length) {
       const partId = assemblyPartIdFromPartKey(input.partKey)
       if (!partId || !hostType.parts.some((part) => part.partId === partId)) {
@@ -1820,16 +1970,6 @@ export function cutOpening(
       if (hostRow?.detachedParts?.includes(partId)) {
         throw new Error(`Element part is detached: ${partId}`)
       }
-    }
-    const surface = elementContracts(tx, host)?.hostsOpening?.find(
-      (s) => s.surfaceId === input.surfaceId,
-    )
-    if (!surface) throw new Error(`Unknown element surface: ${input.surfaceId}`)
-    validateElementSurfaceFrame(surface.frame)
-
-    const cutMode: HostedByRef['cutMode'] = input.cutMode ?? 'through'
-    if (cutMode !== 'none' && surface.cutMode === 'none') {
-      throw new Error(`Surface ${input.surfaceId} does not accept opening cuts`)
     }
     if (
       cutMode === 'pocket' &&
@@ -1840,6 +1980,11 @@ export function cutOpening(
 
     const type = input.typeId ? resolveTypeNode(tx, input.typeId) : undefined
     const bimClass: BimClass = input.bimClass ?? type?.bimClass ?? 'opening-element'
+    if (
+      type &&
+      (isNativeConstruction(type) || (tx.elementBaseActive && type.bimClass !== bimClass))
+    )
+      throw new Error('Element type class or construction mismatch')
     const hostedBy: HostedByRef = stripUndefined({
       hostId: host.id,
       hostPlacementId: input.hostPlacementId,
@@ -1856,7 +2001,7 @@ export function cutOpening(
         id: input.id,
         name: input.name,
         parentId: host.id,
-        containedIn: host.containedIn,
+        containedIn: hostContainer(host, get),
         predefinedType: input.predefinedType,
         hostedBy,
         partOf: input.partOf,

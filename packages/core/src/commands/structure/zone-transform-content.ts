@@ -1,8 +1,10 @@
+import { electedIntentPlate, isFloorPlacedIntent } from '../../lib/floor-placed-intent'
 import { containsPoint, difference, distanceToBoundary, union } from '../../lib/polygon-boolean'
 import type { AnyNode, WallNode, ZoneNode } from '../../schema'
+import { isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
 import { isDerivedNode } from '../../store/derived-node-guard'
-import { calculateLevelMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
-import { containedMezzanines, electedIntentPlate, isFloorPlacedIntent } from './mezzanine-content'
+import { calculateWallMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
+import { containedMezzanines } from './mezzanine-content'
 import { type Point, project, roomFace, type StructureNodes } from './shared'
 
 const isIntent = (node: AnyNode): boolean => !isDerivedNode(node)
@@ -31,12 +33,12 @@ export function collectTransformContents(nodes: StructureNodes, zone: ZoneNode) 
     { outer: face?.referencePolygon ?? zone.polygon, holes: face?.holes ?? zone.holes },
   ]
   const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === zone.parentId,
+    (node): node is WallNode => isNativeWall(node) && node.parentId === zone.parentId,
   )
   const boundaryWalls = walls.filter((wall) =>
     face?.spans.some((span) => span.boundaryId === wall.id),
   )
-  const miters = calculateLevelMiters(walls)
+  const miters = calculateWallMiters(walls)
   const clear = difference(
     footprint,
     union(
@@ -73,7 +75,7 @@ export function collectTransformContents(nodes: StructureNodes, zone: ZoneNode) 
       )
         ids.add(node.id)
       if (
-        (node.type === 'slab' || node.type === 'ceiling') &&
+        (isNativeSlab(node) || node.type === 'ceiling') &&
         node.polygon.length >= 3 &&
         node.polygon.every((p) => containsPoint(footprint, p))
       )

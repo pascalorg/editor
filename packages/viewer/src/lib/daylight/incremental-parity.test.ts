@@ -286,6 +286,8 @@ function roomInputFromDocument(
 }
 
 describe('Cut 5 incremental daylight parity and work-done bounds', () => {
+  // Four incremental and four full builds can exceed Bun's 5s default on shared CI runners.
+  // The counters below enforce the work budget independently of runner speed.
   test('house fixture: wall move, undo, and level height edit match full build with bounded tile/room work', () => {
     const input = benchmarkHouse()
     const lighting = new RoomLighting()
@@ -381,7 +383,7 @@ describe('Cut 5 incremental daylight parity and work-done bounds', () => {
     } finally {
       lighting.dispose()
     }
-  })
+  }, 20_000)
 
   test('multi-level-wall fixture: wall move, undo, and level height edit match full build with bounded work', () => {
     const fx = buildMultiLevelWallDocument()

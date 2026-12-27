@@ -1,14 +1,7 @@
-import { isImmutableNodeRecord, queryNodes } from '../runtime/node-queries'
+import { isImmutableNodeRecord, levelById, queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
-import type {
-  AnyNode,
-  AnyNodeId,
-  BuildingNode,
-  DoorNode,
-  LevelNode,
-  SlabNode,
-  ZoneNode,
-} from '../schema'
+import type { AnyNode, AnyNodeId, DoorNode, LevelNode, SlabNode, ZoneNode } from '../schema'
+import { isNativeDoor, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import {
   BELOW_GRADE_TOLERANCE,
   getLevelElevations,
@@ -52,8 +45,8 @@ export function levelGradeStanding(
   nodes: Record<AnyNodeId, AnyNode>,
   levelId: string,
 ): LevelGradeStanding {
-  const level = nodes[levelId as LevelNode['id']]
-  if (level?.type !== 'level') return 'at-grade'
+  const level = levelById(nodes, levelId)
+  if (!level) return 'at-grade'
   const under = levelUnderNamedGround(nodes, level)
   const flat: LevelGradeStanding =
     under === null
@@ -239,9 +232,9 @@ function floorSlabsOf(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode): Slab
   const rooms: ZoneNode[] = []
   for (const childId of level.children) {
     const child = nodes[childId as AnyNodeId]
-    if (child?.type === 'zone' && child.spaceRole === 'room' && child.polygon.length >= 3)
-      rooms.push(child)
-    if (child?.type !== 'slab' || child.recessed === true || child.polygon.length < 3) continue
+    const space = child?.type === 'zone' ? child : undefined
+    if (space?.spaceRole === 'room' && space.polygon.length >= 3) rooms.push(space)
+    if (!isNativeSlab(child) || child.recessed === true || child.polygon.length < 3) continue
     if (isSiteFlatwork(child)) continue
     slabs.push(child)
   }
@@ -391,14 +384,14 @@ function sunkenFloorsOpeningOut(
   }
   for (const wallId of level.children) {
     const wall = nodes[wallId as AnyNodeId]
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     const children = wall.children
     if (!children || children.length === 0) continue
     let length = -1
     let faces: ReturnType<typeof getWallFaceOffsets> | null = null
     for (const doorId of children) {
       const door = nodes[doorId as AnyNodeId]
-      if (door?.type !== 'door') continue
+      if (!isNativeDoor(door)) continue
       const { position, height } = door as DoorNode
       // A raw legacy door places itself by `offset` until it is loaded.
       if (!Array.isArray(position)) continue
@@ -466,7 +459,8 @@ export function terrainFieldOverLevel(
   const site =
     (building?.parentId ? nodes[building.parentId as AnyNodeId] : undefined) ??
     queryNodes(nodes, { type: 'site' })[0]
-  return site?.type === 'site' ? terrainFieldOf(site) : null
+  const owner = site?.type === 'site' ? site : undefined
+  return owner ? terrainFieldOf(owner) : null
 }
 
 const slabSamplesCache = new WeakMap<
@@ -501,7 +495,7 @@ export function footprintSamples(
 ): Array<[number, number]> {
   const buildingId = getLevelElevations(nodes).get(level.id)?.buildingId
   const building = buildingId ? nodes[buildingId as AnyNodeId] : undefined
-  const placed = building?.type === 'building' ? (building as BuildingNode) : null
+  const placed = building?.type === 'building' ? building : null
   const plane = levelPlaneWorldY(nodes, level.id)
   if (plane === null) return []
   const cacheable = isImmutableNodeRecord(nodes)
@@ -526,7 +520,7 @@ export function footprintFloorSamples(
 ): Array<[number, number, number]> {
   const buildingId = getLevelElevations(nodes).get(level.id)?.buildingId
   const building = buildingId ? nodes[buildingId as AnyNodeId] : undefined
-  const placed = building?.type === 'building' ? (building as BuildingNode) : null
+  const placed = building?.type === 'building' ? building : null
   const plane = levelPlaneWorldY(nodes, level.id)
   if (plane === null) return []
   const cacheable = isImmutableNodeRecord(nodes)

@@ -25,6 +25,8 @@ import {
   getWallCurveLength,
   getWallThickness,
   isCurvedWall,
+  isNativeDoor,
+  isNativeWindow,
   isRailingWall,
   type RailingWallConfig,
   sampleWallCenterline,
@@ -82,6 +84,13 @@ const WALL_END_TOLERANCE = 0.02
 const MIN_INFILL = 0.005
 
 /**
+ * Length and height are unbounded in saved scenes; past these counts over a whole railing the posts,
+ * balusters and cables stand further apart, and the boards widen, instead.
+ */
+const RAILING_MAX_BAYS = 1000
+const RAILING_MAX_INFILL = 5000
+
+/**
  * A stretch of a railing's guard, `from` to `to` metres along the wall: whether a post stands at
  * each end, and whether that end faces a gap (a door), where the cap stops flush with the post.
  */
@@ -114,7 +123,7 @@ export function railingWallGaps(
   const length = getWallCurveLength(wall)
   const spans = children
     .flatMap((child): Array<[number, number]> => {
-      if (child.type !== 'door' && child.type !== 'window') return []
+      if (!isNativeDoor(child) && !isNativeWindow(child)) return []
       const center = child.position?.[0]
       if (typeof center !== 'number' || !(child.width > 0)) return []
       const from = Math.max(0, center - child.width / 2)
@@ -271,6 +280,9 @@ type RailingMembers = {
   baseplate: boolean
 }
 
+/** The most rows `pitch` apart that fit in `span`: far from zero a small `pitch` can add nothing to a height. */
+const rowLimit = (span: number, pitch: number) => Math.ceil(span / pitch) + 1
+
 function railingMembers(config: RailingWallConfig, height: number): RailingMembers {
   const clear = config.bottomClearance
   const none = {
@@ -313,7 +325,12 @@ function railingMembers(config: RailingWallConfig, height: number): RailingMembe
       const top = cap ? height - DECK_CAP_T : height
       const size = Math.max(config.infillSize, MIN_INFILL)
       const boards: GuardRail[] = []
-      for (let bottom = clear; bottom + size <= top + 1e-6; bottom += size + config.infillGap)
+      const pitch = size + config.infillGap
+      for (
+        let bottom = clear, row = 0;
+        row < rowLimit(top - clear, pitch) && bottom + size <= top + 1e-6;
+        bottom += pitch, row++
+      )
         boards.push({ y: bottom + size / 2, across: BOARD_T, vertical: size })
       return {
         ...none,
@@ -465,7 +482,11 @@ export function buildRailingRunGuard(
     const [bottom, top] = members.cables
     const size = Math.max(config.infillSize, MIN_INFILL)
     const pitch = size + Math.max(config.infillGap, 0)
-    for (let y = bottom + size / 2; y + size / 2 <= top + 1e-9; y += pitch) {
+    for (
+      let y = bottom + size / 2, row = 0;
+      row < rowLimit(top - bottom, pitch) && y + size / 2 <= top + 1e-9;
+      y += pitch, row++
+    ) {
       for (let i = 1; i <= last; i++) {
         const cable = barBox(
           add(postPositions[i - 1]!, [0, y, 0]),
@@ -547,6 +568,37 @@ export function railingWallLayout(
   )
 }
 
+/** `config` with its pitches opened up as far as the whole railing's piece limits need. */
+function withinPieceLimits(
+  config: RailingWallConfig,
+  length: number,
+  height: number,
+  runs: readonly Vec3[][],
+): RailingWallConfig {
+  const postSpacing = Math.max(config.postSpacing, length / RAILING_MAX_BAYS)
+  const size = Math.max(config.infillSize, MIN_INFILL)
+  const pitch = size + config.infillGap
+  let minPitch = length / RAILING_MAX_INFILL
+  if (config.style === 'cable' || config.style === 'boards') {
+    // Rows up the guard, each cut into a piece per bay (cables) or per sampled segment (boards).
+    const perRow =
+      config.style === 'cable'
+        ? length / Math.max(postSpacing, config.postSize * 2, MIN_INFILL * 2) + runs.length
+        : runs.reduce((sum, points) => sum + points.length - 1, 0)
+    minPitch =
+      (height - config.bottomClearance) / Math.max(1, Math.floor(RAILING_MAX_INFILL / perRow))
+  }
+  if (pitch >= minPitch) return { ...config, postSpacing }
+  if (config.style !== 'boards') return { ...config, postSpacing, infillGap: minPitch - size }
+  const widen = minPitch / pitch
+  return {
+    ...config,
+    postSpacing,
+    infillSize: size * widen,
+    infillGap: config.infillGap * widen,
+  }
+}
+
 /** A railing wall's whole guard, in its mesh frame or in plan (`railingWallLayout`). */
 export function buildRailingWallGuard(
   wall: WallNode,
@@ -554,16 +606,18 @@ export function buildRailingWallGuard(
   walls: readonly WallNode[],
   frame: RailingFrame = 'local',
 ): RailingGuard {
-  const config = getRailingWallConfig(wall)
   const height = getRailingWallHeight(wall)
   const guard: RailingGuard = { frame: [], infill: [], posts: [] }
-  for (const run of railingWallLayout(wall, children, walls)) {
-    const part = buildRailingRunGuard(
-      railingRunPoints(wall, run.from, run.to, frame),
-      config,
-      height,
-      run,
-    )
+  const runs = railingWallLayout(wall, children, walls)
+  const paths = runs.map((run) => railingRunPoints(wall, run.from, run.to, frame))
+  const config = withinPieceLimits(
+    getRailingWallConfig(wall),
+    getWallCurveLength(wall),
+    height,
+    paths,
+  )
+  for (const [index, run] of runs.entries()) {
+    const part = buildRailingRunGuard(paths[index]!, config, height, run)
     guard.frame.push(...part.frame)
     guard.infill.push(...part.infill)
     guard.posts.push(...part.posts)

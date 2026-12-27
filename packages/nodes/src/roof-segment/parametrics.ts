@@ -5,18 +5,30 @@ import {
   type RoofSegmentNode,
   roofTypeHasRakes,
 } from '@pascal-app/core'
+import { roofSegmentTarget } from './inspector'
+import { roofResizeMinimum } from './resize-limits'
 
 export const roofSegmentParametrics: ParametricDescriptor<RoofSegmentNode> = {
+  partOfParent: true,
+  // The fields several segments share; one segment shows the `target` rows.
   groups: [
     {
       label: 'Footprint',
       fields: [
-        { key: 'width', kind: 'number', unit: 'm', min: MIN_ROOF_SEGMENT_DIMENSION, step: 0.5 },
+        {
+          key: 'width',
+          kind: 'number',
+          unit: 'm',
+          min: MIN_ROOF_SEGMENT_DIMENSION,
+          bounds: (node) => ({ min: roofResizeMinimum(node) }),
+          step: 0.5,
+        },
         {
           key: 'depth',
           kind: 'number',
           unit: 'm',
           min: MIN_ROOF_SEGMENT_DIMENSION,
+          bounds: (node) => ({ min: roofResizeMinimum(node) }),
           step: 0.5,
           visibleIf: (node) => node.roofType !== 'conical',
         },
@@ -189,7 +201,8 @@ export const roofSegmentParametrics: ParametricDescriptor<RoofSegmentNode> = {
         {
           key: 'rotation',
           kind: 'number',
-          label: 'Rotation (rad)',
+          label: 'Rotation',
+          unit: 'rad',
           min: -Math.PI,
           max: Math.PI,
           step: Math.PI / 36,
@@ -200,5 +213,5 @@ export const roofSegmentParametrics: ParametricDescriptor<RoofSegmentNode> = {
   ],
   derive: (next, patch) =>
     next.roofType === 'conical' && patch.width !== undefined ? { depth: next.width } : {},
-  customPanel: () => import('./panel'),
+  target: roofSegmentTarget,
 }

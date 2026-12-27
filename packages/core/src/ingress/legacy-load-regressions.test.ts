@@ -1,14 +1,15 @@
 import { expect, test } from 'bun:test'
 import {
-  CupolaNode,
   DoorNode,
   GutterNode,
   LevelNode,
   RoofNode,
   SlabNode,
   StairNode,
-  WallNode,
+  type WallNode,
 } from '../schema'
+import { LegacyCupolaNode } from '../schema/nodes/cupola'
+import { LegacyWallNode } from '../schema/nodes/wall'
 import { doorwayStepsFixture } from '../systems/slab/__fixtures__/doorway-steps'
 import { normalizeScene } from './normalize-scene'
 
@@ -35,11 +36,11 @@ function load(...children: any[]) {
 }
 
 for (const [kind, create, legacy, slot] of [
-  ['wall', WallNode, { start: [0, 0], end: [4, 0], interiorMaterialPreset: finish }, 'a'],
+  ['wall', LegacyWallNode, { start: [0, 0], end: [4, 0], interiorMaterialPreset: finish }, 'a'],
   ['slab', SlabNode, { materialPreset: finish, polygon }, 'surface'],
   ['stair', StairNode, { treadMaterialPreset: finish }, 'treads'],
   ['gutter', GutterNode, { slots: { surface: finish } }, 'gutter'],
-  ['cupola', CupolaNode, { slots: { body: finish } }, 'louvers'],
+  ['cupola', LegacyCupolaNode, { slots: { body: finish } }, 'louvers'],
 ] as const) {
   test(`every load migrates legacy ${kind} finishes`, () => {
     const node = create.parse({ id: `${kind}_legacy`, ...legacy })
@@ -80,7 +81,7 @@ test('every load upgrades exterior floor thresholds', () => {
 })
 
 test('every load removes buried ground pins and compacts level ordinals', () => {
-  const wall = WallNode.parse({
+  const wall = LegacyWallNode.parse({
     id: 'wall_ground',
     start: [0, 0],
     end: [4, 0],
@@ -137,8 +138,8 @@ test('every load migrates base plate floorHeight', () => {
 })
 
 test('every load heals zero-length walls and duplicate children', () => {
-  const bad = WallNode.parse({ id: 'wall_zero', start: [0, 0], end: [0, 0] })
-  const good = WallNode.parse({ id: 'wall_good', start: [0, 0], end: [4, 0] })
+  const bad = LegacyWallNode.parse({ id: 'wall_zero', start: [0, 0], end: [0, 0] })
+  const good = LegacyWallNode.parse({ id: 'wall_good', start: [0, 0], end: [4, 0] })
   const result = load(bad, good, good)
   expect(result[bad.id]).toBeUndefined()
   expect(result.level_legacy.children.filter((id: string) => id === good.id)).toHaveLength(1)

@@ -1,5 +1,12 @@
 import type { DoorNode, WindowNode } from '@pascal-app/core'
-import { getDoorOpeningSize } from '@pascal-app/core'
+import {
+  type CutPublisher,
+  getDoorOpeningSize,
+  hasNativeTrait,
+  isNativeWall,
+  openingHostFacing,
+  throughCut,
+} from '@pascal-app/core'
 import * as THREE from 'three'
 
 export { getOpeningCutoutBottomPadding, hasFlatOpeningCutoutBottom } from '@pascal-app/core'
@@ -221,4 +228,29 @@ function applyRoundedOpeningShape(
   }
 
   shape.closePath()
+}
+
+/** Nominal profile. The host clips it against its resolved support, rake and corner joints. */
+export const wallOpeningCuts: CutPublisher = (node, { host, nodes }) => {
+  if (!hasNativeTrait(node, 'wallCut')) return []
+  const wall = host ?? nodes[node.parentId ?? node.wallId ?? '']
+  if (!isNativeWall(wall)) return []
+  const size = getDoorOpeningSize(node)
+  const left = node.position[0] - size.leafOffsetX * openingHostFacing(node) - size.width / 2
+  const bottom = node.position[1] - node.height / 2
+  const shape = buildOpeningCutoutShape(node, {
+    left,
+    right: left + size.width,
+    bottom,
+    top: bottom + size.height,
+  })
+  const points = shape.getPoints(24)
+  if (points.at(-1)?.equals(points[0]!)) points.pop()
+  return [
+    throughCut(
+      wall.id,
+      'front',
+      points.map((p) => [p.x, p.y]),
+    ),
+  ]
 }

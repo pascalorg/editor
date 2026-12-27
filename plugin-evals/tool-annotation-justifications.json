@@ -1060,6 +1060,19 @@
       }
     },
     {
+      "name": "query_bim",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It queries the current scene index for building components, system metadata and quantities.",
+        "destructiveHint": "It returns matches and totals without changing objects, links or scene history.",
+        "openWorldHint": "It uses only the connected Pascal scene and makes no external requests."
+      }
+    },
+    {
       "name": "rebase_floor_reference",
       "annotations": {
         "readOnlyHint": false,
@@ -1122,6 +1135,19 @@
         "readOnlyHint": "It is not read-only because changes persisted scene metadata by replacing the existing scene name.",
         "destructiveHint": "Renaming replaces persisted scene metadata and can overwrite the prior name.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "review_openings",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It calculates proposed dimensions and reports conflicts using doors, windows and their hosts in the current scene.",
+        "destructiveHint": "The review leaves the scene unchanged and cannot approve or apply an edit.",
+        "openWorldHint": "All checks use the connected scene and supplied dimensions without accessing the public internet."
       }
     },
     {

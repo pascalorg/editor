@@ -11,6 +11,7 @@ import {
 } from '@pascal-app/core'
 import { cooktopFootprint, sinkFaucetFootprint, sinkOpening } from './appliance-layout'
 import { type CabinetSlab, getCabinetCountertopLayout } from './countertop-layout'
+import { CABINET_EDGE_EPSILON, totalCabinetHeight } from './run-ops'
 import { isCooktopCompartmentType } from './stack'
 
 function rectangle(x: number, z: number, width: number, depth: number): [number, number][] {
@@ -137,8 +138,17 @@ export const cabinetSurfaceProvider: SurfaceProvider = {
 
 export const cabinetModuleSurfaceProvider: SurfaceProvider = {
   childFrame: 'host-local',
-  // Catalog placement has always targeted runs; standalone module hosting belongs to registry movers.
-  accepts: (_host, childKind) => childKind !== 'item',
+  accepts(host, childKind, surface, ctx) {
+    if (childKind !== 'item') return true
+    if (host.type !== 'cabinet-module' || !host.withCountertop || host.countertopThickness <= 0)
+      return false
+    const parent = host.parentId ? ctx.scene.get(host.parentId as AnyNodeId) : undefined
+    // A catalog item belongs on the finished worktop, not an interior shelf or a run's module.
+    return (
+      parent?.type !== 'cabinet' &&
+      Math.abs(surface.position[1] - totalCabinetHeight(host)) <= CABINET_EDGE_EPSILON
+    )
+  },
   resolveHit(host, hit, ctx) {
     const parent = host.parentId ? ctx.scene.get(host.parentId as AnyNodeId) : undefined
     // A run owns its counter and cutouts; its module meshes must let the hit bubble.

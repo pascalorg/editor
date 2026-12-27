@@ -1,6 +1,5 @@
 'use client'
 
-import { Icon } from '@iconify/react'
 import { usePascalI18n } from '@pascal-app/core'
 import {
   Copy,
@@ -15,12 +14,12 @@ import {
   Ungroup,
 } from 'lucide-react'
 import type { MouseEventHandler, PointerEventHandler, ReactNode } from 'react'
+import { OpeningActions } from '../ui/opening-data/actions'
 import { ActionMenuButton } from './action-menu-button'
 import { RegistryActionContributions } from './registry-action-contributions'
 
 type NodeActionMenuProps = {
   onFind?: MouseEventHandler<HTMLButtonElement>
-  onAddHole?: MouseEventHandler<HTMLButtonElement>
   onDelete?: MouseEventHandler<HTMLButtonElement>
   onDuplicate?: MouseEventHandler<HTMLButtonElement>
   onMove?: MouseEventHandler<HTMLButtonElement>
@@ -53,7 +52,6 @@ type NodeActionMenuProps = {
 
 export function NodeActionMenu({
   onFind,
-  onAddHole,
   onDelete,
   onDuplicate,
   onMove,
@@ -159,6 +157,7 @@ export function NodeActionMenu({
           <RotateCw className="h-4 w-4" />
         </ActionMenuButton>
       )}
+      <OpeningActions />
       <RegistryActionContributions />
       {children}
       {onDuplicate && (
@@ -175,14 +174,6 @@ export function NodeActionMenu({
           onClick={onDuplicate}
         >
           <Copy className="h-4 w-4" />
-        </ActionMenuButton>
-      )}
-      {onAddHole && (
-        <ActionMenuButton
-          label={i18n._({ id: 'editor.nodeActionMenu.cutOut', message: 'Cut out' })}
-          onClick={onAddHole}
-        >
-          <Icon height={16} icon="carbon:cut-out" width={16} />
         </ActionMenuButton>
       )}
       {onDelete && (

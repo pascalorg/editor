@@ -2,6 +2,7 @@ import { expect, it } from 'bun:test'
 import {
   type AnyNode,
   computeSegmentTransforms,
+  fitStairToRise,
   measureStair,
   planStairPreset,
   planStairSizing,
@@ -185,4 +186,33 @@ it('shares default sizing numbers across creation planners', () => {
     expect(sizing.length).toBeCloseTo(length!)
     expect(sizing.going).toBeCloseTo(0.28)
   }
+})
+
+it('fits a stair made for one storey to another, in the layout and with the treads it had', () => {
+  const first = StairSegmentNode.parse({ height: 1.3, length: 1.8, stepCount: 6 })
+  const landing = StairSegmentNode.parse({ segmentType: 'landing', height: 0, stepCount: 0 })
+  const second = StairSegmentNode.parse({ height: 2.6, length: 1.5, stepCount: 6 })
+  const saved = StairNode.parse({
+    totalRise: 2.5,
+    children: [first.id, landing.id, second.id],
+  })
+  for (const rise of [2.5, 3.05, 6]) {
+    const { stair, segments } = fitStairToRise(saved, [first, landing, second], rise)
+    expect(stair.totalRise).toBeUndefined()
+    expect(segments.reduce((sum, segment) => sum + segment.height, 0)).toBeCloseTo(rise)
+    expect(segments[1]).toEqual(landing)
+    for (const [index, source] of [first, landing, second].entries()) {
+      const fitted = segments[index]!
+      if (source === landing) continue
+      expect(fitted.length / fitted.stepCount).toBeCloseTo(source.length / source.stepCount)
+      expect(fitted.height / fitted.stepCount).toBeLessThanOrEqual(
+        source.height / source.stepCount + 1e-9,
+      )
+    }
+  }
+  const spiral = StairNode.parse({ stairType: 'spiral', totalRise: 5, stepCount: 24 })
+  expect(fitStairToRise(spiral, [], 2.5).stair).toMatchObject({
+    totalRise: undefined,
+    stepCount: 12,
+  })
 })

@@ -1,8 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
 import { LevelNode, sceneRegistry, useScene, WallNode, WindowNode } from '@pascal-app/core'
-import { runWallBuildFrame } from '@pascal-app/viewer'
-import { Mesh } from 'three'
-import { curtainWallGeometryAdapter } from './curtain-wall-adapter'
 
 globalThis.requestAnimationFrame ??= () => 0
 globalThis.cancelAnimationFrame ??= () => undefined
@@ -14,7 +11,7 @@ afterEach(() => {
   useScene.setState(initial)
 })
 
-test('switching a curtain window top shape stays within one frame', () => {
+test('each curtain window top shape produces a fresh wall body in one frame', async () => {
   const level = LevelNode.parse({ height: 3 })
   const wall = WallNode.parse({
     parentId: level.id,
@@ -40,21 +37,23 @@ test('switching a curtain window top shape stays within one frame', () => {
     nodes: { [level.id]: level, [wall.id]: wall, [window.id]: window },
     dirtyNodes: new Set([wall.id]),
   })
-  const mesh = new Mesh()
-  sceneRegistry.nodes.set(wall.id, mesh)
-  sceneRegistry.byType.wall!.add(wall.id)
-  runWallBuildFrame(curtainWallGeometryAdapter)
-
-  for (const openingShape of ['rounded', 'rectangle', 'arch', 'rectangle'] as const) {
-    useScene.getState().updateNode(window.id, { openingShape })
-    useScene.getState().markDirty(wall.id)
-    const previousGeometry = mesh.geometry
-    runWallBuildFrame(curtainWallGeometryAdapter)
-
-    expect(mesh.geometry).not.toBe(previousGeometry)
-    expect(mesh.geometry.getAttribute('position').count).toBeGreaterThan(0)
-    expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
+  const view = await mountWalls([wall.id])
+  try {
+    await view.settle()
+    const body = () => view.parts(wall.id).find((p) => !p.metadata?.shadowOnly)!
+    for (const openingShape of ['rounded', 'rectangle', 'arch', 'rectangle'] as const) {
+      const previous = body()
+      useScene.getState().updateNode(window.id, { openingShape })
+      useScene.getState().markDirty(wall.id)
+      await view.settle()
+      expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
+      expect(body()).not.toBe(previous)
+      expect(body().positions.length).toBeGreaterThan(0)
+      expect(view.engine.documentCompiler!.pendingCount).toBe(0)
+    }
+  } finally {
+    await view.dispose()
   }
-
-  mesh.geometry.dispose()
 })
+
+import { mountWalls } from '../__tests__/compiled-scene'

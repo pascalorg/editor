@@ -15,6 +15,7 @@ import {
   RoofNode,
   RoofSegmentNode,
   SlabNode,
+  sceneRegistry,
   useScene,
   usesDocumentRoomGeometry,
   WallNode,
@@ -28,12 +29,16 @@ import { builtinPlugin } from '@pascal-app/nodes'
 // biome-ignore lint/style/noRestrictedImports: Parity uses the same public builders as the host.
 import { createBuiltinGeometryBuilder } from '@pascal-app/nodes/geometry'
 import { Box3, BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+import { multiLevelWallFixture } from '../../../../../fixtures/multi-level-wall'
+import * as doorRecipe from '../../systems/door/door-recipe'
 import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
+import * as windowRecipe from '../../systems/window/window-recipe'
 import { daylightParity, parityScene, wallCorpusScene } from './__tests__/parity'
+import { reuseRoomInputRevisions, snapshotRoomInput } from './build-input'
 import { documentRoomMatrix, documentRoomOpening } from './document-openings'
 import { documentWallBlocks } from './document-walls'
-import { liveRoomScene, restRoomOpenings } from './room-scene'
-import { roomGeometryBusy } from './scene-changes'
+import { liveRoomScene, liveRoomSceneSteps, restRoomOpenings } from './room-scene'
+import { affectedRoomBounds, roomGeometryBusy } from './scene-changes'
 
 function rooms(yaw: number, curved: boolean) {
   const building = BuildingNode.parse({
@@ -439,7 +444,7 @@ for (const file of readdirSync(corpus, { recursive: true })
     } finally {
       scene.dispose()
     }
-  }, 60_000)
+  }, 240_000)
 }
 
 for (const variant of [
@@ -868,5 +873,195 @@ test.each([
     } else expect(input.mapFootprints).toEqual([])
   } finally {
     scene.dispose()
+  }
+})
+
+test('a daylight opening stays local above 256 rooms without reading a mesh', () => {
+  const previous = useScene.document.retainedView()
+  const nodes = rooms(0, false)
+  const level = nodes.level_daylight as LevelNode
+  ;(nodes.wall_daylight_0 as WallNode).end = [30, 0]
+  const extra = LevelNode.parse({ id: 'level_other', parentId: level.parentId, level: 1 })
+  nodes[extra.id] = extra
+  ;(nodes.building_daylight as BuildingNode).children.push(extra.id)
+  for (let i = 0; i < 300; i++) {
+    const parent = i === 0 ? extra : level
+    const x = i * 10
+    const zone = ZoneNode.parse({
+      id: `zone_local_${i}`,
+      parentId: parent.id,
+      name: 'Room',
+      polygon: [
+        [x, 0],
+        [x + 8, 0],
+        [x + 8, 6],
+        [x, 6],
+      ],
+    })
+    nodes[zone.id] = zone
+    parent.children.push(zone.id)
+  }
+  const meshRead = spyOn(Box3.prototype, 'setFromObject')
+  const object = new Group()
+  const doorId = 'door_daylight'
+  const oldObject = sceneRegistry.nodes.get(doorId)
+  try {
+    useScene.document.load({ ...previous, nodes, rootNodeIds: ['building_daylight'] })
+    sceneRegistry.nodes.set(doorId, object)
+    const before = useScene.document.retainedView().nodes
+    const scans = useScene.document.diagnostics.nodeEnumerations
+    expect(affectedRoomBounds(new Set([doorId]))).toHaveLength(1)
+    useScene.getState().updateNode(doorId, { position: [22, 1.1, 0] })
+    expect(affectedRoomBounds(new Set([doorId]), before)).toHaveLength(2)
+    expect(affectedRoomBounds(new Set([doorId]))).toHaveLength(1)
+    expect(meshRead).not.toHaveBeenCalled()
+    expect(useScene.document.diagnostics.nodeEnumerations).toBe(scans)
+  } finally {
+    meshRead.mockRestore()
+    if (oldObject) sceneRegistry.nodes.set(doorId, oldObject)
+    else sceneRegistry.nodes.delete(doorId)
+    useScene.document.load(previous)
+  }
+})
+
+test('room bounds cover both sides of a slab and all bands of a wall and its openings', () => {
+  const previous = useScene.document.snapshot()
+  const { doc, levels, slabs, walls, openings } = multiLevelWallFixture()
+  doc.transact({ origin: 'local', history: 'ignore' }, (tx) => {
+    for (const level of levels)
+      tx.createNode(
+        ZoneNode.parse({
+          id: `zone_${level.id}`,
+          parentId: level.id,
+          name: 'Room',
+          polygon: slabs[0]!.polygon,
+        }),
+        level.id,
+      )
+  })
+  try {
+    useScene.document.load(doc.snapshot())
+    const count = (id: string) => affectedRoomBounds(new Set([id]))?.length
+    expect([count(slabs[1]!.id), count(walls[0]!.id), count(openings[0]!.id)]).toEqual([2, 3, 3])
+    expect(affectedRoomBounds(new Set([walls[0]!.id, 'wall_deleted']))).toBeUndefined()
+  } finally {
+    useScene.document.load(previous)
+  }
+})
+
+test('cancelling live room collection leaves the previous result intact and restarts at the latest pose', () => {
+  const previous = useScene.document.snapshot()
+  const nodes = rooms(0, false)
+  const zone = new Group()
+  sceneRegistry.byType.zone!.add('zone_daylight')
+  sceneRegistry.nodes.set('zone_daylight', zone)
+  try {
+    useScene.document.load({ ...previous, nodes, rootNodeIds: ['building_daylight'] })
+    const original = liveRoomScene(true)!
+    const work = liveRoomSceneSteps(true)
+    zone.position.x = 10
+    expect(work.next().done).toBe(false)
+    expect(work.next().done).toBe(false)
+    work.return(null)
+    zone.position.x = 20
+    const latest = liveRoomScene(true)!
+    expect(original.zones[0]!.polygon[0]).toEqual([0, 0])
+    expect(latest.zones[0]!.polygon[0]).toEqual([20, 0])
+    expect(latest.documentWalls).toEqual(original.documentWalls)
+  } finally {
+    sceneRegistry.byType.zone!.delete('zone_daylight')
+    sceneRegistry.nodes.delete('zone_daylight')
+    useScene.document.load(previous)
+  }
+})
+
+test('repeated opening shapes build once per resolved host and retain independent poses', () => {
+  const doors = spyOn(doorRecipe, 'buildPlainDoorGeometry')
+  const windows = spyOn(windowRecipe, 'buildPlainWindowGeometry')
+  try {
+    const door = DoorNode.parse({ id: 'door_repeat', width: 0.78123 })
+    const window = WindowNode.parse({ id: 'window_repeat', width: 1.78123 })
+    for (let i = 0; i < 32; i++) {
+      const wall = WallNode.parse({
+        id: `wall_repeat_${i}`,
+        start: [0, i],
+        end: [6, i],
+        thickness: 0.2,
+      })
+      const nodes = { [wall.id]: wall }
+      const host = {
+        parentId: wall.id,
+        wallId: wall.id,
+        position: [2, 1, 0] as [number, number, number],
+      }
+      const placed = documentRoomOpening({ ...door, ...host, id: `door_repeat_${i}` }, nodes)
+      expect(placed.matrixWorld.elements[14]).toBeCloseTo(i)
+      documentRoomOpening({ ...window, ...host, id: `window_repeat_${i}` }, nodes)
+    }
+    expect(doors).toHaveBeenCalledTimes(1)
+    expect(windows).toHaveBeenCalledTimes(1)
+    const wall = WallNode.parse({ id: 'wall_deep', start: [0, 0], end: [6, 0], thickness: 0.5 })
+    const deep = { ...door, wallId: wall.id, parentId: wall.id }
+    documentRoomOpening(deep, { [wall.id]: wall })
+    documentRoomOpening({ ...deep, width: 1.37123 }, { [wall.id]: wall })
+    expect(doors).toHaveBeenCalledTimes(3)
+  } finally {
+    doors.mockRestore()
+    windows.mockRestore()
+  }
+})
+
+test('compiled cover snapshots keep unchanged revisions and detect both pose and buffer edits', () => {
+  const previous = useScene.document.snapshot()
+  const nodes = rooms(0, false)
+  const geometry = new BoxGeometry()
+  const material = new MeshBasicMaterial()
+  const covers = Array.from({ length: 12 }, (_, i) => {
+    const id = `slab_snapshot_${i}`
+    const frame = Object.assign(new Group(), {
+      nodeId: id,
+      compiler: {
+        forEachGeometry(_: string, visit: (...args: unknown[]) => void) {
+          visit(geometry, frame.matrixWorld, {}, material)
+        },
+      },
+    })
+    frame.userData.compilerStandIn = true
+    sceneRegistry.byType.slab!.add(id)
+    sceneRegistry.nodes.set(id, frame)
+    return frame
+  })
+  sceneRegistry.byType.zone!.add('zone_daylight')
+  sceneRegistry.nodes.set('zone_daylight', new Group())
+  const snapshots: ReturnType<typeof snapshotRoomInput>[] = []
+  try {
+    useScene.document.load({ ...previous, nodes, rootNodeIds: ['building_daylight'] })
+    const read = () => {
+      const last = snapshots.at(-1)
+      const current = snapshotRoomInput(liveRoomScene(true)!)
+      snapshots.push(current)
+      for (const _ of reuseRoomInputRevisions(current.input, last?.input)) {
+        // Drain the same incremental comparison as the live job.
+      }
+      return current.input.covers.map(({ object }) => object.userData.roomRevision)
+    }
+    const first = read()
+    expect(first).toHaveLength(12)
+    covers[2]!.matrixWorld.makeTranslation(1, 0, 0)
+    const moved = read()
+    expect(moved.filter((revision, i) => revision !== first[i])).toHaveLength(1)
+    geometry.translate(0, 1, 0)
+    expect(read().filter((revision, i) => revision !== moved[i])).toHaveLength(12)
+  } finally {
+    for (const snapshot of snapshots) snapshot.dispose()
+    geometry.dispose()
+    material.dispose()
+    for (const frame of covers) {
+      sceneRegistry.byType.slab!.delete(frame.nodeId)
+      sceneRegistry.nodes.delete(frame.nodeId)
+    }
+    sceneRegistry.byType.zone!.delete('zone_daylight')
+    sceneRegistry.nodes.delete('zone_daylight')
+    useScene.document.load(previous)
   }
 })

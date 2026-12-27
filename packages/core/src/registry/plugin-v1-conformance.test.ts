@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Group } from 'three'
 import { z } from 'zod'
+import { loadSceneProgressively } from '../document/progressive-load'
 import { BaseNode, nodeType, objectId } from '../schema/base'
 import { LevelNode } from '../schema/nodes/level'
+import { WallNode } from '../schema/nodes/wall'
 import type { AnyNode } from '../schema/types'
 import { getTopSurfaceHeight } from '../services/hosting'
 import { analyzePortConnectivity } from '../services/port-connectivity'
@@ -323,6 +325,51 @@ describe('plugin API v1: editing and reload', () => {
     expect(saved()).toEqual(before)
     const planter = ofType(before.nodes, 'fixture:planter')
     expect(nodeRegistry.get('fixture:planter')?.schema.parse(planter)).toEqual(planter)
+  })
+
+  test('a legacy plugin on the active floor receives its dirty mark before later packets', async () => {
+    await loadPlugin(fixturePlugin())
+    const planter = asSceneNode(Planter.parse({}))
+    const lower = LevelNode.parse({ level: 0, children: [planter.id] })
+    const upper = LevelNode.parse({ level: 1, children: ['wall_later'] })
+    const wall = WallNode.parse({
+      id: 'wall_later',
+      parentId: upper.id,
+      start: [0, 0],
+      end: [2, 0],
+    })
+    const nodes = Object.fromEntries(
+      [lower, upper, wall, { ...planter, parentId: lower.id }].map((node) => [node.id, node]),
+    )
+    const doc = useScene.document
+    const stop = doc.registerSettler(
+      (commit, tx) => {
+        if (commit.changedIds.has(planter.id))
+          tx.setInstalledPlugins(['fixture:pack'], { explicit: false })
+      },
+      { replay: true },
+    )
+    const stages: boolean[] = []
+    try {
+      await loadSceneProgressively(
+        doc,
+        { nodes, rootNodeIds: [lower.id, upper.id] },
+        {
+          createWorker: () => {
+            throw new Error('use fallback')
+          },
+          onStage: (final, ids) => {
+            const state = useScene.getState()
+            for (const id of ids) state.markDirty(id)
+            expect(state.dirtyNodes.has(planter.id)).toBe(true)
+            stages.push(final)
+          },
+        },
+      )
+      expect(stages).toEqual([false, true])
+    } finally {
+      stop()
+    }
   })
 
   test('a scene loaded before its plugin registers keeps build work for the late registration', async () => {

@@ -22,7 +22,8 @@ test('site roots keep independent typed elements and their definitions without r
   const before = structuredClone(nodes)
   expect(normalizeSceneRoots(nodes, roots)).toEqual([type.id, site.id, element.id])
   const loaded = prepareSceneSnapshot(nodes, roots)
-  expect(loaded.nodes).toEqual(nodes)
+  const { bimClass, ...occurrence } = element
+  expect(loaded.nodes).toEqual({ ...nodes, [element.id]: { ...occurrence, type: bimClass } })
   expect(loaded.rootNodeIds).toEqual([type.id, site.id, element.id])
   expect(nodes).toEqual(before)
   expect(roots).toEqual([type.id, site.id, element.id])

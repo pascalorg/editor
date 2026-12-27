@@ -1,6 +1,7 @@
 'use client'
 import {
   type AnyNodeId,
+  isNativeWall,
   planWallMerge,
   runAsSingleSceneHistoryStep,
   usePascalI18n,
@@ -34,7 +35,7 @@ function SplitWallAction() {
     selected.length === 1 ? s.nodes[selected[0] as AnyNodeId] : undefined,
   )
   const readOnly = useScene((s) => s.readOnly)
-  if (wall?.type !== 'wall') return null
+  if (!isNativeWall(wall)) return null
   return (
     <ActionMenuButton
       disabled={readOnly}
@@ -58,7 +59,7 @@ function MergeWallsAction() {
   // null: not a wall selection (render nothing); otherwise why it can't merge (undefined when the
   // plan gave no reason of its own), or null.
   const merge = useMemo(() => {
-    if (selected.length < 2 || selected.some((id) => nodes[id]?.type !== 'wall')) return null
+    if (selected.length < 2 || selected.some((id) => !isNativeWall(nodes[id]))) return null
     try {
       planWallMerge(nodes, selected)
       return { reason: null }

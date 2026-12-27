@@ -1,18 +1,11 @@
 'use client'
 
-import {
-  type AnyNodeId,
-  type LevelNode,
-  type UnitNode,
-  usePascalI18n,
-  useScene,
-} from '@pascal-app/core'
+import { type AnyNodeId, type LevelNode, type UnitNode, useNodesOfKind, usePascalI18n, useScene, nodesOfKind } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import {
   AppWindow,
   ArrowRight,
   Box,
-  Building2,
   Camera,
   Copy,
   DoorOpen,
@@ -24,12 +17,10 @@ import {
   Group,
   Hexagon,
   Layers,
-  Map,
+  Lightbulb,
+  LightbulbOff,
   Maximize2,
-  Minimize2,
-  Moon,
   Mountain,
-  MousePointer2,
   Package,
   PaintBucket,
   PencilLine,
@@ -37,21 +28,26 @@ import {
   Redo2,
   Sparkles,
   Square,
-  Sun,
   Trash2,
   Undo2,
   Video,
 } from 'lucide-react'
 import { useEffect } from 'react'
+import { deleteSelection } from '../../editor/group-actions'
+import { runHistoryShortcut } from '../../../hooks/use-keyboard'
 import { addStoreyOnTop } from '../../../lib/add-storey'
 import { offerExteriorWallCopy } from '../level-wall-copy-prompt'
-import { getHistoryCommandState, runRedo, runUndo } from '../../../lib/history'
+import { getHistoryCommandState } from '../../../lib/history'
+import { setHouseLights } from '../../../lib/house-lights'
 import { deleteLevelWithFallbackSelection } from '../../../lib/level-selection'
 import { getSavedSceneDocument } from '../../../lib/scene'
 import { createUnitInBuilding, enterUnitFocus, leaveUnitFocus } from '../../../lib/units'
 import { useCommandRegistry } from '../../../store/use-command-registry'
 import type { StructureTool } from '../../../store/use-editor'
 import useEditor from '../../../store/use-editor'
+import { useModelDownload } from '../../../store/use-model-download'
+import { OpeningCommands } from '../opening-data/actions'
+import { glbDownloadCommand } from './glb-download-command'
 import { useCommandPalette } from './index'
 
 export function EditorCommands() {
@@ -65,26 +61,16 @@ export function EditorCommands() {
   const setPreviewMode = useEditor((s) => s.setPreviewMode)
 
   const exportScene = useViewer((s) => s.exportScene)
-  // Focusable units are listed one command each; the key changes only when a
-  // unit is added, removed or renamed.
-  const unitListKey = useScene((s) =>
-    Object.values(s.nodes)
-      .filter((n): n is UnitNode => n.type === 'unit')
-      .map((n) => `${n.id}:${n.name ?? ''}`)
-      .join('|'),
-  )
+  const downloadingGlb = useModelDownload((s) => s.downloadingGlb)
+  const focusableUnits = useNodesOfKind('unit') as readonly UnitNode[]
 
-  // Re-register when exportScene availability changes (it's a conditional action)
+  // Re-register when a GLB download starts or ends so an open palette updates.
   useEffect(() => {
-    void unitListKey
+    void downloadingGlb
     const run = (fn: () => void) => {
       fn()
       setOpen(false)
     }
-    const focusableUnits = Object.values(useScene.getState().nodes).filter(
-      (n): n is UnitNode => n.type === 'unit',
-    )
-
     const activateTool = (tool: StructureTool) => {
       run(() => armToolMode({ mode: 'build', tool }))
     }
@@ -165,8 +151,7 @@ export function EditorCommands() {
         when: () => useViewer.getState().selection.selectedIds.length > 0,
         execute: () =>
           run(() => {
-            const { selectedIds } = useViewer.getState().selection
-            useScene.getState().deleteNodes(selectedIds as any[])
+            deleteSelection()
           }),
       },
       {
@@ -198,7 +183,7 @@ export function EditorCommands() {
         icon: <ArrowRight className="h-4 w-4" />,
         keywords: ['level', 'floor', 'go', 'navigate', 'switch', 'select'],
         navigate: true,
-        when: () => Object.values(useScene.getState().nodes).some((n) => n.type === 'level'),
+        when: () => useScene.document.hasKind('level'),
         execute: () => navigateTo('goto-level'),
       },
       {
@@ -210,9 +195,10 @@ export function EditorCommands() {
         execute: () =>
           run(() => {
             const { nodes } = useScene.getState()
-            const building = Object.values(nodes).find((n) => n.type === 'building')
+            const building = nodesOfKind(nodes, 'building')[0]
             if (!building) return
             const newLevel = addStoreyOnTop(building.id)
+            if (!newLevel) return
             useViewer.getState().setSelection({ levelId: newLevel.id })
             offerExteriorWallCopy(newLevel.id)
           }),
@@ -242,7 +228,7 @@ export function EditorCommands() {
         when: () => {
           const levelId = useViewer.getState().selection.levelId
           if (!levelId) return false
-          const node = useScene.getState().nodes[levelId as AnyNodeId] as LevelNode
+          const node = useScene.getState().nodes[levelId as AnyNodeId]
           return node?.type === 'level' && node.level !== 0
         },
         execute: () =>
@@ -260,14 +246,14 @@ export function EditorCommands() {
         group: 'Units',
         icon: <Group className="h-4 w-4" />,
         keywords: ['unit', 'apartment', 'hotel', 'room', 'add', 'create', 'new'],
-        when: () => Object.values(useScene.getState().nodes).some((n) => n.type === 'building'),
+        when: () => useScene.document.hasKind('building'),
         execute: () =>
           run(() => {
             const { nodes } = useScene.getState()
             const selectedBuildingId = useViewer.getState().selection.buildingId
             const building =
               (selectedBuildingId ? nodes[selectedBuildingId] : undefined) ??
-              Object.values(nodes).find((n) => n.type === 'building')
+              nodesOfKind(nodes, 'building')[0]
             if (building?.type !== 'building') return
             createUnitInBuilding(building.id)
           }),
@@ -353,6 +339,22 @@ export function EditorCommands() {
         execute: () => run(() => useViewer.getState().setRenderQuality('high')),
       },
       {
+        id: 'editor.viewer.lights-on',
+        label: i18n._({ id: 'editor.commands.allLightsOn', message: 'Turn all lights on' }),
+        group: 'Viewer controls',
+        icon: <Lightbulb className="h-4 w-4" />,
+        keywords: ['lights', 'lamps', 'night', 'switch', 'on', 'garden', 'street'],
+        execute: () => run(() => setHouseLights(true)),
+      },
+      {
+        id: 'editor.viewer.lights-off',
+        label: i18n._({ id: 'editor.commands.allLightsOff', message: 'Turn all lights off' }),
+        group: 'Viewer controls',
+        icon: <LightbulbOff className="h-4 w-4" />,
+        keywords: ['lights', 'lamps', 'day', 'switch', 'off', 'garden', 'street'],
+        execute: () => run(() => setHouseLights(false)),
+      },
+      {
         id: 'editor.viewer.camera-snapshot',
         label: 'Take Snapshot',
         group: 'Viewer controls',
@@ -394,7 +396,7 @@ export function EditorCommands() {
         icon: <Undo2 className="h-4 w-4" />,
         keywords: ['undo', 'revert', 'back'],
         when: () => getHistoryCommandState().canUndo,
-        execute: () => run(() => runUndo()),
+        execute: () => run(() => runHistoryShortcut('undo')),
       },
       {
         id: 'editor.history.redo',
@@ -403,7 +405,7 @@ export function EditorCommands() {
         icon: <Redo2 className="h-4 w-4" />,
         keywords: ['redo', 'forward', 'repeat'],
         when: () => getHistoryCommandState().canRedo,
-        execute: () => run(() => runRedo()),
+        execute: () => run(() => runHistoryShortcut('redo')),
       },
 
       // ── Export & Share ───────────────────────────────────────────────────
@@ -431,11 +433,19 @@ export function EditorCommands() {
         ? [
             {
               id: 'editor.export.glb',
-              label: 'Export 3D Model (GLB)',
+              ...glbDownloadCommand(exportScene, {
+                ready: i18n._({
+                  id: 'editor.commandPalette.exportGlb',
+                  message: 'Export 3D Model (GLB)',
+                }),
+                busy: i18n._({
+                  id: 'editor.commandPalette.exportGlbBusy',
+                  message: 'Exporting 3D Model (GLB)…',
+                }),
+              }),
               group: 'Export and share',
               icon: <Box className="h-4 w-4" />,
               keywords: ['export', 'glb', 'gltf', '3d', 'model', 'download'],
-              execute: () => run(() => exportScene()),
             },
           ]
         : []),
@@ -474,9 +484,10 @@ export function EditorCommands() {
     isPreviewMode,
     setPreviewMode,
     exportScene,
-    unitListKey,
+    downloadingGlb,
+    focusableUnits,
     i18n,
   ])
 
-  return null
+  return <OpeningCommands />
 }

@@ -4,6 +4,7 @@ import {
   DoorNode,
   GeometryArtifactManifest,
   getArtifactStore,
+  registerNode,
   sceneRegistry,
   useInteractive,
   useScene,
@@ -18,10 +19,16 @@ import {
   MeshStandardMaterial,
   VectorKeyframeTrack,
 } from 'three'
-import { installMountedScene, mount } from '../__tests__/harness'
+import {
+  CompiledNodeChildren,
+  createTestEngine,
+  installMountedScene,
+  mount,
+  ViewerIsland,
+} from '../__tests__/harness'
 import { ItemGLTFLoader } from '../item/model-loader'
+import { doorRenderDefinition } from './definition.render'
 import { doorMechanism } from './mechanism'
-import DoorRenderer from './renderer'
 
 installMountedScene({ nodes: [] })
 
@@ -78,11 +85,31 @@ test('a scripted sliding door opens and closes its leaves through the door mecha
     await Promise.resolve()
     const node = DoorNode.parse({ id: 'door_sliding', doorType: 'sliding', source })
     useScene.setState({ nodes: { [node.id]: node } } as never)
-    const renderer = await mount(<DoorRenderer node={node} />)
-    const leaf = (name: string) => renderer.scene.instance.getObjectByName(name)!
-    const frames = (count: number) =>
+    registerNode(doorRenderDefinition)
+    const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+    const renderer = await mount(
+      <ViewerIsland engine={engine} drivesFrames={false} paused>
+        <CompiledNodeChildren ids={[node.id]} />
+      </ViewerIsland>,
+    )
+    await engine.documentCompiler!.settle(() => Promise.resolve())
+    const leaf = (name: string) => {
+      const bounds = new Map<string, number>()
+      engine.compiler.forEachGeometry(node.id, (geometry, matrix, part) => {
+        if (!geometry.boundingBox) geometry.computeBoundingBox()
+        const box = geometry.boundingBox!.clone().applyMatrix4(matrix)
+        bounds.set(part.partId, (box.min.x + box.max.x) / 2)
+      })
+      const x = [...bounds.values()].sort((a, b) => a - b)
+      return { position: { x: name === 'leaf_0' ? x[0] : x.at(-1) } }
+    }
+    let now = performance.now()
+    const frames = async (count: number) =>
       act(async () => {
-        await renderer.advanceFrames(count, 1 / 60)
+        for (let i = 0; i < count; i++) {
+          now += 1000 / 60
+          engine.step(now)
+        }
       })
     await frames(3)
 
@@ -103,7 +130,9 @@ test('a scripted sliding door opens and closes its leaves through the door mecha
     await frames(90)
     expect(leaf('leaf_0').position.x).toBeCloseTo(-LEAF_CLOSED, 3)
     expect(leaf('leaf_1').position.x).toBeCloseTo(LEAF_CLOSED, 3)
+    expect(engine.compiler.standIns.get(node.id)!.children).toHaveLength(0)
     await renderer.unmount()
+    await engine.dispose()
   } finally {
     useLoader.clear(ItemGLTFLoader, url)
     loader.mockRestore()

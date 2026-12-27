@@ -9,7 +9,7 @@ export function surfaceTransitionProfile(
   length: number,
 ): TransitionProfile | null {
   if (!Number.isFinite(length)) return null
-  const boundary = nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top?.boundary
+  const boundary = nodeRegistry.forNode(surface)?.capabilities?.surfaces?.top?.boundary
   if (!boundary) return null
   const surfaceOutline = boundary(surface, 0)
   if (surfaceOutline.length < 3) return null

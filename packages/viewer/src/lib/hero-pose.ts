@@ -1,6 +1,6 @@
-import { sceneRegistry, useScene } from '@pascal-app/core'
+import { isNativeWall, sceneRegistry, useScene } from '@pascal-app/core'
 import { Box3, type Object3D, Vector3 } from 'three'
-import { worldBounds } from '../engine/compiler/stand-in'
+import { worldBounds } from './world-bounds'
 
 export const DEFAULT_FRAMING_EXCLUDED_TYPES = ['site', 'scan', 'guide', 'spawn'] as const
 
@@ -239,7 +239,7 @@ function dominantWallYaw(): number | null {
   let vx = 0
   let vz = 0
   for (const node of Object.values(useScene.getState().nodes)) {
-    if ((node as { type?: string }).type !== 'wall') continue
+    if (!isNativeWall(node)) continue
     const { start, end } = node as { start?: unknown; end?: unknown }
     if (!(Array.isArray(start) && Array.isArray(end))) continue
     const dx = Number(end[0]) - Number(start[0])

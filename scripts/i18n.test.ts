@@ -424,7 +424,7 @@ test('AI translation rejects broken placeholders from a provider', async () => {
     },
   }
 
-  expect(refreshTranslations('fr', sources, {}, provider)).rejects.toThrow(
+  await expect(refreshTranslations('fr', sources, {}, provider)).rejects.toThrow(
     'placeholder names differ from English',
   )
 })

@@ -1,11 +1,11 @@
 'use client'
-
 import {
   type AnyNodeId,
   artifactUrl,
   type ColumnNode,
   type DoorNode,
   type ItemNode,
+  isNativeColumn,
   type ScriptedNode,
   scriptedOrigin,
   scriptedSize,
@@ -73,7 +73,7 @@ export function ScriptedOpeningModel({
   )
   const [, height] = scriptedSize(source.manifest)
   return (
-    <group position-y={node.type === 'column' ? 0 : -height / 2} ref={ref} userData={modelData}>
+    <group position-y={isNativeColumn(node) ? 0 : -height / 2} ref={ref} userData={modelData}>
       <ScriptedModel setSettled={setSettled} view={view} />
     </group>
   )

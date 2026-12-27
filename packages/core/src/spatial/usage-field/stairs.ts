@@ -1,5 +1,6 @@
 import { area } from '../../lib/polygon-boolean'
 import type { AnyNode, StairNode } from '../../schema'
+import { isNativeStair } from '../../schema/element-base-kinds'
 import {
   resolveStairWalkingSurfaces,
   type StairBodySurface,
@@ -178,7 +179,7 @@ export function stairBodies(nodes: Nodes): {
   const skipped: Skipped[] = []
   let handrails = 0
   for (const node of Object.values(nodes) as AnyNode[]) {
-    if (node.type !== 'stair') continue
+    if (!isNativeStair(node)) continue
     try {
       const frame = stairSourceFrame(node, nodes)
       const place: Place = (x, z) => {

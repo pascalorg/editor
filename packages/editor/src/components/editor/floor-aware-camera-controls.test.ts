@@ -464,3 +464,26 @@ test('without the dive the same orbit stays over the ground floor', () => {
   orbitTo(controls, 100)
   expect(controls.camera.position.y).toBeGreaterThanOrEqual(GROUND_MIN_Y - 1e-6)
 })
+
+test('advancing closes in on the target, then carries it along', () => {
+  const controls = groundFloorControls()
+  controls.minDistance = 0.5
+  const before = pose(controls)
+  const direction = viewDirection(before)
+  const distance = controls.distance
+
+  controls.advance(1)
+  settle(controls)
+  expect(controls.distance).toBeCloseTo(distance - 1, 6)
+  expectVectorClose(pose(controls).target, before.target)
+
+  controls.advance(-1)
+  controls.floorMinY = null
+  controls.advance(distance + 2)
+  settle(controls)
+  expect(controls.distance).toBeCloseTo(0.5, 6)
+  expectVectorClose(
+    pose(controls).position,
+    before.position.clone().addScaledVector(direction, distance + 2),
+  )
+})

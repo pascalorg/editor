@@ -1,3 +1,4 @@
+import { copyRecord, finishSteps } from '../ingress/steps'
 import type { WallAssembly } from '../schema/nodes/wall'
 import { isLegacyWallAssembly, wallAssemblyFromLegacy } from '../systems/wall/wall-assembly'
 
@@ -15,9 +16,15 @@ export type WallAssemblyMigration = {
  * authority both run it, so both compare and persist the same canonical field.
  */
 export function migrateLegacyWallAssemblies(nodes: Record<string, unknown>): WallAssemblyMigration {
+  return finishSteps(migrateLegacyWallAssembliesSteps(nodes))
+}
+export function* migrateLegacyWallAssembliesSteps(nodes: Record<string, unknown>) {
   let changed = false
-  const next: Record<string, unknown> = { ...nodes }
-  for (const [id, node] of Object.entries(nodes)) {
+  const next: Record<string, unknown> = yield* copyRecord(nodes)
+  for (const id in nodes) {
+    yield
+    if (!Object.hasOwn(nodes, id)) continue
+    const node = nodes[id]!
     if (node === null || typeof node !== 'object') continue
     const record = node as { type?: unknown; assembly?: unknown }
     if (record.type !== 'wall' || !isLegacyWallAssembly(record.assembly)) continue

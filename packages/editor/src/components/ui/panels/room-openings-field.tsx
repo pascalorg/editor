@@ -1,17 +1,16 @@
 'use client'
 
-import { area, useScene, usePascalI18n } from '@pascal-app/core'
+import { type AnyNodeId, area, type FloorOpeningNode, formatAreaLabel, usePascalI18n, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useMemo } from 'react'
 import {
-  endFloorEdit,
   finishFloorEdit,
   roomSurfaceOpenings,
+  selectFloorOpening,
   startFloorEdit,
   useFloorEditSession,
 } from '../../../lib/floor-edit-session'
 import { type OpeningSurface, startOpeningDraft } from '../../../lib/floor-opening-draft'
-import { formatAreaLabel } from '@pascal-app/core'
 import { pill } from './room-construction-rows'
 import { ShapeChoice } from './shape-choice'
 
@@ -33,10 +32,16 @@ export function RoomOpeningsField({
   const nodes = useScene((scene) => scene.nodes)
   const unit = useViewer((s) => s.unit)
   const readOnly = useScene((scene) => scene.readOnly)
-  const openings = useMemo(
-    () => roomSurfaceOpenings(nodes, zoneId, surface),
-    [nodes, zoneId, surface],
-  )
+  const openings = useMemo(() => {
+    const rows = new Map<string, { opening: FloorOpeningNode; size: number }>()
+    for (const opening of roomSurfaceOpenings(nodes, zoneId, surface)) {
+      const key = opening.source === 'room' ? (opening.ownerId ?? opening.id) : opening.id
+      const row = rows.get(key) ?? { opening, size: 0 }
+      row.size += area([{ outer: opening.polygon, holes: [] }])
+      rows.set(key, row)
+    }
+    return [...rows.values()]
+  }, [nodes, zoneId, surface])
   const openingCount = i18n._({
     id: 'editor.panels.roomOpeningsField.openings',
     // {number} rather than #: counts are written without grouping, as before ("1000 openings").
@@ -78,27 +83,36 @@ export function RoomOpeningsField({
       {openings.length === 0 ? (
         <p>{i18n._({ id: 'editor.panels.roomOpeningsField.noOpeningsYetCutOneFor', message: 'No openings yet. Cut one for a stair void or a hatch.' })}</p>
       ) : (
-        openings.map((opening, index) => (
+        openings.map(({ opening, size }, index) => (
           <button
             className="flex items-center justify-between rounded-md px-2 py-1 text-left transition-colors hover:bg-accent"
             data-floor-opening-row={opening.id}
             key={opening.id}
-            onClick={() => useViewer.getState().setSelection({ selectedIds: [opening.id] })}
+            onClick={() => selectFloorOpening(opening)}
             type="button"
           >
             <span className="text-foreground">
-              {opening.source === 'stair'
-                ? i18n._({ id: 'editor.panels.roomOpeningsField.stairOpening', message: 'Stair opening' })
-                : opening.source === 'elevator'
-                  ? i18n._({ id: 'editor.panels.roomOpeningsField.elevatorOpening', message: 'Elevator opening' })
-                  : i18n._({
-                      id: 'editor.panels.roomOpeningsField.openingNumber',
-                      message: 'Opening {number}',
-                      values: { number: index + 1 },
-                    })}
+              {opening.source === 'room'
+                ? i18n._({
+                    id: 'editor.panels.roomOpeningsField.roomOpening',
+                    message: 'Opening made by {room}',
+                    values: {
+                      room: nodes[opening.ownerId as AnyNodeId]?.name ||
+                        i18n._({ id: 'editor.panels.roomPanel.room', message: 'Room' }),
+                    },
+                  })
+                : opening.source === 'stair'
+                  ? i18n._({ id: 'editor.panels.roomOpeningsField.stairOpening', message: 'Stair opening' })
+                  : opening.source === 'elevator'
+                    ? i18n._({ id: 'editor.panels.roomOpeningsField.elevatorOpening', message: 'Elevator opening' })
+                    : i18n._({
+                        id: 'editor.panels.roomOpeningsField.openingNumber',
+                        message: 'Opening {number}',
+                        values: { number: index + 1 },
+                      })}
             </span>
             <span className="font-mono tabular-nums">
-              {formatAreaLabel(area([{ outer: opening.polygon, holes: [] }]), unit, 2)}
+              {formatAreaLabel(size, unit, 2)}
             </span>
           </button>
         ))
@@ -108,7 +122,7 @@ export function RoomOpeningsField({
         <button
           className={pill}
           data-finish-floor-edit
-          onClick={() => (finishFloorEdit() ? undefined : endFloorEdit())}
+          onClick={finishFloorEdit}
           type="button"
         >
           {i18n._({ id: 'editor.panels.roomOpeningsField.done', message: 'Done' })}

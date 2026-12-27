@@ -16,14 +16,18 @@ import {
   nodeRegistry,
   resolveCeilingHeight,
   SlabNode,
+  useScene,
 } from '@pascal-app/core'
 import { disposeObject3DResources } from '@pascal-app/viewer'
+import { create } from '@react-three/test-renderer'
+import { createElement } from 'react'
 import { Box3, Mesh } from 'three'
 import { blockDefinition } from '../../block/definition'
 import { ceilingDefinition } from '../../ceiling/definition'
 import { fenceGateDefinition } from '../../fence-feature/definition'
 import { fenceDefinition } from '../definition'
 import { resolveFenceLiftElevation, resolveFenceLiftElevationForNodes } from '../lift'
+import FenceSystems from '../system'
 
 const LEVEL_ID = 'level-1'
 
@@ -403,5 +407,46 @@ test('a gate on a block inside a raised base plate stands where its own storey p
     )
   } finally {
     restore()
+  }
+})
+
+test('fence support tracking skips unrelated records and follows added and deleted supports', async () => {
+  const previous = useScene.getState()
+  const level = LevelNode.parse({})
+  const slab = makeDeck(1, level.id)
+  const fence = { ...makeRailing(undefined, level.id), curveOffset: 0.5 }
+  useScene.setState({
+    nodes: { [level.id]: level },
+    rootNodeIds: [level.id],
+    dirtyNodes: new Set(),
+  })
+  const { diagnostics } = useScene.document
+  let scans = 0
+  let before = 0
+  const start = useScene.subscribeChanges(() => {
+    before = diagnostics.nodeEnumerations
+  })
+  const cancel = globalThis.cancelAnimationFrame
+  globalThis.cancelAnimationFrame ??= () => {}
+  const view = await create(createElement(FenceSystems))
+  const end = useScene.subscribeChanges(() => {
+    scans += diagnostics.nodeEnumerations - before
+  })
+  try {
+    useScene.getState().updateNode(level.id, { name: 'Basement' })
+    useScene.getState().createNode(fence, level.id)
+    useScene.getState().clearDirty(fence.id)
+    useScene.getState().createNode(slab, level.id)
+    expect(useScene.getState().dirtyNodes.has(fence.id)).toBe(true)
+    useScene.getState().clearDirty(fence.id)
+    useScene.getState().deleteNode(slab.id)
+    expect(useScene.getState().dirtyNodes.has(fence.id)).toBe(true)
+    expect(scans).toBe(0)
+  } finally {
+    start()
+    end()
+    await view.unmount()
+    if (!cancel) Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
+    useScene.setState(previous, true)
   }
 })

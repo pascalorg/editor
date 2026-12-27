@@ -1,49 +1,29 @@
 import type { AnyNode, AnyNodeId, DuctSegmentNode, ParametricDescriptor } from '@pascal-app/core'
-import { linkedPortLinks } from '@pascal-app/core'
+import {
+  defaultI18n,
+  ductPortDiameterM,
+  equivalentDiameterM,
+  linkedPortLinks,
+  ovalEquivalentDiameterM,
+} from '@pascal-app/core'
 import { Vector3 } from 'three'
 import {
   autoOffsetInvalidationUpdates,
   readAutoOffsetTag,
   withAutoOffsetTag,
 } from '../shared/auto-offset-tag'
-import { DuctFittingSizeSwapEditor } from './inspector-editors'
+import { isPortKind } from '../shared/linked-port'
 import { adapterShape, getDuctFittingPorts } from './ports'
 import type { DuctFittingNode } from './schema'
 
 /** Schema bounds for `diameter` / `diameter2`. */
-const clampDiameter = (d: number) => Math.min(48, Math.max(2, d))
-
-const equivalentDiameterIn = (widthIn: number, heightIn: number): number =>
-  2 * Math.sqrt((widthIn * heightIn) / Math.PI)
-
-const ovalEquivalentDiameterIn = (widthIn: number, heightIn: number): number => {
-  const minor = Math.min(widthIn, heightIn)
-  const major = Math.max(widthIn, heightIn)
-  const area = (major - minor) * minor + Math.PI * (minor / 2) ** 2
-  return 2 * Math.sqrt(area / Math.PI)
-}
-
-const ductPortDiameterIn = (node: DuctSegmentNode): number => {
-  if (node.shape === 'rect' && node.width && node.height) {
-    return equivalentDiameterIn(node.width, node.height)
-  }
-  if (node.shape === 'oval' && node.width && node.height) {
-    return ovalEquivalentDiameterIn(node.width, node.height)
-  }
-  return node.diameter
-}
-
-/** A duct endpoint sitting this close to a collar counts as mated. */
+const clampDiameter = (d: number) => Math.min(48 * 0.0254, Math.max(2 * 0.0254, d))
 
 type Point = [number, number, number]
 
 type DuctMate = { duct: DuctSegmentNode; endIndex: number }
 
-/**
- * Ducts whose endpoint sits ON one of the fitting's collars, keyed by
- * port id. Auto-minted joints place duct ends exactly on the collar, so
- * a tight distance check is enough — no connectivity graph yet.
- */
+/** Resolve stored links by collar id, including endpoints moved by a resize. */
 function matedDucts(
   fitting: DuctFittingNode,
   nodes: Readonly<Record<string, AnyNode | undefined>>,
@@ -51,7 +31,7 @@ function matedDucts(
   const mates = new Map<string, DuctMate>()
   for (const link of linkedPortLinks(fitting, (id) => nodes[id as AnyNodeId])) {
     const node = nodes[link.target as AnyNodeId]
-    if (node?.type !== 'duct-segment') continue
+    if (!isPortKind(node, 'duct-segment')) continue
     const endIndex = link.targetPort === 'start' ? 0 : node.path.length - 1
     mates.set(link.port, { duct: node, endIndex })
   }
@@ -86,6 +66,26 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
   // also write their area-equivalent round size back into `diameter` /
   // `diameter2`, which drive leg lengths + advertised ports — without
   // this the legs keep the stale round size.
+  target: {
+    actions: (_node, { sceneApi }) => [
+      {
+        label: defaultI18n._(
+          /* i18n */ {
+            id: 'node.ductFitting.inspectorEditors.swapWH',
+            message: 'Swap W/H',
+          },
+        ),
+        enabledIf: (n) =>
+          (['reducer', 'transition'].includes(n.fittingType) ? adapterShape(n) : n.shape) !==
+          'round',
+        onClick: (n) =>
+          sceneApi.update(n.id, {
+            width: Math.max(4 * 0.0254, n.height),
+            height: Math.min(40 * 0.0254, n.width),
+          }),
+      },
+    ],
+  },
   derive: (next, patch, _previous, nodes = {}) => {
     const out: Partial<DuctFittingNode> = {}
     if (next.fittingType === 'transition') {
@@ -102,7 +102,7 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
         out.height = run.height
       } else if (next.shape === 'round' && run && run.shape !== 'rect') {
         // Oval runs present their area-equivalent round size.
-        out.diameter = clampDiameter(ductPortDiameterIn(run))
+        out.diameter = clampDiameter(ductPortDiameterM(run))
       }
       if (next.fittingType === 'tee' || next.fittingType === 'cross') {
         // A cross's two branches share one profile — size off whichever
@@ -113,7 +113,7 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
           out.width2 = branchDuct.width
           out.height2 = branchDuct.height
         } else if (branchDuct) {
-          out.diameter2 = clampDiameter(ductPortDiameterIn(branchDuct))
+          out.diameter2 = clampDiameter(ductPortDiameterM(branchDuct))
         }
       }
     }
@@ -123,7 +123,7 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
     const adapter = ['transition', 'reducer'].includes(next.fittingType)
     const runShape = adapter ? adapterShape(next) : next.shape
     if (runShape !== 'round') {
-      const equivalent = runShape === 'oval' ? ovalEquivalentDiameterIn : equivalentDiameterIn
+      const equivalent = runShape === 'oval' ? ovalEquivalentDiameterM : equivalentDiameterM
       out.diameter = clampDiameter(equivalent(out.width ?? next.width, out.height ?? next.height))
     }
     const shape2 = adapter ? adapterShape(next, true) : (out.shape2 ?? next.shape2)
@@ -131,7 +131,7 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
       (adapter || next.fittingType === 'tee' || next.fittingType === 'cross') &&
       shape2 !== 'round'
     ) {
-      const equivalent2 = shape2 === 'oval' ? ovalEquivalentDiameterIn : equivalentDiameterIn
+      const equivalent2 = shape2 === 'oval' ? ovalEquivalentDiameterM : equivalentDiameterM
       out.diameter2 = clampDiameter(
         equivalent2(out.width2 ?? next.width2, out.height2 ?? next.height2),
       )
@@ -303,9 +303,9 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
           key: 'diameter',
           kind: 'number',
           unit: 'in',
-          min: 4,
-          max: 24,
-          step: 1,
+          min: 4 * 0.0254,
+          max: 24 * 0.0254,
+          step: 1 * 0.0254,
           // Hidden when the run legs are rect / oval (transition's inlet
           // always is) — `diameter` is then derived as the area equivalent.
           visibleIf: (n) =>
@@ -316,9 +316,9 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
           key: 'width',
           kind: 'number',
           unit: 'in',
-          min: 4,
-          max: 60,
-          step: 1,
+          min: 4 * 0.0254,
+          max: 60 * 0.0254,
+          step: 1 * 0.0254,
           visibleIf: (n) =>
             (['reducer', 'transition'].includes(n.fittingType) ? adapterShape(n) : n.shape) !==
             'round',
@@ -327,17 +327,9 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
           key: 'height',
           kind: 'number',
           unit: 'in',
-          min: 3,
-          max: 40,
-          step: 1,
-          visibleIf: (n) =>
-            (['reducer', 'transition'].includes(n.fittingType) ? adapterShape(n) : n.shape) !==
-            'round',
-        },
-        {
-          key: 'swapWidthHeight',
-          kind: 'custom',
-          component: DuctFittingSizeSwapEditor,
+          min: 3 * 0.0254,
+          max: 40 * 0.0254,
+          step: 1 * 0.0254,
           visibleIf: (n) =>
             (['reducer', 'transition'].includes(n.fittingType) ? adapterShape(n) : n.shape) !==
             'round',
@@ -353,9 +345,9 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
           key: 'diameter2',
           kind: 'number',
           unit: 'in',
-          min: 4,
-          max: 24,
-          step: 1,
+          min: 4 * 0.0254,
+          max: 24 * 0.0254,
+          step: 1 * 0.0254,
           visibleIf: (n) =>
             ['tee', 'cross', 'reducer', 'transition'].includes(n.fittingType) &&
             (n.fittingType !== 'tee' || n.shape2 === 'round') &&
@@ -367,9 +359,9 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
           key: 'width2',
           kind: 'number',
           unit: 'in',
-          min: 4,
-          max: 60,
-          step: 1,
+          min: 4 * 0.0254,
+          max: 60 * 0.0254,
+          step: 1 * 0.0254,
           visibleIf: (n) =>
             ['reducer', 'transition'].includes(n.fittingType)
               ? adapterShape(n, true) !== 'round'
@@ -379,9 +371,9 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
           key: 'height2',
           kind: 'number',
           unit: 'in',
-          min: 3,
-          max: 40,
-          step: 1,
+          min: 3 * 0.0254,
+          max: 40 * 0.0254,
+          step: 1 * 0.0254,
           visibleIf: (n) =>
             ['reducer', 'transition'].includes(n.fittingType)
               ? adapterShape(n, true) !== 'round'
@@ -398,7 +390,7 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
       label: 'Placement',
       fields: [
         { key: 'position', kind: 'vec3' },
-        { key: 'rotation', kind: 'vec3' },
+        { key: 'rotation', kind: 'vec3', unit: 'rad' },
       ],
     },
   ],

@@ -900,7 +900,14 @@ test('rect and oval duct elbows and transitions are front-sided and wound outwar
   }
   for (const shape of ['rect', 'oval'] as const) {
     const elbow = Nodes.buildPlainDuctFittingGeometry(
-      input(Core.DuctFittingNode.parse({ fittingType: 'elbow', shape, width: 12, height: 8 })),
+      input(
+        Core.DuctFittingNode.parse({
+          fittingType: 'elbow',
+          shape,
+          width: 12 * 0.0254,
+          height: 8 * 0.0254,
+        }),
+      ),
     )
     const part = elbow.parts.find((p) => p.name === `fitting-elbow-${shape}`)!
     expect(part.side).toBe('front')
@@ -912,9 +919,9 @@ test('rect and oval duct elbows and transitions are front-sided and wound outwar
         fittingType: 'transition',
         inletShape: 'rect',
         outletShape: 'round',
-        width: 12,
-        height: 8,
-        diameter2: 8,
+        width: 12 * 0.0254,
+        height: 8 * 0.0254,
+        diameter2: 8 * 0.0254,
       }),
     ),
   )
@@ -1060,4 +1067,33 @@ test('skylights: opening sashes rise when open and clip to a trimmed roof segmen
   )
   expectTransferable(onRoof)
   expect(skylightSegmentLocalPose(node, segment).position[1]).toBeGreaterThan(0.5)
+})
+
+test('a room that follows a roof has no automatic ceiling, in 3D or on the plan; one of any height has it there', async () => {
+  const { buildCeilingFloorplan } = await import('../../ceiling/floorplan')
+  const polygon = square(0, 0, 4)
+  const top = { target: 'roof_over', feature: 'underside', offset: 0 }
+  const room = Core.ZoneNode.parse({ id: 'zone_hall', name: 'Hall', polygon, top })
+  const ceiling = Core.CeilingNode.parse({ polygon, zoneId: room.id, boundary: 'auto' })
+  const nodes = byId(room, ceiling)
+  const build = () =>
+    ViewerGeometry.buildPlainCeilingGeometry(
+      input(ceiling, {
+        ...resolveCeilingGeometryDependenciesForNodes(ceiling, nodes),
+        grid: true,
+        capColor: '#fff',
+      }),
+    )
+  expect(build().parts).toHaveLength(0)
+  expect(
+    buildCeilingFloorplan(ceiling, {
+      resolve: (id: string) => nodes[id as Core.AnyNodeId],
+      sceneNodes: nodes,
+    } as Core.GeometryContext),
+  ).toBeNull()
+  for (const flat of [undefined, { value: 6 }]) {
+    nodes[room.id] = { ...room, top: flat }
+    expect(build().parts.length).toBeGreaterThan(0)
+  }
+  expect(ceiling.visible).toBeTrue()
 })

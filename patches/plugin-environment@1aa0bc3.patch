@@ -1,0 +1,28 @@
+diff --git a/src/ground-cover/obstacle-adapter.ts b/src/ground-cover/obstacle-adapter.ts
+--- a/src/ground-cover/obstacle-adapter.ts
++++ b/src/ground-cover/obstacle-adapter.ts
+@@ -8,2 +8,4 @@ import {
+   type GeometryContext,
++  isNativeSlab,
++  isNativeWall,
+   nodeRegistry,
+@@ -164,3 +166,3 @@ function collectLevelShapes(
+   for (const child of children) {
+-    if (child.type === 'slab') {
++    if (isNativeSlab(child)) {
+       const slab = child
+@@ -183,3 +185,3 @@ function collectLevelShapes(
+     }
+-    if (child.type === 'wall') {
++    if (isNativeWall(child)) {
+       addWallShapes(child, transform, output)
+@@ -219,3 +221,3 @@ function collectFloorPlacedShapes(
+     if (node.type === 'slab' || node.type === 'zone' || node.type === 'wall') continue
+-    const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
++    const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
+     if (!floorPlaced?.collides || floorPlaced.applies?.(node) === false) continue
+@@ -305,3 +307,3 @@ function isGrassObstacleNode(node: AnyNode | undefined): boolean {
+   }
+-  return nodeRegistry.get(node.type)?.capabilities?.floorPlaced?.collides === true
++  return nodeRegistry.forNode(node)?.capabilities?.floorPlaced?.collides === true
+ }

@@ -3,7 +3,7 @@ import type { DuctTerminalNode } from './schema'
 
 export {
   COLLAR_LENGTH,
-  collarPortDiameterIn,
+  collarPortDiameterM,
   getDuctTerminalPorts,
   terminalSystem,
 } from '@pascal-app/core'

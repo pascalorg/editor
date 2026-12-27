@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import {
+  commitTerrainField,
   createTerrainField,
   initSpatialGridSync,
   spatialGridManager,
@@ -10,12 +11,8 @@ import {
 } from '@pascal-app/core'
 import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { raisedRoomFixture } from '../../../core/src/systems/slab/__fixtures__/raised-room'
-import {
-  advanceWallTreatmentLevels,
-  resetWallTreatmentLevels,
-  updateWallTreatmentLevels,
-} from './system'
-import { useWallTreatmentLevelData } from './treatment-level-data'
+import { resolveWallGeometryDependenciesForNodes } from './plain-geometry'
+import { readWallJoints } from './treatment-level-data'
 import { buildTrimGeometry } from './treatments'
 
 test.each([false, true])(
@@ -43,12 +40,23 @@ test.each([false, true])(
       dirtyNodes: new Set([wall.id]),
     })
     spatialGridManager.clear()
-    resetWallTreatmentLevels()
     const stop = initSpatialGridSync()
     const check = (baseAt: (x: number) => number) => {
-      updateWallTreatmentLevels()
-      const data = useWallTreatmentLevelData.getState().byLevelId.get(fixture.level.id)!
-      const support = data.supports!.get(wall.id)!
+      const site = fixture.site
+      const field = useLiveTerrain.getState().fieldOf(site.id)
+      const nodes = useScene.getState().nodes
+      const input = resolveWallGeometryDependenciesForNodes(
+        wall,
+        field ? { ...nodes, [site.id]: { ...site, terrain: commitTerrainField(field) } } : nodes,
+      )
+      const support = input.support!
+      const data = {
+        walls: [wall],
+        supports: new Map([[wall.id, support]]),
+        miterDataByProud: new Map(
+          input.joints!.map((joint) => [joint.offset, readWallJoints(wall, joint)]),
+        ),
+      }
       expect(support.elevation).toBe(0.6)
       for (const side of ['a', 'b'] as const) {
         const geometry = buildTrimGeometry(wall, side, trim, 'skirting', [], data)!
@@ -79,7 +87,6 @@ test.each([false, true])(
       expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(true)
       expect(useScene.getState().dirtyNodes.has(fixture.slabs[0]!.id)).toBe(true)
       if (sliced) {
-        expect(advanceWallTreatmentLevels(0)).toBe(true)
         useScene.setState({ dirtyNodes: new Set() })
         // A new wall input cancels work after geometry has consumed terrain dirty marks.
         useLiveNodeOverrides.getState().set(fixture.walls[1]!.id, { height: 4 })
@@ -90,7 +97,6 @@ test.each([false, true])(
     } finally {
       stop()
       useLiveTerrain.getState().end(fixture.site.id)
-      resetWallTreatmentLevels()
       useLiveNodeOverrides.getState().clearAll()
       spatialGridManager.clear()
       useScene.setState(original)

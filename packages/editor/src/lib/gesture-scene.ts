@@ -1,8 +1,12 @@
 import type { AnyNode, AnyNodeId, DocumentTx, GesturePreview, SceneApi } from '@pascal-app/core'
+import { rebasePatch } from './gesture-changes'
 import { nodePatchesPreview } from './node-patch-preview'
+import { nodeWith, patchWith } from './node-with'
 
 /** The old session API, staged in memory so its apply/restore dance cannot author previews. */
 export function createGestureScene(scene: SceneApi) {
+  // The scene the session began with: a value it only copied from there is not a change.
+  const start = scene.nodes()
   const patches = new Map<AnyNodeId, Partial<AnyNode>>()
   const creates = new Map<AnyNodeId, AnyNode>()
   const deletes = new Set<AnyNodeId>()
@@ -15,7 +19,7 @@ export function createGestureScene(scene: SceneApi) {
     if (deletes.has(id)) return undefined
     const node = creates.get(id) ?? scene.get(id)
     const patch = patches.get(id)
-    return node && patch ? ({ ...node, ...patch } as AnyNode) : node
+    return node && patch ? nodeWith(node, patch) : node
   }
   const api: SceneApi = {
     ...scene,
@@ -32,11 +36,11 @@ export function createGestureScene(scene: SceneApi) {
             ? { enumerable: true, configurable: true }
             : undefined,
       }),
-    update: (id, patch) => patches.set(id, { ...patches.get(id), ...patch } as Partial<AnyNode>),
+    update: (id, patch) => patches.set(id, patchWith(patches.get(id), patch)),
     upsert: (node, parentId) => {
       // The parent travels on the node: a create attaches under it and an update
       // with a new `parentId` reparents, in the commit transaction.
-      const placed = parentId === undefined ? node : ({ ...node, parentId } as AnyNode)
+      const placed = parentId === undefined ? node : nodeWith(node, { parentId })
       if (scene.get(node.id)) {
         api.update(node.id, placed)
       } else {
@@ -81,8 +85,14 @@ export function createGestureScene(scene: SceneApi) {
     commit(tx: DocumentTx) {
       tx.applyNodeChanges({
         create: [...creates.values()].map((node) => ({ node })),
-        update: [...patches].map(([id, data]) => ({ id, data })),
-        delete: [...deletes],
+        update: [...patches].flatMap(([id, data]) => {
+          const current = scene.get(id)
+          // Deleted by someone else meanwhile: it stays deleted.
+          if (!current) return creates.has(id) ? [{ id, data }] : []
+          const patch = start[id] ? rebasePatch(start[id], data, current) : data
+          return Object.keys(patch).length ? [{ id, data: patch }] : []
+        }),
+        delete: [...deletes].filter((id) => scene.get(id)),
       })
     },
   }

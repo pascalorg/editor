@@ -1,4 +1,4 @@
-import { UnitNode as UnitNodeSchema } from '@pascal-app/core'
+import { coreDefinitions, UnitNode as UnitNodeSchema } from '@pascal-app/core'
 import { unitFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -17,7 +17,8 @@ export const unitRenderDefinition: NodeRenderDefinition<typeof UnitNode> & { kin
     return rest
   },
   capabilities: {
-    duplicable: false,
+    ...coreDefinitions['unit'],
+
     deletable: true,
     presettable: false,
   },

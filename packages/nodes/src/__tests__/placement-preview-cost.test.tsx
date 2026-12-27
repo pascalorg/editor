@@ -22,7 +22,7 @@ import { useGridEvents } from '../../../editor/src/hooks/use-grid-events'
 import {
   installMountedScene,
   LevelScene,
-  mount,
+  mountCompiled as mount,
   RegisteredSystems,
   SceneSystems,
   settle,

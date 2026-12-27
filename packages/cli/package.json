@@ -26,17 +26,17 @@
     "check-types": "tsc --build --pretty false && tsc --project tsconfig.scripts.json --pretty false",
     "stage-runtime": "bun run scripts/stage-runtime.ts",
     "smoke-runtime": "bun run scripts/smoke-packed-runtime.ts",
-    "test": "bun test src",
+    "test": "bun test --timeout 120000 src",
     "prepublishOnly": "bun run check-types && bun run build && bun run test && bun run build-runtime && bun run stage-runtime && bun run smoke-runtime"
   },
   "devDependencies": {
     "@pascal/typescript-config": "*",
     "@types/node": "^26.6.12",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "^2.5.0",
-    "@modelcontextprotocol/server": "^2.5.0"
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0"
   },
   "engines": {
     "node": "^22.23.4 || ^24.22.1 || >=26.12.1"

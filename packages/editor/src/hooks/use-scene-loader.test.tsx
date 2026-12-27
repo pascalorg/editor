@@ -79,6 +79,24 @@ const loading: Input = {
 }
 const loaded: Input = { ...loading, isSceneDataLoading: false, loadKey: '1:1' }
 
+test('a progressively displayed scene only arms host saves after the final publication', async () => {
+  const events: boolean[] = []
+  const onLoaderChange = (pending: boolean) => events.push(pending)
+  const loader = await mount({ ...loading, onLoaderChange })
+  for (let stage = 0; stage < 8; stage++) {
+    await loader.update({ ...loading, hasPublishedScene: true, onLoaderChange })
+  }
+  expect(events).toEqual([true])
+  await loader.update({ ...loaded, hasPublishedScene: true, onLoaderChange })
+  await loader.update({
+    ...loaded,
+    hasPublishedScene: true,
+    isViewerSceneReady: true,
+    onLoaderChange,
+  })
+  expect(events).toEqual([true, false])
+})
+
 test('clears when the scene loads and the viewer reports ready', async () => {
   const loader = await mount(loading)
   expect(loader.showLoader()).toBe(true)

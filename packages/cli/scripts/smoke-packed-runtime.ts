@@ -96,6 +96,10 @@ async function checkMcpWithoutWebRuntime(executable: string): Promise<void> {
     if (!tools.tools.some((tool) => tool.name === 'save_scene')) {
       throw new Error('MCP-only mode did not expose save_scene')
     }
+    const review = tools.tools.find((tool) => tool.name === 'review_openings')
+    if (!review?.annotations?.readOnlyHint) {
+      throw new Error('MCP-only mode did not expose review_openings as read-only')
+    }
     const saved = await client.callTool({
       name: 'save_scene',
       arguments: { id: 'mcp-only-project', name: 'MCP only project' },

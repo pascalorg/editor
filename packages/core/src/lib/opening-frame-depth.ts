@@ -1,4 +1,5 @@
 import type { AnyNode, DoorNode, WindowNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { DEFAULT_WALL_THICKNESS, getWallThickness } from '../systems/wall/wall-footprint'
 
 type FrameDepthOpening = Pick<DoorNode | WindowNode, 'frameDepth'>
@@ -32,6 +33,6 @@ export function resolveHostedOpeningFrameDepth(
   const host = opening.parentId ? nodes[opening.parentId] : undefined
   return resolveOpeningFrameDepth(
     opening,
-    host?.type === 'wall' ? getWallThickness(host) : DEFAULT_WALL_THICKNESS,
+    isNativeWall(host) ? getWallThickness(host) : DEFAULT_WALL_THICKNESS,
   )
 }

@@ -2,6 +2,7 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { GeometryScriptSource } from '../geometry-source'
+import { Binding } from '../intent'
 import { SurfacePaintRegion } from './surface-paint-region'
 
 /**
@@ -99,6 +100,14 @@ export const ZoneNode = BaseNode.extend({
     .optional(),
   hasFloor: z.literal(false).optional(),
   hasCeiling: z.literal(false).optional(),
+  // Optional upper limit (own storey, roof). Absent = today's extent:
+  // room floor up to covering ceiling or storey top.
+  top: z
+    .union([
+      Binding.transform(({ value: _, ...choice }) => choice),
+      z.object({ value: z.number().finite() }),
+    ])
+    .optional(),
   // Generic zones remain available for sites and analysis. Architectural
   // room documentation is opt-in so legacy zone behavior is unchanged.
   spaceRole: z.enum(['generic', 'room']).default('generic'),
@@ -134,6 +143,7 @@ export const ZoneNode = BaseNode.extend({
   - floorStepFinish: finish of the room's steps; floorStepOverrides: per-doorway step finishes keyed by door id (or the lower room id), optional step index
   - enclosureStatus: auto-detected, explicitly enclosed, or open
   - clearDimensionPolicy: optional room clear-dimension datum preference
+  - top: optional own storey or roof binding, or a free level-local elevation
   - color: hex color for visual styling
   - metadata: zone metadata (optional)
   `,

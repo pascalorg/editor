@@ -1,4 +1,5 @@
 export {
+  type BuildUpPatch,
   type CutOpeningInput,
   canDetachPart,
   cutOpening,
@@ -8,10 +9,14 @@ export {
   type DetachPartResult,
   defineElementType,
   detachPart,
+  duplicateElementType,
   type ElementOpResult,
   type ExplicitPlacementInput,
+  elementBuildUp,
   type HostedPolicy,
+  linkElementType,
   type OverridePlacementResult,
+  overrideElementBuildUp,
   overridePlacement,
   type PlaceElementInput,
   type PlaceElementSetInput,
@@ -22,6 +27,7 @@ export {
   type SetRepetitionResult,
   setRepetition,
   type UpdateElementTypePatch,
+  unlinkElementType,
   updateElementType,
 } from './element-ops'
 export {

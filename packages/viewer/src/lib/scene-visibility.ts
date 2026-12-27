@@ -43,6 +43,29 @@ type Hold = { original: number; reasons: Set<HiddenReason>; applied?: number }
 type Holder = Object3D & { [HOLD]?: Hold }
 const effectiveHolds = new WeakMap<Object3D, Hold>()
 
+// Only containers that can mask individual instances may bypass a level's
+// isolation. Reuse the same source holds for picking, drawing and captures.
+const isolationBatches = new Map<Object3D, () => void>()
+
+export function registerIsolationBatch(batch: Object3D, sync: () => void): () => void {
+  isolationBatches.set(batch, sync)
+  return () => {
+    isolationBatches.delete(batch)
+  }
+}
+
+export function isIsolationBatch(object: Object3D): boolean {
+  return isolationBatches.has(object)
+}
+
+export function syncIsolationBatches(): void {
+  for (const sync of isolationBatches.values()) sync()
+}
+
+export function isIsolatedOut(source: Object3D): boolean {
+  return effectiveHolds.get(source)?.reasons.has('isolated') ?? false
+}
+
 /** A level's isolation mask must not hide separately isolated compiled descendants. */
 export function sceneMaskIgnoring(obj: Object3D, ignored: readonly HiddenReason[]): number {
   const hold = effectiveHolds.get(obj)
@@ -113,7 +136,12 @@ export function temporarilyShowShadowOnly(root: Object3D): () => void {
  * whole, whatever the user isolated.
  */
 export function temporarilyShowPresentation(root: Object3D): () => void {
-  return temporarilyShowHeld(root, ['shadow-only', 'isolated'])
+  const restore = temporarilyShowHeld(root, ['shadow-only', 'isolated'])
+  syncIsolationBatches()
+  return () => {
+    restore()
+    syncIsolationBatches()
+  }
 }
 
 /**
@@ -179,11 +207,9 @@ function temporarilyShowHeld(root: Object3D, lifted: readonly HiddenReason[]): (
 function heldMask(original: number, reasons: ReadonlySet<HiddenReason>): number {
   if (!reasons.size) return original
   let mask = original & ~(1 << SCENE_LAYER)
-  if (reasons.has('isolated') || reasons.has('xray') || reasons.has('unmerged'))
-    mask &= ~(1 << SHADOW_ONLY_LAYER)
   if (reasons.has('batched') || reasons.has('wall-batched')) mask |= 1 << BATCHED_LAYER
-  else if (!reasons.has('isolated') && reasons.has('shadow-only')) mask |= 1 << SHADOW_ONLY_LAYER
-  if (reasons.has('xray') || reasons.has('unmerged'))
+  else if (reasons.has('shadow-only')) mask |= 1 << SHADOW_ONLY_LAYER
+  if (reasons.has('isolated') || reasons.has('xray') || reasons.has('unmerged'))
     mask &= ~((1 << SHADOW_ONLY_LAYER) | (1 << BATCHED_LAYER))
   return mask
 }

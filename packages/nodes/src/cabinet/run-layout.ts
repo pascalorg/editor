@@ -10,6 +10,7 @@ import {
   getWallBodyCenterOffset,
   getWallBodyLine,
   getWallFaceOffsets,
+  queryWalls,
   resolveLevelId,
 } from '@pascal-app/core'
 
@@ -186,10 +187,8 @@ export function runWallConstraints(
 ): RunWallConstraints {
   const levelId = levelIdForRun(run, nodes)
   if (!levelId) return { left: OPEN_RUN_END, right: OPEN_RUN_END }
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode =>
-      node?.type === 'wall' &&
-      resolveLevelId(node, nodes as Record<AnyNodeId, AnyNode>) === levelId,
+  const walls = queryWalls(nodes).filter(
+    (wall) => resolveLevelId(wall, nodes as Record<AnyNodeId, AnyNode>) === levelId,
   )
   if (walls.length === 0) return { left: OPEN_RUN_END, right: OPEN_RUN_END }
   const minX = modules.length > 0 ? runMinX(modules) : -run.width / 2

@@ -1,7 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/server'
+import { registerBuiltinEditRules } from '@pascal-app/core'
 import { forkSceneGraph, type SceneGraph } from '@pascal-app/core/clone-scene-graph'
-import { AnyNode as AnyNodeSchema } from '@pascal-app/core/schema'
+import { normalizeScene } from '@pascal-app/core/scene-migrations'
 import { z } from 'zod'
+import { parseRegisteredNode } from '../../bridge/parse-registered-node'
 import type { SceneOperations } from '../../operations'
 import { ADDITIVE_TOOL_ANNOTATIONS } from '../annotations'
 import { ProtocolErrorCode, throwMcpError } from '../errors'
@@ -45,18 +47,20 @@ export const generateVariantsOutput = {
 }
 
 /**
- * Count how many nodes in a graph fail `AnyNode` validation. Used to keep the
+ * Count how many nodes in a graph fail registered schema validation. Used to keep the
  * tool from returning silently corrupt variants.
  */
 function countInvalidNodes(graph: SceneGraph): number {
   let invalid = 0
   for (const node of Object.values(graph.nodes)) {
-    if (!AnyNodeSchema.safeParse(node).success) invalid++
+    if (!parseRegisteredNode(node, (id) => graph.nodes[id]).success) invalid++
   }
   return invalid
 }
 
 export function registerGenerateVariants(server: McpServer, bridge: SceneOperations): void {
+  // Its variants are settled by these rules, whatever operations it is given.
+  registerBuiltinEditRules()
   server.registerTool(
     'generate_variants',
     {
@@ -76,7 +80,7 @@ export function registerGenerateVariants(server: McpServer, bridge: SceneOperati
         if (!loaded) {
           throwMcpError(ProtocolErrorCode.InvalidParams, 'scene_not_found', { id: baseSceneId })
         }
-        base = loaded.graph
+        base = normalizeScene(loaded.graph, { storedGraph: 'repair', strict: true }).scene
         baseName = loaded.name
       } else {
         base = bridge.exportSceneGraph()

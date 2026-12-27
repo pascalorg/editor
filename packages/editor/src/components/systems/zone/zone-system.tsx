@@ -1,5 +1,5 @@
 import { sceneRegistry, useScene, type ZoneNode } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { useViewer, useVisibleZones } from '@pascal-app/viewer'
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import { type Group, MathUtils, type Mesh } from 'three'
@@ -28,6 +28,7 @@ export const ZoneSystem = () => {
     return () => useViewer.getState().setShowZones(true)
   }, [active])
 
+  const zones = useVisibleZones()
   useFrame((_, delta) => {
     if (!useViewer.getState().showZones) return
 
@@ -35,11 +36,10 @@ export const ZoneSystem = () => {
     // During any active interaction zone labels step back entirely.
     const zoneLabelsHidden =
       resolveOverlayPolicy(useInteractionScope.getState().scope).zoneLabels === 'hidden'
-    const zones = sceneRegistry.byType.zone || new Set()
     const nodes = useScene.getState().nodes
     const lerpSpeed = 10 * delta
 
-    zones.forEach((zoneId) => {
+    zones?.forEach((zoneId) => {
       const obj = sceneRegistry.nodes.get(zoneId)
       if (!obj) return
 

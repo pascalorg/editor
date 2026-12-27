@@ -168,7 +168,12 @@ export const extractWallSelectionRay = (
     otherHits.push({
       distance: hit.distance,
       ownership,
-      hostedByThisWall: ownership === 'selectable' && isInSubtree(hit.object, wallRoot),
+      hostedByThisWall:
+        ownership === 'selectable' &&
+        (isInSubtree(hit.object, wallRoot) ||
+          (!!(wallRoot as { userData?: { nodeId?: string } } | null)?.userData?.nodeId &&
+            (hit.object as { userData?: { parentId?: string } }).userData?.parentId ===
+              (wallRoot as { userData: { nodeId: string } }).userData.nodeId)),
     })
   }
   return { wallHitDistance: e.distance, otherHits }

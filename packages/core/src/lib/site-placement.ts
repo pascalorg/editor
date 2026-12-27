@@ -1,3 +1,4 @@
+import { levelById, queryNodes } from '../runtime/node-queries'
 /**
  * The site a building stands on, read the way an agent draws with it, and where the building's
  * footprint goes on it.
@@ -307,14 +308,12 @@ export function buildingStreet(nodes: Nodes, buildingId?: string | null): P {
  * they leave nothing.
  */
 export function siteSetbackEnvelope(
-  site: SiteEdges & Pick<SiteNode, 'setbacks' | 'sightTriangleFt'>,
+  site: SiteEdges & Pick<SiteNode, 'setbacks' | 'sightTriangle'>,
 ): P[] {
   const points = (site.polygon?.points ?? []) as P[]
   if (!site.setbacks || points.length < 3) return []
   const sightTriangleM =
-    typeof site.sightTriangleFt === 'number' && site.sightTriangleFt > 0
-      ? site.sightTriangleFt * 0.3048
-      : 0
+    typeof site.sightTriangle === 'number' && site.sightTriangle > 0 ? site.sightTriangle : 0
   return setbackEnvelope(points, site.setbacks, siteFrontEdge(site), {
     streetEdges: (site.streetEdges ?? []).filter((i) => Number.isFinite(i)),
     sightTriangleM,
@@ -443,30 +442,29 @@ function groundOf(site: SiteNode, lot: readonly Pt[]): SiteGround {
 /* ------------------------------------------------- what stands where */
 
 function sitesOf(nodes: Nodes): SiteNode[] {
-  return Object.values(nodes).filter((node): node is SiteNode => node.type === 'site')
+  return queryNodes<SiteNode>(nodes, { type: 'site' })
 }
 
 function buildingsOf(nodes: Nodes): BuildingNode[] {
-  return Object.values(nodes).filter((node): node is BuildingNode => node.type === 'building')
+  return queryNodes<BuildingNode>(nodes, { type: 'building' })
 }
 
 function buildingLevels(nodes: Nodes, building: BuildingNode): LevelNode[] {
   return (building.children ?? [])
-    .map((id) => nodes[id])
-    .filter((node): node is LevelNode => node?.type === 'level')
+    .map((id) => levelById(nodes, id))
+    .filter((node) => node !== undefined)
 }
 
 /** The building a level belongs to. */
 function levelBuilding(nodes: Nodes, levelId: string): BuildingNode | null {
-  const level = nodes[levelId]
+  const level = levelById(nodes, levelId)
   const parent = level?.parentId ? nodes[level.parentId] : undefined
   return parent?.type === 'building' ? parent : null
 }
 
 function siteOfBuilding(nodes: Nodes, building: BuildingNode | null): SiteNode | null {
   const parent = building?.parentId ? nodes[building.parentId] : undefined
-  if (parent?.type === 'site') return parent
-  return sitesOf(nodes)[0] ?? null
+  return (parent?.type === 'site' ? parent : undefined) ?? sitesOf(nodes)[0] ?? null
 }
 
 /**
@@ -506,7 +504,8 @@ export function buildingFootprintRings(nodes: Nodes, building: BuildingNode): P[
     }
     for (const id of level.children ?? []) {
       const child = nodes[id]
-      if (child?.type === 'zone' && child.polygon.length >= 3) loops.push(child.polygon)
+      const room = child?.type === 'zone' ? child : undefined
+      if (room && room.polygon.length >= 3) loops.push(room.polygon)
     }
   }
   if (loops.length === 0) return []
@@ -727,8 +726,8 @@ function onSite(
   siteId: string,
   levelId: string | null | undefined,
 ): { building: BuildingNode | null; stored: SiteNode | null } {
-  const site = nodes[siteId]
-  if (site?.type !== 'site') return { building: null, stored: null }
+  const site = nodes[siteId]?.type === 'site' ? nodes[siteId] : undefined
+  if (!site) return { building: null, stored: null }
   const viewed = levelId ? levelBuilding(nodes, levelId) : null
   return {
     building:
@@ -837,7 +836,7 @@ export function siteBrief(
     parcel: parcel
       ? {
           ...(parcel.apn ? { apn: parcel.apn } : {}),
-          ...(parcel.lotAreaSqFt ? { lotAreaSqFt: parcel.lotAreaSqFt } : {}),
+          ...(parcel.lotArea ? { lotAreaSqFt: parcel.lotArea / 0.09290304 } : {}),
           ...(parcel.source ? { source: parcel.source } : {}),
           ...(parcel.notes?.length ? { notes: parcel.notes } : {}),
         }

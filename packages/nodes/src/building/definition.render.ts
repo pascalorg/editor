@@ -1,4 +1,8 @@
-import { BuildingNode as BuildingNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import {
+  BuildingNode as BuildingNodeSchema,
+  coreDefinitions,
+  storedPlacementFrame,
+} from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { BuildingNode } from './schema'
@@ -18,11 +22,12 @@ export const buildingRenderDefinition: NodeRenderDefinition<typeof BuildingNode>
     return rest
   },
   capabilities: {
+    ...coreDefinitions['building'],
     movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: false,
     // Building is a container — sidebar / building switcher drive
     // selection, never 3D click. Same reasoning as `level` / `site`.
-    duplicable: false,
+
     deletable: false,
     floorplanLevelContainer: true,
     presettable: false,

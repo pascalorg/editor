@@ -12,7 +12,14 @@ import {
 } from '../schema'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
 import * as footprint from '../systems/wall/wall-footprint'
-import { roomWallInputs, roomWallStation, usesDocumentRoomGeometry } from './room-wall-inputs'
+import * as joined from '../systems/wall/wall-joins'
+import { deriveWallLinks } from '../systems/wall/wall-joins'
+import {
+  roomWallInputSteps,
+  roomWallInputs,
+  roomWallStation,
+  usesDocumentRoomGeometry,
+} from './room-wall-inputs'
 
 test.each(['catalog', 'script', 'cutout', 'mounted', 'wall', 'slab', 'ceiling'] as const)(
   'hosted %s item selects the document path only when it does not cut its wall',
@@ -64,6 +71,29 @@ test.each(['catalog', 'script', 'cutout', 'mounted', 'wall', 'slab', 'ceiling'] 
     expect(roomWallInputs(nodes, level.id)).toHaveLength(document ? 1 : 0)
   },
 )
+
+test('a large level can pause while preparing analytic wall inputs', () => {
+  const walls = Array.from({ length: 96 }, (_, i) =>
+    WallNode.parse({
+      id: `wall_pause${i}`,
+      parentId: 'level_pause',
+      start: [0, i],
+      end: [4, i],
+    }),
+  )
+  const level = LevelNode.parse({ id: 'level_pause', children: walls.map((wall) => wall.id) })
+  const nodes = Object.fromEntries([level, ...walls].map((node) => [node.id, node]))
+  const steps = roomWallInputSteps(nodes, level.id)
+  let count = 0
+  let result = steps.next()
+  while (!result.done) {
+    count++
+    result = steps.next()
+  }
+  expect(count).toBeGreaterThanOrEqual(walls.length)
+  expect(result.value).toHaveLength(walls.length)
+  expect(result.value).toEqual(roomWallInputs(nodes, level.id))
+})
 
 test('room walls use mitered document footprints, assembled levels and opening cuts', () => {
   const building = BuildingNode.parse({
@@ -125,7 +155,7 @@ test('an opening-only revision reuses miters while updating its cut', () => {
   })
   const nodes = Object.fromEntries([level, wall, door].map((node) => [node.id, node]))
   const initial = roomWallInputs(nodes, level.id)
-  const miters = spyOn(footprint, 'calculateLevelMiters')
+  const miters = spyOn(joined, 'calculateWallMiters')
   try {
     const changed = roomWallInputs({ ...nodes, [door.id]: { ...door, width: 1.5 } }, level.id)
     expect(changed[0]!.openings[0]!.t0).toBe(0.3125)
@@ -163,6 +193,8 @@ test.each(['frontSide', 'backSide'] as const)(
         thickness: 0.11,
       }),
     ]
+    const rows = deriveWallLinks(walls)
+    for (const w of walls) w.links = rows.get(w.id)!
     const nodes = Object.fromEntries([level, ...walls].map((node) => [node.id, node]))
     const before = roomWallInputs(nodes, level.id).find((wall) => wall.id === 'wall_partition')!
     // Headless callers can update a record in place; the miter key must still invalidate.
@@ -194,7 +226,7 @@ test('dependency capture and room inputs share one miter solution', () => {
   const level = LevelNode.parse({ id: 'level_shared_miters' })
   const wall = WallNode.parse({ id: 'wall_shared', parentId: level.id, start: [0, 0], end: [4, 0] })
   const nodes = { [level.id]: level, [wall.id]: wall }
-  const calculate = spyOn(footprint, 'calculateLevelMiters')
+  const calculate = spyOn(joined, 'calculateWallMiters')
   try {
     getCachedLevelMiters(level.id, [wall])
     const before = roomWallInputs(nodes, level.id)
@@ -216,9 +248,18 @@ test('miter cache revisions detect a mutated wall in the same array', () => {
     WallNode.parse({ id: 'wall_mutable_a', start: [0, 0], end: [4, 0] }),
     WallNode.parse({ id: 'wall_mutable_b', start: [4, 0], end: [4, 4] }),
   ]
+  const rows = deriveWallLinks(walls)
+  for (const w of walls) w.links = rows.get(w.id)!
   const first = getCachedLevelMiters('level_mutable', walls)
   const before = footprint.getWallPlanFootprint(walls[1]!, first)
-  expect(getCachedLevelMiters('level_mutable', walls)).toBe(first)
+  const serialize = spyOn(JSON, 'stringify')
+  try {
+    const same = getCachedLevelMiters('level_mutable', walls)
+    expect(serialize).not.toHaveBeenCalled()
+    expect(same).toBe(first)
+  } finally {
+    serialize.mockRestore()
+  }
   walls[0]!.thickness = 0.6
   const next = getCachedLevelMiters('level_mutable', walls)
   const after = footprint.getWallPlanFootprint(walls[1]!, next)

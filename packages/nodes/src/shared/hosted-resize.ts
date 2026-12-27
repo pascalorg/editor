@@ -74,7 +74,7 @@ export function hostedChildUpdates(
                   (value, index) => (value + recipeBounds.max[index]!) / 2,
                 ) as [number, number, number],
               }
-            : nodeRegistry.get(child.type)?.capabilities.dragBounds?.(child, before)
+            : nodeRegistry.forNode(child)?.capabilities.dragBounds?.(child, before)
       if (!bounds) continue
       const center = bounds.center ?? [0, bounds.size[1] / 2, 0]
       const localBounds = {

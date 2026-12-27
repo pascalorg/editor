@@ -62,7 +62,8 @@ beforeEach(async () => {
       } as unknown as AnyNodeDefinition,
       {
         kind: 'window',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 5,
         schema: WindowNode,
         category: 'structure',
         defaults: () => ({}),
@@ -75,7 +76,8 @@ beforeEach(async () => {
       } as unknown as AnyNodeDefinition,
       {
         kind: 'roof',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 5,
         schema: RoofNode,
         category: 'structure',
         defaults: () => ({}),
@@ -84,7 +86,8 @@ beforeEach(async () => {
       } as unknown as AnyNodeDefinition,
       {
         kind: 'wall',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 13,
         schema: WallNode,
         category: 'structure',
         defaults: () => ({}),

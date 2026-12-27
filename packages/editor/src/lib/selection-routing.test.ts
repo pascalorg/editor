@@ -2,10 +2,12 @@ import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   BlockNode,
+  ElevatorNode,
   emitter,
   nodeRegistry,
   registerNode,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { z } from 'zod'
@@ -34,9 +36,9 @@ describe('building entry from either canvas', () => {
       parentId: building.id,
       children: ['wall_pick'],
     }
-    const wall = { id: 'wall_pick', type: 'wall', parentId: level.id }
+    const wall = WallNode.parse({ id: 'wall_pick', parentId: level.id, start: [0, 0], end: [4, 0] })
     const shelf = { id: 'shelf_pick', type: 'shelf', parentId: wall.id }
-    const elevator = { id: 'elevator_pick', type: 'elevator', parentId: building.id }
+    const elevator = ElevatorNode.parse({ id: 'elevator_pick', parentId: building.id })
     const nodes = Object.fromEntries(
       [building, level, wall, shelf, elevator].map((node) => [node.id, node]),
     ) as Record<string, AnyNode>
@@ -75,7 +77,7 @@ describe('building entry from either canvas', () => {
     const previousEditor = useEditor.getState()
     const building = { id: 'building_plan', type: 'building', children: ['level_plan'] }
     const level = { id: 'level_plan', type: 'level', level: 0, parentId: building.id, children: [] }
-    const wall = { id: 'wall_plan', type: 'wall', parentId: level.id }
+    const wall = { id: 'wall_plan', type: 'wall', parentId: level.id, containedIn: level.id }
     const spawn = { id: 'spawn_plan', type: 'spawn', parentId: level.id }
     const ground = { id: 'surface-material_plan', type: 'surface-material', parentId: 'site_plan' }
     const siteFence = { id: 'fence_plan', type: 'fence', parentId: 'site_plan' }

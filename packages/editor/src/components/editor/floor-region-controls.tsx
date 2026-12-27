@@ -8,6 +8,7 @@ import {
   resolveCeilingHeight,
   roomFloorElevation,
   sceneRegistry,
+  TUNING,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -82,6 +83,7 @@ import {
 } from '../../lib/paint-isolation'
 import { paintableLevelIds } from '../../lib/paint-levels'
 import { usePaintRegionMode } from '../../lib/paint-region-mode'
+import { swallowNextClick } from '../../lib/swallow-click'
 import {
   cancelTerraceDraft,
   terraceDraftActive,
@@ -96,7 +98,6 @@ import {
   DRAFT_LABEL_Y_OFFSET,
   DraftMeasurementLabel,
 } from '../tools/shared/draft-measurement-label'
-import { swallowNextClick } from './handles/use-handle-drag'
 import { RoomFloorHighlight3D } from './room-floor-highlight'
 
 // An outline on a room's floor, in 3D and on the plan: the paint tool's
@@ -109,8 +110,6 @@ import { RoomFloorHighlight3D } from './room-floor-highlight'
 const DRAFT_COLOR = '#818cf8'
 const DRAFT_COLOR_LIGHT_PLAN = '#6366f1'
 const INVALID_COLOR = '#ef4444'
-/** How close (screen pixels) a click lands to the first point to close the polygon, in 3D and on the plan. */
-const CLOSE_RADIUS_PX = 10
 /** The 3D close radius (m) when the camera cannot say how big a pixel is. */
 const CLOSE_RADIUS_3D_FALLBACK = 0.2
 const PREVIEW_LIFT = 0.012
@@ -276,7 +275,7 @@ export function bindFloorRegionPointer(
     event.stopPropagation()
     // The click the browser synthesizes from this release belongs to the draft:
     // it must not deselect what the commit just selected.
-    swallowNextClick()
+    swallowNextClick(event)
     useViewer.getState().setInputDragging(true)
     releaseFloorRegion(closeRadius())
     setTimeout(() => useViewer.getState().setInputDragging(false), 0)
@@ -709,7 +708,7 @@ function FloorRegionPreview3D({ mode }: { mode: FloorRegionMode }) {
 }
 
 /**
- * The 3D close radius: CLOSE_RADIUS_PX at the polygon's first point's depth,
+ * The 3D close radius: TUNING.close.regionPx at the polygon's first point's depth,
  * so closing feels the same zoomed in or out.
  */
 export function floorRegionCloseRadius3D(
@@ -728,7 +727,7 @@ export function floorRegionCloseRadius3D(
     perPixel = (2 * distance * Math.tan((perspective.fov * Math.PI) / 360)) / viewportHeight
   }
   return Number.isFinite(perPixel) && perPixel > 0
-    ? CLOSE_RADIUS_PX * perPixel
+    ? TUNING.close.regionPx * perPixel
     : CLOSE_RADIUS_3D_FALLBACK
 }
 
@@ -908,7 +907,7 @@ export function FloorRegionControls2D({ levelId }: { levelId: string | null }) {
         if (!(event.target instanceof Element) || event.target.closest('foreignObject')) return null
         return resolveFloorRegionPlanPoint(levelId, event.clientX, event.clientY)
       },
-      () => CLOSE_RADIUS_PX * upp.current,
+      () => TUNING.close.regionPx * upp.current,
     )
   }, [levelId, mode])
   return <g ref={ref}>{mode && <FloorRegionPreview2D levelId={levelId} />}</g>

@@ -37,14 +37,12 @@ import type {
   PipeSegmentNode,
   PipeTrapNode,
   RidgeVentNode,
-  RoofNode,
   RoofSegmentNode,
   ScanNode,
   SeparatorNode,
   ShelfNode,
   SiteNode,
   SkylightNode,
-  SlabNode,
   SolarPanelNode,
   SpawnNode,
   StairNode,
@@ -104,6 +102,8 @@ export interface GridEvent {
 export interface NodeEvent<T extends AnyNode = AnyNode> {
   /** Full address of the hit placement/part, when the mesh provides one. */
   subId?: string
+  /** On a click: the part of the already selected node under the pointer (`subTarget`). */
+  part?: string
   node: T
   position: [number, number, number]
   localPosition: [number, number, number]
@@ -131,19 +131,19 @@ export type LevelEvent = NodeEvent<LevelNode>
 export type LeanToExtensionEvent = NodeEvent<LeanToExtensionNode>
 export type ZoneEvent = NodeEvent<ZoneNode>
 export type ShelfEvent = NodeEvent<ShelfNode>
-export type SlabEvent = NodeEvent<SlabNode>
+export type SlabEvent = NodeEvent<Extract<AnyNode, { type: 'slab' }>>
 export type SpawnEvent = NodeEvent<SpawnNode>
 export type CeilingEvent = NodeEvent<CeilingNode>
 export type ColumnEvent = NodeEvent<ColumnNode>
 export type ConstructionDimensionEvent = NodeEvent<ConstructionDimensionNode>
 export type BlockEvent = NodeEvent<BlockNode>
-export type RoofEvent = NodeEvent<RoofNode>
+export type RoofEvent = NodeEvent<Extract<AnyNode, { type: 'roof' }>>
 export type RoofSegmentEvent = NodeEvent<RoofSegmentNode>
 export type StairEvent = NodeEvent<StairNode>
 export type StairSegmentEvent = NodeEvent<StairSegmentNode>
 export type StructuralGridEvent = NodeEvent<StructuralGridNode>
-export type WindowEvent = NodeEvent<WindowNode>
-export type DoorEvent = NodeEvent<DoorNode>
+export type WindowEvent = NodeEvent<Extract<AnyNode, { type: 'window' }>>
+export type DoorEvent = NodeEvent<Extract<AnyNode, { type: 'door' }>>
 export type ElevatorEvent = NodeEvent<ElevatorNode>
 export type UnitEvent = NodeEvent<UnitNode>
 export type ScanEvent = NodeEvent<ScanNode>
@@ -185,8 +185,15 @@ export const eventSuffixes = [
 
 export type EventSuffix = (typeof eventSuffixes)[number]
 
+// Kind-specific tools consume the native construction. General occurrences
+// with the same class remain selectable through the generic node event.
+type NativeKinds = Extract<AnyNode, { shapeSource: { kind: 'native' } }>['type']
+type KindEventNode = Exclude<
+  AnyNode,
+  { type: NativeKinds; shapeSource?: import('../schema/nodes/element').ElementShapeSource }
+>
 type NodeEvents = {
-  [N in AnyNode as `${N['type']}:${EventSuffix}`]: NodeEvent<N>
+  [N in KindEventNode as `${N['type']}:${EventSuffix}`]: NodeEvent<N>
 }
 
 type GridEvents = {
@@ -323,6 +330,8 @@ export interface CameraControlFrameEvent {
 }
 
 export interface CameraPose {
+  /** Apply the target and framing together, e.g. when centering an inspection pick. */
+  immediate?: boolean
   position: [number, number, number]
   target: [number, number, number]
   projection: 'perspective' | 'orthographic'
@@ -353,7 +362,8 @@ type CameraControlEvents = {
 }
 
 type ToolEvents = {
-  'tool:cancel': undefined
+  /** `history`: asked by undo or redo, which goes ahead when no tool had anything to drop. */
+  'tool:cancel': { history: true } | undefined
 }
 
 type GuideEvents = {
@@ -379,6 +389,15 @@ type WindowAnimationEvents = {
 type ProceduralMotionEvents = {
   /** A procedural item's commanded run (`motionCommand.sequence`) has its moving parts at rest. */
   'procedural:motion-settled': { nodeId: AnyNodeId; sequence: number }
+}
+
+type MechanismEvents = {
+  /**
+   * A mechanism that moves solid parts through the node's own geometry (`capabilities.mechanism`)
+   * has brought them to rest at the pose it was switched to, and that geometry is rebuilt there.
+   * What reads the built geometry (the walkthrough's collider) can read it again.
+   */
+  'mechanism:settled': { nodeId: AnyNodeId }
 }
 
 type ThumbnailEvents = {
@@ -468,6 +487,7 @@ type EditorEvents = GridEvents &
   RoomPresetEvents &
   SelectionEvents &
   InteractionEvents &
-  ProceduralMotionEvents
+  ProceduralMotionEvents &
+  MechanismEvents
 
 export const emitter = mitt<EditorEvents>()

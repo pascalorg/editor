@@ -21,7 +21,7 @@ export function railingFencedRoomIds(
   spans: readonly BoundarySpan[],
   railingIds: ReadonlySet<string>,
 ): Set<string> {
-  const railings = spans.filter((span) => span.kind === 'wall' && railingIds.has(span.boundaryId))
+  const railings = spans.filter((span) => span.mode === 'body' && railingIds.has(span.boundaryId))
   const fenced = new Set<string>()
   for (const span of railings) {
     const behind = railings

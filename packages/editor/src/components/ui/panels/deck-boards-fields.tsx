@@ -1,20 +1,6 @@
 'use client'
 
-import {
-  type AnyNodeId,
-  DECK_BOARD_GAPS,
-  DECK_BOARD_SIZES,
-  DECK_BOARD_STOCK,
-  type DeckBoardDirection,
-  type DeckBoardSize,
-  deckBoardSettings,
-  deckJoistSpacingLimit,
-  inchFractionLabel,
-  type MessageDescriptor,
-  setZoneIntent,
-  usePascalI18n,
-  useScene,
-} from '@pascal-app/core'
+import { DECK_BOARD_GAPS, DECK_BOARD_SIZES, DECK_BOARD_STOCK, type DeckBoardDirection, type DeckBoardSize, deckBoardSettings, deckJoistSpacingLimit, inchFractionLabel, type MessageDescriptor, setZoneIntent, usePascalI18n, useScene, nodeAt } from '@pascal-app/core'
 import type { ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { applyRoomPlan } from '../../../lib/room-structure-commands'
@@ -72,8 +58,8 @@ export function DeckBoardsFields({ zoneId }: { zoneId: string }) {
   const i18n = usePascalI18n()
   const deck = useScene(
     useShallow((scene) => {
-      const zone = scene.nodes[zoneId as AnyNodeId]
-      if (zone?.type !== 'zone' || zone.roomType !== 'deck') return null
+      const zone = nodeAt(scene.nodes, zoneId, 'zone')
+      if (!zone || zone.roomType !== 'deck') return null
       return deckBoardSettings(zone)
     }),
   )

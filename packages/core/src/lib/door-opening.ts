@@ -1,8 +1,13 @@
-import type { DoorNode } from '../schema'
+import {
+  type DoorNode,
+  doorMounting,
+  doorOperator,
+  doorOperatorHeight,
+  isOutboardSlidingStyle,
+} from '../schema/nodes/door'
 import { openingHostFacing } from './opening-casing'
 
-/** Leaf centre relative to the full opening centre, in the door's own frame (metres). */
-export function getDoorOpeningSize(door: {
+export type DoorOpeningInput = {
   width: number
   height: number
   doorType?: string
@@ -11,20 +16,43 @@ export function getDoorOpeningSize(door: {
   sidelightLeft?: number
   sidelightRight?: number
   transomHeight?: number
-}): { width: number; height: number; leafOffsetX: number } {
-  const swing =
+  slidingStyle?: DoorNode['slidingStyle']
+  operator?: DoorNode['operator']
+  operatorHeight?: number
+  mounting?: DoorNode['mounting']
+}
+
+/**
+ * The wall cutout a door fills, and its leaf centre relative to the cutout centre, in the door's
+ * own frame (metres). Bottom to top the cutout stacks the leaves (`height`), the head an exposed
+ * operator box takes in the reveal (`headHeight`, 0 for every other door) and the transom.
+ */
+export function getDoorOpeningSize(door: DoorOpeningInput): {
+  width: number
+  height: number
+  leafOffsetX: number
+  headHeight: number
+} {
+  // Fixed lights frame a swing leaf, and the fixed side panels and transom an outboard sliding one.
+  const lights =
     !door.source &&
     door.openingKind !== 'opening' &&
     (!door.doorType ||
       door.doorType === 'hinged' ||
       door.doorType === 'double' ||
-      door.doorType === 'french')
-  const left = swing ? (door.sidelightLeft ?? 0) : 0
-  const right = swing ? (door.sidelightRight ?? 0) : 0
+      door.doorType === 'french' ||
+      (door.doorType === 'sliding' && isOutboardSlidingStyle(door.slidingStyle)))
+  const left = lights ? (door.sidelightLeft ?? 0) : 0
+  const right = lights ? (door.sidelightRight ?? 0) : 0
+  const headHeight =
+    !door.source && doorOperator(door) === 'exposed' && doorMounting(door) === 'reveal'
+      ? doorOperatorHeight(door)
+      : 0
   return {
     width: door.width + left + right,
-    height: door.height + (swing ? (door.transomHeight ?? 0) : 0),
+    height: door.height + headHeight + (lights ? (door.transomHeight ?? 0) : 0),
     leafOffsetX: (left - right) / 2,
+    headHeight,
   }
 }
 

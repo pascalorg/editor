@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { nodeRegistry, SiteNode, WallNode } from '@pascal-app/core'
+import { elementBaseKind, nodeRegistry, SiteNode, WallNode } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { Suspense } from 'react'
 import type { Mesh } from 'three'
@@ -30,7 +30,8 @@ test('baked daylight ground survives walls X-ray while the parcel hides, with an
   ] as const)
     nodeRegistry._register({
       kind,
-      schemaVersion: 1,
+      elementBase: !!elementBaseKind(kind),
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
       extensions: { 'pascal:viewer': { family } },
     } as never)
   const site = SiteNode.parse({ id: 'site_baked_ground' })

@@ -56,6 +56,12 @@ export const VOCABULARY: VocabularyRow[] = [
     status: 'adopted',
   },
   {
+    concept: 'Upright wall mount yaw offset in radians',
+    pascal: 'SurfaceBinding.wallYaw',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
     concept: 'Element surface binding',
     pascal: 'element.surfaceBinding',
     area: 'intent',
@@ -128,18 +134,32 @@ export const VOCABULARY: VocabularyRow[] = [
     concept: 'Document units',
     pascal: 'metres, radians',
     area: 'common',
-    status: 'to-fix',
-    why: 'Lengths and angles use SI except legacy imperial fields: pipe diameter in inches (packages/core/src/schema/nodes/pipe-segment.ts:43), sight triangles in feet and contours in inches/feet (packages/core/src/schema/nodes/site.ts:116).',
+    status: 'kept',
+    why: 'Lengths use metres and areas square metres. Existing degree fields retain their declared units. Insulation R is a US product rating.',
     ifc: 'SI',
   },
-  {
-    concept: 'Typed common properties',
-    pascal: 'common properties',
-    area: 'common',
-    status: 'to-add',
-    why: 'Exterior, load-bearing, fire rating, acoustic rating, thermal transmittance, mark and classification are not typed common traits yet; imported property sets remain in metadata.ifcPsets.',
-    ifc: 'Pset_*Common, Tag, IfcClassificationReference',
-  },
+  ...['element', 'element-type'].flatMap((owner) =>
+    Object.entries({
+      isExternal: 'Exterior exposure',
+      loadBearing: 'Load-bearing status',
+      fireRating: 'Fire rating',
+      acousticRating: 'Acoustic rating',
+      thermalTransmittance: 'Thermal transmittance',
+      mark: 'Mark',
+      classification: 'Classification',
+    }).map(([key, concept]) => ({
+      concept: (owner === 'element' ? 'Occurrence ' : 'Type ') + concept.toLowerCase(),
+      pascal: `${owner}.${key}`,
+      area: 'common' as const,
+      status: 'adopted' as const,
+      ifc:
+        key === 'mark'
+          ? 'Tag'
+          : key === 'classification'
+            ? 'IfcClassificationReference'
+            : 'Pset_*Common',
+    })),
+  ),
   {
     concept: 'Node record discriminator',
     pascal: 'base.object',
@@ -199,6 +219,12 @@ export const VOCABULARY: VocabularyRow[] = [
     status: 'adopted',
   },
   {
+    concept: 'Editable occurrence run, trade, system, material, specification and comment',
+    pascal: 'base.distribution',
+    area: 'common',
+    status: 'adopted',
+  },
+  {
     concept: 'Instance scale prohibition',
     pascal: 'element.scale',
     area: 'element-base',
@@ -245,6 +271,26 @@ export const VOCABULARY: VocabularyRow[] = [
     status: 'adopted',
     ifc: 'IfcRelDefinesByType',
     revit: 'Type',
+  },
+  {
+    concept: 'Instance material layer set override',
+    pascal: 'element.layerSet',
+    area: 'element-base',
+    status: 'adopted',
+    ifc: 'IfcMaterialLayerSet',
+  },
+  {
+    concept: 'Instance material profile set override',
+    pascal: 'element.profileSet',
+    area: 'element-base',
+    status: 'adopted',
+    ifc: 'IfcMaterialProfileSet',
+  },
+  {
+    concept: 'Native body before the first type construction',
+    pascal: 'element.untypedBody',
+    area: 'element-base',
+    status: 'adopted',
   },
   {
     concept: 'Instance geometry source',
@@ -330,6 +376,20 @@ export const VOCABULARY: VocabularyRow[] = [
     pascal: 'element-type.paramSchema',
     area: 'element-base',
     status: 'adopted',
+  },
+  {
+    concept: 'Type material layer set',
+    pascal: 'element-type.layerSet',
+    area: 'element-base',
+    status: 'adopted',
+    ifc: 'IfcMaterialLayerSet',
+  },
+  {
+    concept: 'Type material profile set',
+    pascal: 'element-type.profileSet',
+    area: 'element-base',
+    status: 'adopted',
+    ifc: 'IfcMaterialProfileSet',
   },
   {
     concept: 'Type default parameter values',
@@ -493,8 +553,7 @@ export const VOCABULARY: VocabularyRow[] = [
     concept: 'Parcel facts and provenance',
     pascal: 'site.parcel',
     area: 'spatial',
-    status: 'to-fix',
-    why: 'Parcel area is still lotAreaSqFt despite metre-based scene geometry (packages/core/src/schema/nodes/site-facts.ts:28).',
+    status: 'adopted',
   },
   {
     concept: 'Required site yards',
@@ -529,10 +588,9 @@ export const VOCABULARY: VocabularyRow[] = [
   },
   {
     concept: 'Corner sight triangle leg',
-    pascal: 'site.sightTriangleFt',
+    pascal: 'site.sightTriangle',
     area: 'spatial',
-    status: 'to-fix',
-    why: 'Stored feet must migrate to metres (packages/core/src/schema/nodes/site.ts:116).',
+    status: 'adopted',
   },
   {
     concept: 'True north rotation',
@@ -549,10 +607,9 @@ export const VOCABULARY: VocabularyRow[] = [
   },
   {
     concept: 'Terrain contour display interval',
-    pascal: 'site.contourIntervalIn',
+    pascal: 'site.contourInterval',
     area: 'spatial',
-    status: 'to-fix',
-    why: 'Stored inches must migrate to metres (packages/core/src/schema/nodes/site.ts:125).',
+    status: 'adopted',
   },
   {
     concept: 'Terrain contours in 3D',
@@ -564,8 +621,7 @@ export const VOCABULARY: VocabularyRow[] = [
     concept: 'Surveyed terrain contours',
     pascal: 'site.terrainContours',
     area: 'spatial',
-    status: 'to-fix',
-    why: 'Plan points are metres but intervalFt and elevationFt are feet (packages/core/src/schema/nodes/site.ts:134).',
+    status: 'adopted',
   },
   {
     concept: 'Project wall assembly definitions',
@@ -816,10 +872,17 @@ export const VOCABULARY: VocabularyRow[] = [
     status: 'adopted',
   },
   {
-    concept: 'Room scheduled ceiling height',
+    concept: 'Room ceiling height fallback',
     pascal: 'zone.ceilingHeight',
     area: 'spatial',
     status: 'adopted',
+  },
+  {
+    concept: 'Room top binding or free elevation',
+    pascal: 'zone.top',
+    area: 'intent',
+    status: 'adopted',
+    revit: 'Upper limit and offset',
   },
   {
     concept: 'Room occupancy label',

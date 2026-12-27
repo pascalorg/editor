@@ -9,9 +9,9 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { cabinetPresetById } from '../presets'
+import { reflowRunModules, updateCabinetRun } from '../run-edit'
 import { runMaxX, runMinX, runWallConstraints } from '../run-layout'
 import { addCornerRun } from '../run-ops'
-import { reflowRunModules, updateCabinetRun } from '../run-panel'
 import { CabinetModuleNode, CabinetNode } from '../schema'
 
 function worldTransform(
@@ -165,7 +165,7 @@ describe('cabinet preset run reflow', () => {
         modules: [module],
         parentRun: run,
         patch: { width: 0.7 },
-        scene: useScene.getState(),
+        sceneApi: createSceneApi(useScene),
         selected: module,
       }),
     ).toBe(true)
@@ -216,7 +216,7 @@ describe('cabinet preset run reflow', () => {
       .filter((node): node is ReturnType<typeof CabinetModuleNode.parse> =>
         Boolean(node?.type === 'cabinet-module'),
       )
-    updateCabinetRun({ modules: liveModules, node: liveRun, patch: { depth: 0.78 } })
+    updateCabinetRun(sceneApi, liveRun, { depth: 0.78 })
 
     const nodesAfter = useScene.getState().nodes
     for (const source of [left, right]) {
@@ -318,7 +318,7 @@ describe('cabinet preset run reflow', () => {
         modules: liveModules,
         parentRun: liveRun,
         patch: cabinetPresetById('fridge-single').createPatch(liveRun),
-        scene: useScene.getState(),
+        sceneApi: createSceneApi(useScene),
         selected: nodesBefore[modules[1]!.id] as ReturnType<typeof CabinetModuleNode.parse>,
       }),
     ).toBe(true)
@@ -392,7 +392,7 @@ describe('cabinet preset run reflow', () => {
           modules: liveModules,
           parentRun: liveRun,
           patch: cabinetPresetById('fridge-single').createPatch(liveRun),
-          scene: useScene.getState(),
+          sceneApi: createSceneApi(useScene),
           selected: liveSelected,
         }),
       ).toBe(true)
@@ -477,7 +477,7 @@ describe('cabinet preset run reflow', () => {
           modules: liveModules,
           parentRun: liveRun,
           patch: { cabinetType: 'tall', width: 0.76 },
-          scene: useScene.getState(),
+          sceneApi: createSceneApi(useScene),
           selected: liveSource,
         }),
       ).toBe(true)
@@ -533,7 +533,7 @@ describe('cabinet preset run reflow', () => {
         const x = edge + (index === 0 ? -0.1 : 0.1)
         return WallNode.parse({
           id: `wall_reflow-l-constrained-${cornerSide}-${index}`,
-          parentId: room.id,
+          parentId: level.id,
           start: [x, -1],
           end: [x, 1],
         })
@@ -565,7 +565,7 @@ describe('cabinet preset run reflow', () => {
           modules: liveModules,
           parentRun: liveRun,
           patch: { cabinetType: 'tall', width: 0.76 },
-          scene: useScene.getState(),
+          sceneApi: createSceneApi(useScene),
           selected: nodesBefore[selected.id] as ReturnType<typeof CabinetModuleNode.parse>,
         }),
       ).toBe(true)
@@ -676,7 +676,7 @@ describe('cabinet preset run reflow', () => {
           modules: liveModules,
           parentRun: liveRun,
           patch: cabinetPresetById('fridge-single').createPatch(liveRun),
-          scene: useScene.getState(),
+          sceneApi: createSceneApi(useScene),
           selected: liveSelected,
         }),
       ).toBe(true)
@@ -784,7 +784,7 @@ describe('cabinet preset run reflow', () => {
         modules: liveModules,
         parentRun: liveRun,
         patch: cabinetPresetById('fridge-single').createPatch(liveRun),
-        scene: useScene.getState(),
+        sceneApi: createSceneApi(useScene),
         selected: nodesBefore[selected.id] as ReturnType<typeof CabinetModuleNode.parse>,
       }),
     ).toBe(true)
@@ -889,7 +889,7 @@ describe('cabinet preset run reflow', () => {
         modules: nestedModules,
         parentRun: nestedRun,
         patch: cabinetPresetById('fridge-single').createPatch(nestedRun),
-        scene: useScene.getState(),
+        sceneApi: createSceneApi(useScene),
         selected: nestedModules.at(-1)!,
       }),
     ).toBe(true)
@@ -983,7 +983,7 @@ describe('cabinet preset run reflow', () => {
           modules: legModules,
           parentRun: legRun,
           patch: cabinetPresetById('fridge-single').createPatch(legRun),
-          scene: useScene.getState(),
+          sceneApi: createSceneApi(useScene),
           selected,
         }),
       ).toBe(true)
@@ -1081,7 +1081,7 @@ describe('cabinet preset run reflow', () => {
         modules: liveModules,
         parentRun: liveRun,
         patch: cabinetPresetById('fridge-single').createPatch(liveRun),
-        scene: useScene.getState(),
+        sceneApi: createSceneApi(useScene),
         selected: nodesBefore[selected.id] as ReturnType<typeof CabinetModuleNode.parse>,
       }),
     ).toBe(true)
@@ -1166,7 +1166,7 @@ describe('cabinet preset run reflow', () => {
         modules: liveModules,
         parentRun: liveRun,
         patch: cabinetPresetById('fridge-single').createPatch(liveRun),
-        scene: useScene.getState(),
+        sceneApi: createSceneApi(useScene),
         selected: nodesBefore[selected.id] as ReturnType<typeof CabinetModuleNode.parse>,
       }),
     ).toBe(true)
@@ -1271,7 +1271,7 @@ describe('cabinet preset run reflow', () => {
         modules: liveModules,
         parentRun: liveParent,
         patch: cabinetPresetById(presetId).createPatch(liveParent),
-        scene,
+        sceneApi: createSceneApi(useScene),
         selected: scene.nodes[moduleId] as ReturnType<typeof CabinetModuleNode.parse>,
       })
     }
@@ -1360,7 +1360,7 @@ describe('cabinet preset run reflow', () => {
         modules,
         parentRun: parent,
         patch: cabinetPresetById(presetId).createPatch(parent),
-        scene,
+        sceneApi: createSceneApi(useScene),
         selected: scene.nodes[source.id] as ReturnType<typeof CabinetModuleNode.parse>,
       })
     }
@@ -1433,7 +1433,7 @@ describe('cabinet preset run reflow', () => {
         modules: [left, selected, right],
         parentRun: run,
         patch: { cabinetType: 'tall', width: 0.76 },
-        scene: useScene.getState(),
+        sceneApi: createSceneApi(useScene),
         selected,
       }),
     ).toBe(true)
@@ -1509,7 +1509,7 @@ describe('cabinet preset run reflow', () => {
         modules: [tall, selected, near, far],
         parentRun: run,
         patch: { cabinetType: 'tall', width: 0.76 },
-        scene: useScene.getState(),
+        sceneApi: createSceneApi(useScene),
         selected,
       }),
     ).toBe(true)

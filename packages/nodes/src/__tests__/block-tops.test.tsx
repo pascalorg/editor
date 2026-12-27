@@ -445,11 +445,19 @@ for (const mover of ['registry', 'catalog'] as const)
           await renderer.unmount()
         }
       })
+const pointer = (type: string, clientX: number, clientY: number) =>
+  Object.assign(new Event(type, { cancelable: true }), {
+    clientX,
+    clientY,
+    pointerId: 1,
+    buttons: 0,
+  })
 let beginFaceOperation: ReturnType<typeof useBlockFaceOperation>
+let faceError: string | null = null
 function FaceOperationDriver({ host }: { host: BlockNode }) {
   const { camera } = useThree()
   const cancelRef = useRef<(() => void) | null>(null)
-  const pointer = useRef<Vector2 | null>(new Vector2(500, 500))
+  const lastPointer = useRef<Vector2 | null>(new Vector2(500, 500))
   const top = host.topology.faces.find(
     (f) => getBlockFaceFrame(host.topology, f.id)!.normal[1] > 0.99,
   )!.id
@@ -464,7 +472,7 @@ function FaceOperationDriver({ host }: { host: BlockNode }) {
     commit: (base, cmd, label) => commitBlockOperation(services(), host.id, label, base, cmd).ok,
     displayTopology: host.topology,
     extent: 2,
-    lastPointerClientRef: pointer,
+    lastPointerClientRef: lastPointer,
     mode: 'face',
     nodeId: host.id,
     ownsEditSession: () => true,
@@ -473,7 +481,9 @@ function FaceOperationDriver({ host }: { host: BlockNode }) {
     selectedIds: [top],
     selection: { mode: 'face', ids: [top] },
     setActiveFaceOperation() {},
-    setError() {},
+    setError: (error) => {
+      faceError = error as string | null
+    },
     setFaceOperationAxis() {},
     setFaceOperationValue() {},
     setModalFeedbackMode() {},
@@ -483,6 +493,57 @@ function FaceOperationDriver({ host }: { host: BlockNode }) {
   })
   return null
 }
+test('a typed block size that is refused or half typed stays open, and takes its reason with it', async () => {
+  const { host } = seed('box')
+  const renderer = await create(<Scene />)
+  const press = async (...keys: string[]) => {
+    for (const key of keys)
+      await act(async () =>
+        window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key })),
+      )
+  }
+  const begin = (operation: 'extrude' | 'inset') =>
+    act(async () => {
+      expect(beginFaceOperation(operation)).toBe(true)
+    })
+  const steps = () => useScene.temporal.getState().pastStates.length
+  try {
+    await settle(renderer)
+    await renderer.update(
+      <>
+        <Scene />
+        <FaceOperationDriver host={host} />
+      </>,
+    )
+    await settle(renderer)
+    useScene.temporal.getState().resume()
+    useScene.temporal.getState().clear()
+
+    await begin('inset')
+    await press('5', 'Enter')
+    expect(faceError).toContain('Inset amount')
+    await press('Escape')
+    expect(faceError).toBeNull()
+
+    await begin('extrude')
+    await act(async () => window.dispatchEvent(pointer('pointermove', 500, 300)))
+    await press('-', 'Enter')
+    expect(steps()).toBe(0)
+    await press('Backspace', '1', 'Enter')
+    expect(steps()).toBe(1)
+    const top = Math.max(
+      ...(useScene.getState().nodes[host.id] as BlockNode).topology.vertices.map(
+        ({ position }) => position[1],
+      ),
+    )
+    expect(top).toBeCloseTo(
+      Math.max(...host.topology.vertices.map(({ position }) => position[1])) + 1,
+      6,
+    )
+  } finally {
+    await renderer.unmount()
+  }
+})
 for (const finish of ['Escape', 'Enter'])
   test(`production face operation preview carries both children without rebuilds: ${finish}`, async () => {
     const { host, child } = seed('box')

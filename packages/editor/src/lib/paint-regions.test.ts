@@ -8,6 +8,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { paintHints, paintRegionHints } from '../components/ui/helpers/helper-manager'
+import { declareRoomKinds } from './__fixtures__/declared-room-kinds'
 import { paintRegionHovering } from './paint-region-hover'
 import { paintRegionModeActive, paintRegionTargets, usePaintRegionMode } from './paint-region-mode'
 import {
@@ -18,6 +19,8 @@ import {
   WALL_REGION_CAP_MESSAGE,
 } from './paint-regions'
 import { snapContextOf } from './snapping-mode'
+
+declareRoomKinds()
 
 const wall = WallNode.parse({ id: 'wall_regions', start: [0, 0], end: [4, 0], thickness: 0.2 })
 const zone = ZoneNode.parse({
@@ -97,6 +100,12 @@ describe('paint regions', () => {
       expect.objectContaining({ polygon: square, finish: 'library:tile' }),
     ])
     expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+    // Painted over in another colour, the older record is gone, not hidden under it.
+    expect(addFloorRegion(zone.id, square, { materialPreset: 'library:oak' }).ok).toBe(true)
+    expect((node(zone.id) as ZoneNode).floor?.regions).toEqual([
+      expect.objectContaining({ polygon: square, finish: 'library:oak' }),
+    ])
+    expect(useScene.temporal.getState().pastStates).toHaveLength(2)
     expect(addFloorRegion(zone.id, square.slice(0, 2), { materialPreset: 'library:tile' }).ok).toBe(
       false,
     )

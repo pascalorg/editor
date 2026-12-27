@@ -1,6 +1,6 @@
 'use client'
 
-import { useScene } from '@pascal-app/core'
+import { usePascalI18n, useRegistryVersion, useScene } from '@pascal-app/core'
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import {
@@ -8,6 +8,7 @@ import {
   type EditorViewDescriptor,
   editorHostViewRegistry,
 } from '../../../lib/editor-views'
+import { offersOpeningData } from '../../../lib/opening-review/roles'
 import {
   editorHostPanelRegistry,
   managedPluginIds,
@@ -15,6 +16,10 @@ import {
 } from '../../../lib/plugin-panels'
 import useEditor from '../../../store/use-editor'
 import { activeViewLayout, type ViewLayout } from '../../../store/view-layout'
+
+import { DATA_VIEW } from '../../ui/opening-data/actions'
+
+const dataComponent = () => import('../../ui/opening-data')
 
 export const PLUGINS_VIEW_ID = 'plugins'
 
@@ -46,8 +51,24 @@ export function useEditorViews(): EditorViewDescriptor[] {
     readOnly,
     workspaceMode,
   })
+  const i18n = usePascalI18n()
+  useRegistryVersion()
+  const dataView: EditorViewDescriptor = {
+    id: DATA_VIEW,
+    label: i18n._({ id: 'editor.openings.data', message: 'Data' }),
+    icon: {
+      kind: 'svg',
+      viewBox: '0 0 24 24',
+      path: 'M2 3h20v18H2V3Zm2 2v3h16V5H4Zm0 5v3h4v-3H4Zm6 0v3h10v-3H10Zm-6 5v4h4v-4H4Zm6 0v4h10v-4H10Z',
+    },
+    component: dataComponent,
+  }
   return availableViews({
-    registered: withManager ? [...registered, pluginsView] : registered,
+    registered: [
+      ...(offersOpeningData(installedPlugins) ? [dataView] : []),
+      ...registered,
+      ...(withManager ? [pluginsView] : []),
+    ],
     workspaceMode,
     installedPlugins,
   })

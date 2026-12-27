@@ -184,14 +184,17 @@ function MechanismPartAction({ node, part }: { node: AnyNode; part: MechanismPar
 /**
  * Play/Stop for a kind declaring `capabilities.mechanism`, then one button per
  * part the node has. Parts don't need the main mechanism: a fixed window can
- * still have shutters.
+ * still have shutters. A mechanism with `actionMenu: false` leaves its button to
+ * the kind's own contribution.
  */
 export function NodeMechanismActions({ node }: { node: AnyNode }) {
   const mechanism = nodeMechanism(node)
   const running = useInteractive((s) => (mechanism ? mechanism.isOn(node, s) : false))
   return (
     <>
-      {mechanism ? <MechanismButton mechanism={mechanism} node={node} running={running} /> : null}
+      {mechanism && mechanism.actionMenu !== false ? (
+        <MechanismButton mechanism={mechanism} node={node} running={running} />
+      ) : null}
       {nodeMechanismParts(node).map((part) => (
         <MechanismPartAction key={part.id} node={node} part={part} />
       ))}
@@ -211,9 +214,9 @@ function SelectParentAction() {
   const subId = useViewer((s) => s.selectedSubId)
   const parentId = useScene((s) => {
     const node = soleSelectedNode(selected, s.nodes)
-    if (!node || !isRegistryMovable(node.type)) return null
+    if (!node || !isRegistryMovable(node)) return null
     const parent = subId ? node : node.parentId ? s.nodes[node.parentId] : null
-    return parent && isRegistrySelectable(parent.type) ? parent.id : null
+    return parent && isRegistrySelectable(parent) ? parent.id : null
   })
   return parentId ? (
     <ActionMenuButton

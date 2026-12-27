@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from 'bun:test'
 import {
   CeilingNode,
+  elementBaseKind,
   emitter,
   type GridEvent,
   nodeRegistry,
@@ -176,7 +177,8 @@ test.each(['slab', 'ceiling'] as const)(
       nodeRegistry._reset()
       registerNode({
         kind,
-        schemaVersion: 1,
+        elementBase: elementBaseKind(kind) ? true : undefined,
+        schemaVersion: elementBaseKind(kind)?.version ?? 1,
         category: 'structure',
         capabilities: {},
         schema: kind === 'ceiling' ? CeilingNode : SlabNode,
@@ -240,3 +242,117 @@ test.each(['slab', 'ceiling'] as const)(
     }
   },
 )
+
+import { RenderCompiler } from '@pascal-app/viewer/engine'
+import { Group, Matrix4, Raycaster, Vector3 } from 'three'
+import { compiledSurfaceHits } from './use-grid-events'
+
+test('compiled surfaces skip hidden walls except during a wall hold and cull off-ray pages', () => {
+  const compiler = new RenderCompiler(new Group())
+  const revision = { epoch: 'test', sequence: 1 }
+  compiler.expectRevision(revision)
+  const geometry = new PlaneGeometry(1, 2)
+  const materials = [new MeshBasicMaterial(), new MeshBasicMaterial()]
+  const upsert = [0, 0, 16, 256].map((x, i) => ({
+    key: String(i),
+    nodeId: `wall_${i}`,
+    address: `wall_${i}`,
+    nodeType: 'wall',
+    storeyId: 'level_surface',
+    matrix: new Matrix4().makeTranslation(x, 0, -i),
+    material: materials[Number(i > 1)]!,
+    geometryHash: 'surface',
+    part: {
+      partId: 'face',
+      materialSlot: 'a',
+      positions: new Float32Array(geometry.attributes.position!.array),
+      normals: new Float32Array(geometry.attributes.normal!.array),
+      indices: new Uint16Array(geometry.index!.array),
+      bounds: [-0.5, -1, 0, 0.5, 1, 0] as const,
+    },
+  }))
+  compiler.apply({ revision, upsert })
+  const root = compiler.standIns.get('wall_0')!
+  root.userData.wallHidden = true
+  const cast = spyOn(compiler, 'raycastNode')
+  const kinds = new Set(['wall'])
+  const parts = spyOn(kinds, 'has')
+  try {
+    const ray = new Raycaster(new Vector3(0, 0, 3), new Vector3(0, 0, -1))
+    const hits = (held: boolean) => [...compiledSurfaceHits(compiler, ray, kinds, held).keys()]
+    expect(hits(false)).toEqual(['wall_1'])
+    expect(parts).toHaveBeenCalledTimes(2)
+    expect(hits(true)).toEqual(['wall_0', 'wall_1'])
+    expect(cast).not.toHaveBeenCalled()
+    expect(root.children).toHaveLength(0)
+  } finally {
+    cast.mockRestore()
+    parts.mockRestore()
+    compiler.clear()
+    geometry.dispose()
+    for (const material of materials) material.dispose()
+  }
+})
+
+test('a tap places though a finger leaves the canvas before its click; a mouse that left does not', async () => {
+  const actGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  const previousAct = actGlobal.IS_REACT_ACT_ENVIRONMENT
+  const previousViewer = useViewer.getState()
+  actGlobal.IS_REACT_ACT_ENVIRONMENT = true
+  const canvas = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+  }) as unknown as HTMLCanvasElement
+  const root = createRoot(canvas)
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100)
+  camera.position.set(0, 10, 10)
+  camera.lookAt(0, 0, 0)
+  camera.updateMatrixWorld()
+  let clicks = 0
+  const onClick = () => clicks++
+  emitter.on('grid:click', onClick)
+  function Grid() {
+    useGridEvents(0)
+    return null
+  }
+  const press = (pointerType: string) => {
+    for (const type of ['pointerdown', 'pointerup', 'pointerleave', 'click'])
+      canvas.dispatchEvent(
+        Object.assign(new Event(type), {
+          clientX: 50,
+          clientY: 50,
+          button: 0,
+          buttons: 0,
+          pointerType,
+        }),
+      )
+  }
+  try {
+    useViewer.setState({ cameraDragging: false, inputDragging: false })
+    await root.configure({
+      gl: {
+        domElement: canvas,
+        render() {},
+        setSize() {},
+        setPixelRatio() {},
+        xr: { isPresenting: false },
+      } as unknown as WebGLRenderer,
+      camera,
+      frameloop: 'never',
+      dpr: 1,
+      size: { width: 100, height: 100, top: 0, left: 0 },
+    })
+    await act(async () => {
+      root.render(createElement(Grid))
+    })
+    press('touch')
+    expect(clicks).toBe(1)
+    press('mouse')
+    expect(clicks).toBe(1)
+  } finally {
+    emitter.off('grid:click', onClick)
+    await act(async () => root.unmount())
+    _roots.delete(canvas)
+    useViewer.setState(previousViewer, true)
+    actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct
+  }
+})

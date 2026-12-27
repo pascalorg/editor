@@ -250,18 +250,25 @@ try {
             })
             await page.waitForSelector('[data-walkthrough-hud]', { state: 'visible' })
             await page.waitForSelector('[data-walkthrough-crosshair]', { state: 'visible' })
-            // Wait for the initial capsule/eye placement before measuring keyboard movement.
-            const start: number[] = await page.evaluate(() => (window as any).viewerFixture.camera)
+            // The walker advances at most 1/45 s per drawn frame, so walking is measured in frames:
+            // 0.3 m takes about ten, however long a software renderer needs to draw them.
+            const start: { camera: number[]; frames: number } = await page.evaluate(
+              () => (window as any).viewerFixture,
+            )
             await page.keyboard.down('w')
             try {
-              await page.waitForFunction(
-                (position) => {
-                  const camera = (window as any).viewerFixture.camera
-                  return Math.hypot(camera[0] - position[0], camera[2] - position[2]) > 0.3
+              const walked = await page.waitForFunction(
+                ({ camera: [x, , z], frames }) => {
+                  const now = (window as any).viewerFixture
+                  const distance = Math.hypot(now.camera[0] - x!, now.camera[2] - z!)
+                  return (distance > 0.3 || now.frames - frames >= 45) && { distance }
                 },
-                start,
-                { timeout: 10_000 },
+                { camera: start.camera, frames: start.frames },
+                { timeout: 120_000 },
               )
+              const { distance } = (await walked.jsonValue()) as { distance: number }
+              if (!(distance > 0.3))
+                throw new Error(`Holding W for 45 frames moved the walker only ${distance} m`)
             } finally {
               await page.keyboard.up('w')
             }

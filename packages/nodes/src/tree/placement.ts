@@ -1,4 +1,4 @@
-import { type AnyNodeId, type SceneApi, TreeNode } from '@pascal-app/core'
+import { type AnyNodeId, hashSeed, type SceneApi, TreeNode } from '@pascal-app/core'
 import { addTree } from '@pascal-app/core/agent-operations'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import {
@@ -15,6 +15,13 @@ export const ownsTreePlacement = ownsSitePlacement
 /** A seed for the next hand-planted tree. */
 export function drawTreeSeed(): number {
   return Math.floor(Math.random() * 2147483648)
+}
+
+/** The seed of the tree a placement draft plants: stable for one id, different for the next. */
+export function treeSeedOf(id: string): number {
+  let seed = 0
+  for (let i = 0; i < id.length; i++) seed = hashSeed(seed, id.charCodeAt(i), i, 5)
+  return seed >>> 1
 }
 
 /**

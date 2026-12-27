@@ -80,8 +80,9 @@ export const shelfEditContribution: NodeEditContribution<typeof ShelfNode> = {
   handles: shelfHandles,
   floorplanAffectedIds: restingFloorplanAffectedIds,
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor'], pose: 'vertical', parent: 'level' },
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical',
+    parent: 'level',
   },
   drafting: { surfaceQuery: true },
   preview: () => import('./preview'),

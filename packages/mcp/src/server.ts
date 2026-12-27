@@ -30,6 +30,14 @@ import type { SceneViewHost } from './tools/view-scene'
 import { registerVisionTools } from './tools/vision'
 import { version } from './version'
 
+/**
+ * The most array elements and object keys one call's arguments may hold. The SDK checks each one
+ * and leaves this unset (GHSA-46jr-4wx8-v453): the 2 million that fit in one HTTP request held the
+ * server for over a minute and 2 GB. Scene JSON takes some 12 bytes an element, so a request full
+ * of it stays below this.
+ */
+const MAX_TOOL_INPUT_ELEMENTS = 350_000
+
 export type PascalMcpToolExecutor = <Result>(input: {
   name: string
   /** The call's parsed arguments; undefined for a tool without inputs. */
@@ -82,6 +90,7 @@ export function createPascalMcpServer(opts: CreatePascalMcpServerOptions): McpSe
     { name: opts.name ?? 'pascal-mcp-server', version: opts.version ?? version },
     {
       instructions: `Pascal builds and edits 3D buildings; the agent guide is the resource pascal://agent-guide.${opts.instructions ? `\n${opts.instructions}` : ''}`,
+      maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
     },
   )
   answerInvalidInputWithCode(server)

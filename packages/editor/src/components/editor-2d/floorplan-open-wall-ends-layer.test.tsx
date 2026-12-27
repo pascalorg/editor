@@ -49,9 +49,7 @@ test('hidden open-end overlays do not read 2,000 walls during moves, handles, an
         driver: 'move-tool',
       },
       { kind: 'handle-drag', nodeId: wall.id, handle: 'height' },
-      ...(
-        ['endpoint', 'curve', 'control-point', 'tangent', 'boundary', 'hole', 'split'] as const
-      ).map((reshape) => ({
+      ...(['endpoint', 'curve', 'boundary', 'hole', 'split'] as const).map((reshape) => ({
         kind: 'reshaping' as const,
         reshape,
         nodeId: wall.id,

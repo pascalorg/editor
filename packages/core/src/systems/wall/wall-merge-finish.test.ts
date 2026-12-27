@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { type AnyNode, type AnyNodeId, LevelNode, WallNode, ZoneNode } from '../../schema'
 import useScene from '../../store/use-scene'
+import { initializeWallLayout } from './wall-authoring'
 import { mergeWallFaceRegions, planWallMerge, wallStyleMismatch } from './wall-merge'
 import type { WallTopologyChanges } from './wall-topology'
 
@@ -166,6 +167,7 @@ describe('delete heal', () => {
     })
     const nodes = map([a, b, stub, zone])
     ;(nodes[level.id] as LevelNode).children = [a.id, b.id, stub.id, zone.id] as never
+    initializeWallLayout(Object.values(nodes))
     useScene.setState({ nodes, rootNodeIds: [level.id], dirtyNodes: new Set() } as never)
     useScene.getState().deleteNode(stub.id as AnyNodeId)
     const state = useScene.getState().nodes
@@ -194,6 +196,27 @@ describe('delete heal', () => {
     ])
   })
 
+  test.each([
+    ['touch', wall([0, 0], [4, 0]), wall([4, 0], [8, 0]), 1],
+    ['stand 0.2 mm apart along the line', wall([0, 0], [4, 0]), wall([4.0002, 0], [8, 0]), 2],
+    ['stand 0.2 mm apart across it', wall([0, 0], [4, 0]), wall([4, 0.0002], [8, 0.0002]), 2],
+    // Straight enough at the joint, but one line between the far ends misses it by 2.5 mm.
+    ['bend by a hair over a great length', wall([-96, 0], [4, 0]), wall([4, 0], [104, 0.005]), 2],
+  ] as const)('a wall is deleted between two whose ends %s', (_, first, second, left) => {
+    const between = wall([4, 0], [4, 3])
+    const nodes = map([first, second, between])
+    nodes[level.id] = { ...level, children: [first.id, second.id, between.id] } as AnyNode
+    initializeWallLayout(Object.values(nodes))
+    useScene.setState({ nodes, rootNodeIds: [level.id], dirtyNodes: new Set() } as never)
+    expect((useScene.getState().nodes[between.id] as WallNode).links).toHaveLength(2)
+    useScene.getState().deleteNode(between.id)
+    const stayed = Object.values(useScene.getState().nodes).filter((n) => n.type === 'wall')
+    expect(stayed).toHaveLength(left)
+    if (left === 2)
+      for (const { id, start, end } of [first, second])
+        expect(useScene.getState().nodes[id]).toMatchObject({ start, end })
+  })
+
   test('rejoins a split sloped wall into one slope, and leaves a kinked pair split', () => {
     const heal = (second: WallNode) => {
       const first = wall([0, 0], [5, 0], { endHeightOffset: 0.5 })
@@ -204,6 +227,7 @@ describe('delete heal', () => {
         height: 3,
         children: [first.id, second.id, stub.id],
       } as AnyNode
+      initializeWallLayout(Object.values(nodes))
       useScene.setState({ nodes, rootNodeIds: [level.id], dirtyNodes: new Set() } as never)
       useScene.getState().deleteNode(stub.id as AnyNodeId)
       return Object.values(useScene.getState().nodes).filter(

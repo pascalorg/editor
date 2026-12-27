@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { sceneRegistry, useScene } from '@pascal-app/core'
+import { SlabNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { measurementVertexSnapAnchors } from '@pascal-app/editor'
 import {
   BoxGeometry,
   DoubleSide,
@@ -25,7 +26,6 @@ import {
   localNormalToPreviewFrame,
   measurementIntersectionWorldNormal,
   measurementPolygonSurfacePreference,
-  measurementVertexSnapAnchors,
   parseMeasurementExtrusionHeight,
   projectMeasurementPointToAxes,
   projectMeasurementPointToPlanarAxes,
@@ -55,7 +55,9 @@ function createRegisteredMeasurementSurface() {
   scene.updateMatrixWorld(true)
 
   sceneRegistry.nodes.set('wall_surface', surface)
-  useScene.setState({ nodes: { wall_surface: { type: 'wall' } } } as never)
+  useScene.setState({
+    nodes: { wall_surface: { id: 'wall_surface', type: 'wall', containedIn: null } },
+  } as never)
 
   const center = surface.localToWorld(new Vector3())
   const worldNormal = new Vector3(0, 0, 1).applyQuaternion(
@@ -228,7 +230,9 @@ describe('measurement surface visibility', () => {
     scene.add(level)
     scene.updateMatrixWorld(true)
     sceneRegistry.nodes.set('slab_surface', surface)
-    useScene.setState({ nodes: { slab_surface: { type: 'slab' } } } as never)
+    useScene.setState({
+      nodes: { slab_surface: SlabNode.parse({ id: 'slab_surface', polygon: [] }) },
+    } as never)
 
     const camera = new PerspectiveCamera(50, 1, 0.1, 100)
     camera.position.set(0, 10, 0)
@@ -275,13 +279,13 @@ describe('measurement surface visibility', () => {
     scene.add(level)
     scene.updateMatrixWorld(true)
     surfaces.forEach((surface, index) => {
-      sceneRegistry.nodes.set(`surface_${index}`, surface)
+      sceneRegistry.nodes.set(`element_${index}`, surface)
     })
     useScene.setState({
       nodes: {
-        surface_0: { type: 'wall' },
-        surface_1: { type: 'ceiling' },
-        surface_2: { type: 'wall' },
+        element_0: { id: 'element_0', type: 'wall', containedIn: null },
+        element_1: { type: 'ceiling' },
+        element_2: { id: 'element_2', type: 'wall', containedIn: null },
       },
     } as never)
 

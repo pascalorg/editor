@@ -3,6 +3,8 @@ import { useViewer } from '@pascal-app/viewer'
 import { useEffect } from 'react'
 import useEditor, { isBrushMode } from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
+import { isViewVisible } from '../store/view-layout'
+import { dropDraggedQuestion } from './edit-consent'
 import { markGestureCancelled } from './input-marks'
 import type { ActiveInteractionScope, InteractionScope } from './interaction/scope'
 import { usePaintRegionMode } from './paint-region-mode'
@@ -18,6 +20,8 @@ import { usePaintRegionMode } from './paint-region-mode'
 
 export type GestureCancelReason =
   | 'mode'
+  | 'view'
+  | 'blur'
   | 'level'
   | 'selection'
   | 'scope'
@@ -53,6 +57,20 @@ export type GestureSpec = {
   keepSelection?: boolean
   /** The paint region sub-mode is part of the gesture's context (paint gestures only). */
   paintSubMode?: boolean
+  /** The view the gesture's pointer is in: hiding it cancels. */
+  view?: string
+  /**
+   * Nothing is started yet, the gesture only shows what a click would do: undo and redo clear it
+   * and still jump.
+   */
+  hovering?: () => boolean
+  /** It only follows the pointer of another gesture, and is not listed beside that. */
+  drives?: boolean
+  /**
+   * The node whose editing stays open from one gesture to the next, for as long as there is that
+   * node and nothing else is taken in hand. Escape and undo go to what is in hand first.
+   */
+  standing?: string
 }
 
 export type GestureHandle = {
@@ -78,12 +96,12 @@ export type GestureHandle = {
 }
 
 type Context = {
-  phase: string
-  mode: string
-  tool: string | null
+  /** What is worked with and where: phase, tool, workspace, preview, first person, capture. */
+  work: string
   paintMode: string
   levelId: string | null
   selection: string
+  viewVisible: boolean
 }
 
 type Entry = {
@@ -91,21 +109,32 @@ type Entry = {
   handle: GestureHandle
   context: Context
   ownsScope: ((scope: InteractionScope) => boolean) | null
+  /** The node of a standing edit was there when it began. */
+  stood: boolean
 }
+
+const isStored = (id = '') => !!useScene.document.get(id)
 
 const live: Entry[] = []
 let stopWatching: (() => void) | null = null
 
-function readContext(): Context {
+function readContext(view?: string): Context {
   const editor = useEditor.getState()
   const selection = useViewer.getState().selection
   return {
-    phase: editor.phase,
-    mode: editor.mode,
-    tool: editor.tool ?? null,
+    work: [
+      editor.phase,
+      editor.mode,
+      editor.tool,
+      editor.workspaceMode,
+      editor.isPreviewMode,
+      editor.isFirstPersonMode,
+      editor.isCaptureMode,
+    ].join('|'),
     paintMode: usePaintRegionMode.getState().mode,
     levelId: selection.levelId ?? null,
     selection: selection.selectedIds.join('|'),
+    viewVisible: !view || isViewVisible(editor, view),
   }
 }
 
@@ -121,19 +150,15 @@ export function scopeMatcher(claimed: ActiveInteractionScope) {
 
 /** Why `entry` must end now, or null while its context holds. */
 function cancelReason(entry: Entry): GestureCancelReason | null {
-  const now = readContext()
+  const now = readContext(entry.spec.view)
   const was = entry.context
-  if (
-    now.phase !== was.phase ||
-    now.mode !== was.mode ||
-    now.tool !== was.tool ||
-    (entry.spec.paintSubMode && now.paintMode !== was.paintMode)
-  )
+  if (now.work !== was.work || (entry.spec.paintSubMode && now.paintMode !== was.paintMode))
     return 'mode'
+  if (was.viewVisible && !now.viewVisible) return 'view'
   if (now.levelId !== was.levelId) return 'level'
   if (!entry.spec.keepSelection && now.selection !== was.selection) return 'selection'
   if (entry.ownsScope && !entry.ownsScope(useInteractionScope.getState().scope)) return 'scope'
-  if (entry.spec.stale?.()) return 'stale'
+  if (entry.spec.stale?.() || (entry.stood && !isStored(entry.spec.standing))) return 'stale'
   return null
 }
 
@@ -260,6 +285,7 @@ export function beginGesture(spec: GestureSpec): GestureHandle {
       leave()
       // Telemetry must not time the release of a reverted gesture as an edit.
       markGestureCancelled()
+      dropDraggedQuestion()
       try {
         spec.onCancel(reason)
       } finally {
@@ -267,27 +293,69 @@ export function beginGesture(spec: GestureSpec): GestureHandle {
       }
     },
   }
-  const entry: Entry = { spec, handle, context: readContext(), ownsScope }
+  const entry: Entry = {
+    ...{ spec, handle, ownsScope },
+    context: readContext(spec.view),
+    stood: isStored(spec.standing),
+  }
   live.push(entry)
   watch()
   return handle
 }
 
-/** Cancels every live gesture. Returns whether any was live. */
+/**
+ * Cancels every live gesture, and what stands open but for undo and redo. Returns whether any
+ * gesture had started more than a hover.
+ */
 export function cancelGestures(reason: GestureCancelReason): boolean {
-  if (!live.length) return false
-  for (const entry of [...live]) entry.handle.cancel(reason)
-  return true
+  let held = false
+  for (const entry of [...live]) {
+    if (entry.spec.standing && reason === 'history') continue
+    held ||= !entry.spec.standing && !entry.spec.hovering?.()
+    entry.handle.cancel(reason)
+  }
+  return held
+}
+
+/** Something is taken in hand, or grabbed where it stands: nothing stays open beside it. */
+export function endStandingEdits() {
+  for (const { spec, handle } of [...live]) if (spec.standing) handle.cancel('scope')
 }
 
 export function hasLiveGestures(): boolean {
-  return live.length > 0
+  return live.some(({ spec }) => !spec.standing)
 }
 
 /** The kinds of the live gestures, oldest first (tests, diagnostics). */
 export function liveGestureKinds(): string[] {
-  return live.map((entry) => entry.spec.kind)
+  return live.flatMap(({ spec }) => (spec.drives || spec.standing ? [] : [spec.kind]))
 }
+
+/** The points of a node being edited, which lasts from one press to the next. */
+let points: GestureHandle | null = null
+useInteractionScope.subscribe(({ scope, gesture }, was) => {
+  if (gesture === was.gesture) return
+  points?.end()
+  points = null
+  if (scope.kind === 'moving' || scope.kind === 'placing') endStandingEdits()
+  if (scope.kind !== 'reshaping' && scope.kind !== 'mesh-editing') return
+  const { nodeId } = scope
+  let from: string | null = readContext().selection
+  points = beginGesture({
+    kind: scope.kind,
+    standing: nodeId,
+    keepSelection: true,
+    stale: () => {
+      const { selection } = readContext()
+      const selected = selection.split('|').includes(nodeId)
+      // Some begin before their node is selected, and end with that selection all the same.
+      if (selected) from = null
+      return !selected && selection !== from
+    },
+    onCancel: () =>
+      useInteractionScope.getState().endIf((now) => 'nodeId' in now && now.nodeId === nodeId),
+  })
+})
 
 /** Mounted once by the editor: its unmount cancels whatever is still live. */
 export function useGestureLifecycleOwner() {

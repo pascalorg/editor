@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
@@ -12,7 +17,7 @@ export type ElevatorDoorPanelStyle = z.infer<typeof ElevatorDoorPanelStyle>
 export type ElevatorDoorStyle = z.infer<typeof ElevatorDoorStyle>
 export type ElevatorShaftStyle = z.infer<typeof ElevatorShaftStyle>
 
-export const ElevatorNode = BaseNode.extend({
+export const LegacyElevatorNode = BaseNode.extend({
   id: objectId('elevator'),
   surfaceBinding: SurfaceBinding.optional(),
   surfaceRotation: z.number().finite().optional(),
@@ -42,6 +47,8 @@ export const ElevatorNode = BaseNode.extend({
   disabledLevelIds: z.array(z.string()).default([]),
   serviceOnlyLevelIds: z.array(z.string()).default([]),
   defaultLevelId: z.string().nullable().default(null),
+  /** The switch a stair has. Without it the shaft opens the floors and ceilings it passes. */
+  slabOpeningMode: z.enum(['none', 'destination']).optional(),
   speed: z.number().default(2.2),
   doorDurationMs: z.number().default(900),
   dwellMs: z.number().default(1400),
@@ -63,8 +70,20 @@ export const ElevatorNode = BaseNode.extend({
   - disabledLevelIds: stops visible in the service range but unavailable for public/cab requests
   - serviceOnlyLevelIds: stops unavailable from landing calls but available from cab/admin controls
   - defaultLevelId: starting/resting level, falling back to the lowest served level
+  - slabOpeningMode: 'none' leaves the floors and ceilings the shaft passes whole; they open without it
   - speed/doorDurationMs/dwellMs: runtime animation defaults
   `,
 )
 
+export const ElevatorNode = BaseNode.extend({
+  ...structuralFields('elevator'),
+  ...LegacyElevatorNode.shape,
+  // An unbound shaft keeps the building-local limits it had when its targets went away.
+  shaftBaseY: z.number().finite().optional(),
+  shaftTopY: z.number().finite().optional(),
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyElevatorNode.description!)
+export const ElevatorNodeConstruction = structuralConstruction('elevator', ElevatorNode).branches
+  .native
 export type ElevatorNode = z.infer<typeof ElevatorNode>

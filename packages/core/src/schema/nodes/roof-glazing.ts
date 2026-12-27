@@ -5,6 +5,7 @@ import {
   getActiveRoofHeight,
   getRoofSegmentVisibleTopBounds,
   getSegmentSlopeFrame,
+  hasSegmentMaterialOverride,
   normalizeRoofSegmentTrim,
   type RoofSegmentNode,
 } from './roof-segment'
@@ -24,12 +25,20 @@ export function isGlazedRoofSegment(
   return node.roofSystem === 'glazed' && supportsRoofGlazing(node)
 }
 
-/** Built from its own pieces rather than the merged roof shell: a glazed segment, or a barrel. */
+/** Built from its own pieces rather than the merged roof shell: a fitted surface, glazing or a barrel. */
 export function isIndependentRoofSegment(
-  node: Pick<RoofSegmentNode, 'roofType' | 'arc' | 'roofSystem'>,
+  node: Pick<RoofSegmentNode, 'roofType' | 'arc' | 'roofSystem' | 'fittedSurface'>,
 ): boolean {
-  return node.roofType === 'barrel' || isGlazedRoofSegment(node)
+  return (
+    node.roofType === 'barrel' ||
+    isGlazedRoofSegment(node) ||
+    (node.roofType === 'shed' && !!node.fittedSurface)
+  )
 }
+
+/** Whether a segment draws as a mesh of its own, out of its roof's shell: painted, glazed or a barrel. */
+export const drawsApartFromRoof = (node: RoofSegmentNode): boolean =>
+  hasSegmentMaterialOverride(node) || isIndependentRoofSegment(node)
 
 export function getRoofGlazing(node: { glazing?: RoofGlazing }): RoofGlazing {
   return node.glazing ?? DEFAULT_ROOF_GLAZING

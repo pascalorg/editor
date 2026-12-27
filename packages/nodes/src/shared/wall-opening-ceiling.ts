@@ -5,11 +5,17 @@ import {
   getOpeningFloorDatum,
   getWallChordFractionAt,
   getWallCurveLength,
-  getWallStationAtChordFraction,
+  isNativeWall,
   type WallNode,
+  wallOpeningCentres,
   wallSupportForNodes,
+  wallTopAt,
 } from '@pascal-app/core'
-import { resolveWallOpeningCeiling, wallOpeningCeilingOver } from '@pascal-app/core/building'
+import {
+  resolveWallOpeningCeiling,
+  wallOpeningCeilingOver,
+  wallOpeningTopLine,
+} from '@pascal-app/core/building'
 
 /**
  * Structural subset of `SceneApi` the opening-cap readers need — matches
@@ -36,7 +42,7 @@ export function readHostWallCeiling(
 ): number {
   if (!wallId) return Number.POSITIVE_INFINITY
   const wall = scene.get(wallId as AnyNodeId) as WallNode | undefined
-  if (wall?.type !== 'wall') return Number.POSITIVE_INFINITY
+  if (!isNativeWall(wall)) return Number.POSITIVE_INFINITY
   const nodes = scene.nodes()
   if (!opening) return wallOpeningCeilingOver(wall, nodes, 0, getWallCurveLength(wall))
   const left = opening.position[0] - opening.width / 2
@@ -60,19 +66,25 @@ export function readHostWallCeilingMaxWidth(
 ): number {
   if (!wallId) return maxLength
   const wall = scene.get(wallId as AnyNodeId) as WallNode | undefined
-  if (wall?.type !== 'wall') return maxLength
+  if (!isNativeWall(wall)) return maxLength
   if (getWallCurveLength(wall) < 1e-4) return 0
 
   const nodes = scene.nodes()
   const lift = opening ? openingLift(wall, opening, nodes) : 0
-  const startHeight = resolveWallOpeningCeiling(wall, nodes, 0) - lift
-  const rise = resolveWallOpeningCeiling(wall, nodes, 1) - lift - startHeight
-
-  if (startHeight + rise * getWallChordFractionAt(wall, anchorS) < topY - 1e-4) return 0
-  if (rise * growSign >= -1e-6) return maxLength
-
-  const limitS = getWallStationAtChordFraction(wall, (topY - startHeight) / rise)
-  return Math.max(0, Math.min(maxLength, (limitS - anchorS) / growSign))
+  const need = topY + lift
+  const line = wallOpeningTopLine(wall, nodes)
+  const over = wallTopAt(line, getWallChordFractionAt(wall, anchorS))
+  if (over < need - 1e-4) return 0
+  // As far as the top stays above the opening's, out from the anchor.
+  const [from, to] = wallOpeningCentres(
+    wall,
+    line,
+    0,
+    Math.min(need, over),
+    0,
+    getWallCurveLength(wall),
+  ).find((span) => span[0] - 1e-4 <= anchorS && anchorS <= span[1] + 1e-4) ?? [anchorS, anchorS]
+  return Math.max(0, Math.min(maxLength, growSign > 0 ? to - anchorS : anchorS - from))
 }
 
 /** How far the opening's floor datum sits above the wall's elected base. */

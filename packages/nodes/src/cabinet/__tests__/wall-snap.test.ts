@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, DoorNode, LevelNode, WallNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  DoorNode,
+  initializeWallLayout,
+  LevelNode,
+  WallNode,
+} from '@pascal-app/core'
 import type { WallHit } from '../../shared/wall-attach-target'
 import { cabinetDefinition } from '../definition'
 import { CabinetModuleNode, CabinetNode } from '../schema'
@@ -363,6 +370,7 @@ function cornerFixture() {
     [wallA.id]: wallA,
     [wallB.id]: wallB,
   } as Record<AnyNodeId, AnyNode>
+  initializeWallLayout([wallA, wallB])
   return { level, wallA, wallB, nodes }
 }
 

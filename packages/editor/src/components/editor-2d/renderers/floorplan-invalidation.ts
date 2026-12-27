@@ -2,6 +2,8 @@ import {
   type AnyNode,
   type AnyNodeId,
   floorplanNodeLevelIds,
+  hasNativeTrait,
+  isNativeWall,
   nodeRegistry,
   queryNodes,
   useLiveTransforms,
@@ -21,7 +23,7 @@ export class FloorplanSiblingIndex {
   update(node: AnyNode | undefined, add: boolean, nodes?: Record<string, AnyNode>): void {
     if (!node) return
     const entries: [Map<string, Set<AnyNodeId>>, string][] = []
-    if (node.type === 'wall') {
+    if (isNativeWall(node)) {
       const levels = nodes ? floorplanNodeLevelIds(node, nodes) : [node.parentId]
       for (const levelId of levels)
         for (const [x, y] of [node.start, node.end])
@@ -81,7 +83,7 @@ export function computeAffectedSiblingIds(
     const node = nodes[id]
     if (!node) continue
     affected.add(id)
-    const def = nodeRegistry.get(node.type)
+    const def = nodeRegistry.forNode(node)
     const extraAffectedIds = def?.floorplanAffectedIds?.({
       nodeId: id,
       node,
@@ -92,7 +94,7 @@ export function computeAffectedSiblingIds(
     if (extraAffectedIds) {
       for (const extraId of extraAffectedIds) affected.add(extraId)
     }
-    if (node.type === 'wall') {
+    if (isNativeWall(node)) {
       const w = node as unknown as {
         start: [number, number]
         end: [number, number]
@@ -113,10 +115,10 @@ export function computeAffectedSiblingIds(
       if (Array.isArray(w.children)) {
         for (const cid of w.children) {
           const child = nodes[cid]
-          if (child?.type === 'door' || child?.type === 'window') affected.add(cid)
+          if (hasNativeTrait(child, 'wallCut')) affected.add(cid)
         }
       }
-    } else if (node.type === 'door' || node.type === 'window') {
+    } else if (hasNativeTrait(node, 'wallCut')) {
       const hostId = (node as { parentId?: string }).parentId
       if (hostId) affected.add(hostId as AnyNodeId)
       const liveHostId = (liveOverrides.get(id) as { parentId?: string } | undefined)?.parentId

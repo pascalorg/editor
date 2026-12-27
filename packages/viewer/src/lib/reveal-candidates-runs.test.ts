@@ -24,7 +24,8 @@ beforeAll(async () => {
     nodes: [
       {
         kind: 'wall',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 13,
         schema: WallNode,
         category: 'structure',
         defaults: () => ({}),

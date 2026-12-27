@@ -1,0 +1,37 @@
+diff --git a/src/catalog-lamp-floorplan.ts b/src/catalog-lamp-floorplan.ts
+--- a/src/catalog-lamp-floorplan.ts
++++ b/src/catalog-lamp-floorplan.ts
+@@ -1,2 +1,3 @@
+ import type { FloorplanGeometry, GeometryContext } from '@pascal-app/core'
++import { isNativeWall } from '@pascal-app/core/schema'
+ import { BOLLARD_LIGHT_DIMENSIONS } from './bollard-light-geometry'
+@@ -140,3 +141,3 @@ export function buildCatalogLampFloorplan(node: CatalogLampNode, ctx: GeometryCo
+     && node.wallId
+-    && ctx.parent?.type === 'wall'
++    && isNativeWall(ctx.parent)
+   ) {
+diff --git a/src/placement.tsx b/src/placement.tsx
+--- a/src/placement.tsx
++++ b/src/placement.tsx
+@@ -6,2 +6,3 @@ import {
+   type GridEvent,
++  isNativeWall,
+   sceneRegistry,
+@@ -306,3 +307,3 @@ export function useWallPlacement(
+     const attachmentFromWallEvent = (event: WallEvent): WallArmAttachment | null => {
+-      if (!isValidWallSideFace(event.normal)) return null
++      if (!isNativeWall(event.node) || !isValidWallSideFace(event.normal)) return null
+       const [snappedLocalX] = snapAlongWall
+diff --git a/src/wall-arm-light-placement.ts b/src/wall-arm-light-placement.ts
+--- a/src/wall-arm-light-placement.ts
++++ b/src/wall-arm-light-placement.ts
+@@ -3,2 +3,3 @@ import {
+   type AnyNodeId,
++  isNativeWall,
+   type WallNode,
+@@ -109,3 +110,4 @@ export function resolveWallArmPlanAttachment(
+     const candidate = nodes[childId]
+-    if (candidate?.type !== 'wall') continue
++    // A wall with a shape of its own has no line to stand the light along.
++    if (!isNativeWall(candidate)) continue
+     const wall = candidate as WallNode

@@ -36,22 +36,6 @@ export function roofBuildUpPresetPatch(id: string): Partial<RoofSegmentNode> | n
 // The layers a plane without any is drawn as live in core, where Bones frames such a plane by them.
 export { roofBuildUpOfDeck } from '@pascal-app/core'
 
-/** A layer with `name`, trimmed; empty takes the name off, the kind's own name standing for it. */
-export function namedLayer<T extends { name?: string }>(layer: T, name: string): T {
-  const { name: _name, ...rest } = layer
-  const trimmed = name.trim().slice(0, 60)
-  return (trimmed ? { ...rest, name: trimmed } : rest) as T
-}
-
-/** `next` keeps `previous`'s name while it is the same kind of material (a new thickness, say). */
-export function keptName<T extends { kind: string; name?: string }>(
-  previous: T | undefined,
-  next: T | undefined,
-): T | undefined {
-  if (!next || next.name !== undefined || previous?.name === undefined) return next
-  return next.kind === previous.kind ? { ...next, name: previous.name } : next
-}
-
 /** Multi-selected planes take one layers preset together, in one undo step. */
 export const roofSegmentPanelModel: NodePanelModel<RoofSegmentNode> = {
   rows: () => [],

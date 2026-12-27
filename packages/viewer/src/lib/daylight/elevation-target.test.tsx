@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { SiteNode, useInteractive, useScene } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
-import { Color } from 'three'
+import { Box3, Color } from 'three'
 import { DaylightAtmosphere } from '../../components/viewer/daylight-atmosphere'
 import {
   type SceneAtmosphereSource,
@@ -32,6 +32,25 @@ let frames: Map<number, FrameRequestCallback>
 let timestamp: number
 let reduce: boolean
 let restore: () => void
+
+/**
+ * DaylightAtmosphere builds rooms for the (empty) scene on a real task, so it commits at a
+ * wall-clock moment. Start from that same empty build, not the rooms another file left behind.
+ */
+function clearDaylightRooms() {
+  const job = daylightRooms.prepare({
+    bounds: new Box3(),
+    levels: [],
+    zones: [],
+    covers: [],
+    walls: [],
+    openings: [],
+    lamps: [],
+    virtualLampsOn: false,
+  })
+  while (!job.advance()) {}
+  job.commit()
+}
 
 function frame(at: number) {
   timestamp = at
@@ -69,6 +88,7 @@ beforeEach(() => {
   const clock = spyOn(performance, 'now').mockImplementation(() => timestamp)
   setSystemTime(day)
   useScene.setState({ nodes: {}, rootNodeIds: [] })
+  clearDaylightRooms()
   useViewer.setState({
     daylightSite: { northRotation: 0, ...location },
     timeOfDay: 'golden',

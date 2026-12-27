@@ -1,5 +1,4 @@
 import type { FloorplanGeometry, GeometryContext } from '@pascal-app/core'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { accessoryFloorplan } from '../shared/accessory-floorplan'
 import { buildPipeFittingGeometry } from './geometry'
 import { getPipeFittingPorts } from './ports'
@@ -43,7 +42,7 @@ export function buildPipeFittingFloorplan(
       x2: px,
       y2: pz,
       stroke,
-      strokeWidth: port.diameter * INCHES_TO_METERS,
+      strokeWidth: port.diameter,
       strokeLinecap: 'round',
       opacity: showSelectedChrome ? 0.95 : 0.85,
     })
@@ -52,11 +51,10 @@ export function buildPipeFittingFloorplan(
     kind: 'circle',
     cx,
     cy: cz,
-    r: (node.diameter * INCHES_TO_METERS) / 2 + 0.012,
+    r: node.diameter / 2 + 0.012,
     fill: stroke,
     opacity: 0.95,
   })
-  if (showSelectedChrome) children.push({ kind: 'move-handle', point: [cx, cz] })
 
   return { kind: 'group', children }
 }

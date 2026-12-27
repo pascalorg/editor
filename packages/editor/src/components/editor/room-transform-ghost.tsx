@@ -3,6 +3,7 @@
 import {
   type AnyNodeId,
   DEFAULT_LEVEL_HEIGHT,
+  nodeAt,
   type Point,
   sceneRegistry,
   useScene,
@@ -62,8 +63,8 @@ export function RoomTransformGhost3D() {
   const levelId = session?.levelId
   const zone = useScene((s) => (session ? s.nodes[session.zoneId as AnyNodeId] : undefined))
   const levelHeight = useScene((s) => {
-    const level = levelId ? s.nodes[levelId as AnyNodeId] : undefined
-    return level?.type === 'level' ? (level.height ?? DEFAULT_LEVEL_HEIGHT) : DEFAULT_LEVEL_HEIGHT
+    const level = nodeAt(s.nodes, levelId, 'level')
+    return level ? (level.height ?? DEFAULT_LEVEL_HEIGHT) : DEFAULT_LEVEL_HEIGHT
   })
   const isDark = useViewer((s) => getSceneTheme(s.sceneTheme).appearance === 'dark')
   const elevation = zone?.type === 'zone' ? (zone.floor?.elevation ?? 0.05) : 0.05

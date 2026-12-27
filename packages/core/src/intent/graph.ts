@@ -1,5 +1,7 @@
+import { verticalSurfaceKinds } from '../registry/surface-host'
 import { diffRegisteredNodeRecords, queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion, recordBase, recordEdits } from '../runtime/record-edits'
+import { ELEMENT_BASE_KINDS } from '../schema/element-base-kinds'
 import { FREE_ELEMENT_CLASSES } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 import { IntentIndexes } from './indexes'
@@ -139,10 +141,17 @@ export function verticalLevelIndexes(
     if (retained && !cached && version !== undefined)
       indexes = new VerticalLevelIndexes(retained.vertical)
     else {
+      const { local, global } = verticalSurfaceKinds()
       sources = queryNodes(nodes, {
-        type: ['wall', 'element', ...FREE_ELEMENT_CLASSES, 'level', 'building', 'slab'],
+        type: [
+          'element',
+          ...FREE_ELEMENT_CLASSES,
+          'floor-opening',
+          ...local,
+          ...Object.keys(ELEMENT_BASE_KINDS),
+        ],
       })
-      if (sources.some(hasVerticalExtent)) sources.push(...queryNodes(nodes, { type: 'site' }))
+      if (sources.some(hasVerticalExtent)) sources.push(...queryNodes(nodes, { type: global }))
       if (
         cached?.sources &&
         sources.length === cached.sources.length &&

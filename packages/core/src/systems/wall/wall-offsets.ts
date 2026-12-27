@@ -6,10 +6,12 @@ import type { WallNode } from '../../schema/nodes/wall'
 export type WallJustification = 'a' | 'b'
 export type WallFaceOffsets = { a: number; b: number }
 
+export const DEFAULT_WALL_THICKNESS = 0.1
+
 type WallFrame = Pick<WallNode, 'thickness' | 'justification'>
 
 export function getWallFaceOffsets(wall: WallFrame): WallFaceOffsets {
-  const thickness = wall.thickness ?? 0.1
+  const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
   if (wall.justification === 'a') return { a: thickness, b: 0 }
   if (wall.justification === 'b') return { a: 0, b: -thickness }
   return { a: thickness / 2, b: -thickness / 2 }

@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { useScene } from '@pascal-app/core'
 import {
   CeilingNode,
   DoorNode,
@@ -339,13 +338,24 @@ describe('scene query tools', () => {
     bridge.createNode(otherWall, level.id)
 
     const window = WindowNode.parse({
+      parentId: hostWall.id,
+      containedIn: level.id,
+      hostedBy: { hostId: hostWall.id, surfaceId: 'a', cutMode: 'through' },
       wallId: otherWall.id,
       position: [4.8, 2.4, 0],
       width: 1,
       height: 1,
     })
     // Loaded over-limit scenes remain inspectable; authoring a new overload is refused.
-    useScene.getState().createNode(window, hostWall.id)
+    const snapshot = bridge.exportJSON()
+    bridge.loadJSON({
+      ...snapshot,
+      nodes: {
+        ...snapshot.nodes,
+        [hostWall.id]: { ...bridge.getNode(hostWall.id)!, children: [window.id] },
+        [window.id]: window,
+      },
+    })
 
     const result = await client.callTool({ name: 'verify_scene', arguments: {} })
     expect(result.isError).toBeFalsy()

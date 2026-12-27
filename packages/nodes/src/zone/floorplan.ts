@@ -1,10 +1,11 @@
 import {
   type AnyNodeId,
   type FloorplanGeometry,
-  type FloorplanPoint,
   floorplanGeometryMetadata,
   type GeometryContext,
+  isNativeSlab,
   polygonInteriorPoint,
+  type RoomVolumeResult,
   readFloorplanContext,
   type SlabNode,
   type ZoneNode,
@@ -25,8 +26,10 @@ import { owningUnitForZone } from './unit-membership'
  * furniture in the SVG document order (= z-order).
  */
 export function buildZoneFloorplan(node: ZoneNode, ctx: GeometryContext): FloorplanGeometry | null {
-  const { polygon: ring, holes } = node
-  if (!ring || ring.length < 3) return null
+  const volume = (ctx.levelData as Map<string, RoomVolumeResult | null> | undefined)?.get(node.id)
+  const footprint = volume?.footprint ?? [{ outer: node.polygon, holes: node.holes ?? [] }]
+  const main = footprint[0]
+  if (!main || main.outer.length < 3) return null
 
   const view = ctx.viewState
   const floorplanContext = readFloorplanContext(ctx)
@@ -34,15 +37,23 @@ export function buildZoneFloorplan(node: ZoneNode, ctx: GeometryContext): Floorp
   const isHighlighted = view?.highlighted ?? false
   const showSelectedChrome = isSelected || isHighlighted
 
-  const points: FloorplanPoint[] = ring.map(([x, z]) => [x, z] as FloorplanPoint)
-  // A sheet drafts every zone's tag itself — name, number, area, placed
-  // clear of everything else — so on a sheet the zone prints nothing of its
-  // own: no wash, no outline, no zone-coloured name, whatever its role or
-  // wherever it came from. The invisible outline keeps the zone in the
-  // collection the sheet reads its rooms from.
-  if (floorplanContext.drafting) {
-    return { kind: 'group', children: [{ kind: 'polygon', points, fill: 'none', stroke: 'none' }] }
-  }
+  // Sheets supply their own tags. Keep the same footprint in the invisible collection.
+  const outlines: FloorplanGeometry[] = footprint.map(({ outer, holes }) =>
+    holes.length
+      ? {
+          kind: 'path',
+          d: [outer, ...holes]
+            .map((r) => r.map(([x, y], i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ') + ' Z')
+            .join(' '),
+          fillRule: 'evenodd',
+        }
+      : { kind: 'polygon', points: outer },
+  )
+  if (floorplanContext.drafting)
+    return {
+      kind: 'group',
+      children: outlines.map((shape) => ({ ...shape, fill: 'none', stroke: 'none' })),
+    }
   const unit = owningUnitForZone(node, ctx.resolve)
   const tintColor = unit?.color ?? node.color
   const stroke = node.color
@@ -62,77 +73,17 @@ export function buildZoneFloorplan(node: ZoneNode, ctx: GeometryContext): Floorp
         ? 0.28
         : 0.16
 
-  const children: FloorplanGeometry[] = [
-    {
-      ...(holes.length
-        ? {
-            kind: 'path' as const,
-            d: [ring, ...holes]
-              .map(
-                (points) =>
-                  `${points.map(([x, y], i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ')} Z`,
-              )
-              .join(' '),
-            fillRule: 'evenodd' as const,
-          }
-        : { kind: 'polygon' as const, points }),
-      fill: tintColor,
-      fillOpacity: fillOpacity * focusOpacity,
-      stroke,
-      strokeWidth: showSelectedChrome ? 0.08 : 0.05,
-      strokeOpacity: (showSelectedChrome ? 0.96 : 0.72) * focusOpacity,
-      strokeLinejoin: 'round',
-      vectorEffect: 'non-scaling-stroke',
-    },
-  ]
-
-  // Polygon editor — emitted only when the zone is the active
-  // selection. Same three handle types slabs / ceilings expose:
-  // edge-handle (drag whole edge), midpoint-handle (insert a vertex),
-  // endpoint-handle (drag an existing vertex). Order matters for
-  // hit-test layering: edges (large hit area) first, then midpoints,
-  // then vertices on top.
-  if (isSelected) {
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]!
-      const b = ring[(i + 1) % ring.length]!
-      children.push({
-        kind: 'edge-handle',
-        x1: a[0],
-        y1: a[1],
-        x2: b[0],
-        y2: b[1],
-        affordance: 'move-edge',
-        payload: { edgeIndex: i },
-      })
-    }
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]!
-      const b = ring[(i + 1) % ring.length]!
-      children.push({
-        kind: 'midpoint-handle',
-        point: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
-        affordance: 'add-vertex',
-        payload: { edgeIndex: i },
-      })
-    }
-    for (let i = 0; i < ring.length; i++) {
-      const [x, z] = ring[i]!
-      children.push({
-        kind: 'endpoint-handle',
-        point: [x, z],
-        state: 'idle',
-        affordance: 'move-vertex',
-        payload: { vertexIndex: i },
-      })
-    }
-  }
-
-  // Name label — white fill inside a zone-colored stroke (`paintOrder:
-  // 'stroke'` paints the stroke first so the fill reads cleanly through
-  // it). Mirrors the legacy `FloorplanZoneLabel` so the look is
-  // consistent. The anchor stays in the usable room area, outside holes.
-  const [cx, cy] = polygonInteriorPoint({ polygon: ring, holes })
+  const children: FloorplanGeometry[] = outlines.map((shape) => ({
+    ...shape,
+    fill: tintColor,
+    fillOpacity: fillOpacity * focusOpacity,
+    stroke,
+    strokeWidth: showSelectedChrome ? 0.08 : 0.05,
+    strokeOpacity: (showSelectedChrome ? 0.96 : 0.72) * focusOpacity,
+    strokeLinejoin: 'round',
+    vectorEffect: 'non-scaling-stroke',
+  }))
+  const [cx, cy] = polygonInteriorPoint({ polygon: main.outer, holes: main.holes })
   const name = node.name?.trim()
   if (isRoom && drawnTags) {
     children.push(
@@ -146,6 +97,7 @@ export function buildZoneFloorplan(node: ZoneNode, ctx: GeometryContext): Floorp
         stroke,
         unit?.name,
         roomFloorLift(node, ctx),
+        volume?.meanClearHeight,
       ),
     )
   }
@@ -204,6 +156,7 @@ function buildRoomLabels(
   color: string,
   unitName?: string,
   lift = 0,
+  height = node.ceilingHeight,
 ): FloorplanGeometry[] {
   const lines: Array<{ text: string; fontSize: number; fontWeight: number }> = []
   const name = node.name.trim()
@@ -224,9 +177,7 @@ function buildRoomLabels(
     lines.push({ text: finishes.join(' · '), fontSize: ROOM_DETAIL_FONT_SIZE, fontWeight: 500 })
   }
 
-  const roomDetails = [
-    `CH: ${formatConstructionLength(node.ceilingHeight, unit, profile, { metricNotation })}`,
-  ]
+  const roomDetails = [`CH: ${formatConstructionLength(height, unit, profile, { metricNotation })}`]
   if (node.occupancy) roomDetails.push(node.occupancy)
   lines.push({ text: roomDetails.join(' · '), fontSize: ROOM_DETAIL_FONT_SIZE, fontWeight: 500 })
 
@@ -291,7 +242,7 @@ function roomFloorLift(node: ZoneNode, ctx: GeometryContext): number {
     if (!level || !('children' in level)) return undefined
     for (const id of level.children as AnyNodeId[]) {
       const plate = ctx.resolve<SlabNode>(id)
-      if (plate?.type === 'slab' && plate.plateRole === 'base' && plate.zoneIds?.includes(zone.id))
+      if (isNativeSlab(plate) && plate.plateRole === 'base' && plate.zoneIds?.includes(zone.id))
         return plate.floorHeight ?? plate.elevation
     }
     return undefined

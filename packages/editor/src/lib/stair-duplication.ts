@@ -5,9 +5,11 @@ import {
   type StairSegmentNode,
   useScene,
 } from '@pascal-app/core'
+import { isNativeStair } from '@pascal-app/core/schema'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor from '../store/use-editor'
 import { commitFreshPlacementSubtree, createFreshPlacementSubtree } from './fresh-planar-placement'
+import { putAway } from './in-hand'
 
 type DuplicateStairOptions = {
   mode?: 'select' | 'move'
@@ -31,10 +33,11 @@ export function duplicateStairSubtree(
   sourceStairId: AnyNodeId,
   options: DuplicateStairOptions = {},
 ): DuplicateStairResult {
+  putAway()
   const { mode = 'move', offset = [1, 0, 1], parentId: explicitParentId } = options
   const sourceStair = useScene.getState().nodes[sourceStairId]
 
-  if (sourceStair?.type !== 'stair') {
+  if (!isNativeStair(sourceStair)) {
     throw new Error(`Node "${sourceStairId}" is not a stair`)
   }
 
@@ -58,14 +61,14 @@ export function duplicateStairSubtree(
       ],
     } as Partial<AnyNode>)
     const draft = draftId ? useScene.getState().nodes[draftId] : null
-    if (draft?.type !== 'stair') {
+    if (!isNativeStair(draft)) {
       throw new Error(`Duplicated stair "${sourceStairId}" was not created`)
     }
 
     if (mode === 'select') {
       const committedId = commitFreshPlacementSubtree(draft.id as AnyNodeId, {})
       const committed = committedId ? useScene.getState().nodes[committedId] : null
-      if (committed?.type !== 'stair') {
+      if (!isNativeStair(committed)) {
         throw new Error(`Duplicated stair "${sourceStairId}" could not be committed`)
       }
       if (wasTracking) temporal.resume()

@@ -65,12 +65,12 @@ test.each(['pipe', 'duct'] as const)(
         [0, 1, 0],
         [10, 1, 0],
       ],
-      diameter: 4,
+      diameter: 4 * 0.0254,
     })
     const cap = (kind === 'pipe' ? PipeFittingNode : DuctFittingNode).parse({
       fittingType: 'end-cap',
       position: [10, 1, 0],
-      diameter: 4,
+      diameter: 4 * 0.0254,
     })
     const collar = corePorts(cap)![0]!
     run.path[1] = [...collar.position]
@@ -104,9 +104,9 @@ test('parametric edits and routing ignore coincident free and lone halves', () =
   const duct = DuctSegmentNode.parse({ path: [port.position, [-4, 0, 0]] })
   const nodes: Record<string, AnyNode> = { [fitting.id]: fitting, [duct.id]: duct }
   pair(nodes, duct, 'start', fitting, port.id, 'free')
-  expect(ductFittingParametrics.reconcile!(fitting, { ...fitting, diameter: 12 }, nodes)).toEqual(
-    [],
-  )
+  expect(
+    ductFittingParametrics.reconcile!(fitting, { ...fitting, diameter: 12 * 0.0254 }, nodes),
+  ).toEqual([])
   expect(
     planVerticalOffsets({
       duct,
@@ -118,9 +118,9 @@ test('parametric edits and routing ignore coincident free and lone halves', () =
     }),
   ).toBeNull()
   fitting.links = fitting.links.map((l) => ({ ...l, mode: 'linked' }))
-  expect(ductFittingParametrics.reconcile!(fitting, { ...fitting, diameter: 12 }, nodes)).toEqual(
-    [],
-  )
+  expect(
+    ductFittingParametrics.reconcile!(fitting, { ...fitting, diameter: 12 * 0.0254 }, nodes),
+  ).toEqual([])
 })
 test('endpoint detach persists free halves and an explicit snap authors the new pair', () => {
   const a = PipeSegmentNode.parse({
@@ -243,12 +243,12 @@ test.each([DuctTerminalNode.parse({}), HvacEquipmentNode.parse({}), PipeTrapNode
       ? planPipeVerticalOffsets({
           ...args,
           pipe: run as PipeSegmentNode,
-          profile: { diameter: 3, system: 'waste', pipeMaterial: 'pvc' },
+          profile: { diameter: 3 * 0.0254, system: 'waste', pipeMaterial: 'pvc' },
         })
       : planVerticalOffsets({
           ...args,
           duct: run as DuctSegmentNode,
-          profile: { shape: 'round', diameter: 6 },
+          profile: { shape: 'round', diameter: 6 * 0.0254 },
         })
     expect(result?.status).toBe('valid')
     if (result?.status === 'valid') {

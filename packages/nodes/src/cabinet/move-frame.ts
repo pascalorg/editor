@@ -6,7 +6,7 @@ import type {
   MovableParentFrame,
   ParentFrameSnapMatch,
 } from '@pascal-app/core'
-import { findLevelAncestorId } from '@pascal-app/core'
+import { findLevelAncestorId, TUNING } from '@pascal-app/core'
 import { findWallOpeningConflicts } from '../shared/wall-opening-clearance'
 import { moduleMaxX, moduleMinX, planToRunLocal, runLocalToPlan } from './run-layout'
 import {
@@ -18,8 +18,6 @@ import {
 } from './run-ops'
 import { findClosestCabinetWallInPlan, resolveCabinetWallFaceOffset } from './wall-snap'
 
-/** Matches the generic move tool's Figma-alignment pull (8 cm). */
-const MAGNETIC_THRESHOLD_M = 0.08
 const GUIDE_EPSILON_M = 1e-4
 type PlanTransform = { position: [number, number, number]; rotation: number }
 type PlanPoint = { x: number; z: number }
@@ -193,7 +191,7 @@ function magneticSnap(
 
   const considerX = (delta: number) => {
     const distance = Math.abs(delta)
-    if (distance > MAGNETIC_THRESHOLD_M) return
+    if (distance > TUNING.line.cabinetSide) return
     if (distance < bestDistanceX) {
       bestDeltaX = delta
       bestDistanceX = distance
@@ -201,7 +199,7 @@ function magneticSnap(
   }
   const considerZ = (delta: number) => {
     const distance = Math.abs(delta)
-    if (distance > MAGNETIC_THRESHOLD_M) return
+    if (distance > TUNING.line.cabinetSide) return
     if (distance < bestDistanceZ) {
       bestDeltaZ = delta
       bestDistanceZ = distance
@@ -221,16 +219,16 @@ function magneticSnap(
     const siblingMaxZ = module.position[2] + siblingHalfDepth
 
     const depthBandsTouch =
-      movingMinZ <= siblingMaxZ + MAGNETIC_THRESHOLD_M &&
-      movingMaxZ >= siblingMinZ - MAGNETIC_THRESHOLD_M
+      movingMinZ <= siblingMaxZ + TUNING.line.cabinetSide &&
+      movingMaxZ >= siblingMinZ - TUNING.line.cabinetSide
     if (depthBandsTouch) {
       considerX(siblingMinX - movingMaxX)
       considerX(siblingMaxX - movingMinX)
     }
 
     const widthBandsTouch =
-      movingMinX <= siblingMaxX + MAGNETIC_THRESHOLD_M &&
-      movingMaxX >= siblingMinX - MAGNETIC_THRESHOLD_M
+      movingMinX <= siblingMaxX + TUNING.line.cabinetSide &&
+      movingMaxX >= siblingMinX - TUNING.line.cabinetSide
     if (widthBandsTouch) {
       considerZ(module.position[2] - local[2])
       considerZ(siblingMinZ - movingMinZ)
@@ -305,8 +303,8 @@ function magneticSnapMatches(
 
     if (
       matches.every((match) => match.axis !== 'x') &&
-      movingMinZ <= siblingMaxZ + MAGNETIC_THRESHOLD_M &&
-      movingMaxZ >= siblingMinZ - MAGNETIC_THRESHOLD_M
+      movingMinZ <= siblingMaxZ + TUNING.line.cabinetSide &&
+      movingMaxZ >= siblingMinZ - TUNING.line.cabinetSide
     ) {
       const sharedX =
         Math.abs(movingMinX - siblingMaxX) <= GUIDE_EPSILON_M
@@ -328,8 +326,8 @@ function magneticSnapMatches(
 
     if (
       matches.every((match) => match.axis !== 'z') &&
-      movingMinX <= siblingMaxX + MAGNETIC_THRESHOLD_M &&
-      movingMaxX >= siblingMinX - MAGNETIC_THRESHOLD_M
+      movingMinX <= siblingMaxX + TUNING.line.cabinetSide &&
+      movingMaxX >= siblingMinX - TUNING.line.cabinetSide
     ) {
       const sharedZ =
         Math.abs(snappedLocal[2] - module.position[2]) <= GUIDE_EPSILON_M

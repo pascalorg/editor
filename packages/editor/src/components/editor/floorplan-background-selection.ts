@@ -18,7 +18,6 @@ type ResolveFloorplanBackgroundSelectionArgs = {
   /** Session-group expand on plain click (not on modifier/Alt). */
   expandIdsForNode?: (nodeId: string) => string[] | null
   getFloorplanHitIdAtPoint: (planPoint: WallPlanPoint) => string | null
-  isWallBuildActive: boolean
   modifierKeys: ModifierKeys
   planPoint: WallPlanPoint
 }
@@ -73,7 +72,6 @@ export function resolveFloorplanBackgroundSelection({
   currentSelectedIds,
   expandIdsForNode,
   getFloorplanHitIdAtPoint,
-  isWallBuildActive,
   modifierKeys,
   planPoint,
 }: ResolveFloorplanBackgroundSelectionArgs): FloorplanBackgroundSelectionResult {
@@ -99,20 +97,10 @@ export function resolveFloorplanBackgroundSelection({
     }
   }
 
-  if (!isWallBuildActive) {
-    if (canSelectFloorplanZones) {
-      return {
-        handled: true,
-        kind: 'clear-zones',
-      }
-    }
-
-    return {
-      handled: true,
-      kind: 'clear-elements',
-      preserveSelection: hasToggleModifier(modifierKeys),
-    }
+  if (canSelectFloorplanZones) return { handled: true, kind: 'clear-zones' }
+  return {
+    handled: true,
+    kind: 'clear-elements',
+    preserveSelection: hasToggleModifier(modifierKeys),
   }
-
-  return { handled: false }
 }

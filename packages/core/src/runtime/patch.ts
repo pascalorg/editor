@@ -147,7 +147,7 @@ export function diffSceneDocuments(base: SceneSnapshot, next: SceneSnapshot): Sc
     for (const id of reordered) {
       const children = childIdsOf(next.nodes[id])
       if (landed && sameValue(childIdsOf(landed.nodes[id]), children)) continue
-      const kept = children.filter((child) => !created.has(child))
+      const kept = children
       const update = nodeUpdates.find((entry) => entry.id === id)
       if (update) (update.data as Record<string, unknown>).children = kept
       else

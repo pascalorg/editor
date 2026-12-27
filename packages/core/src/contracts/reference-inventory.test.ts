@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { cloneNodesInto, withoutSourceIdentity } from '../registry/subtree'
+import { elementBaseKind } from '../schema/element-base-kinds'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -329,7 +330,7 @@ describe('label namespaces are never validated as node references', () => {
     expect(dangling('wall', merged, {})).toEqual([])
     expect(
       EXISTING_REFERENCES.find((r) => r.path === 'provenance.lineage.fromIds[]'),
-    ).toMatchObject({ kind: '*', namespace: 'label', onDelete: 'freeze', onPreset: 'strip' })
+    ).toMatchObject({ kind: '*', namespace: 'label', onDelete: 'keep', onPreset: 'strip' })
   })
 })
 
@@ -380,7 +381,7 @@ describe('source-namespace provenance (R9)', () => {
       kind: '*',
       namespace: 'source',
       role: 'content',
-      onDelete: 'freeze',
+      onDelete: 'keep',
       onPreset: 'strip',
     })
   })
@@ -487,6 +488,12 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     type: kind,
     name: 'owner',
     parentId: level.id,
+    ...(['slab', 'column', 'beam'].includes(kind) &&
+    ['base.target', 'top.target'].includes(row.path)
+      ? { containedIn: level.id }
+      : elementBaseKind(kind)
+        ? { shapeSource: { kind: 'native', recipeId: kind } }
+        : {}),
     ...(kind === 'procedural-item' ? { attachments: {} } : {}),
   }
   const targetKind = row.targetKinds?.[0] ?? 'item'
@@ -494,6 +501,9 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     id: idFor(targetKind, 'target'),
     type: targetKind,
     name: 'target',
+    ...(elementBaseKind(targetKind)
+      ? { shapeSource: { kind: 'native', recipeId: targetKind } }
+      : {}),
     ...(targetKind === 'construction-dimension' ? { anchors: [] } : {}),
   }
   const ownerId = owner.id as string
@@ -512,7 +522,8 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     const seed = SEEDS[`${row.kind}:${row.path}`]
     if (seed) Object.assign(owner, seed(targetId))
     else setAt(owner, row.path, targetId)
-    if (row.path === 'base.target') {
+    // A storey link has to name the room's own level to survive placement.
+    if (row.path === 'base.target' || (row.path === 'top.target' && targetKind === 'level')) {
       owner.parentId = owner.containedIn = targetId
       target.children = [ownerId]
       level.children = [targetId]
@@ -586,14 +597,37 @@ describe('clone columns match today (R3 extractor evidence)', () => {
     })
   }
 
+  for (const row of METADATA_REFERENCES.filter((row) => row.path.startsWith('metadata.bim.'))) {
+    test(`BIM occurrence and source namespaces: ${row.path}`, () => {
+      const outcome = row.namespace === 'node' ? 'remapped' : 'kept'
+      for (const kind of ['wall', 'outlet']) {
+        expect(observeClones(kind, row)).toEqual({
+          'clone-scene-graph': outcome,
+          'clone-level-subtree': outcome,
+          'clone-nodes-into': outcome,
+        })
+      }
+    })
+  }
+
   test('typed provenance is kept verbatim by all three clones today (D5)', () => {
     const provenance = {
       refs: [{ ns: 'al', id: 'ground-exterior-01' }],
       lineage: { op: 'split', fromIds: ['wall_b'] },
     }
+    const distribution = { comment: 'wall_b', system: 'wall_b' }
+    const metadata = { presetId: 'wall_b', bim: { room: 'wall_b' } }
     const nodes = {
       level_l: { id: 'level_l', type: 'level', parentId: null, children: ['wall_a', 'wall_b'] },
-      wall_a: { id: 'wall_a', type: 'wall', name: 'owner', parentId: 'level_l', provenance },
+      wall_a: {
+        id: 'wall_a',
+        type: 'wall',
+        name: 'owner',
+        parentId: 'level_l',
+        provenance,
+        distribution,
+        metadata,
+      },
       wall_b: { id: 'wall_b', type: 'wall', name: 'target', parentId: 'level_l' },
     } as unknown as Record<AnyNodeId, AnyNode>
     const graph = cloneSceneGraph({ nodes, rootNodeIds: ['level_l' as AnyNodeId] })
@@ -602,6 +636,8 @@ describe('clone columns match today (R3 extractor evidence)', () => {
     for (const all of [Object.values(graph.nodes), level.clonedNodes, into.nodes]) {
       expect(byName(all, 'target').id).not.toBe('wall_b')
       expect(byName(all, 'owner').provenance).toEqual(provenance)
+      expect(byName(all, 'owner').distribution).toEqual(distribution)
+      expect(byName(all, 'owner').metadata).toEqual(metadata)
     }
   })
 

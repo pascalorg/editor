@@ -3,17 +3,18 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  isElementNode,
+  nodeRegistry,
   useLiveNodeOverrides,
   useLiveTransforms,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
-import { useLayoutEffect, useRef } from 'react'
+import { useContext, useLayoutEffect, useRef } from 'react'
 import type { Group } from 'three'
 import { useNodeEvents } from '../../hooks/use-node-events'
 import { applyElementGroupTransform } from '../../lib/element-group-transform'
 import { disposeGeometryChildren } from '../../systems/geometry/geometry-system'
+import { DocumentSupportContext } from '../viewer/viewer-island'
 import { NodeRenderer } from './node-renderer'
 
 /**
@@ -51,8 +52,10 @@ type RenderableNode = AnyNode & {
 }
 
 export const ParametricNodeRenderer = ({ node }: { node: AnyNode }) => {
+  const support = useContext(DocumentSupportContext)
   const ref = useRef<Group>(null!)
   const n = node as RenderableNode
+  const framed = !!nodeRegistry.forNode(node)?.compiledGeometry
   const handlers = useNodeEvents(node as any, node.type as any)
   const liveTransform = useLiveTransforms((s) => s.get(node.id as AnyNodeId))
   // Registry arrow handles (rotation gizmo, position-affecting patches)
@@ -76,7 +79,7 @@ export const ParametricNodeRenderer = ({ node }: { node: AnyNode }) => {
   }, [node.id])
 
   useLayoutEffect(() => {
-    if (isElementNode(node) && ref.current) applyElementGroupTransform(ref.current, node.id)
+    if (framed && ref.current) applyElementGroupTransform(ref.current, node.id, support)
   })
 
   const position = liveTransform?.position ?? overridePosition ?? n.position ?? [0, 0, 0]
@@ -94,9 +97,9 @@ export const ParametricNodeRenderer = ({ node }: { node: AnyNode }) => {
 
   return (
     <group
-      position={isElementNode(node) ? undefined : position}
+      position={framed ? undefined : position}
       ref={ref}
-      rotation={isElementNode(node) ? undefined : rotation}
+      rotation={framed ? undefined : rotation}
       visible={n.visible !== false}
       {...handlers}
     >

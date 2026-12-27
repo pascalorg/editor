@@ -11,6 +11,7 @@ import {
   emitter,
   groundHeightAt,
   lowestGroundY,
+  nodesOfKind,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -19,6 +20,7 @@ import {
   getLevelPresentationY,
   useSceneGroundReplacement,
   useViewer,
+  worldBounds,
   ZONE_LAYER,
 } from '@pascal-app/viewer'
 import {
@@ -38,16 +40,16 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import {
   Box3,
-  type BufferGeometry,
   type Camera,
-  type InstancedMesh,
-  type Object3D,
+  Euler,
+  Matrix4,
   type OrthographicCamera,
   type PerspectiveCamera,
   Sphere,
   Spherical,
   Vector3,
 } from 'three'
+import { useSpaceMouseNavigation } from '../../hooks/use-spacemouse-navigation'
 import { EDITOR_LAYER } from '../../lib/constants'
 import {
   acceptsKeyboardPan,
@@ -77,6 +79,7 @@ import {
   paintIsolationYaw,
   usePaintIsolation,
 } from '../../lib/paint-isolation'
+import type { SpaceMouseView } from '../../lib/spacemouse-session'
 import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import {
@@ -108,37 +111,17 @@ const tempBox = new Box3()
 const OPENING_FRAME_FOLLOW_MS = [1500, 4000] as const
 const OPENING_FRAME_MIN_RADIUS = 8
 const openingSphere = new Sphere()
-const openingObjectBox = new Box3()
 
 /** A view saved on a node (`node.camera`), when it is complete. */
 const savedView = (node: AnyNode): SavedCameraView | null => readSavedCameraView(node.camera)
 
-/**
- * `Box3.expandByObject` without what is hidden: it walks invisible objects too,
- * so a hidden building would widen the frame to content that is not drawn.
- */
-function expandByVisibleObject(bounds: Box3, object: Object3D) {
-  if (!object.visible) return
-  object.updateWorldMatrix(false, false)
-  const instanced = object as InstancedMesh
-  const geometry = (object as { geometry?: BufferGeometry }).geometry
-  if (instanced.isInstancedMesh) {
-    if (!instanced.boundingBox) instanced.computeBoundingBox()
-    bounds.union(openingObjectBox.copy(instanced.boundingBox!).applyMatrix4(object.matrixWorld))
-  } else if (geometry) {
-    if (!geometry.boundingBox) geometry.computeBoundingBox()
-    bounds.union(openingObjectBox.copy(geometry.boundingBox!).applyMatrix4(object.matrixWorld))
-  }
-  for (const child of object.children) expandByVisibleObject(bounds, child)
-}
-
 /** What a project holds on screen: its buildings and scans, as drawn. Null when nothing is. */
-function openingBounds(nodes: readonly AnyNode[]): Box3 | null {
+export function openingBounds(nodes: readonly AnyNode[]): Box3 | null {
   const bounds = new Box3()
   for (const node of nodes) {
     if (node.type !== 'building' && node.type !== 'scan') continue
     const object = sceneRegistry.nodes.get(node.id)
-    if (object) expandByVisibleObject(bounds, object)
+    if (object) bounds.union(worldBounds(object, undefined, true))
   }
   return bounds.isEmpty() ? null : bounds
 }
@@ -156,6 +139,8 @@ const fitSceneSphere = new Sphere()
 const transitionFreezePosition = new Vector3()
 const transitionFreezeTarget = new Vector3()
 const keyboardPanSpherical = new Spherical()
+const spaceMouseCamera = new Matrix4()
+const spaceMouseEuler = new Euler()
 /** Mouse/touch orbit speed (camera-controls default 1): slower for precise looks. */
 const ORBIT_ROTATE_SPEED = 0.6
 // In 2D-only view the canvas is paused, so the floor plan drives WASD, orbit and
@@ -1024,7 +1009,7 @@ export const CustomCameraControls = ({
 
       const node = useScene.getState().nodes[nodeId as AnyNodeId]
       const groundFocus = node !== undefined && GROUND_FOCUS_TYPES.has(node.type)
-      tempBox.setFromObject(object3D)
+      worldBounds(object3D, tempBox)
       if (!tempBox.isEmpty()) {
         tempBox.getCenter(tempCenter)
       } else if (groundFocus && node.type === 'zone' && node.polygon.length > 0) {
@@ -1170,6 +1155,44 @@ export const CustomCameraControls = ({
     if (motion.stepX !== 0) control.truck(motion.stepX * speed, 0, false)
     if (motion.stepY !== 0) control.forward(motion.stepY * speed, false)
   }, 0)
+
+  const spaceMouseView: SpaceMouseView = {
+    read: () => {
+      const control = controls.current
+      if (!control) return null
+      const { distance } = control
+      control.getPosition(tempPosition, false)
+      return {
+        kind: isPerspectiveCamera(camera) ? 'perspective' : 'orthographic',
+        // From the orbit's angles: they still say which way is up in a top view.
+        camera: spaceMouseCamera
+          .makeRotationFromEuler(
+            spaceMouseEuler.set(control.polarAngle - Math.PI / 2, control.azimuthAngle, 0, 'YXZ'),
+          )
+          .setPosition(tempPosition),
+        distance,
+        viewWidth: getCameraViewWidth(camera, distance, viewportSize),
+        aspect: getCameraViewAspect(viewportSize),
+        bounds: () => openingBounds(Object.values(useScene.getState().nodes)),
+      }
+    },
+    begin: () => beginLocalCameraInteraction(),
+    move: (motion) => {
+      const control = controls.current
+      if (!control) return
+      void control.truck(motion.right, -motion.up, false)
+      void control.rotate(motion.azimuth, motion.polar, false)
+      if (isOrthographicCamera(camera)) {
+        control.zoomBy(1 / motion.widthFactor)
+      } else {
+        control.advance(motion.forward)
+      }
+      invalidate()
+    },
+    end: () => cameraDraggingLifecycle.end(),
+  }
+  const planNavigates = useEditor((s) => visibleScene(s) === '2d')
+  useSpaceMouseNavigation(spaceMouseView, !(isFirstPersonMode || planNavigates))
 
   // Configure mouse buttons based on control mode and camera mode
   const mouseButtons = useMemo(() => {
@@ -1487,7 +1510,7 @@ export const CustomCameraControls = ({
     let node = openingNodeId ? nodes[openingNodeId as AnyNodeId] : null
 
     if (!openingNodeId) {
-      const site = Object.values(nodes).find((n) => n.type === 'site')
+      const site = nodesOfKind(nodes, 'site')[0]
       node = site || null
     }
     if (!node) return
@@ -1509,7 +1532,7 @@ export const CustomCameraControls = ({
     const object3D = sceneRegistry.nodes.get(openingNodeId)
     if (!object3D) return
 
-    tempBox.setFromObject(object3D)
+    worldBounds(object3D, tempBox)
     tempBox.getCenter(tempCenter)
     tempBox.getSize(tempSize)
 
@@ -1550,14 +1573,14 @@ export const CustomCameraControls = ({
     controls.current.getPosition(restorePos)
     controls.current.getTarget(restoreTarget)
 
-    // Union the bounds of every isolated subtree root. `setFromObject`
-    // walks the Three.js descendants automatically, so this picks up
+    // Union the bounds of every isolated subtree root. `worldBounds`
+    // walks the Three.js descendants and compiled parts, so this picks up
     // synthesized children (door/window cutouts under a wall, etc.).
     tempBox.makeEmpty()
     for (const id of ids) {
       const obj = sceneRegistry.nodes.get(id)
       if (!obj) continue
-      const sub = new Box3().setFromObject(obj)
+      const sub = worldBounds(obj)
       if (!sub.isEmpty()) tempBox.union(sub)
     }
     if (captureMode.framingBounds) {
@@ -1964,9 +1987,12 @@ export const CustomCameraControls = ({
     cameraDraggingLifecycle.end()
   }, [cameraDraggingLifecycle])
 
+  // Off screen the 3D view draws no frames, so a camera sent somewhere (the opening fit, a level
+  // change) never comes to rest there, and the plan's tools wait for it.
+  const offScreen = useEditor((s) => !['3d', 'split'].includes(visibleScene(s) ?? ''))
   useLayoutEffect(() => {
-    cameraDraggingLifecycle.setPaused(paused || renderPaused)
-  }, [cameraDraggingLifecycle, paused, renderPaused])
+    cameraDraggingLifecycle.setPaused(paused || renderPaused || offScreen)
+  }, [cameraDraggingLifecycle, offScreen, paused, renderPaused])
 
   const onControlEnd = useCallback(() => {
     // A mapped-button tap with zero camera movement never wakes the

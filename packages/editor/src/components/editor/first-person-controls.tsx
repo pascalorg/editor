@@ -1,10 +1,33 @@
 'use client'
 
-import { useHasPointAskHandler, usePascalI18n, useScene } from '@pascal-app/core'
-import { LiveWalkthroughController, useFirstPersonHud, useViewer } from '@pascal-app/viewer'
+import {
+  nearestSoundEmitter,
+  useHasPointAskHandler,
+  usePascalI18n,
+  useScene,
+} from '@pascal-app/core'
+import {
+  isTypingTarget,
+  LiveWalkthroughController,
+  useFirstPersonHud,
+  useViewer,
+  walkerStatus,
+} from '@pascal-app/viewer'
 import { DroneHud, WalkthroughHud } from '@pascal-app/viewer/ui'
-import { useCallback, useMemo } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { Vector3 } from 'three'
+import { isHouseLightsKey, toggleHouseLights } from '../../lib/house-lights'
 import { enterPointMode } from '../../lib/point-ask/session'
+import {
+  advanceStride,
+  playFootstep,
+  type Stride,
+  setFanHum,
+  setWalkAudioPageHidden,
+  stopWalkAudio,
+  unlockWalkAudio,
+} from '../../lib/walk-audio'
 import useEditor from '../../store/use-editor'
 import { usePointAsk } from '../../store/use-point-ask'
 
@@ -25,16 +48,90 @@ export function FirstPersonControls() {
     else editor.setFirstPersonMode(false)
   }, [])
 
+  // L switches every light in the project, house and garden, as the walk goes into the night.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const blocked = {
+        typing: isTypingTarget(event.target),
+        suspended:
+          useViewer.getState().walkthroughSuspended ||
+          selectPointAskEngaged(usePointAsk.getState()),
+        capturing: useEditor.getState().captureShutterHold,
+      }
+      if (!isHouseLightsKey(event, blocked)) return
+      event.preventDefault()
+      toggleHouseLights()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   return (
-    <LiveWalkthroughController
-      externalFov={captureOwnsFov}
-      externalOverlayActive={pointAskEngaged}
-      onExit={onExit}
-      paused={paused}
-      pointerInteraction={!capture}
-      suspendOnUnlock={capture || pointAskEngaged}
-    />
+    <>
+      <LiveWalkthroughController
+        externalFov={captureOwnsFov}
+        externalOverlayActive={pointAskEngaged}
+        onExit={onExit}
+        paused={paused}
+        pointerInteraction={!capture}
+        suspendOnUnlock={capture || pointAskEngaged}
+      />
+      <WalkAmbience />
+    </>
   )
+}
+
+const walkerPosition = new Vector3()
+
+/**
+ * Footsteps every stride walked on the ground, and the hum of the nearest humming object. Reads only
+ * the walker's status and the sounds playing in the scene, and goes quiet while the walk is paused.
+ */
+function WalkAmbience() {
+  const camera = useThree((state) => state.camera)
+  const strideRef = useRef<Stride | null>(null)
+  const humCheckRef = useRef(0)
+
+  useEffect(() => {
+    // Audio starts inside a gesture (iOS), and goes quiet in a background tab.
+    const unlock = () => unlockWalkAudio()
+    const followVisibility = () => setWalkAudioPageHidden(document.hidden)
+    window.addEventListener('pointerdown', unlock, true)
+    window.addEventListener('keydown', unlock, true)
+    window.addEventListener('touchend', unlock, true)
+    document.addEventListener('visibilitychange', followVisibility)
+    followVisibility()
+    return () => {
+      window.removeEventListener('pointerdown', unlock, true)
+      window.removeEventListener('keydown', unlock, true)
+      window.removeEventListener('touchend', unlock, true)
+      document.removeEventListener('visibilitychange', followVisibility)
+      stopWalkAudio()
+    }
+  }, [])
+
+  useFrame((_, delta) => {
+    if (!walkerStatus.listening || walkerStatus.paused) {
+      strideRef.current = null
+      humCheckRef.current = 0
+      setFanHum(null)
+      return
+    }
+    const position = camera.getWorldPosition(walkerPosition)
+    // Footsteps only on foot: the drone flies, but still hears the room.
+    if (!walkerStatus.active) strideRef.current = null
+    else if (!strideRef.current) strideRef.current = { x: position.x, z: position.z, walked: 0 }
+    else if (advanceStride(strideRef.current, position, walkerStatus, delta)) {
+      playFootstep(walkerStatus.running)
+    }
+
+    humCheckRef.current -= delta
+    if (humCheckRef.current > 0) return
+    humCheckRef.current = 0.25
+    setFanHum(nearestSoundEmitter('hum', position, undefined, walkerStatus.levelId))
+  })
+
+  return null
 }
 
 export const FirstPersonOverlay = ({ onExit }: { onExit: () => void }) => {
@@ -54,8 +151,15 @@ export const FirstPersonOverlay = ({ onExit }: { onExit: () => void }) => {
   const canComment = hasPointAsk && !isCaptureMode && workspaceMode === 'edit'
 
   const extraHints = useMemo(
-    () =>
-      canComment
+    () => [
+      {
+        keys: ['L'],
+        action: i18n._({ id: 'editor.walkthroughHud.allLights', message: 'all lights' }),
+        onClick: () => {
+          toggleHouseLights()
+        },
+      },
+      ...(canComment
         ? [
             {
               keys: ['C'],
@@ -65,7 +169,8 @@ export const FirstPersonOverlay = ({ onExit }: { onExit: () => void }) => {
               },
             },
           ]
-        : undefined,
+        : []),
+    ],
     [canComment, i18n],
   )
 

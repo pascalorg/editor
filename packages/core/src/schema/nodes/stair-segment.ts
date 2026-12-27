@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { MaterialSchema } from '../material'
 import { StairConstruction } from './stair-construction'
 
@@ -19,7 +24,7 @@ export const StairWinder = z.object({
   division: z.enum(['equal-going', 'equal-angle']).default('equal-going'),
 })
 
-export const StairSegmentNode = BaseNode.extend({
+export const LegacyStairSegmentNode = BaseNode.extend({
   id: objectId('sseg'),
   type: nodeType('stair-segment'),
   material: MaterialSchema.optional(),
@@ -65,4 +70,18 @@ export const StairSegmentNode = BaseNode.extend({
   `,
 )
 
+export const StairSegmentNode = BaseNode.extend({
+  ...structuralFields('stair-segment'),
+  ...LegacyStairSegmentNode.shape,
+})
+  .overwrite((node) => {
+    if (node.parentId?.startsWith('stair_') && !node.partOf)
+      node.partOf = { assemblyId: node.parentId as `stair_${string}`, partId: node.id }
+    return projectStructuralParent(node)
+  })
+  .describe(LegacyStairSegmentNode.description!)
+export const StairSegmentNodeConstruction = structuralConstruction(
+  'stair-segment',
+  StairSegmentNode,
+).branches.native
 export type StairSegmentNode = z.infer<typeof StairSegmentNode>

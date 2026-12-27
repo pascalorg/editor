@@ -1,5 +1,6 @@
 import { type AnyNode, sceneRegistry } from '@pascal-app/core'
 import type { BufferGeometry, Object3D } from 'three'
+import { sceneCompilers } from '../engine/compiler/scene-geometry'
 import { familyForNode } from './scene-families'
 import { heldReasons, hideFromScene, showInScene } from './scene-visibility'
 import { type SectionState, sectionShadowSignature } from './section'
@@ -99,6 +100,8 @@ export function createFamilyVisibility() {
         for (const child of object.children) visit(child, node)
       }
       visit(root)
+      for (const compiler of sceneCompilers(root))
+        for (const frame of compiler.standIns.values()) visit(frame)
       for (const object of held) if (!hidden.has(object)) showInScene(object, 'xray')
       held = hidden
       for (const object of observed) if (!nextObserved.has(object)) unobserve(object)

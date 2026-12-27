@@ -57,6 +57,9 @@ const animationEffectSchema = z.object({
     off: z.string().optional(),
     loop: z.string().optional(),
   }),
+  // The sound an ambient clip makes while it plays, heard in the walkthrough (`hum`: a fan's
+  // motor). Opt-in: a clip without it is silent, so a clock or a turntable never hums.
+  sound: z.enum(['hum']).optional(),
 })
 
 const lightEffectSchema = z.object({
@@ -85,6 +88,7 @@ export type SliderControl = z.infer<typeof sliderControlSchema>
 export type TemperatureControl = z.infer<typeof temperatureControlSchema>
 export type Control = z.infer<typeof controlSchema>
 export type AnimationEffect = z.infer<typeof animationEffectSchema>
+export type AmbientSound = NonNullable<AnimationEffect['sound']>
 export type LightEffect = z.infer<typeof lightEffectSchema>
 export type Effect = z.infer<typeof effectSchema>
 export type Interactive = z.infer<typeof interactiveSchema>

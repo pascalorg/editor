@@ -1,4 +1,5 @@
 import z from 'zod'
+import { constructionPipe, isConstructionPipe, recipeConstruction } from './construction'
 import { AnyNode, type AnyNodeOption, nodeKindsOf } from './types'
 
 /**
@@ -67,7 +68,23 @@ export function compiledNodeSchema<T extends z.ZodType>(schema: T): T {
 
   // `z.compile` never throws by default: a schema its codegen cannot model
   // comes back as the original, which memoizes as "do not try again".
-  const compiled = z.compile(schema)
+  const compiled = isConstructionPipe(schema)
+    ? schema.byRecipe
+      ? (recipeConstruction(
+          schema.slug,
+          Object.fromEntries(
+            Object.entries(schema.branches).map(([key, branch]) => [
+              key,
+              compiledNodeSchema(branch),
+            ]),
+          ),
+        ) as unknown as T)
+      : (constructionPipe(
+          schema.slug,
+          compiledNodeSchema(schema.branches.native!),
+          compiledNodeSchema(schema.branches.general!),
+        ) as unknown as T)
+    : z.compile(schema)
   compiledBySchema.set(schema, compiled)
   return compiled
 }

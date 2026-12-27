@@ -5,7 +5,10 @@ import {
   type AnyNodeId,
   emitter,
   formatLinearMeasurement,
+  isNativeWall,
+  nodeAt,
   sceneRegistry,
+  TUNING,
   useScene,
   type WallFace,
   type WallNode,
@@ -65,7 +68,6 @@ import {
   wallHitFaceUV,
 } from '../../../lib/wall-region-face'
 import {
-  DEFAULT_LINE_SNAP_TOLERANCE,
   faceBaseAt,
   resolveWallRegionSnapMode,
   type WallRegionSnap,
@@ -162,12 +164,12 @@ function hoverHit(raycaster: Raycaster): WallRegionHit | null {
     hit: ReturnType<Raycaster['intersectObject']>[number]
   } | null = null
   const walls = paintableLevelIds().flatMap((levelId) => {
-    const level = nodes[levelId as AnyNodeId]
-    return level?.type === 'level' ? level.children : []
+    const level = nodeAt(nodes, levelId, 'level')
+    return level ? level.children : []
   })
   for (const childId of walls) {
     const wall = nodes[childId as AnyNodeId]
-    if (wall?.type !== 'wall' || !paintIsolationContains(wall.id, nodes)) continue
+    if (!isNativeWall(wall) || !paintIsolationContains(wall.id, nodes)) continue
     const mesh = sceneRegistry.nodes.get(wall.id) as Mesh | undefined
     if (!(mesh?.isMesh && visibleSurface(mesh))) continue
     const hit = raycaster.intersectObject(mesh, false)[0]
@@ -195,7 +197,7 @@ function dragHit(raycaster: Raycaster, target: { wallId: string; face: WallFace 
   const nodes = useScene.getState().nodes
   const wall = nodes[target.wallId as AnyNodeId]
   const mesh = sceneRegistry.nodes.get(target.wallId) as Mesh | undefined
-  if (wall?.type !== 'wall' || !mesh) return null
+  if (!isNativeWall(wall) || !mesh) return null
   mesh.updateWorldMatrix(true, false)
   const ray = raycaster.ray.clone().applyMatrix4(new Matrix4().copy(mesh.matrixWorld).invert())
   const point = projectLocalRayToFace(
@@ -216,7 +218,7 @@ function currentSnap(event: { altKey: boolean }): WallRegionSnap {
       alt: event.altKey,
     }),
     gridStep: useEditor.getState().gridSnapStep,
-    tolerance: DEFAULT_LINE_SNAP_TOLERANCE,
+    tolerance: TUNING.line.wallRegion,
   }
 }
 
@@ -402,7 +404,7 @@ function WallRegionPreview3D() {
   const isDark = useViewer((state) => getSceneTheme(state.sceneTheme).appearance === 'dark')
   const root = useRef<Group>(null)
   const geometry = useMemo(
-    () => (preview && wall?.type === 'wall' ? buildPreviewGeometry(preview, wall) : null),
+    () => (preview && isNativeWall(wall) ? buildPreviewGeometry(preview, wall) : null),
     [preview, wall],
   )
   useEffect(

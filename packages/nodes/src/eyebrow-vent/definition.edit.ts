@@ -3,7 +3,7 @@ import type {
   CanonicalHandleDescriptor as HandleDescriptor,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { roofBindingFields } from '../shared/roof-binding-fields'
+import { placeRoofVent } from '../roof-vent/placement'
 import { eyebrowVentPaint } from './paint'
 import { eyebrowVentParametrics } from './parametrics'
 import type { EyebrowVentNode } from './schema'
@@ -82,9 +82,8 @@ const eyebrowVentHandles: HandleDescriptor<EyebrowVentNodeType>[] = [
 export const eyebrowVentEditContribution: NodeEditContribution<typeof EyebrowVentNode> = {
   snapProfile: 'item',
   placement: {
-    placedFields: roofBindingFields,
-    family: 'place-on-surface',
-    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+    plan: placeRoofVent,
+    goesOn: [{ facing: 'slope', takes: 'fixing' }],
   },
 
   capabilities: {

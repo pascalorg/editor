@@ -1,9 +1,9 @@
 'use client'
-
 import {
   type AnyNode,
   type AnyNodeId,
   type DownspoutNode,
+  downspoutMount,
   type GutterNode,
   type RoofSegmentNode,
   resolveAutomaticDownspoutLength,
@@ -67,13 +67,12 @@ function automaticLengthUpdates(
     const candidate = nodes[id]
     if (candidate?.type !== 'downspout' || !usesAutomaticDownspoutLength(candidate)) continue
     const downspout = candidate as DownspoutNode
-    const gutter = downspout.gutterId
-      ? (nodes[downspout.gutterId as AnyNodeId] as GutterNode | undefined)
-      : undefined
+    const { gutterId, outletId } = downspoutMount(downspout)
+    const gutter = gutterId ? (nodes[gutterId as AnyNodeId] as GutterNode | undefined) : undefined
     const segment = gutter?.roofSegmentId
       ? (nodes[gutter.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined
-    const outlet = gutter?.outlets?.find((entry) => entry.id === downspout.outletId)
+    const outlet = gutter?.outlets?.find((entry) => entry.id === outletId)
     if (!(gutter?.type === 'gutter' && segment?.type === 'roof-segment' && outlet)) continue
     const length = resolveAutomaticDownspoutLength(nodes, segment, gutter, outlet.offset)
     if (Math.abs(length - downspout.length) > 1e-6) {

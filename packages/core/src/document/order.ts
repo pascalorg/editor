@@ -182,8 +182,10 @@ export class NodeOrder {
         } else tree = tree.left
       }
     }
-    if (lower === undefined && before === undefined && position.previous !== null)
-      lower = at(this.root, this.size - 1)?.key
+    if (lower === undefined && before === undefined) {
+      if (position.previous !== null) lower = at(this.root, this.size - 1)?.key
+      else before = at(this.root, 0)?.key
+    }
     const key = between(lower, before)
     const [left, right] = split(this.root, key)
     this.root = merge(merge(left, { key, id, priority: Math.random(), size: 1 }), right)

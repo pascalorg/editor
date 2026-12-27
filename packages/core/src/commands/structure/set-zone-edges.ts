@@ -1,6 +1,10 @@
+import { wallJoinsFor } from '../../document/operation-graph'
 import { sampleWallPointsForRoomDetection } from '../../lib/room-graph'
 import { type AnyNodeId, SeparatorNode, type WallNode } from '../../schema'
+import { hasNativeTrait } from '../../schema/element-base-kinds'
+import { levelWalls } from '../../systems/wall/wall-authoring'
 import { getWallCurveLength } from '../../systems/wall/wall-curve'
+import { planWallJoinEdit } from '../../systems/wall/wall-join-edit'
 import { planWallDivision } from '../../systems/wall/wall-operations'
 import { planWallInsertion } from '../../systems/wall/wall-topology'
 import { type MezzanineEdgeInput, resizeMezzanine } from './resize-mezzanine'
@@ -67,20 +71,18 @@ export function setZoneEdges(
     )
       return conflict('invalid-span', [span.boundaryId], 'The span is not on this room boundary.')
     const boundary = scratch[span.boundaryId]
-    if (boundary?.type !== 'wall' && boundary?.type !== 'separator')
+    if (!hasNativeTrait(boundary, 'joins') && boundary?.type !== 'separator')
       return conflict('stale-span', [span.boundaryId], 'Replan against the current boundary.')
     if (boundary.type === edge.kind) continue
     const original = nodes[span.boundaryId]
-    if (original?.type !== 'wall' && original?.type !== 'separator')
+    if (!hasNativeTrait(original, 'joins') && original?.type !== 'separator')
       throw Error('Missing boundary.')
-    const originalLength =
-      original.type === 'wall'
-        ? getWallCurveLength(original)
-        : Math.hypot(original.end[0] - original.start[0], original.end[1] - original.start[1])
-    const currentLength =
-      boundary.type === 'wall'
-        ? getWallCurveLength(boundary)
-        : Math.hypot(boundary.end[0] - boundary.start[0], boundary.end[1] - boundary.start[1])
+    const originalLength = hasNativeTrait(original, 'joins')
+      ? getWallCurveLength(original)
+      : Math.hypot(original.end[0] - original.start[0], original.end[1] - original.start[1])
+    const currentLength = hasNativeTrait(boundary, 'joins')
+      ? getWallCurveLength(boundary)
+      : Math.hypot(boundary.end[0] - boundary.start[0], boundary.end[1] - boundary.start[1])
     const t0 = (span.t0 * originalLength) / currentLength,
       t1 = (span.t1 * originalLength) / currentLength
     if (boundary.type === 'separator') {
@@ -175,8 +177,17 @@ export function setZoneEdges(
         return conflict('occupied-split', [boundary.id], String(error))
       }
       const target = scratch[targetId]
-      if (target?.type !== 'wall')
+      if (!hasNativeTrait(target, 'joins'))
         return conflict('invalid-span', [boundary.id], 'Could not isolate the wall span.')
+      const walls = levelWalls(scratch, target.parentId)
+      const { forward } = planWallJoinEdit(
+        wallJoinsFor(walls),
+        walls.filter((w) => w.id !== target.id),
+      )
+      for (const [id, links] of forward.links) {
+        const peer = scratch[id]
+        if (hasNativeTrait(peer, 'joins')) scratch[id] = { ...peer, links: [...links] }
+      }
       delete scratch[target.id]
       const points = sampleWallPointsForRoomDetection(target)
       for (let i = 1; i < points.length; i++) {

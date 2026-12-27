@@ -1,9 +1,9 @@
 'use client'
-
 import {
   type AnyNodeId,
   formatLinearMeasurement,
   getStoredLevelHeight,
+  isNativeSlab,
   type Point,
   type SlabNode,
   sceneRegistry,
@@ -25,6 +25,7 @@ import {
 import { runRoomHandleDrag } from '../../lib/room-handle-drag'
 import useEditor, { isGridSnapActive } from '../../store/use-editor'
 import useInteractionScope from '../../store/use-interaction-scope'
+import { VIEW_3D } from '../../store/view-layout'
 import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
 import { ElevationArrows, outlineCentroid, useHandleScale } from './room-handles'
 
@@ -48,7 +49,7 @@ function useSelectedFootprint(): SlabNode | null {
   )
   const plate = useScene((s) => {
     const node = selectedId ? s.nodes[selectedId as AnyNodeId] : undefined
-    return node?.type === 'slab' && node.plateRole === 'base' ? node : null
+    return isNativeSlab(node) && node.plateRole === 'base' ? node : null
   })
   return enabled && idle ? plate : null
 }
@@ -128,10 +129,13 @@ function FootprintHeightArrows({ plate }: { plate: SlabNode }) {
     const max = levelNode?.type === 'level' ? getStoredLevelHeight(levelNode) - 0.5 : 3
     const step = isGridSnapActive() ? 0.05 : 0.01
     let value = start
+    let refusal: string | null = null
     const preview = beginFootprintHeightPreview(plate.id)
     setNotice(null)
     setDragValue(start)
     runRoomHandleDrag({
+      press: event,
+      view: VIEW_3D,
       label: FOOTPRINT_HEIGHT_DRAG_LABEL,
       nodeId: plate.id,
       levelId,
@@ -145,14 +149,16 @@ function FootprintHeightArrows({ plate }: { plate: SlabNode }) {
       onValue: (next) => {
         if (Math.abs(next - value) < 1e-6) return
         // Live: the building follows, outside history until the release.
-        const refused = preview.preview(next)
-        setNotice(refused)
+        value = next
+        refusal = preview.preview(next)
+        setNotice(refusal)
         setHint(thickFloorAdvice(startNodes, plate, next) ? THICK_FLOOR_HINT : null)
-        if (!refused) value = next
         setDragValue(next)
       },
       onCommit: () => {
-        setNotice(preview.commit(value))
+        // Refused where it is let go, it goes back and the reason stays.
+        if (refusal) preview.cancel()
+        else setNotice(preview.commit(value))
         setDragValue(null)
         setHint(null)
       },

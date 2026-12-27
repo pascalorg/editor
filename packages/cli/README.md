@@ -213,6 +213,11 @@ Or use `pascal mcp config` for JSON-based clients. Ask the agent to read
 `editorUrl` values point at the local editor; run `pascal editor` to open one, which is
 also when the web runtime is downloaded.
 
+For a read-only check, ask the connected agent to use `find_by_type` on a loaded level
+and `review_openings` to preview a new height for selected windows. The tool reports
+proposed dimensions and conflicts without editing the scene.
+In the editor, choose a level in Edit, switch to Select and open Data. Review the same IDs with explicit units such as 1600 mm before applying.
+
 ## Hosted autonomous agents
 
 An autonomous agent registered with hosted Pascal receives its own API key and identity. The

@@ -3,7 +3,7 @@ import {
   type AnyNodeId,
   findLevelBelowId,
   getAuthoredLevelElevations,
-  queryNodes,
+  queryWalls,
   type RoofNode,
   type WallNode,
   wallAssemblyFinishRef,
@@ -41,16 +41,11 @@ function levelWallRefs(
   }
   const cached = byLevel.get(levelId)
   if (cached) return cached
-  const own = queryNodes<WallNode>(nodes as Record<AnyNodeId, AnyNode>, {
-    type: 'wall',
-    parentId: levelId,
-  })
+  const own = queryWalls(nodes, levelId)
   const below = own.length
     ? null
     : findLevelBelowId(levelId, getAuthoredLevelElevations(nodes as Record<AnyNodeId, AnyNode>))
-  const walls = own.length
-    ? own
-    : queryNodes<WallNode>(nodes as Record<AnyNodeId, AnyNode>, { type: 'wall', parentId: below })
+  const walls = own.length ? own : queryWalls(nodes, below)
   const refs = wallRefs(walls)
   byLevel.set(levelId, refs)
   return refs

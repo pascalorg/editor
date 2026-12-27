@@ -89,7 +89,7 @@ export type MultiPanelControl = {
 )
 
 export type NodePanelModel<N extends AnyNode = AnyNode> = {
-  rows: (context: {
+  rows?: (context: {
     node: N
     nodes: Record<AnyNodeId, AnyNode>
     update: (patch: Partial<N>) => void

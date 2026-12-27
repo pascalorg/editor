@@ -7,10 +7,15 @@ import type {
   RoofNode,
   RoofSegmentNode,
 } from '@pascal-app/core'
-import { getRoofShapeEaveOverhang } from '@pascal-app/core'
+import {
+  getRoofShapeEaveOverhang,
+  outletDims,
+  outletShapeForProfile,
+  profileFloorMidZ,
+} from '@pascal-app/core'
 import { computeGutterMitres, type GutterWithSegment } from './corner-mitre'
 import { EAVE_TUCK_INWARD } from './eave-snap'
-import { outletDims, outletShapeForProfile, profileFloorMidZ } from './profile-geometry'
+import { GUTTER_MAX_HANGERS } from './geometry'
 
 /**
  * Floor-plan builder for a gutter. A gutter is a thin rain-water channel
@@ -219,12 +224,12 @@ export function buildGutterFloorplan(
   // Hanger straps — short ticks across the trough at the real hanger
   // spacing, so the strip reads as a gutter rather than a thin wall.
   if (node.hangerStyle === 'strap') {
-    const spacing = Math.max(node.hangerSpacing, 0.2)
     const inset = width * 0.15
     // Span the (possibly retracted) run between the two end corners.
     const mid = (backLeftX + backRightX) / 2
     const runLen = backRightX - backLeftX
-    const count = Math.max(1, Math.floor(runLen / spacing))
+    const spacing = Math.max(node.hangerSpacing, 0.2, runLen / GUTTER_MAX_HANGERS)
+    const count = Math.min(GUTTER_MAX_HANGERS, Math.max(1, Math.floor(runLen / spacing)))
     const span = count * spacing
     for (let i = 0; i < count; i++) {
       const x = mid - span / 2 + spacing / 2 + i * spacing

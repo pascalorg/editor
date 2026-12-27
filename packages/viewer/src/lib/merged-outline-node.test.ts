@@ -8,6 +8,7 @@ import {
   Color,
   Group,
   InstancedMesh,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   Object3D,
@@ -28,7 +29,8 @@ import {
   NodeFrame,
   SpriteNodeMaterial,
 } from 'three/webgpu'
-import { mergedOutline } from './merged-outline-node'
+import { RenderCompiler } from '../engine/compiler/render-compiler'
+import { mergedOutline, sanitizeOutlineObjects } from './merged-outline-node'
 
 describe('merged outline rendering', () => {
   test('keeps selected outlines active during camera interaction', () => {
@@ -121,7 +123,7 @@ function makeRenderer() {
   }
 }
 
-function makeOutlineFixture(reuseDepth = true) {
+function makeOutlineFixture(reuseDepth = true, secondaryEdgeGlow?: ReturnType<typeof float>) {
   const scene = new Scene()
   const camera = new PerspectiveCamera()
   const root = new Group()
@@ -133,6 +135,7 @@ function makeOutlineFixture(reuseDepth = true) {
   const scenePass = pass(scene, camera)
   const outline = mergedOutline(scene, camera, {
     secondaryObjects: [root],
+    secondaryEdgeGlow,
     ...(reuseDepth ? { sceneDepthNode: scenePass.getTextureNode('depth') } : {}),
   })
   const renderer = makeRenderer()
@@ -255,7 +258,7 @@ describe('merged outline proxy bookkeeping', () => {
     expect(f.renderer.draws).toHaveLength(1)
     expect(f.renderer.draws[0].group).toBe(f.geometry.groups[0])
     expect(f.renderer.draws[0].material).toBe(
-      f.internals._proxyMaskMaterials.get(f.internals._proxiesB.get(f.mesh)),
+      f.internals._proxyMaskMaterials.get(f.internals._proxiesB.get(f.mesh)).get(f.material),
     )
     hidden.dispose()
     f.dispose()
@@ -415,14 +418,22 @@ describe('merged outline passes', () => {
     f.tick()
     expect(f.renderer.renders[0]).toBe(f.scene)
     expect(f.renderer.renders[1]).toBe(f.internals._maskSceneB)
-    expect(f.renderer.renders).toHaveLength(9) // producer + mask + seven quads
+    expect(f.renderer.renders).toHaveLength(7) // producer + mask + five quads
     f.frame.updateBeforeNode(f.scenePass)
-    expect(f.renderer.renders).toHaveLength(9)
+    expect(f.renderer.renders).toHaveLength(7)
     f.renderer.renders.length = 0
     f.frame.update()
     f.frame.updateBeforeNode(f.scenePass)
     f.frame.updateBeforeNode(f.outline)
-    expect(f.renderer.renders).toHaveLength(9)
+    expect(f.renderer.renders).toHaveLength(7)
+    f.dispose()
+  })
+
+  test('keeps both glow passes for a supplied node and skips them for the other group', () => {
+    const f = makeOutlineFixture(true, float(0.4))
+    f.outline.primaryObjects.push(f.mesh)
+    f.tick()
+    expect(f.renderer.renders).toHaveLength(15)
     f.dispose()
   })
 
@@ -432,7 +443,7 @@ describe('merged outline passes', () => {
     f.root.position.x = 12
     f.tick()
     expect(f.renderer.renders.filter((root) => root === f.scene)).toHaveLength(1)
-    expect(f.renderer.renders).toHaveLength(17) // depth + two masks + fourteen quads
+    expect(f.renderer.renders).toHaveLength(13) // depth + two masks + ten quads
     expect(f.internals._proxiesA.get(f.mesh).matrixWorld.equals(f.mesh.matrixWorld)).toBe(true)
     expect(f.internals._proxiesB.get(f.mesh).matrixWorld.equals(f.mesh.matrixWorld)).toBe(true)
     f.dispose()
@@ -505,5 +516,117 @@ test('an instanced sprite cloud is masked where its own nodes place and size eac
   expect(mask.opacityNode).toBe(cloud.opacityNode)
   expect(mask.alphaTest).toBe(0.5)
   cloud.dispose()
+  f.dispose()
+})
+
+test('selection and hover masks draw only live compiled parts through their own scene', () => {
+  const f = makeOutlineFixture()
+  const c = new RenderCompiler(f.root)
+  const revision = { epoch: 'outline', sequence: 1 }
+  const box = f.geometry
+  const nodeId = 'column_mask'
+  c.expectRevision(revision)
+  c.apply({
+    revision,
+    upsert: [
+      {
+        nodeId,
+        address: nodeId,
+        key: nodeId,
+        storeyId: 'level_a',
+        material: f.material,
+        matrix: new Matrix4().makeTranslation(3, 0, 0),
+        geometryHash: 'box',
+        part: {
+          partId: 'shaft',
+          materialSlot: 'shaft',
+          positions: box.attributes.position!.array as Float32Array,
+          normals: box.attributes.normal!.array as Float32Array,
+          indices: box.index!.array as Uint16Array,
+          bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+        },
+      },
+    ],
+  })
+  try {
+    const frame = c.standIns.get(nodeId)!
+    f.outline.primaryObjects.push(...c.outline(nodeId))
+    f.outline.secondaryObjects.splice(0, Infinity, frame)
+    sanitizeOutlineObjects(f.outline.primaryObjects)
+    sanitizeOutlineObjects(f.outline.secondaryObjects)
+    f.tick()
+    const masks = () =>
+      f.renderer.draws.filter(({ object }) => object.matrixWorld.elements[12] === 3)
+    expect(masks()).toHaveLength(2)
+    expect(frame.children).toHaveLength(0)
+    // An unsupported native mesh sends its group through the full-scene fallback.
+    f.mesh.onBeforeRender = () => {}
+    f.outline.primaryObjects.push(f.mesh)
+    f.renderer.draws.length = 0
+    f.tick()
+    expect(masks()).toHaveLength(2)
+    expect(f.renderer.draws.some(({ object }) => object === f.mesh)).toBe(true)
+    f.outline.secondaryObjects.length = 0
+    f.renderer.draws.length = 0
+    c.setVisibility('storey', 'level_a', { visible: false })
+    f.tick()
+    expect(masks()).toHaveLength(0)
+    c.setVisibility('storey', 'level_a', { visible: true, mask: 0 })
+    f.tick()
+    expect(masks()).toHaveLength(0)
+    c.setVisibility('storey', 'level_a', { mask: 1 })
+    f.tick()
+    expect(masks()).toHaveLength(1)
+    f.renderer.draws.length = 0
+    f.root.removeFromParent()
+    f.tick()
+    expect(masks()).toHaveLength(0)
+  } finally {
+    c.clear()
+    f.dispose()
+  }
+})
+
+test('outline restores renderer state and scene name when depth rendering throws', () => {
+  const f = makeOutlineFixture(false)
+  const draw = () => {}
+  f.renderer.setRenderObjectFunction(draw)
+  f.scene.name = 'source'
+  f.renderer.render = () => {
+    throw new Error('render failed')
+  }
+  expect(f.tick).toThrow('render failed')
+  expect(f.scene.name).toBe('source')
+  expect(f.renderer.getRenderObjectFunction()).toBe(draw)
+  expect(f.renderer.getRenderTarget()).toBeNull()
+  f.dispose()
+})
+
+test('opaque and cutout groups own stable independent mask materials', () => {
+  const f = makeOutlineFixture()
+  const cutout = new MeshBasicMaterial({ alphaTest: 0.5, map: new Texture() })
+  f.mesh.material = [f.material, cutout] as any
+  f.geometry.clearGroups()
+  f.geometry.addGroup(0, 3, 0)
+  f.geometry.addGroup(3, 3, 1)
+  f.tick()
+  const first = f.renderer.draws[0].material
+  const second = f.renderer.draws[1].material
+  expect(first).not.toBe(second)
+  expect(second.alphaTest).toBe(0.5)
+  const version = second.version
+  f.renderer.draws.length = 0
+  f.tick()
+  expect(f.renderer.draws[1].material).toBe(second)
+  expect(second.version).toBe(version)
+  let released = false
+  second.addEventListener('dispose', () => {
+    released = true
+  })
+  f.mesh.material = f.material
+  f.tick()
+  expect(released).toBe(true)
+  cutout.map?.dispose()
+  cutout.dispose()
   f.dispose()
 })

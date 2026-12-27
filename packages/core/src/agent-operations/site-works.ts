@@ -14,6 +14,7 @@ import {
   SlabNode,
   StairNode,
 } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { getLevelFloorToFloorHeight } from '../services/storey'
 import { pointInPolygon } from '../systems/slab/slab-support'
 import { createDefaultStairSegment } from '../systems/stair/stair-flight'
@@ -258,10 +259,9 @@ export const addSteps: AgentOperation<AddStepsInput> = (nodes, input, context) =
   })
   // "From the ground": a foot with no slab under it stands on the ground; a foot on a slab (a
   // patio) stands on it.
-  const footOnSlab = queryNodes(nodes, { type: 'slab', parentId: level.id }).some(
-    (slab) =>
-      slab.type === 'slab' && !slab.recessed && pointInPolygon(input.x, input.z, slab.polygon),
-  )
+  const footOnSlab = queryNodes(nodes, { type: 'slab', parentId: level.id })
+    .filter(isNativeSlab)
+    .some((slab) => !slab.recessed && pointInPolygon(input.x, input.z, slab.polygon))
   const stair = StairNode.parse({
     name: `Steps ${count(nodes, 'stair') + 1}`,
     parentId: level.id,

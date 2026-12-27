@@ -21,8 +21,9 @@ import {
   vanishingResidualPx,
 } from '../building/photo-elevation'
 import type { AnyNode, AnyNodeId, WallNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { getLevelElevations, type LevelElevation } from '../services/storey'
-import { queryNodes } from './scene-queries'
+import { queryWalls } from './scene-queries'
 import type { SceneNodes } from './types'
 
 type Pt = [number, number]
@@ -173,7 +174,7 @@ function faceWalls(nodes: SceneNodes, wallIds: readonly string[]) {
   const walls = wallIds.map((id) => {
     const wall = nodes[id]
     if (!wall) refuse('wall_not_found', `Wall not found: ${id}.`, { wallId: id })
-    if (wall.type !== 'wall')
+    if (!isNativeWall(wall))
       refuse('not_a_wall', `Node ${id} is a ${wall.type}, not a wall.`, { wallId: id })
     return wall as WallNode
   })
@@ -1029,7 +1030,7 @@ function photoPose(
   let best: { spread: number; places: ReturnType<typeof place>[] } | null = null
   if (faces.length === 1) {
     // One face: the camera stands outside the building, away from its walls' middle.
-    const walls = queryNodes<WallNode>(nodes, { type: 'wall', parentId: faces[0]!.levelId })
+    const walls = queryWalls(nodes, faces[0]!.levelId)
     const middle = walls.flatMap((wall) => [wall.start, wall.end])
     const cx = mean(middle.map((p) => p[0]))
     const cz = mean(middle.map((p) => p[1]))

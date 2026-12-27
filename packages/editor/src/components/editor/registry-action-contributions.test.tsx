@@ -79,6 +79,21 @@ describe('mechanism action in the action menu', () => {
     expect(renderToStaticMarkup(<NodeMechanismActions node={other} />)).toBe('')
   })
 
+  test('no button when the mechanism leaves the action menu to its kind', () => {
+    const kind = `test:own-button-${crypto.randomUUID()}`
+    registerNode({
+      kind,
+      schemaVersion: 1,
+      category: 'structure',
+      defaults: () => ({}),
+      capabilities: {
+        mechanism: { ...switchMechanism, verb: 'open', icon: 'door', actionMenu: false },
+      },
+    } as never)
+    const node = { object: 'node', id: `${kind}_1`, type: kind, joints: 1 } as unknown as AnyNode
+    expect(renderToStaticMarkup(<NodeMechanismActions node={node} />)).toBe('')
+  })
+
   test('the button reads Play, then Stop while the mechanism runs', () => {
     const node = articulated(1)
     const idle = renderToStaticMarkup(

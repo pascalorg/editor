@@ -1,17 +1,44 @@
+import { wallSupportForNodes } from '../lib/opening-floor-datum'
+import { spatialAncestry } from '../registry/element-host'
+import { canFollowTop, surfaceHostOf } from '../registry/surface-host'
 import { queryNodes } from '../runtime/node-queries'
-import { isElementNode } from '../schema/element-classes'
+import { ELEMENT_BASE_KINDS, isNativeConstruction } from '../schema/element-base-kinds'
+import { isElementIn } from '../schema/element-classes'
+import type { Binding } from '../schema/intent'
+import type { FloorOpeningNode } from '../schema/nodes/floor-opening'
 import type { AnyNode } from '../schema/types'
-import { getLevelElevations, wallEndingLevels } from '../services/storey'
+import { getLevelElevations, getWallTopRange, wallEndingLevels } from '../services/storey'
+import { circulationMembership, ownsVerticalExtent } from '../systems/circulation'
+import { wallFollowsStorey } from '../systems/wall/wall-top'
+import { areSemanticValuesEqual } from '../utils/semantic-equal'
+import type { IntentFields } from './bindings'
+import { isFinishEdit } from './finish-edit'
 
 export type LevelMembership = {
   baseLevel: string
+  /** Resolved building-relative envelope, including support and the high end of a slope. */
+  baseY: number
+  topY: number
   buildingId: string | null
   crossed: string[]
   bounding: string[]
   top: string[]
 }
+export function isShaft(
+  node: AnyNode | undefined,
+): node is FloorOpeningNode & { base: Binding; top: Binding } {
+  return node?.type === 'floor-opening' && !!node.base && !!node.top
+}
+
 export function hasVerticalExtent(node: AnyNode | undefined): boolean {
-  return !!node && (node.type === 'wall' || isElementNode(node)) && !!node.top
+  return hasExtentIn(node, ELEMENT_BASE_KINDS)
+}
+function hasExtentIn(node: AnyNode | undefined, kinds: typeof ELEMENT_BASE_KINDS): boolean {
+  if (isShaft(node)) return true
+  if (ownsVerticalExtent(node) && isElementIn(node, kinds)) return true
+  return node?.type === 'wall' && (!isElementIn(node, kinds) || isNativeConstruction(node))
+    ? !!node.top || node.height != null || !!node.endHeightOffset
+    : isElementIn(node, kinds) && !isNativeConstruction(node) && !!node.top
 }
 
 /** Binding values are in the containing level's frame, never the target's frame. */
@@ -19,14 +46,48 @@ export function verticalMembership(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
   elevations = getLevelElevations(nodes),
+  kinds = ELEMENT_BASE_KINDS,
 ): LevelMembership | undefined {
-  if (!(node.type === 'wall' || isElementNode(node)) || !node.top) return undefined
-  const baseLevel = (isElementNode(node) ? node.containedIn : node.parentId) ?? ''
+  if (!hasExtentIn(node, kinds)) return undefined
+  const general = isElementIn(node, kinds) && !isNativeConstruction(node)
+  const span = ownsVerticalExtent(node) ? circulationMembership(node, nodes) : undefined
+  const baseLevel = span?.level ?? (general ? node.containedIn : node.parentId) ?? ''
   const datum = elevations.get(baseLevel)
-  if (!datum || node.top.value === undefined) return undefined
-  const top = datum.baseY + node.top.value
-  const base =
-    datum.baseY + (node.type === 'wall' ? node.top.value - (node.height ?? 0) : node.position[1])
+  if (!datum) return undefined
+  let base: number
+  let top: number
+  const shaft = isShaft(node)
+  if (shaft) {
+    const bound = (binding: Binding, feature: string) => {
+      const target = elevations.get(binding.target)
+      if (!target || target.buildingId !== datum.buildingId) return NaN
+      return (
+        target.baseY + ((binding.feature ?? feature) === 'top' ? target.height : 0) + binding.offset
+      )
+    }
+    base = bound(node.base, 'elevation')
+    top = bound(node.top, 'top')
+    if (!(top > base)) return undefined
+  } else if (span) {
+    const origin = span.origin ?? datum.baseY
+    base = origin + span.base
+    top = origin + span.top
+  } else if (node?.type === 'wall' && !general) {
+    if (!node.start || !node.end) return undefined
+    const level = nodes[baseLevel]
+    if (
+      !node.endHeightOffset &&
+      wallFollowsStorey(node, level?.type === 'level' ? (level.height ?? null) : null)
+    )
+      return undefined
+    const support = wallSupportForNodes(node, nodes).elevation
+    base = datum.baseY + support
+    top = datum.baseY + getWallTopRange(node, baseLevel, nodes, support).high
+  } else {
+    if (!general || node.top?.value === undefined) return undefined
+    base = datum.baseY + (node.base?.value ?? node.position?.[1] ?? 0)
+    top = datum.baseY + node.top.value
+  }
   const crossed: string[] = [],
     bounding: string[] = [],
     topLevels: string[] = []
@@ -34,17 +95,34 @@ export function verticalMembership(
     .filter(([, level]) => level.buildingId === datum.buildingId)
     .sort((a, b) => a[1].baseY - b[1].baseY)
   for (const [id, level] of levels) {
+    if (shaft) {
+      if (level.baseY <= top + 0.001 && level.baseY + level.height >= base - 0.001) crossed.push(id)
+      continue
+    }
     if (id !== baseLevel && level.baseY > base + 0.001 && level.baseY < top - 0.001) {
       crossed.push(id)
-      if (top - level.baseY >= 0.35 - 1e-9) bounding.push(id)
+      // A physical crossing alone must not change legacy room detection or author openings.
+      if (!span && 'top' in node && node.top && top - level.baseY >= 0.35 - 1e-9) bounding.push(id)
     }
   }
-  if (node.type === 'wall') topLevels.push(...wallEndingLevels(top, datum.buildingId, elevations))
-  return { baseLevel, buildingId: datum.buildingId, crossed, bounding, top: topLevels }
+  if (node?.type === 'wall' && node.top && !general)
+    topLevels.push(...wallEndingLevels(top, datum.buildingId, elevations))
+  return {
+    baseLevel,
+    baseY: base,
+    topY: top,
+    buildingId: datum.buildingId,
+    crossed,
+    bounding,
+    top: topLevels,
+  }
 }
 
 /** Copy-on-write buckets let retained document boundaries keep their memberships. */
 export class VerticalLevelIndexes {
+  // Free elevations and storey offsets have different origins. Each bucket
+  // is tallest first, so a floor query stops at the first non-crossing cap.
+  readonly tops: Map<string, readonly { id: string; height: number }[]>
   readonly shownLevels: Map<string, ReadonlySet<string>>
   readonly crossedLevels: Map<string, ReadonlySet<string>>
   readonly boundingLevels: Map<string, ReadonlySet<string>>
@@ -60,6 +138,7 @@ export class VerticalLevelIndexes {
     return this.dirty.size > 0 || this.spatialChanges.size > 0
   }
   constructor(source?: VerticalLevelIndexes) {
+    this.tops = new Map(source?.tops)
     this.shownLevels = new Map(source?.shownLevels)
     this.crossedLevels = new Map(source?.crossedLevels)
     this.boundingLevels = new Map(source?.boundingLevels)
@@ -71,13 +150,25 @@ export class VerticalLevelIndexes {
   }
   node(before: AnyNode | undefined, after: AnyNode | undefined) {
     const node = after ?? before
-    if (!node) return
+    if (!node || isFinishEdit(before, after)) return
     const id = node.id
     for (const [entry, add] of [
       [before, false],
       [after, true],
     ] as const) {
-      if (!entry || !(entry.type === 'wall' || isElementNode(entry))) continue
+      const top = (entry as IntentFields | undefined)?.top
+      if (top && entry?.parentId && canFollowTop(entry)) {
+        const relative = top.target === entry.parentId
+        const key = relative ? `top:${entry.parentId}` : entry.parentId
+        const bucket = (this.tops.get(key) ?? []).filter((item) => item.id !== id)
+        if (add) {
+          bucket.push({ id, height: !top.target ? top.value! : relative ? top.offset : Infinity })
+          bucket.sort((a, b) => b.height - a.height)
+        }
+        if (bucket.length) this.tops.set(key, bucket)
+        else this.tops.delete(key)
+      }
+      if (!entry || !('showOnLevels' in entry)) continue
       for (const levelId of entry.showOnLevels ?? []) {
         const members = new Set(this.shownLevels.get(levelId))
         if (add) members.add(id)
@@ -98,7 +189,7 @@ export class VerticalLevelIndexes {
       ['before', before],
       ['after', after],
     ] as const)
-      if (node && ['level', 'building', 'slab', 'site'].includes(node.type))
+      if (node && surfaceHostOf(node)?.supportScope)
         this.spatialChanges.set(`${phase}:${node.id}`, node)
   }
   flush(nodes: Readonly<Record<string, AnyNode>>) {
@@ -111,24 +202,14 @@ export class VerticalLevelIndexes {
     const elevations = getLevelElevations(nodes)
     const buildings = new Set<string | null>()
     for (const changed of this.spatialChanges.values()) {
-      if (changed.type === 'site') {
+      if (surfaceHostOf(changed)?.supportScope === 'site') {
         for (const id of this.candidates) this.dirty.add(id)
         continue
       }
-      if (changed.type === 'level') {
+      if (elevations.has(changed.id)) {
         buildings.add(elevations.get(changed.id)?.buildingId ?? null)
       }
-      let node: AnyNode | undefined = changed
-      const seen = new Set<string>()
-      while (node && !seen.has(node.id)) {
-        seen.add(node.id)
-        if (node.type === 'building') {
-          buildings.add(node.id)
-          break
-        }
-        node = node.parentId ? nodes[node.parentId] : undefined
-      }
-      if (!node) buildings.add(null)
+      buildings.add(spatialAncestry((id) => nodes[id], changed).building ?? null)
     }
     if (buildings.size)
       for (const id of this.candidates)
@@ -153,7 +234,7 @@ export class VerticalLevelIndexes {
     for (const id of this.dirty) {
       const before = this.members.get(id)
       const after = nodes[id] ? verticalMembership(nodes[id]!, nodes, elevations) : undefined
-      if (JSON.stringify(before) === JSON.stringify(after)) continue
+      if (areSemanticValuesEqual(before, after)) continue
       for (const [member, add] of [
         [before, false],
         [after, true],

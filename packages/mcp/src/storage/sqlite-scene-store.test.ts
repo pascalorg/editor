@@ -115,7 +115,7 @@ describe('SqliteSceneStore', () => {
 
   // `GraphSchema` strips any key it doesn't name, so a field missing from it
   // is dropped on load without an error — the save looks like it worked.
-  test('round-trips collections, materials and installed plugins', async () => {
+  test('round-trips versions, set-aside parts, collections, materials and installed plugins', async () => {
     const graph = makeGraph({
       collections: {
         collection_1: { id: 'collection_1', name: 'Refs', nodeIds: ['site_abc'] },
@@ -124,6 +124,8 @@ describe('SqliteSceneStore', () => {
         mat_1: { id: 'mat_1', name: 'Oak', material: { preset: 'wood' } },
       } as SceneGraph['materials'],
       installedPlugins: ['pascal:trees'],
+      familyVersions: { wall: 13 },
+      quarantine: { nodes: { door_1: { type: 'door' } } } as unknown as SceneGraph['quarantine'],
     })
     await store.save({ id: 'full', name: 'Full', graph })
 

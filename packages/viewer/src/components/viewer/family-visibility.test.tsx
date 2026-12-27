@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
+import { elementBaseKind, nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three'
@@ -17,7 +17,8 @@ test('live family isolation follows newly mounted semantic roots and preserves h
   ] as const)
     nodeRegistry._register({
       kind,
-      schemaVersion: 1,
+      elementBase: !!elementBaseKind(kind),
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
       extensions: { 'pascal:viewer': { family } },
     } as never)
   const root = new Group()
@@ -31,7 +32,7 @@ test('live family isolation follows newly mounted semantic roots and preserves h
   sceneRegistry.nodes.set('item_xray', item)
   useScene.setState({
     nodes: {
-      wall_xray: { id: 'wall_xray', type: 'wall' },
+      wall_xray: { id: 'wall_xray', type: 'wall', containedIn: null },
       item_xray: { id: 'item_xray', type: 'item' },
     },
     rootNodeIds: [],
@@ -83,7 +84,10 @@ test('live family isolation follows newly mounted semantic roots and preserves h
     root.add(late)
     sceneRegistry.nodes.set('wall_late', late)
     useScene.setState({
-      nodes: { ...useScene.getState().nodes, wall_late: { id: 'wall_late', type: 'wall' } },
+      nodes: {
+        ...useScene.getState().nodes,
+        wall_late: { id: 'wall_late', type: 'wall', containedIn: null },
+      },
     } as never)
     await renderer.advanceFrames(1, 1 / 60)
     expect(late.layers.isEnabled(0)).toBe(false)
@@ -190,7 +194,8 @@ test('live registered geometry without a family is other while excluded annotati
   for (const kind of ['measurement', 'level'])
     nodeRegistry._register({
       kind,
-      schemaVersion: 1,
+      elementBase: !!elementBaseKind(kind),
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
       renderer: () => null,
       extensions: { 'pascal:viewer': { family: null } },
     } as never)

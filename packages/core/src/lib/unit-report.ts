@@ -1,6 +1,8 @@
 import type { AnyNode, AnyNodeId, LevelNode, UnitNode, ZoneNode } from '../schema'
 import { area } from './polygon-boolean'
 
+import { roomFloorCuts } from './room-volume'
+
 export type UnitReport = {
   memberCount: number
   levelSpan: { minOrdinal: number; maxOrdinal: number; count: number } | null
@@ -18,6 +20,7 @@ export function buildUnitReport(
   unit: UnitNode,
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
 ): UnitReport {
+  const cutFor = roomFloorCuts(nodes)
   const levels = new Map<LevelNode['id'], number>()
   const members = [...new Set(unit.members)].flatMap((id) => {
     const zone = nodes[id]
@@ -34,7 +37,7 @@ export function buildUnitReport(
         areaM2:
           zone.autoFromWalls && zone.enclosureStatus === 'open'
             ? 0
-            : area([{ outer: polygon, holes }]),
+            : (cutFor(zone)?.floorArea ?? area([{ outer: polygon, holes }])),
       },
     ]
   })

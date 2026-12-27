@@ -7,6 +7,7 @@ import type {
   PointWorld,
   ZoneNode,
 } from '@pascal-app/core'
+import { computeRoomVolume, nodesOfKind } from '@pascal-app/core'
 import {
   assignColours,
   buildLegend,
@@ -51,20 +52,20 @@ export type EnrichedCapture = {
 
 function zoneFootprints({ nodes, worldToLevels }: EnrichedIdPass): ZoneFootprint[] {
   const out: ZoneFootprint[] = []
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'zone' || node.visible === false) continue
+  for (const node of nodesOfKind(nodes, 'zone')) {
+    if (node.visible === false) continue
     const zone = node as ZoneNode
     const matrix = zone.parentId ? worldToLevels.get(zone.parentId) : undefined
     if (!matrix || zone.polygon.length < 3) continue
-    // The room's authored vertical extent, not the spike's fixed storey band.
-    const floor = zone.floor?.elevation ?? -(zone.floor?.drop ?? 0)
+    const volume = zone.spaceRole === 'room' ? computeRoomVolume(zone, nodes) : null
+    const floor = volume?.baseY ?? zone.floor?.elevation ?? -(zone.floor?.drop ?? 0)
     out.push({
       id: zone.id,
       polygon: zone.polygon,
       holes: zone.holes,
       worldToLevel: matrix,
       yMin: floor - 0.3,
-      yMax: floor + (zone.ceilingHeight ?? 2.7),
+      yMax: volume?.maxTopY ?? floor + (zone.ceilingHeight ?? 2.7),
     })
   }
   return out

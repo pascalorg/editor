@@ -6,6 +6,8 @@ import {
   effectiveRock,
   getEffectiveNode,
   getLevelElevations,
+  isNativeSlab,
+  isNativeWall,
   type LevelNode,
   type RockNode,
   useLiveNodeOverrides,
@@ -70,9 +72,9 @@ function signatureOf(siteId: string, rocks: RockNode[], nodes: Nodes): string {
       (node) =>
         node.parentId &&
         levelIds.has(node.parentId) &&
-        (node.type === 'slab' ||
+        (isNativeSlab(node) ||
           node.type === 'zone' ||
-          node.type === 'wall' ||
+          isNativeWall(node) ||
           node.type === 'separator' ||
           node.type === 'ceiling'),
     )
@@ -99,7 +101,7 @@ function slabsOnSite(siteId: string, nodes: Nodes): AnyNodeId[] {
     buildingsOn(siteId, nodes).flatMap((building) => building.children),
   )
   return Object.values(nodes)
-    .filter((node) => node.type === 'slab' && node.parentId && levelIds.has(node.parentId))
+    .filter((node) => isNativeSlab(node) && node.parentId && levelIds.has(node.parentId))
     .map((slab) => slab.id)
 }
 

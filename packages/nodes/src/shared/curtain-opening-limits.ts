@@ -5,10 +5,16 @@ import {
   getCurtainWallConfig,
   getDoorOpeningSize,
   getWallCurveLength,
+  isNativeDoor,
+  isNativeWall,
   openingHostFacing,
   type WindowNode,
 } from '@pascal-app/core'
-import { clampDoorToWall, wallOpeningCeilingOver } from '@pascal-app/core/building'
+import {
+  clampDoorToWall,
+  doorStandsUnderWallTop,
+  wallOpeningCeilingOver,
+} from '@pascal-app/core/building'
 
 type Opening = DoorNode | WindowNode
 
@@ -41,19 +47,31 @@ export function curtainOpeningResizeMax(
   )
 }
 
+/** What the wall still has beside the opening, on the opening's own left and right. */
+export function wallRoomBeside(opening: Opening, nodes: Readonly<Record<AnyNodeId, AnyNode>>) {
+  const wall = nodes[(opening.parentId ?? opening.wallId) as AnyNodeId]
+  if (!isNativeWall(wall)) return null
+  const size = getDoorOpeningSize(opening)
+  const facing = openingHostFacing(opening)
+  const start = opening.position[0] - size.leafOffsetX * facing - size.width / 2
+  const before = Math.max(0, start)
+  const after = Math.max(0, getWallCurveLength(wall) - start - size.width)
+  return facing > 0 ? { left: before, right: after } : { left: after, right: before }
+}
+
 export function curtainOpeningLimits(
   opening: Opening,
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
 ) {
   const wall = nodes[(opening.parentId ?? opening.wallId) as AnyNodeId]
-  if (wall?.type !== 'wall' || wall.wallType !== 'curtain') return null
+  if (!isNativeWall(wall) || wall.wallType !== 'curtain') return null
   const size = getDoorOpeningSize(opening)
   const centerX = opening.position[0] - size.leafOffsetX * openingHostFacing(opening)
   const margin = getCurtainWallConfig(wall).perimeterWidth
   const length = getWallCurveLength(wall)
   const top =
     wallOpeningCeilingOver(wall, nodes, centerX - size.width / 2, centerX + size.width / 2) - margin
-  const bottom = opening.type === 'door' ? 0 : margin
+  const bottom = isNativeDoor(opening) ? 0 : margin
   return {
     margin,
     length,
@@ -65,26 +83,40 @@ export function curtainOpeningLimits(
     ),
     height: Math.max(
       0,
-      opening.type === 'door'
+      isNativeDoor(opening)
         ? top - (size.height - opening.height)
         : 2 * Math.min(opening.position[1] - bottom, top - opening.position[1]),
     ),
   }
 }
 
+/**
+ * A panel or preview edit as it may be written: kept on a curtain wall's frame, the transom shrunk
+ * under the wall's top, and dropped when it would leave a door that stood under its wall's top
+ * (an operator box chosen or raised) no longer under it.
+ */
 export function constrainCurtainOpening<T extends Opening>(
+  opening: T,
+  patch: Partial<T>,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+): Partial<T> {
+  const constrained = constrainToWall(opening, patch, nodes)
+  const wall = nodes[(opening.parentId ?? opening.wallId) as AnyNodeId]
+  const next = { ...opening, ...constrained }
+  if (!isNativeDoor(opening) || !isNativeDoor(next) || !isNativeWall(wall)) return constrained
+  return doorStandsUnderWallTop(wall, next, nodes) || !doorStandsUnderWallTop(wall, opening, nodes)
+    ? constrained
+    : {}
+}
+
+function constrainToWall<T extends Opening>(
   opening: T,
   patch: Partial<T>,
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
 ): Partial<T> {
   let next = { ...opening, ...patch }
   const wall = nodes[(next.parentId ?? next.wallId) as AnyNodeId]
-  if (
-    next.type === 'door' &&
-    wall?.type === 'wall' &&
-    'transomHeight' in next &&
-    next.transomHeight
-  ) {
+  if (isNativeDoor(next) && isNativeWall(wall) && 'transomHeight' in next && next.transomHeight) {
     const { transomHeight } = clampDoorToWall(
       wall,
       next.position[0],
@@ -128,9 +160,8 @@ export function constrainCurtainOpening<T extends Opening>(
     limits.margin + (width + extraWidth) / 2,
     Math.min(limits.length - limits.margin - (width + extraWidth) / 2, next.position[0] - offset),
   )
-  const y =
-    opening.type === 'door'
-      ? height / 2
-      : Math.max(limits.bottom + height / 2, Math.min(limits.top - height / 2, next.position[1]))
+  const y = isNativeDoor(opening)
+    ? height / 2
+    : Math.max(limits.bottom + height / 2, Math.min(limits.top - height / 2, next.position[1]))
   return { ...patch, width, height, position: [x + offset, y, next.position[2]] }
 }

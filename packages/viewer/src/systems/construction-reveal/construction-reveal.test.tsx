@@ -7,6 +7,7 @@ import {
   BaseNode,
   BuildingNode,
   clearSceneHistory,
+  elementBaseKind,
   emitter,
   getLevelElevations,
   ItemNode,
@@ -57,7 +58,7 @@ import { subscribeRoomGeometryInvalidations } from '../geometry/geometry-rebuild
 import { GeometrySystem } from '../geometry/geometry-system'
 import { heldLevelY } from '../level/level-hold'
 import { LevelSystem } from '../level/level-system'
-import { visibleMaterialsOf, wallsInPlay } from '../wall/wall-cutout-cache'
+import { visibleMaterialsOf, wallsInPlay } from '../wall/wall-presentation'
 import { ConstructionDust } from './construction-dust'
 
 // Construction reveal, failure modes written before the code: a person's edit,
@@ -117,7 +118,8 @@ function revealKind(
   })
   const definition: NodeDefinition<typeof schema> = {
     kind,
-    schemaVersion: 1,
+    elementBase: !!elementBaseKind(kind),
+    schemaVersion: elementBaseKind(kind)?.version ?? 1,
     schema,
     category: 'structure',
     defaults: () => base,
@@ -154,6 +156,12 @@ const RealWall = revealKind(
   { phase: 'structure', style: 'rise' },
   () => new BoxGeometry(4, 2.5, 0.2).translate(2, 1.25, 0),
   {
+    shapeSource: z
+      .object({ kind: z.literal('native'), recipeId: z.literal('wall') })
+      .default({ kind: 'native', recipeId: 'wall' }),
+    params: z.object({}).default({}),
+    links: z.array(z.never()).default([]),
+    containedIn: z.string().nullable().default(null),
     start: z.tuple([z.number(), z.number()]).default([0, 0]),
     end: z.tuple([z.number(), z.number()]).default([4, 0]),
     height: z.number().default(2.5),

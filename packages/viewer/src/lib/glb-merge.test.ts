@@ -107,3 +107,40 @@ describe('baked static merge', () => {
     merge.dispose()
   })
 })
+
+test('a filtered merge excludes masked siblings and keeps hosted motion under its own pivot', () => {
+  const h = house()
+  h.walls[2]!.parent!.add(h.sash.parent!)
+  const merge = mergeBakedStatic(h.root, () => undefined, {
+    includeIds: new Set(['wall_0', 'wall_1', 'window_0']),
+    keepIds: new Set(),
+    animated: new Set([h.sash]),
+  })
+  expect(merge.merged).toBe(6)
+  expect(merge.batches.filter((b) => b.parent === h.sash)).toHaveLength(2)
+  expect(h.walls[2]!.layers.isEnabled(BATCHED_LAYER)).toBe(false)
+  merge.dispose()
+  expect(h.walls[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+})
+
+test('animated leaf meshes stay live and color attribute widths batch independently', () => {
+  const root = new THREE.Group()
+  root.userData.kind = 'level'
+  const moving = mesh(wall, 1, { proceduralMotion: {} })
+  const still = mesh(wall, 2)
+  root.add(moving, still)
+  for (const width of [3, 3, 4, 4]) {
+    const item = mesh(wall, 3)
+    const count = item.geometry.getAttribute('position').count
+    item.geometry.setAttribute(
+      'color',
+      new THREE.Float32BufferAttribute(new Float32Array(count * width), width),
+    )
+    root.add(item)
+  }
+  const merge = mergeBakedStatic(root, () => undefined, { keepIds: new Set(), animated: new Set() })
+  expect(moving.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  expect(merge.merged).toBe(4)
+  expect(merge.batches.map((b) => b.geometry.getAttribute('color').itemSize).sort()).toEqual([3, 4])
+  merge.dispose()
+})

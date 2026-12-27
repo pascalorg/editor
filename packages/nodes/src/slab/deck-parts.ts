@@ -13,6 +13,8 @@ import {
   type GeometryContext,
   getLevelElevations,
   intersection,
+  isNativeColumn,
+  isNativeSlab,
   type LevelNode,
   layoutDeckBoards,
   type MultiPolygon,
@@ -88,12 +90,12 @@ function carriersBy(node: SlabNode, ctx: GeometryContext | undefined): Array<[nu
   const out: Array<[number, number]> = []
   for (const id of level.children) {
     const column = ctx.resolve<AnyNode>(id as AnyNodeId)
-    if (column?.type !== 'column' || column.visible === false || column.supportSlabId === node.id)
+    if (!isNativeColumn(column) || column.visible === false || column.supportSlabId === node.id)
       continue
     const support = column.supportSlabId
       ? ctx.resolve<AnyNode>(column.supportSlabId as AnyNodeId)
       : undefined
-    const base = column.position[1] + (support?.type === 'slab' ? support.elevation : 0)
+    const base = column.position[1] + (isNativeSlab(support) ? support.elevation : 0)
     if (base < node.elevation - 0.3) out.push([column.position[0], column.position[2]])
   }
   return out

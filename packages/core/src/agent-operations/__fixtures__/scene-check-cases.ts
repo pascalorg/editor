@@ -366,7 +366,7 @@ export const VALIDATE_SCENE_CASES: AgentToolCase[] = [
           slabOpeningMode: 'destination',
         }),
         StairSegmentNode.parse({
-          id: 'sseg_main',
+          id: 'sseg_main',containedIn:'level_0',
           parentId: 'stair_main',
           height: 3.8,
           length: 5,
@@ -438,7 +438,7 @@ const wideStair = () => [
     position: [6, 0, 1.5],
   }),
   StairSegmentNode.parse({
-    id: 'sseg_wide',
+    id: 'sseg_wide',containedIn:'level_0',
     parentId: 'stair_wide',
     width: 3.9,
     length: 1.5,

@@ -108,7 +108,13 @@ const asset = {
   src: 'https://example.com/chair.glb',
 }
 function door(nodes: StructureNodes, wall: WallNode, id: string, station = 2) {
-  const node = DoorNode.parse({ id, parentId: wall.id, wallId: wall.id, position: [station, 0, 0] })
+  const node = DoorNode.parse({
+    id,
+    parentId: wall.id,
+    wallId: wall.id,
+    containedIn: wall.containedIn,
+    position: [station, 0, 0],
+  })
   return { ...nodes, [wall.id]: { ...wall, children: [...wall.children, node.id] }, [id]: node }
 }
 function rooms(nodes: StructureNodes) {
@@ -1533,4 +1539,14 @@ describe('Sims audit regressions', () => {
       expect(plan.idMap).toEqual({})
     }
   })
+})
+
+test('copying a room keeps its own storey offset or free height without pending ceiling assignments', () => {
+  const { nodes, zoneId, mintId } = fixture()
+  const zone = nodes[zoneId] as ZoneNode
+  for (const top of [{ target: levelId, feature: 'top', offset: 0.12 }, { value: 4.2 }]) {
+    const graph = { ...nodes, [zoneId]: { ...zone, top } }
+    const plan = duplicateZone(graph, { zoneId, translate: [6, 0], mintId })
+    expect((reconcile(graph, plan)[plan.zoneId] as ZoneNode).top).toEqual(top)
+  }
 })

@@ -1,25 +1,38 @@
+import { copyRecord, finishSteps } from '../ingress/steps'
 import { levelBoundaries } from '../intent/graph'
-import { hasNodeQueries, queryNodes } from '../runtime/node-queries'
-import { editRecord, recordEdits } from '../runtime/record-edits'
-import type { AnyNode, AnyNodeId } from '../schema'
-import { floorFootprintSupportClass } from './floor-foundation-datum'
-import { createFloorOpeningIndex } from './floor-opening-intent'
-import type { FloorPlatePreviewCache } from './floor-plates'
 import {
-  type ExtractedRoom,
-  pointToTuple,
-  sampleWallPointsForRoomDetection,
-  WALL_JUNCTION_TOLERANCE,
-} from './room-graph'
-import { RoomTopologyIndex } from './room-topology-index'
+  hasNodeQueries,
+  indexNodeRecordSteps,
+  queryNodes,
+  registerNodeQueries,
+} from '../runtime/node-queries'
+import { changedNodeKeys, editRecord, recordEdits } from '../runtime/record-edits'
+import type { AnyNode, AnyNodeId, FloorOpeningNode, SlabNode, SurfaceHoleMetadata } from '../schema'
+import { isNativeSlab, nativeRecord } from '../schema/element-base-kinds'
+import { getLevelBelow, getLevelElevations } from '../services/storey'
+import { isOpeningSurface } from '../systems/automatic-openings'
+import { openingRings, shaftUpdates } from '../systems/shaft-openings'
+import { areSemanticValuesEqual } from '../utils/semantic-equal'
+import { floorFootprintSupportClass } from './floor-foundation-datum'
+import {
+  createFloorOpeningIndex,
+  isDrawnOwnedOpening,
+  openingsForSurface,
+} from './floor-opening-intent'
+import type { FloorPlatePreviewCache } from './floor-plates'
+import { intersection, union } from './polygon-boolean'
+import type { ExtractedRoom } from './room-graph'
+import { changedRoomFloors } from './room-volume'
 import {
   type LevelStructureMetrics,
   type NodePatch,
-  reconcileLevelStructure,
+  reconcileLevelStructureSteps,
   type SceneNodes,
   type StructureEvent,
 } from './structure-kernel'
 import { surfaceIntentZoneIds } from './surface-intent'
+
+type SurfaceCut = { hole: [number, number][]; metadata: SurfaceHoleMetadata }
 
 export type StructureIdFactory = (
   kind: 'zone' | 'ceiling' | 'slab' | 'separator' | 'column' | 'beam',
@@ -29,8 +42,6 @@ export type SceneStructureInput = {
   levelIds?: string[]
   mintId: StructureIdFactory
   previousNodes?: SceneNodes
-  examinedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
-  miterChangedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
   extractedRoomsByLevel?: ReadonlyMap<string, ExtractedRoom[]>
   floorPreviewCacheByLevel?: Map<string, FloorPlatePreviewCache>
 }
@@ -45,116 +56,103 @@ function levelChildren(nodes: SceneNodes, levelId: string) {
   return levelBoundaries(nodes, levelId).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
-function applyPatch(nodes: Record<string, AnyNode>, patch: NodePatch) {
-  if (patch.op === 'delete') delete nodes[patch.id]
-  else if (patch.op === 'create') nodes[patch.node.id] = patch.node
+function applyPatch(
+  nodes: Record<string, AnyNode>,
+  patch: NodePatch,
+  write: (id: string, node?: AnyNode) => void,
+) {
+  if (patch.op === 'delete') write(patch.id)
+  else if (patch.op === 'create') write(patch.node.id, patch.node)
   else {
     const node = { ...nodes[patch.id], ...patch.data } as AnyNode
     for (const [key, value] of Object.entries(patch.data))
       if (value === undefined) delete (node as unknown as Record<string, unknown>)[key]
-    nodes[patch.id] = node
+    write(patch.id, node)
   }
 }
 
-function affectedWalls(
-  levelId: string,
-  nodes: SceneNodes,
-  previousNodes: SceneNodes,
-  children: AnyNode[],
-  previousChildren: AnyNode[],
-) {
-  const changed = new Set<string>()
-  const seen = new Set<string>()
-  for (const node of [...children, ...previousChildren]) {
-    if (node.type !== 'wall' || seen.has(node.id)) continue
-    seen.add(node.id)
-    const next = nodes[node.id]
-    const prev = previousNodes[node.id]
-    if (next !== prev && JSON.stringify(next) !== JSON.stringify(prev)) {
-      changed.add(node.id)
-    }
-  }
-  if (!changed.size) return
-  const index = new RoomTopologyIndex<ExtractedRoom>({
-    detectRooms: () => [],
-    sampleWall: (wall) => sampleWallPointsForRoomDetection(wall).map(pointToTuple),
-    junctionTolerance: WALL_JUNCTION_TOLERANCE,
-    includeSeparators: false,
-  })
-  return new Set(index.applyWallDelta(levelId, changed, previousNodes, nodes).examinedWallIds)
+// Only inputs to the footprint support classification warrant a second pass.
+function supportInput(node: AnyNode | undefined) {
+  if (isNativeSlab(node))
+    return node.plateRole === 'base'
+      ? [node.type, node.parentId, node.polygon, node.holes, node.zoneIds]
+      : node.type
+  if (node?.type === 'zone' && node.spaceRole === 'room') return node.spaceRole
+  if (node?.type === 'level') return [node.type, node.level, node.parentId]
 }
-
 function supportInputsChanged(before: SceneNodes, after: SceneNodes) {
-  for (const id of recordEdits(after)?.keys() ??
-    new Set([...Object.keys(before), ...Object.keys(after)])) {
-    const old = before[id],
-      next = after[id]
-    if (old === next) continue
-    if (old?.type === 'slab' || next?.type === 'slab') {
-      if (old?.type !== 'slab' || next?.type !== 'slab') return true
-      if (old.plateRole === 'base' || next.plateRole === 'base') {
-        if (old.plateRole !== next.plateRole) return true
-        if (
-          old.parentId !== next.parentId ||
-          JSON.stringify([old.polygon, old.holes, old.zoneIds]) !==
-            JSON.stringify([next.polygon, next.holes, next.zoneIds])
-        )
-          return true
-      }
-    }
+  for (const id of changedNodeKeys(before, after))
     if (
-      (old?.type === 'zone' && old.spaceRole === 'room') !==
-      (next?.type === 'zone' && next.spaceRole === 'room')
+      before[id] !== after[id] &&
+      !areSemanticValuesEqual(supportInput(before[id]), supportInput(after[id]))
     )
       return true
-    if (old?.type === 'level' && next?.type === 'level')
-      if (old.level !== next.level || old.parentId !== next.parentId) return true
-  }
   return false
 }
 
-export function reconcileSceneStructure({
+export function reconcileSceneStructure(input: SceneStructureInput): SceneStructureResult {
+  return finishSteps(reconcileSceneStructureSteps(input))
+}
+export function* reconcileSceneStructureSteps({
   nodes,
   levelIds,
   mintId,
   previousNodes,
-  examinedWallIdsByLevel,
-  miterChangedWallIdsByLevel,
   extractedRoomsByLevel,
   floorPreviewCacheByLevel,
-}: SceneStructureInput): SceneStructureResult {
-  const draft = hasNodeQueries(nodes) ? editRecord(nodes) : { ...nodes }
+}: SceneStructureInput): Generator<void, SceneStructureResult> {
+  // Legacy support and opening reconciliation share the same draft identity.
+  // Index that plain draft for the duration of the plan and keep the index in
+  // sync with each write. Never return a proxy or a stale index to the loader.
+  const plain = !hasNodeQueries(nodes)
+  const base = plain ? yield* indexNodeRecordSteps(nodes) : nodes
+  const edits = editRecord(base)
+  const draft = plain ? yield* copyRecord(nodes) : edits
+  const release = plain
+    ? registerNodeQueries(draft, (where) => queryNodes(edits, where))
+    : undefined
+  function write(id: string, node?: AnyNode) {
+    if (node) edits[id] = node
+    else delete edits[id]
+    if (!plain) return
+    if (node) draft[id] = node
+    else delete draft[id]
+  }
   const events: StructureEvent[] = []
   const levelMetrics: LevelStructureMetrics[] = []
-  const openingIndex = createFloorOpeningIndex(nodes)
-  // Reconcile covering slabs before the ceilings on the level below them.
-  const levels = [
-    ...new Set(levelIds ?? queryNodes(nodes, { type: 'level' }).map((node) => node.id)),
-  ].sort(
-    (a, b) =>
-      (nodes[b]?.type === 'level' ? nodes[b].level : 0) -
-        (nodes[a]?.type === 'level' ? nodes[a].level : 0) || (a < b ? -1 : a > b ? 1 : 0),
-  )
-  const reconcileLevel = (levelId: string) => {
-    if (draft[levelId]?.type !== 'level') return
+  const openingIndex = createFloorOpeningIndex(base)
+  const levels =
+    levelIds && previousNodes
+      ? changedRoomFloors(previousNodes, base, levelIds)
+      : new Set(levelIds ?? queryNodes(base, { type: 'level' }).map((n) => n.id))
+  const elevations = getLevelElevations(base)
+  const topDown = (ids: Set<string>) =>
+    [...ids].sort(
+      (a, b) =>
+        (elevations.get(b)?.ordinal ?? 0) - (elevations.get(a)?.ordinal ?? 0) || a.localeCompare(b),
+    )
+  const reconcileLevel = function* (levelId: string) {
+    yield
+    if (!elevations.has(levelId)) return
     const children = levelChildren(draft, levelId)
     const previousChildren = previousNodes ? levelChildren(previousNodes, levelId) : []
-    const plates = children.filter((node) => node.type === 'slab')
+    const plates = children.filter((node) => isNativeSlab(node))
     for (const surface of previousChildren) {
       if (
-        (surface.type !== 'ceiling' && surface.type !== 'slab') ||
+        !isOpeningSurface(surface) ||
         surface.boundary !== 'auto' ||
-        draft[surface.id]
+        // A storey may be settled twice: what the first time took away nobody asked to be gone.
+        nodes[surface.id]
       )
         continue
       // The rooms it was the floor or ceiling of: a porch on a plate of its own keeps its floor.
       for (const id of surfaceIntentZoneIds(surface, plates)) {
         const zone = id ? draft[id] : undefined
         if (zone?.type === 'zone')
-          draft[zone.id] = {
+          write(zone.id, {
             ...zone,
-            [surface.type === 'ceiling' ? 'hasCeiling' : 'hasFloor']: false,
-          }
+            [isNativeSlab(surface) ? 'hasFloor' : 'hasCeiling']: false,
+          })
       }
     }
     let floorPreviewCache = floorPreviewCacheByLevel?.get(levelId)
@@ -162,67 +160,62 @@ export function reconcileSceneStructure({
       floorPreviewCache = { polygons: new Map() }
       floorPreviewCacheByLevel.set(levelId, floorPreviewCache)
     }
-    const structure = reconcileLevelStructure({
+    const structure = yield* reconcileLevelStructureSteps({
       levelId,
       nodes: draft,
       mintId,
       previousNodes,
       openingIndex,
       extractedRooms: extractedRoomsByLevel?.get(levelId),
-      examinedWallIds:
-        miterChangedWallIdsByLevel?.get(levelId) ?? examinedWallIdsByLevel?.get(levelId),
       floorPreviewCache,
     })
     levelMetrics.push(structure.metrics)
-    let wallIdsResolved = false
-    let wallIds: ReadonlySet<string> | undefined
-    const getWallIds = () => {
-      if (!wallIdsResolved) {
-        wallIdsResolved = true
-        wallIds = previousNodes
-          ? (examinedWallIdsByLevel?.get(levelId) ??
-            affectedWalls(levelId, nodes, previousNodes, children, previousChildren))
-          : undefined
-      }
-      return wallIds
-    }
     for (const patch of structure.patches) {
-      // Preserve the indexed edit's wall scope: remote legacy walls must not
-      // become a full-level rebuild merely because their sides were unclassified.
-      if (patch.op === 'update' && draft[patch.id]?.type === 'wall') {
-        const scopedWallIds = getWallIds()
-        if (scopedWallIds && !scopedWallIds.has(patch.id)) continue
-      }
-      applyPatch(draft, patch)
+      yield
+      applyPatch(draft, patch, write)
     }
     events.push(...structure.events)
   }
-  for (const levelId of levels) reconcileLevel(levelId)
-  const flipped = new Set<string | null>()
-  if (supportInputsChanged(nodes, draft)) {
+  for (const levelId of topDown(levels)) yield* reconcileLevel(levelId)
+  // Wall extraction can replace a room or change its outline. The new outlines
+  // now describe every upper section, independent of which walls settled first.
+  const flipped = changedRoomFloors(base, draft)
+  if (supportInputsChanged(base, edits)) {
     const supportClasses = new Map(
-      queryNodes(nodes, { type: 'slab' }).flatMap((node) =>
-        node.type === 'slab' && node.plateRole === 'base'
-          ? [[node.id, floorFootprintSupportClass(nodes, node)] as const]
-          : [],
-      ),
+      queryNodes<SlabNode>(nodes, { type: 'slab' })
+        .filter(nativeRecord)
+        .flatMap((node) =>
+          node.plateRole === 'base'
+            ? [[node.id, floorFootprintSupportClass(nodes, node)] as const]
+            : [],
+        ),
     )
-    for (const node of queryNodes(draft, { type: 'slab' }))
+    for (const node of queryNodes<SlabNode>(draft, { type: 'slab' }).filter(nativeRecord))
       if (
-        node.type === 'slab' &&
         node.plateRole === 'base' &&
+        node.parentId &&
         floorFootprintSupportClass(draft, node) !==
           (supportClasses.get(node.id) ?? 'ground-bearing')
       )
         flipped.add(node.parentId)
   }
-  if (flipped.size) {
-    for (const levelId of [...flipped]) {
-      const index = levels.indexOf(levelId!)
-      if (index >= 0 && index + 1 < levels.length) flipped.add(levels[index + 1]!)
-    }
-    for (const levelId of levels) if (flipped.has(levelId)) reconcileLevel(levelId)
+  for (const id of [...flipped]) {
+    const lower = getLevelBelow(id, draft)
+    if (lower) flipped.add(lower.id)
   }
+  for (const id of topDown(flipped)) {
+    levels.add(id)
+    yield* reconcileLevel(id)
+  }
+  // The openings a stair or a lift holds as a person drew them. The drawn shape is the truth: each
+  // hand-drawn surface it reaches is cut again from it, whatever the surface was cut by before.
+  const drawn = queryNodes<FloorOpeningNode>(draft, { type: 'floor-opening' }).filter(
+    (node) =>
+      (node.source === 'stair' || node.source === 'elevator') &&
+      !!node.ownerId &&
+      isDrawnOwnedOpening(node),
+  )
+  const drawnIds = new Set<string>(drawn.map((node) => node.id))
   const legacyCutsBySurface = new Map<
     string,
     Map<
@@ -230,13 +223,14 @@ export function reconcileSceneStructure({
       { hole: [number, number][]; metadata: { source: 'floor-opening'; openingId: string } }
     >
   >()
-  for (const node of queryNodes(draft, { type: 'floor-opening' })) {
-    if (node.type !== 'floor-opening') continue
-    for (const [surfaceId, cuts] of Object.entries({
+  for (const node of queryNodes<FloorOpeningNode>(draft, { type: 'floor-opening' })) {
+    for (const surfaceId of Object.keys({
       ...node.legacyPlateCuts,
       ...node.legacyCeilingCuts,
-    }))
-      for (const hole of cuts) {
+    })) {
+      const host = draft[surfaceId]
+      if (!isOpeningSurface(host) || host.boundary === 'auto') continue
+      for (const hole of openingRings(host, node, draft)) {
         const byPolygon = legacyCutsBySurface.get(surfaceId) ?? new Map()
         const key = JSON.stringify(hole)
         const existing = byPolygon.get(key)
@@ -244,49 +238,103 @@ export function reconcileSceneStructure({
           byPolygon.set(key, { hole, metadata: { source: 'floor-opening', openingId: node.id } })
         legacyCutsBySurface.set(surfaceId, byPolygon)
       }
+    }
   }
   for (const levelId of levels) {
     for (const surface of queryNodes(draft, { type: ['slab', 'ceiling'], parentId: levelId })) {
-      if (
-        (surface.type !== 'slab' && surface.type !== 'ceiling') ||
-        surface.boundary === 'auto' ||
-        surface.parentId !== levelId
-      )
+      if (!isOpeningSurface(surface) || surface.boundary === 'auto' || surface.parentId !== levelId)
         continue
       const desired = [...(legacyCutsBySurface.get(surface.id)?.values() ?? [])]
+      // By id, as a saved scene comes back: here the nodes are in the order they were made in.
+      if (levelIds)
+        desired.sort(({ metadata: a }, { metadata: b }) => a.openingId.localeCompare(b.openingId))
+      const reaching = openingsForSurface(
+        draft,
+        levelId,
+        isNativeSlab(surface) ? 'floor' : 'ceiling',
+        openingIndex,
+      ).filter((opening) => opening.source === 'room' || drawnIds.has(opening.id))
       if (
         desired.length === 0 &&
+        reaching.length === 0 &&
         !surface.holeMetadata?.some((metadata) => metadata?.source === 'floor-opening')
       )
         continue
-      const retained = (surface.holes ?? []).flatMap((hole, index) => {
+      // One cut per owner: a storey's floor and the one above can hold the same void twice.
+      const cutsByOwner = new Map<string, SurfaceCut[]>()
+      const ownerOfOpening = new Map<string, string>()
+      for (const opening of reaching) {
+        // A room section can surround an island. Each simple part must remain a separate cut.
+        if (opening.source === 'room') {
+          const parts = intersection(opening.polygon, surface.polygon)
+          cutsByOwner.set(
+            opening.id,
+            parts.map((part) => ({
+              hole: part.outer,
+              metadata: { source: 'floor-opening', openingId: opening.id },
+            })),
+          )
+          continue
+        }
+        const owner = `${opening.source}:${opening.ownerId}`
+        ownerOfOpening.set(opening.id, owner)
+        if (cutsByOwner.has(owner)) continue
+        const shapes = reaching.filter(
+          (other) => other.source === opening.source && other.ownerId === opening.ownerId,
+        )
+        // The hole names the opening of its own level first: that is the one a click reshapes.
+        const named = shapes.find((other) => other.parentId === levelId) ?? opening
+        const rings = shapes.flatMap((other) => openingRings(surface, other, draft))
+        cutsByOwner.set(
+          owner,
+          intersection(rings.length === 1 ? rings[0]! : union(rings), surface.polygon).map(
+            (part) => ({
+              hole: part.outer,
+              metadata: { source: 'floor-opening', openingId: named.id },
+            }),
+          ),
+        )
+      }
+      const retained = (surface.holes ?? []).flatMap((hole, index): SurfaceCut[] => {
         const metadata = surface.holeMetadata?.[index]
         if (metadata?.source !== 'floor-opening')
           return [{ hole, metadata: metadata ?? { source: 'manual' as const } }]
         const opening = metadata.openingId ? draft[metadata.openingId] : undefined
         // An owner's cut map is complete: a surface it no longer names must heal.
-        return opening?.type === 'floor-opening' &&
-          !opening.legacyPlateCuts &&
-          !opening.legacyCeilingCuts
-          ? [{ hole, metadata }]
-          : []
+        if (
+          opening?.type !== 'floor-opening' ||
+          opening.legacyPlateCuts ||
+          opening.legacyCeilingCuts
+        )
+          return []
+        if (!drawnIds.has(opening.id)) return [{ hole, metadata }]
+        // Its owner's whole cut stands where the first of its holes stood.
+        const owner = ownerOfOpening.get(opening.id)
+        const cuts = owner && cutsByOwner.get(owner)
+        if (!owner || !cuts) return []
+        cutsByOwner.delete(owner)
+        return cuts
       })
+      for (const cuts of cutsByOwner.values()) retained.push(...cuts)
       const holes = [...retained, ...desired]
       if (
-        JSON.stringify([surface.holes ?? [], surface.holeMetadata ?? []]) !==
-        JSON.stringify([holes.map((entry) => entry.hole), holes.map((entry) => entry.metadata)])
+        !areSemanticValuesEqual(
+          [surface.holes ?? [], surface.holeMetadata ?? []],
+          [holes.map((entry) => entry.hole), holes.map((entry) => entry.metadata)],
+        )
       )
-        draft[surface.id] = {
+        write(surface.id, {
           ...surface,
           holes: holes.map((entry) => entry.hole),
           holeMetadata: holes.map((entry) => entry.metadata),
-        }
+        })
     }
   }
+  for (const { id, data } of shaftUpdates(draft, previousNodes))
+    write(id, { ...draft[id], ...data } as AnyNode)
   const patches: NodePatch[] = []
-  for (const id of [
-    ...(recordEdits(draft)?.keys() ?? new Set([...Object.keys(nodes), ...Object.keys(draft)])),
-  ].sort()) {
+  for (const id of [...recordEdits(edits)!.keys()].sort()) {
+    yield
     const before = nodes[id]
     const after = draft[id]
     if (before === after) continue
@@ -302,13 +350,13 @@ export function reconcileSceneStructure({
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
       const beforeVal = (before as unknown as Record<string, unknown>)[key]
       const value = (after as unknown as Record<string, unknown>)[key]
-      if (beforeVal !== value && JSON.stringify(beforeVal) !== JSON.stringify(value))
-        data[key] = value
+      if (beforeVal !== value && !areSemanticValuesEqual(beforeVal, value)) data[key] = value
     }
     if (Object.keys(data).length)
       patches.push({ op: 'update', id: after.id, data: data as Partial<AnyNode> })
-    else draft[id] = before
+    else write(id, before)
   }
+  release?.()
   return {
     nodes: patches.length ? draft : nodes,
     patches,

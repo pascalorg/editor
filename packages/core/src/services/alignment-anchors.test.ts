@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { nodeRegistry, registerNode } from '../registry'
 import type { AnyNodeDefinition } from '../registry/types'
+import { elementBaseKind } from '../schema/element-base-kinds'
 import type { AnyNode } from '../schema/types'
 import {
   getElevatorShaftDepth,
@@ -24,7 +25,8 @@ import {
 function floorPlacedDef(kind: string, applies?: (n: AnyNode) => boolean): AnyNodeDefinition {
   return {
     kind,
-    schemaVersion: 1,
+    elementBase: !!elementBaseKind(kind),
+    schemaVersion: elementBaseKind(kind)?.version ?? 1,
     schema: z.object({ type: z.literal(kind) }) as any,
     category: 'utility',
     defaults: () => ({}) as any,
@@ -48,7 +50,8 @@ function floorPlacedDef(kind: string, applies?: (n: AnyNode) => boolean): AnyNod
 function elevatorDef(): AnyNodeDefinition {
   return {
     kind: 'elevator',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 3,
     schema: z.object({ type: z.literal('elevator') }) as any,
     category: 'structure',
     defaults: () => ({}) as any,
@@ -70,7 +73,8 @@ function elevatorDef(): AnyNodeDefinition {
 function stairDef(): AnyNodeDefinition {
   return {
     kind: 'stair',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 3,
     schema: z.object({ type: z.literal('stair') }) as any,
     category: 'structure',
     defaults: () => ({}) as any,
@@ -87,7 +91,8 @@ function stairDef(): AnyNodeDefinition {
 function plainDef(kind: string): AnyNodeDefinition {
   return {
     kind,
-    schemaVersion: 1,
+    elementBase: !!elementBaseKind(kind),
+    schemaVersion: elementBaseKind(kind)?.version ?? 1,
     schema: z.object({ type: z.literal(kind) }) as any,
     category: 'utility',
     defaults: () => ({}) as any,

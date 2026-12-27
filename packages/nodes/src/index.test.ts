@@ -11,6 +11,7 @@ import {
   useInteractive,
   useScene,
   WallNode,
+  WindowNode,
   ZoneNode,
 } from '@pascal-app/core'
 import { type BuiltInKind, FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
@@ -43,7 +44,7 @@ describe('builtinPlugin', () => {
   test('opening paint reads the body material beneath slot overrides', async () => {
     await loadPlugin(builtinPlugin)
     for (const type of ['door', 'window'] as const) {
-      const node = AnyNode.parse({
+      const node = (type === 'door' ? DoorNode : WindowNode).parse({
         type,
         wallId: 'wall_test',
         material: { properties: { color: '#123456' } },
@@ -69,8 +70,8 @@ describe('builtinPlugin', () => {
     expect(plugin.apiVersion).toBe(1)
     await loadPlugin(plugin)
     const kinds = plugin.nodes!.map((definition) => definition.kind)
-    expect(kinds).toHaveLength(64)
-    expect(new Set(kinds).size).toBe(64)
+    expect(kinds).toHaveLength(61)
+    expect(new Set(kinds).size).toBe(61)
     expect([...nodeRegistry.kindEntries()].map(([kind]) => kind).sort()).toEqual(
       AnyNode.options.flatMap(nodeKindsOf).sort(),
     )
@@ -260,15 +261,7 @@ test.each([
         'chimney',
         'cupola',
       ],
-      'roof-services': [
-        'box-vent',
-        'ridge-vent',
-        'turbine-vent',
-        'eyebrow-vent',
-        'solar-panel',
-        'gutter',
-        'downspout',
-      ],
+      'roof-services': ['roof-vent', 'solar-panel', 'gutter', 'downspout'],
       hvac: [
         'duct-segment',
         'duct-fitting',

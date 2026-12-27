@@ -1,4 +1,5 @@
-import type { ElementLike } from './nodes/element'
+import { ELEMENT_BASE_KINDS, elementBaseKind, isNativeConstruction } from './element-base-kinds'
+import type { ElementLike, StructuralNode } from './nodes/element'
 
 /** Schema-free vocabulary shared by validation and runtime consumers. */
 export const ELEMENT_CLASS_NAMES = [
@@ -156,9 +157,28 @@ export const FREE_ELEMENT_CLASSES = ELEMENT_CLASS_NAMES.filter(
 )
 export const FREE_ELEMENT_CLASS_SET: ReadonlySet<string> = new Set(FREE_ELEMENT_CLASSES)
 
-export function isElementNode(node: { type?: unknown } | null | undefined): node is ElementLike {
+export function isElementNode(
+  node: { type?: unknown } | null | undefined,
+): node is ElementLike | StructuralNode {
+  return isElementIn(node, ELEMENT_BASE_KINDS)
+}
+export function isGeneralElement(node: { type?: unknown } | null | undefined): node is ElementLike {
+  return (
+    isElementNode(node) &&
+    !isNativeConstruction(node) &&
+    (!elementBaseKind(node.type) ||
+      'containedIn' in node ||
+      'shapeSource' in node ||
+      'typeId' in node)
+  )
+}
+export function isElementIn(
+  node: { type?: unknown } | null | undefined,
+  kinds: typeof ELEMENT_BASE_KINDS,
+): node is ElementLike | StructuralNode {
   return (
     node?.type === 'element' ||
-    (typeof node?.type === 'string' && FREE_ELEMENT_CLASS_SET.has(node.type))
+    (typeof node?.type === 'string' &&
+      (FREE_ELEMENT_CLASS_SET.has(node.type) || !!elementBaseKind(node.type, kinds)))
   )
 }

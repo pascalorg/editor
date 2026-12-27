@@ -1,4 +1,3 @@
-import { isFloorUnderlay } from '../../agent-operations/furniture-kind'
 import { area, intersection, type Ring } from '../../lib/polygon-boolean'
 import type { ItemNode } from '../../schema'
 import type { UsageIssue } from './findings'
@@ -14,6 +13,7 @@ import {
   narrowestExtent,
   ringBox,
   roomAt,
+  underlayAt,
 } from './pieces'
 import type { Prism, UsageShapes } from './types'
 import type { Nodes } from './walls'
@@ -42,6 +42,7 @@ export const OBSTACLE_KINDS = new Set([
   'wall',
   'jamb',
   'door-head',
+  'door-panel',
   'threshold',
   'window-frame',
   'sill',
@@ -64,6 +65,7 @@ const WHAT: Record<string, string> = {
   wall: 'the wall',
   jamb: 'the frame of',
   'door-head': 'the frame of',
+  'door-panel': 'a panel of',
   threshold: 'the threshold of',
   'window-frame': 'the frame of',
   sill: 'the sill of',
@@ -146,10 +148,7 @@ export function pairClash(
 export function clashIssues(nodes: Nodes, shapes: UsageShapes): UsageIssue[] {
   const out: UsageIssue[] = []
   for (const level of shapes.levels) {
-    const prisms = level.prisms.filter(
-      (prism) =>
-        !(nodes[prism.nodeId]?.type === 'item' && isFloorUnderlay(nodes[prism.nodeId] as ItemNode)),
-    )
+    const prisms = level.prisms.filter((prism) => !underlayAt(nodes, prism))
     const pieces = prisms.filter(
       (prism) =>
         isPiecePrism(prism) &&

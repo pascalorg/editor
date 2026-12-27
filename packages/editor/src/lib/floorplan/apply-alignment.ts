@@ -3,18 +3,11 @@ import {
   type AlignmentGuide,
   collectAlignmentAnchors,
   resolveLevelId,
+  TUNING,
   useScene,
 } from '@pascal-app/core'
 import useAlignmentGuides from '../../store/use-alignment-guides'
 import { resolveAlignmentForFloorplanView } from '../world-grid-snap'
-
-/**
- * Fixed Figma-style alignment threshold (meters) for floor-plan placement /
- * move — parity with the 3D tools' `ALIGNMENT_THRESHOLD_M`. Pure-2D drafting
- * can pass a zoom-scaled `threshold` instead so the magnetic pull stays
- * constant in screen pixels across zoom levels.
- */
-export const FLOORPLAN_ALIGNMENT_THRESHOLD_M = 0.08
 
 export type FloorplanAlignmentResult = {
   /** Plan point with the alignment snap delta applied (grid snap should
@@ -53,7 +46,7 @@ export function applyFloorplanAlignment(
   const result = resolveAlignmentForFloorplanView({
     moving: movingAnchors,
     candidates,
-    threshold: opts?.threshold ?? FLOORPLAN_ALIGNMENT_THRESHOLD_M,
+    threshold: opts?.threshold ?? TUNING.line.align,
   })
 
   useAlignmentGuides.getState().set(result.guides)

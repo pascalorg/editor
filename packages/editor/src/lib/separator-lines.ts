@@ -1,4 +1,5 @@
 import type { AnyNode, SeparatorNode, WallNode } from '@pascal-app/core'
+import { wallDraftFields } from '@pascal-app/core'
 
 /**
  * Invisible walls (room separators) as the wall snapping reads walls: a line
@@ -10,6 +11,7 @@ export function separatorWallLine(separator: SeparatorNode): WallNode {
   return {
     object: 'node',
     id: separator.id as string as WallNode['id'],
+    ...wallDraftFields(),
     type: 'wall',
     name: separator.name,
     parentId: separator.parentId,

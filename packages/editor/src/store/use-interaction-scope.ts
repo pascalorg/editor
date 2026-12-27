@@ -21,7 +21,6 @@ import { discardFreshPlacementSubtree } from '../lib/fresh-planar-placement'
 import { type EditorInputKind, markGestureBegin, markGestureEnd } from '../lib/input-marks'
 import {
   type ActiveInteractionScope,
-  controlPointReshapeInfo,
   editingHoleInfo,
   endpointReshapeInfo,
   handleDragInfo,
@@ -32,7 +31,6 @@ import {
   isToolDrivenReshape,
   movingNodeOf,
   reshapingNodeId,
-  tangentReshapeInfo,
 } from '../lib/interaction/scope'
 import usePlacementPreview from './use-placement-preview'
 
@@ -309,9 +307,18 @@ export const useActiveHandleDrag = (): { nodeId: string; label: string } | null 
 export const useEditingHole = (): { nodeId: string; holeIndex: number } | null =>
   useInteractionScope(useShallow((s) => editingHoleInfo(s.scope)))
 
+/** What a new hole is being drawn in. */
+export const drawnHole = ({ scope }: Pick<InteractionScopeState, 'scope'>): string | null =>
+  editingHoleInfo(scope)?.holeIndex === -1 ? reshapingNodeId(scope) : null
+export const useDrawnHole = () => useInteractionScope(drawnHole)
+
 // Imperative (non-React) reads for event handlers / effects.
 export const getEditingHole = (): { nodeId: string; holeIndex: number } | null =>
   editingHoleInfo(useInteractionScope.getState().scope)
+
+/** Ends the edit of a hole there is. One being drawn goes on: its presses are its points. */
+export const leaveHoleEdit = () =>
+  useInteractionScope.getState().endIf((scope) => (editingHoleInfo(scope)?.holeIndex ?? -1) >= 0)
 
 export const getIsCurveReshape = (): boolean => isCurveReshape(useInteractionScope.getState().scope)
 
@@ -330,12 +337,6 @@ export const useIsFloorplanDrivenReshape = (): boolean =>
 // minus the node (fetch it from `useReshapingNode`).
 export const useEndpointReshape = (): { nodeId: string; endpoint: 'start' | 'end' } | null =>
   useInteractionScope(useShallow((s) => endpointReshapeInfo(s.scope)))
-
-export const useControlPointReshape = (): { nodeId: string; index: number } | null =>
-  useInteractionScope(useShallow((s) => controlPointReshapeInfo(s.scope)))
-
-export const useTangentReshape = (): { nodeId: string; index: number; side: 'in' | 'out' } | null =>
-  useInteractionScope(useShallow((s) => tangentReshapeInfo(s.scope)))
 
 // The node currently being reshaped (curve / endpoint / hole), looked up live
 // from the scene by the scope's `nodeId`. During a reshape the scene node holds

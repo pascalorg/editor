@@ -1,26 +1,21 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, DoorNode, LevelNode, WallNode, ZoneNode } from '../../schema'
-import { planWallInsertion } from '../../systems/wall/wall-topology'
+import { type AnyNode, LevelNode, WallNode } from '../../schema'
+import { initializeWallLayout } from '../../systems/wall/wall-authoring'
+import { planWallInsertion, uncoveredWallSegments } from '../../systems/wall/wall-topology'
 import { setWallGeometry } from './set-wall-geometry'
 import { applyToScratch, structureChangeBatch } from './shared'
-import { finishWallEdit, retypeOutlineBridges, trimWallOverlaps } from './wall-overlap'
+import { retypeOutlineBridges, wallsDoubled } from './wall-overlap'
 
 const LEVEL = 'level_overlap'
 
 function scene(...nodes: AnyNode[]): Record<string, AnyNode> {
   const level = LevelNode.parse({ id: LEVEL })
-  return Object.fromEntries(
-    [level, ...nodes.map((node) => ({ ...node, parentId: node.parentId ?? LEVEL }) as AnyNode)].map(
-      (node) => [node.id, node],
-    ),
-  )
+  const own = nodes.map((node) => ({ ...node, parentId: node.parentId ?? LEVEL }) as AnyNode)
+  initializeWallLayout(own)
+  return Object.fromEntries([level, ...own].map((node) => [node.id, node]))
 }
 const wall = (id: string, start: [number, number], end: [number, number], extra = {}) =>
   WallNode.parse({ id: `wall_${id}`, start, end, ...extra })
-function minter() {
-  let i = 0
-  return () => `wall_cut${++i}`
-}
 const walls = (nodes: Record<string, AnyNode>) =>
   Object.values(nodes).filter((node): node is WallNode => node.type === 'wall')
 const ends = (node: AnyNode | undefined) => {
@@ -28,107 +23,31 @@ const ends = (node: AnyNode | undefined) => {
   return [w.start.map((v) => +v.toFixed(6)), w.end.map((v) => +v.toFixed(6))]
 }
 
-describe('trimWallOverlaps', () => {
-  test('a wall stretched over the end of a collinear wall cuts it back to meet it', () => {
-    const nodes = scene(wall('placed', [1, 5], [10, 5]), wall('old', [-2, 5], [3, 5]))
-    expect(trimWallOverlaps(nodes, ['wall_placed'], minter())).toBeNull()
-    expect(ends(nodes.wall_old)).toEqual([
-      [-2, 5],
-      [1, 5],
-    ])
-    expect(ends(nodes.wall_placed)).toEqual([
-      [1, 5],
-      [10, 5],
-    ])
+describe('walls that stand in each other', () => {
+  const doubled = (a: WallNode, b: WallNode) => {
+    expect(wallsDoubled(b, a)).toBe(wallsDoubled(a, b))
+    return wallsDoubled(a, b)
+  }
+
+  test('one over the end of another, inside it, or over the whole of it', () => {
+    expect(doubled(wall('a', [1, 5], [10, 5]), wall('b', [-2, 5], [3, 5]))).toBe(true)
+    expect(doubled(wall('a', [3, 0], [5, 0]), wall('b', [0, 0], [10, 0]))).toBe(true)
+    expect(doubled(wall('a', [0, 0], [6, 0]), wall('b', [4, 0], [2, 0]))).toBe(true)
   })
 
-  test('a wall landing inside a longer one splits it round itself', () => {
-    const nodes = scene(wall('placed', [3, 0], [5, 0]), wall('long', [0, 0], [10, 0]))
-    expect(trimWallOverlaps(nodes, ['wall_placed'], minter())).toBeNull()
-    expect(ends(nodes.wall_long)).toEqual([
-      [0, 0],
-      [3, 0],
-    ])
-    expect(ends(nodes.wall_cut1)).toEqual([
-      [5, 0],
-      [10, 0],
-    ])
-    expect(walls(nodes)).toHaveLength(3)
+  test('one that only meets the end of another does not', () => {
+    expect(doubled(wall('a', [0, 0], [4, 0]), wall('b', [4, 0], [8, 0]))).toBe(false)
   })
 
-  test('a wall it covers whole is deleted, its door moved onto the placed wall', () => {
-    const door = DoorNode.parse({ id: 'door_d', position: [1, 0, 0], width: 0.9 })
-    const nodes = scene(
-      wall('placed', [0, 0], [6, 0]),
-      { ...wall('short', [4, 0], [2, 0]), children: [door.id] } as AnyNode,
-      { ...door, parentId: 'wall_short', wallId: 'wall_short' } as AnyNode,
-    )
-    expect(trimWallOverlaps(nodes, ['wall_placed'], minter())).toBeNull()
-    expect(nodes.wall_short).toBeUndefined()
-    const moved = nodes.door_d as DoorNode
-    expect(moved.parentId).toBe('wall_placed')
-    // 1 m from (4, 0) back toward (2, 0) is x = 3 on the placed wall.
-    expect(moved.position[0]).toBeCloseTo(3)
-    expect((nodes.wall_placed as WallNode).children).toContain('door_d')
-  })
-
-  test('a door across the cut stops the edit', () => {
-    const door = DoorNode.parse({ id: 'door_d', position: [3, 0, 0], width: 0.9 })
-    const nodes = scene(
-      wall('placed', [3.2, 0], [10, 0]),
-      { ...wall('old', [0, 0], [5, 0]), children: [door.id] } as AnyNode,
-      { ...door, parentId: 'wall_old', wallId: 'wall_old' } as AnyNode,
-    )
-    expect(trimWallOverlaps(nodes, ['wall_placed'], minter())?.code).toBe('hosted-openings')
-  })
-
-  test('a thinner wall face-aligned inside a thicker one takes its stretch over', () => {
+  test('a thinner wall face-aligned inside a thicker one does', () => {
     // Outside 0.2 thick on the line z = 0; a partition 0.1 thick, 5 cm in.
-    const nodes = scene(
-      wall('partition', [2, 0.05], [6, 0.05], { thickness: 0.1 }),
-      wall('outside', [0, 0], [8, 0], { thickness: 0.2 }),
-    )
-    expect(trimWallOverlaps(nodes, ['wall_partition'], minter())).toBeNull()
-    expect(ends(nodes.wall_outside)).toEqual([
-      [0, 0],
-      [2, 0],
-    ])
-    expect(ends(nodes.wall_cut1)).toEqual([
-      [6, 0],
-      [8, 0],
-    ])
+    const partition = wall('partition', [2, 0.05], [6, 0.05], { thickness: 0.1 })
+    expect(doubled(partition, wall('outside', [0, 0], [8, 0], { thickness: 0.2 }))).toBe(true)
   })
 
-  test('walls side by side, face to face, are left alone', () => {
-    const nodes = scene(
-      wall('placed', [0, 0], [6, 0], { thickness: 0.1 }),
-      wall('beside', [0, 0.1], [6, 0.1], { thickness: 0.1 }),
-    )
-    expect(trimWallOverlaps(nodes, ['wall_placed'], minter())).toBeNull()
-    expect(ends(nodes.wall_beside)).toEqual([
-      [0, 0.1],
-      [6, 0.1],
-    ])
-  })
-
-  test('rooms that named the cut wall name its pieces and the placed wall', () => {
-    const zone = ZoneNode.parse({
-      id: 'zone_r',
-      name: 'Room',
-      polygon: [
-        [0, 0],
-        [10, 0],
-        [10, 4],
-      ],
-      boundaryWallIds: ['wall_long'],
-    })
-    const nodes = scene(wall('placed', [3, 0], [5, 0]), wall('long', [0, 0], [10, 0]), zone)
-    expect(trimWallOverlaps(nodes, ['wall_placed'], minter())).toBeNull()
-    expect((nodes.zone_r as ZoneNode).boundaryWallIds).toEqual([
-      'wall_long',
-      'wall_cut1',
-      'wall_placed',
-    ])
+  test('walls side by side, face to face, do not', () => {
+    const placed = wall('placed', [0, 0], [6, 0], { thickness: 0.1 })
+    expect(doubled(placed, wall('beside', [0, 0.1], [6, 0.1], { thickness: 0.1 }))).toBe(false)
   })
 })
 
@@ -172,85 +91,61 @@ describe('outline jogs', () => {
 })
 
 describe('setWallGeometry', () => {
-  test('landing exactly on the line of the wall below leaves no zero-length wall', () => {
+  const move = (nodes: Record<string, AnyNode>, start: [number, number], end: [number, number]) =>
+    setWallGeometry(nodes, { wallId: 'wall_w2', start, end, mintId: (kind) => `${kind}_new` })
+
+  test('landing on a wall’s far end closes nothing that carries anything', () => {
     // A room's left wall at x = 3 over a wider room below whose top runs from x = 0.
-    const nodes = scene(
+    const own = () => [
       wall('w2', [3, 0], [3, 5]),
       wall('topRight', [3, 0], [10, 0]),
-      wall('belowLeft', [0, 5], [3, 5]),
+      wall('belowLeft', [0, 5], [3, 5], { name: 'Porch wall' }),
       wall('belowRight', [3, 5], [10, 5]),
       wall('w3', [0, 10], [0, 5]),
-    )
-    const plan = setWallGeometry(nodes, {
-      wallId: 'wall_w2',
-      start: [0, 0],
-      end: [0, 5],
-      mintId: (kind) => `${kind}_new`,
-    })
+    ]
+    // The wall below still ends where the moved one left: it stays, and the moved one meets its end.
+    const nodes = scene(...own())
+    const plan = move(nodes, [0, 0], [0, 5])
+    expect(plan.conflicts).toBeUndefined()
     const after = applyToScratch(nodes, structureChangeBatch(plan.changes))
-    for (const w of walls(after)) {
+    for (const w of walls(after))
       expect(Math.hypot(w.end[0] - w.start[0], w.end[1] - w.start[1])).toBeGreaterThan(0.01)
-    }
-    expect(after.wall_belowLeft).toBeUndefined()
-    expect(ends(after.wall_belowRight)).toEqual([
+    expect(ends(after.wall_belowLeft)).toEqual([
       [0, 5],
+      [3, 5],
+    ])
+    expect(ends(after.wall_belowRight)).toEqual([
+      [3, 5],
       [10, 5],
+    ])
+    // With nothing else at that end it would be pressed to no length: it has a name, so it stays.
+    const alone = scene(...own().filter(({ id }) => id !== 'wall_belowRight'))
+    expect(move(alone, [0, 0], [0, 5]).conflicts).toMatchObject([
+      { code: 'wall-disappears', nodeIds: ['wall_belowLeft'] },
     ])
   })
 
-  test('a wall stretched by a move takes over the collinear wall it now runs along', () => {
+  test('a move that stretches a wall over another is refused', () => {
     const nodes = scene(
       wall('w2', [3, 0], [3, 5]),
       wall('c', [3, 5], [10, 5]),
       wall('e', [-2, 5], [2, 5]),
     )
-    const plan = setWallGeometry(nodes, {
-      wallId: 'wall_w2',
-      start: [1, 0],
-      end: [1, 5],
-      mintId: (kind) => `${kind}_new`,
-    })
-    const after = applyToScratch(nodes, structureChangeBatch(plan.changes))
-    expect(ends(after.wall_c)).toEqual([
-      [1, 5],
-      [10, 5],
-    ])
-    expect(ends(after.wall_e)).toEqual([
-      [-2, 5],
-      [1, 5],
-    ])
+    expect(move(nodes, [1, 0], [1, 5]).conflicts?.[0]?.code).toBe('walls-overlap')
   })
 })
 
 describe('drawing over a wall', () => {
-  test('a wall drawn along part of another takes that stretch over', () => {
-    const nodes = scene(wall('old', [0, 0], [4, 0], { thickness: 0.1 }))
-    const result = planWallInsertion(nodes as never, {
-      levelId: LEVEL as never,
-      start: [2, 0],
-      end: [6, 0],
-      joinRadius: 0.05,
-      wallDefaults: { thickness: 0.2 },
-      replaceCovered: true,
-      mintId: minter(),
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    const changes = finishWallEdit(nodes as never, result.plan.changes, {
-      winnerIds: result.plan.insertedWalls.map((w) => w.id),
-      mintId: minter(),
-    })
-    const after = walls(applyToScratch(nodes as never, changes))
-    const covering = after.filter(
-      (w) => Math.min(w.start[0], w.end[0]) < 4 - 1e-6 && Math.max(w.start[0], w.end[0]) > 2 + 1e-6,
-    )
-    // One wall, the new one, along [2, 4]; the old one keeps [0, 2].
-    expect(covering).toHaveLength(1)
-    expect(covering[0]!.thickness).toBe(0.2)
-    expect(after).toHaveLength(2)
+  test('along part of another, only what it does not cover yet is drawn', () => {
+    expect(uncoveredWallSegments([2, 0], [6, 0], [wall('old', [0, 0], [4, 0])])).toEqual([
+      [
+        [4, 0],
+        [6, 0],
+      ],
+    ])
   })
 
-  test('a wall drawn exactly over another replaces it instead of being refused', () => {
+  test('exactly over another is refused', () => {
     const nodes = scene(wall('old', [0, 0], [4, 0], { thickness: 0.1 }))
     const refused = planWallInsertion(nodes as never, {
       levelId: LEVEL as never,
@@ -259,23 +154,5 @@ describe('drawing over a wall', () => {
       joinRadius: 0.05,
     })
     expect(refused.ok).toBe(false)
-    const result = planWallInsertion(nodes as never, {
-      levelId: LEVEL as never,
-      start: [0, 0],
-      end: [4, 0],
-      joinRadius: 0.05,
-      wallDefaults: { thickness: 0.2 },
-      replaceCovered: true,
-      mintId: minter(),
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    const changes = finishWallEdit(nodes as never, result.plan.changes, {
-      winnerIds: result.plan.insertedWalls.map((w) => w.id),
-      mintId: minter(),
-    })
-    const after = walls(applyToScratch(nodes as never, changes))
-    expect(after).toHaveLength(1)
-    expect(after[0]!.thickness).toBe(0.2)
   })
 })

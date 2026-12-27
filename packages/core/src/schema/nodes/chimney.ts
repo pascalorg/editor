@@ -1,13 +1,18 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const ChimneyMaterialRole = z.enum(['body', 'top'])
 export type ChimneyMaterialRole = z.infer<typeof ChimneyMaterialRole>
 
-export const ChimneyNode = BaseNode.extend({
+export const LegacyChimneyNode = BaseNode.extend({
   id: objectId('chimney'),
   type: nodeType('chimney'),
 
@@ -83,4 +88,11 @@ export const ChimneyNode = BaseNode.extend({
   `,
 )
 
+export const ChimneyNode = BaseNode.extend({
+  ...structuralFields('chimney'),
+  ...LegacyChimneyNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyChimneyNode.description!)
+export const ChimneyConstruction = structuralConstruction('chimney', ChimneyNode)
 export type ChimneyNode = z.infer<typeof ChimneyNode>

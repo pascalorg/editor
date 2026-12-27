@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   floorplanNodeLevelIds,
+  nodeAt,
   nodeRegistry,
   useScene,
   useSceneNodeSelector,
@@ -38,7 +39,7 @@ function changesTopology(before: AnyNode | undefined, after: AnyNode | undefined
   )
     return true
   if (after.type === 'level') return true
-  const definition = nodeRegistry.get(after.type)
+  const definition = nodeRegistry.forNode(after)
   // Containers establish the plan frame. Scoped and linked entries carry context
   // overrides, so refresh their descriptors when that context changes.
   if (
@@ -48,7 +49,10 @@ function changesTopology(before: AnyNode | undefined, after: AnyNode | undefined
   )
     return true
   const linked = definition?.floorplanLinkedLevelIds
-  return !!linked && !sameIds(linked(before), linked(after))
+  return (
+    !!linked &&
+    !sameIds(linked(before, previous), linked(after, useScene.document.retainedView().nodes))
+  )
 }
 
 function attach() {
@@ -76,14 +80,13 @@ function attach() {
     for (const snapshot of [previous, nodes]) {
       for (const id of ids) {
         const changed = snapshot[id]
-        if (changed && nodeRegistry.get(changed.type)?.floorplanScope === 'building') {
+        if (changed && nodeRegistry.forNode(changed)?.floorplanScope === 'building') {
           const levels = 'showOnLevels' in changed ? changed.showOnLevels : undefined
           const building = changed.parentId ? snapshot[changed.parentId] : undefined
           if (building && 'children' in building)
             for (const childId of building.children) {
-              const child = snapshot[childId]
-              if (child?.type === 'level' && (!levels || levels.includes(child.id)))
-                changedParents.add(child.id)
+              const child = nodeAt(snapshot, childId, 'level')
+              if (child && (!levels || levels.includes(child.id))) changedParents.add(child.id)
             }
         }
         if (changed)
@@ -222,7 +225,7 @@ export function useFloorplanEntryNodes(
         const node = nodes[id]
         const dependencies: (AnyNode | undefined)[] = [node]
         if (!node) return dependencies
-        const definition = nodeRegistry.get(node.type)
+        const definition = nodeRegistry.forNode(node)
         const seen = new Set<string>()
         const readAncestor = (parentId: string | null | undefined) => {
           while (parentId && !seen.has(parentId)) {

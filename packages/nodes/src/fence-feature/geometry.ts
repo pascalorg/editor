@@ -5,6 +5,7 @@ import {
   buildPlainFenceFeatureGeometry,
   resolveFenceFeatureGeometryDependencies,
 } from './plain-geometry'
+import { withFenceGatePose } from './walk-pose'
 
 export function buildFenceFeatureGeometry(
   node: FenceFeatureNode,
@@ -14,9 +15,11 @@ export function buildFenceFeatureGeometry(
   colorPreset: ColorPreset = 'clay',
   sceneTheme?: string,
 ): Group {
-  const deps = resolveFenceFeatureGeometryDependencies(node, ctx)
+  // A gate opened in the walkthrough is drawn at its pose, not its saved angle.
+  const shown = withFenceGatePose(node)
+  const deps = resolveFenceFeatureGeometryDependencies(shown, ctx)
   const result = buildPlainFenceFeatureGeometry({
-    node,
+    node: shown,
     detail: 'high',
     deps,
     depsVersion: 'inline',

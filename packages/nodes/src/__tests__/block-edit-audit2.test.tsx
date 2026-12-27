@@ -246,8 +246,10 @@ for (const operation of ['rotate', 'translate', 'scale'])
         expect(writes).toBe(0)
         expect(nodes()).toEqual(before)
         expect(getEffectiveNode(useScene.getState().nodes[host.id] as BlockNode).topology).toEqual(
-          accepted ?? host.topology,
+          host.topology,
         )
+        // What was accepted somewhere else is not what a release here writes.
+        if (sequence === 'accepted then refused') accepted = null
         if (sequence === 'refused then corrected') {
           await pointer('pointermove', dragPoint(operation, acceptedValue, origin))
           await settle(renderer)
@@ -276,43 +278,43 @@ for (const operation of ['rotate', 'translate', 'scale'])
       }
     })
 
-for (const entry of [
-  { name: 'sign after .1', input: ['0', '.', '1', '-'], amount: 0.1 },
-  { name: 'sign after .25', input: ['0', '.', '2', '5', '-'], amount: 0.25 },
-  { name: 'negative without accepted value', input: ['-', '.', '1'], amount: null },
+for (const input of [
+  ['0', '.', '1', '-'],
+  ['-', '.', '1'],
 ])
-  test(`childless inset typed as ${entry.name}: the preview is what commits, as at most one undo step`, async () => {
+  test(`childless inset typed as ${input.join('')}: refused it stays in hand and writes nothing`, async () => {
     const { host } = seed('none')
     const renderer = await create(<Scene id={host.id} />)
-    const write = spyOn(api.sceneApi, 'update'),
-      batch = spyOn(api.sceneApi, 'applyChanges')
+    const topology = () => (useScene.getState().nodes[host.id] as BlockNode).topology
     try {
       await settle(renderer)
-      write.mockClear()
-      batch.mockClear()
-      await keys(['i', ...entry.input])
+      await keys(['i', ...input])
+      await settle(renderer)
+      expect(getEffectiveNode(useScene.getState().nodes[host.id] as BlockNode).topology).toEqual(
+        host.topology,
+      )
+      await key('Enter')
+      await settle(renderer)
+      expect(useInteractionScope.getState().scope).toMatchObject({ phase: 'operating' })
+      expect(topology()).toEqual(host.topology)
+      expect(useBlockEditSession.getState().lastOperation).toBeNull()
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+      // Put right, the sign taken away again, it is what the block shows.
+      await key('-')
       await settle(renderer)
       const preview = getEffectiveNode(useScene.getState().nodes[host.id] as BlockNode).topology
-      if (entry.amount !== null) expect(preview).not.toEqual(host.topology)
-      else expect(preview).toEqual(host.topology)
-      expect(ui(renderer).includes(BLOCK_SUPPORT_REFUSAL)).toBe(false)
+      expect(preview).not.toEqual(host.topology)
       await key('Enter')
       await settle(renderer)
       expect(useInteractionScope.getState().scope).toMatchObject({ phase: 'selecting' })
-      expect((useScene.getState().nodes[host.id] as BlockNode).topology).toEqual(preview)
-      if (entry.amount !== null)
-        expect(useBlockEditSession.getState().lastOperation?.command).toMatchObject({
-          type: 'inset-faces',
-          amount: entry.amount,
-        })
-      else expect(useBlockEditSession.getState().lastOperation).toBeNull()
-      expect(write).toHaveBeenCalledTimes(entry.amount === null ? 0 : 1)
-      expect(batch).toHaveBeenCalledTimes(0)
-      expect(useScene.temporal.getState().pastStates).toHaveLength(entry.amount === null ? 0 : 1)
+      expect(topology()).toEqual(preview)
+      expect(useBlockEditSession.getState().lastOperation?.command).toMatchObject({
+        type: 'inset-faces',
+        amount: 0.1,
+      })
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
       expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
     } finally {
-      write.mockRestore()
-      batch.mockRestore()
       await renderer.unmount()
     }
   })

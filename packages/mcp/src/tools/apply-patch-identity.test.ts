@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { nodeRegistry, registerNode } from '@pascal-app/core'
+import { deriveWallLinks, nodeRegistry, registerNode } from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -95,7 +95,14 @@ describe('apply_patch identity and validation guards', () => {
     const a = WallNode.parse({ id: 'wall_a', start: [0, 0], end: [2, 0] })
     const b = WallNode.parse({ id: 'wall_b', start: [2, 0], end: [4, 0] })
     const spur = WallNode.parse({ id: 'wall_spur', start: [2, 0], end: [2, 2] })
-    await apply([a, b, spur].map((node) => ({ op: 'create', node, parentId: level.id })))
+    const rows = deriveWallLinks([a, b, spur])
+    await apply(
+      [a, b, spur].map((node) => ({
+        op: 'create',
+        node: { ...node, links: rows.get(node.id)! },
+        parentId: level.id,
+      })),
+    )
 
     const result = await apply([
       { op: 'delete', id: spur.id },
@@ -111,7 +118,14 @@ describe('apply_patch identity and validation guards', () => {
     const a = WallNode.parse({ id: 'wall_a', start: [0, 0], end: [2, 0] })
     const b = WallNode.parse({ id: 'wall_b', start: [2, 0], end: [4, 0] })
     const spur = WallNode.parse({ id: 'wall_spur', start: [2, 0], end: [2, 2] })
-    await apply([a, b, spur].map((node) => ({ op: 'create', node, parentId: level.id })))
+    const rows = deriveWallLinks([a, b, spur])
+    await apply(
+      [a, b, spur].map((node) => ({
+        op: 'create',
+        node: { ...node, links: rows.get(node.id)! },
+        parentId: level.id,
+      })),
+    )
 
     // One deleteNodes([spur, b]) call: with b going too, nothing merges into a.
     const result = await apply([
@@ -202,7 +216,16 @@ describe('apply_patch identity and validation guards', () => {
   test('a host created without a children array still cascades to its new children', async () => {
     // A raw payload without `children`: the store parses it and starts an
     // empty list, so the child created next is removed with it.
-    const rawWall = { object: 'node', type: 'wall', id: 'wall_raw', start: [0, 0], end: [4, 0] }
+    const rawWall = {
+      object: 'node',
+      type: 'wall',
+      shapeSource: { kind: 'native', recipeId: 'wall' },
+      containedIn: level.id,
+      links: [],
+      id: 'wall_raw',
+      start: [0, 0],
+      end: [4, 0],
+    }
     const window = WindowNode.parse({ wallId: rawWall.id, position: [2, 1.2, 0] })
     const result = await apply([
       { op: 'create', node: rawWall, parentId: level.id },
@@ -439,7 +462,7 @@ describe('apply_patch identity and validation guards', () => {
     const kind = (name: string, schema: unknown, capabilities: Record<string, unknown> = {}) =>
       registerNode({
         kind: name,
-        schemaVersion: 1,
+        ...(name === 'roof' ? { elementBase: true, schemaVersion: 5 } : { schemaVersion: 1 }),
         schema,
         category: 'structure',
         defaults: () => ({}),
@@ -704,7 +727,14 @@ describe('apply_patch identity and validation guards', () => {
     const a = WallNode.parse({ id: 'wall_a', start: [0, 0], end: [2, 0] })
     const b = WallNode.parse({ id: 'wall_b', start: [2, 0], end: [4, 0] })
     const spur = WallNode.parse({ id: 'wall_spur', start: [2, 0], end: [2, 2] })
-    await apply([a, b, spur].map((node) => ({ op: 'create', node, parentId: level.id })))
+    const rows = deriveWallLinks([a, b, spur])
+    await apply(
+      [a, b, spur].map((node) => ({
+        op: 'create',
+        node: { ...node, links: rows.get(node.id)! },
+        parentId: level.id,
+      })),
+    )
 
     const result = await hostedClient.callTool({
       name: 'apply_patch',

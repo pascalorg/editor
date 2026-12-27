@@ -418,3 +418,15 @@ test('repeated shapes share buffers across appearances and preserve standalone g
   expect(varied.parts[0]!.positions).not.toBe(varied.parts[1]!.positions)
   expect(Array.from(varied.parts[0]!.positions)).not.toEqual(Array.from(varied.parts[1]!.positions))
 })
+
+test('a layered extrusion keeps its declared surface and cuts while its body grows inward', () => {
+  for (const vertical of [true, false]) {
+    const node = host(vertical)
+    node.layerSet = { layers: [{ id: 'body', role: 'structure', thickness: 0.35 }] }
+    const hole = opening(node)
+    const bounds = build(node, { [hole.id]: hole }).bounds
+    const axis = vertical ? 2 : 1
+    expect(bounds[axis + 3]).toBeCloseTo(0.2)
+    expect(bounds[axis + 3]! - bounds[axis]!).toBeCloseTo(0.35)
+  }
+})

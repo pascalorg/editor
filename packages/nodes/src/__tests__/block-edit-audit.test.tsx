@@ -339,11 +339,17 @@ for (const kind of ['catalog', 'generated'] as const)
       await settle(renderer)
       expect(ui(renderer)).not.toContain(BLOCK_SUPPORT_REFUSAL)
       expect(useInteractionScope.getState().scope).toMatchObject({ phase: 'operating' })
-      await act(async () =>
-        window.dispatchEvent(
-          Object.assign(new Event('pointerdown', { cancelable: true }), { button: 0 }),
-        ),
-      )
+      // The ring was chosen by a whole click; the next one puts the cut down.
+      for (const type of ['pointerup', 'pointerdown', 'pointerup'])
+        await act(async () =>
+          window.dispatchEvent(
+            Object.assign(new Event(type, { cancelable: true }), {
+              button: 0,
+              clientX: 500,
+              clientY: 500,
+            }),
+          ),
+        )
       await settle(renderer)
       expect(useScene.temporal.getState().pastStates).toHaveLength(1)
       if (kind === 'catalog')

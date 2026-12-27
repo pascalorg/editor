@@ -47,7 +47,7 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
   geometryKey: importedMeshGeometryKey,
   floorplan: buildImportedMeshFloorplan,
   presentation: {
-    label: 'Imported Mesh',
+    label: 'Imported mesh',
     description: 'Geometry preserved from an imported model when no native Pascal shape exists.',
     icon: { kind: 'url', src: '/icons/item.webp' },
     hidden: true,

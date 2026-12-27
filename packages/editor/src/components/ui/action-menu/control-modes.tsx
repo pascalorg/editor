@@ -7,6 +7,7 @@ import { Icon } from '@iconify/react'
 import { type LucideIcon, Trash2 } from 'lucide-react'
 import Image from 'next/image'
 import { Fragment, type ReactNode } from 'react'
+import { takeSelectTool } from './../../../lib/in-hand'
 import { cn } from './../../../lib/utils'
 import useEditor from './../../../store/use-editor'
 import { usePointAsk } from './../../../store/use-point-ask'
@@ -48,7 +49,6 @@ export function ControlModes({ pointAskIcon }: { pointAskIcon?: ReactNode }) {
   const selectionTool = useEditor((state) => state.floorplanSelectionTool)
   const pointAskActive = usePointAsk((state) => state.active)
   const armToolMode = useEditor((state) => state.armToolMode)
-  const setSelectionTool = useEditor((state) => state.setFloorplanSelectionTool)
 
   const getIsActive = (id: ControlId): boolean => {
     if (pointAskActive) return false
@@ -59,11 +59,9 @@ export function ControlModes({ pointAskIcon }: { pointAskIcon?: ReactNode }) {
 
   const handleClick = (id: ControlId) => {
     if (id === 'select') {
-      armToolMode({ mode: 'select' })
-      setSelectionTool('click')
+      takeSelectTool()
     } else if (id === 'box-select') {
-      armToolMode({ mode: 'select' })
-      setSelectionTool('marquee')
+      takeSelectTool('marquee')
     } else {
       armToolMode({ mode: id })
     }

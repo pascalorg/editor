@@ -90,6 +90,8 @@ const createRegisteredObjectLookup = (deps: HitOwnerDeps) => {
   let revision = -1
   let reverse = new Map<object, string>()
   return (object: ObjectLike): string | null => {
+    const data = (object as { userData?: { compilerProxy?: boolean; nodeId?: string } }).userData
+    if (data?.compilerProxy && data.nodeId) return data.nodeId
     const currentRevision = deps.registryRevision()
     if (currentRevision !== revision) {
       revision = currentRevision
@@ -106,6 +108,8 @@ const createRegisteredObjectLookup = (deps: HitOwnerDeps) => {
   }
 }
 
+const liveLookup = createRegisteredObjectLookup(liveDeps)
+
 const isSelectableCompetitorKind = (kind: string, deps: HitOwnerDeps): boolean =>
   BUILTIN_SELECTABLE_COMPETITOR_KINDS.has(kind) || deps.isRegistrySelectableKind(kind)
 
@@ -117,7 +121,7 @@ export const createWallRayHitClassifier = (
   selfWallId: string,
   deps: HitOwnerDeps = liveDeps,
 ): ((object: ObjectLike) => WallRayHitOwnership) => {
-  const nearestRegisteredId = createRegisteredObjectLookup(deps)
+  const nearestRegisteredId = deps === liveDeps ? liveLookup : createRegisteredObjectLookup(deps)
   return (object) => {
     const ownerId = nearestRegisteredId(object)
     if (ownerId === null) return 'passive'

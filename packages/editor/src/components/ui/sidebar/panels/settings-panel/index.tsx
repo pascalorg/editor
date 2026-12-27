@@ -1,20 +1,4 @@
-import {
-  type AnyNodeId,
-  type BuildingNode,
-  clearSceneHistory,
-  getArtifactStore,
-  getLevelDisplayName,
-  getProjectFileSink,
-  isNodeKindEnabled,
-  type LevelNode,
-  type MessageDescriptor,
-  nodeRegistry,
-  type ParsedBuildJson,
-  usePascalI18n,
-  useRegistryVersion,
-  useScene,
-  validateBuildJson,
-} from '@pascal-app/core'
+import { type AnyNodeId, type BuildingNode, clearSceneHistory, getArtifactStore, getLevelDisplayName, getProjectFileSink, isNodeKindEnabled, type LevelNode, type MessageDescriptor, nodeRegistry, type ParsedBuildJson, usePascalI18n, useRegistryVersion, useScene, validateBuildJson, nodeAt } from '@pascal-app/core'
 import { useViewer, viewerPresentationRegistry } from '@pascal-app/viewer'
 import { Button, Switch } from '@pascal-app/viewer/ui'
 import { TreeView, VisualJson } from '@visual-json/react'
@@ -65,7 +49,7 @@ import {
   exportFloorplanPdf,
   type FloorplanExportScope,
 } from '../../../../../lib/floorplan/floorplan-export'
-import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
+import { deleteLevelWithFallbackSelection, navigateToLevel } from './../../../../../lib/level-selection'
 import { bringBuildArtifacts } from './../../../../../lib/scene-clipboard'
 import {
   LocalAppError,
@@ -76,7 +60,9 @@ import {
 import { cn } from './../../../../../lib/utils'
 import useEditor, { selectDefaultBuildingAndLevel } from './../../../../../store/use-editor'
 import useFloorplanMode from './../../../../../store/use-floorplan-mode'
+import { downloadModel, useModelDownload } from './../../../../../store/use-model-download'
 import { type SendToAppStep, useSendToApp } from './../../../../../store/use-send-to-app'
+import useSpaceMouse from './../../../../../store/use-spacemouse'
 import { AnimationSpeedSetting } from './animation-speed-setting'
 import { AudioSettingsDialog } from './audio-settings-dialog'
 import { ConstructionAnimationSetting } from './construction-animation-setting'
@@ -309,6 +295,37 @@ export function SettingsSwitchRow({
   )
 }
 
+function SpaceMouseSetting() {
+  const i18n = usePascalI18n()
+  const enabled = useSpaceMouse((state) => state.enabled)
+  const status = useSpaceMouse((state) => state.status)
+  const description =
+    enabled && status === 'connected'
+      ? i18n._({
+          id: 'editor.settings.spaceMouse.connected',
+          message: 'Connected. Move the cap to pan, zoom and orbit.',
+        })
+      : enabled && status === 'unavailable'
+        ? i18n._({
+            id: 'editor.settings.spaceMouse.unavailable',
+            message:
+              'The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page.',
+          })
+        : i18n._({
+            id: 'editor.settings.spaceMouse.description',
+            message: 'Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver.',
+          })
+  return (
+    <SettingsSwitchRow
+      checked={enabled}
+      description={description}
+      // i18n-ignore: product name
+      label="SpaceMouse"
+      onCheckedChange={useSpaceMouse.getState().setEnabled}
+    />
+  )
+}
+
 export type InterfaceTheme = 'system' | 'light' | 'dark'
 
 const INTERFACE_THEME_OPTIONS: { label: ReactNode; value: InterfaceTheme }[] = [
@@ -492,8 +509,8 @@ function FloorSettingsSection() {
   const setSelection = useViewer((state) => state.setSelection)
   const createNode = useScene((state) => state.createNode)
   const building = useScene((state) => {
-    const selected = selectedBuildingId ? state.nodes[selectedBuildingId] : undefined
-    if (selected?.type === 'building') return selected as BuildingNode
+    const selected = nodeAt(state.nodes, selectedBuildingId, 'building')
+    if (selected) return selected as BuildingNode
 
     const site = state.rootNodeIds
       .map((nodeId) => state.nodes[nodeId])
@@ -521,6 +538,7 @@ function FloorSettingsSection() {
 
   const addFloor = () => {
     const newLevel = addStoreyOnTop(building.id)
+    if (!newLevel) return
     setSelection({ buildingId: building.id, levelId: newLevel.id })
     offerExteriorWallCopy(newLevel.id)
   }
@@ -578,7 +596,7 @@ function FloorSettingsSection() {
                       ? 'bg-accent text-foreground'
                       : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
                   )}
-                  onClick={() => setSelection({ buildingId: building.id, levelId: level.id })}
+                  onClick={() => navigateToLevel(level.id, { buildingId: building.id })}
                   type="button"
                 >
                   <Layers className="size-3.5 shrink-0" />
@@ -651,9 +669,14 @@ export function SettingsPanel({
   const floorplanMode = useFloorplanMode((state) => state.mode)
   const registryVersion = useRegistryVersion()
   const visibleOnlySwitchId = useId()
+  const includeMetadataSwitchId = useId()
+  const includeMetadataDescriptionId = useId()
   const includeNodeTypeIdPrefix = useId()
   const includePresentationIdPrefix = useId()
   const [exportOnlyVisible, setExportOnlyVisible] = useState(true)
+  const includeNodeMetadata = useModelDownload((state) => state.includeNodeMetadata)
+  const setIncludeNodeMetadata = useModelDownload((state) => state.setIncludeNodeMetadata)
+  const downloadingGlb = useModelDownload((state) => state.downloadingGlb)
   const [excludedNodeTypes, setExcludedNodeTypes] = useState<string[]>([])
   const [includedPresentationIds, setIncludedPresentationIds] = useState<string[]>([])
   const [activeModelExport, setActiveModelExport] = useState<ModelExportFormat | null>(null)
@@ -917,7 +940,7 @@ export function SettingsPanel({
     setModelExportError(null)
     setModelExportWarning(null)
     try {
-      const artifact = await modelExport(format, {
+      const artifact = await downloadModel(modelExport, format, {
         projectName,
         onlyVisible: exportOnlyVisible,
         excludedNodeTypes,
@@ -1223,6 +1246,30 @@ export function SettingsPanel({
                     />
                   </div>
 
+                  <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+                    <div className="min-w-0">
+                      <label className="font-medium text-sm" htmlFor={includeMetadataSwitchId}>
+                        {i18n._({
+                          id: 'editor.settings.export.includeNodeMetadata',
+                          message: 'Include node metadata in GLB',
+                        })}
+                      </label>
+                      <div className="text-muted-foreground text-xs" id={includeMetadataDescriptionId}>
+                        {i18n._({
+                          id: 'editor.settings.export.includeNodeMetadataHelp',
+                          message: 'Adds custom node data to the next GLB download. Review it before sharing the file.',
+                        })}
+                      </div>
+                    </div>
+                    <Switch
+                      aria-describedby={includeMetadataDescriptionId}
+                      checked={includeNodeMetadata}
+                      disabled={activeModelExport !== null || downloadingGlb}
+                      id={includeMetadataSwitchId}
+                      onCheckedChange={setIncludeNodeMetadata}
+                    />
+                  </div>
+
                   <fieldset className="space-y-2 rounded-md border p-3">
                     <legend className="px-1 font-medium text-sm">Include in file</legend>
                     <p className="text-muted-foreground text-xs">
@@ -1308,7 +1355,10 @@ export function SettingsPanel({
                       aria-busy={isActive}
                       className="w-full justify-start gap-2"
                       disabled={
-                        activeModelExport !== null || sendToBlenderStep !== null || !modelExport
+                        activeModelExport !== null ||
+                        (format === 'glb' && downloadingGlb) ||
+                        sendToBlenderStep !== null ||
+                        !modelExport
                       }
                       key={format}
                       onClick={() => void handleModelExport(format, label)}
@@ -1465,6 +1515,7 @@ export function SettingsPanel({
             />
             <ConstructionAnimationSetting />
             <AnimationSpeedSetting />
+            <SpaceMouseSetting />
           </SettingsSection>
           <SettingsSection
             title={i18n._({

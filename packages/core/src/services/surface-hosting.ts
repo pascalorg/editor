@@ -4,6 +4,7 @@ import { evaluateRecipe, type Recipe, type Vec3 } from '../procedural-items/reci
 import { boundsOf, boxCorners, frame, transformPoint } from '../procedural-items/spatial'
 import { nodeRegistry } from '../registry/registry'
 import type { AnyNodeDefinition, SceneApi } from '../registry/types'
+import { constructionBranch } from '../schema/construction'
 import { getScaledDimensions, isLowProfileItemSurface } from '../schema/nodes/item'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { canHostOnTop, wouldCreateHostingCycle } from './hosting'
@@ -133,7 +134,7 @@ function nearestSurface(surfaces: readonly HostSurface[], localY: number): HostS
 
 function shelfSurfaces(host: AnyNode): readonly DeclaredHostSurface[] {
   if (host.type !== 'shelf') return []
-  return (nodeRegistry.get(host.type)?.capabilities.surfaces?.custom?.(host) ?? []).map(
+  return (nodeRegistry.forNode(host)?.capabilities.surfaces?.custom?.(host) ?? []).map(
     (surface, index) => {
       const [width, , depth] = shelfRowBoardDimensions(host, surface.position[1])
       return {
@@ -227,18 +228,18 @@ const adapters = new Map<string, SurfaceProvider>([
 ])
 
 export function getSurfaceProvider(host: AnyNode): SurfaceProvider {
-  const declaration = nodeRegistry.get(host.type)?.capabilities.surfaces
+  const declaration = nodeRegistry.forNode(host)?.capabilities.surfaces
   return declaration?.hosting || adapters.get(host.type) || hitDerivedSurfaceProvider
 }
 
 export function rendersHostedChildren(def: AnyNodeDefinition): boolean {
   return def.renderer
     ? def.renderer.kind === 'parametric' && def.rendersChildren !== false
-    : !!def.geometry
+    : def.rendersChildren !== false && !!(def.geometry || def.compiledGeometry)
 }
 
 export function canHostSurfaceChild(host: AnyNode, childKind: string, childId?: string): boolean {
-  const def = nodeRegistry.get(host.type)
+  const def = nodeRegistry.forNode(host)
   if (
     !def ||
     NON_PHYSICAL_HOST_KINDS.includes(host.type) ||
@@ -252,12 +253,12 @@ export function canHostSurfaceChild(host: AnyNode, childKind: string, childId?: 
     : nodeRegistry.get(childKind)?.schema.shape.id?.safeParse(undefined)
   const id = childId ?? (generated?.success ? generated.data : undefined)
   if (typeof id !== 'string') return false
-  const parsed = def.schema.shape.children?.safeParse([id])
+  const parsed = constructionBranch(def.schema, host).shape.children?.safeParse([id])
   return parsed?.success === true && Array.isArray(parsed.data) && parsed.data.includes(id)
 }
 
 function hostRegion(host: AnyNode, ctx: SurfaceContext): SurfaceRegion | undefined {
-  const capabilities = nodeRegistry.get(host.type)?.capabilities
+  const capabilities = nodeRegistry.forNode(host)?.capabilities
   const evaluated = isProceduralItem(host) ? evaluateRecipe(host.recipe, host.parameters) : null
   const bounds =
     capabilities?.dragBounds?.(host, ctx.scene.nodes()) ??

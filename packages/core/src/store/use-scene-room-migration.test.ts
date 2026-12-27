@@ -12,6 +12,7 @@ import {
   WallNode,
   type ZoneNode,
 } from '../schema'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import useScene, { clearSceneHistory } from './use-scene'
 
 const originalRaf = globalThis.requestAnimationFrame
@@ -68,6 +69,7 @@ function loadRoom(extra: AnyNode[] = []) {
     autoFromWalls: true,
   })
   const children = [...walls, zone, ceiling, ...extra]
+  initializeWallLayout(children)
   const level = LevelNode.parse({
     id: 'level_room',
     parentId: 'building_room',

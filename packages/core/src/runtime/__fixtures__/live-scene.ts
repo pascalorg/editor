@@ -1,10 +1,11 @@
 import { spatialGridManager } from '../../hooks/spatial-grid/spatial-grid-manager'
 import { initSpatialGridSync } from '../../hooks/spatial-grid/spatial-grid-sync'
 import { initSpaceDetectionSync } from '../../lib/space-detection'
+import { registerEditRule } from '../../registry/edit-rules'
 import type { SceneSnapshot } from '../../store/history-control'
 import useScene, { clearSceneHistory, getSceneDocument } from '../../store/use-scene'
 import { initializeElevatorOpeningSync } from '../../systems/elevator/elevator-opening-system'
-import { initializeRoofElevationSync } from '../../systems/roof/roof-elevation-system'
+import { roofElevationRule } from '../../systems/roof/roof-elevation-rule'
 import { initializeStairOpeningSync } from '../../systems/stair/stair-opening-system'
 import { loadCanonicalSnapshot } from '../scene-runtime'
 
@@ -24,7 +25,7 @@ function mountDocumentSystems(): () => void {
     initSpaceDetectionSync(useScene, editor),
     initializeStairOpeningSync(),
     initializeElevatorOpeningSync(),
-    initializeRoofElevationSync(),
+    registerEditRule(roofElevationRule),
   ]
   return () => {
     for (const stop of stops.reverse()) stop()

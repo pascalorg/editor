@@ -3,6 +3,7 @@ import {
   normalizeElevatorDimensions,
   type ParametricDescriptor,
 } from '@pascal-app/core'
+import { elevatorTarget } from './inspector'
 
 export const elevatorParametrics: ParametricDescriptor<ElevatorNode> = {
   groups: [
@@ -13,7 +14,8 @@ export const elevatorParametrics: ParametricDescriptor<ElevatorNode> = {
         {
           key: 'rotation',
           kind: 'number',
-          label: 'Rotation (rad)',
+          label: 'Rotation',
+          unit: 'rad',
           min: -Math.PI,
           max: Math.PI,
           step: Math.PI / 36,
@@ -71,6 +73,13 @@ export const elevatorParametrics: ParametricDescriptor<ElevatorNode> = {
         { key: 'fromLevelId', kind: 'ref', label: 'From level', refKind: 'level' },
         { key: 'toLevelId', kind: 'ref', label: 'To level', refKind: 'level' },
         { key: 'defaultLevelId', kind: 'ref', label: 'Default level', refKind: 'level' },
+        {
+          key: 'slabOpeningMode',
+          kind: 'enum',
+          label: 'Auto cutout',
+          options: ['none', 'destination'],
+          display: 'segmented',
+        },
       ],
     },
     {
@@ -99,5 +108,5 @@ export const elevatorParametrics: ParametricDescriptor<ElevatorNode> = {
     },
   ],
   derive: (next) => normalizeElevatorDimensions(next),
-  customPanel: () => import('./panel'),
+  target: elevatorTarget,
 }

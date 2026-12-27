@@ -18,6 +18,7 @@ import {
   migrateRoomZones,
   reconcileStructureOnLoad,
 } from './scene-migrations'
+import { reconcileStructureWithStableIds } from './structure-id'
 
 function room(suffix = 'load', hasCeiling = true) {
   const polygon: [number, number][] = [
@@ -316,4 +317,107 @@ test('load preserves legacy recessed slabs while filling missing ceilings', () =
       .sort(),
   ).toEqual(['ceiling', 'slab'])
   expect(reconcileStructureOnLoad(first.nodes).nodes).toBe(first.nodes)
+})
+
+/** A finished room whose floor and ceiling were stored with another reader's rounding: `off` metres. */
+function storedBeside(off: number) {
+  const { nodes } = reconcileStructureOnLoad(room())
+  const stored = { ...nodes }
+  for (const surface of surfaces(nodes)) {
+    const [first, ...rest] = surface.polygon
+    const polygon = [...rest, first!].map(([x, z]): [number, number] => [x + off, z])
+    stored[surface.id] = { ...surface, polygon } as AnyNode
+  }
+  return stored
+}
+const outlines = (nodes: Record<string, AnyNode>) =>
+  Object.fromEntries(surfaces(nodes).map(({ id, polygon, holes }) => [id, { polygon, holes }]))
+
+test('a stored floor or ceiling that nobody can tell from a new one stays as it is stored', () => {
+  const stored = storedBeside(0.0002)
+  const opened = reconcileStructureOnLoad(stored).nodes
+  expect(outlines(opened)).toEqual(outlines(stored))
+
+  // The first edit elsewhere on the storey leaves it too.
+  const far = WallNode.parse({
+    id: 'wall_far',
+    parentId: 'level_load',
+    start: [20, 0],
+    end: [24, 0],
+  })
+  const level = opened.level_load as LevelNode
+  const edited = {
+    ...opened,
+    [far.id]: far,
+    [level.id]: { ...level, children: [...level.children, far.id] },
+  }
+  const { nodes } = reconcileStructureWithStableIds({ nodes: edited, previousNodes: opened })
+  expect(outlines(nodes)).toEqual(outlines(stored))
+})
+
+test('a stored floor or ceiling a millimetre off its room is drawn anew', () => {
+  const stored = storedBeside(0.001)
+  const { nodes } = reconcileStructureOnLoad(stored)
+  for (const [id, { polygon }] of Object.entries(outlines(nodes)))
+    expect(polygon).not.toEqual(outlines(stored)[id]!.polygon)
+  const xs = surfaces(nodes).map(({ polygon }) => Math.min(...polygon.map(([x]) => x)))
+  const drawn = surfaces(reconcileStructureOnLoad(room()).nodes)
+  expect(xs).toEqual(drawn.map(({ polygon }) => Math.min(...polygon.map(([x]) => x))))
+})
+
+test('a stored floor names the opening that cuts it now, though its outline is the same', () => {
+  const stored = storedBeside(0.0002)
+  const level = stored.level_load as LevelNode
+  const cutBy = (id: `floor-opening_${string}`, nodes: Record<string, AnyNode>) => {
+    const opening = FloorOpeningNode.parse({
+      id,
+      parentId: level.id,
+      polygon: [
+        [1, 1],
+        [2, 1],
+        [2, 2],
+        [1, 2],
+      ],
+    })
+    const children = [...level.children, opening.id]
+    return reconcileStructureWithStableIds({
+      nodes: { ...nodes, [id]: opening, [level.id]: { ...level, children } },
+    }).nodes
+  }
+  const floorOf = (nodes: Record<string, AnyNode>) =>
+    surfaces(nodes).find(({ type }) => type === 'slab')!
+  const { 'floor-opening_first': _, ...first } = cutBy('floor-opening_first', stored)
+  const second = cutBy('floor-opening_second', first)
+  expect(floorOf(second).holeMetadata).toEqual([
+    { source: 'floor-opening', openingId: 'floor-opening_second' },
+  ])
+})
+
+test('the corner between the cut ends of walls is floor', () => {
+  // Two rooms side by side on a slant; their thick shared wall meets two walls of other widths.
+  const [a, b, c, d, e]: [number, number][] = [
+    [0, 0],
+    [1.48492424049175, 1.4849242404917498],
+    [5, 5],
+    [-0.8485281374238567, 3.818376618407356],
+    [2.262741699796953, 6.929646455628165],
+  ]
+  const lines = [
+    { start: a, end: b, thickness: 0.2 },
+    { start: b, end: c, thickness: 0.1 },
+    { start: b, end: d, thickness: 0.4 },
+    { start: d, end: e, thickness: 0.4 },
+    { start: c, end: e, thickness: 0.2 },
+    { start: a, end: d, thickness: 0.4 },
+  ]
+  const level = LevelNode.parse({ id: 'level_corner', height: 3 })
+  const walls = lines.map((line, i) =>
+    WallNode.parse({ ...line, id: `wall_corner_${i}`, parentId: level.id }),
+  )
+  level.children = walls.map(({ id }) => id)
+  const nodes = Object.fromEntries([level, ...walls].map((node) => [node.id, node]))
+  const floors = surfaces(reconcileStructureWithStableIds({ nodes }).nodes).filter(
+    ({ type }) => type === 'slab',
+  )
+  expect(floors.map(({ holes }) => holes)).toEqual([[]])
 })

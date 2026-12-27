@@ -1,8 +1,11 @@
 import { getWallBaseElevationForNodes } from '../../hooks/spatial-grid/spatial-grid-manager'
 import { heightAt } from '../../lib/terrain-field'
 import { persistedTerrainFieldOf } from '../../lib/terrain-source'
+import { queryNodes } from '../../runtime/node-queries'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import type { BuildingNode } from '../../schema/nodes/building'
 import type { DownspoutNode } from '../../schema/nodes/downspout'
+import { downspoutMount } from '../../schema/nodes/downspout'
 import { computeGutterEaveY, type GutterNode } from '../../schema/nodes/gutter'
 import type { LeanToExtensionNode } from '../../schema/nodes/lean-to-extension'
 import type { LevelNode } from '../../schema/nodes/level'
@@ -119,7 +122,7 @@ export function resolveAutomaticDownspoutLength(
   const leanTo =
     roofParent?.type === 'lean-to-extension' ? (roofParent as LeanToExtensionNode) : undefined
   const wallCandidate = leanTo?.parentId ? nodes[leanTo.parentId as AnyNodeId] : undefined
-  const wall = wallCandidate?.type === 'wall' ? (wallCandidate as WallNode) : undefined
+  const wall = isNativeWall(wallCandidate) ? (wallCandidate as WallNode) : undefined
   const levelCandidate = wall?.parentId ? nodes[wall.parentId as AnyNodeId] : roofParent
   const level = levelCandidate?.type === 'level' ? (levelCandidate as LevelNode) : undefined
   const buildingCandidate = level?.parentId ? nodes[level.parentId as AnyNodeId] : undefined
@@ -144,7 +147,7 @@ export function resolveAutomaticDownspoutLength(
   const buildingRotation = building?.rotation?.[1] ?? 0
   const worldPoint = rotateAndTranslate(levelPoint, building?.position, buildingRotation)
 
-  const site = Object.values(nodes).find((node): node is SiteNode => node?.type === 'site')
+  const site = queryNodes(nodes, { type: 'site' })[0] as SiteNode | undefined
   const terrain = persistedTerrainFieldOf(site)
   const groundY = terrain ? heightAt(terrain, worldPoint[0], worldPoint[1]) : FLAT_GROUND_Y
   const levelBaseY = level ? (getLevelElevations(nodes).get(level.id)?.baseY ?? 0) : 0
@@ -261,14 +264,13 @@ export function planAutomaticDownspouts({
     )
     const requiredCount = Math.max(1, Math.ceil(totalLength / safeMaxRun))
     const manualCount = downspouts.filter((downspout) => {
-      if (!downspout.gutterId) return false
-      const gutterIndex = gutterIndexById.get(downspout.gutterId)
+      const { gutterId, outletId } = downspoutMount(downspout)
+      if (!gutterId) return false
+      const gutterIndex = gutterIndexById.get(gutterId)
       if (gutterIndex === undefined || !indexSet.has(gutterIndex)) return false
       const gutter = gutters[gutterIndex]
       return Boolean(
-        gutter &&
-          downspout.outletId &&
-          (gutter.outlets ?? []).some((outlet) => outlet.id === downspout.outletId),
+        gutter && outletId && (gutter.outlets ?? []).some((outlet) => outlet.id === outletId),
       )
     }).length
     let remaining = Math.max(0, requiredCount - manualCount)

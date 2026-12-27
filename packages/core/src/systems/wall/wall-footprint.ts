@@ -1,18 +1,20 @@
 import type { WallNode } from '../../schema'
 import { getWallSurfacePolygon, isCurvedWall } from './wall-curve'
-import { getWallFaceOffsets } from './wall-frame'
 import {
   getWallMiterBoundaryPoints,
+  miterAtEnd,
   type Point2D,
-  pointToKey,
+  type WallEndMiters,
   type WallMiterData,
 } from './wall-mitering'
+import { DEFAULT_WALL_THICKNESS, getWallFaceOffsets } from './wall-offsets'
 
+export { initializeWallLayout, projectRoomJoins } from './wall-authoring'
 export { faceOnLine, justificationForFaceOnLine } from './wall-frame'
+export { calculateWallMiters } from './wall-joins'
 export { calculateLevelMiters, type Point2D, type WallMiterData } from './wall-mitering'
+export { DEFAULT_WALL_THICKNESS } from './wall-offsets'
 export { roomSideFaces } from './wall-room-sides'
-
-export const DEFAULT_WALL_THICKNESS = 0.1
 export const DEFAULT_WALL_HEIGHT = 2.5
 export const CURVED_WALL_SURFACE_SEGMENTS = 24
 
@@ -20,8 +22,10 @@ export function getWallThickness(wallNode: WallNode): number {
   return wallNode.thickness ?? DEFAULT_WALL_THICKNESS
 }
 
-export function getWallPlanFootprint(wallNode: WallNode, miterData: WallMiterData): Point2D[] {
-  const { junctionData } = miterData
+export function getWallPlanFootprint(
+  wallNode: WallNode,
+  miterData: WallMiterData | WallEndMiters,
+): Point2D[] {
   const wallStart: Point2D = { x: wallNode.start[0], y: wallNode.start[1] }
   const wallEnd: Point2D = { x: wallNode.end[0], y: wallNode.end[1] }
   const { a, b } = getWallFaceOffsets(wallNode)
@@ -32,10 +36,8 @@ export function getWallPlanFootprint(wallNode: WallNode, miterData: WallMiterDat
     return []
   }
   const nUnit = { x: -v.y / L, y: v.x / L }
-  const keyStart = pointToKey(wallStart)
-  const keyEnd = pointToKey(wallEnd)
-  const startJunction = junctionData.get(keyStart)?.get(wallNode.id)
-  const endJunction = junctionData.get(keyEnd)?.get(wallNode.id)
+  const startJunction = miterAtEnd(miterData, wallNode.id, 'start', wallStart)
+  const endJunction = miterAtEnd(miterData, wallNode.id, 'end', wallEnd)
 
   if (isCurvedWall(wallNode)) {
     const boundaryPoints = getWallMiterBoundaryPoints(wallNode, miterData)

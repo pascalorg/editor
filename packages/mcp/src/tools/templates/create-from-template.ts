@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { cloneSceneGraph } from '@pascal-app/core/clone-scene-graph'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import { rehydrateSiteChildren } from '../../lib/rehydrate-site-children'
@@ -141,7 +142,7 @@ export function registerCreateFromTemplate(server: McpServer, bridge: SceneOpera
         const meta = await bridge.saveScene({
           ...(saveProjectId !== undefined ? { id: saveProjectId, projectId: saveProjectId } : {}),
           name: name ?? entry.name,
-          graph: { nodes, rootNodeIds },
+          graph: { nodes, rootNodeIds, ...familyVersionFields() },
           saveMode: 'draft',
           publish: false,
           operation: 'create_from_template',

@@ -1,5 +1,5 @@
 import type { AnyNode, DoorNode } from '@pascal-app/core'
-import { isRailingWall, type WallNode } from '@pascal-app/core'
+import { isNativeWall, isRailingWall, type WallNode } from '@pascal-app/core'
 import type { PlainGeometryBuilder } from '@pascal-app/core/geometry'
 import {
   buildPlainDoorGeometry as buildViewerPlainDoorGeometry,
@@ -16,7 +16,7 @@ export function resolveDoorGeometryDependenciesForNodes(
 ): DoorGeometryDeps {
   return resolveDoorGeometryDependencies(node, nodes, {
     renderOpeningContent: (parent) =>
-      parent.type === 'wall' ? !isRailingWall(parent as WallNode) : undefined,
+      isNativeWall(parent) ? !isRailingWall(parent as WallNode) : undefined,
   })
 }
 

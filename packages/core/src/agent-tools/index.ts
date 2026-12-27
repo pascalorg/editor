@@ -32,6 +32,7 @@ import { paintTool } from './paint'
 import { placeInRoomTool } from './place-in-room'
 import { placeItemsTool } from './place-items'
 import { addPlantingTool } from './planting'
+import { queryBimTool } from './query-bim'
 import { addRockTool } from './rock'
 import { createRoofTool, moveRoofsToRoofLevelTool } from './roofs'
 import { ROOM_TOOL_CONTRACTS } from './room-structure'
@@ -43,7 +44,7 @@ import { addTreeTool } from './tree'
 import { UNIT_TOOL_CONTRACTS } from './units'
 import { verifySceneTool } from './verify-scene'
 import { viewSceneTool } from './view-scene'
-import { addDoorTool, addWindowTool } from './wall-openings'
+import { addDoorTool, addWindowTool, reviewOpeningsTool } from './wall-openings'
 import { addWallTool, setWallTypeTool } from './walls'
 
 export * from './achieved'
@@ -73,6 +74,7 @@ export * from './paint'
 export * from './place-items'
 export * from './planting'
 export * from './project-files'
+export * from './query-bim'
 export * from './refusal'
 export * from './retired'
 export * from './rock'
@@ -99,6 +101,7 @@ export * from './write-target'
 export const AGENT_TOOL_CONTRACTS = [
   addColumnTool,
   measureStairTool,
+  reviewOpeningsTool,
   fitStairTool,
   viewSceneTool,
   addDoorTool,
@@ -139,6 +142,7 @@ export const AGENT_TOOL_CONTRACTS = [
   setFinishScriptTool,
   getSourceTool,
   findByTypeTool,
+  queryBimTool,
   editCollectionTool,
   listCollectionsTool,
   clearSceneTool,

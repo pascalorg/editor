@@ -8,10 +8,10 @@ import {
 
 import {
   clearStructuralElevationGuide,
-  drawingPointSnapper,
   FLOORPLAN_NODE_EXTENSION_KEY,
   type FloorplanNodeExtension,
   PANEL_MODEL_EXTENSION,
+  pathPointHandles,
   publishStructuralElevationGuide,
   resolveStructuralElevationSnap,
   useEditor,
@@ -46,24 +46,6 @@ function guideSource(beam: BeamNodeType) {
   return { nodeId: beam.id, levelId: beam.parentId, anchor: mid }
 }
 
-function beamEndpoint(
-  node: BeamNodeType,
-  endpoint: 'start' | 'end',
-): HandleDescriptor<BeamNodeType> {
-  const snap = drawingPointSnapper(node)
-  return {
-    kind: 'point',
-    field: endpoint,
-    endpoint,
-    placement: { position: (n, scene) => [n[endpoint][0], topOf(n, scene), n[endpoint][1]] },
-    apply: (initial, point, _scene, modifiers) => {
-      const other = initial[endpoint === 'start' ? 'end' : 'start']
-      const next = snap([point[0], point[2]], modifiers?.altKey ?? false, other)
-      return Math.hypot(next[0] - other[0], next[1] - other[1]) < 0.05 ? {} : { [endpoint]: next }
-    },
-  }
-}
-
 /**
  * The beam's top, dragged up and down: it stores the top it lands on, caught by the levels'
  * structural heights (a ceiling plane, a slab top) and otherwise to the half inch (the centimetre
@@ -96,8 +78,9 @@ function beamTopHandle(current: number): HandleDescriptor<BeamNodeType> {
 }
 
 const beamHandles = (node: BeamNodeType, sceneApi?: SceneApi): HandleDescriptor<BeamNodeType>[] => [
-  beamEndpoint(node, 'start'),
-  beamEndpoint(node, 'end'),
+  ...pathPointHandles(node, ['start', 'end'], {
+    place: (beam, [x, z], scene) => [x, topOf(beam, scene), z],
+  }),
   beamTopHandle(topOf(node, sceneApi)),
 ]
 

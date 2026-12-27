@@ -7,6 +7,7 @@ import {
   PipeSegmentNode,
   registerNode,
 } from '@pascal-app/core'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { pipeFittingDefinition, pipeSegmentDefinition } from '@pascal-app/nodes'
 import { builtinAgentOperations } from '@pascal-app/nodes/agent-operations'
 
@@ -25,7 +26,7 @@ const makePipe = (grade = 0.02) =>
       [0, 2, 0],
       [6, 2 - 10 * grade, 8],
     ],
-    diameter: 4,
+    diameter: 4 * 0.0254,
     pipeMaterial: 'cast-iron',
     autoHangers: true,
   })
@@ -71,7 +72,7 @@ for (const grade of [0, 0.02, -0.02])
       expect(runs.at(-1)!.path.at(-1)).toEqual(pipe.path[1])
       for (const index of [0, 2, 4]) expect(gradeOf(runs[index]!)).toBeCloseTo(grade, 10)
       for (const run of runs) {
-        expect(run.diameter).toBe(4)
+        expect(run.diameter).toBe(4 * 0.0254)
         expect(run.pipeMaterial).toBe('cast-iron')
         expect(run.autoHangers).toBe(true)
       }
@@ -165,7 +166,7 @@ test('offset tool works through MCP and undoes as one edit', async () => {
   const { builtinAgentTools } = await import('@pascal-app/nodes/agent-tools')
   const run = makePipe()
   const bridge = new SceneBridge()
-  bridge.setScene(scene({ ...level, children: [run.id] }, run), [level.id])
+  bridge.setScene(scene({ ...level, children: [run.id] }, run), [level.id], familyVersionFields())
   bridge.clearHistory()
   const server = new McpServer({ name: 'pipe-offset-test', version: '0.0.0' })
   registerOperationTool(server, createSceneOperations({ bridge }), {

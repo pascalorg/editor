@@ -5,18 +5,20 @@ import {
   BuildingNode,
   LevelNode,
   RoofNode,
+  RoofSegmentNode,
   useScene,
   WallNode,
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { createElement } from 'react'
-import type * as THREE from 'three'
+import * as THREE from 'three'
 import {
   getRoofMaterialArray,
   levelWallCladdingRef,
   levelWallFaceRef,
   useLevelWallRefs,
 } from './roof-materials'
+import { generateRoofSegmentGeometry } from './roof-recipe'
 
 // A roof on its building's roof level stands on the storey below: its gables are clad like that
 // storey's walls, not the bare drywall default.
@@ -208,4 +210,37 @@ test('roof segments share one wall scan per wall commit and never enumerate hist
     query.mockRestore()
     useScene.setState(scene)
   }
+})
+
+test('from above, a pitched roof shows its roof finish whatever its walls', () => {
+  const down = new THREE.Vector3(0, -1, 0)
+  const wrong: string[] = []
+  for (const roofType of ['hip', 'gable', 'gambrel', 'mansard', 'dutch'] as const)
+    for (const wallHeight of [0, 0.02, 0.05, 0.3])
+      for (const pitch of [27, 45]) {
+        const segment = RoofSegmentNode.parse({
+          roofType,
+          width: 8,
+          depth: 6,
+          wallHeight,
+          pitch,
+        })
+        const geometry = generateRoofSegmentGeometry(segment, { [segment.id]: segment })
+        const materials = Array.from(
+          { length: 8 },
+          () => new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+        )
+        const mesh = new THREE.Mesh(geometry, materials)
+        for (let x = -3.61; x < 4; x += 0.8)
+          for (let z = -2.57; z < 3; z += 0.6) {
+            const [hit] = new THREE.Raycaster(new THREE.Vector3(x, 20, z), down).intersectObject(
+              mesh,
+            )
+            if (hit?.face?.materialIndex !== 3)
+              wrong.push(
+                `${roofType} on ${wallHeight} m at ${pitch}: ${x.toFixed(2)}, ${z.toFixed(2)}`,
+              )
+          }
+      }
+  expect(wrong).toEqual([])
 })

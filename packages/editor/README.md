@@ -74,6 +74,8 @@ The format is one of `'glb' | 'usdz' | 'stl' | 'obj' | 'ifc' | 'print-stl' | 'pr
 
 In a GLB, each scene node's glTF node carries `extras` a receiving app can read: `pascalId`, `kind` and `label` on every node, `polygon`, `color` and `open` on zones, `clips` (and `openable`) on parts that animate, `rotation` on the spawn point, and `camera` on any node with a saved view. A saved view is `{ position, target, mode?, fov?, zoom? }` in the scene's world coordinates (metres, Y up, as glTF); a perspective view without `fov` uses the editor's 50° vertical default. To rebuild one as a Blender camera, map `[x, y, z]` to `(x, -z, y)` and aim it at the target.
 
+Custom node metadata is omitted by default. In Settings → Export → Export options, turn on **Include node metadata in GLB** for the next GLB download. Hosts can pass `{ includeNodeMetadata: true }` to `modelExport('glb', options)`. Non-empty authored metadata is written under `extras.metadata` on each exported identity node. Review custom fields before sharing the file.
+
 `download: false` returns the file and does nothing else. Without it the editor first hands the file to the project file sink, then starts the browser download. To keep a copy of every export a person makes, register a sink:
 
 ```ts

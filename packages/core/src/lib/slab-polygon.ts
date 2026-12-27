@@ -1,5 +1,6 @@
 import type { GeometryContext } from '../registry/types'
 import type { AnyNode, AnyNodeId, SlabNode, WallNode } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import { getWallCurveFrameAt, isCurvedWall, sampleWallCenterline } from '../systems/wall/wall-curve'
 import {
@@ -149,7 +150,7 @@ export function slabPolygonContextFromGeometry(
 
   return {
     ...slabPolygonContextForLevel(ctx.parent, ctx.resolve),
-    siblingSlabs: ctx.siblings.filter((node): node is SlabNode => node.type === 'slab'),
+    siblingSlabs: ctx.siblings.filter((node): node is SlabNode => isNativeSlab(node)),
   }
 }
 
@@ -166,8 +167,8 @@ export function slabPolygonContextForLevel(
   }
   for (const id of childIds) {
     const child = resolve(id)
-    if (child?.type === 'wall') walls.push(child)
-    else if (child?.type === 'slab') siblingSlabs.push(child)
+    if (isNativeWall(child)) walls.push(child)
+    else if (isNativeSlab(child)) siblingSlabs.push(child)
   }
   return { walls, siblingSlabs }
 }

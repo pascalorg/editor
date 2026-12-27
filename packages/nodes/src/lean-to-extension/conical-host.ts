@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   findLevelAncestorId,
+  isNativeRoof,
   LeanToExtensionNode,
   type RoofSegmentNode,
 } from '@pascal-app/core'
@@ -114,7 +115,7 @@ function resolveSegmentPlanPose(
   let z = 0
   let rotationY = 0
   for (const node of chain.reverse()) {
-    if (node.type !== 'roof' && node.type !== 'roof-segment') continue
+    if (!isNativeRoof(node) && node.type !== 'roof-segment') continue
     const cos = Math.cos(rotationY)
     const sin = Math.sin(rotationY)
     x += node.position[0] * cos + node.position[2] * sin

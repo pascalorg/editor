@@ -8,55 +8,23 @@ import {
   FIBER_CEMENT,
   faceOnLine,
   formatLinearMeasurement,
-  getClampedWallCurveOffset,
-  getMaxWallCurveOffset,
-  getWallCurveLength,
   justificationForFaceOnLine,
-  normalizeWallCurveOffset,
   planWallJustification,
   projectWallTypes,
   roomSideFaces,
-  runAsSingleSceneHistoryStep,
   SIDING_LAP,
   STONE_VENEER_UNVERIFIED,
   STUCCO_3_COAT,
   useScene,
   WALL_ASSEMBLY_PRESETS,
-  WALL_CHAIR_RAIL_DEFAULT,
-  WALL_CROWN_DEFAULT,
-  WALL_SKIRTING_DEFAULT,
   type WallAssemblyExteriorFinish,
   type WallNode,
-  type WallTrimProfile,
   wallAssemblyFromLegacy,
   wallAssemblyPatch,
   wallAssemblyToLegacy,
-  wallTrimPatch,
 } from '@pascal-app/core'
-import {
-  curveReshapeScope,
-  type MultiPanelControl,
-  type PanelRow,
-  triggerSFX,
-  useInteractionScope,
-} from '@pascal-app/editor'
+import { editByHand, type MultiPanelControl } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
-import { resolveWallOpeningCeiling } from '../shared/wall-opening-ceiling'
-import { hasWallCurveBlockingChildren } from './curve-eligibility'
-import { wallBaseRepairPatch, wallFollowsLevelPatch } from './intent'
-import { buildWallLengthPatch } from './length-patch'
-import { railingWallRows } from './railing-wall-panel-model'
-
-type TrimKey = 'skirting' | 'crown' | 'chairRail'
-const profiles: Record<TrimKey, readonly WallTrimProfile[]> = {
-  skirting: ['flat', 'base-modern', 'base-colonial', 'base-shoe', 'base-ogee'],
-  crown: ['flat', 'crown-cove', 'crown-ogee', 'crown-craftsman', 'crown-layered'],
-  chairRail: ['flat', 'rail-rounded', 'rail-ogee', 'rail-picture', 'rail-stepped'],
-}
-const pretty = (value: string) =>
-  value
-    .replace(/^(base|crown|rail)-/, '')
-    .replace(/(^|[- ])\w/g, (s) => s.replace('-', ' ').toUpperCase())
 
 export type WallReferenceValue = 'outside' | 'center' | 'inside' | 'left' | 'right'
 export type WallReferenceOption = { label: string; value: WallReferenceValue }
@@ -119,215 +87,9 @@ export function wallReferenceModel(walls: readonly WallNode[], nodes: Record<Any
           justificationForFaceOnLine(faceFor(index, next)),
         ),
       )
-      if (updates.length > 0) scene.updateNodes(updates)
+      editByHand(updates)
     },
   }
-}
-
-export function wallSettings(
-  node: WallNode,
-  nodes: Record<AnyNodeId, AnyNode>,
-  update: (patch: Partial<WallNode>) => void,
-  reshape: () => void = () => {
-    triggerSFX('sfx:item-pick')
-    useInteractionScope.getState().begin(curveReshapeScope(node.id))
-    useViewer.getState().setSelection({ selectedIds: [] })
-  },
-): PanelRow[] {
-  const rows: PanelRow[] = []
-  const height = resolveWallOpeningCeiling(node, nodes, 0)
-  const repairBase = () => wallBaseRepairPatch(node, nodes)
-  const number = (
-    section: string,
-    id: string,
-    label: string,
-    value: number,
-    min: number,
-    max: number,
-    step: number,
-    onChange: (value: number) => void,
-    unit: string | undefined = 'm',
-  ) =>
-    rows.push({
-      section,
-      id,
-      kind: 'stepper',
-      label,
-      value,
-      min,
-      max,
-      step,
-      unit,
-      onChange: (next) => onChange(Math.max(min, Math.min(max, next))),
-    })
-  const choice = (
-    section: string,
-    id: string,
-    label: string,
-    value: string,
-    onSelect?: () => void,
-  ) => rows.push({ section, id, kind: 'choice', label, value, onSelect })
-  const cycle = (
-    section: string,
-    id: string,
-    label: string,
-    value: string,
-    values: readonly string[],
-    onChange: (value: string) => void,
-  ) => {
-    const change = (direction: number) =>
-      onChange(
-        values[(Math.max(0, values.indexOf(value)) + direction + values.length) % values.length]!,
-      )
-    rows.push({
-      section,
-      id,
-      kind: 'cycle',
-      label,
-      value: pretty(value),
-      next: () => change(1),
-      previous: () => change(-1),
-    })
-  }
-  const reference = wallReferenceModel([node], nodes)
-  const step = (by: number) => {
-    const index = reference.options.findIndex((option) => option.value === reference.value)
-    reference.apply(reference.options[(index + by + 3) % 3]!.value)
-  }
-  rows.push({
-    section: 'Dimensions',
-    id: 'wall-reference',
-    kind: 'cycle',
-    label: 'Reference',
-    value: reference.options.find((option) => option.value === reference.value)?.label ?? 'Mixed',
-    next: () => step(1),
-    previous: () => step(-1),
-  })
-  const length = getWallCurveLength(node)
-  number('Dimensions', 'wall-length', 'Length', length, 0.1, 1000, 0.05, (next) => {
-    update(buildWallLengthPatch(node, next))
-  })
-  // A railing keeps its own height and its posts set its thickness: its rows say so instead.
-  const railing = node.wallType === 'railing'
-  if (railing) rows.push(...railingWallRows(node, update))
-  else {
-    const followsLevel = node.top == null && node.height == null
-    choice('Dimensions', 'wall-top', 'Top', followsLevel ? 'Follows level' : 'Custom height', () =>
-      update(followsLevel ? { height: Math.max(0.1, height) } : wallFollowsLevelPatch(node, nodes)),
-    )
-    if (node.height == null)
-      choice('Dimensions', 'wall-height-auto', 'Current height', `${Number(height.toFixed(3))} m`)
-    else
-      number('Dimensions', 'height', 'Height', node.height, 0.1, 1000, 0.05, (height) =>
-        update({ height }),
-      )
-    number(
-      'Dimensions',
-      'end-height-offset',
-      'End height offset',
-      node.endHeightOffset ?? 0,
-      -(height - 0.01),
-      Infinity,
-      0.05,
-      (endHeightOffset) => update({ endHeightOffset }),
-    )
-    choice(
-      'Dimensions',
-      'wall-bottom',
-      'Bottom',
-      node.fillToTerrain ? 'Fill to terrain' : 'Auto',
-      () =>
-        update(
-          node.fillToTerrain
-            ? { fillToTerrain: undefined, ...repairBase() }
-            : { fillToTerrain: true },
-        ),
-    )
-    number(
-      'Dimensions',
-      'thickness',
-      'Thickness',
-      node.thickness ?? 0.1,
-      0.05,
-      1000,
-      0.01,
-      (thickness) => update({ thickness }),
-    )
-  }
-  const blockedCurve = hasWallCurveBlockingChildren(
-    (node.children ?? []).flatMap((id) =>
-      nodes[id as AnyNodeId] ? [nodes[id as AnyNodeId]!] : [],
-    ),
-  )
-  if (!blockedCurve) {
-    const limit = Math.max(0.01, getMaxWallCurveOffset(node))
-    number(
-      'Dimensions',
-      'curveOffset',
-      'Curve',
-      getClampedWallCurveOffset(node),
-      -limit,
-      limit,
-      0.05,
-      (next) => update({ curveOffset: normalizeWallCurveOffset(node, next) }),
-    )
-    if (reshape)
-      rows.push({
-        section: 'Dimensions',
-        id: 'wall-reshape',
-        kind: 'action',
-        label: 'Reshape curve in scene',
-        onSelect: reshape,
-      })
-  }
-  // A railing has no faces to trim.
-  const trims = railing
-    ? []
-    : ([
-        ['skirting', 'Skirting', WALL_SKIRTING_DEFAULT],
-        ['crown', 'Crown molding', WALL_CROWN_DEFAULT],
-        ['chairRail', 'Chair rail', WALL_CHAIR_RAIL_DEFAULT],
-      ] as const)
-  for (const [key, title, defaults] of trims) {
-    const trim = { ...defaults, ...node[key] }
-    const patch = (value: Partial<typeof trim>) => update(wallTrimPatch(node, key, value))
-    choice(title, `${key}-enabled`, title, trim.enabled ? 'On' : 'Off', () =>
-      patch({ enabled: !trim.enabled }),
-    )
-    if (!trim.enabled) continue
-    const sides = trim.sides === 'interior' ? 'a' : trim.sides === 'exterior' ? 'b' : trim.sides
-    cycle(title, `${key}-sides`, 'Sides', sides, ['a', 'b', 'both'], (next) =>
-      patch({ sides: next as typeof trim.sides }),
-    )
-    cycle(title, `${key}-profile`, 'Profile', trim.profile, profiles[key], (profile) =>
-      patch({ profile: profile as WallTrimProfile }),
-    )
-    number(
-      title,
-      `${key}-height`,
-      'Height',
-      trim.height,
-      0.01,
-      Math.max(0.05, height),
-      0.01,
-      (height) => patch({ height }),
-    )
-    number(title, `${key}-proud`, 'Depth', trim.proud, 0.001, 0.2, 0.005, (proud) =>
-      patch({ proud }),
-    )
-    if (key === 'chairRail')
-      number(
-        title,
-        `${key}-offset`,
-        'Offset',
-        trim.offsetY ?? 0,
-        0,
-        Math.max(0.05, height - trim.height),
-        0.01,
-        (offsetY) => patch({ offsetY }),
-      )
-  }
-  return rows
 }
 
 export const EXTERIOR_FINISH_OPTIONS: Array<{ value: WallAssemblyExteriorFinish; label: string }> =
@@ -377,8 +139,7 @@ function shared<T>(values: readonly T[]): T | null {
 }
 
 function writeWalls(updates: Array<{ id: AnyNodeId; data: Partial<WallNode> }>) {
-  if (updates.length === 0) return
-  runAsSingleSceneHistoryStep(useScene, () => useScene.getState().updateNodes(updates))
+  editByHand(updates)
 }
 
 /**

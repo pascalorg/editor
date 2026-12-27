@@ -9,6 +9,7 @@ import {
   createTerrainField,
   DoorNode,
   ElevatorNode,
+  elementBaseKind,
   encodeTerrainField,
   flattenPatch,
   GeometryArtifactManifest,
@@ -36,7 +37,8 @@ function registerColliderDefinition(
   registerNode({
     kind,
     schema,
-    schemaVersion: 1,
+    schemaVersion: elementBaseKind(kind)?.version ?? 1,
+    elementBase: Boolean(elementBaseKind(kind)),
     category,
     surfaceRole,
     capabilities: {},
@@ -359,7 +361,8 @@ describe('a door built from a script', () => {
     registerNode({
       kind: 'door',
       schema: DoorNode,
-      schemaVersion: 1,
+      elementBase: true,
+      schemaVersion: 3,
       category: 'structure',
       capabilities: { mechanism },
     } as unknown as AnyNodeDefinition)
