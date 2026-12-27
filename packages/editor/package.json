@@ -63,7 +63,7 @@
     "lucide-react": "^1.96.0",
     "manifold-3d": "4.0.0",
     "mitt": "^3.0.1",
-    "motion": "^14.14.0",
+    "motion": "^15.0.3",
     "nanoid": "^6.0.2",
     "pdfkit": "^0.21.0",
     "tailwind-merge": "^3.7.3",
