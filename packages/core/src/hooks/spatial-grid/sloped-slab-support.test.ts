@@ -2059,10 +2059,10 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         supportSlabId: commitLanding.id,
       })
 
-      // 5) Overhead mezzanine at 4.05, 4.1, and 4.5 above low landing (0) and mid landing (2.0):
+      // 5) Overhead mezzanine at 3.95, 4.05, 4.1, and 4.5 above low landing (0) and mid landing (2.0):
       // preview -> commit -> uncapped pinned read must all reject the 4.1 crown nick.
       activeFootprints = [fp1, fp2]
-      for (const mezzElev of [4.05, 4.1, 4.5]) {
+      for (const mezzElev of [3.95, 4.05, 4.1, 4.5]) {
         const mezzAt = SlabNode.parse({
           ...lowLanding,
           id: `slab_cn_mezz_${Math.round(mezzElev * 100)}`,
@@ -2141,32 +2141,35 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
           ).toEqual([ramp.id])
         }
 
-        // Fence preferred-host check under mezzanine at 4.05/4.1/4.5 with cap 3.95
-        spatialGridManager.clearLevel(levelId)
-        const nickFence = FenceNode.parse({
-          id: 'fence_cn_nick',
-          parentId: levelId,
-          start: [3.85, 1.0],
-          end: [4.85, 1.0],
-          thickness: 0.1,
-          t: 0.8,
-        })
-        const fenceNodes: Record<string, AnyNode> = {
-          [level.id]: { ...level, children: [ramp.id, lowLanding.id, mezzAt.id, nickFence.id] },
-          [ramp.id]: ramp,
-          [lowLanding.id]: lowLanding,
-          [mezzAt.id]: mezzAt,
-          [nickFence.id]: nickFence,
+        // Fence preferred-host check under overhead mezzanine (4.05/4.1/4.5) with cap 3.95.
+        // At mezzElev === 3.95 the mezzanine sits flush at the fence cap rather than overhead.
+        if (mezzElev > 3.95) {
+          spatialGridManager.clearLevel(levelId)
+          const nickFence = FenceNode.parse({
+            id: 'fence_cn_nick',
+            parentId: levelId,
+            start: [3.85, 1.0],
+            end: [4.85, 1.0],
+            thickness: 0.1,
+            t: 0.8,
+          })
+          const fenceNodes: Record<string, AnyNode> = {
+            [level.id]: { ...level, children: [ramp.id, lowLanding.id, mezzAt.id, nickFence.id] },
+            [ramp.id]: ramp,
+            [lowLanding.id]: lowLanding,
+            [mezzAt.id]: mezzAt,
+            [nickFence.id]: nickFence,
+          }
+          spatialGridManager.handleNodeCreated(ramp, levelId)
+          spatialGridManager.handleNodeCreated(lowLanding, levelId)
+          spatialGridManager.handleNodeCreated(mezzAt, levelId)
+          expect(
+            resolveFenceSupportSlabPatch(nickFence, fenceNodes, {
+              preferredSlabId: ramp.id,
+              maxElevation: 3.95,
+            }),
+          ).toEqual({ supportSlabId: lowLanding.id })
         }
-        spatialGridManager.handleNodeCreated(ramp, levelId)
-        spatialGridManager.handleNodeCreated(lowLanding, levelId)
-        spatialGridManager.handleNodeCreated(mezzAt, levelId)
-        expect(
-          resolveFenceSupportSlabPatch(nickFence, fenceNodes, {
-            preferredSlabId: ramp.id,
-            maxElevation: 3.95,
-          }),
-        ).toEqual({ supportSlabId: lowLanding.id })
       }
 
       // 6) Mid landing (2.0) without low landing under cap 1.1 still rejects crown nick (4.1)
@@ -2598,12 +2601,26 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         expect(electedIntentPlate(basePlatNodes, basePinnedItem)?.id).toBe(halfPlat.id)
       }
 
-      // 14) Both bare-ground overhanging toe and flush adjacent toeFloor anchor pinnedOriginCap under 4.05/4.1 mezzanines (all 5 readers incl. stairBaseElevation).
+      // 14) Bare-ground overhang, standalone flush toeFloor, and stacked subFloorToe + flush toeFloor
+      // all anchor pinnedOriginCap under 4.05/4.1 mezzanines (all 5 readers incl. two-flight stairBaseElevation).
       const fpToeOverhang = {
         position: [-0.1, 0, 1.0] as [number, number, number],
         dimensions: [0.5, 0.8, 0.5] as [number, number, number],
         rotation: [0, 0, 0] as [number, number, number],
       }
+      const subFloorToe = SlabNode.parse({
+        id: 'slab_cn_subfloor_toe',
+        parentId: levelId,
+        polygon: [
+          [-4, 0],
+          [0, 0],
+          [0, 2],
+          [-4, 2],
+        ],
+        elevation: 0,
+        thickness: 0.1,
+        plateRole: 'base',
+      })
       const flushToeFloor = SlabNode.parse({
         id: 'slab_cn_flush_toe',
         parentId: levelId,
@@ -2622,8 +2639,8 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         holes: [
           [
             [0.2, -1],
-            [3.8, -1],
-            [3.8, 3],
+            [3.7, -1],
+            [3.7, 3],
             [0.2, 3],
           ],
         ],
@@ -2631,10 +2648,10 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       const toeSeg1 = StairSegmentNode.parse({
         id: 'sseg_cn_toe_1',
         parentId: 'stair_cn_toe',
-        segmentType: 'landing',
+        segmentType: 'stair',
         length: 0.5,
         width: 0.5,
-        stepCount: 1,
+        stepCount: 2,
         height: 0.1,
       })
       const toeSeg2 = StairSegmentNode.parse({
@@ -2650,11 +2667,11 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       const toeSeg3 = StairSegmentNode.parse({
         id: 'sseg_cn_toe_3',
         parentId: 'stair_cn_toe',
-        segmentType: 'landing',
+        segmentType: 'stair',
         attachmentSide: 'front',
         length: 1.0,
         width: 0.8,
-        stepCount: 1,
+        stepCount: 2,
         height: 0.1,
       })
       const toeStair = StairNode.parse({
@@ -2666,11 +2683,16 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         children: [toeSeg1.id, toeSeg2.id, toeSeg3.id],
       })
       activeFootprints = [fpToeOverhang, fp2]
-      for (const toeFloor of [null, flushToeFloor]) {
+      const toeSetups: Array<{ key: string; slabs: SlabNode[] }> = [
+        { key: 'bg', slabs: [] },
+        { key: 'fl', slabs: [flushToeFloor] },
+        { key: 'st', slabs: [subFloorToe, flushToeFloor] },
+      ]
+      for (const toeSetup of toeSetups) {
         for (const mezzElev of [4.05, 4.1]) {
           const mezzAt = SlabNode.parse({
             ...lowLanding,
-            id: `slab_cn_toe_mezz_${toeFloor ? 'fl' : 'bg'}_${Math.round(mezzElev * 100)}`,
+            id: `slab_cn_toe_mezz_${toeSetup.key}_${Math.round(mezzElev * 100)}`,
             elevation: mezzElev,
             thickness: 0.15,
           })
@@ -2678,9 +2700,7 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
             ...makeItem('item_cn_toe', -0.1, 1.0),
             parentId: levelId,
           })
-          const toeSlabs = toeFloor
-            ? [ramp, toeFloor, lowLanding, mezzAt]
-            : [ramp, lowLanding, mezzAt]
+          const toeSlabs = [ramp, ...toeSetup.slabs, lowLanding, mezzAt]
           const toeNodes: Record<string, AnyNode> = {
             [level.id]: {
               ...level,
@@ -2735,9 +2755,7 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
               .map((s) => s.id),
           ).toEqual([ramp.id])
 
-          const stairToeSlabs = toeFloor
-            ? [holeRamp, toeFloor, lowLanding, mezzAt]
-            : [holeRamp, lowLanding, mezzAt]
+          const stairToeSlabs = [holeRamp, ...toeSetup.slabs, lowLanding, mezzAt]
           const stairToeNodes: Record<string, AnyNode> = {
             [level.id]: {
               ...level,
@@ -2838,21 +2856,21 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       const mbSeg1 = StairSegmentNode.parse({
         id: 'sseg_cn_mb_1',
         parentId: 'stair_cn_mb',
-        segmentType: 'landing',
-        length: 1.0,
+        segmentType: 'stair',
+        length: 2.75,
         width: 0.5,
-        stepCount: 1,
-        height: 0.1,
+        stepCount: 4,
+        height: 0.4,
       })
       const mbSeg2 = StairSegmentNode.parse({
         id: 'sseg_cn_mb_2',
         parentId: 'stair_cn_mb',
-        segmentType: 'landing',
+        segmentType: 'stair',
         attachmentSide: 'front',
-        length: 4.5,
+        length: 2.75,
         width: 0.5,
-        stepCount: 1,
-        height: 0.1,
+        stepCount: 4,
+        height: 0.4,
       })
       for (const [position, rotation] of [
         [[0.5, 0, 1.0], Math.PI / 2] as [[number, number, number], number],

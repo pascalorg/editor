@@ -158,11 +158,14 @@ export function shouldIgnoreCompetingOriginSlab(
  * Derives the highest genuine support elevation on a pinned sloped `host`
  * across a multi-footprint node's footprints so uncapped readers can filter
  * overhead-masked crown nicks without a persisted per-node cap.
- * Includes footprints whose origin lies inside `host` as well as overhanging
- * footprints with no competing origin slab strictly below `hostMin - epsilon`
- * (covering both bare-ground overhangs and flush adjacent toe floors);
- * excludes hole footprints and crown-nicked footprints whose origin rests on
- * a lower slab.
+ *
+ * Pass 1: if any footprint origin lies inside the solid `host`, return the
+ * max support elevation across those origin-inside contacts immediately (so
+ * overhanging crown nicks never raise the cap, even under near-crown mezzanines).
+ * Pass 2: otherwise fall back to overhanging footprints whose highest
+ * non-overhead competing origin slab (`otherElevation <= hostMin + epsilon`)
+ * does not sit strictly below `hostMin - epsilon`, covering bare-ground
+ * overhangs, standalone flush toe floors, and stacked subfloor + flush toe floors.
  */
 export function getPinnedSlopedOriginCap(
   host: SlabNode,
@@ -173,25 +176,36 @@ export function getPinnedSlopedOriginCap(
   if (!hasSlabSlope(host) || footprints.length <= 1) return undefined
   const hostPolygon = getPolygon(host)
   let originMax = Number.NEGATIVE_INFINITY
+  const overhanging: Footprint[] = []
   for (const footprint of footprints) {
     if (!slabSupportsItemFootprint(host, footprint, hostPolygon)) continue
     const [px, , pz] = footprint.position
-    const containsOrigin = pointInSolidSlab(px, pz, hostPolygon, host.holes)
-    if (!containsOrigin) {
-      const hostMin = getSlabMinElevationForFootprint(host, footprint, hostPolygon)
-      let hasLowerOriginSlab = false
-      for (const other of getCompetingSlabs(footprint)) {
-        if (other.id === host.id) continue
-        const otherPolygon = getPolygon(other)
-        if (!slabSupportsItemFootprint(other, footprint, otherPolygon)) continue
-        if (!pointInSolidSlab(px, pz, otherPolygon, other.holes)) continue
-        const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
-        if (otherElevation < hostMin - SUPPORT_ELEVATION_EPSILON) {
-          hasLowerOriginSlab = true
-          break
-        }
-      }
-      if (hasLowerOriginSlab) continue
+    if (pointInSolidSlab(px, pz, hostPolygon, host.holes)) {
+      const elevation = getSlabSupportElevationForFootprint(host, footprint, hostPolygon)
+      if (elevation > originMax) originMax = elevation
+    } else {
+      overhanging.push(footprint)
+    }
+  }
+  if (originMax !== Number.NEGATIVE_INFINITY) return originMax
+  for (const footprint of overhanging) {
+    const [px, , pz] = footprint.position
+    const hostMin = getSlabMinElevationForFootprint(host, footprint, hostPolygon)
+    let originFloorElevation = Number.NEGATIVE_INFINITY
+    for (const other of getCompetingSlabs(footprint)) {
+      if (other.id === host.id) continue
+      const otherPolygon = getPolygon(other)
+      if (!slabSupportsItemFootprint(other, footprint, otherPolygon)) continue
+      if (!pointInSolidSlab(px, pz, otherPolygon, other.holes)) continue
+      const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
+      if (otherElevation > hostMin + SUPPORT_ELEVATION_EPSILON) continue
+      if (otherElevation > originFloorElevation) originFloorElevation = otherElevation
+    }
+    if (
+      originFloorElevation !== Number.NEGATIVE_INFINITY &&
+      hostMin > originFloorElevation + SUPPORT_ELEVATION_EPSILON
+    ) {
+      continue
     }
     const elevation = getSlabSupportElevationForFootprint(host, footprint, hostPolygon)
     if (elevation > originMax) originMax = elevation
