@@ -453,7 +453,7 @@ export async function makeVisualCandidates(
   }
   const reason =
     proxyReuseReason(meshes, size, boxes, clusterMeshes) ??
-    (pieces.some((p) => hasBentBoxNormals(p.mesh, p.box)) ? 'sparse' : undefined)
+    (pieces.some((p) => hasBentBoxNormals(p.mesh)) ? 'sparse' : undefined)
   if (reason) {
     return [
       { root: mid, slots: [...slots] },

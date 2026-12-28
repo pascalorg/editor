@@ -11,9 +11,10 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { prepareAssetPipeline } from './asset-compiler-pipeline'
 import { compileAuto, tierScene } from './visual-lod.testkit'
-import { fittedBoxWithUvs } from './visual-lod-box'
+import { farBox, fittedBoxWithUvs } from './visual-lod-box'
 
 const TIERS = ['lod0', 'lod1', 'lod2'] as const
 const REUSE_ALL = [
@@ -220,18 +221,36 @@ test.each([8, 24])(
   },
 )
 
-test('a rounded box keeps the UVs of its flat sides in every tier', async () => {
-  const build = await compileAuto(`
+// three turns the UVs of a rounded side with its segments and radius, by a rounding error.
+test.each([
+  [8, 0.2],
+  [24, 0.2],
+  [24, 0.4],
+])(
+  'a box with edges rounded in %d segments of radius %p keeps the UVs of its sides in every tier',
+  async (segments, radius) => {
+    const build = await compileAuto(`
     import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
     export function build({ THREE: T }) {
-      return new T.Mesh(new RoundedBoxGeometry(4, 4, 4, 8, 0.2).translate(0, 2, 0), new T.MeshStandardMaterial())
+      const g = new RoundedBoxGeometry(4, 4, 4, ${segments}, ${radius})
+      return new T.Mesh(g.translate(0, 2, 0), new T.MeshStandardMaterial())
     }`)
-  expect(build.manifest.lods).toMatchObject({ lod1: { kind: 'mesh' }, lod2: { kind: 'mesh' } })
-  const authored = shaded(await tierScene(build, 'lod0'))
-  for (const tier of ['lod1', 'lod2'] as const) {
-    for (const [i, { uv }] of shaded(await tierScene(build, tier)).entries())
-      expect(uv.distanceTo(authored[i]!.uv), `${tier} ${SIDES[i]!.name}`).toBeLessThan(0.01)
-  }
+    expect(build.manifest.lods).toMatchObject({ lod1: { kind: 'mesh' }, lod2: { kind: 'mesh' } })
+    const authored = shaded(await tierScene(build, 'lod0'))
+    for (const tier of ['lod1', 'lod2'] as const) {
+      for (const [i, { uv }] of shaded(await tierScene(build, tier)).entries()) {
+        expect(uv.distanceTo(authored[i]!.uv), `${tier} ${SIDES[i]!.name}`).toBeLessThan(0.01)
+      }
+    }
+  },
+)
+
+test('a far box follows the sides of a box whose rounded edges start almost flat', () => {
+  const rounded = new Mesh(new RoundedBoxGeometry(4, 4, 4, 60, 0.2).translate(0, 2, 0))
+  const box = new Box3(new Vector3(-2, 0, -2), new Vector3(2, 4, 2))
+  const proxy = shaded(new Mesh(farBox(box, rounded)))
+  for (const [i, { uv }] of shaded(rounded).entries())
+    expect(uv.distanceTo(proxy[i]!.uv), SIDES[i]!.name).toBeLessThan(0.01)
 })
 
 const bent = (normal: string) =>
@@ -242,28 +261,31 @@ const bent = (normal: string) =>
     g.normalizeNormals()`,
   )
 
-test('a cube shaded like a cushion keeps that shading and its UVs at every point in every tier', async () => {
-  const build = await compileAuto(
-    bent('n.getX(i) + p.getX(i) / 3, n.getY(i) + p.getY(i) / 3, n.getZ(i) + p.getZ(i) / 3'),
-  )
-  expect(build.manifest.lods).toMatchObject({ lod1: { kind: 'mesh' }, lod2: REUSE_ALL[1] })
-  for (const tier of TIERS) {
-    for (const [i, { uv, normal }] of shaded(await tierScene(build, tier)).entries()) {
-      const { name, point, out, uv: mapped } = SIDES[i]!
-      const [x, y, z] = point
-      const authored = new Vector3(x, y - 2, z)
-        .divideScalar(3)
-        .add(new Vector3(...out))
-        .normalize()
-      expect(authored.dot(new Vector3(...out)), 'a box would shade it otherwise').toBeLessThan(
-        0.985,
-      )
-      expect(normal.dot(authored), `${tier} ${name}`).toBeGreaterThan(0.995)
-      expect(uv.x, `${tier} ${name} u`).toBeCloseTo(mapped[0], 2)
-      expect(uv.y, `${tier} ${name} v`).toBeCloseTo(mapped[1], 2)
+test.each([3, 12, 40])(
+  'a cube shaded like a cushion, normals bent by p/%d, keeps them and its UVs in every tier',
+  async (firmness) => {
+    const build = await compileAuto(
+      bent(
+        `n.getX(i) + p.getX(i) / ${firmness}, n.getY(i) + p.getY(i) / ${firmness}, n.getZ(i) + p.getZ(i) / ${firmness}`,
+      ),
+    )
+    expect(build.manifest.lods).toMatchObject({ lod1: { kind: 'mesh' }, lod2: REUSE_ALL[1] })
+    for (const tier of TIERS) {
+      for (const [i, { uv, normal }] of shaded(await tierScene(build, tier)).entries()) {
+        const { name, point, out, uv: mapped } = SIDES[i]!
+        const [x, y, z] = point
+        const authored = new Vector3(x, y - 2, z)
+          .divideScalar(firmness)
+          .add(new Vector3(...out))
+          .normalize()
+        const tilt = authored.angleTo(new Vector3(...out))
+        expect(normal.angleTo(authored), `${tier} ${name}`).toBeLessThan(tilt / 5)
+        expect(uv.x, `${tier} ${name} u`).toBeCloseTo(mapped[0], 2)
+        expect(uv.y, `${tier} ${name} v`).toBeCloseTo(mapped[1], 2)
+      }
     }
-  }
-})
+  },
+)
 
 test('a cube with rough normals, which stop the simplifier, only has authored vertices in every tier', async () => {
   const build = await compileAuto(

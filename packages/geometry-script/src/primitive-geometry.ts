@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { mapsSidesAlike } from './visual-lod-box'
 
 /** Constructors a geometry can be rebuilt with, by `geometry.type`. */
 const REBUILT: Record<string, (...args: never[]) => THREE.BufferGeometry> = {
@@ -100,5 +101,15 @@ export function reducedPrimitive(geometry: THREE.BufferGeometry) {
     if (typeof n === 'number' && n > 3)
       args[index] = Math.min(n, Math.max(4, 4 * Math.floor(n / 16)))
   }
-  return REBUILT[String(name)]!(...(args as never[]))
+  if (!(geometry instanceof RoundedBoxGeometry)) return REBUILT[String(name)]!(...(args as never[]))
+  // three takes the direction of a rounded side's UVs from the sign of a rounding error, so it
+  // turns with the number of segments: take the fewest that keep it.
+  const [width, height, depth, fewest, radius] = args as number[]
+  const segmentsMade = made[4] as number
+  for (let n = fewest!; n <= Math.max(fewest!, segmentsMade / 2); n++) {
+    const reduced = new RoundedBoxGeometry(width, height, depth, n, radius)
+    if (mapsSidesAlike(geometry, reduced)) return reduced
+    reduced.dispose()
+  }
+  return null
 }
