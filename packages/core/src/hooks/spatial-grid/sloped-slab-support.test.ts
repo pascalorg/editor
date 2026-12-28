@@ -2465,6 +2465,87 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         }),
       ).toBeCloseTo(3.1, 6)
 
+      // Near-tie (0.6 vs 0.625, within 0.05 epsilon) and exact-tie (0.6 vs 0.6) in both slab insertion orders:
+      // unaccepted preferred ramp must NOT jump to 3.1 above the preview winner.
+      activeFootprints = [fpRamp06, fpRamp31]
+      const flat0625 = SlabNode.parse({
+        ...midSlab08,
+        id: 'slab_cn_flat_0625',
+        elevation: 0.625,
+      })
+      for (const order of [
+        [ramp, flat0625],
+        [flat0625, ramp],
+      ]) {
+        spatialGridManager.clearLevel(levelId)
+        for (const s of order) spatialGridManager.handleNodeCreated(s, levelId)
+        const nearNodes: Record<string, AnyNode> = {
+          [level.id]: { ...level, children: [...order.map((s) => s.id), commitItem.id] },
+          [ramp.id]: ramp,
+          [flat0625.id]: flat0625,
+          [commitItem.id]: commitItem,
+        }
+        expect(
+          getFloorPlacedElevation({
+            node: commitItem,
+            nodes: nearNodes,
+            position: commitItem.position,
+            rotation: commitItem.rotation,
+            maxElevation: 0.84,
+          }),
+        ).toBeCloseTo(0.625, 6)
+        const nearPatch = resolveSupportSlabPatch(commitItem, nearNodes, {
+          preferredSlabId: ramp.id,
+          maxElevation: 0.84,
+        })
+        expect(nearPatch).toEqual({ supportSlabId: flat0625.id })
+        expect(
+          getFloorPlacedElevation({
+            node: { ...commitItem, ...nearPatch },
+            nodes: { ...nearNodes, [commitItem.id]: { ...commitItem, ...nearPatch } },
+            position: commitItem.position,
+            rotation: commitItem.rotation,
+          }),
+        ).toBeCloseTo(0.625, 6)
+      }
+
+      const flat06 = SlabNode.parse({
+        ...midSlab08,
+        id: 'slab_cn_flat_06',
+        elevation: 0.6,
+      })
+      for (const order of [
+        [ramp, flat06],
+        [flat06, ramp],
+      ]) {
+        spatialGridManager.clearLevel(levelId)
+        for (const s of order) spatialGridManager.handleNodeCreated(s, levelId)
+        const exactNodes: Record<string, AnyNode> = {
+          [level.id]: { ...level, children: [...order.map((s) => s.id), commitItem.id] },
+          [ramp.id]: ramp,
+          [flat06.id]: flat06,
+          [commitItem.id]: commitItem,
+        }
+        const previewElev = getFloorPlacedElevation({
+          node: commitItem,
+          nodes: exactNodes,
+          position: commitItem.position,
+          rotation: commitItem.rotation,
+          maxElevation: 0.84,
+        })
+        const exactPatch = resolveSupportSlabPatch(commitItem, exactNodes, {
+          preferredSlabId: ramp.id,
+          maxElevation: 0.84,
+        })
+        const readBackElev = getFloorPlacedElevation({
+          node: { ...commitItem, ...exactPatch },
+          nodes: { ...exactNodes, [commitItem.id]: { ...commitItem, ...exactPatch } },
+          position: commitItem.position,
+          rotation: commitItem.rotation,
+        })
+        expect(readBackElev).toBeCloseTo(previewElev, 6)
+      }
+
       // 13) Base-pinned multi-footprint intent preserves covering platform in both footprint orders.
       const wideBase = SlabNode.parse({
         id: 'slab_cn_wide_base',
@@ -2517,84 +2598,162 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         expect(electedIntentPlate(basePlatNodes, basePinnedItem)?.id).toBe(halfPlat.id)
       }
 
-      // 14) Bare-ground overhanging toe footprint still anchors pinnedOriginCap under 4.05/4.1 mezzanines.
+      // 14) Both bare-ground overhanging toe and flush adjacent toeFloor anchor pinnedOriginCap under 4.05/4.1 mezzanines (all 5 readers incl. stairBaseElevation).
       const fpToeOverhang = {
         position: [-0.1, 0, 1.0] as [number, number, number],
         dimensions: [0.5, 0.8, 0.5] as [number, number, number],
         rotation: [0, 0, 0] as [number, number, number],
       }
+      const flushToeFloor = SlabNode.parse({
+        id: 'slab_cn_flush_toe',
+        parentId: levelId,
+        polygon: [
+          [-4, 0],
+          [0, 0],
+          [0, 2],
+          [-4, 2],
+        ],
+        elevation: 0.1,
+        thickness: 0.1,
+      })
+      const holeRamp = SlabNode.parse({
+        ...ramp,
+        id: 'slab_cn_hole_ramp',
+        holes: [
+          [
+            [0.2, -1],
+            [3.8, -1],
+            [3.8, 3],
+            [0.2, 3],
+          ],
+        ],
+      })
+      const toeSeg1 = StairSegmentNode.parse({
+        id: 'sseg_cn_toe_1',
+        parentId: 'stair_cn_toe',
+        segmentType: 'landing',
+        length: 0.5,
+        width: 0.5,
+        stepCount: 1,
+        height: 0.1,
+      })
+      const toeSeg2 = StairSegmentNode.parse({
+        id: 'sseg_cn_toe_2',
+        parentId: 'stair_cn_toe',
+        segmentType: 'landing',
+        attachmentSide: 'front',
+        length: 3.7,
+        width: 0.5,
+        stepCount: 1,
+        height: 0.1,
+      })
+      const toeSeg3 = StairSegmentNode.parse({
+        id: 'sseg_cn_toe_3',
+        parentId: 'stair_cn_toe',
+        segmentType: 'landing',
+        attachmentSide: 'front',
+        length: 1.0,
+        width: 0.8,
+        stepCount: 1,
+        height: 0.1,
+      })
+      const toeStair = StairNode.parse({
+        id: 'stair_cn_toe',
+        parentId: levelId,
+        position: [-0.35, 0, 1.0],
+        rotation: Math.PI / 2,
+        supportSlabId: holeRamp.id,
+        children: [toeSeg1.id, toeSeg2.id, toeSeg3.id],
+      })
       activeFootprints = [fpToeOverhang, fp2]
-      for (const mezzElev of [4.05, 4.1]) {
-        const mezzAt = SlabNode.parse({
-          ...lowLanding,
-          id: `slab_cn_toe_mezz_${Math.round(mezzElev * 100)}`,
-          elevation: mezzElev,
-          thickness: 0.15,
-        })
-        const toeItem = ItemNode.parse({
-          ...makeItem('item_cn_toe', -0.1, 1.0),
-          parentId: levelId,
-        })
-        const toeNodes: Record<string, AnyNode> = {
-          [level.id]: {
-            ...level,
-            children: [ramp.id, lowLanding.id, mezzAt.id, toeItem.id],
-          },
-          [ramp.id]: ramp,
-          [lowLanding.id]: lowLanding,
-          [mezzAt.id]: mezzAt,
-          [toeItem.id]: toeItem,
-        }
-        spatialGridManager.clearLevel(levelId)
-        spatialGridManager.handleNodeCreated(ramp, levelId)
-        spatialGridManager.handleNodeCreated(lowLanding, levelId)
-        spatialGridManager.handleNodeCreated(mezzAt, levelId)
+      for (const toeFloor of [null, flushToeFloor]) {
+        for (const mezzElev of [4.05, 4.1]) {
+          const mezzAt = SlabNode.parse({
+            ...lowLanding,
+            id: `slab_cn_toe_mezz_${toeFloor ? 'fl' : 'bg'}_${Math.round(mezzElev * 100)}`,
+            elevation: mezzElev,
+            thickness: 0.15,
+          })
+          const toeItem = ItemNode.parse({
+            ...makeItem('item_cn_toe', -0.1, 1.0),
+            parentId: levelId,
+          })
+          const toeSlabs = toeFloor
+            ? [ramp, toeFloor, lowLanding, mezzAt]
+            : [ramp, lowLanding, mezzAt]
+          const toeNodes: Record<string, AnyNode> = {
+            [level.id]: {
+              ...level,
+              children: [...toeSlabs.map((s) => s.id), toeItem.id],
+            },
+            ...Object.fromEntries(toeSlabs.map((s) => [s.id, s])),
+            [toeItem.id]: toeItem,
+          }
+          spatialGridManager.clearLevel(levelId)
+          for (const s of toeSlabs) spatialGridManager.handleNodeCreated(s, levelId)
 
-        expect(
-          getFloorPlacedElevation({
-            node: toeItem,
-            nodes: toeNodes,
-            position: toeItem.position,
-            rotation: toeItem.rotation,
-            maxElevation: 0.25,
-          }),
-        ).toBeCloseTo(0.25, 6)
-        const committedToe = resolveSupportSlabPatch(toeItem, toeNodes, { maxElevation: 0.25 })
-        expect(committedToe).toEqual({ supportSlabId: ramp.id })
-        const committedToeNode = { ...toeItem, ...committedToe }
-        const committedToeNodes = { ...toeNodes, [toeItem.id]: committedToeNode }
-        expect(
-          getFloorPlacedElevation({
-            node: committedToeNode,
-            nodes: committedToeNodes,
-            position: committedToeNode.position,
-            rotation: committedToeNode.rotation,
-          }),
-        ).toBeCloseTo(0.25, 6)
-        expect(
-          itemFrame(committedToeNode, {
-            nodes: committedToeNodes,
-            parent: committedToeNodes[levelId],
-          }).position[1],
-        ).toBeCloseTo(0.25, 6)
-        expect(
-          floorUnderFootprints(
-            committedToeNode,
-            activeFootprints,
-            committedToeNode.position,
-            committedToeNodes,
-            levelId,
-            new Map(),
-          ),
-        ).toBeCloseTo(0.25, 6)
-        expect(
-          floorSupport(committedToeNodes, levelId)
-            .under(committedToeNode)
-            .map((s) => s.id),
-        ).toEqual([ramp.id])
+          expect(
+            getFloorPlacedElevation({
+              node: toeItem,
+              nodes: toeNodes,
+              position: toeItem.position,
+              rotation: toeItem.rotation,
+              maxElevation: 0.25,
+            }),
+          ).toBeCloseTo(0.25, 6)
+          const committedToe = resolveSupportSlabPatch(toeItem, toeNodes, { maxElevation: 0.25 })
+          expect(committedToe).toEqual({ supportSlabId: ramp.id })
+          const committedToeNode = { ...toeItem, ...committedToe }
+          const committedToeNodes = { ...toeNodes, [toeItem.id]: committedToeNode }
+          expect(
+            getFloorPlacedElevation({
+              node: committedToeNode,
+              nodes: committedToeNodes,
+              position: committedToeNode.position,
+              rotation: committedToeNode.rotation,
+            }),
+          ).toBeCloseTo(0.25, 6)
+          expect(
+            itemFrame(committedToeNode, {
+              nodes: committedToeNodes,
+              parent: committedToeNodes[levelId],
+            }).position[1],
+          ).toBeCloseTo(0.25, 6)
+          expect(
+            floorUnderFootprints(
+              committedToeNode,
+              activeFootprints,
+              committedToeNode.position,
+              committedToeNodes,
+              levelId,
+              new Map(),
+            ),
+          ).toBeCloseTo(0.25, 6)
+          expect(
+            floorSupport(committedToeNodes, levelId)
+              .under(committedToeNode)
+              .map((s) => s.id),
+          ).toEqual([ramp.id])
+
+          const stairToeSlabs = toeFloor
+            ? [holeRamp, toeFloor, lowLanding, mezzAt]
+            : [holeRamp, lowLanding, mezzAt]
+          const stairToeNodes: Record<string, AnyNode> = {
+            [level.id]: {
+              ...level,
+              children: [...stairToeSlabs.map((s) => s.id), toeStair.id],
+            },
+            ...Object.fromEntries(stairToeSlabs.map((s) => [s.id, s])),
+            [toeStair.id]: toeStair,
+            [toeSeg1.id]: toeSeg1,
+            [toeSeg2.id]: toeSeg2,
+            [toeSeg3.id]: toeSeg3,
+          }
+          expect(stairBaseElevation(toeStair, stairToeNodes, levelId)).toBeCloseTo(0.25, 6)
+        }
       }
 
-      // 15) Reshaped-away base pin must NOT prioritize an unrelated platform across any reader.
+      // 15) Reshaped-away base pin must NOT prioritize an unrelated platform across any of the 5 readers.
       const movedBase = SlabNode.parse({
         id: 'slab_cn_moved_base',
         parentId: levelId,
@@ -2675,6 +2834,51 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
             .under(movedBaseItem)
             .map((s) => s.id),
         ).toEqual([higherFloor.id])
+      }
+      const mbSeg1 = StairSegmentNode.parse({
+        id: 'sseg_cn_mb_1',
+        parentId: 'stair_cn_mb',
+        segmentType: 'landing',
+        length: 1.0,
+        width: 0.5,
+        stepCount: 1,
+        height: 0.1,
+      })
+      const mbSeg2 = StairSegmentNode.parse({
+        id: 'sseg_cn_mb_2',
+        parentId: 'stair_cn_mb',
+        segmentType: 'landing',
+        attachmentSide: 'front',
+        length: 4.5,
+        width: 0.5,
+        stepCount: 1,
+        height: 0.1,
+      })
+      for (const [position, rotation] of [
+        [[0.5, 0, 1.0], Math.PI / 2] as [[number, number, number], number],
+        [[6.0, 0, 1.0], -Math.PI / 2] as [[number, number, number], number],
+      ]) {
+        const mbStair = StairNode.parse({
+          id: 'stair_cn_mb',
+          parentId: levelId,
+          position,
+          rotation,
+          supportSlabId: movedBase.id,
+          children: [mbSeg1.id, mbSeg2.id],
+        })
+        const mbStairNodes: Record<string, AnyNode> = {
+          [level.id]: {
+            ...level,
+            children: [movedBase.id, unrelatedPlat.id, higherFloor.id, mbStair.id],
+          },
+          [movedBase.id]: movedBase,
+          [unrelatedPlat.id]: unrelatedPlat,
+          [higherFloor.id]: higherFloor,
+          [mbStair.id]: mbStair,
+          [mbSeg1.id]: mbSeg1,
+          [mbSeg2.id]: mbSeg2,
+        }
+        expect(stairBaseElevation(mbStair, mbStairNodes, levelId)).toBeCloseTo(2.0, 6)
       }
     } finally {
       spatialGridManager.clearLevel(levelId)

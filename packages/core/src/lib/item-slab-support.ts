@@ -158,10 +158,11 @@ export function shouldIgnoreCompetingOriginSlab(
  * Derives the highest genuine support elevation on a pinned sloped `host`
  * across a multi-footprint node's footprints so uncapped readers can filter
  * overhead-masked crown nicks without a persisted per-node cap.
- * Includes footprints whose origin lies inside `host` as well as bare-ground
- * overhanging footprints (overlapping `host` with no competing slab
- * containing the footprint origin); excludes hole footprints and footprints
- * whose origin rests on another slab.
+ * Includes footprints whose origin lies inside `host` as well as overhanging
+ * footprints with no competing origin slab strictly below `hostMin - epsilon`
+ * (covering both bare-ground overhangs and flush adjacent toe floors);
+ * excludes hole footprints and crown-nicked footprints whose origin rests on
+ * a lower slab.
  */
 export function getPinnedSlopedOriginCap(
   host: SlabNode,
@@ -177,17 +178,20 @@ export function getPinnedSlopedOriginCap(
     const [px, , pz] = footprint.position
     const containsOrigin = pointInSolidSlab(px, pz, hostPolygon, host.holes)
     if (!containsOrigin) {
-      let hasCompetingOriginSlab = false
+      const hostMin = getSlabMinElevationForFootprint(host, footprint, hostPolygon)
+      let hasLowerOriginSlab = false
       for (const other of getCompetingSlabs(footprint)) {
         if (other.id === host.id) continue
         const otherPolygon = getPolygon(other)
         if (!slabSupportsItemFootprint(other, footprint, otherPolygon)) continue
-        if (pointInSolidSlab(px, pz, otherPolygon, other.holes)) {
-          hasCompetingOriginSlab = true
+        if (!pointInSolidSlab(px, pz, otherPolygon, other.holes)) continue
+        const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
+        if (otherElevation < hostMin - SUPPORT_ELEVATION_EPSILON) {
+          hasLowerOriginSlab = true
           break
         }
       }
-      if (hasCompetingOriginSlab) continue
+      if (hasLowerOriginSlab) continue
     }
     const elevation = getSlabSupportElevationForFootprint(host, footprint, hostPolygon)
     if (elevation > originMax) originMax = elevation

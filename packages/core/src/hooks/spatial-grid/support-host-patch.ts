@@ -194,13 +194,16 @@ export function resolveSupportSlabPatch(
   }
 
   if (deferredPreferred !== null && options?.preferredSlabId) {
-    const preferredMax = acceptedSlopedHosts?.has(options.preferredSlabId)
+    const winnerElevation = winner?.elevation ?? Number.NEGATIVE_INFINITY
+    const preferredAccepted = Boolean(acceptedSlopedHosts?.has(options.preferredSlabId))
+    const preferredMax = preferredAccepted
       ? deferredPreferred.hostedMax
       : deferredPreferred.eligibleMax
-    if (
-      preferredMax >=
-      (winner?.elevation ?? Number.NEGATIVE_INFINITY) - SUPPORT_ELEVATION_EPSILON
-    ) {
+    const wouldJumpAboveWinner =
+      winner !== null &&
+      !preferredAccepted &&
+      deferredPreferred.hostedMax > winner.elevation + SUPPORT_ELEVATION_EPSILON
+    if (!wouldJumpAboveWinner && preferredMax >= winnerElevation - SUPPORT_ELEVATION_EPSILON) {
       return { supportSlabId: options.preferredSlabId }
     }
   }
