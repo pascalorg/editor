@@ -100,8 +100,6 @@ const LABEL_SIZE = 0.9
 // same reason; these match `nodes/src/wall/floorplan.ts`.
 const INK = '#111827'
 const INK_SOFT = '#4b5563'
-/** Contour lines: the survey's brown. */
-const CONTOUR_INK = '#8b5a2b'
 /** The house on the lot: a light body under a heavy edge, so its label and the roof line read. */
 const FOOTPRINT_FILL = '#d1d5db'
 const FOOTPRINT_STROKE = '#111827'

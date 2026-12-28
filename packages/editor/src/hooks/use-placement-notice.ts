@@ -2,9 +2,11 @@ import {
   type AnyNode,
   type AnyNodeId,
   editRecord,
+  getEffectiveNode,
   type LiveTransformLike,
   nodeRegistry,
   type PlacementNotice,
+  useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
@@ -40,8 +42,8 @@ export function previewPlacementNoticeOf(
 }
 
 /**
- * What the node in hand, or the selected node, says about where it stands, read at its live pose
- * while it is placed or moved. Subscribes to the scene only while a node is given, so an
+ * What the node in hand, or the selected node, says about where it stands, read as it is shown
+ * while it is placed, moved or resized. Subscribes to the scene only while a node is given, so an
  * always-mounted caller doesn't re-render on every write.
  */
 export function usePlacementNotice(
@@ -53,7 +55,9 @@ export function usePlacementNotice(
   const subscribe = useCallback(
     (onChange: () => void) => {
       const stops = [usePlacementPreview.subscribe(onChange)]
-      if (nodeId) stops.push(useScene.subscribe(onChange), useLiveTransforms.subscribe(onChange))
+      if (nodeId)
+        for (const store of [useScene, useLiveTransforms, useLiveNodeOverrides])
+          stops.push(store.subscribe(onChange))
       else if (preview) stops.push(useScene.subscribe(onChange))
       return () => {
         for (const stop of stops) stop()
@@ -70,12 +74,27 @@ export function usePlacementNotice(
       draft.node && (nodeId ? draft.node.id === nodeId : preview)
         ? previewPlacementNoticeOf(nodes, draft)
         : nodeId
-          ? placementNoticeOf(nodes, nodeId, useLiveTransforms.getState().get(nodeId))
+          ? placementNoticeOf(
+              shownNodes(nodes, nodeId),
+              nodeId,
+              useLiveTransforms.getState().get(nodeId),
+              nodes,
+            )
           : null
     return notice ? JSON.stringify(notice) : null
   }, [nodeId, preview])
   const text = useSyncExternalStore(subscribe, read, read)
   return useMemo(() => (text ? (JSON.parse(text) as PlacementNotice) : null), [text])
+}
+
+/** The scene with a node as it is previewed. */
+function shownNodes(nodes: Readonly<Record<string, AnyNode>>, nodeId: string) {
+  const node = nodes[nodeId]
+  const shown = node && getEffectiveNode(node)
+  if (shown === node) return nodes
+  const edited = editRecord(nodes as Record<string, AnyNode>)
+  edited[nodeId] = shown!
+  return edited
 }
 
 /** The node a construction tool is placing: its transient draft. */

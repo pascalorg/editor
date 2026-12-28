@@ -274,10 +274,10 @@ describe('cupola generated inspector', () => {
 
     const { cupola } = seedCupola()
     await renderInspector(cupola.id)
-    const finialToggle = [...container.querySelectorAll('div')].find(
-      (el) => el.textContent?.trim() === 'Finial' && el.classList.contains('cursor-pointer'),
-    ) as HTMLElement | null
-    expect(finialToggle).not.toBeNull()
+    const finialToggle = [...container.querySelectorAll<HTMLElement>('[role="checkbox"]')].find(
+      (el) => el.textContent?.trim() === 'Finial',
+    )
+    expect(finialToggle).toBeDefined()
     await act(async () => finialToggle!.click())
     expect((useScene.getState().nodes[cupola.id] as CupolaNode).finial).toBe(false)
   })

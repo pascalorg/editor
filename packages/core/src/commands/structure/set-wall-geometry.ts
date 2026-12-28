@@ -1,4 +1,5 @@
 import { type AnyNode, type AnyNodeId, WallNode } from '../../schema'
+import type { Collection } from '../../schema/collections'
 import { isNativeWall } from '../../schema/element-base-kinds'
 import { planWallJustification } from '../../systems/wall/wall-frame'
 import {
@@ -20,6 +21,7 @@ export function setWallGeometry(
     end?: Point
     thickness?: number
     justification?: 'a' | 'b' | null
+    collections?: Readonly<Record<string, Collection>>
     mintId: StructureMintId
   },
 ): StructurePlan {
@@ -53,6 +55,7 @@ export function setWallGeometry(
   if (input.start || input.end) {
     // The same plan a drag of the wall makes: nothing is taken over, and what has no room says so.
     const level = readWallLevel(scratch as Record<AnyNodeId, AnyNode>, wall.parentId, {
+      collections: input.collections,
       mintId: () => input.mintId('wall'),
     })
     const { changes, stuck } = planWallLines(level, new Map([[wall.id, { start, end }]]))

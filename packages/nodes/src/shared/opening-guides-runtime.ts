@@ -1,23 +1,16 @@
 import {
-  type DoorNode,
-  getDoorOpeningSize,
-  hasNativeTrait,
-  isNativeWall,
-  openingHostFacing,
-} from '@pascal-app/core'
-// Runtime glue between the pure `computeOpeningGuides` geometry (core) and the
-// editor's 3D guide store, used by the door/window move + placement tools. Lives
-// in `nodes` (not core) because it talks to the editor store; kept thin so each
-// tool's per-tick hook is a single call.
-
-import {
   type AnyNode,
   type AnyNodeId,
   computeOpeningGuides,
+  type DoorNode,
+  getDoorOpeningSize,
   getOpeningFloorDatum,
   getWallCurveFrameAt,
   getWallCurveLength,
+  hasNativeTrait,
+  isNativeWall,
   type OpeningSpan,
+  openingHostFacing,
   sceneRegistry,
   useScene,
   type WallNode,
@@ -31,12 +24,11 @@ import { type OpeningGuide3D, useOpeningGuides } from '@pascal-app/editor'
 const MIN_DIMENSION_M = 0.02
 
 /** Maps a wall-local point (s along the wall, y above the wall base) to the move
- *  tool's render frame — the caller passes its own `wallLocalToWorld` closure so
- *  the guides land in exactly the same (building-local) frame as the drag cursor. */
+ *  tool's building-local render frame. */
 type ToWorld = (s: number, y: number) => [number, number, number]
 
 /** The moving opening's same-wall neighbours, as wall-local spans. */
-export function collectOpeningSiblings(
+function collectOpeningSiblings(
   wall: WallNode,
   movingId: string,
   nodes: Record<string, AnyNode>,
@@ -64,7 +56,7 @@ export function collectOpeningSiblings(
 }
 
 /** Compute and publish the 3D opening guides for the current drag tick. */
-export function publishOpeningGuides3D(args: {
+function publishOpeningGuides3D(args: {
   wall: WallNode
   movingId: string
   centerS: number
@@ -72,10 +64,10 @@ export function publishOpeningGuides3D(args: {
   width: number
   height: number
   includeVertical: boolean
-  toWorld: ToWorld
   nodes: Record<string, AnyNode>
 }): void {
-  const { wall, centerS, width, toWorld } = args
+  const { wall, centerS, width } = args
+  const toWorld = wallToWorld(wall)
   const centerY =
     args.centerY +
     getOpeningFloorDatum(
@@ -164,25 +156,15 @@ export function publishOpeningGuides3D(args: {
   useOpeningGuides.getState().set(out)
 }
 
-/** Wall-local (s along the wall, y above the wall base) → the move tool's render
- *  frame, given the level Y offset + slab elevation. Shared by the wall-event
- *  publisher (which already has them) and the resize publisher (which derives
- *  them from the scene). Same frame as `wallLocalToWorld`. */
-function makeWallToWorld(wall: WallNode, levelYOffset: number, slabElevation: number): ToWorld {
+function wallToWorld(wall: WallNode): ToWorld {
+  const levelId = wall.parentId as AnyNodeId | undefined
+  const levelYOffset = levelId ? (sceneRegistry.nodes.get(levelId)?.position.y ?? 0) : 0
+  const slabElevation = wallSupportForNodes(wall, useScene.getState().nodes).elevation
   const length = getWallCurveLength(wall)
   return (s, y) => {
     const { point } = getWallCurveFrameAt(wall, s / length)
     return [point.x, slabElevation + y + levelYOffset, point.y]
   }
-}
-
-/** Like {@link makeWallToWorld} but derives the level Y + slab elevation from the
- *  scene, for callers without a wall event — i.e. the resize handles. */
-export function wallToWorld(wall: WallNode): ToWorld {
-  const levelId = wall.parentId as AnyNodeId | undefined
-  const levelYOffset = levelId ? (sceneRegistry.nodes.get(levelId)?.position.y ?? 0) : 0
-  const slabElevation = wallSupportForNodes(wall, useScene.getState().nodes).elevation
-  return makeWallToWorld(wall, levelYOffset, slabElevation)
 }
 
 /**
@@ -216,6 +198,5 @@ export function publishOpeningResizeGuides(
     height: size.height,
     includeVertical,
     nodes,
-    toWorld: wallToWorld(wall),
   })
 }

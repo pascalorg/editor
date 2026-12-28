@@ -230,10 +230,11 @@ function* repairHostChildLinksSteps(input: Record<string, unknown>) {
   }
   for (const [id, ids] of missing) {
     yield
-    const parent = nodes[id] as { children?: unknown[] }
+    const parent = nodes[id] as { children?: unknown }
     // Levels saved without an order use scene order. Only otherwise missing links sort by id.
     if (!repaired.has(id)) ids.sort((a, b) => a.localeCompare(b))
-    nodes[id] = { ...parent, children: (parent.children ?? []).concat(ids) }
+    const listed: unknown[] = Array.isArray(parent.children) ? parent.children : []
+    nodes[id] = { ...parent, children: listed.concat(ids) }
     repaired.add(id)
   }
   return { nodes, repairedChildLinkNodeIds: [...repaired] }

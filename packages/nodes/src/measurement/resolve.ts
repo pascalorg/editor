@@ -9,7 +9,6 @@ import {
   type MeasurementNode,
   type MeasurementPayload,
   type MeasurementPoint,
-  measurementAnchorFallback,
   nodeRegistry,
   remapMeasurementReferences,
 } from '@pascal-app/core'
@@ -64,15 +63,6 @@ function geometryContext(
   const contextResolve: GeometryContext['resolve'] = <N = AnyNode>(id: AnyNodeId) =>
     resolve(id) as N | undefined
   return { resolve: contextResolve, parent, children, siblings, sceneNodes }
-}
-
-export function measurementFeaturesForNode(
-  node: AnyNode,
-  resolve: NodeResolver,
-  sceneNodes: SceneNodes,
-) {
-  const contribution = nodeRegistry.forNode(node)?.measurement
-  return contribution ? contribution.features(node, geometryContext(node, resolve, sceneNodes)) : []
 }
 
 export function matchMeasurementFeatureForNode(
@@ -286,18 +276,6 @@ export function resolveMeasurementNode(
     dependencies: measurementDependencyIds(measurement, resolve),
     anchorNormals,
   }
-}
-
-export function detachMeasurementPayload(
-  node: Pick<MeasurementNode, 'measurement'>,
-  resolve: NodeResolver,
-  sceneNodes: SceneNodes,
-): MeasurementPayload {
-  return resolveMeasurementNode(node, resolve, sceneNodes).payload
-}
-
-export function freeMeasurementPoint(anchor: MeasurementAnchor): MeasurementPoint {
-  return measurementAnchorFallback(anchor)
 }
 
 export { remapMeasurementReferences }

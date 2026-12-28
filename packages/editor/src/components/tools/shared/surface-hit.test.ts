@@ -1,7 +1,24 @@
 import { afterEach, expect, test } from 'bun:test'
-import { type ItemEvent, ItemNode, sceneRegistry } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type ItemEvent,
+  ItemNode,
+  type NodeEvent,
+  type SurfaceHit,
+  sceneRegistry,
+} from '@pascal-app/core'
 import { Group, Matrix3, Vector3 } from 'three'
-import { itemEventToSurfaceHit } from './surface-hit'
+import { surfaceWorldNormalY } from './surface-hit'
+
+function itemEventToSurfaceHit(host: AnyNode, event: NodeEvent<AnyNode>): SurfaceHit | null {
+  const mesh = sceneRegistry.nodes.get(host.id)
+  if (!mesh) return null
+  return {
+    point: mesh.worldToLocal(new Vector3(...event.position)).toArray(),
+    normalWorldY: surfaceWorldNormalY(event.normal, event.object.matrixWorld),
+    meshName: event.object.name,
+  }
+}
 
 const host = ItemNode.parse({
   id: 'item_hit-adapter',

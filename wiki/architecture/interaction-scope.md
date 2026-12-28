@@ -44,7 +44,7 @@ mounting for the same gesture. Placing and moving use `view: '2d' | '3d'`.
 
 - `isIdle(scope)` / `isActive(scope)` — `idle` vs anything else (`ActiveInteractionScope`).
 - `scopeNodeId(scope)` — the node a scope acts on, or `null`. `drafting`/`box-select`/`painting`/`idle` target no single existing node. A `mesh-editing` scope targets the block whose topology owns the session.
-- `isToolDrivenReshape(scope)` / `isFloorplanDrivenReshape(scope)` — narrow
+- `isToolDrivenReshape(scope)` — narrow
   reshape ownership so only the matching interaction body mounts.
 - `selectionEnabled(scope)` — true only while `idle`. During any active interaction the pointer belongs to that interaction's body, not to selecting a different object; the picking choke point must not route a hover/click to selection while this is false.
 

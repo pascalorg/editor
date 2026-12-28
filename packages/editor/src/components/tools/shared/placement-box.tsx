@@ -186,8 +186,6 @@ export function PlacementBox({
     () =>
       createLineGeometry(
         getBoxEdgePoints({
-          min: [-width / 2, 0, -depth / 2],
-          max: [width / 2, height, depth / 2],
           dimensions: [width, height, depth],
           center: [0, height / 2, 0],
         }),

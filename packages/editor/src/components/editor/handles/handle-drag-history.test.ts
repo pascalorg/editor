@@ -5,7 +5,7 @@ import {
   runAsSingleSceneHistoryStep,
   useScene,
 } from '@pascal-app/core'
-import { commitHandleDragPatch } from './handle-drag-history'
+import { commitHandleDragPatch } from '../../../test-utils/handle-drag-history'
 
 type RafFn = (callback: (time: number) => void) => number
 ;(globalThis as { requestAnimationFrame?: RafFn }).requestAnimationFrame ??= (callback) => {

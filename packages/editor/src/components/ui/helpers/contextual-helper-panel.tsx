@@ -293,7 +293,8 @@ function FenceContinuationChips() {
   const i18n = usePascalI18n()
   const mode = useEditor((s) => s.getContinuation('fence'))
   const setContinuation = useEditor((s) => s.setContinuation)
-  const curveStarted = useFenceCurveDraft((s) => s.pointCount > 0)
+  const sketched = useFenceCurveDraft((s) => s.pointCount > 0)
+  const curveStarted = useEditor((s) => s.draftVertexCount > 0) || sketched
 
   const isCurved = mode === 'curved'
   const isFreehand = mode === 'freehand'

@@ -21,15 +21,14 @@ import { createElement } from 'react'
 import { Box3, type Mesh, Vector3 } from 'three'
 import { createPointDrag } from '../../../editor/src/components/editor/handles/descriptor-drag'
 import { inspectorRows, row } from '../__tests__/inspector-rows'
+import { openingWorldPosition } from '../__tests__/opening-world-position'
 import { planHandleDrag } from '../__tests__/plan-handle-drag'
 import { resolveCabinetWallSnapPlacement } from '../cabinet/wall-snap'
-import { wallLocalToWorld as doorWorldPosition } from '../door/door-math'
 import { buildDoorFloorplan } from '../door/floorplan'
 import DoorPreview from '../door/preview'
 import { resolveItemTransform } from '../item/floorplan'
 import { buildWindowFloorplan } from '../window/floorplan'
 import WindowPreview from '../window/preview'
-import { wallLocalToWorld as windowWorldPosition } from '../window/window-math'
 import { wallDefinition } from './definition'
 import { buildWallFloorplan } from './floorplan'
 import { wallHandles } from './handles'
@@ -321,8 +320,9 @@ test('whole-wall move leaves linked wall orientation fields unchanged', () => {
 
 test('opening world cursor uses the body centre on rotated justified walls', () => {
   const wall = { ...makeWall(), end: [0, 4] as [number, number] }
-  for (const position of [doorWorldPosition, windowWorldPosition]) {
-    const point = position(wall, 2, 1, 3, 0.2)
+  for (const schema of [DoorNode, WindowNode]) {
+    const opening = schema.parse({ parentId: wall.id, position: [2, 1, 0] })
+    const point = openingWorldPosition(wall, opening, 3, 0.2)
     expect(point[0]).toBeCloseTo(-0.1)
     expect(point[1]).toBeCloseTo(4.2)
     expect(point[2]).toBeCloseTo(2)

@@ -108,6 +108,110 @@ duplicated (3d plain, 2d plain): no ghost +wall{end:[-3.5,-6],links:[],start:[-3
 "
 `;
 
+exports[`fence: drawn, moved and duplicated 1`] = `
+"
+polygon from ground (3d plain): ok +fence{baseStyle:grounded,end:[-3,-6],groundClearance:0,name:Fence 4,parentId:level,postSize:0.1,postSpacing:2,start:[-6,-6],style:slat,supportSlabId:ground} +fence{end:[-3,-4],name:Fence 5,start:[-3,-6]} in 2 steps
+polygon from ground (3d Alt lines, 2d Alt lines): ok +fence{end:[-3.03,-6.11],start:[-6.13,-6.21]} +fence{end:[-2.93,-3.81],name:Fence 5,start:[-3.03,-6.11]} in 2 steps
+polygon from ground (3d R, 2d plain R): ok +fence +fence{end:[-3,-4],name:Fence 5,start:[-3,-6]} in 2 steps
+polygon from ground (3d typed 1.7, 2d typed 1.7): ok +fence{end:[-4.301,-6.063]} +fence{end:[-3.417,-4.611],name:Fence 5,start:[-4.301,-6.063]} in 2 steps
+polygon from ground (3d on one point, 2d on one point): no: null
+polygon from slab (3d plain R, 2d plain R): ok +fence{end:[25,2.5],start:[22,2],supportSlabId:slab} +fence{end:[25.5,4.5],name:Fence 5,start:[25,2.5],supportSlabId:slab} in 2 steps
+polygon from slab (3d Alt lines, 2d Alt lines): ok +fence{end:[25.23,2.31],start:[22.13,2.21],supportSlabId:slab} +fence{end:[25.33,4.61],name:Fence 5,start:[25.23,2.31],supportSlabId:slab} in 2 steps
+polygon from slab (3d typed 1.7, 2d typed 1.7): ok +fence{end:[23.692,2.162],start:[22,2],supportSlabId:slab} +fence{end:[24.638,3.575],name:Fence 5,start:[23.692,2.162],supportSlabId:slab} in 2 steps
+polygon from slab (3d on one point, 2d on one point): no: null
+polygon from by the wall (3d plain R, 2d plain R): ok +fence{end:[6,10.5],start:[3,10]} +fence{end:[6.5,12.5],name:Fence 5,start:[6,10.5]} in 2 steps
+polygon from by the wall (3d Alt, 2d Alt): ok +fence{end:[6.23,10.34],start:[3.13,10.24]} +fence{end:[6.33,12.64],name:Fence 5,start:[6.23,10.34]} in 2 steps
+polygon from by the wall (3d lines, 2d lines): ok +fence{end:[6.23,10.34],start:[3.13,10]} +fence{end:[6.33,12.64],name:Fence 5,start:[6.23,10.34]} in 2 steps
+polygon from by the wall (3d typed 1.7, 2d typed 1.7): ok +fence{end:[4.691,10.178],start:[3,10]} +fence{end:[5.633,11.593],name:Fence 5,start:[4.691,10.178]} in 2 steps
+polygon from by the wall (3d on one point, 2d on one point): no: null
+polygon from block top (3d plain R, 2d plain R): ok +fence{end:[23,20],start:[20,20]} +fence{end:[23.5,22.5],name:Fence 5,start:[23,20]} in 2 steps
+polygon from block top (3d Alt, 2d Alt): ok +fence{end:[23.23,20.21],start:[20.13,20.11]} +fence{end:[23.33,22.51],name:Fence 5,start:[23.23,20.21]} in 2 steps
+polygon from block top (3d lines, 2d lines): ok +fence{end:[23.23,20.21],start:[20.13,20.05]} +fence{end:[23.33,22.51],name:Fence 5,start:[23.23,20.21]} in 2 steps
+polygon from block top (3d typed 1.7, 2d typed 1.7): ok +fence{end:[21.696,20.11],start:[20,20]} +fence{end:[22.653,21.516],name:Fence 5,start:[21.696,20.11]} in 2 steps
+polygon from block top (3d on one point, 2d on one point): no: null
+polygon from wall end (3d plain R, 2d plain R): ok +fence{end:[9,10],start:[6,10]} +fence{end:[9.5,12.5],name:Fence 5,start:[9,10]} in 2 steps
+polygon from wall end (3d Alt, 2d Alt): ok +fence{end:[9.18,10.15],start:[6.08,10.05]} +fence{end:[9.28,12.45],name:Fence 5,start:[9.18,10.15]} in 2 steps
+polygon from wall end (3d lines, 2d lines): ok +fence{end:[9.18,10.15],start:[6,10]} +fence{end:[9.28,12.45],name:Fence 5,start:[9.18,10.15]} in 2 steps
+polygon from wall end (3d typed 1.7, 2d typed 1.7): ok +fence{end:[7.698,10.08],start:[6,10]} +fence{end:[8.642,11.494],name:Fence 5,start:[7.698,10.08]} in 2 steps
+polygon from wall end (3d on one point, 2d on one point): no: null
+polygon from ceiling (3d plain R, 2d plain R): ok +fence{end:[44,1.5],start:[41,1]} +fence{end:[44.5,3.5],name:Fence 5,start:[44,1.5]} in 2 steps
+polygon from ceiling (3d Alt lines, 2d Alt lines): ok +fence{end:[44.23,1.31],start:[41.13,1.21]} +fence{end:[44.33,3.61],name:Fence 5,start:[44.23,1.31]} in 2 steps
+polygon from ceiling (3d typed 1.7, 2d typed 1.7): ok +fence{end:[42.692,1.162],start:[41,1]} +fence{end:[43.638,2.575],name:Fence 5,start:[42.692,1.162]} in 2 steps
+polygon from ceiling (3d on one point, 2d on one point): no: null
+polygon from room (3d plain R, 2d plain R): ok +fence{end:[84,1.5],start:[81,1]} +fence{end:[84.5,3.5],name:Fence 5,start:[84,1.5]} in 2 steps
+polygon from room (3d Alt lines, 2d Alt lines): ok +fence{end:[84.23,1.31],start:[81.13,1.21]} +fence{end:[84.33,3.61],name:Fence 5,start:[84.23,1.31]} in 2 steps
+polygon from room (3d typed 1.7, 2d typed 1.7): ok +fence{end:[82.692,1.162],start:[81,1]} +fence{end:[83.638,2.575],name:Fence 5,start:[82.692,1.162]} in 2 steps
+polygon from room (3d on one point, 2d on one point): no: null
+line from ground (3d plain R, 2d plain R): ok +fence
+line from ground (3d Alt lines, 2d Alt lines): ok +fence{end:[-3.03,-6.11],start:[-6.13,-6.21]}
+line from ground (3d typed 1.7, 2d typed 1.7): ok +fence{end:[-4.301,-6.063]}
+line from ground (3d on one point, 2d on one point): no: null
+line from slab (3d plain R, 2d plain R): ok +fence{end:[25,2.5],start:[22,2],supportSlabId:slab}
+line from slab (3d Alt lines, 2d Alt lines): ok +fence{end:[25.23,2.31],start:[22.13,2.21],supportSlabId:slab}
+line from slab (3d typed 1.7, 2d typed 1.7): ok +fence{end:[23.692,2.162],start:[22,2],supportSlabId:slab}
+line from slab (3d on one point, 2d on one point): no: null
+line from by the wall (3d plain R, 2d plain R): ok +fence{end:[6,10.5],start:[3,10]}
+line from by the wall (3d Alt, 2d Alt): ok +fence{end:[6.23,10.34],start:[3.13,10.24]}
+line from by the wall (3d lines, 2d lines): ok +fence{end:[6.23,10.34],start:[3.13,10]}
+line from by the wall (3d typed 1.7, 2d typed 1.7): ok +fence{end:[4.691,10.178],start:[3,10]}
+line from by the wall (3d on one point, 2d on one point): no: null
+line from block top (3d plain R, 2d plain R): ok +fence{end:[23,20],start:[20,20]}
+line from block top (3d Alt, 2d Alt): ok +fence{end:[23.23,20.21],start:[20.13,20.11]}
+line from block top (3d lines, 2d lines): ok +fence{end:[23.23,20.21],start:[20.13,20.05]}
+line from block top (3d typed 1.7, 2d typed 1.7): ok +fence{end:[21.696,20.11],start:[20,20]}
+line from block top (3d on one point, 2d on one point): no: null
+line from wall end (3d plain R, 2d plain R): ok +fence{end:[9,10],start:[6,10]}
+line from wall end (3d Alt, 2d Alt): ok +fence{end:[9.18,10.15],start:[6.08,10.05]}
+line from wall end (3d lines, 2d lines): ok +fence{end:[9.18,10.15],start:[6,10]}
+line from wall end (3d typed 1.7, 2d typed 1.7): ok +fence{end:[7.698,10.08],start:[6,10]}
+line from wall end (3d on one point, 2d on one point): no: null
+line from ceiling (3d plain R, 2d plain R): ok +fence{end:[44,1.5],start:[41,1]}
+line from ceiling (3d Alt lines, 2d Alt lines): ok +fence{end:[44.23,1.31],start:[41.13,1.21]}
+line from ceiling (3d typed 1.7, 2d typed 1.7): ok +fence{end:[42.692,1.162],start:[41,1]}
+line from ceiling (3d on one point, 2d on one point): no: null
+line from room (3d plain R, 2d plain R): ok +fence{end:[84,1.5],start:[81,1]}
+line from room (3d Alt lines, 2d Alt lines): ok +fence{end:[84.23,1.31],start:[81.13,1.21]}
+line from room (3d typed 1.7, 2d typed 1.7): ok +fence{end:[82.692,1.162],start:[81,1]}
+line from room (3d on one point, 2d on one point): no: null
+curve from ground (3d plain R, 2d plain R): ok +fence{end:[-3,-4],path:[[-6,-6],[-3,-6],[-3,-4]],supportSlabId:unset}
+curve from ground (3d Alt lines, 2d Alt lines): ok +fence{end:[-2.93,-3.81],path:[[-6.13,-6.21],[-3.03,-6.11],[-2.93,-3.81]],start:[-6.13,-6.21],supportSlabId:unset}
+curve from ground (3d typed 1.7, 2d typed 1.7): ok +fence{end:[-3.417,-4.611],path:[[-6,-6],[-4.301,-6.063],[-3.417,-4.611]],supportSlabId:unset}
+curve from ground (3d on one point, 2d on one point): no: null
+curve from slab (3d plain R, 2d plain R): ok +fence{end:[25.5,4.5],path:[[22,2],[25,2.5],[25.5,4.5]],start:[22,2],supportSlabId:unset}
+curve from slab (3d Alt lines, 2d Alt lines): ok +fence{end:[25.33,4.61],path:[[22.13,2.21],[25.23,2.31],[25.33,4.61]],start:[22.13,2.21],supportSlabId:unset}
+curve from slab (3d typed 1.7, 2d typed 1.7): ok +fence{end:[24.638,3.575],path:[[22,2],[23.692,2.162],[24.638,3.575]],start:[22,2],supportSlabId:unset}
+curve from slab (3d on one point, 2d on one point): no: null
+curve from by the wall (3d plain R, 2d plain R): ok +fence{end:[6.5,12.5],path:[[3,10],[6,10.5],[6.5,12.5]],start:[3,10],supportSlabId:unset}
+curve from by the wall (3d Alt, 2d Alt): ok +fence{end:[6.33,12.64],path:[[3.13,10.24],[6.23,10.34],[6.33,12.64]],start:[3.13,10.24],supportSlabId:unset}
+curve from by the wall (3d lines, 2d lines): ok +fence{end:[6.33,12.64],path:[[3.13,10],[6.23,10.34],[6.33,12.64]],start:[3.13,10],supportSlabId:unset}
+curve from by the wall (3d typed 1.7, 2d typed 1.7): ok +fence{end:[5.633,11.593],path:[[3,10],[4.691,10.178],[5.633,11.593]],start:[3,10],supportSlabId:unset}
+curve from by the wall (3d on one point, 2d on one point): no: null
+curve from block top (3d plain R, 2d plain R): ok +fence{end:[23.5,22.5],path:[[20,20],[23,20],[23.5,22.5]],start:[20,20],supportSlabId:unset}
+curve from block top (3d Alt, 2d Alt): ok +fence{end:[23.33,22.51],path:[[20.13,20.11],[23.23,20.21],[23.33,22.51]],start:[20.13,20.11],supportSlabId:unset}
+curve from block top (3d lines, 2d lines): ok +fence{end:[23.33,22.51],path:[[20.13,20.05],[23.23,20.21],[23.33,22.51]],start:[20.13,20.05],supportSlabId:unset}
+curve from block top (3d typed 1.7, 2d typed 1.7): ok +fence{end:[22.653,21.516],path:[[20,20],[21.696,20.11],[22.653,21.516]],start:[20,20],supportSlabId:unset}
+curve from block top (3d on one point, 2d on one point): no: null
+curve from wall end (3d plain R, 2d plain R): ok +fence{end:[9.5,12.5],path:[[6,10],[9,10],[9.5,12.5]],start:[6,10],supportSlabId:unset}
+curve from wall end (3d Alt, 2d Alt): ok +fence{end:[9.28,12.45],path:[[6.08,10.05],[9.18,10.15],[9.28,12.45]],start:[6.08,10.05],supportSlabId:unset}
+curve from wall end (3d lines, 2d lines): ok +fence{end:[9.28,12.45],path:[[6,10],[9.18,10.15],[9.28,12.45]],start:[6,10],supportSlabId:unset}
+curve from wall end (3d typed 1.7, 2d typed 1.7): ok +fence{end:[8.642,11.494],path:[[6,10],[7.698,10.08],[8.642,11.494]],start:[6,10],supportSlabId:unset}
+curve from wall end (3d on one point, 2d on one point): no: null
+curve from ceiling (3d plain R, 2d plain R): ok +fence{end:[44.5,3.5],path:[[41,1],[44,1.5],[44.5,3.5]],start:[41,1],supportSlabId:unset}
+curve from ceiling (3d Alt lines, 2d Alt lines): ok +fence{end:[44.33,3.61],path:[[41.13,1.21],[44.23,1.31],[44.33,3.61]],start:[41.13,1.21],supportSlabId:unset}
+curve from ceiling (3d typed 1.7, 2d typed 1.7): ok +fence{end:[43.638,2.575],path:[[41,1],[42.692,1.162],[43.638,2.575]],start:[41,1],supportSlabId:unset}
+curve from ceiling (3d on one point, 2d on one point): no: null
+curve from room (3d plain R, 2d plain R): ok +fence{end:[84.5,3.5],path:[[81,1],[84,1.5],[84.5,3.5]],start:[81,1],supportSlabId:unset}
+curve from room (3d Alt lines, 2d Alt lines): ok +fence{end:[84.33,3.61],path:[[81.13,1.21],[84.23,1.31],[84.33,3.61]],start:[81.13,1.21],supportSlabId:unset}
+curve from room (3d typed 1.7, 2d typed 1.7): ok +fence{end:[83.638,2.575],path:[[81,1],[82.692,1.162],[83.638,2.575]],start:[81,1],supportSlabId:unset}
+curve from room (3d on one point, 2d on one point): no: null
+moved (3d plain, 2d plain): no ghost placed{end:[-3,-5.5],start:[-6,-5.5]} placed1{start:[-3,-5.5]}
+moved (3d Alt, 2d Alt): no ghost placed{end:[-1.83,-5.36],start:[-4.83,-5.36]}
+moved (3d lines, 2d lines): no ghost placed{end:[-3,-5.36],start:[-6,-5.36]} placed1{start:[-3,-5.36]}
+moved (3d back, 2d back): no ghost
+duplicated (3d plain, 2d plain): no ghost +fence{end:[-2,-5.5],start:[-5,-5.5]}
+"
+`;
+
 exports[`slab: drawn, moved and duplicated 1`] = `
 "
 polygon from ground (3d plain): ok +slab{containedIn:level,parentId:level,polygon:[[-6,-6],[-3,-6],[-3,-4]]}

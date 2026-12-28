@@ -744,7 +744,7 @@ async function drawFrom(placed: Placed, view: View, start: Pointer, how: string,
       ? [0, 2]
       : line
         ? [0, 1]
-        : !source || source === 'polygon'
+        : !source || source === 'polygon' || source === 'curve'
           ? [0, 1, 2]
           : [0]
   const path =
@@ -1131,7 +1131,12 @@ const grabTable = (placed: Placed) =>
         const onSlope =
           'surfaceBinding' in made && made.surfaceBinding?.feature.startsWith('slope:')
         const face = onSlope ? SLOPE : (place.face ?? [0, 1, 0])
-        const right = along(face)
+        // A wall and a fence slide square to themselves.
+        const across =
+          made.type === 'wall' || made.type === 'fence'
+            ? ([made.start[1] - made.end[1], 0, made.end[0] - made.start[0]] as Point)
+            : null
+        const right = across?.map((v) => v / Math.hypot(...across)) ?? along(face)
         const go = right.map(Math.abs) as Point
         // An upright face has a back; one looked down on has none.
         const sides: Point[] =

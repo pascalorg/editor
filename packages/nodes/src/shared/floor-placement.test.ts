@@ -1,10 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { emitter, type GridEvent, type NodeEvent, ShelfNode, sceneRegistry } from '@pascal-app/core'
 import { Object3D } from 'three'
+import { isForcePlacementEvent } from '../cabinet/continuous-placement'
 import {
   getLevelLocalSnappedPosition,
-  isForcePlacementEvent,
-  resolveAlignedFloorPlacement,
   subscribeFloorPlacementClicks,
   subscribeFloorPlacementDoubleClicks,
 } from './floor-placement'
@@ -12,21 +11,6 @@ import {
 const nativeEvent = {} as GridEvent['nativeEvent']
 
 describe('floor placement helpers', () => {
-  test('resolveAlignedFloorPlacement snaps to the provided grid step', () => {
-    const node = ShelfNode.parse({ position: [0, 0, 0] })
-
-    const { guides, position } = resolveAlignedFloorPlacement({
-      node,
-      rawX: 0.13,
-      rawZ: 0.37,
-      gridStep: 0.25,
-      candidates: [],
-    })
-
-    expect(position).toEqual([0.25, 0, 0.25])
-    expect(guides).toEqual([])
-  })
-
   test('getLevelLocalSnappedPosition falls back to node world position for node events', () => {
     const node = ShelfNode.parse({ position: [0, 0, 0] })
     const event: NodeEvent = {

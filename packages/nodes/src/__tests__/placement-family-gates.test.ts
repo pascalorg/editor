@@ -20,18 +20,18 @@ test('pilots use shared placement and input, within nine options and twenty valu
 }, 120_000)
 
 // The outlines sit beside the placement contract, so its counts do not see them: they stay data.
-test('drawing outlines are plain data over five outlines and six fields', () => {
+test('drawing outlines are plain data over six outlines and six fields', () => {
   const declared = builtinPlugin.nodes.flatMap((definition) => {
     const outlines = definition.extensions?.[DRAWING_OUTLINE_EXTENSION_KEY]
     return outlines ? [[definition.kind, outlines as DrawingOutlineExtension] as const] : []
   })
-  expect(declared.map(([kind]) => kind).sort()).toEqual(['roof', 'slab', 'wall'])
+  expect(declared.map(([kind]) => kind).sort()).toEqual(['fence', 'roof', 'slab', 'wall'])
   for (const [, extension] of declared) {
     expect(JSON.parse(JSON.stringify(extension))).toEqual(extension)
     expect(['below', 'continues', 'joins', 'outlines', 'tab', 'turns']).toEqual(
       expect.arrayContaining(Object.keys(extension)),
     )
-    expect(['arc', 'line', 'polygon', 'rectangle', 'room']).toEqual(
+    expect(['arc', 'curve', 'line', 'polygon', 'rectangle', 'room']).toEqual(
       expect.arrayContaining(extension.outlines.map(({ source }) => source)),
     )
   }

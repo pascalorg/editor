@@ -286,18 +286,3 @@ export function changedFinishes(
   }
   return [...byLevel.values()]
 }
-
-/** The rooms that show a painted surface: those a wall's painted faces look into, a ceiling's room. */
-export function roomsShowing(nodes: SceneNodes, node: AnyNode, roles: readonly string[]): string[] {
-  if (node.type === 'ceiling') return node.zoneId ? [node.zoneId] : []
-  if (!isNativeWall(node)) return []
-  const levelId = levelIdOf(nodes, node.id)
-  if (!levelId) return []
-  return rooms(nodesOnLevel(nodes, levelId))
-    .filter(
-      (zone) =>
-        zone.boundaryWallIds?.includes(node.id) &&
-        getWallZoneSpans(node, [zone]).some((span) => roles.includes(span.face)),
-    )
-    .map((zone) => zone.id)
-}

@@ -91,11 +91,15 @@ function modeOutline(kind: string): OutlineSource | undefined {
   return outlines ? outlines[useEditor.getState().getContinuation(context)] : undefined
 }
 
+/** Whether it is drawn point by point: each leg has a length and a direction to type. */
+export const drawsByPoints = (source: OutlineSource) =>
+  source === 'polygon' || source === 'line' || source === 'curve'
+
 /** How the armed kind's outline is drawn. */
 export function drawingOutlineSource(kind: string): OutlineSource {
   const choices = outlineChoices(kind)
-  const chosen = useDrawingOutline.getState().choice[kind] ?? modeOutline(kind)
-  return chosen && choices.includes(chosen) ? chosen : (choices[0] ?? 'polygon')
+  const chosen = [useDrawingOutline.getState().choice[kind], modeOutline(kind)]
+  return chosen.find((source) => source && choices.includes(source)) ?? choices[0] ?? 'polygon'
 }
 
 export const drawingOutlineReachesBelow = (kind: string) => !!outlineExtension(kind)?.below
@@ -135,7 +139,7 @@ export function subscribeToDrawingOutline(onChange: () => void) {
 }
 
 const OUTLINE_CHOICES: Record<
-  Exclude<OutlineSource, 'arc' | 'line'>,
+  Exclude<OutlineSource, 'arc' | 'line' | 'curve'>,
   { label: MessageDescriptor; description: MessageDescriptor }
 > = {
   polygon: {
@@ -164,7 +168,7 @@ const OUTLINE_CHOICES: Record<
 /** The "Create from" row every kind with several outlines shows in the Build panel. */
 export function drawingOutlineOption(
   kind: string,
-  sources: readonly Exclude<OutlineSource, 'arc' | 'line'>[],
+  sources: readonly Exclude<OutlineSource, 'arc' | 'line' | 'curve'>[],
 ): ToolOption {
   return {
     id: 'outline',

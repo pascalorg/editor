@@ -43,7 +43,7 @@ export function collectLevelDescendants(
   return descendants
 }
 
-export function getItemFloorplanTransform(
+function getItemFloorplanTransform(
   item: ItemNode,
   nodeById: LevelDescendantMap,
   cache: Map<string, FloorplanNodeTransform | null>,

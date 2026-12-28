@@ -9,7 +9,6 @@ import {
   type SurfaceRejectReason,
 } from '@pascal-app/core'
 import { registerHostingTestNode } from '../__fixtures__/hosting'
-import { createSurfaceRejectionFeedback } from './surface-rejection'
 
 let restore: () => void
 beforeEach(() => {
@@ -67,7 +66,7 @@ for (const reason of [
           ? { dragBounds: () => ({ size: [0.1, 1, 0.1] }) }
           : { surfaces: { hosting: provider } },
     })
-    const feedback = createSurfaceRejectionFeedback()
+    const feedback: { reason: SurfaceRejectReason | null } = { reason: null }
     expect(
       resolveSurfacePlacement({
         host: {
@@ -85,23 +84,11 @@ for (const reason of [
           normalWorldY: 1,
         },
         scene: { get: () => undefined, nodes: () => ({}) } as unknown as SceneApi,
-        onReject: (r) => feedback.reject(r),
+        onReject: (r) => {
+          feedback.reason = r
+        },
       }),
     ).toBeNull()
     expect(feedback.reason).toBe(reason === 'host-not-eligible' ? null : reason)
   })
 }
-
-test('the paired grid cannot erase a refusal; a new floor move and cleanup clear it', () => {
-  const changes: (SurfaceRejectReason | null)[] = []
-  const feedback = createSurfaceRejectionFeedback((r) => changes.push(r))
-  const event = {}
-  feedback.reject('footprint-exceeds-host', event)
-  feedback.grid(event)
-  expect(feedback.reason).toBe('footprint-exceeds-host')
-  feedback.grid({})
-  expect(feedback.reason).toBeNull()
-  feedback.reject('surface-cutout', event)
-  feedback.clear()
-  expect(changes).toEqual(['footprint-exceeds-host', null, 'surface-cutout', null])
-})

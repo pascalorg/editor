@@ -294,10 +294,6 @@ function cIsOurs(): boolean {
   return keyCyclableContinuationContext(getActiveContinuationContext()) === null
 }
 
-export function isPointing(): boolean {
-  return usePointAsk.getState().active
-}
-
 export function enterPointMode(latched: boolean): boolean {
   if (usePointAsk.getState().active) return true
   if (!canPoint()) return false

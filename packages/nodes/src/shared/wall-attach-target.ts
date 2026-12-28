@@ -1,36 +1,14 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  collectLevelWallSegments,
-  getDoorOpeningSize,
-  getScaledDimensions,
   getWallArcData,
   getWallCurveFrameAt,
   getWallCurveLength,
-  hasNativeTrait,
-  type ItemNode,
   isCurvedWall,
   isNativeWall,
-  nearestWallSegment,
-  openingHostFacing,
   TUNING,
   type WallNode,
 } from '@pascal-app/core'
-
-/**
- * Shared helpers for the kinds whose 2D move snaps onto a wall in plan
- * space (door, window, item with `attachTo === 'wall' | 'wall-side'`).
- *
- * The 3D move tools listen to R3F `WallEvent`s (mesh-hit with normal)
- * for wall snapping. The 2D path doesn't have that — pointer events
- * land on the SVG layer, not on the wall meshes. This helper does the
- * equivalent plan-space projection: for each wall on the level, find
- * the perpendicular projection of the pointer onto the wall line and
- * pick the closest one within a reasonable range.
- *
- * Curved walls are excluded — the legacy door / window placement also
- * rejects curved walls (mitering + arc + opening would tear in 3D).
- */
 
 export type WallHit = {
   wall: WallNode
@@ -57,65 +35,6 @@ export type WallHit = {
   itemRotation: number
 }
 
-export function projectWallLocalPointToPlan(
-  wall: WallNode,
-  localX: number,
-  localZ = 0,
-): [number, number] {
-  const angle = -Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0])
-  const c = Math.cos(angle)
-  const s = Math.sin(angle)
-  return [wall.start[0] + localX * c + localZ * s, wall.start[1] - localX * s + localZ * c]
-}
-
-/**
- * Return the single closest wall under `parentLevelId` to `planPoint` — the
- * wall whose segment-Voronoi cell the point lies in — or `null` if nothing is
- * within `TUNING.wall.openingHost`. `excludeWallId` skips a specific wall.
- *
- * The nearest-segment scan + curved-wall filter live in core
- * (`collectLevelWallSegments` / `nearestWallSegment`) so the editor's 2D
- * Voronoi debug overlay classifies points with the exact same math — the
- * overlay is then a faithful picture of where this snaps.
- */
-export function findClosestWallInPlan(
-  planPoint: readonly [number, number],
-  nodes: Record<AnyNodeId, AnyNode>,
-  parentLevelId: AnyNodeId | null,
-  excludeWallId?: AnyNodeId,
-): WallHit | null {
-  const segments = collectLevelWallSegments(nodes, parentLevelId)
-  const closest = nearestWallSegment(
-    segments,
-    planPoint[0],
-    planPoint[1],
-    TUNING.wall.openingHost,
-    excludeWallId,
-  )
-  if (!closest) return null
-
-  const { segment, along, perp } = closest
-  // Side determination, calibrated to the 3D wall convention. In wall-local
-  // space the wall extends along +X and its +Z axis is the front-face normal;
-  // `perp >= 0` is consistently the front side (see `closestOnSegment`).
-  const side: 'front' | 'back' = perp >= 0 ? 'front' : 'back'
-  // Wall-local rotation matching 3D `calculateItemRotation`: 0 front, π back.
-  // The node is parented to the wall, so this composes with the wall's own
-  // rotation at render — never a world-space rotation here.
-  const itemRotation = side === 'front' ? 0 : Math.PI
-
-  return {
-    wall: segment.wall,
-    localX: along,
-    perpDistance: perp,
-    side,
-    dirX: segment.dirX,
-    dirY: segment.dirY,
-    wallLength: segment.length,
-    itemRotation,
-  }
-}
-
 type CurvedWallPlanHit = {
   distance: number
   localX: number
@@ -125,7 +44,7 @@ type CurvedWallPlanHit = {
   wallLength: number
 }
 
-export type WallPlanAttachment = Omit<WallHit, 'wall'> & {
+type WallPlanAttachment = Omit<WallHit, 'wall'> & {
   distance: number
 }
 
@@ -217,24 +136,11 @@ export function resolveWallAttachmentAtPlanPoint(
   }
 }
 
-export function projectPlanPointToWallLocalX(
-  wall: WallNode,
-  planPoint: readonly [number, number],
-): number {
-  return resolveWallAttachmentAtPlanPoint(wall, planPoint, Number.POSITIVE_INFINITY)?.localX ?? 0
-}
-
-/**
- * Return the closest wall attachment target in plan space, including curved
- * walls. This is deliberately separate from `findClosestWallInPlan`: doors,
- * windows, and wall-mounted items still use the straight-wall-only opening
- * query, while lean-to canopies have analytic curved-wall support.
- */
+/** Closest attachment in plan, including curved walls. */
 export function findClosestWallAttachmentInPlan(
   planPoint: readonly [number, number],
   nodes: Record<AnyNodeId, AnyNode>,
   parentLevelId: AnyNodeId | null,
-  excludeWallId?: AnyNodeId,
 ): WallHit | null {
   if (!parentLevelId) return null
   const level = nodes[parentLevelId]
@@ -244,7 +150,7 @@ export function findClosestWallAttachmentInPlan(
   let best: { hit: WallHit; distance: number } | null = null
   for (const childId of childIds) {
     const node = nodes[childId]
-    if (!isNativeWall(node) || node.id === excludeWallId) continue
+    if (!isNativeWall(node)) continue
     const attachment = resolveWallAttachmentAtPlanPoint(node, planPoint)
     if (!attachment || (best && attachment.distance >= best.distance)) continue
     best = { hit: { wall: node, ...attachment }, distance: attachment.distance }
@@ -252,117 +158,8 @@ export function findClosestWallAttachmentInPlan(
   return best?.hit ?? null
 }
 
-/** The along-wall span of a wall-hosted node (door / window / wall item):
- *  its centre `localX` and half-width. `null` for kinds with no along-wall
- *  footprint. */
-function wallAttachmentSpan(node: AnyNode): { center: number; half: number } | null {
-  if (hasNativeTrait(node, 'wallCut')) {
-    const size = getDoorOpeningSize(node)
-    return {
-      center: node.position[0] - size.leafOffsetX * openingHostFacing(node),
-      half: size.width / 2,
-    }
-  }
-  if (node.type === 'item') {
-    const item = node as ItemNode
-    const attachTo = item.asset.attachTo
-    if (attachTo !== 'wall' && attachTo !== 'wall-side') return null
-    const [w] = getScaledDimensions(item)
-    return { center: item.position[0], half: w / 2 }
-  }
-  return null
-}
-
-/**
- * Figma-style alignment for a wall-hosted opening / item, along the wall
- * axis. Snaps the moving node's edges (or centre) to other attachments'
- * edges/centres on the same wall, plus the wall ends. Edge-to-edge first,
- * so two doors line up flush.
- *
- * Returns the adjusted `localX` when a neighbour stop is within threshold,
- * or `null` when nothing aligns — callers treat `null` as "no alignment,
- * fall back to the grid snap". This lets along-wall alignment COMPETE with
- * the 0.5m grid (openings have arbitrary widths rarely on the grid, so
- * layering on top of the grid snap would almost never trigger).
- *
- * Snap-only for v1 — no guide is published (the floor-plan guide layer
- * renders XZ guides; an along-wall guide on a diagonal wall needs extra
- * projection work, deferred).
- */
-export function snapLocalXToNeighbors(args: {
-  wall: WallNode
-  localX: number
-  width: number
-  selfId: AnyNodeId
-  nodes: Record<AnyNodeId, AnyNode>
-  threshold?: number
-}): number | null {
-  const { wall, localX, width, selfId, nodes, threshold = TUNING.line.align } = args
-  const half = width / 2
-  const wallLength = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
-
-  // Candidate stops along the wall: both ends + every other attachment's
-  // edges and centre.
-  const candidateStops: number[] = [0, wallLength]
-  for (const node of Object.values(nodes)) {
-    if (!node || node.id === selfId) continue
-    if ((node as { parentId?: string }).parentId !== wall.id) continue
-    const span = wallAttachmentSpan(node)
-    if (!span) continue
-    candidateStops.push(span.center - span.half, span.center, span.center + span.half)
-  }
-
-  // Moving stops: our two edges (edge-to-edge alignment) + centre.
-  const movingStops = [localX - half, localX, localX + half]
-
-  let bestDelta: number | null = null
-  let bestAbs = threshold
-  for (const ms of movingStops) {
-    for (const cs of candidateStops) {
-      const d = cs - ms
-      const ad = Math.abs(d)
-      if (ad <= bestAbs && (bestDelta === null || ad < bestAbs)) {
-        bestAbs = ad
-        bestDelta = d
-      }
-    }
-  }
-
-  return bestDelta === null ? null : localX + bestDelta
-}
-
 /**
  * Whether a wall-hosted opening would overlap another child of its wall. The rule lives in
  * core, shared with every agent surface (`planWallOpening`); re-exported for the tools here.
  */
 export { hasWallChildOverlap } from '@pascal-app/core/building'
-
-/** Placement state for a wall-hosted opening — the SINGLE decision the preview
- *  tint and the commit gate both consume so they can never disagree. */
-export type OpeningPlacement = {
-  /** Geometric overlap with another wall child (independent of modifiers). */
-  collides: boolean
-  /** May the opening be committed here? `true` unless it collides and the user
-   *  isn't force-placing. */
-  placeable: boolean
-  /** Ghost tint: green when placeable, red when not. */
-  tint: 'valid' | 'invalid'
-}
-
-/**
- * Resolve the placement state from the raw collision result and whether the
- * user is force-placing (held Alt). Force-place lifts the collision block, so the
- * opening becomes placeable AND the tint goes green — the preview and the
- * commit gate stay in lockstep because both read this one result.
- */
-export function resolveOpeningPlacement(args: {
-  collides: boolean
-  forcePlace: boolean
-}): OpeningPlacement {
-  const placeable = !args.collides || args.forcePlace
-  return {
-    collides: args.collides,
-    placeable,
-    tint: placeable ? 'valid' : 'invalid',
-  }
-}

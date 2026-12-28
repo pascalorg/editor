@@ -20,6 +20,7 @@ import { isMoveLocked } from '../../services/movement'
 import { groupPortMoves } from '../../services/port-connectivity'
 import { linksOf, supportsPortLinks, withPortTopologyLinks } from '../../services/port-links'
 import { isDerivedNode } from '../../store/derived-node-guard'
+import useScene from '../../store/use-scene'
 import type { WallTopologyChanges } from '../../systems/wall/wall-topology'
 import {
   noWallEdit,
@@ -194,8 +195,12 @@ export function groupPlanner({
   copies?: boolean
 }): (nodes: Nodes, place: GroupPlace) => WallEdit {
   let last: Read | null = null
+  let listed: object | null = null
   const read = (nodes: Nodes): Read => {
-    if (last?.nodes === nodes) return last
+    // A collection that takes a wall in leaves the nodes as they are.
+    const { collections } = useScene.getState()
+    if (last?.nodes === nodes && listed === collections) return last
+    listed = collections
     const starts = collectParticipants(ids, nodes, levelId)
     const own = new Set<string>(starts.map(({ id }) => id))
     const fresh = copies ? own : new Set<string>()
@@ -233,16 +238,6 @@ export function groupPlanner({
       ? pushedWallLines(walls, by)
       : new Map(walls.map((wall) => [wall.id, { start: carry(wall.start), end: carry(wall.end) }]))
 
-    let planned: WallTopologyChanges = { create: [], update: [], delete: [] }
-    let stuck: WallReason | null = null
-    if (copies)
-      planned.update = walls.map((wall) => {
-        const line = lines.get(wall.id)!
-        return { id: wall.id, data: { ...line, ...seatedWall({ ...wall, ...line }, nodes) } }
-      })
-    else if (walls.length)
-      ({ changes: planned, stuck } = planWallLines(level, lines, { rigid: !pushed, except: own }))
-
     const patches: GroupPatch[] = starts.flatMap((start) =>
       lines.has(start.id)
         ? []
@@ -261,6 +256,20 @@ export function groupPlanner({
         if (!(sameWallPoint(line.start, node.start) && sameWallPoint(line.end, node.end)))
           patches.push([node.id as AnyNodeId, line])
       }
+
+    let planned: WallTopologyChanges = { create: [], update: [], delete: [] }
+    let stuck: WallReason | null = null
+    if (copies)
+      planned.update = walls.map((wall) => {
+        const line = lines.get(wall.id)!
+        return { id: wall.id, data: { ...line, ...seatedWall({ ...wall, ...line }, nodes) } }
+      })
+    else if (walls.length)
+      ({ changes: planned, stuck } = planWallLines(level, lines, {
+        rigid: !pushed,
+        except: own,
+        also: patches.map(([id, data]) => ({ id, data })),
+      }))
 
     const wallPatches = planned.update.flatMap(({ id, data }): GroupPatch[] =>
       isNativeWall(nodes[id]) ? [[id, data as Record<string, unknown>]] : [],

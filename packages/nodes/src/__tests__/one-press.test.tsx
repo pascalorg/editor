@@ -705,7 +705,6 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'nodes/src/lean-to-extension/floorplan-tool.tsx': [1, 0, 'a corner a click'],
   'nodes/src/measurement/smart-tool.tsx': [1, 0, 'what it is over'],
   'nodes/src/measurement/tool.tsx': [1, 0, 'a point a click'],
-  'nodes/src/shared/site-floorplan-draft.tsx': [1, 0, 'a corner a click'],
   'nodes/src/construction-dimension/floorplan-tool.tsx': [1, 0, 'a point a click'],
   // Marquees and brushes: they mark and paint, and carry nothing.
   'editor/src/components/tools/select/box-select-tool.tsx': [3, 1, 'a marquee'],

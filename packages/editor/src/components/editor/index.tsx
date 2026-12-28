@@ -183,8 +183,6 @@ const PAINT_CURSOR_BADGE_COLOR = '#818cf8'
 const PAINT_CURSOR_BADGE_DISABLED_COLOR = '#94a3b8'
 // Neutral: erasing paints no colour.
 const ERASE_CURSOR_BADGE_COLOR = '#e4e4e7'
-const PAINT_CURSOR_BADGE_OFFSET_X = 14
-const PAINT_CURSOR_BADGE_OFFSET_Y = 14
 const PRESENTATION_PROJECT_NOT_RESTORED = Symbol('presentation-project-not-restored')
 const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 // `aim`: a region sub-mode off what it draws on — the HUD says where to go; no

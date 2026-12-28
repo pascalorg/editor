@@ -662,7 +662,6 @@ export type WallSlabSupportSegment = {
 // live preview changes, so a hit means the inputs are the same objects.
 type PolygonState = {
   polygons: Map<string, MultiPolygon>
-  slabs: SlabNode[]
   partsBySlabId: Map<string, SlabNode[]>
   prepared: ReturnType<typeof prepareSlabPolygonContext>
 }
@@ -673,7 +672,6 @@ let polygonMemoNodes: Readonly<Record<string, AnyNode>> | undefined
 const polygonSets = new Map<string, PolygonState>()
 const lastPolygonStateByLevel = new Map<string, PolygonState>()
 let polygonMemo = new Map<string, MultiPolygon>()
-let supportSlabs: SlabNode[] = []
 let currentPartsBySlabId = new Map<string, SlabNode[]>()
 let preparedPolygons: ReturnType<typeof prepareSlabPolygonContext>
 
@@ -850,7 +848,6 @@ function ensurePolygonState(
   const hit = polygonSets.get(signature)
   if (hit) {
     polygonMemo = hit.polygons
-    supportSlabs = hit.slabs
     currentPartsBySlabId = hit.partsBySlabId
     preparedPolygons = hit.prepared
     return
@@ -942,12 +939,10 @@ function ensurePolygonState(
 
   const state: PolygonState = {
     polygons: nextPolygons,
-    slabs: nextSupportSlabs,
     partsBySlabId,
     prepared: nextPrepared,
   }
   polygonMemo = nextPolygons
-  supportSlabs = nextSupportSlabs
   currentPartsBySlabId = partsBySlabId
   preparedPolygons = nextPrepared
 
