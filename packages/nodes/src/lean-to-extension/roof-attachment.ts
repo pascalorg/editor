@@ -7,6 +7,7 @@ import {
   getWallCurveFrameAt,
   getWallCurveLength,
   isCurvedWall,
+  isNativeRoof,
   type LeanToExtensionNode,
   type LeanToRoofEdge,
   type RoofNode,
@@ -237,7 +238,7 @@ export function resolveLeanToRoofAttachment(
   let best: { attachment: LeanToRoofAttachment; score: number } | null = null
 
   for (const candidate of Object.values(nodes)) {
-    if (candidate.type !== 'roof') continue
+    if (!isNativeRoof(candidate)) continue
     if (metadataRecord(candidate.metadata).managedByLeanTo) continue
     const roof = candidate
     const roofLevel = roof.parentId ? levelElevations.get(roof.parentId) : undefined
@@ -487,5 +488,5 @@ export function resolveLeanToHostRoof(
   nodes: Record<AnyNodeId, AnyNode>,
 ): RoofNode | undefined {
   const roof = leanTo.hostRoofId ? nodes[leanTo.hostRoofId as AnyNodeId] : undefined
-  return roof?.type === 'roof' ? roof : undefined
+  return isNativeRoof(roof) ? roof : undefined
 }

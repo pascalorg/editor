@@ -1,5 +1,11 @@
-import type { MessageDescriptor } from '@pascal-app/core'
+import {
+  formatAngleRadians,
+  formatLinearMeasurement,
+  type MessageDescriptor,
+} from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
 import { create } from 'zustand'
+import { parseMeasurement } from '../lib/measurement-parser'
 
 /**
  * Typed coordinate entry shared by the placement tools: a drafted wall's
@@ -9,6 +15,9 @@ import { create } from 'zustand'
  */
 export type PlacementTypingField = 0 | 1
 export type PlacementTypingValues = [string, string]
+/** Metres, or radians for an angle; null where there is nothing to read. */
+export type PlacementTypingReadings = [number | null, number | null]
+type Units = Pick<ReturnType<typeof useViewer.getState>, 'unit' | 'metricNotation'>
 export type PlacementTypingProjection = [number, number, number]
 
 export const PLACEMENT_TYPING_DISTANCE_OFFSET: readonly MessageDescriptor[] = [
@@ -16,15 +25,25 @@ export const PLACEMENT_TYPING_DISTANCE_OFFSET: readonly MessageDescriptor[] = [
   /* i18n */ { id: 'editor.placementTyping.offset', message: 'Offset' },
 ]
 
+const ANGLE_LABEL: MessageDescriptor = /* i18n */ {
+  id: 'editor.placementTyping.angle',
+  message: 'Angle',
+}
+
+const LENGTH_LABEL: MessageDescriptor = /* i18n */ {
+  id: 'editor.placementTyping.length',
+  message: 'Length',
+}
+
 export const PLACEMENT_TYPING_LENGTH_ANGLE: readonly MessageDescriptor[] = [
-  /* i18n */ { id: 'editor.placementTyping.length', message: 'Length' },
-  /* i18n */ { id: 'editor.placementTyping.angle', message: 'Angle' },
+  LENGTH_LABEL,
+  ANGLE_LABEL,
 ]
 
 export type PlacementTypingSession = {
   /** What each field means, in field order; the HUD shows one box per label. */
   labels: readonly MessageDescriptor[]
-  fieldDefaults?: PlacementTypingValues
+  fieldDefaults?: PlacementTypingReadings
   activeField?: PlacementTypingField
 }
 
@@ -32,8 +51,10 @@ export type PlacementTypingState = {
   isActive: boolean
   labels: readonly MessageDescriptor[]
   fields: PlacementTypingValues
-  /** What an empty field stands for, shown as its placeholder. */
-  fieldDefaults: PlacementTypingValues
+  /** The units each field was begun in: its text goes on meaning that when the units on show change. */
+  typedIn: [Units | null, Units | null]
+  /** What an empty field stands for, shown in it in the units on show. */
+  fieldDefaults: PlacementTypingReadings
   activeField: PlacementTypingField
   projectedPosition: PlacementTypingProjection | null
   submitRevision: number
@@ -44,58 +65,76 @@ export type PlacementTypingState = {
   setActiveField: (field: PlacementTypingField) => void
   toggleField: () => void
   setProjectedPosition: (position: PlacementTypingProjection | null) => void
+  /** What the fields left to the pointer read now. */
+  setFieldDefaults: (values: PlacementTypingReadings) => void
   requestCommit: () => void
   clear: () => void
 }
 
-const EMPTY_VALUES: PlacementTypingValues = ['', '']
+const NOTHING_TYPED = {
+  fields: ['', ''],
+  typedIn: [null, null],
+} satisfies Partial<PlacementTypingState>
+
+/** The active field, or another, reads `value` now; the first key settles the units it is read in. */
+function withText(
+  state: PlacementTypingState,
+  value: string,
+  field: PlacementTypingField = state.activeField,
+) {
+  const fields: PlacementTypingValues = [...state.fields]
+  const typedIn: PlacementTypingState['typedIn'] = [...state.typedIn]
+  if (!(fields[field] && typedIn[field])) {
+    const { unit, metricNotation } = useViewer.getState()
+    typedIn[field] = { unit, metricNotation }
+  }
+  fields[field] = value
+  return { fields, typedIn }
+}
 
 export const usePlacementTyping = create<PlacementTypingState>((set) => ({
   isActive: false,
   labels: [],
-  fields: [...EMPTY_VALUES],
-  fieldDefaults: [...EMPTY_VALUES],
+  ...NOTHING_TYPED,
+  fieldDefaults: [null, null],
   activeField: 0,
   projectedPosition: null,
   submitRevision: 0,
-  begin: ({ labels, fieldDefaults = EMPTY_VALUES, activeField = 0 }) =>
+  begin: ({ labels, fieldDefaults = [null, null], activeField = 0 }) =>
     set({
       isActive: true,
       labels,
-      fields: [...EMPTY_VALUES],
-      fieldDefaults: [...fieldDefaults],
-      activeField,
+      ...NOTHING_TYPED,
+      fieldDefaults,
+      activeField: labels.length > 1 ? activeField : 0,
       projectedPosition: null,
     }),
   append: (value) =>
-    set((state) => {
-      const fields: PlacementTypingValues = [...state.fields]
-      fields[state.activeField] += value
-      return { isActive: true, fields }
-    }),
-  backspace: () =>
-    set((state) => {
-      const fields: PlacementTypingValues = [...state.fields]
-      fields[state.activeField] = fields[state.activeField].slice(0, -1)
-      return { fields }
-    }),
+    set((state) => ({
+      isActive: true,
+      ...withText(state, state.fields[state.activeField] + value),
+    })),
+  backspace: () => set((state) => withText(state, state.fields[state.activeField].slice(0, -1))),
   setField: (field, value) =>
-    set((state) => {
-      const fields: PlacementTypingValues = [...state.fields]
-      fields[field] = value
-      return { isActive: true, fields }
-    }),
+    set((state) => ({ isActive: true, ...withText(state, value, field) })),
   setActiveField: (activeField) => set({ activeField }),
-  toggleField: () => set((state) => ({ activeField: state.activeField === 0 ? 1 : 0 })),
+  toggleField: () =>
+    set((state) => ({ activeField: state.activeField === 0 && state.labels.length > 1 ? 1 : 0 })),
   setProjectedPosition: (projectedPosition) => set({ projectedPosition }),
+  setFieldDefaults: (fieldDefaults) =>
+    set((state) =>
+      state.fieldDefaults.every((value, field) => value === fieldDefaults[field])
+        ? state
+        : { fieldDefaults },
+    ),
   requestCommit: () =>
     set((state: PlacementTypingState) => ({ submitRevision: state.submitRevision + 1 })),
   clear: () =>
     set({
       isActive: false,
       labels: [],
-      fields: [...EMPTY_VALUES],
-      fieldDefaults: [...EMPTY_VALUES],
+      ...NOTHING_TYPED,
+      fieldDefaults: [null, null],
       activeField: 0,
       projectedPosition: null,
     }),
@@ -114,7 +153,7 @@ export function isPlacementTypingStartKey(key: string): boolean {
   return key.length === 1 && /^[0-9.]$/.test(key)
 }
 
-export type PlacementTypingKeyOutcome = 'edit' | 'commit' | 'clear'
+export type PlacementTypingKeyOutcome = 'edit' | 'commit' | 'clear' | 'held'
 
 export type PlacementTypingKeyOptions = {
   /**
@@ -130,28 +169,35 @@ export type PlacementTypingKeyOptions = {
  * The one keyboard convention for typed entry. Tab or comma switches field,
  * Enter asks the tool to commit, Escape clears the session (the tool's next
  * Escape cancels its draft), Backspace edits and Delete empties the active
- * field. Chords with Cmd/Ctrl/Alt are never consumed. Returns null when the
- * key is not part of typed entry; the caller prevents default and stops
- * propagation for every other outcome.
+ * field. An open session has the whole keyboard: every key it takes stops
+ * here, and one that means nothing to it is `held` from the shortcuts and the
+ * camera, Alt held or not. Listen on the window while it captures. Chords with
+ * Cmd or Ctrl are never consumed. Returns null for a key that is not part of typed entry.
  */
 export function routePlacementTypingKey(
-  event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey'>,
+  event: Pick<
+    KeyboardEvent,
+    'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'preventDefault' | 'stopImmediatePropagation'
+  >,
   options: PlacementTypingKeyOptions = {},
 ): PlacementTypingKeyOutcome | null {
-  if (event.metaKey || event.ctrlKey || event.altKey) return null
+  if (event.metaKey || event.ctrlKey) return null
+  if (event.altKey && !usePlacementTyping.getState().isActive) return null
+  const outcome = takeKey(event.key, options)
+  if (outcome) event.stopImmediatePropagation()
+  // Held, it still does what the browser does with it.
+  if (outcome && outcome !== 'held') event.preventDefault()
+  return outcome
+}
+
+function takeKey(
+  key: string,
+  { begin, tabBegins }: PlacementTypingKeyOptions,
+): PlacementTypingKeyOutcome | null {
   const typing = usePlacementTyping.getState()
-  const { key } = event
   if (!typing.isActive) {
-    if (isPlacementTypingStartKey(key)) {
-      if (!options.begin?.(0)) return null
-      usePlacementTyping.getState().append(key)
-      return 'edit'
-    }
-    if (key === 'Tab' && options.tabBegins && options.begin?.(1)) return 'edit'
-    return null
-  }
-  if (key === 'Tab' || key === ',') {
-    typing.toggleField()
+    if (isPlacementTypingStartKey(key) && begin?.(0)) usePlacementTyping.getState().append(key)
+    else if (!(key === 'Tab' && tabBegins && begin?.(1))) return null
     return 'edit'
   }
   if (key === 'Enter') return 'commit'
@@ -159,19 +205,12 @@ export function routePlacementTypingKey(
     typing.clear()
     return 'clear'
   }
-  if (key === 'Backspace') {
-    typing.backspace()
-    return 'edit'
-  }
-  if (key === 'Delete') {
-    typing.setField(typing.activeField, '')
-    return 'edit'
-  }
-  if (isPlacementTypingKey(key)) {
-    typing.append(key)
-    return 'edit'
-  }
-  return null
+  if (key === 'Tab' || key === ',') typing.toggleField()
+  else if (key === 'Backspace') typing.backspace()
+  else if (key === 'Delete') typing.setField(typing.activeField, '')
+  else if (isPlacementTypingKey(key)) typing.append(key)
+  else return 'held'
+  return 'edit'
 }
 
 /** Parse options for a typed length: a bare number is read in the display unit. */
@@ -182,5 +221,50 @@ export function placementTypingLengthOptions(
   return {
     bareUnit: unit === 'imperial' ? 'in' : metricNotation === 'millimeters' ? 'mm' : 'm',
     system: unit === 'imperial' ? ('imperial' as const) : ('metric' as const),
+  }
+}
+
+/**
+ * The values typed, read in the units they were typed in: null for an empty field, undefined for
+ * what cannot be placed, text that is no measurement or a length that is not above zero.
+ */
+export function typedPlacementValues() {
+  const { isActive, labels, fields, typedIn } = usePlacementTyping.getState()
+  return ([0, 1] as const).map((field) => {
+    const [text, units] = [fields[field], typedIn[field]]
+    if (!(isActive && text.trim() && units)) return null
+    const value =
+      labels[field] === ANGLE_LABEL
+        ? parseMeasurement(text, { kind: 'angle', unitId: 'rad' }, { bareUnit: 'deg' })
+        : parseMeasurement(
+            text,
+            { kind: 'length', unitId: 'm' },
+            placementTypingLengthOptions(units.unit, units.metricNotation),
+          )
+    return value == null || (labels[field] === LENGTH_LABEL && value <= 0) ? undefined : value
+  }) as [number | null | undefined, number | null | undefined]
+}
+
+/** What a field of the entry says: its text and the unit a bare number is read in, or what it stands for. */
+export function placementTypingReading(
+  { labels, fields, typedIn, fieldDefaults }: PlacementTypingState,
+  field: PlacementTypingField,
+  { unit, metricNotation }: Units,
+): { typed: string; suffix: string; shown: string } {
+  const angle = labels[field] === ANGLE_LABEL
+  const [typed, units, value] = [fields[field], typedIn[field], fieldDefaults[field]]
+  const { bareUnit } = placementTypingLengthOptions(
+    units?.unit ?? unit,
+    units?.metricNotation ?? metricNotation,
+  )
+  return {
+    typed,
+    suffix: !/^[-+0-9.\s/]*$/.test(typed) ? '' : angle ? '°' : bareUnit === 'in' ? '"' : bareUnit,
+    shown:
+      value == null
+        ? ''
+        : angle
+          ? formatAngleRadians(value)
+          : formatLinearMeasurement(value, unit, metricNotation),
   }
 }

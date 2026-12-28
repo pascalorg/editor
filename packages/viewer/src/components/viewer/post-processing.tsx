@@ -6,7 +6,6 @@ import {
   Layers,
   Matrix4,
   NeutralToneMapping,
-  type Object3D,
   Scene,
   UnsignedByteType,
   Vector3,
@@ -56,7 +55,7 @@ import { refreshIsolation } from '../../lib/isolation'
 import { LayerPassIndex, LayerPassNode } from '../../lib/layer-pass'
 import { OVERLAY_LAYER, SCENE_LAYER, scenePassLayers, ZONE_LAYER } from '../../lib/layers'
 import { isLiveFrameHeld } from '../../lib/live-frame-hold'
-import { mergedOutline } from '../../lib/merged-outline-node'
+import { mergedOutline, sanitizeOutlineObjects } from '../../lib/merged-outline-node'
 import { setOverlaySceneDepth } from '../../lib/overlay-scene-depth'
 import { advanceTemporalTail } from '../../lib/perf-temporal-tail'
 import { GRADE_PARAMS } from '../../lib/post-fx-params'
@@ -177,21 +176,6 @@ const DEFAULT_HOVER_STYLE: HoverStyle = {
 
 export const DEFAULT_HOVER_STYLES: HoverStyles = {
   default: DEFAULT_HOVER_STYLE,
-}
-
-function sanitizeOutlineObjects(objects: Object3D[]) {
-  let nextIndex = 0
-
-  for (const object of objects) {
-    if (!(object && typeof object.id === 'number' && object.parent)) {
-      continue
-    }
-
-    objects[nextIndex] = object
-    nextIndex++
-  }
-
-  objects.length = nextIndex
 }
 
 const PostProcessingPasses = ({
@@ -519,7 +503,11 @@ const PostProcessingPasses = ({
           ? scenePass.getTexture('depth')
           : null
       setOverlaySceneDepth(overlayDepth)
-      const sampleEdgeDepth = createEdgeDepthSampler(scenePassDepth, camera)
+      const sampleEdgeDepth = createEdgeDepthSampler(
+        scenePassDepth,
+        camera,
+        (renderer as unknown as WebGPURenderer).reversedDepthBuffer,
+      )
       let scenePassNormal: any = null
       if (needsNormalMRT) {
         scenePass.setMRT(
@@ -572,6 +560,7 @@ const PostProcessingPasses = ({
       if (inkEnabled && scenePassDepth && scenePassNormal) {
         sceneColor = vec4(
           inkedEdges({
+            camera,
             sceneRgb: sceneColor.rgb,
             sampleDepth: sampleEdgeDepth,
             normalTex: scenePassNormal,

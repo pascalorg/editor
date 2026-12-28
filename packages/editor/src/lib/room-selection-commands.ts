@@ -1,4 +1,10 @@
-import { type AnyNodeId, type BuildingNode, type LevelNode, useScene } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  type BuildingNode,
+  type CeilingNode,
+  type LevelNode,
+  useScene,
+} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import type { SelectionModifierKeys } from '@pascal-app/viewer/ui'
 import { type RoomKey, shouldSelectRoom } from '@pascal-app/viewer/ui'
@@ -15,6 +21,26 @@ export function selectRoom(room: RoomKey) {
   })
   useViewer.getState().setHoveredId(null)
   useEditor.getState().selectRoom(room)
+}
+
+/**
+ * Selects a room's ceiling (its own before one merely linked to it) inside that room, so its corner,
+ * hole and height handles are in reach and Escape steps back to the room. False when it has none.
+ */
+export function selectRoomCeiling(zoneId: string): boolean {
+  const linked = (useScene.document.byKind('ceiling') as readonly CeilingNode[]).filter(
+    (ceiling) => ceiling.zoneId === zoneId,
+  )
+  const levelId = useScene.getState().nodes[zoneId as AnyNodeId]?.parentId
+  const ceiling =
+    linked.find((entry) => entry.parentId === levelId && entry.boundary === 'auto') ??
+    linked.find((entry) => entry.parentId === levelId) ??
+    linked[0]
+  if (!ceiling?.parentId) return false
+  if (useEditor.getState().phase === 'site') useEditor.getState().setPhase('building')
+  selectRoom({ levelId: ceiling.parentId, zoneId })
+  useViewer.getState().setSelection({ selectedIds: [ceiling.id] })
+  return true
 }
 
 export function popRoomSelection(): boolean {

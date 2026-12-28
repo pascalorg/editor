@@ -18,12 +18,8 @@ import {
   type WallNode as WallNodeType,
 } from '../schema'
 import { OPENING_SCENE, openingScene, WALL_OPENING_CASES } from './__fixtures__/wall-opening-cases'
-import {
-  clampDoorToWall,
-  doorStandsUnderWallTop,
-  placedDoorFace,
-  planWallOpening,
-} from './wall-openings'
+import { clampDoorToWall, doorStandsUnderWallTop } from './wall-opening-room'
+import { placedDoorFace, planWallOpening } from './wall-openings'
 
 // Layer 1 of 3: the operation both agent surfaces call. The cases are the spec.
 describe('planWallOpening', () => {

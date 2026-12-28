@@ -1,17 +1,28 @@
+import { resolveRoofCuts } from './roof-cuts'
+
+export { resolveRoofCuts } from './roof-cuts'
+
 import {
   type AnyNode,
   type AnyNodeId,
+  dirtyNodeIdsForKind,
+  drawsApartFromRoof,
+  editRecord,
   getEffectiveNode,
   getRoofPlanBounds,
   isIndependentRoofSegment,
+  isNativeRoof,
   type LiveTransform,
   nodeGeometryChanged,
   nodeRegistry,
   type RoofNode,
   type RoofPlanBounds,
   type RoofSegmentNode,
+  readSceneSnapshot,
   roofPlanBoundsOverlap,
   sceneRegistry,
+  subscribeSceneCommits,
+  underRoof,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
@@ -22,6 +33,7 @@ import { useEffect, useRef } from 'react'
 import type * as THREE from 'three'
 import { computeBoundsTree } from 'three-mesh-bvh'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
+import { markLiveOverridesDirty } from '../../lib/live-override-changes'
 import { registerPerfPendingReader } from '../../lib/perf-pending-work'
 import useViewer from '../../store/use-viewer'
 import { isRevealAssembling } from '../construction-reveal/construction-reveal'
@@ -30,10 +42,8 @@ import { setGeometryFailure, useGeometryStatus } from '../geometry/geometry-stat
 
 import {
   generateRoofSegmentGeometry as buildRoofSegmentRecipe,
-  clearRoofRecipeCache,
   createDegenerateRoofPlaceholder,
   generateMergedRoofGeometry,
-  type RoofCuts,
 } from './roof-recipe'
 
 export {
@@ -54,10 +64,57 @@ const pendingRoofUpdates = new Set<AnyNodeId>()
 const pendingIndependentSegments = new Set<AnyNodeId>()
 const previousRoofPlanBounds = new Map<AnyNodeId, RoofPlanBounds>()
 const MAX_ROOFS_PER_FRAME = 1
+/** How often a roof rebuilds while one of its segments is dragged; a release rebuilds at once. */
+export const LIVE_ROOF_REBUILD_MS = 80
+const liveBuiltAt = new Map<AnyNodeId, number>()
+/** What the last shell took: a roof with many cuts takes far longer than the pace to cut again. */
+let shellBuildMs = 0
 const MAX_SEGMENTS_PER_FRAME = 3
+/** When each roof was last merged under a gesture, and what that took. */
+const liveMerges = new Map<AnyNodeId, { at: number; took: number }>()
+
+/** Drops what is kept for the roofs and segments `gone` names. */
+function forgetRoofs(gone: (id: string) => boolean) {
+  for (const kept of [previousRoofPlanBounds, liveBuiltAt, liveMerges, mergedFrom])
+    for (const id of kept.keys()) if (gone(id)) kept.delete(id)
+}
+
+const gesturing = () =>
+  useLiveNodeOverrides.getState().overrides.size > 0 ||
+  useLiveTransforms.getState().transforms.size > 0
+
+/** Whether a gesture changes more of a roof or segment than what stands on it. */
+function isReshaped(id: string): boolean {
+  const override = useLiveNodeOverrides.getState().overrides.get(id as AnyNodeId)
+  return (
+    (!!override && Object.keys(override).some((key) => key !== 'children')) ||
+    useLiveTransforms.getState().transforms.get(id)?.hostLocal === true
+  )
+}
 
 /** What each roof's shell was last merged from: its node and its segments, as the store held them. */
 const mergedFrom = new Map<AnyNodeId, Map<string, AnyNode>>()
+
+/** Whether a node opens the roof it stands on and leaves the cutting to this system. */
+function cutsRoof(node: AnyNode): boolean {
+  const { cuts, roofAccessory } = nodeRegistry.forNode(node)?.capabilities ?? {}
+  return (
+    !!roofAccessory && !roofAccessory.dirtyHandledByOwnSystem && !!(cuts || roofAccessory.buildCut)
+  )
+}
+
+/**
+ * Queues the roof an opening is cut in, and its segment where that draws apart from the shell:
+ * that one is returned. The roofs around it are left alone.
+ */
+function queueCutHost(opening: AnyNode, nodes: Record<string, AnyNode>): AnyNodeId | null {
+  const segment = nodes[opening.parentId ?? '']
+  if (segment?.type !== 'roof-segment' || !segment.parentId) return null
+  pendingRoofUpdates.add(segment.parentId as AnyNodeId)
+  if (!drawsApartFromRoof(segment)) return null
+  pendingIndependentSegments.add(segment.id)
+  return segment.id
+}
 
 /** A roof's shell is merged from the roof and its segments; its faces of other kinds draw apart. */
 const shellInputIds = (roof: RoofNode, nodes: Record<string, AnyNode>): string[] => [
@@ -78,7 +135,7 @@ function rememberMergedInputs(roof: RoofNode, nodes: Record<string, AnyNode>) {
 function mergedFromStillHolds(roofId: AnyNodeId, nodes: Record<string, AnyNode>): boolean {
   const inputs = mergedFrom.get(roofId)
   const roof = nodes[roofId]
-  if (!inputs || roof?.type !== 'roof') return false
+  if (!inputs || !isNativeRoof(roof)) return false
   const ids = shellInputIds(roof, nodes)
   return ids.length === inputs.size && ids.every((id) => inputs.get(id) === nodes[id])
 }
@@ -129,10 +186,10 @@ function queueSiblingRoofUpdates(
     }
   }
   const currentRoof = nodes[roofId]
-  if (currentRoof?.type === 'roof') queueIndependent(currentRoof)
+  if (isNativeRoof(currentRoof)) queueIndependent(currentRoof)
   pendingRoofUpdates.add(roofId)
-  const roof = nodes[roofId]?.type === 'roof' ? getEffectiveNode(nodes[roofId]) : undefined
-  if (roof?.type !== 'roof' || !roof.parentId) return
+  const roof = isNativeRoof(nodes[roofId]) ? getEffectiveNode(nodes[roofId]) : undefined
+  if (!isNativeRoof(roof) || !roof.parentId) return
   const currentBounds = getRoofPlanBounds({
     position: roof.position,
     rotation: roof.rotation,
@@ -156,7 +213,7 @@ function queueSiblingRoofUpdates(
   if (!parent || !('children' in parent) || !Array.isArray(parent.children)) return
   for (const siblingId of parent.children) {
     const sibling = nodes[siblingId as AnyNodeId]
-    if (sibling?.type !== 'roof' || sibling.id === roofId) continue
+    if (!isNativeRoof(sibling) || sibling.id === roofId) continue
     const effectiveSibling = getEffectiveNode(sibling)
     const siblingBounds = getRoofPlanBounds({
       position: effectiveSibling.position,
@@ -212,6 +269,40 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
     [],
   )
 
+  useEffect(
+    () =>
+      markLiveOverridesDirty(
+        (node) => isNativeRoof(node) || node.type === 'roof-segment' || cutsRoof(node),
+      ),
+    [],
+  )
+
+  // What is kept to build a roof again goes with the roof, and all of it with the system.
+  useEffect(() => {
+    const stop = useScene.subscribe(({ nodes }, before) => {
+      if (nodes !== before.nodes) forgetRoofs((id) => !nodes[id as AnyNodeId])
+    })
+    return () => {
+      stop()
+      forgetRoofs(() => true)
+    }
+  }, [])
+
+  // A wall attached to a roof stands in for the roof's own wall there: the roof is cut again with it.
+  useEffect(
+    () =>
+      subscribeSceneCommits(({ before, current, changedNodeIds }) => {
+        const [was, is] = [readSceneSnapshot(before).nodes, readSceneSnapshot(current).nodes]
+        for (const id of (changedNodeIds ?? []) as Iterable<AnyNodeId>)
+          for (const wall of [was[id], is[id]]) {
+            const roof = underRoof(wall) ? is[wall.top.target as AnyNodeId] : undefined
+            if (isNativeRoof(roof))
+              for (const part of roof.children) useScene.getState().markDirty(part)
+          }
+      }),
+    [],
+  )
+
   // "Framing" opens the decks' structure band (`roofFramingDepth`): every segment, and so every
   // roof shell, rebuilds when it flips.
   useEffect(
@@ -219,8 +310,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
       useViewer.subscribe((state, previous) => {
         if (state.framingShown === previous.framingShown) return
         const scene = useScene.getState()
-        for (const node of Object.values(scene.nodes))
-          if (node.type === 'roof-segment') scene.markDirty(node.id)
+        for (const node of useScene.document.byKind('roof-segment')) scene.markDirty(node.id)
       }),
     [],
   )
@@ -231,9 +321,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
     if (rootNodeIds.length === 0) {
       pendingRoofUpdates.clear()
       pendingIndependentSegments.clear()
-      previousRoofPlanBounds.clear()
-      mergedFrom.clear()
-      clearRoofRecipeCache()
+      forgetRoofs(() => true)
       return
     }
 
@@ -244,12 +332,22 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
     )
       return
 
-    const nodes = useScene.document.view().nodes
+    const nodes = useScene.document.retainedView().nodes
     const framing = useViewer.getState().framingShown
 
     // --- Pass 1: Process dirty roof-segments (throttled) ---
     let segmentsProcessed = 0
-    new Set([...dirtyNodes, ...pendingIndependentSegments]).forEach((id) => {
+    const pending = new Set<AnyNodeId>([
+      ...dirtyNodeIdsForKind(dirtyNodes, 'roof-segment', nodes),
+      ...dirtyNodeIdsForKind(dirtyNodes, 'roof', nodes),
+      ...pendingIndependentSegments,
+    ])
+    for (const [kind, def] of nodeRegistry.kindEntries()) {
+      const accessory = def.capabilities?.roofAccessory
+      if (accessory && !accessory.dirtyHandledByOwnSystem)
+        for (const id of dirtyNodeIdsForKind(dirtyNodes, kind, nodes)) pending.add(id)
+    }
+    pending.forEach((id) => {
       const independentCascade = pendingIndependentSegments.has(id) && !dirtyNodes.has(id)
       const node = nodes[id]
       if (!node) {
@@ -261,17 +359,15 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
       // segment's parent roof so the merged shell re-CSGs with the new
       // cut. Non-cutting accessories (vents, panels, gutters, etc.) sit on
       // top of the shell and should not force a full roof merge.
-      const def = nodeRegistry.get(node.type)
+      const def = nodeRegistry.forNode(node)
       // Kinds with `dirtyHandledByOwnSystem` (door / window) reach the roof
       // through their own geometry system's parentId cascade instead —
       // their dirty marks belong to that system, not to this loop.
       const roofAccessory = def?.capabilities?.roofAccessory
       if (roofAccessory && !roofAccessory.dirtyHandledByOwnSystem) {
-        const segId = (node as { roofSegmentId?: string }).roofSegmentId
-        const seg = segId ? (nodes[segId as AnyNodeId] as RoofSegmentNode | undefined) : undefined
-        if (roofAccessory.buildCut && seg?.parentId) {
-          pendingRoofUpdates.add(seg.parentId as AnyNodeId)
-          if (isIndependentRoofSegment(seg)) useScene.getState().markDirty(seg.id)
+        if (cutsRoof(node)) {
+          const apart = queueCutHost(node, nodes)
+          if (apart) pending.add(apart)
         }
         clearDirty(id as AnyNodeId)
         return
@@ -285,6 +381,20 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
         // without zustand churn. When no override is set this returns the
         // scene node unchanged. Same pattern as DoorSystem / WallSystem.
         const effectiveSegment = getEffectiveNode(node as RoofSegmentNode)
+        // Its roof, and every roof and plane that touches it, is cut again on a rebuild: a drag
+        // paces that. The mark stays, so the last step is built whatever follows it.
+        const reshaped = isReshaped(id)
+        if (!reshaped) liveBuiltAt.delete(id)
+        else {
+          const now = performance.now()
+          // At most half of a drag goes to rebuilding; the arrows and the section keep moving.
+          const pace = Math.max(LIVE_ROOF_REBUILD_MS, 2 * shellBuildMs)
+          if (now - (liveBuiltAt.get(id) ?? Number.NEGATIVE_INFINITY) < pace) {
+            if (mesh) placeSegmentMesh(mesh, effectiveSegment)
+            return
+          }
+          liveBuiltAt.set(id, now)
+        }
         if (mesh) {
           // Only compute expensive individual CSG when the segment is actually rendered
           // (its parent group is visible = the roof is selected for editing)
@@ -313,12 +423,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
               mesh.geometry.dispose()
               mesh.geometry = createDegenerateRoofPlaceholder()
             }
-            mesh.position.set(
-              effectiveSegment.position[0],
-              effectiveSegment.position[1],
-              effectiveSegment.position[2],
-            )
-            mesh.rotation.y = effectiveSegment.rotation
+            placeSegmentMesh(mesh, effectiveSegment)
           }
           clearDirty(id as AnyNodeId)
         } else {
@@ -331,7 +436,9 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
           !independentCascade &&
           !(isRevealAssembling(parentId) && mergedFromStillHolds(parentId, nodes))
         ) {
-          queueSiblingRoofUpdates(parentId, nodes, id)
+          // Something moving over it changes its own roof alone.
+          if (effectiveSegment !== node && !reshaped) pendingRoofUpdates.add(parentId)
+          else queueSiblingRoofUpdates(parentId, nodes, id)
         }
         const roomShape =
           !mesh ||
@@ -339,7 +446,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
           mesh.geometry !== previousGeometry
         if (mesh) roomNodes.current.set(mesh, effectiveSegment)
         notifyNodeGeometryRebuilt(id, roomShape)
-      } else if (node.type === 'roof') {
+      } else if (isNativeRoof(node)) {
         queueSiblingRoofUpdates(id as AnyNodeId, nodes)
         clearDirty(id as AnyNodeId)
       }
@@ -347,11 +454,16 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
 
     // --- Pass 2: Process pending merged-roof updates (max 1 per frame) ---
     let roofsProcessed = 0
+    const live = gesturing()
     for (const id of pendingRoofUpdates) {
       if (roofsProcessed >= MAX_ROOFS_PER_FRAME) break
+      // A roof slow to merge leaves the frames between to the gesture; its last step, and the
+      // release, are always built.
+      const last = live ? liveMerges.get(id) : undefined
+      if (last && performance.now() - last.at < 2 * last.took) continue
 
       const node = nodes[id]
-      if (node?.type !== 'roof') {
+      if (!isNativeRoof(node)) {
         pendingRoofUpdates.delete(id)
         mergedFrom.delete(id)
         continue
@@ -367,8 +479,13 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
       // reveal) hides its shell, and must show it whole the moment it is captured.
       const previousGeometry = mergedMesh.geometry
       rememberMergedInputs(node as RoofNode, nodes)
+      const startedAt = performance.now()
       try {
         updateMergedRoofGeometry(node as RoofNode, group, nodes, framing)
+        const at = performance.now()
+        shellBuildMs = at - startedAt
+        if (live) liveMerges.set(id, { at, took: shellBuildMs })
+        else liveMerges.delete(id)
       } catch (error) {
         setGeometryFailure(node.id, 'build-failed')
         console.error('Roof rebuild failed:', error)
@@ -431,50 +548,15 @@ function updateRoofSegmentGeometry(
     newGeo.dispose()
   }
 
-  mesh.position.set(node.position[0], node.position[1], node.position[2])
-  mesh.rotation.y = node.rotation
+  placeSegmentMesh(mesh, node)
   adapter?.syncGeometry(node, mesh)
 }
 
-/**
- * Subtract every hosted accessory cut (`capabilities.roofAccessory.
- * buildCut`) from a segment's brushes, in SEGMENT-LOCAL space. Shared by
- * the merged-shell path AND the per-segment path (full edit mode /
- * painted segments) — without the latter, selecting a segment used to
- * swap the merged shell for uncut per-segment meshes and every door /
- * window / skylight hole vanished until deselect. Children are read
- * live-effective so an in-flight handle drag carves the live hole.
- * Registry-driven so the viewer never names a kind.
- */
-
-export function resolveRoofCuts(
-  nodes: Record<string, AnyNode>,
-  host: RoofNode | RoofSegmentNode,
-): RoofCuts {
-  const cuts: RoofCuts = {}
-  const segments = host.type === 'roof-segment' ? [host] : host.children.map((id) => nodes[id])
-  for (const node of segments) {
-    if (node?.type !== 'roof-segment') continue
-    for (const id of node.children ?? []) {
-      const child = nodes[id]
-      if (!child || child.metadata?.isTransient) continue
-      const capability = nodeRegistry.get(child.type)?.capabilities.roofAccessory
-      const geometry = capability?.buildCut?.(child, node)
-      if (!geometry) continue
-      const position = geometry.getAttribute('position')
-      cuts[node.id] ??= []
-      cuts[node.id]!.push({
-        positions: Array.from({ length: position.count * 3 }, (_, i) =>
-          position.getComponent(Math.floor(i / 3), i % 3),
-        ),
-        indices: geometry.index ? Array.from(geometry.index.array) : undefined,
-        scope: capability?.cutScope ?? 'all',
-      })
-      geometry.dispose()
-    }
-  }
-  return cuts
+function placeSegmentMesh(mesh: THREE.Mesh, { position, rotation }: RoofSegmentNode) {
+  mesh.position.set(position[0], position[1], position[2])
+  mesh.rotation.y = rotation
 }
+
 export function generateRoofSegmentGeometry(
   node: RoofSegmentNode,
   nodes?: Record<string, AnyNode>,
@@ -537,7 +619,7 @@ export function effectiveRoofNodes(nodes: Record<string, AnyNode>) {
   const overrides = useLiveNodeOverrides.getState().overrides
   const transforms = useLiveTransforms.getState().transforms
   if (!overrides.size && !transforms.size) return nodes
-  const effective = { ...nodes }
+  const effective = editRecord(nodes)
   for (const id of overrides.keys()) if (nodes[id]) effective[id] = getEffectiveNode(nodes[id]!)
   for (const [id, transform] of transforms)
     if (effective[id] && transform.hostLocal)
@@ -555,12 +637,13 @@ export function queueRoofLiveTransforms(
   previous: ReadonlyMap<string, LiveTransform>,
 ) {
   if (next === previous) return
-  const nodes = useScene.document.view().nodes
+  const nodes = useScene.document.retainedView().nodes
   for (const id of new Set([...next.keys(), ...previous.keys()])) {
     const now = next.get(id)
     const before = previous.get(id)
     if (now === before || !(now?.hostLocal || before?.hostLocal)) continue
     const segment = nodes[id as AnyNodeId]
+    if (segment && cutsRoof(segment)) queueCutHost(segment, nodes)
     if (segment?.type !== 'roof-segment' || !segment.parentId) continue
     queueSiblingRoofUpdates(segment.parentId as AnyNodeId, nodes, segment.id as AnyNodeId)
     if (isIndependentRoofSegment(getEffectiveNode(segment)))

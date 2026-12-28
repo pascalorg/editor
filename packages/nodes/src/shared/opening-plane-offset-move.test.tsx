@@ -6,11 +6,13 @@ import {
   clearSceneHistory,
   DoorNode,
   getRoofSegmentWallFaces,
+  initializeWallLayout,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
   sceneRegistry,
   spatialGridManager,
+  surfaceOf,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
@@ -88,6 +90,7 @@ function seedScene(kind: 'door' | 'window'): DoorNode | WindowNode {
   })
   const level = LevelNode.parse({ id: LEVEL_ID, children: [WALL_A_ID, WALL_B_ID], level: 0 })
   const building = BuildingNode.parse({ id: 'building_plane-offset', children: [LEVEL_ID] })
+  initializeWallLayout([wallA, wallB, node])
   useScene.setState({
     nodes: {
       [building.id]: building,
@@ -257,7 +260,7 @@ for (const finish of ['commit', 'cancel'] as const) {
       gesture.preview({
         host: segment,
         feature: face.id,
-        point: [x, node.height / 2, 0],
+        point: surfaceOf(segment, face.id)!.frame(x, node.height / 2).position,
         parentId: LEVEL_ID,
         gridStep: 0,
         view: '3d',

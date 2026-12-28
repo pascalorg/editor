@@ -3,6 +3,7 @@ import { doorPositionForFacing } from '../lib/door-opening'
 import { parseMaterialColor } from '../material-library'
 import type { AnyNode } from '../schema'
 import { parseNode } from '../schema/compiled-node-parsers'
+import { isNativeDoor } from '../schema/element-base-kinds'
 import { finishSurface, requireMaterialRef } from './material-refs'
 
 /**
@@ -87,6 +88,9 @@ export function honestNodePatch(
   for (const [key, value] of Object.entries(data))
     sent[key] = value === null || (isPreset(key) && value === '') ? undefined : value
 
+  // A one-field review annotation must not erase the occurrence's other properties.
+  if (isRecord(sent.distribution))
+    sent.distribution = { ...current.distribution, ...sent.distribution }
   const merged: Record<string, unknown> = { ...current, ...sent }
   for (const [key, value] of Object.entries(sent)) if (value === undefined) delete merged[key]
   const parsed = parseNode(merged)
@@ -140,8 +144,8 @@ export function honestNodePatch(
       )
   }
   if (
-    current.type === 'door' &&
-    parsed.data.type === 'door' &&
+    isNativeDoor(current) &&
+    isNativeDoor(parsed.data) &&
     ('rotation' in sent || 'side' in sent)
   ) {
     const next = parsed.data

@@ -24,6 +24,7 @@ import {
   metersToLinearUnit,
   parseLinearMeasurementInput,
   sceneRegistry,
+  TUNING,
   useLocale,
   useScene,
 } from '@pascal-app/core'
@@ -31,7 +32,9 @@ import {
   commitMeasurementDraft,
   EDITOR_LAYER,
   finishMeasurementDraft,
+  type HeldPress,
   handleMeasurementDraftEscape,
+  holdMeasurementPoint,
   isAlignmentGuideActive,
   isGridSnapActive,
   type MeasurementAxis,
@@ -40,6 +43,7 @@ import {
   type MeasurementPoint,
   markToolCancelConsumed,
   measurementPolygonMidpoints,
+  measurementVertexSnapAnchors,
   useEditor,
   useInteractionScope,
   useMeasurementDraft,
@@ -82,19 +86,12 @@ import {
   type MeasurementAxisSurfaceIntersection as QueriedAxisSurfaceIntersection,
 } from './surface-query'
 
-const AXIS_SNAP_DISTANCE_PX = 16
-const AXIS_SNAP_RELEASE_DISTANCE_PX = 24
-const PROXIMITY_GUIDE_DISTANCE_PX = 40
-const VERTEX_HANDLE_DISTANCE_PX = 12
-const MIDPOINT_HANDLE_DISTANCE_PX = 10
-const VERTEX_DRAG_ACTIVATION_PX = 4
 const AXIS_GUIDE_HALF_LENGTH = 20
 const AXIS_INTERSECTION_MARKER_RADIUS_PX = 8
 const SURFACE_RETICLE_RADIUS_PX = 16
 const MAX_DRAFT_DASH_SEGMENTS = 512
 const SURFACE_VERIFY_HALF_SPAN = 0.08
 const SURFACE_VERIFY_TOLERANCE = 0.012
-const SEMANTIC_FEATURE_SNAP_DISTANCE = 0.2
 const AXIS_INTERSECTION_MIN_DISTANCE = 0.05
 const MAX_AXIS_INTERSECTIONS_PER_DIRECTION = 4
 const DRAFT_COLOR = MEASUREMENT_ACTIVE_COLOR
@@ -204,9 +201,9 @@ export function projectMeasurementPointToPlanarAxes(
 
 export function selectClosestVerifiedAxisProjection(
   candidates: readonly MeasurementAxisCandidate[],
-  threshold = AXIS_SNAP_DISTANCE_PX,
+  threshold = TUNING.measure.axisPx,
   lockedAxis: MeasurementAxis | null = null,
-  releaseThreshold = AXIS_SNAP_RELEASE_DISTANCE_PX,
+  releaseThreshold = TUNING.measure.axisHeldPx,
   lockedFrom: MeasurementPoint | null = null,
 ): MeasurementAxisProjection | null {
   const closest = selectClosestAxisCandidate(
@@ -221,9 +218,9 @@ export function selectClosestVerifiedAxisProjection(
 
 export function selectAxisCandidateForSurfaceVerification<T extends MeasurementAxisCandidate>(
   candidates: readonly T[],
-  threshold = AXIS_SNAP_DISTANCE_PX,
+  threshold = TUNING.measure.axisPx,
   lockedAxis: MeasurementAxis | null = null,
-  releaseThreshold = AXIS_SNAP_RELEASE_DISTANCE_PX,
+  releaseThreshold = TUNING.measure.axisHeldPx,
   lockedFrom: MeasurementPoint | null = null,
 ): T | null {
   if (lockedAxis) {
@@ -246,28 +243,9 @@ export function selectAxisCandidateForSurfaceVerification<T extends MeasurementA
   }, null)
 }
 
-export function measurementVertexSnapAnchors(
-  points: readonly MeasurementPoint[],
-  index: number,
-  polygon: boolean,
-): MeasurementPoint[] {
-  if (!Number.isInteger(index) || index < 0 || index >= points.length || points.length < 2)
-    return []
-  const neighborIndices =
-    polygon && points.length >= 3
-      ? [(index - 1 + points.length) % points.length, (index + 1) % points.length]
-      : [index - 1, index + 1]
-  return Array.from(new Set(neighborIndices))
-    .filter(
-      (neighborIndex) =>
-        neighborIndex >= 0 && neighborIndex < points.length && neighborIndex !== index,
-    )
-    .map((neighborIndex) => [...points[neighborIndex]!] as MeasurementPoint)
-}
-
 export function selectClosestMeasurementVertexIndex(
   screenDistances: readonly number[],
-  threshold = VERTEX_HANDLE_DISTANCE_PX,
+  threshold = TUNING.measure.pointPx,
 ): number | null {
   let closestIndex: number | null = null
   let closestDistance = threshold
@@ -658,9 +636,9 @@ export function resolveSurfacePoint(
   })
   const candidateToVerify = selectAxisCandidateForSurfaceVerification(
     projectedCandidates,
-    AXIS_SNAP_DISTANCE_PX,
+    TUNING.measure.axisPx,
     lockedGuide?.axis ?? null,
-    AXIS_SNAP_RELEASE_DISTANCE_PX,
+    TUNING.measure.axisHeldPx,
     lockedGuide?.from ?? null,
   )
   if (candidateToVerify) {
@@ -678,9 +656,9 @@ export function resolveSurfacePoint(
   }
   const selected = selectClosestAxisCandidate(
     projectedCandidates,
-    AXIS_SNAP_DISTANCE_PX,
+    TUNING.measure.axisPx,
     lockedGuide?.axis ?? null,
-    AXIS_SNAP_RELEASE_DISTANCE_PX,
+    TUNING.measure.axisHeldPx,
     lockedGuide?.from ?? null,
   )
 
@@ -700,8 +678,7 @@ export function resolveSurfacePoint(
 
   const passive = projectedCandidates
     .filter(
-      (candidate) =>
-        !candidate.proximity || candidate.screenDistance <= PROXIMITY_GUIDE_DISTANCE_PX,
+      (candidate) => !candidate.proximity || candidate.screenDistance <= TUNING.measure.guidePx,
     )
     .reduce<(typeof projectedCandidates)[number] | null>(
       (closest, candidate) =>
@@ -718,7 +695,7 @@ export function resolveSurfacePoint(
 
 export function associateSurfaceHit(
   hit: LocalSurfaceHit,
-  maxDistance = SEMANTIC_FEATURE_SNAP_DISTANCE,
+  maxDistance = TUNING.measure.feature,
 ): LocalSurfaceHit & {
   anchor?: MeasurementFeatureAnchor
   semantic?: {
@@ -1774,18 +1751,7 @@ export const MeasurementTool: FC = () => {
   const kind = isMeasurementKind(storedKind) ? storedKind : 'distance'
   const raycaster = useRef(new Raycaster())
   const pointer = useRef(new Vector2())
-  const vertexGesture = useRef<{
-    pointerId: number
-    source: 'vertex' | 'midpoint'
-    index: number
-    startX: number
-    startY: number
-    engaged: boolean
-    previousInputDragging: boolean
-    previousCursor: string
-  } | null>(null)
-  const suppressNextClick = useRef(false)
-  const cancelVertexGesture = useRef<() => void>(() => {})
+  const heldPoint = useRef<HeldPress | null>(null)
   const surfaceQuery = useMemo(() => createMeasurementSurfaceQuerySession(scene), [scene])
 
   useEffect(() => {
@@ -1795,14 +1761,14 @@ export const MeasurementTool: FC = () => {
   useEffect(() => () => surfaceQuery.dispose(), [surfaceQuery])
 
   useEffect(() => {
-    cancelVertexGesture.current()
+    heldPoint.current?.cancel()
     useMeasurementDraft.getState().setKind(kind)
   }, [kind])
 
   useEffect(() => {
     const draft = useMeasurementDraft.getState()
     if (draft.levelId && draft.levelId !== currentLevelId) {
-      cancelVertexGesture.current()
+      heldPoint.current?.cancel()
       draft.reset()
     }
   }, [currentLevelId])
@@ -1825,7 +1791,7 @@ export const MeasurementTool: FC = () => {
       const owner = draft.owner
       if (!owner) return
       markToolCancelConsumed()
-      cancelVertexGesture.current()
+      heldPoint.current?.cancel()
       handleMeasurementDraftEscape(owner, owner === '2d' ? [0, 1, 0] : undefined)
     }
     emitter.on('tool:cancel', onCancel)
@@ -1863,7 +1829,7 @@ export const MeasurementTool: FC = () => {
       event: MouseEvent | PointerEvent,
       levelObject: Object3D,
       points: readonly MeasurementPoint[],
-      threshold = VERTEX_HANDLE_DISTANCE_PX,
+      threshold = TUNING.measure.pointPx,
     ) =>
       selectClosestMeasurementVertexIndex(
         points.map((point) =>
@@ -1877,23 +1843,6 @@ export const MeasurementTool: FC = () => {
         threshold,
       )
 
-    const clearVertexGesture = (finish: boolean) => {
-      const gesture = vertexGesture.current
-      if (!gesture) return
-      if (gesture.engaged) {
-        const draft = useMeasurementDraft.getState()
-        if (finish) draft.finishVertexDrag('3d')
-        else draft.cancelVertexDrag('3d')
-        useViewer.getState().setInputDragging(gesture.previousInputDragging)
-      }
-      document.body.style.cursor = gesture.previousCursor
-      if (canvas.hasPointerCapture?.(gesture.pointerId)) {
-        canvas.releasePointerCapture(gesture.pointerId)
-      }
-      vertexGesture.current = null
-    }
-    cancelVertexGesture.current = () => clearVertexGesture(false)
-
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || useViewer.getState().cameraDragging) return
       const draft = useMeasurementDraft.getState()
@@ -1901,7 +1850,7 @@ export const MeasurementTool: FC = () => {
       if (draft.kind === 'distance') return
       const levelObject = getLevelObject()
       if (!levelObject) return
-      const threshold = event.pointerType === 'touch' ? 22 : VERTEX_HANDLE_DISTANCE_PX
+      const threshold = event.pointerType === 'touch' ? 22 : TUNING.measure.pointPx
       const vertexIndex = closestVertexIndex(event, levelObject, draft.points, threshold)
       const midpointIndex =
         vertexIndex === null
@@ -1909,22 +1858,46 @@ export const MeasurementTool: FC = () => {
               event,
               levelObject,
               measurementPolygonMidpoints(draft.points).map((midpoint) => midpoint.point),
-              event.pointerType === 'touch' ? 18 : MIDPOINT_HANDLE_DISTANCE_PX,
+              event.pointerType === 'touch' ? 18 : TUNING.measure.middlePx,
             )
           : null
       if (vertexIndex === null && midpointIndex === null) return
       consume(event)
-      canvas.setPointerCapture?.(event.pointerId)
-      vertexGesture.current = {
-        pointerId: event.pointerId,
+      heldPoint.current = holdMeasurementPoint({
+        owner: '3d',
+        press: event,
         source: vertexIndex !== null ? 'vertex' : 'midpoint',
         index: vertexIndex ?? midpointIndex!,
-        startX: event.clientX,
-        startY: event.clientY,
-        engaged: false,
-        previousInputDragging: useViewer.getState().inputDragging,
-        previousCursor: document.body.style.cursor,
-      }
+        read: (move, anchorOrAnchors) => {
+          const { kind, collectionPlane, axisGuide } = useMeasurementDraft.getState()
+          const applyMagneticSnap = !move.altKey
+          const resolved = surfaceQuery.resolvePointer({
+            event: move,
+            camera,
+            canvas,
+            levelObject,
+            anchorOrAnchors,
+            lockedGuide: applyMagneticSnap && axisGuide?.snapped ? axisGuide : null,
+            planarProximityAnchors: getPlanarProximityAnchors(),
+            surfacePreference: measurementPolygonSurfacePreference(
+              kind,
+              collectionPlane,
+              applyMagneticSnap,
+            ),
+            applyMagneticSnap,
+            showAlignmentGuides: isAlignmentGuideActive(),
+          })
+          return (
+            resolved && {
+              hit: associateSurfaceHit(
+                resolved.hit,
+                applyMagneticSnap ? TUNING.measure.feature : SURFACE_VERIFY_TOLERANCE,
+              ),
+              guide: resolved.guide,
+            }
+          )
+        },
+      })
     }
 
     const onPointerMove = (event: PointerEvent) => {
@@ -1933,75 +1906,7 @@ export const MeasurementTool: FC = () => {
       const levelObject = getLevelObject()
       if (!levelObject) return
 
-      const gesture = vertexGesture.current
-      if (gesture?.pointerId === event.pointerId) {
-        consume(event)
-        if (!gesture.engaged) {
-          if (
-            Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) <
-            VERTEX_DRAG_ACTIVATION_PX
-          ) {
-            return
-          }
-          const began =
-            gesture.source === 'vertex'
-              ? draft.beginVertexDrag('3d', gesture.index)
-              : draft.beginMidpointVertexDrag('3d', gesture.index)
-          if (!began) {
-            clearVertexGesture(false)
-            return
-          }
-          if (gesture.source === 'midpoint') gesture.index += 1
-          gesture.engaged = true
-          useViewer.getState().setInputDragging(true)
-          document.body.style.cursor = 'grabbing'
-        }
-
-        const activeDraft = useMeasurementDraft.getState()
-        const anchors = measurementVertexSnapAnchors(
-          activeDraft.points,
-          gesture.index,
-          activeDraft.kind === 'area' ||
-            activeDraft.kind === 'perimeter' ||
-            activeDraft.kind === 'volume',
-        )
-        const applyMagneticSnap = !event.altKey
-        const resolved = surfaceQuery.resolvePointer({
-          event,
-          camera,
-          canvas,
-          levelObject,
-          anchorOrAnchors: anchors,
-          lockedGuide:
-            applyMagneticSnap && activeDraft.axisGuide?.snapped ? activeDraft.axisGuide : null,
-          planarProximityAnchors: getPlanarProximityAnchors(),
-          surfacePreference: measurementPolygonSurfacePreference(
-            activeDraft.kind,
-            activeDraft.collectionPlane,
-            applyMagneticSnap,
-          ),
-          applyMagneticSnap,
-          showAlignmentGuides: isAlignmentGuideActive(),
-        })
-        if (resolved) {
-          const hit = associateSurfaceHit(
-            resolved.hit,
-            applyMagneticSnap ? SEMANTIC_FEATURE_SNAP_DISTANCE : SURFACE_VERIFY_TOLERANCE,
-          )
-          activeDraft.updateDraggedVertex(
-            '3d',
-            {
-              point: hit.point,
-              normal: hit.normal,
-              targetNodeId: hit.targetNodeId,
-              anchor: hit.anchor,
-              semantic: hit.semantic,
-            },
-            resolved.guide,
-          )
-        }
-        return
-      }
+      if (heldPoint.current?.active) return
 
       if (draft.owner === '3d' && draft.stage === 'extruding' && draft.baseNormal) {
         const height = extrusionHeightFromPointer(
@@ -2041,7 +1946,7 @@ export const MeasurementTool: FC = () => {
         resolved
           ? associateSurfaceHit(
               resolved.hit,
-              applyMagneticSnap ? SEMANTIC_FEATURE_SNAP_DISTANCE : SURFACE_VERIFY_TOLERANCE,
+              applyMagneticSnap ? TUNING.measure.feature : SURFACE_VERIFY_TOLERANCE,
             )
           : null,
         resolved?.guide ?? null,
@@ -2049,35 +1954,10 @@ export const MeasurementTool: FC = () => {
     }
 
     const onPointerLeave = () => {
-      if (vertexGesture.current) return
+      if (heldPoint.current?.active) return
       const draft = useMeasurementDraft.getState()
       if (draft.stage !== 'collecting') return
       if (!draft.owner || draft.owner === '3d') draft.setHover('3d', null)
-    }
-
-    const onPointerUp = (event: PointerEvent) => {
-      const gesture = vertexGesture.current
-      if (!gesture || gesture.pointerId !== event.pointerId) return
-      consume(event)
-      const wasEngaged = gesture.engaged
-      const source = gesture.source
-      const vertexIndex = gesture.index
-      clearVertexGesture(true)
-      if (!wasEngaged && source === 'vertex') {
-        const draft = useMeasurementDraft.getState()
-        if (vertexIndex === 0 && draft.points.length >= 3) finishMeasurementDraft('3d')
-      }
-      suppressNextClick.current = true
-      setTimeout(() => {
-        suppressNextClick.current = false
-      }, 300)
-    }
-
-    const onPointerCancel = (event: PointerEvent) => {
-      const gesture = vertexGesture.current
-      if (!gesture || gesture.pointerId !== event.pointerId) return
-      consume(event)
-      clearVertexGesture(false)
     }
 
     const onClick = (event: MouseEvent) => {
@@ -2085,10 +1965,6 @@ export const MeasurementTool: FC = () => {
       const draft = useMeasurementDraft.getState()
       if (draft.owner && draft.owner !== '3d') return
       consume(event)
-      if (suppressNextClick.current) {
-        suppressNextClick.current = false
-        return
-      }
       if (event.detail > 1) return
 
       if (draft.owner === '3d' && draft.stage === 'extruding') {
@@ -2127,7 +2003,7 @@ export const MeasurementTool: FC = () => {
       if (!resolved) return
       const hit = associateSurfaceHit(
         resolved.hit,
-        applyMagneticSnap ? SEMANTIC_FEATURE_SNAP_DISTANCE : SURFACE_VERIFY_TOLERANCE,
+        applyMagneticSnap ? TUNING.measure.feature : SURFACE_VERIFY_TOLERANCE,
       )
       if (!draft.addPoint('3d', hit.point, hit.anchor, hit.normal)) return
       if (useMeasurementDraft.getState().stage === 'ready') commitMeasurementDraft('3d')
@@ -2138,10 +2014,6 @@ export const MeasurementTool: FC = () => {
       if (draft.owner !== '3d' || draft.stage !== 'collecting') return
       if (draft.kind === 'distance' || draft.kind === 'angle') return
       consume(event)
-      if (suppressNextClick.current) {
-        suppressNextClick.current = false
-        return
-      }
       finishMeasurementDraft('3d')
     }
 
@@ -2161,29 +2033,20 @@ export const MeasurementTool: FC = () => {
       }
     }
 
-    const onBlur = () => clearVertexGesture(false)
-
     canvas.addEventListener('pointerdown', onPointerDown, true)
     canvas.addEventListener('pointermove', onPointerMove, true)
-    canvas.addEventListener('pointerup', onPointerUp, true)
-    canvas.addEventListener('pointercancel', onPointerCancel, true)
     canvas.addEventListener('pointerleave', onPointerLeave, true)
     canvas.addEventListener('click', onClick, true)
     canvas.addEventListener('dblclick', onDoubleClick, true)
     document.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('blur', onBlur)
     return () => {
-      cancelVertexGesture.current = () => {}
-      clearVertexGesture(false)
+      heldPoint.current?.cancel('unmount')
       canvas.removeEventListener('pointerdown', onPointerDown, true)
       canvas.removeEventListener('pointermove', onPointerMove, true)
-      canvas.removeEventListener('pointerup', onPointerUp, true)
-      canvas.removeEventListener('pointercancel', onPointerCancel, true)
       canvas.removeEventListener('pointerleave', onPointerLeave, true)
       canvas.removeEventListener('click', onClick, true)
       canvas.removeEventListener('dblclick', onDoubleClick, true)
       document.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('blur', onBlur)
     }
   }, [camera, currentLevelId, gl, surfaceQuery])
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { trackCullingHooks } from './layer-pass'
 import { BATCHED_LAYER, SCENE_LAYER } from './layers'
 import { timeSpan } from './perf-tracks'
 import { isSetAsideForRender } from './scene-matrices'
@@ -44,12 +45,12 @@ type Occluder = {
   positions: Float32Array
   /** Vertex indices of the triangles worth rasterizing. */
   triangles: Uint32Array
-  doubleSided: boolean
 }
 
 export type OcclusionStats = {
   occluders: number
   triangles: number
+  projectedVertices: number
   tested: number
   culled: number
   ms: number
@@ -81,7 +82,14 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
     { positions: Float32Array; triangles: Uint32Array } | null
   >()
   const culled = new Set<THREE.Mesh>()
-  const stats: OcclusionStats = { occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 }
+  const stats: OcclusionStats = {
+    occluders: 0,
+    triangles: 0,
+    projectedVertices: 0,
+    tested: 0,
+    culled: 0,
+    ms: 0,
+  }
 
   let width = WIDTH
   let height = 0
@@ -129,19 +137,20 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
    * it, unless the level display holds it back (solo's shadow-only, isolation).
    */
   const drawn = (mesh: THREE.Mesh, occluder: boolean) => {
-    if (!shown(mesh)) return false
-    if (mesh.layers.isEnabled(SCENE_LAYER)) return true
+    // Exact inspection can isolate thousands of original meshes. Check
+    // cheap layer bits before walking and memoizing their ancestor chains.
+    if (mesh.layers.isEnabled(SCENE_LAYER)) return shown(mesh)
     if (!occluder || !mesh.layers.isEnabled(BATCHED_LAYER)) return false
     const reasons = heldReasons(mesh)
-    if (!reasons) return true
+    if (!reasons) return shown(mesh)
     for (const reason of reasons)
       if (reason !== 'batched' && reason !== 'wall-batched') return false
-    return true
+    return shown(mesh)
   }
 
   function list() {
-    occluders = []
-    occludees = []
+    occluders.length = 0
+    occludees.length = 0
     root.traverse((object) => {
       const mesh = object as THREE.Mesh
       if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return
@@ -159,7 +168,6 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
           occluders.push({
             mesh,
             ...shape,
-            doubleSided: (mesh.material as THREE.Material).side !== THREE.FrontSide,
           })
         }
       }
@@ -201,7 +209,7 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
     near = Math.max(1e-3, (camera as THREE.PerspectiveCamera).near ?? 0.1)
     view.copy(camera.matrixWorldInverse)
     viewProjection.multiplyMatrices(camera.projectionMatrix, view)
-    frustum.setFromProjectionMatrix(viewProjection, camera.coordinateSystem)
+    frustum.setFromProjectionMatrix(viewProjection, camera.coordinateSystem, camera.reversedDepth)
     p = camera.projectionMatrix.elements
 
     // 1. Occluders → nearest depth key per pixel.
@@ -209,11 +217,12 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
     depth.fill(Number.NEGATIVE_INFINITY)
     let occluderCount = 0
     let triangles = 0
+    let projectedVertices = 0
     // Pixels per metre at unit distance (perspective) or anywhere (orthographic).
     const pixelsPerMetre = (p[5]! * height) / 2
     for (const occluder of occluders) {
       const mesh = occluder.mesh
-      if (!drawn(mesh, true)) continue
+      if (!drawn(mesh, true) || !opaque(mesh)) continue
       sphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld)
       if (!frustum.intersectsSphere(sphere)) continue
       sphere.center.applyMatrix4(view)
@@ -225,6 +234,7 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
       const m = modelView.elements
       const positions = occluder.positions
       const vertexCount = positions.length / 3
+      projectedVertices += vertexCount
       if (scratch.length < vertexCount * 3) {
         scratch = new Float32Array(vertexCount * 6)
         screen = new Float64Array(vertexCount * 6)
@@ -243,7 +253,8 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
       }
       const list = occluder.triangles
       // A mirrored transform flips which side faces the camera.
-      const cullSide = occluder.doubleSided ? 0 : modelView.determinant() < 0 ? -1 : 1
+      const cullSide =
+        mesh.material.side === THREE.DoubleSide ? 0 : modelView.determinant() < 0 ? -1 : 1
       for (let t = 0; t < list.length; t += 3) {
         const a = list[t]! * 3
         const b = list[t + 1]! * 3
@@ -262,26 +273,27 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
       depth[i] =
         key === Number.NEGATIVE_INFINITY ? Number.POSITIVE_INFINITY : perspective ? 1 / key : -key
     }
+    // The farthest of nine distances is the farthest of three row maxima.
+    // Both passes use the existing buffers and replicate the boundary pixels.
+    for (let row = 0; row < depth.length; row += width) {
+      const end = row + width - 1
+      eroded[row] = Math.max(depth[row]!, depth[row + 1]!)
+      for (let i = row + 1; i < end; i++) {
+        eroded[i] = Math.max(depth[i - 1]!, depth[i]!, depth[i + 1]!)
+      }
+      eroded[end] = Math.max(depth[end - 1]!, depth[end]!)
+    }
     for (let y = 0; y < height; y++) {
       const up = Math.max(0, y - 1) * width
       const row = y * width
       const down = Math.min(height - 1, y + 1) * width
       for (let x = 0; x < width; x++) {
-        const l = Math.max(0, x - 1)
-        const r = Math.min(width - 1, x + 1)
-        eroded[row + x] = Math.max(
-          depth[up + l]!,
-          depth[up + x]!,
-          depth[up + r]!,
-          depth[row + l]!,
-          depth[row + x]!,
-          depth[row + r]!,
-          depth[down + l]!,
-          depth[down + x]!,
-          depth[down + r]!,
-        )
+        depth[row + x] = Math.max(eroded[up + x]!, eroded[row + x]!, eroded[down + x]!)
       }
     }
+    const scratchDepth = eroded
+    eroded = depth
+    depth = scratchDepth
     let source: { w: number; h: number; data: Float32Array } = {
       w: width,
       h: height,
@@ -319,6 +331,7 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
 
     stats.occluders = occluderCount
     stats.triangles = triangles
+    stats.projectedVertices = projectedVertices
     stats.tested = tested
     stats.culled = culled.size
     stats.ms = performance.now() - start
@@ -571,6 +584,10 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
   function signature() {
     shownCache.clear()
     let h = 0
+    // Opacity can change without a transform or visibility change.
+    for (const { mesh } of occluders) {
+      if (opaque(mesh)) h += (mesh.id + 1) * (mesh.material.side + 1)
+    }
     for (let i = 0; i < occludees.length; i++) {
       const mesh = occludees[i]!
       if (!drawn(mesh, true)) continue
@@ -641,7 +658,10 @@ export function attachOcclusionCuller({
       computedFor = null
       return
     }
-    if (active || camera !== getCamera()) return
+    if (camera !== getCamera()) return
+    // Three may skip onAfterRender on a failed pass. Always recheck the
+    // pose when starting another render, even with the same camera.
+    active = null
     const now = performance.now() / 1000
     // The pose and lens, not the projection matrix: temporal AA jitters that every frame.
     readPose(camera, pose)
@@ -666,12 +686,18 @@ export function attachOcclusionCuller({
     if (active === args[2]) active = null
     previousAfter.apply(this, args)
   }
+  const forgetHooks =
+    previousBefore === THREE.Object3D.prototype.onBeforeRender &&
+    previousAfter === THREE.Object3D.prototype.onAfterRender
+      ? trackCullingHooks(scene)
+      : undefined
   pipeline.isCulled = function (object, camera) {
     if (camera === active && culled.has(object)) return true
     return previousCulled.call(this, object, camera)
   }
 
   return () => {
+    forgetHooks?.()
     scene.onBeforeRender = previousBefore
     scene.onAfterRender = previousAfter
     if (ownCulled) pipeline.isCulled = previousCulled
@@ -726,7 +752,46 @@ function occluderShape(
     c.fromArray(positions, ic * 3).sub(a)
     if (b.cross(c).length() / 2 >= MIN_TRIANGLE_AREA) kept.push(ia, ib, ic)
   }
-  return kept.length ? { positions, triangles: new Uint32Array(kept) } : null
+  if (!kept.length) return null
+  const triangles = new Uint32Array(kept)
+  // A box has separate render vertices at the same position for different
+  // normals and UVs. Share only bit-identical positions in the CPU depth copy.
+  const remap = new Uint32Array(attribute.count)
+  for (const i of triangles) remap[i] = 1
+  const bits = new Uint32Array(positions.buffer)
+  const slots = new Uint32Array(
+    2 ** Math.ceil(Math.log2(2 * Math.min(attribute.count, triangles.length))),
+  )
+  const mask = slots.length - 1
+  let next = 0
+  for (let i = 0; i < attribute.count; i++) {
+    if (!remap[i]) continue
+    const x = bits[3 * i]!,
+      y = bits[3 * i + 1]!,
+      z = bits[3 * i + 2]!
+    const hash = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)
+    let slot = (hash ^ (hash >>> 16)) & mask
+    while (slots[slot]) {
+      const j = (slots[slot]! - 1) * 3
+      if (bits[j] === x && bits[j + 1] === y && bits[j + 2] === z) break
+      slot = (slot + 1) & mask
+    }
+    if (slots[slot]) {
+      remap[i] = slots[slot]! - 1
+      continue
+    }
+    slots[slot] = next + 1
+    remap[i] = next
+    positions[3 * next] = positions[3 * i]!
+    positions[3 * next + 1] = positions[3 * i + 1]!
+    positions[3 * next + 2] = positions[3 * i + 2]!
+    next++
+  }
+  for (let i = 0; i < triangles.length; i++) triangles[i] = remap[triangles[i]!]!
+  return {
+    positions: next === attribute.count ? positions : positions.slice(0, 3 * next),
+    triangles,
+  }
 }
 
 function kindOf(mesh: THREE.Object3D): string | undefined {
@@ -737,15 +802,25 @@ function kindOf(mesh: THREE.Object3D): string | undefined {
   return undefined
 }
 
-function opaque(mesh: THREE.Mesh) {
-  const materials = [mesh.material, mesh.userData.__bakedMaterial] as (THREE.Material | undefined)[]
-  for (const material of materials) {
-    if (!material || Array.isArray(material)) continue
-    const m = material as THREE.MeshPhysicalMaterial
-    if (m.transparent || m.opacity < 1 || m.transmission > 0 || m.alphaTest > 0) return false
-    if (m.userData.isGlass) return false
-  }
-  return mesh.userData.slotId !== 'glass'
+function opaque(mesh: THREE.Mesh): mesh is THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
+  const baked = mesh.userData.__bakedMaterial
+  return mesh.userData.slotId !== 'glass' && solid(mesh.material) && (!baked || solid(baked))
+}
+
+// The depth rasterizer covers a whole mesh with one winding rule, so it
+// cannot account for missing, transparent or differently sided groups.
+function solid(material: THREE.Material | THREE.Material[]) {
+  if (Array.isArray(material)) return false
+  const m = material as THREE.MeshPhysicalMaterial
+  return (
+    m.visible &&
+    !m.transparent &&
+    m.opacity === 1 &&
+    !(m.transmission > 0) &&
+    !m.alphaTest &&
+    !m.userData.isGlass &&
+    m.side !== THREE.BackSide
+  )
 }
 
 function aspectOf(camera: THREE.Camera) {

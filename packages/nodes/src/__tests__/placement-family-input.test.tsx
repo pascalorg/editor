@@ -34,7 +34,9 @@ import { elementRenderDefinition } from '../element/definition.render'
 import { itemDefinition } from '../item/definition'
 import RoofRenderer from '../roof/renderer'
 import { shelfDefinition } from '../shelf/definition'
+import { wallDefinition } from '../wall/definition'
 import { windowDefinition } from '../window/definition'
+import { click } from './press-click'
 
 const building = BuildingNode.parse({ id: 'building_inputs' })
 const level = LevelNode.parse({ id: 'level_inputs', parentId: building.id })
@@ -75,6 +77,7 @@ beforeEach(() => {
   globalThis.document = { body: { style: {} } } as unknown as Document
   restore = nodeRegistry._snapshot()
   nodeRegistry._reset()
+  registerNode(wallDefinition)
   registerNode(windowDefinition)
   registerNode(shelfDefinition)
   registerNode(composeNodeDefinition(elementRenderDefinition, elementEditContribution))
@@ -177,12 +180,12 @@ test('mounted surface family rotates a bound shelf, repeats and cancels without 
   await act(async () => emitter.emit('grid:move', grid([2, 0.4, 2])))
   await key('r')
   expect(writes).toBe(0)
-  await act(async () => emitter.emit('grid:click', grid([2, 0.4, 2])))
+  await act(async () => click('grid:click', grid([2, 0.4, 2])))
   const placed = useScene.document.byKind('shelf')[0] as ShelfNode
   expect(placed.surfaceBinding?.target).toBe(slab.id)
   expect(placed.rotation[1]).toBeCloseTo(Math.PI / 4)
   expect(useEditor.getState().tool).toBe('shelf')
-  await act(async () => emitter.emit('grid:click', grid([4, 0.4, 2])))
+  await act(async () => click('grid:click', grid([4, 0.4, 2])))
   expect(useScene.document.byKind('shelf')).toHaveLength(2)
   await key('Escape')
   expect(useScene.document.byKind('shelf')).toHaveLength(2)
@@ -200,9 +203,9 @@ test('mounted opening family rejects an off-host click after a valid preview', a
     stopPropagation: () => {},
   } as never
   await act(async () => emitter.emit('node:move', hit))
-  await act(async () => emitter.emit('grid:click', grid([3, 0, 5])))
+  await act(async () => click('grid:click', grid([3, 0, 5])))
   expect(useScene.document.byKind('window')).toHaveLength(0)
-  await act(async () => emitter.emit('node:click', hit))
+  await act(async () => click('node:click', hit))
   const placed = useScene.document.byKind('window')[0] as WindowNode
   expect(placed.parentId).toBe(wall.id)
   expect(placed.position[0]).toBe(3)
@@ -273,7 +276,7 @@ test('a new surface placement starts facing the camera', async () => {
   publishCameraPose({ position: [10, 8, 0], target: [0, 0, 0], projection: 'perspective' })
   const renderer = await create(<PlacementFamilyTool />)
   try {
-    await act(async () => emitter.emit('grid:click', grid([2, 0.4, 2])))
+    await act(async () => click('grid:click', grid([2, 0.4, 2])))
     expect((useScene.document.byKind('shelf')[0] as ShelfNode).rotation[1]).toBeCloseTo(Math.PI / 2)
   } finally {
     await renderer.unmount()
@@ -281,12 +284,30 @@ test('a new surface placement starts facing the camera', async () => {
   }
 })
 
+test('one press puts down one thing, wherever the pointer goes before the click of the browser', async () => {
+  useEditor.setState({ tool: 'shelf' })
+  const renderer = await create(<PlacementFamilyTool />)
+  const shelves = () => useScene.document.byKind('shelf')
+  const top = { node: slab, position: [2, 0.4, 2], normal: [0, 1, 0], stopPropagation() {} }
+  try {
+    await act(async () => click('node:click', top))
+    expect(shelves()).toHaveLength(1)
+    await act(async () => emitter.emit('grid:move', grid([4, 0.4, 2])))
+    await act(async () => emitter.emit('grid:click', grid([4, 0.4, 2])))
+    expect(shelves()).toHaveLength(1)
+    await act(async () => click('grid:click', grid([4, 0.4, 2])))
+    expect(shelves()).toHaveLength(2)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
 test('free-class placement mounts and repeats with distinct identities', async () => {
   useEditor.setState({ tool: 'pump' })
   const renderer = await create(<PlacementFamilyTool />)
   try {
-    await act(async () => emitter.emit('grid:click', grid([2, 0.4, 2])))
-    await act(async () => emitter.emit('grid:click', grid([4, 0.4, 2])))
+    await act(async () => click('grid:click', grid([2, 0.4, 2])))
+    await act(async () => click('grid:click', grid([4, 0.4, 2])))
     const placed = useScene.document.byKind('pump')
     expect(placed).toHaveLength(2)
     expect(placed[0]!.id).not.toBe(placed[1]!.id)
@@ -298,7 +319,7 @@ test('plan wall picking rejects collinear hits beyond the finite wall end', asyn
   useEditor.setState({ tool: 'window' })
   const renderer = await create(<PlacementFamilyTool />)
   try {
-    await act(async () => emitter.emit('grid:click', grid([20, 0, 0])))
+    await act(async () => click('grid:click', grid([20, 0, 0])))
     expect(useScene.document.byKind('window')).toHaveLength(0)
   } finally {
     await renderer.unmount()
@@ -316,7 +337,7 @@ test('window holds hidden walls, follows off-host cursor, and rejects top and en
       [1, 0, 0],
     ])
       await act(async () =>
-        emitter.emit('node:click', {
+        click('node:click', {
           node: wall,
           position: [3, 1, 0],
           normal,
@@ -343,7 +364,7 @@ test('a justified wall back face uses the hit normal, and type cycling resets st
   try {
     await key('o')
     await act(async () =>
-      emitter.emit('node:click', {
+      click('node:click', {
         node: justified,
         position: [3, 1.5, 0],
         normal: [0, 0, -1],

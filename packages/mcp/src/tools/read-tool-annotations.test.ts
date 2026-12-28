@@ -32,6 +32,7 @@ const TOOL_POLICIES = [
       'get_level_summary',
       'get_node',
       'get_scene',
+      'query_bim',
       'get_site',
       'get_walls',
       'get_zones',

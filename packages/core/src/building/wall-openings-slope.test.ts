@@ -18,9 +18,9 @@ import {
   doorStandsUnderWallTop,
   doorWallEnvelope,
   envelopeReach,
-  planWallOpening,
   wallOpeningMargin,
-} from './wall-openings'
+} from './wall-opening-room'
+import { planWallOpening } from './wall-openings'
 
 function scene(wall: Partial<WallNode>) {
   const node = WallNode.parse({

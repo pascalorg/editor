@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectOpeningParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { GeometryScriptSource } from '../geometry-source'
 import { MaterialSchema } from '../material'
 import {
@@ -79,7 +84,7 @@ export type DoorOperator = z.infer<typeof DoorOperator>
 export type DoorMounting = z.infer<typeof DoorMounting>
 export type DoorFloorGuide = z.infer<typeof DoorFloorGuide>
 
-export const DoorNode = BaseNode.extend({
+export const LegacyDoorNode = BaseNode.extend({
   id: objectId('door'),
   type: nodeType('door'),
   material: MaterialSchema.optional(),
@@ -231,6 +236,13 @@ export const DoorNode = BaseNode.extend({
   - panicBarHeight: device height above the leaf bottom, in metres
 `)
 
+export const DoorNode = BaseNode.extend({
+  ...structuralFields('door'),
+  ...LegacyDoorNode.shape,
+})
+  .overwrite(projectOpeningParent)
+  .describe(LegacyDoorNode.description!)
+export const DoorConstruction = structuralConstruction('door', DoorNode)
 export type DoorNode = z.infer<typeof DoorNode>
 
 /** Resolve saved doors without adding a field to their data. */

@@ -1,10 +1,4 @@
-import {
-  type AnyNode,
-  type AnyNodeId,
-  type FloorplanAffordance,
-  type NodePort,
-  useScene,
-} from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, type NodePort, useScene } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import type { RunBodyHit, ScenePort } from '@pascal-app/editor/distribution'
 import { useViewer } from '@pascal-app/viewer'
@@ -14,6 +8,7 @@ import {
   planPipeElbowBranchPromotion,
   planPipeTeeCrossPromotion,
 } from '../shared/elbow-branch-continuation'
+import { isPortKind } from '../shared/linked-port'
 import { pipeCollar, pipeCollarOccupied } from './collar-connection'
 import { type PipeEndpoint, pipeEndpointPort } from './continuation-handle'
 import { PipeSegmentNode } from './schema'
@@ -62,7 +57,7 @@ export function resolvePipeContinuationSeed(
     const segmentIndex = continuation?.segmentIndex
     const point = continuation?.point
     if (
-      node?.type === 'pipe-segment' &&
+      isPortKind(node, 'pipe-segment') &&
       typeof segmentIndex === 'number' &&
       Array.isArray(point) &&
       point.length === 3
@@ -81,12 +76,12 @@ export function resolvePipeContinuationSeed(
   )
     return null
   const node = nodes[nodeId as AnyNodeId]
-  if (node?.type !== 'pipe-segment') return null
+  if (!isPortKind(node, 'pipe-segment')) return null
   const port = pipeEndpointPort(node, endpoint)
   if (!port) return null
   if (typeof continuation?.fittingId !== 'string') return { pipe: node, port, body: null }
   const fitting = nodes[continuation.fittingId as AnyNodeId]
-  if (fitting?.type !== 'pipe-fitting') return null
+  if (!isPortKind(fitting, 'pipe-fitting')) return null
   const fittingPort = findMatedScenePorts(port, nodes).find((mate) => mate.nodeId === fitting.id)
   if (!fittingPort) return null
   if (fitting.fittingType === 'end-cap') return { pipe: node, port, body: null }
@@ -174,44 +169,6 @@ export function activatePipeCollarContinuation(node: AnyNode, port: NodePort): v
   })
   useViewer.getState().setSelection({ selectedIds: [] })
   editor.setTool('pipe-segment')
-}
-
-export const pipeContinuationAffordance: FloorplanAffordance<PipeSegmentNode> = {
-  start({ node, payload }) {
-    const data = payload as { endpoint?: unknown; fittingId?: unknown } | null
-    const endpoint = data?.endpoint
-    const fittingId =
-      typeof data?.fittingId === 'string' ? (data.fittingId as AnyNodeId) : undefined
-    return {
-      affectedIds: [],
-      apply() {},
-      canCommit: () => endpoint === 'start' || endpoint === 'end',
-      commit() {
-        if (endpoint === 'start' || endpoint === 'end') {
-          activatePipeContinuation(node, endpoint, fittingId)
-        }
-      },
-    }
-  },
-}
-
-export const pipeBranchAffordance: FloorplanAffordance<PipeSegmentNode> = {
-  start({ node, payload }) {
-    const data = payload as { segmentIndex?: unknown; point?: unknown } | null
-    const segmentIndex = data?.segmentIndex
-    const point = data?.point
-    return {
-      affectedIds: [],
-      apply() {},
-      canCommit: () =>
-        typeof segmentIndex === 'number' && Array.isArray(point) && point.length === 3,
-      commit() {
-        if (typeof segmentIndex === 'number' && Array.isArray(point) && point.length === 3) {
-          activatePipeBranch(node, segmentIndex, point as [number, number, number])
-        }
-      },
-    }
-  },
 }
 
 export function currentPipeContinuationSeed(): PipeContinuationSeed | null {

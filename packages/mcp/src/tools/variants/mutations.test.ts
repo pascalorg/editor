@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { initializeWallLayout } from '@pascal-app/core'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
 import type { AnyNodeId } from '@pascal-app/core/schema'
 import { applyMutation, mulberry32 } from './mutations'
@@ -125,7 +126,7 @@ function makeBaseGraph(): SceneGraph {
       parentId: 'wall_mid',
       visible: true,
       metadata: {},
-      position: [0, 0, 0],
+      position: [5, 1.05, 0],
       rotation: [0, 0, 0],
       wallId: 'wall_mid',
       width: 0.9,
@@ -199,6 +200,7 @@ function makeBaseGraph(): SceneGraph {
       style: 'slat',
     },
   } as unknown as SceneGraph['nodes']
+  initializeWallLayout(Object.values(nodes))
   return {
     nodes,
     rootNodeIds: ['site_a'] as AnyNodeId[],

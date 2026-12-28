@@ -9,6 +9,8 @@ import {
   type AnyNode,
   BuildingNode,
   CeilingNode,
+  DoorNode,
+  elementBaseKind,
   emitter,
   getMaterialPresetByRef,
   itemClipRegistry,
@@ -72,7 +74,12 @@ beforeEach(() => {
     ['slab', surfaceBatchable],
     ['item', itemBatchable],
   ] as const)
-    nodeRegistry._register({ kind, schemaVersion: 1, capabilities: { batchable } } as never)
+    nodeRegistry._register({
+      kind,
+      elementBase: !!elementBaseKind(kind),
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
+      capabilities: { batchable },
+    } as never)
   sceneRegistry.clear()
   useViewer.setState({
     shading: 'solid',
@@ -328,7 +335,8 @@ test('a ceiling rebuilt in its own frame pass is batched again with the replacem
 test('a column whose dirty mark the floor-elevation pass consumes first still leaves its batch', async () => {
   registerNode({
     kind: 'column',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 4,
     capabilities: {
       batchable: columnBatchable,
       floorPlaced: { footprint: () => ({ dimensions: [0.3, 3, 0.3] }) },
@@ -342,11 +350,14 @@ test('a column whose dirty mark the floor-elevation pass consumes first still le
     nodes[id] = {
       id,
       type: 'column',
+      shapeSource: { kind: 'native', recipeId: 'column' },
+      params: {},
+      containedIn: levelNode.id,
       parentId: levelNode.id,
       visible: true,
       children: [],
       position: [i, 0, 0],
-      rotation: [0, 0, 0],
+      rotation: 0,
     } as never
     const mesh = new Mesh(new BoxGeometry(), material)
     mesh.position.x = i
@@ -389,7 +400,8 @@ async function slabsOnPreset() {
   registerLibraryMaterials([preset])
   registerNode({
     kind: 'slab',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 2,
     schema: SlabNode,
     geometry: buildSlabGeometry,
     capabilities: { batchable: surfaceBatchable },
@@ -402,10 +414,10 @@ async function slabsOnPreset() {
       parentId: levelNode.id,
       materialPreset: 'library:slab-cache-fixture',
       polygon: [
-        [0, 0],
-        [2, 0],
-        [2, 2],
-        [0, 2],
+        [3 * i, 0],
+        [3 * i + 2, 0],
+        [3 * i + 2, 2],
+        [3 * i, 2],
       ],
     })
     nodes[node.id] = node
@@ -542,13 +554,20 @@ test('a selected slab whose material cache is cleared never gets a disposed orig
 test('a scripted door with a clip keeps drawing its own leaves while plain doors beside it batch', async () => {
   nodeRegistry._register({
     kind: 'door',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 3,
     capabilities: { batchable: doorBatchable },
   } as never)
   const { node: levelNode, root } = level()
   const wall = {
     id: 'wall_test',
     type: 'wall',
+    containedIn: levelNode.id,
+    shapeSource: { kind: 'native', recipeId: 'wall' },
+    start: [0, 0],
+    end: [10, 0],
+    params: {},
+    links: [],
     parentId: levelNode.id,
     visible: true,
     children: [],
@@ -559,7 +578,7 @@ test('a scripted door with a clip keeps drawing its own leaves while plain doors
     [wall.id]: wall as unknown as AnyNode,
   }
   const doors = ['door_clip', 'door_a', 'door_b', 'door_c'].map((id) => {
-    nodes[id] = { id, type: 'door', parentId: wall.id, visible: true, children: [] } as never
+    nodes[id] = DoorNode.parse({ id, parentId: wall.id, position: [2, 1.05, 0] })
     const group = new Group()
     // The leaf of a scripted door, as its model puts it under the door's registered group.
     const leaf = new Mesh(new BoxGeometry(), material)
@@ -573,6 +592,9 @@ test('a scripted door with a clip keeps drawing its own leaves while plain doors
   // What the item renderer registers once the door's artifact has loaded.
   itemClipRegistry.set('door_clip', [] as never)
   useScene.setState({ nodes, dirtyNodes: new Set() })
+  // These meshes already represent the settled host. No opening renderer
+  // is mounted here to acknowledge its projected attachment.
+  for (const node of Object.values(nodes)) useScene.getState().clearDirty(node.id)
   const { settle } = await mount(<NodeBatchSystem />)
   try {
     await settle()
@@ -586,7 +608,8 @@ test('a scripted door with a clip keeps drawing its own leaves while plain doors
 test('thumbnail release wakes a resting batch and rejoins after the settle window', async () => {
   registerNode({
     kind: 'column',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 4,
     capabilities: { batchable: columnBatchable },
   } as never)
   const { node: levelNode, root } = level()
@@ -598,11 +621,14 @@ test('thumbnail release wakes a resting batch and rejoins after the settle windo
     nodes[id] = {
       id,
       type: 'column',
+      shapeSource: { kind: 'native', recipeId: 'column' },
+      params: {},
+      containedIn: levelNode.id,
       parentId: levelNode.id,
       visible: true,
       children: [],
       position: [i, 0, 0],
-      rotation: [0, 0, 0],
+      rotation: 0,
     } as never
     const mesh = new Mesh(geometry, material)
     mesh.position.x = i

@@ -27,7 +27,10 @@ export type HttpTransportOptions = {
   host?: string
   /** Bearer token for HTTP MCP calls. Defaults to PASCAL_MCP_HTTP_TOKEN. */
   authToken?: string
-  /** Exact CORS origins allowed to call this transport. Loopback origins are allowed. */
+  /**
+   * Exact CORS origins allowed to call this transport. Loopback origins are allowed. Without a
+   * token, requests are answered only under a loopback host name or the host of one of these.
+   */
   allowedOrigins?: string[]
   /** Per-client request cap per minute. Set <= 0 to disable. */
   rateLimitPerMinute?: number
@@ -179,6 +182,13 @@ function createHttpGuard(options: {
   )
 
   return (req, res) => {
+    // A website that points its own name at 127.0.0.1 sends a Host and Origin that agree, so
+    // without a token only the name the client asked for tells it from a local one.
+    if (!(options.authToken || isHostAllowed(req.headers.host, allowedOrigins))) {
+      sendJson(res, 403, { error: 'host_not_allowed' })
+      return false
+    }
+
     const origin = req.headers.origin
     if (origin && !isOriginAllowed(origin, req.headers.host, allowedOrigins)) {
       sendJson(res, 403, { error: 'origin_not_allowed' })
@@ -235,6 +245,15 @@ function applyCors(req: IncomingMessage, res: ServerResponse, allowedOrigins: Se
   res.setHeader('Access-Control-Allow-Methods', ALLOWED_METHODS)
   res.setHeader('Access-Control-Allow-Headers', ALLOWED_HEADERS)
   res.setHeader('X-Content-Type-Options', 'nosniff')
+}
+
+function isHostAllowed(host: string | undefined, allowedOrigins: Set<string>): boolean {
+  if (!host) return false
+  if (isLoopbackHost(host)) return true
+  return ['http', 'https'].some((scheme) => {
+    const origin = normalizeOrigin(`${scheme}://${host}`)
+    return origin !== null && allowedOrigins.has(origin)
+  })
 }
 
 function isOriginAllowed(

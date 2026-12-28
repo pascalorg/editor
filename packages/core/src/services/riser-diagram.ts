@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId } from '../schema'
+import { isGeneralElement } from '../schema/element-classes'
 
 /**
  * Riser diagram (plumbing isometric) — the conventional way DWV systems
@@ -85,7 +86,7 @@ export function buildRiserDiagram(
   }
 
   for (const node of Object.values(nodes)) {
-    if (!node) continue
+    if (!node || isGeneralElement(node)) continue
     if (node.type === 'pipe-segment') {
       const path = node.path as Vec3[]
       for (let i = 0; i < path.length - 1; i++) {
@@ -99,7 +100,7 @@ export function buildRiserDiagram(
           from,
           to,
           system: node.system,
-          diameter: node.diameter,
+          diameter: Number((node.diameter / 0.0254).toPrecision(12)),
           vertical: legIsVertical(a, b),
           nodeId: node.id,
         })
@@ -112,7 +113,7 @@ export function buildRiserDiagram(
         markers.push({
           point: pt,
           kind: 'vent-termination',
-          label: `${node.diameter}" VTR`,
+          label: `${Number((node.diameter / 0.0254).toPrecision(12))}" VTR`,
           nodeId: node.id,
         })
       }
@@ -122,7 +123,7 @@ export function buildRiserDiagram(
       markers.push({
         point: pt,
         kind: 'trap',
-        label: `${node.diameter}" P-trap`,
+        label: `${Number((node.diameter / 0.0254).toPrecision(12))}" P-trap`,
         nodeId: node.id,
       })
     } else if (node.type === 'pipe-fitting') {

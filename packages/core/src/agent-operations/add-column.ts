@@ -18,6 +18,7 @@ import {
 } from '../lib/geometry-script-node'
 import { resettledPosition } from '../lib/geometry-surfaces'
 import { ColumnNode, type CompiledGeometryScript, type GeometryScriptParamValue } from '../schema'
+import { isNativeColumn, nativeRecord } from '../schema/element-base-kinds'
 import { editedScriptParams, refuseParamsWithoutScript } from './add-object'
 import { targetLevel } from './level-target'
 import { queryNodes } from './scene-queries'
@@ -60,7 +61,7 @@ export function columnScriptParams(
 export const addColumn: AgentOperation<AddColumnInput> = (nodes, input, context) => {
   const previous = input.nodeId ? nodes[input.nodeId] : undefined
   if (input.nodeId && !previous) refuse('node_not_found', `Node not found: ${input.nodeId}.`)
-  if (previous && previous.type !== 'column')
+  if (previous && !isNativeColumn(previous))
     refuse('not_a_column', `${previous.id} is not a column.`)
   refuseParamsWithoutScript(nodes, input)
   const parent = previous
@@ -107,7 +108,9 @@ export const addColumn: AgentOperation<AddColumnInput> = (nodes, input, context)
     name:
       input.name ??
       previous?.name ??
-      (post ? 'Post' : `Column ${queryNodes(nodes, { type: 'column' }).length + 1}`),
+      (post
+        ? 'Post'
+        : `Column ${queryNodes(nodes, { type: 'column' }).filter(nativeRecord).length + 1}`),
     parentId: parent.id,
     position: [
       x ?? previous?.position[0] ?? 0,

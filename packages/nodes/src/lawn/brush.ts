@@ -6,9 +6,10 @@ import {
   type LawnPlanMemo,
   LawnStroke,
   planLawn,
-  useLiveNodeOverrides,
+  plantingContains,
   useScene,
 } from '@pascal-app/core'
+import type { BrushConsumer } from '@pascal-app/editor'
 import { create } from 'zustand'
 import { beginLawnStroke, endLawnStroke, lawnStrokeCatchUpMs } from './stroke-rebuild'
 
@@ -24,6 +25,7 @@ export type LawnBrushRefusal =
   | 'flowers-required'
   | 'changed'
   | 'no_site'
+  | 'target'
 type Refuse = (code: LawnBrushRefusal) => void
 type FlowerPatch = Partial<Pick<LawnNode, 'flowers' | 'flowerDensity'>>
 export const LAWN_BRUSH_EFFECTS = [
@@ -130,131 +132,191 @@ function preflight(
   }
 }
 
-function strokeSession(
-  node: LawnNode,
-  stroke: LawnStroke,
-  flowers: FlowerPatch,
-  refuse: Refuse,
-  onPointCount?: (count: number) => void,
-) {
-  let points = stroke.points
-  const first = points[0]
-  if (!first) return null
-  const append = strokePath(first, stroke.radiusM)
-  const savedPointCount = node.strokes.reduce((count, saved) => count + saved.points.length, 0)
-  let active = true
-  // Every sample is checked against the whole lawn's budgets; the parts of that plan no stroke
-  // can change (retained area, ground before subdivision) are worked out once a stroke.
-  const memo: LawnPlanMemo = {}
-  let catchUp: ReturnType<typeof setTimeout> | undefined
-  const clear = () => {
-    clearTimeout(catchUp)
-    endLawnStroke(node.id)
-    useLiveNodeOverrides.getState().clear(node.id)
-    useScene.getState().markDirty(node.id)
-  }
-  const proposed = () => ({ ...flowers, strokes: [...node.strokes, { ...stroke, points }] })
-  const validate = () => {
-    if (savedPointCount + points.length > LAWN_LIMITS.maxStrokePoints) {
-      refuse('point-budget')
-      return null
-    }
-    const live = currentLawn(node)
-    if (!live) {
-      refuse('changed')
-      return null
-    }
-    return preflight(live, proposed(), refuse, memo)
-  }
-  const preview = (): boolean => {
-    if (!validate()) {
-      active = false
-      clear()
-      return false
-    }
-    useLiveNodeOverrides.getState().set(node.id, proposed())
-    useScene.getState().markDirty(node.id)
-    // The lawn skips rebuilds between spaced samples; a pointer that then rests still gets its
-    // last samples drawn.
-    clearTimeout(catchUp)
-    catchUp = setTimeout(() => useScene.getState().markDirty(node.id), lawnStrokeCatchUpMs(node.id))
-    onPointCount?.(savedPointCount + points.length)
-    return true
-  }
-  beginLawnStroke(node.id)
-  if (!preview()) return null
-  return {
-    move(point: Point): boolean {
-      if (!active) return false
-      if (!validPoint(point)) {
-        refuse('invalid-stroke')
-        return false
-      }
-      const last = points.at(-1)
-      if (last && last[0] === point[0] && last[1] === point[1]) return true
-      points = append(point)
-      return preview()
-    },
-    commit(): boolean {
-      if (!active) return false
-      active = false
-      try {
-        const next = validate()
-        if (!next) return false
-        useScene.getState().updateNode(node.id, { ...flowers, strokes: next.strokes })
-        return true
-      } finally {
-        clear()
-      }
-    },
-    cancel() {
-      active = false
-      clear()
-    },
-  }
+export type LawnBrushState = {
+  node: LawnNode
+  stroke: LawnStroke
+  flowers: FlowerPatch
+  /** Segments closed by a camera move; the stroke resumes as a new segment, never a bridge. */
+  segments: Point[][]
+  points: Point[]
+  append: (point: Point) => Point[]
+  /** A camera move ended the current segment; the next sample starts another. */
+  detached: boolean
+  savedPointCount: number
+  /** The parts of the plan no stroke can change, worked out once a stroke. */
+  memo: LawnPlanMemo
+  catchUp?: ReturnType<typeof setTimeout>
 }
 
-/** One saved representation and generator preflight for hand input and ordinary agent edits. */
-export function createLawnBrushStroke(
-  node: LawnNode,
-  settings: LawnBrushSettings,
-  first: Point,
-  onRefusal?: Refuse,
-  onPointCount?: (count: number) => void,
-) {
-  const refuse: Refuse = (code) => onRefusal?.(code)
-  const parsed = LawnStroke.safeParse({ ...settings, points: [first] })
-  if (!parsed.success) {
-    refuse('invalid-stroke')
-    return null
-  }
-  if (
-    node.strokes.reduce((count, stroke) => count + stroke.points.length, 0) >=
-    LAWN_LIMITS.maxStrokePoints
-  ) {
+const strokesWith = (state: LawnBrushState, points: Point[], segments = state.segments) => [
+  ...state.node.strokes,
+  ...[...segments, points].map((segment) => ({ ...state.stroke, points: segment })),
+]
+const pointCount = (state: LawnBrushState, points: Point[], segments = state.segments) =>
+  state.savedPointCount +
+  segments.reduce((count, segment) => count + segment.length, 0) +
+  points.length
+
+/** Every sample is checked against the whole lawn's budgets before it is kept. */
+function validate(
+  state: LawnBrushState,
+  points: Point[],
+  refuse: Refuse,
+  segments = state.segments,
+): LawnNode | null {
+  if (pointCount(state, points, segments) > LAWN_LIMITS.maxStrokePoints) {
     refuse('point-budget')
     return null
   }
-  const flowers: FlowerPatch =
-    settings.effect === 'more-flowers' &&
+  const live = currentLawn(state.node)
+  if (!live) {
+    refuse('changed')
+    return null
+  }
+  return preflight(
+    live,
+    { ...state.flowers, strokes: strokesWith(state, points, segments) },
+    refuse,
+    state.memo,
+  )
+}
+
+function flowerPatch(settings: LawnBrushSettings): FlowerPatch {
+  return settings.effect === 'more-flowers' &&
     settings.flowerSpecies &&
     settings.flowerSpecies !== 'existing'
-      ? {
-          flowers: [{ species: settings.flowerSpecies, share: 1 }],
-          flowerDensity: settings.flowerDensity,
-        }
-      : {}
-  const configured = LawnNode.safeParse({ ...node, ...flowers })
-  if (!configured.success) {
-    refuse('invalid-stroke')
-    return null
+    ? {
+        flowers: [{ species: settings.flowerSpecies, share: 1 }],
+        flowerDensity: settings.flowerDensity,
+      }
+    : {}
+}
+
+/** The single lawn a press lands in, from the kind index rather than a scene scan. */
+function lawnAt(point: Point, siteId: string | undefined): LawnNode | null {
+  const lawns = useScene.document
+    .byKind('lawn')
+    .filter(
+      (node): node is LawnNode =>
+        node.type === 'lawn' &&
+        node.visible !== false &&
+        (!siteId || node.parentId === siteId) &&
+        plantingContains(node.outline, point[0], point[1]),
+    )
+  return lawns.length === 1 ? lawns[0]! : null
+}
+
+/**
+ * Lawn painting on the shared brush gesture: a press inside one lawn starts a Site-space vector
+ * stroke, samples are compressed against the raw pointer path and preflighted through `planLawn`,
+ * a sample that does not fit a budget ends the stroke with what was painted so far, and a camera
+ * move ends the current segment so painting resumes where the pointer lands, never bridged. The
+ * release writes the stroke list once; hand and agent strokes share one saved representation.
+ */
+export function lawnBrushConsumer(options: {
+  siteId?: string
+  settings?: () => LawnBrushSettings
+  onRefusal?: Refuse
+  onPointCount?: (count: number) => void
+}): BrushConsumer<LawnBrushState, Point> {
+  const refuse: Refuse = (code) => options.onRefusal?.(code)
+  const settingsOf = options.settings ?? (() => useLawnAuthoring.getState())
+  return {
+    kind: 'lawn-brush',
+    scope: 'painting',
+    start(first) {
+      const node = lawnAt(first, options.siteId)
+      if (!node) {
+        refuse('target')
+        return null
+      }
+      const settings = settingsOf()
+      const parsed = LawnStroke.safeParse({ ...settings, points: [first] })
+      if (!parsed.success || !validPoint(first)) {
+        refuse('invalid-stroke')
+        return null
+      }
+      const savedPointCount = node.strokes.reduce((count, saved) => count + saved.points.length, 0)
+      if (savedPointCount >= LAWN_LIMITS.maxStrokePoints) {
+        refuse('point-budget')
+        return null
+      }
+      const flowers = flowerPatch(settings)
+      const configured = LawnNode.safeParse({ ...node, ...flowers })
+      if (!configured.success) {
+        refuse('invalid-stroke')
+        return null
+      }
+      if (
+        settings.effect === 'more-flowers' &&
+        (!configured.data.flowers.length || configured.data.flowerDensity <= 0)
+      ) {
+        refuse('flowers-required')
+        return null
+      }
+      const state: LawnBrushState = {
+        node,
+        stroke: parsed.data,
+        flowers,
+        segments: [],
+        points: [[...first]],
+        append: strokePath(first, parsed.data.radiusM),
+        detached: false,
+        savedPointCount,
+        memo: {},
+      }
+      if (!validate(state, state.points, refuse)) return null
+      beginLawnStroke(node.id)
+      options.onPointCount?.(savedPointCount + 1)
+      return state
+    },
+    sample(state, point) {
+      if (!validPoint(point)) {
+        refuse('invalid-stroke')
+        return 'skip'
+      }
+      if (state.detached) {
+        // After a camera move the ground under the pointer is somewhere else: start a new segment.
+        const segments = [...state.segments, state.points]
+        const points: Point[] = [[...point]]
+        if (!validate(state, points, refuse, segments)) return 'full'
+        state.segments = segments
+        state.points = points
+        state.append = strokePath(point, state.stroke.radiusM)
+        state.detached = false
+      } else {
+        const last = state.points.at(-1)
+        if (last && last[0] === point[0] && last[1] === point[1]) return 'skip'
+        const points = state.append(point)
+        // Out of budget: keep what was painted and take no more samples.
+        if (!validate(state, points, refuse)) return 'full'
+        state.points = points
+      }
+      options.onPointCount?.(pointCount(state, state.points))
+      // The lawn skips rebuilds between spaced samples; a pointer that then rests still gets its
+      // last samples drawn.
+      clearTimeout(state.catchUp)
+      const id = state.node.id
+      state.catchUp = setTimeout(() => useScene.getState().markDirty(id), lawnStrokeCatchUpMs(id))
+      return 'apply'
+    },
+    preview: (state) => ({
+      overrides: {
+        [state.node.id]: { ...state.flowers, strokes: strokesWith(state, state.points) },
+      },
+    }),
+    cameraMoved: (state) => {
+      state.detached = true
+    },
+    stale: (state) => !currentLawn(state.node),
+    commit(state, tx) {
+      // The release rechecks the current ground and budgets before the one write.
+      const next = validate(state, state.points, refuse)
+      if (next) tx.updateNode(state.node.id, { ...state.flowers, strokes: next.strokes })
+    },
+    end(state) {
+      clearTimeout(state.catchUp)
+      endLawnStroke(state.node.id)
+    },
   }
-  if (
-    settings.effect === 'more-flowers' &&
-    (!configured.data.flowers.length || configured.data.flowerDensity <= 0)
-  ) {
-    refuse('flowers-required')
-    return null
-  }
-  return strokeSession(node, parsed.data, flowers, refuse, onPointCount)
 }

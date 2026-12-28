@@ -1,10 +1,15 @@
 import { verticalLevelIndexes } from '../intent/graph'
-import { queryNodes } from '../runtime/node-queries'
-import type { AnyNode, SlabNode, WallNode } from '../schema'
+import { isImmutableNodeRecord, queryWalls, readOnlyNodeRecord } from '../runtime/node-queries'
+import type { AnyNode, SlabNode } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { getLevelElevations } from '../services/storey'
-import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
+import { getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { liftedManualSlab } from './floor-construction-lift'
+import { type CutPublisher, cutRing, cutsOnHost, throughCut } from './host-cuts'
 import type { Ring } from './polygon-boolean'
+
+const bySnapshot = new WeakMap<object, Map<string, ReturnType<typeof getCachedLevelMiters>>>()
 
 /** Slabs own these transient cuts; stored holes and the continuous wall stay intact. */
 export function wallThroughCuts(slab: SlabNode, nodes: Readonly<Record<string, AnyNode>>): Ring[] {
@@ -15,32 +20,51 @@ export function wallThroughCuts(slab: SlabNode, nodes: Readonly<Record<string, A
     ...(indexes.topLevel.get(slab.parentId) ?? []),
   ])
   if (!candidates.size) return []
+  nodes = readOnlyNodeRecord(nodes)
+  const cuts: Ring[] = []
+  for (const id of candidates) {
+    const child = nodes[id]
+    // Bound floor openings have persistent projections and are already in slab.holes.
+    if (!isNativeWall(child)) continue
+    for (const cut of cutsOnHost(slab, child, nodes, continuousWallCuts)) {
+      if (cut.host.surfaceId === 'top' && cut.depth === 'through') cuts.push(cutRing(cut.shape))
+    }
+  }
+  return cuts
+}
+
+export const continuousWallCuts: CutPublisher = (wall, { nodes, host: slab }) => {
+  if (
+    !isNativeSlab(slab) ||
+    !slab.parentId ||
+    slab.recessed ||
+    !isNativeWall(wall) ||
+    wall.parentId === slab.parentId ||
+    !wall.top
+  )
+    return []
+  const member = verticalLevelIndexes(nodes).members.get(wall.id)
+  if (!member) return []
   const body = liftedManualSlab(nodes, slab)
   const elevations = getLevelElevations(nodes)
   const floor = elevations.get(slab.parentId)?.baseY ?? 0
-  const cuts: Ring[] = []
-  const miters = new Map<string, ReturnType<typeof calculateLevelMiters>>()
-  for (const id of candidates) {
-    const wall = nodes[id]
-    if (wall?.type !== 'wall' || wall.parentId === slab.parentId || wall.top?.value === undefined)
-      continue
-    const top = (elevations.get(wall.parentId!)?.baseY ?? 0) + wall.top.value
-    const base = top - (wall.height ?? 0)
-    if (top <= floor + body.elevation + 0.001 || base >= floor + body.elevation - body.thickness)
-      continue
-    const levelId = wall.parentId!
-    let levelMiters = miters.get(levelId)
-    if (!levelMiters) {
-      levelMiters = calculateLevelMiters(
-        queryNodes<WallNode>(nodes, { type: 'wall', parentId: levelId }),
-      )
-      miters.set(levelId, levelMiters)
-    }
-    const footprint = getWallPlanFootprint(wall, levelMiters).map((point): [number, number] => [
-      point.x,
-      point.y,
-    ])
-    if (footprint.length >= 3) cuts.push(footprint)
+  const { topY: top, baseY: base } = member
+  if (top <= floor + body.elevation + 0.001 || base >= floor + body.elevation - body.thickness)
+    return []
+  let miters = bySnapshot.get(nodes)
+  if (!miters) {
+    miters = new Map()
+    if (isImmutableNodeRecord(nodes)) bySnapshot.set(nodes, miters)
   }
-  return cuts
+  const levelId = wall.parentId!
+  let levelMiters = miters.get(levelId)
+  if (!levelMiters) {
+    levelMiters = getCachedLevelMiters(levelId, queryWalls(nodes, levelId))
+    miters.set(levelId, levelMiters)
+  }
+  const footprint = getWallPlanFootprint(wall, levelMiters).map((point): [number, number] => [
+    point.x,
+    point.y,
+  ])
+  return footprint.length >= 3 ? [throughCut(slab.id, 'top', footprint)] : []
 }

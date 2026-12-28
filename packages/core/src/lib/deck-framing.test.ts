@@ -61,6 +61,29 @@ const within = (outline: Array<[number, number]>, piece: DeckPiece) =>
       }),
   )
 
+test('a deck past the piece limits is framed edge to edge with its joists, beams and posts further apart', () => {
+  const [w, d] = [3000, 300]
+  const plan = planDeckFraming({
+    polygon: [
+      [0, 0],
+      [w, 0],
+      [w, d],
+      [0, d],
+    ],
+    top: TOP,
+    decking: IN,
+    walls: [],
+    gradeY: HIGH,
+  })
+  expect(plan.joists.length).toBeLessThanOrEqual(5002)
+  expect(plan.posts.length).toBeLessThanOrEqual(20_000)
+  // The schedule reads what is drawn.
+  expect(plan.joistSpacing).toBeCloseTo(plan.stations[1]! - plan.stations[0]!, 9)
+  expect(plan.spacingForBoards).toBe(false)
+  expect(plan.spanPastTable).toBe(true)
+  expect(plan.stations.at(-1)).toBeCloseTo(w - DECK_BOARD_OVERHANG - plan.joist!.thickness / 2, 6)
+})
+
 describe('a 16 × 12 ft deck on the house wall, 3 ft over the grade, boards along the house', () => {
   const plan = planDeckFraming({
     polygon: DECK,

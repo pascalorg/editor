@@ -3,6 +3,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  dirtyNodeIdsForKind,
   findLevelAncestorId,
   type GeometryContext,
   getEffectiveNode,
@@ -19,9 +20,11 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
-import { useEffect, useRef } from 'react'
+import { useContext, useEffect, useRef } from 'react'
 import { FrontSide, type Group, type Material, type Mesh, type Object3D } from 'three'
-import { useViewerEngine } from '../../components/viewer/viewer-island'
+import { DocumentSupportContext, useViewerEngine } from '../../components/viewer/viewer-island'
+import { canCompileNode, rendersCompiled } from '../../lib/compiler-ownership'
+import { forEachDirtyMount } from '../../lib/dirty-mounts'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
 import { applyElementGroupTransform } from '../../lib/element-group-transform'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
@@ -73,6 +76,7 @@ import { notifyNodeGeometryRebuilt } from './geometry-rebuild-notifications'
  */
 export const GeometrySystem = () => {
   const engine = useViewerEngine()
+  const support = useContext(DocumentSupportContext)
   const clearDirty = useScene((s) => s.clearDirty)
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
@@ -96,7 +100,7 @@ export const GeometrySystem = () => {
       if (seen.has(id)) return
       seen.add(id)
       const node = useScene.document.get(id)
-      if (node && nodeRegistry.get(node.type)?.geometry) liveBuildIds.current.add(id)
+      if (node && nodeRegistry.forNode(node)?.geometry) liveBuildIds.current.add(id)
       if (node?.type === 'element-type')
         for (const user of useScene.document.byType(id)) invalidate(user.id, seen)
       if (isElementNode(node)) {
@@ -175,7 +179,7 @@ export const GeometrySystem = () => {
   useFrame(() => {
     const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0 && liveBuildIds.current.size === 0) return
-    const nodes = useScene.document.view().nodes
+    const nodes = useScene.document.retainedView().nodes
     let rebuiltGeometry = false
 
     // Phase 1 — group dirty nodes by (kind, parentId). Kinds that
@@ -190,14 +194,20 @@ export const GeometrySystem = () => {
       { kind: string; parentId: AnyNodeId | null; ids: AnyNodeId[] }
     >()
     const dirtyIds: AnyNodeId[] = []
-    for (const id of new Set([...dirtyNodes, ...liveBuildIds.current])) {
+    const pending = new Set(liveBuildIds.current)
+    // Unmounted ids remain dirty. A compiler frame cannot consume a local build.
+    for (const [kind, def] of nodeRegistry.kindEntries()) {
+      if (def.geometry)
+        forEachDirtyMount(dirtyNodeIdsForKind(dirtyNodes, kind, nodes), (id) => pending.add(id))
+    }
+    for (const id of pending) {
       const node = nodes[id]
       if (!node) {
         liveBuildIds.current.delete(id as AnyNodeId)
         continue
       }
-      const def = nodeRegistry.get(node.type)
-      if (engine && def?.compiledGeometry && !engine.compiler.islandNodes.has(id)) {
+      const def = nodeRegistry.forNode(node)
+      if (engine && (rendersCompiled(node, engine) || canCompileNode(node, engine))) {
         liveBuildIds.current.delete(id as AnyNodeId)
         continue
       }
@@ -252,7 +262,7 @@ export const GeometrySystem = () => {
       const node = nodes[id]
       if (!node) continue
 
-      const def = nodeRegistry.get(node.type)
+      const def = nodeRegistry.forNode(node)
       const builder = def?.geometry
       if (!builder) continue
 
@@ -266,7 +276,7 @@ export const GeometrySystem = () => {
       // that drives its mesh through `def.geometry` (fence, shelf, item)
       // now smooths drags through this single line.
       const effectiveNode = getEffectiveNode(node)
-      if (isElementNode(effectiveNode)) applyElementGroupTransform(group, effectiveNode.id)
+      if (def.compiledGeometry) applyElementGroupTransform(group, effectiveNode.id, support)
 
       // Skip the rebuild when the geometry inputs are unchanged (kinds that
       // opt in via `def.geometryKey`). Fold in the global rendering inputs so
@@ -295,6 +305,7 @@ export const GeometrySystem = () => {
       // here. Builders are responsible for trusting their schema.
       const workerResult =
         def.geometryWorker &&
+        !def.compiledGeometry &&
         effectiveNode === node &&
         !useLiveNodeOverrides.getState().overrides.size &&
         !useLiveTransforms.getState().transforms.size &&
@@ -374,8 +385,8 @@ function liveChildOverrideKey(node: AnyNode): string {
 
   const overrides = useLiveNodeOverrides.getState().overrides
   const entries: Array<[AnyNodeId, unknown]> = []
-  const childTypes = nodeRegistry.get(node.type)?.geometryChildTypes
-  const nodes = useScene.document.view().nodes
+  const childTypes = nodeRegistry.forNode(node)?.geometryChildTypes
+  const nodes = useScene.document.retainedView().nodes
   for (const childId of childIds) {
     if (childTypes && !childTypes.includes(nodes[childId]?.type ?? '')) continue
     const override = overrides.get(childId)

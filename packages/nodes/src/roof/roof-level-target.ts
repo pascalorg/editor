@@ -2,13 +2,14 @@ import {
   type AnyNode,
   type AnyNodeId,
   getLevelElevations,
+  isNativeWall,
   isRoofLevel,
   type LevelNode,
+  type PlacementEditPlan,
   planRoofLevel,
   type RoofNode,
   type RoofSegmentNode,
   resolveRoofElevation,
-  type SceneApi,
   seatRoofs,
   standsOverStorey,
   useScene,
@@ -45,8 +46,7 @@ function overStorey(
   drawn: DrawnRoof,
 ): boolean {
   const level = nodes[levelId]
-  if (level?.type !== 'level' || !level.children.some((id) => nodes[id]?.type === 'wall'))
-    return false
+  if (level?.type !== 'level' || !level.children.some((id) => isNativeWall(nodes[id]))) return false
   return standsOverStorey(nodes, levelId, {
     cx: drawn.center[0],
     cz: drawn.center[1],
@@ -133,45 +133,60 @@ export function roofLevelTargetOffset(target: RoofLevelTarget, armedLevelId: str
   return (elevations.get(target.levelId)?.baseY ?? 0) - (elevations.get(armedLevelId)?.baseY ?? 0)
 }
 
-/** Writes a roof's nodes with its target level, in one step when the scene can. */
-export function writeRoofNodes(
-  sceneApi: SceneApi,
+/** A roof write as one placement edit plan; updates that change a parent are its transfers. */
+export function roofEditPlan(
+  nodeId: string,
+  edit: {
+    create: readonly { node: AnyNode; parentId?: AnyNodeId }[]
+    update?: readonly { id: AnyNodeId; data: Partial<AnyNode> }[]
+  },
+): PlacementEditPlan {
+  const placed = edit.create.find(({ node }) => node.id === nodeId)
+  if (!placed) throw Error(`The roof plan does not create "${nodeId}".`)
+  const changes: { id: string; data: Partial<AnyNode> }[] = []
+  const transfers: { id: string; parentId: string }[] = []
+  for (const { id, data } of edit.update ?? []) {
+    const { parentId, ...rest } = data as Partial<AnyNode> & { parentId?: string | null }
+    if (typeof parentId === 'string') transfers.push({ id, parentId })
+    if (Object.keys(rest).length || typeof parentId !== 'string')
+      changes.push({ id, data: rest as Partial<AnyNode> })
+  }
+  return {
+    node: { ...placed.node, parentId: placed.parentId ?? placed.node.parentId } as AnyNode,
+    creates: edit.create
+      .filter((entry) => entry !== placed)
+      .map(({ node, parentId }) => ({ node, parentId: parentId ?? node.parentId ?? null })),
+    changes,
+    transfers,
+  }
+}
+
+/** The plan of a roof's nodes with its target level: the level first, then `ops` in order. */
+export function roofTargetPlan(
   target: RoofLevelTarget,
   ops: { node: AnyNode; parentId?: AnyNodeId }[],
-): void {
-  const create = [...target.create, ...ops]
-  if (sceneApi.applyChanges) {
-    sceneApi.applyChanges({ create, update: target.update })
-    return
-  }
-  for (const { id, data } of target.update) sceneApi.update(id, data)
-  if (sceneApi.createMany) {
-    sceneApi.createMany(create)
-    return
-  }
-  for (const op of create) sceneApi.upsert(op.node, op.parentId)
+): PlacementEditPlan {
+  return roofEditPlan(ops[0]!.node.id, {
+    create: [...target.create, ...ops],
+    update: target.update,
+  })
 }
 
 /**
- * A roof edit written through the seat every roof writer runs (`seatRoofs`): a segment added to a
- * roof held by a storey that puts it on that storey's walls takes the roof to the level above them,
- * in the same store call.
+ * The plan of a roof edit through the seat every roof writer runs (`seatRoofs`): a segment added
+ * to a roof held by a storey that puts it on that storey's walls takes the roof to the level
+ * above them, as a transfer in the same plan. The plan selects the created node.
  */
-export function writeSeatedRoofEdit(
-  sceneApi: SceneApi,
-  edit: {
-    create?: { node: AnyNode; parentId?: AnyNodeId }[]
-    update?: { id: AnyNodeId; data: Partial<AnyNode> }[]
-  },
-): void {
-  const { changes } = seatRoofs(sceneApi.nodes(), edit)
-  if (sceneApi.applyChanges) {
-    sceneApi.applyChanges(changes)
-    return
-  }
-  // creates first: a roof the seat moves goes to a Roof level the seat creates
-  for (const op of changes.create ?? []) sceneApi.upsert(op.node, op.parentId)
-  for (const { id, data } of changes.update ?? []) sceneApi.update(id, data)
+export function seatedRoofPlan(
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  nodeId: string,
+  edit: { create: { node: AnyNode; parentId?: AnyNodeId }[] },
+): PlacementEditPlan {
+  const { changes } = seatRoofs(nodes, {
+    ...edit,
+    update: [] as { id: AnyNodeId; data: Partial<AnyNode> }[],
+  })
+  return roofEditPlan(nodeId, { create: changes.create ?? [], update: changes.update ?? [] })
 }
 
 /**
@@ -182,13 +197,16 @@ export function writeSeatedRoofEdit(
 export function commitSeatedRoofEdit(
   update: { id: AnyNodeId; data: Partial<AnyNode> }[],
   selectId: AnyNodeId,
+  /** Nodes the edit takes away with it, in the same step. */
+  remove: AnyNodeId[] = [],
 ): void {
   const scene = useScene.getState()
   const { changes, notes } = seatRoofs(scene.nodes, { update })
   if (!notes.length) {
-    scene.updateNodes(update)
+    if (remove.length) scene.applyNodeChanges({ update, delete: remove })
+    else scene.updateNodes(update)
     return
   }
-  scene.applyNodeChanges(changes)
+  scene.applyNodeChanges({ ...changes, delete: remove })
   selectPlacedNode(selectId)
 }

@@ -59,7 +59,7 @@ function describe(
  * the kind's own paint commit for that role (same write, one undo step).
  */
 export function paintSurface(node: AnyNode, role: string, materialPreset: string) {
-  const paint = nodeRegistry.get(node.type)?.capabilities?.paint
+  const paint = nodeRegistry.forNode(node)?.capabilities?.paint
   if (!paint) return
   const args = { node, role, material: undefined, materialPreset }
   const mark = beginPaintMark(node.type)

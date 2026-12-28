@@ -6,7 +6,7 @@ import type { MechanismCapability, MechanismPart } from './types'
 /** The node's mechanism, when its kind declares one and the node has something to run. */
 export function nodeMechanism(node: AnyNode | undefined): MechanismCapability | undefined {
   if (!node) return
-  const mechanism = nodeRegistry.get(node.type)?.capabilities.mechanism
+  const mechanism = nodeRegistry.forNode(node)?.capabilities.mechanism
   return mechanism?.has(node) ? mechanism : undefined
 }
 
@@ -27,7 +27,7 @@ export function toggleNodeMechanism(node: AnyNode): boolean {
 export function nodeMechanismParts(node: AnyNode | undefined): MechanismPart[] {
   if (!node) return []
   return (
-    nodeRegistry.get(node.type)?.capabilities.mechanism?.parts?.filter((part) => part.has(node)) ??
+    nodeRegistry.forNode(node)?.capabilities.mechanism?.parts?.filter((part) => part.has(node)) ??
     []
   )
 }

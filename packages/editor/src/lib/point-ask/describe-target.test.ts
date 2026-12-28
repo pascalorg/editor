@@ -14,13 +14,12 @@ const at = (id: string, unit: Parameters<typeof describeTarget>[2] = metric) =>
   describeTarget(nodes[id] as AnyNode, nodes, unit)
 
 describe('a room', () => {
-  test('is named by its zone, sized by its area, and is the kind "room"', () => {
+  test('is named by its zone, and sized by its area', () => {
     const room = at('zone_kitchen')
 
     expect(room).toMatchObject({
       id: 'zone_kitchen',
       type: 'zone',
-      kind: 'room',
       name: 'Kitchen',
       size: '12.0 m²',
       levelId: 'level_0',
@@ -40,7 +39,7 @@ describe('a wall', () => {
   test('says which room it bounds, its length by its height, and the room it is in', () => {
     const wall = at('wall_north')
 
-    expect(wall).toMatchObject({ kind: 'wall', name: 'Wall · Kitchen', zoneId: 'zone_kitchen' })
+    expect(wall).toMatchObject({ name: 'Wall · Kitchen', zoneId: 'zone_kitchen' })
     expect(wall.sizes.length).toBeCloseTo(4, 6)
     expect(wall.sizes.thickness).toBeGreaterThan(0)
     expect(wall.size).toBe(`4.00 × ${wall.sizes.height!.toFixed(2)} m`)
@@ -60,7 +59,6 @@ describe('a window and a door', () => {
     const window = at('window_north')
 
     expect(window).toMatchObject({
-      kind: 'window',
       name: 'Window',
       size: '1.20 × 1.40 m',
       parentId: 'wall_north',
@@ -74,7 +72,7 @@ describe('a window and a door', () => {
   test('a door stands on the floor: sill 0', () => {
     const door = at('door_front')
 
-    expect(door).toMatchObject({ kind: 'door', name: 'Door', size: '0.90 × 2.10 m' })
+    expect(door).toMatchObject({ name: 'Door', size: '0.90 × 2.10 m' })
     expect(door.sizes.sill).toBeCloseTo(0, 6)
   })
 })
@@ -84,7 +82,6 @@ describe('an item', () => {
     const sofa = at('item_sofa')
 
     expect(sofa).toMatchObject({
-      kind: 'item',
       name: 'Sofa',
       size: '2.10 m wide',
       zoneId: 'zone_kitchen',
@@ -136,30 +133,9 @@ describe('everything else', () => {
     const anonymous = { id: 'fence_1', type: 'fence', parentId: 'level_0' } as unknown as AnyNode
 
     expect(describeTarget(odd, { ...nodes, column_1: odd }, metric)).toMatchObject({
-      kind: 'other',
       name: 'Pillar',
       type: 'column',
     })
     expect(describeTarget(anonymous, { ...nodes, fence_1: anonymous }, metric).name).toBe('Fence')
-  })
-
-  test('a roof segment is the kind "roof" and a stair the kind "stair"', () => {
-    const segment = {
-      id: 'roof_segment_1',
-      type: 'roof-segment',
-      parentId: 'roof_1',
-      width: 8,
-      depth: 6,
-    } as unknown as AnyNode
-    const stair = {
-      id: 'stair_1',
-      type: 'stair',
-      parentId: 'level_0',
-      width: 1,
-      totalRise: 2.7,
-    } as unknown as AnyNode
-
-    expect(describeTarget(segment, nodes, metric).kind).toBe('roof')
-    expect(describeTarget(stair, nodes, metric).kind).toBe('stair')
   })
 })

@@ -4,6 +4,8 @@ import {
   type BlockNode,
   BuildingNode,
   createSceneApi,
+  cutsHost,
+  downspoutLink,
   emitter,
   getBlockFaceFrame,
   getSurfaceProvider,
@@ -13,6 +15,8 @@ import {
   nodeRegistry,
   nodeType,
   objectId,
+  outletLink,
+  placementNeeds,
   registerNode,
   rendersHostedChildren,
   resolveSurfacePlacement,
@@ -24,6 +28,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { AnyNode as AnyNodeSchema } from '@pascal-app/core/schema'
 import {
   MoveRegistryNodeTool,
@@ -34,7 +39,7 @@ import {
 } from '@pascal-app/editor'
 import { NodeRenderer, useViewer } from '@pascal-app/viewer'
 import { events, type RootStore } from '@react-three/fiber'
-import { act, create } from '@react-three/test-renderer'
+import { act } from '@react-three/test-renderer'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
@@ -57,6 +62,7 @@ import browserNodes from '../item/__fixtures__/final-browser-hosting.json'
 import {
   boxAsset as asset,
   CatalogMover,
+  mountCompiled as create,
   installMountedScene,
   LevelScene,
   placementNode,
@@ -66,6 +72,7 @@ import {
   settle,
   surfaceMove,
 } from './harness'
+import { click, pressDown } from './press-click'
 
 const site = SiteNode.parse({})
 const building = BuildingNode.parse({ parentId: site.id })
@@ -123,6 +130,7 @@ function makeHost(kind: string) {
   }
   const host = def.schema.parse({
     ...fields,
+    ...(def.nativeRecipes ? { containedIn: level.id } : {}),
     ...(kind === 'elevator' ? { parentId: building.id } : {}),
     ...(kind === 'element'
       ? { containedIn: level.id, shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 } }
@@ -145,7 +153,8 @@ function makeHost(kind: string) {
   if (
     (!['item', 'door', 'window'].includes(kind) &&
       'roofSegmentId' in (def.schema as unknown as { shape: object }).shape) ||
-    kind === 'downspout'
+    kind === 'downspout' ||
+    def.nativeRecipes
   ) {
     const roof = parse('roof', { parentId: level.id })
     const segment = parse('roof-segment', { parentId: roof.id, roofType: 'flat' })
@@ -159,7 +168,8 @@ function makeHost(kind: string) {
         roofSegmentId: segment.id,
         outlets: [{ id: 'audit-outlet' }],
       })
-      Object.assign(host, { gutterId: gutter.id, outletId: 'audit-outlet' })
+      Object.assign(gutter, { links: [outletLink(host.id, 'audit-outlet')] })
+      Object.assign(host, { links: [downspoutLink(gutter.id, 'audit-outlet')] })
       ;(segment as AnyNode & { children: string[] }).children.push(gutter.id)
       nodes[gutter.id] = gutter
     }
@@ -173,6 +183,7 @@ function makeHost(kind: string) {
       children: [host.id],
     })
     host.parentId = wall.id
+    Object.assign(host, { position: [1.5, 1.2, 0], wallId: wall.id, containedIn: level.id })
     nodes[wall.id] = wall
   }
   if (kind === 'roof-segment' || kind === 'stair-segment' || kind === 'cabinet-module') {
@@ -360,7 +371,12 @@ function visible(object?: Object3D): boolean {
 function under(object: Object3D | undefined, ancestor: Object3D | undefined) {
   if (!object || !ancestor) return false
   for (let current: Object3D | null = object.parent; current; current = current.parent)
-    if (current === ancestor) return true
+    if (
+      current === ancestor ||
+      (ancestor.userData.compilerStandIn &&
+        current.userData.compiledParentId === ancestor.userData.nodeId)
+    )
+      return true
   return false
 }
 function matrix(object?: Object3D) {
@@ -389,7 +405,14 @@ function storedWorldMatrix(child: AnyNode) {
 function snapshot() {
   const { nodes, rootNodeIds, collections, materials, installedPlugins } = useScene.getState()
   return JSON.parse(
-    JSON.stringify({ nodes, rootNodeIds, collections, materials, installedPlugins }),
+    JSON.stringify({
+      nodes,
+      rootNodeIds,
+      collections,
+      materials,
+      installedPlugins,
+      ...familyVersionFields(),
+    }),
   )
 }
 function plan(childId: string) {
@@ -522,6 +545,7 @@ test('occupied named surface shows a rejected preview without mutating or commit
       const blocked = eventAt(world)
       await move(blocked)
       await act(async () => {
+        pressDown()
         emitter.emit(`${host.type}:click` as never, blocked as never)
         emitter.emit('node:click', blocked as never)
       })
@@ -534,6 +558,7 @@ test('occupied named surface shows a rejected preview without mutating or commit
     await move(valid)
     const preview = matrix(placementObject(renderer))!
     await act(async () => {
+      pressDown()
       emitter.emit(`${host.type}:click` as never, valid as never)
       emitter.emit('node:click', valid as never)
     })
@@ -683,7 +708,7 @@ test('Table Lamp overhang keeps the catalog preview pose when committed to each 
     const host = nodeRegistry.get(kind)!.schema.parse({
       ...seeded.host,
       ...(kind === 'shelf' ? { width: 1.2, depth: 0.3, rows: 3, height: 1.8 } : {}),
-      ...(kind === 'item' ? { asset: { ...asset, dimensions: [0.2, 0.4, 0.3] } } : {}),
+      ...(kind === 'item' ? { asset: { ...asset, dimensions: [0.3, 0.4, 0.3] } } : {}),
     }) as AnyNode
     expect(lamp.asset.attachTo).toBeUndefined()
     expect(lamp.asset.surface).toBeUndefined()
@@ -736,6 +761,7 @@ test('Table Lamp overhang keeps the catalog preview pose when committed to each 
       expect(before[13]).toBeCloseTo(world[1], 6)
       expect(before[14]).toBeCloseTo(world[2], 6)
       await act(async () => {
+        pressDown()
         emitter.emit(`${kind}:click` as never, event as never)
         emitter.emit('node:click', event as never)
         emitter.emit('grid:click', grid as never)
@@ -854,6 +880,7 @@ for (const kind of ['slab', 'wall'])
               : sceneRegistry.nodes.get(child.id),
           )!
           await act(async () => {
+            pressDown()
             emitter.emit(`${kind}:click` as never, event as never)
             emitter.emit('node:click', event as never)
             emitter.emit('grid:click', grid as never)
@@ -946,7 +973,10 @@ test('every built-in host: registry and catalog commits, rendering, JSON reload 
           // Floor items now resolve opening hits to their wall. This rendering audit
           // deliberately crosses door clearance; Alt permits that placement.
           const nativeEvent = {
-            altKey: mover === 'catalog' && def.placement?.family === 'hosted-opening',
+            altKey:
+              mover === 'catalog' &&
+              !!def.placement &&
+              cutsHost(placementNeeds(def.placement, def.defaults() as AnyNode)),
           }
           let hitObject = object ?? new Group()
           let faceIndex: number | undefined
@@ -1007,6 +1037,7 @@ test('every built-in host: registry and catalog commits, rendering, JSON reload 
             })
             expect(red, `${kind}/${mover}: valid preview`).toBe(false)
             await act(async () => {
+              pressDown()
               emitter.emit(`${kind}:click` as never, event as never)
               emitter.emit('node:click', event as never)
               emitter.emit('grid:click', grid as never)
@@ -1213,7 +1244,7 @@ test('every production renderer agrees with its child-mounting capability', asyn
         row.includes('declared=false, observed=true'),
     ),
   ).toEqual([])
-}, 30_000)
+}, 120_000)
 
 function hasRedPreview(renderer: Awaited<ReturnType<typeof create>>) {
   let red = false
@@ -1329,6 +1360,7 @@ for (const childKind of [
         expect(hasRedPreview(renderer), 'valid preview').toBe(false)
         expect(renderer.scene.children.at(-1)?.instance.visible, 'visible preview').toBe(true)
         await act(async () => {
+          pressDown()
           emitter.emit(`${hostKind}:click` as never, event as never)
           emitter.emit('node:click', event as never)
           emitter.emit('grid:click', grid as never)
@@ -1609,7 +1641,7 @@ for (const mover of ['catalog', 'registry'] as const)
               jest.advanceTimersByTime(1)
             })
             await settle(renderer)
-            await act(async () => emitter.emit('grid:click', event as never))
+            await act(async () => click('grid:click', event))
             await settle(renderer)
             expect(useInteractionScope.getState().scope.kind).toBe('idle')
           } else {

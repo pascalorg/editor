@@ -232,9 +232,23 @@ test.each([false, true])(
         ).toEqual([levels[1]!.id])
         expect(engine.compiler.pages.get(unrelated[0]!.pageId)!.mesh).toBe(unrelatedPage)
         expect(buildProbe.mock.calls.some(([input]) => input.node.id === other.id)).toBe(false)
-        if (native) expect(bands).toContainEqual([0, 3])
-        if (native) expect(bands).toContainEqual([3, 6])
+        // Cut at the storey's plane only: both ends stay open.
+        if (native) expect(bands).toContainEqual([-Number.MAX_VALUE, 3])
+        if (native) expect(bands).toContainEqual([3, Number.MAX_VALUE])
       }
+      // One of its placements raised in the storey, taken apart: every metre of it is there.
+      const placements = {
+        generator: { kind: 'explicit' as const },
+        rows: [{ placementId: 'up', pose: [0, 1, 0, 0, 0, 0] }],
+      }
+      await act(async () => useScene.getState().updateNode(node.id, { placements } as never))
+      await settle()
+      const parts = engine.compiler
+        .outline(node.id)
+        .map((part) => new Box3().setFromObject(part).getSize(new Vector3()).y)
+      expect(parts).toHaveLength(2)
+      expect(parts[0]! + parts[1]!).toBeCloseTo(6)
+      await act(async () => useScene.getState().updateNode(node.id, { placements: undefined }))
       await act(async () => useScene.getState().updateNode(child.id, { position: [1, 7, 0] }))
       await settle()
       expect(
@@ -381,8 +395,16 @@ test('legacy hosted children follow changing crossings after mounting and tolera
       await act(async () => {
         useViewer.setState({ levelMode: mode })
         await engine.documentCompiler!.settle(() => Promise.resolve())
+        // A large first delta after idle starts the transition without skipping it.
         await renderer.advanceFrames(2, 1)
         syncCompiledFrames()
+        if (mode === 'exploded') {
+          const y = sceneRegistry.nodes.get('item_upper')!.getWorldPosition(new Vector3()).y
+          expect(y).toBeGreaterThan(4)
+          expect(y).toBeLessThan(4 + EXPLODED_GAP)
+          await renderer.advanceFrames(60, 1 / 60)
+          syncCompiledFrames()
+        }
       })
       const lower = sceneRegistry.nodes.get('item_lower')!,
         upper = sceneRegistry.nodes.get('item_upper')!

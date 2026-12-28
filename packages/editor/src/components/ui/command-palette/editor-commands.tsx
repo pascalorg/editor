@@ -1,18 +1,11 @@
 'use client'
 
-import {
-  type AnyNodeId,
-  type LevelNode,
-  type UnitNode,
-  usePascalI18n,
-  useScene,
-} from '@pascal-app/core'
+import { type AnyNodeId, type LevelNode, type UnitNode, useNodesOfKind, usePascalI18n, useScene, nodesOfKind } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import {
   AppWindow,
   ArrowRight,
   Box,
-  Building2,
   Camera,
   Copy,
   DoorOpen,
@@ -26,12 +19,8 @@ import {
   Layers,
   Lightbulb,
   LightbulbOff,
-  Map,
   Maximize2,
-  Minimize2,
-  Moon,
   Mountain,
-  MousePointer2,
   Package,
   PaintBucket,
   PencilLine,
@@ -39,15 +28,16 @@ import {
   Redo2,
   Sparkles,
   Square,
-  Sun,
   Trash2,
   Undo2,
   Video,
 } from 'lucide-react'
 import { useEffect } from 'react'
+import { deleteSelection } from '../../editor/group-actions'
+import { runHistoryShortcut } from '../../../hooks/use-keyboard'
 import { addStoreyOnTop } from '../../../lib/add-storey'
 import { offerExteriorWallCopy } from '../level-wall-copy-prompt'
-import { getHistoryCommandState, runRedo, runUndo } from '../../../lib/history'
+import { getHistoryCommandState } from '../../../lib/history'
 import { setHouseLights } from '../../../lib/house-lights'
 import { deleteLevelWithFallbackSelection } from '../../../lib/level-selection'
 import { getSavedSceneDocument } from '../../../lib/scene'
@@ -72,27 +62,15 @@ export function EditorCommands() {
 
   const exportScene = useViewer((s) => s.exportScene)
   const downloadingGlb = useModelDownload((s) => s.downloadingGlb)
-  // Focusable units are listed one command each; the key changes only when a
-  // unit is added, removed or renamed.
-  const unitListKey = useScene((s) =>
-    Object.values(s.nodes)
-      .filter((n): n is UnitNode => n.type === 'unit')
-      .map((n) => `${n.id}:${n.name ?? ''}`)
-      .join('|'),
-  )
+  const focusableUnits = useNodesOfKind('unit') as readonly UnitNode[]
 
   // Re-register when a GLB download starts or ends so an open palette updates.
   useEffect(() => {
-    void unitListKey
     void downloadingGlb
     const run = (fn: () => void) => {
       fn()
       setOpen(false)
     }
-    const focusableUnits = Object.values(useScene.getState().nodes).filter(
-      (n): n is UnitNode => n.type === 'unit',
-    )
-
     const activateTool = (tool: StructureTool) => {
       run(() => armToolMode({ mode: 'build', tool }))
     }
@@ -173,8 +151,7 @@ export function EditorCommands() {
         when: () => useViewer.getState().selection.selectedIds.length > 0,
         execute: () =>
           run(() => {
-            const { selectedIds } = useViewer.getState().selection
-            useScene.getState().deleteNodes(selectedIds as any[])
+            deleteSelection()
           }),
       },
       {
@@ -206,7 +183,7 @@ export function EditorCommands() {
         icon: <ArrowRight className="h-4 w-4" />,
         keywords: ['level', 'floor', 'go', 'navigate', 'switch', 'select'],
         navigate: true,
-        when: () => Object.values(useScene.getState().nodes).some((n) => n.type === 'level'),
+        when: () => useScene.document.hasKind('level'),
         execute: () => navigateTo('goto-level'),
       },
       {
@@ -218,9 +195,10 @@ export function EditorCommands() {
         execute: () =>
           run(() => {
             const { nodes } = useScene.getState()
-            const building = Object.values(nodes).find((n) => n.type === 'building')
+            const building = nodesOfKind(nodes, 'building')[0]
             if (!building) return
             const newLevel = addStoreyOnTop(building.id)
+            if (!newLevel) return
             useViewer.getState().setSelection({ levelId: newLevel.id })
             offerExteriorWallCopy(newLevel.id)
           }),
@@ -250,7 +228,7 @@ export function EditorCommands() {
         when: () => {
           const levelId = useViewer.getState().selection.levelId
           if (!levelId) return false
-          const node = useScene.getState().nodes[levelId as AnyNodeId] as LevelNode
+          const node = useScene.getState().nodes[levelId as AnyNodeId]
           return node?.type === 'level' && node.level !== 0
         },
         execute: () =>
@@ -268,14 +246,14 @@ export function EditorCommands() {
         group: 'Units',
         icon: <Group className="h-4 w-4" />,
         keywords: ['unit', 'apartment', 'hotel', 'room', 'add', 'create', 'new'],
-        when: () => Object.values(useScene.getState().nodes).some((n) => n.type === 'building'),
+        when: () => useScene.document.hasKind('building'),
         execute: () =>
           run(() => {
             const { nodes } = useScene.getState()
             const selectedBuildingId = useViewer.getState().selection.buildingId
             const building =
               (selectedBuildingId ? nodes[selectedBuildingId] : undefined) ??
-              Object.values(nodes).find((n) => n.type === 'building')
+              nodesOfKind(nodes, 'building')[0]
             if (building?.type !== 'building') return
             createUnitInBuilding(building.id)
           }),
@@ -418,7 +396,7 @@ export function EditorCommands() {
         icon: <Undo2 className="h-4 w-4" />,
         keywords: ['undo', 'revert', 'back'],
         when: () => getHistoryCommandState().canUndo,
-        execute: () => run(() => runUndo()),
+        execute: () => run(() => runHistoryShortcut('undo')),
       },
       {
         id: 'editor.history.redo',
@@ -427,7 +405,7 @@ export function EditorCommands() {
         icon: <Redo2 className="h-4 w-4" />,
         keywords: ['redo', 'forward', 'repeat'],
         when: () => getHistoryCommandState().canRedo,
-        execute: () => run(() => runRedo()),
+        execute: () => run(() => runHistoryShortcut('redo')),
       },
 
       // ── Export & Share ───────────────────────────────────────────────────
@@ -507,7 +485,7 @@ export function EditorCommands() {
     setPreviewMode,
     exportScene,
     downloadingGlb,
-    unitListKey,
+    focusableUnits,
     i18n,
   ])
 

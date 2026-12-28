@@ -1,4 +1,4 @@
-import { GutterNode as GutterNodeSchema, gutterSlots } from '@pascal-app/core'
+import { coreDefinitions, GutterNode as GutterNodeSchema } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -10,6 +10,7 @@ export const gutterRenderDefinition: NodeRenderDefinition<typeof GutterNode> & {
   {
     kind: 'gutter',
     extensions: { 'pascal:viewer': { family: 'roof-services' } },
+    elementBase: true,
     schemaVersion: FAMILY_VERSIONS['gutter'],
     schema: GutterNode,
     frame: gutterFrame,
@@ -24,6 +25,7 @@ export const gutterRenderDefinition: NodeRenderDefinition<typeof GutterNode> & {
       return rest
     },
     capabilities: {
+      ...coreDefinitions['gutter'],
       movable: { axes: ['x', 'z'], gridSnap: true },
       alignmentFootprint: (node) => {
         const n = node as GutterNode
@@ -34,7 +36,6 @@ export const gutterRenderDefinition: NodeRenderDefinition<typeof GutterNode> & {
         }
       },
       exterior: true,
-      slots: gutterSlots,
       selectable: { hitVolume: 'bbox' },
       duplicable: true,
       deletable: true,

@@ -17,9 +17,10 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor from '../store/use-editor'
+import { useHandleReadout } from '../store/use-handle-readout'
 import useInteractionScope from '../store/use-interaction-scope'
-import { useWallMoveGhosts } from '../store/use-wall-move-ghosts'
 import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
+import { declareRoomKinds } from './__fixtures__/declared-room-kinds'
 import { cancelGestures } from './gesture-lifecycle'
 import {
   getActiveRoomHandleDrag,
@@ -33,6 +34,8 @@ import {
 } from './room-handle-drag'
 import type { RoomDimension } from './room-push-dimensions'
 import { applyRoomPlan } from './room-structure-commands'
+
+declareRoomKinds()
 
 // A selected wall's side arrows and a room's boundary arrows are one drag:
 // `runWallPushDrag` → one gesture under the lifecycle owner → one
@@ -61,6 +64,8 @@ function press(key: string, metaKey = false) {
 
 function push(handle: WallPushHandle, zone?: string) {
   return runWallPushDrag({
+    press: {},
+    view: '3d',
     handle,
     levelId: LEVEL,
     zoneId: zone,
@@ -100,7 +105,9 @@ beforeEach(() => {
   // loaded here, so answer the snap context lookup for them.
   const get = nodeRegistry.get.bind(nodeRegistry)
   registry = spyOn(nodeRegistry, 'get').mockImplementation(((kind: string) =>
-    kind === 'wall' ? { snapProfile: 'structural' } : get(kind)) as typeof nodeRegistry.get)
+    kind === 'wall'
+      ? { ...get(kind), snapProfile: 'structural' }
+      : get(kind)) as typeof nodeRegistry.get)
   cancelGestures('cancel')
   useInteractionScope.getState().end()
   useScene.temporal.getState().resume()
@@ -298,14 +305,12 @@ describe('a room’s boundary arrow', () => {
     expect(handle.t1).toBeCloseTo(0.6)
     push(handle, zone.id)
     pointer('pointermove', 1)
-    // The pieces the push would create show as ghosts while dragging, in 3D
-    // (the drag's ghosts) and in the floor plan (its bridge-ghost layer).
+    // The pieces the push would create are drafted while dragging, in both views.
     const drag = useRoomHandleDrag.getState().drag
     expect(drag).toMatchObject({ kind: 'push', zoneId: zone.id, distance: 1 })
-    expect(drag?.kind === 'push' && drag.ghosts.length).toBeGreaterThan(0)
-    expect(useWallMoveGhosts.getState().bridges.length).toBeGreaterThan(0)
+    expect(useHandleReadout.getState().drafts.length).toBeGreaterThan(0)
     pointer('pointerup', 1)
-    expect(useWallMoveGhosts.getState().bridges).toHaveLength(0)
+    expect(useHandleReadout.getState().drafts).toHaveLength(0)
     const north = walls().filter((w) => Math.abs(w.start[1] - w.end[1]) < 1e-6)
     expect(
       north.some(
@@ -341,7 +346,9 @@ describe('the floor plan’s wall arrows', () => {
     useViewer.getState().setSelection({ selectedIds: [wall.id] })
     const before = useScene.getState().nodes
     // The east wall runs +z, so its back face ('b') looks out along +x.
-    expect(runFloorplanWallPush({ wallId: wall.id, side: 'b' }, 6.4, 2, toPlan)).not.toBeNull()
+    expect(
+      runFloorplanWallPush({ wallId: wall.id, side: 'b' }, { clientX: 6.4, clientY: 2 }, toPlan),
+    ).not.toBeNull()
     expect(useInteractionScope.getState().scope).toMatchObject({
       kind: 'handle-drag',
       nodeId: wall.id,
@@ -370,7 +377,7 @@ describe('the floor plan’s wall arrows', () => {
   test('the front arrow pushes the other way', () => {
     const wall = east()
     useViewer.getState().setSelection({ selectedIds: [wall.id] })
-    runFloorplanWallPush({ wallId: wall.id, side: 'a' }, 5.6, 2, toPlan)
+    runFloorplanWallPush({ wallId: wall.id, side: 'a' }, { clientX: 5.6, clientY: 2 }, toPlan)
     pointAt('pointermove', 4.6, 2)
     pointAt('pointerup', 4.6, 2)
     expect((useScene.getState().nodes[wall.id as AnyNodeId] as WallNode).start[0]).toBeCloseTo(5)
@@ -380,7 +387,7 @@ describe('the floor plan’s wall arrows', () => {
     const wall = east()
     useViewer.getState().setSelection({ selectedIds: [wall.id] })
     const before = useScene.getState().nodes
-    runFloorplanWallPush({ wallId: wall.id, side: 'b' }, 6.4, 2, toPlan)
+    runFloorplanWallPush({ wallId: wall.id, side: 'b' }, { clientX: 6.4, clientY: 2 }, toPlan)
     pointAt('pointermove', 7.4, 2)
     expect(useLiveNodeOverrides.getState().overrides.has(wall.id)).toBe(true)
     press('z', true)
@@ -392,9 +399,21 @@ describe('the floor plan’s wall arrows', () => {
   })
 
   test('a missing wall, a bad payload or no plan under the pointer starts nothing', () => {
-    expect(runFloorplanWallPush({ wallId: 'wall_missing', side: 'a' }, 0, 0, toPlan)).toBeNull()
-    expect(runFloorplanWallPush(undefined, 0, 0, toPlan)).toBeNull()
-    expect(runFloorplanWallPush({ wallId: east().id, side: 'b' }, 0, 0, () => null)).toBeNull()
+    expect(
+      runFloorplanWallPush(
+        { wallId: 'wall_missing', side: 'a' },
+        { clientX: 0, clientY: 0 },
+        toPlan,
+      ),
+    ).toBeNull()
+    expect(runFloorplanWallPush(undefined, { clientX: 0, clientY: 0 }, toPlan)).toBeNull()
+    expect(
+      runFloorplanWallPush(
+        { wallId: east().id, side: 'b' },
+        { clientX: 0, clientY: 0 },
+        () => null,
+      ),
+    ).toBeNull()
     expect(getActiveRoomHandleDrag()).toBeNull()
     expect(useInteractionScope.getState().scope.kind).toBe('idle')
   })
@@ -443,9 +462,7 @@ describe('the push drag under the gesture lifecycle', () => {
     useViewer.getState().setSelection({ selectedIds: [] })
     expectCancelled(east, before)
     ;({ east, before } = start())
-    const nodes = { ...before }
-    delete nodes[east.id as AnyNodeId]
-    useScene.setState({ nodes })
+    useScene.getState().deleteNode(east.id)
     expect(getActiveRoomHandleDrag()).toBeNull()
     expect(useLiveNodeOverrides.getState().overrides.has(east.id)).toBe(false)
     useScene.setState({ nodes: before })

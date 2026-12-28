@@ -2,6 +2,7 @@ import { getOpeningWallCut, wallSupportForNodes } from '../../lib/opening-floor-
 import { difference, intersection, type MultiPolygon, union } from '../../lib/polygon-boolean'
 import { wallFaceBaseOffset } from '../../lib/wall-face-script'
 import type { AnyNode, DoorNode, WallNode, WindowNode } from '../../schema'
+import { hasNativeTrait, isNativeWall } from '../../schema/element-base-kinds'
 import {
   getWallTrimFaces,
   WALL_TRIM_DEFAULTS,
@@ -9,9 +10,9 @@ import {
   type WallTrimConfig,
   type WallTrimKind,
 } from '../../schema/nodes/wall'
-import { getWallTop } from '../../services/storey'
+import { getWallTopRange } from '../../services/storey'
 import { isCurvedWall } from '../../systems/wall/wall-curve'
-import { calculateLevelMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
+import { calculateWallMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
 import { getWallFaceLine } from '../../systems/wall/wall-frame'
 import { TRIM_PROFILES } from '../../systems/wall/wall-trim-profiles'
 import type { Prism, Ring } from './types'
@@ -24,13 +25,13 @@ const MIN_PIECE_M = 0.005
 const MIN_SLICE_PROUD = 0.0005
 
 export const isOpening = (node: AnyNode | undefined): node is DoorNode | WindowNode =>
-  node?.type === 'door' || node?.type === 'window'
+  hasNativeTrait(node, 'wallCut')
 
 export function levelWalls(nodes: Nodes, levelId: string): WallNode[] {
   return Object.values(nodes)
     .filter(
       (node): node is WallNode =>
-        node.type === 'wall' && node.parentId === levelId && node.visible !== false,
+        isNativeWall(node) && node.parentId === levelId && node.visible !== false,
     )
     .sort((a, b) => a.id.localeCompare(b.id))
 }
@@ -54,7 +55,7 @@ function pushPieces(
 
 /**
  * A wall's highest top, and the shape of a prism standing to it: a sloped top is drawn at its
- * taller end over the whole length, so the prism claims space above the low end and is approximate.
+ * highest over the whole length, so the prism claims space above the low end and is approximate.
  */
 function wallTopReach(
   wall: WallNode,
@@ -62,12 +63,11 @@ function wallTopReach(
   nodes: Nodes,
   base: number,
 ): { top: number; sloped: Pick<Prism, 'shape' | 'why'> } {
-  const start = getWallTop(wall, levelId, nodes as never, base, 0)
-  const end = getWallTop(wall, levelId, nodes as never, base, 1)
+  const { low, high } = getWallTopRange(wall, levelId, nodes as never, base)
   return {
-    top: Math.max(start, end),
+    top: high,
     sloped:
-      Math.abs(end - start) > MIN_PIECE_M
+      high - low > MIN_PIECE_M
         ? { shape: 'approx', why: 'a sloped wall top: drawn at its taller end' }
         : { shape: 'exact' },
   }
@@ -85,7 +85,7 @@ export function wallBodies(
   walls = levelWalls(nodes, levelId),
 ): Prism[] {
   const out: Prism[] = []
-  const miters = calculateLevelMiters(walls)
+  const miters = calculateWallMiters(walls)
   for (const wall of walls) {
     const footprint = toRing(getWallPlanFootprint(wall, miters))
     if (footprint.length < 3) continue

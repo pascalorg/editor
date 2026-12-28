@@ -12,9 +12,11 @@ const JOIN_REFUSALS: Record<Extract<WallJoinResult, { ok: false }>['reason'], st
   'covered-existing-wall': 'An existing wall already covers this span',
   'segment-too-short': 'Joining would make the wall too short',
   'stale-end': 'This wall end has changed',
+  'joins-apart': 'The walls that meet there stand too far apart to join',
   'no-target': 'The other wall has moved or is no longer available',
   'attachment-outside-wall': 'A door or window is in the way',
   'attachment-straddles-junction': 'A door or window is in the way',
+  'turns-joined-wall': 'Joining would turn the wall away from the walls that meet it',
 }
 
 export function joinOpenWallEnd(end: OpenWallEnd): string | null {

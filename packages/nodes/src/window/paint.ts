@@ -1,4 +1,9 @@
-import { type PaintCapability, slotDefaultPaintMaterial, slotPaintMaterial } from '@pascal-app/core'
+import {
+  isNativeWindow,
+  type PaintCapability,
+  slotDefaultPaintMaterial,
+  slotPaintMaterial,
+} from '@pascal-app/core'
 import { openingCasingPaintLabel } from '../shared/opening-casing'
 import {
   createSlotPaintCapability,
@@ -19,7 +24,7 @@ const base = createSlotPaintCapability({
   erasedLook: ({ node, role, materials = {} }) => {
     if (role !== 'casing-a' && role !== 'casing-b' && role !== 'hardware' && role !== 'sill')
       return declaredSlotLook(node, role)
-    if (node.type !== 'window' || node.source) return null
+    if (!isNativeWindow(node) || node.source) return null
     const frame =
       slotPaintMaterial(node.slots?.frame, materials) ?? slotDefaultPaintMaterial(node.slots?.frame)
     if (frame) return frame
@@ -27,7 +32,7 @@ const base = createSlotPaintCapability({
     return declaredSlotLook(node, 'frame')
   },
   legacyEffective: (node, role) =>
-    node.type === 'window' && !node.source && node.material && role === 'frame'
+    isNativeWindow(node) && !node.source && node.material && role === 'frame'
       ? { material: node.material, materialPreset: undefined }
       : null,
 })

@@ -22,8 +22,8 @@ test('flipping a riser to rect turns its profile through the elbow it rises from
   const elbow = DuctFittingNode.parse({
     fittingType: 'elbow',
     shape: 'rect',
-    width: 14,
-    height: 8,
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
     angle: 90,
     position: [0, 1, 0],
     rotation: [-Math.PI / 2, 0, 0],
@@ -32,13 +32,13 @@ test('flipping a riser to rect turns its profile through the elbow it rises from
   const outlet = getDuctFittingPorts(elbow).find((p) => p.id === 'outlet')!
   const run = DuctSegmentNode.parse({
     shape: 'rect',
-    width: 14,
-    height: 8,
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
     path: [[...inlet.position] as Point, along(inlet.position, inlet.direction, 3)],
   })
   const riser = DuctSegmentNode.parse({
     shape: 'round',
-    diameter: 10,
+    diameter: 10 * 0.0254,
     path: [[...outlet.position] as Point, along(outlet.position, outlet.direction, 3)],
   })
   const nodes = { [elbow.id]: elbow, [run.id]: run, [riser.id]: riser } as Record<

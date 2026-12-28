@@ -11,18 +11,19 @@ import {
 import {
   ActionButton,
   ActionGroup,
+  AuthoredParams,
   duplicateNodeAndPickUp,
   PanelSection,
   PanelWrapper,
   SliderControl,
   triggerSFX,
+  turnPatch,
   useEditor,
   usePlacementNotice,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { Copy, Link, Link2Off, Move, Trash2 } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
-import { AuthoredParams } from './authored-params'
 import {
   computeScaleForDimension,
   type DimensionAxis,
@@ -295,18 +296,14 @@ export default function ItemPanel() {
             label="-45°"
             onClick={() => {
               triggerSFX('sfx:item-rotate')
-              const currentDegrees = (node.rotation[1] * 180) / Math.PI
-              const radians = ((currentDegrees - 45) * Math.PI) / 180
-              handleUpdate({ rotation: [node.rotation[0], radians, node.rotation[2]] })
+              handleUpdate(turnPatch(node, -1))
             }}
           />
           <ActionButton
             label="+45°"
             onClick={() => {
               triggerSFX('sfx:item-rotate')
-              const currentDegrees = (node.rotation[1] * 180) / Math.PI
-              const radians = ((currentDegrees + 45) * Math.PI) / 180
-              handleUpdate({ rotation: [node.rotation[0], radians, node.rotation[2]] })
+              handleUpdate(turnPatch(node, 1))
             }}
           />
         </div>

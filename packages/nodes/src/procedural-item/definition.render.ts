@@ -1,17 +1,15 @@
 import {
   type AnyNode,
   allowedAssetUrl,
+  coreDefinitions,
   type FloorplanGeometry,
   getEffectiveNode,
-  proceduralItemSlots,
-  proceduralItemSurfacePose,
 } from '@pascal-app/core'
 import {
   evaluateRecipe,
   itemFrame,
   ProceduralItemNode,
   proceduralCeilingHole,
-  proceduralFootprint,
   proceduralSlotColor,
   queryProceduralItem,
   shelfRecipe,
@@ -31,7 +29,6 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
   schema: ProceduralItemNode,
   frame: itemFrame,
 
-  surfacePose: proceduralItemSurfacePose,
   category: 'furnish',
   surfaceRole: 'furnishing',
   defaults: () => ({
@@ -48,6 +45,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     rotation: [0, 0, 0],
   }),
   capabilities: {
+    ...coreDefinitions['procedural-item'],
     reveal: { phase: 'furnishing', style: 'drop', height: 0.3 },
     revealOnEdit: ['recipe'],
     batchable: {
@@ -73,23 +71,15 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
       parents: ['level', 'wall', 'ceiling', 'procedural-item', 'item', 'shelf'],
       align: 'face',
     },
-    hostRefFields: ['wallId', 'side', 'supportSlabId'],
     ceilingCut: {
       buildCeilingHole: (n) => {
         const node = getEffectiveNode(n as unknown as ProceduralItemNode)
         return node.visible === false ? null : proceduralCeilingHole(node)
       },
     },
-    floorPlaced: {
-      footprint: (n) => proceduralFootprint(n as unknown as ProceduralItemNode),
-      applies: (n) => !(n as unknown as ProceduralItemNode).recipe.mounting,
-      collides: true,
-    },
     movable: { axes: ['x', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [0, Math.PI / 4, Math.PI / 2, Math.PI] },
-    duplicable: { subtree: 'with-children' },
     deletable: true,
-    slots: (n) => proceduralItemSlots(n as unknown as ProceduralItemNode),
     surfaces: {
       custom: (n) =>
         evaluateRecipe(

@@ -3,10 +3,12 @@ import {
   type AnyNodeId,
   buildWallFinishLayout,
   type WallPaintRole as CoreWallPaintRole,
+  editRecord,
   getCurtainWallConfig,
   getEffectiveWallFaceMaterial,
   getWallFaceAtLocalPoint,
   getWallLevelZones,
+  isNativeWall,
   type MaterialSchema,
   type PaintCapability,
   type PaintPatchArgs,
@@ -38,8 +40,10 @@ import {
   getWallFinishData,
   getWallFinishRefs,
   hasMaterialsForGroups,
+  resolveWallPalette,
   setSurfaceRaycastLayers,
 } from '@pascal-app/viewer'
+import type { CompilerStandIn } from '@pascal-app/viewer/engine'
 import {
   type BufferGeometry,
   type Material,
@@ -96,7 +100,7 @@ setSurfaceRaycastLayers(wallSlotRaycaster.layers)
 function resolveWallSlotByRay(node: WallNode, ray: Ray | undefined): WallSurfaceSlotId | null {
   if (!ray) return null
   const root = sceneRegistry.nodes.get(node.id as AnyNodeId)
-  if (!root) return null
+  if (!root || root.userData.compilerStandIn) return null
 
   // A mesh caught between a rebuild and its new palette cannot be raycast (three
   // reads each group's material); no trim answers from it this move.
@@ -132,7 +136,17 @@ export function resolveWallRole(args: {
   nodes?: Readonly<Record<string, AnyNode | undefined>>
 }): string | null {
   const { node, hitObject, localPosition, ray } = args
+  const paintRole = (hitObject?.userData as { paintRole?: unknown } | undefined)?.paintRole
+  if (typeof paintRole === 'string' && parseWallPaintRole(paintRole)) return paintRole
   if (node.wallType === 'curtain' || node.wallType === 'railing') {
+    const id = hitObject?.userData?.slotId
+    if (
+      typeof id === 'string' &&
+      (node.wallType === 'curtain' ? CURTAIN_WALL_ROLES : RAILING_WALL_SLOTS).some(
+        (role) => role === id,
+      )
+    )
+      return id
     const root = sceneRegistry.nodes.get(node.id)
     if (!(root && ray && hasMaterialsForGroups(root))) return null
     wallSlotRaycaster.ray.copy(ray)
@@ -164,7 +178,9 @@ export function resolveWallRole(args: {
   if (layout.plain) return face
   const mesh = sceneRegistry.nodes.get(node.id as AnyNodeId) as Mesh | undefined
   const u = localPosition[0]
-  const v = localPosition[1] - getWallFaceBaseAt(getWallFinishData(mesh?.geometry), face, u)
+  const v =
+    localPosition[1] -
+    getWallFaceBaseAt(mesh?.userData.wallFinish ?? getWallFinishData(mesh?.geometry), face, u)
   const hit = resolveWallFinish(layout, face, u, v)
   if (hit.source === 'region') return wallRegionRole(hit.regionId)
   if (hit.source === 'override' || hit.source === 'zone') return wallRoomFaceRole(hit.zoneId, face)
@@ -218,12 +234,16 @@ function refToEffective(
  * solid panels (0..2), a railing's frame / infill (0..1), or the underpinning's
  * stemwall (a finish ref, 3..).
  */
-function wallPaletteSlotIndex(wall: WallNode, slotId: string, mesh: Mesh): number | null {
+function wallPaletteSlotIndex(
+  wall: WallNode,
+  slotId: string,
+  mesh: Mesh,
+  finish = getWallFinishData(mesh.geometry),
+): number | null {
   if (isCurtainWallRole(slotId)) return CURTAIN_WALL_ROLES.indexOf(slotId)
   if (isRailingWallRole(slotId)) return RAILING_WALL_SLOTS.indexOf(slotId)
   if (slotId !== 'foundation' || !wall.underpinning) return null
   const ref = wall.slots?.foundation ?? WALL_SURFACE_SLOT_DEFAULTS.foundation
-  const finish = getWallFinishData(mesh.geometry)
   const refs = finish?.refs ?? getWallFinishRefs(mesh.geometry)
   const at = refs.indexOf(ref)
   if (at < 0) return null
@@ -267,62 +287,110 @@ function applyWallPreview(args: PaintPreviewArgs): (() => void) | null {
   const parsed = parseWallPaintRole(role)
   if (!parsed) return null
   const mesh = sceneRegistry.nodes.get(args.node.id as AnyNodeId) as Mesh | undefined
+  const frame = mesh?.userData.compilerStandIn ? (mesh as unknown as CompilerStandIn) : undefined
   if (parsed.kind === 'slot' && !(parsed.slotId === 'a' || parsed.slotId === 'b')) {
+    if (frame) {
+      const preview = buildSlotPreviewMaterial(material, materialPreset)
+      if (!preview) return null
+      return frame.compiler.previewMaterials(frame.nodeId, (part) => {
+        const index = wallPaletteSlotIndex(
+          args.node as WallNode,
+          parsed.slotId,
+          mesh!,
+          part.metadata?.wallFinish as ReturnType<typeof getWallFinishData>,
+        )
+        return (
+          index !== null
+            ? part.metadata?.paletteIndex === index
+            : part.materialSlot === parsed.slotId
+        )
+          ? preview
+          : null
+      })
+    }
     const index = mesh?.isMesh
       ? wallPaletteSlotIndex(args.node as WallNode, parsed.slotId, mesh)
       : null
     return index === null ? previewSlotByUserData(args) : previewPaletteEntry(args, mesh!, index)
   }
-  if (!mesh?.isMesh) return null
-  const current = mesh.material
-  if (!Array.isArray(current)) return null
+  if (!frame && !mesh?.isMesh) return null
   const erasing = material === undefined && materialPreset === undefined
   const paint = erasing ? null : buildSlotPreviewMaterial(material, materialPreset)
   if (!(erasing || paint)) return () => {}
 
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   const before = (nodes[args.node.id as AnyNodeId] ?? args.node) as WallNode
   const plan = planWallPaint(nodes, before, parsed, erasing ? undefined : PREVIEW_REF)
-  const after: Record<string, AnyNode> = { ...nodes, ...plan }
+  const after = Object.assign(editRecord(nodes), plan)
   const wall = (after[before.id] ?? before) as WallNode
   const layout = buildWallFinishLayout(wall, getWallLevelZones(wall, after))
-  const refs = getWallFinishRefs(mesh.geometry)
+
   const chains = {
     before: { a: resolveWallFaceChain(before, 'a'), b: resolveWallFaceChain(before, 'b') },
     after: { a: resolveWallFaceChain(wall, 'a'), b: resolveWallFaceChain(wall, 'b') },
   }
 
-  const materials = (current as Material[]).slice()
-  const added = new Map<string, number>()
-  const extra = (key: string, make: () => Material | null) => {
-    const known = added.get(key)
-    if (known !== undefined) return known
-    const made = make()
-    if (!made) return null
-    materials.push(made)
-    added.set(key, materials.length - 1)
-    return materials.length - 1
-  }
-  const lookIndex = (look: PaintLook) =>
-    extra(`look:${JSON.stringify(look)}`, () =>
-      buildSlotPreviewMaterial(look.material, look.materialPreset),
-    )
-  const indexFor = (face: WallFace, u: number, v: number): number | null => {
-    const hit = resolveWallFinish(layout, face, u, v)
-    if (hit.source !== 'slot') {
-      if (hit.ref === PREVIEW_REF) return extra('paint', () => paint)
-      const at = refs.indexOf(hit.ref)
-      return at >= 0 ? 3 + at : lookIndex({ materialPreset: hit.ref })
+  const resolveGroups = (geometry: BufferGeometry, current: Material[]) => {
+    const refs = getWallFinishRefs(geometry)
+    const materials = current.slice()
+    const added = new Map<string, number>()
+    const extra = (key: string, make: () => Material | null) => {
+      const known = added.get(key)
+      if (known !== undefined) return known
+      const made = make()
+      if (!made) return null
+      materials.push(made)
+      added.set(key, materials.length - 1)
+      return materials.length - 1
     }
-    const chain = chains.after[face]
-    if (sameChain(chain, chains.before[face])) return FACE_MATERIAL_INDEX[face]
-    if (chain.kind !== 'legacy' && chain.ref === PREVIEW_REF) return extra('paint', () => paint)
-    return lookIndex(chain.kind === 'legacy' ? chain.spec : { materialPreset: chain.ref })
-  }
+    const lookIndex = (look: PaintLook) =>
+      extra(`look:${JSON.stringify(look)}`, () =>
+        buildSlotPreviewMaterial(look.material, look.materialPreset),
+      )
+    const indexFor = (face: WallFace, u: number, v: number): number | null => {
+      const hit = resolveWallFinish(layout, face, u, v)
+      if (hit.source !== 'slot') {
+        if (hit.ref === PREVIEW_REF) return extra('paint', () => paint)
+        const at = refs.indexOf(hit.ref)
+        return at >= 0 ? 3 + at : lookIndex({ materialPreset: hit.ref })
+      }
+      const chain = chains.after[face]
+      if (sameChain(chain, chains.before[face])) return FACE_MATERIAL_INDEX[face]
+      if (chain.kind !== 'legacy' && chain.ref === PREVIEW_REF) return extra('paint', () => paint)
+      return lookIndex(chain.kind === 'legacy' ? chain.spec : { materialPreset: chain.ref })
+    }
 
-  const regrouped = regroupWallFaces(mesh.geometry, before, indexFor)
+    const regrouped = regroupWallFaces(geometry, before, indexFor)
+    return { materials, regrouped }
+  }
+  if (frame) {
+    const palettes = new Map<string, Material[]>()
+    return frame.compiler.previewDraws(frame.nodeId, (source, { part, storeyId }) => {
+      const own = part.metadata?.paletteIndex
+      if (!own || typeof own !== 'number') return
+      const geometry = source.clone()
+      geometry.userData.wallFinish = part.metadata?.wallFinish
+      geometry.clearGroups()
+      geometry.addGroup(0, geometry.index?.count ?? geometry.getAttribute('position').count, own)
+      let palette = palettes.get(storeyId)
+      if (!palette) {
+        palette = resolveWallPalette(before, getWallFinishData(geometry)).visible
+        palettes.set(storeyId, palette)
+      }
+      const { materials, regrouped } = resolveGroups(geometry, palette)
+      if (!regrouped) {
+        geometry.dispose()
+        return
+      }
+      geometry.groups = regrouped
+      return { geometry, material: materials, dispose: () => geometry.dispose() }
+    })
+  }
+  const current = mesh!.material
+  if (!Array.isArray(current)) return null
+  const { materials, regrouped } = resolveGroups(mesh!.geometry, current)
   if (!regrouped) return () => {}
-  return swapPreviewMaterial(mesh, materials, regrouped)
+  return swapPreviewMaterial(mesh!, materials, regrouped)
 }
 
 /**
@@ -414,7 +482,7 @@ function commitWallPlan(
   useScene.setState((current) => {
     if (current.readOnly) return current
     const wall = current.nodes[wallId as AnyNodeId]
-    if (wall?.type !== 'wall') return current
+    if (!isNativeWall(wall)) return current
     const plan = planWallPaint(current.nodes, wall, role, ref)
     if (!Object.keys(plan).length) return current
     touched = plannedWallIds(current.nodes, plan)
@@ -443,7 +511,7 @@ const base = createSlotPaintCapability({
     }),
   applyPreview: applyWallPreview,
   legacyEffective: (node: AnyNode, role: string) => {
-    if (node.type === 'wall' && node.wallType === 'curtain') {
+    if (isNativeWall(node) && node.wallType === 'curtain') {
       const config = getCurtainWallConfig(node as WallNode)
       const color =
         role === 'curtain-frame'

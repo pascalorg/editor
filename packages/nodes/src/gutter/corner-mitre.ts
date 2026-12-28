@@ -57,8 +57,7 @@ function prescribedLeanToMitres(gutter: GutterNode): GutterMitres {
   }
 }
 
-// Match the length-snap's 10 cm catch radius (`length-snap.ts`): any two
-// endpoints close enough for the corner snap to bind are close enough to
+// A 10 cm catch radius: any two endpoints this close are close enough to
 // read as "they meant to meet". The corner snap pulls them to the exact
 // eave intersection (≈ 0 cm), so this is mostly slack for eyeballed /
 // move-tool corners that never went through the length handle.
@@ -72,7 +71,7 @@ export const CORNER_EPSILON_SQ = CORNER_EPSILON * CORNER_EPSILON
 const MAX_MITRE = (75 * Math.PI) / 180
 
 // Cross product below this magnitude counts as parallel length-axes — a
-// straight collinear run, no corner. Matches `length-snap.ts`.
+// straight collinear run, no corner.
 const AXIS_PARALLEL_EPSILON = 1e-3
 
 /** A sibling gutter paired with the segment it sits on, for the frame lift. */
@@ -224,7 +223,7 @@ function mitreBetween(a: Endpoint, b: Endpoint): number {
 // Intersection (in plan X/Z) of two infinite length-axis lines, each
 // given as a point + run direction. Returns null when the runs are
 // parallel (no single crossing — a straight collinear run, not a
-// corner). Mirrors the `length-snap.ts` corner solve.
+// corner).
 function axisIntersectionXZ(
   aPos: readonly [number, number, number],
   aDir: readonly [number, number],

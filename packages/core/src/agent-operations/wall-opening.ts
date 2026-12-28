@@ -1,5 +1,6 @@
 import { wallOpeningOf } from '../building/wall-opening-of'
 import { planWallOpening, type WallOpeningInput } from '../building/wall-openings'
+import { isNativeWall } from '../schema/element-base-kinds'
 import type { AnyNode } from '../schema/types'
 import { type Achieved, achievedChanges } from './achieved'
 import type { SceneChanges, SceneNodes } from './types'
@@ -73,10 +74,9 @@ export function rebuiltOpeningResult(
   const wall = node.wallId
     ? (nodesAfter[node.wallId] as unknown as { type: string; start: number[]; end: number[] })
     : undefined
-  const wallLength =
-    wall?.type === 'wall'
-      ? Math.hypot(wall.end[0]! - wall.start[0]!, wall.end[1]! - wall.start[1]!)
-      : 0
+  const wallLength = isNativeWall(wall)
+    ? Math.hypot(wall.end[0]! - wall.start[0]!, wall.end[1]! - wall.start[1]!)
+    : 0
   return {
     ok: true as const,
     ...(node.type === 'door' ? { doorId: nodeId } : { windowId: nodeId }),

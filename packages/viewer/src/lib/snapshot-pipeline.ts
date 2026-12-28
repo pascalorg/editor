@@ -209,7 +209,11 @@ export async function createSnapshotPipeline({
 
     const scenePassColor = scenePass.getTextureNode('output')
     const scenePassDepth = scenePass.getTextureNode('depth')
-    const sampleEdgeDepth = createEdgeDepthSampler(scenePassDepth, camera)
+    const sampleEdgeDepth = createEdgeDepthSampler(
+      scenePassDepth,
+      camera,
+      renderer.reversedDepthBuffer,
+    )
     const scenePassNormal = scenePass.getTextureNode('normal')
 
     scenePass.getTexture('diffuseColor').type = UnsignedByteType
@@ -255,6 +259,7 @@ export async function createSnapshotPipeline({
     // would otherwise halve the apparent line weight vs the viewport's 1px.
     const inkRadius = uniform(1)
     const inkedRgb = inkedEdges({
+      camera,
       sceneRgb: aoRgb,
       sampleDepth: sampleEdgeDepth,
       normalTex: scenePassNormal,

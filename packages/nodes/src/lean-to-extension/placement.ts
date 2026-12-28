@@ -2,8 +2,12 @@ import {
   type AnyNode,
   type AnyNodeId,
   getLevelElevations,
+  isNativeSlab,
+  isToolKey,
+  keyTurn,
   LeanToExtensionNode,
   type SlabNode,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import { findClosestWallAttachmentInPlan } from '../shared/wall-attach-target'
@@ -95,22 +99,15 @@ export function resolveLeanToWallPlanTarget(
   }
 }
 
-const PLACEMENT_ROTATION_STEP = Math.PI / 4
-export const LEAN_TO_RUN_MAGNETIC_SNAP_RADIUS = 0.5
-// Continuous canopy runs must stay connected even when the user's active
-// snapping mode disables magnetic pull. Grid/angle modes still control cursor
-// quantization, but they must not turn a continuous chain into separate runs.
-export const LEAN_TO_RUN_CONNECT_SNAP_RADIUS = LEAN_TO_RUN_MAGNETIC_SNAP_RADIUS
-
 export function nextLeanToPlacementRotation(
   current: number,
   key: string,
   hasShortcutModifier = false,
 ): number {
   if (hasShortcutModifier) return current
-  const direction = key === 'r' || key === 'R' ? 1 : key === 't' || key === 'T' ? -1 : 0
+  const direction = keyTurn(key)
   if (direction === 0) return current
-  return (Math.round(current / PLACEMENT_ROTATION_STEP) + direction) * PLACEMENT_ROTATION_STEP
+  return (Math.round(current / TUNING.turn.key) + direction) * TUNING.turn.key
 }
 
 export function resolveLeanToPlanPosition(
@@ -209,7 +206,7 @@ export function resolveLeanToFreestandingRunEndpointSnap({
   activeLevelId,
   canopyForm = 'mono',
   flipProjection = false,
-  maxDistance = LEAN_TO_RUN_MAGNETIC_SNAP_RADIUS,
+  maxDistance = TUNING.host.leanToRun,
   nodes,
   proposedEnd,
   start,
@@ -339,7 +336,7 @@ export function nextLeanToCanopyForm(
   current: LeanToExtensionNode['canopyForm'],
   key: string,
 ): LeanToExtensionNode['canopyForm'] {
-  if (key !== 'f' && key !== 'F') return current
+  if (!isToolKey(key, 'form')) return current
   return current === 'mono' ? 'gable' : current === 'gable' ? 'butterfly' : 'mono'
 }
 
@@ -409,11 +406,11 @@ export function findLeanToSlabEdgePlacement(
   point: readonly [number, number],
   nodes: Record<AnyNodeId, AnyNode>,
   activeLevelId: string,
-  maxDistance = 0.35,
+  maxDistance = TUNING.host.leanToFloorEdge,
 ): LeanToExtensionNode | null {
   let best: { distance: number; node: LeanToExtensionNode } | null = null
   for (const candidate of Object.values(nodes)) {
-    if (candidate.type !== 'slab' || candidate.recessed || candidate.polygon.length < 2) continue
+    if (!isNativeSlab(candidate) || candidate.recessed || candidate.polygon.length < 2) continue
     for (let edgeIndex = 0; edgeIndex < candidate.polygon.length; edgeIndex++) {
       const start = candidate.polygon[edgeIndex]!
       const end = candidate.polygon[(edgeIndex + 1) % candidate.polygon.length]!
@@ -456,7 +453,7 @@ export function reconcileLeanToSlabEdgePlacement(
     return node
   }
   const slab = nodes[node.hostSlabId as AnyNodeId]
-  if (slab?.type !== 'slab') return node
+  if (!isNativeSlab(slab)) return node
   const resolved = resolveLeanToSlabEdgePlacement({
     activeLevelId: node.parentId,
     edgeIndex: node.hostSlabEdgeIndex,
@@ -492,7 +489,7 @@ export function moveLeanToAlongSlabEdge(
     return null
   }
   const slab = nodes[node.hostSlabId as AnyNodeId]
-  if (slab?.type !== 'slab') return null
+  if (!isNativeSlab(slab)) return null
   const start = slab.polygon[node.hostSlabEdgeIndex]
   const end = slab.polygon[(node.hostSlabEdgeIndex + 1) % slab.polygon.length]
   if (!(start && end)) return null

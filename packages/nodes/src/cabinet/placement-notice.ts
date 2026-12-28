@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type CabinetModuleNode,
   type CabinetNode,
+  editRecord,
   type LiveTransformLike,
   type PlacementNotice,
   resolveLevelId,
@@ -18,7 +19,12 @@ export function cabinetPlacementNotice(
   { nodes, live }: { nodes: Readonly<Record<string, AnyNode>>; live?: LiveTransformLike },
 ): PlacementNotice | null {
   const effective = live ? { ...node, position: live.position, rotation: live.rotation } : node
-  const scene = live || nodes[node.id] !== node ? { ...nodes, [node.id]: effective } : nodes
+  let scene = nodes
+  if (live || nodes[node.id] !== node) {
+    const edited = editRecord(nodes as Record<string, AnyNode>)
+    edited[node.id] = effective
+    scene = edited
+  }
   const levelId = resolveLevelId(effective, scene)
   if (!levelId) return null
   const cache = new Map<string, Frame>()

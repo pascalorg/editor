@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { spatialGridManager } from '../hooks/spatial-grid/spatial-grid-manager'
 import { initSpatialGridSync } from '../hooks/spatial-grid/spatial-grid-sync'
 import { initSpaceDetectionSync, type Space } from '../lib/space-detection'
+import { registerEditRule } from '../registry/edit-rules'
 import { queryNodes } from '../runtime/node-queries'
 import { editRecord } from '../runtime/record-edits'
 import {
@@ -17,7 +18,7 @@ import {
   WallNode,
 } from '../schema'
 import { initializeElevatorOpeningSync } from '../systems/elevator/elevator-opening-system'
-import { initializeRoofElevationSync } from '../systems/roof/roof-elevation-system'
+import { roofElevationRule } from '../systems/roof/roof-elevation-rule'
 import { initializeStairOpeningSync } from '../systems/stair/stair-opening-system'
 import { wallAdjacencyCandidates } from '../systems/wall/wall-adjacency-index'
 import { notifySceneCommit, type SceneCommit, subscribeSceneCommits } from './history-control'
@@ -83,7 +84,7 @@ test.each([
   ['spatial grid', initSpatialGridSync],
   ['stair openings', initializeStairOpeningSync],
   ['elevator openings', initializeElevatorOpeningSync],
-  ['roof elevation', initializeRoofElevationSync],
+  ['roof elevation', () => registerEditRule(roofElevationRule)],
   ['spaces', () => spacesSync().stop],
 ] as const)('%s does not enumerate the scene for an item edit and undo', async (_name, init) => {
   const { id } = fixture()
@@ -175,9 +176,9 @@ test.each(['elevator', 'stair'] as const)('%s openings use indexed scene inputs'
     { node: building },
     { node: upper, parentId: building.id },
     { node: slab, parentId: upper.id },
-    { node: owner, parentId: owner.parentId as AnyNodeId },
   ])
   state().updateNode(level.id, { parentId: building.id })
+  state().createNodes([{ node: owner, parentId: owner.parentId as AnyNodeId }])
   cleanup.push((kind === 'elevator' ? initializeElevatorOpeningSync : initializeStairOpeningSync)())
   await ticks()
   await expectNoSceneScan(async () => {
@@ -205,9 +206,8 @@ test('roof input edits query support kinds without enumerating the scene', async
     plateRole: 'base',
     floorHeight: 0.2,
   })
+  cleanup.push(initSpatialGridSync(), registerEditRule(roofElevationRule))
   add(...walls, roof, slab)
-  cleanup.push(initSpatialGridSync(), initializeRoofElevationSync())
-  await Promise.resolve()
   const height = () => (doc.get(roof.id) as RoofNode).position[1]
   const before = height()
   await expectNoSceneScan(async () => {

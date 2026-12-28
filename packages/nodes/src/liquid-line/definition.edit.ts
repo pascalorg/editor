@@ -11,5 +11,5 @@ export const liquidLineEditContribution: NodeEditContribution<typeof LiquidLineN
     family: 'draw-along-path',
     options: { ends: 'ports', vertical: true, closable: false, single: false },
   },
-  handles: (node) => pathPointHandles(node, 'path', node.path),
+  handles: (node) => pathPointHandles(node, 'path'),
 }

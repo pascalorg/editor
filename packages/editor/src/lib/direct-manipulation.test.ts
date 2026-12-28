@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
-  DEFAULT_ANGLE_STEP,
+  isRegistryMovable,
   nodeRegistry,
   registerNode,
+  TUNING,
 } from '@pascal-app/core'
 import { z } from 'zod'
 import {
@@ -34,30 +35,26 @@ function registerTestDefinition(kind: string, overrides: Partial<AnyNodeDefiniti
 
 describe('snapDirectRotationDelta', () => {
   test('snaps rotation deltas to the default angle increment', () => {
-    expect(snapDirectRotationDelta(DEFAULT_ANGLE_STEP * 0.49, false)).toBe(0)
-    expect(snapDirectRotationDelta(DEFAULT_ANGLE_STEP * 0.51, false)).toBeCloseTo(
-      DEFAULT_ANGLE_STEP,
-    )
-    expect(snapDirectRotationDelta(DEFAULT_ANGLE_STEP * -1.49, false)).toBeCloseTo(
-      -DEFAULT_ANGLE_STEP,
-    )
+    expect(snapDirectRotationDelta(TUNING.turn.step * 0.49, false)).toBe(0)
+    expect(snapDirectRotationDelta(TUNING.turn.step * 0.51, false)).toBeCloseTo(TUNING.turn.step)
+    expect(snapDirectRotationDelta(TUNING.turn.step * -1.49, false)).toBeCloseTo(-TUNING.turn.step)
   })
 
   test('keeps the raw rotation delta while free-rotating', () => {
-    const rawDelta = DEFAULT_ANGLE_STEP * 0.42
+    const rawDelta = TUNING.turn.step * 0.42
     expect(snapDirectRotationDelta(rawDelta, true)).toBe(rawDelta)
   })
 })
 
 describe('resolveDirectRotationDragDelta', () => {
   test('maps horizontal pointer motion to the direct rotation delta direction', () => {
-    const radiansPerPixel = DEFAULT_ANGLE_STEP / 12
+    const radiansPerPixel = TUNING.turn.step / 12
 
     expect(resolveDirectRotationDragDelta(100, 112, radiansPerPixel, false)).toBeCloseTo(
-      -DEFAULT_ANGLE_STEP,
+      -TUNING.turn.step,
     )
     expect(resolveDirectRotationDragDelta(100, 88, radiansPerPixel, false)).toBeCloseTo(
-      DEFAULT_ANGLE_STEP,
+      TUNING.turn.step,
     )
   })
 
@@ -76,17 +73,22 @@ describe('canDirectMoveNode', () => {
     expect(canDirectMoveNode({ id: 'node_1', type: kind } as unknown as AnyNode)).toBe(false)
   })
 
-  test('rejects MEP kinds that own move through bespoke selection affordances', () => {
-    for (const kind of [
-      'duct-segment',
-      'duct-fitting',
-      'pipe-segment',
-      'pipe-fitting',
-      'lineset',
-      'liquid-line',
-    ]) {
-      expect(canDirectMoveNode({ id: 'node_1', type: kind } as unknown as AnyNode)).toBe(false)
-    }
+  test('accepts a kind that only says where it goes, unless it stores no place', () => {
+    const placement = { fit: (node: AnyNode) => ({ node }), goesOn: [{ facing: 'up' }] } as never
+    registerTestDefinition('direct-move-placed-test', {
+      placement,
+      schema: z.object({
+        type: z.literal('direct-move-placed-test'),
+        position: z.array(z.number()),
+      }) as never,
+    })
+    registerTestDefinition('direct-move-stays-test', { placement })
+    const placed = (type: string) => ({ id: 'node_1', type }) as unknown as AnyNode
+
+    expect(canDirectMoveNode(placed('direct-move-placed-test'))).toBe(true)
+    expect(isRegistryMovable('direct-move-placed-test')).toBe(true)
+    expect(canDirectMoveNode(placed('direct-move-stays-test'))).toBe(false)
+    expect(isRegistryMovable('direct-move-stays-test')).toBe(false)
   })
 
   test('accepts kinds with a bespoke move tool', () => {

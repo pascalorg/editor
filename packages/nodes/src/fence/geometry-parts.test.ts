@@ -204,6 +204,52 @@ describe('picket fence geometry', () => {
   })
 })
 
+describe('a fence past the piece limits', () => {
+  const sized = (over: Partial<FenceNode>) => {
+    const slots = generateFenceSlotGeometries(
+      FenceNode.parse({ start: [0, 0], end: [4, 0], ...over }),
+    )
+    slots.infill.computeBoundingBox()
+    const { max } = slots.infill.boundingBox!
+    // Every box is 36 vertices.
+    const boxes = (slot: 'posts' | 'infill') => slots[slot].getAttribute('position').count / 36
+    return { posts: boxes('posts'), infill: boxes('infill'), far: max.x, top: max.y }
+  }
+
+  test('a long one spreads its posts and uprights out, to the far end', () => {
+    const guard = sized({ style: 'guard', postSpacing: 1.6, slatGap: 0.09 })
+    expect([guard.posts, guard.infill]).toEqual([4, 28])
+
+    for (const style of ['slat', 'picket', 'guard'] as const) {
+      const long = sized({
+        style,
+        end: [400, 0],
+        postCap: 'none',
+        postSize: 0.01,
+        postSpacing: 0.2,
+        picketSpacing: 0.05,
+        picketWidth: 0.01,
+      })
+      expect(long.infill).toBeLessThanOrEqual(5000)
+      expect(long.posts).toBeLessThanOrEqual(1001)
+      expect(long.far).toBeGreaterThan(399)
+    }
+  })
+
+  test('a tall one fills to its top with fewer, wider or sparser rows', () => {
+    for (const over of [
+      { style: 'horizontal', height: 100 },
+      { style: 'guard', guardInfill: 'boards', height: 100 },
+      { style: 'guard', guardInfill: 'cable', height: 10 },
+    ] as const) {
+      const tall = sized({ ...over, end: [1, 0] })
+      // At most 500 rows, each cut into six along the metre.
+      expect(tall.infill).toBeLessThanOrEqual(500 * 6)
+      expect(tall.top).toBeGreaterThan(over.height * 0.98)
+    }
+  })
+})
+
 describe('matched fence infill', () => {
   test('privacy fills the bays but leaves an open passage clear', () => {
     const host = fence({ style: 'privacy', baseStyle: 'floating' })

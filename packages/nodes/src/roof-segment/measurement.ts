@@ -1,5 +1,6 @@
 import {
   getRoofSegmentSurfaceY,
+  isNativeRoof,
   type MeasurementFeature,
   type MeasurementFeatureBinding,
   type RoofNode,
@@ -46,7 +47,7 @@ export function roofSegmentMeasurementFeatures(
   node: RoofSegmentNode,
   roof: RoofNode | null,
 ): MeasurementFeature[] {
-  if (roof?.type !== 'roof') return []
+  if (!isNativeRoof(roof)) return []
   const linework = getRoofSegmentPlanLinework(node)
   return [
     ...linework.ridges.map((segment, index) =>

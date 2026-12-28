@@ -1,8 +1,10 @@
-import { expect, jest, test } from 'bun:test'
+import { expect, jest, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   ItemNode,
+  LevelNode,
   registerNode,
+  SlabNode,
   sceneRegistry,
   useLiveNodeOverrides,
   useLiveTransforms,
@@ -13,12 +15,17 @@ import { act, create } from '@react-three/test-renderer'
 import { useRef } from 'react'
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three'
 import {
+  combinePaintPreviews,
+  createPaintPreviewOwner,
   createTestEngine,
+  FloorElevationSystem,
   installMountedScene,
   CompiledNodeChildren as NodeChildren,
+  systemViewer,
   ViewerIsland,
 } from '../__tests__/harness'
 import { itemRenderDefinition } from './definition.render'
+import { itemPaint } from './paint'
 
 installMountedScene()
 type Loaded = { root: Group; release: () => void } | null
@@ -98,11 +105,11 @@ async function complete(f: Awaited<ReturnType<typeof fixture>>, index: number, l
   })
 }
 
-test('loading keeps the island drawn; unrelated commits do not discard an asset; live overrides return it to the island', async () => {
+test('loading preclaims assets, appearance overrides use the island and rigid previews keep the batch', async () => {
   const f = await fixture()
   const loaded = asset()
   try {
-    expect(sceneRegistry.nodes.get(f.node.id)?.userData.island).toBe(true)
+    expect(sceneRegistry.nodes.has(f.node.id)).toBe(false)
     expect(f.engine.compiler.identity.nodes.has(f.node.id)).toBe(false)
     await act(async () =>
       useScene
@@ -124,14 +131,17 @@ test('loading keeps the island drawn; unrelated commits do not discard an asset;
       await f.engine.documentCompiler!.flush()
     })
     expect(f.loads).toHaveLength(2)
+    expect(sceneRegistry.mounted.get(f.node.id)?.userData.island).toBe(true)
     await complete(f, 1, asset())
     expect(sceneRegistry.nodes.get(f.node.id)?.userData.compilerStandIn).toBe(true)
     await act(async () => {
       useLiveTransforms.getState().set(f.node.id, { position: [4, 0, 0], rotation: 0 })
       await f.engine.documentCompiler!.flush()
     })
-    expect(sceneRegistry.nodes.get(f.node.id)?.userData.island).toBe(true)
-    expect(f.engine.compiler.identity.nodes.has(f.node.id)).toBe(false)
+    expect(sceneRegistry.nodes.get(f.node.id)?.userData.compilerStandIn).toBe(true)
+    expect(f.engine.compiler.outline(f.node.id)[0]!.matrixWorld.elements[12]).toBe(4)
+    await act(async () => useLiveTransforms.getState().clear(f.node.id))
+    expect(f.engine.compiler.outline(f.node.id)[0]!.matrixWorld.elements[12]).toBe(0)
   } finally {
     await f.dispose()
   }
@@ -144,7 +154,10 @@ test.each(['success', 'failure'] as const)(
     const stale = asset()
     try {
       await act(async () => {
-        useScene.getState().updateNode(f.node.id, { position: [7, 0, 0] })
+        useScene.getState().updateNode(f.node.id, {
+          position: [7, 0, 0],
+          asset: { ...f.node.asset, src: '/changed.glb' },
+        })
         await f.engine.documentCompiler!.flush()
         if (result === 'success') f.loads[0]!.resolve(stale)
         else f.loads[0]!.reject(new Error('old failure'))
@@ -277,6 +290,9 @@ test.each(['cutout', 'groups'] as const)(
       },
     })
     expect(loaded).toBeNull()
+    // The renderer that takes over mounts later than the next timer: it must find the same model.
+    jest.advanceTimersByTime(1_000)
+    expect(read(ItemGLTFLoader, node.asset.src)).toBe(gltf)
     if (kind === 'groups')
       expect((gltf.scene.children[0] as Mesh).geometry.groups[0]!.materialIndex).toBe(9)
   },
@@ -296,9 +312,358 @@ test('a material revision invalidates a pending load even when the item row is u
     await act(async () => f.engine.documentCompiler!.flush())
     expect(stale.release).toHaveBeenCalledTimes(1)
     expect(f.loads).toHaveLength(2)
+    expect(sceneRegistry.mounted.has(f.node.id)).toBe(false)
     await complete(f, 1, asset())
     expect(f.engine.compiler.identity.nodes.has(f.node.id)).toBe(true)
   } finally {
     await f.dispose()
   }
+})
+
+test('320 placements on a raised slab preclaim once, share one conversion, and invalidate only overlapping footprints', async () => {
+  const { ItemGLTFLoader } = await import('./model-loader')
+  const { useLoader } = await import('@react-three/fiber')
+  const src = 'https://example.test/repeated-chair.glb'
+  useLoader.preload(ItemGLTFLoader, src)
+  await Promise.resolve()
+  await Promise.resolve()
+  const read = useLoader
+  const gltf = read(ItemGLTFLoader, src)
+  const mesh = gltf.scene.children[0] as Mesh
+  const dispose = spyOn(mesh.geometry, 'dispose')
+  const clone = spyOn(gltf.scene, 'clone')
+  const gate = Promise.withResolvers<void>()
+  const adapter = itemRenderDefinition.compiledAsset!
+  const load = jest.fn(async (...args: Parameters<typeof adapter.load>) => {
+    await gate.promise
+    return adapter.load(...args)
+  })
+  registerNode({ ...itemRenderDefinition, compiledAsset: { ...adapter, load } })
+  const level = LevelNode.parse({ id: 'level_assets' })
+  const slab = SlabNode.parse({
+    id: 'slab_platform',
+    parentId: level.id,
+    elevation: 0.6,
+    polygon: [
+      [0, 0],
+      [5, 0],
+      [5, 5],
+      [0, 5],
+    ],
+  })
+  const items = Array.from({ length: 320 }, (_, i) =>
+    ItemNode.parse({
+      ...item(),
+      id: `item_repeat_${i}`,
+      asset: { ...item().asset, src },
+      parentId: level.id,
+      position: [i === 0 ? 2 : 12, 0.1, 2],
+      scale: [1 + i / 320, 1, 1],
+    }),
+  )
+  const first = items[0]!,
+    far = items[1]!
+  const nodes = [level, slab, ...items]
+  useScene.setState({
+    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+    rootNodeIds: [level.id],
+  })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const renderer = await create(
+    <ViewerIsland engine={engine} drivesFrames={false} paused>
+      <NodeChildren ids={items.map((node) => node.id)} />
+      <FloorElevationSystem />
+    </ViewerIsland>,
+  )
+  const compiler = engine.compiler
+  const settle = () => engine.documentCompiler!.settle(() => Promise.resolve())
+  try {
+    await act(async () => engine.documentCompiler!.flush(Infinity))
+    expect(clone).not.toHaveBeenCalled()
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(engine.documentCompiler!.census().inFlight).toBe(256)
+    expect(sceneRegistry.mounted.size).toBe(0)
+    await act(async () => {
+      gate.resolve()
+      await settle()
+      await renderer.advanceFrames(2, 0.016)
+    })
+    expect(clone).toHaveBeenCalledTimes(1)
+    expect(compiler.stats.ownershipChanges).toBe(0)
+    expect(compiler.islandNodes.size).toBe(0)
+    expect(compiler.standIns.size).toBe(321)
+    expect(sceneRegistry.mounted.size).toBe(0)
+    const primitive = (id: string) =>
+      compiler.identity.slots.get([...compiler.identity.nodes.get(id)!][0]!)!.primitive
+    expect(primitive(first.id).matrix.elements[13]).toBeCloseTo(0.7)
+    expect(primitive(far.id).matrix.elements[0]).toBeCloseTo(1 + 1 / 320)
+    expect(primitive(first.id).part.positions).toBe(primitive(far.id).part.positions)
+    const stable = primitive(far.id)
+    const scans = useScene.document.diagnostics.nodeEnumerations
+    await act(async () => {
+      useScene.getState().updateNode(slab.id, { elevation: 0.9 })
+      await settle()
+    })
+    expect(primitive(first.id).matrix.elements[13]).toBeCloseTo(1)
+    expect(primitive(far.id)).toBe(stable)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(useScene.getState().dirtyNodes.has(first.id)).toBe(false)
+    await act(async () => {
+      useLiveTransforms.getState().set(first.id, { position: [15, 0.1, 1], rotation: 0.5 })
+      await renderer.advanceFrames(2, 0.016)
+    })
+    const frame = compiler.standIns.get(first.id)!
+    expect(frame.position.y).toBeCloseTo(0.1)
+    expect(frame.children.length).toBe(0)
+    await act(async () => useLiveTransforms.getState().clear(first.id))
+    expect(frame.position.y).toBeCloseTo(1)
+    await act(async () =>
+      useLiveTransforms.getState().set(slab.id, { position: [10, 0, 0], rotation: 0 }),
+    )
+    expect(frame.position.y).toBeCloseTo(0.1)
+    expect(compiler.standIns.get(far.id)!.position.y).toBeCloseTo(1)
+    await act(async () => useLiveTransforms.getState().clear(slab.id))
+    expect(frame.position.y).toBeCloseTo(1)
+    expect(compiler.standIns.get(far.id)!.position.y).toBeCloseTo(0.1)
+    expect(useScene.document.diagnostics.nodeEnumerations).toBe(scans)
+    await act(async () => {
+      useScene.getState().deleteNode(slab.id)
+      await settle()
+    })
+    expect(primitive(first.id).matrix.elements[13]).toBeCloseTo(0.1)
+  } finally {
+    await renderer.unmount()
+    await engine.dispose()
+    clone.mockRestore()
+  }
+  jest.runOnlyPendingTimers()
+  expect(dispose).toHaveBeenCalledTimes(1)
+  dispose.mockRestore()
+})
+
+test('a failed asset retries on edit and keeps its mounted fallback until the replacement is ready', async () => {
+  const f = await fixture()
+  try {
+    await complete(f, 0, null)
+    expect(f.engine.compiler.islandNodes.has(f.node.id)).toBe(true)
+    const fallback = sceneRegistry.mounted.get(f.node.id)
+    expect(fallback?.userData.island).toBe(true)
+    await act(async () => {
+      useScene.getState().updateNode(f.node.id, { position: [1, 0, 0] })
+      await f.engine.documentCompiler!.flush()
+    })
+    expect(sceneRegistry.mounted.get(f.node.id)).toBe(fallback)
+    await complete(f, 1, asset())
+    expect(sceneRegistry.mounted.has(f.node.id)).toBe(false)
+    expect(f.engine.compiler.standIns.get(f.node.id)?.position.x).toBe(1)
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('a changed asset can publish before its superseded decode returns', async () => {
+  const f = await fixture()
+  const stale = asset()
+  try {
+    await act(async () => {
+      useScene.getState().updateNode(f.node.id, { asset: { ...f.node.asset, src: '/next.glb' } })
+      await Promise.resolve()
+      await f.engine.documentCompiler!.flush()
+    })
+    expect(f.loads).toHaveLength(2)
+    await complete(f, 1, asset())
+    expect(f.engine.compiler.identity.nodes.has(f.node.id)).toBe(true)
+    await complete(f, 0, stale)
+    expect(stale.release).toHaveBeenCalledTimes(1)
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('asset revision, corrective transform and material split templates within the decode and fallback budgets', async () => {
+  const gate = Promise.withResolvers<void>()
+  let loading = 0,
+    peak = 0
+  const load = jest.fn(async () => {
+    peak = Math.max(peak, ++loading)
+    await gate.promise
+    loading--
+    return null
+  })
+  registerNode({
+    ...itemRenderDefinition,
+    renderer: { kind: 'parametric', module: async () => ({ default: island }) },
+    compiledAsset: { ...itemRenderDefinition.compiledAsset!, load },
+  })
+  const source = item()
+  const items = Array.from({ length: 44 }, (_, i) =>
+    ItemNode.parse({
+      ...source,
+      id: `item_variant_${i}`,
+      asset: {
+        ...source.asset,
+        src: `/chair.glb?v=${Math.floor(i / 4)}`,
+        offset: [i % 4 === 1 ? 1 : 0, 0, 0],
+      },
+      slots: i % 4 === 2 ? { base: 'library:green' } : undefined,
+      scale: [1 + i, 1, 1],
+    }),
+  )
+  const ids = items.map((node) => node.id)
+  useScene.setState({
+    nodes: Object.fromEntries(items.map((node) => [node.id, node])),
+    rootNodeIds: ids,
+  })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const view = await create(
+    <ViewerIsland engine={engine} drivesFrames={false} paused>
+      <NodeChildren ids={ids} />
+    </ViewerIsland>,
+  )
+  try {
+    await act(async () => engine.documentCompiler!.flush(Infinity))
+    expect(peak).toBe(8)
+    expect(engine.documentCompiler!.census().inFlight).toBe(44)
+    await act(async () => {
+      gate.resolve()
+      for (let i = 0; i < 40; i++) await Promise.resolve()
+    })
+    expect(load).toHaveBeenCalledTimes(33)
+    await act(async () => engine.documentCompiler!.flush(Infinity))
+    expect(engine.compiler.islandNodes.size).toBe(32)
+    await act(async () => engine.documentCompiler!.settle(() => Promise.resolve()))
+    expect(engine.compiler.islandNodes.size).toBe(44)
+    expect(sceneRegistry.mounted.size).toBe(44)
+    expect(peak).toBe(8)
+  } finally {
+    await view.unmount()
+    await engine.dispose()
+  }
+})
+
+test('compiled item paint commit releases the preview across republication, clay mode and undo', async () => {
+  const { ItemGLTFLoader } = await import('./model-loader')
+  const { useLoader } = await import('@react-three/fiber')
+  const src = 'https://example.test/painted-chair.glb'
+  useLoader.preload(ItemGLTFLoader, src)
+  await Promise.resolve()
+  await Promise.resolve()
+  const read = useLoader
+  const gltf = read(ItemGLTFLoader, src)
+  const authored = (gltf.scene.children[0] as Mesh).material as MeshStandardMaterial
+  authored.name = 'slot_fabric'
+  const node = ItemNode.parse({ ...item(), asset: { ...item().asset, src } })
+  registerNode(itemRenderDefinition)
+  const { textures, shading } = systemViewer.getState()
+  systemViewer.setState({ textures: true, shading: 'rendered' })
+  useScene.setState({ nodes: { [node.id]: node }, rootNodeIds: [node.id] })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const renderer = await create(
+    <ViewerIsland engine={engine} drivesFrames={false} paused>
+      <NodeChildren ids={[node.id]} />
+    </ViewerIsland>,
+  )
+  const settle = () => act(async () => engine.documentCompiler!.settle(() => Promise.resolve()))
+  try {
+    await settle()
+    const root = engine.compiler.standIns.get(node.id)!
+    const shown = () => {
+      let value: MeshStandardMaterial | undefined
+      engine.compiler.forEachSource(node.id, ({ material, slotId }) => {
+        if (slotId === 'fabric') value = material as MeshStandardMaterial
+      })
+      return value!
+    }
+    expect(shown()).toBe(authored)
+    const args = {
+      node,
+      role: 'fabric',
+      root,
+      nodes: useScene.getState().nodes,
+      materials: {},
+      material: { preset: 'custom' as const, properties: { color: '#ac1234' } },
+      materialPreset: undefined,
+    }
+    const interaction = createPaintPreviewOwner().wrap({
+      key: node.id,
+      preview: () => combinePaintPreviews([itemPaint.applyPreview(args)!]),
+      apply: () => itemPaint.commit!(args),
+    })!
+    const revision = useScene.document.revision()
+    interaction.preview()
+    expect(shown().color.getHexString()).toBe('ac1234')
+    expect(useScene.document.revision()).toBe(revision)
+    interaction.apply()
+    expect(shown()).toBe(authored)
+    expect(root.children).toHaveLength(0)
+    await settle()
+    expect(shown().color.getHexString()).toBe('ac1234')
+    systemViewer.setState({ textures: false })
+    await settle()
+    expect(shown().color.getHexString()).not.toBe('ac1234')
+    systemViewer.setState({ textures: true })
+    useScene.temporal.getState().undo()
+    await settle()
+    expect(shown()).toBe(authored)
+    expect(root.children).toHaveLength(0)
+  } finally {
+    await renderer.unmount()
+    await engine.dispose()
+    systemViewer.setState({ textures, shading })
+  }
+})
+
+test('a pose edit reuses the pending decode and publishes the latest placement', async () => {
+  const f = await fixture()
+  try {
+    await act(async () => {
+      useScene.getState().updateNode(f.node.id, { position: [7, 0, 0] })
+    })
+    await complete(f, 0, asset())
+    expect(f.loads).toHaveLength(1)
+    await act(async () => f.engine.documentCompiler!.settle(() => Promise.resolve()))
+    expect(f.engine.compiler.standIns.get(f.node.id)?.position.x).toBe(7)
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('a queued placement retries a rejected template while failed users still await publication', async () => {
+  const model = asset()
+  let attempts = 0
+  const load = async () => (++attempts === 1 ? null : model)
+  registerNode({
+    ...itemRenderDefinition,
+    compiledAsset: { ...itemRenderDefinition.compiledAsset!, load },
+  })
+  const source = item()
+  const nodes = Array.from({ length: 257 }, (_, i) => ({
+    ...source,
+    id: `item_pending_${i}` as const,
+  }))
+  useScene.setState({
+    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+    rootNodeIds: nodes.map((node) => node.id),
+  })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const view = await create(
+    <ViewerIsland engine={engine} drivesFrames={false} paused>
+      <group />
+    </ViewerIsland>,
+  )
+  try {
+    await act(async () => engine.documentCompiler!.settle(() => Promise.resolve()))
+    expect(attempts).toBe(2)
+    expect(engine.compiler.standIns.has(nodes[256]!.id)).toBe(true)
+    await act(async () => {
+      useScene.getState().updateNode(nodes[0]!.id, { position: [4, 0, 0] })
+      await engine.documentCompiler!.settle(() => Promise.resolve())
+    })
+    expect(attempts).toBe(2)
+    expect(engine.compiler.standIns.get(nodes[0]!.id)?.position.x).toBe(4)
+  } finally {
+    await view.unmount()
+    await engine.dispose()
+  }
+  expect(model.release).toHaveBeenCalledTimes(1)
 })

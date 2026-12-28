@@ -11,6 +11,7 @@ export const solarPanelRenderDefinition: NodeRenderDefinition<typeof SolarPanelN
 } = {
   kind: 'solar-panel',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['solar-panel'],
   schema: SolarPanelNode,
   frame: solarPanelFrame,
@@ -55,7 +56,7 @@ export const solarPanelRenderDefinition: NodeRenderDefinition<typeof SolarPanelN
   },
   floorplan: buildSolarPanelFloorplan,
   presentation: {
-    label: 'Solar Panel',
+    label: 'Solar panel',
     description: 'Grid of photovoltaic panels mounted on a roof segment.',
     icon: { kind: 'url', src: '/icons/solar-panel.webp' },
     paletteSection: 'structure',

@@ -7,7 +7,7 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { doorStandsUnderWallTop } from '@pascal-app/core/building'
+import { doorStandsUnderWallTop, wallOpeningRoom } from '@pascal-app/core/building'
 import { doorDefinition } from './definition'
 import { DoorNode } from './schema'
 
@@ -73,12 +73,12 @@ describe('door placement on a wall', () => {
       mounting,
     })
     const nodes = { [wall.id]: wall, [window.id]: window } as Record<AnyNodeId, AnyNode>
-    return doorDefinition.placement!.clamp!(door, wall, [2, 1.05, 0], nodes)
+    return wallOpeningRoom(wall, 'a', { node: door, at: [2, 1.05], stands: true }, nodes)
   }
 
   it("counts a face-mounted operator box's band against the wall's other openings", () => {
-    expect(clampWith('face').valid).toBe(false)
-    expect(clampWith('reveal').valid).toBe(true)
+    expect(clampWith('face').fits).toBe(false)
+    expect(clampWith('reveal').fits).toBe(true)
   })
 })
 

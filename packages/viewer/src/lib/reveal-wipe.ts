@@ -2,6 +2,7 @@ import type { RevealStyle } from '@pascal-app/core'
 import type { Material, Mesh, Object3D } from 'three'
 import { positionWorld, uniform } from 'three/tsl'
 import type { Node, NodeMaterial } from 'three/webgpu'
+import { type CompilerStandIn, traverseCompiled } from '../engine/compiler/stand-in'
 
 /**
  * The covering of a node laid over what stands under it, in place: a roof at the Framing level
@@ -82,6 +83,14 @@ type Sweep = {
   axis: CoverAxis
 }
 
+const compiled = new WeakMap<
+  CompilerStandIn,
+  { release: () => void; parts: object | undefined; materials: Material[] }
+>()
+function releaseCompiled(frame: CompilerStandIn) {
+  compiled.get(frame)?.release()
+  compiled.delete(frame)
+}
 const worn = new WeakMap<Mesh, Worn>()
 const sweeps = new WeakMap<Object3D, Sweep>()
 
@@ -117,40 +126,57 @@ export function setRevealWipe(root: Object3D, sweep: CoverSweep, at: number): vo
   }
   state.level.value = at
   const mask = maskOf(state)
-  root.traverse((child) => {
-    if (!isMesh(child)) return
-    let entry = worn.get(child)
-    if (entry && child.material !== entry.wiped) {
-      // Its renderer set the real materials again: they are the originals now.
-      for (const material of eachOf(entry.wiped)) material.dispose()
-      entry = undefined
-    }
-    if (!entry) {
-      const original = child.material
-      const wiped = Array.isArray(original)
-        ? original.map((material) => wipedClone(material, mask))
-        : wipedClone(original, mask)
-      entry = { original, wiped, cast: child.castShadow }
-      worn.set(child, entry)
-      child.material = wiped
-    }
-    // The depth pass has no mask: a row not yet laid would still throw its shadow.
-    child.castShadow = false
-  })
+  traverseCompiled(
+    root,
+    (child) => {
+      if (!isMesh(child)) return
+      let entry = worn.get(child)
+      if (entry && child.material !== entry.wiped) {
+        // Its renderer set the real materials again: they are the originals now.
+        for (const material of eachOf(entry.wiped)) material.dispose()
+        entry = undefined
+      }
+      if (!entry) {
+        const original = child.material
+        const wiped = Array.isArray(original)
+          ? original.map((material) => wipedClone(material, mask))
+          : wipedClone(original, mask)
+        entry = { original, wiped, cast: child.castShadow }
+        worn.set(child, entry)
+        child.material = wiped
+      }
+      // The depth pass has no mask: a row not yet laid would still throw its shadow.
+      child.castShadow = false
+    },
+    (frame) => {
+      const parts = frame.compiler.identity.nodes.get(frame.nodeId)
+      if (compiled.has(frame) && compiled.get(frame)!.parts === parts) return
+      releaseCompiled(frame)
+      const release = frame.compiler.previewDraws(frame.nodeId, (_, entry) => {
+        const material = wipedClone(entry.material, mask)
+        return { material, castShadow: false, dispose: () => material.dispose() }
+      })
+      compiled.set(frame, { release, parts, materials: [] })
+    },
+  )
 }
 
 /** Gives every mesh under `root` its own materials and its shadow back. */
 export function clearRevealWipe(root: Object3D): void {
   if (!sweeps.delete(root)) return
-  root.traverse((child) => {
-    if (!isMesh(child)) return
-    const entry = worn.get(child)
-    if (!entry) return
-    if (child.material === entry.wiped) child.material = entry.original
-    for (const material of eachOf(entry.wiped)) material.dispose()
-    child.castShadow = entry.cast
-    worn.delete(child)
-  })
+  traverseCompiled(
+    root,
+    (child) => {
+      if (!isMesh(child)) return
+      const entry = worn.get(child)
+      if (!entry) return
+      if (child.material === entry.wiped) child.material = entry.original
+      for (const material of eachOf(entry.wiped)) material.dispose()
+      child.castShadow = entry.cast
+      worn.delete(child)
+    },
+    releaseCompiled,
+  )
 }
 
 /** The world coordinate the covering has reached on `root`, or null when it is not under a wipe. */

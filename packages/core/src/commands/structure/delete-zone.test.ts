@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { reconcileLevelStructure } from '../../lib/structure-kernel'
 import { ItemNode, SeparatorNode, WallNode, type ZoneNode } from '../../schema'
 import { getWallCurveFrameAt, getWallCurveLength } from '../../systems/wall/wall-curve'
+import { apply, enclosed, fixture, mint } from './__fixtures__/enclosed-room'
 import { SHARED_WALLS_DELETE_MESSAGE } from './delete-zone'
 import { deleteZone, divideZone, setZoneIntent } from './index'
 import { applyToScratch, type StructureNodes, structureChangeBatch } from './shared'
-import { apply, enclosed, fixture, mint } from './structure.test'
 
 const zones = (nodes: StructureNodes) =>
   Object.values(nodes).filter((n): n is ZoneNode => n.type === 'zone')

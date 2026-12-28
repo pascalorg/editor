@@ -1,4 +1,5 @@
 import type { AnyNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { parseRoomFinishRole } from './plate-surface'
 
 export type FloorPlatePaintRefusal = {
@@ -24,7 +25,7 @@ export function slabSurfaceScriptPaintRefusal(
   slab: AnyNode | undefined,
   role: string,
 ): FloorPlatePaintRefusal | undefined {
-  if (slab?.type === 'slab' && slab.surfaceScript && role === 'surface')
+  if (isNativeSlab(slab) && slab.surfaceScript && role === 'surface')
     return {
       status: 'refused',
       code: 'floor-built-by-script',
@@ -37,7 +38,7 @@ export function floorPlatePaintRefusal(
   node: AnyNode,
   role: string,
 ): FloorPlatePaintRefusal | undefined {
-  if (node.type !== 'slab') return
+  if (!isNativeSlab(node)) return
   const scripted = slabSurfaceScriptPaintRefusal(node, role)
   if (scripted) return scripted
   const room = parseRoomFinishRole(role)

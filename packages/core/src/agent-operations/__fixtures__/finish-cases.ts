@@ -58,12 +58,14 @@ function finishScene(): SceneGraph {
     WallNode.parse({ id, parentId: level, start, end, ...extra })
   const door = DoorNode.parse({
     id: 'door_finish',
+    containedIn: level,
     parentId: 'wall_s',
     wallId: 'wall_s',
     position: [1, 1.05, 0],
   })
   const window = WindowNode.parse({
     id: 'window_finish',
+    containedIn: level,
     parentId: 'wall_n',
     wallId: 'wall_n',
     position: [4.5, 1.5, 0],
@@ -111,7 +113,7 @@ function finishScene(): SceneGraph {
     children: segments.map((segment) => segment.id),
   })
   const block = BlockNode.parse({ id: 'block_pier', parentId: level, position: [7, 0, 2] })
-  const flight = StairSegmentNode.parse({ id: 'sseg_finish', parentId: 'stair_finish' })
+  const flight = StairSegmentNode.parse({ id: 'sseg_finish', parentId: 'stair_finish',containedIn:level })
   const stair = StairNode.parse({
     id: 'stair_finish',
     parentId: level,

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -6,11 +6,12 @@ import {
   RoofNode,
   RoofSegmentNode,
   sceneRegistry,
+  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { RoofSystem, useViewer } from '@pascal-app/viewer'
+import { LIVE_ROOF_REBUILD_MS, RoofSystem, useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
-import type { Mesh, MeshStandardMaterial } from 'three'
+import { BufferGeometry, Group, Mesh, MeshStandardMaterial } from 'three'
 import RoofSegmentRenderer from './renderer'
 
 globalThis.requestAnimationFrame ??= () => 0
@@ -89,7 +90,8 @@ test('a failed roof rebuild keeps the last valid mesh and recovers after retry',
   let fail = false
   registerNode({
     kind: 'skylight',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 3,
     schema: SkylightNode,
     capabilities: {
       roofAccessory: {
@@ -142,6 +144,80 @@ test('a failed roof rebuild keeps the last valid mesh and recovers after retry',
   } finally {
     await renderer.unmount()
     restoreRegistry()
+    useScene.setState(previous)
+  }
+})
+
+test('a dragged trim rebuilds its roof at a pace, its last step always, and a release at once', async () => {
+  const previous = useScene.getState()
+  const roof = RoofNode.parse({ id: 'roof_paced', children: ['rseg_paced'] })
+  const segment = RoofSegmentNode.parse({ id: 'rseg_paced', parentId: roof.id, width: 8, depth: 6 })
+  const group = new Group()
+  const merged = new Mesh(new BufferGeometry(), new MeshStandardMaterial())
+  merged.name = 'merged-roof'
+  const wrapper = new Group()
+  wrapper.name = 'segments-wrapper'
+  wrapper.visible = false
+  const plane = new Mesh(new BufferGeometry())
+  wrapper.add(plane)
+  group.add(merged, wrapper)
+  sceneRegistry.nodes.set(roof.id, group)
+  sceneRegistry.nodes.set(segment.id, plane)
+  useScene.setState({
+    nodes: { [roof.id]: roof, [segment.id]: segment } as never,
+    rootNodeIds: [roof.id],
+    dirtyNodes: new Set([segment.id]),
+  })
+  let now = 10_000
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const renderer = await create(<RoofSystem />)
+  const frame = async (ms: number) => {
+    now += ms
+    await renderer.advanceFrames(1, ms / 1000)
+  }
+  const left = () => {
+    merged.geometry.computeBoundingBox()
+    return merged.geometry.boundingBox!.min.x
+  }
+  const trimmed = (value: number) => ({ ...segment.trim!, left: value })
+  try {
+    await frame(16)
+    await frame(16)
+    const whole = left()
+    const built = new Set([merged.geometry])
+    // Half a second of dragging, a frame each 16 ms.
+    for (let step = 1; step <= 29; step++) {
+      useLiveNodeOverrides.getState().set(segment.id, { trim: trimmed(step / 16) })
+      useScene.getState().markDirty(segment.id)
+      await frame(16)
+      built.add(merged.geometry)
+    }
+    const rebuilds = built.size - 1
+    expect(rebuilds).toBeGreaterThanOrEqual(5)
+    expect(rebuilds).toBeLessThanOrEqual(Math.ceil((29 * 16) / LIVE_ROOF_REBUILD_MS) + 1)
+    // Held still, the last step is built.
+    await frame(LIVE_ROOF_REBUILD_MS)
+    expect(left()).toBeCloseTo(-4 + 29 / 16)
+    expect(left()).toBeGreaterThan(whole + 1)
+
+    useLiveNodeOverrides.getState().set(segment.id, { trim: trimmed(2.5) })
+    useScene.getState().markDirty(segment.id)
+    await frame(16)
+    expect(left()).toBeCloseTo(-4 + 29 / 16)
+    // Let go in the same breath: no wait for the pace.
+    useScene.setState({
+      nodes: { [roof.id]: roof, [segment.id]: { ...segment, trim: trimmed(2.5) } } as never,
+    })
+    useLiveNodeOverrides.getState().clear(segment.id)
+    useScene.getState().markDirty(segment.id)
+    await frame(1)
+    expect(left()).toBeCloseTo(-1.5)
+  } finally {
+    clock.mockRestore()
+    await renderer.unmount()
+    sceneRegistry.nodes.delete(roof.id)
+    sceneRegistry.nodes.delete(segment.id)
+    useLiveNodeOverrides.getState().clearAll()
     useScene.setState(previous)
   }
 })

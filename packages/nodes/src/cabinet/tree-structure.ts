@@ -112,9 +112,9 @@ export function cabinetTreeLabel(
       const child = nodes[childId]
       return child?.type === 'cabinet-module'
     }).length
-    return `Modular Cabinet (${moduleCount} module${moduleCount === 1 ? '' : 's'})`
+    return `Modular cabinet (${moduleCount} module${moduleCount === 1 ? '' : 's'})`
   }
-  if (isCabinetModule(node)) return 'Cabinet Module'
+  if (isCabinetModule(node)) return 'Cabinet module'
   return 'Node'
 }
 

@@ -12,6 +12,7 @@ import { Vector3 } from 'three'
 import { planPipeElbowAtPort } from '../shared/auto-fitting'
 import { autoOffsetInvalidationUpdates } from '../shared/auto-offset-tag'
 import { transferRunEndCapOwnership } from '../shared/automatic-run-end-cap'
+import { isPortKind } from '../shared/linked-port'
 import { pipeGrade, pipeGradesMatch } from './slope'
 
 export type PipeOffsetInput = { nodeId: string; from: number; to: number; offset: number }
@@ -19,7 +20,7 @@ type Point = [number, number, number]
 
 export const offsetPipe: AgentOperation<PipeOffsetInput> = (nodes, input) => {
   const pipe = nodes[input.nodeId]
-  if (pipe?.type !== 'pipe-segment') return refuse('pipe_not_found', 'Select a pipe run.')
+  if (!isPortKind(pipe, 'pipe-segment')) return refuse('pipe_not_found', 'Select a pipe run.')
   if (!nodeRegistry.get('pipe-segment')?.ports || !nodeRegistry.get('pipe-fitting')?.ports)
     return refuse(
       'node_capability_unavailable',

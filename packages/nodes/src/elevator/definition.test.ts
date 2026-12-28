@@ -15,8 +15,10 @@ import {
   spatialGridManager,
   useScene,
 } from '@pascal-app/core'
+import { collectSheetGeometry } from '@pascal-app/editor'
 import { elevatorDefinition } from './definition'
 import { buildElevatorFloorplan } from './floorplan'
+import { elevatorInspectorPatch } from './inspector'
 import { ELEVATOR_PRESETS, elevatorPresetPatch, elevatorSectionReset } from './presets'
 
 describe('elevatorDefinition', () => {
@@ -188,5 +190,58 @@ test('moving an elevator resolves its landing across split-level slabs in both d
   } finally {
     spatialGridManager.handleNodeDeleted(slab.id, level.id)
     useScene.setState(previous)
+  }
+})
+
+test('clearing a lift endpoint does not save a string as a storey reference', () => {
+  const lift = ElevatorNode.parse({ fromLevelId: 'level_a', toLevelId: 'level_b' })
+  expect(elevatorInspectorPatch(lift, { toLevelId: null }, {})).toMatchObject({ toLevelId: null })
+})
+
+test('a lift placed on the last storey is left open at the top, else it goes up one', () => {
+  const building = BuildingNode.parse({})
+  const levels = [0, 1].map((level) => LevelNode.parse({ parentId: building.id, level }))
+  building.children = levels.map((level) => level.id)
+  const nodes = Object.fromEntries([building, ...levels].map((node) => [node.id, node]))
+  const placed = (parentId: string) =>
+    elevatorDefinition.placement!.arrive!(ElevatorNode.parse({ parentId: building.id }), {
+      nodes,
+      levelId: parentId,
+    }).node
+  expect(placed(levels[0]!.id)).toMatchObject({
+    fromLevelId: levels[0]!.id,
+    toLevelId: levels[1]!.id,
+  })
+  expect(placed(levels[1]!.id)).toMatchObject({ fromLevelId: levels[1]!.id, toLevelId: null })
+})
+
+test('a printed plan of each storey a lift serves draws it once', () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  try {
+    nodeRegistry._reset()
+    registerNode(elevatorDefinition as unknown as AnyNodeDefinition)
+    const building = BuildingNode.parse({})
+    const levels = [0, 1].map((level) =>
+      LevelNode.parse({ parentId: building.id, level, height: 2.5 }),
+    )
+    const lift = ElevatorNode.parse({
+      parentId: building.id,
+      fromLevelId: levels[0]!.id,
+      toLevelId: levels[1]!.id,
+      top: { target: levels[1]!.id, feature: 'top', offset: 0, value: 5 },
+    })
+    building.children = [...levels.map((level) => level.id), lift.id]
+    const nodes = Object.fromEntries([building, ...levels, lift].map((node) => [node.id, node]))
+    for (const level of levels)
+      expect(
+        collectSheetGeometry({
+          nodes,
+          levelId: level.id,
+          drawingType: 'floor-plan',
+          annotationVisibility: { automaticDimensions: false },
+        } as never).map((entry) => entry.id),
+      ).toEqual([lift.id])
+  } finally {
+    restoreRegistry()
   }
 })

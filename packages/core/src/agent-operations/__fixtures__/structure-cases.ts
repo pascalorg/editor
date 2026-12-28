@@ -1,3 +1,5 @@
+import { isNativeWall } from '../../schema/element-base-kinds'
+import { isNativeColumn } from '../../schema/element-base-kinds'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -187,7 +189,7 @@ const SHELL: Pt[] = [
 
 /** The below-grade default: 8 in CMU core, 2x4 pressure-treated furring flat inside, thickness the sum. */
 function foundationWallProblems(wall: AnyNode | undefined): string[] {
-  if (wall?.type !== 'wall') return [`not a wall: ${JSON.stringify(wall)}`]
+  if (!isNativeWall(wall)) return [`not a wall: ${JSON.stringify(wall)}`]
   const [block, furring, ...rest] = wall.assembly?.layers ?? []
   const ok =
     block?.core === true &&
@@ -202,7 +204,7 @@ function foundationWallProblems(wall: AnyNode | undefined): string[] {
 }
 
 function plainWallProblems(wall: AnyNode | undefined): string[] {
-  return wall?.type === 'wall' && wall.assembly === undefined && (wall.thickness ?? 0.1) === 0.1
+  return isNativeWall(wall) && wall.assembly === undefined && (wall.thickness ?? 0.1) === 0.1
     ? []
     : [`expected a plain 0.1 m wall, got ${JSON.stringify(wall)}`]
 }
@@ -240,7 +242,7 @@ const austinBasementScene = (): SceneGraph =>
 
 /** The cast-concrete default: membrane and insulation outside, 25 cm concrete core, thickness the sum. */
 function castConcreteWallProblems(wall: AnyNode | undefined): string[] {
-  if (wall?.type !== 'wall') return [`not a wall: ${JSON.stringify(wall)}`]
+  if (!isNativeWall(wall)) return [`not a wall: ${JSON.stringify(wall)}`]
   const [membrane, insulation, concrete, ...rest] = wall.assembly?.layers ?? []
   const ok =
     membrane?.role === 'membrane' &&
@@ -256,7 +258,7 @@ function castConcreteWallProblems(wall: AnyNode | undefined): string[] {
 }
 
 function stoneWallProblems(wall: AnyNode | undefined): string[] {
-  if (wall?.type !== 'wall') return [`not a wall: ${JSON.stringify(wall)}`]
+  if (!isNativeWall(wall)) return [`not a wall: ${JSON.stringify(wall)}`]
   const [stone, ...rest] = wall.assembly?.layers ?? []
   return stone?.core === true &&
     stone.material === 'stone' &&
@@ -288,7 +290,7 @@ export const ADD_WALL_CASES: AgentToolCase[] = [
       absent: ['construction'],
       check: (result, nodes) => {
         const wall = nodes[result.wallId as string]
-        return wall?.type === 'wall' && wall.thickness === 0.3 && wall.assembly === undefined
+        return isNativeWall(wall) && wall.thickness === 0.3 && wall.assembly === undefined
           ? []
           : [`expected a plain 0.3 m wall, got ${JSON.stringify(wall)}`]
       },
@@ -393,7 +395,7 @@ export const ADD_WALL_CASES: AgentToolCase[] = [
       absent: ['construction'],
       check: (result, nodes) => {
         const wall = nodes[result.wallId as string]
-        return wall?.type === 'wall' && (wall.thickness ?? 0.1) === 0.1 && wall.assembly === undefined
+        return isNativeWall(wall) && (wall.thickness ?? 0.1) === 0.1 && wall.assembly === undefined
           ? []
           : [`expected a plain 0.1 m wall, got ${JSON.stringify(wall)}`]
       },
@@ -422,7 +424,7 @@ export const ADD_WALL_CASES: AgentToolCase[] = [
       check: (result, nodes) =>
         (result.wallIds as string[]).flatMap((id) => {
           const wall = nodes[id]
-          return wall?.type === 'wall' && wall.thickness === 0.2 && wall.assembly === undefined
+          return isNativeWall(wall) && wall.thickness === 0.2 && wall.assembly === undefined
             ? []
             : [`${id} is not a plain 0.2 m wall: ${JSON.stringify(wall)}`]
         }),
@@ -1317,7 +1319,7 @@ export const WALL_TYPE_CASES: AgentToolCase[] = [
     expect: { result: { ok: true }, check: (result, nodes) => {
       const wall = nodes[result.wallId as string]
       const patch = wallAssemblyPatch(type.assembly)
-      return wall?.type === 'wall' && JSON.stringify(wall) === JSON.stringify(WallNode.parse({ ...wall, ...patch })) && wall.thickness === patch.thickness
+      return isNativeWall(wall) && JSON.stringify(wall) === JSON.stringify(WallNode.parse({ ...wall, ...patch })) && wall.thickness === patch.thickness
         ? [] : ['Assembly or thickness differs from the panel patch']
     } },
   })),
@@ -1327,7 +1329,7 @@ export const WALL_TYPE_CASES: AgentToolCase[] = [
     input: { levelId: 'level_base', start: [0, 0], end: [6, 0], type: ASSEMBLY_PRESET.id },
     expect: { result: { ok: true }, check: (result, nodes) => {
       const wall = nodes[result.wallId as string]
-      return wall?.type === 'wall' && wall.assembly?.presetId === ASSEMBLY_PRESET.id && !result.construction
+      return isNativeWall(wall) && wall.assembly?.presetId === ASSEMBLY_PRESET.id && !result.construction
         ? [] : ['Explicit wall type was replaced or reported as default foundation construction']
     } },
   },
@@ -1359,7 +1361,7 @@ export const WALL_TYPE_CASES: AgentToolCase[] = [
     input: { wallIds: ['wall_ground'], type: null },
     expect: { result: { ok: true }, check: (_result, nodes) => {
       const wall = nodes.wall_ground
-      return wall?.type === 'wall' && !wall.assembly && wall.thickness === wallAssemblyPatch(PROJECT_TYPE.assembly).thickness
+      return isNativeWall(wall) && !wall.assembly && wall.thickness === wallAssemblyPatch(PROJECT_TYPE.assembly).thickness
         ? [] : ['Clearing the assembly changed thickness or retained layers']
     } },
   },
@@ -1391,7 +1393,7 @@ export const FRAMING_POST_CASES: AgentToolCase[] = [
     input: { level: 'level_ground', x: 8, z: 0, role: 'post' },
     expect: { result: { ok: true, width: 5.5 * 0.0254, depth: 5.5 * 0.0254 }, check: (result, nodes) => {
       const post = nodes[result.columnId as string]
-      return post?.type === 'column' && post.role === 'post' && post.crossSection === 'square' && post.postBase === 'none' && post.baseStyle === 'none' && post.capitalStyle === 'none' && post.slots?.shaft === 'library:wood-woodplank19' && Math.abs(post.height - 2.4) < 1e-9
+      return isNativeColumn(post) && post.role === 'post' && post.crossSection === 'square' && post.postBase === 'none' && post.baseStyle === 'none' && post.capitalStyle === 'none' && post.slots?.shaft === 'library:wood-woodplank19' && Math.abs(post.height - 2.4) < 1e-9
         ? [] : [`Wrong Post tile defaults: ${JSON.stringify(post)}`]
     } },
   },
@@ -1403,7 +1405,7 @@ export const FRAMING_POST_CASES: AgentToolCase[] = [
       const post = nodes[result.columnId as string]
       const side = [3.5, 5.5, 7.25][index]! * 0.0254
       const base = ['none', 'post-base', 'pier'][index]
-      return post?.type === 'column' && post.width === side && post.depth === side && post.postBase === base && post.baseStyle === (index === 0 ? 'none' : 'simple-square') && post.baseHeight === [0, 1.5 * 0.0254, 8 * 0.0254][index] && (index === 0 || post.slots?.base === ['unused', 'library:metal-steel', 'library:concrete-raw'][index])
+      return isNativeColumn(post) && post.width === side && post.depth === side && post.postBase === base && post.baseStyle === (index === 0 ? 'none' : 'simple-square') && post.baseHeight === [0, 1.5 * 0.0254, 8 * 0.0254][index] && (index === 0 || post.slots?.base === ['unused', 'library:metal-steel', 'library:concrete-raw'][index])
         ? [] : ['Post section or base differs from the tile choices']
     } },
   })),
@@ -1425,7 +1427,7 @@ export const FRAMING_POST_CASES: AgentToolCase[] = [
     input: { level: 'level_ground', x: 8, z: 0 },
     expect: { result: { height: 2.5, width: 0.44, depth: 0.44 }, check: (result, nodes) => {
       const column = nodes[result.columnId as string]
-      return column?.type === 'column' && !column.role && !column.postBase && column.crossSection === 'round' ? [] : ['Ordinary column defaults changed']
+      return isNativeColumn(column) && !column.role && !column.postBase && column.crossSection === 'round' ? [] : ['Ordinary column defaults changed']
     } },
   },
   {
@@ -1444,7 +1446,7 @@ export const RAILING_WALL_CASES: AgentToolCase[] = [
     expect: { result: { ok: true }, check: (result, nodes) => {
       const wall = nodes[result.wallId as string]
       const defaults = railingWallDefaults(style)
-      return wall?.type === 'wall' && wall.wallType === 'railing' && wall.height === defaults.height && wall.thickness === defaults.thickness && !wall.assembly && JSON.stringify(wall.railing) === JSON.stringify(defaults.railing) && !result.construction
+      return isNativeWall(wall) && wall.wallType === 'railing' && wall.height === defaults.height && wall.thickness === defaults.thickness && !wall.assembly && JSON.stringify(wall.railing) === JSON.stringify(defaults.railing) && !result.construction
         ? [] : [`Railing differs from Build defaults: ${JSON.stringify(wall)}`]
     } },
   })),

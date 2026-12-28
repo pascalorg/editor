@@ -25,6 +25,7 @@ import {
   metersToLinearUnit,
   nodeRegistry,
   parseLinearMeasurementInput,
+  TUNING,
   useLocale,
   useScene,
 } from '@pascal-app/core'
@@ -35,6 +36,11 @@ import {
 } from '@pascal-app/viewer'
 import { resolveFloorplanLabelAngle } from '@pascal-app/viewer/ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { HeldPress } from '../../lib/held-press'
+import {
+  holdMeasurementPoint,
+  measurementVertexSnapAnchors,
+} from '../../lib/measurement-point-drag'
 import {
   clearSurfacePlanSnapFeedback,
   resolveSurfacePlanPointSnap,
@@ -54,12 +60,6 @@ const DRAFT_COLOR = MEASUREMENT_ACTIVE_COLOR
 const X_AXIS_COLOR = '#ef4444'
 const Z_AXIS_COLOR = '#3b82f6'
 const RETICLE_COLOR = MEASUREMENT_ACTIVE_COLOR
-const AXIS_SNAP_DISTANCE_PX = 16
-const AXIS_SNAP_RELEASE_DISTANCE_PX = 24
-const PROXIMITY_GUIDE_DISTANCE_PX = 40
-const VERTEX_HANDLE_DISTANCE_PX = 12
-const MIDPOINT_HANDLE_DISTANCE_PX = 10
-const VERTEX_DRAG_ACTIVATION_PX = 4
 const AXIS_GUIDE_HALF_LENGTH_PX = 1_200
 
 type PlanPoint = { x: number; z: number }
@@ -83,12 +83,6 @@ const MAX_SAMPLED_PATH_SEGMENTS = 48
 export function formatMeasurementInputValue(value: number, locale: string): string {
   return formatNumber(value, { locale, max: 3 })
 }
-const VERTEX_SNAP_DISTANCE_PX = 16
-const EDGE_SNAP_DISTANCE_PX = 10
-const SEMANTIC_FEATURE_SNAP_DISTANCE = 0.2
-// Alt-bypass association mirrors the 3D tool's surface-verify tolerance: a
-// feature binds only when the point already sits on it, never by attraction.
-const SEMANTIC_FEATURE_BYPASS_DISTANCE = 0.012
 
 function measurementGeometryContext(
   node: AnyNode,
@@ -116,7 +110,7 @@ function measurementGeometryContext(
 function associatePlanPoint(
   point: MeasurementPoint,
   targetNodeId: string | null,
-  maxDistance = SEMANTIC_FEATURE_SNAP_DISTANCE,
+  maxDistance = TUNING.measure.feature,
 ): {
   point: MeasurementPoint
   anchor?: MeasurementFeatureAnchor
@@ -125,7 +119,7 @@ function associatePlanPoint(
   if (!targetNodeId) return { point }
   const nodes = useScene.getState().nodes
   const node = nodes[targetNodeId as AnyNodeId]
-  const contribution = node ? nodeRegistry.get(node.type)?.measurement : undefined
+  const contribution = node ? nodeRegistry.forNode(node)?.measurement : undefined
   if (!(node && contribution)) return { point }
   const context = measurementGeometryContext(node, nodes)
   const features = contribution.features(node, context)
@@ -179,8 +173,8 @@ export function resolveProjectedFloorplanSnap(
   pointer: PlanPoint,
   vertices: readonly ProjectedSnapPoint[],
   segments: readonly ProjectedSnapSegment[],
-  vertexThreshold = VERTEX_SNAP_DISTANCE_PX,
-  edgeThreshold = EDGE_SNAP_DISTANCE_PX,
+  vertexThreshold = TUNING.measure.cornerPx,
+  edgeThreshold = TUNING.measure.edgePx,
 ): ProjectedFloorplanSnap | null {
   let nearestVertex: { candidate: ProjectedSnapPoint; distance: number } | null = null
   for (const candidate of vertices) {
@@ -373,9 +367,9 @@ export function resolveFloorplanMeasurementAxisSnap(
   anchor: MeasurementPoint,
   xAxisScreenDistance: number,
   zAxisScreenDistance: number,
-  threshold = AXIS_SNAP_DISTANCE_PX,
+  threshold = TUNING.measure.axisPx,
   lockedAxis: 'x' | 'z' | null = null,
-  releaseThreshold = AXIS_SNAP_RELEASE_DISTANCE_PX,
+  releaseThreshold = TUNING.measure.axisHeldPx,
   proximity = false,
 ): { point: MeasurementPoint; guide: MeasurementAxisGuide } {
   const candidates = [
@@ -482,8 +476,8 @@ function snapPlanPoint(
       },
     ]
   })
-  const threshold = allowAxisSnap ? AXIS_SNAP_DISTANCE_PX : -1
-  const releaseThreshold = allowAxisSnap ? AXIS_SNAP_RELEASE_DISTANCE_PX : -1
+  const threshold = allowAxisSnap ? TUNING.measure.axisPx : -1
+  const releaseThreshold = allowAxisSnap ? TUNING.measure.axisHeldPx : -1
   const locked = lockedGuide
     ? candidates.reduce<(typeof candidates)[number] | null>((best, candidate) => {
         if (
@@ -500,8 +494,7 @@ function snapPlanPoint(
     : null
   const closest = candidates
     .filter(
-      (candidate) =>
-        !candidate.proximity || candidate.screenDistance <= PROXIMITY_GUIDE_DISTANCE_PX,
+      (candidate) => !candidate.proximity || candidate.screenDistance <= TUNING.measure.guidePx,
     )
     .reduce<(typeof candidates)[number] | null>(
       (best, candidate) =>
@@ -521,25 +514,6 @@ function snapPlanPoint(
       ...(guideCandidate.proximity ? { proximity: true } : {}),
     },
   }
-}
-
-function measurementVertexSnapAnchors(
-  points: readonly MeasurementPoint[],
-  index: number,
-  polygon: boolean,
-): MeasurementPoint[] {
-  if (!Number.isInteger(index) || index < 0 || index >= points.length || points.length < 2)
-    return []
-  const neighborIndices =
-    polygon && points.length >= 3
-      ? [(index - 1 + points.length) % points.length, (index + 1) % points.length]
-      : [index - 1, index + 1]
-  return Array.from(new Set(neighborIndices))
-    .filter(
-      (neighborIndex) =>
-        neighborIndex >= 0 && neighborIndex < points.length && neighborIndex !== index,
-    )
-    .map((neighborIndex) => [...points[neighborIndex]!] as MeasurementPoint)
 }
 
 function closeBaseAndMaybeCommit(): boolean {
@@ -763,18 +737,7 @@ function FloorplanExtrusionControl({
 
 export function FloorplanMeasurementToolLayer() {
   const groupRef = useRef<SVGGElement>(null)
-  const vertexGesture = useRef<{
-    pointerId: number
-    source: 'vertex' | 'midpoint'
-    index: number
-    startX: number
-    startY: number
-    engaged: boolean
-    previousInputDragging: boolean
-    previousCursor: string
-  } | null>(null)
-  const suppressNextClick = useRef(false)
-  const cancelVertexGesture = useRef<() => void>(() => {})
+  const heldPoint = useRef<HeldPress | null>(null)
   const mode = useEditor((state) => state.mode)
   const tool = useEditor((state) => state.tool)
   const storedKind = useEditor((state) => state.toolDefaults.measurement?.kind)
@@ -799,7 +762,7 @@ export function FloorplanMeasurementToolLayer() {
 
   useEffect(() => {
     if (active) {
-      cancelVertexGesture.current()
+      heldPoint.current?.cancel()
       useMeasurementDraft.getState().setKind(kind)
     }
   }, [active, kind])
@@ -807,7 +770,7 @@ export function FloorplanMeasurementToolLayer() {
   useEffect(() => {
     const draft = useMeasurementDraft.getState()
     if (draft.levelId && draft.levelId !== activeLevelId) {
-      cancelVertexGesture.current()
+      heldPoint.current?.cancel()
       draft.reset()
     }
   }, [activeLevelId])
@@ -861,7 +824,7 @@ export function FloorplanMeasurementToolLayer() {
     const closestVertexIndex = (
       event: MouseEvent | PointerEvent,
       points: readonly MeasurementPoint[],
-      threshold = VERTEX_HANDLE_DISTANCE_PX,
+      threshold = TUNING.measure.pointPx,
     ) => {
       let closestIndex: number | null = null
       let closestDistance = threshold
@@ -957,21 +920,6 @@ export function FloorplanMeasurementToolLayer() {
       return { ...resolved, targetNodeId }
     }
 
-    const clearVertexGesture = (finish: boolean) => {
-      const gesture = vertexGesture.current
-      if (!gesture) return
-      if (gesture.engaged) {
-        const draft = useMeasurementDraft.getState()
-        if (finish) draft.finishVertexDrag('2d')
-        else draft.cancelVertexDrag('2d')
-        useViewer.getState().setInputDragging(gesture.previousInputDragging)
-      }
-      document.body.style.cursor = gesture.previousCursor
-      if (svg.hasPointerCapture?.(gesture.pointerId)) svg.releasePointerCapture(gesture.pointerId)
-      vertexGesture.current = null
-    }
-    cancelVertexGesture.current = () => clearVertexGesture(false)
-
     const onPointerDown = (event: PointerEvent) => {
       const draft = useMeasurementDraft.getState()
       if (event.button !== 0 || (draft.owner && draft.owner !== '2d')) return
@@ -980,95 +928,56 @@ export function FloorplanMeasurementToolLayer() {
       if (draft.owner !== '2d' || draft.stage !== 'collecting' || draft.vertexDrag) return
       if (draft.kind === 'distance') return
       const polygon = draft.kind === 'area' || draft.kind === 'perimeter' || draft.kind === 'volume'
-      const threshold = event.pointerType === 'touch' ? 22 : VERTEX_HANDLE_DISTANCE_PX
+      const threshold = event.pointerType === 'touch' ? 22 : TUNING.measure.pointPx
       const vertexIndex = closestVertexIndex(event, draft.points, threshold)
       const midpointIndex =
         vertexIndex === null && polygon
           ? closestVertexIndex(
               event,
               measurementPolygonMidpoints(draft.points).map((midpoint) => midpoint.point),
-              event.pointerType === 'touch' ? 18 : MIDPOINT_HANDLE_DISTANCE_PX,
+              event.pointerType === 'touch' ? 18 : TUNING.measure.middlePx,
             )
           : null
       if (vertexIndex === null && midpointIndex === null) return
-      svg.setPointerCapture?.(event.pointerId)
-      vertexGesture.current = {
-        pointerId: event.pointerId,
+      heldPoint.current = holdMeasurementPoint({
+        owner: '2d',
+        press: event,
         source: vertexIndex !== null ? 'vertex' : 'midpoint',
         index: vertexIndex ?? midpointIndex!,
-        startX: event.clientX,
-        startY: event.clientY,
-        engaged: false,
-        previousInputDragging: useViewer.getState().inputDragging,
-        previousCursor: document.body.style.cursor,
-      }
+        read: (move, anchors) => {
+          const resolved = resolveEventPoint(move, anchors)
+          if (!resolved) return null
+          const { point, anchor, semantic } = associatePlanPoint(
+            resolved.point,
+            resolved.targetNodeId,
+            move.altKey ? TUNING.measure.featureFree : TUNING.measure.feature,
+          )
+          return {
+            hit: {
+              point,
+              normal: [0, 1, 0],
+              targetNodeId: resolved.targetNodeId,
+              anchor,
+              semantic,
+            },
+            guide: resolved.guide,
+          }
+        },
+      })
     }
 
     const onPointerMove = (event: PointerEvent) => {
       const draft = useMeasurementDraft.getState()
       if (draft.owner && draft.owner !== '2d') return
 
-      const gesture = vertexGesture.current
-      if (gesture?.pointerId === event.pointerId) {
-        consume(event)
-        if (!gesture.engaged) {
-          if (
-            Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) <
-            VERTEX_DRAG_ACTIVATION_PX
-          ) {
-            return
-          }
-          const began =
-            gesture.source === 'vertex'
-              ? draft.beginVertexDrag('2d', gesture.index)
-              : draft.beginMidpointVertexDrag('2d', gesture.index)
-          if (!began) {
-            clearVertexGesture(false)
-            return
-          }
-          if (gesture.source === 'midpoint') gesture.index += 1
-          gesture.engaged = true
-          useViewer.getState().setInputDragging(true)
-          document.body.style.cursor = 'grabbing'
-        }
-
-        const activeDraft = useMeasurementDraft.getState()
-        const anchors = measurementVertexSnapAnchors(
-          activeDraft.points,
-          gesture.index,
-          activeDraft.kind === 'area' ||
-            activeDraft.kind === 'perimeter' ||
-            activeDraft.kind === 'volume',
-        )
-        const resolved = resolveEventPoint(event, anchors)
-        if (resolved) {
-          const associated = associatePlanPoint(
-            resolved.point,
-            resolved.targetNodeId,
-            event.altKey ? SEMANTIC_FEATURE_BYPASS_DISTANCE : SEMANTIC_FEATURE_SNAP_DISTANCE,
-          )
-          activeDraft.updateDraggedVertex(
-            '2d',
-            {
-              point: associated.point,
-              normal: [0, 1, 0],
-              targetNodeId: resolved.targetNodeId,
-              anchor: associated.anchor,
-              semantic: associated.semantic,
-            },
-            resolved.guide,
-          )
-        }
-        return
-      }
-
+      if (heldPoint.current?.active) return
       if (draft.stage !== 'collecting') return
       const resolved = resolveEventPoint(event)
       const associated = resolved
         ? associatePlanPoint(
             resolved.point,
             resolved.targetNodeId,
-            event.altKey ? SEMANTIC_FEATURE_BYPASS_DISTANCE : SEMANTIC_FEATURE_SNAP_DISTANCE,
+            event.altKey ? TUNING.measure.featureFree : TUNING.measure.feature,
           )
         : null
       draft.setHover(
@@ -1087,38 +996,10 @@ export function FloorplanMeasurementToolLayer() {
     }
 
     const onPointerLeave = () => {
-      if (vertexGesture.current) return
+      if (heldPoint.current?.active) return
       clearSurfacePlanSnapFeedback()
       const draft = useMeasurementDraft.getState()
       if (!draft.owner || draft.owner === '2d') draft.setHover('2d', null)
-    }
-
-    const onPointerUp = (event: PointerEvent) => {
-      const gesture = vertexGesture.current
-      if (!gesture || gesture.pointerId !== event.pointerId) return
-      consume(event)
-      const wasEngaged = gesture.engaged
-      const source = gesture.source
-      const vertexIndex = gesture.index
-      clearVertexGesture(true)
-      if (!wasEngaged && source === 'vertex') {
-        const draft = useMeasurementDraft.getState()
-        if (vertexIndex === 0 && draft.points.length >= 3 && draft.kind !== 'angle') {
-          closeBaseAndMaybeCommit()
-        }
-      }
-      suppressNextClick.current = true
-      setTimeout(() => {
-        suppressNextClick.current = false
-      }, 300)
-    }
-
-    const onPointerCancel = (event: PointerEvent) => {
-      const gesture = vertexGesture.current
-      if (!gesture || gesture.pointerId !== event.pointerId) return
-      consume(event)
-      clearVertexGesture(false)
-      clearSurfacePlanSnapFeedback()
     }
 
     const onClick = (event: MouseEvent) => {
@@ -1126,10 +1007,6 @@ export function FloorplanMeasurementToolLayer() {
       if (event.button !== 0 || (draft.owner && draft.owner !== '2d')) return
       if (isExtrusionControlTarget(event.target)) return
       consume(event)
-      if (suppressNextClick.current) {
-        suppressNextClick.current = false
-        return
-      }
       if (event.detail > 1 || draft.stage !== 'collecting') return
 
       const vertexIndex = draft.kind === 'distance' ? null : closestVertexIndex(event, draft.points)
@@ -1144,7 +1021,7 @@ export function FloorplanMeasurementToolLayer() {
       const associated = associatePlanPoint(
         resolved.point,
         resolved.targetNodeId,
-        event.altKey ? SEMANTIC_FEATURE_BYPASS_DISTANCE : SEMANTIC_FEATURE_SNAP_DISTANCE,
+        event.altKey ? TUNING.measure.featureFree : TUNING.measure.feature,
       )
       if (!draft.addPoint('2d', associated.point, associated.anchor)) return
       if (useMeasurementDraft.getState().stage === 'ready') commitMeasurementDraft('2d')
@@ -1156,44 +1033,26 @@ export function FloorplanMeasurementToolLayer() {
       if (draft.kind === 'distance' || draft.kind === 'angle') return
       if (isExtrusionControlTarget(event.target)) return
       consume(event)
-      if (suppressNextClick.current) {
-        suppressNextClick.current = false
-        return
-      }
       closeBaseAndMaybeCommit()
     }
 
-    const onBlur = () => {
-      clearVertexGesture(false)
-      clearSurfacePlanSnapFeedback()
-    }
-    const onToolCancel = () => {
-      clearVertexGesture(false)
-      clearSurfacePlanSnapFeedback()
-    }
-
-    emitter.on('tool:cancel', onToolCancel)
+    emitter.on('tool:cancel', clearSurfacePlanSnapFeedback)
     svg.addEventListener('pointerdown', onPointerDown, true)
     svg.addEventListener('pointermove', onPointerMove, true)
-    svg.addEventListener('pointerup', onPointerUp, true)
-    svg.addEventListener('pointercancel', onPointerCancel, true)
     svg.addEventListener('pointerleave', onPointerLeave, true)
     svg.addEventListener('click', onClick, true)
     svg.addEventListener('dblclick', onDoubleClick, true)
-    window.addEventListener('blur', onBlur)
+    window.addEventListener('blur', clearSurfacePlanSnapFeedback)
     return () => {
-      cancelVertexGesture.current = () => {}
-      clearVertexGesture(false)
+      heldPoint.current?.cancel('unmount')
       clearSurfacePlanSnapFeedback()
-      emitter.off('tool:cancel', onToolCancel)
+      emitter.off('tool:cancel', clearSurfacePlanSnapFeedback)
       svg.removeEventListener('pointerdown', onPointerDown, true)
       svg.removeEventListener('pointermove', onPointerMove, true)
-      svg.removeEventListener('pointerup', onPointerUp, true)
-      svg.removeEventListener('pointercancel', onPointerCancel, true)
       svg.removeEventListener('pointerleave', onPointerLeave, true)
       svg.removeEventListener('click', onClick, true)
       svg.removeEventListener('dblclick', onDoubleClick, true)
-      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('blur', clearSurfacePlanSnapFeedback)
     }
   }, [active, activeLevelId, owner])
 

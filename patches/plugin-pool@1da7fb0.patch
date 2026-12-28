@@ -1,0 +1,597 @@
+diff --git a/src/core/connection-ports.test.ts b/src/core/connection-ports.test.ts
+--- a/src/core/connection-ports.test.ts
++++ b/src/core/connection-ports.test.ts
+@@ -15,3 +15,3 @@ describe('pool connection ports', () => {
+ 
+-  test('returns level-local positions and converts metric diameters to inches', () => {
++  test('returns level-local positions and retains metric diameters', () => {
+     const [port] = connectionPorts(
+@@ -25,3 +25,3 @@ describe('pool connection ports', () => {
+     expect(port?.direction[0]).toBeCloseTo(1)
+-    expect(port?.diameter).toBeCloseTo(2)
++    expect(port?.diameter).toBeCloseTo(0.0508, 6)
+   })
+diff --git a/src/core/connection-ports.ts b/src/core/connection-ports.ts
+--- a/src/core/connection-ports.ts
++++ b/src/core/connection-ports.ts
+@@ -52,3 +52,3 @@ export function connectionPorts(
+       direction: rotateVectorXYZ(direction, node.rotation),
+-      diameter: diameterM / METERS_PER_INCH,
++      diameter: diameterM,
+       shape: 'round',
+diff --git a/src/core/dwv-connection.test.ts b/src/core/dwv-connection.test.ts
+--- a/src/core/dwv-connection.test.ts
++++ b/src/core/dwv-connection.test.ts
+@@ -3,3 +3,3 @@ import { planDwvConnection } from './dwv-connection'
+ 
+-const port = (id: string, diameter = 2, system: 'waste' | 'vent' = 'waste') => ({
++const port = (id: string, diameter = 2 * 0.0254, system: 'waste' | 'vent' = 'waste') => ({
+   id, position: [1, 2, 3] as [number, number, number], direction: [1, 0, 0] as [number, number, number], diameter, system,
+@@ -8,3 +8,3 @@ const port = (id: string, diameter = 2, system: 'waste' | 'vent' = 'waste') => (
+ test('creates a native DWV pipe plan for matching sockets', () => {
+-  expect(planDwvConnection(port('heater'), { ...port('filter'), position: [4, 2, 3] })).toMatchObject({ diameter: 2, system: 'waste', end: [4, 2, 3] })
++  expect(planDwvConnection(port('heater'), { ...port('filter'), position: [4, 2, 3] })).toMatchObject({ diameter: 2 * 0.0254, system: 'waste', end: [4, 2, 3] })
+ })
+@@ -17,4 +17,4 @@ test('rejects zero-length pipes and unsupported native pipe sizes', () => {
+ test('rejects mismatched systems and sizes', () => {
+-  expect(planDwvConnection(port('a', 2), port('b', 3))).toBeNull()
+-  expect(planDwvConnection(port('a'), port('b', 2, 'vent'))).toBeNull()
++  expect(planDwvConnection(port('a', 2 * 0.0254), port('b', 3 * 0.0254))).toBeNull()
++  expect(planDwvConnection(port('a'), port('b', 2 * 0.0254, 'vent'))).toBeNull()
+ })
+diff --git a/src/core/dwv-connection.ts b/src/core/dwv-connection.ts
+--- a/src/core/dwv-connection.ts
++++ b/src/core/dwv-connection.ts
+@@ -14,3 +14,3 @@ export function planDwvConnection(from: NodePort, to: NodePort): DwvConnectionPl
+   if (!Number.isFinite(from.diameter) || !Number.isFinite(to.diameter)) return null
+-  if (from.diameter! < 1.25 || from.diameter! > 8) return null
++  if (from.diameter! < 1.25 * 0.0254 || from.diameter! > 8 * 0.0254) return null
+   if ((from.shape && from.shape !== 'round') || (to.shape && to.shape !== 'round')) return null
+@@ -18,3 +18,3 @@ export function planDwvConnection(from: NodePort, to: NodePort): DwvConnectionPl
+   if (Math.hypot(...from.position.map((value, index) => value - to.position[index]!)) < 0.001) return null
+-  if (Math.abs(from.diameter! - to.diameter!) > 0.001) return null
++  if (Math.abs(from.diameter! - to.diameter!) > 0.001 * 0.0254) return null
+   return {
+diff --git a/src/core/equipment-ports.test.ts b/src/core/equipment-ports.test.ts
+--- a/src/core/equipment-ports.test.ts
++++ b/src/core/equipment-ports.test.ts
+@@ -32,3 +32,3 @@ function expectDwvPorts(ports: NodePort[], expectedIds: string[], diameterM = 0.
+     expect(port.shape).toBe('round')
+-    expect(port.diameter).toBeCloseTo(diameterM / 0.0254)
++    expect(port.diameter).toBeCloseTo(diameterM)
+     expect(Math.hypot(...port.direction)).toBeCloseTo(1)
+diff --git a/src/core/insertion-removal.ts b/src/core/insertion-removal.ts
+--- a/src/core/insertion-removal.ts
++++ b/src/core/insertion-removal.ts
+@@ -1,2 +1,3 @@
+-import { PipeFittingNode, PipeSegmentNode, nodeRegistry, type AnyNode, type AnyNodeId } from '@pascal-app/core'
++import { PipeFittingNode, PipeSegmentNode, nodeRegistry, linkPorts, withPortPlacementLinks, type AnyNode, type AnyNodeId } from '@pascal-app/core'
++import { familyVersionFields, normalizeStoredFragment, parseStoredNode } from '@pascal-app/core/scene-migrations'
+ import { z } from 'zod'
+@@ -5,2 +6,3 @@ const recordSchema = z.object({
+   ownerId: z.string(),
++  familyVersions: z.record(z.string(), z.number().int().nonnegative()).optional(),
+   original: z.unknown(),
+@@ -20,3 +22,38 @@ export function recordPipeInsertion<Node extends Owner>(owner: Node, original: P
+   const metadata = owner.metadata && typeof owner.metadata === 'object' && !Array.isArray(owner.metadata) ? owner.metadata : {}
+-  return { ...owner, metadata: { ...metadata, poolInsertion: { ownerId: owner.id, original, expected } } }
++  return { ...owner, metadata: { ...metadata, poolInsertion: { ...familyVersionFields(), ownerId: owner.id, original, expected } } }
++}
++
++// Capture the result of the actual link plan. Deletion compares these snapshots
++// with the live pipes before deciding whether to restore the original run.
++export function insertionChanges<T extends Owner>(nodes: Nodes, owner: T, original: PipeSegmentNode, update: Partial<PipeSegmentNode>, tail: PipeSegmentNode, members: Pipe[] = []) {
++  const parentId = original.parentId as AnyNodeId
++  const changes = withPortPlacementLinks(nodes, {
++    update: [{ id: original.id as AnyNodeId, data: update as Partial<AnyNode> }],
++    create: [owner as unknown as AnyNode, tail, ...members].map(node => ({ node, parentId })),
++  })
++  const [equipment, split, ...connections] = changes.create
++  const recorded = recordPipeInsertion(equipment!.node as Owner, original,
++    changes.update.find(entry => entry.id === original.id)!.data as Partial<PipeSegmentNode>,
++    split!.node as PipeSegmentNode, connections.map(entry => entry.node as Pipe))
++  equipment!.node = recorded as unknown as AnyNode
++  return changes
++}
++
++// Insertion snapshots belong to their original level. Upgrade the members
++// together to derive legacy peer halves. Keep explicit links, including those
++// to equipment outside the fragment, as part of the edit fingerprint.
++function readSnapshots(live: Nodes, values: unknown[], versions: Record<string,number> | undefined): Pipe[] {
++  const records = values.map(value => z.object({ id:z.string(), parentId:z.string().nullable() }).passthrough().parse(value))
++  const ids = records.map(value => value.id)
++  const fragment = normalizeStoredFragment(records, ids, versions)
++  const byId = new Map(fragment.nodes.map(node => [node.id, node]))
++  return records.map(record => {
++    const node = byId.get(record.id)!
++    const restored = { ...node, parentId:record.parentId,
++      containedIn: 'containedIn' in record ? record.containedIn : record.parentId,
++      ...('links' in record ? { links:record.links } : {}) }
++    const parsed = parseStoredNode(restored, id => live[id])
++    if (parsed?.type !== 'pipe-segment' && parsed?.type !== 'pipe-fitting') throw new Error('Invalid insertion member')
++    return parsed as Pipe
++  })
+ }
+@@ -34,15 +71,10 @@ export function assessInsertionRemoval(owner: Owner, nodes: Nodes) {
+   if (!parsed.success || parsed.data.ownerId !== owner.id) return null
+-  const sourceSnapshot = PipeSegmentNode.safeParse(parsed.data.original)
+-  if (!sourceSnapshot.success) return null
+-  const original = sourceSnapshot.data
+-  const expected: Pipe[] = []
+-  for (const value of parsed.data.expected) {
+-    const snapshot = PipeSegmentNode.safeParse(value)
+-    if (snapshot.success) expected.push(snapshot.data)
+-    else {
+-      const fitting = PipeFittingNode.safeParse(value)
+-      if (!fitting.success) return null
+-      expected.push(fitting.data)
+-    }
+-  }
++  let original: PipeSegmentNode
++  let expected: Pipe[]
++  try {
++    const [source] = readSnapshots(nodes, [parsed.data.original], parsed.data.familyVersions)
++    if (source?.type !== 'pipe-segment' || !('path' in source)) return null
++    original = source
++    expected = readSnapshots(nodes, parsed.data.expected, parsed.data.familyVersions)
++  } catch { return null }
+   if (owner.parentId !== original.parentId || expected[0]?.id !== original.id) return null
+@@ -56,3 +88,13 @@ export function assessInsertionRemoval(owner: Owner, nodes: Nodes) {
+   })
+-  const changed = expected.some(snapshot => fingerprint(nodes[snapshot.id]) !== fingerprint(snapshot))
++  const changed = expected.some((snapshot,index) => {
++    const live = nodes[snapshot.id]
++    if (!live || !('links' in live)) return true
++    if ('links' in (parsed.data.expected[index] as object)) return fingerprint(live) !== fingerprint(snapshot)
++    // Old writers had no link fields. Ignore only derived owner halves. An
++    // explicitly disconnected port or any outside edit must still prompt.
++    const sorted = (pipe: typeof live | Pipe) => ({ ...pipe, links: [...(pipe.links ?? [])]
++      .filter(link => link.target !== owner.id || link.mode !== 'linked')
++      .sort((a,b) => fingerprint(a).localeCompare(fingerprint(b))) })
++    return fingerprint(sorted(live)) !== fingerprint(sorted(snapshot))
++  })
+   const segments = expected.filter(node => node.type === 'pipe-segment').flatMap(pipe => pipe.path.slice(1).map((point, i) => [pipe.path[i]!, point] as const))
+@@ -61,3 +103,3 @@ export function assessInsertionRemoval(owner: Owner, nodes: Nodes) {
+     if (node.parentId !== original.parentId || node.id === owner.id || ids.has(node.id as never)) return false
+-    const points = node.type === 'pipe-segment' ? node.path : nodeRegistry.get(node.type)?.ports?.(node)?.map(port => port.position) ?? []
++    const points = node.type === 'pipe-segment' && 'path' in node ? node.path : linkPorts(node)?.map(port => port.position) ?? []
+     return points.some(point => {
+diff --git a/src/core/runtime-connections.test.ts b/src/core/runtime-connections.test.ts
+--- a/src/core/runtime-connections.test.ts
++++ b/src/core/runtime-connections.test.ts
+@@ -3,3 +3,3 @@ import { runtimeConnections, type ConnectionNode } from './runtime-connections'
+ 
+-const port = (id: string, x: number, y = 0) => ({ id, position: [x, y, 0] as [number, number, number], direction: [1, 0, 0] as [number, number, number], diameter: 2, system: 'waste' })
++const port = (id: string, x: number, y = 0) => ({ id, position: [x, y, 0] as [number, number, number], direction: [1, 0, 0] as [number, number, number], diameter: 2 * 0.0254, system: 'waste' })
+ function scene(): ConnectionNode[] {
+@@ -36,3 +36,3 @@ test('does not connect another floor or mismatched sizes', () => {
+     if (change === 'level') nodes[4]!.levelId = 'level2'
+-    else nodes[4]!.ports = [{ ...port('inlet', 3, 1), diameter: 3 }]
++    else nodes[4]!.ports = [{ ...port('inlet', 3, 1), diameter: 3 * 0.0254 }]
+     expect(runtimeConnections(nodes).connectedTo('heater', 'outlet')).toEqual([])
+diff --git a/src/core/runtime-connections.ts b/src/core/runtime-connections.ts
+--- a/src/core/runtime-connections.ts
++++ b/src/core/runtime-connections.ts
+@@ -21,3 +21,3 @@ export function runtimeConnections(nodes: readonly ConnectionNode[]) {
+         if (socket.node.id === other.node.id || a.system !== b.system || !['waste', 'vent'].includes(a.system ?? '')) continue
+-        if (!a.diameter || !b.diameter || Math.abs(a.diameter - b.diameter) > 0.001) continue
++        if (!a.diameter || !b.diameter || Math.abs(a.diameter - b.diameter) > 0.001 * 0.0254) continue
+         if ((a.shape ?? 'round') !== (b.shape ?? 'round')) continue
+diff --git a/src/design/equipment-insertion.test.ts b/src/design/equipment-insertion.test.ts
+--- a/src/design/equipment-insertion.test.ts
++++ b/src/design/equipment-insertion.test.ts
+@@ -1 +1,2 @@
++import {insertionChanges} from '../core/insertion-removal'
+ import { expect, test } from 'bun:test'
+@@ -17,3 +18,3 @@ import { routePipe, segmentHitsBox } from './pipe-route'
+ function ports(node: PipeFittingNode) {
+-  const leg = Math.max(0.07, node.diameter * 0.0254 * 1.1)
++  const leg = Math.max(0.07, node.diameter * 1.1)
+   return [{ id: 'inlet', direction: [-1, 0, 0] }, { id: 'outlet', direction: [Math.cos(node.angle * Math.PI / 180), 0, Math.sin(node.angle * Math.PI / 180)] }].map(p => {
+@@ -32,3 +33,3 @@ for (const { node, geometry } of fixtures) {
+   test(`${node.type} keeps unobstructed insertion cuts reasonably close to the equipment`, () => {
+-    const run = PipeSegmentNode.parse({ path: [[-6, 0, 0], [6, 0, 0]], diameter: 2 })
++    const run = PipeSegmentNode.parse({ path: [[-6, 0, 0], [6, 0, 0]], diameter: 2 * 0.0254 })
+     const plan = planEquipmentInsertion(run, 0, [0, 0, 0], node, bounds, ports)!
+@@ -50,3 +51,3 @@ for (const { node, geometry } of fixtures) {
+     try {
+-      const run = PipeSegmentNode.parse({ path: [[-6, 0, 0], [6, 0, 0]], diameter: 2 })
++      const run = PipeSegmentNode.parse({ path: [[-6, 0, 0], [6, 0, 0]], diameter: 2 * 0.0254 })
+       const plan = await planEquipmentPipeAsync({ run, index: 0, point: [0, 0, 0], template: node, localBounds: bounds, fittingPorts: ports }, args => client.route(args))
+@@ -58,3 +59,3 @@ for (const { node, geometry } of fixtures) {
+   test(`${node.type} async routing matches synchronous geometry and propagates cancellation`, async () => {
+-    const run = PipeSegmentNode.parse({ path: [[-1.5, 0.0254, 2.5], [3.5, 0.0254, 1.5]], diameter: 2 })
++    const run = PipeSegmentNode.parse({ path: [[-1.5, 0.0254, 2.5], [3.5, 0.0254, 1.5]], diameter: 2 * 0.0254 })
+     const args: Parameters<typeof planEquipmentInsertion> = [run, 0, [1, 0.0254, 2], node, bounds, ports]
+@@ -73,3 +74,3 @@ for (const { node, geometry } of fixtures) {
+   test(`${node.type} connects on the browser reproduction pipe`, () => {
+-    const run = PipeSegmentNode.parse({ path: [[-1.5, 0.0254, 2.5], [3.5, 0.0254, 1.5]], diameter: 2 })
++    const run = PipeSegmentNode.parse({ path: [[-1.5, 0.0254, 2.5], [3.5, 0.0254, 1.5]], diameter: 2 * 0.0254 })
+     const plan = planEquipmentInsertion(run, 0, [1, 0.0254, 2], node, bounds, ports)
+@@ -86,3 +87,3 @@ for (const { node, geometry } of fixtures) {
+     const dx = 4 * Math.cos(angle), dz = 4 * Math.sin(angle)
+-    const run = PipeSegmentNode.parse({ path: [[-dx, 0, -dz], [dx, 0, dz]], diameter: 2 })
++    const run = PipeSegmentNode.parse({ path: [[-dx, 0, -dz], [dx, 0, dz]], diameter: 2 * 0.0254 })
+     const plan = planEquipmentInsertion(run, 0, [0, 0, 0], node, bounds, ports)
+@@ -93,3 +94,3 @@ for (const { node, geometry } of fixtures) {
+     test(`${node.type} preserves yaw ${yaw} on ${diagonal ? 'diagonal' : 'straight'} pipe`, () => {
+-      const run = PipeSegmentNode.parse({ path: [[-10, 0, diagonal ? -10 : 0], [10, 0, diagonal ? 10 : 0]], diameter: 2 })
++      const run = PipeSegmentNode.parse({ path: [[-10, 0, diagonal ? -10 : 0], [10, 0, diagonal ? 10 : 0]], diameter: 2 * 0.0254 })
+       const rotated = { ...node, rotation: [0, yaw, 0] as [number, number, number] }
+@@ -109,3 +110,3 @@ for (const { node, geometry } of fixtures) {
+   if (node.type === 'pool:heater') test('heater connections never detour below a ground-level run', () => {
+-    const run = PipeSegmentNode.parse({ path: [[-6, 0, 0], [6, 0, 0]], diameter: 2 })
++    const run = PipeSegmentNode.parse({ path: [[-6, 0, 0], [6, 0, 0]], diameter: 2 * 0.0254 })
+     const plan = planEquipmentInsertion(run, 0, [0, 0, 0], node, bounds, ports)
+@@ -118,3 +119,3 @@ for (const { node, geometry } of fixtures) {
+   test(`${node.type} respects a user half-turn when planning insertion`, () => {
+-    const run = PipeSegmentNode.parse({ path: [[-10, 0, 0], [10, 0, 0]], diameter: 2 })
++    const run = PipeSegmentNode.parse({ path: [[-10, 0, 0], [10, 0, 0]], diameter: 2 * 0.0254 })
+     const rotated = { ...node, rotation: [0, Math.PI, 0] as [number, number, number] }
+@@ -125,3 +126,3 @@ for (const { node, geometry } of fixtures) {
+   if (node.type === 'pool:heater') for (const length of [2, 3, 4]) test(`heater insertion on a ${length}m pipe`, () => {
+-    const run = PipeSegmentNode.parse({ path: [[-length / 2, 0, 0], [length / 2, 0, 0]], diameter: 2 })
++    const run = PipeSegmentNode.parse({ path: [[-length / 2, 0, 0], [length / 2, 0, 0]], diameter: 2 * 0.0254 })
+     const template = node
+@@ -138,3 +139,3 @@ for (const { node, geometry } of fixtures) {
+     const level = LevelNode.parse({ children: [] })
+-    const run = PipeSegmentNode.parse({ parentId: level.id, path: [[-6, 0, -6], [6, 0, 6]], diameter: 2 })
++    const run = PipeSegmentNode.parse({ parentId: level.id, path: [[-6, 0, -6], [6, 0, 6]], diameter: 2 * 0.0254 })
+     const plan = planEquipmentInsertion(run, 0, [0, 0, 0], node, bounds, ports)!
+@@ -148,3 +149,3 @@ for (const { node, geometry } of fixtures) {
+     try {
+-      useScene.getState().applyNodeChanges({ update: [plan.update], create: [plan.equipment as unknown as AnyNode, plan.tail, ...plan.members].map(member => ({ node: member, parentId: level.id })) })
++      useScene.getState().applyNodeChanges(insertionChanges(useScene.getState().nodes, {...plan.equipment,parentId:level.id},run,plan.update.data,plan.tail,plan.members))
+       expect(useScene.getState().nodes[plan.tail.id]).toBeDefined()
+@@ -159,3 +160,3 @@ for (const { node, geometry } of fixtures) {
+   for (const slope of [0, 0.02]) test(`${node.type} inserts with slope ${slope} and exact elbow collars`, () => {
+-    const run = PipeSegmentNode.parse({ path: [[-6, 0, 0], [6, -12 * slope, 0]], diameter: 2 })
++    const run = PipeSegmentNode.parse({ path: [[-6, 0, 0], [6, -12 * slope, 0]], diameter: 2 * 0.0254 })
+     const plan = planEquipmentInsertion(run, 0, [0, 0, 0], node, bounds, ports)
+diff --git a/src/design/equipment-insertion.ts b/src/design/equipment-insertion.ts
+--- a/src/design/equipment-insertion.ts
++++ b/src/design/equipment-insertion.ts
+@@ -87,3 +87,3 @@ function* tryEquipmentInsertion(
+   const position: RoutePoint = [center.x, template.position[1], center.z]
+-  const size = run.diameter * 0.0254
++  const size = run.diameter
+   const parsed = template.type === 'pool:pump'
+diff --git a/src/design/opening-sync.ts b/src/design/opening-sync.ts
+--- a/src/design/opening-sync.ts
++++ b/src/design/opening-sync.ts
+@@ -1 +1,2 @@
++import { isNativeSlab } from '@pascal-app/core/schema'
+ import {
+@@ -57,3 +58,3 @@ function connectionGroundOpeningId(connectionId: string): AnyNodeId {
+ function poolGroundOpeningOwner(node: PoolSceneNode): string | null {
+-  if (node.type !== 'slab' || node.recessed !== true) return null
++  if (!isNativeSlab(node) || node.recessed !== true) return null
+   const metadata = node.metadata
+@@ -65,3 +66,3 @@ function poolGroundOpeningOwner(node: PoolSceneNode): string | null {
+ function connectionGroundOpeningOwner(node: PoolSceneNode): string | null {
+-  if (node.type !== 'slab' || node.recessed !== true) return null
++  if (!isNativeSlab(node) || node.recessed !== true) return null
+   const metadata = node.metadata
+@@ -146,3 +147,3 @@ export function findPoolHostSlabId(
+     .filter((node): node is SlabNode =>
+-      node.type === 'slab' &&
++      isNativeSlab(node) &&
+       node.parentId === levelId &&
+@@ -595,3 +596,3 @@ export function syncPoolSlabOpenings(
+   const slabs = Object.values(nodes).filter(
+-    (node): node is SlabNode => node.type === 'slab' && (!affectedLevelIds || affectedLevelIds.has(node.parentId ?? '')) && !isPoolGroundOpeningSlab(node),
++    (node): node is SlabNode => isNativeSlab(node) && (!affectedLevelIds || affectedLevelIds.has(node.parentId ?? '')) && !isPoolGroundOpeningSlab(node),
+   )
+diff --git a/src/design/pool-pipe-clearance.test.ts b/src/design/pool-pipe-clearance.test.ts
+--- a/src/design/pool-pipe-clearance.test.ts
++++ b/src/design/pool-pipe-clearance.test.ts
+@@ -17,3 +17,3 @@ test('segment distances handle crossings, parallel overlaps, skew lines and poin
+ test('clearance includes thickness, fitting collars and a gap; separate networks cannot share sockets', () => {
+-  const pipe = PipeSegmentNode.parse({ path: [[-2, 0, 0], [2, 0, 0]], diameter: 4 })
++  const pipe = PipeSegmentNode.parse({ path: [[-2, 0, 0], [2, 0, 0]], diameter: 4 * 0.0254 })
+   const volume = pipeVolumes([pipe], [], nativeFittingPorts)
+diff --git a/src/design/pool-pipe-clearance.ts b/src/design/pool-pipe-clearance.ts
+--- a/src/design/pool-pipe-clearance.ts
++++ b/src/design/pool-pipe-clearance.ts
+@@ -10,3 +10,3 @@ export function pipeVolumes(pipes: readonly PipeSegmentNode[], fittings: readonl
+       const points = pipe.path.map((p) => new Vector3(...p))
+-      return points.slice(1).map((b, i) => ({ id: pipe.id, a: points[i]!, b, radius: pipe.diameter * 0.0254 / 2 * 1.12, sockets: [points[0]!, points.at(-1)!] }))
++      return points.slice(1).map((b, i) => ({ id: pipe.id, a: points[i]!, b, radius: pipe.diameter / 2 * 1.12, sockets: [points[0]!, points.at(-1)!] }))
+     }),
+@@ -16,3 +16,3 @@ export function pipeVolumes(pipes: readonly PipeSegmentNode[], fittings: readonl
+       // Enclose the complete elbow/tee body and its larger socket collars.
+-      const radius = Math.max(...sockets.map((p) => p.distanceTo(center)), 0.07) + Math.max(fitting.diameter, fitting.diameter2) * 0.0254 / 2 * 1.3
++      const radius = Math.max(...sockets.map((p) => p.distanceTo(center)), 0.07) + Math.max(fitting.diameter, fitting.diameter2) / 2 * 1.3
+       return { id: fitting.id, a: center, b: center, radius, sockets }
+diff --git a/src/design/pool-pipe-layout.test.ts b/src/design/pool-pipe-layout.test.ts
+--- a/src/design/pool-pipe-layout.test.ts
++++ b/src/design/pool-pipe-layout.test.ts
+@@ -87,3 +87,3 @@ test('rejects invalid outlines, mixed diameters, duplicate inlets and insufficie
+   expect(() => plan(pool, [])).toThrow('Add inlets')
+-  expect(() => plan(pool, [ports[0]!, { ...ports[1]!, diameter: 4 }])).toThrow('matching')
++  expect(() => plan(pool, [ports[0]!, { ...ports[1]!, diameter: 4 * 0.0254 }])).toThrow('matching')
+   expect(() => plan(pool, [ports[0]!, ports[0]!])).toThrow()
+@@ -110,3 +110,3 @@ test('aligned and scattered drains join beneath a sloped floor with one free end
+   for (const positions of [ [[0, -1.2, 0]], [[-1, -1.2, -1], [-1, -1.2, 1], [1, -3.1, -1], [1, -3.1, 1]] ]) {
+-    const ports = positions.map((p) => ({ id: 'suction', position: p as [number, number, number], direction: [0, -1, 0] as const, diameter: 2, system: 'waste' as const }))
++    const ports = positions.map((p) => ({ id: 'suction', position: p as [number, number, number], direction: [0, -1, 0] as const, diameter: 2 * 0.0254, system: 'waste' as const }))
+     const plan = planPoolPipes(pool, ports, options, nativeFittingPorts)
+diff --git a/src/design/pool-pipe-layout.ts b/src/design/pool-pipe-layout.ts
+--- a/src/design/pool-pipe-layout.ts
++++ b/src/design/pool-pipe-layout.ts
+@@ -33,6 +33,6 @@ export function planPoolPipes(
+   const system = ports[0]!.system
+-  if (!diameter || ports.some((port) => !port.diameter || Math.abs(port.diameter - diameter) > 0.001 || port.system !== system || !port.position.every(Number.isFinite))) throw new Error(`All ${label} sockets must have matching sizes and systems.`)
++  if (!diameter || ports.some((port) => !port.diameter || Math.abs(port.diameter - diameter) > 0.001 * 0.0254 || port.system !== system || !port.position.every(Number.isFinite))) throw new Error(`All ${label} sockets must have matching sizes and systems.`)
+   const template = PipeFittingNode.parse({ diameter, diameter2: diameter, system, pipeMaterial: 'pvc', angle: 90 })
+   const fittingLeg = Math.max(...fittingPorts(template).map((port) => new Vector3(...port.position).length()))
+-  const fittingEnvelope = fittingLeg + diameter * 0.0254 / 2
++  const fittingEnvelope = fittingLeg + diameter / 2
+   const rotation = new Quaternion().setFromEuler(new Euler(...pool.rotation))
+@@ -80,3 +80,3 @@ export function planPoolPipes(
+   } else if (!rectangular) {
+-    const spacing = 2 * (fittingLeg + diameter * 0.0254 / 2 * 1.3) + 0.035
++    const spacing = 2 * (fittingLeg + diameter / 2 * 1.3) + 0.035
+     const leads = localPorts.map(() => options.clearance)
+diff --git a/src/editor/connections.tsx b/src/editor/connections.tsx
+--- a/src/editor/connections.tsx
++++ b/src/editor/connections.tsx
+@@ -55,3 +55,3 @@ function ConnectionForm({ nodeId, local, index }: { nodeId: Parameters<typeof fi
+       <span className="font-medium text-foreground text-xs">{socketLabel(local.id)}</span>
+-      <span className="text-muted-foreground text-xs">{local.diameter?.toFixed(2)}″</span>
++      <span className="text-muted-foreground text-xs">{local.diameter == null ? '' : (local.diameter / 0.0254).toFixed(2)}″</span>
+     </div>
+diff --git a/src/editor/create-pipe-route.test.ts b/src/editor/create-pipe-route.test.ts
+--- a/src/editor/create-pipe-route.test.ts
++++ b/src/editor/create-pipe-route.test.ts
+@@ -21,3 +21,3 @@ test.each(['baseline', 'hidden equipment', 'unrendered helper', 'missing endpoin
+   const ports = (node: PipeFittingNode) => {
+-    const leg = Math.max(0.07, node.diameter * 0.0254 * 1.1)
++    const leg = Math.max(0.07, node.diameter * 1.1)
+     const angle = node.angle * Math.PI / 180
+@@ -38,3 +38,3 @@ test.each(['baseline', 'hidden equipment', 'unrendered helper', 'missing endpoin
+     if (scenario === 'missing endpoint') {
+-      expect(() => createPipeRoute(source as unknown as AnyNode, { id: 'outlet', position: [0.3, 0, 0], direction: [1, 0, 0], diameter: 2, system: 'waste' }, target as unknown as AnyNode, { id: 'inlet', position: [3.3, 1, 0], direction: [1, 0, 0], diameter: 2, system: 'waste' })).toThrow(target.id)
++      expect(() => createPipeRoute(source as unknown as AnyNode, { id: 'outlet', position: [0.3, 0, 0], direction: [1, 0, 0], diameter: 2 * 0.0254, system: 'waste' }, target as unknown as AnyNode, { id: 'inlet', position: [3.3, 1, 0], direction: [1, 0, 0], diameter: 2 * 0.0254, system: 'waste' })).toThrow(target.id)
+       expect(commit).not.toHaveBeenCalled()
+@@ -42,3 +42,3 @@ test.each(['baseline', 'hidden equipment', 'unrendered helper', 'missing endpoin
+     }
+-    const result = createPipeRoute(source as unknown as AnyNode, { id: 'outlet', position: [0.3, 0, 0], direction: [1, 0, 0], diameter: 2, system: 'waste' }, target as unknown as AnyNode, { id: 'inlet', position: [3.3, 1, 0], direction: [1, 0, 0], diameter: 2, system: 'waste' })
++    const result = createPipeRoute(source as unknown as AnyNode, { id: 'outlet', position: [0.3, 0, 0], direction: [1, 0, 0], diameter: 2 * 0.0254, system: 'waste' }, target as unknown as AnyNode, { id: 'inlet', position: [3.3, 1, 0], direction: [1, 0, 0], diameter: 2 * 0.0254, system: 'waste' })
+     expect(result.elbows).toBeGreaterThan(0)
+diff --git a/src/editor/create-pipe-route.ts b/src/editor/create-pipe-route.ts
+--- a/src/editor/create-pipe-route.ts
++++ b/src/editor/create-pipe-route.ts
+@@ -1,2 +1,2 @@
+-import { findLevelAncestorId, nodeRegistry, PipeFittingNode, PipeSegmentNode, sceneRegistry, useScene, type AnyNode, type NodePort } from '@pascal-app/core'
++import { withPortPlacementLinks, findLevelAncestorId, nodeRegistry, PipeFittingNode, PipeSegmentNode, sceneRegistry, useScene, type AnyNode, type NodePort } from '@pascal-app/core'
+ import { Box3, Euler, Matrix4, Vector3 } from 'three'
+@@ -19,4 +19,4 @@ export function createPipeRoute(fromNode: AnyNode, from: NodePort, toNode: AnyNo
+   const leg = Math.max(new Vector3(...inlet.position).length(), new Vector3(...outlet.position).length())
+-  const radius = plan.diameter * 0.0254 / 2
+-  const lead = Math.max(0.3, plan.diameter * 0.0254 * 5 + leg)
++  const radius = plan.diameter / 2
++  const lead = Math.max(0.3, plan.diameter * 5 + leg)
+   const level = sceneRegistry.nodes.get(levelId as never)
+@@ -97,3 +97,3 @@ export function createPipeRoute(fromNode: AnyNode, from: NodePort, toNode: AnyNo
+   const members = [...pipes, ...fittings]
+-  scene.applyNodeChanges({ create: members.map((node) => ({ node, parentId: levelId as never })) })
++  scene.applyNodeChanges(withPortPlacementLinks(scene.nodes, { create: members.map((node) => ({ node, parentId: levelId as never })) }))
+   return { pipes: pipes.length, elbows: fittings.length }
+diff --git a/src/editor/free-placement-tool.tsx b/src/editor/free-placement-tool.tsx
+--- a/src/editor/free-placement-tool.tsx
++++ b/src/editor/free-placement-tool.tsx
+@@ -19,3 +19,3 @@ import { isPlacementRotationKey } from './placement-rotation'
+ import { connectionPreviewNode } from './connection-preview-node'
+-import { recordPipeInsertion } from '../core/insertion-removal'
++import { insertionChanges } from '../core/insertion-removal'
+ 
+@@ -79,3 +79,3 @@ export function FreePlacementTool<Node extends PlaceableNode>({
+         }
+-        const runs = Object.values(nodes).filter((node): node is PipeSegmentNode => node.type === 'pipe-segment' && node.parentId === levelId)
++        const runs = Object.values(nodes).filter((node): node is PipeSegmentNode => node.type === 'pipe-segment' && 'path' in node && node.parentId === levelId)
+         const directId = 'node' in event && event.node.type === 'pipe-segment' ? event.node.id : null
+@@ -103,3 +103,3 @@ export function FreePlacementTool<Node extends PlaceableNode>({
+             if (box.isEmpty()) continue
+-            box.expandByScalar(target.run.diameter * 0.0254 / 2 + 0.025)
++            box.expandByScalar(target.run.diameter / 2 + 0.025)
+             obstacles.push({ min: box.min.toArray(), max: box.max.toArray() })
+@@ -164,8 +164,4 @@ export function FreePlacementTool<Node extends PlaceableNode>({
+         const original = scene.nodes[plan.update.id]
+-        if (original?.type !== 'pipe-segment') return
+-        const equipment = recordPipeInsertion({ ...plan.equipment, id: node.id, parentId: levelId, name: (node as { name?: string }).name }, original, plan.update.data, plan.tail, plan.members)
+-        scene.applyNodeChanges({
+-          update: [plan.update],
+-          create: [equipment as unknown as AnyNode, plan.tail, ...plan.members].map(member => ({ node: member, parentId: levelId })),
+-        })
++        if (original?.type !== 'pipe-segment' || !('path' in original)) return
++        scene.applyNodeChanges(insertionChanges(scene.nodes, { ...plan.equipment, id: node.id, parentId: levelId, name: (node as { name?: string }).name }, original, plan.update.data, plan.tail, plan.members))
+       } else createPoolPluginNode(node, levelId)
+diff --git a/src/editor/insertion-deletion.test.ts b/src/editor/insertion-deletion.test.ts
+--- a/src/editor/insertion-deletion.test.ts
++++ b/src/editor/insertion-deletion.test.ts
+@@ -1 +1,2 @@
++import { normalizeScene } from '@pascal-app/core/scene-migrations'
+ import { expect, test } from 'bun:test'
+@@ -18,3 +19,3 @@ function fixture(schema: typeof PoolPumpNode | typeof PoolFilterNode | typeof Po
+   const level = LevelNode.parse({})
+-  const original = PipeSegmentNode.parse({ parentId: level.id, path: [[-3, 0, 0], [3, 0, 0]], diameter: 2 })
++  const original = PipeSegmentNode.parse({ parentId: level.id, path: [[-3, 0, 0], [3, 0, 0]], diameter: 2 * 0.0254 })
+   const head = { ...original, path: [[-3, 0, 0], [-1, 0, 0]] as [number, number, number][] }
+@@ -52,3 +53,3 @@ test('edited connections prompt once and can be left open without deleting any p
+   const f = fixture()
+-  f.nodes[f.pipe.id] = { ...f.pipe, diameter: 3 }
++  f.nodes[f.pipe.id] = { ...f.pipe, diameter: 3 * 0.0254 }
+   const requested = new Set([f.owner.id as AnyNode['id']])
+@@ -96 +97,20 @@ test('deleting a level does not prompt or restore pipes inside its subtree', ()
+ })
++
++test.each([false, true])('legacy insertion snapshots follow live units, containment and derived links (old keys %s)', oldKeys => {
++  const f = fixture()
++  const level = { ...f.level, id: oldKeys ? 'storey-1' : f.level.id }
++  const legacy = (node: typeof f.original | typeof f.elbow) => {
++    const { shapeSource, containedIn, links, diameter, ...fields } = node
++    const id = oldKeys && node.id === f.original.id ? 'water-1' : node.id
++    return { ...fields, id, parentId: level.id, diameter: diameter / 0.0254,
++      ...('diameter2' in node && node.diameter2 ? { diameter2: node.diameter2 / 0.0254 } : {}) }
++  }
++  const expected = [f.head, f.tail, f.elbow, f.pipe].map(legacy)
++  const original = legacy(f.original)
++  const owner = { ...f.owner, parentId: level.id, metadata: { poolInsertion: { ownerId: f.owner.id, original, expected } } }
++  const nodes = normalizeScene({nodes: Object.fromEntries([level, owner, ...expected].map(n => [n.id, n])), rootNodeIds: [level.id]}, {strict: true}).scene.nodes as typeof f.nodes
++  expect(assessInsertionRemoval(owner, nodes)?.changed).toBe(false)
++  const head = nodes[original.id]!
++  nodes[head.id] = { ...head, diameter: 3 * 0.0254 } as AnyNode
++  expect(assessInsertionRemoval(owner, nodes)?.changed).toBe(true)
++})
+diff --git a/src/editor/insertion-route-ghost.tsx b/src/editor/insertion-route-ghost.tsx
+--- a/src/editor/insertion-route-ghost.tsx
++++ b/src/editor/insertion-route-ghost.tsx
+@@ -19,3 +19,3 @@ export function InsertionRouteGhost({ plan, pending = false }: { plan: Equipment
+     const source = useScene.getState().nodes[plan.update.id]
+-    const retained = source?.type === 'pipe-segment'
++    const retained = source?.type === 'pipe-segment' && 'path' in source
+       ? [{ ...source, ...plan.update.data }, plan.tail] : [plan.tail]
+@@ -38,3 +38,3 @@ export function InsertionRouteGhost({ plan, pending = false }: { plan: Equipment
+         const delta = end.clone().sub(start)
+-        const mesh = new Mesh(new CylinderGeometry(pipe.diameter * 0.0254 / 2, pipe.diameter * 0.0254 / 2, delta.length(), 12), new MeshBasicMaterial({ color: isRetained ? '#94a3b8' : '#16a34a', transparent: true, opacity: 0.8, depthWrite: false }))
++        const mesh = new Mesh(new CylinderGeometry(pipe.diameter / 2, pipe.diameter / 2, delta.length(), 12), new MeshBasicMaterial({ color: isRetained ? '#94a3b8' : '#16a34a', transparent: true, opacity: 0.8, depthWrite: false }))
+         mesh.position.copy(start).add(end).multiplyScalar(0.5)
+diff --git a/src/editor/opening-system.tsx b/src/editor/opening-system.tsx
+--- a/src/editor/opening-system.tsx
++++ b/src/editor/opening-system.tsx
+@@ -6,4 +6,6 @@ import {
+   resumeSceneHistory,
++  sceneRegistry,
+   useScene,
+ } from '@pascal-app/core'
++import { useFrame } from '@react-three/fiber'
+ import { useEffect } from 'react'
+@@ -222,2 +224,11 @@ export default function PoolOpeningSystem() {
+   useEffect(() => initializePoolOpeningSync(), [])
++  // A kind with its own system clears its own marks. The pool builds as it renders, so a
++  // mounted pool is built. Priority 2 runs after the floor lift, which reads the mark.
++  useFrame(() => {
++    const { dirtyNodes, nodes, clearDirty } = useScene.getState()
++    for (const id of [...dirtyNodes]) {
++      if ((nodes[id]?.type as string | undefined) !== 'pool:pool') continue
++      if (sceneRegistry.nodes.has(id)) clearDirty(id)
++    }
++  }, 2)
+   return null
+diff --git a/src/editor/pool-pipe-plan.test.ts b/src/editor/pool-pipe-plan.test.ts
+--- a/src/editor/pool-pipe-plan.test.ts
++++ b/src/editor/pool-pipe-plan.test.ts
+@@ -66,3 +66,3 @@ test('stale previews and read-only scenes never mutate', () => {
+   expect(() => commitPoolPipes(preview)).toThrow('read-only')
+-  useScene.setState({ readOnly: false, nodes: { ...useScene.getState().nodes } })
++  useScene.setState({ readOnly: false, nodes: { ...useScene.getState().nodes, [pool.id]: { ...pool, name: "Edited pool" } } })
+   expect(() => commitPoolPipes(preview)).toThrow('scene changed')
+@@ -86,3 +86,3 @@ for (const shape of POOL_SHAPES) for (const order of [
+       volumes.push(...added)
+-      useScene.setState({ nodes: { ...snapshot, ...Object.fromEntries([...plan.pipes, ...plan.fittings].map((node) => [node.id, { ...node, parentId: level.id }])) } })
++      useScene.setState({ nodes: { ...snapshot, ...Object.fromEntries([...plan.pipes, ...plan.fittings].map((node) => [node.id, { ...node, containedIn: level.id, parentId: level.id }])) } })
+     }
+@@ -96,7 +96,9 @@ test('a crossing manual pipe lowers the new drain collector without changing exi
+   const end = initial.freeEnd
+-  const blocker = PipeSegmentNode.parse({ parentId: level.id, diameter: 8, path: [[end[0], end[1], end[2] - 2], [end[0], end[1], end[2] + 2]] })
++  const blocker = PipeSegmentNode.parse({ parentId: level.id, diameter: 8 * 0.0254, path: [[end[0], end[1], end[2] - 2], [end[0], end[1], end[2] + 2]] })
+   useScene.setState({ nodes: { ...useScene.getState().nodes, [blocker.id]: blocker } })
++  const storedBlocker = useScene.getState().nodes[blocker.id]
++  expect(storedBlocker).toEqual(blocker)
+   const adjusted = preparePoolPipes(pool.id, options)
+   expect(adjusted.freeEnd[1]).toBeLessThan(initial.freeEnd[1] - 0.1)
+-  expect(useScene.getState().nodes[blocker.id]).toBe(blocker)
++  expect(useScene.getState().nodes[blocker.id]).toBe(storedBlocker)
+ })
+@@ -111,4 +113,6 @@ test('a blocked inlet socket never creates an overlapping route', () => {
+   useScene.setState({ nodes: snapshot })
++  const storedSnapshot = useScene.getState().nodes
++  expect(storedSnapshot[blocker.id]).toEqual(blocker)
+   expect(() => preparePoolPipes(pool.id, DEFAULT_POOL_PIPE_OPTIONS)).toThrow('No clear pipe route')
+-  expect(useScene.getState().nodes).toBe(snapshot)
++  expect(useScene.getState().nodes).toBe(storedSnapshot)
+ })
+@@ -121,3 +125,3 @@ for (const circuit of ['inlets', 'skimmers', 'drains'] as const) test(`${circuit
+   const base = useScene.getState().nodes
+-  const connected = { ...base, ...Object.fromEntries(members.map((node) => [node.id, { ...node, parentId: level.id }])) }
++  const connected = { ...base, ...Object.fromEntries(members.map((node) => [node.id, { ...node, containedIn: level.id, parentId: level.id }])) }
+   useScene.setState({ nodes: connected })
+@@ -136,3 +140,3 @@ for (const circuit of ['inlets', 'skimmers', 'drains'] as const) test(`${circuit
+   expect(apply).not.toHaveBeenCalled()
+-  useScene.setState({ readOnly: false })
++  useScene.setState({ readOnly: false, applyNodeChanges: apply })
+   deletePoolConnection(pool.id, circuit)
+@@ -160,3 +164,3 @@ test('delete includes detached generated pieces and protects a shared connection
+   const plan = preparePoolPipes(pool.id, DEFAULT_POOL_PIPE_OPTIONS)
+-  const members = [...plan.pipes, ...plan.fittings].map((node) => ({ ...node, parentId: level.id, metadata: { poolConnection: { poolId: pool.id, circuit: 'inlets' } } }))
++  const members = [...plan.pipes, ...plan.fittings].map((node) => ({ ...node, containedIn: level.id, parentId: level.id, metadata: { poolConnection: { poolId: pool.id, circuit: 'inlets' } } }))
+   const isolated = PipeSegmentNode.parse({ parentId: level.id, path: [[50, 0, 50], [51, 0, 50]], metadata: members[0]!.metadata })
+diff --git a/src/editor/pool-pipe-plan.ts b/src/editor/pool-pipe-plan.ts
+--- a/src/editor/pool-pipe-plan.ts
++++ b/src/editor/pool-pipe-plan.ts
+@@ -1,2 +1,2 @@
+-import { findLevelAncestorId, nodeRegistry, useScene, PipeSegmentNode, PipeFittingNode, type AnyNode } from '@pascal-app/core'
++import { withPortPlacementLinks, findLevelAncestorId, nodeRegistry, useScene, PipeSegmentNode, PipeFittingNode, type AnyNode } from '@pascal-app/core'
+ import { PoolNode } from '../core/schema'
+@@ -35,4 +35,4 @@ export function collectPoolPipeInput(poolId: string, options: PoolPipeOptions, n
+   const siblings = Object.values(nodes).filter((node) => findLevelAncestorId(node.id, nodes) === levelId)
+-  const pipes = siblings.flatMap((node) => node.type === 'pipe-segment' ? [PipeSegmentNode.parse(node)] : [])
+-  const fittings = siblings.flatMap((node) => node.type === 'pipe-fitting' ? [PipeFittingNode.parse(node)] : [])
++  const pipes = siblings.flatMap((node) => node.type === 'pipe-segment' && 'path' in node ? [PipeSegmentNode.parse(node)] : [])
++  const fittings = siblings.flatMap((node) => node.type === 'pipe-fitting' && 'fittingType' in node ? [PipeFittingNode.parse(node)] : [])
+   const existing = pipeVolumes(pipes, fittings, fittingPorts)
+@@ -51,3 +51,3 @@ export function commitPoolPipes(plan: ReturnType<typeof preparePoolPipes>) {
+   if (scene.nodes !== plan.snapshot) throw new Error('The scene changed. Review the updated preview before connecting.')
+-  scene.applyNodeChanges({ create: [...plan.pipes, ...plan.fittings].map((node) => ({ node: { ...node, metadata: { ...node.metadata, poolConnection: { poolId: plan.poolId, circuit: plan.circuit } } }, parentId: plan.levelId as AnyNode['id'] })) })
++  scene.applyNodeChanges(withPortPlacementLinks(scene.nodes, { create: [...plan.pipes, ...plan.fittings].map((node) => ({ node: { ...node, metadata: { ...node.metadata, poolConnection: { poolId: plan.poolId, circuit: plan.circuit } } }, parentId: plan.levelId as AnyNode['id'] })) }))
+ }
+diff --git a/src/valve/design/inline-insertion.test.ts b/src/valve/design/inline-insertion.test.ts
+--- a/src/valve/design/inline-insertion.test.ts
++++ b/src/valve/design/inline-insertion.test.ts
+@@ -33,3 +33,3 @@ describe('suction valve insertion', () => {
+     test(`${variant} splits a sloped pipe at its actual sockets`, () => {
+-      const run = PipeSegmentNode.parse({ path: [[2, 1, 3], [8, 0.88, 3]], diameter: 3, metadata: { circuit: 'suction' } })
++      const run = PipeSegmentNode.parse({ path: [[2, 1, 3], [8, 0.88, 3]], diameter: 3 * 0.0254, metadata: { circuit: 'suction' } })
+       const target = findValveInsertionTarget([run], [5, 0, 3.1], false)!
+@@ -45,3 +45,3 @@ describe('suction valve insertion', () => {
+       expect(plan.tail.metadata).toEqual(run.metadata)
+-      expect(plan.valve.diameter / 0.0254).toBeCloseTo(run.diameter)
++      expect(plan.valve.diameter).toBeCloseTo(run.diameter)
+       expect(run.path).toEqual([[2, 1, 3], [8, 0.88, 3]])
+diff --git a/src/valve/design/inline-insertion.ts b/src/valve/design/inline-insertion.ts
+--- a/src/valve/design/inline-insertion.ts
++++ b/src/valve/design/inline-insertion.ts
+@@ -32,3 +32,3 @@ export function planValveInsertion(run: HostedPipe, index: number, point: Point,
+   const euler = new Euler().setFromQuaternion(rotation)
+-  const valve = PoolValveNode.parse({ ...template, parentId: run.parentId, position: center.toArray(), rotation: [euler.x, euler.y, euler.z], diameter: run.diameter * 0.0254 })
++  const valve = PoolValveNode.parse({ ...template, parentId: run.parentId, position: center.toArray(), rotation: [euler.x, euler.y, euler.z], diameter: run.diameter })
+   const headPath = [...run.path.slice(0, index + 1), headEnd]
+diff --git a/src/valve/editor/tool.tsx b/src/valve/editor/tool.tsx
+--- a/src/valve/editor/tool.tsx
++++ b/src/valve/editor/tool.tsx
+@@ -15,3 +15,3 @@ import { useValveEditStore } from './store'
+ import { isPlacementRotationKey } from '../../editor/placement-rotation'
+-import { recordPipeInsertion } from '../../core/insertion-removal'
++import { insertionChanges } from '../../core/insertion-removal'
+ 
+@@ -35,3 +35,3 @@ export default function PoolValveTool() {
+       const valve = PoolValveNode.parse({ ...DEFAULT_POOL_VALVE, name: `PVC ${variant} suction valve`, variant, diameter, position: [x, local[1], z], rotation })
+-      const runs = Object.values(useScene.getState().nodes).filter((node): node is PipeSegmentNode => node.type === 'pipe-segment' && node.parentId === levelId)
++      const runs = Object.values(useScene.getState().nodes).filter((node): node is PipeSegmentNode => node.type === 'pipe-segment' && 'path' in node && node.parentId === levelId)
+       const directPipeId = 'node' in event && event.node.type === 'pipe-segment' ? event.node.id : null
+@@ -52,11 +52,5 @@ export default function PoolValveTool() {
+         const original = useScene.getState().nodes[insertion.update.id]
+-        if (original?.type !== 'pipe-segment') return
+-        const recorded = recordPipeInsertion({ ...valve, parentId: levelId }, original, insertion.update.data, insertion.tail)
+-        useScene.getState().applyNodeChanges({
+-          update: [insertion.update],
+-          create: [
+-            { node: recorded as unknown as AnyNode, parentId: levelId },
+-            { node: insertion.tail, parentId: levelId },
+-          ],
+-        })
++        if (original?.type !== 'pipe-segment' || !('path' in original)) return
++        const scene = useScene.getState()
++        scene.applyNodeChanges(insertionChanges(scene.nodes, { ...valve, parentId: levelId }, original, insertion.update.data, insertion.tail))
+       } else createPoolPluginNode(valve, levelId)

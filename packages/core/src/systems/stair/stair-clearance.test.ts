@@ -78,7 +78,7 @@ test('headroom cuts follow tread heights and slab undersides while preserving au
   expect(containsPoint(larger, [0, 0.5])).toBe(true)
 })
 
-test('repeated signed spiral turns measure the upper tread underside and preserve the centre of annular cuts', () => {
+test('repeated signed spiral turns measure the upper tread underside, and a spiral opens its whole well', () => {
   for (const sign of [-1, 1]) {
     const stair = StairNode.parse({
       stairType: 'spiral',
@@ -99,9 +99,20 @@ test('repeated signed spiral turns measure the upper tread underside and preserv
     expect(measureStairHeadroom(withLanding, { [stair.id]: withLanding }).minimum!).toBeLessThan(
       measured.minimum!,
     )
-    const cuts = stairClearanceOpening(stair, nodes, 2.8)!.map((outer) => ({ outer, holes: [] }))
-    expect(containsPoint(cuts, [0, 0])).toBe(false)
-    expect(containsPoint(cuts, [0.9, 0])).toBe(true)
+    const [cut, ...rest] = stairClearanceOpening(stair, nodes, 2.8)!
+    expect(rest).toEqual([])
+    expect(containsPoint([{ outer: cut!, holes: [] }], [0, 0])).toBe(true)
+    expect(containsPoint([{ outer: cut!, holes: [] }], [0.9, 0])).toBe(true)
+    const open = { ...stair, innerRadius: 1.5 }
+    const [well] = stairClearanceOpening(open, { [stair.id]: open }, 2.8)!
+    expect(containsPoint([{ outer: well!, holes: [] }], [0, 0])).toBe(true)
+    const wide = { ...open, stairType: 'curved' as const }
+    const around = stairClearanceOpening(wide, { [stair.id]: wide }, 2.8)!.map((outer) => ({
+      outer,
+      holes: [],
+    }))
+    expect(containsPoint(around, [0, 0])).toBe(false)
+    expect(containsPoint(around, [2, 0])).toBe(true)
   }
 })
 
@@ -342,3 +353,35 @@ test.each(['updateNode', 'applyNodeChanges', 'reconcileDocument'] as const)(
     }
   },
 )
+
+test('a turning stair cuts one opening, whatever its steps are made of, its offset included', () => {
+  // A curved stair's own floor, inside its turn, is not cut.
+  const quarter = StairNode.parse({ stairType: 'curved', totalRise: 2.5, innerRadius: 1.2 })
+  const [arc] = stairClearanceOpening(quarter, { [quarter.id]: quarter }, 2.3, 0.08, 2.5)!
+  expect(containsPoint([{ outer: arc!, holes: [] }], [0.5, 0])).toBe(false)
+  for (const [stairType, sweepAngle] of [
+    ['curved', Math.PI / 2],
+    ['curved', -Math.PI / 2],
+    ['spiral', (400 * Math.PI) / 180],
+    ['spiral', Math.PI],
+  ] as const) {
+    const stair = StairNode.parse({
+      stairType,
+      totalRise: 2.5,
+      stepCount: 12,
+      sweepAngle,
+      innerRadius: stairType === 'spiral' ? 0.2 : 1,
+      width: 0.92,
+      fillToFloor: false,
+    })
+    for (const offset of [0, 0.08]) {
+      const cuts = stairClearanceOpening(stair, { [stair.id]: stair }, 2.3, offset, 2.5)!
+      expect(cuts).toHaveLength(1)
+      const opening = [{ outer: cuts[0]!, holes: [] }]
+      // The last steps, which pass through the floor, are open over their whole width.
+      const at = sweepAngle / 2 - Math.sign(sweepAngle) * 0.05
+      for (const radius of [stair.innerRadius + 0.01, stair.innerRadius + 0.91])
+        expect(containsPoint(opening, [Math.cos(at) * radius, Math.sin(at) * radius])).toBe(true)
+    }
+  }
+})

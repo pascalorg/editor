@@ -210,11 +210,13 @@ describe('what is not pickable', () => {
       'zone_kitchen',
     )
   })
+})
 
-  test('the ceiling grid, which belongs to the ceiling tool', () => {
-    const grid = event('ceiling_kitchen')
-    ;(grid.object as { name?: string }).name = 'ceiling-grid'
+test('what a mesh is named does not say whether it is picked', () => {
+  const own = event('ceiling_kitchen')
+  ;(own.object as { name?: string }).name = 'ceiling-grid'
 
-    expect(resolvePointPick(input('ceiling_kitchen', { event: grid }))).toBeNull()
-  })
+  expect(resolvePointPick(input('ceiling_kitchen', { event: own }))).toEqual(
+    resolvePointPick(input('ceiling_kitchen')),
+  )
 })

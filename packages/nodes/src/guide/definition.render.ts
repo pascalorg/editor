@@ -1,4 +1,8 @@
-import { GuideNode as GuideNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import {
+  coreDefinitions,
+  GuideNode as GuideNodeSchema,
+  storedPlacementFrame,
+} from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { GuideNode } from './schema'
@@ -19,8 +23,9 @@ export const guideRenderDefinition: NodeRenderDefinition<typeof GuideNode> & { k
     return rest
   },
   capabilities: {
+    ...coreDefinitions['guide'],
     selectable: { hitVolume: 'bbox' },
-    duplicable: false,
+
     deletable: true,
     // Guides are scene-specific measurement annotations — saving them
     // as reusable catalog items has no meaning.

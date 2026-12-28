@@ -40,7 +40,7 @@ export const connectPipe: AgentOperation<PipeConnectInput> = (nodes, input) => {
   // An endpoint at another collar must use the draw tool's two-ended connection planning.
   if (
     queryNodes(nodes, { parentId: owner.parentId }).some((node) =>
-      (nodeRegistry.get(node.type)?.ports?.(node) ?? []).some(
+      (nodeRegistry.forNode(node)?.ports?.(node) ?? []).some(
         (other) =>
           other.system === port.system &&
           Math.hypot(...other.position.map((v, i) => v - input.end[i]!)) < 0.005,

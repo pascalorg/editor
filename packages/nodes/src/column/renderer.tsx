@@ -31,13 +31,13 @@ import {
 } from '@pascal-app/viewer'
 import { useEffect, useMemo, useRef } from 'react'
 import type { Group, Material } from 'three'
+import { PartOverlay } from '../shared/part-inspection'
 import { ScriptedOpeningModel } from '../shared/scripted-opening'
 import {
   useNotifyBatchOnChange,
   usePlainPartBuffer,
   usePlainSlotMaterials,
 } from '../shared/use-plain-geometry-render'
-import { ColumnInspectorOverlay } from './inspector-highlight'
 import { buildPlainColumnGeometry, columnMaterialSlots } from './plain-geometry'
 
 type SceneMaterials = ReturnType<typeof useScene.getState>['materials']
@@ -302,7 +302,7 @@ export const ColumnRenderer = ({ node: rawNode }: { node: ColumnNode }) => {
           <NodeRenderer key={id} nodeId={id as AnyNodeId} />
         ))}
       </group>
-      <ColumnInspectorOverlay
+      <PartOverlay
         body={bodyRef}
         node={node}
         nodeId={node.id}

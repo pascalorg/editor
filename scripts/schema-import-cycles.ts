@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { dirname, relative, resolve } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 
 export type ImportGraph = Map<string, string[]>
@@ -143,16 +143,17 @@ export function cyclicComponents(graph: ImportGraph): string[][] {
   return cycles.sort((a, b) => a[0]!.localeCompare(b[0]!))
 }
 
-export function schemaImportCycles(root: string): string[][] {
-  const graph = coreImportGraph(root)
+/** Neither schemas nor built-in declarations may depend on their own dispatch tables. */
+export function declarationImportCycles(root: string, graph = coreImportGraph(root)): string[][] {
   const reachable = new Set<string>()
   const visit = (file: string): void => {
     if (reachable.has(file)) return
     reachable.add(file)
     for (const target of graph.get(file) ?? []) visit(target)
   }
+  const directories = ['schema', 'node-behaviors'].map((name) => `${resolve(root, name)}${sep}`)
   for (const file of graph.keys()) {
-    if (file.startsWith(`${resolve(root, 'schema')}/`)) visit(file)
+    if (directories.some((dir) => file.startsWith(dir))) visit(file)
   }
   return cyclicComponents(graph)
     .filter((component) => component.some((file) => reachable.has(file)))
@@ -161,7 +162,7 @@ export function schemaImportCycles(root: string): string[][] {
 
 if (import.meta.main) {
   const root = resolve(import.meta.dir, '../packages/core/src')
-  const cycles = schemaImportCycles(root)
+  const cycles = declarationImportCycles(root)
   console.log(JSON.stringify(cycles, null, 2))
   process.exitCode = cycles.length ? 1 : 0
 }

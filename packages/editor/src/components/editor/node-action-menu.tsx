@@ -1,6 +1,5 @@
 'use client'
 
-import { Icon } from '@iconify/react'
 import { usePascalI18n } from '@pascal-app/core'
 import {
   Copy,
@@ -21,7 +20,6 @@ import { RegistryActionContributions } from './registry-action-contributions'
 
 type NodeActionMenuProps = {
   onFind?: MouseEventHandler<HTMLButtonElement>
-  onAddHole?: MouseEventHandler<HTMLButtonElement>
   onDelete?: MouseEventHandler<HTMLButtonElement>
   onDuplicate?: MouseEventHandler<HTMLButtonElement>
   onMove?: MouseEventHandler<HTMLButtonElement>
@@ -54,7 +52,6 @@ type NodeActionMenuProps = {
 
 export function NodeActionMenu({
   onFind,
-  onAddHole,
   onDelete,
   onDuplicate,
   onMove,
@@ -177,14 +174,6 @@ export function NodeActionMenu({
           onClick={onDuplicate}
         >
           <Copy className="h-4 w-4" />
-        </ActionMenuButton>
-      )}
-      {onAddHole && (
-        <ActionMenuButton
-          label={i18n._({ id: 'editor.nodeActionMenu.cutOut', message: 'Cut out' })}
-          onClick={onAddHole}
-        >
-          <Icon height={16} icon="carbon:cut-out" width={16} />
         </ActionMenuButton>
       )}
       {onDelete && (

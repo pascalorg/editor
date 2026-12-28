@@ -17,13 +17,14 @@ const identity = {
 }
 
 /**
- * Why a placement ghost is red, beside the cursor in 3D. Placement families publish the
+ * Why a placement ghost is red, or what else a drop would do, beside the cursor in 3D. Placement families publish the
  * refusal reason with its level-local anchor; this layer sits in the building-local tool
  * group, so the anchor is carried from the level into the building frame. The anchor follows
  * the cursor through the group's transform, so only a new reason renders the label again.
  */
 export const PlacementReason3DLayer = memo(function PlacementReason3DLayer() {
-  const reason = usePlacementPreview((s) => (s.valid || !s.reasonAt ? null : s.reason))
+  const reason = usePlacementPreview((s) => (s.reasonAt ? s.reason : null))
+  const valid = usePlacementPreview((s) => s.valid)
   const levelId = useViewer((s) => s.selection.levelId)
   const buildingId = useViewer((s) => s.selection.buildingId)
   const anchor = useRef<Group>(null)
@@ -52,10 +53,10 @@ export const PlacementReason3DLayer = memo(function PlacementReason3DLayer() {
     <group ref={anchor}>
       <Html style={{ pointerEvents: 'none', userSelect: 'none' }} zIndexRange={[30, 0]}>
         <div
-          className="whitespace-nowrap rounded-full bg-red-600 px-2.5 py-1 font-medium font-sans text-[11px] text-white shadow-md"
-          data-placement-reason
+          className={`whitespace-pre rounded-2xl px-2.5 py-1 font-medium font-sans text-[11px] text-white shadow-md ${valid ? 'bg-neutral-800' : 'bg-red-600'}`}
+          data-placement-reason={valid ? 'notice' : 'refused'}
           role="status"
-          style={{ transform: 'translate(16px, -150%)' }}
+          style={{ transform: 'translate(28px, -150%)' }}
         >
           {reason}
         </div>

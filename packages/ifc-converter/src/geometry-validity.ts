@@ -4,6 +4,10 @@
  * "Could not build imported mesh node at primitives.0.positions.0").
  */
 export interface IfcConversionReport {
+  /** Material quantities disagreeing with the measured body, in metres. */
+  materialMismatches?: { expressId: number; body: number; layers: number }[]
+  /** Occurrences retained as classed triangle geometry instead of editable native members. */
+  meshFallbacks?: { expressId: number; bimClass: string }[]
   skippedGeometry: {
     /** Placed geometries whose placement matrix had a non-finite entry. */
     transforms: number
@@ -50,6 +54,7 @@ export function emptyConversionReport(): IfcConversionReport {
 export function conversionReportHasIssues(report: IfcConversionReport): boolean {
   const { skippedGeometry, replaced } = report
   return (
+    Boolean(report.meshFallbacks?.length || report.materialMismatches?.length) ||
     skippedGeometry.transforms +
       skippedGeometry.vertices +
       skippedGeometry.triangles +
@@ -137,6 +142,17 @@ export function keepValidTriangles(
   }
   report.replaced.normals += recomputeNonFiniteNormals(positions, normals, indices)
   return { positions, normals, indices }
+}
+
+/** The normals of a mesh that came without any: each vertex faces as the triangles around it. */
+export function vertexNormals(positions: number[], indices?: number[]): number[] {
+  const normals: number[] = []
+  recomputeNonFiniteNormals(
+    positions,
+    normals,
+    indices ?? Array.from({ length: positions.length / 3 }, (_, vertex) => vertex),
+  )
+  return normals
 }
 
 function finiteTriple(values: number[], vertex: number): boolean {

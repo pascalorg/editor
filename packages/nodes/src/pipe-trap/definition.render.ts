@@ -12,6 +12,7 @@ export const pipeTrapRenderDefinition: NodeRenderDefinition<typeof PipeTrapNode>
 } = {
   kind: 'pipe-trap',
   extensions: { 'pascal:viewer': { family: 'plumbing' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['pipe-trap'],
   schema: PipeTrapNode,
   frame: storedPlacementFrame,
@@ -21,6 +22,11 @@ export const pipeTrapRenderDefinition: NodeRenderDefinition<typeof PipeTrapNode>
   // trap is anchored; dragging a connected run stretches the arm, not the trap
 
   defaults: () => ({
+    shapeSource: { kind: 'native', recipeId: 'pipe-trap' },
+    containedIn: null,
+    params: {},
+    children: [],
+    slots: {},
     links: [],
     object: 'node',
     parentId: null,
@@ -28,14 +34,14 @@ export const pipeTrapRenderDefinition: NodeRenderDefinition<typeof PipeTrapNode>
     metadata: {},
     position: [0, 0, 0],
     rotation: 0,
-    diameter: 2,
+    diameter: 2 * 0.0254,
     pipeMaterial: 'pvc',
     armLengthM: 0,
   }),
   capabilities: {
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
-    movable: { axes: ['x', 'y', 'z'], gridSnap: true, portSnap: { systems: ['waste'] } },
+    movable: { axes: ['x', 'y', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
     duplicable: true,
     deletable: true,

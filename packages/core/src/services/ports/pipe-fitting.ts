@@ -1,14 +1,11 @@
 import type { NodePort } from '../../registry/types'
-import { type Point, scale, transformPorts } from './math'
-
-const INCHES_TO_METERS = 0.0254
-
 import type { PipeFittingNode } from '../../schema/nodes/pipe-fitting'
+import { type Point, scale, transformPorts } from './math'
 
 /** Hub stub length in meters — pipe fittings are stubbier than duct
  *  fittings (a 2" wye hub is ~7 cm to the collar). */
-export function pipeFittingLegLength(diameterInches: number): number {
-  const radius = (diameterInches * INCHES_TO_METERS) / 2
+export function pipeFittingLegLength(diameterM: number): number {
+  const radius = diameterM / 2
   return Math.max(0.07, radius * 2.2)
 }
 

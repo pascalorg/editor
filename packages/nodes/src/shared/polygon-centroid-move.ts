@@ -6,6 +6,7 @@ import {
   polygonAnchors,
   resolveAlignment,
   sceneRegistry,
+  TUNING,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
@@ -38,8 +39,6 @@ import { createFloorplanCursorResolver } from './floorplan-cursor'
  * ceiling: `height − 0.01`) so the 3D mesh doesn't teleport vertically in a
  * split view during the drag.
  */
-/** Figma-style alignment threshold (meters) — parity with the 3D move tools. */
-const ALIGNMENT_THRESHOLD_M = 0.08
 
 function translatePolygon(
   polygon: ReadonlyArray<readonly [number, number]>,
@@ -113,7 +112,7 @@ export function createPolygonCentroidMoveTarget(args: {
         const result = resolveAlignment({
           moving: polygonAnchors(id, translatePolygon(originalPolygon, dx, dz)),
           candidates,
-          threshold: ALIGNMENT_THRESHOLD_M,
+          threshold: TUNING.line.align,
         })
         if (result.snap && isMagneticSnapActive()) {
           dx += result.snap.dx

@@ -37,7 +37,7 @@ beforeEach(() => {
 const SET = 'element_set' as const
 const ROW = `${SET}#pl_i_7`
 
-function seed() {
+function seed(bimClass: 'column' | 'communications-appliance' = 'communications-appliance') {
   const level = LevelNode.parse({ id: 'level_element_editing' })
   useScene.setState({
     nodes: { [level.id]: level },
@@ -50,7 +50,7 @@ function seed() {
     const { node: type } = defineElementType(doc, {
       id: 'element-type_rack',
       name: 'Server rack',
-      bimClass: 'communications-appliance',
+      bimClass,
       shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
       params: { width: 0.6, depth: 1, height: 2 },
     })
@@ -212,7 +212,7 @@ test('Detach part selects the new standalone element in one undo step and leaves
 })
 
 test('Detach part is not offered for a part whose hosted opening the standalone element cannot keep', () => {
-  const level = seed()
+  const level = seed('column')
   const set = useScene.transaction(() => {
     const doc = useScene.document
     defineElementType(doc, {
@@ -257,7 +257,7 @@ test('Detach part is not offered for a part whose hosted opening the standalone 
 })
 
 test('a selected part is named by its class, and the actions by the whole element’s class', () => {
-  const level = seed()
+  const level = seed('column')
   const set = useScene.transaction(() => {
     const doc = useScene.document
     defineElementType(doc, {

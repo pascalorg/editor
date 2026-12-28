@@ -1,10 +1,10 @@
-import { isFloorUnderlay } from '../../agent-operations/furniture-kind'
 import { area, intersection, type Ring } from '../../lib/polygon-boolean'
-import { type AnyNode, getScaledDimensions, type ItemNode, type ZoneNode } from '../../schema'
+import { roomById } from '../../runtime/node-queries'
+import { type AnyNode, getScaledDimensions, type ZoneNode } from '../../schema'
 import type { UsageIssue } from './findings'
 import { m, nameOf, quote, unique } from './labels'
 import { type Obstacle, obstaclesInBand, rayHit } from './obstacles'
-import { boxesMeet, isBed, ringBox, roomAt } from './pieces'
+import { boxesMeet, isBed, ringBox, roomAt, underlayAt } from './pieces'
 import type { Prism, UsageShapes } from './types'
 import type { Nodes } from './walls'
 
@@ -265,10 +265,7 @@ export function bedTightness(bed: BedMeasure): string[] {
 export function measureBeds(nodes: Nodes, shapes: UsageShapes): BedMeasure[] {
   const out: BedMeasure[] = []
   for (const level of shapes.levels) {
-    const prisms = level.prisms.filter(
-      (prism) =>
-        !(nodes[prism.nodeId]?.type === 'item' && isFloorUnderlay(nodes[prism.nodeId] as ItemNode)),
-    )
+    const prisms = level.prisms.filter((prism) => !underlayAt(nodes, prism))
     for (const node of Object.values(nodes)) {
       if (!isBed(node)) continue
       const own = prisms.filter((prism) => prism.nodeId === node.id)
@@ -346,8 +343,8 @@ export function bedIssues(nodes: Nodes, shapes: UsageShapes): UsageIssue[] {
  * least one side (two for a king), clear of every piece and wall. A pure read for placement.
  */
 export function bedFit(nodes: Nodes, shapes: UsageShapes, zoneId: string): BedClass | null {
-  const zone = nodes[zoneId] as ZoneNode | undefined
-  if (zone?.type !== 'zone') return null
+  const zone = roomById(nodes, zoneId)
+  if (!zone) return null
   const level = shapes.levels.find((l) => l.levelId === zone.parentId)
   if (!level) return null
   const polygon = zone.polygon as Ring
@@ -357,10 +354,7 @@ export function bedFit(nodes: Nodes, shapes: UsageShapes, zoneId: string): BedCl
     z1: (Number.isFinite(floorY) ? floorY : 0) + FEET_TO_M,
   }
   const blockers = obstaclesInBand(
-    level.prisms.filter(
-      (prism) =>
-        !(nodes[prism.nodeId]?.type === 'item' && isFloorUnderlay(nodes[prism.nodeId] as ItemNode)),
-    ),
+    level.prisms.filter((prism) => !underlayAt(nodes, prism)),
     band,
   )
   const centre: [number, number] = [

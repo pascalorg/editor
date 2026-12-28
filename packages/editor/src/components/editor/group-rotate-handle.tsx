@@ -1,40 +1,26 @@
 'use client'
 
-import {
-  type AnyNode,
-  type AnyNodeId,
-  DEFAULT_ANGLE_STEP,
-  pauseSpaceDetection,
-  resumeSpaceDetection,
-  useLiveNodeOverrides,
-  useLiveTransforms,
-  useScene,
-} from '@pascal-app/core'
-import { isTypingTarget, useViewer } from '@pascal-app/viewer'
+import { useScene } from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
 import { createPortal, type ThreeEvent, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { OrthographicCamera, Plane, type Ray, Vector2, Vector3 } from 'three'
 import { GROUP_MOVE_DRAG_LABEL, GROUP_ROTATE_DRAG_LABEL } from '../../lib/contextual-help'
-import { isHistoryShortcut } from '../../lib/history'
-import { markGestureCancelled } from '../../lib/input-marks'
-import { sfxEmitter } from '../../lib/sfx-bus'
 import { intersectSpatialDragPlane } from '../../lib/spatial-drag-plane'
-import { getSpatialPointerId, spatialPointerInput } from '../../lib/spatial-pointer-input'
+import { getSpatialPointerId } from '../../lib/spatial-pointer-input'
 import useEditor, { isAngleSnapActive } from '../../store/use-editor'
-import useInteractionScope, {
-  useActiveHandleDrag,
-  useMovingNode,
-} from '../../store/use-interaction-scope'
+import { useActiveHandleDrag, useMovingNode } from '../../store/use-interaction-scope'
+import { VIEW_3D } from '../../store/view-layout'
+import { turnBetween } from '../editor-2d/floorplan-group-move'
 import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
+import { beginGroupSession, type GroupSession, holdGroup } from './group-session'
 import {
   CORNER_OFFSET,
-  classifyParticipant,
   collectParticipants,
   computeGroupBox,
   computeGroupPlanBox,
+  groupParticipants,
   levelFrame,
-  rotateGroupPatches,
-  type Vec3,
 } from './group-transform-shared'
 import {
   ARROW_COLOR,
@@ -45,7 +31,6 @@ import {
   GuideRing,
   RotationGuide,
   type RotationGuideData,
-  swallowNextClick,
   useArrowMaterial,
   useInvisibleHitAreaMaterial,
 } from './node-arrow-handles'
@@ -75,10 +60,7 @@ export function GroupRotateHandle() {
   const meshEpoch = useMeshSettleEpoch(nodes)
 
   const participantIds = useMemo(
-    () =>
-      selectedIds.filter(
-        (id) => classifyParticipant(nodes[id as AnyNodeId], levelId, nodes) !== null,
-      ),
+    () => groupParticipants(selectedIds, levelId, nodes),
     [selectedIds, levelId, nodes],
   )
 
@@ -180,10 +162,8 @@ function GroupRotateHandleInner({ ids, meshEpoch }: { ids: string[]; meshEpoch: 
     frozenRest.current = { pivot: rest.pivot.clone(), corner: rest.corner.clone() }
     const center = rest.pivot.clone()
 
-    // Snapshot the selected participants + connected wall/fence neighbours whose
-    // shared endpoints must follow the rotation (so junctions stay welded).
     const levelId = useViewer.getState().selection.levelId
-    const { starts, links } = collectParticipants(ids, useScene.getState().nodes, levelId)
+    const starts = collectParticipants(ids, useScene.getState().nodes, levelId)
     if (starts.length === 0) return
 
     // Placements live in the level frame; the world pivot must be converted into
@@ -234,186 +214,63 @@ function GroupRotateHandleInner({ ids, meshEpoch }: { ids: string[]; meshEpoch: 
     if (!intersectSpatialDragPlane(spatialRay ?? raycaster.ray, plane, hit)) return
     const initialAngle = angleOf(hit)
     if (spatialPointerId) pointerTarget.setPointerCapture?.(event.pointerId)
-    let altKey = event.nativeEvent.altKey
 
-    document.body.style.cursor = 'grabbing'
-    sfxEmitter.emit('sfx:item-pick')
-    useViewer.getState().setInputDragging(true)
-    useScene.temporal.getState().pause()
-    useInteractionScope.getState().begin({
-      kind: 'handle-drag',
-      nodeId: ids[0] ?? '',
-      handle: GROUP_ROTATE_DRAG_LABEL,
-    })
-    setIsDragging(true)
-
-    const applyRay = (ray: Ray, freeRotation = false) => {
-      const moveHit = new Vector3()
-      if (!intersectSpatialDragPlane(ray, plane, moveHit)) return
-      let delta = angleOf(moveHit) - initialAngle
-      while (delta > Math.PI) delta -= 2 * Math.PI
-      while (delta < -Math.PI) delta += 2 * Math.PI
-      if (!freeRotation && isAngleSnapActive())
-        delta = Math.round(delta / DEFAULT_ANGLE_STEP) * DEFAULT_ANGLE_STEP
-
-      // Shared rigid-rotation math (also used by the keyboard group R/T);
-      // see `rotateGroupPatches` for the orbit/yaw handedness contract.
-      const overrideEntries = rotateGroupPatches(
-        starts,
-        links,
-        { x: localCenter.x, z: localCenter.z },
-        delta,
-      )
-      const patchById = new Map(overrideEntries)
-      const liveTransforms = useLiveTransforms.getState()
-      for (const s of starts) {
-        if (s.kind === 'scalar') {
-          const patch = patchById.get(s.id)
-          if (patch) {
-            liveTransforms.set(s.id, {
-              position: patch.position as Vec3,
-              rotation: patch.rotation as number,
-            })
-          }
-        }
-        useScene.getState().markDirty(s.id)
-      }
-      for (const l of links) {
-        useScene.getState().markDirty(l.id)
-      }
-      useLiveNodeOverrides.getState().setMany(overrideEntries)
-
-      if (Math.abs(delta) < 0.0087) {
-        setGuide(null)
-      } else {
-        const midAngle = initialAngle + delta / 2
-        const labelRadius = guideRadius + 0.22
-        setGuide({
-          center: [center.x, center.y, center.z],
-          startAngle: initialAngle,
-          endAngle: initialAngle + delta,
-          radius: guideRadius,
-          labelPos: [
-            center.x + Math.cos(midAngle) * labelRadius,
-            center.y + 0.02,
-            center.z + Math.sin(midAngle) * labelRadius,
-          ],
-          sweep: Math.abs(delta),
-        })
-      }
-    }
-    const onMove = (e: PointerEvent) => {
-      setNDC(e.clientX, e.clientY)
-      raycaster.setFromCamera(ndc, camera)
-      applyRay(raycaster.ray, e.altKey)
-    }
-
-    const affectedIds: AnyNodeId[] = [...starts.map((s) => s.id), ...links.map((l) => l.id)]
-    let releaseSpatialCapture: (() => void) | null = null
-    const clearLivePreviews = () => {
-      const overrides = useLiveNodeOverrides.getState()
-      const liveTransforms = useLiveTransforms.getState()
-      for (const id of affectedIds) {
-        overrides.clear(id)
-        liveTransforms.clear(id)
-        useScene.getState().markDirty(id)
-      }
-    }
-
-    const cleanup = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onCancel)
-      window.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('keyup', onKeyUp, true)
-      releaseSpatialCapture?.()
-      releaseSpatialCapture = null
-      if (spatialPointerId) pointerTarget.releasePointerCapture?.(event.pointerId)
-      if (document.body.style.cursor === 'grabbing') document.body.style.cursor = ''
-      useScene.temporal.getState().resume()
-      useViewer.getState().setInputDragging(false)
-      useInteractionScope
-        .getState()
-        .endIf((s) => s.kind === 'handle-drag' && s.handle === GROUP_ROTATE_DRAG_LABEL)
-      setIsDragging(false)
-      setGuide(null)
-      frozenRest.current = null
-      dragCleanupRef.current = null
-    }
-
-    const commitFromOverrides = () => {
-      const overrides = useLiveNodeOverrides.getState()
-      const updates: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
-      for (const id of affectedIds) {
-        const patch = overrides.get(id)
-        if (patch) updates.push({ id, data: patch as Partial<AnyNode> })
-      }
-      return updates
-    }
-
-    const onUp = () => {
-      // Eat the click that follows pointer-up so the selection manager doesn't
-      // treat it as a canvas click and clear the multi-selection.
-      swallowNextClick()
-      sfxEmitter.emit('sfx:item-place')
-      const updates = commitFromOverrides()
-      // Resume before the commit so the single batched `updateNodes` is the
-      // one tracked set — collapsing the whole group rotation into one undo.
-      // Space detection stays out: a rigid rotation of existing walls must
-      // not re-create the room's auto floors/ceilings at the new bearing.
-      pauseSpaceDetection()
-      useScene.temporal.getState().resume()
-      if (updates.length > 0) useScene.getState().updateNodes(updates)
-      resumeSpaceDetection()
-      clearLivePreviews()
-      cleanup()
-    }
-
-    const onCancel = () => {
-      markGestureCancelled()
-      // Revert: drop overrides + mark dirty so renderers rebuild from the store.
-      clearLivePreviews()
-      cleanup()
-    }
-
-    // Escape / ⌘Z abort the rotate — capture phase so they win over the global
-    // use-keyboard arms (⌘Z must never history-jump under a live pointer).
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return
-      if (e.key === 'Alt') {
-        altKey = true
-        return
-      }
-      if (e.key !== 'Escape' && !isHistoryShortcut(e)) return
-      e.preventDefault()
-      e.stopPropagation()
-      swallowNextClick()
-      onCancel()
-    }
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Alt') altKey = false
-    }
-
-    dragCleanupRef.current = onCancel
-    for (const id of affectedIds) {
-      useLiveTransforms.getState().clear(id)
-    }
-    if (spatialPointerId && spatialRay) {
-      releaseSpatialCapture = spatialPointerInput.capture(spatialPointerId, {
-        onMove: (ray) => {
-          spatialRay.copy(ray)
-          applyRay(spatialRay, altKey)
-        },
-        onRelease: onUp,
-        onCancel,
+    const applyRay = (session: GroupSession, ray: Ray, free: boolean) => {
+      const to = new Vector3()
+      if (!intersectSpatialDragPlane(ray, plane, to)) return
+      const turn = turnBetween(initialAngle, angleOf(to), !free && isAngleSnapActive())
+      const local = to.clone().applyMatrix4(levelFrame(levelId).inverse)
+      session.turnTo(turn, [local.x, local.z])
+      if (Math.abs(turn) < 0.0087) return setGuide(null)
+      const midAngle = initialAngle + turn / 2
+      const labelRadius = guideRadius + 0.22
+      setGuide({
+        center: [center.x, center.y, center.z],
+        startAngle: initialAngle,
+        endAngle: initialAngle + turn,
+        radius: guideRadius,
+        labelPos: [
+          center.x + Math.cos(midAngle) * labelRadius,
+          center.y + 0.02,
+          center.z + Math.sin(midAngle) * labelRadius,
+        ],
+        sweep: Math.abs(turn),
       })
-    } else {
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onCancel)
     }
-    window.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('keyup', onKeyUp, true)
+    holdGroup({
+      press: event,
+      view: VIEW_3D,
+      immediate: true,
+      // What cannot stand there, or is no longer what was shown, springs back.
+      keepsRefused: false,
+      spatial: spatialPointerId
+        ? { pointerId: spatialPointerId, onMove: (session, ray) => applyRay(session, ray, false) }
+        : undefined,
+      begin: (onEnd) => {
+        const session = beginGroupSession({
+          ids,
+          levelId,
+          label: GROUP_ROTATE_DRAG_LABEL,
+          onEnd: () => {
+            onEnd()
+            if (spatialPointerId) pointerTarget.releasePointerCapture?.(event.pointerId)
+            setIsDragging(false)
+            setGuide(null)
+            frozenRest.current = null
+            dragCleanupRef.current = null
+          },
+        })
+        if (!session) return null
+        setIsDragging(true)
+        dragCleanupRef.current = () => session.cancel('unmount')
+        return session
+      },
+      follow: (session, move, free) => {
+        setNDC(move.clientX, move.clientY)
+        raycaster.setFromCamera(ndc, camera)
+        applyRay(session, raycaster.ray, free)
+      },
+    })
   }
 
   return createPortal(

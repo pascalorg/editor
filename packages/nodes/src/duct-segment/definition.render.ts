@@ -1,4 +1,4 @@
-import { ductBodySlots, getRunPorts, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, getRunPorts, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -11,12 +11,18 @@ export const ductSegmentRenderDefinition: NodeRenderDefinition<typeof DuctSegmen
 } = {
   kind: 'duct-segment',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['duct-segment'],
   schema: DuctSegmentNode,
   frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'run',
   defaults: () => ({
+    shapeSource: { kind: 'native', recipeId: 'duct-segment' },
+    containedIn: null,
+    params: {},
+    slots: {},
+    children: [],
     links: [],
     object: 'node',
     parentId: null,
@@ -31,9 +37,9 @@ export const ductSegmentRenderDefinition: NodeRenderDefinition<typeof DuctSegmen
       [3, 0, 0],
     ],
     shape: 'rect',
-    diameter: 6,
-    width: 14,
-    height: 8,
+    diameter: 6 * 0.0254,
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
     ductMaterial: 'flex',
     seamDetail: false,
     insulated: false,
@@ -42,11 +48,12 @@ export const ductSegmentRenderDefinition: NodeRenderDefinition<typeof DuctSegmen
     roll: 0,
   }),
   capabilities: {
+    ...coreDefinitions['duct-segment'],
     batchable: staticBatchable,
+    movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
-    slots: () => ductBodySlots(),
   },
   system: {
     module: async () => ({

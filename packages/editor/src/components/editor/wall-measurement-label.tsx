@@ -3,17 +3,19 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  calculateLevelMiters,
+  calculateWallMiters,
   formatLinearMeasurement,
   getWallCurveLength,
   getWallEffectiveHeightForNodes,
   getWallMiterBoundaryPoints,
   getWallPlanFootprint,
   getWallSurfacePolygon,
+  getWallTopLineForNodes,
   type ItemNode,
   isCurvedWall,
+  isNativeWall,
+  miterAtEnd,
   type Point2D,
-  pointToKey,
   sampleWallCenterline,
   sceneRegistry,
   useScene,
@@ -102,7 +104,7 @@ function getLevelWalls(wall: WallNode, nodes: Record<string, AnyNode>): WallNode
 
   return levelNode.children
     .map((childId) => nodes[childId as AnyNodeId])
-    .filter((node): node is WallNode => Boolean(node && node.type === 'wall'))
+    .filter((node): node is WallNode => Boolean(node && isNativeWall(node)))
 }
 
 function pointMatchesWallPlanPoint(point: Point2D | undefined, planPoint: [number, number]) {
@@ -220,8 +222,10 @@ function getWallMiddlePoints(
   const footprint = getWallPlanFootprint(wall, miterData)
   if (footprint.length < 4) return null
 
-  const startKey = pointToKey({ x: wall.start[0], y: wall.start[1] })
-  const startJunction = miterData.junctionData.get(startKey)?.get(wall.id)
+  const startJunction = miterAtEnd(miterData, wall.id, 'start', {
+    x: wall.start[0],
+    y: wall.start[1],
+  })
 
   const rightStart = footprint[0]
   const rightEnd = footprint[1]
@@ -309,7 +313,7 @@ function buildMeasurementGuide(
   nodes: Record<string, AnyNode>,
 ): MeasurementGuide | null {
   const levelWalls = getLevelWalls(wall, nodes)
-  const miterData = calculateLevelMiters(levelWalls)
+  const miterData = calculateWallMiters(levelWalls)
   const measurementLine = getWallOuterFaceLine(wall, miterData, levelWalls)
   const fallbackMiddlePoints = measurementLine ? null : getWallMiddlePoints(wall, miterData)
   const measurementPoints = measurementLine ?? fallbackMiddlePoints
@@ -348,10 +352,11 @@ function buildMeasurementGuide(
 
           return [localPoint[0], h + GUIDE_Y_OFFSET, localPoint[2]]
         })
-      : [
-          [startLocal[0], heightStart + GUIDE_Y_OFFSET, startLocal[2]],
-          [endLocal[0], heightEnd + GUIDE_Y_OFFSET, endLocal[2]],
-        ]
+      : getWallTopLineForNodes(wall, nodes).map(({ t, height }) => [
+          startLocal[0] + (endLocal[0] - startLocal[0]) * t,
+          height + GUIDE_Y_OFFSET,
+          startLocal[2] + (endLocal[2] - startLocal[2]) * t,
+        ])
 
   if (guidePath.length < 2) return null
 
@@ -515,7 +520,7 @@ function MeasurementLabel({
 }
 
 function SelectedMeasurementAnnotation({ node }: { node: WallNode | ItemNode }) {
-  if (node.type === 'wall') {
+  if (isNativeWall(node)) {
     return <WallMeasurementAnnotation wall={node} />
   }
 

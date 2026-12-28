@@ -1,4 +1,4 @@
-import { ScanNode as ScanNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import { coreDefinitions, ScanNode as ScanNodeSchema, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { ScanNode } from './schema'
@@ -19,11 +19,12 @@ export const scanRenderDefinition: NodeRenderDefinition<typeof ScanNode> & { kin
     return rest
   },
   capabilities: {
+    ...coreDefinitions['scan'],
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x', 'y', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
     scalable: { axes: ['x', 'y', 'z'], min: 0.01, max: 10 },
-    duplicable: false,
+
     deletable: true,
     // Scans carry user-uploaded imagery — cataloging them as
     // reusable presets is out of scope.

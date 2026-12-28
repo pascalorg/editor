@@ -46,6 +46,10 @@ const LEDGER_TOLERANCE = 0.3
 /** A post standing within this of a beam's line carries it. */
 const CARRIER_REACH = 12 * IN
 const CARRIER_END_REACH = 6 * IN
+/** A deck's size is unbounded in saved scenes; past this many joists they stand further apart instead. */
+const DECK_MAX_JOISTS = 5000
+/** The most joist lengths, and the most posts; past this the beams and their posts stand further apart. */
+const DECK_MAX_PIECES = 20_000
 /** The narrowest deck framed. */
 const MIN_DECK = 12 * IN
 /** A post shorter than this is not drawn: the beam sits on the ground there. */
@@ -319,7 +323,7 @@ function cleanOutline(polygon: readonly P[]): V2[] {
 export function planDeckFraming(input: DeckFramingInput): DeckFramingPlan {
   const boards = input.boards ?? DEFAULT_DECK_BOARDS
   const asked = input.joistSpacing ?? 16 * IN
-  const spacing = Math.min(asked, deckJoistSpacingLimit(boards))
+  let spacing = Math.min(asked, deckJoistSpacingLimit(boards))
   const joistsAlongHouse = boards.direction === 'perpendicular'
   const ladder = input.joists?.length ? input.joists : DECK_JOIST_SPANS
   const joistTop = input.top - input.decking
@@ -401,6 +405,9 @@ export function planDeckFraming(input: DeckFramingInput): DeckFramingPlan {
   if (sMax - sMin < MIN_DECK || jMax - jMin < MIN_DECK) return plan
   plan.irregular =
     n !== 4 || edges.some((edge) => Math.min(Math.abs(edge.e[0]), Math.abs(edge.e[1])) > 1e-6)
+  spacing = Math.max(spacing, (sMax - sMin) / DECK_MAX_JOISTS)
+  plan.joistSpacing = spacing
+  plan.spacingForBoards = spacing < asked - EPS
 
   // ---- the joists: sized for the span between their supports, beams between past the table ----
   // A ledger carries the joists' house ends unless they run along it.
@@ -409,7 +416,8 @@ export function planDeckFraming(input: DeckFramingInput): DeckFramingPlan {
   const far = jMax - DECK_BEAM_INSET
   const run = Math.max(far - near, 0)
   const longest = ladder.at(-1)!
-  const bays = Math.max(1, Math.ceil(run / longest.span - 1e-9))
+  const maxBays = Math.floor(DECK_MAX_PIECES / Math.max(1, (sMax - sMin) / spacing))
+  const bays = Math.min(maxBays, Math.max(1, Math.ceil(run / longest.span - 1e-9)))
   const joist = ladder.find((size) => run / bays <= size.span + EPS) ?? longest
   plan.joist = joist
   plan.spanPastTable = run / bays > longest.span + EPS
@@ -549,6 +557,7 @@ export function planDeckFraming(input: DeckFramingInput): DeckFramingPlan {
 
   const carriers = (input.carriers ?? []).map(toFrame)
   const endInset = dropped ? DECK_POST_END_INSET : t
+  const maxPosts = Math.max(2, Math.floor(DECK_MAX_PIECES / lines.length))
   for (const line of lines) {
     const dir = sub(line.to, line.from)
     const full = Math.hypot(dir[0], dir[1])
@@ -579,7 +588,7 @@ export function planDeckFraming(input: DeckFramingInput): DeckFramingPlan {
     beam.between = line.edge === null
     plan.beams.push(beam)
     if (!canPost || carried) continue
-    const count = Math.max(2, Math.ceil(length / DECK_POST_SPACING) + 1)
+    const count = Math.min(maxPosts, Math.max(2, Math.ceil(length / DECK_POST_SPACING) + 1))
     const span = length - 2 * DECK_POST_END_INSET
     for (let k = 0; k < count; k++) {
       const along = -length / 2 + DECK_POST_END_INSET + (span * k) / (count - 1)
@@ -605,7 +614,7 @@ export function planDeckFraming(input: DeckFramingInput): DeckFramingPlan {
     dropped ? [] : lines.flatMap((line) => (line.edge === null ? [] : [line.edge])),
   )
   const stations: number[] = []
-  for (let k = 0; ; k++) {
+  for (let k = 0; k <= DECK_MAX_JOISTS; k++) {
     const s = sMin + t / 2 + k * spacing
     if (s > sMax - t / 2 + EPS) break
     stations.push(s)

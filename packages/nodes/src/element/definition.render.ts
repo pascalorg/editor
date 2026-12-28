@@ -5,7 +5,7 @@ import {
   ElementNode,
   ElementTypeNode,
   FREE_ELEMENT_CLASSES,
-  isElementNode,
+  isGeneralElement,
 } from '@pascal-app/core'
 import { elementFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
@@ -15,6 +15,7 @@ import { staticBatchable } from '../shared/node-batch/batchable'
 import { resolveRecipeDependencies } from '../shared/recipe-dependencies'
 import { renderPlainGeometry } from '../shared/render-plain-geometry'
 import { elementClassAt } from './capabilities'
+import { elementCuts } from './cuts'
 import { buildElementFloorplan } from './floorplan'
 import type { ElementGeometryDeps } from './plain-geometry'
 import { buildPlainElementGeometry } from './plain-geometry'
@@ -55,6 +56,7 @@ export const elementRenderDefinition: NodeRenderDefinition<
     shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
   }),
   capabilities: {
+    cuts: elementCuts,
     selectable: { hitVolume: 'mesh' },
     batchable: staticBatchable,
     deletable: true,
@@ -64,7 +66,7 @@ export const elementRenderDefinition: NodeRenderDefinition<
       // The generic mover writes level-plan coordinates. Only an element whose parent is its
       // level stores them; hosted ([u, v, offset]) and assembly-relative poses stay put.
       override: ({ node }) =>
-        isElementNode(node) && node.parentId !== levelParentOf(node) ? { axes: [] } : null,
+        isGeneralElement(node) && node.parentId !== levelParentOf(node) ? { axes: [] } : null,
     },
   },
   floorplan: buildElementFloorplan,

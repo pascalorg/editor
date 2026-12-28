@@ -5,7 +5,7 @@ import { useEffect } from 'react'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import * as THREE from 'three/webgpu'
 import useViewer from '../../store/use-viewer'
-import { useSceneAtmosphere } from './scene-atmosphere'
+import { setOwnEnvironmentIntensity } from './scene-atmosphere'
 
 /**
  * Scene IBL — a small procedural gradient sky (cool zenith → warm horizon →
@@ -72,7 +72,6 @@ export function SceneEnvironment() {
   const appearance = useViewer((state) => state.sceneAppearance.appearance)
   const environment = useViewer((state) => state.sceneAppearance.environment)
   const source = environment?.source ?? 'gradient'
-  const atmosphere = useSceneAtmosphere()
 
   useEffect(() => {
     const prevEnvironment = scene.environment
@@ -97,19 +96,14 @@ export function SceneEnvironment() {
   }, [renderer, scene, source])
 
   useEffect(() => {
-    // An atmosphere owns environmentIntensity while its environmentNode is
-    // active. The gradient remains installed as the fallback texture and takes
-    // over immediately when the atmosphere restores scene ownership.
-    if (atmosphere) return
-    const previous = scene.environmentIntensity
-    scene.environmentIntensity =
-      environment?.intensity ?? (appearance === 'dark' ? ENV_INTENSITY_DARK : ENV_INTENSITY)
-    // Always hand back what was there: when an atmosphere arrives after this ran (its owner
-    // installs in a layout effect, before this component sees it), that is the atmosphere's 1.
+    const previous = setOwnEnvironmentIntensity(
+      scene,
+      environment?.intensity ?? (appearance === 'dark' ? ENV_INTENSITY_DARK : ENV_INTENSITY),
+    )
     return () => {
-      scene.environmentIntensity = previous
+      setOwnEnvironmentIntensity(scene, previous)
     }
-  }, [appearance, atmosphere, scene, environment?.intensity])
+  }, [appearance, scene, environment?.intensity])
 
   return null
 }

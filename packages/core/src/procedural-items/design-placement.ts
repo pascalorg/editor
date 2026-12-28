@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { levelById } from '../runtime/node-queries'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import type { WallNode } from '../schema/nodes/wall'
 import { DESIGN_WRITE_VERSION, type DesignDiagnostic, validateDesign } from './design'
 import { ProceduralItemNode } from './node'
@@ -69,7 +71,7 @@ function wallRange(node: ProceduralItemNode, wall: WallNode, nodes: QueryNodes) 
     boxCorners(e.min, e.max).map((p) => transformPoint(frame(pose.position, pose.rotation), p)),
   )
   const level = wall.parentId ? nodes[wall.parentId] : undefined
-  const height = wall.height ?? (level?.type === 'level' ? level.height : 2.5) ?? 2.5
+  const height = wall.height ?? (level?.type === 'level' ? level : undefined)?.height ?? 2.5
   const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
   return `the reference fits along ${round(-b.min[0])}–${round(length - b.max[0])} m and at height ${round(-b.min[1])}–${round(height - b.max[1])} m on this wall`
 }
@@ -117,16 +119,15 @@ export function planDesignPlacement(
     'wall-side': 'a straight wall',
     floor: 'a level, slab, zone or design surface',
   }[mounting]
-  if (mounting === 'floor' && (host.type === 'slab' || host.type === 'zone')) {
-    const level = host.parentId ? nodes[host.parentId] : undefined
-    if (level?.type !== 'level')
-      throw new DesignPlacementError('wrong_host', `${hostId} is not on a level`)
+  if (mounting === 'floor' && (isNativeSlab(host) || host?.type === 'zone')) {
+    const level = levelById(nodes, host.parentId)
+    if (!level) throw new DesignPlacementError('wrong_host', `${hostId} is not on a level`)
     host = level
   }
   const hostKind = mounting === 'ceiling' ? 'ceiling' : mounting === 'wall-side' ? 'wall' : null
   const surfaceHost = mounting === 'floor' && isProceduralItem(host) ? host : undefined
   const onSurface = surfaceHost !== undefined
-  if (hostKind ? host.type !== hostKind : !(host.type === 'level' || onSurface))
+  if (hostKind ? host.type !== hostKind : !(host?.type === 'level' || onSurface))
     throw new DesignPlacementError(
       'wrong_host',
       `This ${mounting} design needs ${expected}, not a ${host.type}`,
@@ -200,8 +201,7 @@ export function planDesignPlacement(
     if (hostNext) validateProceduralRelations(hostNext, next)
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    const hint =
-      host.type === 'wall' && !host.curveOffset ? `; ${wallRange(node, host, nodes)}` : ''
+    const hint = isNativeWall(host) && !host.curveOffset ? `; ${wallRange(node, host, nodes)}` : ''
     throw new DesignPlacementError('does_not_fit', `${detail}${hint}`)
   }
   return {

@@ -38,5 +38,7 @@ export const SurfaceBinding = z.object({
   v: z.number().finite(),
   offset: z.number().finite().default(0),
   pose: z.enum(['normal', 'vertical']),
+  /** Item yaw in radians about the upright wall mount's +Y, for geometry authored off-axis. */
+  wallYaw: z.number().finite().optional(),
 })
 export type SurfaceBinding = z.infer<typeof SurfaceBinding>

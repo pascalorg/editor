@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { calculateLevelMiters, sceneRegistry, WallNode, WindowNode } from '@pascal-app/core'
 import * as THREE from 'three'
-import { generateExtrudedWall, repairDeferredWallTJunctions } from './wall-system'
+import { generateExtrudedWall, repairDeferredWallTJunctions } from './wall-geometry'
 import { repairWallTJunctions } from './wall-t-junctions'
 
 function triangles(geometry: THREE.BufferGeometry): THREE.Vector3[][] {

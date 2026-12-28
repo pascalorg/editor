@@ -2,6 +2,7 @@ import {
   getWallArcData,
   getWallChordFrame,
   getWallFaceOffsets,
+  TUNING,
   type WallFace,
   type WallFaceRegion,
   type WallNode,
@@ -16,7 +17,6 @@ import type { WallRegionBounds } from './paint-regions'
 // face base as `baseAt(u)`.
 
 export const REGION_MIN_SIZE = 0.02
-export const REGION_EDGE_SNAP_TOLERANCE = 0.08
 const EDGE_EPSILON = 1e-4
 
 export type RegionEdge = 'u0' | 'u1' | 'v0' | 'v1'
@@ -192,7 +192,7 @@ export function resolveRegionBoundDrag(input: RegionBoundDragInput): WallRegionB
   if (input.gridStep && input.gridStep > 0)
     value = Math.round(raw / input.gridStep) * input.gridStep
   if (input.edgeSnap) {
-    const tolerance = input.snapTolerance ?? REGION_EDGE_SNAP_TOLERANCE
+    const tolerance = input.snapTolerance ?? TUNING.line.wallRegionEdge
     let best: number | null = null
     for (const target of [0, extent, ...(input.snapTargets ?? [])]) {
       const distance = Math.abs(target - raw)

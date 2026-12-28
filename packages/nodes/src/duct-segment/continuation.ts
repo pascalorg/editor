@@ -3,9 +3,9 @@ import {
   type AnyNodeId,
   type DuctFittingNode,
   DuctSegmentNode,
-  type FloorplanAffordance,
+  linkPorts,
   type NodePort,
-  nodeRegistry,
+  portTaken,
   useScene,
 } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
@@ -16,6 +16,7 @@ import {
   planDuctElbowBranchPromotion,
   planDuctTeeCrossPromotion,
 } from '../shared/elbow-branch-continuation'
+import { isPortKind } from '../shared/linked-port'
 import { type DuctEndpoint, ductEndpointPort } from './continuation-handle'
 
 export type DuctContinuationSeed = {
@@ -43,12 +44,8 @@ export function resolveDuctContinuationSeed(
   const continuation = (defaults as DuctContinuationDefaults | null)?.continuation
   if (typeof continuation?.portId === 'string' && typeof continuation.nodeId === 'string') {
     const source = nodes[continuation.nodeId]
-    const port =
-      source &&
-      nodeRegistry
-        .get(source.type)
-        ?.ports?.(source)
-        .find((p) => p.id === continuation.portId)
+    const port = source && linkPorts(source)?.find((p) => p.id === continuation.portId)
+    if (!source || portTaken(source, continuation.portId, (id) => nodes[id])) return null
     if (!port || (port.system !== 'supply' && port.system !== 'return')) return null
     return {
       duct: DuctSegmentNode.parse({
@@ -59,8 +56,8 @@ export function resolveDuctContinuationSeed(
         ],
         shape: port.shape ?? 'round',
         diameter: port.diameter,
-        width: port.width ?? 14,
-        height: port.height ?? 8,
+        width: port.width ?? 14 * 0.0254,
+        height: port.height ?? 8 * 0.0254,
         system: port.system,
       }),
       port: { ...port, nodeId: source.id },
@@ -74,7 +71,7 @@ export function resolveDuctContinuationSeed(
     const segmentIndex = continuation?.segmentIndex
     const point = continuation?.point
     if (
-      node?.type === 'duct-segment' &&
+      isPortKind(node, 'duct-segment') &&
       typeof segmentIndex === 'number' &&
       Array.isArray(point) &&
       point.length === 3
@@ -93,12 +90,12 @@ export function resolveDuctContinuationSeed(
   )
     return null
   const node = nodes[nodeId as AnyNodeId]
-  if (node?.type !== 'duct-segment') return null
+  if (!isPortKind(node, 'duct-segment')) return null
   const port = ductEndpointPort(node, endpoint)
   if (!port) return null
   if (typeof continuation?.fittingId !== 'string') return { duct: node, port, body: null }
   const fitting = nodes[continuation.fittingId as AnyNodeId]
-  if (fitting?.type !== 'duct-fitting') return null
+  if (!isPortKind(fitting, 'duct-fitting')) return null
   const fittingPort = findMatedScenePorts(port, nodes).find((mate) => mate.nodeId === fitting.id)
   if (!fittingPort) return null
   if (fitting.fittingType === 'end-cap') return { duct: node, port, body: null }
@@ -177,8 +174,8 @@ export function activateDuctCollarContinuation(node: AnyNode, port: NodePort): v
     continuation: { nodeId: node.id, portId: port.id },
     shape: port.shape ?? 'round',
     diameter: port.diameter,
-    width: port.width ?? 14,
-    height: port.height ?? 8,
+    width: port.width ?? 14 * 0.0254,
+    height: port.height ?? 8 * 0.0254,
     system: port.system,
     ductMaterial: 'sheet-metal',
     elevation: port.position[1],
@@ -189,44 +186,6 @@ export function activateDuctCollarContinuation(node: AnyNode, port: NodePort): v
   })
   useViewer.getState().setSelection({ selectedIds: [] })
   editor.setTool('duct-segment')
-}
-
-export const ductContinuationAffordance: FloorplanAffordance<DuctSegmentNode> = {
-  start({ node, payload }) {
-    const data = payload as { endpoint?: unknown; fittingId?: unknown } | null
-    const endpoint = data?.endpoint
-    const fittingId =
-      typeof data?.fittingId === 'string' ? (data.fittingId as AnyNodeId) : undefined
-    return {
-      affectedIds: [],
-      apply() {},
-      canCommit: () => endpoint === 'start' || endpoint === 'end',
-      commit() {
-        if (endpoint === 'start' || endpoint === 'end') {
-          activateDuctContinuation(node, endpoint, fittingId)
-        }
-      },
-    }
-  },
-}
-
-export const ductBranchAffordance: FloorplanAffordance<DuctSegmentNode> = {
-  start({ node, payload }) {
-    const data = payload as { segmentIndex?: unknown; point?: unknown } | null
-    const segmentIndex = data?.segmentIndex
-    const point = data?.point
-    return {
-      affectedIds: [],
-      apply() {},
-      canCommit: () =>
-        typeof segmentIndex === 'number' && Array.isArray(point) && point.length === 3,
-      commit() {
-        if (typeof segmentIndex === 'number' && Array.isArray(point) && point.length === 3) {
-          activateDuctBranch(node, segmentIndex, point as [number, number, number])
-        }
-      },
-    }
-  },
 }
 
 export function currentDuctContinuationSeed(): DuctContinuationSeed | null {

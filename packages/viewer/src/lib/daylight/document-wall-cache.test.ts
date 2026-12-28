@@ -21,7 +21,12 @@ import { Box3, Group, Mesh, Vector3 } from 'three'
 import { multiLevelWallFixture } from '../../../../../fixtures/multi-level-wall'
 import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
 import { DocumentWallCache } from './document-wall-cache'
-import { DocumentWallGrid, documentWallFootprints } from './document-walls'
+import {
+  type DocumentRoomWall,
+  documentWallFootprints,
+  documentWallWorldBox,
+  RoomBoundsGrid,
+} from './document-walls'
 
 test('opening edits retain other levels and reuse footprints until their revision changes', () => {
   const document = new SceneDocument()
@@ -50,13 +55,14 @@ test('opening edits retain other levels and reuse footprints until their revisio
   const cache = new DocumentWallCache()
   const read = () => cache.read(document.view().nodes, [first.id, second.id])
   const before = read()
-  const footprints = documentWallFootprints(before)
+  const previous = new Map()
+  const footprints = documentWallFootprints(before, previous)
   document.transact(meta, (tx) => tx.updateNode(door.id, { width: 1.5 }))
   const after = read()
   expect(after[0]!.openings[0]!.t0).toBe(0.3125)
   expect(after[0]).not.toBe(before[0])
   expect(after[1]).toBe(before[1])
-  expect(documentWallFootprints(after)[1]).toBe(footprints[1])
+  expect(documentWallFootprints(after, new Map(), previous)[1]).toBe(footprints[1])
   const stable = read()
   expect(stable[0]).toBe(after[0])
   expect(stable[1]).toBe(after[1])
@@ -78,7 +84,8 @@ test('spatial wall queries match a bounds oracle, including long walls', () => {
     tx.createNodes([level, ...walls].map((node) => ({ node }))),
   )
   const input = new DocumentWallCache().read(document.view().nodes, [level.id])
-  const grid = new DocumentWallGrid(input)
+  const grid = new RoomBoundsGrid<DocumentRoomWall>()
+  for (const wall of input) grid.add(wall, documentWallWorldBox(wall))
   const box = new Box3(new Vector3(20, 0.35, -1), new Vector3(24, 1.6, 1))
   const oracle = input.filter((wall) =>
     new Box3()
@@ -92,6 +99,51 @@ test('spatial wall queries match a bounds oracle, including long walls', () => {
   )
   expect(grid.near(box).map((wall) => wall.id)).toEqual(oracle.map((wall) => wall.id))
   expect(grid.near(box)).toHaveLength(1)
+})
+
+test('a tile tests local walls and door holes in order without scanning the whole tower', () => {
+  const grid = new RoomBoundsGrid<string>()
+  const bounds = (x: number, y: number, width: number) =>
+    new Box3(new Vector3(x, y, 0), new Vector3(x + width, y + 2, 1))
+  const ray = bounds(-1, 90, 4)
+  grid.add('first', bounds(2, 90, 1))
+  grid.add('long', bounds(-30000, 90, 60000))
+  for (let floor = 0; floor < 100; floor++) grid.add(String(floor), bounds(-1, floor * 3, 6))
+  const hits = spyOn(Box3.prototype, 'intersectsBox')
+  try {
+    expect(grid.near(ray)).toEqual(['first', 'long', '30'])
+    expect(hits.mock.calls.length).toBeLessThan(6)
+  } finally {
+    hits.mockRestore()
+  }
+})
+
+test('large floor plans retain every unchanged triangulation after a local edit', () => {
+  const level = LevelNode.parse({ id: 'level_plans' })
+  const wall = WallNode.parse({ id: 'wall_plan', parentId: level.id, start: [0, 0], end: [4, 0] })
+  const [input] = roomWallInputs({ [level.id]: level, [wall.id]: wall }, level.id)
+  const walls = Array.from({ length: 6200 }, (_, index) => ({
+    ...input!,
+    id: `wall_plan_${index}` as const,
+    levelIndex: Math.floor(index / 124),
+  }))
+  const previous = new Map()
+  const before = documentWallFootprints(walls, previous)
+  const edited = walls.map((entry, i) =>
+    i === 3
+      ? {
+          ...entry,
+          revision: 'moved',
+          mapFootprints: entry.mapFootprints.map((ring) =>
+            ring.map(([x, z]): [number, number] => [x + 1, z]),
+          ),
+        }
+      : { ...entry },
+  )
+  const after = documentWallFootprints(edited, new Map(), previous)
+  expect(after.length).toBeGreaterThanOrEqual(walls.length)
+  expect(after.filter((entry, i) => entry.triangles !== before[i]!.triangles)).toHaveLength(1)
+  expect(after[3]!.triangles).not.toEqual(before[3]!.triangles)
 })
 
 test('building edits invalidate legacy child-linked levels', () => {
@@ -516,3 +568,23 @@ test.each(['height', 'baseElevation'] as const)(
     expect(after[0]!.top).toEqual(roomWallInputs(doc.retainedView().nodes, levels[0]!.id)[0]!.top)
   },
 )
+
+test('interrupting an analytic rebuild cannot leave a stale level on restart', () => {
+  const { doc, levels, walls } = multiLevelWallFixture()
+  const ids = levels.map((level) => level.id)
+  const cache = new DocumentWallCache()
+  const read = () => cache.read(doc.retainedView().nodes, ids)
+  const first = read()
+  doc.transact({ origin: 'local', history: 'record' }, (tx) =>
+    tx.updateNode(walls[0]!.id, { thickness: 0.4 }),
+  )
+  const build = cache.readSteps(doc.retainedView().nodes, ids)
+  for (let i = 0; i < 4; i++) expect(build.next().done).toBe(false)
+  build.return([])
+  doc.transact({ origin: 'local', history: 'record' }, (tx) =>
+    tx.updateNode(walls[1]!.id, { thickness: 0.6 }),
+  )
+  const latest = read()
+  expect(latest).not.toEqual(first)
+  expect(latest).toEqual(new DocumentWallCache().read(doc.retainedView().nodes, ids))
+})

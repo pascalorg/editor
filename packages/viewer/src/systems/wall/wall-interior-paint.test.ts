@@ -107,3 +107,23 @@ describe('an unpainted interior wall face', () => {
     expect(outside.a).toBe(library('library:preset-sage'))
   })
 })
+
+test('identical faces share one cutaway film across walls and survive a neighbor repaint', () => {
+  const walls = Array.from({ length: 256 }, () => wall())
+  const palettes = walls.map((node) => getMaterialsForWall(node))
+  const films = new Set(palettes.map((palette) => palette.invisible[1]!))
+  expect(films.size).toBe(1)
+  const film = palettes[0]!.invisible[1]!
+  let disposals = 0
+  const disposed = () => disposals++
+  film.addEventListener('dispose', disposed)
+  try {
+    const painted = getMaterialsForWall({ ...sided(), id: walls[0]!.id })
+    expect(painted.visible[1]).not.toBe(palettes[1]!.visible[1])
+    expect(getMaterialsForWall(walls[1]!).invisible[1]).toBe(film)
+    expect(getMaterialsForWall(walls[1]!, 'solid').invisible[1]).not.toBe(film)
+    expect(disposals).toBe(0)
+  } finally {
+    film.removeEventListener('dispose', disposed)
+  }
+})

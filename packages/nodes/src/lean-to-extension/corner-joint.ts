@@ -1,4 +1,10 @@
-import { type AnyNode, type LeanToExtensionNode, unionPolygons, WallNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  isNativeWall,
+  type LeanToExtensionNode,
+  unionPolygons,
+  WallNode,
+} from '@pascal-app/core'
 import { bendLocalPoint, isCurvedLeanTo, leanToArcFrameAtLocalX } from './arc'
 import { resolveFreestandingCanopyJoints } from './canopy-joint'
 import { leanToWallLocalPose, resolveLeanToLayout } from './layout'
@@ -1370,7 +1376,7 @@ export function resolveLeanToCornerJoints(
       const storedCandidateWall = candidate.parentId ? nodes[candidate.parentId] : undefined
       const candidateFrame = resolveLeanToJointFrame(
         candidate,
-        storedCandidateWall?.type === 'wall' ? storedCandidateWall : undefined,
+        isNativeWall(storedCandidateWall) ? storedCandidateWall : undefined,
       )
       if (!candidateFrame || candidateFrame.kind !== ownFrame.kind) continue
       if (

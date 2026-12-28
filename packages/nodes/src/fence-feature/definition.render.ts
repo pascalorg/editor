@@ -1,4 +1,13 @@
-import { FenceGateNode, FenceOpeningNode, storedPlacementFrame } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  type FenceFeatureNode,
+  FenceGateNode,
+  FenceOpeningNode,
+  getFenceCenterlineFrameAt,
+  getFenceCenterlineLength,
+  type NodeDefinition,
+  storedPlacementFrame,
+} from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import { AnimationClip, type Object3D, QuaternionKeyframeTrack } from 'three'
@@ -7,6 +16,19 @@ import { fenceGateBatchable, staticBatchable } from '../shared/node-batch/batcha
 import { buildFenceFeatureFloorplan } from './floorplan'
 import { buildFenceFeatureGeometry } from './geometry'
 import { fenceGateMechanism } from './mechanism'
+
+/** Drawn in its fence's frame, it stands off its own origin. */
+const dragBounds: NonNullable<
+  NodeDefinition<typeof FenceGateNode>['capabilities']['dragBounds']
+> = (node, nodes) => {
+  const { center, width, height, parentId } = node as FenceFeatureNode
+  const fence = parentId ? nodes?.[parentId as AnyNodeId] : undefined
+  const size: [number, number, number] = [width, height ?? 1, 0]
+  if (fence?.type !== 'fence') return { size }
+  const along = center / Math.max(getFenceCenterlineLength(fence), 0.001)
+  const { point } = getFenceCenterlineFrameAt(fence, along)
+  return { size, center: [point.x, size[1] / 2, point.y] }
+}
 
 function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
   const tracks: QuaternionKeyframeTrack[] = []
@@ -43,6 +65,7 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
     batchable: fenceGateBatchable,
+    dragBounds,
     mechanism: fenceGateMechanism,
   },
   geometry: buildFenceFeatureGeometry,
@@ -81,6 +104,7 @@ export const fenceOpeningRenderDefinition: NodeRenderDefinition<
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
     batchable: staticBatchable,
+    dragBounds,
   },
   geometry: buildFenceFeatureGeometry,
   kind: 'fence-opening',
@@ -93,7 +117,7 @@ export const fenceOpeningRenderDefinition: NodeRenderDefinition<
   },
   floorplan: buildFenceFeatureFloorplan,
   presentation: {
-    label: 'Open Passage',
+    label: 'Open passage',
     description: 'An intentional opening in a fence.',
     icon: { kind: 'url', src: '/icons/door.webp' },
     paletteSection: 'structure',

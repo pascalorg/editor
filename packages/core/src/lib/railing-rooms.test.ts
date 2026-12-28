@@ -16,7 +16,7 @@ type Nodes = Record<string, AnyNode>
 const LEVEL = 'level_railing'
 
 const span = (roomId: string, boundaryId: string, face: 'a' | 'b', t0 = 0, t1 = 1) =>
-  ({ roomId, boundaryId, kind: 'wall', face, t0, t1 }) satisfies BoundarySpan
+  ({ roomId, boundaryId, kind: 'wall', mode: 'body', face, t0, t1 }) satisfies BoundarySpan
 
 /** Walls drawn by hand (a railing where `railing` is set), reconciled into rooms. */
 function drawn(edges: { start: Point; end: Point; railing?: boolean }[]): Nodes {

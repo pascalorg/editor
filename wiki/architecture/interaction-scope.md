@@ -173,8 +173,7 @@ spots not yet touched (the `event.altKey` alignment bypass and pre-scope `useEdi
    (grep `shiftKey` under `packages/nodes/src`). The kinds that moved onto the placement families
    (the roof accessories, elevator, linesets and liquid lines among them) lost their bespoke movers
    and read snapping through the family. Migrated handles read `isGridSnapActive()` / `isAngleSnapActive()` instead
-   (`{duct,pipe}-segment/selection.tsx`, `{duct,pipe}-fitting/{selection,move-tool}.tsx`,
-   `shared/path-segment-affordance.ts`). In Select mode those reads
+   (`{duct,pipe}-segment/selection.tsx`, `{duct,pipe}-fitting/{selection,move-tool}.tsx`). In Select mode those reads
    resolve to off unless the drag claims a scope: the MEP selection handles claim `handle-drag`
    through the editor's gesture owner (`useHandleDragScope` in `shared/handle-drag-scope.ts`, on
    `beginGesture`), so Escape, undo or redo, a mode, level or selection change, the node's deletion or

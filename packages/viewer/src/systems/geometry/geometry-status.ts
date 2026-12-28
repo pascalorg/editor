@@ -22,6 +22,7 @@ export function setGeometryFailure(id: AnyNodeId, message: GeometryFailure | nul
 useScene.subscribe((scene, previous) => {
   const failures = useGeometryStatus.getState().failures
   for (const id of failures.keys()) {
-    if (scene.hydrationId !== previous.hydrationId || !scene.nodes[id]) setGeometryFailure(id, null)
+    if (scene.hydrationId !== previous.hydrationId || !useScene.document.get(id))
+      setGeometryFailure(id, null)
   }
 })

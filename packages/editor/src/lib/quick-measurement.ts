@@ -104,6 +104,6 @@ export function resolveQuickMeasurementReport(
   if (!nodeId) return null
   const node = nodes[nodeId as AnyNodeId]
   if (!node || node.visible === false) return null
-  const quickMeasure = nodeRegistry.get(node.type)?.measurement?.quickMeasure
+  const quickMeasure = nodeRegistry.forNode(node)?.measurement?.quickMeasure
   return quickMeasure ? quickMeasure(node, quickMeasurementContext(node, nodes)) : null
 }

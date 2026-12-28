@@ -18,6 +18,9 @@ export class FollowSight {
   private readonly direction = new Vector3()
   private readonly hits: Intersection[] = []
   private meshes: Mesh[] = []
+  private compiled: Object3D[] = []
+  private wanted: ReadonlySet<string> = new Set()
+  private readonly ofTarget = new Map<string, boolean>()
 
   constructor(private scene: Object3D) {
     setSurfaceRaycastLayers(this.ray.layers)
@@ -64,6 +67,29 @@ export class FollowSight {
       }
       this.meshes.push(mesh)
     })
+    // Compiled nodes are not in the walk above: the compiler answers the ray, as for a click.
+    this.compiled = []
+    this.scene.traverse((object) => {
+      if (object.userData.compilerRoot) this.compiled.push(object)
+    })
+    this.wanted = new Set(want.nodeIds)
+    this.ofTarget.clear()
+  }
+
+  /** Whether a node is what the camera looks at, or stands on it. */
+  private belongsToTarget(id: string): boolean {
+    const { nodes } = useScene.getState()
+    const path = new Set<string>()
+    let known: boolean | undefined
+    // Old files can hold nodes that are each other's parents.
+    for (let at: string | null | undefined = id; at && !path.has(at); ) {
+      known = this.wanted.has(at) || this.ofTarget.get(at)
+      if (known !== undefined) break
+      path.add(at)
+      at = nodes[at as AnyNodeId]?.parentId
+    }
+    for (const at of path) this.ofTarget.set(at, !!known)
+    return !!known
   }
 
   clear(pose: CameraPose): boolean {
@@ -73,8 +99,11 @@ export class FollowSight {
     this.ray.set(this.eye, this.direction.normalize())
     this.hits.length = 0
     this.ray.intersectObjects(this.meshes, false, this.hits)
+    this.ray.intersectObjects(this.compiled, false, this.hits)
     return !this.hits.some((hit) => {
       const mesh = hit.object as Mesh
+      const { nodeId } = mesh.userData
+      if (mesh.userData.compilerProxy && this.belongsToTarget(nodeId)) return false
       const material = Array.isArray(mesh.material)
         ? mesh.material[hit.face?.materialIndex ?? 0]
         : mesh.material

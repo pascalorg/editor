@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { isPortNode } from '../services/ports'
+import { familyVersionFields } from '../ingress/family-versions'
+import { PORT_NODE_KINDS } from '../services/ports'
 import useScene from '../store/use-scene'
 import { authoredNodeSchemas, NODE_KINDS, NODE_REQUIRED_FIELDS } from './__fixtures__/node-fixtures'
 import baseline from './__fixtures__/pre-host-children.json'
@@ -10,7 +11,8 @@ import {
   parseNode,
 } from './compiled-node-parsers'
 import { isElementNode } from './element-classes'
-import { ColumnNode } from './nodes/column'
+import { ColumnNode, LegacyColumnNode } from './nodes/column'
+import { ElementTypeNode } from './nodes/element'
 import { AnyNode } from './types'
 
 const hosts = ['shelf', 'cabinet', 'cabinet-module', 'block', 'item', 'column'] as const
@@ -31,39 +33,126 @@ globalThis.cancelAnimationFrame ??= () => {}
 function node(kind: string) {
   return AnyNode.parse(schemas.get(kind)!.parse(NODE_REQUIRED_FIELDS[kind] ?? {}))
 }
-function load(nodes: Record<string, unknown>, rootId: string) {
-  useScene.getState().setScene(JSON.parse(JSON.stringify(nodes)), [rootId as AnyNode['id']])
+function load(nodes: Record<string, unknown>, rootId: string, current = false) {
+  useScene
+    .getState()
+    .setScene(
+      JSON.parse(JSON.stringify(nodes)),
+      [rootId as AnyNode['id']],
+      current ? familyVersionFields() : undefined,
+    )
   return JSON.parse(JSON.stringify(useScene.getState().nodes))
+}
+
+const vents = ['box-vent', 'ridge-vent', 'eyebrow-vent', 'turbine-vent']
+const roofMembers = new Set([
+  'roof',
+  'roof-segment',
+  'downspout',
+  'gutter',
+  'cupola',
+  'chimney',
+  'solar-panel',
+  'skylight',
+  ...vents,
+])
+const members = new Set<string>([
+  'stair',
+  'stair-segment',
+  'elevator',
+  'wall',
+  'door',
+  'window',
+  'column',
+  'slab',
+])
+const services = new Set<string>(PORT_NODE_KINDS)
+function currentService(saved: Record<string, unknown>) {
+  const fields = { ...saved }
+  for (const [name, value] of Object.entries(fields)) {
+    if (typeof value !== 'number') continue
+    if (
+      /diameter/i.test(name) ||
+      /^(collar|supply|return)(Width|Height)$/.test(name) ||
+      (String(saved.type).startsWith('duct-') &&
+        saved.type !== 'duct-terminal' &&
+        /^(width|height)2?$/.test(name))
+    )
+      fields[name] = value * 0.0254
+  }
+  return {
+    ...fields,
+    shapeSource: { kind: 'native', recipeId: saved.type },
+    containedIn: null,
+    params: {},
+    slots: {},
+    children: [],
+    links: [],
+  }
 }
 
 test('frozen pre-slice corpus covers every kind predating separators', () => {
   expect(baseline.map((n) => n.type).sort()).toEqual(
-    NODE_KINDS.filter(
-      (kind) =>
-        !isElementNode({ type: kind }) &&
-        kind !== 'element-type' &&
-        kind !== 'separator' &&
-        kind !== 'floor-opening' &&
-        kind !== 'fence-gate' &&
-        kind !== 'fence-opening' &&
-        kind !== 'beam' &&
-        kind !== 'hedge' &&
-        kind !== 'planting' &&
-        kind !== 'tree' &&
-        kind !== 'lawn' &&
-        kind !== 'rock' &&
-        kind !== 'robot',
-    ).sort(),
+    [
+      ...NODE_KINDS.filter(
+        (kind) =>
+          (!isElementNode({ type: kind }) ||
+            services.has(kind) ||
+            members.has(kind) ||
+            roofMembers.has(kind)) &&
+          kind !== 'element-type' &&
+          kind !== 'separator' &&
+          kind !== 'floor-opening' &&
+          kind !== 'fence-gate' &&
+          kind !== 'fence-opening' &&
+          kind !== 'beam' &&
+          kind !== 'hedge' &&
+          kind !== 'planting' &&
+          kind !== 'tree' &&
+          kind !== 'lawn' &&
+          kind !== 'rock' &&
+          kind !== 'robot',
+      ),
+      ...vents,
+    ].sort(),
   )
 })
 test.each(baseline)(
   'pre-slice $type parses, saves and loads without changing existing fields',
   (saved) => {
-    const expected = isPortNode(saved)
-      ? { ...saved, links: [] }
-      : saved.type === 'column'
-        ? { ...saved, children: [] }
-        : saved
+    const vent = vents.includes(saved.type)
+    const type = vent
+      ? ElementTypeNode.parse({
+          id: `element-type_${saved.type}`,
+          bimClass: 'air-terminal',
+          predefinedType: 'USERDEFINED',
+          name: saved.type[0]!.toUpperCase() + saved.type.slice(1).replace('-', ' '),
+          shapeSource: { kind: 'native', recipeId: saved.type },
+        })
+      : undefined
+    const expected = roofMembers.has(saved.type)
+      ? {
+          ...saved,
+          ...(type ? { type: 'roof-vent', typeId: type.id } : {}),
+          ...(['solar-panel', 'skylight', 'chimney'].includes(saved.type) ? { slots: {} } : {}),
+          children: [],
+          params: {},
+          containedIn: null,
+          shapeSource: { kind: 'native', recipeId: saved.type },
+          ...(['gutter', 'downspout'].includes(saved.type) ? { links: [] } : {}),
+        }
+      : services.has(saved.type)
+        ? currentService(saved)
+        : members.has(saved.type)
+          ? {
+              ...saved,
+              ...(saved.type === 'wall' ? { links: [] } : {}),
+              children: [],
+              params: {},
+              containedIn: null,
+              shapeSource: { kind: 'native', recipeId: saved.type },
+            }
+          : saved
     const parsedExpected =
       saved.type === 'zone'
         ? { ...expected, boundarySeparatorIds: [], holes: [] }
@@ -95,11 +184,21 @@ test.each(baseline)(
                 infillPlacement: 'center',
               }
             : expected
-    expect(JSON.parse(JSON.stringify(AnyNode.parse(saved)))).toEqual(parsedExpected)
+    expect(
+      JSON.parse(
+        JSON.stringify(
+          AnyNode.parse(
+            roofMembers.has(saved.type) || services.has(saved.type) || members.has(saved.type)
+              ? parsedExpected
+              : saved,
+          ),
+        ),
+      ),
+    ).toEqual(parsedExpected)
     // Loading fills the schema defaults a stored node leaves out, nothing else.
-    const graph = { [saved.id]: parsedExpected }
+    const graph = { [saved.id]: parsedExpected, ...(type ? { [type.id]: type } : {}) }
     expect(load({ [saved.id]: saved }, saved.id)).toEqual(graph)
-    expect(load(graph, saved.id)).toEqual(graph)
+    expect(load(graph, saved.id, true)).toEqual(graph)
   },
 )
 
@@ -212,7 +311,7 @@ test.each([
 })
 
 test('column children is now validated rather than discarded as an unknown field', () => {
-  const legacySchema = ColumnNode.omit({ children: true })
+  const legacySchema = LegacyColumnNode.omit({ children: true })
   const malformed = { ...node('column'), children: 42 }
   expect(legacySchema.safeParse(malformed).success).toBe(true)
   expect(ColumnNode.safeParse(malformed).success).toBe(false)

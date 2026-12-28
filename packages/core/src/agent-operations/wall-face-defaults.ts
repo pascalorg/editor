@@ -1,5 +1,7 @@
 import { getLevelDisplayName } from '../lib/level-name'
 import type { WallFace, WallNode, ZoneNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
+import { distanceToSegment, pointInPolygon, type Vec2 } from '../services/plan-geometry'
 import {
   resolveWallExteriorSide,
   wallAssemblyExposedStructure,
@@ -12,12 +14,11 @@ import {
   getWallZoneSpans,
 } from '../systems/wall/wall-finish'
 import {
-  calculateLevelMiters,
+  calculateWallMiters,
   DEFAULT_WALL_HEIGHT,
   getWallPlanFootprint,
 } from '../systems/wall/wall-footprint'
 import { getWallFaceOffsets } from '../systems/wall/wall-frame'
-import { distanceToSegment, pointInPolygon, type Vec2 } from './plan-geometry'
 import { levelRole, levelsOf, nodesOnLevel } from './scene-queries'
 import type { SceneNodes } from './types'
 
@@ -108,9 +109,9 @@ function bodiesOf(walls: readonly WallNode[]): Body[] {
       wall.wallType !== 'curtain' &&
       wall.visible !== false,
   )
-  let miters: ReturnType<typeof calculateLevelMiters>
+  let miters: ReturnType<typeof calculateWallMiters>
   try {
-    miters = calculateLevelMiters(usable)
+    miters = calculateWallMiters(usable)
   } catch {
     return []
   }
@@ -205,7 +206,7 @@ export function readWallFaces(nodes: SceneNodes): WallFaceReading {
     if (levelRole(nodes, level).role === 'roof') continue
     const walls = nodesOnLevel(nodes, level.id).filter(
       (node): node is WallNode =>
-        node.type === 'wall' &&
+        isNativeWall(node) &&
         node.visible !== false &&
         node.wallType !== 'curtain' &&
         Array.isArray(node.start) &&

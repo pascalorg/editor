@@ -1,5 +1,4 @@
 'use client'
-
 import {
   type AnyNode,
   type AnyNodeId,
@@ -16,6 +15,8 @@ import {
   getResolvedElevatorDoorPanelStyle as getResolvedDoorPanelStyle,
   getResolvedElevatorDoorStyle as getResolvedDoorStyle,
   getResolvedElevatorShaftStyle as getResolvedShaftStyle,
+  isNativeSlab,
+  isNativeWall,
   resolveElevatorDimensions,
   resolveElevatorLevels,
   useInteractive,
@@ -64,7 +65,8 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { useShallow } from 'zustand/react/shallow'
-import { ElevatorInspectionOverlay, useElevatorInspection } from './inspection'
+import { PartOverlay } from '../shared/part-inspection'
+import { useElevatorCutaway } from './inspection'
 
 const DEFAULT_STRUCTURE_WHITE = '#f2f0ed'
 const SHAFT_WALL_COLOR = DEFAULT_STRUCTURE_WHITE
@@ -1022,7 +1024,7 @@ function getElevatorLevelContextNodes(
     result[level.id] = level
     for (const levelChildId of level.children) {
       const child = nodes[levelChildId as AnyNodeId]
-      if (child?.type === 'ceiling' || child?.type === 'wall' || child?.type === 'slab') {
+      if (child?.type === 'ceiling' || isNativeWall(child) || isNativeSlab(child)) {
         result[child.id] = child
       }
     }
@@ -1359,7 +1361,7 @@ export const ElevatorRenderer = ({
   node: ElevatorNode
   interactionEnabled?: boolean
 }) => {
-  const cutaway = useElevatorInspection((state) => state.nodeId === node.id && state.cutaway)
+  const cutaway = useElevatorCutaway((state) => state.nodeId === node.id)
   const ref = useRef<Group>(null!)
   const cabRef = useRef<Group>(null)
   const handlers = useNodeEvents(node, 'elevator')
@@ -1820,7 +1822,13 @@ export const ElevatorRenderer = ({
             )
           })}
         </group>
-        <ElevatorInspectionOverlay node={renderNode} source={ref} />
+        <PartOverlay
+          body={ref}
+          node={renderNode}
+          nodeId={node.id}
+          position={liveTransform?.position ?? renderNode.position}
+          rotation={liveTransform?.rotation ?? renderNode.rotation}
+        />
       </ElevatorCutawayContext.Provider>
     </ElevatorMaterialsContext.Provider>
   )

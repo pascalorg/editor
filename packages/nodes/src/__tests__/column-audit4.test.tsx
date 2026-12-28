@@ -25,15 +25,16 @@ import {
   useInteractionScope,
   usePlacementPreview,
 } from '@pascal-app/editor'
-import { CeilingSystem, RoofSystem, useViewer, WallSystem } from '@pascal-app/viewer'
+import { CeilingSystem, RoofSystem, useViewer } from '@pascal-app/viewer'
 import { events, type RootStore } from '@react-three/fiber'
-import { act, create } from '@react-three/test-renderer'
+import { act } from '@react-three/test-renderer'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D, Vector3 } from 'three'
 import { columnTopSurfaces } from '../column/surface'
 import { buildItemFloorplan, resolveItemTransform } from '../item/floorplan'
 import {
   boxAsset as asset,
   CatalogMover,
+  mountCompiled as create,
   installMountedScene,
   LevelScene,
   placementNode,
@@ -62,7 +63,6 @@ function Scene({ mover, child }: { mover?: Mover; child?: AnyNode }) {
           <MoveRegistryNodeTool node={child} />
         ))}
       <SceneSystems />
-      <WallSystem />
       <CeilingSystem />
       <RoofSystem />
     </>

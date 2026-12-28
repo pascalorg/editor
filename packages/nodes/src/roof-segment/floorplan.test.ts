@@ -6,6 +6,7 @@ import {
   RoofNode,
   type RoofSegmentNode,
 } from '@pascal-app/core'
+import { roofSegmentDefinition } from './definition'
 import { buildRoofSegmentFloorplan, getRoofSegmentPlanLinework } from './floorplan'
 
 function dutchSegment(overrides: Partial<RoofSegmentNode> = {}): RoofSegmentNode {
@@ -56,10 +57,6 @@ describe('getRoofSegmentPlanLinework', () => {
     expect(geometry.kind).toBe('group')
     expect(geometry.children.filter((child) => child.kind === 'circle')).toHaveLength(2)
     expect(geometry.children.some((child) => child.kind === 'polygon')).toBe(false)
-    expect(geometry.children.some((child) => child.kind === 'rotate-arrow')).toBe(false)
-    const resizeArrows = geometry.children.filter((child) => child.kind === 'move-arrow')
-    expect(resizeArrows).toHaveLength(1)
-    expect(resizeArrows[0]).toMatchObject({ payload: { mode: 'radial' } })
     expect(getRoofSegmentPlanLinework(node)).toEqual({
       ridges: [],
       hips: [],
@@ -220,33 +217,37 @@ describe('getRoofSegmentPlanLinework', () => {
 describe("a selected roof plane's handles", () => {
   const roof = RoofNode.parse({ id: 'roof_test', children: ['rseg_test'] })
   const node = dutchSegment({ parentId: roof.id, roofType: 'gable' })
-  const geometry = buildRoofSegmentFloorplan(node, {
-    parent: roof,
-    viewState: { selected: true },
-  } as GeometryContext) as Extract<FloorplanGeometry, { kind: 'group' }>
   const eave = getRoofSegmentVisibleTopBounds(node)
+  const at = (kind: string) =>
+    (
+      roofSegmentDefinition.handles as (n: RoofSegmentNode) => {
+        kind: string
+        axis?: string
+        latchGroup?: string
+        placement: { position: (n: RoofSegmentNode) => readonly [number, number, number] }
+      }[]
+    )(node)
+      .filter((handle) => handle.kind === kind && handle.axis !== 'y' && !handle.latchGroup)
+      .map((handle) => handle.placement.position(node))
 
-  test('the rotate handle sits past the eave corner, sized to a roof', () => {
-    const rotate = geometry.children.find((child) => child.kind === 'rotate-arrow')
-    expect(rotate).toMatchObject({ scale: 2 })
-    const [x, z] = (rotate as Extract<FloorplanGeometry, { kind: 'rotate-arrow' }>).point
-    expect(x).toBeGreaterThan(eave.maxX)
+  test('the plan draws none of its own: they come from its descriptors in both views', () => {
+    const geometry = buildRoofSegmentFloorplan(node, {
+      parent: roof,
+      viewState: { selected: true },
+    } as GeometryContext) as Extract<FloorplanGeometry, { kind: 'group' }>
+    expect(geometry.children.map((child) => child.kind)).toEqual(['polygon', 'polygon'])
+    expect(roofSegmentDefinition.floorplanAffordances).toBeUndefined()
+  })
+
+  test('the rotate handle sits past the eave', () => {
+    const [[, , z] = [0, 0, 0]] = at('angle')
     expect(z).toBeGreaterThan(eave.maxZ)
   })
 
   test('the resize arrows sit past the eaves and rakes', () => {
-    const arrows = geometry.children.filter(
-      (child): child is Extract<FloorplanGeometry, { kind: 'move-arrow' }> =>
-        child.kind === 'move-arrow',
-    )
+    const arrows = at('extent')
     expect(arrows).toHaveLength(4)
-    for (const { point } of arrows) {
-      expect(
-        point[0] > eave.maxX ||
-          point[0] < eave.minX ||
-          point[1] > eave.maxZ ||
-          point[1] < eave.minZ,
-      ).toBe(true)
-    }
+    for (const [x, , z] of arrows)
+      expect(x > eave.maxX || x < eave.minX || z > eave.maxZ || z < eave.minZ).toBe(true)
   })
 })

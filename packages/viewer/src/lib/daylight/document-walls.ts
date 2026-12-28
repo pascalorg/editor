@@ -3,6 +3,7 @@ import {
   type DoorNode,
   usesDocumentRoomGeometry as documentRoomGeometrySupported,
   type ItemNode,
+  isNativeWall,
   type RoomWallInput,
   resolveCutterHost,
   roomWallStation,
@@ -11,16 +12,17 @@ import {
   type WallNode,
   type WindowNode,
 } from '@pascal-app/core'
-import { type Box3, type Object3D, type Raycaster, ShapeUtils, Vector2, Vector3 } from 'three'
+import { Box3, type Object3D, type Raycaster, ShapeUtils, Vector2, Vector3 } from 'three'
+import type { CompilerStandIn } from '../../engine/compiler/stand-in'
 import { subscribeRoomGeometryInvalidations } from '../../systems/geometry/geometry-rebuild-notifications'
 import { subscribeWallRebuilds } from '../../systems/wall/wall-rebuild-notifications'
 import type { MapWalls } from './room-map'
 
 export type DocumentRoomWall = RoomWallInput & { levelIndex: number }
-const footprints = new Map<
+export type DocumentFootprints = Map<
   string,
   { revision: string; mapFootprints: [number, number][][]; value: MapWalls[] }
->()
+>
 
 function sameMapFootprints(a: [number, number][][], b: [number, number][][]): boolean {
   if (a === b) return true
@@ -50,8 +52,8 @@ const itemCutters = new WeakMap<
 // Asset swaps can retain the registered root. Producer notices invalidate only
 // the affected host's items, including in-place edits to nested cutter names.
 function invalidateWallItems(id: string) {
-  const node = useScene.document.view().nodes[id]
-  for (const child of node?.type === 'wall' ? (node.children ?? []) : [id]) {
+  const node = useScene.document.retainedView().nodes[id]
+  for (const child of isNativeWall(node) ? (node.children ?? []) : [id]) {
     const root = sceneRegistry.nodes.get(child)
     if (root) itemCutters.delete(root)
   }
@@ -83,12 +85,25 @@ function itemCutsWall(
     cached.children.some((child, index) => child !== root.children[index])
   ) {
     const names = new Set<string>()
-    root.traverse((object) => {
-      if ((object as Object3D & { isMesh?: boolean }).isMesh) {
-        const name = typeof object.userData.name === 'string' ? object.userData.name : object.name
+    if (root.userData.compilerStandIn) {
+      const frame = root as CompilerStandIn
+      const key = frame.compiler.identity.nodes.get(frame.nodeId)?.values().next().value
+      const model = key ? frame.compiler.identity.slots.get(key)?.primitive.cutterModel : undefined
+      model?.traverse((object) => {
+        const name = object.userData.name ?? object.name
         if (name === 'cutout' || name === 'cut:wall') names.add(name)
-      }
-    })
+      })
+      frame.compiler.forEachGeometry(frame.nodeId, (_geometry, _matrix, part) => {
+        const name = part.name
+        if (name === 'cutout' || name === 'cut:wall') names.add(name)
+      })
+    } else
+      root.traverse((object) => {
+        if ((object as Object3D & { isMesh?: boolean }).isMesh) {
+          const name = typeof object.userData.name === 'string' ? object.userData.name : object.name
+          if (name === 'cutout' || name === 'cut:wall') names.add(name)
+        }
+      })
     cached = {
       item,
       children: [...root.children],
@@ -111,20 +126,25 @@ export function hasWallItemCutters(
   })
 }
 
-export function documentWallFootprints(walls: DocumentRoomWall[]): MapWalls[] {
+// Retain exactly one build's walls. A fixed FIFO smaller than the scene evicts
+// every triangle array before the next pass can reuse its room-map tiles.
+export function documentWallFootprints(
+  walls: DocumentRoomWall[],
+  next: DocumentFootprints,
+  previous?: DocumentFootprints,
+): MapWalls[] {
   return walls.flatMap((wall) => {
     const cacheKey = `${wall.levelIndex}|${wall.id}`
     const revision = wall.revision
-    const cached = footprints.get(cacheKey)
-    if (cached) {
-      if (cached.revision === revision) return cached.value
-      // Height-only edits change wall.revision while keeping the 2D plan footprints identical;
-      // retain the triangulated array identity so RoomMap reuses unaffected tiles.
-      if (sameMapFootprints(cached.mapFootprints, wall.mapFootprints)) {
-        cached.revision = revision
-        cached.mapFootprints = wall.mapFootprints
-        return cached.value
-      }
+    const cached = previous?.get(cacheKey)
+    if (cached?.revision === revision) {
+      next.set(cacheKey, cached)
+      return cached.value
+    }
+    // A height edit changes the revision but can leave the plan intact.
+    if (cached && sameMapFootprints(cached.mapFootprints, wall.mapFootprints)) {
+      next.set(cacheKey, { revision, mapFootprints: wall.mapFootprints, value: cached.value })
+      return cached.value
     }
     const value = wall.mapFootprints.map((footprint) => {
       const points = footprint.map(([x, z]) => new Vector2(x, z))
@@ -135,8 +155,7 @@ export function documentWallFootprints(walls: DocumentRoomWall[]): MapWalls[] {
         ),
       }
     })
-    footprints.set(cacheKey, { revision, mapFootprints: wall.mapFootprints, value })
-    if (footprints.size > 4096) footprints.delete(footprints.keys().next().value!)
+    next.set(cacheKey, { revision, mapFootprints: wall.mapFootprints, value })
     return value
   })
 }
@@ -197,62 +216,77 @@ export function documentWallBlocks(
   return false
 }
 
-/** Built once per snapshot, queried per tile; long walls stay in a bounded overflow bucket. */
-export class DocumentWallGrid {
-  private readonly cells = new Map<string, DocumentRoomWall[]>()
-  private readonly bounds = new Map<DocumentRoomWall, number[]>()
-  private readonly overflow: DocumentRoomWall[] = []
+export function documentWallWorldBox(wall: DocumentRoomWall): Box3 {
+  let minX = Number.POSITIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (const [x, z] of wall.footprint) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  let maxY = Number.NEGATIVE_INFINITY
+  for (let i = 0; i < wall.top.length; i++) {
+    if (wall.top[i]! > maxY) maxY = wall.top[i]!
+  }
+  return new Box3(new Vector3(minX, wall.bottom, minZ), new Vector3(maxX, maxY, maxZ))
+}
 
-  constructor(walls: DocumentRoomWall[]) {
-    for (const wall of walls) {
-      const xs = wall.footprint.map(([x]) => x),
-        zs = wall.footprint.map(([, z]) => z)
-      const bounds = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]
-      this.bounds.set(wall, bounds)
-      const keys = this.keys(...(bounds as [number, number, number, number]))
-      if (!keys) {
-        this.overflow.push(wall)
-        continue
-      }
-      for (const key of keys) {
-        const bucket = this.cells.get(key) ?? []
-        bucket.push(wall)
-        this.cells.set(key, bucket)
-      }
+/** Opening probes need walls and doors at the probe's height, including
+ * geometry spanning multiple floors. Keep oversized bounds out of the grid. */
+export class RoomBoundsGrid<T> {
+  private readonly cells = new Map<string, number[]>()
+  private readonly entries: { value: T; box: Box3 }[] = []
+  private readonly overflow: number[] = []
+
+  add(value: T, box: Box3) {
+    const index = this.entries.push({ value, box }) - 1
+    const keys = this.keys(box)
+    if (!keys) {
+      this.overflow.push(index)
+      return
+    }
+    for (const key of keys) {
+      const bucket = this.cells.get(key)
+      if (bucket) bucket.push(index)
+      else this.cells.set(key, [index])
     }
   }
 
-  private keys(x0: number, z0: number, x1: number, z1: number): string[] | undefined {
-    const minX = Math.floor(x0 / 2),
-      minZ = Math.floor(z0 / 2),
-      maxX = Math.floor(x1 / 2),
-      maxZ = Math.floor(z1 / 2)
+  private keys(box: Box3): string[] | undefined {
+    if (box.isEmpty()) return []
+    const x0 = Math.floor(box.min.x / 3),
+      x1 = Math.floor(box.max.x / 3)
+    const y0 = Math.floor(box.min.y / 3),
+      y1 = Math.floor(box.max.y / 3)
+    const z0 = Math.floor(box.min.z / 3),
+      z1 = Math.floor(box.max.z / 3)
     if (
-      ![minX, minZ, maxX, maxZ].every(Number.isSafeInteger) ||
-      (maxX - minX + 1) * (maxZ - minZ + 1) > 4096
+      ![x0, x1, y0, y1, z0, z1].every(Number.isSafeInteger) ||
+      (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 4096
     )
       return
     const keys: string[] = []
-    for (let x = minX; x <= maxX; x++) for (let z = minZ; z <= maxZ; z++) keys.push(`${x},${z}`)
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) keys.push(`${x},${y},${z}`)
     return keys
   }
 
-  near(box: Box3): DocumentRoomWall[] {
-    const keys = this.keys(box.min.x, box.min.z, box.max.x, box.max.z)
-    const candidates = keys
-      ? new Set([...this.overflow, ...keys.flatMap((key) => this.cells.get(key) ?? [])])
-      : this.bounds.keys()
-    return [...candidates].filter((wall) => {
-      const [x0, z0, x1, z1] = this.bounds.get(wall)!
-      return (
-        wall.bottom <= box.max.y &&
-        Math.max(...wall.top) >= box.min.y &&
-        x0! <= box.max.x &&
-        x1! >= box.min.x &&
-        z0! <= box.max.z &&
-        z1! >= box.min.z
-      )
-    })
+  near(box: Box3): T[] {
+    const keys = this.keys(box)
+    if (!keys) return this.entries.filter((e) => e.box.intersectsBox(box)).map((e) => e.value)
+    const candidates = new Set(this.overflow)
+    for (const key of keys) {
+      const bucket = this.cells.get(key)
+      if (bucket) for (const index of bucket) candidates.add(index)
+    }
+    // Door matching takes the first hit in document order, even across cells.
+    const matches: number[] = []
+    for (const index of candidates)
+      if (this.entries[index]!.box.intersectsBox(box)) matches.push(index)
+    return matches.sort((a, b) => a - b).map((index) => this.entries[index]!.value)
   }
 }
 

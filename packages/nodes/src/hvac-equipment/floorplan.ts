@@ -1,5 +1,4 @@
 import type { FloorplanGeometry, FloorplanPoint, GeometryContext } from '@pascal-app/core'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { getHvacEquipmentPorts } from './ports'
 import type { HvacEquipmentNode } from './schema'
 
@@ -69,7 +68,7 @@ export function buildHvacEquipmentFloorplan(
       kind: 'circle',
       cx: port.position[0],
       cy: port.position[2],
-      r: (port.diameter * INCHES_TO_METERS) / 2,
+      r: port.diameter / 2,
       fill: port.system === 'supply' ? SUPPLY_COLOR : RETURN_COLOR,
       opacity: 0.85,
     })

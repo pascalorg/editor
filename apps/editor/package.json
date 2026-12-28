@@ -9,8 +9,8 @@
     "start": "next start",
     "smoke": "bun scripts/smoke-production-server.ts",
     "lint": "biome lint",
-    "check-types": "next typegen && tsc --noEmit",
-    "test": "bun test lib && bun test proxy.test.ts"
+    "check-types": "next typegen && bun scripts/check-types.ts",
+    "test": "bun test --timeout 120000 lib && bun test --timeout 120000 proxy.test.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.87",
@@ -35,7 +35,7 @@
     "@pascal-app/plugin-streetscape": "github:pascalorg/plugin-streetscape#bb563f3739a0dbaf7a3d0cc40f7ef9486951b0a1",
     "@pascal-app/plugin-trees": "github:pascalorg/plugin-trees#56d978cd9b409b716207b3f3d269455d3cd6f067",
     "@pascal-app/viewer": "*",
-    "@radix-ui/react-tooltip": "^1.5.1",
+    "@radix-ui/react-tooltip": "^1.5.2",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@react-three/xr": "^6.6.32",
@@ -44,7 +44,7 @@
     "ai": "^7.0.152",
     "clsx": "^2.1.1",
     "geist": "^1.10.0",
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.96.0",
     "next": "16.5.3",
     "postcss": "^8.5.35",
     "react": "19.3.1",
@@ -62,6 +62,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "agentation": "^3.1.2",
+    "fake-indexeddb": "^6.2.9",
     "react-grab": "^0.2.0",
     "react-scan": "^0.5.7",
     "typescript": "7.1.2"

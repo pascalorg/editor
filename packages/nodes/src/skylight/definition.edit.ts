@@ -4,7 +4,6 @@ import type {
   SkylightNode as SkylightNodeType,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { roofBindingFields } from '../shared/roof-binding-fields'
 import {
   closeSkylightOpenState,
   isOperableSkylightNode,
@@ -172,9 +171,7 @@ const skylightHandles: HandleDescriptor<SkylightNodeType>[] = [
 export const skylightEditContribution: NodeEditContribution<typeof SkylightNode> = {
   snapProfile: 'item',
   placement: {
-    placedFields: roofBindingFields,
-    family: 'hosted-opening',
-    options: { hosts: ['roof'], vertical: 'free' },
+    goesOn: [{ facing: 'slope', takes: 'light' }],
   },
 
   parametrics: skylightParametrics,

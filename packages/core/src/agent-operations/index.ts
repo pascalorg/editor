@@ -29,6 +29,7 @@ import { paint } from './paint'
 import { placeInRoom } from './place-in-room'
 import { placeItems } from './place-items'
 import { addPlanting } from './planting'
+import { queryBim } from './query-bim'
 import { reviewOpenings } from './review-openings'
 import { addRock } from './rock'
 import { ROOM_OPERATIONS } from './room-structure'
@@ -51,6 +52,11 @@ import './unreachable-rooms-check'
 import './usage-checks'
 
 export { inOneGo, type Steps } from '../lib/steps'
+export * from '../services/door-clearance'
+export * from '../services/layout-clearance'
+// The door check that reads an item's real shape, not the plain one of door-clearance.
+export { findBlockedDoors } from '../services/layout-clearance'
+export * from '../services/plan-geometry'
 export * from './achieved'
 export * from './add-column'
 export * from './add-fence'
@@ -72,7 +78,6 @@ export * from './create-stair'
 export * from './delete-node'
 export * from './design-brief'
 export * from './designs'
-export * from './door-clearance'
 export * from './duplicate-level'
 export * from './duplicate-node'
 export * from './find-by-type'
@@ -81,9 +86,6 @@ export * from './furnish-room'
 export * from './get-node'
 export * from './hedge'
 export * from './hosted-services'
-export * from './layout-clearance'
-// The door check that reads an item's real shape, not the plain one of door-clearance.
-export { findBlockedDoors } from './layout-clearance'
 export * from './level-height-fill'
 export * from './level-reads'
 export * from './level-target'
@@ -97,7 +99,6 @@ export * from './move-roofs'
 export * from './node-patch'
 export * from './paint'
 export * from './place-items'
-export * from './plan-geometry'
 export * from './planting'
 export * from './point-context'
 export * from './project-files'
@@ -133,6 +134,7 @@ const SINGLE_OPERATIONS = {
   fit_stair: fitStair,
   list_levels: listLevels,
   get_node: getNode,
+  query_bim: queryBim,
   get_level_summary: getLevelSummary,
   get_walls: getWalls,
   get_zones: getZones,

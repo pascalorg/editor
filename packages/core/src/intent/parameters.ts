@@ -1,7 +1,6 @@
 import type {
   AssemblyPartSpec,
   ElementLike,
-  ElementShapeSource,
   ElementTypeNode,
   ParamSpec,
   ParamValue,
@@ -39,7 +38,10 @@ const RECIPE_DIMENSIONS: Readonly<Record<string, readonly ParamSpec[]>> = {
 }
 
 /** The recipe's dimensions, when its box reads them: a round or contract profile does not. */
-function recipeDimensions(type: ElementTypeNode | undefined, shape?: ElementShapeSource) {
+function recipeDimensions(
+  type: ElementTypeNode | undefined,
+  shape?: ElementTypeNode['shapeSource'],
+) {
   if (shape?.kind !== 'recipe' || shape.version !== 1) return []
   if (shape.recipeId === 'pascal:extruded-profile') {
     const profile = type?.params.profile ?? 'rectangle'
@@ -51,7 +53,7 @@ function recipeDimensions(type: ElementTypeNode | undefined, shape?: ElementShap
 /** A type's declared parameters, plus the dimensions its recipe reads that it does not declare. */
 export function elementParamSchema(
   type: ElementTypeNode | undefined,
-  shape: ElementShapeSource | undefined,
+  shape: ElementTypeNode['shapeSource'] | undefined,
 ): ParamSpec[] {
   const own = type?.paramSchema ?? []
   return [

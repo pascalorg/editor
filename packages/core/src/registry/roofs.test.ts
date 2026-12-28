@@ -19,7 +19,7 @@ function registerKinds() {
   const kind = (name: string, schema: typeof RoofNode | typeof Lamp) =>
     registerNode({
       kind: name,
-      schemaVersion: 1,
+      ...(name === 'roof' ? { elementBase: true, schemaVersion: 5 } : { schemaVersion: 1 }),
       schema,
       category: 'structure',
       defaults: () => ({}),
@@ -101,7 +101,7 @@ describe('a roof holds the faces of kinds that roof', () => {
   test('a roof saved holding another kind still edits', () => {
     useScene.setState({
       nodes: {
-        [roof.id]: { ...roof, children: [lamp.id] },
+        [roof.id]: { ...roof, parentId: null, containedIn: null, children: [lamp.id] },
         [lamp.id]: { ...lamp, parentId: roof.id },
       } as Record<AnyNodeId, AnyNode>,
       rootNodeIds: [roof.id],

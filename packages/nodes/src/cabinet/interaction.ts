@@ -54,6 +54,16 @@ export function stopCabinetAnimation(nodeId: AnyNodeId) {
   notify(nodeId, false)
 }
 
+/** An edit takes over how far the doors stand open: what was moving them stops, writing nothing. */
+export function dropCabinetAnimation(nodeId: AnyNodeId) {
+  const animation = activeAnimations.get(nodeId)
+  if (!animation) return
+  window.cancelAnimationFrame(animation.frame)
+  activeAnimations.delete(nodeId)
+  useLiveNodeOverrides.getState().clearFields(nodeId, ['operationState'])
+  notify(nodeId, false)
+}
+
 export function animateCabinetOperationState(nodeId: AnyNodeId, target: 0 | 1) {
   const existing = activeAnimations.get(nodeId)
   if (existing) {

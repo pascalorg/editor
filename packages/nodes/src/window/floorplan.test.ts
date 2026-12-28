@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   type FloorplanGeometry,
   type GeometryContext,
+  initializeWallLayout,
   LevelNode,
   WallNode,
   WindowNode,
@@ -61,8 +62,20 @@ describe('buildWindowFloorplan wall-local plane offset', () => {
 
 describe('buildWindowFloorplan at a corner window', () => {
   // Two 0.2 m walls meeting at the origin, inside the corner toward +x and +z.
-  const wallA = WallNode.parse({ id: 'wall_a', start: [4, 0], end: [0, 0], thickness: 0.2 })
-  const wallB = WallNode.parse({ id: 'wall_b', start: [0, 0], end: [0, 3], thickness: 0.2 })
+  const wallA = WallNode.parse({
+    id: 'wall_a',
+    parentId: 'level_corner',
+    start: [4, 0],
+    end: [0, 0],
+    thickness: 0.2,
+  })
+  const wallB = WallNode.parse({
+    id: 'wall_b',
+    parentId: 'level_corner',
+    start: [0, 0],
+    end: [0, 3],
+    thickness: 0.2,
+  })
   const windowA = WindowNode.parse({
     id: 'window_a',
     parentId: wallA.id,
@@ -79,6 +92,7 @@ describe('buildWindowFloorplan at a corner window', () => {
     width: 1,
     corner: { end: 'start', partnerId: 'window_a', post: 'none' },
   })
+  initializeWallLayout([wallA, wallB, windowA, windowB])
   const nodes: Record<string, unknown> = {
     [wallA.id]: wallA,
     [wallB.id]: wallB,

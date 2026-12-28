@@ -3,7 +3,7 @@ import type {
   TurbineVentNode as TurbineVentNodeType,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { roofBindingFields } from '../shared/roof-binding-fields'
+import { placeRoofVent } from '../roof-vent/placement'
 import { turbineVentPaint } from './paint'
 import { turbineVentParametrics } from './parametrics'
 import type { TurbineVentNode } from './schema'
@@ -64,9 +64,8 @@ const turbineVentHandles: HandleDescriptor<TurbineVentNodeType>[] = [
 export const turbineVentEditContribution: NodeEditContribution<typeof TurbineVentNode> = {
   snapProfile: 'item',
   placement: {
-    placedFields: roofBindingFields,
-    family: 'place-on-surface',
-    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+    plan: placeRoofVent,
+    goesOn: [{ facing: 'slope', takes: 'fixing' }],
   },
 
   capabilities: {

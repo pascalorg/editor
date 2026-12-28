@@ -9,7 +9,7 @@ import {
 } from '@pascal-app/core'
 import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { floorStepFixture } from '../../../../core/src/systems/slab/__fixtures__/floor-step'
-import { generateExtrudedWall } from './wall-system'
+import { generateExtrudedWall } from './wall-geometry'
 
 const cleanups: Array<() => void> = []
 afterEach(() => {
@@ -287,6 +287,7 @@ test('a floor-length window removes wall fill where the plate supplies the step'
   const { walls, divider, slabs, nodes, door } = floorStepFixture()
   const window = WindowNode.parse({
     ...door,
+    shapeSource: undefined,
     id: 'window_step',
     type: 'window',
     openingKind: 'window',

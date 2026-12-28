@@ -21,6 +21,7 @@ import {
 } from '../lib/scene'
 
 const AUTOSAVE_DEBOUNCE_MS = 1000
+const MAX_RETRY_MS = 30_000
 const STRUCTURAL_NODE_COUNT = 4
 
 export function isSuspiciousNodeDrop(previousNodeCount: number, currentNodeCount: number) {
@@ -102,14 +103,16 @@ export type SaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'paused' | 'e
 
 /** How long `flushSave` keeps writing while new edits keep arriving before it gives up. */
 const FLUSH_TIMEOUT_MS = 10_000
+/** How long `flushSave` waits before trying again while a save is held (history paused, scene read-only). */
+const FLUSH_HELD_RETRY_MS = 50
 
 /**
  * Why `flushSave` could not get the editor's edits written:
- * - `loading`: a scene is still loading, so the store holds nothing to write yet.
+ * - `loading`: a scene is still loading (or only partly loaded), so the store holds nothing to write yet.
  * - `paused`: a version preview is open, and saving waits for it to close.
  * - `blocked`: the write would drop a populated scene to a bare scaffold (the wipe guard).
  * - `failed`: serializing or writing failed.
- * - `busy`: edits kept arriving for as long as the flush waited.
+ * - `busy`: edits kept arriving, or saving stayed held, for as long as the flush waited.
  */
 export type SaveFlushFailure = 'loading' | 'paused' | 'blocked' | 'failed' | 'busy'
 
@@ -220,12 +223,38 @@ export function useAutoSave({
     const storedNodeCount = createStoredNodeCountTracker(useScene.document.nodeCount)
     const observedCommits = new WeakSet<object>()
     let dirtyCommit: object | undefined
+    let exitingCommit: object | undefined
+    let retryDelay = AUTOSAVE_DEBOUNCE_MS
+    /** What took nodes away since the last save was not the person's own edit, nor an undo. */
+    let unexplained = false
+    /** How many nodes are left when it was. */
+    let explainedCount: number | undefined
     const stopTrackingLoads = useScene.document.subscribe(() => {
-      if (isLoadingSceneRef.current && !isScenePreviewing())
+      if (isLoadingSceneRef.current && !useScene.document.isPartialLoad && !isScenePreviewing())
         storedNodeCount.trackLoadedGraph(useScene.document.nodeCount)
     })
 
+    function schedule(delay = AUTOSAVE_DEBOUNCE_MS) {
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
+      saveTimeoutRef.current = setTimeout(() => {
+        saveTimeoutRef.current = undefined
+        void executeSave()
+      }, delay)
+    }
+
+    function retry() {
+      setSaveStatus('error')
+      if (!hasDirtyChangesRef.current || pendingSaveRef.current) return
+      schedule(retryDelay)
+      retryDelay = Math.min(MAX_RETRY_MS, retryDelay * 2)
+    }
+
     function executeSave(): Promise<SaveOutcome> {
+      // A write already in flight only arms the follow-up; a flush waits on that write itself.
+      if (isSavingRef.current) {
+        pendingSaveRef.current = true
+        return Promise.resolve('retry')
+      }
       const save = writeSave()
       inFlightSaveRef.current = save
       void save.finally(() => {
@@ -240,13 +269,21 @@ export function useAutoSave({
         pendingSaveRef.current = true
         return 'retry'
       }
-      if (isLoadingSceneRef.current || isVersionPreviewModeRef.current) {
+      if (
+        isLoadingSceneRef.current ||
+        useScene.document.isPartialLoad ||
+        isVersionPreviewModeRef.current ||
+        !useScene.temporal.getState().isTracking ||
+        useScene.getState().readOnly
+      ) {
         pendingSaveRef.current = true
         setSaveStatus('paused')
         return 'paused'
       }
 
       const savingCommit = dirtyCommit
+      exitingCommit = undefined
+      const trustedCount = explainedCount
       const savingEpoch = loadEpochRef.current
       isSavingRef.current = true
       pendingSaveRef.current = false
@@ -258,7 +295,12 @@ export function useAutoSave({
           serialized = await serializer.checkpoint(
             hasSaveDrafts() ? getSavedSceneDocument() : undefined,
           )
-          if (loadEpochRef.current !== savingEpoch || isLoadingSceneRef.current) return 'stale'
+          if (
+            loadEpochRef.current !== savingEpoch ||
+            isLoadingSceneRef.current ||
+            useScene.document.isPartialLoad
+          )
+            return 'stale'
         } else {
           sceneGraph = getSavedSceneDocument() as SceneGraph
           if (onSaveSerializedRef.current)
@@ -273,6 +315,7 @@ export function useAutoSave({
         const previousNodeCount = storedNodeCount.count
         if (
           guardAgainstSceneWipeRef.current &&
+          trustedCount !== currentNodeCount &&
           isSuspiciousNodeDrop(previousNodeCount, currentNodeCount)
         ) {
           console.warn(
@@ -288,7 +331,11 @@ export function useAutoSave({
         else saveSceneToLocalStorage(sceneGraph!)
         if (loadEpochRef.current !== savingEpoch) return 'stale'
         storedNodeCount.trackLoadedGraph(currentNodeCount)
-        if (dirtyCommit === savingCommit) hasDirtyChangesRef.current = false
+        retryDelay = AUTOSAVE_DEBOUNCE_MS
+        if (dirtyCommit === savingCommit) {
+          hasDirtyChangesRef.current = false
+          unexplained = false
+        }
         setSaveStatus(hasDirtyChangesRef.current ? 'pending' : 'saved')
         return 'saved'
       } catch (error) {
@@ -297,18 +344,16 @@ export function useAutoSave({
           pendingSaveRef.current = true
           return 'retry'
         }
-        setSaveStatus('error')
+        retry()
         return 'failed'
       } finally {
-        isSavingRef.current = false
-
-        if (pendingSaveRef.current) {
-          pendingSaveRef.current = false
-          setSaveStatus('pending')
-          saveTimeoutRef.current = setTimeout(() => {
-            saveTimeoutRef.current = undefined
-            executeSave()
-          }, AUTOSAVE_DEBOUNCE_MS)
+        if (loadEpochRef.current === savingEpoch) {
+          isSavingRef.current = false
+          if (pendingSaveRef.current) {
+            pendingSaveRef.current = false
+            setSaveStatus('pending')
+            schedule()
+          }
         }
       }
     }
@@ -316,7 +361,7 @@ export function useAutoSave({
     executeSaveRef.current = executeSave
 
     const unsubscribe = subscribeSceneCommits((commit) => {
-      if (observedCommits.has(commit.patch)) return
+      if (useScene.document.isPartialLoad || observedCommits.has(commit.patch)) return
       observedCommits.add(commit.patch)
       if (isLoadingSceneRef.current) {
         storedNodeCount.trackLoadedGraph(useScene.document.nodeCount)
@@ -343,6 +388,13 @@ export function useAutoSave({
       )
         return
       dirtyCommit = commit.patch
+      retryDelay = AUTOSAVE_DEBOUNCE_MS
+      // An edit keeps the project's root. A scene swapped out from under the editor brings its own.
+      const removes = patch.nodeDeletes.length > patch.nodeCreates.length
+      if (commit.replay) unexplained = false
+      else if (removes && (commit.author || patch.nodeDeletes.some(({ node }) => !node.parentId)))
+        unexplained = true
+      explainedCount = unexplained ? undefined : useScene.document.nodeCount
       hasDirtyChangesRef.current = true
       onDirtyRef.current?.()
       setSaveStatus('pending')
@@ -352,12 +404,7 @@ export function useAutoSave({
         return
       }
 
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
-
-      saveTimeoutRef.current = setTimeout(() => {
-        saveTimeoutRef.current = undefined
-        executeSave()
-      }, AUTOSAVE_DEBOUNCE_MS)
+      schedule()
     })
 
     // Flush any unsaved change while the page is going away. The network
@@ -368,19 +415,28 @@ export function useAutoSave({
     function flushOnExit() {
       // What is on screen may be a preview: write the live scene, never that.
       endScenePreview()
-      if (isVersionPreviewModeRef.current || !hasDirtyChangesRef.current) return
-      const document = isLoadingSceneRef.current ? null : getSavedSceneDocument()
+      if (
+        isVersionPreviewModeRef.current ||
+        !hasDirtyChangesRef.current ||
+        exitingCommit === dirtyCommit ||
+        !useScene.temporal.getState().isTracking ||
+        useScene.getState().readOnly
+      )
+        return
+      const loading = isLoadingSceneRef.current || useScene.document.isPartialLoad
+      const document = loading ? null : getSavedSceneDocument()
       const currentNodeCount =
         !document || document.nodes === useScene.getState().nodes
           ? useScene.document.nodeCount
           : Object.keys(document.nodes).length
       const previousNodeCount = storedNodeCount.count
       const decision = decideExitFlush({
-        isLoadingScene: isLoadingSceneRef.current,
+        isLoadingScene: loading,
         hasDirtyChanges: hasDirtyChangesRef.current,
         storedNodeCount: previousNodeCount,
         currentNodeCount,
-        guardAgainstSceneWipe: guardAgainstSceneWipeRef.current,
+        guardAgainstSceneWipe:
+          guardAgainstSceneWipeRef.current && explainedCount !== currentNodeCount,
       })
       if (decision === 'skip-clean') return
       if (decision === 'skip-loading') {
@@ -407,7 +463,8 @@ export function useAutoSave({
       } = document!
       const flushingEpoch = loadEpochRef.current
 
-      hasDirtyChangesRef.current = false
+      const flushingCommit = dirtyCommit
+      exitingCommit = flushingCommit
       const sceneGraph = {
         nodes,
         rootNodeIds,
@@ -426,20 +483,62 @@ export function useAutoSave({
       if (exitSave) {
         exitSave
           .then(() => {
-            if (loadEpochRef.current === flushingEpoch)
+            if (loadEpochRef.current === flushingEpoch && exitingCommit === flushingCommit)
               storedNodeCount.trackLoadedGraph(currentNodeCount)
           })
           .catch(() => {
-            if (loadEpochRef.current === flushingEpoch) hasDirtyChangesRef.current = true
+            if (
+              loadEpochRef.current !== flushingEpoch ||
+              exitingCommit !== flushingCommit ||
+              dirtyCommit !== flushingCommit ||
+              !hasDirtyChangesRef.current
+            )
+              return
+            exitingCommit = undefined
+            if (!isSavingRef.current) retry()
           })
       } else {
         saveSceneToLocalStorage(sceneGraph)
         storedNodeCount.trackLoadedGraph(currentNodeCount)
+        hasDirtyChangesRef.current = false
       }
     }
 
     window.addEventListener('beforeunload', flushOnExit)
     window.addEventListener('pagehide', flushOnExit)
+
+    // A keepalive request is best effort. A restored page still needs a
+    // confirmed write, including when navigation was cancelled.
+    function wake() {
+      if (
+        !hasDirtyChangesRef.current ||
+        isSavingRef.current ||
+        isLoadingSceneRef.current ||
+        isVersionPreviewModeRef.current ||
+        useScene.getState().readOnly ||
+        !useScene.temporal.getState().isTracking
+      )
+        return
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
+      saveTimeoutRef.current = undefined
+      void executeSave()
+    }
+    function visibilityChanged() {
+      if (document.visibilityState === 'visible') wake()
+    }
+    window.addEventListener('pageshow', wake)
+    window.addEventListener('online', wake)
+    if (typeof document !== 'undefined')
+      document.addEventListener('visibilitychange', visibilityChanged)
+    const resume = () => {
+      if (pendingSaveRef.current && !saveTimeoutRef.current) wake()
+    }
+    const stopWatchingHistory = useScene.temporal.subscribe((state, previous) => {
+      if (state.isTracking && !previous.isTracking) resume()
+    })
+    const stopWatchingLock = useScene.subscribe((state, previous) => {
+      if (previous.readOnly && !state.readOnly) resume()
+    })
 
     // A save that came due under a held preview was deferred; the live scene is back.
     const stopWatchingPreview = subscribeScenePreview((previewing) => {
@@ -449,13 +548,22 @@ export function useAutoSave({
     })
 
     return () => {
+      stopWatchingHistory()
+      stopWatchingLock()
+      window.removeEventListener('pageshow', wake)
+      window.removeEventListener('online', wake)
+      if (typeof document !== 'undefined')
+        document.removeEventListener('visibilitychange', visibilityChanged)
       stopWatchingPreview()
       stopTrackingLoads()
       executeSaveRef.current = null
       window.removeEventListener('beforeunload', flushOnExit)
       window.removeEventListener('pagehide', flushOnExit)
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
+      saveTimeoutRef.current = undefined
       flushOnExit()
+      loadEpochRef.current++
+      isSavingRef.current = false
       unsubscribe()
       serializer?.dispose()
     }
@@ -495,7 +603,7 @@ export function useAutoSave({
   // through the same `executeSave` so the wipe guard and status callbacks stay
   // in the loop. A write already in flight only arms the follow-up.
   const saveNow = useCallback(() => {
-    if (isLoadingSceneRef.current) return
+    if (isLoadingSceneRef.current || useScene.document.isPartialLoad) return
     endScenePreview()
 
     if (saveTimeoutRef.current) {
@@ -519,7 +627,8 @@ export function useAutoSave({
     const deadline = Date.now() + FLUSH_TIMEOUT_MS
     let mustWrite = force
     for (;;) {
-      if (isLoadingSceneRef.current) throw new SaveFlushError('loading')
+      if (isLoadingSceneRef.current || useScene.document.isPartialLoad)
+        throw new SaveFlushError('loading')
       if (isVersionPreviewModeRef.current) throw new SaveFlushError('paused')
       const inFlight = inFlightSaveRef.current
       if (inFlight) {
@@ -540,12 +649,20 @@ export function useAutoSave({
       const outcome = await execute()
       if (outcome === 'blocked' || outcome === 'failed') throw new SaveFlushError(outcome)
       if (outcome === 'saved') mustWrite = false
+      // A save held while history is paused or the scene is read-only waits for that to lift.
+      if (outcome === 'paused')
+        await new Promise((resolve) => setTimeout(resolve, FLUSH_HELD_RETRY_MS))
       // `retry`, `stale` and `paused` go round again: the checks above settle them.
     }
   }, [])
 
   const beginSceneLoad = useCallback(() => {
     loadEpochRef.current++
+    if (isSavingRef.current) {
+      isSavingRef.current = false
+      pendingSaveRef.current = false
+      hasDirtyChangesRef.current = false
+    }
     isLoadingSceneRef.current = true
   }, [])
 

@@ -11,6 +11,7 @@ import {
   getMaxRoofRectHeightFromAnchor,
   getMaxRoofRectWidthFromAnchor,
   getRoofSegmentWallFace,
+  isNativeRoof,
   openingHostFacing,
   roofFacePointToSegment,
 } from '@pascal-app/core'
@@ -98,7 +99,7 @@ export function getRoofHostedOpeningLevelId(
   const segment = node.parentId ? nodes[node.parentId] : undefined
   if (segment?.type !== 'roof-segment') return null
   const roof = segment.parentId ? nodes[segment.parentId] : undefined
-  if (roof?.type !== 'roof') return null
+  if (!isNativeRoof(roof)) return null
   return (roof.parentId as AnyNodeId | null) ?? null
 }
 
@@ -144,7 +145,7 @@ export function getRoofHostedOpeningPlanPoint(
   const segment = node.parentId ? (nodes[node.parentId] as RoofSegmentNode | undefined) : undefined
   if (segment?.type !== 'roof-segment' || !node.roofFace) return null
   const roof = segment.parentId ? (nodes[segment.parentId] as RoofNode | undefined) : undefined
-  if (roof?.type !== 'roof') return null
+  if (!isNativeRoof(roof)) return null
 
   const rotate = (x: number, z: number, yaw: number): [number, number] => [
     x * Math.cos(yaw) + z * Math.sin(yaw),

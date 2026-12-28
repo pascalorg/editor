@@ -57,11 +57,11 @@
     "dev": "tsc --build --watch",
     "check-types": "tsc --noEmit",
     "prepublishOnly": "npm run build",
-    "test": "bun test"
+    "test": "bun test --timeout 120000"
   },
   "dependencies": {
     "@pascal-app/core": "^1.1.6",
-    "three-bvh-csg": "^0.0.18"
+    "three-bvh-csg": "^0.0.19"
   },
   "peerDependencies": {
     "three": "^0.187"

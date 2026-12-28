@@ -8,12 +8,13 @@ import {
 } from '../lib/foundation-wall'
 import { lotOverhang } from '../lib/site-placement'
 import { type LevelNode, railingWallDefaults, WallNode } from '../schema'
+import { levelWalls, planDrawnJoins } from '../systems/wall/wall-authoring'
 import { normalizeWallCurveOffset } from '../systems/wall/wall-curve'
 import { WALL_MIN_LENGTH } from '../systems/wall/wall-topology'
 import { applySceneChanges } from './apply-changes'
 import { targetLevel } from './level-target'
 import { refuseRoofLevel } from './roof-writes'
-import { queryNodes } from './scene-queries'
+import { queryWalls } from './scene-queries'
 import type { AgentOperation } from './types'
 import { wallTypePatch } from './wall-type'
 
@@ -43,7 +44,7 @@ export const addWall: AgentOperation<AddWallInput> = (nodes, input, context) => 
   const curveOffset = input.curveOffset
     ? normalizeWallCurveOffset({ start, end }, input.curveOffset)
     : 0
-  const walls = queryNodes(nodes, { type: 'wall' }).length
+  const walls = queryWalls(nodes).length
   const assembly = input.type === undefined ? {} : wallTypePatch(nodes, input.type)
   const drawn = WallNode.parse({
     name: `Wall ${walls + 1}`,
@@ -69,7 +70,7 @@ export const addWall: AgentOperation<AddWallInput> = (nodes, input, context) => 
     : (withFoundationConstruction(
         nodes,
         level.id,
-        [...queryNodes<WallNode>(nodes, { type: 'wall', parentId: level.id }), drawn],
+        [...queryWalls(nodes, level.id), drawn],
         [drawn],
         { thickness: input.thickness, ...assembly },
       ) as [WallNode])
@@ -82,7 +83,12 @@ export const addWall: AgentOperation<AddWallInput> = (nodes, input, context) => 
     input.thickness === undefined &&
     levelHoldsFoundationWalls(nodes, level.id)
   // the wall's mitred band, curve and all: what crosses the lot line, not only its centreline
-  const after = applySceneChanges(nodes, { create: [{ node: wall, parentId: level.id }] })
+  const update = planDrawnJoins(levelWalls(nodes, level.id), level.id, [], [wall])
+  const changes = {
+    create: [{ node: wall, parentId: level.id }],
+    ...(update.length ? { update } : {}),
+  }
+  const after = applySceneChanges(nodes, changes)
   const site = lotOverhang(
     after,
     level.id,
@@ -119,7 +125,7 @@ export const addWall: AgentOperation<AddWallInput> = (nodes, input, context) => 
           : ''
       }`,
     },
-    changes: { create: [{ node: wall, parentId: level.id }] },
+    changes,
   }
 }
 

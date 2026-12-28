@@ -8,6 +8,7 @@ import {
   getLevelElevations,
   isRestoringSceneHistory,
   nodeRegistry,
+  queryNodes,
   type RevealPhase,
   type SceneCommit,
   sceneRegistry,
@@ -16,7 +17,8 @@ import {
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Box3, type Object3D, Vector3 } from 'three'
+import { Box3, Group, Mesh, type Object3D, Vector3 } from 'three'
+import type { CompilerStandIn } from '../../engine/compiler/stand-in'
 import { DustPool, emitAlongBase, emitAroundFoot } from '../../lib/construction-dust'
 import { requestViewerFrame } from '../../lib/frame-demand'
 import { SCENE_LAYER } from '../../lib/layers'
@@ -76,6 +78,7 @@ import {
   type PlayedStyle,
   setRevealWipe,
 } from '../../lib/reveal-wipe'
+import { worldBounds } from '../../lib/world-bounds'
 import useViewer from '../../store/use-viewer'
 import { invalidateRoomGeometry } from '../geometry/geometry-rebuild-notifications'
 import { releaseLevel, setHeldLevelY } from '../level/level-hold'
@@ -141,7 +144,7 @@ const coverBox = new Box3()
 /** The sweep over what is drawn under `root`, and the time it takes in `range`. */
 function planCover(root: Object3D, range: CoverRange): Cover {
   root.updateWorldMatrix(true, true)
-  const sweep = coverSweepOf(coverBox.setFromObject(root))
+  const sweep = coverSweepOf(worldBounds(root, coverBox))
   return { sweep, durationMs: coverDurationMs(sweep, range) }
 }
 
@@ -473,6 +476,13 @@ const assemblyListeners = new Map<string, Set<(assembling: boolean) => void>>()
 const tickListeners = new Set<() => void>()
 
 function notifyPending(id: string) {
+  const root = sceneRegistry.nodes.get(id)
+  if (root?.userData.compilerStandIn)
+    (root as import('../../engine/compiler/stand-in').CompilerStandIn).compiler.setVisibility(
+      'node',
+      id,
+      { visible: !isRevealWaiting(id) },
+    )
   const listeners = pendingListeners.get(id)
   if (listeners) for (const listener of [...listeners]) listener()
 }
@@ -514,7 +524,8 @@ export function isNodeRevealing(id: string): boolean {
 function released(candidate: RevealCandidate) {
   notifyPending(candidate.id)
   if (candidate.style !== 'cut') return
-  const hostId = useScene.getState().nodes[candidate.id as AnyNodeId]?.parentId as AnyNodeId | null
+  const hostId = useScene.document.retainedView().nodes[candidate.id as AnyNodeId]
+    ?.parentId as AnyNodeId | null
   if (hostId) {
     invalidateRoomGeometry(hostId)
     useScene.getState().markDirty(hostId)
@@ -959,7 +970,7 @@ function dropGlidePose(id: string) {
 
 /** The reveal is quiet: the queued moves begin, a beat apart, or are said at once where they cannot glide. */
 function flushChanges(now: number) {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   const waiting = changeQueue.filter((change) => nodes[change.id as AnyNodeId])
   for (const change of changeQueue) if (!nodes[change.id as AnyNodeId]) dropGlidePose(change.id)
   changeQueue = []
@@ -1031,7 +1042,7 @@ function startEdit(change: ChangeCandidate, now: number) {
 function stepGlides(now: number) {
   const dt = Math.min(0.05, Math.max(0, (now - glideClockMs) / 1000))
   glideClockMs = now
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   for (const glide of [...glides.values()]) {
     const { change } = glide
     const root = sceneRegistry.nodes.get(change.id)
@@ -1118,7 +1129,7 @@ function revealCandidates(commit: SceneCommit, at: ConstructionRevealLevel): Sta
   for (const id in current.nodes) {
     if (before.nodes[id as AnyNodeId]) continue
     const node = current.nodes[id as AnyNodeId]
-    if (!node || nodeRegistry.get(node.type)?.capabilities?.reveal) continue
+    if (!node || nodeRegistry.forNode(node)?.capabilities?.reveal) continue
     const hostId = node.parentId as string | null
     const host = hostId ? (pending.get(hostId) ?? active.get(hostId)?.candidate) : undefined
     // Under a host still waiting or moving in, it is drawn inside it and comes in with it.
@@ -1144,7 +1155,7 @@ function revealCandidates(commit: SceneCommit, at: ConstructionRevealLevel): Sta
 /** The author's own eye on a level (the sidebar's) is the one thing that keeps its work out of sight. */
 function levelHiddenByAuthor(levelId: string | null): boolean {
   if (!levelId) return false
-  const level = useScene.getState().nodes[levelId as AnyNodeId]
+  const level = useScene.document.retainedView().nodes[levelId as AnyNodeId]
   return level?.type === 'level' && level.visible === false
 }
 
@@ -1242,7 +1253,7 @@ function startReveal(candidate: RevealCandidate, now: number, animate: boolean) 
   if (!pending.delete(candidate.id)) return
   planned.delete(candidate.id)
   // A node shows only inside its host: a host still waiting starts with it.
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   let parentId = nodes[candidate.id as AnyNodeId]?.parentId as AnyNodeId | null | undefined
   for (let guard = 0; parentId && guard < 32; guard += 1) {
     const host = pending.get(parentId)
@@ -1335,7 +1346,8 @@ function puffAroundFoot(reveal: ActiveReveal, root: Object3D, now: number) {
 }
 
 function stepReveal(reveal: ActiveReveal, now: number) {
-  const { nodes, dirtyNodes } = useScene.getState()
+  const { dirtyNodes } = useScene.getState()
+  const { nodes } = useScene.document.retainedView()
   if (!nodes[reveal.id as AnyNodeId] || levelHiddenByAuthor(reveal.levelId))
     return endReveal(reveal)
   const root = sceneRegistry.nodes.get(reveal.id)
@@ -1398,7 +1410,7 @@ function stepReveal(reveal: ActiveReveal, now: number) {
 }
 
 const climbToBuilding = (id: string): string | null => {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   let node = nodes[id as AnyNodeId]
   for (let guard = 0; node && guard < 32; guard += 1) {
     if (node.type === 'building') return node.id
@@ -1417,14 +1429,21 @@ const liftsPlay = () => revealLevel() === 'full' || revealLevel() === 'framing'
  * A phase starts: what declares it clears for it (a roof, for the furnishing) in the same building
  * asks to lift. It lifts as soon as it is built and done revealing.
  */
+function liftCandidates(nodes: Record<string, AnyNode>) {
+  const type = []
+  for (const [kind, def] of nodeRegistry.kindEntries())
+    if (def.capabilities?.reveal?.clears) type.push(kind)
+  return queryNodes(nodes, { type })
+}
+
 function wantLifts(phase: RevealPhase, levelId: string | null, skip?: ReadonlySet<string>) {
   if (!liftsPlay()) return
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   const building = levelId ? climbToBuilding(levelId) : null
-  for (const id in nodes) {
+  for (const node of liftCandidates(nodes)) {
+    const id = node.id
     if (skip?.has(id)) continue
-    const node = nodes[id as AnyNodeId]
-    const clears = node && nodeRegistry.get(node.type)?.capabilities?.reveal?.clears
+    const clears = node && nodeRegistry.forNode(node)?.capabilities?.reveal?.clears
     if (!clears || clears.for !== phase) continue
     if (building && climbToBuilding(id) !== building) continue
     const held = lifts.get(id)
@@ -1486,7 +1505,7 @@ function stepLifts(now: number) {
     changeLiftReleaseAt = null
     releaseLifts('furnishing', now)
   }
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   for (const [id, want] of [...liftWanted]) {
     if (!nodes[id as AnyNodeId]) {
       liftWanted.delete(id)
@@ -1779,6 +1798,28 @@ function planBack(
   return planLazyRetract(asked, at, lazyRetractTimingAt(speed), lazyTimingAt(speed))
 }
 
+function ghostParent(object?: Object3D) {
+  return object?.userData.compilerStandIn
+    ? (object as CompilerStandIn).compiler.root
+    : object?.parent
+}
+function copyForDeletion(original: Object3D) {
+  if (!original.userData.compilerStandIn) return original.clone(true)
+  const frame = original as CompilerStandIn
+  frame.updateWorldMatrix(true, false)
+  const copy = new Group()
+  frame.matrix.decompose(copy.position, copy.quaternion, copy.scale)
+  const inverse = frame.matrixWorld.clone().invert()
+  frame.compiler.forEachGeometry(frame.nodeId, (geometry, world, part, material) => {
+    const mesh = new Mesh(geometry, material)
+    mesh.name = part.name ?? ''
+    mesh.matrixAutoUpdate = false
+    mesh.matrix.multiplyMatrices(inverse, world)
+    copy.add(mesh)
+  })
+  return copy
+}
+
 /**
  * A commit deleted nodes: each one that stages a reveal and is on screen leaves a ghost that plays the
  * reveal backwards, staggered like a build in reverse. Nothing plays for an undo (it plays its own
@@ -1791,7 +1832,7 @@ function playDeletions(commit: SceneCommit) {
     (candidate) =>
       !(retracts.has(candidate.id) || held.has(candidate.id)) &&
       !levelHiddenByAuthor(candidate.levelId) &&
-      sceneRegistry.nodes.get(candidate.id)?.parent,
+      ghostParent(sceneRegistry.nodes.get(candidate.id)),
   )
   if (staged.length === 0) return
   const plan = planBack(
@@ -1803,9 +1844,9 @@ function playDeletions(commit: SceneCommit) {
   const groupsByKey = new Map<string, RetractGroup>()
   for (const entry of plan) {
     const original = sceneRegistry.nodes.get(entry.id)
-    const own = original?.parent
+    const own = ghostParent(original)
     if (!(original && own)) continue
-    const root = original.clone(true)
+    const root = copyForDeletion(original)
     drawnInScenePass(root)
     dressDeletionGhost(original, root)
     const parent = ghostStand(entry.id, commit, own)
@@ -1940,7 +1981,7 @@ function holdLevelsAbove(commit: SceneCommit, ghostIds: ReadonlySet<string>) {
 /** Holds each level at its place until its floor has gone, then eases it down to its elevation. */
 function stepLevelHolds(now: number) {
   if (levelHolds.size === 0) return
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   const levelMode = useViewer.getState().levelMode
   for (const [id, hold] of [...levelHolds]) {
     if (!nodes[id as AnyNodeId]) {
@@ -1971,7 +2012,7 @@ function releaseLevelHolds() {
 }
 
 function stepRetracts(now: number) {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   for (const retract of [...retracts.values()]) {
     if (!nodes[retract.id as AnyNodeId]) {
       // Taken out of the scene under it: nothing left to show going.
@@ -2067,7 +2108,7 @@ export function retractNodes(ids: Iterable<string>): Promise<RetractResult> {
   if (currentDriver === null || showsAtOnce()) {
     return Promise.resolve({ retracted: [], skipped: asked, instant: true })
   }
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   const staged = nodeRevealCandidates(asked, nodes, revealLevel()).filter(
     (candidate) =>
       sceneRegistry.nodes.has(candidate.id) &&
@@ -2104,7 +2145,7 @@ export function retractNodes(ids: Iterable<string>): Promise<RetractResult> {
   const stagedPhases = new Set(staged.map((candidate) => candidate.phase))
   const clearing = staged.filter((candidate) => {
     const node = nodes[candidate.id as AnyNodeId]
-    const clears = node && nodeRegistry.get(node.type)?.capabilities?.reveal?.clears
+    const clears = node && nodeRegistry.forNode(node)?.capabilities?.reveal?.clears
     return clears !== undefined && stagedPhases.has(clears.for)
   })
   const clearingIds = new Set(clearing.map((candidate) => candidate.id))
@@ -2229,7 +2270,7 @@ function hasWaitingAncestor(id: string, nodes: Record<string, AnyNode>): boolean
 function chooseWarm(now: number) {
   // Nothing draws when only the 2D plan shows: there are no shaders to build, and no frames to wait for.
   if (revealLevel() === 'off' || useViewer.getState().renderPaused) return
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   // What a node's first draw costs follows its shaders: its kind, and for a catalog item its model,
   // whose materials are its own.
   const shadersOf = (node: AnyNode) =>
@@ -2262,9 +2303,9 @@ function chooseWarm(now: number) {
   }
   if (liftsPlay()) {
     for (const phase of phases) {
-      for (const id in nodes) {
-        const node = nodes[id as AnyNodeId]
-        const clears = node && nodeRegistry.get(node.type)?.capabilities?.reveal?.clears
+      for (const node of liftCandidates(nodes)) {
+        const id = node.id
+        const clears = node && nodeRegistry.forNode(node)?.capabilities?.reveal?.clears
         const root = sceneRegistry.nodes.get(id)
         if (!(clears && clears.for === phase && root) || isNodeRevealing(id) || lifts.has(id))
           continue
@@ -2293,7 +2334,8 @@ function chooseWarm(now: number) {
 function stepWarm(now: number) {
   if (!warmWaiting && warming.size === 0 && ghostWarming.size === 0) return
   warmQuiet = frameQuiet ? warmQuiet + 1 : 0
-  const { nodes, dirtyNodes } = useScene.getState()
+  const { dirtyNodes } = useScene.getState()
+  const { nodes } = useScene.document.retainedView()
   let ready = true
   for (const [id, warm] of [...warming]) {
     if (!nodes[id as AnyNodeId]) {
@@ -2306,11 +2348,12 @@ function stepWarm(now: number) {
       continue
     }
     setRevealPose(root, ORIGIN, HIDDEN)
-    root.traverse((object) => {
-      if (warm.culled.has(object)) return
-      warm.culled.set(object, object.frustumCulled)
-      object.frustumCulled = false
-    })
+    if (!root.userData.compilerStandIn)
+      root.traverse((object) => {
+        if (warm.culled.has(object)) return
+        warm.culled.set(object, object.frustumCulled)
+        object.frustumCulled = false
+      })
     if (dirtyNodes.has(id as AnyNodeId)) {
       ready = false
       continue
@@ -2499,7 +2542,7 @@ function finishNode(id: string) {
 
 /** Ends the reveal of `ids` and of their hosts. */
 function finishNodes(ids: Iterable<string>) {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   for (const id of ids) {
     let node = nodes[id as AnyNodeId]
     for (let guard = 0; node && guard < 32; guard += 1) {
@@ -2646,8 +2689,12 @@ export function startConstructionReveal(
       unplanned = true
     }),
     useScene.subscribe((state, previous) => {
+      if (currentDriver === token && state.hydrationId !== previous.hydrationId)
+        finishReveals(isRestoringSceneHistory())
+    }),
+    useScene.subscribeChanges((state, previous) => {
       if (currentDriver !== token) return
-      if (isRestoringSceneHistory() || state.hydrationId !== previous.hydrationId) {
+      if (isRestoringSceneHistory()) {
         // An undo is about to take what a reverse play was taking back out of the scene: it stays gone.
         return finishReveals(isRestoringSceneHistory())
       }

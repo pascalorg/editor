@@ -7,8 +7,13 @@ import {
   FloorOpeningNode,
   getWallPlanFootprint,
   intersection,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
   type Polygon,
   type Ring,
+  roomCeilingSuppressed,
   SeparatorNode,
   type SlabNode,
   union,
@@ -112,7 +117,7 @@ function detach(nodes: SceneNodes, id: string) {
 export function applyWallReferenceLines(nodes: SceneNodes, bodySides: ReadonlyMap<string, Point>) {
   const walls = Object.values(nodes).filter(
     (node): node is WallNode =>
-      node.type === 'wall' &&
+      isNativeWall(node) &&
       !(node.curveOffset && Math.abs(node.curveOffset) > 1e-6) &&
       Math.hypot(node.end[0] - node.start[0], node.end[1] - node.start[1]) > 1e-6,
   )
@@ -206,7 +211,7 @@ export function applyWallReferenceLines(nodes: SceneNodes, bodySides: ReadonlyMa
         const moved = dot(sub(target, add(wall.start, offsetOf(wall))), dirOf(wall))
         for (const id of wall.children) {
           const child = nodes[id]
-          if (child?.type !== 'door' && child?.type !== 'window') continue
+          if (!isNativeDoor(child) && !isNativeWindow(child)) continue
           child.position = [child.position[0] - moved, child.position[1], child.position[2]]
         }
       }
@@ -269,7 +274,7 @@ type Line = { start: Point; end: Point }
 
 function wallLines(nodes: SceneNodes, levelId: string): (Line & { thickness: number })[] {
   return Object.values(nodes).flatMap((node) =>
-    node.type === 'wall' &&
+    isNativeWall(node) &&
     node.parentId === levelId &&
     !(node.curveOffset && Math.abs(node.curveOffset) > 1e-6)
       ? [{ start: node.start, end: node.end, thickness: node.thickness ?? 0.1 }]
@@ -675,14 +680,13 @@ function assignLevelFloors(
   stats: RoomFirstStats,
 ) {
   const slabs = Object.values(nodes).filter(
-    (node): node is SlabNode =>
-      node.type === 'slab' && node.parentId === levelId && !node.plateRole,
+    (node): node is SlabNode => isNativeSlab(node) && node.parentId === levelId && !node.plateRole,
   )
   const infos = classifySlabs(slabs, rooms)
   const structural = infos.filter((info) => info.kind === 'structural')
   const finishes = infos.filter((info) => info.kind === 'finish')
   const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === levelId,
+    (node): node is WallNode => isNativeWall(node) && node.parentId === levelId,
   )
   const miters = calculateLevelMiters(walls)
   const wallArea = union(
@@ -930,6 +934,11 @@ function manualHolesWithin(
  * for rooms the IFC gave no floor either (foundation cells, voids).
  */
 function assignCeilings(nodes: SceneNodes, rooms: PreviewRoom[], stats: RoomFirstStats) {
+  const suppressed = new Set(
+    Object.values(nodes).flatMap((n) =>
+      n.type === 'ceiling' && n.zoneId && roomCeilingSuppressed(n, nodes) ? [n.zoneId] : [],
+    ),
+  )
   const coverings = Object.values(nodes).filter(
     (node): node is CeilingNode => node.type === 'ceiling' && meta(node).ifcType === 'IFCCOVERING',
   )
@@ -937,6 +946,7 @@ function assignCeilings(nodes: SceneNodes, rooms: PreviewRoom[], stats: RoomFirs
   for (const room of rooms) {
     const zone = room.zoneId ? nodes[room.zoneId] : undefined
     if (zone?.type !== 'zone') continue
+    if (suppressed.has(zone.id) || zone.hasCeiling === false) continue
     const [best] = coverings
       .filter((ceiling) => ceiling.parentId === room.levelId)
       .map((ceiling) => ({

@@ -18,10 +18,24 @@ export const signedArea = (ring: Point2[]) => {
   const o = ring[0]!
   return ring.reduce((sum, a, i) => sum + cross(o, a, ring[(i + 1) % ring.length]!), 0) / 2
 }
-const coordinateScale = (points: Point2[]) =>
-  Math.max(...points.flat().map(Math.abs), Number.MIN_VALUE)
+const coordinateScale = (points: Point2[]) => {
+  let scale = Number.MIN_VALUE
+  for (const p of points) scale = Math.max(scale, Math.abs(p[0]), Math.abs(p[1]))
+  return scale
+}
 const onEdge = (p: Point2, a: Point2, b: Point2) => {
-  const tolerance = coordinateScale([p, a, b]) * Number.EPSILON * 16
+  const tolerance =
+    Math.max(
+      Number.MIN_VALUE,
+      Math.abs(p[0]),
+      Math.abs(p[1]),
+      Math.abs(a[0]),
+      Math.abs(a[1]),
+      Math.abs(b[0]),
+      Math.abs(b[1]),
+    ) *
+    Number.EPSILON *
+    16
   return (
     Math.abs(cross(a, b, p)) <= tolerance * Math.hypot(b[0] - a[0], b[1] - a[1]) &&
     p[0] >= Math.min(a[0], b[0]) - tolerance &&
@@ -57,16 +71,17 @@ export function validRing(input: readonly Point2[], label = 'polygon'): Point2[]
   const ring = input.map((p): Point2 => [p[0], p[1]])
   if (ring.length > 3 && ring[0]![0] === ring.at(-1)![0] && ring[0]![1] === ring.at(-1)![1])
     ring.pop()
+  const scale = coordinateScale(ring)
   if (
     ring.length < 3 ||
     !ring.flat().every(Number.isFinite) ||
-    Math.abs(signedArea(ring)) <= coordinateScale(ring) ** 2 * Number.EPSILON * 16
+    Math.abs(signedArea(ring)) <= scale ** 2 * Number.EPSILON * 16
   )
     throw new Error(`Degenerate ${label}`)
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i]!,
       b = ring[(i + 1) % ring.length]!
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= coordinateScale(ring) * Number.EPSILON * 16)
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= scale * Number.EPSILON * 16)
       throw new Error(`Degenerate ${label} edge`)
     for (let j = i + 1; j < ring.length; j++) {
       if (j === i + 1 || (i === 0 && j === ring.length - 1)) continue
@@ -177,7 +192,11 @@ export function surfaceAxes(surface: PlanarSurface) {
     (surface.surfaceId === 'top' || surface.surfaceId === 'underside') && Math.abs(n[1]) > 1 - EPS
   return { u: horizontal ? ([1, 0, 0] as Point3) : u, v: horizontal ? ([0, 0, 1] as Point3) : v, n }
 }
-export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainMeshPart {
+export function extrude(
+  surface: PlanarSurface,
+  inputs: Point2[][] = [],
+  arc?: { rise: number; segments: number },
+): PlainMeshPart {
   const outer = validRing(surface.polygon, 'surface polygon')
   const holes = inputs
     .map((h) => validRing(h, 'aperture'))
@@ -193,8 +212,32 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
     throw new Error('Invalid extrusion thickness')
   const { u, v, n } = surfaceAxes(surface)
   const o = surface.frame.origin
-  const point = (p: Point2, depth: number): Point3 =>
-    [0, 1, 2].map((i) => Math.fround(o[i]! + u[i]! * p[0] + v[i]! * p[1] - n[i]! * depth)) as Point3
+  const span = surface.thickness
+  const radius = arc ? span ** 2 / (8 * arc.rise) + arc.rise / 2 : 0
+  if (arc && (arc.rise > span / 2 || outer.some(([, y]) => radius + y <= 0)))
+    throw new Error('Invalid arch rise or inside radius')
+  const sweep = arc ? 4 * Math.atan((2 * arc.rise) / span) : 0
+  const angle = (depth: number) => sweep * (0.5 - depth / span)
+  const turn = (vector: Point3, depth: number): Point3 => {
+    if (!arc) return vector
+    const a = angle(depth),
+      c = Math.cos(a),
+      s = Math.sin(a)
+    return [c * vector[0] + s * vector[1], -s * vector[0] + c * vector[1], vector[2]]
+  }
+  const point = (p: Point2, depth: number): Point3 => {
+    if (arc) {
+      const a = angle(depth)
+      return [
+        Math.fround((radius + p[1]) * Math.sin(a)),
+        Math.fround(arc.rise + p[1] - 2 * (radius + p[1]) * Math.sin(a / 2) ** 2),
+        Math.fround(-p[0]),
+      ]
+    }
+    return [0, 1, 2].map((i) =>
+      Math.fround(o[i]! + u[i]! * p[0] + v[i]! * p[1] - n[i]! * depth),
+    ) as Point3
+  }
   const positions: number[] = [],
     normals: number[] = [],
     uvs: number[] = []
@@ -234,12 +277,12 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
     }
   }
   for (const [a, b, c] of triangulate(outer, holes)) {
-    triangle(point(a, 0), point(b, 0), point(c, 0), n)
+    triangle(point(a, 0), point(b, 0), point(c, 0), turn(n, 0))
     triangle(
       point(a, surface.thickness),
       point(b, surface.thickness),
       point(c, surface.thickness),
-      n.map((x) => -x) as Point3,
+      turn(n.map((x) => -x) as Point3, span),
     )
   }
   for (const ring of [outer, ...holes.map((h) => [...h].reverse())])
@@ -247,8 +290,14 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
       const a = ring[i]!,
         b = ring[(i + 1) % ring.length]!
       const outward = u.map((x, k) => x * (b[1] - a[1]) - v[k]! * (b[0] - a[0])) as Point3
-      triangle(point(a, 0), point(a, surface.thickness), point(b, 0), outward)
-      triangle(point(b, 0), point(a, surface.thickness), point(b, surface.thickness), outward)
+      const steps = arc?.segments ?? 1
+      for (let j = 0; j < steps; j++) {
+        const start = (span * j) / steps,
+          end = (span * (j + 1)) / steps
+        const normal = turn(outward, (start + end) / 2)
+        triangle(point(a, start), point(a, end), point(b, start), normal)
+        triangle(point(b, start), point(a, end), point(b, end), normal)
+      }
     }
   const part: PlainMeshPart = {
     partId: 'body',

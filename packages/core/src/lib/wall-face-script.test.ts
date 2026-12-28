@@ -12,6 +12,7 @@ import {
   WallNode,
   WindowNode,
 } from '../schema'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import {
   type FinishScriptHost,
   finishScriptWrites,
@@ -82,6 +83,7 @@ function room(): SceneNodes {
     width: 1.2,
     height: 1,
   })
+  initializeWallLayout([...walls, door, window])
   walls[0] = { ...walls[0]!, children: [door.id, window.id] }
   const level = LevelNode.parse({ id: LEVEL, children: walls.map((wall) => wall.id) })
   return reconcile(

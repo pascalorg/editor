@@ -14,7 +14,8 @@ import { memo, useCallback, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { ColorDot } from './../../../../../components/ui/primitives/color-dot'
 import { InlineRenameField } from './inline-rename-input'
-import { TreeNode, TreeNodeWrapper } from './tree-node'
+import { TreeNodeWrapper } from './tree-node'
+import { TreeRows } from './tree-page'
 
 const ACTION_BUTTON_CLASS =
   'flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10'
@@ -24,7 +25,7 @@ const ACTION_BUTTON_CLASS =
  * than the current one. The level tree only lists the current level, but a
  * collection spans the whole building.
  */
-function levelSwitchFor(nodeIds: readonly AnyNodeId[], nodes: Record<AnyNodeId, AnyNode>) {
+export function levelSwitchFor(nodeIds: readonly AnyNodeId[], nodes: Record<AnyNodeId, AnyNode>) {
   const levelIds = new Set(nodeIds.map((id) => findLevelAncestorId(id, nodes)))
   if (levelIds.size !== 1) return null
   const [levelId] = levelIds as Set<LevelNode['id'] | null>
@@ -44,10 +45,10 @@ function useLiveMembers(collectionId: CollectionId) {
 }
 
 /** Collections, listed under the level tree. Absent when the scene has none. */
-export const CollectionsSection = memo(function CollectionsSection() {
+export const CollectionsSection = memo(function CollectionsSection({ initiallyCollapsed = false }: { initiallyCollapsed?: boolean }) {
   const i18n = usePascalI18n()
   const collectionIds = useScene(useShallow((s) => Object.keys(s.collections) as CollectionId[]))
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(!initiallyCollapsed)
 
   if (collectionIds.length === 0) return null
 
@@ -186,14 +187,7 @@ const CollectionTreeNode = memo(function CollectionTreeNode({
       onToggle={() => setExpanded((value) => !value)}
     >
       <div onClickCapture={handleMemberClickCapture}>
-        {members.map((nodeId, index) => (
-          <TreeNode
-            depth={depth + 1}
-            isLast={index === members.length - 1}
-            key={nodeId}
-            nodeId={nodeId}
-          />
-        ))}
+        <TreeRows ids={members} depth={depth + 1} />
       </div>
     </TreeNodeWrapper>
   )

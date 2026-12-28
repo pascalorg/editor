@@ -61,10 +61,7 @@ export const addLiquidLineBeside: AgentOperation<{ linesetId: string; side?: 'le
   grow(true)
   grow(false)
   const offset =
-    ((start.suctionDiameter * 0.0254) / 2 +
-      (start.insulated ? 0.01 : 0) +
-      0.05 +
-      (0.375 * 0.0254) / 2) *
+    (start.suctionDiameter / 2 + (start.insulated ? 0.01 : 0) + 0.05 + start.liquidDiameter / 2) *
     (input.side === 'right' ? -1 : 1)
   const traced = offsetPathHorizontal(path, offset)
   const create = traced.slice(1).map((end, i) => ({

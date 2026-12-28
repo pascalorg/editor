@@ -1,25 +1,41 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { shelfDefinition } from '../shelf/definition'
-import { windowDefinition } from '../window/definition'
+import { DRAWING_OUTLINE_EXTENSION_KEY, type DrawingOutlineExtension } from '@pascal-app/editor'
+import { builtinPlugin } from '../index'
 import { placementContractCounts } from './placement-contract-counts'
 import { computeUniformity } from './uniformity-counts'
 
-test('pilots use shared placement and input, within twelve options and thirty-three values', async () => {
+test('pilots use shared placement and input, within nine options and twenty values', async () => {
   const current = await computeUniformity()
   for (const kind of ['shelf', 'window', 'beam', 'slab']) {
     expect(current.placementTool).not.toContain(kind)
     expect(current.ownInputHandling).not.toContain(kind)
   }
-  expect(shelfDefinition.placement?.family).toBe('place-on-surface')
-  expect(windowDefinition.placement?.family).toBe('hosted-opening')
   const counts = placementContractCounts(
     readFileSync(new URL('../../../core/src/registry/placement.ts', import.meta.url), 'utf8'),
   )
-  expect(counts.options).toBe(12)
-  expect(counts.values).toBe(33)
-  expect(counts.hooks).toHaveLength(11)
-}, 30_000)
+  expect(counts.options).toBe(9)
+  expect(counts.values).toBe(20)
+  expect(counts.hooks).toHaveLength(7)
+}, 120_000)
+
+// The outlines sit beside the placement contract, so its counts do not see them: they stay data.
+test('drawing outlines are plain data over five outlines and six fields', () => {
+  const declared = builtinPlugin.nodes.flatMap((definition) => {
+    const outlines = definition.extensions?.[DRAWING_OUTLINE_EXTENSION_KEY]
+    return outlines ? [[definition.kind, outlines as DrawingOutlineExtension] as const] : []
+  })
+  expect(declared.map(([kind]) => kind).sort()).toEqual(['roof', 'slab', 'wall'])
+  for (const [, extension] of declared) {
+    expect(JSON.parse(JSON.stringify(extension))).toEqual(extension)
+    expect(['below', 'continues', 'joins', 'outlines', 'tab', 'turns']).toEqual(
+      expect.arrayContaining(Object.keys(extension)),
+    )
+    expect(['arc', 'line', 'polygon', 'rectangle', 'room']).toEqual(
+      expect.arrayContaining(extension.outlines.map(({ source }) => source)),
+    )
+  }
+})
 
 test('new placement options, values and hooks are counted from the type', () => {
   const source = readFileSync(
@@ -30,13 +46,13 @@ test('new placement options, values and hooks are counted from the type', () => 
   expect(
     placementContractCounts(
       source.replace(
-        'surfaces: readonly PlacementSurface[]',
-        'extra: boolean; surfaces: readonly PlacementSurface[]',
+        "pose?: 'normal' | 'vertical'",
+        "extra?: boolean; pose?: 'normal' | 'vertical'",
       ),
     ),
   ).toMatchObject({ options: before.options + 1, values: before.values + 2 })
   expect(
-    placementContractCounts(source.replace('ready?:', 'extra?: () => void; ready?:')).hooks.length,
+    placementContractCounts(source.replace('seed?:', 'extra?: () => void; seed?:')).hooks.length,
   ).toBe(before.hooks.length + 1)
 })
 

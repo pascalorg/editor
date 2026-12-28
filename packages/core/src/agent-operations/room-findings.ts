@@ -5,6 +5,7 @@ import { roomDrawnFloor } from '../lib/room-drawn-floor'
 import { distanceToSegment } from '../lib/room-topology-index'
 import { detectSpacesForLevel } from '../lib/space-detection'
 import type { AnyNode, SlabNode } from '../schema'
+import { hasNativeTrait, isNativeStair } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import { nodesOnLevel, queryNodes } from './scene-queries'
 import { type StairNode, stairFootprintPolygons } from './stair-plan-footprint'
@@ -69,7 +70,7 @@ export type RoomFinding =
   | FloorUnclaimedIssue
 
 type Zone = AnyNode & { type: 'zone' }
-type Wall = AnyNode & { type: 'wall' }
+type Wall = import('../schema/nodes/wall').WallNode
 type Shape = { polygon: Polygon; box: [number, number, number, number]; area: number }
 
 /** No name, or the bare word an older scene or a blank name leaves: "Room", "Zone". */
@@ -117,7 +118,9 @@ export function slabFloorOverlaps(
   targetId?: string,
 ): Extract<RoomFinding, { type: 'slab_floor_overlap' }>[] {
   const issues: Extract<RoomFinding, { type: 'slab_floor_overlap' }>[] = []
-  const slabs = queryNodes<SlabNode>(nodes, { type: 'slab', parentId: levelId })
+  const slabs = queryNodes(nodes, { type: 'slab', parentId: levelId }).filter((node) =>
+    hasNativeTrait(node, 'polygon'),
+  )
   if (slabs.length < 2) return []
   const surfaces = slabs
     .filter((slab) => slab.visible !== false && !slab.recessed && slab.polygon.length >= 3)
@@ -210,10 +213,10 @@ export function roomFindings(
   levelName: string,
 ): { spaces: number; issues: RoomFinding[] } {
   const onLevel = nodesOnLevel(nodes, levelId)
-  const walls = onLevel.filter((node): node is Wall => node.type === 'wall')
+  const walls = onLevel.filter((node): node is Wall => hasNativeTrait(node, 'joins'))
   const boundaries = onLevel.filter(
-    (node): node is AnyNode & { type: 'wall' | 'separator' } =>
-      node.type === 'wall' || node.type === 'separator',
+    (node): node is Wall | Extract<AnyNode, { type: 'separator' }> =>
+      hasNativeTrait(node, 'joins') || node.type === 'separator',
   )
   const zones = onLevel.filter(
     (node): node is Zone => node.type === 'zone' && node.polygon.length >= 3,
@@ -225,7 +228,7 @@ export function roomFindings(
   const roomWalls = walls.filter((wall) => (wall.height ?? ROOM_WALL_HEIGHT) >= ROOM_WALL_HEIGHT)
   const rooms = zones.map((zone) => zone.spaceRole === 'room' || walled(zone, roomWalls) >= HALF)
   const slabs = onLevel.filter(
-    (node): node is SlabNode => node.type === 'slab' && node.parentId === levelId,
+    (node): node is SlabNode => hasNativeTrait(node, 'polygon') && node.parentId === levelId,
   )
   const issues: RoomFinding[] = slabFloorOverlaps(nodes, levelId)
   /** The rooms each `space_many_rooms` names, which `zones_overlap` leaves to it. */
@@ -354,7 +357,7 @@ export function roomFindings(
         zones,
         bodies,
         stairs: onLevel
-          .filter((node): node is StairNode => node.type === 'stair')
+          .filter((node): node is StairNode => isNativeStair(node))
           .flatMap((stair) => stairFootprintPolygons(nodes, stair)),
       }),
     )

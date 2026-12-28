@@ -1,18 +1,22 @@
 import {
   type AnyNodeId,
   deleteZone,
+  lostSettings,
   mergeZones,
   type StructureNodes,
   type StructurePlan,
   setZoneIntent,
   structureChangeBatch,
   useScene,
+  type ZoneNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import useDeleteConfirmation from '../store/use-delete-confirmation'
 import useEditor from '../store/use-editor'
+import useFloorplanMode from '../store/use-floorplan-mode'
 import { showRoomNotice } from './room-transform-session'
 import { completeElementAction, type ElementActionOrigin } from './room-zone-routing'
+import { deletedRoomsNotice } from './wall-edit'
 
 export function applyRoomPlan(plan: StructurePlan) {
   if (plan.conflicts?.length) return false
@@ -64,13 +68,16 @@ export function requestRoomDeletion(zoneId: string) {
   })
 }
 
-export function separatorMergePlan(nodes: StructureNodes, separatorId: string): StructurePlan {
-  const zones = Object.values(nodes).filter(
-    (node) =>
+const separatedRooms = (nodes: StructureNodes, separatorId: string) =>
+  Object.values(nodes).filter(
+    (node): node is ZoneNode =>
       node.type === 'zone' &&
       node.spaceRole === 'room' &&
       node.boundarySeparatorIds.includes(separatorId),
   )
+
+export function separatorMergePlan(nodes: StructureNodes, separatorId: string): StructurePlan {
+  const zones = separatedRooms(nodes, separatorId)
   if (zones.length !== 2)
     return {
       changes: [],
@@ -86,8 +93,17 @@ export function separatorMergePlan(nodes: StructureNodes, separatorId: string): 
 }
 /** Deleting a separator merges its two rooms; the merged room is selected when the separator was drilled from one. */
 export function deleteSelectedSeparator(id: AnyNodeId, origin: ElementActionOrigin | null = null) {
-  const plan = separatorMergePlan(useScene.getState().nodes, id)
-  if (!applyRoomPlan(plan)) return false
+  const { nodes } = useScene.getState()
+  const rooms = separatedRooms(nodes, id)
+  if (!applyRoomPlan(separatorMergePlan(nodes, id))) return false
+  const left = rooms.flatMap((room) => useScene.getState().nodes[room.id] ?? []) as ZoneNode[]
+  const gone = rooms.find((room) => !left.some((one) => one.id === room.id))
+  const [into] = left
+  const said =
+    gone &&
+    into &&
+    deletedRoomsNotice([{ kind: 'joins', room: gone, into, settings: lostSettings(gone, into) }])
+  if (said) useFloorplanMode.getState().showNotice(said)
   useViewer.getState().setSelection({ selectedIds: [] })
   completeElementAction(origin)
   return true

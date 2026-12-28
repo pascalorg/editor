@@ -423,3 +423,55 @@ test('undo subscriber writes keep their baseline before boundary across later se
     environment.dispose()
   }
 })
+
+test('a pause publishes one net edit, omits cancellation and does not manufacture an undo entry', () => {
+  const { temporal, commits, rename, item } = fixture()
+  temporal().pause()
+  rename('first')
+  rename('last')
+  expect(commits).toHaveLength(0)
+  temporal().resume()
+  expect(commits).toHaveLength(1)
+  expect(commits[0]!.before.nodes[item.id]?.name).toBe(item.name)
+  expect(commits[0]!.current.nodes[item.id]?.name).toBe('last')
+  expect(temporal().pastStates).toHaveLength(0)
+  temporal().pause()
+  rename('temporary')
+  rename('last')
+  temporal().resume()
+  expect(commits).toHaveLength(1)
+})
+
+test('a remote quarantine survives later edits and the retained document round trip', () => {
+  const { store, rename } = fixture()
+  const quarantine = {
+    nodes: { opaque: { type: 'future' } },
+    links: { opaque: { parentId: null, index: 0 } },
+    versions: { future: 2 },
+    rootNodeIds: ['opaque'],
+  }
+  store.setState({ quarantine })
+  rename('after recovery')
+  expect(store.document.snapshot().quarantine).toEqual(quarantine)
+  expect(store.document.retainedView().quarantine).toEqual(quarantine)
+  store.setState({ quarantine: undefined })
+  expect(store.document.snapshot().quarantine).toBeUndefined()
+  expect(store.getState().quarantine).toBeUndefined()
+})
+
+test('undo observers can pause and resume tracking after the new cursor is visible', () => {
+  const { store, temporal, rename } = fixture()
+  rename('one')
+  let completed = false
+  const stop = store.temporal.subscribe((next, previous) => {
+    if (next.futureStates === previous.futureStates) return
+    temporal().pause()
+    temporal().resume()
+    completed = true
+  })
+  temporal().undo()
+  stop()
+  expect(completed).toBe(true)
+  expect(temporal().isTracking).toBe(true)
+  expect(temporal().futureStates).toHaveLength(1)
+})

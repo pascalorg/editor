@@ -8,6 +8,7 @@ import {
   createZone,
   generateId,
   initSpaceDetectionSync,
+  isNativeWall,
   LevelNode,
   nodeRegistry,
   planSeparatorInsertion,
@@ -24,6 +25,7 @@ import { getRoomSelectionIndex } from '../hooks/use-selected-room'
 import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
 import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
+import { declareRoomKinds } from './__fixtures__/declared-room-kinds'
 import { cancelGestures } from './gesture-lifecycle'
 import { endpointReshapeScope } from './interaction/scope'
 import {
@@ -40,6 +42,8 @@ import {
   runSeparatorEndDrag,
   SEPARATOR_END_DRAG_LABEL,
 } from './separator-edit'
+
+declareRoomKinds()
 
 // A porch off an 8 × 4 house, closed by invisible walls, pushed and dragged
 // the way the plan and the 3D view do it. The pointer is faked: plan points
@@ -152,7 +156,7 @@ beforeEach(() => {
   const get = nodeRegistry.get.bind(nodeRegistry)
   registry = spyOn(nodeRegistry, 'get').mockImplementation(((kind: string) =>
     kind === 'wall' || kind === 'separator'
-      ? { snapProfile: 'structural' }
+      ? { ...get(kind), snapProfile: 'structural' }
       : get(kind)) as typeof nodeRegistry.get)
   cancelGestures('cancel')
   useInteractionScope.getState().end()
@@ -242,7 +246,12 @@ describe('a porch closed by invisible walls, selected', () => {
     const bottom = arrow(porchHandles(), [0, 1])!
     expect(bottom.separators).toHaveLength(2)
     expect(bottom.position[0]).toBeCloseTo(4, 6)
-    runFloorplanRoomPush({ handle: bottom, levelId: LEVEL, clientX: 4, clientY: 6.3, toPlan })
+    runFloorplanRoomPush({
+      handle: bottom,
+      levelId: LEVEL,
+      press: { clientX: 4, clientY: 6.3 },
+      toPlan,
+    })
     pointer('pointermove', 4, 7.3)
     pointer('pointerup', 4, 7.3)
     expect(between([2, 7], [4, 7])).toBeDefined()
@@ -260,8 +269,7 @@ describe('a porch closed by invisible walls, selected', () => {
         handle: bottom,
         levelId: LEVEL,
         zoneId,
-        clientX: 4,
-        clientY: 6.3,
+        press: { clientX: 4, clientY: 6.3 },
         toPlan,
       }),
     ).not.toBeNull()
@@ -301,7 +309,12 @@ describe('a porch closed by invisible walls, selected', () => {
   test('pulled in, it shrinks the porch and stays closed', () => {
     drawPorch()
     const bottom = arrow(porchHandles(), [0, 1])!
-    runFloorplanRoomPush({ handle: bottom, levelId: LEVEL, clientX: 4, clientY: 6.3, toPlan })
+    runFloorplanRoomPush({
+      handle: bottom,
+      levelId: LEVEL,
+      press: { clientX: 4, clientY: 6.3 },
+      toPlan,
+    })
     pointer('pointermove', 4, 5.3)
     pointer('pointerup', 4, 5.3)
     expect(between([2, 5], [6, 5])).toBeDefined()
@@ -315,15 +328,14 @@ describe('a porch closed by invisible walls, selected', () => {
     runFloorplanRoomPush({
       handle: house,
       levelId: LEVEL,
-      clientX: house.position[0],
-      clientY: house.position[1],
+      press: { clientX: house.position[0], clientY: house.position[1] },
       toPlan,
     })
     pointer('pointermove', house.position[0], house.position[1] - 1)
     pointer('pointerup', house.position[0], house.position[1] - 1)
     const moved = Object.values(useScene.getState().nodes).find(
       (node): node is WallNode =>
-        node.type === 'wall' &&
+        isNativeWall(node) &&
         Math.abs(node.start[1] - 3) < 1e-6 &&
         Math.abs(node.end[1] - 3) < 1e-6,
     )
@@ -357,8 +369,7 @@ describe('a selected invisible wall', () => {
     expect(
       runFloorplanWallPush(
         { wallId: left.id, side: side.key.endsWith(':a') ? 'a' : 'b' },
-        1.9,
-        5,
+        { clientX: 1.9, clientY: 5 },
         toPlan,
       ),
     ).not.toBeNull()
@@ -373,7 +384,14 @@ describe('a selected invisible wall', () => {
   /** Drags the end of `separator` at `corner` (its 3D grip) along `path`, Alt held when `alt`. */
   function dragEnd(separator: SeparatorNode, corner: Point, path: Point[], alt = false) {
     const endpoint = near(separator.start, corner) ? 'start' : 'end'
-    runSeparatorEndDrag({ separatorId: separator.id, endpoint, levelId: LEVEL, toPlan })
+    runSeparatorEndDrag({
+      press: {},
+      view: '3d',
+      separatorId: separator.id,
+      endpoint,
+      levelId: LEVEL,
+      toPlan,
+    })
     for (const [x, z] of path) pointer('pointermove', x, z, alt)
     const [x, z] = path.at(-1)!
     pointer('pointerup', x, z, alt)
@@ -383,7 +401,14 @@ describe('a selected invisible wall', () => {
     drawPorch()
     const bottom = between([2, 6], [6, 6])!
     const endpoint = near(bottom.start, [2, 6]) ? 'start' : 'end'
-    runSeparatorEndDrag({ separatorId: bottom.id, endpoint, levelId: LEVEL, toPlan })
+    runSeparatorEndDrag({
+      press: {},
+      view: '3d',
+      separatorId: bottom.id,
+      endpoint,
+      levelId: LEVEL,
+      toPlan,
+    })
     expect(useInteractionScope.getState().scope).toMatchObject({
       kind: 'handle-drag',
       nodeId: bottom.id,

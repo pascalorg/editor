@@ -27,7 +27,7 @@ function drain(path: Point[]): PipeSegmentNode {
     metadata: {},
     name: 'Drain',
     path,
-    diameter: 3,
+    diameter: 3 * 0.0254,
     pipeMaterial: 'pvc',
     system: 'waste',
   })
@@ -49,24 +49,13 @@ function fittingConnection(fitting: PipeFittingNode): PortConnection {
   }
 }
 
-function runPort(run: PipeSegmentNode, point: Point, direction: Point): ScenePort {
-  return {
-    id: 'end',
-    nodeId: run.id,
-    position: point,
-    direction,
-    diameter: run.diameter,
-    system: run.system,
-  }
-}
-
 function portLike(position: Point, direction: Point): ScenePort {
   return {
     id: 'x',
     nodeId: 'x' as AnyNode['id'],
     position,
     direction,
-    diameter: 3,
+    diameter: 3 * 0.0254,
     system: 'waste',
   }
 }
@@ -95,7 +84,6 @@ describe('planPipeRunTranslationOffsets', () => {
       translatedPath,
       profile: { diameter: moved.diameter, pipeMaterial: moved.pipeMaterial },
       connections: [runConnection(partner)],
-      scenePorts: [runPort(partner, [0, 0, 0], [1, 0, 0])],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [partner.id]: partner as AnyNode,
@@ -111,7 +99,12 @@ describe('planPipeRunTranslationOffsets', () => {
   })
 
   test('re-aims an existing pipe elbow and inserts the missing connector', () => {
-    const elbowPlan = planPipeElbowAtPort(portLike([0, 0, 0], [1, 0, 0]), [0, 0, -1], 3, 'pvc')
+    const elbowPlan = planPipeElbowAtPort(
+      portLike([0, 0, 0], [1, 0, 0]),
+      [0, 0, -1],
+      3 * 0.0254,
+      'pvc',
+    )
     expect(elbowPlan).toBeTruthy()
     if (!elbowPlan) return
     const elbow = PipeFittingNode.parse(elbowPlan.fitting)
@@ -129,7 +122,6 @@ describe('planPipeRunTranslationOffsets', () => {
       translatedPath,
       profile: { diameter: moved.diameter, pipeMaterial: moved.pipeMaterial },
       connections: [fittingConnection(elbow)],
-      scenePorts: [{ ...branchPort, nodeId: elbow.id }],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [elbow.id]: elbow as AnyNode,

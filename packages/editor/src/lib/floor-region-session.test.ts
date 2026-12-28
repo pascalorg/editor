@@ -9,6 +9,7 @@ import {
   initSpaceDetectionSync,
   LevelNode,
   type MultiPolygon,
+  outlineCrosses,
   roomFloorElevation,
   useScene,
   ZoneNode,
@@ -19,12 +20,12 @@ import {
   resolveFloorRegionRoom,
 } from '../components/editor/floor-region-controls'
 import useEditor from '../store/use-editor'
+import { declareRoomKinds } from './__fixtures__/declared-room-kinds'
 import {
   CROSSING_MESSAGE,
   clipFloorRegion,
   floorRegionAxisAngle,
   floorRegionRectangle,
-  floorRegionSelfIntersects,
   SPLIT_SURFACE_MESSAGE,
 } from './floor-region-geometry'
 import {
@@ -46,6 +47,8 @@ import {
 import { usePaintIsolation } from './paint-isolation'
 import { usePaintRegionMode } from './paint-region-mode'
 import { applyRoomPlan } from './room-structure-commands'
+
+declareRoomKinds()
 
 type P = FloorRegionPoint
 
@@ -210,7 +213,7 @@ describe('floor region geometry', () => {
 
   test('self-intersection', () => {
     expect(
-      floorRegionSelfIntersects([
+      outlineCrosses([
         [0, 0],
         [2, 0],
         [0, 2],
@@ -218,7 +221,7 @@ describe('floor region geometry', () => {
       ]),
     ).toBe(true)
     expect(
-      floorRegionSelfIntersects([
+      outlineCrosses([
         [0, 0],
         [2, 0],
         [2, 2],
@@ -227,7 +230,7 @@ describe('floor region geometry', () => {
     ).toBe(false)
     // Folding back along the previous edge.
     expect(
-      floorRegionSelfIntersects([
+      outlineCrosses([
         [0, 0],
         [2, 0],
         [1, 0],
@@ -323,6 +326,10 @@ describe('floor region draft', () => {
   ) => ({
     id,
     type: 'slab',
+    shapeSource: { kind: 'native', recipeId: 'slab' },
+    containedIn: 'level_floor_region',
+    params: {},
+    children: [],
     parentId: 'level_floor_region',
     polygon,
     holes,

@@ -11,11 +11,11 @@ import { useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { Quaternion, Vector3 } from 'three'
 import { ductSegmentDefinition } from '../duct-segment/definition'
+import { resolveFittingPlacement } from '../shared/fitting-placement'
 import { ductFittingToolOptions } from '../shared/fitting-tool-options'
 import { ductFittingDefinition } from './definition'
 import { buildDuctFittingGeometry } from './geometry'
 import { getDuctFittingPorts } from './ports'
-import { resolvePlacement } from './tool'
 
 const scene = useScene.getState()
 const editor = useEditor.getState()
@@ -34,7 +34,7 @@ for (const surface of [true, false]) {
     const run = DuctSegmentNode.parse({
       parentId: level.id,
       shape: 'round',
-      diameter: 12,
+      diameter: 12 * 0.0254,
       path: [
         [0, 2, 0],
         [3, 2, 0],
@@ -51,13 +51,15 @@ for (const surface of [true, false]) {
       ...useEditor.getState().toolDefaults['duct-fitting'],
     })
     const before = useScene.getState().nodes
-    const placement = resolvePlacement(
-      [3, surface ? 2 : 0, 0],
-      preview,
-      0.5,
-      new Quaternion(),
-      surface,
-    )
+    const placement = resolveFittingPlacement({
+      raw: [3, surface ? 2 : 0, 0],
+      node: preview,
+      gridStep: 0.5,
+      manualQuat: new Quaternion(),
+      surfaceHit: surface,
+      levelId: level.id,
+      nodes: useScene.getState().nodes,
+    })
     expect(placement.snapPort?.nodeId).toBe(run.id)
     expect(placement.node.fittingType).toBe('transition')
     const ports = getDuctFittingPorts({

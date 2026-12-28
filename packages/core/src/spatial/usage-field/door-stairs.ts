@@ -1,6 +1,7 @@
 import { CODE_PROFILES, type CodeProfile, codeProfileOf } from '../../building/code-profile'
 import { area, difference, intersection, type Polygon, type Ring } from '../../lib/polygon-boolean'
 import type { StairNode } from '../../schema'
+import { isNativeStair } from '../../schema/element-base-kinds'
 import { getLevelElevations } from '../../services/storey'
 import {
   resolveStairWalkingSurfaces,
@@ -65,7 +66,7 @@ export function doorOverStairIssues(nodes: Nodes, shapes: UsageShapes): UsageIss
 
   const stairs: { stair: StairNode; surfaces: StairWalkingSurface[] }[] = []
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'stair') continue
+    if (!isNativeStair(node)) continue
     try {
       stairs.push({ stair: node, surfaces: resolveStairWalkingSurfaces(node, nodes as never) })
     } catch {

@@ -13,7 +13,15 @@ import type {
   WallNode,
   ZoneNode,
 } from '../schema'
-import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
+import {
+  hasNativeTrait,
+  isNativeBeam,
+  isNativeColumn,
+  isNativeRoofSegment,
+  isNativeSlab,
+  isNativeWall,
+} from '../schema/element-base-kinds'
+import { ceilingRoomTop, DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
 import { getWallTop } from '../services/storey'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
 import { resolveWallFaceChain } from '../systems/wall/wall-finish'
@@ -39,8 +47,8 @@ export function wallResolvedHeight(nodes: SceneNodes, wall: WallNode): number {
   const onLevel = nodesOnLevel(nodes, levelId)
   const support = computeWallSlabSupport(
     wall,
-    ofType(onLevel, 'slab'),
-    ofType(onLevel, 'wall'),
+    onLevel.filter((node) => isNativeSlab(node)),
+    onLevel.filter((node) => isNativeWall(node)),
     wall.supportSlabId,
     undefined,
     0,
@@ -74,7 +82,7 @@ export function wallSummary(nodes: SceneNodes, wall: WallNode) {
     },
     openings: wall.children.flatMap((id) => {
       const child = nodes[id]
-      if (child?.type !== 'door' && child?.type !== 'window') return []
+      if (!hasNativeTrait(child, 'wallCut')) return []
       const { type, position, width, height } = child
       return [{ id, type, position, width, height }]
     }),
@@ -109,8 +117,8 @@ function zoneFraming(nodes: SceneNodes, zone: ZoneNode) {
   return {
     ...porchFramingSettings(zone),
     auto: zone.porchFraming?.auto ?? (zone.roomType === 'porch' && zone.hasCeiling !== false),
-    postCount: parts.filter((node) => node.type === 'column').length,
-    beamCount: parts.filter((node) => node.type === 'beam').length,
+    postCount: parts.filter((node) => isNativeColumn(node)).length,
+    beamCount: parts.filter((node) => isNativeBeam(node)).length,
   }
 }
 
@@ -170,7 +178,7 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
     isSupportLevel: role !== 'occupied',
     referenceLevelId,
     counts: contentCounts(content),
-    walls: ofType(content, 'wall').map((wall) => wallSummary(nodes, wall)),
+    walls: content.filter((node) => isNativeWall(node)).map((wall) => wallSummary(nodes, wall)),
     zones: ofType(content, 'zone').map((zone) => ({
       id: zone.id,
       name: zone.name,
@@ -178,14 +186,16 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
       ...zoneSize(zone),
       floor_choices: roomFloorChoices(nodes, zone.id),
     })),
-    slabs: ofType(content, 'slab').map((slab) => ({
-      id: slab.id,
-      elevation: slab.elevation,
-      holeCount: slab.holes?.length ?? 0,
-    })),
+    slabs: content
+      .filter((node) => isNativeSlab(node))
+      .map((slab) => ({
+        id: slab.id,
+        elevation: slab.elevation,
+        holeCount: slab.holes?.length ?? 0,
+      })),
     ceilings: ofType(content, 'ceiling').map((ceiling) => ({
       id: ceiling.id,
-      height: ceiling.height,
+      height: ceilingRoomTop(ceiling, nodes) ?? ceiling.height,
       itemCount: ceiling.children.filter((id) => nodes[id]?.type === 'item').length,
     })),
     items: ofType(content, 'item').map(itemSummary),
@@ -206,7 +216,7 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
     roofs: ofType(content, 'roof').map((roof) => ({
       id: roof.id,
       name: roof.name,
-      segmentCount: roof.children.filter((id) => nodes[id]?.type === 'roof-segment').length,
+      segmentCount: roof.children.filter((id) => isNativeRoofSegment(nodes[id])).length,
       // Faces of other kinds (a plugin's roof planes) are listed in `other`.
       faceCount: roof.children.filter((id) => roofFaceOf(nodes[id])).length,
     })),
@@ -224,7 +234,7 @@ export const getLevelSummary: AgentOperation<LevelTargetInput> = (nodes, input, 
 /** `get_walls`. */
 export const getWalls: AgentOperation<LevelTargetInput> = (nodes, input, context) => {
   const level = targetLevel(nodes, input, context)
-  const walls = ofType(nodesOnLevel(nodes, level.id), 'wall')
+  const walls = nodesOnLevel(nodes, level.id).filter((node) => isNativeWall(node))
   return {
     result: {
       levelId: level.id,

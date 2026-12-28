@@ -283,4 +283,12 @@ describe('items hosted elsewhere', () => {
   test('a hidden item, or one in a hidden level, is left out', () => {
     expect(itemBodies(scene([scripted({ visible: false })])).items).toHaveLength(0)
   })
+
+  test('items that contain each other are read without going round for ever', () => {
+    const one = scripted({ parentId: 'item_2', children: ['item_2'] })
+    const two = scripted({ id: 'item_2', parentId: 'item_1', children: ['item_1'] })
+    const { items, skipped, unshaped } = itemBodies(scene([one, two]))
+    expect(items).toHaveLength(0)
+    expect(skipped.length + Object.values(unshaped).reduce((sum, n) => sum + n, 0)).toBe(2)
+  })
 })

@@ -12,6 +12,7 @@ import type {
   HandlePortalTarget,
   HandlePreviewSession,
   HandleTarget,
+  PointRole,
 } from './handles'
 import type { SceneApi } from './types'
 
@@ -273,19 +274,14 @@ export type TapActionHandle<N = any> = {
    * Visual override; defaults to the standard chevron arrow. `'move-cross'`
    * reuses the 4-way move cross — a tap-to-engage grip that hands the node to
    * its move tool (via `onActivate`) instead of running the generic translate
-   * drag, so the move tool's own preview / ticker feedback shows up.
+   * drag, so the move tool's own preview / ticker feedback shows up. A
+   * `'corner-picker'` is a point that a move takes up: the point control, as a
+   * `point` handle's.
    */
   shape?: 'arrow' | 'corner-picker' | 'move-cross'
-  /**
-   * `shape: 'corner-picker'` only — render the disc and its outer ring as a
-   * circle instead of the default hexagon.
-   */
-  round?: boolean
-  /**
-   * Required when `shape: 'corner-picker'` — controls the dashed leader's
-   * vertical extent. Pure callback so the descriptor doesn't need to
-   * import 3D libs.
-   */
+  /** `shape: 'corner-picker'` only: a corner where left out. */
+  role?: Exclude<PointRole, 'add'>
+  /** @deprecated A point no longer draws a leader. */
   nodeHeight?: (node: N) => number
   /**
    * `shape: 'move-cross'` only — tilts the flat cross to lie in the right

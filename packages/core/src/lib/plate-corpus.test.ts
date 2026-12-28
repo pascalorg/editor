@@ -35,7 +35,7 @@ describe('production plate union regressions', () => {
     expect(area(plate)).toBeGreaterThanOrEqual(area(faces))
     const boundaryIds = new Set(
       members.flatMap((room) =>
-        room.spans.filter((span) => span.kind === 'wall').map((span) => span.boundaryId),
+        room.spans.filter((span) => span.mode === 'body').map((span) => span.boundaryId),
       ),
     )
     for (const wallId of boundaryIds) {

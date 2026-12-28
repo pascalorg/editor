@@ -42,7 +42,6 @@ import {
   NumberKeyframeTrack,
   PerspectiveCamera,
 } from 'three'
-import { runWallBuildFrame } from '../../systems/wall/wall-system'
 
 // Exercise the real controller with deterministic frames and pointer/key events, without a browser.
 const originalGlobals = new Map(
@@ -521,17 +520,12 @@ for (const variant of [
       }),
     )
     level.children = [wall.id, ...(stalled ? [ceiling.id] : []), ...items.map((item) => item.id)]
-    // The wall mounts as its renderer mounts it, on a placeholder the wall system replaces later.
-    const placeholder = new BufferGeometry()
-    placeholder.setAttribute('position', new Float32BufferAttribute(new Float32Array(9), 3))
-    const mesh = new Mesh(placeholder, new MeshBasicMaterial())
+    let view: Awaited<ReturnType<typeof mountStructure>> | undefined
     const mountGraph = () => {
       for (const node of [site, building, level]) {
         sceneRegistry.nodes.set(node.id, new Group())
         sceneRegistry.byType[node.type]!.add(node.id)
       }
-      sceneRegistry.nodes.set(wall.id, mesh)
-      sceneRegistry.byType.wall!.add(wall.id)
     }
     const restoreRegistry = nodeRegistry._snapshot()
     let now = 0
@@ -539,7 +533,8 @@ for (const variant of [
     try {
       nodeRegistry._register({
         kind: 'wall',
-        schemaVersion: 1,
+        elementBase: true,
+        schemaVersion: 13,
         category: 'structure',
         capabilities: {},
       } as never)
@@ -550,11 +545,10 @@ for (const variant of [
           .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
         if (!rootLater) mountGraph()
       })
-      const buildWall = () => {
-        for (let frame = 0; frame < 20 && useScene.getState().dirtyNodes.has(wall.id); frame++) {
-          now += 200
-          runWallBuildFrame()
-        }
+      const buildWall = async () => {
+        view = await mountStructure([], renderPlugin.nodes!)
+        await view.settle()
+        expect(view.compiler.standIns.get(wall.id)?.children).toHaveLength(0)
         expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
       }
       if (rootLater) {
@@ -567,13 +561,13 @@ for (const variant of [
           })
         } else {
           // No frame sees the graph before the wall is built: the count goes from 1 to 1.
-          buildWall()
+          await buildWall()
           expect(pendingSceneBuildCount()).toBe(1)
         }
       }
       if (useScene.getState().dirtyNodes.has(wall.id)) {
         expect(pendingSceneBuildCount()).toBe(1 + (stalled ? 1 : 0) + items.length)
-        buildWall()
+        await buildWall()
       }
       await act(async () => {
         await frames(2)
@@ -599,6 +593,7 @@ for (const variant of [
       expect(camera.position.x).toBeGreaterThan(0.3)
       expect(camera.position.x).toBeLessThan(0.9)
     } finally {
+      await view?.close()
       for (const node of [ceiling, ...items]) useScene.getState().clearDirty(node.id)
       clock.mockRestore()
       restoreRegistry()
@@ -636,7 +631,8 @@ test('live: a stair merged frames after its dirty mark cleared blocks the player
   try {
     nodeRegistry._register({
       kind: 'stair',
-      schemaVersion: 1,
+      elementBase: true,
+      schemaVersion: 3,
       category: 'structure',
       capabilities: {},
     } as never)
@@ -918,17 +914,22 @@ test('baked family isolation uses the supplied graph without hydrating useScene 
   const viewer = useViewer.getState()
   nodeRegistry._register({
     kind: 'beam',
-    schemaVersion: 1,
+    schemaVersion: 2,
+    elementBase: true,
+    capabilities: {},
     extensions: { 'pascal:viewer': { family: 'structure' } },
   } as never)
   nodeRegistry._register({
     kind: 'pipe-segment',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 4,
+    capabilities: {},
     extensions: { 'pascal:viewer': { family: 'plumbing' } },
   } as never)
   nodeRegistry._register({
     kind: 'level',
     schemaVersion: 1,
+    capabilities: {},
     extensions: { 'pascal:viewer': { family: null } },
   } as never)
   window.location.search = '?occlusion=0'
@@ -950,6 +951,7 @@ test('baked family isolation uses the supplied graph without hydrating useScene 
   nodeRegistry._register({
     kind: 'measurement',
     schemaVersion: 1,
+    capabilities: {},
     extensions: { 'pascal:viewer': { family: null } },
   } as never)
   level.add(beam, pipe, tree, annotation)
@@ -1241,3 +1243,7 @@ test('shutters button and desktop F activate the same toggle and show only usabl
   await frame()
   expect(prompts()).toHaveLength(0)
 })
+
+// biome-ignore lint/style/noRestrictedImports: Public plugin renders the walkthrough obstacle.
+import { renderPlugin } from '@pascal-app/nodes/render'
+import { mountStructure } from './__tests__/compiled-walls'

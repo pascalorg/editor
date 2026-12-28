@@ -1,11 +1,18 @@
 import { boundaries, roomFace } from '../commands/structure/shared'
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, SlabNode, WallNode } from '../schema'
+import {
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
 import {
   DEFAULT_SLAB_ELEVATION,
   MIN_GROUND_FLOOR_THICKNESS,
   MIN_SLAB_THICKNESS,
 } from '../schema/nodes/slab'
-import { getStoredLevelHeight, getWallTop } from '../services/storey'
+import { getStoredLevelHeight, getWallTopRange } from '../services/storey'
 import { getWallCurveFrameAt, getWallCurveLength } from '../systems/wall/wall-curve'
 import { MIN_WALL_HEIGHT } from '../systems/wall/wall-top'
 import { floorPlateHoldsUnderside, footprintLift } from './floor-foundation-datum'
@@ -19,6 +26,7 @@ import {
 } from './opening-floor-datum'
 import { area, intersection, union } from './polygon-boolean'
 import { autoRoomVerticalPlacements } from './room-vertical-placement'
+import { mezzanineCeiling } from './room-volume'
 
 export const FLOOR_ELEVATION_EPSILON = 0.001
 export { MIN_GROUND_FLOOR_THICKNESS, MIN_SLAB_THICKNESS }
@@ -53,9 +61,7 @@ export function getRoomBaseElevation(
   if (!levelId) return DEFAULT_SLAB_ELEVATION
   const plate = Object.values(nodes).find(
     (node): node is SlabNode =>
-      node.type === 'slab' &&
-      node.plateRole === 'base' &&
-      !!node.zoneIds?.includes(zoneId as never),
+      isNativeSlab(node) && node.plateRole === 'base' && !!node.zoneIds?.includes(zoneId as never),
   )
   if (plate) return plate.floorHeight ?? plate.elevation
   if (
@@ -78,7 +84,7 @@ export function getRoomBaseElevation(
   const polygon = { outer: face.referencePolygon, holes: face.holes }
   const covered = union(
     Object.values(nodes).flatMap((node) =>
-      node.type === 'slab' &&
+      isNativeSlab(node) &&
       node.parentId === levelId &&
       !node.autoFromWalls &&
       node.boundary !== 'auto'
@@ -101,56 +107,50 @@ export function automaticRoomBaseElevations(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
 ): ReadonlyMap<string, number> {
+  const own = queryNodes(nodes, { parentId: levelId })
   const signature = JSON.stringify([
     levelId,
-    Object.values(nodes)
-      .filter(
+    [
+      ...queryNodes(nodes, { type: ['site', 'building', 'level'] }),
+      ...own.filter(
         (node) =>
-          node.type === 'site' ||
-          node.type === 'building' ||
-          node.type === 'level' ||
-          (node.parentId === levelId &&
-            (node.type === 'wall' ||
-              node.type === 'separator' ||
-              node.type === 'zone' ||
-              (node.type === 'slab' && !node.autoFromWalls && node.boundary !== 'auto'))),
-      )
-      .map((node) =>
-        node.type === 'zone'
-          ? {
-              id: node.id,
-              type: node.type,
-              parentId: node.parentId,
-              polygon: node.polygon,
-              holes: node.holes,
-              seed: node.seed,
-              spaceRole: node.spaceRole,
-              hasFloor: node.hasFloor,
-              enclosureStatus: node.enclosureStatus,
-              support: node.floor?.support,
-              boundaryWallIds: node.boundaryWallIds,
-              boundarySeparatorIds: node.boundarySeparatorIds,
-            }
-          : node,
+          isNativeWall(node) ||
+          node.type === 'separator' ||
+          node.type === 'zone' ||
+          (isNativeSlab(node) && !node.autoFromWalls && node.boundary !== 'auto'),
       ),
+    ].map((node) =>
+      node.type === 'zone'
+        ? {
+            id: node.id,
+            type: node.type,
+            parentId: node.parentId,
+            polygon: node.polygon,
+            holes: node.holes,
+            seed: node.seed,
+            spaceRole: node.spaceRole,
+            hasFloor: node.hasFloor,
+            enclosureStatus: node.enclosureStatus,
+            support: node.floor?.support,
+            boundaryWallIds: node.boundaryWallIds,
+            boundarySeparatorIds: node.boundarySeparatorIds,
+          }
+        : node,
+    ),
   ])
   const hit = automaticBaseMemo.get(signature)
   if (hit) return hit
   const faces = floorRoomFaces(boundaries(nodes, levelId))
   const manual = union(
-    Object.values(nodes).flatMap((node) =>
-      node.type === 'slab' &&
-      node.parentId === levelId &&
-      node.boundary !== 'auto' &&
-      !node.autoFromWalls
+    own.flatMap((node) =>
+      isNativeSlab(node) && node.boundary !== 'auto' && !node.autoFromWalls
         ? [{ outer: node.polygon, holes: node.holes }]
         : [],
     ),
   )
-  const rooms = Object.values(nodes).flatMap((zone) => {
+  const rooms = own.flatMap((zone) => {
     if (
       zone.type !== 'zone' ||
-      zone.parentId !== levelId ||
       zone.spaceRole !== 'room' ||
       zone.hasFloor === false ||
       zone.enclosureStatus === 'open' ||
@@ -212,7 +212,7 @@ function computeRoomFloor(
     : (roomFace(nodes, zone, floorRoomFaces(boundaries(nodes, zone.parentId!)))?.spans ?? [])
   const walls = Object.values(nodes).filter(
     (node): node is WallNode =>
-      node.type === 'wall' &&
+      isNativeWall(node) &&
       (linked?.has(node.id) ?? spans.some((span) => span.boundaryId === node.id)),
   )
   const conflicts: RoomFloorConflict[] = []
@@ -222,7 +222,7 @@ function computeRoomFloor(
   let maxElevation = getStoredLevelHeight(level) - MIN_WALL_HEIGHT
   const base = Object.values(nodes).find(
     (node): node is SlabNode =>
-      node.type === 'slab' &&
+      isNativeSlab(node) &&
       node.parentId === level.id &&
       node.plateRole === 'base' &&
       !!node.zoneIds?.includes(zone.id),
@@ -230,6 +230,10 @@ function computeRoomFloor(
   const lift = base ? footprintLift(nodes, base) : 0
   ceiling += lift
   maxElevation += lift
+  if (zone.floor?.support === 'open') {
+    ceiling = mezzanineCeiling(nodes, zone, ceiling)
+    maxElevation = ceiling - MIN_WALL_HEIGHT
+  }
   if (zone.floor?.support !== 'open' && base && floorPlateHoldsUnderside(nodes, base)) {
     minElevation =
       getRoomBaseElevation(nodes, zoneId) - (base?.thickness ?? 0.05) + MIN_SLAB_THICKNESS
@@ -244,14 +248,11 @@ function computeRoomFloor(
   }
   for (const wall of walls) {
     const hasOpenings = wall.children.some(
-      (id) => nodes[id]?.type === 'door' || nodes[id]?.type === 'window',
+      (id) => isNativeDoor(nodes[id]) || isNativeWindow(nodes[id]),
     )
     const support =
       hasOpenings || wall.height !== undefined ? wallSupportForNodes(wall, candidate) : undefined
-    const top = Math.min(
-      getWallTop(wall, level.id, nodes, support?.elevation ?? 0, 0),
-      getWallTop(wall, level.id, nodes, support?.elevation ?? 0, 1),
-    )
+    const top = getWallTopRange(wall, level.id, nodes, support?.elevation ?? 0).low
     const openingSpans =
       hasOpenings && linked
         ? (roomFace(nodes, zone, floorRoomFaces(boundaries(nodes, zone.parentId!)))?.spans ?? [])
@@ -261,7 +262,7 @@ function computeRoomFloor(
     const length = getWallCurveLength(wall)
     for (const id of wall.children) {
       const opening = nodes[id]
-      if (opening?.type !== 'door' && opening?.type !== 'window') continue
+      if (!isNativeDoor(opening) && !isNativeWindow(opening)) continue
       const chord = (distance: number) => {
         const point = getWallCurveFrameAt(wall, distance / length).point
         const dx = wall.end[0] - wall.start[0],
@@ -281,7 +282,7 @@ function computeRoomFloor(
       const datum = getOpeningFloorTarget(wall, opening, candidate)
       const bottom = opening.position[1] - opening.height / 2
       if (isFloorAnchoredOpening(opening)) {
-        if (opening.type === 'door') {
+        if (isNativeDoor(opening)) {
           const from = Math.max(0, (opening.position[0] - opening.width / 2) / length)
           const to = Math.min(1, (opening.position[0] + opening.width / 2) / length)
           const floors = (face: 'a' | 'b') =>

@@ -8,7 +8,7 @@ import {
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { linkedPortFixture } from '../__tests__/linked-ports'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
-import { type DuctProfile, planElbowAtPort, profileDiameterIn } from './auto-fitting'
+import { type DuctProfile, planElbowAtPort, profileDiameterM } from './auto-fitting'
 import { planRunTranslationOffsets as storedPlan } from './run-translation-offset'
 
 // These pre-link geometry fixtures describe welded joints. Author them once before editing.
@@ -19,7 +19,12 @@ function planRunTranslationOffsets(args: Parameters<typeof storedPlan>[0]) {
 
 type Point = [number, number, number]
 
-const RECT_PROFILE: DuctProfile = { shape: 'rect', diameter: 6, width: 14, height: 8 }
+const RECT_PROFILE: DuctProfile = {
+  shape: 'rect',
+  diameter: 6 * 0.0254,
+  width: 14 * 0.0254,
+  height: 8 * 0.0254,
+}
 
 function rectRun(path: Point[]): DuctSegmentNode {
   return DuctSegmentNode.parse({
@@ -30,9 +35,9 @@ function rectRun(path: Point[]): DuctSegmentNode {
     name: 'Trunk',
     path,
     shape: 'rect',
-    diameter: 6,
-    width: 14,
-    height: 8,
+    diameter: 6 * 0.0254,
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
     roll: 0,
     ductMaterial: 'sheet-metal',
     insulationR: 0,
@@ -56,24 +61,13 @@ function fittingConnection(fitting: DuctFittingNode): PortConnection {
   }
 }
 
-function runPort(run: DuctSegmentNode, point: Point, direction: Point): ScenePort {
-  return {
-    id: 'end',
-    nodeId: run.id,
-    position: point,
-    direction,
-    diameter: 12,
-    system: 'supply',
-  }
-}
-
 function portLike(position: Point, direction: Point): ScenePort {
   return {
     id: 'x',
     nodeId: 'x' as AnyNode['id'],
     position,
     direction,
-    diameter: 12,
+    diameter: 12 * 0.0254,
     system: 'supply',
   }
 }
@@ -102,7 +96,6 @@ describe('planRunTranslationOffsets', () => {
       translatedPath,
       profile: RECT_PROFILE,
       connections: [runConnection(partner)],
-      scenePorts: [runPort(partner, [0, 0, 0], [1, 0, 0])],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [partner.id]: partner as AnyNode,
@@ -126,8 +119,8 @@ describe('planRunTranslationOffsets', () => {
     if (!elbowPlan) return
     const elbow = DuctFittingNode.parse({
       ...elbowPlan.fitting,
-      diameter: profileDiameterIn(RECT_PROFILE),
-      diameter2: profileDiameterIn(RECT_PROFILE),
+      diameter: profileDiameterM(RECT_PROFILE),
+      diameter2: profileDiameterM(RECT_PROFILE),
     })
     const branchPort = getDuctFittingPorts(elbow).find(
       (p) => distSq(p.position, elbowPlan.collarPoint) < 1e-9,
@@ -143,7 +136,6 @@ describe('planRunTranslationOffsets', () => {
       translatedPath,
       profile: RECT_PROFILE,
       connections: [fittingConnection(elbow)],
-      scenePorts: [{ ...branchPort, nodeId: elbow.id }],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [elbow.id]: elbow as AnyNode,

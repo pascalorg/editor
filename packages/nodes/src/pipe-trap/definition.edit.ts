@@ -6,7 +6,9 @@ export const pipeTrapEditContribution: NodeEditContribution<typeof PipeTrapNode>
   snapProfile: 'item',
   parametrics: pipeTrapParametrics,
   placement: {
-    family: 'place-on-surface',
-    options: { surfaces: ['floor'], pose: 'vertical', parent: 'level', snapTo: ['axis', 'port'] },
+    goesOn: [{ facing: 'up', takes: 'load', carries: false }],
+    pose: 'vertical',
+    parent: 'level',
+    snapTo: ['axis', 'port'],
   },
 }

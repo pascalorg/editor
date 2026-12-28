@@ -4,13 +4,17 @@ import {
   acquireSceneHistoryPause,
   applyStructureReconciliation,
   area,
+  childrenAt,
   DEFAULT_FOUNDATION_HEIGHT,
   type FloorFoundationPatch,
   generateId,
   getRoomBaseElevation,
   groundFloorConstruction,
   intersection,
+  isNativeSlab,
   levelFootprints,
+  nodeAt,
+  queryNodes,
   roomDrawnFloor,
   type SlabNode,
   setFloorFoundation,
@@ -37,8 +41,9 @@ export { DEFAULT_FOUNDATION_HEIGHT }
 /** Foundations this low count as on the ground. */
 const ON_GROUND = 0.0005
 
-const isBase = (node: AnyNode | undefined): node is SlabNode =>
-  node?.type === 'slab' && node.plateRole === 'base'
+/** A footprint's floor: the base plate Floor & foundation edits. */
+export const isBase = (node: AnyNode | null | undefined): node is SlabNode =>
+  isNativeSlab(node) && node.plateRole === 'base'
 
 /**
  * The drawn slab a room's floor is: the one it visibly stands on (a legacy
@@ -46,12 +51,12 @@ const isBase = (node: AnyNode | undefined): node is SlabNode =>
  * one it was taken from, while it still stands on the room's level.
  */
 function authoredFloorOwner(nodes: Record<string, AnyNode>, zoneId: string): SlabNode | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || !zone.parentId) return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone?.parentId) return null
   const drawn = roomDrawnFloor(nodes, zoneId)
   if (drawn) return nodes[drawn.slabId] as SlabNode
   const source = zone.floor?.sourceSlabId ? nodes[zone.floor.sourceSlabId] : undefined
-  return source?.type === 'slab' && source.parentId === zone.parentId ? source : null
+  return isNativeSlab(source) && source.parentId === zone.parentId ? source : null
 }
 
 /**
@@ -60,8 +65,8 @@ function authoredFloorOwner(nodes: Record<string, AnyNode>, zoneId: string): Sla
  * the footprint plate listing the room. Null when the room has none.
  */
 export function roomFloorOwner(nodes: Record<string, AnyNode>, zoneId: string): SlabNode | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || !zone.parentId) return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone?.parentId) return null
   return (
     authoredFloorOwner(nodes, zoneId) ??
     levelFootprints(nodes, zone.parentId).find((plate) => plate.zoneIds?.includes(zoneId)) ??
@@ -75,8 +80,8 @@ export function roomFloorOwner(nodes: Record<string, AnyNode>, zoneId: string): 
  * a footprint's (a plate that only brushes it is not where its floor is).
  */
 export function roomFootprint(nodes: Record<string, AnyNode>, zoneId: string): SlabNode | null {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone' || !zone.parentId) return null
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone?.parentId) return null
   const plates = levelFootprints(nodes, zone.parentId)
   const listed = plates.find((plate) => plate.zoneIds?.includes(zoneId))
   if (listed) return listed
@@ -262,11 +267,11 @@ type NodeMap = Record<string, AnyNode>
 
 /** Every level of the building a level belongs to (just that level when it has none). */
 function buildingLevelIds(nodes: NodeMap, levelId: string | null | undefined): string[] {
-  const level = levelId ? nodes[levelId] : undefined
-  if (level?.type !== 'level') return []
-  const building = level.parentId ? nodes[level.parentId] : undefined
-  if (building?.type !== 'building') return [level.id]
-  return building.children.filter((id) => nodes[id]?.type === 'level')
+  const level = nodeAt(nodes, levelId, 'level')
+  if (!level) return []
+  const building = nodeAt(nodes, level.parentId, 'building')
+  if (!building) return [level.id]
+  return childrenAt(nodes, building, 'level').map(({ id }) => id)
 }
 
 /**
@@ -300,31 +305,42 @@ function beginFootprintPreview(
   let release: (() => void) | null = null
   const end = () => {
     if (!release) return false
-    release()
-    release = null
-    writes.revert()
+    try {
+      useScene.transaction(() => writes.revert(), {
+        origin: 'local',
+        history: 'ignore',
+        publish: false,
+      })
+    } finally {
+      release()
+      release = null
+    }
     writes = createSessionWrites()
     return true
   }
   return {
     preview(value: number): string | null {
       release ??= acquireSceneHistoryPause(useScene)
-      return writes.record(() => {
-        const before = useScene.getState().nodes
-        const refused = write(slabId, value)
-        // Paused writes skip the structure reconciliation a commit runs (the
-        // plates' derived heights, the rooms on them); run it here so the
-        // building follows the preview.
-        // An upper floor's storeys above ride up with it: reconcile the building.
-        const levelIds = buildingLevelIds(before, before[slabId as AnyNodeId]?.parentId)
-        if (!refused && levelIds.length)
-          applyStructureReconciliation(useScene, {
-            levelIds,
-            previousNodes: before,
-            mintId: generateId,
-          })
-        return refused
-      })
+      return useScene.transaction(
+        () =>
+          writes.record(() => {
+            const before = useScene.getState().nodes
+            const refused = write(slabId, value)
+            // Paused writes skip the structure reconciliation a commit runs (the
+            // plates' derived heights, the rooms on them); run it here so the
+            // building follows the preview.
+            // An upper floor's storeys above ride up with it: reconcile the building.
+            const levelIds = buildingLevelIds(before, before[slabId as AnyNodeId]?.parentId)
+            if (!refused && levelIds.length)
+              applyStructureReconciliation(useScene, {
+                levelIds,
+                previousNodes: before,
+                mintId: generateId,
+              })
+            return refused
+          }),
+        { origin: 'local', history: 'ignore', publish: false },
+      )
     },
     commit(value: number): string | null {
       end()
@@ -378,10 +394,34 @@ export function roomOwnedPlateDrillTarget(
   return zoneId ? roomFootprint(nodes, zoneId) : null
 }
 
+/**
+ * The room whose floor a derived plate is, when the plate is only reached through it: selecting such
+ * a plate selects its room. A base plate has its own panel; a drawn slab has no room.
+ */
+export function plateRoom(
+  node: (Pick<SlabNode, 'parentId' | 'zoneIds'> & { plateRole?: string }) | null | undefined,
+): { levelId: string; zoneId: string } | null {
+  if (!node?.plateRole || node.plateRole === 'base') return null
+  const zoneId = node.zoneIds?.[0]
+  return node.parentId && zoneId ? { levelId: node.parentId, zoneId } : null
+}
+
+/** The plate that is picked as this room, or null for a room on its footprint's floor. */
+export function roomPlateId(
+  nodes: Readonly<Record<string, AnyNode>>,
+  room: { levelId: string; zoneId: string },
+): AnyNodeId | null {
+  const plate = queryNodes(nodes, { type: 'slab', parentId: room.levelId }).find(
+    (node): node is SlabNode =>
+      isRoomOwnedPlate(node) && !!(node as SlabNode).zoneIds?.includes(room.zoneId),
+  )
+  return (plate?.id as AnyNodeId | undefined) ?? null
+}
+
 /** A raised or sunken room's plate, or a mezzanine's: its room is what gets picked. */
 export function isRoomOwnedPlate(node: AnyNode | undefined): boolean {
   return (
-    node?.type === 'slab' &&
+    isNativeSlab(node) &&
     (node.plateRole === 'platform' || node.plateRole === 'sunken' || node.support === 'open')
   )
 }

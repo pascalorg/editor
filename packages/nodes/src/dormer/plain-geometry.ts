@@ -83,7 +83,7 @@ export const buildPlainDormerGeometry: PlainGeometryBuilder<DormerNode, DormerGe
       previewGeneration: input.previewGeneration,
     }
   }
-  const windows = (input.deps?.windows ?? []) as readonly WindowNode[]
+  const windows = (input.deps?.windows ?? []) as unknown as readonly WindowNode[]
   const raw =
     input.detail === 'low' || !segment
       ? buildDormerFallbackGeometry(input.node)

@@ -58,6 +58,9 @@ type Memo = {
   parent: Object3D | null
   visible: boolean
   geometry: unknown
+  casterMask: number | undefined
+  lastFullWalk: number
+  hasCaster: boolean
   holds: number
   idle: boolean
   drawn: boolean
@@ -68,7 +71,7 @@ type Memoized = Object3D & { [MEMO]?: Memo }
 const MEMO = Symbol('pascal:scene-matrices')
 
 type ShadowLight = Light & { shadow?: LightShadow }
-type Caster = Object3D & { isMesh?: boolean; geometry?: unknown }
+type Caster = Object3D & { geometry?: unknown }
 
 function memoOf(object: Memoized): Memo {
   let memo = object[MEMO]
@@ -78,6 +81,9 @@ function memoOf(object: Memoized): Memo {
       parent: undefined as never,
       visible: object.visible,
       geometry: undefined,
+      casterMask: undefined,
+      lastFullWalk: 0,
+      hasCaster: false,
       holds: 0,
       idle: false,
       drawn: isDrawn(object as Drawn),
@@ -180,6 +186,8 @@ type Walk = {
   sceneChanged: boolean
   /** Shadow casters walked. */
   casters: number
+  previousFullWalk: number
+  fullWalk: number
 }
 
 function update(object: Object3D, force: boolean, walk: Walk): number {
@@ -187,9 +195,15 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
   const memo = memoOf(object)
   const wasWalked = memo.parent !== undefined
   if (memo.custom) {
-    // A skinned caster animates inside its own update: its shadow cannot be cached.
-    if ((object as Caster).isMesh && object.castShadow) walk.sceneChanged = true
+    // A custom update can animate its entire subtree. Include its last caster
+    // leaving, even when the custom root itself is detached between frames.
     object.updateMatrixWorld(force)
+    const hadCaster = memo.hasCaster
+    memo.hasCaster =
+      object.castShadow ||
+      (object.children.length > 0 && !!object.getObjectByProperty('castShadow', true))
+    if (memo.hasCaster) walk.casters++
+    if (hadCaster || memo.hasCaster) walk.sceneChanged = true
     memo.holds = COLOR | SHADOW
     return memo.holds
   }
@@ -212,10 +226,9 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
   // A shadow-neutral mesh stands in for geometry already in the shadow map at the same pose
   // (a compiled slot's tint or paint preview): showing, hiding or adding it changes no shadow.
   const neutral = object.userData.shadowNeutral === true
-  if (memo.visible !== object.visible) {
-    memo.visible = object.visible
-    if (!neutral) walk.sceneChanged = true
-  }
+  const visibilityChanged = memo.visible !== object.visible
+  memo.visible = object.visible
+  if (visibilityChanged && memo.hasCaster && !neutral) walk.sceneChanged = true
   // A set-aside subtree that has not itself moved holds what it held; what is inside changes
   // drawability only through a mask or child event, which forces a full walk.
   if (walk.skipIdle && memo.idle && !changed && memo.parent === object.parent) return memo.holds
@@ -233,16 +246,27 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
   object.matrixWorldNeedsUpdate = false
 
   let all = 0
+  let hasCaster = false
   if (memo.drawn) {
     const mask = object.layers.mask
     if (mask & COLOR_LAYERS) all |= COLOR
     if (mask & SHADOW_LAYERS) all |= SHADOW
     const caster = object as Caster
-    if (caster.isMesh && caster.castShadow && !neutral) {
+    hasCaster = caster.castShadow && caster.geometry !== undefined
+    const casterMask = hasCaster && !neutral ? mask : undefined
+    if (memo.casterMask !== casterMask) walk.sceneChanged = true
+    memo.casterMask = casterMask
+    if (casterMask !== undefined) {
       walk.casters++
+      // A previously detached caster can reappear at exactly its old pose while a
+      // different caster leaves. Counts alone do not detect that replacement.
+      if (!walk.skipIdle) {
+        if (memo.lastFullWalk !== walk.previousFullWalk) walk.sceneChanged = true
+        memo.lastFullWalk = walk.fullWalk
+      }
       if (changed || memo.geometry !== caster.geometry) walk.sceneChanged = true
       memo.geometry = caster.geometry
-    } else if (caster.isMesh && caster.castShadow && (ancestorMoved || (changed && wasWalked))) {
+    } else if (hasCaster && (ancestorMoved || (changed && wasWalked))) {
       // A shadow-neutral mesh still moves, both locally and with its ancestors.
       walk.sceneChanged = true
     }
@@ -253,7 +277,13 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
     }
   }
   const children = object.children
-  for (let i = 0; i < children.length; i++) all |= update(children[i]!, force, walk)
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i]! as Memoized
+    all |= update(child, force, walk)
+    hasCaster ||= child[MEMO]!.hasCaster
+  }
+  memo.hasCaster = hasCaster
+  if (visibilityChanged && hasCaster && !neutral) walk.sceneChanged = true
   // Children's results decide which of them to set aside: those with nothing, under a parent
   // that holds something (the parent's own parent sets the parent aside otherwise).
   if (all !== 0) {
@@ -294,7 +324,8 @@ export function setMatrixPosed(object: Object3D, on: boolean): void {
 let lastRevision = -1
 let framesSinceFull = 0
 /** Casters each scene's last full walk counted. */
-const fullCasters = new WeakMap<Object3D, number>()
+const fullCasters = new WeakMap<Object3D, { count: number; walk: number }>()
+let fullWalk = 0
 
 /**
  * Brings every matrix under `root` up to date, rebuilding only those whose inputs changed.
@@ -312,16 +343,17 @@ function updateSceneMatrices(root: Object3D): Walk {
     shadowLights: [],
     sceneChanged: false,
     casters: 0,
+    previousFullWalk: fullCasters.get(root)?.walk ?? 0,
+    fullWalk: skipIdle ? 0 : ++fullWalk,
   }
   update(root, false, walk)
   lastRevision = getLayoutRevision()
   if (!skipIdle) {
     // Only a full walk counts every caster; one fewer than last time is a removed caster.
-    if (walk.casters !== fullCasters.get(root)) walk.sceneChanged = true
-    fullCasters.set(root, walk.casters)
+    if (walk.casters !== fullCasters.get(root)?.count) walk.sceneChanged = true
+    fullCasters.set(root, { count: walk.casters, walk: walk.fullWalk })
   }
-  if (markCachedShadows(walk.shadowLights, walk.sceneChanged || relaidOut))
-    walk.shadowPending = true
+  if (markCachedShadows(walk.shadowLights, walk.sceneChanged)) walk.shadowPending = true
   if (walk.shadowPending && skipIdle) {
     // Shadow-only content skipped while color-idle must be current before a shadow pass draws it.
     framesSinceFull = FULL_WALK_FRAMES

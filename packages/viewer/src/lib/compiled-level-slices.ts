@@ -1,7 +1,9 @@
 import {
   type AnyNode,
   isElementNode,
+  isNativeWall,
   levelPlaneWorldY,
+  servesAsRoofLevel,
   verticalLevelIndexes,
 } from '@pascal-app/core'
 import { clipPlainGeometryToBand, type PlainGeometryResult } from '@pascal-app/core/geometry'
@@ -16,16 +18,26 @@ export type SlicePresentation = Pick<
 >
 export type LevelSlice = { levelId: string; band: readonly [number, number] }
 
+/** Whether a level is the roof its storeys' walls rise into, which cuts none of them. */
+export function isRoofOverWalls(nodes: Record<string, AnyNode>, levelId: string): boolean {
+  const level = nodes[levelId]
+  return level?.type === 'level' && servesAsRoofLevel(nodes, level)
+}
+
 /** Bands use assembled world Y; presentation deltas belong to the compiler's storey groups. */
 export function compiledLevelSlices(
   node: AnyNode,
   nodes: Record<string, AnyNode>,
   state: SlicePresentation,
 ): LevelSlice[] {
-  if (!isElementNode(node)) return []
   const member = verticalLevelIndexes(nodes).members.get(node.id)
   if (!member?.crossed.length) return []
-  const levels = [member.baseLevel, ...member.crossed]
+  // A gable is the wall's own top: it stays with its storey while the roof is put away.
+  const crossed = isNativeWall(node)
+    ? member.crossed.filter((id) => !isRoofOverWalls(nodes, id))
+    : member.crossed
+  if (!crossed.length) return []
+  const levels = [member.baseLevel, ...crossed]
   const selected = state.selection.levelId ? nodes[state.selection.levelId] : undefined
   const assembled =
     state.levelMode !== 'exploded' &&
@@ -45,14 +57,13 @@ export function compiledLevelSlices(
       return visible && !shadowOnly
     })
   if (assembled) return []
-  const base = levelPlaneWorldY(nodes, member.baseLevel)!
-  const bottom = base + node.position[1],
-    top = base + node.top!.value!
+  // The extreme bands own what lies beyond the member's own span: a skirt, the miter of a sloped
+  // end, a placement put higher or lower than its storey.
   return levels.map((levelId, index) => ({
     levelId,
     band: [
-      index ? levelPlaneWorldY(nodes, levelId)! : bottom,
-      index + 1 < levels.length ? levelPlaneWorldY(nodes, levels[index + 1]!)! : top,
+      index ? levelPlaneWorldY(nodes, levelId)! : -Number.MAX_VALUE,
+      index + 1 < levels.length ? levelPlaneWorldY(nodes, levels[index + 1]!)! : Number.MAX_VALUE,
     ],
   }))
 }

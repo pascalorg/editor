@@ -1,4 +1,11 @@
-import { type DoorNode, getDoorOpeningSize, openingHostFacing } from '@pascal-app/core'
+import {
+  type DoorNode,
+  getDoorOpeningSize,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
+  openingHostFacing,
+} from '@pascal-app/core'
 // Runtime glue between the pure `computeOpeningGuides` geometry (core) and the
 // editor's 3D guide store, used by the door/window move + placement tools. Lives
 // in `nodes` (not core) because it talks to the editor store; kept thin so each
@@ -8,7 +15,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   computeOpeningGuides,
-  detectVerticalAlignment,
   getOpeningFloorDatum,
   getWallCurveFrameAt,
   getWallCurveLength,
@@ -21,8 +27,6 @@ import {
 import { wallOpeningCeilingOver } from '@pascal-app/core/building'
 import { type OpeningGuide3D, useOpeningGuides } from '@pascal-app/editor'
 
-// Parity with `snapLocalXToNeighbors`' along-wall threshold.
-const SILL_SNAP_THRESHOLD_M = 0.08
 // Hide a dimension that has collapsed to nothing (sill flush to the floor, or
 // head flush to the wall top) so it doesn't render a zero-length "0m" pill.
 const MIN_DIMENSION_M = 0.02
@@ -43,7 +47,7 @@ export function collectOpeningSiblings(
   for (const childId of childIds) {
     if (childId === movingId) continue
     const node = nodes[childId as AnyNodeId]
-    if (!node || (node.type !== 'door' && node.type !== 'window')) continue
+    if (!node || (!isNativeDoor(node) && !isNativeWindow(node))) continue
     const size = getDoorOpeningSize(node)
     out.push({
       id: node.id,
@@ -58,42 +62,6 @@ export function collectOpeningSiblings(
     })
   }
   return out
-}
-
-/**
- * Vertical sill/centre/top snap for a window — the chosen "snap + guide"
- * behaviour. Returns the snapped wall-local Y when a sibling sill/centre/top is
- * within threshold, else null so the caller falls back to the grid. Mirrors
- * `snapLocalXToNeighbors` on the vertical axis.
- */
-export function resolveSillSnap(args: {
-  wall: WallNode
-  movingId: string
-  localX: number
-  localY: number
-  width: number
-  height: number
-  nodes: Record<string, AnyNode>
-}): number | null {
-  const siblings = collectOpeningSiblings(args.wall, args.movingId, args.nodes)
-  const datumOffset =
-    getOpeningFloorDatum(
-      args.wall,
-      { position: [args.localX, args.localY, 0], width: args.width, height: args.height },
-      args.nodes,
-    ) - wallSupportForNodes(args.wall, args.nodes).elevation
-  const match = detectVerticalAlignment(
-    {
-      id: args.movingId,
-      centerS: args.localX,
-      width: args.width,
-      centerY: args.localY + datumOffset,
-      height: args.height,
-    },
-    siblings,
-    SILL_SNAP_THRESHOLD_M,
-  )
-  return match ? args.localY + match.snap : null
 }
 
 /** Compute and publish the 3D opening guides for the current drag tick. */
@@ -197,10 +165,6 @@ export function publishOpeningGuides3D(args: {
   useOpeningGuides.getState().set(out)
 }
 
-export function clearOpeningGuides3D(): void {
-  useOpeningGuides.getState().clear()
-}
-
 /** Wall-local (s along the wall, y above the wall base) → the move tool's render
  *  frame, given the level Y offset + slab elevation. Shared by the wall-event
  *  publisher (which already has them) and the resize publisher (which derives
@@ -223,32 +187,6 @@ export function wallToWorld(wall: WallNode): ToWorld {
 }
 
 /**
- * Publish 3D opening guides for an opening being placed or moved on a wall via a
- * wall event. The caller passes the level Y + slab elevation it already computed
- * for the drag cursor, so the guides share the cursor's frame exactly — the one
- * place the door/window move + placement tools publish from.
- */
-export function publishOpeningGuidesForWallEvent(args: {
-  wall: WallNode
-  movingId: string
-  centerS: number
-  centerY: number
-  width: number
-  height: number
-  includeVertical: boolean
-  levelYOffset: number
-  slabElevation: number
-}): void {
-  const { wall, levelYOffset, slabElevation, ...rest } = args
-  publishOpeningGuides3D({
-    ...rest,
-    wall,
-    nodes: useScene.getState().nodes,
-    toWorld: makeWallToWorld(wall, levelYOffset, slabElevation),
-  })
-}
-
-/**
  * Publish 3D opening guides for an opening being RESIZED via a handle arrow.
  * Resolves the host wall + transform from the scene (no wall event), then reuses
  * the shared publish. Doors pass `includeVertical: false` (they sit on the
@@ -268,7 +206,7 @@ export function publishOpeningResizeGuides(
 ): void {
   const nodes = useScene.getState().nodes
   const wall = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
-  if (wall?.type !== 'wall') return
+  if (!isNativeWall(wall)) return
   const size = getDoorOpeningSize(node)
   publishOpeningGuides3D({
     wall,

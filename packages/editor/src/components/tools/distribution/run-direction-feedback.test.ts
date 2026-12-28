@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { resolveRunDirectionCandidates, run3DDirectionCandidates } from './run-direction-feedback'
 
 describe('distribution run direction feedback', () => {
-  test('shows eight world-axis and diagonal candidates from a free start', () => {
+  test('shows 24 directions in 15 degree steps from a free start', () => {
     const candidates = resolveRunDirectionCandidates([0, 0, 0], [2, 0, 1], null, 'free')
 
-    expect(candidates).toHaveLength(8)
+    expect(candidates).toHaveLength(24)
     expect(candidates.some((candidate) => candidate.active)).toBe(false)
   })
 
@@ -13,8 +13,8 @@ describe('distribution run direction feedback', () => {
     const candidates = resolveRunDirectionCandidates([0, 0, 0], [2, 0, 1], null, 'angle')
     const active = candidates.find((candidate) => candidate.active)
 
-    expect(active?.direction[0]).toBeCloseTo(Math.SQRT1_2)
-    expect(active?.direction[2]).toBeCloseTo(Math.SQRT1_2)
+    expect(active?.direction[0]).toBeCloseTo(Math.sqrt(3) / 2)
+    expect(active?.direction[2]).toBeCloseTo(0.5)
   })
 
   test('uses the connected run direction and its valid forward turns', () => {
@@ -25,7 +25,7 @@ describe('distribution run direction feedback', () => {
       'angle',
     )
 
-    expect(candidates).toHaveLength(9)
+    expect(candidates).toHaveLength(25)
     expect(candidates[0]?.direction[0]).toBeCloseTo(Math.SQRT1_2)
     expect(candidates[0]?.direction[2]).toBeCloseTo(Math.SQRT1_2)
   })

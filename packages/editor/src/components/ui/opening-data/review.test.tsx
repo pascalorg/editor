@@ -59,6 +59,7 @@ beforeEach(() => {
   const globals = {
     window: dom,
     document: dom.document,
+    Node: dom.Node,
     HTMLElement: dom.HTMLElement,
     HTMLInputElement: dom.HTMLInputElement,
     IS_REACT_ACT_ENVIRONMENT: true,
@@ -288,6 +289,7 @@ test('the contextual window action selects the full wall and applies a reviewed 
   other.children.push(door.id)
   door.parentId = other.id
   door.wallId = other.id
+  door.hostedBy = { ...door.hostedBy!, hostId: other.id }
   const scene = useScene.getState()
   scene.setScene(nodes, [level.id])
   scene.invalidateHydration()

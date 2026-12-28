@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import {
   ColumnNode,
   clearSceneHistory,
@@ -13,6 +13,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { cancelGestures, hasLiveGestures } from '../../../lib/gesture-lifecycle'
+import { INTERACTION_IDLE_MS } from '../../../lib/interaction-idle'
 import { parseSliderBareValue, SliderControl } from './slider-control'
 import { MetricControl, Slider } from './slider-control-wrappers'
 
@@ -185,6 +186,58 @@ test('SliderControl drives drags and typed commits through runGesture as one und
   })
   expect((useScene.getState().nodes[columnId] as ColumnNode).height).toBeCloseTo(4.25, 5)
   expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+})
+
+test('others wait while a value is dragged, however the drag ends', async () => {
+  const container = mountDom()
+  const show = () =>
+    act(async () =>
+      root!.render(
+        <SliderControl
+          label="Height"
+          onChange={() => {}}
+          step={0.1}
+          value={3}
+        />,
+      ),
+    )
+  await show()
+  const handle = () => container.querySelector('.cursor-ew-resize') as HTMLElement
+  const send = (type: string, clientX: number) =>
+    act(async () => {
+      handle().dispatchEvent(
+        new dom!.PointerEvent(type, { clientX, pointerId: 1, bubbles: true }) as never,
+      )
+    })
+  const drag = async () => {
+    expect(useScene.hasPendingDrafts()).toBe(false)
+    await send('pointerdown', 100)
+    await send('pointermove', 120)
+    expect(useScene.hasPendingDrafts()).toBe(true)
+  }
+  await drag()
+  await send('pointerup', 120)
+  expect(useScene.hasPendingDrafts()).toBe(false)
+  await drag()
+  await act(async () => cancelGestures('cancel'))
+  expect(useScene.hasPendingDrafts()).toBe(false)
+  await drag()
+  await act(async () => root!.render(null))
+  expect(useScene.hasPendingDrafts()).toBe(false)
+  // Left in hand by somebody who went away.
+  await show()
+  jest.useFakeTimers()
+  try {
+    await drag()
+    await act(async () => void jest.advanceTimersByTime(INTERACTION_IDLE_MS + 1))
+    expect(useScene.hasPendingDrafts()).toBe(false)
+    expect(hasLiveGestures()).toBe(false)
+    await drag()
+    await send('pointerup', 120)
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 test('MetricControl and Slider wrappers delegate to SliderControl with legacy props mapped', async () => {
