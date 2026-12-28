@@ -1189,6 +1189,7 @@ export { ductTerminalSurfacePose } from './node-behaviors/duct-terminal-surface-
 export { itemSurfacePose } from './node-behaviors/item-surface-pose'
 export { proceduralItemSurfacePose } from './node-behaviors/procedural-item-surface-pose'
 export * from './node-slots'
+export * from './optical-presets'
 export { matchPascalMaterial, type PascalMaterialHints } from './procedural-items/library-colors'
 export { storedPlacementFrame } from './procedural-items/node-frames'
 export {

@@ -2,10 +2,14 @@ import { describe, expect, test } from 'bun:test'
 import {
   getCatalogMaterialById,
   getLibraryMaterialIdFromRef,
+  getMaterialPresetByRef,
   getMaterialSwatch,
   getMaterialsForCategory,
   getSceneMaterialIdFromRef,
+  linearColor,
   MATERIAL_CATALOG,
+  MaterialPresetPayloadSchema,
+  type Rgb,
 } from './index'
 
 describe('material references', () => {
@@ -95,6 +99,37 @@ describe('siding', () => {
 })
 
 describe('textured catalog materials', () => {
+  test('library:roof-terracottatiles has warm, opaque tile albedo and a matching swatch', () => {
+    const tile = getCatalogMaterialById('roof-terracottatiles')!
+    const { maps, mapProperties } = getMaterialPresetByRef('library:roof-terracottatiles')!
+    const expectTerracotta = ([red, green, blue]: Rgb) => {
+      expect(red - blue).toBeGreaterThan(0.1)
+      expect(red).toBeGreaterThan(green * 2)
+      expect(green).toBeGreaterThan(blue * 1.5)
+    }
+    const preview = linearColor(tile.previewColor!)
+    expectTerracotta(preview)
+    expect(MaterialPresetPayloadSchema.parse(tile.preset)).toEqual(tile.preset)
+    expect(mapProperties).toMatchObject({ transparent: false, opacity: 1 })
+    expect(mapProperties.metalness).toBeLessThanOrEqual(0.1)
+    expect(maps.alphaMap).toBeUndefined()
+
+    // Measured mean sRGB of the clay KTX2. The shader multiplies in linear space.
+    const clay = getCatalogMaterialById('roof-claytiles')!
+    expect(maps).toEqual(clay.preset.maps)
+    expect(maps.albedoMap).toEndWith('/roof_tiles_clay_basecolor_512.ktx2')
+    const [r, g, b] = linearColor('#765341')
+    const [tr, tg, tb] = linearColor(mapProperties.color)
+    const albedo: Rgb = [r * tr, g * tg, b * tb]
+    expectTerracotta(albedo)
+    for (const [i, channel] of albedo.entries()) expect(channel).toBeCloseTo(preview[i]!, 2)
+    expect(getMaterialSwatch(tile)).toEqual({
+      color: mapProperties.color,
+      imageUrl: clay.previewThumbnailUrl!,
+      tinted: true,
+    })
+  })
+
   test('uses compressed maps with browser-readable thumbnails in stored orientation', () => {
     for (const item of MATERIAL_CATALOG) {
       const maps = Object.values(item.preset.maps).filter(Boolean)
