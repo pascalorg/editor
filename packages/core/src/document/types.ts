@@ -57,6 +57,8 @@ export type Preview = {
   transforms?: Readonly<Record<string, LiveTransform>>
   overrides?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   draftNodes?: readonly AnyNode[]
+  /** Nodes that would be there too, by id: drawn as those that are. */
+  added?: Readonly<Record<string, AnyNode>>
 }
 export interface DocumentReader {
   get(id: AnyNodeId): AnyNode | undefined

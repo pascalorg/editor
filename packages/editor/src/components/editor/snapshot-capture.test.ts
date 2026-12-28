@@ -5,6 +5,7 @@ import {
   type SnapshotCaptureFailedEvent,
   type SnapshotCapturePose,
   type ThumbnailGenerateEvent,
+  useLiveNodeOverrides,
 } from '@pascal-app/core'
 import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import {
@@ -418,6 +419,40 @@ describe('snapshot request correlation', () => {
     expect(failures).toEqual([{ requestId: 'failed-frame', error: 'GPU readback failed' }])
     expect(busy.current).toBe(false)
   })
+
+  for (const fails of [false, true])
+    test(`what is picked up while the scene is still being built is drawn${fails ? ', though it never is' : ''}`, async () => {
+      const store = useLiveNodeOverrides.getState()
+      const drawn = () => useLiveNodeOverrides.drawn.getState().overrides.has('wall_held')
+      const failures: SnapshotCaptureFailedEvent[] = []
+      let settle = () => {}
+      let shown: boolean | undefined
+      const shot = runSnapshotCapture(
+        'picture',
+        { current: false },
+        async () => {
+          shown = drawn()
+        },
+        (failure) => failures.push(failure),
+        () =>
+          new Promise<void>((resolve, reject) => {
+            settle = () => (fails ? reject(new Error('Never built.')) : resolve())
+          }),
+      )
+      try {
+        await Promise.resolve()
+        store.set('wall_held', { end: [3, 0] })
+        expect(drawn()).toBe(true)
+        expect(shown).toBeUndefined()
+        settle()
+        await shot
+        expect(shown).toBe(fails ? undefined : false)
+        expect(failures.map(({ error }) => error)).toEqual(fails ? ['Never built.'] : [])
+        expect(drawn()).toBe(true)
+      } finally {
+        store.clearAll()
+      }
+    })
 
   test('uncorrelated legacy requests still capture', async () => {
     let captured = false

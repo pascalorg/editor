@@ -1140,6 +1140,7 @@ export {
   wallFaceScriptPlacement,
   wallFaceScriptRecord,
   wallFaceScriptSkirtingGap,
+  wallFaceScriptStretch,
 } from './lib/wall-face-script'
 export { wallGeometryHeights } from './lib/wall-geometry-heights'
 export { continuousWallCuts, wallThroughCuts } from './lib/wall-through-cuts'
@@ -1695,7 +1696,6 @@ export {
   wallTypeCoreOf,
 } from './systems/wall/wall-assembly'
 export { initializeWallLayout } from './systems/wall/wall-authoring'
-export { isConnectorAsMade } from './systems/wall/wall-connector'
 export {
   constrainWallCurveOffsetToAvoidIntersections,
   getClampedWallCurveOffset,

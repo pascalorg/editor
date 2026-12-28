@@ -524,7 +524,7 @@ describe('where nothing would be left of a line', () => {
     seed(wall('a', [-2, 0], [2, 0]), wall('b', [2, 0], [2, 3]))
     const drag = planHandleDrag('wall_a', 'end', [2, 0])
     drag.move([2, 3])
-    expect(usePlacementPreview.getState().reason).toContain('disappear')
+    expect(usePlacementPreview.getState().reason).toContain('too short')
     drag.release()
     expect(steps()).toBe(0)
   })

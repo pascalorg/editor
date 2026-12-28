@@ -72,6 +72,8 @@ class SvgNode extends Group {
 }
 extend({
   G: SvgNode,
+  ForeignObject: SvgNode,
+  Div: SvgNode,
   Rect: SvgNode,
   Polygon: SvgNode,
   Circle: SvgNode,

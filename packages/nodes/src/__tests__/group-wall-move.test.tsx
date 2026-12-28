@@ -572,28 +572,7 @@ for (const mode of ['2d', '3d'] as const)
 
     const jogOf = (before: Record<string, AnyNode>) =>
       Object.values(nodes()).find((node) => node.type === 'wall' && !before[node.id])!
-    for (const [what, data] of [
-      ['a name someone gave it', { name: 'Chimney' }],
-      ['another thickness', { thickness: 0.3 }],
-      ['another height', { height: 1.2 }],
-    ] as const)
-      test(`a jog with ${what} is kept, and says so`, async () => {
-        seedWalls(halves(false), [], mode)
-        await open(mode)
-        const start = nodes()
-        await moveWall('wall_left', [2, 8], [2, 9])
-        const jog = jogOf(start)
-        await update(jog.id, data)
-        const before = nodes()
-        await moveWall('wall_left', [2, 9], [2, 8])
-        expect(nodes()).toBe(before)
-        expect(inHand()).toBe(true)
-        expect(reason()).toBe(
-          `${(before[jog.id] as WallNode).name} would disappear. Delete or merge it first.`,
-        )
-      })
-
-    test('a jog someone else changed since it was shown is kept until that is shown', async () => {
+    test('a jog someone else hung a window on since it was shown is kept, and says so', async () => {
       seedWalls(halves(false), [], mode)
       await open(mode)
       const start = nodes()
@@ -603,13 +582,24 @@ for (const mode of ['2d', '3d'] as const)
       await view!.move([2, 9])
       await view!.move([2, 8])
       expect(reason()).toBeFalsy()
-      await update(jog.id, { name: 'Chimney' })
+      await act(async () =>
+        useScene.getState().createNode(
+          WindowNode.parse({
+            name: 'Window 3',
+            parentId: jog.id,
+            wallId: jog.id,
+            position: [0.5, 1.5, 0],
+            width: 0.4,
+          }),
+          jog.id as AnyNodeId,
+        ),
+      )
       const before = nodes()
       await view!.event('pointerdown', [2, 8])
       await view!.event('pointerup', [2, 8])
       await view!.event('click', [2, 8])
       expect(nodes()).toBe(before)
-      expect(reason()).toBe('Chimney would disappear. Delete or merge it first.')
+      expect(reason()).toBe('Window 3 needs this space.')
     })
   })
 

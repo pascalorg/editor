@@ -27,8 +27,9 @@ import {
   setGroundWindow,
   useViewer,
 } from '@pascal-app/viewer'
+import { type RootState, useThree } from '@react-three/fiber'
 import { create } from '@react-three/test-renderer'
-import { createElement } from 'react'
+import { createElement, Fragment } from 'react'
 import {
   Group,
   Layers,
@@ -869,3 +870,88 @@ test.each([
     }
   },
 )
+
+test('a picture is of the view as the shutter was pressed, whatever moves while the scene is built', async () => {
+  const names = ['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame'] as const
+  const previous = names.map((name) => [name, globalThis[name]])
+  const frames = {
+    requestAnimationFrame: (run: FrameRequestCallback) => setTimeout(() => run(0), 0),
+    cancelAnimationFrame: clearTimeout,
+  }
+  Object.assign(globalThis, { ...frames, window: { ...frames }, document: undefined })
+  const drawn: { position: number[]; look: unknown }[] = []
+  let camera!: PerspectiveCamera
+  let look: { theme?: unknown; edges?: unknown } = {}
+  const pipeline = spyOn(viewer, 'createSnapshotPipeline').mockImplementation(async (options) => {
+    camera = options.camera as PerspectiveCamera
+    return {
+      applyEnvironment: (environment: typeof look) => {
+        look = environment
+      },
+      capture: async () => {
+        drawn.push({
+          position: camera.position.toArray(),
+          look: [look.theme, look.edges],
+        })
+        return { blob: new Blob(['picture']), outW: 4, outH: 3 }
+      },
+      dispose() {},
+    } as unknown as viewer.SnapshotPipeline
+  })
+  let built = () => {}
+  const settle = spyOn(viewer, 'settleCompiledFrames').mockImplementation(
+    () => new Promise<void>((resolve) => (built = resolve)),
+  )
+  const before = useViewer.getState()
+  const saved: { position: number[]; target: number[] | null }[] = []
+  const failures: unknown[] = []
+  const failed = (failure: unknown) => void failures.push(failure)
+  emitter.on('snapshot:capture-failed', failed)
+  let live!: RootState
+  const orbit = new Vector3(0, 1, 0)
+  const Live = () => {
+    live = useThree()
+    return null
+  }
+  const renderer = await create(
+    createElement(
+      Fragment,
+      null,
+      createElement(Live),
+      createElement(ThumbnailGenerator, { onThumbnailCapture: (_, data) => void saved.push(data) }),
+    ),
+    { camera: { position: [0, 2, 10] } },
+  )
+  try {
+    Object.assign(live.gl, { getCanvasTarget: () => live.gl })
+    live.set({ controls: { getTarget: (out: Vector3) => out.copy(orbit) } as never })
+    const pose = live.camera.position.toArray()
+    expect(pose).toEqual([0, 2, 10])
+    const shot = [before.sceneAppearance, before.edges]
+    emitter.emit('camera-controls:generate-thumbnail', {
+      projectId: 'test',
+      requestId: 'orbited',
+      captureMode: 'standard',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(settle).toHaveBeenCalled()
+    live.camera.position.set(10, 2, 0)
+    orbit.set(5, 1, 0)
+    useViewer.setState({ edges: before.edges === 'off' ? 'soft' : 'off' })
+    for (let i = 0; i < 100 && !saved.length && !failures.length; i++) {
+      built()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(failures).toEqual([])
+    expect(drawn.at(-1)).toEqual({ position: pose, look: shot })
+    expect(saved).toEqual([expect.objectContaining({ position: pose, target: [0, 1, 0] })])
+    expect(live.camera.position.toArray()).toEqual([10, 2, 0])
+  } finally {
+    useViewer.setState(before)
+    await renderer.unmount()
+    emitter.off('snapshot:capture-failed', failed)
+    pipeline.mockRestore()
+    settle.mockRestore()
+    Object.assign(globalThis, Object.fromEntries(previous))
+  }
+})

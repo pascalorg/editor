@@ -81,7 +81,7 @@ function useCompiledFrame(nodeId: AnyNodeId, childId?: AnyNodeId, detached = fal
           return
         }
         applyElementGroupTransform(group.current, nodeId, support)
-        const node = useScene.document.get(nodeId)
+        const node = useScene.document.transient.standing(nodeId)
         group.current.visible = !!node && getDrawnNode(node).visible !== false
       }
     }

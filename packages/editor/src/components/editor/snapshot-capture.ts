@@ -126,6 +126,8 @@ export async function runSnapshotCapture(
   busy: { current: boolean },
   capture: (taken: () => void) => Promise<void>,
   reportFailure: (failure: SnapshotCaptureFailedEvent) => void,
+  /** Until the scene is built, which it may never be while only the plan is open. */
+  built?: () => Promise<unknown>,
 ) {
   if (busy.current) {
     if (requestId)
@@ -135,7 +137,7 @@ export async function runSnapshotCapture(
 
   busy.current = true
   try {
-    await whileCommitted(capture)
+    await whileCommitted(capture, built)
   } catch (error) {
     if (requestId) {
       reportFailure({

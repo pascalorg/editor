@@ -1,6 +1,5 @@
 import {
   type AnyNode,
-  type AnyNodeId,
   getDrawnNode,
   isNodeKindEnabled,
   nodeRegistry,
@@ -18,15 +17,22 @@ export function drawnNode(stored: AnyNode) {
   return { node, definition: nodeRegistry.forNode(node) }
 }
 
+/** Whether the compiler draws such a node, by its kind and by what this one is made of. */
+export function isCompiledNode(node: AnyNode): boolean {
+  const definition = nodeRegistry.forNode(node)
+  if (!definition || !isNodeKindEnabled(node.type, useScene.document.installedPlugins()))
+    return false
+  if (definition.compiledGeometry) return definition.compiledGeometry.eligible?.(node) ?? true
+  return definition.compiledAsset?.eligible(node) ?? false
+}
+
 export function canCompileNode(node: AnyNode, engine?: ViewerEngine | null): boolean {
   if (engine?.compiler.islandNodes.has(node.id)) return false
   const { node: effective, definition } = drawnNode(node)
-  if (!definition || !isNodeKindEnabled(node.type, useScene.document.installedPlugins()))
-    return false
-  if (definition.compiledGeometry) return definition.compiledGeometry.eligible?.(effective) ?? true
-  if (!definition.compiledAsset?.eligible(effective)) return false
+  if (!isCompiledNode(effective)) return false
+  if (definition!.compiledGeometry) return true
   const parent = effective.parentId
-    ? useScene.document.get(effective.parentId as AnyNodeId)
+    ? useScene.document.transient.standing(effective.parentId)
     : undefined
   return !parent || parent.type === 'level' || parent.type === 'wall'
 }

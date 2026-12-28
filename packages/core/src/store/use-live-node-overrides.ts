@@ -1,4 +1,5 @@
 import type { Preview } from '../document/types'
+import type { AnyNode } from '../schema/types'
 import { livePreviewsVisible } from './live-previews'
 import { createTransientFacade } from './transient-facade'
 
@@ -6,6 +7,8 @@ export type LiveNodeOverrides = Record<string, unknown>
 
 type LiveNodeOverrideState = {
   overrides: Map<string, LiveNodeOverrides>
+  /** Nodes the edit in hand would add: shown and taken back with what it changes. */
+  added: Map<string, AnyNode>
   set(nodeId: string, values: LiveNodeOverrides): void
   setMany(entries: ReadonlyArray<readonly [string, LiveNodeOverrides]>): void
   get(nodeId: string): LiveNodeOverrides | undefined
@@ -23,9 +26,10 @@ export function registerOverrideFollowers(resolve: typeof followersFor) {
 
 const useLiveNodeOverrides = createTransientFacade<LiveNodeOverrideState>(
   'use-live-node-overrides',
-  { overrides: 'overrides' },
+  { overrides: 'overrides', added: 'added' },
   (set, get) => ({
     overrides: new Map(),
+    added: new Map(),
     set: (nodeId, values) =>
       set((state) => {
         const next = new Map(state.overrides)
@@ -70,7 +74,7 @@ const useLiveNodeOverrides = createTransientFacade<LiveNodeOverrideState>(
         }
         return { overrides: next }
       }),
-    clearAll: () => set({ overrides: new Map() }),
+    clearAll: () => set({ overrides: new Map(), added: new Map() }),
   }),
   (preview) => followersFor(preview),
 )

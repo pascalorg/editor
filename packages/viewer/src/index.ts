@@ -129,6 +129,7 @@ export {
   settleCompiledFrames,
   syncCompiledFrames,
 } from './lib/compiled-frame-sync'
+export { isCompiledNode } from './lib/compiler-ownership'
 // CSG primitives — used by chimney's roof-trim and other kinds whose
 // geometry subtracts pieces against their host. Lives in viewer
 // because three-bvh-csg / three-mesh-bvh are viewer-only deps.

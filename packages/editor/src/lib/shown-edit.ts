@@ -1,10 +1,5 @@
-import {
-  type AnyNode,
-  type AnyNodeId,
-  type HandleEditPlan,
-  type NodePatch,
-  nodeRegistry,
-} from '@pascal-app/core'
+import { type AnyNode, type HandleEditPlan, type NodePatch, nodeRegistry } from '@pascal-app/core'
+import { isCompiledNode } from '@pascal-app/viewer'
 import { nodeWith } from './node-with'
 
 type Edit = Pick<HandleEditPlan, 'changes'> & Partial<HandleEditPlan>
@@ -64,30 +59,35 @@ export function editKey(edit: Edit, nodes: Nodes): string {
 }
 
 /**
- * An edit as the views draw it. What goes from a wall there onto one the edit adds is drawn on
- * that one, as an addition: its own drawing can only stand on the wall it is on now.
+ * An edit as the views draw it. What goes onto a wall the edit adds is shown on that one, as long
+ * as the scene draws that wall before it is written; else it is drafted on its draft.
  */
 export function drawnEdit(
   { changes, writes, drafts }: HandleEditPlan,
   nodes: Nodes,
 ): Pick<HandleEditPlan, 'writes' | 'drafts'> {
-  const added = new Set<string | null>(drafts.map(({ id }) => id))
-  const carried = new Map<AnyNodeId, AnyNode>()
-  for (const { id, data } of changes.update)
-    if (nodes[id] && data.parentId && added.has(data.parentId))
-      carried.set(id, nodeWith(nodes[id], data))
+  const added = new Map(drafts.map((node) => [node.id as string, node]))
+  const carried = changes.update.filter(
+    ({ id, data }) => nodes[id] && data.parentId && added.has(data.parentId),
+  )
   // An invisible wall is no wall the edit builds, so it is in none of its drafts.
   const lines = changes.create.flatMap(({ node }) =>
     nodeRegistry.forNode(node)?.capabilities.boundsRooms === 'line' && !added.has(node.id)
       ? [node]
       : [],
   )
-  if (!carried.size && !lines.length) return { writes, drafts }
+  if (!carried.length && !lines.length) return { writes, drafts }
+  const ids = new Set<string>(carried.map(({ id }) => id))
+  const ghosts = carried.filter(({ data }) => !isCompiledNode(added.get(data.parentId!)!))
   return {
     writes: [
-      ...writes.filter(([id]) => !carried.has(id)),
-      ...[...carried.keys()].map((id) => [id, { visible: false }] as const),
+      ...writes.filter(([id]) => !ids.has(id)),
+      ...carried.map((entry) =>
+        ghosts.includes(entry)
+          ? ([entry.id, { visible: false }] as const)
+          : ([entry.id, entry.data as Partial<AnyNode>] as const),
+      ),
     ],
-    drafts: [...drafts, ...lines, ...carried.values()],
+    drafts: [...drafts, ...lines, ...ghosts.map(({ id, data }) => nodeWith(nodes[id]!, data))],
   }
 }

@@ -74,7 +74,7 @@ export class DocumentTransient {
           )
             merge(preview, channel, id)
       }
-      for (const channel of ['terrain', 'remoteTerrain'] as const)
+      for (const channel of ['terrain', 'remoteTerrain', 'added'] as const)
         if (preview[channel])
           Object.assign(merged, { [channel]: { ...merged[channel], ...preview[channel] } })
     }
@@ -83,6 +83,10 @@ export class DocumentTransient {
         if (preview[channel]?.[id]) merge(preview, channel, id)
     this.merged = merged
     return merged
+  }
+  /** The node as it is stored, or as a preview adds it. */
+  standing(id: string): AnyNode | undefined {
+    return this.nodeOf(id) ?? this.shown().added?.[id]
   }
   /** Whether a node is shown where another owner proposes it. */
   placedByOther(owner: string, id: string): boolean {
@@ -95,7 +99,7 @@ export class DocumentTransient {
    * for it. The same list while neither changes.
    */
   childLists(): Lists {
-    const { overrides = {} } = this.proposed()
+    const { overrides = {}, added = {} } = this.proposed()
     const out = new Map<string, string[]>()
     const into = new Map<string, string[]>()
     for (const [id, preview] of this.placedBy) {
@@ -105,12 +109,14 @@ export class DocumentTransient {
       if (from) out.set(from, [...(out.get(from) ?? []), id])
       if (to) into.set(to, [...(into.get(to) ?? []), id])
     }
+    for (const { id, parentId } of Object.values(added))
+      if (parentId && !this.nodeOf(id)) into.set(parentId, [...(into.get(parentId) ?? []), id])
     const known = this.lists
     this.lists = new Map()
     const lists: Lists = {}
     for (const id of new Set([...out.keys(), ...into.keys()])) {
       this.tree.add(id)
-      const host = this.nodeOf(id)
+      const host = this.standing(id)
       if (!host || !('children' in host)) continue
       const from = ((overrides[id]?.children ?? host.children) as string[] | undefined) ?? []
       const [left = [], joined = []] = [out.get(id), into.get(id)]
@@ -171,7 +177,10 @@ export class DocumentTransient {
       const reads = preview.inputFields
       if (
         inputs.some((id) => id && (reads?.[id] ? touches(id, reads[id]) : change(id))) ||
-        preview.inputIds?.some((id) => touches(id))
+        preview.inputIds?.some((id) => touches(id)) ||
+        Object.values(preview.added ?? {}).some(
+          ({ id, parentId }) => change(id) || (parentId && change(parentId) === 'delete'),
+        )
       ) {
         this.previews.delete(owner)
         removed = true
@@ -220,6 +229,7 @@ export class DocumentTransient {
       'transforms',
       'overrides',
       'draftNodes',
+      'added',
       'terrain',
       'remoteTerrain',
     ] as const) {

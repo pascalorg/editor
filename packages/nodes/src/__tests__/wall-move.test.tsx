@@ -484,28 +484,27 @@ for (const mode of ['2d', '3d'] as const) {
       expect(steps()).toBe(1)
     })
 
-    test('a short wall someone drew never goes: at it and past it the move is refused, naming it', async () => {
+    test('a short wall someone drew closes where it ends, and past it the move is refused: a wall carries on there', async () => {
       const v = await carry(
         'west',
         [0, 2],
         [
           wall('west', [0, 4], [0, 0]),
           wall('stub', [0, 0], [1, 0], { name: 'Porch wall' }),
-          wall('south', [1, 0], [4, 0]),
+          wall('south', [1, 0], [4, 0], { name: 'South wall' }),
           wall('north', [4, 4], [0, 4]),
           wall('east', [4, 0], [4, 4]),
         ],
       )
       const before = nodes()
-      for (const x of [1, 1.5]) {
-        await v.move([x, 2])
-        expect(usePlacementPreview.getState().reason).toContain('Porch wall')
-        await v.click([x, 2])
-        expect(nodes()).toBe(before)
-      }
-      await v.click([0.5, 2])
-      expect(at('stub')).toEqual([
-        [0.5, 0],
+      await v.move([1.5, 2])
+      expect(usePlacementPreview.getState().reason).toBe('South wall needs this space.')
+      await v.click([1.5, 2])
+      expect(nodes()).toBe(before)
+      await v.click([1, 2])
+      expect(nodes().wall_stub).toBeUndefined()
+      expect(at('west')).toEqual([
+        [1, 4],
         [1, 0],
       ])
     })
@@ -559,9 +558,8 @@ for (const mode of ['2d', '3d'] as const) {
       const drafts = useHandleReadout.getState().drafts as WallNode[]
       expect(drafts.length).toBeGreaterThan(0)
       if (view!.plan)
-        expect(
-          view!.plan.dom.document.querySelectorAll('[data-handle-drafts] polyline'),
-        ).toHaveLength(drafts.length)
+        for (const { id } of drafts)
+          expect(view!.plan.dom.document.querySelector(`[data-node-id="${id}"]`)).not.toBeNull()
       const zones = new Map(ofType('zone').map((zone) => [zone.id, area(outline(zone))]))
       await v.click([4.5, 2])
       expect(ofType('wall')).toHaveLength(count + drafts.length)
@@ -666,7 +664,7 @@ for (const mode of ['2d', '3d'] as const) {
         useScene.getState().updateNode('wall_north' as AnyNodeId, { start: [6, 6], end: [0, 6] }),
       )
       await v.move([4.51, 2])
-      expect(shown('wall_north')).toBeUndefined()
+      expect(shown('wall_north')?.start).toBeUndefined()
       expect(at('north')[0]).toEqual([6, 6])
     })
 

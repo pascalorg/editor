@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  editRecord,
   floorplanNodeLevelIds,
   nodeAt,
   nodeRegistry,
@@ -10,6 +11,7 @@ import {
 } from '@pascal-app/core'
 import { useCallback, useSyncExternalStore } from 'react'
 import { getFloorplanNodeExtension } from '../../../lib/floorplan/floorplan-extension'
+import { nodeWith } from '../../../lib/node-with'
 import { computeAffectedSiblingIds, FloorplanSiblingIndex } from './floorplan-invalidation'
 
 type Nodes = Record<string, AnyNode>
@@ -18,9 +20,53 @@ const topologyListeners = new Set<() => void>()
 const entrySnapshots = new Map<AnyNodeId, Nodes>()
 const levelDataEntries = new Map<AnyNodeId, Map<string | undefined, number>>()
 let siblingIndex: FloorplanSiblingIndex | undefined
-let topology: Nodes
-let previous: Nodes
+const NOTHING: Nodes = {}
+let topology = NOTHING
+let previous = NOTHING
 let unsubscribe: (() => void) | undefined
+const NOTHING_ADDED: Edited = { added: {}, lists: {} }
+type Edited = { added: Readonly<Nodes>; lists: Record<string, { children: string[] }> }
+let edited = NOTHING_ADDED
+let planned: { stored: Nodes; edited: Edited; nodes: Nodes } | undefined
+
+/** The scene the plan draws: what is stored, and what an edit in hand adds, with all it carries. */
+function planScene(stored: Nodes = useScene.document.retainedView().nodes): Nodes {
+  if (edited === NOTHING_ADDED) return stored
+  if (planned?.stored !== stored || planned.edited !== edited) {
+    const nodes = editRecord(stored)
+    for (const [id, node] of Object.entries(edited.added)) nodes[id] ??= node
+    // It is painted from its level down, so an opening comes after the wall it is shown on.
+    for (const [id, list] of Object.entries(edited.lists))
+      if (nodes[id]) nodes[id] = nodeWith(nodes[id], list)
+    planned = { stored, edited, nodes }
+  }
+  return planned.nodes
+}
+
+/** Another step of an edit: what it adds is drawn anew, and the plan once other nodes are on it. */
+function followAdded() {
+  const { transient } = useScene.document
+  const { added } = transient.shown()
+  const before = edited
+  if (!added && before === NOTHING_ADDED) return
+  edited = added ? { added, lists: transient.childLists() } : NOTHING_ADDED
+  if (!added) planned = undefined
+  const hosts = Object.keys(edited.lists)
+  if (
+    !sameIds(Object.keys(before.added), Object.keys(edited.added)) ||
+    !sameIds(Object.keys(before.lists), hosts) ||
+    hosts.some((id) => !sameIds(before.lists[id]!.children, edited.lists[id]!.children))
+  ) {
+    topology = planScene()
+    for (const listener of topologyListeners) listener()
+  }
+  if (added === before.added) return
+  for (const id of Object.keys(edited.added) as AnyNodeId[]) {
+    if (!listeners.has(id)) continue
+    entrySnapshots.set(id, planScene())
+    for (const listener of listeners.get(id)!) listener()
+  }
+}
 
 function sameIds(a: readonly string[] = [], b: readonly string[] = []): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index])
@@ -62,7 +108,9 @@ function attach() {
   siblingIndex = index
   for (const kind of ['wall', 'gutter'])
     for (const node of useScene.document.byKind(kind)) index.update(node, true, previous)
-  unsubscribe = useScene.document.subscribe((commit) => {
+  const unfollow = useScene.document.transient.subscribe(followAdded)
+  followAdded()
+  const unsubscribeScene = useScene.document.subscribe((commit) => {
     const nodes: Nodes = useScene.document.retainedView().nodes
     const ids = [...commit.changedIds]
     const affected = computeAffectedSiblingIds(ids, previous, new Map(), index)
@@ -134,7 +182,7 @@ function attach() {
       membershipChanged ||
       ids.some((id) => changesTopology(previous[id], nodes[id]))
     ) {
-      topology = nodes
+      topology = planScene(nodes)
       for (const listener of topologyListeners) listener()
     }
     previous = nodes
@@ -144,6 +192,10 @@ function attach() {
       for (const listener of listeners.get(id)!) listener()
     }
   })
+  unsubscribe = () => {
+    unfollow()
+    unsubscribeScene()
+  }
 }
 
 function detach() {
@@ -151,6 +203,9 @@ function detach() {
   unsubscribe?.()
   unsubscribe = undefined
   siblingIndex = undefined
+  edited = NOTHING_ADDED
+  planned = undefined
+  previous = topology = NOTHING
   entrySnapshots.clear()
 }
 
@@ -177,7 +232,7 @@ export function useFloorplanEntryNodes(
   levelDataVisible: boolean,
   planLevelId?: string,
 ): Nodes {
-  const type = useScene.document.get(id)?.type
+  const type = useScene.document.transient.standing(id)?.type
   const levelData =
     levelDataVisible && type ? nodeRegistry.get(type)?.computeFloorplanLevelData : undefined
   const subscribe = useCallback(
@@ -264,7 +319,7 @@ export function useFloorplanEntryNodes(
       [id, visibilityRootId, context],
     ),
   )
-  return useScene.document.retainedView().nodes
+  return planScene()
 }
 
 export function affectedFloorplanSiblingIds(

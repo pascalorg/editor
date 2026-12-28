@@ -310,6 +310,36 @@ test('what depends on a part that changed is built again with it', async () => {
   expect(f.builds.slice(before).sort()).toEqual(['element_0', 'element_0_1'])
 })
 
+test('what stands is not built again because something else is being published', async () => {
+  const f = fixture({ element_3: 'level_2' })
+  await arrive(f)
+  await finish(f)
+  const { applyAsync } = f.compiler
+  let publish = () => {}
+  const held = new Promise<void>((resolve) => {
+    publish = resolve
+  })
+  f.compiler.applyAsync = async (...patch) => {
+    await held
+    return applyAsync.apply(f.compiler, patch)
+  }
+  const edit = (id: string, patch: object) =>
+    f.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode(id as AnyNode['id'], patch),
+    )
+  edit('element_0', { name: 'edited' })
+  await f.adapter.flush()
+  await f.release()
+  const flushed = f.adapter.flush()
+  expect(f.adapter.census().applying).toBe(true)
+  f.builds.length = 0
+  edit('level_2', { height: 4 })
+  publish()
+  await flushed
+  await finish(f)
+  expect(f.builds).not.toContain('element_3')
+})
+
 test('a build that comes out as it is drawn leaves the pages alone', async () => {
   const f = fixture({})
   f.untold = true

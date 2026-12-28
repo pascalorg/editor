@@ -1,4 +1,11 @@
-import type { AnyNode, AnyNodeId, HandleEditPlan, HandleReadout } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  type HandleEditPlan,
+  type HandleReadout,
+  useScene,
+} from '@pascal-app/core'
+import { isCompiledNode } from '@pascal-app/viewer'
 import { create } from 'zustand'
 
 /** What the drag under way measures and would add; both views show it. Empty between drags. */
@@ -24,6 +31,17 @@ export const useHandleReadout = create<{
   stop: null,
   refused: null,
 }))
+
+/**
+ * Of what a release would add, the nodes the scene draws beside what is there, as it will once they
+ * are written. Whoever shows the edit publishes them with it, so both come and go in one word.
+ */
+export function addedDrafts(): Record<string, AnyNode> | undefined {
+  const added = useHandleReadout
+    .getState()
+    .drafts.filter((node) => !useScene.document.get(node.id) && isCompiledNode(node))
+  return added.length ? Object.fromEntries(added.map((node) => [node.id, node])) : undefined
+}
 
 export const clearHandleReadout = () =>
   useHandleReadout.setState({

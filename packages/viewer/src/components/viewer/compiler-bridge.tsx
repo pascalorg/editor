@@ -17,6 +17,7 @@ import {
   nodeRegistry,
   onRegistryChange,
   onSceneDirty,
+  posedNode,
   queryNodes,
   sceneRegistry,
   shownHosted,
@@ -76,7 +77,7 @@ import {
   openingHitMaterial,
   openingPickVolume,
 } from '../../systems/wall/opening-pick-volume'
-import { isScripted, prepareScripts } from '../../systems/wall/script-inputs'
+import { prepareScripts, scriptPlaces } from '../../systems/wall/script-inputs'
 import type { WallFinishGeometryData } from '../../systems/wall/wall-finish-data'
 import type { ResolvedWallCuts } from '../../systems/wall/wall-geometry'
 import {
@@ -91,10 +92,14 @@ import { SectionGroup } from './section-group'
 
 /** Predicted main-thread build time above which a compiled build goes to a worker. */
 const MAIN_BUILD_MS = 1
+/** The same for a step of a drag, which has more to build meanwhile. */
+const HAND_BUILD_MS = 8
+/** Vertices of scripts a part nobody has built yet may bring to be built with the hand. */
+const HAND_VERTICES = 60_000
 
 import { canCompileNode, drawnNode, ownsCompiledNode } from '../../lib/compiler-ownership'
 import { DocumentSupport } from '../../lib/document-support'
-import { documentMatrix, liveFrameNodes } from '../../lib/element-group-transform'
+import { documentMatrix, liveFrameNodes, shownIds } from '../../lib/element-group-transform'
 
 export { canCompileNode, ownsCompiledNode, rendersCompiled } from '../../lib/compiler-ownership'
 
@@ -126,6 +131,7 @@ export function CompilerBridge({
     }
     markPureRaycast(root.raycast)
     const document = useScene.document
+    const standing = (id: string | null) => (id ? document.transient.standing(id) : undefined)
     const geometryWorkers =
       typeof Worker === 'undefined' ? undefined : connectGeometryWorkers(document)
     engine.compiler.workers = geometryWorkers?.pool
@@ -141,12 +147,12 @@ export function CompilerBridge({
     const assets = new AssetTemplates(support)
     const cutterModels = new Map<string, object>()
     const mountedItem = (id: string, model?: object) => {
-      const item = document.get(id as AnyNodeId)
+      const item = standing(id)
       if (item?.type !== 'item' || !item.parentId) {
         cutterModels.delete(id)
         return
       }
-      const wall = document.get(item.parentId as AnyNodeId)
+      const wall = standing(item.parentId)
       if (!isNativeWall(wall) || cutterModels.get(id) === model) return
       if (model) cutterModels.set(id, model)
       else cutterModels.delete(id)
@@ -200,6 +206,8 @@ export function CompilerBridge({
       const cost = buildCost.get(definition)
       return cost && (cost.ms / cost.rows) * rows
     }
+    /** What each part takes to build while it is dragged, on average, with scripts of that size. */
+    const handMs = new Map<string, { ms: number; size: number }>()
     const rowsOf = (node: AnyNode, rows?: readonly number[]) =>
       Math.max(1, rows?.length ?? (isElementNode(node) ? (node.placements?.rows.length ?? 1) : 1))
     const plainRequests = new Map<
@@ -261,8 +269,8 @@ export function CompilerBridge({
       if (nodes === stored) return stored
       const known = wallRevisions.get(nodes)
       if (known) return known
-      const revision = [...useDrawnOverrides.getState().overrides.keys()].some((id) => {
-        const kind = stored[id as AnyNodeId]?.type
+      const revision = shownIds().some((id) => {
+        const kind = nodes[id as AnyNodeId]?.type
         return kind === 'wall' || kind === 'level' || kind === 'zone'
       })
         ? nodes
@@ -274,7 +282,7 @@ export function CompilerBridge({
     const cutHostOf = (node: AnyNode | undefined) =>
       isElementNode(node) && node.hostedBy?.cutMode === 'through' ? node.hostedBy.hostId : undefined
     const posed = (id: string | null) => {
-      const stored = document.get(id as AnyNodeId)
+      const stored = standing(id)
       return stored && getEffectiveCutterNode(stored)
     }
     const context = (node: AnyNode) => ({
@@ -285,7 +293,10 @@ export function CompilerBridge({
       hosted: shownHosted,
       sceneNodes: liveFrameNodes(),
       materials: document.view().materials,
-      extensions: { 'pascal:viewer': { ...useViewer.getState(), renderer: engine.renderer } },
+      extensions: {
+        'pascal:viewer': { ...useViewer.getState(), renderer: engine.renderer },
+        'pascal:held': shownIds().length > 0,
+      },
     })
     let reportingCut: string | undefined
     const fallbackMaterial = new MeshStandardMaterial({ color: 0xb9b7b1 })
@@ -383,6 +394,11 @@ export function CompilerBridge({
         ctx,
         deps,
         workerInputs,
+        places: scriptPlaces(
+          node,
+          ctx.sceneNodes,
+          (workerInputs as { children?: AnyNode[] })?.children,
+        ),
         authored,
         world,
         opening,
@@ -396,7 +412,7 @@ export function CompilerBridge({
     /** Nothing for a builder that did not declare that this is all it reads. */
     const inputsOf = (
       definition: Parameters<typeof resolveInputs>[1],
-      { node, deps, world, cellAnchor, slices, crossed }: Resolved,
+      { node, deps, places, world, cellAnchor, slices, crossed }: Resolved,
     ) => {
       if (!definition.pure) return
       const hostId = (isElementNode(node) && node.hostedBy?.hostId) || node.parentId
@@ -404,6 +420,7 @@ export function CompilerBridge({
       return {
         node,
         deps,
+        places,
         world: world.elements,
         cell: cellAnchor?.elements,
         slices,
@@ -452,7 +469,7 @@ export function CompilerBridge({
       cost: (stored) => {
         const { node, definition } = drawnNode(stored)
         const geometry = definition?.compiledGeometry
-        return geometry ? expectedMs(geometry, rowsOf(node)) : 0
+        return handMs.get(stored.id)?.ms ?? (geometry && expectedMs(geometry, rowsOf(node)))
       },
       build: (stored, rows, told, atOnce) => {
         const { compiledGeometry: definition, compiledAsset } = drawnNode(stored).definition!
@@ -483,6 +500,7 @@ export function CompilerBridge({
           ctx,
           deps,
           workerInputs,
+          places,
           authored,
           world,
           opening,
@@ -492,6 +510,24 @@ export function CompilerBridge({
           crossed,
         } = resolved
         const rowCount = rowsOf(node)
+        const scriptSize = () =>
+          ((workerInputs ?? {}) as { scripts?: { positions: number[] }[] }).scripts?.reduce(
+            (sum, { positions }) => sum + positions.length / 3,
+            0,
+          ) ?? 0
+        // Another finish is another part: what the last one took says nothing.
+        const handTime = (size: number) => {
+          const known = handMs.get(stored.id)
+          return known?.size === size ? known.ms : undefined
+        }
+        const took = (ms: number) => {
+          // A load is slow and only a guess. In a drag the first time counts for half.
+          const size = scriptSize()
+          const known = handTime(size)
+          if (atOnce) handMs.set(stored.id, { ms: ((known ?? 0) + ms) / 2, size })
+          else if (known === undefined) handMs.set(stored.id, { ms: ms / 4, size })
+          spent(definition, rowCount, ms)
+        }
         const build = (band?: readonly [number, number]) => {
           const started = performance.now()
           const result = definition.build({
@@ -502,18 +538,23 @@ export function CompilerBridge({
             detail: 'high',
             depsVersion: String(document.revision().sequence),
           })
-          spent(definition, rowCount, performance.now() - started)
+          took(performance.now() - started)
           return result
         }
         // The worker builds the same node with the same builder: it is sent what is drawn now.
         const drawn = drawnNode(stored).node
         const away = {
           nodeId: stored.id,
-          override: drawn !== stored ? drawn : undefined,
+          override: drawn !== document.get(stored.id) ? drawn : undefined,
+          // And what is shown around it, a room it is finished by or a host that is not there yet.
+          shown: shownIds().flatMap((id) => {
+            const one = standing(id)
+            return one ? posedNode(one) : []
+          }),
         }
         const options = {
           acrossAppends: true,
-          spent: (ms: number) => spent(definition, rowCount, ms),
+          spent: took,
         }
         const finish = (
           result: ReturnType<typeof build>,
@@ -641,6 +682,12 @@ export function CompilerBridge({
             inputs,
           }
         }
+        const predicted = expectedMs(definition, rowCount)
+        const heavy = () => {
+          const size = scriptSize()
+          const known = handTime(size)
+          return known === undefined ? size > HAND_VERTICES : known >= HAND_BUILD_MS
+        }
         // A wall's cuts, trim and openings must stay off the frame loop, including
         // the first load while the worker is still receiving its document.
         if (workerInputs && (isNativeWall(node) || isNativeDoor(node) || isNativeWindow(node))) {
@@ -648,32 +695,32 @@ export function CompilerBridge({
             definition.createWorker && typeof Worker !== 'undefined'
               ? workerFor(definition.createWorker)
               : undefined
+          let scriptsReady: void | Promise<void>
+          try {
+            scriptsReady = prepareScripts(
+              node,
+              places,
+              workerInputs as never,
+              engine.renderer,
+              authored,
+              world,
+            )
+          } catch (error) {
+            scriptsReady = Promise.reject(error)
+          }
           // A step of a drag that asks for little is built at once: the wall stays with the hand.
-          if (
-            atOnce &&
-            !nativeBands &&
-            !isScripted(node, (workerInputs as { children?: AnyNode[] }).children)
-          )
+          if (atOnce && !nativeBands && !scriptsReady && !heavy())
             try {
               return finish(build())
             } catch {
               // Told below, where the last good shape is kept.
             }
-          const scriptsReady = prepareScripts(
-            node,
-            ctx.sceneNodes,
-            workerInputs as never,
-            engine.renderer,
-            authored,
-            world,
-          )
           const compile = async (slice?: (typeof slices)[number]) => {
             const band = slice?.band.map((y) => (y - world.elements[13]!) / world.elements[5]!) as
               | [number, number]
               | undefined
             try {
-              // A script reads the scene around it, which is not told.
-              if (await scriptsReady) inputs = undefined
+              await scriptsReady
             } catch {
               inputs = undefined
               // An unavailable script still leaves the native opening and host.
@@ -782,12 +829,8 @@ export function CompilerBridge({
         // A worker round trip costs milliseconds of messaging and a frame of latency, so builds
         // predicted to take under a millisecond stay on the main thread (within the compiler's
         // task budget). Most element builds cost a fraction of that.
-        const predicted = expectedMs(definition, rowCount)
-        if (
-          atOnce ||
-          !pool.ready ||
-          (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS)
-        )
+        if (atOnce && !heavy()) return finish(build())
+        if (!pool.ready || (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS))
           return finish(build())
         return pool
           .run(
@@ -839,7 +882,7 @@ export function CompilerBridge({
           node.parentId &&
           changed.has(node.parentId)
         ) {
-          const host = document.get(node.parentId as AnyNodeId)
+          const host = standing(node.parentId)
           if (isNativeWall(host) && getWallThickness(host) !== getWallThickness(getDrawnNode(host)))
             return null
         }
@@ -881,9 +924,9 @@ export function CompilerBridge({
         return rebuild ? { delta, rebuild } : delta
       },
       previewDelta: (node, [dx, dy, dz]) => {
-        const parent = node.parentId ? document.get(node.parentId as AnyNodeId) : undefined
+        const parent = node.parentId ? standing(node.parentId) : undefined
         if (parent?.type === 'level') {
-          const building = parent.parentId ? document.get(parent.parentId as AnyNodeId) : undefined
+          const building = parent.parentId ? standing(parent.parentId) : undefined
           const rotY =
             building && 'rotation' in building && Array.isArray(building.rotation)
               ? (building.rotation[1] ?? 0)
@@ -897,13 +940,13 @@ export function CompilerBridge({
         return new Matrix4().makeTranslation(dx, dy, dz)
       },
       ready: (id) => {
-        const node = document.get(id)
+        const node = standing(id)
         const dirty = useScene.getState().dirtyNodes
         if (
           (isNativeDoor(node) || isNativeWindow(node)) &&
           node.parentId &&
           dirty.has(id) &&
-          document.get(node.parentId as AnyNodeId)?.type === 'wall'
+          standing(node.parentId)?.type === 'wall'
         ) {
           // The host rebuild is already queued in this publication. Expose the
           // outstanding cut to room consumers without scheduling it a second time.
@@ -919,9 +962,9 @@ export function CompilerBridge({
       stood: (id) => useScene.getState().clearDirty(id),
       changed: (ids) => {
         const scene = useScene.getState()
-        const isWall = (id: AnyNodeId) => document.get(id)?.type === 'wall'
+        const isWall = (id: AnyNodeId) => standing(id)?.type === 'wall'
         for (const id of [...ids.filter((id) => !isWall(id)), ...ids.filter(isWall)]) {
-          const node = document.get(id)
+          const node = standing(id)
           if (node && ownsCompiledNode(node, engine)) scene.clearDirty(id)
           if (node?.type === 'item') {
             const first = engine.compiler.identity.nodes.get(id)?.values().next().value
@@ -988,7 +1031,7 @@ export function CompilerBridge({
     const invalidateTrees = (roots: Iterable<string>) => {
       const ids = new Set(roots)
       const visit = (id: string) => {
-        const member = document.get(id as AnyNodeId)
+        const member = standing(id)
         if (member && canCompileNode(member, engine))
           engine.documentCompiler?.invalidateNode(member.id)
         for (const child of [
@@ -1018,7 +1061,7 @@ export function CompilerBridge({
           ...(previous.ceilingGrids?.keys() ?? []),
         ])) {
           if (state.ceilingGrids?.get(id) === previous.ceilingGrids?.get(id)) continue
-          const node = document.get(id as AnyNodeId)
+          const node = standing(id)
           if (node && canCompileNode(node, engine)) engine.documentCompiler?.invalidateNode(node.id)
         }
         engine.requestFrame('ceiling-grid')
@@ -1060,7 +1103,7 @@ export function CompilerBridge({
         const source = sceneRegistry.nodes.get(id)
         if (!source) continue
         source.updateWorldMatrix(true, false)
-        const level = document.get(id as AnyNodeId)
+        const level = standing(id)
         if (!level) continue
         const matrix = source.matrixWorld.clone().multiply(documentMatrix(level.id).invert())
         if (!matrix.equals(group.matrix)) {
@@ -1099,9 +1142,9 @@ export function CompilerBridge({
     })
     const dirty = onSceneDirty((id) => {
       if (id === reportingCut) return
-      const node = document.get(id)
+      const node = standing(id)
       if (node?.type === 'item' && node.parentId) {
-        const wall = document.get(node.parentId as AnyNodeId)
+        const wall = standing(node.parentId)
         if (isNativeWall(wall)) engine.documentCompiler?.invalidateNode(wall.id)
       }
       if (node && !isGeneralElement(node) && canCompileNode(node, engine)) {
@@ -1165,8 +1208,8 @@ export function CompilerBridge({
         }
       }
       for (const id of commit.changedIds) {
-        assets.cancelStale(id, document.get(id), currentAssetKey)
-        if (!document.get(id)) builtFrom.delete(id)
+        assets.cancelStale(id, standing(id), currentAssetKey)
+        if (!standing(id)) builtFrom.delete(id)
       }
       if (commit.base.epoch === commit.revision.epoch) {
         engine.documentCompiler?.recheckNodes(support.update(commit.changedIds))

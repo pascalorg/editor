@@ -6,6 +6,7 @@ import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { memo, useLayoutEffect, useRef } from 'react'
 import type { Group } from 'three'
 import usePlacementPreview from '../../store/use-placement-preview'
+import { SaidLabel } from './said-label'
 
 const identity = {
   position: [0, 0, 0] as [number, number, number],
@@ -53,12 +54,10 @@ export const PlacementReason3DLayer = memo(function PlacementReason3DLayer() {
     <group ref={anchor}>
       <Html style={{ pointerEvents: 'none', userSelect: 'none' }} zIndexRange={[30, 0]}>
         <div
-          className={`whitespace-pre rounded-2xl px-2.5 py-1 font-medium font-sans text-[11px] text-white shadow-md ${valid ? 'bg-neutral-800' : 'bg-red-600'}`}
           data-placement-reason={valid ? 'notice' : 'refused'}
-          role="status"
           style={{ transform: 'translate(28px, -150%)' }}
         >
-          {reason}
+          <SaidLabel refused={!valid}>{reason}</SaidLabel>
         </div>
       </Html>
     </group>

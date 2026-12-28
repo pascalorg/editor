@@ -627,15 +627,18 @@ function remapAttachment(
     // piece. v is measured above the host base, not the level datum.
     const lift =
       wallSupportForNodes(source, nodes).elevation - wallSupportForNodes(wall, after).elevation
+    const { u: from, v, target } = node.surfaceBinding
+    const u = Math.max(0, Math.min(nextLength, nextLocalX))
+    const [x, y, z] = 'position' in node ? node.position : []
     return {
-      surfaceBinding: {
-        ...node.surfaceBinding,
-        target: wall.id,
-        u: Math.max(0, Math.min(nextLength, nextLocalX)),
-        v: node.surfaceBinding.v + lift,
-      },
+      surfaceBinding: { ...node.surfaceBinding, target: wall.id, u, v: v + lift },
       ...('wallId' in node && node.wallId ? { wallId: wall.id } : {}),
-      ...(node.parentId === node.surfaceBinding.target ? { parentId: wall.id } : {}),
+      ...(node.parentId === target
+        ? {
+            parentId: wall.id,
+            ...(x !== undefined && { position: [x + u - from, y! + lift, z] }),
+          }
+        : {}),
     } as Partial<AnyNode>
   }
   if (!(hasNativeTrait(node, 'wallCut') || node.type === 'item')) return null

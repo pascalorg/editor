@@ -19,10 +19,12 @@ const BATCH_WAIT_MS = 600
 const PUBLISH_PRIMITIVES = 4096
 const MAX_IN_FLIGHT = 256
 /**
- * What one step of a drag may build where it is, in milliseconds. The answer of a worker waits for
- * the frame in between and lands in the one after, which is longer than this.
+ * What one step of a drag may take before the frame that follows it, in milliseconds: past it no
+ * further build and no publication begins. The rest is done between that frame and the next.
  */
-export const HAND_BUILD_MS = 16
+export const HAND_STEP_MS = 10
+/** Vertices published in the middle of a step: more is prepared by the workers. */
+const HAND_VERTICES = 200_000
 const WORKER_ROW_SLICE = 512
 
 export type CompilerBuild = {
@@ -38,7 +40,7 @@ export type DocumentCompilerAdapter = {
   owns(node: AnyNode): boolean
   /**
    * `inputs` is what {@link inputs} just told of the node, when the compiler asked. `atOnce`: part
-   * of a step of a drag that is better built here than sent away, see {@link cost}.
+   * of a step of a drag that is better built here, if it takes little, than sent away.
    */
   build(
     node: AnyNode,
@@ -46,7 +48,7 @@ export type DocumentCompilerAdapter = {
     inputs?: unknown,
     atOnce?: boolean,
   ): CompilerBuild | Promise<CompilerBuild>
-  /** Milliseconds a build of the node is expected to take here; without it nobody knows yet. */
+  /** Milliseconds a build of the node is expected to take, if that is known. */
   cost?(node: AnyNode): number | undefined
   /** What `build` would be made from now. */
   inputs?(node: AnyNode, rows?: readonly number[]): unknown
@@ -151,7 +153,8 @@ export class DocumentCompiler {
   private readonly tintedFollowers = new Set<string>()
   private loading = true
   private disposed = false
-  private applying = false
+  /** What is being published. */
+  private applying: ReadonlyMap<AnyNodeId, unknown> | undefined
   private uploadYield?: () => Promise<void>
   private activeApply?: Promise<boolean>
   private readonly builds = new Set<Promise<void>>()
@@ -187,8 +190,12 @@ export class DocumentCompiler {
   private aheadAsked = false
   /** What is still away when a step of a drag was asked for: the last of it publishes the step. */
   private landing = false
-  /** This step of a drag is built here, while its builds are asked for. */
+  /** What is asked for is a step of a drag, not an edit: what takes little is built here. */
   private atOnce = false
+  /** The document when something was last held: written since, what is asked for is that edit. */
+  private heldAt?: number
+  /** When the step being built has to leave the page to its frame. */
+  private deadline = Number.POSITIVE_INFINITY
   /** A node is being resolved or built, which only reads. */
   private reading = false
   /** What a build asked for all the same: see `ask`. */
@@ -196,8 +203,6 @@ export class DocumentCompiler {
   private noted = 0
   /** Ends each wait for everything to be built. */
   private readonly waits = new Set<(error?: unknown) => void>()
-  /** A step of this drag took too long to build here: the rest of it goes to the workers. */
-  private heavyHand = false
 
   constructor(
     readonly compiler: RenderCompiler,
@@ -214,6 +219,7 @@ export class DocumentCompiler {
       document.subscribe((commit) => this.commit(commit)),
       document.transient.subscribe(() => {
         this.preview()
+        if (this.previewing) this.heldAt = document.revision().sequence
         this.ahead()
       }),
     ]
@@ -226,7 +232,7 @@ export class DocumentCompiler {
   private reader(id: AnyNodeId): void {
     if (
       this.loading ||
-      this.applying ||
+      this.applying?.has(id) ||
       !this.made.has(id) ||
       this.inFlight.has(id) ||
       this.ready.has(id) ||
@@ -265,6 +271,7 @@ export class DocumentCompiler {
 
   private commit(commit: DocumentCommit): void {
     this.loading = commit.kind === 'load'
+    this.atOnce = false
     const appended = commit.kind === 'load' && commit.base.epoch === commit.revision.epoch
     this.compiler.expectRevision(commit.revision, appended)
     if (commit.kind === 'load') this.arrived = commit.revision.sequence
@@ -302,7 +309,7 @@ export class DocumentCompiler {
     }
     let ownershipChanged = false
     for (const id of commit.changedIds) {
-      if (!this.document.get(id)) this.posed.delete(id)
+      if (!this.document.transient.standing(id)) this.posed.delete(id)
       // A failure belongs to the attempted input. Editing it is a fresh attempt.
       if (this.tryAgain(id)) ownershipChanged = true
     }
@@ -339,7 +346,7 @@ export class DocumentCompiler {
   /** Forgets that `id` failed, and says anew who draws it. Returns whether that is another. */
   private tryAgain(id: AnyNodeId): boolean {
     const failed = this.compiler.islandNodes.delete(id)
-    const node = this.document.get(id)
+    const node = this.document.transient.standing(id)
     const owns = !!node && this.adapter.owns(node)
     const changed = failed || owns !== this.owned.has(id)
     if (owns) this.owned.add(id)
@@ -400,7 +407,7 @@ export class DocumentCompiler {
     id: AnyNodeId,
     { rows, inputs }: { rows: number[] | undefined; inputs: unknown },
   ): boolean {
-    const node = this.document.get(id)
+    const node = this.document.transient.standing(id)
     try {
       return (
         !node ||
@@ -460,7 +467,7 @@ export class DocumentCompiler {
     const affected = new Set<string>([...ids, ...readers])
     for (const key of affected) {
       const id = key as AnyNodeId
-      const node = this.document.get(id)
+      const node = this.document.transient.standing(id)
       const update = updates?.get(key)
       const fields = update
         ? [...Object.keys(update.data), ...(update.removeFields ?? [])]
@@ -507,7 +514,7 @@ export class DocumentCompiler {
       provisional: this.provisional.size,
       known: this.generations.size,
       posed: this.posed.size,
-      applying: this.applying,
+      applying: !!this.applying,
       scheduled: this.scheduledAt !== undefined,
     }
   }
@@ -523,7 +530,7 @@ export class DocumentCompiler {
       this.ready.size +
       this.noted +
       Number(!!this.refused) +
-      Number(this.applying) +
+      Number(!!this.applying) +
       (this.document.isPartialLoad ? 0 : this.provisional.size)
     )
   }
@@ -573,7 +580,9 @@ export class DocumentCompiler {
       if (this.flying >= MAX_IN_FLIGHT) return 'full'
       if (performance.now() - started >= budgetMs) return 'budget'
       if (capped && this.ready.size >= 128) return 'full'
-      const node = this.document.get(id)
+      const node = this.document.transient.standing(id)
+      // Also one that stands: it is drawn as held, and is asked again when nothing is.
+      if (this.previewing && node) this.posed.add(id)
       let told: unknown
       if (this.readers.has(id)) {
         try {
@@ -602,7 +611,6 @@ export class DocumentCompiler {
       if (sliced && rows === null && duringApply) continue
       this.pending.delete(id)
       this.readers.delete(id)
-      if (this.previewing && node) this.posed.add(id)
       if (sliced && isElementNode(node) && node.placements) {
         if (rows === null && !this.loading) this.fullRebuilds.add(id)
         if (rows === null && this.loading) {
@@ -746,34 +754,30 @@ export class DocumentCompiler {
       this.aheadAsked = false
       if (this.disposed || this.adapter.continueOnTasks?.() === false) return
       try {
-        const started = performance.now()
-        this.atOnce = this.previewing && !this.heavyHand && this.pendingMs() <= HAND_BUILD_MS
-        const flushed = this.flush(this.atOnce ? HAND_BUILD_MS : undefined)
-        // What there is to build has been asked for: the rest of a flush publishes.
-        if (this.atOnce) this.heavyHand = performance.now() - started > HAND_BUILD_MS
-        this.atOnce = false
-        await flushed
+        this.atOnce = this.previewing || this.heldAt === this.document.revision().sequence
+        // What goes to a worker goes first, to be done there while the rest is built here.
+        const asked = [...this.pending].map(([id, rows]) => [this.costOf(id), id, rows] as const)
+        this.pending.clear()
+        for (const [, id, rows] of asked.sort(([a], [b]) => b - a)) this.pending.set(id, rows)
+        if (this.atOnce) this.deadline = performance.now() + HAND_STEP_MS
+        await this.flush(this.atOnce ? HAND_STEP_MS : undefined)
         if (this.flying) this.landing = true
         else this.publishStep()
       } catch {
         this.adapter.wake?.()
+      } finally {
+        this.deadline = Number.POSITIVE_INFINITY
       }
     })
   }
 
-  private publishStep(): void {
-    if (!this.disposed && this.ready.size) void this.flush().catch(() => this.adapter.wake?.())
+  private costOf(id: AnyNodeId): number {
+    const node = this.document.transient.standing(id)
+    return (node && this.adapter.cost?.(node)) ?? 0
   }
 
-  /** What is asked for would take this long here. */
-  private pendingMs(): number {
-    let ms = 0
-    for (const id of this.pending.keys()) {
-      const node = this.document.get(id)
-      if (node) ms += this.adapter.cost?.(node) ?? Number.POSITIVE_INFINITY
-      if (ms > HAND_BUILD_MS) break
-    }
-    return ms
+  private publishStep(): void {
+    if (!this.disposed && this.ready.size) void this.flush().catch(() => this.adapter.wake?.())
   }
 
   /** Continue on a task, not a frame: rendering interleaves, but idle time is not lost. */
@@ -807,6 +811,7 @@ export class DocumentCompiler {
     }
     const flush = this.flushOnce(budgetMs, drain).finally(() => {
       if (this.activeFlush === flush) this.activeFlush = undefined
+      if (!this.pendingCount) this.atOnce = false
       this.goOn()
     })
     this.activeFlush = flush
@@ -838,7 +843,7 @@ export class DocumentCompiler {
     const started = performance.now()
     // Without workers every build is synchronous: keep each apply small.
     const capped = !this.compiler.workers && this.loading && !drain
-    const more = this.dispatch(started, budgetMs, capped)
+    const more = this.dispatch(started, Math.min(budgetMs, this.deadline - started), capped)
     if (!this.ready.size) {
       if (more === 'budget') this.schedule()
       // Every reader stands as it is drawn: whoever waits for the compiler hears it is done.
@@ -848,6 +853,10 @@ export class DocumentCompiler {
     // An edit (including undo) replaces all affected geometry in one publication.
     if (!this.loading && (this.pending.size || this.inFlight.size)) {
       if (more === 'budget') this.schedule()
+      return
+    }
+    if (performance.now() >= this.deadline) {
+      this.schedule()
       return
     }
     // Worker results publish together: an apply rebuilds every page it touches as new meshes
@@ -894,7 +903,7 @@ export class DocumentCompiler {
     const failed = new Set<string>()
     const addressesAfter = new Map<string, Map<number, string> | undefined>()
     for (const [id, rows] of pending) {
-      const node = this.document.get(id)
+      const node = this.document.transient.standing(id)
       const keys = this.compiler.identity.nodes.get(id)
       const drawn = !rows && !!keys && this.drawn(keys, builds.get(id))
       if (rows && isElementNode(node)) {
@@ -933,12 +942,14 @@ export class DocumentCompiler {
       }
     }
     const applyingRevision = this.document.revision()
-    this.applying = true
+    this.applying = pending
     try {
       const patch = { revision: this.document.revision(), remove, upsert }
-      this.activeApply = this.compiler.workers
-        ? this.compiler.applyAsync(patch, this.uploadYield, canContinue)
-        : undefined
+      const vertices = upsert.reduce((sum, { part }) => sum + part.positions.length / 3, 0)
+      this.activeApply =
+        this.compiler.workers && !(this.atOnce && vertices < HAND_VERTICES)
+          ? this.compiler.applyAsync(patch, this.uploadYield, canContinue)
+          : undefined
       const applied = this.activeApply ? await this.activeApply : this.compiler.apply(patch)
       if (!applied) {
         if (!this.disposed && applyingRevision.epoch === this.document.revision().epoch)
@@ -967,7 +978,7 @@ export class DocumentCompiler {
       })
     } finally {
       this.activeApply = undefined
-      this.applying = false
+      this.applying = undefined
     }
     for (const [id, addresses] of addressesAfter) {
       if (addresses && !failed.has(id)) this.rowAddresses.set(id, addresses)
@@ -1002,7 +1013,7 @@ export class DocumentCompiler {
       const empty =
         builds.has(id) &&
         !failed.has(id) &&
-        !!this.document.get(id) &&
+        !!this.document.transient.standing(id) &&
         !this.compiler.identity.nodes.has(id)
       if (empty !== this.compiler.emptyNodes.has(id)) {
         emptyChanged = true
@@ -1012,7 +1023,7 @@ export class DocumentCompiler {
     }
     if (emptyChanged || replacing || released || failed.size) this.compiler.notifyOwnership()
     for (const id of pending.keys())
-      if (!this.document.get(id) && !this.isPending(id)) this.generations.delete(id)
+      if (!this.document.transient.standing(id) && !this.isPending(id)) this.generations.delete(id)
     this.preview(false)
     if (this.pendingCount === 0) this.loading = false
     this.adapter.changed([...pending.keys()])
@@ -1023,8 +1034,8 @@ export class DocumentCompiler {
   }
 
   private preview(rebuild = true): void {
-    const { transforms = {}, overrides = {} } = this.document.transient.shown()
-    const seedIds = new Set([...Object.keys(transforms), ...Object.keys(overrides)])
+    const { transforms = {}, overrides = {}, added = {} } = this.document.transient.shown()
+    const seedIds = new Set([transforms, overrides, added].flatMap(Object.keys))
     const ids = new Set(seedIds)
     // Followers of transiently dragged datums are listed from the reverse index
     // without writing to the document. Compiled followers tint by address and
@@ -1057,7 +1068,7 @@ export class DocumentCompiler {
     for (const id of ids) expand(id)
     if (rebuild) {
       for (const id of new Set([...ids, ...this.transientIds])) {
-        const node = this.document.get(id as AnyNodeId)
+        const node = this.document.transient.standing(id as AnyNodeId)
         const owns = !!node && this.adapter.owns(node)
         if (owns !== this.owned.has(id)) {
           if (owns) this.owned.add(id)
@@ -1067,7 +1078,6 @@ export class DocumentCompiler {
         }
       }
       this.previewing = seedIds.size > 0
-      if (!this.previewing) this.heavyHand = false
       for (const id of this.posed)
         if (!this.previewing || (this.transientIds.has(id) && !ids.has(id))) {
           this.posed.delete(id)
@@ -1075,22 +1085,41 @@ export class DocumentCompiler {
         }
       this.transientIds.clear()
       for (const id of ids) this.transientIds.add(id)
-      for (const id of this.shapePreviews) this.dirty(id)
+      for (const id of this.shapePreviews) this.reader(id)
       this.shapePreviews.clear()
     }
     const previous = new Set(this.previewKeys)
     this.previewKeys.clear()
+    const deltas = new Map<AnyNode, Matrix4 | null>()
     for (const id of ids) {
-      const node = this.document.get(id as AnyNodeId)
+      const node = this.document.transient.standing(id as AnyNodeId)
       if (!node || !this.adapter.owns(node)) continue
       const shown = this.adapter.preview(node, seedIds, !rebuild)
       const delta = shown && 'delta' in shown ? shown.delta : shown
-      if (rebuild && (!delta || delta !== shown)) {
-        this.dirty(node.id)
-        this.shapePreviews.add(node.id)
-      }
-      if (!delta) continue
+      if (rebuild && (!delta || delta !== shown)) this.shapePreviews.add(node.id)
+      deltas.set(node, delta)
+    }
+    for (const [{ id, parentId }, moved] of deltas) {
+      // What hangs on a part the edit changes is built and shown with it, never ahead of it. What is
+      // moved on a part that stays follows the hand.
+      let delta = moved
+      for (
+        let at = parentId;
+        at && delta;
+        at = this.document.transient.standing(at as AnyNodeId)?.parentId ?? null
+      )
+        if (seedIds.has(at) && this.shapePreviews.has(at)) delta = null
+      if (moved && !delta && rebuild) this.shapePreviews.add(id)
+      if (rebuild && this.shapePreviews.has(id)) this.reader(id)
+      // With nothing held, what was drawn last stays until all of it is built: a pose taken now would
+      // be from before the edit that follows.
+      if (!seedIds.size) continue
       for (const key of this.compiler.identity.nodes.get(id) ?? []) {
+        if (!delta) {
+          // Until it is built anew it stays where the last step left it.
+          if (rebuild && previous.delete(key)) this.previewKeys.add(key)
+          continue
+        }
         const slot = this.compiler.identity.slots.get(key)!
         this.compiler.preview(key, slot.primitive.matrix.clone().premultiply(delta))
         this.previewKeys.add(key)
@@ -1099,7 +1128,7 @@ export class DocumentCompiler {
     }
     for (const [id, shift] of intentPreview.rigid) {
       if (ids.has(id)) continue
-      const node = this.document.get(id as AnyNodeId)
+      const node = this.document.transient.standing(id as AnyNodeId)
       if (!node) continue
       const keys = this.compiler.identity.nodes.get(id)
       if (!keys?.size) continue

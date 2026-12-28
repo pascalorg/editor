@@ -335,7 +335,7 @@
     "core/src/commands/structure/transform-zone.ts": 17,
     "core/src/commands/structure/validate-mezzanine.ts": 4,
     "core/src/commands/structure/wall-edit.ts": 31,
-    "core/src/commands/structure/wall-overlap.ts": 6,
+    "core/src/commands/structure/wall-overlap.ts": 5,
     "core/src/commands/structure/zone-crossings.ts": 4,
     "core/src/commands/structure/zone-drop.ts": 3,
     "core/src/commands/structure/zone-insertion.ts": 11,

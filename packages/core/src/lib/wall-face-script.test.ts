@@ -3,6 +3,7 @@ import { applySceneChanges } from '../agent-operations/apply-changes'
 import { paint } from '../agent-operations/paint'
 import { setWallFaceScript } from '../agent-operations/wall-face-script'
 import { isAgentRefusal } from '../agent-tools'
+import { planWallLines, readWallLevel } from '../commands/structure/wall-edit'
 import {
   type AnyNode,
   type CompiledGeometryScript,
@@ -13,6 +14,8 @@ import {
   WindowNode,
 } from '../schema'
 import { initializeWallLayout } from '../systems/wall/wall-authoring'
+import { planWallMerge } from '../systems/wall/wall-merge'
+import { planWallDivision } from '../systems/wall/wall-operations'
 import {
   type FinishScriptHost,
   finishScriptWrites,
@@ -22,10 +25,13 @@ import {
 import type { SceneNodes } from './structure-kernel'
 import { reconcileSceneStructure } from './structure-reconcile'
 import {
+  heldFinishFrom,
+  type WallFaceRect,
   type WallFaceScriptInputs,
   wallFaceScriptInputs,
   wallFaceScriptPaintRefusal,
   wallFaceScriptPlacement,
+  wallFaceScriptStretch,
 } from './wall-face-script'
 
 const LEVEL = 'level_face_script'
@@ -326,4 +332,97 @@ test('a wall saved before face scripts parses as it did, and nothing in its scen
   const saved = JSON.parse(JSON.stringify({ ...wallOf(nodes), slots: { a: 'library:tile' } }))
   expect(WallNode.parse(saved)).toEqual(saved)
   expect(staleFinishScripts({ ...nodes, [SOUTH]: saved })).toEqual([])
+})
+
+const cutAt = (nodes: SceneNodes, at: number) => {
+  let pieces = 0
+  const { changes } = planWallDivision(nodes as never, SOUTH, at, () => `wall_wf_cut${pieces++}`)
+  const cut = JSON.parse(JSON.stringify(applySceneChanges(nodes, changes))) as SceneNodes
+  return { cut, piece: changes.create[0]!.node.id }
+}
+
+/** The south wall without its openings, finished on one face, whole or on one stretch. */
+const finished = async (extent: { u0?: number; u1?: number }, host = fakeHost().host) => {
+  const { door_wf, window_wf, ...bare } = room() as Record<string, AnyNode>
+  const nodes = { ...bare, [SOUTH]: { ...bare[SOUTH]!, children: [] } } as SceneNodes
+  const inputs = wallFaceScriptInputs(nodes, SOUTH, 'a', extent)!
+  const compiled = await host.build({ nodeId: SOUTH, face: 'a', code: '', params: {}, inputs })
+  return applySceneChanges(
+    nodes,
+    setWallFaceScript(
+      nodes,
+      { wallId: SOUTH, face: 'a', compiled, inputs, ...extent },
+      { activeLevelId: LEVEL },
+    ).changes,
+  ) as SceneNodes
+}
+
+// How far a stretch is off after a cut is a known fault; nothing new is stored to put it right.
+for (const [name, extent] of [
+  ['a whole finish', {}],
+  ['a finish on one stretch', { u0: 5, u1: 7 }],
+] as const)
+  test(`${name} is stored on both pieces of a cut as it was, and comes back whole`, async () => {
+    const nodes = await finished(extent)
+    const { finishScripts } = wallOf(nodes, SOUTH)
+    const { cut, piece } = cutAt(nodes, 3)
+    expect(wallOf(cut, SOUTH).finishScripts).toEqual(finishScripts)
+    expect(wallOf(cut, piece).finishScripts).toEqual(finishScripts)
+    const merged = applySceneChanges(
+      cut,
+      planWallMerge(cut as never, [SOUTH, piece] as never).changes,
+    ) as SceneNodes
+    const [left] = Object.values(merged).filter((node) => node.id === SOUTH || node.id === piece)
+    expect((left as WallNode).finishScripts).toEqual(finishScripts)
+    // The joint is pulled a metre along the wall: one piece grows by what the other loses.
+    const { start, end } = wallOf(cut, piece)
+    const [x, z] = [end[0] - start[0], end[1] - start[1]]
+    const by = 1 / Math.hypot(x, z)
+    const { changes } = planWallLines(
+      readWallLevel(cut as never, LEVEL),
+      new Map([[piece, { start: [start[0] + x * by, start[1] + z * by], end }]]),
+    )
+    const pulled = applySceneChanges(cut, changes) as SceneNodes
+    expect(wallOf(pulled, piece).start).not.toEqual(start)
+    expect(wallOf(pulled, piece).finishScripts).toEqual(finishScripts)
+    expect(wallOf(pulled, SOUTH).finishScripts).toEqual(finishScripts)
+  })
+
+test('a build is kept off the openings its face got since, until it runs again', async () => {
+  const { host } = fakeHost()
+  let nodes = await scripted(host)
+  const drawn = () => wallFaceScriptStretch(nodes, SOUTH, 'a')!
+  expect(drawn()).toEqual({ shift: 0 })
+  const moved = nodes.window_wf as WindowNode
+  nodes = { ...nodes, window_wf: { ...moved, position: [6, 1.5, 0] } }
+  const { outline, holes } = wallFaceScriptInputs(nodes, SOUTH, 'a')!
+  const size = (rects: WallFaceRect[]) =>
+    rects.reduce((sum, { x0, x1, y0, y1 }) => sum + (x1 - x0) * (y1 - y0), 0)
+  const { on } = drawn()
+  // All of the face but its openings: none of it twice, none of it over one.
+  expect(size(on!)).toBeCloseTo(size([outline]) - size(holes), 6)
+  for (const rect of on!)
+    for (const hole of holes)
+      expect(
+        Math.min(rect.x1, hole.x1) - Math.max(rect.x0, hole.x0) < 1e-6 ||
+          Math.min(rect.y1, hole.y1) - Math.max(rect.y0, hole.y0) < 1e-6,
+      ).toBe(true)
+  const { rebuilt } = await refreshFinishScripts(nodes, host)
+  nodes = applySceneChanges(nodes, { update: finishScriptWrites(nodes, rebuilt) }) as SceneNodes
+  expect(drawn()).toEqual({ shift: 0 })
+})
+
+test('a build is not moved where nothing said that the wall start moved', async () => {
+  const nodes = await finished({})
+  const { cut, piece } = cutAt(nodes, 3)
+  const { shift, on } = wallFaceScriptStretch(cut, piece, 'a')!
+  expect(shift).toBe(0)
+  expect(on).toHaveLength(1)
+  // The edit that cut it did: the start it was built from is three metres back.
+  expect(heldFinishFrom(wallOf(cut, piece), [wallOf(nodes, SOUTH)])).toEqual({ finishFrom: -3 })
+  // As long as it was built again, it is the build of its own face.
+  const own = wallOf(nodes, SOUTH)
+  expect(wallFaceScriptStretch({ ...nodes, [SOUTH]: { ...own } }, SOUTH, 'a', -3)).toEqual({
+    shift: 0,
+  })
 })

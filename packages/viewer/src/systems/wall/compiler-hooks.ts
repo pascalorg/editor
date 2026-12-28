@@ -8,12 +8,15 @@ import {
 import type { AnimationClip, Object3D } from 'three'
 import type { WallMaterialsResolver } from './wall-materials'
 
+export type ScriptModel = { scene: Object3D; animations: AnimationClip[] }
+
 /** Host callbacks stay on the compiler definition. Only their resolved data crosses to a worker. */
 export interface WallCompilerHooks {
+  /** The model, or while it is still on its way a promise of it. */
   readScriptAsset: (
     source: GeometryScriptSource,
     renderer: unknown,
-  ) => Promise<{ scene: Object3D; animations: AnimationClip[] }>
+  ) => ScriptModel | Promise<ScriptModel>
   resolveLevelSolution?: (
     wall: WallNode,
     nodes: Readonly<Record<string, AnyNode>>,

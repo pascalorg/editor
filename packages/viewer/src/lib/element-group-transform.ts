@@ -37,16 +37,32 @@ const terrainSnapshots = new WeakMap<TerrainField, ReturnType<typeof commitTerra
 // A frame, its chart and the neighbouring wall solves consume the same sparse view.
 const liveViews = new WeakMap<
   object,
-  { overrides: object; terrain: object; nodes: ReturnType<typeof useScene.getState>['nodes'] }
+  {
+    overrides: object
+    terrain: object
+    added: object | undefined
+    nodes: ReturnType<typeof useScene.getState>['nodes']
+  }
 >()
+/** The nodes a preview shows otherwise than they are stored, and those it adds. */
+export function shownIds(): string[] {
+  const { transforms = {}, added = {} } = useScene.document.transient.shown()
+  const { overrides } = useDrawnOverrides.getState()
+  return [...new Set([...overrides.keys(), ...Object.keys(transforms), ...Object.keys(added)])]
+}
 export function liveFrameNodes() {
   const nodes = useScene.document.retainedView().nodes
   const overrides = useDrawnOverrides.getState().overrides
   const terrain = useDrawnTerrain.getState()
-  if (!overrides.size && !terrain.strokes.size && !terrain.remoteStrokes.size) return nodes
+  const { added } = useScene.document.transient.shown()
+  if (!added && !overrides.size && !terrain.strokes.size && !terrain.remoteStrokes.size)
+    return nodes
   const cached = liveViews.get(nodes)
-  if (cached?.overrides === overrides && cached.terrain === terrain) return cached.nodes
+  if (cached?.overrides === overrides && cached.terrain === terrain && cached.added === added)
+    return cached.nodes
   const edited = editRecord(nodes)
+  for (const [id, node] of Object.entries(added ?? {}))
+    if (!nodes[id as AnyNodeId]) edited[node.id] = getDrawnNode(node)
   for (const id of overrides.keys()) {
     const node = nodes[id as AnyNodeId]
     if (node) edited[node.id] = getDrawnNode(node)
@@ -62,7 +78,7 @@ export function liveFrameNodes() {
     }
     edited[site.id] = { ...site, terrain: snapshot }
   }
-  liveViews.set(nodes, { overrides, terrain, nodes: edited })
+  liveViews.set(nodes, { overrides, terrain, added, nodes: edited })
   return edited
 }
 

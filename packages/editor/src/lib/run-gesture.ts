@@ -4,6 +4,7 @@ import {
   type SnapResult,
   useScene,
 } from '@pascal-app/core'
+import { addedDrafts } from '../store/use-handle-readout'
 import { newFields } from './gesture-changes'
 import {
   beginGesture,
@@ -67,7 +68,9 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
     preview(input, snap = null) {
       if (!handle.active) return
       try {
-        const preview = edit.preview(input, snap)
+        const shown = edit.preview(input, snap)
+        const added = addedDrafts()
+        const preview = added ? { ...shown, added } : shown
         published = Object.keys(preview).length > 0
         document.transient.publish(owner, preview, { transfer: true })
       } catch (error) {

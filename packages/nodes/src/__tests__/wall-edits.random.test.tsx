@@ -20,8 +20,8 @@ import { detectRooms } from './edit-checker'
 import { installEditorScene, level } from './editor-scene'
 
 // Plans nobody chose, edited at random in both views. Every release goes through the checker; the
-// rest of what must hold is here: a refusal writes nothing, walls a person drew stay, and a window
-// round a corner stays round it. A failure names its seed: SEED=17 PLANS=1 replays it.
+// rest of what must hold is here: a refusal writes nothing, no room goes unsaid, and a window round a
+// corner stays round it. A failure names its seed: SEED=17 PLANS=1 replays it.
 
 const FIRST = Number(process.env.SEED ?? 1)
 const PLANS = Number(process.env.PLANS ?? 25)
@@ -177,9 +177,10 @@ async function build(mode: '2d' | '3d', next: () => number) {
 
 const middle = ({ start, end }: WallNode): At => [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]
 
+const zones = () => Object.values(nodes()).filter(({ type }) => type === 'zone').length
+
 /** What must hold after every edit, whatever it was. */
-function holds(drawn: ReadonlySet<string>, corners: boolean) {
-  for (const id of drawn) if (!nodes()[id]) throw Error(`${id} went, and nobody made it a jog`)
+function holds(corners: boolean) {
   if (!corners) return
   const [a, b] = ['window_right', 'window_east'].map((id) => nodes()[id] as WindowNode)
   if (a?.corner?.partnerId !== b?.id || b?.corner?.partnerId !== a?.id)
@@ -210,7 +211,6 @@ for (const mode of ['2d', '3d'] as const)
               await act(async () =>
                 useScene.getState().updateNode(jog.id, data as Partial<AnyNode>),
               )
-              drawn.add(jog.id)
               continue
             }
             let ids: string[]
@@ -241,7 +241,7 @@ for (const mode of ['2d', '3d'] as const)
               const key = pick(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
               done.push(`${key} ${ids}`)
               for (let i = 0; i < 3; i++) await view!.key(key)
-              holds(drawn, corners)
+              holds(corners)
               continue
             }
             done.push(`${ids} by ${by}${turn ? ' turned' : ''}`)
@@ -253,6 +253,7 @@ for (const mode of ['2d', '3d'] as const)
             if (turn) await view!.key('r')
             await view!.move(to)
             const refused = reason()
+            const rooms = zones()
             await view!.event('pointerdown', to)
             await view!.event('pointerup', to)
             await view!.event('click', to)
@@ -262,7 +263,8 @@ for (const mode of ['2d', '3d'] as const)
               await view!.key('Escape')
               expect(nodes()).toBe(before)
             }
-            holds(drawn, corners)
+            if (zones() < rooms && !refused) throw Error('A room went and nothing said so')
+            holds(corners)
           }
         } catch (error) {
           throw Error(`seed ${seed}, ${mode}\n${done.join('\n')}`, { cause: error })

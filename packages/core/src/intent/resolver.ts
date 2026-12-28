@@ -509,9 +509,24 @@ export function previewIntentFollowers(
     )
   }
 
+  const shown = indexedNodeRecord(previewGet, reader.byKind, reader.ids, true)
   for (const id of followers) {
     const original = reader.get(id)
     if (!original || !supportsIntent(original) || !('position' in original)) continue
+    // What hangs on a wall whose far end moves stays as it is.
+    const binding = 'surfaceBinding' in original ? original.surfaceBinding : undefined
+    const host = binding && previewGet(binding.target)
+    if (binding && host && surfaceFeatures(host, previewGet).includes(binding.feature)) {
+      const { parentId } = original
+      const turned = 'surfaceRotation' in original ? original.surfaceRotation : 0
+      const pose = resolveNodeSurfacePose(original, binding, parentId, shown, turned)
+      const was = [original.position, 'rotation' in original ? original.rotation : []].flat()
+      const now = [pose.position, pose.rotation].flat()
+      if (now.every((value, axis) => Math.abs(value - was[axis]!) < 1e-6)) {
+        followers.delete(id)
+        continue
+      }
+    }
 
     if (ownsVerticalExtent(original)) continue
     let nextX = original.position[0]

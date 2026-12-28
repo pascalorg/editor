@@ -17,7 +17,7 @@ const placed = new WeakMap<object, AnyNode>()
  * it is for what subscribes, and `posedNode` for what is built from where a node stands.
  */
 export function shownNode(id: string | null | undefined): AnyNode | undefined {
-  const stored = id ? liveSceneDocument.get(id as AnyNodeId) : undefined
+  const stored = id ? liveSceneDocument.transient.standing(id) : undefined
   if (!stored) return
   const node = getDrawnNode(stored)
   if (node === stored) return stored
@@ -48,9 +48,10 @@ export function shownHosted(id: AnyNodeId): AnyNode[] {
   const ids = new Set([
     ...liveSceneDocument.byHost(id).map((node) => node.id),
     ...(overrides.keys() as Iterable<AnyNodeId>),
+    ...(Object.keys(liveSceneDocument.transient.shown().added ?? {}) as AnyNodeId[]),
   ])
   return [...ids].flatMap((key) => {
-    const stored = liveSceneDocument.get(key)
+    const stored = liveSceneDocument.transient.standing(key)
     const node = stored && posedNode(stored)
     return node && 'hostedBy' in node && node.hostedBy?.hostId === id ? node : []
   })
