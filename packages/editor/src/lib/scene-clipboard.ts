@@ -6,6 +6,7 @@ import {
   collectionIdsOf,
   collectSubtree,
   type ElementTypeNode,
+  type GeometryScriptSource,
   generateId,
   generateSceneMaterialId,
   getArtifactStore,
@@ -480,8 +481,8 @@ export async function pasteSystemEditorClipboardToLevel(
 }
 
 /**
- * The script and GLB a scripted node, a room's floor script, a slab's surface script or a wall's
- * face scripts reference.
+ * The script, GLB and visual tiers a scripted node, a room's floor script, a slab's surface script
+ * or a wall's face scripts reference.
  */
 function artifactHashes(node: AnyNode): string[] {
   const { floor, surfaceScript, finishScripts, source } = node as {
@@ -492,8 +493,14 @@ function artifactHashes(node: AnyNode): string[] {
   }
   const sources = [floor?.script, surfaceScript, finishScripts?.a, finishScripts?.b, source]
   return sources.flatMap((entry) => {
-    const script = entry as { kind?: unknown; script: string; artifact: string } | null | undefined
-    return script?.kind === 'script' ? [script.script, script.artifact] : []
+    const source = entry as GeometryScriptSource | null | undefined
+    if (source?.kind !== 'script') return []
+    const tiers = [source.manifest?.lods?.lod1, source.manifest?.lods?.lod2]
+    return [
+      source.script,
+      source.artifact,
+      ...tiers.flatMap((t) => (t?.kind === 'mesh' ? [t.artifact] : [])),
+    ]
   })
 }
 

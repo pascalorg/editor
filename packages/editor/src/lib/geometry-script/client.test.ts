@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { collectGeometryTransferables } from '@pascal-app/core/geometry'
+import { GeometryArtifactManifest } from '@pascal-app/core/schema'
 import { compileGeometryScript } from '@pascal-app/geometry-script'
+import { withOwnHashes } from './client'
 
 test('the sandbox relays only requested results and transfers every geometry buffer', async () => {
   // Run FRAME_HTML's inline script against a fake parent window and Worker.
@@ -11,7 +13,14 @@ test('the sandbox relays only requested results and transfers every geometry buf
   const compiled = await compileGeometryScript({
     code: `import * as THREE from 'three'; export function build(){const m=new THREE.InstancedMesh(new THREE.BoxGeometry(1,2,1),new THREE.MeshStandardMaterial(),2);for(let i=0;i<2;i++)m.setMatrixAt(i,new THREE.Matrix4().makeTranslation(i*2,1,0));return m}`,
   })
-  const expected = new Set([compiled.glb, ...collectGeometryTransferables(compiled.geometry!)])
+  // Stands for a generated tier: this build is too small to get one.
+  const sidecar = new ArrayBuffer(8)
+  compiled.sidecars = { 'pending-lod-1': sidecar }
+  const expected = new Set([
+    compiled.glb,
+    sidecar,
+    ...collectGeometryTransferables(compiled.geometry!),
+  ])
   const posted: Array<{ message: unknown; transfer?: unknown[] }> = []
   const parent = {
     postMessage: (message: unknown, _origin: string, transfer?: unknown[]) =>
@@ -62,4 +71,25 @@ test('the sandbox relays only requested results and transfers every geometry buf
     expected.size,
     true,
   ])
+})
+
+test('tiers named by a frame without crypto get their content hash before a node stores them', async () => {
+  const code = `export function build({ THREE: T }) { return new T.Mesh(new T.BoxGeometry(1, 1, 1, 24, 24, 24), new T.MeshStandardMaterial()) }`
+  const compiled = await compileGeometryScript({ code })
+  const { lods } = compiled.manifest
+  if (lods?.lod1.kind !== 'mesh' || lods.lod2.kind !== 'mesh') throw new Error('Expected two tiers')
+  const bytes = [compiled.sidecars![lods.lod1.artifact]!, compiled.sidecars![lods.lod2.artifact]!]
+  const hashes = [lods.lod1.artifact, lods.lod2.artifact]
+  lods.lod1.artifact = 'pending-lod-1'
+  lods.lod2.artifact = 'pending-lod-2'
+  const sidecars = { 'pending-lod-1': bytes[0]!, 'pending-lod-2': bytes[1]! }
+  expect(GeometryArtifactManifest.safeParse(compiled.manifest).success).toBe(false)
+
+  const output = await withOwnHashes({ ...compiled, sidecars }, code)
+  expect(Object.keys(output.sidecars!)).toEqual(hashes)
+  expect(GeometryArtifactManifest.parse(output.manifest).lods).toMatchObject({
+    lod1: { artifact: hashes[0] },
+    lod2: { artifact: hashes[1] },
+  })
+  await expect(withOwnHashes({ ...compiled, sidecars: {} }, code)).rejects.toThrow(/Missing/)
 })

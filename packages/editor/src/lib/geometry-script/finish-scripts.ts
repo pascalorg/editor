@@ -14,6 +14,7 @@ import {
   staleFinishScripts,
   useScene,
 } from '@pascal-app/core'
+import { publishVisualLods, storedVisualCosts } from '@pascal-app/core/schema'
 import { compileGeometryScriptInWorker } from './client'
 
 /**
@@ -30,6 +31,7 @@ export async function compileAndStoreFinishScript(
 ): Promise<CompiledGeometryScript> {
   const {
     glb,
+    sidecars,
     geometry: _geometry,
     ...compiled
   } = await compileGeometryScriptInWorker({
@@ -42,8 +44,11 @@ export async function compileAndStoreFinishScript(
     metadata: { name: input.face ? 'Wall finish' : 'Floor finish', mount: compiled.mount },
   }
   const store = getArtifactStore()
-  const [sha256] = await Promise.all([
+  const [sha256, manifest] = await Promise.all([
     store.put(compiled.sha256, glb, 'model/gltf-binary', context),
+    publishVisualLods(compiled.manifest, sidecars, (hash, data) =>
+      store.put(hash, data, 'model/gltf-binary', context),
+    ),
     store.put(
       compiled.script,
       new TextEncoder().encode(input.code),
@@ -51,7 +56,11 @@ export async function compileAndStoreFinishScript(
       context,
     ),
   ])
-  return { ...compiled, sha256 }
+  return {
+    ...compiled,
+    manifest: storedVisualCosts(manifest, sha256, store.storedByteLength),
+    sha256,
+  }
 }
 
 /** The editor tab's host for finish scripts: the sandbox compile and the scene's artifact store. */

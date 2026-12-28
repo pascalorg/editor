@@ -1216,6 +1216,21 @@ describe('scene clipboard', () => {
         },
       })
     const readable = scripted('window_clipboard-readable', 'a', 'c')
+    const cost = {
+      storedTriangles: 12,
+      drawnTriangles: 12,
+      drawGroups: 1,
+      storedBytes: 1024,
+      geometryBytes: 768,
+    }
+    const tier = 'e'.repeat(64)
+    readable.source!.manifest.lods = {
+      version: 1,
+      generatorVersion: 1,
+      lod0: cost,
+      lod1: { kind: 'mesh', artifact: tier, slotIds: [], cost },
+      lod2: { kind: 'reuse', level: 1 },
+    }
     const unreadable = scripted('window_clipboard-unreadable', 'b', 'd')
     useScene.setState((state) => ({
       nodes: {
@@ -1244,6 +1259,7 @@ describe('scene clipboard', () => {
         new Set([
           readable.source!.script,
           readable.source!.artifact,
+          tier,
           unreadable.source!.script,
           unreadable.source!.artifact,
         ]),
