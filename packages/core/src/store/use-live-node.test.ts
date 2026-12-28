@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { withHostLocalTransform } from './use-live-node'
+import { withHostLocalTransform } from './shown-tree'
 
 const hosted = { id: 'item_a', parentId: 'shelf_a', position: [1, 2, 3], rotation: [0.1, 0.2, 0.3] }
 
