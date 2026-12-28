@@ -3,9 +3,10 @@ import { createElementTransformResolver } from '../lib/element-transform'
 import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../lib/floor-script'
 import {
+  getPinnedSlopedOriginCap,
   getSlabSupportElevationForFootprint,
-  pointInSolidSlab,
   selectSlabSupportForItem,
+  slabSupportsItemFootprint,
 } from '../lib/item-slab-support'
 import { getOpeningWallPlacement, getOpeningWallPlanPlacement } from '../lib/opening-floor-datum'
 import { getRenderableSlabPolygon, prepareSlabPolygonContext } from '../lib/slab-polygon'
@@ -44,7 +45,6 @@ import type { WindowNode } from '../schema/nodes/window'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { resolveCeilingHeight } from '../services/level-height'
 import { getLevelElevations } from '../services/storey'
-import { hasSlabSlope } from '../systems/slab/slab-slope'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
 import { computeSegmentTransforms } from '../systems/stair/stair-footprint'
 import { getWallLocalFaceZ, getWallMountedItemZ } from '../systems/wall/wall-frame'
@@ -211,31 +211,17 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes'], builtinOnly = fa
   const supportSlabs = supports.slabs.map((slab) => liftedManualSlab(nodesRecord, slab))
   if (!capability) return 0
   const footprints = getFloorPlacedFootprints(capability, node, { nodes: nodesRecord })
+  const resolvedFootprints = footprints.map((footprint) => ({
+    ...footprint,
+    position: footprint.position ?? position,
+  }))
   const pinnedSlab =
-    supportSlabId && footprints.length > 1
+    supportSlabId && resolvedFootprints.length > 1
       ? supportSlabs.find((slab) => slab.id === supportSlabId)
       : undefined
-  let pinnedOriginCap: number | undefined
-  if (pinnedSlab && hasSlabSlope(pinnedSlab)) {
-    const pinnedOutline = supports.outline(pinnedSlab)
-    let originMax = Number.NEGATIVE_INFINITY
-    for (const footprint of footprints) {
-      const resolvedFootprint = { ...footprint, position: footprint.position ?? position }
-      if (
-        !pointInSolidSlab(
-          resolvedFootprint.position[0],
-          resolvedFootprint.position[2],
-          pinnedOutline,
-          pinnedSlab.holes,
-        )
-      ) {
-        continue
-      }
-      const elev = getSlabSupportElevationForFootprint(pinnedSlab, resolvedFootprint, pinnedOutline)
-      if (elev > originMax) originMax = elev
-    }
-    if (originMax !== Number.NEGATIVE_INFINITY) pinnedOriginCap = originMax
-  }
+  const pinnedOriginCap = pinnedSlab
+    ? getPinnedSlopedOriginCap(pinnedSlab, resolvedFootprints, supports.outline, () => supportSlabs)
+    : undefined
   const supportFor = (footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 }) =>
     selectSlabSupportForItem(supportSlabs, footprint, supports.outline, {
       preferredSlabId: supportSlabId,
@@ -251,15 +237,23 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes'], builtinOnly = fa
       ? finished!
       : getSlabSupportElevationForFootprint(slab, footprint, supports.outline(slab))
   }
-  const elected = footprints.map((footprint) => {
-    const resolvedFootprint = { ...footprint, position: footprint.position ?? position }
-    return { slab: supportFor(resolvedFootprint), footprint: resolvedFootprint }
-  })
-  const preferred = ownNode(nodes, supportSlabId)
+  const elected = resolvedFootprints.map((resolvedFootprint) => ({
+    slab: supportFor(resolvedFootprint),
+    footprint: resolvedFootprint,
+  }))
+  const preferred = supportSlabId
+    ? supportSlabs.find((slab) => slab.id === supportSlabId)
+    : undefined
   const prefersBase = isNativeSlab(preferred) && preferred.plateRole === 'base'
   let pinned = Number.NEGATIVE_INFINITY
   for (const { slab, footprint: fp } of elected) {
-    if (slab && (slab.id === supportSlabId || (prefersBase && slab.plateRole === 'platform'))) {
+    if (
+      slab &&
+      (slab.id === supportSlabId ||
+        (prefersBase &&
+          slab.plateRole === 'platform' &&
+          slabSupportsItemFootprint(preferred, fp, supports.outline(preferred))))
+    ) {
       const elevation = onSlab(slab, fp)
       if (elevation > pinned) pinned = elevation
     }

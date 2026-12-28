@@ -7,12 +7,11 @@ import { queryNodes, queryWalls } from '../runtime/node-queries'
 import type { AnyNode, SlabNode } from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 import { isGeneralElement } from '../schema/element-classes'
-import { hasSlabSlope } from '../systems/slab/slab-slope'
 import { SUPPORT_ELEVATION_EPSILON } from '../systems/slab/slab-support'
 import {
+  getPinnedSlopedOriginCap,
   getSlabSupportElevationForFootprint,
   isSlabCrownNickedForFootprint,
-  pointInSolidSlab,
   selectSlabSupportForItem,
   slabSupportsItemFootprint,
 } from './item-slab-support'
@@ -69,17 +68,9 @@ export function floorSupport(
     if (node.supportSlabId === GROUND_SUPPORT_ID) return []
     const boxes = standingFootprints(node, nodes)
     const named = slabs.find(({ id }) => id === node.supportSlabId)
-    let pinnedOriginCap: number | undefined
-    if (named && hasSlabSlope(named) && boxes.length > 1) {
-      const namedOutline = outlineOf(named)
-      let originMax = Number.NEGATIVE_INFINITY
-      for (const box of boxes) {
-        if (!pointInSolidSlab(box.position[0], box.position[2], namedOutline, named.holes)) continue
-        const elev = getSlabSupportElevationForFootprint(named, box, namedOutline)
-        if (elev > originMax) originMax = elev
-      }
-      if (originMax !== Number.NEGATIVE_INFINITY) pinnedOriginCap = originMax
-    }
+    const pinnedOriginCap = named
+      ? getPinnedSlopedOriginCap(named, boxes, outlineOf, () => slabs)
+      : undefined
     const elected = boxes.flatMap((box) => {
       const slab = selectSlabSupportForItem(slabs, box, outlineOf, {
         preferredSlabId: node.supportSlabId,
@@ -99,7 +90,9 @@ export function floorSupport(
       ? elected.filter(
           (entry) =>
             entry.slab.id === named.id ||
-            (named.plateRole === 'base' && entry.slab.plateRole === 'platform'),
+            (named.plateRole === 'base' &&
+              entry.slab.plateRole === 'platform' &&
+              slabSupportsItemFootprint(named, entry.box, outlineOf(named))),
         )
       : []
     const topEntry = (pinnedEntries.length > 0 ? pinnedEntries : elected).reduce<

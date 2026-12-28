@@ -1,5 +1,6 @@
 import { liftedManualSlab } from '../../lib/floor-construction-lift'
 import {
+  getPinnedSlopedOriginCap,
   getSlabMinElevationForFootprint,
   getSlabSupportElevationForFootprint,
   pointInSolidSlab,
@@ -1138,6 +1139,35 @@ export class SpatialGridManager {
     if (!stored) return undefined
     const slab = this.effectiveSlabRecord(stored)
     return this.getRenderedSlabPolygon(levelId, slab)
+  }
+
+  getPinnedSlopedOriginCap(
+    levelId: string,
+    slabId: string,
+    footprints: readonly {
+      position: [number, number, number]
+      dimensions: [number, number, number]
+      rotation: [number, number, number]
+    }[],
+  ): number | undefined {
+    const slabMap = this.slabsByLevel.get(levelId)
+    const stored = slabMap?.get(slabId)
+    if (!slabMap || !stored || footprints.length <= 1) return undefined
+    const host = this.effectiveSlabRecord(stored)
+    return getPinnedSlopedOriginCap(
+      host,
+      footprints,
+      (slab) => this.getRenderedSlabPolygon(levelId, slab),
+      (fp) =>
+        Array.from(
+          this.slabCandidates(
+            levelId,
+            slabMap,
+            footprintBoundsXZ(fp.position, fp.dimensions, fp.rotation[1]),
+          ),
+          (candidate) => this.effectiveSlabRecord(candidate),
+        ),
+    )
   }
 
   /**

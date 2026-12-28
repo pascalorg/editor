@@ -2,15 +2,15 @@ import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
 import { floorConstructionLift, liftedManualSlab } from '../../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../../lib/floor-script'
 import {
+  getPinnedSlopedOriginCap,
   getSlabSupportElevationForFootprint,
-  pointInSolidSlab,
   selectSlabSupportForItem,
+  slabSupportsItemFootprint,
 } from '../../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import type { AnyNode, SlabNode, WallNode } from '../../schema'
 import { isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
-import { hasSlabSlope } from '../../systems/slab/slab-slope'
 import type { Nodes } from './walls'
 
 type Footprint = {
@@ -98,30 +98,17 @@ export function floorUnderFootprints(
     floorConstructionLift(nodes, node)
   if (node.supportSlabId === GROUND_SUPPORT_ID || footprints.length === 0) return ground()
   const { slabs, polygons } = slabsOf(nodes, levelId, cache)
-  const pinnedSlab =
-    node.supportSlabId && footprints.length > 1
-      ? slabs.find((slab) => slab.id === node.supportSlabId)
-      : undefined
-  let pinnedOriginCap: number | undefined
-  if (pinnedSlab && hasSlabSlope(pinnedSlab)) {
-    const pinnedOutline = polygons.get(pinnedSlab.id)!
-    let originMax = Number.NEGATIVE_INFINITY
-    for (const footprint of footprints) {
-      if (
-        !pointInSolidSlab(
-          footprint.position[0],
-          footprint.position[2],
-          pinnedOutline,
-          pinnedSlab.holes,
-        )
-      ) {
-        continue
-      }
-      const elev = getSlabSupportElevationForFootprint(pinnedSlab, footprint, pinnedOutline)
-      if (elev > originMax) originMax = elev
-    }
-    if (originMax !== Number.NEGATIVE_INFINITY) pinnedOriginCap = originMax
-  }
+  const preferred = node.supportSlabId
+    ? slabs.find((slab) => slab.id === node.supportSlabId)
+    : undefined
+  const pinnedOriginCap = preferred
+    ? getPinnedSlopedOriginCap(
+        preferred,
+        footprints,
+        (slab) => polygons.get(slab.id)!,
+        () => slabs,
+      )
+    : undefined
   const supports = footprints.map((footprint) => ({
     footprint,
     slab: selectSlabSupportForItem(slabs, footprint, (slab) => polygons.get(slab.id)!, {
@@ -130,12 +117,15 @@ export function floorUnderFootprints(
     }),
   }))
   if (node.supportSlabId) {
-    const prefersBase = slabs.some((s) => s.id === node.supportSlabId && s.plateRole === 'base')
+    const prefersBase = preferred?.plateRole === 'base'
     let pinned = Number.NEGATIVE_INFINITY
     for (const { slab, footprint } of supports) {
       if (
         slab &&
-        (slab.id === node.supportSlabId || (prefersBase && slab.plateRole === 'platform'))
+        (slab.id === node.supportSlabId ||
+          (prefersBase &&
+            slab.plateRole === 'platform' &&
+            slabSupportsItemFootprint(preferred, footprint, polygons.get(preferred.id)!)))
       ) {
         const elevation = slabSurfaceElevation(
           nodes,

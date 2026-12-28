@@ -2272,19 +2272,24 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
           .map((s) => s.id),
       ).toEqual([farLanding41.id])
 
-      // 10) All-footprints-crown-nicked fallback returns lowLanding (0)
+      // 10) All-footprints-crown-nicked fallback returns nonzero commitLanding (1.0), not bare ground (0)
       activeFootprints = [fp2]
       spatialGridManager.clearLevel(levelId)
       spatialGridManager.handleNodeCreated(ramp, levelId)
-      spatialGridManager.handleNodeCreated(lowLanding, levelId)
+      spatialGridManager.handleNodeCreated(commitLanding, levelId)
       expect(
         getFloorPlacedElevation({
           node: pinnedItem,
-          nodes: baseNodes,
+          nodes: commitNodes,
           position: fp2.position,
           rotation: fp2.rotation,
         }),
-      ).toBeCloseTo(0, 6)
+      ).toBeCloseTo(1.0, 6)
+      expect(
+        floorSupport(commitNodes, levelId)
+          .under(pinnedItem)
+          .map((s) => s.id),
+      ).toEqual([commitLanding.id])
 
       // 11) Base and platform plates are always flat (hasSlabSlope === false), while a manual
       // sloped ramp crown nick is rejected cleanly and does not override higherFloor;
@@ -2355,6 +2360,111 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         }),
       ).toEqual({ supportSlabId: ramp.id })
 
+      // 12b) Unaccepted preferred ramp must NOT expand uphill capped-out contact when another slab beats it at the toe.
+      const midSlab08 = SlabNode.parse({
+        id: 'slab_cn_mid_08',
+        parentId: levelId,
+        polygon: [
+          [0, 0],
+          [1, 0],
+          [1, 2],
+          [0, 2],
+        ],
+        elevation: 0.8,
+        thickness: 0.1,
+      })
+      const mid08Nodes: Record<string, AnyNode> = {
+        [level.id]: {
+          ...level,
+          children: [ramp.id, midSlab08.id, commitLanding.id, commitItem.id],
+        },
+        [ramp.id]: ramp,
+        [midSlab08.id]: midSlab08,
+        [commitLanding.id]: commitLanding,
+        [commitItem.id]: commitItem,
+      }
+      spatialGridManager.clearLevel(levelId)
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(midSlab08, levelId)
+      spatialGridManager.handleNodeCreated(commitLanding, levelId)
+
+      activeFootprints = [fpRamp06, fpRamp31]
+      for (const cap of [0.84, 1.1]) {
+        expect(
+          getFloorPlacedElevation({
+            node: commitItem,
+            nodes: mid08Nodes,
+            position: commitItem.position,
+            rotation: commitItem.rotation,
+            maxElevation: cap,
+          }),
+        ).toBeCloseTo(0.8, 6)
+        const patch2 = resolveSupportSlabPatch(commitItem, mid08Nodes, {
+          preferredSlabId: ramp.id,
+          maxElevation: cap,
+        })
+        expect(patch2).toEqual({ supportSlabId: midSlab08.id })
+        expect(
+          getFloorPlacedElevation({
+            node: { ...commitItem, ...patch2 },
+            nodes: { ...mid08Nodes, [commitItem.id]: { ...commitItem, ...patch2 } },
+            position: commitItem.position,
+            rotation: commitItem.rotation,
+          }),
+        ).toBeCloseTo(0.8, 6)
+      }
+
+      activeFootprints = [fpRamp06, fpRamp31, fpCommit10]
+      expect(
+        getFloorPlacedElevation({
+          node: commitItem,
+          nodes: mid08Nodes,
+          position: commitItem.position,
+          rotation: commitItem.rotation,
+          maxElevation: 1.1,
+        }),
+      ).toBeCloseTo(1.0, 6)
+      const patch3 = resolveSupportSlabPatch(commitItem, mid08Nodes, {
+        preferredSlabId: ramp.id,
+        maxElevation: 1.1,
+      })
+      expect(patch3).toEqual({ supportSlabId: commitLanding.id })
+      expect(
+        getFloorPlacedElevation({
+          node: { ...commitItem, ...patch3 },
+          nodes: { ...mid08Nodes, [commitItem.id]: { ...commitItem, ...patch3 } },
+          position: commitItem.position,
+          rotation: commitItem.rotation,
+        }),
+      ).toBeCloseTo(1.0, 6)
+
+      // Control without midSlab08: ramp IS accepted on fpRamp06 so uphill fpRamp31 (3.1) wins.
+      spatialGridManager.clearLevel(levelId)
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(commitLanding, levelId)
+      expect(
+        getFloorPlacedElevation({
+          node: commitItem,
+          nodes: commitNodes,
+          position: commitItem.position,
+          rotation: commitItem.rotation,
+          maxElevation: 1.1,
+        }),
+      ).toBeCloseTo(3.1, 6)
+      const controlPatch = resolveSupportSlabPatch(commitItem, commitNodes, {
+        preferredSlabId: ramp.id,
+        maxElevation: 1.1,
+      })
+      expect(controlPatch).toEqual({ supportSlabId: ramp.id })
+      expect(
+        getFloorPlacedElevation({
+          node: { ...commitItem, ...controlPatch },
+          nodes: { ...commitNodes, [commitItem.id]: { ...commitItem, ...controlPatch } },
+          position: commitItem.position,
+          rotation: commitItem.rotation,
+        }),
+      ).toBeCloseTo(3.1, 6)
+
       // 13) Base-pinned multi-footprint intent preserves covering platform in both footprint orders.
       const wideBase = SlabNode.parse({
         id: 'slab_cn_wide_base',
@@ -2405,6 +2515,166 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
             .map((s) => s.id),
         ).toEqual([halfPlat.id])
         expect(electedIntentPlate(basePlatNodes, basePinnedItem)?.id).toBe(halfPlat.id)
+      }
+
+      // 14) Bare-ground overhanging toe footprint still anchors pinnedOriginCap under 4.05/4.1 mezzanines.
+      const fpToeOverhang = {
+        position: [-0.1, 0, 1.0] as [number, number, number],
+        dimensions: [0.5, 0.8, 0.5] as [number, number, number],
+        rotation: [0, 0, 0] as [number, number, number],
+      }
+      activeFootprints = [fpToeOverhang, fp2]
+      for (const mezzElev of [4.05, 4.1]) {
+        const mezzAt = SlabNode.parse({
+          ...lowLanding,
+          id: `slab_cn_toe_mezz_${Math.round(mezzElev * 100)}`,
+          elevation: mezzElev,
+          thickness: 0.15,
+        })
+        const toeItem = ItemNode.parse({
+          ...makeItem('item_cn_toe', -0.1, 1.0),
+          parentId: levelId,
+        })
+        const toeNodes: Record<string, AnyNode> = {
+          [level.id]: {
+            ...level,
+            children: [ramp.id, lowLanding.id, mezzAt.id, toeItem.id],
+          },
+          [ramp.id]: ramp,
+          [lowLanding.id]: lowLanding,
+          [mezzAt.id]: mezzAt,
+          [toeItem.id]: toeItem,
+        }
+        spatialGridManager.clearLevel(levelId)
+        spatialGridManager.handleNodeCreated(ramp, levelId)
+        spatialGridManager.handleNodeCreated(lowLanding, levelId)
+        spatialGridManager.handleNodeCreated(mezzAt, levelId)
+
+        expect(
+          getFloorPlacedElevation({
+            node: toeItem,
+            nodes: toeNodes,
+            position: toeItem.position,
+            rotation: toeItem.rotation,
+            maxElevation: 0.25,
+          }),
+        ).toBeCloseTo(0.25, 6)
+        const committedToe = resolveSupportSlabPatch(toeItem, toeNodes, { maxElevation: 0.25 })
+        expect(committedToe).toEqual({ supportSlabId: ramp.id })
+        const committedToeNode = { ...toeItem, ...committedToe }
+        const committedToeNodes = { ...toeNodes, [toeItem.id]: committedToeNode }
+        expect(
+          getFloorPlacedElevation({
+            node: committedToeNode,
+            nodes: committedToeNodes,
+            position: committedToeNode.position,
+            rotation: committedToeNode.rotation,
+          }),
+        ).toBeCloseTo(0.25, 6)
+        expect(
+          itemFrame(committedToeNode, {
+            nodes: committedToeNodes,
+            parent: committedToeNodes[levelId],
+          }).position[1],
+        ).toBeCloseTo(0.25, 6)
+        expect(
+          floorUnderFootprints(
+            committedToeNode,
+            activeFootprints,
+            committedToeNode.position,
+            committedToeNodes,
+            levelId,
+            new Map(),
+          ),
+        ).toBeCloseTo(0.25, 6)
+        expect(
+          floorSupport(committedToeNodes, levelId)
+            .under(committedToeNode)
+            .map((s) => s.id),
+        ).toEqual([ramp.id])
+      }
+
+      // 15) Reshaped-away base pin must NOT prioritize an unrelated platform across any reader.
+      const movedBase = SlabNode.parse({
+        id: 'slab_cn_moved_base',
+        parentId: levelId,
+        polygon: [
+          [20, 0],
+          [22, 0],
+          [22, 2],
+          [20, 2],
+        ],
+        elevation: 0,
+        thickness: 0.1,
+        plateRole: 'base',
+      })
+      const unrelatedPlat = SlabNode.parse({
+        id: 'slab_cn_unrelated_plat',
+        parentId: levelId,
+        polygon: [
+          [0, 0],
+          [2, 0],
+          [2, 2],
+          [0, 2],
+        ],
+        elevation: 0.5,
+        thickness: 0.1,
+        plateRole: 'platform',
+      })
+      const movedBaseItem = ItemNode.parse({
+        ...makeItem('item_cn_moved_base', 1.0, 1.0, movedBase.id),
+        parentId: levelId,
+      })
+      const movedBaseNodes: Record<string, AnyNode> = {
+        [level.id]: {
+          ...level,
+          children: [movedBase.id, unrelatedPlat.id, higherFloor.id, movedBaseItem.id],
+        },
+        [movedBase.id]: movedBase,
+        [unrelatedPlat.id]: unrelatedPlat,
+        [higherFloor.id]: higherFloor,
+        [movedBaseItem.id]: movedBaseItem,
+      }
+      spatialGridManager.clearLevel(levelId)
+      spatialGridManager.handleNodeCreated(movedBase, levelId)
+      spatialGridManager.handleNodeCreated(unrelatedPlat, levelId)
+      spatialGridManager.handleNodeCreated(higherFloor, levelId)
+      const fpUnrelPlat = { ...fp1, position: [1.0, 0, 1.0] as [number, number, number] }
+      const fpHigher = { ...fp1, position: [5.5, 0, 1.0] as [number, number, number] }
+      for (const order of [
+        [fpUnrelPlat, fpHigher],
+        [fpHigher, fpUnrelPlat],
+      ]) {
+        activeFootprints = order
+        expect(
+          getFloorPlacedElevation({
+            node: movedBaseItem,
+            nodes: movedBaseNodes,
+            position: movedBaseItem.position,
+            rotation: movedBaseItem.rotation,
+          }),
+        ).toBeCloseTo(2.0, 6)
+        expect(
+          itemFrame(movedBaseItem, {
+            nodes: movedBaseNodes,
+            parent: movedBaseNodes[levelId],
+          }).position[1],
+        ).toBeCloseTo(2.0, 6)
+        expect(
+          floorUnderFootprints(
+            movedBaseItem,
+            activeFootprints,
+            movedBaseItem.position,
+            movedBaseNodes,
+            levelId,
+            new Map(),
+          ),
+        ).toBeCloseTo(2.0, 6)
+        expect(
+          floorSupport(movedBaseNodes, levelId)
+            .under(movedBaseItem)
+            .map((s) => s.id),
+        ).toEqual([higherFloor.id])
       }
     } finally {
       spatialGridManager.clearLevel(levelId)

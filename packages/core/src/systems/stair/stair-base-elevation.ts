@@ -1,8 +1,10 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
 import { liftedManualSlab } from '../../lib/floor-construction-lift'
 import {
+  getPinnedSlopedOriginCap,
   getSlabSupportElevationForFootprint,
   selectSlabSupportForItem,
+  slabSupportsItemFootprint,
 } from '../../lib/item-slab-support'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
@@ -49,25 +51,38 @@ export function stairBaseElevation(
     const sampled = getSlabSupportElevationForFootprint(slab, footprint, polygons.get(slab.id)!)
     return Number.isFinite(sampled) ? sampled : ground
   }
-  const resolvedSupports = footprints.map((footprint) => {
-    const resolvedFootprint = {
-      ...footprint,
-      position: (footprint.position ?? stair.position) as [number, number, number],
-    }
-    return {
-      footprint: resolvedFootprint,
-      slab: selectSlabSupportForItem(slabs, resolvedFootprint, (slab) => polygons.get(slab.id)!, {
-        preferredSlabId: stair.supportSlabId,
-      }),
-    }
-  })
+  const resolvedFootprints = footprints.map((footprint) => ({
+    ...footprint,
+    position: (footprint.position ?? stair.position) as [number, number, number],
+  }))
+  const preferred = stair.supportSlabId
+    ? slabs.find((s) => s.id === stair.supportSlabId)
+    : undefined
+  const pinnedOriginCap = preferred
+    ? getPinnedSlopedOriginCap(
+        preferred,
+        resolvedFootprints,
+        (slab) => polygons.get(slab.id)!,
+        () => slabs,
+      )
+    : undefined
+  const resolvedSupports = resolvedFootprints.map((resolvedFootprint) => ({
+    footprint: resolvedFootprint,
+    slab: selectSlabSupportForItem(slabs, resolvedFootprint, (slab) => polygons.get(slab.id)!, {
+      preferredSlabId: stair.supportSlabId,
+      originFloorCap: pinnedOriginCap,
+    }),
+  }))
   if (stair.supportSlabId) {
-    const prefersBase = slabs.some((s) => s.id === stair.supportSlabId && s.plateRole === 'base')
+    const prefersBase = preferred?.plateRole === 'base'
     let pinned = Number.NEGATIVE_INFINITY
     for (const { slab, footprint } of resolvedSupports) {
       if (
         slab &&
-        (slab.id === stair.supportSlabId || (prefersBase && slab.plateRole === 'platform'))
+        (slab.id === stair.supportSlabId ||
+          (prefersBase &&
+            slab.plateRole === 'platform' &&
+            slabSupportsItemFootprint(preferred, footprint, polygons.get(preferred.id)!)))
       ) {
         const elev = elevationAt(slab, footprint)
         if (elev > pinned) pinned = elev

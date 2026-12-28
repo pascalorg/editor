@@ -1,6 +1,5 @@
 import { floorConstructionLift } from '../../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../../lib/floor-script'
-import { pointInSolidSlab } from '../../lib/item-slab-support'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
 import { capabilityOf } from '../../registry/registry'
 import type {
@@ -127,36 +126,30 @@ export function getFloorPlacedElevation({
   if (maxElevation == null && supportSlabId) {
     if (supportSlabId === GROUND_SUPPORT_ID) return groundLift()
     const host = nodes[supportSlabId]
-    const effectiveHost =
+    const pinnedOriginCap =
       footprints.length > 1
-        ? (activeSpatialGrid().getEffectiveSlabById(resolvedLevelId, supportSlabId) ?? host)
-        : host
-    const hostRenderedPoly =
-      isNativeSlab(effectiveHost) && hasSlabSlope(effectiveHost) && footprints.length > 1
-        ? activeSpatialGrid().getRenderedSlabPolygonById(resolvedLevelId, supportSlabId)
+        ? activeSpatialGrid().getPinnedSlopedOriginCap(
+            resolvedLevelId,
+            supportSlabId,
+            footprints.map((footprint) => ({
+              position: footprint.position ?? position,
+              dimensions: footprint.dimensions,
+              rotation: footprint.rotation,
+            })),
+          )
         : undefined
-    let pinnedOriginCap: number | undefined
-    if (isNativeSlab(effectiveHost) && hasSlabSlope(effectiveHost) && hostRenderedPoly) {
-      let originMax = Number.NEGATIVE_INFINITY
-      for (const footprint of footprints) {
-        const sampleAt = footprint.position ?? position
-        if (!pointInSolidSlab(sampleAt[0], sampleAt[2], hostRenderedPoly, effectiveHost.holes)) {
-          continue
-        }
-        const hosted = activeSpatialGrid().getHostSlabElevationForFootprint(
-          resolvedLevelId,
-          supportSlabId,
-          sampleAt,
-          footprint.dimensions,
-          footprint.rotation,
-        )
-        if (hosted !== null && hosted > originMax) originMax = hosted
-      }
-      if (originMax !== Number.NEGATIVE_INFINITY) pinnedOriginCap = originMax
-    }
     let pinned = Number.NEGATIVE_INFINITY
     for (const footprint of footprints) {
       const sampleAt = footprint.position ?? position
+      const hosted = activeSpatialGrid().getHostSlabElevationForFootprint(
+        resolvedLevelId,
+        supportSlabId,
+        sampleAt,
+        footprint.dimensions,
+        footprint.rotation,
+        pinnedOriginCap,
+      )
+      if (hosted === null) continue
       if (isNativeSlab(host) && host.parentId === resolvedLevelId && host.plateRole === 'base') {
         let covered = false
         for (const candidate of activeSpatialGrid().getSupportCandidatesForFootprint(
@@ -174,18 +167,8 @@ export function getFloorPlacedElevation({
         }
         if (covered) continue
       }
-      const hosted = activeSpatialGrid().getHostSlabElevationForFootprint(
-        resolvedLevelId,
-        supportSlabId,
-        sampleAt,
-        footprint.dimensions,
-        footprint.rotation,
-        pinnedOriginCap,
-      )
-      if (hosted !== null) {
-        const elevation = onFloor(supportSlabId, hosted, sampleAt)
-        if (elevation > pinned) pinned = elevation
-      }
+      const elevation = onFloor(supportSlabId, hosted, sampleAt)
+      if (elevation > pinned) pinned = elevation
     }
     if (pinned !== Number.NEGATIVE_INFINITY) return pinned
   }

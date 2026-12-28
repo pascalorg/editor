@@ -65,9 +65,10 @@ export function resolveSupportSlabPatch(
   if (options?.preferredSlabId === GROUND_SUPPORT_ID) {
     return { supportSlabId: GROUND_SUPPORT_ID }
   }
-  let deferredPreferredMax: number | null = null
+  let deferredPreferred: { eligibleMax: number; hostedMax: number } | null = null
   if (options?.preferredSlabId) {
     let preferredEligible = false
+    let preferredEligibleMax = Number.NEGATIVE_INFINITY
     let preferredHostedMax = Number.NEGATIVE_INFINITY
     for (const footprint of footprints) {
       const position = footprint.position ?? (node as { position?: unknown }).position
@@ -106,6 +107,7 @@ export function resolveSupportSlabPatch(
           elevation - slopeDrop <= maxElevation + SUPPORT_ELEVATION_EPSILON
         ) {
           preferredEligible = true
+          if (elevation > preferredEligibleMax) preferredEligibleMax = elevation
         }
       }
     }
@@ -115,7 +117,7 @@ export function resolveSupportSlabPatch(
       }
       // Compare after the full election (including accepted-slope expansion)
       // so uphill contacts on accepted slopes are never bypassed.
-      deferredPreferredMax = preferredHostedMax
+      deferredPreferred = { eligibleMax: preferredEligibleMax, hostedMax: preferredHostedMax }
     }
   }
 
@@ -191,13 +193,16 @@ export function resolveSupportSlabPatch(
     }
   }
 
-  if (
-    deferredPreferredMax !== null &&
-    options?.preferredSlabId &&
-    deferredPreferredMax >=
+  if (deferredPreferred !== null && options?.preferredSlabId) {
+    const preferredMax = acceptedSlopedHosts?.has(options.preferredSlabId)
+      ? deferredPreferred.hostedMax
+      : deferredPreferred.eligibleMax
+    if (
+      preferredMax >=
       (winner?.elevation ?? Number.NEGATIVE_INFINITY) - SUPPORT_ELEVATION_EPSILON
-  ) {
-    return { supportSlabId: options.preferredSlabId }
+    ) {
+      return { supportSlabId: options.preferredSlabId }
+    }
   }
 
   if (winner !== null) {

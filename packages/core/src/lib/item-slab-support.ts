@@ -155,6 +155,47 @@ export function shouldIgnoreCompetingOriginSlab(
 }
 
 /**
+ * Derives the highest genuine support elevation on a pinned sloped `host`
+ * across a multi-footprint node's footprints so uncapped readers can filter
+ * overhead-masked crown nicks without a persisted per-node cap.
+ * Includes footprints whose origin lies inside `host` as well as bare-ground
+ * overhanging footprints (overlapping `host` with no competing slab
+ * containing the footprint origin); excludes hole footprints and footprints
+ * whose origin rests on another slab.
+ */
+export function getPinnedSlopedOriginCap(
+  host: SlabNode,
+  footprints: readonly Footprint[],
+  getPolygon: SlabPolygonResolver,
+  getCompetingSlabs: (footprint: Footprint) => Iterable<SlabNode>,
+): number | undefined {
+  if (!hasSlabSlope(host) || footprints.length <= 1) return undefined
+  const hostPolygon = getPolygon(host)
+  let originMax = Number.NEGATIVE_INFINITY
+  for (const footprint of footprints) {
+    if (!slabSupportsItemFootprint(host, footprint, hostPolygon)) continue
+    const [px, , pz] = footprint.position
+    const containsOrigin = pointInSolidSlab(px, pz, hostPolygon, host.holes)
+    if (!containsOrigin) {
+      let hasCompetingOriginSlab = false
+      for (const other of getCompetingSlabs(footprint)) {
+        if (other.id === host.id) continue
+        const otherPolygon = getPolygon(other)
+        if (!slabSupportsItemFootprint(other, footprint, otherPolygon)) continue
+        if (pointInSolidSlab(px, pz, otherPolygon, other.holes)) {
+          hasCompetingOriginSlab = true
+          break
+        }
+      }
+      if (hasCompetingOriginSlab) continue
+    }
+    const elevation = getSlabSupportElevationForFootprint(host, footprint, hostPolygon)
+    if (elevation > originMax) originMax = elevation
+  }
+  return originMax !== Number.NEGATIVE_INFINITY ? originMax : undefined
+}
+
+/**
  * Returns whether `slab` is filtered out as a crown nick for `footprint`
  * relative to `allSlabs` (the footprint origin sits on another solid slab
  * strictly below `slab`'s minimum solid-contact elevation).
