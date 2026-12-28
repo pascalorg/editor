@@ -7,7 +7,6 @@ import { queryNodes, queryWalls } from '../runtime/node-queries'
 import type { AnyNode, SlabNode } from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 import { isGeneralElement } from '../schema/element-classes'
-import { SUPPORT_ELEVATION_EPSILON } from '../systems/slab/slab-support'
 import {
   getPinnedSlopedOriginCap,
   getSlabSupportElevationForFootprint,
@@ -19,6 +18,8 @@ import { comparePlaces } from './level-footprints'
 import { planFootprintCorners } from './plan-footprint'
 import { area, intersection } from './polygon-boolean'
 import { getRenderableSlabPolygon } from './slab-polygon'
+
+const LEVEL_ELEVATION_TOLERANCE = 1e-6
 
 type Nodes = Readonly<Record<string, AnyNode>>
 
@@ -119,7 +120,7 @@ export function floorSupport(
         if (isSlabCrownNickedForFootprint(slab, slabs, box, outlineOf, pinnedOriginCap))
           return false
         const elevation = getSlabSupportElevationForFootprint(slab, box, polygon)
-        return Math.abs(elevation - topEntry.elevation) <= SUPPORT_ELEVATION_EPSILON
+        return Math.abs(elevation - topEntry.elevation) <= LEVEL_ELEVATION_TOLERANCE
       })
     const level = slabs.filter((slab) => eligibleAtTop(slab))
     return level.length < 2

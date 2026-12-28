@@ -2906,6 +2906,86 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         }
         expect(stairBaseElevation(mbStair, mbStairNodes, levelId)).toBeCloseTo(2.0, 6)
       }
+
+      // 16) floorSupport.under must NOT merge nearby distinct floor heights (e.g. 0.05 vs 0.08, < 0.05 epsilon),
+      // while still treating equal sloped + flat contact heights within 1e-6 floating-point tolerance as the same level.
+      const base005 = SlabNode.parse({
+        id: 'slab_cn_base_005',
+        parentId: levelId,
+        polygon: [
+          [0, 0],
+          [8, 0],
+          [8, 2],
+          [0, 2],
+        ],
+        elevation: 0.05,
+        thickness: 0.05,
+      })
+      const raised008 = SlabNode.parse({
+        id: 'slab_cn_raised_008',
+        parentId: levelId,
+        polygon: [
+          [0, 0],
+          [2, 0],
+          [2, 2],
+          [0, 2],
+        ],
+        elevation: 0.08,
+        thickness: 0.08,
+      })
+      const stepItem = ItemNode.parse({
+        ...makeItem('item_cn_step', 1.5, 1.0),
+        parentId: levelId,
+      })
+      const stepNodes: Record<string, AnyNode> = {
+        [level.id]: { ...level, children: [base005.id, raised008.id, stepItem.id] },
+        [base005.id]: base005,
+        [raised008.id]: raised008,
+        [stepItem.id]: stepItem,
+      }
+      activeFootprints = [
+        {
+          position: [1.5, 0, 1.0],
+          dimensions: [2.0, 0.8, 0.8], // x in [0.5, 2.5]: 1.5m share on base005 vs 0.5m share on raised008
+          rotation: [0, 0, 0],
+        },
+      ]
+      expect(
+        floorSupport(stepNodes, levelId)
+          .under(stepItem)
+          .map((s) => s.id),
+      ).toEqual([raised008.id])
+      expect(electedIntentPlate(stepNodes, stepItem)?.id).toBe(raised008.id)
+
+      const flat11 = SlabNode.parse({
+        id: 'slab_cn_flat_11',
+        parentId: levelId,
+        polygon: [
+          [0, 0],
+          [4, 0],
+          [4, 2],
+          [0, 2],
+        ],
+        elevation: 1.1,
+        thickness: 0.1,
+      })
+      const eqSlopeItem = ItemNode.parse({
+        ...makeItem('item_cn_eq_slope', 1.0, 1.0),
+        parentId: levelId,
+      })
+      const eqSlopeNodes: Record<string, AnyNode> = {
+        [level.id]: { ...level, children: [ramp.id, flat11.id, eqSlopeItem.id] },
+        [ramp.id]: ramp,
+        [flat11.id]: flat11,
+        [eqSlopeItem.id]: eqSlopeItem,
+      }
+      activeFootprints = [fp1] // ramp height at x = 1.0 is 0.1 + 1.0 * tan(45deg) = 1.1
+      expect(
+        floorSupport(eqSlopeNodes, levelId)
+          .under(eqSlopeItem)
+          .map((s) => s.id)
+          .sort(),
+      ).toEqual([flat11.id, ramp.id])
     } finally {
       spatialGridManager.clearLevel(levelId)
       restoreRegistry()
