@@ -29,7 +29,11 @@ import {
 } from '../../schema'
 import { boxBodies } from '../../spatial/usage-field/boxes'
 import { levelFloors } from '../../spatial/usage-field/floors'
-import { floorUnder, type SupportCache } from '../../spatial/usage-field/support'
+import {
+  floorUnder,
+  floorUnderFootprints,
+  type SupportCache,
+} from '../../spatial/usage-field/support'
 import {
   getSlabSlopePlane,
   intersectRayWithSlabPlane,
@@ -1820,6 +1824,241 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       expect(ambiguousWallPatch).toEqual({ supportSlabId: rampB.id })
     } finally {
       spatialGridManager.clearLevel(levelId)
+    }
+  })
+
+  test('crown nicks do not lift multi-footprint hosts in getHostSlabElevationForFootprint, pinned reads, capped drags, or capped commits', () => {
+    const levelId = 'level_crown_nick_multi_fp'
+    const level = LevelNode.parse({ id: levelId, level: 0, children: [] })
+    const ramp = makeRamp({
+      id: 'slab_cn_ramp',
+      parentId: levelId,
+      elevation: 0.1,
+      thickness: 0.15,
+      slope: { direction: 0, pitch: 45 }, // y(x) = 0.1 + x over x in [0, 4], crown = 4.1 at x = 4
+    })
+    const lowLanding = SlabNode.parse({
+      id: 'slab_cn_landing_low',
+      parentId: levelId,
+      polygon: [
+        [4, 0],
+        [8, 0],
+        [8, 2],
+        [4, 2],
+      ],
+      elevation: 0,
+      thickness: 0.1,
+    })
+    const midLanding = SlabNode.parse({
+      ...lowLanding,
+      id: 'slab_cn_landing_mid',
+      elevation: 2.0,
+    })
+    const flushLanding = SlabNode.parse({
+      ...lowLanding,
+      id: 'slab_cn_landing_flush',
+      elevation: 4.1,
+    })
+    const mezzanine = SlabNode.parse({
+      ...lowLanding,
+      id: 'slab_cn_mezzanine',
+      elevation: 4.5,
+      thickness: 0.15,
+    })
+    const commitLanding = SlabNode.parse({
+      ...lowLanding,
+      id: 'slab_cn_landing_commit',
+      elevation: 1.0,
+    })
+
+    const fp1 = {
+      position: [1.0, 0, 1.0] as [number, number, number],
+      dimensions: [0.5, 0.8, 0.5] as [number, number, number],
+      rotation: [0, 0, 0] as [number, number, number],
+    }
+    const fp2 = {
+      position: [4.35, 0, 1.0] as [number, number, number],
+      dimensions: [1.0, 0.8, 0.8] as [number, number, number], // x in [3.85, 4.85] nicks ramp crown [3.85, 4.0]
+      rotation: [0, 0, 0] as [number, number, number],
+    }
+    const fpOnRamp = {
+      position: [3.0, 0, 1.0] as [number, number, number],
+      dimensions: [0.5, 0.8, 0.5] as [number, number, number],
+      rotation: [0, 0, 0] as [number, number, number],
+    }
+
+    const restoreRegistry = nodeRegistry._snapshot()
+    spatialGridManager.clearLevel(levelId)
+    try {
+      let activeFootprints = [fp1, fp2]
+      nodeRegistry._reset()
+      registerNode({
+        kind: 'item',
+        schemaVersion: 1,
+        schema: z.object({ type: z.literal('item') }) as never,
+        category: 'furniture',
+        defaults: () => ({}) as never,
+        capabilities: {
+          floorPlaced: {
+            footprints: () => activeFootprints,
+          },
+        },
+      })
+
+      const pinnedItem = ItemNode.parse({
+        ...makeItem('item_cn_pinned', 1.0, 1.0, ramp.id),
+        parentId: levelId,
+      })
+      const unpinnedItem = ItemNode.parse({
+        ...makeItem('item_cn_unpinned', 1.0, 1.0),
+        parentId: levelId,
+      })
+
+      // 1) Low landing (0) + ramp crown nick (3.95..4.1): reject nick, keep genuine ramp hit & flush landing.
+      const baseNodes: Record<string, AnyNode> = {
+        [level.id]: {
+          ...level,
+          children: [ramp.id, lowLanding.id, pinnedItem.id, unpinnedItem.id],
+        },
+        [ramp.id]: ramp,
+        [lowLanding.id]: lowLanding,
+        [pinnedItem.id]: pinnedItem,
+        [unpinnedItem.id]: unpinnedItem,
+      }
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(lowLanding, levelId)
+
+      expect(
+        spatialGridManager.getHostSlabElevationForFootprint(
+          levelId,
+          ramp.id,
+          fp2.position,
+          fp2.dimensions,
+          fp2.rotation,
+        ),
+      ).toBeNull()
+      expect(
+        spatialGridManager.getHostSlabElevationForFootprint(
+          levelId,
+          ramp.id,
+          fpOnRamp.position,
+          fpOnRamp.dimensions,
+          fpOnRamp.rotation,
+        ),
+      ).toBeCloseTo(3.1, 6)
+
+      // Pinned read paths stay at fp1's ramp height (1.1), not crown nick (4.1)
+      expect(
+        getFloorPlacedElevation({
+          node: pinnedItem,
+          nodes: baseNodes,
+          position: pinnedItem.position,
+          rotation: pinnedItem.rotation,
+        }),
+      ).toBeCloseTo(1.1, 6)
+      expect(
+        itemFrame(pinnedItem, { nodes: baseNodes, parent: baseNodes[levelId] }).position[1],
+      ).toBeCloseTo(1.1, 6)
+      expect(
+        floorUnderFootprints(
+          pinnedItem,
+          activeFootprints,
+          pinnedItem.position,
+          baseNodes,
+          levelId,
+          new Map(),
+        ),
+      ).toBeCloseTo(1.1, 6)
+
+      // Capped drag (maxElevation = 1.1) stays at 1.1
+      expect(
+        getFloorPlacedElevation({
+          node: unpinnedItem,
+          nodes: baseNodes,
+          position: unpinnedItem.position,
+          rotation: unpinnedItem.rotation,
+          maxElevation: 1.1,
+        }),
+      ).toBeCloseTo(1.1, 6)
+
+      // 2) Flush upper landing (4.1): ramp crown contact is flush with landing, so allowed.
+      spatialGridManager.clearLevel(levelId)
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(flushLanding, levelId)
+      expect(
+        spatialGridManager.getHostSlabElevationForFootprint(
+          levelId,
+          ramp.id,
+          fp2.position,
+          fp2.dimensions,
+          fp2.rotation,
+        ),
+      ).toBeCloseTo(4.1, 6)
+
+      // 3) Overhead mezzanine (4.5) above low landing (0) and mid landing (2.0):
+      // capped drag at maxElevation 1.1 must still ignore ramp crown nick (4.1)
+      spatialGridManager.clearLevel(levelId)
+      const mezzLowNodes: Record<string, AnyNode> = {
+        ...baseNodes,
+        [level.id]: { ...level, children: [ramp.id, lowLanding.id, mezzanine.id, unpinnedItem.id] },
+        [mezzanine.id]: mezzanine,
+      }
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(lowLanding, levelId)
+      spatialGridManager.handleNodeCreated(mezzanine, levelId)
+      expect(
+        getFloorPlacedElevation({
+          node: unpinnedItem,
+          nodes: mezzLowNodes,
+          position: unpinnedItem.position,
+          rotation: unpinnedItem.rotation,
+          maxElevation: 1.1,
+        }),
+      ).toBeCloseTo(1.1, 6)
+
+      spatialGridManager.clearLevel(levelId)
+      const mezzMidNodes: Record<string, AnyNode> = {
+        [level.id]: { ...level, children: [ramp.id, midLanding.id, mezzanine.id, unpinnedItem.id] },
+        [ramp.id]: ramp,
+        [midLanding.id]: midLanding,
+        [mezzanine.id]: mezzanine,
+        [unpinnedItem.id]: unpinnedItem,
+      }
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(midLanding, levelId)
+      spatialGridManager.handleNodeCreated(mezzanine, levelId)
+      expect(
+        getFloorPlacedElevation({
+          node: unpinnedItem,
+          nodes: mezzMidNodes,
+          position: unpinnedItem.position,
+          rotation: unpinnedItem.rotation,
+          maxElevation: 1.1,
+        }),
+      ).toBeCloseTo(1.1, 6)
+
+      // 4) Capped commit: fp1 at x = 0.5 (y = 0.6 on ramp), fp2 on commitLanding (1.0) nicking ramp crown (4.1).
+      // Ramp crown nick must NOT beat commitLanding.
+      spatialGridManager.clearLevel(levelId)
+      activeFootprints = [{ ...fp1, position: [0.5, 0, 1.0] }, fp2]
+      const commitItem = ItemNode.parse({
+        ...makeItem('item_cn_commit', 0.5, 1.0),
+        parentId: levelId,
+      })
+      const commitNodes: Record<string, AnyNode> = {
+        [level.id]: { ...level, children: [ramp.id, commitLanding.id, commitItem.id] },
+        [ramp.id]: ramp,
+        [commitLanding.id]: commitLanding,
+        [commitItem.id]: commitItem,
+      }
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(commitLanding, levelId)
+      expect(resolveSupportSlabPatch(commitItem, commitNodes, { maxElevation: 1.1 })).toEqual({
+        supportSlabId: commitLanding.id,
+      })
+    } finally {
+      spatialGridManager.clearLevel(levelId)
+      restoreRegistry()
     }
   })
 })

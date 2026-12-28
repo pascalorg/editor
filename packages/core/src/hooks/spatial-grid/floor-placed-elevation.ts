@@ -203,6 +203,7 @@ export function getFloorPlacedElevation({
           sampleAt,
           footprint.dimensions,
           footprint.rotation,
+          maxElevation,
         )
         if (hosted !== null) {
           const hostedElevation = onFloor(slopedHostId, hosted, sampleAt)

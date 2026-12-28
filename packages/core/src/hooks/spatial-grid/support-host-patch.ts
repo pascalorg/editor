@@ -76,6 +76,7 @@ export function resolveSupportSlabPatch(
         pos,
         footprint.dimensions,
         footprint.rotation,
+        maxElevation,
       )
       if (elevation !== null) {
         const rawPreferred = nodes[options.preferredSlabId]
@@ -170,6 +171,7 @@ export function resolveSupportSlabPatch(
           fp.pos,
           fp.dimensions,
           fp.rotation,
+          maxElevation,
         )
         if (hosted !== null && (!winner || hosted > winner.elevation)) {
           winner = { slabId: slopedHostId, elevation: hosted }
@@ -406,6 +408,7 @@ export function resolveFenceSupportSlabPatch(
         position,
         dimensions,
         rotation,
+        maxElevation,
       )
       if (preferredElevation !== null) {
         const rawPreferred = nodes[options.preferredSlabId]

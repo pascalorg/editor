@@ -168,7 +168,6 @@ export function selectSlabSupportForItem(
   let coveringElevation = Number.NEGATIVE_INFINITY
 
   for (const { slab, renderedPolygon, elevation, containsOrigin } of candidates) {
-    if (slab.id === preferredSlabId) preferred = slab
     if (
       originFloorElevation !== Number.NEGATIVE_INFINITY &&
       hasSlabSlope(slab) &&
@@ -178,6 +177,7 @@ export function selectSlabSupportForItem(
     ) {
       continue
     }
+    if (slab.id === preferredSlabId) preferred = slab
     if (!highest || elevation > highestElevation) {
       highest = slab
       highestElevation = elevation

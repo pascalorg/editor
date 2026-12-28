@@ -1153,16 +1153,52 @@ export class SpatialGridManager {
     position: [number, number, number],
     dimensions: [number, number, number],
     rotation: [number, number, number],
+    maxElevation?: number | null,
   ): number | null {
-    const stored = this.slabsByLevel.get(levelId)?.get(slabId)
-    if (!stored) return null
+    const slabMap = this.slabsByLevel.get(levelId)
+    const stored = slabMap?.get(slabId)
+    if (!slabMap || !stored) return null
     const slab = this.effectiveSlabRecord(stored)
     if (!this.slabSupportsFootprint(levelId, slab, position, dimensions, rotation)) return null
-    return getSlabSupportElevationForFootprint(
-      slab,
-      { position, dimensions, rotation },
-      this.getRenderedSlabPolygon(levelId, slab),
-    )
+    const footprint = { position, dimensions, rotation }
+    const renderedPolygon = this.getRenderedSlabPolygon(levelId, slab)
+    const supportElevation = getSlabSupportElevationForFootprint(slab, footprint, renderedPolygon)
+    if (
+      hasSlabSlope(slab) &&
+      !pointInSolidSlab(position[0], position[2], renderedPolygon, slab.holes)
+    ) {
+      let originFloorElevation = Number.NEGATIVE_INFINITY
+      const cap =
+        maxElevation != null ? Math.max(maxElevation, supportElevation) : Number.POSITIVE_INFINITY
+      for (const otherStored of this.slabCandidates(
+        levelId,
+        slabMap,
+        footprintBoundsXZ(position, dimensions, rotation[1]),
+      )) {
+        const other = this.effectiveSlabRecord(otherStored)
+        if (other.id === slab.id) continue
+        if (!this.slabSupportsFootprint(levelId, other, position, dimensions, rotation)) continue
+        const otherPolygon = this.getRenderedSlabPolygon(levelId, other)
+        if (
+          maxElevation != null &&
+          getSlabMinElevationForFootprint(other, footprint, otherPolygon) >
+            cap + SUPPORT_ELEVATION_EPSILON
+        ) {
+          continue
+        }
+        if (!pointInSolidSlab(position[0], position[2], otherPolygon, other.holes)) continue
+        const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
+        if (otherElevation > originFloorElevation) originFloorElevation = otherElevation
+      }
+      if (
+        originFloorElevation !== Number.NEGATIVE_INFINITY &&
+        getSlabMinElevationForFootprint(slab, footprint, renderedPolygon) >
+          originFloorElevation + SUPPORT_ELEVATION_EPSILON
+      ) {
+        return null
+      }
+    }
+    return supportElevation
   }
 
   /**
