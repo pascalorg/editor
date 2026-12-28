@@ -817,6 +817,26 @@ test('flushSave refuses while a version preview is open or a scene is loading', 
   expect(writes).toEqual([])
 })
 
+test('flushSave writes under the read-only hold its host takes, while autosave stays held', async () => {
+  const { writes, statuses, controls } = await mount(12)
+  agentAddsColumn()
+  // The host (the assistant) holds the editor read-only, then flushes.
+  const release = core.acquireSceneReadOnlyLease()
+  try {
+    controls.saveNow()
+    await Bun.sleep(0)
+    expect(writes).toEqual([])
+    expect(statuses.at(-1)).toBe('paused')
+    await controls.flushSave()
+    expect(writes).toEqual([13])
+    expect(statuses.at(-1)).toBe('saved')
+    await controls.flushSave({ force: true })
+    expect(writes).toEqual([13, 13])
+  } finally {
+    release()
+  }
+})
+
 test('flushSave waits out a history pause and writes once, when it lifts', async () => {
   const { writes, controls } = await mount(12)
   agentAddsColumn()
