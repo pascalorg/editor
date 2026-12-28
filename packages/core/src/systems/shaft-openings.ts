@@ -1,4 +1,4 @@
-import { verticalLevelIndexes } from '../intent/graph'
+import { verticalLevelIndexes } from '../intent/level-index'
 import { isShaft } from '../intent/vertical-levels'
 import { liftedManualSlab } from '../lib/floor-construction-lift'
 import { type CutPublisher, cutRing, cutsOnHost, throughCut } from '../lib/host-cuts'

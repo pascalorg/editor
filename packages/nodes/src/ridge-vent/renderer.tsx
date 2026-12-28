@@ -6,7 +6,6 @@ import {
   type RidgeVentNode,
   type RoofNode,
   type RoofSegmentNode,
-  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -19,6 +18,7 @@ import {
   usePlainPartBuffer,
   usePlainSlotMaterials,
 } from '../shared/use-plain-geometry-render'
+import { useRoofSeat } from '../shared/use-roof-seat'
 import {
   buildPlainRidgeVentGeometry,
   ridgeVentMaterialSlots,
@@ -77,18 +77,12 @@ const RidgeVentRenderer = ({ node: storeNode }: { node: RidgeVentNode }) => {
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)
   const sceneTheme = useViewer((s) => s.sceneTheme)
 
-  const node: RidgeVentNode = useLiveNode(storeNode)
+  const [node, segment] = useRoofSeat(storeNode)
   const nodePosition = node.position ?? [0, 0, 0]
 
-  const segmentStore = useScene((state) =>
-    node.roofSegmentId
-      ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
-      : undefined,
-  )
-  const segment: RoofSegmentNode | undefined = useLiveNode(segmentStore)
   const parentRoof = useScene((state) =>
-    segmentStore?.parentId
-      ? (state.nodes[segmentStore.parentId as AnyNodeId] as RoofNode | undefined)
+    segment?.parentId
+      ? (state.nodes[segment.parentId as AnyNodeId] as RoofNode | undefined)
       : undefined,
   )
   const sceneMaterials = useScene((state) => state.materials)

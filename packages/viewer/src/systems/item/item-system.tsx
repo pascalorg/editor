@@ -1,7 +1,7 @@
 import {
   type AnyNodeId,
   dirtyNodeIdsForKind,
-  getEffectiveNode,
+  getDrawnNode,
   getWallMountedItemZ,
   type ItemNode,
   isNativeWall,
@@ -10,6 +10,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import { forEachDirtyMount } from '../../lib/dirty-mounts'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 import { initializeObjectCutInvalidation } from './object-cut-invalidation'
 
 // ============================================================================
@@ -31,7 +32,7 @@ export const ItemSystem = () => {
   useFrame(() => {
     const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0) return
-    const nodes = useScene.document.retainedView().nodes
+    const nodes = liveFrameNodes()
 
     forEachDirtyMount(dirtyNodeIdsForKind(dirtyNodes, 'item', nodes), (id, mesh) => {
       const node = nodes[id]
@@ -40,7 +41,7 @@ export const ItemSystem = () => {
       const item = node as ItemNode
 
       const host = item.parentId ? nodes[item.parentId as AnyNodeId] : undefined
-      const z = getWallMountedItemZ(item, isNativeWall(host) ? getEffectiveNode(host) : host)
+      const z = getWallMountedItemZ(item, isNativeWall(host) ? getDrawnNode(host) : host)
       if (z !== null) mesh.position.z = z
 
       // Hold the mark until the model settles (loaded, terminally failed, or

@@ -11,6 +11,7 @@ import {
   getWallFaceOffsets,
   isNativeSlab,
   isNativeWall,
+  isRoomBoundary,
   levelBoundaries,
   type MultiPolygon,
   queryNodes,
@@ -347,25 +348,19 @@ function soleWallRoom(index: RoomHitIndex, levelId: string, wallId: string) {
   return sole && index.roomForWallHit(levelId, wallId, sole.face, (sole.t0 + sole.t1) / 2)
 }
 
-function isBoundary(node: AnyNode): node is BoundaryNode {
-  return isNativeWall(node) || node.type === 'separator'
-}
-
 function sameBoundary(a: BoundaryNode, b: AnyNode | undefined) {
   return (
     !!b &&
-    isBoundary(b) &&
+    isRoomBoundary(b) &&
     a.type === b.type &&
     a.parentId === b.parentId &&
     a.start[0] === b.start[0] &&
     a.start[1] === b.start[1] &&
     a.end[0] === b.end[0] &&
     a.end[1] === b.end[1] &&
-    (a.type === 'separator' ||
-      (isNativeWall(b) &&
-        a.curveOffset === b.curveOffset &&
-        a.thickness === b.thickness &&
-        a.justification === b.justification))
+    a.curveOffset === b.curveOffset &&
+    a.thickness === b.thickness &&
+    a.justification === b.justification
   )
 }
 
@@ -422,8 +417,8 @@ export class RoomSelectionIndex {
       for (const id of changedNodeKeys(this.nodes, nodes)) {
         const prev = this.nodes[id]
         const next = nodes[id]
-        const prevBound = !!prev && isBoundary(prev) && prev.parentId === this.levelId
-        const nextBound = !!next && isBoundary(next) && next.parentId === this.levelId
+        const prevBound = !!prev && isRoomBoundary(prev) && prev.parentId === this.levelId
+        const nextBound = !!next && isRoomBoundary(next) && next.parentId === this.levelId
         if (!prevBound && !nextBound) continue
         if (prevBound && nextBound && sameBoundary(prev, next)) continue
         changed.add(id)
@@ -432,7 +427,7 @@ export class RoomSelectionIndex {
       if (changed.size)
         this.topology.syncBoundaries(
           this.levelId,
-          levelBoundaries(nodes, this.levelId).filter(isBoundary),
+          levelBoundaries(nodes, this.levelId).filter(isRoomBoundary),
         )
     }
     this.nodes = nodes

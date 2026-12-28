@@ -149,7 +149,7 @@ function setupAxisDragScene() {
       }
     },
   })
-  documentCompiler.flush()
+  documentCompiler.flush(Number.POSITIVE_INFINITY)
 
   const stopLegacy = attachLegacyIntentFollowerPreview(doc, { nodes: registryNodes }, compiler)
 

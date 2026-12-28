@@ -11,7 +11,8 @@ export const SCENE_REFERENCE_FIELDS: Readonly<Record<string, readonly string[]>>
   ),
 )
 
-export function readReferenceIds(source: unknown, path: string): string[] {
+/** Every value a `ReferencePath` leads to. */
+export function readPath(source: unknown, path: string): unknown[] {
   const segments = path.replace(/\[\]/g, '.[]').split('.')
   let current: unknown[] = [source]
   for (const segment of segments) {
@@ -23,7 +24,11 @@ export function readReferenceIds(source: unknown, path: string): string[] {
       return [(value as Record<string, unknown>)[segment]]
     })
   }
-  return current.filter((value): value is string => typeof value === 'string')
+  return current
+}
+
+export function readReferenceIds(source: unknown, path: string): string[] {
+  return readPath(source, path).filter((value): value is string => typeof value === 'string')
 }
 
 /** One index for persisted references. Parent/children have separate transaction semantics. */

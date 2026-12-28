@@ -1,17 +1,18 @@
+import type { BoundaryNode } from '../lib/room-topology-index'
 import type { AnyNode } from '../schema/types'
-import { coreDefinitions } from './core-definitions'
-import { capabilityOf, nodeRegistry } from './registry'
+import { capabilityOf, kindsWith, perRegistry } from './registry'
 
 export function roomBoundaryMode(node: AnyNode | null | undefined) {
   return node && capabilityOf(node, 'boundsRooms')
 }
 
-export function roomBoundaryKinds(mode?: 'body' | 'line') {
-  const kinds = new Set<string>()
-  for (const [kind, host] of Object.entries(coreDefinitions))
-    if (host.boundsRooms && (!mode || host.boundsRooms === mode)) kinds.add(kind)
-  for (const [kind, def] of nodeRegistry.entries())
-    if (def.capabilities?.boundsRooms && (!mode || def.capabilities.boundsRooms === mode))
-      kinds.add(kind)
-  return [...kinds]
-}
+export const isRoomBoundary = (node: AnyNode | null | undefined): node is BoundaryNode =>
+  !!roomBoundaryMode(node)
+
+const boundaryKinds = perRegistry(() => ({
+  all: kindsWith('boundsRooms', () => true),
+  body: kindsWith('boundsRooms', (bounds) => bounds === 'body'),
+  line: kindsWith('boundsRooms', (bounds) => bounds === 'line'),
+}))
+/** Asked for every storey that is read. */
+export const roomBoundaryKinds = (mode: 'all' | 'body' | 'line' = 'all') => boundaryKinds()[mode]

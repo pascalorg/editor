@@ -27,16 +27,17 @@ export function openingHostFrame(
 export const surfaceLinks = (host: AnyNode, feature?: string): Partial<DoorNode | WindowNode> =>
   surfaceHostOf(host)?.opening?.fields?.(host, feature) ?? {}
 
+/** Of all a host may call itself, nothing. */
+export const NO_SURFACE_LINKS = {
+  wallId: undefined,
+  roofSegmentId: undefined,
+  roofFace: undefined,
+  dormerId: undefined,
+  dormerFace: undefined,
+} satisfies Partial<DoorNode | WindowNode>
+
 export function openingHostFields(host: AnyNode, feature?: string): Partial<DoorNode | WindowNode> {
-  return {
-    parentId: host.id,
-    wallId: undefined,
-    roofSegmentId: undefined,
-    roofFace: undefined,
-    dormerId: undefined,
-    dormerFace: undefined,
-    ...surfaceLinks(host, feature),
-  }
+  return { parentId: host.id, ...NO_SURFACE_LINKS, ...surfaceLinks(host, feature) }
 }
 /** Signed normal component in the opening chart, shared by face acceptance and side selection. */
 export function openingHostNormalComponent(

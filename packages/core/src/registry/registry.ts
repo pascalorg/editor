@@ -6,8 +6,8 @@ import {
   elementBaseKind,
   isNativeConstruction,
 } from '../schema/element-base-kinds'
-import { FREE_ELEMENT_CLASSES, isGeneralElement } from '../schema/element-classes'
-import { coreDefinition } from './core-definitions'
+import { type BimClass, FREE_ELEMENT_CLASSES, isGeneralElement } from '../schema/element-classes'
+import { coreDefinition, coreDefinitions } from './core-definitions'
 import { registerEditRule } from './edit-rules'
 import { normalizeHandleList } from './normalize-handles'
 import type {
@@ -26,6 +26,9 @@ const HOST_API_VERSION = 1 as const
 const BUILTIN_PLUGIN_ID = 'pascal:core'
 
 const pluginIdsByKind = new Map<string, string>()
+
+/** What plugin kinds can do (`Plugin.kinds`), known also where their definitions are not loaded. */
+const pluginKinds = new Map<string, Capabilities>()
 
 // Inspector-card sections contributed by plugins, fanned out per node kind
 // (`Plugin.inspectorExtensions`). Filled by `loadPlugin`, cleared by the
@@ -56,6 +59,15 @@ function notifyRegistryChanged(): void {
 /** Monotonic counter, bumped on every kind registration (and test reset). */
 export function getRegistryVersion(): number {
   return registryVersion
+}
+
+/** What is read of the registered kinds, worked out again only when they change. */
+export function perRegistry<T>(read: () => T): () => T {
+  let known: { version: number; value: T } | undefined
+  return () => {
+    if (known?.version !== registryVersion) known = { version: registryVersion, value: read() }
+    return known.value
+  }
 }
 
 /**
@@ -250,6 +262,7 @@ class NodeRegistryImpl implements NodeRegistry {
     this.classKinds = new Set()
     this.defs.clear()
     pluginIdsByKind.clear()
+    pluginKinds.clear()
     inspectorExtensionsByKind.clear()
     notifyRegistryChanged()
   }
@@ -265,6 +278,7 @@ class NodeRegistryImpl implements NodeRegistry {
   _snapshot(): () => void {
     const defs = new Map(this.defs)
     const pluginIds = new Map(pluginIdsByKind)
+    const declared = new Map(pluginKinds)
     const extensions = new Map(
       Array.from(inspectorExtensionsByKind, ([kind, list]) => [kind, [...list]] as const),
     )
@@ -275,6 +289,8 @@ class NodeRegistryImpl implements NodeRegistry {
       this.classKinds = new Set(this.defs.get('element')?.classKinds?.kinds)
       pluginIdsByKind.clear()
       for (const [kind, id] of pluginIds) pluginIdsByKind.set(kind, id)
+      pluginKinds.clear()
+      for (const [kind, can] of declared) pluginKinds.set(kind, can)
       inspectorExtensionsByKind.clear()
       for (const [kind, list] of extensions) inspectorExtensionsByKind.set(kind, [...list])
       notifyRegistryChanged()
@@ -443,7 +459,52 @@ export function capabilityOf<K extends keyof Capabilities>(
   // Floor placement is opt-in. Restoring a missing placement on a registered
   // kind would move it vertically when terrain or a support changes.
   if (registered && key === 'floorPlaced') return registered[key]
-  return registered?.[key] ?? coreDefinition(node)[key]
+  return registered?.[key] ?? coreDefinition(node)[key] ?? pluginKinds.get(node.type)?.[key]
+}
+
+/**
+ * What decides how a node is stored, moved, copied and classed. A built-in says these in
+ * `coreDefinitions` and a plugin in `Plugin.kinds`, never beside its renderer, where a server would
+ * not see them. What only measures or draws a node (`slots`, `floorPlaced`) may stand in either.
+ */
+export const PURE_CAPABILITIES = [
+  'bimClass',
+  'boundsRooms',
+  'duplicable',
+  'duplicateWith',
+  'hostRefFields',
+  'levelCopy',
+  'moveWith',
+  'place',
+  'refs',
+  'surfaceHost',
+] as const satisfies readonly (keyof Capabilities)[]
+
+/**
+ * Whether what this kind can do is known here: all of it, or nothing. What is stored on an unknown
+ * host stays as it is; nothing new goes on it.
+ */
+export function isKindKnown(node: { type: string }): boolean {
+  return !!(coreDefinition(node).refs || pluginKinds.has(node.type) || nodeRegistry.forNode(node))
+}
+
+/** The class a node has in a building model, as its kind says. */
+export function declaredClass(node: AnyNode): BimClass | undefined {
+  const declared = capabilityOf(node, 'bimClass')
+  return typeof declared === 'function' ? declared(node) : declared
+}
+
+/** The kinds whose definition answers a question so, core's before a plugin's. */
+export function kindsWith<K extends keyof Capabilities>(
+  key: K,
+  test: (value: NonNullable<Capabilities[K]>) => boolean,
+): string[] {
+  const kinds = new Set<string>()
+  const add = (kind: string, value: Capabilities[K]) => value && test(value) && kinds.add(kind)
+  for (const [kind, core] of Object.entries(coreDefinitions)) add(kind, core[key])
+  for (const [kind, plugin] of pluginKinds) add(kind, plugin[key])
+  for (const [kind, def] of nodeRegistry.entries()) add(kind, def.capabilities?.[key])
+  return [...kinds]
 }
 
 /**
@@ -537,7 +598,19 @@ export async function loadPlugin(plugin: Plugin): Promise<void> {
   // Validate every definition and extension first, then commit all state,
   // then notify once: a rejected plugin leaves nothing behind, and a listener
   // (which may throw) only ever sees the whole plugin.
-  const nodes = plugin.nodes ?? []
+  const declared = Object.entries(plugin.kinds ?? {})
+  for (const [kind] of declared)
+    if (Object.hasOwn(coreDefinitions, kind)) throw duplicateKindError(kind)
+  const nodes = (plugin.nodes ?? []).map((def) => {
+    if (!plugin.kinds) return def
+    const capabilities = plugin.kinds[def.kind]
+    const own = PURE_CAPABILITIES.find((key) => def.capabilities[key] !== undefined)
+    if (!capabilities || own)
+      throw new Error(
+        `Plugin "${plugin.id}" leaves ${own ? `${own} of ` : ''}"${def.kind}" out of its kinds`,
+      )
+    return { ...def, capabilities: { ...capabilities, ...def.capabilities } }
+  })
   const kinds = new Set<string>()
   for (const def of nodes) {
     assertValidDefinition(def)
@@ -560,6 +633,7 @@ export async function loadPlugin(plugin: Plugin): Promise<void> {
   }
 
   for (const rule of plugin.editRules ?? []) registerEditRule(rule)
+  for (const [kind, capabilities] of declared) pluginKinds.set(kind, capabilities)
   registryImpl._commit(nodes)
   for (const def of nodes) pluginIdsByKind.set(def.kind, plugin.id)
   for (const extension of extensions) {
@@ -576,7 +650,11 @@ export async function loadPlugin(plugin: Plugin): Promise<void> {
       else list.push(extension)
     }
   }
-  if (nodes.length > 0 || extensions.some((extension) => extension.kinds.length > 0)) {
+  if (
+    declared.length ||
+    nodes.length > 0 ||
+    extensions.some((extension) => extension.kinds.length > 0)
+  ) {
     notifyRegistryChanged()
   }
 }

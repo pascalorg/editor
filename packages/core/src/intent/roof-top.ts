@@ -22,8 +22,8 @@ import {
   type WallTopFields,
   wallTopShape,
 } from '../systems/wall/wall-top'
+import { ancestorOfKind } from './ancestry'
 import type { IntentGet } from './derived'
-import { ancestorOfKind } from './resolver'
 
 type Nodes = Readonly<Record<string, AnyNode>>
 type Elevations = ReturnType<typeof getLevelElevations>

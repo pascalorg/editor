@@ -1,4 +1,4 @@
-import { type AnyNode, useLiveNodeOverrides, useScene } from '@pascal-app/core'
+import { type AnyNode, useDrawnOverrides, useScene } from '@pascal-app/core'
 
 /**
  * Calls `onChange` with the ids whose live override was set, replaced or cleared, as each
@@ -8,7 +8,7 @@ import { type AnyNode, useLiveNodeOverrides, useScene } from '@pascal-app/core'
 export function subscribeLiveOverrideChanges(
   onChange: (changedIds: ReadonlySet<string>) => void,
 ): () => void {
-  return useLiveNodeOverrides.subscribe((state, previous) => {
+  return useDrawnOverrides.subscribe((state, previous) => {
     if (state.overrides === previous.overrides) return
     const changedIds = new Set<string>()
     for (const [id, value] of state.overrides)

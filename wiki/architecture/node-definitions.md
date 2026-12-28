@@ -742,7 +742,9 @@ What stands in a `room` (walls along it, furniture in it) is revealed together a
 
 A definition may provide `compiledGeometry: { build, dependencies }`. `build` takes the plain
 geometry input contract and returns owned typed buffers; it must remain worker-safe. `dependencies`
-is the host-side resolver and returns serializable data. A `geometry` adapter remains useful for
+is the host-side resolver and returns serializable data. An edit of what a node depends on builds it
+again; declare `pure: true` when `build` and `material` read nothing but the node, that data and the
+materials of their slots, and it is built only if one of those changed. A `geometry` adapter remains useful for
 export and hosts outside ViewerEngine. When the engine claims a definition, the island omits its
 node fibers and source meshes; the compiler owns rendering, address identity and bounds.
 

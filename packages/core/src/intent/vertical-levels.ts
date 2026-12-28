@@ -1,4 +1,4 @@
-import { wallSupportForNodes } from '../lib/opening-floor-datum'
+import { wallSupportForNodes, wallSupportsForNodes } from '../lib/opening-floor-datum'
 import { spatialAncestry } from '../registry/element-host'
 import { canFollowTop, surfaceHostOf } from '../registry/surface-host'
 import { queryNodes } from '../runtime/node-queries'
@@ -6,6 +6,7 @@ import { ELEMENT_BASE_KINDS, isNativeConstruction } from '../schema/element-base
 import { isElementIn } from '../schema/element-classes'
 import type { Binding } from '../schema/intent'
 import type { FloorOpeningNode } from '../schema/nodes/floor-opening'
+import type { WallNode } from '../schema/nodes/wall'
 import type { AnyNode } from '../schema/types'
 import { getLevelElevations, getWallTopRange, wallEndingLevels } from '../services/storey'
 import { circulationMembership, ownsVerticalExtent } from '../systems/circulation'
@@ -14,16 +15,20 @@ import { areSemanticValuesEqual } from '../utils/semantic-equal'
 import type { IntentFields } from './bindings'
 import { isFinishEdit } from './finish-edit'
 
-export type LevelMembership = {
+/** The storeys a node reaches, whatever floor it stands on. */
+type LevelReach = {
   baseLevel: string
-  /** Resolved building-relative envelope, including support and the high end of a slope. */
-  baseY: number
-  topY: number
   buildingId: string | null
   crossed: string[]
   bounding: string[]
   top: string[]
 }
+export type LevelMembership = LevelReach & {
+  /** Resolved building-relative envelope, including support and the high end of a slope. */
+  baseY: number
+  topY: number
+}
+
 export function isShaft(
   node: AnyNode | undefined,
 ): node is FloorOpeningNode & { base: Binding; top: Binding } {
@@ -47,6 +52,7 @@ export function verticalMembership(
   nodes: Readonly<Record<string, AnyNode>>,
   elevations = getLevelElevations(nodes),
   kinds = ELEMENT_BASE_KINDS,
+  standsAt = (wall: WallNode) => wallSupportForNodes(wall, nodes).elevation,
 ): LevelMembership | undefined {
   if (!hasExtentIn(node, kinds)) return undefined
   const general = isElementIn(node, kinds) && !isNativeConstruction(node)
@@ -80,7 +86,7 @@ export function verticalMembership(
       wallFollowsStorey(node, level?.type === 'level' ? (level.height ?? null) : null)
     )
       return undefined
-    const support = wallSupportForNodes(node, nodes).elevation
+    const support = standsAt(node)
     base = datum.baseY + support
     top = datum.baseY + getWallTopRange(node, baseLevel, nodes, support).high
   } else {
@@ -118,6 +124,80 @@ export function verticalMembership(
   }
 }
 
+/**
+ * The storeys a node reaches. A wall stands on the ground or on one of the floors of its storey, and
+ * reaches the same levels from any of them unless a storey begins in between: only then is it worked
+ * out which floor lies under it, for which every floor beside the wall has to be outlined.
+ */
+function levelReach(
+  node: AnyNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+  elevations: ReturnType<typeof getLevelElevations>,
+): LevelReach | undefined {
+  let floors: number[] | undefined
+  const reachFrom = (index: number) =>
+    verticalMembership(node, nodes, elevations, ELEMENT_BASE_KINDS, (wall) => {
+      floors ??= [...wallSupportsForNodes(wall, nodes)]
+      return floors[index]!
+    })
+  const member = reachFrom(0)
+  if (!member) return undefined
+  const { baseY: _baseY, topY: _topY, ...reach } = member
+  for (let i = 1; floors && i < floors.length; i++) {
+    const { baseY: _base, topY: _top, ...other } = reachFrom(i)!
+    if (areSemanticValuesEqual(reach, other)) continue
+    const { baseY: _low, topY: _high, ...exact } = verticalMembership(node, nodes, elevations)!
+    return exact
+  }
+  return reach
+}
+
+/**
+ * The nodes listed by the storeys they reach, each worked out when it is asked for and a plain value
+ * from then on: where one begins and ends hangs on the floor it stands on. Whoever only wants the
+ * storeys reads `reach`.
+ */
+class Memberships implements ReadonlyMap<string, LevelMembership> {
+  constructor(
+    private readonly reach: ReadonlyMap<string, LevelReach>,
+    private readonly scene: () => Readonly<Record<string, AnyNode>>,
+  ) {}
+  get size() {
+    return this.reach.size
+  }
+  has(id: string) {
+    return this.reach.has(id)
+  }
+  keys() {
+    return this.reach.keys()
+  }
+  get(id: string): LevelMembership | undefined {
+    const nodes = this.scene()
+    const node = this.reach.has(id) ? nodes[id] : undefined
+    return node && verticalMembership(node, nodes)
+  }
+  private all() {
+    return new Map(
+      [...this.reach.keys()].flatMap((id) => {
+        const member = this.get(id)
+        return member ? [[id, member] as const] : []
+      }),
+    )
+  }
+  values() {
+    return this.all().values()
+  }
+  entries() {
+    return this.all().entries()
+  }
+  [Symbol.iterator]() {
+    return this.entries()
+  }
+  forEach(run: Parameters<ReadonlyMap<string, LevelMembership>['forEach']>[0]) {
+    this.all().forEach(run)
+  }
+}
+
 /** Copy-on-write buckets let retained document boundaries keep their memberships. */
 export class VerticalLevelIndexes {
   // Free elevations and storey offsets have different origins. Each bucket
@@ -127,12 +207,17 @@ export class VerticalLevelIndexes {
   readonly crossedLevels: Map<string, ReadonlySet<string>>
   readonly boundingLevels: Map<string, ReadonlySet<string>>
   readonly topLevel: Map<string, ReadonlySet<string>>
-  readonly members: Map<string, LevelMembership>
+  /** The storeys each node reaches that reaches further than its own. */
+  readonly reach: Map<string, LevelReach>
+  /** The scene the lists were last brought up to. */
+  private nodes: Readonly<Record<string, AnyNode>> = {}
+  /** Every node that reaches further than its storey. */
+  readonly members: ReadonlyMap<string, LevelMembership>
   private readonly candidates: Set<string>
   private readonly dirty: Set<string>
   private readonly spatialChanges: Map<string, AnyNode>
   get active() {
-    return this.candidates.size > 0 || this.members.size > 0
+    return this.candidates.size > 0 || this.reach.size > 0
   }
   get pending() {
     return this.dirty.size > 0 || this.spatialChanges.size > 0
@@ -143,7 +228,9 @@ export class VerticalLevelIndexes {
     this.crossedLevels = new Map(source?.crossedLevels)
     this.boundingLevels = new Map(source?.boundingLevels)
     this.topLevel = new Map(source?.topLevel)
-    this.members = new Map(source?.members)
+    this.reach = new Map(source?.reach)
+    this.members = new Memberships(this.reach, () => this.nodes)
+    this.nodes = source?.nodes ?? {}
     this.candidates = new Set(source?.candidates)
     this.dirty = new Set(source?.dirty)
     this.spatialChanges = new Map(source?.spatialChanges)
@@ -193,6 +280,7 @@ export class VerticalLevelIndexes {
         this.spatialChanges.set(`${phase}:${node.id}`, node)
   }
   flush(nodes: Readonly<Record<string, AnyNode>>) {
+    this.nodes = nodes
     if (!this.active) {
       this.dirty.clear()
       this.spatialChanges.clear()
@@ -213,8 +301,7 @@ export class VerticalLevelIndexes {
     }
     if (buildings.size)
       for (const id of this.candidates)
-        if (!this.members.has(id) || buildings.has(this.members.get(id)!.buildingId))
-          this.dirty.add(id)
+        if (!this.reach.has(id) || buildings.has(this.reach.get(id)!.buildingId)) this.dirty.add(id)
     this.spatialChanges.clear()
     if (!this.dirty.size) return
     const update = (
@@ -232,8 +319,8 @@ export class VerticalLevelIndexes {
       }
     }
     for (const id of this.dirty) {
-      const before = this.members.get(id)
-      const after = nodes[id] ? verticalMembership(nodes[id]!, nodes, elevations) : undefined
+      const before = this.reach.get(id)
+      const after = nodes[id] ? levelReach(nodes[id]!, nodes, elevations) : undefined
       if (areSemanticValuesEqual(before, after)) continue
       for (const [member, add] of [
         [before, false],
@@ -244,8 +331,8 @@ export class VerticalLevelIndexes {
         update(this.boundingLevels, member.bounding, id, add)
         update(this.topLevel, member.top, id, add)
       }
-      if (after) this.members.set(id, after)
-      else this.members.delete(id)
+      if (after) this.reach.set(id, after)
+      else this.reach.delete(id)
     }
     this.dirty.clear()
   }

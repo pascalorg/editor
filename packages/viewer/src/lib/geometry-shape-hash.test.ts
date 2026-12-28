@@ -45,3 +45,27 @@ test('the cached hash is invalidated when an attribute version bumps', () => {
   position.needsUpdate = true
   expect(geometryShapeHash(a)).not.toBe(before)
 })
+
+test('a shape turned or mirrored about its middle is another shape', () => {
+  // A seat, its back at one side: as many vertices whichever way it faces.
+  const chair = new BoxGeometry(0.5, 0.9, 0.1).translate(0.1, 0.45, 0.2)
+  const turned = [
+    [-1, 1, -1],
+    [-1, -1, 1],
+    [1, -1, -1],
+    [-1, 1, 1],
+    [1, -1, 1],
+    [1, 1, -1],
+    [-1, -1, -1],
+  ].map(([x, y, z]) => {
+    const geometry = chair.clone()
+    for (const name of ['position', 'normal']) {
+      const { array } = geometry.getAttribute(name)
+      for (let i = 0; i < array.length; i++) array[i]! *= [x!, y!, z!][i % 3]!
+    }
+    return geometry
+  })
+  const shapes = [chair, ...turned]
+  expect(new Set(shapes.map(geometryShapeHash)).size).toBe(shapes.length)
+  expect(sameGeometryShape(chair, chair.clone().rotateY(Math.PI))).toBe(false)
+})

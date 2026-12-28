@@ -6,12 +6,17 @@ import {
   cornerPair,
   createSceneApi,
   initializeWallLayout,
+  LevelNode,
+  porchPartOf,
+  railingWallDefaults,
+  SeparatorNode,
   setWallGeometry,
   structureChangeBatch,
   useLiveNodeOverrides,
   useScene,
   WallNode,
   WindowNode,
+  ZoneNode,
 } from '@pascal-app/core'
 import {
   editByHand,
@@ -30,7 +35,7 @@ import { detectRooms } from './edit-checker'
 import { installEditorScene, level } from './editor-scene'
 import { planHandleDrag } from './plan-handle-drag'
 
-// The walls a move puts in between two others: which of them close again, and what never does.
+// The walls a move puts in between two others: and those a person drew: what a move makes of them.
 
 type At = [number, number]
 const wall = (id: string, start: At, end: At, extra: object = {}) =>
@@ -114,7 +119,7 @@ for (const mode of ['2d', '3d'] as const) {
     walls().filter(({ id }) => !before[id]) as WallNode[]
 
   describe(`${mode} the wall between two halves`, () => {
-    test('one a person drew stays: at it and past it the move is refused, naming it', async () => {
+    test('one a person drew closes too, and undo brings it back', async () => {
       await open(
         [
           wall('front', [0, 9], [5, 9], { name: 'Wall 1' }),
@@ -125,12 +130,9 @@ for (const mode of ['2d', '3d'] as const) {
       )
       const before = nodes()
       await move('front', [2, 9], [2, 8])
-      for (const z of [8, 7]) {
-        await view!.click([2, z])
-        expect(nodes()).toBe(before)
-        expect(inHand()).toBe(true)
-        expect(reason()).toBe('Wall 2 would disappear. Delete or merge it first.')
-      }
+      expect(walls().map(({ id }) => id as string)).toEqual(['wall_front'])
+      act(() => useScene.temporal.getState().undo())
+      expect(nodes()).toEqual(before)
     })
 
     if (mode === '2d')
@@ -151,23 +153,132 @@ for (const mode of ['2d', '3d'] as const) {
         expect(held).toEqual(drawn())
       })
 
+    // What a person changes on it, and what the scene fits to it after the release.
+    const tiles = (artifact: string) => ({
+      kind: 'script',
+      language: 'three',
+      script: 'a'.repeat(64),
+      artifact: artifact.repeat(64),
+      inputs: artifact.repeat(16),
+      manifest: {
+        parts: [],
+        slots: [],
+        bounds: { min: [0, 0, 0], max: [1, 2.5, 0.01] },
+        triangles: 12,
+      },
+    })
     for (const [what, data] of [
       ['its thickness', { thickness: 0.3 }],
       ['its name', { name: 'Wall 999' }],
-      ['its role', { metadata: { roomBoundaryRole: 'partition' } }],
       ['its finish', { slots: { interior: 'library:brick' } }],
+      ['its tiles, fitted to its length', { finishScripts: { a: tiles('b') } }],
     ] as [string, object][])
-      test(`one a move made stays once someone changed ${what}`, async () => {
-        await open(halves())
+      test(`one a move made closes whatever became of ${what}, saved and loaded too`, async () => {
+        for (const loaded of [false, true]) {
+          await open(
+            halves().map((one) => ({ ...one, finishScripts: { a: tiles('c') } }) as WallNode),
+          )
+          const start = nodes()
+          await move('left', [2, 8], [2, 9])
+          const [jog] = madeSince(start)
+          await update(jog!.id, data)
+          if (loaded)
+            await act(async () => {
+              const { nodes, rootNodeIds } = JSON.parse(JSON.stringify(useScene.getState()))
+              useScene.getState().setScene(nodes, rootNodeIds)
+            })
+          const before = nodes()
+          await move('left', [2, 9], [2, 8])
+          expect(nodes()[jog!.id]).toBeUndefined()
+          expect(walls()).toHaveLength(5)
+          expect(Object.values(nodes()).filter(({ type }) => type === 'zone')).toHaveLength(1)
+          act(() => useScene.temporal.getState().undo())
+          expect(nodes()).toEqual(before)
+          await view!.close()
+          stop()
+        }
+      })
+
+    test('what is on it, ends on it or names it keeps it, and is named', async () => {
+      const window = (host: string) =>
+        WindowNode.parse({
+          id: 'window_a',
+          name: 'Window 3',
+          parentId: host,
+          wallId: host,
+          position: [0.5, 1.5, 0],
+          width: 0.4,
+        })
+      const from: [string, (jog: WallNode) => AnyNode][] = [
+        ['Window 3', (jog) => window(jog.id)],
+        [
+          'Post',
+          (jog) =>
+            ColumnNode.parse({
+              id: 'column_a',
+              name: 'Post',
+              parentId: level.id,
+              position: [5, 0, 8.5],
+              metadata: { beside: jog.id },
+            }),
+        ],
+        ['Shelf wall', () => wall('t', [5, 8.5], [7, 8.5], { name: 'Shelf wall' })],
+      ]
+      for (const [name, made] of from) {
+        await open(halves(), [], false)
         const start = nodes()
         await move('left', [2, 8], [2, 9])
         const [jog] = madeSince(start)
-        await update(jog!.id, data)
+        const node = made(jog!)
+        await act(async () => {
+          const { links } = nodes()[jog!.id] as WallNode
+          const own = { mode: 'linked', port: 'start', target: jog!.id, targetPort: 'through' }
+          const back = { mode: 'linked', port: 'through', target: node.id, targetPort: 'start' }
+          const ends = node.type === 'wall'
+          useScene.getState().applyNodeChanges({
+            create: [
+              {
+                node: (ends ? { ...node, links: [own] } : node) as AnyNode,
+                parentId: node.parentId as AnyNodeId,
+              },
+            ],
+            update: ends
+              ? [{ id: jog!.id, data: { links: [...links, back] } as Partial<AnyNode> }]
+              : [],
+          })
+        })
         const before = nodes()
-        await move('left', [2, 9], [2, 8])
+        await act(async () => useEditor.getState().setMovingNode(get('left')))
+        await view!.move([2, 9])
+        await view!.move([2, 8])
+        expect(reason()).toBe(`${name} needs this space.`)
+        await view!.key('Escape')
         expect(nodes()).toBe(before)
-        expect(inHand()).toBe(true)
-        expect(reason()).toContain('would disappear')
+        await view!.close()
+      }
+    })
+
+    for (const painted of [false, true])
+      test(`flush by a hair less closes it${painted ? ', painted' : ''}, a storey above`, async () => {
+        const upper = LevelNode.parse({ id: 'level_up', parentId: level.parentId, level: 1 })
+        const plan = [...halves(0.15), wall('part', [5, 0], [5, 8])]
+        const above = plan.map(({ id, start, end, thickness }) =>
+          wall(`${id.slice(5)}_up`, start, end, { thickness, parentId: upper.id }),
+        )
+        initializeWallLayout(above)
+        await open(plan, [upper, ...above])
+        const start = nodes()
+        await move('left', [2, 8], [2, 9])
+        const [jog] = madeSince(start)
+        if (painted) await update(jog!.id, { slots: { interior: 'library:brick' } })
+        const before = nodes()
+        await act(async () => useEditor.getState().setMovingNode(get('left')))
+        await view!.move([2, 9])
+        await view!.click([2, 7.999999999999999])
+        expect(reason()).toBeNull()
+        expect(nodes()).not.toBe(before)
+        expect(nodes()[jog!.id]).toBeUndefined()
+        expect(get('left').end[1]).toBeCloseTo(8)
       })
 
     test('one a move made closes again, though the halves are not as thick', async () => {
@@ -177,17 +288,6 @@ for (const mode of ['2d', '3d'] as const) {
       expect(madeSince(start)).toHaveLength(1)
       await move('left', [2, 9], [2, 8])
       expect(nodes()).toEqual(start)
-    })
-
-    test('changed and changed back, it closes', async () => {
-      await open(halves())
-      const start = nodes()
-      await move('left', [2, 8], [2, 9])
-      const [jog] = madeSince(start)
-      await update(jog!.id, { thickness: 0.3 })
-      await update(jog!.id, { thickness: jog!.thickness })
-      await move('left', [2, 9], [2, 8])
-      expect(nodes()[jog!.id]).toBeUndefined()
     })
 
     test('moved past where it closes, it is the same wall on the other side', async () => {
@@ -204,26 +304,215 @@ for (const mode of ['2d', '3d'] as const) {
       await move('left', [2, 7], [2, 8])
       expect(nodes()).toEqual(start)
     })
+  })
 
-    test('a mark copied from another wall is no proof', async () => {
-      await open(halves())
-      const start = nodes()
-      await move('left', [2, 8], [2, 9])
-      const [jog] = madeSince(start)
-      await view!.close()
-      stop()
-      const [left, ...rest] = halves()
-      const { connector } = jog!
-      await open([
-        { ...left!, start: [0, 9], end: [5, 9] },
-        wall('copy', jog!.start, jog!.end, { ...jog, id: 'wall_copy', links: [], connector }),
-        ...rest.map((one) => (one.id === 'wall_west' ? { ...one, end: [0, 9] as At } : one)),
-      ])
+  describe(`${mode} a wall pressed to nothing leaves nothing hanging`, () => {
+    const enclosed = () =>
+      Object.values(nodes())
+        .filter(({ type }) => ['zone', 'slab', 'ceiling'].includes(type))
+        .map(({ type }) => type)
+        .sort()
+    const room = () => Object.values(nodes()).find(({ type }) => type === 'zone')!.name
+    /** The wall carried there is refused, for what the words say, and nothing is written. */
+    const refused = async (from: At, to: At, words: string) => {
       const before = nodes()
-      expect(get('copy').connector).toBe(connector!)
-      await move('left', [2, 9], [2, 8])
+      await act(async () => useEditor.getState().setMovingNode(get('front')))
+      await view!.move(from)
+      await view!.click(to)
+      expect(reason()).toBe(words)
       expect(nodes()).toBe(before)
-      expect(reason()).toContain('would disappear')
+      await view!.key('Escape')
+      expect(nodes()).toBe(before)
+    }
+
+    for (const adjoining of [false, true])
+      test(`where a wall carries on in line it closes but does not turn over${adjoining ? ', with a room beside it' : ''}`, async () => {
+        await open([
+          wall('front', [0, 0], [5, 0], { name: 'Front' }),
+          wall('side', [5, 0], [5, 1], { name: 'Side' }),
+          wall('onward', [5, 1], [5, 4], { name: 'Onward' }),
+          wall('back', [5, 4], [0, 4]),
+          wall('west', [0, 4], [0, 0]),
+          ...(adjoining
+            ? [
+                wall('part', [5, 1], [9, 1], { name: 'Onward' }),
+                wall('far', [9, 1], [9, 4]),
+                wall('top', [9, 4], [5, 4]),
+              ]
+            : []),
+        ])
+        const rooms = enclosed()
+        expect(rooms.filter((type) => type === 'zone')).toHaveLength(adjoining ? 2 : 1)
+        await refused([2, 0], [2, 1.5], 'Onward needs this space.')
+        for (const id of ['wall_onward', 'wall_part'])
+          if (nodes()[id]) await update(id, { name: '' })
+        await refused([2, 0], [2, 1.5], 'Side cannot close here.')
+        await move('front', [2, 0], [2, 1])
+        expect(nodes().wall_side).toBeUndefined()
+        expect(enclosed()).toEqual(rooms)
+      })
+
+    test('a step in the railing of a covered porch closes, its posts and beams made anew', async () => {
+      const railing = (id: string, start: At, end: At) =>
+        wall(id, start, end, railingWallDefaults())
+      await open([
+        railing('front', [0, 0], [4, 0]),
+        railing('step', [4, 0], [4, 1]),
+        railing('last', [4, 1], [8, 1]),
+        railing('east', [8, 1], [8, 4]),
+        wall('house', [8, 4], [0, 4]),
+        railing('west', [0, 4], [0, 0]),
+      ])
+      const porch = () => Object.values(nodes()).find(({ type }) => type === 'zone')!
+      await update(porch().id, { roomType: 'porch', hasCeiling: true })
+      const framing = () =>
+        Object.values(nodes()).filter((node) => porchPartOf(node)?.porchOf === porch().id)
+      const beams = () => framing().filter(({ type }) => type === 'beam').length
+      const [rooms, id, stepped] = [enclosed(), porch().id, beams()]
+      expect(rooms).toContain('ceiling')
+      expect(stepped).toBeGreaterThan(0)
+      await move('front', [2, 0], [2, 1])
+      expect(reason()).toBeNull()
+      expect(nodes().wall_step).toBeUndefined()
+      expect(porch().id).toBe(id)
+      expect(enclosed()).toEqual(rooms)
+      expect(beams()).toBeGreaterThan(0)
+      expect(beams()).toBeLessThan(stepped)
+    })
+
+    test('an invisible wall that ends partway along it keeps it, one at the corner does not', async () => {
+      for (const z of [1, 3]) {
+        await open(
+          [
+            wall('front', [0, 0], [5, 0]),
+            wall('return', [5, 0], [5, 3]),
+            wall('top', [5, 3], [9, 3]),
+            wall('far', [9, 3], [9, z === 3 ? 0 : z]),
+          ],
+          [
+            SeparatorNode.parse({
+              id: 'separator_a',
+              name: 'Divider',
+              parentId: level.id,
+              start: [9, z === 3 ? 0 : z],
+              end: [5, z],
+            }),
+          ],
+        )
+        const rooms = enclosed()
+        expect(rooms).toContain('zone')
+        if (z === 1) await refused([2, 0], [2, 3], `${room()} needs this space.`)
+        else {
+          // The corner it ends at is still there.
+          await move('front', [2, 0], [2, 3])
+          expect(nodes().wall_return).toBeUndefined()
+        }
+        expect(enclosed()).toEqual(rooms)
+        await view!.close()
+        stop()
+      }
+    })
+
+    test('a room it closes keeps it, on its curve or where a wall stops just short', async () => {
+      const outline = (curveOffset: number) => [
+        wall('front', [0, 0], [5, 0]),
+        wall('return', [5, 0], [5, 3], { curveOffset }),
+        wall('top', [5, 3], [9, 3]),
+      ]
+      const divider = SeparatorNode.parse({
+        id: 'separator_a',
+        parentId: level.id,
+        start: [9, 1.5],
+        end: [5.5, 1.5],
+      })
+      const seen: number[] = []
+      for (const [walls, extra] of [
+        [[...outline(0.5), wall('far', [9, 3], [9, 1.5])], [divider]],
+        [[...outline(-0.5), wall('far', [9, 3], [9, 1.5])], [divider]],
+        [[...outline(0), wall('far', [9, 3], [9, 1]), wall('part', [9, 1], [5.02, 1])], []],
+      ] as [WallNode[], AnyNode[]][]) {
+        await open(walls, extra)
+        const rooms = enclosed()
+        // The arc bulges one way or the other: the divider only reaches it on one side.
+        if (rooms.includes('zone')) {
+          seen.push(rooms.length)
+          await refused([2, 0], [2, 3], `${room()} needs this space.`)
+          expect(enclosed()).toEqual(rooms)
+        }
+        await view!.close()
+        stop()
+      }
+      expect(seen).toEqual([3, 3])
+    })
+
+    test('a zone drawn by hand, another wall, the level or a collection that names it keeps it', async () => {
+      const own = () => [
+        wall('front', [0, 0], [5, 0]),
+        wall('return', [5, 0], [5, 1], { name: 'Return' }),
+      ]
+      const zone = ZoneNode.parse({
+        id: 'zone_a',
+        name: 'Stage',
+        parentId: level.id,
+        polygon: [
+          [0, 0],
+          [5, 0],
+          [5, 1],
+        ],
+        boundaryWallIds: ['wall_return'],
+      })
+      await open(own(), [zone], false)
+      await refused([2, 0], [2, 1], 'Stage needs this space.')
+      await view!.close()
+      const other = wall('other', [8, 8], [9, 8], {
+        name: 'Other wall',
+        metadata: { beside: 'wall_return' },
+      })
+      await open([...own(), other], [], false)
+      await refused([2, 0], [2, 1], 'Other wall needs this space.')
+      await view!.close()
+      await open(own(), [], false)
+      await act(async () =>
+        useScene.getState().updateNode(level.id, {
+          name: 'Ground',
+          metadata: { beside: 'wall_return' },
+        }),
+      )
+      await refused([2, 0], [2, 1], 'Ground needs this space.')
+      await view!.close()
+      await open(own(), [], false)
+      const collection = { id: 'collection_a', name: 'Lights', nodeIds: [] } as const
+      act(() =>
+        useScene.setState({
+          collections: {
+            collection_a: { ...collection, nodeIds: [], controlNodeId: 'wall_return' as AnyNodeId },
+          },
+        }),
+      )
+      try {
+        await refused([2, 0], [2, 1], 'Lights needs this space.')
+      } finally {
+        act(() => useScene.setState({ collections: {} }))
+      }
+    })
+
+    test('what only names a wall whose id begins alike does not', async () => {
+      await open(
+        [wall('front', [0, 0], [5, 0]), wall('1', [5, 0], [5, 1]), wall('10', [8, 0], [8, 4])],
+        [
+          WindowNode.parse({
+            id: 'window_a',
+            name: 'Other window',
+            parentId: 'wall_10',
+            wallId: 'wall_10',
+            position: [2, 1.5, 0],
+          }),
+        ],
+        false,
+      )
+      await move('front', [2, 0], [2, 1])
+      expect(nodes().wall_1).toBeUndefined()
+      expect(nodes().window_a).toBeDefined()
     })
   })
 

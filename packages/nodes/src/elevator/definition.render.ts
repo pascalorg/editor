@@ -92,7 +92,6 @@ export const elevatorRenderDefinition: NodeRenderDefinition<typeof ElevatorNode>
         centerY: shaftBaseY + shaftHeight / 2,
       }
     },
-    duplicable: true,
     deletable: true,
   },
   // No dirty consumer rebuilds this kind — see NodeDefinition.dirtyTracking.

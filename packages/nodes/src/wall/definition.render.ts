@@ -99,7 +99,6 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
       },
       sides: { faces: 'all' },
     },
-    duplicable: true,
     deletable: true,
     // Declared paintable slots with their default appearance — the same
     // `{ slotId, label, default }` contract every other paintable kind exposes.
@@ -133,6 +132,7 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
           selectionRay: extractWallSelectionRay(event, root, createWallRayHitClassifier(id)),
         }),
     },
+    pure: true,
     supportsBand: true,
     createWorker: createGeometryWorker,
     dependencies: (node, ctx) => {

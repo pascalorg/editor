@@ -39,7 +39,6 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
   capabilities: {
     batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
     presettable: false,
   },

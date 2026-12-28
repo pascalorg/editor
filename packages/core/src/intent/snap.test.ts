@@ -302,6 +302,29 @@ describe('intent snap and follower preview', () => {
   })
 })
 
+test('what hangs on a wall is shown to follow it only where it is carried along', () => {
+  const { doc, wall } = buildFixture()
+  try {
+    const picture = ElementNode.parse({
+      id: 'element_picture',
+      parentId: wall.id,
+      containedIn: wall.parentId,
+      hostedBy: { hostId: wall.id, surfaceId: 'a', cutMode: 'none' },
+      bimClass: 'building-element-proxy',
+      shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+      params: { width: 0.4, depth: 0.05, height: 0.4 },
+      surfaceBinding: { target: wall.id, feature: 'a', u: 1, v: 1.5, pose: 'normal' },
+    })
+    doc.transact(meta, (tx) => tx.createNode(picture, wall.id))
+    const follows = (patch: object) =>
+      doc.previewIntentFollowers([wall.id], new Map([[wall.id, { ...patch }]])).followers
+    expect([...follows({ end: [6, 0] })]).toEqual([])
+    expect([...follows({ thickness: 0.5 })]).toEqual([picture.id])
+  } finally {
+    doc.dispose()
+  }
+})
+
 test('snapping uses the datum indexes even when enumerating the scene is unavailable', () => {
   const { doc, col } = buildFixture()
   const view = doc.view().nodes

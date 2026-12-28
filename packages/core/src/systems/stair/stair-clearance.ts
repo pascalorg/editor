@@ -10,15 +10,15 @@ import { openingSurfaces } from '../automatic-openings'
 import { stairBaseElevation } from './stair-base-elevation'
 import {
   resolveArcStairConstruction,
-  resolveStairConstruction,
+  resolveStairArcLayout,
   resolveStraightStairConstruction,
   type StairArcConstructionPiece,
   stairArcSliceCount,
 } from './stair-construction'
 import { measureStairDetail, STAIR_DETAIL_SURFACE_BUDGET } from './stair-detail-budget'
 import { computeSegmentTransforms, rotateXZ, stairSegments } from './stair-footprint'
-import { resolveStairArcLayout } from './stair-layout'
 import { resolveStairTotalRise } from './stair-rise-query'
+import { resolveStairConstruction } from './stair-structure'
 import { resolveStairWinder, resolveWinderStairConstruction } from './stair-winder'
 
 export type StairBodySurface = {

@@ -1,3 +1,4 @@
+import { isDevelopmentBuild } from '../lib/build-mode'
 import { canonicalOpeningRing } from '../lib/canonical-opening-ring'
 import {
   adjacentLevelId,
@@ -12,8 +13,8 @@ import {
 import { openingShape } from '../lib/opening-outline'
 import type { Ring } from '../lib/polygon-boolean'
 import type { NodePatch } from '../lib/structure-kernel'
-import { queryNodes } from '../runtime/node-queries'
-import { editRecord } from '../runtime/record-edits'
+import { isImmutableNodeRecord, queryNodes } from '../runtime/node-queries'
+import { editRecord, nodeRecordVersion } from '../runtime/record-edits'
 import type {
   AnyNode,
   AnyNodeId,
@@ -418,9 +419,13 @@ export const cutsFloors = (nodes: Record<string, AnyNode>) =>
     hasNativeTrait(n, 'verticalTravel'),
   ) || ownedOpenings(nodes).length > 0
 
-/** The same of the scene before an edit, which every pass over that edit asks for. */
+/**
+ * The same of the scene before an edit, which every pass over that edit asks for: kept while that
+ * scene stays as it is.
+ */
 const cutsBefore = new WeakMap<object, Map<Source | undefined, DesiredCut[]>>()
 function desiredCutsBefore(nodes: Record<string, AnyNode>, source?: Source) {
+  if (!isImmutableNodeRecord(nodes)) return desiredCuts(nodes, source)
   const known = cutsBefore.get(nodes) ?? new Map<Source | undefined, DesiredCut[]>()
   cutsBefore.set(nodes, known)
   const cuts = known.get(source) ?? desiredCuts(nodes, source)
@@ -524,6 +529,9 @@ export function planOwnedFloorOpenings(
   const authored = openings.filter(isDrawnOwnedOpening)
   const placing = new Set(options.placing)
   const previous = options.previous as Record<string, AnyNode> | undefined
+  // What was read of it is kept: a writer that goes on in the same record would not be seen.
+  if (previous && nodeRecordVersion(previous) === undefined && isDevelopmentBuild())
+    Object.freeze(previous)
   const owners =
     options.ownerIds ??
     (previous && options.source !== 'elevator' && !options.skipExistingSurfaces
@@ -560,10 +568,11 @@ export function planOwnedFloorOpenings(
         opening.parentId === levelId &&
         derivedSides(opening).includes(side),
     )
-  const before = ({ ownerId, source }: DesiredCut) =>
-    desiredCutsBefore(previous!, options.source).filter(
-      (cut) => cut.source === source && cut.ownerId === ownerId,
-    )
+  let cutsThen: DesiredCut[] | undefined
+  const before = ({ ownerId, source }: DesiredCut) => {
+    cutsThen ??= desiredCutsBefore(previous!, options.source)
+    return cutsThen.filter((cut) => cut.source === source && cut.ownerId === ownerId)
+  }
   /** Whether the owner passed that storey's floor or ceiling without an opening: somebody took it away. */
   const takenAway = (cut: DesiredCut) => {
     const { parentId } = cut.surface

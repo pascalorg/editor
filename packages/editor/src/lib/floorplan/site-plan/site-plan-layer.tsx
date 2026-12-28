@@ -3,7 +3,8 @@
 import {
   type AnyNodeId,
   type BuildingNode,
-  getEffectiveNode,
+  getDrawnNode,
+  useDrawnOverrides,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
@@ -34,14 +35,14 @@ export function FloorplanSitePlanLayer() {
   // Contributors can read other nodes too. One effective snapshot keeps their
   // previews consistent without writing drag values into the scene.
   const nodes = useScene((s) => s.nodes)
-  const liveOverrides = useLiveNodeOverrides((s) => s.overrides)
+  const liveOverrides = useDrawnOverrides((s) => s.overrides)
 
   const drawing = useMemo(() => {
     const state = useScene.getState()
     const effectiveNodes = liveOverrides.size ? { ...nodes } : nodes
     for (const id of liveOverrides.keys()) {
       const node = nodes[id as AnyNodeId]
-      if (node) effectiveNodes[node.id] = getEffectiveNode(node)
+      if (node) effectiveNodes[node.id] = getDrawnNode(node)
     }
     return buildSitePlanDrawing({
       nodes: effectiveNodes,

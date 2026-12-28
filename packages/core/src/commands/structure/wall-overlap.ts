@@ -8,7 +8,6 @@ import {
   PARALLEL_SINE,
   wallsNear,
 } from '../../systems/wall/wall-bodies'
-import { asConnector } from '../../systems/wall/wall-connector'
 import { isCurvedWall } from '../../systems/wall/wall-curve'
 import { getWallFaceOffsets } from '../../systems/wall/wall-frame'
 import { WALL_MIN_LENGTH, type WallTopologyChanges } from '../../systems/wall/wall-topology'
@@ -203,10 +202,6 @@ export function finishWallEdit(
       [...jogs].flatMap(([jog, of]) => (of === wall ? [jog] : [])),
     )
   finishWallJoins(before, after, levelId, [...jogs.keys()], Object.values(after))
-  for (const id of jogs.keys()) {
-    const jog = after[id]
-    if (isNativeWall(jog)) after[id] = asConnector(jog)
-  }
   return {
     create: Object.values(after)
       .filter((node) => !before[node.id])

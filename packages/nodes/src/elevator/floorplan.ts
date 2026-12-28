@@ -6,8 +6,8 @@ import {
   type GeometryContext,
   resolveElevatorDimensions,
   resolveElevatorServiceLevelIds,
+  useDrawnOverrides,
   useInteractive,
-  useLiveNodeOverrides,
 } from '@pascal-app/core'
 
 /**
@@ -35,7 +35,7 @@ export function buildElevatorFloorplan(
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   // Merge in any live overrides (inspector edits not yet committed).
-  const overrides = useLiveNodeOverrides.getState().get(node.id)
+  const overrides = useDrawnOverrides.getState().get(node.id)
   const display: ElevatorNode = overrides ? ({ ...node, ...overrides } as ElevatorNode) : node
 
   // Service-level gate. If the active level isn't one the elevator

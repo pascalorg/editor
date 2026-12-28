@@ -3,8 +3,8 @@
 import {
   type AnyNodeId,
   type SpawnNode,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useRegistry,
 } from '@pascal-app/core'
 import { createDefaultMaterial, useNodeEvents, useViewer } from '@pascal-app/viewer'
@@ -122,12 +122,12 @@ export const SpawnPreview = ({ layers, node }: { layers?: number; node: SpawnNod
  */
 const SpawnRenderer = ({ node }: { node: SpawnNode }) => {
   const ref = useRef<Group>(null!)
-  const liveOverride = useLiveNodeOverrides((state) => state.get(node.id as AnyNodeId))
+  const liveOverride = useDrawnOverrides((state) => state.get(node.id as AnyNodeId))
   const effectiveNode = useMemo(
     () => (liveOverride ? ({ ...node, ...liveOverride } as SpawnNode) : node),
     [node, liveOverride],
   )
-  const liveTransform = useLiveTransforms((state) => state.get(node.id))
+  const liveTransform = useDrawnTransforms((state) => state.get(node.id))
   const walkthroughMode = useViewer((state) => state.walkthroughMode)
   const renderContext = useViewer((state) => state.renderContext)
 

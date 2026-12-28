@@ -238,3 +238,6 @@ export function getScaledDimensions(item: ItemNode): [number, number, number] {
   const [sx, sy, sz] = item.scale
   return [w * sx, h * sy, d * sz]
 }
+
+/** Let into the ceiling it hangs from, with no cutter of its own. */
+export const isRecessed = ({ asset }: ItemNode) => !!asset?.recessed && asset.attachTo === 'ceiling'

@@ -60,11 +60,14 @@ const afterFrame = new Set<() => void>()
 
 /**
  * Runs `callback` once, after the next frame a viewer engine finishes (its render included):
- * the moment resources the previous frame drew with can be released.
+ * the moment resources the previous frame drew with can be released. Returns what takes it back.
  */
-export function afterNextViewerFrame(callback: () => void, reason = 'after-frame'): void {
+export function afterNextViewerFrame(callback: () => void, reason = 'after-frame'): () => void {
   afterFrame.add(callback)
   requestViewerFrame(reason)
+  return () => {
+    afterFrame.delete(callback)
+  }
 }
 
 /** For the frame loop: called at the end of every frame. */

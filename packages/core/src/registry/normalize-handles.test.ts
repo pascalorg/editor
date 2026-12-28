@@ -4,7 +4,8 @@ import type { HandleDescriptor } from './handles'
 import type { LegacyHandleDescriptor } from './legacy-handles'
 import { normalizeHandleList } from './normalize-handles'
 import { loadPlugin, nodeRegistry, registerNode } from './registry'
-import type { AnyNodeDefinition, SceneApi } from './types'
+import { createSceneApi, type SceneStoreLike } from './scene-api'
+import type { AnyNodeDefinition } from './types'
 
 let restore: () => void
 beforeEach(() => {
@@ -97,7 +98,9 @@ test('a v1 endpoint handle still receives the world point a canonical point drag
     position: [10, 0, 5],
     rotation: [0, Math.PI / 2, 0],
   }
-  const scene = { nodes: () => ({ [parent.id]: parent }) } as unknown as SceneApi
+  const scene = createSceneApi({
+    getState: () => ({ nodes: { [parent.id]: parent } }),
+  } as unknown as SceneStoreLike)
   point!.apply({ parentId: parent.id }, [1, 0, 0], scene)
   expect(received![0]).toBeCloseTo(10)
   expect(received![2]).toBeCloseTo(4)

@@ -1,15 +1,21 @@
 import { create, type StateCreator, type StoreApi } from 'zustand'
 import type { Preview } from '../document/types'
+import { equal } from '../document/values'
 import { liveSceneDocument } from './scene-document-owner'
 
-/** Each legacy preview store owns one channel; other owners remain visible and independently cancellable. */
+const same = <T extends object>(last: object | undefined, value: T) =>
+  last && equal(last, value) ? (last as T) : value
+
+/**
+ * Each legacy preview store owns one channel; other owners remain visible and independently
+ * cancellable. `drawn` is the same store for what draws the scene: empty while a picture is taken,
+ * and with the children each host has then, which nobody holds.
+ */
 export function createTransientFacade<T extends object>(
   owner: string,
   channels: Partial<Record<keyof T, keyof Preview>>,
   config: StateCreator<T>,
-  followersFor?: (
-    overrides: NonNullable<Preview['overrides']>,
-  ) => NonNullable<Preview['overrides']>,
+  followersFor?: (preview: Preview) => NonNullable<Preview['overrides']>,
 ) {
   const transient = liveSceneDocument.transient
   const read = (state: T, preview: Preview | undefined): T => {
@@ -27,6 +33,9 @@ export function createTransientFacade<T extends object>(
     }
     return next
   }
+  const differ = (a: T, b: T) =>
+    Object.keys(channels).some((key) => a[key as keyof T] !== b[key as keyof T])
+  let said: Preview = {}
   let write: StoreApi<T>['setState']
   const store = create<T>((_set, get, api) => {
     write = ((partial: T | Partial<T> | ((state: T) => T | Partial<T>)) => {
@@ -51,31 +60,36 @@ export function createTransientFacade<T extends object>(
   const setState = store.setState
   store.setState = write!
   transient.subscribe(() => {
-    const merged: Preview = {}
-    for (const [, preview] of transient.entries()) {
-      for (const channel of Object.values(channels) as (keyof Preview)[]) {
-        const values = preview[channel]
-        if (!values) continue
-        if (channel === 'overrides') {
-          const overrides = { ...merged.overrides }
-          for (const [id, value] of Object.entries(values))
-            overrides[id] = overrides[id] ? { ...overrides[id], ...value } : value
-          merged.overrides = overrides
-        } else Object.assign(merged, { [channel]: { ...merged[channel], ...values } })
-      }
+    const merged = { ...transient.proposed() }
+    const state = store.getState()
+    if (followersFor && (merged.overrides || merged.transforms)) {
+      const { overrides = {} } = merged
+      const shown = { ...overrides }
+      const known = (state as { overrides?: Map<string, object> }).overrides
+      // What follows from other nodes; what an owner says of this one goes before it.
+      for (const [id, patch] of Object.entries(followersFor(merged)))
+        shown[id] = same(known?.get(id), { ...patch, ...overrides[id] })
+      merged.overrides = shown
     }
-    if (merged.overrides && followersFor) {
-      const followers = followersFor(merged.overrides)
-      if (Object.keys(followers).length) merged.overrides = { ...followers, ...merged.overrides }
-    }
-    const state = store.getState(),
-      next = read(state, merged)
-    if (
-      Object.keys(channels).some(
-        (key) => (state as Record<string, unknown>)[key] !== (next as Record<string, unknown>)[key],
-      )
-    )
-      setState(next)
+    said = merged
+    const next = read(state, merged)
+    if (differ(state, next)) setState(next)
   })
-  return store
+  const drawn = create<T>((_set, get, api) => config(() => {}, get, api))
+  const draw = (told: boolean) => {
+    const last = drawn.getState()
+    const shown = transient.held ? {} : { ...said }
+    if (followersFor && !transient.held) {
+      const known = (last as { overrides?: Map<string, object> }).overrides
+      const overrides: Record<string, object> = { ...shown.overrides }
+      for (const [id, list] of Object.entries(transient.childLists()))
+        overrides[id] = same(known?.get(id), { ...overrides[id], ...list })
+      shown.overrides = overrides as Preview['overrides']
+    }
+    const next = read(last, shown)
+    if (told || differ(last, next)) drawn.setState(next)
+  }
+  store.subscribe(() => draw(true))
+  transient.subscribe(() => draw(false))
+  return Object.assign(store, { drawn })
 }

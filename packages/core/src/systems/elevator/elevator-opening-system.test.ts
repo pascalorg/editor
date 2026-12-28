@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { loadSceneProgressively } from '../../document/progressive-load'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -9,6 +10,7 @@ import {
 } from '../../schema'
 import { type SceneCommit, subscribeSceneCommits } from '../../store/history-control'
 import useScene, { clearSceneHistory } from '../../store/use-scene'
+import { initializeStairOpeningSync } from '../stair/stair-opening-system'
 import { initializeElevatorOpeningSync } from './elevator-opening-system'
 
 type RafFn = (callback: (time: number) => void) => number
@@ -167,5 +169,36 @@ describe('ElevatorOpeningSystem scene commit boundary', () => {
 
     expect(useScene.getState().nodes[ELEVATOR_ID]?.visible).toBe(false)
     expect((useScene.getState().nodes[UPPER_SLAB_ID] as { holes?: unknown[] }).holes).toEqual([])
+  })
+
+  test('a viewer that mounts between two packets of a load waits for the rest', async () => {
+    useScene.getState().updateNode(ELEVATOR_ID, { visible: true } as Partial<AnyNode>)
+    // Out of the elevator's reach, so it comes later.
+    const top = LevelNode.parse({ level: 3 })
+    useScene.getState().createNode(LevelNode.parse({ level: 2 }), BUILDING_ID)
+    useScene.getState().createNode(top, BUILDING_ID)
+    const slab = useScene.getState().nodes[UPPER_SLAB_ID] as { polygon: [number, number][] }
+    useScene.getState().createNode(SlabNode.parse({ polygon: slab.polygon }), top.id)
+    const { nodes, rootNodeIds } = useScene.getState()
+    let packets = 0
+    await loadSceneProgressively(useScene.document, JSON.stringify({ nodes, rootNodeIds }), {
+      activeLevel: GROUND_LEVEL_ID,
+      smallLoadChars: 0,
+      onStage: async (final) => {
+        if (packets++) return
+        expect(final).toBe(false)
+        const stops = [initializeElevatorOpeningSync(), initializeStairOpeningSync()]
+        stopOpeningSync = () => {
+          for (const stop of stops) stop()
+        }
+        await new Promise((resolve) => setTimeout(resolve))
+      },
+    })
+    expect(packets).toBeGreaterThan(1)
+    expect(getOpeningCenter(useScene.getState().nodes)).toEqual([2, 1.5])
+    useScene
+      .getState()
+      .updateNode(ELEVATOR_ID, { position: [1.5, 0, 1.5] } as unknown as Partial<AnyNode>)
+    expect(getOpeningCenter(useScene.getState().nodes)).toEqual([1.5, 1.5])
   })
 })

@@ -9,7 +9,7 @@ import {
 import { HIDDEN_SITE_NOTE } from '../lib/node-visibility'
 import { nodeRegistry } from '../registry'
 import type { Collection } from '../schema/collections'
-import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
 import { SceneMaterial } from '../schema/scene-material'
 import { ANY_NODE_KINDS, AnyNode, type AnyNodeType } from '../schema/types'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
@@ -460,7 +460,7 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
   // file by hand is the likeliest source of a door past the end of its
   // wall. Warning, not error: the scene still loads, it just looks wrong.
   for (const [key, opening] of parsedNodes) {
-    if (!isNativeDoor(opening) && !isNativeWindow(opening)) continue
+    if (!hasNativeTrait(opening, 'wallCut')) continue
     const hostId = opening.parentId ?? opening.wallId
     const wall = hostId ? parsedNodes.get(hostId) : undefined
     if (!isNativeWall(wall)) continue

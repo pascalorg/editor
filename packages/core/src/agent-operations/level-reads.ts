@@ -3,6 +3,7 @@ import { area } from '../lib/polygon-boolean'
 import { porchFramingSettings } from '../lib/porch-framing'
 import { porchPartOf } from '../lib/porch-framing-sync'
 import { roomFloorChoices } from '../lib/room-floor-choices'
+import { declaredClass } from '../registry/registry'
 import { roofFaceOf } from '../registry/roofs'
 import type {
   AnyNode,
@@ -222,7 +223,12 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
     })),
     other: content
       .filter((node) => !SUMMARISED.has(node.type))
-      .map((node) => ({ id: node.id, type: node.type, name: node.name })),
+      .map((node) => ({
+        id: node.id,
+        type: node.type,
+        class: declaredClass(node),
+        name: node.name,
+      })),
   }
 }
 

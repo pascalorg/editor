@@ -5,7 +5,9 @@ import {
   type AnyNodeId,
   CeilingNode,
   clearSceneHistory,
+  collectParticipants,
   getSceneHistoryPauseDepth,
+  isCarried,
   LevelNode,
   nodeRegistry,
   registerNode,
@@ -27,8 +29,6 @@ import { startFloorplanGroupRotate } from '../editor-2d/floorplan-group-move'
 import { startGroupPickUp } from './group-actions'
 import { groupPlanner } from './group-edit'
 import {
-  classifyParticipant,
-  collectParticipants,
   computeGroupPlanBox,
   groupPlanBounds,
   planBoundsCenter,
@@ -138,13 +138,12 @@ describe('group transform participants', () => {
       },
     } as unknown as Record<string, AnyNode>
 
-    expect(classifyParticipant(nodes.elevator_test, 'level_test', nodes)).toBe('scalar')
+    expect(isCarried(nodes.elevator_test, 'level_test', nodes)).toBe(true)
 
     const participants = collectParticipants(['elevator_test'], nodes, 'level_test')
-    expect(participants).toEqual([
+    expect(participants).toMatchObject([
       {
         id: 'elevator_test',
-        kind: 'scalar',
         position: [1, 0, 2],
         rotation: 0,
       },
@@ -178,7 +177,7 @@ describe('group transform participants', () => {
       },
     } as unknown as Record<string, AnyNode>
 
-    expect(classifyParticipant(nodes.elevator_test, 'level_test', nodes)).toBeNull()
+    expect(isCarried(nodes.elevator_test, 'level_test', nodes)).toBe(false)
     expect(collectParticipants(['elevator_test'], nodes, 'level_test')).toEqual([])
   })
 
@@ -203,11 +202,10 @@ describe('group transform participants', () => {
       },
     } as unknown as Record<string, AnyNode>
 
-    expect(classifyParticipant(nodes.elevator_test, 'level_test', nodes)).toBe('scalar')
-    expect(collectParticipants(['elevator_test'], nodes, 'level_test')).toEqual([
+    expect(isCarried(nodes.elevator_test, 'level_test', nodes)).toBe(true)
+    expect(collectParticipants(['elevator_test'], nodes, 'level_test')).toMatchObject([
       {
         id: 'elevator_test',
-        kind: 'scalar',
         position: [3, 0, 4],
         rotation: 0,
       },
@@ -235,11 +233,10 @@ describe('group transform participants', () => {
       },
     } as unknown as Record<string, AnyNode>
 
-    expect(classifyParticipant(nodes.elevator_test, 'level_test', nodes)).toBe('scalar')
-    expect(collectParticipants(['elevator_test'], nodes, 'level_test')).toEqual([
+    expect(isCarried(nodes.elevator_test, 'level_test', nodes)).toBe(true)
+    expect(collectParticipants(['elevator_test'], nodes, 'level_test')).toMatchObject([
       {
         id: 'elevator_test',
-        kind: 'scalar',
         position: [7, 0, 8],
         rotation: 0,
       },
@@ -305,16 +302,15 @@ describe('group transform participants', () => {
       },
     } as unknown as Record<string, AnyNode>
 
-    expect(classifyParticipant(nodes.slab_test, 'level_test', nodes)).toBe('polygon')
-    expect(classifyParticipant(nodes.zone_test, 'level_test', nodes)).toBe('polygon')
+    expect(isCarried(nodes.slab_test, 'level_test', nodes)).toBe(true)
+    expect(isCarried(nodes.zone_test, 'level_test', nodes)).toBe(true)
     // Not in the active level frame → excluded.
-    expect(classifyParticipant(nodes.slab_elsewhere, 'level_test', nodes)).toBeNull()
+    expect(isCarried(nodes.slab_elsewhere, 'level_test', nodes)).toBe(false)
 
     const starts = collectParticipants(['slab_test', 'zone_test'], nodes, 'level_test')
-    expect(starts).toEqual([
+    expect(starts).toMatchObject([
       {
         id: 'slab_test',
-        kind: 'polygon',
         polygon: [
           [0, 0],
           [2, 0],
@@ -331,13 +327,11 @@ describe('group transform participants', () => {
       },
       {
         id: 'zone_test',
-        kind: 'polygon',
         polygon: [
           [0, 0],
           [1, 0],
           [1, 1],
         ],
-        holes: null,
       },
     ])
 
@@ -422,7 +416,7 @@ describe('group transform participants', () => {
 
     // The lamp itself is not level-parented, so it is not an independent
     // participant — it rides its host ceiling.
-    expect(classifyParticipant(nodes.item_lamp, 'level_test', nodes)).toBeNull()
+    expect(isCarried(nodes.item_lamp, 'level_test', nodes)).toBe(false)
 
     const starts = collectParticipants(['ceiling_test'], nodes, 'level_test')
     expect(starts.map((s) => s.id).sort()).toEqual(['ceiling_test', 'item_lamp'])
@@ -491,11 +485,10 @@ describe('group transform participants', () => {
       },
     } as unknown as Record<string, AnyNode>
 
-    expect(classifyParticipant(nodes.elevator_test, 'level_test', nodes)).toBe('scalar')
-    expect(collectParticipants(['elevator_test'], nodes, 'level_test')).toEqual([
+    expect(isCarried(nodes.elevator_test, 'level_test', nodes)).toBe(true)
+    expect(collectParticipants(['elevator_test'], nodes, 'level_test')).toMatchObject([
       {
         id: 'elevator_test',
-        kind: 'scalar',
         position: [5, 0, 6],
         rotation: 0,
       },
@@ -525,11 +518,11 @@ describe('group plan bounds', () => {
     const registry = sceneRegistry.nodes as unknown as Map<string, unknown>
     registry.set('item_plan_bounds_test', item)
     const start = {
-      id: 'item_plan_bounds_test' as AnyNodeId,
-      kind: 'vec3' as const,
-      position: [2, 0, 0] as [number, number, number],
-      rotation: [0, 0, 0] as [number, number, number],
-    }
+      id: 'item_plan_bounds_test',
+      type: 'item',
+      position: [2, 0, 0],
+      rotation: [0, 0, 0],
+    } as unknown as AnyNode
     try {
       const frameInv = level.matrixWorld.clone().invert()
       const built = groupPlanBounds([start], frameInv)

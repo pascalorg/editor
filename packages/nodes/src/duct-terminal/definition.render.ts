@@ -47,7 +47,6 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
-    duplicable: true,
     deletable: true,
     // A floor register rests on top of whatever slab is under it — the
     // generic FloorElevationSystem lifts its mesh Y by the slab's elevation

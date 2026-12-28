@@ -1,5 +1,5 @@
 import type { AnyNode } from '@pascal-app/core'
-import { isNativeDoor, isNativeWall, isNativeWindow } from '@pascal-app/core'
+import { hasNativeTrait, isNativeWall } from '@pascal-app/core'
 
 /** A wall with an outdoor face: the cutaway treats it as a wall seen from outside or inside. */
 export function wallSeenFromOutside(node: AnyNode): boolean {
@@ -11,7 +11,7 @@ export function openingSeenFromOutside(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): boolean {
-  if (!isNativeDoor(node) && !isNativeWindow(node)) return false
+  if (!hasNativeTrait(node, 'wallCut')) return false
   if (node.roofSegmentId) return true
   const host = nodes[node.wallId ?? node.parentId ?? '']
   return host ? wallSeenFromOutside(host) : false

@@ -1,9 +1,9 @@
 import {
   nodeGeometryChanged,
   sceneRegistry,
-  useLiveNodeOverrides,
-  useLiveTerrain,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTerrain,
+  useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
@@ -207,9 +207,9 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
           invalidate()
         }
       }),
-      useLiveTransforms.subscribe(invalidate),
-      useLiveNodeOverrides.subscribe(invalidate),
-      useLiveTerrain.subscribe(invalidate),
+      useDrawnTransforms.subscribe(invalidate),
+      useDrawnOverrides.subscribe(invalidate),
+      useDrawnTerrain.subscribe(invalidate),
     ]
     return () => {
       for (const stop of stops) stop()

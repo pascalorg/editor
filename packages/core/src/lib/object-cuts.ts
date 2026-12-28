@@ -3,9 +3,9 @@ import type { CutsContext, GeometryContext } from '../registry/types'
 import { nodeQueryOrder, queryNodes } from '../runtime/node-queries'
 import type { AnyNode, CeilingNode, CutIntent, LevelNode, RockNode, SlabNode } from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
-import { getScaledDimensions } from '../schema/nodes/item'
-import { getEffectiveNode } from '../store/use-live-node-overrides'
-import useLiveTransforms from '../store/use-live-transforms'
+import { getScaledDimensions, isRecessed } from '../schema/nodes/item'
+import { posedNode } from '../store/shown-tree'
+import { useDrawnTransforms } from '../store/use-live-transforms'
 import { resolveCutterHost } from './cutter-host'
 import { cutRing, cutsOnHost, throughCut } from './host-cuts'
 import { rockHolesIn, rockSiteChain, rocksOf } from './rock-cuts'
@@ -13,10 +13,13 @@ import { effectiveBuilding, effectiveRock } from './rock-live'
 
 type Surface = CeilingNode | SlabNode
 
+/** The node as a gesture shows it now, for what others are built from: builders read only what they are given. */
 export function getEffectiveCutterNode(node: AnyNode): AnyNode {
-  const effective = getEffectiveNode(node)
-  const live = useLiveTransforms.getState().get(node.id)
-  if (!live || effective.type !== 'item') return effective
+  if (node.type === 'rock') return effectiveRock(node)
+  if (node.type === 'building') return effectiveBuilding(node)
+  const effective = posedNode(node)
+  const live = useDrawnTransforms.getState().get(node.id)
+  if (!live || live.hostLocal || effective.type !== 'item') return effective
   // Ceiling drags publish building-local Y; the mounting depth stays host-relative.
   return {
     ...effective,
@@ -34,40 +37,25 @@ export function getEffectiveCutterNode(node: AnyNode): AnyNode {
  */
 function rockNeighbourhood(surface: Surface, context: GeometryContext): Record<string, AnyNode> {
   if (!isNativeSlab(surface)) return {}
-  const resolve = (id: string) =>
-    context.sceneNodes
-      ? context.sceneNodes[id as AnyNode['id']]
-      : context.resolve(id as AnyNode['id'])
+  const resolve = (id: string) => context.resolve(id as AnyNode['id'])
   const chain = rockSiteChain(context.parent ?? undefined, resolve)
   if (!chain) return {}
   const { site, building } = chain
   const children = (ids: readonly string[]) =>
     ids.map(resolve).filter((node): node is AnyNode => !!node)
-  const rocks = children(site.children)
-    .filter((node): node is RockNode => node.type === 'rock')
-    .map((rock) => (context.sceneNodes ? rock : effectiveRock(rock)))
+  const byId = (nodes: AnyNode[]) => Object.fromEntries(nodes.map((node) => [node.id, node]))
+  const rocks = rocksOf(site.id, byId(children(site.children)))
   if (!rocks.length) return {}
-  const levels = children(building.children).filter(
-    (node): node is LevelNode => node.type === 'level',
-  )
+  const levels = queryNodes<LevelNode>(byId(children(building.children)), { type: 'level' })
   // Upper storeys inherit the construction lifts of the storeys below.
   const construction = levels.flatMap((storey) => children(storey.children))
   const zones = construction.flatMap((node) =>
     isNativeSlab(node) ? children(node.zoneIds ?? []) : [],
   )
-  return Object.fromEntries(
-    [
-      context.sceneNodes ? building : effectiveBuilding(building),
-      site,
-      ...levels,
-      ...construction,
-      ...zones,
-      ...rocks,
-    ].map((node) => [node.id, node]),
-  )
+  return byId([building, site, ...levels, ...construction, ...zones, ...rocks])
 }
 
-/** Only the host's neighbourhood is needed; pure builders need no scene store. */
+/** Only the host's neighbourhood is needed, as the context shows it. */
 export function cutterContextNodes(
   surface: Surface,
   context: GeometryContext,
@@ -82,10 +70,8 @@ export function cutterContextNodes(
     ...(parent && 'children' in parent ? parent.children : []),
     ...('children' in surface ? surface.children : []),
   ]) {
-    const node = context.sceneNodes
-      ? context.sceneNodes[id as AnyNode['id']]
-      : context.resolve(id as AnyNode['id'])
-    if (node) nodes[node.id] = context.sceneNodes ? node : getEffectiveCutterNode(node)
+    const node = context.resolve(id as AnyNode['id'])
+    if (node) nodes[node.id] = node
   }
   return nodes
 }
@@ -93,8 +79,7 @@ export function cutterContextNodes(
 export function itemCuts(node: AnyNode, { nodes, host }: CutsContext): CutIntent[] {
   if (node.type !== 'item') return []
   const cutters = node.source?.manifest.cutters ?? []
-  const recessed = node.asset?.recessed && node.asset.attachTo === 'ceiling'
-  if (!cutters.length && !recessed) return []
+  if (!cutters.length && !isRecessed(node)) return []
   const cos = Math.cos(node.rotation[1]),
     sin = Math.sin(node.rotation[1])
   const point = (x: number, z: number): [number, number] => [
@@ -155,11 +140,10 @@ export function hostedCutterHoles(
   }
   const cuts = candidates.flatMap((child) =>
     cutsOnHost(surface, child, nodes, (node, ctx) => {
-      if (node.type === 'item') return itemCuts(node, ctx)
       // API v1 plugins can still supply a projected outline.
       const ring =
         !floor && nodeRegistry.forNode(node)?.capabilities.ceilingCut?.buildCeilingHole(node)
-      return ring ? [throughCut(surface.id, 'underside', ring)] : []
+      return ring ? [throughCut(surface.id, 'underside', ring)] : itemCuts(node, ctx)
     }),
   )
   if (floor) {

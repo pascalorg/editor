@@ -3,9 +3,13 @@ import {
   editRecord,
   findLevelAncestorId,
   floorplanLevelNodes,
+  getFloorStackedPosition,
+  getHostRefFields,
   hasNoOpeningChart,
+  NO_SURFACE_LINKS,
   nodeAlignmentAnchors,
   nodeRecordVersion,
+  nodeRegistry,
   PlanBoundsIndex,
   placementSurfaceHosts,
   polygonBounds,
@@ -16,6 +20,7 @@ import {
   worldPoses,
 } from '@pascal-app/core'
 import { frame, transformPoint } from '@pascal-app/core/procedural-items'
+import { Euler, Matrix4, Vector3 } from 'three'
 import { drawnPoints } from './drawing-translation'
 import { nodeWith } from './node-with'
 
@@ -60,6 +65,60 @@ export const turnedOut = (way: readonly number[], id: Id, nodes: Nodes) =>
   poseOf(id, nodes).axes.reduce<Point>((sum, axis, i) => along(sum, axis, way[i]!), [0, 0, 0])
 export const turnedIn = (way: readonly number[], id: Id, nodes: Nodes) =>
   poseOf(id, nodes).axes.map((axis) => dot(axis, way)) as Point
+
+/** What says what holds a node: its relations, and what its kind calls its host. */
+export const hostFields = (node: AnyNode): readonly string[] => {
+  const definition = nodeRegistry.forNode(node)
+  return [...RELATIONS, ...(definition ? getHostRefFields(definition) : [])]
+}
+const RELATIONS = [
+  'surfaceBinding',
+  'hostedBy',
+  'partOf',
+  'containedIn',
+  ...Object.keys(NO_SURFACE_LINKS),
+]
+
+/**
+ * The node hung from `parentId`, held by nothing, where it stands; or where it is `pointed`: its
+ * position is a place under `parentId` then, whatever floor is there.
+ */
+export function hungFrom(
+  parentId: string | null,
+  node: AnyNode & { position: Point },
+  nodes: Nodes,
+  pointed: boolean,
+): typeof node {
+  const there = editRecord(nodes) as Record<string, AnyNode>
+  there[node.id] = node
+  const pose = relativeSurfaceFrame(poseOf(node.id, there), poseOf(parentId, nodes))
+  const position = pointed ? node.position : pose.position
+  const [x, y, z] = new Euler().setFromRotationMatrix(
+    new Matrix4().makeBasis(
+      ...(pose.axes.map((axis) => new Vector3(...axis)) as [Vector3, Vector3, Vector3]),
+    ),
+  )
+  const [side, up] = pose.axes
+  const said = 'rotation' in node ? node.rotation : 0
+  const was = (Array.isArray(said) ? said[1] : said) ?? 0
+  // The turn it has by the way its side points, told as the node tells it: a full turn stays one.
+  const turn = Math.atan2(-side[2], side[0]) - was
+  const yaw = was + Math.atan2(Math.sin(turn), Math.cos(turn))
+  const free = nodeWith(
+    node,
+    Object.fromEntries(hostFields(node).flatMap((key) => (key in node ? [[key, undefined]] : []))),
+    { parentId },
+  )
+  // What stands is drawn as high as the floor under it: that is in the pose already.
+  there[node.id] = free
+  const lifted = getFloorStackedPosition({ node: free, nodes: there, position })
+  return nodeWith(free, {
+    position: less(position, less(lifted, position)),
+    ...('rotation' in node && {
+      rotation: !Array.isArray(said) ? yaw : up[1] > 1 - 1e-9 ? [0, yaw, 0] : [x, y, z],
+    }),
+  }) as typeof node
+}
 
 /** A pointer: along its ray in 3D; at a point in plan, which tells no height. */
 export type PlacePointer = { origin: Point; direction: Point } | { at: Point }

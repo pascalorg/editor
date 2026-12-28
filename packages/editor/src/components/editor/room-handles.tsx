@@ -64,6 +64,7 @@ import { ARROW_COLOR, ARROW_SCALE, HandleArrow } from './handles/handle-arrow'
 import { resolveResizeSnapValue } from './handles/resize-snap'
 import { formatMeasurement } from './measurement-pill'
 import { useSelectedWallDimensions } from './room-handles-2d'
+import { SaidLabel } from './said-label'
 import { WallPushArrow } from './wall-push-arrow'
 
 const PILL =
@@ -397,13 +398,13 @@ function MezzanineEdgeDragPreview({ drag }: { drag: MezzanineEdgeDrag }) {
         />
       )}
       <Html center position={[at[0], drag.elevation + 0.45, at[1]]} zIndexRange={[25, 0]}>
-        <div className={PILL}>
-          {drag.message ? (
-            <span className="font-medium text-red-500">{drag.message}</span>
-          ) : (
+        {drag.message ? (
+          <SaidLabel refused>{drag.message}</SaidLabel>
+        ) : (
+          <div className={PILL}>
             <span className="font-medium text-foreground">{signed}</span>
-          )}
-        </div>
+          </div>
+        )}
       </Html>
     </group>
   )
@@ -817,17 +818,13 @@ export function RoomHandleDragPreview3D() {
     <group>
       <RoomDimensionLines3D dimensions={drag.dimensions} />
       <Html center position={[at[0], drag.height + 0.45, at[1]]} zIndexRange={[25, 0]}>
-        <div className={PILL}>
-          {drag.message ? (
-            <span
-              className={`whitespace-pre-line font-medium ${drag.refused ? 'text-red-500' : 'text-foreground'}`}
-            >
-              {drag.message}
-            </span>
-          ) : (
+        {drag.message ? (
+          <SaidLabel refused={drag.refused}>{drag.message}</SaidLabel>
+        ) : (
+          <div className={PILL}>
             <span className="font-medium text-foreground">{signed}</span>
-          )}
-        </div>
+          </div>
+        )}
       </Html>
     </group>
   )
