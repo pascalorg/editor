@@ -165,7 +165,10 @@ export function shouldIgnoreCompetingOriginSlab(
  * Pass 2: otherwise fall back to overhanging footprints whose highest
  * non-overhead competing origin slab (`otherElevation <= hostMin + epsilon`)
  * does not sit strictly below `hostMin - epsilon`, covering bare-ground
- * overhangs, standalone flush toe floors, and stacked subfloor + flush toe floors.
+ * overhangs, standalone flush toe floors, and stacked subfloor + flush toe
+ * floors; when multiple overhanging contacts pass, revalidate higher contacts
+ * against the lowest genuine overhang anchor (`anchorCap`) so narrow crown
+ * nicks under near-crown mezzanines cannot raise the cap.
  */
 export function getPinnedSlopedOriginCap(
   host: SlabNode,
@@ -188,6 +191,7 @@ export function getPinnedSlopedOriginCap(
     }
   }
   if (originMax !== Number.NEGATIVE_INFINITY) return originMax
+  const validOverhanging: Array<{ footprint: Footprint; elevation: number }> = []
   for (const footprint of overhanging) {
     const [px, , pz] = footprint.position
     const hostMin = getSlabMinElevationForFootprint(host, footprint, hostPolygon)
@@ -207,7 +211,26 @@ export function getPinnedSlopedOriginCap(
     ) {
       continue
     }
-    const elevation = getSlabSupportElevationForFootprint(host, footprint, hostPolygon)
+    validOverhanging.push({
+      footprint,
+      elevation: getSlabSupportElevationForFootprint(host, footprint, hostPolygon),
+    })
+  }
+  if (validOverhanging.length === 0) return undefined
+  if (validOverhanging.length === 1) return validOverhanging[0]!.elevation
+  const anchorCap = Math.min(...validOverhanging.map((entry) => entry.elevation))
+  for (const { footprint, elevation } of validOverhanging) {
+    if (
+      isSlabCrownNickedForFootprint(
+        host,
+        getCompetingSlabs(footprint),
+        footprint,
+        getPolygon,
+        anchorCap,
+      )
+    ) {
+      continue
+    }
     if (elevation > originMax) originMax = elevation
   }
   return originMax !== Number.NEGATIVE_INFINITY ? originMax : undefined

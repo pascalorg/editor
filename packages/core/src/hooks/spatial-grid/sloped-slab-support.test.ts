@@ -2682,17 +2682,25 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         supportSlabId: holeRamp.id,
         children: [toeSeg1.id, toeSeg2.id, toeSeg3.id],
       })
-      activeFootprints = [fpToeOverhang, fp2]
       const toeSetups: Array<{ key: string; slabs: SlabNode[] }> = [
         { key: 'bg', slabs: [] },
         { key: 'fl', slabs: [flushToeFloor] },
         { key: 'st', slabs: [subFloorToe, flushToeFloor] },
       ]
+      const crownCases: Array<{ cx: number; mezzElev: number }> = [
+        { cx: 4.35, mezzElev: 4.05 },
+        { cx: 4.35, mezzElev: 4.1 },
+        { cx: 4.43, mezzElev: 4.05 },
+        { cx: 4.47, mezzElev: 4.1 },
+      ]
       for (const toeSetup of toeSetups) {
-        for (const mezzElev of [4.05, 4.1]) {
+        for (const { cx, mezzElev } of crownCases) {
+          const fpCrown = { ...fp2, position: [cx, 0, 1.0] as [number, number, number] }
+          activeFootprints = [fpToeOverhang, fpCrown]
+          const shiftedSeg2 = { ...toeSeg2, length: cx - 0.5 - 0.15 }
           const mezzAt = SlabNode.parse({
             ...lowLanding,
-            id: `slab_cn_toe_mezz_${toeSetup.key}_${Math.round(mezzElev * 100)}`,
+            id: `slab_cn_toe_mezz_${toeSetup.key}_${Math.round(cx * 100)}_${Math.round(mezzElev * 100)}`,
             elevation: mezzElev,
             thickness: 0.15,
           })
@@ -2764,7 +2772,7 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
             ...Object.fromEntries(stairToeSlabs.map((s) => [s.id, s])),
             [toeStair.id]: toeStair,
             [toeSeg1.id]: toeSeg1,
-            [toeSeg2.id]: toeSeg2,
+            [toeSeg2.id]: shiftedSeg2,
             [toeSeg3.id]: toeSeg3,
           }
           expect(stairBaseElevation(toeStair, stairToeNodes, levelId)).toBeCloseTo(0.25, 6)
