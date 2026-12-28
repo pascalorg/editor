@@ -1,23 +1,11 @@
-import { useMemo } from 'react'
-import { useDrawnOverrides } from './use-live-node-overrides'
-import { type LiveTransform, useDrawnTransforms } from './use-live-transforms'
+'use client'
 
-/** A host-local live transform written over the node's own position and yaw. */
-export function withHostLocalTransform<T>(node: T, transform: LiveTransform | undefined): T {
-  if (!transform?.hostLocal) return node
-  const fields = node as { position?: unknown; rotation?: unknown }
-  if (!Array.isArray(fields.position)) return node
-  const rotation = fields.rotation
-  return {
-    ...node,
-    position: transform.position,
-    rotation: Array.isArray(rotation)
-      ? [rotation[0], transform.rotation, rotation[2]]
-      : typeof rotation === 'number'
-        ? transform.rotation
-        : rotation,
-  }
-}
+import { useMemo, useSyncExternalStore } from 'react'
+import type { AnyNode } from '../schema/types'
+import { shownNode, withHostLocalTransform } from './shown-tree'
+import { useDrawnOverrides } from './use-live-node-overrides'
+import { useDrawnTransforms } from './use-live-transforms'
+import { useNode } from './use-scene-nodes'
 
 /**
  * The node as a live gesture shows it: its override fields and its host-local
@@ -35,4 +23,11 @@ export function useLiveNode<T extends { id: string }>(node: T | undefined): T | 
       node && withHostLocalTransform(override ? ({ ...node, ...override } as T) : node, transform),
     [node, override, transform],
   )
+}
+
+/** `shownNode`, for what subscribes to it. */
+export function useShownNode(id: string | null | undefined): AnyNode | undefined {
+  useNode(id)
+  const read = () => shownNode(id)
+  return useSyncExternalStore(useDrawnOverrides.subscribe, read, read)
 }

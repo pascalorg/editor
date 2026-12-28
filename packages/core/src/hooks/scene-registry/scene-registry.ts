@@ -1,6 +1,3 @@
-'use client'
-
-import { useLayoutEffect } from 'react'
 import type * as THREE from 'three'
 
 // `byType` is a Proxy-backed Map keyed by kind. Sets are created lazily on
@@ -114,25 +111,4 @@ export const sceneRegistry = {
       set.clear()
     }
   },
-}
-
-export function useRegistry(id: string, type: string, ref: React.RefObject<THREE.Object3D>) {
-  useLayoutEffect(() => {
-    const obj = ref.current
-    if (!obj) return
-
-    // 1. Add to master map
-    sceneRegistry.nodes.set(id, obj)
-
-    // 2. Add to type-specific set — Proxy auto-creates on first access.
-    sceneRegistry.byType[type]!.add(id)
-
-    // 3. Cleanup when component unmounts
-    return () => {
-      if (sceneRegistry.nodes.get(id) === obj) {
-        sceneRegistry.nodes.delete(id)
-        sceneRegistry.byType[type]!.delete(id)
-      }
-    }
-  }, [id, type, ref])
 }

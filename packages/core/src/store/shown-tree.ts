@@ -1,13 +1,25 @@
-'use client'
-
-import { useSyncExternalStore } from 'react'
 import { equal } from '../document/values'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { liveSceneDocument } from './scene-document-owner'
-import { withHostLocalTransform } from './use-live-node'
 import { getDrawnNode, useDrawnOverrides } from './use-live-node-overrides'
-import { useDrawnTransforms } from './use-live-transforms'
-import { useNode } from './use-scene-nodes'
+import { type LiveTransform, useDrawnTransforms } from './use-live-transforms'
+
+/** A host-local live transform written over the node's own position and yaw. */
+export function withHostLocalTransform<T>(node: T, transform: LiveTransform | undefined): T {
+  if (!transform?.hostLocal) return node
+  const fields = node as { position?: unknown; rotation?: unknown }
+  if (!Array.isArray(fields.position)) return node
+  const rotation = fields.rotation
+  return {
+    ...node,
+    position: transform.position,
+    rotation: Array.isArray(rotation)
+      ? [rotation[0], transform.rotation, rotation[2]]
+      : typeof rotation === 'number'
+        ? transform.rotation
+        : rotation,
+  }
+}
 
 const placed = new WeakMap<object, AnyNode>()
 
@@ -55,10 +67,4 @@ export function shownHosted(id: AnyNodeId): AnyNode[] {
     const node = stored && posedNode(stored)
     return node && 'hostedBy' in node && node.hostedBy?.hostId === id ? node : []
   })
-}
-
-export function useShownNode(id: string | null | undefined): AnyNode | undefined {
-  useNode(id)
-  const read = () => shownNode(id)
-  return useSyncExternalStore(useDrawnOverrides.subscribe, read, read)
 }

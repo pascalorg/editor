@@ -128,16 +128,14 @@ export {
   holdHiddenWallPointerEvents,
 } from './events/hidden-wall-pointer-hold'
 export { type ItemClipEntry, itemClipRegistry } from './hooks/scene-registry/item-clip-registry'
-export {
-  sceneRegistry,
-  useRegistry,
-} from './hooks/scene-registry/scene-registry'
+export { sceneRegistry } from './hooks/scene-registry/scene-registry'
 export {
   nearestSoundEmitter,
   registerSoundEmitter,
   type SoundEmitter,
   soundEmitterRegistry,
 } from './hooks/scene-registry/sound-emitter-registry'
+export { useRegistry } from './hooks/scene-registry/use-registry'
 export {
   blockBounds,
   cabinetDuplicateWorldPose,
@@ -1312,7 +1310,7 @@ export {
   type ScenePreview,
   subscribeScenePreview,
 } from './store/scene-preview'
-export { posedNode, shownHosted, shownNode, useShownNode } from './store/shown-tree'
+export { posedNode, shownHosted, shownNode, withHostLocalTransform } from './store/shown-tree'
 export { leaveInspectedField, useInspectedField } from './store/use-inspected-field'
 export {
   type ControlValue,
@@ -1328,7 +1326,7 @@ export {
   type WindowAnimationState,
   type WindowInteractiveState,
 } from './store/use-interactive'
-export { useLiveNode, withHostLocalTransform } from './store/use-live-node'
+export { useLiveNode, useShownNode } from './store/use-live-node'
 export {
   default as useLiveNodeOverrides,
   getDrawnNode,
