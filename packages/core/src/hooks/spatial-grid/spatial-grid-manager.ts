@@ -1167,9 +1167,8 @@ export class SpatialGridManager {
       hasSlabSlope(slab) &&
       !pointInSolidSlab(position[0], position[2], renderedPolygon, slab.holes)
     ) {
+      const slabMin = getSlabMinElevationForFootprint(slab, footprint, renderedPolygon)
       let originFloorElevation = Number.NEGATIVE_INFINITY
-      const cap =
-        maxElevation != null ? Math.max(maxElevation, supportElevation) : Number.POSITIVE_INFINITY
       for (const otherStored of this.slabCandidates(
         levelId,
         slabMap,
@@ -1179,21 +1178,22 @@ export class SpatialGridManager {
         if (other.id === slab.id) continue
         if (!this.slabSupportsFootprint(levelId, other, position, dimensions, rotation)) continue
         const otherPolygon = this.getRenderedSlabPolygon(levelId, other)
+        if (!pointInSolidSlab(position[0], position[2], otherPolygon, other.holes)) continue
+        const otherMin = getSlabMinElevationForFootprint(other, footprint, otherPolygon)
+        const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
         if (
-          maxElevation != null &&
-          getSlabMinElevationForFootprint(other, footprint, otherPolygon) >
-            cap + SUPPORT_ELEVATION_EPSILON
+          maxElevation != null
+            ? otherMin > maxElevation + SUPPORT_ELEVATION_EPSILON &&
+              otherElevation >= slabMin - SUPPORT_ELEVATION_EPSILON
+            : otherElevation > supportElevation + SUPPORT_ELEVATION_EPSILON
         ) {
           continue
         }
-        if (!pointInSolidSlab(position[0], position[2], otherPolygon, other.holes)) continue
-        const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
         if (otherElevation > originFloorElevation) originFloorElevation = otherElevation
       }
       if (
         originFloorElevation !== Number.NEGATIVE_INFINITY &&
-        getSlabMinElevationForFootprint(slab, footprint, renderedPolygon) >
-          originFloorElevation + SUPPORT_ELEVATION_EPSILON
+        slabMin > originFloorElevation + SUPPORT_ELEVATION_EPSILON
       ) {
         return null
       }

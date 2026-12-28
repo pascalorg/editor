@@ -66,6 +66,8 @@ export function resolveSupportSlabPatch(
     return { supportSlabId: GROUND_SUPPORT_ID }
   }
   if (options?.preferredSlabId) {
+    let preferredEligible = false
+    let preferredMaxElevation = Number.NEGATIVE_INFINITY
     for (const footprint of footprints) {
       const position = footprint.position ?? (node as { position?: unknown }).position
       if (!Array.isArray(position) || position.length !== 3) continue
@@ -79,7 +81,6 @@ export function resolveSupportSlabPatch(
         maxElevation,
       )
       if (elevation !== null) {
-        const rawPreferred = nodes[options.preferredSlabId]
         const preferredNode = activeSpatialGrid().getEffectiveSlabById(
           parent.id,
           options.preferredSlabId,
@@ -102,8 +103,37 @@ export function resolveSupportSlabPatch(
           maxElevation == null ||
           elevation - slopeDrop <= maxElevation + SUPPORT_ELEVATION_EPSILON
         ) {
-          return { supportSlabId: options.preferredSlabId }
+          preferredEligible = true
+          if (elevation > preferredMaxElevation) preferredMaxElevation = elevation
         }
+      }
+    }
+    if (preferredEligible) {
+      if (maxElevation == null || footprints.length <= 1) {
+        return { supportSlabId: options.preferredSlabId }
+      }
+      let otherMaxElevation = Number.NEGATIVE_INFINITY
+      for (const footprint of footprints) {
+        const position = footprint.position ?? (node as { position?: unknown }).position
+        if (!Array.isArray(position) || position.length !== 3) continue
+        const pos = position as [number, number, number]
+        const support = activeSpatialGrid().getSlabSupportForItem(
+          parent.id,
+          pos,
+          footprint.dimensions,
+          footprint.rotation,
+          maxElevation,
+        )
+        if (
+          support.slabId &&
+          support.slabId !== options.preferredSlabId &&
+          support.elevation > otherMaxElevation
+        ) {
+          otherMaxElevation = support.elevation
+        }
+      }
+      if (preferredMaxElevation >= otherMaxElevation - SUPPORT_ELEVATION_EPSILON) {
+        return { supportSlabId: options.preferredSlabId }
       }
     }
   }

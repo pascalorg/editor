@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { authorScene } from '../../agent-operations/author-scene'
 import { authorScenePayload } from '../../agent-tools/author-scene'
+import { electedIntentPlate, floorSupport } from '../../lib/floor-placed-intent'
 import {
   floorFinishTopAt,
   slabScriptSurface,
@@ -47,6 +48,7 @@ import { SpatialGridManager, spatialGridManager } from './spatial-grid-manager'
 import { countBulkSlabChanges, markSlabChangeDependents } from './spatial-grid-sync'
 import {
   resolveFenceConstructionSupport,
+  resolveFenceSupportSlabPatch,
   resolveSupportSlabPatch,
   resolveWallSupportSlabPatch,
 } from './support-host-patch'
@@ -2056,6 +2058,196 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       expect(resolveSupportSlabPatch(commitItem, commitNodes, { maxElevation: 1.1 })).toEqual({
         supportSlabId: commitLanding.id,
       })
+
+      // 5) Overhead mezzanine at 4.05, 4.1, and 4.5 above low landing (0) and mid landing (2.0):
+      // preview -> commit -> uncapped pinned read must all reject the 4.1 crown nick.
+      activeFootprints = [fp1, fp2]
+      for (const mezzElev of [4.05, 4.1, 4.5]) {
+        const mezzAt = SlabNode.parse({
+          ...lowLanding,
+          id: `slab_cn_mezz_${Math.round(mezzElev * 100)}`,
+          elevation: mezzElev,
+          thickness: 0.15,
+        })
+        for (const landing of [lowLanding, midLanding]) {
+          spatialGridManager.clearLevel(levelId)
+          const roundTripNodes: Record<string, AnyNode> = {
+            [level.id]: {
+              ...level,
+              children: [ramp.id, landing.id, mezzAt.id, unpinnedItem.id],
+            },
+            [ramp.id]: ramp,
+            [landing.id]: landing,
+            [mezzAt.id]: mezzAt,
+            [unpinnedItem.id]: unpinnedItem,
+          }
+          spatialGridManager.handleNodeCreated(ramp, levelId)
+          spatialGridManager.handleNodeCreated(landing, levelId)
+          spatialGridManager.handleNodeCreated(mezzAt, levelId)
+
+          expect(
+            spatialGridManager.getHostSlabElevationForFootprint(
+              levelId,
+              ramp.id,
+              fp2.position,
+              fp2.dimensions,
+              fp2.rotation,
+              1.1,
+            ),
+          ).toBeNull()
+          expect(
+            getFloorPlacedElevation({
+              node: unpinnedItem,
+              nodes: roundTripNodes,
+              position: unpinnedItem.position,
+              rotation: unpinnedItem.rotation,
+              maxElevation: 1.1,
+            }),
+          ).toBeCloseTo(1.1, 6)
+          if (mezzElev === 4.5) {
+            const committed = resolveSupportSlabPatch(unpinnedItem, roundTripNodes, {
+              maxElevation: 1.1,
+            })
+            expect(committed.supportSlabId).toBe(ramp.id)
+            const committedNode = { ...unpinnedItem, ...committed }
+            expect(
+              getFloorPlacedElevation({
+                node: committedNode,
+                nodes: { ...roundTripNodes, [unpinnedItem.id]: committedNode },
+                position: committedNode.position,
+                rotation: committedNode.rotation,
+              }),
+            ).toBeCloseTo(1.1, 6)
+          }
+        }
+
+        // Fence preferred-host check under mezzanine at 4.05/4.1/4.5 with cap 3.95
+        spatialGridManager.clearLevel(levelId)
+        const nickFence = FenceNode.parse({
+          id: 'fence_cn_nick',
+          parentId: levelId,
+          start: [3.85, 1.0],
+          end: [4.85, 1.0],
+          thickness: 0.1,
+          t: 0.8,
+        })
+        const fenceNodes: Record<string, AnyNode> = {
+          [level.id]: { ...level, children: [ramp.id, lowLanding.id, mezzAt.id, nickFence.id] },
+          [ramp.id]: ramp,
+          [lowLanding.id]: lowLanding,
+          [mezzAt.id]: mezzAt,
+          [nickFence.id]: nickFence,
+        }
+        spatialGridManager.handleNodeCreated(ramp, levelId)
+        spatialGridManager.handleNodeCreated(lowLanding, levelId)
+        spatialGridManager.handleNodeCreated(mezzAt, levelId)
+        expect(
+          resolveFenceSupportSlabPatch(nickFence, fenceNodes, {
+            preferredSlabId: ramp.id,
+            maxElevation: 3.95,
+          }),
+        ).toEqual({ supportSlabId: lowLanding.id })
+      }
+
+      // 6) Mid landing (2.0) without low landing under cap 1.1 still rejects crown nick (4.1)
+      spatialGridManager.clearLevel(levelId)
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(midLanding, levelId)
+      expect(
+        spatialGridManager.getHostSlabElevationForFootprint(
+          levelId,
+          ramp.id,
+          fp2.position,
+          fp2.dimensions,
+          fp2.rotation,
+          1.1,
+        ),
+      ).toBeNull()
+
+      // 7) Preferred ramp commit with fp1 (0.6) and fp2 on commitLanding (1.0), cap 1.1:
+      // must pick commitLanding (1.0) rather than dropping to 0.6 on ramp.
+      spatialGridManager.clearLevel(levelId)
+      activeFootprints = [{ ...fp1, position: [0.5, 0, 1.0] }, fp2]
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(commitLanding, levelId)
+      expect(
+        resolveSupportSlabPatch(commitItem, commitNodes, {
+          preferredSlabId: ramp.id,
+          maxElevation: 1.1,
+        }),
+      ).toEqual({ supportSlabId: commitLanding.id })
+
+      // 8) floorSupport.under / electedIntentPlate is independent of footprint ordering
+      activeFootprints = [fp2, fp1]
+      const orderedNodes: Record<string, AnyNode> = {
+        [level.id]: { ...level, children: [ramp.id, lowLanding.id, pinnedItem.id] },
+        [ramp.id]: ramp,
+        [lowLanding.id]: lowLanding,
+        [pinnedItem.id]: pinnedItem,
+      }
+      expect(
+        floorSupport(orderedNodes, levelId)
+          .under(pinnedItem)
+          .map((s) => s.id),
+      ).toEqual([ramp.id])
+      expect(electedIntentPlate(orderedNodes, pinnedItem)?.id).toBe(ramp.id)
+
+      // 9) Equal authored slab.elevation (0.1) landing vs sloped ramp crown nick: tie-break must NOT resurrect ramp
+      activeFootprints = [fp2]
+      const eqLanding = SlabNode.parse({
+        ...lowLanding,
+        id: 'slab_cn_eq_landing',
+        elevation: 0.1,
+      })
+      const eqNodes: Record<string, AnyNode> = {
+        [level.id]: { ...level, children: [ramp.id, eqLanding.id, pinnedItem.id] },
+        [ramp.id]: ramp,
+        [eqLanding.id]: eqLanding,
+        [pinnedItem.id]: pinnedItem,
+      }
+      expect(
+        floorSupport(eqNodes, levelId)
+          .under(pinnedItem)
+          .map((s) => s.id),
+      ).toEqual([eqLanding.id])
+
+      // 10) All-footprints-crown-nicked fallback returns lowLanding (0)
+      spatialGridManager.clearLevel(levelId)
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(lowLanding, levelId)
+      expect(
+        getFloorPlacedElevation({
+          node: pinnedItem,
+          nodes: baseNodes,
+          position: fp2.position,
+          rotation: fp2.rotation,
+        }),
+      ).toBeCloseTo(0, 6)
+
+      // 11) Base and platform plates are always flat (hasSlabSlope === false), while a manual
+      // sloped ramp crown nick is rejected cleanly and does not override higherFloor.
+      const slopedBase = SlabNode.parse({ ...ramp, id: 'slab_cn_base_ramp', plateRole: 'base' })
+      const plat = SlabNode.parse({
+        ...lowLanding,
+        id: 'slab_cn_plat',
+        elevation: 1.0,
+        plateRole: 'platform',
+      })
+      const higherFloor = SlabNode.parse({
+        ...lowLanding,
+        id: 'slab_cn_higher',
+        elevation: 2.0,
+      })
+      expect(
+        selectSlabSupportForItem([slopedBase, plat, higherFloor], fp2, (s) => s.polygon, {
+          preferredSlabId: slopedBase.id,
+        })?.id,
+      ).toBe(plat.id)
+      expect(
+        selectSlabSupportForItem([ramp, plat, higherFloor], fp2, (s) => s.polygon, {
+          preferredSlabId: ramp.id,
+        })?.id,
+      ).toBe(higherFloor.id)
     } finally {
       spatialGridManager.clearLevel(levelId)
       restoreRegistry()

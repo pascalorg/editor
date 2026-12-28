@@ -122,6 +122,37 @@ export type SlabSupportOptions = {
   maxElevation?: number | null
 }
 
+/**
+ * Returns whether `slab` is filtered out as a crown nick for `footprint`
+ * relative to `allSlabs` (the footprint origin sits on another solid slab
+ * strictly below `slab`'s minimum solid-contact elevation).
+ */
+export function isSlabCrownNickedForFootprint(
+  slab: SlabNode,
+  allSlabs: Iterable<SlabNode>,
+  footprint: Footprint,
+  getPolygon: SlabPolygonResolver,
+): boolean {
+  if (!hasSlabSlope(slab)) return false
+  const renderedPolygon = getPolygon(slab)
+  const [px, , pz] = footprint.position
+  if (pointInSolidSlab(px, pz, renderedPolygon, slab.holes)) return false
+  let originFloorElevation = Number.NEGATIVE_INFINITY
+  for (const other of allSlabs) {
+    if (other.id === slab.id) continue
+    const otherPolygon = getPolygon(other)
+    if (!slabSupportsItemFootprint(other, footprint, otherPolygon)) continue
+    if (!pointInSolidSlab(px, pz, otherPolygon, other.holes)) continue
+    const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
+    if (otherElevation > originFloorElevation) originFloorElevation = otherElevation
+  }
+  return (
+    originFloorElevation !== Number.NEGATIVE_INFINITY &&
+    getSlabMinElevationForFootprint(slab, footprint, renderedPolygon) >
+      originFloorElevation + SUPPORT_ELEVATION_EPSILON
+  )
+}
+
 /** Rendered polygons may come from the placement cache or a headless scene snapshot. */
 export function selectSlabSupportForItem(
   slabs: Iterable<SlabNode>,
@@ -133,7 +164,6 @@ export function selectSlabSupportForItem(
   if (maxElevation == null && preferredSlabId === 'ground') return undefined
 
   const [px, , pz] = footprint.position
-  let prefersBase = false
   const candidates: Array<{
     slab: SlabNode
     renderedPolygon: [number, number][]
@@ -143,7 +173,6 @@ export function selectSlabSupportForItem(
   let originFloorElevation = Number.NEGATIVE_INFINITY
 
   for (const slab of slabs) {
-    if (slab.id === preferredSlabId && slab.plateRole === 'base') prefersBase = true
     const renderedPolygon = getPolygon(slab)
     if (!slabSupportsItemFootprint(slab, footprint, renderedPolygon)) continue
     if (
@@ -164,6 +193,7 @@ export function selectSlabSupportForItem(
   let highest: SlabNode | undefined
   let highestElevation = Number.NEGATIVE_INFINITY
   let preferred: SlabNode | undefined
+  let prefersBase = false
   let covering: SlabNode | undefined
   let coveringElevation = Number.NEGATIVE_INFINITY
 
@@ -177,7 +207,10 @@ export function selectSlabSupportForItem(
     ) {
       continue
     }
-    if (slab.id === preferredSlabId) preferred = slab
+    if (slab.id === preferredSlabId) {
+      preferred = slab
+      if (slab.plateRole === 'base') prefersBase = true
+    }
     if (!highest || elevation > highestElevation) {
       highest = slab
       highestElevation = elevation
