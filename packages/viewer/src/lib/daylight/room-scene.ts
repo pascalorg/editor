@@ -136,14 +136,6 @@ function lampSpot(light: LampFeedLight): RoomLamp['spot'] {
   }
 }
 
-/** Current on/off of a fed lamp (by key). */
-export function feedLampOn(key: string): boolean | undefined {
-  for (const feed of lampFeeds) {
-    for (const light of feed.lights()) if (light.key === key) return feed.intensity(light) > 0
-  }
-  return undefined
-}
-
 /** Read immutable compiled buffers directly for the irregular-wall daylight fallback.
  * A sampler may traverse these detached wrappers without turning the registry frame into meshes. */
 function compiledRoomObject(frame: CompilerStandIn) {

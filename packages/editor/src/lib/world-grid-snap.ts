@@ -230,8 +230,7 @@ export function snapPlanPointToActiveGrid(
  * Snap a building-local plan point onto the building's own grid lattice:
  * multiples of `step` along its local axes from its origin, the lattice both
  * views draw and the wall tool drafts on. Coordinates in and out are
- * building-local, so it suits a `gridSnap` callback for snapWallDraftPoint /
- * snapFenceDraftPoint etc. (The name predates the building frame: it used to
+ * building-local, so it suits a `gridSnap` callback for snapWallDraftPoint. (The name predates the building frame: it used to
  * snap onto the world XZ grid, at a turned building's yaw to the house.)
  */
 export function snapBuildingLocalToWorldGrid(

@@ -102,15 +102,6 @@ function windowStaticSignature(node: WindowNode, deps: WindowGeometryDeps): stri
   ])
 }
 
-function nodeReferencesSceneMaterial(node: { slots?: Record<string, string> }): boolean {
-  const slots = node.slots
-  if (!slots) return false
-  for (const ref of Object.values(slots)) {
-    if (typeof ref === 'string' && ref.startsWith('scene:')) return true
-  }
-  return false
-}
-
 const NO_RAYCAST = () => {}
 
 // An open casement/awning/hopper/tilt-turn sash swings out from the wall, so
@@ -158,8 +149,6 @@ function getWindowRenderShutterAmount(
     1,
   )
 }
-
-const roomNodes = new WeakMap<THREE.Mesh, WindowNode>()
 
 export function updateWindowMesh(
   rawNode: WindowNode,

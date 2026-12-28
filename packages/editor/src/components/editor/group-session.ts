@@ -97,7 +97,7 @@ export function beginGroupSession({
   view,
   onEnd,
 }: GroupSessionOptions): GroupSession | null {
-  const { nodes } = useScene.getState()
+  const { nodes, collections } = useScene.getState()
   const starts = collectParticipants(ids, nodes, levelId)
   const bounds = starts.length ? groupPlanBounds(starts, levelFrame(levelId).inverse) : null
   if (!bounds) return null
@@ -133,6 +133,9 @@ export function beginGroupSession({
   let shown: ShownPlan | null = null
   /** The scene the edit was last shown in. */
   let seen = nodes
+  let listed = collections
+  const isSeen = () =>
+    seen === useScene.getState().nodes && listed === useScene.getState().collections
   let cancelled: GestureCancelReason | undefined
 
   for (const { id } of starts) useLiveTransforms.getState().clear(id)
@@ -141,7 +144,7 @@ export function beginGroupSession({
     {
       begin() {},
       preview() {
-        seen = useScene.getState().nodes
+        ;({ nodes: seen, collections: listed } = useScene.getState())
         edit = plan(seen, { turn, by })
         const { writes, drafts } = drawnEdit(edit, seen)
         shown = shownAs(edit, seen)
@@ -230,7 +233,7 @@ export function beginGroupSession({
       } else useAlignmentGuides.getState().clear()
       const same = next[0] === by[0] && next[1] === by[1]
       at = pointer
-      if (same && edit && seen === useScene.getState().nodes) return
+      if (same && edit && isSeen()) return
       if (!same || !edit) sfxEmitter.emit('sfx:grid-snap')
       moved = true
       by = next
@@ -238,7 +241,7 @@ export function beginGroupSession({
     },
     turnTo(angle, pointer) {
       at = pointer
-      if (angle === turn && edit && seen === useScene.getState().nodes) return
+      if (angle === turn && edit && isSeen()) return
       turn = angle
       moved = true
       show()
@@ -255,7 +258,7 @@ export function beginGroupSession({
       if (!gesture.active) return
       if (!moved) return gesture.end()
       // Someone else's edit since it was shown: what comes out otherwise is shown first.
-      if (!shown || seen !== useScene.getState().nodes) {
+      if (!shown || !isSeen()) {
         const before = shown?.key
         show()
         if (!gesture.active) return

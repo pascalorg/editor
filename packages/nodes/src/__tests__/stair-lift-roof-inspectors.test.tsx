@@ -205,7 +205,7 @@ async function choose(label: string, value: string) {
   })
 }
 async function toggle(label: string) {
-  const found = [...container.querySelectorAll('.group.cursor-pointer')].find(
+  const found = [...container.querySelectorAll('[role="checkbox"]')].find(
     (entry) => entry.textContent?.trim() === label,
   ) as HTMLElement | undefined
   expect(found, `Expected toggle "${label}"`).toBeDefined()

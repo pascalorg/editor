@@ -215,14 +215,6 @@ function unwrapSchema(schema: ZodSchemaLike | null | undefined): ZodSchemaLike |
   return null
 }
 
-function _getObjectShape(schema: ZodSchemaLike | null | undefined) {
-  const unwrapped = unwrapSchema(schema)
-  const def = getSchemaDef(unwrapped)
-  if (def?.type !== 'object') return null
-
-  return unwrapped?.shape ?? def.shape ?? null
-}
-
 function getNodeSchemaForCandidate(candidate: AnyNode): ZodSchemaLike | null {
   const schema = nodeSchemaForKind(candidate.type)
   return schema ? (constructionBranch(schema, candidate) as unknown as ZodSchemaLike) : null

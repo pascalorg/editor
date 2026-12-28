@@ -413,7 +413,6 @@
         "!packages/nodes/src/slab/paint.ts",
         "!packages/nodes/src/wall/paint.ts",
         // Live previews.
-        "!packages/nodes/src/column/property-preview.ts",
         "!packages/nodes/src/shared/live-preview.ts",
         "!packages/nodes/src/shared/opening-property-preview-host.ts",
         // Inspector, edit facet, interactive toggles.

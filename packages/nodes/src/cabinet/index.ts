@@ -8,7 +8,7 @@ export {
   kitchenPresetForModule,
   kitchenPresetForPlacedModule,
 } from './kitchen-catalog'
-export { KitchenCollection, KitchenThumbnail } from './kitchen-collection'
+export { KitchenCollection } from './kitchen-collection'
 export { beginKitchenPlacement } from './kitchen-placement'
 export { default as useCabinetPlacementStatus } from './placement-status'
 export {

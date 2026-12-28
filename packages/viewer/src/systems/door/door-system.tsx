@@ -78,15 +78,6 @@ function appearanceSignature(node: DoorNode, appearance: PlainGeometryAppearance
   ])
 }
 
-function nodeReferencesSceneMaterial(node: { slots?: Record<string, string> }): boolean {
-  const slots = node.slots
-  if (!slots) return false
-  for (const ref of Object.values(slots)) {
-    if (typeof ref === 'string' && ref.startsWith('scene:')) return true
-  }
-  return false
-}
-
 const NO_RAYCAST = () => {}
 
 // An open door leaf swings perpendicular to the wall, so in a top-down view its
@@ -167,8 +158,6 @@ export function applySwingLeafPose(
     setSubtreeRaycastEnabled(leaves[0], Math.abs(rot) <= 1e-3)
   }
 }
-
-const roomNodes = new WeakMap<THREE.Mesh, DoorNode>()
 
 export function updateDoorMesh(
   rawNode: DoorNode,

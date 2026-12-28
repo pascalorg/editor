@@ -12,20 +12,18 @@ import {
   useInteractionScope,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import { memo, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import {
-  DoubleSide,
-  type Group,
-  MathUtils,
-  type OrthographicCamera,
-  type PerspectiveCamera,
-  Quaternion,
-  Vector3,
-} from 'three'
+import { DoubleSide, type Group, Quaternion, Vector3 } from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { useScreenSizedGroup } from '../shared/screen-size'
 import { resolveSmartMeasurementSurfaceHit } from './smart-surface'
-import { createMeasurementSurfaceQuerySession, type LocalSurfaceHit } from './surface-query'
+import {
+  createMeasurementSurfaceQuerySession,
+  type LocalSurfaceHit,
+  localNormalToPreviewFrame,
+  localToPreviewFrame,
+} from './surface-query'
 
 const MARKER_NORMAL = new Vector3(0, 0, 1)
 const MARKER_ORIGIN = new Vector3()
@@ -34,28 +32,6 @@ const HALO_RING_ARGS: [number, number, number] = [0.5, 1, 48]
 const LIVE_TARGET_RING_ARGS: [number, number, number] = [0.64, 0.84, 48]
 const PINNED_TARGET_RING_ARGS: [number, number, number] = [0.48, 0.84, 48]
 const PINNED_CENTER_ARGS: [number, number] = [0.22, 32]
-
-function localPointToBuildingFrame(
-  levelObject: Group,
-  buildingObject: Group | null,
-  point: readonly [number, number, number],
-): Vector3 {
-  const worldPoint = levelObject.localToWorld(new Vector3(...point))
-  return buildingObject ? buildingObject.worldToLocal(worldPoint) : worldPoint
-}
-
-function localNormalToBuildingFrame(
-  levelObject: Group,
-  buildingObject: Group | null,
-  normal: readonly [number, number, number],
-): Vector3 {
-  const value = new Vector3(...normal).applyQuaternion(
-    levelObject.getWorldQuaternion(new Quaternion()),
-  )
-  if (buildingObject)
-    value.applyQuaternion(buildingObject.getWorldQuaternion(new Quaternion()).invert())
-  return value.normalize()
-}
 
 const SmartSurfaceMarker = memo(function SmartSurfaceMarker({
   position,
@@ -70,8 +46,6 @@ const SmartSurfaceMarker = memo(function SmartSurfaceMarker({
 }) {
   const localRef = useRef<Group>(null)
   const ref = markerRef ?? localRef
-  const worldPosition = useMemo(() => new Vector3(), [])
-  const cameraPosition = useMemo(() => new Vector3(), [])
   const rotation = useMemo(
     () =>
       new Quaternion().setFromUnitVectors(
@@ -128,27 +102,7 @@ const SmartSurfaceMarker = memo(function SmartSurfaceMarker({
     [materials],
   )
 
-  useFrame(({ camera, size }) => {
-    const group = ref.current
-    if (!group) return
-    group.getWorldPosition(worldPosition)
-    let worldUnitsPerPixel = 0.01
-    if ((camera as PerspectiveCamera).isPerspectiveCamera) {
-      const perspective = camera as PerspectiveCamera
-      const depth = Math.abs(
-        cameraPosition.copy(worldPosition).applyMatrix4(perspective.matrixWorldInverse).z,
-      )
-      worldUnitsPerPixel =
-        (2 * depth * Math.tan(MathUtils.degToRad(perspective.getEffectiveFOV() * 0.5))) /
-        Math.max(size.height, 1)
-    } else if ((camera as OrthographicCamera).isOrthographicCamera) {
-      const orthographic = camera as OrthographicCamera
-      worldUnitsPerPixel =
-        (orthographic.top - orthographic.bottom) / Math.max(orthographic.zoom * size.height, 1)
-    }
-    const scale = worldUnitsPerPixel * 13
-    if (Number.isFinite(scale)) group.scale.setScalar(MathUtils.clamp(scale, 0.003, 0.42))
-  })
+  useScreenSizedGroup(ref, 13, 0.003, 0.42)
 
   return (
     <group
@@ -191,10 +145,10 @@ function showSmartSurfaceMarker(
   if (!marker) return
   levelObject.updateWorldMatrix(true, false)
   buildingObject?.updateWorldMatrix(true, false)
-  marker.position.copy(localPointToBuildingFrame(levelObject, buildingObject, hit.point))
+  marker.position.copy(localToPreviewFrame(levelObject, buildingObject, hit.point))
   marker.quaternion.setFromUnitVectors(
     MARKER_NORMAL,
-    localNormalToBuildingFrame(levelObject, buildingObject, hit.normal),
+    localNormalToPreviewFrame(levelObject, buildingObject, hit.normal),
   )
   marker.visible = true
 }
@@ -353,8 +307,8 @@ export function SmartMeasurementTool() {
     buildingObject?.updateWorldMatrix(true, false)
     return pinned && pinnedReport
       ? {
-          normal: localNormalToBuildingFrame(levelObject, buildingObject, pinned.normal),
-          position: localPointToBuildingFrame(levelObject, buildingObject, pinned.point),
+          normal: localNormalToPreviewFrame(levelObject, buildingObject, pinned.normal),
+          position: localToPreviewFrame(levelObject, buildingObject, pinned.point),
         }
       : null
   }, [buildingId, levelId, pinned, pinnedReport])

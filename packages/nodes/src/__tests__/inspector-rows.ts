@@ -10,6 +10,7 @@ import {
   type ParamValues,
   useScene,
 } from '@pascal-app/core'
+import { useDrawingView } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 
 const text = (value: ParamText | undefined): string | undefined =>
@@ -29,7 +30,12 @@ export function inspectorRows(parametrics: ParametricDescriptor<any> | undefined
     sceneApi: createSceneApi(useScene),
     subId: null,
     select: () => {},
-    display: { unit: useViewer.getState().unit, metricNotation: 'meters', locale: 'en' },
+    display: {
+      unit: useViewer.getState().unit,
+      metricNotation: 'meters',
+      locale: 'en',
+      drawingType: useDrawingView.getState().drawingType,
+    },
   }
   return target.groups(node, context).flatMap(({ label: section, fields }) =>
     fields.map((field: ParamField<ParamValues>) => {

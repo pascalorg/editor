@@ -55,10 +55,6 @@ export function normalizeViewLayout(value: unknown): ViewLayout {
   }
 }
 
-export function visibleViews(layout: ViewLayout): readonly string[] {
-  return layout.split ? layout.panes : [layout.panes[0]]
-}
-
 export function paneOfView(layout: ViewLayout, viewId: string): ViewPaneIndex | null {
   if (layout.panes[0] === viewId) return 0
   if (layout.split && layout.panes[1] === viewId) return 1

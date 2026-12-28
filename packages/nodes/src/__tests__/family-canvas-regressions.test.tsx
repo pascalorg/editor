@@ -42,7 +42,6 @@ import {
   selectWallDrawVariant,
   useDrawingFamilyPreview,
   useEditor,
-  useFloorplanDraftPreview,
   useKeyboard,
   usePlacementPreview,
 } from '@pascal-app/editor'
@@ -66,7 +65,6 @@ import {
   Vector3,
   type WebGLRenderer,
 } from 'three'
-import FenceTool from '../fence/tool'
 import { builtinPlugin } from '../index'
 import { useLawnAuthoring } from '../lawn/brush'
 import FloorplanLawnTool from '../lawn/floorplan-tool'
@@ -201,7 +199,7 @@ async function canvasTool(
               unit: 'metric',
             }}
           >
-            {kind === 'fence' ? <FenceTool /> : <DrawingFamilyTool />}
+            <DrawingFamilyTool />
           </RegistryToolProvider>
         ) : drawing ? (
           <DrawingFamilyTool />
@@ -541,7 +539,12 @@ test('native lawn plan: a press-and-drag brush stroke commits once, and a second
               ? true
               : dom[key],
     })
-  Object.assign(dom.SVGElement.prototype, { getScreenCTM: () => ({ inverse: () => ({}) }) })
+  Object.assign(dom.SVGSVGElement.prototype, {
+    createSVGPoint: () => new PlanPoint(0, 0),
+  })
+  Object.assign(dom.SVGElement.prototype, {
+    getScreenCTM: () => ({ inverse: () => ({}) }),
+  })
   const container = document.createElement('div')
   const root = createDomRoot(container)
   try {
@@ -873,12 +876,8 @@ for (const kind of ['wall', 'fence'])
       expect(events.at(-1)!.position[1]).toBeCloseTo(end[1])
       expect(events.at(-1)!.position[2]).toBeCloseTo(end[2])
       const cursor = useDrawingFamilyPreview.getState().preview?.cursor
-      const point =
-        kind === 'wall'
-          ? [cursor![0], cursor![2]]
-          : useFloorplanDraftPreview.getState().fenceDraftEnd
-      expect(point![0]).toBeCloseTo(end[0])
-      expect(point![1]).toBeCloseTo(end[2])
+      expect(cursor![0]).toBeCloseTo(end[0])
+      expect(cursor![2]).toBeCloseTo(end[2])
       await c.click(end)
       const created = useScene.document.byKind(kind)[0] as WallNode | FenceNode
       expect(created.end[0]).toBeCloseTo(end[0])

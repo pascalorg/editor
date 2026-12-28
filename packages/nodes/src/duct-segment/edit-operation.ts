@@ -39,8 +39,6 @@ function portsOf(node: AnyNode): ScenePort[] {
   if (!definition?.ports) return []
   return definition.ports(node).map((port) => ({ ...port, nodeId: node.id }))
 }
-const distance = (a: readonly number[], b: readonly number[]) =>
-  Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!)
 function profileOf(node: AnyNode, port: ScenePort): DuctProfile {
   if (isPortKind(node, 'duct-segment')) return node
   return {

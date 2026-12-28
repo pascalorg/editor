@@ -1,21 +1,23 @@
 import {
+  type AnyNode,
   type AnyNodeId,
-  type FenceConstructionOptions as FenceCommitOptions,
+  type DrawnOutline,
   FenceNode,
   getFenceSplineLength,
+  queryNodes,
   resolveFenceConstructionSupport,
   type SceneApi,
 } from '@pascal-app/core'
 import {
   drawingSurface,
   drawingSurfaceId,
-  isSegmentLongEnough,
   triggerSFX,
   useEditor,
   type WallPlanPoint,
 } from '@pascal-app/editor'
 
 export type FencePlanPoint = WallPlanPoint
+type Nodes = Readonly<Record<string, AnyNode>>
 
 export type FenceDraftContext = {
   sceneApi: SceneApi
@@ -61,16 +63,15 @@ const INHERITED_FENCE_FIELDS = [
 
 export function getFenceInheritedDefaults(
   start: FencePlanPoint,
-  context: FenceDraftContext,
-  currentNodes: ReturnType<SceneApi['nodes']> = context.sceneApi.nodes(),
+  levelId: string | null,
+  nodes: Nodes,
 ): Partial<FenceNode> | null {
-  const { levelId } = context
   if (!levelId) return null
-  const nodes = currentNodes
-  const source = Object.values(nodes).find(
-    (node): node is FenceNode =>
-      node.type === 'fence' &&
-      node.parentId === levelId &&
+  const source = queryNodes<FenceNode>(nodes as Record<string, AnyNode>, {
+    type: 'fence',
+    parentId: levelId,
+  }).find(
+    (node) =>
       node.visible !== false &&
       [node.start, node.end].some(([x, z]) => Math.hypot(start[0] - x, start[1] - z) < 0.001),
   )
@@ -92,41 +93,43 @@ function getFenceDefaultsForCurrentLevel() {
   return unhostedDefaults
 }
 
-export function createFenceOnCurrentLevel(
-  start: FencePlanPoint,
-  end: FencePlanPoint,
-  options: FenceCommitOptions | undefined,
-  context: FenceDraftContext,
-): FenceNode | null {
-  const { sceneApi, levelId: currentLevelId } = context
-  const nodes = sceneApi.nodes()
+const nextFenceName = (nodes: Nodes) =>
+  `Fence ${queryNodes(nodes as Record<string, AnyNode>, { type: 'fence' }).length + 1}`
 
-  if (!(currentLevelId && isSegmentLongEnough(start, end))) {
-    return null
-  }
-
-  const fenceCount = Object.values(nodes).filter((node) => node.type === 'fence').length
-  // Build parameters seeded by a placed preset (height, style, post
-  // spacing, …) merge in first; `name`/`start`/`end` always win. The
-  // schema parse validates and drops anything unexpected.
-  const defaults = {
+/** A fence as it is drawn: like the one it goes on from, else as the armed preset has it. */
+export function draftFence(
+  { id, parentId, path, ...line }: Pick<FenceNode, 'id' | 'parentId' | 'path'> & Partial<FenceNode>,
+  nodes: Nodes,
+): FenceNode {
+  const start = path?.[0] ?? line.start!
+  return FenceNode.parse({
     ...getFenceDefaultsForCurrentLevel(),
-    ...getFenceInheritedDefaults(start, context),
-  }
-  const authoredFence = FenceNode.parse({
-    ...defaults,
-    name: `Fence ${fenceCount + 1}`,
+    ...getFenceInheritedDefaults(start, parentId, nodes),
+    id,
+    parentId,
     start,
-    end,
+    end: path?.at(-1) ?? line.end,
+    path,
   })
-  // Fences run no per-frame support election — the persisted host IS the
-  // lift (absent = level floor), so elect it at commit, pointer-capped.
-  const fence = resolveFenceConstructionSupport(authoredFence, currentLevelId, nodes, options)
+}
 
-  sceneApi.upsert(fence, currentLevelId)
-  triggerSFX('sfx:structure-build')
-
-  return fence
+/** A drawn fence with its name, on what its first point stands on. A curve follows what is under it. */
+export function planDrawnFence(node: FenceNode, nodes: Nodes, drawn?: DrawnOutline) {
+  const base = drawn?.run?.base
+  const named = { ...node, name: nextFenceName(nodes) }
+  if (node.path || !node.parentId) return { node: named }
+  return {
+    node: resolveFenceConstructionSupport(
+      named,
+      node.parentId,
+      nodes as Record<string, AnyNode>,
+      base && {
+        supportCap: base.elevation,
+        preferredSupportSlabId: base.supportSlabId,
+        constructionElevation: base.sourceNodeId ? base.elevation : null,
+      },
+    ),
+  }
 }
 
 /**
@@ -154,20 +157,18 @@ export function createSplineFenceOnCurrentLevel(
     return null
   }
 
-  const fenceCount = Object.values(nodes).filter((node) => node.type === 'fence').length
   const defaults = {
     ...getFenceDefaultsForCurrentLevel(),
-    ...getFenceInheritedDefaults(start, context),
+    ...getFenceInheritedDefaults(start, currentLevelId, nodes),
   }
-  const authoredFence = FenceNode.parse({
+  const fence = FenceNode.parse({
     ...defaults,
-    name: `Fence ${fenceCount + 1}`,
+    name: nextFenceName(nodes),
     start,
     end,
     path,
     tangents,
   })
-  const fence = authoredFence
 
   sceneApi.upsert(fence, currentLevelId)
   triggerSFX('sfx:structure-build')

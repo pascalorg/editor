@@ -12,6 +12,8 @@ import {
 import {
   carriedEdit,
   clearStructuralElevationGuide,
+  DRAWING_OUTLINE_EXTENSION_KEY,
+  type DrawingOutlineExtension,
   getSegmentGridStep,
   lineFollowing,
   linesMeeting,
@@ -22,17 +24,21 @@ import {
   resolveStructuralElevationSnap,
   sameCorner,
   snapScalarToGrid,
+  useEditor,
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { handleEdit, type NodeUpdates, nowhere } from '../shared/handle-edit'
 import { bendHandle, type LineBody, thicknessHandles } from '../shared/line-handles'
 import { carryFenceFeatures } from './carry'
 import { fenceBaseElevation } from './definition.render'
+import { draftFence, planDrawnFence } from './drafting'
 import { fenceMoveHandle } from './move'
 import { fencePaint } from './paint'
 import { fencePanelModel } from './panel-model'
 import { fenceParametrics } from './parametrics'
 import type { FenceNode } from './schema'
+
+const isFreehand = () => useEditor.getState().getContinuation('fence') === 'freehand'
 
 const SIDE_HANDLE_OFFSET = 0.27
 
@@ -288,6 +294,9 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
   },
   extensions: {
     [PANEL_MODEL_EXTENSION]: fencePanelModel,
+    [DRAWING_OUTLINE_EXTENSION_KEY]: {
+      outlines: [{ source: 'polygon' }, { source: 'line' }, { source: 'curve' }],
+    } satisfies DrawingOutlineExtension,
   },
   capabilities: {
     paint: fencePaint,
@@ -295,12 +304,25 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
   parametrics: fenceParametrics,
   carry: carryFenceFeatures,
   handles: fenceHandles,
+  placement: {
+    family: 'draw-along-path',
+    options: { ends: 'free', vertical: false, closable: false, single: false },
+    placedFields: (node, context) => draftFence(node, context?.nodes ?? {}),
+    create: planDrawnFence,
+  },
+  preview: () => import('./preview'),
+  // The one drawn by dragging has a tool of its own.
   tool: () => import('./tool'),
+  toolReady: () => !isFreehand(),
   floorplanDependencies: (node) => (node.children ?? []) as AnyNodeId[],
   // Its gates and openings are drawn along it.
   floorplanAffectedIds: ({ node }) => (node as FenceNodeType).children as AnyNodeId[],
   toolHints: [
     { key: 'Left click', label: 'Set fence start / end' },
-    { key: 'Esc', label: 'Cancel' },
+    {
+      key: 'Esc',
+      label: 'Cancel',
+      visible: { subscribe: (onChange) => useEditor.subscribe(onChange), value: isFreehand },
+    },
   ],
 }
