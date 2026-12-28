@@ -3,7 +3,6 @@ import {
   type AnyNodeId,
   type ArtifactStore,
   type CompiledGeometryScript,
-  GEOMETRY_SCRIPT_MIME_TYPES,
   GeometryArtifactMetadata,
   GeometryReuseFields,
   type GeometryScriptLanguage,
@@ -24,8 +23,8 @@ import {
   editedScriptParams,
   rescriptOpening,
 } from '@pascal-app/core/agent-operations'
-import { publishVisualLods, storedVisualCosts } from '@pascal-app/core/schema'
 import { compileGeometryScriptInWorker } from './client'
+import { storeCompiledScript } from './store-compiled'
 
 /**
  * Builds a bpy module and stores its GLB and text, returning their hashes.
@@ -105,35 +104,12 @@ export async function compileAndStoreGeometryScript(
     if (!blenderBuilder) throw new Error('This editor cannot run Blender (bpy) scripts')
     return { ...(await blenderBuilder({ code, params, nodeId, metadata })), nodeId }
   }
-  const {
-    glb,
-    sidecars,
-    geometry: _geometry,
-    ...compiled
-  } = await compileGeometryScriptInWorker({
-    code,
-    params,
-    inputs: input.inputs,
-  })
-  const context = { nodeId, metadata: { ...metadata, mount: compiled.mount } }
-  const [sha256, manifest] = await Promise.all([
-    artifacts.put(compiled.sha256, glb, 'model/gltf-binary', context),
-    publishVisualLods(compiled.manifest, sidecars, (hash, data) =>
-      artifacts.put(hash, data, 'model/gltf-binary', context),
-    ),
-    artifacts.put(
-      compiled.script,
-      new TextEncoder().encode(code),
-      GEOMETRY_SCRIPT_MIME_TYPES.three,
-      context,
-    ),
-  ])
-  return {
-    ...compiled,
-    manifest: storedVisualCosts(manifest, sha256, artifacts.storedByteLength),
-    sha256,
+  const compiled = await compileGeometryScriptInWorker({ code, params, inputs: input.inputs })
+  const stored = await storeCompiledScript(compiled, code, artifacts, {
     nodeId,
-  }
+    metadata: { ...metadata, mount: compiled.mount },
+  })
+  return { ...stored, nodeId }
 }
 
 /** The hash of an authored object's script, read from the scene. */
