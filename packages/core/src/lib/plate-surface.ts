@@ -171,8 +171,6 @@ const TOP_MATCH_TOLERANCE = 0.01
 /** An underside within rounding of another slab's top rests on it. */
 const RESTING_EPSILON = 1e-4
 const MIN_CELL_AREA = 1e-6
-/** Sampling offset used to look across an exposed plate edge. */
-const EXPOSURE_PROBE = 0.02
 const PLATE_SURFACE_ROLE = 'surface'
 
 export function isFloorPlate(slab: Pick<SlabNode, 'boundary'>): boolean {

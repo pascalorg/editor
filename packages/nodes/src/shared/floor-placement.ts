@@ -2,32 +2,13 @@ import {
   type AnyNode,
   emitter,
   type GridEvent,
-  movingFootprintAnchors,
   type NodeEvent,
-  resolveAlignment,
   sceneRegistry,
   snapPointToGrid,
-  TUNING,
 } from '@pascal-app/core'
 import { Vector3 } from 'three'
 
 export type FloorPlacementClickTriggerEvent = GridEvent | NodeEvent<AnyNode>
-
-export function isForcePlacementEvent(event: FloorPlacementClickTriggerEvent): boolean {
-  return event.nativeEvent?.altKey === true
-}
-
-type FloorPlacementAlignmentArgs = {
-  node: AnyNode
-  rawX: number
-  rawZ: number
-  gridStep: number
-  candidates: Parameters<typeof resolveAlignment>[0]['candidates']
-  showAlignment?: boolean
-  applyAlignmentSnap?: boolean
-  bypassGrid?: boolean
-  rotationY?: number
-}
 
 const worldVector = new Vector3()
 
@@ -55,41 +36,6 @@ export function getLevelLocalSnappedPosition(
   }
   levelObject.worldToLocal(worldVector)
   return [worldVector.x, 0, worldVector.z]
-}
-
-export function resolveAlignedFloorPlacement({
-  node,
-  rawX,
-  rawZ,
-  gridStep,
-  candidates,
-  showAlignment = true,
-  applyAlignmentSnap = true,
-  bypassGrid = false,
-  rotationY = 0,
-}: FloorPlacementAlignmentArgs) {
-  const [sx, sz] = bypassGrid ? [rawX, rawZ] : snapPointToGrid([rawX, rawZ], gridStep)
-  let ax = sx
-  let az = sz
-
-  const result =
-    showAlignment && candidates.length > 0
-      ? resolveAlignment({
-          moving: movingFootprintAnchors(node, sx, sz, rotationY),
-          candidates,
-          threshold: TUNING.line.align,
-        })
-      : null
-
-  if (result?.snap && applyAlignmentSnap) {
-    ax += result.snap.dx
-    az += result.snap.dz
-  }
-
-  return {
-    position: [ax, 0, az] as [number, number, number],
-    guides: result?.guides ?? [],
-  }
 }
 
 // Node-surface clicks (wall/slab/…) are synthesized on pointerup; the

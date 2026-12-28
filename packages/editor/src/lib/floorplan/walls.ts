@@ -13,11 +13,3 @@ export function getFloorplanWallThickness(wall: WallNode): number {
     Math.max(baseThickness, scaledThickness, FLOORPLAN_MIN_VISIBLE_WALL_THICKNESS),
   )
 }
-
-export function getFloorplanWall(wall: WallNode): WallNode {
-  return {
-    ...wall,
-    // Slightly exaggerate thin walls so the 2D plan stays legible without drifting from BIM data.
-    thickness: getFloorplanWallThickness(wall),
-  }
-}

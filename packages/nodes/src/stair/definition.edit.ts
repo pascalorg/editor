@@ -1,12 +1,8 @@
 import {
-  computeStairSegmentFloorStackTransforms,
   type CanonicalHandleDescriptor as HandleDescriptor,
   planStairSweepEdit,
   resolveStairTotalRise,
-  resolveStairWinder,
-  type SceneApi,
   type StairNode as StairNodeType,
-  type StairSegmentNode,
   useScene,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
@@ -55,8 +51,6 @@ const STAIR_ROTATE_CORNER_OFFSET = 0.4
 
 const STAIR_ROTATE_RING_OFFSET = 0.08
 
-const STAIR_MOVE_FRONT_OFFSET = 0.35
-
 type CurvedStairGeom = {
   isSpiral: boolean
   stepCount: number
@@ -69,14 +63,6 @@ type CurvedStairGeom = {
   midRadius: number
   topAngle: number
   minInnerRadius: number
-}
-
-type StairMoveBounds = {
-  minX: number
-  maxX: number
-  minZ: number
-  maxZ: number
-  height: number
 }
 
 function readTotalRise(node: StairNodeType): number {
@@ -110,81 +96,6 @@ function readCurvedStairGeometry(node: StairNodeType): CurvedStairGeom {
 
 function isCurvedOrSpiral(node: StairNodeType): boolean {
   return node.stairType === 'curved' || node.stairType === 'spiral'
-}
-
-function rotateLocalXZ(x: number, z: number, angle: number): [number, number] {
-  const cos = Math.cos(angle)
-  const sin = Math.sin(angle)
-  return [x * cos + z * sin, -x * sin + z * cos]
-}
-
-function fallbackStraightStairMoveBounds(node: StairNodeType): StairMoveBounds {
-  const width = Math.max(node.width ?? 1, MIN_CURVED_WIDTH)
-  const depth = Math.max(width, 1)
-  return {
-    minX: -width / 2,
-    maxX: width / 2,
-    minZ: 0,
-    maxZ: depth,
-    height: readTotalRise(node),
-  }
-}
-
-function readStraightStairMoveBounds(node: StairNodeType, sceneApi: SceneApi): StairMoveBounds {
-  const segments = (node.children ?? [])
-    .map((childId) => sceneApi.get<StairSegmentNode>(childId as never))
-    .filter((child): child is StairSegmentNode => child?.type === 'stair-segment')
-
-  if (segments.length === 0) return fallbackStraightStairMoveBounds(node)
-
-  const transforms = computeStairSegmentFloorStackTransforms(segments)
-  let minX = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let minZ = Number.POSITIVE_INFINITY
-  let maxZ = Number.NEGATIVE_INFINITY
-  let height = 0
-
-  segments.forEach((segment, index) => {
-    const transform = transforms[index]
-    if (!transform) return
-    const halfWidth = segment.width / 2
-    const corners =
-      resolveStairWinder(segment)?.footprint ??
-      ([
-        [-halfWidth, 0],
-        [halfWidth, 0],
-        [-halfWidth, segment.length],
-        [halfWidth, segment.length],
-      ] as const)
-    for (const [x, z] of corners) {
-      const [rx, rz] = rotateLocalXZ(x, z, transform.rotation)
-      minX = Math.min(minX, transform.position[0] + rx)
-      maxX = Math.max(maxX, transform.position[0] + rx)
-      minZ = Math.min(minZ, transform.position[2] + rz)
-      maxZ = Math.max(maxZ, transform.position[2] + rz)
-    }
-    height = Math.max(
-      height,
-      transform.position[1] + Math.max(segment.height, segment.thickness, 0.01),
-    )
-  })
-
-  if (![minX, maxX, minZ, maxZ].every(Number.isFinite)) {
-    return fallbackStraightStairMoveBounds(node)
-  }
-  return { minX, maxX, minZ, maxZ, height: Math.max(height, 0.1) }
-}
-
-function readStairMoveBounds(node: StairNodeType, sceneApi: SceneApi): StairMoveBounds {
-  if (!isCurvedOrSpiral(node)) return readStraightStairMoveBounds(node, sceneApi)
-  const g = readCurvedStairGeometry(node)
-  return {
-    minX: -g.outerRadius,
-    maxX: g.outerRadius,
-    minZ: -g.outerRadius,
-    maxZ: g.outerRadius,
-    height: g.totalRise,
-  }
 }
 
 function curvedRiseHandle(): HandleDescriptor<StairNodeType> {

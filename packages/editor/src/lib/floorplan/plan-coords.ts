@@ -1,14 +1,16 @@
-import type { FloorplanAffordancePoint } from '@pascal-app/core'
-
 /**
  * Convert client (screen) coordinates into floor-plan plan coordinates via
  * the mounted floor-plan scene `<g>`'s screen CTM. The scene `<g>` maps plan
  * X/Z directly to SVG x/y (Z stored as the Y axis on screen — same convention
  * as `toSvgPlanPoint`), so the returned point is in the same level-frame
- * meters node placements use. Null when no floor plan is mounted.
+ * meters node placements use. Null when no floor plan is mounted. A tool that
+ * draws on the plan passes the group it draws in.
  */
-export function clientToPlan(clientX: number, clientY: number): FloorplanAffordancePoint | null {
-  const target = document.querySelector('g[data-floorplan-scene]') as SVGGElement | null
+export function clientToPlan(
+  clientX: number,
+  clientY: number,
+  target = document.querySelector('g[data-floorplan-scene]') as SVGGElement | null,
+): [number, number] | null {
   const svg = target?.ownerSVGElement
   if (!(svg && target)) return null
   const ctm = target.getScreenCTM()

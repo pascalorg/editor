@@ -92,7 +92,6 @@ import {
   roomPickingEnabled,
 } from '../../hooks/use-selected-room'
 import { useSpaceMouseNavigation } from '../../hooks/use-spacemouse-navigation'
-import { snapDrawnPoint } from '../../lib/drawing-snap'
 import {
   buildFloorplanItemEntry,
   collectLevelDescendants,
@@ -164,7 +163,6 @@ import useInteractionScope, {
   useEndpointReshape,
   useIsCurveReshape,
   useMovingNode,
-  useReshapingNode,
 } from '../../store/use-interaction-scope'
 import usePlacementPreview from '../../store/use-placement-preview'
 import { usePointAsk } from '../../store/use-point-ask'
@@ -280,8 +278,6 @@ const FLOORPLAN_MARQUEE_OUTLINE_WIDTH = 0.055
 const FLOORPLAN_MARQUEE_GLOW_WIDTH = 0.14
 const FLOORPLAN_HOVER_TRANSITION = 'opacity 180ms cubic-bezier(0.2, 0, 0, 1)'
 const FLOORPLAN_ENDPOINT_HIT_STROKE_WIDTH = 18
-const FLOORPLAN_ENDPOINT_HOVER_GLOW_STROKE_WIDTH = 16
-const FLOORPLAN_ENDPOINT_HOVER_RING_STROKE_WIDTH = 7
 
 // Match the guide plane footprint used in the 3D renderer so the 2D overlay aligns.
 const FLOORPLAN_GUIDE_BASE_WIDTH = 10
@@ -587,47 +583,20 @@ type FloorplanPalette = {
   majorGrid: string
   minorGridOpacity: number
   majorGridOpacity: number
-  slabFill: string
-  slabStroke: string
-  selectedSlabFill: string
-  selectedSlabStroke: string
-  ceilingFill: string
-  ceilingStroke: string
-  selectedCeilingFill: string
-  selectedCeilingStroke: string
   wallFill: string
-  wallStroke: string
-  wallInnerStroke: string
-  wallShadow: string
   wallHoverStroke: string
-  deleteFill: string
   deleteStroke: string
-  deleteWallFill: string
-  deleteWallHoverStroke: string
   selectedFill: string
   selectedStroke: string
   draftFill: string
   draftStroke: string
   cursor: string
-  editCursor: string
   anchor: string
-  openingFill: string
-  openingStroke: string
   measurementStroke: string
-  roofFill: string
-  roofActiveFill: string
-  roofSelectedFill: string
-  roofStroke: string
-  roofActiveStroke: string
-  roofSelectedStroke: string
-  roofRidgeStroke: string
-  roofSelectedRidgeStroke: string
   stairFill: string
-  stairSelectedFill: string
   stairStroke: string
   stairAccent: string
   stairTread: string
-  stairSelectedTread: string
   endpointHandleFill: string
   endpointHandleStroke: string
   endpointHandleHoverStroke: string
@@ -3063,99 +3032,30 @@ function FloorplanCursorIndicator(
   return <Editor2dFloorplanCursorIndicatorOverlay {...props} cursorPosition={cursorPosition} />
 }
 
-// Leaf overlay for the live draft segment of a fence, a duct or a pipe. It subscribes to the per-move END points in the draft store so a
+// Leaf overlay for the live draft segment of a duct or a pipe. It subscribes to the per-move END points in the draft store so a
 // `grid:move` re-renders ONLY this layer, not FloorplanPanel; the per-click
 // START point + render config arrive as props.
 function FloorplanLinearDraftLayer({
-  fenceDraftStart,
-  isFenceBuildActive,
   draftFill,
   draftStroke,
   unitsPerPixel,
 }: {
-  fenceDraftStart: WallPlanPoint | null
-  isFenceBuildActive: boolean
   draftFill: string
   draftStroke: string
   unitsPerPixel: number
 }) {
-  const fenceDraftEnd = useFloorplanDraftPreview((s) => s.fenceDraftEnd)
   const runDraft = useFloorplanDraftPreview((s) => s.runDraft)
 
   const draftSegment = useMemo(() => {
-    const [start, end] = isFenceBuildActive ? [fenceDraftStart, fenceDraftEnd] : (runDraft ?? [])
+    const [start, end] = runDraft ?? []
     if (!(start && end) || getPlanPointDistance(toPoint2D(start), toPoint2D(end)) < 1e-6) {
       return null
     }
     return { x1: toSvgX(start[0]), y1: toSvgY(start[1]), x2: toSvgX(end[0]), y2: toSvgY(end[1]) }
-  }, [fenceDraftEnd, fenceDraftStart, isFenceBuildActive, runDraft])
-
-  // Axis guides for a fence draft — parity with the 3D tool's
-  // `DraftAxisGuides`: an X/Z cross through the draft start, and a single
-  // long line PERPENDICULAR to the segment through the moving endpoint (a
-  // second cross would collide with the start cross on axis-aligned
-  // segments). Long solid lines in world space — cheap for the SVG renderer,
-  // unlike dashed strokes which tessellate per dash over 2000 m. Stroke
-  // width is budgeted in screen pixels via `unitsPerPixel`, matching the
-  // alignment-guide layer.
-  const draftAxisGuideLines = useMemo(() => {
-    const lines: Array<{ x1: number; y1: number; x2: number; y2: number }> = []
-    const pushCross = (point: WallPlanPoint) => {
-      lines.push(
-        {
-          x1: point[0] - DRAFT_AXIS_GUIDE_EXTENT,
-          y1: point[1],
-          x2: point[0] + DRAFT_AXIS_GUIDE_EXTENT,
-          y2: point[1],
-        },
-        {
-          x1: point[0],
-          y1: point[1] - DRAFT_AXIS_GUIDE_EXTENT,
-          x2: point[0],
-          y2: point[1] + DRAFT_AXIS_GUIDE_EXTENT,
-        },
-      )
-    }
-    const pushDraft = (start: WallPlanPoint, end: WallPlanPoint) => {
-      pushCross(start)
-      const dx = end[0] - start[0]
-      const dy = end[1] - start[1]
-      const length = Math.hypot(dx, dy)
-      if (length < 1e-6) return
-      const nx = -dy / length
-      const ny = dx / length
-      lines.push({
-        x1: end[0] - nx * DRAFT_AXIS_GUIDE_EXTENT,
-        y1: end[1] - ny * DRAFT_AXIS_GUIDE_EXTENT,
-        x2: end[0] + nx * DRAFT_AXIS_GUIDE_EXTENT,
-        y2: end[1] + ny * DRAFT_AXIS_GUIDE_EXTENT,
-      })
-    }
-    if (isFenceBuildActive && fenceDraftStart && fenceDraftEnd) {
-      pushDraft(fenceDraftStart, fenceDraftEnd)
-    }
-    return lines.length > 0 ? lines : null
-  }, [isFenceBuildActive, fenceDraftEnd, fenceDraftStart])
+  }, [runDraft])
 
   return (
     <>
-      {draftAxisGuideLines && (
-        <g pointerEvents="none">
-          {draftAxisGuideLines.map((line, index) => (
-            <line
-              key={index}
-              stroke="#818cf8"
-              strokeOpacity={0.5}
-              strokeWidth={unitsPerPixel}
-              x1={line.x1}
-              x2={line.x2}
-              y1={line.y1}
-              y2={line.y2}
-            />
-          ))}
-        </g>
-      )}
-
       <FloorplanDraftLayer
         anchorFill={draftStroke}
         draftAnchorPoints={EMPTY_DRAFT_ANCHOR_POINTS}
@@ -3174,7 +3074,6 @@ function FloorplanLinearDraftLayer({
 
 const EMPTY_DRAFT_ANCHOR_POINTS: Array<{ x: number; y: number; isPrimary: boolean }> = []
 /** World-space half-length of the 2D draft axis guide lines (matches the 3D tools' 2000 m guides). */
-const DRAFT_AXIS_GUIDE_EXTENT = 1000
 
 export function FloorplanPanel({
   /**
@@ -3300,7 +3199,6 @@ export function FloorplanPanel({
   const movingNode = useMovingNode()
   const isCurveReshape = useIsCurveReshape()
   const endpointReshape = useEndpointReshape()
-  const reshapingNode = useReshapingNode()
   const phase = useEditor((state) => state.phase)
   const mode = useEditor((state) => state.mode)
   const activeHandleDrag = useActiveHandleDrag()
@@ -3311,12 +3209,10 @@ export function FloorplanPanel({
     buildingPosition,
     buildingRotationY,
     currentBuildingId,
-    fences,
     floorplanLevels,
     levelGuides,
     levelNode,
     site,
-    walls,
   } = useFloorplanSceneData({ buildingId, levelId })
   // When only a building is selected (or we're mid-drag on a building),
   // the FloorplanRegistryLayer falls back to that building's level 0
@@ -3361,20 +3257,6 @@ export function FloorplanPanel({
   // are the per-move hot values — they live in `useFloorplanDraftPreview` so a
   // `grid:move` re-renders only `FloorplanLinearDraftLayer`, not this panel.
   // Shims keep the `setXDraftEnd(value | prev => …)` call sites unchanged.
-  const [fenceDraftStart, setFenceDraftStart] = useState<WallPlanPoint | null>(null)
-  const setFenceDraftEnd = useCallback(
-    (next: WallPlanPoint | null | ((prev: WallPlanPoint | null) => WallPlanPoint | null)) => {
-      const store = useFloorplanDraftPreview.getState()
-      store.setFenceDraftEnd(typeof next === 'function' ? next(store.fenceDraftEnd) : next)
-    },
-    [],
-  )
-  // Mirror the per-click draft START anchors into the shared draft store so
-  // out-of-tree consumers (such as host-owned preview publishers) see the whole open
-  // segment without subscribing to this panel's state.
-  useEffect(() => {
-    useFloorplanDraftPreview.getState().setFenceDraftStart(fenceDraftStart)
-  }, [fenceDraftStart])
   const [zoneDraftPoints, setZoneDraftPoints] = useState<WallPlanPoint[]>([])
   const [siteBoundaryDraft, setSiteBoundaryDraft] = useState<SiteBoundaryDraft | null>(null)
   const [siteVertexDragState, setSiteVertexDragState] = useState<SiteVertexDragState | null>(null)
@@ -3844,7 +3726,11 @@ export function FloorplanPanel({
   const isZoneBuildActive = mode === 'build' && tool === 'zone'
   const isPolygonBuildActive = isZoneBuildActive
   const isPolygonDraftBuildActive = isPolygonBuildActive
-  const isFenceBuildActive = mode === 'build' && tool === 'fence'
+  // Drawn by dragging, by the kind's own tool: every other fence is the drawing family's.
+  const isFreehandFenceActive =
+    useEditor((s) => s.getContinuation('fence') === 'freehand') &&
+    mode === 'build' &&
+    tool === 'fence'
   const isFenceMoveActive = movingNode?.type === 'fence'
   const isWallMoveActive = isNativeWall(movingNode)
   // The armed build tool, a registered kind's or one the host app brings (a saved
@@ -3853,11 +3739,7 @@ export function FloorplanPanel({
     mode === 'build' && tool != null && !(movingNode && nodeRegistry.forNode(movingNode)?.placement)
   const isDrawingFamilyHole = !!useDrawnHole()
   const isFloorplanGridInteractionActive =
-    isDrawingFamilyHole ||
-    isFenceBuildActive ||
-    isFenceMoveActive ||
-    isWallMoveActive ||
-    isGridToolBuildActive
+    isDrawingFamilyHole || isFenceMoveActive || isWallMoveActive || isGridToolBuildActive
   // biome-ignore lint/correctness/useExhaustiveDependencies: `levelId` is an intentional re-run trigger; the effect drops the placement ghost when the active level changes.
   useEffect(() => {
     usePlacementPreview.getState().clear()
@@ -4798,47 +4680,20 @@ export function FloorplanPanel({
             majorGrid: '#64748b',
             minorGridOpacity: 0.62,
             majorGridOpacity: 0.86,
-            slabFill: 'rgba(51, 65, 85, 0.48)',
-            slabStroke: 'rgba(203, 213, 225, 0.82)',
-            selectedSlabFill: 'rgba(59, 130, 246, 0.14)',
-            selectedSlabStroke: '#93c5fd',
-            ceilingFill: 'rgba(15, 23, 42, 0.18)',
-            ceilingStroke: 'rgba(226, 232, 240, 0.74)',
-            selectedCeilingFill: 'rgba(59, 130, 246, 0.16)',
-            selectedCeilingStroke: '#93c5fd',
             wallFill: '#d8dee9',
-            wallStroke: '#f8fafc',
-            wallInnerStroke: 'rgba(148, 163, 184, 0.82)',
-            wallShadow: 'rgba(0, 0, 0, 0.42)',
             wallHoverStroke: '#7dd3fc',
-            deleteFill: '#f87171',
             deleteStroke: '#ef4444',
-            deleteWallFill: '#ef4444',
-            deleteWallHoverStroke: '#fca5a5',
             selectedFill: '#eff6ff',
             selectedStroke: '#60a5fa',
             draftFill: planDraftColors(true).fill,
             draftStroke: planDraftColors(true).stroke,
             measurementStroke: '#e2e8f0',
             cursor: planDraftColors(true).cursor,
-            editCursor: '#8381ed',
             anchor: '#818cf8',
-            openingFill: '#0a0e1b',
-            openingStroke: '#f8fafc',
-            roofFill: 'rgba(56, 189, 248, 0.16)',
-            roofActiveFill: 'rgba(56, 189, 248, 0.24)',
-            roofSelectedFill: 'rgba(147, 197, 253, 0.28)',
-            roofStroke: 'rgba(125, 211, 252, 0.82)',
-            roofActiveStroke: '#38bdf8',
-            roofSelectedStroke: '#93c5fd',
-            roofRidgeStroke: 'rgba(186, 230, 253, 0.84)',
-            roofSelectedRidgeStroke: '#eff6ff',
             stairFill: 'rgba(226, 232, 240, 0.12)',
-            stairSelectedFill: 'rgba(96, 165, 250, 0.18)',
             stairStroke: '#e2e8f0',
             stairAccent: '#f8fafc',
             stairTread: 'rgba(226, 232, 240, 0.68)',
-            stairSelectedTread: 'rgba(147, 197, 253, 0.86)',
             endpointHandleFill: POINT_LOOK.light,
             endpointHandleStroke: HANDLE_COLOR,
             endpointHandleHoverStroke: HANDLE_HOVER_COLOR,
@@ -4854,47 +4709,20 @@ export function FloorplanPanel({
             majorGrid: '#475569',
             minorGridOpacity: 0.7,
             majorGridOpacity: 0.9,
-            slabFill: '#f6f6f6',
-            slabStroke: '#9e9e9e',
-            selectedSlabFill: 'rgba(59, 130, 246, 0.14)',
-            selectedSlabStroke: '#3b82f6',
-            ceilingFill: '#f6f6f6',
-            ceilingStroke: '#9e9e9e',
-            selectedCeilingFill: 'rgba(59, 130, 246, 0.16)',
-            selectedCeilingStroke: '#2563eb',
             wallFill: '#1f2937',
-            wallStroke: 'rgba(31, 41, 55, 0.9)',
-            wallInnerStroke: 'rgba(71, 85, 105, 0.58)',
-            wallShadow: 'rgba(15, 23, 42, 0.1)',
             wallHoverStroke: '#60a5fa',
-            deleteFill: '#fca5a5',
             deleteStroke: '#dc2626',
-            deleteWallFill: '#ef4444',
-            deleteWallHoverStroke: '#f87171',
             selectedFill: '#ffffff',
             selectedStroke: '#3b82f6',
             draftFill: planDraftColors(false).fill,
             draftStroke: planDraftColors(false).stroke,
             measurementStroke: '#334155',
             cursor: planDraftColors(false).cursor,
-            editCursor: '#8381ed',
             anchor: '#4338ca',
-            openingFill: '#ffffff',
-            openingStroke: '#171717',
-            roofFill: 'rgba(14, 165, 233, 0.08)',
-            roofActiveFill: 'rgba(14, 165, 233, 0.14)',
-            roofSelectedFill: 'rgba(14, 165, 233, 0.2)',
-            roofStroke: 'rgba(14, 165, 233, 0.65)',
-            roofActiveStroke: '#0ea5e9',
-            roofSelectedStroke: '#0369a1',
-            roofRidgeStroke: 'rgba(3, 105, 161, 0.75)',
-            roofSelectedRidgeStroke: '#0f172a',
             stairFill: 'rgba(255, 255, 255, 0.02)',
-            stairSelectedFill: 'rgba(59, 130, 246, 0.08)',
             stairStroke: 'rgba(23, 23, 23, 0.88)',
             stairAccent: 'rgba(23, 23, 23, 0.96)',
             stairTread: 'rgba(38, 38, 38, 0.62)',
-            stairSelectedTread: 'rgba(37, 99, 235, 0.78)',
             endpointHandleFill: POINT_LOOK.light,
             endpointHandleStroke: HANDLE_COLOR,
             endpointHandleHoverStroke: HANDLE_HOVER_COLOR,
@@ -5775,10 +5603,6 @@ export function FloorplanPanel({
     }
   }, [isFloorplanOpen, stopFloorplanViewAnimation])
 
-  const clearFencePlacementDraft = useCallback(() => {
-    setFenceDraftStart(null)
-    setFenceDraftEnd(null)
-  }, [setFenceDraftEnd])
   const clearZonePlacementDraft = useCallback(() => {
     setZoneDraftPoints([])
   }, [])
@@ -5802,7 +5626,6 @@ export function FloorplanPanel({
   }, [setMode, setPhase])
 
   const clearDraft = useCallback(() => {
-    clearFencePlacementDraft()
     clearZonePlacementDraft()
     clearSiteBoundaryInteraction()
     setCursorPoint(null)
@@ -5810,20 +5633,15 @@ export function FloorplanPanel({
     // doesn't linger after the tool deactivates / Esc / draft reset.
     useAlignmentGuides.getState().clear()
     useWallSnapIndicator.getState().clear()
-  }, [
-    clearFencePlacementDraft,
-    clearSiteBoundaryInteraction,
-    clearZonePlacementDraft,
-    setCursorPoint,
-  ])
+  }, [clearSiteBoundaryInteraction, clearZonePlacementDraft, setCursorPoint])
 
   useEffect(() => {
-    if (isFenceBuildActive || isPolygonDraftBuildActive) {
+    if (isFreehandFenceActive || isPolygonDraftBuildActive) {
       return
     }
 
     clearDraft()
-  }, [clearDraft, isFenceBuildActive, isPolygonDraftBuildActive])
+  }, [clearDraft, isFreehandFenceActive, isPolygonDraftBuildActive])
 
   useEffect(() => {
     emitter.on('tool:cancel', clearDraft)
@@ -6342,27 +6160,12 @@ export function FloorplanPanel({
         return
       }
 
-      if (isFenceBuildActive) {
-        if (useEditor.getState().getContinuation('fence') === 'freehand') {
-          useAlignmentGuides.getState().clear()
-          emitFloorplanGridEvent('move', planPoint, event)
-          setCursorPoint((previousPoint) =>
-            previousPoint && pointsEqual(previousPoint, planPoint) ? previousPoint : planPoint,
-          )
-          return
-        }
-        const snappedPoint = snapDrawnPoint(planPoint, fenceDraftStart ?? undefined)
-
-        emitFloorplanGridEvent('move', snappedPoint, event)
+      if (isFreehandFenceActive) {
+        useAlignmentGuides.getState().clear()
+        emitFloorplanGridEvent('move', planPoint, event)
         setCursorPoint((previousPoint) =>
-          previousPoint && pointsEqual(previousPoint, snappedPoint) ? previousPoint : snappedPoint,
+          previousPoint && pointsEqual(previousPoint, planPoint) ? previousPoint : planPoint,
         )
-
-        if (fenceDraftStart) {
-          setFenceDraftEnd((previousEnd) =>
-            previousEnd && pointsEqual(previousEnd, snappedPoint) ? previousEnd : snappedPoint,
-          )
-        }
         return
       }
 
@@ -6435,10 +6238,9 @@ export function FloorplanPanel({
       applyFloorplanViewportImperatively,
       applyFloorplanRotationImperatively,
       emitFloorplanGridEvent,
-      fenceDraftStart,
       getPlanPointFromClientPoint,
       activePolygonDraftPoints,
-      isFenceBuildActive,
+      isFreehandFenceActive,
       isFloorplanGridInteractionActive,
       isMarqueeSelectionToolActive,
       isPolygonBuildActive,
@@ -6452,7 +6254,6 @@ export function FloorplanPanel({
       surfaceSize.width,
       svgAspectRatio,
       setCursorPoint,
-      setFenceDraftEnd,
     ],
   )
 
@@ -6510,12 +6311,10 @@ export function FloorplanPanel({
   })
   const { handleBackgroundPlacementClick } = useFloorplanBackgroundPlacement({
     activePolygonDraftPoints,
-    clearFencePlacementDraft,
     emitFloorplanGridEvent,
-    fenceDraftStart,
     getSnappedFloorplanPoint,
     handleZonePlacementPoint,
-    isFenceBuildActive,
+    isFreehandFenceActive,
     // Exclude the door/window MOVE case: `isGridToolBuildActive` makes the
     // grid catch-all true for it, but the overlay owns its commit (its own
     // pointerup). Letting the catch-all emit `grid:click` here would consume
@@ -6526,13 +6325,9 @@ export function FloorplanPanel({
     // by FloorplanRegistryMoveOverlay, which commits on its own pointerup.
     isPolygonBuildActive,
     registryToolOwnsSnapping: isGridToolBuildActive || isDrawingFamilyHole,
-    isZoneBuildActive,
     levelId,
     setCursorPoint,
-    setFenceDraftEnd,
-    setFenceDraftStart,
     snapPolygonDraftPoint,
-    toPoint2D,
   })
 
   const handleBackgroundClick = useCallback(
@@ -6714,14 +6509,9 @@ export function FloorplanPanel({
       if (usePointAsk.getState().active) {
         return
       }
-      if (
-        isFenceBuildActive &&
-        useEditor.getState().getContinuation('fence') === 'freehand' &&
-        event.button === 0
-      ) {
+      if (isFreehandFenceActive && event.button === 0) {
         const point = getPlanPointFromClientPoint(event.clientX, event.clientY)
         if (point) {
-          clearFencePlacementDraft()
           event.currentTarget.setPointerCapture(event.pointerId)
           emitFloorplanGridEvent('pointerdown', point, event)
         }
@@ -6730,21 +6520,11 @@ export function FloorplanPanel({
       if (event.button === 0) leaveHoleEdit()
       handlePointerDown(event)
     },
-    [
-      clearFencePlacementDraft,
-      emitFloorplanGridEvent,
-      getPlanPointFromClientPoint,
-      handlePointerDown,
-      isFenceBuildActive,
-    ],
+    [emitFloorplanGridEvent, getPlanPointFromClientPoint, handlePointerDown, isFreehandFenceActive],
   )
   const handleSvgPointerUp = useCallback(
     (event: ReactPointerEvent<SVGSVGElement>) => {
-      if (
-        isFenceBuildActive &&
-        useEditor.getState().getContinuation('fence') === 'freehand' &&
-        event.button === 0
-      ) {
+      if (isFreehandFenceActive && event.button === 0) {
         const point = getPlanPointFromClientPoint(event.clientX, event.clientY)
         if (point) emitFloorplanGridEvent('pointerup', point, event)
       }
@@ -6754,7 +6534,7 @@ export function FloorplanPanel({
       emitFloorplanGridEvent,
       endFloorplanNavigation,
       getPlanPointFromClientPoint,
-      isFenceBuildActive,
+      isFreehandFenceActive,
     ],
   )
   const handleBackgroundDoubleClick = useCallback(
@@ -7717,8 +7497,7 @@ export function FloorplanPanel({
 
     setSelection(nextSelection)
   }, [currentBuildingId, floorplanLevels, levelNode, setMode, setPhase, setSelection, site])
-  const activeDraftAnchorPoint =
-    referenceScaleDraft?.start ?? fenceDraftStart ?? activePolygonDraftPoints[0] ?? null
+  const activeDraftAnchorPoint = referenceScaleDraft?.start ?? activePolygonDraftPoints[0] ?? null
   const floorplanCursorColor =
     mode === 'delete'
       ? palette.deleteStroke
@@ -8380,7 +8159,7 @@ export function FloorplanPanel({
               {/* This shared layer now carries only the per-CLICK draft anchors
                   (reference-scale start + committed polygon vertices). The
                   cursor-following draft geometry moved to the leaves below
-                  (`FloorplanLinearDraftLayer` for wall/fence,
+                  (`FloorplanLinearDraftLayer` for a duct or a pipe,
                   `FloorplanDraftCursorLayer` for polygon previews), which read
                   the live END points from the draft store so a per-move update
                   never re-renders this panel. */}
@@ -8415,8 +8194,6 @@ export function FloorplanPanel({
               <FloorplanLinearDraftLayer
                 draftFill={palette.draftFill}
                 draftStroke={palette.draftStroke}
-                fenceDraftStart={fenceDraftStart}
-                isFenceBuildActive={isFenceBuildActive}
                 unitsPerPixel={floorplanUnitsPerPixel}
               />
 

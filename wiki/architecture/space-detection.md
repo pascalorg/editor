@@ -30,7 +30,7 @@ the house's (a step-down floor, its railings' footprints with it), and tags that
 plugins (including Bones) and the Architect generator; built-in readers use the plate’s
 `zoneIds` linkage and the room’s `roomType`. A deck's
 plate draws its boards and frame, ledger, joists, rims, beams and posts on concrete piers down to
-the site's terrain (`planDeckFraming`, `nodes/src/slab/deck-geometry.ts`); a porch or patio slab
+the site's terrain (`planDeckFraming`, `nodes/src/slab/deck-parts.ts`); a porch or patio slab
 runs its concrete edge down to the terrain. A covered porch's posts and beam are columns and beams
 the kernel keeps in the same reconcile (`reconcilePorchFraming`), handed to the user once one is
 edited by hand. Its walls stay exterior whatever covers it (`outdoorRoomIds`).

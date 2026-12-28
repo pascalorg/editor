@@ -1,10 +1,9 @@
-import { beforeEach, describe, expect, jest, test } from 'bun:test'
+import { beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
   type AnyNodeId,
-  createSceneApi,
-  type FenceNode,
+  FenceNode,
   GROUND_SUPPORT_ID,
   type GridEvent,
   nodeRegistry,
@@ -16,8 +15,9 @@ import {
 import { drawingSurface, snapDrawnPoint, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { z } from 'zod'
+import { click } from '../__tests__/press-click'
 import { fenceDefinition } from './definition'
-import { createFenceOnCurrentLevel, getFenceDrawingSurface } from './drafting'
+import { getFenceDrawingSurface, planDrawnFence } from './drafting'
 
 const LEVEL_ID = 'level_test' as AnyNodeId
 
@@ -45,7 +45,29 @@ function seedLevel(extraNodes: AnyNode[] = []) {
   } as never)
 }
 
-describe('createFenceOnCurrentLevel', () => {
+/** What a fence drawn from a node's top 2 m up becomes. */
+const drawnOnTop = (supportSlabId: string | null) =>
+  planDrawnFence(
+    FenceNode.parse({ parentId: LEVEL_ID, start: [-1, 0], end: [1, 0] }),
+    useScene.getState().nodes,
+    {
+      source: 'polygon',
+      polygon: [
+        [-1, 0],
+        [1, 0],
+      ],
+      open: true,
+      turned: false,
+      run: {
+        joinRadius: 0,
+        base: { elevation: 2, supportSlabId, sourceNodeId: 'block_top', flat: true },
+        cap: null,
+        placed: [],
+      },
+    },
+  ).node as FenceNode
+
+describe('planDrawnFence', () => {
   beforeEach(() => {
     spatialGridManager.clear()
     useViewer.setState({
@@ -88,46 +110,29 @@ describe('createFenceOnCurrentLevel', () => {
     seedLevel([slab as AnyNode])
     spatialGridManager.handleNodeCreated(slab as AnyNode, LEVEL_ID)
 
-    const fence = createFenceOnCurrentLevel(
-      [-1, 0],
-      [1, 0],
-      {
-        supportCap: 2,
-        preferredSupportSlabId: slab.id,
-        constructionElevation: 2,
-      },
-      { sceneApi: createSceneApi(useScene), levelId: LEVEL_ID },
-    )
+    const fence = drawnOnTop(slab.id)
 
-    expect(fence?.supportSlabId).toBe(slab.id)
-    expect(fence?.supportOffset).toBeCloseTo(1.75)
+    expect(fence.supportSlabId).toBe(slab.id)
+    expect(fence.supportOffset).toBeCloseTo(1.75)
   })
 
   test('pins ground beneath a block top when no slab exists', () => {
-    const fence = createFenceOnCurrentLevel(
-      [-1, 0],
-      [1, 0],
-      {
-        supportCap: 2,
-        preferredSupportSlabId: null,
-        constructionElevation: 2,
-      },
-      { sceneApi: createSceneApi(useScene), levelId: LEVEL_ID },
-    )
+    const fence = drawnOnTop(null)
 
-    expect(fence?.supportSlabId).toBe(GROUND_SUPPORT_ID)
-    expect(fence?.supportOffset).toBeCloseTo(2)
+    expect(fence.supportSlabId).toBe(GROUND_SUPPORT_ID)
+    expect(fence.supportOffset).toBeCloseTo(2)
   })
 })
 
 // Actual public ToolManager supplies the private registry context and mounts
-// FenceTool's curved branch. No private handler extraction, business mocks or
+// the shared drawing tool on a curved fence. No private handler extraction, business mocks or
 // cross-package source import. This does not prove native focus or editing.
 test('focus completion: ready spline fence ignores fields and commits outside Enter', async () => {
   const core = await import('@pascal-app/core')
   const editor = await import('@pascal-app/editor')
   const viewer = await import('@pascal-app/viewer')
   const { createRoot, extend } = await import('@react-three/fiber')
+  const { Html } = await import('@react-three/drei')
   const { act, createElement } = await import('react')
   const three = await import('three')
   const { LineBasicNodeMaterial } = await import('three/webgpu')
@@ -171,6 +176,10 @@ test('focus completion: ready spline fence ignores fields and commits outside En
     body: { style: { cursor: '' } },
     querySelector: () => null,
   })
+  // The length beside the leg is page markup, and there is no page here.
+  const html = spyOn(Html as unknown as { render: () => null }, 'render').mockImplementation(
+    () => null,
+  )
   let root: ReturnType<typeof createRoot> | undefined
   jest.useFakeTimers()
   try {
@@ -253,8 +262,10 @@ test('focus completion: ready spline fence ignores fields and commits outside En
       JSON.parse(
         JSON.stringify({
           nodes: core.useScene.getState().nodes,
-          points: editor.useFenceCurveDraft.getState().points,
-          count: editor.useFenceCurveDraft.getState().pointCount,
+          points: (editor.useDrawingFamilyPreview.getState().preview?.points ?? []).map(
+            ([x, , z]) => [x, z],
+          ),
+          count: editor.useEditor.getState().draftVertexCount,
           preview: editor.usePlacementPreview.getState().node,
           selection: viewer.useViewer.getState().selection,
           mode: editor.useEditor.getState().mode,
@@ -283,7 +294,7 @@ test('focus completion: ready spline fence ignores fields and commits outside En
       })
       await settle()
       await act(async () => {
-        core.emitter.emit('grid:click', event)
+        click('grid:click', event as never)
       })
       await settle()
     }
@@ -322,8 +333,8 @@ test('focus completion: ready spline fence ignores fields and commits outside En
       expect((await enter(target)).defaultPrevented).toBe(false)
       expect(snapshot()).toEqual(before)
     }
-    // Fence deliberately preserves its established unprevented outside Enter.
-    expect((await enter({ tagName: 'CANVAS' })).defaultPrevented).toBe(false)
+    // Handled like every other line's finishing Enter.
+    expect((await enter({ tagName: 'CANVAS' })).defaultPrevented).toBe(true)
     const after = snapshot()
     const created = Object.values(core.useScene.getState().nodes).filter(
       (node) => node.type === 'fence',
@@ -354,6 +365,7 @@ test('focus completion: ready spline fence ignores fields and commits outside En
     stores.forEach((store, index) => {
       store.setState(saved[index], true)
     })
+    html.mockRestore()
     jest.useRealTimers()
     keys.forEach((key, index) => {
       const descriptor = globals[index]

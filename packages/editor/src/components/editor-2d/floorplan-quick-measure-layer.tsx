@@ -3,6 +3,7 @@
 import { useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { clientToPlan } from '../../lib/floorplan/plan-coords'
 import {
   createQuickMeasurementPointerScheduler,
   resolveQuickMeasurementReport,
@@ -39,10 +40,8 @@ function pointAtPointer(
   group: SVGGElement,
   event: PointerEvent,
 ): FloorplanQuickMeasureHit['point'] | null {
-  const matrix = group.getScreenCTM()
-  if (!matrix) return null
-  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
-  return { x: point.x, y: point.y }
+  const point = clientToPlan(event.clientX, event.clientY, group)
+  return point && { x: point[0], y: point[1] }
 }
 
 function FloorplanSmartMarker({

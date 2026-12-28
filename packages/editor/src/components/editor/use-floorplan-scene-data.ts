@@ -2,7 +2,6 @@
 import {
   type AnyNode,
   type BuildingNode,
-  type FenceNode,
   type GuideNode,
   isNativeWall,
   type LevelNode,
@@ -166,11 +165,6 @@ export function useFloorplanSceneData({
   )
 
   const walls = useLevelChildren(levelId, (node): node is WallNode => isNativeWall(node), shown)
-  const fences = useLevelChildren(
-    levelId,
-    (node): node is FenceNode => node?.type === 'fence',
-    shown,
-  )
   const levelGuides = useLevelChildren(
     levelId,
     (node): node is GuideNode => node?.type === 'guide',
@@ -180,7 +174,6 @@ export function useFloorplanSceneData({
     buildingPosition,
     buildingRotationY,
     currentBuildingId,
-    fences,
     floorplanLevels,
     levelGuides,
     levelNode,

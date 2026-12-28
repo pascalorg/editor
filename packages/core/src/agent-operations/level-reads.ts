@@ -5,6 +5,7 @@ import { porchPartOf } from '../lib/porch-framing-sync'
 import { roomFloorChoices } from '../lib/room-floor-choices'
 import { declaredClass } from '../registry/registry'
 import { roofFaceOf } from '../registry/roofs'
+import { roomBoundaryMode } from '../registry/room-boundaries'
 import type {
   AnyNode,
   AnyNodeId,
@@ -61,32 +62,50 @@ export function wallResolvedHeight(nodes: SceneNodes, wall: WallNode): number {
   )
 }
 
+/** What stands round a room: the walls, and every other kind whose body closes one. */
+const bodiesOf = (nodes: SceneNodes, content: readonly AnyNode[]) =>
+  content
+    .filter((node) => roomBoundaryMode(node) === 'body')
+    .map((node) =>
+      isNativeWall(node)
+        ? wallSummary(nodes, node)
+        : {
+            ...bodySummary(nodes, node as AnyNode as WallNode),
+            kind: node.type,
+            class: declaredClass(node),
+          },
+    )
+
+const bodySummary = (nodes: SceneNodes, wall: WallNode) => ({
+  id: wall.id,
+  name: wall.name,
+  start: wall.start,
+  end: wall.end,
+  length: round2(Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])),
+  height: wall.height,
+  thickness: wall.thickness,
+  openings: (wall.children ?? []).flatMap((id) => {
+    const child = nodes[id]
+    if (!hasNativeTrait(child, 'wallCut')) return []
+    const { type, position, width, height } = child
+    return [{ id, type, position, width, height }]
+  }),
+})
+
 export function wallSummary(nodes: SceneNodes, wall: WallNode) {
   const type = wall.assembly?.presetId
     ? wallTypeChoices(nodes).find((entry) => entry.id === wall.assembly?.presetId)
     : undefined
   return {
-    id: wall.id,
-    name: wall.name,
-    start: wall.start,
-    end: wall.end,
-    length: round2(Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])),
-    height: wall.height,
+    ...bodySummary(nodes, wall),
     resolvedHeight: wallResolvedHeight(nodes, wall),
     heightIsExplicit: wall.height !== undefined,
-    thickness: wall.thickness,
     wallType: wall.wallType ?? 'standard',
     type: type ? { id: type.id, label: type.label } : null,
     wallFaceChains: {
       a: resolveWallFaceChain(wall, 'a'),
       b: resolveWallFaceChain(wall, 'b'),
     },
-    openings: wall.children.flatMap((id) => {
-      const child = nodes[id]
-      if (!hasNativeTrait(child, 'wallCut')) return []
-      const { type, position, width, height } = child
-      return [{ id, type, position, width, height }]
-    }),
   }
 }
 
@@ -151,7 +170,6 @@ const itemSummary = (item: ItemNode) => ({
 
 // Listed on their own, or inside what holds them (openings in walls, flights in stairs).
 const SUMMARISED = new Set<AnyNode['type']>([
-  'wall',
   'door',
   'window',
   'zone',
@@ -179,7 +197,7 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
     isSupportLevel: role !== 'occupied',
     referenceLevelId,
     counts: contentCounts(content),
-    walls: content.filter((node) => isNativeWall(node)).map((wall) => wallSummary(nodes, wall)),
+    walls: bodiesOf(nodes, content),
     zones: ofType(content, 'zone').map((zone) => ({
       id: zone.id,
       name: zone.name,
@@ -222,7 +240,7 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
       faceCount: roof.children.filter((id) => roofFaceOf(nodes[id])).length,
     })),
     other: content
-      .filter((node) => !SUMMARISED.has(node.type))
+      .filter((node) => !SUMMARISED.has(node.type) && roomBoundaryMode(node) !== 'body')
       .map((node) => ({
         id: node.id,
         type: node.type,
@@ -240,11 +258,10 @@ export const getLevelSummary: AgentOperation<LevelTargetInput> = (nodes, input, 
 /** `get_walls`. */
 export const getWalls: AgentOperation<LevelTargetInput> = (nodes, input, context) => {
   const level = targetLevel(nodes, input, context)
-  const walls = nodesOnLevel(nodes, level.id).filter((node) => isNativeWall(node))
   return {
     result: {
       levelId: level.id,
-      walls: walls.map((wall) => wallSummary(nodes, wall)),
+      walls: bodiesOf(nodes, nodesOnLevel(nodes, level.id)),
       wallTypes: wallTypeChoices(nodes).map(({ id, label }) => ({ id, label })),
     },
   }

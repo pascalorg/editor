@@ -8,9 +8,9 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
+import { createColumnPropertyPreview } from '../__tests__/column-property-preview'
 import { installMountedScene } from '../__tests__/harness'
 import { columnPresetUpdates, columnSectionReset } from './presets'
-import { createColumnPropertyPreview } from './property-preview'
 
 installMountedScene()
 

@@ -55,6 +55,7 @@ export const CONTINUATION_PROFILES: Record<
       curved: 'lucide:spline',
       freehand: 'lucide:scribble',
     },
+    outlines: { continuous: 'polygon', single: 'line', curved: 'curve' },
   },
   point: {
     options: ['once', 'repeat'],

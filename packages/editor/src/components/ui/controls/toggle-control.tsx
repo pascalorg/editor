@@ -19,18 +19,26 @@ export function ToggleControl({
   mixed = false,
 }: ToggleControlProps) {
   return (
-    <div
+    <button
+      aria-checked={mixed ? 'mixed' : checked}
       className={cn(
-        'group flex h-7 w-full cursor-pointer items-center justify-between rounded-[7px] bg-control px-2.5 text-[13px] shadow-control transition-colors hover:bg-raised dark:hover:bg-selected',
+        'group flex h-7 w-full cursor-pointer items-center justify-between rounded-[7px] bg-control px-2.5 text-left text-[13px] shadow-control transition-colors hover:bg-raised focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/40 dark:hover:bg-selected',
         className,
       )}
       onClick={() => onChange(!checked)}
+      onKeyDownCapture={(event) => {
+        // Space presses the switch here; the canvas, which hears the page, would pan.
+        if (event.code === 'Space') event.stopPropagation()
+      }}
+      role="checkbox"
+      type="button"
     >
-      <div className="select-none text-muted-foreground transition-colors group-hover:text-foreground">
+      <span className="select-none text-muted-foreground transition-colors group-hover:text-foreground">
         {label}
-      </div>
+      </span>
 
-      <div
+      <span
+        aria-hidden="true"
         className={cn(
           'flex size-4 items-center justify-center rounded-[4px] border transition-all duration-200',
           mixed
@@ -41,11 +49,11 @@ export function ToggleControl({
         )}
       >
         {mixed ? (
-          <div className="h-0.5 w-2.5 rounded-full bg-current" />
+          <span className="h-0.5 w-2.5 rounded-full bg-current" />
         ) : (
           <Check className="size-3" strokeWidth={3} />
         )}
-      </div>
-    </div>
+      </span>
+    </button>
   )
 }

@@ -1567,7 +1567,6 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         unitFocus={unitFocus}
         pass={pass}
         sceneRotationDeg={sceneRotationDeg}
-        setMovingNode={setMovingNode}
         setMovingNodeOrigin={setMovingNodeOrigin}
         siblingEpoch={entry.dependsOnSiblingInputs ? (siblingEpochs.get(entry.id) ?? 0) : 0}
         unit={unit}
@@ -1934,7 +1933,6 @@ type FloorplanRegistryEntryProps = {
   unitFocus: FloorplanUnitFocus | undefined
   pass: FloorplanRenderPass
   sceneRotationDeg: number
-  setMovingNode: ReturnType<typeof useEditor.getState>['setMovingNode']
   setMovingNodeOrigin: ReturnType<typeof useEditor.getState>['setMovingNodeOrigin']
   siblingEpoch: number
   unit: 'metric' | 'imperial'
@@ -1973,7 +1971,6 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   unitFocus,
   pass,
   sceneRotationDeg,
-  setMovingNode,
   setMovingNodeOrigin,
   siblingEpoch,
   unit,

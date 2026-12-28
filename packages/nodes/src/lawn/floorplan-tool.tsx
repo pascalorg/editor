@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  clientToPlan,
   type FloorplanToolContext,
   installBrushInput,
   TOOL_INVALID_COLOR,
@@ -89,10 +90,8 @@ export default function FloorplanLawnTool(context: FloorplanToolContext) {
       gesture,
       point: (event) => {
         publishGardenPlanPointer(svg, event)
-        const matrix = group.getScreenCTM()
-        if (!matrix) return null
-        const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
-        return planToSite(building, [point.x, point.y])
+        const point = clientToPlan(event.clientX, event.clientY, group)
+        return point && planToSite(building, point)
       },
       hover: setCursor,
     })

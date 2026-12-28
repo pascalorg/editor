@@ -54,21 +54,6 @@ export const daylightUniforms = {
   glassTint: uniform(new Color(0.86, 0.95, 0.93)).setGroup(renderGroup),
 }
 
-/**
- * Monotonic revision bumped whenever a daylight DataTexture (room lighting table or room-id map)
- * is replaced or dirtied. Lets static render-object refresh skip per-object binding updates while
- * daylight textures are unchanged, and rebind every daylight object immediately on commit.
- */
-let daylightTextureRevision = 0
-
-export function getDaylightTextureRevision(): number {
-  return daylightTextureRevision
-}
-
-export function bumpDaylightTextureRevision(): void {
-  daylightTextureRevision++
-}
-
 /** Renderers currently showing the daylight look; material hooks only attach for these. */
 const activeRenderers = new WeakSet<object>()
 

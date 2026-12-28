@@ -459,18 +459,6 @@ export function applyLeanToAvailableWallSpan(
   }
 }
 
-export function detachLeanToFromRoof(leanTo: LeanToExtensionNode): LeanToExtensionNode {
-  return {
-    ...leanTo,
-    connectionMode: 'manual',
-    hostRoofId: undefined,
-    hostRoofSegmentId: undefined,
-    hostRoofEdge: undefined,
-    hostRoofEdgeRange: undefined,
-    connectionInset: 0,
-  }
-}
-
 export function clearLeanToRoofAttachment(leanTo: LeanToExtensionNode): LeanToExtensionNode {
   return {
     ...leanTo,

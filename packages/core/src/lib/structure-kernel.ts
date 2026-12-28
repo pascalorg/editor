@@ -213,6 +213,9 @@ function isFrozenPolygonGeometry(outer: Ring, holes?: readonly Ring[]): boolean 
 const GEOMETRY_CACHE_LIMIT = 512
 const clearPolygonCache = new Map<string, Polygon>()
 
+/** What stands round a room with a body, a wall or not: a floor ends at its far face. */
+const isBody = (node: AnyNode): node is WallNode => roomBoundaryMode(node) === 'body'
+
 function wallFootprintsOf(walls: readonly WallNode[], miters: WallMiterData): Map<string, Ring> {
   return new Map(
     walls.map((wall) => [
@@ -278,10 +281,8 @@ function ceilingSurface(
   const reaching: Ring[] = []
   if (!aboveStorey) {
     for (const id of face.boundaryWallIds) {
-      const wall = nodes[id]
-      if (isNativeWall(wall) && wallFootprints.has(id) && wallReachesStorey(wall, levelId, nodes)) {
-        reaching.push(wallFootprints.get(id)!)
-      }
+      const body = wallFootprints.get(id)
+      if (body && wallReachesStorey(nodes[id] as WallNode, levelId, nodes)) reaching.push(body)
     }
   }
   if (!reaching.length) return [face.polygon]
@@ -779,6 +780,8 @@ function* planLevelStructure({
   const walls = children.filter(isNativeWall)
   const boundaries = children.filter(isRoomBoundary)
   const onlyWalls = boundaries.length === walls.length
+  const known = new Set<AnyNode>(walls)
+  const otherBodies = boundaries.filter(isBody).filter((node) => !known.has(node))
   const allZones = children.filter((node): node is ZoneNode => node?.type === 'zone')
   const stacked = allZones.filter(
     (zone) => zone.spaceRole === 'room' && zone.floor?.support === 'open',
@@ -814,10 +817,11 @@ function* planLevelStructure({
   let drawnFaces: Array<(typeof faces)[number] & { clear: Polygon }> | undefined
   const facesForDrawnZones = () => {
     if (!drawnFaces) {
+      const bodies = [...walls, ...otherBodies]
       const footprints = wallFootprintsOf(
-        walls,
+        bodies,
         calculateWallMiters(
-          walls.map((wall) => ({ ...wall, frontSide: 'unknown', backSide: 'unknown' })),
+          bodies.map((wall) => ({ ...wall, frontSide: 'unknown', backSide: 'unknown' })),
         ),
       )
       drawnFaces = faces.map((face) => ({
@@ -1225,7 +1229,7 @@ function* planLevelStructure({
     if (list) list.push(span)
     else spansByWallId.set(span.boundaryId, [span])
   }
-  const sidedWalls: WallNode[] = []
+  const sidedWalls: WallNode[] = [...otherBodies]
   for (const wall of walls) {
     yield
     const sides = classifyWallSidesFromBoundarySpans(wall, spansByWallId.get(wall.id), outdoor)

@@ -169,6 +169,36 @@ function invertRoofSlopeSurfaceBinding(
 }
 
 /**
+ * A binding moved to a point of `host`, onto the slope there; it keeps its offset unless
+ * `fromPoint` says the point has its own. Null where the host has no surface for it.
+ */
+export function surfaceBindingAt(
+  binding: SurfaceBinding,
+  host: AnyNode,
+  hostPoint: Vec3,
+  fromPoint: boolean,
+  get: (id: string) => AnyNode | undefined,
+): SurfaceBinding | null {
+  const target = host.id
+  if (host.type === 'roof-segment' && binding.feature.startsWith('slope:')) {
+    const feature = selectRoofSlopeFeature(host, hostPoint, binding.feature, get)
+    if (!feature) return null
+    const at = invertRoofSlopeSurfaceBinding(
+      host,
+      feature,
+      hostPoint,
+      fromPoint,
+      binding.offset,
+      get,
+    )
+    return { ...binding, target, feature, ...at }
+  }
+  if (!surfaceFeatures(host, get).includes(binding.feature)) return null
+  const { u, v, offset } = surfaceCoordinates(host, binding.feature, hostPoint, get)
+  return { ...binding, target, u, v, offset: fromPoint ? offset : binding.offset }
+}
+
+/**
  * Shared inspector derivation for surface-bound roof vents (box, eyebrow, turbine, cupola).
  * Clamps plan/Y bounds to the host segment, rebinds across ridge/hip boundaries, inverts the
  * complete offset surface pose, and returns the exact resolved pose for both preview and commit.
@@ -214,41 +244,14 @@ export function deriveRoofVentPositionPatch<N extends RoofVentParametricNode>(
         const hostPoint = toHostLocalPoint(position, prev.parentId, bindingHost.id, nodes)
         const yChanged = Math.abs(position[1] - (prev.position[1] ?? 0)) > 1e-6
 
-        const isRoofSlope =
-          bindingHost.type === 'roof-segment' && prev.surfaceBinding.feature.startsWith('slope:')
-        const feature = isRoofSlope
-          ? selectRoofSlopeFeature(bindingHost, hostPoint, prev.surfaceBinding.feature, get)
-          : surfaceFeatures(bindingHost, get).includes(prev.surfaceBinding.feature)
-            ? prev.surfaceBinding.feature
-            : null
-
-        if (feature) {
-          const coords =
-            bindingHost.type === 'roof-segment' && feature.startsWith('slope:')
-              ? invertRoofSlopeSurfaceBinding(
-                  bindingHost,
-                  feature,
-                  hostPoint,
-                  yChanged,
-                  prev.surfaceBinding.offset,
-                  get,
-                )
-              : (() => {
-                  const c = surfaceCoordinates(bindingHost, feature, hostPoint, get)
-                  return {
-                    u: c.u,
-                    v: c.v,
-                    offset: yChanged ? c.offset : prev.surfaceBinding.offset,
-                  }
-                })()
-
-          const nextBinding: SurfaceBinding = {
-            ...prev.surfaceBinding,
-            feature,
-            u: coords.u,
-            v: coords.v,
-            offset: coords.offset,
-          }
+        const nextBinding = surfaceBindingAt(
+          prev.surfaceBinding,
+          bindingHost,
+          hostPoint,
+          yChanged,
+          get,
+        )
+        if (nextBinding) {
           const resolved = resolveNodeSurfacePose(
             { ...prev, ...out, surfaceBinding: nextBinding } as AnyNode,
             nextBinding,

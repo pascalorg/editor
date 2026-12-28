@@ -45,11 +45,6 @@ function groupParticipantIds(): string[] {
   return groupParticipants(selectedIds, levelId, useScene.getState().nodes)
 }
 
-/** True when the current selection is a group the pick-up move can carry. */
-export function canGroupPickUp(): boolean {
-  return groupParticipantIds().length > 0
-}
-
 /**
  * Pick up the current selection: it follows the pointer over the plan and the 3D view until a click
  * puts it down. `grabbed` by its own body, it goes from where it stands. Escape or a right click puts it back. Returns false when

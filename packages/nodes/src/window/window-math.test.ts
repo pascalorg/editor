@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { WallNode } from '@pascal-app/core'
-import { clampToWall } from './window-math'
+import { clampWindowToWall as clampToWall } from '@pascal-app/core/building'
 
 describe('clampToWall for windows', () => {
   test('does not fit when the window is wider than a sloped wall', () => {

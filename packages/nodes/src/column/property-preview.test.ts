@@ -6,8 +6,8 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
+import { createColumnPropertyPreview } from '../__tests__/column-property-preview'
 import { boxAsset, installMountedScene } from '../__tests__/harness'
-import { createColumnPropertyPreview } from './property-preview'
 import { columnTopSurfaces } from './surface'
 
 installMountedScene()

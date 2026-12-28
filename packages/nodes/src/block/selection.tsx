@@ -19,6 +19,7 @@ import {
   isMagneticSnapActive,
   markToolCancelConsumed,
   meshEditScope,
+  NO_RAYCAST,
   NodeActionMenu,
   type SelectionAffordanceProps,
   SliderControl,
@@ -340,7 +341,7 @@ function VertexHandle({
         geometry={visibleGeometry}
         layers={EDITOR_LAYER}
         material={visibleMaterial}
-        raycast={() => {}}
+        raycast={NO_RAYCAST}
         renderOrder={1200}
       />
       <mesh
@@ -460,7 +461,7 @@ function EdgeHandle({
     const line = new LineSegments(visibleGeometry, visibleMaterial)
     line.frustumCulled = false
     line.layers.set(EDITOR_LAYER)
-    line.raycast = () => {}
+    line.raycast = NO_RAYCAST
     line.renderOrder = 1200
     return line
   }, [visibleGeometry, visibleMaterial])
@@ -492,7 +493,7 @@ function EdgeHandle({
           geometry={emphasisGeometry}
           layers={EDITOR_LAYER}
           material={emphasisMaterial}
-          raycast={() => {}}
+          raycast={NO_RAYCAST}
           renderOrder={1202}
           visible={active || selected || hovered}
         />
@@ -619,7 +620,7 @@ function FaceHandle({
     if (!geometries) return null
     const line = new LineSegments(geometries.outline, outlineMaterial)
     line.layers.set(EDITOR_LAYER)
-    line.raycast = () => {}
+    line.raycast = NO_RAYCAST
     line.renderOrder = 1201
     return line
   }, [geometries, outlineMaterial])
@@ -666,7 +667,7 @@ function FaceHandle({
               }
             : undefined
         }
-        raycast={interactive ? undefined : () => {}}
+        raycast={interactive ? undefined : NO_RAYCAST}
         renderOrder={1200}
       />
       {outline ? <primitive object={outline} /> : null}
@@ -789,7 +790,7 @@ function AxisTransformHandle({
         layers={EDITOR_LAYER}
         material={moveMaterial}
         position={[0, length * 0.4, 0]}
-        raycast={() => {}}
+        raycast={NO_RAYCAST}
         renderOrder={GIZMO_RENDER_ORDER}
       />
       <mesh
@@ -797,7 +798,7 @@ function AxisTransformHandle({
         layers={EDITOR_LAYER}
         material={moveMaterial}
         position={[0, length * 0.9, 0]}
-        raycast={() => {}}
+        raycast={NO_RAYCAST}
         renderOrder={GIZMO_RENDER_ORDER}
       />
       <mesh
@@ -829,7 +830,7 @@ function AxisTransformHandle({
         layers={EDITOR_LAYER}
         material={scaleMaterial}
         position={[0, scalePosition, 0]}
-        raycast={() => {}}
+        raycast={NO_RAYCAST}
         renderOrder={GIZMO_RENDER_ORDER}
       />
       <mesh
@@ -933,7 +934,7 @@ function PlaneMoveHandle({
         geometry={geometry}
         layers={EDITOR_LAYER}
         material={material}
-        raycast={() => {}}
+        raycast={NO_RAYCAST}
         renderOrder={GIZMO_RENDER_ORDER}
       />
       <mesh
@@ -1036,7 +1037,7 @@ function RotationHandle({
         geometry={ringGeometry}
         layers={EDITOR_LAYER}
         material={material}
-        raycast={() => {}}
+        raycast={NO_RAYCAST}
         renderOrder={GIZMO_RENDER_ORDER}
         rotation={[0, 0, start]}
       />
@@ -1169,7 +1170,7 @@ function LoopCutPreview({ segments }: { segments: [Point, Point][] }) {
     const next = new LineSegments(geometry, material)
     next.frustumCulled = false
     next.layers.set(EDITOR_LAYER)
-    next.raycast = () => {}
+    next.raycast = NO_RAYCAST
     next.renderOrder = 1220
     return next
   }, [geometry, material])

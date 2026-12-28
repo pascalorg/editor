@@ -8,6 +8,7 @@ import {
   nodeAlignmentAnchors,
   nodeRegistry,
   resolveAlignment,
+  roomBoundaryKinds,
   sampleFenceCenterline,
   TUNING,
   useScene,
@@ -34,6 +35,13 @@ import { drawingSurfaceLines } from './drawing-surface'
 import { clearSurfacePlanSnapFeedback, resolveSurfacePlanPointSnap } from './surface-plan-snap'
 
 type Point = [number, number]
+
+/** What a drawn line's ends join: its own kind; for one whose body closes rooms, every such kind. */
+export const joinedBy = (kind: string | undefined) => {
+  const bodies = roomBoundaryKinds('body')
+  const joined = bodies.some((body) => body === kind) ? new Set<unknown>(bodies) : null
+  return ({ type }: SnapLine) => type === kind || !!joined?.has(type)
+}
 type Nodes = Readonly<Record<string, AnyNode>>
 
 /** A node as the line it runs along, bent or not; null when it runs along none. */
@@ -156,7 +164,7 @@ export function snapDrawingPoint(
     angle?: boolean
     ray?: number | null
     length?: number | null
-    /** What is drawn: its ends join those of its own kind, snapping off or not. */
+    /** What is drawn: its ends join what `joinedBy` says, snapping off or not. */
     kind?: string
   } = {},
 ): Point {
@@ -180,7 +188,7 @@ export function snapDrawingPoint(
   if (isSnappingOff()) {
     const { point, snap, targetWallIds } = snapWallDraftPointDetailed({
       point: raw,
-      walls: targets.lines.filter(({ type }) => type === kind),
+      walls: targets.lines.filter(joinedBy(kind)),
     })
     if (!snap) return fallback
     useWallSnapIndicator
@@ -274,7 +282,7 @@ export function linePointSnapper(
     const ignored = moving?.()
     if (held?.nodes !== useScene.getState().nodes || held.ignored !== ignored) {
       const targets = drawingSnapTargets(node.parentId, ignored)
-      const own = targets.lines.filter(({ type }) => type === node.type)
+      const own = targets.lines.filter(joinedBy(node.type))
       held = { nodes: targets.nodes, ignored, targets, own }
     }
     const reach = nodeRegistry.get(node.type)?.pointSnap
@@ -345,12 +353,12 @@ let armed: {
   snap: ReturnType<typeof linePointSnapper>
 } | null = null
 /** Where the armed tool puts a point it draws from `start`, in either view. */
-export function snapDrawnPoint(raw: Point, start?: Point): Point {
+export function snapDrawnPoint(raw: Point, start?: Point, alt = false): Point {
   const kind = useEditor.getState().tool
   const { levelId } = useViewer.getState().selection
   if (!kind) return raw
   if (armed?.kind !== kind || armed.levelId !== levelId)
     armed = { kind, levelId, snap: linePointSnapper({ type: kind, parentId: levelId }) }
   const drawn = drawingSurfaceLines()
-  return armed.snap(raw, false, { start, drawn, align: !drawn.length }).point
+  return armed.snap(raw, alt, { start, drawn, align: !drawn.length }).point
 }

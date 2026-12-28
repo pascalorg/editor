@@ -1864,7 +1864,6 @@ function fittedRoofGeometry(
 
 function buildIndependentRoofSegmentGeometry(
   node: RoofSegmentNode,
-  nodes: Record<string, AnyNode> | undefined,
   cuts: RoofCuts,
 ): THREE.BufferGeometry | null {
   if (!isIndependentRoofSegment(node)) return null
@@ -1964,7 +1963,7 @@ function buildRoofSegmentGeometry(
     node.rotation ?? 0,
   )
   const directSegmentGeometry = withSegmentUvMatrix(segmentWorldMatrix, () => {
-    const independent = buildIndependentRoofSegmentGeometry(node, nodes, options.cuts ?? {})
+    const independent = buildIndependentRoofSegmentGeometry(node, options.cuts ?? {})
     if (independent) return independent
     return buildCustomShedGeometry(node, nodes) ?? buildDirectConicalSectorGeometry(node)
   })
@@ -2232,30 +2231,6 @@ type Insets = {
   iL?: number
   iR?: number
   dutchI?: number
-}
-
-type RawGeometryGroup = {
-  start: number
-  count: number
-  materialIndex: number
-}
-
-function createGeometryFromRawAttributes(
-  positions: number[],
-  normals: number[],
-  uvs: number[],
-  groups: RawGeometryGroup[],
-): THREE.BufferGeometry {
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geometry.setIndex(Array.from({ length: positions.length / 3 }, (_, i) => i))
-  for (const group of groups) {
-    geometry.addGroup(group.start, group.count, group.materialIndex)
-  }
-  ensureRenderableGeometryAttributes(geometry)
-  return geometry
 }
 
 function mergeGeometriesPreservingGroups(
@@ -3262,121 +3237,6 @@ function buildCustomShedGeometry(
   merged.computeVertexNormals()
   ensureRenderableGeometryAttributes(merged)
   return merged
-}
-
-function collectGeometryPlanes(geometry: THREE.BufferGeometry): THREE.Plane[] {
-  const source = geometry.index ? geometry.toNonIndexed() : geometry
-  const position = source.getAttribute('position') as THREE.BufferAttribute | undefined
-  const planes: THREE.Plane[] = []
-  const a = new THREE.Vector3()
-  const b = new THREE.Vector3()
-  const c = new THREE.Vector3()
-  if (!position) return planes
-  for (let i = 0; i + 2 < position.count; i += 3) {
-    a.fromBufferAttribute(position, i)
-    b.fromBufferAttribute(position, i + 1)
-    c.fromBufferAttribute(position, i + 2)
-    const plane = new THREE.Plane().setFromCoplanarPoints(a, b, c)
-    if (Number.isFinite(plane.normal.x) && plane.normal.lengthSq() > 1e-10) {
-      planes.push(plane.normalize())
-    }
-  }
-  if (source !== geometry) source.dispose()
-  return planes
-}
-
-function splitShellByFacePlanes(
-  geometry: THREE.BufferGeometry,
-  planes: THREE.Plane[],
-  materialIndex: number,
-): THREE.BufferGeometry {
-  if (planes.length === 0) return geometry
-
-  const source = geometry.index ? geometry.toNonIndexed() : geometry.clone()
-  const position = source.getAttribute('position') as THREE.BufferAttribute | undefined
-  const normal = source.getAttribute('normal') as THREE.BufferAttribute | undefined
-  const uv = source.getAttribute('uv') as THREE.BufferAttribute | undefined
-  if (!position || !normal || !uv) {
-    source.dispose()
-    return geometry
-  }
-
-  const groups =
-    source.groups.length > 0 ? source.groups : [{ start: 0, count: position.count, materialIndex }]
-  const keptPositions: number[] = []
-  const keptNormals: number[] = []
-  const keptUvs: number[] = []
-  const keptGroups: RawGeometryGroup[] = []
-  let keptVertexCount = 0
-  const point = new THREE.Vector3()
-  const triNormal = new THREE.Vector3()
-
-  const pushTriangle = (
-    targetPositions: number[],
-    targetNormals: number[],
-    targetUvs: number[],
-    targetGroups: RawGeometryGroup[],
-    startVertex: number,
-    groupMaterialIndex: number,
-    vertexOffset: number,
-  ) => {
-    if (
-      targetGroups.length === 0 ||
-      targetGroups[targetGroups.length - 1]!.materialIndex !== groupMaterialIndex
-    ) {
-      targetGroups.push({ start: startVertex, count: 0, materialIndex: groupMaterialIndex })
-    }
-    const targetGroup = targetGroups[targetGroups.length - 1]!
-    for (let k = 0; k < 3; k += 1) {
-      const vi = vertexOffset + k
-      targetPositions.push(position.getX(vi), position.getY(vi), position.getZ(vi))
-      targetNormals.push(normal.getX(vi), normal.getY(vi), normal.getZ(vi))
-      targetUvs.push(uv.getX(vi), uv.getY(vi))
-    }
-    targetGroup.count += 3
-  }
-
-  const isPlaneMatch = (vertexOffset: number) => {
-    if (
-      materialIndex >= 0 &&
-      triNormal.fromBufferAttribute(normal, vertexOffset).y <= SHINGLE_SURFACE_EPSILON
-    ) {
-      return false
-    }
-    triNormal.fromBufferAttribute(normal, vertexOffset).normalize()
-    return planes.some((plane) => {
-      if (Math.abs(triNormal.dot(plane.normal)) < 0.999) return false
-      for (let k = 0; k < 3; k += 1) {
-        point.fromBufferAttribute(position, vertexOffset + k)
-        if (Math.abs(plane.distanceToPoint(point)) > 1e-3) return false
-      }
-      return true
-    })
-  }
-
-  for (const group of groups) {
-    const groupStart = Math.max(0, group.start)
-    const groupEnd = Math.min(position.count, group.start + group.count)
-    for (let i = groupStart; i + 2 < groupEnd; i += 3) {
-      if (group.materialIndex === materialIndex && isPlaneMatch(i)) {
-        continue
-      }
-      pushTriangle(
-        keptPositions,
-        keptNormals,
-        keptUvs,
-        keptGroups,
-        keptVertexCount,
-        group.materialIndex ?? 0,
-        i,
-      )
-      keptVertexCount += 3
-    }
-  }
-
-  source.dispose()
-  geometry.dispose()
-  return createGeometryFromRawAttributes(keptPositions, keptNormals, keptUvs, keptGroups)
 }
 
 /** Off a wall shell's outer plane by more than this, a face is not the wall band. */

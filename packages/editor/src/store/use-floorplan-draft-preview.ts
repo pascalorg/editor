@@ -1,7 +1,6 @@
 // Ephemeral store for the 2D floor-plan's in-flight DRAFT preview state — the
 // hot, per-pointer-move values every build/edit tool republishes on `grid:move`
-// (the snapped cursor point today; fence draft endpoints as later
-// slices land here). It exists so those per-move updates DON'T live in
+// (the snapped cursor point, the open leg of a run). It exists so those per-move updates DON'T live in
 // `FloorplanPanel`'s own `useState`: the panel is a ~10k-line component whose
 // render costs ~120-220ms, so a `setState` per move made every 2D draft tool
 // feel laggy. Producers write via `getState().setX(...)` (no panel re-render);
@@ -27,14 +26,6 @@ type FloorplanDraftPreviewState = {
    *  single hottest 2D update — keeping it out of panel state is what stops the
    *  panel re-rendering per move. `null` when idle. */
   cursorPosition: SvgPoint | null
-  /** Live END point of the open fence draft segment — the per-move
-   *  endpoint that drives the 2D draft polygon + measurement; `null`
-   *  unless that draft is open. The START point is mirrored here (set
-   *  per click / per 3D draft move) so out-of-tree consumers — e.g. the hosted
-   *  host-owned preview publishers — can observe the whole open
-   *  segment; panel state remains the 2D interaction source of truth. */
-  fenceDraftEnd: WallPlanPoint | null
-  fenceDraftStart: WallPlanPoint | null
   /** The open leg of a duct or pipe being drawn, start and end; `null` between runs. */
   runDraft: readonly [WallPlanPoint, WallPlanPoint] | null
   polygonDraftType: FloorplanPolygonDraftType | null
@@ -45,8 +36,6 @@ type FloorplanDraftPreviewState = {
   setCursorPoint(point: WallPlanPoint | null): void
   /** Set the screen-space cursor point (deduped on x/y). */
   setCursorPosition(point: SvgPoint | null): void
-  setFenceDraftEnd(point: WallPlanPoint | null): void
-  setFenceDraftStart(point: WallPlanPoint | null): void
   setRunDraft(draft: readonly [WallPlanPoint, WallPlanPoint] | null): void
   setPolygonDraft(type: FloorplanPolygonDraftType | null, points: readonly WallPlanPoint[]): void
   reset(): void
@@ -59,25 +48,9 @@ function planPointsEqual(a: readonly WallPlanPoint[], b: readonly WallPlanPoint[
   )
 }
 
-function setPlanPointField(
-  field: 'fenceDraftEnd' | 'fenceDraftStart',
-  point: WallPlanPoint | null,
-) {
-  return (
-    state: FloorplanDraftPreviewState,
-  ): Partial<FloorplanDraftPreviewState> | typeof state => {
-    const prev = state[field]
-    if (!point && !prev) return state
-    if (point && prev && prev[0] === point[0] && prev[1] === point[1]) return state
-    return { [field]: point }
-  }
-}
-
 export const useFloorplanDraftPreview = create<FloorplanDraftPreviewState>((set) => ({
   cursorPoint: null,
   cursorPosition: null,
-  fenceDraftEnd: null,
-  fenceDraftStart: null,
   runDraft: null,
   polygonDraftType: null,
   polygonDraftPoints: [],
@@ -95,8 +68,6 @@ export const useFloorplanDraftPreview = create<FloorplanDraftPreviewState>((set)
       if (point && prev && prev.x === point.x && prev.y === point.y) return state
       return { cursorPosition: point }
     }),
-  setFenceDraftEnd: (point) => set(setPlanPointField('fenceDraftEnd', point)),
-  setFenceDraftStart: (point) => set(setPlanPointField('fenceDraftStart', point)),
   setRunDraft: (draft) =>
     set((state) =>
       state.runDraft === draft ||
@@ -114,8 +85,6 @@ export const useFloorplanDraftPreview = create<FloorplanDraftPreviewState>((set)
     set((state) =>
       state.cursorPoint === null &&
       state.cursorPosition === null &&
-      state.fenceDraftEnd === null &&
-      state.fenceDraftStart === null &&
       state.runDraft === null &&
       state.polygonDraftType === null &&
       state.polygonDraftPoints.length === 0
@@ -123,8 +92,6 @@ export const useFloorplanDraftPreview = create<FloorplanDraftPreviewState>((set)
         : {
             cursorPoint: null,
             cursorPosition: null,
-            fenceDraftEnd: null,
-            fenceDraftStart: null,
             runDraft: null,
             polygonDraftType: null,
             polygonDraftPoints: [],

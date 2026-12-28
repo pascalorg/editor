@@ -347,6 +347,7 @@ export {
   DraftMeasurementLabel,
 } from './components/tools/shared/draft-measurement-label'
 export { DragBoundingBox } from './components/tools/shared/drag-bounding-box'
+export { pointedRunSurface } from './components/tools/shared/drawn-run-base'
 export { getFloorStackPreviewPosition } from './components/tools/shared/floor-stack-preview'
 export { useFreshPlacementVisibility } from './components/tools/shared/fresh-placement-visibility'
 export {
@@ -374,7 +375,6 @@ export {
   type PolygonEditorProps,
 } from './components/tools/shared/polygon-editor'
 export {
-  getAngleArcToSegmentReference,
   getAngleToSegmentReference,
   getSegmentAngleReferenceAtPoint,
   type SegmentAngleReference,
@@ -581,6 +581,7 @@ export {
   continuationContextOf,
   nextContinuation,
 } from './lib/continuation'
+export { declaredBuildKinds } from './lib/declared-build-kinds'
 export { canDirectMoveNode } from './lib/direct-manipulation'
 export { downloadProjectFile } from './lib/download-project-file'
 export { createDragSession } from './lib/drag-session'
@@ -1250,7 +1251,6 @@ export {
   selectQuickMeasurementHudEntry,
   useQuickMeasurementHud,
 } from './store/use-quick-measurement-hud'
-export { default as useSegmentDraftChain } from './store/use-segment-draft-chain'
 export { useUploadStore } from './store/use-upload'
 export {
   default as useWallSnapIndicator,

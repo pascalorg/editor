@@ -240,10 +240,6 @@ export function isToolDrivenReshape(scope: InteractionScope): boolean {
   return scope.kind === 'reshaping' && scope.driver === 'tool'
 }
 
-export function isFloorplanDrivenReshape(scope: InteractionScope): boolean {
-  return scope.kind === 'reshaping' && scope.driver === 'floorplan'
-}
-
 // The legacy `movingWallEndpoint` / `movingFenceEndpoint` flags minus the node
 // itself (consumers fetch the node from the scene by `nodeId`; it is stable for
 // the duration of the drag).
