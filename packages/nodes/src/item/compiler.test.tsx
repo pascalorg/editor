@@ -105,7 +105,7 @@ async function complete(f: Awaited<ReturnType<typeof fixture>>, index: number, l
   })
 }
 
-test('loading preclaims assets, appearance overrides use the island and rigid previews keep the batch', async () => {
+test('loading preclaims assets, and what a preview says of a thing is drawn where it is, in its batch', async () => {
   const f = await fixture()
   const loaded = asset()
   try {
@@ -119,21 +119,22 @@ test('loading preclaims assets, appearance overrides use the island and rigid pr
     await complete(f, 0, loaded)
     expect(f.loads).toHaveLength(1)
     expect(sceneRegistry.nodes.get(f.node.id)?.userData.compilerStandIn).toBe(true)
-    await act(async () => {
-      useLiveNodeOverrides.getState().set(f.node.id, { scale: [2, 2, 2] })
-      await f.engine.documentCompiler!.flush()
-    })
-    expect(f.engine.compiler.identity.nodes.has(f.node.id)).toBe(false)
-    expect(sceneRegistry.nodes.get(f.node.id)?.userData.island).toBe(true)
-    expect(loaded.release).toHaveBeenCalledTimes(1)
-    await act(async () => {
-      useLiveNodeOverrides.getState().clear(f.node.id)
-      await f.engine.documentCompiler!.flush()
-    })
-    expect(f.loads).toHaveLength(2)
-    expect(sceneRegistry.mounted.get(f.node.id)?.userData.island).toBe(true)
-    await complete(f, 1, asset())
-    expect(sceneRegistry.nodes.get(f.node.id)?.userData.compilerStandIn).toBe(true)
+    const width = () => {
+      const [drawn] = f.engine.compiler.outline(f.node.id) as Mesh[]
+      drawn!.geometry.computeBoundingBox()
+      const { min, max } = drawn!.geometry.boundingBox!.clone().applyMatrix4(drawn!.matrixWorld)
+      return max.x - min.x
+    }
+    const stored = width()
+    for (const scale of [2, 1]) {
+      await act(async () => {
+        if (scale === 1) useLiveNodeOverrides.getState().clear(f.node.id)
+        else useLiveNodeOverrides.getState().set(f.node.id, { scale: [scale, scale, scale] })
+        await f.engine.documentCompiler!.flush()
+      })
+      expect(sceneRegistry.nodes.get(f.node.id)?.userData.compilerStandIn).toBe(true)
+      expect(width()).toBeCloseTo(stored * scale)
+    }
     await act(async () => {
       useLiveTransforms.getState().set(f.node.id, { position: [4, 0, 0], rotation: 0 })
       await f.engine.documentCompiler!.flush()

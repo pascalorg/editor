@@ -243,7 +243,7 @@ export function planMergedZoneReferences(
   const updates: Array<{ id: AnyNodeId; data: Partial<ZoneNode> }> = []
   for (const node of queryNodes(nodes, { type: 'zone' })) {
     if (node?.type !== 'zone') continue
-    const touchesBoundary = node.boundaryWallIds?.includes(secondary.id as never) ?? false
+    const touchesBoundary = node.boundaryWallIds?.includes(secondary.id) ?? false
     const entries = node.wallOverrides ?? []
     const touchesOverrides = entries.some(
       (entry) => entry.wallId === secondary.id || entry.wallId === primary.id,

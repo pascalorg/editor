@@ -4,8 +4,8 @@ import {
   type AnyNode,
   type AnyNodeId,
   nodeRegistry,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -29,7 +29,7 @@ import { NodeRenderer } from './node-renderer'
  *    bubble through to the editor's selection / hover bus.
  *  - Marks the node dirty on mount so the geometry system runs once on
  *    first render (and on every subsequent identity change).
- *  - Reads `useLiveTransforms` so drag tools that imperatively override
+ *  - Reads `useDrawnTransforms` so drag tools that imperatively override
  *    position / rotation (the shelf-style smooth move) still work.
  *  - Renders hosted children recursively via `<NodeRenderer>`.
  *
@@ -57,14 +57,14 @@ export const ParametricNodeRenderer = ({ node }: { node: AnyNode }) => {
   const n = node as RenderableNode
   const framed = !!nodeRegistry.forNode(node)?.compiledGeometry
   const handlers = useNodeEvents(node as any, node.type as any)
-  const liveTransform = useLiveTransforms((s) => s.get(node.id as AnyNodeId))
+  const liveTransform = useDrawnTransforms((s) => s.get(node.id as AnyNodeId))
   // Registry arrow handles (rotation gizmo, position-affecting patches)
-  // write to `useLiveNodeOverrides`. GeometrySystem already merges that
+  // write to `useDrawnOverrides`. GeometrySystem already merges that
   // for the mesh body; we also fold it into the outer group's
   // position/rotation so the rotation arrow shows live motion instead
   // of snapping only on commit. Per-node subscription so unrelated
   // override writes don't re-render the whole tree.
-  const liveOverride = useLiveNodeOverrides((s) => s.overrides.get(node.id))
+  const liveOverride = useDrawnOverrides((s) => s.overrides.get(node.id))
   const overrideRotation = liveOverride?.rotation as [number, number, number] | number | undefined
   const overridePosition = liveOverride?.position as [number, number, number] | undefined
 

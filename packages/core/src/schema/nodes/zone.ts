@@ -24,7 +24,7 @@ export const ZoneNode = BaseNode.extend({
   // stored polygon remains a fallback for missing or temporarily open walls.
   holes: z.array(z.array(z.tuple([z.number(), z.number()]))).default([]),
   autoFromWalls: z.boolean().default(false),
-  boundaryWallIds: z.array(objectId('wall')).default([]),
+  boundaryWallIds: z.array(z.string()).default([]),
   boundarySeparatorIds: z.array(z.string()).default([]),
   hostZoneId: z.string().optional(),
   seed: z.tuple([z.number(), z.number()]).optional(),

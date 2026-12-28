@@ -4,6 +4,7 @@ import {
   type SnapResult,
   useScene,
 } from '@pascal-app/core'
+import { addedDrafts } from '../store/use-handle-readout'
 import { newFields } from './gesture-changes'
 import {
   beginGesture,
@@ -15,6 +16,10 @@ import {
 export type RunningGesture<I> = Omit<GestureHandle, 'finish'> & {
   preview(input: I, snap?: SnapResult | null): void
   commit(): void
+  /** What was shown was taken back: someone else's edit went under it. */
+  readonly withdrawn: boolean
+  /** Whether another gesture has since placed this node elsewhere on the screen. */
+  overtaken(id: string): boolean
 }
 
 export type RunGestureOptions = Omit<GestureSpec, 'onCancel'> & {
@@ -30,6 +35,7 @@ let nextOwner = 0
 export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions): RunningGesture<I> {
   const document = useScene.document
   const owner = `edit-gesture:${++nextOwner}`
+  let published = false
   const release = (cancelled?: GestureCancelReason) => {
     document.transient.clear(owner)
     options.onEnd?.(cancelled)
@@ -55,10 +61,18 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
     get active() {
       return handle.active
     },
+    get withdrawn() {
+      return handle.active && published && !document.transient.read(owner)
+    },
+    overtaken: (id) => document.transient.placedByOther(owner, id),
     preview(input, snap = null) {
       if (!handle.active) return
       try {
-        document.transient.publish(owner, edit.preview(input, snap), { transfer: true })
+        const shown = edit.preview(input, snap)
+        const added = addedDrafts()
+        const preview = added ? { ...shown, added } : shown
+        published = Object.keys(preview).length > 0
+        document.transient.publish(owner, preview, { transfer: true })
       } catch (error) {
         handle.cancel()
         throw error

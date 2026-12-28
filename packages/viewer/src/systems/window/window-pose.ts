@@ -1,5 +1,6 @@
-import { openingExteriorFace, openingHostFacing, useScene, type WindowNode } from '@pascal-app/core'
+import { openingExteriorFace, openingHostFacing, type WindowNode } from '@pascal-app/core'
 import type { Object3D } from 'three'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 
 export const WINDOW_LEFT_SHUTTER_NAME = 'shutter-left'
 export const WINDOW_RIGHT_SHUTTER_NAME = 'shutter-right'
@@ -30,7 +31,7 @@ export const SWUNG_SASH_NAMES = [
 /** Cached in the built subtree so detached export clones keep the host's exterior direction. */
 export function windowExteriorSign(node: WindowNode, mesh?: Object3D): number {
   if (typeof mesh?.userData.windowExteriorSign === 'number') return mesh.userData.windowExteriorSign
-  const face = openingExteriorFace(node, useScene.getState().nodes)
+  const face = openingExteriorFace(node, liveFrameNodes())
   return (face === 'a' ? 1 : -1) * openingHostFacing(node)
 }
 

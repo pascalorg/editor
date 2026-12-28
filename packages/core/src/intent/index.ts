@@ -1,10 +1,18 @@
 export { shelfBoardSurfaces } from '../node-behaviors/shelf-surfaces'
+export * from './ancestry'
 export * from './bindings'
 export * from './copy'
 export * from './datums'
 export * from './derived'
 export * from './graph'
 export * from './host-surfaces'
+export {
+  boundsLevel,
+  levelBoundaries,
+  nodeCrossesLevel,
+  retainIntentIndexes,
+  verticalLevelIndexes,
+} from './level-index'
 export * from './parameters'
 export * from './resolver'
 export * from './roof-lines'

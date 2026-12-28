@@ -50,7 +50,6 @@ export const hvacEquipmentRenderDefinition: NodeRenderDefinition<typeof HvacEqui
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
-    duplicable: true,
     deletable: true,
   },
   geometry: buildHvacEquipmentGeometry,

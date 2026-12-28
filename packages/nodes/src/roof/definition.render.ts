@@ -42,7 +42,6 @@ export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kin
       clears: { for: 'furnishing', height: 2.4 },
     },
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
     // F2 layers stack inward from the covering-top plane along the facet
     // normal; the body is their sum and the roof stores no thickness.

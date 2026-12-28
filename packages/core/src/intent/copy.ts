@@ -11,6 +11,7 @@ import { axisAlong, axisDatum, axisOffset, MIN_AXIS_SINE } from './datums'
 import type { IntentGet } from './derived'
 import { freezeBindings, hasBuildingBase } from './resolver'
 import { surfaceCoordinates } from './surface-charts'
+import { resolveNodeSurfacePose, resolveSurfacePose } from './surface-placement'
 import { relativeSurfaceFrame } from './surfaces'
 import { lostTopTarget } from './top-fact'
 import { topFollowOf } from './top-follow'
@@ -37,14 +38,27 @@ export function positionCopiedNode(
         const parent = node.parentId
           ? (poses.pose(node.parentId) ?? IDENTITY_FRAME)
           : IDENTITY_FRAME
-        const point = transformPoint(parent, [...position])
-        const local = relativeSurfaceFrame(
-          { ...IDENTITY_FRAME, position: point },
-          poses.pose(host.id) ?? IDENTITY_FRAME,
-        ).position
+        const on = (at: readonly [number, number, number]) =>
+          surfaceCoordinates(
+            host,
+            binding.feature,
+            relativeSurfaceFrame(
+              { ...IDENTITY_FRAME, position: transformPoint(parent, [...at]) },
+              poses.pose(host.id) ?? IDENTITY_FRAME,
+            ).position,
+            get,
+          )
+        const at = on(position)
+        const to = { ...binding, ...at }
+        // How far its kind seats it off the point it is bound to is no part of its place there.
+        const seated = on(resolveNodeSurfacePose(node, to, node.parentId, nodes).position)
+        const bound = on(resolveSurfacePose(to, node.parentId, nodes).position)
+        const along = 'position' in node && Math.abs(at.offset - on(node.position).offset) < 1e-9
         node.surfaceBinding = {
-          ...binding,
-          ...surfaceCoordinates(host, binding.feature, local, get),
+          ...to,
+          u: at.u - seated.u + bound.u,
+          v: at.v - seated.v + bound.v,
+          offset: along ? binding.offset : at.offset - seated.offset + bound.offset,
         }
       } catch {
         const frozen = freezeBindings(

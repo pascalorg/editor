@@ -11,7 +11,7 @@ import {
 import { useEditor } from '@pascal-app/editor'
 import { RenderCompiler, type ViewerEngine } from '@pascal-app/viewer/engine'
 import { act } from '@react-three/test-renderer'
-import { Box3, type BufferGeometry, Group, type Material, Matrix4, type Mesh, Vector3 } from 'three'
+import { Box3, Group, Matrix4, type Mesh, Vector3 } from 'three'
 import { HandleDrafts3D } from '../../../editor/src/components/editor/handles/handle-readout'
 import {
   getActiveRoomHandleDrag,
@@ -20,7 +20,7 @@ import {
 import { CompilerBridge } from '../../../viewer/dist/components/viewer/compiler-bridge'
 import { DocumentCompiler } from '../../../viewer/dist/engine/compiler/document-compiler'
 import { type DrawnView, openView, storey } from './drawn-views'
-import { building, installEditorScene, level } from './editor-scene'
+import { installEditorScene, level } from './editor-scene'
 
 // A door on the half of a wall that stays goes to a new wall when the other half is pushed away.
 // Read from what is drawn, not from what the drag says is drawn: the shapes on the plan, and the
@@ -91,19 +91,26 @@ test('on the plan', async () => {
   const all = (query: string) =>
     [...view!.plan!.root().querySelectorAll(query)] as unknown as Element[]
   /** The leaf's opening, in plan metres: the first shape a door is drawn with. */
-  const doors = () => [
-    ...all('[data-node-id="door_a"] polygon').map((shape) => shape.getAttribute('points')),
-    ...all('[data-handle-drafts] polygon').map((shape) => shape.getAttribute('points')),
-  ]
+  const doors = () =>
+    all('[data-node-id="door_a"] polygon').map((shape) => shape.getAttribute('points'))
+  // In the order they are painted: what comes later covers what comes before.
+  const walls = () =>
+    all('[data-node-id^="wall_"] polygon, [data-node-id="door_a"] polygon').map((shape) =>
+      shape.getAttribute('points'),
+    )
   const before = doors()
+  const whole = walls().length
   expect(before).toEqual(['6.55,0.05 7.45,0.05 7.45,-0.05 6.55,-0.05'])
   await push()
-  expect(all('[data-node-id="door_a"]')).toHaveLength(0)
   expect(doors()).toEqual(before)
+  // The rest of the wall and the jog are drawn as walls, not as drafts of some.
+  expect(all('[data-handle-drafts]')).toHaveLength(0)
+  const held = walls()
+  expect(held).toHaveLength(whole + 2)
   await view.event('pointerup', [2, 1])
   expect((useScene.getState().nodes['door_a' as AnyNodeId] as DoorNode).parentId).not.toBe('wall_a')
-  expect(all('[data-handle-drafts]')).toHaveLength(0)
   expect(doors()).toEqual(before)
+  expect(walls()).toEqual(held)
 })
 
 test('in 3D', async () => {
@@ -159,25 +166,13 @@ test('in 3D', async () => {
     expect((before[0]! + before[1]!) / 2).toBeCloseTo(7, 1)
     await push()
     await settle()
-    expect(stored()).toBeNull()
-    // Its new drawing is a mesh of its own, in the group the drafts are drawn in.
-    await act(async () => void (await import('../door/preview')))
-    await act(async () => {})
-    // From the scene down, as every frame does.
-    view.canvas!.scene().updateMatrixWorld()
-    sceneRegistry.nodes.get(building.id)!.updateMatrixWorld()
-    const boxes: number[][] = []
-    for (const group of sceneRegistry.nodes.get(level.id)!.children) {
-      const box = new Box3()
-      group.traverseVisible((one) => {
-        const { geometry, material } = one as Mesh<BufferGeometry, Material>
-        if (geometry && material.visible) box.expandByObject(one, true)
-      })
-      if (!box.isEmpty()) boxes.push(round(box))
-    }
-    // The rest of the wall, the jog, and the door where it was.
-    expect(boxes).toHaveLength(3)
-    expect(boxes).toContainEqual(before)
+    expect(stored()).toEqual(before)
+    // Nothing but the compiled scene draws it or the walls it is given to.
+    let drafts = 0
+    sceneRegistry.nodes.get(level.id)!.traverseVisible((one) => {
+      if ((one as Mesh).isMesh) drafts++
+    })
+    expect(drafts).toBe(0)
     await view.event('pointerup', [2, 1])
     await settle()
     expect(stored()).toEqual(before)

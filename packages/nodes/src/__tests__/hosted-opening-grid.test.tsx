@@ -35,6 +35,7 @@ import {
   installMountedScene,
   LevelScene,
   mountCompiled as mount,
+  placementObject,
   RegisteredSystems,
   SceneSystems,
   settle,
@@ -188,10 +189,8 @@ function pointer(
 }
 
 function previewMesh(renderer: Awaited<ReturnType<typeof create>>) {
-  const group = renderer.scene.findAll((entry) => entry.instance?.name === 'placement-preview')[0]
-    ?.instance as Object3D | undefined
-  if (!group) throw new Error('Expected a placement preview')
-  return group.children[0]!
+  const object = placementObject(renderer)
+  return object.name === 'placement-preview' ? object.children[0]! : object
 }
 
 function worldTransform(object: Object3D) {

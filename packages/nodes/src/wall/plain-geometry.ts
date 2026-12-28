@@ -15,7 +15,7 @@ import {
   getWallFaceDefault,
   getWallLevelZones,
   getWallPlaneTop,
-  isNativeDoor,
+  hasNativeTrait,
   isNativeSlab,
   isNativeWindow,
   isRailingWall,
@@ -206,7 +206,7 @@ export function resolveWallGeometryDependenciesForNodes(
     cutters: {},
   }
   for (const child of children) {
-    if (!isNativeWindow(child) && !isNativeDoor(child)) continue
+    if (!hasNativeTrait(child, 'wallCut')) continue
     cuts.openings[child.id] = getOpeningWallCut(wall, child, nodes, support, miters.get(0))
     const corner = isNativeWindow(child) && cornerPair(nodes, child)
     if (corner) cuts.corners[child.id] = corner.end
@@ -539,7 +539,7 @@ function buildWallBody(input: PlainGeometryInput<WallNode>): PlainGeometryResult
             slab.support !== 'open' ? [{ outer: slab.polygon, holes: slab.holes }] : [],
           ),
           ...children.flatMap((child) =>
-            isNativeDoor(child) || isNativeWindow(child)
+            hasNativeTrait(child, 'wallCut')
               ? (
                   deps.cuts?.openings[child.id] ??
                   getOpeningWallCut(wall, child, localNodes, support, miterData)
@@ -557,7 +557,7 @@ function buildWallBody(input: PlainGeometryInput<WallNode>): PlainGeometryResult
 
     const isCurtain = wall.wallType === 'curtain'
     const envelopeChildren = isCurtain
-      ? children.filter((child) => !isNativeDoor(child) && !isNativeWindow(child))
+      ? children.filter((child) => !hasNativeTrait(child, 'wallCut'))
       : children
 
     envelope = generateExtrudedWall(

@@ -539,6 +539,15 @@ describe('R3F 9.8.2 pointer-event differential', () => {
     })
   })
 
+  test('a drag that holds the pointer still learns what lies under it', async () => {
+    const f = await fixture(createPascalPointerEvents)
+    f.mesh('a', [1])
+    Object.assign(f.target, { hasPointerCapture: () => true })
+    useViewer.setState({ inputDragging: true })
+    f.send('onPointerMove')
+    expect(f.trace.some((entry) => (entry as unknown[])[0] === 'compute')).toBe(true)
+  })
+
   for (const inputDragging of [false, true])
     test(`camera flag false preserves stock traces with inputDragging=${inputDragging}`, async () => {
       await differential((f) => {

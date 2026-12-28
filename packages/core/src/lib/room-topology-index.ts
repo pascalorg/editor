@@ -1,4 +1,4 @@
-import { boundsLevel, levelBoundaries, verticalLevelIndexes } from '../intent/graph'
+import { boundsLevel, levelBoundaries, verticalLevelIndexes } from '../intent/level-index'
 import { roomBoundaryKinds, roomBoundaryMode } from '../registry/room-boundaries'
 import { queryNodes } from '../runtime/node-queries'
 import { untracked } from '../runtime/reader'

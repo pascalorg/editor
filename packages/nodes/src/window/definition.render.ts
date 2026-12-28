@@ -1,5 +1,5 @@
 import type { AnyNodeId, SceneApi, WindowNode as WindowNodeType } from '@pascal-app/core'
-import { coreDefinitions, useInteractive } from '@pascal-app/core'
+import { coreDefinitions, isNativeWall, useInteractive } from '@pascal-app/core'
 import { NEW_WINDOW_FRAME_THICKNESS, strayCornerClears } from '@pascal-app/core/building'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { openingFrame } from '@pascal-app/core/procedural-items'
@@ -73,7 +73,6 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
     revealOnEdit: ['position', 'width', 'height', 'openingShape', 'windowType'],
 
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
     wallOpeningPlacement: true,
     cuts: roofAccessoryCuts,
@@ -85,12 +84,14 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
   rendersChildren: false,
   compiledGeometry: {
     wall: { readScriptAsset },
+    pure: true,
     createWorker: createGeometryWorker,
     dependencies: (node, ctx) => {
       const params = resolveWindowGeometryDependenciesForNodes(node, ctx.sceneNodes ?? {})
       const runtime = useInteractive.getState().windows[node.id]
       return {
         workerInputs: { ...params, ...runtime },
+        onWall: isNativeWall(ctx.parent),
         dependencyIds: [
           node.parentId,
           node.corner?.partnerId,

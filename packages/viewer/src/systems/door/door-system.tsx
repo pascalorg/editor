@@ -4,7 +4,7 @@ import {
   type DoorNode,
   doorOperator,
   getDoorOpeningSize,
-  getEffectiveNode,
+  getDrawnNode,
   getLibraryMaterialsVersion,
   getOpeningWallPlacement,
   getWallThickness,
@@ -18,6 +18,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { type PlainGeometryAppearance, plainGeometryToObject3D } from '../../lib/plain-geometry'
 import { settleScriptedOpening } from '../../lib/scripted-opening'
@@ -175,9 +176,9 @@ export function updateDoorMesh(
   appearance: PlainGeometryAppearance = currentDoorAppearance(),
 ): boolean {
   const normalized = normalizeDoorNodeForRender(rawNode)
-  const nodes = useScene.document.retainedView().nodes
+  const nodes = liveFrameNodes()
   const parent = normalized.parentId ? nodes[normalized.parentId as AnyNodeId] : undefined
-  const wall = isNativeWall(parent) ? getEffectiveNode(parent as WallNode) : undefined
+  const wall = isNativeWall(parent) ? getDrawnNode(parent as WallNode) : undefined
   const runtimeDoorState = useInteractive.getState().doors[normalized.id]
   const swingAngle = runtimeDoorState?.swingAngle ?? normalized.swingAngle ?? 0
   const operationState = runtimeDoorState?.operationState ?? normalized.operationState ?? 0
@@ -221,7 +222,7 @@ export function updateDoorMesh(
   const clampedSwingAngle = Math.max(0, Math.min(Math.PI / 2, swingAngle))
 
   const deps = resolveDoorGeometryDependencies(normalized, nodes, {
-    effectiveNode: getEffectiveNode,
+    effectiveNode: getDrawnNode,
     renderOpeningContent: (p) =>
       nodeRegistry.forNode(p)?.capabilities.surfaces?.renderOpeningContent?.(p),
     swingAngle,
@@ -384,7 +385,7 @@ function resolveOpeningCutoutProxy(node: DoorNode): {
   const parentId = node.parentId
   const nodes = useScene.document.retainedView().nodes
   const parent = parentId ? nodes[parentId as AnyNodeId] : undefined
-  const wall = isNativeWall(parent) ? getEffectiveNode(parent as WallNode) : undefined
+  const wall = isNativeWall(parent) ? getDrawnNode(parent as WallNode) : undefined
   const wallThickness = wall ? getWallThickness(wall) : DEFAULT_WALL_THICKNESS
   return {
     depth: getOpeningCutoutProxyDepth(wallThickness),

@@ -6,12 +6,14 @@ import {
   getEffectiveCutterNode,
   isNativeSlab,
   isNativeWall,
+  isRecessed,
   queryNodes,
   resolveCutterHost,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 import { invalidateRoomGeometry } from '../geometry/geometry-rebuild-notifications'
 
 type Nodes = Readonly<Record<string, AnyNode>>
@@ -36,8 +38,8 @@ export function initializeObjectCutInvalidation() {
     if (!pending.size) return
     const nodes = editRecord(base)
     for (const id of new Set([
-      ...useLiveNodeOverrides.getState().overrides.keys(),
-      ...useLiveTransforms.getState().transforms.keys(),
+      ...useDrawnOverrides.getState().overrides.keys(),
+      ...useDrawnTransforms.getState().transforms.keys(),
     ])) {
       if (base[id]) nodes[id] = getEffectiveCutterNode(base[id]!)
     }
@@ -53,7 +55,8 @@ export function initializeObjectCutInvalidation() {
         cutters.delete(id)
       }
       const node = nodes[id]
-      if (node?.type !== 'item' || !node.source?.manifest.cutters?.length) {
+      const own = node?.type === 'item' ? (node.source?.manifest.cutters ?? []) : []
+      if (node?.type !== 'item' || !(own.length || isRecessed(node))) {
         for (const host of before?.hosts ?? []) dirty.add(host)
         continue
       }
@@ -61,7 +64,8 @@ export function initializeObjectCutInvalidation() {
       const inputs = new Set<string>()
       if (node.parentId) inputs.add(node.parentId)
       if (node.supportSlabId) inputs.add(node.supportSlabId)
-      for (const cutter of node.source.manifest.cutters) {
+      if (!own.length && node.parentId) hosts.add(node.parentId)
+      for (const cutter of own) {
         const host = resolveCutterHost(
           node,
           cutter.host === 'mounted' ? 'cutout' : `cut:${cutter.host}`,
@@ -71,13 +75,7 @@ export function initializeObjectCutInvalidation() {
         hosts.add(host.id)
         inputs.add(host.id)
       }
-      const geometry = [
-        node.source.artifact,
-        node.source.manifest.cutters,
-        node.position,
-        node.rotation,
-        node.scale,
-      ]
+      const geometry = [node.source?.artifact, own, node.position, node.rotation, node.scale]
       const moved = !before || !areSemanticValuesEqual(before.geometry, geometry)
       for (const host of before?.hosts ?? []) if (moved || !hosts.has(host)) dirty.add(host)
       for (const host of hosts) if (moved || !before?.hosts.has(host)) dirty.add(host)
@@ -108,13 +106,13 @@ export function initializeObjectCutInvalidation() {
   )
   const preview = (next: ReadonlyMap<string, unknown>, previous: ReadonlyMap<string, unknown>) => {
     if (previous === next) return
-    const nodes = useScene.document.retainedView().nodes
+    const nodes = liveFrameNodes()
     refresh(nodes, nodes, new Set([...previous.keys(), ...next.keys()]))
   }
-  const unsubscribeLive = useLiveNodeOverrides.subscribe((state, before) =>
+  const unsubscribeLive = useDrawnOverrides.subscribe((state, before) =>
     preview(state.overrides, before.overrides),
   )
-  const unsubscribeTransforms = useLiveTransforms.subscribe((state, before) =>
+  const unsubscribeTransforms = useDrawnTransforms.subscribe((state, before) =>
     preview(state.transforms, before.transforms),
   )
   return () => {

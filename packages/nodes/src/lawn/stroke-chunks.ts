@@ -1,7 +1,7 @@
 import {
   buildLawnChunk,
   buildLawnChunkFlowers,
-  getEffectiveNode,
+  getDrawnNode,
   LawnBuildError,
   type LawnChunkContext,
   type LawnNode,
@@ -218,7 +218,7 @@ export function updateLawnStrokeChunks(now = performance.now()): void {
       setLawnStrokeChunked(id, false)
       continue
     }
-    const node = getEffectiveNode(stored)
+    const node = getDrawnNode(stored)
     let session = sessions.get(id)
     if (session?.detail !== detail) {
       session = start(id, node, detail) ?? undefined

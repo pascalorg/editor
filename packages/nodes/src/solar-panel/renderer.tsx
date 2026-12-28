@@ -1,13 +1,6 @@
 'use client'
 
-import {
-  type AnyNodeId,
-  type RoofSegmentNode,
-  type SolarPanelNode,
-  useLiveNode,
-  useRegistry,
-  useScene,
-} from '@pascal-app/core'
+import { type SolarPanelNode, useRegistry, useScene } from '@pascal-app/core'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { useMemo, useRef } from 'react'
@@ -18,6 +11,7 @@ import {
   usePlainGroupedBuffer,
   usePlainSlotMaterials,
 } from '../shared/use-plain-geometry-render'
+import { useRoofSeat } from '../shared/use-roof-seat'
 import {
   buildPlainSolarPanelGeometry,
   solarPanelMaterialSlots,
@@ -40,14 +34,7 @@ const SolarPanelRenderer = ({ node: storeNode }: { node: SolarPanelNode }) => {
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const node = useLiveNode(storeNode)
-
-  const segment = useScene((state) =>
-    node.roofSegmentId
-      ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
-      : undefined,
-  )
-  const effectiveSegment: RoofSegmentNode | undefined = useLiveNode(segment)
+  const [node, effectiveSegment] = useRoofSeat(storeNode)
 
   const hasTrim = Boolean(effectiveSegment && segmentHasTrim(effectiveSegment))
   const trimKey = hasTrim ? segmentTrimKey(effectiveSegment) : 'none'

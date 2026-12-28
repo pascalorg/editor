@@ -1,4 +1,3 @@
-import { resolveWallOpeningCeiling } from '../../building/wall-opening-room'
 import { resolveMovedWallSupportSlabPatch } from '../../hooks/spatial-grid/support-host-patch'
 import { roomSettings, surfaceSettings } from '../../lib/authored-surface'
 import { cornerPair } from '../../lib/corner-pair'
@@ -7,6 +6,7 @@ import { area, intersection } from '../../lib/polygon-boolean'
 import { porchPartOf } from '../../lib/porch-framing-sync'
 import type { NodePatch } from '../../lib/structure-kernel'
 import { createStructurePreview } from '../../lib/structure-preview'
+import { heldFinishFrom } from '../../lib/wall-face-script'
 import { evaluateRecipe, isProceduralItem, proceduralLocalPose } from '../../procedural-items'
 import type { HandleEditPlan } from '../../registry/handles'
 import { queryNodes } from '../../runtime/node-queries'
@@ -22,8 +22,9 @@ import {
   WallNode as WallSchema,
   type ZoneNode,
 } from '../../schema'
+import type { Collection } from '../../schema/collections'
 import { isNativeSlab, isNativeWall, isNativeWindow } from '../../schema/element-base-kinds'
-import { isConnectorAsMade } from '../../systems/wall/wall-connector'
+import useScene from '../../store/use-scene'
 import { getWallCurveLength, isCurvedWall } from '../../systems/wall/wall-curve'
 import { tapOnMovedWall } from '../../systems/wall/wall-follow'
 import { getWallThickness } from '../../systems/wall/wall-footprint'
@@ -50,8 +51,8 @@ import { finishWallEdit, wallsDoubled } from './wall-overlap'
 
 // What moving walls, or one end of a wall, makes of the scene: one edit, planned once for each
 // place they are carried to. A drag shows that edit and the release writes it. One wall or many,
-// by a grip, an arrow, a key or a command: the same rules. No wall is ever merged, and only one a
-// move put in itself, pressed to no length, is ever removed.
+// by a grip, an arrow, a key or a command: the same rules. No wall is ever merged, and only one
+// pressed to no length, which nothing needs, is ever removed.
 
 type Nodes = Readonly<Record<AnyNodeId, AnyNode>>
 export type WallLine = Pick<WallNode, 'start' | 'end'>
@@ -66,9 +67,16 @@ type Carried = AnyNode & {
 const JOIN_REACH = 0.05
 const NO_CHANGES = (): WallTopologyChanges => ({ create: [], update: [], delete: [] })
 
-/** The door, window or item that needs the space; a wall that would vanish; one that is there. */
-export type WallReason = { needs: AnyNode } | { swallows: WallNode } | { there: WallNode }
-export const needsRoom = (reason: WallReason | null): reason is { needs: AnyNode } =>
+/**
+ * What needs the space; a wall that cannot close, for something without a name; one that would be
+ * all but gone; one that is there.
+ */
+export type WallReason =
+  | { needs: AnyNode | Collection }
+  | { shut: WallNode }
+  | { short: WallNode }
+  | { there: WallNode }
+export const needsRoom = (reason: WallReason | null): reason is { needs: AnyNode | Collection } =>
   !!reason && 'needs' in reason
 
 const isSame = (a: WallPlanPoint, b: WallPlanPoint) => a[0] === b[0] && a[1] === b[1]
@@ -87,8 +95,8 @@ export type WallLevel = {
   /** Copies still in hand: they stand nowhere yet. */
   fresh: ReadonlySet<string>
   mintId?: () => string
-  /** Whether anything but its storey, its rooms and the walls it joins refers to a wall. */
-  isUsed: (id: string) => boolean
+  /** What refers to a wall, but for what is worked out again from the walls. */
+  userOf: (wall: WallNode) => AnyNode | Collection | undefined
   /** The rooms, floors and ceilings an edit reshapes, on every storey its walls reach. */
   rooms: (changes: WallTopologyChanges) => NodePatch[]
 }
@@ -100,29 +108,22 @@ export function readWallLevel(
   { fresh = new Set(), mintId }: { fresh?: ReadonlySet<string>; mintId?: () => string } = {},
 ): WallLevel {
   let rooms: WallLevel['rooms'] | null = null
-  const used = new Map<string, boolean>()
+  const users = new Map<string, AnyNode | Collection | undefined>()
   return {
     nodes,
     levelId,
     walls: levelNodes(nodes, levelId).filter(isNativeWall),
     fresh,
     mintId,
-    isUsed: (id) => {
-      let is = used.get(id)
-      if (is === undefined) {
-        is = Object.values(nodes).some(
-          (node) =>
-            node.id !== id &&
-            node.id !== levelId &&
-            !isNativeWall(node) &&
-            // The rooms beside it name every wall around them.
-            JSON.stringify(node, (key, value) =>
-              key === 'boundaryWallIds' ? undefined : value,
-            ).includes(id),
+    userOf: ({ id }) => {
+      if (!users.has(id))
+        users.set(
+          id,
+          Object.values(nodes).find(
+            (node) => node.id !== id && names(authoredOf(node, levelId), id),
+          ) ?? Object.values(useScene.getState().collections).find((one) => names(one, id)),
         )
-        used.set(id, is)
-      }
-      return is
+      return users.get(id)
     },
     rooms: (changes) => {
       rooms ??= createStructurePreview(nodes)
@@ -131,21 +132,64 @@ export function readWallLevel(
   }
 }
 
+/** Whether a record holds an id, as a value or a key. */
+const names = (value: unknown, id: string): boolean =>
+  value === id ||
+  (!!value &&
+    typeof value === 'object' &&
+    Object.entries(value).some(([key, one]) => key === id || names(one, id)))
+
+/** A record without what follows the walls: their joins, those of the level or round a room. */
+const authoredOf = (node: AnyNode, levelId: string | null): object =>
+  node.id === levelId
+    ? { ...node, children: [] }
+    : isNativeWall(node)
+      ? { ...node, links: [] }
+      : (node as ZoneNode).autoFromWalls
+        ? { ...node, boundaryWallIds: [] }
+        : node
+
+/** The wall that carries on in line where this one ends: turned over, it would stand in that one. */
+const onwardOf = (wall: WallNode, walls: readonly WallNode[]) =>
+  wall.links
+    .filter(({ port, targetPort }) => port !== 'through' && targetPort !== 'through')
+    .flatMap(({ port, target, targetPort }) => {
+      const peer = walls.find(({ id }) => id === target)
+      if (!peer) return []
+      const [[ux, uz], [vx, vz]] = [direction(wall), direction(peer)]
+      const away = (ux * vx + uz * vz) * (port === targetPort ? 1 : -1) < 0
+      return away && Math.abs(ux * vz - uz * vx) < CORNER_SINE ? [peer.id] : []
+    })
+
 /**
- * Whether a wall may be pressed to no length, and so close, or turn over to the other side of the
- * corner it stands on: a move put it in, it is still exactly as it was made, and nothing hangs on
- * it, ends on it or refers to it.
+ * What needs a wall pressed to no length, or `turned` through it to the other side of the corner it
+ * stands on: what hangs on it, is joined to it or refers to it. Any other wall closes, whoever made it.
  */
-function mayClose(wall: WallNode, own: ReadonlySet<string>, level: WallLevel): boolean {
-  if (wall.children.length || !isConnectorAsMade(wall)) return false
-  const at = (end: string) => wall.links.filter(({ port }) => port === end)
-  if (at('through').length) return false
+function neededBy(
+  wall: WallNode,
+  own: ReadonlySet<string>,
+  turned: boolean,
+  { nodes, walls, userOf }: WallLevel,
+): AnyNode | Collection | undefined {
+  const at = (end: string) =>
+    wall.links.flatMap(({ port, target }) => (port === end ? [target as AnyNodeId] : []))
   // Only the walls that moved let go of it: another one there would be left with nothing.
-  const ends = [at('start'), at('end')]
-  if (ends.some((there) => !there.length)) return false
-  if (!ends.some((there) => there.every(({ target }) => own.has(target)))) return false
-  return !level.isUsed(wall.id)
+  const kept = [at('start'), at('end')].map((there) => there.filter((id) => !own.has(id)))
+  const left = kept.every((there) => there.length)
+    ? kept[at('start').some((id) => own.has(id)) ? 0 : 1]!
+    : []
+  const [first] = [
+    ...(wall.children as AnyNodeId[]),
+    ...at('through'),
+    ...left,
+    ...(turned ? onwardOf(wall, walls) : []),
+  ].flatMap((id) => nodes[id] ?? [])
+  return first ?? userOf(wall)
 }
+
+/** Why a wall cannot close: what needs it, or itself where that has no name. */
+const whyShut = (wall: WallNode, needs: AnyNode | Collection): WallReason =>
+  needs.name ? { needs } : { shut: wall }
 
 const mountedSpans = new WeakMap<AnyNode, { min: number; max: number }>()
 /** What a wall-hung design covers along its wall, from its own shape. */
@@ -223,23 +267,27 @@ function carriedStations(wall: WallNode, to: WallLine, nodes: Nodes): Write[] | 
   return carried.flatMap(({ child, by }): Write[] => {
     if (Math.abs(by) < 1e-9 && !('wallT' in child)) return []
     const id = child.id as AnyNodeId
+    const [x, y, z] = child.position ?? []
+    const at = x === undefined ? undefined : [x + by, y, z]
     if (child.surfaceBinding) {
       const { surfaceBinding } = child
       return [
         [
           id,
-          { surfaceBinding: { ...surfaceBinding, u: surfaceBinding.u + by } } as Partial<AnyNode>,
+          {
+            surfaceBinding: { ...surfaceBinding, u: surfaceBinding.u + by },
+            ...(at && { position: at }),
+          } as Partial<AnyNode>,
         ],
       ]
     }
-    if (!child.position) return []
-    const [x, y, z] = child.position
+    if (!at) return []
     return [
       [
         id,
         {
-          position: [x + by, y, z],
-          ...('wallT' in child && length > 0 && { wallT: (x + by) / length }),
+          position: at,
+          ...('wallT' in child && length > 0 && { wallT: (x! + by) / length }),
         } as Partial<AnyNode>,
       ],
     ]
@@ -299,7 +347,7 @@ export function carriedBy(
   const carried: Write[] = []
   let stuck: WallReason | null = null
   for (const [id, line] of lines) {
-    if (!isLong(line)) stuck ??= { swallows: nodes[id as AnyNodeId] as WallNode }
+    if (!isLong(line)) stuck ??= { short: nodes[id as AnyNodeId] as WallNode }
     const writes = carriedStations(nodes[id as AnyNodeId] as WallNode, line, nodes)
     if (!('needs' in writes)) carried.push(...writes)
     else if (!needsRoom(stuck)) stuck = writes
@@ -589,7 +637,9 @@ function follow(level: WallLevel, given: ReadonlyMap<string, WallLine>, { rigid 
     }
   }
   const closed: AnyNodeId[] = []
-  const lost: WallNode[] = []
+  /** The first that closes or turns over: only if no room is lost by it. */
+  let shut: WallNode | null = null
+  const lost: { id: string; why: WallReason }[] = []
   const moved = new Map<string, WallLine>()
   for (const id of touched) {
     const was = nodes[id as AnyNodeId] as WallNode
@@ -598,31 +648,28 @@ function follow(level: WallLevel, given: ReadonlyMap<string, WallLine>, { rigid 
     const line = { start, end }
     const length = lengthOf(line)
     const [ux, uz] = direction(was)
-    const turned = pressed.has(id) && (end[0] - start[0]) * ux + (end[1] - start[1]) * uz < 0
-    if ((length <= NOTHING || turned) && !mayClose(was, own, level)) lost.push(was)
-    else if (length <= NOTHING) closed.push(id as AnyNodeId)
+    const none = length <= NOTHING
+    const turned =
+      !none && pressed.has(id) && (end[0] - start[0]) * ux + (end[1] - start[1]) * uz < 0
+    const needs = none || turned ? neededBy(was, own, turned, level) : undefined
+    if (needs) lost.push({ id, why: whyShut(was, needs) })
+    else if (none) closed.push(id as AnyNodeId)
     else if (!(isSame(was.start, start) && isSame(was.end, end))) moved.set(id, line)
+    if (none || turned) shut ??= was
   }
   for (const [id, line] of targets) moved.set(id, line)
   const gone = new Set<string>([...closed, ...lost.map(({ id }) => id)])
   followJoins(nodes, moved, new Set([...own, ...gone]))
   const { carried, stuck } = carriedBy(nodes, moved)
-  let reason = stuck
-  for (const wall of lost) {
-    const needs = wall.children
-      .map((child) => nodes[child as AnyNodeId])
-      .find((child) => child && spanOn(child, nodes))
-    if (needs) reason = needsRoom(stuck) ? stuck : { needs }
-    else reason ??= { swallows: wall }
-  }
   return {
     targets,
     moved,
     bridges,
     jogs,
     closed,
+    shut,
     carried,
-    stuck: reason,
+    stuck: needsRoom(stuck) || !lost.length ? stuck : lost[0]!.why,
   }
 }
 
@@ -719,7 +766,7 @@ type PlannedLines = { changes: WallTopologyChanges; stuck: WallReason | null }
 
 function linesPlanned(
   level: WallLevel,
-  { targets, moved, bridges, jogs, closed, carried, stuck }: Followed,
+  { targets, moved, bridges, jogs, closed, shut, carried, stuck }: Followed,
   except?: ReadonlySet<string>,
 ): PlannedLines {
   const { nodes, walls, levelId } = level
@@ -750,13 +797,12 @@ function linesPlanned(
   const near = Object.fromEntries(
     [...walls, ...joined.update].map(({ id }) => [id, nodes[id as AnyNodeId]]),
   ) as Record<AnyNodeId, AnyNode>
-  return {
-    changes: {
-      ...finishWallEdit(near, joined, { levelId, jogs }),
-      divided: joined.divided,
-    },
-    stuck,
+  const finished = {
+    ...finishWallEdit(near, joined, { levelId, jogs }),
+    divided: joined.divided,
   }
+  const needs = shut && !stuck ? lostOf(level, finished) : undefined
+  return { changes: finished, stuck: needs ? whyShut(shut!, needs) : stuck }
 }
 
 /** The level's walls after an edit, and which of them it draws anew. */
@@ -823,6 +869,7 @@ const differing = (nodes: Nodes, updates: WallTopologyChanges['update']) => {
 }
 
 const SHOWN = ['start', 'end', 'position', 'wallT', 'surfaceBinding'] as const
+const ROOM_SHOWN = ['polygon', 'holes', 'boundaryWallIds']
 
 /**
  * What an edit takes away that a person may not see go: a room, which goes, joins another (`into`)
@@ -872,7 +919,7 @@ function deletion({ nodes }: WallLevel, walls: readonly AnyNodeId[]) {
     if (objects.has(parentId as AnyNodeId)) continue
     const room =
       inside.find(({ items }) => items.has(id)) ??
-      rooms.find(({ boundaryWallIds }) => boundaryWallIds.includes(parentId as never)) ??
+      rooms.find(({ boundaryWallIds }) => boundaryWallIds.includes(parentId!)) ??
       rooms[0]
     if (room) deleted.set(room.id, deleted.get(room.id)! + 1)
   }
@@ -899,21 +946,43 @@ export const lostSettings = (room: ZoneNode, into: ZoneNode | null): string[] =>
     (key) => key !== 'name',
   )
 
+const isOpened = (node: AnyNode | undefined, data: Partial<AnyNode>) =>
+  !!node &&
+  (node as ZoneNode).enclosureStatus !== 'open' &&
+  (data as Partial<ZoneNode>).enclosureStatus === 'open'
+
+const isRoom = (node: AnyNode | undefined): node is ZoneNode =>
+  node?.type === 'zone' && node.spaceRole === 'room'
+const isSurface = (node: AnyNode | undefined): node is SlabNode | CeilingNode =>
+  (isNativeSlab(node) || node?.type === 'ceiling') && node.boundary === 'auto'
+
+/** The rooms, and the floors and ceilings of rooms, that go. What else is made anew is no loss. */
+function goneOf(nodes: Nodes, patches: readonly NodePatch[]) {
+  const deleted = patches.flatMap((patch) => (patch.op === 'delete' && nodes[patch.id]) || [])
+  return { rooms: deleted.filter(isRoom), surfaces: deleted.filter(isSurface) }
+}
+
+/** What the rooms lose by an edit: one that opens, or else what goes, a room, a floor, a ceiling. */
+function lostOf({ nodes, rooms }: WallLevel, changes: WallTopologyChanges) {
+  const patches = rooms(changes)
+  const opened = patches.find(
+    (patch) => patch.op === 'update' && isOpened(nodes[patch.id], patch.data),
+  )
+  const gone = goneOf(nodes, patches)
+  return opened ? nodes[(opened as { id: AnyNodeId }).id] : (gone.rooms[0] ?? gone.surfaces[0])
+}
+
 function lostRooms(
   { nodes, levelId }: WallLevel,
   patches: readonly NodePatch[],
   deleted: ReadonlyMap<string, number>,
 ): LostRoom[] {
-  const isRoom = (node: AnyNode | undefined): node is ZoneNode =>
-    node?.type === 'zone' && node.spaceRole === 'room'
-  const isSurface = (node: AnyNode | undefined): node is SlabNode | CeilingNode =>
-    (isNativeSlab(node) || node?.type === 'ceiling') && node.boundary === 'auto'
   const shape = ({ polygon, holes }: ZoneNode | SlabNode | CeilingNode) => ({
     outer: polygon,
     holes: holes ?? [],
   })
-  const gone = [...deleted.keys()].map((id) => nodes[id as AnyNodeId] as ZoneNode)
-  const surfaces: (SlabNode | CeilingNode)[] = []
+  const { rooms: ended, surfaces } = goneOf(nodes, patches)
+  const gone = [...[...deleted.keys()].map((id) => nodes[id as AnyNodeId] as ZoneNode), ...ended]
   /** Those that stay, but may have taken the settings of another. */
   const changed: (SlabNode | CeilingNode)[] = []
   const lost: LostRoom[] = []
@@ -924,19 +993,13 @@ function lostRooms(
       continue
     }
     const node = nodes[patch.id]
-    if (!node) continue
-    if (patch.op === 'delete') {
-      if (isRoom(node)) gone.push(node)
-      else if (isSurface(node)) surfaces.push(node)
-      continue
-    }
+    if (!node || patch.op === 'delete') continue
     after.set(node.id, { ...node, ...patch.data } as AnyNode)
     if (isSurface(node)) changed.push(node)
     const level = nodes[node.parentId as AnyNodeId]
     if (
       isRoom(node) &&
-      node.enclosureStatus !== 'open' &&
-      (patch.data as Partial<ZoneNode>).enclosureStatus === 'open' &&
+      isOpened(node, patch.data) &&
       level?.type === 'level' &&
       level.id !== levelId
     )
@@ -960,7 +1023,7 @@ function lostRooms(
   }
   for (const [id, objects] of deleted)
     lost.push({ kind: 'deleted', room: nodes[id as AnyNodeId] as ZoneNode, into: null, objects })
-  const ended = new Set<string>(gone.map(({ id }) => id))
+  const goneIds = new Set<string>(gone.map(({ id }) => id))
   for (const room of gone) {
     if (deleted.has(room.id)) continue
     const { node: into, share } = most(room)
@@ -968,7 +1031,7 @@ function lostRooms(
     const settings = new Set(lostSettings(room, joins ? into : null))
     for (const surface of [...surfaces, ...changed]) {
       const rooms = roomsOf(surface)
-      if (!rooms.includes(room.id) || !rooms.every((id) => ended.has(id))) continue
+      if (!rooms.includes(room.id) || !rooms.every((id) => goneIds.has(id))) continue
       const { node: now, share: over } = most(surface)
       if (differs(surfaceSettings(surface, room.name), over > 0 ? surfaceSettings(now) : {}).length)
         settings.add(surface.type === 'ceiling' ? 'ceiling' : 'floor')
@@ -1059,20 +1122,24 @@ export function wallEdit(
     }
     for (const id of divided.keys()) lines.delete(id)
   }
-  // Where a wall closes, its neighbours meet each other: drawn so, no seam is left between them.
+  // Where a wall closes, its neighbours meet each other, and where one is added they meet that one:
+  // drawn so, no seam is left between them.
   const writes: Write[] = closed.map((id) => [id, { visible: false, links: [] }] as const)
   const joins = new Map<string, object>()
-  if (closed.length)
+  const added = create.filter(({ node }) => isNativeWall(node) && !divided?.has(node.id))
+  const drawn = new Set<string>(added.map(({ node }) => node.id))
+  if (closed.length || drawn.size)
     for (const { id, data } of update) {
       const { links } = data as Partial<WallNode>
-      if (links?.every(({ target }) => nodes[target as AnyNodeId])) joins.set(id, { links })
+      if (links?.every(({ target }) => nodes[target as AnyNodeId] || drawn.has(target)))
+        joins.set(id, { links })
     }
   for (const [id, { start, end }] of lines) {
     const was = nodes[id as AnyNodeId] as WallNode | undefined
     if (!was) continue
     const stays = sameWallPoint(was.start, start) && sameWallPoint(was.end, end)
     const line = stays && id !== held ? {} : { start, end }
-    const shown = { ...line, ...joins.get(id) }
+    const shown = { ...line, ...joins.get(id), ...heldFinishFrom({ ...was, start, end }, [was]) }
     if (Object.keys(shown).length) writes.push([id as AnyNodeId, shown as Partial<AnyNode>])
   }
   for (const { id, data } of update) {
@@ -1090,9 +1157,9 @@ export function wallEdit(
     }
     if (Object.keys(shown).length) writes.push([id, shown as Partial<AnyNode>])
   }
-  const drafts = create.flatMap(({ node }) =>
-    isNativeWall(node) && !divided?.has(node.id) ? [lines.get(node.id)!] : [],
-  )
+  const drafts = added.map(({ node }) => lines.get(node.id)!)
+  const touched = new Set<string>([...update.map(({ id }) => id), ...closed])
+  const changed = added.length ? level.walls.filter(isIn(touched)) : []
   const taken =
     closed.length && !create.length && !update.length ? deletion(level, closed) : undefined
   const rooms = taken
@@ -1105,9 +1172,13 @@ export function wallEdit(
         ...level.rooms(taken.changes),
       ]
     : level.rooms({ create, update, delete: closed })
-  for (const patch of rooms)
-    if (patch.op === 'update' && ('polygon' in patch.data || 'holes' in patch.data))
-      writes.push([patch.id, patch.data])
+  // The rooms say which side of an added wall is outdoors, and by that its corners close.
+  const sides = new Map<string, object>()
+  for (const patch of rooms) {
+    if (patch.op !== 'update') continue
+    if (drawn.has(patch.id)) sides.set(patch.id, patch.data)
+    else if (ROOM_SHOWN.some((field) => field in patch.data)) writes.push([patch.id, patch.data])
+  }
   return {
     changes: { create, update, delete: closed },
     rooms,
@@ -1115,7 +1186,8 @@ export function wallEdit(
     writes,
     drafts: drafts.map((node) => ({
       ...node,
-      height: resolveWallOpeningCeiling(node, nodes, 0.5),
+      ...sides.get(node.id),
+      ...heldFinishFrom(node, changed),
       thickness: getWallThickness(node),
     })),
     reason: there ? { there } : (stopped ?? stuck),

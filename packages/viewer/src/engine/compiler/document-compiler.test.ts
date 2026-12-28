@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { ElementNode, isElementNode } from '@pascal-app/core'
+import { type AnyNode, ElementNode, isElementNode } from '@pascal-app/core'
 import { SceneDocument } from '@pascal-app/core/document'
 import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
-import { type CompilerBuild, DocumentCompiler } from './document-compiler'
+import { type CompilerBuild, DocumentCompiler, HAND_STEP_MS } from './document-compiler'
 import { RenderCompiler } from './render-compiler'
 
 const box = new BoxGeometry(1, 1, 1)
@@ -28,15 +28,25 @@ function fixture() {
   let builds = 0,
     fail = false,
     resets = 0
+  let slow: number | (() => void) = 0
+  const hands: (boolean | undefined)[] = []
+  const built: string[] = []
+  let cost: (node: AnyNode) => number | undefined = () => 1
+  let preview: (node: AnyNode) => Matrix4 | null = () => null
   const adapter = new DocumentCompiler(compiler, doc, {
     owns: (node) => isElementNode(node) && !compiler.islandNodes.has(node.id),
-    preview: () => null,
+    preview: (node) => preview(node),
     reset: () => {
       resets++
     },
     changed: () => {},
-    build: (node, rows) => {
+    cost: (node) => cost(node),
+    build: (node, rows, _inputs, atOnce) => {
       builds++
+      hands.push(atOnce)
+      built.push(node.id)
+      if (typeof slow === 'function') slow()
+      else if (slow) Bun.sleepSync(slow)
       if (fail) throw new Error('bad builder')
       if (!isElementNode(node)) throw new Error('unexpected node')
       const selected = rows ?? [...node.placements!.rows.keys()]
@@ -79,6 +89,17 @@ function fixture() {
     compiler,
     adapter,
     builds: () => builds,
+    hands,
+    built,
+    slow: (ms: typeof slow) => {
+      slow = ms
+    },
+    previews: (of: typeof preview) => {
+      preview = of
+    },
+    costs: (of: typeof cost) => {
+      cost = of
+    },
     resets: () => resets,
     fail: () => {
       fail = true
@@ -704,4 +725,135 @@ test('zero-part publication retains a React owner and changes ownership again wh
     f.adapter.dispose()
     f.doc.dispose()
   }
+})
+
+test('a step of a drag is drawn by the frame after it, without waiting for that frame to ask', async () => {
+  const f = fixture()
+  await f.adapter.flush()
+  const before = f.builds()
+  f.doc.transient.publish('hand', { overrides: { [f.node.id]: { name: 'Held' } } })
+  // Not inside the event: what else it changes is still to come.
+  expect(f.builds()).toBe(before)
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  expect(f.builds()).toBe(before + 1)
+  expect(f.adapter.pendingCount).toBe(0)
+})
+
+test('a step of a drag builds in place, also back where it began, and a commit never does', async () => {
+  const f = fixture()
+  await f.adapter.flush()
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    return f.hands.at(-1)
+  }
+  const drag = (name: string) =>
+    f.doc.transient.publish('hand', { overrides: { [f.node.id]: { name } } })
+  drag('one')
+  expect(await settle()).toBe(true)
+  const before = f.builds()
+  f.doc.transient.clear('hand')
+  expect(await settle()).toBe(true)
+  expect(f.builds()).toBe(before + 1)
+  f.doc.transact(meta, (tx) => tx.updateNode(f.node.id, { name: 'four' }))
+  await f.adapter.flush()
+  expect(f.hands.at(-1)).toBe(false)
+  drag('five')
+  expect(await settle()).toBe(true)
+})
+
+for (const first of ['clears', 'writes'])
+  test(`letting go is no step of the drag: its build is the edit's (${first} first)`, async () => {
+    const f = fixture()
+    await f.adapter.flush()
+    const write = () => f.doc.transact(meta, (tx) => tx.updateNode(f.node.id, { name: 'Let go' }))
+    const drain = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+    }
+    f.doc.transient.publish('hand', { overrides: { [f.node.id]: { name: 'Held' } } })
+    await drain()
+    expect(f.hands.at(-1)).toBe(true)
+    f.hands.length = 0
+    if (first === 'writes') write()
+    f.doc.transient.clear('hand')
+    if (first === 'clears') write()
+    await drain()
+    await f.adapter.settle()
+    expect(f.hands.length).toBeGreaterThan(0)
+    expect(f.hands).not.toContain(true)
+  })
+
+test('a step asks for what takes longest first, and past its time leaves the rest for after the frame', async () => {
+  const f = fixture()
+  const second = { ...f.node, id: 'element_second' } as typeof f.node
+  f.doc.transact(meta, (tx) => tx.createNodes([{ node: second }]))
+  await f.adapter.flush()
+  f.costs((node) => (node.id === second.id ? 5 : 1))
+  f.slow(HAND_STEP_MS + 2)
+  f.built.length = 0
+  f.doc.transient.publish('hand', {
+    overrides: { [f.node.id]: { name: 'Held' }, [second.id]: { name: 'Held' } },
+  })
+  await Promise.resolve()
+  expect(f.built).toEqual([second.id])
+  expect(f.adapter.pendingCount).toBeGreaterThan(0)
+  f.slow(0)
+  await f.adapter.settle()
+  expect(f.built).toEqual([second.id, f.node.id])
+  expect(f.hands.at(-1)).toBe(true)
+})
+
+test('a step has one time for its builds and for showing them, however often it is asked', async () => {
+  const f = fixture()
+  const more = [1, 2, 3].map((i) => ({ ...f.node, id: `element_${i}` }) as typeof f.node)
+  const held = [f.node, ...more]
+  f.doc.transact(meta, (tx) => tx.createNodes(more.map((node) => ({ node }))))
+  await f.adapter.settle()
+  const { now } = performance
+  let at = 0
+  try {
+    performance.now = () => at
+    f.slow(() => (at += 4))
+    f.built.length = 0
+    f.doc.transient.publish('hand', {
+      overrides: Object.fromEntries(held.map(({ id }) => [id, { name: 'Held' }])),
+    })
+    for (let i = 0; i < 50; i++) await Promise.resolve()
+    expect(f.built).toHaveLength(3)
+    expect(f.adapter.pendingCount).toBeGreaterThan(0)
+  } finally {
+    performance.now = now
+  }
+  await f.adapter.settle()
+  expect(f.built).toHaveLength(4)
+})
+
+test('what hangs on a part built anew is shown with it, not ahead of it', async () => {
+  const f = fixture()
+  const hung = {
+    ...f.node,
+    ...{ id: 'element_hung', parentId: f.node.id },
+    partOf: { assemblyId: f.node.id, partId: 'hung' },
+  } as typeof f.node
+  f.doc.transact(meta, (tx) => tx.createNodes([{ node: hung }]))
+  await f.adapter.flush()
+  let by = 1
+  const moved = () => new Matrix4().makeTranslation(by, 0, 0)
+  const at = () => f.compiler.previews.get(`${hung.id}#a`)?.elements[12]
+  const step = () =>
+    f.doc.transient.publish('hand', {
+      overrides: { [hung.id]: { name: 'Held' }, [f.node.id]: { name: `Held ${by}` } },
+    })
+  // With the part it hangs on standing as it is, it follows the hand by itself.
+  f.previews(moved)
+  step()
+  expect(at()).toBe(1)
+  await f.adapter.settle()
+  f.previews((node) => (node.id === hung.id ? moved() : null))
+  f.built.length = 0
+  by = 2
+  step()
+  expect(at()).toBe(1)
+  await f.adapter.settle()
+  expect(f.built.toSorted()).toEqual([f.node.id, hung.id].toSorted())
+  expect(at()).toBeUndefined()
 })

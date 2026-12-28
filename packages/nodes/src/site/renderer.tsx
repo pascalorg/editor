@@ -19,8 +19,8 @@ import {
   terrainOverFloors,
   union,
   unionPolygons,
-  useLiveNodeOverrides,
-  useLiveTerrain,
+  useDrawnOverrides,
+  useDrawnTerrain,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -207,7 +207,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const bgColor = daylight ? DAYLIGHT_PARCEL : theme.ground
   const { background: backgroundColor, sky: skyColor, haze, skyDeep } = backdropColors(theme)
   const maxLightIntensity = Math.max(1, ...theme.lights.map((light) => light.intensity))
-  const livePolygon = useLiveNodeOverrides(
+  const livePolygon = useDrawnOverrides(
     (state) => (state.overrides.get(node.id)?.polygon as SiteNode['polygon'] | undefined) ?? null,
   )
   const polygonPoints = livePolygon?.points ?? node.polygon?.points
@@ -223,9 +223,9 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   // catches the first dab on a site that had no terrain at all, which is the one
   // case where a stroke legitimately changes the grid and everything keyed on it
   // (the horizon punch, the boundary subdivision) has to rebuild.
-  const hasTerrain = useLiveTerrain((state) => state.strokes.has(node.id))
+  const hasTerrain = useDrawnTerrain((state) => state.strokes.has(node.id))
   const terrainGrid = hasTerrain
-    ? (useLiveTerrain.getState().fieldOf(node.id) ?? persistedField)
+    ? (useDrawnTerrain.getState().fieldOf(node.id) ?? persistedField)
     : persistedField
   const terrainKey = terrainGridKey(terrainGrid)
 
@@ -521,7 +521,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     // The live field, not the persisted one: mounting mid-stroke (the very first
     // dab on a terrain-free site remounts this subtree) must drape against the
     // ground actually on screen.
-    const field = useLiveTerrain.getState().fieldOf(node.id) ?? persistedField
+    const field = useDrawnTerrain.getState().fieldOf(node.id) ?? persistedField
     return createBoundaryLineGeometry(polygonPoints, field)
   }, [polygonPoints, terrainKey, node.id])
   useEffect(() => () => boundary?.geometry.dispose(), [boundary])
@@ -537,7 +537,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const ribbons = useMemo(() => {
     const setbacks = node.setbacks
     if (!setbacks || !boundary || !polygonPoints || polygonPoints.length < 3) return null
-    const field = useLiveTerrain.getState().fieldOf(node.id) ?? persistedField
+    const field = useDrawnTerrain.getState().fieldOf(node.id) ?? persistedField
     const property = buildPatternedRibbon(boundary.ring.positions, PROPERTY_LINE_PATTERN, 0.22)
     let envelopeGeometry: BufferGeometry | null = null
     const triangleGeometries: BufferGeometry[] = []
@@ -605,8 +605,8 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const ribbonsRef = useRef<Ribbons | null>(null)
   ribbonsRef.current = ribbons
   useEffect(() => {
-    let lastPatch = useLiveTerrain.getState().strokeOf(node.id)?.lastPatch ?? null
-    return useLiveTerrain.subscribe((state) => {
+    let lastPatch = useDrawnTerrain.getState().strokeOf(node.id)?.lastPatch ?? null
+    return useDrawnTerrain.subscribe((state) => {
       const current = boundaryRef.current
       if (!current) return
       const stroke = state.strokes.get(node.id)

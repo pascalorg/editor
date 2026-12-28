@@ -9,6 +9,7 @@ import {
   getRoofSegmentDeckReach,
   getRoofSegmentSurfaceY,
   getSelectableKinds,
+  groupParticipants,
   hasNativeTrait,
   type ItemNode,
   inspectionInfo,
@@ -46,7 +47,7 @@ import {
   sameRoom,
   selectionModifiersFromEvent,
 } from '@pascal-app/viewer/ui'
-import { useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef } from 'react'
 import { type BufferGeometry, Color, type Material, type Mesh, type Object3D, Vector3 } from 'three'
 import {
@@ -166,12 +167,12 @@ import useInteractionScope, {
   useIsCurveReshape,
   useMovingNode,
 } from '../../store/use-interaction-scope'
+import usePlacementPreview from '../../store/use-placement-preview'
 import { expandSessionSelectionForNode } from '../../store/use-session-groups'
 import { boxSelectHandled, suppressBoxSelectForPointer } from '../tools/select/box-select-state'
 import { focusSystem, groupAtHit } from './bim-systems'
 import { openingUnderClick } from './floor-openings-overlay'
 import { armGroupMove3d } from './group-move-3d'
-import { classifyParticipant } from './group-transform-shared'
 import { RoomHighlight3D } from './room-highlight'
 
 /** Listens to the pointer on every node of these kinds, until the function it returns is called. */
@@ -479,6 +480,12 @@ function previewCursor(cursor: string): PaintPreviewCleanup {
 const HIGHLIGHT_PROFILES = {
   delete: {
     color: new Color('#dc2626'),
+    blend: 0.76,
+    emissive: 0.92,
+  },
+  /** What is in hand, where it cannot be put down. */
+  refused: {
+    color: new Color('#ef4444'),
     blend: 0.76,
     emissive: 0.92,
   },
@@ -1343,8 +1350,7 @@ export const SelectionManager = () => {
         } else if (selectedIds.length > 1 && selectedIds.includes(hoveredId)) {
           // Group member: dragging it slides the whole selection.
           const nodes = useScene.document.retainedView().nodes
-          wantsMove =
-            classifyParticipant(nodes[hoveredId as AnyNodeId], selection.levelId, nodes) !== null
+          wantsMove = groupParticipants(selectedIds, selection.levelId, nodes).includes(hoveredId)
         }
       }
       if (wantsMove) {
@@ -1947,11 +1953,19 @@ const SelectionStateSync = () => {
   return null
 }
 
+/** What is in hand is drawn anew wherever it goes: `sync` follows in the frame that shows it. */
+function useFrameInHand(sync: () => void) {
+  useFrame(() => {
+    if (getMovingNode()) sync()
+  })
+}
+
 const SelectionMaterialSync = () => {
   const selectedIds = useViewer((s) => s.selection.selectedIds)
   const previewSelectedIds = useViewer((s) => s.previewSelectedIds)
   const hoveredId = useViewer((s) => s.hoveredId)
   const hoverHighlightMode = useViewer((s) => s.hoverHighlightMode)
+  const refusedId = usePlacementPreview((s) => (s.valid ? null : s.node?.id))
   const registryVersion = useRegistryVersion()
   const geometryRevision = useViewer((s) => s.geometryRevision)
   const activeHighlightKindsRef = useRef(new Map<string, HighlightKind>())
@@ -1984,7 +1998,7 @@ const SelectionMaterialSync = () => {
         continue
       }
 
-      if (node && !isSelectionHighlightEnabled(node)) {
+      if (node && kind !== 'refused' && !isSelectionHighlightEnabled(node)) {
         continue
       }
 
@@ -2060,6 +2074,7 @@ const SelectionMaterialSync = () => {
     if (hoverHighlightMode === 'delete' && hoveredId) {
       nextHighlightKinds.set(hoveredId, 'delete')
     }
+    if (refusedId) nextHighlightKinds.set(refusedId, 'refused')
 
     activeHighlightKindsRef.current = nextHighlightKinds
     syncSelectionMaterials()
@@ -2069,9 +2084,11 @@ const SelectionMaterialSync = () => {
     hoverHighlightMode,
     hoveredId,
     previewSelectedIds,
+    refusedId,
     selectedIds,
     syncSelectionMaterials,
   ])
+  useFrameInHand(syncSelectionMaterials)
 
   useEffect(() => {
     return useScene.subscribeChanges((state, prevState) => {
@@ -2154,9 +2171,7 @@ const EditorOutlinerSync = () => {
   })
   const paintOutline = usePaintOutline((s) => s.surfaces)
 
-  useEffect(() => {
-    void geometryRevision
-    void registryVersion
+  const sync = () => {
     let idsToHighlight: string[] = []
 
     // Site elements take precedence over the building context's outline.
@@ -2211,7 +2226,10 @@ const EditorOutlinerSync = () => {
         }
       }
     }
-  }, [
+  }
+  useFrameInHand(sync)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what `sync` reads, and what redraws it.
+  useEffect(sync, [
     geometryRevision,
     registryVersion,
     phase,

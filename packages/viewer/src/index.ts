@@ -21,6 +21,7 @@ export {
   pendingSceneBuildCount,
   type ViewerHandle,
   type ViewerImmersiveSession,
+  whenSceneDrawn,
 } from './components/viewer'
 export {
   type BVHEcctrlApi,
@@ -128,6 +129,7 @@ export {
   settleCompiledFrames,
   syncCompiledFrames,
 } from './lib/compiled-frame-sync'
+export { isCompiledNode } from './lib/compiler-ownership'
 // CSG primitives — used by chimney's roof-trim and other kinds whose
 // geometry subtracts pieces against their host. Lives in viewer
 // because three-bvh-csg / three-mesh-bvh are viewer-only deps.
@@ -189,6 +191,7 @@ export {
 } from './lib/drone-flight'
 export type { EdgeMode } from './lib/edge-style'
 export { getUnhighlightedMaterial, markHighlight, tintEmissive } from './lib/editor-highlight'
+export { liveFrameNodes, withLiveTransform } from './lib/element-group-transform'
 export {
   BLOCK_MASONRY,
   concreteMaterial,
@@ -600,6 +603,7 @@ export { LevelSystem } from './systems/level/level-system'
 export {
   EXPLODED_GAP,
   getLevelPresentationY,
+  isLevelInView,
   levelVisibilityKey,
   presentLevelsForCapture,
   snapLevelsToTruePositions,

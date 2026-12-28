@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { cutFloorOpening } from '../commands/structure/floor-opening'
 import { SceneDocument } from '../document/scene-document'
-import { verticalLevelIndexes } from '../intent/graph'
+import { verticalLevelIndexes } from '../intent/level-index'
 import { builtinEditRules } from '../registry/builtin-edit-rules'
 import { registerEditRule } from '../registry/edit-rules'
 import { BuildingNode, CeilingNode, FloorOpeningNode, LevelNode, SlabNode } from '../schema'

@@ -5,7 +5,7 @@ import {
   type BlockNode,
   type BlockTopology,
   getBlockFaceFrame,
-  useLiveNodeOverrides,
+  useDrawnOverrides,
   useScene,
 } from '@pascal-app/core'
 import type { ReactNode } from 'react'
@@ -61,7 +61,7 @@ export function BlockFaceHostFrame({
   faceId: string
 }) {
   const host = useScene((state) => state.nodes[blockId as AnyNodeId]) as BlockNode | undefined
-  const liveTopology = useLiveNodeOverrides(
+  const liveTopology = useDrawnOverrides(
     (state) => state.get(blockId)?.topology as BlockTopology | undefined,
   )
   const transform = useMemo(

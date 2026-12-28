@@ -1,4 +1,5 @@
 import type { Preview } from '../document/types'
+import type { AnyNode } from '../schema/types'
 import { livePreviewsVisible } from './live-previews'
 import { createTransientFacade } from './transient-facade'
 
@@ -6,6 +7,8 @@ export type LiveNodeOverrides = Record<string, unknown>
 
 type LiveNodeOverrideState = {
   overrides: Map<string, LiveNodeOverrides>
+  /** Nodes the edit in hand would add: shown and taken back with what it changes. */
+  added: Map<string, AnyNode>
   set(nodeId: string, values: LiveNodeOverrides): void
   setMany(entries: ReadonlyArray<readonly [string, LiveNodeOverrides]>): void
   get(nodeId: string): LiveNodeOverrides | undefined
@@ -15,7 +18,7 @@ type LiveNodeOverrideState = {
 }
 
 type OverrideMap = NonNullable<Preview['overrides']>
-let followersFor: (overrides: OverrideMap) => OverrideMap = () => ({})
+let followersFor: (preview: Preview) => OverrideMap = () => ({})
 /** Installed by the live store, which owns the spatial grid and dirty marks. */
 export function registerOverrideFollowers(resolve: typeof followersFor) {
   followersFor = resolve
@@ -23,9 +26,10 @@ export function registerOverrideFollowers(resolve: typeof followersFor) {
 
 const useLiveNodeOverrides = createTransientFacade<LiveNodeOverrideState>(
   'use-live-node-overrides',
-  { overrides: 'overrides' },
+  { overrides: 'overrides', added: 'added' },
   (set, get) => ({
     overrides: new Map(),
+    added: new Map(),
     set: (nodeId, values) =>
       set((state) => {
         const next = new Map(state.overrides)
@@ -70,9 +74,9 @@ const useLiveNodeOverrides = createTransientFacade<LiveNodeOverrideState>(
         }
         return { overrides: next }
       }),
-    clearAll: () => set({ overrides: new Map() }),
+    clearAll: () => set({ overrides: new Map(), added: new Map() }),
   }),
-  (overrides) => followersFor(overrides),
+  (preview) => followersFor(preview),
 )
 
 /**
@@ -82,8 +86,20 @@ const useLiveNodeOverrides = createTransientFacade<LiveNodeOverrideState>(
  * without an extra "did anything change" check.
  */
 export function getEffectiveNode<T extends { id: string }>(node: T): T {
+  return overridden(node, useLiveNodeOverrides)
+}
+
+/** For what draws the scene. */
+export const useDrawnOverrides = useLiveNodeOverrides.drawn
+
+/** `getEffectiveNode` for what draws the scene. */
+export function getDrawnNode<T extends { id: string }>(node: T): T {
+  return overridden(node, useDrawnOverrides)
+}
+
+function overridden<T extends { id: string }>(node: T, { getState }: typeof useDrawnOverrides): T {
   if (!livePreviewsVisible()) return node
-  const override = useLiveNodeOverrides.getState().overrides.get(node.id)
+  const override = getState().overrides.get(node.id)
   if (!override || Object.keys(override).length === 0) return node
   return { ...node, ...override } as T
 }

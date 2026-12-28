@@ -8,7 +8,7 @@ import {
   dirtyNodeIdsForKind,
   drawsApartFromRoof,
   editRecord,
-  getEffectiveNode,
+  getDrawnNode,
   getRoofPlanBounds,
   isIndependentRoofSegment,
   isNativeRoof,
@@ -23,8 +23,8 @@ import {
   sceneRegistry,
   subscribeSceneCommits,
   underRoof,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useScene,
   withHostLocalTransform,
 } from '@pascal-app/core'
@@ -32,6 +32,7 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import type * as THREE from 'three'
 import { computeBoundsTree } from 'three-mesh-bvh'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { markLiveOverridesDirty } from '../../lib/live-override-changes'
 import { registerPerfPendingReader } from '../../lib/perf-pending-work'
@@ -80,15 +81,15 @@ function forgetRoofs(gone: (id: string) => boolean) {
 }
 
 const gesturing = () =>
-  useLiveNodeOverrides.getState().overrides.size > 0 ||
-  useLiveTransforms.getState().transforms.size > 0
+  useDrawnOverrides.getState().overrides.size > 0 ||
+  useDrawnTransforms.getState().transforms.size > 0
 
 /** Whether a gesture changes more of a roof or segment than what stands on it. */
 function isReshaped(id: string): boolean {
-  const override = useLiveNodeOverrides.getState().overrides.get(id as AnyNodeId)
+  const override = useDrawnOverrides.getState().overrides.get(id as AnyNodeId)
   return (
     (!!override && Object.keys(override).some((key) => key !== 'children')) ||
-    useLiveTransforms.getState().transforms.get(id)?.hostLocal === true
+    useDrawnTransforms.getState().transforms.get(id)?.hostLocal === true
   )
 }
 
@@ -180,7 +181,7 @@ function queueSiblingRoofUpdates(
       if (
         segment?.type === 'roof-segment' &&
         segment.id !== changedSegmentId &&
-        isIndependentRoofSegment(getEffectiveNode(segment))
+        isIndependentRoofSegment(getDrawnNode(segment))
       )
         pendingIndependentSegments.add(segment.id)
     }
@@ -188,7 +189,7 @@ function queueSiblingRoofUpdates(
   const currentRoof = nodes[roofId]
   if (isNativeRoof(currentRoof)) queueIndependent(currentRoof)
   pendingRoofUpdates.add(roofId)
-  const roof = isNativeRoof(nodes[roofId]) ? getEffectiveNode(nodes[roofId]) : undefined
+  const roof = isNativeRoof(nodes[roofId]) ? getDrawnNode(nodes[roofId]) : undefined
   if (!isNativeRoof(roof) || !roof.parentId) return
   const currentBounds = getRoofPlanBounds({
     position: roof.position,
@@ -196,7 +197,7 @@ function queueSiblingRoofUpdates(
     segments: (roof.children ?? []).flatMap((id) => {
       const segment = nodes[id as AnyNodeId]
       if (segment?.type !== 'roof-segment') return []
-      const effective = getEffectiveNode(segment)
+      const effective = getDrawnNode(segment)
       return [
         {
           position: effective.position,
@@ -214,14 +215,14 @@ function queueSiblingRoofUpdates(
   for (const siblingId of parent.children) {
     const sibling = nodes[siblingId as AnyNodeId]
     if (!isNativeRoof(sibling) || sibling.id === roofId) continue
-    const effectiveSibling = getEffectiveNode(sibling)
+    const effectiveSibling = getDrawnNode(sibling)
     const siblingBounds = getRoofPlanBounds({
       position: effectiveSibling.position,
       rotation: effectiveSibling.rotation,
       segments: (effectiveSibling.children ?? []).flatMap((id) => {
         const segment = nodes[id as AnyNodeId]
         if (segment?.type !== 'roof-segment') return []
-        const effective = getEffectiveNode(segment)
+        const effective = getDrawnNode(segment)
         return [
           {
             position: effective.position,
@@ -263,7 +264,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
   const rootNodeIds = useScene((state) => state.rootNodeIds)
   useEffect(
     () =>
-      useLiveTransforms.subscribe((state, previous) =>
+      useDrawnTransforms.subscribe((state, previous) =>
         queueRoofLiveTransforms(state.transforms, previous.transforms),
       ),
     [],
@@ -332,7 +333,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
     )
       return
 
-    const nodes = useScene.document.retainedView().nodes
+    const nodes = liveFrameNodes()
     const framing = useViewer.getState().framingShown
 
     // --- Pass 1: Process dirty roof-segments (throttled) ---
@@ -380,7 +381,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
         // rotation) so the mesh rebuild reflects the in-flight handle drag
         // without zustand churn. When no override is set this returns the
         // scene node unchanged. Same pattern as DoorSystem / WallSystem.
-        const effectiveSegment = getEffectiveNode(node as RoofSegmentNode)
+        const effectiveSegment = getDrawnNode(node as RoofSegmentNode)
         // Its roof, and every roof and plane that touches it, is cut again on a rebuild: a drag
         // paces that. The mark stays, so the last step is built whatever follows it.
         const reshaped = isReshaped(id)
@@ -616,11 +617,11 @@ function updateMergedRoofGeometry(
  * with the segment instead of staying frozen under its accessories.
  */
 export function effectiveRoofNodes(nodes: Record<string, AnyNode>) {
-  const overrides = useLiveNodeOverrides.getState().overrides
-  const transforms = useLiveTransforms.getState().transforms
+  const overrides = useDrawnOverrides.getState().overrides
+  const transforms = useDrawnTransforms.getState().transforms
   if (!overrides.size && !transforms.size) return nodes
   const effective = editRecord(nodes)
-  for (const id of overrides.keys()) if (nodes[id]) effective[id] = getEffectiveNode(nodes[id]!)
+  for (const id of overrides.keys()) if (nodes[id]) effective[id] = getDrawnNode(nodes[id]!)
   for (const [id, transform] of transforms)
     if (effective[id] && transform.hostLocal)
       effective[id] = withHostLocalTransform(effective[id]!, transform)
@@ -637,7 +638,7 @@ export function queueRoofLiveTransforms(
   previous: ReadonlyMap<string, LiveTransform>,
 ) {
   if (next === previous) return
-  const nodes = useScene.document.retainedView().nodes
+  const nodes = liveFrameNodes()
   for (const id of new Set([...next.keys(), ...previous.keys()])) {
     const now = next.get(id)
     const before = previous.get(id)
@@ -646,7 +647,6 @@ export function queueRoofLiveTransforms(
     if (segment && cutsRoof(segment)) queueCutHost(segment, nodes)
     if (segment?.type !== 'roof-segment' || !segment.parentId) continue
     queueSiblingRoofUpdates(segment.parentId as AnyNodeId, nodes, segment.id as AnyNodeId)
-    if (isIndependentRoofSegment(getEffectiveNode(segment)))
-      pendingIndependentSegments.add(segment.id)
+    if (isIndependentRoofSegment(getDrawnNode(segment))) pendingIndependentSegments.add(segment.id)
   }
 }

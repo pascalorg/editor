@@ -9,6 +9,7 @@ import {
   type GeometryContext,
   LevelNode,
   readFloorplanGeometryMetadata,
+  useDrawnOverrides,
   useLiveNodeOverrides,
   useScene,
   WALL_PUSH_AFFORDANCE,
@@ -398,7 +399,7 @@ describe('buildWallFloorplan assembly layers', () => {
               const nodes = wallFloorplanSiblingOverrides({
                 nodeId: other.id,
                 nodes: useScene.getState().nodes,
-                liveOverrides: useLiveNodeOverrides.getState().overrides,
+                liveOverrides: useDrawnOverrides.getState().overrides,
               })
               const effective = nodes[other.id] as typeof other
               const ctx = buildFloorplanContext(effective, nodes, context('document').viewState!)

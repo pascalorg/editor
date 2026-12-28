@@ -22,6 +22,7 @@ import { SiteNode } from '../schema/nodes/site'
 import { SceneMaterial, type SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
+import { ownsVerticalExtent } from '../systems/circulation'
 import { registerNodeUpdateReconciliation } from '../systems/node-update-reconciliation'
 import { liveBaseElevation } from '../systems/stair/stair-rise'
 import { ensureSceneOpenings } from '../utils/ensure-scene-openings'
@@ -69,7 +70,11 @@ import {
   queueSceneNormalization,
   runSceneHydration,
 } from './scene-hydration'
-import useLiveNodeOverrides, { registerOverrideFollowers } from './use-live-node-overrides'
+import { useInteractive } from './use-interactive'
+import useLiveNodeOverrides, {
+  registerOverrideFollowers,
+  useDrawnOverrides,
+} from './use-live-node-overrides'
 import useLiveTransforms from './use-live-transforms'
 
 /** Collection membership lives in `collection.nodeIds`; items alone mirror it in `collectionIds`. */
@@ -818,8 +823,15 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
 }
 
 const useScene: UseSceneStore = createSceneStore(liveSceneEnvironment)
-registerOverrideFollowers((overrides) => {
-  const followers = useScene.document.previewIntentOverrides(overrides, liveBaseElevation)
+registerOverrideFollowers(({ overrides, transforms }) => {
+  const moved = { ...overrides }
+  // One that climbs is as tall as what is over and under it where it goes.
+  const { nodes } = useScene.document.retainedView()
+  for (const [id, { position }] of Object.entries(transforms ?? {})) {
+    const node = nodes[id as AnyNodeId]
+    if (node && ownsVerticalExtent(node)) moved[id] = { ...moved[id], position }
+  }
+  const followers = useScene.document.previewIntentOverrides(moved, liveBaseElevation)
   for (const id of Object.keys(followers)) useScene.getState().markDirty(id as AnyNodeId)
   return followers
 })
@@ -842,7 +854,7 @@ useScene.subscribe(invalidateForLiveState)
 // drops its override without marking the node left it drawn at the preview
 // (a cancelled wall move's floor still pushed out). Whoever clears an
 // override, or one of its fields, the node rebuilds from the scene.
-useLiveNodeOverrides.subscribe(function markClearedOverridesDirty(state, previous) {
+useDrawnOverrides.subscribe(function markClearedOverridesDirty(state, previous) {
   if (state.overrides === previous.overrides) return
   let scene: SceneState | null = null
   for (const [id, before] of previous.overrides) {
@@ -861,6 +873,19 @@ useLiveNodeOverrides.subscribe(function markClearedOverridesDirty(state, previou
     scene ??= useScene.getState()
     if (scene.nodes[id as AnyNodeId]) scene.markDirty(id as AnyNodeId)
   }
+})
+
+// What a thing was switched to is kept by its id, whoever draws it and however
+// often it is drawn anew, for as long as the scene has it. Another scene knows nothing of it.
+useScene.document.subscribe(({ base, revision, changedIds }) => {
+  const { items, procedural, removeItem, removeProcedural } = useInteractive.getState()
+  const loaded = base.epoch !== revision.epoch
+  for (const [states, remove] of [
+    [items, removeItem],
+    [procedural, removeProcedural],
+  ] as const)
+    for (const id of (loaded ? Object.keys(states) : changedIds) as Iterable<AnyNodeId>)
+      if (id in states && (loaded || !useScene.document.get(id))) remove(id)
 })
 
 export default useScene

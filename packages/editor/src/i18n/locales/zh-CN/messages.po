@@ -37869,15 +37869,15 @@ msgstr "{level}的{room}将不再闭合。"
 msgid "node.wall.edit.settingsLost"
 msgstr "同时会丢失：{settings}。"
 
-# Source-Hash: fbe83b969a159c3b
+# Source-Hash: 85a3d2c5a5827de5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "{name} would disappear. Delete or merge it first."
+# English: "{name} cannot close here."
 #: packages/editor/src/lib/wall-edit.ts
 #, fuzzy
-msgid "node.wall.edit.swallows"
-msgstr "{name}将会消失。请先将其删除或合并。"
+msgid "node.wall.edit.shut"
+msgstr "{name}无法在此处闭合。"
 
 # Source-Hash: b731819e9937459a
 # Review: required
@@ -37888,6 +37888,16 @@ msgstr "{name}将会消失。请先将其删除或合并。"
 #, fuzzy
 msgid "node.wall.edit.there"
 msgstr "{name}已在该处。"
+
+# Source-Hash: 35a96a2a1d8ac7b9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "{name} would be too short."
+#: packages/editor/src/lib/wall-edit.ts
+#, fuzzy
+msgid "node.wall.edit.tooShort"
+msgstr "{name}会过短。"
 
 # Source-Hash: 70da87885ad8d2f4
 # Review: required

@@ -15203,12 +15203,16 @@ msgid "node.wall.edit.settingsLost"
 msgstr "Lost with it: {settings}."
 
 #: packages/editor/src/lib/wall-edit.ts
-msgid "node.wall.edit.swallows"
-msgstr "{name} would disappear. Delete or merge it first."
+msgid "node.wall.edit.shut"
+msgstr "{name} cannot close here."
 
 #: packages/editor/src/lib/wall-edit.ts
 msgid "node.wall.edit.there"
 msgstr "{name} is already there."
+
+#: packages/editor/src/lib/wall-edit.ts
+msgid "node.wall.edit.tooShort"
+msgstr "{name} would be too short."
 
 #: packages/editor/src/lib/path-point-handles.ts
 msgid "node.wall.end.altToDetach"

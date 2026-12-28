@@ -40,7 +40,9 @@ import { useViewer } from '@pascal-app/viewer'
 import { useThree } from '@react-three/fiber'
 import { act } from '@react-three/test-renderer'
 import { type Camera, type Object3D, Ray, Vector3 } from 'three'
-import { carried, chair, type Held, level, slab, upstairs } from './carried'
+import { pasteSelectionAndPickUp } from '../../../editor/src/components/editor/group-actions'
+import { copySelectedNodesToEditorClipboard } from '../../../editor/src/lib/scene-clipboard'
+import { carried, chair, type Held, level, type Step, slab, upstairs } from './carried'
 import * as stage from './editor-scene'
 import { mountCompiled, settle } from './harness'
 
@@ -745,15 +747,16 @@ describe('in a house of 3 m and 4 m storeys, with ground walls as high as both',
       [-6, -2],
     ],
   })
-  const wallAt = (id: string, z: number, end: number) =>
-    WallNode.parse({ id, parentId: level.id, start: [-5, z], end: [end, z] })
+  const wallAt = (id: string, z: number, end: number, parentId: string = level.id) =>
+    WallNode.parse({ id, parentId, start: [-5, z], end: [end, z] })
   const from = wallAt('wall_from', 4, 0)
   const to = wallAt('wall_to', -3, 5)
+  const above = wallAt('wall_above', -3, 5, upstairs.id)
   const windowAt = (sill: number, parentId: string = from.id) =>
     WindowNode.parse({
       id: 'window_in',
       parentId,
-      ...(parentId === from.id && { wallId: parentId }),
+      ...(parentId !== level.id && { wallId: parentId }),
       height: 1,
       position: [3, sill + 0.5, 0],
     })
@@ -775,16 +778,24 @@ describe('in a house of 3 m and 4 m storeys, with ground walls as high as both',
       surfaceBinding: { target: from.id, feature: 'a', u: 3, v: foot, offset: 0, pose: 'normal' },
     })
   /** Picked up on one storey and put in the other wall, in plan, on one: how high in the world. */
-  const put = async (thing: AnyNode, copy: boolean, on: string, storey = on, base = 0) => {
-    const hosted = { ...from, children: thing.parentId === from.id ? [thing.id] : [] } as AnyNode
+  const put = async (
+    thing: AnyNode,
+    copy: boolean | (() => unknown),
+    on: string,
+    storey = on,
+    base = 0,
+    steps: Step[] = [{ at: [2, 0, -3] }],
+  ) => {
+    const holder = thing.parentId === above.id ? above : from
+    const hosted = { ...holder, children: thing.parentId === holder.id ? [thing.id] : [] }
     await carried(
       thing as Held,
       '2d',
-      [() => useViewer.getState().setSelection({ levelId: storey as never }), { at: [2, 0, -3] }],
+      [() => useViewer.getState().setSelection({ levelId: storey as never }), ...steps],
       {
-        copy,
+        ...(typeof copy === 'boolean' ? { copy } : { take: copy }),
         on,
-        others: [hosted, to, ...(base ? [raised] : [])],
+        others: [hosted as AnyNode, to, ...(base ? [raised] : [])],
         first() {
           const { updateNode } = useScene.getState()
           updateNode(slab.id as AnyNodeId, { elevation: bare.elevation } as never)
@@ -825,10 +836,41 @@ describe('in a house of 3 m and 4 m storeys, with ground walls as high as both',
   )
 
   test('one pasted has no wall yet, and the height it was copied at', async () => {
-    const pasted = windowAt(0.9, level.id)
-    expect(await put(pasted, true, level.id, upstairs.id)).toBeCloseTo(3.9, 5)
-    expect(await put(pasted, true, level.id)).toBeCloseTo(0.9, 5)
+    const paste = () => {
+      copySelectedNodesToEditorClipboard(['window_in' as AnyNodeId])
+      return pasteSelectionAndPickUp()
+    }
+    expect(await put(windowAt(0.9), paste, level.id, upstairs.id)).toBeCloseTo(3.9, 5)
+    expect(await put(windowAt(0.9), paste, level.id)).toBeCloseTo(0.9, 5)
+    // Through the floor of the storey it is copied on, too.
+    expect(await put(windowAt(2.6), paste, upstairs.id)).toBeCloseTo(2.6, 5)
+    expect(ofKind('window').map(({ metadata }) => metadata)).toEqual([{}, {}])
   })
+
+  test.each([false, true])(
+    'taken by someone else to another storey while in hand, it keeps the height they gave it (the storey changed after: %s)',
+    async (again) => {
+      const theirs = () =>
+        useScene.getState().updateNode(
+          'window_in' as AnyNodeId,
+          {
+            parentId: to.id,
+            wallId: to.id,
+            position: [3, 1.4, 0],
+          } as never,
+        )
+      const steps: Step[] = [
+        { at: [-1, 0, -3] },
+        theirs,
+        { at: [1, 0, -3] },
+        ...(again ? [() => useViewer.getState().setSelection({ levelId: level.id as never })] : []),
+        { at: [2, 0, -3] },
+      ]
+      expect(
+        await put(windowAt(0.9, above.id), false, upstairs.id, upstairs.id, 0, steps),
+      ).toBeCloseTo(0.9, 5)
+    },
+  )
 })
 
 test.each(['2d', '3d'] as const)(

@@ -42,11 +42,12 @@ const shapes = new Map<string, Object3D>()
 const localShapes = new WeakMap<object, string>()
 
 // The builders work in local space. Host-facing, depth and casing decisions
-// are resolved before lookup. Placement is applied to every clone separately.
+// are resolved before lookup. Placement is applied to every clone separately. Which storey holds
+// an opening and what it is called shape nothing: the same door on thirty storeys is one shape.
 function openingShape(node: DoorNode | WindowNode) {
   const previous = localShapes.get(node)
   if (previous) return previous
-  const { id, parentId, wallId, position, rotation, ...local } = node
+  const { id, parentId, wallId, containedIn, hostedBy, name, position, rotation, ...local } = node
   const key = JSON.stringify(local)
   if (Object.isFrozen(node)) localShapes.set(node, key)
   return key

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { area } from '../lib/polygon-boolean'
-import { detectRoomFaces, extractRooms } from '../lib/room-graph'
+import { extractRooms, roomEdges } from '../lib/room-graph'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -133,7 +133,14 @@ for (const embedded of [false, true]) {
 test('reference-area eligibility does not depend on wall thickness', () => {
   const nodes = source(false)
   const walls = Object.values(nodes).filter((n) => n.type === 'wall') as WallNode[]
-  const reference = detectRoomFaces(walls)
+  // What a room keeps of its face: where it is and what it runs along.
+  const kept = (boundaries: WallNode[]) =>
+    extractRooms(boundaries).map(({ referencePolygon, holes, spans }) => ({
+      polygon: referencePolygon,
+      holes,
+      ...roomEdges(spans),
+    }))
+  const reference = kept(walls)
   expect(reference).toHaveLength(1)
   const thickRoom = extractRooms(walls.map((wall) => ({ ...wall, thickness: 0.5 })))[0]!
   expect(area([{ outer: thickRoom.polygon.map(({ x, y }) => [x, y]), holes: [] }])).toBeLessThan(
@@ -141,6 +148,6 @@ test('reference-area eligibility does not depend on wall thickness', () => {
   )
   expect(area([{ outer: reference[0]!.polygon, holes: [] }])).toBeGreaterThan(0.5)
   for (const thickness of [0.01, 0.5, 0.8]) {
-    expect(detectRoomFaces(walls.map((wall) => ({ ...wall, thickness })))).toEqual(reference)
+    expect(kept(walls.map((wall) => ({ ...wall, thickness })))).toEqual(reference)
   }
 })

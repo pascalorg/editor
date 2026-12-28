@@ -80,6 +80,7 @@ import { RoomFloorHighlight3D } from './room-floor-highlight'
 import { RoomHandleDragPreview3D, RoomHandles3D } from './room-handles'
 import { RoomFloorHeightStepper, useRoomControls } from './room-handles-2d'
 import { RoomTransformGhost2D, RoomTransformGhost3D } from './room-transform-ghost'
+import { SaidLabel } from './said-label'
 
 // The wall draft's colours: indigo while the draft is buildable, red when not.
 const DRAFT_COLOR = '#818cf8'
@@ -200,14 +201,7 @@ export function RoomActionMenu({ room }: { room: RoomSelectionRecord }) {
       </NodeActionMenu>
       {/* Its own floor is picked as the room: what cuts that floor is here. */}
       <QuickActionRow nodeId={plateId} />
-      {notice && (
-        <div
-          className="pointer-events-none whitespace-nowrap rounded-full border border-destructive/40 bg-background/95 px-3 py-1 text-destructive text-xs shadow-md backdrop-blur-md"
-          role="status"
-        >
-          {notice}
-        </div>
-      )}
+      {notice && <SaidLabel refused>{notice}</SaidLabel>}
     </div>
   )
 }

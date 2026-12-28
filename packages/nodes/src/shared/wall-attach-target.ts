@@ -7,11 +7,10 @@ import {
   getWallArcData,
   getWallCurveFrameAt,
   getWallCurveLength,
+  hasNativeTrait,
   type ItemNode,
   isCurvedWall,
-  isNativeDoor,
   isNativeWall,
-  isNativeWindow,
   nearestWallSegment,
   openingHostFacing,
   TUNING,
@@ -257,7 +256,7 @@ export function findClosestWallAttachmentInPlan(
  *  its centre `localX` and half-width. `null` for kinds with no along-wall
  *  footprint. */
 function wallAttachmentSpan(node: AnyNode): { center: number; half: number } | null {
-  if (isNativeDoor(node) || isNativeWindow(node)) {
+  if (hasNativeTrait(node, 'wallCut')) {
     const size = getDoorOpeningSize(node)
     return {
       center: node.position[0] - size.leafOffsetX * openingHostFacing(node),

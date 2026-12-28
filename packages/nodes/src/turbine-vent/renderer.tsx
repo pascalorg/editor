@@ -1,13 +1,6 @@
 'use client'
 
-import {
-  type AnyNodeId,
-  type RoofSegmentNode,
-  type TurbineVentNode,
-  useLiveNode,
-  useRegistry,
-  useScene,
-} from '@pascal-app/core'
+import { type TurbineVentNode, useRegistry, useScene } from '@pascal-app/core'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { useFrame } from '@react-three/fiber'
@@ -20,6 +13,7 @@ import {
   usePlainPartBuffer,
   usePlainSlotMaterials,
 } from '../shared/use-plain-geometry-render'
+import { useRoofSeat } from '../shared/use-roof-seat'
 import {
   buildPlainTurbineVentGeometry,
   turbineVentMaterialSlots,
@@ -42,14 +36,7 @@ const TurbineVentRenderer = ({ node: storeNode }: { node: TurbineVentNode }) => 
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const node: TurbineVentNode = useLiveNode(storeNode)
-
-  const segment = useScene((state) =>
-    node.roofSegmentId
-      ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
-      : undefined,
-  )
-  const effectiveSegment: RoofSegmentNode | undefined = useLiveNode(segment)
+  const [node, effectiveSegment] = useRoofSeat(storeNode)
 
   const hasTrim = Boolean(effectiveSegment && segmentHasTrim(effectiveSegment))
   const trimKey = hasTrim ? segmentTrimKey(effectiveSegment) : 'none'

@@ -147,6 +147,7 @@ test('a compiled-geometry node mounts no React group before its publication, and
   const restoreRegistry = nodeRegistry._snapshot()
   const scene = useScene.getState()
   let renderer: Awaited<ReturnType<typeof create>> | undefined
+  let drawn = 0
   try {
     await loadPlugin({
       id: 'fixture:compiled-pending',
@@ -158,7 +159,15 @@ test('a compiled-geometry node mounts no React group before its publication, and
           schemaVersion: 13,
           schema: WallNode,
           defaults: () => ({}),
-          geometry: () => ({ parts: [] }),
+          renderer: {
+            kind: 'parametric',
+            module: async () => ({
+              default: () => {
+                drawn++
+                return <group />
+              },
+            }),
+          },
           compiledGeometry: { build: () => ({ parts: [] }), dependencies: () => null },
         },
       ] as unknown as AnyNodeDefinition[],
@@ -197,6 +206,15 @@ test('a compiled-geometry node mounts no React group before its publication, and
       for (const listener of listeners) listener()
     })
     expect(renderer.scene.children).toHaveLength(1)
+    const before = drawn
+    expect(before).toBeGreaterThan(0)
+    // Another node changing hands is nothing to this one.
+    await act(async () => {
+      compiler.islandNodes.add('wall_other')
+      version++
+      for (const listener of listeners) listener()
+    })
+    expect(drawn).toBe(before)
   } finally {
     await renderer?.unmount()
     restoreRegistry()

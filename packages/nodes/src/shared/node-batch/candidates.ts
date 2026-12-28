@@ -6,8 +6,9 @@ import {
   isElementNode,
   nodeRegistry,
   sceneRegistry,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  shownHosted,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -17,6 +18,7 @@ import {
   heldReasons,
   hideFromScene,
   isLegacyIntentFollowerPreviewActive,
+  liveFrameNodes,
   modelLayerMask,
   SCENE_LAYER,
   showInScene,
@@ -246,7 +248,7 @@ export function compositeDescendantsBusy(
   if (isElementNode(node)) {
     // The document's host index, not a scan of `nodes`: every element is a composite host, so a
     // scan per candidate made a batch wave quadratic in the scene (seconds at 50k elements).
-    for (const child of useScene.document.byHost(nodeId as AnyNodeId))
+    for (const child of shownHosted(nodeId as AnyNodeId))
       if (
         isElementNode(child) &&
         child.hostedBy?.hostId === nodeId &&
@@ -307,7 +309,7 @@ export function collectBatchCandidate(
   nodeId: string,
   options?: { ignoreBatchedHold?: boolean },
 ): BatchCandidate | null {
-  const nodes = useScene.getState().nodes
+  const nodes = liveFrameNodes()
   const node = nodes[nodeId as AnyNodeId]
   const batchable = batchableConfig(node)
   if (!node || !batchable || node.visible === false) return null
@@ -328,8 +330,8 @@ export function collectBatchCandidate(
   // A live override on the node (or, for hosted openings, on the host wall)
   // means an in-flight gesture: transforms are moving under our feet and the
   // commit's dirty mark has not landed yet.
-  const overrides = useLiveNodeOverrides.getState()
-  const liveTransforms = useLiveTransforms.getState()
+  const overrides = useDrawnOverrides.getState()
+  const liveTransforms = useDrawnTransforms.getState()
   const hasLiveEdit = (id: string) =>
     overrides.get(id as AnyNodeId) !== undefined || liveTransforms.get(id) !== undefined
   if (hasLiveEdit(nodeId)) return null
@@ -500,13 +502,13 @@ export function collectTintedNodes(nodeIds: ReadonlySet<string>): Set<string> {
   for (const id of viewer.externalSelectedIds) lit.add(id)
   if (viewer.hoveredId) lit.add(viewer.hoveredId)
   for (const id of getLegacyIntentFollowerPreviewIds()) lit.add(id)
-  const overrides = useLiveNodeOverrides.getState()
-  const liveTransforms = useLiveTransforms.getState()
+  const overrides = useDrawnOverrides.getState()
+  const liveTransforms = useDrawnTransforms.getState()
   const tinted = new Set<string>()
   if (lit.size === 0 && overrides.overrides.size === 0 && liveTransforms.transforms.size === 0) {
     return tinted
   }
-  const nodes = useScene.getState().nodes
+  const nodes = liveFrameNodes()
   // Selecting, hovering or dragging a segment or hosted roof accessory keeps
   // its composite parent (`roof`, `roof-segment`, `stair`) out of the batch.
   if (lit.size > 0) {

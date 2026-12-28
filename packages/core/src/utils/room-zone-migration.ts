@@ -9,7 +9,7 @@ import {
   union,
 } from '../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../lib/polygon-label'
-import type { RoomFace } from '../lib/room-graph'
+import { type RoomFace, roomEdges } from '../lib/room-graph'
 import { roomNameAllocator } from '../lib/room-name'
 import {
   type AdoptionFace,
@@ -71,20 +71,7 @@ function* facesByLevel(nodes: SceneNodes) {
           key: room.id,
           polygon: room.referencePolygon,
           holes: room.holes,
-          boundaryWallIds: [
-            ...new Set(
-              room.spans
-                .filter((span) => span.mode === 'body')
-                .map((span) => span.boundaryId as WallNode['id']),
-            ),
-          ].sort(),
-          boundarySeparatorIds: [
-            ...new Set(
-              room.spans
-                .filter((span) => span.mode === 'line')
-                .map((span) => span.boundaryId as SeparatorNode['id']),
-            ),
-          ].sort(),
+          ...roomEdges(room.spans),
         }),
       ),
     )

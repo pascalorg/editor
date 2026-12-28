@@ -6,7 +6,7 @@ import {
   isNativeWall,
   nodeRegistry,
   queryNodes,
-  useLiveTransforms,
+  useDrawnTransforms,
 } from '@pascal-app/core'
 
 // Stable string key for a wall endpoint, rounded to 1 mm so floating-point
@@ -88,7 +88,7 @@ export function computeAffectedSiblingIds(
       nodeId: id,
       node,
       nodes: nodes as Record<AnyNodeId, AnyNode>,
-      liveTransforms: useLiveTransforms.getState().transforms,
+      liveTransforms: useDrawnTransforms.getState().transforms,
       liveOverrides,
     })
     if (extraAffectedIds) {

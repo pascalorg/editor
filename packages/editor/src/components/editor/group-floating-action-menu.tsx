@@ -1,6 +1,6 @@
 'use client'
 
-import { type AnyNodeId, useScene } from '@pascal-app/core'
+import { groupParticipants, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { useFrame } from '@react-three/fiber'
@@ -15,12 +15,7 @@ import useSessionGroups, {
   ungroupCurrentSelection,
 } from '../../store/use-session-groups'
 import { deleteSelection, duplicateSelectionAndPickUp, startGroupPickUp } from './group-actions'
-import {
-  classifyParticipant,
-  computeGroupBox,
-  computeGroupPlanBox,
-  levelFrame,
-} from './group-transform-shared'
+import { computeGroupBox, computeGroupPlanBox, levelFrame } from './group-transform-shared'
 import { NodeActionMenu } from './node-action-menu'
 import { useMeshSettleEpoch } from './use-mesh-settle-epoch'
 
@@ -49,12 +44,7 @@ export function GroupFloatingActionMenu() {
   const menuScaleRef = useRef<HTMLDivElement>(null)
 
   const participantIds = useMemo(
-    () =>
-      selectedIds.length > 1
-        ? selectedIds.filter(
-            (id) => classifyParticipant(nodes[id as AnyNodeId], levelId, nodes) !== null,
-          )
-        : [],
+    () => (selectedIds.length > 1 ? groupParticipants(selectedIds, levelId, nodes) : []),
     [selectedIds, levelId, nodes],
   )
 

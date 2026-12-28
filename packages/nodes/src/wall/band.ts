@@ -131,16 +131,16 @@ function cap(segments: Segment[], y: number, normal: number, emit: (v: Vertex) =
   }
 }
 
-function clip(vertices: Vertex[], y: number, sign: number) {
+export function clip(vertices: Vertex[], limit: number, sign: number, axis = 1) {
   const result: Vertex[] = []
   for (const [i, a] of vertices.entries()) {
     const b = vertices[(i + 1) % vertices.length]!
-    const da = (a[1]! - y) * sign,
-      db = (b[1]! - y) * sign
-    if (da >= -EPS) result.push(Math.abs(da) <= EPS ? [a[0]!, y, ...a.slice(2)] : a)
+    const da = (a[axis]! - limit) * sign,
+      db = (b[axis]! - limit) * sign
+    if (da >= -EPS) result.push(Math.abs(da) <= EPS ? a.map((x, j) => (j === axis ? limit : x)) : a)
     if ((da < -EPS && db > EPS) || (da > EPS && db < -EPS)) {
       const v = a.map((x, j) => x + ((b[j]! - x) * da) / (da - db))
-      v[1] = y
+      v[axis] = limit
       result.push(v)
     }
   }
