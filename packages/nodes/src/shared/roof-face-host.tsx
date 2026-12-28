@@ -5,7 +5,7 @@ import {
   getRoofWallFaceFrame,
   type RoofSegmentNode,
   type RoofWallFaceId,
-  useLiveNodeOverrides,
+  useDrawnOverrides,
   useScene,
 } from '@pascal-app/core'
 import { type ReactNode, useMemo } from 'react'
@@ -31,7 +31,7 @@ export function RoofFaceHostFrame({
   const storeSegment = useScene(
     (state) => state.nodes[roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined,
   )
-  const liveOverride = useLiveNodeOverrides((s) => s.get(roofSegmentId as AnyNodeId))
+  const liveOverride = useDrawnOverrides((s) => s.get(roofSegmentId as AnyNodeId))
   const segment = useMemo(
     () =>
       storeSegment && liveOverride

@@ -3,7 +3,7 @@ import { isNativeWall } from '../../schema/element-base-kinds'
 import type { ItemNode } from '../../schema/nodes/item'
 import type { WallNode } from '../../schema/nodes/wall'
 import type { AnyNode } from '../../schema/types'
-import { getWallArcData } from './wall-curve'
+import { getWallArcData, isCurvedWall } from './wall-curve'
 import type { Point2D } from './wall-mitering'
 import { getWallBodyCenterOffset, getWallFaceOffsets, type WallJustification } from './wall-offsets'
 import { reverseWallTop } from './wall-top'
@@ -56,7 +56,7 @@ export function getWallLocalFaceZ(wall: WallFrame, face: WallJustification): num
  * whose face frame shares the wall's mid-plane convention.
  */
 export function getWallMountedItemZ(
-  item: Pick<ItemNode, 'asset' | 'position' | 'side'>,
+  item: Pick<ItemNode, 'asset' | 'position' | 'side' | 'surfaceBinding'>,
   host: AnyNode | null | undefined,
 ): number | null {
   if (item.asset.attachTo === 'wall') {
@@ -64,7 +64,9 @@ export function getWallMountedItemZ(
   }
   if (item.asset.attachTo !== 'wall-side') return null
   const face = item.side === 'front' ? 'a' : 'b'
-  if (isNativeWall(host)) return getWallLocalFaceZ(host, face)
+  if (isNativeWall(host))
+    // The face of a curved wall is at another place in its frame all along it; a binding knows where.
+    return item.surfaceBinding && isCurvedWall(host) ? null : getWallLocalFaceZ(host, face)
   if (host?.type === 'roof-segment') {
     return getWallLocalFaceZ({ thickness: host.wallThickness }, face)
   }

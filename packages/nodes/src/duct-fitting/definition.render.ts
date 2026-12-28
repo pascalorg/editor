@@ -61,7 +61,6 @@ export const ductFittingRenderDefinition: NodeRenderDefinition<typeof DuctFittin
       cursorAttached: true,
       preserveLevelAndElevation: true,
     },
-    duplicable: true,
     deletable: true,
   },
   geometry: buildDuctFittingGeometry,

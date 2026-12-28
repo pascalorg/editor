@@ -1,3 +1,4 @@
+import { materializeNodes } from '../document/history-view'
 import type { DocumentPatch } from '../document/types'
 import type { SceneVersionFields } from '../ingress/normalize-scene'
 import type { Collection, CollectionId } from '../schema/collections'
@@ -331,6 +332,9 @@ export function sceneSnapshotBoundary(source: SceneSnapshot): SceneSnapshot {
         const value = source[key]
         if (key !== 'nodes' && key !== 'collections' && key !== 'materials') return value
         const record = value as object
+        // The scene's own dictionary of that version, when it has one: every reader shares it.
+        const shared = key === 'nodes' ? materializeNodes(record as SceneSnapshot['nodes']) : record
+        if (shared !== record) return shared
         let plain = snapshotRecords.get(record)
         if (!plain) {
           plain = { ...record }

@@ -67,6 +67,21 @@ describe('shape identity', () => {
     const values = [NaN, Infinity, undefined, () => 1, new Date(), cyclic, [undefined], Array(2)]
     for (const value of values) expect(() => hash(value as JsonValue)).toThrow()
   })
+  test('geometryBufferHash tells a shape from the same one turned or mirrored', () => {
+    const base = triangle().parts[0]!
+    const signs = [0, 1, 2, 3, 4, 5, 6, 7].map((bits) =>
+      [1, 2, 4].map((bit) => (bits & bit ? -1 : 1)),
+    )
+    // A block of one size about its middle, a little to one side of it.
+    const corners = signs.flatMap((sign) => [0.35 * sign[0]!, 0.9 * sign[1]!, 0.1 * sign[2]! + 0.2])
+    const hashes = signs.map((sign) =>
+      geometryBufferHash({
+        ...base,
+        positions: new Float32Array(corners.map((value, i) => value * sign[i % 3]!)),
+      }),
+    )
+    expect(new Set(hashes).size).toBe(8)
+  })
   test('geometryBufferHash distinguishes index presence and index element width', () => {
     const base = triangle().parts[0]!
     const nonIndexed = { ...base, indices: undefined }

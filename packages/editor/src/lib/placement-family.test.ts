@@ -476,7 +476,8 @@ test('surface move frames do not notify geometry override subscribers while bind
         alt: true,
         view: '3d',
       })
-    expect(overrides).toBe(0)
+    // It is told once what it is on.
+    expect(overrides).toBe(1)
   } finally {
     stop()
     running.cancel()

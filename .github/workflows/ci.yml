@@ -155,7 +155,8 @@ jobs:
         run: bun run check-types
 
   test:
-    # Nodes uses every core for itself; a new package is tested in the other part.
+    # The two largest suites run in parts side by side; `rest` is everything
+    # but them, so a new package is tested without a change here.
     name: Test (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.tests != 'false'
@@ -165,8 +166,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: nodes
-            run: bunx turbo run test --filter=@pascal-app/nodes
+          - part: nodes 1/3
+            run: bunx turbo run test --filter=@pascal-app/nodes -- --shard=1/3
+          - part: nodes 2/3
+            run: bunx turbo run test --filter=@pascal-app/nodes -- --shard=2/3
+          - part: nodes 3/3
+            run: bunx turbo run test --filter=@pascal-app/nodes -- --shard=3/3
+          - part: core 1/2
+            run: bunx turbo run test --filter=@pascal-app/core -- --shard=1/2
+          - part: core 2/2
+            run: bunx turbo run test --filter=@pascal-app/core -- --shard=2/2
           - part: rest
             run: bun run test:rest
     permissions:

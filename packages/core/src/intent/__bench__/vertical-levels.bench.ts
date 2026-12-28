@@ -1,7 +1,7 @@
 import { SceneDocument } from '../../document/scene-document'
 import { FAMILY_VERSIONS } from '../../ingress/family-versions'
 import { BuildingNode, LevelNode, WallNode } from '../../schema'
-import { verticalLevelIndexes } from '../graph'
+import { verticalLevelIndexes } from '../level-index'
 
 const meta = { origin: 'local', history: 'ignore' } as const
 for (const count of [10_000, 50_000]) {

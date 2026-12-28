@@ -112,6 +112,8 @@ export function initializeStairOpeningSync() {
       if (disposed || generation !== syncGeneration) return
       const previous = pendingBefore!
       pendingBefore = undefined
+      // Between two packets nothing is written. The load settles what it brings.
+      if (useScene.document.isPartialLoad) return
       if (preserveSlabs)
         // What a loaded scene lacks is drawn, not saved: opening a scene is no edit.
         useScene.transaction(() => useScene.document.settling(() => runAutoSync(true, previous)), {

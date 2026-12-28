@@ -1,3 +1,4 @@
+import { yieldTask as nextTask } from '../lib/yield-task'
 import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
@@ -156,6 +157,14 @@ type Job<I, O> = {
   id: number
   input: I
   revision: Revision
+  /** What the scene was when the job was handed to a worker, which answers with the same. */
+  postedAt?: Revision
+  /** Sent a second time, after an answer for another scene. The caller builds it after that. */
+  again?: boolean
+  /** The output holds while a load only appends records; the caller checks what it read. */
+  acrossAppends: boolean
+  /** Told how long the worker built, in milliseconds. */
+  spent?: (ms: number) => void
   resolve: (output: O) => void
   reject: (error: Error) => void
   posted: number
@@ -169,27 +178,6 @@ type Job<I, O> = {
 const WORKER_PIPELINE = 16
 /** Main-thread time a snapshot stream may take before yielding. */
 const SEED_TASK_MS = 4
-
-const channel = typeof MessageChannel === 'undefined' ? undefined : new MessageChannel()
-const resumes: (() => void)[] = []
-if (channel) {
-  channel.port1.onmessage = () => {
-    resumes.shift()?.()
-    if (resumes.length) channel.port2.postMessage(null)
-  }
-  ;(channel.port1 as { unref?: () => void }).unref?.()
-}
-/** A task continuation: unlike nested `setTimeout(0)`, a message is not clamped to 4 ms. */
-export function yieldToTask(): Promise<void> {
-  return new Promise((resolve) => {
-    if (!channel) {
-      setTimeout(resolve, 0)
-      return
-    }
-    resumes.push(resolve)
-    if (resumes.length === 1) channel.port2.postMessage(null)
-  })
-}
 
 export class DocumentWorkerPool<I, O> {
   private readonly slots: {
@@ -207,6 +195,8 @@ export class DocumentWorkerPool<I, O> {
   private failure?: Error
   private handshake?: ReturnType<typeof setTimeout>
   private readonly commits: DocumentCommit[] = []
+  /** Revision of the last commit that was more than an append. */
+  private lastEdit = 0
   readonly stats = {
     postedPatches: 0,
     rejectedResults: 0,
@@ -223,12 +213,16 @@ export class DocumentWorkerPool<I, O> {
     private readonly count = documentWorkerCount(
       typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency,
     ),
-    private readonly yieldTask = yieldToTask,
+    private readonly yieldTask = nextTask,
     private readonly handshakeMs = DOCUMENT_WORKER_HANDSHAKE_MS,
   ) {
     this.stop = document.subscribe((commit) => {
+      // A later packet of a load keeps its epoch: it adds records and rewrites nothing derived.
+      const load = commit.kind === 'load'
+      const appended = load && commit.base.epoch === commit.revision.epoch
+      if (!appended) this.lastEdit = commit.revision.sequence
       if (this.failure || this.disposed) return
-      if (commit.kind === 'load' && commit.base.epoch !== commit.revision.epoch) void this.seed()
+      if (load && !appended) void this.seed()
       else if (!this.seeded) this.commits.push(commit)
       else {
         try {
@@ -281,21 +275,7 @@ export class DocumentWorkerPool<I, O> {
           const job = slot.jobs.get(result.id)
           if (!job) return
           slot.jobs.delete(result.id)
-          if (
-            result.errorName === 'StaleWorkerResultError' ||
-            !sameRevision(result.revision, this.document.revision())
-          ) {
-            this.stats.rejectedResults++
-            job.reject(new StaleWorkerResultError())
-          } else if (result.error) {
-            this.stats.failedJobs++
-            job.reject(new Error(result.error))
-          } else {
-            this.stats.completedJobs++
-            this.stats.workerMs += result.ms ?? 0
-            this.stats.roundTripMs += performance.now() - job.posted
-            job.resolve(result.output!)
-          }
+          this.finish(job, result)
           this.pump()
         })
         const fail = () => {
@@ -313,6 +293,34 @@ export class DocumentWorkerPool<I, O> {
       void this.seed()
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)))
+    }
+  }
+
+  /** Whatever came back, the job ends here, or is sent once more. */
+  private finish(job: Job<I, O>, result: DocumentWorkerResult<O>): void {
+    try {
+      if (!this.holds(job)) throw new StaleWorkerResultError()
+      const answered =
+        result.errorName !== 'StaleWorkerResultError' &&
+        !!result.revision &&
+        sameRevision(result.revision, job.postedAt!)
+      if (!answered && !job.again) {
+        job.again = true
+        this.stats.rejectedResults++
+        this.queue.unshift(job)
+        return
+      }
+      if (!answered) throw new Error('Document worker answers for another scene')
+      if (result.error) throw new Error(result.error)
+      this.stats.completedJobs++
+      this.stats.workerMs += result.ms ?? 0
+      this.stats.roundTripMs += performance.now() - job.posted
+      job.resolve(result.output!)
+      if (result.ms !== undefined) job.spent?.(result.ms)
+    } catch (error) {
+      if (error instanceof StaleWorkerResultError) this.stats.rejectedResults++
+      else this.stats.failedJobs++
+      job.reject(error as Error)
     }
   }
 
@@ -397,7 +405,14 @@ export class DocumentWorkerPool<I, O> {
     }
   }
 
-  run(input: I): Promise<O> {
+  /**
+   * A result is refused once the scene has moved on. `acrossAppends` keeps it while a progressive
+   * load only adds records, for inputs that carry everything they read or whose caller checks it.
+   */
+  run(
+    input: I,
+    { acrossAppends = false, spent }: Partial<Pick<Job<I, O>, 'acrossAppends' | 'spent'>> = {},
+  ): Promise<O> {
     if (this.disposed || this.failure)
       return Promise.reject(this.failure ?? new Error('Worker pool disposed'))
     return new Promise((resolve, reject) => {
@@ -405,12 +420,23 @@ export class DocumentWorkerPool<I, O> {
         id: ++this.nextId,
         input,
         revision: this.document.revision(),
+        acrossAppends,
+        spent,
         resolve,
         reject,
         posted: 0,
       })
       this.pump()
     })
+  }
+
+  private holds({ revision, acrossAppends }: Job<I, O>): boolean {
+    const current = this.document.revision()
+    return acrossAppends
+      ? revision.epoch === current.epoch &&
+          revision.sequence >= this.lastEdit &&
+          revision.sequence <= current.sequence
+      : sameRevision(revision, current)
   }
 
   private pump(): void {
@@ -420,7 +446,7 @@ export class DocumentWorkerPool<I, O> {
       for (const slot of this.slots) {
         if (!slot.ready || slot.jobs.size >= depth) continue
         let job = this.queue.shift()
-        while (job && !sameRevision(job.revision, this.document.revision())) {
+        while (job && !this.holds(job)) {
           this.stats.rejectedResults++
           job.reject(new StaleWorkerResultError())
           job = this.queue.shift()
@@ -428,11 +454,12 @@ export class DocumentWorkerPool<I, O> {
         if (!job) return
         slot.jobs.set(job.id, job)
         job.posted = performance.now()
+        job.postedAt = this.document.revision()
         try {
           slot.port.postMessage({
             kind: 'job',
             id: job.id,
-            revision: job.revision,
+            revision: job.postedAt,
             input: job.input,
           })
         } catch (error) {

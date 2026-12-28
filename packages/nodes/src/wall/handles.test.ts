@@ -210,6 +210,51 @@ describe('wall end', () => {
     expect(useInteractionScope.getState().scope.kind).toBe('idle')
   })
 
+  test('walls moved by someone else after the last step stay where they put them', () => {
+    seed([wall('a', [0, 0], [4, 0]), wall('b', [4, 0], [4, 3])])
+    const drag = planHandleDrag('wall_a', 'end', [4, 0])
+    drag.move([5, 0.5])
+    useScene.document.transact({ origin: 'remote', history: 'ignore' }, (tx) =>
+      tx.updateNodes([
+        { id: 'wall_a', data: { end: [3.5, -1], links: [] } },
+        { id: 'wall_b', data: { start: [3, 0], links: [] } },
+      ]),
+    )
+    drag.release()
+    expect(live('a').end).toEqual([3.5, -1])
+    expect(live('b').start).toEqual([3, 0])
+    expect(steps()).toBe(0)
+    expect(useFloorplanMode.getState().notice).not.toBeNull()
+    expect(shown('a')).toBeUndefined()
+  })
+
+  test('the far end someone else moved is never drawn, or saved, where it was', async () => {
+    seed([wall('a', [0, 0], [4, 0]), wall('b', [4, 0], [4, 3])])
+    const drag = planHandleDrag('wall_a', 'end', [4, 0])
+    drag.move([5, 0.5])
+    useScene.document.transact({ origin: 'remote', history: 'ignore' }, (tx) =>
+      tx.updateNode('wall_b', { end: [7, 3] }),
+    )
+    await new Promise((done) => setTimeout(done, 50))
+    expect(shown('b')?.end ?? [7, 3]).toEqual([7, 3])
+    drag.move([5, 0.5])
+    expect({ ...live('b'), ...shown('b') }).toMatchObject({ start: [5, 0.5], end: [7, 3] })
+    drag.release()
+    expect(live('b')).toMatchObject({ start: [5, 0.5], end: [7, 3] })
+  })
+
+  test('a drag that ends leaves nothing drawn, then or later', async () => {
+    for (const end of ['release', 'escape', 'unmount'] as const) {
+      seed([wall('a', [0, 0], [4, 0]), wall('b', [4, 0], [4, 3])])
+      const drag = planHandleDrag('wall_a', 'end', [4, 0])
+      drag.move([5, 0.5])
+      drag[end]()
+      await new Promise((done) => setTimeout(done, 50))
+      expect(live('b').start).toEqual(end === 'release' ? [5, 0.5] : [4, 0])
+      expect([...useScene.document.transient.entries()]).toEqual([])
+    }
+  })
+
   test('a wall T-joined on another does not fold onto its line when dragged into its body', () => {
     // `stem` stands on the host's line at [2, 0]; its free end is dragged down into the host's
     // body, 8 cm off the line. It is not caught: it runs alongside the host.

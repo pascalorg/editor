@@ -11,7 +11,7 @@ import {
 } from '@pascal-app/core'
 import { inspectorFieldLabel, nodeLabel } from '../i18n/node-messages'
 
-const calledOf = ({ type, name }: AnyNode): string =>
+const calledOf = ({ type = 'collection', name }: { type?: string; name?: string }): string =>
   name || nodeLabel(type, nodeRegistry.get(type)?.presentation?.label ?? type, i18n)
 
 /** Why walls cannot be there, or stop short of it. */
@@ -22,19 +22,25 @@ export const wallReason = (reason: WallReason): string =>
         message: '{name} needs this space.',
         values: { name: calledOf(reason.needs) },
       })
-    : 'swallows' in reason
+    : 'shut' in reason
       ? i18n._({
-          id: 'node.wall.edit.swallows',
-          message: '{name} would disappear. Delete or merge it first.',
-          values: { name: calledOf(reason.swallows) },
+          id: 'node.wall.edit.shut',
+          message: '{name} cannot close here.',
+          values: { name: calledOf(reason.shut) },
         })
-      : !reason.there.name
-        ? i18n._({ id: 'node.wall.draw.alreadyHere', message: 'There is already a wall here.' })
-        : i18n._({
-            id: 'node.wall.edit.there',
-            message: '{name} is already there.',
-            values: { name: calledOf(reason.there) },
+      : 'short' in reason
+        ? i18n._({
+            id: 'node.wall.edit.tooShort',
+            message: '{name} would be too short.',
+            values: { name: calledOf(reason.short) },
           })
+        : !reason.there.name
+          ? i18n._({ id: 'node.wall.draw.alreadyHere', message: 'There is already a wall here.' })
+          : i18n._({
+              id: 'node.wall.edit.there',
+              message: '{name} is already there.',
+              values: { name: calledOf(reason.there) },
+            })
 
 /** What to say of an edit the scene refused for a door or window it cuts; null for another error. */
 export const refusalOf = (error: unknown): string | null =>

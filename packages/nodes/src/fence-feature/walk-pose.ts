@@ -5,8 +5,8 @@ import {
   type FenceGateNode,
   type InteractiveState,
   sceneRegistry,
+  useDrawnOverrides,
   useInteractive,
-  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import { requestViewerFrame } from '@pascal-app/viewer'
@@ -193,7 +193,7 @@ export function watchFenceGatePoses(): () => void {
   const stopSaves = useScene.subscribe((state, previous) =>
     followSaves(state.nodes, previous.nodes),
   )
-  const stopOverrides = useLiveNodeOverrides.subscribe((state, previous) =>
+  const stopOverrides = useDrawnOverrides.subscribe((state, previous) =>
     followOverrides(state.overrides, previous.overrides),
   )
   return () => {

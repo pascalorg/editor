@@ -40,10 +40,11 @@ import {
   warmRenderPipelines,
 } from '@pascal-app/viewer'
 import type { CameraControls } from '@react-three/drei'
-import { useThree } from '@react-three/fiber'
+import { type RootState, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { CanvasTarget, ClippingGroup, type WebGPURenderer } from 'three/webgpu'
+import { isSceneIncomplete } from '../../hooks/use-scene-arriving'
 import { EDITOR_LAYER } from '../../lib/constants'
 import { isIdPassCancelled, takeIdPass } from '../../lib/enriched-capture/requests'
 import {
@@ -400,7 +401,11 @@ const SCENE_BUILD_MAX_MS = 120_000
  * moving fails the capture instead of exporting incomplete geometry.
  */
 export async function untilSceneBuilt(): Promise<number> {
-  await within(settleCompiledFrames(), SCENE_BUILD_MAX_MS, 'Scene compilation did not finish.')
+  const wait = new AbortController()
+  const compiled = settleCompiledFrames(wait.signal)
+  await within(compiled, SCENE_BUILD_MAX_MS, 'Scene compilation did not finish.').finally(() =>
+    wait.abort(),
+  )
   const started = performance.now()
   let pending = pendingSceneBuildCount()
   let changedAt = started
@@ -658,6 +663,32 @@ export function capturesScans(
   return !(event.cameraPose || event.ortho || event.perspective)
 }
 
+/**
+ * The view a picture is asked of, kept as the shutter is pressed: the camera and the size and look
+ * of the viewport go on changing while the picture waits its turn and for the scene to be built.
+ */
+function viewNow({ camera, controls, gl }: Pick<RootState, 'camera' | 'controls' | 'gl'>) {
+  const { sceneAppearance: theme, shading, edges } = useViewer.getState()
+  const at = camera.position
+  // Walk / drone captures run without orbit controls, so there is no orbit target to read.
+  // Synthesize one down the view axis — otherwise the saved snapshot carries no framing to
+  // return to.
+  const target =
+    controls && 'getTarget' in controls
+      ? (controls as unknown as CameraControls).getTarget(new THREE.Vector3())
+      : aheadOf(at, camera.quaternion)
+  return {
+    camera: camera.clone(),
+    target: target.toArray() as [number, number, number],
+    canvasSize: [gl.domElement.width, gl.domElement.height] as [number, number],
+    look: { theme, grade: shading === 'rendered' },
+    edges,
+  }
+}
+
+const aheadOf = (position: THREE.Vector3, quaternion: THREE.Quaternion) =>
+  new THREE.Vector3(0, 0, -FIRST_PERSON_TARGET_DISTANCE).applyQuaternion(quaternion).add(position)
+
 /** The node types a capture leaves out: the editor's aids always, the scans unless it shows them. */
 export function captureHiddenTypes(
   event: Pick<ThumbnailGenerateEvent, 'cameraPose' | 'ortho' | 'perspective' | 'hideTypes'>,
@@ -757,7 +788,8 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
   }, [gl, scene, atmosphere])
 
   const generate = useCallback(
-    async (event: ThumbnailGenerateEvent) => {
+    async (event: ThumbnailGenerateEvent, view: ReturnType<typeof viewNow>) => {
+      const { camera: mainCamera, canvasSize, look } = view
       const { captureMode, cropRegion, standardSize, cameraPose, requestId, interior } = event
       const snapLevels = event.snapLevels === true
       const transparent = event.transparent === true
@@ -789,18 +821,17 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
         busy: isGenerating.current,
         callback: !!onThumbnailCaptureRef.current,
       })
+      const version = captureVersion.current
       await runSnapshotCapture(
         requestId,
         isGenerating,
-        async () => {
-          const version = captureVersion.current
+        async (taken) => {
           const onCapture = onThumbnailCaptureRef.current
           if (!onCapture) throw new Error('Snapshot storage is unavailable')
           if (cameraPose && event.projectId !== useViewer.getState().projectId)
             throw new Error('The active project changed before capture')
           const perspectiveCamera = thumbnailCameraRef.current
           if (!perspectiveCamera) throw new Error('Snapshot camera is not ready')
-          const { camera: mainCamera, controls } = getThree()
           if (cameraPose && (snapLevels || (captureMode && captureMode !== 'standard'))) {
             throw new Error('An explicit snapshot camera requires standard capture mode')
           }
@@ -810,7 +841,6 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
 
           // a supersampled frame renders at a multiple of the canvas' size into
           // the capture's own targets; the live canvas is never resized
-          const canvasSize: [number, number] = [gl.domElement.width, gl.domElement.height]
           const pose = ortho ?? perspective
           const limits = captureLimits(gl)
           const [width, height] = captureDimensions(canvasSize, event, limits.maxPixels)
@@ -825,7 +855,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
           const releaseLiveFrame = pose ? holdLiveFrame(HOLD_MAX_MS) : null
 
           try {
-            const edges = edgesOverride ?? (transparent ? 'off' : useViewer.getState().edges)
+            const edges = edgesOverride ?? (transparent ? 'off' : view.edges)
 
             const wantOrtho = capturesOrthographically(event, mainCamera)
             let thumbnailCamera: THREE.PerspectiveCamera | THREE.OrthographicCamera =
@@ -915,30 +945,17 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
             }
 
             pipeline?.applyEnvironment({
-              theme: useViewer.getState().sceneAppearance,
+              ...look,
               transparent,
-              grade: useViewer.getState().shading === 'rendered',
               edges,
               camera: thumbnailCamera,
             })
 
             // Capture camera data for snapshot storage
             const pos = cameraPose ? thumbnailCamera.position : mainCamera.position
-            let tgt: [number, number, number] | null = null
-            if (!cameraPose && controls && 'getTarget' in controls) {
-              const v = new THREE.Vector3()
-              ;(controls as any).getTarget(v)
-              tgt = [v.x, v.y, v.z]
-            } else {
-              // Walk / drone captures run without orbit controls, so there is no orbit
-              // target to read. Synthesize one down the view axis — otherwise the
-              // saved snapshot carries no framing to return to.
-              const look = new THREE.Vector3(0, 0, -1)
-                .applyQuaternion(cameraPose ? thumbnailCamera.quaternion : mainCamera.quaternion)
-                .multiplyScalar(FIRST_PERSON_TARGET_DISTANCE)
-                .add(pos)
-              tgt = [look.x, look.y, look.z]
-            }
+            const tgt = cameraPose
+              ? aheadOf(pos, thumbnailCamera.quaternion).toArray()
+              : view.target
             const isOrtho = !cameraPose && mainCamera instanceof THREE.OrthographicCamera
             const cameraData: SnapshotCameraData = {
               ...(requestId && { requestId }),
@@ -1001,9 +1018,8 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                   thumbnailCamera.lookAt(hero.target[0], hero.target[1], hero.target[2])
                   thumbnailCamera.updateMatrixWorld()
                   pipeline?.applyEnvironment({
-                    theme: useViewer.getState().sceneAppearance,
+                    ...look,
                     transparent,
-                    grade: useViewer.getState().shading === 'rendered',
                     edges,
                     camera: thumbnailCamera,
                   })
@@ -1065,6 +1081,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
             const captureFrame = async <T,>(
               stage: (restore: (callback: () => void) => void) => void,
               draw: () => Promise<T>,
+              drawn: () => void,
               afterDraw?: () => void,
             ): Promise<T> => {
               for (let attempt = 0; ; attempt++) {
@@ -1083,7 +1100,10 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                   if (!building) afterDraw?.()
                   return { frame: frame as Promise<T>, building }
                 })
-                if (!building) return frame
+                if (!building) {
+                  drawn()
+                  return frame
+                }
                 // Objects were left out of this frame: its readback is not the picture. The
                 // next frame goes to the same target, so that readback leaves it first,
                 // however long the pipelines take.
@@ -1122,7 +1142,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               const picture = new OffscreenCanvas(width, height)
               const context = picture.getContext('2d')
               if (!context) throw new Error('The picture canvas could not be created')
-              for (const tile of tiles) {
+              for (const [index, tile] of tiles.entries()) {
                 const shot = captureFrame(
                   (restore) => {
                     setUp(restore)
@@ -1130,9 +1150,8 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                     restore(() => thumbnailCamera.clearViewOffset())
                     thumbnailCamera.updateMatrixWorld()
                     pipeline.applyEnvironment({
-                      theme: useViewer.getState().sceneAppearance,
+                      ...look,
                       transparent,
-                      grade: useViewer.getState().shading === 'rendered',
                       edges,
                       camera: thumbnailCamera,
                     })
@@ -1145,6 +1164,9 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                         mime,
                       }),
                     ),
+                  () => {
+                    if (index === tiles.length - 1) taken()
+                  },
                 )
                 const result = await within(
                   Promise.resolve(shot),
@@ -1220,13 +1242,14 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                       }),
                     )
                   },
+                  taken,
                   runIdPass,
                 )
               : captureSnapshotScene((restore) => {
                   setUp(restore)
                   // a sheet's picture (or a supersampled one) is never drawn into
                   // the live canvas the viewport shows
-                  if (pose || width !== canvasSize[0] || height !== canvasSize[1])
+                  if (pose || width !== gl.domElement.width || height !== gl.domElement.height)
                     throw new Error('Snapshot renderer is not ready. Try again.')
                   // Fallback: plain render directly to the canvas
                   if (transparent) {
@@ -1247,6 +1270,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                   runIdPass()
                   return undefined
                 })
+            if (!snapshot) taken()
 
             let blob: Blob
             if (pipeline) {
@@ -1364,7 +1388,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                   transparent: false,
                   grade: useViewer.getState().shading === 'rendered',
                   edges: useViewer.getState().edges,
-                  camera: mainCamera,
+                  camera: getThree().camera,
                 })
               } catch (error) {
                 trace('restore-environment', String(error))
@@ -1373,6 +1397,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
           }
         },
         (failure) => emitter.emit('snapshot:capture-failed', failure),
+        untilSceneBuilt,
       )
     },
     [gl, scene, getThree, orthoPipeline, advance, clock],
@@ -1406,13 +1431,23 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
   // The caller owns policy (when to fire, whether the tab is visible).
   useEffect(() => {
     const handleGenerateThumbnail = async (event: ThumbnailGenerateEvent) => {
+      // A picture of the storeys that have arrived so far is not a picture of the project.
+      if (isSceneIncomplete()) {
+        if (event.requestId)
+          emitter.emit('snapshot:capture-failed', {
+            requestId: event.requestId,
+            error: 'The project is still loading. Try again in a moment.',
+          })
+        return
+      }
+      const view = viewNow(getThree())
       // A saved-frame notification can enqueue the next shot frame before
       // its predecessor's host callback returns and releases the renderer.
       await enqueueSnapshotCapture(
         captureQueue.current,
         captureVersion,
         event,
-        generate,
+        (request) => generate(request, view),
         (failure) => emitter.emit('snapshot:capture-failed', failure),
       )
     }
@@ -1421,7 +1456,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
     return () => {
       emitter.off('camera-controls:generate-thumbnail', handleGenerateThumbnail)
     }
-  }, [generate])
+  }, [generate, getThree])
 
   // Go-to-camera: animate camera to a saved snapshot position/target
   useEffect(() => {

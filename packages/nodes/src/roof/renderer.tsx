@@ -5,6 +5,8 @@ import {
   drawsApartFromRoof,
   type RoofNode,
   roofFaceOf,
+  shownNode,
+  useDrawnOverrides,
   useLiveNode,
   useRegistry,
   useRegistryVersion,
@@ -70,17 +72,14 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   // Collect roof element IDs (chimneys, skylights, etc.) hosted by any segment.
   // Rendered outside segments-wrapper (invisible during normal mode) so elements
   // stay visible at all times.
-  const roofElementIds = useSceneNodeSelector(
-    useShallow((nodes) => {
-      const ids: AnyNodeId[] = []
-      for (const segmentId of node.children ?? []) {
-        const seg = nodes[segmentId as AnyNodeId]
-        if (seg?.type !== 'roof-segment') continue
-        for (const childId of seg.children ?? []) ids.push(childId as AnyNodeId)
-      }
-      return ids
+  const readElementIds = useShallow(() =>
+    (node.children ?? []).flatMap((segmentId) => {
+      const segment = shownNode(segmentId)
+      return segment?.type === 'roof-segment' ? ((segment.children ?? []) as AnyNodeId[]) : []
     }),
   )
+  useSceneNodeSelector(readElementIds)
+  const roofElementIds = useDrawnOverrides(readElementIds)
 
   // Faces of other kinds (`capabilities.roofs`: a plugin's roof planes) render as their own kind,
   // in the roof's frame, beside the shell its segments merge into. A plugin registers its kinds

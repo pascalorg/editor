@@ -3,8 +3,9 @@ import {
   type BoundarySpan,
   getWallFaceOffsets,
   isCurvedWall,
-  isNativeWall,
+  isRoomBoundary,
   type Point,
+  roomBoundaryMode,
   type SeparatorNode,
   type WallNode,
 } from '@pascal-app/core'
@@ -110,8 +111,7 @@ export function boundaryFace(
   t1: number,
   face: 'a' | 'b',
 ): RoomFace | null {
-  if (!isNativeWall(boundary) && boundary?.type !== 'separator') return null
-  if (isNativeWall(boundary) && isCurvedWall(boundary)) return null
+  if (!isRoomBoundary(boundary) || isCurvedWall(boundary)) return null
   const [sx, sz] = boundary.start
   const dx = boundary.end[0] - sx
   const dz = boundary.end[1] - sz
@@ -119,7 +119,7 @@ export function boundaryFace(
   if (length < 1e-6) return null
   const nx = -dz / length
   const nz = dx / length
-  const offset = isNativeWall(boundary) ? getWallFaceOffsets(boundary)[face] : 0
+  const offset = roomBoundaryMode(boundary) === 'body' ? getWallFaceOffsets(boundary)[face] : 0
   const at = (t: number): Point => [sx + dx * t + nx * offset, sz + dz * t + nz * offset]
   const sign = face === 'a' ? 1 : -1
   return { start: at(t0), end: at(t1), inward: [nx * sign, nz * sign] }

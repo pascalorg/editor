@@ -43,6 +43,7 @@ import {
   DialogTrigger,
 } from './../../../../../components/ui/primitives/dialog'
 import { Input } from './../../../../../components/ui/primitives/input'
+import { isSceneArriving, useSceneArriving, useSceneIncomplete } from '../../../../../hooks/use-scene-arriving'
 import { addStoreyBelow, addStoreyOnTop } from './../../../../../lib/add-storey'
 import { downloadProjectFile } from '../../../../../lib/download-project-file'
 import {
@@ -663,6 +664,8 @@ export function SettingsPanel({
   const clearScene = useScene((state) => state.clearScene)
   const resetSelection = useViewer((state) => state.resetSelection)
   const modelExport = useEditor((state) => state.modelExport)
+  const arriving = useSceneArriving()
+  const incomplete = useSceneIncomplete()
   const shadows = useViewer((state) => state.shadows)
   const keepMotion = useEditor((state) => state.keepMotion)
   const setPhase = useEditor((state) => state.setPhase)
@@ -848,7 +851,11 @@ export function SettingsPanel({
     const targetProjectId = useViewer.getState().projectId
     const artifactStore = getArtifactStore()
     const { build: parsed, refusedIds, refusal } = await bringBuildArtifacts(file)
-    if (targetProjectId !== useViewer.getState().projectId || artifactStore !== getArtifactStore())
+    if (
+      targetProjectId !== useViewer.getState().projectId ||
+      artifactStore !== getArtifactStore() ||
+      isSceneArriving()
+    )
       return
     if (refusal) {
       useFloorplanMode
@@ -1126,6 +1133,7 @@ export function SettingsPanel({
             <div className="grid gap-2 @sm:grid-cols-2">
               <Button
                 className="w-full justify-start gap-2"
+                disabled={incomplete}
                 onClick={handleSaveBuild}
                 variant="outline"
               >
@@ -1134,6 +1142,7 @@ export function SettingsPanel({
               </Button>
               <Button
                 className="w-full justify-start gap-2"
+                disabled={arriving}
                 onClick={() => fileInputRef.current?.click()}
                 variant="outline"
               >
@@ -1200,6 +1209,7 @@ export function SettingsPanel({
             <div className="grid gap-2 @sm:grid-cols-2">
               <Button
                 className="w-full justify-start gap-2"
+                disabled={arriving}
                 onClick={handleResetToDefault}
                 variant="destructive"
               >
@@ -1444,7 +1454,7 @@ export function SettingsPanel({
                 <Button
                   aria-busy={activeFloorplanExport === 'full'}
                   className="w-full justify-start gap-2"
-                  disabled={activeFloorplanExport !== null}
+                  disabled={incomplete || activeFloorplanExport !== null}
                   onClick={() => void handleFloorplanExport('full')}
                   variant="outline"
                 >
@@ -1454,7 +1464,7 @@ export function SettingsPanel({
                 <Button
                   aria-busy={activeFloorplanExport === 'structure'}
                   className="w-full justify-start gap-2"
-                  disabled={activeFloorplanExport !== null}
+                  disabled={incomplete || activeFloorplanExport !== null}
                   onClick={() => void handleFloorplanExport('structure')}
                   variant="outline"
                 >

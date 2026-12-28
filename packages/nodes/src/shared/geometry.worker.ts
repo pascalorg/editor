@@ -1,4 +1,4 @@
-import { isGeneralElement } from '@pascal-app/core'
+import { editRecord, isGeneralElement } from '@pascal-app/core'
 import '@pascal-app/core/worker-scope'
 import {
   createDocumentWorkerHandler,
@@ -15,11 +15,14 @@ import { buildStructuralGeometry } from './structural-geometry'
 
 const handle = createDocumentWorkerHandler<GeometryWorkerRequest, GeometryWorkerOutput>(
   (document, input) => {
-    let node = input.override ?? document.get(input.nodeId)
+    const stored = document.retainedView().nodes
+    const nodes = input.shown?.length ? editRecord(stored as Record<string, AnyNode>) : stored
+    for (const one of input.shown ?? []) (nodes as Record<string, AnyNode>)[one.id] = one
+    let node = input.override ?? nodes[input.nodeId]
     if (!node) throw new Error('Missing worker geometry node')
     if (!isGeneralElement(node))
       return ownedGeometryOutput({
-        result: buildStructuralGeometry(node, document.retainedView().nodes, input.dependencies),
+        result: buildStructuralGeometry(node, nodes, input.dependencies),
         dependencies: [],
       })
     if (input.rows && node.placements) {
@@ -35,7 +38,7 @@ const handle = createDocumentWorkerHandler<GeometryWorkerRequest, GeometryWorker
       }
     }
     const deps = resolveRecipeDependencies(node, {
-      resolve: <N = AnyNode>(id: AnyNodeId) => document.get(id) as N | undefined,
+      resolve: <N = AnyNode>(id: AnyNodeId) => nodes[id] as N | undefined,
       children: [...document.byParent(node.id)],
       hosted: (id) => document.byHost(id),
     })

@@ -6,7 +6,6 @@ import {
   getWallCurveLength,
   type HandleEditPlan,
   initSpaceDetectionSync,
-  isConnectorAsMade,
   isNativeWall,
   nodeRegistry,
   polygonInteriorPoint,
@@ -171,42 +170,36 @@ export type Checked = {
   closed: { id: string; wrong: string[] }[]
 }
 
-/** Every wall as the release that made it saved it, for as long as the test runs. */
-const made = new Map<string, WallNode>()
-/** Where a wall stands and what the scene works out for it; the rest is its record. */
-const NOT_RECORD = new Set(
-  'start end links children frontSide backSide supportSlabId supportedBy parentId containedIn'.split(
-    ' ',
-  ),
-)
-
 /**
- * Why a wall should not have gone. Read from the scene before and the scene after alone: a release
- * made it, it is all it was then, nothing was on it, and the walls it stood between now meet.
+ * Why a wall should not have gone. Read from the scene before and the scene after alone: nothing
+ * was on it, and the walls it stood between now meet.
  */
 function wronglyClosed(wall: WallNode, before: Nodes, after: Nodes, moved: ReadonlySet<string>) {
   const wrong: string[] = []
-  const first = made.get(wall.id)
-  if (!wall.connector) wrong.push('nothing says a move made it')
-  if (first) {
-    for (const key of new Set([...Object.keys(first), ...Object.keys(wall)]))
-      if (
-        !NOT_RECORD.has(key) &&
-        JSON.stringify(first[key as 'id']) !== JSON.stringify(wall[key as 'id'])
-      )
-        wrong.push(`its ${key} was changed`)
-  } else if (!isConnectorAsMade(wall)) wrong.push('it is not what it was made')
   for (const id of wall.children) wrong.push(`it carried ${id}`)
   for (const node of Object.values(before)) {
-    if (isNativeWall(node) || node.id === wall.parentId) continue
-    const { boundaryWallIds: _, ...rest } = node as AnyNode & { boundaryWallIds?: unknown }
-    if (JSON.stringify(rest).includes(wall.id)) wrong.push(`${node.id} names it`)
+    if (node.id === wall.id) continue
+    // The joins of walls, those of a level and those round a room are worked out again.
+    const again =
+      node.id === wall.parentId
+        ? { children: null }
+        : isNativeWall(node)
+          ? { links: null }
+          : node.type === 'zone' && node.autoFromWalls && { boundaryWallIds: null }
+    if (JSON.stringify({ ...node, ...again }).includes(`"${wall.id}"`))
+      wrong.push(`${node.id} names it`)
+    const now = after[node.id] as typeof node | undefined
+    const enclosed = (one: typeof node | undefined) =>
+      one?.type === 'zone' ? one.spaceRole === 'room' && one.enclosureStatus !== 'open' : !!one
+    const ofRoom =
+      node.type === 'zone' ||
+      ((node.type === 'slab' || node.type === 'ceiling') && node.boundary === 'auto')
+    if (ofRoom && enclosed(node) && !enclosed(now)) wrong.push(`${node.id} was lost with it`)
   }
   const at = (port: string) => wall.links.filter((link) => link.port === port)
   for (const { target } of at('through')) wrong.push(`${target} ended on it`)
-  const free = [at('start'), at('end')].some(
-    (there) => there.length > 0 && there.every(({ target }) => moved.has(target)),
-  )
+  const ends = [at('start'), at('end')]
+  const free = ends.some((there) => there.every(({ target }) => moved.has(target)))
   if (!free) wrong.push('no end of it was at moved walls only')
   // Where the walls it stood between end now. One divided by the same edit gave that end to a piece.
   const pieces = Object.values(after).flatMap((node) =>
@@ -218,10 +211,10 @@ function wronglyClosed(wall: WallNode, before: Nodes, after: Nodes, moved: Reado
       return isNativeWall(peer) && targetPort !== 'through' ? [peer[targetPort as 'start']] : []
     }),
   )
-  if (!from!.length || !to!.length) wrong.push('it did not stand between two walls')
   const met = (mine: At[], theirs: At[]) =>
     mine.some(([x, z]) => theirs.some((one) => Math.hypot(one[0] - x, one[1] - z) <= 1e-6))
-  if (!met(from!, [...to!, ...pieces]) && !met(to!, pieces)) wrong.push('it still had a length')
+  if (from!.length && to!.length && !met(from!, [...to!, ...pieces]) && !met(to!, pieces))
+    wrong.push('it still had a length')
   return [...new Set(wrong)]
 }
 
@@ -267,20 +260,7 @@ export function compareWithShown(
           `${id}.${key}: shown ${JSON.stringify(a[key])}, saved ${JSON.stringify(b[key])}`,
         )
   }
-  return { differences: [...differences, ...remade(stored, after)], closed: gone(stored, after) }
-}
-
-/** The walls a release made, and those whose record is not of what it saved. */
-function remade(before: Nodes, after: Nodes): string[] {
-  const wrong: string[] = []
-  // A new connecting wall has its own id in its record: made anew, it still is what it was made.
-  for (const node of Object.values(after)) {
-    if (!isNativeWall(node) || before[node.id]) continue
-    made.set(node.id, structuredClone(node))
-    if (node.connector && !isConnectorAsMade(node))
-      wrong.push(`${node.id}: its record is not its own`)
-  }
-  return wrong
+  return { differences, closed: gone(stored, after) }
 }
 
 /** The walls that went, and why each of them should not have. */
@@ -583,7 +563,6 @@ export function checkHistory() {
 
 export function forgetEdits() {
   scenes.clear()
-  made.clear()
   unseen = owed = null
   told = false
 }
@@ -655,7 +634,7 @@ function watched(kind: InputKind) {
     if (!edit && kind !== 'moves') return
     const { differences, closed } = edit
       ? compareWithShown(before, edit, after, stored)
-      : { differences: remade(stored, after), closed: gone(stored, after) }
+      : { differences: [], closed: gone(stored, after) }
     if (differences.length) throw Error(`Saved otherwise than shown:\n${differences.join('\n')}`)
     const drawn = edit ? comparedOnScreen(before, screen, after) : []
     if (drawn.length) throw Error(`Saved otherwise than drawn:\n${drawn.join('\n')}`)

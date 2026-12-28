@@ -7,7 +7,7 @@
  * `LAWN_STROKE_REBUILD_MS`, and never more than `LAWN_STROKE_REBUILD_SHARE` of the time. The same
  * spacing paces the whole-lawn flower rebuilds. A cancel and every other change rebuild at once.
  */
-import { useLiveNodeOverrides, useScene } from '@pascal-app/core'
+import { useDrawnOverrides, useScene } from '@pascal-app/core'
 
 export const LAWN_STROKE_REBUILD_MS = 120
 export const LAWN_STROKE_REBUILD_SHARE = 0.2
@@ -83,7 +83,7 @@ export function lawnGeometryKey(node: { id: string }, now = performance.now()): 
       !stroke &&
       held !== undefined &&
       exact.get(node.id) === useScene.getState().nodes &&
-      !useLiveNodeOverrides.getState().overrides.has(node.id)
+      !useDrawnOverrides.getState().overrides.has(node.id)
     )
       return held
     exact.delete(node.id)

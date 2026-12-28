@@ -9,7 +9,7 @@ import {
   resolveCeilingHeight,
   resolveMaterial,
   roomCeilingSuppressed,
-  useLiveTransforms,
+  useDrawnTransforms,
   useRegistry,
   useScene,
   useSceneNodeSelector,
@@ -63,7 +63,7 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
   // Subscribe to the scene-material library so editing a `scene:` material the
   // ceiling slot references re-tints it live.
   const sceneMaterials = useScene((s) => s.materials)
-  const liveTransform = useLiveTransforms((s) => s.get(node.id))
+  const liveTransform = useDrawnTransforms((s) => s.get(node.id))
   // Resolved height: explicit when stored, else the live level-top bound
   // (primitive selector, so follows-mode ceilings track level-height edits
   // and covering-slab changes without a node write).

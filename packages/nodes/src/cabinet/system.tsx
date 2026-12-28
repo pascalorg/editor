@@ -1,6 +1,6 @@
 'use client'
 
-import { type AnyNodeId, getEffectiveNode, type SceneApi, sceneRegistry } from '@pascal-app/core'
+import { type AnyNodeId, getDrawnNode, type SceneApi, sceneRegistry } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
 import type { BufferAttribute, Material, Mesh, Object3D } from 'three'
@@ -119,7 +119,7 @@ const CabinetAnimationSystem = ({ sceneApi }: { sceneApi: SceneApi }) => {
         // Resolve live overrides so panel-driven open/close animations (which
         // publish transient frames without committing to the store) pose in
         // real time.
-        const value = getEffectiveNode(node).operationState ?? 0
+        const value = getDrawnNode(node).operationState ?? 0
         const obj = sceneRegistry.nodes.get(id)
         if (!obj) continue
         if (applied.get(id) !== value) {

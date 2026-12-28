@@ -367,8 +367,7 @@ export const LegacyWallNode = BaseNode.extend({
   // the wall body height and top unchanged.
   fillToTerrain: z.boolean().optional(),
   cap: z.boolean().optional(),
-  // Written on a wall that moving another one put in, to keep a corner closed: what it was as it
-  // was made. Only while it still is may a move close it up again. Never set by hand.
+  // Read from older scenes only: what a wall that a move put in was as it was made.
   connector: z.string().optional(),
   // The finish and the foundation carried below the base — see WallUnderpinning.
   underpinning: WallUnderpinning.optional(),

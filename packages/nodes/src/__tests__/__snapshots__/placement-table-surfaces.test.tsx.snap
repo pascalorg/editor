@@ -1392,9 +1392,9 @@ wall back (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
 wall end (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
 wall top (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
 curved wall (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
-ceiling (3d plain): ok +item{parentId:ceiling,position:[42,0,2],rotation:[3.142,0,0],side:front,surfaceBinding:{target:ceiling,feature:underside,u:42,v:-2,offset:0,pose:normal}}
-ceiling (3d Alt lines, 2d Alt lines): ok +item{position:[42.13,0,2.21],surfaceBinding:{target:ceiling,feature:underside,u:42.13,v:-2.21,offset:0,pose:normal}}
-ceiling (3d R, 2d R): ok +item{rotation:[3.142,0.785,0],surfaceRotation:0.785}
+ceiling (3d plain): ok +item{parentId:ceiling,position:[42,-0.2,2],side:front,surfaceBinding:{target:ceiling,feature:underside,u:42,v:-2,offset:0,pose:normal}}
+ceiling (3d Alt lines, 2d Alt lines): ok +item{position:[42.13,-0.2,2.21],surfaceBinding:{target:ceiling,feature:underside,u:42.13,v:-2.21,offset:0,pose:normal}}
+ceiling (3d R, 2d R): ok +item{rotation:[0,0.785,0],surfaceRotation:0.785}
 ceiling (2d plain): ok +item
 roof slope (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
 roof eave (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
@@ -1417,7 +1417,7 @@ countertop (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
 gable (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
 dormer front (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
 moved to ceiling (3d plain, 2d plain): ok
-moved to ceiling (3d Alt, 2d Alt): ok placed{position:[42.13,0,2.21],surfaceBinding:{target:ceiling,feature:underside,u:42.13,v:-2.21,offset:0,pose:normal}}
+moved to ceiling (3d Alt, 2d Alt): ok placed{position:[42.13,-0.2,2.21],surfaceBinding:{target:ceiling,feature:underside,u:42.13,v:-2.21,offset:0,pose:normal}}
 duplicated to ceiling (3d plain, 2d plain): ok +item
 moved to ground (3d plain Alt, 2d plain Alt): no: Point at a ceiling to place this.
 duplicated to ground (3d plain, 2d plain): no: Point at a ceiling to place this.

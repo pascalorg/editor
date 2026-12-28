@@ -1,9 +1,8 @@
 import {
   type DoorNode,
   getDoorOpeningSize,
-  isNativeDoor,
+  hasNativeTrait,
   isNativeWall,
-  isNativeWindow,
   openingHostFacing,
 } from '@pascal-app/core'
 // Runtime glue between the pure `computeOpeningGuides` geometry (core) and the
@@ -47,7 +46,7 @@ export function collectOpeningSiblings(
   for (const childId of childIds) {
     if (childId === movingId) continue
     const node = nodes[childId as AnyNodeId]
-    if (!node || (!isNativeDoor(node) && !isNativeWindow(node))) continue
+    if (!hasNativeTrait(node, 'wallCut')) continue
     const size = getDoorOpeningSize(node)
     out.push({
       id: node.id,

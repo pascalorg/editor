@@ -15,6 +15,7 @@ import { getWallBodyCenterOffset } from '../systems/wall/wall-frame'
 import type { WallMiterData } from '../systems/wall/wall-mitering'
 import type { WallFollower } from '../systems/wall/wall-top'
 import { getDoorOpeningSize } from './door-opening'
+import { liftedManualSlab } from './floor-construction-lift'
 import {
   isFloorAnchoredOpening,
   openingApertureForBounds,
@@ -40,6 +41,47 @@ function isSupportSlab(n: AnyNode): n is SlabNode {
   return hasNativeTrait(n, 'polygon') && Array.isArray(n.polygon)
 }
 
+/** The walls and floors of a storey, ordered by id. */
+function supportsOfLevel(levelId: string, nodes: Readonly<Record<string, AnyNode>>) {
+  const version = nodeRecordVersion(nodes)
+  let levelsEntry = childrenCache.get(nodes)
+  if (!levelsEntry || levelsEntry.version !== version) {
+    levelsEntry = { version, map: new Map() }
+    childrenCache.set(nodes, levelsEntry)
+  }
+  const levels = levelsEntry.map
+  let level = levels.get(levelId)
+  if (!level) {
+    const children = queryNodes(nodes, { type: ['wall', 'slab'], parentId: levelId }).sort((a, b) =>
+      a.id.localeCompare(b.id),
+    )
+    level = {
+      walls: children.filter(isSupportWall),
+      slabs: children.filter(isSupportSlab),
+    }
+    levels.set(levelId, level)
+  }
+  return level
+}
+
+/**
+ * Every elevation {@link wallSupportForNodes} may come to: the wall's own base, or the ground and the
+ * floors of its storey. One held to the ground or offset stands where no floor says.
+ */
+export function wallSupportsForNodes(
+  wall: WallNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+): Set<number> {
+  if (wall.base?.value !== undefined) return new Set([wall.base.value])
+  if (wall.supportSlabId === 'ground' || wall.supportOffset)
+    return new Set([wallSupportForNodes(wall, nodes).elevation])
+  const { slabs } = supportsOfLevel(wall.parentId!, nodes)
+  return new Set([
+    levelBaseElevationAt(nodes, wall.parentId!, wall.start[0], wall.start[1]),
+    ...slabs.flatMap((slab) => [slab.elevation ?? 0.05, liftedManualSlab(nodes, slab).elevation]),
+  ])
+}
+
 export function wallSupportForNodes(
   wall: WallFollower,
   nodes: Readonly<Record<string, AnyNode>>,
@@ -53,23 +95,7 @@ export function wallSupportForNodes(
   const cached = supportEntry.map
   const previous = cached.get(wall)
   if (previous) return previous
-  let levelsEntry = childrenCache.get(nodes)
-  if (!levelsEntry || levelsEntry.version !== version) {
-    levelsEntry = { version, map: new Map() }
-    childrenCache.set(nodes, levelsEntry)
-  }
-  const levels = levelsEntry.map
-  let level = levels.get(wall.parentId!)
-  if (!level) {
-    const children = queryNodes(nodes, { type: ['wall', 'slab'], parentId: wall.parentId }).sort(
-      (a, b) => a.id.localeCompare(b.id),
-    )
-    level = {
-      walls: children.filter(isSupportWall),
-      slabs: children.filter(isSupportSlab),
-    }
-    levels.set(wall.parentId!, level)
-  }
+  const level = supportsOfLevel(wall.parentId!, nodes)
   const ground = levelBaseElevationAt(nodes, wall.parentId!, wall.start[0], wall.start[1])
   const result = computeWallSlabSupport(
     wall,

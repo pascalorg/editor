@@ -118,11 +118,12 @@ describe('setWallGeometry', () => {
       [3, 5],
       [10, 5],
     ])
-    // With nothing else at that end it would be pressed to no length: it has a name, so it stays.
+    // With nothing else at that end it is pressed to no length, and goes, whatever its name.
     const alone = scene(...own().filter(({ id }) => id !== 'wall_belowRight'))
-    expect(move(alone, [0, 0], [0, 5]).conflicts).toMatchObject([
-      { code: 'wall-disappears', nodeIds: ['wall_belowLeft'] },
-    ])
+    const pressed = move(alone, [0, 0], [0, 5])
+    expect(pressed.conflicts).toBeUndefined()
+    const left = applyToScratch(alone, structureChangeBatch(pressed.changes))
+    expect(left.wall_belowLeft).toBeUndefined()
   })
 
   test('a move that stretches a wall over another is refused', () => {

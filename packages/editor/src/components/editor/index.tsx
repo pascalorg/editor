@@ -14,6 +14,7 @@ import {
   initSpatialGridSync,
   nodeAt,
   PascalI18nProvider,
+  type SceneBoundsXZ,
   spatialGridManager,
   usePascalI18n,
   useScene,
@@ -31,6 +32,7 @@ import {
   type ViewerImmersiveSession,
   ViewerPresentations,
   type ViewportTelemetryHandler,
+  whenSceneDrawn,
 } from '@pascal-app/viewer'
 import { useViewerUiSounds } from '@pascal-app/viewer/sfx'
 import {
@@ -66,7 +68,8 @@ import { useAutoFrame } from '../../hooks/use-auto-frame'
 import { type SaveFlush, type SaveStatus, useAutoSave } from '../../hooks/use-auto-save'
 import { useKeyboard } from '../../hooks/use-keyboard'
 import { useSaveShortcut } from '../../hooks/use-save-shortcut'
-import { useSceneLoader } from '../../hooks/use-scene-loader'
+import { startSceneLoad } from '../../hooks/use-scene-arriving'
+import { SCENE_READY_FALLBACK_MS, useSceneLoader } from '../../hooks/use-scene-loader'
 import { showsWholeBuilding, useEditorLevelDisplay } from '../../lib/editor-level-display'
 import { isSceneView } from '../../lib/editor-views'
 import { initFinishScriptRefresh } from '../../lib/geometry-script/finish-scripts'
@@ -780,6 +783,7 @@ function SnapAwareGrid() {
 const ViewerSceneContent = memo(function ViewerSceneContent({
   isVersionPreviewMode,
   isLoading,
+  isSceneDataLoading,
   isFirstPersonMode,
   isXRMode,
   isStudioMode,
@@ -789,6 +793,7 @@ const ViewerSceneContent = memo(function ViewerSceneContent({
 }: {
   isVersionPreviewMode: boolean
   isLoading: boolean
+  isSceneDataLoading: boolean
   isFirstPersonMode: boolean
   isXRMode: boolean
   isStudioMode: boolean
@@ -824,14 +829,15 @@ const ViewerSceneContent = memo(function ViewerSceneContent({
       {!(noEditing || isXRMode) && <FloatingBuildingActionMenu />}
       {!(noEditing || isXRMode) && <RoomLabels3D />}
       {!(isFirstPersonMode || isXRMode) && <WallMeasurementLabel />}
-      <ExportManager />
+      {/* Model exports are off without it: storeys still arriving would be missing from the file. */}
+      {!isSceneDataLoading && <ExportManager />}
       {isFirstPersonMode ? <ViewerZoneSystem /> : <ZoneSystem />}
       <CeilingSystem />
       {!noEditing && <SelectionAffordanceManager />}
       <RoofEditSystem />
       <StairEditSystem />
       {!(isLoading || isFirstPersonMode) && <SnapAwareGrid />}
-      {!(isLoading || noEditing) && <ToolManager />}
+      {!(isSceneDataLoading || noEditing) && <ToolManager />}
       {isFirstPersonMode && <FirstPersonControls />}
       {isCaptureMode && !isXRMode && <CaptureCameraRig />}
       {!isXRMode && <CustomCameraControls sceneReady={!isLoading} />}
@@ -1336,6 +1342,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
                   <ViewerSceneContent
                     isFirstPersonMode={isFirstPersonMode}
                     isLoading={showLoader}
+                    isSceneDataLoading={isSceneDataLoading}
                     isXRMode={immersive != null}
                     isStudioMode={isStudioMode}
                     isVersionPreviewMode={isVersionPreviewMode}
@@ -1589,6 +1596,8 @@ function EditorContent({
   useSaveShortcut(handleSaveShortcut)
 
   const [hasPublishedScene, setHasPublishedScene] = useState(false)
+  const [isOpeningStoreyDrawn, setIsOpeningStoreyDrawn] = useState(false)
+  const openingBoundsRef = useRef<SceneBoundsXZ | undefined>(undefined)
   const [isSceneLoading, setIsSceneLoading] = useState(false)
   const [hasLoadedInitialScene, setHasLoadedInitialScene] = useState(false)
   // The `onLoad` the store's graph came from: a new one is pending from the
@@ -1674,6 +1683,7 @@ function EditorContent({
     // unloaded graph. Document hydration publishes stages while commands stay
     // locked; retain the lock on error.
     let releaseLoadingLock = acquireSceneReadOnlyLease()
+    const endSceneLoad = startSceneLoad()
 
     async function load(attempt: number) {
       beginSceneLoad()
@@ -1683,6 +1693,10 @@ function EditorContent({
       setIsViewerSceneReady(false)
       setIsSceneLoading(true)
       setHasPublishedScene(false)
+      setIsOpeningStoreyDrawn(false)
+      openingBoundsRef.current = undefined
+      // A new project gets its own opening camera frame.
+      useEditor.getState().setOpeningCameraSettled(false)
       cancelGestures('cancel')
       useScene.getState().unloadScene()
       useViewer.getState().resetSelection()
@@ -1696,7 +1710,14 @@ function EditorContent({
           await applySceneGraphToEditorChunked(
             sceneGraph,
             loadController.signal,
-            () => setHasPublishedScene(true),
+            async (final, bounds) => {
+              openingBoundsRef.current = bounds
+              setHasPublishedScene(true)
+              if (final) return
+              // The rest would compete with this storey for the main thread: it waits.
+              const drawn = await whenSceneDrawn(SCENE_READY_FALLBACK_MS, loadController.signal)
+              if (drawn && !cancelled) setIsOpeningStoreyDrawn(true)
+            },
             { storedGraph, onNode },
           )
           releaseLoadingLock()
@@ -1705,9 +1726,8 @@ function EditorContent({
           // The store holds the loaded graph: autosave resumes now, not on a
           // frame — a tab loaded while hidden never gets one.
           completeSceneLoad()
+          endSceneLoad(true)
           setLoadedFrom({ onLoad })
-          // A new project gets its own opening camera frame.
-          useEditor.getState().setOpeningCameraSettled(false)
           setIsViewerSceneReady(false)
           setSceneReadyKey((key) => key + 1)
         }
@@ -1720,9 +1740,11 @@ function EditorContent({
           releaseLoadingLock = acquireSceneReadOnlyLease()
           console.error('[editor] scene load failed', error)
           setHasPublishedScene(false)
+          setIsOpeningStoreyDrawn(false)
           setSceneLoadError(error ?? new Error('Scene load failed'))
         }
       } finally {
+        endSceneLoad(false)
         if (!cancelled) {
           setIsSceneLoading(false)
           if (!failed) {
@@ -1783,6 +1805,7 @@ function EditorContent({
     hasPublishedScene || (isPreviewMode && previewStageMode === '2d' && !isSceneDataLoading)
   const { showLoader, sceneData } = useSceneLoader({
     hasPublishedScene: canPresentScene,
+    isOpeningStoreyDrawn,
     onLoaderChange,
     isHostLoading: isLoading,
     isSceneDataLoading: isEditorSceneLoading,
@@ -1797,15 +1820,15 @@ function EditorContent({
   // Once per load: a remounted viewer reports ready again, but only a new
   // load reframes; remounted controls rest their own pivot on the level.
   // A readiness fallback that took the loader down counts as ready here.
-  const framedSceneReadyKeyRef = useRef<number | null>(null)
+  const framedLoadRef = useRef<number | null>(null)
   useEffect(() => {
-    if (showLoader || framedSceneReadyKeyRef.current === sceneReadyKey) return
-    framedSceneReadyKeyRef.current = sceneReadyKey
-    const nodes = useScene.getState().nodes
-    if (Object.keys(nodes).length === 0) return
-    const bounds = computeSceneBoundsXZ(nodes)
+    if (showLoader || framedLoadRef.current === sceneLoadGeneration) return
+    if (useScene.document.nodeCount === 0) return
+    framedLoadRef.current = sceneLoadGeneration
+    // While storeys still arrive, the frame is already the whole project's.
+    const bounds = openingBoundsRef.current ?? computeSceneBoundsXZ(useScene.getState().nodes)
     emitter.emit('camera-controls:fit-scene', bounds ? { bounds } : {})
-  }, [showLoader, sceneReadyKey])
+  }, [showLoader, sceneLoadGeneration])
 
   const visibleLoader = showLoader && !canPresentScene
 
@@ -1867,7 +1890,7 @@ function EditorContent({
       renderContext="editor"
       selectionManager="custom"
     >
-      <ExportManager />
+      {!isSceneDataLoading && <ExportManager />}
       <ViewerSelectionManager />
       <ParametricViewerRooms />
       <CeilingSystem />

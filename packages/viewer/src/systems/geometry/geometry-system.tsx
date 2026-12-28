@@ -6,7 +6,8 @@ import {
   dirtyNodeIdsForKind,
   findLevelAncestorId,
   type GeometryContext,
-  getEffectiveNode,
+  getDrawnNode,
+  getEffectiveCutterNode,
   isElementNode,
   levelBaseElevationAt,
   nodeGeometryChanged,
@@ -14,9 +15,11 @@ import {
   noteLevelBaseConsumer,
   type SurfaceRole,
   sceneRegistry,
-  useLiveNodeOverrides,
-  useLiveTerrain,
-  useLiveTransforms,
+  shownHosted,
+  shownNode,
+  useDrawnOverrides,
+  useDrawnTerrain,
+  useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
@@ -26,7 +29,7 @@ import { DocumentSupportContext, useViewerEngine } from '../../components/viewer
 import { canCompileNode, rendersCompiled } from '../../lib/compiler-ownership'
 import { forEachDirtyMount } from '../../lib/dirty-mounts'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
-import { applyElementGroupTransform } from '../../lib/element-group-transform'
+import { applyElementGroupTransform, liveFrameNodes } from '../../lib/element-group-transform'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { readPlainWorkerGeometry } from '../../lib/geometry-workers'
 import {
@@ -99,16 +102,16 @@ export const GeometrySystem = () => {
     const invalidate = (id: AnyNodeId, seen = new Set<AnyNodeId>()) => {
       if (seen.has(id)) return
       seen.add(id)
-      const node = useScene.document.get(id)
+      const node = shownNode(id)
       if (node && nodeRegistry.forNode(node)?.geometry) liveBuildIds.current.add(id)
       if (node?.type === 'element-type')
         for (const user of useScene.document.byType(id)) invalidate(user.id, seen)
       if (isElementNode(node)) {
         if (node.hostedBy) invalidate(node.hostedBy.hostId, seen)
-        for (const child of useScene.document.byHost(id)) invalidate(child.id, seen)
+        for (const child of shownHosted(id)) invalidate(child.id, seen)
       }
     }
-    const unsubscribeTransforms = useLiveTransforms.subscribe((state, previous) => {
+    const unsubscribeTransforms = useDrawnTransforms.subscribe((state, previous) => {
       if (!useScene.document.hasElements()) return
       for (const id of new Set([...state.transforms.keys(), ...previous.transforms.keys()])) {
         if (
@@ -118,7 +121,7 @@ export const GeometrySystem = () => {
           invalidate(id as AnyNodeId)
       }
     })
-    const unsubscribe = useLiveNodeOverrides.subscribe((state, previous) => {
+    const unsubscribe = useDrawnOverrides.subscribe((state, previous) => {
       for (const id of new Set([...state.overrides.keys(), ...previous.overrides.keys()])) {
         if (state.overrides.get(id) === previous.overrides.get(id)) continue
         invalidate(id as AnyNodeId)
@@ -179,7 +182,7 @@ export const GeometrySystem = () => {
   useFrame(() => {
     const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0 && liveBuildIds.current.size === 0) return
-    const nodes = useScene.document.retainedView().nodes
+    const nodes = liveFrameNodes()
     let rebuiltGeometry = false
 
     // Phase 1 — group dirty nodes by (kind, parentId). Kinds that
@@ -275,7 +278,7 @@ export const GeometrySystem = () => {
       // the WallSystem / DoorSystem / WindowSystem hook-up; any kind
       // that drives its mesh through `def.geometry` (fence, shelf, item)
       // now smooths drags through this single line.
-      const effectiveNode = getEffectiveNode(node)
+      const effectiveNode = getDrawnNode(node)
       if (def.compiledGeometry) applyElementGroupTransform(group, effectiveNode.id, support)
 
       // Skip the rebuild when the geometry inputs are unchanged (kinds that
@@ -307,10 +310,10 @@ export const GeometrySystem = () => {
         def.geometryWorker &&
         !def.compiledGeometry &&
         effectiveNode === node &&
-        !useLiveNodeOverrides.getState().overrides.size &&
-        !useLiveTransforms.getState().transforms.size &&
-        !useLiveTerrain.getState().strokes.size &&
-        !useLiveTerrain.getState().remoteStrokes.size
+        !useDrawnOverrides.getState().overrides.size &&
+        !useDrawnTransforms.getState().transforms.size &&
+        !useDrawnTerrain.getState().strokes.size &&
+        !useDrawnTerrain.getState().remoteStrokes.size
           ? readPlainWorkerGeometry(node.id, def.geometryWorker)
           : undefined
       if (workerResult === 'pending') {
@@ -359,7 +362,7 @@ export const GeometrySystem = () => {
       rebuiltGeometry = true
       // NOTE: we intentionally do NOT reset `group.position` / `group.rotation`
       // here. The `ParametricNodeRenderer` binds them via JSX (`position={...}`
-      // / `rotation={...}`) driven by `useLiveTransforms` during drag and
+      // / `rotation={...}`) driven by `useDrawnTransforms` during drag and
       // `node.position` / `node.rotation` after commit. Zeroing them out
       // during a rebuild would clobber the React-applied transform — and
       // because the renderer doesn't necessarily re-render on the rebuild
@@ -383,10 +386,10 @@ function liveChildOverrideKey(node: AnyNode): string {
   const childIds = (node as unknown as { children?: AnyNodeId[] }).children
   if (!Array.isArray(childIds) || childIds.length === 0) return ''
 
-  const overrides = useLiveNodeOverrides.getState().overrides
+  const overrides = useDrawnOverrides.getState().overrides
   const entries: Array<[AnyNodeId, unknown]> = []
   const childTypes = nodeRegistry.forNode(node)?.geometryChildTypes
-  const nodes = useScene.document.retainedView().nodes
+  const nodes = liveFrameNodes()
   for (const childId of childIds) {
     if (childTypes && !childTypes.includes(nodes[childId]?.type ?? '')) continue
     const override = overrides.get(childId)
@@ -425,7 +428,7 @@ function buildGeometryContext(
 ): GeometryContext {
   const resolve = <N = AnyNode>(id: AnyNodeId): N | undefined => {
     const resolved = nodes[id]
-    return resolved ? (getEffectiveNode(resolved) as N) : undefined
+    return resolved ? (getEffectiveCutterNode(resolved) as N) : undefined
   }
 
   const childIds = (node as unknown as { children?: AnyNodeId[] }).children
@@ -452,7 +455,7 @@ function buildGeometryContext(
       siblings = useScene.document
         .byKind(node.type)
         .filter((n) => n !== node && n.parentId === parentId)
-        .map((n) => getEffectiveNode(n))
+        .map((n) => getDrawnNode(n))
     }
   }
 
@@ -496,7 +499,7 @@ function buildGeometryContext(
   return {
     sceneNodes: nodes,
     resolve,
-    hosted: (id) => useScene.document.byHost(id).map((child) => getEffectiveNode(child)),
+    hosted: shownHosted,
     children,
     siblings,
     parent,

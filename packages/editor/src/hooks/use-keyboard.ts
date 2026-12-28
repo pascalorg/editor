@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   emitter,
+  groupParticipants,
   isToolKey,
   type LevelNode,
   nodeAt,
@@ -19,7 +20,6 @@ import {
   pasteSelectionAndPickUp,
 } from '../components/editor/group-actions'
 import { turnGroup } from '../components/editor/group-session'
-import { groupParticipants } from '../components/editor/group-transform-shared'
 import { steppedRotation } from '../components/tools/item/placement-math'
 import { GROUP_ROTATE_DRAG_LABEL } from '../lib/contextual-help'
 import { keyCyclableContinuationContext } from '../lib/continuation'

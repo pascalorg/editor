@@ -42,9 +42,15 @@ function versionSignature(geometry: BufferGeometry): string {
   return `${placeholder}|${drawRange}|${attrs}|${index}|${groups}`
 }
 
+/**
+ * A product only carries bits upwards: without the shifts the sign of a number would touch the top
+ * bit alone, and an even number of changed signs, as in a shape turned halfway round, none at all.
+ */
 function mix32(state: { a: number; b: number }, value: number): void {
-  state.a = Math.imul(state.a ^ value, FNV_PRIME_A)
-  state.b = Math.imul(state.b ^ value, FNV_PRIME_B)
+  const a = Math.imul(state.a ^ value, FNV_PRIME_A)
+  const b = Math.imul(state.b ^ value, FNV_PRIME_B)
+  state.a = a ^ (a >>> 15)
+  state.b = b ^ (b >>> 13)
 }
 
 function mixString(state: { a: number; b: number }, text: string): void {
