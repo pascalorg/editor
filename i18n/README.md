@@ -197,9 +197,26 @@ plugin's own to translate through `registerMessages`.
 `bun run i18n:compile` runs Lingui’s strict compiler directly when only the
 generated runtime catalogs need refreshing.
 
-To bundle another language, add its locale to `lingui.config.ts` and
-`packages/editor/src/i18n/locales.ts`, extract, translate, compile, and add it
-to the locale-pack test.
+To bundle another language:
+
+1. Append it to `TARGET_LOCALES` in `scripts/i18n-locales.ts`. The Lingui
+   config and the i18n scripts and their tests read that shared list. While
+   the catalog is all AI drafts, also append it to `PREVIEW_LOCALES`: it is
+   extracted, compiled and checked like every target but stays outside the
+   reviewed-release gate (`check --reviewed`) until a person has reviewed it.
+   Remove it from `PREVIEW_LOCALES` once its catalog is reviewed.
+2. Add it to `BUNDLED_LOCALES` and the `importLocaleMessages` switch in
+   `packages/editor/src/i18n/lazy-locales.ts`, so the lazy loader imports its
+   catalog on demand.
+3. Add its messages to `bundledLocalePacks` in
+   `packages/editor/src/i18n/locales.ts`, the synchronous entry point.
+4. Add a per-locale entry point, `packages/editor/src/i18n/locales/<locale>/index.ts`
+   (copy another locale's), and export it as `./locales/<locale>` in
+   `packages/editor/package.json`.
+5. Add its glossary terms to `i18n/glossary.json`, then extract, translate
+   and compile.
+6. Cover it in `packages/editor/src/i18n/locales.test.ts`: locale resolution,
+   the pack keys, its entry point and its lazy load.
 
 ## Hosts, plugins, and overrides
 
