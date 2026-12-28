@@ -3,9 +3,9 @@
 // code: it runs where every three.js module runs (the isolated compiler), with the design to run
 // and a helper that writes any part of the built scene as its own module. Pure data comes back.
 import * as THREE from 'three'
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { LIB } from './compile'
 import { buildDesign, loadModule } from './design'
+import { constructorArgs } from './primitive-geometry'
 
 /** `author_scene` takes a module of at most 48 000 characters. */
 export const MODULE_MAX_CHARS = 48_000
@@ -45,48 +45,6 @@ function toBase64(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(binary)
-}
-
-/** Constructors a geometry can be rebuilt with, by `geometry.type`. */
-const REBUILT: Record<string, (...args: never[]) => THREE.BufferGeometry> = {
-  BoxGeometry: (...a) => new THREE.BoxGeometry(...a),
-  SphereGeometry: (...a) => new THREE.SphereGeometry(...a),
-  CylinderGeometry: (...a) => new THREE.CylinderGeometry(...a),
-  ConeGeometry: (...a) => new THREE.ConeGeometry(...a),
-  TorusGeometry: (...a) => new THREE.TorusGeometry(...a),
-  TorusKnotGeometry: (...a) => new THREE.TorusKnotGeometry(...a),
-  PlaneGeometry: (...a) => new THREE.PlaneGeometry(...a),
-  CircleGeometry: (...a) => new THREE.CircleGeometry(...a),
-  RingGeometry: (...a) => new THREE.RingGeometry(...a),
-  CapsuleGeometry: (...a) => new THREE.CapsuleGeometry(...a),
-  DodecahedronGeometry: (...a) => new THREE.DodecahedronGeometry(...a),
-  IcosahedronGeometry: (...a) => new THREE.IcosahedronGeometry(...a),
-  OctahedronGeometry: (...a) => new THREE.OctahedronGeometry(...a),
-  TetrahedronGeometry: (...a) => new THREE.TetrahedronGeometry(...a),
-  RoundedBoxGeometry: (...a) => new RoundedBoxGeometry(...a),
-}
-
-/** The constructor arguments a geometry was made with, when rebuilding from them gives it back. */
-function constructorArgs(geometry: THREE.BufferGeometry): unknown[] | null {
-  const parameters = (geometry as { parameters?: Record<string, unknown> }).parameters
-  if (!parameters || geometry.getAttribute('color')) return null
-  const type = geometry instanceof RoundedBoxGeometry ? 'RoundedBoxGeometry' : geometry.type
-  if (!(type in REBUILT)) return null
-  const args = Object.values(parameters)
-  if (!args.every((a) => typeof a === 'number' || typeof a === 'boolean')) return null
-  const rebuilt = REBUILT[type]!(...(args as never[]))
-  const a = geometry.getAttribute('position')
-  const b = rebuilt.getAttribute('position')
-  rebuilt.dispose()
-  if (!a || !b || a.count !== b.count) return null
-  for (let i = 0; i < a.count; i++)
-    if (
-      Math.abs(a.getX(i) - b.getX(i)) > 1e-5 ||
-      Math.abs(a.getY(i) - b.getY(i)) > 1e-5 ||
-      Math.abs(a.getZ(i) - b.getZ(i)) > 1e-5
-    )
-      return null
-  return [type, ...args.map((v) => (typeof v === 'number' ? round(v, 6) : v))]
 }
 
 function geometryData(geometry: THREE.BufferGeometry): unknown {

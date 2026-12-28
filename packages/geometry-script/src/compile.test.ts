@@ -27,12 +27,14 @@ import {
   Box3,
   BoxGeometry,
   Color,
+  DoubleSide,
   FrontSide,
   Group,
   type InstancedMesh,
   LoopOnce,
   Mesh,
   MeshStandardMaterial,
+  PlaneGeometry,
   Vector3,
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -40,8 +42,8 @@ import { CHEF_LAMP_SCRIPT } from './__fixtures__/ceiling-lamp'
 import { FITTED_CABINET_SCRIPT } from './__fixtures__/fitted-cabinet'
 import { SLIDING_DOOR_SCRIPT } from './__fixtures__/sliding-door'
 import { CINEMA_SCREEN_SCRIPT } from './__fixtures__/wall-screen'
-import { finishBuild } from './compile'
-import { compileGeometryScript } from './index'
+import { finishBuild, inspectGeometryUvs } from './compile'
+import { compileGeometryScript, hasDegenerateUvs } from './index'
 
 const SASH = `
 import * as THREE from 'three'
@@ -67,6 +69,66 @@ export default function build() {
   return g
 }
 `
+
+describe('compiled texture coordinates', () => {
+  test('repairs bare meshes before export and keeps raw primitive diagnostics available', async () => {
+    const code = `export default function build({ THREE: T }) {
+      const cloth = new T.MeshStandardMaterial({ name: 'slot_velvet' })
+      const bare = new T.PlaneGeometry().deleteAttribute('uv')
+      const helper = new T.Mesh(bare)
+      helper.name = 'collider'
+      return new T.Group().add(new T.Mesh(bare, cloth), new T.Mesh(new T.PlaneGeometry(), cloth), helper)
+    }`
+    const result = await compileGeometryScript({ code })
+    expect(result.diagnostics).toEqual([])
+    const healed = { missingTexcoord0: 0, missingAoTexcoord: 0, missingUv2Slots: [] }
+    expect(result.manifest.uv).toMatchObject(healed)
+    expect(scriptSource(result).manifest.uv).toEqual(result.manifest.uv)
+    expect(GeometryArtifactManifest.parse(result.manifest).triangles).toBe(4)
+    const { scene } = await new GLTFLoader().parseAsync(result.glb, '')
+    const visible = scene.getObjectsByProperty('isMesh', true).filter((m) => m.name !== 'collider')
+    expect(visible).not.toBeEmpty()
+    for (const mesh of visible) expect(hasDegenerateUvs((mesh as Mesh).geometry)).toBe(false)
+    const raw = await compileGeometryScript({ code, pipeline: { autoUv: false } })
+    const { diagnostics, uv } = inspectGeometryUvs(raw.glb)
+    expect(uv).toMatchObject({ primitiveCount: 2, missingTexcoord0: 1 })
+    expect(diagnostics).toHaveLength(1)
+    const [warning] = diagnostics
+    expect(warning).toMatchObject({ code: 'missing_texcoord_0', severity: 'warning' })
+    expect(warning).toMatchObject({ slot: 'velvet', attribute: 'TEXCOORD_0' })
+    expect(warning).toMatchObject({ mesh: 0, primitive: 0 })
+  })
+
+  test('AO uses the channel selected by the material, including uv2 on TEXCOORD_2', async () => {
+    const result = await compileGeometryScript({
+      code: plane('FrontSide'),
+      pipeline: { autoUv: false },
+    })
+    expect(result.diagnostics).toEqual([])
+    const bytes = new DataView(result.glb)
+    const json = JSON.parse(
+      new TextDecoder().decode(new Uint8Array(result.glb, 20, bytes.getUint32(12, true))),
+    )
+    const inspect = (texCoord: number) => {
+      json.materials[0].occlusionTexture = { index: 0, texCoord }
+      const chunk = new TextEncoder().encode(JSON.stringify(json))
+      const glb = new Uint8Array(20 + chunk.length)
+      glb.set(new Uint8Array(result.glb, 0, 20))
+      const header = new DataView(glb.buffer)
+      header.setUint32(8, glb.length, true)
+      header.setUint32(12, chunk.length, true)
+      glb.set(chunk, 20)
+      return inspectGeometryUvs(glb.buffer)
+    }
+    expect(inspect(0).diagnostics).toEqual([])
+    expect(inspect(2).diagnostics).toMatchObject([
+      { severity: 'warning', code: 'missing_ao_texcoord', attribute: 'TEXCOORD_2' },
+    ])
+    const attrs = json.meshes[0].primitives[0].attributes
+    attrs.TEXCOORD_2 = attrs.TEXCOORD_0
+    expect(inspect(2).diagnostics).toEqual([])
+  })
+})
 
 describe('material sides', () => {
   const triangles = (mesh: Mesh) =>
@@ -131,6 +193,36 @@ export default function build() {
     }
   })
 
+  test('shared non-indexed geometry stays live through baking and welding', async () => {
+    const built = new Group()
+    const source = new PlaneGeometry(1, 2).toNonIndexed()
+    const meshes = [DoubleSide, FrontSide, FrontSide].map((side, i) => {
+      const mesh = new Mesh(source, new MeshStandardMaterial({ side, color: i + 1 }))
+      mesh.position.x = i
+      built.add(mesh)
+      return mesh
+    })
+    const ownersAtDisposal: number[] = []
+    source.addEventListener('dispose', () => {
+      ownersAtDisposal.push(meshes.filter((mesh) => mesh.geometry === source).length)
+    })
+    const { glb } = await finishBuild({
+      built,
+      mount: 'floor',
+      specs: [],
+      params: {},
+      code: '',
+      language: 'three',
+    })
+    expect(ownersAtDisposal).toEqual([0])
+    const gltf = await new GLTFLoader().parseAsync(glb, '')
+    const counts: number[] = []
+    gltf.scene.traverse((object) => {
+      if (object instanceof Mesh) counts.push(triangles(object))
+    })
+    expect(counts.sort()).toEqual([2, 2, 4])
+  })
+
   test('a back-side plane becomes the flipped copy only', async () => {
     const { mesh, manifest, material } = await build('BackSide')
     expect(triangles(mesh)).toBe(2)
@@ -161,6 +253,8 @@ export default function build() {
 describe('lights', () => {
   test('a spot keeps its aim, cone, softness, shadows and glow', async () => {
     const { manifest } = await compileGeometryScript({ code: SCONCE('{ size: 0.15 }') })
+    // Lights stay manifest entries on the node; the sconce's body still gets visual tiers.
+    expect(manifest.lods).toMatchObject({ version: 1 })
     expect(manifest.lights).toEqual([
       {
         id: 'wash',
@@ -715,6 +809,7 @@ describe('a sliding door built from a script', () => {
       code: SLIDING_DOOR_SCRIPT,
       params: { width: 1.2, height: 2.55, glazed: false },
     })
+    expect(manifest.lods).toBeUndefined()
     expect(manifest.animations).toEqual([{ name: 'open', duration: 1.3 }])
 
     const gltf = await new GLTFLoader().parseAsync(glb, '')
@@ -972,8 +1067,8 @@ export default function build({ THREE }) {
       return {
         facing: `${axis}${Math.sign(normal[axis])}`,
         plane: triangle[0][axis],
-        along: [Math.min(...values(along)), Math.max(...values(along))],
-        depth: [Math.min(...values('z')), Math.max(...values('z'))],
+        along: [Math.min(...values(along)), Math.max(...values(along))] satisfies [number, number],
+        depth: [Math.min(...values('z')), Math.max(...values('z'))] satisfies [number, number],
       }
     }
     const shared = (a: [number, number], b: [number, number]) =>
@@ -1314,5 +1409,293 @@ export default function build({ THREE }) {
     await expect(run(250_000, 4)).rejects.toThrow(/instanced copies exceeds/)
     // 9,800 triangles a sphere, 2,000 copies: under the copy limit, over the drawn triangles.
     await expect(run(2000, 70)).rejects.toThrow(/triangles drawn exceeds/)
+  })
+})
+
+describe('post-merge geometry statistics', () => {
+  const boxes = (count: number, emissive: boolean, separateParts: boolean) => `
+    export default function build({ THREE }) {
+      const root = new THREE.Group()
+      const material = new THREE.MeshStandardMaterial({ emissive: ${emissive ? '0xffffff' : '0'} })
+      const geometry = new THREE.BoxGeometry()
+      for (let i = 0; i < ${count}; i++) {
+        const part = new THREE.Group()
+        if (${separateParts}) part.name = 'part:box_' + i
+        part.add(new THREE.Mesh(geometry, material))
+        root.add(part)
+      }
+      return root
+    }`
+  test.each([
+    [155, false, 0],
+    [56, true, 56],
+  ] as const)(
+    'compiles %i separately addressable parts and reports their full draw cost',
+    async (count, emissive, emissiveMeshes) => {
+      const { glb, manifest } = await compileGeometryScript({ code: boxes(count, emissive, true) })
+      expect(glb.byteLength).toBeGreaterThan(0)
+      expect(manifest.stats).toMatchObject({ meshes: count, emissiveMeshes })
+    },
+  )
+  test('a shared emissive slot merges within budget and reports its measured cost', async () => {
+    const { manifest } = await compileGeometryScript({ code: boxes(65, true, false) })
+    expect(manifest.stats).toMatchObject({ meshes: 1, emissiveMeshes: 1, distinctMaterials: 1 })
+  })
+
+  test('forty loop-allocated materials produce one visible GLB mesh in their part', async () => {
+    const { glb, manifest } = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const part = new THREE.Group()
+        part.name = 'part:slats'
+        for (let i = 0; i < 40; i++) {
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+          mesh.position.x = i / 2
+          part.add(mesh)
+        }
+        return part
+      }`,
+    })
+    const { scene } = await new GLTFLoader().parseAsync(glb, '')
+    expect(scene.getObjectsByProperty('isMesh', true)).toHaveLength(1)
+    expect(manifest.stats).toEqual({
+      meshes: 1,
+      distinctMaterials: 1,
+      emissiveMeshes: 0,
+      transparentMeshes: 0,
+      animatedMeshes: 0,
+    })
+    expect(manifest.triangles).toBe(480)
+  })
+
+  test('root-level leaf parts keep their meshes even when they share a material', async () => {
+    const { glb, manifest } = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const assembly = new THREE.Group()
+        const frame = new THREE.Group()
+        assembly.add(frame)
+        const panel = new THREE.MeshStandardMaterial({ name: 'slot_panel' })
+        for (const [i, id] of ['left', 'right'].entries()) {
+          const leaf = new THREE.Mesh(new THREE.BoxGeometry(), panel)
+          leaf.name = 'part:' + id
+          leaf.position.x = i * 2
+          frame.add(leaf)
+        }
+        frame.add(new THREE.Mesh(new THREE.BoxGeometry(), panel))
+        return assembly
+      }`,
+    })
+    const { scene } = await new GLTFLoader().parseAsync(glb, '')
+    expect(manifest.parts.map((part) => part.id).sort()).toEqual(['left', 'right'])
+    for (const id of ['left', 'right']) {
+      const leaf = scene.getObjectByName(`part_${id}`) as THREE.Mesh
+      expect(leaf?.isMesh).toBe(true)
+      expect(leaf.userData.pascal.part).toBe(id)
+    }
+    expect(scene.getObjectsByProperty('isMesh', true)).toHaveLength(3)
+  })
+
+  test('equivalent materials on static details share a draw in each enclosing section', async () => {
+    const { glb } = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const root = new THREE.Group()
+        for (const id of ['fixed', 'moving']) {
+          const section = new THREE.Group()
+          section.name = 'part:' + id
+          for (let i = 0; i < 2; i++) {
+            const panel = new THREE.MeshStandardMaterial({ name: 'slot_panel' })
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(), panel)
+            if (i === 0) rail.name = 'part:' + id + '_rail'
+            rail.position.x = i
+            section.add(rail)
+          }
+          root.add(section)
+        }
+        root.animations = [new THREE.AnimationClip('open', 1, [new THREE.VectorKeyframeTrack('part:moving.position', [0,1], [0,0,0,0,1,0])])]
+        return root
+      }`,
+    })
+    const { scene } = await new GLTFLoader().parseAsync(glb, '')
+    for (const id of ['fixed', 'moving']) {
+      expect(
+        scene.getObjectByName(`part_${id}`)!.getObjectsByProperty('isMesh', true),
+      ).toHaveLength(1)
+    }
+  })
+  test('counts visible slot, emissive, transmissive and animated meshes after merging', async () => {
+    const { manifest } = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const root = new THREE.Group()
+        const add = (parent, name, emissive, transmission = 0) => {
+          const material = new THREE.MeshPhysicalMaterial({ name, emissive, transmission })
+          parent.add(new THREE.Mesh(new THREE.BoxGeometry(), material))
+        }
+        add(root, 'slot_a', 0)
+        add(root, 'slot_a', 0)
+        add(root, 'slot_b', 0)
+        add(root, 'slot_b', 0xff0000)
+        add(root, 'slot_b', 0x00ff00, 0.8)
+        const moving = new THREE.Group()
+        moving.name = 'moving'
+        add(moving, 'slot_a', 0)
+        root.add(moving)
+        root.animations = [new THREE.AnimationClip('open', 1, [new THREE.VectorKeyframeTrack('moving.position', [0,1], [0,0,0,1,0,0])])]
+        for (const name of ['collider', 'hidden']) {
+          const child = new THREE.Group()
+          child.name = name
+          child.visible = name !== 'hidden'
+          add(child, 'slot_b', 0xff0000)
+          root.add(child)
+        }
+        return root
+      }`,
+    })
+    expect(manifest.stats).toEqual({
+      meshes: 5,
+      distinctMaterials: 5,
+      emissiveMeshes: 2,
+      transparentMeshes: 1,
+      animatedMeshes: 1,
+    })
+    expect(GeometryArtifactManifest.parse(manifest).stats).toEqual(manifest.stats)
+  })
+})
+
+test('static sharing respects part, material class, custom hooks and texture identity', async () => {
+  const { manifest } = await compileGeometryScript({
+    code: `
+    export default function build({ THREE }) {
+      const root = new THREE.Group()
+      const populate = (part) => {
+        const map = new THREE.Texture()
+        const standard = () => new THREE.MeshStandardMaterial({name: 'slot_body', envMap: map})
+        const other = standard()
+        other.envMap = map.clone()
+        other.envMap.repeat.set(2, 1)
+        const custom = standard()
+        custom.onBeforeCompile = () => {}
+        const physical = new THREE.MeshPhysicalMaterial({name:'slot_body',envMap:map})
+        for (const mat of [standard(),standard(),other,custom,physical]) {
+          part.add(new THREE.Mesh(new THREE.BoxGeometry(), mat))
+        }
+      }
+      for (const name of ['part:left','part:right']) {
+        const part = new THREE.Group(); part.name = name
+        populate(part); root.add(part)
+      }
+      return root
+    }`,
+  })
+  expect(manifest.stats?.meshes).toBe(8)
+  expect(manifest.stats?.distinctMaterials).toBe(8)
+})
+
+describe('performance stats and merges', () => {
+  test('a mirrored copy merges into its material bucket with front faces and normals intact', async () => {
+    const { glb, manifest } = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const part = new THREE.Group()
+        part.name = 'part:pair'
+        const material = new THREE.MeshStandardMaterial({ name: 'slot_body' })
+        const geometry = new THREE.BoxGeometry(1, 1, 1)
+        const left = new THREE.Mesh(geometry, material)
+        left.position.x = -1
+        const right = new THREE.Mesh(geometry, material)
+        right.position.x = 1
+        right.scale.x = -1
+        part.add(left, right)
+        return part
+      }`,
+    })
+    expect(manifest.stats).toMatchObject({ meshes: 1, distinctMaterials: 1 })
+    const { scene } = await new GLTFLoader().parseAsync(glb, '')
+    const meshes = scene.getObjectsByProperty('isMesh', true) as Mesh[]
+    expect(meshes).toHaveLength(1)
+    const geometry = meshes[0]!.geometry.index
+      ? meshes[0]!.geometry.toNonIndexed()
+      : meshes[0]!.geometry
+    const position = geometry.getAttribute('position')
+    const normal = geometry.getAttribute('normal')
+    expect(position.count / 3).toBe(24)
+    geometry.computeBoundingBox()
+    const middle = geometry.boundingBox!.getCenter(new Vector3())
+    const a = new Vector3()
+    const b = new Vector3()
+    const c = new Vector3()
+    const n = new Vector3()
+    const centroid = new Vector3()
+    let wound = 0
+    let outward = 0
+    for (let i = 0; i < position.count; i += 3) {
+      a.fromBufferAttribute(position, i)
+      b.fromBufferAttribute(position, i + 1)
+      c.fromBufferAttribute(position, i + 2)
+      n.fromBufferAttribute(normal, i)
+      const face = b.clone().sub(a).cross(c.clone().sub(a)).normalize()
+      if (face.dot(n) > 0.99) wound++
+      centroid.copy(a).add(b).add(c).divideScalar(3)
+      // Each box is centred 1 m either side of the pair's centre.
+      const centre = middle.clone().setX(middle.x + (centroid.x < middle.x ? -1 : 1))
+      if (centroid.sub(centre).dot(n) > 0) outward++
+    }
+    expect(wound).toBe(24)
+    expect(outward).toBe(24)
+  })
+
+  test('a lamp keeps its lights on the node and still gets LOD1 / LOD2 meshes', async () => {
+    const compiled = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const g = new THREE.Group()
+        const shade = new THREE.Mesh(
+          new THREE.SphereGeometry(0.3, 48, 32),
+          new THREE.MeshStandardMaterial({ name: 'slot_shade' }),
+        )
+        shade.position.y = 1.4
+        const stem = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.02, 0.02, 1.4, 24),
+          new THREE.MeshStandardMaterial({ name: 'slot_brass' }),
+        )
+        stem.position.y = 0.7
+        g.add(shade, stem)
+        const bulb = new THREE.PointLight('#ffcf95', 2, 5)
+        bulb.name = 'light:bulb'
+        bulb.position.y = 1.4
+        g.add(bulb)
+        return g
+      }`,
+    })
+    const { manifest, sidecars } = compiled
+    expect(manifest.lights.map((light) => light.id)).toEqual(['bulb'])
+    expect(manifest.lods?.lod1).toMatchObject({ kind: 'mesh' })
+    expect(manifest.lods?.lod2.kind).not.toBe('reuse')
+    expect(Object.keys(sidecars ?? {}).length).toBeGreaterThan(0)
+    for (const bytes of Object.values(sidecars ?? {})) {
+      const tier = await new GLTFLoader().parseAsync(bytes, '')
+      expect(tier.scene.getObjectsByProperty('isLight', true)).toEqual([])
+    }
+  })
+
+  test('geometryStats reports instanced copies only when the build instances', async () => {
+    const { manifest } = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const mesh = new THREE.InstancedMesh(
+          new THREE.BoxGeometry(0.1, 0.1, 0.1),
+          new THREE.MeshStandardMaterial(),
+          10,
+        )
+        const m = new THREE.Matrix4()
+        for (let i = 0; i < 10; i++) mesh.setMatrixAt(i, m.makeTranslation(i * 0.2, 0, 0))
+        const g = new THREE.Group()
+        g.add(mesh)
+        return g
+      }`,
+    })
+    expect(manifest.stats).toMatchObject({ meshes: 1, instancedCopies: 10 })
   })
 })

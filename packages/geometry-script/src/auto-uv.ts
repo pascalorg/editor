@@ -1,0 +1,247 @@
+import * as THREE from 'three'
+
+export type AutoUvReport = {
+  meshesChecked: number
+  synthesizedUv0: number
+  healedDegenerateUv0: number
+  synthesizedUv1: number
+  synthesizedUv2: number
+}
+
+/** A non-zero span on each axis alone does not rule out a line or collapsed islands. */
+export function hasDegenerateUvs(geometry: THREE.BufferGeometry, channel = 'uv'): boolean {
+  const pos = geometry.getAttribute('position')
+  const uv = geometry.getAttribute(channel)
+  if (!pos || !uv || uv.itemSize !== 2 || uv.count !== pos.count) return true
+  for (let i = 0; i < uv.count; i++) {
+    if (!Number.isFinite(uv.getX(i)) || !Number.isFinite(uv.getY(i))) return true
+  }
+  const { index, drawRange } = geometry
+  const end = Math.min(index?.count ?? pos.count, drawRange.start + drawRange.count)
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
+  let mapped = false
+  for (let i = drawRange.start; i + 2 < end; i += 3) {
+    const ia = index?.getX(i) ?? i
+    const ib = index?.getX(i + 1) ?? i + 1
+    const ic = index?.getX(i + 2) ?? i + 2
+    const u = uv.getX(ia),
+      v = uv.getY(ia)
+    const area = (uv.getX(ib) - u) * (uv.getY(ic) - v) - (uv.getY(ib) - v) * (uv.getX(ic) - u)
+    if (area) {
+      mapped = true
+      continue
+    }
+    a.fromBufferAttribute(pos, ia)
+    b.fromBufferAttribute(pos, ib).sub(a)
+    c.fromBufferAttribute(pos, ic).sub(a)
+    if (b.cross(c).lengthSq() > 0) return true
+  }
+  return !mapped
+}
+
+/** Reindex the original streams together, including colors, skin weights and morph targets. */
+export function remapVertices(source: THREE.BufferGeometry, vertices: number[], indices: number[]) {
+  const view = new THREE.BufferGeometry()
+  view.attributes = source.attributes
+  view.morphAttributes = source.morphAttributes
+  view.morphTargetsRelative = source.morphTargetsRelative
+  view.groups = source.groups
+  const result = view.setIndex(vertices).toNonIndexed().setIndex(indices)
+  result.name = source.name
+  result.userData = source.userData
+  result.setDrawRange(source.drawRange.start, source.drawRange.count)
+  return result
+}
+
+function copyLayout(source: THREE.BufferGeometry) {
+  const geometry = new THREE.BufferGeometry()
+  geometry.attributes = { ...source.attributes }
+  geometry.setIndex(source.index)
+  geometry.groups = source.groups
+  geometry.name = source.name
+  geometry.userData = source.userData
+  geometry.morphAttributes = source.morphAttributes
+  geometry.morphTargetsRelative = source.morphTargetsRelative
+  geometry.setDrawRange(source.drawRange.start, source.drawRange.count)
+  return geometry
+}
+
+// One instanced draw has one UV stream. Use a common instance scale when there is
+// one, otherwise retain the asset's own scale instead of privileging one copy.
+function metricScale(mesh: THREE.Mesh) {
+  const scale = new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld)
+  const instanced = mesh as THREE.InstancedMesh
+  if (!instanced.isInstancedMesh || !instanced.count) return scale
+  const transform = new THREE.Matrix4()
+  const current = new THREE.Vector3()
+  const common = new THREE.Vector3()
+  for (let i = 0; i < instanced.count; i++) {
+    instanced.getMatrixAt(i, transform)
+    current.setFromMatrixScale(transform.premultiply(mesh.matrixWorld))
+    if (i === 0) common.copy(current)
+    else if (common.distanceToSquared(current) > 1e-12) return scale
+  }
+  return common
+}
+
+function project(source: THREE.BufferGeometry, scale: THREE.Vector3) {
+  let geometry = copyLayout(source)
+  // The authored tangent frame belongs to the UV0 mapping being replaced.
+  geometry.deleteAttribute('tangent')
+  if (!geometry.hasAttribute('normal')) geometry.computeVertexNormals()
+  const pos = geometry.getAttribute('position')
+  const index = geometry.index
+  const count = index?.count ?? pos.count
+  const planes = new Uint8Array(pos.count)
+  const splits = new Map<number, number>()
+  const extra: number[] = []
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
+  let indices: number[] | undefined
+  for (let i = 0; i + 2 < count; i += 3) {
+    a.fromBufferAttribute(pos, index?.getX(i) ?? i)
+    b.fromBufferAttribute(pos, index?.getX(i + 1) ?? i + 1)
+      .sub(a)
+      .multiply(scale)
+    c.fromBufferAttribute(pos, index?.getX(i + 2) ?? i + 2)
+      .sub(a)
+      .multiply(scale)
+    const n = b.cross(c)
+    const x = Math.abs(n.x),
+      y = Math.abs(n.y),
+      z = Math.abs(n.z)
+    const plane = x >= y && x >= z ? 1 : y >= z ? 2 : 3
+    for (let k = i; k < i + 3; k++) {
+      const id = index?.getX(k) ?? k
+      if (!planes[id] || planes[id] === plane) {
+        planes[id] = plane
+      } else if (index) {
+        // Only split a shared vertex where the projection actually changes.
+        indices ??= Array.from(index.array)
+        const key = id * 4 + plane
+        if (!splits.has(key)) {
+          splits.set(key, pos.count + extra.length)
+          extra.push(id)
+        }
+        indices[k] = splits.get(key)!
+      }
+    }
+  }
+  if (indices) {
+    const vertices = Array.from({ length: pos.count }, (_, i) => i).concat(extra)
+    geometry = remapVertices(geometry, vertices, indices)
+  }
+  const uv = new THREE.BufferAttribute(new Float32Array((pos.count + extra.length) * 2), 2)
+  function write(i: number, vertex: number, plane: number) {
+    a.fromBufferAttribute(pos, vertex).multiply(scale)
+    uv.setXY(i, plane === 1 ? a.z : a.x, plane === 2 ? a.z : a.y)
+  }
+  for (let i = 0; i < pos.count; i++) write(i, i, planes[i]!)
+  for (const [key, i] of splits) write(i, extra[i - pos.count]!, key % 4)
+  return geometry.setAttribute('uv', uv)
+}
+
+const helperName = /^(cutout|cut:(wall|ceiling|slab)|collider)$/
+
+type GlbNode = { name?: string; mesh?: number; children?: number[] }
+
+/** A mesh can be shared by helpers and visible nodes. Exclude only helper-only meshes. */
+export function helperMeshIndices(nodes: GlbNode[]) {
+  const hidden = new Set<number>()
+  const pending = nodes.flatMap((node, id) => (helperName.test(node.name ?? '') ? [id] : []))
+  while (pending.length) {
+    const id = pending.pop()!
+    if (hidden.has(id)) continue
+    hidden.add(id)
+    for (const child of nodes[id]?.children ?? []) pending.push(child)
+  }
+  const helpers = new Set<number>()
+  const visible = new Set<number>()
+  for (const [id, node] of nodes.entries()) {
+    if (node.mesh === undefined) continue
+    if (hidden.has(id)) helpers.add(node.mesh)
+    else visible.add(node.mesh)
+  }
+  for (const mesh of visible) helpers.delete(mesh)
+  return helpers
+}
+
+export function assetMeshes(
+  root: THREE.Object3D,
+  { skipped, includeHidden }: { skipped?: Set<THREE.BufferGeometry>; includeHidden?: boolean } = {},
+) {
+  const meshes: THREE.Mesh[] = []
+  function visit(object: THREE.Object3D) {
+    if ((!includeHidden && !object.visible) || helperName.test(object.name)) {
+      if (skipped)
+        object.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) skipped.add((child as THREE.Mesh).geometry)
+        })
+      return
+    }
+    if ((object as THREE.Mesh).isMesh) meshes.push(object as THREE.Mesh)
+    for (const child of object.children) visit(child)
+  }
+  visit(root)
+  return meshes
+}
+
+// Merging, welding and simplification may copy formerly shared attributes.
+function identical(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, b: typeof a) {
+  if (a.count !== b.count || a.itemSize !== b.itemSize) return false
+  for (let i = 0; i < a.count; i++) {
+    if (a.getX(i) !== b.getX(i) || a.getY(i) !== b.getY(i)) return false
+  }
+  return true
+}
+
+export function runAutoUvPass(root: THREE.Object3D, includeHidden = false): AutoUvReport {
+  const report: AutoUvReport = {
+    meshesChecked: 0,
+    synthesizedUv0: 0,
+    healedDegenerateUv0: 0,
+    synthesizedUv1: 0,
+    synthesizedUv2: 0,
+  }
+  root.updateWorldMatrix(true, true)
+  const results = new Map<THREE.BufferGeometry, Map<string, THREE.BufferGeometry>>()
+  const skipped = new Set<THREE.BufferGeometry>()
+  for (const mesh of assetMeshes(root, { skipped, includeHidden })) {
+    report.meshesChecked++
+    const source = mesh.geometry
+    const cache = results.get(source) ?? new Map<string, THREE.BufferGeometry>()
+    const valid = cache.size ? cache.has('authored') : !hasDegenerateUvs(source)
+    const scale = valid ? null : metricScale(mesh)
+    const key = scale ? scale.toArray().join(',') : 'authored'
+    const cached = cache.get(key)
+    if (cached) {
+      mesh.geometry = cached
+      continue
+    }
+    if (scale) {
+      if (source.hasAttribute('uv')) report.healedDegenerateUv0++
+      else report.synthesizedUv0++
+      mesh.geometry = project(source, scale)
+    } else if (skipped.has(source)) {
+      mesh.geometry = copyLayout(source)
+    }
+    const geometry = mesh.geometry
+    const uv = geometry.getAttribute('uv')
+    for (const channel of ['uv1', 'uv2'] as const) {
+      const attr = geometry.getAttribute(channel)
+      if (attr === uv) continue
+      if (attr && identical(attr, uv)) geometry.setAttribute(channel, uv)
+      else if (hasDegenerateUvs(geometry, channel)) {
+        geometry.setAttribute(channel, uv)
+        if (channel === 'uv1') report.synthesizedUv1++
+        else report.synthesizedUv2++
+      }
+    }
+    cache.set(key, geometry)
+    results.set(source, cache)
+  }
+  return report
+}
