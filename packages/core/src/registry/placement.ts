@@ -23,11 +23,11 @@ export type DrawnRunBase = {
  * polygon or path: transient, in the plan of the draft's parent, never saved.
  */
 export type DrawnOutline = {
-  source: 'polygon' | 'rectangle' | 'room' | 'arc' | 'line'
+  source: 'polygon' | 'rectangle' | 'room' | 'arc' | 'line' | 'curve'
   /** The corners of a ring; the points from first to last of an `open` run. */
   polygon: readonly (readonly [number, number])[]
   open?: boolean
-  /** Set for a kind whose ends join what they land on. */
+  /** Set for a line of a storey: its ends join what they land on, or it stands on what it starts on. */
   run?: {
     /** How far an end reaches for what it joins. */
     joinRadius: number

@@ -2,12 +2,9 @@ import { type AnyNodeId, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { create } from 'zustand'
 import {
-  canCreateSessionGroup,
   createSessionGroup,
   expandSessionGroupMembers,
   type SessionSelectionGroup,
-  selectionIntersectsSessionGroup,
-  selectionMatchesSessionGroup,
   ungroupSessionSelection,
 } from '../lib/session-groups'
 import { sfxEmitter } from '../lib/sfx-bus'
@@ -74,30 +71,6 @@ export function ungroupCurrentSelection(): boolean {
   useSessionGroups.getState().setGroups(groups)
   sfxEmitter.emit('sfx:menu-click')
   return true
-}
-
-export function currentSelectionMatchesSessionGroup(): SessionSelectionGroup | null {
-  return selectionMatchesSessionGroup(
-    useSessionGroups.getState().groups,
-    useViewer.getState().selection.selectedIds as string[],
-    liveNodeIdSet(),
-  )
-}
-
-export function currentSelectionIntersectsSessionGroup(): boolean {
-  return selectionIntersectsSessionGroup(
-    useSessionGroups.getState().groups,
-    useViewer.getState().selection.selectedIds as string[],
-    liveNodeIdSet(),
-  )
-}
-
-export function currentSelectionCanCreateSessionGroup(): boolean {
-  return canCreateSessionGroup(
-    useSessionGroups.getState().groups,
-    useViewer.getState().selection.selectedIds as string[],
-    liveNodeIdSet(),
-  )
 }
 
 export default useSessionGroups

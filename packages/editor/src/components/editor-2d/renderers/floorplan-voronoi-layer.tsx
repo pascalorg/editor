@@ -8,7 +8,7 @@ import useEditor from '../../../store/use-editor'
 /**
  * Dev-only 2D debug overlay for the opening (door / window) wall snap.
  *
- * The snap (`findClosestWallInPlan`) attaches to a wall when the cursor is
+ * The snap attaches to a wall when the cursor is
  * within `TUNING.wall.openingHost` of the wall's centerline, picking the
  * nearest such wall. The set of points within that radius of a segment is a
  * **capsule** (stadium): a band of half-width = the snap radius along the

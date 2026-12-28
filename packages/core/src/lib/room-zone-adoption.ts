@@ -66,13 +66,6 @@ function overlaps(a: ReturnType<typeof bounds>, b: ReturnType<typeof bounds>) {
   return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
 }
 
-type AdoptionFaceMeta = {
-  box: ReturnType<typeof bounds>
-  faceArea: number
-  clearArea: number
-  exactSig?: string
-}
-
 const frozenZoneFaceFitCache = new WeakMap<AdoptionZone, Map<string, ZoneFaceFit | null>>()
 
 function isFrozenRing(ring: Ring): boolean {
@@ -117,19 +110,11 @@ function exactAdoptionFaceSignature(face: AdoptionFace): string {
   return `${face.key}\0${exactPolygonKey(face.polygon)}\0${exactPolygonKey(face.clear)}`
 }
 
-function buildAdoptionFaceMeta(faces: readonly AdoptionFace[]): AdoptionFaceMeta[] {
-  return faces.map((face) => ({
-    box: bounds([face.polygon.outer]),
-    faceArea: area([face.polygon]),
-    clearArea: face.clear.outer.length >= 3 ? area([face.clear]) : 0,
-  }))
-}
-
-function zoneFaceFitsWithMeta(
+/** Every face the zone overlaps, with its fit numbers, in face order. */
+export function zoneFaceFits(
   zone: AdoptionZone,
   faces: readonly AdoptionFace[],
   knownOverlaps?: readonly number[],
-  precomputedMeta?: AdoptionFaceMeta[],
 ): ZoneFaceFit[] {
   const polygon: Polygon = { outer: zone.polygon, holes: zone.holes ?? [] }
   const zoneArea = area([polygon])
@@ -140,36 +125,23 @@ function zoneFaceFitsWithMeta(
   for (let index = 0; index < faces.length; index++) {
     if (knownOverlaps && !(knownOverlaps[index]! > 0)) continue
     const face = faces[index]!
-    const info = precomputedMeta?.[index]
-    const faceBox = info ? info.box : bounds([face.polygon.outer])
+    const faceBox = bounds([face.polygon.outer])
     if (!overlaps(box, faceBox)) continue
     if (frozenZone) {
       let byFace = frozenZoneFaceFitCache.get(zone)
-      let faceSig: string
-      if (info) {
-        if (info.exactSig === undefined) {
-          info.exactSig = exactAdoptionFaceSignature(face)
-        }
-        faceSig = info.exactSig
-      } else {
-        faceSig = exactAdoptionFaceSignature(face)
-      }
+      const faceSig = exactAdoptionFaceSignature(face)
       if (byFace?.has(faceSig)) {
         const hit = byFace.get(faceSig)
         if (hit) fits.push(hit.face === index ? hit : { ...hit, face: index })
         continue
       }
-      const faceArea = info ? info.faceArea : area([face.polygon])
+      const faceArea = area([face.polygon])
       const overlap = polygonsEqual(polygon, face.polygon)
         ? faceArea
         : area(intersection(polygon, face.polygon))
       let fit: ZoneFaceFit | null = null
       if (overlap > EPSILON) {
-        const clearArea = info
-          ? info.clearArea
-          : face.clear.outer.length >= 3
-            ? area([face.clear])
-            : 0
+        const clearArea = face.clear.outer.length >= 3 ? area([face.clear]) : 0
         const clearOverlap =
           clearArea > EPSILON
             ? polygonsEqual(polygon, face.clear)
@@ -196,12 +168,12 @@ function zoneFaceFitsWithMeta(
       if (fit) fits.push(fit)
       continue
     }
-    const faceArea = info ? info.faceArea : area([face.polygon])
+    const faceArea = area([face.polygon])
     const overlap = polygonsEqual(polygon, face.polygon)
       ? faceArea
       : area(intersection(polygon, face.polygon))
     if (!(overlap > EPSILON)) continue
-    const clearArea = info ? info.clearArea : face.clear.outer.length >= 3 ? area([face.clear]) : 0
+    const clearArea = face.clear.outer.length >= 3 ? area([face.clear]) : 0
     const clearOverlap =
       clearArea > EPSILON
         ? polygonsEqual(polygon, face.clear)
@@ -220,15 +192,6 @@ function zoneFaceFitsWithMeta(
     })
   }
   return fits
-}
-
-/** Every face the zone overlaps, with its fit numbers, in face order. */
-export function zoneFaceFits(
-  zone: AdoptionZone,
-  faces: readonly AdoptionFace[],
-  knownOverlaps?: readonly number[],
-): ZoneFaceFit[] {
-  return zoneFaceFitsWithMeta(zone, faces, knownOverlaps)
 }
 
 /** The face holding most of the zone, when the zone is that face's room. */
@@ -258,25 +221,6 @@ export function compareAdoptionFits(
   return (
     b.fit.cover - a.fit.cover || b.fit.iou - a.fit.iou || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   )
-}
-
-/** Face index → adopted zone id; at most one zone per face, one face per zone. */
-export function electAdoptedZones(
-  faces: readonly AdoptionFace[],
-  zones: readonly AdoptionZone[],
-): Map<number, string> {
-  const meta = zones.length > 1 ? buildAdoptionFaceMeta(faces) : undefined
-  const candidates = new Map<number, { id: string; fit: ZoneFaceFit }[]>()
-  for (const zone of zones) {
-    const fit = adoptableFace(zoneFaceFitsWithMeta(zone, faces, undefined, meta))
-    if (!fit) continue
-    const list = candidates.get(fit.face) ?? []
-    list.push({ id: zone.id, fit })
-    candidates.set(fit.face, list)
-  }
-  const elected = new Map<number, string>()
-  for (const [face, list] of candidates) elected.set(face, list.sort(compareAdoptionFits)[0]!.id)
-  return elected
 }
 
 function ringsEqual(a: Ring, b: Ring) {

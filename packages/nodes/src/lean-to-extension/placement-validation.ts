@@ -20,10 +20,6 @@ import { type LeanToPlanFacet, leanToPlanFootprintFacets } from './plan-footprin
 const CLEARANCE = 0.05
 const COMPARISON_EPSILON = 1e-9
 
-function overlaps(aCenter: number, aWidth: number, bCenter: number, bWidth: number) {
-  return Math.abs(aCenter - bCenter) < (aWidth + bWidth) / 2 + CLEARANCE
-}
-
 function leanToSpansOverlap(a: LeanToExtensionNode, b: LeanToExtensionNode) {
   return Math.abs(a.position[0] - b.position[0]) < (a.span + b.span) / 2 - 1e-6
 }

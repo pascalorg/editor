@@ -3,11 +3,12 @@ import {
   type AnyNode,
   type AnyNodeId,
   clearSceneHistory,
-  createSceneApi,
   createTerrainField,
   defaultTreeSpread,
   encodeTerrainField,
   type GeometryContext,
+  nodeRegistry,
+  registerNode,
   resolveTreeParameters,
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
@@ -17,7 +18,7 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { useDrawingView } from '@pascal-app/editor'
+import { createPlacementFamilyGesture, useDrawingView } from '@pascal-app/editor'
 import { disposeObject3DResources, useViewer } from '@pascal-app/viewer'
 import { Mesh, MeshStandardMaterial } from 'three'
 import {
@@ -26,10 +27,10 @@ import {
 } from '../shared/site-ground-invalidation'
 import { treeSkeleton } from './branches'
 import { buildTree } from './build'
+import { treeDefinition } from './definition'
 import { buildTreeFloorplan } from './floorplan'
 import { buildTreeFarGeometry, buildTreeGeometry } from './geometry'
 import { treeParametrics } from './parametrics'
-import { placeTree } from './placement'
 import { seasonFoliage, treeFoliage } from './season'
 
 const treesOnChangedGround = (nodes: Record<string, AnyNode>, previous: Map<string, unknown[]>) =>
@@ -369,7 +370,9 @@ describe('tree editing', () => {
       frame: globalThis.requestAnimationFrame,
       cancel: globalThis.cancelAnimationFrame,
     }
+    const restoreRegistry = nodeRegistry._snapshot()
     restore = () => {
+      restoreRegistry()
       useScene.setState(original.scene)
       useLiveNodeOverrides.setState(original.overrides)
       useViewer.setState(original.viewer)
@@ -391,9 +394,16 @@ describe('tree editing', () => {
   afterEach(() => restore())
 
   test('hand placement creates one Site child at Y=0 and selects it in one undo step', () => {
-    const selected: AnyNodeId[] = []
-    const id = placeTree(createSceneApi(useScene), [8, -4], (id) => selected.push(id), site.id)
+    if (!nodeRegistry.has('tree')) registerNode(treeDefinition)
+    const definition = nodeRegistry.get('tree')?.placement
+    if (!definition || definition.family) throw new Error('Expected shared tree placement')
+    const controller = createPlacementFamilyGesture({ node: tree(), definition })
+    const gesture = controller.start()
+    gesture.preview({ point: [8, 0, -4], parentId: site.id, view: '2d', gridStep: 0 })
+    gesture.commit()
+    const id = controller.committedId()
     if (!id) throw new Error('Expected a planted tree')
+    const selected = controller.selection()
     expect(selected).toEqual([id])
     expect(useScene.getState().nodes[id]).toMatchObject({
       type: 'tree',

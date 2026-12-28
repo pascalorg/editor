@@ -4,12 +4,15 @@ import {
   type DrawnRunBase,
   GROUND_SUPPORT_ID,
   type GridEvent,
+  levelBaseElevationAt,
   sceneRegistry,
+  spatialGridManager,
   terrainSupportLift,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { Ray, Vector3 } from 'three'
+import { Plane, Ray, Vector3 } from 'three'
+import { drawingSurface } from '../../../lib/drawing-surface'
 import {
   type HorizontalConstructionPlane,
   resampleTerrainConstructionPlane,
@@ -24,6 +27,30 @@ export type DrawnRunPlane = DrawnRunBase & { plane: HorizontalConstructionPlane 
 const world = new Vector3()
 const local = new Vector3()
 const pointerRay = new Ray()
+const drawnOn = new Plane(new Vector3(0, 1, 0))
+
+/** Where the pointer meets what the armed tool draws on instead of a floor; null on a floor. */
+function pointedDrawingSurface(ray: Ray): PointerSupportSurface | null {
+  const surface = drawingSurface()
+  if (!surface) return null
+  const { buildingId } = useViewer.getState().selection
+  const building = buildingId ? sceneRegistry.nodes.get(buildingId as AnyNodeId) : undefined
+  world.set(0, surface.levelElevation + surface.elevation, 0)
+  building?.localToWorld(world)
+  const worldY = world.y
+  drawnOn.constant = -worldY
+  if (!ray.intersectPlane(drawnOn, world)) return null
+  local.copy(world)
+  building?.worldToLocal(local)
+  return {
+    elevation: surface.elevation,
+    sourceNodeId: surface.id as PointerSupportSurface['sourceNodeId'],
+    supportSlabId: null,
+    localPoint: [local.x, local.y, local.z],
+    worldY,
+    worldPoint: [world.x, world.y, world.z],
+  }
+}
 
 /** The surface a canvas event points at, tops of nodes included; null in the plan view. */
 export function pointedRunSurface({
@@ -35,6 +62,7 @@ export function pointedRunSurface({
   const ray = pointerRay.set(world.fromArray(localRay.origin), local.fromArray(localRay.direction))
   const frame = localFrameId ? sceneRegistry.nodes.get(localFrameId) : undefined
   if (frame) ray.applyMatrix4(frame.matrixWorld)
+  if (drawingSurface()) return pointedDrawingSurface(ray)
   return resolvePointerSupportSurface(null, position, {
     includeNodeTopSurfaces: true,
     pointerRay: ray,
@@ -112,6 +140,24 @@ export function drawnRunPlane(
     sourceNodeId: null,
     flat: false,
     plane: null,
+  }
+}
+
+/** Where a line started at `point` in the plan view stands: on the highest floor there. */
+export function floorRunBase([x, z]: readonly [number, number]): DrawnRunBase {
+  const { levelId } = useViewer.getState().selection
+  const pointed = levelId
+    ? spatialGridManager.getPointedSupportSurface(levelId, [x, 10_000, z], [0, -1, 0])
+    : null
+  return {
+    elevation: pointed?.slabId
+      ? pointed.elevation
+      : levelId
+        ? levelBaseElevationAt(useScene.getState().nodes, levelId, x, z)
+        : null,
+    supportSlabId: pointed?.slabId ?? GROUND_SUPPORT_ID,
+    sourceNodeId: null,
+    flat: false,
   }
 }
 

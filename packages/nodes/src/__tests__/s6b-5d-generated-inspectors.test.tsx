@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import * as React from 'react'
@@ -11,19 +11,28 @@ mock.module('@radix-ui/react-use-layout-effect', () => ({
 import {
   type AnyNode,
   type AnyNodeId,
+  BlockNode,
   BoxVentNode,
   BuildingNode,
   ChimneyNode,
+  ConstructionDimensionNode,
   CupolaNode,
   clearSceneHistory,
+  createI18n,
+  createSceneApi,
+  DormerNode,
   DownspoutNode,
   downspoutLink,
   EyebrowVentNode,
   emitter,
   GutterNode,
+  getScaledDimensions,
+  ItemNode,
+  LawnNode,
   LevelNode,
   nodeRegistry,
   outletLink,
+  PlantingNode,
   RidgeVentNode,
   RoofNode,
   RoofSegmentNode,
@@ -36,15 +45,19 @@ import {
   SpawnNode,
   StairNode,
   StairSegmentNode,
+  surfaceFeatures,
   TurbineVentNode,
+  UnitNode,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
+  ZoneNode,
 } from '@pascal-app/core'
 import {
   cancelActiveTool,
   InspectedNodesContext,
   Inspector as ParametricInspector,
+  useDrawingView,
   useEditor,
   useHandleGroup,
   useInspectorExpanded,
@@ -54,6 +67,7 @@ import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { builtinPlugin } from '../index'
+import { inspectorRows, row } from './inspector-rows'
 import { computeUniformity } from './uniformity-counts'
 
 const MIGRATED_KINDS = [
@@ -800,13 +814,7 @@ describe('roof segment generated inspector', () => {
       trim: { ...RoofSegmentNode.parse({}).trim!, left: 1 } as RoofSegmentNode['trim'],
     })
     expect(text()).toContain('Trimmed')
-    await act(async () => {
-      const row = [...container.querySelectorAll('div')].find(
-        (element) =>
-          element.childElementCount === 0 && element.textContent?.trim() === 'Auto ridge vent',
-      )
-      row!.click()
-    })
+    await press(toggleNamed('Auto ridge vent'))
     const vents = () =>
       useScene.document
         .byKind('roof-vent')
@@ -834,14 +842,7 @@ describe('roof segment generated inspector', () => {
 
   test('Auto ridge vent brings its vent and takes it away, a step each', async () => {
     await setup()
-    const toggle = () =>
-      act(async () => {
-        const row = [...container.querySelectorAll('div')].find(
-          (element) =>
-            element.childElementCount === 0 && element.textContent?.trim() === 'Auto ridge vent',
-        )
-        row!.click()
-      })
+    const toggle = () => press(toggleNamed('Auto ridge vent'))
     await toggle()
     expect(
       useScene.document
@@ -1313,5 +1314,717 @@ describe('several roof vents selected together', () => {
     // A box may be lower than a turbine: one edit keeps to what both take.
     await editSlider('Height', '0.1')
     for (const id of ['bvent_a', 'tvent_a']) expect(fieldOf(id, 'height')).toBeCloseTo(0.2, 5)
+  })
+})
+
+const live = <N extends AnyNode>(node: N) => useScene.getState().nodes[node.id as AnyNodeId] as N
+const buttonNamed = (name: string) =>
+  [...container.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === name || b.getAttribute('aria-label') === name,
+  )
+const toggleNamed = (name: string) =>
+  [...container.querySelectorAll('button[role="checkbox"]')].find(
+    (e) => e.textContent?.trim() === name,
+  )
+const press = async (element: Element | null | undefined) => {
+  expect(element).toBeTruthy()
+  await act(async () => (element as HTMLElement).click())
+}
+const undoOne = async () => {
+  expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+  await act(async () => useScene.temporal.getState().undo())
+}
+
+/** Holds a slider: what it shows meanwhile is read before `drop`. */
+async function hold(label: string, by: number) {
+  const handle = findDragHandleForSlider(label)
+  const send = (type: string, clientX: number) =>
+    act(async () => {
+      handle.dispatchEvent(
+        new dom.PointerEvent(type, { clientX, pointerId: 11, bubbles: true }) as never,
+      )
+    })
+  await send('pointerdown', 100)
+  await send('pointermove', 100 + by)
+  return () => send('pointerup', 100 + by)
+}
+const shownOf = (label: string) => Number.parseFloat(findSliderButton(label)!.textContent!)
+
+const desk = (fields: Record<string, unknown> = {}, asset: Record<string, unknown> = {}) =>
+  ItemNode.parse({
+    id: 'item_special',
+    name: 'Oak Desk',
+    position: [0, 0, 0],
+    asset: {
+      id: 'desk-1',
+      category: 'furniture',
+      name: 'Oak Desk',
+      thumbnail: '',
+      src: '/models/desk.glb',
+      dimensions: [1.8, 0.75, 0.9],
+      ...asset,
+    },
+    ...fields,
+  })
+
+describe('the special panels on the generated inspector: item', () => {
+  test('is titled by the item, with its picture only from an allowed host', async () => {
+    const { level } = seedBaseScene()
+    const item = desk({ parentId: level.id })
+    addNode(item, level.id)
+    const icons = () =>
+      [...container.querySelectorAll('img')].map((img) => {
+        const src = img.getAttribute('src')!
+        return new URL(src, 'http://localhost').searchParams.get('url') ?? src
+      })
+    await mountInspector(item.id)
+    expect(container.textContent).toContain('Oak Desk')
+    for (const thumbnail of [
+      'http://203.0.113.11/thumb.png',
+      'http://169.254.169.254/latest/meta-data/',
+      'javascript:alert(1)',
+      '//evil.example/thumb.png',
+      'https://cdn.example.com/t.png',
+    ]) {
+      // Written straight into the store, as live sync or a plugin could, skipping the schema.
+      await act(async () =>
+        useScene.setState((s) => ({
+          nodes: { ...s.nodes, [item.id]: { ...item, asset: { ...item.asset, thumbnail } } },
+        })),
+      )
+      if (thumbnail.startsWith('https:')) expect(icons()).toContain(thumbnail)
+      else {
+        expect(icons()).not.toContain(thumbnail)
+        expect(icons()).toContain('/icons/item.webp')
+      }
+    }
+  })
+
+  test('sizes keep their proportions while the switch is on, each edit one undo', async () => {
+    const { level } = seedBaseScene()
+    const item = desk({ parentId: level.id })
+    addNode(item, level.id)
+    await mountInspector(item.id)
+    expect(findSliderButton('XYZ')).not.toBeNull()
+    expect(findSliderButton('Width')?.textContent).toContain('1.8')
+    await editSlider('Width', '0.9')
+    expect(live(item).scale).toEqual([0.5, 0.5, 0.5])
+    expect(getScaledDimensions(live(item))).toEqual([0.9, 0.375, 0.45])
+    await undoOne()
+    expect(live(item).scale).toEqual([1, 1, 1])
+
+    // The same width again writes nothing.
+    clearSceneHistory()
+    await editSlider('Width', '1.8')
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+
+    await verifySliderDragOneUndoNoMidWrites(item.id, 'Width', 'scale')
+    await verifySliderDragOneUndoNoMidWrites(item.id, 'XYZ', 'scale')
+    await verifySliderDragOneUndoNoMidWrites(item.id, 'X', 'position')
+  })
+
+  test('unlocked, each side goes on its own; the switch is no edit of the scene', async () => {
+    const { level } = seedBaseScene()
+    const item = desk({ parentId: level.id })
+    addNode(item, level.id)
+    await mountInspector(item.id)
+    await press(toggleNamed('Lock proportions'))
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+    expect(findSliderButton('XYZ')).toBeNull()
+    await editSlider('Width', '0.9')
+    expect(live(item).scale).toEqual([0.5, 1, 1])
+  })
+
+  test('a width that comes back through the base size is no edit', async () => {
+    const { level } = seedBaseScene()
+    const item = desk(
+      { parentId: level.id, scale: [0.1, 0.1, 0.1] },
+      { dimensions: [1.4, 0.75, 0.9] },
+    )
+    addNode(item, level.id)
+    await mountInspector(item.id)
+    await editSlider('Width', '0.14')
+    expect(live(item).scale).toEqual([0.1, 0.1, 0.1])
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  })
+
+  test('a drag taken back leaves the item as it was, on it and not on the next one', async () => {
+    const { level } = seedBaseScene()
+    const item = desk({ parentId: level.id })
+    const other = desk({ id: 'item_other', parentId: level.id })
+    addNode(item, level.id)
+    addNode(other, level.id)
+    await mountInspector(item.id)
+    const handle = findDragHandleForSlider('Width')
+    await act(async () => {
+      for (const [type, clientX] of [
+        ['pointerdown', 100],
+        ['pointermove', 140],
+      ] as const)
+        handle.dispatchEvent(
+          new dom.PointerEvent(type, { clientX, pointerId: 11, bubbles: true }) as never,
+        )
+    })
+    expect(useLiveNodeOverrides.getState().get(item.id)).toBeDefined()
+    await mountInspector(other.id)
+    expect(useLiveNodeOverrides.getState().get(item.id)).toBeUndefined()
+    expect(live(item).scale).toEqual([1, 1, 1])
+    expect(live(other).scale).toEqual([1, 1, 1])
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  })
+
+  test('shows no size of a side the model does not have', async () => {
+    const { level } = seedBaseScene()
+    const rug = desk({ parentId: level.id }, { dimensions: [2, 0, 1.5] })
+    const empty = desk({ id: 'item_empty', parentId: level.id }, { dimensions: [0, 0, 0] })
+    addNode(rug, level.id)
+    addNode(empty, level.id)
+    await mountInspector(rug.id)
+    expect(findSliderButton('Width')).not.toBeNull()
+    expect(findSliderButton('Height')).toBeNull()
+    expect(findSliderButton('Depth')).not.toBeNull()
+    await mountInspector(empty.id)
+    expect(findSliderButton('XYZ')).not.toBeNull()
+    expect(findSliderButton('Width')).toBeNull()
+    expect(container.textContent).not.toContain('Dimensions')
+  })
+
+  test('says over its position that it does not fit its room', async () => {
+    const { level } = seedBaseScene()
+    const room = ZoneNode.parse({
+      id: 'zone_small',
+      name: 'Pantry',
+      parentId: level.id,
+      spaceRole: 'room',
+      polygon: [
+        [-0.5, -0.5],
+        [0.5, -0.5],
+        [0.5, 0.5],
+        [-0.5, 0.5],
+      ],
+    })
+    addNode(room, level.id)
+    const item = desk({ parentId: level.id })
+    addNode(item, level.id)
+    await mountInspector(item.id)
+    expect(container.textContent).toContain('Too large for Pantry')
+  })
+
+  test('warns and shows the linked sizes while a side is dragged', async () => {
+    const { level } = seedBaseScene()
+    const room = ZoneNode.parse({
+      id: 'zone_pantry',
+      name: 'Pantry',
+      parentId: level.id,
+      spaceRole: 'room',
+      polygon: [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ],
+    })
+    addNode(room, level.id)
+    const item = desk({ parentId: level.id })
+    addNode(item, level.id)
+    await mountInspector(item.id)
+    expect(container.textContent).not.toContain('Too large for Pantry')
+    const drop = await hold('Width', 200)
+    expect(live(item).scale).toEqual([1, 1, 1])
+    expect(container.textContent).toContain('Too large for Pantry')
+    expect(shownOf('Height')).toBeGreaterThan(0.75)
+    expect(shownOf('XYZ')).toBeGreaterThan(1)
+    await drop()
+  })
+
+  test('one drag moves it two metres and turns it an eighth; a tilt goes half way round', async () => {
+    const { level } = seedBaseScene()
+    const item = desk({ parentId: level.id, position: [1, 0, 0] })
+    addNode(item, level.id)
+    await mountInspector(item.id)
+    await (await hold('X', 5000))()
+    expect(live(item).position).toEqual([3, 0, 0])
+    const rows = inspectorRows(nodeRegistry.get('item')!.parametrics)
+    const degrees = (key: string) =>
+      [row(rows, key).field.min, row(rows, key).field.max].map((at) =>
+        Math.round((at * 180) / Math.PI),
+      )
+    expect(degrees('rotationX')).toEqual([-180, 180])
+    expect(degrees('rotationY')).toEqual([-45, 45])
+    row(rows, 'rotationZ').set(Math.PI / 2)
+    expect(live(item).rotation).toEqual([0, 0, Math.PI / 2])
+  })
+
+  test('its switch is a checkbox the keyboard reaches', async () => {
+    const { level } = seedBaseScene()
+    const item = desk({ parentId: level.id })
+    addNode(item, level.id)
+    await mountInspector(item.id)
+    const toggle = toggleNamed('Lock proportions') as HTMLElement
+    // A button takes the focus, and Space presses it.
+    expect(toggle.tagName).toBe('BUTTON')
+    expect(toggle.getAttribute('type')).toBe('button')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    // The canvas pans on Space: it listens where React does, and would keep it from the button.
+    const pan = (event: Event) => event.preventDefault()
+    container.addEventListener('keydown', pan)
+    const space = new dom.KeyboardEvent('keydown', {
+      code: 'Space',
+      key: ' ',
+      bubbles: true,
+      cancelable: true,
+    })
+    toggle.dispatchEvent(space as never)
+    container.removeEventListener('keydown', pan)
+    expect(space.defaultPrevented).toBe(false)
+    await press(toggle)
+    expect(toggleNamed('Lock proportions')!.getAttribute('aria-checked')).toBe('false')
+  })
+
+  test('turns by 45 degrees from the actions', async () => {
+    const { level } = seedBaseScene()
+    const item = desk({ parentId: level.id })
+    addNode(item, level.id)
+    await mountInspector(item.id)
+    await clickButtonByText('+45°')
+    expect(Math.abs(live(item).rotation[1])).toBeCloseTo(Math.PI / 4, 6)
+    await undoOne()
+    expect(live(item).rotation[1]).toBe(0)
+  })
+})
+
+describe('the special panels on the generated inspector: block, unit, dimension', () => {
+  test('a block has its position rows and its slots', async () => {
+    const { level } = seedBaseScene()
+    const block = BlockNode.parse({
+      ...nodeRegistry.get('block')!.defaults(),
+      id: 'block_special',
+      name: 'Plinth',
+      type: 'block',
+      parentId: level.id,
+    })
+    addNode(block, level.id)
+    await mountInspector(block.id)
+    await act(async () => {
+      await nodeRegistry.get('block')!.parametrics!.trailingSection!()
+    })
+    expect(container.textContent).toContain('Plinth')
+    expect(container.textContent).toContain('Slots')
+    await editSlider('X', '1.23')
+    expect(live(block).position[0]).toBeCloseTo(1.23, 6)
+    await undoOne()
+    expect(live(block).position[0]).toBe(block.position[0])
+  })
+
+  test('a unit names, sorts, lists and reports; Focus goes once it is focused', async () => {
+    const { level, building } = seedBaseScene()
+    const zone = ZoneNode.parse({
+      id: 'zone_special',
+      name: '',
+      parentId: level.id,
+      spaceRole: 'room',
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 3],
+        [0, 3],
+      ],
+    })
+    addNode(zone, level.id)
+    const unit = UnitNode.parse({
+      id: 'unit_special',
+      name: 'Flat 1',
+      parentId: building.id,
+      members: [zone.id],
+    })
+    addNode(unit, building.id)
+    await mountInspector(unit.id)
+    for (const shown of ['Flat 1', 'Members', 'Room', '12.0', '12.00', 'Levels', 'Gross area'])
+      expect(container.textContent).toContain(shown)
+    await clickButtonByText('Focus')
+    expect(useViewer.getState().focusedUnitId).toBe(unit.id)
+    expect(buttonNamed('Focus')).toBeUndefined()
+
+    // Escape takes a name back and lets go of the field.
+    const name = container.querySelector<HTMLInputElement>('input[aria-label="Name"]')!
+    await act(async () => {
+      name.focus()
+      name.dispatchEvent(new dom.FocusEvent('focusin', { bubbles: true }) as never)
+      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(name, 'B')
+      name.dispatchEvent(new dom.Event('input', { bubbles: true }) as never)
+      name.dispatchEvent(new dom.KeyboardEvent('keyup', { key: 'B', bubbles: true }) as never)
+    })
+    expect(name.value).toBe('B')
+    await act(async () => {
+      name.dispatchEvent(
+        new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as never,
+      )
+    })
+    expect(document.activeElement).not.toBe(name)
+    expect(name.value).toBe('Flat 1')
+    expect(live(unit).name).toBe('Flat 1')
+
+    // What has nothing to do with it does not make its rows again.
+    const { target } = nodeRegistry.get('unit')!.parametrics!
+    const groups = spyOn(target as Required<NonNullable<typeof target>>, 'groups')
+    const actions = spyOn(target!, 'actions')
+    await act(async () => {
+      for (let i = 0; i < 20; i++) {
+        useViewer.setState({ hoveredId: `wall_${i}` } as never)
+        useDrawingView.setState({ annotationLayoutOverrides: {} })
+      }
+    })
+    expect(groups).not.toHaveBeenCalled()
+    expect(actions).not.toHaveBeenCalled()
+    groups.mockRestore()
+    actions.mockRestore()
+  })
+
+  test('names rooms and modes in the language of the panel', async () => {
+    const { level, building } = seedBaseScene()
+    const zone = ZoneNode.parse({
+      id: 'zone_bed',
+      name: 'Bedroom',
+      parentId: level.id,
+      spaceRole: 'room',
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 3],
+      ],
+    })
+    addNode(zone, level.id)
+    const unit = UnitNode.parse({ id: 'unit_fr', parentId: building.id, members: [zone.id] })
+    addNode(unit, building.id)
+    const french = createI18n({ locale: 'fr' })
+    const translate = spyOn(french, '_').mockImplementation(
+      ((message: { id: string }) => `fr:${message.id}`) as never,
+    )
+    const context = {
+      sceneApi: createSceneApi(useScene),
+      subId: null,
+      select: () => {},
+      display: { unit: 'metric', metricNotation: 'meters', locale: 'fr', i18n: french },
+    } as const
+    const groups = nodeRegistry.get('unit')!.parametrics!.target!.groups!(unit as never, context)
+    expect(JSON.stringify(groups)).toContain('fr:')
+    const target = nodeRegistry.get('construction-dimension')!.parametrics!.target!
+    if (!target.groups) throw new Error('no groups')
+    const linear = ConstructionDimensionNode.parse({
+      ...nodeRegistry.get('construction-dimension')!.defaults(),
+      id: 'construction-dimension_fr',
+      type: 'construction-dimension',
+    })
+    expect(target.value(linear as never, 'mode', context)).toBe(
+      'fr:node.constructionDimension.mode.linear',
+    )
+    translate.mockRestore()
+  })
+
+  test('a dimension keeps its text override empty as the measured value', async () => {
+    const { level } = seedBaseScene()
+    const dimension = ConstructionDimensionNode.parse({
+      ...nodeRegistry.get('construction-dimension')!.defaults(),
+      id: 'construction-dimension_special',
+      type: 'construction-dimension',
+      textOverride: 'EQ',
+      parentId: level.id,
+    })
+    addNode(dimension, level.id)
+    await mountInspector(dimension.id)
+    for (const shown of [
+      'Mode',
+      'Feature count',
+      'Primary drawing',
+      'Floor plan presentation',
+      'Floor plan suppressed segments',
+      'Prefix',
+      'Suffix',
+      'Text override',
+      'Datum policy',
+      'Terminator',
+      'Text position',
+      'Imperial precision',
+      'Metric notation',
+      'Extension gap',
+      'Extension overshoot',
+    ])
+      expect(container.textContent).toContain(shown)
+    // No centre to mark on a linear one.
+    expect(toggleNamed('Center mark')).toBeUndefined()
+    const { target } = nodeRegistry.get('construction-dimension')!.parametrics!
+    target!.commit(live(dimension), { textOverride: '  ' }, {
+      sceneApi: createSceneApi(useScene),
+      subId: null,
+      select: () => {},
+    } as never)
+    expect(live(dimension).textOverride).toBeNull()
+
+    // How it reads in a drawing is that drawing's own, and the rows follow the drawing in view.
+    const rows = () => inspectorRows(nodeRegistry.get('construction-dimension')!.parametrics)
+    row(rows(), 'suppressed:floor-plan').set('2, 4')
+    await act(async () => row(rows(), 'presentation:floor-plan').set('controlled'))
+    expect(row(rows(), 'suppressed:floor-plan').value).toBe('2, 4')
+    expect(row(rows(), 'controllingDimensionId').value).toBe('')
+    const controller = container.querySelector('select[aria-label="Foundation controller"]')!
+    expect(controller.hasAttribute('disabled')).toBe(true)
+    expect(controller.textContent).toBe('No foundation dimensions')
+    await act(async () => useDrawingView.setState({ drawingType: 'site-plan' }))
+    expect(container.textContent).toContain('Site plan suppressed segments')
+    expect(container.textContent).not.toContain('Floor plan suppressed segments')
+    expect(row(rows(), 'suppressed:site-plan').value).toBe('')
+    await act(async () => useDrawingView.setState({ drawingType: 'floor-plan' }))
+
+    // Nothing moves a dimension: a copy would lie unseen on it.
+    expect(buttonNamed('Duplicate')).toBeUndefined()
+  })
+})
+
+describe('the special panels on the generated inspector: planting and lawn', () => {
+  const outline = [
+    [0, 0],
+    [4, 0],
+    [4, 4],
+    [0, 4],
+  ]
+  test('a plant is edited in its own section, one undo; the last one stays', async () => {
+    const { level } = seedBaseScene()
+    const bed = PlantingNode.parse({
+      ...nodeRegistry.get('planting')!.defaults(),
+      id: 'planting_special',
+      type: 'planting',
+      parentId: level.id,
+      plants: [{}],
+    })
+    addNode(bed, level.id)
+    await mountInspector(bed.id)
+    expect(container.querySelector('[aria-label^="Remove"]')).toBeNull()
+    await editSlider('Spread', '0.5')
+    expect(live(bed).plants[0]!.spread).toBeCloseTo(0.5, 6)
+    await undoOne()
+    clearSceneHistory()
+    const flowered = live(bed).plants[0]!.flowerColor !== undefined
+    await press(toggleNamed('Flowers'))
+    expect(live(bed).plants[0]!.flowerColor !== undefined).toBe(!flowered)
+    await clickButtonByText('Add plant')
+    expect(live(bed).plants).toHaveLength(2)
+    expect(container.textContent).toContain('Plant 2')
+    for (let count = 2; count < 8; count++) await clickButtonByText('Add plant')
+    expect(live(bed).plants).toHaveLength(8)
+    expect(buttonNamed('Add plant')!.hasAttribute('disabled')).toBe(true)
+  })
+
+  test.each([
+    [
+      'changes places',
+      [
+        ['clover', 2],
+        ['daisy', 1],
+      ],
+    ],
+    [
+      'is replaced',
+      [
+        ['yarrow', 7],
+        ['clover', 2],
+      ],
+    ],
+    [
+      'changes places and values',
+      [
+        ['clover', 5],
+        ['daisy', 4],
+      ],
+    ],
+  ] as const)('a drag is let go when its entry %s', async (_, entries) => {
+    const theirs = entries.map(([species, share]) => ({ species, share }))
+    const { level } = seedBaseScene()
+    const lawn = LawnNode.parse({
+      id: 'lawn_shared',
+      parentId: level.id,
+      outline,
+      flowers: [
+        { species: 'daisy', share: 1 },
+        { species: 'clover', share: 2 },
+      ],
+    })
+    addNode(lawn, level.id)
+    await mountInspector(lawn.id)
+    const drop = await hold('Relative share', 40)
+    expect(useLiveNodeOverrides.getState().get(lawn.id)).toBeDefined()
+    await act(async () =>
+      useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+        tx.updateNode(lawn.id, { flowers: theirs } as never),
+      ),
+    )
+    expect(useLiveNodeOverrides.getState().get(lawn.id)).toBeUndefined()
+    await drop()
+    expect(live(lawn).flowers).toEqual(theirs)
+  })
+
+  test('a lawn holds its flowers, their colors and its strokes', async () => {
+    const { level } = seedBaseScene()
+    const lawn = LawnNode.parse({
+      id: 'lawn_special',
+      parentId: level.id,
+      outline,
+      strokes: [{ points: [[1, 1]], radiusM: 0.5, effect: 'bare', strength: 1 }],
+    })
+    addNode(lawn, level.id)
+    await mountInspector(lawn.id)
+    expect(container.textContent).toContain('1. Bare ground')
+    await clickButtonByText('Add flower species')
+    expect(live(lawn).flowers).toEqual([{ species: 'daisy', share: 1 }])
+    await press(toggleNamed('Custom flower color'))
+    expect(live(lawn).flowers[0]!.color).toBe('#fff4dd')
+    await press(toggleNamed('Custom flower color'))
+    expect(live(lawn).flowers[0]!.color).toBeUndefined()
+    await clickButtonByText('Add flower species')
+    await clickButtonByText('Add flower species')
+    expect(buttonNamed('Add flower species')!.hasAttribute('disabled')).toBe(true)
+  })
+})
+
+describe('the special panels on the generated inspector: dormer', () => {
+  const roofed = (turn = 0) => {
+    const { roof, segment } = seedBaseScene()
+    useScene.document.transact({ origin: 'local', history: 'ignore' }, (tx) =>
+      tx.updateNode(segment.id, { position: [2, 0, 1], rotation: turn } as never),
+    )
+    const dormer = DormerNode.parse({
+      id: 'dormer_special',
+      parentId: segment.id,
+      roofSegmentId: segment.id,
+      position: [1, 0.4, 0.5],
+      rotation: 0,
+    })
+    addNode(dormer, segment.id)
+    return { roof, segment, dormer }
+  }
+
+  test('reads and writes its place in the building, whatever way its plane is turned', async () => {
+    const { dormer } = roofed(Math.PI / 2)
+    await mountInspector(dormer.id)
+    // A quarter turn takes the plane's (1, 0.5) to (0.5, -1), from (2, 1).
+    expect(findSliderButton('X')?.textContent).toContain('2.5')
+    expect(Number.parseFloat(findSliderButton('Z')!.textContent!)).toBeCloseTo(0, 6)
+    expect(findSliderButton('Rotation')?.textContent).toBe('90°')
+    await editSlider('X', '2.8')
+    expect(live(dormer).position[0]).toBeCloseTo(1, 6)
+    expect(live(dormer).position[1]).toBe(0.4)
+    expect(live(dormer).position[2]).toBeCloseTo(0.8, 6)
+    await undoOne()
+    await editSlider('Rotation', '45')
+    expect(live(dormer).rotation).toBeCloseTo(-Math.PI / 4, 6)
+    await verifySliderDragOneUndoNoMidWrites(dormer.id, 'Width', 'width')
+  })
+
+  test('moved over another plane it joins it, turned as it was', async () => {
+    const { roof, dormer } = roofed()
+    const next = RoofSegmentNode.parse({
+      id: 'rseg_next',
+      parentId: roof.id,
+      roofType: 'gable',
+      width: 6,
+      depth: 4,
+      position: [10, 0, 1],
+      rotation: Math.PI / 2,
+    })
+    addNode(next, roof.id)
+    await mountInspector(dormer.id)
+    await editSlider('X', '10')
+    expect(live(dormer)).toMatchObject({ parentId: next.id, roofSegmentId: next.id })
+    expect(live(dormer).position[1]).toBe(0)
+    expect(live(dormer).rotation).toBeCloseTo(-Math.PI / 2, 6)
+    expect(findSliderButton('X')?.textContent).toContain('10')
+    await undoOne()
+    expect(live(dormer).roofSegmentId).toBe(dormer.roofSegmentId)
+  })
+
+  const bound = (segment: RoofSegmentNode) =>
+    DormerNode.parse({
+      id: 'dormer_bound',
+      parentId: segment.id,
+      roofSegmentId: segment.id,
+      width: 0.81,
+      surfaceBinding: {
+        target: segment.id,
+        feature: surfaceFeatures(segment).find((feature) => feature.startsWith('slope:'))!,
+        u: 0,
+        v: 0.5,
+        offset: 0,
+        pose: 'vertical',
+      },
+    })
+
+  test('one bound to its slope stays bound where it is put, there or on another plane', async () => {
+    const { roof, segment } = seedBaseScene()
+    const next = RoofSegmentNode.parse({
+      id: 'rseg_next',
+      parentId: roof.id,
+      roofType: 'gable',
+      width: 6,
+      depth: 4,
+      position: [10, 0, 0],
+    })
+    addNode(next, roof.id)
+    const dormer = bound(segment)
+    addNode(dormer, segment.id)
+    await mountInspector(dormer.id)
+    await editSlider('X', '1.5')
+    expect(live(dormer).position[0]).toBeCloseTo(1.5, 6)
+    expect(live(dormer).surfaceBinding).toMatchObject({ target: segment.id })
+    expect(live(dormer).surfaceBinding!.u).toBeCloseTo(1.5, 6)
+    await undoOne()
+    clearSceneHistory()
+    await editSlider('X', '10')
+    expect(live(dormer)).toMatchObject({
+      parentId: next.id,
+      roofSegmentId: next.id,
+      surfaceBinding: { target: next.id },
+    })
+    expect(live(dormer).position[0]).toBeCloseTo(0, 6)
+    expect(shownOf('X')).toBeCloseTo(10, 6)
+    await undoOne()
+    expect(live(dormer).surfaceBinding).toMatchObject({ target: segment.id })
+  })
+
+  test('there is room for a window as soon as it is dragged wide; deleted, its plane is next', async () => {
+    const { segment } = seedBaseScene()
+    const dormer = bound(segment)
+    addNode(dormer, segment.id)
+    await mountInspector(dormer.id)
+    await act(async () => {
+      await nodeRegistry.get('dormer')!.parametrics!.trailingSection!()
+    })
+    await clickButtonByText('Add Window')
+    expect(buttonNamed('Add Window')!.hasAttribute('disabled')).toBe(true)
+    const drop = await hold('Width', 200)
+    expect(live(dormer).width).toBe(0.81)
+    expect(buttonNamed('Add Window')!.hasAttribute('disabled')).toBe(false)
+    await drop()
+    await clickButtonByText('Delete dormer')
+    expect(live(dormer)).toBeUndefined()
+    expect(useViewer.getState().selection.selectedIds).toEqual([segment.id])
+  })
+
+  test('has its windows under its settings', async () => {
+    const { dormer } = roofed()
+    await mountInspector(dormer.id)
+    await act(async () => {
+      await nodeRegistry.get('dormer')!.parametrics!.trailingSection!()
+    })
+    expect(container.textContent).toContain('Roof Type')
+    expect(container.textContent).toContain('No windows')
+    await clickButtonByText('Add Window')
+    const [id] = live(dormer).children
+    expect(live({ id } as AnyNode)).toMatchObject({ type: 'window', dormerId: dormer.id })
+    await undoOne()
+    expect(live(dormer).children).toHaveLength(0)
+    await clickButtonByText('Shed')
+    expect(live(dormer).roofType).toBe('shed')
+    expect(findSliderButton('Pitch Rise')).not.toBeNull()
+    await clickButtonByText('Rise Front')
+    expect(live(dormer).shedHighSide).toBe('front')
   })
 })

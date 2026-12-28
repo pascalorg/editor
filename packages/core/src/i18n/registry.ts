@@ -334,11 +334,6 @@ export function subscribe(listener: () => void): () => void {
 }
 
 /** @experimental Unreleased API; signatures may change before the first i18n release. */
-export function getI18nVersion(): number {
-  return defaultI18n.getVersion()
-}
-
-/** @experimental Unreleased API; signatures may change before the first i18n release. */
 export function translate(
   key: string,
   englishDefault: TranslationMessage,

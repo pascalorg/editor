@@ -8,7 +8,7 @@ import {
   Vector2,
 } from 'three'
 import { Fn, floor, If, int, ivec2, Loop, renderGroup, round, uniform, vec2 } from 'three/tsl'
-import { bumpDaylightTextureRevision, lookupTexture } from './runtime'
+import { lookupTexture } from './runtime'
 
 /**
  * Which room a point is in, at any scale: a sparse, tiled room-id map.
@@ -235,7 +235,6 @@ export class RoomMap {
       this.u[key].value = next.u[key].value
       if (old instanceof DataTexture) old.dispose()
     }
-    bumpDaylightTextureRevision()
   }
 
   dispose() {
@@ -783,7 +782,6 @@ export class RoomMap {
     })
     if (changed) {
       ;(this.u.levels.value as DataTexture).needsUpdate = true
-      bumpDaylightTextureRevision()
     }
   }
 
@@ -1179,5 +1177,4 @@ function replace(node: N, tex: DataTexture) {
   const previous = node.value as DataTexture
   node.value = tex
   previous.dispose()
-  bumpDaylightTextureRevision()
 }

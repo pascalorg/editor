@@ -133,10 +133,6 @@ export function isAuthoredSurface(
   return Object.keys(surfaceSettings(node, rooms[0]?.name)).length > 0
 }
 
-const footprint = ({ polygon, holes }: Pick<Surface, 'polygon' | 'holes'>): Polygon => ({
-  outer: polygon,
-  holes,
-})
 /** Two surfaces that overlap by less than this (m²) only touch. */
 const TOUCHES = 1e-3
 

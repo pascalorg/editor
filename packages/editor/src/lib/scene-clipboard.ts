@@ -146,21 +146,6 @@ const SYSTEM_CLIPBOARD_VERSION = 1
 
 let clipboardPayload: ClipboardPayload | null = null
 let pendingSystemClipboardWrite: Promise<boolean> | null = null
-const subscribers = new Set<() => void>()
-
-function notifySubscribers() {
-  for (const subscriber of subscribers) {
-    subscriber()
-  }
-}
-
-export function subscribeEditorClipboard(subscriber: () => void) {
-  subscribers.add(subscriber)
-  return () => {
-    subscribers.delete(subscriber)
-  }
-}
-
 export function getEditorClipboardSnapshot() {
   return clipboardPayload
 }
@@ -403,7 +388,6 @@ export function copySelectedNodesToEditorClipboard(selectedIds?: AnyNodeId[]) {
   if (!payload) return false
 
   clipboardPayload = payload
-  notifySubscribers()
   writeSystemClipboard(payload)
 
   return true
@@ -451,7 +435,6 @@ export async function readEditorClipboardFromSystem() {
   const payload = parseClipboardPayload(text)
   if (!payload) return false
   clipboardPayload = payload
-  notifySubscribers()
   return true
 }
 

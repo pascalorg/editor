@@ -1031,12 +1031,9 @@ const CabinetPlacementTool = () => {
       stopPlacementCommitPropagation(event)
     }
 
-    // Returns true when a cabinet (or insertion) was actually committed —
-    // `fromTypedCommit` marks the synthetic Enter-commit call, which manages
-    // the typing session itself in its caller.
+    // Returns true when a cabinet or insertion was committed.
     const onClickInner = (
       event: FloorPlacementClickTriggerEvent,
-      fromTypedCommit = false,
       rawOverride?: [number, number, number],
     ): boolean => {
       const anchor = resolveDraftAnchor()
@@ -1141,7 +1138,7 @@ const CabinetPlacementTool = () => {
       rawOverride?: [number, number, number],
     ): boolean => {
       const typingActive = !fromTypedCommit && usePlacementTyping.getState().isActive
-      const committed = onClickInner(event, fromTypedCommit, rawOverride)
+      const committed = onClickInner(event, rawOverride)
       if (typingActive && committed) {
         suppressTypedRestoreRef.current = true
         usePlacementTyping.getState().clear()

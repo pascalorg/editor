@@ -233,11 +233,6 @@ function end() {
   current?.end()
 }
 
-/** The pick-up in flight, for the gesture owner's lifecycle checks. */
-export function getRoomTransformSession() {
-  return useRoomTransform.getState().session
-}
-
 /** Puts the room back (ghost cleared, scope released). Idempotent. */
 export function cancelRoomTransform() {
   if (!useRoomTransform.getState().session) return

@@ -194,10 +194,6 @@ function StairSurfaceTransition({
   const flightOverride = useDrawnOverrides((state) =>
     flightId ? state.overrides.get(flightId) : undefined,
   )
-  const length =
-    (flightOverride?.length as number | undefined) ??
-    (flight as StairSegmentNode | undefined)?.length ??
-    0
   const segment = flight as StairSegmentNode | undefined
   const geometry = useMemo(
     () =>
@@ -314,8 +310,6 @@ function StairRailings({
     </group>
   )
 }
-const STAIR_TREAD_MATERIAL_INDEX = 0
-const STAIR_SIDE_MATERIAL_INDEX = 1
 const STAIR_BODY_SLOT_USER_DATA = { slotIds: ['treads', 'body'] }
 const STAIR_BODY_SINGLE_SLOT_USER_DATA = { slotId: 'body' }
 

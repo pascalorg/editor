@@ -105,7 +105,16 @@ export type WallLevel = {
 export function readWallLevel(
   nodes: Nodes,
   levelId: string | null,
-  { fresh = new Set(), mintId }: { fresh?: ReadonlySet<string>; mintId?: () => string } = {},
+  {
+    fresh = new Set(),
+    mintId,
+    collections,
+  }: {
+    fresh?: ReadonlySet<string>
+    mintId?: () => string
+    /** Those of a scene that is not the open one. */
+    collections?: Readonly<Record<string, Collection>>
+  } = {},
 ): WallLevel {
   let rooms: WallLevel['rooms'] | null = null
   const users = new Map<string, AnyNode | Collection | undefined>()
@@ -121,7 +130,10 @@ export function readWallLevel(
           id,
           Object.values(nodes).find(
             (node) => node.id !== id && names(authoredOf(node, levelId), id),
-          ) ?? Object.values(useScene.getState().collections).find((one) => names(one, id)),
+          ) ??
+            Object.values(collections ?? useScene.getState().collections).find((one) =>
+              names(one, id),
+            ),
         )
       return users.get(id)
     },
@@ -716,6 +728,7 @@ const asked = new WeakMap<
     plan: ReturnType<typeof plannedIds>
     followed: Followed
     except?: ReadonlySet<string>
+    also?: string
     lines?: PlannedLines
   }
 >()
@@ -747,17 +760,23 @@ export const wallsStuck = (
 /**
  * The walls put where `targets` says. The walls they meet and those that end on them follow, a
  * corner that stays behind is bridged, and the moved ends join what they were put down against.
- * `except` are other nodes the same edit moves.
+ * `except` are other nodes the same edit moves, and `also` where it puts them.
  */
 export function planWallLines(
   level: WallLevel,
   targets: ReadonlyMap<string, WallLine>,
-  { except, ...following }: Following & { except?: ReadonlySet<string> } = {},
+  {
+    except,
+    also = [],
+    ...following
+  }: Following & { except?: ReadonlySet<string>; also?: WallTopologyChanges['update'] } = {},
 ): PlannedLines {
   const own = askedOf(level, targets, following)
-  if (!own.lines || own.except !== except) {
+  const beside = JSON.stringify(also)
+  if (!own.lines || own.except !== except || own.also !== beside) {
     own.except = except
-    own.lines = own.plan(() => linesPlanned(level, own.followed, except))
+    own.also = beside
+    own.lines = own.plan(() => linesPlanned(level, own.followed, also, except))
   }
   return own.lines
 }
@@ -767,6 +786,7 @@ type PlannedLines = { changes: WallTopologyChanges; stuck: WallReason | null }
 function linesPlanned(
   level: WallLevel,
   { targets, moved, bridges, jogs, closed, shut, carried, stuck }: Followed,
+  also: WallTopologyChanges['update'],
   except?: ReadonlySet<string>,
 ): PlannedLines {
   const { nodes, walls, levelId } = level
@@ -801,7 +821,8 @@ function linesPlanned(
     ...finishWallEdit(near, joined, { levelId, jogs }),
     divided: joined.divided,
   }
-  const needs = shut && !stuck ? lostOf(level, finished) : undefined
+  const whole = { ...finished, update: [...also, ...finished.update] }
+  const needs = shut && !stuck ? lostOf(level, whole) : undefined
   return { changes: finished, stuck: needs ? whyShut(shut!, needs) : stuck }
 }
 

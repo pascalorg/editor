@@ -22,23 +22,16 @@ import {
   type MeasurementAxis,
   type MeasurementAxisGuide,
   measurementVertexSnapAnchors,
+  NO_RAYCAST,
 } from '@pascal-app/editor'
 import { MEASUREMENT_ACTIVE_COLOR, useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
-import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
+import { createPortal, type ThreeEvent, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  BufferGeometry,
-  Float32BufferAttribute,
-  type Group,
-  MathUtils,
-  type Object3D,
-  type OrthographicCamera,
-  type PerspectiveCamera,
-  Vector3,
-} from 'three'
+import { BufferGeometry, Float32BufferAttribute, type Group, type Object3D } from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { useShallow } from 'zustand/react/shallow'
+import { useScreenSizedGroup } from '../shared/screen-size'
 import {
   measurementEditAnchor,
   measurementResolvedEditPoints,
@@ -54,7 +47,6 @@ const GUIDE_COLORS: Record<MeasurementAxis, string> = {
   y: '#22c55e',
   z: '#3b82f6',
 }
-const NO_RAYCAST = () => {}
 
 function MeasurementEditHandle({
   active,
@@ -66,8 +58,6 @@ function MeasurementEditHandle({
   position: MeasurementPoint
 }) {
   const ref = useRef<Group>(null)
-  const worldPosition = useMemo(() => new Vector3(), [])
-  const cameraPosition = useMemo(() => new Vector3(), [])
   const materials = useMemo(
     () => ({
       halo: new MeshBasicNodeMaterial({
@@ -96,27 +86,7 @@ function MeasurementEditHandle({
     [materials],
   )
 
-  useFrame(({ camera, size }) => {
-    const group = ref.current
-    if (!group) return
-    group.getWorldPosition(worldPosition)
-    let worldUnitsPerPixel = 0.01
-    if ((camera as PerspectiveCamera).isPerspectiveCamera) {
-      const perspective = camera as PerspectiveCamera
-      const depth = Math.abs(
-        cameraPosition.copy(worldPosition).applyMatrix4(perspective.matrixWorldInverse).z,
-      )
-      worldUnitsPerPixel =
-        (2 * depth * Math.tan(MathUtils.degToRad(perspective.getEffectiveFOV() * 0.5))) /
-        Math.max(size.height, 1)
-    } else if ((camera as OrthographicCamera).isOrthographicCamera) {
-      const orthographic = camera as OrthographicCamera
-      worldUnitsPerPixel =
-        (orthographic.top - orthographic.bottom) / Math.max(orthographic.zoom * size.height, 1)
-    }
-    const scale = worldUnitsPerPixel * HANDLE_RADIUS_PX * (active ? 1.2 : 1)
-    if (Number.isFinite(scale)) group.scale.setScalar(MathUtils.clamp(scale, 0.004, 0.3))
-  })
+  useScreenSizedGroup(ref, HANDLE_RADIUS_PX * (active ? 1.2 : 1), 0.004, 0.3)
 
   return (
     <group position={position} ref={ref} userData={{ measurementSurface: false }}>

@@ -8838,6 +8838,16 @@ msgstr "Bandeaux"
 msgid "editor.inspector.group.bottomCompartment.1aeq8c2"
 msgstr "Compartiment inférieur"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: ef04d2ea78c1dfe4
+# Review: required
+# English: "Brush strokes"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.brushStrokes.avcqxi"
+msgstr "Coups de pinceau"
+
 # Source-Hash: fdf7108a011bd94b
 # Review: required
 # AI-Provider: claude-code
@@ -9038,6 +9048,16 @@ msgstr "Costière"
 msgid "editor.inspector.group.curvePoints.ztdcnn"
 msgstr "Points de courbe"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: a39182d756659fcc
+# Review: required
+# English: "Dimension"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.dimension.iekeir"
+msgstr "Cote"
+
 # Source-Hash: 12df69f42beb0643
 # Review: required
 # AI-Provider: claude-code
@@ -9077,6 +9097,16 @@ msgstr "Lucarne"
 #, fuzzy
 msgid "editor.inspector.group.dormerRoof.u9uy2g"
 msgstr "Toit de lucarne"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: b71ef53caf5ccaf3
+# Review: required
+# English: "Drawing coordination"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.drawingCoordination.11wyguo"
+msgstr "Coordination des plans"
 
 # Source-Hash: 5ca5884d3ff7edf4
 # Review: required
@@ -9137,6 +9167,46 @@ msgstr "Finition et alignement"
 #, fuzzy
 msgid "editor.inspector.group.fitting.171z1r4"
 msgstr "Raccord"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 8acc30dde6925713
+# Review: required
+# English: "Flower 1"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flower1.jnrd6h"
+msgstr "Fleur 1"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: e73dff330b085e76
+# Review: required
+# English: "Flower 2"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flower2.itsk3k"
+msgstr "Fleur 2"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 1cad8be306d47593
+# Review: required
+# English: "Flower 3"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flower3.j3s5sj"
+msgstr "Fleur 3"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 9b66e76a5d117c67
+# Review: required
+# English: "Flower mix"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flowerMix.1siefcs"
+msgstr "Mélange de fleurs"
 
 # Source-Hash: df1490f97b2a8ed3
 # Review: required
@@ -9341,6 +9411,16 @@ msgstr "Ligne"
 msgid "editor.inspector.group.lines.12bghr0"
 msgstr "Lignes"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 6bbc51529519435c
+# Review: required
+# English: "Members"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.members.1ttovjk"
+msgstr "Membres"
+
 # Source-Hash: b8801184e07e4815
 # Review: required
 # AI-Provider: claude-code
@@ -9370,6 +9450,16 @@ msgstr "Mouvement"
 #, fuzzy
 msgid "editor.inspector.group.mounting.feutd2"
 msgstr "Montage"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 84c63fc42449c216
+# Review: required
+# English: "Notation"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.notation.ze8uu3"
+msgstr "Notation"
 
 # Source-Hash: e04298381837252f
 # Review: required
@@ -9450,6 +9540,96 @@ msgstr "Placement"
 #, fuzzy
 msgid "editor.inspector.group.planningChecks.l2tm2d"
 msgstr "Vérifications de conception"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: f0f2d3cf8d0be8a3
+# Review: required
+# English: "Plant 1"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant1.1j4sylh"
+msgstr "Plante 1"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 163ed455677ec673
+# Review: required
+# English: "Plant 2"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant2.1iau5ik"
+msgstr "Plante 2"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: a262527b284d359c
+# Review: required
+# English: "Plant 3"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant3.1iktr7j"
+msgstr "Plante 3"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: cc160858d9b70c01
+# Review: required
+# English: "Plant 4"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant4.1hquy4m"
+msgstr "Plante 4"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 7fe9e081973232a5
+# Review: required
+# English: "Plant 5"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant5.1i0ujtl"
+msgstr "Plante 5"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: f304a1edb334dcc3
+# Review: required
+# English: "Plant 6"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant6.1h6vqqo"
+msgstr "Plante 6"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: c344d65ec2e235b0
+# Review: required
+# English: "Plant 7"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant7.1hgvcfn"
+msgstr "Plante 7"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 6c22e10b0faf1f0b
+# Review: required
+# English: "Plant 8"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant8.1l2q6ga"
+msgstr "Plante 8"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 687b54aac7170f4b
+# Review: required
+# English: "Plants"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plants.uqdetv"
+msgstr "Plantes"
 
 # Source-Hash: 9da0cbfad144d737
 # Review: required
@@ -9590,6 +9770,16 @@ msgstr "Épaulement"
 #, fuzzy
 msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "Taille"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 8ab78e6652011f0d
+# Review: required
+# English: "Standards"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.standards.he556p"
+msgstr "Normes"
 
 # Source-Hash: 44c6466e6907a0b4
 # Review: required
@@ -12042,7 +12232,6 @@ msgstr "Renommer"
 # English: "{role, select, room {Room colour} other {Zone colour}}"
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/zone-tree-node.tsx
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
 #, fuzzy
 msgid "editor.layers.spaceColour"
 msgstr "{role, select, room {Couleur de la pièce} other {Couleur de la zone}}"
@@ -19911,126 +20100,6 @@ msgstr "Voir l’instantané"
 msgid "editor.sidebar.panels.sitePanel.zoneMembershipCheckbox.inUnitname"
 msgstr "Dans {unitName}"
 
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Actions"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.actions"
-msgstr "Actions"
-
-# Source-Hash: fcc43f22937d1536
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Add one"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.addOne"
-msgstr "En ajouter une"
-
-# Source-Hash: bbc65c039ae86e11
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Camera snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.cameraSnapshot"
-msgstr "Instantané de caméra"
-
-# Source-Hash: 67d29724469fa8d3
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Clear snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.clearSnapshot"
-msgstr "Effacer l’instantané"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Delete"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.delete"
-msgstr "Supprimer"
-
-# Source-Hash: e2411929697b7ed4
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Delete with contents"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.deleteWithContents"
-msgstr "Supprimer avec le contenu"
-
-# Source-Hash: 22ca3935e8754072
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "No zones on this level."
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.noZonesOnThisLevel"
-msgstr "Aucune zone sur ce niveau."
-
-# Source-Hash: 941ea30f406dcfa2
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Save to catalog"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.saveToCatalog"
-msgstr "Enregistrer dans le catalogue"
-
-# Source-Hash: 98662dfb371cac13
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Select a level to view and create zones"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.selectALevelToViewAnd"
-msgstr "Sélectionnez un niveau pour voir et créer des zones"
-
-# Source-Hash: c40163620df24a76
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Take snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.takeSnapshot"
-msgstr "Prendre un instantané"
-
-# Source-Hash: faecab10b69d4863
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Update snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.updateSnapshot"
-msgstr "Mettre à jour l’instantané"
-
-# Source-Hash: 8a1fd8827a68f236
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "View snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-#, fuzzy
-msgid "editor.sidebar.panels.zonePanel.viewSnapshot"
-msgstr "Voir l’instantané"
-
 # Source-Hash: 7890c110650ad1e5
 # Review: required
 # AI-Provider: claude-code
@@ -24947,6 +25016,46 @@ msgstr "Croisillon en X"
 msgid "node.column.preset.yFrameSupport"
 msgstr "Support en Y"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 8134613a0ac47513
+# Review: required
+# English: "Centerline"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.datum.centerline"
+msgstr "Axe"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 1448232e03d0a553
+# Review: required
+# English: "Finish face"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.datum.finishFace"
+msgstr "Face finie"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: f8645079417d8a34
+# Review: required
+# English: "Structural face"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.datum.structuralFace"
+msgstr "Face structurelle"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 967e0ccc1cd34843
+# Review: required
+# English: "Wall face"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.datum.wallFace"
+msgstr "Face du mur"
+
 # Source-Hash: 895766ad1b766c2e
 # Review: required
 # AI-Provider: claude-code
@@ -24957,16 +25066,515 @@ msgstr "Support en Y"
 msgid "node.constructionDimension.description"
 msgstr "Cote de plan associative : linéaire, courbe, circulaire, angulaire ou en coordonnées."
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: fee6203bb9046929
+# Review: required
+# English: "Floor plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.floorPlan"
+msgstr "Plan d’étage"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d454ec7c4cf93dc7
+# Review: required
+# English: "Foundation plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.foundationPlan"
+msgstr "Plan de fondation"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 6a4a2d4a50ee9e91
+# Review: required
+# English: "Reflected ceiling plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.reflectedCeilingPlan"
+msgstr "Plan de plafond réfléchi"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 130e0352ac1f81ec
+# Review: required
+# English: "Roof plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.roofPlan"
+msgstr "Plan de toiture"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: c0886f0df3a4e93b
+# Review: required
+# English: "Site plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.sitePlan"
+msgstr "Plan de masse"
+
 # Source-Hash: 22b9adf4793f4379
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Construction dimension"
-#: packages/nodes/src/construction-dimension/panel.tsx
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "node.constructionDimension.label"
 msgstr "Cote de construction"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 0a39470be3b84536
+# Review: required
+# English: "Meters"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.metric.meters"
+msgstr "Mètres"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 83cce6c521e71d01
+# Review: required
+# English: "Millimeters"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.metric.millimeters"
+msgstr "Millimètres"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 73811000fdb051b0
+# Review: required
+# English: "Angular"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.angular"
+msgstr "Angulaire"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 7e3b0d541355305e
+# Review: required
+# English: "Arc length"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.arcLength"
+msgstr "Longueur d’arc"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 88c7750ed51d47a0
+# Review: required
+# English: "Center mark"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.centerMark"
+msgstr "Repère de centre"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 04edc95ae72a738a
+# Review: required
+# English: "Chord"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.chord"
+msgstr "Corde"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: cae7c5b92a4450f6
+# Review: required
+# English: "Coordinate"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.coordinate"
+msgstr "Coordonnée"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 016d8e70618916d4
+# Review: required
+# English: "Diameter"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.diameter"
+msgstr "Diamètre"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d442a8d2da1d814b
+# Review: required
+# English: "Linear"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.linear"
+msgstr "Linéaire"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d088bb8f7af9f48e
+# Review: required
+# English: "Radius"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.radius"
+msgstr "Rayon"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 33274aa854f66807
+# Review: required
+# English: "Controlled by foundation"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.controlledByFoundation"
+msgstr "Contrôlée par la fondation"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: ccae6eca0db9279e
+# Review: required
+# English: "Datum policy"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.datumPolicy"
+msgstr "Référence de mesure"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: ccf0c2c8eea9864b
+# Review: required
+# English: "Leave empty to use the measured value."
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.emptyUsesMeasured"
+msgstr "Laissez vide pour utiliser la valeur mesurée."
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: ae8258ba96960c9a
+# Review: required
+# English: "Extension gap"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.extensionGap"
+msgstr "Écart de la ligne d’attache"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 979b0be10d19a850
+# Review: required
+# English: "Extension overshoot"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.extensionOvershoot"
+msgstr "Dépassement de la ligne d’attache"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 4213f44deb760a1a
+# Review: required
+# English: "Feature count"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.featureCount"
+msgstr "Nombre d’éléments"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 5520f27b7a15806d
+# Review: required
+# English: "Foundation controller"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.foundationController"
+msgstr "Cote de fondation de contrôle"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 006c47c65ec7dd36
+# Review: required
+# English: "Foundation dimension"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.foundationDimension"
+msgstr "Cote de fondation"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 9cf2e4098871758d
+# Review: required
+# English: "Imperial precision"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.imperialPrecision"
+msgstr "Précision impériale"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 408b753fb42739dc
+# Review: required
+# English: "Linked dimensions reuse the controller's associative anchors and update with it."
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.linkedDimensions"
+msgstr "Les cotes liées reprennent les ancrages associatifs de la cote de contrôle et se mettent à jour avec elle."
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d835cc5fed9a4ae2
+# Review: required
+# English: "Metric notation"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.metricNotation"
+msgstr "Notation métrique"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: b47ccf6a86662344
+# Review: required
+# English: "Mode"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.mode"
+msgstr "Mode"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 9e8890e945f3f890
+# Review: required
+# English: "No foundation dimensions"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.noFoundationDimensions"
+msgstr "Aucune cote de fondation"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: f05a82382f04ad7c
+# Review: required
+# English: "Omitted"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.omitted"
+msgstr "Omise"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: fb9c842a4306e3de
+# Review: required
+# English: "Prefix"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.prefix"
+msgstr "Préfixe"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 3cd36bea2eadc8b5
+# Review: required
+# English: "{drawing} presentation"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.presentation"
+msgstr "Présentation : {drawing}"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 3f9240e7c564b8d6
+# Review: required
+# English: "Primary drawing"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.primaryDrawing"
+msgstr "Plan principal"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d95886bb5140ce94
+# Review: required
+# English: "Segment numbers start at 1 (e.g. 2, 4) and apply only in this drawing view."
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.segmentNumbers"
+msgstr "Les segments sont numérotés à partir de 1 (p. ex. 2, 4) et ne concernent que cette vue du plan."
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: fd19d63f957780ed
+# Review: required
+# English: "Shown"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.shown"
+msgstr "Affichée"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: dd30774775ec7e6e
+# Review: required
+# English: "Suffix"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.suffix"
+msgstr "Suffixe"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 95b2f2b6a1b83ce5
+# Review: required
+# English: "{drawing} suppressed segments"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.suppressedSegments"
+msgstr "Segments masqués : {drawing}"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: c305b45f926a006e
+# Review: required
+# English: "Terminator"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.terminator"
+msgstr "Terminaison"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 40087dac74e0672f
+# Review: required
+# English: "Text override"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.textOverride"
+msgstr "Texte de remplacement"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: eb4464df7cc04a1d
+# Review: required
+# English: "Text position"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.textPosition"
+msgstr "Position du texte"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 528a46ab3d070c89
+# Review: required
+# English: "Nearest 1/8 inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.eighth"
+msgstr "Au 1/8 de pouce"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: e3b7b1ccf6284afa
+# Review: required
+# English: "Nearest 1/2 inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.half"
+msgstr "Au 1/2 pouce"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 5d4df8af453b73e6
+# Review: required
+# English: "Nearest inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.inch"
+msgstr "Au pouce"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 3a7332a55687bfa7
+# Review: required
+# English: "Nearest 1/4 inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.quarter"
+msgstr "Au 1/4 de pouce"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: a9e9f9ec3a0491e6
+# Review: required
+# English: "Nearest 1/16 inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.sixteenth"
+msgstr "Au 1/16 de pouce"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 92afa96c41babe74
+# Review: required
+# English: "Architectural tick"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.terminator.architecturalTick"
+msgstr "Trait oblique"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 118f2f668bffc95e
+# Review: required
+# English: "Dot"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.terminator.dot"
+msgstr "Point"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 16bc973cc1bb1b04
+# Review: required
+# English: "Filled arrow"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.terminator.filledArrow"
+msgstr "Flèche pleine"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 22240903213e02b5
+# Review: required
+# English: "Open arrow"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.terminator.openArrow"
+msgstr "Flèche ouverte"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 464e46dec8dbdb64
+# Review: required
+# English: "Above line"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.textPosition.above"
+msgstr "Au-dessus de la ligne"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 2a04886927f5310f
+# Review: required
+# English: "Centered on line"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.textPosition.centered"
+msgstr "Centré sur la ligne"
 
 # Source-Hash: 61b43e9e1ef4bbce
 # Review: required
@@ -26033,37 +26641,17 @@ msgstr "Lucarne"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Depth"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.depth"
 msgstr "Profondeur"
-
-# Source-Hash: 12df69f42beb0643
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Dimensions"
-#: packages/nodes/src/dormer/panel.tsx
-#, fuzzy
-msgid "node.dormer.panel.dimensions"
-msgstr "Dimensions"
-
-# Source-Hash: 6b6f8068bbc4c902
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Dormer"
-#: packages/nodes/src/dormer/panel.tsx
-#, fuzzy
-msgid "node.dormer.panel.dormer"
-msgstr "Lucarne"
 
 # Source-Hash: 6949d667043bee0b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Dutch"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.dutch"
 msgstr "Demi-croupe"
@@ -26073,7 +26661,7 @@ msgstr "Demi-croupe"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flat"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.flat"
 msgstr "Plat"
@@ -26083,7 +26671,7 @@ msgstr "Plat"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Gable"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.gable"
 msgstr "Deux pans"
@@ -26093,7 +26681,7 @@ msgstr "Deux pans"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Gambrel"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.gambrel"
 msgstr "Brisé"
@@ -26103,7 +26691,7 @@ msgstr "Brisé"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Hip"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.hip"
 msgstr "Croupe"
@@ -26113,7 +26701,7 @@ msgstr "Croupe"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Mansard"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.mansard"
 msgstr "Mansarde"
@@ -26123,7 +26711,7 @@ msgstr "Mansarde"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Pitch Direction"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.pitchDirection"
 msgstr "Sens de la pente"
@@ -26133,7 +26721,7 @@ msgstr "Sens de la pente"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Pitch Rise"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.pitchRise"
 msgstr "Hauteur de pente"
@@ -26143,7 +26731,7 @@ msgstr "Hauteur de pente"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Rise Back"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.riseBack"
 msgstr "Montée vers l'arrière"
@@ -26153,7 +26741,7 @@ msgstr "Montée vers l'arrière"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Rise Front"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.riseFront"
 msgstr "Montée vers l'avant"
@@ -26163,7 +26751,7 @@ msgstr "Montée vers l'avant"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Roof Height"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.roofHeight"
 msgstr "Hauteur de toiture"
@@ -26173,27 +26761,17 @@ msgstr "Hauteur de toiture"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Roof Type"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.roofType"
 msgstr "Type de toit"
-
-# Source-Hash: dba6a7b56cf7083f
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Section"
-#: packages/nodes/src/dormer/panel.tsx
-#, fuzzy
-msgid "node.dormer.panel.section"
-msgstr "Section"
 
 # Source-Hash: c8d0df27faa3feaa
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Shed"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.shed"
 msgstr "Appentis"
@@ -26203,7 +26781,7 @@ msgstr "Appentis"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Wall Height"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.wallHeight"
 msgstr "Hauteur du mur"
@@ -26213,77 +26791,17 @@ msgstr "Hauteur du mur"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Width"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panel.width"
 msgstr "Largeur"
-
-# Source-Hash: 0b1d1e9a36456a50
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Windows"
-#: packages/nodes/src/dormer/panel.tsx
-#, fuzzy
-msgid "node.dormer.panel.windows"
-msgstr "Fenêtres"
-
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Actions"
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-#, fuzzy
-msgid "node.dormer.panelActionsSection.actions"
-msgstr "Actions"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Delete"
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-#, fuzzy
-msgid "node.dormer.panelActionsSection.delete"
-msgstr "Supprimer"
-
-# Source-Hash: 34dc96fe77a31e51
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Duplicate"
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-#, fuzzy
-msgid "node.dormer.panelActionsSection.duplicate"
-msgstr "Dupliquer"
-
-# Source-Hash: bd02c614454fbd2b
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Move"
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-#, fuzzy
-msgid "node.dormer.panelActionsSection.move"
-msgstr "Déplacer"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Position"
-#: packages/nodes/src/dormer/panel-position-section.tsx
-#, fuzzy
-msgid "node.dormer.panelPositionSection.position"
-msgstr "Position"
 
 # Source-Hash: 01989595ee7c1dc0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Rotation"
-#: packages/nodes/src/dormer/panel-position-section.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 #, fuzzy
 msgid "node.dormer.panelPositionSection.rotation"
 msgstr "Rotation"
@@ -26293,7 +26811,7 @@ msgstr "Rotation"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Add Window"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.addWindow"
 msgstr "Ajouter une fenêtre"
@@ -26303,7 +26821,7 @@ msgstr "Ajouter une fenêtre"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Edit {name}"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.editNamed"
 msgstr "Modifier {name}"
@@ -26313,7 +26831,7 @@ msgstr "Modifier {name}"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Edit window"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.editWindow"
 msgstr "Modifier la fenêtre"
@@ -26323,7 +26841,7 @@ msgstr "Modifier la fenêtre"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Increase the dormer width to add another window."
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.increaseTheDormerWidthToAdd"
 msgstr "Élargissez la lucarne pour ajouter une autre fenêtre."
@@ -26333,7 +26851,7 @@ msgstr "Élargissez la lucarne pour ajouter une autre fenêtre."
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Move"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.move"
 msgstr "Déplacer"
@@ -26343,7 +26861,7 @@ msgstr "Déplacer"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Move {name}"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.moveNamed"
 msgstr "Déplacer {name}"
@@ -26353,7 +26871,7 @@ msgstr "Déplacer {name}"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Move window"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.moveWindow"
 msgstr "Déplacer la fenêtre"
@@ -26363,7 +26881,7 @@ msgstr "Déplacer la fenêtre"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "No windows"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.noWindows"
 msgstr "Aucune fenêtre"
@@ -26373,7 +26891,7 @@ msgstr "Aucune fenêtre"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Window {number}"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.windowNumber"
 msgstr "Fenêtre {number}"
@@ -26383,7 +26901,7 @@ msgstr "Fenêtre {number}"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Windows ({length})"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.windowsLength"
 msgstr "Fenêtres ({length})"
@@ -26393,7 +26911,7 @@ msgstr "Fenêtres ({length})"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "{face, select, back {Back} left {Left} right {Right} other {Front}} · {width} × {height} m"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.windowSummary"
 msgstr "{face, select, back {Arrière} left {Gauche} right {Droite} other {Avant}} · {width} × {height} m"
@@ -29622,122 +30140,43 @@ msgstr "Élément issu du catalogue (mobilier, équipements, décoration)."
 msgid "node.item.label"
 msgstr "Élément"
 
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Actions"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.actions"
-msgstr "Actions"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Delete"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.delete"
-msgstr "Supprimer"
-
 # Source-Hash: 99ac4d03c3061f3a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Depth"
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 #, fuzzy
 msgid "node.item.panel.depth"
 msgstr "Profondeur"
-
-# Source-Hash: 12df69f42beb0643
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Dimensions"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.dimensions"
-msgstr "Dimensions"
-
-# Source-Hash: 34dc96fe77a31e51
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Duplicate"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.duplicate"
-msgstr "Dupliquer"
 
 # Source-Hash: 646ef0fbcbc58edf
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Height"
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 #, fuzzy
 msgid "node.item.panel.height"
 msgstr "Hauteur"
 
-# Source-Hash: dc3956e0e71aa5dc
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Lock Aspect Ratio"
-#: packages/nodes/src/item/panel.tsx
+# Source-Hash: 845d466a495f4ba4
+# Review: required
+# English: "Lock proportions"
+#: packages/nodes/src/item/parametrics.ts
 #, fuzzy
-msgid "node.item.panel.lockAspectRatio"
+msgid "node.item.panel.lockProportions"
 msgstr "Verrouiller les proportions"
-
-# Source-Hash: bd02c614454fbd2b
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Move"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.move"
-msgstr "Déplacer"
-
-# Source-Hash: 28fe6e9deddde6e8
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "pos"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.pos"
-msgstr "pos"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Position"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.position"
-msgstr "Position"
-
-# Source-Hash: 5f433581c8f404fa
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "rot"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.rot"
-msgstr "rot"
 
 # Source-Hash: 01989595ee7c1dc0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Rotation"
-#: packages/nodes/src/item/panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "node.item.panel.rotation"
 msgstr "Rotation"
@@ -29747,37 +30186,18 @@ msgstr "Rotation"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Scale"
-#: packages/nodes/src/item/panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "node.item.panel.scale"
 msgstr "Échelle"
-
-# Source-Hash: 58fee802997c811c
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "scale"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.scale2"
-msgstr "échelle"
-
-# Source-Hash: 80de94531fc5ca6d
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Uniform scale"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.uniformScale"
-msgstr "Échelle uniforme"
 
 # Source-Hash: 3a0ccd6c46877a87
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Width"
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 #, fuzzy
 msgid "node.item.panel.width"
 msgstr "Largeur"
@@ -29787,7 +30207,7 @@ msgstr "Largeur"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "XYZ"
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 #, fuzzy
 msgid "node.item.panel.xyz"
 msgstr "XYZ"
@@ -29918,7 +30338,7 @@ msgstr "Une pelouse modifiable sur le sol du site, avec de l’herbe tondue ou h
 # AI-Model: claude-opus-5-6
 # English: "Bare ground"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.bare"
 msgstr "Sol nu"
@@ -29929,7 +30349,7 @@ msgstr "Sol nu"
 # AI-Model: claude-opus-5-6
 # English: "Fewer flowers"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.fewerFlowers"
 msgstr "Moins de fleurs"
@@ -29940,7 +30360,7 @@ msgstr "Moins de fleurs"
 # AI-Model: claude-opus-5-6
 # English: "Restore grass"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.grass"
 msgstr "Rétablir l’herbe"
@@ -29951,7 +30371,7 @@ msgstr "Rétablir l’herbe"
 # AI-Model: claude-opus-5-6
 # English: "More flowers"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.moreFlowers"
 msgstr "Plus de fleurs"
@@ -29962,7 +30382,7 @@ msgstr "Plus de fleurs"
 # AI-Model: claude-opus-5-6
 # English: "Shorter grass"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.shorter"
 msgstr "Herbe plus courte"
@@ -29973,7 +30393,7 @@ msgstr "Herbe plus courte"
 # AI-Model: claude-opus-5-6
 # English: "Taller grass"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.taller"
 msgstr "Herbe plus haute"
@@ -29984,7 +30404,7 @@ msgstr "Herbe plus haute"
 # AI-Model: claude-opus-5-6
 # English: "Clover"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flower.clover"
 msgstr "Trèfle"
@@ -29995,7 +30415,7 @@ msgstr "Trèfle"
 # AI-Model: claude-opus-5-6
 # English: "Daisy"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flower.daisy"
 msgstr "Pâquerette"
@@ -30006,7 +30426,7 @@ msgstr "Pâquerette"
 # AI-Model: claude-opus-5-6
 # English: "Yarrow"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flower.yarrow"
 msgstr "Achillée millefeuille"
@@ -30016,7 +30436,7 @@ msgstr "Achillée millefeuille"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Add flower species"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.add"
 msgstr "Ajouter une espèce de fleur"
@@ -30026,7 +30446,7 @@ msgstr "Ajouter une espèce de fleur"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flower color"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.color"
 msgstr "Couleur des fleurs"
@@ -30036,7 +30456,7 @@ msgstr "Couleur des fleurs"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Custom flower color"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.customColor"
 msgstr "Couleur personnalisée des fleurs"
@@ -30046,37 +30466,27 @@ msgstr "Couleur personnalisée des fleurs"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Choose up to three species and a positive flower density. Flowers are off until you choose them; winter has no blooms."
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.help"
 msgstr "Choisissez jusqu’à trois espèces et une densité de fleurs supérieure à zéro. Les fleurs restent désactivées tant que vous ne les avez pas choisies ; il n’y a pas de floraison en hiver."
 
-# Source-Hash: 9b66e76a5d117c67
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Flower mix"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
-#, fuzzy
-msgid "node.lawn.flowers.mix"
-msgstr "Mélange de fleurs"
-
-# Source-Hash: 95267ae7a8f281d5
+# Source-Hash: 2db67665d5dc22b8
 # Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Remove species"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+# English: "A lawn takes at most {max} flower species."
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
-msgid "node.lawn.flowers.remove"
-msgstr "Supprimer l’espèce"
+msgid "node.lawn.flowers.most"
+msgstr "Une pelouse accepte au plus {max} espèces de fleurs."
 
 # Source-Hash: e3f4676ea89ca3a3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Relative share"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.share"
 msgstr "Proportion relative"
@@ -30086,7 +30496,7 @@ msgstr "Proportion relative"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Species"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.species"
 msgstr "Espèce"
@@ -30146,7 +30556,7 @@ msgstr "Têtes florales par mètre carré"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Season"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.parameters.season"
 msgstr "Saison"
@@ -30156,7 +30566,7 @@ msgstr "Saison"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Autumn"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.season.autumn"
 msgstr "Automne"
@@ -30166,7 +30576,7 @@ msgstr "Automne"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Spring"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.season.spring"
 msgstr "Printemps"
@@ -30176,7 +30586,7 @@ msgstr "Printemps"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Summer"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.season.summer"
 msgstr "Été"
@@ -30186,30 +30596,20 @@ msgstr "Été"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Winter"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.season.winter"
 msgstr "Hiver"
 
-# Source-Hash: b8cb8406230fb19a
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Remove stroke"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
-#, fuzzy
-msgid "node.lawn.strokes.remove"
-msgstr "Supprimer le trait"
-
-# Source-Hash: ef04d2ea78c1dfe4
+# Source-Hash: 6619664895f888d9
 # Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Brush strokes"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+# English: "{number}. {effect}"
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
-msgid "node.lawn.strokes.title"
-msgstr "Traits de pinceau"
+msgid "node.lawn.strokes.numbered"
+msgstr "{number}. {effect}"
 
 # Source-Hash: 9659377b49ba0d79
 # Review: required
@@ -31125,7 +31525,7 @@ msgstr "Massif"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Add plant"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.add"
 msgstr "Ajouter une plante"
@@ -31136,7 +31536,7 @@ msgstr "Ajouter une plante"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flower color"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.flowerColour"
 msgstr "Couleur des fleurs"
@@ -31147,7 +31547,7 @@ msgstr "Couleur des fleurs"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flowers"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.flowers"
 msgstr "Fleurs"
@@ -31158,7 +31558,7 @@ msgstr "Fleurs"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Habit"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit"
 msgstr "Port"
@@ -31169,7 +31569,7 @@ msgstr "Port"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Ball"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.ball"
 msgstr "Boule"
@@ -31180,7 +31580,7 @@ msgstr "Boule"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Carpet"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.carpet"
 msgstr "Tapis"
@@ -31191,7 +31591,7 @@ msgstr "Tapis"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Mound"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.mound"
 msgstr "Coussin"
@@ -31202,7 +31602,7 @@ msgstr "Coussin"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Spike"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.spike"
 msgstr "Épi"
@@ -31213,7 +31613,7 @@ msgstr "Épi"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Tuft"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.tuft"
 msgstr "Touffe"
@@ -31224,7 +31624,7 @@ msgstr "Touffe"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Height"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.height"
 msgstr "Hauteur"
@@ -31235,7 +31635,7 @@ msgstr "Hauteur"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "One to eight plant types. Back is away from the seen side (+Z); edge is nearest it. Spread is the mature width; spacing and relative share control the mix."
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.help"
 msgstr "Une à huit sortes de plantes. L’arrière est à l’opposé du côté vu (+Z) ; la bordure en est la plus proche. L’étalement est la largeur adulte ; l’espacement et la part relative règlent le mélange."
@@ -31246,7 +31646,7 @@ msgstr "Une à huit sortes de plantes. L’arrière est à l’opposé du côté
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Layer"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.layer"
 msgstr "Strate"
@@ -31257,7 +31657,7 @@ msgstr "Strate"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Back"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.layer.back"
 msgstr "Arrière"
@@ -31268,7 +31668,7 @@ msgstr "Arrière"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Edge"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.layer.edge"
 msgstr "Bordure"
@@ -31279,7 +31679,7 @@ msgstr "Bordure"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Middle"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.layer.mid"
 msgstr "Milieu"
@@ -31290,10 +31690,20 @@ msgstr "Milieu"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Leaf color"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.leafColour"
 msgstr "Couleur des feuilles"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 4388bc09a393109b
+# Review: required
+# English: "A bed takes at most {max} plant types."
+#: packages/nodes/src/planting/parametrics.ts
+#, fuzzy
+msgid "node.planting.plants.most"
+msgstr "Un massif accepte au plus {max} types de plantes."
 
 # Source-Hash: e29c1c7319695de8
 # Review: required
@@ -31301,21 +31711,10 @@ msgstr "Couleur des feuilles"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Plant {number}"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.plant"
 msgstr "Plante {number}"
-
-# Source-Hash: cba96f4ea5bb84e6
-# Review: required
-# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Remove plant"
-#: packages/nodes/src/planting/plants-panel.tsx
-#, fuzzy
-msgid "node.planting.plants.remove"
-msgstr "Retirer la plante"
 
 # Source-Hash: e3f4676ea89ca3a3
 # Review: required
@@ -31323,7 +31722,7 @@ msgstr "Retirer la plante"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Relative share"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.share"
 msgstr "Part relative"
@@ -31334,7 +31733,7 @@ msgstr "Part relative"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Spacing"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.spacing"
 msgstr "Espacement"
@@ -31345,21 +31744,10 @@ msgstr "Espacement"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Spread"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.spread"
 msgstr "Étalement"
-
-# Source-Hash: 687b54aac7170f4b
-# Review: required
-# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Plants"
-#: packages/nodes/src/planting/plants-panel.tsx
-#, fuzzy
-msgid "node.planting.plants.title"
-msgstr "Plantes"
 
 # Source-Hash: 0efe82436b915f6d
 # Review: required
@@ -33021,6 +33409,7 @@ msgstr "Aplomb + niveau"
 # AI-Model: claude-opus-5-6
 # English: "Roof Type"
 #: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "node.roofSegment.panel.roofType"
 msgstr "Type de toit"
@@ -36817,7 +37206,7 @@ msgstr "Groupe nommé de zones formant un appartement, une chambre d’hôtel ou
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Apartment"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.kind.apartment"
 msgstr "Appartement"
@@ -36827,7 +37216,7 @@ msgstr "Appartement"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Commercial"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.kind.commercial"
 msgstr "Commercial"
@@ -36837,7 +37226,7 @@ msgstr "Commercial"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Common"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.kind.common"
 msgstr "Commun"
@@ -36847,7 +37236,7 @@ msgstr "Commun"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Hotel room"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.kind.hotelRoom"
 msgstr "Chambre d’hôtel"
@@ -36862,12 +37251,22 @@ msgstr "Chambre d’hôtel"
 msgid "node.unit.label"
 msgstr "Lot"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: c5a73095127dce81
+# Review: required
+# English: "{level} · {area}"
+#: packages/nodes/src/unit/parametrics.ts
+#, fuzzy
+msgid "node.unit.panel.memberDetail"
+msgstr "{level} · {area}"
+
 # Source-Hash: 612dcd5bf06a79c4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Room"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.panel.memberRoom"
 msgstr "Pièce"
@@ -36877,7 +37276,7 @@ msgstr "Pièce"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Zone"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.panel.memberZone"
 msgstr "Zone"
@@ -36887,7 +37286,7 @@ msgstr "Zone"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Members sit on levels that are not adjacent."
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.panel.nonAdjacentLevels"
 msgstr "Les membres sont sur des niveaux non adjacents."
@@ -36897,67 +37296,27 @@ msgstr "Les membres sont sur des niveaux non adjacents."
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "No zones assigned yet."
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.panel.noZonesAssigned"
 msgstr "Aucune zone attribuée pour l’instant."
-
-# Source-Hash: 07731fa851c75d8c
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Remove {name} from unit"
-#: packages/nodes/src/unit/unit-panel.tsx
-#, fuzzy
-msgid "node.unit.panel.removeMember"
-msgstr "Retirer {name} du logement"
-
-# Source-Hash: 389839734c8350b7
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Remove zone from unit"
-#: packages/nodes/src/unit/unit-panel.tsx
-#, fuzzy
-msgid "node.unit.panel.removeZone"
-msgstr "Retirer la zone du logement"
-
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Actions"
-#: packages/nodes/src/unit/unit-panel.tsx
-#, fuzzy
-msgid "node.unit.unitPanel.actions"
-msgstr "Actions"
 
 # Source-Hash: fe18958cedd627d2
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Color"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.unitPanel.color"
 msgstr "Couleur"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Delete"
-#: packages/nodes/src/unit/unit-panel.tsx
-#, fuzzy
-msgid "node.unit.unitPanel.delete"
-msgstr "Supprimer"
 
 # Source-Hash: b80dc93401f953a5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Focus"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.unitPanel.focus"
 msgstr "Cibler"
@@ -36967,7 +37326,7 @@ msgstr "Cibler"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Gross area"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.unitPanel.grossArea"
 msgstr "Surface brute"
@@ -36977,7 +37336,7 @@ msgstr "Surface brute"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Kind"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.unitPanel.kind"
 msgstr "Type"
@@ -36987,7 +37346,7 @@ msgstr "Type"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Levels"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.unitPanel.levels"
 msgstr "Niveaux"
@@ -36997,7 +37356,7 @@ msgstr "Niveaux"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Members"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.unitPanel.members"
 msgstr "Membres"
@@ -37007,7 +37366,7 @@ msgstr "Membres"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Name"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.unitPanel.name"
 msgstr "Nom"
@@ -37017,7 +37376,7 @@ msgstr "Nom"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "No rooms yet. Pick this unit from a room's panel, or draw zones while it is focused."
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 #, fuzzy
 msgid "node.unit.unitPanel.noRoomsYetPickThisUnit"
 msgstr "Aucune pièce pour l’instant. Choisissez ce logement depuis le panneau d’une pièce, ou dessinez des zones pendant qu’il est ciblé."
@@ -37027,7 +37386,8 @@ msgstr "Aucune pièce pour l’instant. Choisissez ce logement depuis le panneau
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Report"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "node.unit.unitPanel.report"
 msgstr "Rapport"
@@ -37037,7 +37397,8 @@ msgstr "Rapport"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Unit"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "node.unit.unitPanel.unit"
 msgstr "Lot"

@@ -7,6 +7,7 @@ import {
   hasNativeTrait,
   isNativeRoof,
   isNodeDuplicable,
+  isRegistryMovable,
   nodeRegistry,
   positionCopiedNode,
   runSceneHistoryDraftWrite,
@@ -32,6 +33,12 @@ import { startZoneRoomTransform } from './room-controls'
 export const copyCollectionIds = (copy: AnyNode): CollectionId[] =>
   collectionIdsOf(useScene.getState().collections, copy.id as AnyNodeId)
 
+/** Whether a copy goes in the hand: one with nothing to pick it up would lie unseen on its source. */
+export const canPickUpCopy = (node: AnyNode) =>
+  !!node.parentId &&
+  isNodeDuplicable(node) &&
+  (!!nodeRegistry.forNode(node)?.placement || isRegistryMovable(node))
+
 /**
  * Duplicate one node and hand the copy to its move tool: the menus', the keyboard's and
  * every inspector's Duplicate. The copy is in the collections its source is in.
@@ -52,7 +59,9 @@ function pickUpCopy(node: AnyNode, inPlan: boolean) {
   const { setMovingNode } = useEditor.getState()
   const { setSelection } = useViewer.getState()
 
-  if (registryMoveDisabled(node)) {
+  // With nothing to pick it up, the copy stays where it is, selected.
+  const def = nodeRegistry.forNode(node)
+  if (registryMoveDisabled(node) || (def && !def.placement && !isRegistryMovable(node))) {
     try {
       const id = duplicateWithoutMove(node)
       if (id) setSelection({ selectedIds: [id] })

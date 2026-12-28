@@ -420,9 +420,6 @@
       "Something went wrong",
       "Try again"
     ],
-    "packages/editor/src/components/ui/primitives/opacity-control.tsx": [
-      "Opacity"
-    ],
     "packages/editor/src/components/ui/primitives/sheet.tsx": [
       "Close"
     ],
@@ -587,22 +584,6 @@
       "Pick a material first",
       "Pick a material first"
     ],
-    "packages/nodes/src/block/panel.tsx": [
-      "Actions",
-      "Add slot",
-      "Apply {label} to selected faces",
-      "Block",
-      "Delete",
-      "Delete material slot and use Body on its faces",
-      "Delete {label} slot",
-      "Move",
-      "Position",
-      "Rename {label} slot",
-      "Select one or more faces first",
-      "Slots",
-      "face",
-      "faces"
-    ],
     "packages/nodes/src/block/selection.tsx": [
       "Adjust Last Operation · F9",
       "Adjust {label}",
@@ -636,55 +617,16 @@
       "Vertex select (1)",
       "X-ray selection"
     ],
-    "packages/nodes/src/construction-dimension/panel.tsx": [
-      "Above line",
-      "Actions",
-      "Architectural tick",
-      "Center mark",
-      "Centered on line",
-      "Centerline",
-      "Controlled by foundation",
-      "Datum policy",
-      "Delete",
-      "Dimension",
-      "Dot",
-      "Drawing coordination",
-      "Extension gap",
-      "Extension overshoot",
-      "Feature count",
-      "Filled arrow",
-      "Finish face",
-      "Foundation controller",
-      "Foundation dimension",
-      "Imperial precision",
-      "Linked dimensions reuse the controller's associative anchors and update with it.",
-      "Meters",
-      "Metric notation",
-      "Millimeters",
-      "Mode",
-      "Nearest 1/16 inch",
-      "Nearest 1/2 inch",
-      "Nearest 1/4 inch",
-      "Nearest 1/8 inch",
-      "Nearest inch",
-      "No foundation dimensions",
-      "Notation",
-      "Omitted",
-      "Open arrow",
-      "Prefix",
-      "Primary drawing",
-      "Segment numbers are one-based and apply only in this drawing view.",
-      "Shown",
-      "Standards",
-      "Structural face",
-      "Suffix",
-      "Terminator",
-      "Text override",
-      "Text position",
-      "Use measured value",
-      "Wall face",
-      "{activeDrawingLabel} presentation",
-      "{activeDrawingLabel} suppressed segments"
+    "packages/nodes/src/block/slots-section.tsx": [
+      "Add slot",
+      "Apply {label} to selected faces",
+      "Delete material slot and use Body on its faces",
+      "Delete {label} slot",
+      "Rename {label} slot",
+      "Select one or more faces first",
+      "Slots",
+      "face",
+      "faces"
     ],
     "packages/nodes/src/measurement/selection.tsx": [
       "Align "
