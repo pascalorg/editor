@@ -9,6 +9,7 @@ import {
   resolveLodPolicy,
 } from './auto-lod'
 import { assetMeshes, runAutoUvPass } from './auto-uv'
+import { dropUndrawnInstances } from './instances'
 import { encodeVisualLods } from './visual-lod-encode'
 import { compactDrawRange, makeVisualCandidates } from './visual-lods'
 
@@ -111,23 +112,16 @@ function ensureFileReader() {
   }
 }
 
-/** The exporter writes null accessors for an InstancedMesh with no copies, which no loader reads. */
-const skipEmptyInstances = () => ({
-  writeNode(object: THREE.Object3D, node: { mesh?: number; extensions?: Record<string, unknown> }) {
-    const mesh = object as THREE.InstancedMesh
-    if (!mesh.isInstancedMesh || mesh.count > 0) return
-    delete node.mesh
-    delete node.extensions?.EXT_mesh_gpu_instancing
-  },
-})
-
 async function exportGlb(
   root: THREE.Object3D,
   animations: THREE.AnimationClip[],
 ): Promise<ArrayBuffer> {
   ensureFileReader()
-  const exporter = new GLTFExporter().register(skipEmptyInstances)
-  const result = await exporter.parseAsync(root, { binary: true, onlyVisible: false, animations })
+  const result = await new GLTFExporter().parseAsync(root, {
+    binary: true,
+    onlyVisible: false,
+    animations,
+  })
   if (!(result instanceof ArrayBuffer))
     throw new Error('GLB export returned JSON instead of binary')
   return result
@@ -167,8 +161,8 @@ export async function prepareAssetPipeline(
 ) {
   const policy = resolveLodPolicy(options.lodPolicy)
   // GLTFExporter uses onlyVisible: false for assets with animated visibility.
-  const heal = (tree: THREE.Object3D) =>
-    options.autoUv === false ? undefined : runAutoUvPass(tree, true)
+  const heal = (tree: THREE.Object3D, derived?: boolean) =>
+    options.autoUv === false ? undefined : runAutoUvPass(tree, true, derived)
   const uvReport = heal(root)
   const repeatCount = effectiveRepeatCount(scene.meshes, options.repeatCount)
   // The tiers never cost a build its base: whatever they cannot take leaves it without them.
@@ -194,13 +188,10 @@ export async function prepareAssetPipeline(
     }
   }
   const automatic = candidates.slice()
-  // The generated far boxes have unit-square constructor UVs regardless of their dimensions.
-  if (options.autoUv !== false && automatic[1] && !automatic[1].reuse) {
-    for (const mesh of assetMeshes(automatic[1].root)) mesh.geometry.deleteAttribute('uv')
-  }
   const encode = (tree: THREE.Object3D) => {
     checkVisualBudget(assetMeshes(tree, { includeHidden: true }))
-    heal(tree)
+    // Only a buildLod tier has a layout of its own; every other one was made from a healed model.
+    heal(tree, !candidates.some((c, i) => c?.root === tree && c !== automatic[i]))
     return exportGlb(tree, [])
   }
   return {
@@ -277,7 +268,7 @@ function checkVisualBudget(meshes: THREE.Mesh[]) {
 }
 
 async function prepareReplay(source: THREE.Object3D, options: AssetCompilerPipelineOptions) {
-  const root = source.clone()
+  const root = dropUndrawnInstances(source.clone())
   root.updateMatrixWorld(true)
   const meshes = assetMeshes(root)
   const exported = assetMeshes(root, { includeHidden: true })

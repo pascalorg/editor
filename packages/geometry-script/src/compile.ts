@@ -40,6 +40,7 @@ import {
 import { type Coverage, measureCoverage } from './coverage'
 import { cutToRegion, hostRegion } from './cut'
 import { inspectGlbEmbeddedTextures } from './embedded-texture-stats'
+import { dropUndrawnInstances } from './instances'
 import { createOpticalMaterial, OPTICAL_PBR_PRESETS, opticalPreset } from './optical-presets'
 import { scriptPlainGeometry } from './plain-geometry'
 import { type ModuleTable, transformModule } from './transform'
@@ -1275,6 +1276,7 @@ export async function finishBuild({
   const read = readAnimations(model, root)
   const clips = sampleTransformClips(root, read.clips)
   const animated = read.animated
+  dropUndrawnInstances(root, animated)
   let coverage: Coverage | null = null
   if (region) {
     cutToRegion(visibleMeshes(root), region, box)

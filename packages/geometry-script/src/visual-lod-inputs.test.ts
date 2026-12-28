@@ -8,9 +8,12 @@ import {
   MeshStandardMaterial,
   type Object3D,
   type Points,
+  Raycaster,
+  Vector3,
 } from 'three'
 import { prepareAssetPipeline } from './asset-compiler-pipeline'
 import { compileAuto, tierScene } from './visual-lod.testkit'
+import { fittedBoxWithUvs } from './visual-lod-box'
 
 const TIERS = ['lod0', 'lod1', 'lod2'] as const
 const REUSE_ALL = [
@@ -29,11 +32,11 @@ const beside = (added: string, base = 'new T.BoxGeometry(1, 1, 1)') => `
 const SPHERE = 'new T.SphereGeometry(0.5, 64, 48)'
 const path = (points: number) =>
   `new T.BufferGeometry().setFromPoints(Array.from({ length: ${points} }, (_, i) => new T.Vector3(i * 0.2, i * 0.2, 0)))`
-const instances = (count: number, geometry = 'new T.BoxGeometry(1, 1, 1)') => `
+const instances = (count: number, geometry = 'new T.BoxGeometry(1, 1, 1)', spare = 'red') => `
     const copies = new T.InstancedMesh(${geometry}, new T.MeshStandardMaterial(), 10)
     for (let i = 0; i < 10; i++) {
       copies.setMatrixAt(i, new T.Matrix4().makeTranslation(2 + i * 2, 0, 0))
-      copies.setColorAt(i, new T.Color('red'))
+      copies.setColorAt(i, new T.Color(i < ${count} ? 'red' : '${spare}'))
     }
     copies.count = ${count}
     group.add(copies)`
@@ -79,7 +82,12 @@ test('a colored InstancedMesh counts and draws only its active copies in every t
       (o) => (o as InstancedMesh).isInstancedMesh,
     )
     expect(copies!.count).toBe(2)
+    expect(copies!.instanceColor!.count).toBe(2)
   }
+
+  const recolored = await compileAuto(beside(instances(2, SPHERE, 'blue'), SPHERE))
+  expect(new Uint8Array(recolored.glb)).toEqual(new Uint8Array(build.glb))
+  expect(recolored.manifest.lods).toEqual(build.manifest.lods!)
 })
 
 test('an InstancedMesh that draws no copies costs nothing and leaves every tier loadable', async () => {
@@ -93,6 +101,29 @@ test('an InstancedMesh that draws no copies costs nothing and leaves every tier 
     const meshes = found<Mesh>(await tierScene(build, tier), (o) => (o as Mesh).isMesh)
     expect(meshes).toHaveLength(1)
   }
+})
+
+test('an InstancedMesh that draws no copies changes no byte, triangle or tier', async () => {
+  const empty = `
+    const none = new T.InstancedMesh(${SPHERE}, new T.MeshStandardMaterial({ transparent: true, opacity: 0.5 }), 10)
+    none.count = 0
+    group.add(none)
+    none.add(none.clone())`
+  const without = await compileAuto(beside('', SPHERE))
+  const beyond = await compileAuto(beside(empty, SPHERE))
+  expect(without.manifest.lods!.lod2.kind).toBe('mesh')
+  expect(beyond.manifest.lods).toEqual(without.manifest.lods!)
+  expect(beyond.glb.byteLength).toBe(without.glb.byteLength)
+
+  const holder = `${empty}
+    none.name = 'holder'
+    none.position.x = 3
+    none.add(new T.Mesh(new T.BoxGeometry(1, 1, 1), new T.MeshStandardMaterial()))`
+  const [child] = found<Mesh>(
+    await tierScene(await compileAuto(beside(holder, SPHERE)), 'lod0'),
+    (o) => (o as Mesh).isMesh && o.parent?.name === 'holder',
+  )
+  expect(child!.getWorldPosition(new Vector3()).x).toBeGreaterThan(1)
 })
 
 test('tiers that cannot be made are reported and leave the base alone', async () => {
@@ -140,46 +171,151 @@ test.each([
   }
 })
 
-/** How far the UVs of each side of a decoded box reach, side by side. */
-function faceSpans(scene: Object3D) {
-  const sides = new Map<string, number[]>()
-  for (const mesh of found<Mesh>(scene, (o) => (o as Mesh).isMesh)) {
-    const { normal, uv } = mesh.geometry.attributes
-    for (let i = 0; i < uv!.count; i++) {
-      const n = [normal!.getX(i), normal!.getY(i), normal!.getZ(i)]
-      const axis = n.findIndex((c) => Math.abs(c) === Math.max(...n.map(Math.abs)))
-      const key = `${axis}${n[axis]! > 0}`
-      const [u, v] = [uv!.getX(i), uv!.getY(i)]
-      const [a, b, c, d] = sides.get(key) ?? [u, u, v, v]
-      sides.set(key, [Math.min(a!, u), Math.max(b!, u), Math.min(c!, v), Math.max(d!, v)])
-    }
-  }
-  return [...sides.values()].map(([a, b, c, d]) => [b! - a!, d! - c!])
+/**
+ * Off-center points on every side of the 4 m cube standing on the floor: each has its own place on
+ * both axes, so a mirrored, turned or shifted layout reads differently.
+ */
+const SIDES = [
+  { name: '+x', point: [2, 1.25, 0.7], out: [1, 0, 0], uv: [1.3, 1.25] },
+  { name: '-x', point: [-2, 1.25, 0.7], out: [-1, 0, 0], uv: [2.7, 1.25] },
+  { name: '+y', point: [1.1, 4, 0.7], out: [0, 1, 0], uv: [3.1, 1.3] },
+  { name: '-y', point: [1.1, 0, 0.7], out: [0, -1, 0], uv: [3.1, 2.7] },
+  { name: '+z', point: [1.1, 1.25, 2], out: [0, 0, 1], uv: [3.1, 1.25] },
+  { name: '-z', point: [1.1, 1.25, -2], out: [0, 0, -1], uv: [0.9, 1.25] },
+] as const
+
+/** What a viewer shades at each of those points: the UV and the interpolated normal. */
+function shaded(scene: Object3D) {
+  return SIDES.map(({ point, out }) => {
+    const direction = new Vector3(...out)
+    const origin = new Vector3(...point).addScaledVector(direction, 5)
+    const [hit] = new Raycaster(origin, direction.clone().negate()).intersectObject(scene, true)
+    return { uv: hit!.uv!, normal: hit!.normal!.clone().normalize() }
+  })
 }
 
-test.each([
-  ['the simplifier reduces', 24, ''],
-  // Bent normals stop the simplifier, so a box is fitted instead.
-  [
-    'only a fitted box replaces',
-    8,
-    'for (let i = 0; i < n.count; i++) n.setXYZ(i, n.getX(i) + 0.4 * Math.sin(i * 7), n.getY(i) + 0.4 * Math.sin(i * 13), n.getZ(i) + 0.4 * Math.sin(i * 17))',
-  ],
-])('a 4 m cube %s keeps 4 x 4 m of UVs on every side in every tier', async (_, segments, bend) => {
-  const build = await compileAuto(`export function build({ THREE: T }) {
-    const g = new T.BoxGeometry(4, 4, 4, ${segments}, ${segments}, ${segments}), { uv, normal: n } = g.attributes
+const cube = (segments: number, normals = '') => `
+  export function build({ THREE: T }) {
+    const g = new T.BoxGeometry(4, 4, 4, ${segments}, ${segments}, ${segments})
+    const { uv, normal: n } = g.attributes
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 4, uv.getY(i) * 4)
-    ${bend}
-    g.normalizeNormals()
-    return new T.Mesh(g, new T.MeshStandardMaterial())
-  }`)
-  expect(build.manifest.lods!.lod1.kind).toBe('mesh')
-  expect(build.manifest.lods!.lod2.kind).toBe('mesh')
-  for (const tier of TIERS) {
-    const spans = faceSpans(await tierScene(build, tier))
-    expect(spans, tier).toHaveLength(6)
-    for (const span of spans.flat()) expect(span, tier).toBeCloseTo(4, 1)
+    ${normals}
+    return new T.Mesh(g.translate(0, 2, 0), new T.MeshStandardMaterial())
+  }`
+
+test.each([8, 24])(
+  'a 4 m cube of %d segments keeps its UVs and normals at every point in every tier',
+  async (segments) => {
+    const build = await compileAuto(cube(segments))
+    expect(build.manifest.lods!.lod1.kind).toBe('mesh')
+    expect(build.manifest.lods!.lod2).toMatchObject({ kind: 'mesh', cost: { drawnTriangles: 12 } })
+    for (const tier of TIERS) {
+      for (const [i, { uv, normal }] of shaded(await tierScene(build, tier)).entries()) {
+        const side = SIDES[i]!
+        expect(uv.x, `${tier} ${side.name} u`).toBeCloseTo(side.uv[0], 2)
+        expect(uv.y, `${tier} ${side.name} v`).toBeCloseTo(side.uv[1], 2)
+        expect(normal.dot(new Vector3(...side.out)), `${tier} ${side.name}`).toBeGreaterThan(0.999)
+      }
+    }
+  },
+)
+
+test('a rounded box keeps the UVs of its flat sides in every tier', async () => {
+  const build = await compileAuto(`
+    import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+    export function build({ THREE: T }) {
+      return new T.Mesh(new RoundedBoxGeometry(4, 4, 4, 8, 0.2).translate(0, 2, 0), new T.MeshStandardMaterial())
+    }`)
+  expect(build.manifest.lods).toMatchObject({ lod1: { kind: 'mesh' }, lod2: { kind: 'mesh' } })
+  const authored = shaded(await tierScene(build, 'lod0'))
+  for (const tier of ['lod1', 'lod2'] as const) {
+    for (const [i, { uv }] of shaded(await tierScene(build, tier)).entries())
+      expect(uv.distanceTo(authored[i]!.uv), `${tier} ${SIDES[i]!.name}`).toBeLessThan(0.01)
   }
+})
+
+const bent = (normal: string) =>
+  cube(
+    8,
+    `const p = g.attributes.position
+    for (let i = 0; i < n.count; i++) n.setXYZ(i, ${normal})
+    g.normalizeNormals()`,
+  )
+
+test('a cube shaded like a cushion keeps that shading and its UVs at every point in every tier', async () => {
+  const build = await compileAuto(
+    bent('n.getX(i) + p.getX(i) / 3, n.getY(i) + p.getY(i) / 3, n.getZ(i) + p.getZ(i) / 3'),
+  )
+  expect(build.manifest.lods).toMatchObject({ lod1: { kind: 'mesh' }, lod2: REUSE_ALL[1] })
+  for (const tier of TIERS) {
+    for (const [i, { uv, normal }] of shaded(await tierScene(build, tier)).entries()) {
+      const { name, point, out, uv: mapped } = SIDES[i]!
+      const [x, y, z] = point
+      const authored = new Vector3(x, y - 2, z)
+        .divideScalar(3)
+        .add(new Vector3(...out))
+        .normalize()
+      expect(authored.dot(new Vector3(...out)), 'a box would shade it otherwise').toBeLessThan(
+        0.985,
+      )
+      expect(normal.dot(authored), `${tier} ${name}`).toBeGreaterThan(0.995)
+      expect(uv.x, `${tier} ${name} u`).toBeCloseTo(mapped[0], 2)
+      expect(uv.y, `${tier} ${name} v`).toBeCloseTo(mapped[1], 2)
+    }
+  }
+})
+
+test('a cube with rough normals, which stop the simplifier, only has authored vertices in every tier', async () => {
+  const build = await compileAuto(
+    bent(
+      'n.getX(i) + 0.4 * Math.sin(i * 7), n.getY(i) + 0.4 * Math.sin(i * 13), n.getZ(i) + 0.4 * Math.sin(i * 17)',
+    ),
+  )
+  expect(build.manifest.lods).toMatchObject({ lod1: { kind: 'mesh' }, lod2: REUSE_ALL[1] })
+  for (const tier of TIERS) {
+    for (const [i, { uv }] of shaded(await tierScene(build, tier)).entries()) {
+      expect(uv.x, `${tier} ${SIDES[i]!.name} u`).toBeCloseTo(SIDES[i]!.uv[0], 2)
+      expect(uv.y, `${tier} ${SIDES[i]!.name} v`).toBeCloseTo(SIDES[i]!.uv[1], 2)
+    }
+  }
+  const vertices = async (tier: (typeof TIERS)[number]) => {
+    const [mesh] = found<Mesh>(await tierScene(build, tier), (o) => (o as Mesh).isMesh)
+    const { position, normal, uv } = mesh!.geometry.attributes
+    return Array.from({ length: position!.count }, (_, i) =>
+      [position, normal, uv]
+        .flatMap((a) => Array.from({ length: a!.itemSize }, (_, c) => a!.getComponent(i, c)))
+        .map((value) => (Math.round(value * 1e3) / 1e3 + 0).toFixed(3))
+        .join(' '),
+    )
+  }
+  const authored = new Set(await vertices('lod0'))
+  for (const tier of ['lod1', 'lod2'] as const) {
+    const lost = (await vertices(tier)).filter((vertex) => !authored.has(vertex))
+    expect(lost, tier).toEqual([])
+  }
+})
+
+test('a box fitted over a component keeps its UVs, and is refused where it would shade otherwise', () => {
+  const source = new BoxGeometry(4, 2, 1, 6, 6, 6)
+  const { uv, normal } = source.attributes
+  for (let i = 0; i < uv!.count; i++) uv!.setXY(i, 3 - uv!.getX(i) * 4, uv!.getY(i) * 2)
+  source.computeBoundingBox()
+  const vertices = Array.from(source.index!.array)
+  const fitted = new Mesh(fittedBoxWithUvs(source.boundingBox!, vertices, source)!)
+  const original = new Mesh(source)
+  expect(fitted.geometry.index!.count).toBe(36)
+  for (const axis of [0, 1, 2]) {
+    for (const sign of [1, -1]) {
+      const direction = new Vector3().setComponent(axis, -sign)
+      const origin = new Vector3(0.7, 0.4, 0.3).setComponent(axis, sign * 9)
+      const [a, b] = [fitted, original].map(
+        (m) => new Raycaster(origin, direction).intersectObject(m)[0]!,
+      )
+      expect(a!.uv!.distanceTo(b!.uv!), `${axis} ${sign}`).toBeLessThan(1e-4)
+    }
+  }
+  normal!.setXYZ(0, 0.9, 0.43, 0)
+  expect(fittedBoxWithUvs(source.boundingBox!, vertices, source)).toBeNull()
 })
 
 test('a busy machine gets the same tiers and hashes as an idle one', async () => {

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { dropUndrawnInstances } from './instances'
 
 /**
  * The copy of a `buildLod` result the compiler may move, cut and encode. A hook can return the
@@ -16,7 +17,7 @@ export function isolateProxy(
     if (canonicalObjects.has(child)) shared = true
   })
   if (shared) return null
-  const proxy = authored.clone()
+  const proxy = dropUndrawnInstances(authored.clone())
   const copies = new Map<object, unknown>()
   const copyOf = <T extends { clone(): T }>(value: T): T => {
     if (!copies.has(value)) copies.set(value, value.clone())

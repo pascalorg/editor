@@ -43,8 +43,8 @@ function primitiveTriangles({ mode = 4, indices, attributes }: Primitive, doc: G
 }
 
 /**
- * The copies a node draws: a loader takes the count of the transforms. Colors keep the capacity
- * of an InstancedMesh that draws fewer, and one that draws none has no transforms at all.
+ * The copies a node draws: a loader takes the count of the transforms. In a GLB from elsewhere the
+ * colors can keep the capacity of an InstancedMesh, and one that draws none has no transforms.
  */
 function drawnCopies(node: GlbStats['nodes'][number], doc: GlbStats) {
   const instancing = node.extensions?.EXT_mesh_gpu_instancing

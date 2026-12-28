@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { identical } from './auto-uv'
+import { identical, projectUvs } from './auto-uv'
+import { drawRangeWindow } from './visual-lod-topology'
 
 /**
  * Only collapse a connected component to a fitted axis-aligned box when its position-welded
@@ -66,9 +67,8 @@ export function isSolidAxisBox(
 const AXES = ['x', 'y', 'z'] as const
 
 /**
- * `fittedBox` of a component with its authored UVs: each face takes the mapping of the vertices it
- * replaces, so a metric or tiled texture keeps its scale. Null when a face is not mapped linearly,
- * where a plain box would show another layout.
+ * `fittedBox` of a component that shows what the component did: its UVs, and normals that are those
+ * of a box. Null when a box would shade or map it otherwise.
  */
 export function fittedBoxWithUvs(
   box: THREE.Box3,
@@ -81,13 +81,33 @@ export function fittedBoxWithUvs(
     if (name === 'position' || name === 'normal' || name === 'uv') continue
     if (!uv || !/^uv[12]$/.test(name) || !identical(stream, uv)) return null
   }
-  const fitted = fittedBox(box)
-  if (!uv) {
-    fitted.deleteAttribute('uv')
-    return fitted
+  const normal = source.getAttribute('normal')
+  const n = new THREE.Vector3()
+  for (const i of component) {
+    const [x, y, z] = n.fromBufferAttribute(normal, i).normalize().toArray().map(Math.abs)
+    if (Math.max(x!, y!, z!) < 0.999) return null
   }
+  if (uv) return mappedBox(box, component, source)
+  const fitted = fittedBox(box)
+  fitted.deleteAttribute('uv')
+  return fitted
+}
+
+/**
+ * The box `into` with each face mapped like the side of `source` it stands for, whose vertices
+ * `component` lists and `box` bounds. A texture keeps its scale, direction and place. Null when a
+ * side has no linear mapping to follow.
+ */
+function mappedBox(
+  box: THREE.Box3,
+  component: Iterable<number>,
+  source: THREE.BufferGeometry,
+  into = box,
+): THREE.BufferGeometry | null {
+  const fitted = fittedBox(into)
   const position = source.getAttribute('position')
   const normal = source.getAttribute('normal')
+  const uv = source.getAttribute('uv')
   const size = box.getSize(new THREE.Vector3())
   const min = box.min
   type Sample = { p: number; q: number; u: number; v: number }
@@ -104,9 +124,11 @@ export function fittedBoxWithUvs(
     return { p: (at[a] - min[a]) / size[a], q: (at[b] - min[b]) / size[b] }
   }
   for (const i of new Set(component)) {
-    n.fromBufferAttribute(normal, i)
+    n.fromBufferAttribute(normal, i).normalize()
     at.fromBufferAttribute(position, i)
     const { axis, key } = faceOf()
+    // A rounded edge belongs to no side, and its UVs follow the curve.
+    if (Math.abs(n.getComponent(axis)) < 0.999) continue
     const samples = faces.get(key) ?? []
     samples.push({ ...place(axis), u: uv.getX(i), v: uv.getY(i) })
     faces.set(key, samples)
@@ -145,6 +167,100 @@ export function fittedBoxWithUvs(
     target.setXY(i, ...map(p, q))
   }
   return fitted
+}
+
+/** The vertices a mesh draws, where it draws them. Null for several copies: they share one mapping. */
+function drawnInWorld(mesh: THREE.Mesh) {
+  const instanced = mesh as THREE.InstancedMesh
+  if (instanced.isInstancedMesh && instanced.count !== 1) return null
+  const matrix = new THREE.Matrix4()
+  if (instanced.isInstancedMesh) instanced.getMatrixAt(0, matrix)
+  matrix.premultiply(mesh.matrixWorld)
+  const { geometry } = mesh
+  const world = new THREE.BufferGeometry()
+  for (const [name, size] of [
+    ['position', 3],
+    ['normal', 3],
+    ['uv', 2],
+  ] as const) {
+    const from = geometry.getAttribute(name)
+    if (!from) return null
+    const to = new THREE.Float32BufferAttribute(from.count * size, size)
+    for (let i = 0; i < from.count; i++)
+      for (let c = 0; c < size; c++) to.setComponent(i, c, from.getComponent(i, c))
+    world.setAttribute(name, to)
+  }
+  const { start, end } = drawRangeWindow(geometry)
+  const vertices: number[] = []
+  for (let i = start; i < end; i++) vertices.push(geometry.index?.getX(i) ?? i)
+  return { geometry: world.applyMatrix4(matrix), vertices }
+}
+
+/**
+ * The far proxy of a cluster, mapped like `main`, its largest piece, so a texture does not turn or
+ * jump at the last tier. In meters where that piece is curved or otherwise not mapped like a box.
+ */
+export function farBox(box: THREE.Box3, main: THREE.Mesh) {
+  const drawn = drawnInWorld(main)
+  if (drawn) {
+    const own = new THREE.Box3()
+    const point = new THREE.Vector3()
+    const position = drawn.geometry.getAttribute('position')
+    for (const i of drawn.vertices) own.expandByPoint(point.fromBufferAttribute(position, i))
+    const mapped = mappedBox(own, drawn.vertices, drawn.geometry, box)
+    if (mapped) return mapped
+  }
+  return projectUvs(fittedBox(box))
+}
+
+/**
+ * Whether a mesh has the shape of `box`, its bounds, but normals bent away from its flat sides, as
+ * a cushion has. The shape alone would let a box stand for it, and its shading would be lost.
+ */
+export function hasBentBoxNormals(mesh: THREE.Mesh, box: THREE.Box3): boolean {
+  const drawn = drawnInWorld(mesh)
+  if (!drawn) return false
+  const { geometry, vertices } = drawn
+  const position = geometry.getAttribute('position')
+  const normal = geometry.getAttribute('normal')
+  const size = box.getSize(new THREE.Vector3())
+  const near = 1e-3 * size.length()
+  const [a, b, c, face, n] = Array.from({ length: 5 }, () => new THREE.Vector3()) as [
+    THREE.Vector3,
+    THREE.Vector3,
+    THREE.Vector3,
+    THREE.Vector3,
+    THREE.Vector3,
+  ]
+  const sides = new Set<string>()
+  let total = 0,
+    flat = 0,
+    bent = 0,
+    expected = 0
+  for (let i = 0; i + 2 < vertices.length; i += 3) {
+    const corners = vertices.slice(i, i + 3)
+    a.fromBufferAttribute(position, corners[0]!)
+    b.fromBufferAttribute(position, corners[1]!)
+    c.fromBufferAttribute(position, corners[2]!)
+    face.subVectors(b, a).cross(n.subVectors(c, a))
+    const area = face.length() / 2
+    if (!area) continue
+    total += area
+    face.normalize()
+    const axis = AXES.find((k) => Math.abs(face[k]) > 0.999)
+    if (!axis) continue
+    const plane = face[axis] > 0 ? box.max[axis] : box.min[axis]
+    if ([a, b, c].some((p) => Math.abs(p[axis] - plane) > near)) continue
+    flat += area
+    const side = `${axis}${face[axis] > 0}`
+    if (!sides.has(side)) {
+      sides.add(side)
+      expected += AXES.reduce((product, k) => (k === axis ? product : product * size[k]), 1)
+    }
+    if (corners.some((k) => n.fromBufferAttribute(normal, k).normalize().dot(face) < 0.98))
+      bent += area
+  }
+  return flat >= 0.8 * total && flat >= 0.9 * expected && bent > 0.1 * flat
 }
 
 export function fittedBox(box: THREE.Box3) {

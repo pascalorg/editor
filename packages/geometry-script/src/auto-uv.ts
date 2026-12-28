@@ -8,8 +8,15 @@ export type AutoUvReport = {
   synthesizedUv2: number
 }
 
-/** A non-zero span on each axis alone does not rule out a line or collapsed islands. */
-export function hasDegenerateUvs(geometry: THREE.BufferGeometry, channel = 'uv'): boolean {
+/**
+ * A non-zero span on each axis alone does not rule out a line or collapsed islands. In a mesh
+ * `derived` from a mapped one, a triangle without UV area is a leftover of the simplification.
+ */
+export function hasDegenerateUvs(
+  geometry: THREE.BufferGeometry,
+  channel = 'uv',
+  derived = false,
+): boolean {
   const pos = geometry.getAttribute('position')
   const uv = geometry.getAttribute(channel)
   if (!pos || !uv || uv.itemSize !== 2 || uv.count !== pos.count) return true
@@ -33,10 +40,13 @@ export function hasDegenerateUvs(geometry: THREE.BufferGeometry, channel = 'uv')
       mapped = true
       continue
     }
+    if (derived) continue
     a.fromBufferAttribute(pos, ia)
     b.fromBufferAttribute(pos, ib).sub(a)
     c.fromBufferAttribute(pos, ic).sub(a)
-    if (b.cross(c).lengthSq() > 0) return true
+    // A sliver has rounding for an area, and shows nothing of its UVs.
+    const reach = Math.max(b.lengthSq(), c.lengthSq())
+    if (b.cross(c).length() > 1e-6 * reach) return true
   }
   return !mapped
 }
@@ -86,7 +96,8 @@ function metricScale(mesh: THREE.Mesh) {
   return common
 }
 
-function project(source: THREE.BufferGeometry, scale: THREE.Vector3) {
+/** The same geometry with UVs in meters, seen along the axis each triangle faces most. */
+export function projectUvs(source: THREE.BufferGeometry, scale = new THREE.Vector3(1, 1, 1)) {
   let geometry = copyLayout(source)
   // The authored tangent frame belongs to the UV0 mapping being replaced.
   geometry.deleteAttribute('tangent')
@@ -201,7 +212,11 @@ export function identical(
   return true
 }
 
-export function runAutoUvPass(root: THREE.Object3D, includeHidden = false): AutoUvReport {
+export function runAutoUvPass(
+  root: THREE.Object3D,
+  includeHidden = false,
+  derived = false,
+): AutoUvReport {
   const report: AutoUvReport = {
     meshesChecked: 0,
     synthesizedUv0: 0,
@@ -216,7 +231,7 @@ export function runAutoUvPass(root: THREE.Object3D, includeHidden = false): Auto
     report.meshesChecked++
     const source = mesh.geometry
     const cache = results.get(source) ?? new Map<string, THREE.BufferGeometry>()
-    const valid = cache.size ? cache.has('authored') : !hasDegenerateUvs(source)
+    const valid = cache.size ? cache.has('authored') : !hasDegenerateUvs(source, 'uv', derived)
     const scale = valid ? null : metricScale(mesh)
     const key = scale ? scale.toArray().join(',') : 'authored'
     const cached = cache.get(key)
@@ -227,7 +242,7 @@ export function runAutoUvPass(root: THREE.Object3D, includeHidden = false): Auto
     if (scale) {
       if (source.hasAttribute('uv')) report.healedDegenerateUv0++
       else report.synthesizedUv0++
-      mesh.geometry = project(source, scale)
+      mesh.geometry = projectUvs(source, scale)
     } else if (skipped.has(source)) {
       mesh.geometry = copyLayout(source)
     }
@@ -237,7 +252,7 @@ export function runAutoUvPass(root: THREE.Object3D, includeHidden = false): Auto
       const attr = geometry.getAttribute(channel)
       if (attr === uv) continue
       if (attr && identical(attr, uv)) geometry.setAttribute(channel, uv)
-      else if (hasDegenerateUvs(geometry, channel)) {
+      else if (hasDegenerateUvs(geometry, channel, derived)) {
         geometry.setAttribute(channel, uv)
         if (channel === 'uv1') report.synthesizedUv1++
         else report.synthesizedUv2++

@@ -2,7 +2,7 @@ import { MeshoptSimplifier } from 'meshoptimizer/simplifier'
 import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { reducedPrimitive } from './primitive-geometry'
-import { fittedBox, fittedBoxWithUvs, isSolidAxisBox } from './visual-lod-box'
+import { farBox, fittedBoxWithUvs, hasBentBoxNormals, isSolidAxisBox } from './visual-lod-box'
 import { drawRangeWindow, proxyReuseReason } from './visual-lod-coverage'
 import {
   enforceStitchedOpenings,
@@ -391,7 +391,6 @@ export async function makeVisualCandidates(
       mid.add(copy)
       midEntries.push({ mesh, source, copy })
       slots.add(material.name.replace(/^slot_/, ''))
-      if (instanced.isInstancedMesh && instanced.count <= 0) continue
       if (instanced.isInstancedMesh && instanced.count > 1 && instanced.count <= 256) {
         const baseBox = boxOf(isRestrictedDrawRange ? g : source)
         const instMatrix = new THREE.Matrix4()
@@ -452,7 +451,9 @@ export async function makeVisualCandidates(
     boxes[best]!.union(piece.box)
     clusterMeshes[best]!.push(piece.mesh)
   }
-  const reason = proxyReuseReason(meshes, size, boxes, clusterMeshes)
+  const reason =
+    proxyReuseReason(meshes, size, boxes, clusterMeshes) ??
+    (pieces.some((p) => hasBentBoxNormals(p.mesh, p.box)) ? 'sparse' : undefined)
   if (reason) {
     return [
       { root: mid, slots: [...slots] },
@@ -462,7 +463,7 @@ export async function makeVisualCandidates(
   const primary = ordered[0]!.material as THREE.MeshStandardMaterial
   const material = new THREE.MeshStandardMaterial({ color: primary.color ?? 0xffffff })
   material.name = primary.name
-  const proxy = mergeGeometries(boxes.map(fittedBox))
+  const proxy = mergeGeometries(boxes.map((box, i) => farBox(box, clusterMeshes[i]![0]!)))
   return [
     { root: mid, slots: [...slots] },
     { root: new THREE.Mesh(proxy, material), slots: [material.name.replace(/^slot_/, '')] },
