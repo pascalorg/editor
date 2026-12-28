@@ -1,19 +1,16 @@
-import { BufferGeometry, Float32BufferAttribute, type LineSegments } from 'three'
+import { BufferGeometry, Float32BufferAttribute } from 'three'
 
 /**
  * Axis-aligned box description shared by every placement-cursor wireframe.
  * `dimensions` is the box extent on each axis; `center` is its centre in the
  * cursor group's local space (so an off-centre mesh bbox stays off-centre).
- * `min`/`max` are kept for callers that need the explicit corners.
  */
-export type PreviewBounds = {
-  min: [number, number, number]
-  max: [number, number, number]
+type PreviewBounds = {
   dimensions: [number, number, number]
   center: [number, number, number]
 }
 
-export function createLineGeometry(points: number[] = [0, 0, 0, 0, 0, 0]): BufferGeometry {
+export function createLineGeometry(points: number[]): BufferGeometry {
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new Float32BufferAttribute(points, 3))
   return geometry
@@ -106,18 +103,4 @@ export function getBoxEdgePoints(bounds: PreviewBounds): number[] {
     maxY,
     maxZ,
   ]
-}
-
-export function updateLineGeometry(ref: React.RefObject<LineSegments>, points: number[]) {
-  const geometry = ref.current?.geometry
-  if (!geometry) return
-
-  const attribute = geometry.getAttribute('position') as Float32BufferAttribute | undefined
-  if (!attribute || attribute.array.length !== points.length) {
-    geometry.setAttribute('position', new Float32BufferAttribute(points, 3))
-  } else {
-    attribute.set(points)
-    attribute.needsUpdate = true
-  }
-  geometry.computeBoundingSphere()
 }

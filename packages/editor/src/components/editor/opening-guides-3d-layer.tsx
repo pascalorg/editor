@@ -49,10 +49,8 @@ const mid = (a: OpeningGuideVec3, b: OpeningGuideVec3): OpeningGuideVec3 => [
  * of the floor-plan placement dimensions + equal-spacing badges. Subscribes to
  * `useOpeningGuides` (published by the door/window move, placement, and resize
  * interactions each drag tick) and draws sill/head + edge-proximity dimensions, a sill-alignment line, and
- * equal-spacing badges. Coordinates are already in the move tool's render frame
- * (the producer reuses the cursor's `wallLocalToWorld`, so they share the cursor's
- * building-local frame), so this layer mounts beside `Alignment3DGuideLayer` and
- * renders them as-is.
+ * equal-spacing badges. Coordinates are already building-local, so this layer
+ * mounts beside `Alignment3DGuideLayer` and renders them as-is.
  */
 export const OpeningGuides3DLayer = memo(function OpeningGuides3DLayer() {
   const guides = useOpeningGuides((s) => s.guides)

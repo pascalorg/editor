@@ -4,19 +4,21 @@ import {
   type AnyNodeId,
   BuildingNode,
   clearSceneHistory,
+  collectLevelWallSegments,
   cornerPair,
   initializeWallLayout,
   LevelNode,
+  nearestWallSegment,
   nodeRegistry,
   registerNode,
   runAsSingleSceneHistoryStep,
+  TUNING,
   useScene,
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
 import { AGENT_OPERATIONS } from '@pascal-app/core/agent-operations'
 import { createPlacementFamilyGesture } from '@pascal-app/editor'
-import { findClosestWallInPlan } from '../shared/wall-attach-target'
 import { windowDefinition } from './definition'
 
 // Wrapping is explicit; moving an existing pair apart must clear both links.
@@ -76,7 +78,8 @@ function seed() {
 }
 
 const drop = (moving: WindowNode, planPoint: [number, number], altKey = false) => {
-  const hit = findClosestWallInPlan(planPoint, useScene.getState().nodes, LEVEL)!
+  const walls = collectLevelWallSegments(useScene.getState().nodes, LEVEL)
+  const hit = nearestWallSegment(walls, ...planPoint, TUNING.wall.openingHost)!
   const controller = createPlacementFamilyGesture({
     node: moving,
     definition: windowDefinition.placement!,
@@ -84,8 +87,8 @@ const drop = (moving: WindowNode, planPoint: [number, number], altKey = false) =
   })
   const gesture = controller.start()
   gesture.preview({
-    host: hit.wall,
-    point: [hit.localX, moving.position[1], 0],
+    host: hit.segment.wall,
+    point: [hit.along, moving.position[1], 0],
     parentId: LEVEL,
     view: '2d',
     alt: altKey,

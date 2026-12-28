@@ -4,6 +4,7 @@ import {
   type AnyNodeId,
   BuildingNode,
   clearSceneHistory,
+  createSceneApi,
   FLAT_GROUND,
   type GeometryContext,
   LevelNode,
@@ -25,8 +26,7 @@ import { plantingDefinition } from './definition'
 import { buildPlantingFloorplan } from './floorplan'
 
 import { buildPlantingGeometry } from './geometry'
-import { plantingParametrics } from './parametrics'
-import { editPlantingPlants } from './plants-panel'
+import { editPlantingPlants, plantingParametrics } from './parametrics'
 
 const plantingsOnChangedScene = (
   nodes: Record<string, AnyNode>,
@@ -230,7 +230,13 @@ describe('planting registration and editing surfaces', () => {
       'ground',
       'edging',
     ])
-    expect(plantingParametrics.trailingSection).toBeDefined()
+    const context = { sceneApi: createSceneApi(useScene), subId: null, select: () => {} }
+    expect(plantingParametrics.target?.groups(bed(), context).map((g) => g.label)).toEqual([
+      'Layout',
+      'Ground',
+      'Plants',
+      ...bed().plants.map((_, index) => `Plant ${index + 1}`),
+    ])
     expect(plantingParametrics.actions?.map((a) => a.label)).toEqual(['Randomise'])
   })
 })
@@ -262,6 +268,7 @@ describe('planting atomic scene edits', () => {
   test('species edits validate before one write, do not mutate the supplied list and reject empty/oversize lists', () => {
     const node = bed()
     useScene.setState({ nodes: nodesOf(site, node) } as never)
+    const sceneApi = createSceneApi(useScene)
     const before = JSON.stringify(node)
     let writes = 0
     const unsubscribe = useScene.subscribe((next, prev) => {
@@ -269,19 +276,21 @@ describe('planting atomic scene edits', () => {
     })
     try {
       expect(
-        editPlantingPlants(node.id, (plants) => {
+        editPlantingPlants(node.id, sceneApi, (plants) => {
           plants[0]!.height = 2
           return plants
         }),
       ).toBe(true)
       expect(writes).toBe(1)
       expect(JSON.stringify(node)).toBe(before)
-      expect(editPlantingPlants(node.id, () => [])).toBe(false)
+      expect(editPlantingPlants(node.id, sceneApi, () => [])).toBe(false)
       expect(
-        editPlantingPlants(node.id, (plants) => Array.from({ length: 9 }, () => plants[0]!)),
+        editPlantingPlants(node.id, sceneApi, (plants) =>
+          Array.from({ length: 9 }, () => plants[0]!),
+        ),
       ).toBe(false)
       expect(
-        editPlantingPlants(node.id, (plants) => {
+        editPlantingPlants(node.id, sceneApi, (plants) => {
           plants[0]!.height = 1001
           return plants
         }),

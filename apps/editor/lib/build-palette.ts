@@ -1,6 +1,7 @@
 import { emitter, type MessageDescriptor, nodeRegistry, type RoofType } from '@pascal-app/core'
 import {
   CATALOG_ITEMS,
+  declaredBuildKinds,
   type FloorplanMode,
   getFloorplanNodeExtension,
   isFloorplanToolAvailableInMode,
@@ -252,19 +253,8 @@ export function collectBuildTypes(floorplanMode: FloorplanMode): BuildType[] {
     paletteOrder:
       nodeRegistry.get(type.kind!)?.presentation?.paletteOrder ?? type.paletteOrder ?? index * 10,
   }))
-  for (const [kind, definition] of nodeRegistry.entries()) {
-    const presentation = definition.presentation
-    const extension = getFloorplanNodeExtension(definition)
-    if (
-      baseKinds.has(kind) ||
-      presentation?.paletteGroup === 'roof-features' ||
-      !(extension?.tool || definition.placement) ||
-      !isFloorplanToolAvailableInMode(extension?.availableModes, floorplanMode) ||
-      !presentation ||
-      presentation.hidden ||
-      presentation.paletteSection !== 'structure'
-    )
-      continue
+  for (const { kind, presentation } of declaredBuildKinds(floorplanMode)) {
+    if (baseKinds.has(kind) || !presentation) continue
     tools.push({
       id: kind,
       kind,

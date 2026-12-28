@@ -1,12 +1,6 @@
 import type { BlockTopology } from '@pascal-app/core'
-import {
-  type Camera,
-  MathUtils,
-  OrthographicCamera,
-  PerspectiveCamera,
-  Triangle,
-  Vector3,
-} from 'three'
+import { type Camera, Triangle, Vector3 } from 'three'
+import { worldUnitsPerPixel } from '../shared/screen-size'
 import { type BlockSelection, blockSelectionVertexIds } from './commands'
 import { triangulateBlockFace } from './geometry'
 import type { BlockTransformConstraint } from './modal-transform'
@@ -28,22 +22,13 @@ export function blockGeometrySnapThreshold(
   worldScale: Vector3,
   radiusPixels = 18,
 ): number {
-  let worldUnitsPerPixel = 0
-  if (camera instanceof PerspectiveCamera) {
-    const cameraDepth = Math.abs(worldPoint.clone().applyMatrix4(camera.matrixWorldInverse).z)
-    worldUnitsPerPixel =
-      (2 * cameraDepth * Math.tan(MathUtils.degToRad(camera.getEffectiveFOV() * 0.5))) /
-      Math.max(viewportHeight, 1)
-  } else if (camera instanceof OrthographicCamera) {
-    worldUnitsPerPixel = (camera.top - camera.bottom) / Math.max(camera.zoom * viewportHeight, 1)
-  }
   const largestWorldScale = Math.max(
     Math.abs(worldScale.x),
     Math.abs(worldScale.y),
     Math.abs(worldScale.z),
     1e-6,
   )
-  return (worldUnitsPerPixel * radiusPixels) / largestWorldScale
+  return (worldUnitsPerPixel(camera, worldPoint, viewportHeight) * radiusPixels) / largestWorldScale
 }
 
 function centroid(points: readonly Point[]): Point | null {

@@ -198,7 +198,8 @@ export function ParametricFieldControl({
           <span className="text-foreground/80 text-xs">{label}</span>
           <select
             aria-label={label}
-            className="rounded-md border border-border/50 bg-black/4 dark:bg-[#2C2C2E] px-2 py-1 text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30"
+            className="rounded-md border border-border/50 bg-black/4 dark:bg-[#2C2C2E] px-2 py-1 text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30 disabled:opacity-50"
+            disabled={!field.options.some(Boolean)}
             onChange={(e) => apply(e.target.value)}
             value={mixed ? '' : str}
           >
@@ -287,7 +288,7 @@ export function ParametricFieldControl({
                 onCommit={onCommit ? (next) => onCommit(apply(next)) : undefined}
                 precision={turns ? 1 : 2}
                 restoreOnCommit={!onCommit}
-                step={turns ? 1 : 0.05}
+                step={turns ? 1 : (field.step ?? 0.05)}
                 unit={turns ? '°' : 'm'}
                 value={axisValue * shown}
               />
@@ -534,8 +535,13 @@ function DraftInput({
   value: string
 }) {
   const [draft, setDraft] = useState(value)
+  const cancelled = useRef(false)
   useEffect(() => setDraft(value), [value])
   const submit = () => {
+    if (cancelled.current) {
+      cancelled.current = false
+      return
+    }
     if (draft === value) return
     onSubmit(draft)
     // An accepted edit comes back as `value`, as its owner writes it; a refused one shows it again.
@@ -552,7 +558,11 @@ function DraftInput({
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur()
-        if (e.key === 'Escape') setDraft(value)
+        if (e.key === 'Escape') {
+          cancelled.current = true
+          setDraft(value)
+          e.currentTarget.blur()
+        }
       }}
       type="text"
       value={draft}

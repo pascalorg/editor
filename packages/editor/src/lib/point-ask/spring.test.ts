@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { MOMENTUM, SPRING } from './choreography'
+import { SPRING } from './choreography'
 import { Spring } from './spring'
 
 const FRAME = 1 / 60
@@ -20,7 +20,7 @@ describe('Spring', () => {
   })
 
   test('with damping 0.8 it overshoots, then settles', () => {
-    const spring = new Spring(0, MOMENTUM).to(1)
+    const spring = new Spring(0, { damping: 0.8, response: 0.35 }).to(1)
     const samples = run(spring, 3)
 
     expect(Math.max(...samples)).toBeGreaterThan(1.01)

@@ -93,7 +93,7 @@ export {
   type SpatialQuery,
 } from './relations-resolver'
 export { type RoofFaceShape, roofFaceOf, roofFaceShapes, validateRoofRelations } from './roofs'
-export { isRoomBoundary, roomBoundaryMode } from './room-boundaries'
+export { isRoomBoundary, roomBoundaryKinds, roomBoundaryMode } from './room-boundaries'
 export { createSceneApi, type SceneStoreLike, type SceneToolHost } from './scene-api'
 export {
   type CloneNodesIntoOptions,

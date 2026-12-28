@@ -10,7 +10,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { Matrix4, Ray, Vector3 } from 'three'
-import { commitHandleDragPatch } from '../components/editor/handles/handle-drag-history'
+import { commitHandleDragPatch } from '../test-utils/handle-drag-history'
 import { updateWallRegion } from './paint-regions'
 import {
   buildOutlineRibbon,

@@ -7246,6 +7246,16 @@ msgstr "Пояски"
 msgid "editor.inspector.group.bottomCompartment.1aeq8c2"
 msgstr "Нижний отсек"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: ef04d2ea78c1dfe4
+# Review: required
+# English: "Brush strokes"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.brushStrokes.avcqxi"
+msgstr "Мазки кисти"
+
 # Source-Hash: fdf7108a011bd94b
 # Review: human
 # English: "Cab"
@@ -7416,6 +7426,16 @@ msgstr "Бортик"
 msgid "editor.inspector.group.curvePoints.ztdcnn"
 msgstr "Точки кривой"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: a39182d756659fcc
+# Review: required
+# English: "Dimension"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.dimension.iekeir"
+msgstr "Размер"
+
 # Source-Hash: 12df69f42beb0643
 # Review: human
 # English: "Dimensions"
@@ -7443,6 +7463,16 @@ msgstr "Слуховое окно"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.dormerRoof.u9uy2g"
 msgstr "Крыша слухового окна"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: b71ef53caf5ccaf3
+# Review: required
+# English: "Drawing coordination"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.drawingCoordination.11wyguo"
+msgstr "Согласование чертежей"
 
 # Source-Hash: 5ca5884d3ff7edf4
 # Review: required
@@ -7491,6 +7521,46 @@ msgstr "Отделка и выравнивание"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.fitting.171z1r4"
 msgstr "Фитинг"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 8acc30dde6925713
+# Review: required
+# English: "Flower 1"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flower1.jnrd6h"
+msgstr "Цветок 1"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: e73dff330b085e76
+# Review: required
+# English: "Flower 2"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flower2.itsk3k"
+msgstr "Цветок 2"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 1cad8be306d47593
+# Review: required
+# English: "Flower 3"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flower3.j3s5sj"
+msgstr "Цветок 3"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 9b66e76a5d117c67
+# Review: required
+# English: "Flower mix"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flowerMix.1siefcs"
+msgstr "Смесь цветов"
 
 # Source-Hash: df1490f97b2a8ed3
 # Review: required
@@ -7656,6 +7726,16 @@ msgstr "Линия"
 msgid "editor.inspector.group.lines.12bghr0"
 msgstr "Линии"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 6bbc51529519435c
+# Review: required
+# English: "Members"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.members.1ttovjk"
+msgstr "Состав"
+
 # Source-Hash: b8801184e07e4815
 # Review: required
 # AI-Provider: claude-code
@@ -7679,6 +7759,16 @@ msgstr "Движение"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.mounting.feutd2"
 msgstr "Монтаж"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 84c63fc42449c216
+# Review: required
+# English: "Notation"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.notation.ze8uu3"
+msgstr "Обозначения"
 
 # Source-Hash: e04298381837252f
 # Review: human
@@ -7747,6 +7837,96 @@ msgstr "Размещение"
 #, fuzzy
 msgid "editor.inspector.group.planningChecks.l2tm2d"
 msgstr "Проверки планировки"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: f0f2d3cf8d0be8a3
+# Review: required
+# English: "Plant 1"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant1.1j4sylh"
+msgstr "Растение 1"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 163ed455677ec673
+# Review: required
+# English: "Plant 2"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant2.1iau5ik"
+msgstr "Растение 2"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: a262527b284d359c
+# Review: required
+# English: "Plant 3"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant3.1iktr7j"
+msgstr "Растение 3"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: cc160858d9b70c01
+# Review: required
+# English: "Plant 4"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant4.1hquy4m"
+msgstr "Растение 4"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 7fe9e081973232a5
+# Review: required
+# English: "Plant 5"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant5.1i0ujtl"
+msgstr "Растение 5"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: f304a1edb334dcc3
+# Review: required
+# English: "Plant 6"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant6.1h6vqqo"
+msgstr "Растение 6"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: c344d65ec2e235b0
+# Review: required
+# English: "Plant 7"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant7.1hgvcfn"
+msgstr "Растение 7"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 6c22e10b0faf1f0b
+# Review: required
+# English: "Plant 8"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plant8.1l2q6ga"
+msgstr "Растение 8"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 687b54aac7170f4b
+# Review: required
+# English: "Plants"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.plants.uqdetv"
+msgstr "Растения"
 
 # Source-Hash: 9da0cbfad144d737
 # Review: human
@@ -7860,6 +8040,16 @@ msgstr "Плечо"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "Размер"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 8ab78e6652011f0d
+# Review: required
+# English: "Standards"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.standards.he556p"
+msgstr "Стандарты"
 
 # Source-Hash: 44c6466e6907a0b4
 # Review: required
@@ -9753,7 +9943,6 @@ msgstr "Переименовать"
 # English: "{role, select, room {Room colour} other {Zone colour}}"
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/zone-tree-node.tsx
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
 msgid "editor.layers.spaceColour"
 msgstr "{role, select, room {Цвет комнаты} other {Цвет зоны}}"
 
@@ -15986,90 +16175,6 @@ msgstr "Посмотреть снимок"
 msgid "editor.sidebar.panels.sitePanel.zoneMembershipCheckbox.inUnitname"
 msgstr "В блоке «{unitName}»"
 
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.actions"
-msgstr "Действия"
-
-# Source-Hash: fcc43f22937d1536
-# Review: human
-# English: "Add one"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.addOne"
-msgstr "Добавить"
-
-# Source-Hash: bbc65c039ae86e11
-# Review: human
-# English: "Camera snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.cameraSnapshot"
-msgstr "Снимок с камеры"
-
-# Source-Hash: 67d29724469fa8d3
-# Review: human
-# English: "Clear snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.clearSnapshot"
-msgstr "Удалить снимок"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.delete"
-msgstr "Удалить"
-
-# Source-Hash: e2411929697b7ed4
-# Review: human
-# English: "Delete with contents"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.deleteWithContents"
-msgstr "Удалить вместе с содержимым"
-
-# Source-Hash: 22ca3935e8754072
-# Review: human
-# English: "No zones on this level."
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.noZonesOnThisLevel"
-msgstr "На этом этаже нет зон."
-
-# Source-Hash: 941ea30f406dcfa2
-# Review: human
-# English: "Save to catalog"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.saveToCatalog"
-msgstr "Сохранить в каталог"
-
-# Source-Hash: 98662dfb371cac13
-# Review: human
-# English: "Select a level to view and create zones"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.selectALevelToViewAnd"
-msgstr "Выберите этаж, чтобы просматривать и создавать зоны"
-
-# Source-Hash: c40163620df24a76
-# Review: human
-# English: "Take snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.takeSnapshot"
-msgstr "Сделать снимок"
-
-# Source-Hash: faecab10b69d4863
-# Review: human
-# English: "Update snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.updateSnapshot"
-msgstr "Обновить снимок"
-
-# Source-Hash: 8a1fd8827a68f236
-# Review: human
-# English: "View snapshot"
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.viewSnapshot"
-msgstr "Посмотреть снимок"
-
 # Source-Hash: 7890c110650ad1e5
 # Review: required
 # AI-Provider: claude-code
@@ -19831,6 +19936,46 @@ msgstr "Х-образная связь"
 msgid "node.column.preset.yFrameSupport"
 msgstr "Y-образная опора"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 8134613a0ac47513
+# Review: required
+# English: "Centerline"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.datum.centerline"
+msgstr "Осевая линия"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 1448232e03d0a553
+# Review: required
+# English: "Finish face"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.datum.finishFace"
+msgstr "Чистовая поверхность"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: f8645079417d8a34
+# Review: required
+# English: "Structural face"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.datum.structuralFace"
+msgstr "Поверхность конструкции"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 967e0ccc1cd34843
+# Review: required
+# English: "Wall face"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.datum.wallFace"
+msgstr "Поверхность стены"
+
 # Source-Hash: 895766ad1b766c2e
 # Review: human
 # English: "Associative linear, curved, circular, angular, or coordinate plan dimension."
@@ -19838,16 +19983,515 @@ msgstr "Y-образная опора"
 msgid "node.constructionDimension.description"
 msgstr "Ассоциативный линейный, дуговой, круговой, угловой или координатный размер на плане."
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: fee6203bb9046929
+# Review: required
+# English: "Floor plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.floorPlan"
+msgstr "План этажа"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d454ec7c4cf93dc7
+# Review: required
+# English: "Foundation plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.foundationPlan"
+msgstr "План фундамента"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 6a4a2d4a50ee9e91
+# Review: required
+# English: "Reflected ceiling plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.reflectedCeilingPlan"
+msgstr "План потолка"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 130e0352ac1f81ec
+# Review: required
+# English: "Roof plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.roofPlan"
+msgstr "План крыши"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: c0886f0df3a4e93b
+# Review: required
+# English: "Site plan"
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+#, fuzzy
+msgid "node.constructionDimension.drawing.sitePlan"
+msgstr "План участка"
+
 # Source-Hash: 22b9adf4793f4379
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Construction dimension"
-#: packages/nodes/src/construction-dimension/panel.tsx
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "node.constructionDimension.label"
 msgstr "Строительный размер"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 0a39470be3b84536
+# Review: required
+# English: "Meters"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.metric.meters"
+msgstr "Метры"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 83cce6c521e71d01
+# Review: required
+# English: "Millimeters"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.metric.millimeters"
+msgstr "Миллиметры"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 73811000fdb051b0
+# Review: required
+# English: "Angular"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.angular"
+msgstr "Угловой"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 7e3b0d541355305e
+# Review: required
+# English: "Arc length"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.arcLength"
+msgstr "Длина дуги"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 88c7750ed51d47a0
+# Review: required
+# English: "Center mark"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.centerMark"
+msgstr "Центр"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 04edc95ae72a738a
+# Review: required
+# English: "Chord"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.chord"
+msgstr "Хорда"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: cae7c5b92a4450f6
+# Review: required
+# English: "Coordinate"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.coordinate"
+msgstr "Координатный"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 016d8e70618916d4
+# Review: required
+# English: "Diameter"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.diameter"
+msgstr "Диаметр"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d442a8d2da1d814b
+# Review: required
+# English: "Linear"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.linear"
+msgstr "Линейный"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d088bb8f7af9f48e
+# Review: required
+# English: "Radius"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.mode.radius"
+msgstr "Радиус"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 33274aa854f66807
+# Review: required
+# English: "Controlled by foundation"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.controlledByFoundation"
+msgstr "Определяется фундаментом"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: ccae6eca0db9279e
+# Review: required
+# English: "Datum policy"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.datumPolicy"
+msgstr "База измерения"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: ccf0c2c8eea9864b
+# Review: required
+# English: "Leave empty to use the measured value."
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.emptyUsesMeasured"
+msgstr "Оставьте пустым, чтобы использовать измеренное значение."
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: ae8258ba96960c9a
+# Review: required
+# English: "Extension gap"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.extensionGap"
+msgstr "Отступ выносной линии"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 979b0be10d19a850
+# Review: required
+# English: "Extension overshoot"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.extensionOvershoot"
+msgstr "Выступ выносной линии"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 4213f44deb760a1a
+# Review: required
+# English: "Feature count"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.featureCount"
+msgstr "Число элементов"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 5520f27b7a15806d
+# Review: required
+# English: "Foundation controller"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.foundationController"
+msgstr "Управляющий размер фундамента"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 006c47c65ec7dd36
+# Review: required
+# English: "Foundation dimension"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.foundationDimension"
+msgstr "Размер фундамента"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 9cf2e4098871758d
+# Review: required
+# English: "Imperial precision"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.imperialPrecision"
+msgstr "Точность в дюймах"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 408b753fb42739dc
+# Review: required
+# English: "Linked dimensions reuse the controller's associative anchors and update with it."
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.linkedDimensions"
+msgstr "Связанные размеры используют ассоциативные привязки управляющего размера и обновляются вместе с ним."
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d835cc5fed9a4ae2
+# Review: required
+# English: "Metric notation"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.metricNotation"
+msgstr "Метрическая запись"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: b47ccf6a86662344
+# Review: required
+# English: "Mode"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.mode"
+msgstr "Режим"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 9e8890e945f3f890
+# Review: required
+# English: "No foundation dimensions"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.noFoundationDimensions"
+msgstr "Нет размеров фундамента"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: f05a82382f04ad7c
+# Review: required
+# English: "Omitted"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.omitted"
+msgstr "Скрыт"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: fb9c842a4306e3de
+# Review: required
+# English: "Prefix"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.prefix"
+msgstr "Префикс"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 3cd36bea2eadc8b5
+# Review: required
+# English: "{drawing} presentation"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.presentation"
+msgstr "Отображение: {drawing}"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 3f9240e7c564b8d6
+# Review: required
+# English: "Primary drawing"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.primaryDrawing"
+msgstr "Основной чертёж"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: d95886bb5140ce94
+# Review: required
+# English: "Segment numbers start at 1 (e.g. 2, 4) and apply only in this drawing view."
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.segmentNumbers"
+msgstr "Сегменты нумеруются с 1 (например, 2, 4) и действуют только на этом виде чертежа."
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: fd19d63f957780ed
+# Review: required
+# English: "Shown"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.shown"
+msgstr "Показан"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: dd30774775ec7e6e
+# Review: required
+# English: "Suffix"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.suffix"
+msgstr "Суффикс"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 95b2f2b6a1b83ce5
+# Review: required
+# English: "{drawing} suppressed segments"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.suppressedSegments"
+msgstr "Скрытые сегменты: {drawing}"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: c305b45f926a006e
+# Review: required
+# English: "Terminator"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.terminator"
+msgstr "Засечка"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 40087dac74e0672f
+# Review: required
+# English: "Text override"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.textOverride"
+msgstr "Замена текста"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: eb4464df7cc04a1d
+# Review: required
+# English: "Text position"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.panel.textPosition"
+msgstr "Положение текста"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 528a46ab3d070c89
+# Review: required
+# English: "Nearest 1/8 inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.eighth"
+msgstr "До 1/8 дюйма"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: e3b7b1ccf6284afa
+# Review: required
+# English: "Nearest 1/2 inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.half"
+msgstr "До 1/2 дюйма"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 5d4df8af453b73e6
+# Review: required
+# English: "Nearest inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.inch"
+msgstr "До дюйма"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 3a7332a55687bfa7
+# Review: required
+# English: "Nearest 1/4 inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.quarter"
+msgstr "До 1/4 дюйма"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: a9e9f9ec3a0491e6
+# Review: required
+# English: "Nearest 1/16 inch"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.precision.sixteenth"
+msgstr "До 1/16 дюйма"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 92afa96c41babe74
+# Review: required
+# English: "Architectural tick"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.terminator.architecturalTick"
+msgstr "Архитектурная засечка"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 118f2f668bffc95e
+# Review: required
+# English: "Dot"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.terminator.dot"
+msgstr "Точка"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 16bc973cc1bb1b04
+# Review: required
+# English: "Filled arrow"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.terminator.filledArrow"
+msgstr "Закрашенная стрелка"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 22240903213e02b5
+# Review: required
+# English: "Open arrow"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.terminator.openArrow"
+msgstr "Открытая стрелка"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 464e46dec8dbdb64
+# Review: required
+# English: "Above line"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.textPosition.above"
+msgstr "Над линией"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 2a04886927f5310f
+# Review: required
+# English: "Centered on line"
+#: packages/nodes/src/construction-dimension/parametrics.ts
+#, fuzzy
+msgid "node.constructionDimension.textPosition.centered"
+msgstr "По центру линии"
 
 # Source-Hash: 61b43e9e1ef4bbce
 # Review: human
@@ -20660,259 +21304,196 @@ msgstr "Слуховое окно"
 # Source-Hash: 99ac4d03c3061f3a
 # Review: human
 # English: "Depth"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.depth"
 msgstr "Глубина"
-
-# Source-Hash: 12df69f42beb0643
-# Review: human
-# English: "Dimensions"
-#: packages/nodes/src/dormer/panel.tsx
-msgid "node.dormer.panel.dimensions"
-msgstr "Размеры"
-
-# Source-Hash: 6b6f8068bbc4c902
-# Review: human
-# English: "Dormer"
-#: packages/nodes/src/dormer/panel.tsx
-msgid "node.dormer.panel.dormer"
-msgstr "Слуховое окно"
 
 # Source-Hash: 6949d667043bee0b
 # Review: human
 # English: "Dutch"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.dutch"
 msgstr "Голландская"
 
 # Source-Hash: 9cab4d4c95f63cdd
 # Review: human
 # English: "Flat"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.flat"
 msgstr "Плоская"
 
 # Source-Hash: deaffa095d126dfe
 # Review: human
 # English: "Gable"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.gable"
 msgstr "Двускатная"
 
 # Source-Hash: 7f53d9ffca39984a
 # Review: human
 # English: "Gambrel"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.gambrel"
 msgstr "Ломаная мансардная"
 
 # Source-Hash: 9eda0ea8d447066d
 # Review: human
 # English: "Hip"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.hip"
 msgstr "Вальмовая"
 
 # Source-Hash: 7f7bb0e875af3260
 # Review: human
 # English: "Mansard"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.mansard"
 msgstr "Мансардная"
 
 # Source-Hash: 53af9efc7eca6594
 # Review: human
 # English: "Pitch Direction"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.pitchDirection"
 msgstr "Направление ската"
 
 # Source-Hash: 6c39ef7125494c4a
 # Review: human
 # English: "Pitch Rise"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.pitchRise"
 msgstr "Подъём ската"
 
 # Source-Hash: 96336d4b0820b977
 # Review: human
 # English: "Rise Back"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.riseBack"
 msgstr "Подъём сзади"
 
 # Source-Hash: ee3d45f8b756d029
 # Review: human
 # English: "Rise Front"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.riseFront"
 msgstr "Подъём спереди"
 
 # Source-Hash: 5e0622f3b09c9326
 # Review: human
 # English: "Roof Height"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.roofHeight"
 msgstr "Высота крыши"
 
 # Source-Hash: 19ab9527ae7889f4
 # Review: human
 # English: "Roof Type"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.roofType"
 msgstr "Тип крыши"
-
-# Source-Hash: dba6a7b56cf7083f
-# Review: human
-# English: "Section"
-#: packages/nodes/src/dormer/panel.tsx
-msgid "node.dormer.panel.section"
-msgstr "Раздел"
 
 # Source-Hash: c8d0df27faa3feaa
 # Review: human
 # English: "Shed"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.shed"
 msgstr "Односкатная"
 
 # Source-Hash: e0f973edce3e4ca8
 # Review: human
 # English: "Wall Height"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.wallHeight"
 msgstr "Высота стены"
 
 # Source-Hash: 3a0ccd6c46877a87
 # Review: human
 # English: "Width"
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.width"
 msgstr "Ширина"
-
-# Source-Hash: 0b1d1e9a36456a50
-# Review: human
-# English: "Windows"
-#: packages/nodes/src/dormer/panel.tsx
-msgid "node.dormer.panel.windows"
-msgstr "Окна"
-
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-msgid "node.dormer.panelActionsSection.actions"
-msgstr "Действия"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-msgid "node.dormer.panelActionsSection.delete"
-msgstr "Удалить"
-
-# Source-Hash: 34dc96fe77a31e51
-# Review: human
-# English: "Duplicate"
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-msgid "node.dormer.panelActionsSection.duplicate"
-msgstr "Дублировать"
-
-# Source-Hash: bd02c614454fbd2b
-# Review: human
-# English: "Move"
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-msgid "node.dormer.panelActionsSection.move"
-msgstr "Переместить"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: human
-# English: "Position"
-#: packages/nodes/src/dormer/panel-position-section.tsx
-msgid "node.dormer.panelPositionSection.position"
-msgstr "Положение"
 
 # Source-Hash: 01989595ee7c1dc0
 # Review: human
 # English: "Rotation"
-#: packages/nodes/src/dormer/panel-position-section.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panelPositionSection.rotation"
 msgstr "Поворот"
 
 # Source-Hash: 7b19d21b9ad868c7
 # Review: human
 # English: "Add Window"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.addWindow"
 msgstr "Добавить окно"
 
 # Source-Hash: 70d7cc5a6422feaa
 # Review: human
 # English: "Edit {name}"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.editNamed"
 msgstr "Изменить: {name}"
 
 # Source-Hash: b6648f023e6c83dc
 # Review: human
 # English: "Edit window"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.editWindow"
 msgstr "Изменить окно"
 
 # Source-Hash: 4649baf9753aeb74
 # Review: human
 # English: "Increase the dormer width to add another window."
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.increaseTheDormerWidthToAdd"
 msgstr "Чтобы добавить ещё одно окно, увеличьте ширину слухового окна."
 
 # Source-Hash: bd02c614454fbd2b
 # Review: human
 # English: "Move"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.move"
 msgstr "Переместить"
 
 # Source-Hash: c24226954309d83e
 # Review: human
 # English: "Move {name}"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.moveNamed"
 msgstr "Переместить: {name}"
 
 # Source-Hash: f07faaf0d5e43eef
 # Review: human
 # English: "Move window"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.moveWindow"
 msgstr "Переместить окно"
 
 # Source-Hash: d2816490ea93d363
 # Review: human
 # English: "No windows"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.noWindows"
 msgstr "Окон нет"
 
 # Source-Hash: 5cbb24f8b1ce7fb7
 # Review: human
 # English: "Window {number}"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.windowNumber"
 msgstr "Окно {number}"
 
 # Source-Hash: 9ca7d951240907cd
 # Review: human
 # English: "Windows ({length})"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.windowsLength"
 msgstr "Окна ({length})"
 
 # Source-Hash: f975c4759607806a
 # Review: human
 # English: "{face, select, back {Back} left {Left} right {Right} other {Front}} · {width} × {height} m"
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.windowSummary"
 msgstr "{face, select, back {Сзади} left {Слева} right {Справа} other {Спереди}} · {width} × {height} м"
 
@@ -23649,129 +24230,58 @@ msgstr "Предмет из каталога (мебель, приборы, де
 msgid "node.item.label"
 msgstr "Предмет"
 
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.actions"
-msgstr "Действия"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.delete"
-msgstr "Удалить"
-
 # Source-Hash: 99ac4d03c3061f3a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Depth"
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 #, fuzzy
 msgid "node.item.panel.depth"
 msgstr "Глубина"
-
-# Source-Hash: 12df69f42beb0643
-# Review: human
-# English: "Dimensions"
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.dimensions"
-msgstr "Размеры"
-
-# Source-Hash: 34dc96fe77a31e51
-# Review: human
-# English: "Duplicate"
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.duplicate"
-msgstr "Дублировать"
 
 # Source-Hash: 646ef0fbcbc58edf
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Height"
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 #, fuzzy
 msgid "node.item.panel.height"
 msgstr "Высота"
 
-# Source-Hash: dc3956e0e71aa5dc
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Lock Aspect Ratio"
-#: packages/nodes/src/item/panel.tsx
+# Source-Hash: 845d466a495f4ba4
+# Review: required
+# English: "Lock proportions"
+#: packages/nodes/src/item/parametrics.ts
 #, fuzzy
-msgid "node.item.panel.lockAspectRatio"
+msgid "node.item.panel.lockProportions"
 msgstr "Сохранять пропорции"
-
-# Source-Hash: bd02c614454fbd2b
-# Review: human
-# English: "Move"
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.move"
-msgstr "Переместить"
-
-# Source-Hash: 28fe6e9deddde6e8
-# Review: human
-# English: "pos"
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.pos"
-msgstr "поз."
-
-# Source-Hash: 9da0cbfad144d737
-# Review: human
-# English: "Position"
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.position"
-msgstr "Положение"
-
-# Source-Hash: 5f433581c8f404fa
-# Review: human
-# English: "rot"
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.rot"
-msgstr "пов."
 
 # Source-Hash: 01989595ee7c1dc0
 # Review: human
 # English: "Rotation"
-#: packages/nodes/src/item/panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.item.panel.rotation"
 msgstr "Поворот"
 
 # Source-Hash: 8210f376c0d29acc
 # Review: human
 # English: "Scale"
-#: packages/nodes/src/item/panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.item.panel.scale"
 msgstr "Масштаб"
-
-# Source-Hash: 58fee802997c811c
-# Review: human
-# English: "scale"
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.scale2"
-msgstr "масштаб"
-
-# Source-Hash: 80de94531fc5ca6d
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Uniform scale"
-#: packages/nodes/src/item/panel.tsx
-#, fuzzy
-msgid "node.item.panel.uniformScale"
-msgstr "Равномерный масштаб"
 
 # Source-Hash: 3a0ccd6c46877a87
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Width"
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 #, fuzzy
 msgid "node.item.panel.width"
 msgstr "Ширина"
@@ -23779,7 +24289,7 @@ msgstr "Ширина"
 # Source-Hash: 4b8d7e52013d1691
 # Review: human
 # English: "XYZ"
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 msgid "node.item.panel.xyz"
 msgstr "XYZ"
 
@@ -23909,7 +24419,7 @@ msgstr "Редактируемый газон на грунте участка: 
 # AI-Model: claude-opus-5-6
 # English: "Bare ground"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.bare"
 msgstr "Голый грунт"
@@ -23920,7 +24430,7 @@ msgstr "Голый грунт"
 # AI-Model: claude-opus-5-6
 # English: "Fewer flowers"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.fewerFlowers"
 msgstr "Меньше цветов"
@@ -23931,7 +24441,7 @@ msgstr "Меньше цветов"
 # AI-Model: claude-opus-5-6
 # English: "Restore grass"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.grass"
 msgstr "Восстановить траву"
@@ -23942,7 +24452,7 @@ msgstr "Восстановить траву"
 # AI-Model: claude-opus-5-6
 # English: "More flowers"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.moreFlowers"
 msgstr "Больше цветов"
@@ -23953,7 +24463,7 @@ msgstr "Больше цветов"
 # AI-Model: claude-opus-5-6
 # English: "Shorter grass"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.shorter"
 msgstr "Ниже трава"
@@ -23964,7 +24474,7 @@ msgstr "Ниже трава"
 # AI-Model: claude-opus-5-6
 # English: "Taller grass"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.effect.taller"
 msgstr "Выше трава"
@@ -23975,7 +24485,7 @@ msgstr "Выше трава"
 # AI-Model: claude-opus-5-6
 # English: "Clover"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flower.clover"
 msgstr "Клевер"
@@ -23986,7 +24496,7 @@ msgstr "Клевер"
 # AI-Model: claude-opus-5-6
 # English: "Daisy"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flower.daisy"
 msgstr "Маргаритка"
@@ -23997,7 +24507,7 @@ msgstr "Маргаритка"
 # AI-Model: claude-opus-5-6
 # English: "Yarrow"
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flower.yarrow"
 msgstr "Тысячелистник"
@@ -24007,7 +24517,7 @@ msgstr "Тысячелистник"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Add flower species"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.add"
 msgstr "Добавить вид цветов"
@@ -24017,7 +24527,7 @@ msgstr "Добавить вид цветов"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flower color"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.color"
 msgstr "Цвет цветков"
@@ -24027,7 +24537,7 @@ msgstr "Цвет цветков"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Custom flower color"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.customColor"
 msgstr "Свой цвет цветков"
@@ -24037,37 +24547,27 @@ msgstr "Свой цвет цветков"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Choose up to three species and a positive flower density. Flowers are off until you choose them; winter has no blooms."
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.help"
 msgstr "Выберите до трёх видов и положительную плотность цветов. Пока виды не выбраны, цветов нет; зимой ничего не цветёт."
 
-# Source-Hash: 9b66e76a5d117c67
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Flower mix"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
-#, fuzzy
-msgid "node.lawn.flowers.mix"
-msgstr "Цветочная смесь"
-
-# Source-Hash: 95267ae7a8f281d5
+# Source-Hash: 2db67665d5dc22b8
 # Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Remove species"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+# English: "A lawn takes at most {max} flower species."
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
-msgid "node.lawn.flowers.remove"
-msgstr "Удалить вид"
+msgid "node.lawn.flowers.most"
+msgstr "Газон вмещает не более {max} видов цветов."
 
 # Source-Hash: e3f4676ea89ca3a3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Relative share"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.share"
 msgstr "Относительная доля"
@@ -24077,7 +24577,7 @@ msgstr "Относительная доля"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Species"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.flowers.species"
 msgstr "Вид"
@@ -24137,7 +24637,7 @@ msgstr "Цветков на квадратный метр"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Season"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.parameters.season"
 msgstr "Сезон"
@@ -24147,7 +24647,7 @@ msgstr "Сезон"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Autumn"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.season.autumn"
 msgstr "Осень"
@@ -24157,7 +24657,7 @@ msgstr "Осень"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Spring"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.season.spring"
 msgstr "Весна"
@@ -24167,7 +24667,7 @@ msgstr "Весна"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Summer"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.season.summer"
 msgstr "Лето"
@@ -24177,30 +24677,20 @@ msgstr "Лето"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Winter"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
 msgid "node.lawn.season.winter"
 msgstr "Зима"
 
-# Source-Hash: b8cb8406230fb19a
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
-# English: "Remove stroke"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
-#, fuzzy
-msgid "node.lawn.strokes.remove"
-msgstr "Удалить мазок"
-
-# Source-Hash: ef04d2ea78c1dfe4
+# Source-Hash: 6619664895f888d9
 # Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Brush strokes"
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+# English: "{number}. {effect}"
+#: packages/nodes/src/lawn/parametrics.ts
 #, fuzzy
-msgid "node.lawn.strokes.title"
-msgstr "Мазки кисти"
+msgid "node.lawn.strokes.numbered"
+msgstr "{number}. {effect}"
 
 # Source-Hash: 9659377b49ba0d79
 # Review: required
@@ -24925,7 +25415,7 @@ msgstr "Клумба"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Add plant"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.add"
 msgstr "Добавить растение"
@@ -24935,7 +25425,7 @@ msgstr "Добавить растение"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flower color"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.flowerColour"
 msgstr "Цвет цветков"
@@ -24945,7 +25435,7 @@ msgstr "Цвет цветков"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flowers"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.flowers"
 msgstr "Цветы"
@@ -24955,7 +25445,7 @@ msgstr "Цветы"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Habit"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit"
 msgstr "Габитус"
@@ -24965,7 +25455,7 @@ msgstr "Габитус"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Ball"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.ball"
 msgstr "Шар"
@@ -24975,7 +25465,7 @@ msgstr "Шар"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Carpet"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.carpet"
 msgstr "Ковёр"
@@ -24985,7 +25475,7 @@ msgstr "Ковёр"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Mound"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.mound"
 msgstr "Подушка"
@@ -24995,7 +25485,7 @@ msgstr "Подушка"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Spike"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.spike"
 msgstr "Колос"
@@ -25005,7 +25495,7 @@ msgstr "Колос"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Tuft"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.habit.tuft"
 msgstr "Пучок"
@@ -25015,7 +25505,7 @@ msgstr "Пучок"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Height"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.height"
 msgstr "Высота"
@@ -25025,7 +25515,7 @@ msgstr "Высота"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "One to eight plant types. Back is away from the seen side (+Z); edge is nearest it. Spread is the mature width; spacing and relative share control the mix."
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.help"
 msgstr "От одного до восьми типов растений. Задний ярус дальше всего от видимой стороны (+Z), край — ближе всего к ней. Ширина — размер взрослого растения; шаг и относительная доля задают состав."
@@ -25035,7 +25525,7 @@ msgstr "От одного до восьми типов растений. Зад�
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Layer"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.layer"
 msgstr "Ярус"
@@ -25045,7 +25535,7 @@ msgstr "Ярус"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Back"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.layer.back"
 msgstr "Задний"
@@ -25055,7 +25545,7 @@ msgstr "Задний"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Edge"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.layer.edge"
 msgstr "Край"
@@ -25065,7 +25555,7 @@ msgstr "Край"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Middle"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.layer.mid"
 msgstr "Средний"
@@ -25075,37 +25565,37 @@ msgstr "Средний"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Leaf color"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.leafColour"
 msgstr "Цвет листьев"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: 4388bc09a393109b
+# Review: required
+# English: "A bed takes at most {max} plant types."
+#: packages/nodes/src/planting/parametrics.ts
+#, fuzzy
+msgid "node.planting.plants.most"
+msgstr "Клумба вмещает не более {max} видов растений."
 
 # Source-Hash: e29c1c7319695de8
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Plant {number}"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.plant"
 msgstr "Растение {number}"
-
-# Source-Hash: cba96f4ea5bb84e6
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Remove plant"
-#: packages/nodes/src/planting/plants-panel.tsx
-#, fuzzy
-msgid "node.planting.plants.remove"
-msgstr "Удалить растение"
 
 # Source-Hash: e3f4676ea89ca3a3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Relative share"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.share"
 msgstr "Относительная доля"
@@ -25115,7 +25605,7 @@ msgstr "Относительная доля"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Spacing"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.spacing"
 msgstr "Шаг"
@@ -25125,20 +25615,10 @@ msgstr "Шаг"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Spread"
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 #, fuzzy
 msgid "node.planting.plants.spread"
 msgstr "Ширина"
-
-# Source-Hash: 687b54aac7170f4b
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-6
-# English: "Plants"
-#: packages/nodes/src/planting/plants-panel.tsx
-#, fuzzy
-msgid "node.planting.plants.title"
-msgstr "Растения"
 
 # Source-Hash: 0efe82436b915f6d
 # Review: human
@@ -26388,6 +26868,7 @@ msgstr "Отвесный + горизонтальный"
 # Review: human
 # English: "Roof Type"
 #: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.roofSegment.panel.roofType"
 msgstr "Тип крыши"
 
@@ -29188,28 +29669,28 @@ msgstr "Именованная группа зон: одна квартира, �
 # Source-Hash: 40e5a51d0d205fcf
 # Review: human
 # English: "Apartment"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.kind.apartment"
 msgstr "Квартира"
 
 # Source-Hash: ad041d9634dd55ea
 # Review: human
 # English: "Commercial"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.kind.commercial"
 msgstr "Коммерческое"
 
 # Source-Hash: 862f30cb2d49f812
 # Review: human
 # English: "Common"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.kind.common"
 msgstr "Общего пользования"
 
 # Source-Hash: cd7e1bc42d47a105
 # Review: human
 # English: "Hotel room"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.kind.hotelRoom"
 msgstr "Номер отеля"
 
@@ -29220,129 +29701,113 @@ msgstr "Номер отеля"
 msgid "node.unit.label"
 msgstr "Помещение"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# Source-Hash: c5a73095127dce81
+# Review: required
+# English: "{level} · {area}"
+#: packages/nodes/src/unit/parametrics.ts
+#, fuzzy
+msgid "node.unit.panel.memberDetail"
+msgstr "{level} · {area}"
+
 # Source-Hash: 612dcd5bf06a79c4
 # Review: human
 # English: "Room"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.panel.memberRoom"
 msgstr "Комната"
 
 # Source-Hash: a107b4d76d6972e3
 # Review: human
 # English: "Zone"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.panel.memberZone"
 msgstr "Зона"
 
 # Source-Hash: e25d5b5630b9d8df
 # Review: human
 # English: "Members sit on levels that are not adjacent."
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.panel.nonAdjacentLevels"
 msgstr "Входящие в помещение зоны находятся на этажах, которые не идут подряд."
 
 # Source-Hash: 5ebeb440e0e64d01
 # Review: human
 # English: "No zones assigned yet."
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.panel.noZonesAssigned"
 msgstr "Зоны ещё не назначены."
-
-# Source-Hash: 07731fa851c75d8c
-# Review: human
-# English: "Remove {name} from unit"
-#: packages/nodes/src/unit/unit-panel.tsx
-msgid "node.unit.panel.removeMember"
-msgstr "Убрать «{name}» из помещения"
-
-# Source-Hash: 389839734c8350b7
-# Review: human
-# English: "Remove zone from unit"
-#: packages/nodes/src/unit/unit-panel.tsx
-msgid "node.unit.panel.removeZone"
-msgstr "Убрать зону из помещения"
-
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/unit/unit-panel.tsx
-msgid "node.unit.unitPanel.actions"
-msgstr "Действия"
 
 # Source-Hash: fe18958cedd627d2
 # Review: human
 # English: "Color"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.color"
 msgstr "Цвет"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/unit/unit-panel.tsx
-msgid "node.unit.unitPanel.delete"
-msgstr "Удалить"
 
 # Source-Hash: b80dc93401f953a5
 # Review: human
 # English: "Focus"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.focus"
 msgstr "Показать"
 
 # Source-Hash: 1218205b3bb34f1d
 # Review: human
 # English: "Gross area"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.grossArea"
 msgstr "Общая площадь"
 
 # Source-Hash: aa9d6710f4cac041
 # Review: human
 # English: "Kind"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.kind"
 msgstr "Вид"
 
 # Source-Hash: cc3d601d59e2e26c
 # Review: human
 # English: "Levels"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.levels"
 msgstr "Этажи"
 
 # Source-Hash: 6bbc51529519435c
 # Review: human
 # English: "Members"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.members"
 msgstr "Состав"
 
 # Source-Hash: 6cc5df35f0338e23
 # Review: human
 # English: "Name"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.name"
 msgstr "Название"
 
 # Source-Hash: 54b25f70c7b63446
 # Review: human
 # English: "No rooms yet. Pick this unit from a room's panel, or draw zones while it is focused."
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.noRoomsYetPickThisUnit"
 msgstr "Комнат пока нет. Выберите это помещение в панели комнаты или нарисуйте зоны, пока оно выбрано."
 
 # Source-Hash: 85d640066187108d
 # Review: human
 # English: "Report"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.unit.unitPanel.report"
 msgstr "Ведомость"
 
 # Source-Hash: 062cc0f1afef0c52
 # Review: human
 # English: "Unit"
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.unit.unitPanel.unit"
 msgstr "Помещение"
 

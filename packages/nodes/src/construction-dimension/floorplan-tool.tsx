@@ -25,6 +25,7 @@ import {
 } from '@pascal-app/core'
 import {
   clearSurfacePlanSnapFeedback,
+  clientToPlan,
   FloorplanGeometryRenderer,
   type FloorplanToolContext,
   isGridSnapActive,
@@ -108,13 +109,6 @@ function associatePoint(
     fallback: match.point,
   }
   return { anchor, point: match.point, semantic: true, targetNodeId }
-}
-
-function clientToPlanPoint(group: SVGGElement, clientX: number, clientY: number) {
-  const matrix = group.getScreenCTM()
-  if (!matrix) return null
-  const local = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse())
-  return [local.x, 0, local.y] satisfies MeasurementPoint
 }
 
 function registryTargetNodeId(target: EventTarget | null): string | null {
@@ -457,17 +451,17 @@ export function FloorplanConstructionDimensionToolLayer({
       event.stopImmediatePropagation()
     }
     const resolveEvent = (event: MouseEvent | PointerEvent): AssociatedPoint | null => {
-      const raw = clientToPlanPoint(group, event.clientX, event.clientY)
+      const raw = clientToPlan(event.clientX, event.clientY, group)
       if (!raw) return null
       const forceFree = event.altKey
       const gridStep = !forceFree && isGridSnapActive() ? gridSnapStep : 0
       const fallbackPoint: [number, number] =
         gridStep > 0
-          ? [Math.round(raw[0] / gridStep) * gridStep, Math.round(raw[2] / gridStep) * gridStep]
-          : [raw[0], raw[2]]
+          ? [Math.round(raw[0] / gridStep) * gridStep, Math.round(raw[1] / gridStep) * gridStep]
+          : [raw[0], raw[1]]
       const magnetic = !forceFree && isMagneticSnapActive()
       const surface = resolveSurfacePlanPointSnap({
-        rawPoint: [raw[0], raw[2]],
+        rawPoint: [raw[0], raw[1]],
         fallbackPoint,
         levelId: activeLevelId,
         align: false,

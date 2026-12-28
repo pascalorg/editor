@@ -19,8 +19,6 @@ export type FoundationConstruction = {
   source: 'standard' | 'default'
 }
 
-const INCH = 0.0254
-
 /**
  * The foundation constructions, as data: the wall a person gets below grade. The generic one
  * (`cmu`) is the US residential practice and stays the answer wherever nothing says better.

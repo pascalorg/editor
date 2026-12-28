@@ -1,3 +1,4 @@
+import { swallowNextClick } from '@pascal-app/editor'
 import { commitWallSplit, hoverWallSplit, setWallSplitCuts } from './split-session'
 import { useWallSplit } from './split-store'
 
@@ -38,14 +39,8 @@ export function bindWallSplitPointer(
     const distance = distanceAt(event)
     if (distance === null) return
     hoverWallSplit(distance, event.altKey)
-    // Retain ownership through the click dispatched after pointerup, so normal
-    // selection cannot consume that same click.
-    const swallow = (click: Event) => {
-      click.preventDefault()
-      click.stopImmediatePropagation()
-    }
-    surface.addEventListener('click', swallow, { capture: true, once: true })
-    setTimeout(() => surface.removeEventListener('click', swallow, true), 0)
+    // So normal selection cannot consume the click the browser sends next.
+    swallowNextClick(event)
     commitWallSplit()
   }
   const cancel = () => {

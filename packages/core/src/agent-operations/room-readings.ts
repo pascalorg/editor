@@ -96,10 +96,6 @@ type Materials = Readonly<Record<string, SceneMaterial>> | undefined
 const strongest = (readings: readonly Tiled[]): Tiled =>
   readings.includes('yes') ? 'yes' : readings.includes('unknown') ? 'unknown' : 'no'
 
-/** Tiled on the floor or on the walls; `unknown` while either surface cannot be read and none is tile. */
-export const roomTiled = (room: Pick<RoomReading, 'floor' | 'walls'>): Tiled =>
-  strongest([room.floor.tiled, room.walls.tiled])
-
 const finishWord = (fact: FinishFact) => fact.name
 
 function readFloor(zone: ZoneNode, shown: ReturnType<typeof roomFinishes>, materials: Materials) {

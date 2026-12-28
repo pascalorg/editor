@@ -12,22 +12,6 @@ import {
 import useCabinetPlacementStatus from './placement-status'
 import type { CabinetPresetId } from './presets'
 
-export function KitchenThumbnail({ id }: { id: CabinetPresetId }) {
-  return (
-    <img
-      src={`/icons/kitchen/${id}.webp`}
-      alt=""
-      aria-hidden="true"
-      width={256}
-      height={256}
-      loading="lazy"
-      decoding="async"
-      draggable={false}
-      className="h-20 w-full object-contain"
-    />
-  )
-}
-
 export function KitchenCollection({
   onSelect,
   activeId,

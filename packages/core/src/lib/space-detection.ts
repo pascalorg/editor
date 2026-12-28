@@ -328,27 +328,6 @@ function levelStructureSnapshots(nodes: Record<string, any>) {
   return snapshots
 }
 
-function detectedRoomsByLevel(nodes: Record<string, any>) {
-  const wallsByLevel = new Map<string, BoundaryNode[]>()
-  for (const node of queryNodes(nodes, { type: roomBoundaryKinds('body') }).filter(
-    (n): n is BoundaryNode => roomBoundaryMode(n) === 'body',
-  )) {
-    if (!node.parentId) continue
-    const walls = wallsByLevel.get(node.parentId) ?? []
-    walls.push(node)
-    wallsByLevel.set(node.parentId, walls)
-  }
-  const vertical = verticalLevelIndexes(nodes)
-  for (const [levelId, ids] of vertical.boundingLevels) {
-    const walls = wallsByLevel.get(levelId) ?? []
-    for (const id of ids) if (roomBoundaryMode(nodes[id]) === 'body') walls.push(nodes[id])
-    wallsByLevel.set(levelId, walls)
-  }
-  return new Map(
-    [...wallsByLevel].map(([levelId, walls]) => [levelId, extractRooms(walls)] as const),
-  )
-}
-
 type SceneNodes = Record<string, any>
 
 function levelChildren(nodes: SceneNodes, levelId: string) {

@@ -10,6 +10,7 @@ import {
   TUNING,
 } from '@pascal-app/core'
 import {
+  clientToPlan,
   type FloorplanToolContext,
   getSegmentGridStep,
   isGridSnapActive,
@@ -42,13 +43,6 @@ import { resolveLeanToHostRoof } from './roof-attachment'
 type PlanPoint = [number, number]
 type PlanTarget = LeanToPlanPlacementTarget & {
   conicalHost?: ConicalLeanToPlanHost
-}
-
-function clientToPlanPoint(group: SVGGElement, clientX: number, clientY: number): PlanPoint | null {
-  const matrix = group.getScreenCTM()
-  if (!matrix) return null
-  const local = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse())
-  return [local.x, local.y]
 }
 
 const FloorplanLeanToExtensionTool = ({
@@ -92,7 +86,7 @@ const FloorplanLeanToExtensionTool = ({
     const isContinuous = () => useEditor.getState().getContinuation('canopy') === 'continuous'
 
     const snappedEventPoint = (event: MouseEvent | PointerEvent): PlanPoint | null => {
-      const point = clientToPlanPoint(group, event.clientX, event.clientY)
+      const point = clientToPlan(event.clientX, event.clientY, group)
       if (!point) return null
       const step = !event.altKey && isGridSnapActive() ? getSegmentGridStep() : 0
       const snap = (value: number) => (step > 0 ? Math.round(value / step) * step : value)
@@ -116,7 +110,7 @@ const FloorplanLeanToExtensionTool = ({
       event.stopImmediatePropagation()
     }
     const resolveEvent = (event: MouseEvent | PointerEvent) => {
-      const point = clientToPlanPoint(group, event.clientX, event.clientY)
+      const point = clientToPlan(event.clientX, event.clientY, group)
       if (!point) return null
       const nodes = sceneApi.nodes() as Record<AnyNodeId, AnyNode>
       if (chainStartRef.current && isContinuous()) {

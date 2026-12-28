@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import {
   BeamNode,
   BuildingNode,
   ColumnNode,
   emitter,
+  type FenceNode,
   HedgeNode,
   ItemNode,
   LevelNode,
@@ -37,6 +38,7 @@ import { CompilerStandIn, RenderCompiler } from '@pascal-app/viewer/engine'
 import { Html } from '@react-three/drei'
 import { act, create } from '@react-three/test-renderer'
 import { Group } from 'three'
+import { z } from 'zod'
 import { GeometryPreview } from '../../../editor/src/components/tools/families/family-geometry-preview'
 import { continuationContextOf } from '../../../editor/src/lib/continuation'
 import { createDrawingFamilyController } from '../../../editor/src/lib/drawing-family'
@@ -46,6 +48,7 @@ import { beamDefinition } from '../beam/definition'
 import { useBeamDraft } from '../beam/draft-settings'
 import BeamPreview from '../beam/preview'
 import { columnDefinition } from '../column/definition'
+import { fenceDefinition } from '../fence/definition'
 import { hedgeDefinition } from '../hedge/definition'
 import { levelDefinition } from '../level/definition'
 import { roofDefinition } from '../roof/definition'
@@ -515,6 +518,38 @@ test('path options close a ring without duplicating its endpoint and constrain t
     ],
   })
   riser.cancel()
+})
+
+test('a typed length is kept beside the start of any line, and does not close it', () => {
+  const at = (x: number, z: number) => ({
+    point: [x, 0, z] as [number, number, number],
+    gridStep: 0,
+    angleSnap: false,
+  })
+  const hedge = HedgeNode.parse({
+    parentId: level.id,
+    path: [
+      [0, 0],
+      [1, 0],
+    ],
+  })
+  const controller = createDrawingFamilyController({
+    node: hedge,
+    definition: {
+      family: 'draw-along-path',
+      options: { ends: 'free', vertical: false, closable: true, single: false },
+    },
+    onPreview() {},
+  })
+  controller.click(at(0, 0))
+  controller.click(at(4, 0))
+  controller.click(at(4, 4))
+  controller.click(at(0, 4))
+  controller.click({ ...at(0, 1), length: 3.97 })
+  controller.finish()
+  const [made] = useScene.document.byKind('hedge') as HedgeNode[]
+  expect(made!.closed).toBe(false)
+  expect(made!.path.at(-1)).toEqual([expect.closeTo(0), expect.closeTo(0.03)] as never)
 })
 
 for (const view of ['2d', '3d'] as const)
@@ -1117,4 +1152,133 @@ for (const view of ['2d', '3d'] as const)
     } finally {
       await renderer.unmount()
     }
+  })
+
+for (const view of ['2d', '3d'] as const)
+  describe(`${view} fence`, () => {
+    const fences = () => useScene.document.byKind('fence') as FenceNode[]
+    const armed = async (mode: string) => {
+      registerNode(fenceDefinition)
+      useEditor.setState({
+        tool: 'fence',
+        continuationByContext: { ...previous.editor.continuationByContext, fence: mode as never },
+      })
+      return mount(view)
+    }
+
+    test('takes a typed length and angle, one undo step a leg, and stays in hand', async () => {
+      const renderer = await armed('continuous')
+      try {
+        await click(0, 0)
+        await click(4, 0)
+        await move(4, 2)
+        for (const typed of ['3', 'Tab', '9', '0', 'Enter']) await key(typed)
+        expect(fences().map((node) => [node.start, node.end, node.name])).toEqual([
+          [[0, 0], [4, 0], 'Fence 1'],
+          [[4, 0], [expect.closeTo(4), expect.closeTo(3)], 'Fence 2'],
+        ])
+        await key('Escape')
+        expect(useEditor.getState().tool).toBe('fence')
+        useScene.temporal.getState().undo()
+        expect(fences()).toHaveLength(1)
+        useScene.temporal.getState().undo()
+        expect(fences()).toHaveLength(0)
+      } finally {
+        await renderer.unmount()
+      }
+    })
+
+    test('drawn one at a time starts anew after each', async () => {
+      const renderer = await armed('single')
+      try {
+        await click(0, 0)
+        await click(4, 0)
+        expect(useDrawingFamilyPreview.getState().preview?.points ?? []).toEqual([])
+        await click(0, 5)
+        await click(4, 5)
+        expect(fences().map((node) => [node.start, node.end])).toEqual([
+          [
+            [0, 0],
+            [4, 0],
+          ],
+          [
+            [0, 5],
+            [4, 5],
+          ],
+        ])
+        expect(useEditor.getState().tool).toBe('fence')
+      } finally {
+        await renderer.unmount()
+      }
+    })
+
+    test('bent through its points is one fence; Backspace takes the last point back', async () => {
+      const renderer = await armed('curved')
+      try {
+        await click(0, 0)
+        await click(2, 2)
+        await click(9, 9)
+        await key('Backspace')
+        await click(4, 0)
+        expect(fences()).toHaveLength(0)
+        await key('Enter')
+        expect(fences()).toHaveLength(1)
+        const path = [
+          [0, 0],
+          [2, 2],
+          [4, 0],
+        ]
+        expect(fences()[0]).toMatchObject({ path, start: path[0], end: path[2] })
+        expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+        expect(useViewer.getState().selection.selectedIds).toEqual([fences()[0]!.id])
+      } finally {
+        await renderer.unmount()
+      }
+    })
+
+    test('drawn on a platform keeps to its inset corners and stands on it', async () => {
+      const kind = 'test:platform'
+      registerNode({
+        kind,
+        schemaVersion: 1,
+        schema: z.object({ type: z.literal(kind) }),
+        category: 'site',
+        defaults: () => ({}),
+        capabilities: {
+          surfaces: {
+            top: {
+              height: 0.4,
+              boundary: (_node: unknown, inset = 0) => [
+                [inset, inset],
+                [4 - inset, inset],
+                [4 - inset, 3 - inset],
+                [inset, 3 - inset],
+              ],
+            },
+          },
+        },
+      } as never)
+      const deck = { id: 'platform_a', type: kind, parentId: level.id, position: [0, 0, 0] }
+      useScene.getState().createNode(deck as never, level.id)
+      const renderer = await armed('continuous')
+      const snapping = useEditor.getState().snappingModeByContext
+      try {
+        await act(async () => {
+          useEditor.getState().setToolDefaults('fence', { supportSurfaceNodeId: deck.id })
+          useEditor.setState({ snappingModeByContext: { ...snapping, wall: 'lines' } })
+        })
+        await click(0.15, 0.15)
+        await click(3.85, 0.15)
+        expect(fences()).toHaveLength(1)
+        expect(fences()[0]).toMatchObject({
+          start: [0.08, 0.08],
+          end: [3.92, 0.08],
+          supportSurfaceNodeId: deck.id,
+        })
+        expect(fences()[0]!.supportSlabId).toBeUndefined()
+      } finally {
+        useEditor.setState({ snappingModeByContext: snapping })
+        await renderer.unmount()
+      }
+    })
   })

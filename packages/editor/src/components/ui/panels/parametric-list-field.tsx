@@ -109,10 +109,13 @@ export function ParametricListField({
         <ActionGroup className={add.length > 2 ? 'grid grid-cols-2' : undefined}>
           {add.map((entry, index) => (
             <ActionButton
+              className={entry.unavailable === undefined ? undefined : 'cursor-not-allowed opacity-40'}
+              disabled={entry.unavailable !== undefined}
               icon={<Plus className="h-3.5 w-3.5" />}
               key={index}
               label={inspectorText(entry.label, i18n, inspectorActionDescriptor)}
               onClick={entry.onClick}
+              title={entry.unavailable === undefined ? undefined : inspectorText(entry.unavailable, i18n)}
             />
           ))}
         </ActionGroup>
