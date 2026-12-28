@@ -1,5 +1,5 @@
 import { finishSteps } from '../ingress/steps'
-import { levelBoundaries } from '../intent/graph'
+import { levelBoundaries } from '../intent/level-index'
 import { isImmutableNodeRecord, queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
 import type {

@@ -122,19 +122,23 @@ describe('standalone history source invalidation', () => {
     `)
   })
 
-  test('unchanged transform/override targets and hosted parents restore after clear, including stair holes', () => {
-    runSourceHistoryTest(`
+  test.each(['', 'scene.document.transient.hold()'])(
+    'unchanged transform/override targets and hosted parents restore after clear, including stair holes %s',
+    (picture) => {
+      runSourceHistoryTest(`
       edit(level.id, { name: 'Changed' })
       transforms.getState().set(remote.id, { position: [1,0,0], rotation: 0 })
       overrides.getState().set(opening.id, { width: 2 })
       overrides.getState().set(slab.id, { holes: [[[1,1],[2,1],[2,2]]] })
+      ${picture}
       clean(); runUndo(); await flush()
       for (const id of [remote.id, opening.id, wall.id, slab.id]) assert(dirty(id), id)
       assert.equal(scene.getState().nodes[remote.id], baseline[remote.id])
       assert.equal(transforms.getState().transforms.size, 0)
       assert.equal(overrides.getState().overrides.size, 0)
     `)
-  })
+    },
+  )
 
   test.each([true, false])(
     'discarded preview neighbours rebuild after undo/redo (joined: %s)',

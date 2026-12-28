@@ -1613,7 +1613,9 @@ describe('a group that holds an object of a plugin', () => {
   })
   afterEach(() => restore())
 
-  const open = (nodes: { id: string; parentId?: string | null; children?: string[] }[]) => {
+  const open = (
+    nodes: { id: string; parentId?: string | null; children?: string[]; metadata?: unknown }[],
+  ) => {
     const source = makeLevel(
       sourceLevelId,
       nodes.map((node) => node.id as AnyNodeId),
@@ -1644,40 +1646,48 @@ describe('a group that holds an object of a plugin', () => {
   const boxes = () =>
     Object.values(useScene.getState().nodes).filter((node) => (node.type as string) === boxKind)
 
-  test.each(ways)('%s on %s leaves it out and lists it', async (how, levelId) => {
+  const said = () => useFloorplanMode.getState().notice?.message
+  const placed = (ids: string[] = []) =>
+    ids.map((id) => useScene.getState().nodes[id as AnyNodeId] as never as typeof box)
+
+  test.each(ways)('%s on %s brings it with the rest of the group', async (how, levelId) => {
     const result = await run(how, group, levelId)
-    expect(result?.skippedIds).toEqual([box.id as AnyNodeId])
-    expect(result?.pastedIds).toHaveLength(1)
-    expect(useScene.getState().nodes[result!.pastedIds[0]!]).toMatchObject({
-      type: column.type,
-      parentId: levelId,
-    })
-    expect(useViewer.getState().selection.selectedIds).toEqual(result!.pastedIds)
-    expect(boxes()).toHaveLength(1)
+    expect(result?.skippedIds).toEqual([])
+    const [copy, beside] = placed(result?.pastedIds)
+    expect(copy).toMatchObject({ type: boxKind, parentId: levelId, position: [1, 0, 1], size: 3 })
+    expect(beside).toMatchObject({ type: column.type, parentId: levelId })
+    expect(boxes()).toHaveLength(2)
+    expect(useScene.getState().nodes[box.id as AnyNodeId]).toEqual(box as never)
   })
 
-  test.each(ways)('%s on %s of nothing else adds nothing', async (how, levelId) => {
-    const { nodes } = useScene.getState()
-    const result = await run(how, [box.id as AnyNodeId], levelId)
-    expect(result).toMatchObject({ pastedIds: [], skippedIds: [box.id] })
-    expect(useScene.getState().nodes).toBe(nodes)
-  })
-
-  test('what it hosts stays out with it, and its host no longer lists it', () => {
-    const host = ColumnNode.parse({ id: 'column_host', parentId: sourceLevelId })
-    const hosted = ColumnNode.parse({ id: 'column_on-box', parentId: box.id })
-    open([
-      { ...host, children: [box.id] } as never,
-      column,
-      { ...box, parentId: host.id, children: [hosted.id] },
-      hosted,
+  test('one with a link nobody declares stays out with all it holds and what holds it', () => {
+    const fitting = {
+      ...box,
+      id: 'clipboard-box_fitting',
+      parentId: box.id,
+      metadata: { of: box.id },
+    }
+    const marked = { ...column, metadata: { holeFor: box.id }, mark: column.id }
+    const joint = { ...box, id: 'clipboard-box_joint', name: 'Joint', metadata: { of: column.id } }
+    const on = { ...column, id: 'column_on-joint', parentId: joint.id }
+    open([{ ...box, children: [fitting.id] }, fitting, marked, { ...joint, children: [on.id] }, on])
+    const result = duplicateNodesToLevel([...group, joint.id as AnyNodeId], targetLevelId)
+    expect(placed(result?.pastedIds)).toMatchObject([
+      { metadata: marked.metadata, mark: column.id },
     ])
-    const result = duplicateNodesToLevel([host.id, column.id], targetLevelId)
-    expect(result?.skippedIds).toEqual([box.id as AnyNodeId])
-    expect(result?.pastedIds).toHaveLength(2)
-    const copy = useScene.getState().nodes[result!.pastedIds[0]!] as { children?: string[] }
-    expect(copy.children ?? []).toEqual([])
     expect(Object.keys(useScene.getState().nodes)).toHaveLength(8)
+    expect(said()).toBe(
+      `Not copied: ${boxKind}, Joint. Its plugin does not say all it is linked to.`,
+    )
+    expect(duplicateNodesToLevel([joint.id as AnyNodeId])).toBeNull()
+  })
+
+  test('what its host holds goes with the host', () => {
+    const host = ColumnNode.parse({ id: 'column_host', parentId: sourceLevelId })
+    const held = { ...box, id: 'clipboard-box_held', parentId: host.id }
+    open([{ ...host, children: [held.id] } as never, held])
+    const [copy] = placed(duplicateNodesToLevel([host.id], targetLevelId)?.pastedIds)
+    expect(placed(copy!.children)).toMatchObject([{ type: boxKind, parentId: copy!.id }])
   })
 
   test('one whose plugin is not here is left out of a paste from another project', async () => {
@@ -1689,20 +1699,24 @@ describe('a group that holds an object of a plugin', () => {
     const result = await pasteSystemEditorClipboardToLevel(targetLevelId)
     expect(result?.skippedIds).toEqual([box.id as AnyNodeId])
     expect(result?.pastedIds).toHaveLength(1)
+    expect(said()).toBe(
+      'Not copied: absent:box. Its plugin is missing here, or is another version.',
+    )
   })
 
   test('a cut takes only what a paste brings back', () => {
     const host = ColumnNode.parse({ id: 'column_host', parentId: sourceLevelId })
-    const shelved = { ...box, id: 'clipboard-box_b', parentId: host.id }
-    open([column, box, { ...host, children: [shelved.id] } as never, shelved])
+    const metadata = { of: 'clipboard-box_elsewhere' }
+    const shelved = { ...box, id: 'clipboard-box_b', parentId: host.id, metadata }
+    const elsewhere = { ...box, id: 'clipboard-box_elsewhere' }
+    open([column, box, { ...host, children: [shelved.id] } as never, shelved, elsewhere])
     const cut = (selectedIds: string[]) => {
       useViewer.getState().setSelection({ selectedIds: selectedIds as AnyNodeId[] })
       return cutSelectionToEditorClipboard()
     }
-    expect(cut([box.id])).toBe(false)
     expect(cut([...group, host.id])).toBe(true)
     const { nodes } = useScene.getState()
-    expect(nodes[column.id]).toBeUndefined()
-    for (const id of [box.id, host.id, shelved.id]) expect(nodes[id as AnyNodeId]).toBeDefined()
+    for (const id of group) expect(nodes[id]).toBeUndefined()
+    for (const id of [host.id, shelved.id]) expect(nodes[id as AnyNodeId]).toBeDefined()
   })
 })

@@ -427,11 +427,11 @@ exports[`item for a ceiling: keys and guides 1`] = `
 "
 guides at ceiling (3d plain, 2d plain): edge:0:-1 2.13, edge:0:1 3.87, edge:2:-1 3.79, edge:2:1 2.21
 hidden walls take the pointer (3d plain, 2d plain): true
-pressed (3d nothing): ok +item{parentId:ceiling,position:[42,0,2],rotation:[3.142,0,0],side:front,surfaceBinding:{target:ceiling,feature:underside,u:42,v:-2,offset:0,pose:normal}}
-pressed (3d r, 2d r): ok +item{rotation:[3.142,0.785,0],surfaceRotation:0.785}
-pressed (3d r r, 2d r r): ok +item{rotation:[3.142,1.571,0],surfaceRotation:1.571}
-pressed (3d t, 2d t): ok +item{rotation:[3.142,-0.785,0],surfaceRotation:-0.785}
-pressed (3d t t, 2d t t): ok +item{rotation:[3.142,-1.571,0],surfaceRotation:-1.571}
+pressed (3d nothing): ok +item{parentId:ceiling,position:[42,-0.2,2],side:front,surfaceBinding:{target:ceiling,feature:underside,u:42,v:-2,offset:0,pose:normal}}
+pressed (3d r, 2d r): ok +item{rotation:[0,0.785,0],surfaceRotation:0.785}
+pressed (3d r r, 2d r r): ok +item{rotation:[0,1.571,0],surfaceRotation:1.571}
+pressed (3d t, 2d t): ok +item{rotation:[0,-0.785,0],surfaceRotation:-0.785}
+pressed (3d t t, 2d t t): ok +item{rotation:[0,-1.571,0],surfaceRotation:-1.571}
 pressed (3d 1 . 7 Enter, 2d 1 . 7 Enter): no ghost 
 pressed (2d nothing): ok +item
 Alt held still (3d plain, 2d plain): lets go of the grid

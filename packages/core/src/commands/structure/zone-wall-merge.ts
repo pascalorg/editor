@@ -25,10 +25,37 @@ export function collinearOverlap(a: WallNode, b: WallNode) {
   )
 }
 
-export function wallAttachments(nodes: StructureNodes, wall: WallNode) {
+export function wallAttachments(nodes: StructureNodes, wall: { id: string }) {
   return Object.values(nodes).filter(
     (node) => node.parentId === wall.id || ('wallId' in node && node.wallId === wall.id),
   )
+}
+
+/** Where along its wall something stands, from 0 to 1. */
+export const attachmentStation = (child: AnyNode, length: number) =>
+  'position' in child && Array.isArray(child.position) ? child.position[0] / length : 0.5
+
+/** What stands in a wall, or in anything else that bounds a room, on the piece `[lo, hi]` of it. */
+export function attachedToPiece(
+  child: AnyNode,
+  target: string,
+  length: number,
+  [lo, hi]: readonly [number, number],
+): AnyNode {
+  const next = { ...child, parentId: target } as Record<string, unknown>
+  const from = lo * length
+  if ('position' in child && Array.isArray(child.position))
+    next.position = [child.position[0] - from, child.position[1], child.position[2]]
+  if ('wallId' in child) next.wallId = target
+  if ('wallT' in child) next.wallT = (attachmentStation(child, length) - lo) / (hi - lo)
+  if ('hostedBy' in child && child.hostedBy) next.hostedBy = { ...child.hostedBy, hostId: target }
+  if ('surfaceBinding' in child && child.surfaceBinding)
+    next.surfaceBinding = {
+      ...child.surfaceBinding,
+      target,
+      u: child.surfaceBinding.u - from,
+    }
+  return next as AnyNode
 }
 
 export function wallSlice(

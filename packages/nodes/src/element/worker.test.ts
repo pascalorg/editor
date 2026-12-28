@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test'
-import { CeilingNode, ColumnNode, ElementNode, SlabNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  CeilingNode,
+  ColumnNode,
+  ElementNode,
+  LevelNode,
+  SlabNode,
+  ZoneNode,
+} from '@pascal-app/core'
 import {
   DocumentWorkerPool,
   type GeometryWorkerOutput,
@@ -116,6 +124,61 @@ test('structural worker builds column and cut ceiling buffers and rejects script
       await expect(
         workers.run({ nodeId: node.id, override: { ...node, [key]: { kind: 'script' } } }),
       ).rejects.toThrow()
+  } finally {
+    workers.dispose()
+  }
+})
+
+test('a structural worker builds from the nodes as a preview shows them', async () => {
+  const square = (size: number): [number, number][] => [
+    [0, 0],
+    [size, 0],
+    [size, 4],
+    [0, 4],
+  ]
+  const parentId = 'level_worker'
+  const slab = SlabNode.parse({
+    id: 'slab_shown',
+    parentId,
+    boundary: 'auto',
+    zoneIds: ['zone_shown'],
+    polygon: square(4),
+  })
+  const zone = ZoneNode.parse({
+    id: 'zone_shown',
+    parentId,
+    name: 'Room',
+    spaceRole: 'room',
+    polygon: square(2),
+    floor: { finish: 'library:paint-red' },
+  })
+  const level = LevelNode.parse({ id: parentId, children: [slab.id, zone.id] })
+  const document = new SceneDocument({
+    ...familyVersionFields(),
+    nodes: { [level.id]: level, [slab.id]: slab, [zone.id]: zone },
+    rootNodeIds: [level.id],
+    collections: {},
+    materials: {},
+    installedPlugins: [],
+  })
+  const workers = new DocumentWorkerPool<GeometryWorkerRequest, GeometryWorkerOutput>(
+    document,
+    () => new Worker(new URL('../shared/geometry.worker.ts', import.meta.url)),
+    1,
+  )
+  /** How far the finish of the room reaches over its floor. */
+  const reach = async (shown?: AnyNode[]) => {
+    const { result } = await workers.run({ nodeId: slab.id, shown })
+    return result.parts.find((part) => part.materialSlot === `room:${zone.id}`)?.bounds[3]
+  }
+  try {
+    expect(await reach()).toBeCloseTo(2, 3)
+    expect(await reach([{ ...zone, polygon: square(4) }])).toBeCloseTo(4, 3)
+    expect(await reach()).toBeCloseTo(2, 3)
+    // One that is only shown so far is built too.
+    const added = SlabNode.parse({ ...slab, id: 'slab_added' })
+    const { result } = await workers.run({ nodeId: added.id, shown: [added] })
+    expect(result.parts.length).toBeGreaterThan(0)
   } finally {
     workers.dispose()
   }

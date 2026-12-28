@@ -1,13 +1,14 @@
 'use client'
 
 import { type AnyNode, type AnyNodeId, sceneRegistry, useScene } from '@pascal-app/core'
+import { isCompiledNode } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { createPortal } from '@react-three/fiber'
 import { Suspense } from 'react'
 import { Matrix4 } from 'three'
 import { useHandleReadout } from '../../../store/use-handle-readout'
 import { FloorplanNodePreview } from '../../editor-2d/renderers/floorplan-placement-preview-layer'
-import { DraftPreview, draftFrame, PlanBands } from '../../tools/families/drawing-family-tool'
+import { DraftPreview, draftFrame } from '../../tools/families/drawing-family-tool'
 
 const IN_FRAME = new Matrix4()
 
@@ -23,11 +24,12 @@ function useParentFrame(nodeId: AnyNodeId | null) {
   return parentId ? sceneRegistry.nodes.get(parentId as AnyNodeId) : undefined
 }
 
-/** What a release would add, in 3D: shown for a grip's drag and for Move alike. */
+/** What a release would add and the scene cannot draw yet, in 3D: for a grip's drag and for Move. */
 export function HandleDrafts3D() {
   const { nodeId, drafts } = useHandleReadout()
   const frame = useParentFrame(nodeId)
-  if (!frame || drafts.length === 0) return null
+  const ghosts = drafts.filter((node) => !isCompiledNode(node))
+  if (!frame || ghosts.length === 0) return null
   const { nodes } = useScene.getState()
   // What a drafted wall carries stands on that wall; the rest is drafted in the shared frame.
   const added = new Set<string | null>(drafts.map(({ id }) => id))
@@ -35,7 +37,7 @@ export function HandleDrafts3D() {
     added.has(node.parentId) ? draftFrame(node, drafts, nodes[nodeId!]!.parentId!, nodes) : IN_FRAME
   return createPortal(
     <Suspense fallback={null}>
-      {drafts.map((node) => (
+      {ghosts.map((node) => (
         <group key={node.id} matrix={frameOf(node)} matrixAutoUpdate={false}>
           <DraftPreview invalid={false} node={node} />
         </group>
@@ -48,22 +50,18 @@ export function HandleDrafts3D() {
 /** The same drafts on the plan of their level. */
 export function HandleDraftsPlan() {
   const drafts = useHandleReadout((state) => state.drafts)
-  if (drafts.length === 0) return null
-  // A wall is a band; an opening in it, or an invisible wall, its own drawing.
-  const bands = drafts.filter((node) => 'thickness' in node && 'start' in node)
+  const ghosts = drafts.filter((node) => !isCompiledNode(node))
+  if (ghosts.length === 0) return null
   return (
     <g data-handle-drafts pointerEvents="none">
-      <PlanBands at={(point) => `${point[0]},${point[2]}`} nodes={bands} />
-      {drafts
-        .filter((node) => !bands.includes(node))
-        .map((node) => (
-          <FloorplanNodePreview
-            contextNodes={drafts as AnyNode[]}
-            key={node.id}
-            node={node}
-            parentNode={drafts.find(({ id }) => id === node.parentId)}
-          />
-        ))}
+      {ghosts.map((node) => (
+        <FloorplanNodePreview
+          contextNodes={drafts as AnyNode[]}
+          key={node.id}
+          node={node}
+          parentNode={drafts.find(({ id }) => id === node.parentId)}
+        />
+      ))}
     </g>
   )
 }

@@ -4,7 +4,6 @@ import {
   type AnyNodeId,
   type GutterNode,
   type RoofSegmentNode,
-  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -19,6 +18,7 @@ import {
   usePlainPartBuffer,
   usePlainSlotMaterials,
 } from '../shared/use-plain-geometry-render'
+import { useRoofSeat } from '../shared/use-roof-seat'
 import { computeGutterMitres, type GutterWithSegment, NO_MITRES } from './corner-mitre'
 import { computeSharedEaveY } from './eave-align'
 import {
@@ -43,15 +43,7 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const node: GutterNode = useLiveNode(storeNode)
-
-  const segment = useScene((state) =>
-    node.roofSegmentId
-      ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
-      : undefined,
-  )
-
-  const effectiveSegment: RoofSegmentNode | undefined = useLiveNode(segment)
+  const [node, effectiveSegment] = useRoofSeat(storeNode)
 
   const mitreNodes = useScene(
     useShallow((state) => {
@@ -196,7 +188,7 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
     sceneTheme,
   })
 
-  useNotifyBatchOnChange(storeNode.id, Boolean(segment && effectiveSegment && geometry), [
+  useNotifyBatchOnChange(storeNode.id, Boolean(effectiveSegment && geometry), [
     geometry,
     material,
     node.visible,
@@ -204,16 +196,16 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
     pose?.position[1],
     pose?.position[2],
     pose?.rotationY,
-    segment?.position?.[0],
-    segment?.position?.[1],
-    segment?.position?.[2],
-    segment?.rotation,
+    effectiveSegment?.position?.[0],
+    effectiveSegment?.position?.[1],
+    effectiveSegment?.position?.[2],
+    effectiveSegment?.rotation,
   ])
 
-  if (!segment || !effectiveSegment || !pose) return null
+  if (!effectiveSegment || !pose) return null
 
-  const segPos = segment.position ?? [0, 0, 0]
-  const segRotY = segment.rotation ?? 0
+  const segPos = effectiveSegment.position ?? [0, 0, 0]
+  const segRotY = effectiveSegment.rotation ?? 0
 
   return (
     <group position={segPos} rotation-y={segRotY}>

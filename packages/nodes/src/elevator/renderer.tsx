@@ -19,9 +19,9 @@ import {
   isNativeWall,
   resolveElevatorDimensions,
   resolveElevatorLevels,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useInteractive,
-  useLiveNodeOverrides,
-  useLiveTransforms,
   useRegistry,
   useScene,
   useSceneNodeSelector,
@@ -1369,8 +1369,8 @@ export const ElevatorRenderer = ({
   const textures = useViewer((state) => state.textures)
   const colorPreset = useViewer((state) => state.colorPreset)
   const sceneMaterials = useScene((state) => state.materials)
-  const liveOverrides = useLiveNodeOverrides((state) => state.get(node.id))
-  const liveTransform = useLiveTransforms((state) => state.get(node.id))
+  const liveOverrides = useDrawnOverrides((state) => state.get(node.id))
+  const liveTransform = useDrawnTransforms((state) => state.get(node.id))
   const renderNode = useMemo(
     () => (liveOverrides ? ({ ...node, ...liveOverrides } as ElevatorNode) : node),
     [liveOverrides, node],

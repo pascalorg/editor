@@ -10,8 +10,8 @@ import {
   type ColumnSlotId,
   collectDescendants,
   createSceneApi,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -211,7 +211,7 @@ export const ColumnRenderer = ({ node: rawNode }: { node: ColumnNode }) => {
   // arrows update the mesh on every pointer move, with zustand only
   // hearing the commit on release. Subscribes narrowly to this node's
   // override entry; unrelated writes don't re-render.
-  const liveOverride = useLiveNodeOverrides((s) => s.overrides.get(rawNode.id))
+  const liveOverride = useDrawnOverrides((s) => s.overrides.get(rawNode.id))
   const node = useMemo<ColumnNode>(
     () => (liveOverride ? ({ ...rawNode, ...liveOverride } as ColumnNode) : rawNode),
     [rawNode, liveOverride],
@@ -219,7 +219,7 @@ export const ColumnRenderer = ({ node: rawNode }: { node: ColumnNode }) => {
   const scriptedColumn = Boolean(node.source)
   const modelData = useMemo(() => ({ scriptedColumn }), [scriptedColumn])
   const handlers = useNodeEvents(node, 'column')
-  const liveTransform = useLiveTransforms((state) => state.get(node.id))
+  const liveTransform = useDrawnTransforms((state) => state.get(node.id))
   const shading = useViewer((state) => state.shading)
   const textures = useViewer((state) => state.textures)
   const colorPreset = useViewer((state) => state.colorPreset)
@@ -272,7 +272,7 @@ export const ColumnRenderer = ({ node: rawNode }: { node: ColumnNode }) => {
       }
     }
     dirtySubtree()
-    return useLiveTransforms.subscribe((state, previous) => {
+    return useDrawnTransforms.subscribe((state, previous) => {
       if (state.transforms.get(node.id) !== previous.transforms.get(node.id)) dirtySubtree()
     })
   }, [node])

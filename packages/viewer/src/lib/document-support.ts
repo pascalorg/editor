@@ -3,7 +3,7 @@ import {
   type AnyNodeId,
   areSemanticValuesEqual,
   floorRoomFaces,
-  getEffectiveNode,
+  getDrawnNode,
   getFloorPlacedFootprints,
   getRenderableSlabPolygon,
   getWallThickness,
@@ -22,7 +22,7 @@ import {
   SpatialGridManager,
   scopeSlabPolygonContext,
   slabPolygonContextChanges,
-  useLiveTransforms,
+  useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
 import { planFootprintAABB } from '@pascal-app/core/plan-footprint'
@@ -202,7 +202,7 @@ export class DocumentSupport {
       const node = this.nodes[id as AnyNodeId]
       if (!isNativeSlab(node)) continue
       this.visit(node, affected)
-      this.visit(getEffectiveNode(node), affected, useLiveTransforms.getState().get(id)?.position)
+      this.visit(getDrawnNode(node), affected, useDrawnTransforms.getState().get(id)?.position)
     }
     return affected
   }

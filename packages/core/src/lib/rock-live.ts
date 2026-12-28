@@ -1,6 +1,7 @@
 import type { BuildingNode, RockNode } from '../schema'
-import { getEffectiveNode } from '../store/use-live-node-overrides'
-import useLiveTransforms from '../store/use-live-transforms'
+import { posedNode } from '../store/shown-tree'
+import { getDrawnNode } from '../store/use-live-node-overrides'
+import { useDrawnTransforms } from '../store/use-live-transforms'
 
 /**
  * The rock as it is on screen mid-gesture: a footprint reshaped through the live overrides, or
@@ -8,8 +9,8 @@ import useLiveTransforms from '../store/use-live-transforms'
  * floors cut from it must read the same, or the hole trails the stone until the drag ends.
  */
 export function effectiveRock(rock: RockNode): RockNode {
-  const shown = getEffectiveNode(rock)
-  const moved = useLiveTransforms.getState().get(rock.id)
+  const shown = posedNode(rock)
+  const moved = useDrawnTransforms.getState().get(rock.id)
   if (!moved) return shown
   const [dx, , dz] = moved.position
   return { ...shown, polygon: shown.polygon.map(([x, z]): [number, number] => [x + dx, z + dz]) }
@@ -17,8 +18,8 @@ export function effectiveRock(rock: RockNode): RockNode {
 
 /** The building as it is on screen mid-move: its live position and turn, for where it stands. */
 export function effectiveBuilding(building: BuildingNode): BuildingNode {
-  const shown = getEffectiveNode(building)
-  const moved = useLiveTransforms.getState().get(building.id)
+  const shown = getDrawnNode(building)
+  const moved = useDrawnTransforms.getState().get(building.id)
   if (!moved) return shown
   return {
     ...shown,

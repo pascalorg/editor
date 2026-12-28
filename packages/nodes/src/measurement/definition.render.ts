@@ -30,7 +30,6 @@ export const measurementRenderDefinition: NodeRenderDefinition<typeof Measuremen
   capabilities: {
     selectable: { hitVolume: 'bbox' },
     deletable: true,
-    duplicable: true,
     presettable: false,
   },
   dirtyTracking: false,

@@ -6,7 +6,7 @@ import { beamBox, buildBeamGeometry } from './geometry'
 
 const IN = 0.0254
 
-test('a beam is a selectable, duplicable, deletable structural kind drawn with the path family', () => {
+test('a beam is a selectable, deletable structural kind drawn with the path family', () => {
   expect(beamDefinition).toMatchObject({
     kind: 'beam',
     category: 'structure',
@@ -15,7 +15,6 @@ test('a beam is a selectable, duplicable, deletable structural kind drawn with t
   })
   expect(beamDefinition.capabilities).toMatchObject({
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
     drawTool: true,
   })

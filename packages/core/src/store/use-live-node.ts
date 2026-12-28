@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
-import useLiveNodeOverrides from './use-live-node-overrides'
-import useLiveTransforms, { type LiveTransform } from './use-live-transforms'
+import { useDrawnOverrides } from './use-live-node-overrides'
+import { type LiveTransform, useDrawnTransforms } from './use-live-transforms'
 
 /** A host-local live transform written over the node's own position and yaw. */
 export function withHostLocalTransform<T>(node: T, transform: LiveTransform | undefined): T {
@@ -28,8 +28,8 @@ export function useLiveNode<T extends { id: string }>(node: T): T
 export function useLiveNode<T extends { id: string }>(node: T | undefined): T | undefined
 export function useLiveNode<T extends { id: string }>(node: T | undefined): T | undefined {
   const id = node?.id
-  const override = useLiveNodeOverrides((state) => (id ? state.overrides.get(id) : undefined))
-  const transform = useLiveTransforms((state) => (id ? state.transforms.get(id) : undefined))
+  const override = useDrawnOverrides((state) => (id ? state.overrides.get(id) : undefined))
+  const transform = useDrawnTransforms((state) => (id ? state.transforms.get(id) : undefined))
   return useMemo(
     () =>
       node && withHostLocalTransform(override ? ({ ...node, ...override } as T) : node, transform),

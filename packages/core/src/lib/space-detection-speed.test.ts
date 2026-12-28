@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { SceneDocument } from '../document/scene-document'
 import { spatialGridManager } from '../hooks/spatial-grid/spatial-grid-manager'
 import { initSpatialGridSync } from '../hooks/spatial-grid/spatial-grid-sync'
-import { levelBoundaries } from '../intent/graph'
+import { levelBoundaries } from '../intent/level-index'
 import { createDocumentReader, DependencyRecorder } from '../runtime/reader'
 import {
   type AnyNode,

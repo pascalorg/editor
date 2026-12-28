@@ -1,4 +1,4 @@
-import { verticalLevelIndexes } from '../intent/graph'
+import { verticalLevelIndexes } from '../intent/level-index'
 import { cross, subtract } from '../intent/surfaces'
 import { surfaceHostOf } from '../registry/surface-host'
 import { hasNodeQueries, roomById } from '../runtime/node-queries'

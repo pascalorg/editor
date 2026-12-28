@@ -527,6 +527,7 @@ export { type UseDragActionArgs, useDragAction } from './hooks/use-drag-action'
 export { cancelActiveTool, markToolCancelConsumed, useKeyboard } from './hooks/use-keyboard'
 export { usePlacementNotice } from './hooks/use-placement-notice'
 export { useReducedMotion } from './hooks/use-reduced-motion'
+export { useSceneArriving, useSceneIncomplete } from './hooks/use-scene-arriving'
 export { useSelectedRoom } from './hooks/use-selected-room'
 export { type Selection, useSelection } from './hooks/use-selection'
 export {

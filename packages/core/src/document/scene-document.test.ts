@@ -614,6 +614,55 @@ test('previews expire only after a successful edit to a drawn or read node', () 
   expect(doc.transient.read('other')).toBeUndefined()
 })
 
+test('a proposal stands while only what it does not read changes, and goes with what it does', () => {
+  const doc = fixture()
+  const propose = () =>
+    doc.transient.publish('hand', {
+      overrides: { element_a: { parentId: 'level_a' } },
+      inputIds: ['level_a'],
+      inputFields: { element_a: ['parentId', 'position'] },
+    })
+  const stands = (edit: (tx: DocumentTx) => void) => {
+    propose()
+    doc.transact(local, edit)
+    return !!doc.transient.read('hand')
+  }
+  expect(stands(rename('element_a', 'renamed'))).toBe(true)
+  // One more on the same storey: its child list follows from its children.
+  expect(
+    stands((tx) => tx.createNode({ ...node('item_new'), parentId: 'level_a' } as AnyNode)),
+  ).toBe(true)
+  expect(
+    stands((tx) => tx.updateNode('element_a' as AnyNodeId, { position: [3, 0, 0] } as never)),
+  ).toBe(false)
+  expect(stands(rename('level_a', 'renamed'))).toBe(false)
+  expect(stands((tx) => tx.deleteNode('element_a' as AnyNodeId))).toBe(false)
+})
+
+test('one owner gives a node both its parent and its pose, and none hangs a node from itself', () => {
+  const doc = fixture()
+  const at = (x: number) => ({ position: [x, 0, 0], rotation: 0 }) as never
+  doc.transient.publish('hand', {
+    overrides: { element_a: { parentId: 'element_b' } },
+    transforms: { element_a: at(1) },
+  })
+  doc.transient.publish('other', {
+    overrides: { element_a: { name: 'painted' } },
+    transforms: { element_a: at(9), wall_a: at(2) },
+  })
+  expect(doc.transient.shown().overrides!.element_a).toEqual({
+    name: 'painted',
+    parentId: 'element_b',
+  })
+  expect(doc.transient.shown().transforms).toEqual({ element_a: at(1), wall_a: at(2) })
+  doc.transient.publish('hand', {
+    overrides: { element_a: { parentId: 'element_b' }, element_b: { parentId: 'element_a' } },
+    transforms: { element_a: at(1) },
+  })
+  const parents = Object.values(doc.transient.shown().overrides!).map(({ parentId }) => parentId)
+  expect(parents.filter(Boolean).length).toBeLessThan(2)
+})
+
 test('a preview that repeats is told once, unless another owner came over it', () => {
   const doc = fixture()
   let told = 0

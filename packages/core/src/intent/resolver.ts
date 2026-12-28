@@ -1,5 +1,6 @@
 import { wallSupportForNodes } from '../lib/opening-floor-datum'
 import { itemFrame } from '../procedural-items/node-frames'
+import { isKindKnown } from '../registry/registry'
 import { surfaceHostOf } from '../registry/surface-host'
 import { indexedNodeRecord } from '../runtime/node-queries'
 import { ELEMENT_ACTIVATIONS, elementBaseKind, isNativeWall } from '../schema/element-base-kinds'
@@ -10,6 +11,7 @@ import { getLevelElevations, getStoredLevelHeight, isLevelNode } from '../servic
 import { circulationExtent, circulationFlights, ownsVerticalExtent } from '../systems/circulation'
 import { asFollower } from '../systems/wall/wall-top'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
+import { ancestorOfKind } from './ancestry'
 import {
   bindingEntries,
   boundTop,
@@ -62,24 +64,10 @@ export function wouldCycle(get: IntentGet, follower: string, target: string): bo
   }
   return false
 }
-export function ancestorOfKind(
-  get: IntentGet,
-  node: AnyNode | undefined,
-  kind: string,
-): string | undefined {
-  const seen = new Set<string>()
-  while (node && !seen.has(node.id)) {
-    if (node.type === kind) return node.id
-    seen.add(node.id)
-    node = node.parentId ? get(node.parentId) : undefined
-  }
-  return undefined
-}
-
 export function hasBuildingBase(node: AnyNode, get: IntentGet) {
   return (
     isElementNode(node) &&
-    elementBaseKind(node.type, ELEMENT_ACTIVATIONS)?.bimClass === 'transport-element' &&
+    elementBaseKind(node.type, ELEMENT_ACTIVATIONS)?.traits.includes('verticalTravel') &&
     get(node.containedIn ?? '')?.type === 'building'
   )
 }
@@ -108,6 +96,10 @@ export function validateBindings(reader: IntentReader, node: AnyNode, resolved =
   for (const { binding, feature, path } of bindingEntries(node)) {
     if (wouldCycle(reader.get, node.id, binding.target)) throw new BindingCycleError()
     const target = reader.get(binding.target)
+    if (path === 'surfaceBinding' && target && !isKindKnown(target)) {
+      const before = reader.previous?.(node.id) as (AnyNode & IntentFields) | undefined
+      if (!reader.previous || areSemanticValuesEqual(before?.surfaceBinding, binding)) continue
+    }
     if (
       !target ||
       !(
@@ -517,9 +509,24 @@ export function previewIntentFollowers(
     )
   }
 
+  const shown = indexedNodeRecord(previewGet, reader.byKind, reader.ids, true)
   for (const id of followers) {
     const original = reader.get(id)
     if (!original || !supportsIntent(original) || !('position' in original)) continue
+    // What hangs on a wall whose far end moves stays as it is.
+    const binding = 'surfaceBinding' in original ? original.surfaceBinding : undefined
+    const host = binding && previewGet(binding.target)
+    if (binding && host && surfaceFeatures(host, previewGet).includes(binding.feature)) {
+      const { parentId } = original
+      const turned = 'surfaceRotation' in original ? original.surfaceRotation : 0
+      const pose = resolveNodeSurfacePose(original, binding, parentId, shown, turned)
+      const was = [original.position, 'rotation' in original ? original.rotation : []].flat()
+      const now = [pose.position, pose.rotation].flat()
+      if (now.every((value, axis) => Math.abs(value - was[axis]!) < 1e-6)) {
+        followers.delete(id)
+        continue
+      }
+    }
 
     if (ownsVerticalExtent(original)) continue
     let nextX = original.position[0]
@@ -746,7 +753,11 @@ export function* resolveIntentSteps(
           : {}),
       }
     }
-    if ('surfaceBinding' in original && original.surfaceBinding) {
+    if (
+      'surfaceBinding' in original &&
+      original.surfaceBinding &&
+      isKindKnown(get(original.surfaceBinding.target)!)
+    ) {
       const pose = resolveNodeSurfacePose(
         original,
         original.surfaceBinding,

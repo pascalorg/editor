@@ -1,6 +1,6 @@
 import type { SiteNode } from '../schema/nodes/site'
 import { livePreviewsVisible } from '../store/live-previews'
-import useLiveTerrain from '../store/use-live-terrain'
+import { useDrawnTerrain } from '../store/use-live-terrain'
 import type { TerrainField } from './terrain-field'
 import { persistedTerrainFieldOf } from './terrain-source-persisted'
 
@@ -30,7 +30,7 @@ export function terrainFieldOf(
   site: (Pick<SiteNode, 'terrain'> & { id?: string }) | null | undefined,
 ): TerrainField | null {
   if (site?.id && livePreviewsVisible()) {
-    const live = useLiveTerrain.getState().fieldOf(site.id)
+    const live = useDrawnTerrain.getState().fieldOf(site.id)
     if (live) return live
   }
   return persistedTerrainFieldOf(site)

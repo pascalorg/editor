@@ -28,13 +28,12 @@ import useInteractionScope from '../../store/use-interaction-scope'
 import { VIEW_3D } from '../../store/view-layout'
 import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
 import { ElevationArrows, outlineCentroid, useHandleScale } from './room-handles'
+import { SaidLabel } from './said-label'
 
 export const FOOTPRINT_HEIGHT_DRAG_LABEL = 'footprint-height'
 
 const PILL =
   'pointer-events-none flex items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-background/90 px-4 py-1.5 text-xs tabular-nums shadow-sm backdrop-blur'
-const NOTICE =
-  'pointer-events-none max-w-72 rounded-full border border-border/60 bg-background/95 px-3 py-1 text-center text-muted-foreground text-xs shadow-md backdrop-blur-md'
 
 /** The selected footprint floor (base plate), when it is the one selection in select mode. */
 function useSelectedFootprint(): SlabNode | null {
@@ -198,8 +197,8 @@ function FootprintHeightArrows({ plate }: { plate: SlabNode }) {
               </div>
             )}
             {(notice ?? hint) && (
-              <div className={NOTICE} data-footprint-height-notice role="status">
-                {notice ?? hint}
+              <div data-footprint-height-notice>
+                <SaidLabel>{notice ?? hint}</SaidLabel>
               </div>
             )}
           </div>

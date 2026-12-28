@@ -8,9 +8,9 @@ import {
   ROOM_TYPES,
   sceneRegistry,
   subscribeLibraryMaterials,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useInteractive,
-  useLiveNodeOverrides,
-  useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
@@ -231,7 +231,7 @@ export function useDaylightRooms() {
       const nodes = useScene.document.retainedView().nodes
       const lampIds = lampNodeIds()
       const movingIds = new Set<string>()
-      for (const [id, patch] of useLiveNodeOverrides.getState().overrides) {
+      for (const [id, patch] of useDrawnOverrides.getState().overrides) {
         const node = nodes[id as keyof typeof nodes]
         if (node && nodeRoomChanged({ ...node, ...patch }, node, lampIds.has(id))) {
           movingIds.add(id)
@@ -239,7 +239,7 @@ export function useDaylightRooms() {
             movingIds.add(node.parentId)
         }
       }
-      for (const id of useLiveTransforms.getState().transforms.keys()) {
+      for (const id of useDrawnTransforms.getState().transforms.keys()) {
         const node = nodes[id as keyof typeof nodes]
         if (node && nodeRoomChanged(undefined, node, lampIds.has(id))) {
           movingIds.add(id)
@@ -301,8 +301,8 @@ export function useDaylightRooms() {
           if (changed.size) invalidate(changed, false, previous.nodes)
         }
       }),
-      useLiveNodeOverrides.subscribe(transientChanged),
-      useLiveTransforms.subscribe(transientChanged),
+      useDrawnOverrides.subscribe(transientChanged),
+      useDrawnTransforms.subscribe(transientChanged),
       subscribeLampFeeds(lampsChanged),
       useItemLightPool.subscribe((next, previous) => {
         if (next.registrations !== previous.registrations) lampsChanged()
@@ -463,7 +463,7 @@ export function useDaylightRooms() {
         performance.now() < s.wheelUntil ||
         viewer.inputDragging ||
         s.moving ||
-        useLiveTransforms.getState().transforms.size > 0
+        useDrawnTransforms.getState().transforms.size > 0
       // cameraDragging includes transitions until rest; damping must not throttle committed edits.
       // Only rendered producer frames may observe level motion. Task observations must not
       // consume it and mistake two checks between animation frames for a stable level.

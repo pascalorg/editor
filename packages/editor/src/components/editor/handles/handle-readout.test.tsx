@@ -36,9 +36,9 @@ test('in plan a label under the dragged end keeps clear of what the pointer says
       />
     </svg>,
   )
-  // The last line's own baseline; the lines before it stack up from there.
-  const from = Number(reason.match(/<text[^>]* y="(-?\d+)"/)![1])
-  const steps = [...reason.matchAll(/dy="(-?\d+)"/g)].map(([, dy]) => Number(dy))
-  expect(from + steps.reduce((sum, dy) => sum + dy, 0)).toBeLessThan(0)
+  // Its lines stack up from the foot of the box.
+  const [, height, y] = reason.match(/foreignObject height="(\d+)"[^>]* y="(-?\d+)"/)!
+  expect(reason).toContain('items-end')
+  expect(Number(y) + Number(height)).toBeLessThan(0)
   expect(below!.top).toBeGreaterThan(0)
 })

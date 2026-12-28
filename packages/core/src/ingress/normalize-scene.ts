@@ -6,8 +6,8 @@ import { parseStoredNode } from './stored-node'
 
 export { parseStoredNode } from './stored-node'
 
-import { retainIntentIndexes } from '../intent/graph'
 import { IntentIndexes } from '../intent/indexes'
+import { retainIntentIndexes } from '../intent/level-index'
 import { roofBehavior } from '../node-behaviors/roof-relations'
 import { validateParsedElementRelations } from '../registry/validate-relations'
 import {
@@ -331,10 +331,9 @@ function* upgradeFamilySteps<T extends StoredScene>(
   const strict = options.strict ?? strictSceneUpgrades()
   // A stored fragment can be detached while it waits for placement. Only
   // strict spatial documents have an owner for every historic boundary.
+  const handedIn = options.strict === true && !options.storedGraph
   const spatialDocument =
-    options.strict === true &&
-    !options.storedGraph &&
-    scene.rootNodeIds.some((id) => spatialOwner(scene.nodes[id] as AnyNode, 'storey'))
+    handedIn && scene.rootNodeIds.some((id) => spatialOwner(scene.nodes[id] as AnyNode, 'storey'))
   const profile = constructionProfile(options.elementBase)
   const { kinds } = profile
   const current = options.versions ?? profile.versions
@@ -649,6 +648,8 @@ function* upgradeFamilySteps<T extends StoredScene>(
           (key) => nodes[key] as AnyNode | undefined,
           profile,
           allowQuarantine,
+          // On an unknown host, what was held stays held and a scene handed in attaches nothing.
+          allowQuarantine && !scene.quarantine?.nodes[id] && !handedIn,
         )
       } catch (cause) {
         fail(id, sourceFamily(record(original[id])), cause)

@@ -37,7 +37,8 @@ export function initializeElevatorOpeningSync() {
   // What a loaded scene lacks is drawn, not saved: opening a scene is no edit.
   let disposed = false
   const applyLoaded = () => {
-    if (disposed) return
+    // Between two packets nothing is written. The load settles what it brings.
+    if (disposed || useScene.document.isPartialLoad) return
     useScene.transaction(() => useScene.document.settling(() => applyChanges(true)), {
       origin: 'host',
       history: 'ignore',

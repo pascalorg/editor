@@ -1140,6 +1140,7 @@ export {
   wallFaceScriptPlacement,
   wallFaceScriptRecord,
   wallFaceScriptSkirtingGap,
+  wallFaceScriptStretch,
 } from './lib/wall-face-script'
 export { wallGeometryHeights } from './lib/wall-geometry-heights'
 export { continuousWallCuts, wallThroughCuts } from './lib/wall-through-cuts'
@@ -1202,7 +1203,7 @@ export type {
 export * from './registry'
 export { builtinEditRules, registerBuiltinEditRules } from './registry/builtin-edit-rules'
 export { coreDefinition, coreDefinitions, isManagedColumn } from './registry/core-definitions'
-export { capabilityOf } from './registry/registry'
+export { capabilityOf, declaredClass } from './registry/registry'
 // Exported here rather than from the registry barrel: that barrel is
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
@@ -1311,6 +1312,7 @@ export {
   type ScenePreview,
   subscribeScenePreview,
 } from './store/scene-preview'
+export { posedNode, shownHosted, shownNode, useShownNode } from './store/shown-tree'
 export { leaveInspectedField, useInspectedField } from './store/use-inspected-field'
 export {
   type ControlValue,
@@ -1329,14 +1331,21 @@ export {
 export { useLiveNode, withHostLocalTransform } from './store/use-live-node'
 export {
   default as useLiveNodeOverrides,
+  getDrawnNode,
   getEffectiveNode,
   type LiveNodeOverrides,
+  useDrawnOverrides,
 } from './store/use-live-node-overrides'
 export {
   default as useLiveTerrain,
   type LiveTerrainStroke,
+  useDrawnTerrain,
 } from './store/use-live-terrain'
-export { default as useLiveTransforms, type LiveTransform } from './store/use-live-transforms'
+export {
+  default as useLiveTransforms,
+  type LiveTransform,
+  useDrawnTransforms,
+} from './store/use-live-transforms'
 export {
   type ApplySceneSnapshotOptions,
   acquireSceneReadOnlyLease,
@@ -1506,9 +1515,10 @@ export {
 } from './systems/stair/stair-clearance'
 export {
   resolveArcStairConstruction,
-  resolveStairConstruction,
+  resolveStairArcLayout,
   resolveStraightStairConstruction,
   type StairArcConstructionPiece,
+  type StairArcStep,
   type StairConstructionPiece,
   stairArcSliceCount,
   stairConstructionError,
@@ -1536,11 +1546,7 @@ export {
   stairDeckLevelId,
   stairFootprintAABB,
 } from './systems/stair/stair-footprint'
-export {
-  resolveStairArcDimensions,
-  resolveStairArcLayout,
-  type StairArcStep,
-} from './systems/stair/stair-layout'
+export { resolveStairArcDimensions } from './systems/stair/stair-layout'
 export {
   changedStairOpeningOwners,
   syncAutoStairOpenings,
@@ -1582,6 +1588,7 @@ export {
   inferStairStructure,
   type ResolvedStairConstruction,
   type ResolvedStairStructure,
+  resolveStairConstruction,
   resolveStairStringerLayout,
   resolveStairStructure,
   STAIR_CODE,
@@ -1689,7 +1696,6 @@ export {
   wallTypeCoreOf,
 } from './systems/wall/wall-assembly'
 export { initializeWallLayout } from './systems/wall/wall-authoring'
-export { isConnectorAsMade } from './systems/wall/wall-connector'
 export {
   constrainWallCurveOffsetToAvoidIntersections,
   getClampedWallCurveOffset,
@@ -1827,6 +1833,7 @@ export {
 } from './systems/wall/wall-top'
 export {
   findOpenWallEnds,
+  openWallEnds,
   planJoinOpenWallEnd,
   planSeparatorInsertion,
   planWallEndRejoins,
@@ -1854,6 +1861,8 @@ export {
   cloneSceneGraph,
   forkSceneGraph,
   freshCopyId,
+  hasUndeclaredLink,
+  neededNodes,
   remapElementReferences,
 } from './utils/clone-scene-graph'
 export * from './utils/measurement-format'

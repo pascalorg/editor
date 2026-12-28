@@ -147,4 +147,7 @@ const useLiveTerrain = createTransientFacade<LiveTerrainState>(
   }),
 )
 
+/** For what draws the scene. */
+export const useDrawnTerrain = useLiveTerrain.drawn
+
 export default useLiveTerrain

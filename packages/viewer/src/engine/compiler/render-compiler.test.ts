@@ -127,6 +127,7 @@ test('edits replace only affected pages atomically, reject stale results and res
   const next = { epoch: 'test', sequence: 2 }
   c.expectRevision(next)
   expect(c.apply({ revision, upsert: [entry(0, 90)] })).toBe(false)
+  expect(c.apply({ revision: { ...next, sequence: 3 }, upsert: [entry(0, 90)] })).toBe(false)
   expect(c.identity.slots.get(entry(0).key)!.primitive.matrix.elements[12]).toBe(0)
   c.apply({ revision: next, upsert: [entry(0, 2)] })
   expect(c.stats.rebuiltPages).toBe(1)
@@ -802,7 +803,7 @@ test('a daylight glass scan over 50k compiled parts fits in a frame', async () =
 })
 
 test('budgeted page uploads let other task work run before publication', async () => {
-  const { postTask } = await import('../../lib/yield-task')
+  const { postTask } = await import('@pascal-app/core/yield-task')
   const c = compiler()
   c.workers = { run: async () => ({}) }
   let now = 0,
@@ -1694,3 +1695,61 @@ for (const mode of ['merged', 'batched', 'separate'] as const) {
     }
   })
 }
+
+test('the box kept of a storey follows pages that land in the background', async () => {
+  const c = compiler()
+  c.workers = { run: async () => ({}) }
+  const at = (x: number, index: number, storeyId = 'level_a') => ({
+    ...entry(index, x),
+    nodeId: `column_${index}`,
+    storeyId,
+    repeated: true,
+  })
+  const spans = () =>
+    ['level_a', 'level_b'].map((id) => {
+      const box = new Box3()
+      c.expandStoreyBounds(id, box)
+      return box.isEmpty() ? null : [box.min.x, box.max.x]
+    })
+  // The box is asked for at each step of an upload too, so that a half landed one would be kept.
+  const land = async (patch: Partial<Parameters<typeof c.applyAsync>[0]>, on = revision) => {
+    const before = spans()
+    const started = performance.now()
+    const clock = spyOn(performance, 'now').mockImplementation(() => started + 10 * ticks++)
+    let ticks = 0
+    try {
+      expect(
+        await c.applyAsync({ revision: on, upsert: [], ...patch }, async () => {
+          expect(spans()).toEqual(before)
+        }),
+      ).toBe(true)
+    } finally {
+      clock.mockRestore()
+    }
+    return spans()
+  }
+  try {
+    const parts = [at(0, 0), at(200, 1), at(400, 2)]
+    expect(await land({ upsert: parts })).toEqual([[-0.5, 400.5], null])
+    // Prepared before more of the scene was read, and landed after.
+    c.expectRevision({ ...revision, sequence: 2 }, true)
+    expect(await land({ upsert: [at(600, 3)] })).toEqual([[-0.5, 600.5], null])
+    c.preview(parts[0]!.key, new Matrix4().makeTranslation(-50, 0, 0))
+    expect(spans()).toEqual([[-50.5, 600.5], null])
+    // The part on its way to another place still stands where the hand holds it.
+    expect(await land({ upsert: [at(-20, 0)] })).toEqual([[-50.5, 600.5], null])
+    c.preview(parts[0]!.key, null)
+    expect(spans()).toEqual([[-20.5, 600.5], null])
+    // To another storey, and gone.
+    expect(await land({ upsert: [at(600, 3, 'level_b')] })).toEqual([
+      [-20.5, 400.5],
+      [599.5, 600.5],
+    ])
+    expect(await land({ upsert: [], remove: [parts[2]!.key] })).toEqual([
+      [-20.5, 200.5],
+      [599.5, 600.5],
+    ])
+  } finally {
+    c.clear()
+  }
+})

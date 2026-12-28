@@ -5,9 +5,9 @@ import {
   type AnyNodeId,
   emitter,
   sceneRegistry,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useInteractive,
-  useLiveNodeOverrides,
-  useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -20,6 +20,7 @@ import {
   isLegacyIntentFollowerPreviewActive,
   isNodeRevealing,
   levelVisibilityKey,
+  liveFrameNodes,
   PERF_OVERLAY_ENABLED,
   pendingPerfWork,
   publishPerfBatchStats,
@@ -253,7 +254,7 @@ let visibilityNodes: unknown
 
 function updateBatchVisibility() {
   const viewer = useViewer.getState()
-  const nodes = useScene.getState().nodes
+  const nodes = liveFrameNodes()
   const family = xrayActive(viewer) ? viewer.xrayFamily : null
   if (family === visibilityFamily && (family === null || nodes === visibilityNodes)) return
   visibilityFamily = family
@@ -272,7 +273,7 @@ function updateBatchVisibility() {
 export function subscribeBatchInteractions(invalidate: () => void): () => void {
   // A gesture or release on a host moves what it carries too.
   const changed = (nodeId: string) => {
-    const nodes = useScene.getState().nodes
+    const nodes = liveFrameNodes()
     const ids = new Set<string>()
     if (batchableConfig(nodes[nodeId as AnyNodeId]) || store.has(nodeId)) ids.add(nodeId)
     addBatchableDescendants(nodeId, nodes, ids)
@@ -302,7 +303,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
       invalidate()
     }
   })
-  const unsubscribeTransforms = useLiveTransforms.subscribe((state, previous) => {
+  const unsubscribeTransforms = useDrawnTransforms.subscribe((state, previous) => {
     for (const nodeId of state.transforms.keys()) {
       if (!previous.transforms.has(nodeId)) changed(nodeId)
     }
@@ -311,7 +312,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     }
   })
   // A live override on a host tints what it carries; its end may batch them again.
-  const unsubscribeOverrides = useLiveNodeOverrides.subscribe((state, previous) => {
+  const unsubscribeOverrides = useDrawnOverrides.subscribe((state, previous) => {
     if (state.overrides !== previous.overrides) invalidate()
   })
   const unsubscribePreviews = subscribeSlotPaintPreviews(changed)
@@ -320,7 +321,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
       changed(nodeId)
       return
     }
-    const nodes = useScene.getState().nodes
+    const nodes = liveFrameNodes()
     const ids = new Set<string>()
     if (batchableConfig(nodes[nodeId as AnyNodeId]) || store.has(nodeId)) ids.add(nodeId)
     addBatchableDescendants(nodeId, nodes, ids)
@@ -351,7 +352,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
 export function captureChangedNodes() {
   const dirty = useScene.getState().dirtyNodes
   if (dirty.size === 0) return
-  const nodes = useScene.getState().nodes
+  const nodes = liveFrameNodes()
   for (const id of dirty) {
     const node = nodes[id]
     if (!node || observedDirtyNodes.get(id) === node) continue
@@ -400,8 +401,8 @@ const settleWindow = createBatchSettleWindow(NODE_BATCH_SETTLE_MS)
 function batchSettleMs(): number {
   return settleWindow.delay(
     useViewer.getState().inputDragging ||
-      useLiveNodeOverrides.getState().overrides.size > 0 ||
-      useLiveTransforms.getState().transforms.size > 0 ||
+      useDrawnOverrides.getState().overrides.size > 0 ||
+      useDrawnTransforms.getState().transforms.size > 0 ||
       hasActiveLegacyIntentFollowerPreview(),
   )
 }
@@ -451,9 +452,9 @@ function processBatchFrame(
   wakeRef: { current: ReturnType<typeof setTimeout> | null },
 ) {
   const nodeIds = getBatchableNodeIds()
-  const sceneNodes = useScene.getState().nodes
+  const sceneNodes = liveFrameNodes()
   const draggingLevels = new Set<string>()
-  for (const id of useLiveNodeOverrides.getState().overrides.keys()) {
+  for (const id of useDrawnOverrides.getState().overrides.keys()) {
     const node = sceneNodes[id as AnyNodeId]
     if (node?.type === 'wall' && node.parentId) draggingLevels.add(node.parentId)
   }
@@ -546,7 +547,7 @@ function processBatchFrame(
   // A live override on a batched node — a collaborator's remote drag, a
   // programmatic move — has no local selection to tint it; the batch copy
   // would freeze at the join pose while the real meshes move.
-  const liveOverrides = useLiveNodeOverrides.getState().overrides
+  const liveOverrides = useDrawnOverrides.getState().overrides
   if (liveOverrides.size > 0) {
     const affected = new Set<string>()
     for (const nodeId of liveOverrides.keys()) {
@@ -658,7 +659,7 @@ function processBatchFrame(
   waveDebug.runs++
   waveDebug.stale = staleNodes.size
   waveDebug.nullCandidates = 0
-  const overrides = useLiveNodeOverrides.getState()
+  const overrides = useDrawnOverrides.getState()
   for (const nodeId of staleNodes) {
     if (store.has(nodeId)) continue
     const node = sceneNodes[nodeId as AnyNodeId]
@@ -685,10 +686,10 @@ function processBatchFrame(
           dirty.has(descId as AnyNodeId) ||
           isNodeRevealing(descId) ||
           overrides.get(descId) !== undefined ||
-          useLiveTransforms.getState().get(descId) !== undefined,
+          useDrawnTransforms.getState().get(descId) !== undefined,
       ) ||
       overrides.get(nodeId) !== undefined ||
-      useLiveTransforms.getState().get(nodeId) !== undefined ||
+      useDrawnTransforms.getState().get(nodeId) !== undefined ||
       isSlotPaintPreviewActive(nodeId) ||
       isLegacyIntentFollowerPreviewActive(nodeId)
     ) {

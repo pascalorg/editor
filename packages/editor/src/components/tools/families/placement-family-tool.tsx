@@ -11,6 +11,7 @@ import {
   generateId,
   holdHiddenWallPointerEvents,
   keyTurn,
+  type LevelNode,
   levelBaseElevationAt,
   type NodeEvent,
   nodeAlignmentAnchors,
@@ -26,7 +27,7 @@ import {
   useScene,
   worldPoses,
 } from '@pascal-app/core'
-import { isTypingTarget, useViewer, useViewerEngine } from '@pascal-app/viewer'
+import { isLevelInView, isTypingTarget, useViewer, useViewerEngine } from '@pascal-app/viewer'
 import {
   type ComponentType,
   lazy,
@@ -54,10 +55,7 @@ import { isFreeRotatable, playRotationKeySFX } from '../../../lib/node-rotation'
 import { nodeWith } from '../../../lib/node-with'
 import { onePress } from '../../../lib/one-press'
 import { moveTo, onPlacementDragEnd } from '../../../lib/placement-drag-release'
-import {
-  createPlacementFamilyGesture,
-  placementUsesRigidPreview,
-} from '../../../lib/placement-family'
+import { createPlacementFamilyGesture, standsWhereProposed } from '../../../lib/placement-family'
 import { syncPlacementGridSurface } from '../../../lib/placement-grid-surface'
 import {
   type Grip,
@@ -78,6 +76,7 @@ import {
 import { less, pointerIn, poseOf, toLocal, toWorld, turnedOut } from '../../../lib/placement-scene'
 import { quantize } from '../../../lib/placement-snap'
 import type { RunningGesture } from '../../../lib/run-gesture'
+import { sayChanged } from '../../../lib/say-changed'
 import { createMovementSfxTick } from '../../../lib/sfx/movement-tick'
 import { triggerSFX } from '../../../lib/sfx-bus'
 import { placesOnSiteGround } from '../../../lib/site-ground-tools'
@@ -89,6 +88,7 @@ import useInteractionScope, { useMovingNode } from '../../../store/use-interacti
 import useOpeningGuides from '../../../store/use-opening-guides'
 import usePlacementPreview from '../../../store/use-placement-preview'
 import { VIEW_2D, VIEW_3D, visibleScene } from '../../../store/view-layout'
+import { RefusedOverlay } from '../shared/refused-overlay'
 import { DrawingFamilyMoveTool } from './drawing-family-move-tool'
 import { DrawingFamilyTool } from './drawing-family-tool'
 import { GeometryPreview } from './family-geometry-preview'
@@ -375,7 +375,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     /** Where it goes: this storey, or the one someone else moves it to while it is in hand. */
     let storey: string = levelId
     const { scope: hand } = useInteractionScope.getState()
-    const pickedOn = moving && 'storey' in hand ? hand.storey : undefined
+    let pickedOn = moving && 'storey' in hand ? hand.storey : undefined
     let stoodOn = stands ? findLevelAncestorId(node.id, useScene.getState().nodes) : null
     let takenBy: Pointer | null = null
     /** The node as it stood when it was taken. */
@@ -492,7 +492,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           landing,
           scope === 'building' ? levelId : next.node.parentId,
         )
-        const rigid = !!moving && next.valid && placementUsesRigidPreview(next.node, moving, family)
+        const rigid = stands && standsWhereProposed(moving)
         const shape = previewShape(next.node)
         if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
           shown = { node: next.node, valid: next.valid, rigid, shape }
@@ -699,7 +699,11 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       lost = null
       const nodes = useScene.getState().nodes
       const on = stoodOn && findLevelAncestorId(node.id, nodes)
-      if (on && on !== stoodOn) storey = stoodOn = on
+      if (on && on !== stoodOn) {
+        storey = stoodOn = pickedOn = on
+        // Kept in hand, for when the storey worked on changes next.
+        useInteractionScope.getState().update({ storey: on })
+      }
       if (
         grip &&
         nodes !== asked &&
@@ -937,7 +941,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       // top read as the floor below) nor a farther face of theirs (the wall behind a shelf).
       // The canvas surface query decides.
       if (now.refused.has(event.node.id)) return false
-      const normal = normalOf(event, faceNormal)
+      let normal = normalOf(event, faceNormal)
+      // A sheet seen from its back, as a ceiling is from the room, looks at who sees it.
+      if (normal && ray && new Vector3(...normal).dot(new Vector3(...ray.direction)) > 0)
+        normal = less([0, 0, 0], normal)
       const through =
         ray &&
         throughCarried(ray, {
@@ -1003,14 +1010,23 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       running = null
       preview(null)
     }
+    /** Let go where another hand shows it elsewhere: that is no place anyone saw it go to. */
+    const isOvertaken = () => {
+      if (!moving || !running?.overtaken(node.id)) return false
+      press.answer()
+      cancel()
+      sayChanged()
+      return true
+    }
     const gridClick = (e: GridEvent) => {
       const native = nativeOf(e)
-      if (!press.isAnswered() && (lifts || !(native?.ctrlKey || native?.metaKey)))
+      if (!press.isAnswered() && (lifts || !(native?.ctrlKey || native?.metaKey)) && !isOvertaken())
         onFloor(native, { click: !navigates(native), floor: () => applyGrid(e) })
     }
     const hitClick = (e: NodeEvent) => {
       const native = nativeOf(e)
       if (press.isAnswered() || (!lifts && (native?.ctrlKey || native?.metaKey))) return
+      if (isOvertaken()) return e.stopPropagation()
       if ((e.node.id === node.id && last) || hit(e)) {
         answer()
         // This click came with the release: the browser's own must not land on what is behind.
@@ -1144,6 +1160,18 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       finish()
       selectReleasedNode(moving)
     }
+    /** An edit took back what was shown: it is shown anew, or can no longer be. */
+    const meanwhile = (origin: string) => {
+      const { nodes } = useScene.getState()
+      if (!moving || committed || !running) return
+      const there = nodes[node.id]
+      if (there && !running.withdrawn) return
+      const on = nodes[findLevelAncestorId(node.id, nodes) ?? ''] as LevelNode | undefined
+      const seen = !on || isLevelInView(on, nodes, useViewer.getState())
+      if (there && seen && (!last?.host || nodes[last.host.id])) return again()
+      if (!disposed) cancel()
+      if (origin !== 'local') sayChanged()
+    }
     const toolCancel = () => {
       markToolCancelConsumed()
       if (moving || !controller.proposal()) return cancel()
@@ -1175,6 +1203,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       putDown(event)
     }
     const putDown = (event: PointerEvent) => {
+      if (isOvertaken()) return
       // Dragged in one movement, it can have heard of none before this.
       if (!last && !lost && grabbed && travelled(event))
         if (overPlan(event)) planMove(event)
@@ -1219,34 +1248,57 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         stops.push(holdHiddenWallPointerEvents())
       if (moving) {
         // What is carried is seen through, with everything on it: its parts may be drawn apart from it.
-        const carried: string[] = [moving.id]
-        for (const id of carried) {
-          if (engine) stops.push(engine.compiler.suppressPicking(id))
-          const part = useScene.document.get(id)
-          if (part && 'children' in part) carried.push(...(part.children as string[]))
-        }
+        const seenThrough = new Map<string, (() => void)[]>()
         const suppressed = new WeakSet<Object3D>()
-        const suppressTree = (object: Object3D) => {
+        const suppressTree = (object: Object3D, undo: (() => void)[]) => {
           if (object.userData.compilerStandIn || suppressed.has(object)) return
           suppressed.add(object)
           const original = object.raycast
           object.raycast = () => {}
-          const onChildAdded = (event: { child: Object3D }) => suppressTree(event.child)
+          const onChildAdded = (event: { child: Object3D }) => suppressTree(event.child, undo)
           object.addEventListener('childadded', onChildAdded)
-          stops.push(() => {
+          undo.push(() => {
+            suppressed.delete(object)
             object.raycast = original
             object.removeEventListener('childadded', onChildAdded)
           })
-          for (const child of object.children) suppressTree(child)
+          for (const child of object.children) suppressTree(child, undo)
         }
-        for (const id of carried) {
-          const object = sceneRegistry.nodes.get(id)
-          if (object) suppressTree(object)
+        const passThrough = (id: string) => {
+          const undo = seenThrough.get(id)
+          const object = undo && sceneRegistry.nodes.get(id)
+          if (object) suppressTree(object, undo)
         }
+        // Someone else may take a part off it, or put one on it, while it is carried.
+        const carry = () => {
+          const carried = new Set<string>([moving.id])
+          for (const id of carried) {
+            const part = useScene.document.get(id as never)
+            if (part && 'children' in part)
+              for (const child of part.children as string[]) carried.add(child)
+          }
+          for (const [id, undo] of seenThrough)
+            if (!carried.has(id)) {
+              seenThrough.delete(id)
+              for (const stop of undo) stop()
+            }
+          for (const id of carried)
+            if (!seenThrough.has(id)) {
+              seenThrough.set(id, engine ? [engine.compiler.suppressPicking(id)] : [])
+              passThrough(id)
+            }
+        }
+        carry()
+        stops.push(
+          () => [...seenThrough.values()].flat().forEach((stop) => void stop()),
+          useScene.document.subscribe(carry),
+          sceneRegistry.onMountChange(passThrough),
+        )
       }
       preview(null)
       if (moving) syncPlacementGridSurface(node, useScene.getState().nodes)
       stops.push(
+        useScene.document.subscribe(({ origin }) => queueMicrotask(() => meanwhile(origin))),
         onPlacementDragEnd(putDown, cancel),
         useEditor.subscribe((state, previous) => {
           if (
@@ -1282,7 +1334,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
   return (
     <>
       <PlacementFloorProjection ref={ghostProjection} />
-      {!ghost.rigid && (
+      {ghost.rigid ? (
+        !ghost.valid && <RefusedOverlay id={ghost.node.id} />
+      ) : (
         <group name="placement-preview" ref={ghostGroup}>
           <Suspense fallback={null}>
             <Preview node={ghost.node} invalid={!ghost.valid} />

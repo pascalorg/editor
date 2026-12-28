@@ -605,7 +605,6 @@ export function nodeGeometryChanged(
     if (key === 'metadata') {
       if (
         mode !== 'shadow' &&
-        (a.type === 'wall' || a.type === 'separator') &&
         (a.metadata as any)?.roomBoundary !== (b.metadata as any)?.roomBoundary
       )
         return true

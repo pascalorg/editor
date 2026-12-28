@@ -3,7 +3,7 @@ import {
   allowedAssetUrl,
   coreDefinitions,
   type FloorplanGeometry,
-  getEffectiveNode,
+  posedNode,
 } from '@pascal-app/core'
 import {
   evaluateRecipe,
@@ -73,7 +73,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     },
     ceilingCut: {
       buildCeilingHole: (n) => {
-        const node = getEffectiveNode(n as unknown as ProceduralItemNode)
+        const node = posedNode(n as unknown as ProceduralItemNode)
         return node.visible === false ? null : proceduralCeilingHole(node)
       },
     },

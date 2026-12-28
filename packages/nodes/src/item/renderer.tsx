@@ -498,16 +498,9 @@ const ItemBody = ({ node }: { node: ItemNode }) => {
 export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
   const node = useLiveNode(storeNode)
   const content = <ItemBody node={node} />
-  // A floor-exit override is still mounted beneath the stored block until commit.
-  const faceNode =
-    node.parentId !== storeNode.parentId &&
-    useScene.getState().nodes[node.parentId as AnyNodeId]?.type === 'level' &&
-    useScene.getState().nodes[storeNode.parentId as AnyNodeId]?.type === 'block'
-      ? storeNode
-      : node
-  if (!faceNode.surfaceBinding && faceNode.blockFaceId && faceNode.parentId) {
+  if (!node.surfaceBinding && node.blockFaceId && node.parentId) {
     return (
-      <BlockFaceHostFrame blockId={faceNode.parentId} faceId={faceNode.blockFaceId}>
+      <BlockFaceHostFrame blockId={node.parentId} faceId={node.blockFaceId}>
         {content}
       </BlockFaceHostFrame>
     )
@@ -664,26 +657,24 @@ const LoadedModelRenderer = ({
   const textures = useViewer((s) => s.textures)
   const colorPreset = useViewer((s) => s.colorPreset)
   const sceneMaterials = useScene((s) => s.materials)
-  // Freeze the interactive definition at mount — asset schemas don't change at runtime
-  const interactiveRef = useRef(node.asset.interactive)
 
   if (nodes.cutout) {
     nodes.cutout.visible = false
   }
 
   const handlers = useNodeEvents(node, 'item')
+  const { interactive } = node.asset
 
   useEffect(() => {
     if (!node.parentId) return
     useScene.getState().markDirty(node.parentId as AnyNodeId)
   }, [node.parentId])
 
+  // Another scene is loaded with the switches as they come.
+  const unset = useInteractive((state) => !(node.id in state.items))
   useEffect(() => {
-    const interactive = interactiveRef.current
-    if (!interactive) return
-    useInteractive.getState().initItem(node.id, interactive)
-    return () => useInteractive.getState().removeItem(node.id)
-  }, [node.id])
+    if (unset && interactive) useInteractive.getState().initItem(node.id, interactive)
+  }, [node.id, unset, interactive])
 
   useLayoutEffect(() => {
     const root = ref.current
@@ -744,7 +735,6 @@ const LoadedModelRenderer = ({
     notifyRoomMaterialsChanged(root)
   }, [shading, textures, colorPreset, node.slots, sceneMaterials])
 
-  const interactive = interactiveRef.current
   const animEffect =
     interactive?.effects.find((e): e is AnimationEffect => e.kind === 'animation') ?? null
   const lightEffects =

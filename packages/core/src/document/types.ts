@@ -50,11 +50,15 @@ export type DocumentCommit = CommitMeta & {
 export type Preview = {
   /** Read dependencies beyond the nodes drawn by this gesture. */
   inputIds?: readonly string[]
+  /** Of these nodes only the fields named are read: another edit of them leaves the preview up. */
+  inputFields?: Readonly<Record<string, readonly string[]>>
   terrain?: Readonly<Record<string, LiveTerrainStroke>>
   remoteTerrain?: Readonly<Record<string, RemoteLiveTerrainStroke>>
   transforms?: Readonly<Record<string, LiveTransform>>
   overrides?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   draftNodes?: readonly AnyNode[]
+  /** Nodes that would be there too, by id: drawn as those that are. */
+  added?: Readonly<Record<string, AnyNode>>
 }
 export interface DocumentReader {
   get(id: AnyNodeId): AnyNode | undefined

@@ -15,6 +15,7 @@ import {
   spatialGridManager,
   useRegistry,
   useScene,
+  useShownNode,
 } from '@pascal-app/core'
 import {
   frame,
@@ -71,6 +72,8 @@ class SvgNode extends Group {
 }
 extend({
   G: SvgNode,
+  ForeignObject: SvgNode,
+  Div: SvgNode,
   Rect: SvgNode,
   Polygon: SvgNode,
   Circle: SvgNode,
@@ -348,7 +351,7 @@ async function pointer(type: string, p: readonly number[]) {
 function RenderedScene({ levelId }: { levelId: AnyNodeId }) {
   const active = useMovingNode()
   useKeyboard()
-  const level = useScene((s) => s.nodes[levelId]) as LevelNode
+  const level = useShownNode(levelId) as LevelNode
   const ref = useRef<Group>(null!)
   useRegistry(levelId, 'level', ref)
   return (

@@ -1,7 +1,6 @@
 import {
   type AnyNode,
-  type AnyNodeId,
-  getEffectiveNode,
+  getDrawnNode,
   isNodeKindEnabled,
   nodeRegistry,
   sceneRegistry,
@@ -9,26 +8,31 @@ import {
 } from '@pascal-app/core'
 import type { ViewerEngine } from '../engine'
 
-export function canCompileNode(node: AnyNode, engine?: ViewerEngine | null): boolean {
-  if (engine?.compiler.islandNodes.has(node.id)) return false
+/**
+ * The node as it is drawn now and what draws it. Both come from the same node: a preview may give
+ * it another construction, and with it another builder. A worker is sent this node too.
+ */
+export function drawnNode(stored: AnyNode) {
+  const node = getDrawnNode(stored)
+  return { node, definition: nodeRegistry.forNode(node) }
+}
+
+/** Whether the compiler draws such a node, by its kind and by what this one is made of. */
+export function isCompiledNode(node: AnyNode): boolean {
   const definition = nodeRegistry.forNode(node)
   if (!definition || !isNodeKindEnabled(node.type, useScene.document.installedPlugins()))
     return false
-  const effective = getEffectiveNode(node)
-  if (definition.compiledGeometry) return definition.compiledGeometry.eligible?.(effective) ?? true
-  if (!definition.compiledAsset?.eligible(effective)) return false
-  if (
-    effective !== node &&
-    Object.keys(effective).some(
-      (key) =>
-        key !== 'position' &&
-        key !== 'rotation' &&
-        effective[key as keyof AnyNode] !== node[key as keyof AnyNode],
-    )
-  )
-    return false
+  if (definition.compiledGeometry) return definition.compiledGeometry.eligible?.(node) ?? true
+  return definition.compiledAsset?.eligible(node) ?? false
+}
+
+export function canCompileNode(node: AnyNode, engine?: ViewerEngine | null): boolean {
+  if (engine?.compiler.islandNodes.has(node.id)) return false
+  const { node: effective, definition } = drawnNode(node)
+  if (!isCompiledNode(effective)) return false
+  if (definition!.compiledGeometry) return true
   const parent = effective.parentId
-    ? useScene.document.get(effective.parentId as AnyNodeId)
+    ? useScene.document.transient.standing(effective.parentId)
     : undefined
   return !parent || parent.type === 'level' || parent.type === 'wall'
 }

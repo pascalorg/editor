@@ -3,7 +3,7 @@ import type { GeometryContext } from '../registry/types'
 import { BuildingNode, LevelNode, RockNode, SiteNode, SlabNode } from '../schema'
 import useLiveNodeOverrides from '../store/use-live-node-overrides'
 import useLiveTransforms from '../store/use-live-transforms'
-import { cutterContextNodes, withHostedCutterHoles } from './object-cuts'
+import { cutterContextNodes, getEffectiveCutterNode, withHostedCutterHoles } from './object-cuts'
 import { area } from './polygon-boolean'
 import { rockSlabHoles } from './rock-cuts'
 import { rockCentre } from './rock-outline'
@@ -198,7 +198,11 @@ describe('a floor cut mid-gesture', () => {
       parent: nodes[parentId as keyof typeof nodes],
       children: [],
       siblings: [],
-      resolve: (id: string) => nodes[id as keyof typeof nodes],
+      // As the viewer gives them: a builder itself reads only its context.
+      resolve: (id: string) => {
+        const node = nodes[id as keyof typeof nodes] as AnyNode | undefined
+        return node && getEffectiveCutterNode(node)
+      },
     }) as unknown as GeometryContext
 
   afterEach(() => {

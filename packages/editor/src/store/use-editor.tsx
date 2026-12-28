@@ -1966,12 +1966,12 @@ usePaintRegionMode.subscribe((state) => {
 })
 
 // Whatever tool holds it, a stored node someone else deletes leaves the hand.
-useScene.subscribe((scene, previous) => {
+useScene.subscribeChanges((scene, previous, changed) => {
   const { scope } = useInteractionScope.getState()
-  // Reading `nodes` hydrates the scene: only while something is in hand.
-  if (scope.kind !== 'moving' || scene.nodes === previous.nodes) return
+  if (scope.kind !== 'moving') return
   const id = scope.nodeId as AnyNodeId
-  if (previous.nodes[id] && !scene.nodes[id]) useEditor.getState().setMovingNode(null)
+  if (changed.has(id) && previous.nodes[id] && !scene.nodes[id])
+    useEditor.getState().setMovingNode(null)
 })
 
 // Published plugins read the 2D/3D navigation pose from the editor store; the shared store owns it.
