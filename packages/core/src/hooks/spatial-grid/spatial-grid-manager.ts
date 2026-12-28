@@ -4,6 +4,7 @@ import {
   getSlabSupportElevationForFootprint,
   pointInSolidSlab,
   selectSlabSupportForItem,
+  shouldIgnoreCompetingOriginSlab,
   slabSupportsItemFootprint,
 } from '../../lib/item-slab-support'
 import { resolveLevelId as resolveNodeLevelId } from '../../lib/node-ancestry'
@@ -1182,10 +1183,13 @@ export class SpatialGridManager {
         const otherMin = getSlabMinElevationForFootprint(other, footprint, otherPolygon)
         const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
         if (
-          maxElevation != null
-            ? otherMin > maxElevation + SUPPORT_ELEVATION_EPSILON &&
-              otherElevation >= slabMin - SUPPORT_ELEVATION_EPSILON
-            : otherElevation > supportElevation + SUPPORT_ELEVATION_EPSILON
+          shouldIgnoreCompetingOriginSlab(
+            otherMin,
+            otherElevation,
+            slabMin,
+            supportElevation,
+            maxElevation,
+          )
         ) {
           continue
         }

@@ -120,6 +120,38 @@ export type SlabSupportOptions = {
   preferredSlabId?: string | null
   /** Pointer-hit elevation cap: skip slabs strictly above this height + epsilon. */
   maxElevation?: number | null
+  /**
+   * Optional origin-floor cap passed only to `shouldIgnoreCompetingOriginSlab`
+   * when checking whether a sloped slab is crown-nicked (does not cap candidate
+   * eligibility). Used by multi-footprint pinned reads so overhead mezzanines
+   * above the node's genuine origin contact cannot mask a lower landing.
+   */
+  originFloorCap?: number | null
+}
+
+/**
+ * Whether a competing slab containing a footprint's origin should be ignored
+ * as an overhead surface when deciding if a sloped slab is crown-nicked.
+ * - Under a pointer cap (`maxElevation != null`), skip slabs lying above the
+ *   cap whose top sits at or above the sloped slab's minimum contact height
+ *   (so overhead mezzanines cannot mask a lower origin landing, while
+ *   intermediate landings strictly below the crown remain visible).
+ * - Uncapped, skip slabs strictly above the sloped slab's own contact height.
+ */
+export function shouldIgnoreCompetingOriginSlab(
+  otherMin: number,
+  otherElevation: number,
+  slabMin: number,
+  supportElevation: number,
+  maxElevation?: number | null,
+): boolean {
+  if (maxElevation != null) {
+    return (
+      otherMin > maxElevation + SUPPORT_ELEVATION_EPSILON &&
+      otherElevation >= slabMin - SUPPORT_ELEVATION_EPSILON
+    )
+  }
+  return otherElevation > supportElevation + SUPPORT_ELEVATION_EPSILON
 }
 
 /**
@@ -132,24 +164,38 @@ export function isSlabCrownNickedForFootprint(
   allSlabs: Iterable<SlabNode>,
   footprint: Footprint,
   getPolygon: SlabPolygonResolver,
+  maxElevation?: number | null,
 ): boolean {
   if (!hasSlabSlope(slab)) return false
   const renderedPolygon = getPolygon(slab)
   const [px, , pz] = footprint.position
   if (pointInSolidSlab(px, pz, renderedPolygon, slab.holes)) return false
+  const slabMin = getSlabMinElevationForFootprint(slab, footprint, renderedPolygon)
+  const supportElevation = getSlabSupportElevationForFootprint(slab, footprint, renderedPolygon)
   let originFloorElevation = Number.NEGATIVE_INFINITY
   for (const other of allSlabs) {
     if (other.id === slab.id) continue
     const otherPolygon = getPolygon(other)
     if (!slabSupportsItemFootprint(other, footprint, otherPolygon)) continue
     if (!pointInSolidSlab(px, pz, otherPolygon, other.holes)) continue
+    const otherMin = getSlabMinElevationForFootprint(other, footprint, otherPolygon)
     const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
+    if (
+      shouldIgnoreCompetingOriginSlab(
+        otherMin,
+        otherElevation,
+        slabMin,
+        supportElevation,
+        maxElevation,
+      )
+    ) {
+      continue
+    }
     if (otherElevation > originFloorElevation) originFloorElevation = otherElevation
   }
   return (
     originFloorElevation !== Number.NEGATIVE_INFINITY &&
-    getSlabMinElevationForFootprint(slab, footprint, renderedPolygon) >
-      originFloorElevation + SUPPORT_ELEVATION_EPSILON
+    slabMin > originFloorElevation + SUPPORT_ELEVATION_EPSILON
   )
 }
 
@@ -160,7 +206,7 @@ export function selectSlabSupportForItem(
   getPolygon: SlabPolygonResolver,
   options: SlabSupportOptions = {},
 ): SlabNode | undefined {
-  const { maxElevation, preferredSlabId } = options
+  const { maxElevation, originFloorCap, preferredSlabId } = options
   if (maxElevation == null && preferredSlabId === 'ground') return undefined
 
   const [px, , pz] = footprint.position
@@ -168,26 +214,20 @@ export function selectSlabSupportForItem(
     slab: SlabNode
     renderedPolygon: [number, number][]
     elevation: number
+    minElevation: number
     containsOrigin: boolean
   }> = []
-  let originFloorElevation = Number.NEGATIVE_INFINITY
 
   for (const slab of slabs) {
     const renderedPolygon = getPolygon(slab)
     if (!slabSupportsItemFootprint(slab, footprint, renderedPolygon)) continue
-    if (
-      maxElevation != null &&
-      getSlabMinElevationForFootprint(slab, footprint, renderedPolygon) >
-        maxElevation + SUPPORT_ELEVATION_EPSILON
-    ) {
+    const minElevation = getSlabMinElevationForFootprint(slab, footprint, renderedPolygon)
+    if (maxElevation != null && minElevation > maxElevation + SUPPORT_ELEVATION_EPSILON) {
       continue
     }
     const containsOrigin = pointInSolidSlab(px, pz, renderedPolygon, slab.holes)
     const elevation = getSlabSupportElevationForFootprint(slab, footprint, renderedPolygon)
-    if (containsOrigin && elevation > originFloorElevation) {
-      originFloorElevation = elevation
-    }
-    candidates.push({ slab, renderedPolygon, elevation, containsOrigin })
+    candidates.push({ slab, renderedPolygon, elevation, minElevation, containsOrigin })
   }
 
   let highest: SlabNode | undefined
@@ -197,15 +237,30 @@ export function selectSlabSupportForItem(
   let covering: SlabNode | undefined
   let coveringElevation = Number.NEGATIVE_INFINITY
 
-  for (const { slab, renderedPolygon, elevation, containsOrigin } of candidates) {
-    if (
-      originFloorElevation !== Number.NEGATIVE_INFINITY &&
-      hasSlabSlope(slab) &&
-      !containsOrigin &&
-      getSlabMinElevationForFootprint(slab, footprint, renderedPolygon) >
-        originFloorElevation + SUPPORT_ELEVATION_EPSILON
-    ) {
-      continue
+  for (const { slab, elevation, minElevation, containsOrigin } of candidates) {
+    if (hasSlabSlope(slab) && !containsOrigin) {
+      let originFloorElevation = Number.NEGATIVE_INFINITY
+      for (const other of candidates) {
+        if (!other.containsOrigin || other.slab.id === slab.id) continue
+        if (
+          shouldIgnoreCompetingOriginSlab(
+            other.minElevation,
+            other.elevation,
+            minElevation,
+            elevation,
+            originFloorCap ?? maxElevation,
+          )
+        ) {
+          continue
+        }
+        if (other.elevation > originFloorElevation) originFloorElevation = other.elevation
+      }
+      if (
+        originFloorElevation !== Number.NEGATIVE_INFINITY &&
+        minElevation > originFloorElevation + SUPPORT_ELEVATION_EPSILON
+      ) {
+        continue
+      }
     }
     if (slab.id === preferredSlabId) {
       preferred = slab

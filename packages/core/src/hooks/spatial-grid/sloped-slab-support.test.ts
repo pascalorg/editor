@@ -2104,21 +2104,41 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
               maxElevation: 1.1,
             }),
           ).toBeCloseTo(1.1, 6)
-          if (mezzElev === 4.5) {
-            const committed = resolveSupportSlabPatch(unpinnedItem, roundTripNodes, {
-              maxElevation: 1.1,
-            })
-            expect(committed.supportSlabId).toBe(ramp.id)
-            const committedNode = { ...unpinnedItem, ...committed }
-            expect(
-              getFloorPlacedElevation({
-                node: committedNode,
-                nodes: { ...roundTripNodes, [unpinnedItem.id]: committedNode },
-                position: committedNode.position,
-                rotation: committedNode.rotation,
-              }),
-            ).toBeCloseTo(1.1, 6)
-          }
+          const committed = resolveSupportSlabPatch(unpinnedItem, roundTripNodes, {
+            maxElevation: 1.1,
+          })
+          expect(committed.supportSlabId).toBe(ramp.id)
+          const committedNode = { ...unpinnedItem, ...committed }
+          const committedNodes = { ...roundTripNodes, [unpinnedItem.id]: committedNode }
+          expect(
+            getFloorPlacedElevation({
+              node: committedNode,
+              nodes: committedNodes,
+              position: committedNode.position,
+              rotation: committedNode.rotation,
+            }),
+          ).toBeCloseTo(1.1, 6)
+          expect(
+            itemFrame(committedNode, {
+              nodes: committedNodes,
+              parent: committedNodes[levelId],
+            }).position[1],
+          ).toBeCloseTo(1.1, 6)
+          expect(
+            floorUnderFootprints(
+              committedNode,
+              activeFootprints,
+              committedNode.position,
+              committedNodes,
+              levelId,
+              new Map(),
+            ),
+          ).toBeCloseTo(1.1, 6)
+          expect(
+            floorSupport(committedNodes, levelId)
+              .under(committedNode)
+              .map((s) => s.id),
+          ).toEqual([ramp.id])
         }
 
         // Fence preferred-host check under mezzanine at 4.05/4.1/4.5 with cap 3.95
@@ -2177,22 +2197,29 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
         }),
       ).toEqual({ supportSlabId: commitLanding.id })
 
-      // 8) floorSupport.under / electedIntentPlate is independent of footprint ordering
-      activeFootprints = [fp2, fp1]
-      const orderedNodes: Record<string, AnyNode> = {
-        [level.id]: { ...level, children: [ramp.id, lowLanding.id, pinnedItem.id] },
-        [ramp.id]: ramp,
-        [lowLanding.id]: lowLanding,
-        [pinnedItem.id]: pinnedItem,
+      // 8) floorSupport.under / electedIntentPlate is independent of footprint ordering,
+      // and pinned priority wins over a higher unpinned mid landing (2.0).
+      for (const order of [
+        [fp2, fp1],
+        [fp1, fp2],
+      ]) {
+        activeFootprints = order
+        const orderedNodes: Record<string, AnyNode> = {
+          [level.id]: { ...level, children: [ramp.id, midLanding.id, pinnedItem.id] },
+          [ramp.id]: ramp,
+          [midLanding.id]: midLanding,
+          [pinnedItem.id]: pinnedItem,
+        }
+        expect(
+          floorSupport(orderedNodes, levelId)
+            .under(pinnedItem)
+            .map((s) => s.id),
+        ).toEqual([ramp.id])
+        expect(electedIntentPlate(orderedNodes, pinnedItem)?.id).toBe(ramp.id)
       }
-      expect(
-        floorSupport(orderedNodes, levelId)
-          .under(pinnedItem)
-          .map((s) => s.id),
-      ).toEqual([ramp.id])
-      expect(electedIntentPlate(orderedNodes, pinnedItem)?.id).toBe(ramp.id)
 
-      // 9) Equal authored slab.elevation (0.1) landing vs sloped ramp crown nick: tie-break must NOT resurrect ramp
+      // 9) Equal authored slab.elevation (0.1) landing vs sloped ramp crown nick: tie-break must NOT resurrect ramp,
+      // including when another footprint legitimately sits at 4.1.
       activeFootprints = [fp2]
       const eqLanding = SlabNode.parse({
         ...lowLanding,
@@ -2211,7 +2238,42 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
           .map((s) => s.id),
       ).toEqual([eqLanding.id])
 
+      const fpFlush41 = {
+        position: [10.0, 0, 1.0] as [number, number, number],
+        dimensions: [0.5, 0.8, 0.5] as [number, number, number],
+        rotation: [0, 0, 0] as [number, number, number],
+      }
+      const farLanding41 = SlabNode.parse({
+        id: 'slab_cn_far_41',
+        parentId: levelId,
+        polygon: [
+          [9, 0],
+          [11, 0],
+          [11, 2],
+          [9, 2],
+        ],
+        elevation: 4.1,
+        thickness: 0.1,
+      })
+      activeFootprints = [fp2, fpFlush41]
+      const tieNodes41: Record<string, AnyNode> = {
+        [level.id]: {
+          ...level,
+          children: [ramp.id, eqLanding.id, farLanding41.id, pinnedItem.id],
+        },
+        [ramp.id]: ramp,
+        [eqLanding.id]: eqLanding,
+        [farLanding41.id]: farLanding41,
+        [pinnedItem.id]: pinnedItem,
+      }
+      expect(
+        floorSupport(tieNodes41, levelId)
+          .under(pinnedItem)
+          .map((s) => s.id),
+      ).toEqual([farLanding41.id])
+
       // 10) All-footprints-crown-nicked fallback returns lowLanding (0)
+      activeFootprints = [fp2]
       spatialGridManager.clearLevel(levelId)
       spatialGridManager.handleNodeCreated(ramp, levelId)
       spatialGridManager.handleNodeCreated(lowLanding, levelId)
@@ -2225,8 +2287,22 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       ).toBeCloseTo(0, 6)
 
       // 11) Base and platform plates are always flat (hasSlabSlope === false), while a manual
-      // sloped ramp crown nick is rejected cleanly and does not override higherFloor.
+      // sloped ramp crown nick is rejected cleanly and does not override higherFloor;
+      // a non-overlapping preferred base does not force platform precedence.
       const slopedBase = SlabNode.parse({ ...ramp, id: 'slab_cn_base_ramp', plateRole: 'base' })
+      const nonOverlappingBase = SlabNode.parse({
+        id: 'slab_cn_far_base',
+        parentId: levelId,
+        polygon: [
+          [20, 0],
+          [22, 0],
+          [22, 2],
+          [20, 2],
+        ],
+        elevation: 0,
+        thickness: 0.1,
+        plateRole: 'base',
+      })
       const plat = SlabNode.parse({
         ...lowLanding,
         id: 'slab_cn_plat',
@@ -2248,6 +2324,88 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
           preferredSlabId: ramp.id,
         })?.id,
       ).toBe(higherFloor.id)
+      expect(
+        selectSlabSupportForItem([nonOverlappingBase, plat, higherFloor], fp2, (s) => s.polygon, {
+          preferredSlabId: nonOverlappingBase.id,
+        })?.id,
+      ).toBe(higherFloor.id)
+
+      // 12) 3-footprint preferred-host commit must compare against completed accepted-slope expansion
+      // (fp1=0.6 on ramp, fp2=3.1 on ramp, fp3=1.0 on commitLanding, cap=1.1, preferred=commitLanding -> ramp 3.1).
+      const fpRamp06 = { ...fp1, position: [0.5, 0, 1.0] as [number, number, number] }
+      const fpRamp31 = { ...fp1, position: [3.0, 0, 1.0] as [number, number, number] }
+      const fpCommit10 = { ...fp1, position: [5.5, 0, 1.0] as [number, number, number] }
+      activeFootprints = [fpRamp06, fpRamp31, fpCommit10]
+      spatialGridManager.clearLevel(levelId)
+      spatialGridManager.handleNodeCreated(ramp, levelId)
+      spatialGridManager.handleNodeCreated(commitLanding, levelId)
+      expect(
+        getFloorPlacedElevation({
+          node: commitItem,
+          nodes: commitNodes,
+          position: commitItem.position,
+          rotation: commitItem.rotation,
+          maxElevation: 1.1,
+        }),
+      ).toBeCloseTo(3.1, 6)
+      expect(
+        resolveSupportSlabPatch(commitItem, commitNodes, {
+          preferredSlabId: commitLanding.id,
+          maxElevation: 1.1,
+        }),
+      ).toEqual({ supportSlabId: ramp.id })
+
+      // 13) Base-pinned multi-footprint intent preserves covering platform in both footprint orders.
+      const wideBase = SlabNode.parse({
+        id: 'slab_cn_wide_base',
+        parentId: levelId,
+        polygon: [
+          [0, 0],
+          [8, 0],
+          [8, 2],
+          [0, 2],
+        ],
+        elevation: 0,
+        thickness: 0.1,
+        plateRole: 'base',
+      })
+      const halfPlat = SlabNode.parse({
+        id: 'slab_cn_half_plat',
+        parentId: levelId,
+        polygon: [
+          [0, 0],
+          [4, 0],
+          [4, 2],
+          [0, 2],
+        ],
+        elevation: 0.5,
+        thickness: 0.1,
+        plateRole: 'platform',
+      })
+      const basePinnedItem = ItemNode.parse({
+        ...makeItem('item_cn_base_pin', 1.0, 1.0, wideBase.id),
+        parentId: levelId,
+      })
+      const fpOnPlat = { ...fp1, position: [1.0, 0, 1.0] as [number, number, number] }
+      const fpOffPlat = { ...fp1, position: [5.5, 0, 1.0] as [number, number, number] }
+      const basePlatNodes: Record<string, AnyNode> = {
+        [level.id]: { ...level, children: [wideBase.id, halfPlat.id, basePinnedItem.id] },
+        [wideBase.id]: wideBase,
+        [halfPlat.id]: halfPlat,
+        [basePinnedItem.id]: basePinnedItem,
+      }
+      for (const order of [
+        [fpOnPlat, fpOffPlat],
+        [fpOffPlat, fpOnPlat],
+      ]) {
+        activeFootprints = order
+        expect(
+          floorSupport(basePlatNodes, levelId)
+            .under(basePinnedItem)
+            .map((s) => s.id),
+        ).toEqual([halfPlat.id])
+        expect(electedIntentPlate(basePlatNodes, basePinnedItem)?.id).toBe(halfPlat.id)
+      }
     } finally {
       spatialGridManager.clearLevel(levelId)
       restoreRegistry()

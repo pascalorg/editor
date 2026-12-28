@@ -65,9 +65,10 @@ export function resolveSupportSlabPatch(
   if (options?.preferredSlabId === GROUND_SUPPORT_ID) {
     return { supportSlabId: GROUND_SUPPORT_ID }
   }
+  let deferredPreferredMax: number | null = null
   if (options?.preferredSlabId) {
     let preferredEligible = false
-    let preferredMaxElevation = Number.NEGATIVE_INFINITY
+    let preferredHostedMax = Number.NEGATIVE_INFINITY
     for (const footprint of footprints) {
       const position = footprint.position ?? (node as { position?: unknown }).position
       if (!Array.isArray(position) || position.length !== 3) continue
@@ -81,6 +82,7 @@ export function resolveSupportSlabPatch(
         maxElevation,
       )
       if (elevation !== null) {
+        if (elevation > preferredHostedMax) preferredHostedMax = elevation
         const preferredNode = activeSpatialGrid().getEffectiveSlabById(
           parent.id,
           options.preferredSlabId,
@@ -104,7 +106,6 @@ export function resolveSupportSlabPatch(
           elevation - slopeDrop <= maxElevation + SUPPORT_ELEVATION_EPSILON
         ) {
           preferredEligible = true
-          if (elevation > preferredMaxElevation) preferredMaxElevation = elevation
         }
       }
     }
@@ -112,29 +113,9 @@ export function resolveSupportSlabPatch(
       if (maxElevation == null || footprints.length <= 1) {
         return { supportSlabId: options.preferredSlabId }
       }
-      let otherMaxElevation = Number.NEGATIVE_INFINITY
-      for (const footprint of footprints) {
-        const position = footprint.position ?? (node as { position?: unknown }).position
-        if (!Array.isArray(position) || position.length !== 3) continue
-        const pos = position as [number, number, number]
-        const support = activeSpatialGrid().getSlabSupportForItem(
-          parent.id,
-          pos,
-          footprint.dimensions,
-          footprint.rotation,
-          maxElevation,
-        )
-        if (
-          support.slabId &&
-          support.slabId !== options.preferredSlabId &&
-          support.elevation > otherMaxElevation
-        ) {
-          otherMaxElevation = support.elevation
-        }
-      }
-      if (preferredMaxElevation >= otherMaxElevation - SUPPORT_ELEVATION_EPSILON) {
-        return { supportSlabId: options.preferredSlabId }
-      }
+      // Compare after the full election (including accepted-slope expansion)
+      // so uphill contacts on accepted slopes are never bypassed.
+      deferredPreferredMax = preferredHostedMax
     }
   }
 
@@ -208,6 +189,15 @@ export function resolveSupportSlabPatch(
         }
       }
     }
+  }
+
+  if (
+    deferredPreferredMax !== null &&
+    options?.preferredSlabId &&
+    deferredPreferredMax >=
+      (winner?.elevation ?? Number.NEGATIVE_INFINITY) - SUPPORT_ELEVATION_EPSILON
+  ) {
+    return { supportSlabId: options.preferredSlabId }
   }
 
   if (winner !== null) {

@@ -7,10 +7,12 @@ import { queryNodes, queryWalls } from '../runtime/node-queries'
 import type { AnyNode, SlabNode } from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 import { isGeneralElement } from '../schema/element-classes'
+import { hasSlabSlope } from '../systems/slab/slab-slope'
 import { SUPPORT_ELEVATION_EPSILON } from '../systems/slab/slab-support'
 import {
   getSlabSupportElevationForFootprint,
   isSlabCrownNickedForFootprint,
+  pointInSolidSlab,
   selectSlabSupportForItem,
   slabSupportsItemFootprint,
 } from './item-slab-support'
@@ -67,9 +69,21 @@ export function floorSupport(
     if (node.supportSlabId === GROUND_SUPPORT_ID) return []
     const boxes = standingFootprints(node, nodes)
     const named = slabs.find(({ id }) => id === node.supportSlabId)
+    let pinnedOriginCap: number | undefined
+    if (named && hasSlabSlope(named) && boxes.length > 1) {
+      const namedOutline = outlineOf(named)
+      let originMax = Number.NEGATIVE_INFINITY
+      for (const box of boxes) {
+        if (!pointInSolidSlab(box.position[0], box.position[2], namedOutline, named.holes)) continue
+        const elev = getSlabSupportElevationForFootprint(named, box, namedOutline)
+        if (elev > originMax) originMax = elev
+      }
+      if (originMax !== Number.NEGATIVE_INFINITY) pinnedOriginCap = originMax
+    }
     const elected = boxes.flatMap((box) => {
       const slab = selectSlabSupportForItem(slabs, box, outlineOf, {
         preferredSlabId: node.supportSlabId,
+        originFloorCap: pinnedOriginCap,
       })
       return slab
         ? [
@@ -81,7 +95,13 @@ export function floorSupport(
           ]
         : []
     })
-    const pinnedEntries = named ? elected.filter((entry) => entry.slab.id === named.id) : []
+    const pinnedEntries = named
+      ? elected.filter(
+          (entry) =>
+            entry.slab.id === named.id ||
+            (named.plateRole === 'base' && entry.slab.plateRole === 'platform'),
+        )
+      : []
     const topEntry = (pinnedEntries.length > 0 ? pinnedEntries : elected).reduce<
       { box: (typeof boxes)[number]; slab: SlabNode; elevation: number } | undefined
     >((best, entry) => (best && best.elevation >= entry.elevation ? best : entry), undefined)
@@ -103,7 +123,8 @@ export function floorSupport(
       boxes.some((box) => {
         const polygon = outlineOf(slab)
         if (!slabSupportsItemFootprint(slab, box, polygon)) return false
-        if (isSlabCrownNickedForFootprint(slab, slabs, box, outlineOf)) return false
+        if (isSlabCrownNickedForFootprint(slab, slabs, box, outlineOf, pinnedOriginCap))
+          return false
         const elevation = getSlabSupportElevationForFootprint(slab, box, polygon)
         return Math.abs(elevation - topEntry.elevation) <= SUPPORT_ELEVATION_EPSILON
       })

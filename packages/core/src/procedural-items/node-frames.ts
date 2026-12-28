@@ -4,6 +4,7 @@ import { floorConstructionLift, liftedManualSlab } from '../lib/floor-constructi
 import { floorFinishTopAt } from '../lib/floor-script'
 import {
   getSlabSupportElevationForFootprint,
+  pointInSolidSlab,
   selectSlabSupportForItem,
 } from '../lib/item-slab-support'
 import { getOpeningWallPlacement, getOpeningWallPlanPlacement } from '../lib/opening-floor-datum'
@@ -43,6 +44,7 @@ import type { WindowNode } from '../schema/nodes/window'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { resolveCeilingHeight } from '../services/level-height'
 import { getLevelElevations } from '../services/storey'
+import { hasSlabSlope } from '../systems/slab/slab-slope'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
 import { computeSegmentTransforms } from '../systems/stair/stair-footprint'
 import { getWallLocalFaceZ, getWallMountedItemZ } from '../systems/wall/wall-frame'
@@ -207,9 +209,37 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes'], builtinOnly = fa
   if (supportSlabId === 'ground') return ground
   const supports = levelSurfaces(nodes, levelId).supports()
   const supportSlabs = supports.slabs.map((slab) => liftedManualSlab(nodesRecord, slab))
+  if (!capability) return 0
+  const footprints = getFloorPlacedFootprints(capability, node, { nodes: nodesRecord })
+  const pinnedSlab =
+    supportSlabId && footprints.length > 1
+      ? supportSlabs.find((slab) => slab.id === supportSlabId)
+      : undefined
+  let pinnedOriginCap: number | undefined
+  if (pinnedSlab && hasSlabSlope(pinnedSlab)) {
+    const pinnedOutline = supports.outline(pinnedSlab)
+    let originMax = Number.NEGATIVE_INFINITY
+    for (const footprint of footprints) {
+      const resolvedFootprint = { ...footprint, position: footprint.position ?? position }
+      if (
+        !pointInSolidSlab(
+          resolvedFootprint.position[0],
+          resolvedFootprint.position[2],
+          pinnedOutline,
+          pinnedSlab.holes,
+        )
+      ) {
+        continue
+      }
+      const elev = getSlabSupportElevationForFootprint(pinnedSlab, resolvedFootprint, pinnedOutline)
+      if (elev > originMax) originMax = elev
+    }
+    if (originMax !== Number.NEGATIVE_INFINITY) pinnedOriginCap = originMax
+  }
   const supportFor = (footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 }) =>
     selectSlabSupportForItem(supportSlabs, footprint, supports.outline, {
       preferredSlabId: supportSlabId,
+      originFloorCap: pinnedOriginCap,
     })
   const onSlab = (
     slab: SlabNode,
@@ -221,8 +251,6 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes'], builtinOnly = fa
       ? finished!
       : getSlabSupportElevationForFootprint(slab, footprint, supports.outline(slab))
   }
-  if (!capability) return 0
-  const footprints = getFloorPlacedFootprints(capability, node, { nodes: nodesRecord })
   const elected = footprints.map((footprint) => {
     const resolvedFootprint = { ...footprint, position: footprint.position ?? position }
     return { slab: supportFor(resolvedFootprint), footprint: resolvedFootprint }
