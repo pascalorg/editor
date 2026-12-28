@@ -9,6 +9,7 @@ import {
   getCachedTopology,
   type LoopProbe,
   type MeshTopology,
+  topologyWork,
 } from './visual-lod-topology'
 
 function collectTransformedTris(
@@ -218,7 +219,7 @@ export function preservesTopologicalOpenings(
       const pts = p.samples?.length ? p.samples : ([[p.cx, p.cy, p.cz]] as const)
       let anyClear = false
       for (const [sx, sy, sz] of pts) {
-        if (consumeWork(workBudget, srcTriCost, true)) return false
+        if (consumeWork(workBudget, srcTriCost)) return false
         const ox = sx - h * p.nx,
           oy = sy - h * p.ny,
           oz = sz - h * p.nz
@@ -233,7 +234,7 @@ export function preservesTopologicalOpenings(
       const candTris = collectTransformedTris(candGeo, matrix)
       const candTriCost = candTris.length / 9
       for (const [ox, oy, oz, dx, dy, dz] of clearProbes) {
-        if (consumeWork(workBudget, candTriCost, true)) return false
+        if (consumeWork(workBudget, candTriCost)) return false
         if (segmentHitsAnyTri(ox, oy, oz, dx, dy, dz, candTris)) return false
       }
     }
@@ -252,7 +253,7 @@ export function preservesTopologicalOpenings(
       const sNorm = new THREE.Vector3(),
         sPt = new THREE.Vector3()
       for (const p of occludedHoles) {
-        if (consumeWork(workBudget, solidTriCost * 4, true)) return false
+        if (consumeWork(workBudget, solidTriCost * 4)) return false
         sNorm.set(p.nx, p.ny, p.nz)
         if (!isHoleSealedBySolidTris(p, undefined, sNorm, flushTol, p.diam, srcSolidTris, sPt)) {
           return false
@@ -372,9 +373,6 @@ export function hasUnbackedTopologicalOpenings(
     pt = new THREE.Vector3(),
     normal = new THREE.Vector3(),
     samplePt = new THREE.Vector3()
-  const fallbackDeadline = workBudget ? workBudget.deadlineMs : performance.now() + 600
-  const budgetExpired = () =>
-    workBudget ? consumeWork(workBudget, 0, true) : performance.now() > fallbackDeadline
   let useWorldCount = 0
 
   const needsWorldTopo = (worldMat: THREE.Matrix4, scale: number, baseTopo: MeshTopology) =>
@@ -385,7 +383,7 @@ export function hasUnbackedTopologicalOpenings(
     baseTopo.diag > 1e4
 
   for (const mesh of cMeshes) {
-    if (budgetExpired()) return true
+    if (consumeWork(workBudget, 0)) return true
     const baseTopo = getCachedTopology(mesh.geometry, topoCache)
     const instanced = mesh as THREE.InstancedMesh
     const instanceCount = instanced.isInstancedMesh ? instanced.count : 1
@@ -395,7 +393,7 @@ export function hasUnbackedTopologicalOpenings(
     if (instanced.isInstancedMesh && instanceCount > 1) {
       order = []
       for (let k = 0; k < instanceCount; k++) {
-        if ((k & 255) === 0 && (consumeWork(workBudget, 256, true) || budgetExpired())) return true
+        if ((k & 255) === 0 && consumeWork(workBudget, 256)) return true
         instanced.getMatrixAt(k, instance)
         world.multiplyMatrices(mesh.matrixWorld, instance)
         const scale = matrixMaxScale(world)
@@ -411,7 +409,7 @@ export function hasUnbackedTopologicalOpenings(
 
     const runCount = order ? order.length : instanceCount
     for (let idx = 0; idx < runCount; idx++) {
-      if (idx > 0 && budgetExpired()) return true
+      if (idx > 0 && consumeWork(workBudget, 0)) return true
       const k = order ? order[idx]!.k : idx
       if (instanced.isInstancedMesh) {
         instanced.getMatrixAt(k, instance)
@@ -425,6 +423,7 @@ export function hasUnbackedTopologicalOpenings(
       const useWorld = order ? order[idx]!.useWorld : needsWorldTopo(world, scale, baseTopo)
       if (!useWorld && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) continue
       if (!order && useWorld && ++useWorldCount > 32) return true
+      if (useWorld && consumeWork(workBudget, topologyWork(mesh.geometry))) return true
       const topo = useWorld ? extractMeshTopology(mesh.geometry, world) : baseTopo
       const effScale = useWorld ? 1 : scale
       if (topo.diag * effScale <= 1e-6) continue

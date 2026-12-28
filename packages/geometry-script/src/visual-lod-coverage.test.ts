@@ -388,7 +388,7 @@ test('effective LOD2 preserves heavy subdivided slots, perpendicular instances, 
       [0, 0],
       [10, 3],
       [20, 5],
-    ]) {
+    ] as const) {
       const origin = new Vector3((i - 10) * 0.1, 0.15 + shiftY + j * 0.14, 1).applyAxisAngle(
         Y_AXIS,
         rad,

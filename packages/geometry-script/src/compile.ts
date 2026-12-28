@@ -11,6 +11,7 @@ import { type Ring, union } from '@pascal-app/core/polygon-boolean'
 import {
   GEOMETRY_MANIFEST_MAX_BYTES,
   GEOMETRY_SCRIPT_MAX_BYTES,
+  type GeometryUvReport,
   LightGlow,
 } from '@pascal-app/core/schema'
 import * as THREE from 'three'
@@ -30,7 +31,12 @@ import {
   pipelineOptions,
   prepareAssetPipeline,
 } from './asset-compiler-pipeline'
-import { helperMeshIndices } from './auto-uv'
+import {
+  authoredTierSlots,
+  hasFiniteMeshData,
+  isFiniteAttribute,
+  isolateProxy,
+} from './authored-proxy'
 import { type Coverage, measureCoverage } from './coverage'
 import { cutToRegion, hostRegion } from './cut'
 import { inspectGlbEmbeddedTextures } from './embedded-texture-stats'
@@ -38,7 +44,7 @@ import { createOpticalMaterial, OPTICAL_PBR_PRESETS, opticalPreset } from './opt
 import { scriptPlainGeometry } from './plain-geometry'
 import { type ModuleTable, transformModule } from './transform'
 import { readUsageShape } from './usage-shape'
-
+import { inspectGeometryUvs, type UvDiagnostic } from './uv-report'
 import { compactDrawRange } from './visual-lods'
 
 export type { GeometryScriptMount }
@@ -62,24 +68,6 @@ export type GeometryScriptCompileInput = {
   usageShape?: boolean
 }
 
-export type GeometryUvReport = {
-  primitiveCount: number
-  missingTexcoord0: number
-  missingAoTexcoord: number
-  /** Scene paint can request UV2 after compilation, even on a previously unmapped material. */
-  missingUv2Slots: string[]
-}
-
-type UvDiagnostic = {
-  severity: 'warning'
-  code: 'missing_texcoord_0' | 'missing_ao_texcoord'
-  attribute: string
-  mesh: number
-  primitive: number
-  slot?: string
-  tier?: 1 | 2
-}
-
 type CompiledManifest = GeometryArtifactManifest & { uv?: GeometryUvReport }
 
 export type GeometryScriptCompileOutput = CompiledGeometryScript & {
@@ -90,7 +78,8 @@ export type GeometryScriptCompileOutput = CompiledGeometryScript & {
   diagnostics?: (UvDiagnostic | AssetCompilerDiagnostic)[]
 }
 
-export { GEOMETRY_SCRIPT_LIMITS }
+export type { GeometryUvReport }
+export { GEOMETRY_SCRIPT_LIMITS, inspectGeometryUvs }
 
 const csg = { ADDITION, Brush, DIFFERENCE, Evaluator, INTERSECTION, SUBTRACTION }
 
@@ -1174,77 +1163,6 @@ function sampleTransformClips(root: THREE.Object3D, clips: THREE.AnimationClip[]
   return sampled
 }
 
-type UvDocument = {
-  nodes?: { name?: string; mesh?: number; children?: number[] }[]
-  meshes?: {
-    primitives: { mode?: number; material?: number; attributes: Record<string, number> }[]
-  }[]
-  materials?: { name?: string; occlusionTexture?: { texCoord?: number } }[]
-}
-
-/** Audit the emitted attributes after clipping, merging and export. No UVs are synthesized. */
-export function inspectGeometryUvs(glb: ArrayBuffer) {
-  const view = new DataView(glb)
-  if (
-    glb.byteLength < 20 ||
-    view.getUint32(0, true) !== 0x46546c67 ||
-    view.getUint32(4, true) !== 2 ||
-    view.getUint32(8, true) !== glb.byteLength ||
-    view.getUint32(16, true) !== 0x4e4f534a
-  )
-    throw new Error('Expected binary glTF 2.0')
-  const json = new Uint8Array(glb, 20, view.getUint32(12, true))
-  const doc: UvDocument = JSON.parse(new TextDecoder().decode(json))
-  const helpers = helperMeshIndices(doc.nodes ?? [])
-  const diagnostics: UvDiagnostic[] = []
-  const missingUv2Slots = new Set<string>()
-  let primitiveCount = 0
-  let missingTexcoord0 = 0
-  let missingAoTexcoord = 0
-  for (const [mesh, entry] of (doc.meshes ?? []).entries()) {
-    if (helpers.has(mesh)) continue
-    for (const [primitive, part] of entry.primitives.entries()) {
-      if ((part.mode ?? 4) < 4) continue
-      primitiveCount++
-      const material = part.material === undefined ? undefined : doc.materials?.[part.material]
-      const slot = material?.name?.replace(/^slot_/, '')
-      if (part.attributes.TEXCOORD_0 === undefined) {
-        missingTexcoord0++
-        diagnostics.push({
-          severity: 'warning',
-          code: 'missing_texcoord_0',
-          attribute: 'TEXCOORD_0',
-          mesh,
-          primitive,
-          slot,
-        })
-      }
-      if (slot && part.attributes.TEXCOORD_2 === undefined) missingUv2Slots.add(slot)
-      // The exporter uses texture.channel directly. Default AO shares UV0 and its warning.
-      const channel = material?.occlusionTexture?.texCoord ?? 0
-      const attribute = `TEXCOORD_${channel}`
-      if (channel > 0 && part.attributes[attribute] === undefined) {
-        missingAoTexcoord++
-        diagnostics.push({
-          severity: 'warning',
-          code: 'missing_ao_texcoord',
-          attribute,
-          mesh,
-          primitive,
-          slot,
-        })
-      }
-    }
-  }
-  const uv: GeometryUvReport = {
-    primitiveCount,
-    missingTexcoord0,
-    missingAoTexcoord,
-    missingUv2Slots: [...missingUv2Slots],
-  }
-  return { uv, diagnostics }
-}
-
 /** Outlines keep at most this many corners; a 64-sided circle reads the same with 16. */
 const MAX_OUTLINE_POINTS = 16
 
@@ -1298,82 +1216,6 @@ function compactManifest(manifest: CompiledManifest): CompiledManifest {
     else break
   }
   return next
-}
-
-function hasCanonicalObject(candidate: THREE.Object3D, canonicalObjects: Set<THREE.Object3D>) {
-  let shared = false
-  candidate.traverse((child) => {
-    if (canonicalObjects.has(child)) shared = true
-  })
-  return shared
-}
-
-function isFiniteAttribute(
-  attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
-): boolean {
-  if ((attr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) {
-    const ib = attr as THREE.InterleavedBufferAttribute
-    for (let i = 0; i < ib.count; i++) {
-      for (let k = 0; k < ib.itemSize; k++) {
-        if (!Number.isFinite(ib.getComponent(i, k))) return false
-      }
-    }
-    return true
-  }
-  if ('isFloat16BufferAttribute' in attr && attr.isFloat16BufferAttribute) {
-    const array = (attr as THREE.Float16BufferAttribute).array
-    for (let i = 0; i < array.length; i++) {
-      if (!Number.isFinite(THREE.DataUtils.fromHalfFloat(array[i]!))) return false
-    }
-    return true
-  }
-  const array = (attr as THREE.BufferAttribute).array
-  for (let i = 0; i < array.length; i++) {
-    if (!Number.isFinite(array[i])) return false
-  }
-  return true
-}
-
-function hasFiniteMeshData(mesh: THREE.Mesh): boolean {
-  for (let i = 0; i < mesh.matrixWorld.elements.length; i++) {
-    if (!Number.isFinite(mesh.matrixWorld.elements[i])) return false
-  }
-  const instanced = mesh as THREE.InstancedMesh
-  if (instanced.isInstancedMesh) {
-    if (!Number.isInteger(instanced.count) || instanced.count < 0) return false
-    const matrices = instanced.instanceMatrix.array
-    for (let i = 0; i < instanced.count * 16; i++) {
-      if (!Number.isFinite(matrices[i])) return false
-    }
-    if (instanced.instanceColor && !isFiniteAttribute(instanced.instanceColor)) return false
-  }
-  const position = mesh.geometry.getAttribute('position')
-  if (!position || position.count <= 0) return false
-  const { start: drawStart, count: drawCount } = mesh.geometry.drawRange
-  if (!Number.isFinite(drawStart) || drawStart < 0 || Number.isNaN(drawCount) || drawCount < 0) {
-    return false
-  }
-  for (const attr of Object.values(mesh.geometry.attributes)) {
-    if (!isFiniteAttribute(attr)) return false
-  }
-  for (const targetAttrs of Object.values(mesh.geometry.morphAttributes)) {
-    for (const attr of targetAttrs) {
-      if (!isFiniteAttribute(attr)) return false
-    }
-  }
-  if (mesh.morphTargetInfluences) {
-    for (const weight of mesh.morphTargetInfluences) {
-      if (!Number.isFinite(weight)) return false
-    }
-  }
-  const index = mesh.geometry.index
-  if (index) {
-    for (let i = 0; i < index.count; i++) {
-      const v = index.getX(i)
-      if (!Number.isInteger(v) || v < 0 || v >= position.count) return false
-    }
-  }
-  return true
 }
 
 /**
@@ -1481,13 +1323,9 @@ export async function finishBuild({
         (m as THREE.SkinnedMesh).isSkinnedMesh || Object.keys(m.geometry.morphAttributes).length,
     )
   const canonicalObjects = new Set<THREE.Object3D>()
-  const canonicalGeometries = new Set<THREE.BufferGeometry>()
   const recordCanonical = (tree: THREE.Object3D) => {
     tree.traverse((child) => {
       canonicalObjects.add(child)
-      if ((child as THREE.Mesh).isMesh && (child as THREE.Mesh).geometry) {
-        canonicalGeometries.add((child as THREE.Mesh).geometry)
-      }
     })
   }
   recordCanonical(root)
@@ -1517,12 +1355,14 @@ export async function finishBuild({
   const plainGeometry = scriptPlainGeometry(root)
   const sha256 = await digest(glb)
   if (buildLod && candidates.length) {
+    const canonical = {
+      slotIds: new Set(conventions.slots.map((slot) => slot.id)),
+      drawnTriangles: conventions.drawnTriangles,
+    }
     for (const level of [1, 2] as const) {
       try {
-        const proxy = await buildLod(level)
-        if (!(proxy instanceof THREE.Object3D) || hasCanonicalObject(proxy, canonicalObjects)) {
-          continue
-        }
+        const proxy = isolateProxy(await buildLod(level), canonicalObjects)
+        if (!proxy) continue
         const limits = readConventions(proxy)
         if (
           limits.instances > GEOMETRY_SCRIPT_LIMITS.instances ||
@@ -1538,9 +1378,6 @@ export async function finishBuild({
         if (!preCutMeshes.length || !preCutMeshes.every(hasFiniteMeshData)) continue
         applyDrawRanges(proxy)
         if (region) {
-          for (const m of visibleMeshes(proxy)) {
-            if (canonicalGeometries.has(m.geometry)) m.geometry = m.geometry.clone()
-          }
           cutToRegion(visibleMeshes(proxy), region, box)
           proxy.updateWorldMatrix(true, true)
         }
@@ -1553,38 +1390,8 @@ export async function finishBuild({
           b.max.distanceTo(bounds.max) > tolerance
         )
           continue
-        const proxyMeshes = visibleMeshes(proxy, true)
-        if (!proxyMeshes.length || !proxyMeshes.every(hasFiniteMeshData)) continue
-        const slots = [
-          ...new Set(
-            proxyMeshes.flatMap((m) =>
-              [m.material].flat().map((mat) => mat.name.replace(/^slot_/, '')),
-            ),
-          ),
-        ]
-        if (!slots.every((id) => conventions.slots.some((slot) => slot.id === id))) continue
-        if (
-          level === 2 &&
-          (proxyMeshes.length !== 1 ||
-            proxyMeshes.some((m) =>
-              [m.material]
-                .flat()
-                .some(
-                  (mat) =>
-                    mat.transparent ||
-                    mat.opacity < 1 ||
-                    mat.alphaTest > 0 ||
-                    Object.values(mat).some((value) => value?.isTexture),
-                ),
-            ))
-        )
-          continue
-        const triangles = proxyMeshes.reduce((n, m) => {
-          const count = (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3
-          const instanced = m as THREE.InstancedMesh
-          return n + count * (instanced.isInstancedMesh ? instanced.count : 1)
-        }, 0)
-        if (triangles > (level === 2 ? 48 : 0.35 * conventions.drawnTriangles)) continue
+        const slots = authoredTierSlots(visibleMeshes(proxy, true), level, canonical)
+        if (!slots) continue
         candidates[level - 1] = { root: proxy, slots }
       } catch {
         /* Invalid authored proxies fall back to the automatic tier. */

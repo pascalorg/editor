@@ -403,7 +403,7 @@ export function preservesSolidComponents(
   let aborted = false
   forEachTransformedDrawnTriangle(candGeo, matrix, (a, b, c) => {
     triSeen++
-    if ((triSeen & 4095) === 0 && consumeWork(workBudget, 4096, true)) {
+    if ((triSeen & 4095) === 0 && consumeWork(workBudget, 4096)) {
       aborted = true
       return true
     }
@@ -451,7 +451,7 @@ export function preservesSolidComponents(
         }
         if (r.seen.has(triKey)) continue
         if (r.surfTris) {
-          if (consumeWork(workBudget, r.surfTris.length / 9, false)) {
+          if (consumeWork(workBudget, r.surfTris.length / 9)) {
             aborted = true
             return true
           }

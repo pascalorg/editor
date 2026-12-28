@@ -108,6 +108,12 @@ function createDisjointSet(size: number) {
   return { parent, find, unite }
 }
 
+/** Operations `extractMeshTopology` is charged: it hashes and sorts every corner and edge. */
+export function topologyWork(geometry: THREE.BufferGeometry): number {
+  const { start, end } = drawRangeWindow(geometry)
+  return (Math.max(0, end - start) / 3) * 200
+}
+
 export function extractMeshTopology(
   geometry: THREE.BufferGeometry,
   matrix?: THREE.Matrix4,

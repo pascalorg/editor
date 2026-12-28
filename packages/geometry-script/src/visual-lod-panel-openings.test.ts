@@ -11,7 +11,7 @@ import {
   replayLods,
   tierScene,
 } from './visual-lod.testkit'
-import { encodeVisualLods } from './visual-lods'
+import { encodeVisualLods } from './visual-lod-encode'
 
 const GRID = Array.from(
   { length: 135 },
@@ -112,10 +112,10 @@ test.each([
   ['4 mm', [40, 0.502, 0, 0.251, 120, 3], [20.002, 0.498, -9.999, 0.751, 1, 1], [0.004, 0.504]],
 ] as const)(
   'an uncovered %s corner of a hole in a 40 m wall stays open',
-  async (_, below, left, corner) => {
+  async (_, below, left, [x, y]) => {
     const build = await compileAuto(backedWall([below, left]))
     expect(build.manifest.lods?.lod2).toEqual(REUSE_LOD1)
-    await expectSightlines(build, [frontRay(...corner)], [frontRay(-0.004, 0.496)])
+    await expectSightlines(build, [frontRay(x, y)], [frontRay(-0.004, 0.496)])
   },
 )
 

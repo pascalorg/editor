@@ -114,7 +114,7 @@ export function faceStats(
   if (spanU <= 1e-6 || spanV <= 1e-6) return { cov: 1, gapFrac: 0, encFrac: 0 }
 
   // Include only flush/intersecting solids in the bounds slab so detached backing cannot hide oblique paths.
-  if (consumeWork(workBudget, 0, true)) return { cov: 0, gapFrac: 1, encFrac: 1 }
+  if (consumeWork(workBudget, 0)) return { cov: 0, gapFrac: 1, encFrac: 1 }
   const padN =
     coverMeshes === boundsMeshes ? Infinity : Math.max(1e-4, 1e-5 * Math.max(spanU, spanV, spanN))
   const clipCoverToBox = Boolean(clipBox && coverMeshes === boundsMeshes)
@@ -149,7 +149,7 @@ export function faceStats(
   let timedOut = false
   forEachDrawnTriangle(coverMeshes, (a, b, c) => {
     triSeen++
-    if ((triSeen & 4095) === 0 && consumeWork(workBudget, 4096 * 8, true)) {
+    if ((triSeen & 4095) === 0 && consumeWork(workBudget, 4096 * 8)) {
       timedOut = true
       return true
     }
@@ -157,7 +157,7 @@ export function faceStats(
     pushProjectedSlab(a, b, c)
     return false
   })
-  if (timedOut || consumeWork(workBudget, (triSeen & 4095) * 8, true)) {
+  if (timedOut || consumeWork(workBudget, (triSeen & 4095) * 8)) {
     return { cov: 0, gapFrac: 1, encFrac: 1 }
   }
   if (exemptPolePolys?.length) {

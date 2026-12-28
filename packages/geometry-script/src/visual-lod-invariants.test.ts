@@ -13,8 +13,8 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { compileGeometryScript } from './compile'
 import { countBlocked, tierScene } from './visual-lod.testkit'
 import { isGenusComponentBacked, isThinMesh } from './visual-lod-coverage'
+import { encodeVisualLods } from './visual-lod-encode'
 import { hasUnbackedTopologicalOpenings } from './visual-lod-raycheck'
-import { encodeVisualLods } from './visual-lods'
 
 test('InstancedMesh preserves all 135 openings regardless of scale order or 64/8 caps', async () => {
   const bigRays: [Vector3, Vector3][] = []

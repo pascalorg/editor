@@ -2,8 +2,8 @@ import { MeshoptSimplifier } from 'meshoptimizer/simplifier'
 import * as THREE from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { assetMeshes, remapVertices } from './auto-uv'
+import { encodeVisualLods } from './visual-lod-encode'
 import { preservesMeshOpenings, preservesStitchedOpenings } from './visual-lod-openings'
-import { encodeVisualLods } from './visual-lods'
 
 export type LodPolicy = 'auto' | 'preserve_thin'
 

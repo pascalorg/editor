@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 import { Box3, Group, Mesh, MeshStandardMaterial, PlaneGeometry, Uint8BufferAttribute } from 'three'
 import { compileGeometryScript } from './compile'
 import { glbCodec } from './visual-lod.testkit'
-import { encodeVisualLods, makeVisualCandidates } from './visual-lods'
+import { encodeVisualLods } from './visual-lod-encode'
+import { makeVisualCandidates } from './visual-lods'
 
 async function staticFixture() {
   // The compiler supplies GLTFExporter's FileReader in a headless runtime.

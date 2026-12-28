@@ -2,30 +2,26 @@ import type * as THREE from 'three'
 
 export type Vec3Tuple = [number, number, number]
 
+/**
+ * Bounds a check by counted operations, never by the clock: a build must get the same tiers, and
+ * the same hashes, on a slow or busy machine as on a fast one.
+ */
 export type WorkBudget = {
   ops: number
   maxOps: number
-  deadlineMs: number
   exhausted: boolean
 }
 
-export function createWorkBudget(maxOps: number, timeoutMs: number): WorkBudget {
-  return { ops: 0, maxOps, deadlineMs: performance.now() + timeoutMs, exhausted: false }
+export function createWorkBudget(maxOps: number): WorkBudget {
+  return { ops: 0, maxOps, exhausted: false }
 }
 
-export function consumeWork(
-  budget: WorkBudget | undefined,
-  delta: number,
-  checkClock = false,
-): boolean {
+/** Charges `delta` operations; true once the budget is spent. Charge 0 to only ask. */
+export function consumeWork(budget: WorkBudget | undefined, delta: number): boolean {
   if (!budget) return false
-  if (budget.exhausted) return true
   budget.ops += delta
-  if (budget.ops > budget.maxOps || (checkClock && performance.now() > budget.deadlineMs)) {
-    budget.exhausted = true
-    return true
-  }
-  return false
+  if (budget.ops > budget.maxOps) budget.exhausted = true
+  return budget.exhausted
 }
 
 type Seg2D = {
@@ -167,7 +163,7 @@ export function append2DSegmentIntersections(
   for (let t = 0, triIdx = 0; t < trisUV.length; t += 6, triIdx++) {
     pendingTriOps++
     if ((triIdx & 4095) === 0 && pendingTriOps > 0) {
-      if (consumeWork(workBudget, pendingTriOps, true)) return false
+      if (consumeWork(workBudget, pendingTriOps)) return false
       pendingTriOps = 0
     }
     const u0 = trisUV[t]!
@@ -201,7 +197,7 @@ export function append2DSegmentIntersections(
     addHalfEdge(u1, v1, k1, u2, v2, k2)
     addHalfEdge(u2, v2, k2, u0, v0, k0)
   }
-  if (pendingTriOps > 0 && consumeWork(workBudget, pendingTriOps, true)) return false
+  if (pendingTriOps > 0 && consumeWork(workBudget, pendingTriOps)) return false
 
   const seenSegs = new Set<string>()
   let segs: Seg2D[] = []
@@ -263,7 +259,7 @@ export function append2DSegmentIntersections(
       if (++pairChecks > maxPairs) return false
       pendingPairOps++
       if ((pairChecks & 4095) === 0) {
-        if (consumeWork(workBudget, pendingPairOps, true)) return false
+        if (consumeWork(workBudget, pendingPairOps)) return false
         pendingPairOps = 0
       }
       const d2u = b.u1 - b.u0
@@ -286,7 +282,7 @@ export function append2DSegmentIntersections(
       }
     }
   }
-  if (pendingPairOps > 0 && consumeWork(workBudget, pendingPairOps, true)) return false
+  if (pendingPairOps > 0 && consumeWork(workBudget, pendingPairOps)) return false
   return true
 }
 

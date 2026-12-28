@@ -1489,7 +1489,7 @@ describe('post-merge geometry statistics', () => {
     const { scene } = await new GLTFLoader().parseAsync(glb, '')
     expect(manifest.parts.map((part) => part.id).sort()).toEqual(['left', 'right'])
     for (const id of ['left', 'right']) {
-      const leaf = scene.getObjectByName(`part_${id}`) as THREE.Mesh
+      const leaf = scene.getObjectByName(`part_${id}`) as Mesh
       expect(leaf?.isMesh).toBe(true)
       expect(leaf.userData.pascal.part).toBe(id)
     }

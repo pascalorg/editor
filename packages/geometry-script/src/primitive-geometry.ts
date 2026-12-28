@@ -57,6 +57,23 @@ export function constructorArgs(geometry: THREE.BufferGeometry): unknown[] | nul
   }
 }
 
+/**
+ * Whether the constructor gives back every stream but the positions. Metric UVs, a second UV
+ * layout or edited normals belong to the author, and a rebuilt primitive would replace them.
+ */
+function hasConstructorStreams(geometry: THREE.BufferGeometry, rebuilt: THREE.BufferGeometry) {
+  return Object.entries(geometry.attributes).every(([name, stream]) => {
+    if (name === 'position') return true
+    const made = rebuilt.getAttribute(/^uv[12]$/.test(name) ? 'uv' : name)
+    if (!made || made.itemSize !== stream.itemSize || made.count !== stream.count) return false
+    for (let i = 0; i < stream.count; i++)
+      for (let c = 0; c < stream.itemSize; c++)
+        if (Math.abs(stream.getComponent(i, c) - made.getComponent(i, c)) > 1e-4) return false
+    return true
+  })
+}
+
+/** The same primitive with fewer segments, or null where that would lose something authored. */
 export function reducedPrimitive(geometry: THREE.BufferGeometry) {
   const segments: Record<string, number[]> = {
     BoxGeometry: [3, 4, 5],
@@ -74,6 +91,10 @@ export function reducedPrimitive(geometry: THREE.BufferGeometry) {
   const made = constructorArgs(geometry)
   if (!made) return null
   const [name, ...args] = made
+  const same = REBUILT[String(name)]!(...(args as never[]))
+  const plain = hasConstructorStreams(geometry, same)
+  same.dispose()
+  if (!plain) return null
   for (const index of segments[String(name)] ?? []) {
     const n = args[index]
     if (typeof n === 'number' && n > 3)

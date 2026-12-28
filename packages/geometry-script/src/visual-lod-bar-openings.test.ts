@@ -22,7 +22,7 @@ type Bar = readonly [
 type Form = 'meshes' | 'merged' | 'instanced'
 
 const RADIANS = Math.PI / 180
-const series = (count: number, at: (i: number) => number) =>
+const series = <T>(count: number, at: (i: number) => T) =>
   Array.from({ length: count }, (_, i) => at(i))
 
 /** Bars authored around the origin and turned `deg` about y, with `ray` in the authored frame. */

@@ -35,6 +35,7 @@ import {
   extractMeshTopology,
   getCachedTopology,
   type MeshTopology,
+  topologyWork,
 } from './visual-lod-topology'
 
 export { collectProjectedTris, drawRangeWindow, isGenusComponentBacked }
@@ -47,7 +48,7 @@ export function isThinMesh(mesh: THREE.Mesh): boolean {
 export type WorldTopoBudget = {
   used: number
   limit: number
-  deadlineMs?: number
+  work?: WorkBudget
 }
 
 export function meshBoundaryStats(
@@ -66,7 +67,7 @@ export function meshBoundaryStats(
   const world = new THREE.Matrix4()
   const worldTopoCache = inst.isInstancedMesh && count > 1 ? new Map<string, MeshTopology>() : null
   for (let k = 0; k < count; k++) {
-    if (budget?.deadlineMs && (k & 255) === 0 && performance.now() > budget.deadlineMs) {
+    if ((k & 255) === 0 && consumeWork(budget?.work, 256)) {
       return { hasBoundary: true, totalGenus, capped: true }
     }
     if (inst.isInstancedMesh) {
@@ -94,8 +95,7 @@ export function meshBoundaryStats(
           }
           if (
             budget &&
-            (++budget.used > budget.limit ||
-              (budget.deadlineMs && performance.now() > budget.deadlineMs))
+            (++budget.used > budget.limit || consumeWork(budget.work, topologyWork(geometry)))
           ) {
             return { hasBoundary: true, totalGenus, capped: true }
           }
@@ -106,8 +106,7 @@ export function meshBoundaryStats(
       } else {
         if (
           budget &&
-          (++budget.used > budget.limit ||
-            (budget.deadlineMs && performance.now() > budget.deadlineMs))
+          (++budget.used > budget.limit || consumeWork(budget.work, topologyWork(geometry)))
         ) {
           return { hasBoundary: true, totalGenus, capped: true }
         }
@@ -129,7 +128,7 @@ function hasStitchedOpenBoundaryGenus(
   const worldBudget: WorldTopoBudget = {
     used: 0,
     limit: MAX_OPENING_REPS,
-    deadlineMs: workBudget?.deadlineMs,
+    work: workBudget,
   }
   let sumIndividualGenus = 0
   let openTris = 0
@@ -248,7 +247,7 @@ function solidClusterCovered(
     }
     return false
   }
-  if (consumeWork(workBudget, 0, true)) return false
+  if (consumeWork(workBudget, 0)) return false
   let clusterCover = cMeshes
   if (cMeshes !== allMeshes && !clipBox && cMeshes.length > 2) {
     const cSet = new Set(cMeshes)
@@ -323,7 +322,7 @@ function thinBoxesCovered(
   workBudget?: WorkBudget,
 ): boolean {
   return boxes.every((box, i) => {
-    if (consumeWork(workBudget, 0, true)) return false
+    if (consumeWork(workBudget, 0)) return false
     const cm = clusterMeshes?.[i] ?? meshes
     const clipBox = clusterMeshes?.[i] ? undefined : box
     if (
@@ -355,7 +354,7 @@ function hasCoverage(
 ) {
   const totalDrawnTris = meshes.reduce((n, m) => n + drawnTriangleCount(m), 0)
   if (totalDrawnTris > 250_000 * Math.max(1, boxes.length)) return false
-  const workBudget = createWorkBudget(12_000_000, 2_000)
+  const workBudget = createWorkBudget(12_000_000)
   const sizeVec = new THREE.Vector3()
   const ab = new THREE.Vector3()
   const ac = new THREE.Vector3()
@@ -389,7 +388,7 @@ function hasCoverage(
     return false
   }
   if (hasStitchedOpenBoundaryGenus(meshes, topoCache, workBudget)) return false
-  if (consumeWork(workBudget, 0, true)) return false
+  if (consumeWork(workBudget, 0)) return false
 
   const gAxes = principalAxes(meshes)
   if (gAxes && isThinAxes(gAxes)) {
@@ -405,7 +404,7 @@ function hasCoverage(
     )
   }
   for (let i = 0; i < boxes.length; i++) {
-    if (consumeWork(workBudget, 0, true)) return false
+    if (consumeWork(workBudget, 0)) return false
     const cMeshes = clusterMeshes?.[i] ?? meshes
     if (!cMeshes.length) continue
     const clipBox = clusterMeshes?.[i] ? undefined : boxes[i]

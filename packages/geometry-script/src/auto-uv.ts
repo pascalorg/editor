@@ -190,7 +190,10 @@ export function assetMeshes(
 }
 
 // Merging, welding and simplification may copy formerly shared attributes.
-function identical(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, b: typeof a) {
+export function identical(
+  a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  b: typeof a,
+) {
   if (a.count !== b.count || a.itemSize !== b.itemSize) return false
   for (let i = 0; i < a.count; i++) {
     if (a.getX(i) !== b.getX(i) || a.getY(i) !== b.getY(i)) return false

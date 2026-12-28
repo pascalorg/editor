@@ -252,22 +252,22 @@ export function evalScanlines(
     }
     pendingOps += 1 + (k - k0)
     if (pendingOps >= 4096) {
-      if (consumeWork(workBudget, pendingOps, true)) return null
+      if (consumeWork(workBudget, pendingOps)) return null
       pendingOps = 0
     }
   }
-  if (pendingOps > 0 && consumeWork(workBudget, pendingOps, true)) return null
+  if (pendingOps > 0 && consumeWork(workBudget, pendingOps)) return null
 
   let mergeOps = 0
   for (let k = 0; k < scanCount; k++) {
     mergeOps += 1 + spanCounts[k]!
     if ((k & 63) === 0) {
-      if (consumeWork(workBudget, mergeOps, true)) return null
+      if (consumeWork(workBudget, mergeOps)) return null
       mergeOps = 0
     }
     mergeSpans(buckets[k]!, mergeEps)
   }
-  if (mergeOps > 0 && consumeWork(workBudget, mergeOps, true)) return null
+  if (mergeOps > 0 && consumeWork(workBudget, mergeOps)) return null
   return buckets
 }
 
@@ -316,7 +316,7 @@ export function aggregateScanlines(
   const interiorGaps: { id: number; contrib: number }[] = []
 
   for (let k = 0; k < merged.length; k++) {
-    if ((k & 15) === 0 && consumeWork(workBudget, 16, true)) {
+    if ((k & 15) === 0 && consumeWork(workBudget, 16)) {
       return { cov: 0, gap: 1, enc: 1 }
     }
     const ivs = merged[k]!
@@ -400,7 +400,7 @@ export function aggregateScanlines(
                 const tA = Math.min(ng.hi - inset, Math.max(ng.lo + inset, gMid))
                 if (Math.abs(tA - gMid) > 16 * Math.abs(lines[nk]! - lines[k]!) + 0.05 * span)
                   continue
-                if (consumeWork(workBudget, triOps, true)) return { cov: 0, gap: 1, enc: 1 }
+                if (consumeWork(workBudget, triOps)) return { cov: 0, gap: 1, enc: 1 }
                 if (segmentFreeOf2DTris(gMid, lines[k]!, tA, lines[nk]!, tris)) {
                   unite(g.id, 0)
                   changed = true
@@ -505,7 +505,7 @@ export function faceOpeningSealedRatio(
 
   let prevRow: ScanGap[] = []
   for (let k = 0; k < lines.length; k++) {
-    if ((k & 15) === 0 && consumeWork(workBudget, 16, true)) return timedOutResult
+    if ((k & 15) === 0 && consumeWork(workBudget, 16)) return timedOutResult
     const ivs = srcIvs[k]!
     const cIvs = candIvs[k]!
     const lineCoord = lines[k]!
@@ -518,7 +518,7 @@ export function faceOpeningSealedRatio(
       if (gw < minGap) continue
       let enclosed = false
       if (checkEnclosed || trackEnclosed) {
-        if (consumeWork(workBudget, triOps, true)) return timedOutResult
+        if (consumeWork(workBudget, triOps)) return timedOutResult
         enclosed = hasMaterialBothSides(srcTris, 0.5 * (gLo + gHi), lineCoord, epsA)
       }
       if (checkEnclosed && !enclosed) {

@@ -9,7 +9,8 @@ import {
   resolveLodPolicy,
 } from './auto-lod'
 import { assetMeshes, runAutoUvPass } from './auto-uv'
-import { compactDrawRange, encodeVisualLods, makeVisualCandidates } from './visual-lods'
+import { encodeVisualLods } from './visual-lod-encode'
+import { compactDrawRange, makeVisualCandidates } from './visual-lods'
 
 /**
  * Bounds against a runaway script, not against big objects: a stadium roof or a
@@ -36,14 +37,16 @@ export type AssetCompilerPipelineOptions = {
   repeatCount?: number
 }
 
-export type AssetCompilerDiagnostic = {
-  severity: 'warning'
-  code: 'heavy_geometry_repeated_without_lod'
-  drawnTriangles: number
-  repeatCount: number
-  lodPolicy: LodPolicy
-  message: string
-}
+export type AssetCompilerDiagnostic =
+  | {
+      severity: 'warning'
+      code: 'heavy_geometry_repeated_without_lod'
+      drawnTriangles: number
+      repeatCount: number
+      lodPolicy: LodPolicy
+      message: string
+    }
+  | { severity: 'warning'; code: 'visual_lods_failed'; message: string }
 
 export function collectHeavyRepeatDiagnostics({
   drawnTriangles,
@@ -108,12 +111,22 @@ function ensureFileReader() {
   }
 }
 
+/** The exporter writes null accessors for an InstancedMesh with no copies, which no loader reads. */
+const skipEmptyInstances = () => ({
+  writeNode(object: THREE.Object3D, node: { mesh?: number; extensions?: Record<string, unknown> }) {
+    const mesh = object as THREE.InstancedMesh
+    if (!mesh.isInstancedMesh || mesh.count > 0) return
+    delete node.mesh
+    delete node.extensions?.EXT_mesh_gpu_instancing
+  },
+})
+
 async function exportGlb(
   root: THREE.Object3D,
   animations: THREE.AnimationClip[],
 ): Promise<ArrayBuffer> {
   ensureFileReader()
-  const exporter = new GLTFExporter()
+  const exporter = new GLTFExporter().register(skipEmptyInstances)
   const result = await exporter.parseAsync(root, { binary: true, onlyVisible: false, animations })
   if (!(result instanceof ArrayBuffer))
     throw new Error('GLB export returned JSON instead of binary')
@@ -138,6 +151,15 @@ export function effectiveRepeatCount(meshes: THREE.Mesh[], hint = 1) {
   }, hint)
 }
 
+/** The tiers are made of meshes alone, so one made automatically would drop these. */
+function drawsLinesOrPoints(root: THREE.Object3D) {
+  let found = false
+  root.traverseVisible((object) => {
+    if ((object as THREE.Line).isLine || (object as THREE.Points).isPoints) found = true
+  })
+  return found
+}
+
 export async function prepareAssetPipeline(
   root: THREE.Object3D,
   options: AssetCompilerPipelineOptions = {},
@@ -149,14 +171,28 @@ export async function prepareAssetPipeline(
     options.autoUv === false ? undefined : runAutoUvPass(tree, true)
   const uvReport = heal(root)
   const repeatCount = effectiveRepeatCount(scene.meshes, options.repeatCount)
-  const auto = options.autoLod !== false && policy === 'auto'
+  // The tiers never cost a build its base: whatever they cannot take leaves it without them.
+  const failures: AssetCompilerDiagnostic[] = []
+  const failed = (error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error)
+    failures.push({
+      severity: 'warning',
+      code: 'visual_lods_failed',
+      message: `The base model is complete, but its automatic visual tiers failed: ${reason}`,
+    })
+  }
+  let auto = options.autoLod !== false && policy === 'auto' && !drawsLinesOrPoints(root)
   // Null ends the encoder's search before its built-in GLB decimator. Keep the two
   // slots available to validated buildLod hooks even when automation is disabled.
-  const candidates: Candidates = !scene.eligible
-    ? []
-    : auto
-      ? await makeVisualCandidates(scene.meshes, scene.bounds)
-      : [null, null]
+  let candidates: Candidates = scene.eligible ? [null, null] : []
+  if (scene.eligible && auto) {
+    try {
+      candidates = await makeVisualCandidates(scene.meshes, scene.bounds)
+    } catch (error) {
+      auto = false
+      failed(error)
+    }
+  }
   const automatic = candidates.slice()
   // The generated far boxes have unit-square constructor UVs regardless of their dimensions.
   if (options.autoUv !== false && automatic[1] && !automatic[1].reuse) {
@@ -170,36 +206,43 @@ export async function prepareAssetPipeline(
   return {
     uvReport,
     candidates,
-    diagnostics: (drawnTriangles: number, lods?: ManifestLodsV1) =>
-      collectHeavyRepeatDiagnostics({
+    diagnostics: (drawnTriangles: number, lods?: ManifestLodsV1) => [
+      ...failures,
+      ...collectHeavyRepeatDiagnostics({
         drawnTriangles,
         repeatCount,
         lodPolicy: options.lodPolicy,
         lods,
       }),
+    ],
     exportBase(clips: THREE.AnimationClip[] = []) {
       heal(root)
       return exportGlb(root, clips)
     },
     async encodeLods(glb: ArrayBuffer) {
       if (!candidates.length) return null
-      const result = await encodeVisualLods(glb, candidates, encode, digest, automatic)
-      if (auto) {
-        await fillMissingLods(
-          result,
-          glb,
-          assetMeshes(root),
-          scene.bounds,
-          automatic[1],
-          encode,
-          digest,
-        )
-      } else {
-        const { lods } = result
-        if (lods.lod1.kind !== 'mesh') lods.lod1 = { kind: 'reuse', level: 0 }
-        if (lods.lod2.kind !== 'mesh') lods.lod2 = { kind: 'reuse', level: 1 }
+      try {
+        const result = await encodeVisualLods(glb, candidates, encode, digest, automatic)
+        if (auto) {
+          await fillMissingLods(
+            result,
+            glb,
+            assetMeshes(root),
+            scene.bounds,
+            automatic[1],
+            encode,
+            digest,
+          )
+        } else {
+          const { lods } = result
+          if (lods.lod1.kind !== 'mesh') lods.lod1 = { kind: 'reuse', level: 0 }
+          if (lods.lod2.kind !== 'mesh') lods.lod2 = { kind: 'reuse', level: 1 }
+        }
+        return result
+      } catch (error) {
+        failed(error)
+        return null
       }
-      return result
     },
   }
 }
