@@ -1252,18 +1252,6 @@ function chainModuleCenters(widths: number[]): number[] {
   return centers
 }
 
-function moduleWidthsFromPatches(
-  patches: Array<{
-    width: number
-  }>,
-): number[] {
-  return patches.map((patch) => patch.width)
-}
-
-function rangesOverlap(minA: number, maxA: number, minB: number, maxB: number, epsilon = 1e-4) {
-  return Math.min(maxA, maxB) - Math.max(minA, minB) > epsilon
-}
-
 function angleDelta(a: number, b: number) {
   return Math.atan2(Math.sin(a - b), Math.cos(a - b))
 }
@@ -1909,103 +1897,6 @@ type CabinetModulePatch = {
   openSide?: CabinetModuleNode['openSide']
   cornerShelf?: boolean
   stack?: CabinetModuleNode['stack']
-}
-
-function uncoveredWallRunSegments({
-  depth,
-  modulePatches,
-  parentId,
-  position,
-  rotation,
-  sceneApi,
-}: {
-  depth: number
-  modulePatches: CabinetModulePatch[]
-  parentId: AnyNodeId
-  position: [number, number, number]
-  rotation: number
-  sceneApi: SceneApi
-}): Array<{ modulePatches: CabinetModulePatch[]; position: [number, number, number] }> {
-  const moduleWidths = moduleWidthsFromPatches(modulePatches)
-  const centers = chainModuleCenters(moduleWidths)
-  const candidateModules = centers.map((center, index) => ({
-    index,
-    minX: center - moduleWidths[index]! / 2,
-    maxX: center + moduleWidths[index]! / 2,
-    minZ: -depth / 2,
-    maxZ: depth / 2,
-  }))
-
-  const candidateRun = { position, rotation }
-  const existingModules: Array<{
-    minX: number
-    maxX: number
-    minZ: number
-    maxZ: number
-  }> = []
-
-  for (const node of Object.values(sceneApi.nodes())) {
-    if (node.type !== 'cabinet' || node.runTier !== 'wall') continue
-    const nodeWorld = resolveCabinetWorldTransform(node, sceneApi.nodes())
-    if (Math.abs(angleDelta(nodeWorld.rotation, rotation)) > 1e-3) continue
-    if (Math.abs(nodeWorld.position[1] - position[1]) > 1e-3) continue
-
-    const modules = cabinetModulesForRun(node, sceneApi.nodes())
-    if (modules.length === 0) continue
-    existingModules.push(
-      ...modules.map((module) => {
-        const world = runLocalToPlan(nodeWorld, module.position)
-        const local = planToRunLocal(candidateRun, world[0], 0, world[2])
-        return {
-          minX: local[0] - module.width / 2,
-          maxX: local[0] + module.width / 2,
-          minZ: local[2] - module.depth / 2,
-          maxZ: local[2] + module.depth / 2,
-        }
-      }),
-    )
-  }
-
-  const uncoveredIndices = candidateModules
-    .filter(
-      (candidate) =>
-        !existingModules.some(
-          (existing) =>
-            rangesOverlap(candidate.minX, candidate.maxX, existing.minX, existing.maxX) &&
-            rangesOverlap(candidate.minZ, candidate.maxZ, existing.minZ, existing.maxZ),
-        ),
-    )
-    .map((candidate) => candidate.index)
-
-  if (uncoveredIndices.length === 0) return []
-
-  const segments: Array<{
-    modulePatches: CabinetModulePatch[]
-    position: [number, number, number]
-  }> = []
-  let segmentStart = uncoveredIndices[0]!
-  let previous = uncoveredIndices[0]!
-
-  const pushSegment = (startIndex: number, endIndex: number) => {
-    segments.push({
-      modulePatches: modulePatches.slice(startIndex, endIndex + 1),
-      position: runLocalToPlan(candidateRun, [centers[startIndex] ?? 0, 0, 0]),
-    })
-  }
-
-  for (let index = 1; index < uncoveredIndices.length; index += 1) {
-    const current = uncoveredIndices[index]!
-    if (current === previous + 1) {
-      previous = current
-      continue
-    }
-    pushSegment(segmentStart, previous)
-    segmentStart = current
-    previous = current
-  }
-
-  pushSegment(segmentStart, previous)
-  return segments
 }
 
 function upsertCabinetRunWithModules({

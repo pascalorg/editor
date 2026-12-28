@@ -137,17 +137,6 @@ export function projectBoxIn(
   return { x0, y0, x1, y1 }
 }
 
-/** The screen box of a world box in the preferred (or specified) viewport. */
-export function projectBox(
-  box: {
-    min: readonly [number, number, number]
-    max: readonly [number, number, number]
-  },
-  viewport: PointViewport = preferredPointViewport() ?? '3d',
-): Rect | null {
-  return projectBoxIn(box, viewport)
-}
-
 /** The union of several screen boxes. */
 export function unionRect(rects: readonly Rect[]): Rect | null {
   if (rects.length === 0) return null

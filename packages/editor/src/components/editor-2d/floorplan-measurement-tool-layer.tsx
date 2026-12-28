@@ -36,6 +36,7 @@ import {
 } from '@pascal-app/viewer'
 import { resolveFloorplanLabelAngle } from '@pascal-app/viewer/ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { clientToPlan } from '../../lib/floorplan/plan-coords'
 import type { HeldPress } from '../../lib/held-press'
 import {
   holdMeasurementPoint,
@@ -420,10 +421,8 @@ function isMeasurementKind(
 }
 
 function clientToPlanPoint(group: SVGGElement, clientX: number, clientY: number): PlanPoint | null {
-  const matrix = group.getScreenCTM()
-  if (!matrix) return null
-  const local = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse())
-  return { x: local.x, z: local.y }
+  const point = clientToPlan(clientX, clientY, group)
+  return point && { x: point[0], z: point[1] }
 }
 
 function planPointToClient(group: SVGGElement, point: MeasurementPoint): DOMPoint | null {
@@ -995,8 +994,9 @@ export function FloorplanMeasurementToolLayer() {
       )
     }
 
-    const onPointerLeave = () => {
-      if (heldPoint.current?.active) return
+    const onPointerLeave = (event: PointerEvent) => {
+      // Capture also hears the preview line under the pointer when it is taken away.
+      if (event.target !== svg || heldPoint.current?.active) return
       clearSurfacePlanSnapFeedback()
       const draft = useMeasurementDraft.getState()
       if (!draft.owner || draft.owner === '2d') draft.setHover('2d', null)

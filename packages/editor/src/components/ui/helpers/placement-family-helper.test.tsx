@@ -268,7 +268,7 @@ describe('PlacementFamilyHelper snapping mode and family hints', () => {
       kind: 'test-draw-rectangle',
       extensions: {
         [DRAWING_OUTLINE_EXTENSION_KEY]: {
-          outlines: [{ source: 'rectangle' }, { source: 'room' }],
+          outlines: [{ source: 'rectangle' }, { source: 'room' }, { source: 'curve' }],
           turns: true,
         } satisfies DrawingOutlineExtension,
       },
@@ -284,6 +284,10 @@ describe('PlacementFamilyHelper snapping mode and family hints', () => {
     // A picked room has no point to take back.
     await act(async () => useDrawingOutline.getState().choose('test-draw-rectangle', 'room'))
     expect(text()).not.toContain('Remove last point')
+    // On a curve Esc takes back one point.
+    await act(async () => useDrawingOutline.getState().choose('test-draw-rectangle', 'curve'))
+    expect(text().match(/Remove last point/g)).toHaveLength(2)
+    expect(text()).not.toContain('Clear draft / exit')
     useDrawingOutline.setState({ choice: {} })
   })
 

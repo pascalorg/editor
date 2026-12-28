@@ -13,6 +13,7 @@ import {
   DRAWING_OUTLINE_EXTENSION_KEY,
   drawingOutlineTab,
   drawingOutlineSource,
+  drawsByPoints,
   subscribeToDrawingOutline,
 } from '../../../lib/drawing-outline'
 import { turnsByEnds } from '../../../lib/drawing-translation'
@@ -93,7 +94,7 @@ export function PlacementFamilyHelper({
                 },
               ]
             : []),
-          ...(source === 'polygon' || source === 'rectangle'
+          ...(source === 'polygon' || source === 'curve' || source === 'rectangle'
             ? [
                 {
                   key: 'Backspace',
@@ -104,7 +105,7 @@ export function PlacementFamilyHelper({
                 },
               ]
             : []),
-          ...(source === 'polygon' || source === 'line'
+          ...(drawsByPoints(source)
             ? [
                 {
                   key: 'Tab',
@@ -122,10 +123,17 @@ export function PlacementFamilyHelper({
             : []),
           {
             key: 'Esc',
-            label: i18n._({
-              id: 'editor.helpers.placementFamily.cancelDraft',
-              message: 'Clear draft / exit',
-            }),
+            // On a curve Esc takes back a point, and leaves once there is none.
+            label:
+              source === 'curve'
+                ? i18n._({
+                    id: 'editor.helpers.helperManager.removeLastPoint',
+                    message: 'Remove last point',
+                  })
+                : i18n._({
+                    id: 'editor.helpers.placementFamily.cancelDraft',
+                    message: 'Clear draft / exit',
+                  }),
           },
         ]
       : [

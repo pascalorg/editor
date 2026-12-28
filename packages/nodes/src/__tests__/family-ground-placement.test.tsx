@@ -13,6 +13,7 @@ import {
   RoofNode,
   SiteNode,
   sceneRegistry,
+  snapPointToGrid,
   TreeNode,
   useScene,
 } from '@pascal-app/core'
@@ -20,6 +21,7 @@ import { AGENT_OPERATIONS } from '@pascal-app/core/agent-operations'
 import {
   DrawingFamilyTool,
   getPlacementSurface,
+  isGridSnapActive,
   PlacementFamilyTool,
   useDrawingFamilyPreview,
   useEditor,
@@ -31,8 +33,7 @@ import { type Object3D, PerspectiveCamera, Ray, Vector3 } from 'three'
 import { EDITOR_GRID_INPUT_NAME, Grid } from '../../../editor/src/components/editor/grid'
 import * as drawingFamily from '../../../editor/src/lib/drawing-family'
 import { lawnPointerPoint } from '../lawn/tool-ground'
-import { GardenDraftPreview } from '../shared/garden-draft-preview'
-import { snapSitePoint } from '../shared/site-placement'
+import { GardenToolTarget } from '../shared/garden-draft-preview'
 import TreeGroundSystem from '../tree/system'
 import { installMountedScene, mount, SceneSystems, settle } from './harness'
 import { click, pressDown } from './press-click'
@@ -332,14 +333,7 @@ for (const terrain of [false, true])
     const preview = (hover: [number, number] | null) => (
       <>
         <Grid />
-        <GardenDraftPreview
-          points={points}
-          hover={hover}
-          closed
-          invalid={false}
-          ground={ground}
-          lift={0.035}
-        />
+        <GardenToolTarget at={hover} ground={ground} />
       </>
     )
     const renderer = await mount(preview(null))
@@ -363,7 +357,9 @@ for (const terrain of [false, true])
       )!
       expect(point[0]).toBeCloseTo(x!, 5)
       expect(point[1]).toBeCloseTo(z!, 5)
-      const snapped = snapSitePoint(point)
+      const snapped: [number, number] = isGridSnapActive()
+        ? [...snapPointToGrid(point, useEditor.getState().gridSnapStep)]
+        : point
       await renderer.update(preview(snapped))
       expect(getPlacementSurface()!.point.toArray()).toEqual([
         snapped[0],

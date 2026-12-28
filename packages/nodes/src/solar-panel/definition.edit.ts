@@ -9,15 +9,8 @@ import type { SolarPanelNode } from './schema'
 // Handle constants — same scheme as the skylight: edge-to-arrow-center
 // offsets that need to clear half the chevron's body (~13 cm at default
 // scale) plus the frame thickness before the gap reads. 0.35 m matches
-// the skylight's visual cadence; rotate gizmo gets a matching offset +
-// a small +X bump so it sits beside (not on) the +X corner.
+// the skylight's visual cadence.
 const SIDE_HANDLE_OFFSET = 0.35
-
-const ROTATE_CORNER_X_OFFSET = 0.2
-
-const ROTATE_CORNER_Y_OFFSET = 0.18
-
-const ROTATE_RING_OFFSET = 0.06
 
 const MIN_PANEL_DIM = 0.1
 

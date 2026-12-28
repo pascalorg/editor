@@ -3,6 +3,7 @@ import {
   bestJoin,
   type DrawingPlan,
   type DrawnOutline,
+  type DrawnRunBase,
   type EditGesture,
   generateId,
   defaultI18n as i18n,
@@ -57,6 +58,8 @@ export type DrawingPreview = {
   cursor: DrawingPoint | null
   /** Whether what is drawn closes on itself. */
   area: boolean
+  /** Whether it runs through its points as one curve. */
+  curve?: boolean
   /** What the drawing would make; none until its kind could build it. */
   nodes: AnyNode[]
   /** The node the points are measured from. */
@@ -64,6 +67,8 @@ export type DrawingPreview = {
   /** What each node's plan creates besides it: drawn with it, committed with it. */
   drafts: AnyNode[]
   overrides: Record<string, Partial<AnyNode>>
+  /** How high what the pointer is on lies, where that is not what the drawing stands on. */
+  pointed?: number | null
   /** How high the drafted nodes stand over the parent's plan, before the kind settles them. */
   lift?: number
   /** The ring being drawn when it is not the clicked points: a rectangle, a room or an arc. */
@@ -74,7 +79,10 @@ export type DrawingPreview = {
   reason?: string
 }
 const distance = (a: DrawingPoint, b: DrawingPoint) => Math.hypot(...a.map((v, i) => v - b[i]!))
-const close = (a: DrawingPoint, b: DrawingPoint) => distance(a, b) < 0.05
+/** Two points this near are one. */
+const SAME = 0.01
+/** How near a corner already drawn the pointer lands on it, where the kind has no reach of its own. */
+const REACH = 0.05
 const plan = (p: DrawingPoint): [number, number] => [p[0], p[2]]
 const area = (ring: DrawingPoint[]) =>
   Math.abs(
@@ -91,15 +99,33 @@ export function createDrawingFamilyController(args: {
   hole?: boolean
   /** A draw-area outline other than the polygon; `turned` is read live. */
   outline?: {
-    source: Exclude<OutlineSource, 'polygon' | 'line'>
+    source: Exclude<OutlineSource, 'polygon' | 'line' | 'curve'>
     below: boolean
     turned: () => boolean
     /** What to say at a point where a rectangle can start and another outline would fit. */
     advice?: (point: [number, number]) => string | undefined
   }
+  /** Draws one node through all the points instead of one for each leg. */
+  curve?: boolean
+  /** Whether one leg is a whole drawing; read live. */
+  single?: () => boolean
+  /** A line of the storey: where its points land, and what one started there stands on. */
+  line?: {
+    snap: (raw: [number, number], start: [number, number] | undefined, alt: boolean) => number[]
+    baseAt: (point: [number, number]) => DrawnRunBase
+  }
   onPreview: (preview: DrawingPreview | null) => void
 }) {
-  const { definition, outline } = args
+  const { definition, outline, curve, line } = args
+  const least = line ? SAME : REACH
+  const close = (a: DrawingPoint, b: DrawingPoint) => distance(a, b) < least
+  const typed = (next: DrawingInput | null) => next?.length != null || next?.heading != null
+  /**
+   * Whether a point lands on a corner drawn before it. A typed one ends where it was typed, and one
+   * already placed is where it is.
+   */
+  const meets = (point: DrawingPoint, corner: DrawingPoint, next = input) =>
+    distance(point, corner) < (typed(next) || points.includes(point) ? SAME : least)
   let points: DrawingPoint[] = []
   let cursor: DrawingPoint | null = null
   let input: DrawingInput | null = null
@@ -108,6 +134,7 @@ export function createDrawingFamilyController(args: {
   let verticalOrigin: number | undefined
   let supportElevation: number | null = null
   let storeyElevation: number | null = null
+  let base: DrawnRunBase | null = null
   let running: RunningGesture<DrawingInput> | null = null
   let preview: DrawingPreview | null = null
   let pending: PlacementEditPlan[] = []
@@ -118,7 +145,11 @@ export function createDrawingFamilyController(args: {
   let seed = args.node as AnyNode & Record<string, unknown>
   const perLeg =
     definition.family === 'draw-along-path' &&
+    !curve &&
     ('start' in seed || definition.options.ends === 'ports')
+  const heard = isArea || !!line
+  /** The most points one shape takes; a curve runs through any number. */
+  const most = curve ? Number.POSITIVE_INFINITY : 64
   const picks = !!outline && outline.source !== 'rectangle'
   let closed = false
   let away = false
@@ -161,6 +192,7 @@ export function createDrawingFamilyController(args: {
     vertical = false
     supportElevation = null
     storeyElevation = null
+    base = null
     preview = null
     args.onPreview(null)
   }
@@ -183,15 +215,16 @@ export function createDrawingFamilyController(args: {
         }),
       ]
     }
-    if (Array.isArray(seed.path)) {
-      const dimensions = (seed.path as number[][])[0]?.length ?? 3
+    if (curve && vertices.length < 2) return []
+    if (curve || Array.isArray(seed.path)) {
+      const dimensions = curve ? 2 : ((seed.path as number[][])[0]?.length ?? 3)
       const loop =
         closed ||
         (definition.family === 'draw-along-path' &&
           definition.options.closable &&
           vertices.length > 3 &&
-          close(vertices[0]!, vertices.at(-1)!))
-      const path = loop && close(vertices[0]!, vertices.at(-1)!) ? vertices.slice(0, -1) : vertices
+          meets(vertices.at(-1)!, vertices[0]!))
+      const path = loop && meets(vertices.at(-1)!, vertices[0]!) ? vertices.slice(0, -1) : vertices
       return [
         make({
           path: path.map((p) => (dimensions === 2 ? plan(p) : p)),
@@ -273,28 +306,36 @@ export function createDrawingFamilyController(args: {
       if (caught) return [...caught.b.end.position]
     }
     let result: DrawingPoint = [q(raw[0]), y, q(raw[2])]
-    const caught = snapDrawingPoint(
-      plan(raw),
-      plan(result),
-      next.alt ? undefined : next.targets,
-      next.magnetic ?? false,
-      {
-        start: start ? plan(start) : undefined,
-        angle: !next.alt && next.angleSnap,
-        ray: next.alt ? null : ray,
-        length: next.length,
-        kind: seed.type,
-      },
-    )
+    const from = start ? plan(start) : undefined
+    const caught =
+      line && next.length == null && (next.alt || ray == null)
+        ? // A curve goes nowhere straight: its points take no direction from the last.
+          line.snap(plan(raw), curve ? undefined : from, !!next.alt)
+        : snapDrawingPoint(
+            plan(raw),
+            plan(result),
+            next.alt ? undefined : next.targets,
+            next.magnetic ?? false,
+            {
+              start: from,
+              angle: !next.alt && !curve && next.angleSnap,
+              ray: next.alt ? null : ray,
+              length: next.length,
+              kind: seed.type,
+            },
+          )
+    if (line && !start) {
+      base = line.baseAt([caught[0]!, caught[1]!])
+      return [caught[0]!, base.elevation ?? 0, caught[1]!]
+    }
     if (start && next.heading != null) {
-      const [x, z] = turnLeg(points.map(plan), caught, next.heading, next.length)
+      const [x, z] = turnLeg(points.map(plan), [caught[0]!, caught[1]!], next.heading, next.length)
       return [x, y, z]
     }
-    result = [caught[0], result[1], caught[1]]
-    // A typed leg ends where it was typed.
-    if (!next.alt) {
+    result = [caught[0]!, result[1], caught[1]!]
+    if (!next.alt && !typed(next)) {
       const targets = chainStart ? [chainStart, ...points] : points
-      const target = targets.find((p) => close(p, result))
+      const target = targets.find((p) => meets(result, p, next))
       if (target) return [...target]
     }
     return result
@@ -302,7 +343,7 @@ export function createDrawingFamilyController(args: {
   const publish = () => {
     const picked = readOutline()
     // Back on its first corner, an area is the ring already drawn: that click closes it.
-    const closes = isArea && cursor && points.length >= 3 && close(cursor, points[0]!)
+    const closes = isArea && cursor && points.length >= 3 && meets(cursor, points[0]!)
     const vertices = outline
       ? picked.ring
       : cursor && !closes && (!points.length || !close(cursor, points.at(-1)!))
@@ -312,7 +353,7 @@ export function createDrawingFamilyController(args: {
     const plans: PlacementEditPlan[] = []
     let reason: string | undefined =
       picked.reason ??
-      (vertices.length > 64 && !outline
+      (vertices.length > most && !outline
         ? i18n._({
             id: 'editor.drawing.pointLimit',
             message: 'Limit of 64 points reached. Finish the shape or remove a point.',
@@ -321,7 +362,7 @@ export function createDrawingFamilyController(args: {
     if (valid(vertices) && !reason) {
       try {
         for (const node of nodes) {
-          const plan = planFor(node)
+          const plan = planFor(node, vertices)
           if ('selectExisting' in plan) picked.targetIds = [plan.selectExisting]
           else plans.push(plan)
         }
@@ -343,6 +384,8 @@ export function createDrawingFamilyController(args: {
       points: [...points],
       cursor,
       area: isArea,
+      curve,
+      ...(line && { pointed: input?.cap }),
       nodes,
       parentId: seed.parentId,
       drafts: drafts.flatMap((entry) => entry.draftNodes).filter((node) => !planned.has(node.id)),
@@ -358,8 +401,19 @@ export function createDrawingFamilyController(args: {
       overrides: preview.overrides,
     }
   }
-  const planFor = (node: AnyNode): DrawingPlan =>
-    definition.create?.(node, useScene.getState().nodes, drawn ?? undefined) ?? { node }
+  /** The line itself, with what it stands on, for a kind that plans it. */
+  const drawnLine = (vertices: DrawingPoint[]): DrawnOutline | undefined =>
+    base
+      ? {
+          source: curve ? 'curve' : 'polygon',
+          polygon: vertices.map(plan),
+          open: true,
+          turned: false,
+          run: { joinRadius: 0, base, cap: null, placed: committed },
+        }
+      : undefined
+  const planFor = (node: AnyNode, vertices: DrawingPoint[]): DrawingPlan =>
+    definition.create?.(node, useScene.getState().nodes, drawn ?? drawnLine(vertices)) ?? { node }
   const commitNode = (node: AnyNode, tx: Parameters<EditGesture<DrawingInput>['commit']>[0]) => {
     if (args.hole) {
       const current = tx.get(args.node.id) as typeof seed | undefined
@@ -411,10 +465,10 @@ export function createDrawingFamilyController(args: {
     const previous = cursor
     running.preview(next)
     if (
-      isArea &&
+      heard &&
       !picks &&
       !next.alt &&
-      next.gridStep > 0 &&
+      (line ? points.length : next.gridStep > 0) &&
       previous &&
       cursor &&
       (previous[0] !== cursor[0] || previous[2] !== cursor[2])
@@ -436,7 +490,7 @@ export function createDrawingFamilyController(args: {
       // Release rechecks every plan against the current revision.
       pending = []
       for (const node of nodesFor(vertices)) {
-        const plan = args.hole ? { node } : planFor(node)
+        const plan = args.hole ? { node } : planFor(node, vertices)
         if ('selectExisting' in plan) {
           running?.end()
           running = null
@@ -452,7 +506,7 @@ export function createDrawingFamilyController(args: {
     }
     if (!running?.active) return []
     running.commit()
-    if (isArea) triggerSFX('sfx:structure-build')
+    if (heard) triggerSFX('sfx:structure-build')
     running = null
     const ids = pending.flatMap((entry) => placementEditSelection(entry))
     reset()
@@ -498,17 +552,17 @@ export function createDrawingFamilyController(args: {
       if (
         first &&
         points.length >= 3 &&
-        close(point, first) &&
+        meets(point, first, next) &&
         (isArea || (!perLeg && definition.options.closable))
       ) {
         closed = !isArea
         return finish()
       }
-      if ((!last || !close(point, last)) && points.length < 64) {
+      if ((!last || !close(point, last)) && points.length < most) {
         if (!points.length) {
           supportElevation = next.supportElevation ?? next.point[1]
           storeyElevation = next.storeyElevation ?? null
-          if (isArea) triggerSFX('sfx:structure-build-start')
+          if (heard) triggerSFX('sfx:structure-build-start')
         }
         points.push(point)
         if (last && !perLeg) vertical = false
@@ -524,9 +578,11 @@ export function createDrawingFamilyController(args: {
           return []
         }
         pending = preview.nodes.map(
-          (node) => definition.create?.(node, useScene.getState().nodes) ?? { node },
+          (node) =>
+            definition.create?.(node, useScene.getState().nodes, drawnLine(points)) ?? { node },
         )
         running?.commit()
+        if (heard) triggerSFX('sfx:structure-build')
         running = null
         committed.push(...pending.flatMap((entry) => placementEditSelection(entry)))
         chainStart ??= points[0]!
@@ -534,7 +590,11 @@ export function createDrawingFamilyController(args: {
         points = [end]
         vertical = false
         identities[0] = generateId(seed.type)
-        if (definition.options.single || (definition.options.closable && close(end, chainStart)))
+        if (
+          definition.options.single ||
+          args.single?.() ||
+          (definition.options.closable && close(end, chainStart))
+        )
           return finish()
         move({ ...next, length: null, heading: null })
         return []
@@ -556,6 +616,11 @@ export function createDrawingFamilyController(args: {
       points.pop()
       ray = null
       if (input) move(input)
+      // The pointer is elsewhere: only the points are left to show.
+      else if (preview) {
+        preview = { ...preview, points: [...points] }
+        args.onPreview(preview)
+      }
     },
     cycleRay() {
       const start = points.at(-1)
@@ -569,6 +634,8 @@ export function createDrawingFamilyController(args: {
         24
       move(input)
     },
+    /** What the drawing stands on, once begun; null before, and for a kind that is told. */
+    base: () => (points.length ? base : null),
     /** Whether the next leg goes straight up or down. */
     rising: () => vertical,
     toggleVertical() {

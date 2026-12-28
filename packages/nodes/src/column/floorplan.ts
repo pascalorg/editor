@@ -13,11 +13,6 @@ import {
 import { resolveStructuralGridReference } from '../structural-grid/coordination'
 import { columnFootprintHalf } from './bounds'
 
-// Offsets for the floor-plan selection arrows. Resize chevrons hug the
-// footprint a hair off the rim; the rotate-arrow corner sits a bit
-// further out so it doesn't crowd the resize arrows.
-const RESIZE_ARROW_OFFSET = 0.12
-const ROTATE_ARROW_CORNER_OFFSET = 0.22
 const GRID_REFERENCE_OFFSET = 0.16
 const GRID_REFERENCE_FONT_SIZE = 0.13
 

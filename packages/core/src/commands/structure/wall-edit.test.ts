@@ -1,9 +1,20 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, DoorNode, LevelNode, WallNode } from '../../schema'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  DoorNode,
+  LevelNode,
+  SeparatorNode,
+  WallNode,
+} from '../../schema'
 import { generateId } from '../../schema/base'
+import type { Collection } from '../../schema/collections'
+import useScene from '../../store/use-scene'
 import { initializeWallLayout } from '../../systems/wall/wall-authoring'
 import { tapOnMovedWall } from '../../systems/wall/wall-follow'
+import { reconcileStructureWithStableIds } from '../../utils/structure-id'
 import { withPlannedIds } from './planned-ids'
+import { setWallGeometry } from './set-wall-geometry'
 import { planWallLines, readWallLevel, wallEdit } from './wall-edit'
 
 const LEVEL = 'level_edit'
@@ -119,6 +130,68 @@ test('planned again, an edit makes the same nodes, and never one the scene has',
   const next = ids({ [first!]: true })
   expect(next).not.toContain(first)
   expect(new Set(next).size).toBe(2)
+})
+
+test('what refers to a wall is asked of the collections given, and else of those open', () => {
+  // The short wall between two in line is pressed to nothing.
+  const nodes = scene([
+    wall('a', [0, 0], [4, 0]),
+    wall('return', [4, 0], [4, 1]),
+    wall('b', [4, 1], [8, 1]),
+  ])
+  const lights = { id: 'collection_a', name: 'Lights', nodeIds: ['wall_return'] } as Collection
+  const press = (collections?: Record<string, Collection>) =>
+    setWallGeometry(nodes, {
+      wallId: 'wall_b',
+      start: [4, 0],
+      end: [8, 0],
+      collections,
+      mintId: generateId,
+    }).conflicts
+  const refused = [expect.objectContaining({ nodeIds: ['collection_a'] })]
+  const { nodes: before, collections } = useScene.getState()
+  try {
+    expect(press()).toBeUndefined()
+    expect(press({ collection_a: lights })).toEqual(refused)
+    useScene.setState({ nodes, collections: { collection_a: lights } })
+    expect(press()).toEqual(refused)
+    expect(press({})).toBeUndefined()
+  } finally {
+    useScene.setState({ nodes: before, collections })
+  }
+})
+
+test('the same walls put there with something else beside them are planned anew', () => {
+  // `slant` and the invisible wall close the room; the return is pressed to nothing.
+  const divider = SeparatorNode.parse({
+    id: 'separator_a',
+    parentId: LEVEL,
+    start: [5, 1],
+    end: [9, 1],
+  })
+  const walls = [
+    wall('front', [0, 0], [5, 0]),
+    wall('return', [5, 0], [5, 1]),
+    wall('side', [5, 1], [5, 5]),
+    wall('back', [5, 5], [10, 5]),
+    wall('slant', [10, 5], [9, 1]),
+  ]
+  const nodes = reconcileStructureWithStableIds({ nodes: scene(walls, [divider]) }).nodes as Record<
+    AnyNodeId,
+    AnyNode
+  >
+  expect(Object.values(nodes).filter(({ type }) => type === 'zone')).toHaveLength(1)
+  const except = new Set(['wall_front', divider.id])
+  const to = new Map([['wall_front', { start: [0, 1] as At, end: [5, 1] as At }]])
+  const plan = (level: ReturnType<typeof readWallLevel>, z: number) =>
+    planWallLines(level, to, {
+      except,
+      also: [{ id: divider.id, data: { start: [5, z], end: [9, z] } }],
+    }).stuck
+  const level = readWallLevel(nodes, LEVEL)
+  expect(plan(level, 1)).toBeNull()
+  expect(plan(readWallLevel(nodes, LEVEL), 2)).not.toBeNull()
+  expect(plan(level, 2)).not.toBeNull()
 })
 
 test('a jog planned twice is one wall', () => {

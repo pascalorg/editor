@@ -142,7 +142,7 @@ export function buildCabinetFloorplan(
   }
 
   const world = resolveCabinetWorldPose(node, ctx)
-  return withWorldChrome(world.position, world.rotation, children, ctx, showSelectedChrome)
+  return withWorldChrome(world.position, world.rotation, children)
 }
 
 export function buildCabinetModuleFloorplan(
@@ -218,8 +218,6 @@ function withWorldChrome(
   position: readonly [number, number, number],
   rotation: number,
   localChildren: FloorplanGeometry[],
-  ctx: GeometryContext,
-  showSelectedChrome: boolean,
   worldChildren: FloorplanGeometry[] = [],
 ): FloorplanGeometry {
   const [cx, , cz] = position
@@ -350,7 +348,7 @@ function buildModuleSymbol(
     })
   }
 
-  return withWorldChrome(position, rotation, children, ctx, showSelectedChrome, worldChildren)
+  return withWorldChrome(position, rotation, children, worldChildren)
 }
 
 /** Plan symbol for one compartment, in module-local metres (front = +y). */

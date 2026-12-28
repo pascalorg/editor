@@ -27,7 +27,6 @@ import {
   IDLE_SCOPE,
   type InteractionScope,
   isCurveReshape,
-  isFloorplanDrivenReshape,
   isToolDrivenReshape,
   movingNodeOf,
   reshapingNodeId,
@@ -329,9 +328,6 @@ export const useIsCurveReshape = (): boolean => useInteractionScope((s) => isCur
 
 export const useIsToolDrivenReshape = (): boolean =>
   useInteractionScope((s) => isToolDrivenReshape(s.scope))
-
-export const useIsFloorplanDrivenReshape = (): boolean =>
-  useInteractionScope((s) => isFloorplanDrivenReshape(s.scope))
 
 // Replaces the legacy `movingWallEndpoint` / `movingFenceEndpoint` payloads,
 // minus the node (fetch it from `useReshapingNode`).

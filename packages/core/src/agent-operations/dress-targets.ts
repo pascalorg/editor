@@ -15,13 +15,6 @@ const SINK_M = 0.03
 
 const millimetre = (metres: number) => Math.round(metres * 1000) / 1000
 
-const aabbCorners = (box: { minX: number; maxX: number; minZ: number; maxZ: number }): Plan[] => [
-  [box.minX, box.minZ],
-  [box.maxX, box.minZ],
-  [box.maxX, box.maxZ],
-  [box.minX, box.maxZ],
-]
-
 /**
  * The stretch of a face a target stands against, widened by `margin` and held to the stretch the room
  * stands on, in metres along the wall; undefined when the target is not at the face. A target stands

@@ -43,16 +43,6 @@ export function viewerCameraClipping(immersiveXR: boolean) {
   return immersiveXR ? { far: 10_000, near: 0.001 } : { far: 1000, near: 0.3 }
 }
 
-export function applyViewerCameraClipping(
-  camera: { far: number; near: number; updateProjectionMatrix(): void },
-  immersiveXR: boolean,
-) {
-  const clipping = viewerCameraClipping(immersiveXR)
-  camera.far = clipping.far
-  camera.near = clipping.near
-  camera.updateProjectionMatrix()
-}
-
 export function applyWalkthroughCameraClipping(camera: {
   near: number
   updateProjectionMatrix(): void

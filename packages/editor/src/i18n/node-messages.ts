@@ -195,6 +195,10 @@ const targetGroupMessages = new Map<string, MessageDescriptor>([
   ['Wall Height', /* i18n */ { id: 'node.roofSegment.panel.wallHeight', message: 'Wall Height' }],
   ['Barrel arch', /* i18n */ { id: 'node.roof.barrelPanel.barrelArch', message: 'Barrel arch' }],
   ['Pitch', /* i18n */ { id: 'node.roofSegment.panel.pitch', message: 'Pitch' }],
+  ['Report', /* i18n */ { id: 'node.unit.unitPanel.report', message: 'Report' }],
+  ['Rotation', /* i18n */ { id: 'node.item.panel.rotation', message: 'Rotation' }],
+  ['Scale', /* i18n */ { id: 'node.item.panel.scale', message: 'Scale' }],
+  ['Unit', /* i18n */ { id: 'node.unit.unitPanel.unit', message: 'Unit' }],
 ])
 
 export function inspectorGroupDescriptor(label: string): MessageDescriptor {

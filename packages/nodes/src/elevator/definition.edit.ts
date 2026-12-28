@@ -22,15 +22,9 @@ const SIDE_HANDLE_OFFSET = 0.22
 
 const HEIGHT_HANDLE_OFFSET = 0.3
 
-const MOVE_FRONT_OFFSET = 0.35
-
 const MIN_ELEVATOR_DIM = ELEVATOR_MIN_CAB_DIMENSION
 
 const MIN_CAB_HEIGHT = ELEVATOR_MIN_CAB_HEIGHT
-
-const ROTATE_CORNER_OFFSET = 0.4
-
-const ROTATE_RING_OFFSET = 0.08
 
 // Symmetric width / depth arrows around the cab footprint. The descriptor
 // edits the CAB dimension (`width` / `depth`) — but the arrow must sit

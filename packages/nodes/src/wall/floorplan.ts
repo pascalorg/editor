@@ -41,7 +41,7 @@ import {
 import { buildCurtainWallFloorplan } from './curtain-wall-floorplan'
 import { buildRailingWallFloorplan } from './railing-wall-floorplan'
 
-// Same constants the legacy `getFloorplanWall` uses (editor/lib/floorplan/walls.ts).
+// Same constants as the plan of the editor.
 // Slightly exaggerates thin walls so the 2D plan stays legible without
 // drifting from BIM data. Inlined to keep nodes/wall self-contained.
 const FLOORPLAN_WALL_THICKNESS_SCALE = 1.18

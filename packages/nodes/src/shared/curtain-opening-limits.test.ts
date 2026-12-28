@@ -9,19 +9,12 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { slidingStyleChange } from '@pascal-app/core/building'
-import {
-  clampToWall as clampDoorToWall,
-  wallLocalToWorld as doorWallLocalToWorld,
-} from '../door/door-math'
-import {
-  clampToWall as clampWindowToWall,
-  wallLocalToWorld as windowWallLocalToWorld,
-} from '../window/window-math'
+import { clampDoorToWall, clampWindowToWall, slidingStyleChange } from '@pascal-app/core/building'
+import { openingWorldPosition } from '../__tests__/opening-world-position'
 import { constrainCurtainOpening, curtainOpeningLimits } from './curtain-opening-limits'
 import { createOpeningPropertyPreview } from './opening-property-preview'
 import { openingPropertyPreviewHost } from './opening-property-preview-host'
-import { projectPlanPointToWallLocalX } from './wall-attach-target'
+import { resolveWallAttachmentAtPlanPoint } from './wall-attach-target'
 
 globalThis.requestAnimationFrame ??= (callback) => {
   callback(0)
@@ -80,12 +73,21 @@ test('placement uses curved curtain arc length at the far perimeter', () => {
   expect(clampDoorToWall(curvedWall, 100, 1, 2).clampedX).toBeCloseTo(expectedX)
   expect(clampWindowToWall(curvedWall, 100, 1, 1, 1, curvedNodes).clampedX).toBeCloseTo(expectedX)
   const pointer = getWallCurveFrameAt(curvedWall, 0.75).point
-  expect(projectPlanPointToWallLocalX(curvedWall, [pointer.x, pointer.y])).toBeCloseTo(
+  expect(resolveWallAttachmentAtPlanPoint(curvedWall, [pointer.x, pointer.y])?.localX).toBeCloseTo(
     getWallCurveLength(curvedWall) * 0.75,
   )
   const localX = getWallCurveLength(curvedWall) * 0.75
-  expect(doorWallLocalToWorld(curvedWall, localX, 1, 2, 0.2)).toEqual([pointer.x, 3.2, pointer.y])
-  expect(windowWallLocalToWorld(curvedWall, localX, 1, 2, 0.2)).toEqual([pointer.x, 3.2, pointer.y])
+  const props = { parentId: curvedWall.id, position: [localX, 1, 0] }
+  expect(openingWorldPosition(curvedWall, DoorNode.parse(props), 2, 0.2)).toEqual([
+    pointer.x,
+    3.2,
+    pointer.y,
+  ])
+  expect(openingWorldPosition(curvedWall, WindowNode.parse(props), 2, 0.2)).toEqual([
+    pointer.x,
+    3.2,
+    pointer.y,
+  ])
 })
 
 test('non-curtain hosts retain their existing sizing policy', () => {
