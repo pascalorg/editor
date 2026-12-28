@@ -17,7 +17,7 @@ import {
 import { positionCopiedNode } from './copy'
 import { intentReader, resolveAll, settleIntentGraph } from './graph'
 import { resolveIntent, wouldCycle } from './resolver'
-import { evaluateSurface, surfaceFeatures } from './surfaces'
+import { evaluateSurface, surfaceFeatures } from './surface-charts'
 
 const local = { origin: 'local', history: 'record' } as const
 const pump = (id: string, parentId: string, target: string) =>

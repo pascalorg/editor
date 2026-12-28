@@ -5,6 +5,7 @@ import {
   BuildingNode,
   CeilingNode,
   DoorNode,
+  elementBaseKind,
   LevelNode,
   loadPlugin,
   nodeRegistry,
@@ -37,7 +38,8 @@ const kind = (
 ) =>
   ({
     kind: type,
-    schemaVersion: 1,
+    schemaVersion: elementBaseKind(type)?.version ?? 1,
+    elementBase: Boolean(elementBaseKind(type)),
     schema,
     category,
     defaults: () => ({}),

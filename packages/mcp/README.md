@@ -65,6 +65,11 @@ Expose it over loopback HTTP:
 bunx @pascal-app/mcp --http --port 8787
 ```
 
+Without a token the server answers only requests addressed to a loopback name such as
+`localhost` or `127.0.0.1`. To reach it under another name (for example
+`host.docker.internal` from a container), set a token or allow that name with
+`--cors-origin http://host.docker.internal:8787`.
+
 Binding a non-loopback host requires a bearer token:
 
 ```bash

@@ -89,6 +89,9 @@ export function generateDormerGeometry(
   const vsActiveRh = Math.max(0, dormer.roofHeight)
   const virtualSegment: RoofSegmentNode = {
     object: 'node',
+    containedIn: null,
+    params: {},
+    shapeSource: { kind: 'native', recipeId: 'roof-segment' },
     id: `rseg_dormer_${dormer.id}` as RoofSegmentNode['id'],
     type: 'roof-segment',
     parentId: null,

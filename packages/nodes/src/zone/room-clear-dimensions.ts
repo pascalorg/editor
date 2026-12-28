@@ -4,6 +4,7 @@ import {
   type FloorplanPoint,
   type GeometryContext,
   getWallLocalFaceZ,
+  isNativeWall,
   readFloorplanContext,
   type SpaceBoundaryFace,
   type WallNode,
@@ -48,10 +49,7 @@ export function buildRoomClearDimensions(
 
   const walls = node.boundaryWallIds.flatMap((id) => {
     const resolved = ctx.resolve(id)
-    return resolved &&
-      typeof resolved === 'object' &&
-      'type' in resolved &&
-      resolved.type === 'wall'
+    return resolved && typeof resolved === 'object' && 'type' in resolved && isNativeWall(resolved)
       ? [resolved as WallNode]
       : []
   })
@@ -370,7 +368,7 @@ function buildRoomToRoomClearDimensions(
       return resolved &&
         typeof resolved === 'object' &&
         'type' in resolved &&
-        resolved.type === 'wall'
+        isNativeWall(resolved)
         ? [resolved as WallNode]
         : []
     })

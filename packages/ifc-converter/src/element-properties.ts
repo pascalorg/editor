@@ -133,6 +133,54 @@ export function readQuantity(
   return scale === null ? null : { name, quantity: { value: value * scale, kind: entry.kind } }
 }
 
+export function readPropertyValue(
+  ifcApi: WebIFC.IfcAPI,
+  modelID: number,
+  property: { NominalValue?: unknown; Unit?: unknown },
+  projectUnits: ProjectUnits,
+): StoredPropertyValue | null {
+  // SI factor of a value: its own unit when it names one, else the project's.
+  const unitScale = (unitRef: unknown, kind: keyof ProjectUnitScale): number | null => {
+    const unitId = referencedIds(unitRef)[0]
+    return unitId === undefined ? projectUnits[kind] : namedUnitFactor(ifcApi, modelID, unitId)
+  }
+
+  const nominal = property?.NominalValue
+  let value = scalarValue(nominal)
+  if (value === null) {
+    return null
+  }
+  // web-ifc names a typed value's IFC type in `name` (`label` in older builds).
+  const declared =
+    (nominal as { name?: unknown } | null)?.name ?? (nominal as { label?: unknown } | null)?.label
+  const type =
+    typeof declared === 'string' && declared
+      ? declared.toUpperCase()
+      : typeof value === 'number'
+        ? 'IFCREAL'
+        : typeof value === 'boolean'
+          ? 'IFCBOOLEAN'
+          : 'IFCLABEL'
+  const measure = MEASURE_UNITS[type]
+  if (measure && typeof value === 'number') {
+    const scale = unitScale(property.Unit, measure)
+    if (scale === null) {
+      return null
+    }
+    value *= scale
+  } else if (
+    referencedIds(property.Unit).length > 0 ||
+    (type.endsWith('MEASURE') &&
+      !DIMENSIONLESS_MEASURES.has(type) &&
+      projectUnits.nonSiUnitTypes.has(measureUnitType(type)))
+  ) {
+    // The writer assigns no unit of this type, so a reader takes the value in
+    // its SI unit; one in any other unit would come back wrong.
+    return null
+  }
+  return { type, value }
+}
+
 /**
  * Reads every IfcRelDefinesByProperties once and attaches the sets to the nodes
  * the converter produced. Called before the IFC model is closed.
@@ -151,12 +199,6 @@ export function importElementProperties(
     skippedProperties: 0,
     orphanedSets: 0,
   }
-  // SI factor of a value: its own unit when it names one, else the project's.
-  const unitScale = (unitRef: unknown, kind: keyof ProjectUnitScale): number | null => {
-    const unitId = referencedIds(unitRef)[0]
-    return unitId === undefined ? projectUnits[kind] : namedUnitFactor(ifcApi, modelID, unitId)
-  }
-
   type Sets<T> = Map<string, Map<string, T>>
   const psetsByNode = new Map<string, Sets<StoredPropertyValue>>()
   const quantitiesByNode = new Map<string, Sets<StoredQuantity>>()
@@ -178,43 +220,12 @@ export function importElementProperties(
     for (const propertyId of referencedIds(definition.HasProperties)) {
       const property = ifcApi.GetLine(modelID, propertyId)
       const propertyName = property?.Name?.value
-      const nominal = property?.NominalValue
-      let value = scalarValue(nominal)
-      if (typeof propertyName !== 'string' || value === null) {
+      const read = readPropertyValue(ifcApi, modelID, property, projectUnits)
+      if (typeof propertyName !== 'string' || !read) {
         stats.skippedProperties++
         continue
       }
-      // web-ifc names a typed value's IFC type in `name` (`label` in older builds).
-      const declared =
-        (nominal as { name?: unknown } | null)?.name ??
-        (nominal as { label?: unknown } | null)?.label
-      const type =
-        typeof declared === 'string' && declared
-          ? declared.toUpperCase()
-          : typeof value === 'number'
-            ? 'IFCREAL'
-            : typeof value === 'boolean'
-              ? 'IFCBOOLEAN'
-              : 'IFCLABEL'
-      const measure = MEASURE_UNITS[type]
-      if (measure && typeof value === 'number') {
-        const scale = unitScale(property.Unit, measure)
-        if (scale === null) {
-          stats.skippedProperties++
-          continue
-        }
-        value *= scale
-      } else if (
-        referencedIds(property.Unit).length > 0 ||
-        (type.endsWith('MEASURE') &&
-          !DIMENSIONLESS_MEASURES.has(type) &&
-          projectUnits.nonSiUnitTypes.has(measureUnitType(type)))
-      ) {
-        // The writer assigns no unit of this type, so a reader takes the value in
-        // its SI unit; one in any other unit would come back wrong.
-        stats.skippedProperties++
-        continue
-      }
+      const { type, value } = read
       properties.set(propertyName, { type, value })
     }
     return properties
@@ -274,7 +285,18 @@ export function importElementProperties(
     const quantities = toRecord(quantitiesByNode.get(nodeId))
     if (psets) bundle.ifcPsets = psets
     if (quantities) bundle.ifcQuantities = quantities
-    nodes[nodeId] = { ...node, metadata: { ...(node.metadata ?? {}), ...bundle } } as AnyNode
+    // Keep the flat metadata view for existing readers, projected from the
+    // same SI values as the typed round-trip data.
+    const properties = Object.fromEntries(
+      Object.entries({ ...psets, ...quantities }).map(([name, values]) => [
+        name,
+        Object.fromEntries(Object.entries(values).map(([key, member]) => [key, member.value])),
+      ]),
+    )
+    nodes[nodeId] = {
+      ...node,
+      metadata: { ...(node.metadata ?? {}), ...bundle, properties },
+    } as AnyNode
     stats.elements++
   }
   return stats

@@ -1,56 +1,52 @@
 import { planWallDeletion } from '../../commands/structure/plan-wall-deletion'
 import type { StructurePlan } from '../../commands/structure/shared'
+import {
+  planSceneOperationGraph,
+  settleSceneEdit,
+  wallJoinsFor,
+} from '../../document/operation-graph'
 import { getWallEffectiveHeightForNodes } from '../../hooks/spatial-grid/spatial-grid-manager'
+import { remapWallRow } from '../../ingress/wall-incidences'
 import { withoutFloorStepOverrideKeys } from '../../lib/floor-step-finish'
 import { wouldCreateHierarchyCycle } from '../../lib/hierarchy'
 import { isSpaceDetectionPaused } from '../../lib/space-detection'
-import { deletedSurfaceSupportPatch } from '../../lib/surface-support-references'
+import { reconciliationBatch } from '../../registry/batch-reconciliation'
 import { nodeRegistry } from '../../registry/registry'
-import { assertElementWriteShape, validateNodeRelations } from '../../registry/validate-relations'
-import { queryNodes } from '../../runtime/node-queries'
+import {
+  assertElementWriteShape,
+  validateRegisteredRelations,
+} from '../../registry/validate-relations'
+import { queryNodes, queryWalls } from '../../runtime/node-queries'
 import { changedNodeKeys, editRecord } from '../../runtime/record-edits'
+import type { ZoneNode } from '../../schema'
 import {
   type AnyNode,
   type AnyNodeId,
-  AnyNode as AnyNodeSchema,
-  createDefaultGuttersForSegment,
-  createDefaultRidgeVentsForSegment,
-  type DownspoutNode,
-  DownspoutNode as DownspoutNodeSchema,
-  defaultDownspoutMetadata,
-  type GutterEaveSide,
-  type GutterEdgeExclusion,
-  type GutterNode,
+  constructionBranch,
   generateId,
-  getDefaultGutterSide,
-  isAutoGutterEnabled,
-  isAutoRidgeVentEnabled,
-  isDefaultDownspoutNode,
-  isDefaultGutterNode,
-  isDefaultRidgeVentNode,
   parseNode,
-  type RoofSegmentNode,
   type WallNode,
 } from '../../schema'
 import type { Collection, CollectionId } from '../../schema/collections'
+import { nodeSchemaForKind } from '../../schema/compiled-node-parsers'
+import { isNativeConstruction, isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
 import { Provenance } from '../../schema/provenance'
 import { pruneChangedPortLinks, removeDeletedPortLinks } from '../../services/port-links'
-import {
-  planAutomaticDownspouts,
-  resolveAutomaticDownspoutLength,
-} from '../../systems/roof/automatic-downspout'
+import { levelWalls } from '../../systems/wall/wall-authoring'
 import { constrainWallCurveOffsetToAvoidIntersections } from '../../systems/wall/wall-curve'
+import { applyWallJoinPatch, planWallJoinEdit } from '../../systems/wall/wall-join-edit'
 import {
   areWallStylesCompatible,
   areWallsCollinearAcrossPoint,
   buildMergedWallAttachmentUpdates,
-  getWallEndpointAtPoint,
   mergedWallTop,
   mergeWallFaceRegions,
   planMergedZoneReferences,
   resolveMergedWallEndpoints,
   type WallAttachmentUpdate,
 } from '../../systems/wall/wall-merge'
+import type { WallTopFields } from '../../systems/wall/wall-top'
+import { deletionLinks } from '../../utils/declared-references'
 import { areSemanticValuesEqual } from '../../utils/semantic-equal'
 import {
   convertDerivedPlateHoleWrites,
@@ -60,6 +56,7 @@ import {
   derivedDetachPatch,
   filterDerivedNodeWrites,
   isDerivedNode,
+  openingsTurnedOff,
 } from '../derived-node-guard'
 import {
   activeSceneCommitNodeIds,
@@ -104,43 +101,11 @@ type WallMergePlan = {
   mergedStart: [number, number]
   mergedEnd: [number, number]
   mergedChildren: WallNode['children']
-  mergedTop: Pick<WallNode, 'height' | 'endHeightOffset'>
+  mergedTop: WallTopFields
   mergedFaceRegions: WallNode['faceRegions']
   attachmentUpdates: WallAttachmentUpdate[]
   zoneUpdates: Array<{ id: AnyNodeId; data: Partial<AnyNode> }>
 }
-
-const DEFAULT_RIDGE_VENT_REFRESH_FIELDS = new Set<string>([
-  'roofSystem',
-  'roofType',
-  'width',
-  'depth',
-  'pitch',
-  'overhang',
-  'gableOverhang',
-  'wallThickness',
-  'shingleThickness',
-  'gambrelLowerWidthRatio',
-  'mansardSteepWidthRatio',
-  'dutchHipWidthRatio',
-  'dutchWaistLengthRatio',
-  'dutchGabletRake',
-])
-
-const DEFAULT_GUTTER_REFRESH_FIELDS = new Set<string>([
-  'metadata',
-  'position',
-  'rotation',
-  'roofType',
-  'width',
-  'depth',
-  'wallHeight',
-  'pitch',
-  'overhang',
-  'gableOverhang',
-  'wallThickness',
-  'trim',
-])
 
 type ZodCheckLike = {
   _zod?: {
@@ -250,7 +215,7 @@ function unwrapSchema(schema: ZodSchemaLike | null | undefined): ZodSchemaLike |
   return null
 }
 
-function getObjectShape(schema: ZodSchemaLike | null | undefined) {
+function _getObjectShape(schema: ZodSchemaLike | null | undefined) {
   const unwrapped = unwrapSchema(schema)
   const def = getSchemaDef(unwrapped)
   if (def?.type !== 'object') return null
@@ -258,31 +223,9 @@ function getObjectShape(schema: ZodSchemaLike | null | undefined) {
   return unwrapped?.shape ?? def.shape ?? null
 }
 
-function schemaAllowsValue(schema: ZodSchemaLike | null | undefined, value: unknown): boolean {
-  const unwrapped = unwrapSchema(schema)
-  if (!unwrapped) return false
-
-  const def = getSchemaDef(unwrapped)
-  if (unwrapped._zod?.values?.has(value)) return true
-  if (Array.isArray(def?.values) && def.values.includes(value)) return true
-  if (def?.entries && Object.values(def.entries).includes(value)) return true
-
-  return false
-}
-
-function getNodeSchemaForType(type: unknown): ZodSchemaLike | null {
-  const schema = AnyNodeSchema as unknown as ZodSchemaLike
-  const options = getSchemaDef(schema)?.options
-  if (!options) return null
-
-  for (const option of options) {
-    const shape = getObjectShape(option)
-    if (shape?.type && schemaAllowsValue(shape.type, type)) {
-      return option
-    }
-  }
-
-  return null
+function getNodeSchemaForCandidate(candidate: AnyNode): ZodSchemaLike | null {
+  const schema = nodeSchemaForKind(candidate.type)
+  return schema ? (constructionBranch(schema, candidate) as unknown as ZodSchemaLike) : null
 }
 
 function applyLowerLimit(current: NumericLimit | undefined, candidate: NumericLimit): NumericLimit {
@@ -630,14 +573,22 @@ function parseCreatedNode(node: AnyNode, parentId: AnyNodeId | null): AnyNode {
   if (node.type === 'element-type' && parentId !== null)
     throw new Error('Element types cannot be parented')
   const candidate = node.type === 'element-type' ? node : { ...node, parentId }
+  if (
+    isNativeConstruction(candidate) &&
+    !candidate.containedIn &&
+    parentId &&
+    /^(level|building|site)_/.test(parentId)
+  )
+    candidate.containedIn =
+      parentId as import('../../schema/nodes/element').ElementLike['containedIn']
   assertProvenanceWrite(candidate.id, (candidate as { provenance?: unknown }).provenance)
-  const registered = nodeRegistry.get(candidate.type)?.schema
+  const registered = nodeRegistry.forNode(candidate)?.schema
   // Generated definitions must reject invalid geometry instead of retaining a failed parse.
   if (registered?.meta?.()?.strictMutations === true) return parseStrict(registered, candidate)
   const parsed = parseNode(candidate)
   if (parsed.success) return parsed.data
 
-  const schema = getNodeSchemaForType(candidate.type)
+  const schema = getNodeSchemaForCandidate(candidate)
   const sanitized = sanitizeNumericValue(schema, candidate, undefined, [])
 
   if (sanitized.issues.length === 0) {
@@ -662,6 +613,13 @@ function mergeNodeUpdate(currentNode: AnyNode, patch: Partial<AnyNode>): AnyNode
   return merged as AnyNode
 }
 
+function editsPath(node: AnyNode | undefined, data: Partial<AnyNode>) {
+  return (
+    isNativeWall(node) &&
+    isNativeConstruction(node) &&
+    Object.keys(data).every((key) => key === 'start' || key === 'end' || key === 'supportSlabId')
+  )
+}
 function parseUpdatedNode(currentNode: AnyNode, data: Partial<AnyNode>): AnyNode {
   // Only a write of the field is checked: a stored over-cap value stays editable.
   if (Object.hasOwn(data, 'provenance'))
@@ -675,14 +633,23 @@ function parseUpdatedNode(currentNode: AnyNode, data: Partial<AnyNode>): AnyNode
     Array.isArray(currentNode.children)
       ? ({ ...updated, children: currentNode.children } as AnyNode)
       : updated
-  const registered = nodeRegistry.get(currentNode.type)?.schema
+  const registered = nodeRegistry.forNode(currentNode)?.schema
   // Generated definitions must reject invalid geometry instead of retaining a failed parse.
   if (registered?.meta?.()?.strictMutations === true)
     return preserveChildren(parseStrict(registered, candidate))
+  // Retain references to unchanged nested structures on endpoint moves.
+  // The transaction validates the native branch and the final relationships.
+  if (
+    editsPath(currentNode, data) &&
+    [(candidate as WallNode).start, (candidate as WallNode).end].every(
+      (p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]),
+    )
+  )
+    return candidate
   const parsed = parseNode(candidate)
   if (parsed.success) return preserveChildren(parsed.data)
 
-  const schema = getNodeSchemaForType(candidate.type)
+  const schema = getNodeSchemaForCandidate(candidate)
   const sanitized = sanitizeNumericValue(schema, data, currentNode, [])
 
   if (sanitized.issues.length === 0) {
@@ -692,416 +659,6 @@ function parseUpdatedNode(currentNode: AnyNode, data: Partial<AnyNode>): AnyNode
   warnSanitizedNodeMutation('update', currentNode.id, sanitized.issues)
 
   return mergeNodeUpdate(currentNode, sanitized.value as Partial<AnyNode>)
-}
-
-export function shouldRefreshDefaultRidgeVents(data: Partial<AnyNode>) {
-  return Object.keys(data).some((key) => DEFAULT_RIDGE_VENT_REFRESH_FIELDS.has(key))
-}
-
-function refreshDefaultRidgeVentsForSegment(
-  nextNodes: Record<AnyNodeId, AnyNode>,
-  segment: RoofSegmentNode,
-): AnyNodeId[] {
-  const childIds = Array.isArray(segment.children) ? (segment.children as AnyNodeId[]) : []
-  if (!isAutoRidgeVentEnabled(segment, nextNodes)) return []
-
-  const defaultIds = childIds.filter((childId) =>
-    isDefaultRidgeVentNode(nextNodes[childId], segment.id),
-  )
-  const defaultIdSet = new Set(defaultIds)
-  for (const id of defaultIds) {
-    delete nextNodes[id]
-  }
-
-  const nextVents = createDefaultRidgeVentsForSegment(segment)
-  for (const vent of nextVents) {
-    nextNodes[vent.id as AnyNodeId] = {
-      ...vent,
-      parentId: segment.id,
-    } as AnyNode
-  }
-
-  nextNodes[segment.id as AnyNodeId] = {
-    ...segment,
-    children: [
-      ...childIds.filter((childId) => !defaultIdSet.has(childId)),
-      ...nextVents.map((vent) => vent.id as AnyNodeId),
-    ],
-  } as AnyNode
-
-  return nextVents.map((vent) => vent.id as AnyNodeId)
-}
-
-export function shouldRefreshDefaultGutters(data: Partial<AnyNode>) {
-  return Object.keys(data).some((key) => DEFAULT_GUTTER_REFRESH_FIELDS.has(key))
-}
-
-function getLeanToGutterExclusions(
-  nodes: Record<AnyNodeId, AnyNode>,
-  segmentId: RoofSegmentNode['id'],
-): GutterEdgeExclusion[] {
-  return Object.values(nodes).flatMap((node) => {
-    if (
-      node.type !== 'lean-to-extension' ||
-      node.connectionMode !== 'auto' ||
-      node.hostRoofSegmentId !== segmentId ||
-      !node.hostRoofEdge
-    ) {
-      return []
-    }
-    const range = node.hostRoofEdgeRange ?? [0, 1]
-    return [{ side: node.hostRoofEdge, from: range[0], to: range[1] }]
-  })
-}
-
-function addLeanToHostRoofId(
-  node: AnyNode | undefined,
-  nodes: Record<AnyNodeId, AnyNode>,
-  roofIds: Set<AnyNodeId>,
-) {
-  if (node?.type !== 'lean-to-extension' || !node.hostRoofSegmentId) return
-  const segment = nodes[node.hostRoofSegmentId as AnyNodeId]
-  const roofId =
-    segment?.type === 'roof-segment'
-      ? (segment.parentId as AnyNodeId | null)
-      : (node.hostRoofId as AnyNodeId | undefined)
-  if (roofId && nodes[roofId]?.type === 'roof') roofIds.add(roofId)
-}
-
-type DefaultGutterRefreshResult = {
-  dirtyIds: AnyNodeId[]
-  deletedIds: AnyNodeId[]
-}
-
-// When an eave carries several default gutter runs on the same side (e.g. a run
-// split by a lean-to exclusion), reuse the existing node whose plan position is
-// closest to the desired run rather than an arbitrary queue order — otherwise
-// the runs swap positions and their downspouts follow the wrong segment.
-function takeNearestGutterId(
-  candidateIds: AnyNodeId[],
-  desired: GutterNode,
-  nodes: Record<AnyNodeId, AnyNode>,
-): AnyNodeId | undefined {
-  if (candidateIds.length === 0) return undefined
-  let bestIndex = 0
-  let bestDistance = Number.POSITIVE_INFINITY
-  for (let i = 0; i < candidateIds.length; i++) {
-    const node = nodes[candidateIds[i]!]
-    const position =
-      node && 'position' in node ? (node.position as number[] | undefined) : undefined
-    const dx = (position?.[0] ?? 0) - desired.position[0]
-    const dz = (position?.[2] ?? 0) - desired.position[2]
-    const distance = dx * dx + dz * dz
-    if (distance < bestDistance) {
-      bestDistance = distance
-      bestIndex = i
-    }
-  }
-  return candidateIds.splice(bestIndex, 1)[0]
-}
-
-function refreshDefaultGuttersForSegment(
-  nextNodes: Record<AnyNodeId, AnyNode>,
-  segment: RoofSegmentNode,
-  roofSegments: readonly RoofSegmentNode[],
-): DefaultGutterRefreshResult {
-  const childIds = Array.isArray(segment.children) ? (segment.children as AnyNodeId[]) : []
-  const existingIds = childIds.filter((childId) =>
-    isDefaultGutterNode(nextNodes[childId], segment.id),
-  )
-  if (!isAutoGutterEnabled(segment, nextNodes) && existingIds.length === 0) {
-    return { dirtyIds: [], deletedIds: [] }
-  }
-
-  const existingBySide = new Map<GutterEaveSide, AnyNodeId[]>()
-  for (const id of existingIds) {
-    const side = getDefaultGutterSide(nextNodes[id], segment.id)
-    if (!side) continue
-    const ids = existingBySide.get(side) ?? []
-    ids.push(id)
-    existingBySide.set(side, ids)
-  }
-
-  const desiredGutters = isAutoGutterEnabled(segment, nextNodes)
-    ? createDefaultGuttersForSegment(
-        segment,
-        roofSegments,
-        getLeanToGutterExclusions(nextNodes, segment.id),
-      )
-    : []
-  const desiredChildIds: AnyNodeId[] = []
-  const dirtyIds: AnyNodeId[] = []
-
-  for (const desired of desiredGutters) {
-    const side = getDefaultGutterSide(desired, segment.id)
-    if (!side) continue
-    const matchingIds = existingBySide.get(side)
-    const existingId = matchingIds
-      ? takeNearestGutterId(matchingIds, desired, nextNodes)
-      : undefined
-
-    if (existingId) {
-      const existing = nextNodes[existingId] as GutterNode
-      nextNodes[existingId] = {
-        ...existing,
-        parentId: segment.id,
-        roofSegmentId: segment.id,
-        position: desired.position,
-        rotation: desired.rotation,
-        length: desired.length,
-      } as AnyNode
-      desiredChildIds.push(existingId)
-      dirtyIds.push(existingId)
-      continue
-    }
-
-    const desiredId = desired.id as AnyNodeId
-    nextNodes[desiredId] = { ...desired, parentId: segment.id } as AnyNode
-    desiredChildIds.push(desiredId)
-    dirtyIds.push(desiredId)
-  }
-
-  const retainedIdSet = new Set(desiredChildIds)
-  const deletedIds = existingIds.filter((id) => !retainedIdSet.has(id))
-  const deletedGutterIds = new Set(deletedIds)
-  for (const [nodeId, node] of Object.entries(nextNodes) as [AnyNodeId, AnyNode][]) {
-    if (
-      node.type === 'downspout' &&
-      node.gutterId &&
-      deletedGutterIds.has(node.gutterId as AnyNodeId)
-    ) {
-      deletedIds.push(nodeId)
-    }
-  }
-
-  const deletedIdSet = new Set(deletedIds)
-  for (const id of deletedIds) delete nextNodes[id]
-
-  nextNodes[segment.id as AnyNodeId] = {
-    ...segment,
-    children: [
-      ...childIds.filter((childId) => !deletedIdSet.has(childId) && !existingIds.includes(childId)),
-      ...desiredChildIds,
-    ],
-  } as AnyNode
-
-  return { dirtyIds, deletedIds }
-}
-
-function getRoofSegments(
-  nextNodes: Record<AnyNodeId, AnyNode>,
-  segment: RoofSegmentNode,
-): RoofSegmentNode[] {
-  const roof = segment.parentId ? nextNodes[segment.parentId as AnyNodeId] : undefined
-  if (!(roof && roof.type === 'roof')) return [segment]
-  return (roof.children ?? [])
-    .map((childId) => nextNodes[childId as AnyNodeId])
-    .filter((node): node is RoofSegmentNode => node?.type === 'roof-segment')
-}
-
-function refreshDefaultDownspoutsForRoof(
-  nextNodes: Record<AnyNodeId, AnyNode>,
-  roofSegments: readonly RoofSegmentNode[],
-): DefaultGutterRefreshResult {
-  const gutters = roofSegments.flatMap((segment) => {
-    const current = nextNodes[segment.id as AnyNodeId]
-    if (current?.type !== 'roof-segment') return []
-    return (current.children ?? [])
-      .map((childId) => nextNodes[childId as AnyNodeId])
-      .filter(
-        (node): node is GutterNode =>
-          node?.type === 'gutter' && isDefaultGutterNode(node, current.id),
-      )
-  })
-  const gutterById = new Map<string, GutterNode>(gutters.map((gutter) => [gutter.id, gutter]))
-  const downspouts = Object.values(nextNodes).filter(
-    (node): node is DownspoutNode =>
-      node?.type === 'downspout' && Boolean(node.gutterId && gutterById.has(node.gutterId)),
-  )
-  const generated = downspouts.filter((downspout) => {
-    if (!isDefaultDownspoutNode(downspout)) return false
-    const gutter = downspout.gutterId ? gutterById.get(downspout.gutterId) : undefined
-    return gutter?.outlets.some(
-      (outlet) => outlet.id === downspout.outletId && outlet.generatedBy === 'default-downspout',
-    )
-  })
-  const generatedIds = new Set(generated.map((downspout) => downspout.id))
-  const manual = downspouts.filter((downspout) => !generatedIds.has(downspout.id))
-  const placements = planAutomaticDownspouts({
-    segments: roofSegments,
-    gutters,
-    downspouts: manual,
-  })
-  const segmentById = new Map<string, RoofSegmentNode>(
-    roofSegments.map((segment) => [segment.id, segment]),
-  )
-  const availableByGutter = new Map<string, DownspoutNode[]>()
-  for (const downspout of generated) {
-    if (!downspout.gutterId) continue
-    const available = availableByGutter.get(downspout.gutterId) ?? []
-    available.push(downspout)
-    availableByGutter.set(downspout.gutterId, available)
-  }
-
-  const retainedIds = new Set<AnyNodeId>()
-  const retainedOutletIds = new Set<string>()
-  const dirtyIds = new Set<AnyNodeId>()
-  const deletedIds: AnyNodeId[] = []
-  const outletsByGutter = new Map(gutters.map((gutter) => [gutter.id, [...(gutter.outlets ?? [])]]))
-
-  for (const placement of placements) {
-    const gutter = gutterById.get(placement.gutterId)
-    if (!gutter?.roofSegmentId) continue
-    const segment = segmentById.get(gutter.roofSegmentId)
-    if (!segment) continue
-    const outlets = outletsByGutter.get(gutter.id) ?? []
-    const available = availableByGutter.get(gutter.id) ?? []
-    let bestIndex = -1
-    let bestDistance = Number.POSITIVE_INFINITY
-    for (let index = 0; index < available.length; index++) {
-      const candidate = available[index]!
-      const outlet = outlets.find((entry) => entry.id === candidate.outletId)
-      const distance = outlet ? Math.abs(outlet.offset - placement.offset) : 0
-      if (distance < bestDistance) {
-        bestDistance = distance
-        bestIndex = index
-      }
-    }
-
-    const existing = bestIndex >= 0 ? available.splice(bestIndex, 1)[0] : undefined
-    const outletId = existing?.outletId ?? generateId('outlet')
-    const outletIndex = outlets.findIndex((outlet) => outlet.id === outletId)
-    const outlet = {
-      id: outletId,
-      offset: placement.offset,
-      diameter: 0.07,
-      generatedBy: 'default-downspout' as const,
-    }
-    if (outletIndex >= 0) outlets[outletIndex] = { ...outlets[outletIndex]!, ...outlet }
-    else outlets.push(outlet)
-    outletsByGutter.set(gutter.id, outlets)
-    retainedOutletIds.add(outletId)
-
-    const length = resolveAutomaticDownspoutLength(nextNodes, segment, gutter, placement.offset)
-    const downspout = existing
-      ? ({
-          ...existing,
-          parentId: segment.id,
-          gutterId: gutter.id,
-          outletId,
-          length: existing.lengthMode === 'manual' ? existing.length : length,
-          lengthMode: existing.lengthMode === 'manual' ? 'manual' : 'to-ground',
-        } as DownspoutNode)
-      : DownspoutNodeSchema.parse({
-          name: 'Downspout',
-          parentId: segment.id,
-          gutterId: gutter.id,
-          outletId,
-          length,
-          lengthMode: 'to-ground',
-          diameter: outlet.diameter,
-          metadata: defaultDownspoutMetadata(),
-        })
-    nextNodes[downspout.id as AnyNodeId] = downspout as AnyNode
-    retainedIds.add(downspout.id as AnyNodeId)
-    dirtyIds.add(downspout.id as AnyNodeId)
-
-    const currentSegment = nextNodes[segment.id as AnyNodeId]
-    if (currentSegment?.type === 'roof-segment') {
-      nextNodes[segment.id as AnyNodeId] = {
-        ...currentSegment,
-        children: Array.from(new Set([...(currentSegment.children ?? []), downspout.id])),
-      } as AnyNode
-      dirtyIds.add(segment.id as AnyNodeId)
-    }
-  }
-
-  for (const [gutterId, outlets] of outletsByGutter) {
-    const gutter = nextNodes[gutterId as AnyNodeId]
-    if (gutter?.type !== 'gutter') continue
-    nextNodes[gutterId as AnyNodeId] = {
-      ...gutter,
-      outlets: outlets.filter(
-        (outlet) => outlet.generatedBy !== 'default-downspout' || retainedOutletIds.has(outlet.id),
-      ),
-    } as AnyNode
-    dirtyIds.add(gutterId as AnyNodeId)
-  }
-
-  for (const downspout of generated) {
-    const downspoutId = downspout.id as AnyNodeId
-    if (retainedIds.has(downspoutId)) continue
-    const gutter = downspout.gutterId ? nextNodes[downspout.gutterId as AnyNodeId] : undefined
-    if (gutter?.type === 'gutter' && downspout.outletId) {
-      nextNodes[gutter.id as AnyNodeId] = {
-        ...gutter,
-        outlets: (gutter.outlets ?? []).filter((outlet) => outlet.id !== downspout.outletId),
-      } as AnyNode
-      dirtyIds.add(gutter.id as AnyNodeId)
-    }
-    const parent = downspout.parentId ? nextNodes[downspout.parentId as AnyNodeId] : undefined
-    if (parent?.type === 'roof-segment') {
-      nextNodes[parent.id as AnyNodeId] = {
-        ...parent,
-        children: (parent.children ?? []).filter((childId) => childId !== downspout.id),
-      } as AnyNode
-      dirtyIds.add(parent.id as AnyNodeId)
-    }
-    delete nextNodes[downspoutId]
-    deletedIds.push(downspoutId)
-  }
-
-  return { dirtyIds: [...dirtyIds], deletedIds }
-}
-
-function refreshDefaultGuttersForRoof(
-  nextNodes: Record<AnyNodeId, AnyNode>,
-  segment: RoofSegmentNode,
-): DefaultGutterRefreshResult {
-  const roofSegments = getRoofSegments(nextNodes, segment)
-  const dirtyIds: AnyNodeId[] = []
-  const deletedIds: AnyNodeId[] = []
-  for (const roofSegment of roofSegments) {
-    const current = nextNodes[roofSegment.id as AnyNodeId]
-    if (current?.type !== 'roof-segment') continue
-    const result = refreshDefaultGuttersForSegment(nextNodes, current, roofSegments)
-    dirtyIds.push(...result.dirtyIds)
-    deletedIds.push(...result.deletedIds)
-  }
-  const downspoutResult = refreshDefaultDownspoutsForRoof(nextNodes, roofSegments)
-  dirtyIds.push(...downspoutResult.dirtyIds)
-  deletedIds.push(...downspoutResult.deletedIds)
-  return { dirtyIds, deletedIds }
-}
-
-function collectDefaultGutterRefresh(
-  result: DefaultGutterRefreshResult,
-  dirtyIds: Set<AnyNodeId>,
-  deletedIds: Set<AnyNodeId>,
-) {
-  for (const id of result.dirtyIds) dirtyIds.add(id)
-  for (const id of result.deletedIds) deletedIds.add(id)
-}
-
-function refreshDefaultGuttersForRoofIds(
-  nextNodes: Record<AnyNodeId, AnyNode>,
-  roofIds: Iterable<AnyNodeId>,
-  dirtyIds: Set<AnyNodeId>,
-  deletedIds: Set<AnyNodeId>,
-) {
-  for (const roofId of new Set(roofIds)) {
-    const roof = nextNodes[roofId]
-    if (roof?.type !== 'roof') continue
-    const segment = (roof.children ?? [])
-      .map((childId) => nextNodes[childId as AnyNodeId])
-      .find((child): child is RoofSegmentNode => child?.type === 'roof-segment')
-    if (!segment) continue
-    collectDefaultGutterRefresh(
-      refreshDefaultGuttersForRoof(nextNodes, segment),
-      dirtyIds,
-      deletedIds,
-    )
-  }
 }
 
 // One frame's pending dirty marks per scene environment, so a detached scene's update never
@@ -1125,24 +682,20 @@ function buildWallMergePlans(
 ): WallMergePlan[] {
   const deletedWalls = idsToDelete
     .map((id) => nodes[id])
-    .filter((node): node is WallNode => node?.type === 'wall')
+    .filter((node): node is WallNode => isNativeWall(node))
   const skippedWallIds = new Set(idsToDelete)
   const usedWallIds = new Set<AnyNodeId>()
   const mergePlans: WallMergePlan[] = []
 
   for (const deletedWall of deletedWalls) {
-    const junctions: Array<[number, number]> = [deletedWall.start, deletedWall.end]
-    const levelWalls =
-      deletedWall.parentId !== null
-        ? (queryNodes(nodes, { type: 'wall', parentId: deletedWall.parentId }) as WallNode[])
-        : (queryNodes(nodes, { type: 'wall' }) as WallNode[]).filter(
-            (node) => (node.parentId ?? null) === null,
-          )
-
-    for (const junction of junctions) {
-      const candidates = levelWalls.filter((node) => {
-        if (skippedWallIds.has(node.id) || usedWallIds.has(node.id)) return false
-        return getWallEndpointAtPoint(node, junction) !== null
+    for (const port of ['start', 'end'] as const) {
+      const junction = deletedWall[port]
+      const candidates = deletedWall.links.flatMap((link) => {
+        if (link.port !== port || link.targetPort === 'through') return []
+        const node = nodes[link.target]
+        return isNativeWall(node) && !skippedWallIds.has(node.id) && !usedWallIds.has(node.id)
+          ? [node]
+          : []
       })
 
       if (candidates.length !== 2) {
@@ -1226,12 +779,20 @@ const createNodesActionImpl = (
     const nextRootIds = [...state.rootNodeIds]
     const nextCollections = editRecord(state.collections)
 
+    // A standalone creation can only carry joins within its own fragment.
+    // Connecting to an existing peer requires a paired update in applyNodeChanges.
+    const arrivals = new Map(ops.map(({ node }) => [node.id, node.id]))
     for (const { node, parentId, collectionIds } of ops) {
       const effectiveParentId = parentId ?? (node.parentId as AnyNodeId | null) ?? null
 
       const newNode = joinCollections(
         nextCollections,
-        parseCreatedNode(node, effectiveParentId),
+        parseCreatedNode(
+          isNativeWall(node) && node.links?.length
+            ? { ...node, links: remapWallRow(node.links, arrivals, true) }
+            : node,
+          effectiveParentId,
+        ),
         collectionIds,
       )
       if (wouldCreateHierarchyCycle(newNode.id, effectiveParentId, nextNodes)) {
@@ -1269,21 +830,14 @@ const createNodesActionImpl = (
       }
     }
 
-    const refreshedRoofIds = new Set<AnyNodeId>()
-    for (const { node } of ops) {
-      const created = nextNodes[node.id as AnyNodeId]
-      if (created?.type === 'roof-segment' && created.parentId) {
-        refreshedRoofIds.add(created.parentId as AnyNodeId)
-      }
-      addLeanToHostRoofId(created, nextNodes, refreshedRoofIds)
-    }
-    refreshDefaultGuttersForRoofIds(
-      nextNodes,
-      refreshedRoofIds,
-      extraNodesToMarkDirty,
-      extraNodesToClearDirty,
-    )
-
+    const batch = reconciliationBatch()
+    for (const { node } of ops) batch.plan(nextNodes, undefined, nextNodes[node.id])
+    batch.flush({
+      nodes: nextNodes,
+      roots: nextRootIds,
+      dirty: extraNodesToMarkDirty,
+      deleted: extraNodesToClearDirty,
+    })
     addActiveSceneCommitNodeIds([...extraNodesToMarkDirty, ...extraNodesToClearDirty])
 
     const joined = Object.entries(nextCollections).some(
@@ -1375,28 +929,39 @@ const applyNodeChangesActionImpl = (
 
   const createOps = changes.create ?? []
   const deletionIntent =
-    options?.derivedWriter === DERIVED_WRITER_TOKEN
+    options?.derivedWriter === DERIVED_WRITER_TOKEN || options?.owed
       ? []
       : derivedDeletionIntent(get().nodes, changes.delete ?? [])
   const updateOps = [...(changes.update ?? []), ...deletionIntent]
-  const deleteOps = changes.delete ?? []
+  const deleteOps = [...(changes.delete ?? []), ...openingsTurnedOff(get().nodes, deletionIntent)]
   const nodesToMarkDirty = new Set<AnyNodeId>()
   const nodesToClearDirty = new Set<AnyNodeId>()
   const parentsToMarkDirty = new Set<AnyNodeId>()
 
   set((state) => {
-    const nextNodes = editRecord(state.nodes)
+    let nextNodes = editRecord(state.nodes)
     const nextCollections = editRecord(state.collections)
     const nextRootIds = [...state.rootNodeIds]
     let resolvedRootIds = nextRootIds
-    const roofsToRefresh = new Set<AnyNodeId>()
+    const batch = reconciliationBatch()
 
+    // Stage identities first. A transfer can target a parent created later in
+    // this gesture, and a disappearing parent must not collect the departing child.
+    const transfers = updateOps.filter(
+      ({ id, data }) => data.parentId !== undefined && data.parentId !== state.nodes[id]?.parentId,
+    )
+    for (const { node, parentId, collectionIds } of createOps) {
+      const parent = parentId ?? (node.parentId as AnyNodeId | null) ?? null
+      nextNodes[node.id] = joinCollections(
+        nextCollections,
+        parseCreatedNode(node, parent),
+        collectionIds,
+      )
+    }
     for (const { id, data } of updateOps) {
       const currentNode = nextNodes[id]
       if (!currentNode) continue
-      addLeanToHostRoofId(currentNode, nextNodes, roofsToRefresh)
       const updatedNode = parseUpdatedNode(currentNode, data)
-      addLeanToHostRoofId(updatedNode, nextNodes, roofsToRefresh)
 
       if (data.parentId !== undefined && data.parentId !== currentNode.parentId) {
         const newParentId = data.parentId as AnyNodeId | null
@@ -1428,38 +993,21 @@ const applyNodeChangesActionImpl = (
       }
 
       nextNodes[id] = updatedNode
-      if (updatedNode.type === 'roof-segment' && shouldRefreshDefaultRidgeVents(data)) {
-        for (const ventId of refreshDefaultRidgeVentsForSegment(nextNodes, updatedNode)) {
-          nodesToMarkDirty.add(ventId)
-        }
-      }
-      const currentSegment = nextNodes[id]
-      if (currentSegment?.type === 'roof-segment' && shouldRefreshDefaultGutters(data)) {
-        if (currentSegment.parentId) roofsToRefresh.add(currentSegment.parentId as AnyNodeId)
-      }
+      batch.plan(nextNodes, currentNode, updatedNode, data)
       nodesToMarkDirty.add(id)
     }
 
-    for (const { node, parentId, collectionIds } of createOps) {
+    for (const { node, parentId } of createOps) {
       const effectiveParentId = parentId ?? (node.parentId as AnyNodeId | null) ?? null
-      const newNode = joinCollections(
-        nextCollections,
-        parseCreatedNode(node, effectiveParentId),
-        collectionIds,
-      )
+      const newNode = nextNodes[node.id]!
       if (wouldCreateHierarchyCycle(newNode.id, effectiveParentId, nextNodes)) {
         throw new Error(
           `invalid hierarchy: placing "${newNode.id}" under "${effectiveParentId}" would create a cycle`,
         )
       }
 
-      nextNodes[newNode.id as AnyNodeId] = newNode
       nodesToMarkDirty.add(newNode.id as AnyNodeId)
-      if (newNode.type === 'roof-segment' && effectiveParentId) {
-        roofsToRefresh.add(effectiveParentId)
-      }
-      addLeanToHostRoofId(newNode, nextNodes, roofsToRefresh)
-
+      batch.plan(nextNodes, undefined, newNode)
       if (effectiveParentId && nextNodes[effectiveParentId]) {
         const parent = nextNodes[effectiveParentId]
         if ('children' in parent && Array.isArray(parent.children)) {
@@ -1492,10 +1040,7 @@ const applyNodeChangesActionImpl = (
 
     for (const id of allIdsToDelete) {
       const node = nextNodes[id]
-      addLeanToHostRoofId(node, nextNodes, roofsToRefresh)
-      if (node?.type === 'roof-segment' && node.parentId) {
-        roofsToRefresh.add(node.parentId as AnyNodeId)
-      }
+      batch.plan(nextNodes, node, undefined)
     }
 
     for (const id of allIdsToDelete) {
@@ -1524,15 +1069,42 @@ const applyNodeChangesActionImpl = (
       nodesToClearDirty.add(id)
     }
 
-    for (const id of removeDeletedPortLinks(nextNodes, allIdsToDelete))
-      nodesToMarkDirty.add(id as AnyNodeId)
-    for (const id of pruneChangedPortLinks(
-      nextNodes,
-      state.nodes,
-      updateOps.map((u) => u.id),
-    ))
-      nodesToMarkDirty.add(id as AnyNodeId)
-    refreshDefaultGuttersForRoofIds(nextNodes, roofsToRefresh, nodesToMarkDirty, nodesToClearDirty)
+    if (transfers.length) {
+      const placement = (node: AnyNode, nodes: typeof nextNodes, roots: readonly string[]) => {
+        const parent = node.parentId ? (nodes[node.parentId] as AnyContainerNode) : undefined
+        return {
+          node,
+          position: parent
+            ? (parent.children as string[]).indexOf(node.id)
+            : roots.indexOf(node.id),
+        }
+      }
+      const final = planSceneOperationGraph(state, nextNodes, {
+        creates: createOps.map(({ node }) =>
+          placement(nextNodes[node.id]!, nextNodes, resolvedRootIds),
+        ),
+        deletes: [...allIdsToDelete]
+          .filter((id) => state.nodes[id])
+          .map((id) => placement(state.nodes[id]!, state.nodes, state.rootNodeIds)),
+        updates: updateOps.map((op) => op.id).filter((id) => state.nodes[id] && nextNodes[id]),
+        childLists: new Set(
+          [
+            ...parentsToMarkDirty,
+            ...updateOps.filter((op) => 'children' in op.data).map((op) => op.id),
+          ].filter((id) => nextNodes[id] && state.nodes[id]),
+        ),
+      })
+      nextNodes = final.nodes as typeof nextNodes
+      resolvedRootIds = final.rootNodeIds as AnyNodeId[]
+      for (const id of final.changed) nodesToMarkDirty.add(id as AnyNodeId)
+    }
+    for (const id of removeDeletedPortLinks(nextNodes, allIdsToDelete)) nodesToMarkDirty.add(id)
+    batch.flush({
+      nodes: nextNodes,
+      roots: resolvedRootIds,
+      dirty: nodesToMarkDirty,
+      deleted: nodesToClearDirty,
+    })
 
     addActiveSceneCommitNodeIds([
       ...allIdsToDelete,
@@ -1577,33 +1149,30 @@ const updateNodesActionImpl = (
   const parentsToUpdate = new Set<AnyNodeId>()
   const extraNodesToUpdate = new Set<AnyNodeId>()
   const extraNodesToDelete = new Set<AnyNodeId>()
-  const roofsToRefresh = new Set<AnyNodeId>()
+  const batch = reconciliationBatch()
 
   set((state) => {
     const nextNodes = editRecord(state.nodes)
+    const addedRoots: AnyNodeId[] = []
 
     for (const { id, data } of updates) {
       const currentNode = nextNodes[id]
       if (!currentNode) continue
-      addLeanToHostRoofId(currentNode, nextNodes, roofsToRefresh)
-      const curveOffset =
-        currentNode.type === 'wall' ? (data as Partial<WallNode>).curveOffset : undefined
+      const curveOffset = isNativeWall(currentNode)
+        ? (data as Partial<WallNode>).curveOffset
+        : undefined
       const constrainedData =
-        currentNode.type === 'wall' && typeof curveOffset === 'number'
+        isNativeWall(currentNode) && typeof curveOffset === 'number'
           ? {
               ...data,
               curveOffset: constrainWallCurveOffsetToAvoidIntersections(
                 currentNode,
                 curveOffset,
-                queryNodes<WallNode>(nextNodes, {
-                  type: 'wall',
-                  parentId: currentNode.parentId,
-                }),
+                queryWalls(nextNodes, currentNode.parentId),
               ),
             }
           : data
       const updatedNode = parseUpdatedNode(currentNode, constrainedData)
-      addLeanToHostRoofId(updatedNode, nextNodes, roofsToRefresh)
 
       // Handle Reparenting Logic
       if (data.parentId !== undefined && data.parentId !== currentNode.parentId) {
@@ -1648,24 +1217,14 @@ const updateNodesActionImpl = (
 
       // Apply the update
       nextNodes[id] = updatedNode
-      if (updatedNode.type === 'roof-segment' && shouldRefreshDefaultRidgeVents(data)) {
-        for (const ventId of refreshDefaultRidgeVentsForSegment(nextNodes, updatedNode)) {
-          extraNodesToUpdate.add(ventId)
-        }
-      }
-      const currentSegment = nextNodes[id]
-      if (currentSegment?.type === 'roof-segment' && shouldRefreshDefaultGutters(data)) {
-        if (currentSegment.parentId) roofsToRefresh.add(currentSegment.parentId as AnyNodeId)
-      }
+      batch.plan(nextNodes, currentNode, updatedNode, data)
     }
-
-    refreshDefaultGuttersForRoofIds(
-      nextNodes,
-      roofsToRefresh,
-      extraNodesToUpdate,
-      extraNodesToDelete,
-    )
-
+    batch.flush({
+      nodes: nextNodes,
+      roots: addedRoots,
+      dirty: extraNodesToUpdate,
+      deleted: extraNodesToDelete,
+    })
     for (const id of pruneChangedPortLinks(
       nextNodes,
       state.nodes,
@@ -1679,7 +1238,10 @@ const updateNodesActionImpl = (
       ...extraNodesToDelete,
     ])
 
-    return { nodes: nextNodes }
+    return {
+      nodes: nextNodes,
+      ...(addedRoots.length && { rootNodeIds: [...state.rootNodeIds, ...addedRoots] }),
+    }
   })
 
   if (!deferDirty) {
@@ -1767,22 +1329,57 @@ export function planNodeDeletion(
     mintDefaults = true,
     options,
     wallDeletionPlan,
+    wallGraph = scene.nodes,
   }: {
     mintDefaults?: boolean
     options?: DerivedWriteOptions
     /** A caller-owned room-preserving plan; otherwise planned here unless detection is paused. */
     wallDeletionPlan?: StructurePlan
+    /** Joined topology before the batch staged transfers or replacement walls. */
+    wallGraph?: NodeDeletionScene['nodes']
   } = {},
 ): NodeDeletionPlan {
   const parentsToMarkDirty = new Set<AnyNodeId>()
   const nodesToMarkDirty = new Set<AnyNodeId>()
   const deletedIds = new Set<AnyNodeId>()
-  const mergePlans = buildWallMergePlans(scene.nodes, ids)
-  const requestedDeleteIds = new Set(ids)
+  // A replacement can have already connected a surviving neighbour to a
+  // new wall. Healing across that same junction would absorb the neighbour
+  // a second time and strand the newly authored incidence.
+  const proposed = buildWallMergePlans(scene.nodes, ids).filter((plan) =>
+    [plan.primaryWallId, plan.secondaryWallId].every((id) => {
+      const previous = wallGraph[id]
+      const next = scene.nodes[id]
+      return (
+        previous === next ||
+        (isNativeWall(previous) &&
+          isNativeWall(next) &&
+          areSemanticValuesEqual(previous.links, next.links))
+      )
+    }),
+  )
+  // Two whose ends do not quite meet, or that do not make one line, stay two.
+  const joins = new Map<string, ReturnType<typeof wallJoinsFor>>()
+  const mergePlans = proposed.filter((plan) => {
+    const { primaryWallId: keep, secondaryWallId: absorb } = plan
+    const kept = scene.nodes[keep]
+    if (!isNativeWall(kept) || !kept.parentId) return true
+    const index = joins.get(kept.parentId) ?? wallJoinsFor(levelWalls(wallGraph, kept.parentId))
+    const merged = { ...kept, ...plan.mergedTop, start: plan.mergedStart, end: plan.mergedEnd }
+    const walls = index.walls.flatMap((w) => (w.id === absorb ? [] : w.id === keep ? merged : w))
+    try {
+      const edit = planWallJoinEdit(index, walls, { change: { kind: 'merge', keep, absorb } })
+      joins.set(kept.parentId, applyWallJoinPatch(index, edit.forward))
+      return true
+    } catch {
+      return false
+    }
+  })
   // Deleting derived construction is an intent edit ("this room has no
   // ceiling"), not a refusal — the reconciler must not rebuild it.
   const deletionIntent =
     options?.derivedWriter === DERIVED_WRITER_TOKEN ? [] : derivedDeletionIntent(scene.nodes, ids)
+  ids = [...ids, ...openingsTurnedOff(scene.nodes, deletionIntent)]
+  const requestedDeleteIds = new Set(ids)
   // A preview names the separators a room-preserving delete adds without random ids.
   let previewCount = 0
   const previewId = (kind: string) => {
@@ -1798,14 +1395,16 @@ export function planNodeDeletion(
 
   // Collect all ids to delete (the requested ids + all their descendants) before
   // mutating anything, so the recursive walk reads consistent state.
+  const links = deletionLinks(nextNodes)
   const allIds = new Set<AnyNodeId>()
   const collect = (id: AnyNodeId) => {
     if (allIds.has(id)) return
     allIds.add(id)
+    for (const owner of links.cascades.get(id) ?? []) collect(owner)
     const node = nextNodes[id]
     const cascadeDeletes = node
       ? nodeRegistry
-          .get(node.type)
+          .forNode(node)
           ?.parametrics?.onDeleteCascade?.(node, nextNodes, allIds, requestedDeleteIds)
       : null
     if (cascadeDeletes) {
@@ -1846,15 +1445,10 @@ export function planNodeDeletion(
   }
   for (const plan of mergePlans) {
     allIds.add(plan.secondaryWallId)
+    for (const owner of links.cascades.get(plan.secondaryWallId) ?? []) collect(owner)
   }
-  const affectedRoofIds = new Set<AnyNodeId>()
-  for (const id of allIds) {
-    const node = nextNodes[id]
-    addLeanToHostRoofId(node, nextNodes, affectedRoofIds)
-    if (node?.type === 'roof-segment' && node.parentId) {
-      affectedRoofIds.add(node.parentId as AnyNodeId)
-    }
-  }
+  const batch = reconciliationBatch()
+  for (const id of allIds) batch.plan(nextNodes, nextNodes[id], undefined)
   for (const id of allIds) deletedIds.add(id)
 
   // Let each deleted kind undo what it imposed on its neighbours (e.g. an
@@ -1864,7 +1458,7 @@ export function planNodeDeletion(
   for (const id of allIds) {
     const node = nextNodes[id]
     if (!node) continue
-    const onDelete = nodeRegistry.get(node.type)?.parametrics?.onDelete
+    const onDelete = nodeRegistry.forNode(node)?.parametrics?.onDelete
     if (!onDelete) continue
     for (const { id: targetId, data } of onDelete(node, nextNodes, allIds, requestedDeleteIds)) {
       if (allIds.has(targetId)) continue
@@ -1877,7 +1471,7 @@ export function planNodeDeletion(
 
   for (const plan of mergePlans) {
     const primaryWall = nextNodes[plan.primaryWallId]
-    if (!(primaryWall && primaryWall.type === 'wall') || allIds.has(plan.primaryWallId)) {
+    if (!(primaryWall && isNativeWall(primaryWall)) || allIds.has(plan.primaryWallId)) {
       continue
     }
 
@@ -1907,64 +1501,17 @@ export function planNodeDeletion(
     }
   }
 
-  // Deleting a slab strips `supportSlabId` / `deckSlabId` references from
-  // surviving nodes in the same undo commit (mirrors the collectionIds
-  // cleanup below), so those nodes re-elect their support / re-derive
-  // their rise. Deletion is the ONLY writer — a host merely reshaped away
-  // keeps the field and the read path falls back, letting hosting resume
-  // if the slab returns.
-  const deletedSlabIds = new Set<string>()
-  for (const id of allIds) {
-    if (nextNodes[id]?.type === 'slab') deletedSlabIds.add(id)
-  }
-  if (deletedSlabIds.size > 0) {
-    for (const node of queryNodes(nextNodes, {})) {
-      const nodeId = node.id
-      if (allIds.has(nodeId)) continue
-      const patch: { supportSlabId?: undefined; deckSlabId?: undefined } = {}
-      const hostId = (node as { supportSlabId?: string }).supportSlabId
-      if (hostId && deletedSlabIds.has(hostId)) patch.supportSlabId = undefined
-      const deckId = (node as { deckSlabId?: string }).deckSlabId
-      if (deckId && deletedSlabIds.has(deckId)) patch.deckSlabId = undefined
-      if (Object.keys(patch).length > 0) {
-        nextNodes[nodeId] = { ...node, ...patch } as AnyNode
-        nodesToMarkDirty.add(nodeId)
-      }
-    }
-  }
-
-  for (const node of queryNodes(nextNodes, { type: ['fence', 'stair'] })) {
-    if (allIds.has(node.id)) continue
-    const patch = deletedSurfaceSupportPatch(node, allIds)
-    if (!patch) continue
-    nextNodes[node.id] = { ...node, ...patch } as AnyNode
-    nodesToMarkDirty.add(node.id)
-  }
-
   // A deleted door takes its step paint with it, in the same undo step; every
   // other doorway keeps its own.
-  for (const node of queryNodes(nextNodes, { type: 'zone' })) {
-    if (node.type !== 'zone' || allIds.has(node.id)) continue
+  for (const node of queryNodes<ZoneNode>(nextNodes, { type: 'zone' })) {
+    if (allIds.has(node.id)) continue
     const pruned = withoutFloorStepOverrideKeys(node, allIds as ReadonlySet<string>)
     if (!pruned) continue
     nextNodes[node.id] = pruned
     nodesToMarkDirty.add(node.id)
   }
 
-  const deletedZoneIds = new Set<string>()
-  for (const id of allIds) {
-    if (nextNodes[id]?.type === 'zone') deletedZoneIds.add(id)
-  }
-  if (deletedZoneIds.size > 0) {
-    for (const node of queryNodes(nextNodes, { type: 'unit' })) {
-      if (node.type !== 'unit' || allIds.has(node.id)) continue
-      const members = node.members.filter((id) => !deletedZoneIds.has(id))
-      if (members.length === node.members.length) continue
-      nextNodes[node.id] = { ...node, members }
-      nodesToMarkDirty.add(node.id)
-    }
-  }
-
+  links.detach(allIds, nodesToMarkDirty)
   let orphanParentById: Map<AnyNodeId, AnyNodeId> | undefined
   for (const id of allIds) {
     const node = nextNodes[id]
@@ -2016,12 +1563,34 @@ export function planNodeDeletion(
 
   const unsettledIds = new Set<AnyNodeId>()
   const regeneratedHostIds = new Set<AnyNodeId>()
-  if (mintDefaults) {
-    refreshDefaultGuttersForRoofIds(nextNodes, affectedRoofIds, nodesToMarkDirty, deletedIds)
-  } else {
-    collectRefreshedDefaults(nextNodes, affectedRoofIds, unsettledIds, regeneratedHostIds)
+  batch.flush({
+    nodes: nextNodes,
+    roots: [],
+    dirty: nodesToMarkDirty,
+    deleted: deletedIds,
+    preview: mintDefaults ? undefined : { unsettledIds, regeneratedHostIds },
+  })
+  const affectedLevels = new Set<string>()
+  for (const id of allIds) {
+    const prior = wallGraph[id]
+    if (isNativeWall(prior) && prior.parentId && nextNodes[prior.parentId] && prior.links.length)
+      affectedLevels.add(prior.parentId)
   }
-
+  for (const level of affectedLevels) {
+    const index = joins.get(level) ?? wallJoinsFor(levelWalls(wallGraph, level))
+    const survivors = index.walls.filter((w) => nextNodes[w.id])
+    const final = applyWallJoinPatch(index, planWallJoinEdit(index, survivors).forward)
+    for (const [id, row] of final.links) {
+      const node = nextNodes[id]
+      if (!isNativeWall(node) || areSemanticValuesEqual(node.links, row)) continue
+      const prior = wallGraph[id]
+      // A split can already have transferred the incidence to a new peer.
+      // Its authored row belongs to the final graph, validated after deletion.
+      if (isNativeWall(prior) && !areSemanticValuesEqual(prior.links, node.links)) continue
+      nextNodes[id] = { ...node, links: [...row] }
+      nodesToMarkDirty.add(node.id)
+    }
+  }
   for (const id of removeDeletedPortLinks(nextNodes, allIds)) nodesToMarkDirty.add(id as AnyNodeId)
   return {
     nodes: nextNodes,
@@ -2035,53 +1604,13 @@ export function planNodeDeletion(
   }
 }
 
-/**
- * The existing nodes the default gutter refresh of `roofIds` may keep, move or
- * replace: each roof's default gutters and the downspouts on them. Which of
- * them survive depends on the gutters the refresh mints, whose ids are random.
- * `hosts` receives the roof segments whose `children` the refresh rewrites.
- */
-function collectRefreshedDefaults(
-  nodes: Record<AnyNodeId, AnyNode>,
-  roofIds: Iterable<AnyNodeId>,
-  out: Set<AnyNodeId>,
-  hosts: Set<AnyNodeId>,
-) {
-  const gutterIds = new Set<AnyNodeId>()
-  for (const roofId of new Set(roofIds)) {
-    const roof = nodes[roofId]
-    if (roof?.type !== 'roof') continue
-    for (const segmentId of roof.children ?? []) {
-      const segment = nodes[segmentId as AnyNodeId]
-      if (segment?.type !== 'roof-segment') continue
-      hosts.add(segment.id as AnyNodeId)
-      for (const childId of segment.children ?? []) {
-        if (isDefaultGutterNode(nodes[childId as AnyNodeId], segment.id)) {
-          gutterIds.add(childId as AnyNodeId)
-        }
-      }
-    }
-  }
-  for (const id of gutterIds) out.add(id)
-  if (gutterIds.size > 0) {
-    for (const node of queryNodes(nodes, { type: 'downspout' })) {
-      if (
-        node?.type === 'downspout' &&
-        node.gutterId &&
-        gutterIds.has(node.gutterId as AnyNodeId)
-      ) {
-        out.add(node.id as AnyNodeId)
-      }
-    }
-  }
-}
-
 const deleteNodesActionImpl = (
   set: (fn: (state: SceneState) => Partial<SceneState>) => void,
   get: () => SceneState,
   ids: AnyNodeId[],
   options?: DerivedWriteOptions,
   wallDeletionPlan?: StructurePlan,
+  wallGraph?: NodeDeletionScene['nodes'],
 ) => {
   if (get().readOnly) return
   if (options?.derivedWriter === DERIVED_WRITER_TOKEN)
@@ -2091,7 +1620,7 @@ const deleteNodesActionImpl = (
   let nodesToMarkDirty = new Set<AnyNodeId>()
 
   set((state) => {
-    const plan = planNodeDeletion(state, ids, { options, wallDeletionPlan })
+    const plan = planNodeDeletion(state, ids, { options, wallDeletionPlan, wallGraph })
     deletedIds = plan.deletedIds
     parentsToMarkDirty = plan.parentsToMarkDirty
     nodesToMarkDirty = plan.nodesToMarkDirty
@@ -2113,12 +1642,16 @@ const deleteNodesActionImpl = (
   })
 }
 
-function validatedSet(set: Parameters<typeof createNodesActionImpl>[0]): typeof set {
+function withRegistryChecks(set: Parameters<typeof createNodesActionImpl>[0]): typeof set {
   return (change) =>
     set((state) => {
       const patch = change(state)
       if (patch.nodes)
-        validateNodeRelations(state.nodes, patch.nodes, activeSceneCommitNodeIds() ?? [])
+        validateRegisteredRelations(
+          state.nodes,
+          patch.nodes,
+          new Set(activeSceneCommitNodeIds() ?? []),
+        )
       return patch
     })
 }
@@ -2126,7 +1659,12 @@ function validatedSet(set: Parameters<typeof createNodesActionImpl>[0]): typeof 
 /** Runs the same deletion hooks and update constraints for headless scene owners. */
 export function planSceneNodeChanges(
   snapshot: Pick<SceneState, 'nodes' | 'rootNodeIds' | 'collections'>,
-  changes: { update?: NodeUpdateOp[]; delete?: AnyNodeId[]; wallDeletionPlan?: StructurePlan },
+  changes: {
+    update?: NodeUpdateOp[]
+    delete?: AnyNodeId[]
+    wallDeletionPlan?: StructurePlan
+    before?: SceneState['nodes']
+  },
 ) {
   const dirtyIds = new Set<AnyNodeId>()
   let state = {
@@ -2144,15 +1682,33 @@ export function planSceneNodeChanges(
   }
   if (changes.update?.length)
     updateNodesActionImpl(set, () => state, changes.update, undefined, false)
+  const before = changes.before ?? snapshot.nodes
   if (changes.delete?.length)
-    deleteNodesActionImpl(set, () => state, changes.delete, undefined, changes.wallDeletionPlan)
+    deleteNodesActionImpl(
+      set,
+      () => state,
+      changes.delete,
+      undefined,
+      changes.wallDeletionPlan,
+      before,
+    )
+  // One step of the owner's edit: the edit rules run when the owner settles the whole of it.
+  const result = settleSceneEdit(
+    before,
+    state.nodes,
+    changedNodeKeys(before, state.nodes),
+    undefined,
+    undefined,
+    { editRules: false },
+  )
+  for (const id of result.changed) if (result.nodes[id]) dirtyIds.add(id)
   return {
-    nodes: state.nodes === snapshot.nodes ? state.nodes : { ...state.nodes },
+    nodes: state.nodes === snapshot.nodes ? state.nodes : { ...result.nodes },
     rootNodeIds: state.rootNodeIds,
     collections:
       state.collections === snapshot.collections ? state.collections : { ...state.collections },
     dirtyIds: [...dirtyIds],
-    changedIds: [...changedNodeKeys(snapshot.nodes, state.nodes)],
+    changedIds: [...result.changed] as AnyNodeId[],
   }
 }
 
@@ -2167,7 +1723,7 @@ export const createNodesAction = (
       const effectiveParentId = parentId ?? (node.parentId as AnyNodeId | null)
       return effectiveParentId ? [node.id, effectiveParentId] : [node.id]
     }),
-    () => createNodesActionImpl(validatedSet(set), get, ops, options),
+    () => createNodesActionImpl(withRegistryChecks(set), get, ops, options),
   )
 
 export const applyNodeChangesAction = (
@@ -2185,7 +1741,7 @@ export const applyNodeChangesAction = (
       ...(changes.update ?? []).map(({ id }) => id),
       ...(changes.delete ?? []),
     ],
-    () => applyNodeChangesActionImpl(validatedSet(set), get, changes, options),
+    () => applyNodeChangesActionImpl(withRegistryChecks(set), get, changes, options),
   )
 
 export const updateNodesAction = (
@@ -2196,7 +1752,7 @@ export const updateNodesAction = (
 ) =>
   runWithSceneCommitNodeIds(
     updates.map(({ id }) => id),
-    () => updateNodesActionImpl(validatedSet(set), get, updates, options),
+    () => updateNodesActionImpl(withRegistryChecks(set), get, updates, options),
   )
 
 export const deleteNodesAction = (
@@ -2205,7 +1761,9 @@ export const deleteNodesAction = (
   ids: AnyNodeId[],
   options?: DerivedWriteOptions,
 ) =>
-  runWithSceneCommitNodeIds(ids, () => deleteNodesActionImpl(validatedSet(set), get, ids, options))
+  runWithSceneCommitNodeIds(ids, () =>
+    deleteNodesActionImpl(withRegistryChecks(set), get, ids, options),
+  )
 
 /**
  * The sanctioned conversion from derived construction to an authored surface:
@@ -2239,13 +1797,11 @@ export const detachDerivedNodeAction = (
     ...(data as Record<string, unknown>),
     ...keptRegions,
     ...(isDerivedNode(node) ? (derivedDetachPatch(node) as Record<string, unknown>) : {}),
-    ...(node.type === 'slab' && isDerivedNode(node)
-      ? { associatedZoneIds: node.zoneIds ?? [] }
-      : {}),
+    ...(isNativeSlab(node) && isDerivedNode(node) ? { associatedZoneIds: node.zoneIds ?? [] } : {}),
   } as Partial<AnyNode>
   if (Object.keys(patch).length === 0) return
   const ownerUpdates =
-    node.type === 'slab' && isDerivedNode(node)
+    isNativeSlab(node) && isDerivedNode(node)
       ? (node.zoneIds ?? []).flatMap((zoneId) => {
           const zone = get().nodes[zoneId as AnyNodeId]
           return zone?.type === 'zone'
@@ -2254,24 +1810,8 @@ export const detachDerivedNodeAction = (
         })
       : []
   runWithSceneCommitNodeIds([id, ...ownerUpdates.map(({ id }) => id)], () =>
-    updateNodesActionImpl(validatedSet(set), get, [{ id, data: patch }, ...ownerUpdates], {
+    updateNodesActionImpl(withRegistryChecks(set), get, [{ id, data: patch }, ...ownerUpdates], {
       derivedWriter: DERIVED_WRITER_TOKEN,
     }),
   )
-}
-
-/**
- * What the default gutter refresh of `roofIds` would touch, without running
- * it: the existing default gutters and downspouts it may keep or replace, and
- * the roof segments whose `children` it rewrites. For previews of edits that
- * trigger the refresh (a roof segment update, a delete).
- */
-export function previewDefaultGutterRefresh(
-  nodes: Record<AnyNodeId, AnyNode>,
-  roofIds: Iterable<AnyNodeId>,
-): { unsettledIds: Set<AnyNodeId>; regeneratedHostIds: Set<AnyNodeId> } {
-  const unsettledIds = new Set<AnyNodeId>()
-  const regeneratedHostIds = new Set<AnyNodeId>()
-  collectRefreshedDefaults(nodes, roofIds, unsettledIds, regeneratedHostIds)
-  return { unsettledIds, regeneratedHostIds }
 }

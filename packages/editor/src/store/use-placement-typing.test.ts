@@ -15,6 +15,8 @@ const key = (
   metaKey: false,
   ctrlKey: false,
   altKey: false,
+  preventDefault() {},
+  stopImmediatePropagation() {},
   ...mods,
 })
 
@@ -30,14 +32,14 @@ describe('usePlacementTyping', () => {
 
   test('keeps two independent field buffers and toggles the active field', () => {
     const typing = usePlacementTyping.getState()
-    typing.begin({ labels: PLACEMENT_TYPING_DISTANCE_OFFSET, fieldDefaults: ['1.2', '0'] })
+    typing.begin({ labels: PLACEMENT_TYPING_DISTANCE_OFFSET, fieldDefaults: [1.2, 0] })
     typing.append('2')
     typing.toggleField()
     typing.append('-')
     typing.append('4')
 
     expect(usePlacementTyping.getState().fields).toEqual(['2', '-4'])
-    expect(usePlacementTyping.getState().fieldDefaults).toEqual(['1.2', '0'])
+    expect(usePlacementTyping.getState().fieldDefaults).toEqual([1.2, 0])
     expect(usePlacementTyping.getState().activeField).toBe(1)
   })
 
@@ -139,13 +141,17 @@ describe('routePlacementTypingKey', () => {
     expect(routePlacementTypingKey(key('Escape'))).toBeNull()
   })
 
-  test('chords are never consumed', () => {
+  test('Cmd and Ctrl chords pass; Alt opens nothing and takes nothing from an open entry', () => {
+    expect(
+      routePlacementTypingKey(key('5', { altKey: true }), { begin: beginTwoFields }),
+    ).toBeNull()
     expect(
       routePlacementTypingKey(key('5', { metaKey: true }), { begin: beginTwoFields }),
     ).toBeNull()
     routePlacementTypingKey(key('5'), { begin: beginTwoFields })
     expect(routePlacementTypingKey(key('z', { ctrlKey: true }))).toBeNull()
-    expect(routePlacementTypingKey(key('Enter', { altKey: true }))).toBeNull()
+    expect(routePlacementTypingKey(key('Enter', { altKey: true }))).toBe('commit')
+    expect(routePlacementTypingKey(key('F2', { altKey: true }))).toBe('held')
     expect(usePlacementTyping.getState().fields[0]).toBe('5')
   })
 })

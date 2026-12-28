@@ -24,12 +24,14 @@ export type CompilerBuild = { primitives: CompilerPrimitive[]; dependencies: rea
 export type DocumentCompilerAdapter = {
   owns(node: AnyNode): boolean
   build(node: AnyNode, rows?: readonly number[]): CompilerBuild | Promise<CompilerBuild>
-  preview(node: AnyNode): Matrix4 | null
+  preview(node: AnyNode, changed: ReadonlySet<string>, published: boolean): Matrix4 | null
+  previewDependents?(ids: ReadonlySet<string>): Iterable<string>
   previewDelta?(node: AnyNode, delta: readonly [number, number, number]): Matrix4
   wake?(): void
   /** Whether work may continue on tasks between frames; frames and explicit flushes always run. */
   continueOnTasks?(): boolean
   reset?(): void
+  ready?(id: AnyNodeId): void
   changed(ids: readonly AnyNodeId[]): void
 }
 
@@ -132,6 +134,8 @@ export class DocumentCompiler {
     let ownershipChanged = false
     for (const id of commit.changedIds) {
       const node = this.document.get(id)
+      // A failure belongs to the attempted input. Editing it is a fresh attempt.
+      if (this.compiler.islandNodes.delete(id)) ownershipChanged = true
       const owns = !!node && this.adapter.owns(node)
       if (owns !== this.owned.has(id)) ownershipChanged = true
       if (owns) this.owned.add(id)
@@ -142,7 +146,15 @@ export class DocumentCompiler {
       commit.patch.pluginInstallState ||
       commit.patch.nodeCreates.length ||
       commit.patch.nodeDeletes.length ||
-      commit.patch.orderChanges?.length
+      commit.patch.orderChanges?.length ||
+      commit.patch.childOrders?.length ||
+      commit.patch.nodeUpdates.some(
+        ({ data, removeFields }) =>
+          'parentId' in data ||
+          'children' in data ||
+          removeFields?.includes('parentId') ||
+          removeFields?.includes('children'),
+      )
     )
       this.compiler.notifyOwnership()
     const updates = new Map(commit.patch.nodeUpdates.map((update) => [update.id, update]))
@@ -161,10 +173,20 @@ export class DocumentCompiler {
         this.dirty(id, rows)
       } else if (
         this.compiler.identity.nodes.has(id) ||
+        this.compiler.emptyNodes.has(id) ||
         this.dependencies.has(id) ||
         this.compiler.islandNodes.has(id)
       )
         this.dirty(id)
+      const update = updates.get(id)
+      if (
+        (node?.type === 'level' || node?.type === 'building' || node?.type === 'site') &&
+        (!update ||
+          [...Object.keys(update.data), ...(update.removeFields ?? [])].every(
+            (key) => key === 'children' || key === 'name',
+          ))
+      )
+        return
       for (const user of this.dependents.get(id) ?? []) invalidate(user as AnyNodeId)
     }
     for (const id of commit.changedIds) invalidate(id)
@@ -174,7 +196,12 @@ export class DocumentCompiler {
   }
 
   invalidateNode(id: AnyNodeId): void {
-    this.dirty(id)
+    // Hosts and their cutters may depend on each other.
+    const affected = new Set<string>([id])
+    for (const key of affected) {
+      this.dirty(key as AnyNodeId)
+      for (const dependent of this.dependents.get(key) ?? []) affected.add(dependent)
+    }
   }
 
   invalidateAll(): void {
@@ -194,6 +221,10 @@ export class DocumentCompiler {
       applying: this.applying,
       scheduled: this.scheduledAt !== undefined,
     }
+  }
+
+  isPending(id: AnyNodeId) {
+    return this.pending.has(id) || this.inFlight.has(id) || this.ready.has(id)
   }
 
   get pendingCount(): number {
@@ -270,6 +301,9 @@ export class DocumentCompiler {
         if (remaining.size) this.pending.set(id, remaining)
       }
       const revision = this.document.revision()
+      // Resolving inputs can itself notify dependents. Capture the ticket before
+      // calling the adapter so a replacement never waits behind its own stale result.
+      const generation = this.generations.get(id)
       try {
         const built =
           node && this.adapter.owns(node)
@@ -277,7 +311,6 @@ export class DocumentCompiler {
             : undefined
         if (built instanceof Promise) {
           const ticket = {}
-          const generation = this.generations.get(id)
           let builds = this.inFlight.get(id)
           if (!builds) {
             builds = { tickets: new Set(), rows: !!rows }
@@ -309,9 +342,9 @@ export class DocumentCompiler {
           void task.finally(() => this.builds.delete(task))
           continue
         }
-        this.addReady(id, rows, revision, { built })
+        if (generation === this.generations.get(id)) this.addReady(id, rows, revision, { built })
       } catch (error) {
-        this.addReady(id, rows, revision, { error })
+        if (generation === this.generations.get(id)) this.addReady(id, rows, revision, { error })
       }
     }
     return false
@@ -324,6 +357,7 @@ export class DocumentCompiler {
     revision: Revision,
     result: { built?: CompilerBuild; error?: unknown },
   ): void {
+    if (result.built) this.adapter.ready?.(id)
     if (!this.ready.size) this.readySince = performance.now()
     const previous = this.ready.get(id)
     if (!previous?.rows || !rows) {
@@ -421,8 +455,10 @@ export class DocumentCompiler {
     const builds = new Map<AnyNodeId, CompilerBuild>()
     const errors = new Map<AnyNodeId, unknown>()
     let primitiveCount = 0
+    let fallbackCount = 0
     const limit = this.loading && !drain ? (capped ? 128 : PUBLISH_PRIMITIVES) : Infinity
     for (const [id, result] of this.ready) {
+      if (result.error !== undefined && ++fallbackCount > 32 && this.loading && !drain) break
       if (pending.size && primitiveCount + (result.built?.primitives.length ?? 0) > limit) break
       this.ready.delete(id)
       // Edit slices are prepared incrementally, but replace the old node only at publication.
@@ -434,8 +470,11 @@ export class DocumentCompiler {
     }
     // Results left over have waited their batch window already: they publish next, not later.
     if (!this.ready.size) this.readySince = performance.now()
-    const before = new Map(
-      [...pending.keys()].map((id) => [id, this.compiler.identity.nodes.has(id)]),
+    const replacing = [...builds.keys()].some(
+      (id) => !this.compiler.identity.nodes.has(id) && this.compiler.registry?.nodes.has(id),
+    )
+    const released = [...pending.keys()].some(
+      (id) => this.compiler.identity.nodes.has(id) && !builds.has(id),
     )
     const failed = new Set<string>()
     const addressesAfter = new Map<string, Map<number, string> | undefined>()
@@ -519,7 +558,7 @@ export class DocumentCompiler {
       else this.rowAddresses.delete(id)
     }
     for (const id of failed) {
-      this.compiler.setIslandNode(id)
+      this.compiler.islandNodes.add(id)
       this.owned.delete(id)
       dependencies.set(id, [])
     }
@@ -553,11 +592,7 @@ export class DocumentCompiler {
         else this.compiler.emptyNodes.delete(id)
       }
     }
-    if (
-      emptyChanged ||
-      [...before].some(([id, owned]) => owned !== this.compiler.identity.nodes.has(id))
-    )
-      this.compiler.notifyOwnership()
+    if (emptyChanged || replacing || released || failed.size) this.compiler.notifyOwnership()
     this.preview(false)
     if (this.pendingCount === 0) this.loading = false
     this.adapter.changed([...pending.keys()])
@@ -610,6 +645,7 @@ export class DocumentCompiler {
         expand(child)
       }
     }
+    for (const id of this.adapter.previewDependents?.(seedIds) ?? []) ids.add(id)
     for (const id of ids) expand(id)
     if (rebuild) {
       for (const id of new Set([...ids, ...this.transientIds])) {
@@ -632,7 +668,7 @@ export class DocumentCompiler {
     for (const id of ids) {
       const node = this.document.get(id as AnyNodeId)
       if (!node || !this.adapter.owns(node)) continue
-      const delta = this.adapter.preview(node)
+      const delta = this.adapter.preview(node, seedIds, !rebuild)
       if (!delta) {
         if (rebuild) {
           this.dirty(node.id)

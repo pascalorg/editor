@@ -1,11 +1,17 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { MaterialSchema } from '../material'
+import { type PortLink, PortLinks } from '../port-link'
 
 const DEFAULT_DOWNSPOUT_GENERATOR = 'default-downspout'
 
-export const DownspoutNode = BaseNode.extend({
+export const LegacyDownspoutNode = BaseNode.extend({
   id: objectId('downspout'),
   type: nodeType('downspout'),
 
@@ -14,19 +20,6 @@ export const DownspoutNode = BaseNode.extend({
   // Match the gutter family default — paint inspector reads "White"
   // instead of "no material" on a freshly placed downspout.
   materialPreset: z.string().default('preset-white'),
-
-  // Logical attachment: the gutter this downspout drains. Scene-graph
-  // parent is the same roof-segment that hosts the gutter, so the
-  // renderer can be reached through the segment's children list (like
-  // every other roof accessory). gutterId then drives the LOOKUP of
-  // outlet X/Z/diameter — the downspout's actual mount position is
-  // derived from the gutter, not stored.
-  gutterId: z.string().optional(),
-  // Which of the host gutter's `outlets` this downspout drains, by the
-  // outlet's `id`. The mount position, bore, and cross-section shape are
-  // looked up from that outlet — so several downspouts on one gutter no
-  // longer stack on a single drop.
-  outletId: z.string().optional(),
 
   // Length the pipe extends DOWN from the gutter outlet, in metres.
   // Default 2.5 m covers a typical residential storey; the placement
@@ -65,7 +58,7 @@ export const DownspoutNode = BaseNode.extend({
   dedent`
   Downspout — a vertical pipe that takes water from a gutter outlet
   down to ground level. Parented to a roof-segment (scene-graph),
-  linked to a specific gutter via gutterId for outlet position.
+  its top linked to an outlet port on the gutter.
   - length:   vertical pipe length below the gutter outlet
   - diameter: bore diameter; should match the host gutter's outletDiameter
   - standoff: gap the pipe sits proud of the wall (pulls the run out toward the eave)
@@ -75,7 +68,34 @@ export const DownspoutNode = BaseNode.extend({
   `,
 )
 
+export const DownspoutNode = BaseNode.extend({
+  ...structuralFields('downspout'),
+  ...LegacyDownspoutNode.shape,
+  gutterId: z.never().optional(),
+  outletId: z.never().optional(),
+  links: PortLinks,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyDownspoutNode.description!)
+export const DownspoutConstruction = structuralConstruction('downspout', DownspoutNode).branches
+  .native
 export type DownspoutNode = z.infer<typeof DownspoutNode>
+
+export function downspoutLink(gutterId: string, outletId: string): PortLink {
+  return { port: 'top', target: gutterId, targetPort: `outlet:${outletId}`, mode: 'linked' }
+}
+
+export function outletLink(downspoutId: string, outletId: string): PortLink {
+  return { port: `outlet:${outletId}`, target: downspoutId, targetPort: 'top', mode: 'linked' }
+}
+
+/** The attachment is the top port. Outlet keys are local to the run. */
+export function downspoutMount(node: { links?: readonly PortLink[] }) {
+  const link = node.links?.find(
+    (l) => l.port === 'top' && l.mode === 'linked' && l.targetPort.startsWith('outlet:'),
+  )
+  return { gutterId: link?.target, outletId: link?.targetPort.slice('outlet:'.length) }
+}
 
 function metadataRecord(metadata: unknown): Record<string, unknown> {
   if (typeof metadata === 'object' && metadata !== null && !Array.isArray(metadata)) {
@@ -91,7 +111,7 @@ export function defaultDownspoutMetadata() {
 export function isDefaultDownspoutNode(node: unknown, gutterId?: string): node is DownspoutNode {
   const parsed = DownspoutNode.safeParse(node)
   if (!parsed.success) return false
-  if (gutterId && parsed.data.gutterId !== gutterId) return false
+  if (gutterId && downspoutMount(parsed.data).gutterId !== gutterId) return false
   return metadataRecord(parsed.data.metadata).generatedBy === DEFAULT_DOWNSPOUT_GENERATOR
 }
 

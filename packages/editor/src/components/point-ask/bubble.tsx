@@ -29,7 +29,6 @@ import { SpringPair } from '../../lib/point-ask/spring'
 import { springKeyframes } from '../../lib/point-ask/spring-keyframes'
 import {
   followUpSuggestionsFor,
-  kindForTargets,
   placeholderFor,
   suggestionsFor,
 } from '../../lib/point-ask/suggestions'
@@ -387,13 +386,14 @@ function BubbleView({
   }
 
   const targets = bubble.targets
-  const kind = kindForTargets(targets, bubble.gesture === 'region')
-  const roomId = kind === 'room' && !bubble.changesAsk ? targets[0]?.id : undefined
+  const isRegion = bubble.gesture === 'region'
+  const only = isRegion || bubble.changesAsk || targets.length > 1 ? undefined : targets[0]
+  const roomId = only?.type === 'zone' ? only.id : undefined
   const roomEmpty = useScene((s) => (roomId ? !pointRoomHasContents(roomId, s.nodes) : false))
   // Asking again on what a turn just changed offers the next things to try, not the first ones.
   const suggestions = bubble.changesAsk
-    ? followUpSuggestionsFor(kind, bubble.changesAsk.after)
-    : suggestionsFor(kind, { empty: roomEmpty })
+    ? followUpSuggestionsFor(targets, bubble.changesAsk.after, isRegion)
+    : suggestionsFor(targets, { isRegion, emptyRoom: roomEmpty })
   const empty = bubble.draft.trim() === ''
 
   return (

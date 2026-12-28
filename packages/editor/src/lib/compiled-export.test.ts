@@ -54,7 +54,10 @@ test.each(['sync', 'async'] as const)(
           },
         })),
       })
-      const expected = new Box3().setFromObject(sceneRegistry.nodes.get(node.id)!)
+      const expected = new Box3()
+      expected.min.set(2.5, 1.5, -0.5)
+      expected.max.set(7.5, 2.5, 0.5)
+      expect(compiler.standIns.get(node.id)!.children).toHaveLength(0)
       const exported =
         mode === 'sync'
           ? prepareSceneForExport(source, useScene.getState().nodes)

@@ -11,7 +11,7 @@ import * as viewer from '@pascal-app/viewer'
 import { useViewer } from '@pascal-app/viewer'
 import { Box3, type Material, Mesh, Raycaster, Vector3 } from 'three'
 import { installMountedScene, mount } from '../__tests__/harness'
-import { useElevatorInspection } from './inspection'
+import { useElevatorCutaway } from './inspection'
 import { elevatorPaint } from './paint'
 import { ElevatorRenderer } from './renderer'
 
@@ -162,7 +162,7 @@ test('shaft cutaway hides its shell while retaining the cab, door surfaces and s
   const geometry = meshes.map((mesh) => mesh.geometry)
   const { act } = await import('@react-three/test-renderer')
   await act(async () => {
-    useElevatorInspection.setState({ nodeId: node.id, cutaway: true, part: null })
+    useElevatorCutaway.setState({ nodeId: node.id })
   })
   expect(
     meshes.filter((mesh) => mesh.userData.slotId === 'shaft').every((mesh) => !mesh.visible),
@@ -174,7 +174,7 @@ test('shaft cutaway hides its shell while retaining the cab, door surfaces and s
     expect(mesh.geometry).toBe(geometry[index])
   })
   await act(async () => {
-    useElevatorInspection.setState({ nodeId: null, cutaway: false, part: null })
+    useElevatorCutaway.setState({ nodeId: null })
   })
   expect(meshes.every((mesh) => mesh.visible)).toBe(true)
   await renderer.unmount()

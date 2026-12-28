@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
+import { deriveWallLinks } from '@pascal-app/core'
 import { type AnyNodeId, DoorNode, SlabNode, WallNode } from '@pascal-app/core/schema'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { registerApplyPatch } from './apply-patch'
@@ -151,7 +152,14 @@ test('apply_patch and delete_node heal collinear walls identically', () => {
     WallNode.parse({ id: 'wall_heal_b', start: [12, 0], end: [16, 0] }),
     WallNode.parse({ id: 'wall_heal_stem', start: [12, 0], end: [12, 2] }),
   ]
-  for (const wall of walls) bridge.createNode(wall, level.id)
+  const rows = deriveWallLinks(walls)
+  bridge.applyPatch(
+    walls.map((node) => ({
+      op: 'create',
+      node: { ...node, links: rows.get(node.id)! },
+      parentId: level.id,
+    })),
+  )
   const before = bridge.exportJSON()
   bridge.deleteNode(walls[2]!.id)
   const expected = bridge.findNodes({ type: 'wall' })
@@ -180,7 +188,9 @@ test('apply_patch slab deletion clears surviving support references', () => {
   const wall = bridge.findNodes({ type: 'wall' })[0]!
   bridge.updateNode(wall.id, { supportSlabId: slab.id })
   bridge.applyPatch([{ op: 'delete', id: slab.id }])
-  expect(bridge.getNode(wall.id)).toMatchObject({ supportSlabId: undefined })
+  expect(bridge.getNode(wall.id)).toBeDefined()
+  expect(bridge.getNode(wall.id)).not.toHaveProperty('supportSlabId')
+  expect(bridge.getNode(wall.id)).not.toHaveProperty('supportedBy')
 })
 
 test('apply_patch applies the same wall curve clamp as update_node', () => {

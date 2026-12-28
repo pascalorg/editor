@@ -14,7 +14,11 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { buildFloorplanStairEntry, stairDefinition } from '../index'
+import { startPlanHandleDrag } from '../../../editor/src/lib/floorplan/plan-handle-drag'
+import { buildFloorplanStairEntry, stairDefinition, stairSegmentDefinition } from '../index'
+
+globalThis.requestAnimationFrame ??= () => 0
+globalThis.cancelAnimationFrame ??= () => {}
 
 const definition = stairDefinition
 const buildStairFloorplan = stairDefinition.floorplan!
@@ -244,17 +248,18 @@ test('plan and 3D sweep handles share multi-turn edits and preserve tiny authore
               candidate.kind === 'angle' && candidate.end === end && candidate.shape !== 'rotate',
           )
         if (handle?.kind !== 'angle') throw new Error('Missing angular handle')
-        const session = definition.floorplanAffordances?.['curved-sweep']?.start({
-          node: stair,
-          nodes,
-          payload: { end },
-          initialPlanPoint: [1, 0],
-          scene: createSceneApi(),
+        const modifiers = { altKey: true, shiftKey: false }
+        const session = startPlanHandleDrag({
+          descriptor: handle as never,
+          nodeId: stair.id,
+          levelId: null,
+          planPoint: [1, 0],
+          modifiers,
         })
-        if (!session) throw new Error('Missing plan affordance')
+        if (!session) throw new Error('Missing plan handle')
         for (let index = 1; index <= 40; index++) {
           const angle = (sign * (end === 'end' ? 1 : -1) * index * Math.PI) / 10
-          session.apply({ planPoint: [Math.cos(angle), Math.sin(angle)] })
+          session.preview({ planPoint: [Math.cos(angle), Math.sin(angle)], modifiers })
         }
         const delta = sign * (end === 'end' ? 1 : -1) * 4 * Math.PI
         const expected = handle.apply(stair, delta, createSceneApi())
@@ -262,7 +267,7 @@ test('plan and 3D sweep handles share multi-turn edits and preserve tiny authore
         expect(actual.sweepAngle).toBeCloseTo(expected.sweepAngle as number)
         expect(actual.rotation).toBeCloseTo(expected.rotation as number)
         expect(Math.abs(actual.sweepAngle as number)).toBeCloseTo(8 * Math.PI)
-        useLiveNodeOverrides.getState().clear(stair.id)
+        session.cancel()
       }
       const geometry = definition.floorplan!(stair, {
         resolve: () => undefined,
@@ -336,7 +341,7 @@ test('whole-chain plan budgets retain footprints without allocating any flight t
   ).toBe(true)
 })
 
-test('selected winding and arc stairs keep valid resize and rotation controls', () => {
+test('winding and arc stairs keep valid resize and rotation controls', () => {
   const original = StairNode.parse({ totalRise: 3, railingMode: 'none' })
   const plan = planStairPreset(
     original,
@@ -351,40 +356,19 @@ test('selected winding and arc stairs keep valid resize and rotation controls', 
     })),
   ]
   for (const { stair, children } of cases) {
-    const geometry = buildStairFloorplan(stair, {
-      resolve: () => undefined,
-      children,
-      siblings: [],
-      viewState: {
-        selected: true,
-        highlighted: false,
-        hovered: false,
-        moving: false,
-        unit: 'metric',
-        palette,
-      },
-    })
-    if (geometry?.kind !== 'group') throw new Error('Missing stair plan')
-    expect(
-      geometry.children.some(
-        (child) => child.kind === 'rotate-arrow' && child.affordance === 'stair-rotate',
-      ),
-    ).toBe(true)
+    const scene = createSceneApi()
+    const turns = definition.handles?.(stair, scene).filter((handle) => handle.kind === 'angle')
+    expect(turns?.filter((handle) => 'shape' in handle && handle.shape === 'rotate')).toHaveLength(
+      1,
+    )
     if (stair.stairType === 'straight') {
+      // A flight is sized once it is selected on its own; a winder has no length to pull.
       const winder = children.find((child) => child.winder)!
-      const arrows = geometry.children.filter(
-        (child) => child.kind === 'move-arrow' && child.payload?.segmentId === winder.id,
-      )
-      expect(
-        arrows.filter(
-          (child) => child.kind === 'move-arrow' && child.affordance === 'segment-width',
-        ).length,
-      ).toBe(2)
-      expect(
-        arrows.some(
-          (child) => child.kind === 'move-arrow' && child.affordance === 'segment-length',
-        ),
-      ).toBe(false)
+      const axes = (stairSegmentDefinition.handles as (node: typeof winder) => { axis?: string }[])(
+        winder,
+      ).map(({ axis }) => axis)
+      expect(axes.filter((axis) => axis === 'x')).toHaveLength(2)
+      expect(axes).not.toContain('z')
     }
   }
 })

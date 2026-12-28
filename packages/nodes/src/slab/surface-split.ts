@@ -238,7 +238,10 @@ function push(buckets: Map<string, Triangle[]>, role: string, triangles: readonl
  * verbatim for manual slabs so their two meshes and their paint slots never
  * change.
  */
-export function splitSlabFacesByFacing(geometry: BufferGeometry): {
+export function splitSlabFacesByFacing(
+  geometry: BufferGeometry,
+  covered: MultiPolygon = [],
+): {
   top: BufferGeometry
   side: BufferGeometry
 } {
@@ -246,7 +249,9 @@ export function splitSlabFacesByFacing(geometry: BufferGeometry): {
   const side: Triangle[] = []
   const withUv = geometry.getAttribute('uv') !== undefined
   for (const triangle of readTriangles(geometry)) {
-    ;(faceNormalY(triangle) > TOP_NORMAL_THRESHOLD ? top : side).push(triangle)
+    if (faceNormalY(triangle) <= TOP_NORMAL_THRESHOLD) side.push(triangle)
+    else if (!covered.length) top.push(triangle)
+    else top.push(...clipTriangleToPolygons(triangle, difference(triangleRing(triangle), covered)))
   }
   return { top: buildGeometry(top, withUv), side: buildGeometry(side, withUv) }
 }

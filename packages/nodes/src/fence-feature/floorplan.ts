@@ -19,7 +19,8 @@ export function buildFenceFeatureFloorplan(
   child: FenceFeatureNode,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
-  const node = ctx.parent
+  // Resolved, not `ctx.parent`: a fence being dragged is where it is drawn, not where it is stored.
+  const node = child.parentId ? ctx.resolve(child.parentId as AnyNodeId) : null
   if (node?.type !== 'fence') return null
   // Its sibling gates and openings bound where a sliding leaf may park.
   const siblings = (node.children ?? []).map((id) => ctx.resolve(id as AnyNodeId))

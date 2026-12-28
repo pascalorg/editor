@@ -1,4 +1,5 @@
 import type { AnyNode, DoorNode, WallNode, WindowNode } from '../schema'
+import { isNativeDoor, isNativeWindow } from '../schema/element-base-kinds'
 import { getWallCurveFrameAt, getWallCurveLength, isCurvedWall } from '../systems/wall/wall-curve'
 import { getDoorOpeningSize } from './door-opening'
 import type { PlateRoom } from './floor-plates'
@@ -188,10 +189,7 @@ export function openingLandings(
     if (!spans || spans.length === 0) continue
     for (const id of wall.children) {
       const opening = nodes[id]
-      if (
-        (opening?.type !== 'door' && opening?.type !== 'window') ||
-        !isFloorAnchoredOpening(opening)
-      )
+      if ((!isNativeDoor(opening) && !isNativeWindow(opening)) || !isFloorAnchoredOpening(opening))
         continue
       const chord = (station: number) => {
         const { point } = getWallCurveFrameAt(wall, station / length)

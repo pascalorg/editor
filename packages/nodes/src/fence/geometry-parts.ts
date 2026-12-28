@@ -1,11 +1,14 @@
 import {
   clampFencePicketRailProjection,
+  FENCE_PIECE_LIMITS,
   type FenceFeatureData,
   type FenceNode,
   type FenceWithFeatures,
+  fenceBlockSegments,
   getFenceCenterlineFrameAt,
   getFenceCenterlineLength,
   getFenceGateMotion,
+  layoutGuardFence,
   type ResolvedFenceFeature,
   resolveFenceFeatures,
 } from '@pascal-app/core'
@@ -45,6 +48,13 @@ export type FenceGateLeafGeometry = {
 
 const MIN_CURVE_SEGMENT_LENGTH = 0.18
 const HORIZONTAL_FENCE_CURVE_SEGMENT_LENGTH = 0.2
+
+/** The segments each of `rows` boards or cables, one over another, may be cut into. */
+const segmentsPerRow = (rows: number) =>
+  Math.min(
+    FENCE_PIECE_LIMITS.segments,
+    Math.floor(FENCE_PIECE_LIMITS.rowSegments / Math.max(1, rows)),
+  )
 
 function createFencePartGeometry(part: FencePart) {
   if (part.geometry) {
@@ -258,14 +268,17 @@ function createFenceCurveBlockParts(
   depth: number,
   maxSegmentLength = MIN_CURVE_SEGMENT_LENGTH,
   lateralOffset = 0,
+  maxSegments?: number,
 ): FencePart[] {
-  const length = getFenceCenterlineLength(fence) * Math.max(1e-4, endT - startT)
-  const segmentCount = Math.max(1, Math.ceil(length / Math.max(1e-4, maxSegmentLength)))
   const parts: FencePart[] = []
 
-  for (let index = 0; index < segmentCount; index += 1) {
-    const segmentStartT = startT + (endT - startT) * (index / segmentCount)
-    const segmentEndT = startT + (endT - startT) * ((index + 1) / segmentCount)
+  for (const [segmentStartT, segmentEndT] of fenceBlockSegments(
+    fence,
+    startT,
+    endT,
+    maxSegmentLength,
+    maxSegments,
+  )) {
     const part = createFenceCurveBlockPart(
       fence,
       segmentStartT,
@@ -408,11 +421,15 @@ function distributePattern(
   targetSpacing: number,
   minimumSpacing: number,
   minimumCount = 1,
+  maximumCount: number = FENCE_PIECE_LIMITS.uprights,
 ): number[] {
   const length = Math.max(0, end - start)
   if (length < 1e-5) return minimumCount > 1 ? [start, end] : [(start + end) / 2]
-  const target = Math.max(targetSpacing, minimumSpacing)
-  const maxCount = Math.max(minimumCount, Math.floor(length / minimumSpacing) + 1)
+  const target = Math.max(targetSpacing, minimumSpacing, length / Math.max(1, maximumCount - 1))
+  const maxCount = Math.min(
+    maximumCount,
+    Math.max(minimumCount, Math.floor(length / minimumSpacing) + 1),
+  )
   const mode = fence.patternDistribution
   let count: number
   if (mode === 'fixed-count') {
@@ -583,7 +600,10 @@ function createHorizontalFenceParts(
         ),
       )
     } else {
-      const boardCount = Math.max(1, Math.round(verticalHeight / (0.145 + reveal)))
+      const boardCount = Math.min(
+        FENCE_PIECE_LIMITS.rows,
+        Math.max(1, Math.round(verticalHeight / (0.145 + reveal))),
+      )
       const slabHeight = Math.max((verticalHeight - reveal * (boardCount - 1)) / boardCount, 0.02)
       for (let index = 0; index < boardCount; index += 1) {
         const centerY = infillBottom + slabHeight / 2 + index * (slabHeight + reveal)
@@ -597,6 +617,7 @@ function createHorizontalFenceParts(
             boardDepth,
             HORIZONTAL_FENCE_CURVE_SEGMENT_LENGTH,
             infillOffset,
+            segmentsPerRow(boardCount),
           ),
         )
       }
@@ -618,11 +639,12 @@ function createHorizontalFenceParts(
 
   // Posts at every `postSpacing`, anchored at both ends, each with a flat cap.
   const spacing = Math.max(fence.postSpacing, postWidth * 1.4)
-  const postCount = Math.max(2, Math.floor(length / spacing) + 1)
+  const maxPosts = FENCE_PIECE_LIMITS.bays + 1
+  const postCount = Math.min(maxPosts, Math.max(2, Math.floor(length / spacing) + 1))
   const postDistances =
     fence.patternDistribution === 'automatic'
       ? Array.from({ length: postCount }, (_, index) => (length * index) / (postCount - 1))
-      : distributePattern(fence, 0, length, spacing, postWidth * 1.4, 2)
+      : distributePattern(fence, 0, length, spacing, postWidth * 1.4, 2, maxPosts)
   const anchoredPostDistances =
     fence.patternDistribution === 'fixed-spacing'
       ? [
@@ -666,153 +688,40 @@ function createHorizontalFenceParts(
   return { posts, infill, base, rail }
 }
 
-/** Dressed lumber the guard is built from, metres. */
-const IN = 0.0254
-const GUARD_CAP_T = 1.5 * IN
-const GUARD_CAP_W = 5.5 * IN
-const GUARD_RAIL_T = 1.5 * IN
-const GUARD_RAIL_D = 3.5 * IN
-const GUARD_BALUSTER = 1.5 * IN
-const GUARD_BOARD_D = 5.5 * IN
-const GUARD_CABLE = 0.5 * IN
-const GUARD_POST_ABOVE_CAP = 3 * IN
-const GUARD_POST_CAP_T = 1 * IN
-
-/**
- * A deck guard the way the AWC Deck Construction Guide (DCA 6) draws one:
- * 4x4 posts (`postSize`) no more than `postSpacing` apart — the two ends
- * counted as posts whether drawn or not (`startPost` / `endPost` false:
- * the rails die into a post already standing there, a porch's 6x6) — a 2x6
- * cap rail flat over the posts, a 2x4 top rail on edge under it, and the
- * infill: balusters (2x2 on a 2x4 bottom rail `groundClearance` over the
- * deck, `slatGap` clear), cable (½ in runs `slatGap` apart from
- * `groundClearance` up), or boards (`thickness` × 5½ in, `slatGap` apart
- * from `groundClearance` up). `postThrough` runs the posts 3 in past the
- * cap under a cap of their own (`postCap`). Slots: posts / infill / base
- * (the bottom rail) / rail (cap + top rail).
- */
+/** A deck guard's parts from the layout the usage field reads too (`layoutGuardFence`). */
 function createGuardFenceParts(fence: FenceNode): FenceSlotParts {
-  const posts: FencePart[] = []
-  const infill: FencePart[] = []
-  const base: FencePart[] = []
-  const rail: FencePart[] = []
-  const length = Math.max(getFenceCenterlineLength(fence), 0.01)
-  const H = Math.max(fence.height, 0.4)
-  const postW = Math.max(fence.postSize, 0.02)
-  const clearance = Math.max(fence.groundClearance, 0)
-  const gap = Math.max(fence.slatGap ?? 0.09, 0.01)
-  const infillKind = fence.guardInfill ?? 'balusters'
-  const through = fence.postThrough === true
-  const capTop = H
-  const capBottom = H - GUARD_CAP_T
-  const topRailBottom = capBottom - GUARD_RAIL_D
-  const bays = Math.max(1, Math.ceil(length / Math.max(fence.postSpacing, postW * 2)))
-  const stations: number[] = []
-  for (let i = 0; i <= bays; i++) stations.push(i / bays)
-
-  // posts: to the cap's underside, or through it with a cap
-  const postH = through ? capTop + GUARD_POST_ABOVE_CAP : capBottom
-  for (const [i, t] of stations.entries()) {
-    if (i === 0 && fence.startPost === false) continue
-    if (i === stations.length - 1 && fence.endPost === false) continue
-    const frame = getFencePointAt(fence, t)
-    posts.push({
-      position: [frame.point.x, postH / 2, frame.point.y],
-      rotationY: -frame.tangentAngle,
-      scale: [postW, postH, postW],
+  const { posts, rail, base, infill } = layoutGuardFence(fence)
+  const blocks = (runs: typeof rail, maxSegments?: number) =>
+    runs.flatMap((block) => {
+      if (block.split)
+        return createFenceCurveBlockParts(
+          fence,
+          block.startT,
+          block.endT,
+          block.centerY,
+          block.height,
+          block.depth,
+          MIN_CURVE_SEGMENT_LENGTH,
+          0,
+          maxSegments,
+        )
+      return (
+        createFenceCurveBlockPart(
+          fence,
+          block.startT,
+          block.endT,
+          block.centerY,
+          block.height,
+          block.depth,
+        ) ?? []
+      )
     })
-    if (through && (fence.postCap ?? 'flat') !== 'none') {
-      const cap = fence.postCap ?? 'flat'
-      if (cap === 'pyramid') {
-        posts.push({
-          position: [frame.point.x, postH + postW * 0.45, frame.point.y],
-          rotationY: -frame.tangentAngle,
-          scale: [postW * 1.18, postW * 0.9, postW * 1.18],
-          shape: 'pyramid',
-        })
-      } else {
-        posts.push({
-          position: [frame.point.x, postH + GUARD_POST_CAP_T / 2, frame.point.y],
-          rotationY: -frame.tangentAngle,
-          scale: [postW + 2 * IN, GUARD_POST_CAP_T, postW + 2 * IN],
-        })
-      }
-    }
+  return {
+    posts,
+    infill: blocks(infill, segmentsPerRow(infill.length)),
+    base: blocks(base),
+    rail: blocks(rail),
   }
-
-  // the cap rail flat over the posts and the 2x4 top rail on edge under it
-  rail.push(
-    ...createFenceCurveBlockParts(
-      fence,
-      0,
-      1,
-      capBottom + GUARD_CAP_T / 2,
-      GUARD_CAP_T,
-      GUARD_CAP_W,
-    ),
-  )
-  rail.push(
-    ...createFenceCurveBlockParts(
-      fence,
-      0,
-      1,
-      topRailBottom + GUARD_RAIL_D / 2,
-      GUARD_RAIL_D,
-      GUARD_RAIL_T,
-    ),
-  )
-
-  const postHalfT = postW / 2 / length
-  const clearOfPosts = (t: number, halfT: number) =>
-    !stations.some((s) => Math.abs(s - t) < postHalfT + halfT)
-
-  if (infillKind === 'balusters') {
-    // the 2x4 bottom rail `clearance` over the deck, the balusters on it
-    const bottomRailTop = clearance + GUARD_RAIL_D
-    base.push(
-      ...createFenceCurveBlockParts(
-        fence,
-        0,
-        1,
-        clearance + GUARD_RAIL_D / 2,
-        GUARD_RAIL_D,
-        GUARD_RAIL_T,
-      ),
-    )
-    const balH = Math.max(topRailBottom - bottomRailTop, 0.05)
-    const pitch = GUARD_BALUSTER + gap
-    const halfT = GUARD_BALUSTER / 2 / length
-    for (let s = pitch; s < length - GUARD_BALUSTER; s += pitch) {
-      const t = s / length
-      if (!clearOfPosts(t, halfT)) continue
-      const part = createFenceCurveBlockPart(
-        fence,
-        t - halfT,
-        t + halfT,
-        bottomRailTop + balH / 2,
-        balH,
-        GUARD_BALUSTER,
-      )
-      if (part) infill.push(part)
-    }
-  } else if (infillKind === 'cable') {
-    // ½ in cables `gap` apart from `clearance` up to under the top rail
-    for (let y = clearance; y < topRailBottom - GUARD_CABLE; y += gap) {
-      infill.push(
-        ...createFenceCurveBlockParts(fence, 0, 1, y + GUARD_CABLE / 2, GUARD_CABLE, GUARD_CABLE),
-      )
-    }
-  } else {
-    // boards `gap` apart from `clearance` up to under the top rail
-    const boardT = Math.max(fence.thickness, 0.012)
-    for (let y = clearance; y + GUARD_BOARD_D <= topRailBottom + 1e-6; y += GUARD_BOARD_D + gap) {
-      infill.push(
-        ...createFenceCurveBlockParts(fence, 0, 1, y + GUARD_BOARD_D / 2, GUARD_BOARD_D, boardT),
-      )
-    }
-  }
-
-  return { posts, infill, base, rail }
 }
 
 function createFenceParts(
@@ -880,7 +789,10 @@ function createFenceParts(
 
   const count =
     showInfill && fence.style !== 'privacy'
-      ? Math.max(2, Math.floor((length - edgeInset * 2) / spacing) + 1)
+      ? Math.min(
+          FENCE_PIECE_LIMITS.uprights,
+          Math.max(2, Math.floor((length - edgeInset * 2) / spacing) + 1),
+        )
       : 2
   const interiorStart = edgeInset + postWidth * 1.5
   const interiorEnd = length - edgeInset - postWidth * 1.5
@@ -1014,7 +926,10 @@ function createPicketFenceParts(
   const curveClearance = isCurved ? 0.03 : 0
   const spacing = Math.max(fence.picketSpacing, picketWidth + 0.01) + curveClearance
   const endInset = Math.max(fence.edgeInset, 0) + postWidth / 2
-  const postCount = Math.max(1, Math.ceil(length / Math.max(fence.postSpacing, postWidth * 2)))
+  const postCount = Math.min(
+    FENCE_PIECE_LIMITS.bays,
+    Math.max(1, Math.ceil(length / Math.max(fence.postSpacing, postWidth * 2))),
+  )
 
   for (let index = 0; index <= postCount; index += 1) {
     const frame = getFencePointAt(fence, index / postCount)
@@ -1074,15 +989,17 @@ function createPicketFenceParts(
   const usableLength = bayLength - 2 * endInset - picketWidth
   if (fence.showInfill && usableLength >= 0) {
     const faceOffset = getInfillOffset(fence, railDepth, picketDepth)
+    const maxPickets = Math.floor(FENCE_PIECE_LIMITS.uprights / postCount)
     for (let bay = 0; bay < postCount; bay += 1) {
       const distances =
         fence.patternDistribution === 'automatic'
           ? (() => {
-              const count = Math.max(1, Math.floor(usableLength / spacing) + 1)
-              const occupied = (count - 1) * spacing
+              const pitch = Math.max(spacing, usableLength / (maxPickets - 1))
+              const count = Math.min(maxPickets, Math.max(1, Math.floor(usableLength / pitch) + 1))
+              const occupied = (count - 1) * pitch
               return Array.from(
                 { length: count },
-                (_, index) => bay * bayLength + (bayLength - occupied) / 2 + index * spacing,
+                (_, index) => bay * bayLength + (bayLength - occupied) / 2 + index * pitch,
               )
             })()
           : distributePattern(
@@ -1091,6 +1008,8 @@ function createPicketFenceParts(
               (bay + 1) * bayLength - endInset - picketWidth / 2,
               fence.picketSpacing,
               picketWidth + curveClearance + 0.01,
+              1,
+              maxPickets,
             )
       for (let index = 0; index < distances.length; index += 1) {
         const distance = distances[index]!
@@ -1131,7 +1050,7 @@ type HeightTransition = {
 
 function fenceHeightTransitions(fence: FenceNode, heightAt: (x: number, z: number) => number) {
   const length = getFenceCenterlineLength(fence)
-  const count = Math.max(2, Math.ceil(length / 0.06))
+  const count = Math.min(FENCE_PIECE_LIMITS.rowSegments, Math.max(2, Math.ceil(length / 0.06)))
   const transitions: HeightTransition[] = []
   let previous = getFencePointAt(fence, 0).point
   let previousHeight = heightAt(previous.x, previous.y)
@@ -1155,12 +1074,18 @@ function fenceHeightTransitions(fence: FenceNode, heightAt: (x: number, z: numbe
 
 function createFencePathProgress(fence: FenceNode) {
   const length = getFenceCenterlineLength(fence)
-  const count = Math.max(2, Math.ceil(length / 0.15))
+  const count = Math.min(FENCE_PIECE_LIMITS.segments, Math.max(2, Math.ceil(length / 0.15)))
   const points = Array.from(
     { length: count + 1 },
     (_, index) => getFencePointAt(fence, index / count).point,
   )
+  // Rows, and the boxes along one, meet over the same points: each is looked up along the run once.
+  const found = new Map<number, Map<number, number>>()
   return (x: number, z: number) => {
+    const column = found.get(x) ?? new Map<number, number>()
+    found.set(x, column)
+    const known = column.get(z)
+    if (known !== undefined) return known
     let bestT = 0
     let bestDistance = Number.POSITIVE_INFINITY
     for (let index = 1; index <= count; index += 1) {
@@ -1181,6 +1106,7 @@ function createFencePathProgress(fence: FenceNode) {
         bestT = (index - 1 + fraction) / count
       }
     }
+    column.set(z, bestT)
     return bestT
   }
 }
@@ -1477,7 +1403,10 @@ function cutFenceParts(
       if (style === 'privacy')
         add(width / 2, bottom + height / 2, 0, innerWidth, innerHeight, depth * 0.6)
       else if (style === 'horizontal') {
-        const count = Math.max(1, Math.floor(innerHeight / spacing))
+        const count = Math.min(
+          FENCE_PIECE_LIMITS.rows,
+          Math.max(1, Math.floor(innerHeight / spacing)),
+        )
         const boardHeight = Math.min(board, (innerHeight / count) * 0.8)
         for (let i = 0; i < count; i++)
           add(
@@ -1489,7 +1418,10 @@ function cutFenceParts(
             depth * 0.65,
           )
       } else if (style !== 'rail') {
-        const count = Math.max(1, Math.floor(innerWidth / Math.max(spacing, board + 0.015)))
+        const count = Math.min(
+          FENCE_PIECE_LIMITS.rows,
+          Math.max(1, Math.floor(innerWidth / Math.max(spacing, board + 0.015))),
+        )
         for (let i = 0; i < count; i++)
           add(
             frame + (innerWidth * (i + 0.5)) / count,

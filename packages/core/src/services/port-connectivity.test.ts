@@ -20,7 +20,8 @@ function stubDef(
 ): void {
   registerNode({
     kind,
-    schemaVersion: 1,
+    elementBase: ['duct-segment', 'duct-fitting'].includes(kind) || undefined,
+    schemaVersion: 5,
     schema: {},
     category: 'utility',
     distributionRole,
@@ -34,8 +35,14 @@ stubDef('duct-segment', 'run', (node) => {
   const path = (node as unknown as { path: Point[] }).path
   const system = (node as unknown as { system: string }).system
   return [
-    { id: 'start', position: path[0]!, direction: [-1, 0, 0], diameter: 6, system },
-    { id: 'end', position: path[path.length - 1]!, direction: [1, 0, 0], diameter: 6, system },
+    { id: 'start', position: path[0]!, direction: [-1, 0, 0], diameter: 6 * 0.0254, system },
+    {
+      id: 'end',
+      position: path[path.length - 1]!,
+      direction: [1, 0, 0],
+      diameter: 6 * 0.0254,
+      system,
+    },
   ]
 })
 stubDef('duct-fitting', 'fitting', (node) => {
@@ -46,14 +53,14 @@ stubDef('duct-fitting', 'fitting', (node) => {
       id: 'inlet',
       position: [position[0] - 0.2, position[1], position[2]],
       direction: [-1, 0, 0],
-      diameter: 6,
+      diameter: 6 * 0.0254,
       system,
     },
     {
       id: 'outlet',
       position: [position[0] + 0.2, position[1], position[2]],
       direction: [1, 0, 0],
-      diameter: 6,
+      diameter: 6 * 0.0254,
       system,
     },
   ]
@@ -66,21 +73,21 @@ stubDef('duct-tee', 'fitting', (node) => {
       id: 'inlet',
       position: [position[0] - 0.2, position[1], position[2]],
       direction: [-1, 0, 0],
-      diameter: 6,
+      diameter: 6 * 0.0254,
       system,
     },
     {
       id: 'outlet',
       position: [position[0] + 0.2, position[1], position[2]],
       direction: [1, 0, 0],
-      diameter: 6,
+      diameter: 6 * 0.0254,
       system,
     },
     {
       id: 'branch',
       position: [position[0], position[1], position[2] + 0.2],
       direction: [0, 0, 1],
-      diameter: 6,
+      diameter: 6 * 0.0254,
       system,
     },
   ]
@@ -89,7 +96,16 @@ stubDef('duct-tee', 'fitting', (node) => {
 let nextId = 0
 function makeNode(type: string, fields: Record<string, unknown>): AnyNode {
   nextId += 1
-  return { id: `${type}_${nextId}`, type, object: 'node', parentId: null, ...fields } as AnyNode
+  return {
+    id: `${type}_${nextId}`,
+    type,
+    object: 'node',
+    parentId: null,
+    ...(type.startsWith('duct-') || type.startsWith('pipe-') || type === 'hvac-equipment'
+      ? { shapeSource: { kind: 'native', recipeId: type } }
+      : {}),
+    ...fields,
+  } as AnyNode
 }
 
 function sceneOf(...nodes: AnyNode[]): Record<AnyNodeId, AnyNode> {
@@ -372,7 +388,7 @@ stubDef('test:corner-elbow', 'fitting', (node) => {
     id: index === 0 ? 'inlet' : 'outlet',
     position: [position[0] + offset[0], position[1] + offset[1], position[2] + offset[2]],
     direction: offset,
-    diameter: 6,
+    diameter: 6 * 0.0254,
     system,
   }))
 })

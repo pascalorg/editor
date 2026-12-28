@@ -214,6 +214,7 @@ async function download(
   options.onProgress?.({ step: 'runtime-downloading', url: source.url, received: 0, total: null })
   try {
     await downloadToFile(source.url, archiveFile, {
+      maxBytes: source.size,
       environment: options.environment ?? process.env,
       timeoutMs: options.downloadTimeoutMs,
       onProgress: ({ received, total }) =>

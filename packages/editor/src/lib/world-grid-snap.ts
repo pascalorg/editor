@@ -19,6 +19,7 @@ import {
   type AlignmentGuide,
   type AnyNodeId,
   type BuildingPose,
+  nodeAt,
   type ResolveAlignmentInBuildingResult,
   resolveAlignmentInBuildingWorld,
   resolveBuildingForLevel,
@@ -68,8 +69,8 @@ export function getActiveBuildingId(): AnyNodeId | null {
 export function getActiveBuildingPose(): BuildingPose | null {
   const buildingId = getActiveBuildingId()
   const nodes = useScene.getState().nodes
-  const building = buildingId ? nodes[buildingId] : null
-  if (building?.type !== 'building') return null
+  const building = nodeAt(nodes, buildingId, 'building')
+  if (!building) return null
   const live = useLiveTransforms.getState().transforms.get(buildingId as string)
   return {
     position: live?.position ?? building.position,

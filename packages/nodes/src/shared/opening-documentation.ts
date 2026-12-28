@@ -13,6 +13,8 @@ import {
   getDoorOpeningSize,
   getOpeningFloorDatum,
   getWallLocalFaceZ,
+  isNativeDoor,
+  isNativeWall,
   resolveHostedOpeningFrameDepth,
   resolveMarkDetail,
   wallSupportForNodes,
@@ -332,7 +334,7 @@ export function buildOpeningMarkAnnotation(
   }
   // Door tag = hexagon, window tag = ellipse (WS3).
   children.push(
-    opening.type === 'door'
+    isNativeDoor(opening)
       ? {
           kind: 'polygon',
           points: hexagonPoints(bubbleX, bubbleZ, bubbleWidth, bubbleHeight),
@@ -497,7 +499,7 @@ function sheetMark(kind: OpeningKind, level: number, sequence: number): string {
 }
 
 function fallbackMark(opening: OpeningNode): string {
-  return opening.type === 'door' ? 'D?' : 'W?'
+  return isNativeDoor(opening) ? 'D?' : 'W?'
 }
 
 function interiorSide(wall: WallNode, fallback: -1 | 1): -1 | 1 {
@@ -672,7 +674,7 @@ function openingDatumOffset(
   nodes: Readonly<Record<string, AnyNode>>,
 ): number {
   const wall = nodes[opening.parentId ?? '']
-  return wall?.type === 'wall'
+  return isNativeWall(wall)
     ? getOpeningFloorDatum(wall, opening, nodes) - wallSupportForNodes(wall, nodes).elevation
     : 0
 }

@@ -4,13 +4,21 @@ import {
   type FenceNode,
   findLevelAncestorId,
   getWallBaseElevationForNodes,
+  getWallCurveFrameAt,
+  getWallCurveLength,
   getWallEffectiveHeightForNodes,
+  getWallStationAtChordFraction,
+  getWallTopLineForNodes,
+  isNativeSlab,
+  isNativeWall,
   levelBaseElevationAt,
+  nodeAt,
   resolveCeilingHeight,
+  TUNING,
+  wallTopIsLevel,
 } from '@pascal-app/core'
 import useElevationGuides from '../store/use-elevation-guides'
 
-export const ELEVATION_ALIGNMENT_THRESHOLD_M = 0.08
 const GUIDE_MATCH_EPSILON_M = 1e-4
 
 export type ElevationGuideSource = {
@@ -59,7 +67,7 @@ export function getFenceBaseElevationForNodes(
   nodes: Record<string, AnyNode>,
 ): number {
   const host = node.supportSlabId ? nodes[node.supportSlabId as AnyNodeId] : undefined
-  const hosted = host?.type === 'slab' && (host.parentId ?? null) === (node.parentId ?? null)
+  const hosted = isNativeSlab(host) && (host.parentId ?? null) === (node.parentId ?? null)
   const levelId = findLevelAncestorId(node.id as AnyNodeId, nodes)
   const support = hosted
     ? (host.elevation ?? 0)
@@ -107,15 +115,15 @@ export function collectElevationSnapTargets(
       label: 'Ground',
     })
   }
-  const level = nodes[source.levelId as AnyNodeId]
-  if (level?.type !== 'level') return targets
+  const level = nodeAt(nodes, source.levelId, 'level')
+  if (!level) return targets
 
   for (const childId of level.children) {
     if (childId === source.nodeId) continue
     const node = nodes[childId as AnyNodeId]
     if (!node) continue
 
-    if (node.type === 'slab') {
+    if (isNativeSlab(node)) {
       const center = polygonCenter(node.polygon)
       const top = node.elevation ?? 0.05
       targets.push({
@@ -145,7 +153,7 @@ export function collectElevationSnapTargets(
       continue
     }
 
-    if (node.type === 'wall') {
+    if (isNativeWall(node)) {
       const base = getWallBaseElevationForNodes(node, nodes)
       const center = segmentCenter(node.start, node.end)
       targets.push({
@@ -154,25 +162,32 @@ export function collectElevationSnapTargets(
         anchor: center,
         label: 'Wall base',
       })
-      if (node.endHeightOffset) {
-        targets.push({
-          id: `${node.id}:top-start`,
-          elevation: base + getWallEffectiveHeightForNodes(node, nodes, 0),
-          anchor: node.start,
-          label: 'Wall top start',
-        })
-        targets.push({
-          id: `${node.id}:top-end`,
-          elevation: base + getWallEffectiveHeightForNodes(node, nodes, 1),
-          anchor: node.end,
-          label: 'Wall top end',
-        })
-      } else {
+      if (wallTopIsLevel(node)) {
         targets.push({
           id: `${node.id}:top`,
           elevation: base + getWallEffectiveHeightForNodes(node, nodes, 0.5),
           anchor: center,
           label: 'Wall top',
+        })
+        continue
+      }
+      const line = getWallTopLineForNodes(node, nodes)
+      for (const [i, { t, height }] of line.entries()) {
+        const { x, y } = getWallCurveFrameAt(
+          node,
+          getWallStationAtChordFraction(node, t) / getWallCurveLength(node),
+        ).point
+        const [id, label] =
+          i === 0
+            ? ['start', 'Wall top start']
+            : i === line.length - 1
+              ? ['end', 'Wall top end']
+              : [String(i), 'Wall top']
+        targets.push({
+          id: `${node.id}:top-${id}`,
+          elevation: base + height,
+          anchor: [x, y],
+          label,
         })
       }
       continue
@@ -203,7 +218,7 @@ export function resolveElevationSnapMatch(
   proposedElevation: number,
   sourceAnchor: readonly [number, number],
   targets: readonly ElevationSnapTarget[],
-  threshold = ELEVATION_ALIGNMENT_THRESHOLD_M,
+  threshold = TUNING.line.align,
 ): ElevationSnapMatch | null {
   let best: ElevationSnapTarget | null = null
   let bestDelta = Number.POSITIVE_INFINITY

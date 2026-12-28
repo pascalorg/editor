@@ -2,6 +2,9 @@ import {
   type AnyNode,
   getRenderableSlabPolygon,
   isFloorPlate,
+  isNativeSlab,
+  queryNodes,
+  queryWalls,
   type SlabNode,
   type SlabPolygonContext,
   type WallNode,
@@ -10,35 +13,21 @@ import {
 export function getRecessedSlabGroundHoles(
   nodes: Record<string, AnyNode>,
 ): Array<Array<[number, number]>> {
-  const nodeList = Object.values(nodes)
   const levelIndexById = new Map<string, number>()
-  const wallsByLevel = new Map<string | null, WallNode[]>()
-  const slabsByLevel = new Map<string | null, SlabNode[]>()
   let lowestLevelIndex = Number.POSITIVE_INFINITY
-
-  const pushByLevel = <T>(map: Map<string | null, T[]>, levelId: string | null, node: T) => {
-    const entries = map.get(levelId)
-    if (entries) entries.push(node)
-    else map.set(levelId, [node])
+  for (const node of queryNodes(nodes, { type: 'level' })) {
+    if (node.type !== 'level') continue
+    levelIndexById.set(node.id, node.level)
+    lowestLevelIndex = Math.min(lowestLevelIndex, node.level)
   }
 
-  for (const node of nodeList) {
-    if (node.type === 'level') {
-      levelIndexById.set(node.id, node.level)
-      lowestLevelIndex = Math.min(lowestLevelIndex, node.level)
-      continue
-    }
-
-    const levelId = node.parentId ?? null
-    if (node.type === 'wall') pushByLevel(wallsByLevel, levelId, node)
-    else if (node.type === 'slab') pushByLevel(slabsByLevel, levelId, node)
-  }
-
-  return nodeList
+  const contexts = new Map<string | null, { walls: WallNode[]; slabs: SlabNode[] }>()
+  return queryNodes(nodes, { type: 'slab' })
+    .filter(isNativeSlab)
     .filter(
-      (node): node is SlabNode =>
-        node.type === 'slab' &&
+      (node) =>
         node.visible &&
+        Array.isArray(node.polygon) &&
         node.polygon.length >= 3 &&
         (node.recessed === true || (isFloorPlate(node) && node.elevation < -1e-4)),
     )
@@ -49,9 +38,19 @@ export function getRecessedSlabGroundHoles(
     })
     .map((slab) => {
       const levelId = slab.parentId ?? null
+      let siblings = contexts.get(levelId)
+      if (!siblings) {
+        siblings = {
+          walls: queryWalls(nodes, levelId),
+          slabs: queryNodes(nodes, { parentId: levelId, type: 'slab' }).filter(isNativeSlab),
+        }
+        contexts.set(levelId, siblings)
+      }
       const context: SlabPolygonContext = {
-        walls: wallsByLevel.get(levelId) ?? [],
-        siblingSlabs: (slabsByLevel.get(levelId) ?? []).filter((sibling) => sibling.id !== slab.id),
+        walls: siblings.walls,
+        siblingSlabs: siblings.slabs.filter(
+          (sibling) => 'polygon' in sibling && sibling.id !== slab.id,
+        ),
       }
       return getRenderableSlabPolygon(slab, context)
     })

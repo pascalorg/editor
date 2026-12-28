@@ -4,6 +4,8 @@ import {
   DEFAULT_LEVEL_HEIGHT,
   LevelNode,
   type LevelNode as LevelNodeType,
+  nodeAt,
+  nodesOfKind,
   resolveBuildingForLevel,
   type StairNode,
   servesAsRoofLevel,
@@ -19,9 +21,7 @@ function isLevelNode(node: AnyNode | undefined): node is LevelNodeType {
 }
 
 function getAllSceneLevels(nodes: Record<string, AnyNode>) {
-  return sortLevelsByHeight(
-    Object.values(nodes).filter((entry): entry is LevelNodeType => entry?.type === 'level'),
-  )
+  return sortLevelsByHeight(nodesOfKind(nodes, 'level'))
 }
 
 function getBuildingLevels(
@@ -30,8 +30,8 @@ function getBuildingLevels(
   source?: LevelNodeType,
 ) {
   if (!buildingId) return source ? [source] : []
-  const building = nodes[buildingId as AnyNodeId]
-  if (building?.type !== 'building') return source ? [source] : []
+  const building = nodeAt(nodes, buildingId, 'building')
+  if (!building) return source ? [source] : []
 
   const levels = new Map<string, LevelNodeType>()
   if (source) levels.set(source.id, source)

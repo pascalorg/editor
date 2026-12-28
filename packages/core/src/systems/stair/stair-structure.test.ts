@@ -127,6 +127,19 @@ describe('stringer count and spacing', () => {
     expect(autoStairStringerCount(1, 16 * IN)).toBe(4)
   })
 
+  it('spreads the stringers and landing joists of an absurdly wide stair out instead of adding more', () => {
+    const width = 1e4
+    for (const type of ['wood-stringers', 'steel-stringers'] as const) {
+      const structure = resolveStairStructure(StairNode.parse({ structure: { type } }))!
+      const { count, bands } = resolveStairStringerLayout(width, structure)
+      expect(count).toBe(1000)
+      expect(bands.at(-1)!.x1).toBeCloseTo(width / 2, 6)
+    }
+    const { joists } = stairLandingFrame({ width, length: 1 }, 1.5 * IN, 1.2)
+    expect(joists).toHaveLength(999)
+    expect(joists.at(-1)!.x1).toBeCloseTo(width / 2 - (width - 1.5 * IN) / 1000, 6)
+  })
+
   it('lays the outer stringers flush with the sides and the rest evenly between, never past the spacing', () => {
     const width = 1.0
     for (const spacing of [12, 16, 18, 24]) {

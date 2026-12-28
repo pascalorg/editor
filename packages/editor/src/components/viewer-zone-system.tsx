@@ -1,7 +1,7 @@
 'use client'
 
 import { sceneRegistry, useScene, type ZoneNode } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { useViewer, useVisibleZones } from '@pascal-app/viewer'
 import { useFrame } from '@react-three/fiber'
 import type { Mesh } from 'three'
 import { resolveOverlayPolicy } from '../lib/interaction/overlay-policy'
@@ -9,6 +9,7 @@ import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
 
 export const ViewerZoneSystem = () => {
+  const zones = useVisibleZones()
   useFrame(() => {
     const { levelId, zoneId } = useViewer.getState().selection
     const nodes = useScene.getState().nodes
@@ -19,7 +20,7 @@ export const ViewerZoneSystem = () => {
     const zoneLabelsHidden =
       resolveOverlayPolicy(useInteractionScope.getState().scope).zoneLabels === 'hidden'
 
-    sceneRegistry.byType.zone!.forEach((id) => {
+    zones?.forEach((id) => {
       const obj = sceneRegistry.nodes.get(id)
       if (!obj) return
 

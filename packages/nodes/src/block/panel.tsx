@@ -351,7 +351,9 @@ export default function BlockPanel() {
                     style={{
                       backgroundColor:
                         !ref && slot.slotId !== BLOCK_BODY_SLOT_ID ? '#7768d8' : preview.color,
-                      backgroundImage: preview.imageUrl ? `url(${preview.imageUrl})` : undefined,
+                      backgroundImage: preview.imageUrl
+                        ? `url(${JSON.stringify(preview.imageUrl)})`
+                        : undefined,
                     }}
                   />
                 </span>

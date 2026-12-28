@@ -17,6 +17,7 @@ import {
   type WallNode,
   type WallTrimKind,
 } from '../schema'
+import { isNativeRoof, isNativeRoofSegment, isNativeWall } from '../schema/element-base-kinds'
 import { buildWallFinishLayout, getWallLevelZones } from '../systems/wall/wall-finish'
 import { planWallPaint } from '../systems/wall/wall-paint-plan'
 import { roomFaceCover } from '../systems/wall/wall-room-sides'
@@ -234,10 +235,10 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
     ...new Set(
       input.targets.flatMap((id) => {
         const node = nodes[id]
-        if (node?.type !== 'roof') return [id]
+        if (!isNativeRoof(node)) return [id]
         const segments = node.children
           .map((childId) => nodes[childId])
-          .filter((child): child is RoofSegmentNode => child?.type === 'roof-segment')
+          .filter((child): child is RoofSegmentNode => isNativeRoofSegment(child))
         const glazed = segments.filter(isGlazedRoofSegment).map((segment) => segment.id)
         if (!glazed.length) return [id]
         const standard = glazed.length < segments.length
@@ -261,21 +262,21 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
         { target: id },
       )
 
-    if (node.type === 'roof' || (node.type === 'roof-segment' && !isGlazedRoofSegment(node))) {
+    if (isNativeRoof(node) || (isNativeRoofSegment(node) && !isGlazedRoofSegment(node))) {
       const role = (input.role ?? 'top') as RoofRole
       if (!ROOF_ROLES.includes(role))
         refuse('unknown_role', `A roof's roles are ${ROOF_ROLES.join(', ')}.`, {
           target: id,
           roles: [...ROOF_ROLES],
         })
-      const roof = node.type === 'roof' ? node : current(node.parentId ?? '')
-      if (roof?.type !== 'roof')
+      const roof = isNativeRoof(node) ? node : current(node.parentId ?? '')
+      if (!isNativeRoof(roof))
         refuse('not_paintable', `Roof segment ${id} has no roof to paint.`, { target: id })
-      if (node.type === 'roof-segment') throughRoof.push(id)
+      if (isNativeRoofSegment(node)) throughRoof.push(id)
       if (painted.some((entry) => entry.id === roof.id && entry.roles.includes(role))) continue
       const segments = roof.children.flatMap((childId) => {
         const segment = current(childId)
-        return segment?.type === 'roof-segment' ? [segment] : []
+        return isNativeRoofSegment(segment) ? [segment] : []
       })
       if (role === 'fascia') {
         // Each segment holds its fascia: the boards take it on every segment of the roof.
@@ -324,7 +325,7 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
     const ids = declared.map((slot) => slot.slotId)
     let roles: string[]
     // On a wall, exterior and interior are its faces' sides; elsewhere they are slots by name.
-    if (node.type === 'wall' && (input.role === 'exterior' || input.role === 'interior')) {
+    if (isNativeWall(node) && (input.role === 'exterior' || input.role === 'interior')) {
       // A curtain wall has frame, glass and panels where a wall has faces.
       if (!ids.includes('a'))
         refuse(
@@ -339,7 +340,7 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
           `Wall ${id} has no ${input.role} face by its rooms or its stored sides: name its face, a or b.`,
           { target: id },
         )
-    } else if (node.type === 'wall' && WALL_TRIMS.includes(input.role as WallTrimKind)) {
+    } else if (isNativeWall(node) && WALL_TRIMS.includes(input.role as WallTrimKind)) {
       // A trim named without a face is the trim on both faces, as a wall without a role is.
       roles = (['a', 'b'] as const).map((face) =>
         getWallTrimSlotId(face, input.role as WallTrimKind),
@@ -365,7 +366,7 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
 
     for (const role of roles) {
       const target = current(id)!
-      if (target.type === 'wall') {
+      if (isNativeWall(target)) {
         const face = role === 'a' || role === 'b' ? role : null
         const scripted = face ? wallFaceScriptPaintRefusal(target, face) : undefined
         if (scripted)

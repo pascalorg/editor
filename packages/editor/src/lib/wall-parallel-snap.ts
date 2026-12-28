@@ -12,13 +12,11 @@
 import {
   getWallFaceOffsets,
   isCurvedWall,
+  TUNING,
   type WallNode,
   type WallPlanPoint,
 } from '@pascal-app/core'
 import useAlignmentGuides from '../store/use-alignment-guides'
-
-/** How near (metres) a moving wall comes to lining up before it snaps there. */
-export const WALL_PARALLEL_SNAP_RADIUS = 0.15
 
 // Walls within about 1° of each other count as parallel.
 const PARALLEL_TOLERANCE = Math.sin(Math.PI / 180)
@@ -133,7 +131,7 @@ export function wallParallelTargets(
 export function nearestWallParallelTarget(
   targets: readonly WallParallelTarget[],
   position: number,
-  radius = WALL_PARALLEL_SNAP_RADIUS,
+  radius = TUNING.line.parallelWall,
 ): WallParallelTarget | null {
   let best: WallParallelTarget | null = null
   for (const target of targets) {

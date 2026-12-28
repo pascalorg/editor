@@ -1,4 +1,9 @@
 import type { AnyNode, CeilingNode, SlabNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
+
+/** Older scenes mark generated boundaries with autoFromWalls. */
+export const automaticBoundary = (node: SlabNode | CeilingNode) =>
+  node.boundary === 'auto' || node.autoFromWalls === true
 
 /**
  * The rooms whose construction a derived surface IS, among `plates` (the level's floor plates as
@@ -12,12 +17,12 @@ export function surfaceIntentZoneIds(
   plates: readonly AnyNode[],
 ): string[] {
   const ids = [
-    ...new Set(node.type === 'slab' ? (node.zoneIds ?? []) : node.zoneId ? [node.zoneId] : []),
+    ...new Set(isNativeSlab(node) ? (node.zoneIds ?? []) : node.zoneId ? [node.zoneId] : []),
   ]
-  if (node.type !== 'slab' || node.plateRole !== 'base') return ids
+  if (!isNativeSlab(node) || node.plateRole !== 'base') return ids
   const own = new Set(
     plates.flatMap((plate) =>
-      plate.type === 'slab' && plate.id !== node.id && plate.plateRole && plate.plateRole !== 'base'
+      isNativeSlab(plate) && plate.id !== node.id && plate.plateRole && plate.plateRole !== 'base'
         ? (plate.zoneIds ?? [])
         : [],
     ),

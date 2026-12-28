@@ -5,6 +5,18 @@
 import { type Camera, type Material, Object3D, type Scene, Vector2 } from 'three'
 import { type NodeFrame, PassNode } from 'three/webgpu'
 
+// The baked culler only filters existing draws. Unlike general scene callbacks,
+// it cannot populate an empty layer. Check both identities on every pass so
+// installing even one application callback restores the ordinary render path.
+const cullingHooks = new WeakMap<Scene, Pick<Scene, 'onBeforeRender' | 'onAfterRender'>>()
+export function trackCullingHooks(scene: Scene) {
+  const { onBeforeRender, onAfterRender } = scene
+  cullingHooks.set(scene, { onBeforeRender, onAfterRender })
+  return () => {
+    cullingHooks.delete(scene)
+  }
+}
+
 const maskObserver = Symbol('LayerPassIndex.maskObserver')
 
 /**
@@ -221,7 +233,11 @@ export class LayerPassNode extends PassNode {
     const hasSceneCallbacks =
       source.onBeforeRender !== Object3D.prototype.onBeforeRender ||
       source.onAfterRender !== Object3D.prototype.onAfterRender
-    if (drawable || hasBackground || hasSceneCallbacks) {
+    const hooks = cullingHooks.get(source)
+    const onlyCulling =
+      hooks?.onBeforeRender === source.onBeforeRender &&
+      hooks?.onAfterRender === source.onAfterRender
+    if (drawable || hasBackground || (hasSceneCallbacks && !onlyCulling)) {
       this.needsClear = true
       // Shadows need all source casters; custom callbacks need the original
       // scene receiver and graph, including when they enable an empty layer.

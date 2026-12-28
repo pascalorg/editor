@@ -12,7 +12,7 @@ import {
 } from '../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../lib/polygon-label'
 import type { WallNode, ZoneNode } from '../schema'
-import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import { calculateWallMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 
 /**
  * Do a level's zones tile the floor its walls enclose? Two findings, both measured on the clear floor (the wall bodies are not
@@ -162,7 +162,7 @@ function strips(region: MultiPolygon, minM2: number) {
  * both rules take them out. Null when the walls have footprints and their union failed.
  */
 export function wallBodies(walls: readonly Wall[]): MultiPolygon | null {
-  const miters = calculateLevelMiters([...walls])
+  const miters = calculateWallMiters([...walls])
   const rings = walls.flatMap((wall) => {
     const points = getWallPlanFootprint(wall, miters)
     return points.length >= 3 ? [points.map((point) => [point.x, point.y] as [number, number])] : []

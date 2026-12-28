@@ -15,9 +15,15 @@ export {
   type FloorplanCompassButtonProps,
 } from './components/floorplan-compass-button'
 export { FollowPascalToggle } from './components/follow-pascal-toggle'
+export {
+  CutControls,
+  ExplodeAssemblies,
+  useAssemblyTransition,
+  viewExtents,
+} from './components/inspection-views'
 export { LocalizedHtml } from './components/localized-html'
 export { DaylightMenu, EdgesToggleItem, QualityMenu } from './components/render-settings-menu'
-export { RoomAssemblyMesh } from './components/rooms/room-highlight'
+export { OpenedFloorMesh, RoomAssemblyMesh } from './components/rooms/room-highlight'
 export {
   RoomLabelAnchor3D,
   type RoomLabelEntry,
@@ -107,6 +113,7 @@ export {
   type FloorplanPreviewScene,
 } from './floorplan/floorplan-preview'
 export { useIsMobile } from './hooks/use-mobile'
+export { assemblyLayout, reducedMotion, serviceLift } from './lib/assembly-motion'
 export {
   belowGradeShown,
   followBelowGrade,

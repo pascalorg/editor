@@ -3,6 +3,7 @@ import type { AnyNodeId, ZoneNode } from '../schema'
 import type { SceneGraph } from '../utils/clone-scene-graph'
 import { hidesDescendants } from './node-visibility'
 import { area, containsPoint, type Polygon, union } from './polygon-boolean'
+import { roomFloorCuts } from './room-volume'
 import { createRoomTopologyIndex } from './space-detection'
 
 export type RoomCounts = {
@@ -56,6 +57,7 @@ function detectedOutlines(levelId: string, nodes: SceneGraph['nodes']) {
 
 /** Counts visible, reachable rooms; area is the indoor footprint union on each level, in m². */
 export function roomCounts(graph: SceneGraph): RoomCounts {
+  const cutFor = roomFloorCuts(graph.nodes)
   let rooms = 0
   let bedrooms = 0
   let unclassifiedZones = 0
@@ -87,7 +89,7 @@ export function roomCounts(graph: SceneGraph): RoomCounts {
         if (roomUseOfName(node.name) === 'bedroom') bedrooms++
         if (!node.roomType && !isOutdoorRoom(node)) {
           const polygons = byLevel.get(level) ?? []
-          polygons.push(outline)
+          polygons.push(...(cutFor(node)?.footprint ?? [outline]))
           byLevel.set(level, polygons)
         }
       }

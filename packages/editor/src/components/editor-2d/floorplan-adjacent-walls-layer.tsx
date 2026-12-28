@@ -3,11 +3,13 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  calculateLevelMiters,
+  calculateWallMiters,
   getLevelAbove,
   getLevelBelow,
   getWallPlanFootprint,
+  isNativeWall,
   type LevelNode,
+  nodeAt,
   type Point2D,
   servesAsRoofLevel,
   useScene,
@@ -34,10 +36,10 @@ export function adjacentWallOutlines(
   if (!levelId) return []
   const walls = Object.values(nodes).filter(
     (node): node is WallNode =>
-      node.type === 'wall' && node.parentId === levelId && node.visible !== false,
+      isNativeWall(node) && node.parentId === levelId && node.visible !== false,
   )
   if (!walls.length) return []
-  const miters = calculateLevelMiters(walls)
+  const miters = calculateWallMiters(walls)
   return walls.flatMap((wall) => {
     const polygon: Point2D[] = getWallPlanFootprint(wall, miters)
     return polygon.length >= 3
@@ -55,10 +57,10 @@ export function adjacentLevelIds(
   nodes: Record<string, AnyNode>,
   levelId: string | null | undefined,
 ): { below: string | null; above: string | null } {
-  const level = levelId ? nodes[levelId] : undefined
-  if (level?.type !== 'level') return { below: null, above: null }
-  const building = level.parentId ? nodes[level.parentId] : undefined
-  if (building?.type !== 'building') {
+  const level = nodeAt(nodes, levelId, 'level')
+  if (!level) return { below: null, above: null }
+  const building = nodeAt(nodes, level.parentId, 'building')
+  if (!building) {
     const graph = nodes as Record<AnyNodeId, AnyNode>
     return {
       below: getLevelBelow(level.id, graph)?.id ?? null,
@@ -68,8 +70,8 @@ export function adjacentLevelIds(
   let below: LevelNode | null = null
   let above: LevelNode | null = null
   for (const id of building.children) {
-    const other = nodes[id]
-    if (other?.type !== 'level' || other.id === level.id) continue
+    const other = nodeAt(nodes, id, 'level')
+    if (!other || other.id === level.id) continue
     if (other.level < level.level && (!below || other.level > below.level)) below = other
     if (other.level > level.level && (!above || other.level < above.level)) above = other
   }
@@ -96,8 +98,8 @@ export function useWallsBelowSetting(levelId: string | null | undefined): {
   setShown: (show: boolean) => void
 } {
   const onRoofLevel = useScene((state) => {
-    const level = levelId ? state.nodes[levelId as AnyNodeId] : undefined
-    return level?.type === 'level' && servesAsRoofLevel(state.nodes, level)
+    const level = nodeAt(state.nodes, levelId, 'level')
+    return !!level && servesAsRoofLevel(state.nodes, level)
   })
   const shown = useEditor((state) =>
     onRoofLevel ? state.showRoofWallsBelow : state.showWallsBelow,
@@ -111,11 +113,11 @@ export function useWallsBelowSetting(levelId: string | null | undefined): {
 function useLevelWalls(levelId: string | null) {
   return useScene(
     useShallow((state) => {
-      const level = levelId ? state.nodes[levelId as AnyNodeId] : undefined
-      if (level?.type !== 'level') return [] as WallNode[]
+      const level = nodeAt(state.nodes, levelId, 'level')
+      if (!level) return [] as WallNode[]
       return level.children.flatMap((id) => {
         const node = state.nodes[id as AnyNodeId]
-        return node?.type === 'wall' ? [node] : []
+        return isNativeWall(node) ? [node] : []
       })
     }),
   )

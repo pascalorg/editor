@@ -1,31 +1,49 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  type DrawingPlan,
   getActiveRoofHeight,
   getLevelBelow,
   getWallArcData,
+  isNativeRoof,
   type LevelNode,
+  type PlacementEditPlan,
+  queryNodes,
   RoofNode,
   RoofSegmentNode,
   resolveLevelId,
   resolveRoofWallTopElevation,
-  type SceneApi,
   type WallNode,
 } from '@pascal-app/core'
-import { roofLevelTarget, writeRoofNodes } from './roof-level-target'
+import { roofLevelTarget, roofTargetPlan } from './roof-level-target'
 
 const DEFAULT_CONICAL_ROOF_PITCH = 40
 
+function conicalSourceWallId(roof: RoofNode): unknown {
+  const { metadata } = roof
+  return metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+    ? (metadata as Record<string, unknown>).conicalSourceWallId
+    : undefined
+}
+
+/** The construction-only operation never creates a second cone for the same wall. */
+export function planConicalRoof(
+  ...args: Parameters<typeof pickConicalRoof>
+): PlacementEditPlan | null {
+  const plan = pickConicalRoof(...args)
+  return plan && 'node' in plan ? plan : null
+}
+
 /**
- * A cone over a curved wall, picked from the wall's own level or the one above it (`armedLevelId`).
- * It goes where every roof goes (`roofLevelTarget`): on the level directly above the wall's storey.
+ * Pick a curved wall on the armed level or the one below. An existing cone selects its plane.
+ * A new cone goes on the level directly above the wall's storey.
  */
-export function createConicalRoofSectorAboveWall(
+export function pickConicalRoof(
   wall: WallNode,
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
-  sceneApi: SceneApi,
   armedLevelId: LevelNode['id'],
-): RoofSegmentNode['id'] | null {
+  ids?: { roof: RoofNode['id']; segment: RoofSegmentNode['id'] },
+): DrawingPlan | null {
   const arc = getWallArcData(wall)
   if (!(arc && nodes[armedLevelId]?.type === 'level')) return null
   const completeNodes = nodes as Record<string, AnyNode>
@@ -33,23 +51,18 @@ export function createConicalRoofSectorAboveWall(
   const levelBelowId = getLevelBelow(armedLevelId, completeNodes)?.id
   if (sourceLevelId !== armedLevelId && sourceLevelId !== levelBelowId) return null
 
-  const existingRoof = Object.values(nodes).find(
-    (node): node is RoofNode =>
-      node.type === 'roof' &&
-      typeof node.metadata === 'object' &&
-      node.metadata !== null &&
-      !Array.isArray(node.metadata) &&
-      (node.metadata as Record<string, unknown>).conicalSourceWallId === wall.id,
-  )
-  if (existingRoof) {
-    const existingSegment = existingRoof.children
-      .map((childId) => nodes[childId as AnyNodeId])
-      .find((node): node is RoofSegmentNode => node?.type === 'roof-segment')
-    if (existingSegment) return existingSegment.id
+  const roofs = queryNodes<RoofNode>(nodes, { type: 'roof' })
+  const existing = roofs.find((roof) => isNativeRoof(roof) && conicalSourceWallId(roof) === wall.id)
+  if (existing) {
+    for (const id of existing.children) {
+      const child = nodes[id]
+      if (child?.type === 'roof-segment' && child.roofType === 'conical')
+        return { selectExisting: child.id }
+    }
+    return null
   }
-
-  const roofCount = Object.values(nodes).filter((node) => node?.type === 'roof').length
   const segment = RoofSegmentNode.parse({
+    ...(ids && { id: ids.segment }),
     roofType: 'conical',
     width: arc.radius * 2,
     depth: arc.radius * 2,
@@ -61,7 +74,8 @@ export function createConicalRoofSectorAboveWall(
   })
   const target = roofLevelTarget(nodes, sourceLevelId, getActiveRoofHeight(segment))
   const roof = RoofNode.parse({
-    name: `Roof ${roofCount + 1}`,
+    ...(ids && { id: ids.roof }),
+    name: `Roof ${roofs.length + 1}`,
     metadata: { conicalSourceWallId: wall.id },
     support: { kind: 'walls' },
     position: [
@@ -72,9 +86,12 @@ export function createConicalRoofSectorAboveWall(
     children: [segment.id],
   })
 
-  writeRoofNodes(sceneApi, target, [
-    { node: roof, parentId: target.levelId as AnyNodeId },
-    { node: segment, parentId: roof.id as AnyNodeId },
-  ])
-  return segment.id
+  return {
+    ...roofTargetPlan(target, [
+      { node: roof, parentId: target.levelId as AnyNodeId },
+      { node: segment, parentId: roof.id as AnyNodeId },
+    ]),
+    // The cone itself carries the shape to edit.
+    selection: [segment.id],
+  }
 }

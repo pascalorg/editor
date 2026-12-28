@@ -1,5 +1,8 @@
 import { containsPoint } from '../../lib/polygon-boolean'
 import { roomFloorPlate } from '../../lib/room-floor-plate'
+import { queryNodes } from '../../runtime/node-queries'
+import type { CeilingNode, ZoneNode } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { runAsSingleSceneHistoryStep } from '../../store/history-control'
 import useScene from '../../store/use-scene'
 import {
@@ -26,9 +29,8 @@ export function resolveZoneTransformHosts(
 ): NodeChange[] {
   const changes: NodeChange[] = (plan.ceilingHosts ?? []).map(({ nodeId, zoneId, offsetY }) => {
     const node = nodes[nodeId]
-    const rooms = Object.values(nodes).filter(
+    const rooms = queryNodes<ZoneNode>(nodes, { type: 'zone' }).filter(
       (candidate) =>
-        candidate.type === 'zone' &&
         node &&
         'position' in node &&
         Array.isArray(node.position) &&
@@ -39,8 +41,8 @@ export function resolveZoneTransformHosts(
         ),
     )
     const room = rooms.find((room) => room.id === zoneId) ?? rooms[0]
-    const ceiling = Object.values(nodes).find(
-      (candidate) => candidate.type === 'ceiling' && candidate.zoneId === (room?.id ?? zoneId),
+    const ceiling = queryNodes<CeilingNode>(nodes, { type: 'ceiling' }).find(
+      (candidate) => candidate.zoneId === (room?.id ?? zoneId),
     )
     if (!node || !ceiling || !('position' in node) || !Array.isArray(node.position))
       throw Error(`Reconcile the copied room before assigning ceiling fixture ${nodeId}.`)
@@ -52,7 +54,7 @@ export function resolveZoneTransformHosts(
   })
   for (const { nodeId, zoneId, field } of plan.supportHosts ?? []) {
     const plate = roomFloorPlate(
-      Object.values(nodes).filter((node) => node.type === 'slab'),
+      Object.values(nodes).filter((node) => isNativeSlab(node)),
       zoneId,
     )
     if (plate && nodes[nodeId])

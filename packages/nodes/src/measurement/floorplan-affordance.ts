@@ -6,6 +6,7 @@ import {
   type MeasurementNode as MeasurementNodeType,
   type MeasurementPoint,
   resolveLevelId,
+  TUNING,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
@@ -17,11 +18,6 @@ import {
   replaceMeasurementAnchor,
 } from './edit'
 import { matchMeasurementFeatureForNode, resolveMeasurementNode } from './resolve'
-
-const SEMANTIC_FEATURE_SNAP_DISTANCE = 0.2
-// Alt-bypass association mirrors the 3D tool's surface-verify tolerance: a
-// feature binds only when the point already sits on it, never by attraction.
-const SEMANTIC_FEATURE_BYPASS_DISTANCE = 0.012
 
 function semanticWallAnchor(
   point: MeasurementPoint,
@@ -100,7 +96,7 @@ export const measurementMoveVertexAffordance: FloorplanAffordance<MeasurementNod
               point,
               snapped.wallIds,
               sceneApi?.nodes() ?? nodes,
-              modifiers.altKey ? SEMANTIC_FEATURE_BYPASS_DISTANCE : SEMANTIC_FEATURE_SNAP_DISTANCE,
+              modifiers.altKey ? TUNING.measure.featureFree : TUNING.measure.feature,
             )
           : null
         const anchor =

@@ -1,8 +1,9 @@
 import type { AnyNode, AnyNodeId, ParametricDescriptor, PipeSegmentNode } from '@pascal-app/core'
 import { linkedPortLinks } from '@pascal-app/core'
+import { collarActions } from '../shared/collar-actions'
+import { isPortKind } from '../shared/linked-port'
+import { PIPE_MATERIAL_LABELS, PIPE_MATERIALS } from '../shared/pipe-materials'
 import type { PipeFittingNode } from './schema'
-
-/** A pipe endpoint sitting this close to a fitting hub counts as mated. */
 
 type Point = [number, number, number]
 type PipeMate = { pipe: PipeSegmentNode; endIndex: number }
@@ -14,7 +15,7 @@ function matedPipes(
   const mates = new Map<string, PipeMate>()
   for (const link of linkedPortLinks(fitting, (id) => nodes[id as AnyNodeId])) {
     const node = nodes[link.target as AnyNodeId]
-    if (node?.type !== 'pipe-segment') continue
+    if (!isPortKind(node, 'pipe-segment')) continue
     const endIndex = link.targetPort === 'start' ? 0 : node.path.length - 1
     mates.set(link.port, { pipe: node, endIndex })
   }
@@ -44,7 +45,7 @@ export const pipeFittingParametrics: ParametricDescriptor<PipeFittingNode> = {
     return updates
   },
 
-  trailingSection: () => import('../shared/pipe-collar-inspector'),
+  target: { actions: collarActions },
   groups: [
     {
       label: 'Fitting',
@@ -89,24 +90,36 @@ export const pipeFittingParametrics: ParametricDescriptor<PipeFittingNode> = {
     {
       label: 'Connections',
       fields: [
-        { key: 'diameter', kind: 'number', unit: 'in', min: 1.25, max: 6, step: 0.25 },
+        {
+          key: 'diameter',
+          kind: 'number',
+          unit: 'in',
+          min: 1.25 * 0.0254,
+          max: 6 * 0.0254,
+          step: 0.25 * 0.0254,
+        },
         {
           key: 'diameter2',
           kind: 'number',
           unit: 'in',
-          min: 1.25,
-          max: 6,
-          step: 0.25,
+          min: 1.25 * 0.0254,
+          max: 6 * 0.0254,
+          step: 0.25 * 0.0254,
           visibleIf: (n) => ['wye', 'sanitary-tee', 'cross', 'reducer'].includes(n.fittingType),
         },
-        { key: 'pipeMaterial', kind: 'enum', options: ['pvc', 'abs', 'cast-iron'] },
+        {
+          key: 'pipeMaterial',
+          kind: 'enum',
+          options: PIPE_MATERIALS,
+          optionLabels: PIPE_MATERIAL_LABELS,
+        },
       ],
     },
     {
       label: 'Placement',
       fields: [
         { key: 'position', kind: 'vec3' },
-        { key: 'rotation', kind: 'vec3' },
+        { key: 'rotation', kind: 'vec3', unit: 'rad' },
       ],
     },
   ],

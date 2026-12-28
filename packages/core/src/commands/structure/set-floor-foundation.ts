@@ -8,6 +8,7 @@ import {
 import { expandFloorIntentChanges, floorIntentConflicts } from '../../lib/floor-intent-changes'
 import { roundFloorElevation } from '../../lib/room-floor-feasibility'
 import { SlabNode } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { MIN_GROUND_FLOOR_THICKNESS, MIN_SLAB_THICKNESS } from '../../schema/nodes/slab'
 import type { StructureNodes, StructurePlan } from './shared'
 
@@ -116,7 +117,7 @@ export function setFloorFoundation(
     throw new Error('Supply slabId or a non-empty slabIds array.')
   const plates = [...new Set(input.slabIds ?? [input.slabId!])].map((id) => {
     const plate = nodes[id]
-    if (plate?.type !== 'slab' || plate.plateRole !== 'base')
+    if (!isNativeSlab(plate) || plate.plateRole !== 'base')
       throw new Error(`Base plate not found: ${id}`)
     return plate
   })

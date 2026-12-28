@@ -13,14 +13,18 @@ function pipe(path: Point[]) {
   return PipeSegmentNode.parse({
     name: 'Drain',
     path,
-    diameter: 3,
+    diameter: 3 * 0.0254,
     pipeMaterial: 'abs',
     system: 'waste',
   })
 }
 
 function coupling() {
-  return PipeFittingNode.parse({ fittingType: 'coupling', diameter: 2, diameter2: 2 })
+  return PipeFittingNode.parse({
+    fittingType: 'coupling',
+    diameter: 2 * 0.0254,
+    diameter2: 2 * 0.0254,
+  })
 }
 
 describe('planPipeInlineInsertion', () => {
@@ -36,7 +40,7 @@ describe('planPipeInlineInsertion', () => {
     )
 
     expect(plan).not.toBeNull()
-    expect(plan!.fitting.diameter).toBe(3)
+    expect(plan!.fitting.diameter).toBe(3 * 0.0254)
     expect(plan!.fitting.pipeMaterial).toBe('abs')
     const ports = getPipeFittingPorts(plan!.fitting)
     const inlet = ports.find((port) => port.id === 'inlet')!
@@ -82,8 +86,8 @@ describe('planPipeInlineInsertion', () => {
     ])
     const reducer = PipeFittingNode.parse({
       fittingType: 'reducer',
-      diameter: 3,
-      diameter2: 2,
+      diameter: 3 * 0.0254,
+      diameter2: 2 * 0.0254,
     })
     const plan = planPipeInlineInsertion(
       run,
@@ -91,6 +95,6 @@ describe('planPipeInlineInsertion', () => {
       reducer,
     )!
 
-    expect(plan.runTail.diameter).toBe(2)
+    expect(plan.runTail.diameter).toBe(2 * 0.0254)
   })
 })

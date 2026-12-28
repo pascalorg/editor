@@ -16,6 +16,20 @@ import { releaseLevel, setHeldLevelY } from './level-hold'
 import { LevelSystem } from './level-system'
 import { snapLevelsToTruePositions } from './level-utils'
 
+const names = ['cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const
+const saved = new Map<string, PropertyDescriptor | undefined>()
+beforeEach(() => {
+  for (const key of names) saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+  globalThis.cancelAnimationFrame ??= () => {}
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+})
+afterEach(() => {
+  for (const [key, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else Reflect.deleteProperty(globalThis, key)
+  }
+})
+
 let previousViewerState = useViewer.getState()
 
 beforeEach(() => {
@@ -123,6 +137,28 @@ describe('updateLevelPresentation', () => {
     expect(objects.map((object) => object.position.y)).toEqual([1, 4])
     expect(objects[0]!.visible).toBe(false)
     expect(objects[1]!.visible).toBe(true)
+  })
+
+  test('separates floors over multiple frames after idle and returns to exact base heights', async () => {
+    const { objects } = setupLevels([1, 0.5])
+    setLevelMode('stacked')
+    const renderer = await create(createElement(LevelSystem))
+    try {
+      await renderer.advanceFrames(1, 1 / 60)
+      setLevelMode('exploded')
+      await renderer.advanceFrames(1, 3)
+      expect(objects[1]!.position.y).toBeGreaterThan(4)
+      expect(objects[1]!.position.y).toBeLessThan(9)
+      await renderer.advanceFrames(60, 1 / 60)
+      expect(objects[1]!.position.y).toBe(9)
+      setLevelMode('stacked')
+      await renderer.advanceFrames(1, 2)
+      expect(objects[1]!.position.y).toBeGreaterThan(4)
+      await renderer.advanceFrames(60, 1 / 60)
+      expect(objects[1]!.position.y).toBe(4)
+    } finally {
+      await renderer.unmount()
+    }
   })
 
   test('hides a level the author hid, outside solo too', async () => {

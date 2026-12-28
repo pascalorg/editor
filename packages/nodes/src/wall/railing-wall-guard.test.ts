@@ -142,6 +142,30 @@ describe('a railing wall’s guard', () => {
     }
   })
 
+  test('a railing long or tall past the piece limits spreads its posts and infill out, to the far end and the top', () => {
+    const guard = (length: number, config: Partial<WallNode['railing']>, height?: number) => {
+      const wall = railing([0, 0], [length, 0], {
+        railing: getRailingWallConfig({ railing: { ...railingWallDefaults().railing, ...config } }),
+        ...(height ? { height } : {}),
+      })
+      return buildRailingWallGuard(wall, [], [wall])
+    }
+    const normal = guard(6, {})
+    expect([normal.posts.length, normal.infill.length]).toEqual([5, 44])
+
+    const long = guard(5000, {})
+    expect(long.posts.length).toBeLessThanOrEqual(1001)
+    expect(long.posts.at(-1)![0]).toBeCloseTo(5000, 6)
+    expect(long.infill.length).toBeLessThanOrEqual(5000)
+    expect(Math.max(...long.infill.map((box) => box.center[0]))).toBeGreaterThan(4990)
+
+    for (const style of ['cable', 'boards'] as const) {
+      const tall = guard(6, { style, infillSize: 0.005, infillGap: 0 }, 200)
+      expect(tall.infill.length).toBeLessThanOrEqual(5010)
+      expect(Math.max(...tall.infill.map((box) => box.center[1]))).toBeGreaterThan(199)
+    }
+  })
+
   test('the mesh draws the frame and the infill in groups of their own; the plan a square per post', () => {
     const wall = railing([0, 0], [6, 0])
     const geometry = buildRailingWallGeometry(wall, [], [wall])

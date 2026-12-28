@@ -37,7 +37,8 @@ test('point, angle and action share placements without inventing a linear axis',
   for (const descriptor of [
     { kind: 'point', apply: () => ({}) },
     { kind: 'angle', axis: 'angular', apply: () => ({}) },
-    { kind: 'action', onActivate: () => {} },
+    { kind: 'action', shape: 'corner-picker', onActivate: () => {} },
+    { kind: 'action', shape: 'move-cross', onActivate: () => {} },
   ]) {
     const projected = projectHandleToPlan(
       { ...descriptor, placement: extent.placement } as HandleDescriptor<null>,
@@ -46,6 +47,27 @@ test('point, angle and action share placements without inventing a linear axis',
     )
     expect(projected).toEqual({ position: [1, 3], axis: null, enabled: true })
   }
+})
+
+test("an action's arrow points where it does in 3D; upright it is a plain point", () => {
+  const arrow = (rotationY: number, rotation?: [number, number, number]) =>
+    projectHandleToPlan(
+      {
+        kind: 'action',
+        placement: {
+          position: () => [1, 2, 3],
+          rotationY: () => rotationY,
+          ...(rotation && { rotation: () => rotation }),
+        },
+      } as HandleDescriptor<null>,
+      null,
+      scene,
+    )
+  const { axis, enabled } = arrow(-Math.PI / 2)
+  expect(axis![0]).toBeCloseTo(0)
+  expect(axis![1]).toBeCloseTo(1)
+  expect(enabled).toBe(true)
+  expect(arrow(0, [0, 0, Math.PI / 2])).toMatchObject({ axis: null, enabled: true })
 })
 
 test('a face-normal blade on a horizontal axis still projects; wall-face actions do not', () => {

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
+import { RoofNode, RoofSegmentNode } from '../../schema'
 import { SiteNode } from '../../schema/nodes/site'
 import type { AnyNode, AnyNodeId } from '../../schema/types'
 import useScene from '../use-scene'
@@ -21,7 +22,7 @@ const SEG_B_ID = 'rseg_b' as AnyNodeId
 const VENT_ID = 'bvent_v1' as AnyNodeId
 
 function makeRoof(): AnyNode {
-  return {
+  return RoofNode.parse({
     id: ROOF_ID,
     type: 'roof',
     parentId: null,
@@ -32,11 +33,11 @@ function makeRoof(): AnyNode {
     position: [0, 0, 0],
     rotation: 0,
     children: [SEG_A_ID, SEG_B_ID],
-  } as unknown as AnyNode
+  })
 }
 
 function makeSegment(id: AnyNodeId, children: AnyNodeId[] = []): AnyNode {
-  return {
+  return RoofSegmentNode.parse({
     id,
     type: 'roof-segment',
     parentId: ROOF_ID,
@@ -56,13 +57,16 @@ function makeSegment(id: AnyNodeId, children: AnyNodeId[] = []): AnyNode {
     overhang: 0.3,
     shingleThickness: 0.05,
     children,
-  } as unknown as AnyNode
+  })
 }
 
 function makeVent(parentId: AnyNodeId): AnyNode {
   return {
     id: VENT_ID,
-    type: 'box-vent',
+    type: 'roof-vent',
+    shapeSource: { kind: 'native', recipeId: 'box-vent' },
+    containedIn: null,
+    hostedBy: { hostId: parentId, surfaceId: 'slope:front', cutMode: 'none' },
     parentId,
     roofSegmentId: parentId as string,
     object: 'node',
@@ -174,7 +178,18 @@ describe('node-actions reparent — repeated segment-hopping', () => {
         [SEG_B_ID]: makeSegment(SEG_B_ID, []),
         [id]: {
           id,
-          type,
+          type: type === 'ridge-vent' ? 'roof-vent' : type,
+          ...(type === 'dormer'
+            ? {}
+            : {
+                shapeSource: { kind: 'native', recipeId: type },
+                containedIn: null,
+                hostedBy: {
+                  hostId: SEG_A_ID,
+                  surfaceId: type === 'ridge-vent' ? 'ridge:main' : 'slope:front',
+                  cutMode: type === 'skylight' ? 'through' : 'none',
+                },
+              }),
           parentId: SEG_A_ID,
           roofSegmentId: SEG_A_ID,
           object: 'node',

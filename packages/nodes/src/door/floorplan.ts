@@ -12,6 +12,7 @@ import {
   getSlidingLeaves,
   getWallBodyCenterOffset,
   getWallThickness,
+  isNativeWall,
   isOutboardSlidingStyle,
   openingHostFacing,
   readFloorplanContext,
@@ -64,7 +65,7 @@ import { buildDetachedOpeningPlan, resolveOpeningPlanPlane } from '../shared/ope
  */
 export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): FloorplanGeometry | null {
   const wall = ctx.parent as WallNode | null
-  if (wall?.type !== 'wall') return buildDetachedOpeningPlan(node, ctx, buildDoorFloorplan)
+  if (!isNativeWall(wall)) return buildDetachedOpeningPlan(node, ctx, buildDoorFloorplan)
 
   const [x1, z1] = wall.start
   const [x2, z2] = wall.end

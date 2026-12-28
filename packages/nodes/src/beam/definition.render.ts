@@ -8,6 +8,7 @@ import { BeamNode } from './schema'
 export const beamRenderDefinition: NodeRenderDefinition<typeof BeamNode> & { kind: 'beam' } = {
   kind: 'beam',
   extensions: { 'pascal:viewer': { family: 'structure' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['beam'],
   schema: BeamNode,
   frame: storedPlacementFrame,

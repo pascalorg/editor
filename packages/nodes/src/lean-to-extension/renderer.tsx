@@ -3,6 +3,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  isNativeWall,
   type LeanToExtensionNode,
   useLiveNodeOverrides,
   useLiveTransforms,
@@ -41,10 +42,9 @@ const LeanToExtensionRenderer = ({ node }: { node: LeanToExtensionNode }) => {
       overrideRotation?.[2] ?? node.rotation[2],
     ],
   }
-  const pose =
-    parent?.type === 'wall'
-      ? resolveLeanToParentPose(parent as WallNode, effectiveNode)
-      : { position: effectiveNode.position, rotationY: effectiveNode.rotation[1] }
+  const pose = isNativeWall(parent)
+    ? resolveLeanToParentPose(parent as WallNode, effectiveNode)
+    : { position: effectiveNode.position, rotationY: effectiveNode.rotation[1] }
 
   return (
     <group

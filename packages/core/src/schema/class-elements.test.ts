@@ -13,6 +13,7 @@ import {
 } from '../registry/registry'
 import type { AnyNodeDefinition } from '../registry/types'
 import { nodeFixtures } from './__fixtures__/node-fixtures'
+import { elementBaseKind } from './element-base-kinds'
 import {
   bimClassOf,
   ELEMENT_CLASSES,
@@ -56,13 +57,14 @@ test('all classes have one canonical spelling; legacy family schemas remain disj
     expect(isElementNode(node)).toBe(true)
     if (!isElementNode(node)) throw new Error('Expected element')
     expect(bimClassOf(node)).toBe(bimClass)
-    expect('bimClass' in node).toBe(!FREE_ELEMENT_CLASSES.includes(bimClass as never))
+    expect('bimClass' in node).toBe(type === definition.kind)
     if (FREE_ELEMENT_CLASSES.includes(bimClass as never))
       expect(
         ElementNode.safeParse({ ...candidate, id: 'element_old', type: 'element' }).success,
       ).toBe(false)
   }
-  for (const type of HELD_ELEMENT_CLASSES) expect(isElementNode({ type })).toBe(false)
+  for (const type of HELD_ELEMENT_CLASSES)
+    expect(isElementNode({ type })).toBe(!!elementBaseKind(type))
   expect(isElementNode(undefined)).toBe(false)
 })
 
@@ -74,7 +76,14 @@ test('registry dispatches each kind, caches refined class views and registers sy
     registerNode(
       kind === definition.kind
         ? definition
-        : { ...definition, kind, schema, classKinds: undefined },
+        : {
+            ...definition,
+            kind,
+            schema,
+            classKinds: undefined,
+            elementBase: Boolean(elementBaseKind(kind)),
+            schemaVersion: elementBaseKind(kind)?.version ?? definition.schemaVersion,
+          },
     )
   }
   const fixtures = nodeFixtures()
@@ -90,11 +99,11 @@ test('registry dispatches each kind, caches refined class views and registers sy
     nodeRegistry.get('pump')!.schema.safeParse({ ...fixtures.get('pump'), parentId: 'missing' })
       .success,
   ).toBe(false)
-  expect([...nodeRegistry.entries()]).toHaveLength(64)
-  expect(nodeRegistry.size).toBe(64)
-  expect(nodeRegistry.schemas()).toHaveLength(65)
-  expect(new Set(nodeRegistry.schemas()).size).toBe(65)
-  expect([...nodeRegistry.kindEntries()]).toHaveLength(176)
+  expect([...nodeRegistry.entries()]).toHaveLength(61)
+  expect(nodeRegistry.size).toBe(61)
+  expect(nodeRegistry.schemas()).toHaveLength(62)
+  expect(new Set(nodeRegistry.schemas()).size).toBe(62)
+  expect([...nodeRegistry.kindEntries()]).toHaveLength(173)
   for (const kind of FREE_ELEMENT_CLASSES) {
     expect(getSelectableKinds()).toContain(kind)
     expect(kindsWithFloorplanScope('level')).toContain(kind)
@@ -147,36 +156,45 @@ test('version 2 upgrades preserve identities, root order and shape migration; cu
     shapeSource: { kind: 'none' },
   })
   expect(upgraded.nodes.element_pump).not.toHaveProperty('bimClass')
-  expect(upgraded.nodes.element_column).toMatchObject({ type: 'element', bimClass: 'column' })
+  expect(upgraded.nodes.element_column).toMatchObject({ type: 'column', id: 'element_column' })
+  expect(upgraded.nodes.element_column).not.toHaveProperty('bimClass')
   expect(upgraded.rootNodeIds).toEqual(source.rootNodeIds)
   expect(upgraded.familyVersions).toEqual({
     'procedural-item': 2,
-    'duct-fitting': 4,
-    'duct-segment': 3,
-    'duct-terminal': 3,
-    'hvac-equipment': 3,
-    lineset: 2,
-    'liquid-line': 2,
-    'pipe-fitting': 3,
-    'pipe-segment': 3,
-    'pipe-trap': 3,
-    element: 6,
+    dormer: 5,
+    'duct-fitting': 5,
+    'duct-segment': 4,
+    'duct-terminal': 4,
+    'hvac-equipment': 4,
+    lineset: 3,
+    'liquid-line': 3,
+    'pipe-fitting': 4,
+    'pipe-segment': 4,
+    'pipe-trap': 4,
+    site: 2,
+    element: 7,
     shelf: 3,
-    'box-vent': 4,
-    'eyebrow-vent': 4,
-    'turbine-vent': 4,
-    'ridge-vent': 2,
-    cupola: 5,
-    'solar-panel': 2,
-    chimney: 2,
-    gutter: 5,
-    skylight: 2,
-    'element-type': 3,
-    wall: 12,
-    column: 3,
+    'roof-vent': 1,
+    cupola: 6,
+    'solar-panel': 3,
+    chimney: 3,
+    roof: 5,
+    'roof-segment': 8,
+    gutter: 6,
+    downspout: 4,
+    skylight: 3,
+    'element-type': 4,
+    wall: 13,
+    door: 3,
+    window: 5,
+    column: 4,
+    slab: 2,
+    beam: 2,
     'structural-grid': 2,
     block: 6,
-    elevator: 2,
+    elevator: 3,
+    stair: 3,
+    'stair-segment': 3,
     item: 3,
     robot: 2,
     spawn: 2,
@@ -199,32 +217,40 @@ test('class-only documents validate references and newly authored saves carry th
   const saved = doc.snapshot()
   expect(saved.familyVersions).toEqual({
     'procedural-item': 2,
-    'duct-fitting': 4,
-    'duct-segment': 3,
-    'duct-terminal': 3,
-    'hvac-equipment': 3,
-    lineset: 2,
-    'liquid-line': 2,
-    'pipe-fitting': 3,
-    'pipe-segment': 3,
-    'pipe-trap': 3,
-    element: 6,
+    dormer: 5,
+    'duct-fitting': 5,
+    'duct-segment': 4,
+    'duct-terminal': 4,
+    'hvac-equipment': 4,
+    lineset: 3,
+    'liquid-line': 3,
+    'pipe-fitting': 4,
+    'pipe-segment': 4,
+    'pipe-trap': 4,
+    site: 2,
+    element: 7,
     shelf: 3,
-    'box-vent': 4,
-    'eyebrow-vent': 4,
-    'turbine-vent': 4,
-    'ridge-vent': 2,
-    cupola: 5,
-    'solar-panel': 2,
-    chimney: 2,
-    gutter: 5,
-    skylight: 2,
-    'element-type': 3,
-    wall: 12,
-    column: 3,
+    'roof-vent': 1,
+    cupola: 6,
+    'solar-panel': 3,
+    chimney: 3,
+    roof: 5,
+    'roof-segment': 8,
+    gutter: 6,
+    downspout: 4,
+    skylight: 3,
+    'element-type': 4,
+    wall: 13,
+    door: 3,
+    window: 5,
+    column: 4,
+    slab: 2,
+    beam: 2,
     'structural-grid': 2,
     block: 6,
-    elevator: 2,
+    elevator: 3,
+    stair: 3,
+    'stair-segment': 3,
     item: 3,
     robot: 2,
     spawn: 2,

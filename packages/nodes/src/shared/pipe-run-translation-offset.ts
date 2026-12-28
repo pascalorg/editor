@@ -8,7 +8,7 @@ import type { ScenePort } from '@pascal-app/editor/distribution'
 import { pipeFittingLegLength } from '../pipe-fitting/ports'
 import type { PipeFittingNode } from '../pipe-fitting/schema'
 import { planPipeElbowAtPort, planPipeElbowRealign } from './auto-fitting'
-import { linkedScenePorts } from './linked-port'
+import { isPortKind, linkedScenePorts } from './linked-port'
 
 type Point = [number, number, number]
 type PipeProfile = {
@@ -83,10 +83,9 @@ export function planPipeRunTranslationOffsets(args: {
   translatedPath: Point[]
   profile: PipeProfile
   connections: PortConnection[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
 }): PipeRunTranslationOffsetPlan | null {
-  const { pipe, translatedPath, profile, connections, scenePorts, nodesById } = args
+  const { pipe, translatedPath, profile, connections, nodesById } = args
   if (pipe.path.length < 2 || translatedPath.length !== pipe.path.length) return null
   if (connections.length === 0) return null
 
@@ -146,7 +145,7 @@ export function planPipeRunTranslationOffsets(args: {
     }
 
     const partner = nodesById[conn.nodeId]
-    if (partner?.type !== 'pipe-fitting') return null
+    if (!isPortKind(partner, 'pipe-fitting')) return null
     const elbow = {
       ...(partner as PipeFittingNode),
       ...pipeElbowProfilePatch(profile),

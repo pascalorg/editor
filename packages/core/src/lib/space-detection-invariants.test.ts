@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { CeilingNode, LevelNode, SlabNode, WallNode } from '../schema'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import { migrateVerticalSceneNodes } from '../utils/vertical-scene-migration'
 import { getRenderableSlabPolygon } from './slab-polygon'
 import { detectSpacesForLevel } from './space-detection'
@@ -198,6 +199,7 @@ describe('room generator invariants', () => {
         thickness: 0.2,
       }),
     )
+    initializeWallLayout(walls)
     const level = LevelNode.parse({
       id: 'level_centerline',
       children: walls.map((wall) => wall.id),

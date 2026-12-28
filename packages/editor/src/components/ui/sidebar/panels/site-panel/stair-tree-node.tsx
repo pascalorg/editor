@@ -1,4 +1,4 @@
-import { type AnyNodeId, type StairNode, type StairSegmentNode, useSceneNodeSelector, usePascalI18n} from '@pascal-app/core'
+import { type AnyNodeId, type StairNode, type StairSegmentNode, useSceneNodeSelector, usePascalI18n, isNativeStairSegment } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { AnimatePresence } from 'motion/react'
 import Image from 'next/image'
@@ -37,7 +37,7 @@ export const StairTreeNode = memo(function StairTreeNode({
       if (!n) return [] as StairSegmentNode[]
       return (n.children ?? [])
         .map((childId) => nodes[childId as AnyNodeId] as StairSegmentNode | undefined)
-        .filter((n): n is StairSegmentNode => n?.type === 'stair-segment')
+        .filter((n): n is StairSegmentNode => isNativeStairSegment(n))
     }),
   )
 

@@ -15,10 +15,11 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { deleteSelection } from '../components/editor/group-actions'
+import { cancelActiveTool } from '../hooks/use-keyboard'
 import { getRoomSelectionIndex } from '../hooks/use-selected-room'
 import useEditor from '../store/use-editor'
 import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
-import { exitCeilingEditToRoom, startCeilingEdit } from './ceiling-edit-session'
+import { selectRoomCeiling } from './room-selection-commands'
 import { applyRoomPlan } from './room-structure-commands'
 import {
   captureElementActionOrigin,
@@ -221,10 +222,11 @@ describe('finishing an action on a piece of a room returns to the room (point 3)
     expect(useViewer.getState().selection.selectedIds).toEqual([])
   })
 
-  test('leaving Edit ceiling lands on the ceiling’s room', () => {
+  test('Escape from a room’s ceiling lands on the ceiling’s room', () => {
     useEditor.getState().selectRoom({ levelId: LEVEL, zoneId })
-    expect(startCeilingEdit(zoneId)).not.toBe(false)
-    expect(exitCeilingEditToRoom()).toBe(true)
+    expect(selectRoomCeiling(zoneId)).toBe(true)
+    expect(nodes()[useViewer.getState().selection.selectedIds[0]!]?.type).toBe('ceiling')
+    cancelActiveTool()
     expect(useEditor.getState().room).toEqual({ levelId: LEVEL, zoneId })
     expect(useViewer.getState().selection.selectedIds).toEqual([])
   })

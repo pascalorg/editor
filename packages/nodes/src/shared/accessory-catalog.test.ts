@@ -66,9 +66,11 @@ describe('accessory catalog', () => {
   test('pipe reducers advertise different end sizes and couplings retain a single size', () => {
     for (const fittingType of ['reducer', 'coupling'] as const) {
       const ports = getPipeFittingPorts(
-        PipeFittingNode.parse({ fittingType, diameter: 4, diameter2: 2 }),
+        PipeFittingNode.parse({ fittingType, diameter: 4 * 0.0254, diameter2: 2 * 0.0254 }),
       )
-      expect(ports.map((p) => p.diameter)).toEqual(fittingType === 'reducer' ? [4, 2] : [4, 4])
+      expect(ports.map((p) => p.diameter)).toEqual(
+        fittingType === 'reducer' ? [4 * 0.0254, 2 * 0.0254] : [4 * 0.0254, 4 * 0.0254],
+      )
     }
   })
 
@@ -79,8 +81,8 @@ describe('accessory catalog', () => {
         [0, 2, 0],
         [4, 2, 0],
       ],
-      width: 20,
-      height: 12,
+      width: 20 * 0.0254,
+      height: 12 * 0.0254,
       shape: 'rect',
       system: 'return',
     })
@@ -91,12 +93,17 @@ describe('accessory catalog', () => {
         id: 'end',
         position: [2, 3, 0],
         direction: [1, 0, 0],
-        diameter: 16,
+        diameter: 16 * 0.0254,
         system: 'return',
       },
       nodes(run),
     )
-    expect([cap.width, cap.height, cap.shape, cap.system]).toEqual([20, 12, 'rect', 'return'])
+    expect([cap.width, cap.height, cap.shape, cap.system]).toEqual([
+      20 * 0.0254,
+      12 * 0.0254,
+      'rect',
+      'return',
+    ])
   })
 
   test('access doors mount on duct faces in both views and reject undersized faces', () => {
@@ -106,8 +113,8 @@ describe('accessory catalog', () => {
         [0, 2, 0],
         [4, 2, 0],
       ],
-      width: 20,
-      height: 12,
+      width: 20 * 0.0254,
+      height: 12 * 0.0254,
       shape: 'rect',
     })
     const panel = DuctFittingNode.parse({ fittingType: 'access-panel' })
@@ -169,7 +176,13 @@ test('rectangular caps follow the width axis of a rolled vertical riser', () => 
   const cap = DuctFittingNode.parse({ fittingType: 'end-cap', shape: 'rect' })
   const rotation = accessoryMateQuaternion(
     cap,
-    { nodeId: host.id, id: 'end', direction: [0, 1, 0], position: [0, 3, 0], diameter: 12 },
+    {
+      nodeId: host.id,
+      id: 'end',
+      direction: [0, 1, 0],
+      position: [0, 3, 0],
+      diameter: 12 * 0.0254,
+    },
     nodes(host),
   )
   const width = new Vector3(0, 0, 1).applyQuaternion(rotation)

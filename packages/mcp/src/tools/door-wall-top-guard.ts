@@ -1,6 +1,12 @@
 import { editRecord } from '@pascal-app/core'
 import { doorStandsUnderWallTop } from '@pascal-app/core/building'
-import { type AnyNode, type AnyNodeId, DoorNode, type WallNode } from '@pascal-app/core/schema'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  DoorNode,
+  isNativeDoor,
+  isNativeWall,
+} from '@pascal-app/core/schema'
 import type { Patch } from '../bridge/scene-bridge'
 import { PatchRefusedError, registerPatchGuard } from './patch-guards'
 
@@ -11,7 +17,7 @@ function stands(door: AnyNode | undefined, nodes: Nodes) {
   const parsed = DoorNode.safeParse(door)
   if (!parsed.success) return true
   const wall = parsed.data.parentId ? nodes[parsed.data.parentId] : undefined
-  return wall?.type !== 'wall' || doorStandsUnderWallTop(wall as WallNode, parsed.data, nodes)
+  return !isNativeWall(wall) || doorStandsUnderWallTop(wall, parsed.data, nodes)
 }
 
 /**
@@ -33,28 +39,28 @@ function doorWallTops(patches: Patch[], scene: Nodes) {
     if (own || !doors.has(id)) doors.set(id, { index, own })
   }
   const onWall = (wall: AnyNode | undefined, index: number) => {
-    if (wall?.type === 'wall') for (const id of wall.children) check(id, index, false)
+    if (isNativeWall(wall)) for (const id of wall.children) check(id, index, false)
   }
   for (const [index, patch] of patches.entries()) {
     if (patch.op === 'create') {
       const node = { ...patch.node, parentId: patch.parentId ?? patch.node.parentId } as AnyNode
       after[node.id] = node
-      if (node.type === 'door') check(node.id, index, true)
+      if (isNativeDoor(node)) check(node.id, index, true)
     } else if (patch.op === 'delete') delete after[patch.id]
     else if (patch.op === 'update') {
       const current = read(patch.id)
       if (!current) continue
       const node = { ...current, ...patch.data } as AnyNode
       after[patch.id] = node
-      if (node.type === 'door') check(node.id, index, true)
-      else if (node.type === 'wall') onWall(node, index)
+      if (isNativeDoor(node)) check(node.id, index, true)
+      else if (isNativeWall(node)) onWall(node, index)
       else if (node.type === 'level' && 'height' in patch.data)
         for (const id of node.children) onWall(read(id), index)
     }
   }
   for (const [id, { index }] of doors) {
     const door = read(id)
-    if (door?.type !== 'door' || stands(door, after)) continue
+    if (!isNativeDoor(door) || stands(door, after)) continue
     // A door that already stood past the top keeps today's patches, as in the panel.
     if (scene[id as AnyNodeId] && !stands(scene[id as AnyNodeId], scene)) continue
     throw new PatchRefusedError(

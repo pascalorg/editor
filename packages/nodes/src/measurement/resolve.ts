@@ -71,7 +71,7 @@ export function measurementFeaturesForNode(
   resolve: NodeResolver,
   sceneNodes: SceneNodes,
 ) {
-  const contribution = nodeRegistry.get(node.type)?.measurement
+  const contribution = nodeRegistry.forNode(node)?.measurement
   return contribution ? contribution.features(node, geometryContext(node, resolve, sceneNodes)) : []
 }
 
@@ -82,7 +82,7 @@ export function matchMeasurementFeatureForNode(
   maxDistance: number,
   sceneNodes: SceneNodes,
 ): MeasurementFeatureMatch | null {
-  const contribution = nodeRegistry.get(node.type)?.measurement
+  const contribution = nodeRegistry.forNode(node)?.measurement
   if (!contribution) return null
   const context = geometryContext(node, resolve, sceneNodes)
   const custom = contribution.match?.(node, context, point, maxDistance)
@@ -194,7 +194,7 @@ export function resolveMeasurementAnchor(
 
   const referencedNode = resolve(anchor.reference.nodeId as AnyNodeId)
   const contribution = referencedNode
-    ? nodeRegistry.get(referencedNode.type)?.measurement
+    ? nodeRegistry.forNode(referencedNode)?.measurement
     : undefined
   if (!referencedNode || !contribution) {
     return { point: anchor.fallback, normal: null, dangling: anchor.reference }

@@ -15,6 +15,7 @@ import {
 } from '@pascal-app/core/geometry'
 import { collectSiteLandscapeNodes } from '../shared/site-context'
 import { buildTree } from './build'
+import { treeFoliage } from './season'
 
 export type TreeGeometryDeps = {
   readonly groundY?: number
@@ -29,7 +30,9 @@ export function resolveTreeGeometryDependenciesForNodes(
   return { groundY }
 }
 
-export function treeMaterialSlots(node: Pick<TreeNode, 'foliage'>): MaterialSlotDescriptor[] {
+export function treeMaterialSlots(
+  node: Pick<TreeNode, 'form' | 'foliage' | 'season'>,
+): MaterialSlotDescriptor[] {
   return [
     {
       slotId: 'bark',
@@ -41,7 +44,7 @@ export function treeMaterialSlots(node: Pick<TreeNode, 'foliage'>): MaterialSlot
       slotId: 'foliage',
       surfaceRole: 'foliage',
       shader: 'standard',
-      default: { color: node.foliage, roughness: 0.88, metalness: 0 },
+      default: { color: treeFoliage(node), roughness: 0.88, metalness: 0 },
     },
   ]
 }

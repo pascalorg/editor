@@ -30,6 +30,8 @@ export type ViewerStageProps = {
   onLevelChange?: (levelId: string) => void
   onModeChange?: (mode: ViewerStageMode) => void
   scene?: FloorplanPreviewScene | null
+  /** A plan needs a current level even when 3D is showing the entire building. */
+  selectLevelOnLayout?: boolean
   showCompass?: boolean
   showLevelSelector?: boolean
   showSwitcher?: boolean
@@ -76,6 +78,7 @@ export function ViewerStage({
   onLevelChange,
   onModeChange,
   scene,
+  selectLevelOnLayout = true,
   showCompass = true,
   showLevelSelector = true,
   showSwitcher = true,
@@ -134,6 +137,7 @@ export function ViewerStage({
   const chooseLevel = useCallback(
     (nextLevelId: string, notify = true) => {
       setInternalLevelId(nextLevelId)
+      if (!notify && !selectLevelOnLayout) return
       if (notify && nextLevelId !== useViewer.getState().selection.levelId) {
         markPerfAction('level-switch', nextLevelId)
       }
@@ -141,7 +145,7 @@ export function ViewerStage({
         selectViewerLevel(scene?.nodes ?? useScene.getState().nodes, nextLevelId)
       if (notify) onLevelChange?.(nextLevelId)
     },
-    [onLevelChange, scene],
+    [onLevelChange, scene, selectLevelOnLayout],
   )
 
   useEffect(() => {

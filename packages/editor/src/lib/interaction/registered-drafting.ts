@@ -23,9 +23,9 @@ export type DraftingSurfaceExtension = {
 export function registeredDraftingConfig(scope: InteractionScope): RegisteredDraftingConfig | null {
   if (
     (scope.kind === 'placing' || scope.kind === 'moving') &&
-    nodeRegistry.get(scope.node.type)?.placement
+    nodeRegistry.forNode(scope.node)?.placement
   )
-    return nodeRegistry.get(scope.node.type)?.drafting ?? null
+    return nodeRegistry.forNode(scope.node)?.drafting ?? null
   if (scope.kind !== 'drafting') return null
   return nodeRegistry.get(scope.tool)?.drafting ?? null
 }

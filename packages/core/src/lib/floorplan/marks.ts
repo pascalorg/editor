@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId, DoorNode, LevelNode, WallNode, WindowNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 
 /**
  * Deterministic door / window marks per level — WS3.
@@ -154,7 +155,7 @@ export function orderedOpenings(
     const node = nodes[id]
     if (!node) return
     if (node.visible === false) return
-    if (node.type === 'wall') walls.push(node as WallNode)
+    if (isNativeWall(node)) walls.push(node as WallNode)
     else if (node.type === 'door' || node.type === 'window') {
       const opening = node as Opening
       if (!opening.wallId || !nodes[opening.wallId]) orphanOpenings.push(opening)

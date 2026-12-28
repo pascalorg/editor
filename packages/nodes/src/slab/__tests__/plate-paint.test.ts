@@ -116,6 +116,16 @@ function slabNow(id: string): SlabNode {
   return useScene.getState().nodes[id as AnyNodeId] as SlabNode
 }
 
+test('a surface paint reads only the live slab and preserves an intervening finish', () => {
+  useScene.getState().updateNode(manual.id, { slots: { side: WOOD } })
+  const before = useScene.document.diagnostics.nodeEnumerations
+  slabPaint.commit({ node: manual, role: 'surface', material: undefined, materialPreset: TILE })
+  expect(useScene.document.diagnostics.nodeEnumerations).toBe(before)
+  expect(slabNow(manual.id).slots).toEqual({ side: WOOD, surface: TILE })
+  useScene.temporal.getState().undo()
+  expect(slabNow(manual.id).slots).toEqual({ side: WOOD })
+})
+
 describe('slab paint role resolution', () => {
   test('routes every plate face to its own role', () => {
     // Top inside a room → the room; top under a wall or outside every room →

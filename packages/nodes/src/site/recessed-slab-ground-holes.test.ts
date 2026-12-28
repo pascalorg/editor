@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, SlabNode, WallNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  belowGradeFootprints,
+  LevelNode,
+  SlabNode,
+  terrainOverFloors,
+  useScene,
+  WallNode,
+} from '@pascal-app/core'
 import { getRecessedSlabGroundHoles } from './recessed-slab-ground-holes'
 
 describe('getRecessedSlabGroundHoles', () => {
@@ -28,7 +36,17 @@ describe('getRecessedSlabGroundHoles', () => {
       AnyNode
     >
 
-    const [hole] = getRecessedSlabGroundHoles(nodes)
+    // A typed slab can inherit its extrusion without owning a native floor polygon.
+    nodes.element_floor = {
+      type: 'slab',
+      id: 'element_floor',
+      typeId: 'element-type_floor',
+      parentId,
+      visible: true,
+    } as unknown as AnyNode
+    const holes = getRecessedSlabGroundHoles(nodes)
+    expect(holes).toHaveLength(1)
+    const [hole] = holes
     const xs = hole!.map(([x]) => x)
     const zs = hole!.map(([, z]) => z)
 
@@ -69,4 +87,38 @@ describe('getRecessedSlabGroundHoles', () => {
 
     expect(getRecessedSlabGroundHoles({ [slab.id]: slab })).toEqual([])
   })
+})
+
+test('ground cut queries stay indexed and only open the lowest recessed slab', () => {
+  const previous = useScene.document.retainedView()
+  const low = LevelNode.parse({ level: -1 })
+  const high = LevelNode.parse({ level: 1 })
+  const slab = (parentId: string, x: number) =>
+    SlabNode.parse({
+      parentId,
+      recessed: true,
+      polygon: [
+        [x, 0],
+        [x + 2, 0],
+        [x + 2, 2],
+        [x, 2],
+      ],
+    })
+  const a = slab(low.id, 0)
+  const b = slab(high.id, 10)
+  low.children = [a.id]
+  high.children = [b.id]
+  const nodes = Object.fromEntries([low, high, a, b].map((node) => [node.id, node]))
+  try {
+    useScene.document.load({ ...previous, nodes, rootNodeIds: [low.id, high.id] })
+    const current = useScene.document.retainedView().nodes
+    const { diagnostics } = useScene.document
+    const before = diagnostics.nodeEnumerations
+    expect(getRecessedSlabGroundHoles(current)).toEqual([a.polygon])
+    belowGradeFootprints(current)
+    terrainOverFloors(current)
+    expect(diagnostics.nodeEnumerations).toBe(before)
+  } finally {
+    useScene.document.load(previous)
+  }
 })

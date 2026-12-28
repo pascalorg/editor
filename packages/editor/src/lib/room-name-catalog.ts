@@ -1,4 +1,4 @@
-import type { AnyNode } from '@pascal-app/core'
+import { type AnyNode, nodeAt, nodesOfKind } from '@pascal-app/core'
 
 /** A titled group of the room-name combobox. */
 export type RoomNameSection = {
@@ -109,8 +109,8 @@ export const MEZZANINE_NAME_SECTION: RoomNameSection = {
  * walls at all. Everything else is an indoor room.
  */
 export function roomNameContext(nodes: Record<string, AnyNode>, zoneId: string): RoomNameContext {
-  const zone = nodes[zoneId]
-  if (zone?.type !== 'zone') return 'room'
+  const zone = nodeAt(nodes, zoneId, 'zone')
+  if (!zone) return 'room'
   if (zone.floor?.support === 'open') return 'mezzanine'
   if (zone.spaceRole !== 'room' || zone.hasCeiling === false || !zone.boundaryWallIds.length)
     return 'outdoor'
@@ -126,20 +126,22 @@ export function baseRoomName(name: string) {
 function otherRoomNames(nodes: Record<string, AnyNode>, zoneId: string) {
   const levelId = nodes[zoneId]?.parentId
   const names: string[] = []
-  for (const node of Object.values(nodes)) {
-    if (node.type !== 'zone' || node.id === zoneId || node.parentId !== levelId) continue
+  for (const node of nodesOfKind(nodes, 'zone', levelId)) {
+    if (node.id === zoneId) continue
     const name = node.name?.trim()
     if (name) names.push(name)
   }
   return names
 }
 
-/** How many of the level's other rooms already go by `name` (numbered or not). */
-export function roomNameUseCount(nodes: Record<string, AnyNode>, zoneId: string, name: string) {
-  const wanted = name.trim().toLowerCase()
-  return otherRoomNames(nodes, zoneId).filter(
-    (other) => baseRoomName(other).toLowerCase() === wanted,
-  ).length
+/** Count the whole suggestion list in one level query, including numbered repeats. */
+export function roomNameUseCounts(nodes: Record<string, AnyNode>, zoneId: string) {
+  const counts = new Map<string, number>()
+  for (const name of otherRoomNames(nodes, zoneId)) {
+    const key = baseRoomName(name).toLowerCase()
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return counts
 }
 
 /**

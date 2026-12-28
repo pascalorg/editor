@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
@@ -6,7 +6,9 @@ import {
   CeilingNode,
   ColumnNode,
   DoorNode,
+  emitter,
   LevelNode,
+  type LiveNodeOverrides,
   nodeRegistry,
   type PaintCapability,
   RoofNode,
@@ -27,15 +29,10 @@ import {
   plainGeometryToObject3D,
   SCENE_LAYER,
 } from '@pascal-app/viewer'
+import { buildPlainCeilingGeometry, plainPartToOwnedGeometry } from '@pascal-app/viewer/geometry'
+import { events, getRootState, type RootStore } from '@react-three/fiber'
 import {
-  buildPlainCeilingGeometry,
-  buildPlainDoorGeometry,
-  buildPlainWindowGeometry,
-  plainPartToOwnedGeometry,
-} from '@pascal-app/viewer/geometry'
-import {
-  type BatchedMesh,
-  BoxGeometry,
+  BatchedMesh,
   Group,
   Mesh,
   MeshBasicMaterial,
@@ -44,6 +41,7 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
+import { mountWalls } from '../../__tests__/compiled-scene'
 import { ceilingPaint } from '../../ceiling/paint'
 import { columnPaint } from '../../column/paint'
 import { buildPlainColumnGeometry } from '../../column/plain-geometry'
@@ -53,7 +51,6 @@ import { buildSlabGeometry } from '../../slab/geometry'
 import { slabPaint } from '../../slab/paint'
 import { resolveSlabGeometryContext } from '../../slab/plain-geometry'
 import { wallPaint } from '../../wall/paint'
-import { collectTintedWalls } from '../../wall/wall-batch-system'
 import { windowPaint } from '../../window/paint'
 import { isSlotPaintPreviewActive } from '../slot-paint'
 import {
@@ -65,10 +62,10 @@ import {
 import { NodeBatchStore } from './store'
 import { resetNodeBatchState } from './system'
 
-function countBatchedDraws(level: Object3D, camera: PerspectiveCamera): number {
+function countBatchedDraws(objects: Iterable<Object3D>, camera: PerspectiveCamera): number {
   camera.updateMatrixWorld()
   let draws = 0
-  for (const object of level.children) {
+  for (const object of objects) {
     const batch = object as BatchedMesh & {
       _updateDrawParameters: (...args: unknown[]) => void
       _mergedDrawCount: number
@@ -129,22 +126,24 @@ function mount(nodes: AnyNode[], objects: Record<string, Object3D>) {
   return { level, store }
 }
 
-/** A door or window root as the renderer mounts it: hidden hitbox mesh carrying merged parts. */
-const hitbox = (w: number, h: number, d: number) =>
-  new Mesh(new BoxGeometry(w, h, d), new MeshBasicMaterial({ visible: false }))
-function opening(node: DoorNode | WindowNode) {
-  const root = hitbox(node.width, node.height, 0.2)
-  root.position.set(...node.position)
-  const args = { deps: { wallThickness: 0.2 }, detail: 'high', depsVersion: 't' } as const
-  const plain =
-    node.type === 'door'
-      ? buildPlainDoorGeometry({ node, ...args })
-      : buildPlainWindowGeometry({ node, ...args })
-  root.add(...plainGeometryToObject3D(plain, node.id).children)
-  root.traverse((obj) => obj !== root && obj.layers.enable(SCENE_LAYER))
-  // The wall cutout proxy is what a paint ray hits once the batch hides the parts.
-  root.add(Object.assign(hitbox(node.width, node.height, 0.25), { name: 'cutout' }))
-  return root
+async function compiled(nodes: AnyNode[]) {
+  const level = nodes[0]!
+  const graph = nodes.map((node) =>
+    'children' in node
+      ? { ...node, children: nodes.filter((n) => n.parentId === node.id).map((n) => n.id) }
+      : node,
+  )
+  useScene.setState({
+    nodes: Object.fromEntries(graph.map((n) => [n.id, n])) as Record<AnyNodeId, AnyNode>,
+    rootNodeIds: [level.id],
+  })
+  const view = await mountWalls(
+    nodes
+      .filter((n) => n.type === 'wall' || (n.parentId === level.id && n.type === 'window'))
+      .map((n) => n.id),
+  )
+  await view.settle()
+  return view
 }
 
 function column(node: ColumnNode) {
@@ -174,7 +173,7 @@ function batchAll(ids: string[], level: Object3D, store: NodeBatchStore) {
   const camera = new PerspectiveCamera(50, 1, 0.1, 100)
   camera.position.set(10, 5, 20)
   camera.lookAt(10, 1, 0)
-  return { sourceMeshes, joined, draws: countBatchedDraws(level, camera) }
+  return { sourceMeshes, joined, draws: countBatchedDraws(level.children, camera) }
 }
 
 test.each([
@@ -196,7 +195,7 @@ test.each([
               position: [-2 + (i - 8) * 4, 1.05, 4],
             }),
       )
-      return { nodes: [level, wall, roof, segment, ...doors], items: doors, build: opening }
+      return { nodes: [level, wall, roof, segment, ...doors], items: doors, build: null }
     },
   },
   {
@@ -215,7 +214,7 @@ test.each([
           rowRatios: [1, 1],
         }),
       )
-      return { nodes: [level, wall, ...windows], items: windows, build: opening }
+      return { nodes: [level, wall, ...windows], items: windows, build: null }
     },
   },
   {
@@ -237,14 +236,46 @@ test.each([
       return { nodes: [level, ...columns], items: columns, build: column }
     },
   },
-] as const)('repeated $kind nodes collapse into a few batched draws', ({ scene, expected }) => {
-  const { nodes, items, build } = scene()
-  const objects = Object.fromEntries(
-    items.map((n) => [n.id, (build as (n: AnyNode) => Object3D)(n)]),
-  )
-  const { level, store } = mount(nodes as AnyNode[], objects)
-  expect(batchAll(Object.keys(objects), level, store)).toEqual(expected)
-})
+] as const)(
+  'repeated $kind nodes collapse into a few batched draws',
+  async ({ scene, expected }) => {
+    const { nodes, items, build } = scene()
+    if (!build) {
+      const view = await compiled(nodes)
+      try {
+        const { identity, pages } = view.engine.compiler
+        const slots = items.flatMap((n) =>
+          Array.from(identity.nodes.get(n.id)!, (key) => identity.slots.get(key)!),
+        )
+        const opaque = slots.filter(({ primitive }) => !primitive.material.transparent)
+        const joined = opaque.filter(
+          (slot) => identity.fromGpu(slot.pageId, slot.instanceId) === slot,
+        )
+        const draws = new Set(joined.map((slot) => pages.get(slot.pageId)!.mesh))
+        const camera = new PerspectiveCamera(50, 1, 0.1, 100)
+        camera.position.set(10, 5, 20)
+        camera.lookAt(10, 1, 0)
+        for (const mesh of draws) expect(mesh).toBeInstanceOf(BatchedMesh)
+        const drawCount = countBatchedDraws(draws, camera)
+        expect({ sourceMeshes: slots.length, joined: joined.length, draws: drawCount }).toEqual(
+          expected,
+        )
+        if (items[0]?.type === 'window') {
+          expect(new Set(opaque.map((slot) => slot.primitive.part.materialSlot)).size).toBe(2)
+          expect(slots.filter((slot) => slot.primitive.material.transparent)).toHaveLength(10)
+        }
+      } finally {
+        await view.dispose()
+      }
+      return
+    }
+    const objects = Object.fromEntries(
+      items.map((n) => [n.id, (build as (n: AnyNode) => Object3D)(n)]),
+    )
+    const { level, store } = mount(nodes as AnyNode[], objects)
+    expect(batchAll(Object.keys(objects), level, store)).toEqual(expected)
+  },
+)
 
 type Paint = { applyPreview: NonNullable<PaintCapability['applyPreview']> }
 const preview = {
@@ -254,8 +285,6 @@ const preview = {
 
 /** Each case mounts one batchable node beside its host and names how it is released. */
 const releaseCases: Record<string, () => ReturnType<typeof selfReleasing>> = {
-  door: () => hostedOpening(DoorNode.parse({ position: [3, 1.05, 0] }), doorPaint, 'panel'),
-  window: () => hostedOpening(WindowNode.parse({ position: [3, 1.4, 0] }), windowPaint, 'frame'),
   column: () => {
     const level = LevelNode.parse({})
     const node = ColumnNode.parse({ parentId: level.id })
@@ -295,25 +324,6 @@ const releaseCases: Record<string, () => ReturnType<typeof selfReleasing>> = {
       { elevation: 0.25 },
     )
   },
-  // Walls batch in their own system; a tinted wall is one released from it.
-  wall: () => {
-    const level = LevelNode.parse({ height: 2.8 })
-    const node = WallNode.parse({ parentId: level.id, start: [0, 0], end: [5, 0] })
-    const geometry = new BoxGeometry(5, 2.8, 0.2)
-    geometry.clearGroups()
-    geometry.addGroup(0, geometry.index!.count, 1)
-    const mesh = new Mesh(
-      geometry,
-      [0, 1, 2].map(() => new MeshBasicMaterial()),
-    )
-    mount([level, node], { [node.id]: mesh })
-    return {
-      id: node.id,
-      released: () => collectTintedWalls(new Set([node.id])).has(node.id),
-      previews: [() => paint(wallPaint, node, 'a', mesh)],
-      override: [node.id, { thickness: 0.35 }],
-    }
-  },
 }
 
 function square(x: number, size: number) {
@@ -322,30 +332,20 @@ function square(x: number, size: number) {
 function paint(capability: unknown, node: AnyNode, role: string, root: Object3D) {
   return (capability as Paint).applyPreview({ node, role, root, ...preview })
 }
-function selfReleasing(node: AnyNode, previews: Array<() => (() => void) | null>, patch: object) {
+function selfReleasing(
+  node: AnyNode,
+  previews: Array<() => (() => void) | null>,
+  patch: LiveNodeOverrides,
+) {
   return {
     id: node.id,
     released: () =>
       collectBatchCandidate(node.id) === null ||
       collectTintedNodes(new Set([node.id])).has(node.id),
     previews,
-    override: [node.id, patch] as [string, object],
+    override: [node.id, patch] as [string, LiveNodeOverrides],
   }
 }
-function hostedOpening(draft: DoorNode | WindowNode, capability: unknown, role: string) {
-  const level = LevelNode.parse({})
-  const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [6, 0] })
-  const node = { ...draft, parentId: wall.id } as DoorNode | WindowNode
-  wall.children = [node.id]
-  const root = opening(node)
-  mount([level, wall, node], { [wall.id]: new Group(), [node.id]: root })
-  // A drag on the host wall releases its openings too.
-  return {
-    ...selfReleasing(node, [() => paint(capability, node, role, root)], {}),
-    override: [wall.id, { thickness: 0.3 }] as [string, object],
-  }
-}
-
 test.each(Object.keys(releaseCases))(
   'a batched %s leaves the batch for paint previews, live transforms and overrides, then rejoins',
   (kind) => {
@@ -359,7 +359,7 @@ test.each(Object.keys(releaseCases))(
       expect(isSlotPaintPreviewActive(id)).toBe(false)
       expect(released()).toBe(false)
     }
-    useLiveTransforms.getState().set(id, { position: [0.5, 0, 0] })
+    useLiveTransforms.getState().set(id, { position: [0.5, 0, 0], rotation: 0 })
     expect(released()).toBe(true)
     useLiveTransforms.getState().clearAll()
     useLiveNodeOverrides.getState().set(override[0] as AnyNodeId, override[1])
@@ -369,31 +369,184 @@ test.each(Object.keys(releaseCases))(
   },
 )
 
-test.each([
-  ['door', DoorNode.parse({ position: [3, 1.05, 0] }), doorPaint, 'panel', 'swingAngle'],
-  ['window', WindowNode.parse({ position: [3, 1.4, 0] }), windowPaint, 'glass', 'operationState'],
-] as const)(
-  'a %s resolves its paint slot while draw-hidden by the batch and stays out while animating',
-  (kind, node, capability, slot, field) => {
-    const { id } = hostedOpening(node, capability, slot)
-    const root = sceneRegistry.nodes.get(id as AnyNodeId)!
-    hideBatchedNode(collectBatchCandidate(id)!)
-    const y = node.position[1]
-    const resolved = capability.resolveRole({
-      node,
-      hit: { object: root.getObjectByName('cutout'), point: new Vector3(3, y, 0.12) } as never,
-      ray: new Raycaster(new Vector3(3, y, 2), new Vector3(0, 0, -1)).ray,
-      root,
+async function mountedShell() {
+  const level = LevelNode.parse({ height: 2.8 })
+  const wall = WallNode.parse({
+    parentId: level.id,
+    start: [0, 0],
+    end: [7, 0],
+    thickness: 0.2,
+    top: { target: level.id, feature: 'top', offset: 0 },
+  })
+  const door = DoorNode.parse({ parentId: wall.id, wallId: wall.id, position: [2, 1.05, 0] })
+  const window = WindowNode.parse({
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [5, 1.4, 0],
+    windowType: 'casement',
+  })
+  const view = await compiled([level, wall, door, window])
+  const { compiler } = view.engine
+  const snapshot = (id: string) => {
+    const result: unknown[] = []
+    compiler.forEachSource(id, ({ material, bounds }) =>
+      result.push([material.uuid, bounds.min.toArray(), bounds.max.toArray()]),
+    )
+    expect(result.length).toBeGreaterThan(0)
+    return result
+  }
+  // A promoted part must disappear from its original draw, then return on restore.
+  const promoted = (id: string) => {
+    const keys = compiler.identity.nodes.get(id)!
+    expect(keys.size).toBeGreaterThan(0)
+    return Array.from(keys).some((key) => {
+      const slot = compiler.identity.slots.get(key)!
+      const page = compiler.pages.get(slot.pageId)!
+      if (page.mesh instanceof BatchedMesh) return !page.mesh.getVisibleAt(slot.instanceId)
+      const range = page.ranges?.get(key)
+      return range
+        ? page.mesh.geometry
+            .index!.array.subarray(range.start, range.start + range.count)
+            .every((index) => index === 0)
+        : !page.mesh.visible
     })
-    expect(resolved).toBe(slot)
-    revealBatchedNode(id)
+  }
+  return { ...view, level, wall, door, window, snapshot, compiler, promoted }
+}
 
-    const animation = { field, from: 0, to: 1, startedAt: 0, durationMs: 300, persist: false }
-    const i = useInteractive.getState()
-    const door = kind === 'door'
-    ;(door ? i.startDoorAnimation : i.startWindowAnimation)(id as AnyNodeId, animation as never)
-    expect(collectBatchCandidate(id)).toBeNull()
-    ;(door ? i.cancelDoorAnimation : i.cancelWindowAnimation)(id as AnyNodeId)
-    expect(collectBatchCandidate(id)).not.toBeNull()
+test.each([
+  ['door', doorPaint, 'panel'],
+  ['window', windowPaint, 'frame'],
+  ['wall', wallPaint, 'a'],
+] as const)(
+  'compiled %s shows paint, moves and wall thickness previews, then restores its draws',
+  async (kind, capability, role) => {
+    const view = await mountedShell()
+    try {
+      const node = view[kind]
+      const frame = view.compiler.standIns.get(node.id)!
+      const state = () => view.snapshot(node.id)
+      const before = state()
+      expect(view.promoted(node.id)).toBe(false)
+      const restore = paint(capability, node, role, frame)
+      expect(restore).toBeFunction()
+      expect(view.promoted(node.id)).toBe(true)
+      expect(state()).not.toEqual(before)
+      restore!()
+      expect(view.promoted(node.id)).toBe(false)
+      expect(state()).toEqual(before)
+      useLiveTransforms.getState().set(node.id, { position: [0.5, 0, 0], rotation: 0 })
+      await view.settle()
+      expect(state()).not.toEqual(before)
+      useLiveTransforms.getState().clearAll()
+      await view.settle()
+      expect(state()).toEqual(before)
+      useLiveNodeOverrides.getState().set(view.wall.id, { thickness: 0.35 })
+      await view.settle()
+      expect(state()).not.toEqual(before)
+      useLiveNodeOverrides.getState().clearAll()
+      await view.settle()
+      expect(state()).toEqual(before)
+      if (kind === 'wall') {
+        useScene.document.transient.publish('level-drag', {
+          overrides: { [view.level.id]: { height: 3.5 } },
+        })
+        expect(view.compiler.hasTint(node.id)).toBe(true)
+        useScene.document.transient.clear('level-drag')
+        expect(view.compiler.hasTint(node.id)).toBe(false)
+      }
+      expect(frame.children).toHaveLength(0)
+    } finally {
+      useScene.document.transient.clear('level-drag')
+      await view.dispose()
+    }
   },
 )
+
+test.each([
+  ['door', doorPaint, 'panel', 'swingAngle'],
+  ['window', windowPaint, 'glass', 'operationState'],
+] as const)(
+  'a compiled %s resolves paint through the cutout and moves only during animation',
+  async (kind, capability, slot, field) => {
+    const view = await mountedShell()
+    const node = view[kind]
+    const id = node.id
+    const clock = getRootState(view.renderer.scene.instance)!.clock
+    const time = spyOn(clock, 'getElapsedTime')
+    try {
+      const root = sceneRegistry.nodes.get(id)!
+      const raycaster = new Raycaster(
+        new Vector3(node.position[0], node.position[1], 2),
+        new Vector3(0, 0, -1),
+      )
+      const hit = view.compiler.pick(raycaster)[0]!
+      expect(hit.object.name).toBe('cutout')
+      expect(
+        capability.resolveRole({
+          node,
+          materialIndex: hit.face?.materialIndex ?? null,
+          hitObject: hit.object,
+          ray: raycaster.ray,
+        }),
+      ).toBe(slot)
+      const before = view.snapshot(id)
+      const animation = { field, from: 0, to: 1, startedAt: 0, durationMs: 300, persist: false }
+      const i = useInteractive.getState()
+      const start = kind === 'door' ? i.startDoorAnimation : i.startWindowAnimation
+      start(id, animation as never)
+      time.mockReturnValue(0.15)
+      await view.settle()
+      expect(view.snapshot(id)).not.toEqual(before)
+      expect(view.promoted(id)).toBe(true)
+      start(id, { ...animation, from: 0.5, to: 0 } as never)
+      time.mockReturnValue(0.31)
+      await view.settle()
+      await view.settle()
+      expect(view.snapshot(id)).toEqual(before)
+      expect(view.promoted(id)).toBe(false)
+      expect(root.children).toHaveLength(0)
+    } finally {
+      time.mockRestore()
+      await view.dispose()
+    }
+  },
+)
+
+test('a pointer on a compiled door reaches its opening with the hit in local coordinates', async () => {
+  const view = await mountedShell()
+  const { door } = view
+  const hits: number[][] = []
+  const record = (event: { localPosition: readonly number[]; object?: Object3D }) => {
+    if (event.object?.name === 'cutout') hits.push([...event.localPosition])
+  }
+  emitter.on('door:move', record)
+  try {
+    const store = (view.renderer.scene.instance as Object3D & { __r3f: { root: RootStore } }).__r3f
+      .root
+    const manager = events(store)
+    store.setState({ events: manager })
+    const state = store.getState()
+    state.setSize(1000, 1000)
+    state.camera.position.set(door.position[0], door.position[1], 4)
+    state.camera.lookAt(...door.position)
+    state.camera.updateMatrixWorld()
+    state.scene.updateMatrixWorld(true)
+    manager.handlers!.onPointerMove(
+      Object.assign(new Event('pointermove'), {
+        offsetX: 500,
+        offsetY: 500,
+        pointerId: 1,
+        button: 0,
+      }) as never,
+    )
+    expect(hits).toHaveLength(1)
+    expect(hits[0]![0]).toBeCloseTo(0, 5)
+    expect(hits[0]![1]).toBeCloseTo(0, 5)
+    expect(hits[0]![2]).toBeCloseTo(0.14, 5)
+    expect(view.compiler.standIns.get(door.id)!.children).toHaveLength(0)
+  } finally {
+    emitter.off('door:move', record)
+    await view.dispose()
+  }
+})

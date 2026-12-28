@@ -4,14 +4,17 @@ import {
   type AnyNode,
   BuildingNode,
   DoorNode,
+  FloorOpeningNode,
   ItemNode,
   LevelNode,
   SlabNode,
+  StairNode,
   WallNode,
   ZoneNode,
 } from '../schema'
 import { setSdfChecks } from '../spatial/usage-field/flag'
 import './index'
+import { z } from 'zod'
 import type { SceneNodes } from './types'
 import { verifyScene, verifySceneSteps } from './verify-scene'
 
@@ -148,4 +151,119 @@ describe('verify_scene asked for one finding type, with the usage checks on', ()
       true,
     )
   })
+})
+
+describe('foundation levels in the storey report', () => {
+  test.each([
+    [{ role: 'support' }, 'support'],
+    [{}, 'occupied'],
+  ] as const)('level metadata %j gives role %s', (metadata, role) => {
+    const lower = LevelNode.parse({
+      id: 'level_lower',
+      parentId: 'building_1',
+      level: -1,
+      name: 'Foundation',
+      metadata,
+    })
+    const building = BuildingNode.parse({
+      id: 'building_1',
+      children: [lower.id, 'level_1'],
+    })
+    const groundWall = wall('wall_ground', [0, 0], [4, 0])
+    const ground = LevelNode.parse({
+      id: 'level_1',
+      parentId: building.id,
+      level: 0,
+      children: [groundWall.id],
+    })
+    const { result } = verifyScene(
+      {
+        [ground.id]: ground,
+        [groundWall.id]: groundWall,
+        [lower.id]: lower,
+        [building.id]: building,
+      },
+      {},
+      context,
+    )
+    const occupied = role === 'occupied'
+    expect(result.levels).toContainEqual(
+      expect.objectContaining({
+        levelId: lower.id,
+        role,
+        isEmpty: true,
+        isOccupiedStory: occupied,
+      }),
+    )
+    expect(result.levelCount).toBe(2)
+    expect(result.occupiedStoryCount).toBe(occupied ? 2 : 1)
+    expect(result.supportLevelCount).toBe(occupied ? 0 : 1)
+    expect(result.emptyLevelIds).toEqual(occupied ? [lower.id] : [])
+    const types = (result as Report).issues.map((issue) => issue.type)
+    expect(types.includes('empty_levels')).toBe(occupied)
+    expect(types.includes('missing_stair')).toBe(occupied)
+  })
+})
+
+test('the openings of a stair are looked for on the storey it reaches, not in the whole building', () => {
+  // How often the check asks whose an opening is, on a storey no stair reaches.
+  const reads = (stairs: number) => {
+    const ids = Array.from({ length: stairs }, (_, n) => `stair_${n}`)
+    let count = 0
+    const far = FloorOpeningNode.parse({
+      id: 'floor-opening_far',
+      parentId: 'level_3',
+      polygon: [
+        [1, 1],
+        [2, 1],
+        [2, 2],
+      ],
+    })
+    Object.defineProperty(far, 'ownerId', {
+      enumerable: true,
+      get: () => {
+        count++
+        return null
+      },
+    })
+    const storey = (level: number, children: string[]) =>
+      LevelNode.parse({ id: `level_${level}`, parentId: 'building_1', level: level - 1, children })
+    const scene = [
+      BuildingNode.parse({ id: 'building_1', children: ['level_1', 'level_2', 'level_3'] }),
+      storey(1, ids),
+      storey(2, ['slab_2']),
+      storey(3, [far.id]),
+      SlabNode.parse({
+        id: 'slab_2',
+        parentId: 'level_2',
+        polygon: [
+          [-5, -5],
+          [5, -5],
+          [5, 5],
+        ],
+      }),
+      far,
+      ...ids.map((id) =>
+        StairNode.parse({
+          id,
+          parentId: 'level_1',
+          fromLevelId: 'level_1',
+          toLevelId: 'level_2',
+          slabOpeningMode: 'destination',
+          stairType: 'spiral',
+        }),
+      ),
+    ]
+    verifyScene(
+      Object.fromEntries(scene.map((node) => [node.id, node])),
+      {},
+      {
+        ...context,
+        // Read as it stands, not as a copy with its defaults filled in.
+        nodeSchema: (kind) => (kind === far.type ? z.any() : undefined),
+      },
+    )
+    return count
+  }
+  expect(reads(6)).toBe(reads(1))
 })

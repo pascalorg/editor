@@ -5,6 +5,7 @@ import {
   type ConstructionDimensionNode,
   type FloorplanPoint,
   getWallArcData,
+  isNativeWall,
   type MeasurementAnchor,
   type MeasurementPoint,
 } from '@pascal-app/core'
@@ -47,7 +48,7 @@ export function alignConstructionDimensionDirectionToSharedWall(
 
   const wall = resolve(firstAnchor.reference.nodeId as AnyNodeId)
   if (
-    wall?.type !== 'wall' ||
+    !isNativeWall(wall) ||
     getWallArcData(wall) ||
     !supportsStraightWallDirection(firstAnchor.reference.featureId) ||
     !supportsStraightWallDirection(secondAnchor.reference.featureId)

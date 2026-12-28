@@ -7,7 +7,6 @@ import {
   type SceneApi,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { roofBindingFields } from '../shared/roof-binding-fields'
 import { chimneyPaint } from './paint'
 import { chimneyParametrics } from './parametrics'
 import type { ChimneyNode } from './schema'
@@ -197,9 +196,8 @@ const chimneyHandles = (node: ChimneyNodeType): HandleDescriptor<ChimneyNodeType
 export const chimneyEditContribution: NodeEditContribution<typeof ChimneyNode> = {
   snapProfile: 'item',
   placement: {
-    placedFields: roofBindingFields,
-    family: 'place-on-surface',
-    options: { surfaces: ['roof'], pose: 'vertical', parent: 'host' },
+    goesOn: [{ facing: 'slope', takes: 'fixing' }],
+    pose: 'vertical',
   },
 
   capabilities: {

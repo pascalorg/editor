@@ -205,3 +205,9 @@ describe('roomSchedule', () => {
     expect(issues).toEqual(['Room Living has no room number'])
   })
 })
+
+test('the room schedule measures a free top above its floor', () => {
+  const nodes = fixture()
+  Object.assign(nodes.zone_1!, { top: { value: 6 }, floor: { elevation: 0.4 } })
+  expect(roomSchedule(nodes, 'level_1' as AnyNodeId).rows[0]?.ceilingHeight).toBeCloseTo(5.6)
+})

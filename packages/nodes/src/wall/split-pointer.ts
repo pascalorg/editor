@@ -39,7 +39,7 @@ export function bindWallSplitPointer(
     if (distance === null) return
     hoverWallSplit(distance, event.altKey)
     // Retain ownership through the click dispatched after pointerup, so normal
-    // selection cannot consume that same click after the cut closes its session.
+    // selection cannot consume that same click.
     const swallow = (click: Event) => {
       click.preventDefault()
       click.stopImmediatePropagation()

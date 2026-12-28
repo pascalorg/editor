@@ -26,6 +26,7 @@ import {
   SliderControl,
   triggerSFX,
   useDrawingView,
+  usePascalI18n,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { Trash2 } from 'lucide-react'
@@ -81,6 +82,7 @@ const METRIC_NOTATION_OPTIONS: Array<{
 ]
 
 export default function ConstructionDimensionPanel() {
+  const i18n = usePascalI18n()
   const selectedId = useViewer((state) => state.selection.selectedIds[0])
   const setSelection = useViewer((state) => state.setSelection)
   const dimension = useScene((state) => {
@@ -143,7 +145,7 @@ export default function ConstructionDimensionPanel() {
     <PanelWrapper
       icon="/icons/blueprint.webp"
       onClose={() => setSelection({ selectedIds: [] })}
-      title="Construction Dimension"
+      title={i18n._({ id: 'node.constructionDimension.label', message: 'Construction dimension' })}
       width={320}
     >
       <PanelSection title="Dimension">

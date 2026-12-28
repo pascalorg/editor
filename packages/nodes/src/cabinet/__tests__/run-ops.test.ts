@@ -2817,3 +2817,16 @@ test('alignment matches base heights and preserves tall appliance stacks', () =>
   expect(scene.get<CabinetModuleNode>(tall.id)!.carcassHeight).toBe(2.1)
   expect(scene.get<CabinetModuleNode>(tall.id)!.stack).toEqual(tall.stack)
 })
+
+test('the modules of a run are read from left to right, whatever order they are stored in', () => {
+  const run = CabinetNode.parse({ id: 'cabinet_order' })
+  const [left, right] = [-0.3, 0.3].map((x) =>
+    CabinetModuleNode.parse({ parentId: run.id, position: [x, 0.1, 0] }),
+  )
+  run.children = [right!.id, left!.id]
+  const scene = sceneApiFixture([run, left!, right!])
+  expect(cabinetModulesForRun(run, scene.nodes()).map(({ id }) => id)).toEqual([
+    left!.id,
+    right!.id,
+  ])
+})

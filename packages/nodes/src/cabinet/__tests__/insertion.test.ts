@@ -286,4 +286,44 @@ describe('run module insertion planning', () => {
     expect(sceneApi.get<CabinetNode>(run.id)?.children).toEqual([left.id, inserted.id, right.id])
     expect(sceneApi.get<CabinetNode>(run.id)?.width).toBeCloseTo(1.5)
   })
+
+  test.each([
+    ['left', -0.25, ['right', 'new', 'left', 'leg']],
+    ['between', 0.5, ['right', 'left', 'new', 'leg']],
+    ['right', 1.25, ['right', 'new', 'left', 'leg']],
+  ] as const)('one added %s leaves the others as they are stored', (_, x, stored) => {
+    const id = (name: string) => `cabinet-module_order-${name}`
+    const parts = { left: 0.25, right: 0.75 }
+    const run = CabinetNode.parse({
+      id: 'cabinet_order',
+      children: [id('right'), id('left'), 'cabinet_order-leg'],
+    })
+    const module = (name: string, at: number) =>
+      CabinetModuleNode.parse({
+        id: id(name),
+        parentId: run.id,
+        position: [at, 0.1, 0],
+        width: 0.5,
+      })
+    const sceneApi = sceneApiFixture([
+      run,
+      ...Object.entries(parts).map(([name, at]) => module(name, at)),
+    ])
+    applyCabinetModuleInsertion({
+      module: module('new', x),
+      plan: {
+        modules: Object.entries(parts).map(([name, at]) => ({
+          id: id(name) as AnyNodeId,
+          position: [at, 0.1, 0],
+          width: 0.5,
+        })),
+        inserted: { position: [x, 0.1, 0], width: 0.5 },
+      },
+      run,
+      sceneApi,
+    })
+    const names = sceneApi.get<CabinetNode>(run.id)!.children.map((child) => child.split('-').pop())
+    // Beside its left neighbour, or before the first one.
+    expect(names as string[]).toEqual([...stored])
+  })
 })

@@ -40,7 +40,6 @@ export function applyCabinetModuleInsertion({
   const liveRun = sceneApi.get<CabinetNode>(run.id as AnyNodeId)
   if (!liveRun) return null
 
-  const plannedIds = new Set(plan.modules.map((entry) => entry.id as AnyNodeId))
   for (const planned of plan.modules) {
     const current = sceneApi.get<CabinetModuleNode>(planned.id as AnyNodeId)
     if (!current || current.parentId !== liveRun.id) return null
@@ -59,13 +58,13 @@ export function applyCabinetModuleInsertion({
   }
   sceneApi.upsert(inserted as CabinetModuleNode as AnyNode, liveRun.id as AnyNodeId)
 
-  const orderedModules = [
-    ...plan.modules.map((entry) => ({ id: entry.id as AnyNodeId, x: entry.position[0] })),
-    { id: inserted.id as AnyNodeId, x: inserted.position[0] },
-  ].sort((left, right) => left.x - right.x)
-  const otherChildren = (liveRun.children ?? []).filter(
-    (id) => !plannedIds.has(id as AnyNodeId) && id !== inserted.id,
-  )
+  // Beside its neighbour in the stored list. The others keep their places there, in whatever order:
+  // an edit that adds one and also reorders the rest cannot be shared.
+  const ordered = [...plan.modules].sort((a, b) => a.position[0] - b.position[0])
+  const left = ordered.filter((entry) => entry.position[0] < inserted.position[0]).at(-1)
+  const children = (liveRun.children ?? []).filter((id) => id !== inserted.id)
+  const beside = children.indexOf((left ?? ordered[0])?.id as (typeof children)[number])
+  children.splice(beside < 0 ? children.length : left ? beside + 1 : beside, 0, inserted.id)
   const allModules = [
     ...plan.modules.map((entry) => ({ width: entry.width, x: entry.position[0] })),
     { width: inserted.width, x: inserted.position[0] },
@@ -73,7 +72,7 @@ export function applyCabinetModuleInsertion({
   const minX = Math.min(...allModules.map(({ x, width }) => x - width / 2))
   const maxX = Math.max(...allModules.map(({ x, width }) => x + width / 2))
   sceneApi.update(liveRun.id as AnyNodeId, {
-    children: [...otherChildren, ...orderedModules.map(({ id }) => id)],
+    children,
     width: maxX - minX,
   })
   return inserted.id as AnyNodeId

@@ -1,8 +1,10 @@
 import type { AnyNode, AnyNodeId, DoorNode, WallNode, WindowNode, ZoneNode } from '@pascal-app/core'
 import {
+  computeRoomVolume,
   deriveZoneQuantityReport,
   doorOperator,
   type FloorplanSchedule,
+  isNativeWall,
   resolveHostedOpeningFrameDepth,
   resolveMarkDetail,
 } from '@pascal-app/core'
@@ -134,7 +136,7 @@ function openingRow(
   const wall = opening.wallId ? (nodes[opening.wallId] as WallNode | undefined) : undefined
   if (
     wall &&
-    wall.type === 'wall' &&
+    isNativeWall(wall) &&
     (wall.frontSide === 'exterior' || wall.backSide === 'exterior')
   ) {
     remarks.push('Exterior')
@@ -250,7 +252,9 @@ export function roomSchedule(
         area: report.footprintArea,
         areaText: formatArea(report.footprintArea, unit),
         floorFinish: zone.floorFinish.trim() || null,
-        ceilingHeight: zone.ceilingHeight,
+        ceilingHeight:
+          computeRoomVolume(zone, nodes as Record<string, AnyNode>)?.meanClearHeight ??
+          zone.ceilingHeight,
         remarks: zone.occupancy.trim(),
       })
     }
@@ -336,7 +340,7 @@ function collectSubtree(nodes: Readonly<Record<string, AnyNode>>, rootId: string
 
 function allLevelIds(nodes: Readonly<Record<string, AnyNode>>): string[] {
   return Object.values(nodes)
-    .filter((node) => node?.type === 'level')
+    .filter((node) => node.type === 'level')
     .map((node) => node.id)
 }
 

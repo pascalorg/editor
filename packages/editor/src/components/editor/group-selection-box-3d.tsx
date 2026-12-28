@@ -7,8 +7,8 @@ import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { useRoomHandleDrag } from '../../lib/room-handle-drag'
 import useEditor from '../../store/use-editor'
+import { useGroupDrag } from '../../store/use-group-drag'
 import { useMovingNode } from '../../store/use-interaction-scope'
-import { useFloorplanGroupDrag } from '../editor-2d/floorplan-group-move'
 import { armGroupMove3d } from './group-move-3d'
 import {
   classifyParticipant,
@@ -38,7 +38,8 @@ export function GroupSelectionBox3D() {
   const nodes = useScene((s) => s.nodes)
   const mode = useEditor((s) => s.mode)
   const movingNode = useMovingNode()
-  const delta = useFloorplanGroupDrag((s) => s.delta)
+  const delta = useGroupDrag((s) => s.delta)
+  const turn = useGroupDrag((s) => s.rotation?.angle ?? 0)
   // Pushed walls don't move as one box: the room widths they show take its place.
   const wallPush = useRoomHandleDrag((s) => s.drag?.kind === 'wall-group-push')
   const { camera, raycaster, gl } = useThree()
@@ -139,7 +140,6 @@ export function GroupSelectionBox3D() {
       nodeId: anchor as AnyNodeId,
       clientX: native.clientX,
       clientY: native.clientY,
-      pointerId: native.pointerId,
       nativeEvent: native,
       camera,
       raycaster,
@@ -168,7 +168,8 @@ export function GroupSelectionBox3D() {
 
   return (
     <group position={position} quaternion={box.quaternion}>
-      <primitive object={edges} />
+      {/* The group turns about the middle of the box. */}
+      <primitive object={edges} rotation-y={-turn} />
       {/* Invisible whole-volume hit target — the box IS the drag handle. */}
       <mesh
         onPointerDown={handlePointerDown}
@@ -177,7 +178,7 @@ export function GroupSelectionBox3D() {
         onPointerMove={applyMoveCursor}
       >
         <boxGeometry args={box.size} />
-        <meshBasicMaterial depthWrite={false} opacity={0} transparent />
+        <meshBasicMaterial colorWrite={false} depthWrite={false} opacity={0} transparent />
       </mesh>
     </group>
   )

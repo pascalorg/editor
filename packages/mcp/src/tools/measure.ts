@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server'
-import { worldPoses } from '@pascal-app/core'
+import { isNativeSlab, worldPoses } from '@pascal-app/core'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { SceneOperations } from '../operations'
@@ -60,7 +60,7 @@ export function registerMeasure(server: McpServer, bridge: SceneOperations): voi
       // Self-measurement: compute area for polygon-bearing nodes.
       if (fromId === toId) {
         const n = from as AnyNode
-        if (n.type === 'zone' || n.type === 'slab' || n.type === 'ceiling') {
+        if (n.type === 'zone' || isNativeSlab(n) || n.type === 'ceiling') {
           const holes = n.type === 'zone' ? [] : n.holes
           const holeArea = Array.isArray(holes)
             ? holes.reduce((sum, hole) => sum + shoelaceArea(hole), 0)

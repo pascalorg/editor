@@ -7,6 +7,7 @@ import {
 import { scriptedSize } from '../lib/geometry-script-node'
 import { isFloorPlate } from '../lib/plate-surface'
 import { type CompiledGeometryScript, ZoneFloorScript } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import type { AgentOperation } from './types'
 
 export type SetSlabSurfaceScriptInput =
@@ -33,7 +34,7 @@ const round = (value: number) => Math.round(value * 1000) / 1000
  */
 export const setSlabSurfaceScript: AgentOperation<SetSlabSurfaceScriptInput> = (nodes, input) => {
   const slab = nodes[input.slabId]
-  if (slab?.type !== 'slab')
+  if (!isNativeSlab(slab))
     refuse('target_not_found', `${input.slabId} is not a slab in the scene: nothing was changed.`, {
       target: input.slabId,
     })

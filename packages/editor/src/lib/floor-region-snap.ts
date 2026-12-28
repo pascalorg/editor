@@ -1,4 +1,5 @@
 import type { MultiPolygon } from '@pascal-app/core'
+import { TUNING } from '@pascal-app/core'
 
 // Snapping for a floor region's points ("Paint part of the floor"): the
 // polygon snap context's three modes. `grid` rounds to the grid step, `lines`
@@ -25,8 +26,6 @@ export type FloorRegionSnapResult = {
   point: FloorRegionPoint
   snap: 'grid' | 'vertex' | 'edge' | null
 }
-
-export const FLOOR_REGION_SNAP_RADIUS = 0.1
 
 /** Corners and edges of the room's clear floor, plus the vertices and edges of its regions. */
 export function floorRegionSnapTargets(
@@ -68,7 +67,7 @@ export function snapFloorRegionPoint(
   raw: FloorRegionPoint,
   settings: FloorRegionSnapSettings,
   targets: FloorRegionSnapTargets,
-  radius = FLOOR_REGION_SNAP_RADIUS,
+  radius = TUNING.line.floorRegion,
 ): FloorRegionSnapResult {
   if (settings.free || settings.mode === 'off') return { point: [raw[0], raw[1]], snap: null }
   if (settings.mode === 'grid') {

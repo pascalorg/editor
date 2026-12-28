@@ -53,8 +53,8 @@ import type { AnyNode, WallNode } from '../../schema'
 import type { Assembly, AssemblyLayer } from '../../schema/assembly'
 import { WallAssembly, type WallFace } from '../../schema/nodes/wall'
 import { WallTypeDefinition } from '../../schema/wall-type'
-import { DEFAULT_WALL_THICKNESS } from './wall-footprint'
-import { type Point2D, pointToKey, type WallMiterData } from './wall-mitering'
+import type { Point2D, WallMiterData } from './wall-mitering'
+import { DEFAULT_WALL_THICKNESS } from './wall-offsets'
 
 // ============================================================================
 // UNITS
@@ -1022,7 +1022,7 @@ function intersect(l1: LineEquation, l2: LineEquation): Point2D | null {
 
 /** Per-wall, per-junction resolved boundary points, indexed from the +normal face. */
 export type WallLayerMiterData = {
-  /** `wallId -> junctionKey -> points`, indexed from the wall's +normal face. */
+  /** `wallId -> end -> points`, indexed from the wall's +normal face. */
   byWall: Map<string, Map<string, (Point2D | null)[]>>
 }
 
@@ -1134,10 +1134,11 @@ export function calculateLevelLayerMiters(
         perWall = new Map()
         byWall.set(entry.wallId, perWall)
       }
-      let slot = perWall.get(junctionKey)
+      const end = entry.forward ? 'start' : 'end'
+      let slot = perWall.get(end)
       if (!slot) {
         slot = new Array(count).fill(null)
-        perWall.set(junctionKey, slot)
+        perWall.set(end, slot)
       }
       const priorityKey = `${entry.wallId}|${junctionKey}`
       let slotPriorities = priorities.get(priorityKey)
@@ -1245,8 +1246,8 @@ export function getWallLayerPolylines(
   const perWall = layerMiters.byWall.get(wall.id)
   // Both slots are indexed in wall space (from the +normal face) — `store`
   // normalises the reversed end-junction entry for us.
-  const startSlot = perWall?.get(pointToKey(start))
-  const endSlot = perWall?.get(pointToKey(end))
+  const startSlot = perWall?.get('start')
+  const endSlot = perWall?.get('end')
 
   const resolved = resolveWallAssembly(wall)
   const rolesFromFront: (WallAssemblyLayerRole | 'face')[] =

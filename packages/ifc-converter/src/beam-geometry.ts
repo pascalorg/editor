@@ -99,3 +99,64 @@ export function extractBeamGeometry(
   }
   return { position, topology }
 }
+
+/** Accept only a closed horizontal rectangular prism. Slopes, I-sections,
+ * mirrored composites and mapped assemblies retain their exact triangles. */
+export function rectangularBeam({
+  position,
+  topology,
+}: NonNullable<ReturnType<typeof extractBeamGeometry>>) {
+  if (topology.vertices.length !== 8 || topology.faces.length !== 12) return
+  const vertices = topology.vertices.map((v) => v.position)
+  const bottom = Math.min(...vertices.map((p) => p[1])),
+    top = Math.max(...vertices.map((p) => p[1]))
+  const close = (a: number, b: number) => Math.abs(a - b) < 1e-5
+  const lower = vertices.filter((p) => close(p[1], bottom))
+  if (lower.length !== 4 || close(top, bottom)) return
+  const origin = lower[0]!
+  const sides = lower.slice(1).map((p) => [p[0] - origin[0], p[2] - origin[2]] as const)
+  const norm = ([x, z]: readonly number[]) => Math.hypot(x!, z!)
+  sides.sort((a, b) => norm(a) - norm(b))
+  const [short, long] = sides
+  const width = norm(short!),
+    length = norm(long!)
+  if (width < 1e-5 || Math.abs(short![0] * long![0] + short![1] * long![1]) > 1e-5 * width * length)
+    return
+  const corners = new Map<string, number[]>()
+  for (const {
+    id,
+    position: [x, y, z],
+  } of topology.vertices) {
+    const along = (x * long![0] + z * long![1]) / length,
+      across = (x * short![0] + z * short![1]) / width
+    if (
+      !close(Math.abs(along), length / 2) ||
+      !close(Math.abs(across), width / 2) ||
+      (!close(y, top) && !close(y, bottom))
+    )
+      return
+    corners.set(id, [Math.sign(along), Math.sign(across), Math.sign(y)])
+  }
+  if (new Set([...corners.values()].map((c) => c.join())).size !== 8) return
+  const counts = new Map<string, number>()
+  for (const face of topology.faces) {
+    const points = face.vertexIds.map((id) => corners.get(id)!)
+    const plane = [0, 1, 2].find((i) => points.every((p) => p[i] === points[0]![i]))
+    if (plane === undefined) return
+    const key = plane + ':' + points[0]![plane]
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  if (counts.size !== 6 || [...counts.values()].some((n) => n !== 2)) return
+  const end = (sign: number) => [
+    position[0] + (sign * long![0]) / 2,
+    position[2] + (sign * long![1]) / 2,
+  ]
+  return {
+    start: end(-1),
+    end: end(1),
+    width,
+    depth: top - bottom,
+    topElevation: position[1] + top,
+    plies: 1,
+  }
+}

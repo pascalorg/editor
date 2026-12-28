@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { PortLinks } from '../port-link'
 import { HangerOverrides } from './hanger-overrides'
 
@@ -19,6 +24,7 @@ import { HangerOverrides } from './hanger-overrides'
  * drop below the floor into the joist / crawl space).
  */
 export const PipeSegmentNode = BaseNode.extend({
+  ...structuralFields('pipe-segment'),
   links: PortLinks,
   id: objectId('pipe-segment'),
   type: nodeType('pipe-segment'),
@@ -40,24 +46,31 @@ export const PipeSegmentNode = BaseNode.extend({
       offset: z.number().finite().nonnegative(),
     })
     .optional(),
-  // Nominal pipe size in inches. Residential DWV: 1¼ (lav tailpiece) to
+  // Nominal pipe size in metres. Residential DWV: 1¼ (lav tailpiece) to
   // 4 (building drain); 6 covers oversized mains.
-  diameter: z.number().min(1.25).max(8).default(2),
+  diameter: z
+    .number()
+    .min(1.25 * 0.0254)
+    .max(8 * 0.0254)
+    .default(2 * 0.0254),
   pipeMaterial: z.enum(['pvc', 'abs', 'cast-iron']).default('pvc'),
   // Which DWV role the run plays. Waste carries water (sloped); vent
   // carries air (level or vertical, dashed in plan).
   system: z.enum(['waste', 'vent']).default('waste'),
-}).describe(
-  dedent`
+})
+  .overwrite(projectStructuralParent)
+  .describe(
+    dedent`
   DWV pipe segment - drain / waste / vent run as a polyline of 3D points.
   - autoHangers: automatically attach supports to nearby walls or ceilings (off when absent)
   - hangerSpacing: distance between supports in meters (default 1.5)
   - hangerMaxReach: maximum centerline-to-host distance in meters (default 2)
   - path: list of [x, y, z] points in level-local meters (min 2; y may go below the floor)
-  - diameter: nominal size in inches (1.5 / 2 / 3 / 4 typical residential)
+  - diameter: nominal size in metres (0.0381 / 0.0508 / 0.0762 / 0.1016 typical residential)
   - pipeMaterial: pvc | abs | cast-iron
   - system: waste (sloped drains) | vent (level / vertical air pipes)
   `,
-)
+  )
+export const PipeSegmentConstruction = structuralConstruction('pipe-segment', PipeSegmentNode)
 export type PipeSegmentNode = z.infer<typeof PipeSegmentNode>
 export type PipeSegmentNodeId = PipeSegmentNode['id']

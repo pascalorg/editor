@@ -1,8 +1,17 @@
-import type { AnyNode, AnyNodeId, DuctFittingNode, PipeFittingNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  bestJoin,
+  type DuctFittingNode,
+  type JoinPlace,
+  type JoinSide,
+  type PipeFittingNode,
+} from '@pascal-app/core'
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { adapterShape } from '../duct-fitting/ports'
 import { rectSectionAxes } from '../duct-segment/profile'
+import { isPortKind } from './linked-port'
 import { reducerOutletDiameter } from './reducer-size'
 
 export function inheritFittingProfile<T extends DuctFittingNode | PipeFittingNode>(
@@ -11,11 +20,11 @@ export function inheritFittingProfile<T extends DuctFittingNode | PipeFittingNod
   nodes: Record<AnyNodeId, AnyNode>,
 ): T {
   const host = nodes[port.nodeId]
-  if (node.type === 'duct-fitting') {
+  if (isPortKind(node, 'duct-fitting')) {
     const branch = port.id.startsWith('branch')
-    const shape = port.shape ?? (host?.type === 'duct-segment' ? host.shape : undefined)
-    const width = port.width ?? (host?.type === 'duct-segment' ? host.width : undefined)
-    const height = port.height ?? (host?.type === 'duct-segment' ? host.height : undefined)
+    const shape = port.shape ?? (isPortKind(host, 'duct-segment') ? host.shape : undefined)
+    const width = port.width ?? (isPortKind(host, 'duct-segment') ? host.width : undefined)
+    const height = port.height ?? (isPortKind(host, 'duct-segment') ? host.height : undefined)
     const transitionOutlet: Partial<DuctFittingNode> = {}
     if (node.fittingType === 'transition' && shape === adapterShape(node, true)) {
       const inletShape = adapterShape(node)
@@ -28,12 +37,12 @@ export function inheritFittingProfile<T extends DuctFittingNode | PipeFittingNod
     return {
       ...node,
       ...transitionOutlet,
-      diameter: Math.min(48, Math.max(2, port.diameter)),
+      diameter: Math.min(48 * 0.0254, Math.max(2 * 0.0254, port.diameter)),
       ...(node.fittingType === 'reducer'
         ? {
             diameter2: reducerOutletDiameter(
               node.type,
-              Math.min(48, Math.max(2, port.diameter)),
+              Math.min(48 * 0.0254, Math.max(2 * 0.0254, port.diameter)),
               node.diameter2,
             ),
           }
@@ -47,7 +56,7 @@ export function inheritFittingProfile<T extends DuctFittingNode | PipeFittingNod
         : {}),
       ...(width ? { width } : {}),
       ...(height ? { height } : {}),
-      ...(host?.type === 'duct-fitting' && !shape
+      ...(isPortKind(host, 'duct-fitting') && !shape
         ? {
             shape: branch ? host.shape2 : host.shape,
             width: branch ? host.width2 : host.width,
@@ -63,7 +72,7 @@ export function inheritFittingProfile<T extends DuctFittingNode | PipeFittingNod
       ? { diameter2: reducerOutletDiameter(node.type, port.diameter, node.diameter2) }
       : {}),
     system: port.system === 'vent' ? 'vent' : 'waste',
-    ...(host?.type === 'pipe-segment' || host?.type === 'pipe-fitting'
+    ...(isPortKind(host, 'pipe-segment') || isPortKind(host, 'pipe-fitting')
       ? { pipeMaterial: host.pipeMaterial }
       : {}),
   }
@@ -76,12 +85,18 @@ export function placeAccessPanel(
   levelId: AnyNodeId | null,
   in3D: boolean,
   gridStep: number,
+  aim: Pick<JoinPlace, 'pointer' | 'over'> = {},
 ): { position: [number, number, number]; rotation: [number, number, number] } | null {
-  let best: ReturnType<typeof placeAccessPanel> = null
-  let distance = 0.65
+  type Vec3 = [number, number, number]
+  const offers: {
+    a: JoinSide
+    b: { part: AnyNode; end: { position: Vec3 } }
+    seen: { gap: number; depth: number }
+    rotation: Vec3
+  }[] = []
   const cursor = new Vector3(...raw)
   for (const host of Object.values(nodes)) {
-    if (host.type !== 'duct-segment' || host.parentId !== levelId || !host.visible) continue
+    if (!isPortKind(host, 'duct-segment')) continue
     for (let i = 0; i < host.path.length - 1; i++) {
       const a = new Vector3(...host.path[i]!)
       const delta = new Vector3(...host.path[i + 1]!).sub(a)
@@ -101,28 +116,32 @@ export function placeAccessPanel(
       const side = new Vector3().crossVectors(tangent, up).normalize()
       const offset = cursor.clone().sub(center)
       let normal = side.clone().multiplyScalar(offset.dot(side) >= 0 ? 1 : -1)
-      let extent = ((host.shape === 'round' ? host.diameter : host.width) * 0.0254) / 2
-      let faceHeight = (host.shape === 'round' ? host.diameter : host.height) * 0.0254
+      let extent = (host.shape === 'round' ? host.diameter : host.width) / 2
+      let faceHeight = host.shape === 'round' ? host.diameter : host.height
       if (in3D && Math.abs(offset.dot(up)) > Math.abs(offset.dot(side))) {
         normal = up.clone().multiplyScalar(offset.dot(up) >= 0 ? 1 : -1)
-        extent = ((host.shape === 'round' ? host.diameter : host.height) * 0.0254) / 2
-        faceHeight = (host.shape === 'round' ? host.diameter : host.width) * 0.0254
+        extent = (host.shape === 'round' ? host.diameter : host.height) / 2
+        faceHeight = host.shape === 'round' ? host.diameter : host.width
       }
       if (node.panelHeight + 0.04 > faceHeight) continue
       const position = center.addScaledVector(normal, extent + 0.001)
       const d = in3D
         ? cursor.distanceTo(position)
         : Math.hypot(cursor.x - position.x, cursor.z - position.z)
-      if (d >= distance) continue
-      distance = d
       const vertical = new Vector3().crossVectors(normal, tangent).normalize()
       const euler = new Euler().setFromRotationMatrix(
         new Matrix4().makeBasis(tangent, vertical, normal),
       )
-      best = { position: position.toArray(), rotation: [euler.x, euler.y, euler.z] }
+      offers.push({
+        a: { part: { parentId: levelId }, end: { position: raw } },
+        b: { part: host, end: { position: position.toArray() } },
+        seen: { gap: d, depth: in3D ? 0 : -position.y },
+        rotation: [euler.x, euler.y, euler.z],
+      })
     }
   }
-  return best
+  const best = bestJoin(offers, { nodes, within: 0.65, ...aim })
+  return best && { position: best.b.end.position, rotation: best.rotation }
 }
 
 export function accessoryMateQuaternion(
@@ -133,7 +152,7 @@ export function accessoryMateQuaternion(
   const direction = new Vector3(...port.direction).normalize()
   const host = nodes[port.nodeId]
   if (
-    host?.type === 'duct-segment' &&
+    isPortKind(host, 'duct-segment') &&
     node.shape !== 'round' &&
     ['end-cap', 'damper', 'coupling', 'reducer', 'transition'].includes(node.fittingType)
   ) {

@@ -16,6 +16,7 @@ import {
 } from '../lib/polygon-boolean'
 import { getRenderableSlabPolygon, prepareSlabPolygonContext } from '../lib/slab-polygon'
 import type { AnyNode, DoorNode, SlabNode, WallNode, WindowNode, ZoneNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 
 function slabFinish(slab: SlabNode) {
   return slab.slots?.surface ?? slab.material ?? slab.materialPreset ?? 'library:wood-woodplank48'
@@ -25,7 +26,7 @@ function legacySurfaces(legacy: Record<string, unknown>, levelId: string) {
   const children = Object.values(legacy).filter(
     (node) => (node as AnyNode).parentId === levelId,
   ) as AnyNode[]
-  const slabs = children.filter((node): node is SlabNode => node.type === 'slab')
+  const slabs = children.filter((node): node is SlabNode => isNativeSlab(node))
   if (slabs.some((slab) => slab.plateRole)) return []
   const context = prepareSlabPolygonContext({
     walls: children.filter((node): node is WallNode => node.type === 'wall'),

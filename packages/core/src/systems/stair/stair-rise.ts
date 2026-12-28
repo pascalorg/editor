@@ -7,7 +7,7 @@ import {
   syncStairRises as syncRises,
 } from './stair-rise-query'
 
-function liveBaseElevation(
+export function liveBaseElevation(
   stair: StairNode,
   nodes: Record<string, AnyNode>,
   levelId: string | null,

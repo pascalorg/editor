@@ -1,6 +1,7 @@
 import { refuse } from '../agent-tools/refusal'
 import type { FitStairInput, MeasureStairInput } from '../agent-tools/stairs'
 import type { AnyNode, StairNode } from '../schema'
+import { isNativeStair } from '../schema/element-base-kinds'
 import { StairDesignTargets } from '../schema/nodes/stair-design-targets'
 import { planStairPreset, proposeStairLayouts } from '../systems/stair/stair-presets'
 import { measureStair, planStairSizingEdit } from '../systems/stair/stair-sizing'
@@ -9,7 +10,7 @@ import type { AgentOperation, SceneChanges, SceneNodes } from './types'
 
 function requireStair(nodes: SceneNodes, stairId: string): StairNode {
   const stair = nodes[stairId]
-  if (stair?.type !== 'stair')
+  if (!isNativeStair(stair))
     refuse('stair_required', `Stair ${stairId} was not found. Choose a stair id from the scene.`, {
       stairId,
     })

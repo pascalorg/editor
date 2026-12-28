@@ -1,4 +1,4 @@
-import type { AnyNodeDefinition, Plugin } from '@pascal-app/core'
+import { type AnyNodeDefinition, builtinEditRules, type Plugin } from '@pascal-app/core'
 import type { BuiltinKind } from './builtin-definitions'
 import { renderDefinitions } from './builtin-definitions'
 import { builtinEditContributions } from './builtin-edit-contributions'
@@ -15,6 +15,7 @@ export const builtinPlugin: Plugin = {
       >,
     ),
   ),
+  editRules: [...builtinEditRules],
 }
 
 export { beamDefinition } from './beam'
@@ -28,7 +29,6 @@ export {
   blockFaceNormal,
 } from './block/commands'
 export { blockDefinition } from './block/definition'
-export { boxVentDefinition } from './box-vent'
 export { buildingDefinition } from './building'
 export {
   bakeCabinetAnimationClip,
@@ -76,7 +76,6 @@ export { ductSegmentDefinition } from './duct-segment'
 export { ductTerminalDefinition } from './duct-terminal'
 export { elevatorDefinition } from './elevator'
 export { ELEVATOR_PRESETS, elevatorPresetPatch } from './elevator/presets'
-export { eyebrowVentDefinition } from './eyebrow-vent'
 export { beginFenceFeaturePlacement, fenceDefinition } from './fence'
 export { fenceGateDefinition, fenceOpeningDefinition } from './fence-feature/definition'
 export { floorOpeningDefinition } from './floor-opening/definition'
@@ -100,7 +99,6 @@ export { pipeFittingDefinition } from './pipe-fitting'
 export { pipeSegmentDefinition } from './pipe-segment'
 export { pipeTrapDefinition } from './pipe-trap'
 export { plantingDefinition } from './planting'
-export { ridgeVentDefinition } from './ridge-vent'
 export {
   configureRobotDescriptions,
   configureRobotExtents,
@@ -133,15 +131,14 @@ export {
   useRobotDescription,
 } from './robot'
 export { rockDefinition } from './rock'
-export { type RoofFootprintSourceChoice, roofDefinition, useRoofFootprintSource } from './roof'
+export { roofDefinition } from './roof'
 export { glazedRoofGeometryAdapter } from './roof/glazed-geometry'
 export { createGlazedRoofMaterials } from './roof/glazed-materials'
-export { createRoofGlazingPreview } from './roof/glazing-preview'
 export { RoofTypeThumbnail } from './roof/type-thumbnail'
 export { roofSegmentDefinition } from './roof-segment'
+export { roofVentDefinition } from './roof-vent'
 export { scanDefinition } from './scan'
 export { separatorDefinition } from './separator/definition'
-export { default as PipeCollarInspector } from './shared/pipe-collar-inspector'
 export { shelfDefinition } from './shelf'
 export { siteDefinition } from './site'
 export { skylightDefinition } from './skylight'
@@ -160,7 +157,6 @@ export { buildPostAndRailGuard } from './stair/post-and-rail-guard'
 export { stairSegmentDefinition } from './stair-segment'
 export { structuralGridDefinition } from './structural-grid'
 export { buildTreeFarGeometry, buildTreeGeometry, treeDefinition } from './tree'
-export { turbineVentDefinition } from './turbine-vent'
 export { unitDefinition } from './unit'
 export { wallDefinition } from './wall'
 export { getCurtainAwareWallMaterials } from './wall/curtain-wall-materials'

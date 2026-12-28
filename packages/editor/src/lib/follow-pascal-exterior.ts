@@ -4,7 +4,7 @@ type Nodes = Readonly<Record<string, AnyNode>>
 
 /** What a kind says about a node (`capabilities.exterior`): outdoors, never, or nothing. */
 function declaredExterior(node: AnyNode, nodes: Nodes): boolean | undefined {
-  const exterior = nodeRegistry.get(node.type)?.capabilities?.exterior
+  const exterior = nodeRegistry.forNode(node)?.capabilities?.exterior
   return typeof exterior === 'function' ? exterior(node, nodes) : exterior
 }
 
@@ -26,7 +26,7 @@ export function isExteriorNode(nodes: Nodes, id: string): boolean {
     at && guard < 16;
     at = at.parentId ? nodes[at.parentId] : undefined, guard += 1
   ) {
-    const held = nodeRegistry.get(at.type)?.capabilities?.exterior
+    const held = nodeRegistry.forNode(at)?.capabilities?.exterior
     if (held === true) return true
     if (held === false) break
   }

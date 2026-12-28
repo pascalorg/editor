@@ -241,7 +241,7 @@ The registry lets a kind opt in to generic behaviour; it never forces it. Where
 a generic path would over-generalise, the kind **omits** the capability or
 **supplies its own** module, and its `definition.ts` says why:
 
-- `def.placement` — declare a placement family (see [tools](tools.md#five-tool-families))
+- `def.placement` — declare a placement family (see [tools](tools.md#tool-families))
   and the kind needs no `tool`, floor-plan tool or mover: the family places and
   moves it in both views. A bespoke tool is the exception for kinds no family
   expresses, and the uniformity gate counts them.
@@ -765,8 +765,9 @@ their vertical centre. Only crossing elements and their hosted dependents rebuil
 presentation change. `compiledGeometry.supportsBand` opts a builder into closed slices via
 `PlainGeometryInput.band`; other builders use `clipPlainGeometryToBand` from core geometry.
 
-Multi-level walls still render whole with their base level in solo and exploded 3D views.
-Wall slicing awaits the compiler wall builder, including trims, finishes and hosted openings.
+Walls are sliced the same way. A level that serves as the roof level (`servesAsRoofLevel`) is no
+storey to slice a wall at: a gable stays whole with the storey under the roof. Other elements keep
+their slice there.
 
 Plans include the active level's children and physically crossed nodes. A wall or element's
 optional top-level `showOnLevels` replaces that plan list only; it does not change ownership,

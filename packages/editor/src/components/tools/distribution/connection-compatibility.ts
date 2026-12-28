@@ -21,6 +21,8 @@ export function connectionCompatibility(
   if (sourceShape !== targetShape) {
     return { status: 'adapter', label: `Transition needed: ${sourceShape} / ${targetShape}` }
   }
+  const inches = (size: (number | undefined)[]) =>
+    size.map((value) => Number((value! / 0.0254).toPrecision(12))).join(' × ')
   const sourceSize = sourceShape === 'round' ? [source.diameter] : [source.width, source.height]
   const targetSize = targetShape === 'round' ? [target.diameter] : [target.width, target.height]
   if (
@@ -30,10 +32,10 @@ export function connectionCompatibility(
   ) {
     return { status: 'unknown', label: 'Connection size unavailable' }
   }
-  if (sourceSize.some((value, index) => Math.abs(value! - targetSize[index]!) > 0.001)) {
+  if (sourceSize.some((value, index) => Math.abs(value! - targetSize[index]!) > 0.001 * 0.0254)) {
     return {
       status: 'adapter',
-      label: `Reducer needed: ${sourceSize.join(' × ')}″ / ${targetSize.join(' × ')}″`,
+      label: `Reducer needed: ${inches(sourceSize)}″ / ${inches(targetSize)}″`,
     }
   }
   if (!source.system || !target.system) {

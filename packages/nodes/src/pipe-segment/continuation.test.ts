@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { type AnyNode, nodeRegistry, PipeFittingNode, registerNode } from '@pascal-app/core'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { pipeFittingDefinition } from '../pipe-fitting/definition'
 import { getPipeFittingPorts } from '../pipe-fitting/ports'
 import { createPipeRunEndCap } from '../shared/automatic-run-end-cap'
@@ -19,7 +20,7 @@ function makePipe() {
       [1, 0.0381, 2],
       [4, 0.0381, 2],
     ],
-    diameter: 3,
+    diameter: 3 * 0.0254,
     pipeMaterial: 'abs',
     system: 'vent',
   })
@@ -46,7 +47,7 @@ describe('pipe continuation', () => {
 
     expect(seed?.pipe).toBe(pipe)
     expect(seed?.port.position).toEqual([4, 0.0381, 2])
-    expect(seed?.pipe.diameter).toBe(3)
+    expect(seed?.pipe.diameter).toBe(3 * 0.0254)
     expect(seed?.pipe.pipeMaterial).toBe('abs')
     expect(seed?.pipe.system).toBe('vent')
   })
@@ -215,21 +216,21 @@ test('an open trap collar seeds the exact elevation, direction and material', as
     const trap = PipeTrapNode.parse({
       position: [1, 2, 3],
       rotation: Math.PI / 4,
-      diameter: 1.5,
+      diameter: 1.5 * 0.0254,
       pipeMaterial: 'abs',
     })
     const port = pipeTrapDefinition.ports!(trap)[1]!
     const defaults = { continuation: { nodeId: trap.id, portId: port.id } }
     const seed = resolvePipeContinuationSeed(defaults, { [trap.id]: trap })
     expect(seed?.port).toEqual({ ...port, nodeId: trap.id })
-    expect(seed?.pipe.diameter).toBe(1.5)
+    expect(seed?.pipe.diameter).toBe(1.5 * 0.0254)
     expect(seed?.pipe.pipeMaterial).toBe('abs')
     const occupied = PipeSegmentNode.parse({
       path: [[...port.position], port.position.map((v, i) => v + port.direction[i]!)],
     })
-    expect(
-      resolvePipeContinuationSeed(defaults, { [trap.id]: trap, [occupied.id]: occupied }),
-    ).toBeNull()
+    const nearby = { [trap.id]: trap, [occupied.id]: occupied }
+    expect(resolvePipeContinuationSeed(defaults, nearby)?.port.id).toBe(port.id)
+    expect(resolvePipeContinuationSeed(defaults, linkedPortFixture(nearby))).toBeNull()
     expect(resolvePipeContinuationSeed(defaults, {})).toBeNull()
   } finally {
     restore()

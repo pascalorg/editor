@@ -1,27 +1,24 @@
-import { type AnyNode, type AnyNodeId, useScene, type ZoneNode } from '@pascal-app/core'
+import { type AnyNode, nodeAt, useScene, type ZoneNode } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { type RoomKey, type SelectionModifierKeys, sameRoom } from '@pascal-app/viewer/ui'
 import { getRoomSelectionIndex, hoverRoomFromHit } from '../hooks/use-selected-room'
 import useEditor from '../store/use-editor'
 import { expandSessionSelectionForNode } from '../store/use-session-groups'
 import { selectRoom } from './room-selection-commands'
+import { roomAt } from './rooms'
 import { resolveSelectedIdsForNodeClick } from './selection-routing'
 
 // A room is one thing to the user whichever way they reach it: the canvas, the
 // Rooms list, the plan's fill or its label. Rooms the room index knows (closed,
 // or a mezzanine) are selected as rooms; everything else stays a zone.
 
-export function isRoomZone(node: AnyNode | undefined): node is ZoneNode {
-  return node?.type === 'zone' && node.spaceRole === 'room'
-}
-
 /** The room key of a zone that is a selectable room, else null. */
 export function roomKeyForZone(
   zoneId: string,
   nodes: Record<string, AnyNode> = useScene.getState().nodes,
 ): RoomKey | null {
-  const zone = nodes[zoneId]
-  if (!isRoomZone(zone) || !zone.parentId) return null
+  const zone = roomAt(nodes, zoneId)
+  if (!zone?.parentId) return null
   const records = getRoomSelectionIndex(zone.parentId).update(
     nodes as ReturnType<typeof useScene.getState>['nodes'],
   )
@@ -144,8 +141,7 @@ export function captureElementActionOrigin(
     ...(record.ceilingId ? [record.ceilingId] : []),
   ])
   if (!elementIds.every((id) => parts.has(id))) return null
-  const zone = nodes[room.zoneId as AnyNodeId]
-  const seed = zone?.type === 'zone' ? zone.seed : undefined
+  const seed = nodeAt(nodes, room.zoneId, 'zone')?.seed
   return { room, point: seed ? [seed[0], seed[1]] : interiorPoint(record.clearPolygon) }
 }
 

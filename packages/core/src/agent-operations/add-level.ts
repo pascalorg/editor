@@ -2,9 +2,10 @@ import { refuse } from '../agent-tools/refusal'
 import { buildLevelBelowChanges } from '../building/level-insertion'
 import { foundationReadingOfLevel } from '../lib/foundation-construction'
 import { foundationWallRule, levelHoldsFoundationWalls } from '../lib/foundation-wall'
-import { BuildingNode, LevelNode, SiteNode } from '../schema'
+import { BuildingNode, LevelNode, SiteNode, type WallNode, type ZoneNode } from '../schema'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
 import { storeyInsertIndex } from '../services/roof-level'
+import { topsOffTheirRoofsNote } from '../services/roof-move'
 import { applySceneChanges } from './apply-changes'
 import { levelsOf, queryNodes } from './scene-queries'
 import type { AgentContext, AgentOperation, SceneChanges, SceneNodes } from './types'
@@ -126,6 +127,10 @@ export const addLevel: AgentOperation<AddLevelInput> = (nodes, input, context) =
     update: stacked ? stacked.update : shift,
   }
   const after = applySceneChanges(nodes, changes)
+  const off = (kind: 'wall' | 'zone') =>
+    queryNodes<WallNode | ZoneNode>(nodes, { type: kind }).filter(
+      ({ id, top }) => top && !(after[id] as WallNode | ZoneNode).top,
+    ).length
   const foundation = levelHoldsFoundationWalls(after, level.id)
     ? foundationWallRule(foundationReadingOfLevel(after, level.id))
     : null
@@ -139,7 +144,7 @@ export const addLevel: AgentOperation<AddLevelInput> = (nodes, input, context) =
       height: level.height,
       ...(foundation ? { wallConstruction: foundation } : {}),
       ...(shift.length ? { shiftedLevelIds: shift.map(({ id }) => id) } : {}),
-      message: `Added ${level.name ?? `level ${floorIndex}`} ${below ? (stacked ? 'below the existing levels, every floor keeping its place' : 'below the existing levels') : shift.length ? 'on top of the storeys, under the roof level' : 'above the existing levels'} of ${building.name ?? building.id}.${foundation ? ` It is below grade: ${foundation}; a wall given a thickness keeps it.` : ''}`,
+      message: `Added ${level.name ?? `level ${floorIndex}`} ${below ? (stacked ? 'below the existing levels, every floor keeping its place' : 'below the existing levels') : shift.length ? 'on top of the storeys, under the roof level' : 'above the existing levels'} of ${building.name ?? building.id}.${foundation ? ` It is below grade: ${foundation}; a wall given a thickness keeps it.` : ''}${off('wall') + off('zone') ? ` ${topsOffTheirRoofsNote(off('wall'), off('zone'))}` : ''}`,
     },
     changes,
   }

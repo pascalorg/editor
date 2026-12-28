@@ -4,6 +4,7 @@ import {
   type AnyNodeId,
   type BatchableConfig,
   ChimneyNode,
+  elementBaseKind,
   LevelNode,
   nodeRegistry,
   RoofNode,
@@ -46,7 +47,12 @@ beforeEach(() => {
   restoreRegistry = nodeRegistry._snapshot()
   for (const kind of ['roof', 'roof-segment', 'stair', 'stair-segment']) {
     const batchable: BatchableConfig = { scope: 'level' }
-    nodeRegistry._register({ kind, schemaVersion: 1, capabilities: { batchable } } as never)
+    nodeRegistry._register({
+      kind,
+      elementBase: true,
+      schemaVersion: elementBaseKind(kind)!.version,
+      capabilities: { batchable },
+    } as never)
   }
   sceneRegistry.clear()
   useViewer.setState({
@@ -93,6 +99,8 @@ function seed(nodes: AnyNode[], objects: Array<Object3D | undefined>) {
     rootNodeIds: [nodes[0]!.id],
     dirtyNodes: new Set(),
   } as never)
+  // The objects supplied here are the completed meshes for the seeded model.
+  for (const node of nodes) useScene.getState().clearDirty(node.id)
   for (const [i, object] of objects.entries()) {
     if (!object) continue
     sceneRegistry.nodes.set(nodes[i]!.id, object)
@@ -135,7 +143,9 @@ test('roof candidates exclude accessories under roof-elements, hidden stair segm
   const chimney = ChimneyNode.parse({ parentId: segment.id, roofSegmentId: segment.id })
   const empty = RoofNode.parse({ id: 'roof_empty', parentId: level.id })
   const stair = StairNode.parse({ id: 'stair_d2a', parentId: level.id })
-  const steps = [0, 1].map(() => StairSegmentNode.parse({ parentId: stair.id }))
+  const steps = [0, 1].map(() =>
+    StairSegmentNode.parse({ parentId: stair.id, containedIn: level.id }),
+  )
   segment.children = [chimney.id]
   roof.children = [segment.id]
   stair.children = steps.map((s) => s.id)
@@ -185,10 +195,14 @@ test('child selection, dirty children or accessories, paint previews and sibling
   const objects: Array<Object3D | undefined> = [levelRoot]
   const roofs = Array.from({ length: 3 }, (_, i) => {
     const roof = RoofNode.parse({ parentId: level.id })
-    const segment = RoofSegmentNode.parse({ parentId: roof.id, topMaterialPreset: '#999999' })
+    const segment = RoofSegmentNode.parse({
+      parentId: roof.id,
+      containedIn: roof.containedIn,
+      topMaterialPreset: '#999999',
+    })
     const skylight = SkylightNode.parse({ parentId: segment.id, roofSegmentId: segment.id })
     const stair = StairNode.parse({ id: `stair_d2b_${i}`, parentId: level.id })
-    const step = StairSegmentNode.parse({ parentId: stair.id })
+    const step = StairSegmentNode.parse({ parentId: stair.id, containedIn: level.id })
     segment.children = [skylight.id]
     roof.children = [segment.id]
     stair.children = [step.id]

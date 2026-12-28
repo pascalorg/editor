@@ -79,6 +79,21 @@ function apply(nodes: Record<string, AnyNode>, changes: ReturnType<typeof planOw
   return next
 }
 
+test('the same two stairs create openings in the same order regardless of record insertion order', () => {
+  const { nodes, ground, upper, stair } = fixture()
+  const second = StairNode.parse({ ...stair, id: 'stair_owned_b', position: [4.5, 0, 4.5] })
+  nodes[ground.id] = { ...ground, children: [...ground.children, second.id] }
+  const first = { ...nodes, [second.id]: second }
+  const reversed = { [second.id]: second, ...nodes }
+  const a = apply(first, planOwnedFloorOpenings(first))
+  const b = apply(reversed, planOwnedFloorOpenings(reversed))
+  for (const level of [ground, upper]) {
+    const children = (a[level.id] as LevelNode).children
+    expect(children).toHaveLength((nodes[level.id] as LevelNode).children.length + 2)
+    expect((b[level.id] as LevelNode).children).toEqual(children)
+  }
+})
+
 test('a reaching spiral owns both cuts; move and delete update the same intent nodes', () => {
   const { nodes, plate, ceiling, stair } = fixture()
   const first = planOwnedFloorOpenings(nodes)

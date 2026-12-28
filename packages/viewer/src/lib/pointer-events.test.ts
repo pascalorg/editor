@@ -1478,3 +1478,68 @@ test('addressed batch hover leaves each slot and removes the stored key after me
   f.send('onPointerLeave')
   expect(f.store.getState().internal.hovered.size).toBe(0)
 })
+
+test('wheel without a scene listener skips scene raycasts and the next click still works', async () => {
+  const f = await fixture(createPascalPointerEvents)
+  const delivered: string[] = []
+  // The differential fixture otherwise installs a user hit filter.
+  delete f.state.events.filter
+  f.mesh('building', [1], ['onClick'], (name) => delivered.push(name))
+  f.send('onWheel')
+  expect(f.calls.size).toBe(0)
+  f.send('onPointerDown')
+  f.send('onClick')
+  expect(delivered).toEqual(['onClick'])
+})
+
+test('inspection orbit defers uncaptured right-drag picking and resumes on release', async () => {
+  const f = await fixture((store) => createPascalPointerEvents(store, undefined, () => true))
+  delete f.state.events.filter
+  f.mesh('stud', [1], ['onPointerMove'])
+  // Direct input can start before the camera's transition event.
+  useViewer.setState({ cameraDragging: false })
+  const drag = {
+    buttons: 2,
+    pointerId: 1,
+    offsetX: 30,
+    offsetY: 45,
+    type: 'pointermove',
+  } as PointerEvent
+  f.state.events.handlers!.onPointerMove(drag)
+  expect(f.calls.size).toBe(0)
+  useViewer.setState({ cameraDragging: true })
+  f.state.events.handlers!.onPointerMove(drag)
+  expect(f.calls.size).toBe(0)
+  useViewer.setState({ cameraDragging: false })
+  f.send('onPointerMove')
+  expect(f.calls.get('stud')).toBe(1)
+})
+
+test('inspection orbit still picks while a handle owns capture and for left drags', async () => {
+  const f = await fixture((store) => createPascalPointerEvents(store, undefined, () => true))
+  delete f.state.events.filter
+  const handle = f.mesh('handle', [1], handlerNames, (name, event) => {
+    if (name === 'onPointerDown') event.target.setPointerCapture(event.pointerId)
+    if (name === 'onPointerUp') event.target.releasePointerCapture(event.pointerId)
+  })
+  const move = (buttons: number) =>
+    f.state.events.handlers!.onPointerMove({
+      type: 'pointermove',
+      offsetX: 50,
+      offsetY: 50,
+      pointerId: 1,
+      target: f.target,
+      buttons,
+    } as unknown as PointerEvent)
+  f.send('onPointerDown')
+  expect(f.state.internal.capturedMap.get(1)?.has(handle)).toBe(true)
+  f.calls.clear()
+  move(2)
+  expect(f.calls.get('handle')).toBe(1)
+  f.send('onPointerUp')
+  f.calls.clear()
+  move(2)
+  expect(f.calls.size).toBe(0)
+  move(1)
+  expect(f.calls.get('handle')).toBe(1)
+})

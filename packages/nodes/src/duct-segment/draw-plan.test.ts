@@ -3,24 +3,54 @@ import { DuctSegmentNode, HvacEquipmentNode, LevelNode, useScene } from '@pascal
 import { getHvacEquipmentPorts } from '../hvac-equipment/ports'
 import { ductSurfaceClearanceM, planDuctDraw } from './tool'
 
-const profile = { shape: 'round' as const, diameter: 6, width: 12, height: 8 }
+const profile = {
+  shape: 'round' as const,
+  diameter: 6 * 0.0254,
+  width: 12 * 0.0254,
+  height: 8 * 0.0254,
+}
 
 test('keeps rectangular and oval ducts outside wall faces using their largest dimension', () => {
-  expect(ductSurfaceClearanceM({ shape: 'round', diameter: 6, width: 12, height: 8 })).toBeCloseTo(
-    0.0762,
-  )
   expect(
-    ductSurfaceClearanceM({ shape: 'rect', diameter: 6, width: 14, height: 8 }, true),
+    ductSurfaceClearanceM({
+      shape: 'round',
+      diameter: 6 * 0.0254,
+      width: 12 * 0.0254,
+      height: 8 * 0.0254,
+    }),
+  ).toBeCloseTo(0.0762)
+  expect(
+    ductSurfaceClearanceM(
+      { shape: 'rect', diameter: 6 * 0.0254, width: 14 * 0.0254, height: 8 * 0.0254 },
+      true,
+    ),
   ).toBeCloseTo(0.1878)
   expect(
-    ductSurfaceClearanceM({ shape: 'oval', diameter: 6, width: 14, height: 8 }, true),
+    ductSurfaceClearanceM(
+      { shape: 'oval', diameter: 6 * 0.0254, width: 14 * 0.0254, height: 8 * 0.0254 },
+      true,
+    ),
   ).toBeCloseTo(0.1878)
 })
 
 test('floor and ceiling clearance uses the height of rectangular and oval ducts', () => {
   for (const shape of ['rect', 'oval'] as const) {
-    expect(ductSurfaceClearanceM({ shape, diameter: 6, width: 14, height: 8 })).toBeCloseTo(0.1016)
-    expect(ductSurfaceClearanceM({ shape, diameter: 6, width: 20, height: 8 })).toBeCloseTo(0.1016)
+    expect(
+      ductSurfaceClearanceM({
+        shape,
+        diameter: 6 * 0.0254,
+        width: 14 * 0.0254,
+        height: 8 * 0.0254,
+      }),
+    ).toBeCloseTo(0.1016)
+    expect(
+      ductSurfaceClearanceM({
+        shape,
+        diameter: 6 * 0.0254,
+        width: 20 * 0.0254,
+        height: 8 * 0.0254,
+      }),
+    ).toBeCloseTo(0.1016)
   }
 })
 
@@ -42,7 +72,7 @@ test('a short existing run cannot silently lose its required elbow', () => {
         id: 'end',
         position: [0, 0, 0],
         direction: [1, 0, 0],
-        diameter: 6,
+        diameter: 6 * 0.0254,
         system: 'supply',
       },
       null,
@@ -157,9 +187,9 @@ test('fixed equipment collars require a straight, matching-system connection', (
   const equipment = HvacEquipmentNode.parse({
     parentId: 'level_test',
     supplyShape: 'round',
-    supplyDiameter: 6,
+    supplyDiameter: 6 * 0.0254,
     returnShape: 'round',
-    returnDiameter: 6,
+    returnDiameter: 6 * 0.0254,
   })
   const nodes = { [equipment.id]: equipment }
   for (const port of getHvacEquipmentPorts(equipment).filter((p) => p.system !== 'refrigerant')) {

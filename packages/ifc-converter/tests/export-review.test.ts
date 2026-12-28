@@ -136,7 +136,7 @@ describe('cutouts that cross the boundary or overlap', () => {
     parentId: 'level_r',
     polygon: square(4),
     holes,
-    ceilingHeight: 2.5,
+    top: { value: 2.5 },
   })
   const ceiling = CeilingNode.parse({
     id: 'ceiling_notch',
@@ -146,6 +146,11 @@ describe('cutouts that cross the boundary or overlap', () => {
     height: 2.5,
   })
   const ifc = exportSceneToIfc({ nodes: levelNodes(slab, zone, ceiling), timestamp: EPOCH })
+
+  test('gross space volume retains enclosed voids while the body and net volume exclude them', () => {
+    expect(ifc).toContain("IFCQUANTITYVOLUME('NetVolume',$,$,34.375,$)")
+    expect(ifc).toContain("IFCQUANTITYVOLUME('GrossVolume',$,$,37.5,$)")
+  })
 
   test('emit only enclosed, disjoint voids', () => {
     expectWellFormedStep(ifc)

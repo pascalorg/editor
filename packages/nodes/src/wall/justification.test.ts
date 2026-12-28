@@ -1,21 +1,27 @@
-import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
+  bridgeWalls,
   createFloorplanContextExtensions,
+  createSceneApi,
   DoorNode,
-  emitter,
+  deriveWallLinks,
   type GeometryContext,
-  type GridEvent,
   getWallBodyLine,
   ItemNode,
+  nodeRegistry,
+  registerNode,
   useLiveNodeOverrides,
   useScene,
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { Html } from '@react-three/drei'
-import { act, create } from '@react-three/test-renderer'
-import { createElement, type ReactNode } from 'react'
+import { useViewer } from '@pascal-app/viewer'
+import { create } from '@react-three/test-renderer'
+import { createElement } from 'react'
 import { Box3, type Mesh, Vector3 } from 'three'
+import { createPointDrag } from '../../../editor/src/components/editor/handles/descriptor-drag'
+import { inspectorRows, row } from '../__tests__/inspector-rows'
+import { planHandleDrag } from '../__tests__/plan-handle-drag'
 import { resolveCabinetWallSnapPlacement } from '../cabinet/wall-snap'
 import { wallLocalToWorld as doorWorldPosition } from '../door/door-math'
 import { buildDoorFloorplan } from '../door/floorplan'
@@ -24,19 +30,24 @@ import { resolveItemTransform } from '../item/floorplan'
 import { buildWindowFloorplan } from '../window/floorplan'
 import WindowPreview from '../window/preview'
 import { wallLocalToWorld as windowWorldPosition } from '../window/window-math'
+import { wallDefinition } from './definition'
 import { buildWallFloorplan } from './floorplan'
-import { wallMoveEndpointAffordance } from './floorplan-affordances'
-import { wallFloorplanMoveTarget } from './floorplan-move'
-import { MoveWallEndpointTool } from './move-endpoint-tool'
-import { buildBridgeWallCreates, buildBridgeWallPreviews } from './move-shared'
-import { wallReferenceModel, wallSettings } from './panel-model'
+import { wallHandles } from './handles'
+import { wallMoveHandle } from './move'
+import { wallReferenceModel } from './panel-model'
 import { wallParametrics } from './parametrics'
 
 globalThis.requestAnimationFrame ??= () => 0
 globalThis.cancelAnimationFrame ??= () => {}
 
 const originalState = useScene.getState()
+let restoreRegistry: () => void
+beforeEach(() => {
+  restoreRegistry = nodeRegistry._snapshot()
+  registerNode(wallDefinition as never)
+})
 afterEach(() => {
+  restoreRegistry()
   useScene.setState(originalState)
   useLiveNodeOverrides.getState().clearAll()
 })
@@ -82,13 +93,14 @@ test('floorplan wall body, hover polygon, face dots and side arrows follow justi
     expect(Math.min(...polygon.points.map((p) => p[1]))).toBe(0)
     expect(Math.max(...polygon.points.map((p) => p[1]))).toBe(0.2)
     if (selected) {
-      const dots = geometry.children.filter(
-        (child) => child.kind === 'endpoint-handle' && child.affordance === 'thickness',
+      const faces = wallHandles(wall, createSceneApi(useScene)).flatMap((handle) =>
+        handle.kind === 'extent'
+          ? [handle.placement.position(wall, createSceneApi(useScene))[2]]
+          : [],
       )
-      expect(dots.map((dot) => dot.kind === 'endpoint-handle' && dot.point[1])).toEqual([0.2, 0])
-      const arrows = geometry.children.filter(
-        (child) => child.kind === 'move-arrow' && child.variant !== 'pull',
-      )
+      // Each stands 12 cm off its face.
+      expect(faces).toEqual([expect.closeTo(0.32), expect.closeTo(-0.12)])
+      const arrows = geometry.children.filter((child) => child.kind === 'move-arrow')
       expect(arrows).toHaveLength(2)
       expect(arrows[0]).toMatchObject({ point: [2, 0.28500000000000003] })
       expect(arrows[1]).toMatchObject({ point: [2, -0.05] })
@@ -180,18 +192,17 @@ describe('reference control', () => {
     expect(useScene.getState().nodes).toEqual(nodes)
   })
 
-  test('the settings row cycles the same choices and batches into one step', () => {
+  test('the inspector row offers the same choices and writes one step', () => {
     const walls = room()
     const nodes = asNodes(walls)
     useScene.setState({ nodes, rootNodeIds: [] })
     useScene.temporal.getState().clear()
     useScene.temporal.getState().resume()
-    const row = wallSettings(walls[0]!, nodes, () => {
-      throw Error('Reference must not patch through the single-node update')
-    }).find((entry) => entry.id === 'wall-reference')!
-    if (row.kind !== 'cycle') throw Error('Expected reference cycle')
-    expect(row.value).toBe('Center')
-    row.next()
+    useViewer.getState().setSelection({ selectedIds: [walls[0]!.id] })
+    const reference = row(inspectorRows(wallParametrics), 'reference')
+    expect(reference.value).toBe('center')
+    expect(reference.field.options).toEqual(['outside', 'center', 'inside'])
+    reference.set('inside')
     expect((useScene.getState().nodes[walls[0]!.id] as WallNode).justification).toBe('b')
     expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   })
@@ -254,72 +265,56 @@ describe('reference control', () => {
 test('2D endpoint crossing keeps stored orientation', () => {
   const wall = makeWall()
   useScene.setState({ nodes: { [wall.id]: wall } })
-  const session = wallMoveEndpointAffordance.start({
-    node: wall,
-    payload: { wallId: wall.id, endpoint: 'start' },
-    nodes: useScene.getState().nodes,
-    initialPlanPoint: [0, 0],
-    gridSnapStep: 0.1,
-  })
-  session.apply({
-    planPoint: [6, 0],
-    modifiers: { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false },
-  })
+  const drag = planHandleDrag(wall.id, 'start', wall.start)
+  drag.move([6, 0], true)
   const preview = { ...wall, ...useLiveNodeOverrides.getState().get(wall.id) } as WallNode
   expect(preview.justification).toBe('a')
   expect(getWallBodyLine(preview).start.y).toBeCloseTo(-0.1)
-  session.apply({
-    planPoint: [-2, 0],
-    modifiers: { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false },
-  })
+  drag.move([-2, 0], true)
   const returned = { ...wall, ...useLiveNodeOverrides.getState().get(wall.id) } as WallNode
   expect(returned.justification).toBe('a')
   expect(getWallBodyLine(returned).start.y).toBeCloseTo(0.1)
-  session.apply({
-    planPoint: [6, 0],
-    modifiers: { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false },
-  })
-  session.commit?.()
+  drag.move([6, 0], true)
+  drag.release()
   const committed = useScene.getState().nodes[wall.id] as WallNode
   expect(getWallBodyLine(committed)).toEqual(getWallBodyLine(preview))
 })
 
-test('bridge preview and creation inherit source orientation', () => {
+test('a bridge inherits source orientation', () => {
   const wall = makeWall()
-  const args = {
-    bridgePlans: [
-      { wall, originalPoint: [0, 0] as [number, number], movedEndpoint: 'start' as const },
-    ],
-    nextStart: [-2, 0] as [number, number],
-    nextEnd: [2, 0] as [number, number],
-    existingWalls: [wall],
-    wallCount: 1,
-  }
-  const created = buildBridgeWallCreates(args)[0]!.node
-  const preview = buildBridgeWallPreviews(args)[0]!.wall
-  expect(created.justification).toBe('a')
-  expect(getWallBodyLine(created).start.y).toBeCloseTo(-0.1)
-  expect(getWallBodyLine(preview)).toEqual(getWallBodyLine(created))
+  const plans = [
+    { wall, originalPoint: [0, 0] as [number, number], movedEndpoint: 'start' as const },
+  ]
+  const [bridge] = bridgeWalls(plans, { start: [-2, 0], end: [2, 0] }, [wall])
+  expect(bridge!.justification).toBe('a')
+  expect(getWallBodyLine(bridge!).start.y).toBeCloseTo(-0.1)
 })
 
 test('whole-wall move leaves linked wall orientation fields unchanged', () => {
   const wall = makeWall()
-  const consumed = WallNode.parse({ start: [0, 0], end: [0, 2] })
   const linked = WallNode.parse({
-    start: [0, 2],
+    start: [0, 0],
     end: [0, 2.5],
     thickness: 0.2,
     justification: 'a',
   })
-  useScene.setState({ nodes: { [wall.id]: wall, [consumed.id]: consumed, [linked.id]: linked } })
-  const session = wallFloorplanMoveTarget({ node: wall, nodes: useScene.getState().nodes })
-  const modifiers = { altKey: false, shiftKey: false, ctrlKey: false, metaKey: false }
-  session.apply({ planPoint: [2, 0], modifiers })
-  session.apply({ planPoint: [2, 3], modifiers })
+  const walls = [wall, linked]
+  const joins = deriveWallLinks(walls)
+  for (const w of walls) w.links = joins.get(w.id)!
+  useScene.setState({ nodes: { [wall.id]: wall, [linked.id]: linked } })
+  const drag = createPointDrag({
+    descriptor: wallMoveHandle(wall) as never,
+    initialNode: wall,
+    nodeId: wall.id,
+    sceneApi: createSceneApi(useScene),
+    start: [2, 0, 0],
+  })
+  const patch = drag.move([0, 0, 2], { altKey: false, shiftKey: false })!
+  useLiveNodeOverrides.getState().setMany(drag.related!())
   const preview = { ...linked, ...useLiveNodeOverrides.getState().get(linked.id) } as WallNode
   expect(preview.justification).toBe('a')
-  expect(getWallBodyLine(preview).start.x).toBeCloseTo(0.1)
-  session.commit?.()
+  expect(getWallBodyLine(preview).start).toEqual({ x: expect.closeTo(-0.1), y: 2 })
+  drag.commit!(patch)
   const committed = useScene.getState().nodes[linked.id] as WallNode
   expect(getWallBodyLine(committed)).toEqual(getWallBodyLine(preview))
 })
@@ -334,64 +329,6 @@ test('opening world cursor uses the body centre on rotated justified walls', () 
   }
 })
 
-test('3D endpoint rotation across 90 degrees preserves orientation fields', async () => {
-  // The release arms a click-swallow cleanup timer on `window`; drain it before `window` goes.
-  jest.useFakeTimers()
-  const savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
-  globalThis.window = new EventTarget() as Window & typeof globalThis
-  const html = spyOn(Html as unknown as { render: () => ReactNode }, 'render').mockImplementation(
-    () => null,
-  )
-  try {
-    for (const justification of [undefined, 'a', 'b'] as const) {
-      const wall = {
-        ...makeWall(),
-        justification,
-        frontSide: 'interior' as const,
-        backSide: 'exterior' as const,
-        curveOffset: 0.25,
-      }
-      useScene.setState({ nodes: { [wall.id]: wall } })
-      const renderer = await create(
-        createElement(MoveWallEndpointTool, { target: { wall, endpoint: 'end' } }),
-      )
-      try {
-        for (const angle of [89, 91]) {
-          const radians = (angle * Math.PI) / 180
-          await act(async () => {
-            emitter.emit('grid:move', {
-              localPosition: [4 * Math.cos(radians), 0, 4 * Math.sin(radians)],
-              nativeEvent: { altKey: true },
-            } as GridEvent)
-          })
-          const preview = { ...wall, ...useLiveNodeOverrides.getState().get(wall.id) }
-          expect(preview.justification).toBe(justification)
-          expect(preview.frontSide).toBe('interior')
-          expect(preview.backSide).toBe('exterior')
-          expect(preview.curveOffset).toBe(0.25)
-        }
-        await act(async () => {
-          window.dispatchEvent(new Event('pointerup'))
-        })
-        expect(useScene.getState().nodes[wall.id]).toMatchObject({
-          frontSide: 'interior',
-          backSide: 'exterior',
-          curveOffset: 0.25,
-        })
-        expect((useScene.getState().nodes[wall.id] as WallNode).justification).toBe(justification)
-      } finally {
-        await renderer.unmount()
-      }
-    }
-  } finally {
-    jest.runOnlyPendingTimers()
-    jest.useRealTimers()
-    html.mockRestore()
-    if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow)
-    else Reflect.deleteProperty(globalThis, 'window')
-  }
-})
-
 for (const justification of [undefined, 'a', 'b'] as const)
   test(`endpoint rotation across 90 degrees preserves orientation fields: ${justification ?? 'center'}`, () => {
     const wall = {
@@ -402,26 +339,17 @@ for (const justification of [undefined, 'a', 'b'] as const)
       curveOffset: 0.25,
     }
     useScene.setState({ nodes: { [wall.id]: wall } })
-    const session = wallMoveEndpointAffordance.start({
-      node: wall,
-      payload: { wallId: wall.id, endpoint: 'end' },
-      nodes: useScene.getState().nodes,
-      initialPlanPoint: wall.end,
-      gridSnapStep: 0.1,
-    })
+    const drag = planHandleDrag(wall.id, 'end', wall.end)
     for (const angle of [89, 91]) {
       const radians = (angle * Math.PI) / 180
-      session.apply({
-        planPoint: [4 * Math.cos(radians), 4 * Math.sin(radians)],
-        modifiers: { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false },
-      })
+      drag.move([4 * Math.cos(radians), 4 * Math.sin(radians)], true)
       const preview = { ...wall, ...useLiveNodeOverrides.getState().get(wall.id) }
       expect(preview.justification).toBe(justification)
       expect(preview.frontSide).toBe('interior')
       expect(preview.backSide).toBe('exterior')
       expect(preview.curveOffset).toBe(0.25)
     }
-    session.commit?.()
+    drag.release()
     expect(useScene.getState().nodes[wall.id]).toMatchObject({
       frontSide: 'interior',
       backSide: 'exterior',

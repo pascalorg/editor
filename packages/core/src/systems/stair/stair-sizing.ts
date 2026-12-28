@@ -1,4 +1,5 @@
 import { orderedChildIds } from '../../runtime/node-queries'
+import { editRecord } from '../../runtime/record-edits'
 import type { AnyNode, AnyNodeId, StairNode, StairSegmentNode } from '../../schema'
 import { StairDesignTargets } from '../../schema/nodes/stair'
 import { measureStairHeadroom } from './stair-clearance'
@@ -14,6 +15,9 @@ import { resolveStairRailPaths } from './stair-rail-path'
 import { resolveStairTotalRise } from './stair-rise-query'
 import { stairStructureDiagnostics } from './stair-structure'
 import { resolveStairWinder } from './stair-winder'
+
+const straightFlights = (segments: readonly StairSegmentNode[]) =>
+  segments.filter((segment) => segment.segmentType === 'stair')
 
 export const DEFAULT_STAIR_DESIGN_TARGETS = StairDesignTargets.parse({})
 
@@ -71,11 +75,10 @@ export function planStairCreation(
   )
   for (let iteration = 0; ; iteration++) {
     const candidate = { ...stair, stepCount: flight.stepCount, children: [flight.id] }
-    const rise = resolveRise(candidate, {
-      ...nodes,
-      [candidate.id]: candidate,
-      [flight.id]: { ...flight, parentId: candidate.id },
-    })
+    const prospective = editRecord(nodes)
+    prospective[candidate.id] = candidate
+    prospective[flight.id] = { ...flight, parentId: candidate.id }
+    const rise = resolveRise(candidate, prospective)
     if (Math.abs(rise - flight.height) < 1e-6) return { stair: candidate, flight }
     if (iteration === 15)
       throw new RangeError(
@@ -135,7 +138,7 @@ export function measureStair(stair: StairNode, nodes: Record<string, AnyNode>) {
           },
         ]
       : (segments.length
-          ? segments.filter((segment) => segment.segmentType === 'stair')
+          ? straightFlights(segments)
           : [createStairFlightFromStair(stair, nodes)]
         ).map((segment) => {
           let winder = null
@@ -321,7 +324,7 @@ export function planStairSizingEdit(
   const segments = stair.children
     .map((id) => nodes[id])
     .filter((node): node is StairSegmentNode => node?.type === 'stair-segment')
-  const flights = segments.filter((segment) => segment.segmentType === 'stair')
+  const flights = straightFlights(segments)
   if (segments.length && !flights.length)
     throw new RangeError('Add a flight before sizing a stair with only landings')
   const flightRise =
@@ -363,4 +366,45 @@ export function planStairSizingEdit(
     })
   }
   return updates
+}
+
+/**
+ * A stair made for one storey, fitted to another: it follows that storey, keeps its layout and the
+ * depth of its treads, and has as many steps as keep its risers no higher than they were.
+ */
+export function fitStairToRise(
+  stair: StairNode,
+  segments: readonly StairSegmentNode[],
+  rise: number,
+): { stair: StairNode; segments: StairSegmentNode[] } {
+  if (!(Number.isFinite(rise) && rise > 0)) throw new RangeError('Rise must be positive')
+  const steps = (count: number, ratio: number) => Math.max(1, Math.ceil(count * ratio - 1e-6))
+  const flights = straightFlights(segments)
+  const climbed = flights.reduce((sum, flight) => sum + flight.height, 0)
+  const landings = segments.reduce((sum, segment) => sum + segment.height, 0) - climbed
+  const straight = stair.stairType === 'straight'
+  const own = straight && climbed > 0 ? climbed + landings : (stair.totalRise ?? rise)
+  const ratio = straight && climbed > 0 ? (rise - landings) / climbed : rise / own
+  if (!(ratio > 0)) return { stair, segments: [...segments] }
+  const fitted = segments.map((segment) => {
+    if (!straight || !flights.includes(segment)) return segment
+    const stepCount = steps(segment.stepCount, ratio)
+    return {
+      ...segment,
+      height: segment.height * ratio,
+      stepCount,
+      length: (segment.length * stepCount) / Math.max(1, segment.stepCount),
+    }
+  })
+  return {
+    stair: {
+      ...stair,
+      totalRise: undefined,
+      stepCount:
+        straight && flights.length
+          ? straightFlights(fitted).reduce((sum, flight) => sum + flight.stepCount, 0)
+          : Math.max(2, steps(stair.stepCount, ratio)),
+    },
+    segments: fitted,
+  }
 }

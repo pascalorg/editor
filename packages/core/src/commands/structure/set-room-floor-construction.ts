@@ -1,5 +1,6 @@
 import { roomDrawnFloor } from '../../lib/room-drawn-floor'
 import type { SlabNode } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { MIN_SLAB_THICKNESS } from '../../schema/nodes/slab'
 import { FloorFoundationPatch, setFloorFoundation } from './set-floor-foundation'
 import { conflict, requireZone, type StructureNodes, type StructurePlan } from './shared'
@@ -13,7 +14,7 @@ export function setRoomFloorConstruction(
   const drawn = roomDrawnFloor(nodes, zone.id)
   const options = Object.values(nodes).filter(
     (node): node is SlabNode =>
-      node.type === 'slab' &&
+      isNativeSlab(node) &&
       node.parentId === zone.parentId &&
       (node.id === zone.floor?.sourceSlabId ||
         node.id === drawn?.slabId ||
@@ -37,7 +38,7 @@ export function setRoomFloorConstruction(
     if (!key) return setFloorFoundation(nodes, { slabId: selected.id, patch })
     const plates = Object.values(nodes).filter(
       (node): node is SlabNode =>
-        node.type === 'slab' &&
+        isNativeSlab(node) &&
         node.parentId === zone.parentId &&
         node.plateRole === 'base' &&
         !!node.zoneIds?.some((id) => {

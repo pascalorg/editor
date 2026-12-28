@@ -7,8 +7,10 @@ import {
   queryNodes,
   roomFloorElevation,
   sceneRegistry,
+  sceneRoles,
   usePascalI18n,
   useScene,
+  useSceneNodeSelector,
   type ZoneNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
@@ -120,17 +122,13 @@ function useFadingLevels(levelId: string | null, visible: boolean) {
 
 function useRoomLabelEntries(levelId: string | null): RoomLabelEntry[] {
   const rooms = useRoomRecords(levelId)
-  const zones = useScene(
-    useShallow((s) =>
-      levelId ? queryNodes<ZoneNode>(s.nodes, { type: 'zone', parentId: levelId }) : [],
-    ),
-  )
-  // Entries whose outline is unchanged keep their identity, so each label keeps its placement.
   const previous = useRef<RoomLabelEntry[] | undefined>(undefined)
+  const nodes = useScene((s) => s.nodes)
   return useMemo(() => {
-    previous.current = roomLabelEntries(rooms, zones, previous.current)
+    const zones = levelId ? queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: levelId }) : []
+    previous.current = roomLabelEntries(rooms, zones, previous.current, nodes)
     return previous.current
-  }, [rooms, zones])
+  }, [rooms, nodes, levelId])
 }
 
 function useLabelZone(zoneId: string) {
@@ -214,7 +212,20 @@ const renderLabel3D = (
 export function RoomLabels3D() {
   const levelId = useViewer((s) => s.selection.levelId)
   const sceneShown = useEditor((s) => isViewVisible(s, VIEW_3D))
-  const visible = useRoomLabelsVisible() && sceneShown
+  // In element-first 3D views the projected HTML labels can cover the
+  // exterior openings. The plan and room list keep their normal targets.
+  const elementPicking = useSceneNodeSelector((nodes) => {
+    const level = levelId ? nodes[levelId as AnyNodeId] : undefined
+    if (!sceneRoles.level.node(level)) return false
+    return level.children.some((id) => {
+      const node = nodes[id as AnyNodeId]
+      return (
+        sceneRoles.wall.node(node) &&
+        (node.metadata as { selection3d?: string } | null)?.selection3d === 'element'
+      )
+    })
+  })
+  const visible = useRoomLabelsVisible() && sceneShown && !elementPicking
   const { levels, drop } = useFadingLevels(levelId, visible)
   return levels.map((id) => (
     <LevelRoomLabels3D key={id} levelId={id} onGone={drop} shown={visible && id === levelId} />

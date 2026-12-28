@@ -1,7 +1,8 @@
 import { area, difference, intersection, union } from '../../lib/polygon-boolean'
 import { segmentsIntersect } from '../../lib/polygon-relations'
 import type { WallNode, ZoneNode } from '../../schema'
-import { calculateLevelMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
+import { isNativeWall } from '../../schema/element-base-kinds'
+import { calculateWallMiters, getWallPlanFootprint } from '../../systems/wall/wall-footprint'
 import { mezzanineElevationConflict } from './mezzanine-content'
 import { type Point, roomFace, type StructureConflict, type StructureNodes } from './shared'
 
@@ -9,9 +10,9 @@ export function mezzanineHostClearance(nodes: StructureNodes, host: ZoneNode) {
   const face = roomFace(nodes, host)
   if (!face) return []
   const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === host.parentId,
+    (node): node is WallNode => isNativeWall(node) && node.parentId === host.parentId,
   )
-  const miters = calculateLevelMiters(walls)
+  const miters = calculateWallMiters(walls)
   return difference(
     { outer: face.referencePolygon, holes: face.holes },
     union(walls.map((wall) => getWallPlanFootprint(wall, miters).map(({ x, y }): Point => [x, y]))),

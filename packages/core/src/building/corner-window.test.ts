@@ -3,6 +3,7 @@ import { cornerWindowIssues } from '../agent-operations/corner-window'
 import { isAgentRefusal } from '../agent-tools/refusal'
 import { cornerPair } from '../lib/corner-pair'
 import { type AnyNode, LevelNode, WallNode, WindowNode } from '../schema'
+import { deriveWallLinks } from '../systems/wall/wall-joins'
 import {
   type CornerWindowInput,
   cornerPartnerUpdates,
@@ -36,6 +37,9 @@ function cornerScene(degrees: number, extra: AnyNode[] = []): Nodes {
     start: [0, 0],
     end: [4 * Math.cos(rad), 4 * Math.sin(rad)],
   })
+  const walls = [a, b, ...extra.filter((w): w is WallNode => w.type === 'wall')]
+  const links = deriveWallLinks(walls)
+  for (const w of walls) w.links = links.get(w.id)!
   const level = LevelNode.parse({ id: LEVEL, children: [a.id, b.id, ...extra.map((n) => n.id)] })
   return Object.fromEntries([level, a, b, ...extra].map((node) => [node.id, node]))
 }
@@ -191,7 +195,18 @@ describe('by hand: wrap, keep in step, unwrap', () => {
     // wall_b drawn back into the corner: its `a` is on the side of wall_a's `b`.
     const wallB = nodes.wall_b as WallNode
     const reversed = { ...wallB, start: wallB.end, end: wallB.start }
-    const back = wrapCorner({ ...nodes, wall_b: reversed, [window.id]: cased }, window.id).create
+    const wallA = nodes.wall_a as WallNode
+    const rows = deriveWallLinks([wallA, reversed])
+    reversed.links = rows.get(wallB.id)!
+    const back = wrapCorner(
+      {
+        ...nodes,
+        wall_a: { ...wallA, links: rows.get(wallA.id)! },
+        wall_b: reversed,
+        [window.id]: cased,
+      },
+      window.id,
+    ).create
     expect(casingOf(back)).toEqual([0.1, false, true])
   })
 

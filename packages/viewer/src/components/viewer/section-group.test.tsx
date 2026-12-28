@@ -134,21 +134,21 @@ test.each([
     const { LayerPassIndex, LayerPassNode } = await import('../../lib/layer-pass')
     const { ZONE_LAYER, OVERLAY_LAYER } = await import('../../lib/layers')
     const { RoomAssemblyMesh, describeZoneOutline } = await import('../../ui')
-    const { ZoneNode } = await import('@pascal-app/core')
+    const { computeRoomVolume, LevelNode, ZoneNode } = await import('@pascal-app/core')
     const { Object3D } = await import('three')
     const layer = kind === 'zone' ? ZONE_LAYER : OVERLAY_LAYER
-    const room = describeZoneOutline(
-      'level_a',
-      ZoneNode.parse({
-        name: 'Room',
-        polygon: [
-          [-2, -2],
-          [2, -2],
-          [2, 2],
-          [-2, 2],
-        ],
-      }),
-    )
+    const storey = LevelNode.parse({ id: 'level_a', height: 3 })
+    const zone = ZoneNode.parse({
+      name: 'Room',
+      parentId: storey.id,
+      polygon: [
+        [-2, -2],
+        [2, -2],
+        [2, 2],
+        [-2, 2],
+      ],
+    })
+    const room = describeZoneOutline(storey.id, zone)
     const level = new Object3D()
     const { Layers, PerspectiveCamera, Scene } = await import('three')
     const { NodeFrame, PassNode } = await import('three/webgpu')
@@ -166,11 +166,7 @@ test.each([
       ) : (
         <RoomAssemblyMesh
           room={room}
-          heights={{
-            floorY: 0,
-            wallTops: new Map(),
-            ceiling: { polygon: room.polygon, holes: [], y: 3 },
-          }}
+          heights={computeRoomVolume(zone, { [storey.id]: storey, [zone.id]: zone })}
           levelObject={() => level}
         />
       ),

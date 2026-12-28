@@ -1,6 +1,6 @@
 'use client'
 
-import { type SiteNode, useScene } from '@pascal-app/core'
+import { nodeAt, type SiteNode, useScene } from '@pascal-app/core'
 import { useEffect, useSyncExternalStore } from 'react'
 import useDrawingView, { EDITOR_DRAWING_TYPE_OPTIONS } from '../../../store/use-drawing-view'
 import { cn } from '../../utils'
@@ -26,8 +26,8 @@ export function useSitePlanAvailable(): boolean {
   )
   const siteHasLot = useScene((state) => {
     for (const id of state.rootNodeIds) {
-      const node = state.nodes[id]
-      if (node?.type === 'site') return isSitePlanAvailable(node as SiteNode, false)
+      const node = nodeAt(state.nodes, id, 'site')
+      if (node) return isSitePlanAvailable(node as SiteNode, false)
     }
     return false
   })

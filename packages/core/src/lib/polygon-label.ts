@@ -1,5 +1,7 @@
 import { area, containsPoint, distanceToBoundary, type Polygon, type Ring } from './polygon-boolean'
 
+const MAX_CELLS = 100_000
+
 export function polygonCentroid(polygon: Polygon): [number, number] {
   let weight = 0
   let x = 0
@@ -45,6 +47,9 @@ export function polygonInteriorPoint(
   const minY = Math.min(...ys)
   const maxX = Math.max(...xs)
   const maxY = Math.max(...ys)
+  // An inscribed circle must fit across the narrower side of the bounding box.
+  // Once that bound is attained, subdividing a long corridor only finds ties.
+  const radiusLimit = Math.min(maxX - minX, maxY - minY) / 2
   const cell = (x: number, y: number, half: number) => {
     const point: [number, number] = [x, y]
     const distance = distanceToBoundary(polygon, point) * (containsPoint(polygon, point) ? 1 : -1)
@@ -82,9 +87,11 @@ export function polygonInteriorPoint(
   let best = cell(face.polygon[0]![0], face.polygon[0]![1], 0)
   push(cell((minX + maxX) / 2, (minY + maxY) / 2, Math.max(maxX - minX, maxY - minY) / 2))
   // Branch and bound finds the pole to 1 mm without assuming the face is convex or hole-free.
-  while (queue.length) {
+  // A long face turned off the axes never reaches `radiusLimit`, so the search stops at its best.
+  for (let cells = 0; queue.length && cells < MAX_CELLS; cells++) {
     const current = pop()
     if (current.distance > best.distance) best = current
+    if (best.distance >= radiusLimit) break
     if (current.max - best.distance <= 0.001) continue
     const half = current.half / 2
     for (const dx of [-half, half]) {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { DownspoutNode } from '../../schema/nodes/downspout'
+import { DownspoutNode, downspoutLink } from '../../schema/nodes/downspout'
 import { GutterNode } from '../../schema/nodes/gutter'
 import { RoofSegmentNode } from '../../schema/nodes/roof-segment'
 import { planAutomaticDownspouts } from './automatic-downspout'
@@ -88,8 +88,7 @@ describe('planAutomaticDownspouts', () => {
     })
     const downspout = DownspoutNode.parse({
       id: 'downspout_manual' as never,
-      gutterId: run.id,
-      outletId: 'outlet_manual',
+      links: [downspoutLink(run.id, 'outlet_manual')],
     })
 
     expect(

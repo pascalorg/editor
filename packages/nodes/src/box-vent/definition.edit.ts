@@ -3,7 +3,7 @@ import type {
   CanonicalHandleDescriptor as HandleDescriptor,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { roofBindingFields } from '../shared/roof-binding-fields'
+import { placeRoofVent } from '../roof-vent/placement'
 import { boxVentPaint } from './paint'
 import { boxVentParametrics } from './parametrics'
 import type { BoxVentNode } from './schema'
@@ -125,9 +125,8 @@ const boxVentHandles: HandleDescriptor<BoxVentNodeType>[] = [
 export const boxVentEditContribution: NodeEditContribution<typeof BoxVentNode> = {
   snapProfile: 'item',
   placement: {
-    placedFields: roofBindingFields,
-    family: 'place-on-surface',
-    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+    plan: placeRoofVent,
+    goesOn: [{ facing: 'slope', takes: 'fixing' }],
   },
 
   capabilities: {

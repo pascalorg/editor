@@ -1,5 +1,6 @@
 import { draftOf } from '../runtime/reader'
 import type { AnyNode, AnyNodeId } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { deriveLegacyLevelHeight } from '../services/level-height'
 import type { NodeWrite } from './types'
 
@@ -48,7 +49,7 @@ export function fillLevelHeights(
       ...after,
       [levelId]: { ...level, children },
     } as Record<AnyNodeId, AnyNode>)
-    const holds = children.some((id) => after[id]?.type === 'wall' || after[id]?.type === 'ceiling')
+    const holds = children.some((id) => isNativeWall(after[id]) || after[id]?.type === 'ceiling')
     notes.push(
       holds
         ? `level ${levelId}: height ${round(height)} m derived from its walls and ceilings, as the editor reads a level written without one`

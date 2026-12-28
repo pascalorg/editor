@@ -23,9 +23,11 @@ import {
   ToolManager,
   useAlignmentGuides,
   useEditor,
+  usePlacementPreview,
 } from '@pascal-app/editor'
 import { OVERLAY_LAYER, StairSystem, useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
+import { Window } from 'happy-dom'
 import { createElement } from 'react'
 import {
   Box3,
@@ -107,6 +109,7 @@ test('painted flights retain parent slots and per-flight finishes in selected an
     })
     first.parentId = stair.id
     second.parentId = stair.id
+    for (const part of [first, second]) part.partOf = { assemblyId: stair.id, partId: part.id }
     useScene.setState({
       nodes: { [stair.id]: stair, [first.id]: first, [second.id]: second },
       rootNodeIds: [stair.id],
@@ -240,7 +243,8 @@ test('stair placement preview follows raised support, survives level switches, a
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
   const originalRaf = globalThis.requestAnimationFrame
   const originalCancel = globalThis.cancelAnimationFrame
-  globalThis.window = new EventTarget() as Window & typeof globalThis
+  let originalDocument: Document | undefined
+  globalThis.window = new EventTarget() as typeof globalThis.window
   globalThis.requestAnimationFrame = () => 0
   globalThis.cancelAnimationFrame = () => {}
   const clearGuides = useAlignmentGuides.subscribe((state) => {
@@ -297,24 +301,37 @@ test('stair placement preview follows raised support, survives level switches, a
     await loadPlugin(builtinPlugin)
     await preloadRegistryToolModules('stair')
     renderer = await create(createElement(ToolManager), { camera })
-    const move = { position: [0, 0, 0], localPosition: [0, 0, 0], nativeEvent: {} } as Parameters<
-      typeof emitter.emit<'grid:move'>
-    >[1]
-    const ghost = () =>
-      renderer!.scene
-        .findAll((node) => node.type === 'Mesh')
-        .find((node) => node.instance.material?.opacity === 0.35)!.instance
-    const rise = () => {
-      ghost().geometry.computeBoundingBox()
-      return ghost().geometry.boundingBox.max.y
-    }
-    await act(async () => {
-      emitter.emit('grid:move', move)
+    const at = (elevation: number, node?: SlabNode) => ({
+      ...(node && { node, normal: [0, 1, 0], stopPropagation() {} }),
+      position: [0, elevation, 0],
+      localPosition: [0, elevation, 0],
+      nativeEvent: {},
     })
+    const point = (elevation: number, node?: SlabNode) =>
+      act(async () => emitter.emit(node ? 'node:move' : 'grid:move', at(elevation, node) as never))
+    // The flight's treads and its body: one mesh for each finish.
+    const flights = () =>
+      renderer!.scene
+        .findAll((node) => node.type === 'Mesh' && node.instance.name === 'flight')
+        .map(({ instance }) => instance)
+    const ghost = () => flights()[0]!
+    const root = () => {
+      let object = ghost()
+      while (object.name !== 'placement-preview') object = object.parent
+      return object
+    }
+    const rise = () =>
+      Math.max(
+        ...flights().map(({ geometry }) => {
+          geometry.computeBoundingBox()
+          return geometry.boundingBox.max.y
+        }),
+      )
+    await point(0.6, slab)
     expect(rise()).toBeCloseTo(2.7)
-    expect(ghost().parent.position.y).toBeCloseTo(0.6)
+    expect(root().position.y).toBeCloseTo(0.6)
     await act(async () => {
-      emitter.emit('grid:click', move)
+      emitter.emit('node:click', at(0.6, slab) as never)
     })
     const flight = Object.values(useScene.getState().nodes).find(
       (node) => node.type === 'stair-segment',
@@ -331,19 +348,22 @@ test('stair placement preview follows raised support, survives level switches, a
       useScene.setState({ nodes })
       useViewer.setState({ selection: { ...useViewer.getState().selection, levelId: upper.id } })
     })
-    await act(async () => {
-      emitter.emit('grid:move', move)
-    })
+    await point(0)
     expect(rise()).toBeCloseTo(3)
     let disposed = 0
     ghost().geometry.addEventListener('dispose', () => disposed++)
     await act(async () => {
       useViewer.setState({ selection: { ...useViewer.getState().selection, levelId: invalid.id } })
     })
-    await act(async () => {
-      emitter.emit('grid:move', move)
+    // Refused there, with its reason beside it: it used to vanish.
+    const page = new Window()
+    originalDocument = globalThis.document
+    globalThis.document = page.document as unknown as Document
+    await point(0)
+    expect(usePlacementPreview.getState()).toMatchObject({
+      valid: false,
+      reason: 'This level has no height to climb.',
     })
-    expect(ghost().parent.visible).toBe(false)
     await renderer.unmount()
     renderer = undefined
     expect(disposed).toBe(1)
@@ -356,6 +376,8 @@ test('stair placement preview follows raised support, survives level switches, a
     spatialGridManager.clear()
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
     else Reflect.deleteProperty(globalThis, 'window')
+    if (originalDocument) globalThis.document = originalDocument
+    else Reflect.deleteProperty(globalThis, 'document')
     globalThis.requestAnimationFrame = originalRaf
     globalThis.cancelAnimationFrame = originalCancel
   }
@@ -414,6 +436,7 @@ test('downstream editable bodies follow the live upstream rise and return to the
     })
     first.parentId = stair.id
     second.parentId = stair.id
+    for (const part of [first, second]) part.partOf = { assemblyId: stair.id, partId: part.id }
     const nodes = { [stair.id]: stair, [first.id]: first, [second.id]: second }
     const persisted = JSON.stringify(nodes)
     useScene.setState({

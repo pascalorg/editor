@@ -2,12 +2,22 @@ import { wallSupportForNodes } from '../lib/opening-floor-datum'
 import { itemFrame } from '../procedural-items/node-frames'
 import { surfaceHostOf } from '../registry/surface-host'
 import { indexedNodeRecord } from '../runtime/node-queries'
-import { isElementNode } from '../schema/element-classes'
+import { ELEMENT_ACTIVATIONS, elementBaseKind, isNativeWall } from '../schema/element-base-kinds'
+import { isElementNode, isGeneralElement } from '../schema/element-classes'
 import { Binding, PlanBinding, SurfaceBinding } from '../schema/intent'
 import type { AnyNode } from '../schema/types'
-import { getLevelElevations, getStoredLevelHeight } from '../services/storey'
+import { getLevelElevations, getStoredLevelHeight, isLevelNode } from '../services/storey'
+import { circulationExtent, circulationFlights, ownsVerticalExtent } from '../systems/circulation'
+import { asFollower } from '../systems/wall/wall-top'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
-import { bindingEntries, type IntentFields, supportsIntent, targetKey } from './bindings'
+import {
+  bindingEntries,
+  boundTop,
+  hasElementDatums,
+  type IntentFields,
+  supportsIntent,
+  targetKey,
+} from './bindings'
 import {
   axisAlong,
   axisDatum,
@@ -16,14 +26,18 @@ import {
   dependencyFeatures,
   MIN_AXIS_SINE,
 } from './datums'
-import { heightParameter, type IntentGet } from './derived'
-import { resolveNodeSurfacePose, surfaceFeatures } from './surfaces'
+import { derivedParts, heightParameter, type IntentGet } from './derived'
+import { underRoof, wallUnderRoof } from './roof-top'
+import { surfaceFeatures } from './surface-charts'
+import { resolveNodeSurfacePose } from './surface-placement'
+import { topFollowOf } from './top-follow'
 
 export type IntentReader = {
   get: IntentGet
   ids(): Iterable<string>
   byKind(type: string): readonly AnyNode[]
   followers(key: string): Iterable<string>
+  priorNodes?: Readonly<Record<string, AnyNode>>
   previous?: IntentGet
   evaluated?: (id: string) => void
 }
@@ -62,13 +76,27 @@ export function ancestorOfKind(
   return undefined
 }
 
+export function hasBuildingBase(node: AnyNode, get: IntentGet) {
+  return (
+    isElementNode(node) &&
+    elementBaseKind(node.type, ELEMENT_ACTIVATIONS)?.bimClass === 'transport-element' &&
+    get(node.containedIn ?? '')?.type === 'building'
+  )
+}
+
 export function validateBindings(reader: IntentReader, node: AnyNode, resolved = false): void {
   if (!supportsIntent(node)) return
   const fields = node as typeof node & IntentFields
-  const base = isElementNode(node) ? node.base : undefined
-  const top = isElementNode(node) || node.type === 'wall' ? node.top : undefined
+  const base = hasElementDatums(node) ? node.base : undefined
+  const top = boundTop(node)
   if (base !== undefined) Binding.parse(base)
-  if (base && isElementNode(node) && base.target !== node.containedIn)
+  if (
+    base &&
+    isElementNode(node) &&
+    !hasBuildingBase(node, reader.get) &&
+    !ownsVerticalExtent(node) &&
+    base.target !== node.containedIn
+  )
     throw new Error('Base binding must target containedIn')
   if (top !== undefined) Binding.parse(top)
   if (fields.planBinding !== undefined) PlanBinding.parse(fields.planBinding)
@@ -93,8 +121,18 @@ export function validateBindings(reader: IntentReader, node: AnyNode, resolved =
     )
       throw new Error('Binding target belongs to another building')
     if (path === 'surfaceBinding') continue
+    if (feature === 'surface' && !ownsVerticalExtent(node))
+      throw new Error('Incompatible surface datum')
     if (path.startsWith('planBinding') !== (feature === 'axis'))
       throw new Error('Incompatible datum feature')
+    const declared = topFollowOf(node)
+    if (path === 'top' && declared && !declared.datum(node, target, feature))
+      throw new Error('Invalid binding target')
+    if (feature === 'underside') {
+      if (path !== 'top' || !declared) throw new Error('Incompatible datum feature')
+      continue
+    }
+    if (path === 'top' && declared && !derivedParts(node, reader.get).top) continue
     if (resolved && !Number.isFinite(binding.value)) throw new Error('Unresolved binding')
   }
 }
@@ -104,6 +142,8 @@ export function freezeBindings(
   node: AnyNode,
   lost: ReadonlySet<string>,
   get: IntentGet,
+  previous?: Readonly<Record<string, AnyNode>>,
+  source = node,
 ): NodePatch | undefined {
   if (!lost.size) return undefined
   const fields = node as AnyNode & IntentFields
@@ -111,15 +151,38 @@ export function freezeBindings(
     removeFields: string[] = []
   for (const field of ['base', 'top'] as const)
     if (
-      (isElementNode(node) || (node.type === 'wall' && field === 'top')) &&
+      (field === 'top' ? boundTop(node) : isElementNode(node)) &&
       fields[field] &&
       lost.has(fields[field].target)
     ) {
       removeFields.push(field)
       if (field === 'base' && 'position' in node) data.position = node.position
+      if (field === 'base' && isNativeWall(node) && node.base?.value != null) {
+        const parent = node.parentId ? get(node.parentId) : undefined
+        const ids = parent && 'children' in parent ? (parent.children ?? []) : []
+        const nodes = indexedNodeRecord(
+          get,
+          (kind) =>
+            ids.flatMap((id) => {
+              const sibling = get(id)
+              return sibling?.type === kind ? [sibling] : []
+            }),
+          () => ids,
+        )
+        const unbound = { ...node, base: undefined, supportOffset: undefined }
+        data.supportOffset = node.base.value - wallSupportForNodes(unbound, nodes).elevation
+      }
       if (field === 'top') {
-        if (isElementNode(node)) data.params = node.params
-        if (node.type === 'wall') data.height = node.height
+        if (isGeneralElement(node)) data.params = node.params
+        const released = topFollowOf(node)?.release(source, previous ?? {})
+        if (released) {
+          const { top, ...rest } = released as IntentFields
+          Object.assign(data, rest)
+          if (top) {
+            data.top = top
+            removeFields.pop()
+          }
+        }
       }
     }
   if (fields.surfaceBinding && lost.has(fields.surfaceBinding.target)) {
@@ -172,6 +235,24 @@ export type IntentFollowerPreview = {
   rigid: Map<string, [number, number, number]>
 }
 
+/** A declared composite surface can depend on its child geometry. */
+function followersOfHosts(
+  reader: IntentReader,
+  node: AnyNode | undefined,
+  enqueue: (id: string) => void,
+  isPartOf = (_host: AnyNode | undefined) => true,
+) {
+  let parentId = node?.parentId
+  const ancestors = new Set<string>()
+  while (parentId && !ancestors.has(parentId)) {
+    ancestors.add(parentId)
+    const host = reader.get(parentId)
+    if (isPartOf(host))
+      for (const follower of reader.followers(targetKey(parentId, '*'))) enqueue(follower)
+    parentId = host?.parentId
+  }
+}
+
 function collectAffectedIds(reader: IntentReader, changedIds: Iterable<string>): Set<string> {
   const affected = new Set(changedIds),
     pending = [...affected]
@@ -191,14 +272,7 @@ function collectAffectedIds(reader: IntentReader, changedIds: Iterable<string>):
     const id = pending[i]!,
       node = reader.get(id) ?? reader.previous?.(id)
     dependents(id)
-    // A declared composite surface can depend on its child geometry.
-    let parentId = node?.parentId
-    const ancestors = new Set<string>()
-    while (parentId && !ancestors.has(parentId)) {
-      ancestors.add(parentId)
-      for (const follower of reader.followers(targetKey(parentId, '*'))) enqueue(follower)
-      parentId = reader.get(parentId)?.parentId
-    }
+    followersOfHosts(reader, node, enqueue)
     for (const follower of reader.followers(targetKey(id, 'ancestor'))) enqueue(follower)
     if (node && surfaceHostOf(node)?.supportScope) {
       levels ??= reader.byKind('level')
@@ -236,6 +310,15 @@ export function listIntentFollowers(
   return affected
 }
 
+/** What sets how high a storey or a floor lies. */
+const PLANE_FIELDS = ['height', 'baseElevation', 'level', 'elevation', 'thickness'] as const
+
+const movesPlane = (node: AnyNode, patch: Readonly<Record<string, unknown>>) =>
+  PLANE_FIELDS.some(
+    (key) =>
+      key in patch && !areSemanticValuesEqual((node as Record<string, unknown>)[key], patch[key]),
+  )
+
 /**
  * Lists followers from the reverse index without writing to the document and computes
  * pure translation deltas for rigid followers (e.g. columns or elements bound to a
@@ -266,10 +349,13 @@ function collectPreviewFollowers(
     const id = pending[i]!
     const node = reader.get(id) ?? reader.previous?.(id)
     const patch = overrides.get(id)
+    const carries = !!node && !!surfaceHostOf(node)?.supportScope
+    // What stands on a storey or a floor follows its height: not its outline, nor what cuts it.
+    if (carries && patch && !movesPlane(node, patch)) continue
     // A level height-only drag moves this level's `top` and levels strictly above it,
     // without moving this level's own floor (`elevation`/`frame`).
     const isLevelHeightOnly =
-      node?.type === 'level' &&
+      isLevelNode(node) &&
       patch !== undefined &&
       Object.keys(patch).every((key) => key === 'height')
     if (isLevelHeightOnly) {
@@ -278,7 +364,7 @@ function collectPreviewFollowers(
       const building = ancestorOfKind(reader.get, node, 'building')
       for (const level of levels) {
         if (
-          level.type === 'level' &&
+          isLevelNode(level) &&
           level.id !== id &&
           level.level > node.level &&
           ancestorOfKind(reader.get, level, 'building') === building
@@ -289,7 +375,19 @@ function collectPreviewFollowers(
       continue
     }
     dependentsFor(id, dependencyFeatures)
-    if (node && surfaceHostOf(node)?.supportScope) {
+    // A storey carries what is on it, and a roof its skylights: neither is made of them.
+    const sitsOn =
+      !!node &&
+      (elementBaseKind(node.type)?.frame === 'feature' ||
+        ('surfaceBinding' in node && !!node.surfaceBinding))
+    if (!sitsOn)
+      followersOfHosts(
+        reader,
+        node,
+        enqueue,
+        (host) => !(host && surfaceHostOf(host)?.supportScope),
+      )
+    if (carries) {
       levels ??= reader.byKind('level')
       const building = ancestorOfKind(reader.get, node, 'building')
       for (const level of levels) {
@@ -304,6 +402,68 @@ function collectPreviewFollowers(
   }
   for (const id of seeds) affected.delete(id)
   return affected
+}
+
+/** Resolve deforming members over a sparse proposed view. Never publish follower
+ * patches back into the input channel, where they could outlive their source. */
+export function previewIntentOverrides(
+  reader: IntentReader,
+  overrides: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  liveBaseElevation?: Parameters<typeof circulationExtent>[2],
+) {
+  const overrideEntries = Object.entries(overrides)
+  const patches = new Map(overrideEntries)
+  const related: Record<string, Record<string, unknown>> = {}
+  const get = (id: string) => {
+    const node = reader.get(id)
+    return node && patches.has(id) ? ({ ...node, ...patches.get(id) } as AnyNode) : node
+  }
+  const nodes = indexedNodeRecord(get, reader.byKind, reader.ids, true)
+  // A storey or a floor that goes up or down passes another part of what climbs through it, as
+  // tall as that still is.
+  const planesMove = overrideEntries.some(([id, patch]) => {
+    const before = reader.get(id)
+    return !!before && !!surfaceHostOf(before)?.supportScope && movesPlane(before, patch)
+  })
+  // One that moves itself stands on another floor, or under other parts of a roof, where it is taken.
+  const carried = overrideEntries.flatMap(([id, patch]) =>
+    ('position' in patch || 'start' in patch || 'end' in patch) &&
+    !('base' in patch || 'top' in patch)
+      ? [id]
+      : [],
+  )
+  let elevations: ReturnType<typeof getLevelElevations> | undefined
+  for (const id of [...collectPreviewFollowers(reader, patches.keys(), patches), ...carried]) {
+    const node = get(id)
+    if (underRoof(node)) {
+      elevations ??= getLevelElevations(nodes)
+      related[id] = { ...wallUnderRoof(node, nodes, elevations) }
+      continue
+    }
+    if (!ownsVerticalExtent(node)) continue
+    const extent = circulationExtent(node, nodes, liveBaseElevation)
+    // One whose height comes out as it stands follows nothing: shown again, it would have every
+    // floor it passes cut again on each pointer move.
+    const same = (value: number | undefined, next: number) =>
+      value !== undefined && Math.abs(value - next) < 1e-9
+    if (
+      planesMove ||
+      (node.base && !same(node.base.value, extent.base)) ||
+      (node.top && !same(node.top.value, extent.top))
+    )
+      related[id] = {
+        ...(node.base && { base: { ...node.base, value: extent.base } }),
+        ...(node.top && { top: { ...node.top, value: extent.top } }),
+      }
+    for (const part of circulationFlights(node, nodes, liveBaseElevation)) {
+      const flight = get(part.id) as Record<string, unknown> | undefined
+      const moved = Object.entries(part.data).some(
+        ([key, value]) => !areSemanticValuesEqual(flight?.[key], value),
+      )
+      if (moved && !patches.has(part.id)) related[part.id] = part.data
+    }
+  }
+  return related
 }
 
 export function previewIntentFollowers(
@@ -361,13 +521,14 @@ export function previewIntentFollowers(
     const original = reader.get(id)
     if (!original || !supportsIntent(original) || !('position' in original)) continue
 
+    if (ownsVerticalExtent(original)) continue
     let nextX = original.position[0]
     let nextY = original.position[1]
     let nextZ = original.position[2]
 
     // If vertical height changes, the follower deforms (tint only, rebuild on commit).
-    const baseBinding = isElementNode(original) ? original.base : undefined
-    const topBinding = isElementNode(original) ? original.top : undefined
+    const baseBinding = hasElementDatums(original) ? original.base : undefined
+    const topBinding = hasElementDatums(original) ? original.top : undefined
     if (baseBinding) {
       const nextBase = verticalTarget(original, baseBinding, 'elevation', previewGet, 'preview')
       if (nextBase !== null && Number.isFinite(nextBase)) nextY = nextBase
@@ -466,7 +627,7 @@ export function* resolveIntentSteps(
     active.add(id)
     if (original.parentId) visit(original.parentId)
     for (const { binding } of entries) visit(binding.target)
-    if (!entries.length) {
+    if (!entries.length && !ownsVerticalExtent(original)) {
       active.delete(id)
       return
     }
@@ -487,12 +648,17 @@ export function* resolveIntentSteps(
         elevation(original)
       )
     }
-    if (isElementNode(original) && original.base) {
+    if (ownsVerticalExtent(original)) {
+      const extent = circulationExtent(original, supportNodes)
+      if (original.base) data.base = { ...original.base, value: extent.base }
+      if (original.top) data.top = { ...original.top, value: extent.top }
+      if (reader.previous) patches.push(...circulationFlights(original, supportNodes))
+    } else if (hasElementDatums(original) && original.base) {
       const value = vertical(original.base, 'elevation')
       data.base = { ...original.base, value }
       position[1] = value
     }
-    if (isElementNode(original) && original.top) {
+    if (isGeneralElement(original) && original.top) {
       const value = vertical(original.top, 'top'),
         key = heightParameter(original, get)
       if (!key) throw new Error('Top binding requires a numeric axis: y parameter')
@@ -500,12 +666,51 @@ export function* resolveIntentSteps(
       data.top = { ...original.top, value }
       data.params = { ...original.params, [key]: value - position[1] }
     }
-    if (original.type === 'wall' && original.top) {
-      const value = vertical(original.top, 'top')
-      const base = wallSupportForNodes(original, supportNodes).elevation
-      if (value < base) throw new Error('Top binding is below the base')
-      data.top = { ...original.top, value }
-      data.height = value - base
+    const link = boundTop(original)
+    const follow = topFollowOf(original)
+    if (link && follow) {
+      const { value: cached, ...choice } = link
+      const base =
+        isNativeWall(original) && !original.base
+          ? wallSupportForNodes(asFollower(original), supportNodes).elevation
+          : position[1]
+      if (link.feature === 'underside') {
+        elevation(original)
+        // A shaped top materializes the profile. A volume reads its faces in place.
+        const shown = underRoof(original)
+          ? wallUnderRoof(original, supportNodes, elevations, base)
+          : follow.roofHeight(original, get(link.target)!, supportNodes) === null
+            ? null
+            : {}
+        if (underRoof(original) && original.endHeightOffset !== undefined)
+          removeFields.push('endHeightOffset')
+        if (shown) Object.assign(data, { top: choice }, shown)
+        else {
+          const previous = reader.priorNodes?.[id]
+          const source =
+            underRoof(original) && original.topProfile
+              ? original
+              : previous && boundTop(previous)?.target === link.target
+                ? previous
+                : undefined
+          if (!source) throw new Error('No roof to attach to')
+          const released = freezeBindings(
+            original,
+            new Set([link.target]),
+            get,
+            reader.priorNodes,
+            source,
+          )
+          Object.assign(data, released?.data)
+          removeFields.push(...(released?.removeFields ?? []))
+        }
+      } else if (isNativeWall(original)) {
+        const value = vertical(link, 'top')
+        if (value < base) throw new Error('Top binding is below the base')
+        data.top = { ...choice, value }
+        data.height = value - base
+        if (original.topProfile !== undefined) removeFields.push('topProfile')
+      } else if (cached !== undefined) data.top = choice
     }
     if ('planBinding' in original && original.planBinding) {
       let plan: PlanBinding = original.planBinding

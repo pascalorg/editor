@@ -21,6 +21,7 @@ import {
   type PlainGeometryBuilder,
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
+import { isNativeStair } from '@pascal-app/core/schema'
 import { resolveStairTotalRise } from '@pascal-app/core/stair-rise-query'
 import {
   applyStraightStairMaterialGroups,
@@ -46,7 +47,7 @@ export const buildPlainStairSegmentGeometry: PlainGeometryBuilder<
 > = (input) => {
   const nodes = localNodes(input.deps)
   const candidate = input.node.parentId ? nodes[input.node.parentId as AnyNodeId] : undefined
-  const parent = candidate?.type === 'stair' ? candidate : undefined
+  const parent = isNativeStair(candidate) ? candidate : undefined
   const segments = parent?.children
     .map((id) => nodes[id])
     .filter((value): value is StairSegmentNode => value?.type === 'stair-segment') ?? [input.node]

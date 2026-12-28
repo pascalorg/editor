@@ -7,6 +7,7 @@ import {
   type CameraPose,
   emitter,
   type LevelNode,
+  nodeAt,
   resolveBuildingForLevel,
   useScene,
   type ZoneNode,
@@ -190,8 +191,8 @@ export function FollowPascal() {
         ? stayOnLevel(asked, nodes, selection.levelId)
         : asked
     last.current = want
-    const level = want.levelId ? nodes[want.levelId as AnyNodeId] : undefined
-    if (level?.type === 'level') {
+    const level = nodeAt(nodes, want.levelId, 'level')
+    if (level) {
       const buildingId = resolveBuildingForLevel(level.id as AnyNodeId, nodes)
       const building = buildingId ? nodes[buildingId] : undefined
       presentation.floor({

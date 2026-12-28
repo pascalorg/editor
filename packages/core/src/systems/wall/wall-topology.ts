@@ -1,12 +1,12 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
+import { finishSteps } from '../../ingress/steps'
 import { getDoorOpeningSize } from '../../lib/door-opening'
 import { withFoundationConstruction } from '../../lib/foundation-wall'
 import { openingHostFacing } from '../../lib/opening-casing'
 import { wallSupportForNodes } from '../../lib/opening-floor-datum'
 import { detectOpenWallEnds, type OpenWallEnd, wallEndJoinCandidate } from '../../lib/room-graph'
 import { terrainSupportLift } from '../../lib/terrain-support'
-import { matchesNodePredicate, type NodePredicate } from '../../runtime/dependencies'
-import { hasNodeQueries, queryNodes, registerNodeQueries } from '../../runtime/node-queries'
+import { indexNodeRecordSteps, queryNodes, queryWalls } from '../../runtime/node-queries'
 import { editRecord, nodeRecordVersion, recordBase, recordEdits } from '../../runtime/record-edits'
 import {
   type AnyNode,
@@ -20,7 +20,13 @@ import {
   type WindowNode,
   type ZoneNode,
 } from '../../schema'
-import { getWallTop } from '../../services/storey'
+import { generateId } from '../../schema/base'
+import { hasNativeTrait, isNativeDoor, isNativeWindow } from '../../schema/element-base-kinds'
+import { sceneRoles } from '../../schema/types'
+import { mayJoin } from '../../services/joins'
+import { getWallTop, getWallTopLine } from '../../services/storey'
+import { areSemanticValuesEqual } from '../../utils/semantic-equal'
+import { levelWalls, planDrawnJoins, survivingJoins } from './wall-authoring'
 import {
   getWallArcData,
   getWallChordFractionAt,
@@ -29,7 +35,9 @@ import {
   isCurvedWall,
 } from './wall-curve'
 import { getWallFaceOffsets } from './wall-frame'
+import { WallJoinError } from './wall-joins'
 import type { WallPlanPoint } from './wall-move'
+import { type WallTopFields, wallTopPiece, wallTopShape } from './wall-top'
 
 export const WALL_MIN_LENGTH = 0.01
 const WALL_SPLIT_ENDPOINT_EPSILON = 0.02
@@ -43,6 +51,8 @@ export type WallTopologyChanges = {
   create: Array<{ node: AnyNode; parentId?: AnyNodeId }>
   update: Array<{ id: AnyNodeId; data: Partial<AnyNode> }>
   delete: AnyNodeId[]
+  /** The further pieces of walls an end divided, by piece: the wall itself is the first one. */
+  divided?: ReadonlyMap<string, AnyNodeId>
 }
 
 export type WallInsertionPlan = {
@@ -76,9 +86,11 @@ export type WallJoinResult =
       reason:
         | WallTopologyRejection['reason']
         | 'stale-end'
+        | 'joins-apart'
         | 'no-target'
         | 'attachment-outside-wall'
         | 'attachment-straddles-junction'
+        | 'turns-joined-wall'
     }
 
 type WallSegmentIntersection = {
@@ -86,6 +98,54 @@ type WallSegmentIntersection = {
   point: WallPlanPoint
   draftT: number
   wallT: number
+}
+
+/**
+ * A wall that something ends on is divided, not replaced: its first piece stays the wall it was,
+ * so whoever holds it (a selection, a room, another person) still does. `splits` were made with
+ * `ownFirst`.
+ */
+function keepDivided<T extends { changes: WallTopologyChanges }>(
+  nodes: Readonly<Record<string, AnyNode>>,
+  splits: ReadonlyArray<readonly [string, { create: readonly WallNode[] }]>,
+  plan: T,
+): T {
+  if (!splits.length) return plan
+  const { changes } = plan
+  const hosts = new Set(splits.map(([id]) => id))
+  const updates = new Map(changes.update.map((entry) => [entry.id as string, entry.data]))
+  for (const { node } of changes.create) {
+    if (!hosts.has(node.id)) continue
+    const before = nodes[node.id] as Record<string, unknown>
+    const piece = { ...node, ...updates.get(node.id) } as Record<string, unknown>
+    updates.set(
+      node.id,
+      Object.fromEntries(
+        [...new Set([...Object.keys(before), ...Object.keys(piece)])]
+          .filter((key) => key !== 'parentId' && !areSemanticValuesEqual(before[key], piece[key]))
+          .map((key) => [key, piece[key]]),
+      ) as Partial<AnyNode>,
+    )
+  }
+  return {
+    ...plan,
+    changes: {
+      create: changes.create.filter(({ node }) => !hosts.has(node.id)),
+      update: [...updates].map(([id, data]) => ({ id: id as AnyNodeId, data })),
+      delete: changes.delete.filter((id) => !hosts.has(id)),
+      divided: new Map(
+        splits.flatMap(([id, { create }]) =>
+          create.slice(1).map((piece) => [piece.id as string, id as AnyNodeId] as const),
+        ),
+      ),
+    },
+  }
+}
+
+/** Ids for a wall's pieces when the first one stays the wall. */
+const ownFirst = (id: string, mintId?: () => string) => {
+  let index = 0
+  return () => (index++ === 0 ? id : (mintId?.() ?? generateId('wall')))
 }
 
 function distanceSquared(a: WallPlanPoint, b: WallPlanPoint) {
@@ -132,7 +192,11 @@ function collinearWallIntervals(
   return { intervals, length }
 }
 
-function wallSegmentsCoverSegment(start: WallPlanPoint, end: WallPlanPoint, walls: WallNode[]) {
+export function wallSegmentsCoverSegment(
+  start: WallPlanPoint,
+  end: WallPlanPoint,
+  walls: WallNode[],
+): boolean {
   const collinear = collinearWallIntervals(start, end, walls)
   if (!collinear) return false
   const parameterTolerance = WALL_INTERSECTION_EPSILON / collinear.length
@@ -263,6 +327,10 @@ function nearestWallProjection(
   return best
 }
 
+/** The walls a wall put there by hand may join. */
+const joinableWalls = (walls: WallNode[], nodes: Record<AnyNodeId, AnyNode>) =>
+  walls.filter((part) => mayJoin({}, { part }, { nodes }))
+
 export function planWallSplitAtPoint(
   nodes: Record<AnyNodeId, AnyNode>,
   args: {
@@ -271,13 +339,17 @@ export function planWallSplitAtPoint(
     radius: number
     ignoreWallIds?: readonly string[]
     mintId?: () => string
+    /** The divided wall stays as its own first piece. */
+    keepDivided?: boolean
+    /** Joined by hand: only to what can be seen. */
+    byHand?: boolean
   },
 ): WallPointSplitResult {
   if (!args.levelId) return { ok: false, reason: 'no-host' }
-  const walls = queryNodes<WallNode>(nodes, { type: 'wall', parentId: args.levelId })
+  const walls = levelWalls(nodes, args.levelId)
   const projection = nearestWallProjection(
     args.point,
-    walls,
+    args.byHand ? joinableWalls(walls, nodes) : walls,
     args.radius,
     new Set(args.ignoreWallIds ?? []),
   )
@@ -289,24 +361,28 @@ export function planWallSplitAtPoint(
     }
   }
 
-  const split = splitWall(projection.wall, [projection.wallT], nodes, args.mintId)
+  const split = splitWall(
+    projection.wall,
+    [projection.wallT],
+    nodes,
+    args.keepDivided ? ownFirst(projection.wall.id, args.mintId) : args.mintId,
+  )
   if (!split) {
     return {
       ok: true,
       plan: { point: projection.point, changes: { create: [], update: [], delete: [] } },
     }
   }
-  return {
-    ok: true,
-    plan: {
-      point: projection.point,
-      changes: {
-        create: split.create.map((node) => ({ node, parentId: args.levelId ?? undefined })),
-        update: split.update,
-        delete: [projection.wall.id],
-      },
+  const splits = [[projection.wall.id, split]] as const
+  const plan = {
+    point: projection.point,
+    changes: {
+      create: split.create.map((node) => ({ node, parentId: args.levelId ?? undefined })),
+      update: [...split.update, ...planDrawnJoins(walls, args.levelId, [...splits], [])],
+      delete: [projection.wall.id as AnyNodeId],
     },
   }
+  return { ok: true, plan: args.keepDivided ? keepDivided(nodes, splits, plan) : plan }
 }
 
 function straightSegmentIntersection(
@@ -412,11 +488,30 @@ function segmentCurveOffset(wall: WallNode, startT: number, endT: number) {
   return arc.direction * arc.radius * (1 - Math.cos(angle / 2))
 }
 
+// Surface-bound accessories and devices are siblings of their wall. Their
+// local station belongs to the binding, not to the cached level-space pose.
+function attachmentHost(node: AnyNode) {
+  return (
+    ('surfaceBinding' in node ? node.surfaceBinding?.target : undefined) ??
+    ('wallId' in node ? node.wallId : undefined)
+  )
+}
+
 /** Where a door, window or wall item sits along its wall: metres from the wall start. */
 export function wallAttachmentSpan(
   node: AnyNode,
 ): { min: number; max: number; center: number } | null {
-  if (node.type === 'door') {
+  if ('surfaceBinding' in node && node.surfaceBinding) {
+    const { u, wallYaw = 0 } = node.surfaceBinding
+    // A device without a declared envelope has a point support. Catalog
+    // geometry can have its long dimension along either local axis.
+    const [width, , depth] = sceneRoles.item.node(node)
+      ? getScaledDimensions(node)
+      : ([0, 0, 0] as const)
+    const half = (Math.abs(width * Math.cos(wallYaw)) + Math.abs(depth * Math.sin(wallYaw))) / 2
+    return { min: u - half, max: u + half, center: u }
+  }
+  if (isNativeDoor(node)) {
     const door = node as DoorNode
     const size = getDoorOpeningSize(door)
     const center = door.position[0] - size.leafOffsetX * openingHostFacing(door)
@@ -426,7 +521,7 @@ export function wallAttachmentSpan(
       center,
     }
   }
-  if (node.type === 'window') {
+  if (isNativeWindow(node)) {
     const window = node as WindowNode
     return {
       min: window.position[0] - window.width / 2,
@@ -436,7 +531,7 @@ export function wallAttachmentSpan(
   }
   if (node.type === 'item') {
     const item = node as ItemNode
-    if (item.asset.attachTo !== 'wall' && item.asset.attachTo !== 'wall-side') return null
+    if (item.asset?.attachTo !== 'wall' && item.asset?.attachTo !== 'wall-side') return null
     const [width] = getScaledDimensions(item)
     return {
       min: item.position[0] - width / 2,
@@ -460,11 +555,12 @@ function baseWallIdAttachmentsIndex(
   let entry = wallIdAttachmentsMemo.get(nodes)
   if (!entry || entry.version !== version) {
     const byWallId = new Map<string, AnyNode[]>()
-    for (const node of queryNodes(nodes, { type: ['door', 'window', 'item'] })) {
-      if ('wallId' in node && typeof node.wallId === 'string') {
-        const list = byWallId.get(node.wallId)
+    for (const node of queryNodes(nodes, {})) {
+      const hostId = attachmentHost(node)
+      if (hostId) {
+        const list = byWallId.get(hostId)
         if (list) list.push(node)
-        else byWallId.set(node.wallId, [node])
+        else byWallId.set(hostId, [node])
       }
     }
     entry = { version, byWallId }
@@ -486,11 +582,7 @@ function wallAttachments(wall: WallNode, nodes: Record<AnyNodeId, AnyNode>) {
     for (const node of rootIndex.get(wall.id) ?? []) {
       if (edits?.has(node.id)) {
         const edited = edits.get(node.id) as AnyNode | undefined
-        if (
-          edited &&
-          (edited.parentId === wall.id ||
-            ('wallId' in edited && typeof edited.wallId === 'string' && edited.wallId === wall.id))
-        ) {
+        if (edited && (edited.parentId === wall.id || attachmentHost(edited) === wall.id)) {
           ids.add(edited.id)
         }
       } else {
@@ -500,18 +592,14 @@ function wallAttachments(wall: WallNode, nodes: Record<AnyNodeId, AnyNode>) {
     if (edits) {
       for (const value of edits.values()) {
         const edited = value as AnyNode | undefined
-        if (
-          edited &&
-          (edited.parentId === wall.id ||
-            ('wallId' in edited && typeof edited.wallId === 'string' && edited.wallId === wall.id))
-        ) {
+        if (edited && (edited.parentId === wall.id || attachmentHost(edited) === wall.id)) {
           ids.add(edited.id)
         }
       }
     }
   } else {
-    for (const node of queryNodes(nodes, { type: ['door', 'window', 'item'] })) {
-      if ('wallId' in node && typeof node.wallId === 'string' && node.wallId === wall.id) {
+    for (const node of queryNodes(nodes, {})) {
+      if (attachmentHost(node) === wall.id) {
         ids.add(node.id)
       }
     }
@@ -528,10 +616,35 @@ function remapAttachment(
   node: AnyNode,
   wall: WallNode,
   nextLocalX: number,
+  source: WallNode,
+  nodes: Record<AnyNodeId, AnyNode>,
+  after: Record<AnyNodeId, AnyNode>,
 ): Partial<AnyNode> | null {
-  if (!(node.type === 'door' || node.type === 'window' || node.type === 'item')) return null
   const nextLength = wallLength(wall)
-  const clampedX = Math.max(0, Math.min(nextLength, nextLocalX))
+  if ('surfaceBinding' in node && node.surfaceBinding) {
+    // Splitting over a step can elect a different supporting slab for each
+    // piece. v is measured above the host base, not the level datum.
+    const lift =
+      wallSupportForNodes(source, nodes).elevation - wallSupportForNodes(wall, after).elevation
+    return {
+      surfaceBinding: {
+        ...node.surfaceBinding,
+        target: wall.id,
+        u: Math.max(0, Math.min(nextLength, nextLocalX)),
+        v: node.surfaceBinding.v + lift,
+      },
+      ...('wallId' in node && node.wallId ? { wallId: wall.id } : {}),
+      ...(node.parentId === node.surfaceBinding.target ? { parentId: wall.id } : {}),
+    } as Partial<AnyNode>
+  }
+  if (!(hasNativeTrait(node, 'wallCut') || node.type === 'item')) return null
+  // A cut may graze a jamb by the rounding of either: the opening still ends within its piece.
+  const span = wallAttachmentSpan(node)
+  const [left, right] = span ? [node.position[0] - span.min, span.max - node.position[0]] : [0, 0]
+  const clampedX = Math.min(
+    Math.max(0, nextLength - Math.max(0, right)),
+    Math.max(0, left, nextLocalX),
+  )
   return {
     parentId: wall.id,
     wallId: wall.id,
@@ -543,18 +656,24 @@ function remapAttachment(
 /**
  * The height and end offset of the piece of a sloped wall between curve parameters `startT` and
  * `endT`, so the pieces' tops continue the original line. The first piece keeps the wall's own
- * height (a storey-bound start stays storey-bound); later ones start at the top where they begin.
+ * height (a storey-bound start stays storey-bound); later ones start at the top where they begin. The
+ * pieces of a shaped top keep their part of the shape.
  */
-function slopedPieceTop(
+function pieceTop(
   wall: WallNode,
   nodes: Record<AnyNodeId, AnyNode>,
   startT: number,
   endT: number,
-): Pick<WallNode, 'height' | 'endHeightOffset'> {
+): WallTopFields {
+  if (!(wall.endHeightOffset || wall.topProfile)) return {}
   const base = wallSupportForNodes(wall, nodes).elevation
   const length = getWallCurveLength(wall)
-  const topAt = (t: number) =>
-    getWallTop(wall, wall.parentId ?? '', nodes, base, getWallChordFractionAt(wall, t * length))
+  const chordAt = (t: number) => getWallChordFractionAt(wall, t * length)
+  if (wall.topProfile) {
+    const line = getWallTopLine(wall, wall.parentId ?? '', nodes, base)
+    return wallTopShape(wallTopPiece(line, chordAt(startT), chordAt(endT)))
+  }
+  const topAt = (t: number) => getWallTop(wall, wall.parentId ?? '', nodes, base, chordAt(t))
   const startTop = topAt(startT)
   return {
     height: startT === 0 ? wall.height : startTop - base,
@@ -580,11 +699,13 @@ export function splitWall(
     const endT = parameters[index + 1]!
     return {
       ...properties,
+      links: [],
+      connector: undefined,
       id: mintId?.(),
-      start: wallPointAt(wall, startT),
-      end: wallPointAt(wall, endT),
+      start: startT === 0 ? wall.start : wallPointAt(wall, startT),
+      end: endT === 1 ? wall.end : wallPointAt(wall, endT),
       curveOffset: segmentCurveOffset(wall, startT, endT),
-      ...(wall.endHeightOffset ? slopedPieceTop(wall, nodes, startT, endT) : {}),
+      ...pieceTop(wall, nodes, startT, endT),
       children: [] as AnyNodeId[],
     }
   })
@@ -606,6 +727,8 @@ export function splitWall(
 
   const totalLength = wallLength(wall)
   const parsedSegments = segments.map((segment) => WallSchema.parse(segment))
+  const placedSegments = parsedSegments.map((segment) => ({ ...segment, parentId: wall.parentId }))
+  let after: Record<AnyNodeId, AnyNode> | undefined
   const segmentChildren = parsedSegments.map(() => [] as WallNode['children'])
   const updates: WallTopologyChanges['update'] = []
   for (const attachment of wallAttachments(wall, nodes)) {
@@ -613,17 +736,34 @@ export function splitWall(
     if (!span) return null
     const segmentIndex = parameters.slice(0, -1).findIndex((startT, index) => {
       const endT = parameters[index + 1]!
-      return span.min >= totalLength * startT - 1e-4 && span.max <= totalLength * endT + 1e-4
+      // Test new seams. A bound cabinet can already overhang an outside end
+      // slightly; don't invalidate a cut on the other side of it.
+      const mounted = 'surfaceBinding' in attachment && attachment.surfaceBinding
+      const min = mounted && startT === 0 ? span.center : span.min
+      const max = mounted && endT === 1 ? span.center : span.max
+      return min >= totalLength * startT - 1e-4 && max <= totalLength * endT + 1e-4
     })
     if (segmentIndex < 0) return null
-    const segment = parsedSegments[segmentIndex]!
+    const segment = placedSegments[segmentIndex]!
+    if (!after && 'surfaceBinding' in attachment && attachment.surfaceBinding) {
+      after = editRecord(nodes) as Record<AnyNodeId, AnyNode>
+      delete after[wall.id]
+      for (const placed of placedSegments) after[placed.id] = placed
+    }
     const update = remapAttachment(
       attachment,
       segment,
-      span.center - totalLength * parameters[segmentIndex]!,
+      ('position' in attachment && !('surfaceBinding' in attachment && attachment.surfaceBinding)
+        ? attachment.position[0]
+        : span.center) -
+        totalLength * parameters[segmentIndex]!,
+      wall,
+      nodes,
+      after ?? nodes,
     )
     if (!update) return null
-    segmentChildren[segmentIndex]!.push(attachment.id as WallNode['children'][number])
+    if (update.parentId === segment.id)
+      segmentChildren[segmentIndex]!.push(attachment.id as WallNode['children'][number])
     updates.push({ id: attachment.id, data: update })
   }
 
@@ -645,24 +785,22 @@ export function planWallInsertion(
     joinRadius: number
     wallDefaults?: Partial<WallNode>
     mintId?: () => string
-    /**
-     * Draw along walls that already cover the span instead of refusing: the
-     * caller has the new wall take that stretch over (`finishWallEdit`).
-     */
-    replaceCovered?: boolean
-    /**
-     * Leave the walls the new one meets whole: an end on a wall's body joins
-     * it there as a T (rooms and miters read the junction off the body), and a
-     * wall it crosses stays one wall, the new one split either side of it.
-     */
+    /** A divided wall stays as its own first piece. */
+    keepDivided?: boolean
+    rejoin?: { wall: WallNode; end: 'start' | 'end' }
+    /** Joined by hand: only to what can be seen. */
+    byHand?: boolean
   },
 ): WallInsertionResult {
-  const walls = queryNodes<WallNode>(nodes, { type: 'wall', parentId: args.levelId })
-  const endProjection = nearestWallProjection(args.end, walls, args.joinRadius)
-  const startProjection = nearestWallProjection(args.start, walls, args.joinRadius)
+  const walls = levelWalls(nodes, args.levelId)
+  const joinable = args.byHand ? joinableWalls(walls, nodes) : walls
+  const endProjection =
+    args.rejoin?.end === 'start' ? null : nearestWallProjection(args.end, joinable, args.joinRadius)
+  const startProjection =
+    args.rejoin?.end === 'end' ? null : nearestWallProjection(args.start, joinable, args.joinRadius)
   const resolvedStart = startProjection?.point ?? args.start
   const resolvedEnd = endProjection?.point ?? args.end
-  if (!args.replaceCovered && wallSegmentsCoverSegment(resolvedStart, resolvedEnd, walls)) {
+  if (wallSegmentsCoverSegment(resolvedStart, resolvedEnd, walls)) {
     return { ok: false, reason: 'covered-existing-wall' }
   }
   const segMinX = Math.min(resolvedStart[0], resolvedEnd[0]) - WALL_INTERSECTION_EPSILON
@@ -670,8 +808,7 @@ export function planWallInsertion(
   const segMinZ = Math.min(resolvedStart[1], resolvedEnd[1]) - WALL_INTERSECTION_EPSILON
   const segMaxZ = Math.max(resolvedStart[1], resolvedEnd[1]) + WALL_INTERSECTION_EPSILON
   const rawCrossings: WallSegmentIntersection[] = []
-  for (let i = 0; i < walls.length; i++) {
-    const wall = walls[i]!
+  for (const wall of joinable) {
     const pad = Math.abs(wall.curveOffset ?? 0)
     if (
       Math.max(wall.start[0], wall.end[0]) + pad < segMinX ||
@@ -689,7 +826,7 @@ export function planWallInsertion(
     }
   }
   const crossings = rawCrossings
-    .map((crossing) => joinCrossingAtNearbyWallEndpoint(crossing, walls))
+    .map((crossing) => joinCrossingAtNearbyWallEndpoint(crossing, joinable))
     .filter(
       ({ draftT }) => draftT > WALL_INTERSECTION_EPSILON && draftT < 1 - WALL_INTERSECTION_EPSILON,
     )
@@ -715,11 +852,12 @@ export function planWallInsertion(
   delete wallProperties.id
   delete wallProperties.parentId
   delete wallProperties.children
-  const existingWallCount = queryNodes(nodes, { type: 'wall' }).length
+  delete wallProperties.links
+  const existingWallCount = queryWalls(nodes).length
   const drawnWalls = vertices.slice(0, -1).map((start, index) =>
     WallSchema.parse({
       ...wallProperties,
-      id: args.mintId?.(),
+      id: index === 0 && args.rejoin ? args.rejoin.wall.id : args.mintId?.(),
       name: `Wall ${existingWallCount + index + 1}`,
       start,
       end: vertices[index + 1]!,
@@ -756,9 +894,20 @@ export function planWallInsertion(
   }
   const splitPlans = [...splitWalls].flatMap(([wallId, parameters]) => {
     const wall = walls.find((candidate) => candidate.id === wallId)
-    const split = wall ? splitWall(wall, parameters, nodes, args.mintId) : null
+    const mintId = args.keepDivided ? ownFirst(wallId, args.mintId) : args.mintId
+    const split = wall ? splitWall(wall, parameters, nodes, mintId) : null
     return split ? [[wallId, split] as const] : []
   })
+  const joinUpdates = planDrawnJoins(
+    walls,
+    args.levelId,
+    splitPlans,
+    insertedWalls,
+    args.rejoin,
+    args.byHand
+      ? new Set(walls.filter((wall) => !joinable.includes(wall)).map(({ id }) => id))
+      : undefined,
+  )
   const replacementWalls = splitPlans.flatMap(([, split]) => split.create)
   // Rooms name the walls that enclose them; a split wall's replacements take
   // its place, as they do for an explicit division or a merge.
@@ -788,7 +937,7 @@ export function planWallInsertion(
         node,
         parentId: args.levelId,
       })),
-      update: [...splitPlans.flatMap(([, split]) => split.update), ...zoneUpdates],
+      update: [...splitPlans.flatMap(([, split]) => split.update), ...zoneUpdates, ...joinUpdates],
       delete: splitPlans.map(([wallId]) => wallId as AnyNodeId),
     },
     insertedWalls,
@@ -796,7 +945,7 @@ export function planWallInsertion(
     resolvedStart,
     resolvedEnd,
   }
-  return { ok: true, plan }
+  return { ok: true, plan: args.keepDivided ? keepDivided(nodes, splitPlans, plan) : plan }
 }
 
 /**
@@ -862,7 +1011,7 @@ export function planSeparatorInsertion(
   resolvedStart: WallPlanPoint
   resolvedEnd: WallPlanPoint
 } | null {
-  const walls = queryNodes<WallNode>(nodes, { type: 'wall', parentId: args.levelId })
+  const walls = levelWalls(nodes, args.levelId)
   const resolvedStart =
     nearestWallProjection(args.start, walls, args.joinRadius)?.point ?? args.start
   const resolvedEnd = nearestWallProjection(args.end, walls, args.joinRadius)?.point ?? args.end
@@ -943,14 +1092,24 @@ function lineMeeting(wall: WallNode, target: WallNode) {
   }
 }
 
-function planWallEndJoin(
+function planWallEndJoin(...args: Parameters<typeof wallEndJoined>): WallJoinResult {
+  try {
+    return wallEndJoined(...args)
+  } catch (error) {
+    if (error instanceof WallJoinError) return { ok: false, reason: 'joins-apart' }
+    throw error
+  }
+}
+
+function wallEndJoined(
   nodes: Readonly<Record<string, AnyNode>>,
   openEnd: OpenWallEnd,
   cornerPoint?: WallPlanPoint,
+  keepDivided = false,
 ): WallJoinResult {
   const wall = nodes[openEnd.wallId]
   if (
-    wall?.type !== 'wall' ||
+    !hasNativeTrait(wall, 'joins') ||
     !wall.parentId ||
     distanceSquared(wall[openEnd.end], openEnd.point) > 1e-12
   )
@@ -959,7 +1118,7 @@ function planWallEndJoin(
   const target = candidate ? nodes[candidate.wallId] : undefined
   if (
     !candidate ||
-    target?.type !== 'wall' ||
+    !hasNativeTrait(target, 'joins') ||
     target.id === wall.id ||
     target.parentId !== wall.parentId
   )
@@ -986,13 +1145,17 @@ function planWallEndJoin(
     point = target[key]
     const onOwnAxis = straight && distanceToLine(point, wall.start, wall.end) <= 1e-4
     if (!onOwnAxis && meet && near(meet.point, openEnd.point) && near(meet.point, point)) {
-      const shared = queryNodes<WallNode>(nodes, { type: 'wall', parentId: wall.parentId }).some(
-        (node) =>
-          node.id !== target.id &&
-          node.id !== wall.id &&
-          (distanceSquared(node.start, point) <= 1e-12 ||
-            distanceSquared(node.end, point) <= 1e-12),
-      )
+      // A join holds the end too where no other wall ends exactly there: along another wall, or in
+      // older scenes up to 1 mm apart.
+      const shared =
+        target.links?.some((link) => link.port === key && link.target !== wall.id) ||
+        queryWalls(nodes, wall.parentId).some(
+          (node) =>
+            node.id !== target.id &&
+            node.id !== wall.id &&
+            (distanceSquared(node.start, point) <= 1e-12 ||
+              distanceSquared(node.end, point) <= 1e-12),
+        )
       if (!shared) targetEnd = key
       if (!shared || (meet.targetT > 0 && meet.targetT < 1)) point = meet.point
     }
@@ -1011,6 +1174,13 @@ function planWallEndJoin(
   // to the corner too.
   if (cornerPoint) point = cornerPoint
   if (!near(point, openEnd.point)) return { ok: false, reason: 'no-target' }
+  // Turning the wall would leave the walls that end along it standing off its line.
+  if (
+    straight &&
+    wall.links?.some(({ port }) => port === 'through') &&
+    distanceToLine(point, wall.start, wall.end) > 0.001
+  )
+    return { ok: false, reason: 'turns-joined-wall' }
   const nextWall = { ...wall, [openEnd.end]: point }
   const nextTarget = targetEnd ? { ...target, [targetEnd]: point } : null
   if (
@@ -1021,6 +1191,8 @@ function planWallEndJoin(
   const nextLength = wallLength(nextWall)
   const adjusted = editRecord(nodes) as Record<AnyNodeId, AnyNode>
   const attachmentUpdates: WallTopologyChanges['update'] = []
+  adjusted[wall.id] = nextWall
+  if (nextTarget) adjusted[target.id] = nextTarget
   const remapAttachments = (before: WallNode, after: WallNode) => {
     const length = wallLength(after)
     const dx = (after.end[0] - after.start[0]) / length
@@ -1042,7 +1214,7 @@ function planWallEndJoin(
         center + (span.max - span.center) > length + 1e-4
       )
         return false
-      const data = remapAttachment(attachment, after, center)!
+      const data = remapAttachment(attachment, after, center, before, nodes, adjusted)!
       adjusted[attachment.id] = { ...attachment, ...data } as AnyNode
       attachmentUpdates.push({ id: attachment.id, data })
     }
@@ -1050,7 +1222,6 @@ function planWallEndJoin(
   }
   if (!remapAttachments(wall, nextWall) || (nextTarget && !remapAttachments(target, nextTarget)))
     return { ok: false, reason: 'attachment-outside-wall' }
-  if (nextTarget) adjusted[target.id] = nextTarget
   delete adjusted[wall.id]
   let insertion: WallInsertionResult
   if (isCurvedWall(wall)) {
@@ -1060,14 +1231,31 @@ function planWallEndJoin(
             levelId: wall.parentId as AnyNodeId,
             point,
             radius: WALL_INTERSECTION_EPSILON,
+            keepDivided,
           })
         : {
             ok: true as const,
             plan: { point, changes: { create: [], update: [], delete: [] } as WallTopologyChanges },
           }
     if (!split.ok) return { ok: false, reason: 'no-target' }
-    const replacementIds = split.plan.changes.create.map(({ node }) => node.id as WallNode['id'])
-    if (split.plan.changes.delete.includes(target.id))
+    const pieces = split.plan.changes.create
+      .map((c) => c.node)
+      .filter((node) => hasNativeTrait(node, 'joins'))
+    if (keepDivided && pieces.length) {
+      const first = split.plan.changes.update.find(({ id }) => id === target.id)?.data
+      pieces.unshift({ ...adjusted[target.id as AnyNodeId], ...first } as WallNode)
+    }
+    split.plan.changes.update.push(
+      ...planDrawnJoins(
+        levelWalls(adjusted, wall.parentId),
+        wall.parentId!,
+        pieces.length ? [[target.id, { create: pieces }]] : [],
+        [nextWall],
+        { wall, end: openEnd.end },
+      ),
+    )
+    const replacementIds = pieces.map(({ id }) => id)
+    if (pieces.length)
       for (const node of queryNodes<ZoneNode>(nodes, { type: 'zone' })) {
         if (node.boundaryWallIds.includes(target.id))
           split.plan.changes.update.push({
@@ -1096,6 +1284,8 @@ function planWallEndJoin(
       end: nextWall.end,
       joinRadius: WALL_INTERSECTION_EPSILON,
       wallDefaults: nextWall,
+      keepDivided,
+      rejoin: { wall, end: openEnd.end },
     })
   if (!insertion.ok) return insertion
   const insertedIds = new Set(insertion.plan.insertedWalls.map((segment) => segment.id))
@@ -1117,8 +1307,10 @@ function planWallEndJoin(
     )
     if (!split) return { ok: false, reason: 'attachment-straddles-junction' }
     replacements = split.create.map((segment) => ({ ...segment, parentId: wall.parentId }))
-    updates = split.update
+    updates = [...attachmentUpdates, ...split.update]
   }
+  for (const [i, replacement] of replacements.entries())
+    replacement.links = insertion.plan.insertedWalls[i]!.links
   const zoneUpdates: WallTopologyChanges['update'] =
     replacements.length > 1
       ? queryNodes<ZoneNode>(nodes, { type: 'zone' }).flatMap((node) =>
@@ -1167,6 +1359,10 @@ function planWallEndJoin(
         ],
         update: [...mergedUpdates].map(([id, data]) => ({ id, data })),
         delete: insertion.plan.changes.delete,
+        divided: new Map<string, AnyNodeId>([
+          ...(insertion.plan.changes.divided ?? []),
+          ...replacements.slice(1).map(({ id }) => [id as string, wall.id as AnyNodeId] as const),
+        ]),
       },
       insertedWalls: replacements,
       terminalWallId: replacements.at(-1)!.id,
@@ -1219,8 +1415,9 @@ const otherEnd = (end: 'start' | 'end') => (end === 'start' ? 'end' : 'start')
 export function planJoinOpenWallEnd(
   nodes: Readonly<Record<string, AnyNode>>,
   openEnd: OpenWallEnd,
+  keepDivided = false,
 ): WallJoinResult {
-  const straight = planWallEndJoin(nodes, openEnd)
+  const straight = planWallEndJoin(nodes, openEnd, undefined, keepDivided)
   if (!straight.ok) return straight
   const wall = nodes[openEnd.wallId] as WallNode
   const target = nodes[openEnd.candidate!.wallId] as WallNode
@@ -1250,7 +1447,8 @@ export function planJoinOpenWallEnd(
       : []),
   ]
     .flatMap(({ turned, corner }) => {
-      if (!corner) return []
+      // Turned, it would leave the walls that end along it.
+      if (!corner || turned.links.some(({ port }) => port === 'through')) return []
       const move = distanceSquared(corner, point)
       const maxMove = Math.max(
         WALL_JOIN_CORNER_MOVE_FLOOR,
@@ -1262,16 +1460,19 @@ export function planJoinOpenWallEnd(
       Math.abs(a.move - b.move) > 1e-9 ? a.move - b.move : a.turned.id.localeCompare(b.turned.id),
     )
   for (const { corner } of options) {
-    const squared = planWallEndJoin(nodes, openEnd, corner)
+    const squared = planWallEndJoin(nodes, openEnd, corner, keepDivided)
     if (!squared.ok || squared.plan.insertedWalls.length !== 1) continue
     const joined = squared.plan.insertedWalls[0]!
+    const divided = new Set<string>(squared.plan.changes.divided?.values())
     // Only the open ends move: anchored junctions and every other wall keep their geometry.
     if (
       distanceSquared(joined[fixedEnd], wall[fixedEnd]) > 1e-12 ||
       distanceSquared(joined[openEnd.end], corner) > 1e-12 ||
       squared.plan.changes.delete.some((id) => id !== target.id) ||
       squared.plan.changes.update.some(({ id, data }) => {
-        if (id === wall.id || nodes[id]?.type !== 'wall') return false
+        if (id === wall.id || !hasNativeTrait(nodes[id], 'joins')) return false
+        // Divided where the corner lands, it stands where it stood.
+        if (id === target.id && divided.has(id)) return false
         const moved = data as Partial<WallNode>
         if (!(moved.start || moved.end)) return false
         return !(
@@ -1298,10 +1499,10 @@ function isFrozenRingTupleArray(ring: ReadonlyArray<readonly [number, number]>):
 
 function isFrozenIndexedNode(node: AnyNode): boolean {
   if (!Object.isFrozen(node)) return false
-  if (node.type === 'wall' || node.type === 'separator') {
+  if (hasNativeTrait(node, 'joins') || node.type === 'separator') {
     return Object.isFrozen(node.start) && Object.isFrozen(node.end)
   }
-  if (node.type === 'slab' || node.type === 'zone' || node.type === 'ceiling') {
+  if (hasNativeTrait(node, 'polygon') || node.type === 'zone' || node.type === 'ceiling') {
     if (!isFrozenRingTupleArray(node.polygon)) return false
     if (node.holes) {
       if (!Object.isFrozen(node.holes)) return false
@@ -1309,63 +1510,10 @@ function isFrozenIndexedNode(node: AnyNode): boolean {
         if (!isFrozenRingTupleArray(node.holes[i]!)) return false
       }
     }
-    if (node.type === 'slab' && node.zoneIds && !Object.isFrozen(node.zoneIds)) return false
+    if (hasNativeTrait(node, 'polygon') && node.zoneIds && !Object.isFrozen(node.zoneIds))
+      return false
   }
   return true
-}
-
-function indexReadonlyNodes(
-  nodes: Readonly<Record<string, AnyNode>>,
-): Readonly<Record<string, AnyNode>> {
-  if (hasNodeQueries(nodes)) return nodes
-  const indexed: Record<string, AnyNode> = {}
-  const all: AnyNode[] = []
-  const byType = new Map<string, AnyNode[]>()
-  const byParent = new Map<string | null, AnyNode[]>()
-  const byParentType = new Map<string, AnyNode[]>()
-  const order = new Map<string, number>()
-  let idx = 0
-  let allFrozen = true
-  for (const id in nodes) {
-    const node = nodes[id]
-    if (!node) continue
-    indexed[id] = node
-    all.push(node)
-    if (allFrozen && !isFrozenIndexedNode(node)) allFrozen = false
-    order.set(node.id, idx++)
-    const tList = byType.get(node.type)
-    if (tList) tList.push(node)
-    else byType.set(node.type, [node])
-    const parent = node.parentId ?? null
-    const pList = byParent.get(parent)
-    if (pList) pList.push(node)
-    else byParent.set(parent, [node])
-    const ptKey = `${parent ?? ''}\0${node.type}`
-    const ptList = byParentType.get(ptKey)
-    if (ptList) ptList.push(node)
-    else byParentType.set(ptKey, [node])
-  }
-  registerNodeQueries(
-    indexed,
-    (where: NodePredicate) => {
-      const { type, parentId } = where
-      if (parentId !== undefined && typeof type === 'string') {
-        return [...(byParentType.get(`${parentId ?? ''}\0${type}`) ?? [])]
-      }
-      if (parentId !== undefined && type === undefined) {
-        return [...(byParent.get(parentId) ?? [])]
-      }
-      if (parentId === undefined && typeof type === 'string') {
-        return [...(byType.get(type) ?? [])]
-      }
-      const kinds = Array.isArray(type) ? new Set<string>(type) : undefined
-      const source = parentId !== undefined ? (byParent.get(parentId) ?? []) : all
-      return source.filter((node) => matchesNodePredicate(node, where, kinds))
-    },
-    (id) => order.get(id),
-    allFrozen ? { immutable: true } : undefined,
-  )
-  return indexed
 }
 
 /**
@@ -1377,7 +1525,7 @@ export function findOpenWallEnds(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
 ): OpenWallEnd[] {
-  const indexed = indexReadonlyNodes(nodes)
+  const indexed = finishSteps(indexNodeRecordSteps(nodes, isFrozenIndexedNode))
   return detectOpenWallEnds(indexed, levelId).map((end) => {
     if (!end.candidate) return end
     const result = planJoinOpenWallEnd(indexed, end)
@@ -1398,7 +1546,9 @@ export function planWallEndRejoins(
   const creates = new Map<AnyNodeId, WallTopologyChanges['create'][number]>()
   const updates = new Map<AnyNodeId, Partial<AnyNode>>()
   const deletes = new Set<AnyNodeId>()
+  const divided = new Map<string, AnyNodeId>()
   const fold = (patch: WallTopologyChanges) => {
+    for (const [piece, host] of patch.divided ?? []) divided.set(piece, divided.get(host) ?? host)
     for (const id of patch.delete) {
       delete draft[id]
       updates.delete(id)
@@ -1419,25 +1569,56 @@ export function planWallEndRejoins(
       else updates.set(id, { ...updates.get(id), ...data } as Partial<AnyNode>)
     }
   }
+  // An end that has left a corner is out of it before the next join is planned there.
+  const release = (ids: readonly string[]) => {
+    const walls = ids.map((id) => draft[id as AnyNodeId]).filter((w) => hasNativeTrait(w, 'joins'))
+    for (const wall of survivingJoins(draft, walls, new Set(ids))) {
+      const { links } = draft[wall.id as AnyNodeId] as WallNode
+      if (links !== wall.links)
+        fold({ create: [], update: [{ id: wall.id as AnyNodeId, data: { links } }], delete: [] })
+    }
+  }
   fold(changes)
+  release(changes.update.map(({ id }) => id))
   for (const wallId of wallIds)
     for (const end of ['start', 'end'] as const) {
       const wall = draft[wallId as AnyNodeId]
       const original = nodes[wallId]
-      if (wall?.type !== 'wall' || !wall.parentId) continue
+      if (!hasNativeTrait(wall, 'joins') || !wall.parentId) continue
       // A linked wall's far end stays put; the drop only connects ends it moved.
-      if (original?.type === 'wall' && distanceSquared(original[end], wall[end]) <= 1e-12) continue
+      if (hasNativeTrait(original, 'joins') && distanceSquared(original[end], wall[end]) <= 1e-12)
+        continue
+      // Still on the wall it ended along: that join came with it, and the wall stays whole.
+      if (wall.links?.some(({ port, targetPort }) => port === end && targetPort === 'through'))
+        continue
       const openEnd = wallEndJoinCandidate(draft, wall.parentId, wallId, end)
       if (!openEnd?.candidate || openEnd.reason === 'parallel') continue
       const distance = distanceSquared(openEnd.point, openEnd.candidate.point)
-      if (distance > radius ** 2 || (distance < 1e-12 && openEnd.candidate.kind === 'endpoint'))
+      if (distance > radius ** 2) continue
+      // Moving ends and a bridge made by this very drop are settled as
+      // one group by the move planner. Only a stationary neighbour needs
+      // its own endpoint join here, before the new links have been written.
+      if (
+        distance < 1e-12 &&
+        openEnd.candidate.kind === 'endpoint' &&
+        (wallIds.includes(openEnd.candidate.wallId) ||
+          creates.has(openEnd.candidate.wallId as AnyNodeId))
+      )
         continue
-      const result = planJoinOpenWallEnd(draft, openEnd)
-      if (result.ok) fold(result.plan.changes)
+      // An end already on the host needs a split, not a second rotation
+      // around the opposite end that was just snapped by this drop.
+      const result =
+        distance < 1e-12
+          ? planWallEndJoin(draft, openEnd, undefined, true)
+          : planJoinOpenWallEnd(draft, openEnd, true)
+      if (!result.ok) continue
+      fold(result.plan.changes)
+      release(result.plan.changes.update.map(({ id }) => id))
     }
   return {
     create: [...creates.values()],
     update: [...updates].map(([id, data]) => ({ id, data })),
     delete: [...deletes],
+    ...(divided.size > 0 && { divided }),
   }
 }

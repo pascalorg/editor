@@ -48,7 +48,9 @@ export type StepValue =
 
 /** `*` — attribute re-declared as derived in a subtype. */
 export const DERIVED: typeof DERIVED_TOKEN = DERIVED_TOKEN
-export const enumValue = (value: string) => new StepEnum(value)
+/** An enumeration is written bare, so scene text that is not a plain token would add its own STEP. */
+export const enumValue = (value: string | undefined) =>
+  new StepEnum(value !== undefined && /^[A-Z][A-Z0-9_]*$/.test(value) ? value : 'NOTDEFINED')
 export const int = (value: number) => new StepInt(Math.round(value))
 export const typed = (type: string, value: StepValue) => new StepTyped(type, value)
 /** Pre-serialized attribute text, for large aggregates built in a tight loop. */

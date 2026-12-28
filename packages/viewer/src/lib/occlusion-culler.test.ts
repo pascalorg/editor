@@ -198,3 +198,92 @@ describe('occlusion culler', () => {
     expect(culled).toBe(true)
   })
 })
+
+test('small trim triangles are excluded from projection along with their unused vertices', () => {
+  const s = scene()
+  const geometry = new THREE.BufferGeometry()
+  const detail = Array.from({ length: 120 }, (_, i) => [
+    0,
+    0,
+    0,
+    0.01,
+    0,
+    0,
+    0,
+    0.01,
+    i * 0.00001,
+  ]).flat()
+  // The useful, shared vertices come after all the rejected triangles.
+  const n = detail.length / 3
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute([...detail, -5, -5, 0, 5, -5, 0, 5, 5, 0, -5, 5, 0], 3),
+  )
+  geometry.setIndex([...Array.from({ length: n }, (_, i) => i), n, n + 1, n + 2, n, n + 2, n + 3])
+  s.wall.geometry = geometry
+  const behind = s.item(0, -3)
+  s.update()
+  const culler = createOcclusionCuller(s.root)
+  expect(culler.cull(s.camera).has(behind)).toBe(true)
+  expect(culler.stats.triangles).toBe(2)
+  expect(culler.stats.projectedVertices).toBe(4)
+  expect(geometry.getAttribute('position').count).toBe(n + 4)
+})
+
+test('shared wall corners project once without welding render vertices or changing occlusion', () => {
+  const s = scene()
+  const behind = s.item(0, -3)
+  s.update()
+  const culler = createOcclusionCuller(s.root)
+  expect(culler.cull(s.camera).has(behind)).toBe(true)
+  expect(culler.stats.triangles).toBe(12)
+  expect(culler.stats.projectedVertices).toBe(8)
+  expect(s.wall.geometry.getAttribute('position').count).toBe(24)
+})
+
+test('a multi-material wall containing glass cannot occlude the interior', () => {
+  const s = scene()
+  const behind = s.item(0, -3)
+  ;(s.wall as THREE.Mesh).material = [opaque, new THREE.MeshStandardMaterial({ transparent: true })]
+  s.update()
+  expect(createOcclusionCuller(s.root).cull(s.camera).has(behind)).toBe(false)
+})
+
+test('a missing after-render callback cannot pin an old camera pose', () => {
+  const s = scene()
+  const behind = s.item(0, -3)
+  s.update()
+  const world = new THREE.Scene()
+  world.add(s.root)
+  const pipeline = { isCulled: (_object: THREE.Object3D, _camera: THREE.Camera) => false }
+  const detach = attachOcclusionCuller({
+    scene: world,
+    pipeline,
+    culler: createOcclusionCuller(s.root),
+    getCamera: () => s.camera,
+  })
+  const args = [null, world, s.camera, null, null, null] as unknown as Parameters<
+    THREE.Scene['onBeforeRender']
+  >
+  world.onBeforeRender(...args)
+  expect(pipeline.isCulled(behind, s.camera)).toBe(true)
+  s.camera.position.set(0, 0, -10)
+  s.camera.lookAt(0, 0, 0)
+  s.update()
+  world.onBeforeRender(...args)
+  expect(pipeline.isCulled(behind, s.camera)).toBe(false)
+  world.onAfterRender(...args)
+  detach()
+})
+
+test('switching to transparent material invalidates occlusion before the periodic relist', () => {
+  const s = scene()
+  const behind = s.item(0, -3)
+  s.update()
+  const culler = createOcclusionCuller(s.root)
+  expect(culler.cull(s.camera).has(behind)).toBe(true)
+  culler.changed()
+  s.wall.material = new THREE.MeshStandardMaterial({ transparent: true })
+  expect(culler.changed()).toBe(true)
+  expect(culler.cull(s.camera).has(behind)).toBe(false)
+})

@@ -65,6 +65,7 @@ import {
   placeDesignTool,
   placeInRoomTool,
   placeItemsTool,
+  queryBimTool,
   ROOM_TOOL_CONTRACTS,
   refuse,
   reviewOpeningsTool,
@@ -236,6 +237,11 @@ const SHARED_TOOLS: SharedTool[] = [
     operation: AGENT_OPERATIONS.fit_stair,
     annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
     outputSchema: { stairId: z.string().min(1), measurements: z.json(), ...liveSyncOutput },
+  },
+  {
+    contract: queryBimTool,
+    operation: AGENT_OPERATIONS.query_bim,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
   },
   {
     contract: findByTypeTool,

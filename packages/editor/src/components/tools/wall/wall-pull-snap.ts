@@ -4,12 +4,11 @@
 // the building's own frame, the frame both views draft in: the building's axes
 // are the plan's X and Z, so a turned house keeps its square.
 
-import { isCurvedWall, type WallNode } from '@pascal-app/core'
+import { isCurvedWall, TUNING, type WallNode } from '@pascal-app/core'
 import {
   distanceSquared,
   findWallBodySnapTarget,
   findWallSpecialPointSnap,
-  WALL_CONNECT_SNAP_RADIUS,
   type WallPlanPoint,
   wallIdsAtSnapPoint,
 } from './wall-snap-geometry'
@@ -87,23 +86,8 @@ export type WallPullSnapRadii = {
   guide: number
 }
 
-export const WALL_PULL_SNAP_RADII: WallPullSnapRadii = {
-  endpoint: 0.3,
-  special: 0.2,
-  intersection: 0.2,
-  wall: 0.25,
-  alignment: 0.15,
-  guide: 0.6,
-}
-
-/** The direction holds straight on / square / on a house axis within this angle. */
-export const WALL_PULL_LOCK_TOLERANCE = (7 * Math.PI) / 180
-/** Past the lock the direction snaps to steps of this angle, on the house's axes. */
-export const WALL_PULL_ANGLE_STEP = Math.PI / 12
-
 const PERPENDICULAR_SINE = Math.sin((1 * Math.PI) / 180)
 const ON_LINE = 1e-6
-const INTERSECTION_SHOW_RADIUS = 0.75
 const EXTENSION_MIN_LENGTH = 1.5
 const EXTENSION_OVERSHOOT = 1
 const GUIDE_OVERSHOOT = 0.5
@@ -154,7 +138,7 @@ function samePoint(a: WallPlanPoint, b: WallPlanPoint, tolerance = 1e-6): boolea
 /**
  * The direction a pull from `start` toward `vector` holds: straight on from
  * `reference` or square to it, or along a house axis, whichever is nearest
- * within `WALL_PULL_LOCK_TOLERANCE`; otherwise the nearest 15° step on the
+ * within `TUNING.turn.squareHold`; otherwise the nearest 15° step on the
  * house's axes. Folding back over the wall it comes from is not offered.
  */
 export function lockWallPullDirection(
@@ -189,9 +173,8 @@ export function lockWallPullDirection(
       bestAngle = angle
     }
   }
-  if (best && bestAngle <= WALL_PULL_LOCK_TOLERANCE) return best
-  const stepped =
-    Math.round(Math.atan2(along[1], along[0]) / WALL_PULL_ANGLE_STEP) * WALL_PULL_ANGLE_STEP
+  if (best && bestAngle <= TUNING.turn.squareHold) return best
+  const stepped = Math.round(Math.atan2(along[1], along[0]) / TUNING.turn.step) * TUNING.turn.step
   return { direction: [Math.cos(stepped), Math.sin(stepped)], lock: 'angle' }
 }
 
@@ -356,7 +339,7 @@ function meetsSquare(segment: WallPlanPoint, line: WallLine): boolean {
  */
 export function snapWallPullPoint(input: WallPullSnapInput): WallPullSnapResult {
   const { point: cursor, start, runStart, walls, gridStep } = input
-  const radii = { ...WALL_PULL_SNAP_RADII, ...input.radii }
+  const radii = { ...TUNING.wall.pull, ...input.radii }
   const reference = input.reference ? unit(input.reference) : null
   const extension = reference ? extensionGuide(start, reference, cursor) : null
   const extensionLine: GuideLine | null = reference
@@ -400,7 +383,7 @@ export function snapWallPullPoint(input: WallPullSnapInput): WallPullSnapResult 
       const b = allLines[j]!
       const point = crossLines(a, b)
       if (!point || samePoint(point, start, 1e-4)) continue
-      if (distanceSquared(point, cursor) > INTERSECTION_SHOW_RADIUS ** 2) continue
+      if (distanceSquared(point, cursor) > TUNING.wall.pullCrossingShown ** 2) continue
       if (crossings.some((crossing) => samePoint(crossing.point, point, 1e-4))) continue
       crossings.push({ point, a, b })
     }
@@ -499,7 +482,7 @@ export function snapWallPullPoint(input: WallPullSnapInput): WallPullSnapResult 
     const body = findWallBodySnapTarget(cursor, [...walls], {
       placed: held,
       start,
-      margin: WALL_CONNECT_SNAP_RADIUS,
+      margin: TUNING.wall.touch,
     })
     if (body && !samePoint(body, start, 1e-4)) return onWall(body, lock)
   }

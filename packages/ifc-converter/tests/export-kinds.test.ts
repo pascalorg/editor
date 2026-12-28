@@ -105,15 +105,16 @@ const KINDS: Record<string, (s: Scene) => Case | Promise<Case>> = {
     return {
       scripts: [instanced],
       skipped: [{ nodeId: empty.id, type: 'roof', reason: 'no-geometry' }],
-      // Slabs: one merged shell, one per painted segment, the landing; no 0-area placeholder.
+      // Slabs: one per segment, including unpainted members, the landing; no 0-area placeholder.
       elements: { IFCROOF: 2, IFCSLAB: 4, IFCSTAIR: 1, IFCSTAIRFLIGHT: 1, IFCRAILING: 2 },
       check: (get, _, byTag) => {
         for (const node of [painted, allPainted, flight, landing, item]) get(node.id)
         expect(get(landing.id).type).toBe(WebIFC.IFCSLAB)
         expect(get(scripted.id).triangles).toBe(36)
         close([get(scripted.id).min[0]!, get(scripted.id).max[0]!], [25.5, 34.5], 5)
-        // The unpainted segment is represented once, inside its roof's merged shell.
-        expect(byTag.has(segment.id)).toBe(false)
+        // The unpainted part is represented exactly once under its own identity.
+        expect(get(segment.id).predefinedType).toBe('ROOF')
+        expect(byTag.has(shell.id)).toBe(false)
       },
     }
   },
@@ -158,6 +159,24 @@ const KINDS: Record<string, (s: Scene) => Case | Promise<Case>> = {
         close([e.min[0]!, e.max[0]!, e.min[2]!, e.max[2]!], [4.5, 4.9, 4.4, 5.6])
         expect(get(onShelf.id).min[1]).toBeGreaterThan(0.1)
         close([...get(scripted.id).min, ...get(scripted.id).max], [4.9, 1.5, 5.8, 5.1, 1.9, 6.2])
+      },
+    }
+  },
+  'wall-hosted assets apply the support offset once': async (s) => {
+    const level = s.root(P.LevelNode, { height: 3 })
+    const wall = s.wall(level, [0, 0], [4, 0])
+    wall.supportOffset = 0.25
+    const fixture = await group(box(0.4, 0.4, 0.2, 0, 0.2))
+    const light = s.at(wall, P.ItemNode, {
+      position: [2, 1.5, 0],
+      source: P.scriptSource(fixture),
+      asset: asset(0.4, 0.4, 0.2),
+    })
+    return {
+      scripts: [fixture],
+      check: (get) => {
+        expect(get(wall.id).min[1]).toBeCloseTo(0.25, 5)
+        expect(get(light.id).min[1]).toBeCloseTo(1.75, 5)
       },
     }
   },
@@ -215,10 +234,10 @@ const KINDS: Record<string, (s: Scene) => Case | Promise<Case>> = {
     const outlets = [{ id: 'out', offset: 2, diameter: 0.08 }]
     const gutter = accessory(P.GutterNode, [0, 9, 4.4], { length: 10, outlets })
     const downspout = s.at(seg, P.DownspoutNode, {
-      gutterId: gutter.id,
-      outletId: 'out',
+      links: [P.downspoutLink(gutter.id, 'out')],
       length: 3,
     })
+    gutter.links = [P.outletLink(downspout.id, 'out')]
     const vents = [
       accessory(P.BoxVentNode, [-3, 1.8, -1.5]),
       accessory(P.EyebrowVentNode, [-1, 1.8, -1.5]),
@@ -235,7 +254,13 @@ const KINDS: Record<string, (s: Scene) => Case | Promise<Case>> = {
     })
     return {
       scripts: [glazing],
-      elements: { IFCCHIMNEY: 1, IFCSOLARDEVICE: 1, IFCPIPESEGMENT: 2 },
+      elements: {
+        IFCCHIMNEY: 1,
+        IFCSOLARDEVICE: 1,
+        IFCPIPESEGMENT: 2,
+        IFCAIRTERMINAL: 4,
+        IFCDISCRETEACCESSORY: 1,
+      },
       check: (get) => {
         for (const node of vents) get(node.id)
         expect(get(solar.id).predefinedType).toBe('SOLARPANEL')

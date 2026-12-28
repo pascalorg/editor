@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { openingClearWidth } from '@pascal-app/core/agent-operations'
 import { doorClearWidthOutput, isAgentRefusal } from '@pascal-app/core/agent-tools'
-import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
+import { type AnyNode, type AnyNodeId, isNativeDoor } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { Patch as BridgePatch } from '../bridge/scene-bridge'
 import type { SceneOperations } from '../operations'
@@ -40,7 +40,7 @@ function writtenDoorFacts(patches: BridgePatch[], nodes: Record<string, AnyNode>
   )
   return [...ids].flatMap((id) => {
     const node = nodes[id]
-    if (node?.type !== 'door') return []
+    if (!isNativeDoor(node)) return []
     const facts = openingClearWidth(node)
     return 'clearWidth' in facts ? [{ doorId: id, ...facts }] : []
   })

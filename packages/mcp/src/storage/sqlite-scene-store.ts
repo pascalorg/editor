@@ -84,6 +84,8 @@ const GraphSchema = z.object({
   collections: z.record(z.string(), z.unknown()).optional(),
   materials: z.record(z.string(), z.unknown()).optional(),
   installedPlugins: z.array(z.string()).optional(),
+  familyVersions: z.record(z.string(), z.number()).optional(),
+  quarantine: z.record(z.string(), z.unknown()).optional(),
 })
 
 /**

@@ -47,13 +47,13 @@ export const CONTAINERS: ReadonlySet<string> = new Set(['site', 'building', 'lev
  * the annotations and the kinds that draw nothing.
  */
 function defaultReveal(node: AnyNode, nodes: Record<AnyNodeId, AnyNode>): RevealConfig | null {
-  const definition = nodeRegistry.get(node.type)
+  const definition = nodeRegistry.forNode(node)
   if (!definition || CONTAINERS.has(node.type)) return null
   if (definition.category === 'analysis' || !(definition.renderer || definition.geometry))
     return null
   let parent = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
   for (let guard = 0; parent && guard < 32; guard += 1) {
-    if (nodeRegistry.get(parent.type)?.capabilities?.reveal?.style === 'assemble')
+    if (nodeRegistry.forNode(parent)?.capabilities?.reveal?.style === 'assemble')
       return { phase: 'roof', style: 'drop', height: 2 }
     if (parent.type === 'level') break
     parent = parent.parentId ? nodes[parent.parentId as AnyNodeId] : undefined
@@ -90,7 +90,7 @@ function candidateOf(
   fallback = false,
 ): StagedCandidate | null {
   const reveal =
-    nodeRegistry.get(node.type)?.capabilities?.reveal ??
+    nodeRegistry.forNode(node)?.capabilities?.reveal ??
     (fallback ? defaultReveal(node, nodes) : null)
   if (!reveal) return null
   let depth = 0
@@ -199,7 +199,7 @@ export function commitRevealCandidates(
     for (const partId of (node as AnyNode & { children?: unknown[] }).children ?? []) {
       if (typeof partId !== 'string' || before.nodes[partId as AnyNodeId]) continue
       const part = current.nodes[partId as AnyNodeId]
-      if (!part || nodeRegistry.get(part.type)?.capabilities?.reveal) continue
+      if (!part || nodeRegistry.forNode(part)?.capabilities?.reveal) continue
       candidates.push({
         id: partId,
         phase: candidate.phase,
@@ -234,13 +234,13 @@ function polygonOf(node: AnyNode): readonly Pt[] | null {
 
 /** The room a node outlines, as its kind declares it (`capabilities.revealLayout.room`). */
 function roomOf(node: AnyNode): readonly Pt[] | null {
-  const polygon = nodeRegistry.get(node.type)?.capabilities?.revealLayout?.room?.(node)
+  const polygon = nodeRegistry.forNode(node)?.capabilities?.revealLayout?.room?.(node)
   return polygon && polygon.length >= 3 && polygon.every(isPt) ? polygon : null
 }
 
 /** The line a node bounds rooms along, as its kind declares it (`capabilities.revealLayout.line`). */
 function lineOf(node: AnyNode): readonly [Pt, Pt] | null {
-  const line = nodeRegistry.get(node.type)?.capabilities?.revealLayout?.line?.(node)
+  const line = nodeRegistry.forNode(node)?.capabilities?.revealLayout?.line?.(node)
   return line && isPt(line[0]) && isPt(line[1]) ? line : null
 }
 
@@ -518,7 +518,7 @@ export function commitChangeCandidates(
     const was = before.nodes[id as AnyNodeId]
     const node = current.nodes[id as AnyNodeId]
     if (!(was && node) || was === node) continue
-    if (nodeRegistry.get(node.type)?.capabilities?.reveal?.phase !== 'furnishing') continue
+    if (nodeRegistry.forNode(node)?.capabilities?.reveal?.phase !== 'furnishing') continue
     const placed = (value: AnyNode, key: string) =>
       (value as unknown as Record<string, unknown>)[key]
     const moved =
@@ -603,7 +603,7 @@ export function commitEditCandidates(
     const node = current.nodes[id as AnyNodeId]
     const derived = derivedWrites?.get(id as AnyNodeId)
     if (!(was && node) || was === node || derived === 'all' || isDerivedNode(node)) continue
-    const fields = nodeRegistry.get(node.type)?.capabilities?.revealOnEdit
+    const fields = nodeRegistry.forNode(node)?.capabilities?.revealOnEdit
     const edited = fields?.some(
       (field) =>
         !derived?.has(field) &&
@@ -650,7 +650,7 @@ export function commitDeleteCandidates(
     const node = before.nodes[id as AnyNodeId]
     if (!node) continue
     deletedNodes.push(node)
-    if (node.parentId && nodeRegistry.get(node.type)?.capabilities?.revealLayout) {
+    if (node.parentId && nodeRegistry.forNode(node)?.capabilities?.revealLayout) {
       goingLevels.add(node.parentId)
     }
   }

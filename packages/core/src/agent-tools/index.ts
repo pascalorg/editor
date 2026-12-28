@@ -32,6 +32,7 @@ import { paintTool } from './paint'
 import { placeInRoomTool } from './place-in-room'
 import { placeItemsTool } from './place-items'
 import { addPlantingTool } from './planting'
+import { queryBimTool } from './query-bim'
 import { addRockTool } from './rock'
 import { createRoofTool, moveRoofsToRoofLevelTool } from './roofs'
 import { ROOM_TOOL_CONTRACTS } from './room-structure'
@@ -73,6 +74,7 @@ export * from './paint'
 export * from './place-items'
 export * from './planting'
 export * from './project-files'
+export * from './query-bim'
 export * from './refusal'
 export * from './retired'
 export * from './rock'
@@ -140,6 +142,7 @@ export const AGENT_TOOL_CONTRACTS = [
   setFinishScriptTool,
   getSourceTool,
   findByTypeTool,
+  queryBimTool,
   editCollectionTool,
   listCollectionsTool,
   clearSceneTool,

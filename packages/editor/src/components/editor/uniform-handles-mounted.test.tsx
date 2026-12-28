@@ -34,8 +34,11 @@ import { Window } from 'happy-dom'
 import { act, createElement } from 'react'
 import { createRoot as createDomRoot } from 'react-dom/client'
 import { Object3D } from 'three'
+import { GROUP_MOVE_DRAG_LABEL } from '../../lib/contextual-help'
 import { withGizmoHandles } from '../../lib/gizmo-handles'
+import { documentFrameMatrix } from '../../lib/handle-frame'
 import useEditor from '../../store/use-editor'
+import useInteractionScope from '../../store/use-interaction-scope'
 import { sceneLayout } from '../../store/view-layout'
 import { compiledNode } from '../../test-utils/compiled-node'
 import { FloorplanHandleLayer } from '../editor-2d/floorplan-handle-layer'
@@ -126,7 +129,8 @@ beforeEach(() => {
   restoreRegistry = nodeRegistry._snapshot()
   registerNode({
     kind: 'column',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 4,
     schema: ColumnNode,
     category: 'structure',
     defaults: () => ColumnNode.parse({}),
@@ -297,7 +301,13 @@ describe('mounted plan layer', () => {
     ) =>
       act(async () => {
         target.dispatchEvent(
-          new dom.PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }) as never,
+          new dom.PointerEvent(type, {
+            bubbles: true,
+            button: 0,
+            buttons: 1,
+            clientX: x,
+            clientY: y,
+          }) as never,
         )
       })
     const handleAt: Record<Kind, [number, number]> = {
@@ -433,11 +443,23 @@ describe('mounted 3D rig', () => {
     const move = (at: [number, number]) =>
       act(async () => {
         const [clientX, clientY] = toClient(at)
-        dom.dispatchEvent(new dom.PointerEvent('pointermove', { clientX, clientY }) as never)
-        jest.runOnlyPendingTimers()
+        dom.dispatchEvent(
+          new dom.PointerEvent('pointermove', { buttons: 1, clientX, clientY }) as never,
+        )
+        jest.advanceTimersByTime(20)
       })
     try {
       expect(handles()).toHaveLength(kind === 'gizmo' ? 2 : 4)
+      // A pasted object is carried as a selection: its own handles step aside until it is set down.
+      const shown = handles().length
+      expect(shown).toBeGreaterThan(0)
+      const scope = useInteractionScope.getState()
+      await act(async () =>
+        scope.begin({ kind: 'handle-drag', nodeId: columnId, handle: GROUP_MOVE_DRAG_LABEL }),
+      )
+      expect(handles()).toHaveLength(0)
+      await act(async () => scope.end())
+      expect(handles()).toHaveLength(shown)
       await exercise(
         kind,
         '3d',
@@ -465,6 +487,65 @@ describe('mounted 3D rig', () => {
       host.remove()
     }
   })
+})
+
+test('what stands in a compiled node keeps its handles on the canvas, where the node is', async () => {
+  const { createRoot, extend } = await import('@react-three/fiber')
+  const three = await import('three')
+  extend(three as never)
+  jest.useFakeTimers()
+  // A compiled node has only a stand-in, which is on no canvas; its storey is a mounted group.
+  const host = ColumnNode.parse({ parentId: LEVEL, position: [2, 0, 3] })
+  const { nodes, rootNodeIds } = useScene.getState()
+  useScene.getState().setScene(
+    {
+      ...nodes,
+      [host.id]: { ...host, children: [columnId] } as unknown as AnyNode,
+      [LEVEL]: { ...nodes[LEVEL as AnyNodeId]!, children: [host.id] } as AnyNode,
+      [columnId]: { ...column(), parentId: host.id, position: [1, 0, 0] } as AnyNode,
+    },
+    rootNodeIds,
+  )
+  const fixture = compiledNode(host.id, 'column', LEVEL)
+  const level = new Object3D()
+  sceneRegistry.nodes.set(LEVEL, level)
+  sceneRegistry.nodes.set(columnId, new Object3D())
+  useEditor.setState({ isFloorplanHovered: false } as never)
+  const root = createRoot({} as HTMLCanvasElement)
+  try {
+    expect(sceneRegistry.nodes.get(host.id)).toBe(fixture.object)
+    await root.configure({
+      gl: { render() {}, setSize() {}, setPixelRatio() {} } as never,
+      frameloop: 'never',
+      size: { width: 100, height: 100, top: 0, left: 0 },
+    })
+    let store: ReturnType<typeof root.render> | undefined
+    await act(async () => {
+      store = root.render(
+        createElement(
+          'group',
+          null,
+          createElement('primitive', { object: level }),
+          createElement(NodeArrowHandles),
+        ),
+      )
+    })
+    await act(async () => store?.getState().advance(performance.now()))
+    const rig = level.children[0]
+    expect(rig?.children.length).toBeGreaterThan(0)
+    const at = documentFrameMatrix(columnId)
+    level.updateWorldMatrix(true, true)
+    expect(rig!.matrixWorld.elements[12]).toBeCloseTo(at.elements[12]!)
+    expect(rig!.matrixWorld.elements[14]).toBeCloseTo(at.elements[14]!)
+    expect(fixture.materializations()).toBe(0)
+  } finally {
+    await act(async () => root.unmount())
+    jest.runOnlyPendingTimers()
+    jest.useRealTimers()
+    sceneRegistry.nodes.delete(LEVEL)
+    sceneRegistry.nodes.delete(columnId)
+    fixture.dispose()
+  }
 })
 
 function configureGizmo(kind: Kind) {

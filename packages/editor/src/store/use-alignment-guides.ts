@@ -59,7 +59,13 @@ const useAlignmentGuides = create<AlignmentGuidesState>((set) => ({
   set: (guides) => set((s) => (guides.length === 0 && s.guides.length === 0 ? s : { guides })),
   setDraft: (draft) => set({ guides: [], draft, bindingSnap: null }),
   setBindingSnap: (bindingSnap) => set({ bindingSnap }),
-  clear: () => set({ guides: [], draft: null, bindingSnap: null }),
+  // A drag clears at every move where nothing lines up: an empty store stays as it is.
+  clear: () =>
+    set((s) =>
+      s.guides.length === 0 && !s.draft && !s.bindingSnap
+        ? s
+        : { guides: [], draft: null, bindingSnap: null },
+    ),
 }))
 
 export default useAlignmentGuides

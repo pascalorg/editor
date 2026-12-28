@@ -2,16 +2,14 @@ import type { NodePort } from '../../registry/types'
 import type { DuctFittingNode } from '../../schema/nodes/duct-fitting'
 import { type Point, scale, transformPorts } from './math'
 
-const INCHES_TO_METERS = 0.0254
-
 /**
  * Collar stub length in meters — how far each port sticks out from the
  * fitting's junction center. Scales with the duct so big trunks get
  * proportionally longer collars, with a floor so 4" fittings stay
  * grabbable.
  */
-export function fittingLegLength(diameterInches: number): number {
-  const radius = (diameterInches * INCHES_TO_METERS) / 2
+export function fittingLegLength(diameterM: number): number {
+  const radius = diameterM / 2
   return Math.max(0.14, radius * 2.5)
 }
 

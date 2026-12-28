@@ -64,7 +64,7 @@ function fixture(doc = new SceneDocument()) {
 function assembly(doc: SceneDocument, typeId: string, localPosition: [number, number, number]) {
   const part = { partId: 'box', typeId, bimClass: 'communications-appliance', namePattern: 'Box' }
   return defineElementType(doc, {
-    bimClass: 'assembly',
+    bimClass: 'communications-appliance',
     shape: { kind: 'none' },
     parts: [{ ...part, localPosition, localRotation: [0, 0, 0] }],
   }).node

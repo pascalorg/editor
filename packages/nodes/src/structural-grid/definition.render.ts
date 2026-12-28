@@ -38,7 +38,7 @@ export const structuralGridRenderDefinition: NodeRenderDefinition<typeof Structu
   floorplanScope: 'building',
   floorplan: buildStructuralGridFloorplan,
   presentation: {
-    label: 'Structural Grid',
+    label: 'Structural grid',
     description: 'Persistent construction grid axis with identification bubbles.',
     icon: { kind: 'url', src: '/icons/structural-grid.webp' },
     paletteSection: 'structure',

@@ -1,11 +1,20 @@
 import { z } from 'zod'
 import { type Recipe, RecipeSchema } from '../../procedural-items/recipe'
+import { Assembly } from '../assembly'
 import { BaseNode, nodeType, objectId } from '../base'
+import { CommonProperties, NativeShapeSource } from '../construction-properties'
 import { CutShape } from '../cut'
+import {
+  ELEMENT_BASE_KINDS,
+  type ElementBaseKinds,
+  isNativeConstruction,
+  nativeKindFor,
+} from '../element-base-kinds'
 import { BimClass, FREE_ELEMENT_CLASSES, HeldOrProxyClass } from '../element-classes'
 import { GeometryScriptSource } from '../geometry-source'
 import { Binding, PlanBinding, ShowOnLevels, SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
+import { ProfileSet } from '../profile'
 
 export const Vec3 = z.tuple([z.number(), z.number(), z.number()])
 export type Vec3 = z.infer<typeof Vec3>
@@ -241,30 +250,66 @@ export const ElementAddress = z.object({
 })
 export type ElementAddress = z.infer<typeof ElementAddress>
 
-export const ElementTypeNode = BaseNode.extend({
+const BuildUpFields = {
+  layerSet: Assembly.refine(
+    (set) => set.layers.some((layer) => layer.thickness > 0),
+    'A layer set needs a positive body thickness',
+  ).optional(),
+  profileSet: ProfileSet.optional(),
+}
+
+const TypeFields = BaseNode.extend({
   id: objectId('element-type'),
   type: nodeType('element-type'),
   scale: z.never().optional(),
   bimClass: BimClass,
   predefinedType: z.string().optional(),
-  shapeSource: ElementShapeSource,
+  ...CommonProperties.shape,
+  ...BuildUpFields,
+  shapeSource: z.union([ElementShapeSource, NativeShapeSource]),
   paramSchema: z.array(ParamSpec).default([]),
   params: params.default({}),
   slots: slots.default({}),
   contracts: ElementContracts.optional(),
   aperture: CutShape.optional(),
   parts: z.array(AssemblyPartSpec).optional(),
-})
-  .superRefine((node, ctx) => {
-    if (node.parentId !== null)
-      ctx.addIssue({ code: 'custom', path: ['parentId'], message: 'Element types must be roots' })
-    if (new Set(node.parts?.map((part) => part.partId)).size !== (node.parts?.length ?? 0))
-      ctx.addIssue({ code: 'custom', message: 'Duplicate assembly partId' })
-  })
-  .meta({ dirtyTracking: false })
+}).superRefine(checkTypeInvariants)
+
+export function constructionTypeSchema(kinds: ElementBaseKinds) {
+  return TypeFields.superRefine((node, ctx) => {
+    if (!isNativeConstruction(node)) return
+    try {
+      nativeKindFor(node.bimClass, node.shapeSource.recipeId, kinds)
+    } catch {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['shapeSource'],
+        message: 'Native type recipe does not match its class',
+      })
+    }
+  }).meta({ dirtyTracking: false })
+}
+export const ElementTypeNode = constructionTypeSchema(ELEMENT_BASE_KINDS)
 export type ElementTypeNode = z.infer<typeof ElementTypeNode>
 export type ElementTypeId = ElementTypeNode['id']
 export const ElementBaseShape = {
+  ...CommonProperties.shape,
+  // Missing inherits. Null explicitly uses the native dimensions without a set.
+  layerSet: BuildUpFields.layerSet.nullable(),
+  profileSet: BuildUpFields.profileSet.nullable(),
+  // When a previously empty type first supplies a body, its inverse is
+  // just the empty type. The former dimensions belong to this occurrence.
+  untypedBody: z
+    .strictObject({
+      assembly: Assembly.optional(),
+      section: ProfileSet.optional(),
+      width: z.number().finite().optional(),
+      depth: z.number().finite().optional(),
+      thickness: z.number().finite().optional(),
+      deckThickness: z.number().finite().optional(),
+      shingleThickness: z.number().finite().optional(),
+    })
+    .optional(),
   surfaceBinding: SurfaceBinding.optional(),
   /** Authored turn about the normal; the binding derives the remaining pose. */
   surfaceRotation: z.number().finite().optional(),
@@ -292,7 +337,7 @@ export const ElementBaseShape = {
   children: z.array(z.string()).default([]),
 }
 
-function checkElementInvariants(
+export function checkElementInvariants(
   node: {
     parentId: string | null
     containedIn: string | null
@@ -322,5 +367,63 @@ export const ClassElementNode = BaseNode.extend({
   ...ElementBaseShape,
 }).superRefine(checkElementInvariants)
 export type ClassElementNode = z.infer<typeof ClassElementNode>
-export type ElementLike = ElementNode | ClassElementNode
+type GeneralStructure = Extract<
+  import('../types').AnyNode,
+  {
+    type:
+      | 'slab'
+      | 'column'
+      | 'beam'
+      | 'wall'
+      | 'door'
+      | 'window'
+      | 'chimney'
+      | 'roof'
+      | 'stair'
+      | 'pipe-segment'
+      | 'duct-segment'
+      | 'pipe-fitting'
+      | 'duct-fitting'
+    shapeSource?: ElementShapeSource
+  }
+>
+export type ElementLike = ElementNode | ClassElementNode | GeneralStructure
+export type StructuralNode =
+  | import('./stair').StairNode
+  | import('./stair-segment').StairSegmentNode
+  | import('./elevator').ElevatorNode
+  | import('./wall').WallNode
+  | import('./door').DoorNode
+  | import('./window').WindowNode
+  | import('./roof-vent').RoofVentNode
+  | import('./cupola').CupolaNode
+  | import('./chimney').ChimneyNode
+  | import('./solar-panel').SolarPanelNode
+  | import('./skylight').SkylightNode
+  | import('./downspout').DownspoutNode
+  | import('./gutter').GutterNode
+  | import('./roof-segment').RoofSegmentNode
+  | import('./roof').RoofNode
+  | import('./slab').SlabNode
+  | import('./column').ColumnNode
+  | import('./beam').BeamNode
+  | import('./pipe-segment').PipeSegmentNode
+  | import('./duct-segment').DuctSegmentNode
+  | import('./pipe-fitting').PipeFittingNode
+  | import('./duct-fitting').DuctFittingNode
+  | import('./pipe-trap').PipeTrapNode
+  | import('./duct-terminal').DuctTerminalNode
+  | import('./hvac-equipment').HvacEquipmentNode
+  | import('./lineset').LinesetNode
+  | import('./liquid-line').LiquidLineNode
 export type ElementNodeId = ElementLike['id']
+
+export function checkTypeInvariants(
+  node: { parentId: string | null; parts?: AssemblyPartSpec[] },
+  ctx: z.RefinementCtx,
+) {
+  if (node.parentId !== null)
+    ctx.addIssue({ code: 'custom', path: ['parentId'], message: 'Element types must be roots' })
+  if (new Set(node.parts?.map((part) => part.partId)).size !== (node.parts?.length ?? 0))
+    ctx.addIssue({ code: 'custom', message: 'Duplicate assembly partId' })
+}

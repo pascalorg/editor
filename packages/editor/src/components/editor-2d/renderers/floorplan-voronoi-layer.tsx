@@ -1,6 +1,6 @@
 'use client'
 
-import { collectLevelWallSegments, useScene, WALL_SNAP_DISTANCE_M } from '@pascal-app/core'
+import { collectLevelWallSegments, TUNING, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { memo, useMemo } from 'react'
 import useEditor from '../../../store/use-editor'
@@ -9,7 +9,7 @@ import useEditor from '../../../store/use-editor'
  * Dev-only 2D debug overlay for the opening (door / window) wall snap.
  *
  * The snap (`findClosestWallInPlan`) attaches to a wall when the cursor is
- * within `WALL_SNAP_DISTANCE_M` of the wall's centerline, picking the
+ * within `TUNING.wall.openingHost` of the wall's centerline, picking the
  * nearest such wall. The set of points within that radius of a segment is a
  * **capsule** (stadium): a band of half-width = the snap radius along the
  * wall, with semicircular caps at each end. That capsule IS the wall's
@@ -64,7 +64,7 @@ export const FloorplanVoronoiLayer = memo(function FloorplanVoronoiLayer() {
     const segments = collectLevelWallSegments(useScene.getState().nodes, selectedLevelId)
     if (segments.length === 0) return null
 
-    const R = WALL_SNAP_DISTANCE_M
+    const R = TUNING.wall.openingHost
     const r = R.toFixed(3)
     return segments.map((s) => {
       // Capsule outline. Normal = dir rotated +90° = (-dirY, dirX). Offset the

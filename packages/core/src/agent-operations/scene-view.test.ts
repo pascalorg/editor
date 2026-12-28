@@ -25,8 +25,8 @@ import {
   WindowNode,
   ZoneNode,
 } from '../schema'
+import { pointInPolygon } from '../services/plan-geometry'
 import { VIEW_SCENE_CASES, viewSceneCaseProblems } from './__fixtures__/view-scene-cases'
-import { pointInPolygon } from './plan-geometry'
 import {
   photoCropSize,
   type SceneViewBox,

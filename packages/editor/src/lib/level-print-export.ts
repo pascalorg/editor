@@ -4,6 +4,7 @@ import {
   getLevelElevations,
   type LevelNode,
 } from '@pascal-app/core'
+import { isNativeStair } from '@pascal-app/core/schema'
 import { disposeObject3DResources } from '@pascal-app/viewer'
 import { type Zippable, zipSync } from 'fflate'
 import * as THREE from 'three'
@@ -127,7 +128,7 @@ function levelAncestors(levelId: string, nodes: Record<string, AnyNode>): Set<st
 
 function isSpanningNode(node: AnyNode, ownerLevelId: string | null): boolean {
   if (node.type === 'elevator') return true
-  if (node.type !== 'stair') return false
+  if (!isNativeStair(node)) return false
 
   const fromLevelId = node.fromLevelId ?? ownerLevelId
   const toLevelId = node.toLevelId

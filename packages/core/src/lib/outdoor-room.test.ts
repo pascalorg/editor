@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'bun:test'
+import { enclosed } from '../commands/structure/__fixtures__/enclosed-room'
 import { setZoneIntent } from '../commands/structure/set-zone-intent'
 import { applyToScratch, structureChangeBatch } from '../commands/structure/shared'
-import { enclosed } from '../commands/structure/structure.test'
+import { indexedNodeRecord } from '../runtime/node-queries'
 import { type AnyNode, type AnyNodeId, type SlabNode, WallNode, type ZoneNode } from '../schema'
 import type { BeamNode } from '../schema/nodes/beam'
 import type { ColumnNode } from '../schema/nodes/column'
 import { railingWallDefaults } from '../schema/nodes/railing-wall'
 import { derivedDeletionIntent } from '../store/derived-node-guard'
+import { initializeWallLayout } from '../systems/wall/wall-authoring'
 import { getWallThickness } from '../systems/wall/wall-footprint'
 import { planSeparatorInsertion } from '../systems/wall/wall-topology'
 import { beamBottomElevation } from './beam'
@@ -71,6 +73,7 @@ function withPorch() {
     expect(plan).not.toBeNull()
     next = applyToScratch(next, plan!.changes)
   }
+  initializeWallLayout(Object.values(next))
   return settle(nodes, next)
 }
 
@@ -153,6 +156,7 @@ function withRailings(railed: ReadonlySet<number>) {
     })
     next = applyToScratch(next, plan!.changes)
   })
+  initializeWallLayout(Object.values(next))
   return settle(nodes, next)
 }
 
@@ -669,6 +673,48 @@ describe('openPlanRoomGroups', () => {
   const map = (...list: ZoneNode[]) =>
     Object.fromEntries(list.map((z) => [z.id, z])) as Record<string, AnyNode>
 
+  test('grouping a long open plan reads a bounded number of room records', () => {
+    const rooms = Array.from({ length: 500 }, (_, index) =>
+      zone({
+        id: `zone_${index}`,
+        boundarySeparatorIds: [
+          ...(index ? [`sep_${index - 1}`] : []),
+          ...(index < 499 ? [`sep_${index}`] : []),
+        ],
+      }),
+    )
+    let reads = 0
+    const nodes = new Proxy(map(...rooms), {
+      get(target, key, receiver) {
+        reads++
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    const groups = openPlanRoomGroups(nodes)
+    expect(groups.size).toBe(rooms.length)
+    expect(new Set(groups.values())).toEqual(new Set(['zone_0']))
+    expect(reads).toBeLessThanOrEqual(rooms.length * 3)
+  })
+
+  test('direct room queries use the retained zone index', () => {
+    const a = zone({ id: 'zone_a', boundarySeparatorIds: ['shared'] })
+    const b = zone({ id: 'zone_b', boundarySeparatorIds: ['shared'] })
+    const records = map(a, b)
+    let scans = 0
+    const nodes = indexedNodeRecord(
+      (id) => records[id],
+      () => [a, b],
+      () => {
+        scans++
+        return Object.keys(records)
+      },
+      true,
+    )
+    expect(isOpenAirRoom(nodes, a)).toBe(false)
+    expect(openPlanRoomGroups(nodes).get(b.id)).toBe(a.id)
+    expect(scans).toBe(0)
+  })
+
   test('two indoor rooms sharing a separator are one group', () => {
     const a = zone({ id: 'zone_a', boundarySeparatorIds: ['separator_1'] })
     const b = zone({ id: 'zone_b', boundarySeparatorIds: ['separator_1'] })
@@ -715,4 +761,48 @@ describe('openPlanRoomGroups', () => {
     const groups = openPlanRoomGroups(map(a, b))
     expect(groups.size).toBe(0)
   })
+})
+
+test('a stock beam keeps an edited material and a cleared size on the next room pass', () => {
+  const nodes = withPorch()
+  const beam = beams(nodes, porchOf(nodes).id)[0]!
+  const changed = edit(nodes, beam.id, { material: 'steel', size: undefined })
+  const settled = settle(nodes, changed)
+  expect(settled[beam.id]).toMatchObject({ material: 'steel' })
+  expect((settled[beam.id] as BeamNode).size).toBeUndefined()
+})
+
+test('a single copied member is independent of the porch that generated it', async () => {
+  const { copyNodeWithRelations } = await import('../utils/clone-scene-graph')
+  const nodes = withPorch()
+  const zone = porchOf(nodes)
+  const beam = beams(nodes, zone.id)[0]!
+  const ids = new Map([[beam.id as string, 'beam_copy']])
+  const free = copyNodeWithRelations(beam, ids, { keepExternalParent: true })
+  expect(porchPartOf(free)).toBeNull()
+  expect(free.metadata).not.toHaveProperty('porchSeed')
+  ids.set(zone.id, 'zone_copy')
+  const linked = copyNodeWithRelations(beam, ids)
+  expect(porchPartOf(linked)?.porchOf).toBe('zone_copy')
+  expect(porchPartOf(beam)?.porchOf).toBe(zone.id)
+})
+
+test('a replay that carries the automatic room places it beside its surfaces in the same order', async () => {
+  const { reconcileStructureWithStableIds } = await import('../utils/structure-id')
+  const { nodes } = enclosed()
+  const level = nodes[LEVEL]!
+  if (level.type !== 'level') throw Error('Missing level')
+  const walls = Object.values(nodes).filter((node) => node.type === 'wall')
+  const base = Object.fromEntries(walls.map((wall) => [wall.id, wall])) as Record<string, AnyNode>
+  base[LEVEL] = { ...level, children: walls.map((wall) => wall.id) }
+  const result = reconcileStructureWithStableIds({ nodes: base, previousNodes: base }).nodes
+  const room = zones(result)[0]!
+  expect(room.autoFromWalls).toBe(true)
+  const carried = {
+    ...base,
+    [LEVEL]: { ...level, children: [...walls.map((wall) => wall.id), room.id] },
+    [room.id]: room,
+  }
+  const replay = reconcileStructureWithStableIds({ nodes: carried, previousNodes: base }).nodes
+  expect(replay[LEVEL]).toEqual(result[LEVEL])
 })

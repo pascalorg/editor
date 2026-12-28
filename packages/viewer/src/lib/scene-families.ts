@@ -27,7 +27,7 @@ export const VIEWER_FAMILIES = [
  * geometry, so hosts can offer "other" before its opt-in plugin has loaded.
  */
 export function familyForNode(node: AnyNode, draws?: boolean): string | undefined {
-  const definition = nodeRegistry.get(node.type)
+  const definition = nodeRegistry.forNode(node)
   const viewer = definition?.extensions?.['pascal:viewer'] as { family?: string | null } | undefined
   if (viewer?.family === null) return undefined
   if (typeof viewer?.family === 'string') return viewer.family

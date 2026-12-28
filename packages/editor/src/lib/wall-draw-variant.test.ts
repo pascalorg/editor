@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { emitter } from '@pascal-app/core'
 import useEditor from '../store/use-editor'
 import { CONTINUATION_PROFILES } from './continuation'
+import { useDrawingFamilyPreview } from './drawing-family-preview'
 import { toolHudTitle } from './hud-title'
 import {
   getWallDrawVariant,
@@ -11,6 +12,7 @@ import {
 } from './wall-draw-variant'
 
 afterEach(() => {
+  useDrawingFamilyPreview.setState({ preview: null })
   useEditor.getState().setContinuation('wall', 'room')
   useEditor.getState().armToolMode({ mode: 'select' })
 })
@@ -51,8 +53,17 @@ describe('Rooms variants', () => {
       selectWallDrawVariant('walls')
       expect(cancels).toBe(0)
       useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
+      // Nothing started yet: a cancel would put the tool down.
+      selectWallDrawVariant('polygon')
+      expect(cancels).toBe(0)
+      useDrawingFamilyPreview.setState({
+        preview: { points: [[0, 0, 0]] } as unknown as ReturnType<
+          typeof useDrawingFamilyPreview.getState
+        >['preview'],
+      })
       selectWallDrawVariant('rectangle')
       expect(cancels).toBe(1)
+      expect(useEditor.getState().tool).toBe('wall')
       selectWallDrawVariant('rectangle')
       expect(cancels).toBe(1)
     } finally {

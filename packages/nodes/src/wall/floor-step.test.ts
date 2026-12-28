@@ -1,29 +1,72 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
+  calculateLevelMiters,
   computeWallSlabSupport,
   ItemNode,
   SlabNode,
   spatialGridManager,
   useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
   WallNode,
   type WallTrimConfig,
+  type wallSupportForNodes,
   ZoneNode,
 } from '@pascal-app/core'
 import { floorStepFixture } from '../../../core/src/systems/slab/__fixtures__/floor-step'
 import { createSlabDependencyTracker } from '../slab/dependency-tracker'
-import { resetWallTreatmentLevels, updateWallTreatmentLevels } from './system'
-import {
-  buildWallTreatmentLevelData,
-  createWallTreatmentSelector,
-  useWallTreatmentLevelData,
-} from './treatment-level-data'
+import { treatmentProudKeys } from './treatment-level-data'
+
+function buildWallTreatmentLevelData(
+  _levelId: string,
+  walls: WallNode[],
+  offsets: number[],
+  supports: Map<string, ReturnType<typeof wallSupportForNodes>>,
+) {
+  return {
+    walls,
+    supports,
+    miterDataByProud: new Map(
+      treatmentProudKeys(offsets).map((offset) => [offset, calculateLevelMiters(walls, offset)]),
+    ),
+  }
+}
+
+import { mountWalls } from '../__tests__/compiled-scene'
+import { wallRenderDefinition } from './definition.render'
+import type { WallGeometryDeps } from './plain-geometry'
 import { buildTrimGeometry, wallTreatmentProudOffsets } from './treatments'
 
+// Count the actual support packets sent to the builder, including the face runs.
+async function mountedSupports(walls: WallNode[]) {
+  const view = await mountWalls(walls.map((w) => w.id))
+  const supports = new Map<string, NonNullable<WallGeometryDeps['support']>>()
+  const geometry = wallRenderDefinition.compiledGeometry
+  const original = geometry.dependencies
+  const reads = spyOn(geometry, 'dependencies').mockImplementation((node, ctx) => {
+    const deps = original(node, ctx)
+    supports.set(
+      node.id,
+      (deps as unknown as { workerInputs: WallGeometryDeps }).workerInputs.support!,
+    )
+    return deps
+  })
+  await view.settle()
+  expect(supports.size).toBe(walls.length)
+  reads.mockClear()
+  return {
+    supports,
+    reads,
+    settle: view.settle,
+    async close() {
+      reads.mockRestore()
+      await view.dispose()
+    },
+  }
+}
 const original = useScene.getState()
 afterEach(() => {
-  resetWallTreatmentLevels()
   spatialGridManager.clear()
   useScene.setState(original)
 })
@@ -61,22 +104,28 @@ test('each skirting sits on its room floor and stops at the floor opening', () =
   }
 })
 
-test('a floor edit invalidates the skirting selector once without changing the wall', () => {
+test('a floor edit invalidates the skirting selector once without changing the wall', async () => {
   const { divider, walls, slabs, nodes } = floorStepFixture()
   useScene.setState({ nodes, dirtyNodes: new Set(walls.map((wall) => wall.id)) })
   for (const node of Object.values(nodes)) spatialGridManager.handleNodeCreated(node, 'level_step')
-  updateWallTreatmentLevels()
-  const select = createWallTreatmentSelector(divider, [])
-  const before = select(useWallTreatmentLevelData.getState())!
-  const lower = { ...slabs[1]!, elevation: -0.6 }
-  useScene.setState({ nodes: { ...nodes, [lower.id]: lower }, dirtyNodes: new Set() })
-  spatialGridManager.handleNodeUpdated(lower, 'level_step')
-  updateWallTreatmentLevels()
-  const after = select(useWallTreatmentLevelData.getState())!
-  expect(after).not.toBe(before)
-  expect(after.supports!.get(divider.id)!.faceDatum.b[0]!.elevation).toBe(-0.6)
-  updateWallTreatmentLevels()
-  expect(select(useWallTreatmentLevelData.getState())).toBe(after)
+  const view = await mountedSupports(walls)
+  try {
+    const before = view.supports.get(divider.id)!
+    const lower = { ...slabs[1]!, elevation: -0.6 }
+    useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode(lower.id, { elevation: lower.elevation }),
+    )
+    spatialGridManager.handleNodeUpdated(lower, 'level_step')
+    await view.settle()
+    const after = view.supports.get(divider.id)!
+    expect(after).not.toBe(before)
+    expect(after.faceDatum.b[0]!.elevation).toBe(-0.6)
+    expect(view.reads.mock.calls.filter(([n]) => n.id === divider.id)).toHaveLength(1)
+    await view.settle()
+    expect(view.supports.get(divider.id)).toBe(after)
+  } finally {
+    await view.close()
+  }
 })
 
 test('moving and raising a door invalidate plate exposure even when the wall is unchanged', () => {
@@ -96,27 +145,27 @@ test('moving and raising a door invalidate plate exposure even when the wall is 
 })
 
 test('unrelated live transforms and scene edits do not recompute wall support', async () => {
-  const { spyOn } = await import('bun:test')
-  const { useLiveTransforms } = await import('@pascal-app/core')
   const { walls, nodes } = floorStepFixture()
   useScene.setState({ nodes, dirtyNodes: new Set(walls.map((wall) => wall.id)) })
   for (const node of Object.values(nodes)) spatialGridManager.handleNodeCreated(node, 'level_step')
-  updateWallTreatmentLevels()
-  const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
+  const view = await mountedSupports(walls)
+  const spy = view.reads
   try {
     for (let i = 0; i < 20; i++) {
       useLiveTransforms.getState().set('item_drag', { position: [i, 0, 0], rotation: 0 })
-      updateWallTreatmentLevels()
+      await view.settle()
     }
-    useScene.setState({ nodes: { ...nodes } })
-    updateWallTreatmentLevels()
+    useScene.getState().updateNode('level_step', { name: 'Renamed' })
+    await view.settle()
     expect(spy).not.toHaveBeenCalled()
     const wall = { ...walls[0]!, supportOffset: 0.1 }
-    useScene.setState({ nodes: { ...nodes, [wall.id]: wall } })
-    updateWallTreatmentLevels()
+    useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode(wall.id, { supportOffset: 0.1 }),
+    )
+    await view.settle()
     expect(spy).toHaveBeenCalledTimes(1)
   } finally {
-    spy.mockRestore()
+    await view.close()
     useLiveTransforms.getState().clearAll()
   }
 })
@@ -158,17 +207,16 @@ function farRoomScene(sharedLift = false) {
   }
   useScene.setState({ nodes, dirtyNodes: new Set([level.id]) })
   for (const node of Object.values(nodes)) spatialGridManager.handleNodeCreated(node, level.id)
-  updateWallTreatmentLevels()
   const walls = [...fx.walls, ...farWalls]
-  const supports = () => useWallTreatmentLevelData.getState().byLevelId.get(level.id)!.supports!
   const fresh = (wall: WallNode, edit: Record<string, AnyNode>) =>
     computeWallSlabSupport(wall, slabs, walls, undefined, undefined, 0, { ...nodes, ...edit })
-  return { ...fx, nodes, level, walls, slabs, supports, fresh }
+  return { ...fx, nodes, level, walls, slabs, fresh }
 }
 
-test('unrelated children and a far slab edit recompute only the walls near that slab', () => {
-  const { nodes, level, slabs } = farRoomScene()
-  const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
+test('unrelated children and a far slab edit recompute only the walls near that slab', async () => {
+  const { nodes, level, slabs, walls } = farRoomScene()
+  const view = await mountedSupports(walls)
+  const spy = view.reads
   try {
     const asset = {
       id: 'chair',
@@ -178,69 +226,65 @@ test('unrelated children and a far slab edit recompute only the walls near that 
       src: '/c.glb',
     }
     const item = ItemNode.parse({ id: 'item_unrelated', parentId: level.id, asset })
-    const withItem = {
-      ...nodes,
-      [item.id]: item,
-      [level.id]: { ...level, children: [...level.children, item.id] },
-    }
-    useScene.setState({ nodes: withItem, dirtyNodes: new Set() })
-    updateWallTreatmentLevels()
+    useScene.getState().createNode(item, level.id)
+    await view.settle()
     expect(spy).toHaveBeenCalledTimes(0)
     const raised = { ...slabs.at(-1)!, elevation: 0.35 }
-    useScene.setState({ nodes: { ...withItem, [raised.id]: raised }, dirtyNodes: new Set() })
+    useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode(raised.id, { elevation: raised.elevation }),
+    )
     spatialGridManager.handleNodeUpdated(raised, level.id)
-    updateWallTreatmentLevels()
+    await view.settle()
     expect(spy).toHaveBeenCalledTimes(4)
   } finally {
-    spy.mockRestore()
+    await view.close()
   }
 })
 
-test('shortening or removing a room separator updates the far exterior wall face datum', () => {
-  const { nodes, level, walls, boundary, supports, fresh } = farRoomScene()
+test('shortening or removing a room separator updates the far exterior wall face datum', async () => {
+  const { nodes, level, walls, boundary, fresh } = farRoomScene()
+  const view = await mountedSupports(walls)
+  const spy = view.reads
   const farWall = walls[1]! // x = 8, faces the low room (-0.4 m)
-  const datum = () => supports().get(farWall.id)!.faceDatum.a[0]!.elevation
+  const datum = () => view.supports.get(farWall.id)!.faceDatum.a[0]!.elevation
   expect(datum()).toBeCloseTo(-0.4, 6)
-  const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
   try {
     // A shortened separator merges both rooms; the higher room wins the tie-break.
     useLiveNodeOverrides.getState().set(boundary.id, { end: [4, 2] })
     useScene.setState({ dirtyNodes: new Set() })
-    updateWallTreatmentLevels()
+    await view.settle()
     const shortened = fresh(farWall, { [boundary.id]: { ...boundary, end: [4, 2] } as AnyNode })
     expect(datum()).toBeCloseTo(0.05, 6)
     expect(datum()).toBeCloseTo(shortened.faceDatum.a[0]!.elevation, 6)
     expect(spy).toHaveBeenCalledTimes(4) // the merged room's walls, not the far room's
     useLiveNodeOverrides.getState().clear(boundary.id)
-    updateWallTreatmentLevels()
+    await view.settle()
     expect(datum()).toBeCloseTo(-0.4, 6)
-    const { [boundary.id]: _removed, ...withoutSeparator } = nodes
-    const children = level.children.filter((id) => id !== boundary.id)
     spy.mockClear()
-    const next = { ...withoutSeparator, [level.id]: { ...level, children } }
-    useScene.setState({ nodes: next, dirtyNodes: new Set() })
-    updateWallTreatmentLevels()
+    useScene.getState().deleteNode(boundary.id)
+    await view.settle()
     expect(datum()).toBeCloseTo(0.05, 6)
     expect(spy).toHaveBeenCalledTimes(4)
   } finally {
-    spy.mockRestore()
+    await view.close()
     useLiveNodeOverrides.getState().clearAll()
   }
 })
 
-test('a topology change recomputes the level when a base plate lift is automatic', () => {
-  const { walls, boundary, supports, fresh } = farRoomScene(true)
-  const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
+test('a topology change recomputes the level when a base plate lift is automatic', async () => {
+  const { walls, boundary, fresh } = farRoomScene(true)
+  const view = await mountedSupports(walls)
+  const spy = view.reads
   try {
     useLiveNodeOverrides.getState().set(boundary.id, { end: [4, 2] })
     useScene.setState({ dirtyNodes: new Set() })
-    updateWallTreatmentLevels()
+    await view.settle()
     expect(spy).toHaveBeenCalledTimes(walls.length)
     const edit = { [boundary.id]: { ...boundary, end: [4, 2] } as AnyNode }
     for (const wall of walls)
-      expect(supports().get(wall.id)!.faceDatum).toEqual(fresh(wall, edit).faceDatum)
+      expect(view.supports.get(wall.id)!.faceDatum).toEqual(fresh(wall, edit).faceDatum)
   } finally {
-    spy.mockRestore()
+    await view.close()
     useLiveNodeOverrides.getState().clearAll()
   }
 })
@@ -251,6 +295,7 @@ test('floor-length windows expose plate steps and invalidate plate partitions', 
   const { divider, nodes, door, slabs, level } = floorStepFixture()
   const window = WindowNode.parse({
     ...door,
+    shapeSource: undefined,
     id: 'window_step',
     type: 'window',
     openingKind: 'window',
@@ -284,6 +329,7 @@ test('low-side skirting stops at floor-length windows and continues below high s
   const support = computeWallSlabSupport(divider, slabs, walls, undefined, undefined, 0, nodes)
   const window = WindowNode.parse({
     ...door,
+    shapeSource: undefined,
     id: 'window_step',
     type: 'window',
     openingKind: 'window',

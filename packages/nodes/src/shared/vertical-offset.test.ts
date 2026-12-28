@@ -8,7 +8,7 @@ import {
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { linkedPortFixture } from '../__tests__/linked-ports'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
-import { type DuctProfile, planElbowAtPort, profileDiameterIn } from './auto-fitting'
+import { type DuctProfile, planElbowAtPort, profileDiameterM } from './auto-fitting'
 import { planVerticalOffsets as storedPlan } from './vertical-offset'
 
 // These pre-link geometry fixtures describe welded joints. Author them once before editing.
@@ -19,7 +19,12 @@ function planVerticalOffsets(args: Parameters<typeof storedPlan>[0]) {
 
 type Point = [number, number, number]
 
-const RECT_PROFILE: DuctProfile = { shape: 'rect', diameter: 6, width: 14, height: 8 }
+const RECT_PROFILE: DuctProfile = {
+  shape: 'rect',
+  diameter: 6 * 0.0254,
+  width: 14 * 0.0254,
+  height: 8 * 0.0254,
+}
 
 function distSq(a: readonly number[], b: readonly number[]): number {
   const dx = a[0]! - b[0]!
@@ -37,9 +42,9 @@ function rectRun(path: Point[]): DuctSegmentNode {
     name: 'Trunk',
     path,
     shape: 'rect',
-    diameter: 6,
-    width: 14,
-    height: 8,
+    diameter: 6 * 0.0254,
+    width: 14 * 0.0254,
+    height: 8 * 0.0254,
     roll: 0,
     ductMaterial: 'sheet-metal',
     insulationR: 0,
@@ -55,24 +60,13 @@ function runConnection(run: DuctSegmentNode): PortConnection {
   }
 }
 
-function runPort(run: DuctSegmentNode, point: Point, direction: Point): ScenePort {
-  return {
-    id: 'end',
-    nodeId: run.id,
-    position: point,
-    direction,
-    diameter: 12,
-    system: 'supply',
-  }
-}
-
 function portLike(position: Point, direction: Point): ScenePort {
   return {
     id: 'x',
     nodeId: 'x' as AnyNode['id'],
     position,
     direction,
-    diameter: 12,
+    diameter: 12 * 0.0254,
     system: 'supply',
   }
 }
@@ -104,7 +98,6 @@ describe('planVerticalOffsets', () => {
       dy,
       profile: RECT_PROFILE,
       connections: [runConnection(partner)],
-      scenePorts: [runPort(partner, [0, y, 0], [1, 0, 0])],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [partner.id]: partner as AnyNode,
@@ -126,10 +119,10 @@ describe('planVerticalOffsets', () => {
       name: 'Old elbow',
       fittingType: 'elbow',
       shape: 'rect',
-      width: 8,
-      height: 4,
-      diameter: profileDiameterIn({ ...RECT_PROFILE, width: 8, height: 4 }),
-      diameter2: profileDiameterIn({ ...RECT_PROFILE, width: 8, height: 4 }),
+      width: 8 * 0.0254,
+      height: 4 * 0.0254,
+      diameter: profileDiameterM({ ...RECT_PROFILE, width: 8 * 0.0254, height: 4 * 0.0254 }),
+      diameter2: profileDiameterM({ ...RECT_PROFILE, width: 8 * 0.0254, height: 4 * 0.0254 }),
       ductMaterial: 'sheet-metal',
       system: 'supply',
       position: [0, 0, 0],
@@ -147,7 +140,6 @@ describe('planVerticalOffsets', () => {
       dy: 1.2,
       profile: RECT_PROFILE,
       connections: [fittingConnection(elbow)],
-      scenePorts: [{ ...inlet, nodeId: elbow.id }],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [elbow.id]: elbow as AnyNode,
@@ -164,7 +156,7 @@ describe('planVerticalOffsets', () => {
       shape: 'rect',
       width: RECT_PROFILE.width,
       height: RECT_PROFILE.height,
-      diameter: profileDiameterIn(RECT_PROFILE),
+      diameter: profileDiameterM(RECT_PROFILE),
     })
     expect(elbowUpdate?.data.rotation).toBeDefined()
     expect(elbowUpdate?.data.angle).toBeDefined()
@@ -179,10 +171,10 @@ describe('planVerticalOffsets', () => {
       name: 'Angled elbow',
       fittingType: 'elbow',
       shape: 'rect',
-      width: 8,
-      height: 4,
-      diameter: profileDiameterIn({ ...RECT_PROFILE, width: 8, height: 4 }),
-      diameter2: profileDiameterIn({ ...RECT_PROFILE, width: 8, height: 4 }),
+      width: 8 * 0.0254,
+      height: 4 * 0.0254,
+      diameter: profileDiameterM({ ...RECT_PROFILE, width: 8 * 0.0254, height: 4 * 0.0254 }),
+      diameter2: profileDiameterM({ ...RECT_PROFILE, width: 8 * 0.0254, height: 4 * 0.0254 }),
       ductMaterial: 'sheet-metal',
       system: 'supply',
       position: [0, 0, 0],
@@ -205,7 +197,6 @@ describe('planVerticalOffsets', () => {
       dy: 1.2,
       profile: RECT_PROFILE,
       connections: [fittingConnection(elbow)],
-      scenePorts: [{ ...outlet, nodeId: elbow.id }],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [elbow.id]: elbow as AnyNode,
@@ -242,11 +233,11 @@ describe('planVerticalOffsets', () => {
       shape: 'rect',
       width: RECT_PROFILE.width,
       height: RECT_PROFILE.height,
-      diameter: profileDiameterIn(RECT_PROFILE),
+      diameter: profileDiameterM(RECT_PROFILE),
       shape2: 'rect',
       width2: RECT_PROFILE.width,
       height2: RECT_PROFILE.height,
-      diameter2: profileDiameterIn(RECT_PROFILE),
+      diameter2: profileDiameterM(RECT_PROFILE),
       ductMaterial: 'sheet-metal',
       system: 'supply',
       position: [0, 0, 0],
@@ -270,7 +261,6 @@ describe('planVerticalOffsets', () => {
       dy: 1.2,
       profile: RECT_PROFILE,
       connections: [fittingConnection(fitting)],
-      scenePorts: fittingPorts.map((p) => ({ ...p, nodeId: fitting.id })),
       nodesById: {
         [moved.id]: moved as AnyNode,
         [fitting.id]: fitting as AnyNode,
@@ -309,8 +299,8 @@ describe('planVerticalOffsets', () => {
         shape: 'rect',
         width: RECT_PROFILE.width,
         height: RECT_PROFILE.height,
-        diameter: profileDiameterIn(RECT_PROFILE),
-        diameter2: profileDiameterIn(RECT_PROFILE),
+        diameter: profileDiameterM(RECT_PROFILE),
+        diameter2: profileDiameterM(RECT_PROFILE),
         ductMaterial: 'sheet-metal',
         system: 'supply',
         position: [0, 2, 0],
@@ -330,11 +320,6 @@ describe('planVerticalOffsets', () => {
         dy,
         profile: RECT_PROFILE,
         connections: [fittingConnection(elbow), runConnection(riser)],
-        scenePorts: [
-          { ...inlet, nodeId: elbow.id },
-          { ...outlet, nodeId: elbow.id },
-          runPort(riser, [...outlet.position], [0, 1, 0]),
-        ],
         nodesById: {
           [moved.id]: moved as AnyNode,
           [elbow.id]: elbow as AnyNode,
@@ -364,7 +349,6 @@ describe('planVerticalOffsets', () => {
       dy: 1.2,
       profile: RECT_PROFILE,
       connections: [runConnection(partner)],
-      scenePorts: [runPort(partner, [0, 0, 0], [1, 0, 0])],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [partner.id]: partner as AnyNode,
@@ -387,12 +371,6 @@ describe('planVerticalOffsets', () => {
       dy: collapseDy,
       profile: RECT_PROFILE,
       connections: [fittingConnection(top!), runConnection(riser!), fittingConnection(bottom!)],
-      scenePorts: [
-        ...topPorts.map((p) => ({ ...p, nodeId: top!.id })),
-        ...bottomPorts.map((p) => ({ ...p, nodeId: bottom!.id })),
-        runPort(riser!, riser!.path[0]!, [0, -1, 0]),
-        runPort(riser!, riser!.path[1]!, [0, 1, 0]),
-      ],
       nodesById: {
         [topRun.id]: topRun as AnyNode,
         [top!.id]: top! as AnyNode,
@@ -437,16 +415,6 @@ describe('planVerticalOffsets', () => {
         runConnection(rightRiser),
         fittingConnection(leftBottom.fitting),
         fittingConnection(rightBottom.fitting),
-      ],
-      scenePorts: [
-        ...leftTopPorts.map((p) => ({ ...p, nodeId: leftTop.fitting.id })),
-        ...rightTopPorts.map((p) => ({ ...p, nodeId: rightTop.fitting.id })),
-        ...leftBottomPorts.map((p) => ({ ...p, nodeId: leftBottom.fitting.id })),
-        ...rightBottomPorts.map((p) => ({ ...p, nodeId: rightBottom.fitting.id })),
-        runPort(leftRiser, leftRiser.path[0]!, [0, -1, 0]),
-        runPort(leftRiser, leftRiser.path[1]!, [0, 1, 0]),
-        runPort(rightRiser, rightRiser.path[0]!, [0, -1, 0]),
-        runPort(rightRiser, rightRiser.path[1]!, [0, 1, 0]),
       ],
       nodesById: {
         [topRun.id]: topRun as AnyNode,
@@ -495,28 +463,6 @@ describe('planVerticalOffsets', () => {
         fittingConnection(leftBottom.fitting),
         fittingConnection(rightBottom.fitting),
       ],
-      scenePorts: [
-        ...getDuctFittingPorts(leftTop.fitting).map((p) => ({
-          ...p,
-          nodeId: leftTop.fitting.id,
-        })),
-        ...getDuctFittingPorts(rightTop.fitting).map((p) => ({
-          ...p,
-          nodeId: rightTop.fitting.id,
-        })),
-        ...getDuctFittingPorts(leftBottom.fitting).map((p) => ({
-          ...p,
-          nodeId: leftBottom.fitting.id,
-        })),
-        ...getDuctFittingPorts(rightBottom.fitting).map((p) => ({
-          ...p,
-          nodeId: rightBottom.fitting.id,
-        })),
-        runPort(leftRiser, leftRiser.path[0]!, [0, -1, 0]),
-        runPort(leftRiser, leftRiser.path[1]!, [0, 1, 0]),
-        runPort(rightRiser, rightRiser.path[0]!, [0, -1, 0]),
-        runPort(rightRiser, rightRiser.path[1]!, [0, 1, 0]),
-      ],
       nodesById: {
         [topRun.id]: topRun as AnyNode,
         [leftTop.fitting.id]: leftTop.fitting as AnyNode,
@@ -560,28 +506,6 @@ describe('planVerticalOffsets', () => {
         runConnection(rightRiser),
         fittingConnection(leftBottom.fitting),
         fittingConnection(rightBottom.fitting),
-      ],
-      scenePorts: [
-        ...getDuctFittingPorts(leftTop.fitting).map((p) => ({
-          ...p,
-          nodeId: leftTop.fitting.id,
-        })),
-        ...getDuctFittingPorts(rightTop.fitting).map((p) => ({
-          ...p,
-          nodeId: rightTop.fitting.id,
-        })),
-        ...getDuctFittingPorts(leftBottom.fitting).map((p) => ({
-          ...p,
-          nodeId: leftBottom.fitting.id,
-        })),
-        ...getDuctFittingPorts(rightBottom.fitting).map((p) => ({
-          ...p,
-          nodeId: rightBottom.fitting.id,
-        })),
-        runPort(leftRiser, leftRiser.path[0]!, [0, -1, 0]),
-        runPort(leftRiser, leftRiser.path[1]!, [0, 1, 0]),
-        runPort(rightRiser, rightRiser.path[0]!, [0, -1, 0]),
-        runPort(rightRiser, rightRiser.path[1]!, [0, 1, 0]),
       ],
       nodesById: {
         [topRun.id]: topRun as AnyNode,
@@ -629,28 +553,6 @@ describe('planVerticalOffsets', () => {
         runConnection(rightRiser),
         fittingConnection(leftBottom.fitting),
         fittingConnection(rightBottom.fitting),
-      ],
-      scenePorts: [
-        ...getDuctFittingPorts(leftTop.fitting).map((p) => ({
-          ...p,
-          nodeId: leftTop.fitting.id,
-        })),
-        ...getDuctFittingPorts(rightTop.fitting).map((p) => ({
-          ...p,
-          nodeId: rightTop.fitting.id,
-        })),
-        ...getDuctFittingPorts(leftBottom.fitting).map((p) => ({
-          ...p,
-          nodeId: leftBottom.fitting.id,
-        })),
-        ...getDuctFittingPorts(rightBottom.fitting).map((p) => ({
-          ...p,
-          nodeId: rightBottom.fitting.id,
-        })),
-        runPort(leftRiser, leftRiser.path[0]!, [0, -1, 0]),
-        runPort(leftRiser, leftRiser.path[1]!, [0, 1, 0]),
-        runPort(rightRiser, rightRiser.path[0]!, [0, -1, 0]),
-        runPort(rightRiser, rightRiser.path[1]!, [0, 1, 0]),
       ],
       nodesById: {
         [topRun.id]: topRun as AnyNode,
@@ -703,16 +605,6 @@ describe('planVerticalOffsets', () => {
       fittingConnection(leftBottom.fitting),
       fittingConnection(rightBottom.fitting),
     ]
-    const scenePorts = [
-      ...leftTopPorts.map((p) => ({ ...p, nodeId: leftTop.fitting.id })),
-      ...rightTopPorts.map((p) => ({ ...p, nodeId: rightTop.fitting.id })),
-      ...leftBottomPorts.map((p) => ({ ...p, nodeId: leftBottom.fitting.id })),
-      ...rightBottomPorts.map((p) => ({ ...p, nodeId: rightBottom.fitting.id })),
-      runPort(leftRiser, leftRiser.path[0]!, [0, -1, 0]),
-      runPort(leftRiser, leftRiser.path[1]!, [0, 1, 0]),
-      runPort(rightRiser, rightRiser.path[0]!, [0, -1, 0]),
-      runPort(rightRiser, rightRiser.path[1]!, [0, 1, 0]),
-    ]
     const nodesById = {
       [topRun.id]: topRun as AnyNode,
       [leftTop.fitting.id]: leftTop.fitting as AnyNode,
@@ -729,7 +621,6 @@ describe('planVerticalOffsets', () => {
         dy,
         profile: RECT_PROFILE,
         connections,
-        scenePorts,
         nodesById,
       })
 
@@ -759,11 +650,6 @@ describe('planVerticalOffsets', () => {
       dy: -0.8,
       profile: RECT_PROFILE,
       connections: [runConnection(riser), fittingConnection(bottom.fitting)],
-      scenePorts: [
-        ...bottomPorts.map((p) => ({ ...p, nodeId: bottom.fitting.id })),
-        runPort(riser, bottom.collarPoint, [0, -1, 0]),
-        runPort(riser, riserTop, [0, 1, 0]),
-      ],
       nodesById: {
         [topRun.id]: topRun as AnyNode,
         [riser.id]: riser as AnyNode,
@@ -800,11 +686,6 @@ describe('planVerticalOffsets', () => {
       dy: -2.4,
       profile: RECT_PROFILE,
       connections: [runConnection(riser), fittingConnection(bottom.fitting)],
-      scenePorts: [
-        ...bottomPorts.map((p) => ({ ...p, nodeId: bottom.fitting.id })),
-        runPort(riser, bottom.collarPoint, [0, -1, 0]),
-        runPort(riser, riserTop, [0, 1, 0]),
-      ],
       nodesById: {
         [topRun.id]: topRun as AnyNode,
         [riser.id]: riser as AnyNode,
@@ -839,7 +720,6 @@ describe('planVerticalOffsets', () => {
       dy,
       profile: RECT_PROFILE,
       connections: [runConnection(riser)],
-      scenePorts: [runPort(riser, [0, 0, 0], [0, -1, 0])],
       nodesById: {
         [moved.id]: moved as AnyNode,
         [riser.id]: riser as AnyNode,

@@ -8,6 +8,7 @@ import {
   generateId,
   getSceneHistoryPauseDepth,
   initSpaceDetectionSync,
+  isNativeWall,
   LevelNode,
   useLiveNodeOverrides,
   useScene,
@@ -59,7 +60,7 @@ export function seedRoundTripScene(buildingId: string, levelId: string) {
     [-4, 4],
   ])
   const shared = Object.values(useScene.getState().nodes).find(
-    (n): n is WallNode => n.type === 'wall' && n.start[0] === 0 && n.end[0] === 0,
+    (n): n is WallNode => isNativeWall(n) && n.start[0] === 0 && n.end[0] === 0,
   )!
   const door = DoorNode.parse({ parentId: shared.id, wallId: shared.id, position: [2, 0, 0] })
   useScene.getState().applyNodeChanges({ create: [{ node: door, parentId: shared.id }] })
