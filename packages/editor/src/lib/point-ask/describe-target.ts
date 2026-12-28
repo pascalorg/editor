@@ -100,7 +100,7 @@ const zonesOf = (nodes: Nodes, levelId: string) => nodesOfKind(nodes, 'zone', le
 
 /** The room a wall bounds: the zone that lists it among its boundary walls. */
 const roomOfWall = (nodes: Nodes, levelId: string, wallId: string) =>
-  zonesOf(nodes, levelId).find((zone) => zone.boundaryWallIds?.includes(wallId as never))
+  zonesOf(nodes, levelId).find((zone) => zone.boundaryWallIds?.includes(wallId))
 
 function wallHeight(wall: WallNode, nodes: Nodes): number {
   try {

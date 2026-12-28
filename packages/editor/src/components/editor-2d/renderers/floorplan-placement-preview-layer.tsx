@@ -21,6 +21,7 @@ import { memo, useMemo } from 'react'
 import useEditor from '../../../store/use-editor'
 import usePlacementPreview from '../../../store/use-placement-preview'
 import { usePlacementTyping } from '../../../store/use-placement-typing'
+import { PlanSaidLabel } from '../../editor/said-label'
 import { useFloorplanRender, useFloorplanSceneRotation } from '../floorplan-render-context'
 import { FloorplanPlacementTypingHud } from './floorplan-placement-typing-hud'
 import { siteToFloorplanTransform } from './floorplan-registry-layer'
@@ -273,7 +274,7 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
 })
 
 /**
- * Why the ghost is red, or what else a drop would do (`notice`): screen-sized, a line each, beside
+ * Why the ghost is red, or what else a drop would do (`notice`): screen-sized, beside
  * the cursor and never under it.
  */
 export function FloorplanPlacementReason({
@@ -291,32 +292,15 @@ export function FloorplanPlacementReason({
   x: number
   y: number
 }) {
-  const lines = reason.split('\n')
   return (
     <g
       data-floorplan-placement-reason={notice ? 'notice' : 'refused'}
       pointerEvents="none"
       transform={`translate(${x} ${y}) rotate(${-sceneRotationDeg}) scale(${Math.max(unitsPerPixel, 1e-6)})`}
     >
-      <text
-        fill="#ffffff"
-        fontSize={12}
-        fontWeight={600}
-        paintOrder="stroke"
-        stroke={notice ? '#262626' : '#dc2626'}
-        strokeLinejoin="round"
-        strokeWidth={5}
-        x={28}
-        y={-14}
-      >
-        {lines.length > 1
-          ? lines.map((line, index) => (
-              <tspan dy={index ? 18 : -18 * (lines.length - 1)} key={line} x={28}>
-                {line}
-              </tspan>
-            ))
-          : reason}
-      </text>
+      <PlanSaidLabel align="start" refused={!notice} x={28} y={-14}>
+        {reason}
+      </PlanSaidLabel>
     </g>
   )
 }

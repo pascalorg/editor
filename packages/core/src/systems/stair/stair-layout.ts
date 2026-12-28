@@ -1,12 +1,4 @@
 import type { StairNode } from '../../schema'
-import { measureStairDetail } from './stair-detail-budget'
-
-export type StairArcStep = {
-  startAngle: number
-  endAngle: number
-  bottom: number
-  top: number
-}
 
 export function resolveStairArcDimensions(stair: StairNode, totalRise: number) {
   const spiral = stair.stairType === 'spiral'
@@ -38,31 +30,4 @@ export function resolveStairArcDimensions(stair: StairNode, totalRise: number) {
     landingSweep,
     nosingSweep: ((stair.construction?.nosing ?? 0) / walkingRadius) * Math.sign(sweepAngle || 1),
   }
-}
-
-/** Walking surfaces own the rise; tread thickness only locates their underside. */
-export function resolveStairArcLayout(stair: StairNode, totalRise: number) {
-  const detail = measureStairDetail(stair, [])
-  if (detail.error) throw new RangeError(detail.error)
-  const dimensions = resolveStairArcDimensions(stair, totalRise)
-  const { stepCount, sweepAngle, stepSweep, riserHeight, thickness, landingSweep } = dimensions
-  const spiral = stair.stairType === 'spiral'
-  const steps: StairArcStep[] = Array.from({ length: stepCount }, (_, index) => {
-    const top = riserHeight * (index + 1)
-    return {
-      startAngle: -sweepAngle / 2 + stepSweep * index,
-      endAngle: -sweepAngle / 2 + stepSweep * (index + 1),
-      top,
-      bottom: !spiral && stair.fillToFloor ? 0 : top - thickness,
-    }
-  })
-  const landing: StairArcStep | null = landingSweep
-    ? {
-        startAngle: sweepAngle / 2,
-        endAngle: sweepAngle / 2 + landingSweep,
-        top: totalRise,
-        bottom: totalRise - thickness,
-      }
-    : null
-  return { ...dimensions, steps, landing }
 }

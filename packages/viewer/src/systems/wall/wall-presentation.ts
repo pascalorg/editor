@@ -4,7 +4,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   emitter,
-  getEffectiveNode,
+  getDrawnNode,
   isNativeWall,
   useScene,
   type WallNode,
@@ -256,7 +256,7 @@ export class WallPresentation {
       this.remove(id)
       return
     }
-    const wall = getEffectiveNode(node)
+    const wall = getDrawnNode(node)
     const finish = primitive.part.metadata?.wallFinish as WallFinishGeometryData | undefined
     const negative = this.records.get(id)?.negative
     this.remove(id)

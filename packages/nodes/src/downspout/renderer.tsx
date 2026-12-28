@@ -6,7 +6,7 @@ import {
   type GutterNode,
   type RoofSegmentNode,
   resolveGutterOutletById,
-  useLiveNodeOverrides,
+  useDrawnOverrides,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -42,7 +42,7 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const overrides = useLiveNodeOverrides(
+  const overrides = useDrawnOverrides(
     (s) => s.get(storeNode.id as AnyNodeId) as Partial<DownspoutNode> | undefined,
   )
   const node: DownspoutNode = overrides
@@ -53,7 +53,7 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
   const gutter = useScene((s) =>
     gutterId ? (s.nodes[gutterId as AnyNodeId] as GutterNode | undefined) : undefined,
   )
-  const gutterOverrides = useLiveNodeOverrides((s) =>
+  const gutterOverrides = useDrawnOverrides((s) =>
     gutterId ? (s.get(gutterId as AnyNodeId) as Partial<GutterNode> | undefined) : undefined,
   )
   const effectiveGutter: GutterNode | undefined = gutter
@@ -67,7 +67,7 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
       ? (s.nodes[effectiveGutter.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined,
   )
-  const segmentOverrides = useLiveNodeOverrides((s) =>
+  const segmentOverrides = useDrawnOverrides((s) =>
     effectiveGutter?.roofSegmentId
       ? (s.get(effectiveGutter.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
       : undefined,

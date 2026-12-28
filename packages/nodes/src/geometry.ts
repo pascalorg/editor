@@ -1,6 +1,7 @@
 import type { ElementLike } from '@pascal-app/core'
 import {
   downspoutMount,
+  hasNativeTrait,
   isGeneralElement,
   isNativeBeam,
   isNativeDoor,
@@ -384,7 +385,7 @@ function transformParentOf(
   if (isNativeWindow(current) && current.dormerId) {
     return nodes[current.dormerId] ?? (current.parentId ? nodes[current.parentId] : undefined)
   }
-  if ((isNativeDoor(current) || isNativeWindow(current)) && current.roofSegmentId) {
+  if (hasNativeTrait(current, 'wallCut') && current.roofSegmentId) {
     return nodes[current.roofSegmentId]
   }
   if (current.type === 'downspout') {

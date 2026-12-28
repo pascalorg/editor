@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { SceneDocument } from '../document/scene-document'
 import { normalizeScene } from '../ingress/normalize-scene'
 import { worldPoses } from '../procedural-items/world-pose'
@@ -236,7 +236,7 @@ test('removing a shelf board freezes its follower and restores the binding on un
   expect(doc.history.canUndo()).toBe(false)
 })
 
-test('bound shelf surfaces resolve without consulting the node registry', () => {
+test('bound shelf surfaces resolve before any kind is registered', () => {
   const level = LevelNode.parse({})
   const shelf = ShelfNode.parse({ parentId: level.id, position: [2, 0, 3] })
   const nodes = { [level.id]: level, [shelf.id]: shelf }
@@ -248,13 +248,12 @@ test('bound shelf surfaces resolve without consulting the node registry', () => 
     pose: 'normal',
   })
   const expected = resolveSurfacePose(binding, level.id, nodes)
-  const lookup = spyOn(nodeRegistry, 'get').mockImplementation(() => {
-    throw new Error('Registry accessed')
-  })
+  const restore = nodeRegistry._snapshot()
+  nodeRegistry._reset()
   try {
     expect(resolveSurfacePose(binding, level.id, nodes)).toEqual(expected)
   } finally {
-    lookup.mockRestore()
+    restore()
   }
 })
 

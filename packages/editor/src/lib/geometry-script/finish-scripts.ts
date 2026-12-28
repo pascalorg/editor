@@ -113,7 +113,9 @@ export function initFinishScriptRefresh(): () => void {
 
   const stop = followEdits({
     delay: SETTLE_MS,
-    follows: (commit) => commit.before.nodes !== commit.current.nodes,
+    // Not `before.nodes !== current.nodes`: each would copy the whole scene to be compared.
+    follows: ({ patch }) =>
+      patch.nodeCreates.length + patch.nodeUpdates.length + patch.nodeDeletes.length > 0,
     run: (token) => void run(token),
   })
   return () => {

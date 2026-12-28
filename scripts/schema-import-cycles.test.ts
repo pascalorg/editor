@@ -28,6 +28,18 @@ test('core schema and node behavior import closures have no runtime cycles', () 
   expect(declarationImportCycles(coreSource, graph)).toEqual([])
 })
 
+// The bundler puts modules of a cycle and those they read into one function. Entered at the wrong
+// one, a module that settles a scene keeps an empty copy of what it reads, for as long as the
+// process lives. Settlement stands on the geometry, so nothing of the geometry may import it.
+test('what settles a scene is in no import cycle', () => {
+  const cyclic = new Set(cyclicComponents(graph).flat())
+  const settling = ['resolver', 'settlement', 'graph'].map((name) =>
+    join(coreSource, `intent/${name}.ts`),
+  )
+  expect(settling.filter((file) => !graph.has(file))).toEqual([])
+  expect(settling.filter((file) => cyclic.has(file))).toEqual([])
+})
+
 // A server bundle can enter a cycle at a different module than the public barrel.
 // Cold ESM evaluation catches early reads even when other entry orders succeed.
 test('core exports and every cyclic module initialize independently in Node', async () => {

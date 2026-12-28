@@ -48,7 +48,7 @@ import {
   site,
   snapshot,
 } from './editor-scene'
-import { advance, mountCompiled as mount, placementObject, settle } from './harness'
+import { advance, mountCompiled as mount, settle } from './harness'
 import { pressDown } from './press-click'
 
 installEditorScene()
@@ -439,7 +439,7 @@ for (const [what, edit] of Object.entries({
   moved: (wall: AnyNode) =>
     useScene.getState().updateNode(wall.id, { start: [0, 6], end: [8, 6] } as never),
 }))
-  test(`window 2d: let go on a wall a peer has just ${what}, it stays in hand`, () =>
+  test(`window 2d: let go on a wall a peer has just ${what}, nothing is written`, () =>
     carryWindow([4], async ({ node, walls, to, peer, release, steps }) => {
       await to(4, 4)
       expect(usePlacementPreview.getState().node).toMatchObject({ parentId: walls[0]!.id })
@@ -447,9 +447,11 @@ for (const [what, edit] of Object.entries({
       const before = snapshot()
       const had = steps()
       await release(4, 4)
-      expect(getMovingNode()?.id).toBe(node.id)
       expect(snapshot()).toBe(before)
       expect(steps()).toBe(had)
+      // A wall that is gone ends it where it stands; one that went elsewhere leaves it in hand.
+      expect(getMovingNode()?.id).toBe(what === 'moved' ? node.id : undefined)
+      if (what === 'deleted') return
       await to(5, 0)
       expect(usePlacementPreview.getState().node).toMatchObject({ parentId: node.parentId })
     }))
@@ -672,9 +674,10 @@ for (const view of ['2d', '3d'])
     await send(6)
     await settle(renderer)
     const colors: number[] = []
-    placementObject(renderer).traverse((object) => {
+    const [over] = renderer.scene.findAll((at) => at.instance?.name === 'refused-overlay')
+    ;(over!.instance as unknown as Object3D).traverseVisible((object) => {
       const mesh = object as Mesh
-      if (!mesh.isMesh || mesh.name === 'cutout') return
+      if (!mesh.isMesh) return
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
         if (material.visible && 'color' in material)
           colors.push((material.color as { getHex(): number }).getHex())

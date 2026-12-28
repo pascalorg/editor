@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeDefinition,
   type AnyNodeId,
+  isCarried,
   isMoveLocked,
   isNodeDuplicable,
   nodeRegistry,
@@ -11,7 +12,6 @@ import {
 } from '@pascal-app/core'
 import { z } from 'zod'
 import { duplicateNodeAndPickUp } from '../components/editor/duplicate-node'
-import { classifyParticipant } from '../components/editor/group-transform-shared'
 import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
 import { canDirectMoveNode } from './direct-manipulation'
@@ -76,8 +76,8 @@ test('group pick-up leaves a locked node behind', () => {
   const locked = node(true)
   const free = node(false)
   const nodes = { [locked.id]: locked, [free.id]: free }
-  expect(classifyParticipant(locked, 'level_move_lock', nodes)).toBeNull()
-  expect(classifyParticipant(free, 'level_move_lock', nodes)).toBe('scalar')
+  expect(isCarried(locked, 'level_move_lock', nodes)).toBe(false)
+  expect(isCarried(free, 'level_move_lock', nodes)).toBe(true)
 })
 
 test('every moving-node entry refuses a locked node', () => {

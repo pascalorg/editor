@@ -124,20 +124,12 @@ export function attachLegacyIntentFollowerPreview(
   }
 
   const sync = () => {
-    const seedIds = new Set<string>()
-    const mergedOverrides = new Map<string, Record<string, unknown>>()
-    for (const [, preview] of document.transient.entries()) {
-      for (const id of Object.keys(preview.transforms ?? {})) seedIds.add(id)
-      for (const [id, patch] of Object.entries(preview.overrides ?? {})) {
-        seedIds.add(id)
-        const existing = mergedOverrides.get(id)
-        mergedOverrides.set(id, existing ? { ...existing, ...patch } : { ...patch })
-      }
-    }
+    const { transforms = {}, overrides = {} } = document.transient.shown()
+    const seedIds = new Set([...Object.keys(transforms), ...Object.keys(overrides)])
 
     const intentPreview =
       seedIds.size > 0
-        ? document.previewIntentFollowers(seedIds, mergedOverrides)
+        ? document.previewIntentFollowers(seedIds, new Map(Object.entries(overrides)))
         : { followers: new Set<string>(), rigid: new Map<string, [number, number, number]>() }
 
     const activeLegacyTints = new Set<string>()

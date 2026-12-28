@@ -3,7 +3,7 @@
 import {
   type SeparatorNode,
   separatorFloorElevation,
-  useLiveNodeOverrides,
+  useDrawnOverrides,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -17,7 +17,7 @@ const hitMaterial = new MeshBasicNodeMaterial({ transparent: true, opacity: 0, d
 
 /**
  * An invisible wall in 3D: a dashed line on the floor, shown while its room or
- * it is selected. A push or end drag moves it live (`useLiveNodeOverrides`).
+ * it is selected. A push or end drag moves it live (`useDrawnOverrides`).
  */
 export default function SeparatorRenderer({
   node,
@@ -40,7 +40,7 @@ export default function SeparatorRenderer({
   const ownFloor = useScene((s) =>
     selected && !inRoom ? separatorFloorElevation(s.nodes, node.id) : null,
   )
-  const live = useLiveNodeOverrides((s) => s.overrides.get(node.id)) as
+  const live = useDrawnOverrides((s) => s.overrides.get(node.id)) as
     | Partial<SeparatorNode>
     | undefined
   const start = live?.start ?? node.start

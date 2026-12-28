@@ -13,7 +13,7 @@ export const moveNode: AgentOperation<MoveNodeInput> = (nodes, input) => {
   const node = nodes[input.id]
   if (!node) refuse('node_not_found', `Node not found: ${input.id}.`, { id: input.id })
   const plan = planNodeMove(nodes, node, input)
-  const changes = { update: [{ id: node.id, data: plan.data }] }
+  const changes = { update: plan.carried ?? [{ id: node.id, data: plan.data }] }
   return {
     result: {
       ok: true as const,

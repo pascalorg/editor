@@ -52,7 +52,6 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
       'glazing',
     ],
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
   },
   rendersChildren: false,

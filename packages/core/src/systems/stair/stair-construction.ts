@@ -6,13 +6,11 @@ import {
 } from './stair-detail-budget'
 import { resolveStairArcDimensions } from './stair-layout'
 import {
-  type ResolvedStairConstruction,
+  resolveStairConstruction,
   resolveStairStringerLayout,
-  type StairStructureHost,
   stairLandingFrame,
   stairStringerFlight,
   stairStringerSlices,
-  stairStructureConstructionOf,
 } from './stair-structure'
 import { resolveStairWinder } from './stair-winder'
 
@@ -29,21 +27,6 @@ export type StairConstructionPiece = {
   /** Underside is slope * localZ + intercept. */
   underside: [number, number]
   top: number
-}
-
-/**
- * The body a segment is drawn with: its own construction, its stair's, or the one the stair's
- * structure draws (`stairStructureConstructionOf`) — null keeps the original body.
- */
-export function resolveStairConstruction(
-  node: Pick<StairSegmentNode, 'construction'>,
-  parent?: Pick<StairNode, 'construction'> & StairStructureHost,
-): ResolvedStairConstruction | null {
-  return (
-    node.construction ??
-    parent?.construction ??
-    (parent ? stairStructureConstructionOf(parent) : null)
-  )
 }
 
 export function stairConstructionError(
@@ -347,6 +330,40 @@ export function stairArcSliceCount(
       ),
     ),
   )
+}
+
+export type StairArcStep = {
+  startAngle: number
+  endAngle: number
+  bottom: number
+  top: number
+}
+
+/** Walking surfaces own the rise; tread thickness only locates their underside. */
+export function resolveStairArcLayout(stair: StairNode, totalRise: number) {
+  const detail = measureStairDetail(stair, [])
+  if (detail.error) throw new RangeError(detail.error)
+  const dimensions = resolveStairArcDimensions(stair, totalRise)
+  const { stepCount, sweepAngle, stepSweep, riserHeight, thickness, landingSweep } = dimensions
+  const spiral = stair.stairType === 'spiral'
+  const steps: StairArcStep[] = Array.from({ length: stepCount }, (_, index) => {
+    const top = riserHeight * (index + 1)
+    return {
+      startAngle: -sweepAngle / 2 + stepSweep * index,
+      endAngle: -sweepAngle / 2 + stepSweep * (index + 1),
+      top,
+      bottom: !spiral && stair.fillToFloor ? 0 : top - thickness,
+    }
+  })
+  const landing: StairArcStep | null = landingSweep
+    ? {
+        startAngle: sweepAngle / 2,
+        endAngle: sweepAngle / 2 + landingSweep,
+        top: totalRise,
+        bottom: totalRise - thickness,
+      }
+    : null
+  return { ...dimensions, steps, landing }
 }
 
 export function resolveArcStairConstruction(

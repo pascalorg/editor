@@ -1,6 +1,8 @@
 import type { SceneNodes } from '../agent-operations/types'
 import { finishSteps } from '../ingress/steps'
-import type { AnyNode, Collection, SeparatorNode, WallNode, ZoneNode } from '../schema'
+import type { BoundaryNode } from '../lib/room-topology-index'
+import { isRoomBoundary, roomBoundaryKinds } from '../registry/room-boundaries'
+import type { AnyNode, Collection, WallNode, ZoneNode } from '../schema'
 import { nativeRecord } from '../schema/element-base-kinds'
 import {
   type CollectionPredicate,
@@ -96,15 +98,12 @@ export function queryWalls(
   }).filter(nativeRecord)
 }
 
-/** The walls and room separators drawn on a level, in scene order: what bounds its rooms. */
+/** What is drawn on a level and bounds its rooms, in scene order. */
 export function queryBoundaries(
   nodes: Readonly<Record<string, AnyNode | undefined>>,
   parentId: string | null,
-): (WallNode | SeparatorNode)[] {
-  return queryNodes<WallNode | SeparatorNode>(nodes, {
-    type: ['wall', 'separator'],
-    parentId,
-  }).filter(nativeRecord)
+): BoundaryNode[] {
+  return queryNodes(nodes, { type: roomBoundaryKinds(), parentId }).filter(isRoomBoundary)
 }
 
 /** A node's children in order, recorded as an ordered read: for results that depend on order. */

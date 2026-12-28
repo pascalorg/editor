@@ -1,6 +1,6 @@
 'use client'
 
-import { type AnyNodeId, useScene } from '@pascal-app/core'
+import { type AnyNodeId, groupParticipants, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { type ThreeEvent, useThree } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
@@ -10,12 +10,7 @@ import useEditor from '../../store/use-editor'
 import { useGroupDrag } from '../../store/use-group-drag'
 import { useMovingNode } from '../../store/use-interaction-scope'
 import { armGroupMove3d } from './group-move-3d'
-import {
-  classifyParticipant,
-  computeGroupBox,
-  computeGroupPlanBox,
-  levelFrame,
-} from './group-transform-shared'
+import { computeGroupBox, computeGroupPlanBox, levelFrame } from './group-transform-shared'
 import { useMeshSettleEpoch } from './use-mesh-settle-epoch'
 
 // Matches the 2D dashed selection box's stroke.
@@ -45,12 +40,7 @@ export function GroupSelectionBox3D() {
   const { camera, raycaster, gl } = useThree()
 
   const participantIds = useMemo(
-    () =>
-      selectedIds.length > 1
-        ? selectedIds.filter(
-            (id) => classifyParticipant(nodes[id as AnyNodeId], levelId, nodes) !== null,
-          )
-        : [],
+    () => (selectedIds.length > 1 ? groupParticipants(selectedIds, levelId, nodes) : []),
     [selectedIds, levelId, nodes],
   )
 
@@ -132,9 +122,7 @@ export function GroupSelectionBox3D() {
     if (native.metaKey || native.ctrlKey || native.shiftKey || native.altKey) return
     const { selectedIds: currentIds, levelId: currentLevelId } = useViewer.getState().selection
     const sceneNodes = useScene.getState().nodes
-    const anchor = currentIds.find(
-      (id) => classifyParticipant(sceneNodes[id as AnyNodeId], currentLevelId, sceneNodes) !== null,
-    )
+    const anchor = groupParticipants(currentIds, currentLevelId, sceneNodes)[0]
     if (!anchor) return
     const armed = armGroupMove3d({
       nodeId: anchor as AnyNodeId,

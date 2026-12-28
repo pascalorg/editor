@@ -8,8 +8,9 @@ import {
 import { targetKey } from '../intent/bindings'
 import { datumFeatures } from '../intent/datums'
 import { derivedParts, mergeAuthoredParts } from '../intent/derived'
-import { resolveAllSteps, retainIntentIndexes } from '../intent/graph'
+import { resolveAllSteps } from '../intent/graph'
 import { authoredHistoryPatch } from '../intent/history'
+import { retainIntentIndexes } from '../intent/level-index'
 import {
   freezeBindings,
   type IntentFollowerPreview,
@@ -24,6 +25,7 @@ import { settleIntent } from '../intent/settlement'
 import { lostTopTarget, restoredTop, type TopFact, topPatch } from '../intent/top-fact'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
+import { yieldTask as nextTask } from '../lib/yield-task'
 import { editRules } from '../registry/edit-rules'
 import { isDerivedSurface } from '../registry/surface-host'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
@@ -250,7 +252,10 @@ export class SceneDocument implements DocumentReader {
         }
       },
     )
-    this.transient = new DocumentTransient(() => this.assertAlive())
+    this.transient = new DocumentTransient(
+      () => this.assertAlive(),
+      (id) => this.get(id as AnyNodeId),
+    )
 
     if (snapshot) this.load(snapshot)
   }
@@ -680,13 +685,26 @@ export class SceneDocument implements DocumentReader {
         before,
         this.lazyHistorySnapshot(this.historyView),
       )
-      this.transient.invalidate((id) => {
-        if (!commit.changedIds.has(id as AnyNodeId)) return undefined
-        const write = state.nodes.get(id as AnyNodeId)
-        if (write?.after && !write.before) return 'create'
-        if (write?.before && !write.after) return 'delete'
-        return 'update'
-      })
+      this.transient.invalidate(
+        (id) => {
+          if (!commit.changedIds.has(id as AnyNodeId)) return undefined
+          const write = state.nodes.get(id as AnyNodeId)
+          if (write?.after && !write.before) return 'create'
+          if (write?.before && !write.after) return 'delete'
+          return 'update'
+        },
+        (id) => {
+          const { before, after } = (state.nodes.get(id as AnyNodeId) ?? {}) as {
+            before?: Record<string, unknown>
+            after?: Record<string, unknown>
+          }
+          return new Set(
+            Object.keys({ ...before, ...after }).filter(
+              (field) => !equal(before?.[field], after?.[field]),
+            ),
+          )
+        },
+      )
       this.emit(commit, state)
     }
     return { result, commit }
@@ -891,8 +909,7 @@ export class SceneDocument implements DocumentReader {
     if (options.expectedEpoch !== undefined && base.epoch !== options.expectedEpoch)
       throw new RevisionConflictError({ epoch: options.expectedEpoch, sequence: 0 }, base)
     const work = this.stageLoad(snapshot, options.epoch, options.batch)
-    const yieldTask =
-      options.yieldTask ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    const yieldTask = options.yieldTask ?? nextTask
     for (;;) {
       options.signal?.throwIfAborted()
       options.check?.()

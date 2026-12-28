@@ -5,12 +5,7 @@ import { getLevelDisplayName } from '../lib/level-name'
 import { getOpeningFloorDatum } from '../lib/opening-floor-datum'
 import type { AnyNode, AnyNodeId, WallNode } from '../schema'
 import { nodeSchemaForKind } from '../schema/compiled-node-parsers'
-import {
-  isNativeDoor,
-  isNativeSlab,
-  isNativeWall,
-  isNativeWindow,
-} from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { resolveCeilingHeight } from '../services/level-height'
 import { getWallThickness } from '../systems/wall/wall-footprint'
 import { wallResolvedHeight } from './level-reads'
@@ -37,7 +32,7 @@ function ancestorIdsOf(nodes: SceneNodes, id: string): string[] {
 function resolvedFields(nodes: SceneNodes, node: AnyNode): Record<string, unknown> {
   const host = node.parentId ? nodes[node.parentId] : undefined
   const wall = isNativeWall(host) ? nodeSchemaForKind('wall')!.safeParse(host) : undefined
-  if ((isNativeDoor(node) || isNativeWindow(node)) && wall?.success)
+  if (hasNativeTrait(node, 'wallCut') && wall?.success)
     return {
       resolvedOpening: {
         floorDatum: getOpeningFloorDatum(wall.data as WallNode, node, nodes),

@@ -39,6 +39,23 @@ describe('wallParallelTargets', () => {
     expect(new Set(ids)).toEqual(new Set(['wall_top', 'wall_other']))
   })
 
+  test('a wall stops where one that meets it at a corner closes, whatever it lines up with', () => {
+    const link = (port: 'start' | 'end', target: string, targetPort: 'start' | 'end') => ({
+      mode: 'linked',
+      port,
+      target: `wall_${target}`,
+      targetPort,
+    })
+    const own = wall('own', [0, 3], [5, 3], { ...outside, links: [link('end', 'return', 'end')] })
+    const back = wall('return', [5, 2.13], [5, 3], { links: [link('end', 'own', 'end')] })
+    const inner = wall('inner', [5, 2.13], [9, 2.13])
+    const targets = wallParallelTargets(own, DOWN, [own, back, inner])
+    expect(nearestWallParallelTarget(targets, 2.2)?.position).toBeCloseTo(2.13, 9)
+    // One at an angle does not close anywhere.
+    const slanted = wall('return', [6, 2.13], [5, 3], { links: back.links })
+    expect(wallParallelTargets(own, DOWN, [own, slanted])).toEqual([])
+  })
+
   test('walls of different thickness line up face to face and centre to centre', () => {
     const moving = wall('moving', [5, 1], [8, 1], { ...outside, thickness: 0.2 })
     const top = wall('top', [0, 0], [4, 0], { ...outside, thickness: 0.1 })

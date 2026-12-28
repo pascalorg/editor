@@ -103,7 +103,7 @@ export function getWallZoneSpans(
     Math.abs((point[0] - wall.start[0]) * dz - (point[1] - wall.start[1]) * dx) / length
   const spans: WallZoneSpan[] = []
   for (const zone of [...zones].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
-    if (!zone.boundaryWallIds?.includes(wall.id as never)) continue
+    if (!zone.boundaryWallIds?.includes(wall.id)) continue
     const shape = [{ outer: zone.polygon, holes: zone.holes ?? [] }]
     for (const ring of [zone.polygon, ...(zone.holes ?? [])]) {
       if (ring.length < 3) continue

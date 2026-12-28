@@ -43,7 +43,6 @@ export const pipeTrapRenderDefinition: NodeRenderDefinition<typeof PipeTrapNode>
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x', 'y', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
-    duplicable: true,
     deletable: true,
   },
   geometry: buildPipeTrapGeometry,

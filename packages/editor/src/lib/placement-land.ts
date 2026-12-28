@@ -715,13 +715,12 @@ function middleOf(node: AnyNode, needs: readonly SurfaceNeed[], nodes: Nodes): n
   const { position, height = 0 } = node as Partial<Cut>
   if (!position) return 0
   if (standsInHost(needs)) return height / 2
-  const told = position[1] >= height / 2 || isInHost(node, needs, nodes)
-  return told ? position[1] : SILL + height / 2
+  return hasHeight(node, needs, nodes) ? position[1] : SILL + height / 2
 }
 
-/** Whether an opening is in a host already: one in hand waits on its storey until then. */
-const isInHost = (node: AnyNode, needs: readonly SurfaceNeed[], nodes: Nodes) =>
-  heldSurface(node, needs, nodes)?.facing !== 'up'
+/** Whether an opening has a height: it is in a host, or was when it was copied. */
+const hasHeight = (node: AnyNode, needs: readonly SurfaceNeed[], nodes: Nodes) =>
+  !!node.metadata?.keepsHeight || heldSurface(node, needs, nodes)?.facing !== 'up'
 
 /**
  * Puts an opening in its host: held where the host has room for it, and written on the host's own
@@ -763,14 +762,13 @@ function cutInto(
   const slid = input.moving && from.parentId === host.id
   // In plan it keeps its height, or is given one.
   const level = !stands && input.view === '2d'
-  const waits = upright && !isInHost(node, needs, nodes)
   const sill = from.position[1] - from.height / 2
   const storey = upright ? floorIn(host, input.parentId, nodes) : 0
   // A door goes on the floor, but for one moved in plan or along its wall.
   const over =
     stands && !(input.moving && (slid || input.view === '2d'))
       ? 0
-      : waits && sill < 0
+      : upright && !hasHeight(node, needs, nodes)
         ? SILL
         : sill - (upright ? floorIn(heldBy(node, nodes), input.pickedOn, nodes) : 0)
   const foot = storey + over

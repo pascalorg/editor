@@ -17,7 +17,17 @@ import {
 } from '@pascal-app/core'
 import { notifyNodeGeometryRebuilt, SCENE_LAYER, useViewer } from '@pascal-app/viewer'
 import { plainToGroupedGeometry } from '@pascal-app/viewer/geometry'
-import { BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, type Object3D } from 'three'
+import {
+  BatchedMesh,
+  Box3,
+  BoxGeometry,
+  Group,
+  Matrix4,
+  Mesh,
+  MeshStandardMaterial,
+  type Object3D,
+  Vector3,
+} from 'three'
 import { roofPaint } from '../../roof/paint'
 import { buildPlainRoofGeometry } from '../../roof/plain-geometry'
 import { roofSegmentPaint } from '../../roof-segment/paint'
@@ -133,6 +143,38 @@ test('a grouped source stays drawn when only some of its materials can batch', (
   // Dropping the source with the unique trim leaves too few bodies to batch.
   expect(store.join(candidates, 3)).toEqual([])
   expect(level.children.every(drawn)).toBe(true)
+  store.disposeAll()
+})
+
+test('two of a shape that face opposite ways are each drawn their own way', () => {
+  const level = new Group()
+  const material = new MeshStandardMaterial()
+  disposables.push(material)
+  const store = new NodeBatchStore(() => level)
+  const chair = new BoxGeometry(0.5, 0.9, 0.1).translate(0.1, 0.45, 0.2)
+  const facing = [chair, chair.clone()]
+  for (const name of ['position', 'normal']) {
+    const { array } = facing[1]!.getAttribute(name)
+    for (let i = 0; i < array.length; i++) if (i % 3 !== 1) array[i]! *= -1
+  }
+  const entries = facing.map((geometry, i) => {
+    const mesh = new Mesh(geometry, material)
+    level.add(mesh)
+    const shadows = { castShadow: true, receiveShadow: true, matrixInLevel: new Matrix4() }
+    return { nodeId: `chair-${i}`, levelId: 'level', mesh, geometry, material, ...shadows }
+  })
+  store.join(
+    entries.map((entry) => ({ nodeId: entry.nodeId, levelId: 'level', entries: [entry] })),
+    2,
+  )
+  const batch = level.children.find((one): one is BatchedMesh => one instanceof BatchedMesh)!
+  const drawnAt = [0, 1].map((instance) => {
+    const box = new Box3()
+    batch.getBoundingBoxAt(batch.getGeometryIdAt(instance), box)
+    return box.getCenter(new Vector3()).toArray()
+  })
+  expect(drawnAt[0]![2]).toBeCloseTo(0.2)
+  expect(drawnAt[1]![2]).toBeCloseTo(-0.2)
   store.disposeAll()
 })
 

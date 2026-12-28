@@ -27,10 +27,11 @@ import {
   readDeviceSignals,
   SOFTWARE_MAX_FPS,
 } from '../../lib/device-tier'
+import { afterNextViewerFrame } from '../../lib/frame-demand'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { applyIsolation, clearIsolation, isIsolationActive } from '../../lib/isolation'
 import { ensureKtx2Support, ktx2Loader } from '../../lib/ktx2-loader'
-import { holdLiveFrame } from '../../lib/live-frame-hold'
+import { holdLiveFrame, isLiveFrameHeld } from '../../lib/live-frame-hold'
 import {
   type ColorPreset,
   clearMaterialTexturePendingWork,
@@ -255,8 +256,48 @@ function hasPendingSceneBuildWork() {
   return false
 }
 
+/**
+ * True once everything the scene holds now is built and two more frames were drawn. False after
+ * `maxWaitMs`, or as soon as the tab is hidden: it draws no frame, and a load must not wait on one.
+ */
+export function whenSceneDrawn(maxWaitMs: number, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(false)
+    let settled = 0
+    let forget = () => {}
+    const finish = (drawn: boolean) => {
+      forget()
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', giveUp)
+      document.removeEventListener('visibilitychange', onVisibility)
+      resolve(drawn)
+    }
+    const giveUp = () => finish(false)
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') giveUp()
+    }
+    const timer = setTimeout(giveUp, maxWaitMs)
+    signal?.addEventListener('abort', giveUp, { once: true })
+    document.addEventListener('visibilitychange', onVisibility)
+    const afterFrame = () => {
+      const pending =
+        !hasCommittedSceneRoot() || hasPendingSceneBuildWork() || hasQueuedSceneBuilds()
+      // A held frame leaves the picture as it was.
+      if (pending) settled = 0
+      else if (!isLiveFrameHeld()) settled++
+      if (settled > SCENE_READY_SETTLED_FRAMES) finish(true)
+      else forget = afterNextViewerFrame(afterFrame, 'scene-drawn')
+    }
+    forget = afterNextViewerFrame(afterFrame, 'scene-drawn')
+    onVisibility()
+  })
+}
+
 const hasQueuedSceneBuilds = () =>
-  hasPendingRoofMerges() || scenePendingWork.size > 0 || pendingCompiledFrameCount() > 0
+  hasPendingRoofMerges() ||
+  getPendingStairMergeCount() > 0 ||
+  scenePendingWork.size > 0 ||
+  pendingCompiledFrameCount() > 0
 
 /** Inputs wait for changed node references, excluding unchanged, already-pending builds. */
 const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(

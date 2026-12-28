@@ -8,7 +8,7 @@ import {
   isNativeWall,
   type LevelNode,
   rotatePlanVector,
-  useLiveTransforms,
+  useDrawnTransforms,
 } from '@pascal-app/core'
 import { getRotatedRectanglePolygon } from './geometry'
 import type { FloorplanItemEntry, FloorplanNodeTransform, LevelDescendantMap } from './types'
@@ -61,7 +61,7 @@ export function getItemFloorplanTransform(
       : null
 
   if (itemMetadata?.isTransient === true) {
-    const live = useLiveTransforms.getState().get(item.id)
+    const live = useDrawnTransforms.getState().get(item.id)
     if (live) {
       result = {
         position: {

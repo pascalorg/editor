@@ -43,13 +43,15 @@ import {
   wallEdit,
   withPlannedIds,
 } from '@pascal-app/core'
+import { flushSync as flushScene } from '@react-three/fiber'
+import { flushSync } from 'react-dom'
 import type { Ray } from 'three'
 import { create } from 'zustand'
 import { type ShownPlan, shownAs } from '../components/editor/handles/descriptor-drag'
 import { resolveResizeSnapValue } from '../components/editor/handles/resize-snap'
 import { getRoomSelectionIndex } from '../hooks/use-selected-room'
 import useEditor, { isGridSnapActive } from '../store/use-editor'
-import { clearHandleReadout, useHandleReadout } from '../store/use-handle-readout'
+import { addedDrafts, clearHandleReadout, useHandleReadout } from '../store/use-handle-readout'
 import { VIEW_2D } from '../store/view-layout'
 import { commitOrSay } from './commit-or-say'
 import { acceptEdit, editWords } from './edit-consent'
@@ -517,15 +519,18 @@ let previewIds: string[] = []
 /** The push on screen: what a release writes, as long as the scene makes the same of it. */
 let pushShown: { nodes: Nodes; plan: ShownPlan } | null = null
 
-function clearPushPreview() {
-  const overrides = useLiveNodeOverrides.getState()
-  for (const id of previewIds) {
-    overrides.clear(id as AnyNodeId)
-    useScene.getState().markDirty(id as AnyNodeId)
-  }
-  previewIds = []
-  if (pushShown) clearHandleReadout()
-  pushShown = null
+/** In one word to all who draw: each hears of a step once, not once for every node of it. */
+function showPush(writes: HandleEditPlan['writes']) {
+  const last = previewIds
+  previewIds = writes.map(([id]) => id)
+  if (last.length || writes.length)
+    useLiveNodeOverrides.setState(({ overrides }) => {
+      const next = new Map(overrides)
+      for (const id of last) next.delete(id)
+      for (const [id, data] of writes) next.set(id, { ...next.get(id), ...data })
+      return { overrides: next, added: new Map(Object.entries(addedDrafts() ?? {})) }
+    })
+  for (const id of new Set([...last, ...previewIds])) useScene.getState().markDirty(id as AnyNodeId)
 }
 
 /**
@@ -538,7 +543,6 @@ export function previewRoomPush(
   outward: Point,
   distance: number,
 ): { refused: boolean; asks: boolean; message?: string } {
-  clearPushPreview()
   const nodes = useScene.getState().nodes
   const edit = planRoomPush(nodes, span, outward, distance)
   pushShown = { nodes, plan: shownAs(edit, nodes) }
@@ -546,11 +550,7 @@ export function previewRoomPush(
   const message = [edit.reason, edit.notice].filter(Boolean).join('\n') || undefined
   const { writes, drafts } = refused ? { writes: [], drafts: [] } : drawnEdit(edit, nodes)
   useHandleReadout.setState({ nodeId: span.wallId as AnyNodeId, items: [], drafts, edit })
-  useLiveNodeOverrides
-    .getState()
-    .setMany(writes.map(([id, data]) => [id, data] as [AnyNodeId, Partial<AnyNode>]))
-  previewIds = writes.map(([id]) => id)
-  for (const id of previewIds) useScene.getState().markDirty(id as AnyNodeId)
+  showPush(writes)
   return { refused, asks: !!edit.notice, message }
 }
 
@@ -562,7 +562,9 @@ function pushHolds(span: WallPushSpan, outward: Point, distance: number): boolea
 }
 
 export function endRoomPushPreview() {
-  clearPushPreview()
+  if (pushShown) clearHandleReadout()
+  showPush([])
+  pushShown = null
   cut = null
   pushedLevel = null
 }
@@ -863,7 +865,8 @@ export function runRoomHandleDrag<T = number>({
   document.body.style.cursor = 'grabbing'
   sfxEmitter.emit('sfx:item-pick')
   const show = (value: T | null) => {
-    if (value !== null) onValue(value, held.alt)
+    // Its label is a page of its own inside the scene: both are drawn with the step, not after it.
+    if (value !== null) flushSync(() => flushScene(() => onValue(value, held.alt)))
   }
   const cleanup = () => {
     if (document.body.style.cursor === 'grabbing') document.body.style.cursor = ''

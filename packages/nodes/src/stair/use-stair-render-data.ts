@@ -7,7 +7,7 @@ import {
   resolveStairTotalRise,
   type StairNode,
   type StairSegmentNode,
-  useLiveNodeOverrides,
+  useDrawnOverrides,
   useNodes,
   useScene,
 } from '@pascal-app/core'
@@ -15,7 +15,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 type Nodes = ReturnType<typeof useScene.getState>['nodes']
-type Overrides = ReturnType<typeof useLiveNodeOverrides.getState>['overrides']
+type Overrides = ReturnType<typeof useDrawnOverrides.getState>['overrides']
 const effectiveNodesMemo = new WeakMap<Nodes, WeakMap<Overrides, Nodes>>()
 
 function effectiveRiseNodes(nodes: Nodes, overrides: Overrides): Nodes {
@@ -46,7 +46,7 @@ export function useStairTotalRise(stair: StairNode) {
       if (stair.totalRise !== undefined) return stair.totalRise
       const nodes = effectiveRiseNodes(
         useScene.getState().nodes,
-        useLiveNodeOverrides.getState().overrides,
+        useDrawnOverrides.getState().overrides,
       )
       if (nodes !== lastNodes) {
         rise = resolveStairTotalRise(stair, nodes)
@@ -63,7 +63,7 @@ export function useStairTotalRise(stair: StairNode) {
         onChange()
       }
       const scene = useScene.subscribe(check)
-      const live = useLiveNodeOverrides.subscribe(check)
+      const live = useDrawnOverrides.subscribe(check)
       return () => {
         scene()
         live()
@@ -76,7 +76,7 @@ export function useStairTotalRise(stair: StairNode) {
 
 export function useStairRenderData(stair: StairNode) {
   const children = useNodes(stair.children)
-  const overrides = useLiveNodeOverrides(
+  const overrides = useDrawnOverrides(
     useShallow((state) => stair.children.map((id) => state.overrides.get(id))),
   )
   const segments = useMemo(

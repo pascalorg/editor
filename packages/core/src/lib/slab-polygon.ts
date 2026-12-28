@@ -1,6 +1,7 @@
+import { roomBoundaryMode } from '../registry/room-boundaries'
 import type { GeometryContext } from '../registry/types'
 import type { AnyNode, AnyNodeId, SlabNode, WallNode } from '../schema'
-import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import { getWallCurveFrameAt, isCurvedWall, sampleWallCenterline } from '../systems/wall/wall-curve'
 import {
@@ -167,7 +168,7 @@ export function slabPolygonContextForLevel(
   }
   for (const id of childIds) {
     const child = resolve(id)
-    if (isNativeWall(child)) walls.push(child)
+    if (roomBoundaryMode(child) === 'body') walls.push(child as WallNode)
     else if (isNativeSlab(child)) siblingSlabs.push(child)
   }
   return { walls, siblingSlabs }

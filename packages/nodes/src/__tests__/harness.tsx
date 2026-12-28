@@ -30,6 +30,7 @@ import {
   useLiveTransforms,
   useRegistry,
   useScene,
+  useShownNode,
   worldPoses,
 } from '@pascal-app/core'
 import { frame, type Recipe, transformPoint } from '@pascal-app/core/procedural-items'
@@ -356,7 +357,7 @@ export function LevelScene({
   /** Apply the stored building position and rotation (default: identity). */
   posed?: boolean
 }) {
-  const levelChildren = useScene((s) => (s.nodes[level.id] as LevelNode | undefined)?.children)
+  const levelChildren = (useShownNode(level.id) as LevelNode | undefined)?.children
   const buildingNode = useScene((s) =>
     building ? (s.nodes[building.id] as BuildingNode | undefined) : undefined,
   )

@@ -3,7 +3,6 @@ import { editRecord } from '../../runtime/record-edits'
 import type { AnyNode, AnyNodeId, StairNode, StairSegmentNode } from '../../schema'
 import { StairDesignTargets } from '../../schema/nodes/stair'
 import { measureStairHeadroom } from './stair-clearance'
-import { resolveStairConstruction } from './stair-construction'
 import { measureStairDetail } from './stair-detail-budget'
 import {
   createDefaultStairSegment,
@@ -13,7 +12,7 @@ import {
 import { resolveStairArcDimensions } from './stair-layout'
 import { resolveStairRailPaths } from './stair-rail-path'
 import { resolveStairTotalRise } from './stair-rise-query'
-import { stairStructureDiagnostics } from './stair-structure'
+import { resolveStairConstruction, stairStructureDiagnostics } from './stair-structure'
 import { resolveStairWinder } from './stair-winder'
 
 const straightFlights = (segments: readonly StairSegmentNode[]) =>

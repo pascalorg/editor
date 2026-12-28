@@ -1,5 +1,8 @@
 import type { AnyNode, CeilingNode, ColumnNode, GeometryContext, SlabNode } from '@pascal-app/core'
 import {
+  cutterContextNodes,
+  editRecord,
+  hasNativeTrait,
   isNativeColumn,
   isNativeDoor,
   isNativeSlab,
@@ -18,11 +21,18 @@ import { buildPlainWindowGeometry } from '../window/plain-geometry'
 /** The worker and the registered definitions use the same predicates and buffer builders. */
 export const slabGeometry = {
   eligible: (node: SlabNode) => !node.surfaceScript,
-  dependencies: (node: SlabNode, ctx: GeometryContext) =>
-    ({
-      scene: ctx.sceneNodes,
-      dependencyIds: ctx.children.map((child) => child.id),
-    }) as unknown as JsonValue,
+  dependencies: (node: SlabNode, ctx: GeometryContext) => {
+    const stored: Readonly<Record<string, AnyNode>> = ctx.sceneNodes ?? {}
+    const dependencyIds = ctx.children.map(({ id }) => id)
+    // With nothing held, all that cuts it is where it is stored.
+    if (ctx.extensions?.['pascal:held'] === false)
+      return { scene: stored, dependencyIds } as unknown as JsonValue
+    // What cuts it is handed over where it is shown.
+    const shown = Object.values(cutterContextNodes(node, ctx)).filter((n) => n !== stored[n.id])
+    const scene = shown.length ? editRecord(stored) : (stored as Record<string, AnyNode>)
+    for (const one of shown) scene[one.id] = one
+    return { scene, dependencyIds } as unknown as JsonValue
+  },
   build: (input: PlainGeometryInput<SlabNode>) =>
     buildPlainSlabGeometry({
       ...input,
@@ -31,6 +41,7 @@ export const slabGeometry = {
 }
 export const columnGeometry = {
   eligible: (node: ColumnNode) => !node.source,
+  pure: true as const,
   dependencies: () => ({}),
   build: buildPlainColumnGeometry,
 }
@@ -49,7 +60,7 @@ export function buildStructuralGeometry(
 ) {
   const input = { detail: 'high', depsVersion: 'live' } as const
   const scripts = (dependencies as unknown as { scripts?: ScriptSurface[] } | undefined)?.scripts
-  if (scripts && (isNativeDoor(node) || isNativeWindow(node)))
+  if (scripts && hasNativeTrait(node, 'wallCut'))
     return scriptGeometry({ ...input, node, deps: dependencies! }, scripts)
   if (isNativeWall(node) && dependencies)
     return buildPlainWallGeometry({

@@ -5,6 +5,7 @@ import { resolveSelectionProxyId } from '../lib/selection-proxy'
 import { queryWalls } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, DoorNode, WallNode, WindowNode } from '../schema'
 import {
+  hasNativeTrait,
   isNativeDoor,
   isNativeSlab,
   isNativeWall,
@@ -76,7 +77,7 @@ export type OpeningReview = {
 const EPSILON = 1e-9
 
 export function isOpening(node: AnyNode | undefined): node is Opening {
-  return isNativeWindow(node) || isNativeDoor(node)
+  return hasNativeTrait(node, 'wallCut')
 }
 
 function wallHost(node: Opening, nodes: Nodes) {

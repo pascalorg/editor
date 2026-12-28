@@ -18,13 +18,13 @@ import {
   sceneRegistry,
   useNodes,
   useRegistryVersion,
-  useScene,
   type WallNode,
   type ZoneNode,
 } from '@pascal-app/core'
 import { useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import { Vector3 } from 'three'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 import { selectionClickAllowed } from '../../lib/pointer-gesture'
 import useViewer from '../../store/use-viewer'
 import { useViewerEngine } from './viewer-island'
@@ -100,7 +100,7 @@ interface SelectionStrategy {
 }
 
 const isNodeOnLevel = (node: AnyNode, levelId: string): boolean => {
-  const nodes = useScene.getState().nodes
+  const nodes = liveFrameNodes()
   if (nodeCrossesLevel(node, levelId, nodes)) return true
   const seen = new Set<string>()
   let parentId = node.parentId
@@ -114,7 +114,7 @@ const isNodeOnLevel = (node: AnyNode, levelId: string): boolean => {
 
 // Check if a node is on the selected level and within the selected zone's polygon
 const isNodeInZone = (node: AnyNode, levelId: string, zoneId: string): boolean => {
-  const nodes = useScene.getState().nodes
+  const nodes = liveFrameNodes()
   const zone = nodes[zoneId as keyof typeof nodes] as ZoneNode | undefined
   if (!zone?.polygon?.length) return false
 
@@ -254,7 +254,7 @@ const getStrategy = (): SelectionStrategy | null => {
     handleClick: (node, nativeEvent) => {
       let nodeToSelect = node
       if (node.type === 'roof-segment' && node.parentId) {
-        const parentNode = useScene.getState().nodes[node.parentId as AnyNodeId]
+        const parentNode = liveFrameNodes()[node.parentId as AnyNodeId]
         if (parentNode && parentNode.type === 'roof') {
           nodeToSelect = parentNode
         }
@@ -263,7 +263,7 @@ const getStrategy = (): SelectionStrategy | null => {
       const { selectedIds } = useViewer.getState().selection
       const proxyId = resolveSelectionProxyId(
         nodeToSelect,
-        useScene.getState().nodes as Record<string, AnyNode | undefined>,
+        liveFrameNodes() as Record<string, AnyNode | undefined>,
       )
       useViewer
         .getState()
@@ -330,7 +330,7 @@ export const SelectionManager = () => {
           .setHoveredId(
             resolveSelectionProxyId(
               event.node,
-              useScene.getState().nodes as Record<string, AnyNode | undefined>,
+              liveFrameNodes() as Record<string, AnyNode | undefined>,
             ),
             event.subId,
           )
@@ -346,7 +346,7 @@ export const SelectionManager = () => {
         event.stopPropagation()
         const targetId = resolveSelectionProxyId(
           event.node,
-          useScene.getState().nodes as Record<string, AnyNode | undefined>,
+          liveFrameNodes() as Record<string, AnyNode | undefined>,
         )
         if (useViewer.getState().hoveredId === targetId) {
           useViewer.getState().setHoveredId(null)
