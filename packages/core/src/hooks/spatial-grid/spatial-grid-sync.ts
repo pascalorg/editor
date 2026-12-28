@@ -1,5 +1,6 @@
 import { verticalLevelIndexes } from '../../intent/level-index'
 import { isDeckSlab } from '../../lib/deck-framing'
+import { liftedManualSlab } from '../../lib/floor-construction-lift'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { isFloorPlate } from '../../lib/plate-surface'
 import { difference } from '../../lib/polygon-boolean'
@@ -24,7 +25,21 @@ import { isNativeSlab, isNativeStair, isNativeWall } from '../../schema/element-
 import { getLevelBelow, getLevelElevations } from '../../services/storey'
 import useLiveTerrain from '../../store/use-live-terrain'
 import useScene from '../../store/use-scene'
+import { hasSlabSlope, normalizeSlabSlopeDirection } from '../../systems/slab/slab-slope'
 import { DEFAULT_WALL_THICKNESS } from '../../systems/wall/wall-footprint'
+
+function slabSlopeEffectiveChanged(a: SlabNode, b: SlabNode): boolean {
+  const aSloped = hasSlabSlope(a)
+  const bSloped = hasSlabSlope(b)
+  if (aSloped !== bSloped) return true
+  if (!aSloped || !bSloped) return false
+  return (
+    normalizeSlabSlopeDirection(a.slope!.direction) !==
+      normalizeSlabSlopeDirection(b.slope!.direction) ||
+    Math.abs(a.slope!.pitch - b.slope!.pitch) > 1e-9
+  )
+}
+
 import { getFloorPlacedFootprints } from './floor-placed-elevation'
 import { gridChanged, gridInputs, gridOf } from './grid-inputs'
 import {
@@ -367,6 +382,7 @@ export function initSpatialGridSync(): () => void {
           slab.parentId !== previous.parentId ||
           slab.polygon !== previous.polygon ||
           slab.elevation !== previous.elevation ||
+          slabSlopeEffectiveChanged(slab, previous) ||
           slab.holes !== previous.holes
         )
           continue
@@ -501,12 +517,16 @@ export function markLevelHeightDependents(
  * (and rise-derived affordances) must rebuild.
  */
 export function markDeckAttachedStairs(
-  slabId: string,
+  slabId: string | ((deckId: string) => boolean),
   nodes: Record<string, AnyNode>,
   markDirty: (id: AnyNodeId) => void,
 ) {
   for (const node of queryNodes(nodes, { type: 'stair' })) {
-    if (isNativeStair(node) && node.deckSlabId === slabId) {
+    if (
+      isNativeStair(node) &&
+      node.deckSlabId &&
+      (typeof slabId === 'function' ? slabId(node.deckSlabId) : node.deckSlabId === slabId)
+    ) {
       markDirty(node.id)
     }
   }
@@ -527,6 +547,7 @@ export function markSlabChangeDependents(
     next.parentId !== previous.parentId ||
     next.polygon !== previous.polygon ||
     next.elevation !== previous.elevation ||
+    slabSlopeEffectiveChanged(next, previous) ||
     next.holes !== previous.holes
 
   // A slab's surface script is the surface what stands on the slab rests on.
@@ -534,8 +555,37 @@ export function markSlabChangeDependents(
     markNodesOverlappingSlab(previous, nodes, markDirty, previousNodes)
     markNodesOverlappingSlab(next, nodes, markDirty)
   }
-  if (next.elevation !== previous.elevation) {
+  if (
+    liftedManualSlab(nodes, next).elevation !==
+      liftedManualSlab(previousNodes, previous).elevation ||
+    slabSlopeEffectiveChanged(next, previous) ||
+    (next.polygon !== previous.polygon && (hasSlabSlope(next) || hasSlabSlope(previous)))
+  ) {
     markDeckAttachedStairs(next.id, nodes, markDirty)
+  }
+  if (
+    (next.plateRole === 'base' || previous.plateRole === 'base') &&
+    (next.plateRole !== previous.plateRole ||
+      next.floorHeight !== previous.floorHeight ||
+      next.referenceFloorElevation !== previous.referenceFloorElevation ||
+      next.polygon !== previous.polygon)
+  ) {
+    const baseLevelId = resolveLevelId(next, nodes)
+    if (baseLevelId) {
+      markDeckAttachedStairs(
+        (deckId) => {
+          const deck = nodes[deckId] as Partial<SlabNode> | undefined
+          return Boolean(
+            deck &&
+              !deck.plateRole &&
+              !deck.autoFromWalls &&
+              resolveLevelId(deck as AnyNode, nodes) === baseLevelId,
+          )
+        },
+        nodes,
+        markDirty,
+      )
+    }
   }
   if (
     supportChanged ||

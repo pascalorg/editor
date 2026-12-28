@@ -34658,6 +34658,13 @@ msgstr "Base"
 msgid "node.slab.panel.depth"
 msgstr "Profundidad"
 
+# Review: required
+# English: "Direction"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.direction"
+msgstr "Dirección"
+
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
 # AI-Provider: claude-code
@@ -34688,6 +34695,13 @@ msgstr "Extiende el perímetro hasta el terreno. La superficie plana, la base y 
 #, fuzzy
 msgid "node.slab.panel.fixed"
 msgstr "Fijo"
+
+# Review: required
+# English: "Flip 180°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.flipSlope"
+msgstr "Invertir 180°"
 
 # Source-Hash: d7148fa065bc709b
 # Review: required
@@ -34749,6 +34763,13 @@ msgstr "Info"
 msgid "node.slab.panel.noHoles"
 msgstr "Sin huecos"
 
+# Review: required
+# English: "Pitch"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.pitch"
+msgstr "Inclinación"
+
 # Source-Hash: c6a29e75bf215488
 # Review: required
 # AI-Provider: claude-code
@@ -34758,6 +34779,48 @@ msgstr "Sin huecos"
 #, fuzzy
 msgid "node.slab.panel.rim"
 msgstr "Borde"
+
+# Review: required
+# English: "Rotate 90°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.rotate90"
+msgstr "Girar 90°"
+
+# Review: required
+# English: "Slope"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slope"
+msgstr "Pendiente"
+
+# Review: required
+# English: "Ramp 1:12"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeAdaRamp"
+msgstr "Rampa 1:12"
+
+# Review: required
+# English: "Drainage (2%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDrainage"
+msgstr "Drenaje (2%)"
+
+# Review: required
+# English: "Driveway (12%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDriveway"
+msgstr "Acceso (12%)"
+
+# Review: required
+# English: "Flat (0°)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeFlat"
+msgstr "Plano (0°)"
 
 # Source-Hash: fb23c960abf5de23
 # Review: required

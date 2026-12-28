@@ -1,6 +1,12 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
-import { floorConstructionLift } from '../../lib/floor-construction-lift'
-import { selectSlabSupportForItem } from '../../lib/item-slab-support'
+import { floorConstructionLift, liftedManualSlab } from '../../lib/floor-construction-lift'
+import { floorFinishTopAt } from '../../lib/floor-script'
+import {
+  getPinnedSlopedOriginCap,
+  getSlabSupportElevationForFootprint,
+  selectSlabSupportForItem,
+  slabSupportsItemFootprint,
+} from '../../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import type { AnyNode, SlabNode, WallNode } from '../../schema'
@@ -22,7 +28,9 @@ function slabsOf(nodes: Nodes, levelId: string, cache: SupportCache): LevelSlabs
   const hit = cache.get(levelId)
   if (hit) return hit
   const on = Object.values(nodes).filter((node) => node.parentId === levelId)
-  const slabs = on.filter((node): node is SlabNode => isNativeSlab(node))
+  const slabs = on
+    .filter((node): node is SlabNode => isNativeSlab(node))
+    .map((slab) => liftedManualSlab(nodes as Record<string, AnyNode>, slab))
   const walls = on.filter((node): node is WallNode => isNativeWall(node))
   const polygons = new Map(
     slabs.map((slab) => [
@@ -36,6 +44,20 @@ function slabsOf(nodes: Nodes, levelId: string, cache: SupportCache): LevelSlabs
   const made = { slabs, polygons }
   cache.set(levelId, made)
   return made
+}
+
+function slabSurfaceElevation(
+  nodes: Nodes,
+  levelId: string,
+  slab: SlabNode,
+  footprint: Footprint,
+  renderedPolygon: [number, number][],
+): number {
+  const [x, , z] = footprint.position
+  const finished = floorFinishTopAt(nodes as Record<string, AnyNode>, levelId, slab.id, x, z)
+  return Number.isFinite(finished)
+    ? finished!
+    : getSlabSupportElevationForFootprint(slab, footprint, renderedPolygon)
 }
 
 /**
@@ -58,7 +80,72 @@ export function floorUnder(
   const winner = selectSlabSupportForItem(slabs, footprint, (slab) => polygons.get(slab.id)!, {
     preferredSlabId: node.supportSlabId,
   })
-  return winner ? winner.elevation : ground()
+  return winner
+    ? slabSurfaceElevation(nodes, levelId, winner, footprint, polygons.get(winner.id)!)
+    : ground()
+}
+
+export function floorUnderFootprints(
+  node: AnyNode & { supportSlabId?: string },
+  footprints: readonly Footprint[],
+  origin: readonly [number, number, number],
+  nodes: Nodes,
+  levelId: string,
+  cache: SupportCache,
+): number {
+  const ground = () =>
+    levelBaseElevationAt(nodes as Record<string, AnyNode>, levelId, origin[0], origin[2]) +
+    floorConstructionLift(nodes, node)
+  if (node.supportSlabId === GROUND_SUPPORT_ID || footprints.length === 0) return ground()
+  const { slabs, polygons } = slabsOf(nodes, levelId, cache)
+  const preferred = node.supportSlabId
+    ? slabs.find((slab) => slab.id === node.supportSlabId)
+    : undefined
+  const pinnedOriginCap = preferred
+    ? getPinnedSlopedOriginCap(
+        preferred,
+        footprints,
+        (slab) => polygons.get(slab.id)!,
+        () => slabs,
+      )
+    : undefined
+  const supports = footprints.map((footprint) => ({
+    footprint,
+    slab: selectSlabSupportForItem(slabs, footprint, (slab) => polygons.get(slab.id)!, {
+      preferredSlabId: node.supportSlabId,
+      originFloorCap: pinnedOriginCap,
+    }),
+  }))
+  if (node.supportSlabId) {
+    const prefersBase = preferred?.plateRole === 'base'
+    let pinned = Number.NEGATIVE_INFINITY
+    for (const { slab, footprint } of supports) {
+      if (
+        slab &&
+        (slab.id === node.supportSlabId ||
+          (prefersBase &&
+            slab.plateRole === 'platform' &&
+            slabSupportsItemFootprint(preferred, footprint, polygons.get(preferred.id)!)))
+      ) {
+        const elevation = slabSurfaceElevation(
+          nodes,
+          levelId,
+          slab,
+          footprint,
+          polygons.get(slab.id)!,
+        )
+        if (elevation > pinned) pinned = elevation
+      }
+    }
+    if (pinned !== Number.NEGATIVE_INFINITY) return pinned
+  }
+  return Math.max(
+    ...supports.map(({ slab, footprint }) =>
+      slab
+        ? slabSurfaceElevation(nodes, levelId, slab, footprint, polygons.get(slab.id)!)
+        : ground(),
+    ),
+  )
 }
 
 /** Whether a node, or anything it hangs from, is hidden. */

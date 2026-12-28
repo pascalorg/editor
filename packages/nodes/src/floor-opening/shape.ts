@@ -44,7 +44,7 @@ export function openingShapeHandles<N extends AnyNode>({
   nodes: Nodes
   /** The outline as it is shown, in the order its corners started in. */
   ring: Ring
-  height: number
+  height: number | ((x: number, z: number) => number)
   side?: FloorOpeningNode['drawnOn']
   /** Where `node` has the outline. */
   field: string

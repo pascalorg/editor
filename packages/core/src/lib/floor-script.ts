@@ -1,6 +1,7 @@
 import type { AnyNode, CompiledGeometryScript, SlabNode, ZoneFloorScript } from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
+import { hasSlabSlope } from '../systems/slab/slab-slope'
 import { liftedManualSlab } from './floor-construction-lift'
 import { scriptSource } from './geometry-script-node'
 import { isFloorPlate, levelWallCover, plateLevelContext } from './plate-surface'
@@ -156,7 +157,8 @@ export function slabSurfaceScriptInputs(
   slabId: string,
 ): FloorScriptInputs | null {
   const slab = own(nodes, slabId)
-  if (!isNativeSlab(slab) || isFloorPlate(slab) || slab.polygon.length < 3) return null
+  if (!isNativeSlab(slab) || isFloorPlate(slab) || hasSlabSlope(slab) || slab.polygon.length < 3)
+    return null
   return {
     polygon: roundRing(slab.polygon),
     holes: (slab.holes ?? []).filter((hole) => hole.length >= 3).map(roundRing),

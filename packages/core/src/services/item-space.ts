@@ -1,7 +1,10 @@
 import { BASELINE_FAMILY_VERSIONS } from '../ingress/family-versions'
 import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../lib/floor-script'
-import { selectSlabSupportForItem } from '../lib/item-slab-support'
+import {
+  getSlabSupportElevationForFootprint,
+  selectSlabSupportForItem,
+} from '../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import type { ProceduralItemNode } from '../procedural-items/node'
@@ -897,7 +900,7 @@ export function electSupportFloorLift(
   if (!support) return ground()
   return (
     floorFinishTopAt(nodes, levelId, support.id, footprint.position[0], footprint.position[2]) ??
-    support.elevation
+    getSlabSupportElevationForFootprint(support, footprint, polygonsBySlabId.get(support.id) ?? [])
   )
 }
 

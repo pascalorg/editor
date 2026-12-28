@@ -66,7 +66,7 @@ export function polygonPointHandles<N extends AnyNode>(
   node: N,
   field: string,
   polygon: Point[],
-  height: number,
+  height: number | ((x: number, z: number) => number),
   {
     also,
     rest = outlineIn(useScene.document.get(node.id) ?? node, field),
@@ -77,6 +77,7 @@ export function polygonPointHandles<N extends AnyNode>(
     rest?: Point[]
   } = {},
 ): CanonicalHandleDescriptor<N>[] {
+  const heightAt = typeof height === 'function' ? height : () => height
   let targets: ReturnType<typeof drawingSnapTargets> | undefined
   const snap = drawingPointSnapper(node)
   const turns = polygon.reduce((sum, [x, z], i) => {
@@ -104,7 +105,7 @@ export function polygonPointHandles<N extends AnyNode>(
         along: cornerWithItsCurves(index, outline),
       },
       outline: field,
-      placement: { position: () => [point[0], height, point[1]] },
+      placement: { position: () => [point[0], heightAt(point[0], point[1]), point[1]] },
       apply: (initial, position, _scene, modifiers) =>
         moved(initial, [[index, snap([position[0], position[2]], modifiers?.altKey ?? false)]]),
     }
@@ -115,7 +116,7 @@ export function polygonPointHandles<N extends AnyNode>(
       field,
       outline: field,
       placement: {
-        position: () => [midpoint[0], height, midpoint[1]],
+        position: () => [midpoint[0], heightAt(midpoint[0], midpoint[1]), midpoint[1]],
         rotationY: () =>
           Math.atan2(next[0] - point[0], next[1] - point[1]) + (turns < 0 ? Math.PI : 0),
       },
@@ -171,7 +172,9 @@ export function polygonPointHandles<N extends AnyNode>(
         becomes: `${field}.${after + 1}`,
         field,
         outline: field,
-        placement: { position: () => [midpoint[0], height, midpoint[1]] },
+        placement: {
+          position: () => [midpoint[0], heightAt(midpoint[0], midpoint[1]), midpoint[1]],
+        },
         apply: (initial, position, _scene, modifiers) => {
           const away = Math.hypot(position[0] - midpoint[0], position[2] - midpoint[1]) > 1e-6
           const ring = [...ringOf(initial, field)]

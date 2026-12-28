@@ -1,5 +1,13 @@
 import { liftedManualSlab } from '../../lib/floor-construction-lift'
-import { selectSlabSupportForItem, slabSupportsItemFootprint } from '../../lib/item-slab-support'
+import {
+  getPinnedSlopedOriginCap,
+  getSlabMinElevationForFootprint,
+  getSlabSupportElevationForFootprint,
+  pointInSolidSlab,
+  selectSlabSupportForItem,
+  shouldIgnoreCompetingOriginSlab,
+  slabSupportsItemFootprint,
+} from '../../lib/item-slab-support'
 import { resolveLevelId as resolveNodeLevelId } from '../../lib/node-ancestry'
 import { PlanBoundsIndex, polygonBounds } from '../../lib/plan-bounds-index'
 import { type PlanAabb, planFootprintAABB, planFootprintCorners } from '../../lib/plan-footprint'
@@ -24,8 +32,14 @@ import { useDrawnTerrain } from '../../store/use-live-terrain'
 import { type LiveTransform, useDrawnTransforms } from '../../store/use-live-transforms'
 import useScene from '../../store/use-scene'
 import {
+  getSlabElevationAtPoint,
+  hasSlabSlope,
+  intersectRayWithSlabPlane,
+} from '../../systems/slab/slab-slope'
+import {
   computeWallSlabSupport,
   pointInPolygon,
+  SUPPORT_ELEVATION_EPSILON,
   type WallSlabSupport,
   wallOverlapsPolygon,
 } from '../../systems/slab/slab-support'
@@ -933,7 +947,7 @@ export class SpatialGridManager {
         }
 
         if (!inHole) {
-          const elevation = slab.elevation ?? 0.05
+          const elevation = getSlabElevationAtPoint(slab, x, z)
           if (elevation > maxElevation) {
             maxElevation = elevation
           }
@@ -980,17 +994,25 @@ export class SpatialGridManager {
     const slabMap = this.slabsByLevel.get(levelId)
     if (!slabMap) return { elevation: 0, slabId: null }
 
+    const footprint = { position, dimensions, rotation }
     const winner = selectSlabSupportForItem(
       Array.from(
         this.slabCandidates(levelId, slabMap, footprintBoundsXZ(position, dimensions, rotation[1])),
         (slab) => this.effectiveSlabRecord(slab),
       ),
-      { position, dimensions, rotation },
+      footprint,
       (slab) => this.getRenderedSlabPolygon(levelId, slab),
       { maxElevation },
     )
     return winner
-      ? { elevation: winner.elevation ?? 0.05, slabId: winner.id }
+      ? {
+          elevation: getSlabSupportElevationForFootprint(
+            winner,
+            footprint,
+            this.getRenderedSlabPolygon(levelId, winner),
+          ),
+          slabId: winner.id,
+        }
       : { elevation: 0, slabId: null }
   }
 
@@ -1013,30 +1035,26 @@ export class SpatialGridManager {
     const slabMap = this.slabsByLevel.get(levelId)
     const [ox, oy, oz] = rayOrigin
     const [dx, dy, dz] = rayDirection
-    if (Math.abs(dy) < 1e-9) return { elevation: 0, slabId: null, point: null }
 
     let best: { t: number; elevation: number; slabId: string } | null = null
     if (slabMap) {
       for (const stored of slabMap.values()) {
         const slab = this.effectiveSlabRecord(stored)
         if (slab.polygon.length < 3) continue
-        const elevation = slab.elevation ?? 0.05
-        const t = (elevation - oy) / dy
-        if (t <= 0) continue
-        if (best && t >= best.t) continue
-        const x = ox + dx * t
-        const z = oz + dz * t
+        const hit = intersectRayWithSlabPlane(slab, rayOrigin, rayDirection)
+        if (!hit) continue
+        if (best && hit.t >= best.t) continue
         const rendered = this.getRenderedSlabPolygon(levelId, slab)
-        if (rendered.length < 3 || !pointInPolygon(x, z, rendered)) continue
+        if (rendered.length < 3 || !pointInPolygon(hit.x, hit.z, rendered)) continue
         let inHole = false
         for (const hole of slab.holes || []) {
-          if (hole.length >= 3 && pointInPolygon(x, z, hole)) {
+          if (hole.length >= 3 && pointInPolygon(hit.x, hit.z, hole)) {
             inHole = true
             break
           }
         }
         if (inHole) continue
-        best = { t, elevation, slabId: slab.id }
+        best = { t: hit.t, elevation: hit.y, slabId: slab.id }
       }
     }
     if (best) {
@@ -1046,6 +1064,7 @@ export class SpatialGridManager {
         point: [ox + dx * best.t, oz + dz * best.t],
       }
     }
+    if (Math.abs(dy) < 1e-9) return { elevation: 0, slabId: null, point: null }
     const tBase = -oy / dy
     return {
       elevation: 0,
@@ -1069,7 +1088,14 @@ export class SpatialGridManager {
     const slabMap = this.slabsByLevel.get(levelId)
     if (!slabMap) return []
 
-    const candidates: SlabSupportCandidate[] = []
+    const footprint = { position, dimensions, rotation }
+    const rawCandidates: Array<{
+      slab: SlabNode
+      renderedPolygon: [number, number][]
+      elevation: number
+      containsOrigin: boolean
+    }> = []
+    let originFloorElevation = Number.NEGATIVE_INFINITY
     for (const stored of this.slabCandidates(
       levelId,
       slabMap,
@@ -1077,13 +1103,71 @@ export class SpatialGridManager {
     )) {
       const slab = this.effectiveSlabRecord(stored)
       if (!this.slabSupportsFootprint(levelId, slab, position, dimensions, rotation)) continue
-      candidates.push({ slabId: slab.id, elevation: slab.elevation ?? 0.05 })
+      const renderedPolygon = this.getRenderedSlabPolygon(levelId, slab)
+      const containsOrigin = pointInSolidSlab(position[0], position[2], renderedPolygon, slab.holes)
+      const elevation = getSlabSupportElevationForFootprint(slab, footprint, renderedPolygon)
+      if (containsOrigin && elevation > originFloorElevation) originFloorElevation = elevation
+      rawCandidates.push({ slab, renderedPolygon, elevation, containsOrigin })
+    }
+    const candidates: SlabSupportCandidate[] = []
+    for (const { slab, renderedPolygon, elevation, containsOrigin } of rawCandidates) {
+      if (
+        originFloorElevation !== Number.NEGATIVE_INFINITY &&
+        hasSlabSlope(slab) &&
+        !containsOrigin &&
+        getSlabMinElevationForFootprint(slab, footprint, renderedPolygon) >
+          originFloorElevation + SUPPORT_ELEVATION_EPSILON
+      ) {
+        continue
+      }
+      candidates.push({ slabId: slab.id, elevation })
     }
     candidates.sort(
       (a, b) =>
         b.elevation - a.elevation || (a.slabId < b.slabId ? -1 : a.slabId > b.slabId ? 1 : 0),
     )
     return candidates
+  }
+
+  getEffectiveSlabById(levelId: string, slabId: string): SlabNode | undefined {
+    const stored = this.slabsByLevel.get(levelId)?.get(slabId)
+    return stored ? this.effectiveSlabRecord(stored) : undefined
+  }
+
+  getRenderedSlabPolygonById(levelId: string, slabId: string): [number, number][] | undefined {
+    const stored = this.slabsByLevel.get(levelId)?.get(slabId)
+    if (!stored) return undefined
+    const slab = this.effectiveSlabRecord(stored)
+    return this.getRenderedSlabPolygon(levelId, slab)
+  }
+
+  getPinnedSlopedOriginCap(
+    levelId: string,
+    slabId: string,
+    footprints: readonly {
+      position: [number, number, number]
+      dimensions: [number, number, number]
+      rotation: [number, number, number]
+    }[],
+  ): number | undefined {
+    const slabMap = this.slabsByLevel.get(levelId)
+    const stored = slabMap?.get(slabId)
+    if (!slabMap || !stored || footprints.length <= 1) return undefined
+    const host = this.effectiveSlabRecord(stored)
+    return getPinnedSlopedOriginCap(
+      host,
+      footprints,
+      (slab) => this.getRenderedSlabPolygon(levelId, slab),
+      (fp) =>
+        Array.from(
+          this.slabCandidates(
+            levelId,
+            slabMap,
+            footprintBoundsXZ(fp.position, fp.dimensions, fp.rotation[1]),
+          ),
+          (candidate) => this.effectiveSlabRecord(candidate),
+        ),
+    )
   }
 
   /**
@@ -1100,12 +1184,55 @@ export class SpatialGridManager {
     position: [number, number, number],
     dimensions: [number, number, number],
     rotation: [number, number, number],
+    maxElevation?: number | null,
   ): number | null {
-    const stored = this.slabsByLevel.get(levelId)?.get(slabId)
-    if (!stored) return null
+    const slabMap = this.slabsByLevel.get(levelId)
+    const stored = slabMap?.get(slabId)
+    if (!slabMap || !stored) return null
     const slab = this.effectiveSlabRecord(stored)
     if (!this.slabSupportsFootprint(levelId, slab, position, dimensions, rotation)) return null
-    return slab.elevation ?? 0.05
+    const footprint = { position, dimensions, rotation }
+    const renderedPolygon = this.getRenderedSlabPolygon(levelId, slab)
+    const supportElevation = getSlabSupportElevationForFootprint(slab, footprint, renderedPolygon)
+    if (
+      hasSlabSlope(slab) &&
+      !pointInSolidSlab(position[0], position[2], renderedPolygon, slab.holes)
+    ) {
+      const slabMin = getSlabMinElevationForFootprint(slab, footprint, renderedPolygon)
+      let originFloorElevation = Number.NEGATIVE_INFINITY
+      for (const otherStored of this.slabCandidates(
+        levelId,
+        slabMap,
+        footprintBoundsXZ(position, dimensions, rotation[1]),
+      )) {
+        const other = this.effectiveSlabRecord(otherStored)
+        if (other.id === slab.id) continue
+        if (!this.slabSupportsFootprint(levelId, other, position, dimensions, rotation)) continue
+        const otherPolygon = this.getRenderedSlabPolygon(levelId, other)
+        if (!pointInSolidSlab(position[0], position[2], otherPolygon, other.holes)) continue
+        const otherMin = getSlabMinElevationForFootprint(other, footprint, otherPolygon)
+        const otherElevation = getSlabSupportElevationForFootprint(other, footprint, otherPolygon)
+        if (
+          shouldIgnoreCompetingOriginSlab(
+            otherMin,
+            otherElevation,
+            slabMin,
+            supportElevation,
+            maxElevation,
+          )
+        ) {
+          continue
+        }
+        if (otherElevation > originFloorElevation) originFloorElevation = otherElevation
+      }
+      if (
+        originFloorElevation !== Number.NEGATIVE_INFINITY &&
+        slabMin > originFloorElevation + SUPPORT_ELEVATION_EPSILON
+      ) {
+        return null
+      }
+    }
+    return supportElevation
   }
 
   /**
@@ -1300,6 +1427,7 @@ export class SpatialGridManager {
       cached.nodes = nodes
       cached.overrides = overrides
       cached.transforms = transforms
+      cached.baseAt = (x: number, z: number) => levelBaseElevationAt(nodes, levelId, x, z)
       return cached
     }
 
@@ -1385,7 +1513,7 @@ export class SpatialGridManager {
     const nodes = this.source.nodes()
     const ignoreSet = new Set(ignoreIds ?? [])
     const [width, , depth] = dimensions
-    const yRot = rotation[1]
+    const yRot = rotation[1] ?? 0
     const cos = Math.abs(Math.cos(yRot))
     const sin = Math.abs(Math.sin(yRot))
     const rotatedW = width * cos + depth * sin

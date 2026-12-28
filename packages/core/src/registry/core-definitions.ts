@@ -376,7 +376,12 @@ const contributions: Record<string, Capabilities> = {
   slab: {
     surfaceHost: slabSurfaceHost,
     levelCopy: finish,
-    grid: { changes: { outline: floorOutline, placement: [...floorOutline, 'holes'] } },
+    grid: {
+      changes: {
+        outline: [...floorOutline, 'slope'],
+        placement: [...floorOutline, 'holes', 'slope'],
+      },
+    },
     sceneBounds(raw, y) {
       const n = raw as SlabNode
       return extent(n.polygon, y + (n.elevation ?? 0), 0.3)

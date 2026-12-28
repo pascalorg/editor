@@ -1,5 +1,11 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
-import { slabSupportsItemFootprint } from '../../lib/item-slab-support'
+import { liftedManualSlab } from '../../lib/floor-construction-lift'
+import {
+  getPinnedSlopedOriginCap,
+  getSlabSupportElevationForFootprint,
+  selectSlabSupportForItem,
+  slabSupportsItemFootprint,
+} from '../../lib/item-slab-support'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import {
   getRenderableSlabPolygon,
@@ -24,7 +30,9 @@ export function stairBaseElevation(
   const ground = levelBaseElevationAt(nodes, level, stair.position[0], stair.position[2])
   if (stair.supportSlabId === GROUND_SUPPORT_ID) return stair.position[1] + ground
   const onLevel = (node: AnyNode) => nativeRecord(node) && resolveLevelId(node, nodes) === level
-  const slabs = queryNodes<SlabNode>(nodes, { type: 'slab' }).filter(onLevel)
+  const slabs = queryNodes<SlabNode>(nodes, { type: 'slab' })
+    .filter(onLevel)
+    .map((slab) => liftedManualSlab(nodes, slab))
   const walls = queryWalls(nodes).filter(onLevel)
   const context = prepareSlabPolygonContext({ walls, siblingSlabs: slabs })
   const polygons = new Map<string, [number, number][]>()
@@ -37,20 +45,53 @@ export function stairBaseElevation(
     return polygon
   }
   const footprints = getStairFloorPlacedFootprints(stair, nodes)
-  const supports = (slab: SlabNode, footprint: (typeof footprints)[number]) => {
-    const position = footprint.position ?? stair.position
-    return slabSupportsItemFootprint(slab, { ...footprint, position }, polygonOf(slab))
+  const elevationAt = (
+    slab: SlabNode,
+    footprint: {
+      position: [number, number, number]
+      dimensions: [number, number, number]
+      rotation: [number, number, number]
+    },
+  ) => {
+    const sampled = getSlabSupportElevationForFootprint(slab, footprint, polygonOf(slab))
+    return Number.isFinite(sampled) ? sampled : ground
   }
-  const elevation = (slab: SlabNode) =>
-    Number.isFinite(slab.elevation ?? 0.05) ? (slab.elevation ?? 0.05) : 0
-  const host = slabs.find((slab) => slab.id === stair.supportSlabId)
-  if (host && footprints.some((footprint) => supports(host, footprint)))
-    return stair.position[1] + elevation(host)
-  // The highest floor under a flight carries it, so the lower ones need no outline.
-  const highestFirst = [...slabs].sort((a, b) => elevation(b) - elevation(a))
-  const lifts = footprints.map((footprint) => {
-    const support = highestFirst.find((slab) => supports(slab, footprint))
-    return support ? elevation(support) : ground
-  })
+  const resolvedFootprints = footprints.map((footprint) => ({
+    ...footprint,
+    position: (footprint.position ?? stair.position) as [number, number, number],
+  }))
+  const preferred = stair.supportSlabId
+    ? slabs.find((s) => s.id === stair.supportSlabId)
+    : undefined
+  const pinnedOriginCap = preferred
+    ? getPinnedSlopedOriginCap(preferred, resolvedFootprints, polygonOf, () => slabs)
+    : undefined
+  const resolvedSupports = resolvedFootprints.map((resolvedFootprint) => ({
+    footprint: resolvedFootprint,
+    slab: selectSlabSupportForItem(slabs, resolvedFootprint, polygonOf, {
+      preferredSlabId: stair.supportSlabId,
+      originFloorCap: pinnedOriginCap,
+    }),
+  }))
+  if (stair.supportSlabId) {
+    const prefersBase = preferred?.plateRole === 'base'
+    let pinned = Number.NEGATIVE_INFINITY
+    for (const { slab, footprint } of resolvedSupports) {
+      if (
+        slab &&
+        (slab.id === stair.supportSlabId ||
+          (prefersBase &&
+            slab.plateRole === 'platform' &&
+            slabSupportsItemFootprint(preferred, footprint, polygonOf(preferred))))
+      ) {
+        const elev = elevationAt(slab, footprint)
+        if (elev > pinned) pinned = elev
+      }
+    }
+    if (pinned !== Number.NEGATIVE_INFINITY) return stair.position[1] + pinned
+  }
+  const lifts = resolvedSupports.map(({ slab, footprint }) =>
+    slab ? elevationAt(slab, footprint) : ground,
+  )
   return stair.position[1] + (lifts.length ? Math.max(...lifts) : ground)
 }

@@ -34658,6 +34658,13 @@ msgstr "Base"
 msgid "node.slab.panel.depth"
 msgstr "Profondeur"
 
+# Review: required
+# English: "Direction"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.direction"
+msgstr "Direction"
+
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
 # AI-Provider: claude-code
@@ -34688,6 +34695,13 @@ msgstr "Prolonge le pourtour jusqu’au terrain. La surface plane, la base et l�
 #, fuzzy
 msgid "node.slab.panel.fixed"
 msgstr "Fixe"
+
+# Review: required
+# English: "Flip 180°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.flipSlope"
+msgstr "Inverser 180°"
 
 # Source-Hash: d7148fa065bc709b
 # Review: required
@@ -34749,6 +34763,13 @@ msgstr "Info"
 msgid "node.slab.panel.noHoles"
 msgstr "Aucune trémie"
 
+# Review: required
+# English: "Pitch"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.pitch"
+msgstr "Inclinaison"
+
 # Source-Hash: c6a29e75bf215488
 # Review: required
 # AI-Provider: claude-code
@@ -34758,6 +34779,48 @@ msgstr "Aucune trémie"
 #, fuzzy
 msgid "node.slab.panel.rim"
 msgstr "Rebord"
+
+# Review: required
+# English: "Rotate 90°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.rotate90"
+msgstr "Pivoter 90°"
+
+# Review: required
+# English: "Slope"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slope"
+msgstr "Pente"
+
+# Review: required
+# English: "Ramp 1:12"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeAdaRamp"
+msgstr "Rampe 1:12"
+
+# Review: required
+# English: "Drainage (2%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDrainage"
+msgstr "Drainage (2 %)"
+
+# Review: required
+# English: "Driveway (12%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDriveway"
+msgstr "Allée (12 %)"
+
+# Review: required
+# English: "Flat (0°)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeFlat"
+msgstr "Plat (0°)"
 
 # Source-Hash: fb23c960abf5de23
 # Review: required

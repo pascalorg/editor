@@ -194,7 +194,7 @@ function ownedHoleHandles<N extends Surface>(
   index: number,
   opening: FloorOpeningNode,
   nodes: Readonly<Record<string, AnyNode>>,
-  height: number,
+  height: number | ((x: number, z: number) => number),
 ): HandleDescriptor<N>[] {
   const side = surface.type === 'ceiling' ? 'ceiling' : 'floor'
   // While it is dragged the hole itself is the shape, in the order its corners started in. A
@@ -227,7 +227,7 @@ function ownedHoleHandles<N extends Surface>(
  */
 export function surfaceHoleHandles<N extends Surface>(
   surface: N,
-  height: number,
+  height: number | ((x: number, z: number) => number),
   sceneApi?: SceneApi,
 ): HandleDescriptor<N>[] {
   const nodes = sceneApi?.nodes?.()

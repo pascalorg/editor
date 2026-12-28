@@ -34658,6 +34658,13 @@ msgstr "底座"
 msgid "node.slab.panel.depth"
 msgstr "深度"
 
+# Review: required
+# English: "Direction"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.direction"
+msgstr "方向"
+
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
 # AI-Provider: claude-code
@@ -34688,6 +34695,13 @@ msgstr "将周边向下延伸至地形。平面、底面和厚度保持不变。
 #, fuzzy
 msgid "node.slab.panel.fixed"
 msgstr "固定"
+
+# Review: required
+# English: "Flip 180°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.flipSlope"
+msgstr "翻转 180°"
 
 # Source-Hash: d7148fa065bc709b
 # Review: required
@@ -34749,6 +34763,13 @@ msgstr "信息"
 msgid "node.slab.panel.noHoles"
 msgstr "无开洞"
 
+# Review: required
+# English: "Pitch"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.pitch"
+msgstr "倾角"
+
 # Source-Hash: c6a29e75bf215488
 # Review: required
 # AI-Provider: claude-code
@@ -34758,6 +34779,48 @@ msgstr "无开洞"
 #, fuzzy
 msgid "node.slab.panel.rim"
 msgstr "边沿"
+
+# Review: required
+# English: "Rotate 90°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.rotate90"
+msgstr "旋转 90°"
+
+# Review: required
+# English: "Slope"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slope"
+msgstr "坡度"
+
+# Review: required
+# English: "Ramp 1:12"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeAdaRamp"
+msgstr "无障碍坡道 1:12"
+
+# Review: required
+# English: "Drainage (2%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDrainage"
+msgstr "排水坡 (2%)"
+
+# Review: required
+# English: "Driveway (12%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDriveway"
+msgstr "车道 (12%)"
+
+# Review: required
+# English: "Flat (0°)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeFlat"
+msgstr "水平 (0°)"
 
 # Source-Hash: fb23c960abf5de23
 # Review: required

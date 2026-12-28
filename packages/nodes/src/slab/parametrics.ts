@@ -3,7 +3,12 @@ import {
   type AnyNodeId,
   formatAreaLabel,
   formatLinearMeasurement,
+  getSlabSlopePlane,
+  hasSlabSlope,
+  isDerivedNode,
+  MAX_SLAB_SLOPE_DEGREES,
   MIN_SLAB_THICKNESS,
+  normalizeSlabSlopeDirection,
   type ParametricDescriptor,
   type ParametricTargetContext,
   type ParamField,
@@ -24,6 +29,8 @@ import {
   getSlabAnchorElevation,
   getSlabBaseElevation,
   getSlabRecessDepth,
+  resolveSlabSlopeDirectionUpdate,
+  resolveSlabSlopePitchUpdate,
   slabElevationUpperBound,
 } from './elevation-limit'
 import type { SlabNode } from './schema'
@@ -101,7 +108,86 @@ export function slabInspectorPatch(
     const thickness = Math.max(MIN_SLAB_THICKNESS, elevation - anchor)
     return { ...requested, elevation: anchor + thickness, thickness }
   }
+  if ('slopePitch' in patch) {
+    if (slab.recessed || slab.plateRole || isDerivedNode(slab)) return null
+    return { slope: resolveSlabSlopePitchUpdate(nodes, slab, Number(patch.slopePitch)) }
+  }
+  if ('slopeDirection' in patch) {
+    if (slab.recessed || !hasSlabSlope(slab)) return null
+    const nextSlope = resolveSlabSlopeDirectionUpdate(nodes, slab, Number(patch.slopeDirection))
+    return nextSlope !== slab.slope ? { slope: nextSlope } : null
+  }
+  if ('slopePreset' in patch) {
+    if (slab.recessed || slab.plateRole || isDerivedNode(slab)) return null
+    return { slope: resolveSlabSlopePitchUpdate(nodes, slab, Number(patch.slopePreset)) }
+  }
   return null
+}
+
+const gradeToDegrees = (grade: number) => (Math.atan(grade) * 180) / Math.PI
+
+const SLOPE_PRESETS: { pitch: number; label: ParamText }[] = [
+  { pitch: 0, label: /* i18n */ { id: 'node.slab.panel.slopeFlat', message: 'Flat (0°)' } },
+  {
+    pitch: gradeToDegrees(0.02),
+    label: /* i18n */ { id: 'node.slab.panel.slopeDrainage', message: 'Drainage (2%)' },
+  },
+  {
+    pitch: gradeToDegrees(1 / 12),
+    label: /* i18n */ { id: 'node.slab.panel.slopeAdaRamp', message: 'Ramp 1:12' },
+  },
+  {
+    pitch: gradeToDegrees(0.12),
+    label: /* i18n */ { id: 'node.slab.panel.slopeDriveway', message: 'Driveway (12%)' },
+  },
+]
+
+function canEditSlabSlope(slab: SlabNode): boolean {
+  return !slab.plateRole && !slab.recessed && !isDerivedNode(slab)
+}
+
+function slopeFields(slab: SlabNode): ParamField<ParamValues>[] {
+  const slopePlane = getSlabSlopePlane(slab)
+  const slopePitch = slopePlane.sloped ? (slab.slope?.pitch ?? 0) : 0
+  const presets = SLOPE_PRESETS.map(
+    ({ pitch, label }): ParamPresetOption<ParamValues> => ({
+      id: String(Number(pitch.toFixed(3))),
+      label,
+      patch: { slopePreset: pitch },
+    }),
+  )
+  return [
+    {
+      key: 'slopePitch',
+      kind: 'number',
+      label: /* i18n */ { id: 'node.slab.panel.pitch', message: 'Pitch' },
+      min: 0,
+      max: MAX_SLAB_SLOPE_DEGREES,
+      step: 0.5,
+      precision: 1,
+      unit: '°',
+    },
+    ...(slopePitch > 0
+      ? [
+          {
+            key: 'slopeDirection',
+            kind: 'number',
+            label: /* i18n */ { id: 'node.slab.panel.direction', message: 'Direction' },
+            min: 0,
+            max: 360,
+            step: 1,
+            precision: 0,
+            unit: '°',
+          } as const satisfies ParamField<ParamValues>,
+        ]
+      : []),
+    {
+      key: 'slopePreset',
+      kind: 'preset',
+      label: /* i18n */ { id: 'node.slab.panel.slope', message: 'Slope' },
+      presets,
+    },
+  ]
 }
 
 function activePreset(slab: SlabNode, unit: 'metric' | 'imperial'): string | null {
@@ -221,6 +307,7 @@ function slabGroups(slab: SlabNode, context: ParametricTargetContext): ParamGrou
   if (slab.plateRole === 'base') return [holes]
   return [
     { label: 'Elevation', fields: elevationFields(slab, context) },
+    ...(canEditSlabSlope(slab) ? [{ label: 'Slope', fields: slopeFields(slab) }] : []),
     {
       label: 'Info',
       fields: [
@@ -278,6 +365,18 @@ export const slabParametrics: ParametricDescriptor<SlabNode> = {
           return slab.fillToTerrain ? 'terrain' : 'fixed'
         case 'preset':
           return activePreset(slab, unit)
+        case 'slopePitch': {
+          const plane = getSlabSlopePlane(slab)
+          return plane.sloped ? (slab.slope?.pitch ?? 0) : 0
+        }
+        case 'slopeDirection':
+          return normalizeSlabSlopeDirection(slab.slope?.direction ?? 0)
+        case 'slopePreset': {
+          const plane = getSlabSlopePlane(slab)
+          const pitch = plane.sloped ? (slab.slope?.pitch ?? 0) : 0
+          const match = SLOPE_PRESETS.find((entry) => Math.abs(entry.pitch - pitch) < 0.05)
+          return match ? String(Number(match.pitch.toFixed(3))) : null
+        }
         case 'area':
           return formatAreaLabel(ringArea(slab.polygon), unit, 2)
         default:
@@ -290,10 +389,43 @@ export const slabParametrics: ParametricDescriptor<SlabNode> = {
       const data = slabInspectorPatch(slab, patch, sceneApi.nodes() as Nodes)
       if (data) sceneApi.update(slab.id as AnyNodeId, data as Partial<AnyNode>)
     },
-    actions: (slab, { sceneApi }) =>
-      surfaceHoleActions(slab).map((action) => ({
+    actions: (slab, { sceneApi }) => [
+      ...(canEditSlabSlope(slab) && hasSlabSlope(slab)
+        ? [
+            {
+              label: /* i18n */ { id: 'node.slab.panel.rotate90', message: 'Rotate 90°' },
+              onClick: (node: AnyNode) => {
+                const current = node as SlabNode
+                const nextSlope = resolveSlabSlopeDirectionUpdate(
+                  sceneApi.nodes() as Nodes,
+                  current,
+                  (current.slope?.direction ?? 0) + 90,
+                  90,
+                )
+                if (nextSlope !== current.slope)
+                  sceneApi.update(current.id as AnyNodeId, { slope: nextSlope } as Partial<AnyNode>)
+              },
+            },
+            {
+              label: /* i18n */ { id: 'node.slab.panel.flipSlope', message: 'Flip 180°' },
+              onClick: (node: AnyNode) => {
+                const current = node as SlabNode
+                const nextSlope = resolveSlabSlopeDirectionUpdate(
+                  sceneApi.nodes() as Nodes,
+                  current,
+                  (current.slope?.direction ?? 0) + 180,
+                  180,
+                )
+                if (nextSlope !== current.slope)
+                  sceneApi.update(current.id as AnyNodeId, { slope: nextSlope } as Partial<AnyNode>)
+              },
+            },
+          ]
+        : []),
+      ...surfaceHoleActions(slab).map((action) => ({
         label: action.label,
-        onClick: (node) => action.run({ node: node as AnyNode, sceneApi }),
+        onClick: (node: AnyNode) => action.run({ node, sceneApi }),
       })),
+    ],
   },
 }

@@ -1,6 +1,5 @@
 import {
   type AnyNode,
-  type AnyNodeId,
   type FenceFeatureNode,
   type FenceNode,
   fenceFeatureData,
@@ -23,6 +22,7 @@ import { getFenceFeatureDimensions } from '../fence/geometry-parts'
 import {
   buildPlainFenceGeometry,
   createHeadlessFenceContext,
+  createTerrainHeightLookup,
   type FenceGeometryDeps,
   fenceMeshParentMatrix,
   getFenceLocalFrame,
@@ -53,22 +53,18 @@ export function resolveFenceFeatureGeometryDependencies(
   if (host?.type !== 'fence') return {}
   const hostWithFeature = { ...host, features: [fenceFeatureData(node)] }
   const fenceDeps = resolveFenceGeometryDependencies(hostWithFeature, ctx, 'features')
-  const length = Math.max(getFenceCenterlineLength(host), 0.001)
-  const startT = (node.center - node.width / 2) / length
-  const endT = (node.center + node.width / 2) / length
-  const a = getFenceCenterlineFrameAt(host, startT).point
-  const b = getFenceCenterlineFrameAt(host, endT).point
-  const followsSurface = (host.path?.length ?? 0) >= 2 || Math.abs(host.curveOffset ?? 0) > 1e-4
-  const selectedHost =
-    host.surfaceMode === 'selected'
-      ? ((host.supportSurfaceNodeId ?? host.supportSlabId) as AnyNodeId | undefined)
-      : undefined
-  const relativeHeight = (x: number, z: number) =>
-    followsSurface && host.surfaceMode !== 'level'
-      ? (ctx?.supportHeightAt?.(x, z, selectedHost) ?? 0) -
-        (ctx?.supportHeightAt?.(...host.start, selectedHost) ?? 0)
-      : 0
-  const pickSupport = Math.max(relativeHeight(a.x, a.y), relativeHeight(b.x, b.y))
+  let pickSupport = 0
+  if (fenceDeps.terrainProfile && fenceDeps.terrainProfile.length > 0) {
+    const frame = getFenceLocalFrame(host)
+    const localHost = rebaseFenceNodeToFrame(host, frame, true)
+    const length = Math.max(getFenceCenterlineLength(localHost), 0.001)
+    const startT = (node.center - node.width / 2) / length
+    const endT = (node.center + node.width / 2) / length
+    const a = getFenceCenterlineFrameAt(localHost, startT).point
+    const b = getFenceCenterlineFrameAt(localHost, endT).point
+    const heightAt = createTerrainHeightLookup(localHost, fenceDeps.terrainProfile)
+    pickSupport = Math.max(heightAt(a.x, a.y), heightAt(b.x, b.y))
+  }
   return {
     host: host as unknown as JsonValue,
     fenceDeps,

@@ -34390,6 +34390,13 @@ msgstr "Base"
 msgid "node.slab.panel.depth"
 msgstr "Profondità"
 
+# Review: required
+# English: "Direction"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.direction"
+msgstr "Direzione"
+
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
 # AI-Provider: claude-code
@@ -34420,6 +34427,13 @@ msgstr "Estende il perimetro fino al terreno. La superficie piana, la base e lo 
 #, fuzzy
 msgid "node.slab.panel.fixed"
 msgstr "Fisso"
+
+# Review: required
+# English: "Flip 180°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.flipSlope"
+msgstr "Inverti 180°"
 
 # Source-Hash: d7148fa065bc709b
 # Review: required
@@ -34481,6 +34495,13 @@ msgstr "Info"
 msgid "node.slab.panel.noHoles"
 msgstr "Nessun foro"
 
+# Review: required
+# English: "Pitch"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.pitch"
+msgstr "Inclinazione"
+
 # Source-Hash: c6a29e75bf215488
 # Review: required
 # AI-Provider: claude-code
@@ -34490,6 +34511,48 @@ msgstr "Nessun foro"
 #, fuzzy
 msgid "node.slab.panel.rim"
 msgstr "Bordo"
+
+# Review: required
+# English: "Rotate 90°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.rotate90"
+msgstr "Ruota 90°"
+
+# Review: required
+# English: "Slope"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slope"
+msgstr "Pendenza"
+
+# Review: required
+# English: "Ramp 1:12"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeAdaRamp"
+msgstr "Rampa 1:12"
+
+# Review: required
+# English: "Drainage (2%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDrainage"
+msgstr "Drenaggio (2%)"
+
+# Review: required
+# English: "Driveway (12%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDriveway"
+msgstr "Rampa auto (12%)"
+
+# Review: required
+# English: "Flat (0°)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeFlat"
+msgstr "Piano (0°)"
 
 # Source-Hash: fb23c960abf5de23
 # Review: required

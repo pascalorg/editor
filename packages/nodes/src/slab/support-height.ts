@@ -1,4 +1,10 @@
-import { type AnyNode, liftedManualSlab, pointInPolygon2D, type SlabNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  getSlabElevationAtPoint,
+  liftedManualSlab,
+  pointInPolygon2D,
+  type SlabNode,
+} from '@pascal-app/core'
 
 export function slabSupportHeightAt(
   slab: SlabNode,
@@ -9,11 +15,11 @@ export function slabSupportHeightAt(
   if (
     slab.polygon.length < 3 ||
     !pointInPolygon2D([x, z], slab.polygon, { includeBoundary: true }) ||
-    slab.holes.some(
+    (slab.holes ?? []).some(
       (hole) => hole.length >= 3 && pointInPolygon2D([x, z], hole, { includeBoundary: false }),
     )
   ) {
     return null
   }
-  return liftedManualSlab(nodes, slab).elevation
+  return getSlabElevationAtPoint(liftedManualSlab(nodes, slab), x, z)
 }

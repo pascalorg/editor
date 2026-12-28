@@ -51,6 +51,16 @@ export function gridChanged(
     // lists follow the immutable geometry reference, even for empty lists.
     if (part === 'placement' && Array.isArray(a) && typeof a[0] === 'number' && Array.isArray(b))
       return a.length !== b.length || a.some((v, i) => v !== b[i])
+    if (key === 'slope') {
+      const sa = a as { direction?: number; pitch?: number } | undefined
+      const sb = b as { direction?: number; pitch?: number } | undefined
+      const pa =
+        typeof sa?.pitch === 'number' && Number.isFinite(sa.pitch) && sa.pitch > 1e-6 ? sa.pitch : 0
+      const pb =
+        typeof sb?.pitch === 'number' && Number.isFinite(sb.pitch) && sb.pitch > 1e-6 ? sb.pitch : 0
+      if (pa === 0 && pb === 0) return false
+      return pa !== pb || sa?.direction !== sb?.direction
+    }
     return true
   })
 }

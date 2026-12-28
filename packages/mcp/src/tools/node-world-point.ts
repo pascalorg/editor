@@ -3,12 +3,14 @@ import {
   downspoutMount,
   type GeometryContext,
   getFenceCenterlineFrameAt,
+  getSlabElevationAtPoint,
   getWallCurveFrameAt,
   hasNativeTrait,
   isNativeSlab,
   isNativeWall,
   isNativeWindow,
   isRidgeVent,
+  liftedManualSlab,
   type MeasurementFeature,
   measurementCentroid,
   nodeRegistry,
@@ -208,7 +210,12 @@ function ownGeometryCentre(node: AnyNode, scene: Scene): Vec3 | null {
     }
     return boundsCentre(points)
   }
-  if (isNativeSlab(node)) return polygonCentre(node.polygon, node.elevation ?? 0)
+  if (isNativeSlab(node)) {
+    const lifted = liftedManualSlab(scene.nodes, node)
+    const centre = polygonCentre(lifted.polygon, lifted.elevation ?? 0)
+    if (!centre) return null
+    return [centre[0], getSlabElevationAtPoint(lifted, centre[0], centre[2]), centre[2]]
+  }
   if (node.type === 'site') return polygonCentre(node.polygon?.points, 0)
   if (Array.isArray(n.polygon)) return polygonCentre(n.polygon, 0)
   if (Array.isArray(n.start) && Array.isArray(n.end)) {

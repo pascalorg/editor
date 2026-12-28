@@ -2,7 +2,12 @@ import { getFloorPlacedFootprints } from '../hooks/spatial-grid/floor-placed-foo
 import { createElementTransformResolver } from '../lib/element-transform'
 import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../lib/floor-script'
-import { selectSlabSupportForItem } from '../lib/item-slab-support'
+import {
+  getPinnedSlopedOriginCap,
+  getSlabSupportElevationForFootprint,
+  selectSlabSupportForItem,
+  slabSupportsItemFootprint,
+} from '../lib/item-slab-support'
 import { getOpeningWallPlacement, getOpeningWallPlanPlacement } from '../lib/opening-floor-datum'
 import { getRenderableSlabPolygon, prepareSlabPolygonContext } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
@@ -203,27 +208,59 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes'], builtinOnly = fa
     floorConstructionLift(nodesRecord, node)
   if (supportSlabId === 'ground') return ground
   const supports = levelSurfaces(nodes, levelId).supports()
-  const supportFor = (footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 }) =>
-    selectSlabSupportForItem(supports.slabs, footprint, supports.outline, {
-      preferredSlabId: supportSlabId,
-    })
-  const onSlab = (slab: SlabNode, at: Vec3) =>
-    floorFinishTopAt(nodesRecord, levelId, slab.id, at[0], at[2]) ?? slab.elevation ?? 0.05
+  const supportSlabs = supports.slabs.map((slab) => liftedManualSlab(nodesRecord, slab))
   if (!capability) return 0
   const footprints = getFloorPlacedFootprints(capability, node, { nodes: nodesRecord })
-  const elected = footprints.map((footprint) => {
-    const at = footprint.position ?? position
-    return { slab: supportFor({ ...footprint, position: at }), at }
-  })
-  const preferred = ownNode(nodes, supportSlabId)
+  const resolvedFootprints = footprints.map((footprint) => ({
+    ...footprint,
+    position: footprint.position ?? position,
+  }))
+  const pinnedSlab =
+    supportSlabId && resolvedFootprints.length > 1
+      ? supportSlabs.find((slab) => slab.id === supportSlabId)
+      : undefined
+  const pinnedOriginCap = pinnedSlab
+    ? getPinnedSlopedOriginCap(pinnedSlab, resolvedFootprints, supports.outline, () => supportSlabs)
+    : undefined
+  const supportFor = (footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 }) =>
+    selectSlabSupportForItem(supportSlabs, footprint, supports.outline, {
+      preferredSlabId: supportSlabId,
+      originFloorCap: pinnedOriginCap,
+    })
+  const onSlab = (
+    slab: SlabNode,
+    footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 },
+  ) => {
+    const at = footprint.position
+    const finished = floorFinishTopAt(nodesRecord, levelId, slab.id, at[0], at[2])
+    return Number.isFinite(finished)
+      ? finished!
+      : getSlabSupportElevationForFootprint(slab, footprint, supports.outline(slab))
+  }
+  const elected = resolvedFootprints.map((resolvedFootprint) => ({
+    slab: supportFor(resolvedFootprint),
+    footprint: resolvedFootprint,
+  }))
+  const preferred = supportSlabId
+    ? supportSlabs.find((slab) => slab.id === supportSlabId)
+    : undefined
   const prefersBase = isNativeSlab(preferred) && preferred.plateRole === 'base'
-  const pinned = elected.find(
-    ({ slab }) =>
-      slab && (slab.id === supportSlabId || (prefersBase && slab.plateRole === 'platform')),
-  )
-  if (pinned?.slab) return onSlab(pinned.slab, pinned.at)
+  let pinned = Number.NEGATIVE_INFINITY
+  for (const { slab, footprint: fp } of elected) {
+    if (
+      slab &&
+      (slab.id === supportSlabId ||
+        (prefersBase &&
+          slab.plateRole === 'platform' &&
+          slabSupportsItemFootprint(preferred, fp, supports.outline(preferred))))
+    ) {
+      const elevation = onSlab(slab, fp)
+      if (elevation > pinned) pinned = elevation
+    }
+  }
+  if (pinned !== Number.NEGATIVE_INFINITY) return pinned
   return elected.length
-    ? Math.max(...elected.map(({ slab, at }) => (slab ? onSlab(slab, at) : ground)))
+    ? Math.max(...elected.map(({ slab, footprint: fp }) => (slab ? onSlab(slab, fp) : ground)))
     : ground
 }
 

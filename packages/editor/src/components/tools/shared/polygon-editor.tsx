@@ -96,6 +96,8 @@ export interface PolygonEditorProps {
   levelId?: string
   /** Height of the surface being edited (e.g. slab elevation). Handles adapt to this. */
   surfaceHeight?: number
+  /** Optional per-point surface height resolver (for sloped surfaces); falls back to `surfaceHeight`. */
+  surfaceHeightAt?: (x: number, z: number) => number
   /** Whether to show the center handle that moves the entire polygon. */
   allowPolygonMove?: boolean
   /** Whether polygon edges can be dragged along their perpendicular normal. */
@@ -158,23 +160,77 @@ function stopHandlePointerDown(event: ThreeEvent<PointerEvent>) {
   suppressBoxSelectForPointer(event, { markHandled: false })
 }
 
+const MIN_HANDLE_HEIGHT = 0.15
+
+/** Resolve a PolygonEditor handle height at (x, z), sampling `surfaceHeightAt` when provided. */
+export function resolvePolygonHandleHeight(
+  x: number,
+  z: number,
+  surfaceHeight: number,
+  surfaceHeightAt?: (x: number, z: number) => number,
+): number {
+  const localHeight = surfaceHeightAt ? surfaceHeightAt(x, z) : surfaceHeight
+  const safeHeight = Number.isFinite(localHeight) ? localHeight : surfaceHeight
+  return Math.max(MIN_HANDLE_HEIGHT, safeHeight + 0.02)
+}
+
+export type PolygonHandlePlacement = {
+  baseY: number
+  centerY: number
+  height: number
+  topY: number
+}
+
+/**
+ * Resolve base, center, top, and height for a PolygonEditor handle at (x, z).
+ * For non-negative surfaces (`safeHeight >= 0`, including low ramp toes below
+ * `MIN_HANDLE_HEIGHT`), the cylinder stands from `editY` up to
+ * `editY + Math.max(MIN_HANDLE_HEIGHT, safeHeight + 0.02)` so low ramp handles
+ * never sink below `editY` or into the slab. For recessed or descending
+ * negative surfaces (`safeHeight < 0`), the cylinder base drops to
+ * `editY + safeHeight` so handles stay anchored on the surface instead of
+ * floating at `editY`.
+ */
+export function resolvePolygonHandlePlacement(
+  x: number,
+  z: number,
+  editY: number,
+  surfaceHeight: number,
+  surfaceHeightAt?: (x: number, z: number) => number,
+): PolygonHandlePlacement {
+  const localHeight = surfaceHeightAt ? surfaceHeightAt(x, z) : surfaceHeight
+  const safeHeight = Number.isFinite(localHeight) ? localHeight : surfaceHeight
+  const baseY = editY + Math.min(0, safeHeight)
+  const height = Math.max(MIN_HANDLE_HEIGHT, safeHeight + 0.02)
+  return {
+    baseY,
+    centerY: baseY + height / 2,
+    height,
+    topY: baseY + height,
+  }
+}
+
 function HighlightedEdgeSegment({
   end,
+  endY,
   start,
-  y,
+  startY,
 }: {
   end: [number, number]
+  endY: number
   start: [number, number]
-  y: number
+  startY: number
 }) {
+  const y0 = startY
+  const y1 = endY
   const geometry = useMemo(() => {
     const nextGeometry = new BufferGeometry()
     nextGeometry.setAttribute(
       'position',
-      new Float32BufferAttribute([start[0], y, start[1], end[0], y, end[1]], 3),
+      new Float32BufferAttribute([start[0], y0, start[1], end[0], y1, end[1]], 3),
     )
     return nextGeometry
-  }, [end, start, y])
+  }, [end, start, y0, y1])
 
   useEffect(() => () => geometry.dispose(), [geometry])
 
@@ -207,6 +263,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   minVertices = 3,
   levelId,
   surfaceHeight = 0,
+  surfaceHeightAt,
   allowPolygonMove = false,
   allowEdgeMove = false,
   onBeforeVertexDrag,
@@ -391,7 +448,15 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
     onDragStateChangeRef.current?.(dragState?.isDragging ?? false)
   }, [dragState?.isDragging])
 
-  useEffect(() => () => onDragStateChangeRef.current?.(false), [])
+  useEffect(
+    () => () => {
+      if (previewPolygonRef.current !== null) {
+        onPolygonPreviewRef.current?.(null)
+      }
+      onDragStateChangeRef.current?.(false)
+    },
+    [],
+  )
 
   // The ground point last reported under the pointer, unsnapped (plan metres).
   const lastPointerPointRef = useRef<[number, number] | null>(null)
@@ -761,26 +826,40 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   useEffect(() => {
     if (!bordered || !lineRef.current || displayPolygon.length < 2) return
 
+    const borderYAt = (x: number, z: number) => {
+      if (!surfaceHeightAt) return editY + 0.01
+      const localY = surfaceHeightAt(x, z)
+      return editY + (Number.isFinite(localY) ? localY : surfaceHeight) + 0.01
+    }
+
     const positions: number[] = []
     for (const [x, z] of displayPolygon) {
-      positions.push(x!, editY + 0.01, z!)
+      positions.push(x!, borderYAt(x!, z!), z!)
     }
     // Close the loop
     const first = displayPolygon[0]!
-    positions.push(first[0]!, editY + 0.01, first[1]!)
+    positions.push(first[0]!, borderYAt(first[0]!, first[1]!), first[1]!)
 
     const geometry = new BufferGeometry()
     geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
 
     lineRef.current.geometry.dispose()
     lineRef.current.geometry = geometry
-  }, [bordered, displayPolygon, editY])
+  }, [bordered, displayPolygon, editY, surfaceHeight, surfaceHeightAt])
 
   if (displayPolygon.length < minVertices) return null
 
   const canDelete = displayPolygon.length > minVertices
-  const handleY = editY + surfaceHeight + 0.01
-  const edgeHandleY = handleY - EDGE_HANDLE_HEIGHT / 2
+  const handlePlacementAt = (x: number, z: number) =>
+    resolvePolygonHandlePlacement(x, z, editY, surfaceHeight, surfaceHeightAt)
+  const handleYAt = (x: number, z: number) =>
+    surfaceHeightAt
+      ? editY +
+        (Number.isFinite(surfaceHeightAt(x, z)) ? surfaceHeightAt(x, z) : surfaceHeight) +
+        0.01
+      : editY + surfaceHeight + 0.01
+  const edgeHandleYAt = (x: number, z: number) =>
+    handlePlacementAt(x, z).topY - EDGE_HANDLE_HEIGHT / 2
 
   // The edge BAR and border line are visual only (raycast disabled) so they never steal clicks from
   // the points on them — a side is dragged by its arrow, which stands clear of it.
@@ -823,9 +902,10 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
           return (
             <HighlightedEdgeSegment
               end={end}
+              endY={edgeHandleYAt(end[0], end[1])}
               key={`highlight-edge-${edgeIndex}`}
               start={start}
-              y={edgeHandleY}
+              startY={edgeHandleYAt(start[0], start[1])}
             />
           )
         })}
@@ -862,7 +942,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
                   e,
                 )
               }}
-              position={[point[0], handleY, point[1]]}
+              position={[point[0], handleYAt(point[0], point[1]), point[1]]}
               kind={quiet && !isVertexLinked(index) ? 'quiet' : 'corner'}
             />
           </group>
@@ -890,7 +970,11 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
               )
             }}
             placement={{
-              position: [polygonCenter[0], handleY + 0.08, polygonCenter[1]],
+              position: [
+                polygonCenter[0],
+                handleYAt(polygonCenter[0], polygonCenter[1]) + 0.08,
+                polygonCenter[1],
+              ],
               baseScale: arrowScale,
             }}
             shape="move-cross"
@@ -901,15 +985,25 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
         edgeHandles.map(({ index, length, midpoint, rotationY, outwardNormal, outwardAngle }) => {
           const held = dragState?.mode === 'edge' && dragState.edgeIndex === index
           const lit = held || hoveredEdge === index || highlightedEdgeIndices.has(index)
+          const edgeStart = displayPolygon[index]
+          const edgeEnd = displayPolygon[(index + 1) % displayPolygon.length]
+          const edgeStartY = edgeStart
+            ? edgeHandleYAt(edgeStart[0], edgeStart[1])
+            : edgeHandleYAt(midpoint[0], midpoint[1])
+          const edgeEndY = edgeEnd ? edgeHandleYAt(edgeEnd[0], edgeEnd[1]) : edgeStartY
+          const edgeDy = edgeEndY - edgeStartY
+          const localEdgeY = (edgeStartY + edgeEndY) / 2
+          const edgeLength3D = Math.hypot(length, edgeDy)
+          const edgePitch = Math.atan2(edgeDy, length)
           return (
             <Fragment key={`edge-${index}`}>
               <mesh
                 geometry={EDGE_HANDLE_GEOMETRY}
                 layers={EDITOR_LAYER}
-                position={[midpoint[0], edgeHandleY, midpoint[1]]}
+                position={[midpoint[0], localEdgeY, midpoint[1]]}
                 raycast={NO_RAYCAST}
-                rotation={[0, rotationY, 0]}
-                scale={[length, EDGE_HANDLE_HEIGHT, EDGE_HANDLE_THICKNESS]}
+                rotation={[0, rotationY, edgePitch]}
+                scale={[edgeLength3D, EDGE_HANDLE_HEIGHT, EDGE_HANDLE_THICKNESS]}
               >
                 <meshBasicMaterial
                   color={lit ? EDGE_ARROW_HOVER_COLOR : EDGE_ARROW_COLOR}
@@ -949,7 +1043,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
                     )
                   }}
                   placement={{
-                    position: [midpoint[0], handleY, midpoint[1]],
+                    position: [midpoint[0], handleYAt(midpoint[0], midpoint[1]), midpoint[1]],
                     rotation: [0, outwardAngle, 0],
                     baseScale: arrowScale,
                   }}
@@ -988,7 +1082,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
                 )
                 setHoveredMidpoint(null)
               }}
-              position={[point[0], handleY, point[1]]}
+              position={[point[0], handleYAt(point[0], point[1]), point[1]]}
               kind="add"
             />
           </group>

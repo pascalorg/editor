@@ -1496,6 +1496,21 @@ export {
 } from './systems/roof/roof-reconciliation'
 export { floorOpeningCuts } from './systems/shaft-openings'
 export {
+  getSlabBottomElevationAtPoint,
+  getSlabElevationAtPoint,
+  getSlabMaxElevation,
+  getSlabSlopePlane,
+  getSlabSurfaceNormal,
+  hasSlabSlope,
+  intersectRayWithSlabPlane,
+  normalizeSlabSlopeDirection,
+  type SlabPlaneRayHit,
+  type SlabSlopeInput,
+  type SlabSlopePlane,
+  sampleSlabSlopePlane,
+  slabSlopeEqual,
+} from './systems/slab/slab-slope'
+export {
   clampSlabElevationForWalls,
   computeWallSlabSupport,
   getSlabElevationUpperBound,

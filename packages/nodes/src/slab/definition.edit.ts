@@ -1,9 +1,16 @@
 import {
+  type AnyNode,
+  getSlabBottomElevationAtPoint,
+  getSlabElevationAtPoint,
+  getSlabSlopePlane,
   type CanonicalHandleDescriptor as HandleDescriptor,
+  hasSlabSlope,
+  liftedManualSlab,
   MIN_SLAB_THICKNESS,
   pointInPolygon2D,
   type SceneApi,
   type SlabNode as SlabNodeType,
+  sampleSlabSlopePlane,
 } from '@pascal-app/core'
 
 import {
@@ -174,7 +181,7 @@ function slabThicknessHandle(): HandleDescriptor<SlabNodeType> {
     placement: {
       position: (n) => {
         const [cx, cz] = slabHandleAnchor(n)
-        return [cx, (n.elevation ?? 0.05) + HEIGHT_HANDLE_OFFSET, cz]
+        return [cx, getSlabElevationAtPoint(n, cx, cz) + HEIGHT_HANDLE_OFFSET, cz]
       },
     },
   }
@@ -203,25 +210,34 @@ function slabBaseElevationHandle(): HandleDescriptor<SlabNodeType> {
     placement: {
       position: (n) => {
         const [cx, cz] = slabHandleAnchor(n)
-        return [cx, getSlabBaseElevation(n), cz]
+        return [cx, getSlabBottomElevationAtPoint(n, cx, cz), cz]
       },
     },
   }
 }
 
 function slabHandles(node: SlabNodeType, sceneApi?: SceneApi): HandleDescriptor<SlabNodeType>[] {
+  const nodes = sceneApi?.nodes?.() as Record<string, AnyNode> | undefined
+  const lifted = nodes ? liftedManualSlab(nodes, node) : node
+  const plane = hasSlabSlope(lifted) ? getSlabSlopePlane(lifted) : null
+  const handleHeight: number | ((x: number, z: number) => number) = plane
+    ? (x, z) => {
+        const y = sampleSlabSlopePlane(plane, x, z)
+        return Number.isFinite(y) ? y : lifted.elevation
+      }
+    : lifted.elevation
   // A footprint's floor (base plate) has one control, its height above the
   // ground, drawn by the editor's footprint height handle; room plates are
   // reached through their room. Only user-drawn slabs keep an outline and a
   // thickness of their own; a stair's or lift's hole is shaped in any of them.
-  if (node.plateRole) return surfaceHoleHandles(node, node.elevation, sceneApi)
+  if (node.plateRole) return surfaceHoleHandles(node, handleHeight, sceneApi)
   return [
-    ...polygonPointHandles(node, 'polygon', node.polygon, node.elevation),
+    ...polygonPointHandles(node, 'polygon', node.polygon, handleHeight),
     ...(node.recessed
       ? [slabRecessedDepthHandle()]
       : [slabThicknessHandle(), slabBaseElevationHandle()]),
     // Last: the hole of a stair or lift can come and go while another handle is in hand.
-    ...surfaceHoleHandles(node, node.elevation, sceneApi),
+    ...surfaceHoleHandles(node, handleHeight, sceneApi),
   ]
 }
 

@@ -27274,6 +27274,13 @@ msgstr "Основание"
 msgid "node.slab.panel.depth"
 msgstr "Глубина"
 
+# Review: required
+# English: "Direction"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.direction"
+msgstr "Направление"
+
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: human
 # English: "Elevation"
@@ -27295,6 +27302,13 @@ msgstr "Продлевает периметр вниз до рельефа. Пл
 #: packages/nodes/src/slab/parametrics.ts
 msgid "node.slab.panel.fixed"
 msgstr "Фиксированная"
+
+# Review: required
+# English: "Flip 180°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.flipSlope"
+msgstr "Развернуть на 180°"
 
 # Source-Hash: d7148fa065bc709b
 # Review: human
@@ -27338,12 +27352,61 @@ msgstr "Сведения"
 msgid "node.slab.panel.noHoles"
 msgstr "Без отверстий"
 
+# Review: required
+# English: "Pitch"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.pitch"
+msgstr "Угол наклона"
+
 # Source-Hash: c6a29e75bf215488
 # Review: human
 # English: "Rim"
 #: packages/nodes/src/slab/parametrics.ts
 msgid "node.slab.panel.rim"
 msgstr "Кромка"
+
+# Review: required
+# English: "Rotate 90°"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.rotate90"
+msgstr "Повернуть на 90°"
+
+# Review: required
+# English: "Slope"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slope"
+msgstr "Уклон"
+
+# Review: required
+# English: "Ramp 1:12"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeAdaRamp"
+msgstr "Пандус 1:12"
+
+# Review: required
+# English: "Drainage (2%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDrainage"
+msgstr "Дренаж (2%)"
+
+# Review: required
+# English: "Driveway (12%)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeDriveway"
+msgstr "Въезд (12%)"
+
+# Review: required
+# English: "Flat (0°)"
+#: packages/nodes/src/slab/parametrics.ts
+#, fuzzy
+msgid "node.slab.panel.slopeFlat"
+msgstr "Горизонтально (0°)"
 
 # Source-Hash: fb23c960abf5de23
 # Review: human

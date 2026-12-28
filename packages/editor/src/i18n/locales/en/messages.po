@@ -13909,6 +13909,10 @@ msgstr "Base"
 msgid "node.slab.panel.depth"
 msgstr "Depth"
 
+#: packages/nodes/src/slab/parametrics.ts
+msgid "node.slab.panel.direction"
+msgstr "Direction"
+
 #: packages/editor/src/i18n/node-messages.ts
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.slab.panel.elevation"
@@ -13921,6 +13925,10 @@ msgstr "Extends the perimeter down to terrain. The flat surface, base, and thick
 #: packages/nodes/src/slab/parametrics.ts
 msgid "node.slab.panel.fixed"
 msgstr "Fixed"
+
+#: packages/nodes/src/slab/parametrics.ts
+msgid "node.slab.panel.flipSlope"
+msgstr "Flip 180°"
 
 #: packages/nodes/src/slab/parametrics.ts
 msgid "node.slab.panel.floor"
@@ -13947,8 +13955,36 @@ msgid "node.slab.panel.noHoles"
 msgstr "No holes"
 
 #: packages/nodes/src/slab/parametrics.ts
+msgid "node.slab.panel.pitch"
+msgstr "Pitch"
+
+#: packages/nodes/src/slab/parametrics.ts
 msgid "node.slab.panel.rim"
 msgstr "Rim"
+
+#: packages/nodes/src/slab/parametrics.ts
+msgid "node.slab.panel.rotate90"
+msgstr "Rotate 90°"
+
+#: packages/nodes/src/slab/parametrics.ts
+msgid "node.slab.panel.slope"
+msgstr "Slope"
+
+#: packages/nodes/src/slab/parametrics.ts
+msgid "node.slab.panel.slopeAdaRamp"
+msgstr "Ramp 1:12"
+
+#: packages/nodes/src/slab/parametrics.ts
+msgid "node.slab.panel.slopeDrainage"
+msgstr "Drainage (2%)"
+
+#: packages/nodes/src/slab/parametrics.ts
+msgid "node.slab.panel.slopeDriveway"
+msgstr "Driveway (12%)"
+
+#: packages/nodes/src/slab/parametrics.ts
+msgid "node.slab.panel.slopeFlat"
+msgstr "Flat (0°)"
 
 #: packages/nodes/src/slab/parametrics.ts
 msgid "node.slab.panel.standard2"
