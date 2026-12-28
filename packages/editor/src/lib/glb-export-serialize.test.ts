@@ -12,10 +12,11 @@ import * as THREE from 'three'
 import { downloadModel, useModelDownload } from '../store/use-model-download'
 import type { ExportTextureUtils } from './export-texture-utils'
 import {
+  exportDeadline,
   exportSceneToGlb,
   type GlbExport,
   serializePreparedSceneToGlb,
-  withExportDeadline,
+  untilAborted,
 } from './glb-export'
 import type { ModelExport } from './model-export'
 
@@ -165,21 +166,19 @@ describe('serializePreparedSceneToGlb', () => {
   })
 })
 
-describe('withExportDeadline', () => {
-  test('passes a settled value through and clears its timer', async () => {
-    await expect(withExportDeadline(Promise.resolve(7), 1_000, 'GLB')).resolves.toBe(7)
-  })
-
-  test('names the format and the wait in the timeout error', async () => {
+describe('exportDeadline', () => {
+  test('ends a promise that never settles, and names the format and the wait', async () => {
     const pending = new Promise<never>(() => {})
-    await expect(withExportDeadline(pending, 10, 'USDZ')).rejects.toThrow(
+    await expect(untilAborted(pending, exportDeadline('USDZ', 10).signal)).rejects.toThrow(
       /USDZ export timed out after \d+ s/,
     )
   })
 
-  test('an infinite deadline returns the original promise', () => {
-    const pending = new Promise<never>(() => {})
-    expect(withExportDeadline(pending, Number.POSITIVE_INFINITY, 'GLB')).toBe(pending)
+  test('passes a settled value through, with a signal or without', async () => {
+    const { signal, clear } = exportDeadline('GLB')
+    await expect(untilAborted(Promise.resolve(7), signal)).resolves.toBe(7)
+    await expect(untilAborted(Promise.resolve(7))).resolves.toBe(7)
+    clear()
   })
 })
 
@@ -295,7 +294,7 @@ describe('exportSceneToGlb', () => {
         {},
         {
           textureUtils: passthroughUtils(),
-          timeoutMs: 50,
+          signal: exportDeadline('GLB', 50).signal,
         },
       ),
     ).rejects.toThrow('GLB export timed out')
@@ -316,7 +315,7 @@ describe('exportSceneToGlb', () => {
       disposals += 1
     }
 
-    const glb = await exportSceneToGlb(root, {}, { textureUtils, timeoutMs: 5_000 })
+    const glb = await exportSceneToGlb(root, {}, { textureUtils })
 
     expect(new DataView(glb).getUint32(0, true)).toBe(GLB_MAGIC)
     expect(disposals).toBe(0)
@@ -347,7 +346,10 @@ describe('exportSceneToGlb', () => {
       } as unknown as Record<string, AnyNode>
 
       await expect(
-        exportSceneToGlb(root, nodes, { textureUtils: passthroughUtils(), timeoutMs: 50 }),
+        exportSceneToGlb(root, nodes, {
+          textureUtils: passthroughUtils(),
+          signal: exportDeadline('GLB', 50).signal,
+        }),
       ).rejects.toThrow('GLB export timed out')
     } finally {
       restoreRegistry()
@@ -368,7 +370,7 @@ describe('exportSceneToGlb', () => {
     root.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material))
     const textureUtils = passthroughUtils()
 
-    const glb = await exportSceneToGlb(root, {}, { textureUtils, timeoutMs: 5_000 })
+    const glb = await exportSceneToGlb(root, {}, { textureUtils })
 
     expect(new DataView(glb).getUint32(0, true)).toBe(GLB_MAGIC)
     expect(textureUtils.calls.map((texture) => texture.name).sort()).toEqual([

@@ -1,11 +1,12 @@
 import { boundaries, roomFace } from '../commands/structure/shared'
+import { isRoomBoundary } from '../registry/room-boundaries'
 import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, SlabNode, WallNode } from '../schema'
 import {
+  hasNativeTrait,
   isNativeDoor,
   isNativeSlab,
   isNativeWall,
-  isNativeWindow,
 } from '../schema/element-base-kinds'
 import {
   DEFAULT_SLAB_ELEVATION,
@@ -114,8 +115,7 @@ export function automaticRoomBaseElevations(
       ...queryNodes(nodes, { type: ['site', 'building', 'level'] }),
       ...own.filter(
         (node) =>
-          isNativeWall(node) ||
-          node.type === 'separator' ||
+          isRoomBoundary(node) ||
           node.type === 'zone' ||
           (isNativeSlab(node) && !node.autoFromWalls && node.boundary !== 'auto'),
       ),
@@ -247,9 +247,7 @@ function computeRoomFloor(
       })
   }
   for (const wall of walls) {
-    const hasOpenings = wall.children.some(
-      (id) => isNativeDoor(nodes[id]) || isNativeWindow(nodes[id]),
-    )
+    const hasOpenings = wall.children.some((id) => hasNativeTrait(nodes[id], 'wallCut'))
     const support =
       hasOpenings || wall.height !== undefined ? wallSupportForNodes(wall, candidate) : undefined
     const top = getWallTopRange(wall, level.id, nodes, support?.elevation ?? 0).low
@@ -262,7 +260,7 @@ function computeRoomFloor(
     const length = getWallCurveLength(wall)
     for (const id of wall.children) {
       const opening = nodes[id]
-      if (!isNativeDoor(opening) && !isNativeWindow(opening)) continue
+      if (!hasNativeTrait(opening, 'wallCut')) continue
       const chord = (distance: number) => {
         const point = getWallCurveFrameAt(wall, distance / length).point
         const dx = wall.end[0] - wall.start[0],

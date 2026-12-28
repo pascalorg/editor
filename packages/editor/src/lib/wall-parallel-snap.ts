@@ -5,7 +5,8 @@
  * time, so each piece can be pulled back flush with the rest of the outside.
  *
  * A wall with an outdoor face lines up only with other outside walls; any
- * other wall lines up with every wall on its level. The 2D and 3D wall moves
+ * other wall lines up with every wall on its level. Whatever it lines up with,
+ * it also stops where a wall that meets it at a corner closes. The 2D and 3D wall moves
  * snap through here, and the arrow-key nudge stops on these positions.
  */
 
@@ -26,7 +27,7 @@ type MovingWall = Pick<
   WallNode,
   'id' | 'start' | 'end' | 'thickness' | 'justification' | 'frontSide' | 'backSide'
 > &
-  Partial<Pick<WallNode, 'curveOffset'>>
+  Partial<Pick<WallNode, 'curveOffset' | 'links'>>
 
 /**
  * A position where the moving wall lines up with another: `position` is where
@@ -123,6 +124,28 @@ export function wallParallelTargets(
         to: [dir[0] * hi + axis[0] * shared, dir[1] * hi + axis[1] * shared],
       })
     }
+  }
+  const byId = new Map<string, WallNode>(walls.map((other) => [other.id, other]))
+  for (const { port, target, targetPort } of wall.links ?? []) {
+    const met = byId.get(target)
+    if (!met || port === 'through' || targetPort === 'through') continue
+    // Only one that stands square to this wall is pressed to nothing.
+    const runs = direction(met)
+    if (!runs || isCurvedWall(met) || Math.abs(dot(runs, dir)) > PARALLEL_TOLERANCE) continue
+    const closes = met[targetPort === 'start' ? 'end' : 'start']
+    const position = dot(closes, axis)
+    if (targets.some((one) => Math.abs(one.position - position) < SAME_POSITION)) continue
+    const along = [...ownSpan, dot(closes, dir)]
+    const at = (u: number): WallPlanPoint => [
+      dir[0] * u + axis[0] * position,
+      dir[1] * u + axis[1] * position,
+    ]
+    targets.push({
+      position,
+      wallId: met.id,
+      from: at(Math.min(...along)),
+      to: at(Math.max(...along)),
+    })
   }
   return targets
 }

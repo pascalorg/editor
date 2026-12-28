@@ -9,6 +9,7 @@ import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js'
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { downloadProjectFile } from '../../lib/download-project-file'
 import {
+  exportDeadline,
   exportSceneToGlb,
   prepareSceneForExport,
   waitForExportGeometry,
@@ -28,6 +29,7 @@ import { applySemanticPrintFeatureThickness } from '../../lib/print-feature-thic
 import { compileSemanticPrintShellWithManifold } from '../../lib/print-shell-compiler-manifold-worker'
 import { getSavedSceneDocument } from '../../lib/scene'
 import { exportSceneToUsdz } from '../../lib/usdz-export'
+import { whileCommitted } from '../../lib/while-committed'
 import useEditor from '../../store/use-editor'
 import { downloadModel } from '../../store/use-model-download'
 
@@ -59,7 +61,10 @@ export function ExportManager() {
   const setModelExport = useEditor((state) => state.setModelExport)
 
   useEffect(() => {
-    const exportFn: ModelExport = async (format = 'glb', requested = {}) => {
+    const exportCommitted = async (
+      taken: () => void,
+      ...[format = 'glb', requested = {}]: Parameters<ModelExport>
+    ) => {
       const finishArtifact = artifactFinisher(getProjectFileSink())
       // Resolve once: scene preparation prunes hidden nodes by default, and the
       // IFC writer must drop the same nodes it rebuilds parametrically.
@@ -79,15 +84,18 @@ export function ExportManager() {
       // commit before cloning the scene graph (same dance as BakeExporter —
       // without it every plant exports as its raycast collider, a white box).
       useViewer.getState().setExporting(true)
+      const { signal, clear } = exportDeadline(format.toUpperCase())
       try {
-        await waitForExportGeometry(getSavedSceneDocument().nodes, options)
+        await waitForExportGeometry(getSavedSceneDocument().nodes, { ...options, signal })
         const { nodes, collections } = getSavedSceneDocument()
 
         if (format === 'glb') {
           const warnings: string[] = []
           const buffer = await exportSceneToGlb(sceneGroup, nodes, {
             ...options,
+            signal,
             includeNodeMetadata,
+            onCopied: taken,
             onWarning: (warning) => warnings.push(warning),
           })
           const blob = new Blob([buffer], { type: 'model/gltf-binary' })
@@ -98,6 +106,8 @@ export function ExportManager() {
           const warnings: string[] = []
           const data = await exportSceneToUsdz(sceneGroup, nodes, {
             ...options,
+            signal,
+            onCopied: taken,
             onWarning: (warning) => warnings.push(warning),
           })
           const blob = new Blob([data], { type: 'model/vnd.usdz+zip' })
@@ -121,6 +131,7 @@ export function ExportManager() {
           emitter.emit('thumbnail:after-capture', undefined)
         }
         try {
+          taken()
           let { scene: exportScene } = prepared
           const printContent = options.printContent ?? 'structure'
           const isPrintFormat = format === 'print-stl' || format === 'print-3mf'
@@ -249,10 +260,13 @@ export function ExportManager() {
           prepared.dispose()
         }
       } finally {
+        clear()
         useViewer.getState().setExporting(false)
       }
     }
 
+    const exportFn: ModelExport = (...request) =>
+      whileCommitted((taken) => exportCommitted(taken, ...request))
     setModelExport(exportFn)
     setExportScene(async (format = 'glb') => {
       await downloadModel(exportFn, format, { onlyVisible: true })

@@ -4,7 +4,7 @@ import {
   FLOOR_SCRIPT_LIFT,
   floorScriptSurface,
   polygonInteriorPoint,
-  useLiveNodeOverrides,
+  useDrawnOverrides,
   useRegistry,
   useSceneNodeSelector,
   type ZoneFloorScript,
@@ -100,11 +100,11 @@ function FloorScriptModel({ node, script }: { node: ZoneNode; script: ZoneFloorS
 
 function ZoneVisuals({ node, label }: { node: ZoneNode; label: boolean }) {
   // Group-transform drags publish a translated/rotated polygon to
-  // `useLiveNodeOverrides`; merge it so the zone previews live instead of
+  // `useDrawnOverrides`; merge it so the zone previews live instead of
   // snapping only on commit (slab/ceiling get this via their systems'
-  // `getEffectiveNode`). Per-node subscription — unrelated overrides don't
+  // `getDrawnNode`). Per-node subscription — unrelated overrides don't
   // re-render this zone.
-  const live = useLiveNodeOverrides((s) => s.overrides.get(node.id))
+  const live = useDrawnOverrides((s) => s.overrides.get(node.id))
   const polygon = (live?.polygon as ZoneNode['polygon'] | undefined) ?? node.polygon
   const holes = (live?.holes as ZoneNode['holes'] | undefined) ?? node.holes
 

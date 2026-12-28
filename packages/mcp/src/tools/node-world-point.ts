@@ -5,7 +5,7 @@ import {
   getFenceCenterlineFrameAt,
   getSlabElevationAtPoint,
   getWallCurveFrameAt,
-  isNativeDoor,
+  hasNativeTrait,
   isNativeSlab,
   isNativeWall,
   isNativeWindow,
@@ -287,7 +287,7 @@ function approximationReason(node: AnyNode, scene: Scene): string | undefined {
         : undefined
     case 'door':
     case 'window':
-      if (!(isNativeDoor(node) || isNativeWindow(node))) return
+      if (!hasNativeTrait(node, 'wallCut')) return
       if (node.roofSegmentId || (isNativeWindow(node) && node.dormerId)) {
         return 'hosted on a roof-segment or dormer wall face; the point ignores the face frame'
       }

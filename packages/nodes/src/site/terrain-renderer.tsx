@@ -1,6 +1,6 @@
 'use client'
 
-import { type Ring, type SiteNode, terrainFieldOf, useLiveTerrain } from '@pascal-app/core'
+import { type Ring, type SiteNode, terrainFieldOf, useDrawnTerrain } from '@pascal-app/core'
 import { SITE_GROUND } from '@pascal-app/viewer'
 import { useEffect, useMemo, useRef } from 'react'
 import type { Material } from 'three'
@@ -64,7 +64,7 @@ export const TerrainRenderer = ({
   )
 
   const target = useMemo(() => {
-    const field = useLiveTerrain.getState().fieldOf(site.id) ?? persistedField
+    const field = useDrawnTerrain.getState().fieldOf(site.id) ?? persistedField
     if (!field) return null
     const ring = polygon && polygon.length >= 3 ? skirtRing(field, polygon) : null
     return createTerrainGeometry(field, holes, ring && ring.length >= 6 ? ring : null)
@@ -106,8 +106,8 @@ export const TerrainRenderer = ({
   // too, so a patch is only uploaded once even if an unrelated store update
   // notifies.
   useEffect(() => {
-    let lastPatch = useLiveTerrain.getState().strokeOf(site.id)?.lastPatch ?? null
-    return useLiveTerrain.subscribe((state) => {
+    let lastPatch = useDrawnTerrain.getState().strokeOf(site.id)?.lastPatch ?? null
+    return useDrawnTerrain.subscribe((state) => {
       const stroke = state.strokes.get(site.id)
       const current = targetRef.current
       if (!(stroke && current)) {

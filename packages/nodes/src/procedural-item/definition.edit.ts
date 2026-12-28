@@ -1,8 +1,6 @@
 import type { CanonicalHandleDescriptor as HandleDescriptor } from '@pascal-app/core'
 
 import {
-  type AnyNodeId,
-  getEffectiveNode,
   resolveNodeSurfacePose,
   surfaceLinks,
   toggleMechanism,
@@ -18,14 +16,11 @@ import {
   operableParts,
   type ProceduralItemNode,
   parameterPatch,
-  proceduralCeilingHole,
   setProceduralMaterial,
   snapParameters,
   transformPoint,
   validateProceduralRelations,
 } from '@pascal-app/core/procedural-items'
-
-import { usePlacementPreview } from '@pascal-app/editor'
 
 import { decorateProceduralEmission } from '@pascal-app/viewer'
 import type { NodeEditContribution } from '../definition-contributions'
@@ -69,27 +64,6 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
     },
   },
   capabilities: {
-    // A v2 ceiling design with `cuts` opens its host ceiling (CeilingSystem dispatch).
-    ceilingCut: {
-      // Follows the live gesture (R2): a move preview cuts where it sits; handle and slider
-      // overrides cut at their live values; a hidden design (the move's source) cuts nothing.
-      buildCeilingHole: (n) => {
-        const preview = usePlacementPreview.getState().node
-        if (preview?.id === n.id && preview.type === 'procedural-item')
-          return preview.parentId === n.parentId ? proceduralCeilingHole(preview) : null
-        const node = getEffectiveNode(n as unknown as ProceduralItemNode)
-        return node.visible === false ? null : proceduralCeilingHole(node)
-      },
-      // A design being moved onto another ceiling cuts it before it becomes its child.
-      holesFor: (ceiling) => {
-        const preview = usePlacementPreview.getState().node
-        if (preview?.type !== 'procedural-item' || preview.parentId !== ceiling.id) return []
-        const moving = useScene.getState().nodes[preview.id as AnyNodeId]
-        if (!moving || moving.parentId === ceiling.id) return []
-        const hole = proceduralCeilingHole(preview)
-        return hole ? [hole] : []
-      },
-    },
     paint: {
       ...itemPaint,
       commit: ({ node, role, material, materialPreset }) =>
@@ -232,5 +206,4 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
     return result
   },
   preview: () => import('./preview'),
-  renderer: { kind: 'parametric', module: () => import('./renderer.edit') },
 }

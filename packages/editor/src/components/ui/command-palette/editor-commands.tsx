@@ -35,6 +35,7 @@ import {
 import { useEffect } from 'react'
 import { deleteSelection } from '../../editor/group-actions'
 import { runHistoryShortcut } from '../../../hooks/use-keyboard'
+import { isSceneIncomplete } from '../../../hooks/use-scene-arriving'
 import { addStoreyOnTop } from '../../../lib/add-storey'
 import { offerExteriorWallCopy } from '../level-wall-copy-prompt'
 import { getHistoryCommandState } from '../../../lib/history'
@@ -415,6 +416,7 @@ export function EditorCommands() {
         group: 'Export and share',
         icon: <FileJson className="h-4 w-4" />,
         keywords: ['export', 'download', 'json', 'save', 'data'],
+        when: () => !isSceneIncomplete(),
         execute: () =>
           run(() => {
             const { nodes, rootNodeIds, familyVersions, quarantine } = getSavedSceneDocument()
@@ -445,6 +447,7 @@ export function EditorCommands() {
               }),
               group: 'Export and share',
               icon: <Box className="h-4 w-4" />,
+              when: () => !isSceneIncomplete(),
               keywords: ['export', 'glb', 'gltf', '3d', 'model', 'download'],
             },
           ]

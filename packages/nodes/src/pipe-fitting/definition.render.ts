@@ -48,7 +48,6 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
       cursorAttached: true,
       preserveLevelAndElevation: true,
     },
-    duplicable: true,
     deletable: true,
   },
   geometry: buildPipeFittingGeometry,

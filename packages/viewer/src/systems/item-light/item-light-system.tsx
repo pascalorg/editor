@@ -1,6 +1,7 @@
 import type { AnyNodeId, LevelNode } from '@pascal-app/core'
-import { findLevelAncestorId, sceneRegistry, useScene } from '@pascal-app/core'
+import { findLevelAncestorId, sceneRegistry, type useScene } from '@pascal-app/core'
 import { useThree } from '@react-three/fiber'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 import { SCENE_LAYER } from '../../lib/layers'
 import { type LightSource, useItemLightPool } from '../../store/use-item-light-pool'
 import useViewer from '../../store/use-viewer'
@@ -57,7 +58,7 @@ export function ItemLightSystem() {
         const viewer = useViewer.getState()
         return registrationWeight(
           reg,
-          useScene.getState().nodes,
+          liveFrameNodes(),
           viewer.selection.levelId,
           viewer.levelMode,
           viewer.hideLevelsAboveSelection,

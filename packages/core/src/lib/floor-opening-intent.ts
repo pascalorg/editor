@@ -1,4 +1,4 @@
-import { verticalLevelIndexes } from '../intent/graph'
+import { verticalLevelIndexes } from '../intent/level-index'
 import { isShaft, verticalMembership } from '../intent/vertical-levels'
 import { queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
@@ -77,7 +77,7 @@ function targetsFor(
   if (isShaft(opening)) {
     const span =
       nodes[opening.id] === opening
-        ? verticalLevelIndexes(nodes).members.get(opening.id)
+        ? verticalLevelIndexes(nodes).reach.get(opening.id)
         : verticalMembership(opening, nodes)
     return (
       span?.crossed.flatMap((levelId) => [

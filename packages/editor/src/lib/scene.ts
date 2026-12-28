@@ -11,6 +11,7 @@ import {
   nodeAt,
   nodeRegistry,
   resolveLevelId,
+  type SceneBoundsXZ,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -20,6 +21,7 @@ import {
   newerFamily,
   type SceneVersionFields,
 } from '@pascal-app/core/scene-migrations'
+import { yieldTask } from '@pascal-app/core/yield-task'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor, {
   editorUiStateOnOpen,
@@ -456,7 +458,8 @@ export type SceneLoadOptions = {
 export async function applySceneGraphToEditorChunked(
   sceneGraph: SceneGraph | string | null,
   signal?: AbortSignal,
-  onStage?: () => void,
+  /** The first packet and the last; the packets after the first wait for what it returns. */
+  onStage?: (final: boolean, bounds?: SceneBoundsXZ) => void | Promise<void>,
   { storedGraph, onNode }: SceneLoadOptions = {},
 ) {
   signal?.throwIfAborted()
@@ -472,7 +475,7 @@ export async function applySceneGraphToEditorChunked(
     storedGraph,
     defaultInstalledPlugins: editorHostPanelRegistry.getDefaultInstalledPluginIds(),
     prepareNodes: materializeRegisteredNodeDefaults,
-    onStage: async (final, changedIds, check) => {
+    onStage: async (final, changedIds, check, bounds) => {
       const state = useScene.getState()
       const start = performance.now()
       let taskStart = start
@@ -483,7 +486,7 @@ export async function applySceneGraphToEditorChunked(
           onNode?.(node)
         } else state.clearDirty(id)
         if (performance.now() - taskStart < 4) continue
-        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        await yieldTask()
         check()
         taskStart = performance.now()
       }
@@ -494,8 +497,9 @@ export async function applySceneGraphToEditorChunked(
         clearSceneHistory()
         syncEditorSelectionFromCurrentScene()
       }
-      if (first || final) onStage?.()
+      const report = first || final
       first = false
+      if (report) await onStage?.(final, bounds)
     },
   })
   if (!useScene.document.nodeCount || !useScene.document.roots().length)

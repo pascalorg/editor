@@ -8,7 +8,7 @@ import {
   nodeRegistry,
   queryNodes,
   sceneRegistry,
-  useLiveNodeOverrides,
+  useDrawnOverrides,
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
@@ -119,7 +119,7 @@ const FenceSystems = () => {
         }
       }
     })
-    const unsubscribeLive = useLiveNodeOverrides.subscribe((state, previous) => {
+    const unsubscribeLive = useDrawnOverrides.subscribe((state, previous) => {
       for (const id of new Set([...state.overrides.keys(), ...previous.overrides.keys()])) {
         if (state.overrides.get(id) === previous.overrides.get(id)) continue
         const node = useScene.document.get(id as AnyNodeId)

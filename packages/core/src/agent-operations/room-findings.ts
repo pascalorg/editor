@@ -4,6 +4,7 @@ import { polygonInteriorPoint } from '../lib/polygon-label'
 import { roomDrawnFloor } from '../lib/room-drawn-floor'
 import { distanceToSegment } from '../lib/room-topology-index'
 import { detectSpacesForLevel } from '../lib/space-detection'
+import { isRoomBoundary, roomBoundaryMode } from '../registry/room-boundaries'
 import type { AnyNode, SlabNode } from '../schema'
 import { hasNativeTrait, isNativeStair } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
@@ -213,11 +214,8 @@ export function roomFindings(
   levelName: string,
 ): { spaces: number; issues: RoomFinding[] } {
   const onLevel = nodesOnLevel(nodes, levelId)
-  const walls = onLevel.filter((node): node is Wall => hasNativeTrait(node, 'joins'))
-  const boundaries = onLevel.filter(
-    (node): node is Wall | Extract<AnyNode, { type: 'separator' }> =>
-      hasNativeTrait(node, 'joins') || node.type === 'separator',
-  )
+  const boundaries = onLevel.filter(isRoomBoundary)
+  const walls = boundaries.filter((node): node is Wall => roomBoundaryMode(node) === 'body')
   const zones = onLevel.filter(
     (node): node is Zone => node.type === 'zone' && node.polygon.length >= 3,
   )

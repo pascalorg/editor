@@ -52,7 +52,6 @@ export const ductSegmentRenderDefinition: NodeRenderDefinition<typeof DuctSegmen
     batchable: staticBatchable,
     movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
-    duplicable: true,
     deletable: true,
   },
   system: {

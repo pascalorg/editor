@@ -1,3 +1,4 @@
+import { declaredClass } from '../registry/registry'
 import type { AnyNode, AnyNodeId } from '../schema'
 import type { Distribution } from '../schema/base'
 import { isNativeConstruction } from '../schema/element-base-kinds'
@@ -235,6 +236,7 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
     cap || bim.quantityOwner === false || sceneRoles.elementType.node(n)
       ? undefined
       : (d?.run ?? runFor(kind, bim))
+  const declared = declaredClass(n)
   const ifcClass = cap
     ? 'IfcPipeFitting'
     : run
@@ -242,7 +244,8 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
       : (text(bim.kind) ??
         classes.get(kind) ??
         assetClasses.get(asset?.toLowerCase() ?? kind) ??
-        (bim.group === 'Framing' ? framingClasses.get(text(bim.category) ?? '') : undefined))
+        (bim.group === 'Framing' ? framingClasses.get(text(bim.category) ?? '') : undefined) ??
+        (declared && ELEMENT_CLASSES[declared].ifcClass))
   const service =
     n.visible === false && bim.quantityOwner === false
       ? undefined

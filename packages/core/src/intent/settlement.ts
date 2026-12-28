@@ -1,4 +1,5 @@
 import { spatialOwner } from '../registry/element-host'
+import { isKindKnown } from '../registry/registry'
 import { indexedNodeRecord } from '../runtime/node-queries'
 import type { SurfaceBinding } from '../schema/intent'
 import type { AnyNode } from '../schema/types'
@@ -121,7 +122,7 @@ export function* settleIntentSteps(
   }
   for (const id of surfaceHosts) {
     const host = get(id)
-    if (!host) continue
+    if (!host || !isKindKnown(host)) continue
     const available = new Set(surfaceFeatures(host, get))
     const before = reader.previous?.(id)
     const reshaped =

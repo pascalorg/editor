@@ -1,3 +1,5 @@
+import { transformPoint } from '../procedural-items/spatial'
+import { worldPoses } from '../procedural-items/world-pose'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { filterDerivedNodeWrites } from '../store/derived-node-guard'
 import {
@@ -101,6 +103,13 @@ export function createSceneApi(store: SceneStoreLike): SceneApi {
 
     installedPlugins() {
       return store.getState().installedPlugins
+    },
+
+    worldPoint(frameId, [x, y, z]) {
+      const frame = frameId
+        ? worldPoses(store.getState().nodes, { explicitParents: true }).pose(frameId)
+        : null
+      return frame ? transformPoint(frame, [x, y, z]) : [x, y, z]
     },
 
     update(id, patch) {

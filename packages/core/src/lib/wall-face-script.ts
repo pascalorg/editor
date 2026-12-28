@@ -7,7 +7,7 @@ import type {
   WallNode,
   WindowNode,
 } from '../schema'
-import { isNativeDoor, isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeWall } from '../schema/element-base-kinds'
 import type { WallFace } from '../schema/nodes/wall'
 import { getWallTopOver } from '../services/storey'
 import type { WallSlabSupport } from '../systems/slab/slab-support'
@@ -220,7 +220,7 @@ export function wallFaceScriptInputs(
   const base = faceBase(frame, face)
   const holes = (wall.children ?? []).flatMap((childId) => {
     const opening = nodes[childId]
-    if (!isNativeDoor(opening) && !isNativeWindow(opening)) return []
+    if (!hasNativeTrait(opening, 'wallCut')) return []
     const { position, width, height } = opening as DoorNode | WindowNode
     const centre =
       getOpeningFloorDatum(wall, opening, nodes, support) - support.elevation - offset + position[1]
@@ -312,6 +312,74 @@ export function wallFaceScriptSkirtingGap(
     Math.max(min[0], script.u0 ?? Number.NEGATIVE_INFINITY),
     Math.min(max[0], script.u1 ?? Number.POSITIVE_INFINITY),
   ]
+}
+
+/**
+ * What only the preview of an edit says of a wall, never stored: how many metres along it the start
+ * is that its finishes were built from. By the walls the edit changes: a stretch keeps them where
+ * they stood, and a wall across those it copies wears them from its own start on.
+ */
+export function heldFinishFrom(
+  wall: WallNode,
+  changed: readonly WallNode[],
+): { finishFrom?: number } {
+  const run = ({ start, end }: WallNode) => {
+    const [x, z] = [end[0] - start[0], end[1] - start[1]]
+    const length = Math.hypot(x, z)
+    return { length, x: x / length, z: z / length }
+  }
+  const script = wall.finishScripts?.a ?? wall.finishScripts?.b
+  if (!script) return {}
+  const now = run(wall)
+  const own = changed.find(({ id }) => id === wall.id)
+  if (own && Math.abs(run(own).length - now.length) < EPS) return {}
+  const wore = ({ finishScripts }: WallNode) =>
+    (finishScripts?.a ?? finishScripts?.b)?.artifact === script.artifact
+  for (const was of changed.filter(wore)) {
+    const { length, x, z } = run(was)
+    const from = (was.start[0] - wall.start[0]) * now.x + (was.start[1] - wall.start[1]) * now.z
+    if (now.x * x + now.z * z > 1 - EPS && from < now.length - EPS && from + length > EPS)
+      return Math.abs(from) > EPS ? { finishFrom: from } : {}
+  }
+  if (own || !changed.some(wore)) return {}
+  return { finishFrom: -script.manifest.bounds.min[0] - getWallThickness(wall) }
+}
+
+/**
+ * Where a face's build is drawn, in the face's frame: once the face is no longer the one it was
+ * built for, only `on` what is left of that face, until the script runs again. `shift` is how far
+ * along the wall the start is that it was built from, where an edit in hand says so (`from`).
+ */
+export function wallFaceScriptStretch(
+  nodes: SceneNodes,
+  wallId: string,
+  face: WallFace,
+  from = 0,
+): { shift: number; on?: WallFaceRect[] } | null {
+  const wall = scriptableWall(nodes, wallId)
+  const script = wall?.finishScripts?.[face]
+  const inputs = script && wallFaceScriptInputs(nodes, wallId, face, script)
+  if (!inputs) return null
+  if (wallFaceScriptInputsKey(inputs) === script.inputs) return { shift: 0 }
+  // A stretch is stored by its distance from the wall's start, and goes with that.
+  const shift = isPartialWallFaceScript(script) ? 0 : from
+  const { outline, holes } = inputs
+  const edges = [outline, ...holes].flatMap(({ x0, x1 }) => [x0, x1]).sort((a, b) => a - b)
+  const on = edges.slice(1).flatMap((x1, index) => {
+    const x0 = edges[index]!
+    if (x1 - x0 <= EPS) return []
+    const free: WallFaceRect[] = []
+    let from = outline.y0
+    for (const hole of holes
+      .filter((hole) => hole.x0 < x1 - EPS && hole.x1 > x0 + EPS)
+      .sort((a, b) => a.y0 - b.y0)) {
+      if (hole.y0 - from > EPS) free.push({ x0, x1, y0: from, y1: hole.y0 })
+      from = Math.max(from, hole.y1)
+    }
+    if (outline.y1 - from > EPS) free.push({ x0, x1, y0: from, y1: outline.y1 })
+    return free
+  })
+  return { shift, on }
 }
 
 export type WallFacePaintRefusal = {

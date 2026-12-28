@@ -8,17 +8,18 @@ import {
   ceilingPaintRegions,
   computeCeilingSurfaceCells,
   dirtyNodeIdsForKind,
-  getEffectiveNode,
+  getDrawnNode,
   nodeGeometryChanged,
   resolveCeilingHeight,
   sceneRegistry,
-  useLiveTransforms,
+  useDrawnTransforms,
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import * as THREE from 'three'
 import { forEachDirtyMount } from '../../lib/dirty-mounts'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { subscribeLiveOverrideChanges } from '../../lib/live-override-changes'
 import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
@@ -77,7 +78,7 @@ export const CeilingSystem = () => {
     const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0) return
 
-    const nodes = useScene.document.retainedView().nodes
+    const nodes = liveFrameNodes()
     // Process dirty ceilings
     forEachDirtyMount(dirtyNodeIdsForKind(dirtyNodes, 'ceiling', nodes), (id, object) => {
       const node = nodes[id]
@@ -88,7 +89,7 @@ export const CeilingSystem = () => {
         // Merge any live drag override so the polygon / height resize
         // arrow rebuilds the mesh at pointer rate — zustand only learns
         // the final value on commit. Mirrors WallSystem / GeometrySystem.
-        const effective = getEffectiveNode(node as CeilingNode)
+        const effective = getDrawnNode(node as CeilingNode)
         const itemHoles = collectCeilingHoles(effective, nodes)
         const roomShape = updateCeilingGeometry(effective, mesh, itemHoles, nodes)
         clearDirty(id as AnyNodeId)
@@ -119,7 +120,7 @@ export function updateCeilingGeometry(
   node: CeilingNode,
   mesh: THREE.Mesh,
   extraHoles: Array<Array<[number, number]>> = [],
-  nodes: SceneNodes = useScene.document.retainedView().nodes,
+  nodes: SceneNodes = liveFrameNodes(),
 ) {
   const regions = node.polygon.length >= 3 ? ceilingPaintRegions(node, nodes) : []
   const cells = regions.length
@@ -195,7 +196,7 @@ export function updateCeilingGeometry(
   // Position at the ceiling height and reset X/Z so live-drag mesh
   // offsets (set by move tools during the drag) don't leak into the
   // canonical position after the rebuild.
-  const liveTransform = useLiveTransforms.getState().get(node.id)
+  const liveTransform = useDrawnTransforms.getState().get(node.id)
   mesh.position.x = liveTransform?.position[0] ?? 0
   mesh.position.z = liveTransform?.position[2] ?? 0
   // Slight offset to avoid z-fighting with upper-level slabs.

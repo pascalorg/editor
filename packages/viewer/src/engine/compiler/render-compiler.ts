@@ -1,5 +1,6 @@
 import type { Revision } from '@pascal-app/core/document'
 import type { PlainMeshPart } from '@pascal-app/core/geometry'
+import { yieldTask } from '@pascal-app/core/yield-task'
 import {
   BatchedMesh,
   Box3,
@@ -27,7 +28,6 @@ import { BATCHED_LAYER, SCENE_LAYER, SHADOW_ONLY_LAYER } from '../../lib/layers'
 import { materialCastsShadow, opaqueShadowState } from '../../lib/material-shadow'
 import { sortBatchByGeometryThenDepth } from '../../lib/shared-batch-builds'
 import { bindSurfaceDepth, surfaceHitOrder } from '../../lib/surface-depth'
-import { yieldTask } from '../../lib/yield-task'
 import { CompilerIdentityTable } from './identity'
 import { type MergedRange, mergePage } from './merged-page'
 import {
@@ -222,11 +222,12 @@ export class RenderCompiler {
   private readonly partMotions = new Map<string, Matrix4>()
   private readonly pickingSuppressions = new Map<string, number>()
   private revision: Revision = { epoch: '', sequence: 0 }
+  private oldestSequence = 0
   private nextPage = 0
   workers?: {
     readonly available?: boolean
     readonly ready?: boolean
-    run(input: PageWorkerRequest): Promise<PageWorkerOutput>
+    run(input: PageWorkerRequest, options?: { acrossAppends?: boolean }): Promise<PageWorkerOutput>
   }
 
   constructor(
@@ -281,8 +282,18 @@ export class RenderCompiler {
     }
   }
 
-  expectRevision(revision: Revision): void {
+  /** `appended`: records only joined the scene, so patches prepared since the last edit still hold. */
+  expectRevision(revision: Revision, appended = false): void {
     this.revision = revision
+    if (!appended) this.oldestSequence = revision.sequence
+  }
+
+  accepts(revision: Revision): boolean {
+    return (
+      revision.epoch === this.revision.epoch &&
+      revision.sequence >= this.oldestSequence &&
+      revision.sequence <= this.revision.sequence
+    )
   }
 
   private shape(entry: CompilerPrimitive): Shape {
@@ -437,10 +448,7 @@ export class RenderCompiler {
 
   /** Prepare every affected page before publishing any GPU or identity replacement. */
   private stagePatch(patch: CompilerPatch): Map<number, Map<string, CompilerPrimitive>> | null {
-    if (
-      patch.revision.epoch !== this.revision.epoch ||
-      patch.revision.sequence !== this.revision.sequence
-    ) {
+    if (!this.accepts(patch.revision)) {
       this.stats.rejectedResults++
       return null
     }
@@ -570,7 +578,7 @@ export class RenderCompiler {
     for (const [hash, entry] of shapes) {
       const shape = this.shapes.get(hash)
       if (!shape || shape.bvh) continue
-      workers.run({ kind: 'bvh', part: entry.part }).then(
+      workers.run({ kind: 'bvh', part: entry.part }, { acrossAppends: true }).then(
         ({ bvh }) => {
           if (!bvh || this.shapes.get(hash) !== shape || shape.bvh) return
           shape.geometry.boundsTree = MeshBVH.deserialize(bvh, shape.geometry, {
@@ -610,25 +618,22 @@ export class RenderCompiler {
           const first = entries.values().next().value
           if (!offload || !first || separate(first) || first.repeated || depthSorted(first))
             return [id, undefined] as const
-          const result = await workers.run({
-            kind: 'merge',
-            origin: cellOrigin(first),
-            entries: [...entries.values()].map((entry) => ({
-              key: entry.key,
-              part: entry.part,
-              matrix: entry.matrix.elements,
-            })),
-          })
+          const result = await workers.run(
+            {
+              kind: 'merge',
+              origin: cellOrigin(first),
+              entries: [...entries.values()].map((entry) => ({
+                key: entry.key,
+                part: entry.part,
+                matrix: entry.matrix.elements,
+              })),
+            },
+            { acrossAppends: true },
+          )
           return [id, result.merged] as const
         }),
       )
-      if (
-        !canContinue() ||
-        !(
-          patch.revision.epoch === this.revision.epoch &&
-          patch.revision.sequence === this.revision.sequence
-        )
-      ) {
+      if (!canContinue() || !this.accepts(patch.revision)) {
         this.stats.rejectedResults++
         return false
       }
@@ -652,11 +657,7 @@ export class RenderCompiler {
           // interleaves, but idle time keeps building.
           if (performance.now() - started >= PAGE_TASK_MS || bytes >= 2 * 1024 * 1024) {
             await (yieldUpload?.() ?? yieldTask())
-            if (
-              !canContinue() ||
-              patch.revision.epoch !== this.revision.epoch ||
-              patch.revision.sequence !== this.revision.sequence
-            ) {
+            if (!canContinue() || !this.accepts(patch.revision)) {
               this.stats.rejectedResults++
               return false
             }
@@ -664,10 +665,7 @@ export class RenderCompiler {
             bytes = 0
           }
         }
-        if (
-          patch.revision.epoch !== this.revision.epoch ||
-          patch.revision.sequence !== this.revision.sequence
-        ) {
+        if (!this.accepts(patch.revision)) {
           this.stats.rejectedResults++
           return false
         }

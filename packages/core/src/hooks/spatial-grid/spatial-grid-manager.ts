@@ -27,9 +27,9 @@ import type { AnyNode, AnyNodeId, CeilingNode, ItemNode, SlabNode, WallNode } fr
 import { getScaledDimensions, isLowProfileItemSurface } from '../../schema'
 import { isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
 import { getWallTop, getWallTopLine, getWallTopRange } from '../../services/storey'
-import useLiveNodeOverrides, { getEffectiveNode } from '../../store/use-live-node-overrides'
-import useLiveTerrain from '../../store/use-live-terrain'
-import useLiveTransforms, { type LiveTransform } from '../../store/use-live-transforms'
+import { getDrawnNode, useDrawnOverrides } from '../../store/use-live-node-overrides'
+import { useDrawnTerrain } from '../../store/use-live-terrain'
+import { type LiveTransform, useDrawnTransforms } from '../../store/use-live-transforms'
 import useScene from '../../store/use-scene'
 import {
   getSlabElevationAtPoint,
@@ -224,16 +224,16 @@ export type SpatialGridSource = {
   overrides(): ReadonlyMap<string, unknown>
   transforms(): ReadonlyMap<string, LiveTransform>
   effective<T extends { id: string }>(node: T): T
-  terrain(): ReturnType<typeof useLiveTerrain.getState> | undefined
+  terrain(): ReturnType<typeof useDrawnTerrain.getState> | undefined
 }
 
 /** The editor's store and its live previews: the singleton manager's source. */
 export const liveSpatialGridSource: SpatialGridSource = {
   nodes: () => useScene.document.retainedView().nodes,
-  overrides: () => useLiveNodeOverrides.getState().overrides,
-  transforms: () => useLiveTransforms.getState().transforms,
-  effective: getEffectiveNode,
-  terrain: () => useLiveTerrain.getState(),
+  overrides: () => useDrawnOverrides.getState().overrides,
+  transforms: () => useDrawnTransforms.getState().transforms,
+  effective: getDrawnNode,
+  terrain: () => useDrawnTerrain.getState(),
 }
 
 const NO_PREVIEWS = new Map<string, never>()
@@ -453,8 +453,8 @@ export class SpatialGridManager {
   /**
    * True while a slab or wall on `levelId` has a live preview: group drags
    * publish translated slab polygons and wall endpoints to
-   * `useLiveNodeOverrides`, and the slab move tool / room-preset stamp
-   * publish a translation DELTA to `useLiveTransforms` — either way the
+   * `useDrawnOverrides`, and the slab move tool / room-preset stamp
+   * publish a translation DELTA to `useDrawnTransforms` — either way the
    * scene store commits only on release, so the committed cache and index
    * would elect support against pre-drag footprints (items and walls
    * visibly drop to ground mid-preview). Support queries then read
@@ -480,7 +480,7 @@ export class SpatialGridManager {
 
   /**
    * The live-effective slab record: field overrides merged, then the
-   * `useLiveTransforms` DELTA (slab publishers — move tool, room-preset
+   * `useDrawnTransforms` DELTA (slab publishers — move tool, room-preset
    * stamp — store a translation, not an absolute position) applied to the
    * polygon, holes, and elevation. Mapping happens exactly ONCE at each
    * public query's loop entry: `slabSupportsFootprint` /
@@ -1317,7 +1317,7 @@ export class SpatialGridManager {
    * Effective slab and wall records for a level, held BY IDENTITY. A single
    * viewer pass queries support once per wall, and each query used to derive
    * both arrays afresh — mapping every wall on the level through
-   * `getEffectiveNode` — which also defeated the rendered-polygon memo
+   * `getDrawnNode` — which also defeated the rendered-polygon memo
    * downstream in `computeWallSlabSupport`. Rebuilt only when the scene
    * nodes, either live-preview store, or the manager's own slab/wall
    * bookkeeping changes.

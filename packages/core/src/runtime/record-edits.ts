@@ -143,6 +143,21 @@ export function recordEdits(
   return combined
 }
 
+const mirrored = new WeakMap<object, Record<string, AnyNode>>()
+/** `record`, a plain copy, is written along with the overlay `source` until this is released. */
+export function mirrorEdits(record: Record<string, AnyNode>, source: Record<string, AnyNode>) {
+  const release = registerNodeQueries(record, (where) => queryNodes(source, where))
+  mirrored.set(record, source)
+  return () => {
+    release()
+    mirrored.delete(record)
+  }
+}
+/** The overlay a plain copy is written along with: it knows its own edits, the copy does not. */
+export function mirroredEdits(record: Readonly<Record<string, AnyNode>>) {
+  return mirrored.get(record)
+}
+
 /** The immediate source of a sparse overlay, for incremental derived indexes. */
 export function recordBase<T extends object>(record: T): T | undefined {
   return bases.get(record) as T | undefined

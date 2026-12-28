@@ -5,8 +5,8 @@ import {
   type AnyNodeId,
   isNativeWall,
   type LeanToExtensionNode,
-  useLiveNodeOverrides,
-  useLiveTransforms,
+  useDrawnOverrides,
+  useDrawnTransforms,
   useRegistry,
   useScene,
   type WallNode,
@@ -19,8 +19,8 @@ import { resolveLeanToParentPose } from './layout'
 const LeanToExtensionRenderer = ({ node }: { node: LeanToExtensionNode }) => {
   const ref = useRef<Group>(null!)
   const handlers = useNodeEvents(node, 'lean-to-extension')
-  const liveTransform = useLiveTransforms((state) => state.get(node.id as AnyNodeId))
-  const liveOverride = useLiveNodeOverrides((state) => state.overrides.get(node.id))
+  const liveTransform = useDrawnTransforms((state) => state.get(node.id as AnyNodeId))
+  const liveOverride = useDrawnOverrides((state) => state.overrides.get(node.id))
   const parent = useScene((state) =>
     node.parentId ? state.nodes[node.parentId as AnyNodeId] : undefined,
   )

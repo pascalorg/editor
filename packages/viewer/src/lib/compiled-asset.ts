@@ -74,14 +74,21 @@ export class AssetTemplates {
     }
   }
 
+  /** What a placement is made from, next to its own record. */
+  inputs(node: AnyNode, asset: Asset, ctx: GeometryContext, storeyId: string) {
+    const world = compiledAssetMatrix(node, false, this.support).elements.slice()
+    return { node, key: assetTemplateKey(node, asset, ctx), storeyId, world }
+  }
+
   build(
     node: AnyNode,
     asset: Asset,
     ctx: GeometryContext,
-    storeyId: string,
+    /** What {@link inputs} tells of the node, and what else its caller made it from. */
+    inputs: ReturnType<AssetTemplates['inputs']>,
     dependencies: string[],
   ) {
-    const key = assetTemplateKey(node, asset, ctx)
+    const { key, storeyId } = inputs
     const previous = this.leases.get(node.id)
     let template = this.templates.get(key)
     if (previous && previous.template !== template) this.release(node.id)
@@ -111,7 +118,7 @@ export class AssetTemplates {
         part: { ...part.part, visible: node.visible !== false },
         matrix: new Matrix4().multiplyMatrices(transform, part.matrix),
       }))
-      return { primitives, dependencies }
+      return { primitives, dependencies, inputs }
     }
     if (template.parts) return instantiate()
     // A slow stale URL must not hold a placement ticket (or a later atomic edit) hostage.

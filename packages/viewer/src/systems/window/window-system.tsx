@@ -1,7 +1,7 @@
 import {
   type AnyNodeId,
   DEFAULT_WALL_THICKNESS,
-  getEffectiveNode,
+  getDrawnNode,
   getLibraryMaterialsVersion,
   getOpeningWallPlacement,
   getWallThickness,
@@ -15,6 +15,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
+import { liveFrameNodes } from '../../lib/element-group-transform'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { type PlainGeometryAppearance, plainGeometryToObject3D } from '../../lib/plain-geometry'
 import { settleScriptedOpening } from '../../lib/scripted-opening'
@@ -165,9 +166,9 @@ export function updateWindowMesh(
   mesh: THREE.Mesh,
   appearance: PlainGeometryAppearance = currentWindowAppearance(),
 ): boolean {
-  const nodes = useScene.document.retainedView().nodes
+  const nodes = liveFrameNodes()
   const parent = rawNode.parentId ? nodes[rawNode.parentId as AnyNodeId] : undefined
-  const wall = isNativeWall(parent) ? getEffectiveNode(parent as WallNode) : undefined
+  const wall = isNativeWall(parent) ? getDrawnNode(parent as WallNode) : undefined
   const operationState = getWindowRenderOpenAmount(rawNode)
   const shutterOpen = getWindowRenderShutterAmount(rawNode, 'shutterOpen')
   const rollerShutterOpen = getWindowRenderShutterAmount(rawNode, 'rollerShutterOpen')
@@ -203,7 +204,7 @@ export function updateWindowMesh(
   }
 
   const deps = resolveWindowGeometryDependencies(rawNode, nodes, {
-    effectiveNode: getEffectiveNode,
+    effectiveNode: getDrawnNode,
     operationState,
     shutterOpen,
     rollerShutterOpen,

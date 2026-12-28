@@ -2,6 +2,7 @@ import {
   type AnyNodeId,
   bboxCornerAnchors,
   collectAlignmentAnchors,
+  collectParticipants,
   createSceneApi,
   type HandleEditPlan,
   isNativeWall,
@@ -37,7 +38,6 @@ import { clearHandleReadout, stopOf, useHandleReadout } from '../../store/use-ha
 import usePlacementPreview from '../../store/use-placement-preview'
 import { groupPlanner } from './group-edit'
 import {
-  collectParticipants,
   groupPlanBounds,
   levelFrame,
   planBoundsCenter,
@@ -103,8 +103,14 @@ export function beginGroupSession({
   if (!bounds) return null
   const pivot = planBoundsCenter(bounds)
   const plan = groupPlanner({ ids, levelId, pivot, copies: !!copies })
-  const scalars = new Set(starts.flatMap(({ id, kind }) => (kind === 'scalar' ? [id] : [])))
-  const wallIds = starts.flatMap(({ id }) => (isNativeWall(nodes[id]) ? [id as string] : []))
+  const scalars = new Set(
+    starts.flatMap((node) =>
+      'position' in node && 'rotation' in node && typeof node.rotation === 'number'
+        ? [node.id as string]
+        : [],
+    ),
+  )
+  const wallIds = starts.flatMap((node) => (isNativeWall(node) ? [node.id as string] : []))
   // Walls alone move square to themselves, not as one box.
   const pushes = !copies && wallIds.length === starts.length
 

@@ -63,17 +63,15 @@ export function setWallGeometry(
         [there.id],
         there.name ? `${there.name} is already there.` : 'There is already a wall here.',
       )
-    if (stuck && 'swallows' in stuck)
-      return conflict(
-        'wall-disappears',
-        [stuck.swallows.id],
-        'The next wall would disappear. Delete or merge it first.',
-      )
+    if (stuck && 'short' in stuck)
+      return conflict('wall-too-short', [stuck.short.id], 'The next wall would be too short.')
+    if (stuck && 'shut' in stuck)
+      return conflict('hosted-openings', [stuck.shut.id], 'The next wall cannot close here.')
     if (needsRoom(stuck))
       return conflict(
         'hosted-openings',
         [stuck.needs.id],
-        'A door, a window or an item on a wall needs this space.',
+        `${stuck.needs.name || 'Something on or at a wall'} needs this space.`,
       )
     scratch = applyToScratch(scratch, changes)
   }

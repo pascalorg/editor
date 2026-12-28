@@ -1,13 +1,6 @@
 'use client'
 
-import {
-  type AnyNodeId,
-  type CupolaNode,
-  type RoofSegmentNode,
-  useLiveNode,
-  useRegistry,
-  useScene,
-} from '@pascal-app/core'
+import { type CupolaNode, useRegistry, useScene } from '@pascal-app/core'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { useMemo, useRef } from 'react'
@@ -19,6 +12,7 @@ import {
   usePlainGroupedBuffer,
   usePlainSlotMaterials,
 } from '../shared/use-plain-geometry-render'
+import { useRoofSeat } from '../shared/use-roof-seat'
 import { buildPlainCupolaGeometry, cupolaMaterialSlots } from './plain-geometry'
 
 /**
@@ -37,14 +31,7 @@ const CupolaRenderer = ({ node: storeNode }: { node: CupolaNode }) => {
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const node: CupolaNode = useLiveNode(storeNode)
-
-  const segmentStore = useScene((state) =>
-    node.roofSegmentId
-      ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
-      : undefined,
-  )
-  const segment: RoofSegmentNode | undefined = useLiveNode(segmentStore)
+  const [node, segment] = useRoofSeat(storeNode)
 
   const hasTrim = Boolean(segment && segmentHasTrim(segment))
   const trimKey = hasTrim ? segmentTrimKey(segment) : 'none'

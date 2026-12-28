@@ -1,11 +1,6 @@
 import { boundaries, diffStructure, roomFace } from '../commands/structure/shared'
 import type { AnyNode, AnyNodeId, SlabNode, ZoneNode } from '../schema'
-import {
-  isNativeDoor,
-  isNativeSlab,
-  isNativeWall,
-  isNativeWindow,
-} from '../schema/element-base-kinds'
+import { hasNativeTrait, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { resolveCeilingHeight } from '../services/level-height'
 import { getLevelElevations, getWallTop } from '../services/storey'
 import { MIN_WALL_HEIGHT } from '../systems/wall/wall-top'
@@ -212,11 +207,7 @@ export function ownFloorIntentChanges(
   const openingUpdates: Update[] = []
   for (const old of Object.values(nodes)) {
     const current = next[old.id]
-    if (
-      (!isNativeDoor(old) && !isNativeWindow(old)) ||
-      (!isNativeDoor(current) && !isNativeWindow(current))
-    )
-      continue
+    if (!hasNativeTrait(old, 'wallCut') || !hasNativeTrait(current, 'wallCut')) continue
     const oldWall = nodes[old.parentId!],
       newWall = next[current.parentId!]
     if (!isNativeWall(oldWall) || !isNativeWall(newWall)) continue
@@ -242,11 +233,7 @@ export function ownFloorIntentChanges(
   }
   for (const old of Object.values(nodes)) {
     const current = next[old.id]
-    if (
-      (!isNativeDoor(old) && !isNativeWindow(old)) ||
-      (!isNativeDoor(current) && !isNativeWindow(current))
-    )
-      continue
+    if (!hasNativeTrait(old, 'wallCut') || !hasNativeTrait(current, 'wallCut')) continue
     const oldWall = nodes[old.parentId!],
       newWall = next[current.parentId!]
     if (!isNativeWall(oldWall) || !isNativeWall(newWall)) continue

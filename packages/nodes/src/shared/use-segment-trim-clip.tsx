@@ -2,7 +2,7 @@ import {
   type AnyNodeId,
   type RoofSegmentNode,
   type RoofSegmentTrim,
-  useLiveNodeOverrides,
+  useDrawnOverrides,
 } from '@pascal-app/core'
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
@@ -33,9 +33,9 @@ export function useSegmentTrimClippedGeometry(
 ): THREE.BufferGeometry | null {
   // Subscribe to the segment's live trim override so the accessory re-slices
   // in lockstep with the trim handle drag (the editor publishes the in-flight
-  // trim to `useLiveNodeOverrides`; the store only updates on commit). Without
+  // trim to `useDrawnOverrides`; the store only updates on commit). Without
   // this the accessory would only re-clip once the drag is released.
-  const liveTrim = useLiveNodeOverrides((s) =>
+  const liveTrim = useDrawnOverrides((s) =>
     segment ? (s.get(segment.id as AnyNodeId)?.trim as RoofSegmentTrim | undefined) : undefined,
   )
   const effectiveSegment = useMemo(

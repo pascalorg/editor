@@ -7,7 +7,11 @@ import {
   slabSupportsItemFootprint,
 } from '../../lib/item-slab-support'
 import { resolveLevelId } from '../../lib/node-ancestry'
-import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
+import {
+  getRenderableSlabPolygon,
+  prepareSlabPolygonContext,
+  scopeSlabPolygonContext,
+} from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import { levelById, queryNodes, queryWalls } from '../../runtime/node-queries'
 import type { AnyNode, SlabNode, StairNode } from '../../schema'
@@ -30,15 +34,16 @@ export function stairBaseElevation(
     .filter(onLevel)
     .map((slab) => liftedManualSlab(nodes, slab))
   const walls = queryWalls(nodes).filter(onLevel)
-  const polygons = new Map(
-    slabs.map((slab) => [
-      slab.id,
-      getRenderableSlabPolygon(slab, {
-        walls,
-        siblingSlabs: slabs.filter((other) => other.id !== slab.id),
-      }),
-    ]),
-  )
+  const context = prepareSlabPolygonContext({ walls, siblingSlabs: slabs })
+  const polygons = new Map<string, [number, number][]>()
+  const polygonOf = (slab: SlabNode) => {
+    let polygon = polygons.get(slab.id)
+    if (!polygon) {
+      polygon = getRenderableSlabPolygon(slab, scopeSlabPolygonContext(slab, context))
+      polygons.set(slab.id, polygon)
+    }
+    return polygon
+  }
   const footprints = getStairFloorPlacedFootprints(stair, nodes)
   const elevationAt = (
     slab: SlabNode,
@@ -48,7 +53,7 @@ export function stairBaseElevation(
       rotation: [number, number, number]
     },
   ) => {
-    const sampled = getSlabSupportElevationForFootprint(slab, footprint, polygons.get(slab.id)!)
+    const sampled = getSlabSupportElevationForFootprint(slab, footprint, polygonOf(slab))
     return Number.isFinite(sampled) ? sampled : ground
   }
   const resolvedFootprints = footprints.map((footprint) => ({
@@ -59,16 +64,11 @@ export function stairBaseElevation(
     ? slabs.find((s) => s.id === stair.supportSlabId)
     : undefined
   const pinnedOriginCap = preferred
-    ? getPinnedSlopedOriginCap(
-        preferred,
-        resolvedFootprints,
-        (slab) => polygons.get(slab.id)!,
-        () => slabs,
-      )
+    ? getPinnedSlopedOriginCap(preferred, resolvedFootprints, polygonOf, () => slabs)
     : undefined
   const resolvedSupports = resolvedFootprints.map((resolvedFootprint) => ({
     footprint: resolvedFootprint,
-    slab: selectSlabSupportForItem(slabs, resolvedFootprint, (slab) => polygons.get(slab.id)!, {
+    slab: selectSlabSupportForItem(slabs, resolvedFootprint, polygonOf, {
       preferredSlabId: stair.supportSlabId,
       originFloorCap: pinnedOriginCap,
     }),
@@ -82,7 +82,7 @@ export function stairBaseElevation(
         (slab.id === stair.supportSlabId ||
           (prefersBase &&
             slab.plateRole === 'platform' &&
-            slabSupportsItemFootprint(preferred, footprint, polygons.get(preferred.id)!)))
+            slabSupportsItemFootprint(preferred, footprint, polygonOf(preferred))))
       ) {
         const elev = elevationAt(slab, footprint)
         if (elev > pinned) pinned = elev
