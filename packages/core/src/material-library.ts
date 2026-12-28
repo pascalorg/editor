@@ -3,8 +3,6 @@ import {
   type MaterialPresetPayload,
   MaterialProperties,
   type MaterialSchema,
-  type MaterialTarget,
-  MaterialTarget as MaterialTargetSchema,
 } from './schema/material'
 
 // The library's kinds and surfaces, kept apart so a tool contract names them without the catalog.
@@ -33,43 +31,6 @@ export type MaterialCatalogItem = {
   previewColor?: string
   preset: MaterialPresetPayload
 }
-
-const WALL_TARGETS: MaterialTarget[] = [
-  MaterialTargetSchema.enum.wall,
-  MaterialTargetSchema.enum.chimney,
-  MaterialTargetSchema.enum.dormer,
-]
-
-const SLAB_TARGETS: MaterialTarget[] = [
-  MaterialTargetSchema.enum.slab,
-  MaterialTargetSchema.enum.chimney,
-]
-
-const WALL_AND_SLAB_TARGETS: MaterialTarget[] = [
-  MaterialTargetSchema.enum.wall,
-  MaterialTargetSchema.enum.slab,
-  MaterialTargetSchema.enum.chimney,
-  MaterialTargetSchema.enum.dormer,
-]
-
-const STAIR_TARGETS: MaterialTarget[] = [
-  MaterialTargetSchema.enum.stair,
-  MaterialTargetSchema.enum['stair-segment'],
-]
-
-const STAIR_AND_FENCE_TARGETS: MaterialTarget[] = [
-  ...STAIR_TARGETS,
-  MaterialTargetSchema.enum.fence,
-]
-
-const ROOF_TARGETS: MaterialTarget[] = [
-  MaterialTargetSchema.enum.roof,
-  MaterialTargetSchema.enum['roof-segment'],
-  MaterialTargetSchema.enum.chimney,
-  MaterialTargetSchema.enum.dormer,
-]
-
-const CEILING_TARGETS: MaterialTarget[] = [MaterialTargetSchema.enum.ceiling]
 
 /**
  * Sources: the numbered textured finishes (Bricks 002, Fabric 008, Leather 004,

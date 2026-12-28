@@ -1,6 +1,6 @@
 'use client'
 
-import { type LevelNode, type PascalI18n, useLocale, usePascalI18n, useScene } from '@pascal-app/core'
+import { type IconRef, type LevelNode, type PascalI18n, useLocale, usePascalI18n, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { localizedLevelName } from '@pascal-app/viewer/ui'
 import { ChevronRight, Layers } from 'lucide-react'
@@ -17,6 +17,7 @@ import {
 } from '../../../lib/wall-draw-variant'
 import useEditor from '../../../store/use-editor'
 import { SegmentedControl } from '../controls/segmented-control'
+import { IconRefGlyph } from '../icon-ref'
 
 /**
  * The Build panel's grouped layout (Rooms / Add to rooms / Outdoor / Advanced),
@@ -137,7 +138,8 @@ type BuildToolTileProps = Omit<ComponentPropsWithoutRef<'button'>, 'children' | 
   active: boolean
   /** Corner mark, e.g. the snap-target badge of wall-hosted tools. */
   badge?: ReactNode
-  iconSrc: string
+  /** An image, or the icon a plugin's kind declares. */
+  iconSrc: string | IconRef
   label: string
   size?: 'lg' | 'sm'
   tone?: 'primary' | 'neutral'
@@ -172,17 +174,23 @@ export function BuildToolTile({
       type="button"
       {...buttonProps}
     >
-      <img
-        alt=""
-        className={cn(
-          'min-h-0 object-contain transition duration-200 group-hover:scale-110',
-          size === 'lg' ? 'size-14' : 'size-9',
-          (!active || tone === 'neutral') &&
-            'opacity-70 grayscale group-hover:opacity-100 group-hover:grayscale-0',
-        )}
-        draggable={false}
-        src={iconSrc}
-      />
+      {typeof iconSrc === 'string' ? (
+        <img
+          alt=""
+          className={cn(
+            'min-h-0 object-contain transition duration-200 group-hover:scale-110',
+            size === 'lg' ? 'size-14' : 'size-9',
+            (!active || tone === 'neutral') &&
+              'opacity-70 grayscale group-hover:opacity-100 group-hover:grayscale-0',
+          )}
+          draggable={false}
+          src={iconSrc}
+        />
+      ) : (
+        <span aria-hidden className="flex size-9 items-center justify-center">
+          <IconRefGlyph icon={iconSrc} size={24} />
+        </span>
+      )}
       <span
         className={cn(
           'line-clamp-2 max-w-full text-center font-medium leading-tight',

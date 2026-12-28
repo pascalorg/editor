@@ -91,7 +91,7 @@ function inputs(node: AnyNode | undefined) {
               node.floorStepFinish,
               node.floorStepOverrides,
               node.floorEdgeFinish,
-              // a deck's plate is its boards and frame (`buildDeckGeometry`)
+              // a deck's plate is its boards and frame (`buildDeckMeshParts`)
               node.roomType,
               node.decking,
             ]

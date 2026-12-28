@@ -3,14 +3,15 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  areSemanticValuesEqual,
   collectVerticalDatums,
   createSceneApi,
+  getEffectiveNode,
   getIntentTopConfig,
   getNodeIntentHeightFieldKey,
   getNodeTopBinding,
   type IconRef,
   isNativeWall,
-  isNodeDuplicable,
   isScriptedNode,
   matchActivePreset,
   nodeRegistry,
@@ -35,14 +36,15 @@ import { Icon } from '@iconify/react'
 import { ArrowUp, Copy, Move, Trash2 } from 'lucide-react'
 import { type ComponentType, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { nodeWith, patchWith } from '../../../lib/node-with'
-import { duplicateNodeAndPickUp } from '../../editor/duplicate-node'
+import { patchWith } from '../../../lib/node-with'
+import { canPickUpCopy, duplicateNodeAndPickUp } from '../../editor/duplicate-node'
 import { resolveMoveActionNode } from '../../../lib/direct-manipulation'
 import { deleteByHand, editByHand } from '../../../lib/edit-consent'
 import { registryMoveDisabled } from '../../../lib/node-action-movement'
 import { commitParametricNodeFields } from '../../../lib/parametric-node-update'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { wholeOf } from '../../../lib/whole-node'
+import useDrawingView from '../../../store/use-drawing-view'
 import useEditor from '../../../store/use-editor'
 import { IconRefImage } from '../icon-ref'
 import { ActionButton, ActionGroup } from '../controls/action-button'
@@ -52,6 +54,7 @@ import { AuthoredParams } from './authored-params'
 import { ParametricFieldControl } from './parametric-field-control'
 import { endItemEdit, useOpenHandleGroup } from './parametric-list-field'
 import { GeometryNotice } from './geometry-notice'
+import { getNodeDisplay } from './node-display'
 import { previewMultiNodeFields } from './multi-field-value'
 import { InspectorFooterContext, PanelWrapper } from './panel-wrapper'
 import {
@@ -156,7 +159,7 @@ export function ParametricInspector({
   })
   const canDuplicate = useScene((s) => {
     const node = selectedId ? s.nodes[selectedId] : undefined
-    return Boolean(node?.parentId && isNodeDuplicable(node))
+    return !!node && canPickUpCopy(node)
   })
   const parentId = useScene((s) => {
     const node = selectedId ? s.nodes[selectedId] : undefined
@@ -174,6 +177,16 @@ export function ParametricInspector({
   const targetSubject = useNodeSubject(selectedId, subId)
   const nodeSubject = useNodeSubject(selectedId)
 
+  // The node's own name and picture, for a kind titled by them.
+  const ownDisplay = useScene(
+    useShallow((s) => {
+      const node = selectedId ? s.nodes[selectedId] : undefined
+      return node && nodeRegistry.forNode(node)?.parametrics?.titledByNode
+        ? getNodeDisplay(node, i18n)
+        : null
+    }),
+  )
+
   const def = useScene((s) => {
     const node=selectedId ? s.nodes[selectedId] : undefined
     return node ? nodeRegistry.forNode(node) : undefined
@@ -184,6 +197,8 @@ export function ParametricInspector({
   const unit = useViewer((s) => s.unit)
   const metricNotation = useViewer((s) => s.metricNotation)
   const locale = useLocale()
+  const drawingType = useDrawingView((s) => s.drawingType)
+  const focusedId = useViewer((s) => s.focusedUnitId) as AnyNodeId | null
   const [viewState, setViewState] = useState<{ scope: string; values: Record<string, unknown> }>({
     scope: '',
     values: {},
@@ -200,9 +215,9 @@ export function ParametricInspector({
       sceneApi: createSceneApi(useScene),
       subId,
       select: (id) => setSelection({ selectedIds: [id] }),
-      display: { unit, metricNotation, locale },
+      display: { unit, metricNotation, locale, i18n, drawingType, focusedId },
     }),
-    [subId, setSelection, unit, metricNotation, locale, view, fieldScope],
+    [subId, setSelection, unit, metricNotation, locale, i18n, drawingType, focusedId, view, fieldScope],
   )
   // A hole or trim edit belongs to the node whose rows show it.
   useEffect(() => {
@@ -296,10 +311,12 @@ export function ParametricInspector({
       const contents = withContents ? deletableContents(nodeRegistry.forNode(node)) : null
       const ids = [selectedId, ...(contents?.(node, scene.nodes) ?? [])]
 
-      const whole = wholeOf(selectedId)
+      // A piece goes back to its whole, and what sat on a piece (a dormer on a roof plane) to that.
+      const on = node.parentId as AnyNodeId | null
+      const back = wholeOf(selectedId) ?? (on && wholeOf(on) ? on : null)
       sfxEmitter.emit('sfx:structure-delete')
       deleteByHand(Array.from(new Set(ids)))
-      if (whole && useScene.getState().nodes[whole]) setSelection({ selectedIds: [whole] })
+      if (back && useScene.getState().nodes[back]) setSelection({ selectedIds: [back] })
       else clearSelection()
     },
     [selectedId, clearSelection, setSelection],
@@ -331,9 +348,9 @@ export function ParametricInspector({
   }
 
   const presentation = def.presentation
-  const title = targetSubject ? i18n._(targetSubject) : (nodeType ?? '')
+  const title = ownDisplay?.label ?? (targetSubject ? i18n._(targetSubject) : (nodeType ?? ''))
   const kind = nodeSubject ? subjectInSentence(nodeSubject, i18n) : (nodeType ?? '')
-  const iconNode = renderIcon(presentation?.icon)
+  const iconNode = ownDisplay?.icon ?? renderIcon(presentation?.icon)
   const canMove = !!def.capabilities.movable && !moveDisabled
   // With a row or part shown, the node-wide actions say they act on the whole element.
   const wholeElementScope = !!(target && subId)
@@ -777,19 +794,44 @@ function CustomFieldRenderer({
   return <Comp node={node} onUpdate={onUpdate} />
 }
 
+/** Whether another entry of the list is at `place` now: one came, went or changed places. */
+function holdsAnother(before: readonly unknown[], after: readonly unknown[], place: number) {
+  if (before.length !== after.length) return true
+  const stays = (at: number) => areSemanticValuesEqual(before[at], after[at])
+  if (stays(place)) return false
+  return before.some(
+    (entry, at) =>
+      at !== place &&
+      !stays(at) &&
+      (areSemanticValuesEqual(entry, after[place]) ||
+        areSemanticValuesEqual(before[place], after[at])),
+  )
+}
+
 /**
  * A row whose key names an entry of a stored list (`segments/1/inset`) belongs to that entry. When
- * the list gains or loses one, its places name others: the row starts over, which lets go of what
- * was held on it.
+ * its place holds another, or the list changes at all while the row is held (someone else can edit
+ * it meanwhile), the row starts over, which lets go of what was held on it.
  */
-function TargetFieldRow(props: Parameters<typeof TargetFieldRenderer>[0]) {
+function TargetFieldRow(props: Omit<Parameters<typeof TargetFieldRenderer>[0], 'previewed'>) {
+  const previewed = useRef<Previewed>([])
   const [list, place] = String(props.field.key).split('/')
   const entries = useScene((s) => {
     const stored = place === undefined ? undefined : (s.nodes[props.nodeId] as ParamValues)?.[list!]
-    return Array.isArray(stored) ? stored.length : 0
+    return Array.isArray(stored) ? (stored as readonly unknown[]) : undefined
   })
-  return <TargetFieldRenderer key={entries} {...props} />
+  const seen = useRef({ entries, turn: 0 })
+  if (seen.current.entries !== entries) {
+    const { entries: before, turn } = seen.current
+    const held = previewed.current.length > 0 && !areSemanticValuesEqual(before, entries)
+    const another = held || holdsAnother(before ?? [], entries ?? [], Number(place))
+    seen.current = { entries, turn: another ? turn + 1 : turn }
+  }
+  return <TargetFieldRenderer key={seen.current.turn} previewed={previewed} {...props} />
 }
+
+// What a drag shows, by node: its own fields, and those of the nodes that follow it.
+type Previewed = ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
 
 // A target field reads its value through the descriptor, previews slider drags as live
 // overrides (E-007) and hands each finished edit to the descriptor as one commit.
@@ -797,24 +839,24 @@ function TargetFieldRenderer({
   context,
   field,
   nodeId,
+  previewed,
   target,
 }: {
   context: ParametricTargetContext
   field: ParamField<AnyNode>
   nodeId: AnyNodeId
+  previewed: { current: Previewed }
   target: ParametricTarget<AnyNode>
 }) {
   const i18n = usePascalI18n()
   const key = String(field.key)
-  // What is only read follows the node while it is held.
-  const readOnly = field.kind === 'text' && field.readOnly
-  const held = useLiveNodeOverrides((s) => (readOnly ? s.overrides.get(nodeId) : undefined))
-  const value = useScene((s) => {
-    const node = s.nodes[nodeId]
-    return node
-      ? target.value(held ? nodeWith(node, held) : node, key, context)
-      : undefined
-  })
+  // Every row follows the node while it is held, by another row or in the scene.
+  const read = () => {
+    const node = useScene.getState().nodes[nodeId]
+    return node ? target.value(getEffectiveNode(node), key, context) : undefined
+  }
+  useScene(read)
+  const value = useLiveNodeOverrides(read)
   const mixed = useScene((s) => {
     const node = target.mixed ? s.nodes[nodeId] : undefined
     return node ? target.mixed!(node, key, context) : false
@@ -829,8 +871,6 @@ function TargetFieldRenderer({
     const node = s.nodes[nodeId]
     return node ? (visibleIf?.(node) ?? true) && (appliesTo?.(node) ?? true) : false
   })
-  // What the drag shows, by node: this one's fields, and those of the nodes that follow it.
-  const previewed = useRef<ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>>([])
   const clearPreview = useCallback(() => {
     if (previewed.current.length === 0) return
     for (const [id, fields] of previewed.current) {
@@ -838,7 +878,7 @@ function TargetFieldRenderer({
       useScene.getState().markDirty(id)
     }
     previewed.current = []
-  }, [])
+  }, [previewed])
   // A preview never outlives its field (selection change or inspector unmount).
   useEffect(() => clearPreview, [clearPreview])
   const preview = useCallback(
@@ -863,7 +903,7 @@ function TargetFieldRenderer({
       }
       previewed.current = next
     },
-    [nodeId, target, context],
+    [nodeId, target, context, previewed],
   )
   const commit = useCallback(
     (patch: Partial<AnyNode>) => {

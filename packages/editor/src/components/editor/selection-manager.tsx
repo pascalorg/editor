@@ -235,10 +235,6 @@ function isCommandModifier(event: Pick<PointerEvent, 'metaKey' | 'ctrlKey'>): bo
   return event.metaKey || event.ctrlKey
 }
 
-function pointerDistancePx(event: PointerEvent, startX: number, startY: number): number {
-  return Math.hypot(event.clientX - startX, event.clientY - startY)
-}
-
 /**
  * Furnishings: picking one leaves the room context (a sofa is not part of the
  * room's shell). Door and window catalog items are openings, not furnishings.
@@ -312,11 +308,6 @@ function getIntersectionMaterialIndex(
 
 function getRegisteredNodeObject(nodeId: string): Object3D | null {
   return sceneRegistry.nodes.get(nodeId) ?? null
-}
-
-function getRegisteredMesh(nodeId: string): Mesh | null {
-  const object = getRegisteredNodeObject(nodeId)
-  return object && (object as Mesh).isMesh ? (object as Mesh) : null
 }
 
 // Every distinct slot role on a node, read off the registered mesh subtree's

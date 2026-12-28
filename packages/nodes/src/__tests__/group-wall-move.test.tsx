@@ -12,6 +12,7 @@ import {
   PipeSegmentNode,
   PipeTrapNode,
   resolveConnectivityUpdates,
+  SeparatorNode,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -160,6 +161,54 @@ for (const mode of ['2d', '3d'] as const)
       expect(line('left')[0]).toEqual([0, 6.4])
       expect(nodes().wall_backright!.name).toBe('North')
     })
+
+    test('a wall and the invisible one that closes its room, put where the room would open, are not', async () => {
+      const own = [
+        wall('front', [0, 0], [5, 0]),
+        wall('return', [5, 0], [5, 1]),
+        wall('side', [5, 1], [5, 5]),
+        wall('back', [5, 5], [10, 5]),
+        wall('slant', [10, 5], [9, 1]),
+      ]
+      seedWalls(own, [], mode)
+      const divider = { id: 'separator_a', parentId: level.id, start: [5, 1], end: [9, 1] }
+      await act(async () =>
+        useScene.getState().createNode(SeparatorNode.parse(divider), level.id as AnyNodeId),
+      )
+      await open(mode)
+      const rooms = () => Object.values(nodes()).filter((node) => node.type === 'zone')
+      expect(rooms()).toHaveLength(1)
+      const before = nodes()
+      await carry(['wall_front', 'separator_a'], [2, 0], [2, 1])
+      expect(reason()).toBeTruthy()
+      expect(nodes()).toBe(before)
+    })
+
+    for (const when of ['before the move', 'after it was shown'])
+      test(`a wall someone else puts in a collection ${when} is not pressed away`, async () => {
+        const own = [
+          wall('left', [0, 0], [4, 0]),
+          wall('return', [4, 0], [4, 1]),
+          wall('right', [4, 1], [8, 1]),
+          wall('far', [8, 1], [12, 1]),
+        ]
+        seedWalls(own, [], mode)
+        await open(mode)
+        const list = () =>
+          act(async () => void useScene.getState().createCollection('Lights', [own[1]!.id]))
+        await pickUp(['wall_right', 'wall_far'], [6, 1], [6, 0.9])
+        if (when === 'before the move') await list()
+        await view!.move([6, 0])
+        if (when !== 'before the move') {
+          expect(reason()).toBeFalsy()
+          await list()
+        }
+        await view!.event('pointerdown', [6, 0])
+        await view!.event('pointerup', [6, 0])
+        expect(nodes().wall_return).toBeDefined()
+        expect(line('right')[0]).toEqual([4, 1])
+        expect(reason()).toBe('Lights needs this space.')
+      })
 
     test('one of them moved alone afterwards still takes its side wall along', async () => {
       storey([], mode)

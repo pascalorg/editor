@@ -24,7 +24,7 @@ import { getRegistryAffordanceTool } from '../shared/affordance-dispatch'
 export const MoveTool: React.FC<{
   onNodeMoved?: (nodeId: AnyNodeId) => void
   onSpawnMoved?: (nodeId: SpawnNode['id']) => void
-}> = ({ onNodeMoved }) => {
+}> = () => {
   const movingNode = useMovingNode()
   const sceneApi = useMemo(() => createSceneApi(useScene), [])
   // The tool's own effects come first: this only holds the press for one that says nothing of it.

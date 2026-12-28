@@ -13,26 +13,26 @@ import {
   PlaneGeometry,
   Quaternion,
   Raycaster,
-  Vector2,
   Vector3,
 } from 'three'
 import {
-  buildMeasurementDraftLinePositions,
   castVisibleMeasurementSurface,
-  closestMeasurementExtrusionHeight,
-  collectMeasurementAxisSurfaceIntersections,
   collectMeasurementSurfaceRoots,
+  createMeasurementSurfaceQuerySession,
   isMeasurementSurfaceMaterialVisible,
   localNormalToPreviewFrame,
   measurementIntersectionWorldNormal,
-  measurementPolygonSurfacePreference,
-  parseMeasurementExtrusionHeight,
   projectMeasurementPointToAxes,
   projectMeasurementPointToPlanarAxes,
-  resolveSurfacePoint,
   selectAxisCandidateForSurfaceVerification,
   selectClosestMeasurementVertexIndex,
   selectClosestVerifiedAxisProjection,
+} from './surface-query'
+import {
+  buildMeasurementDraftLinePositions,
+  closestMeasurementExtrusionHeight,
+  measurementPolygonSurfacePreference,
+  parseMeasurementExtrusionHeight,
 } from './tool'
 
 afterEach(() => {
@@ -178,16 +178,15 @@ describe('measurement surface visibility', () => {
   test('resolves a registered rendered surface into the active level frame', () => {
     const { camera, canvas, cleanup, event, level, scene } = createRegisteredMeasurementSurface()
 
-    const resolved = resolveSurfacePoint(
+    const resolved = createMeasurementSurfaceQuerySession(scene).resolvePointer({
       event,
       camera,
       canvas,
-      new Raycaster(),
-      new Vector2(),
-      scene,
-      level,
-      null,
-    )
+      levelObject: level,
+      anchorOrAnchors: null,
+      applyMagneticSnap: true,
+      showAlignmentGuides: true,
+    })
 
     expect(resolved?.hit.targetNodeId).toBe('wall_surface')
     expect(resolved?.hit.point[0]).toBeCloseTo(1)
@@ -202,16 +201,15 @@ describe('measurement surface visibility', () => {
   test('recasts a nearby axis projection onto the registered surface', () => {
     const { camera, canvas, cleanup, event, level, scene } = createRegisteredMeasurementSurface()
 
-    const resolved = resolveSurfacePoint(
+    const resolved = createMeasurementSurfaceQuerySession(scene).resolvePointer({
       event,
       camera,
       canvas,
-      new Raycaster(),
-      new Vector2(),
-      scene,
-      level,
-      [0.9, 1.9, 0],
-    )
+      levelObject: level,
+      anchorOrAnchors: [0.9, 1.9, 0],
+      applyMagneticSnap: true,
+      showAlignmentGuides: true,
+    })
 
     expect(resolved?.hit.targetNodeId).toBe('wall_surface')
     expect(resolved?.guide?.snapped).toBe(true)
@@ -240,20 +238,18 @@ describe('measurement surface visibility', () => {
     camera.lookAt(0, 0, 0)
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld(true)
-    const resolved = resolveSurfacePoint(
-      { clientX: 100, clientY: 100 } as PointerEvent,
+    const resolved = createMeasurementSurfaceQuerySession(scene).resolvePointer({
+      event: { clientX: 100, clientY: 100 } as PointerEvent,
       camera,
-      {
+      canvas: {
         getBoundingClientRect: () => ({ height: 200, left: 0, top: 0, width: 200 }),
       } as unknown as HTMLCanvasElement,
-      new Raycaster(),
-      new Vector2(),
-      scene,
-      level,
-      null,
-      null,
-      [{ nodeId: 'wall_1', kind: 'corner', x: 2, z: 0.1 }],
-    )
+      levelObject: level,
+      anchorOrAnchors: null,
+      planarProximityAnchors: [{ nodeId: 'wall_1', kind: 'corner', x: 2, z: 0.1 }],
+      applyMagneticSnap: true,
+      showAlignmentGuides: true,
+    })
 
     expect(resolved?.guide).toMatchObject({ axis: 'x', proximity: true, snapped: true })
     expect(resolved?.hit.point).toEqual(resolved?.guide?.to)
@@ -289,7 +285,10 @@ describe('measurement surface visibility', () => {
       },
     } as never)
 
-    const intersections = collectMeasurementAxisSurfaceIntersections(scene, level, [0, 0, 0])
+    const intersections = createMeasurementSurfaceQuerySession(scene).collectAxisIntersections({
+      levelObject: level,
+      anchor: [0, 0, 0],
+    })
 
     const x = intersections.find(({ axis }) => axis === 'x')?.point
     const y = intersections.find(({ axis }) => axis === 'y')?.point

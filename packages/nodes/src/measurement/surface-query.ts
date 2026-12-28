@@ -27,7 +27,7 @@ import {
 import { matchMeasurementFeatureForNode } from './resolve'
 
 const SURFACE_VERIFY_HALF_SPAN = 0.08
-const SURFACE_VERIFY_TOLERANCE = 0.012
+export const SURFACE_VERIFY_TOLERANCE = 0.012
 const AXIS_INTERSECTION_MIN_DISTANCE = 0.05
 const MAX_AXIS_INTERSECTIONS_PER_DIRECTION = 4
 const UNREGISTERED_ROOT_REFRESH_MS = 500
@@ -398,6 +398,29 @@ function toLocalSurfaceHit(hit: WorldSurfaceHit, levelObject: Object3D): LocalSu
   }
 }
 
+/** A level's point in the frame the previews are drawn in: the building's, or the world without one. */
+export function localToPreviewFrame(
+  levelObject: Object3D,
+  buildingObject: Object3D | null,
+  point: MeasurementPoint,
+): Vector3 {
+  const worldPoint = levelObject.localToWorld(new Vector3(...point))
+  return buildingObject ? buildingObject.worldToLocal(worldPoint) : worldPoint
+}
+
+export function localNormalToPreviewFrame(
+  levelObject: Object3D,
+  buildingObject: Object3D | null,
+  normal: MeasurementPoint,
+): Vector3 {
+  const result = new Vector3(...normal).applyQuaternion(
+    levelObject.getWorldQuaternion(new Quaternion()),
+  )
+  if (buildingObject)
+    result.applyQuaternion(buildingObject.getWorldQuaternion(new Quaternion()).invert())
+  return result.normalize()
+}
+
 export function selectMeasurementSurfaceHit(
   hits: readonly WorldSurfaceHit[],
   levelObject: Object3D,
@@ -449,7 +472,7 @@ export function selectMeasurementSurfaceHit(
   )
 }
 
-function setRayFromPointer(
+export function setRayFromPointer(
   raycaster: Raycaster,
   pointer: Vector2,
   event: MouseEvent | PointerEvent,

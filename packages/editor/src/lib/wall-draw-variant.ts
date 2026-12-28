@@ -62,9 +62,6 @@ export const WALL_DRAW_VARIANTS: readonly WallDrawVariantInfo[] = [
   },
 ]
 
-export const WALL_DRAW_IDLE_CAPTION =
-  'Pick a shape to start. Every room brings its own walls, floor and ceiling.'
-
 export function getWallDrawVariantInfo(variant: WallDrawVariant): WallDrawVariantInfo {
   return WALL_DRAW_VARIANTS.find((info) => info.id === variant) ?? WALL_DRAW_VARIANTS[1]!
 }

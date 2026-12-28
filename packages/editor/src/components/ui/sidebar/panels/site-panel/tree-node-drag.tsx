@@ -25,10 +25,6 @@ const REPARENT_TARGETS: Record<string, string[]> = {
 // Container types that should be auto-removed when all children are moved out.
 const REMOVE_WHEN_EMPTY = new Set(['roof'])
 
-export function canDrag(node: AnyNode): boolean {
-  return node.type in REPARENT_TARGETS
-}
-
 export function canDrop(draggedType: string, targetType: string): boolean {
   return REPARENT_TARGETS[draggedType]?.includes(targetType) ?? false
 }

@@ -55,7 +55,7 @@ import {
   RoomBoundsGrid,
 } from './document-walls'
 import { CELL, type MapLevel, type MapWalls, RoomMap, TILE, type TileCells } from './room-map'
-import { bumpDaylightTextureRevision, lookupTexture } from './runtime'
+import { lookupTexture } from './runtime'
 
 /**
  * "Room-aware" interior light, the game-engine way (ported from the enhanced viewer):
@@ -454,7 +454,6 @@ export class RoomLighting {
       if (old instanceof DataTexture) old.dispose()
     }
     if (this.lastSky) this.updateSky(...this.lastSky)
-    if (this === daylightRooms) bumpDaylightTextureRevision()
   }
 
   dispose() {
@@ -842,7 +841,6 @@ export class RoomLighting {
     yield
     this.allocateData()
     if (this.lastSky) this.updateSky(...this.lastSky)
-    if (this === daylightRooms) bumpDaylightTextureRevision()
   }
 
   /** CPU-side room lookup in assembled space (same rule as the shader, without the normal offset). */
@@ -965,7 +963,6 @@ export class RoomLighting {
   /** Re-run the light transfer (after a quality-tier change of the soft room map). */
   refresh() {
     if (this.lastSky) this.updateSky(...this.lastSky)
-    if (this === daylightRooms) bumpDaylightTextureRevision()
   }
 
   /** Lamp switches changed: rewrite lamp texels (+ the light carried through openings). */
@@ -1221,7 +1218,6 @@ export class RoomLighting {
     tex.needsUpdate = true
     this.u.data.value = tex
     previous.dispose()
-    if (this === daylightRooms) bumpDaylightTextureRevision()
     this.u.portalCount.value = this.portals.length
     this.u.portalBase.value = this.portalBase
     this.u.extLampStart.value = extLampStart
@@ -1257,7 +1253,6 @@ export class RoomLighting {
 
   private markData() {
     ;(this.u.data.value as DataTexture).needsUpdate = true
-    if (this === daylightRooms) bumpDaylightTextureRevision()
   }
 
   private writeLamp(l: RoomLamp) {

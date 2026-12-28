@@ -13,7 +13,6 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useReducedMotion } from '../../hooks/use-reduced-motion'
 import { resolveMoveActionNode } from '../../lib/direct-manipulation'
 import { deleteByHand } from '../../lib/edit-consent'
 import { getFloorplanNodeExtension } from '../../lib/floorplan/floorplan-extension'
@@ -58,7 +57,6 @@ const HANDLE_CLEARANCE = 14
  *
  */
 export function FloorplanRegistryActionMenu() {
-  const reducedMotion = useReducedMotion()
   // Sole selection only — a multi-selection gets the group menu
   // (`FloorplanGroupActionMenu`), whose actions target the whole selection.
   const selectedId = useViewer((s) =>
@@ -74,16 +72,13 @@ export function FloorplanRegistryActionMenu() {
   const setMovingNodeOrigin = useEditor((s) => s.setMovingNodeOrigin)
   // Gate on floorplan hover so this 2D menu never coexists with the 3D
   // FloatingActionMenu in split view — that menu hides while the floorplan
-  // is hovered, so this one must only show then. Mirrors the legacy
-  // FloorplanActionMenuLayer guard. Without it a registry kind (e.g. a
+  // is hovered, so this one must only show then. Without it a registry kind (e.g. a
   // duct) shows two Duplicate buttons whenever the pointer is outside the
   // 2D panel.
   const isFloorplanHovered = useEditor((s) => s.isFloorplanHovered)
 
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
 
-  // Only show for registered kinds (skip legacy kinds — they have their
-  // own FloorplanActionMenuLayer entries).
   const selectedKind = useScene((s) => (selectedId ? (s.nodes[selectedId]?.type ?? null) : null))
   const canCurve = useScene((s) => {
     if (!selectedId) return false

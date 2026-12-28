@@ -15,7 +15,7 @@ import {
   wallSegmentsCoverSegment,
 } from '@pascal-app/core'
 import { isMagneticSnapActive, isSnappingOff } from '../store/use-editor'
-import { drawingSnapTargets, linePointSnapper, turnLeg } from './drawing-snap'
+import { drawingSnapTargets, joinedBy, linePointSnapper, turnLeg } from './drawing-snap'
 import { getWallLineKind, invisibleWallDraftSnapLines } from './wall-draw-variant'
 import { publishWallRunFeedback, snapWallRunDraftPoint } from './wall-run-snap'
 
@@ -25,18 +25,14 @@ type PlanPoint = [number, number]
 function seenBelow(levelId: string, kind: string) {
   const nodes = useScene.getState().nodes
   const below = getLevelBelow(levelId as LevelNode['id'], nodes)
-  const lines = below ? drawingSnapTargets(below.id).lines.filter(({ type }) => type === kind) : []
+  const lines = below ? drawingSnapTargets(below.id).lines.filter(joinedBy(kind)) : []
   return { nodes, lines, anchors: lines.flatMap((line) => nodeAlignmentAnchors(line, nodes)) }
 }
 
 /** Whether a side only goes along what stands. An invisible wall never does: it lies on no wall. */
 export const goesAlongJoined = (kind: string, levelId: string, start: PlanPoint, end: PlanPoint) =>
   getWallLineKind() !== 'invisible' &&
-  wallSegmentsCoverSegment(
-    start,
-    end,
-    drawingSnapTargets(levelId).lines.filter(({ type }) => type === kind),
-  )
+  wallSegmentsCoverSegment(start, end, drawingSnapTargets(levelId).lines.filter(joinedBy(kind)))
 
 /** How far a placed end reaches for what it joins. */
 export const joinedEndRadius = (free: boolean) =>
@@ -111,7 +107,7 @@ export function joinedEndSnapper(kind: string, levelId: string) {
         start,
         runStart: run.start,
         reference: run.reference,
-        walls: [...drawingSnapTargets(levelId).lines.filter(({ type }) => type === kind), ...drawn],
+        walls: [...drawingSnapTargets(levelId).lines.filter(joinedBy(kind)), ...drawn],
         free: false,
       })
       publishWallRunFeedback(caught)

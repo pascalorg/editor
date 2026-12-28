@@ -3560,6 +3560,10 @@ msgid "editor.inspector.group.bottomCompartment.1aeq8c2"
 msgstr "Bottom compartment"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.brushStrokes.avcqxi"
+msgstr "Brush strokes"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.cab.o4z1ox"
 msgstr "Cab"
 
@@ -3640,6 +3644,10 @@ msgid "editor.inspector.group.curvePoints.ztdcnn"
 msgstr "Curve points"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.dimension.iekeir"
+msgstr "Dimension"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.dimensions.pewa8g"
 msgstr "Dimensions"
 
@@ -3654,6 +3662,10 @@ msgstr "Dormer"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.dormerRoof.u9uy2g"
 msgstr "Dormer roof"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.drawingCoordination.11wyguo"
+msgstr "Drawing coordination"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.duplicateAlongRun.cy4qi"
@@ -3678,6 +3690,22 @@ msgstr "Finish and align"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.fitting.171z1r4"
 msgstr "Fitting"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.flower1.jnrd6h"
+msgstr "Flower 1"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.flower2.itsk3k"
+msgstr "Flower 2"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.flower3.j3s5sj"
+msgstr "Flower 3"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.flowerMix.1siefcs"
+msgstr "Flower mix"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.flowers.2cwnnz"
@@ -3760,6 +3788,10 @@ msgid "editor.inspector.group.lines.12bghr0"
 msgstr "Lines"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.members.1ttovjk"
+msgstr "Members"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.modules.1s6didm"
 msgstr "Modules"
 
@@ -3770,6 +3802,10 @@ msgstr "Motion"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.mounting.feutd2"
 msgstr "Mounting"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.notation.ze8uu3"
+msgstr "Notation"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.opening.dfet3"
@@ -3802,6 +3838,42 @@ msgstr "Placement"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.planningChecks.l2tm2d"
 msgstr "Planning checks"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.plant1.1j4sylh"
+msgstr "Plant 1"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.plant2.1iau5ik"
+msgstr "Plant 2"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.plant3.1iktr7j"
+msgstr "Plant 3"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.plant4.1hquy4m"
+msgstr "Plant 4"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.plant5.1i0ujtl"
+msgstr "Plant 5"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.plant6.1h6vqqo"
+msgstr "Plant 6"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.plant7.1hgvcfn"
+msgstr "Plant 7"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.plant8.1l2q6ga"
+msgstr "Plant 8"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.plants.uqdetv"
+msgstr "Plants"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.position.1quewx6"
@@ -3858,6 +3930,10 @@ msgstr "Shoulder"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "Size"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.standards.he556p"
+msgstr "Standards"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.stone.uh2n4q"
@@ -4836,7 +4912,6 @@ msgstr "Rename"
 
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/zone-tree-node.tsx
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
 msgid "editor.layers.spaceColour"
 msgstr "{role, select, room {Room colour} other {Zone colour}}"
 
@@ -8000,54 +8075,6 @@ msgstr "View snapshot"
 msgid "editor.sidebar.panels.sitePanel.zoneMembershipCheckbox.inUnitname"
 msgstr "In {unitName}"
 
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.actions"
-msgstr "Actions"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.addOne"
-msgstr "Add one"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.cameraSnapshot"
-msgstr "Camera snapshot"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.clearSnapshot"
-msgstr "Clear snapshot"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.delete"
-msgstr "Delete"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.deleteWithContents"
-msgstr "Delete with contents"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.noZonesOnThisLevel"
-msgstr "No zones on this level."
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.saveToCatalog"
-msgstr "Save to catalog"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.selectALevelToViewAnd"
-msgstr "Select a level to view and create zones"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.takeSnapshot"
-msgstr "Take snapshot"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.updateSnapshot"
-msgstr "Update snapshot"
-
-#: packages/editor/src/components/ui/sidebar/panels/zone-panel/index.tsx
-msgid "editor.sidebar.panels.zonePanel.viewSnapshot"
-msgstr "View snapshot"
-
 #: packages/editor/src/components/editor/index.tsx
 msgid "editor.sidebar.plugins.browse"
 msgstr "Browse plugins"
@@ -10018,14 +10045,229 @@ msgstr "X Brace"
 msgid "node.column.preset.yFrameSupport"
 msgstr "Y Support"
 
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.datum.centerline"
+msgstr "Centerline"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.datum.finishFace"
+msgstr "Finish face"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.datum.structuralFace"
+msgstr "Structural face"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.datum.wallFace"
+msgstr "Wall face"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.constructionDimension.description"
 msgstr "Associative linear, curved, circular, angular, or coordinate plan dimension."
 
-#: packages/nodes/src/construction-dimension/panel.tsx
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+msgid "node.constructionDimension.drawing.floorPlan"
+msgstr "Floor plan"
+
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+msgid "node.constructionDimension.drawing.foundationPlan"
+msgstr "Foundation plan"
+
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+msgid "node.constructionDimension.drawing.reflectedCeilingPlan"
+msgstr "Reflected ceiling plan"
+
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+msgid "node.constructionDimension.drawing.roofPlan"
+msgstr "Roof plan"
+
+#: packages/nodes/src/construction-dimension/drawing-labels.ts
+msgid "node.constructionDimension.drawing.sitePlan"
+msgstr "Site plan"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.constructionDimension.label"
 msgstr "Construction dimension"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.metric.meters"
+msgstr "Meters"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.metric.millimeters"
+msgstr "Millimeters"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.mode.angular"
+msgstr "Angular"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.mode.arcLength"
+msgstr "Arc length"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.mode.centerMark"
+msgstr "Center mark"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.mode.chord"
+msgstr "Chord"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.mode.coordinate"
+msgstr "Coordinate"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.mode.diameter"
+msgstr "Diameter"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.mode.linear"
+msgstr "Linear"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.mode.radius"
+msgstr "Radius"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.controlledByFoundation"
+msgstr "Controlled by foundation"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.datumPolicy"
+msgstr "Datum policy"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.emptyUsesMeasured"
+msgstr "Leave empty to use the measured value."
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.extensionGap"
+msgstr "Extension gap"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.extensionOvershoot"
+msgstr "Extension overshoot"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.featureCount"
+msgstr "Feature count"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.foundationController"
+msgstr "Foundation controller"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.foundationDimension"
+msgstr "Foundation dimension"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.imperialPrecision"
+msgstr "Imperial precision"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.linkedDimensions"
+msgstr "Linked dimensions reuse the controller's associative anchors and update with it."
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.metricNotation"
+msgstr "Metric notation"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.mode"
+msgstr "Mode"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.noFoundationDimensions"
+msgstr "No foundation dimensions"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.omitted"
+msgstr "Omitted"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.prefix"
+msgstr "Prefix"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.presentation"
+msgstr "{drawing} presentation"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.primaryDrawing"
+msgstr "Primary drawing"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.segmentNumbers"
+msgstr "Segment numbers start at 1 (e.g. 2, 4) and apply only in this drawing view."
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.shown"
+msgstr "Shown"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.suffix"
+msgstr "Suffix"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.suppressedSegments"
+msgstr "{drawing} suppressed segments"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.terminator"
+msgstr "Terminator"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.textOverride"
+msgstr "Text override"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.panel.textPosition"
+msgstr "Text position"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.precision.eighth"
+msgstr "Nearest 1/8 inch"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.precision.half"
+msgstr "Nearest 1/2 inch"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.precision.inch"
+msgstr "Nearest inch"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.precision.quarter"
+msgstr "Nearest 1/4 inch"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.precision.sixteenth"
+msgstr "Nearest 1/16 inch"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.terminator.architecturalTick"
+msgstr "Architectural tick"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.terminator.dot"
+msgstr "Dot"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.terminator.filledArrow"
+msgstr "Filled arrow"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.terminator.openArrow"
+msgstr "Open arrow"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.textPosition.above"
+msgstr "Above line"
+
+#: packages/nodes/src/construction-dimension/parametrics.ts
+msgid "node.constructionDimension.textPosition.centered"
+msgstr "Centered on line"
 
 #: packages/nodes/src/shared/opening-fields.ts
 msgid "node.cornerRadius.bottomLeft"
@@ -10451,151 +10693,115 @@ msgstr "House-shaped protrusion on a roof segment."
 msgid "node.dormer.label"
 msgstr "Dormer"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.depth"
 msgstr "Depth"
 
-#: packages/nodes/src/dormer/panel.tsx
-msgid "node.dormer.panel.dimensions"
-msgstr "Dimensions"
-
-#: packages/nodes/src/dormer/panel.tsx
-msgid "node.dormer.panel.dormer"
-msgstr "Dormer"
-
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.dutch"
 msgstr "Dutch"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.flat"
 msgstr "Flat"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.gable"
 msgstr "Gable"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.gambrel"
 msgstr "Gambrel"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.hip"
 msgstr "Hip"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.mansard"
 msgstr "Mansard"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.pitchDirection"
 msgstr "Pitch Direction"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.pitchRise"
 msgstr "Pitch Rise"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.riseBack"
 msgstr "Rise Back"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.riseFront"
 msgstr "Rise Front"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.roofHeight"
 msgstr "Roof Height"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.roofType"
 msgstr "Roof Type"
 
-#: packages/nodes/src/dormer/panel.tsx
-msgid "node.dormer.panel.section"
-msgstr "Section"
-
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.shed"
 msgstr "Shed"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.wallHeight"
 msgstr "Wall Height"
 
-#: packages/nodes/src/dormer/panel.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panel.width"
 msgstr "Width"
 
-#: packages/nodes/src/dormer/panel.tsx
-msgid "node.dormer.panel.windows"
-msgstr "Windows"
-
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-msgid "node.dormer.panelActionsSection.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-msgid "node.dormer.panelActionsSection.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-msgid "node.dormer.panelActionsSection.duplicate"
-msgstr "Duplicate"
-
-#: packages/nodes/src/dormer/panel-actions-section.tsx
-msgid "node.dormer.panelActionsSection.move"
-msgstr "Move"
-
-#: packages/nodes/src/dormer/panel-position-section.tsx
-msgid "node.dormer.panelPositionSection.position"
-msgstr "Position"
-
-#: packages/nodes/src/dormer/panel-position-section.tsx
+#: packages/nodes/src/dormer/parametrics.ts
 msgid "node.dormer.panelPositionSection.rotation"
 msgstr "Rotation"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.addWindow"
 msgstr "Add Window"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.editNamed"
 msgstr "Edit {name}"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.editWindow"
 msgstr "Edit window"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.increaseTheDormerWidthToAdd"
 msgstr "Increase the dormer width to add another window."
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.move"
 msgstr "Move"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.moveNamed"
 msgstr "Move {name}"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.moveWindow"
 msgstr "Move window"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.noWindows"
 msgstr "No windows"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.windowNumber"
 msgstr "Window {number}"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.windowsLength"
 msgstr "Windows ({length})"
 
-#: packages/nodes/src/dormer/panel-windows-section.tsx
+#: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.windowSummary"
 msgstr "{face, select, back {Back} left {Left} right {Right} other {Front}} · {width} × {height} m"
 
@@ -11895,71 +12101,33 @@ msgstr "A catalog-backed item (furniture, fixtures, decorations)."
 msgid "node.item.label"
 msgstr "Item"
 
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 msgid "node.item.panel.depth"
 msgstr "Depth"
 
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.dimensions"
-msgstr "Dimensions"
-
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.duplicate"
-msgstr "Duplicate"
-
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 msgid "node.item.panel.height"
 msgstr "Height"
 
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.lockAspectRatio"
-msgstr "Lock Aspect Ratio"
+#: packages/nodes/src/item/parametrics.ts
+msgid "node.item.panel.lockProportions"
+msgstr "Lock proportions"
 
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.move"
-msgstr "Move"
-
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.pos"
-msgstr "pos"
-
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.position"
-msgstr "Position"
-
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.rot"
-msgstr "rot"
-
-#: packages/nodes/src/item/panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.item.panel.rotation"
 msgstr "Rotation"
 
-#: packages/nodes/src/item/panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.item.panel.scale"
 msgstr "Scale"
 
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.scale2"
-msgstr "scale"
-
-#: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.uniformScale"
-msgstr "Uniform scale"
-
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 msgid "node.item.panel.width"
 msgstr "Width"
 
-#: packages/nodes/src/item/panel.tsx
+#: packages/nodes/src/item/parametrics.ts
 msgid "node.item.panel.xyz"
 msgstr "XYZ"
 
@@ -12012,79 +12180,75 @@ msgid "node.lawn.description"
 msgstr "An editable lawn on Site ground, with mown or rough grass and optional flowers."
 
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.effect.bare"
 msgstr "Bare ground"
 
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.effect.fewerFlowers"
 msgstr "Fewer flowers"
 
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.effect.grass"
 msgstr "Restore grass"
 
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.effect.moreFlowers"
 msgstr "More flowers"
 
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.effect.shorter"
 msgstr "Shorter grass"
 
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.effect.taller"
 msgstr "Taller grass"
 
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.flower.clover"
 msgstr "Clover"
 
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.flower.daisy"
 msgstr "Daisy"
 
 #: packages/nodes/src/lawn/definition.edit.ts
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.flower.yarrow"
 msgstr "Yarrow"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.flowers.add"
 msgstr "Add flower species"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.flowers.color"
 msgstr "Flower color"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.flowers.customColor"
 msgstr "Custom flower color"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.flowers.help"
 msgstr "Choose up to three species and a positive flower density. Flowers are off until you choose them; winter has no blooms."
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
-msgid "node.lawn.flowers.mix"
-msgstr "Flower mix"
+#: packages/nodes/src/lawn/parametrics.ts
+msgid "node.lawn.flowers.most"
+msgstr "A lawn takes at most {max} flower species."
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
-msgid "node.lawn.flowers.remove"
-msgstr "Remove species"
-
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.flowers.share"
 msgstr "Relative share"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.flowers.species"
 msgstr "Species"
 
@@ -12108,33 +12272,29 @@ msgstr "This outline cannot make a lawn. Keep its edges from crossing and give i
 msgid "node.lawn.parameters.flowerDensity"
 msgstr "Flower heads per square meter"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.parameters.season"
 msgstr "Season"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.season.autumn"
 msgstr "Autumn"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.season.spring"
 msgstr "Spring"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.season.summer"
 msgstr "Summer"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#: packages/nodes/src/lawn/parametrics.ts
 msgid "node.lawn.season.winter"
 msgstr "Winter"
 
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
-msgid "node.lawn.strokes.remove"
-msgstr "Remove stroke"
-
-#: packages/nodes/src/lawn/parametrics-flowers.tsx
-msgid "node.lawn.strokes.title"
-msgstr "Brush strokes"
+#: packages/nodes/src/lawn/parametrics.ts
+msgid "node.lawn.strokes.numbered"
+msgstr "{number}. {effect}"
 
 #: packages/nodes/src/lawn/definition.edit.ts
 msgid "node.lawn.tool.area"
@@ -12500,93 +12660,89 @@ msgstr "An organic bed of layered plants, with soil or mulch and optional edging
 msgid "node.planting.label"
 msgstr "Planting bed"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.add"
 msgstr "Add plant"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.flowerColour"
 msgstr "Flower color"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.flowers"
 msgstr "Flowers"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.habit"
 msgstr "Habit"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.habit.ball"
 msgstr "Ball"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.habit.carpet"
 msgstr "Carpet"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.habit.mound"
 msgstr "Mound"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.habit.spike"
 msgstr "Spike"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.habit.tuft"
 msgstr "Tuft"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.height"
 msgstr "Height"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.help"
 msgstr "One to eight plant types. Back is away from the seen side (+Z); edge is nearest it. Spread is the mature width; spacing and relative share control the mix."
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.layer"
 msgstr "Layer"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.layer.back"
 msgstr "Back"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.layer.edge"
 msgstr "Edge"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.layer.mid"
 msgstr "Middle"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.leafColour"
 msgstr "Leaf color"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
+msgid "node.planting.plants.most"
+msgstr "A bed takes at most {max} plant types."
+
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.plant"
 msgstr "Plant {number}"
 
-#: packages/nodes/src/planting/plants-panel.tsx
-msgid "node.planting.plants.remove"
-msgstr "Remove plant"
-
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.share"
 msgstr "Relative share"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.spacing"
 msgstr "Spacing"
 
-#: packages/nodes/src/planting/plants-panel.tsx
+#: packages/nodes/src/planting/parametrics.ts
 msgid "node.planting.plants.spread"
 msgstr "Spread"
-
-#: packages/nodes/src/planting/plants-panel.tsx
-msgid "node.planting.plants.title"
-msgstr "Plants"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.proceduralItem.description"
@@ -13251,6 +13407,7 @@ msgid "node.roofSegment.panel.plumbLevel"
 msgstr "Plumb + level"
 
 #: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.roofSegment.panel.roofType"
 msgstr "Roof Type"
 
@@ -14773,19 +14930,19 @@ msgstr "Spread"
 msgid "node.unit.description"
 msgstr "A named group of zones forming one apartment, hotel room or commercial lot."
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.kind.apartment"
 msgstr "Apartment"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.kind.commercial"
 msgstr "Commercial"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.kind.common"
 msgstr "Common"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.kind.hotelRoom"
 msgstr "Hotel room"
 
@@ -14793,75 +14950,65 @@ msgstr "Hotel room"
 msgid "node.unit.label"
 msgstr "Unit"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
+msgid "node.unit.panel.memberDetail"
+msgstr "{level} · {area}"
+
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.panel.memberRoom"
 msgstr "Room"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.panel.memberZone"
 msgstr "Zone"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.panel.nonAdjacentLevels"
 msgstr "Members sit on levels that are not adjacent."
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.panel.noZonesAssigned"
 msgstr "No zones assigned yet."
 
-#: packages/nodes/src/unit/unit-panel.tsx
-msgid "node.unit.panel.removeMember"
-msgstr "Remove {name} from unit"
-
-#: packages/nodes/src/unit/unit-panel.tsx
-msgid "node.unit.panel.removeZone"
-msgstr "Remove zone from unit"
-
-#: packages/nodes/src/unit/unit-panel.tsx
-msgid "node.unit.unitPanel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.color"
 msgstr "Color"
 
-#: packages/nodes/src/unit/unit-panel.tsx
-msgid "node.unit.unitPanel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.focus"
 msgstr "Focus"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.grossArea"
 msgstr "Gross area"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.kind"
 msgstr "Kind"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.levels"
 msgstr "Levels"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.members"
 msgstr "Members"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.name"
 msgstr "Name"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/nodes/src/unit/parametrics.ts
 msgid "node.unit.unitPanel.noRoomsYetPickThisUnit"
 msgstr "No rooms yet. Pick this unit from a room's panel, or draw zones while it is focused."
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.unit.unitPanel.report"
 msgstr "Report"
 
-#: packages/nodes/src/unit/unit-panel.tsx
+#: packages/editor/src/i18n/node-messages.ts
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.unit.unitPanel.unit"
 msgstr "Unit"
 

@@ -1055,3 +1055,23 @@ test('an inactive malformed run is quarantined before historical port geometry i
   expect(result.quarantine?.nodes[pipe.id]).toEqual(source.nodes[pipe.id])
   expect(result.nodes[native.id]).toBeDefined()
 })
+
+test.each([null, 'wall_0', {}, 7])(
+  'a level whose stored child list reads %p loads with what stands on it',
+  (children) => {
+    const level = LevelNode.parse({ id: 'level_1' })
+    const walls = [0, 1].map((i) =>
+      WallNode.parse({ id: `wall_${i}`, parentId: level.id, start: [0, i], end: [4, i] }),
+    )
+    const nodes = Object.fromEntries([{ ...level, children }, ...walls].map((n) => [n.id, n]))
+    for (const storedGraph of ['repair', 'inspect'] as const) {
+      const { scene } = normalizeScene(
+        { nodes, rootNodeIds: [level.id], ...familyVersionFields() },
+        { storedGraph },
+      )
+      expect(scene.quarantine).toBeUndefined()
+      expect(scene.nodes[level.id]).toMatchObject({ children: ['wall_0', 'wall_1'] })
+      expect(scene.nodes.wall_1).toBeDefined()
+    }
+  },
+)

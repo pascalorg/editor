@@ -8,6 +8,7 @@ import type { NodeSchema } from '../schema/construction'
 import type { CutIntent } from '../schema/cut'
 import type { BimClass } from '../schema/element-classes'
 import type { MaterialSchema, MaterialTarget } from '../schema/material'
+import type { ConstructionDrawingType } from '../schema/nodes/construction-dimension'
 import type { AssetInput, ItemNode } from '../schema/nodes/item'
 import type { MeasurementFeatureReference, MeasurementPoint } from '../schema/nodes/measurement'
 import type { SurfacePaintRegion } from '../schema/nodes/surface-paint-region'
@@ -928,8 +929,7 @@ export type FloorplanAffordance<N> = {
 //
 //   - door / window: pointer must hit a wall in plan space; commit
 //     re-anchors to the new wall (parentId + wallId + local position +
-//     side + rotation). Reuses `door-math` / `window-math` clamp +
-//     overlap helpers.
+//     side + rotation). Reuses the shared wall clamp and overlap helpers.
 //   - item with `attachTo: 'wall'` / `'wall-side'`: same as door /
 //     window but the local Y is free (item can move up/down the wall).
 //   - item with `attachTo: 'ceiling'`: hit-test ceiling polygons,
@@ -3393,6 +3393,8 @@ export type ParametricDescriptor<N> = {
    * its rows opened, goes back to the parent instead of to nothing.
    */
   partOfParent?: true
+  /** The panel shows the node's own name and picture (a piece of furniture), not its kind's. */
+  titledByNode?: true
   /** Display copy for target-computed groups that cannot be evaluated without a scene. */
   extractionGroups?: ParamGroup<ParamValues>[]
   invariants?: ReadonlyArray<(n: N) => Issue[]>
@@ -3519,11 +3521,16 @@ export type ParametricTargetContext = {
    */
   view?: Readonly<Record<string, unknown>>
   setView?: (patch: Record<string, unknown>) => void
-  /** How the viewer shows measures, for presets and readouts stated in its units. */
+  /** How the viewer shows measures and which drawing, for rows and readouts that go by it. */
   display?: {
     unit: 'metric' | 'imperial'
     metricNotation: 'meters' | 'millimeters'
     locale: string
+    /** The translator of the panel, for copy a row puts together. */
+    i18n?: PascalI18n
+    drawingType?: ConstructionDrawingType
+    /** The node the viewer is focused on. */
+    focusedId?: AnyNodeId | null
   }
 }
 
@@ -3640,6 +3647,7 @@ export type ParamField<N> = {
       key: keyof N
       label?: ParamText
       kind: 'enum'
+      /** With nothing but `''` to choose, the row is greyed and says what is missing. */
       options: readonly string[]
       /** Copy for options whose value does not read as a label. */
       optionLabels?: Readonly<Record<string, ParamText>>
@@ -3662,6 +3670,8 @@ export type ParamField<N> = {
       kind: 'vec3'
       /** What it holds: metres, unless it is a turn in radians, shown in degrees. */
       unit?: 'm' | 'rad'
+      /** The drag step of a length; a turn goes by the degree. */
+      step?: number
       visibleIf?: (n: N) => boolean
     }
   | { key: keyof N; label?: ParamText; kind: 'color'; visibleIf?: (n: N) => boolean }
@@ -3687,8 +3697,11 @@ export type ParamField<N> = {
       empty?: ParamText
       /** Puts an item at another place; present = the order means something (a stair's flights). */
       onReorder?: (key: string, to: number) => void
-      /** What can join the end of the list, each with its own button under it. */
-      add?: readonly { label: ParamText; onClick: () => void }[]
+      /**
+       * What can join the end of the list, each with its own button under it. `unavailable` says why
+       * nothing more can join: the button stays, greyed, with this as its tooltip.
+       */
+      add?: readonly { label: ParamText; onClick: () => void; unavailable?: ParamText }[]
       visibleIf?: (n: N) => boolean
     }
   /** Named preset gallery: each card applies its `patch` in one commit, and

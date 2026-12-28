@@ -5,8 +5,9 @@ export const blockParametrics: ParametricDescriptor<BlockNode> = {
   groups: [
     {
       label: 'Position',
-      fields: [{ key: 'position', kind: 'vec3' }],
+      fields: [{ key: 'position', kind: 'vec3', step: 0.01 }],
     },
   ],
-  customPanel: () => import('./panel'),
+  titledByNode: true,
+  trailingSection: () => import('./slots-section'),
 }

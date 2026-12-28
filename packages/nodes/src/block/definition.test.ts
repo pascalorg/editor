@@ -29,10 +29,10 @@ describe('block placement bounds', () => {
     expect(blockDefinition.parametrics?.groups).toEqual([
       {
         label: 'Position',
-        fields: [{ key: 'position', kind: 'vec3' }],
+        fields: [{ key: 'position', kind: 'vec3', step: 0.01 }],
       },
     ])
-    expect(blockDefinition.parametrics?.customPanel).toBeFunction()
+    expect(blockDefinition.parametrics?.trailingSection).toBeFunction()
   })
 
   test('exposes named slots and paints the assigned slot binding', () => {

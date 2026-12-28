@@ -1,6 +1,5 @@
 import { replacePlacementRow } from '../lib/placement-table'
 import { PlacementRow, type PlacementTable } from '../schema/nodes/element'
-import type { AnyNode, AnyNodeId } from '../schema/types'
 
 export const SCENE_IMAGE_FIELD = 'source.images'
 
@@ -206,37 +205,4 @@ export function withSceneNodeBuildImages<T extends NodeRecord>(node: T, live?: N
       ? writeSceneNodeField(node, SCENE_IMAGE_FIELD, kept, true)
       : withoutSceneNodeAnnotations(node)
   ) as T
-}
-
-const annotationFreeNodes = new WeakMap<object, Record<AnyNodeId, AnyNode>>()
-
-/** A change to derived images alone is never an undo step. */
-export function withoutSceneAnnotations(nodes: Record<AnyNodeId, AnyNode>) {
-  const cached = annotationFreeNodes.get(nodes)
-  if (cached) return cached
-  let result = nodes
-  for (const [id, node] of Object.entries(nodes)) {
-    if (readSceneNodeField(node as NodeRecord, SCENE_IMAGE_FIELD) === undefined) continue
-    if (result === nodes) result = { ...nodes }
-    result[id as AnyNodeId] = withoutSceneNodeAnnotations(node as NodeRecord) as AnyNode
-  }
-  annotationFreeNodes.set(nodes, result)
-  return result
-}
-
-/** Undo and redo land each node with `imagesForBuild` of its live and snapshot images. */
-export function retainSceneAnnotations(
-  before: Record<AnyNodeId, AnyNode>,
-  after: Record<AnyNodeId, AnyNode>,
-) {
-  let nodes = after
-  for (const [id, node] of Object.entries(after)) {
-    const previous = before[id as AnyNodeId]
-    if (previous === node) continue
-    const restored = withSceneNodeBuildImages(node, previous)
-    if (restored === node) continue
-    if (nodes === after) nodes = { ...after }
-    nodes[id as AnyNodeId] = restored as AnyNode
-  }
-  return nodes
 }

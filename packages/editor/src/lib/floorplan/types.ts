@@ -5,11 +5,6 @@ export type FloorplanNodeTransform = {
   rotation: number
 }
 
-export type FloorplanLineSegment = {
-  start: Point2D
-  end: Point2D
-}
-
 export type FloorplanItemEntry = {
   dimensionPolygon: Point2D[]
   item: ItemNode
