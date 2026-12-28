@@ -54,7 +54,15 @@ import {
   documentWallWorldBox,
   RoomBoundsGrid,
 } from './document-walls'
-import { CELL, type MapLevel, type MapWalls, RoomMap, TILE, type TileCells } from './room-map'
+import {
+  CELL,
+  FLOOR_CLEARANCE,
+  type MapLevel,
+  type MapWalls,
+  RoomMap,
+  TILE,
+  type TileCells,
+} from './room-map'
 import { bumpDaylightTextureRevision, lookupTexture } from './runtime'
 
 /**
@@ -1690,11 +1698,15 @@ export class RoomLighting {
    * The room a surface faces, probed off it along its normal: 30 cm sideways, 18 cm up or down.
    * Sideways it must clear a wall from inside it: a shutter, a door leaf or a pane set half-way
    * into a 30 cm wall looks out past the wall's face, not into the cells along it, where a wall
-   * off the grid axes reads as room and outside in turn. One node per material: its lighting and
-   * its exterior mask share the lookup.
+   * off the grid axes reads as room and outside in turn. A sideways probe also rises by the floor
+   * clearance, or a baseboard or a toe kick would take its light from the room below. One node per
+   * material: its lighting and its exterior mask share the lookup.
    */
   probeRoomNode(): N {
-    return this.roomAtNode(positionWorld.add(normalWorld.mul(vec3(0.3, 0.18, 0.3))))
+    const rise = float(1).sub(normalWorld.y.abs()).mul(FLOOR_CLEARANCE)
+    return this.roomAtNode(
+      positionWorld.add(normalWorld.mul(vec3(0.3, 0.18, 0.3))).add(vec3(0, rise, 0)),
+    )
   }
 
   /** E' = Emax·(1 − e^(−E/Emax)), on luminance, hue kept — near-field hot spots compress, never blow out. */

@@ -39,6 +39,7 @@ import {
   type RenderShading,
   registerMaterialCacheCleanup,
   resolveMaterialRef,
+  resolveSlotDefaultMaterial,
   resolveSlotDefaultRef,
   resolveSurfaceColor,
 } from '../../lib/materials'
@@ -604,7 +605,12 @@ export function getMaterialsForWall(
     disposeWallMaterials(existing)
   }
 
-  const wallRoleMaterial = createSurfaceRoleMaterial('wall', colorPreset, undefined, sceneTheme)
+  const wallRoleColor = resolveSurfaceColor('wall', colorPreset, sceneTheme)
+  // Out of the sun a daylight scene is lit by its environment map alone, which the role material
+  // (Lambert) ignores: in colored mode the edges take the shading's own material, as the faces do.
+  const wallRoleMaterial = textures
+    ? resolveSlotDefaultMaterial(wallRoleColor, shading)
+    : createSurfaceRoleMaterial('wall', colorPreset, undefined, sceneTheme)
   const resolvedOverride = textures ? override?.create() : undefined
 
   // Colored mode: each face resolves slot-first (node.slots ref → legacy inline
@@ -643,7 +649,6 @@ export function getMaterialsForWall(
           ]
         : Array.from({ length: 3 + finishRefs.length }, () => wallRoleMaterial)
 
-  const wallRoleColor = resolveSurfaceColor('wall', colorPreset, sceneTheme)
   const variantShading = textures ? shading : 'solid'
   const paletteColors = [
     wallRoleColor,
