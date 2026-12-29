@@ -1158,7 +1158,27 @@ export function installDaylightMaterialHooks(): void {
 
   // As the methods of a class are. `NodeMaterial.copy` gives a clone every property it can list as
   // one of its own, and with those Three gives it a program key, and a build, apart from the original.
-  for (const patched of [proto, stdProto, physical, basic])
-    for (const method of Object.keys(patched))
-      Object.defineProperty(patched, method, { enumerable: false })
+  // Only mark the hooks we installed so unrelated prototype properties (e.g. non-configurable extensions) stay untouched.
+  const installedHooks: [object, readonly string[]][] = [
+    [
+      proto,
+      [
+        'customProgramCacheKey',
+        'setup',
+        'setupEnvironment',
+        'setupDiffuseColor',
+        'setupNormal',
+        'setupVariants',
+        'setupLightingModel',
+        'setupLighting',
+      ],
+    ],
+    [stdProto, ['customProgramCacheKey']],
+    [physical, ['setupVariants']],
+    [basic, ['setupLighting']],
+  ]
+  for (const [patched, methods] of installedHooks)
+    for (const method of methods)
+      if (Object.hasOwn(patched, method))
+        Object.defineProperty(patched, method, { enumerable: false })
 }
