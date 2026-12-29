@@ -51,6 +51,7 @@ import {
 } from './build-geometry'
 import { type Coverage, measureCoverage } from './coverage'
 import { cutToRegion, hostRegion } from './cut'
+import { decodeLod0 } from './decode-lod0'
 import { inspectGlbEmbeddedTextures } from './embedded-texture-stats'
 import { dropUndrawnInstances } from './instances'
 import { LodRejection } from './lod-rejection'
@@ -67,6 +68,9 @@ export type GeometryScriptCompileInput = {
   code: string
   lodPolicy?: AssetCompilerPipelineOptions['lodPolicy']
   repeatCount?: number
+  /** `AssetCompilerPipelineOptions`' `lodBudgetMs` and `deferLod`. */
+  lodBudgetMs?: number
+  deferLod?: boolean
   pipeline?: AssetCompilerPipelineOptions
   params?: Record<string, GeometryScriptParamValue>
   /**
@@ -87,6 +91,8 @@ type CompiledManifest = GeometryArtifactManifest & { uv?: GeometryUvReport }
 export type GeometryScriptCompileOutput = CompiledGeometryScript & {
   glb: ArrayBuffer
   sidecars?: Record<string, ArrayBuffer>
+  /** The automatic tiers ran past `lodBudgetMs`: `manifest.lods` reuses the LOD0 until `compileDeferredLods` makes them. */
+  lodDeferred?: true
   geometry?: PlainGeometryResult
   manifest: CompiledManifest
   diagnostics?: (UvDiagnostic | AssetCompilerDiagnostic)[]
@@ -1262,7 +1268,8 @@ export async function finishBuild({
   }
   return {
     ...(visual && { sidecars: visual.sidecars }),
-    diagnostics: [...diagnostics, ...passes.diagnostics(conventions.drawnTriangles, visual?.lods)],
+    ...(visual?.lodDeferred && { lodDeferred: true as const }),
+    diagnostics: [...diagnostics, ...passes.diagnostics(conventions.drawnTriangles, visual)],
     glb,
     geometry: plainGeometry,
     sha256,
@@ -1364,4 +1371,31 @@ export async function compileGeometryScript(
     usageShape: input.usageShape,
     pipeline,
   })
+}
+
+/**
+ * The visual tiers of a build that answered `lodDeferred`, made from its frozen LOD0: its bytes and
+ * hash stay the ones the scene holds. A script's own `buildLod` tiers came with the LOD0 and are not
+ * remade; embedded images need a browser to decode. CPU-bound: a server runs it off its event loop.
+ * Null when the LOD0 can have none (it is animated) or making them failed.
+ */
+export async function compileDeferredLods(
+  glb: ArrayBuffer,
+  options: Omit<AssetCompilerPipelineOptions, 'lodBudgetMs' | 'deferLod'> = {},
+) {
+  const root = await decodeLod0(glb)
+  const meshes = visibleMeshes(root, true)
+  const passes = await prepareAssetPipeline(
+    root,
+    { ...options, lodBudgetMs: undefined, deferLod: false },
+    { eligible: !root.animations.length, meshes, bounds: visibleBounds(root) },
+  )
+  const mid = passes.candidates[0]
+  if (mid) {
+    mergeByPartAndMaterial(mid.root, new Set())
+    weldVertices(mid.root)
+  }
+  mergeByPartAndMaterial(root, new Set())
+  weldVertices(root)
+  return passes.encodeLods(glb)
 }

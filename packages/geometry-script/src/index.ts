@@ -12,6 +12,7 @@ export {
 } from './auto-lod'
 export { type AutoUvReport, hasDegenerateUvs, runAutoUvPass } from './auto-uv'
 export {
+  compileDeferredLods,
   compileGeometryScript,
   GEOMETRY_SCRIPT_LIMITS,
   type GeometryScriptCompileInput,
