@@ -34,7 +34,7 @@ export type AssetCompilerPipelineOptions = {
   repeatCount?: number
   /**
    * Milliseconds the automatic visual tiers may take before the build answers its LOD0 alone, with
-   * `lodDeferred`; `compileDeferredLods` (compile.ts), or a compile without a budget, then makes them. Omitted,
+   * `lodDeferred`; `compileDeferredLods`, or a compile without a budget, then makes them. Omitted,
    * the tiers are always made. Their steps cannot be interrupted, so a mesh too heavy for the budget
    * is not started, and the clock is read between the steps of a lighter one. Tiers the script
    * authors (`buildLod`) are kept either way.
@@ -227,7 +227,7 @@ export async function prepareAssetPipeline(
   let auto = options.autoLod !== false && policy === 'auto' && !drawsLinesOrPoints(root)
   const budgetMs = options.deferLod ? 0 : (options.lodBudgetMs ?? Number.POSITIVE_INFINITY)
   const deadline = performance.now() + budgetMs
-  const defer = auto && storedTriangles(scene.meshes) > budgetMs * LOD_TRIANGLES_PER_MS
+  const defer = auto && storedTriangles(assetMeshes(root)) > budgetMs * LOD_TRIANGLES_PER_MS
   // Null ends the encoder's search before its built-in GLB decimator. Keep the two
   // slots available to validated buildLod hooks even when automation is disabled.
   let candidates: Candidates = scene.eligible ? [null, null] : []

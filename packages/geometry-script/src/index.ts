@@ -12,7 +12,6 @@ export {
 } from './auto-lod'
 export { type AutoUvReport, hasDegenerateUvs, runAutoUvPass } from './auto-uv'
 export {
-  compileDeferredLods,
   compileGeometryScript,
   GEOMETRY_SCRIPT_LIMITS,
   type GeometryScriptCompileInput,
@@ -20,6 +19,7 @@ export {
   type GeometryScriptMount,
   inspectGeometryUvs,
 } from './compile'
+export { compileDeferredLods } from './deferred-lods'
 export {
   collectSceneEmbeddedTextureStats,
   inspectGlbEmbeddedTextures,

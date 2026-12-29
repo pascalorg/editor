@@ -51,7 +51,6 @@ import {
 } from './build-geometry'
 import { type Coverage, measureCoverage } from './coverage'
 import { cutToRegion, hostRegion } from './cut'
-import { decodeLod0 } from './decode-lod0'
 import { inspectGlbEmbeddedTextures } from './embedded-texture-stats'
 import { dropUndrawnInstances } from './instances'
 import { LodRejection } from './lod-rejection'
@@ -270,7 +269,7 @@ function unmeasurable(root: THREE.Object3D): Error {
 }
 
 /** Bounds of the visible geometry: helpers (cutout, collider) and lights do not count. */
-function visibleBounds(root: THREE.Object3D): THREE.Box3 {
+export function visibleBounds(root: THREE.Object3D): THREE.Box3 {
   const box = new THREE.Box3()
   const meshBox = new THREE.Box3()
   root.updateWorldMatrix(true, true)
@@ -802,7 +801,7 @@ function unmirrorWinding(geometry: THREE.BufferGeometry) {
  * groups keep names and extras. Leaf labels have already supplied manifest bounds. Helpers and
  * multi-material meshes stay as authored.
  */
-function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
+export function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
   root.updateWorldMatrix(true, true)
   const buckets = new Map<
     string,
@@ -1371,31 +1370,4 @@ export async function compileGeometryScript(
     usageShape: input.usageShape,
     pipeline,
   })
-}
-
-/**
- * The visual tiers of a build that answered `lodDeferred`, made from its frozen LOD0: its bytes and
- * hash stay the ones the scene holds. A script's own `buildLod` tiers came with the LOD0 and are not
- * remade; embedded images need a browser to decode. CPU-bound: a server runs it off its event loop.
- * Null when the LOD0 can have none (it is animated) or making them failed.
- */
-export async function compileDeferredLods(
-  glb: ArrayBuffer,
-  options: Omit<AssetCompilerPipelineOptions, 'lodBudgetMs' | 'deferLod'> = {},
-) {
-  const root = await decodeLod0(glb)
-  const meshes = visibleMeshes(root, true)
-  const passes = await prepareAssetPipeline(
-    root,
-    { ...options, lodBudgetMs: undefined, deferLod: false },
-    { eligible: !root.animations.length, meshes, bounds: visibleBounds(root) },
-  )
-  const mid = passes.candidates[0]
-  if (mid) {
-    mergeByPartAndMaterial(mid.root, new Set())
-    weldVertices(mid.root)
-  }
-  mergeByPartAndMaterial(root, new Set())
-  weldVertices(root)
-  return passes.encodeLods(glb)
 }
