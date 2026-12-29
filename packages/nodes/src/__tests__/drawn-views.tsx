@@ -188,6 +188,8 @@ async function openCanvas(Mode: typeof StrictMode, also?: ReactNode, keys = true
   }
   Object.defineProperty(globalThis, 'HTMLCanvasElement', { configurable: true, value: Canvas })
   const canvas = new Canvas() as unknown as HTMLCanvasElement
+  // What covers it on screen is the document's to say.
+  Object.assign(canvas, { ownerDocument: document, contains: (at: unknown) => at === canvas })
   const camera = new PerspectiveCamera(60, 1, 0.1, 1000)
   camera.position.set(2, 20, 2)
   camera.up.set(0, 0, -1)

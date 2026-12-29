@@ -13,10 +13,13 @@ type CanvasBounds = {
   getBoundingClientRect: () => Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>
 }
 
-/** Whether a pointer is over a view, which may hold it while it is elsewhere. */
-export function isOver(view: CanvasBounds, { clientX, clientY }: PointerPosition): boolean {
+/** Whether a pointer is seen over a view, which may hold it while it is beside it or over a panel. */
+export function isOver(view: Element, { clientX, clientY }: PointerPosition): boolean {
   const { left, top, width, height } = view.getBoundingClientRect()
-  return clientX >= left && clientX <= left + width && clientY >= top && clientY <= top + height
+  if (clientX < left || clientX > left + width || clientY < top || clientY > top + height)
+    return false
+  const above = view.ownerDocument?.elementFromPoint?.(clientX, clientY)
+  return !above || view.contains(above)
 }
 
 type Bounds = { minX: number; maxX: number; minZ: number; maxZ: number }

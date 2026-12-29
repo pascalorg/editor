@@ -561,6 +561,26 @@ test('a suppressed camera move asks the recipe for nothing', () => {
   expect(counts).toHaveLength(asked + 1)
 })
 
+test('a stroke begun at once after another is paced on its own', () => {
+  jest.useFakeTimers()
+  let rebuilds = 0
+  const { markDirty } = useScene.getState()
+  try {
+    drag([[1, 1]])
+    const first = lawnGeometryKey(lawn, 0)
+    expect(lawnGeometryKey(lawn, 50)).toBe(first)
+    gestures[0]!.cancel()
+    drag([[2, 2]])
+    expect(lawnGeometryKey(lawn, 60)).not.toBe(first)
+    useScene.setState({ markDirty: () => void rebuilds++ })
+    jest.advanceTimersByTime(LAWN_STROKE_REBUILD_MS * 2)
+    expect(rebuilds).toBe(0)
+  } finally {
+    useScene.setState({ markDirty })
+    jest.useRealTimers()
+  }
+})
+
 for (const end of ['a rebuild', 'the end of the stroke'])
   test(`a rebuild put off is not made after ${end}`, () => {
     jest.useFakeTimers()

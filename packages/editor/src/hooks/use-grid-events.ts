@@ -386,8 +386,10 @@ export function useGridEvents(gridY: number) {
     // Under a moving camera, moves are read as often as the grid's own are. Else nothing is, as the
     // grid hears nothing: not while it is navigated, nor beside the canvas.
     const readNow = (event: PointerEvent) => {
-      if (event.type === 'pointermove' && useViewer.getState().cameraDragging) return lastEvent
-      return navigating(event) || !isOver(canvas, event) ? null : read(event)
+      if (!isOver(canvas, event)) return null
+      if (event.type === 'pointermove' && useViewer.getState().cameraDragging)
+        return lastEvent?.nativeEvent === (event as unknown) ? lastEvent : null
+      return navigating(event) ? null : read(event)
     }
     reader = readNow
 

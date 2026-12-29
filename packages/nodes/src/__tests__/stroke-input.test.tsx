@@ -786,6 +786,57 @@ for (const which of split) {
   })
 }
 
+for (const which of split)
+  test(`${which[1]}: a fence held over a panel is drawn no further than the view shows`, async () => {
+    const v = await fence(which)
+    const p = v.pointer('mouse')
+    await p.down([1, 1])
+    await p.move([3, 1])
+    const over = document.elementFromPoint
+    document.elementFromPoint = () => document.createElement('aside')
+    try {
+      await p.move([4, 3])
+      await p.up([4, 3])
+    } finally {
+      document.elementFromPoint = over
+    }
+    await v.placed([
+      [1, 1],
+      [3, 1],
+    ])
+  })
+
+test('canvas: under a zoom a fence takes neither a point beside the view nor another pointer’s', async () => {
+  const v = await fence(['3d', 'canvas'])
+  const p = v.pointer('mouse')
+  await p.down([1, 1])
+  await p.move([3, 1])
+  await camera(true)
+  await v.event('pointermove', [4, 4], { pointerId: 2, pointerType: 'mouse', buttons: 0 })
+  await p.move([3, 1.5])
+  await p.move([60, 1])
+  await p.up([60, 1])
+  await camera(false)
+  await v.placed([
+    [1, 1],
+    [3, 1],
+  ])
+})
+
+test('another pointer leaving the plan does not take the brush of the one that paints', async () => {
+  const v = await lawn(['2d', 'plan'])
+  const p = v.pointer('touch')
+  await p.down([1, 1])
+  await p.move([2, 1])
+  const rings = () =>
+    v.plan!.root().querySelectorAll('circle[vector-effect="non-scaling-stroke"]').length
+  const shown = rings()
+  expect(shown).toBeGreaterThan(0)
+  await v.event('pointerleave', [2, 2], { pointerId: 2, pointerType: 'mouse' })
+  expect(rings()).toBe(shown)
+  await p.up([1, 1])
+})
+
 for (const [what, start, stop] of [
   ['Space', 'keydown', 'keyup'],
   ['the middle button', null, null],

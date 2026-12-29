@@ -165,13 +165,8 @@ export function createBrushGesture<S, P>(
       const next = consumer.start(point, press)
       if (next === null) return 'ignore'
       const started = next
-      state = started
-      owner = press.pointerId
-      const mine = { pointerId: owner, cancel }
-      held = mine
-      full = false
-      // A camera move can start without any pointer motion (a wheel zoom under a held button).
-      const unwatch = watchCamera?.(() => consumer.cameraMoved?.(started))
+      const mine = { pointerId: press.pointerId, cancel }
+      let unwatch: (() => void) | undefined
       running = runGesture<S>(
         {
           begin() {},
@@ -195,6 +190,13 @@ export function createBrushGesture<S, P>(
           },
         },
       )
+      // Held only once it runs: a start that throws leaves nothing in the way of the next press.
+      state = started
+      owner = press.pointerId
+      held = mine
+      full = false
+      // A camera move can start without any pointer motion (a wheel zoom under a held button).
+      unwatch = watchCamera?.(() => consumer.cameraMoved?.(started)) as typeof unwatch
       if (capture) running.capturePointer(capture, press.pointerId)
       publish()
       apply(point)
@@ -262,11 +264,12 @@ export function installBrushInput<S, P>(args: {
     // Never stop the press: camera controls must still see both fingers of a pinch.
     if (gesture.down(event, point, element) === 'begin') event.preventDefault()
   }
+  /** Beside a stroke, in either view, another pointer moves nothing. */
+  const isBeside = (event: PointerEvent) => !!held && held.pointerId !== event.pointerId
   const move = (event: PointerEvent) => {
     // With no stroke and no cursor to draw, a move has nothing to aim.
     if (gesture.state === null && !args.hover) return
-    // Beside a stroke, in either view, another pointer moves nothing.
-    if (held && held.pointerId !== event.pointerId) return
+    if (isBeside(event)) return
     const point = args.point(event, gesture.state)
     args.hover?.(point)
     gesture.move(event.pointerId, point)
@@ -282,7 +285,9 @@ export function installBrushInput<S, P>(args: {
   const lostCapture = (event: PointerEvent) => {
     gesture.lostCapture(event.pointerId)
   }
-  const leave = () => args.hover?.(null)
+  const leave = (event: PointerEvent) => {
+    if (!isBeside(event)) args.hover?.(null)
+  }
   const blur = () => {
     space = false
     gesture.cancel()
@@ -300,7 +305,7 @@ export function installBrushInput<S, P>(args: {
   }
   element.addEventListener('pointerdown', down as EventListener)
   element.addEventListener('pointermove', move as EventListener)
-  element.addEventListener('pointerleave', leave)
+  element.addEventListener('pointerleave', leave as EventListener)
   element.addEventListener('lostpointercapture', lostCapture as EventListener)
   window.addEventListener('pointerup', up, true)
   window.addEventListener('pointercancel', pointerCancel, true)
@@ -311,7 +316,7 @@ export function installBrushInput<S, P>(args: {
   return () => {
     element.removeEventListener('pointerdown', down as EventListener)
     element.removeEventListener('pointermove', move as EventListener)
-    element.removeEventListener('pointerleave', leave)
+    element.removeEventListener('pointerleave', leave as EventListener)
     element.removeEventListener('lostpointercapture', lostCapture as EventListener)
     window.removeEventListener('pointerup', up, true)
     window.removeEventListener('pointercancel', pointerCancel, true)

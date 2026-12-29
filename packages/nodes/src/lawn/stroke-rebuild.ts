@@ -45,6 +45,11 @@ function strokeOn(id: string): Stroke | undefined {
   return stroke
 }
 
+// A stroke ends when its drawing goes: another one begun at once is not the same.
+useDrawnOverrides.subscribe(() => {
+  for (const id of strokes.keys()) strokeOn(id)
+})
+
 export const lawnStrokeInProgress = (id: string): boolean => !!strokeOn(id)
 
 export function lawnStrokesInProgress(): string[] {

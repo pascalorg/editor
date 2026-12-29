@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { ColumnNode, clearSceneHistory, useScene } from '@pascal-app/core'
 import { Window } from 'happy-dom'
+import useInteractionScope from '../store/use-interaction-scope'
 import { type BrushConsumer, createBrushGesture, installBrushInput } from './brush-gesture'
 import { cancelGestures, hasLiveGestures } from './gesture-lifecycle'
 
@@ -227,4 +228,20 @@ test('a consumer settles its release at the point it was let go, and Enter only 
   } finally {
     uninstall()
   }
+})
+
+test('a start that fails leaves nothing in the way of the next press', () => {
+  const gesture = createBrushGesture(recorder().consumer, { isCameraDragging: () => false })
+  const press = { pointerId: 1, button: 0, ctrlKey: false, metaKey: false, shiftKey: false }
+  const stop = useInteractionScope.subscribe(() => {
+    throw new Error('scope')
+  })
+  try {
+    expect(() => gesture.down(press as never, [0, 0])).toThrow('scope')
+  } finally {
+    stop()
+  }
+  useInteractionScope.getState().end()
+  expect(gesture.state).toBeNull()
+  expect(gesture.down(press as never, [0, 0])).toBe('begin')
 })
