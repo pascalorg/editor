@@ -66,10 +66,10 @@ export const hidesOwnContent = (nodes: SceneNodes): boolean => hiddenContent(nod
 
 /**
  * Why these writes, in their order, may not land: one creates a node on a level that is linked once
- * they all have, or moves one there; or they have a level that keeps content of its own show
+ * they all have, or moves one there; or they have a level that holds content of its own show
  * another's, by linking it, or by mending any link of the chain it follows or the level that chain
  * ends on. A write that detaches the level lets the others in. Null when they may, which reads only
- * the written nodes' hosts, and every level when a level is made, moved or linked.
+ * the written nodes' hosts, and every level when a level is made, moved, linked or given children.
  */
 export function linkedWriteRefusal(
   nodes: SceneNodes,
@@ -86,21 +86,30 @@ export function linkedWriteRefusal(
     if (level && showsPrototype(after, level))
       return linkedRefusal(level, `the ${node.type} ${id}`, { id })
   }
+  const listed = [...fields].flatMap(([id, set]) => (set.has('children') ? [id] : []))
   const links = [...fields.values()].some((set) => set.has('instanceOf'))
-  if (!links && ![...created, ...hosted].some((id) => levelIdOf(after, id) === id)) return null
+  if (!links && ![...created, ...hosted, ...listed].some((id) => levelIdOf(after, id) === id))
+    return null
+  const lists = new Set([...created, ...listed])
   const deleted = new Set(writes.flatMap((write) => (write.op === 'delete' ? [write.id] : [])))
   for (const level of levelsOf(after)) {
-    // A level deleted and made again lost what it held; what it holds now is checked above.
-    const before = deleted.has(level.id) ? undefined : (nodes[level.id] as LevelNode | undefined)
-    if (!before || !showsPrototype(after, level) || showsPrototype(nodes, before)) continue
-    const kept = ownContentOf(nodes, before).filter(
-      (child) => after[child.id]?.parentId === level.id,
-    )
-    if (kept.length)
+    if (!showsPrototype(after, level)) continue
+    const before = nodes[level.id] as LevelNode | undefined
+    const held = before ? ownContentOf(nodes, before).map((child) => child.id) : []
+    // What it hid already is verify_scene's to flag: only what these writes would hide counts.
+    const hidden = new Set(before && showsPrototype(nodes, before) ? held : [])
+    // A level's written `children` are its children, whichever host each one names: a level deleted
+    // and made again holds every node its new list names, and only those.
+    const kept = [
+      ...(deleted.has(level.id) ? [] : held.filter((id) => after[id]?.parentId === level.id)),
+      ...(lists.has(level.id) ? (level.children ?? []) : []),
+    ].filter((id) => !hidden.has(id) && after[id] && !isDerivedNode(after[id]))
+    const nodeIds = [...new Set(kept)]
+    if (nodeIds.length)
       return new AgentRefusal(
         'linked_level_own_content',
-        `${level.name || level.id} (${level.id}) holds ${kept.length} node${kept.length === 1 ? '' : 's'} of its own, which this would hide by having it show ${level.instanceOf!.prototypeLevelId}. Delete or move them first, or make the linked floor with duplicate_level (mode: "linked"). Nothing was changed.`,
-        { levelId: level.id, id: level.id, nodeIds: kept.map((child) => child.id) },
+        `${level.name || level.id} (${level.id}) holds ${nodeIds.length} node${nodeIds.length === 1 ? '' : 's'} of its own, which this would hide by having it show ${level.instanceOf!.prototypeLevelId}. Delete or move them first, or make the linked floor with duplicate_level (mode: "linked"). Nothing was changed.`,
+        { levelId: level.id, id: level.id, nodeIds },
       )
   }
   return null

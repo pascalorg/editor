@@ -2,7 +2,14 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
 import type { AgentToolContract, DesignBrief } from '@pascal-app/core/agent-tools'
-import { type AnyNode, ItemNode, LevelNode, WallNode } from '@pascal-app/core/schema'
+import {
+  type AnyNode,
+  ItemNode,
+  LevelNode,
+  RoofNode,
+  RoofSegmentNode,
+  WallNode,
+} from '@pascal-app/core/schema'
 import { z } from 'zod'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { registerAddColumn } from './add-column'
@@ -320,6 +327,105 @@ describe('hosts of written nodes', () => {
       for (const { body } of mended)
         expect(body).toMatchObject({ code: 'linked_level_own_content', id: upperId })
       expect(bridge.exportJSON()).toEqual(before)
+    })
+
+    describe('a level C that follows a broken link and holds a wall of its own', () => {
+      const link = (prototypeLevelId: string) => ({
+        instanceOf: { prototypeLevelId, rotationDeg: 0, mirrorAxis: 'none' },
+      })
+      let cId: string
+      const patch = (patches: object[]) => call('apply_patch', { patches })
+      const mendB = () => ({ op: 'update', id: linkedId, data: link(levelId) })
+      const bringBack = () => ({
+        op: 'create',
+        node: LevelNode.parse({ id: 'level_gone', level: 7 }),
+        parentId: buildingId,
+      })
+      /** C deleted with what stands on it, and made again holding `children`. */
+      const remake = (children?: string[], prototypeLevelId = linkedId) => {
+        const { children: _held, ...level } = bridge.getNode(cId as never) as LevelNode
+        const node = { ...level, ...link(prototypeLevelId), ...(children && { children }) }
+        return [
+          { op: 'delete', id: cId, cascade: true },
+          { op: 'create', node, parentId: buildingId },
+        ]
+      }
+      const rename = () => ({
+        op: 'update',
+        id: onLevel('wall', levelId)[0]!.id,
+        data: { name: 'Party wall' },
+      })
+
+      beforeEach(async () => {
+        const more = await call('duplicate_level', { levelId, count: 1, mode: 'linked' })
+        cId = more.body.createdLevelIds[0]
+        bridge.updateNode(linkedId as never, link('level_gone') as never)
+        bridge.updateNode(cId as never, link(linkedId) as never)
+        bridge.createNode(screen('wall_own', cId).node, cId as never)
+      })
+
+      const hides: [string, () => object[], number][] = [
+        ['C is made again, then B mended', () => [...remake(['wall_own']), mendB()], 2],
+        ['B is mended, then C made again', () => [mendB(), ...remake(['wall_own'])], 2],
+        ['C is made again, linked to A', () => remake(['wall_own'], levelId), 1],
+        ['C is made again, and what B follows', () => [...remake(['wall_own']), bringBack()], 2],
+        [
+          'C is made again on a wall of A',
+          () => [...remake([onLevel('wall', levelId)[0]!.id]), mendB()],
+          2,
+        ],
+        ['another node is renamed, then B mended', () => [rename(), mendB()], 1],
+        ['B is mended, then another node renamed', () => [mendB(), rename()], 0],
+        [
+          'B is mended, then C renamed',
+          () => [mendB(), { op: 'update', id: cId, data: { name: 'Attic' } }],
+          0,
+        ],
+        ['another node is renamed, then what B follows made', () => [rename(), bringBack()], 1],
+      ]
+      for (const [name, patches, patchIndex] of hides)
+        test(`${name}: refused at op ${patchIndex}`, async () => {
+          const before = bridge.exportJSON()
+          expect((await patch(patches())).body).toMatchObject({
+            code: 'linked_level_own_content',
+            patchIndex,
+            id: cId,
+          })
+          expect(bridge.exportJSON()).toEqual(before)
+          reload()
+          expect(onLevel('wall', cId).map((wall) => wall.id)).toEqual(['wall_own'])
+        })
+
+      test('made again with nothing on it, C lets B be mended', async () => {
+        for (const children of [[], undefined]) {
+          const before = bridge.exportJSON()
+          expect((await patch([...remake(children), mendB()])).isError).toBe(false)
+          reload()
+          expect(onLevel('wall', cId)).toEqual([])
+          expect((await call('verify_scene', {})).body.valid).toBe(true)
+          bridge.setScene({}, [])
+          bridge.loadJSON(before)
+        }
+      })
+    })
+
+    test('a roof the server would seat on it is refused on the op that made the roof', async () => {
+      const link = { instanceOf: { prototypeLevelId: 'level_empty', rotationDeg: 0 } }
+      const empty = LevelNode.parse({ id: 'level_empty', level: 5 })
+      bridge.createNode(empty, buildingId as never)
+      bridge.updateNode(linkedId as never, link as never)
+      const roof = RoofNode.parse({ position: [3, 0, 2], support: { kind: 'walls' } })
+      const segment = RoofSegmentNode.parse({ width: 6, depth: 4 })
+      const patches = [
+        { op: 'update', id: onLevel('wall', levelId)[0]!.id, data: { name: 'Party wall' } },
+        { op: 'create', node: roof, parentId: levelId },
+        { op: 'create', node: segment, parentId: roof.id },
+      ]
+      expect((await call('apply_patch', { patches })).body).toMatchObject({
+        code: 'level_is_linked',
+        patchIndex: 1,
+        id: roof.id,
+      })
     })
 
     test('a patch creates nothing on it and moves nothing to it, unless it detaches it', async () => {

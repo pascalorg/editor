@@ -66,7 +66,7 @@ const floorFoundationPatch = z.strictObject({
   thickness: measurement('length', 'm', {
     min: 0,
     description:
-      'Slab thickness in meters. On the ground it sits on the foundation (or the ground) and grows upward: a thicker slab raises the floor top and everything on it. Never below 0.01 m (smaller values are clamped). Upstairs the underside stays on the walls below.',
+      'Slab thickness in meters. On the ground it sits on the foundation (or the ground) and grows upward: a thicker slab raises the floor top and everything on it. Never below 0.01 m (smaller values are clamped). Upstairs the underside stays on the walls below, and a value under 0.02 m gives 0.02 m with the floor top left where it is.',
   }).optional(),
   foundationHeight: measurement('length', 'm', {
     min: 0,

@@ -15,7 +15,14 @@ import { applySceneChanges } from './apply-changes'
 import { applyAgentOutcome } from './apply-outcome'
 import { createRoom } from './create-room'
 import { AGENT_OPERATIONS } from './index'
-import type { AgentContext, AgentOperationOutcome, SceneChanges, SceneNodes } from './types'
+import { linkedWriteRefusal } from './linked-level-guard'
+import type {
+  AgentContext,
+  AgentOperationOutcome,
+  NodeWrite,
+  SceneChanges,
+  SceneNodes,
+} from './types'
 import { addWallOpening } from './wall-opening'
 
 // A linked level draws its prototype's content. Content of its own is drawn nowhere until a detach
@@ -261,6 +268,34 @@ describe('writes onto a linked level', () => {
       const over = { ...scene[levelId], instanceOf: link('level_0'), children: [] } as AnyNode
       const create = [{ node: over, parentId: 'building_1' }]
       expect(codeOf(applyTo(scene, { create }))).toBe('linked_level_own_content')
+    })
+
+    test('deleted and made again, C holds what its new list names', () => {
+      const scene = chain()
+      const c = scene[levelId] as LevelNode
+      const own = c.children[0]!
+      const foreign = (scene.level_0 as LevelNode).children[0]!
+      const mend = { op: 'update', id: 'level_c', data: { instanceOf: link('level_0') } } as const
+      const remade = (children: string[], ...rest: NodeWrite[]) =>
+        linkedWriteRefusal(scene, [
+          { op: 'delete', id: levelId },
+          { op: 'create', node: { ...c, children } as AnyNode, parentId: 'building_1' },
+          ...rest,
+        ])
+      expect(remade([own], mend)).toMatchObject({
+        code: 'linked_level_own_content',
+        details: { levelId, nodeIds: [own] },
+      })
+      expect(remade([foreign], mend)?.details.nodeIds).toEqual([foreign])
+      expect(remade([own, 'wall_gone'], mend, { op: 'delete', id: own })).toBeNull()
+      expect(remade([], mend)).toBeNull()
+      expect(remade([own])).toBeNull()
+    })
+
+    test('a list of children written onto a linked level is content put there', () => {
+      const wall = (nodes.level_0 as LevelNode).children[0]!
+      const update = [{ id: levelId, data: { children: [wall] } as Partial<AnyNode> }]
+      expect(codeOf(applyTo(nodes, { update }))).toBe('linked_level_own_content')
     })
 
     test('emptied or detached in the same edit, C lets B be mended', () => {

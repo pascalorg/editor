@@ -102,10 +102,15 @@ export function registerApplyPatch(server: McpServer, bridge: SceneOperations): 
           bridge.getRootNodeIds(),
           typeof planDeletion === 'function' ? planDeletion.bind(bridge) : undefined,
         )
-        guardPatchHosts(bridgePatches, bridge.getNodes() as Record<string, AnyNode>, {
-          designBrief: briefInForce(bridge),
-          allowedTransversals: bridge.allowedTransversals?.(),
-        })
+        guardPatchHosts(
+          bridgePatches,
+          bridge.getNodes() as Record<string, AnyNode>,
+          {
+            designBrief: briefInForce(bridge),
+            allowedTransversals: bridge.allowedTransversals?.(),
+          },
+          patches.length,
+        )
         guardPatchSceneLoss(
           bridgePatches,
           bridge.getNodes() as Record<string, AnyNode>,
