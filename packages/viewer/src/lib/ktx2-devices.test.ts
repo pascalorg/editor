@@ -4,6 +4,7 @@ import {
   type CompressedTexture,
   RGBA_ASTC_4x4_Format,
   RGBA_BPTC_Format,
+  RGBA_ETC2_EAC_Format,
   RGBAFormat,
   type Texture,
   UnsignedByteType,
@@ -40,6 +41,10 @@ function ktx2File(side: number): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
+/** What the file shows, in the one form whose bytes are its pixels. */
+const OAK = [181, 136, 84, 255]
+const oak = () => new Uint8Array(8 * 8 * 4).map((_, i) => OAK[i % 4]!)
+
 /** Three's worker as seen from outside: it transcodes for the device it was started for. */
 class Transcoder {
   static started: Config[] = []
@@ -57,14 +62,16 @@ class Transcoder {
       Transcoder.started.push(config)
       return
     }
-    const { astcSupported, bptcSupported } = this.config
+    const { astcSupported, bptcSupported, etc2Supported } = this.config
     const format = astcSupported
       ? RGBA_ASTC_4x4_Format
       : bptcSupported
         ? RGBA_BPTC_Format
-        : RGBAFormat
+        : etc2Supported
+          ? RGBA_ETC2_EAC_Format
+          : RGBAFormat
     const mipmap = {
-      data: new Uint8Array(format === RGBAFormat ? 8 * 8 * 4 : 64).fill(1),
+      data: format === RGBAFormat ? oak() : new Uint8Array(64).fill(1),
       width: 8,
       height: 8,
     }
@@ -114,7 +121,7 @@ async function device(...features: string[]) {
   const uploaded: string[] = []
   const { writeTexture } = queue
   gpu.device.createTexture = (descriptor: Any) => {
-    const compressed = /^(astc|bc)/.exec(descriptor.format)?.[1]
+    const compressed = /^(astc|bc|etc2)/.exec(descriptor.format)?.[1]
     if (compressed && !features.includes(`texture-compression-${compressed}`))
       throw new Error(`This device cannot read ${descriptor.format}`)
     return createTexture(descriptor)
@@ -126,6 +133,7 @@ async function device(...features: string[]) {
   renderer.hasFeature = ((name: string) => features.includes(name)) as never
   ensureKtx2Support(renderer)
   return {
+    renderer,
     use: () => ensureKtx2Support(renderer),
     show(texture: Texture) {
       uploaded.length = 0
@@ -262,4 +270,59 @@ test('levels freed after an upload come back from a file in the cache of three',
   expect(read).not.toBe(finish)
   expect(read.mipmaps![0]).not.toBe(finish.mipmaps![0])
   expect(Object.getOwnPropertyDescriptor(read.mipmaps![0]!, 'data')).toHaveProperty('value')
+})
+
+const pixelOf = ({ mipmaps }: Texture) =>
+  Array.from((mipmaps![0] as { data: Uint8Array }).data.subarray(0, 4))
+
+/** An export has a renderer of its own, which the shared loader has never been given. */
+async function reader(viewer: { use: () => boolean }, ...features: string[]) {
+  const own = await device(...features)
+  viewer.use()
+  return own
+}
+
+for (const uploaded of [false, true]) {
+  const when = uploaded ? 'after' : 'before'
+  test(`BC to ETC2 to uncompressed: every reader gets pixels ${when} the first upload`, async () => {
+    const bc = await device('texture-compression-bc')
+    const finish = await ktx2Loader.loadManagedAsync(URL_OF('oak'))
+    expect(finish.format).toBe(RGBA_BPTC_Format)
+    if (uploaded) expect(bc.show(finish)).toEqual(['bc7-rgba-unorm 8x8'])
+
+    // The levels in memory, or those that were freed, are of a device that is gone.
+    const etc2 = await device('texture-compression-etc2')
+    const second = await withKtx2Levels(finish)
+    expect(second.format).toBe(RGBA_ETC2_EAC_Format)
+    expect(etc2.show(second)).toEqual(['etc2-rgba8unorm 8x8'])
+
+    const plain = await device()
+    const third = await withKtx2Levels(finish)
+    expect(third.format).toBe(RGBAFormat as never)
+    expect(pixelOf(third)).toEqual(OAK)
+    expect(plain.show(third)).toEqual(['rgba8unorm 8x8'])
+    // The texture of the scene is left to the viewer.
+    expect(finish.format).toBe(RGBA_BPTC_Format)
+  })
+
+  test(`an export on a lesser device than the viewer gets pixels ${when} the first upload`, async () => {
+    const viewer = await device('texture-compression-bc')
+    const finish = await ktx2Loader.loadManagedAsync(URL_OF('oak'))
+    if (uploaded) viewer.show(finish)
+    const own = await reader(viewer)
+    const read = await withKtx2Levels(finish, own.renderer)
+    expect(read.format).toBe(RGBAFormat as never)
+    expect(pixelOf(read)).toEqual(OAK)
+    expect(own.show(read)).toEqual(['rgba8unorm 8x8'])
+    // The loader still transcodes for the viewer.
+    expect((await ktx2Loader.loadLevels(URL_OF('ash'))).format).toBe(RGBA_BPTC_Format)
+  })
+}
+
+test('an export that reads the levels in memory takes them as they are', async () => {
+  const viewer = await device('texture-compression-bc')
+  const finish = await ktx2Loader.loadManagedAsync(URL_OF('oak'))
+  const own = await reader(viewer, 'texture-compression-bc')
+  expect(await withKtx2Levels(finish, own.renderer)).toBe(finish)
+  expect(requests.filter((url) => url.endsWith('.ktx2'))).toHaveLength(1)
 })
