@@ -91,6 +91,7 @@ import { daylightRoomContext, supportsRoomProbes } from '../../lib/daylight/room
 import { roomSpotMode } from '../../lib/daylight/room-spot-gate'
 import { daylightRooms } from '../../lib/daylight/rooms'
 import { daylightUniforms, setUltraWeathering } from '../../lib/daylight/runtime'
+import { supportsUltra } from '../../lib/daylight/sampler-budget'
 import { setShadowMotionFactor } from '../../lib/daylight/shadow-pcss'
 import { paneTintNode, WEATHER_COVER } from '../../lib/daylight/sky'
 import { solarGlareNode } from '../../lib/daylight/solar-glare'
@@ -747,7 +748,9 @@ const PostProcessingPasses = ({
   const transparentBackground = useViewer((s) => s.transparentBackground)
   // Editing shares High's attachments and contact shadows. Keep the requested Ultra display grade.
   const rawRenderQuality = useViewer((s) =>
-    isStaticPresentationUltra(s) ? 'ultra' : lightingQuality(s.renderQuality),
+    isStaticPresentationUltra(s) && supportsUltra(renderer)
+      ? 'ultra'
+      : lightingQuality(s.renderQuality),
   )
   const renderQuality = lightingQuality(rawRenderQuality)
   const debugAov = useViewer((s) => s.debugAov)

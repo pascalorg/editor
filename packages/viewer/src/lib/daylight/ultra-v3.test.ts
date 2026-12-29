@@ -30,6 +30,7 @@ import { classifyGpuComputePass } from '../gpu-compute-timing'
 import { scenePendingWork } from '../perf-pending-work'
 import { readShadowCacheStats, resetShadowCacheStatsForTests } from '../shadow-cache'
 import { daylightRooms } from './rooms'
+import { ULTRA_SAMPLED_TEXTURES } from './sampler-budget'
 import { contactShadowFilter, uShadowJitterPhase } from './shadow-pcss'
 import {
   isStaticPresentationUltra,
@@ -73,6 +74,7 @@ test('Ultra uses the viewer context or an active walk/drone session, with an exp
   } as const
   const viewer = { ...editor, renderContext: 'viewer' } as const
   expect(isStaticPresentationUltra(viewer, '')).toBe(true)
+  expect(isStaticPresentationUltra({ ...viewer, ultraSupported: false }, '')).toBe(false)
   expect(isStaticPresentationUltra(editor, '')).toBe(false)
   expect(isStaticPresentationUltra(editor, '?ultraEditor=0')).toBe(false)
   expect(isStaticPresentationUltra(editor, '?look=cinematic&ultraEditor=1')).toBe(true)
@@ -349,7 +351,9 @@ test('Ultra v3 compiles Hi-Z pyramid, Exact Heitz LTC + Sky PMREM trace, SVGF-li
     const samplers = bindings.filter((l) => l.includes(': sampler'))
     const textures = bindings.filter((l) => l.includes('texture_'))
     expect(samplers.length).toBeLessThanOrEqual(16)
-    expect(textures.length).toBeLessThanOrEqual(31)
+    // More than WebGPU promises, which is why the tier is gated.
+    expect(textures.length).toBeGreaterThan(16)
+    expect(textures.length).toBeLessThanOrEqual(ULTRA_SAMPLED_TEXTURES)
 
     // SVGF-lite A-Trous + Resolve compile cleanly.
     expect(effect.svgf).not.toBeNull()

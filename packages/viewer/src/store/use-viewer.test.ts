@@ -372,6 +372,40 @@ describe('render quality', () => {
   })
 })
 
+describe('Ultra on a device that cannot bind its textures', () => {
+  const original = useViewer.getState()
+  afterEach(() => useViewer.setState(original, true))
+
+  test('is High, detected, chosen or restored, and the choice is kept for another device', () => {
+    const store = useViewer.getState()
+    store.setRenderQuality('auto')
+    store.setDetectedRenderQuality('ultra', false, false)
+    expect(useViewer.getState().renderQuality).toBe('high')
+    store.setRenderQuality('ultra')
+    expect(useViewer.getState()).toMatchObject({
+      renderQuality: 'high',
+      renderQualityChoice: 'ultra',
+    })
+    const { partialize, merge } = useViewer.persist.getOptions()
+    const saved = partialize!(useViewer.getState())
+    expect(merge!(saved, useViewer.getState()).renderQuality).toBe('high')
+    expect(saved).not.toHaveProperty('ultraSupported')
+    store.setRenderQuality('medium')
+    expect(useViewer.getState().renderQuality).toBe('medium')
+    store.setRenderQuality('ultra')
+    store.setDetectedRenderQuality('ultra', false, true)
+    expect(useViewer.getState().renderQuality).toBe('ultra')
+  })
+
+  test('is chosen before the renderer is up and settles with it', () => {
+    const store = useViewer.getState()
+    store.setRenderQuality('ultra')
+    expect(useViewer.getState().renderQuality).toBe('ultra')
+    store.setDetectedRenderQuality('high', false, false)
+    expect(useViewer.getState().renderQuality).toBe('high')
+  })
+})
+
 test('denied preference storage does not block hydration or presentation changes', async () => {
   const savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
   try {

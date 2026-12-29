@@ -198,6 +198,17 @@ describe('device quality tier', () => {
     expect(at(intel('UHD Graphics 630'), 5)).toBe('low')
   })
 
+  test('Ultra needs a device that binds its textures; without them the same GPU is High', () => {
+    const gpus = [nvidia('GeForce RTX 4090'), apple('M5 Pro'), masked(16)]
+    const at = (sampledTextures?: number) =>
+      gpus.map((signals) => classifyDevice({ ...signals, sampledTextures }))
+    expect(at(16)).toEqual(['high', 'high', 'high'])
+    expect(at(32)).toEqual(['ultra', 'ultra', 'ultra'])
+    expect(at()).toEqual(['ultra', 'ultra', 'ultra'])
+    // Nothing else depends on them.
+    expect(classifyDevice({ ...apple('M1'), sampledTextures: 16 })).toBe('medium')
+  })
+
   test('a Mac whose chip the browser hides goes by its cores', () => {
     expect([8, 10, 12, 14, 16, 24].map((cores) => classifyDevice(masked(cores)))).toEqual([
       'medium',

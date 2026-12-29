@@ -338,8 +338,14 @@ type ViewerState = {
   detectedRenderQuality: RenderQuality | null
   /** The device renders on the CPU (software adapter or rasterizer); never persisted. */
   softwareRenderer: boolean
+  /** False where the device cannot bind what Ultra draws with: Ultra is then drawn as High. */
+  ultraSupported: boolean
   setRenderQuality: (quality: RenderQualityChoice) => void
-  setDetectedRenderQuality: (quality: RenderQuality, softwareRenderer?: boolean) => void
+  setDetectedRenderQuality: (
+    quality: RenderQuality,
+    softwareRenderer?: boolean,
+    ultraSupported?: boolean,
+  ) => void
 
   // Embed-controlled ink-edge opacity override (null = use the per-mode default).
   inkOpacity: number | null
@@ -469,8 +475,10 @@ export function provisionalRenderQuality(): LightingQuality {
 function effectiveRenderQuality(
   choice: RenderQualityChoice,
   detected: RenderQuality | null,
+  ultraSupported: boolean,
 ): RenderQuality {
-  return choice === 'auto' ? (detected ?? provisionalRenderQuality()) : choice
+  const quality = choice === 'auto' ? (detected ?? provisionalRenderQuality()) : choice
+  return quality === 'ultra' && !ultraSupported ? 'high' : quality
 }
 
 function normalizeLatLng(value: unknown): LatLng | null {
@@ -962,16 +970,30 @@ const useViewer = create<ViewerState>()(
       renderQualityChoice: 'auto',
       detectedRenderQuality: null,
       softwareRenderer: false,
+      ultraSupported: true,
       setRenderQuality: (renderQualityChoice) =>
         set((state) => ({
           renderQualityChoice,
-          renderQuality: effectiveRenderQuality(renderQualityChoice, state.detectedRenderQuality),
+          renderQuality: effectiveRenderQuality(
+            renderQualityChoice,
+            state.detectedRenderQuality,
+            state.ultraSupported,
+          ),
         })),
-      setDetectedRenderQuality: (detectedRenderQuality, softwareRenderer = false) =>
+      setDetectedRenderQuality: (
+        detectedRenderQuality,
+        softwareRenderer = false,
+        ultraSupported = true,
+      ) =>
         set((state) => ({
           detectedRenderQuality,
           softwareRenderer,
-          renderQuality: effectiveRenderQuality(state.renderQualityChoice, detectedRenderQuality),
+          ultraSupported,
+          renderQuality: effectiveRenderQuality(
+            state.renderQualityChoice,
+            detectedRenderQuality,
+            ultraSupported,
+          ),
         })),
 
       inkOpacity: null,
@@ -1116,6 +1138,7 @@ const useViewer = create<ViewerState>()(
           renderQuality: effectiveRenderQuality(
             renderQualityChoice,
             currentState.detectedRenderQuality,
+            currentState.ultraSupported,
           ),
           ...resolveLook(currentState, {
             ...persisted,

@@ -48,11 +48,18 @@ export {
 
 /** Both walking and drone flight set walkthroughMode. The movement preference alone can be stale. */
 export function isStaticPresentationUltra(
-  state: { renderQuality: RenderQuality; renderContext: RenderContext; walkthroughMode: boolean },
+  state: {
+    renderQuality: RenderQuality
+    renderContext: RenderContext
+    walkthroughMode: boolean
+    ultraSupported?: boolean
+  },
   search = globalThis.window?.location?.search ?? '',
 ) {
   return (
     state.renderQuality === 'ultra' &&
+    // A host may set the tier itself.
+    state.ultraSupported !== false &&
     (state.renderContext === 'viewer' ||
       state.walkthroughMode ||
       (search.includes('ultraEditor') && new URLSearchParams(search).get('ultraEditor') === '1'))
