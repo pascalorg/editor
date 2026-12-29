@@ -9,10 +9,10 @@ import { inOneGo, type Steps } from '../../lib/steps'
 import type { AnyNode, DoorNode, WallNode } from '../../schema'
 import { isNativeDoor, isNativeStair, isNativeWall } from '../../schema/element-base-kinds'
 import { resolveStairWalkingSurfaces } from '../../systems/stair/stair-clearance'
-import { cellX, cellZ, type Grid } from './field'
+import { cellX, cellZ, type Grid, makeGrid } from './field'
 import {
   BODY_BAND,
-  buildField,
+  buildFieldSteps,
   FEET_BAND,
   type FloorGroup,
   floorGroups,
@@ -28,7 +28,14 @@ import {
   signedDistance,
 } from './obstacles'
 import { doorwayRing } from './openings'
-import { pathTo, refinePassage, travel, type WindowCache, widestPath } from './path'
+import {
+  bottlenecksSteps,
+  pathTo,
+  refinePassage,
+  travelSteps,
+  type WindowCache,
+  widestPathSteps,
+} from './path'
 import { underlayAt } from './pieces'
 import type { Prism, Ring, UsageShapes } from './types'
 import type { Nodes } from './walls'
@@ -37,6 +44,12 @@ import type { Nodes } from './walls'
 export const UNIT_CLEARANCE_M = 0.3
 /** A cell with less of its room on the floor than this is not a room (an outdoor zone beside the house). */
 const MIN_INDOOR_SHARE = 0.25
+/**
+ * The most cells one measurement lays over a building's floors: 2,400 m² at 2 cm, some twenty
+ * seconds of work. Time and memory grow with the cells, and a site drawn as one slab (640 m a side)
+ * asks for a billion of them, more than a tab can allocate. A floor that does not fit in what is left is reported as not measured.
+ */
+export const MAX_CELLS = 6_000_000
 
 export type ObstacleRef = {
   nodeId: string
@@ -94,6 +107,8 @@ export type GroupMeasure = {
   y: number
   source: { kind: 'door' | 'stair-arrival' | 'none'; doorId: string | null }
   rooms: RoomMeasure[]
+  /** Set on a floor left out for its size (`MAX_CELLS`): the sides of the rectangle around it, and its middle. */
+  tooLarge?: { size: [number, number]; at: [number, number] }
 }
 
 export type UsageMeasure = {
@@ -106,6 +121,8 @@ export type MeasureOptions = {
   /** Grid step of the clearance field, metres. 2 cm for checks, 5 cm for the editor. */
   cell?: number
   entranceDoorId?: string
+  /** The most cells to lay over one building's floors, `MAX_CELLS` when left out. */
+  maxCells?: number
 }
 
 const round = (v: number) => Math.round(v * 1000) / 1000
@@ -307,7 +324,7 @@ function stairFeet(nodes: Nodes, group: FloorGroup): { id: string; name: string;
 }
 
 /** The field and the floor a person can walk on, for one floor group: shared by the usage measures and the flow's widths. */
-export function prepareGroup(
+export function* prepareGroupSteps(
   nodes: Nodes,
   shapes: UsageShapes,
   group: FloorGroup,
@@ -315,8 +332,22 @@ export function prepareGroup(
   underlay: (prism: Prism) => boolean,
 ) {
   const arrival = arrivals(nodes, group)
-  const body = buildField(shapes, group, BODY_BAND, cell, underlay, voidPrisms(group, arrival.all))
-  const feet = buildField(shapes, group, FEET_BAND, cell, underlay, voidPrisms(group, arrival.top))
+  const body = yield* buildFieldSteps(
+    shapes,
+    group,
+    BODY_BAND,
+    cell,
+    underlay,
+    voidPrisms(group, arrival.all),
+  )
+  const feet = yield* buildFieldSteps(
+    shapes,
+    group,
+    FEET_BAND,
+    cell,
+    underlay,
+    voidPrisms(group, arrival.top),
+  )
   const { grid } = body
   const arrivalCells = new Set<number>()
   const arrivalMask = maskOf(
@@ -346,7 +377,7 @@ export function prepareGroup(
  * shapes `usageShapes` read. The floor is a cell grid of the clearance to the nearest obstacle in a
  * band a body stands in; a passage is the widest path from the entrance to the room, its pinch
  * re-solved on a finer grid to the millimetre; a pocket is floor where a 0.60 m unit fits but
- * cannot get out. One floor a step: a building of many floors takes seconds.
+ * cannot get out. A large floor takes seconds, so the work inside one is in steps too.
  */
 export function* measureUsageSteps(
   nodes: Nodes,
@@ -362,16 +393,32 @@ export function* measureUsageSteps(
   }
   const groups: GroupMeasure[] = []
   const allGroups = floorGroups(shapes)
+  const cellsLeft = new Map<string, number>()
   for (const group of allGroups) {
     const floor = floors.find((f) => f.id === group.levelId)
     if (!floor) continue
-    const { arrival, body, feet, grid, arrivalCells, plate, stairMask, doorsHere } = prepareGroup(
-      nodes,
-      shapes,
-      group,
-      cell,
-      underlay,
-    )
+    const size = makeGrid(group.domain, cell)
+    const building = nodes[group.levelId]?.parentId ?? ''
+    const left = cellsLeft.get(building) ?? options.maxCells ?? MAX_CELLS
+    if (size.W * size.H > left) {
+      groups.push({
+        levelId: group.levelId,
+        y: group.y,
+        source: { kind: 'none', doorId: null },
+        rooms: [],
+        tooLarge: {
+          size: [round(size.W * cell), round(size.H * cell)],
+          at: [
+            round((group.domain[0] + group.domain[2]) / 2),
+            round((group.domain[1] + group.domain[3]) / 2),
+          ],
+        },
+      })
+      continue
+    }
+    cellsLeft.set(building, left - size.W * size.H)
+    const { arrival, body, feet, grid, arrivalCells, plate, stairMask, doorsHere } =
+      yield* prepareGroupSteps(nodes, shapes, group, cell, underlay)
 
     // sources: the entrance's doorway on the ground floor, the arriving stair above
     const exteriorHere = exterior.filter((id) => doorsHere.some((d) => d.id === id))
@@ -420,6 +467,7 @@ export function* measureUsageSteps(
         cells,
         at: probe,
       })
+      yield
     }
     for (const foot of stairFeet(nodes, group)) {
       const mask = maskOf(grid, [{ outer: foot.ring, holes: [] }])
@@ -436,16 +484,11 @@ export function* measureUsageSteps(
         })
     }
 
-    // widest path from the source (and from every other exterior door, for the alternative)
+    // widest path from the source
     const sourceSet = new Set(sourceCells)
-    const widest = sourceCells.length ? widestPath(grid, body.F, plate, sourceCells) : null
-    const others = useDoors
-      ? exteriorHere
-          .filter((id) => id !== fromDoor)
-          .map((id) => ({ id, cells: doorCells(nodes, body, id).filter((c) => body.F[c]! > 0) }))
-          .filter((o) => o.cells.length)
-          .map((o) => ({ ...o, widest: widestPath(grid, body.F, plate, o.cells) }))
-      : []
+    const widest = sourceCells.length
+      ? yield* widestPathSteps(grid, body.F, plate, sourceCells)
+      : null
 
     // evacuation: where a 0.60 m unit fits, reached from the exits
     const pass = new Uint8Array(plate.length)
@@ -455,10 +498,11 @@ export function* measureUsageSteps(
       ? exteriorHere.flatMap((id) => doorCells(nodes, body, id))
       : [...arrivalCells]
     for (const c of exitCells) pass[c] = body.F[c]! > 0 ? 1 : 0
-    const reach = travel(grid, pass, exitCells)
+    const reach = yield* travelSteps(grid, pass, exitCells)
 
     const windows: WindowCache = new Map()
-    const rooms: RoomMeasure[] = targets.map((room) => {
+    const rooms: RoomMeasure[] = []
+    for (const room of targets) {
       // best target cell by bottleneck
       let best = -1
       if (widest)
@@ -498,15 +542,6 @@ export function* measureUsageSteps(
           fromDoorId: fromDoor,
         }
       }
-      // the best other exterior door, when it reaches this room more widely
-      let alternative: RoomMeasure['alternative'] = null
-      if (passage)
-        for (const other of others) {
-          let b = Number.NEGATIVE_INFINITY
-          for (const c of room.cells) b = Math.max(b, other.widest.B[c]!)
-          if (2 * b > passage.width + 0.01 && (!alternative || 2 * b > alternative.width))
-            alternative = { doorId: other.id, width: round(2 * b) }
-        }
       // turning circle: the largest clear circle, found on the grid and then on a 5 mm lattice
       let turning: RoomMeasure['turning'] = null
       let mf = Number.NEGATIVE_INFINITY
@@ -550,7 +585,7 @@ export function* measureUsageSteps(
           sz += cellZ(grid, (c / grid.W) | 0)
         }
       }
-      return {
+      rooms.push({
         roomId: room.id,
         levelId: group.levelId,
         name: room.name,
@@ -558,7 +593,7 @@ export function* measureUsageSteps(
         at: room.at,
         reached: passage !== null,
         passage,
-        alternative,
+        alternative: null,
         turning,
         pocket: {
           isolatedM2: round(isolated * grid.h * grid.h),
@@ -569,8 +604,32 @@ export function* measureUsageSteps(
             ? nearestNodes(body.obstacles, sx / isolated, sz / isolated, 2).map(refOf)
             : [],
         },
+      })
+      yield
+    }
+
+    // the best other exterior door of each room it reaches more widely: one search at a time, and
+    // only through what is wider than the narrowest passage it could better
+    const passages = rooms.flatMap((room) => (room.passage ? [room.passage.width] : []))
+    if (useDoors && passages.length) {
+      const least = (Math.min(...passages) + 0.01) / 2
+      for (const id of exteriorHere) {
+        if (id === fromDoor) continue
+        const from = doorCells(nodes, body, id).filter((c) => body.F[c]! > 0)
+        if (from.length === 0) continue
+        const B = yield* bottlenecksSteps(grid, body.F, plate, from, least)
+        for (const [k, room] of rooms.entries()) {
+          if (!room.passage) continue
+          let b = Number.NEGATIVE_INFINITY
+          for (const c of targets[k]!.cells) b = Math.max(b, B[c]!)
+          if (
+            2 * b > room.passage.width + 0.01 &&
+            (!room.alternative || 2 * b > room.alternative.width)
+          )
+            room.alternative = { doorId: id, width: round(2 * b) }
+        }
       }
-    })
+    }
     groups.push({ levelId: group.levelId, y: group.y, source, rooms })
     yield
   }

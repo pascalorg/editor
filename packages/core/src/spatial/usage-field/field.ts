@@ -1,3 +1,4 @@
+import { inOneGo, type Steps } from '../../lib/steps'
 import { type Aabb, type Obstacle, obstacleDistance } from './obstacles'
 
 export type Grid = {
@@ -110,24 +111,22 @@ function aabbDistance(x0: number, z0: number, x1: number, z1: number, a: Aabb): 
   return Math.hypot(Math.max(a[0] - x1, x0 - a[2], 0), Math.max(a[1] - z1, z0 - a[3], 0))
 }
 
-export type Baked = {
-  /** Signed distance to the nearest obstacle at every cell centre (negative inside one). */
-  F: Float32Array
-  /** The nearest obstacle's index, -1 where there is none. */
-  A: Int32Array
-}
-
 /**
  * Bakes the clearance field in tiles: a tile tests only the obstacles that can still win in it
- * (those within the tile's reach of the nearest one), which is exact, not an approximation.
+ * (those within the tile's reach of the nearest one), which is exact, not an approximation. The
+ * result is the signed distance to the nearest obstacle at every cell centre, negative inside one.
  */
-export function bakeGrid(g: Grid, obstacles: Obstacle[]): Baked {
+export function bakeGrid(g: Grid, obstacles: Obstacle[]): Float32Array {
+  return inOneGo(bakeGridSteps(g, obstacles))
+}
+
+/** `bakeGrid`, a step for each row of tiles. */
+export function* bakeGridSteps(g: Grid, obstacles: Obstacle[]): Steps<Float32Array> {
   const F = new Float32Array(g.W * g.H).fill(Number.POSITIVE_INFINITY)
-  const A = new Int32Array(g.W * g.H).fill(-1)
-  if (obstacles.length === 0) return { F, A }
+  if (obstacles.length === 0) return F
   const TW = Math.ceil(g.W / TILE)
   const TH = Math.ceil(g.H / TILE)
-  for (let tj = 0; tj < TH; tj++)
+  for (let tj = 0; tj < TH; tj++) {
     for (let ti = 0; ti < TW; ti++) {
       const i0 = ti * TILE
       const j0 = tj * TILE
@@ -151,18 +150,15 @@ export function bakeGrid(g: Grid, obstacles: Obstacle[]): Baked {
         for (let i = i0; i <= i1; i++) {
           const px = cellX(g, i)
           let best = Number.POSITIVE_INFINITY
-          let arg = -1
           for (const o of candidates) {
             const v = obstacleDistance(o, px, pz)
-            if (v < best) {
-              best = v
-              arg = o.index
-            }
+            if (v < best) best = v
           }
           F[j * g.W + i] = best
-          A[j * g.W + i] = arg
         }
       }
     }
-  return { F, A }
+    yield
+  }
+  return F
 }
