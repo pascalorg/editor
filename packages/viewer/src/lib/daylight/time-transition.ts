@@ -24,6 +24,16 @@ function currentDaylightClock() {
   return { state, location, now }
 }
 
+/** Minutes after midnight that the sky shows now, on the site's solar clock. */
+export function shownMinutes(): number {
+  const { state, location, now } = currentDaylightClock()
+  if (state.skyLive) return solarClockMinutes(now, location.lng)
+  return (
+    state.timeOfDayMinutes ??
+    solarClockMinutes(presetInstant(now, location.lat, location.lng, state.timeOfDay), location.lng)
+  )
+}
+
 /** Resolve solar-clock minutes for the current day/site without changing viewer state. */
 export function timeTargetMinutes(target: TimeTarget): number {
   const { location, now } = currentDaylightClock()
@@ -36,17 +46,8 @@ export function transitionTimeOfDay(
   options: TimeTransitionOptions = {},
 ): () => void {
   cancelPrevious()
-  const { state, location, now } = currentDaylightClock()
-  const from =
-    state.timeOfDayMinutes ??
-    solarClockMinutes(
-      state.skyLive ? now : presetInstant(now, location.lat, location.lng, state.timeOfDay),
-      location.lng,
-    )
-  const to = solarClockMinutes(
-    timeTargetInstant(now, location.lat, location.lng, target),
-    location.lng,
-  )
+  const from = useViewer.getState().timeOfDayMinutes ?? shownMinutes()
+  const to = timeTargetMinutes(target)
   const finish = () => {
     const current = useViewer.getState()
     if (typeof target === 'string') current.setTimeOfDay(target)

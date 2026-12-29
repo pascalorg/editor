@@ -32,6 +32,11 @@ import {
 import { useSceneAtmosphere } from '../../components/viewer/scene-atmosphere'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
 import { type LampFeedLight, lampFeeds } from '../../lib/daylight/room-scene'
+import { DARK_ROOM_DAY_E, daylightRooms } from '../../lib/daylight/rooms'
+import { daylightUniforms } from '../../lib/daylight/runtime'
+import { LAMP_GLOW_LAYER, SHADOW_ONLY_LAYER } from '../../lib/layers'
+import { lampGlowClip, lampGlowVisibility } from '../../lib/scene-pass-mrt'
+import { setShadowOwner } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
 
 /** A light an item holds, as the pools drive it. */
@@ -62,11 +67,7 @@ type Props<T extends PooledLight> = {
   intensity: (light: T) => number
 }
 
-/**
- * Unshadowed pool lights only lengthen the shaders' light loop (no pass, and no recompile while
- * the count holds); a shadow slot adds a depth render each frame, so those stay few. Touch
- * devices get smaller pools.
- */
+/** Shadow slots add depth draws. Avoid changing pool sizes and recompiling lit materials. */
 function poolSizes() {
   const touch =
     typeof window !== 'undefined' &&
@@ -80,6 +81,7 @@ const POINT_SHADOW_FACTOR = 0.25
 const GLOW_CAPACITY = 256
 // How bright a glow stays in full daylight, against 1 at night.
 const DAYLIGHT_GLOW = 0.08
+const SHADED_GLOW = 0.3
 // Strength 1 is a lamp's plain halo at night, read against tone-mapped light colours.
 const GLOW_GAIN = 3
 // Where a light with no distance of its own stops counting: intensity / d² under this.
@@ -201,7 +203,13 @@ function settle(slots: Slot[]) {
   }
 }
 
-/** How much a glow shows: 1 at night, nearly nothing in daylight. */
+/** Only classified fixtures get a default. Work in authored units before Kelvin scaling. */
+export function practicalGlow(light: PooledLight) {
+  const power = Math.sqrt(Math.max(0, light.peak ?? 1))
+  const size = MathUtils.clamp(0.28 + 0.06 * power + 0.025 * light.distance, 0.32, 0.72)
+  return { size, strength: 0.45 }
+}
+
 export function glowDarkness(sunDirection: Vector3 | null, appearance: 'light' | 'dark'): number {
   if (!sunDirection) return appearance === 'dark' ? 1 : DAYLIGHT_GLOW
   const elevation = sunDirection.y / (sunDirection.length() || 1)
@@ -271,13 +279,17 @@ function drivePool<T extends PooledLight>(
         continue
       }
       // Its shadow map is cached (shadow-cache.ts): redrawn when it moves or a caster changes.
+      if (light.castShadow) {
+        light.shadow.camera.layers.enable(SHADOW_ONLY_LAYER)
+        setShadowOwner(light, source.key)
+      }
       place(light, source)
       fade(light, intensity(source), dt)
     }
   })
 }
 
-function createGlows() {
+export function createGlows() {
   const positions = new InstancedBufferAttribute(new Float32Array(GLOW_CAPACITY * 3), 3)
   const colors = new InstancedBufferAttribute(new Float32Array(GLOW_CAPACITY * 3), 3)
   const sizes = new InstancedBufferAttribute(new Float32Array(GLOW_CAPACITY), 1)
@@ -289,31 +301,92 @@ function createGlows() {
   })
   material.positionNode = instancedDynamicBufferAttribute(positions)
   material.scaleNode = instancedDynamicBufferAttribute(sizes)
+  material.vertexNode = lampGlowClip()
   material.colorNode = instancedDynamicBufferAttribute(colors, 'vec3')
-  // A soft disc: full at the centre, smoothly nothing at the rim.
-  const falloff = smoothstep(float(1), float(0), uv().sub(0.5).length().mul(2))
-  material.opacityNode = falloff.mul(falloff)
-  // Nothing into the scene pass's normals and diffuse colour (alpha 0 under material blending): the
-  // ink reads the normals, and the whole quad, not just its disc, was an edge there. As the dust.
-  material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
+  // Reaches 0 at the quad's inscribed circle with its slope at 0, so no rim shows at any exposure.
+  const falloff = smoothstep(float(0), float(1), uv().sub(0.5).length().mul(2)).oneMinus()
+  material.opacityNode = falloff.mul(falloff).mul(lampGlowVisibility())
+  // The colour goes by the name of each target: a reflector's, a scene pass's, a layer pass's.
+  // Blended attachments get 0, which additive blending leaves as they are.
+  material.mrtNode = mrt({
+    '': output,
+    output,
+    PascalLayer: output,
+    diffuseColor: vec4(0),
+    normal: vec4(0),
+    lighting: vec4(0),
+    bloomMask: vec4(0),
+  })
   material.fog = false
+  material.userData.isLampGlow = true
   const sprite = new Sprite(material)
   sprite.count = 0
+  sprite.visible = false
   sprite.frustumCulled = false
   sprite.raycast = () => {}
   sprite.name = 'light-glows'
+  sprite.layers.enable(LAMP_GLOW_LAYER)
   return { sprite, positions, colors, sizes }
+}
+
+function useGlows() {
+  const glows = useMemo(createGlows, [])
+  // R3F leaves primitives to their owner. Sprite.geometry is shared by Three.
+  useLayoutEffect(() => {
+    const { sprite, positions, colors, sizes } = glows
+    return () => {
+      for (const resource of [sprite.material, positions, colors, sizes]) resource.dispose()
+    }
+  }, [glows])
+  return glows
+}
+
+/** Depth-test at the bulb so opaque shades and walls occlude the halo. */
+function updateGlows<T extends PooledLight>(
+  glows: ReturnType<typeof createGlows>,
+  lights: Iterable<T>,
+  intensity: (light: T) => number,
+  atmosphere: ReturnType<typeof useSceneAtmosphere>,
+  camera: Camera,
+) {
+  const viewerState = useViewer.getState()
+  const { appearance } = viewerState.sceneAppearance
+  const darkness = glowDarkness(atmosphere?.sunDirection ?? null, appearance)
+  const daylight = isDaylightAtmosphere(atmosphere)
+  const gain = GLOW_GAIN * (daylight ? daylightUniforms.glowComp.value : 1)
+  let count = 0
+  for (const light of lights) {
+    if (count >= GLOW_CAPACITY) break
+    if (!light.glow) continue
+    const now = intensity(light)
+    if (now <= 0 || !light.getWorldPosition(_pos)) continue
+    const level = light.peak ? Math.min(1, now / light.peak) : 1
+    let visibility = darkness
+    const shaded = daylight && darkness < SHADED_GLOW
+    const room = shaded ? daylightRooms.rooms[daylightRooms.roomAt(_pos)] : undefined
+    const enclosed = Boolean(room?.enclosed && _pos.y <= room.ceilingY)
+    if (shaded && enclosed && room) {
+      const sunlit = MathUtils.smoothstep(room.dayE, DARK_ROOM_DAY_E, 0.2)
+      visibility = MathUtils.lerp(SHADED_GLOW, darkness, sunlit)
+    }
+    _color.set(light.color).multiplyScalar(gain * (light.glow.strength ?? 1) * level * visibility)
+    glows.positions.setXYZ(count, _pos.x, _pos.y, _pos.z)
+    glows.colors.setXYZ(count, _color.r, _color.g, _color.b)
+    glows.sizes.setX(count, light.glow.size)
+    count++
+  }
+  glows.sprite.count = count
+  glows.sprite.visible = count > 0
+  if (!count) return
+  glows.positions.needsUpdate = true
+  glows.colors.needsUpdate = true
+  glows.sizes.needsUpdate = true
 }
 
 type CaptureHook = (camera: Camera) => () => void
 const captureHooks = new WeakMap<Object3D, Set<CaptureHook>>()
 
-/**
- * Sets the item lights of `scene` for a picture taken through `camera`: the pools re-ranked for
- * what that camera sees and every light straight at its strength, no fade. A capture camera is not
- * the live view's, and a theme switched for the picture leaves no time for lamps to fade in.
- * Returns what puts the live view's lights back.
- */
+/** Re-rank pools and skip fades for the capture camera. Returns the live-view restore. */
 export function itemLightsForCapture(scene: Object3D, camera: Camera): () => void {
   const restores = [...(captureHooks.get(scene) ?? [])].map((hook) => hook(camera))
   return () => {
@@ -321,22 +394,19 @@ export function itemLightsForCapture(scene: Object3D, camera: Camera): () => voi
   }
 }
 
-/**
- * The lights items hold, through fixed pools of point lights, spots and two shadow-casting slots,
- * handed to the lights that add most to the view (intensity over squared distance, among those
- * whose reach meets the view frustum), with hysteresis, and faded across reassignment. Every pool
- * light stays mounted and visible and only its intensity moves: changing the light count
- * recompiles every material. The spot and shadow pools mount the first time a light needs them,
- * and stay. Glows are one instanced sprite for every glowing lamp, pooled or not.
- */
+/** Fixed pools rank lamps by contribution. A single instanced sprite also covers unpooled lamps. */
 export function PooledLights<T extends PooledLight>(props: Props<T>) {
-  // The daylight look lights rooms analytically (room lamps, window spill, exterior lamps): the
-  // pool hands its lamps over instead of mounting point lights and glows.
   const daylight = isDaylightAtmosphere(useSceneAtmosphere())
   return daylight ? <DaylightLampFeed {...props} /> : <PooledLightPool {...props} />
 }
 
 function DaylightLampFeed<T extends PooledLight>(props: Props<T>) {
+  const atmosphere = useSceneAtmosphere()
+  const glows = useGlows()
+  useFrame(
+    ({ camera }) => updateGlows(glows, props.getLights(), props.intensity, atmosphere, camera),
+    6,
+  )
   const propsRef = useRef(props)
   propsRef.current = props
   useLayoutEffect(() => {
@@ -350,13 +420,14 @@ function DaylightLampFeed<T extends PooledLight>(props: Props<T>) {
       lampFeeds.delete(feed)
     }
   }, [])
-  return null
+  return <primitive object={glows.sprite} />
 }
 
 function PooledLightPool<T extends PooledLight>(props: Props<T>) {
   const propsRef = useRef(props)
   propsRef.current = props
   const scene = useThree((state) => state.scene)
+  const get = useThree((state) => state.get)
   const atmosphere = useSceneAtmosphere()
   const atmosphereRef = useRef(atmosphere)
   atmosphereRef.current = atmosphere
@@ -378,7 +449,7 @@ function PooledLightPool<T extends PooledLight>(props: Props<T>) {
   const shadowRefs = useRef<Array<Array<PointLight | SpotLight | null>>>(
     Array.from({ length: sizes.shadow }, () => [null, null]),
   )
-  const glows = useMemo(createGlows, [])
+  const glows = useGlows()
   const reassignTimer = useRef(0)
   const prevCamPos = useRef(new Vector3())
   const prevCamFwd = useRef(new Vector3(0, 0, -1))
@@ -449,38 +520,12 @@ function PooledLightPool<T extends PooledLight>(props: Props<T>) {
     drivePool(pools.current.shadow, shadowRefs.current, byKey, intensity, dt)
   }
 
-  /**
-   * The glows, each at its bulb and depth-tested: the fixture's opaque housing hides what lies
-   * behind it and its glass shows it. Drawn nearer the eye, a glow covered the fixture's own body.
-   */
-  const placeGlows = (byKey: Map<string, T>) => {
-    if (!needsRef.current.glows) return
-    const { intensity } = propsRef.current
-    const darkness = glowDarkness(
-      atmosphereRef.current?.sunDirection ?? null,
-      useViewer.getState().sceneAppearance.appearance,
-    )
-    let count = 0
-    for (const light of byKey.values()) {
-      if (!light.glow || count >= GLOW_CAPACITY) continue
-      const now = intensity(light)
-      if (now <= 0 || !light.getWorldPosition(_pos)) continue
-      const level = light.peak ? Math.min(1, now / light.peak) : 1
-      _color
-        .set(light.color)
-        .multiplyScalar(GLOW_GAIN * (light.glow.strength ?? 1) * level * darkness)
-      glows.positions.setXYZ(count, _pos.x, _pos.y, _pos.z)
-      glows.colors.setXYZ(count, _color.r, _color.g, _color.b)
-      glows.sizes.setX(count, light.glow.size)
-      count++
-    }
-    glows.sprite.count = count
-    glows.sprite.visible = count > 0
-    glows.positions.needsUpdate = true
-    glows.colors.needsUpdate = true
-    glows.sizes.needsUpdate = true
+  const placeGlows = (byKey: Map<string, T>, camera: Camera) => {
+    if (needsRef.current.glows)
+      updateGlows(glows, byKey.values(), propsRef.current.intensity, atmosphereRef.current, camera)
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the hook reads the latest props and pools through refs
   useEffect(() => {
     const hook: CaptureHook = (camera) => {
       const slots = Object.values(pools.current).map((pool) => pool.map((slot) => ({ ...slot })))
@@ -492,7 +537,7 @@ function PooledLightPool<T extends PooledLight>(props: Props<T>) {
       rank(camera, byKey)
       for (const pool of Object.values(pools.current)) settle(pool)
       drive(byKey, Number.POSITIVE_INFINITY)
-      placeGlows(byKey)
+      placeGlows(byKey, camera)
       return () => {
         Object.values(pools.current).forEach((pool, i) => {
           pool.forEach((slot, j) => {
@@ -502,6 +547,7 @@ function PooledLightPool<T extends PooledLight>(props: Props<T>) {
         lights.forEach((light, i) => {
           light.intensity = intensities[i]!
         })
+        placeGlows(byKey, get().camera)
         reassignTimer.current = 0
       }
     }
@@ -514,8 +560,7 @@ function PooledLightPool<T extends PooledLight>(props: Props<T>) {
     return () => {
       hooks.delete(hook)
     }
-    // biome-ignore lint/correctness/useExhaustiveDependencies: the hook reads the latest props and pools through refs
-  }, [scene])
+  }, [scene, get])
 
   useFrame(({ camera }, delta) => {
     const byKey = collect()
@@ -532,7 +577,7 @@ function PooledLightPool<T extends PooledLight>(props: Props<T>) {
       rank(camera, byKey)
     }
     drive(byKey, Math.min(delta, 0.1))
-    placeGlows(byKey)
+    placeGlows(byKey, camera)
   }, 6)
 
   return (
