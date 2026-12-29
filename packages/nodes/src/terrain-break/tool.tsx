@@ -1,8 +1,7 @@
 'use client'
 
 import { emitter, type GridEvent } from '@pascal-app/core'
-import { EDITOR_LAYER, useEditor, useRegistryToolContext } from '@pascal-app/editor'
-import { Line } from '@react-three/drei'
+import { ToolPreviewLine, useEditor, useRegistryToolContext } from '@pascal-app/editor'
 import { useCallback, useEffect } from 'react'
 import {
   stopPlacementCommitPropagation,
@@ -49,14 +48,10 @@ export default function TerrainBreakTool() {
   return (
     <>
       {line.length > 1 && (
-        <Line
+        <ToolPreviewLine
           color="#0284c7"
-          depthTest={false}
-          layers={EDITOR_LAYER}
           lineWidth={2}
-          points={line.map(([x, z]) => [x, y + 0.03, z])}
-          raycast={() => {}}
-          userData={{ pascalExport: 'strip' }}
+          points={line.map(([x, z]): [number, number, number] => [x, y + 0.03, z])}
         />
       )}
       <TerrainBreakDraftControls view="3d" />

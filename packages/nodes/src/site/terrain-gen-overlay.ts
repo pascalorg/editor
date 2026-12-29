@@ -4,7 +4,7 @@
  * converting `biomeSplatRgba` semantic vegetation channels into 3D ground tuft instances.
  */
 
-import type { SiteTerrainGenOverlay } from '@pascal-app/core'
+import { loadAssetUrl, type SiteTerrainGenOverlay } from '@pascal-app/core'
 import { useEffect, useState } from 'react'
 import {
   BufferAttribute,
@@ -76,6 +76,34 @@ function unfilterPngScanlines(
     }
   }
   return out
+}
+
+/** The bytes of `body`, or null once it holds more than `limit`: a scene names what is read here. */
+async function readAtMost(
+  body: ReadableStream<Uint8Array> | null | undefined,
+  limit: number,
+): Promise<Uint8Array | null> {
+  if (!body) return null
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > limit) {
+      await reader.cancel()
+      return null
+    }
+    chunks.push(value)
+  }
+  const bytes = new Uint8Array(total)
+  let at = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return bytes
 }
 
 /**
@@ -159,9 +187,10 @@ export async function decodePngRgbaUnpremultiplied(
     new DecompressionStream('deflate'),
   )
   if (!decompressedStream) return null
-  const raw = new Uint8Array(await new Response(decompressedStream).arrayBuffer())
   const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : 1
-  if (raw.byteLength < height * (width * bpp + 1)) return null
+  const size = height * (width * bpp + 1)
+  const raw = await readAtMost(decompressedStream, size)
+  if (raw?.byteLength !== size) return null
 
   const unfiltered = unfilterPngScanlines(raw, width, height, bpp)
   if (bpp === 4) {
@@ -185,19 +214,25 @@ export async function decodePngRgbaUnpremultiplied(
   return { width, height, rgba }
 }
 
+/** What a PNG of the overlay's size may hold beside its pixels: an ICC profile, text. */
+const PNG_OVERHEAD_BYTES = 4 * 1024 * 1024
+
 async function decodeUrlToRgbaBytes(
-  url: string,
+  stored: string,
   expectedWidth: number,
   expectedHeight: number,
   signal: { cancelled: boolean },
 ): Promise<Uint8Array | null> {
+  const url = await loadAssetUrl(stored)
+  if (!url || signal.cancelled) return null
   if (typeof fetch === 'function') {
     try {
       const resp = await fetch(url)
       if (signal.cancelled) return null
       if (resp.ok) {
-        const bytes = new Uint8Array(await resp.arrayBuffer())
-        if (signal.cancelled) return null
+        const limit = expectedHeight * (expectedWidth * 4 + 1) + PNG_OVERHEAD_BYTES
+        const bytes = await readAtMost(resp.body, limit)
+        if (!bytes || signal.cancelled) return null
         const decoded = await decodePngRgbaUnpremultiplied(bytes, expectedWidth, expectedHeight)
         if (decoded) return decoded.rgba
       }

@@ -36,7 +36,8 @@ type End = { x: number; z: number; ground: number; top: number; bottom: number }
  *
  * Where the ground stands above the roadway's side (its wall top, or the deck where there is no
  * wall) the face runs from that side up to the ground; where the ground lies below the deck's
- * underside it runs from the ground up to the underside. Between the two the roadway's own side
+ * underside it runs from the ground up to the underside. The first is seen from the roadway and the
+ * second, the side of the fill, from the ground beside it: each faces that way. Between the two the roadway's own side
  * meets the ground and there is nothing to close. The face is built on the ground's own cut edge,
  * vertex for vertex, so it closes against the ground without a gap.
  */
@@ -100,7 +101,7 @@ export function rampCutFaces(
       normals.push(normal[0], 0, normal[1])
       uvs.push(along(corner.x, corner.z), corner.y)
     }
-    // Wound so the face looks toward the roadway, the way its normal points.
+    // Wound so the face looks the way its normal points.
     const first = corners[0] as { x: number; z: number; y: number }
     const second = corners[1] as { x: number; z: number; y: number }
     const last = corners[corners.length - 1] as { x: number; z: number; y: number }
@@ -157,7 +158,7 @@ export function rampCutFaces(
       to,
       (end) => end.bottom,
       (end) => end.ground,
-      normal,
+      [-normal[0], -normal[1]],
     )
   }
   if (!indices.length) return null
