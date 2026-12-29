@@ -88,7 +88,9 @@ export function guardEdgesMove(slabIds: readonly string[]): { label: string; not
 }
 
 /** The fall past which an unguarded slab edge is worth naming, metres. */
-const DROP_THRESHOLD = 0.5
+/** The drop past which an edge asks for a guard; also what describe_terrain_under_house reports. */
+export const UNGUARDED_DROP_THRESHOLD_M = 0.5
+const DROP_THRESHOLD = UNGUARDED_DROP_THRESHOLD_M
 const GUARD_HEIGHT = 0.5
 const LATERAL_TOLERANCE = 0.1
 const EPSILON = 1e-6
@@ -544,7 +546,7 @@ export function unguardedDropObservations(
     const building = surface.buildingId ? nodes[surface.buildingId] : undefined
     if (building?.type !== 'building' || building.rotation[0] || building.rotation[2]) continue
     const site = building.parentId ? nodes[building.parentId] : undefined
-    const field = site?.type === 'site' ? persistedTerrainFieldOf(site) : null
+    const field = site?.type === 'site' ? persistedTerrainFieldOf(site, nodes) : null
     if (site?.type === 'site' && site.terrain && !field) continue
     for (const polygon of surface.solid)
       for (const [ringIndex, ring] of [polygon.outer, ...polygon.holes].entries()) {

@@ -39,6 +39,7 @@ import { placeInRoomTool } from './place-in-room'
 import { placeItemsTool } from './place-items'
 import { addPlantingTool } from './planting'
 import { queryBimTool } from './query-bim'
+import { addRampTool } from './ramp'
 import { removeLevelTool } from './remove-level'
 import { reorderLevelTool } from './reorder-level'
 import { addRockTool } from './rock'
@@ -49,6 +50,26 @@ import { searchMaterialsTool } from './search-materials'
 import { getSiteTool, placeBuildingTool } from './site'
 import { addSiteSurfaceTool, addStepsTool } from './site-works'
 import { createStairTool, fitStairTool, measureStairTool } from './stairs'
+import {
+  addStepsToGroundTool,
+  addTerracesTool,
+  gradeAlongLineTool,
+  readTerrainFactsTool,
+  seatHouseTool,
+  setTerrainPlaneTool,
+} from './terraforming'
+import {
+  addTerrainBreakTool,
+  carveTerrainPadTool,
+  describeTerrainUnderHouseTool,
+  gradeAroundHouseTool,
+  readSiteTerrainTool,
+  readTerrainContoursTool,
+  sampleTerrainLineTool,
+  setSiteLotTool,
+  setSiteWaterTool,
+  shapeSiteTerrainTool,
+} from './terrain'
 import { addTreeTool } from './tree'
 import { UNIT_TOOL_CONTRACTS } from './units'
 import { updateNodeTool } from './update-node'
@@ -188,6 +209,23 @@ export const AGENT_TOOL_CONTRACTS = [
   getSiteTool,
   lightingFactsTool,
   placeBuildingTool,
+  setSiteLotTool,
+  setSiteWaterTool,
+  addRampTool,
+  addTerrainBreakTool,
+  readSiteTerrainTool,
+  sampleTerrainLineTool,
+  readTerrainContoursTool,
+  shapeSiteTerrainTool,
+  carveTerrainPadTool,
+  gradeAroundHouseTool,
+  describeTerrainUnderHouseTool,
+  readTerrainFactsTool,
+  seatHouseTool,
+  setTerrainPlaneTool,
+  gradeAlongLineTool,
+  addStepsToGroundTool,
+  addTerracesTool,
   ...ROOM_TOOL_CONTRACTS,
   ...UNIT_TOOL_CONTRACTS,
   runBatchTool,
@@ -203,4 +241,7 @@ export * from './design-brief'
 export { placeDesignTool, validateDesignTool } from './designs'
 export { straightenFacadePhotoTool } from './photo-elevation'
 export { placeInRoomTool } from './place-in-room'
+export * from './ramp'
 export { createRoofTool } from './roofs'
+export * from './terraforming'
+export * from './terrain'

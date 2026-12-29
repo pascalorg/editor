@@ -1,4 +1,5 @@
 import { area, intersection, type MultiPolygon } from '../lib/polygon-boolean'
+import { isDrapedSurface } from '../lib/slab-terrain'
 import type { ItemNode } from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 import { readOverhead } from './overhead'
@@ -78,7 +79,8 @@ function readFaces(nodes: SceneNodes) {
   const topOf = slabTops(nodes)
 
   for (const slab of queryNodes(nodes, { type: 'slab' })) {
-    if (!isNativeSlab(slab) || slab.visible === false || slab.polygon.length < 3) continue
+    if (!isNativeSlab(slab) || slab.visible === false || isDrapedSurface(slab)) continue
+    if (slab.polygon.length < 3) continue
     const elevation = topOf(slab)
     for (const toSite of places.storeys.get(slab.parentId ?? '') ?? []) {
       const outer = siteRing(slab.polygon, toSite)

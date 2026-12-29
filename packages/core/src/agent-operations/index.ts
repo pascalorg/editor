@@ -38,6 +38,7 @@ import { placeInRoom } from './place-in-room'
 import { placeItems } from './place-items'
 import { addPlanting } from './planting'
 import { queryBim } from './query-bim'
+import { addRamp } from './ramp'
 import { removeLevel } from './remove-level'
 import { reorderLevel } from './reorder-level'
 import { reviewOpenings } from './review-openings'
@@ -47,9 +48,30 @@ import { searchAssets } from './search-assets'
 import { searchMaterials } from './search-materials'
 import { setCheckpoint } from './set-checkpoint'
 import { setGroundLevel } from './set-ground-level'
+import { setSiteLot } from './set-site-lot'
 import { getSite, placeBuilding } from './site'
 import { addSiteSurface, addSteps } from './site-works'
 import { fitStair, measureStairOperation } from './stairs'
+import { addTerraces } from './terraces'
+import {
+  addStepsToGround,
+  gradeAlongLine,
+  readTerrainFacts,
+  seatHouse,
+  setTerrainPlane,
+} from './terraforming'
+import {
+  carveTerrainPad,
+  describeTerrainUnderHouse,
+  gradeAroundHouse,
+  readSiteTerrain,
+  readTerrainContours,
+  sampleTerrainLine,
+  setSiteWater,
+  shapeSiteTerrain,
+} from './terrain'
+import { addTerrainBreak } from './terrain-break'
+import { keepingTerrainVersion } from './terrain-version-guard'
 import { addTree } from './tree'
 import type { AgentOperation, AgentOperationSteps, AgentOperations } from './types'
 import { createUnit, listUnits, setUnitMembers } from './units'
@@ -141,6 +163,7 @@ export * from './place-items'
 export * from './planting'
 export * from './point-context'
 export * from './project-files'
+export * from './ramp'
 export * from './rock'
 export * from './roof-writes'
 export * from './room-ceiling-script'
@@ -169,11 +192,19 @@ export * from './scene-queries'
 export * from './scene-view'
 export * from './search-assets'
 export * from './search-materials'
+export * from './set-site-lot'
 export * from './site'
 export * from './site-works'
 export * from './slab-surface-script'
 export * from './spawn'
 export * from './stairs'
+export * from './terraces'
+export * from './terraforming'
+export * from './terrain'
+export * from './terrain-break'
+export * from './terrain-break-facts'
+export * from './terrain-facts'
+export * from './terrain-version-guard'
 export * from './texture-budget'
 export { guardTransversalHosts, type TransversalPolicy } from './transversal-host'
 export * from './tree'
@@ -244,6 +275,23 @@ const OPERATIONS = {
   get_site: getSite,
   lighting_facts: lightingFacts,
   place_building: placeBuilding,
+  set_site_lot: setSiteLot,
+  set_site_water: setSiteWater,
+  add_ramp: addRamp,
+  add_terrain_break: addTerrainBreak,
+  read_site_terrain: readSiteTerrain,
+  sample_terrain_line: sampleTerrainLine,
+  read_terrain_contours: readTerrainContours,
+  shape_site_terrain: shapeSiteTerrain,
+  carve_terrain_pad: carveTerrainPad,
+  grade_around_house: gradeAroundHouse,
+  describe_terrain_under_house: describeTerrainUnderHouse,
+  read_terrain_facts: readTerrainFacts,
+  seat_house: seatHouse,
+  set_terrain_plane: setTerrainPlane,
+  grade_along_line: gradeAlongLine,
+  add_steps_to_ground: addStepsToGround,
+  add_terraces: addTerraces,
   ...ROOM_OPERATIONS,
   create_unit: createUnit,
   set_unit_members: setUnitMembers,
@@ -254,15 +302,20 @@ const OPERATIONS = {
   reorder_level: reorderLevel,
 } as const
 
-const SINGLE_OPERATIONS = keepingLinkedLevels(OPERATIONS, [
-  // These see to linked levels themselves, or write nothing a level could hide.
+// These see to linked levels themselves, or write nothing a level could hide; none makes ground.
+const UNGUARDED = [
   'add_dormer',
   'add_roof_element',
   'add_hedge',
   'add_planting',
   'duplicate_node',
   'move_node',
-])
+] as const
+
+const SINGLE_OPERATIONS = keepingLinkedLevels(
+  keepingTerrainVersion(OPERATIONS, UNGUARDED),
+  UNGUARDED,
+)
 
 // add_object is no single operation: its host compiles the module first, so it exists here only as
 // the batch's call, which places what the host built.

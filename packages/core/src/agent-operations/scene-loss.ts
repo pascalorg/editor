@@ -7,17 +7,19 @@ import { registerMeasureFamily } from './scene-measure'
 import { levelIdOf } from './scene-queries'
 import type { SceneNodes } from './types'
 
-/** Lights an edit took from the scene; absent when it took none. */
+/** Lights and terrain an edit took from the scene; absent when it took none. */
 export type SceneLoss = {
   /** Lights the scene gives, a linked storey's counted as its own. */
   lights?: { before: number; after: number }
   /** Luminaires still standing whose switch the edit turned off. */
   switchedOff?: string[]
+  terrainTiles?: number
 }
 
 /** A cut this small is an ordinary edit, whatever its share of a small scene. */
 const FEW_LIGHTS = 5
 const LIGHT_CUT = 0.3
+const TERRAIN_TILES = 20
 
 const cutsLights = (before: number, after: number) =>
   before - after >= FEW_LIGHTS && before - after > before * LIGHT_CUT
@@ -42,16 +44,19 @@ export function sceneLoss(before: SceneNodes, after: SceneNodes): SceneLoss | nu
   const was = untracked(before)
   const is = untracked(after)
   const switchedOff: string[] = []
+  let terrainTiles = 0
   for (const [id, node] of Object.entries(was)) {
     const now = is[id]
-    if (now && now !== node && switchedLight(node)?.on && !switchedLight(now)?.on)
-      switchedOff.push(id)
+    if (now === node) continue
+    if (!now) terrainTiles += node.type === 'terrain-tile' ? 1 : 0
+    else if (switchedLight(node)?.on && !switchedLight(now)?.on) switchedOff.push(id)
   }
   const lights = { before: sceneLights(was), after: sceneLights(is) }
-  if (!(switchedOff.length || lights.after < lights.before)) return null
+  if (!(switchedOff.length || terrainTiles || lights.after < lights.before)) return null
   return {
     ...(lights.after < lights.before ? { lights } : {}),
     ...(switchedOff.length ? { switchedOff } : {}),
+    ...(terrainTiles ? { terrainTiles } : {}),
   }
 }
 
@@ -119,7 +124,7 @@ function readJudgedLights(
 }
 
 /**
- * Refuses an edit that takes much of the scene's light, saying what goes, until its
+ * Refuses an edit that takes much of the scene's light or terrain, saying what goes, until its
  * caller acknowledges it. Read on the scene as `edit` leaves it, so what goes with a deleted
  * storey counts; the edit is tried on untracked nodes, and only what decides is then read from
  * `nodes`.
@@ -139,7 +144,7 @@ export function guardSceneLoss(
     if (affected.containers.size) readJudgedLights(nodes, 0, affected)
     return
   }
-  const { lights, switchedOff } = lost
+  const { lights, switchedOff, terrainTiles } = lost
   const losses: [LossGuard, string][] = []
   if (lights && cutsLights(lights.before, lights.after))
     losses.push([
@@ -153,6 +158,8 @@ export function guardSceneLoss(
     ])
   if (!acknowledge.includes('light_sources_cut') && (lights || affected.containers.size > 0))
     readJudgedLights(nodes, lights ? lights.before - lights.after : 0, affected)
+  if (terrainTiles && terrainTiles > TERRAIN_TILES)
+    losses.push(['terrain_tiles_deleted', `deletes ${terrainTiles} terrain tiles`])
   const unsaid = losses.filter(([code]) => !acknowledge.includes(code))
   if (!unsaid.length) return
   refuse(

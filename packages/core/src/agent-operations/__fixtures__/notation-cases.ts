@@ -370,6 +370,142 @@ export const NOTATION_CASES: NotationCase[] = [
       ['1.5 rad', 85.94366926962348],
     ],
   },
+  {
+    tool: 'add_ramp',
+    field: 'start[]',
+    readings: [
+      [1, 1],
+      ['100 cm', 1],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'segments[].end[]',
+    readings: [
+      [2, 2],
+      ['200 cm', 2],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'segments[].center[]',
+    readings: [
+      [-1, -1],
+      ['-100 cm', -1],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'segments[].sweep',
+    readings: [
+      [-QUARTER_TURN, -QUARTER_TURN],
+      ['180 deg', Math.PI],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'width',
+    readings: [
+      [1, 1],
+      ['100 cm', 1],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'startHeight',
+    readings: [
+      [0, 0],
+      ['50 cm', 0.5],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'endHeight',
+    readings: [
+      [-1, -1],
+      ['-150 cm', -1.5],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'thickness',
+    readings: [
+      [0.2, 0.2],
+      ['20 cm', 0.2],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'startTransition',
+    readings: [
+      [0, 0],
+      ['150 cm', 1.5],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'endTransition',
+    readings: [
+      [0, 0],
+      ['200 cm', 2],
+    ],
+  },
+  {
+    tool: 'add_ramp',
+    field: 'retainingHeight',
+    readings: [
+      [0, 0],
+      ['75 cm', 0.75],
+    ],
+  },
+  {
+    tool: 'shape_site_terrain',
+    field: 'area.radiusM',
+    readings: [
+      [2, 2],
+      ['250 cm', 2.5],
+    ],
+  },
+  {
+    tool: 'shape_site_terrain',
+    field: 'heightM',
+    readings: [
+      [-0.5, -0.5],
+      ['50 cm', 0.5],
+    ],
+  },
+  {
+    tool: 'shape_site_terrain',
+    field: 'softness',
+    readings: [
+      [0, 0],
+      ['25 cm', 0.25],
+    ],
+  },
+  {
+    tool: 'shape_site_terrain',
+    field: 'coast.waterLevelM',
+    readings: [
+      [0, 0],
+      ['-40 cm', -0.4],
+    ],
+  },
+  {
+    tool: 'shape_site_terrain',
+    field: 'coast.seabedDepthM',
+    readings: [
+      [20, 20],
+      ['30 ft', 9.144],
+    ],
+  },
+  {
+    tool: 'shape_site_terrain',
+    field: 'coast.beachWidthM',
+    readings: [
+      [0, 0],
+      ['40 ft', 12.192],
+    ],
+  },
 ]
 
 export const TREE_POINT_NOTATION_CASES: {
@@ -453,6 +589,26 @@ export const NOT_LENGTHS = new Set([
   'create_rooms.rooms[].doors[].t',
   'create_rooms.rooms[].windows[].t',
   // Ratios, a material's own properties, a duration.
+  'set_site_water.opacity',
+  // Pointer strength of a brush stroke, and plan positions and grid steps its description gives in metres.
+  'shape_site_terrain.strength',
+  'shape_site_terrain.area.x',
+  'shape_site_terrain.area.z',
+  'read_site_terrain.cellM',
+  'read_terrain_contours.intervalM',
+  'sample_terrain_line.stepM',
+  // A batter's run: horizontal metres per metre of height (2 is 1:2), a ratio.
+  'grade_around_house.run',
+  'seat_house.run',
+  'grade_along_line.run',
+  'add_terraces.run',
+  'shape_site_terrain.coast.run',
+  'add_terraces.stepsAt',
+  // A fall or a grade, in percent.
+  'seat_house.padFallPercent',
+  'grade_along_line.maxSlopePercent',
+  'add_ramp.maxSlopePercent',
+  'shape_site_terrain.coast.beachSlopePercent',
   'view_scene.camera.aspect',
   // Inline paint carries the native material schema, including its shader parameters
   // (film thickness in nm, anisotropy rotation in radians) and optical coefficients.

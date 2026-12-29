@@ -84,7 +84,9 @@ const DEFAULT_ROLES: Record<string, readonly string[]> = {
   door: ['panel', 'frame'],
   window: ['frame'],
   'roof-segment': ['glazing-frame', 'glazing-solid'],
+  'terrain-break': ['face'],
   block: ['body'],
+  site: ['ground'],
 }
 
 /** The roles painted without one named: the kind's defaults, or the one surface it has. */

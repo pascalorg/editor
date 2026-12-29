@@ -21,6 +21,7 @@ import {
   prepareSlabPolygonContext,
   slabPolygonContextForLevel,
 } from '../lib/slab-polygon'
+import { slabElevationUnder } from '../lib/slab-terrain'
 import {
   type AnyNode,
   getScaledDimensions,
@@ -94,7 +95,11 @@ export function resolvePureFloorSupportSlab(
   level: LevelNode,
   footprint: FloorSupportFootprint,
 ): PureFloorSupportResult | null {
-  return selectFromPreparedSupportSlabs(preparedFloorSlabs(slabReads(nodes), level), footprint)
+  return selectFromPreparedSupportSlabs(
+    preparedFloorSlabs(slabReads(nodes), level),
+    footprint,
+    slabElevationUnder(nodes, footprint.position),
+  )
 }
 
 /**
@@ -156,12 +161,16 @@ export function floorObjectObservations(
       floor = createPreparedSupportSlabIndex(preparedFloorSlabs(reads, level))
       floors.set(level.id, floor)
     }
-    const support = selectFromPreparedSupportSlabs(floor, {
-      position: item.position,
-      dimensions: getScaledDimensions(item),
-      rotation: item.rotation,
-      supportSlabId: item.supportSlabId,
-    })
+    const support = selectFromPreparedSupportSlabs(
+      floor,
+      {
+        position: item.position,
+        dimensions: getScaledDimensions(item),
+        rotation: item.rotation,
+        supportSlabId: item.supportSlabId,
+      },
+      slabElevationUnder(reads.nodes, item.position),
+    )
     if (!support || !detectSlabDoubleOffset(item.position[1], support.elevation)) continue
 
     observations.push({
