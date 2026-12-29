@@ -20,7 +20,7 @@ import { pipeFittingLegLength } from '../pipe-fitting/ports'
 const MIN_TURN_RAD = (15 * Math.PI) / 180
 /** Elbows top out at 90°; anything sharper (doubling back) gets no
  *  fitting. Half a degree of slack absorbs float noise on right angles. */
-const MAX_TURN_RAD = (90.5 * Math.PI) / 180
+export const MAX_TURN_RAD = (90.5 * Math.PI) / 180
 
 type Point = [number, number, number]
 

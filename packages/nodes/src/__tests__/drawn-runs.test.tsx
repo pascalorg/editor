@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -20,8 +20,12 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { BoxGeometry, Mesh, MeshBasicMaterial } from 'three'
+import { planDuctLeg } from '../duct-segment/draw-plan'
+import { planPipeLeg } from '../pipe-segment/draw-plan'
+import { createDuctRunEndCap, createPipeRunEndCap } from '../shared/automatic-run-end-cap'
 import { type DrawnView, openView, storey } from './drawn-views'
 import { installEditorScene, level } from './editor-scene'
+import { linkedPortFixture } from './linked-ports'
 
 type At = [number, number]
 type Point = [number, number, number]
@@ -109,6 +113,59 @@ function recorder(entries: AnyNode[]) {
   }
   return { graph, ids }
 }
+
+for (const run of [
+  PipeSegmentNode.parse({ path: [origin, right] }),
+  DuctSegmentNode.parse({ path: [origin, right] }),
+])
+  test(`${run.type} side previews do not rescan an unindexed document for caps`, () => {
+    let scans = 0
+    const nodes = new Proxy(
+      { [run.id]: run },
+      {
+        ownKeys(target) {
+          scans++
+          return Reflect.ownKeys(target)
+        },
+      },
+    )
+    for (const z of [3, 4, 5]) {
+      const input = {
+        parentId: level.id,
+        nodes,
+        surface: null,
+        id: (kind: string, role: string) => `${kind}_${role}`,
+        start: {
+          point: center,
+          port: null,
+          body: { nodeId: run.id, segmentIndex: 0, point: center },
+        },
+        sample: { point: [2, 0, z] as Point, port: null, body: null },
+      }
+      const plan =
+        'pipeMaterial' in run
+          ? planPipeLeg({
+              ...input,
+              options: {
+                diameter: run.diameter,
+                system: run.system,
+                pipeMaterial: run.pipeMaterial,
+                grade: null,
+              },
+            })
+          : planDuctLeg({
+              ...input,
+              options: {
+                shape: run.shape,
+                width: run.width,
+                height: run.height,
+                diameter: run.diameter,
+              },
+            })
+      expect(plan.runs).toHaveLength(1)
+    }
+    expect(scans).toBeLessThanOrEqual(1)
+  })
 
 for (const kind of ['pipe-segment', 'duct-segment'] as const)
   for (const [layout, pane] of views) {
@@ -476,6 +533,157 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
       const branch = () => leg('branch', [2, 0, 2 + trim], far)
       const branchCap = () => cap('branch', 'end', [2, 0, 4 + depth], zEnd)
       const approachCap = () => cap('approach', 'start', [2, 0, -depth], zStart)
+
+      function capped(path: Point[]) {
+        const run = segment.parse({ parentId: level.id, shape: 'rect', path })
+        const end = 'pipeMaterial' in run ? createPipeRunEndCap(run)! : createDuctRunEndCap(run)!
+        end.parentId = level.id
+        end.containedIn = level.id
+        return { run, end }
+      }
+
+      for (const square of [false, true])
+        test(
+          square
+            ? 'own capped end takes a right-angle return on the split tail'
+            : 'own capped end refuses a turn sharper than an elbow',
+          async () => {
+            const corner: Point = [4, 0, 4]
+            const { run, end } = capped(
+              square ? [origin, right, corner, far] : [origin, right, corner],
+            )
+            const v = await open(Object.values(linkedPortFixture({ [run.id]: run, [end.id]: end })))
+            const before = structuredClone(nodes())
+            await v.click([2, 2])
+            await v.click([square ? 2 : 4, 4])
+            if (!square) {
+              next(center)
+              expect(steps()).toBe(0)
+            } else {
+              next([2, 0, 4 - trim])
+              expect(steps()).toBe(1)
+              expect(nodes()[end.id]).toBeUndefined()
+              const tail = Object.values(nodes()).find((n) => 'path' in n && n.path?.length === 4)
+              expect(saved(tail)).toMatchObject({
+                path: saved([[2 + trim, 0, 2], right, corner, [2 + trim, 0, 4]]),
+                links: [
+                  { port: 'end', targetPort: 'inlet' },
+                  { port: 'start', targetPort: 'outlet' },
+                ],
+              })
+              await v.key('z', { metaKey: true, code: 'KeyZ' })
+            }
+            expect(nodes()).toEqual(before)
+          },
+        )
+
+      async function oldSplit(linked = true) {
+        const { run: head, end: headCap } = capped([origin, right])
+        const { run, end } = capped([
+          [5, 0, 2],
+          [8, 0, 2],
+        ])
+        end.metadata.automaticRunEndCapOwnerId = head.id
+        const parts = { [run.id]: run, [end.id]: end }
+        const v = await open([
+          head,
+          headCap,
+          ...Object.values(linked ? linkedPortFixture(parts) : parts),
+        ])
+        return { v, head, headCap, run, end }
+      }
+
+      test('old split transfers the linked cap when the tail splits again', async () => {
+        const { v, run, end } = await oldSplit()
+        await v.click([6, 2])
+        await v.click([6, 4])
+        const owner = nodes()[end.id]!.metadata.automaticRunEndCapOwnerId as AnyNodeId
+        expect(owner).not.toBe(run.id)
+        expect(saved(nodes()[owner])).toMatchObject({
+          path: saved([
+            [6 + trim, 0, 2],
+            [8, 0, 2],
+          ]),
+        })
+        expect(nodes()[end.id]).toMatchObject({ links: [{ target: owner, targetPort: 'end' }] })
+      })
+
+      test('old split keeps the linked cap if a peer deletes the head', async () => {
+        const { head, run, end } = await oldSplit()
+        await act(async () => {
+          useScene.getState().deleteNode(head.id)
+        })
+        expect(nodes()[end.id]).toMatchObject({ links: [{ target: run.id, targetPort: 'end' }] })
+      })
+
+      for (const linked of [true, false])
+        test(`old split keeps its far cap when the head splits again (${linked ? 'linked' : 'unlinked'})`, async () => {
+          const { v, head, headCap, run, end } = await oldSplit(linked)
+          const before = structuredClone(nodes())
+          await v.click([2, 2])
+          await v.click([2, 4])
+          expect(steps()).toBe(1)
+          // Both caps named the head. Only its coincident, unlinked cap goes to the new tail.
+          const tail = nodes()[headCap.id]!.metadata.automaticRunEndCapOwnerId as AnyNodeId
+          expect(tail).not.toBe(head.id)
+          expect(nodes()[headCap.id]).toMatchObject({
+            links: [{ target: tail, targetPort: 'end' }],
+          })
+          expect(nodes()[end.id]).toMatchObject({
+            position: end.position,
+            metadata: { automaticRunEndCapOwnerId: linked ? run.id : head.id },
+          })
+          if (linked) {
+            expect(nodes()[end.id]).toMatchObject({
+              links: [{ target: run.id, targetPort: 'end' }],
+            })
+            await v.key('Escape')
+            await v.click([8, 2])
+            await v.click([10, 2])
+            expect(nodes()[end.id]).toBeUndefined()
+            await v.key('z', { metaKey: true, code: 'KeyZ' })
+          }
+          await v.key('z', { metaKey: true, code: 'KeyZ' })
+          expect(nodes()).toEqual(before)
+        })
+
+      test('unchanged preview survives a render with equivalent settings', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.move([2, 2])
+        const ports = spyOn(nodeRegistry.get(kind)!, 'ports')
+        try {
+          await act(async () => {
+            const { toolDefaults } = useEditor.getState()
+            useEditor.setState({
+              toolDefaults: { ...toolDefaults, [kind]: { ...toolDefaults[kind] } },
+            })
+          })
+          expect(ports).not.toHaveBeenCalled()
+          await v.key('h')
+          expect(ports).toHaveBeenCalled()
+        } finally {
+          ports.mockRestore()
+        }
+      })
+
+      if (!pipe)
+        test('a vanished end port refuses Enter and leaves the start ready to retry', async () => {
+          const target = main(center, right)
+          const v = await open([target])
+          await v.click([0, 2])
+          await v.move([2, 2])
+          await act(async () => {
+            useScene.getState().deleteNode(target.id)
+          })
+          const afterDelete = steps()
+          await v.key('Enter')
+          next(origin)
+          v.graph([])
+          expect(steps()).toBe(afterDelete)
+          await v.click([2, 2])
+          v.graph(straight(), both)
+        })
 
       test('a side tap preserves the tail hangers and transfers the existing far cap', async () => {
         const v = await open()

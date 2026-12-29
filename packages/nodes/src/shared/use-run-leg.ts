@@ -13,7 +13,8 @@ import {
   runDistanceSquared,
   useDistributionRunTool,
 } from '@pascal-app/editor/distribution'
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { isRunEndCapPort } from './automatic-run-end-cap'
 import { type RunHangerTool, useRunHangerMode } from './run-hanger-mode'
 import type { RunInput, RunPlan } from './run-leg'
@@ -44,7 +45,7 @@ type Leg = Parameters<DistributionRunToolConfig['commit']>[0]
 /** The existing pointer tool owns the draft. Only successful writes advance it. */
 export function useRunLeg<O, R extends AnyNode, F extends AnyNode>(
   plan: (input: RunInput<O, F>) => RunPlan<R, F>,
-  options: O & Record<string, unknown>,
+  settings: O & Record<string, unknown>,
   seed: (RunConnection & { promotedFitting?: F }) | null,
   systems: readonly string[],
   radius: number,
@@ -61,22 +62,25 @@ export function useRunLeg<O, R extends AnyNode, F extends AnyNode>(
   const { activeLevelId, sceneApi } = useRegistryToolContext()
   const ids = useRef(new Map<string, string>())
   const promotion = useRef(seed?.promotedFitting)
-  const id = (kind: string, role: string) => {
-    const key = `${kind}/${role}`
-    if (!ids.current.has(key)) ids.current.set(key, generateId(kind))
-    return ids.current.get(key)!
-  }
-  const propose = (nodes: ReturnType<typeof sceneApi.nodes>, leg: Leg) =>
-    plan({
-      nodes,
-      parentId: activeLevelId,
-      options,
-      id,
-      promotion: promotion.current,
-      start: { point: leg.start, ...leg.startConnection },
-      sample: { point: leg.end, ...leg.endConnection },
-      surface: leg.surfaceTarget,
-    })
+  const options = useShallow((value: typeof settings) => value)(settings)
+  const propose = useCallback(
+    (nodes: ReturnType<typeof sceneApi.nodes>, leg: Leg) =>
+      plan({
+        nodes,
+        parentId: activeLevelId,
+        options,
+        id(kind, role) {
+          const key = `${kind}/${role}`
+          if (!ids.current.has(key)) ids.current.set(key, generateId(kind))
+          return ids.current.get(key)!
+        },
+        promotion: promotion.current,
+        start: { point: leg.start, ...leg.startConnection },
+        sample: { point: leg.end, ...leg.endConnection },
+        surface: leg.surfaceTarget,
+      }),
+    [activeLevelId, options, plan],
+  )
   const { toolName } = config
   const levelId = activeLevelId ?? undefined
   const initial = seed?.port?.position ?? seed?.body?.point
@@ -124,15 +128,14 @@ export function useRunLeg<O, R extends AnyNode, F extends AnyNode>(
       promotion.current = undefined
     }
   }, [run.start])
-  const previewPlan =
-    activeLevelId && run.start && run.cursor && runDistanceSquared(run.start, run.cursor) >= 1e-8
-      ? propose(sceneApi.nodes(), {
-          start: run.start,
-          end: run.cursor,
-          startConnection: run.startConnection,
-          endConnection: run.endConnection,
-          surfaceTarget: run.surfaceTarget,
-        })
-      : null
+  const { start, cursor, startConnection, endConnection, surfaceTarget } = run
+  const nodes = sceneApi.nodes()
+  const previewPlan = useMemo(
+    () =>
+      activeLevelId && start && cursor && runDistanceSquared(start, cursor) >= 1e-8
+        ? propose(nodes, { start, end: cursor, startConnection, endConnection, surfaceTarget })
+        : null,
+    [activeLevelId, start, cursor, startConnection, endConnection, surfaceTarget, nodes, propose],
+  )
   return { ...run, previewPlan }
 }

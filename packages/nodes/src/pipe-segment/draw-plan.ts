@@ -63,7 +63,7 @@ export function planPipeLeg(
         pipeMaterial,
         id('pipe-fitting', `${role}-elbow`),
       )
-      return { bend: trimBend(owner, port, bend, 0.05) }
+      return { bend: trimBend(joins.splits, owner, port, bend, 0.05) }
     }
     return {
       collar: planPipeCollarConnection(
@@ -113,14 +113,14 @@ export function planPipeLeg(
       wallAttachment: attachment(input.surface, from, to, diameter / 2),
     }),
   )
-  const { caps, removals } = runCaps(input, runs, 'pipe-fitting', createPipeRunEndCap)
+  const caps = runCaps(input, runs, 'pipe-fitting', createPipeRunEndCap)
   const ends = [
     ...(a.collar?.fittings ?? []),
     ...(b.collar?.fittings ?? []),
     ...bends.map((bend) => bend.fitting),
   ]
   const ordered = [...ends, ...joins.splits.flatMap((s) => [s.fitting, s.tail]), ...runs, ...caps]
-  const changes = [...bends.map((bend) => bend.trim), ...joins.splits.flatMap((s) => s.changes)]
+  const changes = bends.flatMap((bend) => bend.trim)
   if (promotion) {
     const { id, name, fittingType, rotation, diameter2 } = promotion
     changes.unshift({ id, data: { name, fittingType, rotation, diameter2 } })
@@ -131,7 +131,7 @@ export function planPipeLeg(
     [...ends, ...joins.splits.map((s) => s.fitting), ...caps],
     ordered,
     changes,
-    removals,
+    joins.splits,
     !!a.collar,
   )
 }

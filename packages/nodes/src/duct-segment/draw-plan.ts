@@ -2,8 +2,10 @@ import {
   type AnyNode,
   type DuctFittingNode,
   DuctSegmentNode,
+  linkPorts,
   nodeRegistry,
   portDistributionRole,
+  portsCoincide,
   TUNING,
 } from '@pascal-app/core'
 import type { RunPoint, ScenePort } from '@pascal-app/editor/distribution'
@@ -198,11 +200,14 @@ export function planDuctLeg(
   const at = (port: ScenePort | null, away: RunPoint, role: string) => {
     if (!port) return {}
     const owner = nodes[port.nodeId]
+    const live = owner && linkPorts(owner)?.find((p) => p.id === port.id)
+    if (!live || !portsCoincide(live, port, 1e-6))
+      return { error: 'The connection moved or disappeared. Select the collar again.' }
     const source = inheritProfile(port, nodes)
     const axis = new Vector3(...away)
     const straight = axis.dot(new Vector3(...port.direction).normalize()) >= 0.9999
     const fixed = fixedDuctCollar(owner)
-    if (owner && fixed) {
+    if (fixed) {
       if (port.system !== system)
         return { error: 'Use the same supply or return system as the collar.' }
       if (linkedScenePorts(owner, port.id, nodes).length)
@@ -215,6 +220,7 @@ export function planDuctLeg(
     }
     const bend = isPortKind(owner, 'duct-segment')
       ? trimBend(
+          joins.splits,
           owner,
           port,
           planElbowAtPort(port, away, source ?? profile, id('duct-fitting', `${role}-elbow`)),
@@ -274,7 +280,7 @@ export function planDuctLeg(
       wallAttachment: attachment(input.surface, from, to, ductSurfaceClearanceM(profile, true)),
     }),
   )
-  const { caps, removals } = runCaps(input, runs, 'duct-fitting', createDuctRunEndCap)
+  const caps = runCaps(input, runs, 'duct-fitting', createDuctRunEndCap)
   const fittings = [
     ...bends.map((bend) => bend.fitting),
     ...[a.adapter, b.adapter].flatMap((adapter) => (adapter ? [adapter.fitting] : [])),
@@ -282,8 +288,7 @@ export function planDuctLeg(
     ...caps,
   ]
   const changes = [
-    ...bends.map((bend) => bend.trim),
-    ...joins.splits.flatMap((s) => s.changes),
+    ...bends.flatMap((bend) => bend.trim),
     ...[a.realign, b.realign].flatMap((plan) => (plan ? [plan.update] : [])),
   ]
   if (promotion) {
@@ -300,7 +305,7 @@ export function planDuctLeg(
     fittings,
     [...fittings, ...joins.splits.map((s) => s.tail), ...runs],
     changes,
-    removals,
+    joins.splits,
     !!a.fixed,
   )
 }

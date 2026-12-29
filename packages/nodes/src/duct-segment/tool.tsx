@@ -10,7 +10,7 @@ import {
 } from '@pascal-app/editor'
 import { DistributionRunCursor, stepNominalRunSize } from '@pascal-app/editor/distribution'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { type Group, Vector3 } from 'three'
+import { Vector3 } from 'three'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import type { DuctProfile as DraftProfile } from '../shared/auto-fitting'
 import { ConnectionFeedback } from '../shared/connection-feedback'
@@ -35,7 +35,6 @@ const DUCT_DIAMETERS_M = [4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20].map((size) =
 
 const DuctSegmentTool = () => {
   const { activeLevelId, sceneApi, unit } = useRegistryToolContext()
-  const cursorRef = useRef<Group>(null)
   const [continuationSeed] = useState(currentDuctContinuationSeed)
   const settings = useEditor((state) => state.toolDefaults['duct-segment'])
   const toolDefaults = settings as Partial<DraftProfile> | undefined
@@ -196,7 +195,6 @@ const DuctSegmentTool = () => {
       <DistributionRunCursor
         verticalActive={run.verticalActive}
         cursor={run.cursor}
-        cursorRef={cursorRef}
         directionMode={run.directionMode}
         routingMode={run.routingMode}
         extraParts={extraParts}
