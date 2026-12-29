@@ -1,6 +1,6 @@
 import { area, intersection, union } from './polygon-boolean'
 import type { Point2D } from './polygon-union'
-import { heightAtSample, type TerrainField } from './terrain-field'
+import { heightAt, heightAtSample, type TerrainField } from './terrain-field'
 
 /** Pieces smaller than this (m²) are the clip's rounding, not ground. */
 const MIN_PIECE_AREA = 0.01
@@ -43,43 +43,100 @@ export function groundOverPart(
   const { spacing } = field
   const xs = plate.map(([x]) => x)
   const zs = plate.map(([, z]) => z)
-  const firstCol = Math.floor((Math.min(...xs) - originX) / spacing)
-  const lastCol = Math.floor((Math.max(...xs) - originX) / spacing)
-  const firstRow = Math.floor((Math.min(...zs) - originZ) / spacing)
-  const lastRow = Math.floor((Math.max(...zs) - originZ) / spacing)
-  if ((lastCol - firstCol + 1) * (lastRow - firstRow + 1) > MAX_CELLS) return [[...plate]]
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minZ = Math.min(...zs)
+  const maxZ = Math.max(...zs)
+  const rawFirstCol = Math.floor((minX - originX) / spacing)
+  const rawLastCol = Math.floor((maxX - originX) / spacing)
+  const rawFirstRow = Math.floor((minZ - originZ) / spacing)
+  const rawLastRow = Math.floor((maxZ - originZ) / spacing)
+  const canUseFieldX =
+    Number.isSafeInteger(rawFirstCol) &&
+    Number.isSafeInteger(rawLastCol + 1) &&
+    originX + spacing !== originX
+  const canUseFieldZ =
+    Number.isSafeInteger(rawFirstRow) &&
+    Number.isSafeInteger(rawLastRow + 1) &&
+    originZ + spacing !== originZ
+  const localFirstCol = Math.floor(minX / spacing)
+  const localLastCol = Math.floor(maxX / spacing)
+  const localFirstRow = Math.floor(minZ / spacing)
+  const localLastRow = Math.floor(maxZ / spacing)
+  const canUseLocalX =
+    Number.isSafeInteger(localFirstCol) &&
+    Number.isSafeInteger(localLastCol + 1) &&
+    minX + spacing !== minX &&
+    maxX + spacing !== maxX
+  const canUseLocalZ =
+    Number.isSafeInteger(localFirstRow) &&
+    Number.isSafeInteger(localLastRow + 1) &&
+    minZ + spacing !== minZ &&
+    maxZ + spacing !== maxZ
+  if ((!canUseFieldX && !canUseLocalX) || (!canUseFieldZ && !canUseLocalZ)) {
+    return heightAt(field, (minX + maxX) / 2, (minZ + maxZ) / 2) > above ? [[...plate]] : []
+  }
+  const firstCol = canUseFieldX ? rawFirstCol : localFirstCol
+  const lastCol = canUseFieldX ? rawLastCol : localLastCol
+  const firstRow = canUseFieldZ ? rawFirstRow : localFirstRow
+  const lastRow = canUseFieldZ ? rawLastRow : localLastRow
+  const gridOriginX = canUseFieldX ? originX : 0
+  const gridOriginZ = canUseFieldZ ? originZ : 0
+  const colCount = lastCol - firstCol + 1
+  const rowCount = lastRow - firstRow + 1
+  if (!(colCount > 0 && rowCount > 0) || colCount * rowCount > MAX_CELLS) return [[...plate]]
+  const readGrid =
+    canUseFieldX && canUseFieldZ
+      ? (col: number, row: number) => heightAtSample(field, col, row)
+      : (col: number, row: number) =>
+          heightAt(field, gridOriginX + col * spacing, gridOriginZ + row * spacing)
+
+  const rowWidth = colCount + 1
+  let prevRow = new Float64Array(rowWidth)
+  let currRow = new Float64Array(rowWidth)
+  for (let i = 0; i < rowWidth; i += 1) {
+    prevRow[i] = readGrid(firstCol + i, firstRow) - above
+  }
 
   const pieces: Point2D[][] = []
   for (let row = firstRow; row <= lastRow; row += 1) {
-    const z0 = originZ + row * spacing
+    const z0 = gridOriginZ + row * spacing
     const z1 = z0 + spacing
-    let runStart = -1
+    for (let i = 0; i < rowWidth; i += 1) {
+      currRow[i] = readGrid(firstCol + i, row + 1) - above
+    }
+    let runStart: number | null = null
     const closeRun = (col: number) => {
-      if (runStart < 0) return
-      const x0 = originX + runStart * spacing
-      const x1 = originX + col * spacing
+      if (runStart === null) return
+      const x0 = gridOriginX + runStart * spacing
+      const x1 = gridOriginX + col * spacing
       pieces.push([
         [x0, z0],
         [x1, z0],
         [x1, z1],
         [x0, z1],
       ])
-      runStart = -1
+      runStart = null
     }
     for (let col = firstCol; col <= lastCol; col += 1) {
-      const x0 = originX + col * spacing
-      const x1 = x0 + spacing
-      const c00 = { x: x0, z: z0, f: heightAtSample(field, col, row) - above }
-      const c10 = { x: x1, z: z0, f: heightAtSample(field, col + 1, row) - above }
-      const c01 = { x: x0, z: z1, f: heightAtSample(field, col, row + 1) - above }
-      const c11 = { x: x1, z: z1, f: heightAtSample(field, col + 1, row + 1) - above }
-      const over = [c00, c10, c01, c11].filter((corner) => corner.f > 0).length
+      const i = col - firstCol
+      const f00 = prevRow[i] ?? 0
+      const f10 = prevRow[i + 1] ?? 0
+      const f01 = currRow[i] ?? 0
+      const f11 = currRow[i + 1] ?? 0
+      const over = (f00 > 0 ? 1 : 0) + (f10 > 0 ? 1 : 0) + (f01 > 0 ? 1 : 0) + (f11 > 0 ? 1 : 0)
       if (over === 4) {
-        if (runStart < 0) runStart = col
+        if (runStart === null) runStart = col
         continue
       }
       closeRun(col)
       if (over === 0) continue
+      const x0 = gridOriginX + col * spacing
+      const x1 = x0 + spacing
+      const c00 = { x: x0, z: z0, f: f00 }
+      const c10 = { x: x1, z: z0, f: f10 }
+      const c01 = { x: x0, z: z1, f: f01 }
+      const c11 = { x: x1, z: z1, f: f11 }
       for (const triangle of [
         [c00, c10, c01],
         [c11, c01, c10],
@@ -89,6 +146,9 @@ export function groundOverPart(
       }
     }
     closeRun(lastCol + 1)
+    const swap = prevRow
+    prevRow = currRow
+    currRow = swap
   }
   if (pieces.length === 0) return []
 

@@ -8,6 +8,7 @@ import {
   slidingTrackZ,
 } from '../../lib/door-sliding'
 import { openingHostFacing } from '../../lib/opening-casing'
+import { isCircularOpening } from '../../lib/opening-cutout'
 import { getOpeningFloorDatum } from '../../lib/opening-floor-datum'
 import { resolveOpeningFrameDepth } from '../../lib/opening-frame-depth'
 import type { AnyNode, DoorNode, WallNode, WindowNode } from '../../schema'
@@ -146,7 +147,7 @@ function doorFrame(wall: WallNode, door: DoorNode, yc: number, out: Prism[]) {
       rect(pose, -w / 2, w / 2, -half, half),
       common,
     )
-  if (door.threshold)
+  if (door.threshold && !isCircularOpening(door))
     push(
       out,
       `${door.id}#threshold`,

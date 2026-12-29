@@ -180,6 +180,41 @@ export function coveredBelowGradeFootprints(nodes: Record<AnyNodeId, AnyNode>): 
 /** Ground this little over a floor counts as level with it, not over it: the terrain's centimetre steps. */
 const OVER_FLOOR_EPSILON = 0.005
 const overFloorsMemo = new WeakMap<object, Point2D[][]>()
+const overFloorCutsMemo = new WeakMap<object, TerrainOverFloorCut[]>()
+
+/** A part of a floor plate that the terrain stands over, and the world height of the slab's top. */
+export type TerrainOverFloorCut = {
+  slabId: SlabNode['id']
+  ring: Point2D[]
+  floorY: number
+}
+
+/** {@link terrainOverFloors} slab by slab, with the floor each part is cut down to. */
+export function terrainOverFloorCuts(nodes: Record<AnyNodeId, AnyNode>): TerrainOverFloorCut[] {
+  const hit = overFloorCutsMemo.get(nodes)
+  if (hit) return hit
+  const elevations = getLevelElevations(nodes)
+  const cuts: TerrainOverFloorCut[] = []
+  for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
+    if (level.visible === false) continue
+    const field = terrainFieldOverLevel(nodes, level)
+    const plane = field ? levelPlaneWorldY(nodes, level.id) : null
+    if (!field || plane === null) continue
+    const buildingId = elevations.get(level.id)?.buildingId
+    const building = buildingId ? nodes[buildingId as AnyNodeId] : undefined
+    const placed = building?.type === 'building' ? building : null
+    for (const slab of levelSlabs(nodes, level)) {
+      if (slab.recessed === true || isSiteFlatwork(slab)) continue
+      if (slab.visible === false) continue
+      const plate = slab.polygon.map(([x, z]) => levelLocalToWorldXZ(placed, x, z))
+      const floorY = plane + slab.elevation
+      for (const ring of groundOverPart(plate, field, floorY + OVER_FLOOR_EPSILON))
+        if (ring.length >= 3) cuts.push({ slabId: slab.id, ring, floorY })
+    }
+  }
+  overFloorCutsMemo.set(nodes, cuts)
+  return cuts
+}
 
 /**
  * The part of every floor plate the rendered terrain stands over, in the site's plan: each visible
@@ -193,24 +228,7 @@ const overFloorsMemo = new WeakMap<object, Point2D[][]>()
 export function terrainOverFloors(nodes: Record<AnyNodeId, AnyNode>): Point2D[][] {
   const hit = overFloorsMemo.get(nodes)
   if (hit) return hit
-  const elevations = getLevelElevations(nodes)
-  const pieces: Point2D[][] = []
-  for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
-    if (level.visible === false) continue
-    const field = terrainFieldOverLevel(nodes, level)
-    const plane = field ? levelPlaneWorldY(nodes, level.id) : null
-    if (!field || plane === null) continue
-    const buildingId = elevations.get(level.id)?.buildingId
-    const building = buildingId ? nodes[buildingId as AnyNodeId] : undefined
-    const placed = building?.type === 'building' ? building : null
-    for (const slab of levelSlabs(nodes, level)) {
-      if (slab.recessed === true || isSiteFlatwork(slab)) continue
-      if (slab.visible === false) continue
-      const plate = slab.polygon.map(([x, z]) => levelLocalToWorldXZ(placed, x, z))
-      pieces.push(...groundOverPart(plate, field, plane + slab.elevation + OVER_FLOOR_EPSILON))
-    }
-  }
-  const rings = union(pieces)
+  const rings = union(terrainOverFloorCuts(nodes).map((cut) => cut.ring))
     .filter((polygon) => polygon.holes.length === 0)
     .map((polygon) => polygon.outer)
   overFloorsMemo.set(nodes, rings)

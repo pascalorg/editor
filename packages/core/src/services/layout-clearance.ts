@@ -1,3 +1,9 @@
+import {
+  apartOnShelf,
+  blockedByOccupied,
+  occupiedSolids,
+} from '../agent-operations/occupied-solids'
+import { withStackedReliefs } from '../agent-operations/stacked-reliefs'
 import { jointReach, partMoves } from '../procedural-items/joints'
 import type { ProceduralItemNode } from '../procedural-items/node'
 import { isFurnishing } from '../procedural-items/node-frames'
@@ -61,7 +67,7 @@ import {
   roundBox,
   roundMm,
 } from './plan-clearance'
-import { distanceToSegment, pointInPolygon, type Vec2 } from './plan-geometry'
+import { convexHull, distanceToSegment, pointInPolygon, type Vec2 } from './plan-geometry'
 import { CEILING_DRAW_OFFSET } from './storey'
 
 export {
@@ -74,6 +80,7 @@ export {
   proceduralNodePlanAabb,
   resolveNodeLevelId,
 } from './door-clearance'
+export { scriptItemToLevel } from './script-item-place'
 
 /** Minimum free space (m) required between item footprints. */
 export const DEFAULT_ITEM_GAP = 0.08
@@ -277,22 +284,11 @@ export function scriptItemBoundsInLevel(
     return { levelId: model.levelId, bounds: boundsOf(model.corners), corners: model.corners }
 }
 
-/**
- * Where a script item's own model space stands in its level: maps a point of its manifest (its
- * bounds, parts, surfaces) to the level's frame, through the corrective asset pose and the item's
- * node pose the renderer applies. Undefined where the bounds cannot be resolved.
- */
-export function scriptItemToLevel(
-  node: ItemNode,
-  nodes: Record<string, AnyNode>,
-): ((point: [number, number, number]) => [number, number, number]) | undefined {
-  return modelInLevel(node, nodes)?.toLevel
-}
-
 function resolveItemSolidsInLevel(
   node: ItemNode,
   nodes: Record<string, AnyNode>,
   frameCache?: Map<string, Frame>,
+  read: typeof manifestSolids | typeof occupiedSolids = manifestSolids,
 ): ItemSolid[] | null {
   const manifest = node.source?.manifest
   if (
@@ -306,7 +302,7 @@ function resolveItemSolidsInLevel(
   if (!model || !isPlanarUpAxis(model.pose)) return null
   const { toLevel } = model
   try {
-    const solids = manifestSolids(manifest, toLevel)
+    const solids = read(manifest, toLevel)
     return solids?.every((solid) => Number.isFinite(solid.y0) && Number.isFinite(solid.y1))
       ? solids
       : null
@@ -330,7 +326,9 @@ export function itemSolidsInLevel(
 
 /**
  * Doors blocked by furniture. An item is its box, as tall as its heights say (a pendant over the door
- * is above its leaf); wall panelling alone is its real strips (see `findItemItemCollisions`).
+ * is above its leaf); wall panelling alone is its real strips (see `findItemItemCollisions`). A script
+ * of several parts whose box reaches a door blocks it only when one of the parts does: a gutter along
+ * both sides of a nave leaves the transept doors between them clear.
  */
 export function findBlockedDoors(
   args: Parameters<typeof findBlockedDoorsByBox>[0],
@@ -343,7 +341,7 @@ export function findBlockedDoors(
   const frameCache = new Map<string, Frame>()
   const sweptCache = new Map<string, SweptProceduralBounds | null>()
   const finite = list.every((node) => isFurnishing(node) || finiteNumbers(node))
-  return findBlockedDoorsByBox({
+  const read: Parameters<typeof findBlockedDoorsByBox>[0] = {
     ...args,
     nodes: linkedList,
     aabbOf:
@@ -372,7 +370,11 @@ export function findBlockedDoors(
         (node?.type === 'procedural-item'
           ? proceduralHeightsInLevel(node, nodes, byId, finite, evalCache, frameCache, sweptCache)
           : itemHeightsInLevel(node, nodes, byId, finite)) ?? null),
-  })
+  }
+  if (!finite || args.solidsOf) return findBlockedDoorsByBox(read)
+  return blockedByOccupied(read, (node) =>
+    isWallDressing(node) ? null : resolveItemSolidsInLevel(node, nodes, frameCache, occupiedSolids),
+  )
 }
 
 /** Plan overlap, in square metres, from which two real shapes are overlapping: a touching edge or a boolean's sliver is not. */
@@ -539,41 +541,6 @@ function proceduralHeightsInLevel(
 
 /** How far an item may sink into what it stands on and still be resting on it, in metres. */
 export const STACK_TOLERANCE = 0.02
-
-function convexHull2D(points: readonly Vec2[]): [number, number][] {
-  if (points.length <= 1) return points.map(([x, z]) => [x, z])
-  const sorted = [...points].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]))
-  const unique = sorted.filter(
-    (pt, idx) => idx === 0 || pt[0] !== sorted[idx - 1]![0] || pt[1] !== sorted[idx - 1]![1],
-  )
-  if (unique.length <= 2) return unique.map(([x, z]) => [x, z])
-  const cross = (o: Vec2, a: Vec2, b: Vec2) =>
-    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-  const lower: Vec2[] = []
-  for (const pt of unique) {
-    while (
-      lower.length >= 2 &&
-      cross(lower[lower.length - 2]!, lower[lower.length - 1]!, pt) <= 0
-    ) {
-      lower.pop()
-    }
-    lower.push(pt)
-  }
-  const upper: Vec2[] = []
-  for (let i = unique.length - 1; i >= 0; i--) {
-    const pt = unique[i]!
-    while (
-      upper.length >= 2 &&
-      cross(upper[upper.length - 2]!, upper[upper.length - 1]!, pt) <= 0
-    ) {
-      upper.pop()
-    }
-    upper.push(pt)
-  }
-  lower.pop()
-  upper.pop()
-  return [...lower, ...upper].map(([x, z]) => [x, z])
-}
 
 function namedAttachmentSupportContext(
   host: ProceduralItemNode,
@@ -753,7 +720,7 @@ function resolveCachedHostShapeEntries(
       }
       const placed = localPoly.map(([lx, lz]) => place(lx, lz))
       const clipped = clipPolygonToAabb(placed, minX, maxX, minZ, maxZ)
-      const outer = convexHull2D(clipped.length >= 3 ? clipped : worldBox)
+      const outer = convexHull(clipped.length >= 3 ? clipped : worldBox)
       if (outer.length >= 3) {
         entries.push({
           localMinY: bYaw.min[1],
@@ -795,7 +762,7 @@ function resolveCachedHostShapeEntries(
         cache.set(cacheKey, null)
         return null
       }
-      let localPoly: Vec2[] = convexHull2D(pts.map((pt) => [pt[0], pt[2]] as Vec2))
+      let localPoly: Vec2[] = convexHull(pts.map((pt) => [pt[0], pt[2]] as Vec2))
       if (localPoly.length < 3) {
         localPoly = [
           [b0.min[0], b0.min[2]],
@@ -818,9 +785,9 @@ function resolveCachedHostShapeEntries(
       }
       const placed = localPoly.map(([lx, lz]) => place(lx, lz))
       const clipped = clipPolygonToAabb(placed, minX, maxX, minZ, maxZ)
-      outer = convexHull2D(clipped.length >= 3 ? clipped : worldBox)
+      outer = convexHull(clipped.length >= 3 ? clipped : worldBox)
     } else {
-      outer = convexHull2D(pts.map((pt) => place(pt[0], pt[2])))
+      outer = convexHull(pts.map((pt) => place(pt[0], pt[2])))
     }
     if (outer.length >= 3) {
       entries.push({
@@ -947,7 +914,7 @@ export function findItemItemCollisions(args: {
         corners = itemPlanCornersInLevel(model, byId, { nodes, frameCache })
       }
       if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
-      const hull = convexHull2D(corners)
+      const hull = convexHull(corners)
       if (hull.length < 3) return null
       const interval = heights.get(id)
       return [
@@ -1024,7 +991,7 @@ export function findItemItemCollisions(args: {
         localMaxY: number,
       ): boolean => {
         if (!corners.every((corner) => corner.every(Number.isFinite))) return false
-        const hull = convexHull2D(corners)
+        const hull = convexHull(corners)
         if (hull.length < 3) return false
         let minX = Number.POSITIVE_INFINITY
         let maxX = Number.NEGATIVE_INFINITY
@@ -1242,7 +1209,7 @@ export function findItemItemCollisions(args: {
         evaluated,
       })
       if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
-      const hull = convexHull2D(corners)
+      const hull = convexHull(corners)
       if (hull.length < 3) return null
       return [
         {
@@ -1505,6 +1472,7 @@ export function findItemItemCollisions(args: {
           outcome = { violation, reading: boxReading(reportAabbA, reportAabbB, pairGap) }
         }
       }
+      if (apartOnShelf(ownNode(nodes, a.id), ownNode(nodes, b.id), nodes)) continue
       collisions.push({
         aId: a.id,
         bId: b.id,
@@ -1981,5 +1949,5 @@ export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
   }
 
   // Deduplicate (node may appear under multiple walks)
-  return [...issues.values()]
+  return withStackedReliefs([...issues.values()], nodesRecord)
 }

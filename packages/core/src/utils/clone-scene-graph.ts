@@ -100,9 +100,24 @@ function remapSurfaceFeature(node: AnyNode, ids: ReadonlyMap<string, string>): v
   }
 }
 
+/** Names the copied room as the owner of the wall face regions its dressing laid. */
+export function remapWallDressRegionIds(node: AnyNode, ids: ReadonlyMap<string, string>): void {
+  if (!isNativeWall(node) || !node.faceRegions?.length) return
+  let changed = false
+  const regions = node.faceRegions.map((region) => {
+    const match = /^dress:([^:]+):(.+)$/.exec(region.id)
+    const room = match && ids.get(match[1]!)
+    if (!room) return region
+    changed = true
+    return { ...region, id: `dress:${room}:${match[2]}` }
+  })
+  if (changed) node.faceRegions = regions
+}
+
 /** Remap authored links; external shared types and owner-local keys survive. */
 export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
   copyLinks(node, ids, 'clone-nodes-into')
+  remapWallDressRegionIds(node, ids)
 }
 
 // Older children arrays can include embedded objects. Both copy paths
@@ -167,6 +182,7 @@ export function copyNodeWithRelations(
   if (isNativeWindow(cloned) && cloned.corner && !keepPeers && !idMap.has(cloned.corner.partnerId))
     delete cloned.corner
   copyLinks(cloned, idMap, keepExternalChildren ? 'clone-level-subtree' : 'clone-nodes-into')
+  remapWallDressRegionIds(cloned, idMap)
   if (isNativeSlab(cloned)) cloned.zoneIds?.sort()
   if (isNativeWall(cloned) && cloned.links)
     cloned.links = remapWallRow(cloned.links, idMap, !keepPeers)
@@ -244,6 +260,7 @@ export function remapNodeReferences(
   }
   const remapped = remapUndeclaredLinks(node, ids) as Record<string, unknown>
   copyLinks(remapped as AnyNode, ids, 'clone-scene-graph', wholeScene)
+  remapWallDressRegionIds(remapped as AnyNode, ids)
   for (const key of SORTED_ID_LISTS) {
     const before = (node as Record<string, unknown>)[key]
     const after = remapped[key]
@@ -454,6 +471,7 @@ export function cloneSceneGraph(sceneGraph: SceneGraph): SceneGraph {
  * on live runtime nodes that may have non-serializable properties (Three.js objects,
  * etc.). It uses JSON roundtrip to safely strip them.
  *
+ * @param into - the level the content goes to, in place of one with a fresh id
  * @returns clonedNodes - flat array of all cloned nodes (level + descendants)
  * @returns newLevelId - the ID of the cloned level node
  * @returns idMap - old ID → new ID mapping
@@ -461,6 +479,7 @@ export function cloneSceneGraph(sceneGraph: SceneGraph): SceneGraph {
 export function cloneLevelSubtree(
   nodes: Record<AnyNodeId, AnyNode>,
   levelId: AnyNodeId,
+  into?: AnyNodeId,
 ): { clonedNodes: AnyNode[]; newLevelId: AnyNodeId; idMap: Map<string, string> } {
   const levelNode = levelById(nodes, levelId)
   if (!levelNode) {
@@ -498,7 +517,7 @@ export function cloneLevelSubtree(
   // Build ID mapping: old → new
   const idMap = new Map<string, string>()
   for (const oldId of subtreeIds) {
-    idMap.set(oldId, freshCopyId(nodes[oldId]!))
+    idMap.set(oldId, oldId === levelId && into ? into : freshCopyId(nodes[oldId]!))
   }
 
   const copyFloor = copiedFloorKeys(nodes, idMap)

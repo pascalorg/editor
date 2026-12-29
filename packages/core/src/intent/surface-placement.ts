@@ -1,3 +1,4 @@
+import { getRoofSegmentCoveringSeat } from '../lib/roof-surface'
 import type { Vec3 } from '../procedural-items/recipe'
 import {
   composeFrames,
@@ -88,6 +89,7 @@ export function placementHitHost(
     surfaceCoordinates,
     openingHostFeatures,
     openingHostCoordinates,
+    roofCoveringSeat: getRoofSegmentCoveringSeat,
     parentHit: (parent) => placementHitHost(parent, point, nodes, opening),
   })
 }

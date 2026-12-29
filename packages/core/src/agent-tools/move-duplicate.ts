@@ -81,3 +81,108 @@ export const duplicateNodeOutput = {
   message: z.string(),
   achieved: achievedOutput,
 }
+
+const finitePlanPoint = z.array(z.number().finite()).length(2)
+
+export const mirrorNodesTool = {
+  name: 'mirror_nodes',
+  title: 'Mirror nodes',
+  description:
+    'Clone and mirror one or more node subtrees across a vertical symmetry plane (x = axisCoord or z = axisCoord) with fresh ids, remapped internal links (wallId, parentId, unitId, boundaryWallIds), and preserved source.artifact on scripted assets. Wall endpoints reflect with wall-hosted door hingesSide/side kept consistent; polygons (zones, slabs, ceilings, floor-openings, rocks) reflect and reverse vertex order to preserve CCW winding; items, procedural items, columns, beams, stairs, trees and rocks mirror positions and yaw (x-mirror: yaw -> -yaw; z-mirror: yaw -> pi - yaw).',
+  input: {
+    ids: z
+      .array(NodeId)
+      .min(1)
+      .max(64)
+      .describe('The node ids to clone and mirror, each with everything under it.'),
+    axis: z
+      .enum(['x', 'z'])
+      .describe(
+        "Mirror axis: 'x' reflects X across x = axisCoord; 'z' reflects Z across z = axisCoord.",
+      ),
+    axisCoord: z
+      .number()
+      .finite()
+      .optional()
+      .describe(
+        'Coordinate of the mirror line in metres (x = axisCoord or z = axisCoord). Default 0.',
+      ),
+    targetLevelId: NodeId.optional().describe(
+      'Place mirrored level-parented roots onto this level instead of their own.',
+    ),
+  },
+}
+
+export const mirrorNodesOutput = {
+  ok: z.literal(true),
+  axis: z.enum(['x', 'z']),
+  axisCoord: z.number(),
+  copies: z.array(
+    z.object({
+      sourceId: z.string(),
+      copyId: z.string(),
+      type: z.string(),
+      descendantCount: z.number().int(),
+    }),
+  ),
+  totalCreated: z.number().int(),
+  skippedIds: z.array(z.string()),
+  message: z.string(),
+  achieved: achievedOutput,
+}
+
+export const arrayNodesTool = {
+  name: 'array_nodes',
+  title: 'Array nodes',
+  description:
+    'Generate a linear or polar array of count cloned subtrees from the listed node ids, preserving fresh ids, internal host links, and source.artifact on scripted nodes. Linear arrays step by [dx*i, dz*i] for i = 1..count; polar arrays rotate [x - cx, z - cz] around center by angleStepDeg * i and add degToRad(angleStepDeg * i) to Y rotation.',
+  input: {
+    ids: z
+      .array(NodeId)
+      .min(1)
+      .max(64)
+      .describe('The node ids to array, each with everything under it.'),
+    pattern: z.enum(['linear', 'polar']).describe("Array pattern: 'linear' or 'polar'."),
+    count: z
+      .number()
+      .int()
+      .min(1)
+      .max(64)
+      .describe('Number of generated copies (i = 1..count, excluding the source).'),
+    step: finitePlanPoint
+      .optional()
+      .describe("Plan step [dx, dz] in metres per copy (required when pattern is 'linear')."),
+    center: finitePlanPoint
+      .optional()
+      .describe("Rotation center [cx, cz] in metres for 'polar' arrays. Default [0, 0]."),
+    angleStepDeg: z
+      .number()
+      .finite()
+      .optional()
+      .describe(
+        "Angular step in degrees per copy around center (required when pattern is 'polar').",
+      ),
+    targetLevelId: NodeId.optional().describe(
+      'Place arrayed level-parented roots onto this level instead of their own.',
+    ),
+  },
+}
+
+export const arrayNodesOutput = {
+  ok: z.literal(true),
+  pattern: z.enum(['linear', 'polar']),
+  count: z.number().int(),
+  copies: z.array(
+    z.object({
+      sourceId: z.string(),
+      copyId: z.string(),
+      type: z.string(),
+      descendantCount: z.number().int(),
+      stepIndex: z.number().int(),
+    }),
+  ),
+  totalCreated: z.number().int(),
+  skippedIds: z.array(z.string()),
+  message: z.string(),
+  achieved: achievedOutput,
+}

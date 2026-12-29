@@ -1474,6 +1474,13 @@ export function createSnapshotSpatialGrid(
   return grid
 }
 
+/** A manager indexed over a scene's nodes as given: what a check or a test reads support from. */
+export function createSceneSpatialGrid(
+  nodes: Readonly<Record<string, AnyNode>>,
+): SpatialGridManager {
+  return createSnapshotSpatialGrid(() => nodes as Record<string, AnyNode>, resolveNodeLevelId)
+}
+
 type NodesStore = { getState(): { nodes: Record<string, AnyNode> } }
 const supportIndexes = new WeakMap<
   object,

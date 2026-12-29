@@ -1,4 +1,5 @@
 import { applySceneChanges } from './apply-changes'
+import { type SceneLoss, sceneLoss } from './scene-loss'
 import type { SceneChanges, SceneNodes } from './types'
 
 export type Achieved = {
@@ -7,6 +8,13 @@ export type Achieved = {
   deleted: Record<string, number>
   /** The call left the scene as it was: what it reports was not built. */
   unchanged?: true
+  /** Lights the scene had and no longer has, which counts by type do not show. */
+  lost?: SceneLoss
+}
+
+const lostBetween = (before: SceneNodes, after: SceneNodes) => {
+  const lost = sceneLoss(before, after)
+  return lost ? { lost } : {}
 }
 
 const countByType = (ids: Iterable<string>, nodes: SceneNodes) => {
@@ -42,6 +50,7 @@ export function achievedChanges(before: SceneNodes, changes: SceneChanges): Achi
     updated,
     deleted: countByType(deleted, before),
     ...(created.length || deleted.length || updated ? {} : { unchanged: true as const }),
+    ...lostBetween(before, after),
   }
 }
 
@@ -58,5 +67,6 @@ export function achievedBetween(before: SceneNodes, after: SceneNodes): Achieved
     updated,
     deleted: countByType(deleted, before),
     ...(created.length || deleted.length || updated ? {} : { unchanged: true as const }),
+    ...lostBetween(before, after),
   }
 }

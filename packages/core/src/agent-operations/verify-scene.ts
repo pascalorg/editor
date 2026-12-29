@@ -3,6 +3,7 @@ import { openingsOwnedBy } from '../lib/floor-opening-intent'
 import { levelGradeStanding } from '../lib/grade-standing'
 import { groundSeat } from '../lib/ground-seat'
 import { hierarchyCycleErrors } from '../lib/hierarchy'
+import { resolveLinkedLevelPrototype } from '../lib/level-instance'
 import { getLevelDisplayName } from '../lib/level-name'
 import { HIDDEN_SITE_NOTE } from '../lib/node-visibility'
 import { wallSupportForNodes } from '../lib/opening-floor-datum'
@@ -19,12 +20,14 @@ import {
   type CeilingNode,
   type LevelNode,
   type SlabNode,
+  type StairSegmentNode,
 } from '../schema'
 import { nodeSchemaForKind } from '../schema/compiled-node-parsers'
 import {
   hasNativeTrait,
   isNativeSlab,
   isNativeStair,
+  isNativeStairSegment,
   isNativeWall,
 } from '../schema/element-base-kinds'
 import { layoutIssuesFromScene } from '../services/layout-clearance'
@@ -50,9 +53,11 @@ import {
   type CeilingObjectObservation,
   ceilingObjectObservations,
 } from './ceiling-object-observations'
+import { type FloorObjectObservation, floorObjectObservations } from './floor-object-observations'
 import { wallResolvedHeight } from './level-reads'
 import type { RoomCheckIssue } from './room-checks'
 import { type RoomFinding, roomFindings } from './room-findings'
+import type { PbrCheckIssue } from './room-pbr-checks'
 import { roomIssueScope } from './room-readings'
 import { withoutDuplicatePockets } from './scene-check-policy'
 import { EMPTY_SESSION } from './scene-checkpoint'
@@ -82,6 +87,7 @@ import { type WallObjectObservation, wallObjectObservations } from './wall-objec
 /** A problem verify_scene found, typed so it can be counted and acted on. */
 export type SceneIssue =
   | CeilingObjectObservation
+  | FloorObjectObservation
   | WallObjectObservation
   | RoomFinding
   | { type: string; message: string; severity?: 'info' | 'warning' }
@@ -123,6 +129,7 @@ export type SceneIssue =
   | WallNearlyAlignedIssue
   | UsageIssue
   | RoomCheckIssue
+  | PbrCheckIssue
   | RoomUnreachableIssue
 
 /** What verify_scene was asked: its contract's input, which other modules may extend. */
@@ -158,7 +165,10 @@ const checks: SceneCheck[] = []
  * Fields verify_scene's result carries beyond its own, from the module that knows them (the
  * reference inventory's counts and what is unbuilt).
  */
-export type SceneReport = { name: string; run: (nodes: SceneNodes) => Record<string, unknown> }
+export type SceneReport = {
+  name: string
+  run: (nodes: SceneNodes, context: AgentContext) => Record<string, unknown>
+}
 
 const reports: SceneReport[] = []
 
@@ -206,7 +216,7 @@ function stairFootprintPolygons(nodes: SceneNodes, stair: StairNode): Vec2[][] {
 
   const segments = (stair.children ?? [])
     .map((childId) => nodes[childId])
-    .filter((node): node is AnyNode & { type: 'stair-segment' } => node?.type === 'stair-segment')
+    .filter((node): node is StairSegmentNode => isNativeStairSegment(node))
   const usableSegments =
     segments.length > 0
       ? segments
@@ -321,8 +331,12 @@ function checkSchemas(scene: SceneNodes, hostSchema: AgentContext['nodeSchema'])
   const unread = new Set<string>()
   const measured: Record<string, AnyNode> = {}
   const stored: Record<string, AnyNode> = {}
+  let wallCount = 0
   for (const [id, node] of Object.entries(scene)) {
-    if (node && typeof node === 'object') stored[id] = node
+    if (node && typeof node === 'object') {
+      stored[id] = node
+      if ((node as { type?: unknown }).type === 'wall') wallCount += 1
+    }
     const type = (node as { type?: unknown } | null)?.type
     const schema =
       typeof type === 'string' && type !== ''
@@ -343,7 +357,7 @@ function checkSchemas(scene: SceneNodes, hostSchema: AgentContext['nodeSchema'])
     unread.add(id)
   }
   errors.push(...hierarchyCycleErrors(scene))
-  return { errors, unknownKinds, unread, measured, stored }
+  return { errors, unknownKinds, unread, measured, stored, wallCount }
 }
 
 /**
@@ -371,6 +385,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
     unread,
     measured: nodes,
     stored,
+    wallCount,
   } = checkSchemas(scene, context.nodeSchema)
   const onLevel = (levelId: string) => nodesOnLevel(nodes, levelId)
   const ofType = <T extends AnyNode['type']>(content: readonly AnyNode[], type: T) =>
@@ -397,12 +412,33 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
 
   // A roof level holds the roof, no rooms.
   const rooms = new Map<string, RoomFinding[]>()
+  const protoRoomCache = new Map<string, { spaces: number; issues: RoomFinding[] }>()
   const levels = levelsOf(nodes).map((level) => {
+    const resolvedLink = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
     const content = contentCounts(onLevel(level.id))
+    const effectiveContent = resolvedLink
+      ? contentCounts(onLevel(resolvedLink.prototype.id))
+      : content
     const { role, metadataRole, referenceLevelId } = levelRole(nodes, level)
     const levelName = getLevelDisplayName(level)
+    let protoFound: { spaces: number; issues: RoomFinding[] } | null = null
+    if (resolvedLink && role !== 'roof') {
+      protoFound = protoRoomCache.get(resolvedLink.prototype.id) ?? null
+      if (!protoFound) {
+        protoFound = roomFindings(
+          nodes,
+          resolvedLink.prototype.id,
+          getLevelDisplayName(resolvedLink.prototype),
+        )
+        protoRoomCache.set(resolvedLink.prototype.id, protoFound)
+      }
+    }
     const found =
-      role === 'roof' ? { spaces: 0, issues: [] } : roomFindings(nodes, level.id, levelName)
+      role === 'roof'
+        ? { spaces: 0, issues: [] }
+        : protoFound
+          ? { spaces: protoFound.spaces, issues: [] }
+          : roomFindings(nodes, level.id, levelName)
     rooms.set(level.id, found.issues)
     const unreadIds = unreadOn.get(level.id)
     return {
@@ -415,10 +451,14 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
       isSupportLevel: role !== 'occupied',
       referenceLevelId,
       isActive: level.id === context.activeLevelId,
-      isEmpty: Object.values(content).every((count) => count === 0),
-      content,
+      isEmpty: Object.values(effectiveContent).every((count) => count === 0),
+      content: effectiveContent,
+      ...(level.instanceOf ? { instanceOf: level.instanceOf } : {}),
       /** The spaces its walls and separators enclose. */
       spaces: found.spaces,
+      ...(resolvedLink && protoFound && protoFound.issues.length > 0
+        ? { inheritedFromPrototypeId: resolvedLink.prototype.id }
+        : {}),
       /** Nodes on it its schema rejects: its counts leave them out, its findings wait for them. */
       ...(unreadIds && { unread: unreadIds }),
     }
@@ -503,7 +543,15 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
         true,
       )
     const seat = groundSeat(asNodes, buildingOf(level.levelId) ?? '')
-    if (seat?.levelId === level.levelId && seat.explicit && !seat.seated)
+    // A house that walks out: the level under its ground level stands on the low ground and in
+    // the hill at once. The ground level then stands high on purpose, carried by that level.
+    const walksOut = levels.some(
+      (other) =>
+        other.floorIndex === level.floorIndex - 1 &&
+        buildingOf(other.levelId) === buildingOf(level.levelId) &&
+        levelGradeStanding(asNodes, other.levelId) === 'partly-below-grade',
+    )
+    if (seat?.levelId === level.levelId && seat.explicit && !seat.seated && !walksOut)
       report(
         'ground_level_unseated',
         `${levelName} is the ground floor, but its floor datum stands ${seat.offset.toFixed(2)} m ${seat.offset > 0 ? 'over' : 'under'} grade (${seat.gradeElevation.toFixed(2)} m); a seated ground floor stands on it. set_ground_level on it seats the building.`,
@@ -819,6 +867,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
   // Door keep-outs and item–item footprint overlaps (rotation-aware).
   issues.push(...layoutIssuesFromScene(Object.values(settled)))
   issues.push(...ceilingObjectObservations(settled))
+  issues.push(...floorObjectObservations(settled))
   issues.push(...wallObjectObservations(settled))
   const registered = function* (beforeCheckpoint: boolean): Steps<void> {
     for (const check of checks) {
@@ -848,6 +897,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
     result: {
       ok: true,
       valid: errors.length === 0,
+      wallCount,
       levelCount: levels.length,
       occupiedStoryCount,
       supportLevelCount: levels.length - occupiedStoryCount,
@@ -861,7 +911,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
       issueCount: issues.length,
       hasIssues: issues.some((issue) => !('severity' in issue && issue.severity === 'info')),
       ...authoredObjects(nodes),
-      ...Object.assign({}, ...reports.map((report) => report.run(nodes))),
+      ...Object.assign({}, ...reports.map((report) => report.run(nodes, context))),
       ...(Object.keys(session.checkpoints).length
         ? { checkpoints: Object.keys(session.checkpoints) }
         : {}),

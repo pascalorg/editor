@@ -16,17 +16,20 @@ import {
   GuideNode,
   ItemNode,
   LevelNode,
+  RockNode,
   RoofNode,
   RoofSegmentNode,
   SiteNode,
   SlabNode,
   StairNode,
+  TreeNode,
   WallNode,
   WindowNode,
   ZoneNode,
 } from '../schema'
 import { pointInPolygon } from '../services/plan-geometry'
 import { VIEW_SCENE_CASES, viewSceneCaseProblems } from './__fixtures__/view-scene-cases'
+import { isolatedZoneHiddenIds, resolveContainingZoneId } from './room-isolation'
 import {
   photoCropSize,
   type SceneViewBox,
@@ -1080,7 +1083,10 @@ describe('a close-up of a roof', () => {
     // Without their plugin, core cannot read the planes: they frame as planes on the level did, and
     // a look at the roof itself frames the storey it covers up to that top.
     const nodes = hipHouse()
-    const plane = roofPlane('roofplane_south', [-0.5, -0.5, 10.5, 4], 0, { parentId: 'roof_main' })
+    const plane = {
+      ...roofPlane('roofplane_south', [-0.5, -0.5, 10.5, 4], 0, { parentId: 'roof_main' }),
+      type: 'test:unregistered-roof-plane',
+    } as AnyNode
     const roof = nodes.roof_main as RoofNode
     nodes.roof_main = { ...roof, children: [...roof.children, plane.id] }
     nodes[plane.id] = plane
@@ -1512,5 +1518,326 @@ describe('a look from inside a room', () => {
     expect(contract.safeParse({ interior: { levelId: 'level_0' } }).success).toBe(true)
     expect(viewSceneTool.description).toContain('interior {zoneId}')
     expect(furnishRoomTool.description).toContain('view_scene with interior { zoneId }')
+  })
+})
+
+describe('a landscaped site with no building walls yet', () => {
+  test('view_scene frames site, tree, rock and whole scene without nothing_to_view', () => {
+    const field = createTerrainField({ origin: [-40, -40], spacing: 10, cols: 9, rows: 9 })
+    field.heights.fill(1500) // +15 m cliff plateau
+    const site = SiteNode.parse({
+      id: 'site_land',
+      polygon: {
+        type: 'polygon',
+        points: [
+          [-30, -30],
+          [30, -30],
+          [30, 30],
+          [-30, 30],
+        ],
+      },
+      terrain: encodeTerrainField(field),
+      children: ['tree_oak', 'rock_cliff', 'building_empty'],
+    })
+    const tree = TreeNode.parse({
+      id: 'tree_oak',
+      parentId: site.id,
+      position: [10, 0, -5],
+      heightM: 12,
+    })
+    const rock = RockNode.parse({
+      id: 'rock_cliff',
+      parentId: site.id,
+      polygon: [
+        [-4, 10],
+        [4, 10],
+        [4, 16],
+        [-4, 16],
+      ],
+      height: 3,
+    })
+    const level = LevelNode.parse({ id: 'level_empty', parentId: 'building_empty', children: [] })
+    const building = BuildingNode.parse({
+      id: 'building_empty',
+      parentId: site.id,
+      children: [level.id],
+    })
+    const nodes = Object.fromEntries(
+      [site, tree, rock, building, level].map((n) => [n.id, n]),
+    ) as Record<string, AnyNode>
+
+    for (const target of [undefined, site.id, tree.id, rock.id]) {
+      const plan = sceneViewPlan(nodes, target ? { target } : {})
+      expect(plan.pose.position.every(Number.isFinite)).toBe(true)
+      expect(plan.pose.target.every(Number.isFinite)).toBe(true)
+    }
+    const treeBox = sceneViewBounds(nodes, tree.id)
+    expect(treeBox.min[1]).toBeCloseTo(15, 0)
+    expect(treeBox.max[1]).toBeCloseTo(27, 0)
+    expect(sceneViewBounds(nodes, site.id).min[1]).toBeCloseTo(15, 0)
+
+    const bareSite = SiteNode.parse({ id: 'site_bare', children: ['building_bare'] })
+    const bareLevel = LevelNode.parse({ id: 'level_bare', parentId: 'building_bare', children: [] })
+    const bareBuilding = BuildingNode.parse({
+      id: 'building_bare',
+      parentId: bareSite.id,
+      children: [bareLevel.id],
+    })
+    const bareNodes = Object.fromEntries(
+      [bareSite, bareBuilding, bareLevel].map((n) => [n.id, n]),
+    ) as Record<string, AnyNode>
+    expect(() => sceneViewBounds(bareNodes)).toThrow()
+  })
+})
+
+describe('room isolation footprint & host classification', () => {
+  test('hides kitchen-cabinet outside room, disjoint exterior slab, corner-touching outside wing wall, wallId openings, distant stairs/columns/plugins, while keeping unresolved cabinet runs safely', () => {
+    const building = BuildingNode.parse({ id: 'building_iso', children: ['level_iso'] })
+    const level = LevelNode.parse({
+      id: 'level_iso',
+      parentId: building.id,
+      level: 0,
+      children: [
+        'zone_living',
+        'zone_kitchen',
+        'wall_living_south',
+        'wall_shared',
+        'wall_wing_outside',
+        'wall_continuous_north',
+        'door_on_wing',
+        'window_on_continuous_kitchen',
+        'window_on_continuous_living',
+        'slab_living',
+        'slab_terrace_outside',
+        'kitchen_cab_outside',
+        'kitchen_cab_unresolved',
+        'stair_outside',
+        'sseg_outside',
+        'column_outside',
+        'column_inside',
+        'plugin_outside',
+        'plugin_inside',
+      ],
+    })
+    const zoneLiving = ZoneNode.parse({
+      id: 'zone_living',
+      parentId: level.id,
+      name: 'Living',
+      polygon: [
+        [0, 0],
+        [5, 0],
+        [5, 4],
+        [0, 4],
+      ],
+    })
+    const zoneKitchen = ZoneNode.parse({
+      id: 'zone_kitchen',
+      parentId: level.id,
+      name: 'Kitchen',
+      polygon: [
+        [5, 0],
+        [10, 0],
+        [10, 4],
+        [5, 4],
+      ],
+    })
+    const wallLivingSouth = WallNode.parse({
+      id: 'wall_living_south',
+      parentId: level.id,
+      start: [0, 4],
+      end: [5, 4],
+    })
+    const wallShared = WallNode.parse({
+      id: 'wall_shared',
+      parentId: level.id,
+      start: [5, 0],
+      end: [5, 4],
+    })
+    // Meets Living's corner [5, 0] at one endpoint and runs outward to [12, 0] — must NOT be kept!
+    const wallWingOutside = WallNode.parse({
+      id: 'wall_wing_outside',
+      parentId: level.id,
+      start: [5, 0],
+      end: [12, 0],
+    })
+    // Continuous north wall spanning BOTH Living [0..5] and Kitchen [5..10]: wall is kept,
+    // Kitchen's window at x=8 is hidden, Living's window at x=2 is kept.
+    const wallContinuousNorth = WallNode.parse({
+      id: 'wall_continuous_north',
+      parentId: level.id,
+      start: [0, 0],
+      end: [10, 0],
+    })
+    // Attached via wallId rather than parentId!
+    const doorOnWing = DoorNode.parse({
+      id: 'door_on_wing',
+      parentId: level.id,
+      wallId: wallWingOutside.id,
+      position: [4, 0, 0],
+      width: 1,
+    })
+    const windowKitchen = WindowNode.parse({
+      id: 'window_on_continuous_kitchen',
+      parentId: level.id,
+      wallId: wallContinuousNorth.id,
+      position: [8, 1.2, 0],
+      width: 1.2,
+    })
+    const windowLiving = WindowNode.parse({
+      id: 'window_on_continuous_living',
+      parentId: level.id,
+      wallId: wallContinuousNorth.id,
+      position: [2, 1.2, 0],
+      width: 1.2,
+    })
+    const slabLiving = SlabNode.parse({
+      id: 'slab_living',
+      parentId: level.id,
+      polygon: [
+        [0, 0],
+        [5, 0],
+        [5, 4],
+        [0, 4],
+      ],
+    })
+    const slabTerraceOutside = SlabNode.parse({
+      id: 'slab_terrace_outside',
+      parentId: level.id,
+      polygon: [
+        [12, 0],
+        [16, 0],
+        [16, 4],
+        [12, 4],
+      ],
+    })
+    const kitchenCabOutside = {
+      object: 'node',
+      id: 'kitchen_cab_outside',
+      type: 'kitchen-cabinet',
+      parentId: level.id,
+      visible: true,
+      metadata: {},
+      position: [8, 0, 1],
+      rotation: 0,
+      width: 1.2,
+      depth: 0.6,
+      children: [],
+    } as unknown as AnyNode
+    const kitchenCabUnresolved = {
+      object: 'node',
+      id: 'kitchen_cab_unresolved',
+      type: 'kitchen-cabinet',
+      parentId: level.id,
+      visible: true,
+      metadata: {},
+      children: [],
+    } as unknown as AnyNode
+    const stairOutside = StairNode.parse({
+      id: 'stair_outside',
+      parentId: level.id,
+      position: [9, 0, 2],
+      children: ['sseg_outside'],
+    })
+    const stairSegOutside = {
+      object: 'node',
+      id: 'sseg_outside',
+      type: 'stair-segment',
+      parentId: stairOutside.id,
+      visible: true,
+      metadata: {},
+      position: [0, 0, 0],
+    } as unknown as AnyNode
+    const colOutside = ColumnNode.parse({
+      id: 'column_outside',
+      parentId: level.id,
+      position: [9, 0, 3],
+    })
+    const colInside = ColumnNode.parse({
+      id: 'column_inside',
+      parentId: level.id,
+      position: [2, 0, 2],
+    })
+    const pluginOutside = {
+      object: 'node',
+      id: 'plugin_outside',
+      type: 'pool:pool',
+      parentId: level.id,
+      visible: true,
+      metadata: {},
+      position: [15, 0, 15],
+      polygon: [
+        [13, 13],
+        [17, 13],
+        [17, 17],
+        [13, 17],
+      ],
+    } as unknown as AnyNode
+    const pluginInside = {
+      object: 'node',
+      id: 'plugin_inside',
+      type: 'acme:heater',
+      parentId: level.id,
+      visible: true,
+      metadata: {},
+      position: [1.5, 0, 1.5],
+    } as unknown as AnyNode
+
+    const nodes = Object.fromEntries(
+      [
+        building,
+        level,
+        zoneLiving,
+        zoneKitchen,
+        wallLivingSouth,
+        wallShared,
+        wallWingOutside,
+        wallContinuousNorth,
+        doorOnWing,
+        windowKitchen,
+        windowLiving,
+        slabLiving,
+        slabTerraceOutside,
+        kitchenCabOutside,
+        kitchenCabUnresolved,
+        stairOutside,
+        stairSegOutside,
+        colOutside,
+        colInside,
+        pluginOutside,
+        pluginInside,
+      ].map((n) => [n.id, n]),
+    ) as Record<string, AnyNode>
+
+    const hidden = isolatedZoneHiddenIds(nodes, level.id, zoneLiving.id)
+
+    expect(hidden).toContain('zone_kitchen')
+    expect(hidden).toContain('wall_wing_outside')
+    expect(hidden).toContain('door_on_wing')
+    expect(hidden).toContain('window_on_continuous_kitchen')
+    expect(hidden).toContain('slab_terrace_outside')
+    expect(hidden).toContain('kitchen_cab_outside')
+    expect(hidden).toContain('stair_outside')
+    expect(hidden).toContain('sseg_outside')
+    expect(hidden).toContain('column_outside')
+    expect(hidden).toContain('plugin_outside')
+
+    expect(hidden).not.toContain('zone_living')
+    expect(hidden).not.toContain('wall_living_south')
+    expect(hidden).not.toContain('wall_shared')
+    expect(hidden).not.toContain('wall_continuous_north')
+    expect(hidden).not.toContain('window_on_continuous_living')
+    expect(hidden).not.toContain('slab_living')
+    expect(hidden).not.toContain('kitchen_cab_unresolved')
+    expect(hidden).not.toContain('column_inside')
+    expect(hidden).not.toContain('plugin_inside')
+
+    // resolveContainingZoneId: items, shared wall tie-breaking, and openings.
+    expect(resolveContainingZoneId(nodes, 'column_inside')).toBe('zone_living')
+    expect(resolveContainingZoneId(nodes, 'kitchen_cab_outside')).toBe('zone_kitchen')
+    expect(resolveContainingZoneId(nodes, 'wall_shared', 'zone_kitchen')).toBe('zone_kitchen')
+    expect(resolveContainingZoneId(nodes, 'wall_shared', 'zone_living')).toBe('zone_living')
+    expect(resolveContainingZoneId(nodes, 'window_on_continuous_living')).toBe('zone_living')
+    expect(resolveContainingZoneId(nodes, 'window_on_continuous_kitchen')).toBe('zone_kitchen')
+    expect(resolveContainingZoneId(nodes, 'slab_terrace_outside')).toBeNull()
   })
 })

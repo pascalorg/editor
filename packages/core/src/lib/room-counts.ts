@@ -1,4 +1,4 @@
-import { isOutdoorRoom, roomUseOfName } from '../building/room-use'
+import { isOutdoorRoom, roomUseOfZone } from '../building/room-use'
 import type { AnyNodeId, ZoneNode } from '../schema'
 import type { SceneGraph } from '../utils/clone-scene-graph'
 import { hidesDescendants } from './node-visibility'
@@ -86,7 +86,7 @@ export function roomCounts(graph: SceneGraph): RoomCounts {
         unclassifiedZones++
       else {
         rooms++
-        if (roomUseOfName(node.name) === 'bedroom') bedrooms++
+        if (roomUseOfZone(node) === 'bedroom') bedrooms++
         if (!node.roomType && !isOutdoorRoom(node)) {
           const polygons = byLevel.get(level) ?? []
           polygons.push(...(cutFor(node)?.footprint ?? [outline]))

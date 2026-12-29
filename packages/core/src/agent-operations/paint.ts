@@ -1,7 +1,14 @@
+import type { PaintGuard } from '../agent-tools/acknowledge'
 import { refuse } from '../agent-tools/refusal'
-import { slabSurfaceScriptPaintRefusal } from '../lib/floor-plate-paint'
+import { ceilingScriptPaintRefusal } from '../lib/ceiling-surface'
+import { floorPlatePaintRefusal, slabSurfaceScriptPaintRefusal } from '../lib/floor-plate-paint'
 import { wallFaceScriptPaintRefusal } from '../lib/wall-face-script'
 import type { MaterialSurface } from '../material-kinds'
+import {
+  getCatalogMaterialById,
+  getMaterialPresetByRef,
+  parseMaterialRef,
+} from '../material-library'
 import { GLAZED_ROOF_SLOTS, nodeSlotDeclarations } from '../node-slots'
 import { nearestLibraryColorRef } from '../procedural-items/library-colors'
 import {
@@ -9,10 +16,11 @@ import {
   getEffectiveSegmentSurfaceMaterial,
   getWallTrimSlotId,
   isGlazedRoofSegment,
-  type MaterialSchema,
+  type MaterialClass,
   type RoofNode,
   type RoofSegmentNode,
   type SceneMaterial,
+  type SceneMaterialId,
   type WallFace,
   type WallNode,
   type WallTrimKind,
@@ -21,8 +29,15 @@ import { isNativeRoof, isNativeRoofSegment, isNativeWall } from '../schema/eleme
 import { buildWallFinishLayout, getWallLevelZones } from '../systems/wall/wall-finish'
 import { planWallPaint } from '../systems/wall/wall-paint-plan'
 import { roomFaceCover } from '../systems/wall/wall-room-sides'
+import { guardMapScalars, guardSoftSlots } from './material-guards'
 import { finishSurface, requireMaterialRef } from './material-refs'
-import { exactColorMaterial, resolveInlinePaintMaterial } from './scene-materials'
+import {
+  exactColorMaterial,
+  type NativeMaterialInput,
+  resolveInlinePaintMaterial,
+  tintedLibraryMaterial,
+  tintedSceneMaterial,
+} from './scene-materials'
 import type { AgentContext, AgentOperation, SceneNodes } from './types'
 
 /**
@@ -40,10 +55,13 @@ type PaintInput = {
   targets: string[]
   role?: string
   color?: string
-  material?: string | MaterialSchema
+  material?: string | NativeMaterialInput
   materialName?: string
+  materialClass?: MaterialClass
+  tint?: string
   exact?: boolean
   erase?: true
+  acknowledge?: PaintGuard[]
 }
 
 const WALL_TRIMS: readonly WallTrimKind[] = ['skirting', 'crown', 'chairRail']
@@ -57,6 +75,7 @@ type ShellRole = (typeof SHELL_ROLES)[number]
 /** The surfaces painted when no role is named: what "paint the column" means. */
 const DEFAULT_ROLES: Record<string, readonly string[]> = {
   wall: ['a', 'b', 'curtain-frame', 'curtain-solid'],
+  beam: ['body'],
   column: ['shaft'],
   slab: ['surface'],
   ceiling: ['surface'],
@@ -92,10 +111,17 @@ function finishOf(
   if (given.length !== 1)
     refuse(
       'finish_required',
-      'Give one finish: color (#rrggbb), material (a library or scene ref, or a native material), or erase: true.',
+      'Give one finish: color (#rrggbb, with optional exact: true), material (a library:<id> or scene:<id> ref, or native { properties: { color, roughness, metalness } }), or erase: true.',
     )
-  if (input.materialName !== undefined && typeof input.material !== 'object')
-    refuse('invalid_material_name', 'materialName names a native material only.')
+  if (input.tint !== undefined && typeof input.material !== 'string')
+    refuse(
+      'invalid_tint',
+      'tint multiplies onto a textured library:<id> or scene:<id> material: give material as a ref string.',
+    )
+  if (input.materialName !== undefined && typeof input.material !== 'object' && !input.tint)
+    refuse('invalid_material_name', 'materialName names a native or tinted material only.')
+  if (input.materialClass && typeof input.material !== 'object')
+    refuse('invalid_material_class', 'materialClass says what a native material is.')
   if (input.exact && !input.color)
     refuse('invalid_exact', 'exact keeps a color as given: give color.')
   if (input.erase) return { ref: undefined }
@@ -111,12 +137,60 @@ function finishOf(
       note: `${input.color}: nearest library colour ${match.name} (${match.color}), ΔE ${Math.round(match.distance)}.`,
     }
   }
-  if (typeof input.material === 'object')
-    return resolveInlinePaintMaterial(context.materials, input.material, input.materialName)
+  if (typeof input.material === 'object') {
+    guardMapScalars(input.material, input.acknowledge)
+    return resolveInlinePaintMaterial(
+      context.materials,
+      input.material,
+      input.materialName,
+      input.materialClass,
+    )
+  }
   const ref = requireMaterialRef(input.material!, undefined, surface, {
     paint: true,
     materials: context.materials,
   })
+  if (input.tint) {
+    const parsed = parseMaterialRef(ref)
+    if (parsed?.kind === 'scene') {
+      const source = context.materials?.[parsed.id as SceneMaterialId]
+      if (!source)
+        refuse('unknown_material', `${ref} is not one of this scene's materials.`, {
+          material: ref,
+        })
+      const tinted = tintedSceneMaterial(
+        context.materials,
+        input.tint,
+        source,
+        input.materialName ?? `${source.name} (${input.tint.toLowerCase()})`,
+      )
+      if (!tinted)
+        refuse('invalid_tint', `Cannot tint ${ref}: source material has no texture maps.`, {
+          material: ref,
+        })
+      return tinted
+    }
+    const preset = getMaterialPresetByRef(ref)
+    const catalogItem = getCatalogMaterialById(parsed?.id)
+    if (!preset)
+      refuse(
+        'invalid_tint',
+        `Cannot tint ${ref}: material preset maps are not loaded in the catalog.`,
+        { material: ref },
+      )
+    const tinted = tintedLibraryMaterial(
+      context.materials,
+      input.tint,
+      preset,
+      input.materialName ??
+        `${catalogItem?.label ?? parsed?.id ?? ref} (${input.tint.toLowerCase()})`,
+    )
+    if (!tinted)
+      refuse('invalid_tint', `Cannot tint ${ref}: material has no albedo texture map.`, {
+        material: ref,
+      })
+    return tinted
+  }
   const sceneMaterial = context.materials
     ? Object.values(context.materials).find((entry) => `scene:${entry.id}` === ref)
     : undefined
@@ -319,7 +393,7 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
     if (!declared?.length)
       refuse(
         'not_paintable',
-        `A ${node.type} has no surface paint gives: paint walls, slabs, ceilings, roofs, columns, fences, doors, windows, stairs, blocks, cabinets, shelves, items and the other built parts.`,
+        `A ${node.type} has no surface paint gives: paint walls, slabs, ceilings, roofs, columns, beams, fences, doors, windows, stairs, blocks, cabinets, shelves, items and the other built parts.`,
         { target: id, type: node.type },
       )
     const ids = declared.map((slot) => slot.slotId)
@@ -386,12 +460,23 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
           keptParts.push(`${id} ${face}: ${parts.map((region) => region.id).join(', ')}`)
         continue
       }
-      const scripted = slabSurfaceScriptPaintRefusal(target, role)
+      const scripted =
+        slabSurfaceScriptPaintRefusal(target, role) ??
+        ceilingScriptPaintRefusal(scene(), target, role)
       if (scripted)
         refuse('surface_built_by_script', `${scripted.message} Nothing was painted.`, {
           target: id,
           role,
         })
+      const plateRefusal = floorPlatePaintRefusal(scene(), target, role)
+      if (plateRefusal)
+        refuse(
+          plateRefusal.code === 'floor-built-by-script'
+            ? 'surface_built_by_script'
+            : 'not_paintable',
+          `${plateRefusal.message} Nothing was painted.`,
+          { target: id, role },
+        )
       const next = { ...((target as AnyNode & { slots?: Record<string, string> }).slots ?? {}) }
       if (ref) next[role] = ref
       else delete next[role]
@@ -405,6 +490,15 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
     return Object.keys(data).length ? [{ id, data }] : []
   })
   const createdMaterial = finish.created ? finish.sceneMaterial : undefined
+  const materials = {
+    ...context.materials,
+    ...(createdMaterial && { [createdMaterial.id]: createdMaterial }),
+  }
+  for (const [id, node] of Object.entries(written))
+    guardSoftSlots(nodes[id]!, (node as { slots?: Record<string, string> }).slots ?? {}, {
+      materials,
+      acknowledge: input.acknowledge,
+    })
   const note = [
     finish.note,
     throughRoof.length &&

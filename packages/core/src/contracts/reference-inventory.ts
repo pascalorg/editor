@@ -87,7 +87,14 @@ const MATERIAL_FIELDS = [
 ] as const
 
 /** A `MaterialSchema.texture`'s maps, each an asset URL. */
-const TEXTURE_MAPS = ['url', 'normalMap', 'bumpMap'] as const
+const TEXTURE_MAPS = [
+  'url',
+  'normalMap',
+  'bumpMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+] as const
 
 const textureRows = (material: string) =>
   TEXTURE_MAPS.map((map) =>
@@ -142,9 +149,7 @@ const elementShapeReferences = ELEMENT_SHAPES.flatMap(({ kind, prefix }) => [
   ),
   ...[
     'source.images.thumbnail',
-    ...['url', 'normalMap', 'bumpMap'].map(
-      (key) => `plainGeometry.materialSlots[].material.texture.${key}`,
-    ),
+    ...TEXTURE_MAPS.map((key) => `plainGeometry.materialSlots[].material.texture.${key}`),
   ].map((path) =>
     row({ kind, path: `${prefix}.${path}`, ...policy('asset', 'content', 'keep', 'keep') }),
   ),
@@ -892,12 +897,30 @@ const baseReferences: readonly ExistingReference[] = [
       note: 'A paint finish: a MaterialRef string, or this inline material record.',
     }),
   ),
-  ...(['asset.id', 'asset.src', 'asset.thumbnail', 'asset.floorPlanUrl'] as const).map((path) =>
+  ...(
+    [
+      'asset.id',
+      'asset.src',
+      'asset.thumbnail',
+      'asset.floorPlanUrl',
+      'asset.visualLods.base.url',
+      'asset.visualLods.mid.url',
+      'asset.visualLods.far.url',
+    ] as const
+  ).map((path) =>
     row({
       kind: 'item',
       path,
       ...policy('asset', 'content', 'keep', 'keep'),
       note: 'Inline catalog asset (about 1 KB per item); F8 moves it to an asset reference.',
+    }),
+  ),
+  ...(['asset.visualLods.mid.slotIds[]', 'asset.visualLods.far.slotIds[]'] as const).map((path) =>
+    row({
+      kind: 'item',
+      path,
+      ...policy('part', 'internal', 'drop', 'keep'),
+      note: "Material slot ids into the item's own slots map.",
     }),
   ),
   ...(['description.id', 'description.url', 'description.packages.*'] as const).map((path) =>
@@ -1147,7 +1170,9 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
       ['door', 'source'],
       ['column', 'source'],
       ['zone', 'floor.script'],
+      ['zone', 'ceiling.script'],
       ['slab', 'surfaceScript'],
+      ['ceiling', 'surfaceScript'],
       ['wall', 'finishScripts.a'],
       ['wall', 'finishScripts.b'],
     ] as const
@@ -1427,6 +1452,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
   ...described('Flag, enum, number or tag; names nothing.', [
     'annotationObstacle',
     'annotationRole',
+    'attic',
     'autoGutter',
     'autoGutterSide',
     'autoName',
@@ -1444,6 +1470,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'generatedBy',
     'ifcDerived',
     'ifcSplit',
+    'intent',
     'isNew',
     'isTransient',
     'keepsHeight',
@@ -1467,6 +1494,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'role',
     'storyShell',
     'suppressedDimensionSegmentIndexes',
+    'terrace',
   ]),
   ...described(
     "The site's hand-set code facts (Bones' `codeOverrides`: state, county, wind, snow…): numbers, flags and place names. Core reads only its `state`, to tell a US site from another, and names no node.",
@@ -1484,6 +1512,8 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
   ...described('The owner pose an owned floor opening last followed: values, not ids.', [
     'ownerPose',
     'ownerPose.footprint',
+    'ownerPose.footprint.maxX',
+    'ownerPose.footprint.minX',
     'ownerPose.position',
     'ownerPose.rotation',
     'ownerPose.runLength',
@@ -1537,6 +1567,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
       'proceduralMotion',
       'shadowOnly',
       'wallFinish',
+      'wearsCeilingFinish',
       'ranges',
       'view',
       'slotId',

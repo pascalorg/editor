@@ -56,25 +56,111 @@ export function rocksOf(siteId: string, nodes: Nodes): RockNode[] {
   )
 }
 
-/** The hole one rock leaves in a slab: its cross-section at the slab's top, kept to the slab. */
-function holeOf(rock: RockNode, slab: SlabNode, nodes: Nodes, chain: SiteChain): Ring[] {
-  // Only terrain supports the rock: climbing this slab would erase the intended cut.
-  const { footY, topY } = rockSpan(rock, persistedTerrainFieldOf(chain.site), FLAT_GROUND_Y)
-  const top = slabTopY(slab, nodes, chain)
-  if (top < footY || top > topY) return []
-  const sections = rockSections(rock, (top - footY) / (topY - footY), { footY, topY })
-  return sections.flatMap((section) =>
-    intersection(
-      section.map((point) => toLevelFrame(chain.building, point)),
-      slab.polygon,
-    ).map((polygon) => polygon.outer),
+const ROCK_REACH_PAD = 2e-3
+const ROCK_REACH_RELATIVE_PAD = 1e-6
+
+/** A slab outline's plan bounds in its level frame, with that frame's turn. */
+type SlabReach = {
+  cos: number
+  sin: number
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
+function slabReachOf(slab: SlabNode, chain: SiteChain): SlabReach {
+  const angle = chain.building.rotation[1] ?? 0
+  let minX = Infinity
+  let maxX = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const [x, z] of slab.polygon) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  return { cos: Math.cos(angle), sin: Math.sin(angle), minX, maxX, minZ, maxZ }
+}
+
+/**
+ * True only when no section of the rock can reach the slab's outline, at any height.
+ *
+ * Every vertex the rock form emits is a convex combination of its footprint's corners: ring 0 is
+ * the footprint and every other ring is pulled towards an interior centre by a radius clamped to
+ * at most 1, whatever the type, strata or weathering. A section is cut from those vertices, so it
+ * lies in the footprint's bounds; the level frame is a rigid turn and shift, so it lies in the
+ * bounds of the four turned corners. The pad covers the mesh's Float32 storage (6e-8 relative) and
+ * the 1e-4 m the polygon clipper itself allows between bounds, so a pruned pair is one `intersection`
+ * would have answered with nothing. Non-finite bounds compare false and are never pruned.
+ */
+function rockClearOfSlab(rock: RockNode, chain: SiteChain, reach: SlabReach): boolean {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const [x, z] of rock.polygon) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  const px = chain.building.position[0] ?? 0
+  const pz = chain.building.position[2] ?? 0
+  let lowX = Infinity
+  let highX = -Infinity
+  let lowZ = Infinity
+  let highZ = -Infinity
+  let size = 0
+  for (const x of [minX, maxX])
+    for (const z of [minZ, maxZ]) {
+      const dx = x - px
+      const dz = z - pz
+      const localX = reach.cos * dx - reach.sin * dz
+      const localZ = reach.sin * dx + reach.cos * dz
+      if (localX < lowX) lowX = localX
+      if (localX > highX) highX = localX
+      if (localZ < lowZ) lowZ = localZ
+      if (localZ > highZ) highZ = localZ
+      size = Math.max(size, Math.abs(x), Math.abs(z), Math.abs(localX), Math.abs(localZ))
+    }
+  const pad = ROCK_REACH_PAD + ROCK_REACH_RELATIVE_PAD * size
+  return (
+    highX + pad < reach.minX ||
+    reach.maxX + pad < lowX ||
+    highZ + pad < reach.minZ ||
+    reach.maxZ + pad < lowZ
   )
+}
+
+/** The holes rocks of the slab's Site leave in it, one rock's after another's. */
+function holesOf(rocks: readonly RockNode[], slab: SlabNode, nodes: Nodes, chain: SiteChain) {
+  const reach = slabReachOf(slab, chain)
+  const reaching = rocks.filter((rock) => !rockClearOfSlab(rock, chain, reach))
+  // Most rocks of a Site stand clear of any one slab: neither their mesh nor the slab's height is
+  // worked out for them.
+  if (!reaching.length) return []
+  const top = slabTopY(slab, nodes, chain)
+  // Only terrain supports the rock: climbing this slab would erase the intended cut.
+  const terrain = persistedTerrainFieldOf(chain.site)
+  return reaching.flatMap((rock): Ring[] => {
+    const { footY, topY } = rockSpan(rock, terrain, FLAT_GROUND_Y)
+    if (top < footY || top > topY) return []
+    const sections = rockSections(rock, (top - footY) / (topY - footY), { footY, topY })
+    return sections.flatMap((section) =>
+      intersection(
+        section.map((point) => toLevelFrame(chain.building, point)),
+        slab.polygon,
+      ).map((polygon) => polygon.outer),
+    )
+  })
 }
 
 /** The holes a rock leaves in the slabs of its Site, with the slab each is in. */
 export function rockHolesIn(slab: SlabNode, rock: RockNode, nodes: Nodes): Ring[] {
   const chain = siteChain(slab, nodes)
-  return chain && rock.parentId === chain.site.id ? holeOf(rock, slab, nodes, chain) : []
+  return chain && rock.parentId === chain.site.id ? holesOf([rock], slab, nodes, chain) : []
 }
 
 /**
@@ -84,6 +170,5 @@ export function rockHolesIn(slab: SlabNode, rock: RockNode, nodes: Nodes): Ring[
  */
 export function rockSlabHoles(slab: SlabNode, nodes: Nodes): Ring[] {
   const chain = siteChain(slab, nodes)
-  if (!chain) return []
-  return rocksOf(chain.site.id, nodes).flatMap((rock) => holeOf(rock, slab, nodes, chain))
+  return chain ? holesOf(rocksOf(chain.site.id, nodes), slab, nodes, chain) : []
 }

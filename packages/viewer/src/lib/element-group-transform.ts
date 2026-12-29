@@ -50,7 +50,7 @@ export function shownIds(): string[] {
   const { overrides } = useDrawnOverrides.getState()
   return [...new Set([...overrides.keys(), ...Object.keys(transforms), ...Object.keys(added)])]
 }
-export function liveFrameNodes() {
+export function liveFrameNodes(): Record<AnyNodeId, AnyNode> {
   const nodes = useScene.document.retainedView().nodes
   const overrides = useDrawnOverrides.getState().overrides
   const terrain = useDrawnTerrain.getState()

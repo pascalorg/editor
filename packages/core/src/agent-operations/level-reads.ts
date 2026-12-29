@@ -1,4 +1,5 @@
 import { deckBoardSettings } from '../lib/deck-boards'
+import { resolveLinkedLevelPrototype } from '../lib/level-instance'
 import { area } from '../lib/polygon-boolean'
 import { porchFramingSettings } from '../lib/porch-framing'
 import { porchPartOf } from '../lib/porch-framing-sync'
@@ -29,7 +30,14 @@ import { computeWallSlabSupport } from '../systems/slab/slab-support'
 import { resolveWallFaceChain } from '../systems/wall/wall-finish'
 import { resolveWallEffectiveHeight } from '../systems/wall/wall-top'
 import { type LevelTargetInput, targetLevel } from './level-target'
-import { contentCounts, levelIdOf, levelRole, nodesOnLevel, queryNodes } from './scene-queries'
+import {
+  contentCounts,
+  levelIdOf,
+  levelRole,
+  levelsOf,
+  nodesOnLevel,
+  queryNodes,
+} from './scene-queries'
 import type { AgentOperation, SceneNodes } from './types'
 import { wallTypeChoices } from './wall-type'
 
@@ -185,8 +193,23 @@ const SUMMARISED = new Set<AnyNode['type']>([
 
 /** Everything on a level, compactly: what to act on, with ids. Polygons stay in get_zones. */
 function levelSummary(nodes: SceneNodes, level: LevelNode) {
-  const content = nodesOnLevel(nodes, level.id)
+  const resolvedLink = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
+  const contentLevelId = resolvedLink ? resolvedLink.prototype.id : level.id
+  const content = nodesOnLevel(nodes, contentLevelId)
   const { role, metadataRole, referenceLevelId } = levelRole(nodes, level)
+  let linkedInstanceCount = 0
+  for (const candidate of levelsOf(nodes)) {
+    if (!candidate.instanceOf) continue
+    const resolved = resolveLinkedLevelPrototype(nodes, candidate)
+    if ((resolved?.prototype.id ?? candidate.instanceOf.prototypeLevelId) === level.id) {
+      linkedInstanceCount += 1
+    }
+  }
+  const linkedNote = level.instanceOf
+    ? resolvedLink
+      ? `Linked instance of prototype ${resolvedLink.prototype.id} (rotationDeg=${resolvedLink.rotationDeg}, mirrorAxis=${resolvedLink.mirrorAxis}). Structural counts reflect the prototype; call detach_level_instance({ levelId: '${level.id}' }) to customize this floor independently.`
+      : `Linked instance referencing ${level.instanceOf.prototypeLevelId} (prototype could not be resolved in this building).`
+    : undefined
   return {
     levelId: level.id,
     levelName: level.name,
@@ -196,6 +219,10 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
     isOccupiedStory: role === 'occupied',
     isSupportLevel: role !== 'occupied',
     referenceLevelId,
+    ...(level.instanceOf ? { instanceOf: level.instanceOf } : {}),
+    ...(resolvedLink ? { prototypeLevelId: resolvedLink.prototype.id } : {}),
+    ...(linkedInstanceCount > 0 ? { linkedInstanceCount } : {}),
+    ...(linkedNote ? { linkedNote } : {}),
     counts: contentCounts(content),
     walls: bodiesOf(nodes, content),
     zones: ofType(content, 'zone').map((zone) => ({
@@ -258,10 +285,13 @@ export const getLevelSummary: AgentOperation<LevelTargetInput> = (nodes, input, 
 /** `get_walls`. */
 export const getWalls: AgentOperation<LevelTargetInput> = (nodes, input, context) => {
   const level = targetLevel(nodes, input, context)
+  const resolvedLink = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
+  const contentLevelId = resolvedLink ? resolvedLink.prototype.id : level.id
   return {
     result: {
       levelId: level.id,
-      walls: bodiesOf(nodes, nodesOnLevel(nodes, level.id)),
+      ...(resolvedLink ? { prototypeLevelId: resolvedLink.prototype.id } : {}),
+      walls: bodiesOf(nodes, nodesOnLevel(nodes, contentLevelId)),
       wallTypes: wallTypeChoices(nodes).map(({ id, label }) => ({ id, label })),
     },
   }
@@ -270,6 +300,14 @@ export const getWalls: AgentOperation<LevelTargetInput> = (nodes, input, context
 /** `get_zones`. */
 export const getZones: AgentOperation<LevelTargetInput> = (nodes, input, context) => {
   const level = targetLevel(nodes, input, context)
-  const zones = ofType(nodesOnLevel(nodes, level.id), 'zone')
-  return { result: { levelId: level.id, zones: zones.map((zone) => zoneSummary(nodes, zone)) } }
+  const resolvedLink = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
+  const contentLevelId = resolvedLink ? resolvedLink.prototype.id : level.id
+  const zones = ofType(nodesOnLevel(nodes, contentLevelId), 'zone')
+  return {
+    result: {
+      levelId: level.id,
+      ...(resolvedLink ? { prototypeLevelId: resolvedLink.prototype.id } : {}),
+      zones: zones.map((zone) => zoneSummary(nodes, zone)),
+    },
+  }
 }

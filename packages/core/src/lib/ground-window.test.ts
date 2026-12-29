@@ -4,6 +4,7 @@ import { BuildingNode, LevelNode, SiteNode, SlabNode } from '../schema'
 import hillside from './__fixtures__/owner-hillside-grade.json'
 import { levelGradeStanding } from './grade-standing'
 import {
+  atGradeBuildingGroundBox,
   buildingGroundBox,
   levelGroundBox,
   levelStackGroundBox,
@@ -212,5 +213,91 @@ describe('levelStackGroundBox', () => {
     levels.level_s0 = { ...levels.level_s0, visible: false } as AnyNode
     expect(levelStackGroundBox(levels, 'level_s2')?.min[1]).toBe(-9)
     expect(levelStackGroundBox(levels, 'level_missing')).toBeNull()
+  })
+})
+
+describe('atGradeBuildingGroundBox & cliffside viewing', () => {
+  test('atGradeBuildingGroundBox excludes below-grade basements and outdoor terrace slabs', () => {
+    const field = createTerrainField({ cols: 41, rows: 41, spacing: 1, origin: [-20, -20] })
+    const heights = new Int16Array(field.heights)
+    for (let row = 0; row < field.rows; row += 1)
+      for (let col = 0; col < field.cols; col += 1) {
+        const z = field.origin[1] + row * field.spacing
+        // Cliff plateau at 10 m for z <= 5, dropping to 0 m for z > 5.
+        heights[row * field.cols + col] = z <= 5 ? 1000 : 0
+      }
+    const list: AnyNode[] = [
+      SiteNode.parse({
+        id: 'site_cliff',
+        children: ['building_cliff'],
+        terrain: encodeTerrainField({ ...field, heights }),
+      }),
+      BuildingNode.parse({
+        id: 'building_cliff',
+        parentId: 'site_cliff',
+        position: [0, 10, 0],
+        children: ['level_b', 'level_g'],
+      }),
+      LevelNode.parse({
+        id: 'level_b',
+        parentId: 'building_cliff',
+        level: -1,
+        baseElevation: -3.5,
+        height: 3.5,
+        children: ['slab_b'],
+      }),
+      LevelNode.parse({
+        id: 'level_g',
+        parentId: 'building_cliff',
+        level: 0,
+        height: 3.5,
+        children: ['slab_g', 'slab_terrace'],
+      }),
+      SlabNode.parse({
+        id: 'slab_b',
+        parentId: 'level_b',
+        elevation: 0.05,
+        polygon: [
+          [-4, -4],
+          [4, -4],
+          [4, 8],
+          [-4, 8],
+        ],
+      }),
+      SlabNode.parse({
+        id: 'slab_g',
+        parentId: 'level_g',
+        elevation: 0.1,
+        polygon: [
+          [-6, -4],
+          [6, -4],
+          [6, 4],
+          [-6, 4],
+        ],
+      }),
+      SlabNode.parse({
+        id: 'slab_terrace',
+        parentId: 'level_g',
+        elevation: 0.02,
+        metadata: { generatedBy: 'architect', terrace: true },
+        polygon: [
+          [6, -2],
+          [18, -2],
+          [18, 4],
+          [6, 4],
+        ],
+      }),
+    ]
+    const scene = Object.fromEntries(list.map((n) => [n.id, n])) as Record<AnyNodeId, AnyNode>
+    const box = atGradeBuildingGroundBox(scene)
+    expect(box).not.toBeNull()
+    // Only level_g (at-grade, y = 10.1), excluding buried level_b (6.55) and outdoor terrace (x=18).
+    expect(box?.min[0]).toBe(-6)
+    expect(box?.max[0]).toBe(6)
+    expect(box?.min[1]).toBeCloseTo(10.1, 6)
+    // Looking from overhead, front, or UP from below the cliff lip never opens a false ground window.
+    expect(box && terrainBetweenEyeAndBox(scene, [0, 30, 0], box)).toBe(false)
+    expect(box && terrainBetweenEyeAndBox(scene, [0, 15, 25], box)).toBe(false)
+    expect(box && terrainBetweenEyeAndBox(scene, [0, 6, 18], box)).toBe(false)
   })
 })

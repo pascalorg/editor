@@ -6,13 +6,18 @@ type HydrationState = {
   pending: Hydration | null
   normalizing: Hydration | null
   tasks?: (() => void)[]
+  normalizationDepth: number
 }
 
 const HYDRATION = Symbol('scene-hydration')
 
 /** The hydration boundary of the current environment's store (scene-environment.ts). */
 const stateOf = (environment: SceneEnvironment = currentSceneEnvironment()) =>
-  environment.slot<HydrationState>(HYDRATION, () => ({ pending: null, normalizing: null }))
+  environment.slot<HydrationState>(HYDRATION, () => ({
+    pending: null,
+    normalizing: null,
+    normalizationDepth: 0,
+  }))
 
 export function invalidatePendingHydration() {
   stateOf().pending = null
@@ -20,7 +25,21 @@ export function invalidatePendingHydration() {
 
 export function isHydrationNormalization() {
   const state = stateOf()
-  return state.normalizing !== null && state.normalizing === state.pending
+  return (
+    state.normalizationDepth > 0 ||
+    (state.normalizing !== null && state.normalizing === state.pending)
+  )
+}
+
+/** Runs synchronous post-load normalization (e.g. host default plugins) without revoking the hydration token. */
+export function runAsHydrationNormalization<T>(fn: () => T): T {
+  const state = stateOf()
+  state.normalizationDepth++
+  try {
+    return fn()
+  } finally {
+    state.normalizationDepth--
+  }
 }
 
 function finishNormalization(state: HydrationState, hydration: Hydration) {

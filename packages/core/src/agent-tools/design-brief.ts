@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ROOM_USES } from '../building/room-use'
+import { TRANSVERSAL_HOSTS, TRANSVERSAL_KINDS } from '../schema/nodes/transversal'
 
 /** Where a brief says the objects come from. */
 export const DESIGN_BRIEF_SOURCES = ['open', 'catalog', 'brand', 'existing'] as const
@@ -105,6 +106,48 @@ export const roomSchema = z.object({
 })
 
 export type BriefRoom = z.infer<typeof roomSchema>
+
+/**
+ * A physically indivisible architectural element that spans multiple storeys of a building
+ * (`host: 'building'`) or spans multiple buildings / building-to-site (`host: 'site'`, e.g. a
+ * monumental museum dome over pavilions and water). Omitted or empty for ordinary floor-by-floor
+ * buildings so all items stay strictly inside their LevelNode.
+ */
+export const transversalBriefSchema = z.object({
+  name: z
+    .string()
+    .min(1)
+    .max(120)
+    .describe(
+      'Short name of the transversal assembly ("Folded S-ribbon shell linking L1 to RDC cupola", "Main fireplace chimney flue", "Monumental perforated dome over pavilions and lagoon").',
+    ),
+  kind: z
+    .enum(TRANSVERSAL_KINDS)
+    .describe(
+      'shaft (vertical chimney flue, service chase, stair/atrium core), structure (cliff buttresses, deep piers, multi-storey load-bearing core), or envelope (continuous folded roof-facade shell, overarching dome, double-height curtain wall).',
+    ),
+  host: z
+    .enum(TRANSVERSAL_HOSTS)
+    .describe(
+      'building (spans multiple levels of one building) or site (spans multiple buildings or building-to-terrain, like a museum dome or bridge).',
+    ),
+  spans: z
+    .string()
+    .min(1)
+    .max(200)
+    .describe(
+      'Which levels, volumes or site features it connects ("Niveau 0 → Niveau 1 → Roof", "All pavilions + lagoon").',
+    ),
+  why: z
+    .string()
+    .min(1)
+    .max(240)
+    .describe(
+      'Why it is physically indivisible by floor (continuous folded concrete shell, unbroken flue, single overarching dome). Never for furniture or per-floor window trims.',
+    ),
+})
+
+export type BriefTransversal = z.infer<typeof transversalBriefSchema>
 
 /** The pieces a layer names, or none. */
 export const layerPieces = (value: Beyond[keyof Beyond]): string[] =>
@@ -362,6 +405,7 @@ source open: technical equipment (sanitaryware, kitchen, laundry and climate app
 The form is the building's massing: a plan shape, a number of volumes, and whether the volumes stand at different heights. Open, its design statement says how the building is composed and massing states it: plan (${FORM_PLANS.join(', ')}), volumes (a count) and heights (one or several). Bounded, the person's own words fix the form ("an L-shaped house", "a single-storey bungalow") and massing may state what they fix; a request that builds or changes no building bounds it by its own words, the building standing as it is.
 The facade is the exterior identity of the building: its materials, the bands and elements it carries, the rhythm of its openings. Open, its design statement says how the exterior is designed and treatment states it: cladding (${FACADE_CLADDINGS.join(', ')}), bands (${FACADE_BANDS.join(', ')}), elements (${FACADE_ELEMENTS.join(', ')}) and rhythm (${FACADE_RHYTHMS.join(' or ')}: openings stacked storey over storey, or placed one by one). Bounded, the person's own words fix the facade ("une façade en pierre avec volets", "a black timber-clad house") and treatment may state what they fix; a request that builds or changes no building exterior bounds it by its own words, the exterior standing as it is.
 rooms lists the rooms the request builds or refits, when it builds or refits more than one (a single-room request or a focused edit carries none; an open form owes them): for each, name (as the scene names the room), use (${ROOM_USES.join(', ')}), distinct (one line: what sets the room apart from the other rooms of its use, who it is for and its character), finishes (floor and walls as short phrases, tiled and skirting as true or false, and dressing when its walls are dressed) and pieces (its main pieces: furniture, fixtures, equipment). Rooms of the same use are distinct rooms, each with its own distinct line.
+transversals (optional, omit for ordinary floor-by-floor buildings) declares the physically indivisible architectural assemblies that span multiple storeys (host: building) or multiple buildings / building-to-site (host: site) — such as a chimney flue or service shaft (kind: shaft), cliff buttresses or multi-storey core (kind: structure), or a continuous folded roof-facade shell, overarching dome, or double-height curtain wall (kind: envelope). Only declared transversals may be hosted on a buildingId or siteId via add_object; everything else stays strictly inside its LevelNode.
 Naming a piece (a double bed) states its function; its form, size within reason and finish are open unless the request fixes them. The pieces a request names are what the room must contain, not all it may contain: where the dressing axis is open, beyond states that design layer by layer: textiles, light, windows, walls, floor, plants, objects, small furniture, each a list of pieces or { none: why }, at least ${BEYOND_MIN_LAYERS} of the 8 layers naming pieces; where the dressing is bounded (words that limit the pieces or the action, such as "only", "nothing else", "just"), none in every layer is accepted. The pieces the request names, read as a minimum, do not bound the dressing. The answer hands the pieces back as dressing.
 A source other than open is set by the request, not chosen: sourceQuote holds the person's own words that name it, at least two words naming a brand (the brief's brand), the catalog or what is already there ("IKEA furniture only", "que du catalogue", "use my existing furniture"); a request that names no source is open.
 The next design_brief replaces the brief in force. Refused: axis_missing (an axis other than form and facade is absent), axis_quote_not_in_request (a bounded axis's quote is not in the person's message), axis_open_without_design (an open axis without a design statement of at least ${AXIS_DESIGN_MIN_WORDS} words), form_massing_missing (an open form without its massing: plan, volumes, heights), form_massing_inconsistent (one volume stated as detached or at several heights), facade_treatment_missing (an open facade without its treatment: cladding or elements, and rhythm), rooms_missing (an open form with no rooms), room_distinct_missing (a room without its distinct line), rooms_identical (two rooms of one use with the same distinct and the same pieces), dressing_bounded_by_minimum (the dressing bounded by words inside a pieces quote read as a minimum), brand_required (source brand without a brand name), source_quote_required (a source other than open without sourceQuote), source_not_named (the quote names no brand, catalog or existing source), source_not_in_request (the quote is not in the person's message), beyond_too_thin (dressing open, fewer than ${BEYOND_MIN_LAYERS} layers naming pieces).`,
@@ -372,7 +416,11 @@ The next design_brief replaces the brief in force. Refused: axis_missing (an axi
   input: {
     // Optional in the schema so an absent axis is refused by the operation, with the list,
     // on every surface, rather than by each surface's own validation error.
-    axes: axesSchema.optional(),
+    axes: axesSchema
+      .optional()
+      .describe(
+        'Required object with all 7 mandatory axes (`action`, `size`, `pieces`, `openings`, `style`, `materials`, `dressing`), plus optional `form` and `facade`. Each axis is `{ kind: "bounded", quote, reading }` or `{ kind: "open", design }` (with `massing` on open `form` and `treatment` on open `facade`).',
+      ),
     source: z
       .enum(DESIGN_BRIEF_SOURCES)
       .describe(
@@ -406,6 +454,13 @@ The next design_brief replaces the brief in force. Refused: axis_missing (an axi
       .optional()
       .describe(
         'One entry per room the request builds or refits, when it builds or refits more than one: a single-room request or a focused edit carries none. Rooms of the same use are distinct rooms: each says what sets it apart.',
+      ),
+    transversals: z
+      .array(transversalBriefSchema)
+      .max(16)
+      .optional()
+      .describe(
+        'Optional: physically indivisible multi-storey (host: building) or cross-building/site (host: site) assemblies recognized from the brief or reference photo (shaft, structure, envelope). Omit for ordinary floor-by-floor buildings; declaring an entry unlocks add_object on that host for that kind.',
       ),
   },
 }

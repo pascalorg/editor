@@ -2,7 +2,7 @@ import { levelById, queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, LevelNode, SiteNode } from '../schema'
 import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { getLevelElevations, levelFloorWorldY, levelLowestFloorWorldY } from '../services/storey'
-import { levelGradeFloorWorldY } from './grade-standing'
+import { isOutdoorTerrace, levelGradeFloorWorldY, levelGradeStanding } from './grade-standing'
 import { isSiteFlatwork } from './site-flatwork'
 import { heightAt } from './terrain-field'
 import { terrainFieldOf } from './terrain-source'
@@ -53,6 +53,27 @@ export function buildingGroundBox(
 }
 
 /**
+ * The world box of a building's at-grade levels only (every building, with no id). When the
+ * whole building stands complete in exterior view, below-grade and partly-below-grade basement
+ * storeys intentionally sit under the ground floor and must not project their buried floor
+ * elevation across upper storeys to punch a permanent ground-window hole through solid terrain.
+ */
+export function atGradeBuildingGroundBox(
+  nodes: Record<AnyNodeId, AnyNode>,
+  buildingId?: string | null,
+): GroundBox | null {
+  let box: GroundBox | null = null
+  for (const node of queryNodes<LevelNode>(nodes, { type: 'level' })) {
+    if (node.visible === false) continue
+    if (buildingId && getLevelElevations(nodes).get(node.id)?.buildingId !== buildingId) continue
+    if (levelGradeStanding(nodes, node.id) !== 'at-grade') continue
+    const levelBox = levelGroundBox(nodes, node.id)
+    if (levelBox) box = box ? unionBox(box, levelBox) : levelBox
+  }
+  return box
+}
+
+/**
  * The world box of what the editor's level display shows when `levelId` is the shown level: that
  * level and the ones under it, in every building (the display decides from the level index alone
  * and hides the ones above), the levels the author hid left out. Where the fog of the underground
@@ -91,6 +112,7 @@ export function terrainBetweenEyeAndBox(
   nodes: Record<AnyNodeId, AnyNode>,
   eye: readonly [number, number, number],
   box: GroundBox,
+  options?: { minBuriedFraction?: number },
 ): boolean {
   const site = queryNodes<SiteNode>(nodes, { type: 'site' })[0]
   const field = site ? terrainFieldOf(site) : null
@@ -105,14 +127,21 @@ export function terrainBetweenEyeAndBox(
   )
     return false
   const floorY = box.min[1]
-  for (const fx of [0, 0.25, 0.5, 0.75, 1])
-    for (const fz of [0, 0.25, 0.5, 0.75, 1]) {
+  const samples = [0, 0.25, 0.5, 0.75, 1] as const
+  const total = samples.length * samples.length
+  const minBuried = Math.max(1, Math.ceil(total * (options?.minBuriedFraction ?? 0)))
+  let buried = 0
+  for (const fx of samples)
+    for (const fz of samples) {
       const target: [number, number, number] = [
         box.min[0] + (box.max[0] - box.min[0]) * fx,
         floorY,
         box.min[2] + (box.max[2] - box.min[2]) * fz,
       ]
-      if (sightLineBuried(field, eye, target)) return true
+      if (sightLineBuried(field, eye, target)) {
+        buried += 1
+        if (buried >= minBuried) return true
+      }
     }
   return false
 }
@@ -127,6 +156,10 @@ function sightLineBuried(
   const planLength = Math.hypot(dx, dz)
   // Straight down: the ground at the eye's own XZ is what the floor under it is seen through.
   if (planLength < 1e-6) return heightAt(field, eye[0], eye[2]) > target[1] + SIGHT_CLEARANCE
+  // When looking upward from below the floor plane (e.g. up at a cliffside house from the ocean),
+  // the cliff/pad supporting the floor at or below `target[1]` is beneath the building, not hiding
+  // it — only ground rising above the floor plane itself can obstruct the rooms.
+  const lookingUp = eye[1] < target[1]
   const steps = Math.min(MAX_MARCH_STEPS, Math.max(2, Math.ceil(planLength / field.spacing)))
   for (let step = 1; step < steps; step += 1) {
     const t = step / steps
@@ -137,7 +170,8 @@ function sightLineBuried(
     // the floor's own height never trips this — the sight line only reaches it at the
     // target, where the clearance absorbs it.
     const sightY = eye[1] + (target[1] - eye[1]) * t
-    if (heightAt(field, x, z) > sightY + SIGHT_CLEARANCE) return true
+    const clipY = lookingUp ? target[1] : sightY
+    if (heightAt(field, x, z) > clipY + SIGHT_CLEARANCE) return true
   }
   return false
 }
@@ -150,14 +184,16 @@ function footprintPoints(
   const building = buildingId ? nodes[buildingId as AnyNodeId] : undefined
   const placed = building?.type === 'building' ? building : null
   const points: Array<[number, number]> = []
+  const terracePoints: Array<[number, number]> = []
   for (const childId of level.children) {
     const child = nodes[childId as AnyNodeId]
-    if (isNativeSlab(child) && child.recessed !== true && !isSiteFlatwork(child))
-      for (const [x, z] of child.polygon) points.push(levelLocalToWorldXZ(placed, x, z))
-    else if (isNativeWall(child))
+    if (isNativeSlab(child) && child.recessed !== true && !isSiteFlatwork(child)) {
+      const target = isOutdoorTerrace(child) ? terracePoints : points
+      for (const [x, z] of child.polygon) target.push(levelLocalToWorldXZ(placed, x, z))
+    } else if (isNativeWall(child))
       for (const [x, z] of [child.start, child.end]) points.push(levelLocalToWorldXZ(placed, x, z))
   }
-  return points
+  return points.length > 0 ? points : terracePoints
 }
 
 function boxOf(points: Array<[number, number]>, minY: number, maxY: number): GroundBox {

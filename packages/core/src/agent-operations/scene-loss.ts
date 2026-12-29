@@ -1,0 +1,111 @@
+import type { Guard, LossGuard } from '../agent-tools/acknowledge'
+import { refuse } from '../agent-tools/refusal'
+import { lightsOf, linkedCopies, switchedLight } from '../lib/light-sources'
+import { untracked } from '../runtime/reader'
+import { registerMeasureFamily } from './scene-measure'
+import { levelIdOf } from './scene-queries'
+import type { SceneNodes } from './types'
+
+/** Lights an edit took from the scene; absent when it took none. */
+export type SceneLoss = {
+  /** Lights the scene gives, a linked storey's counted as its own. */
+  lights?: { before: number; after: number }
+  /** Luminaires still standing whose switch the edit turned off. */
+  switchedOff?: string[]
+}
+
+/** A cut this small is an ordinary edit, whatever its share of a small scene. */
+const FEW_LIGHTS = 5
+const LIGHT_CUT = 0.3
+
+const cutsLights = (before: number, after: number) =>
+  before - after >= FEW_LIGHTS && before - after > before * LIGHT_CUT
+
+function sceneLights(nodes: SceneNodes): number {
+  const copies = linkedCopies(nodes)
+  let lights = 0
+  // biome-ignore lint/plugin: a plugin's luminaires are of any kind
+  for (const node of Object.values(nodes)) {
+    const own = lightsOf(node)
+    if (own) lights += own * (1 + (copies.get(levelIdOf(nodes, node.id) ?? '') ?? 0))
+  }
+  return lights
+}
+
+/**
+ * What an edit took from the scene that its counts by type do not show: a rebuild that leaves most
+ * lamps behind, or a patch that switches off a street, otherwise answers "applied" and no more.
+ */
+export function sceneLoss(before: SceneNodes, after: SceneNodes): SceneLoss | null {
+  // Both are only measured: a scene that records its readers' dependencies is not to count this.
+  const was = untracked(before)
+  const is = untracked(after)
+  const switchedOff: string[] = []
+  for (const [id, node] of Object.entries(was)) {
+    const now = is[id]
+    if (now && now !== node && switchedLight(node)?.on && !switchedLight(now)?.on)
+      switchedOff.push(id)
+  }
+  const lights = { before: sceneLights(was), after: sceneLights(is) }
+  if (!(switchedOff.length || lights.after < lights.before)) return null
+  return {
+    ...(lights.after < lights.before ? { lights } : {}),
+    ...(switchedOff.length ? { switchedOff } : {}),
+  }
+}
+
+/**
+ * Refuses an edit that takes much of the scene's light, saying what goes, until its
+ * caller acknowledges it. Read on the scene as `edit` leaves it, so what goes with a deleted
+ * storey counts; the edit is tried on untracked nodes, since only the real one depends on what it
+ * reads.
+ */
+export function guardSceneLoss(
+  nodes: SceneNodes,
+  edit: (nodes: SceneNodes) => SceneNodes,
+  acknowledge: readonly Guard[] = [],
+): void {
+  const before = untracked(nodes)
+  const lost = sceneLoss(before, edit(before))
+  if (!lost) return
+  const { lights, switchedOff } = lost
+  const losses: [LossGuard, string][] = []
+  if (lights && cutsLights(lights.before, lights.after))
+    losses.push([
+      'light_sources_cut',
+      `takes the scene from ${lights.before} lights to ${lights.after} (linked storeys counted)`,
+    ])
+  if (switchedOff)
+    losses.push([
+      'lights_switched_off',
+      `switches off ${switchedOff.length} ${switchedOff.length === 1 ? 'light' : 'lights'} that were on (${switchedOff.slice(0, 5).join(', ')}${switchedOff.length > 5 ? ', …' : ''})`,
+    ])
+  const unsaid = losses.filter(([code]) => !acknowledge.includes(code))
+  if (!unsaid.length) return
+  refuse(
+    unsaid[0]![0],
+    `This edit ${unsaid.map(([, what]) => what).join(', and ')}. Nothing was changed. If that is meant, repeat it with acknowledge: ${JSON.stringify(losses.map(([code]) => code))}; else keep or replace them in the same edit.`,
+    { lost },
+  )
+}
+
+// Many small edits can lose what no single one does: the measure counts each storey's lights, so a
+// look back at a checkpoint says when a storey has lost most of them.
+registerMeasureFamily({
+  family: 'lights',
+  noun: 'light',
+  lost: 'gone or switched off',
+  tolerance: 0.5,
+  order: 90,
+  worth: cutsLights,
+  places: (nodes) =>
+    // biome-ignore lint/plugin: a plugin's luminaires are of any kind
+    Object.values(nodes).flatMap((node) => {
+      const own = lightsOf(node)
+      const levelId = own ? levelIdOf(nodes, node.id) : null
+      if (!levelId) return []
+      const { position, name } = node as { position?: number[]; name?: string }
+      const place = { x: position?.[0] ?? 0, z: position?.[2] ?? 0, ...(name ? { name } : {}) }
+      return Array.from({ length: own }, () => ({ levelId, place }))
+    }),
+})

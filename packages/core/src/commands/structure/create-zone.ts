@@ -35,6 +35,8 @@ export type CreateZoneInput = {
   /** Name the walled room a person already named, instead of stacking a zone on it (an agent's explicit rename). */
   adoptNamed?: boolean
   wall?: Pick<Partial<WallNode>, 'height' | 'thickness' | 'justification'>
+  /** Unreconciled zones already enclosed in the current planning scratch pass (e.g., `create_rooms`). */
+  pendingRoomIds?: ReadonlySet<string>
   mintId: StructureMintId
 }
 
@@ -68,6 +70,7 @@ export function walledRoomAt(
   nodes: StructureNodes,
   levelId: string,
   polygon: Point[],
+  pendingRoomIds?: ReadonlySet<string>,
 ): ZoneNode | undefined {
   const walls = boundaries(nodes, levelId).filter((n): n is WallNode => isNativeWall(n))
   const walled = polygon.every((start, i) => {
@@ -83,7 +86,7 @@ export function walledRoomAt(
       node.type === 'zone' &&
       node.parentId === levelId &&
       node.spaceRole === 'room' &&
-      node.autoFromWalls &&
+      (node.autoFromWalls || Boolean(pendingRoomIds?.has(node.id))) &&
       node.enclosureStatus !== 'open',
   )
   const fit = adoptableFace(
@@ -108,8 +111,9 @@ function walledRoomToName(
   levelId: string,
   polygon: Point[],
   adoptNamed = false,
+  pendingRoomIds?: ReadonlySet<string>,
 ): ZoneNode | undefined {
-  const room = walledRoomAt(nodes, levelId, polygon)
+  const room = walledRoomAt(nodes, levelId, polygon, pendingRoomIds)
   return room && (adoptNamed || isAllocatedRoomName(room.name)) ? room : undefined
 }
 
@@ -181,7 +185,13 @@ export function createZone(
     )
   )
     throw Error('A room needs a valid polygon.')
-  const walledRoom = walledRoomToName(nodes, input.levelId, polygon, input.adoptNamed)
+  const walledRoom = walledRoomToName(
+    nodes,
+    input.levelId,
+    polygon,
+    input.adoptNamed,
+    input.pendingRoomIds,
+  )
   if (walledRoom) {
     scratch[walledRoom.id] = { ...walledRoom, name: input.name ?? walledRoom.name }
     if (input.intent)

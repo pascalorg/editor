@@ -338,6 +338,8 @@ export type CompiledGeometryScript = {
   mount: GeometryScriptMount
   params: Record<string, GeometryScriptParamValue>
   manifest: GeometryArtifactManifest
+  /** Non-fatal compiler warnings (UV stretch, rejected LOD tiers, etc.), surfaced in tool replies. */
+  diagnostics?: readonly { code: string; message?: string; [key: string]: unknown }[]
 }
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/)

@@ -20,6 +20,8 @@ export type MeasureFamily = {
   tolerance: number
   /** Where the family runs before or after others, in the result. */
   order: number
+  /** Whether going from one count to the other is worth an issue; without it, any net loss is. */
+  worth?: (before: number, after: number) => boolean
   places: (nodes: Readonly<Record<string, AnyNode>>) => { levelId: string; place: MeasurePlace }[]
 }
 
@@ -96,7 +98,7 @@ export function changesSince(
     const before = then[levelId]
     const after = now[levelId]
     const level = after?.name ?? before?.name ?? levelId
-    for (const { family, tolerance, noun, lost } of families) {
+    for (const { family, tolerance, noun, lost, worth } of families) {
       const was = before?.families[family] ?? []
       const is = after?.families[family] ?? []
       const gone = missing(was, is, tolerance)
@@ -114,7 +116,7 @@ export function changesSince(
         gone: named,
         added,
       })
-      if (is.length >= was.length) continue
+      if (is.length >= was.length || worth?.(was.length, is.length) === false) continue
       const list =
         named.slice(0, 8).join('; ') + (named.length > 8 ? `; and ${named.length - 8} more` : '')
       issues.push({

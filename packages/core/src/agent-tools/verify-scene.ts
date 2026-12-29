@@ -148,6 +148,7 @@ function oneTypeReport(
     ...named,
     issueCount: 0,
     issues: [],
+    note: isUnknownRoom(report, room) ? noSuchRoom(room) : noSuchType(type),
     types: Object.fromEntries(issueGroups.map((group) => [group.type, group.count])),
   }
 }
@@ -162,8 +163,21 @@ function oneRoomReport(report: Record<string, unknown>, issues: unknown[], room:
     room,
     issueCount: 0,
     issues: [],
+    ...(isUnknownRoom(report, room) ? { note: noSuchRoom(room) } : {}),
     rooms: roomsWithUsageFindings(issues),
   }
+}
+
+// A name nothing answers to would read as a clean scene: the answer says what it does not know.
+const noSuchType = (type: string) =>
+  `No finding has the type "${type}". That clears the scene of it only if this is the exact name of a finding type; types lists those found here. Without type, verify_scene reports every finding.`
+
+const noSuchRoom = (room: string) =>
+  `No room has the id or name "${room}": nothing was checked for it. get_zones lists the rooms.`
+
+/** The operation gathers the rooms a `room` question names: none, and the scene has no such room. */
+function isUnknownRoom(report: Record<string, unknown>, room: string | null): room is string {
+  return room !== null && Array.isArray(report.roomScope) && report.roomScope.length === 0
 }
 
 function compactReport(

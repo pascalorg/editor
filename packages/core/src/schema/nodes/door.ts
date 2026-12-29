@@ -158,7 +158,8 @@ export const LegacyDoorNode = BaseNode.extend({
 
   // Opening mode
   openingKind: z.enum(['door', 'opening']).default('door'),
-  openingShape: z.enum(['rectangle', 'rounded', 'arch']).default('rectangle'),
+  // `circle` fills width × height: a true circle when they are equal, else an ellipse.
+  openingShape: z.enum(['rectangle', 'rounded', 'arch', 'circle']).default('rectangle'),
   openingRadiusMode: z.enum(['all', 'individual']).default('all'),
   openingTopRadii: z.tuple([z.number(), z.number()]).default([0.15, 0.15]),
   cornerRadius: z.number().min(0).default(0.15),
@@ -204,7 +205,7 @@ export const LegacyDoorNode = BaseNode.extend({
     'Handle style; absent means a straight lever on a rose.',
   ),
   handleHeight: z.number().default(1.05),
-  handleSide: z.enum(['left', 'right']).default('right'),
+  handleSide: z.enum(['left', 'right', 'center']).default('right'),
 
   // Leaf inner margin — space between leaf edge and segment content area [x, y]
   contentPadding: z
@@ -221,7 +222,8 @@ export const LegacyDoorNode = BaseNode.extend({
   - position: center of the door in wall-local coordinate system (Y = height/2, always at floor)
   - width/height: leaf opening; swing doors add sidelightLeft + sidelightRight to the cutout width and transomHeight above it (metres)
   - doorCategory/doorType: explicit operation family, defaulting old doors to interior hinged
-  - openingKind/openingShape: hinged door or frameless wall opening shape
+  - openingKind/openingShape: hinged door or frameless wall opening shape; circle is a full round (width = height) on hinged, double and french doors and on openings, and other door types build a rectangle
+  - handleSide: left, right, or center (the middle of the leaf; on a round door a turned knob)
   - segments: rows stacked top to bottom, each defining its own columnRatios
   - type 'empty' = no leaf fill for that segment, 'panel' = raised/recessed panel carved into the leaf (never proud of its faces), 'glass' = glazed
   - contentPadding: leaf margin [x, y] around the segments, the stile and rail width (new doors and the panelled style presets use 0.11 m)
