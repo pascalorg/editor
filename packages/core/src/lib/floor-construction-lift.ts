@@ -14,7 +14,7 @@ import {
 } from './item-slab-support'
 import { area, containsPoint, distanceToBoundary, intersection } from './polygon-boolean'
 import { automaticRoomBaseElevations } from './room-floor-feasibility'
-import { isDrapedSurface } from './slab-terrain'
+import { isDrapedSurface } from './site-flatwork'
 
 const memo = new WeakMap<object, { version: number; lifts: WeakMap<object, number> }>()
 const baseSlabsMemo = new WeakMap<object, { version: number; byLevel: Map<string, SlabNode[]> }>()

@@ -1,4 +1,4 @@
-import { isDrapedSurface } from '../../lib/slab-terrain'
+import { isDrapedSurface } from '../../lib/site-flatwork'
 import { resolveSiteTerrainVersion } from '../../lib/terrain-version'
 import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode } from '../../schema'

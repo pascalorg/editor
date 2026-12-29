@@ -4,6 +4,7 @@ import { selectSlabSupportForItem, slabSupportsItemFootprint } from '../../lib/i
 import { resolveLevelId as resolveNodeLevelId } from '../../lib/node-ancestry'
 import { PlanBoundsIndex, polygonBounds } from '../../lib/plan-bounds-index'
 import { type PlanAabb, planFootprintAABB, planFootprintCorners } from '../../lib/plan-footprint'
+import { isDrapedSurface } from '../../lib/site-flatwork'
 import {
   getRenderableSlabPolygon,
   type PreparedSlabPolygonContext,
@@ -11,7 +12,7 @@ import {
   scopeSlabPolygonContext,
   slabUsesRenderedPolygon,
 } from '../../lib/slab-polygon'
-import { isDrapedSurface, slabTerrainFrameOf, slabTerrainHeightAt } from '../../lib/slab-terrain'
+import { slabTerrainFrameOf, slabTerrainHeightAt } from '../../lib/slab-terrain'
 import { persistedTerrainFieldOf, terrainFieldOf } from '../../lib/terrain-source'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
 import { floorPlacedCollides } from '../../registry'

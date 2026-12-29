@@ -1,5 +1,5 @@
 import { area, intersection, type MultiPolygon } from '../lib/polygon-boolean'
-import { isDrapedSurface } from '../lib/slab-terrain'
+import { isDrapedSurface } from '../lib/site-flatwork'
 import type { ItemNode } from '../schema'
 import { isNativeSlab } from '../schema/element-base-kinds'
 import { readOverhead } from './overhead'

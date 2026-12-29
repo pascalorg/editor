@@ -19,7 +19,7 @@ import {
   union,
 } from './polygon-boolean'
 import { rampOutline } from './ramp'
-import { isSiteFlatwork } from './site-flatwork'
+import { isPavedFlatwork, isSiteFlatwork } from './site-flatwork'
 import { persistedTerrainFieldOf } from './terrain-source-persisted'
 import { levelLocalToWorldXZ } from './terrain-support-query'
 
@@ -80,7 +80,7 @@ function buildingObstacles(siteId: string, nodes: Nodes): Obstacle[] {
     })
     for (const slab of slabs) {
       if (!hasNativeTrait(slab, 'polygon') || slab.polygon.length < 3) continue
-      const paving = ['walk', 'path', 'driveway', 'patio'].includes(String(slab.metadata?.flatwork))
+      const paving = isPavedFlatwork(slab)
       if (!paving && isSiteFlatwork(slab)) continue
       const surface = resolveGroundSlab(slab, nodes)
       const toSite = ([x, z]: [number, number]) => levelLocalToWorldXZ(building, x, z)

@@ -1,6 +1,7 @@
 import { containsPoint } from '../../lib/polygon-boolean'
 import { storedRoomFloorElevation } from '../../lib/room-floor-elevation'
-import { isDrapedSurface, slabTerrainHeightAt } from '../../lib/slab-terrain'
+import { isDrapedSurface } from '../../lib/site-flatwork'
+import { slabTerrainHeightAt } from '../../lib/slab-terrain'
 import { levelById, queryNodes, roomsOf } from '../../runtime/node-queries'
 import type { AnyNode, AnyNodeId, LevelNode, SlabNode, StairNode } from '../../schema'
 import { isNativeSlab, isNativeStair, nativeRecord } from '../../schema/element-base-kinds'

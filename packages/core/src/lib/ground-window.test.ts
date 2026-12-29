@@ -217,7 +217,7 @@ describe('levelStackGroundBox', () => {
 })
 
 describe('atGradeBuildingGroundBox & cliffside viewing', () => {
-  test('atGradeBuildingGroundBox excludes below-grade basements and outdoor terrace slabs', () => {
+  test('atGradeBuildingGroundBox excludes below-grade basements, outdoor terraces and draped slabs', () => {
     const field = createTerrainField({ cols: 41, rows: 41, spacing: 1, origin: [-20, -20] })
     const heights = new Int16Array(field.heights)
     for (let row = 0; row < field.rows; row += 1)
@@ -251,7 +251,7 @@ describe('atGradeBuildingGroundBox & cliffside viewing', () => {
         parentId: 'building_cliff',
         level: 0,
         height: 3.5,
-        children: ['slab_g', 'slab_terrace'],
+        children: ['slab_g', 'slab_terrace', 'slab_draped'],
       }),
       SlabNode.parse({
         id: 'slab_b',
@@ -287,11 +287,22 @@ describe('atGradeBuildingGroundBox & cliffside viewing', () => {
           [6, 4],
         ],
       }),
+      SlabNode.parse({
+        id: 'slab_draped',
+        parentId: 'level_g',
+        terrainMode: 'draped',
+        polygon: [
+          [6, 4],
+          [24, 4],
+          [24, 20],
+          [6, 20],
+        ],
+      }),
     ]
     const scene = Object.fromEntries(list.map((n) => [n.id, n])) as Record<AnyNodeId, AnyNode>
     const box = atGradeBuildingGroundBox(scene)
     expect(box).not.toBeNull()
-    // Only level_g (at-grade, y = 10.1), excluding buried level_b (6.55) and outdoor terrace (x=18).
+    // Only level_g (at-grade, y = 10.1), excluding buried level_b (6.55) outdoor terrace (x=18) and draped slab (x=24).
     expect(box?.min[0]).toBe(-6)
     expect(box?.max[0]).toBe(6)
     expect(box?.min[1]).toBeCloseTo(10.1, 6)

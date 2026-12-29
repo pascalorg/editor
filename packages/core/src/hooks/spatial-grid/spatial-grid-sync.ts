@@ -3,6 +3,7 @@ import { isDeckSlab } from '../../lib/deck-framing'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { isFloorPlate } from '../../lib/plate-surface'
 import { difference } from '../../lib/polygon-boolean'
+import { isDrapedSurface } from '../../lib/site-flatwork'
 import {
   getRenderableSlabPolygon,
   type PreparedSlabPolygonContext,
@@ -11,7 +12,6 @@ import {
   slabPolygonContextChanges,
   slabUsesRenderedPolygon,
 } from '../../lib/slab-polygon'
-import { isDrapedSurface } from '../../lib/slab-terrain'
 import {
   isLevelAtSiteDatum,
   isLevelBaseConsumer,

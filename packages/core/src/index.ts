@@ -1114,6 +1114,7 @@ export {
   type YardSide,
 } from './lib/setback-envelope'
 export { sha256Hex } from './lib/sha256'
+export { isDrapedSurface } from './lib/site-flatwork'
 export { FLAT_GROUND_Y, groundHeightAt } from './lib/site-ground-height'
 export {
   type BuildableArea,
@@ -1149,7 +1150,6 @@ export {
   snapSlabEdgeToWallBand,
 } from './lib/slab-polygon'
 export {
-  isDrapedSurface,
   type SlabTerrainFrame,
   slabTerrainFrameOf,
   slabTerrainHeightAt,

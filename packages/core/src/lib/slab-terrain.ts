@@ -1,6 +1,7 @@
 import type { AnyNode, AnyNodeId, SiteNode, SlabNode } from '../schema'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import { getLevelElevations, type LevelElevation } from '../services/storey'
+import { isDrapedSurface } from './site-flatwork'
 import { surfaceHeightAt, type TerrainField } from './terrain-field'
 import { persistedTerrainFieldOf } from './terrain-source-persisted'
 
@@ -14,17 +15,6 @@ type SiteFieldReader = (
   site: SiteNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ) => TerrainField | null
-
-/** An outdoor surface drawn by hand that follows the ground: a floor plate or a pit never does. */
-export function isDrapedSurface(slab: SlabNode): boolean {
-  return (
-    slab.terrainMode === 'draped' &&
-    !slab.plateRole &&
-    slab.boundary !== 'auto' &&
-    !slab.autoFromWalls &&
-    !slab.recessed
-  )
-}
 
 /** `fieldOf` reads the site's ground: the stored one, or `terrainFieldOf` for a stroke in progress. */
 export function slabTerrainFrameOf(

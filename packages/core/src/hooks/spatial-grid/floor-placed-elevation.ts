@@ -1,6 +1,6 @@
 import { floorConstructionLift } from '../../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../../lib/floor-script'
-import { isDrapedSurface } from '../../lib/slab-terrain'
+import { isDrapedSurface } from '../../lib/site-flatwork'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
 import { capabilityOf } from '../../registry/registry'
 import type {
