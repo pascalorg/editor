@@ -22,6 +22,7 @@ import {
 } from 'three'
 import { texture, vec2, vec3, vec4 } from 'three/tsl'
 import type { Renderer } from 'three/webgpu'
+import { countSkippedDraw } from '../deferred-programs'
 import { BATCHED_LAYER } from '../layers'
 import { createSurfaceRoleMaterial, glassMaterial } from '../materials'
 import { SCENE_THEMES } from '../scene-themes'
@@ -249,6 +250,19 @@ describe('the map is drawn', () => {
     requestShadowUpdate()
     expect(frames(10)).toBe(3)
     expect(ready()).toBe(0)
+    cookie.dispose()
+  })
+
+  test('again until every program of it is there', () => {
+    const { frames, draws, cookie } = follow(new Scene().add(pane(glass('#c01530'))))
+    const push = draws.push.bind(draws)
+    draws.push = (...drawn) => {
+      countSkippedDraw()
+      return push(...drawn)
+    }
+    expect(frames(3)).toBe(3)
+    draws.push = push
+    expect(frames(5)).toBe(4)
     cookie.dispose()
   })
 

@@ -130,6 +130,7 @@ import {
   ZONE_LAYER,
 } from '../../lib/layers'
 import { isLiveFrameHeld } from '../../lib/live-frame-hold'
+import { LookTransition } from '../../lib/look-transition'
 import { mergedOutline, sanitizeOutlineObjects } from '../../lib/merged-outline-node'
 import {
   attachOcclusionCuller,
@@ -208,6 +209,9 @@ const PERF_DRAW_DISABLED =
 const emptyScene = new Scene()
 
 function noop() {}
+
+const isWebGPU = (renderer: unknown) =>
+  (renderer as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend === true
 
 const MAX_PIPELINE_RETRIES = 3
 const RETRY_DELAY_MS = 500
@@ -662,6 +666,7 @@ const PostProcessingPasses = ({
     [atmosphere],
   )
   const hasPipelineErrorRef = useRef(false)
+  const transition = useMemo(() => new LookTransition(), [])
   const retryCountRef = useRef(0)
   const rebuildTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const skippedZeroSizeRef = useRef(false)
@@ -794,6 +799,15 @@ const PostProcessingPasses = ({
 
   // Bump this to force a pipeline rebuild (used by retry logic)
   const [pipelineVersion, setPipelineVersion] = useState(0)
+
+  // In the commit that changes the lights, so that no frame draws with half of the new tier.
+  const presentedQuality = useRef(rawRenderQuality)
+  useLayoutEffect(() => {
+    if (presentedQuality.current === rawRenderQuality) return
+    presentedQuality.current = rawRenderQuality
+    if (engine && !disablePostFx && !PERF_POST_FX_DISABLED && isWebGPU(renderer)) transition.begin()
+  }, [engine, renderer, disablePostFx, rawRenderQuality, transition])
+  useEffect(() => () => transition.end(), [transition])
 
   const requestPipelineRebuild = useCallback(() => {
     if (rebuildTimeoutRef.current !== null) {
@@ -1711,6 +1725,11 @@ const PostProcessingPasses = ({
 
     const captureActive = engine?.viewRequest?.capture || isCaptureSessionOn() || lod0Locked()
     if (lens.advance(viewerState, camera, delta, captureActive)) invalidate()
+    if (captureActive) transition.end()
+    if (transition.running) {
+      engine?.initialPresentation.startOver()
+      if (cameraMoved) transition.move()
+    }
     // Dragging can remain latched while the camera is stationary.
     if (retained?.pass.usesFrameHistory) retained.pass.setViewportMotion(cameraMoved, captureActive)
     const input = upscaleInput.current
@@ -1828,6 +1847,9 @@ const PostProcessingPasses = ({
 
   const drawFrame = () => {
     if (!frameRef.current.drawing) return
+    // The pipeline of the new tier is built in a moment.
+    if (transition.running && !resourcesRef.current?.pipeline && !hasPipelineErrorRef.current)
+      return
     if (frameRef.current.direct) {
       try {
         const clearAlpha = transparentBackground ? 0 : 1
@@ -1855,10 +1877,11 @@ const PostProcessingPasses = ({
       // making scenePassColor.a a reliable geometry mask (geometry pixels write a=1 via output node).
       ;(renderer as any).setClearAlpha(0)
       advanceTemporalTail(!transparentBackground && renderQuality !== 'low' ? 32 : 0)
-      pipeline.render()
+      transition.draw(renderer as unknown as WebGPURenderer, scene, () => pipeline.render())
       retryCountRef.current = 0
     } catch (error) {
       hasPipelineErrorRef.current = true
+      transition.end()
       // A thrown draw skips r187's after-render jitter cleanup.
       temporalRef.current?.clearViewOffset()
       // A failed MRT pass may leave its target bound; clear it before the fallback render.

@@ -16,6 +16,7 @@ import {
   wgslFn,
 } from 'three/tsl'
 import { type Node, type NodeFrame, type PassNode, RTTNode } from 'three/webgpu'
+import { drawsWhole } from '../deferred-programs'
 import { bounceFacing, hallGainNode } from './hall-light'
 import { LAMP_MIN_D2, lampDistribution, lampGraze } from './lamp-near-field'
 import { LAMP_BOUNCED } from './room-bounce'
@@ -228,15 +229,14 @@ class LampShadeTarget extends RTTNode {
     super(node, 1, 1, { depthBuffer: false, type: HalfFloatType })
     this.name = 'Ultra_LampShade'
   }
-  override updateBefore(frame: NodeFrame) {
+  override updateBefore(frame: NodeFrame): undefined {
     frame.updateBeforeNode(this.pass)
     frame.updateBeforeNode(this.ready)
     fitHalf(this, this.pass)
     // One neutral frame stays valid for as long as no lamp needs shading.
     const off = this.ready.value < 0.5 || strength() <= 0
     if (off && this.blank && !this.textureNeedsUpdate) return
-    this.blank = off
-    return super.updateBefore(frame)
+    this.blank = drawsWhole(() => super.updateBefore(frame)) && off
   }
 }
 

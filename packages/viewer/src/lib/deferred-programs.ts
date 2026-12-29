@@ -63,6 +63,16 @@ function isNear(object: Object3D & Loose, camera: Object3D): boolean {
 /** Counts the draws left out so far. An image that is kept has to be drawn again if it moved. */
 export const skippedDraws = () => skipped
 
+/** Counts a draw that was left out by other means. */
+export const countSkippedDraw = () => void skipped++
+
+/** Runs `render` and says whether it left nothing out: only then can its image be kept. */
+export function drawsWhole(render: () => void): boolean {
+  const before = skipped
+  render()
+  return skipped === before
+}
+
 /** The programs of `renderer` that are on their way. Three draws nothing that waits for one, held back or not. */
 export const compilingPrograms = (renderer: object) => compiling.get(renderer) ?? 0
 

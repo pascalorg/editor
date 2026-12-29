@@ -21,6 +21,7 @@ import {
   type Texture,
 } from 'three/webgpu'
 import useViewer from '../../store/use-viewer'
+import { drawsWhole } from '../deferred-programs'
 import { scenePendingWork } from '../perf-pending-work'
 import { getShadowSceneRevision } from '../scene-matrices'
 import { isCameraCut, projectionChanged } from './frame-history'
@@ -208,18 +209,26 @@ class ATrousTarget extends RTTNode {
     private readonly pass: PassNode,
     /** Returns whether there is a new image to filter. */
     private readonly accumulate: (frame: NodeFrame) => boolean,
+    /** Starts the average over: the image lacks a pass whose program is on its way. */
+    private readonly restart: () => void,
   ) {
     super(node, 1, 1, { depthBuffer: false, type: HalfFloatType })
     this.name = 'Ultra_SVGF_ATrous'
   }
 
-  override updateBefore(frame: NodeFrame) {
+  override updateBefore(frame: NodeFrame): undefined {
+    // Its own draws may leave surfaces out while a scene loads, and the average goes on.
+    frame.updateBeforeNode(this.pass)
+    if (!drawsWhole(() => this.filter(frame))) this.restart()
+  }
+
+  private filter(frame: NodeFrame) {
     if (!this.accumulate(frame)) return
     const { width, height } = this.pass.getTexture('depth')
     const w = Math.max(1, Math.ceil(width / 2))
     const h = Math.max(1, Math.ceil(height / 2))
     if (this.renderTarget?.width !== w || this.renderTarget.height !== h) this.setSize(w, h)
-    return super.updateBefore(frame)
+    super.updateBefore(frame)
   }
 }
 
@@ -435,6 +444,9 @@ export function createSvgfDenoiser(
     }),
     pass,
     runTemporalStep,
+    () => {
+      hasHistory = false
+    },
   )
   filtered.renderTarget!.texture.minFilter = NearestFilter
   filtered.renderTarget!.texture.magFilter = NearestFilter

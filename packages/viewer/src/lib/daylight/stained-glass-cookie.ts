@@ -48,6 +48,7 @@ import {
   RendererUtils,
   type TextureNode,
 } from 'three/webgpu'
+import { drawsWhole } from '../deferred-programs'
 import { requestViewerFrame } from '../frame-demand'
 import { SCENE_LAYER } from '../layers'
 import { materialCastsShadow } from '../material-shadow'
@@ -397,16 +398,19 @@ export function stainedGlass(scene: Object3D) {
       return material
     }
     const kept = panes.map(({ mesh }) => mesh.material)
+    let whole = false
     state = RendererUtils.resetRendererState(renderer, state!)
     try {
       for (const { mesh, materials: own } of panes)
         mesh.material = Array.isArray(mesh.material) ? own.map(stand) : stand(own[0]!)
       stage.children = panes.map(({ mesh }) => mesh)
       renderer.setClearColor(0xffffff, 1)
-      renderer.setRenderTarget(sharp)
-      renderer.render(stage, camera)
-      renderer.setRenderTarget(target)
-      quad.render(renderer)
+      whole = drawsWhole(() => {
+        renderer.setRenderTarget(sharp)
+        renderer.render(stage, camera)
+        renderer.setRenderTarget(target)
+        quad.render(renderer)
+      })
     } finally {
       stage.children = []
       panes.forEach(({ mesh }, i) => {
@@ -414,7 +418,9 @@ export function stainedGlass(scene: Object3D) {
       })
       RendererUtils.restoreRendererState(renderer, state)
     }
-    drawnSun.copy(toSun)
+    // Without all its panes it is no map of this sun yet, and the next frame draws it again.
+    if (whole) drawnSun.copy(toSun)
+    else drawnSun.set(0, 0, 0)
     map.value = target.texture
     ready.value = 1
   }

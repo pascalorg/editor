@@ -11,6 +11,7 @@ import {
   WGSLNodeBuilder,
 } from 'three/webgpu'
 import useViewer from '../../store/use-viewer'
+import { countSkippedDraw } from '../deferred-programs'
 import { scenePendingWork } from '../perf-pending-work'
 import { roomProbeBindings } from './room-pmrem'
 import { daylightUniforms } from './runtime'
@@ -79,6 +80,20 @@ test('a still view averages its 24 samples with equal weights, then freezes', ()
   const phase = ctx.svgf.frameJitter.value
   for (let i = 0; i < 60; i++) expect(ctx.step().draws).toBe(0)
   expect(ctx.svgf.frameJitter.value).toBe(phase)
+})
+
+test('the average starts once every pass of it has its program', () => {
+  const { render } = ctx.renderer
+  ctx.renderer.render = (...args) => {
+    countSkippedDraw()
+    return render(...args)
+  }
+  for (let i = 0; i < 2 * ULTRA_SVGF_CONVERGE_FRAMES; i++)
+    expect(ctx.step()).toEqual({ draws: 3, alpha: 1 })
+  ctx.renderer.render = render
+  const frames = Array.from({ length: ULTRA_SVGF_CONVERGE_FRAMES }, ctx.step)
+  expect(frames.map(({ alpha }) => alpha)).toEqual(frames.map((_, i) => 1 / (i + 1)))
+  expect(ctx.step().draws).toBe(0)
 })
 
 test('a moving view keeps the responsive blend, and its history fades once it stops', () => {
