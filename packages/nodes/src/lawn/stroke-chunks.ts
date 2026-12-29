@@ -87,13 +87,12 @@ function releaseGround(session: Session, key: string) {
 function drawChunk(session: Session, node: LawnNode, chunkX: number, chunkZ: number) {
   const { detail, live } = session
   const chunk = buildLawnChunk(session.context, node, chunkX, chunkZ)
-  // Blades: the chunk's two meshes are replaced; every other chunk keeps its buffers.
+  // Only the touched chunk needs new root and trait buffers.
   const at = detail.chunks.findIndex((existing) => existing.key === chunk.key)
   const previous = at >= 0 ? detail.chunks[at] : undefined
   if (previous) {
-    detail.group.remove(previous.near, previous.mid)
-    previous.near.geometry.dispose()
-    previous.mid.geometry.dispose()
+    detail.group.remove(previous.mesh)
+    previous.mesh.geometry.dispose()
   }
   if (chunk.count) {
     live.blades ??= lawnBladeMaterial(node, live.tuftWidthScale)
@@ -103,27 +102,14 @@ function drawChunk(session: Session, node: LawnNode, chunkX: number, chunkZ: num
       live.blades as MeshStandardNodeMaterial,
       live.tuftWidthScale,
     )
-    if (previous) next.tier = previous.tier
-    detail.group.add(next.near, next.mid)
+    detail.group.add(next.mesh)
     if (at >= 0) detail.chunks[at] = next
     else detail.chunks.push(next)
   } else if (at >= 0) detail.chunks.splice(at, 1)
   // Ground: the chunk's own mesh, with the bare-soil cover once any stroke needs it.
   const painted = !!chunk.base.cover
   if (painted && !live.groundPainted && live.groundMaterial === live.ground.material) {
-    const turf = lawnGroundMaterial(node, true)
-    const whole = detail.groundDetail
-    turf.detailed.value = whole.value
-    // Distance switches the ground grain on both materials through the one handle the LOD holds.
-    detail.groundDetail = {
-      get value() {
-        return whole.value
-      },
-      set value(value: number) {
-        whole.value = value
-        turf.detailed.value = value
-      },
-    }
+    const turf = lawnGroundMaterial(node, true, !!chunk.base.edgeAlpha)
     live.groundMaterial = turf.material
     for (const mesh of live.groundChunks.values()) mesh.material = turf.material
   }
@@ -154,7 +140,8 @@ function drawFlowers(session: Session, node: LawnNode, now: number, due = false)
   } else if (built.count > 0) {
     detail.flowers = new Mesh(lawnFlowerGeometry(built), lawnFlowerMaterial())
     detail.flowers.name = 'lawn-flowers'
-    detail.flowers.castShadow = detail.flowers.receiveShadow = true
+    detail.flowers.castShadow = false
+    detail.flowers.receiveShadow = true
     detail.flowers.visible = false
     detail.group.add(detail.flowers)
   }

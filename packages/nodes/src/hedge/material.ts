@@ -1,5 +1,7 @@
 import { DoubleSide } from 'three'
+import { float } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { lightThroughLeaves } from '../shared/leaf-material'
 
 let foliage: MeshStandardNodeMaterial | undefined
 
@@ -13,11 +15,13 @@ export function hedgeMaterial(): MeshStandardNodeMaterial {
   if (!foliage) {
     foliage = new MeshStandardNodeMaterial({
       vertexColors: true,
-      roughness: 0.88,
+      roughness: 0.7,
       metalness: 0,
       side: DoubleSide,
     })
     foliage.name = 'hedge-foliage'
+    // Clipped leaves lie on a dark body that stops most of the light behind them.
+    lightThroughLeaves(foliage, { thinness: float(0.45) })
   }
   return foliage
 }

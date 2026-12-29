@@ -28,12 +28,15 @@ import {
 } from '@pascal-app/core'
 import { proceduralSlotColor } from '@pascal-app/core/procedural-items'
 import {
+  type AttachedWaterReflector,
   type ColorPreset,
   catalogLightSource,
   configureKtx2Support,
   createDefaultMaterial,
   createSurfaceRoleMaterial,
+  createWaterReflectorMaterial,
   ErrorBoundary,
+  getActiveDaylightAtmosphere,
   getLodCaptureView,
   getViewerConfig,
   getViewerVisualBudget,
@@ -52,6 +55,7 @@ import {
   SCENE_LAYER,
   ScriptedClips,
   stampPascalTextureRef,
+  subscribeActiveDaylightAtmosphere,
   useClipActions,
   useItemLightPool,
   useNodeEvents,
@@ -72,6 +76,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import type {
   AnimationAction,
@@ -83,6 +88,7 @@ import type {
   Object3D,
 } from 'three'
 import {
+  Box3,
   MathUtils,
   MeshStandardMaterial,
   Plane,
@@ -1418,6 +1424,14 @@ const LoadedModelRenderer = ({
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset = useViewer((s) => s.colorPreset)
+  const planarReflections = useViewer(
+    (s) => s.renderQuality === 'high' || s.renderQuality === 'ultra',
+  )
+  const daylightAtmosphere = useSyncExternalStore(
+    subscribeActiveDaylightAtmosphere,
+    getActiveDaylightAtmosphere,
+    getActiveDaylightAtmosphere,
+  )
   // Only the scene materials this item resolves. Subscribed to the whole record, every item
   // re-resolved its materials and left the node batch whenever any one material was edited.
   const materialSources = useMemo(() => itemMaterialSources(scene), [scene])
@@ -1485,19 +1499,51 @@ const LoadedModelRenderer = ({
       textures,
     }
 
+    const waterReflectors: AttachedWaterReflector[] = []
     const clampedGeometries: ClampedGeometry[] = []
+    const waterWorldBox = new Box3()
+    const waterWorldSize = new Vector3()
+    const canAttachWaterReflector =
+      shading === 'rendered' && planarReflections && daylightAtmosphere !== null
+
+    const attachWaterReflectorIfEligible = (
+      mesh: Mesh,
+      slotId: string | null,
+      resolvedMaterial: Material,
+    ): Material => {
+      if (!canAttachWaterReflector || slotId !== 'water' || !resolvedMaterial.transparent) {
+        return resolvedMaterial
+      }
+      mesh.updateWorldMatrix(true, false)
+      waterWorldBox.setFromObject(mesh)
+      waterWorldBox.getSize(waterWorldSize)
+      if (waterWorldSize.x * waterWorldSize.z < 1) {
+        return resolvedMaterial
+      }
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+      const topLocalY = mesh.geometry.boundingBox?.max.y ?? 0
+      const attached = createWaterReflectorMaterial({
+        source: resolvedMaterial,
+        mesh,
+        topLocalY,
+      })
+      waterReflectors.push(attached)
+      return attached.material
+    }
 
     for (const { mesh, captured } of meshEntries) {
       let hasLegacyGlass = false
 
       if (isCapturedMaterialArray(captured)) {
         const nextMaterials = captured.authoredMaterials.map((authoredMaterial, index) => {
-          return resolveItemMaterial(
+          const slotId = captured.slotIds[index] ?? null
+          const resolved = resolveItemMaterial(
             authoredMaterial,
-            captured.slotIds[index] ?? null,
+            slotId,
             captured.curatedRefs[index],
             materialOptions,
           )
+          return attachWaterReflectorIfEligible(mesh, slotId, resolved)
         })
         mesh.material = nextMaterials
         hasLegacyGlass = nextMaterials.some(isLegacyGlassMaterial)
@@ -1510,8 +1556,9 @@ const LoadedModelRenderer = ({
           captured.curatedRefs,
           materialOptions,
         )
-        mesh.material = nextMaterial
-        hasLegacyGlass = isLegacyGlassMaterial(nextMaterial)
+        const appliedMaterial = attachWaterReflectorIfEligible(mesh, captured.slotIds, nextMaterial)
+        mesh.material = appliedMaterial
+        hasLegacyGlass = isLegacyGlassMaterial(appliedMaterial)
       }
 
       mesh.castShadow = materialCastsShadow(mesh.material)
@@ -1539,6 +1586,7 @@ const LoadedModelRenderer = ({
         if (mesh.geometry === clone) mesh.geometry = original
         clone.dispose()
       }
+      for (const attached of waterReflectors) attached.dispose()
     }
   }, [
     staticScene,
@@ -1554,6 +1602,8 @@ const LoadedModelRenderer = ({
     node.asset.category,
     node.transversal,
     sceneMaterials,
+    planarReflections,
+    daylightAtmosphere,
   ])
 
   const animEffect =
