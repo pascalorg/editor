@@ -26,7 +26,9 @@ import {
   floorPlateAtGroundContact,
   floorPlateHoldsUnderside,
   footprintSupportsNode,
+  isUpperFloorWrite,
   supportDerivedFloorHeight,
+  upperFloorThicknessWrite,
   upperFloorTopWrite,
 } from './floor-foundation-datum'
 import {
@@ -98,19 +100,27 @@ function normalizeBasePlateIntent(
         patch.elevation === undefined
       )
         return update
-      const currentTop = plate.floorHeight ?? plate.elevation
       const nextTop =
         patch.floorHeight !== undefined
           ? (patch.floorHeight ?? automaticFloorHeight(nodes, plate))
-          : patch.elevation !== undefined
-            ? patch.elevation
-            : currentTop + (patch.thickness ?? plate.thickness) - plate.thickness
+          : patch.elevation
+      const { elevation, thickness } = patch
+      // The store guard expands a normalized plan again: what it already settled stays.
+      const settled =
+        patch.floorHeight === undefined &&
+        elevation !== undefined &&
+        thickness !== undefined &&
+        isUpperFloorWrite(plate, { elevation, thickness })
       return {
         ...update,
         data: {
           ...update.data,
           floorHeight: undefined,
-          ...upperFloorTopWrite(plate, nextTop),
+          ...(settled
+            ? { elevation, thickness }
+            : nextTop === undefined
+              ? upperFloorThicknessWrite(plate, thickness ?? plate.thickness)
+              : upperFloorTopWrite(plate, nextTop)),
         } as Partial<AnyNode>,
       }
     }

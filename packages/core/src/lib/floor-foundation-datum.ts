@@ -199,6 +199,31 @@ export function upperFloorTopWrite(
   return { elevation: round(nextTop), thickness: thinned >= MIN_SLAB_THICKNESS ? thinned : whole }
 }
 
+/**
+ * A plate that holds its underside, given a new thickness: its top moves with it. A thickness under
+ * a slab's minimum is raised to that minimum, and the floor people walk on stays where it is.
+ */
+export function upperFloorThicknessWrite(
+  plate: Pick<SlabNode, 'elevation' | 'floorHeight' | 'thickness'>,
+  thickness: number,
+): { elevation: number; thickness: number } {
+  const top = plate.floorHeight ?? plate.elevation
+  if (thickness < MIN_SLAB_THICKNESS - 1e-6)
+    return { elevation: top, thickness: MIN_SLAB_THICKNESS }
+  return upperFloorTopWrite(plate, top + thickness - plate.thickness)
+}
+
+/** Whether a top and a thickness are what one of the two writes above gives: safe to read again. */
+export function isUpperFloorWrite(
+  plate: Pick<SlabNode, 'elevation' | 'floorHeight' | 'thickness'>,
+  { elevation, thickness }: { elevation: number; thickness: number },
+): boolean {
+  const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6
+  const raisedToMinimum =
+    same(elevation, plate.floorHeight ?? plate.elevation) && same(thickness, MIN_SLAB_THICKNESS)
+  return raisedToMinimum || same(thickness, upperFloorTopWrite(plate, elevation).thickness)
+}
+
 export function upperFloorHeightControl(
   nodes: Readonly<Record<string, AnyNode>>,
   plate: SlabNode,
