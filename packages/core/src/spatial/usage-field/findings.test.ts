@@ -14,6 +14,7 @@ import {
 } from '../../schema'
 import { type UsageIssue, usageIssues } from './findings'
 import { sdfChecksOn, setSdfChecks } from './flag'
+import { measureUsage, measureUsageSteps } from './measure'
 import { obstacleGap, obstacleOf } from './obstacles'
 import { usageShapes } from './shapes'
 import type { Nodes } from './walls'
@@ -568,5 +569,50 @@ describe('the flag', () => {
       issues: unknown[]
     }
     expect(byKind.issues).toEqual(report.issues.filter((i) => i.type === 'usage_passage_narrow'))
+  })
+})
+
+describe('a floor of thousands of square metres', () => {
+  const onSlab = (side: number) => {
+    const nodes = twoRooms()
+    const ring: [number, number][] = [
+      [-0.3, -0.3],
+      [side, -0.3],
+      [side, side],
+      [-0.3, side],
+    ]
+    return { ...nodes, slab_1: { ...slab, polygon: ring } } as Nodes
+  }
+
+  test('is said to be unmeasured when its grid would not fit in a tab', () => {
+    setSdfChecks(true)
+    const nodes = onSlab(640)
+    const { groups } = measureUsage(nodes, usageShapes(nodes))
+    expect(groups).toHaveLength(1)
+    expect(groups[0]!.rooms).toEqual([])
+    const found = (
+      verifyScene(nodes, undefined, { activeLevelId: null }).result as {
+        issues: { type: string; severity: string; message: string }[]
+      }
+    ).issues.filter((issue) => issue.type === 'usage_not_measured')
+    expect(found).toHaveLength(1)
+    expect(found[0]!.severity).toBe('info')
+    expect(found[0]!.message).toContain('640 m × 640 m')
+  })
+
+  test('is measured as before within the limit, in many short steps', () => {
+    const nodes = onSlab(12)
+    const shapes = usageShapes(nodes)
+    const work = measureUsageSteps(nodes, shapes, { cell: 0.05 })
+    let count = 0
+    let step = work.next()
+    while (!step.done) {
+      count++
+      step = work.next()
+    }
+    expect(count).toBeGreaterThan(10)
+    expect(step.value).toEqual(measureUsage(nodes, shapes, { cell: 0.05 }))
+    expect(step.value.groups[0]!.rooms.length).toBeGreaterThan(0)
+    expect(measureUsage(nodes, shapes, { cell: 0.05, maxCells: 1000 }).groups[0]!.rooms).toEqual([])
   })
 })

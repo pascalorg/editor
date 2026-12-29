@@ -57,6 +57,7 @@ export type UsageIssue = {
     | 'usage_door_over_stair'
     | 'usage_fixture_clearance'
     | 'usage_bed_clearance'
+    | 'usage_not_measured'
   message: string
   /** Use defects warn even on approximate shapes; measurements and unassigned code checks inform. */
   severity: 'warning' | 'info'
@@ -307,6 +308,29 @@ function* circulationIssues(
   const measure = yield* measureUsageSteps(nodes, shapes, options)
   const issues: UsageIssue[] = []
   for (const group of measure.groups) {
+    if (group.tooLarge) {
+      const level = nodes[group.levelId] as
+        | (AnyNode & { name?: string; level?: number })
+        | undefined
+      const name = String(level?.name ?? `Level ${level?.level ?? ''}`)
+      const {
+        size: [width, depth],
+        at,
+      } = group.tooLarge
+      const said = `the floor (${Math.round(width)} m × ${Math.round(depth)} m) is too large for the clearance grid: passages, turning circles and pockets were not measured here`
+      issues.push({
+        type: 'usage_not_measured',
+        message: `${quote(name)}: ${said}.`,
+        brief: said,
+        severity: 'info',
+        nodeIds: [group.levelId],
+        valueM2: Math.round(width * depth),
+        place: { room: name, roomId: group.levelId, at },
+        obstacles: [],
+        approximate: false,
+      })
+      continue
+    }
     const from = group.source.kind === 'door' ? 'the entrance' : 'the stair arrival'
     const rooms = group.rooms
     const stuck = rooms.filter((room) => room.kind === 'room' && room.pocket.freeM2 > 0)
@@ -359,7 +383,7 @@ const MEASUREMENTS: {
   ) => UsageIssue[] | Steps<UsageIssue[]>
 }[] = [
   {
-    types: ['usage_pocket', 'usage_passage_narrow', 'usage_turning_narrow'],
+    types: ['usage_pocket', 'usage_passage_narrow', 'usage_turning_narrow', 'usage_not_measured'],
     run: circulationIssues,
   },
   { types: ['usage_clash'], run: clashIssues },

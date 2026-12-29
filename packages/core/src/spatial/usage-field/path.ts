@@ -1,3 +1,4 @@
+import { inOneGo, type Steps } from '../../lib/steps'
 import { type BucketIndex, cellOf, cellX, cellZ, type Grid } from './field'
 
 /** A binary min-heap on a numeric key. `pop` returns the value and leaves its key in `key`. */
@@ -77,9 +78,39 @@ export function widestPath(
   F: Float32Array,
   inside: Uint8Array,
   sources: Iterable<number>,
-): { B: Float64Array; P: Int32Array } {
-  const B = new Float64Array(g.W * g.H).fill(Number.NEGATIVE_INFINITY)
+): { B: Float32Array; P: Int32Array } {
+  return inOneGo(widestPathSteps(g, F, inside, sources))
+}
+
+/** Cells a path search takes off its heap in one step: some tens of milliseconds. */
+const CELLS_A_STEP = 1 << 16
+
+/** `widestPath`, in steps. */
+export function* widestPathSteps(
+  g: Grid,
+  F: Float32Array,
+  inside: Uint8Array,
+  sources: Iterable<number>,
+): Steps<{ B: Float32Array; P: Int32Array }> {
   const P = new Int32Array(g.W * g.H).fill(-1)
+  const B = yield* bottlenecksSteps(g, F, inside, sources, Number.NEGATIVE_INFINITY, P)
+  return { B, P }
+}
+
+/**
+ * The bottlenecks of `widestPath` alone, exact above `least`: the search takes the widest cells
+ * first, so it stops at the first one no wider than that. `P`, when given, receives the paths.
+ */
+export function* bottlenecksSteps(
+  g: Grid,
+  F: Float32Array,
+  inside: Uint8Array,
+  sources: Iterable<number>,
+  least: number,
+  P?: Int32Array,
+): Steps<Float32Array> {
+  // the values are the field's own, so its precision holds them exactly
+  const B = new Float32Array(g.W * g.H).fill(Number.NEGATIVE_INFINITY)
   const done = new Uint8Array(g.W * g.H)
   const heap = new Heap()
   // a max-heap on the bottleneck, as a min-heap on its negative
@@ -88,11 +119,14 @@ export function widestPath(
       B[s] = F[s]!
       heap.push(-F[s]!, s)
     }
+  let taken = 0
   while (heap.size) {
     const c = heap.pop()
+    if (++taken % CELLS_A_STEP === 0) yield
     if (done[c]) continue
-    done[c] = 1
     const b = -heap.key
+    if (b <= least) break
+    done[c] = 1
     const i = c % g.W
     const j = (c / g.W) | 0
     for (const [di, dj] of FOUR) {
@@ -104,12 +138,12 @@ export function widestPath(
       const nb = Math.min(b, F[n]!)
       if (nb > B[n]!) {
         B[n] = nb
-        P[n] = c
+        if (P) P[n] = c
         heap.push(-nb, n)
       }
     }
   }
-  return { B, P }
+  return B
 }
 
 /** The cells of the widest path from its source to `c`, in order, and the index of its narrowest. */
@@ -156,6 +190,15 @@ const MOVES: Move[] = (() => {
 
 /** Grid Dijkstra over the passable cells, 16 neighbours: the travel distance in metres, Infinity where unreached. */
 export function travel(g: Grid, pass: Uint8Array, sources: Iterable<number>): Float64Array {
+  return inOneGo(travelSteps(g, pass, sources))
+}
+
+/** `travel`, in steps. */
+export function* travelSteps(
+  g: Grid,
+  pass: Uint8Array,
+  sources: Iterable<number>,
+): Steps<Float64Array> {
   const D = new Float64Array(g.W * g.H).fill(Number.POSITIVE_INFINITY)
   const heap = new Heap()
   for (const s of sources)
@@ -163,9 +206,11 @@ export function travel(g: Grid, pass: Uint8Array, sources: Iterable<number>): Fl
       D[s] = 0
       heap.push(0, s)
     }
+  let taken = 0
   while (heap.size) {
     const c = heap.pop()
     const d = heap.key
+    if (++taken % CELLS_A_STEP === 0) yield
     if (d > D[c]!) continue
     const i = c % g.W
     const j = (c / g.W) | 0
