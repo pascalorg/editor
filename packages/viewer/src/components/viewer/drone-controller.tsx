@@ -19,6 +19,44 @@ import { takeWalkthroughKey } from '../../lib/walkthrough-keys'
 import useViewer from '../../store/use-viewer'
 import { WALKTHROUGH_FOV } from './glb-walkthrough-controller'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
+import { useViewerEngine } from './viewer-island'
+
+/** Keep the mounted scene and projection owner. Only flight waits for the
+ * proposed view, while pointer lock stays in the initiating gesture. */
+export function useDroneHandoff(active: boolean) {
+  const engine = useViewerEngine()
+  const camera = useThree((state) => state.camera)
+  const ready = useRef(!engine)
+  useEffect(() => {
+    if (!active || !engine?.residency) {
+      ready.current = !engine?.residency
+      return
+    }
+    const controller = new AbortController()
+    ready.current = false
+    const prepare = () => {
+      const epoch = engine.residency.epoch
+      void engine.residency
+        .prepareMode('drone', engine.viewPose(camera), epoch, controller.signal)
+        .then(
+          (view) => {
+            if (!view.signal.aborted) ready.current = true
+          },
+          (error: unknown) => {
+            if (controller.signal.aborted || engine.isDisposed || engine.isDeviceLost) return
+            if (engine.residency.epoch !== epoch) prepare()
+            else if (!(error instanceof Error && error.name === 'AbortError')) ready.current = true // Retain the already drawn representation on preparation failure.
+          },
+        )
+    }
+    prepare()
+    return () => {
+      controller.abort()
+      ready.current = false
+    }
+  }, [active, engine, camera])
+  return ready
+}
 
 function requestLock(canvas: HTMLCanvasElement) {
   // The request can reject asynchronously (the browser's re-lock cooldown);
@@ -84,17 +122,12 @@ export function DroneController({ paused = false, onExit }: DroneControllerProps
   // in a fresh perspective camera, which inherits that pose.
   useEffect(() => {
     const entry = entryPoseRef.current
-    if (!entry) {
-      entryPoseRef.current = {
-        camera,
-        position: camera.position.clone(),
-        quaternion: camera.quaternion.clone(),
-      }
-    } else if (entry.camera !== camera) {
+    if (entry && entry.camera !== camera) {
       camera.position.copy(entry.position)
       camera.quaternion.copy(entry.quaternion)
       camera.updateMatrixWorld(true)
     }
+    entryPoseRef.current = { camera, position: camera.position, quaternion: camera.quaternion }
     seedDroneLook(lookRef.current, camera.quaternion)
     velocityRef.current.set(0, 0, 0)
   }, [camera])
@@ -210,10 +243,13 @@ export function DroneController({ paused = false, onExit }: DroneControllerProps
     }
   }, [gl])
 
+  const flightReady = useDroneHandoff(true)
   useFrame((_, delta) => {
-    if (pausedRef.current) return
-    readDroneInput(heldKeysRef.current, inputRef.current)
-    stepDroneFlight(camera, lookRef.current, inputRef.current, velocityRef.current, delta)
+    if (!flightReady.current || pausedRef.current) {
+      return
+    }
+    const input = readDroneInput(heldKeysRef.current, inputRef.current)
+    stepDroneFlight(camera, lookRef.current, input, velocityRef.current, delta)
   }, 2.5)
 
   return null

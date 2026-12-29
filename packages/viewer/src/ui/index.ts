@@ -1,6 +1,9 @@
 export {
   type FirstPersonHudState,
   useFirstPersonHud,
+  type WalkthroughElevatorFloorEntry,
+  type WalkthroughElevatorPickerState,
+  type WalkthroughElevatorTeleportRequest,
   type WalkthroughInteract,
   type WalkthroughSeenInteract,
 } from '../store/use-first-person-hud'
@@ -10,6 +13,7 @@ export {
   ActionMenuPlacementProvider,
   useActionMenuPopupSide,
 } from './components/action-menu-placement'
+export { DrivingHud, NearCarPrompt } from './components/driving-hud'
 export {
   FloorplanCompassButton,
   type FloorplanCompassButtonProps,
@@ -112,6 +116,7 @@ export {
   type FloorplanPreviewProps,
   type FloorplanPreviewScene,
 } from './floorplan/floorplan-preview'
+export { useDriveShortcut } from './hooks/use-drive-shortcut'
 export { useIsMobile } from './hooks/use-mobile'
 export { assemblyLayout, reducedMotion, serviceLift } from './lib/assembly-motion'
 export {

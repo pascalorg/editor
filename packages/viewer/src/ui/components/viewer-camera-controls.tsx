@@ -7,7 +7,7 @@ import {
   useNodesOfKind,
   useScene,
 } from '@pascal-app/core'
-import { CameraControls, type CameraControlsImpl } from '@react-three/drei'
+import { CameraControls, CameraControlsImpl } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { type TapOptions, trackPointerGestures } from '../../lib/pointer-gesture'
@@ -43,6 +43,13 @@ export type ViewerCameraControlsProps = {
   halfWidth?: boolean
 }
 
+// Drei calls update even with input disabled. Walk and Drone own the camera for those frames.
+class OrbitControls extends CameraControlsImpl {
+  override update(delta: number) {
+    return this.enabled && super.update(delta)
+  }
+}
+
 export const ViewerCameraControls = ({
   glbActive = false,
   holdOpening = false,
@@ -62,7 +69,15 @@ export const ViewerCameraControls = ({
   const firstLoad = useRef(true)
   const opened = useRef(false)
   const camera = useThree((state) => state.camera)
-  const publishNavigationPose = useViewerCameraNavigationSync(controls)
+  const navigationControls = useMemo(
+    () => ({
+      get current() {
+        return useViewer.getState().walkthroughMode ? null : controls.current
+      },
+    }),
+    [],
+  )
+  const publishNavigationPose = useViewerCameraNavigationSync(navigationControls)
 
   // Scale the current zoom, never replay the opening pose. This keeps the
   // target, orbit, user zoom and any in-flight inspection move intact.
@@ -96,7 +111,7 @@ export const ViewerCameraControls = ({
   const frame = useCallback(
     (event: CameraControlFrameEvent) => {
       const control = controls.current
-      if (!control) return
+      if (!control?.enabled) return
       pendingFrame.current = frameViewerCameraInProjection(control, camera, event, (mode) =>
         useViewer.getState().setCameraMode(mode),
       )
@@ -109,7 +124,7 @@ export const ViewerCameraControls = ({
   // The parametric scene opens on the site's saved view (the baked one frames
   // itself in `GlbScene`). After that only the navigation moves the camera.
   useEffect(() => {
-    if (!controls.current || glbActive) return
+    if (walkthroughMode || !controls.current || glbActive) return
 
     // A default pose first, unless an opening pose places the camera: the saved
     // view then animates from the pose instead of snapping to the default first.
@@ -122,7 +137,7 @@ export const ViewerCameraControls = ({
     const pose = holdOpening ? null : savedViewPose(site.camera)
     if (!pose) return
     requestAnimationFrame(() => frame({ bounds: null, pose }))
-  }, [site, glbActive, holdOpening, frame])
+  }, [site, glbActive, holdOpening, frame, walkthroughMode])
 
   // The bar, the floor list and the sidebar frame what they select.
   useEffect(() => {
@@ -135,7 +150,7 @@ export const ViewerCameraControls = ({
 
   useEffect(() => {
     const handleTopView = () => {
-      if (!controls.current) return
+      if (!controls.current?.enabled) return
 
       const currentPolarAngle = controls.current.polarAngle
 
@@ -147,7 +162,7 @@ export const ViewerCameraControls = ({
     }
 
     const handleOrbitCW = () => {
-      if (!controls.current) return
+      if (!controls.current?.enabled) return
 
       const currentAzimuth = controls.current.azimuthAngle
       const currentPolar = controls.current.polarAngle
@@ -159,7 +174,7 @@ export const ViewerCameraControls = ({
     }
 
     const handleOrbitCCW = () => {
-      if (!controls.current) return
+      if (!controls.current?.enabled) return
 
       const currentAzimuth = controls.current.azimuthAngle
       const currentPolar = controls.current.polarAngle
@@ -183,7 +198,7 @@ export const ViewerCameraControls = ({
 
   useEffect(() => {
     const updateConfig = () => {
-      if (!controls.current) return
+      if (!controls.current?.enabled) return
 
       Object.assign(
         controls.current.mouseButtons,
@@ -197,7 +212,7 @@ export const ViewerCameraControls = ({
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Space') return
+      if (event.code !== 'Space' || !controls.current?.enabled) return
       keyState.space = true
       document.body.style.cursor = 'grab'
       updateConfig()
@@ -231,13 +246,18 @@ export const ViewerCameraControls = ({
     useViewer.getState().setCameraDragging(false)
   }, [])
 
-  if (walkthroughMode) {
-    return null
-  }
+  useEffect(() => {
+    if (walkthroughMode) {
+      controls.current?.stop()
+      useViewer.getState().setCameraDragging(false)
+    }
+  }, [walkthroughMode])
 
   return (
     <CameraControls
-      makeDefault
+      enabled={!walkthroughMode}
+      impl={OrbitControls}
+      makeDefault={!walkthroughMode}
       maxDistance={limits?.maxDistance ?? dynamicMaxDistance}
       maxPolarAngle={limits?.maxPolarAngle ?? Math.PI / 2 - 0.1}
       minDistance={limits?.minDistance ?? 5}

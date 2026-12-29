@@ -1,0 +1,73 @@
+import { expect, test } from 'bun:test'
+import { BoxGeometry, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, type Vector3 } from 'three'
+import * as Drive from './driving-physics'
+import { exitSide } from './exit-side'
+
+const car: Drive.CarPose = { position: [0, 0, 0], yaw: 0 }
+const solid = new MeshBasicMaterial({ side: DoubleSide })
+const box = (size: [number, number, number], at: [number, number, number]) => {
+  const mesh = new Mesh(new BoxGeometry(...size).translate(...at), solid)
+  mesh.updateMatrixWorld()
+  return mesh
+}
+/** The nose is at -Z and the driver's side at -X. */
+const deck = box([12, 0.2, 60], [0, -0.1, 0])
+const parapet = (x: number) => box([0.4, 1.1, 60], [x, 0.55, 0])
+const post = (x: number, z: number) => box([0.25, 4, 0.25], [x, 2, z])
+
+function probeOf(...meshes: Mesh[]) {
+  const cast = (from: Vector3, direction: Vector3, far: number, floor: boolean) =>
+    new Raycaster(from, direction, 0, far)
+      .intersectObjects(meshes)
+      .find(({ face }) => Math.abs(face!.normal.y) > 0.55 === floor)?.distance ??
+    Number.POSITIVE_INFINITY
+  return { cast }
+}
+
+test('the driver gets out on their own side wherever there is room', () => {
+  expect(exitSide(car, {}, probeOf(deck))).toBe(1)
+  expect(exitSide(car, {}, probeOf(deck, parapet(-2.9)))).toBe(1)
+  expect(exitSide(car, {}, probeOf(deck, parapet(-2.9), parapet(1.4)))).toBe(1)
+})
+
+test('and on the other one from between the car and a wall, a lamp post or a drop', () => {
+  expect(exitSide(car, {}, probeOf(deck, parapet(-1.9)))).toBe(-1)
+  // They would stand in the wall itself, or on it.
+  expect(exitSide(car, {}, probeOf(deck, parapet(-1.6)))).toBe(-1)
+  expect(exitSide(car, {}, probeOf(deck, post(-2, -0.7)))).toBe(-1)
+  expect(exitSide(car, {}, probeOf(box([7, 0.2, 60], [2.2, -0.1, 0])))).toBe(-1)
+})
+
+test('a railing is a wall too, though one can see through between its bars', () => {
+  // Bars on both sides of the ray that leaves the car where the driver would stand.
+  const between = Drive.besideCar(car)[2] + 0.15
+  const railing = (x: number) => [
+    box([0.16, 0.12, 60], [x, 1.04, 0]),
+    ...Array.from({ length: 200 }, (_, i) =>
+      box([0.04, 1, 0.04], [x, 0.5, between + (i - 100) * 0.3]),
+    ),
+  ]
+  expect(exitSide(car, {}, probeOf(deck, ...railing(-1.2)))).toBe(-1)
+  expect(exitSide(car, {}, probeOf(deck, ...railing(-1.9)))).toBe(-1)
+  expect(exitSide(car, {}, probeOf(deck, ...railing(-2.9)))).toBe(1)
+  // A pavement is not.
+  expect(exitSide(car, {}, probeOf(deck, box([4, 0.15, 60], [-3.2, 0.075, 0])))).toBe(1)
+})
+
+test('with a wall on both sides it is the one with more room', () => {
+  expect(exitSide(car, {}, probeOf(deck, parapet(-1.95), parapet(2.2)))).toBe(-1)
+  expect(exitSide(car, {}, probeOf(deck, parapet(-2.2), parapet(1.95)))).toBe(1)
+})
+
+test('the way out on the passenger side mirrors the other, from the same seat', () => {
+  const at = (t: number, side: 1 | -1) => Drive.sampleExitCarPose(t, car, { side })
+  expect(at(0, -1)).toEqual(at(0, 1))
+  const [own, other] = [at(1, 1), at(1, -1)]
+  expect(other.eyePos[0]).toBeCloseTo(-own.eyePos[0], 6)
+  expect(other.eyePos.slice(1)).toEqual(own.eyePos.slice(1))
+  expect(other.yaw).toBeCloseTo(-own.yaw, 6)
+  expect(other.eyePos).toEqual(Drive.besideCar(car, Drive.STANDING_EYE_HEIGHT, -1))
+  const door: Drive.Vec3 = [8, 0, 1]
+  const { eyePos, yaw } = Drive.sampleExitCarPose(1, car, { side: -1, lookAt: door })
+  expect(yaw).toBeCloseTo(Math.atan2(eyePos[0] - door[0], eyePos[2] - door[2]), 6)
+})

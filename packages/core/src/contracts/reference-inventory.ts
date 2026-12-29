@@ -1383,6 +1383,10 @@ export const METADATA_REFERENCES: readonly ExistingReference[] = [
     ...policy('node', 'control', 'drop', 'strip'),
     note: 'Pool plugin cuts on a slab: the pool item that owns each opening.',
   }),
+  meta('poolGroundOpeningFor', {
+    ...policy('node', 'control', 'drop', 'strip'),
+    note: 'The pool, or `pool-connection:` joint, a ground opening slab stands for.',
+  }),
   meta('plateHoleAuthoring', {
     ...policy('node', 'internal', 'drop', 'strip'),
     targetKinds: ['slab'],

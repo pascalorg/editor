@@ -17,7 +17,6 @@ import {
   type Object3D,
   type PerspectiveCamera,
   Quaternion,
-  Raycaster,
   Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -39,7 +38,24 @@ import {
   type WalkthroughSpeeds,
 } from '../../lib/walkthrough-settings'
 import useViewer from '../../store/use-viewer'
-import BVHEcctrl, { type BVHEcctrlApi, characterStatus, type MovementInput } from './bvh-ecctrl'
+import BVHEcctrl, { type BVHEcctrlApi, characterStatus } from './bvh-ecctrl'
+import {
+  carryEyes,
+  createGait,
+  hasHeadroom,
+  releaseEyes,
+  useWalkSize,
+} from './first-person/walk-embodiment'
+import { walkKeyboardMap } from './first-person/walk-keys'
+import {
+  CAMERA_EYE_OFFSET,
+  CROUCH_RUN_SPEED,
+  CROUCH_WALK_SPEED,
+  clearanceFor,
+  EYE_LERP_SPEED,
+  FLOAT_SPRING,
+  WALK_GRAVITY,
+} from './first-person/walk-scale'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
 
 // First-person FOV. The orbit camera is 50° (set on the Canvas), which feels
@@ -48,35 +64,20 @@ import { applyWalkthroughCameraClipping } from './viewer-camera'
 // walkthrough controllers read this and restore the orbit FOV on exit.
 export const WALKTHROUGH_FOV = 60
 
-// Shared with the live walkthrough so baked and parametric scenes feel identical. The capsule centre sits below the eye; the
-// camera rides the capsule with a small offset and the controller floats it to
-// the ground.
-const CAMERA_EYE_OFFSET = 0.45
-const CONTROLLER_CENTER_FROM_EYE = 0.85
 const SPAWN_EYE_HEIGHT = 1.65
 const VOID_FALL_RESPAWN_DEPTH = 12
 
-// Crouch (hold Ctrl): swap to a short capsule — it shrinks around the centre,
-// so a crouch mid-jump also lowers the head AND raises the feet, letting the
-// player thread window openings. Standing back up is gated on headroom.
-// The float gap counts toward the effective obstacle height (the capsule rides
-// floatHeight above the ground), so crouching also lowers it: crouched span is
-// CROUCH_FLOAT_HEIGHT + capsule = 0.25 + 0.7 = 0.95 m — fits a 1 m opening.
-export const STAND_CAPSULE: [number, number, number, number] = [0.25, 0.8, 4, 8]
-export const CROUCH_CAPSULE: [number, number, number, number] = [0.25, 0.2, 4, 8]
-export const STAND_FLOAT_HEIGHT = 0.5
-export const CROUCH_FLOAT_HEIGHT = 0.25
-export const CROUCH_EYE_OFFSET = 0.1
-export const CROUCH_WALK_SPEED = 1
-export const CROUCH_RUN_SPEED = 1.4
-// Headroom (from the capsule centre, upward) required before uncrouching:
-// standing raises the centre by half the length delta plus the float delta,
-// and the standing capsule top sits standLength/2 + radius above the centre.
-export const STAND_CLEARANCE = 1.25
-export const EYE_LERP_SPEED = 12
-
-const standClearanceRaycaster = new Raycaster()
-const UP = new Vector3(0, 1, 0)
+export {
+  CROUCH_CAPSULE,
+  CROUCH_EYE_OFFSET,
+  CROUCH_FLOAT_HEIGHT,
+  CROUCH_RUN_SPEED,
+  CROUCH_WALK_SPEED,
+  EYE_LERP_SPEED,
+  STAND_CAPSULE,
+  STAND_CLEARANCE,
+  STAND_FLOAT_HEIGHT,
+} from './first-person/walk-scale'
 
 // Kinds that must not block the player: room helpers, the spawn marker, the
 // ceiling/roof shell (you walk under them), and door/window leaves — excluding
@@ -86,22 +87,14 @@ const COLLIDER_EXCLUDED_KINDS = new Set(['zone', 'spawn', 'ceiling', 'roof', 'do
 
 const colliderMaterial = new MeshBasicMaterial({ visible: false })
 
-const keyboardMap: Array<{ name: Exclude<keyof MovementInput, 'joystick'>; keys: string[] }> = [
-  { name: 'forward', keys: ['ArrowUp', 'KeyW'] },
-  { name: 'backward', keys: ['ArrowDown', 'KeyS'] },
-  { name: 'leftward', keys: ['ArrowLeft', 'KeyA'] },
-  { name: 'rightward', keys: ['ArrowRight', 'KeyD'] },
-  { name: 'jump', keys: ['Space'] },
-  { name: 'run', keys: ['ShiftLeft', 'ShiftRight'] },
-]
-
 const cameraOffset = new Vector3()
 const cameraEuler = new Euler(0, 0, 0, 'YXZ')
 const spawnQuat = new Quaternion()
 const spawnEuler = new Euler(0, 0, 0, 'YXZ')
 const spawnPos = new Vector3()
 
-type GlbColliderWorld = { mesh: Mesh; minY: number; dispose: () => void }
+/** `shells` are the ceilings and roofs: walked under, seen, and no obstacle but to who grows. */
+type GlbColliderWorld = { mesh: Mesh; shells: Mesh[]; minY: number; dispose: () => void }
 
 /** Effective visibility — an invisible ancestor hides the whole subtree. */
 function isEffectivelyVisible(object: Object3D) {
@@ -186,6 +179,7 @@ function addFallbackFloors(scene: Object3D, geometries: BufferGeometry[]) {
 function buildGlbColliderWorld(scene: Object3D): GlbColliderWorld | null {
   scene.updateWorldMatrix(true, true)
   const geometries: BufferGeometry[] = []
+  const shells: Mesh[] = []
 
   scene.traverse((object) => {
     const mesh = object as Mesh
@@ -199,6 +193,7 @@ function buildGlbColliderWorld(scene: Object3D): GlbColliderWorld | null {
     while (ancestor && !ancestor.userData.proceduralMotion) ancestor = ancestor.parent
     if (ancestor) return
     const kind = kindOf(mesh)
+    if (kind === 'ceiling' || kind === 'roof') shells.push(mesh)
     if (kind && COLLIDER_EXCLUDED_KINDS.has(kind)) return
     const position = mesh.geometry?.getAttribute('position')
     if (!position || position.count < 3) return
@@ -240,6 +235,7 @@ function buildGlbColliderWorld(scene: Object3D): GlbColliderWorld | null {
 
   return {
     mesh,
+    shells,
     minY: merged.boundingBox?.min.y ?? 0,
     dispose: () => {
       ;(merged as any).disposeBoundsTree?.()
@@ -307,8 +303,18 @@ export function GlbWalkthroughController({
   const lookRef = useRef({ yaw: 0, pitch: 0 })
   const crouchKeyRef = useRef(false)
   const suspendRef = useRef(false)
-  const eyeOffsetRef = useRef(CAMERA_EYE_OFFSET)
+  const gaitRef = useRef(createGait())
+  useEffect(() => () => releaseEyes(camera), [camera])
   const [crouched, setCrouched] = useState(false)
+  const eyeOffsetRef = useRef(CAMERA_EYE_OFFSET)
+  const { size, stance } = useWalkSize({
+    body: controllerRef,
+    eyeOffset: eyeOffsetRef,
+    crouched,
+    free: () => true,
+    colliders: () => (worldRef.current ? [worldRef.current.mesh] : []),
+    shells: () => worldRef.current?.shells ?? [],
+  })
   const [start, setStart] = useState<{ position: [number, number, number] } | null>(null)
   const [world, setWorld] = useState<GlbColliderWorld | null>(null)
 
@@ -381,8 +387,9 @@ export function GlbWalkthroughController({
     const eye = spawn?.position ?? [0, SPAWN_EYE_HEIGHT, 0]
     lookRef.current.yaw = spawn?.yaw ?? 0
     lookRef.current.pitch = 0
-    setStart({ position: [eye[0], eye[1] - CONTROLLER_CENTER_FROM_EYE, eye[2]] })
-  }, [world, start, gltf.scene])
+    eyeOffsetRef.current = size.stand.eye
+    setStart({ position: [eye[0], eye[1] - size.belowSpawn, eye[2]] })
+  }, [world, start, gltf.scene, size])
 
   // Pointer-lock look + click-to-lock fallback + Esc/unlock to exit. Once the
   // pointer has been locked, releasing it (Esc — the browser swallows that
@@ -496,14 +503,6 @@ export function GlbWalkthroughController({
     turnFirstPersonLook(lookRef.current, input.dx, input.dy)
   }, -1)
 
-  const hasStandingClearance = useCallback((position: Vector3) => {
-    const mesh = worldRef.current?.mesh
-    if (!mesh) return true
-    standClearanceRaycaster.set(position, UP)
-    standClearanceRaycaster.far = STAND_CLEARANCE
-    return standClearanceRaycaster.intersectObject(mesh, false).length === 0
-  }, [])
-
   // Drive the camera from the capsule each frame + respawn if it falls into void.
   useFrame((_, delta) => {
     const group = controllerRef.current?.group
@@ -518,27 +517,38 @@ export function GlbWalkthroughController({
     // Frozen while the cursor pause is active.
     if (!suspendRef.current && crouchKeyRef.current !== crouched) {
       if (crouchKeyRef.current) setCrouched(true)
-      else if (hasStandingClearance(group.position)) setCrouched(false)
+      else if (
+        !world ||
+        hasHeadroom(group.position, clearanceFor(size.crouch, size.stand), [world.mesh])
+      )
+        setCrouched(false)
     }
-    const targetEyeOffset = crouched ? CROUCH_EYE_OFFSET : CAMERA_EYE_OFFSET
     eyeOffsetRef.current +=
-      (targetEyeOffset - eyeOffsetRef.current) * Math.min(1, delta * EYE_LERP_SPEED)
+      (stance.eye - eyeOffsetRef.current) * (1 - Math.exp(-delta * EYE_LERP_SPEED))
 
     group.rotation.y = 0
     camera.position.copy(group.position).add(cameraOffset.set(0, eyeOffsetRef.current, 0))
     cameraEuler.set(lookRef.current.pitch, lookRef.current.yaw, 0, 'YXZ')
     camera.quaternion.setFromEuler(cameraEuler)
-    camera.updateMatrixWorld(true)
+    const gait = gaitRef.current.step({
+      position: group.position,
+      rest: stance.rest,
+      scale: size.scale,
+      grounded: characterStatus.isOnGround,
+      carried: false,
+      dt: Math.min(delta, 0.1),
+    })
+    carryEyes(camera, gait, lookRef.current, size.scale)
   }, 2.5)
 
   if (!(world && start)) return null
 
   return (
-    <KeyboardControls map={touch ? [] : keyboardMap}>
+    <KeyboardControls map={touch ? [] : walkKeyboardMap}>
       <BVHEcctrl
         acceleration={26}
         airDragFactor={0.3}
-        colliderCapsuleArgs={crouched ? CROUCH_CAPSULE : STAND_CAPSULE}
+        colliderCapsuleArgs={stance.capsule}
         colliderMeshes={[world.mesh]}
         collisionCheckIteration={3}
         collisionPushBackDamping={0.1}
@@ -548,16 +558,20 @@ export function GlbWalkthroughController({
         fallGravityFactor={4}
         floatCheckType="BOTH"
         floatDampingC={36}
-        floatHeight={crouched ? CROUCH_FLOAT_HEIGHT : STAND_FLOAT_HEIGHT}
+        floatHeight={stance.float}
         floatPullBackHeight={0.35}
         floatSensorRadius={0.15}
-        floatSpringK={1200}
-        gravity={9.81}
-        jumpVel={5}
-        maxRunSpeed={crouched ? CROUCH_RUN_SPEED : (speeds?.run ?? WALKTHROUGH_DEFAULT_SPEEDS.run)}
+        floatSpringK={FLOAT_SPRING}
+        gravity={WALK_GRAVITY}
+        jumpVel={size.jump}
+        maxRunSpeed={
+          size.pace *
+          (crouched ? CROUCH_RUN_SPEED : (speeds?.run ?? WALKTHROUGH_DEFAULT_SPEEDS.run))
+        }
         maxSlope={1.2}
         maxWalkSpeed={
-          crouched ? CROUCH_WALK_SPEED : (speeds?.walk ?? WALKTHROUGH_DEFAULT_SPEEDS.walk)
+          size.pace *
+          (crouched ? CROUCH_WALK_SPEED : (speeds?.walk ?? WALKTHROUGH_DEFAULT_SPEEDS.walk))
         }
         position={start.position}
         ref={setControllerApi}

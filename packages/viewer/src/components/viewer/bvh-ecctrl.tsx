@@ -7,6 +7,8 @@ import { forwardRef, Suspense, useCallback, useImperativeHandle, useMemo, useRef
 import * as THREE from 'three'
 import { clamp } from 'three/src/math/MathUtils.js'
 import type { MeshBVH } from 'three-mesh-bvh'
+import { stepCapsuleWithBvhCollisions } from './first-person/bvh-capsule-collision'
+import { createCapsuleCollisionWorkspace } from './first-person/capsule-collision-workspace'
 
 export type MovementInput = {
   forward?: boolean
@@ -36,6 +38,7 @@ export interface BVHEcctrlApi {
   addLinVel: (v: THREE.Vector3) => void
   setLinVel: (v: THREE.Vector3) => void
   setMovement: (input: MovementInput) => void
+  wake: () => void
 }
 
 export interface EcctrlProps extends Omit<ThreeElements['group'], 'ref'> {
@@ -152,6 +155,7 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
     const inputDirRef = useRef<THREE.ArrowHelper | null>(null)
     const moveDirRef = useRef<THREE.ArrowHelper | null>(null)
     const elapsedRef = useRef(0)
+    const prevColliderMeshesRef = useRef(colliderMeshes)
 
     const [, getKeys] = useKeyboardControls()
     const presetKeys = {
@@ -191,24 +195,9 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
     const characterModelTargetQuat = useRef(new THREE.Quaternion())
     const characterModelLookMatrix = useRef(new THREE.Matrix4())
     const characterOrigin = useMemo(() => new THREE.Vector3(0, 0, 0), [])
-    const contactDepth = useRef(0)
-    const contactNormal = useRef(new THREE.Vector3())
-    const triContactPoint = useRef(new THREE.Vector3())
-    const capsuleContactPoint = useRef(new THREE.Vector3())
-    const totalDepth = useRef(0)
-    const triangleCount = useRef(0)
-    const accumulatedContactNormal = useRef(new THREE.Vector3())
-    const accumulatedContactPoint = useRef(new THREE.Vector3())
-    const absorbVel = useRef(new THREE.Vector3())
-    const pushBackVel = useRef(new THREE.Vector3())
+    const collisionWorkspace = useMemo(() => createCapsuleCollisionWorkspace(), [])
     const characterBbox = useRef(new THREE.Box3())
     const characterSegment = useRef(new THREE.Line3())
-    const localCharacterBbox = useRef(new THREE.Box3())
-    const localCharacterSegment = useRef(new THREE.Line3())
-    const collideInvertMatrix = useRef(new THREE.Matrix4())
-    const relativeCollideVel = useRef(new THREE.Vector3())
-    const scaledContactRadiusVec = useRef(new THREE.Vector3())
-    const deltaDist = useRef(new THREE.Vector3())
     const currSlopeAngle = useRef(0)
     const localMinDistance = useRef(Number.POSITIVE_INFINITY)
     const localClosestPoint = useRef(new THREE.Vector3())
@@ -240,9 +229,6 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
     const deltaHit = useRef(new THREE.Vector3())
     const rotationDeltaPos = useRef(new THREE.Vector3())
     const yawQuaternion = useRef(new THREE.Quaternion())
-    const contactTempPos = useRef(new THREE.Vector3())
-    const contactTempQuat = useRef(new THREE.Quaternion())
-    const contactTempScale = useRef(new THREE.Vector3())
 
     floatRaycaster.current.far = capsuleRadius + floatHeight + floatPullBackHeight
 
@@ -403,114 +389,6 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
         .expandByPoint(floatSensorBboxExpendPoint.current)
         .expandByScalar(floatSensorRadius)
     }, [capsuleLength, capsuleRadius, floatHeight, floatPullBackHeight, floatSensorRadius])
-
-    const collisionCheck = useCallback(
-      (mesh: THREE.Mesh, originMatrix: THREE.Matrix4, delta: number) => {
-        if (!(mesh.visible && mesh.geometry.boundsTree) || mesh.userData.excludeCollisionCheck)
-          return
-
-        originMatrix.decompose(
-          contactTempPos.current,
-          contactTempQuat.current,
-          contactTempScale.current,
-        )
-        collideInvertMatrix.current.copy(originMatrix).invert()
-        localCharacterSegment.current
-          .copy(characterSegment.current)
-          .applyMatrix4(collideInvertMatrix.current)
-
-        scaledContactRadiusVec.current.set(
-          capsuleRadius / contactTempScale.current.x,
-          capsuleRadius / contactTempScale.current.y,
-          capsuleRadius / contactTempScale.current.z,
-        )
-
-        localCharacterBbox.current
-          .makeEmpty()
-          .expandByPoint(localCharacterSegment.current.start)
-          .expandByPoint(localCharacterSegment.current.end)
-        localCharacterBbox.current.min.addScaledVector(scaledContactRadiusVec.current, -1)
-        localCharacterBbox.current.max.add(scaledContactRadiusVec.current)
-
-        contactDepth.current = 0
-        contactNormal.current.set(0, 0, 0)
-        absorbVel.current.set(0, 0, 0)
-        pushBackVel.current.set(0, 0, 0)
-        totalDepth.current = 0
-        triangleCount.current = 0
-        accumulatedContactNormal.current.set(0, 0, 0)
-        accumulatedContactPoint.current.set(0, 0, 0)
-
-        ;(mesh.geometry.boundsTree as MeshBVH).shapecast({
-          intersectsBounds: (box) => box.intersectsBox(localCharacterBbox.current),
-          intersectsTriangle: (tri) => {
-            tri.closestPointToSegment(
-              localCharacterSegment.current,
-              triContactPoint.current,
-              capsuleContactPoint.current,
-            )
-
-            deltaDist.current.copy(triContactPoint.current).sub(capsuleContactPoint.current)
-            deltaDist.current.divide(scaledContactRadiusVec.current)
-
-            if (deltaDist.current.lengthSq() < 1) {
-              triContactPoint.current.applyMatrix4(originMatrix)
-              capsuleContactPoint.current.applyMatrix4(originMatrix)
-
-              contactNormal.current
-                .copy(capsuleContactPoint.current)
-                .sub(triContactPoint.current)
-                .normalize()
-              contactDepth.current =
-                capsuleRadius - capsuleContactPoint.current.distanceTo(triContactPoint.current)
-
-              accumulatedContactNormal.current.addScaledVector(
-                contactNormal.current,
-                contactDepth.current,
-              )
-              accumulatedContactPoint.current.add(triContactPoint.current)
-              totalDepth.current += contactDepth.current
-              triangleCount.current += 1
-            }
-          },
-        })
-
-        if (triangleCount.current > 0) {
-          accumulatedContactNormal.current.normalize()
-          accumulatedContactPoint.current.divideScalar(triangleCount.current)
-          const avgDepth = totalDepth.current / triangleCount.current
-          relativeCollideVel.current.copy(currentLinVel.current)
-          const intoSurfaceVel = relativeCollideVel.current.dot(accumulatedContactNormal.current)
-
-          if (intoSurfaceVel < 0) {
-            absorbVel.current
-              .copy(accumulatedContactNormal.current)
-              .multiplyScalar(-intoSurfaceVel * (1 + (mesh.userData.restitution ?? 0.05)))
-            currentLinVel.current.add(absorbVel.current)
-          }
-
-          if (avgDepth > collisionPushBackThreshold) {
-            const correction = (collisionPushBackDamping / delta) * avgDepth
-            pushBackVel.current.copy(accumulatedContactNormal.current).multiplyScalar(correction)
-            currentLinVel.current.add(pushBackVel.current)
-          }
-        }
-      },
-      [capsuleRadius, collisionPushBackDamping, collisionPushBackThreshold],
-    )
-
-    const handleCollisionResponse = useCallback(
-      (meshes: THREE.Mesh[], delta: number) => {
-        if (meshes.length === 0) return
-
-        for (let iteration = 0; iteration < collisionCheckIteration; iteration += 1) {
-          for (const mesh of meshes) {
-            collisionCheck(mesh, mesh.matrixWorld, delta)
-          }
-        }
-      },
-      [collisionCheck, collisionCheckIteration],
-    )
 
     const floatingCheck = useCallback(
       (mesh: THREE.Mesh, originMatrix: THREE.Matrix4) => {
@@ -724,6 +602,10 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
       if (movement.run !== undefined) runState.current = movement.run
       if (movement.jump !== undefined) jumpState.current = movement.jump
     }, [])
+    const wake = useCallback(() => {
+      idleTime.current = 0
+      isSleeping.current = false
+    }, [])
 
     useImperativeHandle(
       ref,
@@ -738,8 +620,9 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
         addLinVel,
         setLinVel,
         setMovement,
+        wake,
       }),
-      [addLinVel, resetLinVel, setLinVel, setMovement],
+      [addLinVel, resetLinVel, setLinVel, setMovement, wake],
     )
 
     const updateDebugger = useCallback(() => {
@@ -787,17 +670,33 @@ const BVHEcctrl = forwardRef<BVHEcctrlApi, EcctrlProps>(
       movingDir.current.copy(currentLinVel.current).normalize()
       currentLinVelOnPlane.current.copy(currentLinVel.current).projectOnPlane(upAxis.current)
 
+      if (prevColliderMeshesRef.current !== colliderMeshes) {
+        prevColliderMeshesRef.current = colliderMeshes
+        idleTime.current = 0
+        isSleeping.current = false
+      }
       checkCharacterSleep(jump, deltaTime)
       if (!isSleeping.current) {
         if (!isOnGround.current) applyGravity(deltaTime)
 
         updateSegmentBBox()
-        handleCollisionResponse(colliderMeshes, deltaTime)
         handleFloatingResponse(colliderMeshes, jump, deltaTime)
         updateCharacterWithPlatform()
 
         if (characterGroupRef.current) {
-          characterGroupRef.current.position.addScaledVector(currentLinVel.current, deltaTime)
+          stepCapsuleWithBvhCollisions({
+            position: characterGroupRef.current.position,
+            velocity: currentLinVel.current,
+            colliderMeshes,
+            capsuleRadius,
+            capsuleLength,
+            delta: deltaTime,
+            maxIterations: Math.max(6, collisionCheckIteration),
+            pushBackDamping: collisionPushBackDamping,
+            pushBackThreshold: collisionPushBackThreshold,
+            workspace: collisionWorkspace,
+          })
+          updateSegmentBBox()
         }
 
         updateCharacterStatus(run, jump)

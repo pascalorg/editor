@@ -285,8 +285,12 @@ describe('the walkthrough', () => {
       expect(Math.abs(steps[0]!)).toBeLessThan(0.015)
       expect(Math.abs(steps.at(-1)!)).toBeLessThan(0.015)
     }
-    useViewer.getState().setWalkthroughMode(true)
+    useViewer.getState().enterWalkthrough('walk')
     run()
+    expect(strength()).toBe(1)
+    // Out of the car and back into it, the lens stays on.
+    useViewer.getState().enterWalkthrough('drive')
+    expect(step()).toBe(false)
     expect(strength()).toBe(1)
     useViewer.getState().setWalkthroughMode(false)
     run()
@@ -297,9 +301,18 @@ describe('the walkthrough', () => {
   test.each(['high', 'ultra'] as const)('is on in %s', (renderQuality) => {
     const { step, strength } = ultra()
     useViewer.setState({ renderQuality })
-    useViewer.getState().setWalkthroughMode(true)
+    useViewer.getState().enterWalkthrough('walk')
     settle(step)
     expect(strength()).toBe(1)
+  })
+
+  test('is on at the wheel too', () => {
+    const { step, strength } = ultra()
+    useViewer.getState().enterWalkthrough('drive')
+    settle(step)
+    expect(strength()).toBe(1)
+    expect(step(FRAME, true)).toBe(false)
+    expect(strength()).toBe(0)
   })
 
   test('starts at the current strength when it is left half way, and a stall skips no ramp', () => {
@@ -318,7 +331,7 @@ describe('the walkthrough', () => {
   test('is exactly off in every other view', () => {
     const off: [string, () => void][] = [
       ['orbit', () => useViewer.getState().setWalkthroughMode(false)],
-      ['drone', () => useViewer.setState({ walkthroughMode: true, walkthroughMovement: 'drone' })],
+      ['drone', () => useViewer.getState().enterWalkthrough('drone')],
       ['medium', () => useViewer.setState({ walkthroughMode: true, renderQuality: 'medium' })],
       ['low', () => useViewer.setState({ walkthroughMode: true, renderQuality: 'low' })],
       ['cut-out', () => useViewer.setState({ walkthroughMode: true, transparentBackground: true })],
@@ -335,7 +348,7 @@ describe('the walkthrough', () => {
 
   test('leaves an orthographic view and a capture at once, and comes back as it was', () => {
     const { step, strength } = ultra()
-    useViewer.getState().setWalkthroughMode(true)
+    useViewer.getState().enterWalkthrough('walk')
     settle(step)
     expect(strength()).toBe(1)
     expect(step(FRAME, true)).toBe(false)
