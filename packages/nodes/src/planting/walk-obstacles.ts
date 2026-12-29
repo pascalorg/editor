@@ -1,5 +1,6 @@
 import {
   type AnyNode,
+  boxCrossesTerrainBreak,
   estimatePlanting,
   isImmutableNodeRecord,
   PLANTING_MAX_TRIANGLES,
@@ -9,6 +10,7 @@ import {
   plantingOrganicOutline,
   resolvePlantingAccept,
   scatterPlanting,
+  terrainFieldOf,
 } from '@pascal-app/core'
 import type { WalkObstacle, WalkObstacleContext } from '@pascal-app/viewer'
 import type { BufferGeometry } from 'three'
@@ -126,9 +128,15 @@ export function plantingWalkObstacles(
       surface: true,
       *extract() {
         const out = new SolidWriter()
-        plantingGroundGeometry(node, outline, { heightAt }, (a, b, c) =>
-          out.triangle([...a], [...b], [...c]),
-        )
+        const site = node.parentId ? nodes[node.parentId] : undefined
+        const breaks = (site?.type === 'site' && terrainFieldOf(site, nodes)?.terrainBreaks) || []
+        plantingGroundGeometry(node, outline, { heightAt }, (a, b, c) => {
+          // Soil does not hang over a retaining edge.
+          const [x0, x1] = [Math.min(a[0], b[0], c[0]), Math.max(a[0], b[0], c[0])]
+          const [z0, z1] = [Math.min(a[2], b[2], c[2]), Math.max(a[2], b[2], c[2])]
+          if (breaks.some((edge) => boxCrossesTerrainBreak(edge, x0, z0, x1, z1))) return
+          out.triangle([...a], [...b], [...c])
+        })
         return out.build()
       },
     })

@@ -154,6 +154,12 @@ export type ViewerContribution = {
   excludedColliderMeshes?: (name: string) => boolean
   /** Where it is dug into the ground: what is walked on there is the floor of it. */
   groundOpenings?: (node: AnyNode, context: GroundOpeningContext) => Iterable<GroundOpening>
+  /**
+   * It is a part of the Site's ground, and what it is to a walker: heights that the Site's own
+   * ground is read from, a solid as it is drawn (the deck of a ramp), or an open sheet as it is
+   * drawn (the face of a cliff).
+   */
+  siteGround?: 'heights' | 'solid' | 'sheet'
   /** A car neither stands on it nor stops at it: a lawn, a pond, the marks of a zone. */
   drivenThrough?: true
   /** What it is to the floors of its building, which tell a walker where they are. */

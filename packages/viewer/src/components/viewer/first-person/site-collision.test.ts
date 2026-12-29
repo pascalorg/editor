@@ -2,15 +2,19 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   applyHeightPatch,
+  boxCrossesTerrainBreak,
   createTerrainField,
   encodeTerrainField,
   flattenPatch,
   heightAt,
   LevelNode,
   nodeRegistry,
+  RampNode,
   SiteNode,
   SlabNode,
   sceneRegistry,
+  TerrainBreakNode,
+  terrainFieldOf,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -108,6 +112,97 @@ describe('an island over a sea bed, on the largest field a site holds', () => {
     expect(shore).toBeLessThanOrEqual(6144)
     // Level ground away from the shore is one quad, not two thousand triangles.
     expect(sizeAt(100.5, 100.5)).toBe(6)
+  })
+})
+
+describe('an island behind a seawall, on tiled ground', () => {
+  const SEA = -6
+  // Off the sample grid, so the wall runs through the middle of cells.
+  const WALL = 20.3
+
+  beforeEach(() => {
+    register('terrain-break', 'site', TerrainBreakNode, { siteGround: 'sheet' })
+  })
+
+  function island() {
+    const seawall = TerrainBreakNode.parse({
+      id: 'terrain-break_wall',
+      parentId: 'site_a',
+      kind: 'retaining',
+      line: [...square(WALL), [-WALL, -WALL]],
+      left: 0,
+      right: SEA,
+      batterDeg: 15,
+    })
+    const site = SiteNode.parse({
+      id: 'site_a',
+      children: [seawall.id],
+      polygon: { type: 'polygon', points: square(100) },
+    })
+    setNodes(site, seawall)
+    mount(site)
+    return { field: terrainFieldOf(site, useScene.getState().nodes)!, seawall }
+  }
+
+  test('the ground holds level up to the wall and drops there, as it is drawn', () => {
+    const { field } = island()
+    const world = streamed(0, 1.65, 18)
+    for (let z = 14; z <= 26; z += 0.05) {
+      if (Math.abs(z - WALL) < 0.13) continue
+      const authored = heightAt(field, 0.1, z)
+      expect(authored).toBeCloseTo(z < WALL ? 0 : SEA, 6)
+      expect(floorUnder(world, 0.1, z), `z ${z.toFixed(2)}`).toBeCloseTo(authored, 3)
+    }
+  })
+
+  test('the wall face stops a walker at its foot', () => {
+    const { seawall } = island()
+    mount(seawall, mesh('', new PlaneGeometry(40, 6), 0, -3, WALL))
+    const end = walk(streamed(0, SEA + 1, 23), [0, 23], [0, 18], SEA)
+    expect(end.z).toBeGreaterThan(WALL + 0.2)
+  })
+
+  test('the parts of a crossed tile cover it once and stay small enough for no worker', () => {
+    const { field } = island()
+    let crossed = 0
+    let covered = 0
+    for (const tile of terrainColliderTiles(field)) {
+      const { min, max } = tile.bounds
+      covered += (max.x - min.x) * (max.z - min.z)
+      expect(tile.broken).toBe(
+        field.terrainBreaks!.some((b) => boxCrossesTerrainBreak(b, min.x, min.z, max.x, max.z)),
+      )
+      if (!tile.broken) continue
+      crossed++
+      const geometry = createTileColliderGeometry(field, tile)
+      expect(geometry.getAttribute('position').count).toBeLessThanOrEqual(6144)
+    }
+    expect(crossed).toBeGreaterThan(0)
+    const across = (field.cols - 1) * field.spacing + 2000
+    expect(covered).toBeCloseTo(across * across, 3)
+  })
+})
+
+describe('a ramp over the ground', () => {
+  test.each(worlds)('its deck carries the walker up (%s)', (_, world) => {
+    register('ramp', 'site', RampNode, { siteGround: 'solid' })
+    const ramp = RampNode.parse({
+      id: 'ramp_a',
+      parentId: 'site_a',
+      start: [0, 0],
+      segments: [{ type: 'line', end: [0, 10] }],
+      endHeight: 1,
+      terrainMode: 'none',
+    })
+    const site = SiteNode.parse({ id: 'site_a', children: [ramp.id] })
+    setNodes(site, ramp)
+    mount(site)
+    const deck = new BoxGeometry(3, 0.15, Math.hypot(10, 1))
+      .translate(0, -0.075, 0)
+      .rotateX(-Math.atan2(1, 10))
+    mount(ramp, mesh('ramp', deck, 0, 0.5, 5))
+    expect(floorUnder(world(), 0, 5)).toBeCloseTo(0.5, 3)
+    expect(walk(world(), [0, -1], [0, 8]).y).toBeGreaterThan(1.15 + 0.6)
   })
 })
 

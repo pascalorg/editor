@@ -40,7 +40,7 @@ export type ColliderSource = {
   excluded?: (name: string) => boolean
   build?: () => THREE.BufferGeometry | null
   extract?: () => Generator<true, THREE.BufferGeometry | null>
-  /** An open sheet the solver must not close into a solid: terrain, a bed's soil. */
+  /** An open sheet the solver must not close into a solid: terrain, a cliff's face, a bed's soil. */
   terrain?: boolean
 }
 
@@ -60,7 +60,10 @@ export function* queryColliderSources(index: CollisionIndex<ColliderSource>, box
       // The hit supplies the linked-level delta, if any, in world space.
       const matrix = new THREE.Matrix4().multiplyMatrices(hit.matrix, mesh.matrixWorld)
       if (geometry.boundingBox!.clone().applyMatrix4(matrix).intersectsBox(box))
-        yield { source: { geometry, furnish: hit.source.furnish }, matrix }
+        yield {
+          source: { geometry, furnish: hit.source.furnish, terrain: hit.source.terrain },
+          matrix,
+        }
     }
   }
 }
@@ -76,7 +79,7 @@ function* indexSiteGround(
   index: CollisionIndex<ColliderSource>,
   addGeometry: (geometry: THREE.BufferGeometry | null) => void,
 ) {
-  const field = terrainFieldOf(site)
+  const field = terrainFieldOf(site, nodes)
   if (!field || field.cols < 2 || field.rows < 2) {
     addGeometry(createSiteGroundColliderGeometry(site, nodes))
     return
@@ -165,11 +168,13 @@ export function* indexColliderSources(
     const visible = isColliderVisible(node, nodes)
     if (!visible && !(template && isColliderVisible(node, nodes, level))) continue
     const furnish = nodeRegistry.forNode(node)?.category === 'furnish'
-    const excluded = installedContribution(node)?.excludedColliderMeshes
+    const contribution = installedContribution(node)
+    const excluded = contribution?.excludedColliderMeshes
+    const terrain = contribution?.siteGround === 'sheet'
     if (root instanceof CompilerStandIn) {
       const bounds = ownBounds(root)
       if (bounds.isEmpty()) continue
-      const source = { compiled: root, furnish, excluded }
+      const source = { compiled: root, furnish, excluded, terrain }
       const matrix = new THREE.Matrix4()
       if (visible) index.add(bounds, source, matrix)
       if (template) template.add(bounds, source, matrix)
@@ -179,7 +184,7 @@ export function* indexColliderSources(
       yield
       const geometry = yield* colliderGeometry(mesh, excluded)
       if (!geometry || !mesh) continue
-      const source = { geometry, furnish }
+      const source = { geometry, furnish, terrain }
       const matrix = mesh.matrixWorld.clone()
       const bounds = geometry.boundingBox!.clone().applyMatrix4(matrix)
       if (visible) index.add(bounds, source, matrix)

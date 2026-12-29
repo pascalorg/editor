@@ -38,6 +38,13 @@ export function buildFloorCutSkirtColliderGeometry(
       const gA = heightAt(field, ax, az)
       const gB = heightAt(field, bx, bz)
       if (gA <= cut.floorY + 0.02 && gB <= cut.floorY + 0.02) continue
+      // Where the rim meets the buried roof the room goes on under the ground: no face across it.
+      if (
+        cut.meetsRoof?.(ax, az) &&
+        cut.meetsRoof(bx, bz) &&
+        cut.meetsRoof((ax + bx) / 2, (az + bz) / 2)
+      )
+        continue
       const topA = Math.max(gA, cut.floorY)
       const topB = Math.max(gB, cut.floorY)
       const nx = (areaSign * -(bz - az)) / len

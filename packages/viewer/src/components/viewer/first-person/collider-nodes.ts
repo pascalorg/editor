@@ -11,7 +11,7 @@ import {
 } from '@pascal-app/core'
 import type { Object3D } from 'three'
 import { heldReasons } from '../../../lib/scene-visibility'
-import { isKindInstalled } from '../../../lib/viewer-contribution'
+import { installedContribution, isKindInstalled } from '../../../lib/viewer-contribution'
 import useViewer from '../../../store/use-viewer'
 import { isLeftBehind, nodeOfRootObject } from './registered-roots'
 
@@ -95,6 +95,8 @@ export function isApartObject(object: Object3D) {
 export function isGenericColliderNode(node: AnyNode) {
   if (node.visible === false || !isKindInstalled(node.type)) return false
   if (hasDedicatedCollider(node)) return false
+  const ground = installedContribution(node)?.siteGround
+  if (ground) return ground !== 'heights'
   const def = nodeRegistry.forNode(node)
   // Ceilings are a transparent mount surface for fixtures (lights, fans), not a
   // walkable or blocking structure — the walkthrough player must pass through
@@ -106,6 +108,7 @@ export function isGenericColliderNode(node: AnyNode) {
 export function affectsFirstPersonColliderWorld(node: AnyNode): boolean {
   return (
     STATIC_GROUND_AND_CONTAINER_TYPES.has(node.type) ||
+    !!installedContribution(node)?.siteGround ||
     hasDedicatedCollider(node) ||
     isGenericColliderNode(node)
   )

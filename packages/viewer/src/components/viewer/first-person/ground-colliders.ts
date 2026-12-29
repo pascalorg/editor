@@ -120,7 +120,7 @@ export function createSiteGroundColliderGeometry(site: SiteNode, nodes: SceneNod
   const siteObject = sceneRegistry.nodes.get(site.id)
   if (!siteObject) return null
 
-  const field = terrainFieldOf(site)
+  const field = terrainFieldOf(site, nodes)
   const covered = groundOpenings(nodes, field)
   if (field) {
     const terrainGeometry = createTerrainColliderGeometry(field)
