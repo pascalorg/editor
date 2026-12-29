@@ -108,12 +108,7 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
   }
   /** Another scene was loaded, or what is in hand hangs elsewhere in this one. */
   const isGone = () => document.revision().epoch !== epoch || (!own && chainOf(holds) !== chain)
-  const stopListening = document.subscribe(() => {
-    if (due || !isWithdrawn()) return
-    // Many edits at once are planned from together.
-    due = true
-    queueMicrotask(refresh)
-  })
+  let stopListening = () => {}
   const release = (cancelled?: GestureCancelReason) => {
     stopListening()
     due = false
@@ -131,6 +126,12 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
         release(reason)
       }
     },
+  })
+  stopListening = document.subscribe(() => {
+    if (due || !isWithdrawn()) return
+    // Many edits at once are planned from together.
+    due = true
+    queueMicrotask(refresh)
   })
   try {
     edit.begin({ document })

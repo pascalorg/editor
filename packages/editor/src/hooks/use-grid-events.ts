@@ -385,10 +385,18 @@ export function useGridEvents(gridY: number) {
     }
     // Under a moving camera, moves are read as often as the grid's own are. Else nothing is, as the
     // grid hears nothing: not while it is navigated, nor beside the canvas.
+    let cameraMove = { event: null as PointerEvent | null, at: Number.NEGATIVE_INFINITY }
+    /** Whoever hears a move first asks for all. */
+    const isCameraMoveRead = (event: PointerEvent) => {
+      const at = performance.now()
+      if (cameraMove.event !== event && at - cameraMove.at >= CAMERA_DRAG_MOVE_INTERVAL_MS)
+        cameraMove = { event, at }
+      return cameraMove.event === event
+    }
     const readNow = (event: PointerEvent) => {
       if (!isOver(canvas, event)) return null
       if (event.type === 'pointermove' && useViewer.getState().cameraDragging)
-        return lastEvent?.nativeEvent === (event as unknown) ? lastEvent : null
+        return isCameraMoveRead(event) ? read(event) : null
       return navigating(event) ? null : read(event)
     }
     reader = readNow
@@ -444,16 +452,13 @@ export function useGridEvents(gridY: number) {
       if (acceptsClick(e)) emit('click', e)
     }
 
-    let lastCameraDragMove = Number.NEGATIVE_INFINITY
     const handlePointerMove = (e: PointerEvent) => {
       track(e)
       // Moves keep tool cursor snapshots current, including wheel zoom during a tool gesture.
       if (useViewer.getState().cameraDragging) {
-        const now = performance.now()
-        if (now - lastCameraDragMove < CAMERA_DRAG_MOVE_INTERVAL_MS) return
-        lastCameraDragMove = now
+        if (!isCameraMoveRead(e)) return
       } else {
-        lastCameraDragMove = Number.NEGATIVE_INFINITY
+        cameraMove = { event: null, at: Number.NEGATIVE_INFINITY }
         if (navigating(e)) {
           leave()
           return

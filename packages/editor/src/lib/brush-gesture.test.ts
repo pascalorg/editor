@@ -243,5 +243,6 @@ test('a start that fails leaves nothing in the way of the next press', () => {
   }
   useInteractionScope.getState().end()
   expect(gesture.state).toBeNull()
+  expect(() => useScene.getState().setScene({}, [])).not.toThrow()
   expect(gesture.down(press as never, [0, 0])).toBe('begin')
 })
