@@ -1,6 +1,7 @@
 import type { Camera, Scene } from 'three'
 import { BundleGroup } from 'three/webgpu'
 import { projectedBeautyTracker } from '../lib/beauty-pass-hook'
+import { isLeftOut } from '../lib/deferred-programs'
 import { interactive, MIN_DRAWS, ownerOf } from '../lib/linked-visual'
 import { Bucket } from './render-bundles-bucket'
 import type { BundleCache } from './render-bundles-cache'
@@ -122,11 +123,11 @@ export class GlassBundles {
         const leaf = group ? cache.ranges.groupItem(item, group, true) : item
         items[i] = leaf
         track?.(leaf.object)
-      } else {
-        flush(i)
-        native([item])
-        start++
+        if (!isLeftOut(leaf.object)) continue
       }
+      flush(i)
+      native([items[i]!])
+      start++
     }
     flush(items.length)
     this.spans.length = index

@@ -8,6 +8,7 @@ import {
   type Scene,
 } from 'three'
 import { BundleGroup, type MeshPhysicalNodeMaterial, type WebGPURenderer } from 'three/webgpu'
+import { isLeftOut } from '../lib/deferred-programs'
 import { cellFor, interactive, MIN_DRAWS, ownerOf, PendingPages } from '../lib/linked-visual'
 import { type Bucket, frontToBack, type Member } from './render-bundles-bucket'
 import { BundleCache, emptyBundleDiagnostics } from './render-bundles-cache'
@@ -267,6 +268,11 @@ export class RenderBundles {
       if (trackProjected) {
         trackProjected(leaf.object)
         opaque[i] = leaf
+      }
+      // Drawn on its own until its program is there: every replay would lack it.
+      if (isLeftOut(opaque[i]!.object)) {
+        counts.warming++
+        continue
       }
       const prior = placement.assignments.get(leaf.object)
       const cell = cellFor(item.object, root, item.clippingContext, prior?.cell, placement.cells)!

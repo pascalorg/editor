@@ -278,6 +278,8 @@ export function useRoomProbes(
     const canSubmit =
       s.budget.canSubmit(start, moving) &&
       !waitForBuild &&
+      // A capture compiles dozens of programs, in the same queue as the ones a picture still lacks.
+      engine?.initialPresentation.complete !== false &&
       // What the last frame uploaded is no load on a slice between frames.
       !(outside && !atRest && engine?.frameBudget?.spentBytes)
     let publishedCameraRoom = false

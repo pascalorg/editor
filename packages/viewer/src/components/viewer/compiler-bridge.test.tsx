@@ -68,6 +68,7 @@ function engineFixture(budget?: FrameWorkBudget) {
   let frameId = 0
   const frames = new Map<(dt: number, now: number) => void, string>()
   const engine = {
+    initialPresentation: { complete: true },
     compiler,
     compiledRoot,
     renderer: {},

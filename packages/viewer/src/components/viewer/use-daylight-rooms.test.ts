@@ -388,7 +388,13 @@ async function mountedRooms(
       frameBudget
         ? createElement(
             ViewerEngineContext.Provider,
-            { value: { frameBudget, onRest: () => () => {} } as never },
+            {
+              value: {
+                frameBudget,
+                initialPresentation: { complete: true },
+                onRest: () => () => {},
+              } as never,
+            },
             rooms,
           )
         : rooms,

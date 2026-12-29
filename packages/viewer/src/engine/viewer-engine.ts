@@ -45,6 +45,7 @@ import {
 } from '../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
 import { releaseHeldShaderBuilds } from '../lib/held-shader-builds'
+import { InitialPresentation } from '../lib/initial-presentation'
 import { holdLiveFrame, isLiveFrameHeld } from '../lib/live-frame-hold'
 import { observePerfFrameSubmission, refreshPerfPendingWork } from '../lib/perf-pending-work'
 import { recordPerfSample, timeSpan } from '../lib/perf-tracks'
@@ -215,6 +216,7 @@ export class ViewerEngine implements ViewerEngineContract {
   readonly workBudget: FrameWorkBudget
   private lastView?: ViewRequest
   private presented = false
+  readonly initialPresentation = new InitialPresentation()
   private firstDrawHolds = 0
   private readonly captureViews: ViewRequest[] = []
 
@@ -1129,6 +1131,7 @@ export class ViewerEngine implements ViewerEngineContract {
     this.bundles = undefined
     this.staticScene?.dispose()
     this.staticScene = undefined
+    this.initialPresentation.dispose()
     this.renderPass = null
     this.scalesInternally = undefined
     if (!this.renderResources) resetViewMotion()
@@ -1431,14 +1434,15 @@ export class ViewerEngine implements ViewerEngineContract {
       const bypass = Boolean(this.captureOrXR())
       const guard = resources?.readSceneGuard?.()
       const walkActive = this.walkSessions > 0
-      const { immutabilityMode } = this
+      const { immutabilityMode, initialPresentation } = this
+      const { hasDirtyHydration } = this.workBudget
       const { storeys } = this.compiler
       this.trackRefreshEpoch()
       updateViewMotion(this.activeCamera)
       const useBaked =
         this.staticScene?.prepare(this.scene, {
           presented: this.presented,
-          hasDirtyHydration: this.workBudget.hasDirtyHydration,
+          hasDirtyHydration: hasDirtyHydration || initialPresentation.loading,
           bypass,
           moving: Boolean(this.lastView?.moving),
           walkActive,
@@ -1470,11 +1474,18 @@ export class ViewerEngine implements ViewerEngineContract {
         ahead
           ? ahead.render(renderer, this.scene, () => renderWithFrameHooks(hooked, lights))
           : renderWithFrameHooks(hooked, lights)
-      timeSpan('render-encode', () =>
+      const draw = () =>
         useBaked
           ? this.staticScene!.render(this.scene, renderPassWithScene, renderer.shadowMap.enabled)
-          : renderWithSceneMatrices(this.scene, renderPassWithScene, renderer.shadowMap.enabled),
+          : renderWithSceneMatrices(this.scene, renderPassWithScene, renderer.shadowMap.enabled)
+      const lacked = !initialPresentation.complete
+      timeSpan('render-encode', () =>
+        bypass || this.stepModeImperative
+          ? initialPresentation.drawWhole(draw, renderer)
+          : initialPresentation.draw(draw, hasDirtyHydration, guard),
       )
+      // Also after a whole draw: it can have been of another view.
+      if (lacked || !initialPresentation.complete) this.requestFrame('deferred-program')
       if (this.disposed) return
       submitted = this.presented = true
       this.resolution.recordDraw(wallTimeMs)
