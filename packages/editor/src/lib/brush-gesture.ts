@@ -76,7 +76,8 @@ export type BrushGesture<S, P> = {
   finish(): boolean
   /** The browser took the pointer away: abandon, never commit. */
   pointerCancel(pointerId: number): boolean
-  lostCapture(pointerId: number): boolean
+  /** Given `again`, the drawing button is still down: the stroke takes the pointer back. */
+  lostCapture(pointerId: number, again?: CaptureTarget): boolean
   /** Escape, blur, unmount: drops the live stroke. Returns whether one was live. */
   cancel(): boolean
 }
@@ -227,8 +228,11 @@ export function createBrushGesture<S, P>(
         ? cancel()
         : false
     },
-    lostCapture(pointerId) {
-      return pointerId === owner ? cancel() : false
+    lostCapture(pointerId, again) {
+      if (pointerId !== owner) return false
+      if (!again) return cancel()
+      running?.capturePointer(again, pointerId)
+      return false
     },
     cancel,
   }
@@ -272,18 +276,21 @@ export function installBrushInput<S, P>(args: {
     if (isBeside(event)) return
     const point = args.point(event, gesture.state)
     args.hover?.(point)
-    gesture.move(event.pointerId, point)
+    // Held to look around, the pointer draws nothing.
+    gesture.move(event.pointerId, navigation(event) ? null : point)
   }
   const up = (event: PointerEvent) => {
     // The click of the release that ended a stroke is part of the stroke: it must not select or
     // enter what lies under it, in either view.
-    if (gesture.up(event.pointerId, () => args.point(event, gesture.state))) swallowNextClick(event)
+    const point = () => (navigation(event) ? null : args.point(event, gesture.state))
+    if (gesture.up(event.pointerId, point)) swallowNextClick(event)
   }
   const pointerCancel = (event: PointerEvent) => {
     gesture.pointerCancel(event.pointerId)
   }
   const lostCapture = (event: PointerEvent) => {
-    gesture.lostCapture(event.pointerId)
+    // Camera controls let go of the pointer with their own button, the drawing one still down.
+    gesture.lostCapture(event.pointerId, event.buttons & 1 ? element : undefined)
   }
   const leave = (event: PointerEvent) => {
     if (!isBeside(event)) args.hover?.(null)
@@ -295,7 +302,10 @@ export function installBrushInput<S, P>(args: {
   const keyDown = (event: KeyboardEvent) => {
     if (isTypingTarget(event.target)) return
     if (event.code === 'Space') space = true
-    if (event.key === 'Enter' && gesture.finish()) swallowReleaseClick()
+    if (event.key !== 'Enter' || !gesture.finish()) return
+    // Nor does it press the button that has the focus.
+    event.preventDefault()
+    swallowReleaseClick()
   }
   const keyUp = (event: KeyboardEvent) => {
     if (event.code === 'Space') space = false

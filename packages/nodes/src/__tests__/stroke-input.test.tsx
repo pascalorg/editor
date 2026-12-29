@@ -862,6 +862,46 @@ for (const [what, start, stop] of [
     ])
   })
 
+for (const which of split)
+  for (const held of ['Space', 'the middle button'])
+    test(`${which[1]}: a fence goes on after the camera was turned with ${held}`, async () => {
+      const v = await fence(which)
+      const side = v[which[1] === 'plan' ? 'plan' : 'canvas']!
+      const turn = async (on: boolean) => {
+        if (held === 'Space')
+          await act(async () => v.plan!.press(v.plan!.keyEvent(on ? 'keydown' : 'keyup', ' ', {})))
+        await camera(on)
+      }
+      const p = v.pointer('mouse')
+      await p.down([1, 1])
+      await p.move([3, 1])
+      const shown = ghost()
+      await turn(true)
+      await p.move([3, 4], held === 'Space' ? {} : { buttons: 5 })
+      expect(ghost()).toBe(shown)
+      // The camera's controls take the pointer and let go of it with their own button.
+      await side.event('lostpointercapture', [3, 4], { buttons: 1 })
+      await turn(false)
+      expect(ghost()).toBe(shown)
+      await p.move([5, 1])
+      await p.up([5, 1])
+      await v.placed([
+        [1, 1],
+        [5, 1],
+      ])
+    })
+
+test('the Enter that ends a fence does not press the button that has the focus', async () => {
+  const v = await fence(['split', 'plan'])
+  const p = v.pointer('mouse')
+  await p.down([1, 1])
+  await p.move([3, 1])
+  const enter = v.plan!.keyEvent('keydown', 'Enter', {})
+  await act(async () => v.plan!.press(enter))
+  expect(enter.defaultPrevented).toBe(true)
+  expect(steps()).toBe(1)
+})
+
 for (const letGo of ['after', 'during'])
   test(`canvas: a fence goes on through a camera move at the grid's own pace, let go ${letGo} it`, async () => {
     const v = await fence(['3d', 'canvas'])
