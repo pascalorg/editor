@@ -1,17 +1,25 @@
 import {
-  type CompressedTexture,
+  CompressedTexture,
   DataTexture,
+  FileLoader,
+  ImageLoader,
   LinearFilter,
   LinearMipmapLinearFilter,
+  type PixelFormat,
   RGBAFormat,
+  Texture,
+  TextureLoader,
   UnsignedByteType,
 } from 'three'
 // Deep path, NOT the `Addons.js` aggregate: the aggregate re-exports
 // LottieLoader/TTFLoader, whose CDN URL imports (`lottie-web`, `opentype.js`)
 // crash bun's test runtime for every consumer of the viewer barrel.
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
+import { shareKtx2Image } from './ktx2-image'
 import { pendingPerfWork } from './perf-pending-work'
 import { getViewerConfig } from './viewer-config'
+
+export { adoptKtx2Image, withKtx2Levels } from './ktx2-image'
 
 /** The private KTX2Loader surface this module relies on (stable across three
  *  releases but not part of the public types). */
@@ -38,7 +46,11 @@ function readMisalignedBasisSize(buffer: ArrayBuffer): { width: number; height: 
 const pendingTextureLoads = new Set<symbol>()
 const failedTextureUrls = new Set<string>()
 
-/** Includes GLTF textures loaded by the shared loader, not just finish textures. */
+/**
+ * `pending` counts all shared KTX2 loads in flight (GLTF and finish materials);
+ * `failed` counts shared GLTF/direct KTX2 load failures (`materials.ts` tracks
+ * finish-material failures separately after origin fallback).
+ */
 export function ktx2TextureLoadState(): { pending: number; failed: number } {
   return { pending: pendingTextureLoads.size, failed: failedTextureUrls.size }
 }
@@ -56,7 +68,45 @@ export function ktx2TextureLoadState(): { pending: number; failed: number } {
  */
 class AlignmentSafeKTX2Loader extends KTX2Loader {
   private readonly perfLoads = new Set<ReturnType<typeof pendingPerfWork>>()
+  private readonly alignedTaskCache = new WeakMap<ArrayBuffer, Promise<unknown>>()
   private rgbaFallback: KTX2Loader | null = null
+
+  override setTranscoderPath(path: string): this {
+    super.setTranscoderPath(path)
+    this.rgbaFallback?.setTranscoderPath(path)
+    return this
+  }
+
+  override parse(
+    buffer: ArrayBuffer,
+    onLoad?: (texture: CompressedTexture) => void,
+    onError?: (error: unknown) => void,
+  ): void {
+    if ((this as unknown as KTX2LoaderInternals).workerConfig === null) {
+      throw new Error('THREE.KTX2Loader: Missing initialization with `.detectSupport( renderer )`.')
+    }
+    this._createTexture(buffer)
+      .then((texture) => (onLoad ? onLoad(texture as CompressedTexture) : null))
+      .catch((error) => {
+        if (onError) onError(error)
+      })
+  }
+
+  private trackPendingLoad(url: string): () => void {
+    const pending = pendingPerfWork('ktx2-textures')
+    pending.set(true)
+    this.perfLoads.add(pending)
+    const token = Symbol(url)
+    pendingTextureLoads.add(token)
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      pending.set(false)
+      this.perfLoads.delete(pending)
+      pendingTextureLoads.delete(token)
+    }
+  }
 
   override load(
     url: string,
@@ -64,15 +114,9 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
     onProgress?: (event: ProgressEvent) => void,
     onError?: (error: unknown) => void,
   ): void {
-    const pending = pendingPerfWork('ktx2-textures')
-    pending.set(true)
-    this.perfLoads.add(pending)
-    const token = Symbol(url)
-    pendingTextureLoads.add(token)
+    const finishPending = this.trackPendingLoad(url)
     const settle = (failed: boolean) => {
-      pending.set(false)
-      this.perfLoads.delete(pending)
-      pendingTextureLoads.delete(token)
+      finishPending()
       // A later successful request cannot repair a GLTF already resolved with
       // a missing texture. Keep failures conservative for this shared cache.
       if (failed) failedTextureUrls.add(url)
@@ -96,6 +140,42 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
     }
   }
 
+  /**
+   * Promise loader for finish materials (`materials.ts`), which manage their own
+   * origin fallback retries and terminal failure state in `materialTextureLoadState()`.
+   * Tracks `pending` work without polluting GLTF failure accounting on transient CDN misses.
+   */
+  async loadManagedAsync(url: string): Promise<CompressedTexture> {
+    const decoded = await this.loadLevels(url)
+    // Not the uncompressed form of a misaligned file, nor a cube or an array.
+    if (decoded.constructor === CompressedTexture) shareKtx2Image(decoded, decoded, reloader(url))
+    return decoded
+  }
+
+  /** The decoded file, with levels that stay in memory. */
+  loadLevels(url: string): Promise<CompressedTexture> {
+    return new Promise<CompressedTexture>((resolve, reject) => {
+      const finishPending = this.trackPendingLoad(url)
+      try {
+        super.load(
+          url,
+          (texture) => {
+            finishPending()
+            resolve(texture)
+          },
+          undefined,
+          (error) => {
+            finishPending()
+            reject(error)
+          },
+        )
+      } catch (error) {
+        finishPending()
+        reject(error)
+      }
+    })
+  }
+
   private fallbackLoader(): KTX2LoaderInternals {
     if (!this.rgbaFallback) {
       this.rgbaFallback = new KTX2Loader(this.manager)
@@ -116,7 +196,18 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
 
   /** Both `load()` and GLTFLoader's KHR_texture_basisu path funnel through
    *  this internal — overriding it covers every entry point. */
-  async _createTexture(buffer: ArrayBuffer, config?: Record<string, unknown>): Promise<unknown> {
+  _createTexture(buffer: ArrayBuffer, config?: Record<string, unknown>): Promise<unknown> {
+    const cached = this.alignedTaskCache.get(buffer)
+    if (cached) return cached
+    const task = this.runCreateAlignedTexture(buffer, config)
+    this.alignedTaskCache.set(buffer, task)
+    return task
+  }
+
+  private async runCreateAlignedTexture(
+    buffer: ArrayBuffer,
+    config?: Record<string, unknown>,
+  ): Promise<unknown> {
     const pending = pendingPerfWork('ktx2-textures')
     pending.set(true)
     this.perfLoads.add(pending)
@@ -150,8 +241,23 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
         transcoded.mipmaps as Array<{ data: Uint8Array; width: number; height: number }>
       )?.[0]
       if (!mip) return transcoded
-      const texture = new DataTexture(mip.data, mip.width, mip.height, RGBAFormat, UnsignedByteType)
+      // Three.js KTX2Loader's single-level worker reports block-padded mip dimensions
+      // (e.g. 512x512) while allocating unpadded RGBA32 bytes (`origWidth * origHeight * 4`).
+      const expectedOrigElements = misaligned.width * misaligned.height * 4
+      const expectedMipElements = mip.width * mip.height * 4
+      const useMipDims =
+        mip.data.length !== expectedOrigElements && mip.data.length === expectedMipElements
+      const width = useMipDims ? mip.width : misaligned.width
+      const height = useMipDims ? mip.height : misaligned.height
+      const texture = new DataTexture(
+        mip.data,
+        width,
+        height,
+        (transcoded.format as PixelFormat | undefined) ?? RGBAFormat,
+        transcoded.type ?? UnsignedByteType,
+      )
       texture.colorSpace = transcoded.colorSpace
+      texture.premultiplyAlpha = transcoded.premultiplyAlpha
       texture.generateMipmaps = true
       texture.minFilter = LinearMipmapLinearFilter
       texture.magFilter = LinearFilter
@@ -191,13 +297,27 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
  */
 export const ktx2Loader = new AlignmentSafeKTX2Loader()
 
-const configuredRenderers = new WeakSet<object>()
-const warnedRenderers = new WeakSet<object>()
+let configuredRenderers = new WeakSet<object>()
+let warnedRenderers = new WeakSet<object>()
 
 let resolveKtx2Ready: () => void
-const ktx2ReadyPromise = new Promise<void>((resolve) => {
-  resolveKtx2Ready = resolve
-})
+let ktx2ReadyPromise: Promise<void>
+
+function initKtx2ReadyPromise(): void {
+  ktx2ReadyPromise = new Promise<void>((resolve) => {
+    resolveKtx2Ready = resolve
+  })
+}
+
+initKtx2ReadyPromise()
+
+/** Resets module-level KTX2 readiness and renderer caches for unit tests. */
+export function resetKtx2SupportForTests(): void {
+  configuredRenderers = new WeakSet<object>()
+  warnedRenderers = new WeakSet<object>()
+  failedTextureUrls.clear()
+  initKtx2ReadyPromise()
+}
 
 /**
  * Resolves once `detectSupport` has succeeded for any renderer. `.ktx2` loads
@@ -242,5 +362,90 @@ export function configureKtx2Support<T>(
 }
 
 export function isKtx2Url(url: string): boolean {
-  return url.toLowerCase().endsWith('.ktx2')
+  const pathOnly = url.split(/[?#]/, 1)[0] ?? ''
+  return /\.ktx2$/i.test(pathOnly)
+}
+
+const KTX2_SIGNATURE = [0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]
+
+/** Whether a file is a KTX2 container, whatever its address and its declared type say. */
+export function isKtx2File(file: ArrayBuffer): boolean {
+  const head = new Uint8Array(file, 0, Math.min(KTX2_SIGNATURE.length, file.byteLength))
+  return KTX2_SIGNATURE.every((byte, index) => head[index] === byte)
+}
+
+/**
+ * The mean of the texels in linear light, which the encoder may leave in the file's metadata as
+ * `pascalMean`. Compressed blocks cannot be read back here, and room bounce light needs it.
+ */
+function readMean(file: ArrayBuffer): number[] | undefined {
+  const header = new DataView(file)
+  const metadata = new Uint8Array(file, header.getUint32(56, true), header.getUint32(60, true))
+  const text = new TextDecoder('latin1').decode(metadata)
+  const mean = /pascalMean\0([01]\.\d+) ([01]\.\d+) ([01]\.\d+)\0/.exec(text)
+  return mean?.slice(1).map(Number)
+}
+
+/** Apart from where the file is decoded: a closure made there keeps the file, and so its levels. */
+const reloader = (url: string) => () => ktx2Loader.loadLevels(url)
+
+/** An artifact is addressed by its content hash, and one stored by this tab by a `blob:` URL. */
+const ARTIFACT_ADDRESS = /^blob:|\/artifacts\/[0-9a-f]{64}(?:[?#]|$)/
+
+/**
+ * `TextureLoader` for addresses that do not say their format. An artifact is fetched once and its
+ * first bytes decide: a KTX2 file is transcoded, anything else becomes the same image element as
+ * before. Every other address goes to `TextureLoader`. A texture cloned from the returned one
+ * before the file has landed needs `adoptKtx2Image` when it does.
+ */
+export class ArtifactTextureLoader extends TextureLoader {
+  override load(
+    url: string,
+    onLoad?: (texture: Texture<HTMLImageElement>) => void,
+    onProgress?: (event: ProgressEvent) => void,
+    onError?: (error: unknown) => void,
+  ): Texture<HTMLImageElement> {
+    if (!ARTIFACT_ADDRESS.test(url)) return super.load(url, onLoad, onProgress, onError)
+    const texture = new Texture<HTMLImageElement>()
+    const files = new FileLoader(this.manager)
+    files.setResponseType('arraybuffer')
+    files.load(
+      url,
+      (response) => {
+        const file = response as ArrayBuffer
+        const landing = isKtx2File(file)
+          ? this.landKtx2(texture, file, url)
+          : this.landImage(texture, file)
+        landing.then(() => {
+          texture.needsUpdate = true
+          onLoad?.(texture)
+        }, onError)
+      },
+      onProgress,
+      onError,
+    )
+    return texture
+  }
+
+  private async landImage(texture: Texture, file: ArrayBuffer): Promise<void> {
+    const address = URL.createObjectURL(new Blob([file]))
+    try {
+      texture.image = await new ImageLoader(this.manager).loadAsync(address)
+    } finally {
+      URL.revokeObjectURL(address)
+    }
+  }
+
+  private async landKtx2(texture: Texture, file: ArrayBuffer, url: string): Promise<void> {
+    // Read first: the transcoder takes the buffer away.
+    const meanLinear = readMean(file)
+    await whenKtx2Ready()
+    const decoded = await new Promise<CompressedTexture>((resolve, reject) => {
+      ktx2Loader.parse(file, resolve, reject)
+    })
+    if (decoded.constructor !== CompressedTexture) {
+      throw new Error(`${url} is not a 2D KTX2 texture with sides that are multiples of 4`)
+    }
+    shareKtx2Image(texture, decoded, reloader(url), meanLinear)
+  }
 }
