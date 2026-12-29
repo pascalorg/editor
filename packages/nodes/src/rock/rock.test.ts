@@ -8,7 +8,14 @@ import {
   rockSections,
   SiteNode,
 } from '@pascal-app/core'
-import { LOD, Mesh, PerspectiveCamera, Scene } from 'three'
+import {
+  disposeObject3DResources,
+  ParametricNodeRenderer,
+  SHADOW_ONLY_LAYER,
+} from '@pascal-app/viewer'
+import { act, create } from '@react-three/test-renderer'
+import { createElement } from 'react'
+import { Box3, Group, LOD, Mesh, PerspectiveCamera, Scene } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 import { rockDefinition } from './definition'
 import { buildRockFloorplan } from './floorplan'
@@ -235,5 +242,87 @@ describe('the rock definition', () => {
         'lichen',
       ]),
     )
+  })
+
+  test('moves shadow casting onto a static SHADOW_ONLY_LAYER sibling outside rock-lod', () => {
+    const group = buildRockGeometry(rock(), context)
+    try {
+      const lod = group.getObjectByName('rock-lod') as LOD
+      const near = lod.getObjectByName('rock-body-near') as Mesh
+      const far = lod.getObjectByName('rock-body-far') as Mesh
+      const shadow = group.getObjectByName('rock-shadow') as Mesh
+      expect(near.castShadow).toBe(false)
+      expect(far.castShadow).toBe(false)
+      expect(near.receiveShadow && far.receiveShadow).toBe(true)
+      expect(shadow).toBeInstanceOf(Mesh)
+      expect(shadow.parent).toBe(group)
+      expect(shadow.castShadow).toBe(true)
+      expect(shadow.receiveShadow).toBe(false)
+      expect(shadow.static).toBe(true)
+      expect(shadow.userData.pascalExport).toBe('strip')
+      expect(shadow.layers.mask).toBe(1 << SHADOW_ONLY_LAYER)
+      expect(shadow.geometry).toBe(far.geometry)
+
+      group.updateMatrixWorld(true)
+      const farBox = new Box3().setFromObject(far)
+      const shadowBox = new Box3().setFromObject(shadow)
+      expect(shadowBox.min.distanceTo(farBox.min)).toBeLessThan(1e-6)
+      expect(shadowBox.max.distanceTo(farBox.max)).toBeLessThan(1e-6)
+      const wrapper = new Group().add(group)
+      expect(wrapper).toBeTruthy()
+    } finally {
+      disposeObject3DResources(group)
+    }
+  })
+
+  test('unmounting ParametricNodeRenderer disposes imperative rock geometries and materials', async () => {
+    const { sceneRegistry, useScene } = await import('@pascal-app/core')
+    const node = rock('rock_unmount_test')
+    const prevScene = useScene.getState()
+    useScene.setState({ nodes: { [site.id]: site, [node.id]: node }, rootNodeIds: [site.id] })
+    const renderer = await create(createElement(ParametricNodeRenderer, { node }))
+    try {
+      const mountedGroup = sceneRegistry.nodes.get(node.id) as Group
+      expect(mountedGroup).toBeInstanceOf(Group)
+      const built = buildRockGeometry(node, context)
+      const geos = new Set<any>()
+      const mats = new Set<any>()
+      for (const child of [...built.children]) {
+        child.traverse((obj) => {
+          obj.userData.__fromGeometry = true
+          const mesh = obj as Mesh
+          if (mesh.isMesh) {
+            geos.add(mesh.geometry)
+            for (const m of [mesh.material].flat()) mats.add(m)
+          }
+        })
+        mountedGroup.add(child)
+      }
+      let geoDisposes = 0
+      let matDisposes = 0
+      for (const g of geos) {
+        const orig = g.dispose.bind(g)
+        g.dispose = () => {
+          geoDisposes++
+          orig()
+        }
+      }
+      for (const m of mats) {
+        const orig = m.dispose.bind(m)
+        m.dispose = () => {
+          matDisposes++
+          orig()
+        }
+      }
+
+      await act(async () => {
+        await renderer.unmount()
+      })
+      expect(geoDisposes).toBe(geos.size)
+      expect(matDisposes).toBe(mats.size)
+      expect(mountedGroup.children).toHaveLength(0)
+    } finally {
+      useScene.setState(prevScene, true)
+    }
   })
 })

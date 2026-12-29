@@ -1,16 +1,19 @@
 'use client'
 
+import { difference, type Ring, union } from '@pascal-app/core'
 import { groundHoleOpenNode, useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo } from 'react'
-import { BufferAttribute, BufferGeometry, FrontSide } from 'three'
+import { BufferAttribute, BufferGeometry, FrontSide, ShapeUtils, Vector2 } from 'three'
 import {
   attribute,
   color,
   float,
+  min,
   mix,
   mx_noise_float,
   normalize,
   normalLocal,
+  positionGeometry,
   positionLocal,
   positionWorld,
   smoothstep,
@@ -107,13 +110,17 @@ function wallMaterial(topsoil: string, foot: string) {
   const material = new MeshLambertNodeMaterial({ side: FrontSide })
   const drop = attribute<'float'>('drop', 'float')
   const slide = drop.mul(pitEase())
-  const drawnY = mix(positionLocal.y, pitDrawnFloorY.sub(FOOT_TUCK), slide)
+  // A wall hangs from the ground it starts at down to the pit's floor. Where that ground lies
+  // under the floor (a cut or a bank inside the hole's reach) there is no wall to hang: it stays
+  // at its top, without height, rather than standing up from the ground to the floor.
+  const footY = min(positionLocal.y, pitDrawnFloorY.sub(FOOT_TUCK))
+  const drawnY = mix(positionLocal.y, footY, slide)
   // An earth cut is rough in depth: past the rim's own cut the wall is pushed sideways by a 3D
   // noise that changes with depth, so a wiggle of the rim does not run straight down as a fold.
   // Nothing at the rim (the top stays on the shader's cut) nor at the foot (it stays under the
   // floor's plate), both eased in over a few tenths of a metre.
   const belowRim = positionLocal.y.sub(drawnY)
-  const aboveFoot = drawnY.sub(pitDrawnFloorY.sub(FOOT_TUCK))
+  const aboveFoot = drawnY.sub(footY)
   const rough = smoothstep(float(CRUMBLE_RIM), float(CRUMBLE_RIM * 5), belowRim).mul(
     smoothstep(float(0), float(CRUMBLE_FOOT), aboveFoot),
   )
@@ -149,8 +156,11 @@ function wallMaterial(topsoil: string, foot: string) {
   const strata = smoothstep(float(-0.06), float(0.06), mx_noise_float(sample))
   const layers = mix(color(STRATA.dark), color(STRATA.light), strata)
   const toFoot = mix(layers, color(foot), drop.mul(0.6).mul(float(1).sub(pitSection)))
-  // The ground's own layer along the cut, its lower edge a noise threshold like the rim.
-  const depthBelowTop = drop.mul(pitTopY.sub(pitFloorY)).mul(pitEase())
+  // The ground's own layer along the cut, its lower edge a noise threshold like the rim. Its depth
+  // is counted from the ground this wall hangs from (the vertex as stored, before it is slid
+  // down), not from the flat grade: on a slope, or on a lot that stands over the datum, the walls
+  // start at other heights, and the layer would be as thick as the flat grade is far from them.
+  const depthBelowTop = positionGeometry.y.sub(positionWorld.y)
   const edge = float(TOPSOIL_DEPTH).add(
     mx_noise_float(positionWorld.mul(vec3(1.3, 0, 1.3))).mul(0.12),
   )
@@ -183,9 +193,83 @@ function floorMaterial(inHole: unknown) {
 }
 
 /**
+ * Builds the upward-facing pit floor geometry in world XZ (Y = 0; vertical placement is driven by
+ * `floorMaterial`'s `positionNode`). When `openings` contains intentional floor/shaft openings
+ * (e.g. a multi-level shaft below a basement), those polygons are subtracted from the quad so the
+ * dark pit floor never caps the shaft while keeping the surrounding pit floor intact.
+ */
+export function buildGroundPitFloorGeometry(
+  box: { originX: number; originZ: number; span: number },
+  openings?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+): BufferGeometry {
+  const { originX: x0, originZ: z0, span } = box
+  const validOpenings = (openings ?? []).filter((ring) => ring.length >= 3) as Ring[]
+  if (validOpenings.length === 0) {
+    const geometry = new BufferGeometry()
+    geometry.setAttribute(
+      'position',
+      new BufferAttribute(
+        new Float32Array([x0, 0, z0, x0, 0, z0 + span, x0 + span, 0, z0 + span, x0 + span, 0, z0]),
+        3,
+      ),
+    )
+    geometry.setAttribute(
+      'normal',
+      new BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), 3),
+    )
+    geometry.setIndex([0, 1, 2, 0, 2, 3])
+    return geometry
+  }
+
+  const quad: Ring = [
+    [x0, z0],
+    [x0 + span, z0],
+    [x0 + span, z0 + span],
+    [x0, z0 + span],
+  ]
+  const pieces = difference(quad, union(validOpenings))
+  const positions: number[] = []
+  const normals: number[] = []
+  const indices: number[] = []
+
+  for (const piece of pieces) {
+    const contour = piece.outer.map(([x, z]) => new Vector2(x, z))
+    const voids = piece.holes.map((ring) => ring.map(([x, z]) => new Vector2(x, z)))
+    const offset = positions.length / 3
+    for (const { x, y: z } of [contour, ...voids].flat()) {
+      positions.push(x, 0, z)
+      normals.push(0, 1, 0)
+    }
+    for (const [a, b, c] of ShapeUtils.triangulateShape(contour, voids)) {
+      const ia = offset + a!
+      const ib = offset + b!
+      const ic = offset + c!
+      const ax = positions[ia * 3]!,
+        az = positions[ia * 3 + 2]!
+      const bx = positions[ib * 3]!,
+        bz = positions[ib * 3 + 2]!
+      const cx = positions[ic * 3]!,
+        cz = positions[ic * 3 + 2]!
+      // Cross product (b-a) x (c-a) Y component: (az-bz)*(cx-ax) - (ax-bx)*(cz-az) = (bx-ax)*(cz-az) - (bz-az)*(cx-ax) negated
+      // For +Y normal in Three.js RHS: (b-a).z * (c-a).x - (b-a).x * (c-a).z > 0
+      const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+      if (crossY >= 0) indices.push(ia, ib, ic)
+      else indices.push(ia, ic, ib)
+    }
+  }
+
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
+  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(normals), 3))
+  geometry.setIndex(indices)
+  return geometry
+}
+
+/**
  * The pit's walls and floor. `walls` is the cut contour (null: no hole), `box` the field's
  * footprint the floor covers, `topY` the grade, `floorY` the shown level's floor and `drawnFloorY`
- * where the dark floor is drawn (`groundPitFloorY`), all world Y.
+ * where the dark floor is drawn (`groundPitFloorY`), all world Y. `openings` subtracts intentional
+ * floor/shaft cutouts from the dark pit floor quad so deeper shafts remain visibly open.
  */
 export function GroundPit({
   walls,
@@ -195,6 +279,7 @@ export function GroundPit({
   drawnFloorY,
   topsoil,
   inHole,
+  openings,
 }: {
   walls: PitWalls | null
   box: { originX: number; originZ: number; span: number } | null
@@ -203,6 +288,7 @@ export function GroundPit({
   drawnFloorY: number | null
   topsoil: string
   inHole: unknown
+  openings?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>
 }) {
   const wall = useMemo(() => wallMaterial(topsoil, PIT_FOOT), [topsoil])
   const floor = useMemo(() => (PIT_FLOOR ? floorMaterial(inHole) : null), [inHole])
@@ -224,22 +310,8 @@ export function GroundPit({
   }, [walls])
   const floorGeometry = useMemo(() => {
     if (!box) return null
-    const { originX: x0, originZ: z0, span } = box
-    const geometry = new BufferGeometry()
-    geometry.setAttribute(
-      'position',
-      new BufferAttribute(
-        new Float32Array([x0, 0, z0, x0, 0, z0 + span, x0 + span, 0, z0 + span, x0 + span, 0, z0]),
-        3,
-      ),
-    )
-    geometry.setAttribute(
-      'normal',
-      new BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), 3),
-    )
-    geometry.setIndex([0, 1, 2, 0, 2, 3])
-    return geometry
-  }, [box])
+    return buildGroundPitFloorGeometry(box, openings)
+  }, [box, openings])
   useEffect(() => () => wallGeometry?.dispose(), [wallGeometry])
   useEffect(() => () => floorGeometry?.dispose(), [floorGeometry])
   // Under the ground the hole stays open but its pit does not: the eye there sees the earth's

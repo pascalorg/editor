@@ -13,6 +13,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { MapPin, Search } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { EnvironmentSection } from './environment-section'
 
 const METRES_PER_FOOT = 0.3048
 
@@ -478,6 +479,8 @@ export function SiteNodePanel() {
           </p>
         )}
       </PanelSection>
+
+      <EnvironmentSection node={node} update={update} />
 
       <PanelSection title={i18n._({ id: 'node.site.panel.orientation', message: 'Orientation' })}>
         <label className="space-y-1 text-sm">

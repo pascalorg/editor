@@ -13,7 +13,7 @@ import {
   SlabNode,
   useScene,
 } from '@pascal-app/core'
-import { Group, Mesh, PerspectiveCamera } from 'three'
+import { Group, Mesh, OrthographicCamera, PerspectiveCamera } from 'three'
 import { siteKindsOnChangedGround } from '../shared/site-ground-invalidation'
 import { buildLawnBakeGeometry } from './bake-geometry'
 import { lawnBladePoint } from './blade-shape'
@@ -58,6 +58,14 @@ function meshes(group: Group): Mesh[] {
 
 function cameraAt(distance: number, center = 5) {
   const camera = new PerspectiveCamera(45, 1, 0.01, 10000)
+  camera.position.set(center, distance, center)
+  camera.lookAt(center, 0, center)
+  camera.updateMatrixWorld()
+  return camera
+}
+
+function orthoAt(distance: number, center = 20, span = 30) {
+  const camera = new OrthographicCamera(-span, span, span, -span, 0.01, 10000)
   camera.position.set(center, distance, center)
   camera.lookAt(center, 0, center)
   camera.updateMatrixWorld()
@@ -123,9 +131,11 @@ describe('lawn render adapter', () => {
     const attributes = blades.map((mesh) => mesh.geometry.getAttribute('lawnRootHeight'))
     const near = updateLawnLOD(group, cameraAt(1), 1000)
     expect(near.near).toBeGreaterThan(0)
-    const mid = updateLawnLOD(group, cameraAt(60), 1000)
+    const mid = updateLawnLOD(group, cameraAt(32), 1000)
     expect(mid.mid).toBeGreaterThan(0)
     expect(mid.near).toBe(0)
+    expect(updateLawnLOD(group, cameraAt(60), 1000)).toEqual({ near: 0, mid: 0, flowers: 0 })
+    expect(updateLawnLOD(group, cameraAt(80), 1000)).toEqual({ near: 0, mid: 0, flowers: 0 })
     const far = updateLawnLOD(group, cameraAt(1000), 1000)
     expect(far).toEqual({ near: 0, mid: 0, flowers: 0 })
     expect(blades.every((mesh) => !mesh.visible)).toBe(true)
@@ -182,7 +192,7 @@ describe('lawn render adapter', () => {
       const { lawn, context } = fixture(40, id)
       scene.add(buildLawnGeometry(lawn, context))
     }
-    const counts = updateLawnLOD(scene, cameraAt(80), 10000)
+    const counts = updateLawnLOD(scene, orthoAt(80, 20), 10000)
     expect(counts.near).toBeGreaterThan(0)
     expect(counts.near).toBe(64000)
     for (const mesh of meshes(scene).filter((mesh) => mesh.name.startsWith('lawn-blades-near'))) {
@@ -192,9 +202,10 @@ describe('lawn render adapter', () => {
     }
     expect(counts.mid).toBeLessThanOrEqual(32000)
     expect(counts.flowers).toBeLessThanOrEqual(1024)
-    const mid = updateLawnLOD(scene, cameraAt(80), 1000)
+    const mid = updateLawnLOD(scene, cameraAt(24, 20), 1000)
     expect(mid.near).toBe(0)
     expect(mid.mid).toBe(32000)
+    expect(updateLawnLOD(scene, cameraAt(80, 20), 1000)).toEqual({ near: 0, mid: 0, flowers: 0 })
     for (const child of scene.children) disposeLawnGeometry(child)
   })
 
@@ -240,7 +251,7 @@ describe('lawn render adapter', () => {
       canonicalHeads += buildLawn(flowering, nodes).flowers.count
       scene.add(buildLawnGeometry(flowering, context))
     }
-    const counts = updateLawnLOD(scene, cameraAt(80), 10000)
+    const counts = updateLawnLOD(scene, orthoAt(80, 20), 10000)
     expect(canonicalHeads).toBeGreaterThan(1024)
     expect(counts.flowers).toBe(1024)
     expect(
@@ -250,6 +261,7 @@ describe('lawn render adapter', () => {
       .filter((mesh) => mesh.name === 'lawn-flowers' && mesh.visible)
       .reduce((sum, mesh) => sum + mesh.geometry.drawRange.count, 0)
     expect(drawnIndices).toBeLessThanOrEqual(1024 * 64 * 3)
+    expect(updateLawnLOD(scene, cameraAt(80, 20), 10000)).toEqual({ near: 0, mid: 0, flowers: 0 })
     expect(updateLawnLOD(scene, cameraAt(1000), 1000).flowers).toBe(0)
     expect(
       meshes(scene)
@@ -435,6 +447,18 @@ test('live flowers carry the normals and colours of the generator, one rounded b
     expect(color.array).toEqual(
       new Uint8Array(Array.from(canonical.colors, (channel) => Math.round(channel * 255))),
     )
+  } finally {
+    disposeLawnGeometry(group)
+  }
+})
+
+test('legacy lawns with edgeFade above 0.5 clamp safely at the render boundary without bypassing NaN validation', () => {
+  const { lawn, context } = fixture(6)
+  const legacy = { ...lawn, edgeFade: 4 } as unknown as LawnNode
+  const group = buildLawnGeometry(legacy, context)
+  try {
+    expect(meshes(group).some((mesh) => mesh.name === 'lawn-ground')).toBe(true)
+    expect(buildLawnFloorplan(legacy, context)).not.toBeNull()
   } finally {
     disposeLawnGeometry(group)
   }
