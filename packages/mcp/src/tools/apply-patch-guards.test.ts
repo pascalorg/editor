@@ -75,6 +75,41 @@ describe('apply_patch guards', () => {
     })
   })
 
+  test('a created cushion is held to the same finishes as an updated one', async () => {
+    load(
+      [],
+      [
+        SceneMaterial.parse({
+          id: 'mat_coffer',
+          name: 'Ceiling coffer',
+          material: { properties: { color: '#c0a060' } },
+        }),
+      ],
+    )
+    const node = ItemNode.parse({
+      id: 'item_sofa',
+      name: 'Sofa',
+      asset: {
+        id: 'sofa',
+        name: 'Sofa',
+        category: 'furniture',
+        thumbnail: '',
+        src: 'asset://sofa.glb',
+        dimensions: [2, 1, 1],
+      },
+      slots: { seat_cushion: 'scene:mat_coffer' },
+    })
+    const patches = [{ op: 'create', node, parentId: levelId }]
+    const refused = await patch({ patches })
+    expect(refused.isError).toBe(true)
+    expect(refused.body).toMatchObject({ code: 'material_class_mismatch', id: 'item_sofa' })
+    expect(bridge.getNode('item_sofa' as never)).toBeNull()
+    expect((await patch({ patches, acknowledge: ['material_class_mismatch'] })).isError).toBe(false)
+    expect(bridge.getNode('item_sofa' as never)).toMatchObject({
+      slots: { seat_cushion: 'scene:mat_coffer' },
+    })
+  })
+
   test('a patch that takes the lamps out is refused with what it loses', async () => {
     const lamp = (index: number) =>
       ItemNode.parse({

@@ -9,6 +9,7 @@ import { isSiteFlatwork } from '../lib/site-flatwork'
 import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, RoofNode, RoofSegmentNode, SlabNode, ZoneNode } from '../schema'
 import { isNativeRoof, isNativeRoofSegment, isNativeSlab } from '../schema/element-base-kinds'
+import { refuseLinkedHost } from './linked-level-guard'
 import { finishSurface, requireMaterialRef } from './material-refs'
 import type { AgentOperation, SceneNodes } from './types'
 
@@ -181,6 +182,7 @@ export const addDormer: AgentOperation<AddDormerInput> = (nodes, input, context)
       reason: planned.reason,
       ...(planned.nodeIds ? { nodeIds: planned.nodeIds } : {}),
     })
+  refuseLinkedHost(nodes, segment.id, 'a dormer')
   const { dormer, window, placement } = planned.value
   return {
     result: {

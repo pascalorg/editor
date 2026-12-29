@@ -55,6 +55,7 @@ import {
 } from './ceiling-object-observations'
 import { type FloorObjectObservation, floorObjectObservations } from './floor-object-observations'
 import { wallResolvedHeight } from './level-reads'
+import { hidesOwnContent } from './linked-level-guard'
 import type { RoomCheckIssue } from './room-checks'
 import { type RoomFinding, roomFindings } from './room-findings'
 import type { PbrCheckIssue } from './room-pbr-checks'
@@ -892,11 +893,10 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
 
   const occupiedStoryCount = levels.filter((level) => level.isOccupiedStory).length
   issues.splice(0, issues.length, ...withoutDuplicatePockets(issues))
-  const issueGroups = sceneIssueGroups(issues, nodes)
   return {
     result: {
       ok: true,
-      valid: errors.length === 0,
+      valid: errors.length === 0 && !hidesOwnContent(scene),
       wallCount,
       levelCount: levels.length,
       occupiedStoryCount,
@@ -907,7 +907,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
       emptyLevelIds: empty.map((level) => level.levelId),
       issues,
       ...(typeof input?.room === 'string' && { roomScope: roomIssueScope(nodes, input.room) }),
-      issueGroups,
+      issueGroups: sceneIssueGroups(issues, nodes),
       issueCount: issues.length,
       hasIssues: issues.some((issue) => !('severity' in issue && issue.severity === 'info')),
       ...authoredObjects(nodes),

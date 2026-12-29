@@ -8,6 +8,7 @@ import {
   authorSceneChecks,
   inOneGo,
   type ProjectFileReader,
+  refuseLinkedLevelChanges,
   type SceneNodes,
   verifySceneSteps,
 } from '@pascal-app/core/agent-operations'
@@ -165,6 +166,7 @@ export function registerAuthorScene(
             ),
           host.signal,
         )
+        refuseLinkedLevelChanges(before, outcome.changes)
       } catch (error) {
         if (isAgentRefusal(error)) return refusalResult(error)
         return toolError(error instanceof Error ? error.message : String(error), {

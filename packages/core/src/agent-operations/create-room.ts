@@ -21,6 +21,7 @@ import { isNativeDoor, isNativeSlab, isNativeWall } from '../schema/element-base
 import { polygonArea, type Vec2 } from '../services/plan-geometry'
 import { applySceneChanges } from './apply-changes'
 import { type LevelTargetInput, targetLevel } from './level-target'
+import { refuseLinkedHost } from './linked-level-guard'
 import { slabFloorOverlaps } from './room-findings'
 import { levelRole, queryNodes, queryWalls } from './scene-queries'
 import type { AgentContext, AgentOperationOutcome, SceneChanges, SceneNodes } from './types'
@@ -187,6 +188,7 @@ export function roomLevel(nodes: SceneNodes, input: LevelTargetInput, context: A
       `${level.name || level.id} is a roof level, not a storey: build the room on the storey below it.`,
       { levelId: level.id },
     )
+  refuseLinkedHost(nodes, level.id, 'a room')
   return level
 }
 

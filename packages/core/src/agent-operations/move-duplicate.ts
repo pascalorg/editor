@@ -7,7 +7,8 @@ import { isDerivedNode } from '../store/derived-node-guard'
 import { freshCopyId } from '../utils/clone-scene-graph'
 import { achievedChanges } from './achieved'
 import { levelIdOf, levelsOf } from './scene-queries'
-import type { AgentOperation, SceneChanges, SceneNodes } from './types'
+import { guardTransversalHosts } from './transversal-host'
+import type { AgentContext, AgentOperation, SceneChanges, SceneNodes } from './types'
 
 export type MirrorNodesInput = {
   ids: string[]
@@ -207,8 +208,19 @@ function cloneAndTransformStep(
   return { clonedStep, copies }
 }
 
+/** A copy of a site-hosted transversal is a new one: it is held to what the first was. */
+function guardCopiedTransversals(nodes: SceneNodes, copies: AnyNode[], context: AgentContext) {
+  const after = { ...nodes, ...Object.fromEntries(copies.map((copy) => [copy.id, copy])) }
+  guardTransversalHosts(
+    nodes,
+    after,
+    copies.map((copy) => copy.id),
+    context ?? {},
+  )
+}
+
 /** `mirror_nodes`: clone and reflect node subtrees across `x = axisCoord` or `z = axisCoord`. */
-export const mirrorNodes: AgentOperation<MirrorNodesInput> = (nodes, input) => {
+export const mirrorNodes: AgentOperation<MirrorNodesInput> = (nodes, input, context) => {
   const axisCoord = input.axisCoord ?? 0
   const { targetLevel, subtrees, skippedIds } = prepareRoots(nodes, input.ids, input.targetLevelId)
   const { clonedStep, copies } = cloneAndTransformStep(nodes, subtrees, targetLevel, {
@@ -219,6 +231,7 @@ export const mirrorNodes: AgentOperation<MirrorNodesInput> = (nodes, input) => {
   const changes: SceneChanges = {
     create: clonedStep.map((node) => ({ node, parentId: node.parentId ?? undefined })),
   }
+  guardCopiedTransversals(nodes, clonedStep, context)
   return {
     result: {
       ok: true as const,
@@ -235,7 +248,7 @@ export const mirrorNodes: AgentOperation<MirrorNodesInput> = (nodes, input) => {
 }
 
 /** `array_nodes`: clone node subtrees in a linear or polar pattern (`i = 1..count`). */
-export const arrayNodes: AgentOperation<ArrayNodesInput> = (nodes, input) => {
+export const arrayNodes: AgentOperation<ArrayNodesInput> = (nodes, input, context) => {
   if (input.pattern === 'linear') {
     if (input.step?.length !== 2) {
       refuse(
@@ -286,6 +299,7 @@ export const arrayNodes: AgentOperation<ArrayNodesInput> = (nodes, input) => {
   const changes: SceneChanges = {
     create: allCloned.map((node) => ({ node, parentId: node.parentId ?? undefined })),
   }
+  guardCopiedTransversals(nodes, allCloned, context)
   return {
     result: {
       ok: true as const,

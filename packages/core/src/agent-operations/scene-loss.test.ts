@@ -121,6 +121,24 @@ describe('lights', () => {
     expect(outcome.changes?.delete).toHaveLength(10)
   })
 
+  test('a skipped call acknowledges nothing for the ones that ran', () => {
+    const nodes = scene(lamps(8))
+    const acknowledge = ['light_sources_cut']
+    const refused = { tool: 'delete_node', input: { id: 'item_missing', acknowledge } }
+    const calls = [...deletes(firstLamps(7)), refused]
+    const error = refusal(() => run('run_batch', nodes, { calls, onRefusal: 'skip' }))
+    expect(error.code).toBe('light_sources_cut')
+    expect(error.details).toEqual({ lost: { lights: { before: 8, after: 1 } } })
+    // A call that ran speaks for the batch, as the batch itself does.
+    const [first, ...rest] = deletes(firstLamps(7))
+    const spoken = { ...first!, input: { ...first!.input, acknowledge } }
+    for (const input of [
+      { calls: [spoken, ...rest], onRefusal: 'skip' },
+      { calls, onRefusal: 'skip', acknowledge },
+    ])
+      expect(run('run_batch', nodes, input).changes?.delete).toHaveLength(7)
+  })
+
   test('a built fitting counts as a catalog one does', () => {
     const built = Array.from({ length: 6 }, (_, i) =>
       ProceduralItemNode.parse({

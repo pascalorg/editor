@@ -15,6 +15,7 @@ import {
   createFetchAssetViewIO,
   furnishingRefusal,
   readCatalog,
+  refuseLinkedLevelChanges,
   type SceneChanges,
   type Steps,
   startOfSession,
@@ -1032,15 +1033,14 @@ export function registerOperationTool(
                 (step) => inScene(bridge, step),
               )
             : inScene(bridge, () => tool.operation(nodes, input as never, context))
+        refuseLinkedLevelChanges(before, outcome.changes)
       } catch (error) {
-        // A refusal can ask the session to remember what it refused (a catalog piece under an open source).
         if (isAgentRefusal(error) && error.keep) bridge.agentSession?.keep(error.keep)
         return refusalResult(error)
       }
       let result = outcome.result
       let persistence = {}
-      // An outcome edits the scene through its node changes, its collection writes, or the
-      // follow-up it plans once the host has reconciled; any of them is one history step.
+      // Node changes, collection writes and a follow-up after the reconcile are one history step.
       if (writesScene(outcome.changes) || outcome.afterReconcile) {
         result = bridge.runAsSingleHistoryStep(() =>
           applyAgentOutcome(outcome, agentRuntime(bridge)),

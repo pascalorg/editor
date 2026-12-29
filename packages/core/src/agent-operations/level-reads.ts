@@ -30,6 +30,7 @@ import { computeWallSlabSupport } from '../systems/slab/slab-support'
 import { resolveWallFaceChain } from '../systems/wall/wall-finish'
 import { resolveWallEffectiveHeight } from '../systems/wall/wall-top'
 import { type LevelTargetInput, targetLevel } from './level-target'
+import { ownContentOf } from './linked-level-guard'
 import {
   contentCounts,
   levelIdOf,
@@ -205,9 +206,10 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
       linkedInstanceCount += 1
     }
   }
+  const hidden = resolvedLink ? ownContentOf(nodes, level).length : 0
   const linkedNote = level.instanceOf
     ? resolvedLink
-      ? `Linked instance of prototype ${resolvedLink.prototype.id} (rotationDeg=${resolvedLink.rotationDeg}, mirrorAxis=${resolvedLink.mirrorAxis}). Structural counts reflect the prototype; call detach_level_instance({ levelId: '${level.id}' }) to customize this floor independently.`
+      ? `Linked instance of prototype ${resolvedLink.prototype.id} (rotationDeg=${resolvedLink.rotationDeg}, mirrorAxis=${resolvedLink.mirrorAxis}). Structural counts reflect the prototype; call detach_level_instance({ levelId: '${level.id}' }) to customize this floor independently.${hidden ? ` It hides ${hidden} node${hidden === 1 ? '' : 's'} of its own (verify_scene names them).` : ''}`
       : `Linked instance referencing ${level.instanceOf.prototypeLevelId} (prototype could not be resolved in this building).`
     : undefined
   return {

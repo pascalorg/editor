@@ -13,6 +13,7 @@ import { seatWrittenRoofs } from './roof-writes'
 import { guardSceneLoss } from './scene-loss'
 import { queryNodes } from './scene-queries'
 import { lawnPatchFacts } from './site-works'
+import { guardTransversalHosts, writesHosting } from './transversal-host'
 import type { AgentOperation, NodeWrite, SceneChanges } from './types'
 
 export type UpdateNodeInput = {
@@ -101,6 +102,8 @@ export const updateNode: AgentOperation<UpdateNodeInput> = (nodes, input, contex
   notes.push(...seatWrittenRoofs(ops, nodes))
 
   const changes = opsToChanges(ops)
+  if (writesHosting(written))
+    guardTransversalHosts(nodes, applySceneChanges(nodes, changes), [id], context ?? {})
   guardSceneLoss(nodes, (scene) => applySceneChanges(scene, changes), input.acknowledge)
 
   let warning: string | undefined

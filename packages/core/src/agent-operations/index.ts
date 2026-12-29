@@ -27,6 +27,7 @@ import { getNode } from './get-node'
 import { addHedge } from './hedge'
 import { getLevelSummary, getWalls, getZones } from './level-reads'
 import { lightingFacts } from './lighting-facts'
+import { keepingLinkedLevels } from './linked-level-guard'
 import { listLevels } from './list-levels'
 import { mergeWindowsOperation } from './merge-windows'
 import { arrayNodes, mirrorNodes } from './move-duplicate'
@@ -63,6 +64,7 @@ import './room-checks'
 import './geometry-perf-checks'
 import './detached-structure-check'
 import './lighting-checks'
+import './linked-level-checks'
 import './material-checks'
 import './near-coplanar-check'
 import './room-pbr-checks'
@@ -116,8 +118,14 @@ export * from './level-height-fill'
 export * from './level-reads'
 export * from './level-target'
 export * from './lighting-checks'
+export {
+  linkedHostRefusal,
+  linkedWriteRefusal,
+  refuseLinkedLevelChanges,
+} from './linked-level-guard'
 export * from './list-levels'
 export * from './material-checks'
+export { guardSoftSlots } from './material-guards'
 export * from './material-preset'
 export * from './material-refs'
 export * from './merge-windows'
@@ -164,6 +172,7 @@ export * from './slab-surface-script'
 export * from './spawn'
 export * from './stairs'
 export * from './texture-budget'
+export { guardTransversalHosts, type TransversalPolicy, writesHosting } from './transversal-host'
 export * from './tree'
 export * from './types'
 export * from './unguarded-drop-observations'
@@ -176,7 +185,7 @@ export * from './wall-opening'
 export * from './wall-skirting'
 export * from './wall-type'
 
-const SINGLE_OPERATIONS = {
+const OPERATIONS = {
   add_dormer: addDormer,
   add_roof_element: addRoofElement,
   measure_stair: measureStairOperation,
@@ -241,6 +250,16 @@ const SINGLE_OPERATIONS = {
   remove_level: removeLevel,
   reorder_level: reorderLevel,
 } as const
+
+const SINGLE_OPERATIONS = keepingLinkedLevels(OPERATIONS, [
+  // These see to linked levels themselves, or write nothing a level could hide.
+  'add_dormer',
+  'add_roof_element',
+  'add_hedge',
+  'add_planting',
+  'duplicate_node',
+  'move_node',
+])
 
 // add_object is no single operation: its host compiles the module first, so it exists here only as
 // the batch's call, which places what the host built.

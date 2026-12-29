@@ -13,6 +13,7 @@ import { queryNodes } from '../runtime/node-queries'
 import { type AnyNode, buildRoofElementNode, type RoofNode, type RoofSegmentNode } from '../schema'
 import { isNativeRoof, isNativeRoofSegment } from '../schema/element-base-kinds'
 import { isRidgeVent, roofVentType } from '../schema/nodes/roof-vent'
+import { refuseLinkedHost } from './linked-level-guard'
 import { finishSurface, requireMaterialRef } from './material-refs'
 import { levelIdOf } from './scene-queries'
 import type { AgentOperation, SceneNodes } from './types'
@@ -144,6 +145,7 @@ export const addRoofElement: AgentOperation<AddRoofElementInput> = (nodes, input
     refuse('roof_no_ridge_line', 'This segment has no native ridge line for a ridge vent.', {
       segmentId: seat.segment.id,
     })
+  refuseLinkedHost(nodes, seat.segment.id, 'a roof element')
   const type =
     built.type === 'roof-vent'
       ? roofVentType(

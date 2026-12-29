@@ -18,7 +18,6 @@ import { geometryRestingHeight, resettledPosition } from '../lib/geometry-surfac
 import { area, intersection, union } from '../lib/polygon-boolean'
 import {
   type AnyNode,
-  type AnyNodeId,
   type CompiledGeometryScript,
   type GeometryScriptLanguage,
   type GeometryScriptMount,
@@ -26,18 +25,14 @@ import {
   generateId,
   getScaledDimensions,
   ItemNode,
-  type LevelNode,
   type SceneMaterial,
   type SceneMaterialId,
-  type TransversalHost,
   type TransversalKind,
   type WallFace,
 } from '../schema'
 import { hasNativeTrait, isNativeColumn } from '../schema/element-base-kinds'
-import { isRoofLevel } from '../services/roof-level'
-import { getLevelElevations } from '../services/storey'
 import { achievedChanges } from './achieved'
-import { requireFurnishing, transversalBriefRefusal } from './design-brief'
+import { requireFurnishing } from './design-brief'
 import {
   detectSlabDoubleOffset,
   formatSlabDoubleOffsetHint,
@@ -45,9 +40,15 @@ import {
 } from './floor-object-observations'
 import { objectCost } from './geometry-perf-checks'
 import { targetLevel } from './level-target'
+import { refuseLinkedHost } from './linked-level-guard'
 import { roofLevelRefusal } from './roof-writes'
 import { exactColorMaterial, exactScriptSlots } from './scene-materials'
 import { queryNodes } from './scene-queries'
+import {
+  type TransversalObject,
+  type TransversalSummary,
+  validateTransversal,
+} from './transversal-host'
 import type { AgentContext, AgentOperation, BatchedObject, SceneNodes } from './types'
 
 type Vec3 = [number, number, number]
@@ -95,166 +96,20 @@ const HOSTS: Record<GeometryScriptMount, readonly AnyNode['type'][]> = {
   ceiling: ['ceiling'],
 }
 
-/**
- * Interior/furnishing/per-floor-trim categories that must NEVER be hosted outside a floor
- * hierarchy as a building or site transversal.
- */
-const FORBIDDEN_TRANSVERSAL_CATEGORY =
-  /\b(sofa|couch|chair|armchair|stool|bench|table|desk|bed|nightstand|wardrobe|dresser|cabinet|shelf|bookshelf|rug|carpet|mat|lamp|sconce|chandelier|pendant|plant|toilet|sink|vanity|shower|bathtub|tub|fridge|refrigerator|oven|stove|washer|dryer|dishwasher|appliance|furniture|decor|art|painting|mirror|tv|television|trim|casing|moulding|molding|skirting|baseboard|shutter)\b/i
-
-const TRANSVERSAL_OVERLAP_MIN = 0.15
-const TRANSVERSAL_BELOW_GRADE_MIN = 0.25
-const TRANSVERSAL_GAP_MAX = 0.25
-
-type TransversalSummary = {
-  transversal: TransversalKind
-  hostType: TransversalHost
-  yRange: [number, number]
-  spannedLevels?: string[]
-}
-
-/**
- * Detects disconnected per-storey pieces disguised as one transversal (e.g. stacked window casings
- * with empty air between floors). Returns the largest empty vertical gap > TRANSVERSAL_GAP_MAX, or 0.
- */
-function verticalDiscontinuityGap(compiled: CompiledGeometryScript): number {
-  const partIntervals = compiled.manifest.parts
-    .filter((part): part is typeof part & { bounds: NonNullable<typeof part.bounds> } =>
-      Boolean(part.bounds),
-    )
-    .map((part) => [part.bounds.min[1], part.bounds.max[1]] as [number, number])
-  const intervals =
-    partIntervals.length >= 2
-      ? partIntervals
-      : (compiled.manifest.shape?.bands ?? [])
-          .filter((band) => band.polygons.length > 0)
-          .map((band) => [band.y0, band.y1] as [number, number])
-  if (intervals.length < 2) return 0
-  intervals.sort((a, b) => a[0] - b[0])
-  let maxEnd = intervals[0]![1]
-  let maxGap = 0
-  for (let i = 1; i < intervals.length; i++) {
-    const [start, end] = intervals[i]!
-    if (start > maxEnd) maxGap = Math.max(maxGap, start - maxEnd)
-    if (end > maxEnd) maxEnd = end
-  }
-  return maxGap > TRANSVERSAL_GAP_MAX ? maxGap : 0
-}
-
-/**
- * Enforces all strict invariants for building- and site-hosted transversal assemblies:
- * 1. `transversal` is required on building/site and refused on levels/walls/ceilings/items.
- * 2. Trade permissions (`allowedTransversals`) and upfront `design_brief.transversals` declaration.
- * 3. No furnishing/decor/per-floor-trim categories.
- * 4. Continuous vertical body (no stacked disconnected per-storey pieces).
- * 5. Genuine multi-storey span (or below-grade cliff/foundation/subterranean extension for `structure` / `shaft`) on buildings.
- */
-function validateTransversal(
-  nodes: SceneNodes,
-  parent: AnyNode,
-  input: AddObjectInput,
-  compiled: CompiledGeometryScript,
-  context: AgentContext,
-  options: { isEdit: boolean; resolvedTransversal?: TransversalKind; position: Vec3 },
-): TransversalSummary | null {
-  const hostIsTransversal = parent.type === 'building' || parent.type === 'site'
-  if (!hostIsTransversal) {
-    if (input.transversal !== undefined) {
-      refuse(
-        'transversal_wrong_host',
-        `\`transversal: "${input.transversal}"\` is only for objects hosted on a buildingId or siteId, not on a ${parent.type} (${parent.id}). Pass parentId of the building or site (from list_levels), or omit \`transversal\` for a single-storey item.`,
-        { parentId: parent.id, parentType: parent.type, transversal: input.transversal },
-      )
-    }
-    return null
-  }
-  const hostType = parent.type as TransversalHost
-  const transversal = options.resolvedTransversal
-  const briefRefusal = transversalBriefRefusal(
-    hostType,
-    transversal,
-    options.isEdit ? undefined : context.designBrief,
-    context.allowedTransversals,
-  )
-  if (briefRefusal) throw briefRefusal
-  const kind = transversal!
-  const label = input.name ?? input.category ?? 'The object'
-  const categoryText = `${input.category ?? ''} ${input.name ?? ''}`
-  if (FORBIDDEN_TRANSVERSAL_CATEGORY.test(categoryText)) {
-    refuse(
-      'transversal_invalid_category',
-      `"${label}" is interior furnishing, fixture or per-floor trim, not a transversal building assembly: place it on a levelId, wallId or ceilingId instead of on ${parent.id}.`,
-      { hostType, transversal: kind, category: input.category },
-    )
-  }
-
-  const gap = verticalDiscontinuityGap(compiled)
-  if (gap > 0) {
-    refuse(
-      'disconnected_storeys',
-      `"${label}" has a ${round(gap)} m empty vertical gap between disconnected parts: stacked per-storey elements (such as separate window trims) must be placed one per storey on their own levelId, not bundled on ${parent.id}.`,
-      { hostType, transversal: kind, gap: round(gap) },
-    )
-  }
-
-  const [, height] = scriptedSize(compiled.manifest)
-  const yMin = options.position[1]
-  const yMax = options.position[1] + height
-  if (hostType === 'site') {
-    return { transversal: kind, hostType, yRange: [round(yMin), round(yMax)] }
-  }
-
-  const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
-  const buildingLevels = [...elevations.entries()]
-    .filter(([, entry]) => entry.buildingId === parent.id)
-    .sort(([, a], [, b]) => a.ordinal - b.ordinal)
-    .map(([id, entry]) => {
-      const level = nodes[id] as LevelNode | undefined
-      return {
-        id,
-        name: level?.name ?? id,
-        baseY: entry.baseY,
-        height: entry.height,
-        roof: level ? isRoofLevel(level) : false,
-      }
-    })
-  const spanned = buildingLevels.filter((level, idx) => {
-    const next = buildingLevels[idx + 1]
-    const topY = next
-      ? next.baseY
-      : level.roof
-        ? Number.POSITIVE_INFINITY
-        : level.baseY + level.height
-    return Math.min(yMax, topY) - Math.max(yMin, level.baseY) > TRANSVERSAL_OVERLAP_MIN
-  })
-  const occupied = buildingLevels.filter((level) => !level.roof)
-  const lowestOccupiedBase = occupied.length > 0 ? occupied[0]!.baseY : null
-  const extendsBelowLowest =
-    (kind === 'structure' || kind === 'shaft') &&
-    lowestOccupiedBase !== null &&
-    yMin < lowestOccupiedBase - TRANSVERSAL_BELOW_GRADE_MIN
-
-  if (buildingLevels.length >= 2 && spanned.length < 2 && !extendsBelowLowest) {
-    const fallback =
-      spanned[0] ??
-      buildingLevels.reduce((best, candidate) =>
-        Math.abs(candidate.baseY - yMin) < Math.abs(best.baseY - yMin) ? candidate : best,
-      )
-    const localY = round(yMin - fallback.baseY)
-    refuse(
-      'not_transversal',
-      `"${label}" (${round(yMin)} m to ${round(yMax)} m in building coordinates) stays within a single storey (${fallback.name}): place it on parentId "${fallback.id}" at y = ${localY} m instead of on "${parent.id}". Building transversals are strictly for continuous elements that span at least two storeys (or below-grade structure/shaft under the lowest floor).`,
-      { hostType, transversal: kind, suggestedLevelId: fallback.id, suggestedY: localY },
-    )
-  }
-
-  return {
-    transversal: kind,
-    hostType,
-    yRange: [round(yMin), round(yMax)],
-    spannedLevels: spanned.map((l) => l.name),
-  }
-}
+/** What the transversal rules read of an object this call builds. */
+const builtObject = (
+  { transversal: stated, name, category }: AddObjectInput,
+  { manifest }: CompiledGeometryScript,
+  [, y]: Vec3,
+  transversal: TransversalKind | undefined,
+): TransversalObject => ({
+  stated,
+  transversal,
+  name,
+  category,
+  manifest,
+  yRange: [y, y + scriptedSize(manifest)[1]],
+})
 
 function scriptAsset(
   compiled: CompiledGeometryScript,
@@ -561,13 +416,13 @@ export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context)
     const orphanedSlots = Object.keys(previous.slots ?? {}).filter((id) => !slotIds.has(id))
     const nextPosition = (input.position as Vec3 | undefined) ?? previous.position
     const editParent = previous.parentId ? nodes[previous.parentId] : undefined
-    const resolvedTransversal = input.transversal ?? previous.transversal
     const transversalInfo = editParent
-      ? validateTransversal(nodes, editParent, input, compiled, context, {
-          isEdit: true,
-          resolvedTransversal,
-          position: nextPosition,
-        })
+      ? validateTransversal(
+          nodes,
+          editParent,
+          builtObject(input, compiled, nextPosition, input.transversal ?? previous.transversal),
+          { allowedTransversals: context.allowedTransversals },
+        )
       : null
     const next = ItemNode.parse({
       ...previous,
@@ -621,12 +476,10 @@ export const addObject: AgentOperation<AddObjectInput> = (nodes, input, context)
       { mount: compiled.mount, parentType: parent.type },
     )
   }
+  refuseLinkedHost(nodes, parent.id, 'an object')
   const nextPosition = (input.position as Vec3 | undefined) ?? [0, 0, 0]
-  const transversalInfo = validateTransversal(nodes, parent, input, compiled, context, {
-    isEdit: false,
-    resolvedTransversal: input.transversal,
-    position: nextPosition,
-  })
+  const built = builtObject(input, compiled, nextPosition, input.transversal)
+  const transversalInfo = validateTransversal(nodes, parent, built, context)
   if (compiled.mount === 'floor' && parent.type === 'level' && input.role !== 'roof') {
     // Given no host while the roof level is in view (a roof just placed selects it), the object
     // belongs on the storey it covers; one named onto the roof level goes up with the roof (a

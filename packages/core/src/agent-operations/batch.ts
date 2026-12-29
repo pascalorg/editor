@@ -63,6 +63,7 @@ export function createBatchSteps(
     let kept: RefusalKeep['readings'] | undefined
     const sets: SceneChanges[] = []
     const reports: CallReport[] = []
+    const acknowledged = [...acknowledge]
     for (const [index, call] of calls.entries()) {
       try {
         requireFurnishing(call.tool, call.input, context.designBrief, {
@@ -88,6 +89,7 @@ export function createBatchSteps(
               },
             }
         }
+        acknowledged.push(...((input as { acknowledge?: Guard[] }).acknowledge ?? []))
         reports.push({ index, tool: call.tool, status: 'ok', result })
       } catch (error) {
         if (!isAgentRefusal(error)) throw error
@@ -119,11 +121,9 @@ export function createBatchSteps(
       }
       yield
     }
-    // Calls that each lose little can together lose most: the batch is held to what it leaves.
-    guardSceneLoss(nodes, () => working, [
-      ...acknowledge,
-      ...calls.flatMap(({ input }) => (input?.acknowledge as Guard[] | undefined) ?? []),
-    ])
+    // Calls that each lose little can together lose most: the batch is held to what it leaves. Only
+    // a call that ran speaks for it; a refused one changed nothing, so it acknowledges nothing.
+    guardSceneLoss(nodes, () => working, acknowledged)
     const applied = reports.filter((report) => report.status === 'ok').length
     const merged = mergeSceneChanges(sets)
     // A later erase/delete may cancel a new material's only use in this batch.

@@ -49,6 +49,18 @@ export type PatchRefusalCode =
   | 'lawn_work_budget'
   | 'lawn_empty'
   | 'lawn_terrain_budget'
+  // What a level linked to a prototype may hold (guardPatchHosts).
+  | 'level_is_linked'
+  | 'linked_level_own_content'
+  // The transversal rules add_object places by (guardPatchHosts).
+  | 'transversal_required'
+  | 'transversal_wrong_host'
+  | 'transversal_not_allowed_for_trade'
+  | 'transversal_not_in_brief'
+  | 'transversal_invalid_category'
+  | 'design_brief_required'
+  | 'disconnected_storeys'
+  | 'not_transversal'
   // The door wall-top rule (doorStandsUnderWallTop).
   | 'wall_too_low'
 

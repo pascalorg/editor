@@ -4,6 +4,7 @@ import { planWallOpening, type WallOpeningInput } from '../building/wall-opening
 import { isNativeWall } from '../schema/element-base-kinds'
 import type { AnyNode } from '../schema/types'
 import { type Achieved, achievedChanges } from './achieved'
+import { refuseLinkedHost } from './linked-level-guard'
 import type { AgentOperation, SceneChanges, SceneNodes } from './types'
 
 /**
@@ -12,6 +13,7 @@ import type { AgentOperation, SceneChanges, SceneNodes } from './types'
  */
 export function addWallOpening(nodes: SceneNodes, input: WallOpeningInput) {
   const plan = planWallOpening(nodes as never, input)
+  refuseLinkedHost(nodes, plan.wallId, `a ${input.kind}`)
   const changes: SceneChanges = {
     create: [{ node: plan.node as never, parentId: plan.wallId }],
   }

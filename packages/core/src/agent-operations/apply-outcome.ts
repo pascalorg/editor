@@ -1,3 +1,4 @@
+import { refuseLinkedLevelChanges } from './linked-level-guard'
 import { madeEntries, type SessionKeep } from './scene-checkpoint'
 import type { AgentOperationOutcome, SceneChanges, SceneNodes } from './types'
 
@@ -17,7 +18,8 @@ export type AgentHostRuntime = {
 /**
  * Applies an operation's outcome through a host and returns the answer: its changes, then for an
  * outcome that reads derived construction, the reconcile, its follow-up changes and a second
- * reconcile. The host frames the call as one undo step.
+ * reconcile. The host frames the call as one undo step. Whatever operation it comes from, a plugin's
+ * included, an outcome that puts content on a linked level is refused before anything is written.
  */
 export function applyAgentOutcome(
   outcome: AgentOperationOutcome,
@@ -25,6 +27,7 @@ export function applyAgentOutcome(
 ): Record<string, unknown> {
   const written: SceneChanges[] = []
   if (outcome.changes) {
+    refuseLinkedLevelChanges(runtime.getNodes(), outcome.changes)
     runtime.applyChanges(outcome.changes)
     written.push(outcome.changes)
   }
