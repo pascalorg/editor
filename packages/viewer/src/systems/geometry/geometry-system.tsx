@@ -4,15 +4,19 @@ import {
   type AnyNode,
   type AnyNodeId,
   dirtyNodeIdsForKind,
+  type ElementShapeSource,
+  type ElementTypeNode,
   findLevelAncestorId,
   type GeometryContext,
   getDrawnNode,
   getEffectiveCutterNode,
+  getSceneMaterialIdFromRef,
   isElementNode,
   levelBaseElevationAt,
   nodeGeometryChanged,
   nodeRegistry,
   noteLevelBaseConsumer,
+  queryNodes,
   type SurfaceRole,
   sceneRegistry,
   shownHosted,
@@ -24,8 +28,10 @@ import {
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useContext, useEffect, useRef } from 'react'
-import { FrontSide, type Group, type Material, type Mesh, type Object3D } from 'three'
+import { FrontSide, Group, type Material, type Mesh, type Object3D } from 'three'
 import { DocumentSupportContext, useViewerEngine } from '../../components/viewer/viewer-island'
+import { geometryBytes } from '../../engine/frame-work-budget'
+import type { FrameWorkBudget } from '../../engine/stream-contracts'
 import { canCompileNode, rendersCompiled } from '../../lib/compiler-ownership'
 import { forEachDirtyMount } from '../../lib/dirty-mounts'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
@@ -44,7 +50,10 @@ import { timeSpan } from '../../lib/perf-tracks'
 import { plainGeometryToObject3D } from '../../lib/plain-geometry'
 import { createSceneSupportHeightSampler } from '../../lib/scene-support-height'
 import useViewer from '../../store/use-viewer'
-import { notifyNodeGeometryRebuilt } from './geometry-rebuild-notifications'
+import {
+  bumpLegacyGeometryRevision,
+  notifyNodeGeometryRebuilt,
+} from './geometry-rebuild-notifications'
 
 /**
  * Generic geometry system.
@@ -95,8 +104,32 @@ export const GeometrySystem = () => {
   // but its geometry inputs are unchanged — e.g. an item reparenting onto a
   // shelf dirties the shelf without altering its boards.
   const builtGeometryKeyRef = useRef<Map<string, GeometryBuildCacheEntry>>(new Map())
+  const levelDataCache = useRef(
+    new Map<
+      string,
+      {
+        nodes: object
+        siblings: AnyNode[]
+        compute: unknown
+        value: unknown
+      }
+    >(),
+  )
+  useEffect(
+    () =>
+      useScene.document.subscribe((commit) => {
+        if (commit.kind === 'load') levelDataCache.current.clear()
+      }),
+    [],
+  )
   const roomNodes = useRef(new WeakMap<Object3D, AnyNode>())
   const liveBuildIds = useRef<Set<AnyNodeId>>(new Set())
+  const initialQueue = useRef<{ scene: object | null; pending: boolean }>({
+    scene: null,
+    pending: false,
+  })
+  /** What had its turn since all that waits was last gone through. */
+  const offered = useRef(new Set<AnyNodeId>())
 
   useEffect(() => {
     const invalidate = (id: AnyNodeId, seen = new Set<AnyNodeId>()) => {
@@ -165,66 +198,85 @@ export const GeometrySystem = () => {
   // references it through a `scene:<id>` slot ref. Such a node's
   // `geometryKey` is unchanged (only the referenced material's contents
   // moved), so clear its cached key to defeat the skip in the rebuild loop,
-  // then mark it dirty. Scoped to nodes carrying a `scene:` ref so an
-  // unrelated material edit doesn't churn the whole scene.
+  // then mark it dirty. Scoped to the materials that actually changed: painting
+  // one wall otherwise rebuilt every node holding any scene material.
+  const builtSceneMaterials = useRef(sceneMaterials)
   useEffect(() => {
-    void sceneMaterials
+    const changed = changedSceneMaterialIds(builtSceneMaterials.current, sceneMaterials)
+    builtSceneMaterials.current = sceneMaterials
+    if (changed.size === 0) return
     for (const [kind, definition] of nodeRegistry.kindEntries()) {
       if (!definition.geometry) continue
-      for (const node of useScene.document.byKind(kind)) {
-        if (!nodeReferencesSceneMaterial(node)) continue
-        builtGeometryKeyRef.current.delete(node.id)
-        useScene.getState().markDirty(node.id)
+      for (const id of sceneMaterialDependents(useScene.document.byKind(kind), changed)) {
+        builtGeometryKeyRef.current.delete(id)
+        useScene.getState().markDirty(id)
       }
     }
   }, [sceneMaterials])
 
   useFrame(() => {
-    const dirtyNodes = useScene.getState().dirtyNodes
+    const { dirtyNodes, hydrationId, hydrationToken } = useScene.getState()
+    // Keep the final small worker wave on the same initial document budget.
+    if (initialQueue.current.scene !== hydrationId)
+      initialQueue.current = { scene: hydrationId, pending: !!hydrationId }
+    if (!dirtyNodes.size || liveBuildIds.current.size) initialQueue.current.pending = false
     if (dirtyNodes.size === 0 && liveBuildIds.current.size === 0) return
     const nodes = liveFrameNodes()
     let rebuiltGeometry = false
 
-    // Phase 1 — group dirty nodes by (kind, parentId). Kinds that
-    // declare `def.computeLevelData` get one batch precompute per
-    // group; the result lands in `ctx.levelData` for every node in
-    // the same batch. Avoids O(N²) recomputation when many siblings
-    // of the same kind are dirty in one frame (wall mitering is the
-    // motivating case).
+    // Share per-level precomputation across siblings in this slice.
     type BatchKey = string // `${kind}::${parentId ?? ''}`
-    const batches = new Map<
-      BatchKey,
-      { kind: string; parentId: AnyNodeId | null; ids: AnyNodeId[] }
-    >()
+    const batches = new Map<BatchKey, { kind: string; parentId: AnyNodeId | null }>()
+    const budget = engine?.frameBudget
+    const initial = !!hydrationToken && initialQueue.current.pending
+    const cold = initial && budget?.borrowColdSlice(useScene.getState)
     const dirtyIds: AnyNodeId[] = []
-    const pending = new Set(liveBuildIds.current)
     // Unmounted ids remain dirty. A compiler frame cannot consume a local build.
+    const waiting: AnyNodeId[] = []
     for (const [kind, def] of nodeRegistry.kindEntries()) {
       if (def.geometry)
-        forEachDirtyMount(dirtyNodeIdsForKind(dirtyNodes, kind, nodes), (id) => pending.add(id))
+        forEachDirtyMount(dirtyNodeIdsForKind(dirtyNodes, kind, nodes), (id) => {
+          const node = nodes[id]
+          if (liveBuildIds.current.has(id) || !node) return
+          if (engine && (rendersCompiled(node, engine) || canCompileNode(node, engine))) return
+          waiting.push(id)
+        })
     }
-    for (const id of pending) {
+    function* candidates() {
+      yield* liveBuildIds.current
+      let count = 0
+      for (const id of waiting) {
+        if (budget && offered.current.has(id)) continue
+        if (
+          budget &&
+          (count === (cold ? 512 : 64) || (count % 32 === 0 && !budget.tryStart('geometry')))
+        )
+          return
+        count++
+        offered.current.add(id)
+        yield id
+      }
+      offered.current.clear()
+    }
+    for (const id of candidates()) {
       const node = nodes[id]
-      if (!node) {
+      if (
+        !node ||
+        !nodeRegistry.forNode(node)?.geometry ||
+        (engine && (rendersCompiled(node, engine) || canCompileNode(node, engine)))
+      ) {
         liveBuildIds.current.delete(id as AnyNodeId)
         continue
       }
-      const def = nodeRegistry.forNode(node)
-      if (engine && (rendersCompiled(node, engine) || canCompileNode(node, engine))) {
-        liveBuildIds.current.delete(id as AnyNodeId)
-        continue
-      }
-      if (!def?.geometry) {
-        liveBuildIds.current.delete(id as AnyNodeId)
-        continue
-      }
+      const def = nodeRegistry.forNode(node)!
       dirtyIds.push(id as AnyNodeId)
+      if (!def.computeLevelData) continue
       const parentId = (node.parentId ?? null) as AnyNodeId | null
       const key: BatchKey = `${node.type}::${parentId ?? ''}`
-      const existing = batches.get(key)
-      if (existing) existing.ids.push(id as AnyNodeId)
-      else batches.set(key, { kind: node.type, parentId, ids: [id as AnyNodeId] })
+      if (!batches.has(key)) batches.set(key, { kind: node.type, parentId })
     }
+
+    if (!initial && !liveBuildIds.current.size && waiting.length >= 16) budget?.allowColdBuild()
 
     // Phase 2 — for each batch whose kind declares `computeLevelData`,
     // collect every sibling in the level + run the precompute once.
@@ -232,6 +284,12 @@ export const GeometrySystem = () => {
     for (const [key, batch] of batches) {
       const def = nodeRegistry.get(batch.kind)
       if (!def?.computeLevelData) continue
+      const cached = levelDataCache.current.get(key)
+      if (cached?.nodes === nodes && cached.compute === def.computeLevelData) {
+        levelDataByBatch.set(key, cached.value)
+        continue
+      }
+      if (budget && !budget.tryStart('geometry')) break
       const siblings: AnyNode[] = []
       if (batch.parentId) {
         const parent = nodes[batch.parentId]
@@ -247,21 +305,24 @@ export const GeometrySystem = () => {
           if (!node.parentId) siblings.push(node)
         }
       }
-      levelDataByBatch.set(
-        key,
-        timeSpan(
-          'geometry',
-          () => (def.computeLevelData as (s: ReadonlyArray<AnyNode>) => unknown)(siblings),
-          { name: 'geometry:levelData' },
-        ),
-      )
+      const sameInputs =
+        cached?.compute === def.computeLevelData &&
+        cached.siblings.length === siblings.length &&
+        siblings.every((node, i) => cached.siblings[i] === node)
+      const value = sameInputs
+        ? cached.value
+        : timeSpan(
+            'geometry',
+            () => (def.computeLevelData as (s: ReadonlyArray<AnyNode>) => unknown)(siblings),
+            { name: 'geometry:levelData' },
+          )
+      levelDataCache.current.set(key, { nodes, siblings, compute: def.computeLevelData, value })
+      levelDataByBatch.set(key, value)
     }
 
-    // Phase 3 — per-node rebuild. Each node receives its batch's
-    // precomputed `levelData` in ctx.
     const buildStarted = performance.now()
     for (const id of dirtyIds) {
-      if (performance.now() - buildStarted >= 6) break
+      if (budget ? !budget.tryStart('geometry') : performance.now() - buildStarted >= 6) break
       const node = nodes[id]
       if (!node) continue
 
@@ -298,14 +359,14 @@ export const GeometrySystem = () => {
         }
       }
 
-      const parentId = (node.parentId ?? null) as AnyNodeId | null
-      const key: BatchKey = `${node.type}::${parentId ?? ''}`
-      const levelData = levelDataByBatch.get(key)
-      const ctx = buildGeometryContext(effectiveNode, nodes, levelData, sceneMaterials)
+      const key = def.computeLevelData ? `${node.type}::${node.parentId ?? ''}` : null
+      if (key && !levelDataByBatch.has(key)) continue
 
       // The builder is typed against the kind's specific node — at the
       // generic system level we lose that refinement, so the cast lands
-      // here. Builders are responsible for trusting their schema.
+      // here. Builders are responsible for trusting their schema. Isolate
+      // per-node failures so one throwing builder never aborts the rest of
+      // the dirty queue or crash-loops the viewer every frame.
       const workerResult =
         def.geometryWorker &&
         !def.compiledGeometry &&
@@ -320,63 +381,77 @@ export const GeometrySystem = () => {
         builtGeometryKeyRef.current.delete(id)
         continue
       }
-      if (workerResult) noteLevelBaseConsumer(node.type)
-      const built = workerResult
-        ? (plainGeometryToObject3D(workerResult, node.id, {
-            materials: sceneMaterials,
-            shading,
-            textures,
-            colorPreset,
-            sceneTheme,
-          }) as Group)
-        : timeSpan(
-            'geometry',
-            () =>
-              (
-                builder as (
-                  n: AnyNode,
-                  c: GeometryContext,
-                  shading: RenderShading,
-                  textures: boolean,
-                  colorPreset: ColorPreset,
-                  sceneTheme: string,
-                ) => { children: unknown[] }
-              )(effectiveNode, ctx, shading, textures, colorPreset, sceneTheme) as unknown as Group,
-            { name: `geometry:${node.type}`, properties: [['node', id]] },
-          )
+      try {
+        if (workerResult) noteLevelBaseConsumer(node.type)
+        const built = workerResult
+          ? (plainGeometryToObject3D(workerResult, node.id, {
+              materials: sceneMaterials,
+              shading,
+              textures,
+              colorPreset,
+              sceneTheme,
+            }) as Group)
+          : timeSpan(
+              'geometry',
+              () =>
+                (
+                  builder as (
+                    n: AnyNode,
+                    c: GeometryContext,
+                    shading: RenderShading,
+                    textures: boolean,
+                    colorPreset: ColorPreset,
+                    sceneTheme: string,
+                  ) => { children: unknown[] }
+                )(
+                  effectiveNode,
+                  buildGeometryContext(
+                    effectiveNode,
+                    nodes,
+                    key ? levelDataByBatch.get(key) : undefined,
+                    sceneMaterials,
+                  ),
+                  shading,
+                  textures,
+                  colorPreset,
+                  sceneTheme,
+                ) as unknown as Group,
+              { name: `geometry:${node.type}`, properties: [['node', id]] },
+            )
 
-      if (!textures && def.surfaceRole) {
-        applyDefaultSurfaceRole(built, def.surfaceRole, colorPreset, sceneTheme)
-      }
+        if (!textures && def.surfaceRole) {
+          applyDefaultSurfaceRole(built, def.surfaceRole, colorPreset, sceneTheme)
+        }
 
-      const cover = ['slab', 'ceiling', 'roof', 'roof-segment'].includes(node.type)
-      const roomShape =
-        cover &&
-        (nodeGeometryChanged(effectiveNode, roomNodes.current.get(group)) ||
-          !sameChildShapes(group, built))
-      disposeChildren(group)
-      for (const child of [...built.children]) {
-        markGeometryBuildOutput(child)
-        group.add(child)
-      }
-      rebuiltGeometry = true
-      // NOTE: we intentionally do NOT reset `group.position` / `group.rotation`
-      // here. The `ParametricNodeRenderer` binds them via JSX (`position={...}`
-      // / `rotation={...}`) driven by `useDrawnTransforms` during drag and
-      // `node.position` / `node.rotation` after commit. Zeroing them out
-      // during a rebuild would clobber the React-applied transform — and
-      // because the renderer doesn't necessarily re-render on the rebuild
-      // tick, R3F wouldn't re-apply the props, leaving the group stuck at
-      // origin. Geometry builders are expected to emit local-space children.
-
-      liveBuildIds.current.delete(id as AnyNodeId)
-      if (dirtyNodes.has(id)) clearDirty(id as AnyNodeId)
-      if (cover) {
-        roomNodes.current.set(group, effectiveNode)
-        notifyNodeGeometryRebuilt(id, roomShape)
+        const cover = ['slab', 'ceiling', 'roof', 'roof-segment'].includes(node.type)
+        const roomShape =
+          cover &&
+          (nodeGeometryChanged(effectiveNode, roomNodes.current.get(group)) ||
+            !sameChildShapes(group, built))
+        disposeChildren(group)
+        for (const child of [...built.children]) {
+          markGeometryBuildOutput(child, budget)
+          group.add(child)
+        }
+        rebuiltGeometry = true
+        if (cover) {
+          roomNodes.current.set(group, effectiveNode)
+          notifyNodeGeometryRebuilt(id, roomShape)
+        }
+      } catch (error) {
+        console.error(`[GeometrySystem] failed to build ${node.type} (${id}):`, error)
+      } finally {
+        // Leave group transforms to the JSX owner, including any live preview pose.
+        liveBuildIds.current.delete(id as AnyNodeId)
+        if (dirtyNodes.has(id)) clearDirty(id as AnyNodeId)
       }
     }
-    if (rebuiltGeometry) bumpGeometryRevision()
+    // What had no turn still needs one. A tail of compiled nodes belongs to the compiler.
+    if (cold && waiting.some((id) => dirtyNodes.has(id))) budget?.allowColdBuild(true)
+    if (rebuiltGeometry) {
+      bumpLegacyGeometryRevision()
+      bumpGeometryRevision()
+    }
   }, 2)
 
   return null
@@ -387,6 +462,7 @@ function liveChildOverrideKey(node: AnyNode): string {
   if (!Array.isArray(childIds) || childIds.length === 0) return ''
 
   const overrides = useDrawnOverrides.getState().overrides
+  if (!overrides.size) return ''
   const entries: Array<[AnyNodeId, unknown]> = []
   const childTypes = nodeRegistry.forNode(node)?.geometryChildTypes
   const nodes = liveFrameNodes()
@@ -398,17 +474,73 @@ function liveChildOverrideKey(node: AnyNode): string {
   return entries.length === 0 ? '' : JSON.stringify(entries)
 }
 
-function nodeReferencesSceneMaterial(node: AnyNode): boolean {
+type SceneMaterialRecord = Readonly<Record<string, unknown>>
+
+/** Scene materials whose record differs between two snapshots: edited, added or removed. */
+export function changedSceneMaterialIds(
+  previous: SceneMaterialRecord | undefined,
+  next: SceneMaterialRecord | undefined,
+): Set<string> {
+  const changed = new Set<string>()
+  if (previous === next) return changed
+  for (const id of new Set([...Object.keys(previous ?? {}), ...Object.keys(next ?? {})])) {
+    if (previous?.[id] !== next?.[id]) changed.add(id)
+  }
+  return changed
+}
+
+/**
+ * The nodes among `nodes` holding a `scene:<id>` ref to one of the `changed` materials. Element
+ * types are read from `nodes` first, so a detached record answers without the active document.
+ */
+export function sceneMaterialDependents(
+  nodes: Iterable<AnyNode>,
+  changed: ReadonlySet<string>,
+): AnyNodeId[] {
+  const dependents: AnyNodeId[] = []
+  if (changed.size === 0) return dependents
+  const candidates = [...nodes]
+  const types = new Map<string, AnyNode>()
+  for (const node of candidates) if (node.type === 'element-type') types.set(node.id, node)
+  const typeOf = (id: string | undefined) => {
+    const type = id ? (types.get(id) ?? useScene.document.get(id as AnyNodeId)) : undefined
+    return type?.type === 'element-type' ? type : undefined
+  }
+  for (const node of candidates) {
+    if (nodeReferencesSceneMaterial(node, changed, typeOf)) dependents.push(node.id as AnyNodeId)
+  }
+  return dependents
+}
+
+function nodeReferencesSceneMaterial(
+  node: AnyNode,
+  ids: ReadonlySet<string>,
+  typeOf: (id: string | undefined) => ElementTypeNode | undefined,
+): boolean {
+  const isChanged = (ref: string | undefined) => {
+    const id = getSceneMaterialIdFromRef(ref)
+    return id !== null && ids.has(id)
+  }
   const hasSceneRef = (slots?: Record<string, string>) =>
-    slots ? Object.values(slots).some((ref) => ref.startsWith('scene:')) : false
+    slots ? Object.values(slots).some(isChanged) : false
+  // A stored mesh keeps its own refs per material slot; a node slot only overrides `materialRef`.
+  const shapeHasSceneRef = (shape: ElementShapeSource | { kind: 'native' } | undefined) =>
+    shape !== undefined &&
+    'plainGeometry' in shape &&
+    shape.plainGeometry.materialSlots.some(
+      (slot) => isChanged(slot.materialRef) || isChanged(slot.fallbackRef),
+    )
   if (hasSceneRef((node as { slots?: Record<string, string> }).slots)) return true
   if (!isElementNode(node)) return false
-  const type = node.typeId ? useScene.document.get(node.typeId) : undefined
-  if (type?.type === 'element-type') {
-    if (hasSceneRef(type.slots)) return true
+  if (shapeHasSceneRef(node.shapeSource)) return true
+  const type = typeOf(node.typeId)
+  if (type) {
+    if (hasSceneRef(type.slots) || shapeHasSceneRef(type.shapeSource)) return true
     for (const part of type.parts ?? []) {
-      const partType = part.typeId ? useScene.document.get(part.typeId) : undefined
-      if (partType?.type === 'element-type' && hasSceneRef(partType.slots)) return true
+      if (shapeHasSceneRef(part.shape)) return true
+      const partType = typeOf(part.typeId)
+      if (partType && (hasSceneRef(partType.slots) || shapeHasSceneRef(partType.shapeSource)))
+        return true
     }
   }
   return (
@@ -420,7 +552,7 @@ function nodeReferencesSceneMaterial(node: AnyNode): boolean {
   )
 }
 
-function buildGeometryContext(
+export function buildGeometryContext(
   node: AnyNode,
   nodes: Record<string, AnyNode>,
   levelData: unknown,
@@ -439,24 +571,25 @@ function buildGeometryContext(
   const parentId = node.parentId as AnyNodeId | null
   const parent: AnyNode | null = parentId ? (resolve<AnyNode>(parentId) ?? null) : null
 
-  // Siblings = same kind, same parent, excluding self. Walks the parent's
-  // children array; falls back to scanning the whole scene if the parent
-  // doesn't carry a `children` list (rare — most parents do).
-  let siblings: AnyNode[] = []
-  if (parent) {
-    const parentChildIds = (parent as unknown as { children?: AnyNodeId[] }).children
-    if (Array.isArray(parentChildIds)) {
-      for (const sid of parentChildIds) {
-        if (sid === node.id) continue
-        const s = resolve<AnyNode>(sid)
-        if (s && s.type === node.type) siblings.push(s)
-      }
-    } else {
-      siblings = useScene.document
+  // Site builders can share a parent with hundreds of other nodes. Resolve
+  // same-kind peers (including live overrides) only if a builder asks for them.
+  let siblings: AnyNode[] | undefined
+  function resolveSiblings(): AnyNode[] {
+    if (!parent) return []
+    const ids = (parent as { children?: AnyNodeId[] }).children
+    if (!Array.isArray(ids)) {
+      return useScene.document
         .byKind(node.type)
-        .filter((n) => n !== node && n.parentId === parentId)
+        .filter((n) => n.id !== node.id && n.parentId === parentId)
         .map((n) => getDrawnNode(n))
     }
+    const peers: AnyNode[] = []
+    for (const id of ids) {
+      if (id === node.id) continue
+      const peer = resolve(id)
+      if (peer?.type === node.type) peers.push(peer)
+    }
+    return peers
   }
 
   // The ground under this node, for builders that bake their own vertical
@@ -497,12 +630,22 @@ function buildGeometryContext(
     return sampler(x, z)
   }
   return {
-    sceneNodes: nodes,
     resolve,
+    sceneNodes: nodes,
     hosted: shownHosted,
+    byKind: (kind) => queryNodes(nodes, { type: kind as AnyNode['type'] }),
     children,
-    siblings,
+    get siblings() {
+      siblings ??= resolveSiblings()
+      return siblings
+    },
     parent,
+    // With an override or a transform in flight `resolve` no longer agrees with the record, and a
+    // builder that read the record would lose the drag: offer it only when the two are one scene.
+    frameNodes:
+      useDrawnOverrides.getState().overrides.size || useDrawnTransforms.getState().transforms.size
+        ? undefined
+        : nodes,
     levelBaseAt,
     surfaceHeightAt,
     supportHeightAt,
@@ -511,18 +654,27 @@ function buildGeometryContext(
   }
 }
 
-export function disposeGeometryChildren(group: Group): void {
+/** Dispose only imperative geometry-builder children while leaving React-managed children intact. */
+export function disposeGeometryChildren(group: Group) {
   // Only dispose meshes the geometry builder produced on the previous
   // rebuild (marked via `userData.__fromGeometry`). React-managed
   // children (hosted node renderers) get left in place — they have
   // their own React-driven lifecycle and would lose their meshes /
   // materials if we disposed them here.
+  // Transfer matching siblings to a scratch root so `disposeObject3DResources`
+  // deduplicates shared geometries/materials (e.g. LOD + shadow meshes) once.
+  const scratch = new Group()
   for (const child of [...group.children]) {
     const fromGeometry = (child as { userData?: { __fromGeometry?: boolean } }).userData
       ?.__fromGeometry
     if (!fromGeometry) continue
-    group.remove(child)
-    disposeObject3DResources(child)
+    scratch.add(child)
+  }
+  if (scratch.children.length > 0) {
+    disposeObject3DResources(scratch)
+    // Leave nothing parented: a builder that frees a lease once its output is detached (a tree's
+    // shared geometry) would otherwise wait for ever on a child the scratch root still holds.
+    scratch.clear()
   }
   group.userData.__geometryDisposed = true
 }
@@ -593,13 +745,16 @@ export type GeometryBuildCacheEntry = {
   key: string
 }
 
-export function markGeometryBuildOutput(child: Object3D): void {
+export function markGeometryBuildOutput(child: Object3D, budget?: FrameWorkBudget): void {
   // Tag the builder subtree so paint previews can reach nested meshes (for
   // example a cabinet sink faucet handle), while disposal still removes only
   // top-level builder children from the registered group.
   child.traverse((object) => {
     const mesh = object as Mesh
-    if (mesh.isMesh) mesh.castShadow = mesh.castShadow && materialCastsShadow(mesh.material)
+    if (mesh.isMesh) {
+      mesh.castShadow = mesh.castShadow && materialCastsShadow(mesh.material)
+      budget?.chargeBytes(geometryBytes(mesh.geometry))
+    }
     object.userData = {
       ...object.userData,
       __fromGeometry: true,

@@ -313,7 +313,7 @@ export function isBatchDrawParametersCurrent(
  * neither the camera nor the page changed. Each camera keeps the list it last got here, keyed on
  * every input three reads (unjittered camera, mesh and instance matrices, instance and geometry
  * layout, material sort mode and draw format); an unchanged key restores that list instead, and
- * skips copying or dirtying `_indirectTexture` when that exact entry is already live on the mesh.
+ * skips copying or dirtying `_indirectTexture` when its content is already live on the mesh.
  */
 // Standalone helper so the installed wrapper never closes over a caller's `camera`.
 function trackDrawUpdates(m: DrawState): void {
@@ -358,7 +358,15 @@ export function updateDrawParameters(
   const merged = drawFormat === 'merged'
   if (entry && sameKey(entry.key, key)) {
     if (appliedEntries.get(m) === entry && !m._visibilityChanged) return
-    indirect.set(entry.indirect)
+    // Two cameras often draw the same instances in the same order: only a list that differs
+    // from the resident one is worth an upload.
+    let indirectChanged = false
+    for (let i = 0; i < entry.multiDrawCount && !indirectChanged; i++)
+      indirectChanged = indirect[i] !== entry.indirect[i]
+    if (indirectChanged) {
+      indirect.set(entry.indirect)
+      m._indirectTexture.needsUpdate = true
+    }
     if (merged) {
       m._mergedDrawStarts.set(entry.first)
       m._mergedDrawCounts.set(entry.second)
@@ -370,7 +378,6 @@ export function updateDrawParameters(
     m._multiDrawCount = entry.multiDrawCount
     m._mergedDrawCount = entry.mergedDrawCount
     m._multiDrawBytesPerElement = entry.bytesPerElement
-    m._indirectTexture.needsUpdate = true
     m._visibilityChanged = false
     appliedEntries.set(m, entry)
     return

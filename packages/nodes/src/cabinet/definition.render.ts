@@ -23,7 +23,7 @@ import { findWallOpeningConflicts } from '../shared/wall-opening-clearance'
 import { bakeCabinetAnimationClip } from './animation'
 import { cabinetBatchable } from './batchable'
 import { buildCabinetFloorplan, buildCabinetModuleFloorplan } from './floorplan'
-import { buildCabinetGeometry } from './geometry'
+import { buildCabinetRenderGeometry } from './geometry'
 import { CABINET_CLASS_LABELS, cabinetClassOf } from './kitchen-catalog'
 import { cabinetModuleParentFrame } from './move-frame'
 import { resolveCabinetGridPosition } from './placement-snap'
@@ -570,7 +570,7 @@ export const cabinetRenderDefinition: NodeRenderDefinition<typeof CabinetNode> &
   relations: {
     hosts: ['cabinet', 'cabinet-module', 'item', 'procedural-item'],
   },
-  geometry: buildCabinetGeometry,
+  geometry: buildCabinetRenderGeometry,
   exportAnimation: ({ node, object }) => bakeCabinetAnimationClip(node, object),
   system: {
     module: () => import('./system'),
@@ -714,7 +714,7 @@ export const cabinetModuleRenderDefinition: NodeRenderDefinition<typeof CabinetM
     sceneAction: cabinetSceneAction,
   },
   relations: { hosts: ['cabinet', 'cabinet-module', 'item', 'procedural-item'] },
-  geometry: buildCabinetGeometry,
+  geometry: buildCabinetRenderGeometry,
   exportAnimation: ({ node, object }) => bakeCabinetAnimationClip(node, object),
   // `operationState` is deliberately absent — see cabinetDefinition.geometryKey.
   geometryChildTypes: ['cabinet', 'cabinet-module'],

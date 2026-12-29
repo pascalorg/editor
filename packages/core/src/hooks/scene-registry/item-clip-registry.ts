@@ -20,3 +20,34 @@ export type ItemClipEntry = {
  * cleared with the rest of the scene refs on unload.
  */
 export const itemClipRegistry = new Map<string, ItemClipEntry[]>()
+
+const activeItemAnimations = new Set<string>()
+
+const playbackListeners = new Set<(key: string) => void>()
+
+export function subscribeItemPlayback(listener: (key: string) => void) {
+  playbackListeners.add(listener)
+  return () => {
+    playbackListeners.delete(listener)
+  }
+}
+
+export function isItemAnimationActive(key: string) {
+  return activeItemAnimations.has(key)
+}
+
+/** Track actively advancing item/scripted clip drivers separately from registered idle clips. */
+export function setItemAnimationActive(key: string, active: boolean): void {
+  if (active === activeItemAnimations.has(key)) return
+  if (active) activeItemAnimations.add(key)
+  else activeItemAnimations.delete(key)
+  for (const listener of playbackListeners) listener(key)
+}
+
+export function activeItemAnimationCount(): number {
+  return activeItemAnimations.size
+}
+
+export function clearActiveItemAnimations(): void {
+  for (const key of activeItemAnimations) setItemAnimationActive(key, false)
+}

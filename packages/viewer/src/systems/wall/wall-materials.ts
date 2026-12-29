@@ -28,6 +28,7 @@ import {
   masonryMaterial,
   STRUCTURE_COLORS,
 } from '../../lib/foundation-materials'
+import { afterNextViewerFrame } from '../../lib/frame-demand'
 import {
   baseMaterial,
   type ColorPreset,
@@ -93,8 +94,6 @@ type Film = {
   key: string
   invisible: Material
   translucent: Material
-  deleteInvisible: Material
-  deleteTranslucent: Material
   users: number
 }
 const films = new Map<string, Film>()
@@ -102,15 +101,17 @@ type CachedPalette = WallMaterials & { films: Set<Film> }
 const wallMaterialCache = new Map<string, CachedPalette>()
 const structureMaterials = new Map<ExposedStructure, Material>()
 
+// A new palette must not take a film that is about to go, so both caches empty before the disposal.
 registerMaterialCacheCleanup(() => {
-  for (const entry of wallMaterialCache.values()) {
-    disposeWallMaterials(entry)
-  }
+  const entries = [...wallMaterialCache.values()]
+  const structures = [...structureMaterials.values()]
   wallMaterialCache.clear()
-  for (const material of structureMaterials.values()) {
-    material.dispose()
-  }
   structureMaterials.clear()
+  films.clear()
+  return () => {
+    for (const entry of entries) disposeWallMaterials(entry)
+    for (const material of structures) material.dispose()
+  }
 })
 
 const dotPattern = Fn(() => {
@@ -320,6 +321,48 @@ function getHighlightedColor(color: Color, kind: WallHighlightKind): Color {
   return color.clone().lerp(profile.color, profile.blend)
 }
 
+type HighlightCache = WeakMap<Material, { clone: Material; version: number }>
+
+const watchedHighlightBases = new WeakSet<Material>()
+
+function attachClonedTextureMaps(source: Material, clone: Material): void {
+  // Re-attach texture maps the WebGPU NodeMaterial clone drops.
+  const src = source as unknown as Record<string, unknown>
+  const dst = clone as unknown as Record<string, unknown>
+  for (const key of SELECTION_TEXTURE_MAP_KEYS) {
+    if (src[key]) dst[key] = src[key]
+  }
+}
+
+function watchBaseDispose(base: Material): void {
+  if (watchedHighlightBases.has(base)) return
+  watchedHighlightBases.add(base)
+  base.addEventListener('dispose', () => {
+    for (const cache of [selectionHighlightCache, hoverHighlightCache, deleteHighlightCache]) {
+      const cached = cache.get(base)
+      if (!cached) continue
+      cache.delete(base)
+      cached.clone.dispose()
+    }
+  })
+}
+
+function getCachedHighlightMaterial(
+  base: Material,
+  cache: HighlightCache,
+  build: (source: Material) => Material,
+): Material {
+  const cached = cache.get(base)
+  if (cached && cached.version === base.version) return cached.clone
+
+  const clone = build(base)
+  cache.set(base, { clone, version: base.version })
+  watchBaseDispose(base)
+  // The wall still wears the outdated clone until the frame that draws the new one.
+  if (cached) afterNextViewerFrame(() => cached.clone.dispose(), 'wall-highlight')
+  return clone
+}
+
 function createHighlightedWallMaterial(material: Material, kind: WallHighlightKind): Material {
   const highlightedMaterial = material.clone() as Material & {
     color?: Color
@@ -327,6 +370,7 @@ function createHighlightedWallMaterial(material: Material, kind: WallHighlightKi
     emissiveIntensity?: number
     needsUpdate?: boolean
   }
+  attachClonedTextureMaps(material, highlightedMaterial)
   const profile = WALL_HIGHLIGHT_PROFILES[kind]
 
   if ('color' in highlightedMaterial && highlightedMaterial.color) {
@@ -345,8 +389,8 @@ function createHighlightedWallMaterial(material: Material, kind: WallHighlightKi
 //   1. `clone()` on the WebGPU backend drops the texture-map nodes → re-attach
 //      them from the source (shared by reference).
 //   2. The wall's finish texture loads async, so an early clone has no map yet →
-//      cache keyed by the source `.map` and rebuild when it changes (self-heals
-//      once the texture lands).
+//      cache keyed by the source `.version` and rebuild when it changes (self-heals
+//      once any texture slot lands).
 const SELECTION_HIGHLIGHT_COLOR = new Color('#818cf8')
 const SELECTION_EMISSIVE = 0.12
 
@@ -370,40 +414,28 @@ const SELECTION_TEXTURE_MAP_KEYS = [
   'lightMap',
 ] as const
 
-const selectionHighlightCache = new WeakMap<Material, { clone: Material; map: unknown }>()
-const hoverHighlightCache = new WeakMap<Material, { clone: Material; map: unknown }>()
+const selectionHighlightCache: HighlightCache = new WeakMap()
+const hoverHighlightCache: HighlightCache = new WeakMap()
+const deleteHighlightCache: HighlightCache = new WeakMap()
 
-function getEmissiveHighlightMaterial(
-  base: Material,
-  cache: WeakMap<Material, { clone: Material; map: unknown }>,
-  emissive: number,
-): Material {
-  const baseMap = (base as { map?: unknown }).map ?? null
-  const cached = cache.get(base)
-  if (cached && cached.map === baseMap) return cached.clone
-
+function buildEmissiveHighlightMaterial(base: Material, emissive: number): Material {
   const clone = base.clone() as Material & {
     emissive?: Color
     emissiveIntensity?: number
     needsUpdate?: boolean
   }
-  // Re-attach texture maps the WebGPU NodeMaterial clone drops.
-  const src = base as unknown as Record<string, unknown>
-  const dst = clone as unknown as Record<string, unknown>
-  for (const key of SELECTION_TEXTURE_MAP_KEYS) {
-    if (src[key]) dst[key] = src[key]
-  }
+  attachClonedTextureMaps(base, clone)
   tintEmissive(clone, SELECTION_HIGHLIGHT_COLOR, emissive)
   clone.needsUpdate = true
-  markHighlight(clone, base)
-  cache.set(base, { clone, map: baseMap })
-  return clone
+  return markHighlight(clone, base)
 }
 
 /** Lazy light-emissive selection variant of a wall's material array (keeps texture). */
 export function getSelectionHighlightMaterials(materials: WallMaterialArray): WallMaterialArray {
   return materials.map((material) =>
-    getEmissiveHighlightMaterial(material, selectionHighlightCache, SELECTION_EMISSIVE),
+    getCachedHighlightMaterial(material, selectionHighlightCache, (base) =>
+      buildEmissiveHighlightMaterial(base, SELECTION_EMISSIVE),
+    ),
   ) as WallMaterialArray
 }
 
@@ -414,8 +446,24 @@ export function getSelectionHighlightMaterials(materials: WallMaterialArray): Wa
  */
 export function getHoverHighlightMaterials(materials: WallMaterialArray): WallMaterialArray {
   return materials.map((material) =>
-    getEmissiveHighlightMaterial(material, hoverHighlightCache, HOVER_EMISSIVE),
+    getCachedHighlightMaterial(material, hoverHighlightCache, (base) =>
+      buildEmissiveHighlightMaterial(base, HOVER_EMISSIVE),
+    ),
   ) as WallMaterialArray
+}
+
+/** Reads the delete-hover variant of a palette: made on demand, the same array while it holds. */
+function deleteHighlightReader(materials: WallMaterialArray): () => WallMaterialArray {
+  let current: WallMaterialArray = []
+  return () => {
+    const next = materials.map((material) =>
+      getCachedHighlightMaterial(material, deleteHighlightCache, (base) =>
+        createHighlightedWallMaterial(base, 'delete'),
+      ),
+    )
+    if (!sameMaterialList(current, next)) current = next
+    return current
+  }
 }
 
 function createInvisibleWallMaterial(color: string, shading: RenderShading): Material {
@@ -458,13 +506,6 @@ function createTranslucentWallMaterial(color: string, shading: RenderShading): M
   return material
 }
 
-function mapWallMaterialArray(
-  materials: WallMaterialArray,
-  iteratee: (material: Material, index: number) => Material,
-): WallMaterialArray {
-  return materials.map(iteratee) as WallMaterialArray
-}
-
 function wallFilm(color: string, shading: RenderShading): Film {
   const key = `${shading}:${color}`
   let film = films.get(key)
@@ -476,8 +517,6 @@ function wallFilm(color: string, shading: RenderShading): Film {
       invisible,
       translucent,
       users: 0,
-      deleteInvisible: createHighlightedWallMaterial(invisible, 'delete'),
-      deleteTranslucent: createHighlightedWallMaterial(translucent, 'delete'),
     }
     films.set(key, film)
   }
@@ -485,17 +524,12 @@ function wallFilm(color: string, shading: RenderShading): Film {
 }
 
 function disposeWallMaterials(entry: CachedPalette) {
-  const owned = new Set(entry.deleteVisible)
+  const owned = new Set(entry.ownedVisible)
   for (const film of entry.films) {
     if (--film.users) continue
-    films.delete(film.key)
+    if (films.get(film.key) === film) films.delete(film.key)
     owned.add(film.invisible)
     owned.add(film.translucent)
-    owned.add(film.deleteInvisible)
-    owned.add(film.deleteTranslucent)
-  }
-  for (const material of entry.ownedVisible ?? []) {
-    owned.add(material)
   }
   for (const material of owned) {
     material.dispose()
@@ -610,7 +644,7 @@ export function getMaterialsForWall(
   // Colored mode: each face resolves slot-first (node.slots ref → legacy inline
   // fields → declared slot default, parity with the retired DEFAULT_WALL_MATERIAL).
   // Textures-off collapses every face to the themed wall role (the guaranteed
-  // escape hatch). The edge/cap slot (index 0) stays role-based.
+  // escape hatch). The edge/cap slot (index 0), which opening reveals show, stays role-based.
   const baseCount = 3 + finishRefs.length
   const baseVisible: WallMaterialArray = resolvedOverride
     ? resolvedOverride.visible.length < baseCount
@@ -678,36 +712,23 @@ export function getMaterialsForWall(
   const invisible: WallMaterialArray = [...baseInvisible, ...underpinningMaterials]
   const translucent: WallMaterialArray = [...baseTranslucent, ...underpinningMaterials]
 
-  const baseDeleteVisible = mapWallMaterialArray(baseVisible, (material) =>
-    createHighlightedWallMaterial(material, 'delete'),
-  )
-  const baseDeleteInvisible = variants.map(
-    (film, i) => film?.deleteInvisible ?? baseDeleteVisible[i] ?? baseDeleteVisible[0]!,
-  )
-  const baseDeleteTranslucent = variants.map(
-    (film, i) => film?.deleteTranslucent ?? baseDeleteVisible[i] ?? baseDeleteVisible[0]!,
-  )
-  const underpinningDeleteMaterials = underpinning
-    ? underpinning.sources.map((src) => baseDeleteVisible[src] ?? baseDeleteVisible[0]!)
-    : []
-  const deleteVisible: WallMaterialArray = [...baseDeleteVisible, ...underpinningDeleteMaterials]
-  const deleteInvisible: WallMaterialArray = [
-    ...baseDeleteInvisible,
-    ...underpinningDeleteMaterials,
-  ]
-  const deleteTranslucent: WallMaterialArray = [
-    ...baseDeleteTranslucent,
-    ...underpinningDeleteMaterials,
-  ]
-
+  const deleteVisible = deleteHighlightReader(visible)
+  const deleteInvisible = deleteHighlightReader(invisible)
+  const deleteTranslucent = deleteHighlightReader(translucent)
   const result: CachedPalette = {
     films: shared,
     visible,
     invisible,
     translucent,
-    deleteVisible,
-    deleteInvisible,
-    deleteTranslucent,
+    get deleteVisible() {
+      return deleteVisible()
+    },
+    get deleteInvisible() {
+      return deleteInvisible()
+    },
+    get deleteTranslucent() {
+      return deleteTranslucent()
+    },
     materialHash,
     ownedVisible: resolvedOverride?.owned,
   }

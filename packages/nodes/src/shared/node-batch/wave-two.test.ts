@@ -18,8 +18,6 @@ import {
 import { notifyNodeGeometryRebuilt, SCENE_LAYER, useViewer } from '@pascal-app/viewer'
 import { plainToGroupedGeometry } from '@pascal-app/viewer/geometry'
 import {
-  BatchedMesh,
-  Box3,
   BoxGeometry,
   Group,
   Matrix4,
@@ -32,6 +30,7 @@ import { roofPaint } from '../../roof/paint'
 import { buildPlainRoofGeometry } from '../../roof/plain-geometry'
 import { roofSegmentPaint } from '../../roof-segment/paint'
 import { isSlotPaintPreviewActive } from '../slot-paint'
+import { drawnBox } from './__fixtures__/drawn-rows'
 import { collectBatchCandidate, collectTintedNodes } from './candidates'
 import { NodeBatchStore } from './store'
 import {
@@ -167,12 +166,10 @@ test('two of a shape that face opposite ways are each drawn their own way', () =
     entries.map((entry) => ({ nodeId: entry.nodeId, levelId: 'level', entries: [entry] })),
     2,
   )
-  const batch = level.children.find((one): one is BatchedMesh => one instanceof BatchedMesh)!
-  const drawnAt = [0, 1].map((instance) => {
-    const box = new Box3()
-    batch.getBoundingBoxAt(batch.getGeometryIdAt(instance), box)
-    return box.getCenter(new Vector3()).toArray()
-  })
+  const batch = level.children.find((one) => one.userData.nodeBatch) as Mesh
+  const drawnAt = entries.map(({ nodeId }) =>
+    drawnBox(batch, nodeId).getCenter(new Vector3()).toArray(),
+  )
   expect(drawnAt[0]![2]).toBeCloseTo(0.2)
   expect(drawnAt[1]![2]).toBeCloseTo(-0.2)
   store.disposeAll()

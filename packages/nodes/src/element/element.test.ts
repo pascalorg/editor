@@ -24,7 +24,7 @@ import {
   useNodeEvents,
   useViewer,
 } from '@pascal-app/viewer'
-import { type BatchedMesh, Group, Raycaster, Scene, Vector3 } from 'three'
+import { Group, type Mesh, Raycaster, Scene, Vector3 } from 'three'
 import {
   collectBatchCandidate,
   hideBatchedNode,
@@ -150,7 +150,7 @@ test('batched ID and source raycast paths preserve row 7 through hover, selectio
   cleanups.push(() => store.disposeAll())
   expect(store.join([candidate], 3)).toHaveLength(12)
   hideBatchedNode(candidate)
-  const batch = root.children.find((o) => (o as BatchedMesh).isBatchedMesh) as BatchedMesh
+  const batch = root.children.find((o) => o.userData.nodeBatch) as Mesh
   const address = `${node.id}#pl_i_7`
   const resolver = buildIdResolver(scene)
   const batchIndex = resolver.resolve(batch, 7)
@@ -190,7 +190,7 @@ test('batched ID and source raycast paths preserve row 7 through hover, selectio
   store.flushReleases(Infinity)
   expect(resolveHitSubId(ray.intersectObject(source, true)[0]!)).toBe(address)
   expect(store.join([collectBatchCandidate(node.id)!], 3)).toHaveLength(12)
-  const rejoined = root.children.find((o) => (o as BatchedMesh).isBatchedMesh) as BatchedMesh
+  const rejoined = root.children.find((o) => o.userData.nodeBatch) as Mesh
   const index = rejoined.userData.subIds.indexOf(address)
   const after = buildIdResolver(scene)
   expect(after.entries[after.resolve(rejoined, index)]!.subId).toBe(address)

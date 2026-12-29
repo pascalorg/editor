@@ -1,6 +1,6 @@
 import { getLevelElevations, type LevelNode, sceneRegistry } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
-import { useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { Object3D } from 'three'
 import { liveFrameNodes } from '../../lib/element-group-transform'
 import { getLayoutRevision, isLayoutObserved } from '../../lib/layer-pass'
@@ -8,12 +8,34 @@ import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import useViewer from '../../store/use-viewer'
 import { easedLift, reducedMotion, stepExplosion } from '../../ui/lib/assembly-motion'
 import { heldLevelY } from './level-hold'
-import { EXPLODED_GAP, resolveLevelVisibility, slideLevelY } from './level-utils'
+import {
+  EXPLODED_GAP,
+  resolveLevelVisibility,
+  StoreyPresentation,
+  slideLevelY,
+} from './level-utils'
+import { bumpManagedLinkedProxy, managedLinkedProxyVersions } from './linked-proxy-versions'
 import { shadowOnlyLevels } from './shadow-only-levels'
 
 const placed = new WeakSet<object>()
 /** Layout revision right after a level was last made shadow-only (see layer-pass.ts). */
 const shadowOnlyAt = new WeakMap<object, number>()
+let cachedNodesRef: unknown
+let cachedLevelElevations: ReturnType<typeof getLevelElevations> = new Map()
+
+function readLevelElevations(nodes: Parameters<typeof getLevelElevations>[0]) {
+  if (cachedNodesRef !== nodes) {
+    cachedNodesRef = nodes
+    cachedLevelElevations = getLevelElevations(nodes)
+  }
+  return cachedLevelElevations
+}
+
+function bumpChildManagedProxies(level: Object3D) {
+  for (const child of level.children) {
+    if (managedLinkedProxyVersions.has(child)) bumpManagedLinkedProxy(child)
+  }
+}
 
 function sceneRoot(object: Object3D): Object3D {
   let root = object
@@ -22,16 +44,22 @@ function sceneRoot(object: Object3D): Object3D {
 }
 
 export const LevelSystem = () => {
+  const storeys = useMemo(() => new StoreyPresentation(), [])
+  useEffect(() => () => storeys.dispose(), [storeys])
   const progress = useRef<number | null>(null)
   const reduce = useRef(false)
   useFrame(({ invalidate }, delta) => {
     const nodes = liveFrameNodes()
-    const levelMode = useViewer.getState().levelMode
-    const hideAbove = useViewer.getState().hideLevelsAboveSelection
-    const selectedLevel = useViewer.getState().selection.levelId
-    const levelsRevealing = useViewer.getState().levelsRevealing
+    const {
+      levelMode,
+      walkthroughMode,
+      hideLevelsAboveSelection: hideAbove,
+      selection,
+      levelsRevealing,
+    } = useViewer.getState()
+    const selectedLevel = selection.levelId
 
-    const levelElevations = getLevelElevations(nodes)
+    const levelElevations = readLevelElevations(nodes)
     type LevelEntry = {
       levelId: string
       index: number
@@ -73,7 +101,8 @@ export const LevelSystem = () => {
 
       const held = heldLevelY(levelId)
       if (held !== undefined) obj.position.y = held
-      else if (appeared || moving) obj.position.y = targetY
+      else if (appeared || moving || Math.abs(obj.position.y - targetY) < 1e-4)
+        obj.position.y = targetY
       else obj.position.y = slideLevelY(obj.position.y, targetY, delta)
       placed.add(obj)
 
@@ -94,16 +123,27 @@ export const LevelSystem = () => {
         const observed = isLayoutObserved(sceneRoot(obj))
         if (!observed || shadowOnlyAt.get(obj) !== getLayoutRevision()) {
           applyShadowOnly(obj)
+          bumpChildManagedProxies(obj)
           if (observed) shadowOnlyAt.set(obj, getLayoutRevision())
         }
         shadowOnlyLevels.add(obj)
       } else if (shadowOnlyLevels.has(obj)) {
         clearShadowOnly(obj)
         shadowOnlyLevels.delete(obj)
+        bumpChildManagedProxies(obj)
         shadowOnlyAt.delete(obj)
       }
-      obj.visible = visible
+      // A presentation-only change keeps visible=true. Only the layer owner changes.
+      if (obj.visible !== visible) obj.visible = visible
     }
+    if (walkthroughMode) storeys.dispose()
+    else
+      storeys.update(
+        nodes,
+        levelElevations,
+        { levelMode, hideAbove, selectedLevelId: selectedLevel },
+        levelsRevealing,
+      )
   }, 5) // Using a lower priority so it runs after transforms from other systems have settled
   return null
 }

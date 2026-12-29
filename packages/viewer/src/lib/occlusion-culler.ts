@@ -1,9 +1,17 @@
+import {
+  isCaptureSessionOn,
+  sceneRegistry,
+  useDrawnOverrides,
+  useInteractive,
+} from '@pascal-app/core'
 import * as THREE from 'three'
-import { trackCullingHooks } from './layer-pass'
+import { reduceOcclusionDepth } from './daylight/occlusion-depth'
+import { onlyCullingHooks, trackCullingHooks } from './layer-pass'
 import { BATCHED_LAYER, SCENE_LAYER } from './layers'
 import { timeSpan } from './perf-tracks'
 import { isSetAsideForRender } from './scene-matrices'
 import { heldReasons } from './scene-visibility'
+import { lod0Locked } from './visual-lod'
 
 /**
  * CPU occlusion culling for baked artifacts. Each time the eye moves, the building's big opaque
@@ -29,8 +37,6 @@ const WIDTH = 256
 const DEPTH_MARGIN = 0.02
 /** Mesh lists are re-read this often (s), for meshes added or rebuilt after the culler starts. */
 const REFRESH_INTERVAL = 1
-/** With a still eye, the scene is checked for changes this often (s): doors open, levels move. */
-const IDLE_INTERVAL = 0.1
 /** How far outside its edges (px) a box's face still counts as covering a pixel. */
 const BOX_DILATION = 0.75
 /** Rounding allowance (px) at an occluder triangle's edges. */
@@ -39,12 +45,22 @@ const EDGE_SLACK = 1e-4
 const MIN_TRIANGLE_AREA = 0.01
 /** Occluders narrower than this on screen (px of the depth image) hide next to nothing. */
 const MIN_OCCLUDER_RADIUS = 1.5
+/** Cap per-mesh CPU software rasterization cost (merged batches stay below multi-ms spikes). */
+const MAX_OCCLUDER_TRIANGLES = 2000
 
-type Occluder = {
-  mesh: THREE.Mesh
+type OccluderShape = {
+  position: THREE.BufferGeometry['attributes']['position'] | undefined
+  index: THREE.BufferGeometry['index']
+  positionVersion: number
+  indexVersion: number
   positions: Float32Array
   /** Vertex indices of the triangles worth rasterizing. */
   triangles: Uint32Array
+}
+
+type Occluder = OccluderShape & {
+  mesh: THREE.Mesh
+  geometry: THREE.BufferGeometry
 }
 
 export type OcclusionStats = {
@@ -77,10 +93,7 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
   let occluders: Occluder[] = []
   let occludees: THREE.Mesh[] = []
   let listedAt = Number.NEGATIVE_INFINITY
-  const shapes = new WeakMap<
-    THREE.BufferGeometry,
-    { positions: Float32Array; triangles: Uint32Array } | null
-  >()
+  const shapes = new WeakMap<THREE.BufferGeometry, OccluderShape>()
   const culled = new Set<THREE.Mesh>()
   const stats: OcclusionStats = {
     occluders: 0,
@@ -142,40 +155,64 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
     if (mesh.layers.isEnabled(SCENE_LAYER)) return shown(mesh)
     if (!occluder || !mesh.layers.isEnabled(BATCHED_LAYER)) return false
     const reasons = heldReasons(mesh)
-    if (!reasons) return shown(mesh)
-    for (const reason of reasons)
-      if (reason !== 'batched' && reason !== 'wall-batched') return false
+    if (reasons) for (const reason of reasons) if (reason !== 'batched') return false
     return shown(mesh)
   }
 
   function list() {
     occluders.length = 0
     occludees.length = 0
+    const liveKinds = new WeakMap<THREE.Object3D, string>()
+    for (const kind of OCCLUDER_KINDS) {
+      const ids = sceneRegistry.byType[kind]
+      if (!ids) continue
+      for (const id of ids) {
+        const obj = sceneRegistry.nodes.get(id)
+        if (obj) liveKinds.set(obj, kind)
+      }
+    }
     root.traverse((object) => {
       const mesh = object as THREE.Mesh
       if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return
+      const batchedMesh = isBatchMesh(mesh)
+      const bounds = boundsOf(mesh)
       const occluder =
-        !mesh.userData.glbBatch && OCCLUDER_KINDS.has(kindOf(mesh) ?? '') && opaque(mesh)
-      if (occluder) {
+        !batchedMesh &&
+        !mesh.userData.glbBatch &&
+        !mesh.userData.nodeBatch &&
+        OCCLUDER_KINDS.has(kindOf(mesh, liveKinds) ?? '') &&
+        opaque(mesh)
+      if (occluder && bounds) {
         const geometry = mesh.geometry
         let shape = shapes.get(geometry)
-        if (shape === undefined) {
-          shape = occluderShape(geometry)
-          shapes.set(geometry, shape)
+        const positionVersion = attributeVersion(geometry)
+        const indexVersion = geometry.index?.version ?? -1
+        if (
+          !shape ||
+          shape.position !== geometry.attributes.position ||
+          shape.index !== geometry.index ||
+          shape.positionVersion !== positionVersion ||
+          shape.indexVersion !== indexVersion
+        ) {
+          const data = occluderShape(geometry)
+          shape = data
+            ? {
+                ...data,
+                position: geometry.attributes.position,
+                index: geometry.index,
+                positionVersion,
+                indexVersion,
+              }
+            : undefined
+          if (shape) shapes.set(geometry, shape)
         }
-        if (shape) {
-          if (!geometry.boundingSphere) geometry.computeBoundingSphere()
-          occluders.push({
-            mesh,
-            ...shape,
-          })
-        }
+        if (shape) occluders.push({ mesh, geometry, ...shape })
       }
       // A merged original is drawn by its batch, never itself.
       if (!occluder && mesh.layers.isEnabled(BATCHED_LAYER) && !mesh.layers.isEnabled(SCENE_LAYER))
         return
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
-      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere()
+      if (mesh.frustumCulled === false || mesh.userData.occlusionExempt === true) return
+      if (!bounds) return
       occludees.push(mesh)
     })
   }
@@ -209,6 +246,12 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
     near = Math.max(1e-3, (camera as THREE.PerspectiveCamera).near ?? 0.1)
     view.copy(camera.matrixWorldInverse)
     viewProjection.multiplyMatrices(camera.projectionMatrix, view)
+    if (
+      !viewProjection.elements.every(Number.isFinite) ||
+      !Number.isFinite(near) ||
+      viewProjection.determinant() === 0
+    )
+      return culled
     frustum.setFromProjectionMatrix(viewProjection, camera.coordinateSystem, camera.reversedDepth)
     p = camera.projectionMatrix.elements
 
@@ -222,8 +265,21 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
     const pixelsPerMetre = (p[5]! * height) / 2
     for (const occluder of occluders) {
       const mesh = occluder.mesh
-      if (!drawn(mesh, true) || !opaque(mesh)) continue
-      sphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld)
+      if (
+        !drawn(mesh, true) ||
+        !opaque(mesh) ||
+        mesh.geometry !== occluder.geometry ||
+        mesh.geometry.attributes.position !== occluder.position ||
+        mesh.geometry.index !== occluder.index ||
+        attributeVersion(mesh.geometry) !== occluder.positionVersion ||
+        (mesh.geometry.index?.version ?? -1) !== occluder.indexVersion ||
+        !underRoot(mesh, root) ||
+        !camera.layers.isEnabled(SCENE_LAYER)
+      )
+        continue
+      const b = boundsOf(mesh)
+      if (!b) continue
+      sphere.copy(b.sphere).applyMatrix4(mesh.matrixWorld)
       if (!frustum.intersectsSphere(sphere)) continue
       sphere.center.applyMatrix4(view)
       const distance = Math.max(near, -sphere.center.z - sphere.radius)
@@ -306,11 +362,12 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
         for (let x = 0; x < level.w; x++) {
           const x0 = x * 2
           const x1 = Math.min(source.w - 1, x0 + 1)
-          level.data[y * level.w + x] = Math.max(
+          level.data[y * level.w + x] = reduceOcclusionDepth(
             source.data[y0 + x0]!,
             source.data[y0 + x1]!,
             source.data[y1 + x0]!,
             source.data[y1 + x1]!,
+            false,
           )
         }
       }
@@ -322,10 +379,12 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
     if (occluderCount > 0) {
       for (const mesh of occludees) {
         if (!drawn(mesh, false)) continue
-        sphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld)
+        const b = boundsOf(mesh)
+        if (!b) continue
+        sphere.copy(b.sphere).applyMatrix4(mesh.matrixWorld)
         if (!frustum.intersectsSphere(sphere)) continue
         tested++
-        if (boxHidden(mesh)) culled.add(mesh)
+        if (boxHidden(mesh, b.box)) culled.add(mesh)
       }
     }
 
@@ -509,8 +568,7 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
     }
   }
 
-  function boxHidden(mesh: THREE.Mesh): boolean {
-    const box = mesh.geometry.boundingBox!
+  function boxHidden(mesh: THREE.Mesh, box: THREE.Box3): boolean {
     const e = mesh.matrixWorld.elements
     const v = view.elements
     let minX = Number.POSITIVE_INFINITY
@@ -528,10 +586,11 @@ export function createOcclusionCuller(root: THREE.Object3D): OcclusionCuller {
       const vx = v[0]! * wx + v[4]! * wy + v[8]! * wz + v[12]!
       const vy = v[1]! * wx + v[5]! * wy + v[9]! * wz + v[13]!
       const vz = v[2]! * wx + v[6]! * wy + v[10]! * wz + v[14]!
-      if (-vz < near) return false
+      if (!Number.isFinite(vx + vy + vz) || -vz < near) return false
       project(vx, vy, vz, corners, k * 3)
       const sx = corners[k * 3]!
       const sy = corners[k * 3 + 1]!
+      if (!Number.isFinite(sx + sy)) return false
       if (sx < minX) minX = sx
       if (sx > maxX) maxX = sx
       if (sy < minY) minY = sy
@@ -621,7 +680,7 @@ export type CullingPipeline = { isCulled(object: THREE.Object3D, camera: THREE.C
 
 /**
  * Culls `culler`'s meshes from the renders of `scene` through the camera `getCamera` returns:
- * recomputed when that camera moves or the scene changes, and answered through the drawing
+ * recomputed for the current pass, and answered through the drawing
  * pipeline's own culling test while such a render collects its draws. Nothing about the meshes
  * changes, so other cameras (the sun's shadow, captures) see them all.
  */
@@ -642,55 +701,87 @@ export function attachOcclusionCuller({
   const previousAfter = scene.onAfterRender
   const ownCulled = Object.hasOwn(pipeline, 'isCulled')
   const previousCulled = pipeline.isCulled
-  const pose = new Float32Array(POSE_SIZE)
-  const computedPose = new Float32Array(POSE_SIZE)
-  let computedFor: THREE.Camera | null = null
-  let checkedAt = Number.NEGATIVE_INFINITY
-  let moving = true
-  let culled: ReadonlySet<THREE.Object3D> = new Set()
+  let lastCamera: THREE.Camera | undefined
+  let lastDoors: unknown
+  let lastOverrides: unknown
+  let lastFrame: number | undefined
+  let lastRevision = -1
+  const lens = new Float64Array(LENS_SIZE)
+  const lastLens = new Float64Array(LENS_SIZE)
+  const currentEye = new THREE.Vector3()
+  const currentRotation = new THREE.Quaternion()
+  const eye = new THREE.Vector3()
+  const rotation = new THREE.Quaternion()
+  let previous = new Set<THREE.Mesh>()
+  const culled = new Set<THREE.Object3D>()
   let active: THREE.Camera | null = null
 
+  const filtersOnly = onlyCullingHooks(scene)
   scene.onBeforeRender = function (...args) {
     previousBefore.apply(this, args)
     const camera = args[2]
-    if (!isEnabled()) {
-      active = null
-      computedFor = null
+    if (camera !== getCamera()) return
+    if (!camera.layers.isEnabled(SCENE_LAYER)) return
+    active = null
+    if (
+      !isEnabled() ||
+      isCaptureSessionOn() ||
+      lod0Locked() ||
+      (camera as THREE.ArrayCamera).isArrayCamera
+    ) {
+      previous.clear()
+      culled.clear()
+      lastCamera = undefined
       return
     }
-    if (camera !== getCamera()) return
-    // Three may skip onAfterRender on a failed pass. Always recheck the
-    // pose when starting another render, even with the same camera.
-    active = null
-    const now = performance.now() / 1000
-    // The pose and lens, not the projection matrix: temporal AA jitters that every frame.
-    readPose(camera, pose)
-    let stale = computedFor !== camera || !samePose(pose, computedPose)
-    if (stale) moving = true
-    else if (now - checkedAt >= IDLE_INTERVAL) {
-      // Once the eye settles, the scene is watched instead: the first check takes its measure
-      // (and culls once more, for what changed while the eye moved), later ones compare.
-      checkedAt = now
-      stale = culler.changed() || moving
-      moving = false
+    const doors = useInteractive.getState()
+    const overrides = useDrawnOverrides.getState().overrides
+    const frame = (args[0] as unknown as { info?: { frame?: number } } | null)?.info?.frame
+    const sameFrame = frame !== undefined && frame === lastFrame
+    currentEye.setFromMatrixPosition(camera.matrixWorld)
+    currentRotation.setFromRotationMatrix(camera.matrixWorld)
+    readLens(camera, lens)
+    if (
+      camera !== lastCamera ||
+      sceneRegistry.revision !== lastRevision ||
+      !sameLens(lens, lastLens) ||
+      doors !== lastDoors ||
+      overrides !== lastOverrides ||
+      eye.distanceToSquared(currentEye) > 16 ||
+      rotation.angleTo(currentRotation) > Math.PI / 4 ||
+      (frame !== undefined &&
+        lastFrame !== undefined &&
+        (frame > lastFrame + 1 || frame < lastFrame))
+    ) {
+      previous.clear()
+      culled.clear()
     }
-    if (stale) {
-      culled = timeSpan('occlusion-cull', () => culler.cull(camera))
-      computedFor = camera
-      checkedAt = now
-      computedPose.set(pose)
+    // Never use a previous image as the sole proof, even with a stationary eye: an aperture
+    // can open or the occluder's alpha material can change between consecutive draws.
+    const current = timeSpan('occlusion-cull', () => culler.cull(camera))
+    if (sameFrame) {
+      for (const mesh of culled) if (!current.has(mesh as THREE.Mesh)) culled.delete(mesh)
+      for (const mesh of previous) if (!current.has(mesh)) previous.delete(mesh)
+    } else {
+      culled.clear()
+      for (const mesh of current) if (previous.has(mesh)) culled.add(mesh)
+      previous = new Set(current)
     }
+    lastFrame = frame
+    lastCamera = camera
+    lastDoors = doors
+    lastOverrides = overrides
+    lastRevision = sceneRegistry.revision
+    lastLens.set(lens)
+    eye.copy(currentEye)
+    rotation.copy(currentRotation)
     active = camera
   }
   scene.onAfterRender = function (...args) {
     if (active === args[2]) active = null
     previousAfter.apply(this, args)
   }
-  const forgetHooks =
-    previousBefore === THREE.Object3D.prototype.onBeforeRender &&
-    previousAfter === THREE.Object3D.prototype.onAfterRender
-      ? trackCullingHooks(scene)
-      : undefined
+  const forgetHooks = filtersOnly ? trackCullingHooks(scene) : undefined
   pipeline.isCulled = function (object, camera) {
     if (camera === active && culled.has(object)) return true
     return previousCulled.call(this, object, camera)
@@ -705,24 +796,37 @@ export function attachOcclusionCuller({
   }
 }
 
-const POSE_SIZE = 23
+const LENS_SIZE = 7
 
-/** The camera's world matrix and lens settings. */
-function readPose(camera: THREE.Camera, out: Float32Array) {
-  out.set(camera.matrixWorld.elements)
+/** The lens settings, not the projection matrix: temporal AA jitters that every frame. */
+function readLens(camera: THREE.Camera, out: Float64Array) {
   const c = camera as THREE.PerspectiveCamera & THREE.OrthographicCamera
-  out[16] = c.isPerspectiveCamera ? c.fov : c.left
-  out[17] = c.isPerspectiveCamera ? c.aspect : c.right
-  out[18] = c.isPerspectiveCamera ? 0 : c.top
-  out[19] = c.isPerspectiveCamera ? 0 : c.bottom
-  out[20] = c.near
-  out[21] = c.far
-  out[22] = c.zoom
+  out[0] = c.isPerspectiveCamera ? c.fov : c.left
+  out[1] = c.isPerspectiveCamera ? c.aspect : c.right
+  out[2] = c.isPerspectiveCamera ? 0 : c.top
+  out[3] = c.isPerspectiveCamera ? 0 : c.bottom
+  out[4] = c.near
+  out[5] = c.far
+  out[6] = c.zoom
 }
 
-function samePose(a: Float32Array, b: Float32Array) {
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+function sameLens(a: Float64Array, b: Float64Array) {
+  for (let i = 0; i < LENS_SIZE; i++) if (a[i] !== b[i]) return false
   return true
+}
+
+function attributeVersion(geometry: THREE.BufferGeometry) {
+  const pos = geometry.attributes.position
+  return pos ? ('data' in pos ? pos.data.version : pos.version) : -1
+}
+
+function underRoot(mesh: THREE.Mesh, root: THREE.Object3D) {
+  let found = false
+  for (let obj: THREE.Object3D | null = mesh; obj; obj = obj.parent) {
+    if (obj === root) found = true
+    if ('isClippingGroup' in obj && 'enabled' in obj && obj.enabled) return false
+  }
+  return found
 }
 
 /** An occluder's vertices and the triangles of it big enough to rasterize. */
@@ -731,14 +835,15 @@ function occluderShape(
 ): { positions: Float32Array; triangles: Uint32Array } | null {
   const attribute = geometry.getAttribute('position')
   if (!attribute) return null
+  const index = geometry.index
+  const count = index ? index.count : attribute.count
+  if (count / 3 > MAX_OCCLUDER_TRIANGLES * 2) return null
   const positions = new Float32Array(attribute.count * 3)
   for (let i = 0; i < attribute.count; i++) {
     positions[i * 3] = attribute.getX(i)
     positions[i * 3 + 1] = attribute.getY(i)
     positions[i * 3 + 2] = attribute.getZ(i)
   }
-  const index = geometry.index
-  const count = index ? index.count : attribute.count
   const kept: number[] = []
   const a = new THREE.Vector3()
   const b = new THREE.Vector3()
@@ -752,7 +857,7 @@ function occluderShape(
     c.fromArray(positions, ic * 3).sub(a)
     if (b.cross(c).length() / 2 >= MIN_TRIANGLE_AREA) kept.push(ia, ib, ic)
   }
-  if (!kept.length) return null
+  if (kept.length === 0 || kept.length / 3 > MAX_OCCLUDER_TRIANGLES) return null
   const triangles = new Uint32Array(kept)
   // A box has separate render vertices at the same position for different
   // normals and UVs. Share only bit-identical positions in the CPU depth copy.
@@ -794,33 +899,97 @@ function occluderShape(
   }
 }
 
-function kindOf(mesh: THREE.Object3D): string | undefined {
+type BoundedBatch = THREE.Mesh & {
+  isInstancedMesh?: boolean
+  isBatchedMesh?: boolean
+  boundingBox: THREE.Box3 | null
+  boundingSphere: THREE.Sphere | null
+  computeBoundingBox?: () => void
+  computeBoundingSphere?: () => void
+}
+
+function isBatchMesh(mesh: THREE.Mesh): boolean {
+  const b = mesh as BoundedBatch
+  return Boolean(b.isInstancedMesh || b.isBatchedMesh)
+}
+
+function boundsOf(mesh: THREE.Mesh): { box: THREE.Box3; sphere: THREE.Sphere } | null {
+  const b = mesh as BoundedBatch
+  if (b.isInstancedMesh || b.isBatchedMesh) {
+    if (b.boundingBox === null) b.computeBoundingBox?.()
+    if (b.boundingSphere === null) b.computeBoundingSphere?.()
+    const box = b.boundingBox
+    const sphere = b.boundingSphere
+    if (!box || !sphere || box.isEmpty() || !Number.isFinite(sphere.radius) || sphere.radius <= 0) {
+      return null
+    }
+    return { box, sphere }
+  }
+  const geometry = mesh.geometry
+  if (!geometry?.attributes?.position) return null
+  if (geometry.boundingBox === null) geometry.computeBoundingBox()
+  if (geometry.boundingSphere === null) geometry.computeBoundingSphere()
+  const box = geometry.boundingBox
+  const sphere = geometry.boundingSphere
+  if (!box || !sphere || box.isEmpty() || !Number.isFinite(sphere.radius) || sphere.radius <= 0) {
+    return null
+  }
+  return { box, sphere }
+}
+
+function kindOf(
+  mesh: THREE.Object3D,
+  liveKinds?: WeakMap<THREE.Object3D, string>,
+): string | undefined {
   for (let x: THREE.Object3D | null = mesh; x; x = x.parent) {
     const extras = x.userData as Extras
     if (extras.pascalId && extras.kind !== 'level') return extras.kind
+    const live = liveKinds?.get(x)
+    if (live) return live
   }
   return undefined
 }
 
-function opaque(mesh: THREE.Mesh): mesh is THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
-  const baked = mesh.userData.__bakedMaterial
-  return mesh.userData.slotId !== 'glass' && solid(mesh.material) && (!baked || solid(baked))
-}
-
 // The depth rasterizer covers a whole mesh with one winding rule, so it
 // cannot account for missing, transparent or differently sided groups.
-function solid(material: THREE.Material | THREE.Material[]) {
-  if (Array.isArray(material)) return false
+function materialOpaque(material: THREE.Material | THREE.Material[] | undefined): boolean {
+  if (!material || Array.isArray(material)) return false
   const m = material as THREE.MeshPhysicalMaterial
-  return (
-    m.visible &&
-    !m.transparent &&
-    m.opacity === 1 &&
-    !(m.transmission > 0) &&
-    !m.alphaTest &&
-    !m.userData.isGlass &&
-    m.side !== THREE.BackSide
+  if (m.transparent || m.opacity < 1 || m.transmission > 0 || m.alphaTest > 0) return false
+  if (
+    !m.visible ||
+    m.wireframe ||
+    m.alphaToCoverage ||
+    ('vertexNode' in m && m.vertexNode) ||
+    ('alphaTestNode' in m && m.alphaTestNode) ||
+    m.userData?.isGlass ||
+    m.userData?.isOpeningGlass ||
+    m.alphaMap ||
+    m.alphaHash ||
+    m.displacementMap ||
+    m.clippingPlanes?.length ||
+    m.side === THREE.BackSide ||
+    !m.depthWrite ||
+    ('positionNode' in m && m.positionNode) ||
+    ('opacityNode' in m && m.opacityNode) ||
+    ('maskNode' in m && m.maskNode)
   )
+    return false
+  return true
+}
+
+function opaque(mesh: THREE.Mesh): mesh is THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
+  const { drawRange, index, attributes } = mesh.geometry
+  if (
+    mesh.userData.slotId === 'glass' ||
+    mesh.userData.isOpeningGlass ||
+    mesh.morphTargetInfluences ||
+    drawRange.start !== 0 ||
+    drawRange.count < (index?.count ?? attributes.position?.count ?? Infinity)
+  )
+    return false
+  const baked = mesh.userData.__bakedMaterial as THREE.Material | THREE.Material[] | undefined
+  return materialOpaque(mesh.material) && (!baked || materialOpaque(baked))
 }
 
 function aspectOf(camera: THREE.Camera) {

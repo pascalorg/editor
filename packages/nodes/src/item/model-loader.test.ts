@@ -1,11 +1,20 @@
 import { afterAll, afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import {
+  clearMaterialCache,
+  drainTexturePrewarmQueue,
+  hasPendingTexturePrewarm,
+} from '@pascal-app/viewer'
+import {
+  BufferGeometry,
   Cache,
   DefaultLoadingManager,
+  Group,
   ImageBitmapLoader,
   LoadingManager,
-  type Mesh,
+  Mesh,
   MeshBasicMaterial,
+  MeshStandardMaterial,
+  Texture,
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
@@ -538,4 +547,43 @@ test('ItemGLTFLoader decodes required meshopt data without renderer configuratio
     0, 0, 0, 1, 0, 0, 0, 1, 0,
   ])
   expect(panel.userData.anchor).toBe('top')
+})
+
+test('ItemGLTFLoader enqueues decoded GLB mesh textures into the viewer prewarm queue', async () => {
+  clearMaterialCache()
+  const texA = new Texture({ complete: true, naturalWidth: 32, naturalHeight: 32 } as never)
+  texA.needsUpdate = true
+  const texB = new Texture({ complete: true, naturalWidth: 32, naturalHeight: 32 } as never)
+  texB.needsUpdate = true
+  const scene = new Group()
+  scene.add(
+    new Mesh(new BufferGeometry(), new MeshStandardMaterial({ map: texA, normalMap: texB })),
+  )
+  const loadSpy = spyOn(GLTFLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
+    onLoad({
+      animations: [],
+      asset: { version: '2.0' },
+      cameras: [],
+      parser: null as never,
+      scene,
+      scenes: [scene],
+      userData: {},
+    })
+  })
+  try {
+    expect(hasPendingTexturePrewarm()).toBe(false)
+    await load(new ItemGLTFLoader(undefined, []), 'https://example.test/textured-item.glb')
+    expect(hasPendingTexturePrewarm()).toBe(true)
+
+    const initialized: Texture[] = []
+    drainTexturePrewarmQueue(
+      { _initialized: true, initTexture: (tex: Texture) => initialized.push(tex) },
+      8,
+    )
+    expect(initialized).toEqual([texA, texB])
+    expect(hasPendingTexturePrewarm()).toBe(false)
+  } finally {
+    loadSpy.mockRestore()
+    clearMaterialCache()
+  }
 })

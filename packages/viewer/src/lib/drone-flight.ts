@@ -150,6 +150,9 @@ export function stepDroneFlight(
   }
 
   velocity.lerp(flightDesired, 1 - Math.exp(-step * DRONE_SMOOTHING))
+  if (flightDesired.lengthSq() === 0 && velocity.lengthSq() < 1e-6) {
+    velocity.set(0, 0, 0)
+  }
   camera.position.addScaledVector(velocity, step)
   camera.updateMatrixWorld(true)
 }

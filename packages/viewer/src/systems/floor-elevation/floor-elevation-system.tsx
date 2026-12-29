@@ -14,12 +14,28 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
 import type { Object3D } from 'three'
+import { useViewerEngine } from '../../components/viewer/viewer-island'
 import { withLiveTransform } from '../../lib/element-group-transform'
 
 type PositionedNode = AnyNode & {
   position?: [number, number, number]
   rotation?: [number, number, number] | number
 }
+
+type Definition = NonNullable<ReturnType<typeof nodeRegistry.forNode>>
+
+/** Milliseconds a frame may spend here when no engine shares out its work. */
+const UNSHARED_MS = 3.5
+
+/** Parts whose marks tell the system of their host to merge it again. */
+const MERGED_PARTS: ReadonlySet<string> = new Set(['roof-segment', 'stair-segment'])
+
+/** Whether this is the last system that reads the marks of a kind. */
+const consumesMarks = ({ capabilities, geometry, kind, renderer, system }: Definition) =>
+  !!(renderer || capabilities.floorPlaced) &&
+  !(geometry || (system && system.consumesDirty !== false)) &&
+  !MERGED_PARTS.has(kind) &&
+  (!capabilities.roofAccessory || !!capabilities.roofAccessory.dirtyHandledByOwnSystem)
 
 /**
  * Generic floor-elevation system.
@@ -37,11 +53,16 @@ type PositionedNode = AnyNode & {
  * Runs at priority 1 — before the priority-2 systems (`GeometrySystem`,
  * `ItemSystem`) so the dirty mark survives long enough for those to do
  * their own work. Kinds with no geometry/system have no downstream dirty
- * consumer, so this system clears their dirty mark after applying the lift,
- * at priority 2 like every other consumer: the node batch snapshots marks at
- * priority 1, and a mark cleared there could run before that snapshot.
+ * consumer, lifted or not, so this system clears their dirty mark, at
+ * priority 2 like every other consumer: the node batch snapshots marks at
+ * priority 1, and a mark cleared there could run before that snapshot. A
+ * scene counts as loading for as long as any mark stands.
+ *
+ * What was mounted or marked is lifted within the frame's budget and waits
+ * for the next frame past it.
  */
 export const FloorElevationSystem = () => {
+  const engine = useViewerEngine()
   const clearDirty = useScene((s) => s.clearDirty)
   const consumed = useMemo(() => new Set<AnyNodeId>(), [])
   const pending = useMemo(() => new Set<AnyNodeId>(), [])
@@ -53,7 +74,8 @@ export const FloorElevationSystem = () => {
         return
       }
       const node = useScene.document.get(id)
-      if (node && nodeRegistry.forNode(node)?.capabilities.floorPlaced) pending.add(id)
+      const def = node && nodeRegistry.forNode(node)
+      if (def && (def.capabilities.floorPlaced || consumesMarks(def))) pending.add(id)
     }
     for (const id of sceneRegistry.mounted.keys()) enqueue(id)
     const mounts = sceneRegistry.onMountChange(enqueue)
@@ -72,7 +94,7 @@ export const FloorElevationSystem = () => {
       poses()
     }
   }, [pending])
-  useFrame(() => {
+  useFrame(({ invalidate }) => {
     const dirtyNodes = useScene.getState().dirtyNodes
     // Nodes with a live preview (override / transform) are reapplied EVERY
     // frame, not only while dirty: the React commit that rebinds the group's
@@ -90,22 +112,23 @@ export const FloorElevationSystem = () => {
       if (!node) return
 
       const def = nodeRegistry.forNode(node)
-      const floorPlaced = def?.capabilities?.floorPlaced
-      if (!floorPlaced) return
+      if (!def) return
 
       const mesh = sceneRegistry.mounted.get(id) as Object3D | undefined
       if (!mesh || mesh.userData.compilerStandIn) return
+
+      // A mounted object still loading (a scripted column's artifact) keeps its mark, so
+      // scene-ready and bakes wait for it; settling marks the node dirty again.
+      const settled = def.capabilities.batchable?.settled?.(mesh.userData) ?? true
+      if (settled && dirtyNodes.has(id) && consumesMarks(def)) consumed.add(id)
+
+      const { floorPlaced } = def.capabilities
+      if (!floorPlaced) return
 
       const liveTransform = useDrawnTransforms.getState().get(id)
       const effectiveNode = withLiveTransform(getDrawnNode(node as AnyNode), liveTransform)
       const position = (effectiveNode as PositionedNode).position
       if (!position) return
-
-      // A mounted object still loading (a scripted column's artifact) keeps its mark, so
-      // scene-ready and bakes wait for it; settling marks the node dirty again.
-      const settled = def.capabilities?.batchable?.settled?.(mesh.userData) ?? true
-      const ownsDirty = def.geometry || (def.system && def.system.consumesDirty !== false)
-      if (!ownsDirty && dirtyNodes.has(id) && settled) consumed.add(id)
 
       // `applies === false` means the kind opts OUT of floor stacking for this
       // node: its Y belongs to a host frame (a wall/ceiling-mounted item, a
@@ -140,12 +163,20 @@ export const FloorElevationSystem = () => {
       mesh.position.y = visualPosition[1]
     }
 
-    for (const id of overrides.keys())
-      if (sceneRegistry.mounted.has(id)) pending.add(id as AnyNodeId)
-    for (const id of transforms.keys())
-      if (sceneRegistry.mounted.has(id)) pending.add(id as AnyNodeId)
-    for (const id of pending) applyLift(id)
-    pending.clear()
+    for (const id of new Set([...overrides.keys(), ...transforms.keys()]) as Set<AnyNodeId>) {
+      pending.delete(id)
+      if (sceneRegistry.mounted.has(id)) applyLift(id)
+    }
+    const budget = engine?.frameBudget
+    const deadline = performance.now() + UNSHARED_MS
+    for (const id of pending) {
+      if (!(budget ? budget.tryStart('floor') : performance.now() < deadline)) {
+        invalidate()
+        break
+      }
+      pending.delete(id)
+      applyLift(id)
+    }
   }, 1)
 
   useFrame(() => {

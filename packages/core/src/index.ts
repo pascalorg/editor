@@ -124,6 +124,7 @@ export type {
 export { emitter, eventSuffixes } from './events/bus'
 export {
   isCaptureSessionOn,
+  isFullDetailCaptureSessionOn,
   subscribeCaptureSessions,
 } from './events/capture-sessions'
 export {
@@ -131,8 +132,13 @@ export {
   holdHiddenWallPointerEvents,
 } from './events/hidden-wall-pointer-hold'
 export {
+  activeItemAnimationCount,
+  clearActiveItemAnimations,
   type ItemClipEntry,
+  isItemAnimationActive,
   itemClipRegistry,
+  setItemAnimationActive,
+  subscribeItemPlayback,
 } from './hooks/scene-registry/item-clip-registry'
 export { sceneRegistry } from './hooks/scene-registry/scene-registry'
 export {
@@ -615,6 +621,14 @@ export {
 export { hierarchyCycleErrors, wouldCreateHierarchyCycle } from './lib/hierarchy'
 export { type CutPublisher, cutRing, cutsOnHost, throughCut } from './lib/host-cuts'
 export { ITEM_FALLBACK_ICON, itemFloorPlanUrl, itemThumbnailUrl } from './lib/item-images'
+export {
+  kelvinToLinear,
+  LAMP_OPTICS,
+  type LampOptic,
+  type LampWords,
+  lampIntensityAt,
+  lampOpticOf,
+} from './lib/lamp-optics'
 export {
   buildLawn,
   buildLawnChunk,
