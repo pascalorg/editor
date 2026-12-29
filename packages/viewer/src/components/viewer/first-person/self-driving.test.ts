@@ -56,16 +56,19 @@ const reaches = (car: CarPose) =>
 function pedal(from: CarPose, probe: Probe, way: 1 | -1, seconds = 2, dt = 1 / 60, boost = false) {
   let state = createDrivingState(from)
   let highest = state.position[1]
+  let emergencyStops = 0
   for (let i = 0; i < seconds / dt; i++) {
+    const prevSpeed = Math.abs(state.speed)
     const clear =
       way > 0
         ? { clearAhead: probe.clearance(state, 1) }
         : { clearBehind: probe.clearance(state, -1) }
     const pedals = { throttle: way > 0 ? 1 : 0, brake: way > 0 ? 0 : 1, steer: 0, boost }
     state = stepDrivingPhysics(state, { ...pedals, ...clear, ...probe.ground(state) }, dt)
+    if (prevSpeed > 1 && Math.abs(state.speed) < 0.01) emergencyStops += 1
     highest = Math.max(highest, state.position[1])
   }
-  return { state, highest }
+  return { state, highest, emergencyStops }
 }
 
 /** The arrival as the controller runs it: put on the ground at the gates, then driven by itself. */
@@ -345,12 +348,23 @@ describe('what its driver may drive over', () => {
           [1, 0],
           [-1, Math.PI],
         ] as const) {
-          const up = pedal({ position: [-4, 0, 26], yaw }, probe, way, 8, dt).state
-          expect(up.position[2]).toBeLessThan(6)
-          expect(up.position[1]).toBeCloseTo(rise, 2)
-          const down = pedal({ position: [-4, rise, 6], yaw: Math.PI - yaw }, probe, way, 8, dt)
-          expect(down.state.position[2]).toBeGreaterThan(25)
-          expect(down.state.position[1]).toBeCloseTo(0, 2)
+          for (const boost of [false, true]) {
+            const up = pedal({ position: [-4, 0, 26], yaw }, probe, way, 8, dt, boost)
+            expect(up.emergencyStops).toBe(0)
+            expect(up.state.position[2]).toBeLessThan(6)
+            expect(up.state.position[1]).toBeCloseTo(rise, 2)
+            const down = pedal(
+              { position: [-4, rise, 6], yaw: Math.PI - yaw },
+              probe,
+              way,
+              8,
+              dt,
+              boost,
+            )
+            expect(down.emergencyStops).toBe(0)
+            expect(down.state.position[2]).toBeGreaterThan(25)
+            expect(down.state.position[1]).toBeCloseTo(0, 2)
+          }
         }
       }
     }

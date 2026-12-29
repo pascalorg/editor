@@ -107,10 +107,12 @@ export function clearanceOf(cast: Cast, state: DrivingState, way: 1 | -1) {
     const [x, , z] = point(metres, 0, 0)
     return nextFloor(cast, known, bare, x, z)
   }
-  // Follow the floor smoothly from the car's center out to its nose so a short ramp under the hood
-  // climbs gradually without needing slack over missing floor samples.
-  let noseHeight = state.position[1]
-  let noseBare = 0
+  // Anchor at the real road height under the car's center (the damped chassis height lags behind
+  // steep uphill ramps by >25 cm), then follow the floor smoothly out to the nose.
+  const under = floorAhead(state.position[1], 0, -NOSE)
+  let noseHeight =
+    Math.abs(under.height - state.position[1]) < 0.8 ? under.height : state.position[1]
+  let noseBare = under.bare
   let sheer = Number.POSITIVE_INFINITY
   for (let m = -NOSE + FLOOR_STEP; m <= 1e-6; m += FLOOR_STEP) {
     const step = floorAhead(noseHeight, noseBare, m)
