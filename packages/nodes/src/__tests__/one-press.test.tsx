@@ -720,7 +720,7 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'editor/src/components/editor/handles/handle-arrow.tsx': [0, 1, 'a controller'],
   // The panels, and the camera.
   'editor/src/components/editor/custom-camera-controls.tsx': [2, 0, 'the camera'],
-  'editor/src/components/editor/floorplan-panel.tsx': [3, 5, 'a marquee'],
+  'editor/src/components/editor/floorplan-panel.tsx': [3, 4, 'a marquee'],
   'editor/src/components/editor/index.tsx': [6, 0, 'panels resized'],
   'editor/src/components/editor/editor-layout-v2.tsx': [2, 0, 'panels resized'],
   'editor/src/components/editor/bottom-sheet.tsx': [0, 1, 'a panel'],

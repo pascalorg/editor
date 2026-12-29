@@ -63,6 +63,10 @@ export function compiledSurfaceHits(
 // Keep tool previews tracking camera navigation at 10 Hz without querying every move.
 const CAMERA_DRAG_MOVE_INTERVAL_MS = 100
 
+let reader: ((event: PointerEvent) => GridEvent | null) | null = null
+/** What the grid reads for a pointer event on the canvas: the same reading its own events carry. */
+export const gridEventAt = (event: PointerEvent) => reader?.(event) ?? null
+
 /**
  * Custom grid events hook that uses manual raycasting instead of mesh events.
  * This ensures grid events work even when other meshes block pointer events with stopPropagation.
@@ -294,13 +298,14 @@ export function useGridEvents(gridY: number) {
         lastEvent ?? ({ position: [0, 0, 0], localPosition: [0, 0, 0] } as GridEvent),
       )
     }
-    const emit = (suffix: EventSuffix, nativeEvent: MouseEvent | PointerEvent) => {
+    let latest: { of: Event; event: GridEvent | null } | null = null
+    const read = (nativeEvent: MouseEvent | PointerEvent) => {
+      if (latest?.of !== nativeEvent) latest = { of: nativeEvent, event: project(nativeEvent) }
+      return latest.event
+    }
+    const project = (nativeEvent: MouseEvent | PointerEvent): GridEvent | null => {
       const point = getIntersection(nativeEvent)
-      if (!point) {
-        leave()
-        if (suffix === 'click' || suffix === 'double-click') nativeEvent.preventDefault()
-        return
-      }
+      if (!point) return null
 
       // Convert world-space point to building-local for tools that live inside a building.
       const scope = useInteractionScope.getState().scope
@@ -341,8 +346,7 @@ export function useGridEvents(gridY: number) {
         ? toLocal(origin.clone().add(direction)).sub(localRayOrigin).normalize()
         : direction.clone()
 
-      const eventKey = `grid:${suffix}` as `grid:${EventSuffix}`
-      const payload: GridEvent = {
+      return {
         localFrameId: buildingMesh ? (buildingId ?? undefined) : undefined,
         position: [point.point.x, point.point.y, point.point.z],
         localPosition: [localPoint.x, localPoint.y, localPoint.z],
@@ -366,11 +370,22 @@ export function useGridEvents(gridY: number) {
           : undefined,
         nativeEvent: nativeEvent as any, // Type compatibility with ThreeEvent
       }
-
+    }
+    const emit = (suffix: EventSuffix, nativeEvent: MouseEvent | PointerEvent) => {
+      const payload = read(nativeEvent)
+      if (!payload) {
+        leave()
+        if (suffix === 'click' || suffix === 'double-click') nativeEvent.preventDefault()
+        return
+      }
       lastEvent = payload
       if (!navigating(nativeEvent)) entered = true
-      emitter.emit(eventKey, payload)
+      emitter.emit(`grid:${suffix}` as `grid:${EventSuffix}`, payload)
     }
+    // While the camera moves it is read as often as the grid's own moves are.
+    const readNow = (event: PointerEvent) =>
+      useViewer.getState().cameraDragging ? lastEvent : read(event)
+    reader = readNow
 
     let press: { x: number; y: number; blocked: boolean } | null = null
     let space = false
@@ -497,6 +512,7 @@ export function useGridEvents(gridY: number) {
     canvas.addEventListener('contextmenu', handleContextMenu)
 
     return () => {
+      if (reader === readNow) reader = null
       stopMount()
       unsubscribe()
       stopViewer()

@@ -15,8 +15,10 @@ import { swallowNextClick } from './swallow-click'
 export type BrushConsumer<S, P> = {
   /** Diagnostics and the history label. */
   kind: string
-  /** The interaction scope the stroke holds while it is live. */
-  scope: 'painting' | 'sculpting'
+  /** The interaction scope the stroke holds while it is live, if it steps other controls back. */
+  scope?: 'painting' | 'sculpting'
+  /** Hears presses made with Shift, Ctrl or Meta held as well; else they start nothing. */
+  modified?: boolean
   /** The first sample of a press; null refuses it (the consumer says why). */
   start(point: P, press: BrushPress): S | null
   /**
@@ -28,13 +30,21 @@ export type BrushConsumer<S, P> = {
   preview(state: S): GesturePreview
   /**
    * The camera moved under a held brush (a drag, a pinch or a wheel zoom, with or without pointer
-   * motion); samples are skipped meanwhile, and the next one must not join the last.
+   * motion); samples are skipped meanwhile, and the next one must not join the last. True: the
+   * stroke does not mind, and goes on sampling.
    */
-  cameraMoved?(state: S): void
+  cameraMoved?(state: S): boolean | void
   /** The stroke no longer applies (its target changed or went away). */
   stale?(state: S): boolean
+  /**
+   * The owning pointer let go at `point`, or Enter was pressed: write the stroke, drop it, or go
+   * on as if nothing happened. By default a release writes and Enter does nothing.
+   */
+  settle?(state: S, how: 'release' | 'finish', point: P | null): 'commit' | 'drop' | 'ignore'
   /** The one authored write, as one undo step. */
   commit(state: S, tx: DocumentTx): void
+  /** The write is done and the stroke has ended. */
+  committed?(state: S): void
   /** Runs once when the stroke ends, however it ends. */
   end?(state: S): void
 }
@@ -58,8 +68,10 @@ export type BrushGesture<S, P> = {
   /** A press: starts a stroke, or abandons the live one for a second pointer (pinch). */
   down(press: BrushPress, point: P | null, capture?: CaptureTarget): 'begin' | 'abandon' | 'ignore'
   move(pointerId: number, point: P | null): 'apply' | 'skip' | 'ignore'
-  /** The owning pointer's release commits once; any other release is ignored. */
-  up(pointerId: number): boolean
+  /** The owning pointer's release ends the stroke once; any other release is ignored. */
+  up(pointerId: number, point?: () => P | null): boolean
+  /** Enter: whether it ended the stroke. */
+  finish(): boolean
   /** The browser took the pointer away: abandon, never commit. */
   pointerCancel(pointerId: number): boolean
   lostCapture(pointerId: number): boolean
@@ -100,6 +112,19 @@ export function createBrushGesture<S, P>(
     running.cancel()
     return true
   }
+  const settle = (how: 'release' | 'finish', point: P | null) => {
+    if (state === null || !running) return false
+    const stroke = state
+    const outcome =
+      consumer.settle?.(stroke, how, point) ?? (how === 'release' ? 'commit' : 'ignore')
+    if (outcome === 'ignore') return false
+    if (outcome === 'drop') running.end()
+    else {
+      running.commit()
+      consumer.committed?.(stroke)
+    }
+    return true
+  }
 
   return {
     get state() {
@@ -122,9 +147,7 @@ export function createBrushGesture<S, P>(
       }
       if (
         press.button !== 0 ||
-        press.ctrlKey ||
-        press.metaKey ||
-        press.shiftKey ||
+        (!consumer.modified && (press.ctrlKey || press.metaKey || press.shiftKey)) ||
         point === null ||
         cameraDragging()
       )
@@ -146,7 +169,7 @@ export function createBrushGesture<S, P>(
         },
         {
           kind: consumer.kind,
-          scope: { kind: consumer.scope },
+          scope: consumer.scope && { kind: consumer.scope },
           stale: () => consumer.stale?.(started) ?? false,
           onEnd: () => {
             unwatch?.()
@@ -169,18 +192,16 @@ export function createBrushGesture<S, P>(
         state === null
       )
         return 'ignore'
-      if (cameraDragging()) {
-        consumer.cameraMoved?.(state)
-        return 'skip'
-      }
+      if (cameraDragging() && !consumer.cameraMoved?.(state)) return 'skip'
       return point === null ? 'skip' : apply(point)
     },
-    up(pointerId) {
-      if (strokePointerAction({ event: 'up', pointerId, ownerPointerId: owner }) !== 'commit')
-        return false
-      running?.commit()
-      return true
+    up(pointerId, point) {
+      return (
+        strokePointerAction({ event: 'up', pointerId, ownerPointerId: owner }) === 'commit' &&
+        settle('release', (consumer.settle && point?.()) ?? null)
+      )
     },
+    finish: () => settle('finish', null),
     pointerCancel(pointerId) {
       return strokePointerAction({ event: 'cancel', pointerId, ownerPointerId: owner }) ===
         'abandon'
@@ -234,7 +255,7 @@ export function installBrushInput<S, P>(args: {
   const up = (event: PointerEvent) => {
     // The click of the release that ended a stroke is part of the stroke: it must not select or
     // enter what lies under it, in either view.
-    if (gesture.up(event.pointerId)) swallowNextClick(event)
+    if (gesture.up(event.pointerId, () => args.point(event, gesture.state))) swallowNextClick(event)
   }
   const pointerCancel = (event: PointerEvent) => {
     gesture.pointerCancel(event.pointerId)
@@ -248,7 +269,9 @@ export function installBrushInput<S, P>(args: {
     gesture.cancel()
   }
   const keyDown = (event: KeyboardEvent) => {
-    if (event.code === 'Space' && !isTypingTarget(event.target)) space = true
+    if (isTypingTarget(event.target)) return
+    if (event.code === 'Space') space = true
+    if (event.key === 'Enter') gesture.finish()
   }
   const keyUp = (event: KeyboardEvent) => {
     if (event.code === 'Space') space = false

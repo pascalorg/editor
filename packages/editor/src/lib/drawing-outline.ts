@@ -19,6 +19,7 @@ import {
 import { create } from 'zustand'
 import useEditor from '../store/use-editor'
 import { CONTINUATION_PROFILES, continuationContextOf } from './continuation'
+import type { DrawingRecipe } from './drawing-recipe'
 
 export type OutlineSource = DrawnOutline['source']
 
@@ -47,6 +48,10 @@ export type DrawingOutlineExtension = {
   joins?: boolean
   /** What Tab does before anything is typed: opens the angle, or steps the next leg by 15° (default). */
   tab?: 'angle' | 'ray'
+  /** Drawn by one held stroke instead, while the kind's `toolReady` says no to an outline. */
+  recipe?: DrawingRecipe<any>
+  /** The recipe paints what is stored under this brush; without one it draws a new node. */
+  brush?: { radius: () => number; color: () => string }
 }
 export const DRAWING_OUTLINE_EXTENSION_KEY = 'pascal:editor/drawing-outline'
 
@@ -67,7 +72,7 @@ export const useDrawingOutline = create<DrawingOutlineState>((set) => ({
   reset: () => set((state) => (state.turned ? { turned: false } : state)),
 }))
 
-function outlineExtension(kind: string): DrawingOutlineExtension | undefined {
+export function outlineExtension(kind: string): DrawingOutlineExtension | undefined {
   return nodeRegistry.get(kind)?.extensions?.[DRAWING_OUTLINE_EXTENSION_KEY] as
     | DrawingOutlineExtension
     | undefined

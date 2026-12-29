@@ -142,7 +142,7 @@ async function openPlan(Mode: typeof StrictMode) {
       }
       await act(async () => {
         target.dispatchEvent(
-          (type.startsWith('pointer')
+          (type.includes('pointer')
             ? new dom.PointerEvent(type, { pointerId: 1, ...init } as never)
             : new dom.MouseEvent(type, init as never)) as never,
         )

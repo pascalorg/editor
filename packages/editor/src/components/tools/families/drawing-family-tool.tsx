@@ -29,7 +29,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useMemo,
   useSyncExternalStore,
 } from 'react'
 import { Matrix4, Vector3 } from 'three'
@@ -55,6 +54,7 @@ import {
   drawingOutlineTab,
   drawingOutlineTurns,
   drawsByPoints,
+  outlineExtension,
   subscribeToDrawingOutline,
   useDrawingOutline,
 } from '../../../lib/drawing-outline'
@@ -109,6 +109,7 @@ import { PlacementDimensionGuides } from '../shared/placement-dimension-guides'
 import { PlacementTypingEntry } from '../shared/placement-typing-entry'
 import { ToolPreviewLine } from '../shared/tool-preview-line'
 import { GeometryPreview } from './family-geometry-preview'
+import { CanvasStroke } from './stroke-tool'
 
 const identity = {
   position: [0, 0, 0] as [number, number, number],
@@ -126,13 +127,8 @@ function typedLeg(): { length: number | null; heading: number | null } {
   return { length, heading }
 }
 
-const lazyKindTools = new WeakMap<object, ComponentType>()
-
-/**
- * Whether a drawing kind is drawing its outline. A kind whose tool is not ready (a lawn
- * set to paint) hands both views to its own tool; readiness follows the kind's tool options.
- */
-export function useDrawingFamilyReady(definition: AnyNodeDefinition | undefined): boolean {
+/** Something read from a kind's tool options, or from the editor's own modes, kept up to date. */
+export function useToolOptions<T>(definition: AnyNodeDefinition | undefined, read: () => T): T {
   const options = definition?.toolOptions
   // One subscription per definition: a fresh callback each render would resubscribe every option.
   const subscribe = useCallback(
@@ -148,34 +144,50 @@ export function useDrawingFamilyReady(definition: AnyNodeDefinition | undefined)
     },
     [options],
   )
-  const read = () => definition?.toolReady?.() ?? true
   return useSyncExternalStore(subscribe, read, read)
+}
+
+/**
+ * Whether a drawing kind is drawing its outline. One whose tool is not ready (a lawn set to paint)
+ * is drawn by a held stroke in both views; readiness follows the kind's tool options.
+ */
+export const useDrawingFamilyReady = (definition: AnyNodeDefinition | undefined): boolean =>
+  useToolOptions(definition, () => definition?.toolReady?.() ?? true)
+
+/** The node a kind is drawn in: the one of its scope that holds what is selected. */
+export function drawingParentId(
+  definition: AnyNodeDefinition | undefined,
+  {
+    levelId,
+    buildingId,
+    of,
+  }: { levelId?: string | null; buildingId?: string | null; of?: string | null },
+): string | null {
+  const parentKind = definition?.floorplanScope ?? 'level'
+  const get = (id: string) => useScene.document.get(id as AnyNodeId)
+  let id =
+    of ??
+    levelId ??
+    buildingId ??
+    useScene.getState().rootNodeIds.find((root) => get(root)?.type === parentKind) ??
+    null
+  while (id && get(id)?.type !== parentKind) id = get(id)?.parentId ?? null
+  return id
 }
 
 /** Both adapters mount this controller; only the visible input owner subscribes. */
 export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) {
   const tool = useEditor((s) => s.tool)
+  const levelId = useViewer((s) => s.selection.levelId)
   const drawingHole = useDrawnHole()
   const definition = drawingHole ? undefined : nodeRegistry.get(tool ?? '')
   const ready = useDrawingFamilyReady(definition)
-  const KindTool = useMemo(() => {
-    const load = definition?.tool
-    if (!load) return null
-    const cached = lazyKindTools.get(load)
-    if (cached) return cached
-    const next = lazy(load as () => Promise<{ default: ComponentType }>)
-    lazyKindTools.set(load, next)
-    return next
-  }, [definition])
   useDrawnSurfaceStorey()
-  if (!ready) {
-    // The plan view mounts the kind's floor-plan tool itself (`floorplan-registered-tool-layer`).
-    return headless || !KindTool ? null : (
-      <Suspense fallback={null}>
-        <KindTool />
-      </Suspense>
+  if (!ready)
+    // The plan view mounts its own side of the stroke (`floorplan-registered-tool-layer`).
+    return headless || !tool || !outlineExtension(tool)?.recipe ? null : (
+      <CanvasStroke key={`${tool}:${levelId}`} kind={tool} />
     )
-  }
   return (
     <>
       {!headless && <DrawingSurfaceCorners />}
@@ -326,18 +338,8 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     if (holeId && (family.family !== 'draw-area' || !family.options.holes || !node)) return
     const parentKind = definition.floorplanScope ?? 'level'
     const groundScoped = parentKind === 'site'
-    let parentId: string | null =
-      node?.parentId ??
-      levelId ??
-      buildingId ??
-      useScene
-        .getState()
-        .rootNodeIds.find((id) => useScene.document.get(id)?.type === parentKind) ??
-      null
-    while (parentId && useScene.document.get(parentId)?.type !== parentKind)
-      parentId = useScene.document.get(parentId)?.parentId ?? null
+    const parentId = drawingParentId(definition, { of: node?.parentId, levelId, buildingId })
     if (!parentId) return
-    const drawingParentId = parentId
     let space = false
     let rightPress: { x: number; y: number; time: number } | null = null
     let last: DrawingInput | null = null
@@ -347,9 +349,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     const line = !holeId && !joins && !!definition.pointSnap
     const rides = joins || line
     const captureTargets = () =>
-      below
-        ? outlineSnapTargets(drawingParentId)
-        : drawingSnapTargets(drawingParentId, holeId ?? undefined)
+      below ? outlineSnapTargets(parentId) : drawingSnapTargets(parentId, holeId ?? undefined)
     let targets = captureTargets()
     let highlighted = ''
     const highlight = (ids: readonly string[] = []) => {
@@ -374,7 +374,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         ...useEditor.getState().toolDefaults[tool!],
         id: generateId(definition.kind),
         type: definition.kind,
-        parentId: drawingParentId,
+        parentId,
       }) as AnyNode)
     /** How high the surface a hole is cut in lies. */
     const holeHeight = () =>
@@ -384,8 +384,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
     // The pointer is read on the surface being cut, not on the floor behind it.
     const publishHoleSurface = ([x, , z]: readonly [number, number, number] = [0, 0, 0]) => {
       const parent =
-        worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(drawingParentId) ??
-        identity
+        worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(parentId) ?? identity
       publishPlacementSurface(
         new Vector3(...transformPoint(parent, [x, holeHeight(), z])),
         new Vector3(0, 1, 0),
@@ -402,16 +401,15 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         if (!rides) clearPlacementSurface()
       } else if (groundScoped && next.cursor) {
         const nodes = useScene.getState().nodes
-        const parent =
-          worldPoses(nodes, { explicitParents: true }).pose(drawingParentId) ?? identity
-        const point = transformPoint(parent, familyGroundPoint(nodes[drawingParentId], next.cursor))
+        const parent = worldPoses(nodes, { explicitParents: true }).pose(parentId) ?? identity
+        const point = transformPoint(parent, familyGroundPoint(nodes[parentId], next.cursor))
         publishPlacementSurface(new Vector3(...point), new Vector3(0, 1, 0), 'surface')
       }
       let reasonAt: [number, number, number] | null = null
       if (next && !next.valid && next.cursor && levelId) {
         const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
         const from = relativeSurfaceFrame(
-          poses.pose(drawingParentId) ?? identity,
+          poses.pose(parentId) ?? identity,
           poses.pose(levelId) ?? identity,
         )
         const [x, y, z] = next.cursor
@@ -440,7 +438,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       const { create } = family
       if (!create)
         throw new Error(`"${definition.kind}" joins what it draws and has no plan for it.`)
-      const snapEnd = joinedEndSnapper(definition.kind, drawingParentId)
+      const snapEnd = joinedEndSnapper(definition.kind, parentId)
       return createRunController<DrawnRunPlane>({
         source: source as RunSource,
         seed,
@@ -460,7 +458,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
             length: input.length,
             heading: input.heading,
           }),
-        covered: (start, end) => goesAlongJoined(definition.kind, drawingParentId, start, end),
+        covered: (start, end) => goesAlongJoined(definition.kind, parentId, start, end),
         baseAt: (point, targetIds) => drawnRunPlane(point, targetIds, runEvent),
         pull: () => {
           const { pull } = useDrawingPull.getState()
@@ -497,7 +495,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
                 turned: () => useDrawingOutline.getState().turned,
                 ...(!holeId && {
                   advice: (point) =>
-                    drawingOutlineAdvice(tool!, drawingParentId, useScene.getState().nodes, point),
+                    drawingOutlineAdvice(tool!, parentId, useScene.getState().nodes, point),
                 }),
               },
         onPreview: show,
@@ -604,21 +602,17 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
       // A leg going straight up or down takes its height from the pointer, wherever that is.
       const rises = 'rising' in controller && controller.rising()
       const onStorey =
-        drawingParentId === levelId && !holeId && !rises
-          ? storeySurfacePoint(event, drawingParentId, nodes)
+        parentId === levelId && !holeId && !rises
+          ? storeySurfacePoint(event, parentId, nodes)
           : null
       const local =
         onStorey?.point ??
         relativeSurfaceFrame(
           {
             ...identity,
-            position: familySurfacePoint(
-              event,
-              groundScoped ? nodes[drawingParentId] : undefined,
-              nodes,
-            ),
+            position: familySurfacePoint(event, groundScoped ? nodes[parentId] : undefined, nodes),
           },
-          worldPoses(nodes, { explicitParents: true }).pose(drawingParentId) ?? identity,
+          worldPoses(nodes, { explicitParents: true }).pose(parentId) ?? identity,
         ).position
       /**
        * What a shape started here lies on: the slab under the pointer, else the surface of the storey
@@ -626,7 +620,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
        */
       let storeyElevation: number | null = null
       const floor = () => {
-        const storeyId = levelId ?? drawingParentId
+        const storeyId = levelId ?? parentId
         const surface = spatialGridManager.getPointedSupportSurface(
           storeyId,
           [local[0], 1_000_000, local[2]],
@@ -642,7 +636,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         if (holeId) support = holeHeight()
         else if (useEditor.getState().toolDefaults[tool!]?.recessed) support = 0
         else if (family.options.elevation === 'ground' && groundScoped) {
-          support = familyGroundPoint(nodes[drawingParentId], local)[1]
+          support = familyGroundPoint(nodes[parentId], local)[1]
         } else if (family.options.elevation === 'ground') {
           support = floor()
         } else if (family.options.elevation === 'ceiling') {
@@ -655,7 +649,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         screenY: native?.clientY,
         magnetic: isMagneticSnapActive(),
         point: local,
-        pointer: storeyPointer(event, drawingParentId, nodes),
+        pointer: storeyPointer(event, parentId, nodes),
         supportElevation: support,
         storeyElevation,
         gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,

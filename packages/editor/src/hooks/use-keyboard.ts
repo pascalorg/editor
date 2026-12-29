@@ -22,7 +22,7 @@ import {
 import { turnGroup } from '../components/editor/group-session'
 import { steppedRotation } from '../components/tools/item/placement-math'
 import { GROUP_ROTATE_DRAG_LABEL } from '../lib/contextual-help'
-import { keyCyclableContinuationContext } from '../lib/continuation'
+import { keyCyclableContinuationContext, nextShape } from '../lib/continuation'
 import { resolveDirectManipulationNode } from '../lib/direct-manipulation'
 import { DATA_VIEW, isSceneView } from '../lib/editor-views'
 import { movesAsDrawing } from '../lib/gizmo-handles'
@@ -460,15 +460,11 @@ export const useKeyboard = ({
         !e.altKey
       ) {
         const context = getActiveContinuationContext()
-        if (context === 'fence') {
+        const { getContinuation, setContinuation } = useEditor.getState()
+        const shape = context && nextShape(context, getContinuation(context))
+        if (context && shape) {
           e.preventDefault()
-          const current = useEditor.getState().getContinuation('fence')
-          useEditor
-            .getState()
-            .setContinuation(
-              'fence',
-              current === 'curved' ? 'freehand' : current === 'freehand' ? 'continuous' : 'curved',
-            )
+          setContinuation(context, shape)
           sfxEmitter.emit('sfx:grid-snap')
           return
         }
@@ -486,18 +482,11 @@ export const useKeyboard = ({
         const context = keyCyclableContinuationContext(getActiveContinuationContext())
         if (context) {
           e.preventDefault()
-          if (context === 'fence') {
-            const current = useEditor.getState().getContinuation('fence')
-            if (current !== 'curved' && current !== 'freehand') {
-              useEditor
-                .getState()
-                .setContinuation('fence', current === 'single' ? 'continuous' : 'single')
-              sfxEmitter.emit('sfx:grid-snap')
-            }
-            return
-          }
-          useEditor.getState().cycleContinuation(context)
-          sfxEmitter.emit('sfx:grid-snap')
+          const { cycleContinuation, getContinuation } = useEditor.getState()
+          const before = getContinuation(context)
+          cycleContinuation(context)
+          if (useEditor.getState().getContinuation(context) !== before)
+            sfxEmitter.emit('sfx:grid-snap')
           return
         }
       }

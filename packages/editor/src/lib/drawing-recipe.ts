@@ -1,0 +1,165 @@
+import {
+  type AnyNode,
+  type AnyNodeId,
+  generateId,
+  type PlacementEditPlan,
+  placementEditChanges,
+  placementEditPreview,
+  useScene,
+} from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
+import useEditor from '../store/use-editor'
+import useFenceCurveDraft from '../store/use-fence-curve-draft'
+import usePlacementPreview from '../store/use-placement-preview'
+import type { BrushConsumer, BrushPress } from './brush-gesture'
+import { triggerSFX } from './sfx-bus'
+
+type Point = [number, number]
+
+/** What one input makes of the scene. An edit of stored nodes alone places none of its own. */
+export type DrawingEdit = Omit<PlacementEditPlan, 'node'> & { node?: AnyNode }
+
+export type DrawingRecipeInput<S> = {
+  /**
+   * `press`, `sample` and `release` are the pointer's, `finish` is Enter, `interrupt` a camera move
+   * under the held pointer, and `replan` asks for the same stroke again after someone's edit.
+   */
+  action: 'press' | 'sample' | 'release' | 'finish' | 'interrupt' | 'replan'
+  /** In the frame of the parent the kind is drawn in; the last one heard, where none comes along. */
+  point: Point
+  parentId: string | null
+  nodes: Readonly<Record<string, AnyNode>>
+  /** The kind's own tool options, as they are picked. */
+  options: Readonly<Record<string, string>>
+  /** What was held at the press; empty after it. */
+  modifiers: Pick<BrushPress, 'shiftKey' | 'ctrlKey' | 'metaKey'>
+  /** What the last accepted reply handed on; null at the press. */
+  state: S | null
+  /** The id of a new node of this kind, the same one through the whole stroke. */
+  id: (kind: string) => string
+}
+
+export type DrawingRecipeReply<S> =
+  /** Nothing changes. `full`: nor will it for any later sample, so the stroke keeps what it has. */
+  | { accepted: false; refusal?: string; full?: boolean }
+  | {
+      accepted: true
+      /** Shown while drawing, and written by a release or a finish; without one those drop it. */
+      edit?: DrawingEdit
+      /** What the next input goes on from, with the points drawn so far where others may see them. */
+      next: { state: S; points?: readonly Point[] } | null
+      /** Said beside the cursor until the next accepted input. */
+      notice?: string
+      /** Written, it ends the tool. */
+      leave?: boolean
+    }
+
+/** How a kind is drawn by one held stroke: a pure answer to each input. The tool does the rest. */
+export type DrawingRecipe<S = unknown> = (input: DrawingRecipeInput<S>) => DrawingRecipeReply<S>
+
+type Accepted = Extract<DrawingRecipeReply<unknown>, { accepted: true }>
+type Stroke = {
+  point: Point
+  reply: Accepted
+  state: unknown
+  /** The scene the reply was planned from. */
+  nodes: Readonly<Record<string, AnyNode>>
+  ids: Map<string, string>
+  written: boolean
+}
+
+/** One stroke of a recipe on the shared brush gesture. */
+export function recipeStroke({
+  kind,
+  recipe,
+  parentId,
+  paints = false,
+  options = () => ({}),
+  say = () => {},
+}: {
+  kind: string
+  recipe: DrawingRecipe<any>
+  parentId: string | null
+  /** It paints what is stored under a brush of its own; else it draws a new node, shown as drawn. */
+  paints?: boolean
+  options?: () => Record<string, string>
+  say?: (message: string | null) => void
+}): BrushConsumer<Stroke, Point> {
+  const ask = (
+    stroke: Stroke,
+    action: DrawingRecipeInput<unknown>['action'],
+    point = stroke.point,
+    { shiftKey, ctrlKey, metaKey }: DrawingRecipeInput<unknown>['modifiers'] = {},
+  ) => {
+    const { nodes } = useScene.getState()
+    const reply = recipe({
+      ...{ action, point, parentId, nodes, state: stroke.state, options: options() },
+      modifiers: { shiftKey, ctrlKey, metaKey },
+      id: (of) => {
+        if (!stroke.ids.has(of)) stroke.ids.set(of, generateId(of))
+        return stroke.ids.get(of)!
+      },
+    })
+    if (reply.accepted)
+      Object.assign(stroke, { point, reply, nodes, state: reply.next?.state ?? stroke.state })
+    else if (reply.refusal) say(reply.refusal)
+    return reply
+  }
+  const isCurrent = (stroke: Stroke) =>
+    stroke.nodes === useScene.getState().nodes || ask(stroke, 'replan').accepted
+  return {
+    kind: `draw-${kind}`,
+    scope: paints ? 'painting' : undefined,
+    modified: true,
+    start(point, press) {
+      const stroke = { point, ids: new Map(), state: null, written: false } as unknown as Stroke
+      const reply = ask(stroke, 'press', point, press)
+      if (!reply.accepted) return null
+      say(reply.notice ?? null)
+      return stroke
+    },
+    sample(stroke, point) {
+      const reply = ask(stroke, 'sample', point)
+      if (!reply.accepted) return reply.full ? 'full' : 'skip'
+      say(reply.notice ?? null)
+      return 'apply'
+    },
+    preview(stroke) {
+      isCurrent(stroke)
+      const { edit, next } = stroke.reply
+      if (!paints) {
+        useFenceCurveDraft.getState().setDraft([...(next?.points ?? [])], stroke.point)
+        usePlacementPreview.getState().set(edit?.node ?? null)
+      }
+      return { overrides: edit ? placementEditPreview(edit).overrides : {} }
+    },
+    cameraMoved: (stroke) => !ask(stroke, 'interrupt').accepted,
+    stale: (stroke) =>
+      !isCurrent(stroke) || (!!parentId && !useScene.getState().nodes[parentId as AnyNodeId]),
+    settle(stroke, how, point) {
+      const reply = ask(stroke, how, point ?? undefined)
+      if (reply.accepted) return reply.edit ? 'commit' : 'drop'
+      return how === 'release' ? 'drop' : 'ignore'
+    },
+    commit(stroke, tx) {
+      tx.applyNodeChanges(placementEditChanges(stroke.reply.edit!))
+      stroke.written = true
+    },
+    committed({ reply: { edit, leave }, written }) {
+      if (!written) return
+      if (edit?.node) {
+        triggerSFX('sfx:structure-build')
+        triggerSFX('sfx:item-place')
+        useViewer.getState().setSelection({ selectedIds: [edit.node.id] })
+      }
+      if (!leave) return
+      useEditor.getState().setTool(null)
+      useEditor.getState().setMode('select')
+    },
+    end() {
+      if (paints) return
+      useFenceCurveDraft.getState().reset()
+      usePlacementPreview.getState().clear()
+    },
+  }
+}

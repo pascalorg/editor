@@ -597,6 +597,11 @@ export {
 } from './lib/drawing-outline'
 export { useDrawingPull } from './lib/drawing-pull'
 export {
+  type DrawingRecipe,
+  type DrawingRecipeReply,
+  recipeStroke,
+} from './lib/drawing-recipe'
+export {
   drawingPointSnapper,
   drawingSnapTargets,
   linePointSnapper,

@@ -177,3 +177,54 @@ test('a stroke that can no longer be shown ends at pointer-up, unwritten', () =>
   expect(committed).toHaveLength(0)
   warned.mockRestore()
 })
+
+test('a consumer settles its release at the point it was let go, and Enter only when it says so', () => {
+  const { consumer, committed } = recorder()
+  const settled: unknown[] = []
+  const ended: string[] = []
+  let answer: 'commit' | 'drop' | 'ignore' = 'ignore'
+  const element = dom.document.createElement('div') as unknown as HTMLElement
+  const uninstall = installBrushInput({
+    element,
+    gesture: createBrushGesture(
+      {
+        ...consumer,
+        settle: (_, how, point) => {
+          settled.push([how, point])
+          return answer
+        },
+        committed: () => void ended.push('committed'),
+        end: () => void ended.push('end'),
+      },
+      { isCameraDragging: () => false },
+    ),
+    point: (event) => [event.clientX, 0],
+  })
+  const enter = () =>
+    dom.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  try {
+    enter()
+    expect(settled).toEqual([])
+    pointer(element, 'pointerdown', 1)
+    enter()
+    expect(ended).toEqual([])
+    answer = 'drop'
+    pointer(dom as unknown as EventTarget, 'pointerup', 4)
+    expect(settled).toEqual([
+      ['finish', null],
+      ['release', [4, 0]],
+    ])
+    expect(committed).toEqual([])
+    expect(ended).toEqual(['end'])
+    answer = 'commit'
+    pointer(element, 'pointerdown', 2)
+    enter()
+    // The release of the finished stroke is nobody's.
+    pointer(dom as unknown as EventTarget, 'pointerup', 5)
+    expect(settled).toHaveLength(3)
+    expect(committed).toHaveLength(1)
+    expect(ended).toEqual(['end', 'end', 'committed'])
+  } finally {
+    uninstall()
+  }
+})

@@ -196,6 +196,70 @@ for (const which of views) {
   })
 }
 
+for (const which of [
+  ['split', 'canvas'],
+  ['split', 'plan'],
+] as const)
+  for (const loss of ['pointercancel', 'lostpointercapture', 'blur', 'a second finger', 'unmount'])
+    test(`${which[1]} fence stroke abandoned by ${loss} writes nothing, and the next one does`, async () => {
+      const v = await fence(which)
+      const p = v.pointer('touch')
+      await p.down([1, 1])
+      await p.move([3, 3])
+      expect(ghost()).not.toBeNull()
+      const second = { pointerId: 2, isPrimary: false }
+      if (loss === 'unmount') {
+        await v.close()
+        view = null
+        cleared()
+        return v.unchanged()
+      }
+      if (loss === 'blur')
+        await act(async () => {
+          v.plan!.dom.dispatchEvent(new v.plan!.dom.Event('blur'))
+        })
+      else if (loss === 'a second finger') await p.down([4, 4], second)
+      else await v.event(loss, [3, 3], { pointerId: 1 })
+      cleared()
+      if (loss === 'a second finger') await p.up([4, 4], second)
+      // Whatever the first finger still does belongs to no stroke.
+      await p.move([4, 3])
+      await p.up([4, 3])
+      expect(draft().points).toEqual([])
+      expect(ghost()).toBeNull()
+      expect(useEditor.getState()).toMatchObject({ mode: 'build', tool: 'fence' })
+      v.unchanged()
+      await p.down([1, 1])
+      await p.move([3, 1])
+      await p.up([3, 1])
+      await v.placed([
+        [1, 1],
+        [3, 1],
+      ])
+    })
+
+test('a peer edit under a held fence stroke stays, and the fence is written over it', async () => {
+  const v = await fence(['split', 'canvas'])
+  const p = v.pointer('mouse')
+  await p.down([1, 1])
+  await p.move([3, 1])
+  const theirs = FenceNode.parse({ name: 'Theirs', start: [0, 5], end: [2, 5] })
+  await act(async () => useScene.getState().createNode(theirs, level.id))
+  expect(ghost()).not.toBeNull()
+  await p.up([3, 1])
+  expect(nodes()[theirs.id]).toMatchObject({ name: 'Theirs' })
+  const [id] = useViewer.getState().selection.selectedIds
+  const mine = saved(nodes()[id as FenceNode['id']])
+  expect(mine).toMatchObject({
+    name: 'Fence 2',
+    path: [
+      [1, 1],
+      [3, 1],
+    ],
+  })
+  cleared()
+})
+
 test('T cycles fence shapes and C only changes straight continuation', async () => {
   const v = await fence(['split', 'plan'])
   for (const [key, mode] of [

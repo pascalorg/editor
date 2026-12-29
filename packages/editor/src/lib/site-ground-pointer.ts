@@ -1,8 +1,8 @@
 import {
+  type AnyNode,
   FLAT_GROUND_Y,
   heightAt,
   raycastTerrain,
-  type SiteNode,
   type TerrainField,
   terrainFieldOf,
 } from '@pascal-app/core'
@@ -133,12 +133,12 @@ function clampedTerrainDistance(ray: Ray, field: TerrainField): number | null {
   return Number.isFinite(nearest) ? nearest : null
 }
 
-/** Lawn input owns its Site-ground ray, independently of whether the active-floor grid is hit. */
-export function lawnPointerPoint(
+/** Where a pointer meets the Site ground, whether or not it is over the active floor's grid. */
+export function siteGroundPoint(
   pointer: PointerPosition,
   camera: Camera,
   canvas: CanvasBounds,
-  site: SiteNode | null,
+  site: AnyNode | undefined,
 ): [number, number] | null {
   const rect = canvas.getBoundingClientRect()
   if (

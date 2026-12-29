@@ -3,6 +3,7 @@ import {
   type AnyNode,
   buildLawn,
   clearSceneHistory,
+  defaultI18n,
   LAWN_LIMITS,
   LawnNode,
   type LawnStroke,
@@ -11,8 +12,9 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { addSiteSurface, lawnPatchFacts } from '@pascal-app/core/agent-operations'
-import { createBrushGesture } from '@pascal-app/editor'
-import { type LawnBrushSettings, lawnBrushConsumer } from './brush'
+import { createBrushGesture, type DrawingRecipe, recipeStroke } from '@pascal-app/editor'
+import { type LawnBrushRefusal, lawnStroke } from './brush'
+import { lawnRefusalMessage } from './refusal'
 
 type Point = [number, number]
 const outline: Point[] = [
@@ -44,16 +46,47 @@ function setScene(...nodes: AnyNode[]) {
   clearSceneHistory()
 }
 
-function brush(paint: Partial<LawnBrushSettings> = {}, siteId: string | undefined = site.id) {
-  const gesture = createBrushGesture(
-    lawnBrushConsumer({
-      siteId,
-      settings: () => ({ ...settings, ...paint }),
-      onRefusal: (code) => refused.push(code),
-      onPointCount: (count) => counts.push(count),
-    }),
-    { isCameraDragging: () => dragging },
-  )
+type Paint = Partial<Record<keyof typeof settings | 'flowerSpecies' | 'flowerDensity', unknown>>
+const CODES: LawnBrushRefusal[] = [
+  'target',
+  'point-budget',
+  'flowers-required',
+  'lawn_work_budget',
+  'lawn_terrain_budget',
+  'lawn_empty',
+  'changed',
+  'no_site',
+  'invalid-stroke',
+]
+/** The lawn's recipe, with what it refuses and how many points it holds written down. */
+const recorded: DrawingRecipe<any> = (input) => {
+  const reply = lawnStroke(input)
+  if (!reply.accepted) {
+    if (reply.refusal)
+      refused.push(
+        CODES.find((code) => lawnRefusalMessage(code, defaultI18n) === reply.refusal) ??
+          reply.refusal,
+      )
+    return reply
+  }
+  const strokes = reply.edit?.changes?.[0]?.data.strokes as LawnStroke[]
+  counts.push(strokes.reduce((count, stroke) => count + stroke.points.length, 0))
+  return reply
+}
+const lawnBrush = (siteId: string, paint: Paint = {}) =>
+  recipeStroke({
+    kind: 'lawn',
+    recipe: recorded,
+    parentId: siteId,
+    paints: true,
+    options: () =>
+      Object.fromEntries(
+        Object.entries({ ...settings, ...paint }).map(([id, value]) => [id, String(value)]),
+      ),
+  })
+
+function brush(paint: Paint = {}, siteId: string = site.id) {
+  const gesture = createBrushGesture(lawnBrush(siteId, paint), { isCameraDragging: () => dragging })
   gestures.push(gesture)
   return gesture
 }
@@ -69,7 +102,7 @@ function captureTarget() {
 }
 
 /** Press at the first point, drag through the rest; returns the gesture, still held. */
-function drag(points: Point[], paint: Partial<LawnBrushSettings> = {}) {
+function drag(points: Point[], paint: Paint = {}) {
   const gesture = brush(paint)
   expect(gesture.down({ pointerId: 1, button: 0 }, points[0]!, captureTarget())).toBe('begin')
   for (const point of points.slice(1)) gesture.move(1, point)
@@ -222,18 +255,15 @@ test('a camera move mid-stroke skips samples and resumes as a new segment, never
 
 test('a camera move with no pointer motion (a wheel zoom) also splits the stroke', () => {
   let moved = () => {}
-  const gesture = createBrushGesture(
-    lawnBrushConsumer({ siteId: site.id, settings: () => settings }),
-    {
-      isCameraDragging: () => false,
-      watchCamera: (listener) => {
-        moved = listener
-        return () => {
-          moved = () => {}
-        }
-      },
+  const gesture = createBrushGesture(lawnBrush(site.id), {
+    isCameraDragging: () => false,
+    watchCamera: (listener) => {
+      moved = listener
+      return () => {
+        moved = () => {}
+      }
     },
-  )
+  })
   gestures.push(gesture)
   gesture.down({ pointerId: 1, button: 0 }, [1, 1], captureTarget())
   gesture.move(1, [1.5, 1])

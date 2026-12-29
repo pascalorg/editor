@@ -4,6 +4,7 @@ import {
   continuationContextOf,
   keyCyclableContinuationContext,
   nextContinuation,
+  nextShape,
 } from './continuation'
 
 describe('canopy continuation', () => {
@@ -25,5 +26,25 @@ describe('wall drawing mode', () => {
     expect(keyCyclableContinuationContext('fence')).toBe('fence')
     expect(keyCyclableContinuationContext('point')).toBe('point')
     expect(keyCyclableContinuationContext(null)).toBeNull()
+  })
+})
+
+describe('shapes', () => {
+  test('T goes through them, C leaves the ones that are not the first alone', () => {
+    const shapes = ['single', 'curved', 'freehand', 'continuous']
+    expect(shapes.map((mode) => nextShape('fence', mode))).toEqual([
+      'curved',
+      'freehand',
+      'continuous',
+      'curved',
+    ])
+    expect(shapes.map((mode) => nextContinuation('fence', mode))).toEqual([
+      'continuous',
+      'curved',
+      'freehand',
+      'single',
+    ])
+    expect(nextShape('point', 'once')).toBeNull()
+    expect(nextShape(null, 'once')).toBeNull()
   })
 })
