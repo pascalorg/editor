@@ -192,6 +192,12 @@ export function tintedLibraryMaterial(
                 : {}),
             }
           : {}),
+        ...(maps.displacementMap && mapProperties.displacementScale > 0
+          ? {
+              displacementMap: maps.displacementMap,
+              displacementScale: mapProperties.displacementScale,
+            }
+          : {}),
       },
     },
     name,

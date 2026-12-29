@@ -454,10 +454,16 @@ export const NOT_LENGTHS = new Set([
   'create_rooms.rooms[].windows[].t',
   // Ratios, a material's own properties, a duration.
   'view_scene.camera.aspect',
-  'paint.material.properties.roughness',
-  'paint.material.properties.metalness',
-  'paint.material.properties.opacity',
+  // Inline paint carries the native material schema, including its shader parameters
+  // (film thickness in nm, anisotropy rotation in radians) and optical coefficients.
+  ...[
+    'roughness', 'metalness', 'opacity', 'clearcoat', 'clearcoatRoughness', 'iridescence',
+    'iridescenceIOR', 'iridescenceThicknessMinimum', 'iridescenceThicknessMaximum',
+    'anisotropy', 'anisotropyRotation', 'sheen', 'sheenRoughness', 'ior', 'specularIntensity',
+    'transmission', 'thickness', 'attenuationDistance', 'dispersion',
+  ].map((key) => `paint.material.properties.${key}`),
   'paint.material.texture.aoMapIntensity',
+  'paint.material.texture.displacementScale',
   'create_roof.glazing.glassOpacity',
   'create_roof.glazing.glassRoughness',
   'paint.material.texture.scale',

@@ -56,7 +56,7 @@ export type LawnFacts = {
 }
 export type LawnBuild = {
   polygons: MultiPolygon
-  base: LawnMesh & { cover?: Float32Array }
+  base: LawnMesh & { cover?: Float32Array; edgeAlpha?: Float32Array }
   blades: {
     rootHeight: Float32Array
     traits: Float32Array

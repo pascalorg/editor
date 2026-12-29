@@ -3,6 +3,7 @@ import { LAWN_LIMITS, LawnNode } from '../schema/nodes/lawn'
 import { type LawnCoverage, lawnCoverage } from './lawn-coverage'
 import { lawnFlowerProbes, lawnFlowers } from './lawn-flowers'
 import {
+  assertLawnTerrainBudget,
   type LawnGroundAxes,
   type LawnGroundMemo,
   type LawnGroundTriangle,
@@ -112,6 +113,8 @@ export function planLawn(input: LawnNode, nodes: Nodes, memo?: LawnPlanMemo): La
   const strokePoints = node.strokes.reduce((sum, stroke) => sum + stroke.points.length, 0)
   assertLawnStrokeWork(candidates.count * strokePoints)
   const site = node.parentId ? nodes[node.parentId] : undefined
+  if (site?.type === 'site' && site.terrain)
+    assertLawnTerrainBudget(candidates, site.terrain.spacing)
   const field = site?.type === 'site' ? persistedTerrainFieldOf(site) : null
   const groundHeight = field ? (x: number, z: number) => heightAt(field, x, z) : () => FLAT_GROUND_Y
   const coverage = memo?.coverage ?? lawnCoverage(retained.polygons)
@@ -292,7 +295,7 @@ export function buildLawn(node: LawnNode, nodes: Nodes): LawnBuild {
   }
   return {
     polygons: plan.polygons,
-    base: lawnGroundMesh(plan.triangles, plan.node),
+    base: lawnGroundMesh(plan.triangles, plan.node, plan.coverage),
     blades,
     flowers: flowers.mesh,
     facts,
@@ -325,7 +328,10 @@ export type LawnChunkBuild = {
 export function lawnChunkContext(input: LawnNode, nodes: Nodes): LawnChunkContext {
   const node = LawnNode.parse(input)
   const { polygons } = retainedLawn(node, nodes)
+  const candidates = candidateBounds(polygons)
   const site = node.parentId ? nodes[node.parentId] : undefined
+  if (site?.type === 'site' && site.terrain)
+    assertLawnTerrainBudget(candidates, site.terrain.spacing)
   const field = site?.type === 'site' ? persistedTerrainFieldOf(site) : null
   return {
     polygons,
@@ -333,7 +339,7 @@ export function lawnChunkContext(input: LawnNode, nodes: Nodes): LawnChunkContex
     groundHeight: field ? (x: number, z: number) => heightAt(field, x, z) : () => FLAT_GROUND_Y,
     field,
     axes: lawnGroundAxes(polygons, field),
-    cells: candidateBounds(polygons),
+    cells: candidates,
   }
 }
 
@@ -465,6 +471,7 @@ export function buildLawnChunk(
         bounds,
       ),
       node,
+      context.coverage,
     ),
   }
 }

@@ -212,3 +212,18 @@ describe('migrateSiteMetadata', () => {
     expect(migrateSiteMetadata({ metadata: { setbacks: { front: 3 } } })).toEqual({})
   })
 })
+
+test('retains authored coastal water and the environment around the lot', () => {
+  const look = {
+    environment: { biome: 'mediterranean', reliefM: 48, surround: 'hills' },
+    water: {
+      extent: 'coast',
+      levelM: 1,
+      shoreDirection: 'south',
+      shoreStyle: 'cliff',
+      color: '#2a7d93',
+      deepColor: '#0f3a55',
+    },
+  }
+  expect(SiteNode.parse({ id: 'site_coast', ...look })).toMatchObject(look)
+})
