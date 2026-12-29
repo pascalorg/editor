@@ -46,78 +46,142 @@ function v2Content(type: unknown, data: Readonly<Record<string, unknown>>): stri
 const onTerrainV1 = (nodes: SceneNodes) =>
   queryNodes(nodes, { type: 'site' }).length > 0 && resolveSiteTerrainVersion(nodes) === 1
 
-/** Walks parent links from `startId` (inclusive) to find the owning `site` node, if any. */
+type NodePatchMap = ReadonlyMap<string, Record<string, unknown> | null>
+
+function readPostNode(
+  nodes: SceneNodes,
+  edits: NodePatchMap,
+  id: string,
+): Record<string, unknown> | null {
+  if (edits.has(id)) return edits.get(id) ?? null
+  const base = nodes[id]
+  return base ? (base as unknown as Record<string, unknown>) : null
+}
+
+/** Walks parent links from `startId` (inclusive) in the post-transaction graph to find the owning `site`. */
 function ancestorSiteOf(
   nodes: SceneNodes,
-  created: ReadonlyMap<string, Record<string, unknown>>,
+  edits: NodePatchMap,
   startId: string | null | undefined,
 ): SiteNode | null {
   let cursor = startId ?? null
   const seen = new Set<string>()
   while (cursor && !seen.has(cursor)) {
     seen.add(cursor)
-    const node = (nodes[cursor] ?? created.get(cursor)) as
-      | { type?: string; parentId?: string | null }
-      | undefined
+    const node = readPostNode(nodes, edits, cursor)
     if (!node) return null
-    if (node.type === 'site') return node as SiteNode
-    cursor = node.parentId ?? null
+    if (node.type === 'site') return node as unknown as SiteNode
+    cursor = typeof node.parentId === 'string' ? node.parentId : null
   }
   return null
 }
 
-/** Whether a write targets a Terrain v1 site (even in a multi-site scene that also has a v2 site). */
-function writeTargetsV1Site(
-  nodes: SceneNodes,
-  created: ReadonlyMap<string, Record<string, unknown>>,
-  write: Exclude<NodeWrite, { op: 'delete' }>,
-): boolean {
-  if (write.op === 'create') {
-    if (write.node.type === 'site') return true
-    const parentSite = ancestorSiteOf(nodes, created, write.node.parentId)
-    if (parentSite) return terrainVersionOf(parentSite, nodes) === 1
-    return onTerrainV1(nodes)
-  }
-  const existing = nodes[write.id]
-  const currentSite = ancestorSiteOf(nodes, created, write.id)
-  if (currentSite && terrainVersionOf(currentSite, nodes) === 1) return true
-  const nextParentId =
-    typeof write.data.parentId === 'string' || write.data.parentId === null
-      ? write.data.parentId
-      : undefined
-  if (nextParentId !== undefined) {
-    const destSite = ancestorSiteOf(nodes, created, nextParentId)
-    if (destSite && terrainVersionOf(destSite, nodes) === 1) return true
-  }
-  if (currentSite || existing) return false
-  return onTerrainV1(nodes)
+/** Whether `site` (in the post-transaction graph) is on Terrain v1 before the transaction (or newly created). */
+function isV1SiteBefore(nodes: SceneNodes, site: SiteNode | null): boolean {
+  if (!site) return onTerrainV1(nodes)
+  const original = nodes[site.id]
+  if (original?.type !== 'site') return true
+  return terrainVersionOf(original, nodes) === 1
 }
 
-/** The refusal of a write that would bring Terrain v2 into a version 1 site; null when none does. */
+/** Collects `rootId` and all of its post-transaction descendants without enumerating the full scene. */
+function subtreeIds(nodes: SceneNodes, edits: NodePatchMap, rootId: string): string[] {
+  const editedByParent = new Map<string, string[]>()
+  for (const [id, node] of edits.entries()) {
+    if (!node || typeof node.parentId !== 'string') continue
+    const list = editedByParent.get(node.parentId)
+    if (list) list.push(id)
+    else editedByParent.set(node.parentId, [id])
+  }
+  const result: string[] = []
+  const queue = [rootId]
+  const seen = new Set<string>()
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    const node = readPostNode(nodes, edits, current)
+    if (seen.has(current) || !node) continue
+    seen.add(current)
+    result.push(current)
+    for (const child of editedByParent.get(current) ?? []) queue.push(child)
+    for (const child of queryNodes(nodes, { parentId: current })) {
+      const post = readPostNode(nodes, edits, child.id)
+      if (post && post.parentId === current) queue.push(child.id)
+    }
+    const listed = node.children
+    if (Array.isArray(listed)) {
+      for (const child of listed) {
+        if (typeof child !== 'string') continue
+        const post = readPostNode(nodes, edits, child)
+        if (post && (post.parentId === current || post.parentId === undefined)) queue.push(child)
+      }
+    }
+  }
+  return result
+}
+
+/**
+ * The refusal of an ordered write transaction that would bring Terrain v2 content into a Terrain v1
+ * site (directly, across multi-op create/update sequences, or by reparenting a container carrying v2
+ * descendants); null when the transaction is valid.
+ */
 export function terrainWriteRefusal(
   nodes: SceneNodes,
   writes: readonly NodeWrite[],
 ): AgentRefusal | null {
-  const created = new Map<string, Record<string, unknown>>()
-  for (const write of writes) {
-    if (write.op === 'create') created.set(write.node.id, write.node as Record<string, unknown>)
+  const edits = new Map<string, Record<string, unknown> | null>()
+  const touched = new Map<string, { index: number; reparented: boolean }>()
+
+  for (const [index, write] of writes.entries()) {
+    if (write.op === 'delete') {
+      edits.set(write.id, null)
+      touched.delete(write.id)
+      continue
+    }
+    if (write.op === 'create') {
+      const raw = write.node as Record<string, unknown> & { id?: string; parentId?: string | null }
+      const nodeId = typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : `__create_${index}`
+      const effectiveParentId =
+        'parentId' in write && (write as { parentId?: string | null }).parentId
+          ? (write as { parentId?: string | null }).parentId
+          : raw.parentId
+      const createdNode: Record<string, unknown> =
+        effectiveParentId !== undefined
+          ? { ...raw, id: nodeId, parentId: effectiveParentId }
+          : { ...raw, id: nodeId }
+      edits.set(nodeId, createdNode)
+      touched.set(nodeId, { index, reparented: false })
+      if (createdNode.type === 'site') {
+        const what = v2Content('site', createdNode)
+        if (what) return requiresV2(what, { id: nodeId, index })
+      }
+      continue
+    }
+    const existing = readPostNode(nodes, edits, write.id)
+    const prevParent = typeof existing?.parentId === 'string' ? existing.parentId : null
+    const updated: Record<string, unknown> = existing
+      ? { ...existing, ...(write.data as Record<string, unknown>) }
+      : { id: write.id, ...(write.data as Record<string, unknown>) }
+    edits.set(write.id, updated)
+    const nextParent = typeof updated.parentId === 'string' ? updated.parentId : null
+    const prevTouched = touched.get(write.id)
+    touched.set(write.id, {
+      index,
+      reparented: Boolean(prevTouched?.reparented) || prevParent !== nextParent,
+    })
   }
-  for (const write of writes) {
-    if (write.op === 'delete') continue
-    const id = write.op === 'create' ? write.node.id : write.id
-    const existing =
-      write.op === 'update' ? (nodes[id] as Record<string, unknown> | undefined) : undefined
-    const effectiveType =
-      write.op === 'create' ? write.node.type : (write.data.type ?? existing?.type)
-    const effectiveData =
-      write.op === 'create'
-        ? (write.node as Record<string, unknown>)
-        : {
-            ...(existing && write.data.parentId !== undefined ? existing : {}),
-            ...(write.data as Record<string, unknown>),
-          }
-    const what = v2Content(effectiveType, effectiveData)
-    if (what && writeTargetsV1Site(nodes, created, write)) return requiresV2(what, { id })
+
+  for (const [id, { index, reparented }] of touched.entries()) {
+    const node = readPostNode(nodes, edits, id)
+    if (!node) continue
+    const idsToCheck = reparented ? subtreeIds(nodes, edits, id) : [id]
+    for (const checkId of idsToCheck) {
+      const candidate = readPostNode(nodes, edits, checkId)
+      if (!candidate) continue
+      const what = v2Content(candidate.type, candidate)
+      if (!what) continue
+      const owningSite = ancestorSiteOf(nodes, edits, checkId)
+      if (isV1SiteBefore(nodes, owningSite)) return requiresV2(what, { id: checkId, index })
+    }
   }
   return null
 }

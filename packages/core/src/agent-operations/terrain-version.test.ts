@@ -86,7 +86,8 @@ function tiledScene(): Nodes {
 }
 
 const load = (nodes: Nodes): Nodes =>
-  normalizeScene({ nodes, rootNodeIds: [siteOf(nodes).id] } as never).scene.nodes as Nodes
+  normalizeScene({ nodes, rootNodeIds: [siteOf(nodes).id] } as Parameters<typeof normalizeScene>[0])
+    .scene.nodes as Nodes
 
 const refusalOf = (run: () => unknown): AgentRefusal => {
   try {
@@ -293,20 +294,37 @@ describe('tools on a version 1 lot', () => {
     const v1Site = siteOf(nodes)
     const v2SiteId = 'site_v2_sibling'
     const v2RampId = 'ramp_on_v2'
-    const mixed: SceneNodes = {
+    const v2LevelId = 'level_on_v2'
+    const v2SlabId = 'slab_draped_on_v2'
+    const v1Building = queryNodes(nodes, { type: 'building' })[0]!
+    const v1Level = queryNodes(nodes, { type: 'level' })[0]!
+    const mixed: Nodes = {
       ...nodes,
       [v2SiteId]: {
         ...v1Site,
         id: v2SiteId,
         name: 'V2 Site',
         terrainVersion: 2,
-        children: [v2RampId],
+        children: [v2RampId, v2LevelId],
       },
       [v2RampId]: {
         id: v2RampId,
         type: 'ramp',
         parentId: v2SiteId,
         name: 'V2 Ramp',
+      } as never,
+      [v2LevelId]: {
+        id: v2LevelId,
+        type: 'level',
+        parentId: v2SiteId,
+        name: 'V2 Level',
+        children: [v2SlabId],
+      } as never,
+      [v2SlabId]: {
+        id: v2SlabId,
+        type: 'slab',
+        parentId: v2LevelId,
+        terrainMode: 'draped',
       } as never,
     }
     // Writing v2 nodes or fields onto the v1 site is still refused.
@@ -330,6 +348,38 @@ describe('tools on a version 1 lot', () => {
     expect(
       terrainWriteRefusal(mixed, [
         { op: 'update', id: v2RampId, data: { parentId: v1Site.id } as never },
+      ])?.code,
+    ).toBe('requires_terrain_v2')
+    // Reparenting a container carrying a draped slab into a v1 building is refused.
+    expect(
+      terrainWriteRefusal(mixed, [
+        { op: 'update', id: v2LevelId, data: { parentId: v1Building.id } as never },
+      ])?.code,
+    ).toBe('requires_terrain_v2')
+    // Multi-op create flat slab + update to draped under v1 is refused.
+    expect(
+      terrainWriteRefusal(nodes, [
+        {
+          op: 'create',
+          node: {
+            id: 'slab_seq',
+            type: 'slab',
+            parentId: v1Level.id,
+            terrainMode: 'flat',
+          } as never,
+        },
+        { op: 'update', id: 'slab_seq', data: { terrainMode: 'draped' } as never },
+      ])?.code,
+    ).toBe('requires_terrain_v2')
+    // Multi-op move slab onto v1 as flat + restore draped is refused.
+    expect(
+      terrainWriteRefusal(mixed, [
+        {
+          op: 'update',
+          id: v2SlabId,
+          data: { parentId: v1Level.id, terrainMode: 'flat' } as never,
+        },
+        { op: 'update', id: v2SlabId, data: { terrainMode: 'draped' } as never },
       ])?.code,
     ).toBe('requires_terrain_v2')
     // Creating a v2 node on the v2 site itself remains allowed.
