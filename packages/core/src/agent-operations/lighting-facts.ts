@@ -1,5 +1,6 @@
 import { LIGHTING_ROOMS_SHOWN } from '../agent-tools/lighting-facts'
 import { refuse } from '../agent-tools/refusal'
+import { LAMP_OPTICS, type LampOptic } from '../lib/lamp-optics'
 import { switchedLight } from '../lib/light-sources'
 import { type Lamp, type LitRoom, readLighting } from './lamp-readings'
 import { requireLevel } from './level-target'
@@ -13,7 +14,7 @@ const NARROW_BUT_LIT = 0.35
 const ENCLOSED = 0.9
 const IDS_SHOWN = 12
 
-export type LightingConcern = 'unlit' | 'narrow_beams' | 'dark_ceiling' | 'dark_walls'
+export type LightingConcern = 'unlit' | 'narrow_beams' | 'dark_ceiling' | 'dark_walls' | 'recolored'
 
 const round = (value: number, to = 100) => Math.round(value * to) / to
 /** Lamps once each linked storey repeats its own: what a detach makes; the view draws them once. */
@@ -32,6 +33,7 @@ export function lightingConcerns({ lamps, reached }: LitRoom): LightingConcern[]
       ? ['dark_ceiling' as const]
       : []),
     ...(reached.walls !== null && reached.walls < DARK_WALLS ? ['dark_walls' as const] : []),
+    ...(lamps.some((lamp) => lamp.recolored) ? ['recolored' as const] : []),
   ]
 }
 
@@ -62,7 +64,8 @@ function roomRow(lit: LitRoom) {
   }
 }
 
-function beamOf({ spot }: Lamp) {
+function beamOf({ optic, spot }: Lamp) {
+  if (optic) return LAMP_OPTICS[optic].beam
   return spot ? `its own spot, ${round(spot.angle, 1)}° across` : 'its own, all round'
 }
 
@@ -70,7 +73,14 @@ function beamOf({ spot }: Lamp) {
 function fixtures(lamps: readonly Lamp[]) {
   const groups = new Map<string, Lamp[]>()
   for (const lamp of lamps) {
-    const key = [lamp.name, lamp.spot?.angle, lamp.color, lamp.intensity].join('|')
+    const key = [
+      lamp.name,
+      lamp.optic,
+      lamp.opticOfModel,
+      lamp.spot?.angle,
+      lamp.color,
+      lamp.intensity,
+    ].join('|')
     groups.set(key, [...(groups.get(key) ?? []), lamp])
   }
   return [...groups.values()].map((group) => {
@@ -84,10 +94,26 @@ function fixtures(lamps: readonly Lamp[]) {
       intensity: lamp.intensity,
       ...(lamp.distance ? { reachM: lamp.distance } : {}),
       beam: beamOf(lamp),
-      color: lamp.color,
+      authoredColor: lamp.color,
+      ...(lamp.optic
+        ? {
+            optic: lamp.optic,
+            opticFrom: lamp.opticOfModel ? 'model' : 'name',
+            drawnKelvin: LAMP_OPTICS[lamp.optic].kelvin,
+            recolored: lamp.recolored,
+          }
+        : {}),
     }
   })
 }
+
+const naming = () =>
+  (Object.keys(LAMP_OPTICS) as LampOptic[]).map((optic) => ({
+    optic,
+    words: LAMP_OPTICS[optic].words,
+    beam: LAMP_OPTICS[optic].beam,
+    kelvin: LAMP_OPTICS[optic].kelvin,
+  }))
 
 /** Luminaires with their own switch (street lights, wall packs), of whatever kind. */
 export function switchedLights(nodes: SceneNodes) {
@@ -132,6 +158,7 @@ export const lightingFacts: AgentOperation<{ room?: string; levelId?: string }> 
     return {
       result: {
         rooms: matches.map((lit) => ({ ...roomRow(lit), fixtures: fixtures(lit.lamps) })),
+        naming: naming(),
       },
     }
   }
@@ -141,6 +168,8 @@ export const lightingFacts: AgentOperation<{ room?: string; levelId?: string }> 
   const lamps = levelId ? inRooms : [...inRooms, ...lighting.outside]
   const count = (test: (lamp: Lamp) => boolean) => lamps.filter(test).length
   const unlit = rows.filter((row) => row.concerns.includes('unlit')).length
+  const ruled = count((lamp) => Boolean(lamp.optic))
+  const recolored = count((lamp) => lamp.recolored)
   const listed = [...rows]
     .sort(
       (a, b) =>
@@ -152,12 +181,14 @@ export const lightingFacts: AgentOperation<{ room?: string; levelId?: string }> 
   const { on, off } = switchedLights(nodes)
   return {
     result: {
-      summary: `${lamps.length} ${lamps.length === 1 ? 'lamp' : 'lamps'}${projected(lamps) > lamps.length ? ` drawn, ${projected(lamps)} projected with the linked storeys, which stay empty in the view until detached` : ''}. ${unlit} of ${rows.length} indoor ${rows.length === 1 ? 'room has' : 'rooms have'} no lamp.`,
+      summary: `${lamps.length} ${lamps.length === 1 ? 'lamp' : 'lamps'}${projected(lamps) > lamps.length ? ` drawn, ${projected(lamps)} projected with the linked storeys, which stay empty in the view until detached` : ''}. ${ruled} take their beam and colour from words in their name or their model's, ${recolored} of them in another colour than authored. ${unlit} of ${rows.length} indoor ${rows.length === 1 ? 'room has' : 'rooms have'} no lamp.`,
       lamps: {
         authored: lamps.length,
         projected: projected(lamps),
         wide: count((lamp) => !lamp.narrow),
         narrow: count((lamp) => lamp.narrow),
+        beamFromWords: ruled,
+        recolored,
       },
       rooms: listed,
       ...(rows.length > listed.length ? { roomsNotListed: rows.length - listed.length } : {}),
@@ -165,6 +196,7 @@ export const lightingFacts: AgentOperation<{ room?: string; levelId?: string }> 
       ...(!levelId && on + off.length
         ? { streetLights: { on, off: off.length, offIds: off.slice(0, IDS_SHOWN) } }
         : {}),
+      naming: naming(),
     },
   }
 }
