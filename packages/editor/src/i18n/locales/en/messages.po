@@ -1504,6 +1504,10 @@ msgstr "Quality: Low"
 msgid "editor.commands.qualityMedium"
 msgstr "Quality: Medium"
 
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commands.qualityUltra"
+msgstr "Quality: Ultra"
+
 #: packages/editor/src/components/ui/controls/finish-swatch.tsx
 msgid "editor.controls.finishSwatch.ariaLabel"
 msgstr "{label}: {finish}"
@@ -14122,6 +14126,146 @@ msgstr "Shelf"
 msgid "node.site.description"
 msgstr "The top-level container holding buildings, zones, and the property boundary."
 
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.alpine"
+msgstr "Alpine"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.auto"
+msgstr "Auto"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.autoDirection"
+msgstr "Auto (where the ground falls)"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.automatic"
+msgstr "auto"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.bank"
+msgstr "Bank"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.bay"
+msgstr "Bay / cove / fjord"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.beach"
+msgstr "Beach"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.bearing"
+msgstr "Bearing {degrees}°"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.canyon"
+msgstr "Canyon"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.cliff"
+msgstr "Cliff"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.coast"
+msgstr "Ocean coast"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.default"
+msgstr "Default"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.desert"
+msgstr "Desert"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.east"
+msgstr "East"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.flat"
+msgstr "Flat"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.hills"
+msgstr "Hills"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.island"
+msgstr "Island (sea all round)"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.lake"
+msgstr "Lakefront"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.lot"
+msgstr "Inside lot"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.mediterranean"
+msgstr "Mediterranean"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.mountain"
+msgstr "Mountain"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.none"
+msgstr "None"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.north"
+msgstr "North"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.northeast"
+msgstr "Northeast"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.northwest"
+msgstr "Northwest"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.peninsula"
+msgstr "Peninsula / cape"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.polygon"
+msgstr "Custom outline"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.realGround"
+msgstr "Real ground (address)"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.river"
+msgstr "River / canal"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.south"
+msgstr "South"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.southeast"
+msgstr "Southeast"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.southwest"
+msgstr "Southwest"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.temperate"
+msgstr "Temperate"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.tropical"
+msgstr "Tropical"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.environment.west"
+msgstr "West"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.site.label"
 msgstr "Site"
@@ -14138,6 +14282,10 @@ msgstr "APN"
 msgid "node.site.panel.autoMostNorthFacingEdge"
 msgstr "Auto — most north-facing edge"
 
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.panel.biome"
+msgstr "Biome"
+
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.contourIntervalSitePlanAnd3d"
 msgstr "Contour interval (site plan and 3D)"
@@ -14153,6 +14301,10 @@ msgstr "e.g. RS-60"
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.eGTampaLdc27156"
 msgstr "e.g. Tampa LDC §27-156"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.panel.environment"
+msgstr "Environment"
 
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.every12In"
@@ -14181,6 +14333,10 @@ msgstr "Front (street) edge"
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.historicGround"
 msgstr "Historical ground"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.panel.horizonTerrain"
+msgstr "Horizon"
 
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.lookingUpTheParcel"
@@ -14238,6 +14394,10 @@ msgstr "Save the current lighting and display as this project's default. Persona
 msgid "node.site.panel.setbacks"
 msgstr "Setbacks"
 
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.panel.shoreStyle"
+msgstr "Shoreline"
+
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.showGround"
 msgstr "Show ground"
@@ -14285,6 +14445,26 @@ msgstr "Type an address first."
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.useProjectLook"
 msgstr "Use project look"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.panel.waterDirection"
+msgstr "Water side"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.panel.waterGeography"
+msgstr "Water"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.panel.waterLevel"
+msgstr "Water level"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.panel.waterReach"
+msgstr "Far shore"
+
+#: packages/nodes/src/site/environment-section.tsx
+msgid "node.site.panel.waterWidth"
+msgstr "Width"
 
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.zone"
@@ -16605,6 +16785,14 @@ msgstr "Off"
 msgid "viewer.common.on"
 msgstr "On"
 
+#: packages/viewer/src/ui/components/day-night-toggle.tsx
+msgid "viewer.daylight.cycle.pause"
+msgstr "Pause day and night"
+
+#: packages/viewer/src/ui/components/day-night-toggle.tsx
+msgid "viewer.daylight.cycle.play"
+msgstr "Play day and night"
+
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 msgid "viewer.daylight.location.approximate"
 msgstr "Sun position is approximate"
@@ -16662,6 +16850,14 @@ msgstr "Half-resolution ambient occlusion"
 msgid "viewer.daylight.quality.title"
 msgstr "Quality"
 
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+msgid "viewer.daylight.quality.ultra"
+msgstr "Ultra"
+
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+msgid "viewer.daylight.quality.ultraDetail"
+msgstr "High lighting quality and sharper water reflections"
+
 #: packages/viewer/src/ui/components/sky-control.tsx
 msgid "viewer.daylight.sky.arc"
 msgstr "Drag the sun to set the time"
@@ -16671,16 +16867,12 @@ msgid "viewer.daylight.sky.close"
 msgstr "Close"
 
 #: packages/viewer/src/ui/components/sky-control.tsx
-msgid "viewer.daylight.sky.cloudCover"
-msgstr "Cloud cover"
-
-#: packages/viewer/src/ui/components/sky-control.tsx
 msgid "viewer.daylight.sky.cycleWeather"
-msgstr "Cloud cover: {current}. Change to {next}"
+msgstr "Weather: {current}. Change to {next}"
 
 #: packages/viewer/src/ui/components/sky-control.tsx
 msgid "viewer.daylight.sky.cycleWeatherTip"
-msgstr "Cycle cloud cover"
+msgstr "Cycle weather"
 
 #: packages/viewer/src/ui/components/sky-control.tsx
 msgid "viewer.daylight.sky.followClock"
@@ -16756,27 +16948,32 @@ msgstr "Night"
 msgid "viewer.daylight.time.title"
 msgstr "Time of day"
 
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 msgid "viewer.daylight.weather.clear"
 msgstr "Clear"
 
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 msgid "viewer.daylight.weather.cloudy"
 msgstr "Cloudy"
 
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 msgid "viewer.daylight.weather.fair"
 msgstr "Fair"
 
-#: packages/viewer/src/ui/components/render-settings-menu.tsx
-#: packages/viewer/src/ui/components/sky-control.tsx
+#: packages/viewer/src/ui/lib/weather.ts
 msgid "viewer.daylight.weather.overcast"
 msgstr "Overcast"
 
+#: packages/viewer/src/ui/lib/weather.ts
+msgid "viewer.daylight.weather.rain"
+msgstr "Rain"
+
+#: packages/viewer/src/ui/lib/weather.ts
+msgid "viewer.daylight.weather.storm"
+msgstr "Storm"
+
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
+#: packages/viewer/src/ui/components/sky-control.tsx
 msgid "viewer.daylight.weather.title"
 msgstr "Weather"
 
@@ -16969,6 +17166,14 @@ msgstr "Walkthrough: {state}"
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 msgid "viewer.walkthrough.shutters"
 msgstr "Shutters"
+
+#: packages/viewer/src/ui/components/walkthrough-sky.tsx
+msgid "viewer.walkthroughHud.sky.cycle"
+msgstr "day and night"
+
+#: packages/viewer/src/ui/components/walkthrough-sky.tsx
+msgid "viewer.walkthroughHud.sky.weather"
+msgstr "weather"
 
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 msgid "viewer.walkthroughTouch.close"
