@@ -46,6 +46,12 @@ for (const row of EXISTING_REFERENCES) {
   list.push(row)
   byField.set(key, list)
 }
+/** Fields that hold names to compare, never nodes to resolve. They change like any plain value. */
+export const sceneLabelFields: ReadonlySet<string> = new Set(
+  EXISTING_REFERENCES.filter((row) => row.namespace === 'label' && row.extractor === 'path').map(
+    (row) => row.path.split(/[.[]/)[0]!,
+  ),
+)
 export function sceneReferenceDeclarations(field: string, kind?: string) {
   const refs = byField.get(field) ?? []
   return kind ? refs.filter((r) => r.kind === '*' || r.kind === kind) : refs
