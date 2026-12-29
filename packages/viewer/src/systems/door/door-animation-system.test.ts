@@ -1,3 +1,5 @@
+// @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
+// depend on @types/bun so the import type is unresolved at compile time.
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test'
 import { type AnyNodeId, DoorNode, useInteractive, useScene, WindowNode } from '@pascal-app/core'
 import { create } from '@react-three/test-renderer'
@@ -70,4 +72,41 @@ test('a door or a window that is deleted on its way is not on its way any more',
   await view.advanceFrames(1, 0.016)
   expect(openingsSwinging()).toBe(false)
   await view.unmount()
+})
+
+test('a frame that stalls holds the door where it was, and the swing goes on from there', async () => {
+  const node = DoorNode.parse({ doorType: 'hinged' })
+  useScene.setState({ nodes: { [node.id]: node } as never })
+  let elapsed = 0
+  const renderer = await create(createElement(DoorAnimationSystem), {
+    onCreated: ({ clock }) => {
+      clock.getElapsedTime = () => elapsed
+    },
+  })
+  const frame = async (seconds: number) => {
+    elapsed += seconds
+    await renderer.advanceFrames(1, seconds)
+    return useInteractive.getState().doors[node.id]?.swingAngle ?? 0
+  }
+  try {
+    // A viewer that drew nothing for a while owes the door nothing.
+    await frame(5)
+    useInteractive.getState().startDoorAnimation(node.id, {
+      field: 'swingAngle',
+      from: 0,
+      to: 1,
+      startedAt: null,
+      durationMs: 520,
+      persist: false,
+    })
+    const shown = [await frame(5), await frame(0.016), await frame(1.6)]
+    for (let step = 0; step < 40 && shown.at(-1)! < 1; step++) shown.push(await frame(0.016))
+    expect(shown[0]).toBe(0)
+    expect(shown.at(-1)).toBe(1)
+    const steps = shown.slice(1).map((value, index) => value - shown[index]!)
+    expect(Math.min(...steps)).toBeGreaterThan(0)
+    expect(Math.max(...steps)).toBeLessThan(0.3)
+  } finally {
+    await renderer.unmount()
+  }
 })

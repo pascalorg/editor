@@ -81,6 +81,7 @@ const WINDOW_DETAIL: Record<string, MessageDescriptor> = {
   bay: /* i18n */ { id: 'viewer.callout.window.bay', message: 'Bay window' },
   bow: /* i18n */ { id: 'viewer.callout.window.bow', message: 'Bow window' },
   louvered: /* i18n */ { id: 'viewer.callout.window.louvered', message: 'Louvered window' },
+  louver: /* i18n */ { id: 'viewer.callout.window.louver', message: 'Slatted louver' },
 }
 
 const OPENING: MessageDescriptor = /* i18n */ { id: 'viewer.callout.opening', message: 'Opening' }

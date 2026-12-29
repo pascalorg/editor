@@ -9,6 +9,8 @@ import {
 import { useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Mesh, type Object3D, Raycaster, Vector2 } from 'three'
+import { useFirstPersonHud } from '../../store/use-first-person-hud'
+import useViewer from '../../store/use-viewer'
 
 type ElevatorButtonAction = 'open-door' | 'request-level'
 
@@ -39,7 +41,7 @@ function getElevatorButtonData(object: Object3D): ElevatorButtonUserData | null 
  */
 export function collectElevatorButtons(object: Object3D, into: Object3D[] = []): Object3D[] {
   if (!object.visible) return into
-  if ((object.userData as { elevatorButton?: unknown }).elevatorButton) {
+  if (object.userData.elevatorButton || object.userData.elevatorButtonBatch) {
     into.push(object)
     return into
   }
@@ -64,6 +66,7 @@ export function pickElevatorButton(
   scene.traverseVisible((object) => {
     if (
       !(object instanceof Mesh) ||
+      object.userData.elevatorButtonBatch ||
       getElevatorButtonData(object) ||
       object.userData.pascalExport === 'strip'
     )
@@ -89,6 +92,12 @@ export function pickElevatorButton(
   return occluded ? null : getElevatorButtonData(hit.object)
 }
 
+/** A walker rides along, so the floor they go to has to be made ready first: the walk does that. */
+const isOnFoot = () => {
+  const { walkthroughMode, walkthroughMovement } = useViewer.getState()
+  return walkthroughMode && walkthroughMovement === 'walk'
+}
+
 export function ElevatorInteractionSystem({ enabled = true }: { enabled?: boolean }) {
   const camera = useThree((state) => state.camera)
   const gl = useThree((state) => state.gl)
@@ -100,7 +109,8 @@ export function ElevatorInteractionSystem({ enabled = true }: { enabled?: boolea
     const canvas = gl.domElement
 
     const handlePointerDown = (event: PointerEvent) => {
-      if (event.button !== 0 || !enabled) return
+      // A locked pointer has no place on the canvas: the walk presses what is in the crosshair.
+      if (event.button !== 0 || !enabled || document.pointerLockElement === canvas) return
 
       const buttons = collectElevatorButtons(scene)
       if (buttons.length === 0) return
@@ -126,6 +136,10 @@ export function ElevatorInteractionSystem({ enabled = true }: { enabled?: boolea
       }
 
       if (!button.levelId) return
+      if (button.kind === 'cab' && isOnFoot()) {
+        useFirstPersonHud.getState().requestElevatorTeleport(button.elevatorId, button.levelId)
+        return
+      }
 
       const targetElevatorId =
         button.kind === 'landing'
