@@ -8,6 +8,8 @@ import {
   registerNode,
   sceneRegistry,
 } from '@pascal-app/core'
+import { lod0Locked, registerCompiledFrameSync, registerVisualOwner } from '@pascal-app/viewer'
+import { strFromU8, unzipSync } from 'fflate'
 import * as THREE from 'three'
 import { downloadModel, useModelDownload } from '../store/use-model-download'
 import type { ExportTextureUtils } from './export-texture-utils'
@@ -19,6 +21,7 @@ import {
   untilAborted,
 } from './glb-export'
 import type { ModelExport } from './model-export'
+import { exportSceneToUsdz } from './usdz-export'
 
 // GLTFExporter's binary path runs through document.createElement('canvas'),
 // canvas.toBlob and three FileReader reads (image bufferView, merged buffer,
@@ -379,3 +382,94 @@ describe('exportSceneToGlb', () => {
     ])
   })
 })
+
+test.each(['glb', 'usdz'] as const)(
+  'serialized %s contains the canonical item after a deferred tier switch',
+  async (format) => {
+    installExporterDom({ reads: 0, failAt: -1 })
+    const group = new THREE.Group(),
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+    mesh.name = 'ProxyShape'
+    group.add(mesh)
+    const gate = Promise.withResolvers<void>()
+    const remove = registerVisualOwner(async () => {
+      await gate.promise
+      mesh.name = 'CanonicalShape'
+    })
+    try {
+      const job = format === 'glb' ? exportSceneToGlb(group, {}) : exportSceneToUsdz(group, {})
+      gate.resolve()
+      const bytes = await job
+      const contents =
+        bytes instanceof ArrayBuffer
+          ? new TextDecoder().decode(
+              new Uint8Array(bytes, 20, new DataView(bytes).getUint32(12, true)),
+            )
+          : Object.values(unzipSync(bytes))
+              .map((chunk) => strFromU8(chunk))
+              .join(' ')
+      expect(contents).toContain('CanonicalShape')
+      expect(contents).not.toContain('ProxyShape')
+    } finally {
+      remove()
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+  },
+)
+
+test.each(['glb', 'usdz'] as const)(
+  'timed-out %s export releases its LOD0 lock even while a visual owner stays pending',
+  async (format) => {
+    installExporterDom({ reads: 0, failAt: -1 })
+    const group = new THREE.Group()
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+    group.add(mesh)
+    const pending = Promise.withResolvers<void>()
+    const remove = registerVisualOwner(() => pending.promise)
+    try {
+      const { signal } = exportDeadline(format.toUpperCase(), 10)
+      const exportPromise =
+        format === 'glb'
+          ? exportSceneToGlb(group, {}, { signal })
+          : exportSceneToUsdz(group, {}, { signal })
+      await expect(exportPromise).rejects.toThrow(`${format.toUpperCase()} export timed out`)
+      expect(lod0Locked()).toBe(false)
+    } finally {
+      pending.resolve()
+      remove()
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+  },
+)
+
+test.each(['glb', 'usdz'] as const)(
+  'timed-out %s export releases its LOD0 lock while compiled frames stay pending',
+  async (format) => {
+    installExporterDom({ reads: 0, failAt: -1 })
+    const group = new THREE.Group()
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+    group.add(mesh)
+    const pendingFrame = Promise.withResolvers<void>()
+    const stopFrames = registerCompiledFrameSync({
+      sync() {},
+      settle: () => pendingFrame.promise,
+      pending: () => 1,
+    })
+    try {
+      const { signal } = exportDeadline(format.toUpperCase(), 10)
+      const exportPromise =
+        format === 'glb'
+          ? exportSceneToGlb(group, {}, { signal })
+          : exportSceneToUsdz(group, {}, { signal })
+      await expect(exportPromise).rejects.toThrow(`${format.toUpperCase()} export timed out`)
+      expect(lod0Locked()).toBe(false)
+    } finally {
+      pendingFrame.resolve()
+      stopFrames()
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+  },
+)

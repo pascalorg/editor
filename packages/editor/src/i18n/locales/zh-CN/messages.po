@@ -18954,6 +18954,56 @@ msgstr "楼面"
 msgid "editor.roomHandles.typeASizeToMoveThe"
 msgstr "输入尺寸以移动墙体"
 
+# Source-Hash: 3e34ae481590865f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit (/)"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.exit"
+msgstr "退出 (/)"
+
+# Source-Hash: bc4fbf9a847bec30
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit isolation for {roomName}"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.exitFor"
+msgstr "退出 {roomName} 的隔离视图"
+
+# Source-Hash: 7f9582f1bebfc048
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit room isolation (/ or Esc)"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.exitHint"
+msgstr "退出房间隔离视图（/ 或 Esc）"
+
+# Source-Hash: 8dd3fc45168937ae
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Isolated"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.isolated"
+msgstr "已隔离"
+
+# Source-Hash: 612dcd5bf06a79c4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Room"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.unnamed"
+msgstr "房间"
+
 # Source-Hash: 612dcd5bf06a79c4
 # Review: required
 # AI-Provider: claude-code

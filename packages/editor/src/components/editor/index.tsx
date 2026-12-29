@@ -155,6 +155,7 @@ import { NodeArrowHandles } from './node-arrow-handles'
 import { VisibleInspectionParts } from './open-wall-ends-3d-layer'
 import { QuickMeasurementHud } from './quick-measurement-hud'
 import { RiserDiagramPanel } from './riser-diagram-panel'
+import { RoomIsolationHud } from './room-isolation-hud'
 import { RoomLabels3D } from './room-labels'
 import { SceneLoadFailure, SceneUpgradeNotice } from './scene-upgrade-notice'
 import { SelectionManager } from './selection-manager'
@@ -1280,6 +1281,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 containerRef={viewer3dRef}
                 isVersionPreviewMode={isVersionPreviewMode}
               />
+              <RoomIsolationHud />
               {!showLoader && isCameraControlsHintVisible && !isFirstPersonMode ? (
                 <ViewerCanvasControlsHint
                   belowTopMenu={hintBelowTopMenu}

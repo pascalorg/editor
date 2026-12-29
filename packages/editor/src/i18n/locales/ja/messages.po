@@ -18954,6 +18954,56 @@ msgstr "床"
 msgid "editor.roomHandles.typeASizeToMoveThe"
 msgstr "寸法を入力して壁を移動"
 
+# Source-Hash: 3e34ae481590865f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit (/)"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.exit"
+msgstr "終了 (/)"
+
+# Source-Hash: bc4fbf9a847bec30
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit isolation for {roomName}"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.exitFor"
+msgstr "{roomName} の分離表示を終了"
+
+# Source-Hash: 7f9582f1bebfc048
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Exit room isolation (/ or Esc)"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.exitHint"
+msgstr "部屋の分離表示を終了 (/ または Esc)"
+
+# Source-Hash: 8dd3fc45168937ae
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Isolated"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.isolated"
+msgstr "分離表示中"
+
+# Source-Hash: 612dcd5bf06a79c4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Room"
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+#, fuzzy
+msgid "editor.roomIsolation.unnamed"
+msgstr "部屋"
+
 # Source-Hash: 612dcd5bf06a79c4
 # Review: required
 # AI-Provider: claude-code

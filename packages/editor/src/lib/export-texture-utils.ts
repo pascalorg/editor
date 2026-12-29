@@ -1,4 +1,4 @@
-import { initializeGpuRenderer } from '@pascal-app/viewer'
+import { initializeGpuRenderer, withKtx2Levels } from '@pascal-app/viewer'
 import type * as THREE from 'three'
 import { texture as textureNode, uv } from 'three/tsl'
 import { CanvasTexture, NodeMaterial, QuadMesh, WebGPURenderer } from 'three/webgpu'
@@ -64,6 +64,8 @@ export function createExportTextureUtils(
       }
       pending ??= initialize()
       const renderer = await pending
+      // The viewer frees the levels of a KTX2 map once they are on its own GPU.
+      const source = await withKtx2Levels(texture)
 
       // Everything below the await is synchronous, which is what lets
       // overlapping calls share the renderer's size and colour space.
@@ -72,7 +74,7 @@ export function createExportTextureUtils(
       const height = Math.min(image.height, maxTextureSize)
 
       const material = new NodeMaterial()
-      material.fragmentNode = textureNode(texture, uv().flipY())
+      material.fragmentNode = textureNode(source, uv().flipY())
       const previousColorSpace = renderer.outputColorSpace
       renderer.setSize(width, height)
       renderer.outputColorSpace = texture.colorSpace

@@ -9,7 +9,9 @@ import {
   nodeRegistry,
   toggleNodeMechanism,
   useScene,
+  type ZoneNode,
 } from '@pascal-app/core'
+import { resolveContainingZoneId } from '@pascal-app/core/agent-operations'
 import { cancelPerfAction, isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { useEffect } from 'react'
 import { duplicateNodeAndPickUp } from '../components/editor/duplicate-node'
@@ -156,10 +158,76 @@ export const cancelActiveTool = () => {
   _toolCancelConsumed = false
   emitter.emit('tool:cancel')
   if (!_toolCancelConsumed) {
-    if (leaveUnitFocus()) useEditor.getState().armToolMode({ mode: 'select' })
+    if (useViewer.getState().isolatedZoneId !== null) {
+      useViewer.getState().setIsolatedZone(null)
+    } else if (leaveUnitFocus()) useEditor.getState().armToolMode({ mode: 'select' })
     else exitToSelectAfterUnconsumedCancel()
   }
   return _toolCancelConsumed
+}
+
+/** Blender `/` local-view shortcut: Slash (unshifted), literal `/`, or NumpadDivide. */
+export function isRoomIsolationShortcut(
+  e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'repeat'>,
+): boolean {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return false
+  if (e.key === '/' || e.code === 'NumpadDivide') return true
+  return e.code === 'Slash' && !e.shiftKey
+}
+
+/**
+ * Resolve which room (`ZoneNode['id']`) Blender `/` local view should isolate from the current
+ * selection:
+ *   1. A directly selected `zone` (`selection.zoneId` or a zone in `selection.selectedIds`),
+ *   2. The containing / adjacent room of the selected object (preferring `editorRoom.zoneId` on
+ *      a shared wall),
+ *   3. `editorRoom.zoneId` only when no conflicting node selection is active and it matches the
+ *      active level.
+ */
+export function resolveRoomIsolationTarget({
+  nodes,
+  selection,
+  editorRoom,
+}: {
+  nodes: Readonly<Record<string, AnyNode>>
+  selection: {
+    zoneId: ZoneNode['id'] | null
+    selectedIds: readonly string[]
+    levelId?: string | null
+  }
+  editorRoom: { zoneId?: string | null; levelId?: string | null } | null
+}): ZoneNode['id'] | null {
+  const isValidZone = (id: string | null | undefined): id is ZoneNode['id'] => {
+    if (!id) return false
+    const candidate = nodes[id]
+    return candidate?.type === 'zone' && candidate.polygon.length >= 3
+  }
+
+  // 1. Directly selected zone first.
+  if (isValidZone(selection.zoneId)) return selection.zoneId
+  for (const id of selection.selectedIds) {
+    if (isValidZone(id)) return id
+  }
+
+  // 2. Containing / adjacent room of selected object(s).
+  if (selection.selectedIds.length > 0) {
+    const preferred = isValidZone(editorRoom?.zoneId) ? editorRoom!.zoneId : null
+    for (const id of selection.selectedIds) {
+      const resolved = resolveContainingZoneId(nodes, id, preferred)
+      if (resolved) return resolved
+    }
+    // Selected node(s) belong to no room (e.g. exterior object): do not fall back to a stale room.
+    return null
+  }
+
+  // 3. Fallback to active room selection when consistent with active level.
+  if (isValidZone(editorRoom?.zoneId)) {
+    const zone = nodes[editorRoom!.zoneId] as ZoneNode
+    if (!selection.levelId || zone.parentId === selection.levelId) {
+      return zone.id
+    }
+  }
+  return null
 }
 
 // ⌘Z pressed mid-interaction (moving a node, drawing a wall, mid-placement…)
@@ -399,6 +467,25 @@ export const useKeyboard = ({
             family.options.vertical)
         )
           return
+      }
+
+      if (isRoomIsolationShortcut(e)) {
+        const viewer = useViewer.getState()
+        if (viewer.isolatedZoneId !== null) {
+          e.preventDefault()
+          viewer.setIsolatedZone(null)
+          return
+        }
+        const targetZoneId = resolveRoomIsolationTarget({
+          nodes: useScene.getState().nodes,
+          selection: viewer.selection,
+          editorRoom: useEditor.getState().room,
+        })
+        if (targetZoneId) {
+          e.preventDefault()
+          viewer.setIsolatedZone(targetZoneId)
+          return
+        }
       }
 
       if (

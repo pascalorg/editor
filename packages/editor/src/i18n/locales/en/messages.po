@@ -7619,6 +7619,26 @@ msgstr "Floor"
 msgid "editor.roomHandles.typeASizeToMoveThe"
 msgstr "Type a size to move the wall"
 
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+msgid "editor.roomIsolation.exit"
+msgstr "Exit (/)"
+
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+msgid "editor.roomIsolation.exitFor"
+msgstr "Exit isolation for {roomName}"
+
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+msgid "editor.roomIsolation.exitHint"
+msgstr "Exit room isolation (/ or Esc)"
+
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+msgid "editor.roomIsolation.isolated"
+msgstr "Isolated"
+
+#: packages/editor/src/components/editor/room-isolation-hud.tsx
+msgid "editor.roomIsolation.unnamed"
+msgstr "Room"
+
 #: packages/viewer/src/ui/lib/viewer-selection.ts
 msgid "editor.roomLabel.room"
 msgstr "Room"
