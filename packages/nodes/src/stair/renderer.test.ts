@@ -807,6 +807,224 @@ test('stair paint resolves inherited finishes from the supplied scene snapshot',
   }
 })
 
+test('straight and curved multi-step stairs emit one material group per distinct material', async () => {
+  const previousScene = useScene.getState()
+  const previousViewer = useViewer.getState()
+  const previousRaf = globalThis.requestAnimationFrame
+  const previousCancel = globalThis.cancelAnimationFrame
+  globalThis.requestAnimationFrame = () => 1
+  globalThis.cancelAnimationFrame = () => {}
+  const paint = nodeRegistry.get('stair-segment')?.capabilities?.paint
+  let straightRenderer: Awaited<ReturnType<typeof create>> | undefined
+  let curvedRenderer: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    const level = LevelNode.parse({ id: 'level_stair_groups', height: 3 })
+    const building = BuildingNode.parse({ id: 'building_stair_groups', children: [level.id] })
+
+    const straightSeg = StairSegmentNode.parse({
+      segmentType: 'stair',
+      width: 1,
+      length: 3,
+      height: 1.5,
+      stepCount: 10,
+      fillToFloor: false,
+    })
+    const straightStair = StairNode.parse({
+      id: 'stair_straight_groups',
+      parentId: level.id,
+      stairType: 'straight',
+      children: [straightSeg.id],
+    })
+    const curvedStair = StairNode.parse({
+      id: 'stair_curved_groups',
+      parentId: level.id,
+      stairType: 'curved',
+      stepCount: 8,
+      totalRise: 2.4,
+      railingMode: 'none',
+    })
+    level.children.push(straightStair.id, curvedStair.id)
+    straightSeg.parentId = straightStair.id
+
+    useScene.setState({
+      nodes: {
+        [building.id]: building,
+        [level.id]: level,
+        [straightStair.id]: straightStair,
+        [straightSeg.id]: straightSeg,
+        [curvedStair.id]: curvedStair,
+      },
+      rootNodeIds: [building.id],
+      dirtyNodes: new Set([straightStair.id, straightSeg.id]),
+    })
+    spatialGridManager.clearLevel?.(level.id)
+    useViewer.setState({ selection: { ...previousViewer.selection, levelId: level.id } })
+
+    straightRenderer = await mountStair(straightStair)
+    await act(async () => {
+      await straightRenderer!.advanceFrames(3, 0.016)
+    })
+    const body = mergedBody(straightRenderer.scene.instance)
+    const distinctStraight = new Set(body.geometry.groups.map((g) => g.materialIndex))
+    expect(distinctStraight.size).toBe(2)
+    expect(body.geometry.groups.length).toBe(distinctStraight.size)
+
+    // Material index on each group still resolves to 'treads' / 'body' for paint.
+    if (paint) {
+      for (const group of body.geometry.groups) {
+        const slot = paint.resolveRole?.({
+          node: straightSeg,
+          hitObject: body,
+          materialIndex: group.materialIndex,
+        })
+        expect(['treads', 'body']).toContain(slot!)
+      }
+    }
+
+    curvedRenderer = await mountStair(curvedStair)
+    await act(async () => {
+      await curvedRenderer!.advanceFrames(2, 0.016)
+    })
+    const curvedSteps = meshesMatching(
+      curvedRenderer.scene.instance,
+      (mesh) => Array.isArray(mesh.userData.slotIds) && mesh.geometry.groups.length > 0,
+    )
+    expect(curvedSteps.length).toBeGreaterThan(0)
+    for (const step of curvedSteps) {
+      const distinct = new Set(step.geometry.groups.map((g) => g.materialIndex))
+      expect(step.geometry.groups.length).toBe(distinct.size)
+    }
+  } finally {
+    await straightRenderer?.unmount()
+    await curvedRenderer?.unmount()
+    useScene.setState(previousScene, true)
+    useViewer.setState(previousViewer, true)
+    globalThis.requestAnimationFrame = previousRaf
+    globalThis.cancelAnimationFrame = previousCancel
+  }
+})
+
+test('toggling stairType straight -> curved -> straight mounts a live non-disposed merged-stair geometry', async () => {
+  const previousScene = useScene.getState()
+  const previousViewer = useViewer.getState()
+  const previousRaf = globalThis.requestAnimationFrame
+  const previousCancel = globalThis.cancelAnimationFrame
+  globalThis.requestAnimationFrame = () => 0
+  globalThis.cancelAnimationFrame = () => {}
+
+  let renderer: Awaited<ReturnType<typeof create>> | null = null
+  try {
+    const building = BuildingNode.parse({ id: 'building_stair_toggle', children: [] })
+    const level = LevelNode.parse({
+      id: 'level_stair_toggle',
+      parentId: building.id,
+      children: [],
+    })
+    building.children.push(level.id)
+
+    const seg = StairSegmentNode.parse({
+      segmentType: 'stair',
+      width: 1,
+      length: 3,
+      height: 1.5,
+      stepCount: 8,
+      fillToFloor: false,
+    })
+    const stair = StairNode.parse({
+      id: 'stair_toggle_live',
+      parentId: level.id,
+      stairType: 'straight',
+      children: [seg.id],
+    })
+    level.children.push(stair.id)
+    seg.parentId = stair.id
+
+    useScene.setState({
+      nodes: {
+        [building.id]: building,
+        [level.id]: level,
+        [stair.id]: stair,
+        [seg.id]: seg,
+      },
+      rootNodeIds: [building.id],
+      dirtyNodes: new Set([stair.id, seg.id]),
+    })
+    spatialGridManager.clearLevel?.(level.id)
+    useViewer.setState({ selection: { ...previousViewer.selection, levelId: level.id } })
+
+    if (stairDefinition.renderer?.kind !== 'parametric') throw new Error('Missing stair renderer')
+    const Root = (await stairDefinition.renderer.module()).default
+    const renderTree = (node: StairNode) =>
+      createElement(
+        'group',
+        null,
+        createElement(Root, { node }),
+        createElement(StairSystem),
+        createElement(StairEditSystem),
+      )
+
+    renderer = await mountStair(stair)
+    await act(async () => {
+      await renderer!.advanceFrames(3, 0.016)
+    })
+    const firstMerged = mergedBody(renderer.scene.instance)
+    const firstGeo = firstMerged.geometry
+    const origDispose = firstGeo.dispose.bind(firstGeo)
+    let firstDisposed = 0
+    firstGeo.dispose = () => {
+      firstDisposed++
+      origDispose()
+    }
+    expect(firstGeo.getAttribute('position').count).toBeGreaterThan(9)
+
+    const curved = { ...stair, stairType: 'curved' as const, stepCount: 8, totalRise: 2.4 }
+    useScene.setState((state) => ({
+      ...state,
+      nodes: { ...state.nodes, [stair.id]: curved },
+    }))
+    await act(async () => {
+      await renderer!.update(renderTree(curved))
+    })
+    await act(async () => {
+      await renderer!.advanceFrames(2, 0.016)
+    })
+    expect(meshesMatching(renderer.scene.instance, (m) => m.name === 'merged-stair')).toHaveLength(
+      0,
+    )
+    expect(firstDisposed).toBe(1)
+
+    const backStraight = { ...stair, stairType: 'straight' as const }
+    useScene.setState((state) => ({
+      ...state,
+      nodes: { ...state.nodes, [stair.id]: backStraight },
+    }))
+    await act(async () => {
+      await renderer!.update(renderTree(backStraight))
+    })
+    await act(async () => {
+      await renderer!.advanceFrames(3, 0.016)
+    })
+    const secondMerged = mergedBody(renderer.scene.instance)
+    expect(secondMerged.geometry).not.toBe(firstGeo)
+    expect(secondMerged.geometry.getAttribute('position').count).toBeGreaterThan(9)
+    let secondDisposed = 0
+    const origSecondDispose = secondMerged.geometry.dispose.bind(secondMerged.geometry)
+    secondMerged.geometry.dispose = () => {
+      secondDisposed++
+      origSecondDispose()
+    }
+    await renderer.unmount()
+    renderer = null
+    expect(secondDisposed).toBe(1)
+  } finally {
+    await renderer?.unmount()
+    useScene.setState(previousScene, true)
+    useViewer.setState(previousViewer, true)
+    globalThis.requestAnimationFrame = previousRaf
+    globalThis.cancelAnimationFrame = previousCancel
+  }
+})
+
 /** Mounts a stair over a fresh scene with frame callbacks stubbed, restoring global state after. */
 async function withMountedStair(
   stair: StairNode,

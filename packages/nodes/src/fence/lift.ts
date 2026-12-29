@@ -12,6 +12,23 @@ import {
 import type { FenceNode } from './schema'
 
 /**
+ * The slab host ID a fence stands on: explicit `supportSlabId`, falling back to
+ * `metadata.terraceSlabId` written by exterior terrace generators prior to setting
+ * `supportSlabId` directly. An explicit `supportSlabId` (including `'ground'`) wins.
+ */
+export function resolveFenceSupportSlabId(
+  node: Pick<FenceNode, 'supportSlabId'> & { metadata?: unknown },
+): string | undefined {
+  if (node.supportSlabId) return node.supportSlabId
+  const meta = node.metadata
+  if (meta && typeof meta === 'object') {
+    const id = (meta as { terraceSlabId?: unknown }).terraceSlabId
+    if (typeof id === 'string' && id.length > 0) return id
+  }
+  return undefined
+}
+
+/**
  * Elevation (meters above the level plane) a hosted fence stands at.
  *
  * A fence carrying `supportSlabId` is a railing on that slab's walking
@@ -33,7 +50,9 @@ import type { FenceNode } from './schema'
  * instead of following the hillside around it.
  */
 export function resolveFenceLiftElevation(
-  node: Pick<FenceNode, 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'>,
+  node: Pick<FenceNode, 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'> & {
+    metadata?: unknown
+  },
   resolve: (id: string) => AnyNode | undefined,
   levelBase = 0,
   nodes: Record<string, AnyNode> = {},
@@ -51,8 +70,9 @@ export function resolveFenceLiftElevation(
       return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface) + offset
     }
   }
-  if (!node.supportSlabId) return levelBase + offset
-  const host = resolve(node.supportSlabId)
+  const hostSlabId = resolveFenceSupportSlabId(node)
+  if (!hostSlabId) return levelBase + offset
+  const host = resolve(hostSlabId)
   if (!isNativeSlab(host)) return levelBase + offset
   if ((host.parentId ?? null) !== (node.parentId ?? null)) return levelBase + offset
   const elevation = (host as SlabNode).elevation
@@ -75,7 +95,7 @@ export function resolveFenceLiftElevationForNodes(
   node: Pick<
     FenceNode,
     'id' | 'start' | 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'
-  >,
+  > & { metadata?: unknown },
   nodes: Record<string, AnyNode>,
 ): number {
   const levelId = findLevelAncestorId(node.id as AnyNodeId, nodes)

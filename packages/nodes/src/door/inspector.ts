@@ -11,6 +11,7 @@ import {
   doorSlidingLeafCount,
   formatLinearMeasurement,
   getDoorClearSpan,
+  isCircularOpening,
   isOutboardSlidingStyle,
   type MessageDescriptor,
   openingFitsWall,
@@ -50,7 +51,9 @@ import {
   withShare,
 } from '../shared/opening-fields'
 import { DOOR_STYLE_MESSAGES } from '../shared/opening-labels'
+import { handlePlaceField, handlePlacePatch } from './handle-place'
 import { withRoomOnWall } from './layout-fit'
+import { operatorFields } from './operator-fields'
 import type { DoorNode } from './schema'
 import { hingesSidePatch } from './swing'
 
@@ -258,6 +261,8 @@ function doorGroups(node: DoorNode, context: ParametricTargetContext): ParamGrou
   const limits = openingSizeLimits(node, nodes)
   const opening = node.openingKind === 'opening'
   const garage = isGarage(node)
+  // A round leaf is boarded in a bent rim: it has no styles, segments or threshold.
+  const round = isCircularOpening(node)
   const typeAvailability = (doorType: DoorNode['doorType']) =>
     openingFitsWall({ ...node, ...doorTypeChange(node, doorType) } as DoorNode, nodes)
       ? undefined
@@ -336,7 +341,8 @@ function doorGroups(node: DoorNode, context: ParametricTargetContext): ParamGrou
     ]),
     ...openingGroup('Style', [
       !opening &&
-        !garage && {
+        !garage &&
+        !round && {
           key: 'style',
           kind: 'preset',
           presets: DOOR_STYLES.map((id) => ({
@@ -395,7 +401,7 @@ function doorGroups(node: DoorNode, context: ParametricTargetContext): ParamGrou
     ...position,
     ...openingGroup(
       'Segments',
-      opening || garage
+      opening || garage || round
         ? []
         : [
             ...node.segments.flatMap((segment, index) =>
@@ -559,7 +565,7 @@ function doorGroups(node: DoorNode, context: ParametricTargetContext): ParamGrou
     ),
     ...openingGroup(
       'Threshold',
-      swings
+      swings && !round
         ? [
             {
               key: 'threshold',
@@ -598,6 +604,7 @@ function doorGroups(node: DoorNode, context: ParametricTargetContext): ParamGrou
                 options: Object.keys(HANDLE_STYLES),
                 optionLabels: HANDLE_STYLES,
               },
+            type === 'hinged' && swings && node.handle && handlePlaceField,
             node.handle && {
               ...length(0.05),
               key: 'handleHeight',
@@ -656,77 +663,6 @@ function doorGroups(node: DoorNode, context: ParametricTargetContext): ParamGrou
   ]
 }
 
-/** How an automatic sliding door is driven, mounted and guided. */
-function operatorFields(node: DoorNode): Field[] {
-  return [
-    {
-      key: 'operator',
-      kind: 'enum',
-      display: 'segmented',
-      label: /* i18n */ { id: 'node.door.panel.operator', message: 'Operator' },
-      options: ['none', 'exposed', 'flush', 'hidden'],
-      optionLabels: {
-        none: /* i18n */ { id: 'node.door.panel.operatorNone', message: 'None' },
-        exposed: /* i18n */ { id: 'node.door.panel.operatorExposed', message: 'Exposed' },
-        flush: /* i18n */ { id: 'node.door.panel.operatorFlush', message: 'Flush' },
-        hidden: /* i18n */ { id: 'node.door.panel.operatorHidden', message: 'Hidden' },
-      },
-    },
-    ...(node.operator === 'exposed'
-      ? [
-          {
-            ...length(0.01),
-            key: 'operatorHeight',
-            min: 0.05,
-            max: 0.5,
-            label: /* i18n */ { id: 'node.door.panel.operatorHeight', message: 'Operator height' },
-          } satisfies Field,
-        ]
-      : []),
-    {
-      key: 'mounting',
-      kind: 'enum',
-      display: 'segmented',
-      label: /* i18n */ { id: 'node.door.panel.mounting', message: 'Mounting' },
-      options: ['reveal', 'face'],
-      optionLabels: {
-        reveal: /* i18n */ { id: 'node.door.panel.mountingReveal', message: 'In the reveal' },
-        face: /* i18n */ { id: 'node.door.panel.mountingFace', message: 'On the face' },
-      },
-    },
-    ...(doorMounting(node) === 'face'
-      ? ([
-          {
-            ...length(0.01),
-            key: 'mountingOverlap',
-            min: 0,
-            max: 0.3,
-            label: /* i18n */ { id: 'node.door.panel.mountingOverlap', message: 'Overlap' },
-          },
-          {
-            ...length(0.01),
-            key: 'mountingOffset',
-            min: 0,
-            max: 0.2,
-            label: /* i18n */ { id: 'node.door.panel.mountingOffset', message: 'Offset from wall' },
-          },
-        ] satisfies Field[])
-      : []),
-    {
-      key: 'floorGuide',
-      kind: 'enum',
-      display: 'segmented',
-      label: /* i18n */ { id: 'node.door.panel.floorGuide', message: 'Floor guide' },
-      options: ['pins', 'track', 'none'],
-      optionLabels: {
-        pins: /* i18n */ { id: 'node.door.panel.floorGuidePins', message: 'Pins' },
-        track: /* i18n */ { id: 'node.door.panel.floorGuideTrack', message: 'Track' },
-        none: /* i18n */ { id: 'node.door.panel.floorGuideNone', message: 'None' },
-      },
-    },
-  ]
-}
-
 /** The stored fields a row's value stands for; null when the wall has no room for it. */
 function doorPatch(
   node: DoorNode,
@@ -778,7 +714,9 @@ function doorPatch(
     case 'transomHeight':
       return { [key]: Number(value) > 0 ? Number(value) : undefined }
     case 'hingesSide':
-      return hingesSidePatch(value as 'left' | 'right')
+      return hingesSidePatch(value as 'left' | 'right', node.handleSide)
+    case 'handlePlace':
+      return handlePlacePatch(node, value)
     case 'slideDirection':
       return slideDirectionChange(node, value as DoorNode['slideDirection'])
     case 'slidingStyle':
@@ -857,6 +795,8 @@ export const doorInspector: ParametricTarget<DoorNode> = {
       }
       case 'handleStyle':
         return doorHandleStyle(node)
+      case 'handlePlace':
+        return node.handleSide === 'center' ? 'center' : 'edge'
       case 'hardwareFinish':
         return node.slots?.hardware
       default:
@@ -875,7 +815,8 @@ export const doorInspector: ParametricTarget<DoorNode> = {
     },
   }),
   actions(node, context) {
-    if (node.source || node.openingKind === 'opening' || isGarage(node)) return []
+    if (node.source || node.openingKind === 'opening' || isGarage(node) || isCircularOpening(node))
+      return []
     return [
       {
         label: /* i18n */ { id: 'node.door.panel.addSegment', message: '+ Add segment' },

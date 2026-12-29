@@ -12,6 +12,7 @@ import {
   TUNING,
   useScene,
 } from '@pascal-app/core'
+import { isWithinDrawnDepth } from './projected-depth'
 import { setSurfaceRaycastLayers, ZONE_LAYER } from '@pascal-app/viewer'
 import {
   type Camera,
@@ -489,9 +490,7 @@ export function worldPointScreenDistance(
 ): number {
   const rect = canvas.getBoundingClientRect()
   const projected = point.clone().project(camera)
-  if (!Number.isFinite(projected.z) || projected.z < -1 || projected.z > 1) {
-    return Number.POSITIVE_INFINITY
-  }
+  if (!isWithinDrawnDepth(projected, camera)) return Number.POSITIVE_INFINITY
   const x = rect.left + ((projected.x + 1) / 2) * rect.width
   const y = rect.top + ((1 - projected.y) / 2) * rect.height
   return Math.hypot(event.clientX - x, event.clientY - y)

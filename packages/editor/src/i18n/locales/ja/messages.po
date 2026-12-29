@@ -3847,6 +3847,426 @@ msgstr "部屋にホバーして境界をプレビューし、クリックで配
 msgid "editor.drawing.pointLimit"
 msgstr "64点の上限に達しました。形状を完成させるか、点を削除してください。"
 
+# Review: required
+# Source-Hash: 70f8eb319a09abd1
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Feature wall"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.accent"
+msgstr "アクセントウォール"
+
+# Review: required
+# Source-Hash: afcc2dbfb01b5e3f
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Add layer"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.add"
+msgstr "レイヤーを追加"
+
+# Review: required
+# Source-Hash: 95309dea75b11de5
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "No selection means all room walls; feature walls require a selection."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.allWalls"
+msgstr "何も選択しない場合は部屋のすべての壁が対象になります。アクセントウォールには壁の選択が必要です。"
+
+# Review: required
+# Source-Hash: 41305e4ff35d38b3
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Along cabinet run"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.alongRun"
+msgstr "キャビネットの並びに沿って"
+
+# Review: required
+# Source-Hash: 1fb20983290d7a6f
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Room dressing applied."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.applied"
+msgstr "部屋の仕上げを適用しました。"
+
+# Review: required
+# Source-Hash: 417cf9c08b0b8d6c
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Apply"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.apply"
+msgstr "適用"
+
+# Review: required
+# Source-Hash: 36bb7c2a6edcd792
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Around fixtures"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.around"
+msgstr "設備の周囲"
+
+# Review: required
+# Source-Hash: aae6cc2a23aeb0e1
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "ceiling"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.ceiling"
+msgstr "天井"
+
+# Review: required
+# Source-Hash: 32d0bfee628c42a5
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Chair rail"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chairRail"
+msgstr "チェアレール"
+
+# Review: required
+# Source-Hash: 42c592c36ce5b481
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Choose a base run"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chooseRun"
+msgstr "下部キャビネットの並びを選択"
+
+# Review: required
+# Source-Hash: 49643244a196a45d
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Crown"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.crown"
+msgstr "廻り縁"
+
+# Review: required
+# Source-Hash: 99ac4d03c3061f3a
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Depth"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.depth"
+msgstr "奥行き"
+
+# Review: required
+# Source-Hash: a06a50e63f0c240e
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Move down"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.down"
+msgstr "下へ移動"
+
+# Review: required
+# Source-Hash: 2c4e1ee5b5ddee36
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Existing or default"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.existing"
+msgstr "既存または既定"
+
+# Review: required
+# Source-Hash: 29fb2ac4894d511b
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "The room could not be dressed. No changes were applied."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.failed"
+msgstr "部屋の仕上げを適用できませんでした。変更は加えられていません。"
+
+# Review: required
+# Source-Hash: b3907da0ad234f10
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Finish"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finish"
+msgstr "仕上げ"
+
+# Review: required
+# Source-Hash: 6a842dc873ae0b7b
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "library:… / scene:… / #rrggbb"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finishPlaceholder"
+msgstr "library:… / scene:… / #rrggbb"
+
+# Review: required
+# Source-Hash: 702140636ff3977a
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "From"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.from"
+msgstr "開始位置"
+
+# Review: required
+# Source-Hash: 131bac2467f4fdf6
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Full height"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.full"
+msgstr "全高"
+
+# Review: required
+# Source-Hash: 646ef0fbcbc58edf
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Height"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.height"
+msgstr "高さ"
+
+# Review: required
+# Source-Hash: fc318493e95f53dc
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Layer type"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.kind"
+msgstr "レイヤーの種類"
+
+# Review: required
+# Source-Hash: 8d484577c8370d12
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Layer {number}"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.layer"
+msgstr "レイヤー {number}"
+
+# Review: required
+# Source-Hash: ac333c71ced986e1
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Margin"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.margin"
+msgstr "余白"
+
+# Review: required
+# Source-Hash: 0f0e13abf9b2bb67
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Offset"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.offset"
+msgstr "オフセット"
+
+# Review: required
+# Source-Hash: b3be684ac62fbf53
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Placement"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.placement"
+msgstr "配置"
+
+# Review: required
+# Source-Hash: 20226b68d5467072
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Preview"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.preview"
+msgstr "プレビュー"
+
+# Review: required
+# Source-Hash: 4d29461a2bbbde99
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Preview only — nothing changed."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.previewOnly"
+msgstr "プレビューのみ — 変更はありません。"
+
+# Review: required
+# Source-Hash: 96ad4bd0f7baa40e
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Profile"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.profile"
+msgstr "断面形状"
+
+# Review: required
+# Source-Hash: 9f0722e1b1299f59
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "{count} of 8 face regions"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionCount"
+msgstr "壁面領域 {count}/8"
+
+# Review: required
+# Source-Hash: 19e68acf5a0b92e9
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Along {start}–{end}; height {bottom}–{top}"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionExtent"
+msgstr "壁に沿う範囲 {start}–{end}、高さ {bottom}–{top}"
+
+# Review: required
+# Source-Hash: ca36e9fd7fba1fce
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Remove layer"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.remove"
+msgstr "レイヤーを削除"
+
+# Source-Hash: f486903f4e3a0412
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Apply replaces this room’s previous dressing regions, not hand paint. An empty stack removes those regions; trims stay. Results are in metres."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.replaces"
+msgstr "適用すると、この部屋の以前の仕上げ領域が置き換えられます（手描きのペイントは対象外）。スタックが空の場合、その領域は削除され、モールディングは残ります。結果はメートル単位です。"
+
+# Review: required
+# Source-Hash: 58327a6cea2d37de
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Selected walls"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.selectedWalls"
+msgstr "選択した壁"
+
+# Review: required
+# Source-Hash: d9d55c5883a53789
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Skirting"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.skirting"
+msgstr "幅木"
+
+# Review: required
+# Source-Hash: 6cf2493608aab3fb
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Splashback"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.splashback"
+msgstr "防汚パネル"
+
+# Review: required
+# Source-Hash: 590dc223596c70b5
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Tiles"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.tiles"
+msgstr "タイル"
+
+# Review: required
+# Source-Hash: de8b1eec4e822619
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Dress room"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.title"
+msgstr "部屋の仕上げ"
+
+# Review: required
+# Source-Hash: b3214a20e45a7aed
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "To"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.to"
+msgstr "終了位置"
+
+# Review: required
+# Source-Hash: d49ea60a2312df2f
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Move up"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.up"
+msgstr "上へ移動"
+
+# Review: required
+# Source-Hash: 7bf994f4d164e33a
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Wainscot"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wainscot"
+msgstr "腰壁"
+
+# Review: required
+# Source-Hash: ae801874723635b1
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "wall end"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wallEnd"
+msgstr "壁の端"
+
+# Review: required
+# Source-Hash: aac9a732d2159ccc
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Walls"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.walls"
+msgstr "壁"
+
 # Source-Hash: aeac665749d3101d
 # Review: required
 # AI-Provider: claude-code
@@ -3967,6 +4387,16 @@ msgstr "下に階層を追加"
 msgid "editor.floatingLevelSelector.cancel"
 msgstr "キャンセル"
 
+# Source-Hash: b0ff64588b6b9c82
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Collapse levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.collapse"
+msgstr "階層を折りたたむ"
+
 # Source-Hash: b26de372b4b0eaac
 # Review: required
 # AI-Provider: claude-code
@@ -4037,6 +4467,46 @@ msgstr "オプションを指定して複製..."
 msgid "editor.floatingLevelSelector.exitUnitFocus"
 msgstr "ユニットのフォーカスを終了"
 
+# Source-Hash: 703108faee5ce7ee
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Expand levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.expand"
+msgstr "階層を展開"
+
+# Source-Hash: f1829743b5ad041b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Filter floors…"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.filter"
+msgstr "フロアを絞り込む…"
+
+# Source-Hash: 0986db7d521aaf55
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor above"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.floorAbove"
+msgstr "上のフロア"
+
+# Source-Hash: d7bf65263d62bc3b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor below"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.floorBelow"
+msgstr "下のフロア"
+
 # Source-Hash: a88c3f8bed58b4fa
 # Review: required
 # AI-Provider: claude-code
@@ -4106,6 +4576,26 @@ msgstr "ここに階層を挿入"
 #, fuzzy
 msgid "editor.floatingLevelSelector.levelHeight"
 msgstr "階層の高さ"
+
+# Source-Hash: cc3d601d59e2e26c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.levels"
+msgstr "階層"
+
+# Source-Hash: af2f786461605ae6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No matching floors"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.noMatches"
+msgstr "一致するフロアはありません"
 
 # Source-Hash: 91af436e81bb0875
 # Review: required
@@ -6584,6 +7074,17 @@ msgstr "フィニアル"
 #, fuzzy
 msgid "editor.inspector.field.fittingType.18mz17s"
 msgstr "継手の種類"
+
+# Source-Hash: 30677371ae61ba12
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Flashing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.flashing.1y1nk7r"
+msgstr "雨押さえ"
 
 # Source-Hash: 3c1aec5e6fb180cf
 # Review: required
@@ -10240,6 +10741,14 @@ msgstr "コンクリートパッド"
 #, fuzzy
 msgid "editor.inspector.option.condenser.a74nps"
 msgstr "室外機"
+
+# Review: required
+# Source-Hash: 3241ecabee8221a1
+# English: "Conical"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.conical.1d9dreq"
+msgstr "円錐"
 
 # Source-Hash: 81318a19591adf07
 # Review: required
@@ -18315,6 +18824,26 @@ msgstr "{diameter}\" 屋上通気口"
 msgid "editor.riserDiagramPanel.waste"
 msgstr "排水"
 
+# Source-Hash: 1279b8a97d771d90
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A roof needs a storey in a building, so nothing was changed."
+#: packages/editor/src/lib/roof-refusal.ts
+#, fuzzy
+msgid "editor.roof.refusedNoBuilding"
+msgstr "屋根には建物内の階が必要なため、何も変更されませんでした。"
+
+# Source-Hash: 92b507a1767633cf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A storey above is in the way of this roof, so nothing was changed."
+#: packages/editor/src/lib/roof-refusal.ts
+#, fuzzy
+msgid "editor.roof.refusedStoreyAbove"
+msgstr "上の階がこの屋根の妨げになるため、何も変更されませんでした。"
+
 # Source-Hash: 0f8d128255bf4afa
 # Review: required
 # AI-Provider: claude-code
@@ -25760,6 +26289,16 @@ msgstr "+ セグメントを追加"
 msgid "node.door.panel.barHeight"
 msgstr "バーの高さ"
 
+# Source-Hash: 5211341ed18f33f6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Center"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.center"
+msgstr "中央"
+
 # Source-Hash: 19043b52dbe171a3
 # Review: required
 # AI-Provider: claude-code
@@ -25895,7 +26434,7 @@ msgstr "向きを反転"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Floor guide"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuide"
 msgstr "床ガイド"
@@ -25905,7 +26444,7 @@ msgstr "床ガイド"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "None"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuideNone"
 msgstr "なし"
@@ -25915,7 +26454,7 @@ msgstr "なし"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Pins"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuidePins"
 msgstr "ガイドピン"
@@ -25925,10 +26464,20 @@ msgstr "ガイドピン"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Track"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuideTrack"
 msgstr "レール"
+
+# Source-Hash: 95cf98ae970df6a9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Free edge"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.freeEdge"
+msgstr "戸先側"
 
 # Source-Hash: 53aa825a4737190a
 # Review: required
@@ -25999,6 +26548,16 @@ msgstr "曲線レバー"
 #, fuzzy
 msgid "node.door.panel.handlePlate"
 msgstr "プレート"
+
+# Source-Hash: 32c9f50bfbcd384f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Handle side"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.handleSide"
+msgstr "ハンドルの側"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
@@ -26115,7 +26674,7 @@ msgstr "左側の袖ガラス"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Mounting"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mounting"
 msgstr "取付"
@@ -26125,7 +26684,7 @@ msgstr "取付"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "On the face"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingFace"
 msgstr "壁面付け"
@@ -26135,7 +26694,7 @@ msgstr "壁面付け"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Offset from wall"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingOffset"
 msgstr "壁からの離れ"
@@ -26145,7 +26704,7 @@ msgstr "壁からの離れ"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Overlap"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingOverlap"
 msgstr "重なり"
@@ -26155,7 +26714,7 @@ msgstr "重なり"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "In the reveal"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingReveal"
 msgstr "開口内"
@@ -26185,7 +26744,7 @@ msgstr "開口"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Operator"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operator"
 msgstr "駆動装置"
@@ -26195,7 +26754,7 @@ msgstr "駆動装置"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Exposed"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorExposed"
 msgstr "露出"
@@ -26205,7 +26764,7 @@ msgstr "露出"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flush"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorFlush"
 msgstr "埋込"
@@ -26215,7 +26774,7 @@ msgstr "埋込"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Operator height"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorHeight"
 msgstr "駆動装置の高さ"
@@ -26225,7 +26784,7 @@ msgstr "駆動装置の高さ"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Hidden"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorHidden"
 msgstr "隠蔽"
@@ -26235,7 +26794,7 @@ msgstr "隠蔽"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "None"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorNone"
 msgstr "なし"
@@ -26939,6 +27498,46 @@ msgstr "窓（{length}）"
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.windowSummary"
 msgstr "{face, select, back {背面} left {左面} right {右面} other {正面}} · {width} × {height} m"
+
+# Source-Hash: e3902c1f87e1763c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A dormer needs a pitched roof under it."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.flat"
+msgstr "ドーマーには勾配屋根が必要です。"
+
+# Source-Hash: 43008995fea2419c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A dormer does not fit on this roof."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.noFit"
+msgstr "この屋根にはドーマーが収まりません。"
+
+# Source-Hash: 91c83819d6a5c06b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Another dormer is in the way."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.overlap"
+msgstr "別のドーマーが妨げになっています。"
+
+# Source-Hash: c4f71e1dfe28743e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "The dormer would run past this slope of the roof."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.tooWide"
+msgstr "ドーマーがこの屋根面からはみ出します。"
 
 # Source-Hash: b46392d2ea865760
 # Review: required
@@ -30140,6 +30739,7 @@ msgstr "パラメーターをリセット"
 # AI-Model: claude-opus-5-6
 # English: "Reset to default"
 #: packages/editor/src/components/ui/panels/authored-params.tsx
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
 #, fuzzy
 msgid "node.item.authoredParams.resetToDefault"
 msgstr "既定に戻す"
@@ -33178,6 +33778,7 @@ msgstr "切り詰め版"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Conical"
+#: packages/nodes/src/dormer/panel.tsx
 #: packages/nodes/src/roof-segment/inspector.ts
 #, fuzzy
 msgid "node.roofSegment.panel.conical"
@@ -34058,6 +34659,16 @@ msgstr "アーチ"
 #, fuzzy
 msgid "node.shared.openingShape.archHeight"
 msgstr "アーチの高さ"
+
+# Source-Hash: 207a787bb31c4bc3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Circle"
+#: packages/nodes/src/shared/opening-fields.ts
+#, fuzzy
+msgid "node.shared.openingShape.circle"
+msgstr "円形"
 
 # Source-Hash: 69f9b1f2c8f465ff
 # Review: required
@@ -38842,6 +39453,7 @@ msgstr "シュー"
 # AI-Model: claude-opus-5-6
 # English: "Side A"
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 #, fuzzy
 msgid "node.wall.panel.sideA"
 msgstr "A面"
@@ -38852,6 +39464,7 @@ msgstr "A面"
 # AI-Model: claude-opus-5-6
 # English: "Side B"
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 #, fuzzy
 msgid "node.wall.panel.sideB"
 msgstr "B面"
@@ -39286,6 +39899,16 @@ msgstr "外側の面"
 msgid "node.wall.reference.right"
 msgstr "右"
 
+# Review: required
+# Source-Hash: 8758d464002c7f66
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Add stretch"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.addStretch"
+msgstr "区間を追加"
+
 # Source-Hash: 32d0bfee628c42a5
 # Review: required
 # AI-Provider: claude-code
@@ -39306,6 +39929,36 @@ msgstr "チェアレール"
 msgid "node.wall.trim.crown"
 msgstr "廻り縁"
 
+# Review: required
+# Source-Hash: 135874d189176d13
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "End"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.end"
+msgstr "終了位置"
+
+# Review: required
+# Source-Hash: 15110f0ffc1f837a
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Trim face"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.face"
+msgstr "モールディングの設置面"
+
+# Source-Hash: 5b8e2890176b2523
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No stretch"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.noStretch"
+msgstr "区間なし"
+
 # Source-Hash: d9d55c5883a53789
 # Review: required
 # AI-Provider: claude-code
@@ -39315,6 +39968,46 @@ msgstr "廻り縁"
 #, fuzzy
 msgid "node.wall.trim.skirting"
 msgstr "幅木"
+
+# Review: required
+# Source-Hash: 0a26a1e61c825660
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Start"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.start"
+msgstr "開始位置"
+
+# Source-Hash: 3076ebae4a828d2c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Stretch {number}"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.stretch"
+msgstr "区間 {number}"
+
+# Source-Hash: 72a3c15fcd3b743f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "{face} · {start} – {end}"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.stretchSummary"
+msgstr "{face} · {start} – {end}"
+
+# Review: required
+# Source-Hash: 6971027ba43d911a
+# AI-Provider: openai
+# AI-Model: gpt-6-astra
+# English: "Whole face"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.wholeFace"
+msgstr "壁面全体"
 
 # Source-Hash: b1757d76048706b7
 # Review: required
@@ -39726,6 +40419,26 @@ msgstr "片開き"
 msgid "node.window.panel.sizeIsLimitedToTheWall"
 msgstr "サイズは開口枠のクリアランスを含めて壁の範囲に制限されます。"
 
+# Source-Hash: 98834490a933c3ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slat angle"
+#: packages/nodes/src/window/louver-fields.ts
+#, fuzzy
+msgid "node.window.panel.slatAngle"
+msgstr "スラットの角度"
+
+# Source-Hash: c552ce4ca43c2d4e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slat spacing"
+#: packages/nodes/src/window/louver-fields.ts
+#, fuzzy
+msgid "node.window.panel.slatSpacing"
+msgstr "スラットの間隔"
+
 # Source-Hash: fdbb503f0941bd56
 # Review: required
 # AI-Provider: claude-code
@@ -40005,6 +40718,16 @@ msgstr "固定"
 #, fuzzy
 msgid "node.window.type.hopper"
 msgstr "内倒し窓"
+
+# Source-Hash: 5dbab04ffb086cd1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slatted louver"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.window.type.louver"
+msgstr "スラットルーバー"
 
 # Source-Hash: 5746be19ba2a53be
 # Review: required

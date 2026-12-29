@@ -3748,6 +3748,344 @@ msgstr "Passa su una stanza per l'anteprima del suo perimetro, poi clicca per po
 msgid "editor.drawing.pointLimit"
 msgstr "Raggiunto il limite di 64 punti. Completa la forma o rimuovi un punto."
 
+# Source-Hash: 70f8eb319a09abd1
+# Review: required
+# English: "Feature wall"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.accent"
+msgstr "Parete d’accento"
+
+# Source-Hash: afcc2dbfb01b5e3f
+# Review: required
+# English: "Add layer"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.add"
+msgstr "Aggiungi strato"
+
+# Source-Hash: 95309dea75b11de5
+# Review: required
+# English: "No selection means all room walls; feature walls require a selection."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.allWalls"
+msgstr "Senza selezione si applica a tutte le pareti della stanza. Per le pareti d’accento è necessaria una selezione."
+
+# Source-Hash: 41305e4ff35d38b3
+# Review: required
+# English: "Along cabinet run"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.alongRun"
+msgstr "Lungo la fila di mobili"
+
+# Source-Hash: 1fb20983290d7a6f
+# Review: required
+# English: "Room dressing applied."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.applied"
+msgstr "Finitura della stanza applicata."
+
+# Source-Hash: 417cf9c08b0b8d6c
+# Review: required
+# English: "Apply"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.apply"
+msgstr "Applica"
+
+# Source-Hash: 36bb7c2a6edcd792
+# Review: required
+# English: "Around fixtures"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.around"
+msgstr "Attorno agli elementi fissi"
+
+# Source-Hash: aae6cc2a23aeb0e1
+# Review: required
+# English: "ceiling"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.ceiling"
+msgstr "soffitto"
+
+# Source-Hash: 32d0bfee628c42a5
+# Review: required
+# English: "Chair rail"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chairRail"
+msgstr "Modanatura parasedia"
+
+# Source-Hash: 42c592c36ce5b481
+# Review: required
+# English: "Choose a base run"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chooseRun"
+msgstr "Scegli una fila di mobili base"
+
+# Source-Hash: 49643244a196a45d
+# Review: required
+# English: "Crown"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.crown"
+msgstr "Cornice a soffitto"
+
+# Source-Hash: 99ac4d03c3061f3a
+# Review: required
+# English: "Depth"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.depth"
+msgstr "Profondità"
+
+# Source-Hash: a06a50e63f0c240e
+# Review: required
+# English: "Move down"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.down"
+msgstr "Sposta in basso"
+
+# Source-Hash: 2c4e1ee5b5ddee36
+# Review: required
+# English: "Existing or default"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.existing"
+msgstr "Esistente o predefinito"
+
+# Source-Hash: 29fb2ac4894d511b
+# Review: required
+# English: "The room could not be dressed. No changes were applied."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.failed"
+msgstr "Impossibile rifinire la stanza. Nessuna modifica applicata."
+
+# Source-Hash: b3907da0ad234f10
+# Review: required
+# English: "Finish"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finish"
+msgstr "Finitura"
+
+# Source-Hash: 6a842dc873ae0b7b
+# Review: required
+# English: "library:… / scene:… / #rrggbb"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finishPlaceholder"
+msgstr "library:… / scene:… / #rrggbb"
+
+# Source-Hash: 702140636ff3977a
+# Review: required
+# English: "From"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.from"
+msgstr "Da"
+
+# Source-Hash: 131bac2467f4fdf6
+# Review: required
+# English: "Full height"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.full"
+msgstr "Tutta altezza"
+
+# Source-Hash: 646ef0fbcbc58edf
+# Review: required
+# English: "Height"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.height"
+msgstr "Altezza"
+
+# Source-Hash: fc318493e95f53dc
+# Review: required
+# English: "Layer type"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.kind"
+msgstr "Tipo di strato"
+
+# Source-Hash: 8d484577c8370d12
+# Review: required
+# English: "Layer {number}"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.layer"
+msgstr "Strato {number}"
+
+# Source-Hash: ac333c71ced986e1
+# Review: required
+# English: "Margin"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.margin"
+msgstr "Margine"
+
+# Source-Hash: 0f0e13abf9b2bb67
+# Review: required
+# English: "Offset"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.offset"
+msgstr "Scostamento"
+
+# Source-Hash: b3be684ac62fbf53
+# Review: required
+# English: "Placement"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.placement"
+msgstr "Posizionamento"
+
+# Source-Hash: 20226b68d5467072
+# Review: required
+# English: "Preview"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.preview"
+msgstr "Anteprima"
+
+# Source-Hash: 4d29461a2bbbde99
+# Review: required
+# English: "Preview only — nothing changed."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.previewOnly"
+msgstr "Solo anteprima. Nessuna modifica."
+
+# Source-Hash: 96ad4bd0f7baa40e
+# Review: required
+# English: "Profile"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.profile"
+msgstr "Profilo"
+
+# Source-Hash: 9f0722e1b1299f59
+# Review: required
+# English: "{count} of 8 face regions"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionCount"
+msgstr "{count} su 8 regioni della faccia"
+
+# Source-Hash: 19e68acf5a0b92e9
+# Review: required
+# English: "Along {start}–{end}; height {bottom}–{top}"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionExtent"
+msgstr "Lungo {start}–{end}; altezza {bottom}–{top}"
+
+# Source-Hash: ca36e9fd7fba1fce
+# Review: required
+# English: "Remove layer"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.remove"
+msgstr "Rimuovi strato"
+
+# Source-Hash: f486903f4e3a0412
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Apply replaces this room’s previous dressing regions, not hand paint. An empty stack removes those regions; trims stay. Results are in metres."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.replaces"
+msgstr "Applica sostituisce le zone di rivestimento precedenti di questa stanza, non la pittura fatta a mano. Una pila vuota rimuove quelle zone; le modanature restano. I risultati sono in metri."
+
+# Source-Hash: 58327a6cea2d37de
+# Review: required
+# English: "Selected walls"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.selectedWalls"
+msgstr "Pareti selezionate"
+
+# Source-Hash: d9d55c5883a53789
+# Review: required
+# English: "Skirting"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.skirting"
+msgstr "Battiscopa"
+
+# Source-Hash: 6cf2493608aab3fb
+# Review: required
+# English: "Splashback"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.splashback"
+msgstr "Paraspruzzi"
+
+# Source-Hash: 590dc223596c70b5
+# Review: required
+# English: "Tiles"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.tiles"
+msgstr "Piastrelle"
+
+# Source-Hash: de8b1eec4e822619
+# Review: required
+# English: "Dress room"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.title"
+msgstr "Rifinisci la stanza"
+
+# Source-Hash: b3214a20e45a7aed
+# Review: required
+# English: "To"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.to"
+msgstr "A"
+
+# Source-Hash: d49ea60a2312df2f
+# Review: required
+# English: "Move up"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.up"
+msgstr "Sposta in alto"
+
+# Source-Hash: 7bf994f4d164e33a
+# Review: required
+# English: "Wainscot"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wainscot"
+msgstr "Boiserie"
+
+# Source-Hash: ae801874723635b1
+# Review: required
+# English: "wall end"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wallEnd"
+msgstr "estremità della parete"
+
+# Source-Hash: aac9a732d2159ccc
+# Review: required
+# English: "Walls"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.walls"
+msgstr "Pareti"
+
 # Source-Hash: aeac665749d3101d
 # Review: required
 # AI-Provider: claude-code
@@ -3862,6 +4200,16 @@ msgstr "Aggiungi piano sotto"
 msgid "editor.floatingLevelSelector.cancel"
 msgstr "Annulla"
 
+# Source-Hash: b0ff64588b6b9c82
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Collapse levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.collapse"
+msgstr "Comprimi i piani"
+
 # Source-Hash: b26de372b4b0eaac
 # Review: required
 # AI-Provider: claude-code
@@ -3929,6 +4277,46 @@ msgstr "Duplica con opzioni..."
 msgid "editor.floatingLevelSelector.exitUnitFocus"
 msgstr "Esci dal focus dell'unità"
 
+# Source-Hash: 703108faee5ce7ee
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Expand levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.expand"
+msgstr "Espandi i piani"
+
+# Source-Hash: f1829743b5ad041b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Filter floors…"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.filter"
+msgstr "Filtra i piani…"
+
+# Source-Hash: 0986db7d521aaf55
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor above"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.floorAbove"
+msgstr "Piano superiore"
+
+# Source-Hash: d7bf65263d62bc3b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor below"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.floorBelow"
+msgstr "Piano inferiore"
+
 # Source-Hash: a88c3f8bed58b4fa
 # Review: required
 # AI-Provider: claude-code
@@ -3995,6 +4383,26 @@ msgstr "Inserisci piano qui"
 #, fuzzy
 msgid "editor.floatingLevelSelector.levelHeight"
 msgstr "Altezza del piano"
+
+# Source-Hash: cc3d601d59e2e26c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.levels"
+msgstr "Piani"
+
+# Source-Hash: af2f786461605ae6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No matching floors"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.noMatches"
+msgstr "Nessun piano corrispondente"
 
 # Source-Hash: 91af436e81bb0875
 # Review: required
@@ -6467,6 +6875,14 @@ msgstr "Pinnacolo"
 #, fuzzy
 msgid "editor.inspector.field.fittingType.18mz17s"
 msgstr "Tipo di raccordo"
+
+# Source-Hash: 30677371ae61ba12
+# Review: required
+# English: "Flashing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.flashing.1y1nk7r"
+msgstr "Scossalina"
 
 # Source-Hash: 3c1aec5e6fb180cf
 # Review: required
@@ -10107,6 +10523,14 @@ msgstr "Basamento in cemento"
 #, fuzzy
 msgid "editor.inspector.option.condenser.a74nps"
 msgstr "Condensatore"
+
+# Source-Hash: 3241ecabee8221a1
+# Review: required
+# English: "Conical"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.conical.1d9dreq"
+msgstr "Conica"
 
 # Source-Hash: 81318a19591adf07
 # Review: required
@@ -18134,6 +18558,26 @@ msgstr "{diameter}\" VTR"
 msgid "editor.riserDiagramPanel.waste"
 msgstr "Scarico"
 
+# Source-Hash: 1279b8a97d771d90
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A roof needs a storey in a building, so nothing was changed."
+#: packages/editor/src/lib/roof-refusal.ts
+#, fuzzy
+msgid "editor.roof.refusedNoBuilding"
+msgstr "Un tetto ha bisogno di un piano in un edificio, quindi non è stato modificato nulla."
+
+# Source-Hash: 92b507a1767633cf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A storey above is in the way of this roof, so nothing was changed."
+#: packages/editor/src/lib/roof-refusal.ts
+#, fuzzy
+msgid "editor.roof.refusedStoreyAbove"
+msgstr "Un piano superiore ostacola questo tetto, quindi non è stato modificato nulla."
+
 # Source-Hash: 0f8d128255bf4afa
 # Review: required
 # AI-Provider: claude-code
@@ -25546,6 +25990,16 @@ msgstr "+ Aggiungi segmento"
 msgid "node.door.panel.barHeight"
 msgstr "Altezza barra"
 
+# Source-Hash: 5211341ed18f33f6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Center"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.center"
+msgstr "Centro"
+
 # Source-Hash: 19043b52dbe171a3
 # Review: required
 # AI-Provider: claude-code
@@ -25681,7 +26135,7 @@ msgstr "Inverti lato"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Floor guide"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuide"
 msgstr "Guida a pavimento"
@@ -25691,7 +26145,7 @@ msgstr "Guida a pavimento"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "None"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuideNone"
 msgstr "Nessuna"
@@ -25701,7 +26155,7 @@ msgstr "Nessuna"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Pins"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuidePins"
 msgstr "Perni"
@@ -25711,10 +26165,20 @@ msgstr "Perni"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Track"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuideTrack"
 msgstr "Binario"
+
+# Source-Hash: 95cf98ae970df6a9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Free edge"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.freeEdge"
+msgstr "Bordo libero"
 
 # Source-Hash: 53aa825a4737190a
 # Review: required
@@ -25785,6 +26249,16 @@ msgstr "Leva curva"
 #, fuzzy
 msgid "node.door.panel.handlePlate"
 msgstr "Placca"
+
+# Source-Hash: 32c9f50bfbcd384f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Handle side"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.handleSide"
+msgstr "Lato della maniglia"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
@@ -25901,7 +26375,7 @@ msgstr "Luce laterale sinistra"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Mounting"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mounting"
 msgstr "Posa"
@@ -25911,7 +26385,7 @@ msgstr "Posa"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "On the face"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingFace"
 msgstr "Sulla parete"
@@ -25921,7 +26395,7 @@ msgstr "Sulla parete"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Offset from wall"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingOffset"
 msgstr "Distanza dal muro"
@@ -25931,7 +26405,7 @@ msgstr "Distanza dal muro"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Overlap"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingOverlap"
 msgstr "Sormonto"
@@ -25941,7 +26415,7 @@ msgstr "Sormonto"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "In the reveal"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingReveal"
 msgstr "In luce"
@@ -25971,7 +26445,7 @@ msgstr "Apertura"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Operator"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operator"
 msgstr "Automazione"
@@ -25981,7 +26455,7 @@ msgstr "Automazione"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Exposed"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorExposed"
 msgstr "A vista"
@@ -25991,7 +26465,7 @@ msgstr "A vista"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flush"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorFlush"
 msgstr "Integrata"
@@ -26001,7 +26475,7 @@ msgstr "Integrata"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Operator height"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorHeight"
 msgstr "Altezza del cassonetto"
@@ -26011,7 +26485,7 @@ msgstr "Altezza del cassonetto"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Hidden"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorHidden"
 msgstr "Nascosta"
@@ -26021,7 +26495,7 @@ msgstr "Nascosta"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "None"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorNone"
 msgstr "Nessuna"
@@ -26725,6 +27199,46 @@ msgstr "Finestre ({length})"
 #, fuzzy
 msgid "node.dormer.panelWindowsSection.windowSummary"
 msgstr "{face, select, back {Retro} left {Sinistra} right {Destra} other {Fronte}} · {width} × {height} m"
+
+# Source-Hash: e3902c1f87e1763c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A dormer needs a pitched roof under it."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.flat"
+msgstr "Un abbaino richiede un tetto a falda."
+
+# Source-Hash: 43008995fea2419c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A dormer does not fit on this roof."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.noFit"
+msgstr "Un abbaino non entra in questo tetto."
+
+# Source-Hash: 91c83819d6a5c06b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Another dormer is in the way."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.overlap"
+msgstr "Un altro abbaino è d’ostacolo."
+
+# Source-Hash: c4f71e1dfe28743e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "The dormer would run past this slope of the roof."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.tooWide"
+msgstr "L’abbaino uscirebbe da questa falda del tetto."
 
 # Source-Hash: b46392d2ea865760
 # Review: required
@@ -29918,6 +30432,7 @@ msgstr "Ripristina parametri"
 # AI-Model: claude-opus-5-6
 # English: "Reset to default"
 #: packages/editor/src/components/ui/panels/authored-params.tsx
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
 #, fuzzy
 msgid "node.item.authoredParams.resetToDefault"
 msgstr "Ripristina predefinito"
@@ -32924,6 +33439,7 @@ msgstr "Versione tagliata"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Conical"
+#: packages/nodes/src/dormer/panel.tsx
 #: packages/nodes/src/roof-segment/inspector.ts
 #, fuzzy
 msgid "node.roofSegment.panel.conical"
@@ -33804,6 +34320,16 @@ msgstr "Arco"
 #, fuzzy
 msgid "node.shared.openingShape.archHeight"
 msgstr "Altezza dell'arco"
+
+# Source-Hash: 207a787bb31c4bc3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Circle"
+#: packages/nodes/src/shared/opening-fields.ts
+#, fuzzy
+msgid "node.shared.openingShape.circle"
+msgstr "Cerchio"
 
 # Source-Hash: 69f9b1f2c8f465ff
 # Review: required
@@ -38582,6 +39108,7 @@ msgstr "Zoccolino"
 # AI-Model: claude-opus-5-6
 # English: "Side A"
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 #, fuzzy
 msgid "node.wall.panel.sideA"
 msgstr "Lato A"
@@ -38592,6 +39119,7 @@ msgstr "Lato A"
 # AI-Model: claude-opus-5-6
 # English: "Side B"
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 #, fuzzy
 msgid "node.wall.panel.sideB"
 msgstr "Lato B"
@@ -39026,6 +39554,14 @@ msgstr "Faccia esterna"
 msgid "node.wall.reference.right"
 msgstr "Destra"
 
+# Source-Hash: 8758d464002c7f66
+# Review: required
+# English: "Add stretch"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.addStretch"
+msgstr "Aggiungi tratto"
+
 # Source-Hash: 32d0bfee628c42a5
 # Review: required
 # AI-Provider: claude-code
@@ -39046,6 +39582,32 @@ msgstr "Battisedia"
 msgid "node.wall.trim.crown"
 msgstr "Cornice a soffitto"
 
+# Source-Hash: 135874d189176d13
+# Review: required
+# English: "End"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.end"
+msgstr "Fine"
+
+# Source-Hash: 15110f0ffc1f837a
+# Review: required
+# English: "Trim face"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.face"
+msgstr "Faccia della modanatura"
+
+# Source-Hash: 5b8e2890176b2523
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No stretch"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.noStretch"
+msgstr "Nessun tratto"
+
 # Source-Hash: d9d55c5883a53789
 # Review: required
 # AI-Provider: claude-code
@@ -39055,6 +39617,42 @@ msgstr "Cornice a soffitto"
 #, fuzzy
 msgid "node.wall.trim.skirting"
 msgstr "Battiscopa"
+
+# Source-Hash: 0a26a1e61c825660
+# Review: required
+# English: "Start"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.start"
+msgstr "Inizio"
+
+# Source-Hash: 3076ebae4a828d2c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Stretch {number}"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.stretch"
+msgstr "Tratto {number}"
+
+# Source-Hash: 72a3c15fcd3b743f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "{face} · {start} – {end}"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.stretchSummary"
+msgstr "{face} · {start} – {end}"
+
+# Source-Hash: 6971027ba43d911a
+# Review: required
+# English: "Whole face"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.wholeFace"
+msgstr "Intera faccia"
 
 # Source-Hash: b1757d76048706b7
 # Review: required
@@ -39466,6 +40064,26 @@ msgstr "Singola"
 msgid "node.window.panel.sizeIsLimitedToTheWall"
 msgstr "La dimensione è limitata al muro, incluso lo spazio per il telaio dell'apertura."
 
+# Source-Hash: 98834490a933c3ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slat angle"
+#: packages/nodes/src/window/louver-fields.ts
+#, fuzzy
+msgid "node.window.panel.slatAngle"
+msgstr "Angolo delle lamelle"
+
+# Source-Hash: c552ce4ca43c2d4e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slat spacing"
+#: packages/nodes/src/window/louver-fields.ts
+#, fuzzy
+msgid "node.window.panel.slatSpacing"
+msgstr "Distanza tra le lamelle"
+
 # Source-Hash: fdbb503f0941bd56
 # Review: required
 # AI-Provider: claude-code
@@ -39745,6 +40363,16 @@ msgstr "Fissa"
 #, fuzzy
 msgid "node.window.type.hopper"
 msgstr "A ribalta"
+
+# Source-Hash: 5dbab04ffb086cd1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slatted louver"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.window.type.louver"
+msgstr "Griglia a lamelle"
 
 # Source-Hash: 5746be19ba2a53be
 # Review: required

@@ -2820,6 +2820,344 @@ msgstr "Наведите на комнату для предпросмотра �
 msgid "editor.drawing.pointLimit"
 msgstr "Достигнут предел в 64 точки. Завершите фигуру или удалите точку."
 
+# Source-Hash: 70f8eb319a09abd1
+# Review: required
+# English: "Feature wall"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.accent"
+msgstr "Акцентная стена"
+
+# Source-Hash: afcc2dbfb01b5e3f
+# Review: required
+# English: "Add layer"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.add"
+msgstr "Добавить слой"
+
+# Source-Hash: 95309dea75b11de5
+# Review: required
+# English: "No selection means all room walls; feature walls require a selection."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.allWalls"
+msgstr "Без выделения выбираются все стены комнаты. Для акцентных стен требуется выделение."
+
+# Source-Hash: 41305e4ff35d38b3
+# Review: required
+# English: "Along cabinet run"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.alongRun"
+msgstr "Вдоль ряда шкафов"
+
+# Source-Hash: 1fb20983290d7a6f
+# Review: required
+# English: "Room dressing applied."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.applied"
+msgstr "Отделка комнаты применена."
+
+# Source-Hash: 417cf9c08b0b8d6c
+# Review: required
+# English: "Apply"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.apply"
+msgstr "Применить"
+
+# Source-Hash: 36bb7c2a6edcd792
+# Review: required
+# English: "Around fixtures"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.around"
+msgstr "Вокруг оборудования"
+
+# Source-Hash: aae6cc2a23aeb0e1
+# Review: required
+# English: "ceiling"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.ceiling"
+msgstr "потолок"
+
+# Source-Hash: 32d0bfee628c42a5
+# Review: required
+# English: "Chair rail"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chairRail"
+msgstr "Защитный молдинг"
+
+# Source-Hash: 42c592c36ce5b481
+# Review: required
+# English: "Choose a base run"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chooseRun"
+msgstr "Выберите ряд нижних шкафов"
+
+# Source-Hash: 49643244a196a45d
+# Review: required
+# English: "Crown"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.crown"
+msgstr "Потолочный карниз"
+
+# Source-Hash: 99ac4d03c3061f3a
+# Review: required
+# English: "Depth"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.depth"
+msgstr "Глубина"
+
+# Source-Hash: a06a50e63f0c240e
+# Review: required
+# English: "Move down"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.down"
+msgstr "Переместить вниз"
+
+# Source-Hash: 2c4e1ee5b5ddee36
+# Review: required
+# English: "Existing or default"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.existing"
+msgstr "Существующее или по умолчанию"
+
+# Source-Hash: 29fb2ac4894d511b
+# Review: required
+# English: "The room could not be dressed. No changes were applied."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.failed"
+msgstr "Не удалось отделать комнату. Изменения не применены."
+
+# Source-Hash: b3907da0ad234f10
+# Review: required
+# English: "Finish"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finish"
+msgstr "Отделка"
+
+# Source-Hash: 6a842dc873ae0b7b
+# Review: required
+# English: "library:… / scene:… / #rrggbb"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finishPlaceholder"
+msgstr "library:… / scene:… / #rrggbb"
+
+# Source-Hash: 702140636ff3977a
+# Review: required
+# English: "From"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.from"
+msgstr "От"
+
+# Source-Hash: 131bac2467f4fdf6
+# Review: required
+# English: "Full height"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.full"
+msgstr "На всю высоту"
+
+# Source-Hash: 646ef0fbcbc58edf
+# Review: required
+# English: "Height"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.height"
+msgstr "Высота"
+
+# Source-Hash: fc318493e95f53dc
+# Review: required
+# English: "Layer type"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.kind"
+msgstr "Тип слоя"
+
+# Source-Hash: 8d484577c8370d12
+# Review: required
+# English: "Layer {number}"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.layer"
+msgstr "Слой {number}"
+
+# Source-Hash: ac333c71ced986e1
+# Review: required
+# English: "Margin"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.margin"
+msgstr "Отступ"
+
+# Source-Hash: 0f0e13abf9b2bb67
+# Review: required
+# English: "Offset"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.offset"
+msgstr "Смещение"
+
+# Source-Hash: b3be684ac62fbf53
+# Review: required
+# English: "Placement"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.placement"
+msgstr "Размещение"
+
+# Source-Hash: 20226b68d5467072
+# Review: required
+# English: "Preview"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.preview"
+msgstr "Предпросмотр"
+
+# Source-Hash: 4d29461a2bbbde99
+# Review: required
+# English: "Preview only — nothing changed."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.previewOnly"
+msgstr "Только предпросмотр. Изменений нет."
+
+# Source-Hash: 96ad4bd0f7baa40e
+# Review: required
+# English: "Profile"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.profile"
+msgstr "Профиль"
+
+# Source-Hash: 9f0722e1b1299f59
+# Review: required
+# English: "{count} of 8 face regions"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionCount"
+msgstr "Областей грани: {count} из 8"
+
+# Source-Hash: 19e68acf5a0b92e9
+# Review: required
+# English: "Along {start}–{end}; height {bottom}–{top}"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionExtent"
+msgstr "Вдоль {start}–{end}; высота {bottom}–{top}"
+
+# Source-Hash: ca36e9fd7fba1fce
+# Review: required
+# English: "Remove layer"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.remove"
+msgstr "Удалить слой"
+
+# Source-Hash: f486903f4e3a0412
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Apply replaces this room’s previous dressing regions, not hand paint. An empty stack removes those regions; trims stay. Results are in metres."
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.replaces"
+msgstr "«Применить» заменяет прежние зоны отделки этой комнаты, но не ручную покраску. Пустой набор удаляет эти зоны; молдинги остаются. Результаты в метрах."
+
+# Source-Hash: 58327a6cea2d37de
+# Review: required
+# English: "Selected walls"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.selectedWalls"
+msgstr "Выбранные стены"
+
+# Source-Hash: d9d55c5883a53789
+# Review: required
+# English: "Skirting"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.skirting"
+msgstr "Плинтус"
+
+# Source-Hash: 6cf2493608aab3fb
+# Review: required
+# English: "Splashback"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.splashback"
+msgstr "Фартук"
+
+# Source-Hash: 590dc223596c70b5
+# Review: required
+# English: "Tiles"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.tiles"
+msgstr "Плитка"
+
+# Source-Hash: de8b1eec4e822619
+# Review: required
+# English: "Dress room"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.title"
+msgstr "Отделать комнату"
+
+# Source-Hash: b3214a20e45a7aed
+# Review: required
+# English: "To"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.to"
+msgstr "До"
+
+# Source-Hash: d49ea60a2312df2f
+# Review: required
+# English: "Move up"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.up"
+msgstr "Переместить вверх"
+
+# Source-Hash: 7bf994f4d164e33a
+# Review: required
+# English: "Wainscot"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wainscot"
+msgstr "Стеновые панели"
+
+# Source-Hash: ae801874723635b1
+# Review: required
+# English: "wall end"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wallEnd"
+msgstr "конец стены"
+
+# Source-Hash: aac9a732d2159ccc
+# Review: required
+# English: "Walls"
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.walls"
+msgstr "Стены"
+
 # Source-Hash: aeac665749d3101d
 # Review: human
 # English: "Expand sidebar"
@@ -2904,6 +3242,16 @@ msgstr "Добавить этаж ниже"
 msgid "editor.floatingLevelSelector.cancel"
 msgstr "Отмена"
 
+# Source-Hash: b0ff64588b6b9c82
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Collapse levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.collapse"
+msgstr "Свернуть уровни"
+
 # Source-Hash: b26de372b4b0eaac
 # Review: human
 # English: "Delete"
@@ -2953,6 +3301,46 @@ msgstr "Дублировать с параметрами…"
 msgid "editor.floatingLevelSelector.exitUnitFocus"
 msgstr "Выйти из режима помещения"
 
+# Source-Hash: 703108faee5ce7ee
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Expand levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.expand"
+msgstr "Развернуть уровни"
+
+# Source-Hash: f1829743b5ad041b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Filter floors…"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.filter"
+msgstr "Фильтр этажей…"
+
+# Source-Hash: 0986db7d521aaf55
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor above"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.floorAbove"
+msgstr "Этаж выше"
+
+# Source-Hash: d7bf65263d62bc3b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Floor below"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.floorBelow"
+msgstr "Этаж ниже"
+
 # Source-Hash: a88c3f8bed58b4fa
 # Review: human
 # English: "Focused unit has zones here"
@@ -3001,6 +3389,26 @@ msgstr "Вставить этаж сюда"
 #: packages/editor/src/components/ui/floating-level-selector.tsx
 msgid "editor.floatingLevelSelector.levelHeight"
 msgstr "Высота этажа"
+
+# Source-Hash: cc3d601d59e2e26c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Levels"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.levels"
+msgstr "Уровни"
+
+# Source-Hash: af2f786461605ae6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No matching floors"
+#: packages/editor/src/components/ui/floating-level-selector.tsx
+#, fuzzy
+msgid "editor.floatingLevelSelector.noMatches"
+msgstr "Нет подходящих этажей"
 
 # Source-Hash: 91af436e81bb0875
 # Review: human
@@ -5086,6 +5494,14 @@ msgstr "Навершие"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.fittingType.18mz17s"
 msgstr "Тип фитинга"
+
+# Source-Hash: 30677371ae61ba12
+# Review: required
+# English: "Flashing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.flashing.1y1nk7r"
+msgstr "Фартук примыкания"
 
 # Source-Hash: 3c1aec5e6fb180cf
 # Review: human
@@ -8069,6 +8485,14 @@ msgstr "Бетонная площадка"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.condenser.a74nps"
 msgstr "Конденсатор"
+
+# Source-Hash: 3241ecabee8221a1
+# Review: required
+# English: "Conical"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.conical.1d9dreq"
+msgstr "Коническая"
 
 # Source-Hash: 81318a19591adf07
 # Review: required
@@ -14518,6 +14942,26 @@ msgstr "Вывод вентиляции на кровлю {diameter}″"
 msgid "editor.riserDiagramPanel.waste"
 msgstr "Стоки"
 
+# Source-Hash: 1279b8a97d771d90
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A roof needs a storey in a building, so nothing was changed."
+#: packages/editor/src/lib/roof-refusal.ts
+#, fuzzy
+msgid "editor.roof.refusedNoBuilding"
+msgstr "Крыше нужен этаж в здании, поэтому ничего не изменено."
+
+# Source-Hash: 92b507a1767633cf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A storey above is in the way of this roof, so nothing was changed."
+#: packages/editor/src/lib/roof-refusal.ts
+#, fuzzy
+msgid "editor.roof.refusedStoreyAbove"
+msgstr "Этаж выше мешает этой крыше, поэтому ничего не изменено."
+
 # Source-Hash: 0f8d128255bf4afa
 # Review: human
 # English: "{current} · {distance} above {shared}"
@@ -20304,6 +20748,16 @@ msgstr "+ Добавить секцию"
 msgid "node.door.panel.barHeight"
 msgstr "Высота перекладины"
 
+# Source-Hash: 5211341ed18f33f6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Center"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.center"
+msgstr "По центру"
+
 # Source-Hash: 19043b52dbe171a3
 # Review: required
 # AI-Provider: claude-code
@@ -20403,7 +20857,7 @@ msgstr "Сменить сторону"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Floor guide"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuide"
 msgstr "Напольная направляющая"
@@ -20413,7 +20867,7 @@ msgstr "Напольная направляющая"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "None"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuideNone"
 msgstr "Нет"
@@ -20423,7 +20877,7 @@ msgstr "Нет"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Pins"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuidePins"
 msgstr "Штифты"
@@ -20433,10 +20887,20 @@ msgstr "Штифты"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Track"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.floorGuideTrack"
 msgstr "Рельс"
+
+# Source-Hash: 95cf98ae970df6a9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Free edge"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.freeEdge"
+msgstr "Свободный край"
 
 # Source-Hash: 53aa825a4737190a
 # Review: human
@@ -20486,6 +20950,16 @@ msgstr "Изогнутый рычаг"
 #: packages/nodes/src/door/inspector.ts
 msgid "node.door.panel.handlePlate"
 msgstr "Накладка"
+
+# Source-Hash: 32c9f50bfbcd384f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Handle side"
+#: packages/nodes/src/door/handle-place.ts
+#, fuzzy
+msgid "node.door.panel.handleSide"
+msgstr "Сторона ручки"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: human
@@ -20578,7 +21052,7 @@ msgstr "Левая боковая вставка"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Mounting"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mounting"
 msgstr "Монтаж"
@@ -20588,7 +21062,7 @@ msgstr "Монтаж"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "On the face"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingFace"
 msgstr "На стену"
@@ -20598,7 +21072,7 @@ msgstr "На стену"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Offset from wall"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingOffset"
 msgstr "Отступ от стены"
@@ -20608,7 +21082,7 @@ msgstr "Отступ от стены"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Overlap"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingOverlap"
 msgstr "Нахлёст"
@@ -20618,7 +21092,7 @@ msgstr "Нахлёст"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "In the reveal"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.mountingReveal"
 msgstr "В проёме"
@@ -20642,7 +21116,7 @@ msgstr "Проём"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Operator"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operator"
 msgstr "Привод"
@@ -20652,7 +21126,7 @@ msgstr "Привод"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Exposed"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorExposed"
 msgstr "Открытый"
@@ -20662,7 +21136,7 @@ msgstr "Открытый"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Flush"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorFlush"
 msgstr "Встроенный"
@@ -20672,7 +21146,7 @@ msgstr "Встроенный"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Operator height"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorHeight"
 msgstr "Высота привода"
@@ -20682,7 +21156,7 @@ msgstr "Высота привода"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "Hidden"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorHidden"
 msgstr "Скрытый"
@@ -20692,7 +21166,7 @@ msgstr "Скрытый"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-6
 # English: "None"
-#: packages/nodes/src/door/inspector.ts
+#: packages/nodes/src/door/operator-fields.ts
 #, fuzzy
 msgid "node.door.panel.operatorNone"
 msgstr "Нет"
@@ -21195,6 +21669,46 @@ msgstr "Окна ({length})"
 #: packages/nodes/src/dormer/windows-section.tsx
 msgid "node.dormer.panelWindowsSection.windowSummary"
 msgstr "{face, select, back {Сзади} left {Слева} right {Справа} other {Спереди}} · {width} × {height} м"
+
+# Source-Hash: e3902c1f87e1763c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A dormer needs a pitched roof under it."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.flat"
+msgstr "Для слухового окна нужна скатная крыша."
+
+# Source-Hash: 43008995fea2419c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "A dormer does not fit on this roof."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.noFit"
+msgstr "Слуховое окно не помещается на этой крыше."
+
+# Source-Hash: 91c83819d6a5c06b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Another dormer is in the way."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.overlap"
+msgstr "Мешает другое слуховое окно."
+
+# Source-Hash: c4f71e1dfe28743e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "The dormer would run past this slope of the roof."
+#: packages/nodes/src/dormer/placement.ts
+#, fuzzy
+msgid "node.dormer.placement.tooWide"
+msgstr "Слуховое окно выйдет за пределы этого ската."
 
 # Source-Hash: b46392d2ea865760
 # Review: human
@@ -23912,6 +24426,7 @@ msgstr "Сбросить параметры"
 # Review: human
 # English: "Reset to default"
 #: packages/editor/src/components/ui/panels/authored-params.tsx
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
 msgid "node.item.authoredParams.resetToDefault"
 msgstr "Сбросить к значению по умолчанию"
 
@@ -26390,6 +26905,7 @@ msgstr "Усечённый вариант"
 # Source-Hash: 3241ecabee8221a1
 # Review: human
 # English: "Conical"
+#: packages/nodes/src/dormer/panel.tsx
 #: packages/nodes/src/roof-segment/inspector.ts
 msgid "node.roofSegment.panel.conical"
 msgstr "Коническая"
@@ -27068,6 +27584,16 @@ msgstr "Арка"
 #, fuzzy
 msgid "node.shared.openingShape.archHeight"
 msgstr "Высота арки"
+
+# Source-Hash: 207a787bb31c4bc3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Circle"
+#: packages/nodes/src/shared/opening-fields.ts
+#, fuzzy
+msgid "node.shared.openingShape.circle"
+msgstr "Круг"
 
 # Source-Hash: 69f9b1f2c8f465ff
 # Review: required
@@ -30614,6 +31140,7 @@ msgstr "Основание"
 # Review: human
 # English: "Side A"
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 msgid "node.wall.panel.sideA"
 msgstr "Сторона A"
 
@@ -30621,6 +31148,7 @@ msgstr "Сторона A"
 # Review: human
 # English: "Side B"
 #: packages/nodes/src/wall/inspector.ts
+#: packages/nodes/src/wall/trim-bounds.ts
 msgid "node.wall.panel.sideB"
 msgstr "Сторона B"
 
@@ -30985,6 +31513,14 @@ msgstr "Наружная грань"
 msgid "node.wall.reference.right"
 msgstr "Справа"
 
+# Source-Hash: 8758d464002c7f66
+# Review: required
+# English: "Add stretch"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.addStretch"
+msgstr "Добавить отрезок"
+
 # Source-Hash: 32d0bfee628c42a5
 # Review: required
 # AI-Provider: claude-code
@@ -31005,6 +31541,32 @@ msgstr "Стеновой молдинг"
 msgid "node.wall.trim.crown"
 msgstr "Потолочный карниз"
 
+# Source-Hash: 135874d189176d13
+# Review: required
+# English: "End"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.end"
+msgstr "Конец"
+
+# Source-Hash: 15110f0ffc1f837a
+# Review: required
+# English: "Trim face"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.face"
+msgstr "Грань молдинга"
+
+# Source-Hash: 5b8e2890176b2523
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "No stretch"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.noStretch"
+msgstr "Нет участка"
+
 # Source-Hash: d9d55c5883a53789
 # Review: required
 # AI-Provider: claude-code
@@ -31014,6 +31576,42 @@ msgstr "Потолочный карниз"
 #, fuzzy
 msgid "node.wall.trim.skirting"
 msgstr "Плинтус"
+
+# Source-Hash: 0a26a1e61c825660
+# Review: required
+# English: "Start"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.start"
+msgstr "Начало"
+
+# Source-Hash: 3076ebae4a828d2c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Stretch {number}"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.stretch"
+msgstr "Участок {number}"
+
+# Source-Hash: 72a3c15fcd3b743f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "{face} · {start} – {end}"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.stretchSummary"
+msgstr "{face} · {start} – {end}"
+
+# Source-Hash: 6971027ba43d911a
+# Review: required
+# English: "Whole face"
+#: packages/nodes/src/wall/trim-bounds.ts
+#, fuzzy
+msgid "node.wall.trim.wholeFace"
+msgstr "Вся грань"
 
 # Source-Hash: b1757d76048706b7
 # Review: human
@@ -31302,6 +31900,26 @@ msgstr "Одинарное"
 msgid "node.window.panel.sizeIsLimitedToTheWall"
 msgstr "Размер ограничен стеной с учётом зазора под коробку проёма."
 
+# Source-Hash: 98834490a933c3ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slat angle"
+#: packages/nodes/src/window/louver-fields.ts
+#, fuzzy
+msgid "node.window.panel.slatAngle"
+msgstr "Угол ламелей"
+
+# Source-Hash: c552ce4ca43c2d4e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slat spacing"
+#: packages/nodes/src/window/louver-fields.ts
+#, fuzzy
+msgid "node.window.panel.slatSpacing"
+msgstr "Шаг ламелей"
+
 # Source-Hash: fdbb503f0941bd56
 # Review: human
 # English: "Thickness"
@@ -31497,6 +32115,16 @@ msgstr "Глухое"
 #: packages/nodes/src/shared/opening-labels.ts
 msgid "node.window.type.hopper"
 msgstr "Откидное внутрь"
+
+# Source-Hash: 5dbab04ffb086cd1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Slatted louver"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.window.type.louver"
+msgstr "Решётка из ламелей"
 
 # Source-Hash: 5746be19ba2a53be
 # Review: human

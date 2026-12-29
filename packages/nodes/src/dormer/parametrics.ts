@@ -27,6 +27,7 @@ const ROOF_TYPES: Partial<Record<DormerNode['roofType'], ParamText>> = {
   dutch: /* i18n */ { id: 'node.dormer.panel.dutch', message: 'Dutch' },
   mansard: /* i18n */ { id: 'node.dormer.panel.mansard', message: 'Mansard' },
   flat: /* i18n */ { id: 'node.dormer.panel.flat', message: 'Flat' },
+  conical: /* i18n */ { id: 'node.roofSegment.panel.conical', message: 'Conical' },
 }
 const HIGH_SIDES: Record<DormerNode['shedHighSide'], ParamText> = {
   back: /* i18n */ { id: 'node.dormer.panel.riseBack', message: 'Rise Back' },
@@ -283,7 +284,7 @@ export const dormerParametrics: ParametricDescriptor<DormerNode> = {
         {
           key: 'roofType',
           kind: 'enum',
-          options: ['hip', 'gable', 'shed', 'gambrel', 'dutch', 'mansard', 'flat'],
+          options: ['hip', 'gable', 'shed', 'gambrel', 'dutch', 'mansard', 'flat', 'conical'],
           display: 'select',
         },
         { key: 'roofHeight', kind: 'number', unit: 'm', min: 0, max: 2, step: 0.05 },
@@ -300,6 +301,7 @@ export const dormerParametrics: ParametricDescriptor<DormerNode> = {
       label: 'Hung wall',
       fields: [
         { key: 'wallSkirtHeight', kind: 'number', unit: 'm', min: 0.2, max: 1000, step: 0.05 },
+        { key: 'flashing', kind: 'boolean' },
       ],
     },
   ],

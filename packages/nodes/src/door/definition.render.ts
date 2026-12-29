@@ -1,5 +1,6 @@
 import {
   coreDefinitions,
+  type DoorNode as DoorNodeType,
   doorWallOpening,
   isNativeDoor,
   isNativeWall,
@@ -28,6 +29,25 @@ import {
 } from './plain-geometry'
 import { DoorNode } from './schema'
 
+/**
+ * What a door draws (verify_scene geometryBudget, uncalibrated and report-only): a scripted one its
+ * compiled meshes and lights; a modelled one its frame and leaf, plus glazed segments and handle.
+ */
+function doorPerfCost(node: DoorNodeType) {
+  const manifest = node.source?.manifest
+  if (manifest) {
+    return {
+      drawsEstimate: manifest.stats?.meshes ?? (manifest.parts.length || 1),
+      lights: manifest.lights.length,
+      shadowLights: manifest.lights.filter((light) => light.shadows === true).length,
+      waterSurfaces: 0,
+    }
+  }
+  const drawsEstimate =
+    2 + (node.segments.some((segment) => segment.type === 'glass') ? 1 : 0) + (node.handle ? 1 : 0)
+  return { drawsEstimate, lights: 0, shadowLights: 0, waterSurfaces: 0 }
+}
+
 export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
   kind: 'door'
   compiledGeometry: { wall: WallCompilerHooks }
@@ -37,6 +57,7 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & {
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['door'],
   schema: DoorNode,
+  perfCost: doorPerfCost,
   frame: openingFrame,
   wallOpening: doorWallOpening,
   category: 'structure',

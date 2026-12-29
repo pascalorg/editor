@@ -78,6 +78,7 @@ import {
   buildPlainDoorGeometry,
   resolveDoorGeometryDependenciesForNodes,
 } from './door/plain-geometry'
+import { dormerHostInputs } from './dormer/host-inputs'
 import { buildPlainDormerGeometry } from './dormer/plain-geometry'
 import {
   buildPlainDownspoutGeometry,
@@ -766,6 +767,7 @@ export function createBuiltinGeometryBuilder(
         deps: {
           segment: segment as unknown as JsonValue,
           windows: windows as unknown as readonly JsonValue[],
+          hosts: dormerHostInputs(nodes, segment.id) as unknown as readonly JsonValue[],
         },
         detail: 'high',
         depsVersion: 'export',

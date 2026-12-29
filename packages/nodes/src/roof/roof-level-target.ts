@@ -7,6 +7,8 @@ import {
   type LevelNode,
   type PlacementEditPlan,
   planRoofLevel,
+  type RoofHostFootprint,
+  type RoofHostRefusal,
   type RoofNode,
   type RoofSegmentNode,
   resolveRoofElevation,
@@ -15,7 +17,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { applySceneChanges } from '@pascal-app/core/agent-operations'
-import { selectPlacedNode } from '@pascal-app/editor'
+import { roofRefusalWords, selectPlacedNode, useFloorplanMode } from '@pascal-app/editor'
 
 /**
  * Where a roof drawn by hand goes, by core's rule for every roof writer (`planRoofLevel`): on the
@@ -64,8 +66,10 @@ export function roofLevelTarget(
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
   storeyId: LevelNode['id'],
   roofHeight: number,
-): RoofLevelTarget {
-  const plan = planRoofLevel(nodes, storeyId, roofHeight)
+  footprint?: RoofHostFootprint,
+): RoofLevelTarget | RoofHostRefusal {
+  const plan = planRoofLevel(nodes, storeyId, roofHeight, footprint)
+  if (plan.kind === 'refuse') return plan
   const create =
     plan.kind === 'roof' && plan.create
       ? [{ node: plan.create, parentId: (plan.create.parentId ?? undefined) as AnyNodeId }]
@@ -92,9 +96,23 @@ export function drawnRoofLevelTarget(
   levelId: LevelNode['id'],
   roofHeight: number,
   drawn: DrawnRoof,
-): RoofLevelTarget {
+  footprint?: RoofHostFootprint,
+): RoofLevelTarget | RoofHostRefusal {
+  const effectiveFootprint: RoofHostFootprint | undefined =
+    footprint && footprint.length > 0
+      ? footprint
+      : drawn.width > 0 && drawn.depth > 0
+        ? [
+            [
+              [drawn.center[0] - drawn.width / 2, drawn.center[1] - drawn.depth / 2],
+              [drawn.center[0] + drawn.width / 2, drawn.center[1] - drawn.depth / 2],
+              [drawn.center[0] + drawn.width / 2, drawn.center[1] + drawn.depth / 2],
+              [drawn.center[0] - drawn.width / 2, drawn.center[1] + drawn.depth / 2],
+            ],
+          ]
+        : undefined
   return overStorey(nodes, levelId, drawn)
-    ? roofLevelTarget(nodes, levelId, roofHeight)
+    ? roofLevelTarget(nodes, levelId, roofHeight, effectiveFootprint)
     : { levelId, create: [], update: [], nodes }
 }
 
@@ -181,32 +199,41 @@ export function seatedRoofPlan(
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
   nodeId: string,
   edit: { create: { node: AnyNode; parentId?: AnyNodeId }[] },
-): PlacementEditPlan {
-  const { changes } = seatRoofs(nodes, {
+): PlacementEditPlan | RoofHostRefusal {
+  const seated = seatRoofs(nodes, {
     ...edit,
     update: [] as { id: AnyNodeId; data: Partial<AnyNode> }[],
   })
+  if ('kind' in seated) return seated
+  const { changes } = seated
   return roofEditPlan(nodeId, { create: changes.create ?? [], update: changes.update ?? [] })
 }
 
 /**
  * A roof edit from the plan or an inspector (a move, a turn, a resize, a field), committed through
  * the seat (`seatRoofs`) in one store call: an edit that puts a storey-held roof on its walls takes
- * it to the level above them, and the selection follows `selectId` there.
+ * it to the level above them, and the selection follows `selectId` there. Refused, nothing is
+ * written and the person is told why.
  */
 export function commitSeatedRoofEdit(
   update: { id: AnyNodeId; data: Partial<AnyNode> }[],
-  selectId: AnyNodeId,
+  /** Null for an edit of several roofs at once: the selection stays as it is. */
+  selectId: AnyNodeId | null,
   /** Nodes the edit takes away with it, in the same step. */
   remove: AnyNodeId[] = [],
-): void {
+): RoofHostRefusal | null {
   const scene = useScene.getState()
-  const { changes, notes } = seatRoofs(scene.nodes, { update })
-  if (!notes.length) {
-    if (remove.length) scene.applyNodeChanges({ update, delete: remove })
-    else scene.updateNodes(update)
-    return
+  const seated = seatRoofs(scene.nodes, { update, delete: remove })
+  if ('kind' in seated) {
+    useFloorplanMode.getState().showNotice(roofRefusalWords(seated))
+    return seated
   }
-  scene.applyNodeChanges({ ...changes, delete: remove })
-  selectPlacedNode(selectId)
+  const { changes, notes } = seated
+  if (!notes.length && !remove.length) {
+    scene.updateNodes(update)
+    return null
+  }
+  scene.applyNodeChanges(changes)
+  if (notes.length && selectId) selectPlacedNode(selectId)
+  return null
 }

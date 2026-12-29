@@ -21,6 +21,7 @@ import { useViewer } from '@pascal-app/viewer'
 import type { NodeEditContribution } from '../definition-contributions'
 import { beamToolOptions } from './draft-settings'
 import { draftBeam } from './drafting'
+import { beamPaint } from './paint'
 import { beamPanelModel } from './panel-model'
 import { beamParametrics } from './parametrics'
 import type { BeamNode } from './schema'
@@ -96,6 +97,7 @@ export const beamEditContribution: NodeEditContribution<typeof BeamNode> = {
     [PANEL_MODEL_EXTENSION]: beamPanelModel,
   },
   parametrics: beamParametrics,
+  capabilities: { paint: beamPaint },
   handles: beamHandles,
   placement: {
     family: 'draw-along-path',

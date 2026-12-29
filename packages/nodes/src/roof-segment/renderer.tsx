@@ -20,9 +20,11 @@ import {
 import { roofMaterialSlots } from '@pascal-app/viewer/geometry'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type * as THREE from 'three'
+import { supportsRoofCovering } from '../roof/covering-detail'
 import { syncGlazedRoofShadow } from '../roof/glazed-geometry'
 import { createGlazedRoofMaterials } from '../roof/glazed-materials'
 import { getRoofDebugMaterials, getRoofMaterials } from '../roof/roof-materials'
+import { useRoofCoveringDetail } from '../roof/use-covering-detail'
 import { createPlaceholderGeometry } from '../shared/placeholder-geometry'
 
 export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNode }) => {
@@ -145,6 +147,21 @@ export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNod
     (debugColors
       ? getRoofDebugMaterials(shading)
       : customMaterial || getRoofMaterials(shading, textures, colorPreset))
+
+  const covering = node.covering ?? parentNode?.covering
+  const conical = useMemo(() => (node.roofType === 'conical' ? [node] : undefined), [node])
+  useRoofCoveringDetail(
+    ref,
+    material,
+    covering,
+    supportsRoofCovering(node, covering?.profile) &&
+      !debugColors &&
+      textures &&
+      shading === 'rendered',
+    undefined,
+    parentNode,
+    conical,
+  )
 
   useLayoutEffect(() => {
     if (glazed && ref.current) syncGlazedRoofShadow(ref.current, material)

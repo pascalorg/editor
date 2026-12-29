@@ -18,6 +18,14 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
   elementBase: true,
   schemaVersion: FAMILY_VERSIONS['slab'],
   schema: SlabNode,
+  // Uncalibrated, report-only (verify_scene geometryBudget): the plate, a solid foundation under
+  // it, and a guard's posts, infill and cap along its railing edges.
+  perfCost: (node) => ({
+    drawsEstimate: 1 + (node.foundation?.type === 'solid' ? 1 : 0) + (node.railing?.length ? 3 : 0),
+    lights: 0,
+    shadowLights: 0,
+    waterSurfaces: 0,
+  }),
   frame: slabFrame,
   compiledGeometry: { ...slabGeometry, createWorker: createGeometryWorker },
   category: 'structure',
