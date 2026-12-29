@@ -1,4 +1,5 @@
-import { BucketIndex, bakeGrid, cellOf, cellX, cellZ, type Grid, makeGrid } from './field'
+import { inOneGo, type Steps } from '../../lib/steps'
+import { BucketIndex, bakeGridSteps, cellOf, cellX, cellZ, type Grid, makeGrid } from './field'
 import { type Aabb, type Band, type Obstacle, obstaclesInBand } from './obstacles'
 import type { FloorRegion, Prism, Ring, UsageShapes } from './types'
 
@@ -91,7 +92,6 @@ export type LevelField = {
   grid: Grid
   /** Signed distance to the nearest obstacle in the band, at every cell centre. */
   F: Float32Array
-  A: Int32Array
   /** 1 where a person can stand on the floor, whatever is on it. */
   floor: Uint8Array
   /** 1 where the floor is free: on it, and clear of every obstacle. */
@@ -109,6 +109,18 @@ export function buildField(
   skip?: (prism: Prism) => boolean,
   extra: Prism[] = [],
 ): LevelField {
+  return inOneGo(buildFieldSteps(shapes, group, range, cell, skip, extra))
+}
+
+/** `buildField`, in the steps its clearance field is baked in. */
+export function* buildFieldSteps(
+  shapes: UsageShapes,
+  group: FloorGroup,
+  range: { from: number; to: number },
+  cell: number,
+  skip?: (prism: Prism) => boolean,
+  extra: Prism[] = [],
+): Steps<LevelField> {
   const band: Band = { z0: group.y + range.from, z1: group.y + range.to }
   const obstacles = obstaclesInBand(
     [...shapes.levels.flatMap((level) => level.prisms), ...extra],
@@ -117,7 +129,7 @@ export function buildField(
     skip,
   )
   const grid = makeGrid(group.domain, cell)
-  const { F, A } = bakeGrid(grid, obstacles)
+  const F = yield* bakeGridSteps(grid, obstacles)
   const floor = maskOf(grid, group.regions)
   const free = new Uint8Array(floor.length)
   for (let c = 0; c < free.length; c++) free[c] = floor[c] && F[c]! > 0 ? 1 : 0
@@ -126,7 +138,6 @@ export function buildField(
     band,
     grid,
     F,
-    A,
     floor,
     free,
     obstacles,
