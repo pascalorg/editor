@@ -511,15 +511,17 @@ export function presentFinished(): () => void {
   if (
     viewer.timeOfDay !== FINISHED_PRESENTATION.timeOfDay ||
     viewer.timeOfDayMinutes !== null ||
-    viewer.skyLive
+    viewer.skyLive ||
+    viewer.dayNightCycle
   ) {
-    const { timeOfDay, timeOfDayMinutes, skyLive } = viewer
+    const { timeOfDay, timeOfDayMinutes, skyLive, dayNightCycle } = viewer
     viewer.setTimeOfDay(FINISHED_PRESENTATION.timeOfDay)
     restores.push(() => {
       const next = useViewer.getState()
       next.setTimeOfDay(timeOfDay)
       if (timeOfDayMinutes !== null) next.setTimeOfDayMinutes(timeOfDayMinutes)
       if (skyLive) next.setSkyLive(true)
+      if (dayNightCycle) next.setDayNightCycle(true)
     })
   }
   if (viewer.weather !== FINISHED_PRESENTATION.weather) {
@@ -722,7 +724,7 @@ export function capturesScans(
  * of the viewport go on changing while the picture waits its turn and for the scene to be built.
  */
 function viewNow({ camera, controls, gl }: Pick<RootState, 'camera' | 'controls' | 'gl'>) {
-  const { sceneAppearance: theme, shading, edges } = useViewer.getState()
+  const { sceneAppearance: theme, shading, edges, debugAov } = useViewer.getState()
   const at = camera.position
   // Walk / drone captures run without orbit controls, so there is no orbit target to read.
   // Synthesize one down the view axis — otherwise the saved snapshot carries no framing to
@@ -735,7 +737,7 @@ function viewNow({ camera, controls, gl }: Pick<RootState, 'camera' | 'controls'
     camera: camera.clone(),
     target: target.toArray() as [number, number, number],
     canvasSize: [gl.domElement.width, gl.domElement.height] as [number, number],
-    look: { theme, grade: shading === 'rendered' },
+    look: { theme, grade: shading === 'rendered', debugAov },
     edges,
   }
 }
@@ -1523,6 +1525,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                   grade: useViewer.getState().shading === 'rendered',
                   edges: useViewer.getState().edges,
                   camera: getThree().camera,
+                  debugAov: useViewer.getState().debugAov,
                 })
               } catch (error) {
                 trace('restore-environment', String(error))
