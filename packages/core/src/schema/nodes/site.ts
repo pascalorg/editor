@@ -2,6 +2,7 @@
 
 import dedent from 'dedent'
 import { z } from 'zod'
+import { AssetUrl } from '../asset-url'
 import { BaseNode, nodeType, objectId } from '../base'
 import { SitePresentation } from '../site-presentation'
 import { TerrainData } from '../terrain'
@@ -198,10 +199,10 @@ export const SiteTerrainGenOverlay = z.object({
   spanZ: z.number().finite().positive(),
   width: z.number().int().min(1).max(2048),
   height: z.number().int().min(1).max(2048),
-  albedoUrl: z.string().min(1).optional(),
-  erosionUrl: z.string().min(1).optional(),
-  biomeSplatUrl: z.string().min(1).optional(),
-  fogMaskUrl: z.string().min(1).optional(),
+  albedoUrl: AssetUrl.optional(),
+  erosionUrl: AssetUrl.optional(),
+  biomeSplatUrl: AssetUrl.optional(),
+  fogMaskUrl: AssetUrl.optional(),
   albedoStrength: z.number().finite().min(0).max(1).optional(),
   erosionStrength: z.number().finite().min(0).max(1).optional(),
   undergrowthStrength: z.number().finite().min(0).max(1).optional(),

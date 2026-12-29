@@ -12,6 +12,7 @@ import {
   planLawn,
   plantingAreaOutline,
   plantingOrganicOutline,
+  RampNode,
   SiteNode,
   SlabNode,
   sampleLawnStrokes,
@@ -74,6 +75,26 @@ describe('retained lawn ground', () => {
       baseArea += area([{ outer: points, holes: [] }])
     }
     expect(baseArea).toBeCloseTo(99.4, 5)
+  })
+
+  test('keeps off a ramp’s roadway', () => {
+    const ramp = RampNode.parse({
+      id: 'ramp_drive',
+      parentId: 'site_lawn',
+      start: [5, -40],
+      segments: [{ type: 'line', end: [5, 40] }],
+      width: 2,
+      endHeight: 1,
+    })
+    const owner = SiteNode.parse({
+      id: 'site_lawn',
+      polygon: { type: 'polygon', points: square(50) },
+      children: [ramp.id],
+    })
+    const plan = planLawn(lawn(), { [owner.id]: owner, [ramp.id]: ramp })
+    expect(plan.facts.exclusions).toEqual([
+      { id: ramp.id, category: 'paving', areaM2: expect.closeTo(20, 6) },
+    ])
   })
 
   test('preserves a courtyard in a rotated building and excludes a floorless shell', () => {

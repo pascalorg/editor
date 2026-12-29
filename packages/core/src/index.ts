@@ -929,6 +929,7 @@ export {
   rampLength,
   rampMaximumSlopePercent,
   rampOffsetPoint,
+  rampOutline,
   rampProjectPoint,
   rampStations,
   rampStepForSag,

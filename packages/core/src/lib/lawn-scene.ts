@@ -1,7 +1,9 @@
+import { isAgentRefusal } from '../agent-tools/refusal'
 import { queryNodes, queryWalls } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { hasNativeTrait } from '../schema/element-base-kinds'
 import type { LawnNode } from '../schema/nodes/lawn'
+import type { RampNode } from '../schema/nodes/ramp'
 import { terrainOverFloors } from './below-grade-footprints'
 import { footprintOutline, levelFootprintLoops } from './building-footprint'
 import { earthOverStorey } from './earth-cover'
@@ -16,6 +18,7 @@ import {
   type Polygon,
   union,
 } from './polygon-boolean'
+import { rampOutline } from './ramp'
 import { isSiteFlatwork } from './site-flatwork'
 import { persistedTerrainFieldOf } from './terrain-source-persisted'
 import { levelLocalToWorldXZ } from './terrain-support-query'
@@ -97,6 +100,16 @@ function buildingObstacles(siteId: string, nodes: Nodes): Obstacle[] {
   return obstacles
 }
 
+/** The roadway's plan; none for a stored ramp that draws none. */
+function rampPlan(ramp: RampNode): MultiPolygon {
+  try {
+    return [{ outer: rampOutline(ramp), holes: [] }]
+  } catch (error) {
+    if (isAgentRefusal(error)) return []
+    throw error
+  }
+}
+
 function siteObstacles(siteId: string, nodes: Nodes): Obstacle[] {
   const obstacles = buildingObstacles(siteId, nodes)
   for (const node of queryNodes(nodes, { parentId: siteId }).sort((a, b) =>
@@ -114,6 +127,8 @@ function siteObstacles(siteId: string, nodes: Nodes): Obstacle[] {
         polygons: [{ outer: slab.polygon, holes: slab.holes }],
       })
     }
+    if (node.type === 'ramp' && node.visible !== false)
+      obstacles.push({ id: node.id, category: 'paving', polygons: rampPlan(node) })
     if (node.type === 'planting') {
       const outline = plantingOrganicOutline(
         node.outline ?? plantingAreaOutline(node.area ?? 0, node.center),

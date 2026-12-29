@@ -3,9 +3,8 @@ import {
   type RampNode,
   type Ring,
   rampHeightAt,
-  rampOffsetPoint,
+  rampOutline,
   rampProjectPoint,
-  rampStations,
   rampStepForSag,
 } from '@pascal-app/core'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
@@ -60,17 +59,8 @@ export function getRampGroundCuts(nodes: Record<string, AnyNode>, siteId: string
     try {
       // Finer than the default on a tight arc, so a chord of the clipped edge stays within
       // `EDGE_SAG_M` of the true curve however tightly the road turns.
-      const stations = rampStations(node, rampStepForSag(node, EDGE_SAG_M))
-      return [
-        {
-          ramp: node,
-          ring: [
-            ...stations.map((station) => rampOffsetPoint(station, node.width / 2)),
-            ...[...stations].reverse().map((station) => rampOffsetPoint(station, -node.width / 2)),
-          ],
-          structureAt: structureOf(node),
-        },
-      ]
+      const ring = rampOutline(node, rampStepForSag(node, EDGE_SAG_M))
+      return [{ ramp: node, ring, structureAt: structureOf(node) }]
     } catch (error) {
       // A refused legacy ramp must not take down the Site; coherence reports its geometry.
       if (isAgentRefusal(error)) return []

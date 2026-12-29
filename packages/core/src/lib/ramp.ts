@@ -301,6 +301,15 @@ export function rampStations(ramp: RampNode, stepM?: number): RampStation[] {
   return stationsOn(ramp, path, step)
 }
 
+/** The roadway's plan: its left edge out, its right edge back. */
+export function rampOutline(ramp: RampNode, stepM?: number): RampPoint[] {
+  const stations = rampStations(ramp, stepM)
+  return [
+    ...stations.map((station) => rampOffsetPoint(station, ramp.width / 2)),
+    ...stations.reverse().map((station) => rampOffsetPoint(station, -ramp.width / 2)),
+  ]
+}
+
 export function rampMaximumSlopePercent(ramp: RampNode): number {
   const path = pathOf(ramp)
   const centreline = Math.abs(path.grade) * 100
