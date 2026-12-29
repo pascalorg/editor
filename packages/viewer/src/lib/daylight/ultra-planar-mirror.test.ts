@@ -17,7 +17,7 @@ import {
 } from 'three'
 import { MeshStandardNodeMaterial, type Node, NodeFrame, WebGPURenderer } from 'three/webgpu'
 import useViewer from '../../store/use-viewer'
-import { carryNode, putDownNode } from '../live-edits'
+import { carryNode, putDownNode } from '../carried-node'
 import { createMaterial } from '../materials'
 import { swingDoor } from './__tests__/swing-door'
 import { roomProbeBindings } from './room-pmrem'
