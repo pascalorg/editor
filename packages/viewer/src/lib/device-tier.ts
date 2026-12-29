@@ -1,4 +1,5 @@
 import type { RenderQuality } from '../store/use-viewer'
+import { ULTRA_SAMPLED_TEXTURES } from './daylight/sampler-budget'
 
 /** What the browser tells us about the device: capabilities, never measured frame rate. */
 export type DeviceSignals = {
@@ -15,6 +16,8 @@ export type DeviceSignals = {
   /** The screen's short side in CSS px. */
   screenShortSide: number
   mac: boolean
+  /** `maxSampledTexturesPerShaderStage` of the WebGPU device, not of its adapter. */
+  sampledTextures?: number
 }
 
 const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render/
@@ -41,15 +44,19 @@ const APPLE_CHIP = /apple m(\d+)(?!\d|.*or similar)(?: (pro|max|ultra))?/
  * - High: other discrete GPUs, older Apple Pro (M1–M3), and base Apple chips from the M3 on, with 6 GB or more.
  * - Medium: tablets, entry-level discrete and other integrated GPUs, M1/M2, anything unrecognized.
  *
+ * Ultra also takes more textures than WebGPU promises: a device without them starts on High.
+ *
  * `memoryGb` is unknown outside Chromium, and does not count against a device then.
  */
 export function classifyDevice(signals: DeviceSignals): RenderQuality {
-  const { memoryGb = Number.POSITIVE_INFINITY } = signals
+  const { memoryGb = Number.POSITIVE_INFINITY, sampledTextures = Number.POSITIVE_INFINITY } =
+    signals
   if (signals.backend === 'webgl' || isSoftwareRenderer(signals)) return 'low'
   if (memoryGb <= 4) return 'low'
   if (signals.touch) return signals.screenShortSide < 600 ? 'low' : 'medium'
   const tier = gpuTier(signals)
   if (tier === 'ultra' && memoryGb < 8) return memoryGb < 6 ? 'medium' : 'high'
+  if (tier === 'ultra' && sampledTextures < ULTRA_SAMPLED_TEXTURES) return 'high'
   return tier === 'high' && memoryGb < 6 ? 'medium' : tier
 }
 
@@ -145,8 +152,10 @@ type AdapterInfo = { vendor?: string; architecture?: string; description?: strin
 
 /** The device's signals, read once the renderer is up (its backend and WebGPU device). */
 export function readDeviceSignals(backend: 'webgpu' | 'webgl', device?: unknown): DeviceSignals {
-  const info = (device as { adapterInfo?: AdapterInfo & { isFallbackAdapter?: boolean } } | null)
-    ?.adapterInfo
+  const { adapterInfo: info, limits } = (device ?? {}) as {
+    adapterInfo?: AdapterInfo & { isFallbackAdapter?: boolean }
+    limits?: { maxSampledTexturesPerShaderStage?: number }
+  }
   const nav = navigator as Navigator & { deviceMemory?: number }
   const mac = /mac/i.test(nav.platform || nav.userAgent)
   const touch =
@@ -163,6 +172,7 @@ export function readDeviceSignals(backend: 'webgpu' | 'webgl', device?: unknown)
     touch,
     screenShortSide: Math.min(window.screen?.width ?? 0, window.screen?.height ?? 0),
     mac,
+    sampledTextures: limits?.maxSampledTexturesPerShaderStage,
   }
 }
 

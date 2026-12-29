@@ -28,6 +28,7 @@ import { DEFAULT_MAX_FPS } from '../../engine/frame-scheduler'
 import { createBuildQueueWake } from '../../lib/build-queue-wake'
 import { pendingCompiledFrameCount } from '../../lib/compiled-frame-sync'
 import { canCompileNode, rendersCompiled } from '../../lib/compiler-ownership'
+import { supportsUltra } from '../../lib/daylight/sampler-budget'
 import {
   classifyDevice,
   isSoftwareRenderer,
@@ -591,7 +592,11 @@ function onRendererReady(renderer: THREE.WebGPURenderer, backend: 'webgpu' | 'we
   configureMaterialAnisotropy(renderer.getMaxAnisotropy())
   const signals = readDeviceSignals(backend, (renderer as any).backend?.device)
   const viewer = useViewer.getState()
-  viewer.setDetectedRenderQuality(classifyDevice(signals), isSoftwareRenderer(signals))
+  viewer.setDetectedRenderQuality(
+    classifyDevice(signals),
+    isSoftwareRenderer(signals),
+    supportsUltra(renderer),
+  )
   viewer.setRendererHealth({ status: 'ready', backend })
   rememberRendererDevice(renderer, signals)
 }

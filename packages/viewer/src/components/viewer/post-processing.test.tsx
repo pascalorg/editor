@@ -336,10 +336,15 @@ function daylightSource() {
   }
 }
 
+/** What the device of `renderer` has been given, once it is up. */
+const setTextureLimit = (renderer: WebGPURenderer, maxSampledTexturesPerShaderStage: number) =>
+  Object.assign(renderer.backend, { device: { limits: { maxSampledTexturesPerShaderStage } } })
+
 test('water viewport copies follow the beauty target through resizes, mode changes and Ultra ↔ High', async () => {
   const renderer = new WebGPURenderer({
     canvas: { width: 1600, height: 900, style: {} } as HTMLCanvasElement,
   })
+  setTextureLimit(renderer, 32)
   // Keep the installed r187 texture manager, ownership listeners and byte accounting.
   // Only hardware allocation and the draw that encounters the pool material are simulated.
   const textures = new Textures(
@@ -431,13 +436,22 @@ test('godrays join the picture on Ultra daylight alone: no other tier holds a pa
   const renderer = new WebGPURenderer({
     canvas: { width: 16, height: 16, style: {} } as HTMLCanvasElement,
   })
+  setTextureLimit(renderer, 32)
   renderer.render = () => {}
   const previous = useViewer.getState()
   const add = spyOn(godrays, 'volumetricGodrays')
   let view: Awaited<ReturnType<typeof create>> | undefined
   const restore = mockViewerEnvironment()
   try {
-    for (const renderQuality of ['low', 'medium', 'high', 'ultra'] as const) {
+    for (const [renderQuality, textures] of [
+      ['low', 32],
+      ['medium', 32],
+      ['high', 32],
+      ['ultra', 32],
+      // Whatever a host asks for: the passes of Ultra take more textures than this device binds.
+      ['ultra', 16],
+    ] as const) {
+      setTextureLimit(renderer, textures)
       add.mockClear()
       useViewer.setState({ renderQuality, renderContext: 'viewer', walkthroughMode: false })
       view = await create(
@@ -448,7 +462,8 @@ test('godrays join the picture on Ultra daylight alone: no other tier holds a pa
         { gl: renderer, camera: new PerspectiveCamera() },
       )
       const added = add.mock.calls.filter(([{ color }], i) => add.mock.results[i]!.value !== color)
-      expect([renderQuality, added.length > 0]).toEqual([renderQuality, renderQuality === 'ultra'])
+      const ultra = renderQuality === 'ultra' && textures === 32
+      expect([renderQuality, textures, added.length > 0]).toEqual([renderQuality, textures, ultra])
       await view.unmount()
       view = undefined
     }

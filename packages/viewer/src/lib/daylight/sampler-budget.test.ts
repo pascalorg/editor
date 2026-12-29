@@ -25,8 +25,23 @@ import {
   getMaxFragmentTextures,
   isConstrainedSamplerBackend,
   maxRoomShadowSpotsForRenderer,
+  supportsUltra,
 } from './sampler-budget'
 import { contactShadowFilter } from './shadow-pcss'
+
+test('Ultra asks for more textures than WebGPU promises, of the device and not of its adapter', () => {
+  const device = (maxSampledTexturesPerShaderStage: number) => ({
+    backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage } } },
+  })
+  expect([16, 19, 24, 32].map((limit) => supportsUltra(device(limit)))).toEqual([
+    false,
+    false,
+    true,
+    true,
+  ])
+  // Unknown is the promise.
+  expect(supportsUltra({ backend: {} })).toBe(false)
+})
 
 test('uses the active backend limit even after WebGPU initialization falls back to WebGL', () => {
   const renderer = { backend: { isWebGLBackend: true, capabilities: { maxTextures: 16 } } }

@@ -31,6 +31,18 @@ export function isConstrainedSamplerBackend(renderer: unknown): boolean {
   return getMaxFragmentTextures(renderer) <= 16
 }
 
+/**
+ * The sampled textures that Ultra needs in one fragment shader. A sunlit surface under its three
+ * cascades takes up to 18 and a wet one 19, as its SDF trace takes 18; the rest is for the maps of
+ * a material. WebGPU promises 16, which High stays within.
+ */
+export const ULTRA_SAMPLED_TEXTURES = 24
+
+/** Whether the device behind `renderer` can bind what Ultra draws with. */
+export function supportsUltra(renderer: unknown): boolean {
+  return getMaxFragmentTextures(renderer) >= ULTRA_SAMPLED_TEXTURES
+}
+
 export function maxRoomShadowSpotsForRenderer(renderer: unknown): 1 | 3 {
   return isConstrainedSamplerBackend(renderer) ? 1 : 3
 }
