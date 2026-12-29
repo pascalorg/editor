@@ -79,6 +79,7 @@ import {
   paintIsolationYaw,
   usePaintIsolation,
 } from '../../lib/paint-isolation'
+import { createRoomIsolationCameraSession } from '../../lib/room-isolation-camera'
 import type { SpaceMouseView } from '../../lib/spacemouse-session'
 import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
@@ -1486,17 +1487,27 @@ export const CustomCameraControls = ({
   // mounted (a projection switch rebuilding them): applied from the frame loop
   // once they are, instead of being dropped.
   const paintIsolationReturnPending = useRef<typeof paintIsolationRestore.current>(null)
+  const isolatedZoneId = useViewer((state) => state.isolatedZoneId)
+  const roomIsolationSession = useMemo(
+    () =>
+      createRoomIsolationCameraSession({
+        getCameraMode: () => useViewer.getState().cameraMode,
+        setCameraMode: (mode) => useViewer.getState().setCameraMode(mode),
+      }),
+    [],
+  )
   // `controlstart` fires only for user pointer interactions. Pointerdowns
   // mapped to ACTION.NONE must not flag the camera as dragging because no
   // rest/sleep event follows to clear the flag.
   const handleControlStart = useCallback(() => {
     paintIsolationReturning.current = null
+    roomIsolationSession.onControlStart(controls.current)
     beginLocalCameraInteraction({
       dragging: controls.current
         ? controls.current.currentAction !== CameraControlsImpl.ACTION.NONE
         : false,
     })
-  }, [beginLocalCameraInteraction])
+  }, [beginLocalCameraInteraction, roomIsolationSession])
 
   // Preview opens on the editor's floor (or building, or site) framed the
   // viewer's way; afterwards only the viewer navigation moves the camera
@@ -1667,7 +1678,8 @@ export const CustomCameraControls = ({
     if (!isFirstPersonMode) return
     paintIsolationReturning.current = null
     paintIsolationReturnPending.current = null
-  }, [isFirstPersonMode])
+    roomIsolationSession.onFirstPersonEnter(controls.current)
+  }, [isFirstPersonMode, roomIsolationSession])
   // Isolated painting: when an object is picked, remember where the camera was
   // and return there when it is let go; in between, each view request looks
   // square-on at one of the object's own sides, fitted to the viewport.
@@ -1829,6 +1841,37 @@ export const CustomCameraControls = ({
       : paintIsolationTarget
   }, [paintIsolationTarget, paintIsolationViewRequest, isFirstPersonMode, camera])
 
+  // Interactive Blender `/` room isolation camera framing: bookmark live pose/projection/zoom
+  // once on entry, ease smoothly (~300 ms, or snap under prefers-reduced-motion) while preserving
+  // current orbit direction, and restore smoothly on exit.
+  useFrame(() => {
+    roomIsolationSession.onFrame({
+      control: controls.current,
+      isolatedZoneId: useViewer.getState().isolatedZoneId,
+      nodes: useScene.getState().nodes,
+      aspect: getCameraViewAspect(paintIsolationViewport.current),
+      isFirstPersonMode,
+      animate: framingAnimates(),
+    })
+  })
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-frame on projection switch (`camera`) while isolated
+  useEffect(() => {
+    roomIsolationSession.onIsolationChange({
+      zoneId: isolatedZoneId,
+      control: controls.current,
+      nodes: useScene.getState().nodes,
+      aspect: getCameraViewAspect(paintIsolationViewport.current),
+      isFirstPersonMode,
+      animate: framingAnimates(),
+    })
+  }, [isolatedZoneId, isFirstPersonMode, camera, roomIsolationSession])
+  useEffect(
+    () => () => {
+      roomIsolationSession.dispose(controls.current)
+    },
+    [roomIsolationSession],
+  )
+
   useEffect(() => {
     const handleNodeCapture = ({ nodeId }: CameraControlEvent) => {
       if (isFirstPersonMode || !controls.current) return
@@ -1984,8 +2027,9 @@ export const CustomCameraControls = ({
   const onRest = useCallback(() => {
     // The camera came to rest: a return from isolation, if any, has arrived.
     paintIsolationReturning.current = null
+    roomIsolationSession.onRest(controls.current)
     cameraDraggingLifecycle.end()
-  }, [cameraDraggingLifecycle])
+  }, [cameraDraggingLifecycle, roomIsolationSession])
 
   // Off screen the 3D view draws no frames, so a camera sent somewhere (the opening fit, a level
   // change) never comes to rest there, and the plan's tools wait for it.
