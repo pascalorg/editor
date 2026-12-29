@@ -18,8 +18,11 @@ export type CarPose = {
   /** The scene's own gates for this car, from its car-arrival spawn. */
   arrival?: ArrivalStart
 }
-/** Where an arrival starts (world), and the plan points [x, z] its path then goes through. */
-export type ArrivalStart = { position: Vec3; yaw: number; waypoints: Point[] }
+/**
+ * Where an arrival starts (world), and the plan points [x, z] its path then goes through. The
+ * position is on top of the slab that the gates are under or on: `drawnAt` is their height without it.
+ */
+export type ArrivalStart = { position: Vec3; yaw: number; waypoints: Point[]; drawnAt?: number }
 
 export const WHEELBASE = 2.825
 /** Metres from the middle of the car out to the middle of a wheel. */

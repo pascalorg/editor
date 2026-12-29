@@ -56,7 +56,8 @@ export function locateArrival(): Drive.ArrivalStart | undefined {
     const world = V(x, position[1], z).applyMatrix4(frame)
     return [world.x, world.z]
   })
-  return { ...poseOf(local.setPosition(...position).premultiply(frame)), waypoints }
+  const drawnAt = V(...spawn.position).applyMatrix4(frame).y
+  return { ...poseOf(local.setPosition(...position).premultiply(frame)), waypoints, drawnAt }
 }
 
 /** The best parked car of the scene: outside, on the ground, car-sized. */

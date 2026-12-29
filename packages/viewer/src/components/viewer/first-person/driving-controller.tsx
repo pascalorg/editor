@@ -42,6 +42,7 @@ import { keepOutOfPictures } from './out-of-pictures'
 import { createSelfDriving } from './self-driving'
 import { prepareWalk } from './walk-ahead'
 import { carryKeys } from './walk-keys'
+import { atGates } from './way-ahead'
 import { WINDSHIELD } from './windshield-rain'
 
 const { clamp, damp, smoothstep } = THREE.MathUtils
@@ -148,7 +149,7 @@ function createDrivingSession({
   let walk: ReturnType<typeof prepareWalk> | null = null
   let trailYaw: number | null = null
   let blend = { t: 1, position: V(), quaternion: new THREE.Quaternion() }
-  let [started, waited, leaving, landing, finished, still] = [false, 0, false, false, false, false]
+  let [started, waited, leaving, finished, still] = [false, 0, false, false, false]
   cockpit.root.add(effects.glass)
   cockpit.shell.add(standIn.root)
   standIn.root.position.set(-Drive.SEAT_LEFT, Drive.SEATED_EYE_HEIGHT, -Drive.SEAT_AHEAD)
@@ -157,13 +158,12 @@ function createDrivingSession({
   body.setVisible(false)
 
   function toGates(pose: Drive.CarPose, route = Drive.buildArrivalWaypoints(pose)) {
-    const { x, z, yaw } = route[0]!
-    // The ground is looked for from the gates' own height: the car may be parked a storey away.
-    const position: Drive.Vec3 = [x, (pose.arrival ?? pose).position[1], z]
+    const gates = atGates(probe.cast, pose, route)
+    // At the gates only: on the way, the nearest floor can be the top of a wall.
+    gates.position[1] = probe.landing(gates) ?? gates.position[1]
     const { cameraView, seatAhead } = state
-    state = { ...Drive.createDrivingState({ position, yaw, seatAhead }), cameraView }
+    state = { ...Drive.createDrivingState({ ...gates, seatAhead }), cameraView }
     trailYaw = null
-    landing = true
   }
 
   function act(action: Action) {
@@ -228,11 +228,6 @@ function createDrivingSession({
     const byItself = state.phase === 'auto-arriving'
     const boost = !!held('ShiftLeft', 'ShiftRight')
     const moving = Math.abs(before) > 0.01 || state.phase === 'auto-arriving'
-    if (landing) {
-      state.position[1] = probe.landing(state) ?? state.position[1]
-      // At the gates only: on the way, the nearest floor can be the top of a wall.
-      landing = false
-    }
     const ground = car && (moving || throttle || brake) ? probe.ground(state) : {}
     if (state.phase === 'auto-arriving' && itself) state = itself.step(state, dt, ground)
     else {

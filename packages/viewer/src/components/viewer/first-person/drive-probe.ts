@@ -7,6 +7,7 @@ import { setSurfaceRaycastLayers } from '../../../lib/layers'
 import { heldReasons } from '../../../lib/scene-visibility'
 import { openingHitMaterial } from '../../../systems/wall/opening-pick-volume'
 import * as Drive from './driving-physics'
+import { clearanceOf } from './way-ahead'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
 /** Kinds a car neither stands on nor stops at. */
@@ -194,40 +195,28 @@ export function createProbe(
   }
 
   /**
-   * Height of the ground to put the car on, near the height it is given. Farther off, up to 8 m over
-   * it, it has to hold the whole car: not the top of a wall. A roof is passed for the floor below it.
+   * Height of the ground to put the car on, near the height it is given or else below it. There it
+   * has to hold the whole car: not the top of a wall. What is over it by more than a step is a roof.
    */
   function landing(pose: Drive.CarPose): number | undefined {
     const { groundY } = ground(pose)
     if (groundY !== undefined) return groundY
     const [x, y, z] = pose.position
-    const heights: number[] = []
-    for (let top = y + 8; ; top = heights.at(-1)! - 0.01) {
-      const depth = cast(V(x, top, z), V(0, -1, 0), top - y + 52, true)
-      if (!Number.isFinite(depth)) break
-      heights.push(top - depth)
-    }
     const axle = Drive.WHEELBASE / 2
     const wheels = [-1, 1].flatMap((side) => [-1, 1].map((end) => [side, end] as const))
-    return heights
-      .sort((a, b) => Math.abs(a - y) - Math.abs(b - y))
-      .find((height) =>
-        wheels.every(([side, end]) => {
-          const at: Drive.CarPose = { ...pose, position: [x, height, z] }
-          const from = V(...Drive.carPoint(at, side * Drive.HALF_TRACK, end * axle, 1))
-          return cast(from, V(0, -1, 0), 2, true) <= 2
-        }),
-      )
+    for (let top = y + 1; ; ) {
+      const height = top - cast(V(x, top, z), V(0, -1, 0), top - y + 60, true)
+      if (!Number.isFinite(height)) return undefined
+      const at: Drive.CarPose = { ...pose, position: [x, height, z] }
+      const holds = wheels.every(([side, end]) => {
+        const from = V(...Drive.carPoint(at, side * Drive.HALF_TRACK, end * axle, 1))
+        return cast(from, V(0, -1, 0), 2, true) <= 2
+      })
+      if (holds) return height
+      top = height - 0.01
+    }
   }
 
-  function clearance(state: Drive.DrivingState, way: 1 | -1) {
-    const [x, z] = Drive.forwardOf(state.yaw)
-    const direction = V(x * way, Math.sin(state.slope) * way, z * way).normalize()
-    const far = 4 + state.speed ** 2 / 22
-    const free = [-0.8, 0, 0.8].map((side) =>
-      cast(V(...Drive.carPoint(state, side, 2 * way, 0.6)), direction, far, false),
-    )
-    return Math.max(0, Math.min(...free) - 0.35)
-  }
+  const clearance = (state: Drive.DrivingState, way: 1 | -1) => clearanceOf(cast, state, way)
   return { cast, ground, landing, clearance }
 }

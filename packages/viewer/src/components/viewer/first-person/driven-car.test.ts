@@ -242,6 +242,7 @@ describe('car-arrival spawn', () => {
     const start = locateArrival()!
     // A quarter turn to the left takes +X to -Z and +Z to +X.
     expect(start.position.map((v) => Math.round(v * 1e6) / 1e6)).toEqual([105, 7, -10])
+    expect(start.drawnAt).toBeCloseTo(7, 9)
     expect(start.yaw).toBeCloseTo(0.3 + Math.PI / 2, 9)
     expect(start.waypoints.flat().map((v) => Math.round(v))).toEqual([100, -10, 80, -8])
   })
