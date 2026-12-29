@@ -597,8 +597,10 @@ export {
 } from './lib/drawing-outline'
 export { useDrawingPull } from './lib/drawing-pull'
 export {
+  DRAWING_STROKE_EXTENSION_KEY,
   type DrawingRecipe,
   type DrawingRecipeReply,
+  type DrawingStrokeExtension,
   recipeStroke,
 } from './lib/drawing-recipe'
 export {

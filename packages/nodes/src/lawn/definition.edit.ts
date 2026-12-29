@@ -10,8 +10,8 @@ import {
   type ToolOption,
 } from '@pascal-app/core'
 import {
-  DRAWING_OUTLINE_EXTENSION_KEY,
-  type DrawingOutlineExtension,
+  DRAWING_STROKE_EXTENSION_KEY,
+  type DrawingStrokeExtension,
   polygonPointHandles,
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
@@ -218,14 +218,13 @@ export const lawnEditContribution: NodeEditContribution<typeof LawnNode> = {
   handles: (node) => polygonPointHandles(node, 'outline', node.outline, 0),
   parametrics: lawnParametrics,
   extensions: {
-    [DRAWING_OUTLINE_EXTENSION_KEY]: {
-      outlines: [{ source: 'polygon' }],
+    [DRAWING_STROKE_EXTENSION_KEY]: {
       recipe: lawnStroke,
       brush: {
         radius: () => useLawnAuthoring.getState().radiusM,
         color: () => lawnBrushColor[useLawnAuthoring.getState().effect],
       },
-    } satisfies DrawingOutlineExtension,
+    } satisfies DrawingStrokeExtension,
   },
   toolHints: [
     {

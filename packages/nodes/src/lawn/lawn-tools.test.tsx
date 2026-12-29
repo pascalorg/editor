@@ -12,9 +12,9 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
-  DRAWING_OUTLINE_EXTENSION_KEY,
+  DRAWING_STROKE_EXTENSION_KEY,
   DrawingFamilyMoveTool,
-  type DrawingOutlineExtension,
+  type DrawingStrokeExtension,
   sceneLayout,
   useDrawingFamilyPreview,
   useEditor,
@@ -43,9 +43,9 @@ const square: Point[] = [
   [4, 4],
   [0, 4],
 ]
-const lawnOutline = lawnDefinition.extensions![
-  DRAWING_OUTLINE_EXTENSION_KEY
-] as DrawingOutlineExtension
+const lawnPainting = lawnDefinition.extensions![
+  DRAWING_STROKE_EXTENSION_KEY
+] as DrawingStrokeExtension
 let planBrushMounts = 0
 let restore: () => void
 let globals: PropertyDescriptorMap
@@ -81,16 +81,16 @@ beforeEach(() => {
     extensions: {
       ...lawnDefinition.extensions,
       // Only a mounted stroke reads the brush, so the test sees which plan tool owns input.
-      [DRAWING_OUTLINE_EXTENSION_KEY]: {
-        ...lawnOutline,
+      [DRAWING_STROKE_EXTENSION_KEY]: {
+        ...lawnPainting,
         brush: {
-          ...lawnOutline.brush!,
+          ...lawnPainting.brush!,
           radius: () => {
             planBrushMounts++
             return 0.5
           },
         },
-      } satisfies DrawingOutlineExtension,
+      } satisfies DrawingStrokeExtension,
     },
   } as typeof lawnDefinition)
   planBrushMounts = 0

@@ -54,12 +54,12 @@ import {
   drawingOutlineTab,
   drawingOutlineTurns,
   drawsByPoints,
-  outlineExtension,
   subscribeToDrawingOutline,
   useDrawingOutline,
 } from '../../../lib/drawing-outline'
 import { outlineSnapTargets } from '../../../lib/drawing-outline-targets'
 import { pulledLeg, useDrawingPull } from '../../../lib/drawing-pull'
+import { strokeExtension } from '../../../lib/drawing-recipe'
 import { createRunController, type RunSource } from '../../../lib/drawing-run'
 import { drawingSnapTargets, snapDrawnPoint } from '../../../lib/drawing-snap'
 import {
@@ -185,7 +185,7 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
   useDrawnSurfaceStorey()
   if (!ready)
     // The plan view mounts its own side of the stroke (`floorplan-registered-tool-layer`).
-    return headless || !tool || !outlineExtension(tool)?.recipe ? null : (
+    return headless || !tool || !strokeExtension(tool) ? null : (
       <CanvasStroke key={`${tool}:${levelId}`} kind={tool} />
     )
   return (

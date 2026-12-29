@@ -13,7 +13,9 @@ import {
   carriedEdit,
   clearStructuralElevationGuide,
   DRAWING_OUTLINE_EXTENSION_KEY,
+  DRAWING_STROKE_EXTENSION_KEY,
   type DrawingOutlineExtension,
+  type DrawingStrokeExtension,
   getSegmentGridStep,
   lineFollowing,
   linesMeeting,
@@ -297,8 +299,8 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
     [PANEL_MODEL_EXTENSION]: fencePanelModel,
     [DRAWING_OUTLINE_EXTENSION_KEY]: {
       outlines: [{ source: 'polygon' }, { source: 'line' }, { source: 'curve' }],
-      recipe: freehandFence,
     } satisfies DrawingOutlineExtension,
+    [DRAWING_STROKE_EXTENSION_KEY]: { recipe: freehandFence } satisfies DrawingStrokeExtension,
   },
   capabilities: {
     paint: fencePaint,

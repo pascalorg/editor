@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   generateId,
+  nodeRegistry,
   type PlacementEditPlan,
   placementEditChanges,
   placementEditPreview,
@@ -56,6 +57,19 @@ export type DrawingRecipeReply<S> =
 
 /** How a kind is drawn by one held stroke: a pure answer to each input. The tool does the rest. */
 export type DrawingRecipe<S = unknown> = (input: DrawingRecipeInput<S>) => DrawingRecipeReply<S>
+
+/** Drawn by one held stroke, while the kind's `toolReady` says no to an outline. */
+export type DrawingStrokeExtension = {
+  recipe: DrawingRecipe<any>
+  /** The recipe paints what is stored under this brush; without one it draws a new node. */
+  brush?: { radius: () => number; color: () => string }
+}
+export const DRAWING_STROKE_EXTENSION_KEY = 'pascal:editor/drawing-stroke'
+
+export const strokeExtension = (kind: string) =>
+  nodeRegistry.get(kind)?.extensions?.[DRAWING_STROKE_EXTENSION_KEY] as
+    | DrawingStrokeExtension
+    | undefined
 
 type Accepted = Extract<DrawingRecipeReply<unknown>, { accepted: true }>
 type Stroke = {

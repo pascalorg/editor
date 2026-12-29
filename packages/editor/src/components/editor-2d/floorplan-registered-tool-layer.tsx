@@ -4,7 +4,7 @@ import { type AnyNode, createSceneApi, nodeRegistry, useScene } from '@pascal-ap
 import { useViewer } from '@pascal-app/viewer'
 import { type ComponentType, lazy, Suspense, useCallback, useMemo } from 'react'
 import { useRegisteredToolEnabled } from '../../hooks/use-registered-tool-enabled'
-import { outlineExtension } from '../../lib/drawing-outline'
+import { strokeExtension } from '../../lib/drawing-recipe'
 import {
   type FloorplanToolContext,
   getFloorplanNodeExtension,
@@ -113,7 +113,7 @@ export function FloorplanRegisteredToolLayer() {
       </>
     )
   if (mode === 'build' && tool && registeredToolEnabled && !drawingReady) {
-    if (outlineExtension(tool)?.recipe)
+    if (strokeExtension(tool))
       return <PlanStroke drawingType={drawingType} key={`${tool}:${activeLevelId}`} kind={tool} />
   }
   return Active ? (

@@ -19,8 +19,7 @@ import {
   publishPlacementSurface,
 } from '../../../lib/active-placement-surface'
 import { createBrushGesture, installBrushInput } from '../../../lib/brush-gesture'
-import { outlineExtension } from '../../../lib/drawing-outline'
-import { recipeStroke } from '../../../lib/drawing-recipe'
+import { recipeStroke, strokeExtension } from '../../../lib/drawing-recipe'
 import { clientToPlan } from '../../../lib/floorplan/plan-coords'
 import { siteGroundPoint } from '../../../lib/site-ground-pointer'
 import { placesOnSiteGround } from '../../../lib/site-ground-tools'
@@ -40,7 +39,7 @@ const UP = new Vector3(0, 1, 0)
 /** One held stroke of the armed kind's recipe, in the view its press lands in. */
 function useStroke(kind: string) {
   const definition = nodeRegistry.get(kind)
-  const { recipe, brush } = outlineExtension(kind)!
+  const { recipe, brush } = strokeExtension(kind)!
   const selection = useViewer((s) => s.selection)
   // Outside any site, a kind of the site goes to the only one.
   const parentId = useScene(
@@ -57,7 +56,7 @@ function useStroke(kind: string) {
     () =>
       createBrushGesture(
         recipeStroke({
-          ...{ kind, recipe: recipe!, parentId, say, paints: !!brush },
+          ...{ kind, recipe, parentId, say, paints: !!brush },
           options: () =>
             Object.fromEntries((definition?.toolOptions ?? []).map((o) => [o.id, o.value()])),
         }),
