@@ -1,4 +1,5 @@
 import { AgentRefusal, isAgentRefusal, refuse } from '../agent-tools/refusal'
+import { equal } from '../document/values'
 import type {
   AnyNode,
   AnyNodeId,
@@ -8,11 +9,12 @@ import type {
   TransversalHost,
   TransversalKind,
 } from '../schema'
-import { getScaledDimensions } from '../schema'
+import { getScaledDimensions, TRANSVERSAL_HOSTS } from '../schema'
 import { isRoofLevel } from '../services/roof-level'
 import { getLevelElevations } from '../services/storey'
 import { transversalBriefRefusal } from './design-brief'
-import type { AgentContext, SceneNodes } from './types'
+import { stageWrites } from './staged-writes'
+import type { AgentContext, NodeWrite, SceneNodes } from './types'
 
 type Manifest = CompiledGeometryScript['manifest']
 
@@ -26,6 +28,8 @@ export type TransversalObject = {
   manifest?: Manifest
   /** Its bottom and top in the host's coordinates. */
   yRange: [number, number]
+  /** A catalog piece no one calls a transversal: the open site takes it. */
+  loose?: boolean
   /** It is in the scene already: leaving a transversal host means clearing its kind. */
   standing?: boolean
 }
@@ -95,8 +99,7 @@ export function validateTransversal(
   object: TransversalObject,
   policy: TransversalPolicy,
 ): TransversalSummary | null {
-  const hostIsTransversal = parent.type === 'building' || parent.type === 'site'
-  if (!hostIsTransversal) {
+  if (!TRANSVERSAL_HOSTS.some((type) => type === parent.type)) {
     if (object.stated !== undefined) {
       refuse(
         'transversal_wrong_host',
@@ -107,6 +110,8 @@ export function validateTransversal(
     return null
   }
   const hostType = parent.type as TransversalHost
+  const onOpenSite = parent.type === 'site'
+  if (onOpenSite && object.loose && !policy.allowedTransversals) return null
   const { transversal } = object
   const briefRefusal = transversalBriefRefusal(
     hostType,
@@ -136,7 +141,7 @@ export function validateTransversal(
   }
 
   const [yMin, yMax] = object.yRange
-  if (hostType === 'site') {
+  if (onOpenSite) {
     return { transversal: kind, hostType, yRange: [round(yMin), round(yMax)] }
   }
 
@@ -192,39 +197,42 @@ export function validateTransversal(
   }
 }
 
-const HOSTING_FIELDS: readonly string[] = ['parentId', 'transversal']
-
-/** Whether a patch gives a node a host or a transversal kind: what the guard below checks. */
-export const writesHosting = (data: object): boolean =>
-  Object.keys(data).some((key) => HOSTING_FIELDS.includes(key))
-
 /** The kinds that stand on a floor or on another object, and so on a building or site only as a transversal. */
 const PLACED_OBJECTS: ReadonlySet<string> = new Set(['item', 'procedural-item'])
 
+/** What makes an object another one where it stands: its kind, its model, its script, its size. */
+const BODY_FIELDS = ['type', 'asset', 'source', 'recipe', 'scale'] as const
+const CHECKED_FIELDS: readonly string[] = ['parentId', 'transversal', ...BODY_FIELDS]
+
 /**
- * Holds an edit of standing nodes to what `add_object` asks of a new one: an object a raw edit
- * creates, moves to another host or gives another `transversal` is refused where add_object would
- * refuse to place it. `after` is the scene the edit leaves, `ids` the nodes it wrote; an object the
- * edit only touches otherwise is left as it stands. A catalog piece on the open site (a car, a
- * planter) is no transversal, unless the host limits what this session may host there.
+ * Holds raw writes to what `add_object` asks: an object they create, move to another host or give
+ * another `transversal` is refused where add_object would refuse to place it, and one whose body
+ * they replace where it stands is refused as add_object refuses a rebuild. An id deleted and created
+ * again is a new object. One they only touch otherwise is left as it stands. A catalog piece on the
+ * open site (a car, a planter) is no transversal, unless the host limits what this session may host
+ * there.
  */
 export function guardTransversalHosts(
-  before: SceneNodes,
-  after: SceneNodes,
-  ids: Iterable<string>,
+  nodes: SceneNodes,
+  writes: readonly NodeWrite[],
   policy: TransversalPolicy,
 ): void {
-  for (const id of new Set(ids)) {
+  const { nodes: after, created, fields } = stageWrites(nodes, writes)
+  const edited = [...fields].flatMap(([id, set]) =>
+    CHECKED_FIELDS.some((field) => set.has(field)) ? [id] : [],
+  )
+  for (const id of new Set([...created, ...edited])) {
     const node = after[id]
     if (!node || !PLACED_OBJECTS.has(node.type)) continue
     const { asset, source, transversal, position } = node as Partial<ItemNode>
-    const was = before[id] as ItemNode | undefined
-    if (was && was.parentId === node.parentId && was.transversal === transversal) continue
+    const was = created.has(id) ? undefined : (nodes[id] as ItemNode | undefined)
+    const stays = was?.parentId === node.parentId && was?.transversal === transversal
+    const sameBody = BODY_FIELDS.every((field) =>
+      equal(was?.[field as keyof ItemNode], node[field as keyof AnyNode]),
+    )
+    if (was && stays && sameBody) continue
     const parent = after[node.parentId ?? '']
     if (!parent) continue
-    const looseOnSite =
-      parent.type === 'site' && !transversal && !source && !policy.allowedTransversals
-    if (looseOnSite) continue
     const y = position?.[1] ?? 0
     try {
       validateTransversal(
@@ -237,10 +245,12 @@ export function guardTransversalHosts(
           name: node.name ?? asset?.name,
           category: asset?.category,
           manifest: source?.manifest,
+          loose: !transversal && !source,
           yRange: [y, y + (asset ? getScaledDimensions(node as ItemNode)[1] : 0)],
           standing: true,
         },
-        policy,
+        // A rebuild where it stands places nothing: the brief is not asked for again.
+        was && stays ? { allowedTransversals: policy.allowedTransversals } : policy,
       )
     } catch (error) {
       if (!isAgentRefusal(error)) throw error

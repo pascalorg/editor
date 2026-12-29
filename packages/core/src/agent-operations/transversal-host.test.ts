@@ -93,6 +93,22 @@ describe('update_node onto a building or a site', () => {
     expect([back.parentId, back.transversal]).toEqual(['level_0', undefined])
   })
 
+  test('another body where it stands is a rebuild: refused where add_object would refuse it', () => {
+    const { id, nodes } = shell()
+    const up = applySceneChanges(nodes, update({ id, nodes }, toBuilding).changes) as SceneNodes
+    const at = { id, nodes: up }
+    const none = { ...closed, designBrief: null }
+    expect(codeOf(() => update(at, { scale: [1, 1.2, 1] }, closed))).toBe(
+      'transversal_not_allowed_for_trade',
+    )
+    expect(codeOf(() => update(at, { scale: [1, 0.1, 1] }))).toBe('not_transversal')
+    // As add_object's own rebuild, it asks for no brief; the same size again is no rebuild.
+    expect(
+      codeOf(() => update(at, { scale: [1, 1.2, 1] }, { ...open, designBrief: null })),
+    ).toBeNull()
+    expect(codeOf(() => update(at, { scale: [1, 1, 1] }, none))).toBeNull()
+  })
+
   test('a catalog piece may stand on the open site, unless the session is held to its floors', () => {
     const planter = ItemNode.parse({
       id: 'item_planter',

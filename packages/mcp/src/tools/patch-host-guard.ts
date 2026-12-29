@@ -1,10 +1,8 @@
 import {
-  applySceneWrites,
   guardTransversalHosts,
   linkedWriteRefusal,
   type NodeWrite,
   type TransversalPolicy,
-  writesHosting,
 } from '@pascal-app/core/agent-operations'
 import { type AgentRefusal, isAgentRefusal } from '@pascal-app/core/agent-tools'
 import type { AnyNode } from '@pascal-app/core/schema'
@@ -35,14 +33,8 @@ export function guardPatchHosts(
   const writes = patches as unknown as NodeWrite[]
   const linked = linkedWriteRefusal(nodes, writes)
   if (linked) throw patchRefusal(linked, patches)
-  const hosted = patches.flatMap((patch) =>
-    patch.op === 'create' || (patch.op === 'update' && writesHosting(patch.data))
-      ? [writtenId(patch) as string]
-      : [],
-  )
-  if (!hosted.length) return
   try {
-    guardTransversalHosts(nodes, applySceneWrites(nodes, writes), hosted, policy)
+    guardTransversalHosts(nodes, writes, policy)
   } catch (error) {
     if (isAgentRefusal(error)) throw patchRefusal(error, patches)
     throw error

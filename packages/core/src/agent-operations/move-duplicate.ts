@@ -6,9 +6,10 @@ import { hasNativeTrait, isNativeStair, isNativeWall } from '../schema/element-b
 import { isDerivedNode } from '../store/derived-node-guard'
 import { freshCopyId } from '../utils/clone-scene-graph'
 import { achievedChanges } from './achieved'
+import { writesOf } from './apply-changes'
 import { levelIdOf, levelsOf } from './scene-queries'
 import { guardTransversalHosts } from './transversal-host'
-import type { AgentContext, AgentOperation, SceneChanges, SceneNodes } from './types'
+import type { AgentOperation, SceneChanges, SceneNodes } from './types'
 
 export type MirrorNodesInput = {
   ids: string[]
@@ -208,17 +209,6 @@ function cloneAndTransformStep(
   return { clonedStep, copies }
 }
 
-/** A copy of a site-hosted transversal is a new one: it is held to what the first was. */
-function guardCopiedTransversals(nodes: SceneNodes, copies: AnyNode[], context: AgentContext) {
-  const after = { ...nodes, ...Object.fromEntries(copies.map((copy) => [copy.id, copy])) }
-  guardTransversalHosts(
-    nodes,
-    after,
-    copies.map((copy) => copy.id),
-    context ?? {},
-  )
-}
-
 /** `mirror_nodes`: clone and reflect node subtrees across `x = axisCoord` or `z = axisCoord`. */
 export const mirrorNodes: AgentOperation<MirrorNodesInput> = (nodes, input, context) => {
   const axisCoord = input.axisCoord ?? 0
@@ -231,7 +221,8 @@ export const mirrorNodes: AgentOperation<MirrorNodesInput> = (nodes, input, cont
   const changes: SceneChanges = {
     create: clonedStep.map((node) => ({ node, parentId: node.parentId ?? undefined })),
   }
-  guardCopiedTransversals(nodes, clonedStep, context)
+  // A copy of a site-hosted transversal is a new one: it is held to what the first was.
+  guardTransversalHosts(nodes, writesOf(changes), context ?? {})
   return {
     result: {
       ok: true as const,
@@ -299,7 +290,7 @@ export const arrayNodes: AgentOperation<ArrayNodesInput> = (nodes, input, contex
   const changes: SceneChanges = {
     create: allCloned.map((node) => ({ node, parentId: node.parentId ?? undefined })),
   }
-  guardCopiedTransversals(nodes, allCloned, context)
+  guardTransversalHosts(nodes, writesOf(changes), context ?? {})
   return {
     result: {
       ok: true as const,

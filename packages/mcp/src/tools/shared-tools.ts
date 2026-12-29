@@ -15,7 +15,6 @@ import {
   createFetchAssetViewIO,
   furnishingRefusal,
   readCatalog,
-  refuseLinkedLevelChanges,
   type SceneChanges,
   type Steps,
   startOfSession,
@@ -956,6 +955,7 @@ export function registerOperationTool(
     },
     async (input: Record<string, unknown>) => {
       let outcome: ReturnType<AgentOperation>
+      let result: Record<string, unknown>
       const nodes = bridge.getNodes() as Record<string, AnyNode>
       // A copy of the map: a host may write its own in place (the hosted bridge does), and a
       // "before" that grows with the call reads every creation as unchanged. Copying is not a
@@ -1033,23 +1033,22 @@ export function registerOperationTool(
                 (step) => inScene(bridge, step),
               )
             : inScene(bridge, () => tool.operation(nodes, input as never, context))
-        refuseLinkedLevelChanges(before, outcome.changes)
+        result = outcome.result
+        const apply = () => applyAgentOutcome(outcome, agentRuntime(bridge), context)
+        // Node changes, collection writes and a follow-up after the reconcile are one history step,
+        // which a refusal takes back whole.
+        if (writesScene(outcome.changes) || outcome.afterReconcile)
+          result = bridge.runAsSingleHistoryStep(apply)
+        // A checkpoint: kept with the session, nothing in the scene to save.
+        else if (outcome.keep) result = apply()
       } catch (error) {
         if (isAgentRefusal(error) && error.keep) bridge.agentSession?.keep(error.keep)
         return refusalResult(error)
       }
-      let result = outcome.result
-      let persistence = {}
-      // Node changes, collection writes and a follow-up after the reconcile are one history step.
-      if (writesScene(outcome.changes) || outcome.afterReconcile) {
-        result = bridge.runAsSingleHistoryStep(() =>
-          applyAgentOutcome(outcome, agentRuntime(bridge)),
-        )
-        persistence = persistencePayload(await publishLiveSceneSnapshot(bridge, tool.contract.name))
-      } else if (outcome.keep) {
-        // A checkpoint: kept with the session, nothing in the scene to save.
-        result = applyAgentOutcome(outcome, agentRuntime(bridge))
-      }
+      const persistence =
+        writesScene(outcome.changes) || outcome.afterReconcile
+          ? persistencePayload(await publishLiveSceneSnapshot(bridge, tool.contract.name))
+          : {}
       // What the scene holds after the call, not only what the call says it built.
       const achieved = outcome.changes ? achievedChanges(before, outcome.changes) : null
       const payload = {

@@ -208,10 +208,9 @@ export function upperFloorThicknessWrite(
   thickness: number,
 ): { elevation: number; thickness: number } {
   const top = plate.floorHeight ?? plate.elevation
-  // Rounded as it is stored, so what stores under the minimum is what is raised to it.
-  const asked = Math.round(thickness * 1e6) / 1e6
-  if (asked < MIN_SLAB_THICKNESS) return { elevation: top, thickness: MIN_SLAB_THICKNESS }
-  return upperFloorTopWrite(plate, top + asked - plate.thickness)
+  // As asked, not as it is stored: 19.9999 mm stores as 20 mm and is still under the minimum.
+  if (thickness < MIN_SLAB_THICKNESS) return { elevation: top, thickness: MIN_SLAB_THICKNESS }
+  return upperFloorTopWrite(plate, top + thickness - plate.thickness)
 }
 
 /** Whether a top and a thickness are what one of the two writes above gives: safe to read again. */
@@ -238,7 +237,9 @@ export function upperFloorHeightControl(
   if (!floorPlateHoldsUnderside(nodes, plate)) return null
   const currentTop = plate.floorHeight ?? plate.elevation
   const underside = currentTop - plate.thickness
-  const thickness = targetTop - underside
+  // A top on the lowest it may be is 20 mm over the underside: a subtraction's last digit does not
+  // make it less.
+  const thickness = Math.round((targetTop - underside) * 1e9) / 1e9
   const restingUnderside = automaticFloorHeight(nodes, plate) - DEFAULT_SLAB_ELEVATION
   return {
     currentTop,

@@ -7,7 +7,7 @@ import { type AnyNode, BuildingNode, LevelNode, SiteNode, SlabNode } from '../sc
 import { generateId } from '../schema/base'
 import { MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { filterDerivedNodeWrites } from '../store/derived-node-guard'
-import { upperFloorTopWrite } from './floor-foundation-datum'
+import { upperFloorHeightControl, upperFloorTopWrite } from './floor-foundation-datum'
 import { expandFloorIntentChanges } from './floor-intent-changes'
 import { reconcileSceneStructure } from './structure-reconcile'
 import { encodeTerrainField } from './terrain-codec'
@@ -220,8 +220,8 @@ describe('a thickness written on a plate that holds its underside', () => {
     })
   })
 
-  // Just under the minimum, and still under it once rounded to the micrometre it is stored at.
-  for (const thickness of [0.0199991, 0.0199994, 0.019999])
+  // Just under the minimum, whether or not the micrometre it is stored at rounds up to it.
+  for (const thickness of [0.0199991, 0.0199994, 0.019999, 0.0199996, 0.0199999, 0.01999999])
     test(`${thickness} m, a hair under the minimum, is raised to it on the same floor`, () => {
       const nodes = upperRoom()
       const raised = { elevation: 0.05, thickness: MIN_SLAB_THICKNESS }
@@ -232,11 +232,19 @@ describe('a thickness written on a plate that holds its underside', () => {
       expect(expandFloorIntentChanges(nodes, once)).toEqual(once)
     })
 
-  test('a thickness that rounds to the minimum is the minimum', () => {
-    expect(write(upperRoom(), { thickness: 0.0199996 })).toMatchObject({
-      elevation: MIN_SLAB_THICKNESS,
-      thickness: MIN_SLAB_THICKNESS,
-    })
+  test('a top drawn down to its lowest leaves the minimum, whatever the subtraction rounds to', () => {
+    for (const floor of [
+      { elevation: 0.05, thickness: 0.3 },
+      { elevation: 0.35, thickness: 0.3 },
+      { elevation: 0.12, thickness: 0.1 },
+    ]) {
+      const nodes = upperRoom(floor)
+      const plate = nodes.slab_up as SlabNode
+      const lowest = floor.elevation - floor.thickness + MIN_SLAB_THICKNESS
+      const written = write(nodes, upperFloorHeightControl(nodes, plate, lowest)!.write)
+      expect(written.elevation).toBeCloseTo(lowest, 6)
+      expect(written.thickness).toBeCloseTo(MIN_SLAB_THICKNESS, 6)
+    }
   })
 
   test('the minimum itself, and more, hold the underside', () => {

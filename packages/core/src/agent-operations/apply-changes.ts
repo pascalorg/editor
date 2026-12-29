@@ -118,6 +118,16 @@ export function applySceneChanges(
   )
 }
 
+/**
+ * An operation's changes as a write list, creates first: the store makes a new node before it
+ * updates it, so an update of a node the same changes create reaches it.
+ */
+export const writesOf = ({ create, update, delete: deleted }: SceneChanges): NodeWrite[] => [
+  ...(create ?? []).map(({ node, parentId }) => ({ op: 'create' as const, node, parentId })),
+  ...(update ?? []).map(({ id, data }) => ({ op: 'update' as const, id, data })),
+  ...(deleted ?? []).map((id) => ({ op: 'delete' as const, id })),
+]
+
 type Creation = NonNullable<SceneChanges['create']>[number]
 
 // Folding a reparent into a create can leave an opening ahead of its new wall. Defer only

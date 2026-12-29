@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
 import type { AgentToolContract, DesignBrief } from '@pascal-app/core/agent-tools'
-import { type AnyNode, ItemNode, WallNode } from '@pascal-app/core/schema'
+import { type AnyNode, ItemNode, LevelNode, WallNode } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { registerAddColumn } from './add-column'
@@ -57,6 +57,13 @@ const scripted = (id: string, name: string, category: string, height: number) =>
     },
   })
 
+type Placed = { node: AnyNode; parentId: string }
+
+const screen = (id: string, parentId: string): Placed => ({
+  node: WallNode.parse({ id, start: [8, 0], end: [8, 4] }),
+  parentId,
+})
+
 describe('hosts of written nodes', () => {
   let client: Client
   let bridge: SceneBridge & { allowedTransversals?: () => object }
@@ -93,24 +100,22 @@ describe('hosts of written nodes', () => {
     registerRoomTools(server, bridge)
     registerSetZone(server, bridge)
     registerAddColumn(server, bridge)
+    // A plugin's tool that knows none of the rules: it places what it is given where it is told,
+    // at once and, for `late`, after the host has reconciled.
     registerOperationTool(server, bridge, {
       contract: {
-        name: 'plugin_screen',
-        title: 'Screen',
-        description: 'Places a screen wall.',
-        input: { levelId: z.string() },
+        name: 'plugin_place',
+        title: 'Place',
+        description: 'Places nodes.',
+        input: { now: z.array(z.any()), late: z.array(z.any()).optional() },
         runsIn: 'operation',
       } as unknown as AgentToolContract,
-      operation: (_nodes, { levelId }: { levelId: string }) => ({
+      operation: (_nodes, { now, late }: { now: Placed[]; late?: Placed[] }) => ({
         result: { ok: true },
-        changes: {
-          create: [
-            {
-              node: WallNode.parse({ id: 'wall_screen', start: [8, 0], end: [8, 4] }),
-              parentId: levelId,
-            },
-          ],
-        },
+        ...(now.length && { changes: { create: now } }),
+        ...(late && {
+          afterReconcile: () => ({ result: { ok: true }, changes: { create: late } }),
+        }),
       }),
       annotations: ADDITIVE_TOOL_ANNOTATIONS,
     })
@@ -180,6 +185,55 @@ describe('hosts of written nodes', () => {
     })
   })
 
+  describe('an object standing on a building or a site', () => {
+    const kind = { transversal: 'envelope' as const }
+    const shell = { ...scripted('item_shell', 'Folded shell', 'roof-shell', 9), ...kind }
+    const chair = { ...scripted('item_shell', 'Bergère', 'chair', 0.9), ...kind }
+
+    test('is not deleted and made again as something else', async () => {
+      const siteId = bridge.getNode(buildingId as never)!.parentId!
+      for (const host of [buildingId, siteId]) {
+        bridge.createNode(shell, host as never)
+        bridge.allowedTransversals = () => ({})
+        const before = bridge.exportJSON()
+        const patches = [
+          { op: 'delete', id: shell.id },
+          { op: 'create', node: chair, parentId: host },
+        ]
+        const swapped = await call('apply_patch', { patches })
+        expect(swapped.body).toMatchObject({
+          code: 'transversal_not_allowed_for_trade',
+          patchIndex: 1,
+          id: shell.id,
+        })
+        bridge.allowedTransversals = () => ({ building: ['envelope'], site: ['envelope'] })
+        expect((await call('apply_patch', { patches })).body.code).toMatch(/^transversal|^design/)
+        expect(bridge.exportJSON()).toEqual(before)
+        bridge.deleteNode(shell.id)
+      }
+    })
+
+    test('is not placed there by a plugin where none is allowed', async () => {
+      bridge.allowedTransversals = () => ({})
+      bridge.agentSession.keep({ designBrief: { axes: {} } as unknown as DesignBrief })
+      bridge.clearHistory()
+      const before = bridge.exportJSON()
+      const placed = [{ node: shell as AnyNode, parentId: buildingId }]
+      for (const args of [
+        { now: placed },
+        { now: [], late: placed },
+        { now: [screen('wall_seen', levelId)], late: placed },
+      ]) {
+        expect((await call('plugin_place', args)).body).toMatchObject({
+          code: 'transversal_not_allowed_for_trade',
+          id: shell.id,
+        })
+        expect(bridge.exportJSON()).toEqual(before)
+      }
+      expect(bridge.undo(1)).toBe(0)
+    })
+  })
+
   describe('a linked level', () => {
     let linkedId: string
 
@@ -220,13 +274,52 @@ describe('hosts of written nodes', () => {
       expect(bridge.exportJSON()).toEqual(before)
     })
 
-    test('takes nothing from a plugin’s operation either', async () => {
-      expect(await call('plugin_screen', { levelId: linkedId })).toMatchObject({
-        isError: true,
-        body: { code: 'level_is_linked', levelId: linkedId },
+    test('takes nothing from a plugin’s operation either, at once or after the reconcile', async () => {
+      const hidden = [screen('wall_hidden', linkedId)]
+      const calls = [
+        { now: hidden },
+        { now: [], late: hidden },
+        { now: [screen('wall_seen', levelId)], late: hidden },
+      ]
+      bridge.clearHistory()
+      const before = bridge.exportJSON()
+      for (const args of calls) {
+        expect(await call('plugin_place', args)).toMatchObject({
+          isError: true,
+          body: { code: 'level_is_linked', levelId: linkedId },
+        })
+        expect(bridge.exportJSON()).toEqual(before)
+      }
+      // Nothing to undo either: the first stage went with the second.
+      expect(bridge.undo(1)).toBe(0)
+      const late = [screen('wall_late', levelId)]
+      expect((await call('plugin_place', { now: [], late })).isError).toBe(false)
+      expect(onLevel('wall', levelId).map((wall) => wall.id)).toContain('wall_late')
+    })
+
+    test('no tool mends a link whose level another follows and has filled meanwhile', async () => {
+      const link = (prototypeLevelId: string) => ({
+        instanceOf: { prototypeLevelId, rotationDeg: 0, mirrorAxis: 'none' },
       })
-      expect(onLevel('wall', linkedId)).toEqual([])
-      expect((await call('plugin_screen', { levelId })).isError).toBe(false)
+      const more = await call('duplicate_level', { levelId, count: 1, mode: 'linked' })
+      const upperId = more.body.createdLevelIds[0]
+      bridge.updateNode(linkedId as never, link('level_gone') as never)
+      bridge.updateNode(upperId as never, link(linkedId) as never)
+      const annex = { levelId: upperId, name: 'Annex', polygon: beside }
+      expect((await call('create_room', annex)).isError).toBe(false)
+      const before = bridge.exportJSON()
+      const mend = { id: linkedId, data: link(levelId) }
+      const patch = (patches: object[]) => call('apply_patch', { patches })
+      const gone = LevelNode.parse({ id: 'level_gone', level: 7 })
+      const mended = [
+        await call('update_node', mend),
+        await patch([{ op: 'update', ...mend }]),
+        await patch([{ op: 'update', id: linkedId, data: { instanceOf: null } }]),
+        await patch([{ op: 'create', node: gone, parentId: buildingId }]),
+      ]
+      for (const { body } of mended)
+        expect(body).toMatchObject({ code: 'linked_level_own_content', id: upperId })
+      expect(bridge.exportJSON()).toEqual(before)
     })
 
     test('a patch creates nothing on it and moves nothing to it, unless it detaches it', async () => {

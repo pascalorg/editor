@@ -15,7 +15,7 @@ import { applySceneChanges } from './apply-changes'
 import { applyAgentOutcome } from './apply-outcome'
 import { createRoom } from './create-room'
 import { AGENT_OPERATIONS } from './index'
-import type { AgentContext, AgentOperationOutcome, SceneNodes } from './types'
+import type { AgentContext, AgentOperationOutcome, SceneChanges, SceneNodes } from './types'
 import { addWallOpening } from './wall-opening'
 
 // A linked level draws its prototype's content. Content of its own is drawn nowhere until a detach
@@ -190,6 +190,87 @@ describe('writes onto a linked level', () => {
       })
     expect(codeOf(applyTo(own))).toBe('linked_level_own_content')
     expect(codeOf(applyTo(broken))).toBeNull()
+  })
+
+  describe('a level C linked to a level B whose own link is broken', () => {
+    const link = (prototypeLevelId: string) => ({
+      prototypeLevelId,
+      rotationDeg: 0,
+      mirrorAxis: 'none' as const,
+    })
+    /** C follows B, which follows a level that is gone; C takes a room meanwhile. */
+    const chain = (filled = true) => {
+      const base = { ...nodes, [levelId]: { ...nodes[levelId], instanceOf: link('level_c') } }
+      const c = LevelNode.parse({
+        id: 'level_c',
+        parentId: 'building_1',
+        level: 2,
+        instanceOf: link('level_gone'),
+      })
+      const broken = withNode(base as SceneNodes, c)
+      return filled ? after(broken, run('create_room', { levelId, ...annex }, broken)) : broken
+    }
+    const applyTo = (scene: SceneNodes, changes: SceneChanges) => () =>
+      applyAgentOutcome(
+        { result: {}, changes },
+        { getNodes: () => scene, applyChanges: () => {}, reconcile: () => {} },
+      )
+    const mends: [string, (scene: SceneNodes) => unknown][] = [
+      [
+        'mending B',
+        (scene) =>
+          run('update_node', { id: 'level_c', data: { instanceOf: link('level_0') } }, scene),
+      ],
+      [
+        'making B a level of its own',
+        (scene) => run('update_node', { id: 'level_c', data: { instanceOf: null } }, scene),
+      ],
+      [
+        'bringing back the level B follows',
+        (scene) =>
+          applyTo(scene, {
+            create: [
+              {
+                node: LevelNode.parse({ id: 'level_gone', level: 5 }),
+                parentId: 'building_1',
+              },
+            ],
+          })(),
+      ],
+    ]
+    for (const [name, mend] of mends)
+      test(`${name} is refused while C holds content of its own`, () => {
+        expect(codeOf(() => mend(chain()))).toBe('linked_level_own_content')
+        expect(codeOf(() => mend(chain(false)))).toBeNull()
+      })
+
+    test('a longer chain is followed to its end', () => {
+      const d = LevelNode.parse({
+        id: 'level_d',
+        parentId: 'building_1',
+        level: 3,
+        instanceOf: link(levelId),
+      })
+      const scene = withNode(chain(false), d)
+      const filled = after(scene, run('create_room', { levelId: 'level_d', ...annex }, scene))
+      expect(codeOf(() => mends[0]![1](filled))).toBe('linked_level_own_content')
+    })
+
+    test('a level written over as a linked one keeps what stands on it', () => {
+      const scene = chain()
+      const over = { ...scene[levelId], instanceOf: link('level_0'), children: [] } as AnyNode
+      const create = [{ node: over, parentId: 'building_1' }]
+      expect(codeOf(applyTo(scene, { create }))).toBe('linked_level_own_content')
+    })
+
+    test('emptied or detached in the same edit, C lets B be mended', () => {
+      const scene = chain()
+      const own = (scene[levelId] as LevelNode).children
+      const mend = { id: 'level_c', data: { instanceOf: link('level_0') } }
+      expect(codeOf(applyTo(scene, { update: [mend], delete: [...own] }))).toBeNull()
+      const free = { id: levelId, data: { instanceOf: undefined } }
+      expect(codeOf(applyTo(scene, { update: [mend, free] }))).toBeNull()
+    })
   })
 
   test('verify_scene names what a linked level already hides', () => {
