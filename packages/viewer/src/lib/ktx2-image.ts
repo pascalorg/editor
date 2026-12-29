@@ -1,4 +1,18 @@
-import { CompressedTexture, type CompressedTextureMipmap, type Texture } from 'three'
+import {
+  CompressedTexture,
+  type CompressedTextureMipmap,
+  RGB_BPTC_UNSIGNED_Format,
+  RGB_ETC1_Format,
+  RGB_ETC2_Format,
+  RGB_PVRTC_4BPPV1_Format,
+  RGBA_ASTC_4x4_Format,
+  RGBA_BPTC_Format,
+  RGBA_ETC2_EAC_Format,
+  RGBA_PVRTC_4BPPV1_Format,
+  RGBA_S3TC_DXT1_Format,
+  RGBA_S3TC_DXT5_Format,
+  type Texture,
+} from 'three'
 import { requestViewerFrame } from './frame-demand'
 
 /**
@@ -17,9 +31,37 @@ type Ktx2Image = {
   standInUploaded: boolean
   /** Textures that show the stand-in until the levels are back. */
   waiting: Set<Texture>
+  /** The device that cannot read the levels, and for which they could not be loaded either. */
+  refusedBy?: DeviceFormats
 }
 
 const ktx2Images = new WeakMap<Texture['source'], Ktx2Image>()
+
+/** Three's name of a feature, and what it transcodes to for a device that has it. */
+const FORMATS = {
+  astcSupported: [RGBA_ASTC_4x4_Format],
+  bptcSupported: [RGBA_BPTC_Format, RGB_BPTC_UNSIGNED_Format],
+  dxtSupported: [RGBA_S3TC_DXT1_Format, RGBA_S3TC_DXT5_Format],
+  etc1Supported: [RGB_ETC1_Format],
+  etc2Supported: [RGB_ETC2_Format, RGBA_ETC2_EAC_Format],
+  pvrtcSupported: [RGB_PVRTC_4BPPV1_Format, RGBA_PVRTC_4BPPV1_Format],
+}
+type DeviceFormats = Partial<Record<string, boolean>>
+
+let device: DeviceFormats = {}
+/** What the device that textures are now transcoded for can read. */
+export function setKtx2Formats(formats: DeviceFormats): void {
+  device = formats
+}
+
+/**
+ * Asked of the levels themselves and not of when they were made: a file that was on its way when
+ * the device changed can land in the format of either.
+ */
+const isUnreadable = ({ properties: { format } }: Ktx2Image) =>
+  Object.entries(FORMATS).some(
+    ([feature, formats]) => !device[feature] && (formats as unknown[]).includes(format),
+  )
 
 /** Its clones share the levels too: `Texture.copy` copies the array and drops `onUpdate`. */
 class SharedKtx2Texture extends CompressedTexture {
@@ -91,12 +133,25 @@ export function adoptKtx2Image(texture: Texture): void {
 function afterUpload(texture: Texture): void {
   const image = ktx2Images.get(texture.source)
   if (!image) return
+  if (isUnreadable(image)) {
+    if (image.refusedBy !== device) awaitLevels(image, texture)
+    return
+  }
+  if (texture.format !== image.properties.format) {
+    // Another placement has brought the levels for this device. Not in the middle of an upload.
+    queueMicrotask(() => replaceLevels(image, texture))
+    return
+  }
   if (!image.released) {
     if (!image.kept) releaseLevels(image)
     return
   }
   if (!image.standInUploaded) return
   image.standInUploaded = false
+  awaitLevels(image, texture)
+}
+
+function awaitLevels(image: Ktx2Image, texture: Texture): void {
   image.waiting.add(texture)
   if (image.waiting.size === 1) void refillLevels(image)
 }
@@ -149,22 +204,31 @@ function standIn(image: Ktx2Image, block: Uint8Array, level: CompressedTextureMi
 async function refillLevels(image: Ktx2Image): Promise<void> {
   const { waiting } = image
   try {
-    const { mipmaps, format } = await image.reload()
-    if (format !== image.properties.format)
-      throw new Error('The new device needs another texture format')
+    const { mipmaps, format, type } = await image.reload()
     image.levels.splice(0, image.levels.length, ...mipmaps)
+    Object.assign(image.properties, { format, type })
     image.released = false
     image.kept = true
-    for (const texture of waiting) {
-      // A new image object: a shared GPU texture is written once per image.
-      texture.image = { ...(texture.image as object) }
-      texture.version++
-    }
-    requestViewerFrame('material-texture')
+    for (const texture of waiting) replaceLevels(image, texture)
   } catch (error) {
+    // It would ask again with every upload.
+    image.refusedBy = device
     console.warn('[viewer] Could not load a KTX2 texture again; it keeps its mean colour.', error)
   }
   waiting.clear()
+}
+
+function replaceLevels(image: Ktx2Image, texture: Texture): void {
+  const { format, type } = image.properties
+  if (texture.format !== format) {
+    // A GPU texture keeps its format, and one that the device refused is three's empty one.
+    texture.dispose()
+    Object.assign(texture, { format, type })
+  }
+  // A new image object: a shared GPU texture is written once per image.
+  texture.image = { ...(texture.image as object) }
+  texture.version++
+  requestViewerFrame('material-texture')
 }
 
 /**

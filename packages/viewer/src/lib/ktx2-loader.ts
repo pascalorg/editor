@@ -15,7 +15,8 @@ import {
 // LottieLoader/TTFLoader, whose CDN URL imports (`lottie-web`, `opentype.js`)
 // crash bun's test runtime for every consumer of the viewer barrel.
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
-import { shareKtx2Image } from './ktx2-image'
+import { WorkerPool } from 'three/examples/jsm/utils/WorkerPool.js'
+import { setKtx2Formats, shareKtx2Image } from './ktx2-image'
 import { pendingPerfWork } from './perf-pending-work'
 import { getViewerConfig } from './viewer-config'
 
@@ -25,6 +26,8 @@ export { adoptKtx2Image, withKtx2Levels } from './ktx2-image'
  *  releases but not part of the public types). */
 type KTX2LoaderInternals = {
   transcoderPath: string
+  transcoderPending: Promise<void> | null
+  workerPool: WorkerPool & { workerCreator: (() => Worker) | null }
   workerConfig: Record<string, boolean> | null
   _createTexture(buffer: ArrayBuffer, config?: Record<string, unknown>): Promise<unknown>
 }
@@ -55,6 +58,23 @@ export function ktx2TextureLoadState(): { pending: number; failed: number } {
   return { pending: pendingTextureLoads.size, failed: failedTextureUrls.size }
 }
 
+/** Three keeps a failed start (a transcoder that was not found) for every later file. */
+class RestartingKtx2Loader extends KTX2Loader {
+  override init(): Promise<void> {
+    const internals = this as unknown as KTX2LoaderInternals
+    const started = !internals.transcoderPending
+    const pending = super.init() as unknown as Promise<void>
+    if (started)
+      pending.catch(() => {
+        if (internals.transcoderPending !== pending) return
+        internals.transcoderPending = null
+        // No worker has started: this takes back what the start counted.
+        KTX2Loader.prototype.dispose.call(this)
+      })
+    return pending
+  }
+}
+
 /**
  * KTX2Loader that survives block-misaligned textures. WebGPU rejects
  * block-compressed textures whose base dimensions aren't multiples of 4;
@@ -66,10 +86,34 @@ export function ktx2TextureLoadState(): { pending: number; failed: number } {
  * formats, which makes the transcoder emit plain RGBA32 — uncompressed
  * textures have no alignment requirement.
  */
-class AlignmentSafeKTX2Loader extends KTX2Loader {
+class AlignmentSafeKTX2Loader extends RestartingKtx2Loader {
   private readonly perfLoads = new Set<ReturnType<typeof pendingPerfWork>>()
-  private readonly alignedTaskCache = new WeakMap<ArrayBuffer, Promise<unknown>>()
+  /** Workers and decoded files by the formats that the device supports: a worker keeps its own. */
+  private readonly byFormats = new Map<
+    string,
+    { pool: KTX2LoaderInternals['workerPool']; tasks: WeakMap<ArrayBuffer, Promise<unknown>> }
+  >()
+  private alignedTaskCache = new WeakMap<ArrayBuffer, Promise<unknown>>()
   private rgbaFallback: KTX2Loader | null = null
+
+  override detectSupport(renderer: Parameters<KTX2Loader['detectSupport']>[0]): this {
+    super.detectSupport(renderer)
+    const internals = this as unknown as KTX2LoaderInternals
+    const formats = JSON.stringify(internals.workerConfig)
+    let use = this.byFormats.get(formats)
+    if (!use) {
+      const pool = this.byFormats.size ? new WorkerPool() : internals.workerPool
+      use = { pool: pool as KTX2LoaderInternals['workerPool'], tasks: new WeakMap() }
+      this.byFormats.set(formats, use)
+    }
+    // Until the transcoder is there no pool has it, and it goes to the one in use by then.
+    const { workerCreator } = internals.workerPool
+    if (workerCreator) use.pool.setWorkerCreator(workerCreator)
+    internals.workerPool = use.pool
+    this.alignedTaskCache = use.tasks
+    setKtx2Formats(internals.workerConfig!)
+    return this
+  }
 
   override setTranscoderPath(path: string): this {
     super.setTranscoderPath(path)
@@ -178,7 +222,7 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
 
   private fallbackLoader(): KTX2LoaderInternals {
     if (!this.rgbaFallback) {
-      this.rgbaFallback = new KTX2Loader(this.manager)
+      this.rgbaFallback = new RestartingKtx2Loader(this.manager)
       this.rgbaFallback.setTranscoderPath((this as unknown as KTX2LoaderInternals).transcoderPath)
       // All formats unsupported → getTranscoderFormat falls through to RGBA32.
       ;(this.rgbaFallback as unknown as KTX2LoaderInternals).workerConfig = {
@@ -199,8 +243,10 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
   _createTexture(buffer: ArrayBuffer, config?: Record<string, unknown>): Promise<unknown> {
     const cached = this.alignedTaskCache.get(buffer)
     if (cached) return cached
+    const tasks = this.alignedTaskCache
     const task = this.runCreateAlignedTexture(buffer, config)
-    this.alignedTaskCache.set(buffer, task)
+    tasks.set(buffer, task)
+    task.catch(() => tasks.delete(buffer))
     return task
   }
 
@@ -281,6 +327,7 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
     this.clearPendingWork()
     this.rgbaFallback?.dispose()
     this.rgbaFallback = null
+    for (const { pool } of this.byFormats.values()) pool.dispose()
     super.dispose()
     return this
   }
@@ -297,7 +344,8 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
  */
 export const ktx2Loader = new AlignmentSafeKTX2Loader()
 
-let configuredRenderers = new WeakSet<object>()
+/** The renderer that files are transcoded for: the last one that asked. */
+let configuredRenderer: WeakRef<object> | undefined
 let warnedRenderers = new WeakSet<object>()
 
 let resolveKtx2Ready: () => void
@@ -313,7 +361,7 @@ initKtx2ReadyPromise()
 
 /** Resets module-level KTX2 readiness and renderer caches for unit tests. */
 export function resetKtx2SupportForTests(): void {
-  configuredRenderers = new WeakSet<object>()
+  configuredRenderer = undefined
   warnedRenderers = new WeakSet<object>()
   failedTextureUrls.clear()
   initKtx2ReadyPromise()
@@ -335,10 +383,10 @@ export function ensureKtx2Support(renderer: unknown): boolean {
   ktx2Loader.setTranscoderPath(getViewerConfig().decoders.basisPath)
   const key = renderer as object | null
   if (!key) return false
-  if (configuredRenderers.has(key)) return true
+  if (key === configuredRenderer?.deref()) return true
   try {
     ;(ktx2Loader as unknown as { detectSupport: (r: unknown) => void }).detectSupport(renderer)
-    configuredRenderers.add(key)
+    configuredRenderer = new WeakRef(key)
     resolveKtx2Ready()
     return true
   } catch (error) {
