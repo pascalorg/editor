@@ -35,6 +35,7 @@ export type RunGestureOptions = Omit<GestureSpec, 'onCancel'> & {
   onEnd?: (cancelled?: GestureCancelReason) => void
 }
 
+const OWNER = 'edit-gesture:'
 let nextOwner = 0
 
 /** A stored node and what it hangs from, up to the root. */
@@ -47,7 +48,7 @@ function chainOf(id?: string | null, below = ''): string {
 export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions): RunningGesture<I> {
   const document = useScene.document
   const number = ++nextOwner
-  const owner = `edit-gesture:${number}`
+  const owner = `${OWNER}${number}`
   const { holds } = options
   let chain = chainOf(holds)
   const { epoch } = document.revision()
@@ -64,7 +65,7 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
     const ids = Object.keys({ ...shown.overrides, ...shown.transforms })
     return [...document.transient.entries()].some(
       ([other, { overrides, transforms }]) =>
-        !(Number(other.split(':')[1]) <= number) &&
+        !(other.startsWith(OWNER) && Number(other.slice(OWNER.length)) <= number) &&
         ids.some((id) => overrides?.[id] || transforms?.[id]),
     )
   }

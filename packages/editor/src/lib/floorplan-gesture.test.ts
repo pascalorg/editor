@@ -200,6 +200,26 @@ describe('someone else edits what a plan session holds', () => {
     expect(useScene.temporal.getState().pastStates).toHaveLength(0)
   })
 
+  test('so it is where the session stages its write only at the release', () => {
+    const session = startFloorplanGesture(
+      (scene): FloorplanAffordanceSession => ({
+        affectedIds: [column.id],
+        apply: () => {},
+        canCommit: () => true,
+        commit: () => scene.update(column.id, { height: 6 }),
+      }),
+      column.id,
+    )
+    session.apply(input)
+    useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+      tx.updateNode(column.id, { height: 5 }),
+    )
+    session.commit?.()
+    expect(session.refused).toBe(true)
+    expect(useScene.document.get(column.id)).toMatchObject({ height: 5 })
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  })
+
   test('hung elsewhere it is let go of; deleted, it was already', () => {
     const other = ColumnNode.parse({ id: 'column_plan_beside' })
     useScene.getState().createNode(other)

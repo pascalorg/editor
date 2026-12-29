@@ -152,7 +152,7 @@ export function beginGroupSession({
         edit = plan(seen, { turn, by })
         const { writes, drafts } = drawnEdit(edit, seen)
         shown = shownAs(edit, seen)
-        notice.show(edit.notice)
+        notice.show(edit.refused ? null : edit.notice)
         const stop = stopOf(edit, [at[0], 0, at[1]])
         useHandleReadout.setState({
           nodeId: (wallIds[0] ?? starts[0]!.id) as AnyNodeId,

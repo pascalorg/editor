@@ -41,13 +41,13 @@ export function startFloorplanGesture<
         return staged.preview()
       },
       commit: (tx) => {
-        refused = staged.isTheirs(nodeId as AnyNodeId)
-        if (refused) {
-          session.cancel?.()
-          return sayChanged()
-        }
-        session.commit?.()
-        staged.commit(tx)
+        const isTheirs = () => staged.isTheirs(nodeId as AnyNodeId)
+        if (!isTheirs()) session.commit?.()
+        // Some sessions stage what they write only by then.
+        refused = isTheirs()
+        if (!refused) return staged.commit(tx)
+        session.cancel?.()
+        sayChanged()
       },
       cancel: () => session.cancel?.(),
     },

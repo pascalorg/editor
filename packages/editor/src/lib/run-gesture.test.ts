@@ -321,11 +321,11 @@ describe('someone else edits what is in hand', () => {
     const gesture = hold()
     gesture.preview(6)
     theirs({ width: 0.7 })
-    useScene.document.transient.publish('panel', { overrides: { [column.id]: { height: 4 } } })
+    useScene.document.transient.publish('panel:1', { overrides: { [column.id]: { height: 4 } } })
     await Promise.resolve()
     expect(shown()).toEqual({ height: 4 })
     gesture.cancel()
-    useScene.document.transient.clear('panel')
+    useScene.document.transient.clear('panel:1')
   })
 
   test('another scene under it ends it, whatever its nodes are called', async () => {
