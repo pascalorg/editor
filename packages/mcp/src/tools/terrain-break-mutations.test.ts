@@ -93,12 +93,19 @@ afterEach(async () => {
 
 describe('MCP apply_patch terrain-break mutation safety', () => {
   for (const deleteSource of [false, true]) {
-    test(`creating a Site then reparenting a break preserves both hierarchy directions, deleteSource=${deleteSource}`, async () => {
-      const { site } = fixture()
+    test(`reparenting a break to another Terrain v2 Site preserves both hierarchy directions, deleteSource=${deleteSource}`, async () => {
+      const { site, nodes } = fixture()
+      const destination = SiteNode.parse({
+        ...site,
+        id: 'site_destination',
+        terrainVersion: 2,
+        children: [],
+      })
+      bridge.setScene({ ...nodes, [destination.id]: destination }, [site.id, destination.id])
+      bridge.clearHistory()
+      bridge.flushDirty()
       const before = JSON.stringify(bridge.exportJSON())
-      const destination = SiteNode.parse({ ...site, id: 'site_destination', children: [] })
       const patches: Record<string, unknown>[] = [
-        { op: 'create', node: destination },
         { op: 'update', id: 'terrain-break_cliff', data: { parentId: destination.id } },
       ]
       if (deleteSource) patches.push({ op: 'delete', id: site.id })
@@ -124,9 +131,14 @@ describe('MCP apply_patch terrain-break mutation safety', () => {
     })
   }
 
-  test('an invalid reparenting batch does not leave its newly created destination Site behind', async () => {
+  test('an invalid reparenting batch does not leave a newly created destination Site behind (RFC guard + bridge rollback)', async () => {
     const { site } = fixture()
-    const destination = SiteNode.parse({ ...site, id: 'site_destination', children: [] })
+    const destination = SiteNode.parse({
+      ...site,
+      id: 'site_destination',
+      terrainVersion: 2,
+      children: [],
+    })
     const before = JSON.stringify(bridge.exportJSON())
     const history = bridge.getHistory()
     const result = await client.callTool({
@@ -151,6 +163,26 @@ describe('MCP apply_patch terrain-break mutation safety', () => {
     expect(result.isError).toBe(true)
     expect(JSON.stringify(bridge.exportJSON())).toBe(before)
     expect(bridge.getHistory()).toEqual(history)
+    expect(bridge.getNode(destination.id)).toBeNull()
+
+    // Direct SceneBridge atomic batch (editor-side): creating a v2 Site + invalid break update rolls back cleanly.
+    expect(() =>
+      bridge.applyPatch([
+        { op: 'create', node: destination },
+        {
+          op: 'update',
+          id: 'terrain-break_cliff',
+          data: {
+            parentId: destination.id,
+            line: [
+              [4, 0],
+              [4, 0],
+            ],
+          },
+        },
+      ]),
+    ).toThrow()
+    expect(JSON.stringify(bridge.exportJSON())).toBe(before)
     expect(bridge.getNode(destination.id)).toBeNull()
   })
 
