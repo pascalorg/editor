@@ -26,6 +26,7 @@ import {
   Vector3,
 } from 'three'
 import {
+  CENTRE,
   floorUnder,
   mount,
   register,
@@ -202,7 +203,10 @@ describe('a ramp over the ground', () => {
       .rotateX(-Math.atan2(1, 10))
     mount(ramp, mesh('ramp', deck, 0, 0.5, 5))
     expect(floorUnder(world(), 0, 5)).toBeCloseTo(0.5, 3)
-    expect(walk(world(), [0, -1], [0, 8]).y).toBeGreaterThan(1.15 + 0.6)
+    // The half metre of float is spent by z = 5; from there the capsule rests on the deck.
+    const end = walk(world(), [0, -1], [0, 8])
+    expect(end.y).toBeCloseTo(end.z / 10 + CENTRE - 0.5, 1)
+    expect(floorUnder(world(), 0, 8)).toBeCloseTo(0.8, 3)
   })
 })
 

@@ -14,7 +14,7 @@ import { acquireWalkColliderCells } from '../walk-collider-cells'
 
 const DOWN = new Vector3(0, -1, 0)
 /** The standing capsule's centre over the floor: 0.5 m of float, then half of 0.25 + 0.8 + 0.25. */
-const CENTRE = 1.15
+export const CENTRE = 1.15
 const releases: Array<() => void> = []
 
 /** Gives back every world that was asked for here. */
