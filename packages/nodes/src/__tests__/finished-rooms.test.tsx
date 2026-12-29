@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -47,6 +47,8 @@ const steps = () => useScene.temporal.getState().pastStates.length
 
 let view: DrawnView | null = null
 let stop = () => {}
+// Another file may have left one.
+beforeEach(() => useFloorplanMode.getState().dismissNotice())
 afterEach(async () => {
   await view?.close()
   view = null
