@@ -12,6 +12,7 @@ import {
   Vector2,
   Vector3,
 } from 'three'
+import { isWithinDrawnDepth } from '../../../lib/projected-depth'
 import useEditor from '../../../store/use-editor'
 import useInteractionScope from '../../../store/use-interaction-scope'
 import {
@@ -73,7 +74,7 @@ function projectWorldPointToScreen(
   canvasRect: DOMRect,
 ): [number, number] | null {
   tempScreenPoint.copy(point).project(camera)
-  if (tempScreenPoint.z < -1 || tempScreenPoint.z > 1) return null
+  if (!isWithinDrawnDepth(tempScreenPoint, camera)) return null
 
   return [
     canvasRect.left + (tempScreenPoint.x * 0.5 + 0.5) * canvasRect.width,

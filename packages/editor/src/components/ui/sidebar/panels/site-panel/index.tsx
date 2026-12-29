@@ -63,6 +63,7 @@ import { deleteLevelWithFallbackSelection, navigateToLevel } from './../../../..
 import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
 import { createLocalGuideImage, createLocalScan } from './../../../../../lib/local-guide-image'
 import { editorHostTreeChildrenRegistry } from './../../../../../lib/host-tree-children'
+import { roofRefusalWords } from './../../../../../lib/roof-refusal'
 import { requestRoomDeletion } from './../../../../../lib/room-structure-commands'
 import {
   selectZoneOrRoom,
@@ -71,6 +72,7 @@ import {
 import { createUnitInBuilding, toggleZoneMembership } from './../../../../../lib/units'
 import { cn } from './../../../../../lib/utils'
 import useEditor from './../../../../../store/use-editor'
+import useFloorplanMode from './../../../../../store/use-floorplan-mode'
 import { useUploadStore } from '../../../../../store/use-upload'
 import { SliderControl } from '../../../controls/slider-control'
 import { LevelDuplicateDialog } from '../../../level-duplicate-dialog'
@@ -783,12 +785,17 @@ const LevelItem = memo(function LevelItem({
   }
 
   const handleDuplicateLevel = (preset: LevelDuplicatePreset = 'everything') => {
-    const { createOps, newLevelId, updateOps } = buildLevelDuplicateCreateOps({
+    const duplicate = buildLevelDuplicateCreateOps({
       nodes: useScene.getState().nodes,
       level,
       levels,
       preset,
     })
+    if ('kind' in duplicate) {
+      useFloorplanMode.getState().showNotice(roofRefusalWords(duplicate))
+      return
+    }
+    const { createOps, newLevelId, updateOps } = duplicate
 
     if (!commitOrSay(() => applyNodeChanges({ create: createOps, update: updateOps }))) return
     selectLevel(newLevelId as LevelNode['id'], false)

@@ -35,7 +35,14 @@ export async function compileAndStoreFinishScript(
   const compiled = await compileGeometryScriptInWorker({ code, params, inputs })
   return storeCompiledScript(compiled, code, artifacts, {
     nodeId: input.nodeId,
-    metadata: { name: input.face ? 'Wall finish' : 'Floor finish', mount: compiled.mount },
+    metadata: {
+      name: input.face
+        ? 'Wall finish'
+        : input.surface === 'ceiling'
+          ? 'Ceiling finish'
+          : 'Floor finish',
+      mount: compiled.mount,
+    },
   })
 }
 
