@@ -24,12 +24,6 @@ import { createTransientFacade } from './transient-facade'
  */
 
 export type LiveTerrainStroke = {
-  /**
-   * Identity of this stroke, unique per `begin`: how a caller holding a stroke across an async gap
-   * (the sculpt tool between pointer-down and pointer-up) tells its own live stroke from one that
-   * replaced it.
-   */
-  readonly id: number
   /** The field as it was at pointer-down. Never mutated during the stroke. */
   readonly snapshot: TerrainField
   /** The field as of the most recent dab — what the renderer and readers see. */
@@ -67,7 +61,7 @@ type LiveTerrainState = {
    * only ever comes from a deliberate stroke boundary. Callers own the boundary —
    * `end` first, or don't begin.
    */
-  begin(siteId: string, field: TerrainField): number
+  begin(siteId: string, field: TerrainField): void
   /** Record a dab. `field` must be the result of applying `patch`. */
   advance(siteId: string, field: TerrainField, patch: HeightPatch): void
   /** The live field for a site, or undefined when no stroke is in flight. */
@@ -82,8 +76,6 @@ type LiveTerrainState = {
   endAll(): void
 }
 
-let nextStrokeId = 1
-
 const useLiveTerrain = createTransientFacade<LiveTerrainState>(
   'use-live-terrain',
   { strokes: 'terrain', remoteStrokes: 'remoteTerrain' },
@@ -91,15 +83,12 @@ const useLiveTerrain = createTransientFacade<LiveTerrainState>(
     strokes: new Map(),
     remoteStrokes: new Map(),
 
-    begin: (siteId, field) => {
-      const id = nextStrokeId++
+    begin: (siteId, field) =>
       set((state) => {
         const next = new Map(state.strokes)
-        next.set(siteId, { id, snapshot: field, field, lastPatch: null })
+        next.set(siteId, { snapshot: field, field, lastPatch: null })
         return { strokes: next }
-      })
-      return id
-    },
+      }),
 
     advance: (siteId, field, patch) =>
       set((state) => {
@@ -109,7 +98,7 @@ const useLiveTerrain = createTransientFacade<LiveTerrainState>(
         // model and reintroduce compounding.
         if (!current) return state
         const next = new Map(state.strokes)
-        next.set(siteId, { id: current.id, snapshot: current.snapshot, field, lastPatch: patch })
+        next.set(siteId, { snapshot: current.snapshot, field, lastPatch: patch })
         return { strokes: next }
       }),
 

@@ -252,6 +252,14 @@ export function terrainContours(
   return out
 }
 
+/** `field` moved up by whole storage steps. */
+export function raisedTerrainField(field: TerrainField, steps: number): TerrainField {
+  if (steps === 0) return field
+  const read = field.readHeightAt
+  if (!read) return { ...field, heights: field.heights.map((height) => height + steps) }
+  return { ...field, readHeightAt: (x, z) => read(x, z) + steps * field.step }
+}
+
 function contourSampleField(field: TerrainField): TerrainField {
   const maxCells = 256 * 256
   const cellsX = field.cols - 1

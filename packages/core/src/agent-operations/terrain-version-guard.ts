@@ -1,5 +1,5 @@
 import { AgentRefusal } from '../agent-tools/refusal'
-import { resolveSiteTerrainVersion } from '../lib/terrain-version'
+import { resolveSiteTerrainVersion, TERRAIN_V2_KINDS } from '../lib/terrain-version'
 import { queryNodes } from '../runtime/node-queries'
 import { writesOf } from './apply-changes'
 import type { AgentOperation, NodeWrite, SceneNodes } from './types'
@@ -17,7 +17,6 @@ export const TERRAIN_V2_TOOLS = [
   'add_terraces',
 ] as const
 
-const V2_KINDS: ReadonlySet<unknown> = new Set(['terrain-tile', 'terrain-break', 'ramp'])
 const V2_SITE_FIELDS = ['terrainZones', 'terrainGenOverlay', 'terrainRoads', 'slots'] as const
 
 const requiresV2 = (what: string, details: Record<string, unknown>) =>
@@ -29,7 +28,7 @@ const requiresV2 = (what: string, details: Record<string, unknown>) =>
 
 /** What a written record holds that only version 2 draws, in words; null when it holds nothing so. */
 function v2Content(type: unknown, data: Readonly<Record<string, unknown>>): string | null {
-  if (V2_KINDS.has(type)) return `a ${type} is part of it`
+  if (TERRAIN_V2_KINDS.has(String(type))) return `a ${type} is part of it`
   if (type === 'slab' && data.terrainMode === 'draped')
     return 'a slab draped over the ground is part of it'
   if (type !== 'site') return null

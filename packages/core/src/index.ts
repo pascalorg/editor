@@ -1242,7 +1242,7 @@ export {
   encodeTerrainField,
   isDatumField,
 } from './lib/terrain-codec'
-export { type Contour, terrainContours } from './lib/terrain-contours'
+export { type Contour, raisedTerrainField, terrainContours } from './lib/terrain-contours'
 export {
   applyHeightPatch,
   createTerrainField,
@@ -1297,6 +1297,7 @@ export {
 } from './lib/terrain-tiles'
 export {
   resolveSiteTerrainVersion,
+  TERRAIN_V2_KINDS,
   type TerrainVersion,
   terrainVersionOf,
 } from './lib/terrain-version'

@@ -103,7 +103,7 @@ function classificationOf(index: Index, id: number) {
 export function meshClassFor(ifcType: string, kinds: ElementBaseKinds) {
   const entity = ifcType.replace(/STANDARDCASE$/, '')
   return HELD_ELEMENT_CLASSES.find(
-    (kind) => kinds[kind] && ELEMENT_CLASSES[kind].ifcClass.toUpperCase() === entity,
+    (kind) => kind in kinds && ELEMENT_CLASSES[kind].ifcClass.toUpperCase() === entity,
   )
 }
 export function meshOccurrence(

@@ -403,6 +403,7 @@ export function createDocumentFacade(
     projectedBefore = undefined
     projectedAfter = undefined
     lastDispatched = state
+    const marked = new Set(state.dirtyNodes)
     transactionDepth++
     try {
       transactionMeta = {
@@ -419,6 +420,8 @@ export function createDocumentFacade(
       return result
     } catch (error) {
       state = beforeTransaction
+      // What a refused write marked stands as it stood, or never came to exist.
+      for (const id of state.dirtyNodes) if (!marked.has(id)) state.clearDirty(id)
       followers.clear()
       discardSceneDerivedWrites()
       throw error

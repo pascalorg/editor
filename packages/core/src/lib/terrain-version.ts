@@ -1,4 +1,5 @@
 import { queryNodes } from '../runtime/node-queries'
+import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode } from '../schema'
 import type { SiteNode } from '../schema/nodes/site'
 
@@ -7,6 +8,13 @@ export type TerrainVersion = 1 | 2
 
 type Nodes = Readonly<Record<string, AnyNode>>
 type VersionedSite = Partial<Pick<SiteNode, 'id' | 'terrainVersion'>>
+
+/** The kinds only the second model holds: a site on the first one neither offers nor accepts them. */
+export const TERRAIN_V2_KINDS: ReadonlySet<string> = new Set([
+  'terrain-tile',
+  'terrain-break',
+  'ramp',
+])
 
 const TILED_TYPES = ['terrain-tile', 'terrain-break'] as const
 
@@ -36,5 +44,17 @@ export function terrainVersionOf(
   if (!site) return 1
   if (site.terrainVersion === 2) return 2
   if (!site.id || !nodes) return 1
-  return queryNodes(nodes, { type: TILED_TYPES, parentId: site.id }).length > 0 ? 2 : 1
+  return tiledSitesOf(nodes).has(site.id) ? 2 : 1
+}
+
+const tiledSites = new WeakMap<Nodes, { version: number; ids: ReadonlySet<string | null> }>()
+
+/** The sites with tiles or breaks under them, found once for each state of a tracked record. */
+function tiledSitesOf(nodes: Nodes): ReadonlySet<string | null> {
+  const version = nodeRecordVersion(nodes)
+  const known = version === undefined ? undefined : tiledSites.get(nodes)
+  if (known && known.version === version) return known.ids
+  const ids = new Set(queryNodes(nodes, { type: TILED_TYPES }).map((node) => node.parentId))
+  if (version !== undefined) tiledSites.set(nodes, { version, ids })
+  return ids
 }
