@@ -1,11 +1,13 @@
 import { ACESFilmicToneMapping, type BufferGeometry, PCFShadowMap, type ToneMapping } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 import { disposeBackgroundPipelines, installBackgroundPipelines } from '../lib/background-pipelines'
+import { installDeferredPrograms } from '../lib/deferred-programs'
 import { hasDrawableGeometry } from '../lib/drawable-geometry'
 import { installGpuPassTiming, installGpuWorkCounters } from '../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
 import { holdShaderBuilds, releaseHeldShaderBuilds } from '../lib/held-shader-builds'
 import { ensureKtx2Support } from '../lib/ktx2-loader'
+import { retainPrograms } from '../lib/program-retention'
 import {
   initializeGpuRenderer,
   type RendererCapabilityCanvas,
@@ -13,6 +15,7 @@ import {
 } from '../lib/renderer-capability'
 import { shareBatchBuilds } from '../lib/shared-batch-builds'
 import { installTextureNodeNullGuard } from '../lib/texture-node-guard'
+import { freeUnusedRenderObjects } from '../lib/unused-render-objects'
 import type {
   EngineBackend,
   EngineBackendPreference,
@@ -170,7 +173,6 @@ export async function acquireEngineRenderer(
   const shadows = options.shadows ?? true
   const toneMapping = options.toneMapping ?? ACESFilmicToneMapping
   const toneMappingExposure = options.toneMappingExposure ?? 0.9
-  const trackTimestamp = options.trackTimestamp ?? PERF_OVERLAY_ENABLED
 
   let ownedDevice: EngineGpuDeviceLike | null = null
 
@@ -199,7 +201,10 @@ export async function acquireEngineRenderer(
         canvas: options.canvas,
         alpha,
         antialias,
-        trackTimestamp,
+        // Device negotiation can retry with fewer features than the adapter advertised.
+        trackTimestamp:
+          options.trackTimestamp !== false &&
+          Array.from(ownedDevice?.features ?? []).includes('timestamp-query'),
         // Float depth keeps millimetre-scale separation at building/site distances.
         // The WebGL fallback cannot assume EXT_clip_control.
         reversedDepthBuffer: !backendParameters.forceWebGL,
@@ -235,6 +240,7 @@ export async function acquireEngineRenderer(
   const rendererBackend = (
     renderer as unknown as {
       backend?: {
+        trackTimestamp?: boolean
         isWebGLBackend?: boolean
         isWebGPUBackend?: boolean
         device?: EngineGpuDeviceLike | null
@@ -249,6 +255,8 @@ export async function acquireEngineRenderer(
         : result.backend
 
   if (backend !== 'webgpu') {
+    // r187 can reuse the WebGPU options when it falls back inside init().
+    if (rendererBackend?.trackTimestamp) rendererBackend.trackTimestamp = false
     if (result.backend === 'webgpu') {
       releaseOwnedDevice(ownedDevice)
     }
@@ -283,11 +291,14 @@ export async function acquireEngineRenderer(
   installBackgroundPipelines(renderer)
   shareBatchBuilds(renderer)
   holdShaderBuilds(renderer)
+  installDeferredPrograms(renderer)
+  const releasePrograms = retainPrograms(renderer)
+  const stopFreeing = freeUnusedRenderObjects(renderer)
   if (supportsKtx2Detection(renderer)) ensureKtx2Support(renderer)
   if (
+    (PERF_OVERLAY_ENABLED || options.trackTimestamp === true) &&
     options.trackTimestamp !== false &&
-    (trackTimestamp ||
-      (rendererBackend as { trackTimestamp?: boolean } | undefined)?.trackTimestamp === true)
+    rendererBackend?.trackTimestamp === true
   ) {
     installGpuPassTiming(renderer as unknown as Parameters<typeof installGpuPassTiming>[0])
   }
@@ -326,6 +337,8 @@ export async function acquireEngineRenderer(
     dispose() {
       if (disposePromise) return disposePromise
       disposed = true
+      stopFreeing()
+      releasePrograms()
       device?.removeEventListener?.('uncapturederror', onUncapturedError)
       disposePromise = (async () => {
         try {

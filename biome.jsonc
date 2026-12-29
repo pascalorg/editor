@@ -373,6 +373,27 @@
       ],
       "plugins": ["./scripts/biome/secure-context-crypto.grit"]
     },
+    // On WebGPU each run of slots of a BatchedMesh is a draw call of its own, recorded on the CPU.
+    {
+      "includes": [
+        "packages/nodes/src/**",
+        "packages/viewer/src/**",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!**/*.fixture.ts",
+        "!**/*.fixture.tsx",
+        "!**/__tests__/**",
+        // The draws that keep one slot per part.
+        "!packages/nodes/src/tree/batch.ts",
+        "!packages/viewer/src/engine/compiler/page-mesh.ts",
+        // Builds the pipeline of a batched source ahead of its first draw, from one empty slot.
+        "!packages/viewer/src/lib/daylight/prewarm-proxy.ts",
+        // The tools that look at those draws.
+        "!packages/viewer/src/components/viewer/batched-mesh-spike.tsx",
+        "!packages/viewer/src/lib/optimization-debug-view.ts"
+      ],
+      "plugins": ["./scripts/biome/batched-mesh-construction.grit"]
+    },
     // E-018: non-UI code in the built-in kinds computes on the scene it is handed (a detached
     // scene, a hook's context, a store passed in), never on the editor's store or the singletons
     // that read it. Live interaction keeps the editor's store and is exempt file by file; the list
