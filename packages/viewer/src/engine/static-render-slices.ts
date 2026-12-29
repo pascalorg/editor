@@ -375,5 +375,7 @@ export function isSliceStale(slice: BakedSlice, scene: Scene, allowReplaced = fa
       return true
     }
   }
+  // A walk puts another sun in place: shadows are only asked of the lights a slice knows.
+  for (let i = 0; i < slice.lights.length; i++) if (!slice.lights[i]!.parent) return true
   return slice.sources.isStale(allowReplaced)
 }

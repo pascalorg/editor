@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import {
   BoxGeometry,
+  DirectionalLight,
   Group,
   InstancedMesh,
   Matrix4,
@@ -273,5 +274,23 @@ describe('static scene: a model that changes after the bake', () => {
     const kept = bakeSlice(culled.level, { key: 'L25', levelObj: culled.level })
     hideFromScene(culled.mesh(), 'distance-cull')
     expect(isSliceStale(kept, culled.scene)).toBe(false)
+  })
+
+  test('isSliceStale reports a shadow light that was taken down, not one switched off', () => {
+    const scene = new Scene()
+    const sky = new Group()
+    const sun = new DirectionalLight()
+    sun.castShadow = true
+    sky.add(sun)
+    scene.add(new Group().add(sky))
+    const slice = bakeSlice(scene, { key: 'root' })
+    expect(slice.lights).toEqual([sun])
+    sun.visible = false
+    expect(isSliceStale(slice, scene)).toBe(false)
+    sun.visible = true
+    // The Ultra cascades put another sun in place when a walk starts.
+    sky.remove(sun)
+    sky.add(new DirectionalLight())
+    expect(isSliceStale(slice, scene)).toBe(true)
   })
 })
