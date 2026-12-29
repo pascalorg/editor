@@ -477,7 +477,7 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
       const branchCap = () => cap('branch', 'end', [2, 0, 4 + depth], zEnd)
       const approachCap = () => cap('approach', 'start', [2, 0, -depth], zStart)
 
-      test('fault: a side tap drops tail hangers and leaves the far cap owned by the head', async () => {
+      test('a side tap preserves the tail hangers and transfers the existing far cap', async () => {
         const v = await open()
         await v.key('h')
         await v.click([0, 2])
@@ -491,17 +491,12 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
         next(far)
         const head = batch(
           [leg('a', origin, [2 - trim, 0, 2], { autoHangers: true })],
-          [cap('a', 'start', [-depth, 0, 2], xStart), cap('a', 'end', [4 + depth, 0, 2], xEnd)],
+          [
+            cap('a', 'start', [-depth, 0, 2], xStart),
+            { ...cap('a', 'end', [4 + depth, 0, 2], xEnd), owner: 'tail' },
+          ],
         )
-        const tail = {
-          role: 'tail',
-          node: segment.parse({
-            parentId: level.id,
-            name: pipe ? 'Drain' : 'Trunk',
-            shape: 'rect',
-            path: [[2 + trim, 0, 2], right],
-          }),
-        }
+        const tail = leg('tail', [2 + trim, 0, 2], right, { autoHangers: true })
         v.graph(
           [...head, tee(), ...batch([tail, branch()], [branchCap()])],
           [
@@ -519,8 +514,8 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
       for (const restart of [false, true])
         test(
           restart
-            ? 'fault: restarting at a capped port, turning into a tee then rising breaks the tee link'
-            : 'fault: joining the side makes a tee, then a riser from its collar disconnects the branch',
+            ? 'restarting at a capped port and turning into a tee ends the run'
+            : 'joining the side ends the run and V leaves the tee connected',
           async () => {
             const trunk = main()
             const v = await open([trunk])
@@ -537,7 +532,7 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
             if (capped) expect(nodes()).toEqual(capped)
             await v.click([2, 2])
             const z = 2 - trim
-            next([2, 0, z])
+            next(null)
             const { head, tail, junction, links } = split(trunk)
             const first = restart
               ? [
@@ -567,22 +562,30 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
             else common.push(capLink('approach', 'start'))
             const joined = v.graph(approach(z), [...common, ['hub', 'branch', 'approach', 'end']])
             await v.key('v')
+            next(null)
             expect(nodes()).toEqual(joined)
-            await v.click([2, 2])
-            next([2, 3, z])
+            await v.click([5, 2])
+            next([5, 0, 2])
+            expect(nodes()).toEqual(joined)
+            expect(steps()).toBe(restart ? 2 : 1)
+            await v.key('v')
+            await v.click([5, 2])
+            next([5, 3, 2])
             v.graph(
               [
-                ...approach(z - trim),
-                bend('turn', [2, 0, z], [-half, 0, -half]),
+                ...approach(z),
                 ...batch(
-                  [leg('riser', [2, trim, z], [2, 3, z], { roll: pi })],
-                  [cap('riser', 'end', [2, 3 + depth, z], pipe ? yEnd : [-half, -half, 0])],
+                  [leg('riser', [5, 0, 2], [5, 3, 2])],
+                  [
+                    cap('riser', 'start', [5, -depth, 2], yStart),
+                    cap('riser', 'end', [5, 3 + depth, 2], yEnd),
+                  ],
                 ),
               ],
               [
                 ...common,
-                ['approach', 'end', 'turn', 'inlet'],
-                ['turn', 'outlet', 'riser', 'start'],
+                ['hub', 'branch', 'approach', 'end'],
+                capLink('riser', 'start'),
                 capLink('riser', 'end'),
               ],
             )
@@ -783,12 +786,13 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
         },
       )
 
-      test('fault: a bend trims from the stale endpoint and overwrites a peer’s shorter path', async () => {
+      test('a bend must be seen from the live endpoint before trimming a peer’s shorter path', async () => {
         const v = await open()
         await v.click([0, 2])
         await v.click([2, 2])
         v.graph(straight(), both)
         await v.move([2, 4])
+        await v.send('pointerdown', [2, 4], { buttons: 1 })
         await act(async () => {
           useScene
             .getState()
@@ -798,13 +802,30 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
           part.role === 'a' ? leg('a', origin, [1, 0, 2], { name: 'Moved' }) : part,
         )
         v.graph(changed, both)
-        await v.click([2, 4])
-        next(far)
-        const { first, second, end, links } = corner(0, { name: 'Moved' })
-        v.graph([...first, ...batch([second], [end])], [...links, capLink('b', 'end')])
+        // No move between the peer edit and acceptance. Show the new start before writing.
+        await v.send('pointerup', [2, 4])
+        await v.send('click', [2, 4], { detail: 1 })
+        next([1, 0, 2])
+        v.graph(changed, both)
+        await v.click([1, 4])
+        next([1, 0, 4])
+        v.graph(
+          [
+            ...batch(
+              [leg('a', origin, [1 - trim, 0, 2], { name: 'Moved' })],
+              [cap('a', 'start', [-depth, 0, 2], xStart)],
+            ),
+            bend('turn', [1, 0, 2]),
+            ...batch(
+              [leg('b', [1, 0, 2 + trim], [1, 0, 4])],
+              [cap('b', 'end', [1, 0, 4 + depth], zEnd)],
+            ),
+          ],
+          [...corner(0).links, capLink('b', 'end')],
+        )
       })
 
-      test('fault: deleting the first leg leaves a stale start and the next straight leg uncapped there', async () => {
+      test('deleting the first leg clears its start and a fresh run has both caps', async () => {
         const v = await open()
         await v.click([0, 2])
         await v.click([2, 2])
@@ -814,12 +835,22 @@ for (const kind of ['pipe-segment', 'duct-segment'] as const)
           useScene.getState().deleteNode(v.ids.get('a')!)
         })
         v.graph([])
-        next(center)
+        next(null)
         await v.click([4, 2])
         next(right)
-        v.graph(batch([leg('b', center, right)], [cap('b', 'end', [4 + depth, 0, 2], xEnd)]), [
-          capLink('b', 'end'),
-        ])
+        v.graph([])
+        await v.click([6, 2])
+        next([6, 0, 2])
+        v.graph(
+          batch(
+            [leg('b', right, [6, 0, 2])],
+            [
+              cap('b', 'start', [4 - depth, 0, 2], xStart),
+              cap('b', 'end', [6 + depth, 0, 2], xEnd),
+            ],
+          ),
+          [capLink('b', 'start'), capLink('b', 'end')],
+        )
       })
 
       test('R, T and C keep the start and profile, F switches to the item catalog', async () => {

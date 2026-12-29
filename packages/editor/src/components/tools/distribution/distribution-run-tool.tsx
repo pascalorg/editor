@@ -8,6 +8,7 @@ import {
   getWallEffectiveHeightForNodes,
   isNativeWall,
   isToolKey,
+  linkPorts,
   mayJoin,
   sceneRegistry,
   TUNING,
@@ -65,7 +66,7 @@ export type RunConnection = {
 }
 
 export type RunCommitResult = {
-  nextStart: RunPoint
+  nextStart: RunPoint | null
   nextConnection: RunConnection
 }
 
@@ -1015,9 +1016,15 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
         )
     }
 
+    let writing = false
+    let changedStart = false
     const commit = (end: RunPoint, connection: RunConnection) => {
       const currentStart = startRef.current
-      if (!currentStart) return
+      if (!currentStart || writing) return
+      if (changedStart) {
+        changedStart = false
+        return
+      }
       if (lengthInputRef.current && !(Number(lengthInputRef.current) > 0)) return
       const minimumLength = configRef.current.minimumSegmentLength ?? 0.05
       const length = Math.hypot(
@@ -1038,15 +1045,26 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
         })
           ? null
           : capturedTarget
-      const result = configRef.current.commit({
-        start: currentStart,
-        end,
-        startConnection: startConnectionRef.current,
-        endConnection: connection,
-        surfaceTarget,
-      })
+      let result: RunCommitResult | null
+      writing = true
+      try {
+        result = configRef.current.commit({
+          start: currentStart,
+          end,
+          startConnection: startConnectionRef.current,
+          endConnection: connection,
+          surfaceTarget,
+        })
+      } finally {
+        writing = false
+      }
       if (!result) {
         setValidationMessage('Fitting clearance is too small for this connection')
+        return
+      }
+      triggerSFX('sfx:item-place')
+      if (!result.nextStart) {
+        reset()
         return
       }
       const lockedWallTarget = lockedWallTargetRef.current
@@ -1069,7 +1087,6 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
           clearPlacementSurface()
         }
       }
-      triggerSFX('sfx:item-place')
       startRef.current = result.nextStart
       setStart(result.nextStart)
       setSnapTarget(null)
@@ -1173,9 +1190,9 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       }
       if (isToolKey(event.key, 'vertical') && !event.ctrlKey && !event.metaKey && !event.altKey) {
         const currentStart = startRef.current
-        if (!currentStart || event.repeat) return
         event.preventDefault()
         event.stopImmediatePropagation()
+        if (!currentStart || event.repeat) return
         verticalAnchorRef.current = verticalAnchorRef.current
           ? null
           : {
@@ -1244,10 +1261,14 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
     }
 
     const onCancel = () => {
+      if (startRef.current) markToolCancelConsumed()
+      reset()
+    }
+    const reset = () => {
+      changedStart = false
       lockedWallTargetRef.current = null
       clearDrawAlignment()
       if (!startRef.current) return
-      markToolCancelConsumed()
       startRef.current = null
       setStart(null)
       setCursor(null)
@@ -1284,11 +1305,44 @@ export function useDistributionRunTool(config: DistributionRunToolConfig) {
       }
       refreshCursorRef.current()
     })
+    // A continuation names a live port. In particular, never trim its owner from the
+    // position captured by the preceding click. Our own write supplies its next start.
+    const unsubscribeScene = useScene.subscribe(({ nodes }, previous) => {
+      if (writing || !startRef.current || nodes === previous.nodes) return
+      const { port, body } = startConnectionRef.current
+      const source = port ?? body
+      if (!source) return
+      const owner = nodes[source.nodeId]
+      const before = previous.nodes[source.nodeId]
+      if (owner === before) return
+      if (!owner || owner.parentId !== before?.parentId) return reset()
+      if (body) {
+        if (
+          !('path' in owner && 'path' in before) ||
+          JSON.stringify(owner.path) !== JSON.stringify(before.path)
+        )
+          reset()
+        return
+      }
+      const live = linkPorts(owner)?.find((p) => p.id === port?.id)
+      if (!live || !port) return reset()
+      const next = { ...live, nodeId: owner.id }
+      if (JSON.stringify(next) === JSON.stringify(port)) return
+      changedStart = true
+      startConnectionRef.current = { port: next, body: null }
+      startRef.current = [...next.position]
+      setStart(startRef.current)
+      if (verticalAnchorRef.current) {
+        verticalAnchorRef.current.baseY = next.position[1]
+        updateCursor(verticalTarget(startRef.current))
+      } else refreshCursorRef.current()
+    })
     emitter.on('grid:click', onClick)
     emitter.on('grid:move', onMove)
     emitter.on('tool:cancel', onCancel)
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
+      unsubscribeScene()
       unsubscribeSnapping()
       emitter.off('grid:click', onClick)
       emitter.off('grid:move', onMove)

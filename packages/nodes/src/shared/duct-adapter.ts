@@ -20,6 +20,7 @@ export function planDuctAdapter(
   source: DuctProfile,
   target: DuctProfile,
   widthAxis?: Vector3,
+  id?: string,
 ): { fitting: DuctFittingNode; collarPoint: [number, number, number] } | null {
   if (ductProfilesMatch(source, target)) return null
   const axis = new Vector3(...port.direction).normalize()
@@ -32,6 +33,7 @@ export function planDuctAdapter(
   const position = new Vector3(...port.position).addScaledVector(axis, leg)
   const fittingType = source.shape === target.shape ? 'reducer' : 'transition'
   const fitting = DuctFittingNode.parse({
+    id,
     fittingType,
     name: fittingType === 'reducer' ? 'Reducer' : 'Transition',
     position: position.toArray(),

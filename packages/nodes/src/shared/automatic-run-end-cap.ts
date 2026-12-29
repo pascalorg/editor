@@ -58,6 +58,7 @@ function placeInletAtPort(
 export function createDuctRunEndCap(
   duct: DuctSegmentNode,
   endpoint: 'start' | 'end' = 'end',
+  id?: string,
 ): DuctFittingNode | null {
   const end = runEndpoint(duct.path, endpoint)
   if (!end) return null
@@ -72,6 +73,7 @@ export function createDuctRunEndCap(
     system: duct.system,
   }
   const cap = DuctFittingNode.parse({
+    id,
     name: 'End Cap',
     metadata: {
       [END_CAP_OWNER_ID_KEY]: duct.id,
@@ -103,6 +105,7 @@ export function createDuctRunEndCap(
 export function createPipeRunEndCap(
   pipe: PipeSegmentNode,
   endpoint: 'start' | 'end' = 'end',
+  id?: string,
 ): PipeFittingNode | null {
   const end = runEndpoint(pipe.path, endpoint)
   if (!end) return null
@@ -114,6 +117,7 @@ export function createPipeRunEndCap(
     system: pipe.system,
   }
   const cap = PipeFittingNode.parse({
+    id,
     name: 'End Cap',
     metadata: {
       [END_CAP_OWNER_ID_KEY]: pipe.id,

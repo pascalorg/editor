@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import { DuctSegmentNode, HvacEquipmentNode, LevelNode, useScene } from '@pascal-app/core'
 import { getHvacEquipmentPorts } from '../hvac-equipment/ports'
-import { ductSurfaceClearanceM, planDuctDraw } from './tool'
+import { planDuctDraw } from './__tests__/draw-leg'
+import { ductSurfaceClearanceM } from './draw-plan'
 
 const profile = {
   shape: 'round' as const,
@@ -202,7 +203,7 @@ test('fixed equipment collars require a straight, matching-system connection', (
     ]
     const plan = planDuctDraw(start, end, source, null, null, null, profile, nodes)!
     expect(plan.validationMessage).toBeNull()
-    expect(plan.ducts[0]!.system).toBe(port.system)
+    expect(port.system).toBe(plan.ducts[0]!.system)
     expect(plan.ducts[0]!.path[0]).toEqual(start)
     const wrongAxis: [number, number, number] = [start[0], start[1], start[2] + 2]
     for (const invalid of [

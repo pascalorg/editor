@@ -149,7 +149,8 @@ export function findRunBodyCrossingSurface(
   end: readonly [number, number, number],
   endMargin: number,
   surface: RunSurfaceTarget,
-  filter: { excludeNodeId?: AnyNodeId; kinds: readonly string[] },
+  filter: { excludeNodeId?: AnyNodeId; kinds: readonly string[]; tapped?: readonly AnyNodeId[] },
+  nodes: Readonly<Record<AnyNodeId, AnyNode>> = useScene.getState().nodes,
 ): RunBodyHit | null {
   const project = (p: readonly [number, number, number]): [number, number, number] => {
     const d: [number, number, number] = [
@@ -177,11 +178,11 @@ export function findRunBodyCrossingSurface(
   if (drawnLen < 1e-8) return null
   const drawnPad = Math.min(0.45, endMargin / drawnLen)
   const { kinds } = filter
-  const { nodes } = useScene.getState()
   let best: RunBodyHit | null = null
   let bestScore = Number.POSITIVE_INFINITY
   for (const node of candidates(nodes).runs) {
     if (
+      filter.tapped?.includes(node.id) ||
       !kinds.includes(node.type) ||
       !mayJoin(
         { part: { id: filter.excludeNodeId, parentId: surface.levelId } },
