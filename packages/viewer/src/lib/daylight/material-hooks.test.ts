@@ -62,6 +62,15 @@ afterEach(() => {
   restoreLampEmitters()
 })
 
+test('a clone shares the program of its original: the hooks add nothing of its own', () => {
+  installDaylightMaterialHooks()
+  for (const source of [new MeshStandardNodeMaterial(), new MeshPhysicalNodeMaterial()]) {
+    const clone = source.clone()
+    expect(Object.keys(clone).toSorted()).toEqual(Object.keys(source).toSorted())
+    expect(clone.customProgramCacheKey()).toBe(source.customProgramCacheKey())
+  }
+})
+
 describe('daylight opening glass isolation (Invariant 3)', () => {
   test('clones shared preset-glass only on window/door openings, leaving interior vitrines untouched', () => {
     const sharedPresetGlass = new MeshStandardNodeMaterial({

@@ -71,8 +71,9 @@ async function backAway(ultra: boolean, stopHalfway = false) {
     on: true,
   })
   const table = lamp(0, 0.9, 0, 6.97)
-  const { rooms } = daylightRooms
+  const { levels, rooms } = daylightRooms
   const enclosed = spyOn(daylightRooms, 'isEnclosedAt').mockReturnValue({ room: 0, inside: true })
+  daylightRooms.levels = [{ y: 0, building: 0 }]
   daylightRooms.rooms = [
     { levelIndex: 0, lamps: [table, ...[-3, 0, 3].map((x) => lamp(x, 3, 9, 11))] },
   ] as unknown as typeof rooms
@@ -120,6 +121,7 @@ async function backAway(ultra: boolean, stopHalfway = false) {
     return { pool, jump, halfway, visible: spots().every((spot) => spot.visible) }
   } finally {
     enclosed.mockRestore()
+    daylightRooms.levels = levels
     daylightRooms.rooms = rooms
     await renderer.unmount()
   }

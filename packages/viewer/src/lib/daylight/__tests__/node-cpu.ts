@@ -38,6 +38,9 @@ export function buildFragment(node: Node<'vec4'>, reversedDepthBuffer = false): 
   builder.scene = new Scene()
   builder.camera = new OrthographicCamera()
   builder.build()
+  // Three shares it between all shaders, and it is still that of the last picture any test drew.
+  for (const { name, node } of builder.uniforms.fragment)
+    if (name === 'cameraViewMatrix') node.value = builder.camera.matrixWorldInverse
   return builder
 }
 
