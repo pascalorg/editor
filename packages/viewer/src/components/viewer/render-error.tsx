@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useScene } from '@pascal-app/core'
+import { type ReactNode, useMemo, useRef, useState } from 'react'
 import { ErrorBoundary } from '../error-boundary'
 
 type RenderErrorHandler = ((cause: unknown) => void) | undefined
@@ -25,6 +26,11 @@ export function composeRenderErrorHandlers(...handlers: RenderErrorHandler[]): R
 /**
  * The viewer-scene error boundary: a node renderer or system that throws while
  * rendering renders nothing in its place, and every handler hears about it.
+ *
+ * The scene comes back by itself. A renderer caught between two states of the
+ * graph (its node reparented and its old parent deleted in one patch) throws
+ * over a graph that is healthy, so each revision is mounted afresh once; one
+ * that throws again stays down, reported once, until the graph changes.
  */
 export function SceneErrorBoundary({
   handlers,
@@ -33,10 +39,24 @@ export function SceneErrorBoundary({
   handlers: RenderErrorHandler[]
   children: ReactNode
 }) {
+  // Every commit and every load replaces the record. Read here, not in the host: `children` keeps
+  // its identity, so a healthy scene is not rendered again.
+  const revision = useScene((state) => state.nodes)
+  const [retries, setRetries] = useState(0)
+  const retried = useRef<object | null>(null)
+  const resetKey = useMemo(() => ({ revision, retries }), [revision, retries])
+  const notify = composeRenderErrorHandlers(...handlers)
   return (
     <ErrorBoundary
       fallback={null}
-      onError={composeRenderErrorHandlers(...handlers)}
+      onError={(cause) => {
+        const failed = useScene.getState().nodes
+        if (retried.current === failed) return
+        retried.current = failed
+        notify?.(cause)
+        setRetries((count) => count + 1)
+      }}
+      resetKey={resetKey}
       scope="viewer-scene"
     >
       {children}

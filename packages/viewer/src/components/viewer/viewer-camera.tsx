@@ -1,3 +1,4 @@
+import { sceneMaxOrbitDistance, useScene } from '@pascal-app/core'
 import { OrthographicCamera, PerspectiveCamera } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { useEffect } from 'react'
@@ -65,13 +66,15 @@ export const ViewerCamera = ({ immersiveXR = false }: { immersiveXR?: boolean })
   const cameraMode = useViewer((state) => state.cameraMode)
   const clipping = viewerCameraClipping(immersiveXR)
   const groundReplaced = useSceneGroundReplacement()
+  const maxOrbit = useScene((state) => sceneMaxOrbitDistance(state.nodes, groundReplaced))
   // The daylight look's ground runs to the horizon: see it out to where it meets the sky.
   const daylight = isDaylightAtmosphere(useSceneAtmosphere())
-  const far = groundReplaced
+  const baseFar = groundReplaced
     ? 20_000
     : daylight
       ? Math.max(clipping.far, DAYLIGHT_FAR)
       : clipping.far
+  const far = Math.max(baseFar, maxOrbit * 4)
 
   return (
     <>
@@ -85,9 +88,9 @@ export const ViewerCamera = ({ immersiveXR = false }: { immersiveXR?: boolean })
         />
       ) : (
         <OrthographicCamera
-          far={1000}
+          far={Math.max(1000, maxOrbit * 4)}
           makeDefault
-          near={-1000}
+          near={-Math.max(1000, maxOrbit * 4)}
           position={DEFAULT_CAMERA_POSITION}
           zoom={20}
         />

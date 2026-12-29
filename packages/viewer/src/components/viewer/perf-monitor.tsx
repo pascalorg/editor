@@ -1,9 +1,15 @@
 import { sceneRegistry, subscribeSceneCommits, useScene } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { Vector3 } from 'three'
+import { type Mesh, type Object3D, type SpotLight, Vector3 } from 'three'
+import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { readCompilerCensus } from '../../lib/compiler-census'
+import { readAOHistory } from '../../lib/daylight/frame-history'
+import { getRoomShadowSpots } from '../../lib/daylight/room-shadow-lighting'
+import { daylightRooms } from '../../lib/daylight/rooms'
+import { useDaylightSite } from '../../lib/daylight/use-daylight-site'
 import { readFrameDemand } from '../../lib/frame-demand'
+import { readGpuComputeFrameSamples, readGpuComputeTotals } from '../../lib/gpu-compute-timing'
 import {
   flushGpuFrameSamples,
   gpuFrameDiagnostics,
@@ -19,9 +25,17 @@ import {
   hasUncommittedPerfAction,
   readPerfActionReceipts,
 } from '../../lib/perf-actions'
+import { type PerfLiveSink, startPerfLiveSink } from '../../lib/perf-live-sink'
 import { readPerfLongTasks } from '../../lib/perf-long-tasks'
 import { initPerfObservers } from '../../lib/perf-observers'
-import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
+import {
+  type OptimizationCounts,
+  publishPerfStats,
+  readOptimizationView,
+  readPerfBatchStats,
+  readPerfStats,
+  setOptView,
+} from '../../lib/perf-panel-store'
 import { readPerfHistory, readPerfSelection } from '../../lib/perf-probe-state'
 import {
   clearPerfMeasures,
@@ -29,12 +43,18 @@ import {
   type PerfCounterBucket,
   readPerfTrackTotal,
 } from '../../lib/perf-tracks'
+import { advanceSceneCensus, readSceneCensus } from '../../lib/scene-census'
+import { readShadowCacheStats, readShadowLedger } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
+import { OptimizationDebugOverlay } from './optimization-debug-overlay'
+import {
+  areDaylightProbesPaused,
+  areDaylightProbesPending,
+  readRoomPmremStats,
+} from './use-room-probes'
+import { useViewerEngine } from './viewer-island'
 
 const SAMPLE_INTERVAL = 0.5 // seconds between display updates
-// Walking the scene graph is the overlay's own biggest cost on large projects,
-// and the counts barely move between ticks — sample it at 2s instead of 0.5s.
-const CENSUS_EVERY_TICKS = 4
 const MAX_TRACK_LINES = 8
 
 // Tracks printed on their own lines above (render path + the engine's
@@ -42,24 +62,6 @@ const MAX_TRACK_LINES = 8
 const RENDER_TRACKS = new Set(['gpu-render', 'gpu-queue', 'render-encode', 'frame-cpu'])
 
 type TrackLine = { name: string; totalMs: number; count: number; maxMs: number }
-
-type Census = { meshes: number; lines: number; sprites: number; lights: number }
-
-/**
- * `scene.traverse` descends into hidden subtrees, so a collapsed level or an
- * isolated-away wing still inflated the counts. Recurse manually and cut at the
- * first invisible node — that matches what the renderer actually walks.
- */
-function countVisible(object: any, out: Census): void {
-  if (object.visible === false) return
-  if (object.isMesh) out.meshes++
-  else if (object.isLine || object.isLineSegments || object.isLineLoop) out.lines++
-  else if (object.isSprite) out.sprites++
-  else if (object.isLight) out.lights++
-  const children = object.children
-  if (!children) return
-  for (let i = 0; i < children.length; i++) countVisible(children[i], out)
-}
 
 function averageOf(bucket: PerfCounterBucket | undefined): number | null {
   if (!bucket || bucket.count === 0) return null
@@ -72,27 +74,40 @@ function averageOf(bucket: PerfCounterBucket | undefined): number | null {
  * <PerfPanel>, mounted outside the canvas — see perf-panel.tsx for why.
  */
 export const PerfMonitor = () => {
+  const counts = useRef<OptimizationCounts | null>(null)
+  const lastShadows = useRef<ReturnType<typeof readShadowCacheStats> | null>(null)
   const frameCount = useRef(0)
   const elapsed = useRef(0)
-  const tickCount = useRef(0)
   // Carry the previous tick's reading forward when no fresh samples arrive,
   // so the display doesn't flicker to "—" on slow resolve windows.
   const lastFrame = useRef({ ms: 0, max: 0 })
   const lastGpu = useRef({ ms: 0, max: 0, seen: false })
   const lastQueue = useRef({ ms: 0, max: 0 })
   const lastEncode = useRef({ ms: 0, max: 0 })
-  const lastCensus = useRef<Census>({ meshes: 0, lines: 0, sprites: 0, lights: 0 })
 
   // Take ownership of info reset. The custom RenderPipeline.render() path
   // we use in post-processing doesn't trigger three.js's automatic per-frame
   // info reset, so drawCalls/triangles accumulate across frames and the display
   // shows lifetime totals. Disabling autoReset and explicitly resetting at
   // each window gives true per-frame averages.
+  const engine = useViewerEngine()
   const gl = useThree((s) => s.gl)
   const getThree = useThree((s) => s.get)
+  const { source } = useDaylightSite()
+  const locationSource = useRef(source)
+  locationSource.current = source
   useEffect(() => {
     initPerfObservers()
   }, [])
+  // `?perfLog=1` on a loopback host only; null everywhere else.
+  const liveSink = useRef<PerfLiveSink | null>(null)
+  useEffect(() => {
+    liveSink.current = startPerfLiveSink(() => getThree().camera)
+    return () => {
+      liveSink.current?.stop()
+      liveSink.current = null
+    }
+  }, [getThree])
   // Scripted-probe hooks for the scaling-matrix runner (scripts/perf/…): only
   // mounted with `?perf`, so nothing reaches `window` in normal sessions.
   // `projectNode` returns CSS pixels relative to the canvas, ready for a
@@ -103,6 +118,9 @@ export const PerfMonitor = () => {
       sceneCommits++
     })
     const probe = {
+      setOptView,
+      optView: readOptimizationView,
+      optimizationStats: () => readPerfStats()?.optimization ?? null,
       longTasks: readPerfLongTasks,
       // Document compiler queues, page count and worker-pool stats.
       compiler: readCompilerCensus,
@@ -120,6 +138,8 @@ export const PerfMonitor = () => {
       flushGpuFrames: flushGpuFrameSamples,
       gpuFrameDiagnostics,
       gpuFrames: readGpuFrameSamples,
+      gpuComputeFrames: readGpuComputeFrameSamples,
+      gpuComputeTotals: readGpuComputeTotals,
       // Cumulative WebGPU pipeline builds, buffer/texture uploads and node-batch churn since load.
       gpuWork: readGpuWorkCounters,
       gpuUploads: () => readGpuUploads(),
@@ -132,6 +152,52 @@ export const PerfMonitor = () => {
       selection: () => readPerfSelection(useViewer),
       // On-demand loop state: whether it rests, how often it did, and what woke it.
       frameDemand: readFrameDemand,
+      daylightProbesPending: areDaylightProbesPending,
+      daylightProbesPaused: areDaylightProbesPaused,
+      roomPmremStats: readRoomPmremStats,
+      daylightStats() {
+        const { camera, scene, gl } = getThree()
+        const { rooms, gi } = daylightRooms
+        const enclosedRooms = rooms.filter((room) => room.enclosed).length
+        // ActiveRoomShadowLamps may live under a scene wrapper (e.g. island-root), so read its
+        // registered spots first and fall back to direct scene children for standalone test trees.
+        const registeredSpots = getRoomShadowSpots(scene)
+        const roomSpots =
+          registeredSpots.length > 0
+            ? registeredSpots
+            : scene.children.filter(
+                (child): child is SpotLight =>
+                  (child as SpotLight).isSpotLight === true && child.name === 'Daylight.RoomShadow',
+              )
+        const activeRoomLamps = roomSpots.filter(
+          (spot) => spot.visible && spot.intensity > 0,
+        ).length
+        return {
+          enclosedRooms,
+          openRooms: rooms.length - enclosedRooms,
+          roomEnclosures: rooms.map((room) => ({ id: room.zone.id, ...room.enclosure })),
+          pmremPublished: readRoomPmremStats()?.publishedRooms.length ?? 0,
+          giPublished: gi.publishedRoomCount,
+          activeRoomLamps,
+          lightingRevision: daylightRooms.lightingRevision,
+          uploadedLampCount: daylightRooms.uploadedLampCount,
+          renderFrameId:
+            (gl.info as unknown as { frame?: number })?.frame ?? gl.info?.render?.frame ?? 0,
+          consumedLightingRevision: daylightRooms.lastConsumedLighting.lightingRevision,
+          consumedUploadedLampCount: daylightRooms.lastConsumedLighting.uploadedLampCount,
+          consumedRenderFrameId: daylightRooms.lastConsumedLighting.renderFrameId,
+          exposure: gl.toneMappingExposure,
+          locationSource: locationSource.current,
+          ...readAOHistory(camera),
+        }
+      },
+      shadowCacheStats: readShadowCacheStats,
+      shadowLedger: readShadowLedger,
+      renderBundleStats: () =>
+        engine
+          ? { skippedReason: null, ...engine.renderBundleStats, ...engine.renderBundleDiagnostics }
+          : null,
+      scene: () => getThree().scene,
       listNodes(type: string): string[] {
         return Object.values(useScene.getState().nodes)
           .filter((n) => n.type === type)
@@ -188,23 +254,48 @@ export const PerfMonitor = () => {
         const meshesPerItem: number[] = []
         let itemMeshes = 0
         let perItemMerge = 0
+        const { scene, camera } = getThree()
+        const owners = new Map<Object3D, string>()
         for (const node of Object.values(nodes)) {
-          if (node.type !== 'item') continue
-          const group = sceneRegistry.nodes.get(node.id)
-          if (!group) continue
-          let meshes = 0
+          const root = sceneRegistry.nodes.get(node.id)
+          if (root) owners.set(root, node.id)
+        }
+        const byItem = new Map<string, Mesh[]>()
+        const meshesByKind: Record<string, number> = { '(unregistered)': 0 }
+        let visibleMeshes = 0
+        traverseCompiled(
+          scene,
+          (child) => {
+            const mesh = child as Mesh
+            if (!mesh.isMesh || !mesh.layers.test(camera.layers)) return
+            let owner: string | undefined
+            for (let ancestor: Object3D | null = mesh; ancestor; ancestor = ancestor.parent) {
+              if (!ancestor.visible) return
+              owner ??= owners.get(ancestor)
+            }
+            visibleMeshes++
+            const ids = mesh.userData.nodeIds as string[] | undefined
+            if (!owner && ids?.length && ids.every((id) => id === ids[0])) owner = ids[0]
+            const node = owner ? nodes[owner] : undefined
+            const kind = node?.type ?? '(unregistered)'
+            meshesByKind[kind] = (meshesByKind[kind] ?? 0) + 1
+            if (node?.type !== 'item') return
+            const item = byItem.get(node.id)
+            if (item) item.push(mesh)
+            else byItem.set(node.id, [mesh])
+          },
+          () => {},
+        )
+        for (const [id, draws] of byItem) {
+          const node = nodes[id]!
+          const meshes = draws.length
           const materials = new Set<string>()
           const meshKeys = new Set<string>()
-          group.traverse((child: any) => {
-            if (!child.isMesh || child.visible === false) return
-            meshes++
+          for (const child of draws) {
             const mats = Array.isArray(child.material) ? child.material : [child.material]
-            for (const m of mats) if (m) materials.add(m.uuid as string)
-            meshKeys.add(
-              `${child.geometry?.uuid ?? '?'}|${mats.map((m: any) => m?.uuid ?? '?').join(',')}`,
-            )
-          })
-          if (meshes === 0) continue
+            for (const m of mats) materials.add(m.uuid)
+            meshKeys.add(`${child.geometry.uuid}|${mats.map((m) => m.uuid).join(',')}`)
+          }
           itemMeshes += meshes
           meshesPerItem.push(meshes)
           perItemMerge += materials.size
@@ -223,28 +314,7 @@ export const PerfMonitor = () => {
           for (const m of materials) agg.uniqueMaterials.add(m)
           assets.set(assetId, agg)
         }
-        // Bucket every registered node's meshes by kind so the non-item side
-        // of the draw budget is attributable too.
-        const meshesByKind: Record<string, number> = {}
-        let registeredMeshes = 0
-        for (const node of Object.values(nodes)) {
-          const group = sceneRegistry.nodes.get(node.id)
-          if (!group) continue
-          let count = 0
-          group.traverse((child: any) => {
-            if (child.isMesh && child.visible !== false) count++
-          })
-          if (count === 0) continue
-          meshesByKind[node.type] = (meshesByKind[node.type] ?? 0) + count
-          registeredMeshes += count
-        }
-        let otherVisibleMeshes = 0
-        const { scene } = getThree()
-        scene.traverse((child: any) => {
-          if (child.isMesh && child.visible !== false) otherVisibleMeshes++
-        })
-        meshesByKind['(unregistered)'] = Math.max(0, otherVisibleMeshes - registeredMeshes)
-        otherVisibleMeshes -= itemMeshes
+        const otherVisibleMeshes = visibleMeshes - itemMeshes
         let instancedByAsset = 0
         let both = 0
         for (const agg of assets.values()) {
@@ -285,7 +355,7 @@ export const PerfMonitor = () => {
         return {
           x: ((v.x + 1) / 2) * size.width,
           y: ((1 - v.y) / 2) * size.height,
-          behindCamera: v.z > 1,
+          behindCamera: camera.reversedDepth ? v.z < 0 : v.z > 1,
         }
       },
       /** A node's registered world matrix (column-major), so probes need no scene-graph search. */
@@ -301,7 +371,7 @@ export const PerfMonitor = () => {
       stopSceneCommits()
       if ((window as any).__pascalPerf === probe) delete (window as any).__pascalPerf
     }
-  }, [getThree])
+  }, [engine, getThree])
   useEffect(() => {
     if (!gl) return
     if (PERF_OVERLAY_ENABLED) {
@@ -319,14 +389,15 @@ export const PerfMonitor = () => {
     }
   }, [gl])
 
-  useFrame(({ gl, scene, clock }) => {
+  useFrame(({ gl, scene, camera, clock }) => {
     frameCount.current++
+    // The engine's own collector already advances the census of the scene it renders.
+    if (engine?.scene !== scene) advanceSceneCensus(scene)
 
     const now = clock.elapsedTime
     const dt = now - elapsed.current
     if (dt < SAMPLE_INTERVAL) return
 
-    tickCount.current++
     const fps = Math.round(frameCount.current / dt)
 
     const info = gl.info as any
@@ -355,11 +426,7 @@ export const PerfMonitor = () => {
         .join(', ')
     }
 
-    if (tickCount.current % CENSUS_EVERY_TICKS === 1) {
-      const census: Census = { meshes: 0, lines: 0, sprites: 0, lights: 0 }
-      countVisible(scene, census)
-      lastCensus.current = census
-    }
+    const census = readSceneCensus(scene)
     const batch = readPerfBatchStats()
 
     const counters = drainPerfCounters()
@@ -392,7 +459,38 @@ export const PerfMonitor = () => {
       .sort((a, b) => b.totalMs - a.totalMs)
       .slice(0, MAX_TRACK_LINES)
 
+    const bundles = engine?.renderBundleStats
+    const drs = engine?.dynamicResolution
+    const shadows = readShadowCacheStats()
+    const previous = lastShadows.current ?? shadows
+    lastShadows.current = shadows
+    const probes = readRoomPmremStats()
+    const pending = areDaylightProbesPending()
     publishPerfStats({
+      optimization: {
+        bundles: {
+          draws: Math.max(
+            0,
+            (bundles?.bundledDraws ?? 0) -
+              ((engine?.renderBundleDiagnostics as { bundledTransparentDraws?: number } | undefined)
+                ?.bundledTransparentDraws ?? 0),
+          ),
+          total: engine?.renderBundleDiagnostics.totalOpaque ?? 0,
+          reason: bundles ? bundles.skippedReason : 'unavailable',
+        },
+        drs: drs ? { scale: drs.effectiveScale, gpuBound: !!drs.gpuBound } : null,
+        shadowRate: Math.max(0, shadows.invalidations - previous.invalidations) / dt,
+        shadowFailures: Math.max(0, shadows.failures - previous.failures),
+        probes: probes
+          ? {
+              published: probes.publishedRooms.length,
+              pending,
+              paused: areDaylightProbesPaused(),
+            }
+          : null,
+        aoInvalidations: readAOHistory(camera).aoInvalidations,
+        counts: counts.current,
+      },
       fps,
       frameMs: lastFrame.current.ms,
       frameMaxMs: lastFrame.current.max,
@@ -412,12 +510,13 @@ export const PerfMonitor = () => {
       textures: memory.textures ?? 0,
       gpuBytes: memory.total ?? 0,
       heapBytes: (performance as any).memory?.usedJSHeapSize ?? 0,
-      meshes: lastCensus.current.meshes,
-      lines: lastCensus.current.lines,
-      sprites: lastCensus.current.sprites,
-      lights: lastCensus.current.lights,
+      meshes: census?.meshes ?? 0,
+      lines: census?.lines ?? 0,
+      sprites: census?.sprites ?? 0,
+      lights: census?.lights ?? 0,
       tracks,
     })
+    liveSink.current?.sample(readPerfStats())
 
     // perf-tracks emits a `performance.measure` per span for the DevTools
     // custom tracks. The recording already captured them; without this the
@@ -428,5 +527,5 @@ export const PerfMonitor = () => {
     elapsed.current = now
   })
 
-  return null
+  return <OptimizationDebugOverlay counts={counts} />
 }

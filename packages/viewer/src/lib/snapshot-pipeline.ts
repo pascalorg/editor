@@ -38,7 +38,7 @@ import {
 import type { SceneAtmosphereSource } from '../components/viewer/scene-atmosphere'
 import { backdropColors, backdropGradient, flatBackdropOutput } from './backdrop'
 import { DAYLIGHT_INK_BACKDROP, daylightGradeRgb, isDaylightAtmosphere } from './daylight/look'
-import { daylightRoomContext } from './daylight/room-context'
+import { daylightRoomContext, supportsRoomProbes } from './daylight/room-context'
 import { type EdgeMode, edgeColorFor, edgeOpacityScaleFor } from './edge-style'
 import { createEdgeDepthSampler, inkedEdges } from './ink-edges'
 import { GRADE_PARAMS, SSGI_PARAMS } from './post-fx-params'
@@ -205,7 +205,9 @@ export async function createSnapshotPipeline({
 
     // The daylight look's room light (windows, lamps, bounce, night spill), as in the viewport.
     if (daylight)
-      (scenePass as unknown as { contextNode: unknown }).contextNode = daylightRoomContext()
+      (scenePass as unknown as { contextNode: unknown }).contextNode = daylightRoomContext(
+        supportsRoomProbes(renderer),
+      )
 
     const scenePassColor = scenePass.getTextureNode('output')
     const scenePassDepth = scenePass.getTextureNode('depth')

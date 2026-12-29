@@ -305,6 +305,25 @@ describe('merged outline proxy bookkeeping', () => {
     f.dispose()
   })
 
+  test('a selected elevator keeps the clip group between its registry root and door batches', () => {
+    const f = makeOutlineFixture()
+    const clipping = new ClippingGroup()
+    f.root.userData.transversalClipGroup = clipping
+    f.root.add(clipping)
+    clipping.add(f.mesh)
+    clipping.enabled = true
+    clipping.layers.mask = -1
+    f.tick()
+    expect(f.renderer.renders.filter((root) => root === f.scene)).toHaveLength(2)
+    expect(f.renderer.renders).not.toContain(f.internals._maskSceneB)
+    clipping.enabled = false
+    f.renderer.renders.length = 0
+    f.tick()
+    expect(f.internals._proxiesB.get(f.mesh).geometry).toBe(f.geometry)
+    expect(f.renderer.renders).toContain(f.internals._maskSceneB)
+    f.dispose()
+  })
+
   test('allocates no proxies for mixed fallback groups across five frames', () => {
     const f = makeOutlineFixture()
     f.root.add(new SkinnedMesh(f.geometry, f.material))

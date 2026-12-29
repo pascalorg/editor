@@ -50,6 +50,19 @@ export const SHADOW_ONLY_LAYER = 4
  */
 export const BATCHED_LAYER = 5
 
+/**
+ * Layer for authored or plugin `PointLight` / `SpotLight` objects harvested into
+ * {@link useItemLightPool} so Three.js `LightsNode` excludes them from every
+ * material's unrolled fragment loop while the objects remain mounted in the graph.
+ */
+export const POOLED_LIGHT_LAYER = 6
+
+/**
+ * Layer of the lamp halos in `LampGlowPass`. They are on {@link SCENE_LAYER} too, for every pass that
+ * can blend them in place; a pass whose attachments they would overwrite leaves them to this one.
+ */
+export const LAMP_GLOW_LAYER = 7
+
 /** What the post-processing scene pass draws: the scene geometry, and the grid layer it depth-tests. */
 export function scenePassLayers(): Layers {
   const layers = new Layers()

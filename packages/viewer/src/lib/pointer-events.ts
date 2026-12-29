@@ -23,8 +23,8 @@
  *
  * Vendored from R3F 9.8.2:
  * https://raw.githubusercontent.com/pmndrs/react-three-fiber/v9.8.2/packages/fiber/src/core/events.ts
- * Ray collection is cached; camera-drag moves are throttled before stock dispatch.
- * The throttle is a vendored-manager policy; dev ?stockEvents uses untouched R3F.
+ * Ray collection is cached and navigation hover is skipped before stock dispatch.
+ * Dev ?stockEvents uses untouched R3F.
  */
 
 import {
@@ -65,9 +65,6 @@ export type ViewerBreadcrumb = {
 }
 
 export type ViewerBreadcrumbHandler = (breadcrumb: ViewerBreadcrumb) => void
-
-// Keep navigation feedback at 10 Hz while avoiding raycasts for intervening moves.
-const CAMERA_DRAG_MOVE_INTERVAL_MS = 100
 
 type PointerCaptureTarget = {
   intersection: Intersection
@@ -388,24 +385,17 @@ export function createPascalPointerEvents(
     manager.handlers![name] = handlePointer(name) as Events[typeof name]
   }
   const move = manager.handlers!.onPointerMove
-  let lastCameraDragMove = Number.NEGATIVE_INFINITY
   manager.handlers!.onPointerMove = (event) => {
-    // Direct orbit input can precede the camera transition event. Keep
-    // captured handles on the ordinary path through pointer up.
+    const { cameraDragging, inputDragging, walkthroughMode } = useViewer.getState()
+    // A pressed move can precede the camera drag flag. Walk aims its own ray.
+    const buttons = 'buttons' in event ? event.buttons : 0
     if (
-      'buttons' in event &&
-      event.buttons === 2 &&
-      deferOrbitHover?.() &&
-      !store.getState().internal.capturedMap.size
+      (((buttons !== 0 || cameraDragging) && !inputDragging) ||
+        (buttons === 2 && deferOrbitHover?.()) ||
+        (walkthroughMode && globalThis.document?.pointerLockElement != null)) &&
+      store.getState().internal.capturedMap.size === 0
     )
       return
-    if (useViewer.getState().cameraDragging) {
-      const now = performance.now()
-      if (now - lastCameraDragMove < CAMERA_DRAG_MOVE_INTERVAL_MS) return
-      lastCameraDragMove = now
-    } else {
-      lastCameraDragMove = Number.NEGATIVE_INFINITY
-    }
     move(event)
   }
   return manager

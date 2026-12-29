@@ -1,13 +1,15 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { DirectionalLight, Scene } from 'three'
 import {
+  buildPipelinesAhead,
   disposeBackgroundPipelines,
+  drawWithPipelines,
   installBackgroundPipelines,
   warmRenderPipelines,
 } from './background-pipelines'
 import { subscribeViewerFrameRequests } from './frame-demand'
 
-type FakeObject = { name: string; pipeline: object }
+type FakeObject = { name: string; object: { name: string }; pipeline: object }
 
 /**
  * A renderer that keeps Three 0.187's contract for pipelines. One is built the first time an
@@ -74,10 +76,11 @@ function fakeRenderer({ webgpu = true, readiness = true } = {}) {
     }
   const renderer = { backend, _pipelines: pipelines }
   const objects = new Map<string, FakeObject>()
+  const asked = new Set<string>()
   const object = (name: string) => {
     let known = objects.get(name)
     if (!known) {
-      known = { name, pipeline: { name } }
+      known = { name, object: { name }, pipeline: { name } }
       objects.set(name, known)
     }
     return known
@@ -85,7 +88,8 @@ function fakeRenderer({ webgpu = true, readiness = true } = {}) {
   /** One frame: each object asks for its pipeline the first time, then is drawn if it is ready. */
   const frame = (...names: string[]) => {
     for (const name of names) {
-      const first = !objects.has(name)
+      const first = !asked.has(name)
+      asked.add(name)
       const renderObject = object(name)
       if (first) backend.createRenderPipeline(renderObject, null)
       const ready = pipelines.isReady ? pipelines.isReady(renderObject) : true
@@ -105,6 +109,7 @@ function fakeRenderer({ webgpu = true, readiness = true } = {}) {
     drawn,
     blocking,
     released,
+    drawOf: (name: string) => object(name).object,
     pipelineOf: (name: string) => object(name).pipeline as { name: string; usedTimes: number },
     finishBuilds: (...names: string[]) => settle(false, names),
     failBuilds: (...names: string[]) => settle(true, names),
@@ -156,6 +161,80 @@ test('a warm frame builds its pipelines in the background and leaves unready obj
   expect(warmRenderPipelines(renderer, scene, () => frame('wall', 'roof', 'door'))).toBeNull()
   expect(drawn).toEqual(['wall', 'roof', 'door'])
   expect(blocking).toEqual(['wall'])
+})
+
+test('a private draw builds its pipelines in the background without waking the viewport', async () => {
+  const { renderer, frame, drawn, blocking, finishBuilds } = fakeRenderer()
+  installBackgroundPipelines(renderer)
+  const requests: string[] = []
+  const stop = subscribeViewerFrameRequests((reason) => requests.push(reason))
+  const building = drawWithPipelines(renderer, () => frame('wall', 'roof'))
+  expect(blocking).toEqual([])
+  expect(drawn).toEqual([])
+  finishBuilds()
+  await building
+  expect(requests).toEqual([])
+  stop()
+  expect(drawWithPipelines(renderer, () => frame('wall', 'roof'))).toBeNull()
+  expect(drawn).toEqual(['wall', 'roof'])
+})
+
+test('objects submitted ahead get their pipelines in the background and are never drawn', async () => {
+  const { renderer, frame, drawn, blocking, drawOf, finishBuilds } = fakeRenderer()
+  installBackgroundPipelines(renderer)
+  const submitted: string[] = []
+  const render = () => {
+    frame('wall')
+    for (const name of submitted) frame(name)
+    return 'drawn'
+  }
+  const submit = () => {
+    submitted.push('baked')
+    return () => submitted.splice(0)
+  }
+  const ahead = new Set([drawOf('baked')])
+  expect(buildPipelinesAhead(renderer, ahead, render, submit)).toBe('drawn')
+  // The frame itself is built and drawn as ever.
+  expect(blocking).toEqual(['wall'])
+  expect(drawn).toEqual(['wall'])
+  expect(submitted).toEqual([])
+
+  finishBuilds('baked')
+  await Promise.resolve()
+  // Ready by now, it would be drawn over the scene it stands for.
+  buildPipelinesAhead(renderer, ahead, render, submit)
+  expect(drawn).toEqual(['wall', 'wall'])
+  frame('baked')
+  expect(drawn).toEqual(['wall', 'wall', 'baked'])
+  expect(blocking).toEqual(['wall'])
+})
+
+test('nothing is submitted ahead on a renderer that would draw it, or after a frame that threw', () => {
+  const other = fakeRenderer({ webgpu: false })
+  installBackgroundPipelines(other.renderer)
+  const submit = () => {
+    throw new Error('submitted')
+  }
+  buildPipelinesAhead(other.renderer, new Set([{}]), () => other.frame('wall'), submit)
+  expect(other.drawn).toEqual(['wall'])
+
+  const { renderer, frame, drawn, drawOf } = fakeRenderer()
+  installBackgroundPipelines(renderer)
+  frame('baked')
+  let withdrawn = 0
+  expect(() =>
+    buildPipelinesAhead(
+      renderer,
+      new Set([drawOf('baked')]),
+      () => {
+        throw new Error('frame')
+      },
+      () => () => withdrawn++,
+    ),
+  ).toThrow('frame')
+  expect(withdrawn).toBe(1)
+  frame('baked')
+  expect(drawn).toEqual(['baked', 'baked'])
 })
 
 test('a pipeline an earlier frame left building keeps a later frame incomplete', async () => {
@@ -267,6 +346,41 @@ test('a released pipeline is kept until nothing has asked for it again', () => {
   reused.usedTimes = 1
   for (const run of timers.splice(0)) run()
   expect(released).toEqual(['dropped', 'program'])
+})
+
+test('the end of a hold leaves another pipeline under the same key in its place', () => {
+  const timers: (() => void)[] = []
+  spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+    timers.push(callback)
+    return timers.length
+  }) as never)
+  const released: string[] = []
+  type Pipeline = { cacheKey: string; name: string; usedTimes: number }
+  const caches = new Map<string, Pipeline>()
+  const pipelines = {
+    caches,
+    isReady: () => true,
+    /** As `Pipelines._releasePipeline`: by the key alone. */
+    _releasePipeline(pipeline: Pipeline) {
+      released.push(pipeline.name)
+      this.caches.delete(pipeline.cacheKey)
+    },
+  }
+  const backend = { isWebGPUBackend: true, get: () => ({}), createRenderPipeline() {} }
+  installBackgroundPipelines({ backend, _pipelines: pipelines })
+  const of = (cacheKey: string, name: string): Pipeline => ({ cacheKey, name, usedTimes: 0 })
+  const live = of('wall', 'live')
+  const alone = of('roof', 'alone')
+
+  // The twin of a live draw goes, whose own pipeline has the key.
+  pipelines._releasePipeline(of('wall', 'twin'))
+  caches.set('wall', live)
+  live.usedTimes = 1
+  caches.set('roof', alone)
+  pipelines._releasePipeline(alone)
+  for (const run of timers.splice(0)) run()
+  expect(released).toEqual(['twin', 'alone'])
+  expect([...caches.values()]).toEqual([live])
 })
 
 test('a renderer being disposed releases at once and holds nothing', () => {
