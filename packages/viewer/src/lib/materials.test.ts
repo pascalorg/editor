@@ -161,14 +161,16 @@ describe('native texture placement', () => {
 
   // TextureLoader creates an <img>; no request is made in this runtime.
   function withImageStub<T>(run: () => T): T {
-    const previous = globalThis.document
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
     globalThis.document = {
       createElementNS: () => ({ addEventListener() {}, removeEventListener() {} }),
     } as unknown as Document
     try {
       return run()
     } finally {
-      globalThis.document = previous
+      // Left behind as `undefined`, it would pass for a document in the files that run after this.
+      if (previous) Object.defineProperty(globalThis, 'document', previous)
+      else Reflect.deleteProperty(globalThis, 'document')
     }
   }
 
