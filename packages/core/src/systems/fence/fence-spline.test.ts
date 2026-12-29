@@ -174,3 +174,16 @@ describe('getFenceSplineLength', () => {
     expect(getFenceSplineLength(path, undefined, 16)).toBeGreaterThan(chord)
   })
 })
+
+test('a path changed in place is measured anew', () => {
+  const path: [number, number][] = [
+    [0, 0],
+    [1, 0],
+  ]
+  expect(getFenceSplineLength(path)).toBe(1)
+  path[1]![0] = 3
+  expect(getFenceSplineLength(path)).toBe(3)
+  expect(getFenceSplineFrameAt(path, 0.5).point).toEqual({ x: 1.5, y: 0 })
+  path.push([3, 4])
+  expect(getFenceSplineFrameAt(path, 1).point).toEqual({ x: 3, y: 4 })
+})
