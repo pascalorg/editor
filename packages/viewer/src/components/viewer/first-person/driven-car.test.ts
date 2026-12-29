@@ -162,7 +162,7 @@ test('under a storey, the car stays on the floor of its own', () => {
     meshes.push(mesh)
     scene.add(mesh)
   }
-  // The Stark forge: a ramp down to it, the undercroft, its floor, and the storey above them all.
+  // A garage below its house: a ramp down to it, the undercroft, its floor, and the storey above them all.
   const grade = Math.atan(0.086)
   slab(24, 32.4 + 12 * Math.sin(grade), 36, grade)
   slab(10, 32.4, 19)
@@ -223,7 +223,7 @@ describe('car-arrival spawn', () => {
 
   test("is told from the visitor's by its kind or by its name", () => {
     expect(isArrivalSpawn(arrival)).toBe(true)
-    const names = ['Car Arrival Spawn — Burj Causeway', 'drive-spawn', 'Arrivée voiture']
+    const names = ['Car Arrival Spawn — Causeway', 'drive-spawn', 'Arrivée voiture']
     for (const name of [...names, 'Driving arrival'])
       expect(isArrivalSpawn({ ...walker, name })).toBe(true)
     for (const name of ['Spawn Point', 'Arrival court', undefined])

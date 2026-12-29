@@ -16,7 +16,7 @@ import { requestShadowUpdate } from '../../../lib/shadow-cache'
 import { worldBounds } from '../../../lib/world-bounds'
 import useViewer from '../../../store/use-viewer'
 import { giveGaragesBack, openGaragesFor } from './car-garage-door'
-import { carNameOf, isArrivalSpawn, isDriveable, PREFERRED_CAR } from './driveable-car'
+import { carNameOf, isArrivalSpawn, isDriveable } from './driveable-car'
 import * as Drive from './driving-physics'
 import { leaveCarCollider } from './walk-ahead'
 
@@ -59,7 +59,7 @@ export function locateArrival(): Drive.ArrivalStart | undefined {
   return { ...poseOf(local.setPosition(...position).premultiply(frame)), waypoints }
 }
 
-/** The villa's Tesla, or the best parked car of the scene: outside, on the ground, car-sized. */
+/** The best parked car of the scene: outside, on the ground, car-sized. */
 export function locateDriveableCar(): DriveableCar | null {
   const { nodes } = useScene.getState()
   let best: { node: ItemNode; score: number } | null = null
@@ -69,7 +69,7 @@ export function locateDriveableCar(): DriveableCar | null {
     const level = nodes[findLevelAncestorId(node.id, nodes) as AnyNodeId]
     const outside = level?.type !== 'level' || level.level === 0
     const kind = node.asset.category === 'vehicles' ? 1 : 0
-    const score = id === PREFERRED_CAR ? 9 : (outside ? 2 : 0) + kind
+    const score = (outside ? 2 : 0) + kind
     if (!best || score > best.score) best = { node, score }
   }
   if (!best) return null

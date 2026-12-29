@@ -18,11 +18,9 @@ import {
   SEAT_LEFT,
   SEATED_EYE_HEIGHT,
   STANDING_EYE_HEIGHT,
-  sampleArrival,
   sampleCatmullRomArrival,
   sampleEnterCarPose,
   sampleExitCarPose,
-  stepAutoArrival,
   stepDrivingPhysics,
   useDrivingHudStore,
   WHEELBASE,
@@ -147,111 +145,6 @@ describe('car dynamics', () => {
     }
     expect(car.position[2]).toBeGreaterThan(-20)
     expect(car.position[2]).toBeLessThan(-18)
-  })
-})
-
-// Measured in the Stark villa scene (world x, z): boxes the arriving car must not touch.
-const STARK_OBSTACLES: Record<string, [number, number, number, number]> = {
-  gatePierNorth: [69.9, -31.0, 71.2, -29.6],
-  gatePierSouth: [71.5, -22.9, 72.8, -21.5],
-  courtWallWest: [-13.9, -26.34, -7.2, -25.62],
-  courtWallEast: [2.2, -26.34, 24.4, -25.62],
-  bollards: [3.9, -25.48, 22.9, -25.31],
-  canopyPierWest: [-5.05, -20.52, -4.55, -19.64],
-  canopyPierEast: [4.55, -20.52, 5.05, -19.64],
-  facade: [-11, -16.11, 13, -15],
-  facadeWest: [-15, -15.54, -11, -14.8],
-  offThePaving: [-14.4, -17.3, 22, -16.11],
-}
-const stark: CarPose = { position: [1.4, 36, -20.2], yaw: -Math.PI / 2 }
-
-/** Outline of a 1.98 x 4.76 m car, sampled every quarter metre. */
-function outline({ x, z, yaw }: ArrivalWaypoint) {
-  const pose: CarPose = { position: [x, 0, z], yaw }
-  const points: [number, number, number][] = []
-  for (let along = -2.38; along <= 2.381; along += 0.238)
-    points.push(carPoint(pose, 0.99, along, 0), carPoint(pose, -0.99, along, 0))
-  for (let across = -0.99; across <= 0.991; across += 0.198)
-    points.push(carPoint(pose, across, 2.38, 0), carPoint(pose, across, -2.38, 0))
-  return points
-}
-
-describe('cinematic arrival', () => {
-  test('the Stark route starts outside the gates and sweeps the court without touching anything', () => {
-    const route = buildArrivalWaypoints(stark)
-    const gate: [number, number] = [71.35, -26.25]
-    expect(Math.hypot(route[0]!.x - gate[0], route[0]!.z - gate[1])).toBeCloseTo(26, 0)
-    expect(Math.min(...route.map((p) => Math.hypot(p.x - gate[0], p.z - gate[1])))).toBeLessThan(
-      0.3,
-    )
-
-    const touched = new Set<string>()
-    for (const point of route) {
-      for (const [x, , z] of outline(point)) {
-        for (const [name, [x0, z0, x1, z1]] of Object.entries(STARK_OBSTACLES))
-          if (x > x0 && x < x1 && z > z0 && z < z1) touched.add(name)
-        const fromIsland = Math.hypot(x + 19.5, z + 21.5)
-        if (fromIsland < 2.6) touched.add('agave island')
-        if (x < -19.5 && fromIsland > 6.79) touched.add('turnaround wall')
-      }
-    }
-    expect([...touched]).toEqual([])
-    expect(Math.min(...route.map((p) => p.x))).toBeLessThan(-23)
-    // Nothing on the route asks for more lock than the car has.
-    const bend = Math.max(...route.map((p) => Math.abs(p.curvature)))
-    expect(Math.atan(WHEELBASE * bend)).toBeLessThanOrEqual(MAX_STEER)
-    // A curvature jump would twitch the wheel and the camera.
-    const jumps = route.slice(1).map((p, i) => Math.abs(p.curvature - route[i]!.curvature))
-    expect(Math.max(...jumps)).toBeLessThan(0.06)
-  })
-
-  const cases: [string, CarPose][] = [
-    ['Stark, nose east', stark],
-    ['Stark, nose west', { ...stark, yaw: Math.PI / 2 }],
-    ['any other car', { position: [40, 3, 12], yaw: 0.7 }],
-  ]
-  test.each(cases)('%s: glides to a stop exactly on the parked pose', (_, car) => {
-    const route = buildArrivalWaypoints(car)
-    let state: DrivingState = {
-      ...createDrivingState({
-        position: [route[0]!.x, car.position[1], route[0]!.z],
-        yaw: route[0]!.yaw,
-      }),
-      phase: 'auto-arriving',
-    }
-    let seconds = 0
-    let hardest = 0
-    let jump = 0
-    let last = state
-    while (state.phase === 'auto-arriving' && seconds < 60) {
-      last = state
-      state = stepAutoArrival(state, route, 1 / 60)
-      seconds += 1 / 60
-      hardest = Math.max(hardest, Math.abs(state.speed - last.speed) * 60)
-      jump = Math.max(jump, Math.abs(state.yaw - last.yaw))
-    }
-    expect(state).toMatchObject({ phase: 'driving', gear: 'P', speed: 0 })
-    expect(seconds).toBeGreaterThan(4)
-    expect(seconds).toBeLessThan(32)
-    expect(state.position[0]).toBeCloseTo(car.position[0], 2)
-    expect(state.position[2]).toBeCloseTo(car.position[2], 2)
-    expect(wrapAngle(state.yaw - car.yaw)).toBeCloseTo(0, 2)
-    expect(last.speed).toBeLessThan(0.1)
-    expect(hardest).toBeLessThan(4.1)
-    expect(jump).toBeLessThan(0.05)
-  })
-
-  test('joins the route from a car already on it, and restarts for one that is not', () => {
-    const route = buildArrivalWaypoints(stark)
-    const middle = sampleArrival(route, 60)
-    const from: CarPose = { position: [middle.x, 36, middle.z + 1.5], yaw: middle.yaw + 0.2 }
-    const joined = buildArrivalWaypoints(stark, from)
-    expect(joined[0]!.x).toBeCloseTo(from.position[0], 6)
-    expect(joined[0]!.z).toBeCloseTo(from.position[2], 6)
-    expect(wrapAngle(joined[0]!.yaw - from.yaw)).toBeCloseTo(0, 6)
-    expect(joined.at(-1)!.x).toBeCloseTo(1.4, 6)
-    expect(joined.at(-1)!.distance).toBeLessThan(route.at(-1)!.distance - 50)
-    expect(buildArrivalWaypoints(stark, { position: [0, 36, 40], yaw: 0 })).toEqual(route)
   })
 })
 
@@ -405,69 +298,6 @@ describe('arrival from a car-arrival spawn', () => {
     expect(route.at(-1)).toMatchObject({ x: 40, z: 12, speed: 0 })
     expect(wrapAngle(route.at(-1)!.yaw - car.yaw)).toBeCloseTo(0, 9)
   })
-
-  test('without waypoints, pulls in behind the car or joins the drive known for the place', () => {
-    const plain = buildArrivalWaypoints({ ...car, arrival: { ...gate, waypoints: [] } })
-    expect(plain[0]).toMatchObject({ x: -20, z: 60, yaw: -0.4 })
-    expect(plain.at(-1)).toMatchObject({ x: 40, z: 12 })
-
-    const whole = buildArrivalWaypoints(stark)
-    const [at, z] = [sampleArrival(whole, 40), 36]
-    const inside = { position: [at.x, z, at.z] as [number, number, number], yaw: at.yaw }
-    const rest = buildArrivalWaypoints({ ...stark, arrival: { ...inside, waypoints: [] } })
-    expect(rest[0]!.x).toBeCloseTo(at.x, 9)
-    expect(rest.at(-1)!.distance).toBeCloseTo(whole.at(-1)!.distance - 40, 0)
-    for (const p of rest)
-      expect(Math.min(...whole.map((q) => Math.hypot(p.x - q.x, p.z - q.z)))).toBeLessThan(0.45)
-  })
-})
-
-// Measured in the Burj Al Arab scene: the court is a ring road around (0, 48).
-describe('Burj Al Arab arrival', () => {
-  const burj: CarPose = { position: [0, 0.02, 33], yaw: Math.PI / 2 }
-  const middle = (z: number) => 17.5 * (1 - Math.cos((Math.PI * (z - 85)) / 182))
-  const route = buildArrivalWaypoints(burj)
-
-  test('keeps the whole car on the causeway, the neck and the ring road up to the portal', () => {
-    expect(route[0]!.x).toBeCloseTo(34.789, 2)
-    expect(route[0]!.z).toBe(258)
-    expect(route.at(-1)).toMatchObject({ x: expect.closeTo(0, 9), z: 33, speed: 0 })
-    for (const p of route.filter((p) => p.z > 88))
-      expect(Math.abs(p.x - middle(p.z))).toBeLessThan(0.06)
-
-    const touched = new Set<string>()
-    for (const point of route) {
-      for (const [x, , z] of outline(point)) {
-        const lean = Math.atan(0.30208 * Math.sin((Math.PI * (z - 85)) / 182))
-        const fromFountain = Math.hypot(x, z - 48)
-        if (z > 85 && Math.abs(x - middle(z)) * Math.cos(lean) > 3.43) touched.add('bridge kerb')
-        if (z > 65.66 && z <= 85 && Math.abs(x) > 3.5) touched.add('promenade')
-        if (fromFountain < 11) touched.add('roundabout garden')
-        if (z < 65 && fromFountain > 18) touched.add('court paving')
-        if (z < 30.95) touched.add('portal and lobby glass')
-      }
-    }
-    expect([...touched]).toEqual([])
-    const bend = Math.max(...route.map((p) => Math.abs(p.curvature)))
-    expect(Math.atan(WHEELBASE * bend)).toBeLessThan(MAX_STEER / 2)
-  })
-
-  test('crosses at speed, slows for the ring, and is there within the minute', () => {
-    const fastest = Math.max(...route.filter((p) => p.z > 100).map((p) => p.speed))
-    const ring = Math.max(...route.filter((p) => p.z < 55).map((p) => p.speed))
-    expect(fastest).toBeGreaterThan(12)
-    expect(ring).toBeLessThan(7)
-    const { x, z, yaw } = route[0]!
-    let state = createDrivingState({ position: [x, 0, z], yaw }, 'auto-arriving')
-    let seconds = 0
-    while (state.phase === 'auto-arriving' && seconds < 60) {
-      state = stepAutoArrival(state, route, 1 / 60)
-      seconds += 1 / 60
-    }
-    expect(state).toMatchObject({ phase: 'driving', gear: 'P', speed: 0 })
-    expect(seconds).toBeLessThan(45)
-    expect(state.position[2]).toBeCloseTo(33, 2)
-  })
 })
 
 describe('cameras', () => {
@@ -494,21 +324,23 @@ describe('cameras', () => {
   })
 })
 
+const parked: CarPose = { position: [1.4, 36, -20.2], yaw: -Math.PI / 2 }
+
 describe('getting out and in', () => {
-  /** The entrance of the villa is across the car from its driver. */
+  /** The entrance of the house is across the car from its driver. */
   const door: [number, number, number] = [0, 36, -15.95]
 
   test('leaves from the seat, steps out past the open door, stands up and ends facing an entrance on that side', () => {
-    const [x, y, z] = stark.position
+    const [x, y, z] = parked.position
     const near: [number, number, number] = [x + 3, y, z - 12]
-    const start = sampleExitCarPose(0, stark, { lookAt: near })
-    const seat = computeCockpitCamera(createDrivingState(stark))
+    const start = sampleExitCarPose(0, parked, { lookAt: near })
+    const seat = computeCockpitCamera(createDrivingState(parked))
     for (const i of [0, 1, 2]) expect(start.eyePos[i]!).toBeCloseTo(seat.position[i]!, 6)
-    expect(start.yaw).toBeCloseTo(stark.yaw, 6)
-    expect(sampleExitCarPose(0.22, stark).yaw).toBeGreaterThan(stark.yaw + 0.5)
-    expect(sampleExitCarPose(0.22, stark).eyePos[2]).toBeCloseTo(seat.position[2], 6)
+    expect(start.yaw).toBeCloseTo(parked.yaw, 6)
+    expect(sampleExitCarPose(0.22, parked).yaw).toBeGreaterThan(parked.yaw + 0.5)
+    expect(sampleExitCarPose(0.22, parked).eyePos[2]).toBeCloseTo(seat.position[2], 6)
 
-    const end = sampleExitCarPose(1, stark, { lookAt: near })
+    const end = sampleExitCarPose(1, parked, { lookAt: near })
     // The nose points east, so the driver's left is north (-Z).
     expect(end.eyePos[2]).toBeCloseTo(seat.position[2] - 1.28, 6)
     expect(end.eyePos[0]).toBeCloseTo(seat.position[0] - 0.5, 6)
@@ -516,15 +348,15 @@ describe('getting out and in', () => {
     expect(wrapAngle(end.yaw - yawToward(end.eyePos, near))).toBeCloseTo(0, 6)
     expect(end.pitch).toBeCloseTo(0, 6)
     expect(end).toMatchObject({ bodyMode: 'exiting-car', exitProgress: 1 })
-    expect(sampleExitCarPose(4, stark, { lookAt: near })).toEqual(end)
+    expect(sampleExitCarPose(4, parked, { lookAt: near })).toEqual(end)
   })
 
   test('turns away from the car when there is no entrance, or when it is behind the car', () => {
-    const [x, , z] = sampleExitCarPose(1, stark).eyePos
+    const [x, , z] = sampleExitCarPose(1, parked).eyePos
     // East is ahead and north is to the left: the south is across the car.
     for (const lookAt of [null, door, [x, 36, z + 20], [x + 20, 36, z]] as const) {
-      const { yaw } = sampleExitCarPose(1, stark, { lookAt: lookAt && [...lookAt] })
-      const away = wrapAngle(yaw - stark.yaw)
+      const { yaw } = sampleExitCarPose(1, parked, { lookAt: lookAt && [...lookAt] })
+      const away = wrapAngle(yaw - parked.yaw)
       expect(away).toBeGreaterThan(0.2)
       expect(away).toBeLessThan(0.5)
     }
@@ -547,14 +379,14 @@ describe('getting out and in', () => {
 
   test('steps down onto lower ground with a footfall dip, without a jump in the eye path', () => {
     const lower = { lookAt: door, standGroundY: 35.7 }
-    expect(sampleExitCarPose(1, stark, lower).eyePos[1]).toBeCloseTo(35.7 + STANDING_EYE_HEIGHT, 6)
-    const plain = sampleExitCarPose(0.61, stark).eyePos[1]
+    expect(sampleExitCarPose(1, parked, lower).eyePos[1]).toBeCloseTo(35.7 + STANDING_EYE_HEIGHT, 6)
+    const plain = sampleExitCarPose(0.61, parked).eyePos[1]
     const s = Math.min(1, (0.61 - 0.3) / 0.42)
     expect(plain).toBeLessThan(36 + 0.98 + 0.68 * s * s * (3 - 2 * s) - 0.03)
     const frames = Math.round(1.85 * 60)
     for (let i = 1; i <= frames; i++) {
-      const a = sampleExitCarPose((i - 1) / frames, stark, lower)
-      const b = sampleExitCarPose(i / frames, stark, lower)
+      const a = sampleExitCarPose((i - 1) / frames, parked, lower)
+      const b = sampleExitCarPose(i / frames, parked, lower)
       expect(Math.hypot(...a.eyePos.map((v, k) => v - b.eyePos[k]!))).toBeLessThan(0.06)
       expect(Math.abs(b.yaw - a.yaw)).toBeLessThan(0.075)
     }
@@ -562,13 +394,13 @@ describe('getting out and in', () => {
 
   test('getting in starts at the visitor and ends in the seat looking ahead', () => {
     const from = { position: [2, 37.66, -23] as [number, number, number], yaw: 2.6, pitch: 0.1 }
-    const start = sampleEnterCarPose(0, stark, from)
+    const start = sampleEnterCarPose(0, parked, from)
     expect(start.eyePos).toEqual(from.position)
     expect(start).toMatchObject({ yaw: 2.6, pitch: 0.1, exitProgress: 1 })
-    const end = sampleEnterCarPose(1, stark, from)
-    const seat = computeCockpitCamera(createDrivingState(stark))
+    const end = sampleEnterCarPose(1, parked, from)
+    const seat = computeCockpitCamera(createDrivingState(parked))
     for (const i of [0, 1, 2]) expect(end.eyePos[i]!).toBeCloseTo(seat.position[i]!, 6)
-    expect(wrapAngle(end.yaw - stark.yaw)).toBeCloseTo(0, 6)
+    expect(wrapAngle(end.yaw - parked.yaw)).toBeCloseTo(0, 6)
     expect(end.exitProgress).toBe(0)
   })
 })

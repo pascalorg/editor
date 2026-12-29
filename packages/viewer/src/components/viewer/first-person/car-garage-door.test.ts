@@ -39,7 +39,7 @@ import {
   WHEELBASE,
 } from './driving-physics'
 
-/** The portal of the Stark forge: 4.4 x 2.75 m in the wall at x = 14, its sill 32.4 m up. */
+/** The portal of a garage below its house: 4.4 x 2.75 m in the wall at x = 14, its sill 32.4 m up. */
 const PORTAL = { width: 4.4, height: 2.75 }
 const portal = new Matrix4().makeRotationY(Math.PI / 2).setPosition(14, 32.4 + 1.375, 2.2)
 /** A car's nose is at +Z, half a turn from where its yaw looks. */
@@ -161,13 +161,13 @@ describe('the door of a garage', () => {
 const pairs = (flat: number[]) =>
   flat.flatMap((x, i): Point[] => (i % 2 ? [] : [[x, flat[i + 1]!]]))
 /**
- * Stark villa, from outside the gates round the court and down the cliffside viaduct to the forge.
- * The same points are in the `metadata.waypoints` of the scene's car-arrival spawn.
+ * From outside the gates, round a court and down a viaduct to the garage: what a car-arrival spawn
+ * carries as `metadata.waypoints`.
  */
 const WAYPOINTS: Point[] = [
   // The estate drive, west.
   ...pairs([84, -28.8, 71.35, -26.25, 56, -23.5, 45, -22.5, 32.5, -21.9, 20, -21.9]),
-  // Round the agave.
+  // Round the island.
   ...pairs([9.11, -22.6, -7.03, -22.22, -12.18, -21.76, -16.79, -16.9, -21.13, -16.54]),
   ...pairs([-24.2, -19.31, -24.32, -23.41, -21.52, -26.32, -17.18, -26.31, -12.08, -22]),
   // Back east past the canopy.
@@ -179,7 +179,7 @@ const WAYPOINTS: Point[] = [
   // The portal, then a step to the right into the bay.
   ...pairs([14, 2.21, 12.2, 2.03, 10.7, 1.83]),
 ]
-const FORGE: CarPose = {
+const GARAGE: CarPose = {
   position: [9.4, 32.45, 1.8],
   yaw: WEST,
   arrival: { position: [96.85, 37.5, -31.35], yaw: 1.7667, waypoints: WAYPOINTS },
@@ -224,7 +224,7 @@ const offDeck = (x: number, z: number) =>
   Math.min(...centreline.map(([cx, cz]) => Math.hypot(cx - x, cz - z)))
 
 /** What stands by the bay (x0, z0, x1, z1), between the sill and the roof of the car. */
-const IN_THE_FORGE = {
+const IN_THE_GARAGE = {
   roadsterOnLift: [8, -4.01, 11.48, -0.59],
   electricGt: [7.24, 5.04, 11.97, 7.77],
   engineOnCradle: [5.88, -2.74, 6.91, -1.66],
@@ -241,8 +241,8 @@ const flanks = (pose: CarPose) =>
     carPoint(pose, i % 2 ? HALF_WIDTH : -HALF_WIDTH, ((i >> 1) / 10 - 1) * HALF_LENGTH, 0),
   )
 
-describe('the way into the Stark forge', () => {
-  const route = buildArrivalWaypoints(FORGE)
+describe('the way into a garage below the house', () => {
+  const route = buildArrivalWaypoints(GARAGE)
   // From the south edge of the estate drive, where the viaduct leaves it.
   const viaduct = route.slice(route.findIndex(({ x, z }) => x > 41.5 && z > -19.6))
   const sharpest = (points: ArrivalWaypoint[]) =>
@@ -263,7 +263,7 @@ describe('the way into the Stark forge', () => {
 
   test('bends gently down the viaduct and into the bay, and is never past the lock', () => {
     expect(sharpest(viaduct)).toBeGreaterThan(9)
-    // Around the agave there is no room for more: its island and the walls of the court.
+    // Around the island there is no room for more: its island and the walls of the court.
     expect(sharpest(route)).toBeGreaterThan(4.8)
     expect(Math.atan(WHEELBASE / sharpest(route))).toBeLessThan(0.55)
   })
@@ -277,20 +277,20 @@ describe('the way into the Stark forge', () => {
     }
   })
 
-  test('touches nothing in the forge, and leaves room for the door and for the driver', () => {
+  test('touches nothing in the garage, and leaves room for the door and for the driver', () => {
     const touched = new Set<string>()
     for (const point of route.filter(({ x, z }) => x < 20 && z > -5)) {
       for (const [x, , z] of flanks(poseAt(point)))
-        for (const [name, [x0, z0, x1, z1]] of Object.entries(IN_THE_FORGE))
+        for (const [name, [x0, z0, x1, z1]] of Object.entries(IN_THE_GARAGE))
           if (x > x0! && x < x1! && z > z0! && z < z1!) touched.add(name)
     }
     expect([...touched]).toEqual([])
-    const [x, , z] = FORGE.position
+    const [x, , z] = GARAGE.position
     // It faces west: its left is +Z.
-    expect(IN_THE_FORGE.electricGt[1]! - (z + HALF_WIDTH)).toBeGreaterThan(2.2)
-    expect(z - HALF_WIDTH - IN_THE_FORGE.roadsterOnLift[3]!).toBeGreaterThan(0.8)
-    expect(x - HALF_LENGTH - IN_THE_FORGE.column[2]!).toBeGreaterThan(0.8)
-    expect(IN_THE_FORGE.portalNorth[0]! - (x + HALF_LENGTH)).toBeGreaterThan(2)
+    expect(IN_THE_GARAGE.electricGt[1]! - (z + HALF_WIDTH)).toBeGreaterThan(2.2)
+    expect(z - HALF_WIDTH - IN_THE_GARAGE.roadsterOnLift[3]!).toBeGreaterThan(0.8)
+    expect(x - HALF_LENGTH - IN_THE_GARAGE.column[2]!).toBeGreaterThan(0.8)
+    expect(IN_THE_GARAGE.portalNorth[0]! - (x + HALF_LENGTH)).toBeGreaterThan(2)
   })
 
   test('finds the portal open, slows down for it and stops inside', () => {

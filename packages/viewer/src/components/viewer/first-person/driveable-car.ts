@@ -6,14 +6,12 @@ import {
   useNodesOfKind,
 } from '@pascal-app/core'
 
-export const PREFERRED_CAR = 'item_bmh0m9i364bfktmy'
 const CAR = /\b(roadster|tesla|r8|cobra|camaro|car)\b/i
 const NOT_A_CAR = /\b(pad|rack|lift|canopy|cart|charger|connector|cover|port|park|powerwall)\b/i
 
 /** By its size and its name: a scene has no kind of its own for what can be driven. */
 export function isDriveable(node: AnyNode | undefined): node is ItemNode {
   if (node?.type !== 'item' || node.visible === false) return false
-  if (node.id === PREFERRED_CAR) return true
   // The lights ask this of every scene, and one incomplete item must not cost it its lights.
   if (!node.asset?.dimensions) return false
   const [width, height, depth] = getScaledDimensions(node)

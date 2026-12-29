@@ -189,24 +189,6 @@ export type ArrivalWaypoint = Record<RouteKey, number>
 export type Point = readonly [number, number]
 const gap = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1])
 
-/** Stark villa: from 26 m outside the "10880 Malibu Point" gates along the drive to the court. */
-const STARK_CAR: Point = [1.4, -20.2]
-const pairs = (flat: number[]) =>
-  flat.flatMap((x, i): Point[] => (i % 2 ? [] : [[x, flat[i + 1]!]]))
-const STARK_DRIVE = pairs([
-  96.85, -31.35, 84, -28.8, 71.35, -26.25, 56, -23.5, 45, -22.5, 32.5, -21.9, 20, -21.9,
-])
-/** Past the canopy, around the agave island, then in between the canopy piers from the north. */
-const STARK_LOOP = [
-  ...pairs([8, -22.3, -5.77, -23.11, -10.42, -20.9, -18.39, -16.98]),
-  ...[16, 56, 96, 136, 176].map((degrees): Point => {
-    const angle = (-degrees * Math.PI) / 180
-    return [-19.5 + 4.71 * Math.sin(angle), -21.5 + 4.71 * Math.cos(angle)]
-  }),
-  ...pairs([-16.03, -25.09, -12.44, -23.12, -4.96, -22.51, -3.3, -21.5, -2.18, -20.62]),
-]
-const STARK_DIRECT = pairs([10.4, -22.6, 6.4, -21.7])
-
 /** Control points nearer than this are one: a knot interval of zero has no tangent. */
 const SAME_POINT = 0.5
 /** Metres before the stop, and m/s there at most: it rolls through a gate or a tunnel. */
@@ -338,55 +320,22 @@ export function sampleCatmullRomArrival(
 }
 
 /**
- * Burj Al Arab: from the mainland abutment along the centreline of the causeway, a half cosine that
- * swings 35 m over its 182, then counterclockwise round the court's 7 m carriageway to the portal.
- */
-const BURJ_COURT: Point = [0, 48]
-const causeway = (z: number): Point => [17.5 * (1 - Math.cos((Math.PI * (z - 85)) / 182)), z]
-const BURJ_DRIVE = Array.from({ length: 18 }, (_, i) => causeway(258 - 10 * i))
-const BURJ_LOOP = pairs([
-  0, 78, 0.77, 68.81, 3.26, 63.73, 9.85, 57.57, 12.86, 53.84, 14.46, 49.01, 13.63, 43.04, 10.12,
-  36.95, 5.74, 33.9,
-])
-
-/** What is left of a route for a car that starts at `from`: nothing it already has beside it. */
-function onwardFrom(from: ArrivalStart, points: Point[]): Point[] {
-  const start: Point = [from.position[0], from.position[2]]
-  const [fx, fz] = forwardOf(from.yaw)
-  const reach = points.map((point) => gap(point, start))
-  const nearest = reach.indexOf(Math.min(...reach))
-  const [x, z] = points[nearest]!
-  const ahead = (x - start[0]) * fx + (z - start[1]) * fz > 4
-  return points.slice(ahead ? nearest : nearest + 1)
-}
-
-/**
  * The route that ends exactly on the parked pose. It starts at the scene's car-arrival spawn if it
- * has one and goes through that spawn's waypoints; without them it takes the drive known for the
- * place, or pulls in from behind. With `from`, joins it from a car already on the way; a car
- * elsewhere gets the whole route, so the arrival cuts back to its start.
+ * has one and goes through that spawn's waypoints; otherwise it pulls in from right behind the
+ * car. With `from`, joins it from a car already on the way; a car elsewhere gets the whole route,
+ * so the arrival cuts back to its start.
  */
 export function buildArrivalWaypoints(car: CarPose, from?: CarPose): ArrivalWaypoint[] {
-  const [x, y, z] = car.position
   const { arrival } = car
   const back = (metres: number, side = 0): Point => {
     const [px, , pz] = carPoint(car, side, -metres, 0)
     return [px, pz]
   }
-  const nose = forwardOf(car.yaw)[0]
-  const stark = gap([x, z], STARK_CAR) < 2.5 && Math.abs(y - 36) < 2 && Math.abs(nose) > 0.94
-  const burj = gap([x, z], BURJ_COURT) < 22 && Math.abs(y) < 6
-  const known = stark
-    ? [...STARK_DRIVE, ...(nose > 0 ? STARK_LOOP : STARK_DIRECT)]
-    : burj
-      ? [...BURJ_DRIVE, ...BURJ_LOOP]
-      : null
-  let points = known ?? [back(26, 3.2), back(18, 2.6), back(9, 0.7)]
+  let points = [back(26, 3.2), back(18, 2.6), back(9, 0.7)]
   if (arrival) {
     const start: Point = [arrival.position[0], arrival.position[2]]
     const near = (point: Point) => gap(point, back(0)) + 6 < gap(start, back(0))
-    const onward = known ? onwardFrom(arrival, known) : points.filter(near)
-    points = [start, ...(arrival.waypoints.length ? arrival.waypoints : onward)]
+    points = [start, ...(arrival.waypoints.length ? arrival.waypoints : points.filter(near))]
   }
   const route = sampleCatmullRomArrival(points, car, { startYaw: arrival?.yaw })
   if (!from) return route
