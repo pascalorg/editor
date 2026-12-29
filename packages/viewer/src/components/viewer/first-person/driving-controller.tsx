@@ -39,6 +39,7 @@ import {
   STAND_IN_FLOOR,
 } from './first-person-feet'
 import { keepOutOfPictures } from './out-of-pictures'
+import { createSelfDriving } from './self-driving'
 import { prepareWalk } from './walk-ahead'
 import { carryKeys } from './walk-keys'
 import { WINDSHIELD } from './windshield-rain'
@@ -139,7 +140,7 @@ function createDrivingSession({
   const from = { position: entry.position.toArray(), yaw: euler.y, pitch: euler.x }
 
   let state = Drive.createDrivingState(start, parked ? 'entering' : 'driving')
-  let route: Drive.ArrivalWaypoint[] = []
+  let itself: ReturnType<typeof createSelfDriving> | null = null
   let exit: Drive.ExitCarOptions = {}
   let interior: CarInterior | null = null
   let pedals: DrivingPedals | null = null
@@ -155,8 +156,7 @@ function createDrivingSession({
   cockpit.root.visible = false
   body.setVisible(false)
 
-  function toGates(pose: Drive.CarPose) {
-    route = Drive.buildArrivalWaypoints(pose)
+  function toGates(pose: Drive.CarPose, route = Drive.buildArrivalWaypoints(pose)) {
     const { x, z, yaw } = route[0]!
     // The ground is looked for from the gates' own height: the car may be parked a storey away.
     const position: Drive.Vec3 = [x, (pose.arrival ?? pose).position[1], z]
@@ -181,9 +181,10 @@ function createDrivingSession({
       state.phase = 'driving'
       return
     }
-    route = Drive.buildArrivalWaypoints(car.pose, state)
+    const route = Drive.buildArrivalWaypoints(car.pose, state)
     const [x, , z] = state.position
-    if (Math.hypot(route[0]!.x - x, route[0]!.z - z) > 0.5) toGates(car.pose)
+    if (Math.hypot(route[0]!.x - x, route[0]!.z - z) > 0.5) toGates(car.pose, route)
+    itself = createSelfDriving(route, probe)
     Object.assign(state, { phase: 'auto-arriving', arrivalDistance: 0 })
   }
 
@@ -227,16 +228,13 @@ function createDrivingSession({
     const byItself = state.phase === 'auto-arriving'
     const boost = !!held('ShiftLeft', 'ShiftRight')
     const moving = Math.abs(before) > 0.01 || state.phase === 'auto-arriving'
-    let ground: Drive.GroundSample = {}
-    if (car && (moving || throttle || brake || landing)) {
-      ground = probe.ground(state)
-      if (landing && ground.groundY === undefined) ground = probe.ground(state, 8)
-    }
-    if (landing && ground.groundY !== undefined) {
-      state.position[1] = ground.groundY
+    if (landing) {
+      state.position[1] = probe.landing(state) ?? state.position[1]
+      // At the gates only: on the way, the nearest floor can be the top of a wall.
       landing = false
     }
-    if (state.phase === 'auto-arriving') state = Drive.stepAutoArrival(state, route, dt, ground)
+    const ground = car && (moving || throttle || brake) ? probe.ground(state) : {}
+    if (state.phase === 'auto-arriving' && itself) state = itself.step(state, dt, ground)
     else {
       const input: Drive.DrivingInput = {
         throttle,

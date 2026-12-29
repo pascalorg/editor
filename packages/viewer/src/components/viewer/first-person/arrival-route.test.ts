@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { BoxGeometry, Mesh, MeshBasicMaterial, Scene } from 'three'
+import { createProbe } from './drive-probe'
 import {
   type ArrivalWaypoint,
   buildArrivalWaypoints,
@@ -7,6 +9,7 @@ import {
   createDrivingState,
   type DrivingState,
   forwardOf,
+  MAX_SPEED,
   MAX_STEER,
   type Point,
   sampleArrival,
@@ -15,6 +18,7 @@ import {
   wrapAngle,
   yawToward,
 } from './driving-physics'
+import { createSelfDriving } from './self-driving'
 
 const pairs = (flat: number[]) =>
   flat.flatMap((x, i): Point[] => (i % 2 ? [] : [[x, flat[i + 1]!]]))
@@ -91,6 +95,36 @@ describe('cinematic arrival', () => {
     // A curvature jump would twitch the wheel and the camera.
     const jumps = route.slice(1).map((p, i) => Math.abs(p.curvature - route[i]!.curvature))
     expect(Math.max(...jumps)).toBeLessThan(0.06)
+  })
+
+  test('driven by itself, a car stops at nothing on it', () => {
+    const scene = new Scene()
+    for (const [x0, z0, x1, z1] of Object.values(COURT_OBSTACLES)) {
+      const box = new Mesh(new BoxGeometry(x1 - x0, 3, z1 - z0), new MeshBasicMaterial())
+      scene.add(
+        box
+          .translateX((x0 + x1) / 2)
+          .translateY(37.5)
+          .translateZ((z0 + z1) / 2),
+      )
+    }
+    scene.updateMatrixWorld(true)
+    const route = buildArrivalWaypoints(court)
+    const itself = createSelfDriving(
+      route,
+      createProbe(scene, null, [], () => undefined),
+    )
+    const { x, z, yaw } = route[0]!
+    let state = createDrivingState({ position: [x, 36, z], yaw }, 'auto-arriving')
+    let slowest = MAX_SPEED
+    for (let i = 0; i < 3600 && state.phase === 'auto-arriving'; i++) {
+      state = itself.step(state, 1 / 60, {})
+      if (state.arrivalDistance > 5 && state.arrivalDistance < route.at(-1)!.distance - 3)
+        slowest = Math.min(slowest, state.speed)
+    }
+    expect(state).toMatchObject({ phase: 'driving', gear: 'P' })
+    expect(state.position[0]).toBeCloseTo(1.4, 2)
+    expect(slowest).toBeGreaterThan(1.5)
   })
 
   const cases: [string, CarPose][] = [

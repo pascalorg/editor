@@ -193,6 +193,33 @@ export function createProbe(
     return { groundY, slope, groundRoll: Math.atan(rise * Math.cos(slope)) }
   }
 
+  /**
+   * Height of the ground to put the car on, near the height it is given. Farther off, up to 8 m over
+   * it, it has to hold the whole car: not the top of a wall. A roof is passed for the floor below it.
+   */
+  function landing(pose: Drive.CarPose): number | undefined {
+    const { groundY } = ground(pose)
+    if (groundY !== undefined) return groundY
+    const [x, y, z] = pose.position
+    const heights: number[] = []
+    for (let top = y + 8; ; top = heights.at(-1)! - 0.01) {
+      const depth = cast(V(x, top, z), V(0, -1, 0), top - y + 52, true)
+      if (!Number.isFinite(depth)) break
+      heights.push(top - depth)
+    }
+    const axle = Drive.WHEELBASE / 2
+    const wheels = [-1, 1].flatMap((side) => [-1, 1].map((end) => [side, end] as const))
+    return heights
+      .sort((a, b) => Math.abs(a - y) - Math.abs(b - y))
+      .find((height) =>
+        wheels.every(([side, end]) => {
+          const at: Drive.CarPose = { ...pose, position: [x, height, z] }
+          const from = V(...Drive.carPoint(at, side * Drive.HALF_TRACK, end * axle, 1))
+          return cast(from, V(0, -1, 0), 2, true) <= 2
+        }),
+      )
+  }
+
   function clearance(state: Drive.DrivingState, way: 1 | -1) {
     const [x, z] = Drive.forwardOf(state.yaw)
     const direction = V(x * way, Math.sin(state.slope) * way, z * way).normalize()
@@ -202,5 +229,5 @@ export function createProbe(
     )
     return Math.max(0, Math.min(...free) - 0.35)
   }
-  return { cast, ground, clearance }
+  return { cast, ground, landing, clearance }
 }

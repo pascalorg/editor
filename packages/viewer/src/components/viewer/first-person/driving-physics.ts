@@ -144,7 +144,7 @@ function driveSubstep(state: DrivingState, input: DrivingInput, dt: number) {
   state.speed = brakes ? toward(before, 0, accel * dt) : before + accel * dt
   const free = state.speed > 0 ? input.clearAhead : input.clearBehind
   if (free !== undefined) {
-    const limit = Math.sqrt(2 * 11 * Math.max(0, free - 0.3))
+    const limit = stoppable(free)
     state.speed = clamp(state.speed, -limit, limit)
   }
   if (state.speed > 0.05) state.gear = 'D'
@@ -167,6 +167,9 @@ function driveSubstep(state: DrivingState, input: DrivingInput, dt: number) {
   state.position = carPoint({ position, yaw: state.yaw }, 0, WHEELBASE / 2, 0)
   settleChassis(state, (state.speed - before) / dt, input, dt)
 }
+
+/** The most m/s from which the brakes stop the car a hand's breadth before the end of `free` metres. */
+const stoppable = (free: number) => Math.sqrt(2 * 11 * Math.max(0, free - 0.3))
 
 type Substep = (next: DrivingState, dt: number) => void
 
@@ -364,14 +367,18 @@ export function sampleArrival(route: ArrivalWaypoint[], distance: number): Arriv
   return { x, z, yaw, curvature: mix('curvature'), distance, speed: mix('speed') }
 }
 
-/** Glides along the route; on arrival the car is in park and the phase is back to 'driving'. */
+/**
+ * Glides along the route, as far as it is free; on arrival the car is in park and the phase is back
+ * to 'driving'.
+ */
 export function stepAutoArrival(
   state: DrivingState,
   route: ArrivalWaypoint[],
   delta: number,
-  ground: GroundSample = {},
+  { clearAhead = Number.POSITIVE_INFINITY, ...ground }: GroundSample & { clearAhead?: number } = {},
 ): DrivingState {
   const total = route.at(-1)!.distance
+  const end = state.arrivalDistance + clearAhead
   return substeps(state, delta, (next, dt) => {
     if (next.phase !== 'auto-arriving') return settleChassis(next, 0, ground, dt)
     const before = next.speed
@@ -380,7 +387,8 @@ export function stepAutoArrival(
     // Exact fade law near the stop: the linear blend of samples would hold a crawl there.
     const target = left < 2 ? Math.min(cruise + 0.05, 1.15 * left ** (2 / 3)) : cruise
     const speed = toward(before, target, (before > target ? 4 : 2.8) * dt)
-    next.speed = Math.max(Math.min(0.03, left / dt), speed)
+    const free = stoppable(end - next.arrivalDistance)
+    next.speed = Math.min(Math.max(Math.min(0.03, left / dt), speed), free)
     next.arrivalDistance = Math.min(total, next.arrivalDistance + next.speed * dt)
     const point = sampleArrival(route, next.arrivalDistance)
     next.position = [point.x, next.position[1], point.z]

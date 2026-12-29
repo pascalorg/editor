@@ -38,6 +38,7 @@ import {
   stepAutoArrival,
   WHEELBASE,
 } from './driving-physics'
+import { createSelfDriving } from './self-driving'
 
 /** The portal of a garage below its house: 4.4 x 2.75 m in the wall at x = 14, its sill 32.4 m up. */
 const PORTAL = { width: 4.4, height: 2.75 }
@@ -321,5 +322,38 @@ describe('the way into a garage below the house', () => {
     expect(kmh.get(24.45)).toBeLessThan(22)
     expect(kmh.get(14)).toBeLessThan(13)
     expect(kmh.get(12)).toBeLessThan(10)
+  })
+
+  test('is driven to its end by a car that stops for the door until it is all the way up', () => {
+    const scene = new Scene()
+    const solid = (x0: number, z0: number, x1: number, z1: number) => {
+      const box = new Mesh(new BoxGeometry(x1 - x0, 3, z1 - z0), new MeshBasicMaterial())
+      box.position.set((x0 + x1) / 2, 32.4 + 1.5, (z0 + z1) / 2)
+      scene.add(box)
+      return box
+    }
+    for (const [x0, z0, x1, z1] of Object.values(IN_THE_GARAGE)) solid(x0, z0, x1, z1)
+    const door = solid(13.95, 0.05, 14.05, 4.35)
+    scene.updateMatrixWorld(true)
+    const itself = createSelfDriving(
+      route,
+      createProbe(scene, null, [], () => undefined),
+    )
+    const { x, z, yaw } = route[0]!
+    let state = createDrivingState({ position: [x, 32.4, z], yaw }, 'auto-arriving')
+    let opening = 0
+    for (let i = 0; i < 3600 && state.phase === 'auto-arriving'; i++) {
+      state = itself.step(state, 1 / 60, {})
+      const [cx, , cz] = state.position
+      if (cz < 0) continue
+      if (opening || isComingTo(carAt(cx, 32.4, cz, state.yaw), portal, PORTAL))
+        opening += 1000 / 60
+      if (opening < OPENING_MS) expect(cx - HALF_LENGTH).toBeGreaterThan(14.05)
+      else door.position.y = 40
+      door.updateMatrixWorld(true)
+    }
+    expect(state).toMatchObject({ phase: 'driving', gear: 'P' })
+    expect(state.position[0]).toBeCloseTo(9.4, 2)
+    expect(state.position[2]).toBeCloseTo(1.8, 2)
   })
 })
