@@ -5,6 +5,7 @@ import { createProbe } from './drive-probe'
 import {
   buildArrivalWaypoints,
   type CarPose,
+  carPoint,
   createDrivingState,
   type DrivingState,
   type Point,
@@ -44,8 +45,15 @@ type Probe = ReturnType<typeof createProbe>
 
 /** Half a car, from its middle to its bumper. */
 const TO_BUMPER = 2.38
+/** How far north the car comes: to the corner of a bumper that is first there. */
+const reaches = (car: CarPose) =>
+  Math.min(
+    ...[-0.99, 0.99].flatMap((side) =>
+      [-TO_BUMPER, TO_BUMPER].map((ahead) => carPoint(car, side, ahead, 0)[2]),
+    ),
+  )
 /** How far its driver gets, and how high, on one pedal. */
-function pedal(from: CarPose, probe: Probe, way: 1 | -1, seconds = 2, dt = 1 / 60) {
+function pedal(from: CarPose, probe: Probe, way: 1 | -1, seconds = 2, dt = 1 / 60, boost = false) {
   let state = createDrivingState(from)
   let highest = state.position[1]
   for (let i = 0; i < seconds / dt; i++) {
@@ -53,7 +61,7 @@ function pedal(from: CarPose, probe: Probe, way: 1 | -1, seconds = 2, dt = 1 / 6
       way > 0
         ? { clearAhead: probe.clearance(state, 1) }
         : { clearBehind: probe.clearance(state, -1) }
-    const pedals = { throttle: way > 0 ? 1 : 0, brake: way > 0 ? 0 : 1, steer: 0 }
+    const pedals = { throttle: way > 0 ? 1 : 0, brake: way > 0 ? 0 : 1, steer: 0, boost }
     state = stepDrivingPhysics(state, { ...pedals, ...clear, ...probe.ground(state) }, dt)
     highest = Math.max(highest, state.position[1])
   }
@@ -202,16 +210,16 @@ describe('a wall as low as a bench', () => {
       for (const dt of [1 / 60, 0.1]) {
         // The floor is looked at every 0.2 m: a thin wall may be between two of them.
         for (const z of [18.95, 19, 19.05, 19.1, 19.15]) {
-          const face = z + thick / 2 + TO_BUMPER
+          const face = z + thick / 2
           const wall = low(up, thick, z)
           const { state, heights, probe } = arrive(HOME, [DRIVEWAY, wall], { dt, compiled })
           expect(state).toMatchObject({ phase: 'driving', gear: 'P', speed: 0 })
-          expect(state.position[2]).toBeGreaterThan(face)
-          expect(state.position[2]).toBeLessThan(face + 1)
+          expect(reaches(state)).toBeGreaterThan(face)
+          expect(reaches(state)).toBeLessThan(face + 1)
           expect(Math.max(...heights)).toBeLessThan(0.01)
 
           const pushed = pedal(state, probe, 1, 3, dt)
-          expect(pushed.state.position[2]).toBeGreaterThan(face)
+          expect(reaches(pushed.state)).toBeGreaterThan(face)
           expect(pushed.highest).toBeLessThan(0.01)
           const back = pedal(state, probe, -1, 3, dt)
           expect(back.state.position[2]).toBeGreaterThan(state.position[2] + 2)
@@ -226,12 +234,17 @@ describe('a wall as low as a bench', () => {
   ] as const)('stops its driver at any speed, %s', (_, way) => {
     for (const dt of [1 / 60, 0.1]) {
       for (const [up, thick] of cases) {
-        for (const from of [23, 40, 70]) {
+        for (const [from, boost] of [
+          [23, false],
+          [40, false],
+          [70, false],
+          [85, true],
+        ] as const) {
           const { probe } = place([{ ...DRIVEWAY, z: [-4, 90] }, low(up, thick)])
           const pose: CarPose = { position: [-4, 0, from], yaw: way > 0 ? 0 : Math.PI }
-          const { state, highest } = pedal(pose, probe, way, 14, dt)
-          expect(state.position[2]).toBeGreaterThan(19 + thick / 2 + TO_BUMPER)
-          expect(state.position[2]).toBeLessThan(19 + thick / 2 + TO_BUMPER + 1)
+          const { state, highest } = pedal(pose, probe, way, 16, dt, boost)
+          expect(reaches(state)).toBeGreaterThan(19 + thick / 2)
+          expect(reaches(state)).toBeLessThan(19 + thick / 2 + 1)
           expect(highest).toBeLessThan(0.01)
         }
       }
