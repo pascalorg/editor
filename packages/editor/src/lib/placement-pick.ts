@@ -496,6 +496,8 @@ export function pickAround(args: {
   }
   // On a shelf or a wall a node stays on the one it is on: the plan tells no other height.
   const own = held?.carries ? heldBy(node, nodes) : undefined
+  // A side fixed by its parent (without a separate binding) slides on that parent in plan.
+  if (plan && own && held?.facing === 'side' && !binding && !opens) return at(own, undefined)
   if (
     own &&
     (held?.facing === 'up' || (binding && held?.facing !== 'slope')) &&

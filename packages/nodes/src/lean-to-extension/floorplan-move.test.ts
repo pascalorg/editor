@@ -8,18 +8,37 @@ import {
   nodeRegistry,
   registerNode,
   SlabNode,
-  useLiveNodeOverrides,
+  surfaceOf,
   WallNode,
 } from '@pascal-app/core'
 import { useEditor, useInteractionScope } from '@pascal-app/editor'
 import { leanToExtensionDefinition } from './definition'
-import { leanToFloorplanMoveTarget } from './floorplan-move'
+import { leanToPlacement } from './fit'
 import { resolveLeanToSlabEdgePlacement } from './placement'
 
 afterEach(() => {
   useInteractionScope.getState().end()
-  useLiveNodeOverrides.getState().clearAll()
 })
+
+function fit(
+  moving: LeanToExtensionNode,
+  nodes: Record<AnyNodeId, AnyNode>,
+  [x, z]: [number, number],
+  alt = true,
+) {
+  const host = nodes[moving.parentId as AnyNodeId] ?? LevelNode.parse({ id: moving.parentId })
+  return leanToPlacement.fit!(moving, {
+    from: moving,
+    nodes,
+    host,
+    surface: surfaceOf(host, 'a', (id) => nodes[id]),
+    point: [x, 0, z],
+    pointer: { at: [x, 0, z] },
+    gridStep: alt ? 0 : useEditor.getState().gridSnapStep,
+    free: alt,
+    turned: (yaw) => yaw,
+  })
+}
 
 describe('lean-to floorplan move snapping', () => {
   test('moves a freestanding canopy freely in plan', () => {
@@ -31,20 +50,11 @@ describe('lean-to floorplan move snapping', () => {
       position: [1, 0, 1],
     })
     const nodes = { [moving.id]: moving } as Record<AnyNodeId, AnyNode>
-    const sceneApi = {
-      get: (id: AnyNodeId) => nodes[id],
-      nodes: () => nodes,
-      markDirty: () => {},
-      update: () => {},
-    } as never
 
-    const session = leanToFloorplanMoveTarget({ node: moving, nodes, sceneApi })
-    session.apply({ planPoint: [3.8, 2.2], modifiers: { altKey: true, shiftKey: false } })
+    const fitted = fit(moving, nodes, [3.8, 2.2], true)
 
-    expect(useLiveNodeOverrides.getState().overrides.get(moving.id)?.position).toEqual([
-      3.8, 0, 0.8250000000000002,
-    ])
-    expect(session.canCommit()).toBe(true)
+    expect(fitted.node?.position).toEqual([3.8, 0, 0.8250000000000002])
+    expect(fitted.refused).toBeUndefined()
   })
 
   test('moves a slab-attached canopy along its host edge', () => {
@@ -87,20 +97,13 @@ describe('lean-to floorplan move snapping', () => {
       slab,
     })!
     const nodes = { ...hostNodes, [moving.id]: moving }
-    const sceneApi = {
-      get: (id: AnyNodeId) => nodes[id],
-      nodes: () => nodes,
-      markDirty: () => {},
-      update: () => {},
-    } as never
 
-    const session = leanToFloorplanMoveTarget({ node: moving, nodes, sceneApi })
-    session.apply({ planPoint: [5, 1], modifiers: { altKey: true, shiftKey: false } })
+    const fitted = fit(moving, nodes, [5, 1], true)
 
-    const preview = useLiveNodeOverrides.getState().overrides.get(moving.id)
+    const preview = fitted.node
     expect(preview?.position).toEqual([5, 0, 0])
     expect(preview?.hostSlabEdgeT).toBeCloseTo(5 / 6, 6)
-    expect(session.canCommit()).toBe(true)
+    expect(fitted.refused).toBeUndefined()
   })
 
   test('connects a side edge while grid mode is active', () => {
@@ -139,12 +142,6 @@ describe('lean-to floorplan move snapping', () => {
       [moving.id]: moving,
       [adjacent.id]: adjacent,
     } as Record<AnyNodeId, AnyNode>
-    const sceneApi = {
-      get: (id: AnyNodeId) => nodes[id],
-      nodes: () => nodes,
-      markDirty: () => {},
-      update: () => {},
-    } as never
 
     useEditor.setState((state) => ({
       gridSnapStep: 0.5,
@@ -158,10 +155,9 @@ describe('lean-to floorplan move snapping', () => {
       view: '2d',
     })
 
-    const session = leanToFloorplanMoveTarget({ node: moving, nodes, sceneApi })
-    session.apply({ planPoint: [3.8, 0], modifiers: { altKey: false, shiftKey: false } })
+    const fitted = fit(moving, nodes, [3.8, 0], false)
 
-    const preview = useLiveNodeOverrides.getState().overrides.get(moving.id)
+    const preview = fitted.node
     expect(preview?.position?.[0]).toBeCloseTo(3.87)
   })
 
@@ -181,17 +177,10 @@ describe('lean-to floorplan move snapping', () => {
       rightOverhang: 0,
     })
     const nodes = { [wall.id]: wall, [moving.id]: moving } as Record<AnyNodeId, AnyNode>
-    const sceneApi = {
-      get: (id: AnyNodeId) => nodes[id],
-      nodes: () => nodes,
-      markDirty: () => {},
-      update: () => {},
-    } as never
 
-    const session = leanToFloorplanMoveTarget({ node: moving, nodes, sceneApi })
-    session.apply({ planPoint: [3.8, 0], modifiers: { altKey: true, shiftKey: false } })
+    const fitted = fit(moving, nodes, [3.8, 0], true)
 
-    const preview = useLiveNodeOverrides.getState().overrides.get(moving.id)
+    const preview = fitted.node
     expect(preview?.position?.[0]).toBeCloseTo(3.8)
   })
 })

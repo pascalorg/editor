@@ -702,7 +702,6 @@ const HEARD_ELSEWHERE: Record<string, [listeners: number, captures: number, why:
   'editor/src/components/editor-2d/floorplan-quick-measure-layer.tsx': [1, 0, 'what it is over'],
   'nodes/src/wall/split-pointer.ts': [3, 0, 'a cut a click'],
   'nodes/src/block/selection.tsx': [1, 0, 'where a cut would go'],
-  'nodes/src/lean-to-extension/floorplan-tool.tsx': [1, 0, 'a corner a click'],
   'nodes/src/measurement/smart-tool.tsx': [1, 0, 'what it is over'],
   'nodes/src/measurement/tool.tsx': [1, 0, 'a point a click'],
   'nodes/src/construction-dimension/floorplan-tool.tsx': [1, 0, 'a point a click'],

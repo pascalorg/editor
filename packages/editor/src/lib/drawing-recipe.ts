@@ -14,6 +14,7 @@ import useEditor from '../store/use-editor'
 import useFenceCurveDraft from '../store/use-fence-curve-draft'
 import usePlacementPreview from '../store/use-placement-preview'
 import type { BrushConsumer, BrushPress } from './brush-gesture'
+import type { DrawingPoint } from './drawing-family'
 import { triggerSFX } from './sfx-bus'
 
 type Point = [number, number]
@@ -44,23 +45,50 @@ export type DrawingRecipeInput<S> = {
 }
 
 type Message = (i18n: PascalI18n) => string
-export type DrawingRecipeReply<S> =
-  /** Nothing changes. `full`: nor will it for any later sample, so the stroke keeps what it has. */
+type StrokeNext<S> = { state: S; points?: readonly Point[] }
+
+type Anchor = { point: DrawingPoint }
+export type LegSample = Anchor & {
+  raw: DrawingPoint
+  view: '2d' | '3d'
+  host?: { id: AnyNodeId; local: DrawingPoint; normal?: DrawingPoint }
+}
+
+export type LegInput<S> = Pick<DrawingRecipeInput<S>, 'parentId' | 'nodes' | 'state'> & {
+  action: 'hover' | 'click' | 'finish' | 'replan'
+  start: Anchor | null
+  points: readonly DrawingPoint[]
+  sample: LegSample | null
+  options: Readonly<Record<string, unknown>>
+  modifiers: DrawingRecipeInput<S>['modifiers'] & { altKey: boolean }
+  /** Stable for this proposal, even when a change adds or removes another part. */
+  id: (kind: string, role: string) => string
+}
+export type LegNext<S> = { state: S; start: Anchor; points: readonly DrawingPoint[] }
+export type LegRecipe<S> = DrawingRecipe<S, LegInput<S>, LegNext<S>>
+
+export type DrawingRecipeReply<S, Next = StrokeNext<S>> = {
+  /** What the views draw when the edit itself would be too much, or is refused. */
+  preview?: DrawingEdit
+} /** Nothing changes. `full`: no later sample can add to this stroke. */ & (
   | { accepted: false; refusal?: Message; full?: boolean }
   | {
       accepted: true
       /** Shown while drawing, and written by a release or a finish; without one those drop it. */
       edit?: DrawingEdit
       /** What the next input goes on from, with the points drawn so far where others may see them. */
-      next: { state: S; points?: readonly Point[] } | null
+      next: Next | null
       /** Said beside the cursor until the next accepted input. */
       notice?: Message
       /** Written, it ends the tool. */
       leave?: boolean
     }
+)
 
-/** How a kind is drawn by one held stroke: a pure answer to each input. The tool does the rest. */
-export type DrawingRecipe<S = unknown> = (input: DrawingRecipeInput<S>) => DrawingRecipeReply<S>
+/** A pure answer to each input. The drawing family owns the gesture. */
+export type DrawingRecipe<S = unknown, Input = DrawingRecipeInput<S>, Next = StrokeNext<S>> = (
+  input: Input,
+) => DrawingRecipeReply<S, Next>
 
 /** Drawn by one held stroke, while the kind's `toolReady` says no to an outline. */
 export type DrawingStrokeExtension = {

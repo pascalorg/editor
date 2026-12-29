@@ -32,7 +32,7 @@ import {
   canCycleSnappingModeShortcut,
   canRunGlobalRotationShortcut,
   hasSceneKeyboardFocus,
-  isToolOwnedCanopyForm,
+  isToolChoice,
   isToolOwnedRotation,
   markToolCancelConsumed,
   openItemCatalogFromShortcut,
@@ -162,7 +162,7 @@ describe('rotation shortcut ownership', () => {
   })
   afterEach(() => restoreRegistry())
   /** A kind placed with the pointer, whose placement turns what is held. */
-  const placeable = (kind: 'item' | 'stair' | 'elevator') =>
+  const placeable = (kind: string, toolChoices: unknown[] = []) =>
     registerNode({
       kind,
       schemaVersion: elementBaseKind(kind)?.version ?? 1,
@@ -172,6 +172,7 @@ describe('rotation shortcut ownership', () => {
       defaults: () => ({}),
       capabilities: {},
       placement: { goesOn: [] },
+      toolChoices,
     } as never)
 
   test('does not reserve R and T for an armed item tool without a placement item', () => {
@@ -191,6 +192,7 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves R and T to the active lean-to placement tool', () => {
+    placeable('lean-to-extension', [{ key: 'F', patches: [{ canopyForm: 'mono' }] }])
     useEditor.getState().armToolMode({ mode: 'build', tool: 'lean-to-extension' })
 
     expect(isToolOwnedRotation()).toBe(true)
@@ -213,6 +215,7 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves R and T to a moving lean-to extension', () => {
+    placeable('lean-to-extension')
     const leanTo = { id: 'lean_to_moving', type: 'lean-to-extension' } as unknown as AnyNode
     useInteractionScope.getState().begin({
       kind: 'moving',
@@ -226,11 +229,12 @@ describe('rotation shortcut ownership', () => {
   })
 
   test('leaves F to the active lean-to placement tool', () => {
+    placeable('lean-to-extension', [{ key: 'F', patches: [{ canopyForm: 'mono' }] }])
     useEditor.getState().armToolMode({ mode: 'build', tool: 'lean-to-extension' })
 
-    expect(isToolOwnedCanopyForm()).toBe(true)
+    expect(isToolChoice('f')).toBe(true)
     useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
-    expect(isToolOwnedCanopyForm()).toBe(false)
+    expect(isToolChoice('f')).toBe(false)
   })
 })
 

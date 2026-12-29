@@ -601,6 +601,10 @@ export {
   type DrawingRecipe,
   type DrawingRecipeReply,
   type DrawingStrokeExtension,
+  type LegInput,
+  type LegNext,
+  type LegRecipe,
+  type LegSample,
   recipeStroke,
 } from './lib/drawing-recipe'
 export {

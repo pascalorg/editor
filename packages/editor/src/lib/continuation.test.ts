@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { LeanToExtensionNode, nodeRegistry, registerNode } from '@pascal-app/core'
 import {
   CONTINUATION_PROFILES,
   continuationContextOf,
@@ -6,10 +7,24 @@ import {
   nextContinuation,
   nextShape,
 } from './continuation'
+import { DRAWING_OUTLINE_EXTENSION_KEY } from './drawing-outline-extension'
 
 describe('canopy continuation', () => {
   test('maps the canopy tool to its own single and continuous profile', () => {
-    expect(continuationContextOf('lean-to-extension')).toBe('canopy')
+    const restore = nodeRegistry._snapshot()
+    try {
+      registerNode({
+        kind: 'lean-to-extension',
+        schema: LeanToExtensionNode,
+        schemaVersion: 1,
+        defaults: () => ({}),
+        capabilities: {},
+        extensions: { [DRAWING_OUTLINE_EXTENSION_KEY]: { outlines: [], continues: 'canopy' } },
+      } as never)
+      expect(continuationContextOf('lean-to-extension')).toBe('canopy')
+    } finally {
+      restore()
+    }
     expect(CONTINUATION_PROFILES.canopy.default).toBe('single')
     expect(nextContinuation('canopy', 'single')).toBe('continuous')
     expect(nextContinuation('canopy', 'continuous')).toBe('single')

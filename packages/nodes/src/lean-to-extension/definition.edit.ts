@@ -12,11 +12,13 @@ import {
 } from '@pascal-app/core'
 import {
   clearStructuralElevationGuide,
-  type FloorplanNodeExtension,
+  DRAWING_OUTLINE_EXTENSION_KEY,
+  type DrawingOutlineExtension,
   publishResolvedElevationGuide,
 } from '@pascal-app/editor'
+import { drawLeanTo } from './draw-recipe'
+import { leanToPlacement } from './fit'
 import { leanToResizeAffordance, leanToRotateAffordance } from './floorplan-affordances'
-import { leanToFloorplanMoveTarget } from './floorplan-move'
 import {
   leanToWallLocalPose,
   resolveLeanToEdgeSnapTargets,
@@ -174,7 +176,11 @@ function highEdgeHeightHandle(): HandleDescriptor<LeanToExtensionNode> {
     connectionSnap: resolveHighEdgeConnectionSnap,
     apply: highEdgeHeightPatch,
     previewOverrides: (node, newValue, sceneApi) =>
-      leanToManagedPreviewOverrides(node, highEdgeHeightPatch(node, newValue, sceneApi), sceneApi),
+      leanToManagedPreviewOverrides(
+        node,
+        highEdgeHeightPatch(node, newValue, sceneApi),
+        sceneApi.nodes(),
+      ),
     onDrag: publishAdjacentHeightGuide,
     onDragEnd: (node) => clearStructuralElevationGuide(node.id),
     placement: {
@@ -213,7 +219,7 @@ function pitchHandle(): HandleDescriptor<LeanToExtensionNode> {
     currentValue: (node) => resolveLeanToLayout(node).lowEdgeHeight,
     apply: (node, lowEdgeHeight) => pitchPatch(node, lowEdgeHeight),
     previewOverrides: (node, lowEdgeHeight, sceneApi) =>
-      leanToManagedPreviewOverrides(node, pitchPatch(node, lowEdgeHeight), sceneApi),
+      leanToManagedPreviewOverrides(node, pitchPatch(node, lowEdgeHeight), sceneApi.nodes()),
     placement: {
       position: (node) => {
         const layout = resolveLeanToLayout(node)
@@ -306,7 +312,7 @@ function spanHandle(side: 'left' | 'right'): HandleDescriptor<LeanToExtensionNod
     },
     apply: (node, span, sceneApi) => spanPatch(node, span, side, sceneApi),
     previewOverrides: (node, span, sceneApi) =>
-      leanToManagedPreviewOverrides(node, spanPatch(node, span, side, sceneApi), sceneApi),
+      leanToManagedPreviewOverrides(node, spanPatch(node, span, side, sceneApi), sceneApi.nodes()),
     visible: (node) => node.hostKind !== 'conical-roof',
     placement: {
       position: (node) => {
@@ -353,7 +359,7 @@ function circularRadiusHandle(side: 'left' | 'right'): HandleDescriptor<LeanToEx
       const entries: Array<readonly [AnyNodeId, Partial<AnyNode>]> = host
         ? [[host.id as AnyNodeId, { width: radius * 2, depth: radius * 2 }]]
         : []
-      entries.push(...leanToManagedPreviewOverrides(node, patch, sceneApi))
+      entries.push(...leanToManagedPreviewOverrides(node, patch, sceneApi.nodes()))
       return entries
     },
     commit: (node, patch, sceneApi) => {
@@ -438,23 +444,29 @@ import type { NodeEditContribution } from '../definition-contributions'
 export const leanToExtensionEditContribution: NodeEditContribution<typeof LeanToExtensionNode> = {
   snapProfile: 'structural',
   extensions: {
-    'pascal:editor/floorplan': {
-      tool: () => import('./floorplan-tool'),
-    } satisfies FloorplanNodeExtension<LeanToExtensionNode>,
+    [DRAWING_OUTLINE_EXTENSION_KEY]: {
+      outlines: [],
+      recipe: drawLeanTo,
+      continues: 'canopy',
+    } satisfies DrawingOutlineExtension,
   },
   capabilities: {
     paint: leanToPaint,
   },
   parametrics: leanToExtensionParametrics,
   handles: leanToExtensionHandles,
-  floorplanMoveTarget: leanToFloorplanMoveTarget,
+  placement: leanToPlacement,
+  toolChoices: [
+    {
+      key: keyLabel('form'),
+      patches: [{ canopyForm: 'gable' }, { canopyForm: 'butterfly' }, { canopyForm: 'mono' }],
+    },
+  ],
   floorplanAffordances: {
     'lean-to-resize': leanToResizeAffordance,
     'lean-to-rotate': leanToRotateAffordance,
   },
-  affordanceTools: { move: () => import('./move-tool') },
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
   toolHints: [
     {
       key: 'Left click',

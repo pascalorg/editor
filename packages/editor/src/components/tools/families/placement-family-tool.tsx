@@ -44,6 +44,7 @@ import { clearPlacementSurface } from '../../../lib/active-placement-surface'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
 import { selectReleasedNode } from '../../../lib/carried-selection'
 import { commitOrSay } from '../../../lib/commit-or-say'
+import { outlineExtension } from '../../../lib/drawing-outline'
 import {
   familyGroundPoint,
   familySurfacePoint,
@@ -59,6 +60,7 @@ import { createPlacementFamilyGesture, standsWhereProposed } from '../../../lib/
 import { syncPlacementGridSurface } from '../../../lib/placement-grid-surface'
 import {
   type Grip,
+  gripHeight,
   gripOn,
   keepsHeight,
   type Pointer,
@@ -202,15 +204,19 @@ function applyGhostPose(
 }
 
 /** Canvas input adapter. Plan events and mesh hits both feed the family's controller. */
-export default function PlacementFamilyTool() {
+export default function PlacementFamilyTool({ headless = false }: { headless?: boolean } = {}) {
   const tool = useEditor((s) => s.tool)
   const moving = useMovingNode()
+  const scene = useEditor(visibleScene)
+  if (moving && headless !== (scene === '2d') && outlineExtension(moving.type)?.recipe) return null
   const family = (moving ? nodeRegistry.forNode(moving) : nodeRegistry.get(tool ?? ''))?.placement
     ?.family
   if (moving && (family === 'draw-area' || family === 'draw-along-path'))
     return <DrawingFamilyMoveTool />
-  return family === 'draw-area' || family === 'draw-along-path' ? (
-    <DrawingFamilyTool />
+  return family === 'draw-area' ||
+    family === 'draw-along-path' ||
+    (!moving && tool && outlineExtension(tool)?.recipe) ? (
+    <DrawingFamilyTool headless={headless} />
   ) : (
     <SurfacePlacementFamilyTool />
   )
@@ -224,6 +230,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
   const moving = source ?? activeMoving
   const selectedLevelId = useViewer((s) => s.selection.levelId)
   const kind = moving?.type ?? tool
+  const drawn = !!moving && !!outlineExtension(moving.type)?.recipe
   const selectedItem = useEditor((s) => s.selectedItem)
   const toolDefaults = useEditor((s) => (kind ? s.toolDefaults[kind] : undefined))
   const base = kind ? nodeRegistry.get(kind) : undefined
@@ -344,7 +351,15 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const taken = useEditor.getState().placementDragPointer
     /** It stands in the scene: a draft, from a preset or as a copy, goes where a new one does. */
     const stands = !!stored && !isUnplaced(stored.id)
-    const grabbed = stands && (pressDrag || !!taken)
+    // Without a ray or a plan press there is no grasp point to project. A drawing's
+    // fit can still put its centre at the pointer on the very first move.
+    const grabbed =
+      stands &&
+      (pressDrag || !!taken) &&
+      (!drawn ||
+        !!taken?.ray ||
+        scene === '2d' ||
+        (!!taken?.target && viewOf(taken.target) === VIEW_2D))
     const pulled = pressTravel(taken ?? {})
     // Picked up by a click no button is held that a hand could shake: the first pixel carries it.
     // A browser gives a click in whole pixels, and a move in parts of one.
@@ -356,6 +371,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           [native?.clientY, taken?.clientY],
         ].some(([to, from]) => Math.abs(to! - from!) >= 1))
     let grip: Grip | null = null
+    const contact = gripHeight()
     const lifts = !!moving && keepsHeight(node)
     /** Ctrl is still down from the press that took it: it lifts once it is pressed anew. */
     let commanded = !!taken?.command
@@ -492,8 +508,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           landing,
           scope === 'building' ? levelId : next.node.parentId,
         )
-        const rigid = stands && standsWhereProposed(moving)
-        const shape = previewShape(next.node)
+        const rigid = stands && standsWhereProposed(moving, last?.view)
+        // A drawn preview can use its station to bend around the parent surface.
+        const shape = drawn && !rigid ? JSON.stringify(next.node) : previewShape(next.node)
         if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
           shown = { node: next.node, valid: next.valid, rigid, shape }
           setGhost(shown)
@@ -510,7 +527,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       useAlignmentGuides.getState().set(next?.guides ?? [])
       const parent = next?.node.parentId ? nodes[next.node.parentId] : null
       if (next) {
-        usePlacementPreview.getState().setValidity(next.valid, next.reason, reasonAt)
+        usePlacementPreview.getState().setValidity(next.valid, next.reason || null, reasonAt)
         usePlacementPreview.getState().set(
           next.node,
           // The plan draws what the building owns on the level in view, as its stored entries.
@@ -542,7 +559,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         },
       }
       // Shown once, after everyone who hears of the event has proposed.
-      if ((!heard || heard.settled) && !dispatching) queueMicrotask(flush)
+      if ((!heard || heard.settled) && !dispatching) queueMicrotask(schedule)
     }
     let pending: PlacementInput | null = null
     let heard: Heard | null = null
@@ -560,7 +577,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (now) now.settled = true
       const falls = !!now?.floor && !now.taken && !disposed && !committed
       if (falls) now.floor!()
-      flush()
+      schedule()
       if (falls && now.click) answer()
     }
     /** The release and the browser's click are of one press: whichever comes first answers it. */
@@ -578,7 +595,16 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (dispatching) settle()
       dispatching = false
     }
-    const flush = () => {
+    let frame: number | undefined
+    const schedule = () => {
+      if (!drawn) return flush()
+      if (!pending || disposed || committed) return
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined
+        flush()
+      })
+    }
+    const flush = (check = false) => {
       const input = pending
       pending = null
       if (!input || disposed || committed) return
@@ -593,7 +619,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         },
         () => !!controller.proposal()?.valid,
       )
-      running.preview({
+      const propose = check ? controller.check : running.preview
+      propose({
         ...input,
         flipped,
         turn,
@@ -620,8 +647,15 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       // What is shown must be true of the scene as it is now, before anything is written.
       if (aimed?.nodes !== useScene.getState().nodes) again()
       if (lost) return
-      flush()
-      if (committed || !controller.proposal()?.valid || useScene.getState().readOnly) return
+      flush(drawn)
+      if (committed || useScene.getState().readOnly) return
+      if (!controller.proposal()?.valid) {
+        if (drawn && last) {
+          pending = last
+          schedule()
+        }
+        return
+      }
       const written = commitOrSay(() => running?.commit())
       // Someone else's edit since the last preview refuses it: still in hand, with the reason.
       if (running?.active) return
@@ -639,7 +673,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       preview(null)
       if (moving || useEditor.getState().continuationByContext.point !== 'repeat') {
         finish()
-        useViewer.getState().setSelection({ selectedIds })
+        if (!drawn || pressDrag || last?.view === '2d')
+          useViewer.getState().setSelection({ selectedIds })
       } else {
         committed = false
         node = definition.schema.parse({ ...node, id: freshId() }) as AnyNode
@@ -751,6 +786,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           )
         : pick(free)
       if (!picked) return false
+      if (moving && !plan && picked.host?.id === node.parentId && picked.host && family.fit) {
+        const face = surfaceOf(picked.host, picked.feature, (id) => nodes[id])
+        if (face?.facing === 'side') picked.height = contact(picked.point[1])
+      }
       aimed = { pointer, hand, pick, nodes, beyond: picked.beyond }
       const inFrameOf = ({
         refused: _,
@@ -1049,9 +1088,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         space = true
         return
       }
-      const choice = definition.toolChoices?.find(
-        (c) => c.key.toLowerCase() === event.key.toLowerCase(),
-      )
+      const choice =
+        !drawn &&
+        definition.toolChoices?.find((c) => c.key.toLowerCase() === event.key.toLowerCase())
       if (
         choice &&
         Object.entries(choice.when ?? {}).every(
@@ -1158,7 +1197,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const cancel = () => {
       drop()
       finish()
-      selectReleasedNode(moving)
+      if (!drawn || pressDrag) selectReleasedNode(moving)
     }
     /** An edit took back what was shown: it is shown anew, or can no longer be. */
     const meanwhile = (origin: string) => {
@@ -1228,6 +1267,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const cleanup = (clearPreview = true) => {
       disposed = true
+      if (frame !== undefined) cancelAnimationFrame(frame)
       for (const stop of stops.splice(0).reverse()) stop()
       heard = pending = null
       movement.cancel()
@@ -1329,11 +1369,11 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       return
     }
     return cleanup
-  }, [definition, kind, levelId, moving, selectedItem, toolDefaults, scene, heldFields])
-  if (!ghost || !Preview) return null
+  }, [definition, kind, levelId, moving, selectedItem, toolDefaults, scene, heldFields, drawn])
+  if (!ghost || !Preview || (drawn && scene === '2d')) return null
   return (
     <>
-      <PlacementFloorProjection ref={ghostProjection} />
+      {!drawn && <PlacementFloorProjection ref={ghostProjection} />}
       {ghost.rigid ? (
         !ghost.valid && <RefusedOverlay id={ghost.node.id} />
       ) : (

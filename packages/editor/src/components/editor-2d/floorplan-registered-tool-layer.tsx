@@ -4,6 +4,7 @@ import { type AnyNode, createSceneApi, nodeRegistry, useScene } from '@pascal-ap
 import { useViewer } from '@pascal-app/viewer'
 import { type ComponentType, lazy, Suspense, useCallback, useMemo } from 'react'
 import { useRegisteredToolEnabled } from '../../hooks/use-registered-tool-enabled'
+import { outlineExtension } from '../../lib/drawing-outline'
 import { strokeExtension } from '../../lib/drawing-recipe'
 import {
   type FloorplanToolContext,
@@ -24,12 +25,14 @@ import useInteractionScope, {
   useMovingNode,
   useReshapingNode,
 } from '../../store/use-interaction-scope'
+import { visibleScene } from '../../store/view-layout'
 import { DrawingFamilyMoveTool } from '../tools/families/drawing-family-move-tool'
 import {
   DrawingFamilyPlanPreview,
   DrawingFamilyTool,
   useDrawingFamilyReady,
 } from '../tools/families/drawing-family-tool'
+import PlacementFamilyTool from '../tools/families/placement-family-tool'
 import { PlanStroke } from '../tools/families/stroke-tool'
 
 type Loader = () => Promise<{ default: ComponentType<FloorplanToolContext> }>
@@ -101,10 +104,17 @@ export function FloorplanRegisteredToolLayer() {
   // A kind that is not drawing its outline (a lawn set to paint) is drawn by a held stroke.
   const drawingReady = useDrawingFamilyReady(nodeRegistry.get(tool ?? ''))
   const newHole = useDrawnHole()
+  const scene = useEditor(visibleScene)
+  if (moving && scene === '2d' && outlineExtension(moving.type)?.recipe)
+    return <PlacementFamilyTool headless />
   if (moving && movesAsDrawing(moving)) return <DrawingFamilyMoveTool headless />
   if (
     newHole ||
-    (mode === 'build' && drawingReady && (drawing === 'draw-area' || drawing === 'draw-along-path'))
+    (mode === 'build' &&
+      drawingReady &&
+      (drawing === 'draw-area' ||
+        drawing === 'draw-along-path' ||
+        (tool && outlineExtension(tool)?.recipe)))
   )
     return (
       <>

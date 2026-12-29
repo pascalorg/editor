@@ -276,13 +276,18 @@ export const isToolOwnedRotation = () => {
     (editor.mode === 'build' && editor.tool && nodeRegistry.get(editor.tool)?.placement)
   )
     return true
-  if (moving?.type === 'lean-to-extension') return true
-  return isToolOwnedCanopyForm()
+  return false
 }
 
-export const isToolOwnedCanopyForm = () => {
-  const editor = useEditor.getState()
-  return editor.mode === 'build' && editor.tool === 'lean-to-extension'
+export function isToolChoice(key: string) {
+  const { mode, tool } = useEditor.getState()
+  return (
+    mode === 'build' &&
+    !!tool &&
+    !!nodeRegistry
+      .get(tool)
+      ?.toolChoices?.some((choice) => choice.key.toLowerCase() === key.toLowerCase())
+  )
 }
 
 export const canRunGlobalRotationShortcut = () =>
@@ -521,7 +526,7 @@ export const useKeyboard = ({
         e.preventDefault()
       } else if (e.key === 'f' && !e.metaKey && !e.ctrlKey) {
         if (isVersionPreviewMode) return
-        if (isToolOwnedCanopyForm()) return
+        if (isToolChoice('f')) return
         e.preventDefault()
         openItemCatalogFromShortcut()
       } else if (e.key === 'z' && !e.metaKey && !e.ctrlKey) {

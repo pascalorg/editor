@@ -98,7 +98,7 @@ export function faceOf(
   const surface =
     surfaces.find(({ endless }) => endless) ??
     surfaces
-      .filter((surface) => surfaceMeets(surface, needs) && linked(surface))
+      .filter((surface) => surfaceMeets(surface, needs) && (!cutsHost(needs) || linked(surface)))
       .reduce<Surface | undefined>((a, b) => (a && away(a) <= away(b) ? a : b), undefined)
   if (!surface) return
   if (cutsHost(needs) && 'position' in node && Array.isArray(node.position))
@@ -212,6 +212,15 @@ function leaves(
 /** Moved at its own height, no surface takes it: the pointer moves it in plan, Ctrl lifts it. */
 export const keepsHeight = (node: AnyNode) =>
   !!nodeRegistry.forNode(node)?.capabilities?.movable?.preserveLevelAndElevation
+
+/** Height on an upright face is measured from the first contact, even on a menu pickup. */
+export function gripHeight() {
+  let first: number | undefined
+  return (height: number) => {
+    first ??= height
+    return height - first
+  }
+}
 
 export type Grip = ReturnType<typeof gripOn>
 

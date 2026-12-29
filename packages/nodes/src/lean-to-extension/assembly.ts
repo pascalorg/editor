@@ -413,15 +413,19 @@ export function resolveLeanToPostBaseYAtLocalPosition(
   return headless ? withHeadlessSpatialGrid(nodes, computeBaseY) : computeBaseY()
 }
 
+type PartId = (kind: string, role: string) => string
+
 export function createManagedLeanToPost(
   leanTo: LeanToExtensionNode,
   index: number,
   side: LeanToPostSide = 'low',
+  id?: PartId,
 ): ColumnNodeType {
   const { label: _label, ...preset } = COLUMN_PRESETS.squarePillar
   const sideName =
     side === 'high' ? (isDualSlopeLeanToCanopy(leanTo.canopyForm) ? 'Opposite ' : 'High ') : ''
   return ColumnNode.parse({
+    id: id?.('column', `${side}-post/${index}`),
     ...preset,
     ...leanToPostLayoutPatch(leanTo, index, 0, 0, side),
     name: `Lean-to ${sideName}Post ${index + 1}`,
@@ -444,9 +448,11 @@ export function createManagedLeanToPost(
 export function createManagedLeanToCornerPost(
   leanTo: LeanToExtensionNode,
   joint: LeanToCornerJoint,
+  id?: PartId,
 ): ColumnNodeType {
   const { label: _label, ...preset } = COLUMN_PRESETS.squarePillar
   return ColumnNode.parse({
+    id: id?.('column', `corner/${joint.side}`),
     ...preset,
     ...leanToCornerPostLayoutPatch(leanTo, joint),
     name: `Lean-to ${joint.side === 'left' ? 'Left' : 'Right'} Corner Post`,
@@ -470,10 +476,12 @@ export function createManagedLeanToCanopyCornerPost(
   leanTo: LeanToExtensionNode,
   joint: FreestandingCanopyJoint,
   side: LeanToPostSide,
+  id?: PartId,
 ): ColumnNodeType {
   const { label: _label, ...preset } = COLUMN_PRESETS.squarePillar
   const sideName = side === 'high' ? ' Opposite' : ''
   return ColumnNode.parse({
+    id: id?.('column', `${side}-corner/${joint.side}`),
     ...preset,
     ...leanToCanopyCornerPostLayoutPatch(leanTo, joint, side),
     name: `Canopy ${joint.side === 'left' ? 'Left' : 'Right'}${sideName} Joint Post`,
@@ -756,6 +764,7 @@ export function leanToGutterLayoutPatch(
   gutter?: GutterNodeType,
   nodes?: Record<string, AnyNode>,
   drainageSide: LeanToDrainageSide = 'primary',
+  id?: PartId,
 ): Pick<
   GutterNodeType,
   | 'position'
@@ -778,7 +787,10 @@ export function leanToGutterLayoutPatch(
     dualSlope || drainageSide === 'primary' ? segment.depth / 2 : -segment.depth / 2,
   )
   const existingOutlet = gutter?.outlets[0]
-  const outletId = existingOutlet?.id ?? generateId('outlet')
+  const outletId =
+    existingOutlet?.id ??
+    (id?.('outlet', drainageSide) as `outlet_${string}` | undefined) ??
+    generateId('outlet')
   const wall =
     leanTo.parentId && isNativeWall(nodes?.[leanTo.parentId])
       ? (nodes[leanTo.parentId] as WallNode)
@@ -966,6 +978,7 @@ export function createManagedLeanToRoofSegment(
   roofId: RoofNodeType['id'],
   plane: LeanToRoofPlane = 'primary',
   nodes?: Record<string, AnyNode>,
+  id?: PartId,
 ): RoofSegmentNodeType {
   const canopyForm = resolveLeanToLayout(leanTo).canopyForm
   const name =
@@ -977,6 +990,7 @@ export function createManagedLeanToRoofSegment(
           : 'Canopy Butterfly Left Roof'
         : 'Lean-to Shed Roof'
   return RoofSegmentNode.parse({
+    id: id?.('roof-segment', plane),
     ...leanToRoofSegmentLayoutPatch(leanTo, nodes, plane),
     name,
     parentId: roofId,
@@ -988,13 +1002,16 @@ export function createManagedLeanToDrainagePair(
   leanTo: LeanToExtensionNode,
   drainageSide: LeanToDrainageSide,
   nodes?: Record<string, AnyNode>,
+  id?: PartId,
 ): { gutter: GutterNodeType; downspout: DownspoutNodeType } {
   const gutter = GutterNode.parse({
-    ...leanToGutterLayoutPatch(segment, leanTo, undefined, nodes, drainageSide),
+    id: id?.('gutter', drainageSide),
+    ...leanToGutterLayoutPatch(segment, leanTo, undefined, nodes, drainageSide, id),
     name: drainageSide === 'opposite' ? 'Canopy Opposite Gutter' : 'Lean-to Gutter',
     parentId: segment.id,
   })
   const downspout = DownspoutNode.parse({
+    id: id?.('downspout', drainageSide),
     ...leanToDownspoutLayoutPatch(segment, gutter, leanTo),
     name: drainageSide === 'opposite' ? 'Canopy Opposite Downspout' : 'Lean-to Downspout',
     parentId: segment.id,
@@ -1014,9 +1031,11 @@ export function createManagedLeanToRoofAssembly(
   leanTo: LeanToExtensionNode,
   hostRoof?: RoofNodeType,
   nodes?: Record<string, AnyNode>,
+  id?: PartId,
 ): LeanToRoofAssembly {
   const canopyForm = resolveLeanToLayout(leanTo).canopyForm
   const roof = RoofNode.parse({
+    id: id?.('roof', 'roof'),
     ...(hostRoof && leanTo.matchHostRoofMaterial !== false
       ? leanToRoofMaterialPatch(hostRoof)
       : {}),
@@ -1026,14 +1045,20 @@ export function createManagedLeanToRoofAssembly(
     rotation: 0,
     metadata: managedMetadata(leanTo, 'roof'),
   })
-  const segment = createManagedLeanToRoofSegment(leanTo, roof.id, 'primary', nodes)
+  const segment = createManagedLeanToRoofSegment(leanTo, roof.id, 'primary', nodes, id)
   const oppositeSegment = isDualSlopeLeanToCanopy(canopyForm)
-    ? createManagedLeanToRoofSegment(leanTo, roof.id, 'opposite', nodes)
+    ? createManagedLeanToRoofSegment(leanTo, roof.id, 'opposite', nodes, id)
     : undefined
-  const { gutter, downspout } = createManagedLeanToDrainagePair(segment, leanTo, 'primary', nodes)
+  const { gutter, downspout } = createManagedLeanToDrainagePair(
+    segment,
+    leanTo,
+    'primary',
+    nodes,
+    id,
+  )
   const opposite =
     canopyForm === 'gable' && oppositeSegment
-      ? createManagedLeanToDrainagePair(oppositeSegment, leanTo, 'opposite', nodes)
+      ? createManagedLeanToDrainagePair(oppositeSegment, leanTo, 'opposite', nodes, id)
       : undefined
 
   return {
@@ -1059,6 +1084,7 @@ export function createLeanToAssembly(
   leanTo: LeanToExtensionNode,
   hostRoof?: RoofNodeType,
   nodes?: Record<string, AnyNode>,
+  id?: PartId,
 ): {
   extension: LeanToExtensionNode
   roof: RoofNodeType
@@ -1069,7 +1095,7 @@ export function createLeanToAssembly(
   posts: ColumnNodeType[]
   children: AnyNode[]
 } {
-  const roofAssembly = createManagedLeanToRoofAssembly(leanTo, hostRoof, nodes)
+  const roofAssembly = createManagedLeanToRoofAssembly(leanTo, hostRoof, nodes, id)
   const wall =
     leanTo.parentId && isNativeWall(nodes?.[leanTo.parentId])
       ? (nodes[leanTo.parentId] as WallNode)
@@ -1077,20 +1103,20 @@ export function createLeanToAssembly(
   const cornerJoints = resolveLeanToCornerJoints(leanTo, wall, nodes)
   const canopyJoints = resolveFreestandingCanopyJoints(leanTo, nodes)
   const posts = resolveLeanToCanopyPostIndexes(leanTo, cornerJoints, canopyJoints, 'low').map(
-    (index) => createManagedLeanToPost(leanTo, index, 'low'),
+    (index) => createManagedLeanToPost(leanTo, index, 'low', id),
   )
   for (const joint of Object.values(cornerJoints)) {
     if (
       joint?.sharedPostOwner &&
       !isLeanToPostOmitted(leanTo, 'low', leanToCornerPostIndex(joint.side))
     ) {
-      posts.push(createManagedLeanToCornerPost(leanTo, joint))
+      posts.push(createManagedLeanToCornerPost(leanTo, joint, id))
     }
   }
   if (leanTo.highSideMode === 'independent-high-beam') {
     posts.push(
       ...resolveLeanToCanopyPostIndexes(leanTo, cornerJoints, canopyJoints, 'high').map((index) =>
-        createManagedLeanToPost(leanTo, index, 'high'),
+        createManagedLeanToPost(leanTo, index, 'high', id),
       ),
     )
   }
@@ -1100,7 +1126,7 @@ export function createLeanToAssembly(
       leanTo.highSideMode === 'independent-high-beam' ? ['low', 'high'] : ['low']
     for (const side of sides) {
       if (isLeanToPostOmitted(leanTo, side, leanToCornerPostIndex(joint.side))) continue
-      posts.push(createManagedLeanToCanopyCornerPost(leanTo, joint, side))
+      posts.push(createManagedLeanToCanopyCornerPost(leanTo, joint, side, id))
     }
   }
   const children: AnyNode[] = [

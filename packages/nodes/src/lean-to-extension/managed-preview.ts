@@ -1,4 +1,4 @@
-import type { AnyNode, AnyNodeId, LeanToExtensionNode, SceneApi } from '@pascal-app/core'
+import type { AnyNode, AnyNodeId, LeanToExtensionNode } from '@pascal-app/core'
 import { isNativeColumn, isNativeWall } from '@pascal-app/core'
 import {
   isManagedLeanToNode,
@@ -24,10 +24,9 @@ import { isDualSlopeLeanToCanopy } from './layout'
 export function leanToManagedPreviewOverrides(
   node: LeanToExtensionNode,
   patch: Partial<LeanToExtensionNode>,
-  sceneApi: SceneApi,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
 ): ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]> {
   const next = { ...node, ...patch } as LeanToExtensionNode
-  const nodes = sceneApi.nodes() as Record<AnyNodeId, AnyNode>
   const entries: Array<readonly [AnyNodeId, Partial<AnyNode>]> = []
 
   const wall = next.parentId ? nodes[next.parentId as AnyNodeId] : undefined

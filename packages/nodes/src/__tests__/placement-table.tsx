@@ -290,6 +290,8 @@ export const PLACED: Placed[] = builtinPlugin.nodes.flatMap(
       : [],
 )
 
+const frames = new Map<number, FrameRequestCallback>()
+let serial = 0
 let restore: () => void
 let mountedTool: Awaited<ReturnType<typeof create>> | null = null
 function setUp() {
@@ -315,8 +317,13 @@ function setUp() {
       cancelAnimationFrame() {},
     }),
     document: { body: { style: {} }, querySelector: () => null },
-    requestAnimationFrame: () => 0,
-    cancelAnimationFrame() {},
+    requestAnimationFrame(callback: FrameRequestCallback) {
+      frames.set(++serial, callback)
+      return serial
+    },
+    cancelAnimationFrame(id: number) {
+      frames.delete(id)
+    },
   })
   const labels = spyOn(Html as unknown as { render: () => null }, 'render').mockReturnValue(null)
   const restoreRegistry = nodeRegistry._snapshot()
@@ -326,6 +333,7 @@ function setUp() {
     registerNode({ ...definition, preview: async () => ({ default: () => null }) } as never)
   publishCameraPose({ position: [10, 8, 0], target: [0, 0, 0], projection: 'perspective' })
   restore = () => {
+    frames.clear()
     restoreRegistry()
     performance.now = now
     labels.mockRestore()
@@ -400,7 +408,7 @@ async function mount(view: View, armed: Placed | null, snap: 'grid' | 'lines' = 
       <>
         <Keyboard />
         {!draws ? (
-          <PlacementFamilyTool />
+          <PlacementFamilyTool headless={view === '2d'} />
         ) : armed ? (
           <DrawingFamilyTool headless />
         ) : (
@@ -467,8 +475,17 @@ export async function point(
             },
       )
     }
+    if (view === '2d' && recipeOf(useEditor.getState().tool ?? ''))
+      Object.assign(event, {
+        screenProjection: { pointer: [0, 0], localToScreen: [1, 0, 0, 1, 0, 0] },
+      })
     emitter.emit(`grid:${what}`, event as never)
   })
+  const kind = getMovingNode()?.type ?? useEditor.getState().tool
+  if (what === 'move' && kind && recipeOf(kind))
+    await act(async () => {
+      for (const [id, paint] of [...frames]) if (frames.delete(id)) paint(0)
+    })
 }
 const key = (what: 'keydown' | 'keyup', key: string) =>
   act(async () => {
@@ -492,6 +509,18 @@ const tail = (id: string) => id.slice(id.indexOf('_') + 1)
 /** A node as the table tells it: rounded, and made-up ids named after the order they came in. */
 function plain(node: AnyNode, made: readonly string[]): Fields {
   const names = [...made.map((id, i) => [id, `new${i || ''}`] as const), ...held]
+  // Assemblies also mint ids for outlets and for optional, unbound hosts.
+  if (made.some((id) => recipeOf(nodes()[id]!.type))) {
+    let outlet = 0
+    for (const id of made) {
+      const part = nodes()[id]!
+      if ('outlets' in part)
+        for (const row of part.outlets) names.push([row.id, `outlet${++outlet}`])
+      if ('hostSlabId' in part)
+        for (const host of [part.hostSlabId, part.hostRoofId])
+          if (host && !nodes()[host]) names.push([host, 'unbound'])
+    }
+  }
   const named = (text: string) =>
     names.reduce((text, [id, name]) => text.replaceAll(id, name).replaceAll(tail(id), name), text)
   const told: Fields = JSON.parse(
@@ -623,7 +652,13 @@ class Table {
   }
 }
 
-export const isDrawn = ({ family }: Placed) => !!family
+const recipeOf = (kind: string) =>
+  (
+    builtinPlugin.nodes?.find((node) => node.kind === kind)?.extensions?.[
+      DRAWING_OUTLINE_EXTENSION_KEY
+    ] as DrawingOutlineExtension | undefined
+  )?.recipe
+export const isDrawn = ({ family, kind }: Placed) => !!family || !!recipeOf(kind)
 const moved = ([x, y, z]: Point, dx: number, dz: number): Point => [x + dx, y, z + dz]
 const TIMEOUT = 180_000
 
@@ -739,8 +774,9 @@ async function drawFrom(placed: Placed, view: View, start: Pointer, how: string,
   await mount(view, placed, how === 'lines' ? 'lines' : 'grid')
   const corners = [start.at, moved(start.at, 3.1, 0.1), moved(start.at, 3.2, 2.4)]
   const line = source === 'line' || (!source && placed.family === 'draw-along-path')
-  const clicks =
-    source === 'rectangle'
+  const clicks = recipeOf(placed.kind)
+    ? [0]
+    : source === 'rectangle'
       ? [0, 2]
       : line
         ? [0, 1]
@@ -755,7 +791,7 @@ async function drawFrom(placed: Placed, view: View, start: Pointer, how: string,
   for (const [i, at] of path.entries()) {
     const spot = i ? { at } : start
     await point('move', spot, view, how === 'Alt')
-    if (i && how === 'R') await press('r')
+    if ((i || recipeOf(placed.kind)) && how === 'R') await press('r')
     if (i && how === 'typed 1.7') for (const key of '1.7') await press(key)
     state = shown()
     if (i && how === 'typed 1.7') await press('Enter')
@@ -1125,6 +1161,10 @@ const grabTable = (placed: Placed) =>
           (node) => !before[node.id] && node.type === placed.kind,
         )
         if (!made || !isRegistryMovable(made)) continue
+        // An automatically spanned drawing occupies the entire wall. Size it to leave
+        // room for the same grip travel in both directions.
+        if ('autoSpan' in made && made.autoSpan && recipeOf(made.type))
+          useScene.getState().updateNode(made.id, { autoSpan: false, span: 2 })
         // What follows from it is written by itself.
         await act(() => new Promise((done) => setTimeout(done, 1)))
         history().clear()

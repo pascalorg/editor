@@ -1,4 +1,5 @@
 import { type DrawnOutline, type MessageDescriptor, nodeRegistry } from '@pascal-app/core'
+import { outlineExtension } from './drawing-outline-extension'
 export type ContinuationContext = 'wall' | 'fence' | 'point' | 'cabinet' | 'canopy'
 export type ContinuationMode = string
 
@@ -133,6 +134,7 @@ export function continuationContextOf(kind: string): ContinuationContext | null 
   if (kind === 'wall') return 'wall'
   if (kind === 'fence') return 'fence'
   if (kind === 'cabinet') return 'cabinet'
-  if (kind === 'lean-to-extension') return 'canopy'
+  const profile = outlineExtension(kind)?.continues
+  if (typeof profile === 'string') return profile
   return nodeRegistry.get(kind)?.placement || POINT_KINDS.has(kind) ? 'point' : null
 }

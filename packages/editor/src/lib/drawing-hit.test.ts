@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { DoorNode, WallNode } from '@pascal-app/core'
 import { Object3D, Vector3 } from 'three'
-import { resolveLeanToDoorWallTarget } from './wall-target'
+import { drawingTarget, hitInHost } from './drawing-hit'
 
-describe('lean-to wall targets', () => {
+describe('drawing on a host', () => {
   test('converts a hosted door hit into the wall local frame', () => {
     const wall = WallNode.parse({ id: 'wall_door_target', start: [0, 0], end: [6, 0] })
     const door = DoorNode.parse({ id: 'door_target', wallId: wall.id })
@@ -16,7 +16,7 @@ describe('lean-to wall targets', () => {
     wallObject.updateWorldMatrix(true, true)
 
     const worldPoint = doorObject.localToWorld(new Vector3(0, 0, 0))
-    const target = resolveLeanToDoorWallTarget(
+    const target = hitInHost(
       {
         node: door,
         position: [worldPoint.x, worldPoint.y, worldPoint.z],
@@ -37,5 +37,12 @@ describe('lean-to wall targets', () => {
     expect(target.normal?.[0]).toBeCloseTo(0)
     expect(target.normal?.[1]).toBeCloseTo(0)
     expect(target.normal?.[2]).toBeCloseTo(1)
+    expect(hitInHost({ ...target, normal: undefined }, wall, wallObject).normal).toEqual([0, 0, 1])
+  })
+  test('commits the visible ghost when the click ray resolves a different target', () => {
+    const visibleWallTarget = { kind: 'wall', span: 9 }
+    const clickRayTarget = { kind: 'freestanding', span: 4 }
+
+    expect(drawingTarget(visibleWallTarget, clickRayTarget)).toBe(visibleWallTarget)
   })
 })

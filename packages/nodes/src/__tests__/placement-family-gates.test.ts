@@ -25,8 +25,17 @@ test('drawing outlines are plain data over six outlines and six fields', () => {
     const outlines = definition.extensions?.[DRAWING_OUTLINE_EXTENSION_KEY]
     return outlines ? [[definition.kind, outlines as DrawingOutlineExtension] as const] : []
   })
-  expect(declared.map(([kind]) => kind).sort()).toEqual(['fence', 'roof', 'slab', 'wall'])
-  for (const [, extension] of declared) {
+  const recipes = declared.filter(([, extension]) => extension.recipe)
+  expect(recipes.map(([kind]) => kind)).toEqual(['lean-to-extension'])
+  for (const [, extension] of recipes) {
+    expect(typeof extension.recipe).toBe('function')
+    expect(Object.keys(extension).sort()).toEqual(['continues', 'outlines', 'recipe'])
+    expect(extension.outlines).toEqual([])
+    expect(extension.continues).toBe('canopy')
+  }
+  const outlines = declared.filter(([, extension]) => !extension.recipe)
+  expect(outlines.map(([kind]) => kind).sort()).toEqual(['fence', 'roof', 'slab', 'wall'])
+  for (const [, extension] of outlines) {
     expect(JSON.parse(JSON.stringify(extension))).toEqual(extension)
     expect(['below', 'continues', 'joins', 'outlines', 'tab', 'turns']).toEqual(
       expect.arrayContaining(Object.keys(extension)),
