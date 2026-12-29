@@ -77,14 +77,25 @@ function ancestorSiteOf(
 }
 
 /**
- * Whether `site` is restricted to Terrain v1 — either it was already v1 before the transaction
- * (or newly created), or the transaction explicitly sets `terrainVersion: 1` on it.
+ * Whether `site` is restricted to Terrain v1 — either it was created/recreated in this transaction,
+ * it was already v1 before the transaction, or the transaction sets/clears `terrainVersion` so it
+ * resolves to v1.
  */
-function isV1Site(nodes: SceneNodes, site: SiteNode | null): boolean {
+function isV1Site(
+  nodes: SceneNodes,
+  createdSites: ReadonlySet<string>,
+  site: SiteNode | null,
+): boolean {
   if (!site) return onTerrainV1(nodes)
-  if (site.terrainVersion === 1) return true
+  if (createdSites.has(site.id) || site.terrainVersion === 1) return true
   const original = nodes[site.id]
   if (original?.type !== 'site') return true
+  if (
+    original.terrainVersion === 2 &&
+    site.terrainVersion !== 2 &&
+    terrainVersionOf({ id: site.id }, nodes) === 1
+  )
+    return true
   return terrainVersionOf(original, nodes) === 1
 }
 
@@ -133,6 +144,7 @@ export function terrainWriteRefusal(
   writes: readonly NodeWrite[],
 ): AgentRefusal | null {
   const edits = new Map<string, Record<string, unknown> | null>()
+  const createdSites = new Set<string>()
   const touched = new Map<string, { index: number; reparented: boolean }>()
 
   for (const [index, write] of writes.entries()) {
@@ -153,9 +165,10 @@ export function terrainWriteRefusal(
           ? { ...raw, id: nodeId, parentId: effectiveParentId }
           : { ...raw, id: nodeId }
       edits.set(nodeId, createdNode)
-      // Always inspect descendants on create so delete+recreate of a container cannot carry v2 children into v1.
+      // Always inspect descendants on create so delete+recreate of a container/site cannot carry v2 children into v1.
       touched.set(nodeId, { index, reparented: true })
       if (createdNode.type === 'site') {
+        createdSites.add(nodeId)
         const what = v2Content('site', createdNode)
         if (what) return requiresV2(what, { id: nodeId, index })
       }
@@ -168,7 +181,10 @@ export function terrainWriteRefusal(
       : { id: write.id, ...(write.data as Record<string, unknown>) }
     edits.set(write.id, updated)
     const nextParent = typeof updated.parentId === 'string' ? updated.parentId : null
-    const downgradedSite = updated.type === 'site' && updated.terrainVersion === 1
+    const downgradedSite =
+      updated.type === 'site' &&
+      (updated.terrainVersion === 1 ||
+        ('terrainVersion' in write.data && updated.terrainVersion !== 2))
     const prevTouched = touched.get(write.id)
     touched.set(write.id, {
       index,
@@ -190,7 +206,7 @@ export function terrainWriteRefusal(
       const what = v2Content(candidate.type, candidate)
       if (!what) continue
       const owningSite = ancestorSiteOf(nodes, edits, checkId)
-      if (isV1Site(nodes, owningSite)) return requiresV2(what, { id: checkId, index })
+      if (isV1Site(nodes, createdSites, owningSite)) return requiresV2(what, { id: checkId, index })
     }
   }
   return null

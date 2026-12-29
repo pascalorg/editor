@@ -175,4 +175,45 @@ describe('apply_patch terrain-version guard', () => {
     expect((bridge.getNodes().site_v2 as SiteNode | undefined)?.terrainVersion).toBe(2)
     expect(bridge.flushDirty()).toEqual([])
   })
+
+  test('P1-6: blocks delete+recreate of site_v2 without terrainVersion retaining draped slab or creating ramp', async () => {
+    setupMixedScene()
+    const recreatedWithChild = SiteNode.parse({
+      id: 'site_v2',
+      name: 'Recreated Without Version',
+      children: ['level_v2'],
+    })
+    const res1 = await callPatch([
+      { op: 'delete', id: 'site_v2' },
+      { op: 'create', node: recreatedWithChild },
+    ])
+    expect(res1.isError).toBe(true)
+    expect(res1.body.code).toBe('requires_terrain_v2')
+    expect((bridge.getNodes().site_v2 as SiteNode | undefined)?.terrainVersion).toBe(2)
+    expect(bridge.flushDirty()).toEqual([])
+
+    const recreatedEmpty = SiteNode.parse({
+      id: 'site_v2',
+      name: 'Recreated Empty Without Version',
+      children: [],
+    })
+    const ramp = RampNode.parse({
+      id: 'ramp_on_recreated_site',
+      start: [0, 0],
+      segments: [{ type: 'line', end: [6, 0] }],
+      width: 3,
+      startHeight: 0,
+      endHeight: 1,
+    })
+    const res2 = await callPatch([
+      { op: 'delete', id: 'site_v2' },
+      { op: 'create', node: recreatedEmpty },
+      { op: 'create', parentId: 'site_v2', node: ramp },
+    ])
+    expect(res2.isError).toBe(true)
+    expect(res2.body.code).toBe('requires_terrain_v2')
+    expect(bridge.getNodes().ramp_on_recreated_site).toBeUndefined()
+    expect((bridge.getNodes().site_v2 as SiteNode | undefined)?.terrainVersion).toBe(2)
+    expect(bridge.flushDirty()).toEqual([])
+  })
 })
