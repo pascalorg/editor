@@ -251,6 +251,40 @@ describe('a wall as low as a bench', () => {
     }
   })
 
+  test('stops at a low wall with no driveway or an interrupted driveway, and stays at ground height', () => {
+    const interrupted: Box = { ...DRIVEWAY, z: [21, 90] }
+    for (const compiled of [false, true]) {
+      for (const thick of [0.1, 0.2]) {
+        const wall = low(0.5, thick, 19)
+        const face = 19 + thick / 2
+        // Default behind-car arrival on slabless ground: never spawns on the wall height y=0.5.
+        const behind = arrive(HOME, [wall], { dt: 0.1, compiled })
+        expect(behind.start.position[1]).toBeCloseTo(0, 6)
+        expect(Math.max(...behind.heights.map(Math.abs))).toBeLessThan(0.01)
+        expect(behind.state).toMatchObject({ phase: 'driving', gear: 'P', speed: 0 })
+        expect(reaches(behind.state)).toBeGreaterThan(face)
+
+        // Straight and explicit spawns on slabless ground.
+        for (const x of [-4, -7.2]) {
+          const arrival: CarPose['arrival'] = { position: [x, 0, 30], yaw: 0, waypoints: [] }
+          const res = arrive({ ...HOME, arrival }, [wall], { dt: 0.1, compiled })
+          expect(res.start.position[1]).toBeCloseTo(0, 6)
+          expect(Math.max(...res.heights.map(Math.abs))).toBeLessThan(0.01)
+          expect(res.state).toMatchObject({ phase: 'driving', gear: 'P', speed: 0 })
+          expect(reaches(res.state)).toBeGreaterThan(face)
+        }
+
+        // Manual W+Shift boost with no driveway and with a driveway ending at z=21.
+        for (const floorBoxes of [[], [interrupted]] as Box[][]) {
+          const { probe } = place([...floorBoxes, wall], compiled)
+          const boost = pedal({ position: [-4, 0, 30], yaw: 0 }, probe, 1, 8, 0.1, true)
+          expect(reaches(boost.state)).toBeGreaterThan(face)
+          expect(boost.highest).toBeLessThan(0.01)
+        }
+      }
+    }
+  })
+
   test('is seen past the top of a ramp and past its foot', () => {
     for (const grade of [0.1, 0.28]) {
       const { boxes, rise } = rampTo(grade)

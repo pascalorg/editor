@@ -21,8 +21,8 @@ const HEIGHTS = [0.6, 0.25]
 
 /** Metres between two looks at the floor, and between two places of the nose. */
 export const [FLOOR_STEP, NOSE_STEP] = [0.2, 0.5]
-/** Metres a wheel goes up and down at once, and for each metre of road that was not seen. */
-const [KERB, DROP, STEEPEST] = [0.25, 0.42, 0.6]
+/** Metres a wheel goes up and down at once. Missing floor samples never widen this step. */
+const [KERB, DROP] = [0.25, 0.42]
 /** Metres that the floor is followed for ahead of a driver. Farther on it is taken to go on alike. */
 const FOLLOWED = 6
 /** Metres that a straight look may miss the way of the nose by. */
@@ -38,8 +38,7 @@ const [from, to, chord, along] = [new Vector3(), new Vector3(), new Vector3(), n
 export function nextFloor(cast: Cast, known: number, bare: number, x: number, z: number) {
   const rise = 1 - cast(from.set(x, known + 1, z), DOWN, 2.6, true)
   if (!Number.isFinite(rise)) return { height: known, bare: bare + FLOOR_STEP, sheer: 0 }
-  const slack = STEEPEST * bare
-  const sheer = rise > KERB + slack ? 1 : rise < -DROP - slack ? -1 : 0
+  const sheer = rise > KERB ? 1 : rise < -DROP ? -1 : 0
   return { height: known + rise, bare: 0, sheer }
 }
 
@@ -108,10 +107,22 @@ export function clearanceOf(cast: Cast, state: DrivingState, way: 1 | -1) {
     const [x, , z] = point(metres, 0, 0)
     return nextFloor(cast, known, bare, x, z)
   }
-  const lift = way * Math.tan(state.slope) * NOSE
-  let next = floorAhead(state.position[1] + lift, NOSE, 0)
-  const floor = [next.sheer ? state.position[1] + lift : next.height]
+  // Follow the floor smoothly from the car's center out to its nose so a short ramp under the hood
+  // climbs gradually without needing slack over missing floor samples.
+  let noseHeight = state.position[1]
+  let noseBare = 0
   let sheer = Number.POSITIVE_INFINITY
+  for (let m = -NOSE + FLOOR_STEP; m <= 1e-6; m += FLOOR_STEP) {
+    const step = floorAhead(noseHeight, noseBare, m)
+    if (step.sheer > 0) {
+      sheer = 0
+      break
+    }
+    noseHeight = step.height
+    noseBare = step.bare
+  }
+  let next = { height: noseHeight, bare: noseBare, sheer: 0 }
+  const floor = [noseHeight]
   const follow = (until: number) => {
     while (floor.length * FLOOR_STEP <= until + FLOOR_STEP && sheer === Number.POSITIVE_INFINITY) {
       next = floorAhead(floor.at(-1)!, next.bare, floor.length * FLOOR_STEP)
