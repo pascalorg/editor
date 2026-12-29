@@ -288,4 +288,55 @@ describe('tools on a version 1 lot', () => {
       const answered = runTool(nodes, tool, input)
       expect(answered.nodes).toEqual(nodes)
     })
+
+  test('a second version 2 site does not unlock version 2 writes on a version 1 site', () => {
+    const v1Site = siteOf(nodes)
+    const v2SiteId = 'site_v2_sibling'
+    const v2RampId = 'ramp_on_v2'
+    const mixed: SceneNodes = {
+      ...nodes,
+      [v2SiteId]: {
+        ...v1Site,
+        id: v2SiteId,
+        name: 'V2 Site',
+        terrainVersion: 2,
+        children: [v2RampId],
+      },
+      [v2RampId]: {
+        id: v2RampId,
+        type: 'ramp',
+        parentId: v2SiteId,
+        name: 'V2 Ramp',
+      } as never,
+    }
+    // Writing v2 nodes or fields onto the v1 site is still refused.
+    for (const type of ['terrain-tile', 'terrain-break', 'ramp'])
+      expect(
+        terrainWriteRefusal(mixed, [
+          { op: 'create', node: { id: `${type}_bad`, type, parentId: v1Site.id } as never },
+        ])?.code,
+      ).toBe('requires_terrain_v2')
+    expect(
+      terrainWriteRefusal(mixed, [
+        { op: 'update', id: v1Site.id, data: { terrainVersion: 2 } as never },
+      ])?.code,
+    ).toBe('requires_terrain_v2')
+    expect(
+      terrainWriteRefusal(mixed, [
+        { op: 'update', id: v1Site.id, data: { terrainZones: [] } as never },
+      ])?.code,
+    ).toBe('requires_terrain_v2')
+    // Reparenting a v2 ramp from the v2 site into the v1 site is refused.
+    expect(
+      terrainWriteRefusal(mixed, [
+        { op: 'update', id: v2RampId, data: { parentId: v1Site.id } as never },
+      ])?.code,
+    ).toBe('requires_terrain_v2')
+    // Creating a v2 node on the v2 site itself remains allowed.
+    expect(
+      terrainWriteRefusal(mixed, [
+        { op: 'create', node: { id: 'ramp_ok', type: 'ramp', parentId: v2SiteId } as never },
+      ]),
+    ).toBeNull()
+  })
 })
