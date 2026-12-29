@@ -245,8 +245,16 @@ export async function readKtx2Levels(
   readFormats?: () => DeviceFormats,
 ): Promise<Texture> {
   const image = ktx2Images.get(texture.source)
-  if (!image) return texture
   const formats = readFormats?.()
+  if (!image) {
+    // One from inside a model: there is no file to read again, and it would come out black.
+    if (
+      formats &&
+      isUnreadable({ properties: { format: (texture as CompressedTexture).format } }, formats)
+    )
+      throw new Error(`The GPU cannot read the compressed texture "${texture.name}" of a model.`)
+    return texture
+  }
   const lacking = image.released || isUnreadable(image, formats)
   if (!lacking && texture.format === image.properties.format) return texture
   let levels: Partial<CompressedTexture> = { ...image.properties, mipmaps: image.levels }

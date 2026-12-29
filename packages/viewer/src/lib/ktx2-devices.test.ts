@@ -326,3 +326,15 @@ test('an export that reads the levels in memory takes them as they are', async (
   expect(await withKtx2Levels(finish, own.renderer)).toBe(finish)
   expect(requests.filter((url) => url.endsWith('.ktx2'))).toHaveLength(1)
 })
+
+test('a texture from inside a model fails an export that cannot read it, and is never black', async () => {
+  const viewer = await device('texture-compression-bc')
+  const embedded = await new Promise<CompressedTexture>((resolve, reject) =>
+    ktx2Loader.parse(ktx2File(8).buffer, resolve, reject),
+  )
+  embedded.name = 'sofa'
+  const same = await reader(viewer, 'texture-compression-bc')
+  expect(await withKtx2Levels(embedded, same.renderer)).toBe(embedded)
+  const lesser = await reader(viewer)
+  await expect(withKtx2Levels(embedded, lesser.renderer)).rejects.toThrow('"sofa"')
+})
