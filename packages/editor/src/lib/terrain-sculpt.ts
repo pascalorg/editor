@@ -8,13 +8,11 @@
 
 import {
   type BrushSettings,
-  commitTerrainField,
-  createTerrainField,
   DEFAULT_TERRAIN_SPACING,
+  fieldExtentForSite,
   type HeightPatch,
-  isDatumField,
   minBrushRadius,
-  persistedTerrainFieldOf,
+  nodeAt,
   pointInPolygon2D,
   quantize,
   runAsSingleSceneHistoryStep,
@@ -26,79 +24,22 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { selectSceneRoot } from '@pascal-app/core/site-placement'
+import { sculptGroundOf } from './sculpt-ground'
 
-/**
- * Field sizes we allow, all `2ⁿ+1` so a future LOD halving lands on existing
- * samples instead of interpolating a seam.
- */
-const FIELD_SIZES = [33, 65, 129, 257] as const
+export { fieldExtentForSite }
 
-/**
- * Sample count a fresh field gets, chosen to cover the site polygon at roughly
- * `DEFAULT_TERRAIN_SPACING` and never exceeding 257² (66 049 samples — about
- * four furnished rooms' worth of vertices).
- *
- * Sizing from the polygon rather than a fixed extent matters because the extent
- * is baked at creation: the field is the ground for the whole session, and a
- * grid that stops short of the lot line leaves a visible cliff where the terrain
- * mesh ends and the flat fill resumes. Padding by one spacing keeps the boundary
- * line itself on interpolated ground rather than on the clamped edge row.
- */
-export function fieldExtentForSite(site: Pick<SiteNode, 'polygon'> | null | undefined): {
-  origin: [number, number]
-  cols: number
-  rows: number
-  spacing: number
-} {
-  const points = site?.polygon?.points ?? []
-  if (points.length < 3) {
-    const half = ((65 - 1) / 2) * DEFAULT_TERRAIN_SPACING
-    return { origin: [-half, -half], cols: 65, rows: 65, spacing: DEFAULT_TERRAIN_SPACING }
-  }
+/** The lot's ground as the brush, the panel and the lot-wide actions all sculpt it. */
+const groundOf = (site: SiteNode) => sculptGroundOf(site, useScene.getState().nodes)
 
-  let minX = Number.POSITIVE_INFINITY
-  let minZ = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let maxZ = Number.NEGATIVE_INFINITY
-  for (const [x, z] of points) {
-    if (x < minX) minX = x
-    if (x > maxX) maxX = x
-    if (z < minZ) minZ = z
-    if (z > maxZ) maxZ = z
-  }
-
-  // The grid is square: a rectangular field would need two spacings or two
-  // sample counts, and both make every downstream index calculation branchier
-  // for no visual gain.
-  const pad = DEFAULT_TERRAIN_SPACING * 2
-  const span = Math.max(maxX - minX, maxZ - minZ) + pad * 2
-  const centerX = (minX + maxX) / 2
-  const centerZ = (minZ + maxZ) / 2
-
-  const wanted = Math.ceil(span / DEFAULT_TERRAIN_SPACING) + 1
-  const size = FIELD_SIZES.find((candidate) => candidate >= wanted) ?? FIELD_SIZES.at(-1)!
-  // Spacing stretches when the lot is bigger than 257 samples can cover at the
-  // default: coarser ground beats ground that stops at the property line.
-  const spacing = Math.max(DEFAULT_TERRAIN_SPACING, span / (size - 1))
-  const half = ((size - 1) / 2) * spacing
-
-  return {
-    origin: [centerX - half, centerZ - half],
-    cols: size,
-    rows: size,
-    spacing,
-  }
+/** The field a sculpt stroke on `site` starts from. */
+export function sculptFieldForSite(site: SiteNode): TerrainField {
+  return groundOf(site).field()
 }
 
-/**
- * The field a sculpt stroke on `site` should start from: its existing terrain,
- * or a fresh flat one sized to the lot.
- *
- * Not `terrainFieldForEdit` — that takes explicit options, and the whole point
- * here is that the tool must not have to know how to size a grid.
- */
-export function sculptFieldForSite(site: SiteNode): TerrainField {
-  return persistedTerrainFieldOf(site) ?? createTerrainField(fieldExtentForSite(site))
+/** {@link sculptFieldForSite}, or null where the brush cannot work the lot. */
+export function brushFieldForSite(site: SiteNode): TerrainField | null {
+  const ground = groundOf(site)
+  return ground.tooLarge ? null : ground.field()
 }
 
 /** Whether an XZ point belongs to the editable property footprint. */
@@ -179,13 +120,7 @@ export const MAX_BRUSH_RADIUS = 20
  * usable size, which is honest, rather than to an empty range.
  */
 export function brushRadiusRange(site: SiteNode | null | undefined): [number, number] {
-  // Spacing, not the field: this runs on every render of the panel, and
-  // `sculptFieldForSite` would decode or allocate up to 257² samples to read one
-  // number off the result. An existing field's spacing is on the node; a lot with
-  // no terrain yet gets the spacing it *would* be given.
-  const spacing = site
-    ? (site.terrain?.spacing ?? fieldExtentForSite(site).spacing)
-    : DEFAULT_TERRAIN_SPACING
+  const spacing = site ? groundOf(site).spacing : DEFAULT_TERRAIN_SPACING
   const min = minBrushRadius({ spacing })
   return [min, Math.max(min, MAX_BRUSH_RADIUS)]
 }
@@ -246,34 +181,32 @@ function abandonLiveStroke(site: Pick<SiteNode, 'id'>): void {
  *
  * The brush cannot do this well and should not have to: covering a lot with dabs
  * is dozens of strokes, and any sample the brush misses leaves a ridge that is
- * invisible until a slab lands on it. Sizing from `fieldExtentForSite` means the
- * result covers the padded extent, so the property line stays on flat ground too.
+ * invisible until a slab lands on it.
  */
 export function flattenSite(site: SiteNode, metres: number): void {
   abandonLiveStroke(site)
-  const field = sculptFieldForSite(site)
-  const value = quantize(field, metres)
-  const heights = new Int16Array(field.heights.length)
-  heights.fill(value)
-  commitStroke(site.id, { ...field, heights })
+  const ground = groundOf(site)
+  if (ground.tooLarge) return
+  const field = ground.field()
+  const heights = ground.level(field, quantize(field, metres))
+  commitStroke(site.id, { ...field, heights }, field)
 }
 
 /**
- * Drop a site's terrain entirely, back to the implicit flat ground.
+ * Drop a site's sculpting entirely, back to the ground under it.
  *
- * Distinct from flattening to 0: this removes the `terrain` field, so the scene
+ * Distinct from flattening to 0: this removes the sculpted samples, so the scene
  * returns to the exact state it had before terrain was ever touched rather than
  * carrying a field of zeroes. Undo-able like any other sculpt.
  */
 export function resetSiteTerrain(site: SiteNode): void {
-  // Before the `site.terrain` guard, not after: a stroke on a site that has no
+  // Before the guard, not after: a stroke on a site that has no
   // persisted terrain yet is exactly the case that reaches the early return, and
   // leaving it live would keep showing sculpted ground the scene graph has none of.
   abandonLiveStroke(site)
-  if (!site.terrain) return
-  runAsSingleSceneHistoryStep(useScene, () => {
-    useScene.getState().updateNode(site.id, { terrain: undefined })
-  })
+  const ground = groundOf(site)
+  if (!ground.sculpted) return
+  runAsSingleSceneHistoryStep(useScene, () => ground.clear(useScene.getState()))
 }
 
 /**
@@ -284,15 +217,16 @@ export function resetSiteTerrain(site: SiteNode): void {
  * undo would walk back through the stroke dab by dab, which is both surprising
  * and unbounded in length.
  *
- * A stroke that leaves the field at the datum writes `undefined` rather than
- * ~11 KB of base64 zeroes: sculpting up and then flattening back down should
- * return the scene to the state it would have had if terrain were never touched,
- * not merely to a visually identical one.
+ * `before` is the field the stroke started from: tiled ground stores only what moved.
  */
-export function commitStroke(siteId: SiteNode['id'], field: TerrainField): void {
-  runAsSingleSceneHistoryStep(useScene, () => {
-    useScene.getState().updateNode(siteId, {
-      terrain: isDatumField(field) ? undefined : commitTerrainField(field),
-    })
-  })
+export function commitStroke(
+  siteId: SiteNode['id'],
+  field: TerrainField,
+  before?: TerrainField,
+): void {
+  const site = nodeAt(useScene.getState().nodes, siteId, 'site')
+  if (!site) return
+  const ground = groundOf(site)
+  const from = before ?? ground.field()
+  runAsSingleSceneHistoryStep(useScene, () => ground.write(useScene.getState(), from, field))
 }

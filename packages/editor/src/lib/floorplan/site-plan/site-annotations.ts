@@ -17,6 +17,7 @@ import {
   isOutdoorRoomType,
   type LevelNode,
   outwardNormal,
+  raisedTerrainField,
   type SceneSnapshot,
   type SiteNode,
   siteFrame,
@@ -343,9 +344,7 @@ export function contourPrimitives(args: {
     // land on whole absolute elevations
     const frac = ((datumFt % stepFt) + stepFt) % stepFt
     const shift = Math.round((frac * FT) / field.step)
-    const shifted: TerrainField =
-      shift === 0 ? field : { ...field, heights: field.heights.map((h) => h + shift) }
-    lines = terrainContours(shifted, stepFt * FT, lot).map((c) => {
+    lines = terrainContours(raisedTerrainField(field, shift), stepFt * FT, lot).map((c) => {
       const rel = c.levelM - shift * field.step
       const absFt = Math.round((datumFt + rel / FT) / stepFt) * stepFt
       return { levelM: rel, absFt, points: c.points, index: isIndex(absFt) }

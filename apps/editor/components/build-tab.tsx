@@ -23,6 +23,7 @@ import {
   useEditor,
   useFloorplanMode,
   useTerraceDraft,
+  useTerrainVersion,
   useWallDrawVariant,
   withToolShortcut,
 } from '@pascal-app/editor'
@@ -49,6 +50,7 @@ import {
   MEP_ITEMS,
   MEP_TOOL_KINDS,
   type MepItem,
+  placeableBuildTypes,
 } from '@/lib/build-palette'
 import { getActiveRoofFeatureId, ROOF_TYPE_OPTIONS } from '@/lib/build-tab-state'
 import { cn } from '@/lib/utils'
@@ -95,7 +97,10 @@ export function BuildTab() {
     () => true,
     () => false,
   )
-  const buildTypes = registryReady ? collectBuildTypes(floorplanMode) : BASE_BUILD_TYPES
+  const terrainVersion = useTerrainVersion()
+  const buildTypes = registryReady
+    ? collectBuildTypes(floorplanMode, terrainVersion)
+    : placeableBuildTypes(BASE_BUILD_TYPES, terrainVersion)
 
   const ductContext =
     mode === 'build' && (activeTool === 'duct-segment' || activeTool === 'duct-fitting')

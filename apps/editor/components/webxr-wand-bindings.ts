@@ -1,5 +1,6 @@
 'use client'
 
+import { resolveSiteTerrainVersion, useScene } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import type { PascalXRWandBindings } from '@webxr/plugin/pascal-editor'
 import {
@@ -40,7 +41,11 @@ export const webXRWandBindings: PascalXRWandBindings = {
     useEditor.getState().setTool(null)
   },
   activateTerrainSculptMode,
-  collectBuildTypes: (floorplanMode) => collectBuildTypes(floorplanMode).map(english),
+  collectBuildTypes: (floorplanMode) =>
+    collectBuildTypes(
+      floorplanMode,
+      resolveSiteTerrainVersion(useScene.document.retainedView().nodes),
+    ).map(english),
   collectRoofFeatures: () => collectRoofFeatures().map(english),
   getRoofFootprintSources: (roofType) =>
     getRoofFootprintSources(roofType).map((source) => ({

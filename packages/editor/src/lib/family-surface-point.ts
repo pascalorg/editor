@@ -6,6 +6,7 @@ import {
   groundHeightAt,
   levelBaseElevationAt,
   type NodeEvent,
+  nodeAt,
   raycastTerrain,
   relativeSurfaceFrame,
   terrainFieldOf,
@@ -20,8 +21,9 @@ import { type PlacePointer, pointerIn } from './placement-scene'
 export function familyGroundPoint(
   parent: AnyNode | undefined,
   point: readonly number[],
+  nodes: Readonly<Record<string, AnyNode>>,
 ): [number, number, number] {
-  return [point[0]!, groundHeightAt(parent, point[0]!, point[2]!), point[2]!]
+  return [point[0]!, groundHeightAt(parent, nodes, point[0]!, point[2]!), point[2]!]
 }
 
 /** The pointer's ray in the presented world; null for an event that carries none (the plan view). */
@@ -134,7 +136,7 @@ export function familySurfacePoint(
     const direction = parentFrame.axes.map((axis) =>
       axis.reduce((sum, value, i) => sum + value * ray.direction[i]!, 0),
     ) as [number, number, number]
-    const field = terrainFieldOf(parent)
+    const field = terrainFieldOf(nodeAt(nodes, parent.id, 'site'), nodes)
     const hit = field ? raycastTerrain(field, origin, direction) : null
     if (hit) return transformPoint(parentFrame, [hit.x, hit.y, hit.z])
     if (!field && Math.abs(direction[1]) > 1e-8) {
@@ -146,5 +148,5 @@ export function familySurfacePoint(
         )
     }
   }
-  return transformPoint(parentFrame, familyGroundPoint(parent, localPoint(event.position)))
+  return transformPoint(parentFrame, familyGroundPoint(parent, localPoint(event.position), nodes))
 }

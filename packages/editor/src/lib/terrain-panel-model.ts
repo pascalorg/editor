@@ -4,6 +4,7 @@ import { type TerrainVerb, useNodesOfKind, useScene } from '@pascal-app/core'
 import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import useEditor from '../store/use-editor'
 import type { PanelRow } from './panel-rows'
+import { sculptGroundOf } from './sculpt-ground'
 import { brushRadiusRange, flattenSite, resetSiteTerrain } from './terrain-sculpt'
 
 const TERRAIN_VERBS: TerrainVerb[] = ['raise', 'lower', 'flatten', 'smooth']
@@ -21,6 +22,7 @@ export function useTerrainPanelRows(): PanelRow[] {
   const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
   const site = selectSceneRoot(sites, rootNodeIds)
   const [minRadius, maxRadius] = brushRadiusRange(site)
+  const sculpted = useScene((state) => !!site && sculptGroundOf(site, state.nodes).sculpted)
   const verbIndex = TERRAIN_VERBS.indexOf(verb)
   const cycleVerb = (direction: -1 | 1) => {
     const next =
@@ -108,8 +110,8 @@ export function useTerrainPanelRows(): PanelRow[] {
       id: 'terrain-clear',
       kind: 'choice',
       label: 'Terrain',
-      onSelect: site?.terrain ? () => resetSiteTerrain(site) : undefined,
-      value: site?.terrain ? 'Clear' : 'Empty',
+      onSelect: site && sculpted ? () => resetSiteTerrain(site) : undefined,
+      value: sculpted ? 'Clear' : 'Empty',
     },
   ]
   return rows

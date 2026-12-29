@@ -8,6 +8,7 @@ import {
   type TerrainField,
   terrainFieldOf,
   useLiveTerrain,
+  useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
@@ -22,7 +23,7 @@ import {
   Vector2,
 } from 'three'
 import { EDITOR_LAYER } from '../../../lib/constants'
-import { sculptFieldForSite, terrainPointInsideSite } from '../../../lib/terrain-sculpt'
+import { brushFieldForSite, terrainPointInsideSite } from '../../../lib/terrain-sculpt'
 import { brushRingColor } from '../../../lib/terrain-verb-color'
 import useEditor from '../../../store/use-editor'
 import { formatMeasurement } from '../../editor/measurement-pill'
@@ -122,20 +123,24 @@ export const TerrainBrushCursor: React.FC<{
     const center = centerRef.current
     const pointer = pointerRef.current
     if (!(line && center)) return
-    if (!(pointer || focusRef.current)) {
-      line.visible = false
-      center.visible = false
-      if (heightRef.current) heightRef.current.style.display = 'none'
-      return
-    }
-
     // Two fields, deliberately. Aiming uses the stroke's *snapshot* so the ring
     // sits exactly where the next dab will land — the tool raycasts the snapshot
     // too, and a cursor that disagreed with the brush by even a few centimetres
     // would read as lag. Drawing uses the live field so the ring drapes over the
     // hill as it rises. Outside a stroke the two are the same field.
     const stroke = useLiveTerrain.getState().strokeOf(site.id)
-    const surface: TerrainField = stroke?.field ?? terrainFieldOf(site) ?? sculptFieldForSite(site)
+    const nodes = useScene.getState().nodes
+    const surface =
+      pointer || focusRef.current
+        ? (stroke?.field ?? terrainFieldOf(site, nodes) ?? brushFieldForSite(site))
+        : null
+    if (!surface) {
+      line.visible = false
+      center.visible = false
+      if (heightRef.current) heightRef.current.style.display = 'none'
+      return
+    }
+
     const aim: TerrainField = stroke?.snapshot ?? surface
 
     let hit: { x: number; z: number } | null = null

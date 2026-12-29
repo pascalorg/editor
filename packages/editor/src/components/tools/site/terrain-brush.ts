@@ -2,33 +2,31 @@ import {
   advanceStroke,
   applyHeightPatch,
   beginStroke,
-  commitTerrainField,
   detachStrokeAnchor,
   type HeightPatch,
-  isDatumField,
   minBrushRadius,
   type SiteNode,
   type TerrainField,
   type TerrainStroke,
+  useScene,
 } from '@pascal-app/core'
 import type { BrushConsumer } from '../../../lib/brush-gesture'
+import { sculptGroundOf } from '../../../lib/sculpt-ground'
 import { sfxEmitter } from '../../../lib/sfx-bus'
-import {
-  clipTerrainPatchToSite,
-  resolveFlattenTarget,
-  sculptFieldForSite,
-} from '../../../lib/terrain-sculpt'
+import { clipTerrainPatchToSite, resolveFlattenTarget } from '../../../lib/terrain-sculpt'
 import useEditor from '../../../store/use-editor'
 
 export type TerrainBrushState = {
   siteId: SiteNode['id']
-  /** The persisted terrain the stroke started from; any other change makes it stale. */
-  terrain: SiteNode['terrain']
+  /** The stored ground the stroke started from; any other change makes it stale. */
+  source: unknown
   stroke: TerrainStroke
   /** The running result the mesh shows. `stroke.snapshot` stays the pointer-down field. */
   field: TerrainField
   lastPatch: HeightPatch | null
 }
+
+const groundOf = (site: SiteNode) => sculptGroundOf(site, useScene.getState().nodes)
 
 /**
  * Terrain dabs on the shared brush gesture. The raycast surface is the frozen
@@ -45,7 +43,9 @@ export function terrainBrushConsumer(
     start(point) {
       const target = site()
       if (!target) return null
-      const field = sculptFieldForSite(target)
+      const ground = groundOf(target)
+      if (ground.tooLarge) return null
+      const field = ground.field()
       const editor = useEditor.getState()
       // Eyedropper: sampling is the whole gesture, so it never deposits a dab.
       if (editor.terrainSampling) {
@@ -66,7 +66,7 @@ export function terrainBrushConsumer(
             : undefined,
       })
       sfxEmitter.emit('sfx:terrain-sculpt-start', editor.terrainVerb)
-      return { siteId: target.id, terrain: target.terrain, stroke, field, lastPatch: null }
+      return { siteId: target.id, source: ground.source, stroke, field, lastPatch: null }
     },
     sample(state, [x, z]) {
       const live = site()
@@ -92,12 +92,11 @@ export function terrainBrushConsumer(
     cameraMoved: (state) => detachStrokeAnchor(state.stroke),
     stale(state) {
       const live = site()
-      return live?.id !== state.siteId || live.terrain !== state.terrain
+      return live?.id !== state.siteId || groundOf(live).source !== state.source
     },
     commit(state, tx) {
-      tx.updateNode(state.siteId, {
-        terrain: isDatumField(state.field) ? undefined : commitTerrainField(state.field),
-      })
+      const live = site()
+      if (live) groundOf(live).write(tx, state.stroke.snapshot, state.field)
     },
     end: () => sfxEmitter.emit('sfx:terrain-sculpt-stop'),
   }

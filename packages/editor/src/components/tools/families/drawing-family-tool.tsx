@@ -463,7 +463,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         if (!rides) clearPlacementSurface()
       } else if (groundScoped && next.cursor) {
         const nodes = useScene.getState().nodes
-        const point = toWorld(familyGroundPoint(nodes[parentId], next.cursor), parentId, nodes)
+        const point = toWorld(familyGroundPoint(nodes[parentId], next.cursor, nodes), parentId, nodes)
         publishPlacementSurface(new Vector3(...point), new Vector3(0, 1, 0), 'surface')
       }
       const placement = usePlacementPreview.getState()
@@ -749,7 +749,7 @@ function DrawingFamilyDraft({ headless }: { headless: boolean }) {
         if (holeId) support = holeHeight()
         else if (useEditor.getState().toolDefaults[tool!]?.recessed) support = 0
         else if (family.options.elevation === 'ground' && groundScoped) {
-          support = familyGroundPoint(nodes[parentId], local)[1]
+          support = familyGroundPoint(nodes[parentId], local, nodes)[1]
         } else if (family.options.elevation === 'ground') {
           support = floor()
         } else if (family.options.elevation === 'ceiling') {
