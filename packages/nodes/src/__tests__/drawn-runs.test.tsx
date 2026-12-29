@@ -1,0 +1,1061 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  DuctFittingNode,
+  DuctSegmentNode,
+  nodeRegistry,
+  PipeFittingNode,
+  PipeSegmentNode,
+  sceneRegistry,
+  useScene,
+  WallNode,
+} from '@pascal-app/core'
+import {
+  getSavedSceneDocument,
+  useDrawingFamilyPreview,
+  useEditor,
+  usePathDraftPreview,
+} from '@pascal-app/editor'
+import { useViewer } from '@pascal-app/viewer'
+import { act } from '@react-three/test-renderer'
+import { BoxGeometry, Mesh, MeshBasicMaterial } from 'three'
+import { type DrawnView, openView, storey } from './drawn-views'
+import { installEditorScene, level } from './editor-scene'
+
+type At = [number, number]
+type Point = [number, number, number]
+type Fields = Record<string, unknown>
+type Part = { role: string; node: AnyNode; owner?: string }
+type Joint = [from: string, port: string, to: string, targetPort: string]
+const views = [
+  ['3d', 'canvas'],
+  ['2d', 'plan'],
+  ['split', 'canvas'],
+  ['split', 'plan'],
+] as const
+const nodes = () => getSavedSceneDocument().nodes
+const steps = () => useScene.temporal.getState().pastStates.length
+const pi = Math.PI
+const half = pi / 2
+const origin: Point = [0, 0, 2]
+const center: Point = [2, 0, 2]
+const right: Point = [4, 0, 2]
+const near: Point = [2, 0, 0]
+const far: Point = [2, 0, 4]
+const zero: Point = [0, 0, 0]
+
+// Rays and Euler angles round-trip through Three. Port order is incidental, membership is not.
+const saved = (value: unknown) =>
+  JSON.parse(
+    JSON.stringify(value, (key, v) => {
+      if (key === 'links' && Array.isArray(v))
+        return [...v].sort((a, b) => a.port.localeCompare(b.port))
+      return typeof v === 'number' ? +v.toFixed(6) : v
+    }),
+  )
+
+let view: DrawnView | null = null
+afterEach(async () => {
+  await view?.close()
+  view = null
+})
+installEditorScene()
+
+// Bind generated IDs once, in saved sibling order. A subsequent leg must keep the same
+// survivors, consume the old cap, and name the right owners on both sides of every link.
+function recorder(entries: AnyNode[]) {
+  const base = structuredClone(nodes())
+  const ids = new Map<string, AnyNodeId>()
+  const parent = base[level.id] as typeof level
+  for (const entry of entries) delete base[entry.id]
+  function graph(parts: Part[], joints: Joint[] = []) {
+    const children = (nodes()[level.id] as typeof level).children
+    expect(children).toHaveLength(parts.length)
+    for (const [i, { role, node }] of parts.entries()) {
+      if (!ids.has(role))
+        ids.set(role, entries.some((e) => e.id === node.id) ? node.id : children[i]!)
+    }
+    expect(new Set(ids.values()).size).toBe(ids.size)
+    const id = (role: string) => {
+      const value = ids.get(role)
+      if (!value) throw Error(`Unknown part ${role}`)
+      return value
+    }
+    const expected: Record<string, AnyNode> = {
+      ...base,
+      [level.id]: { ...parent, children: parts.map((p) => id(p.role)) } as typeof level,
+    }
+    for (const { role, node, owner } of parts) {
+      const metadata = owner
+        ? { ...node.metadata, automaticRunEndCapOwnerId: id(owner) }
+        : node.metadata
+      const links = joints.flatMap(([a, port, b, targetPort]) => {
+        if (role === a) return [{ port, target: id(b), targetPort, mode: 'linked' }]
+        if (role === b)
+          return [{ port: targetPort, target: id(a), targetPort: port, mode: 'linked' }]
+        return []
+      })
+      expected[id(role)] = {
+        ...node,
+        id: id(role),
+        metadata,
+        ...('links' in node ? { links } : {}),
+      } as AnyNode
+    }
+    expect(saved(nodes())).toEqual(saved(expected))
+    expect(useViewer.getState().selection.selectedIds).toEqual([])
+    return structuredClone(nodes())
+  }
+  return { graph, ids }
+}
+
+for (const kind of ['pipe-segment', 'duct-segment'] as const)
+  for (const [layout, pane] of views) {
+    describe(`${layout} ${pane} ${kind}`, () => {
+      const pipe = kind === 'pipe-segment'
+      const segment = pipe ? PipeSegmentNode : DuctSegmentNode
+      const fitting = pipe ? PipeFittingNode : DuctFittingNode
+      const floor = pipe ? 0.0254 : 0.1016
+      const trim = pipe ? 0.07 : 0.379147153911557
+      const depth = pipe ? 0.07 : 0.025
+      const section = pipe ? {} : { diameter: 0.3033177231, diameter2: 0.3033177231 }
+      const xStart: Point = [-pi, 0, pipe ? pi : -pi]
+      const xEnd: Point = pipe ? zero : [-pi, 0, 0]
+      const zStart: Point = [0, half, 0]
+      const zEnd: Point = pipe ? [0, -half, 0] : [pi, half, 0]
+      const yStart: Point = pipe ? [0, 0, -half] : [-half, half, 0]
+      const yEnd: Point = pipe ? [0, 0, half] : [half, half, 0]
+
+      async function panel(opts: Record<string, string>) {
+        for (const [key, value] of Object.entries(opts))
+          await act(async () => {
+            const option = nodeRegistry.get(kind)!.toolOptions!.find((o) => o.id === key)!
+            option.set(value)
+            expect(option.value()).toBe(value)
+          })
+      }
+      function anchors() {
+        return (
+          useDrawingFamilyPreview.getState().preview?.points ??
+          usePathDraftPreview.getState().points
+        )
+      }
+      function next(point: Point | null) {
+        expect(useEditor.getState()).toMatchObject({ mode: 'build', tool: kind })
+        expect(saved(anchors())).toEqual(saved(point ? [point] : []))
+        expect(useViewer.getState().selection.selectedIds).toEqual([])
+      }
+      async function open(entries: AnyNode[] = [], route = 'horizontal') {
+        storey(entries, layout)
+        useEditor.getState().setSnappingMode('wall', 'grid')
+        useEditor.getState().setGridSnapStep(0.1)
+        useEditor.getState().armToolMode({ mode: 'build', tool: kind })
+        // openView mounts the family. Supply only the registry fallback while one exists.
+        const def = nodeRegistry.get(kind)!
+        const Tool = def.placement ? null : (await def.tool?.())?.default
+        function Registered() {
+          const armed = useEditor((s) => s.tool === kind)
+          return armed && Tool ? <Tool /> : null
+        }
+        // The plan also has a hidden canvas listening for grid events.
+        view = await openView(layout === '2d' ? 'split' : layout, { also: <Registered /> })
+        if (route !== 'surface') await panel({ routingMode: route })
+        const send = view[pane]!.event
+        const move = (p: At, extra = {}) => send('pointermove', p, extra)
+        const click = async (p: At, extra = {}, event = send) => {
+          await event('pointermove', p, extra)
+          await event('pointerdown', p, { buttons: 1, ...extra })
+          await event('pointerup', p, extra)
+          await event('click', p, { detail: 1, ...extra })
+        }
+        return { click, move, key: view.key, send, ...recorder(entries) }
+      }
+      function leg(role: string, from: Point, to: Point, fields: Fields = {}): Part {
+        return {
+          role,
+          node: segment.parse({
+            parentId: level.id,
+            name: pipe ? 'Drain' : 'Trunk',
+            shape: 'rect',
+            path: [from, to],
+            autoHangers: false,
+            hangerStyle: 'single',
+            hangerSpacing: 1.5,
+            hangerMaxReach: 2,
+            ...fields,
+          }),
+        }
+      }
+      function fit(
+        role: string,
+        fittingType: string,
+        name: string | undefined,
+        position: Point,
+        rotation: Point = zero,
+        fields: Fields = {},
+      ): Part {
+        return {
+          role,
+          node: fitting.parse({
+            parentId: level.id,
+            fittingType,
+            name,
+            position,
+            rotation,
+            ...section,
+            ...fields,
+          }),
+        }
+      }
+      const bend = (role: string, position: Point, rotation?: Point) =>
+        fit(role, 'elbow', pipe ? 'Bend' : 'Elbow', position, rotation)
+      function cap(
+        owner: string,
+        end: 'start' | 'end',
+        at: Point,
+        rotation: Point,
+        fields: Fields = {},
+      ): Part {
+        return {
+          ...fit(owner + end, 'end-cap', 'End Cap', at, rotation, {
+            ductMaterial: 'flex',
+            metadata: { automaticRunEndCapEndpoint: end },
+            ...fields,
+          }),
+          owner,
+        }
+      }
+      const capLink = (owner: string, end: 'start' | 'end'): Joint => [
+        owner,
+        end,
+        owner + end,
+        'inlet',
+      ]
+      // Duct fittings are listed before the new segments. Pipe caps come last.
+      const batch = (runs: Part[], caps: Part[]) => (pipe ? [...runs, ...caps] : [...caps, ...runs])
+      const both: Joint[] = [capLink('a', 'start'), capLink('a', 'end')]
+      function straight(
+        from: Point = origin,
+        to: Point = center,
+        fields: Fields = {},
+        ends: Fields = {},
+        offset = depth,
+      ) {
+        return batch(
+          [leg('a', from, to, fields)],
+          [
+            cap('a', 'start', [from[0] - offset, from[1], from[2]], xStart, ends),
+            cap('a', 'end', [to[0] + offset, to[1], to[2]], xEnd, ends),
+          ],
+        )
+      }
+      function corner(y: number, fields: Fields = {}) {
+        const start: Point = [0, y, 2]
+        const elbow: Point = [2, y, 2]
+        const first = batch(
+          [leg('a', start, [2 - trim, y, 2], fields)],
+          [cap('a', 'start', [-depth, y, 2], xStart)],
+        )
+        const second = leg('b', [2, y, 2 + trim], [2, y, 4])
+        const end = cap('b', 'end', [2, y, 4 + depth], zEnd)
+        const links: Joint[] = [
+          capLink('a', 'start'),
+          ['a', 'end', 'turn', 'inlet'],
+          ['turn', 'outlet', 'b', 'start'],
+        ]
+        return { first: [...first, bend('turn', elbow)], second, end, links }
+      }
+
+      test('three level legs, replacing one cap per bend, undo and redo each whole leg', async () => {
+        const v = await open([], 'surface')
+        const history = [v.graph([])]
+        await v.click([0, 2])
+        next([0, floor, 2])
+        expect(steps()).toBe(0)
+        await v.click([2, 2])
+        next([2, floor, 2])
+        history.push(v.graph(straight([0, floor, 2], [2, floor, 2]), both))
+        await v.click([2, 4])
+        next([2, floor, 4])
+        const { first, second, end, links } = corner(floor)
+        history.push(
+          v.graph([...first, ...batch([second], [end])], [...links, capLink('b', 'end')]),
+        )
+        await v.click([4, 4])
+        next([4, floor, 4])
+        const last = leg('c', [2 + trim, floor, 4], [4, floor, 4], { roll: -pi })
+        history.push(
+          v.graph(
+            [
+              ...first,
+              leg('b', [2, floor, 2 + trim], [2, floor, 4 - trim]),
+              bend('turn2', [2, floor, 4], [pi, half, 0]),
+              ...batch([last], [cap('c', 'end', [4 + depth, floor, 4], zero)]),
+            ],
+            [
+              ...links,
+              ['b', 'end', 'turn2', 'inlet'],
+              ['turn2', 'outlet', 'c', 'start'],
+              capLink('c', 'end'),
+            ],
+          ),
+        )
+        expect(steps()).toBe(3)
+        for (const count of [2, 1, 0, 1, 2, 3]) {
+          await v.key('z', { metaKey: true, code: 'KeyZ', shiftKey: count > steps() })
+          expect(steps()).toBe(count)
+          expect(nodes()).toEqual(history[count]!)
+          next(null)
+        }
+      })
+
+      for (const degrees of [15, 30, 45, null])
+        test(
+          degrees === null
+            ? 'Alt bypasses both the angle and length grid'
+            : `a ${degrees - 1}° aim locks to a ${degrees}° two metre leg`,
+          async () => {
+            const free = degrees === null
+            const v = await open()
+            const from: Point = free ? [0.037, 0, 2.011] : origin
+            const angle = free ? Math.atan2(0.31, 2.1) : (degrees * pi) / 180
+            const dx = Math.cos(angle),
+              dz = Math.sin(angle)
+            const to: Point = free ? [2.137, 0, 2.321] : [2 * dx, 0, 2 + 2 * dz]
+            await v.click([from[0], from[2]], { altKey: free })
+            const aim = angle - pi / 180
+            await v.click(
+              free ? [2.137, 2.321] : [2.01 * Math.cos(aim), 2 + 2.01 * Math.sin(aim)],
+              { altKey: free },
+            )
+            next(to)
+            v.graph(
+              batch(
+                [leg('a', from, to)],
+                [
+                  cap(
+                    'a',
+                    'start',
+                    [from[0] - depth * dx, 0, from[2] - depth * dz],
+                    [-pi, angle, pipe ? pi : -pi],
+                  ),
+                  cap(
+                    'a',
+                    'end',
+                    [to[0] + depth * dx, 0, to[2] + depth * dz],
+                    pipe ? [0, -angle, 0] : [-pi, angle, 0],
+                  ),
+                ],
+              ),
+              both,
+            )
+          },
+        )
+
+      test('typed length, repeated click at the joint, then Enter on an untyped leg', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.move([1, 2])
+        for (const key of '2.35') await v.key(key)
+        v.graph([])
+        await v.key('Enter')
+        const joint: Point = [2.35, 0, 2]
+        next(joint)
+        const first = v.graph(straight(origin, joint), both)
+        await v.click([2.35, 2])
+        expect(nodes()).toEqual(first)
+        expect(steps()).toBe(1)
+        await v.move([4.35, 2])
+        await v.key('Enter')
+        next([4.35, 0, 2])
+        v.graph(
+          [
+            ...batch([leg('a', origin, joint)], [cap('a', 'start', [-depth, 0, 2], xStart)]),
+            ...batch(
+              [leg('b', joint, [4.35, 0, 2])],
+              [cap('b', 'end', [4.35 + depth, 0, 2], xEnd)],
+            ),
+          ],
+          [capLink('a', 'start'), ['a', 'end', 'b', 'start'], capLink('b', 'end')],
+        )
+      })
+
+      test('first Escape drops the typed draft, second leaves drawing, neither removes the leg', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.click([2, 2])
+        const placed = v.graph(straight(), both)
+        await v.move([2, 4])
+        await v.key('3')
+        await v.key('Escape')
+        next(null)
+        expect(nodes()).toEqual(placed)
+        await v.key('Escape')
+        expect(useEditor.getState()).toMatchObject({ mode: 'select', tool: null })
+        expect(useViewer.getState().selection.selectedIds).toEqual([])
+        expect(nodes()).toEqual(placed)
+        expect(steps()).toBe(1)
+      })
+
+      for (const route of ['pointer', 'target', 'panel'])
+        test(
+          route === 'panel'
+            ? 'vertical panel route fixes X and Z'
+            : `V then click rises to the ${route}, then resumes level`,
+          async () => {
+            const v = await open([], route === 'panel' ? 'vertical' : 'horizontal')
+            const base = route === 'panel' ? 1 : 0
+            const y = route === 'pointer' ? 1 : 2.7
+            await panel({ elevation: String(base), targetElevation: '2.7' })
+            await v.click([2, 2])
+            if (route !== 'panel') await v.key('v')
+            // 100 pixels upward in either pane. The canvas has a 60 degree vertical field of view.
+            await v.click(
+              route === 'panel'
+                ? [4, 4]
+                : route === 'target'
+                  ? [2, 2]
+                  : [2, pane === 'plan' ? 1 : 2 - 4 / Math.sqrt(3)],
+            )
+            next([2, y, 2])
+            const bottom = cap('a', 'start', [2, base - depth, 2], yStart)
+            v.graph(
+              batch(
+                [leg('a', [2, base, 2], [2, y, 2])],
+                [bottom, cap('a', 'end', [2, y + depth, 2], yEnd)],
+              ),
+              both,
+            )
+            if (route === 'panel') return
+            await v.click([pane === 'plan' ? 4 : 2 + 40 / (20 - y), 2])
+            next([4, y, 2])
+            v.graph(
+              [
+                ...batch([leg('a', center, [2, y - trim, 2])], [bottom]),
+                bend('turn', [2, y, 2], [half, half, 0]),
+                ...batch(
+                  [leg('b', [2 + trim, y, 2], [4, y, 2], { roll: -half })],
+                  [cap('b', 'end', [4 + depth, y, 2], pipe ? zero : [-half, 0, 0])],
+                ),
+              ],
+              [
+                capLink('a', 'start'),
+                ['a', 'end', 'turn', 'inlet'],
+                ['turn', 'outlet', 'b', 'start'],
+                capLink('b', 'end'),
+              ],
+            )
+          },
+        )
+
+      const main = (from: Point = origin, to: Point = right) =>
+        segment.parse({ parentId: level.id, name: 'Main', shape: 'rect', path: [from, to] })
+      function split(trunk: AnyNode, cross = false) {
+        const head = {
+          role: 'main',
+          node: { ...trunk, path: [origin, [2 - trim, 0, 2]] } as AnyNode,
+        }
+        const tail = { role: 'tail', node: main([2 + trim, 0, 2], right) }
+        const junction = cross ? fit('hub', 'cross', 'Cross', center) : tee([-pi, 0, 0])
+        const links: Joint[] = [
+          ['main', 'end', 'hub', 'inlet'],
+          ['hub', 'outlet', 'tail', 'start'],
+        ]
+        return { head, tail, junction, links }
+      }
+      function tee(rotation: Point = zero) {
+        return fit(
+          'hub',
+          pipe ? 'sanitary-tee' : 'tee',
+          pipe ? 'Sanitary tee' : 'Tee',
+          center,
+          rotation,
+        )
+      }
+      const branch = () => leg('branch', [2, 0, 2 + trim], far)
+      const branchCap = () => cap('branch', 'end', [2, 0, 4 + depth], zEnd)
+      const approachCap = () => cap('approach', 'start', [2, 0, -depth], zStart)
+
+      test('fault: a side tap drops tail hangers and leaves the far cap owned by the head', async () => {
+        const v = await open()
+        await v.key('h')
+        await v.click([0, 2])
+        await v.click([4, 2])
+        v.graph(straight(origin, right, { autoHangers: true }), both)
+        await v.key('h')
+        await v.key('Escape')
+        await v.click([2, 2])
+        next(center)
+        await v.click([2, 4])
+        next(far)
+        const head = batch(
+          [leg('a', origin, [2 - trim, 0, 2], { autoHangers: true })],
+          [cap('a', 'start', [-depth, 0, 2], xStart), cap('a', 'end', [4 + depth, 0, 2], xEnd)],
+        )
+        const tail = {
+          role: 'tail',
+          node: segment.parse({
+            parentId: level.id,
+            name: pipe ? 'Drain' : 'Trunk',
+            shape: 'rect',
+            path: [[2 + trim, 0, 2], right],
+          }),
+        }
+        v.graph(
+          [...head, tee(), ...batch([tail, branch()], [branchCap()])],
+          [
+            capLink('a', 'start'),
+            ['a', 'end', 'hub', 'inlet'],
+            ['hub', 'outlet', 'tail', 'start'],
+            ['tail', 'end', 'aend', 'inlet'],
+            ['hub', 'branch', 'branch', 'start'],
+            capLink('branch', 'end'),
+          ],
+        )
+        expect(steps()).toBe(2)
+      })
+
+      for (const restart of [false, true])
+        test(
+          restart
+            ? 'fault: restarting at a capped port, turning into a tee then rising breaks the tee link'
+            : 'fault: joining the side makes a tee, then a riser from its collar disconnects the branch',
+          async () => {
+            const trunk = main()
+            const v = await open([trunk])
+            let capped: ReturnType<typeof nodes> | undefined
+            if (restart) {
+              await v.click([0, 0])
+              await v.click([2, 0])
+              next(near)
+              capped = v.graph([{ role: 'main', node: trunk }, ...straight(zero, near)], both)
+              await v.key('Escape')
+            }
+            await v.click([2, 0])
+            next(near)
+            if (capped) expect(nodes()).toEqual(capped)
+            await v.click([2, 2])
+            const z = 2 - trim
+            next([2, 0, z])
+            const { head, tail, junction, links } = split(trunk)
+            const first = restart
+              ? [
+                  ...batch(
+                    [leg('a', zero, [2 - trim, 0, 0])],
+                    [cap('a', 'start', [-depth, 0, 0], xStart)],
+                  ),
+                  bend('elbow', near),
+                ]
+              : []
+            const approach = (end: number) => [
+              head,
+              ...first,
+              junction,
+              ...batch(
+                [tail, leg('approach', [2, 0, restart ? trim : 0], [2, 0, end])],
+                restart ? [] : [approachCap()],
+              ),
+            ]
+            const common: Joint[] = [...links]
+            if (restart)
+              common.push(
+                capLink('a', 'start'),
+                ['a', 'end', 'elbow', 'inlet'],
+                ['elbow', 'outlet', 'approach', 'start'],
+              )
+            else common.push(capLink('approach', 'start'))
+            const joined = v.graph(approach(z), [...common, ['hub', 'branch', 'approach', 'end']])
+            await v.key('v')
+            expect(nodes()).toEqual(joined)
+            await v.click([2, 2])
+            next([2, 3, z])
+            v.graph(
+              [
+                ...approach(z - trim),
+                bend('turn', [2, 0, z], [-half, 0, -half]),
+                ...batch(
+                  [leg('riser', [2, trim, z], [2, 3, z], { roll: pi })],
+                  [cap('riser', 'end', [2, 3 + depth, z], pipe ? yEnd : [-half, -half, 0])],
+                ),
+              ],
+              [
+                ...common,
+                ['approach', 'end', 'turn', 'inlet'],
+                ['turn', 'outlet', 'riser', 'start'],
+                capLink('riser', 'end'),
+              ],
+            )
+            expect(steps()).toBe(restart ? 3 : 2)
+            await v.key('z', { metaKey: true, code: 'KeyZ' })
+            expect(nodes()).toEqual(joined)
+            if (capped) {
+              await v.key('z', { metaKey: true, code: 'KeyZ' })
+              expect(nodes()).toEqual(capped)
+            }
+          },
+        )
+
+      test('a clear crossing splits both runs and links all four collars', async () => {
+        const trunk = main()
+        const v = await open([trunk])
+        await v.click([2, 0])
+        await v.click([2, 4])
+        const { head, tail, junction, links } = split(trunk, true)
+        next(far)
+        v.graph(
+          [
+            head,
+            junction,
+            ...batch(
+              [tail, leg('approach', near, [2, 0, 2 - trim]), branch()],
+              [approachCap(), branchCap()],
+            ),
+          ],
+          [
+            ...links,
+            capLink('approach', 'start'),
+            ['approach', 'end', 'hub', 'branch2'],
+            ['hub', 'branch', 'branch', 'start'],
+            capLink('branch', 'end'),
+          ],
+        )
+        expect(steps()).toBe(1)
+      })
+
+      for (const tight of [true, false])
+        test(
+          tight
+            ? 'no clearance refuses the whole crossing, retrying with crossing disabled works'
+            : 'cross without joining keeps the trunk intact',
+          async () => {
+            const trunk = tight ? main([1.9, 0, 2], [2.1, 0, 2]) : main()
+            const v = await open([trunk])
+            const existing = { role: 'main', node: trunk }
+            await v.click([2, 0])
+            if (tight) {
+              for (let attempt = 0; attempt < 2; attempt++) {
+                await v.click([2, 4])
+                next(near)
+                v.graph([existing])
+                expect(steps()).toBe(0)
+              }
+            }
+            await panel({ crossingMode: 'cross' })
+            await v.click([2, 4])
+            next(far)
+            v.graph(
+              [
+                existing,
+                ...batch(
+                  [leg('a', near, far)],
+                  [
+                    cap('a', 'start', [2, 0, -depth], zStart),
+                    cap('a', 'end', [2, 0, 4 + depth], zEnd),
+                  ],
+                ),
+              ],
+              both,
+            )
+            expect(steps()).toBe(1)
+          },
+        )
+
+      for (const adapt of [false, true])
+        test(
+          adapt
+            ? 'changing diameter after a port start inserts a reducer'
+            : 'starting on an endpoint inherits system and size',
+          async () => {
+            const source = pipe
+              ? adapt
+                ? PipeFittingNode.parse({
+                    parentId: level.id,
+                    fittingType: 'coupling',
+                    position: [1.93, 0, 2],
+                  })
+                : PipeSegmentNode.parse({
+                    parentId: level.id,
+                    path: [origin, center],
+                    diameter: 0.0762,
+                    pipeMaterial: 'abs',
+                    system: 'vent',
+                  })
+              : DuctSegmentNode.parse({
+                  parentId: level.id,
+                  path: [origin, center],
+                  shape: 'round',
+                  diameter: 0.2032,
+                  system: 'return',
+                  ductMaterial: 'spiral',
+                })
+            const v = await open([source])
+            await v.click([2, 2])
+            next(center)
+            if (adapt) await panel({ diameter: pipe ? '3' : '6' })
+            await v.click([4, 2])
+            next(right)
+            const diameter = pipe ? 0.0762 : adapt ? 0.1524 : 0.2032
+            const profile = pipe
+              ? { system: adapt ? 'waste' : 'vent', pipeMaterial: adapt ? 'pvc' : 'abs' }
+              : { system: 'return', shape: 'round' }
+            const run = leg('a', adapt ? [pipe ? 2.16764 : 2.508, 0, 2] : center, right, {
+              ...profile,
+              diameter,
+              name: pipe ? (adapt ? 'Drain' : 'Vent') : 'Duct run',
+            })
+            const end = cap('a', 'end', [pipe ? 4.08382 : 4.025, 0, 2], zero, {
+              ...profile,
+              shape2: 'round',
+              diameter,
+              diameter2: diameter,
+            })
+            const parts: Part[] = [{ role: 'source', node: source }]
+            const links: Joint[] = [capLink('a', 'end')]
+            if (adapt) {
+              parts.push(
+                pipe
+                  ? fit('reducer', 'reducer', undefined, [2.08382, 0, 2], zero, {
+                      diameter2: 0.0762,
+                    })
+                  : fit('reducer', 'reducer', 'Reducer', [2.254, 0, 2], [-pi, 0, 0], {
+                      ...profile,
+                      shape2: 'round',
+                      inletShape: 'round',
+                      outletShape: 'round',
+                      diameter: 0.2032,
+                      diameter2: 0.1524,
+                    }),
+              )
+              links.push(
+                ['source', pipe ? 'outlet' : 'end', 'reducer', 'inlet'],
+                ['reducer', 'outlet', 'a', 'start'],
+              )
+            } else links.push(['source', 'end', 'a', 'start'])
+            v.graph([...parts, ...batch([run], [end])], links)
+          },
+        )
+
+      test(
+        pane === 'canvas'
+          ? 'wall face stores the side, UVs and section offset'
+          : 'drawing along the wall edge in plan stays on the floor',
+        async () => {
+          const wall = WallNode.parse({
+            parentId: level.id,
+            start: [-1, 0],
+            end: [5, 0],
+            thickness: 0.2,
+            height: 3,
+          })
+          const v = await open([wall], 'surface')
+          // The canvas grid raycasts mounted meshes. This box spans the exact wall extents.
+          const mesh = new Mesh(new BoxGeometry(6, 3, 0.2), new MeshBasicMaterial())
+          mesh.position.set(2, 1.5, 0)
+          mesh.updateMatrixWorld()
+          sceneRegistry.nodes.set(wall.id, mesh)
+          try {
+            const plan = pane === 'plan'
+            const offset = pipe ? 0.0254 : 0.1878
+            const from: Point = plan ? [0, floor, 0.1] : [2, 1, 0.1 + offset]
+            const to: Point = plan ? [4, floor, 0.1] : [3.9, 1, 0.1 + offset]
+            await v.click(plan ? [0, 0.1] : [2, 0])
+            next(from)
+            await v.click(plan ? [4, 0.1] : [4, 0])
+            next(to)
+            const fields = plan
+              ? {}
+              : {
+                  wallAttachment: {
+                    wallId: wall.id,
+                    side: 'front',
+                    startUV: [3, 1],
+                    endUV: [4.9, 1],
+                    offset,
+                  },
+                }
+            v.graph([{ role: 'wall', node: wall }, ...straight(from, to, fields)], both)
+          } finally {
+            sceneRegistry.nodes.delete(wall.id)
+            mesh.geometry.dispose()
+            mesh.material.dispose()
+          }
+        },
+      )
+
+      test('fault: a bend trims from the stale endpoint and overwrites a peer’s shorter path', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.click([2, 2])
+        v.graph(straight(), both)
+        await v.move([2, 4])
+        await act(async () => {
+          useScene
+            .getState()
+            .updateNode(v.ids.get('a')!, { name: 'Moved', path: [origin, [1, 0, 2]] })
+        })
+        const changed = straight().map((part) =>
+          part.role === 'a' ? leg('a', origin, [1, 0, 2], { name: 'Moved' }) : part,
+        )
+        v.graph(changed, both)
+        await v.click([2, 4])
+        next(far)
+        const { first, second, end, links } = corner(0, { name: 'Moved' })
+        v.graph([...first, ...batch([second], [end])], [...links, capLink('b', 'end')])
+      })
+
+      test('fault: deleting the first leg leaves a stale start and the next straight leg uncapped there', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.click([2, 2])
+        v.graph(straight(), both)
+        await v.move([4, 2])
+        await act(async () => {
+          useScene.getState().deleteNode(v.ids.get('a')!)
+        })
+        v.graph([])
+        next(center)
+        await v.click([4, 2])
+        next(right)
+        v.graph(batch([leg('b', center, right)], [cap('b', 'end', [4 + depth, 0, 2], xEnd)]), [
+          capLink('b', 'end'),
+        ])
+      })
+
+      test('R, T and C keep the start and profile, F switches to the item catalog', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        for (const k of ['r', 't', 'c']) {
+          await v.key(k)
+          next(origin)
+          v.graph([])
+        }
+        await v.click([2, 2])
+        next(center)
+        const placed = v.graph(straight(), both)
+        await v.key('f')
+        expect(useEditor.getState()).toMatchObject({ mode: 'build', tool: 'item' })
+        expect(anchors()).toEqual([])
+        expect(useViewer.getState().selection.selectedIds).toEqual([])
+        expect(nodes()).toEqual(placed)
+      })
+
+      test('Q changes system or shape, brackets step the size, H enables hangers', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        for (const key of ['q', ']', '[', ']', 'h']) await v.key(key)
+        v.graph([])
+        await v.click([2, 2])
+        next(center)
+        const profile = pipe
+          ? { name: 'Vent', system: 'vent', diameter: 0.0762 }
+          : { name: 'Duct run', shape: 'oval', diameter: 0.1778 }
+        const ends = pipe
+          ? { system: 'vent', diameter: 0.0762, diameter2: 0.0762 }
+          : { shape: 'oval', shape2: 'oval', diameter: 0.2841118, diameter2: 0.2841118 }
+        v.graph(
+          straight(origin, center, { ...profile, autoHangers: true }, ends, pipe ? 0.08382 : depth),
+          both,
+        )
+      })
+
+      test('panel profile and material with exact inch sizes and automatic hangers', async () => {
+        const v = await open()
+        await v.click([0, 2])
+        await v.move([2, 2])
+        await panel(
+          pipe
+            ? { system: 'vent', diameter: '3', pipeMaterial: 'cast-iron' }
+            : { preset: 'return', width: '16', height: '9' },
+        )
+        await v.key('h')
+        await v.key('Enter')
+        next(center)
+        const profile = pipe
+          ? { system: 'vent', pipeMaterial: 'cast-iron', diameter: 0.0762 }
+          : { system: 'return', ductMaterial: 'sheet-metal', width: 0.4064, height: 0.2286 }
+        const ends = pipe
+          ? { ...profile, diameter2: 0.0762 }
+          : { ...profile, width2: 0.4064, height2: 0.2286, diameter: 0.34393, diameter2: 0.34393 }
+        v.graph(
+          straight(
+            origin,
+            center,
+            { ...profile, name: pipe ? 'Vent' : 'Trunk', autoHangers: true },
+            ends,
+            pipe ? 0.08382 : depth,
+          ),
+          both,
+        )
+      })
+
+      if (!pipe) {
+        test('changing a round return to rectangular ductboard adds a transition', async () => {
+          const source = DuctSegmentNode.parse({
+            parentId: level.id,
+            path: [origin, center],
+            shape: 'round',
+            diameter: 0.2032,
+            system: 'return',
+          })
+          const v = await open([source])
+          await v.click([2, 2])
+          await panel({ shape: 'rect', ductMaterial: 'duct-board', system: 'return' })
+          await v.click([4, 2])
+          next(right)
+          const profile = { system: 'return', ductMaterial: 'duct-board' }
+          v.graph(
+            [
+              { role: 'source', node: source },
+              fit('adapter', 'transition', 'Transition', [2.254, 0, 2], [-pi, 0, 0], {
+                system: 'return',
+                shape: 'round',
+                inletShape: 'round',
+                outletShape: 'rect',
+                diameter: 0.2032,
+              }),
+              cap('a', 'end', [4 + depth, 0, 2], xEnd, profile),
+              leg('a', [2.508, 0, 2], right, { ...profile, diameter: 0.2032 }),
+            ],
+            [
+              ['source', 'end', 'adapter', 'inlet'],
+              ['adapter', 'outlet', 'a', 'start'],
+              capLink('a', 'end'),
+            ],
+          )
+        })
+      }
+      if (pipe) {
+        test('a level target refuses the chosen grade until the fall is cleared', async () => {
+          const source = PipeSegmentNode.parse({
+            parentId: level.id,
+            path: [
+              [2, 0.0254, 2],
+              [4, 0.0254, 2],
+            ],
+          })
+          const v = await open([source], 'surface')
+          await v.click([0, 2])
+          await v.key('s')
+          await v.click([2, 2])
+          const target = { role: 'source', node: source }
+          v.graph([target])
+          next([0, floor, 2])
+          expect(steps()).toBe(0)
+          await panel({ fall: 'level' })
+          await v.click([2, 2])
+          next([2, floor, 2])
+          v.graph(
+            [
+              target,
+              leg('a', [0, floor, 2], [2, floor, 2]),
+              cap('a', 'start', [-depth, floor, 2], xStart),
+            ],
+            [capLink('a', 'start'), ['a', 'end', 'source', 'start']],
+          )
+        })
+        test('S drops a waste run at the default grade', async () => {
+          const v = await open()
+          await v.key('s')
+          await v.click([0, 2])
+          await v.click([2, 2])
+          const to: Point = [2, -1 / 24, 2]
+          next(to)
+          v.graph(
+            batch(
+              [leg('a', origin, to)],
+              [
+                cap('a', 'start', [-0.0699848, 0.001458, 2], [0, 0, 3.1207623]),
+                cap('a', 'end', [2.0699848, -0.0431247, 2], [0, 0, -0.0208303]),
+              ],
+            ),
+            both,
+          )
+        })
+        test('reverse two percent grade, ABS and start elevation from the panel', async () => {
+          const v = await open()
+          await panel({
+            fall: 'sloped',
+            gradePercent: '2',
+            flowDirection: 'reverse',
+            elevation: '1',
+            pipeMaterial: 'abs',
+          })
+          await v.click([2, 2])
+          await v.click([pane === 'plan' ? 4 : 2 + 40 / 19, 2])
+          const to: Point = [4, 1.04, 2]
+          next(to)
+          const abs = { pipeMaterial: 'abs' }
+          v.graph(
+            batch(
+              [leg('a', [2, 1, 2], to, abs)],
+              [
+                cap('a', 'start', [1.930014, 0.9986003, 2], [0, 0, -3.1215953], abs),
+                cap('a', 'end', [4.069986, 1.0413997, 2], [0, 0, 0.0199973], abs),
+              ],
+            ),
+            both,
+          )
+        })
+        test('a graded endpoint passes its fall to the next pipe', async () => {
+          const source = PipeSegmentNode.parse({ parentId: level.id, path: [[0, 0.04, 2], center] })
+          const v = await open([source])
+          await v.click([2, 2])
+          await v.click([4, 2])
+          const to: Point = [4, -0.04, 2]
+          next(to)
+          v.graph(
+            [
+              { role: 'source', node: source },
+              leg('a', center, to),
+              cap('a', 'end', [4.069986, -0.0413997, 2], [0, 0, -0.0199973]),
+            ],
+            [['source', 'end', 'a', 'start'], capLink('a', 'end')],
+          )
+        })
+      }
+
+      for (const loss of ['second finger', 'blur', 'pointercancel', 'lostpointercapture']) {
+        test(`${loss} during the next press writes nothing and leaves the first anchor live`, async () => {
+          const v = await open()
+          await v.click([0, 2])
+          const first = { pointerType: 'touch', isPrimary: true, pointerId: 1, buttons: 1 }
+          await v.send('pointerdown', [1, 2], first)
+          if (loss === 'second finger') {
+            const second = { ...first, isPrimary: false, pointerId: 2 }
+            await v.send('pointerdown', [2, 4], second)
+            await v.send('pointerup', [2, 4], { ...second, buttons: 0 })
+          } else if (loss === 'blur') {
+            await act(async () => {
+              const dom = view!.plan?.dom
+              if (dom) dom.dispatchEvent(new dom.Event('blur'))
+              else window.dispatchEvent(new Event('blur'))
+            })
+          } else await v.send(loss, [1, 2], first)
+          if (loss !== 'pointercancel') await v.send('pointerup', [1, 2], { ...first, buttons: 0 })
+          v.graph([])
+          next(origin)
+          expect(steps()).toBe(0)
+          await v.click([2, 2])
+          next(center)
+          v.graph(straight(), both)
+          expect(steps()).toBe(1)
+        })
+      }
+
+      if (layout === 'split')
+        test('switching panes between clicks continues once at the same joint', async () => {
+          const v = await open()
+          const other = view![pane === 'canvas' ? 'plan' : 'canvas']!.event
+          await v.click([0, 2])
+          await v.click([2, 2], {}, other)
+          next(center)
+          v.graph(straight(), both)
+          await v.click([2, 4])
+          next(far)
+          const { first, second, end, links } = corner(0)
+          v.graph([...first, ...batch([second], [end])], [...links, capLink('b', 'end')])
+          expect(steps()).toBe(2)
+        })
+    })
+  }
